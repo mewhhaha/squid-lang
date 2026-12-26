@@ -1,0 +1,21 @@
+@[noinline]
+func row (start: U32) -> (length: U32): #[U32] => return #[start + i | i <- 0..length]
+
+func sum_of (items: #[U32]): U32 =>
+  let total = 0u32
+  for item in items:
+    total := self + item
+  return total
+
+/// Keeps `count` rows at a time, and puts new ones in their places, so that closed owners are taken again.
+io rows (count: U32): U32 =>
+  let kept: #[#[U32]] = #[row i (i % 5) | i <- 0..count]
+  for i in 0u32 .. kept.length:
+    if i % 3 == 0:
+      kept[i] := row (i * 2) 9
+  for i in 0u32 .. count:
+    kept := self.push (row i 2)
+  let total = 0u32
+  for items in kept:
+    total := self + sum_of items
+  return total

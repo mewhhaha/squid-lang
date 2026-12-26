@@ -1131,6 +1131,33 @@ fn inlineBody(module: const Module&, s: Inliner&, index: i64, out: u8[>..<]&) ->
     return true;
 }
 
+// Functions that the host calls. They only prepare and clean up, so that a call more does not count there.
+fn exportedFunctions(module: const Module&, exported: bool[>..<]&) {
+    exported.resize(module.functions.len, false);
+    for item in module.exports {
+        if item.kind == EXPORT_function && item.index >= module.imports.len { exported[item.index - module.imports.len] = true; }
+    }
+}
+
+// The bodies of all functions with small functions put in. Those of the module stay as they are.
+fn inlineAll(module: Module&, bodies: Range[>..<]&) {
+    var inliner = Inliner {};
+    inliner.small.resize(module.functions.len, SmallFunction {});
+    var exported: bool[>..<] = [];
+    exportedFunctions(module, exported);
+    var body: u8[>..<] = [];
+    for index in 0..module.functions.len {
+        body.clear();
+        if exported[index] || !inlineBody(module, inliner, index, body) {
+            bodies.push(module.functions[index].body);
+            continue;
+        }
+        var first: i64 = 0;
+        let _, _ = codeU32(body[..], first);
+        bodies.push(own(module, body[first..]));
+    }
+}
+
 // Appends the whole module to `out`.
 fn assemble(module: const Module&, out: u8[>..<]&) {
     var payload: u8[>..<] = [];
@@ -1248,12 +1275,8 @@ fn assemble(module: const Module&, out: u8[>..<]&) {
     uleb(payload, module.functions.len as! u64);
     var inliner = Inliner {};
     inliner.small.resize(module.functions.len, SmallFunction {});
-    // What the host calls only prepares and cleans up. A call more does not count there.
     var exported: bool[>..<] = [];
-    exported.resize(module.functions.len, false);
-    for item in module.exports {
-        if item.kind == EXPORT_function && item.index >= module.imports.len { exported[item.index - module.imports.len] = true; }
-    }
+    exportedFunctions(module, exported);
     squid_direct_relocations::beginCode();
     var body_buf: u8[>..<] = [];
     for function, index in module.functions {

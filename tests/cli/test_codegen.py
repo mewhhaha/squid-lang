@@ -202,6 +202,32 @@ class Codegen(unittest.TestCase):
         self.assertEqual(cli("run", module, "ambient", "0"), "420")
         self.assertEqual(cli("run", module, "ambient", "2"), "50")
 
+    def test_unread_results(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/unread_results", "--no-cache")
+        functions = dict(re.findall(r"^  \(func \$(\S+) (.*?)(?=^  \()", wat, re.M | re.S))
+        # A copy that only gives the constructor reads nothing but the tag.
+        parts = [body for name, body in functions.items() if name.startswith("part.named.shape#")]
+        self.assertTrue(any(re.match(r"[^\n]*\(result i32\)", body) and "load" not in body for body in parts), parts)
+        for name in functions:
+            if name.startswith(("named.is_pair#", "named.kinds#")):
+                self.assertNotRegex(functions[name], r"call \$named\.shape#")
+        for name, argument, expected in [("kinds_of", "6", "1121"), ("first", "7", "21"), ("all", "6", "82"), ("steps", "5", "15")]:
+            self.assertEqual(cli("run", module, name, argument), expected)
+        # What fails still fails, also when nobody reads the result.
+        self.assertEqual(cli("run", module, "divided", "4"), "7")
+        cli("run", module, "divided", "0", status=3)
+
+    def test_owner_table(self):
+        # From a heap of 512 MiB on, the owners are in one table, and a check does not need the directory.
+        for heap, is_flat in [("511", False), ("512", True)]:
+            module, wat = self.build("../../compiler-goose/tests/fixtures/owner_table", "--no-cache", "--heap-mb", heap)
+            self.assertEqual("i32.const 20480" in wat, is_flat)
+            for count in (0, 10, 300, 70000):
+                kept = [[i + k for k in range(i % 5)] for i in range(count)]
+                kept[::3] = [[i * 2 + k for k in range(9)] for i in range(0, count, 3)]
+                expected = sum(map(sum, kept)) + sum(i * 2 + 1 for i in range(count))
+                self.assertEqual(cli("run", module, "rows", str(count)), str(expected % 2**32))
+
     def test_state_call_exits(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/handler_state_call", "--no-cache")
         counts = re.findall(r"^  \(func \$named\.count#.*?(?=^  \()", wat, re.M | re.S)

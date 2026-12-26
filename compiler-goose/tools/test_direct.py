@@ -25,7 +25,9 @@ flags lifting single-array capacity to 1 GiB - 1 / 256M elements and
 `r.check` testing only the generation and for 4,096 owner directory entries,
 and on 24 December 2026 for `r.allocate` taking a free bank before it grows the
 last one, and on 25 December 2026 for small functions that go into their
-callers when the module is written (`runtime.expected` is 10253 bytes).
+callers when the module is written, and on 26 December 2026 for opening the
+owner of a new array in one step and for `r.create` checking its size without a
+division (`runtime.expected` is 10626 bytes).
 The output must equal the record, and Goose must not warn.
 
 Usage: python3 compiler-goose/tools/test_direct.py [--goose EXE] [--stdlib DIR] [NAME ...]

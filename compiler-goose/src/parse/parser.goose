@@ -4576,6 +4576,21 @@ fn split_trait_spelling(full: const u8[:]) -> const u8[:], const u8[:] {
  if dot < 0 { return "", full; }
  return full[..dot + 1], full[dot + 1..];
 }
+// `let __tl = case __l of` with the number of each constructor of `value`, which is `__l` or `__r`.
+fn append_derive_numbers(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, ctors: const Id[:], value: const u8[:]) {
+ buf.append("  let __t");
+ buf.push(value[2]);
+ buf.append(" = case ");
+ buf.append(value);
+ buf.append(" of\n");
+ for cid, ci in ctors {
+  buf.append("    ");
+  append_derive_ctor_pattern(buf, tree, pool, cid, "__x", true);
+  buf.append(" => ");
+  append_u32_decimal(buf, ci as u32);
+  buf.append("u32\n");
+ }
+}
 fn emit_derive_eq(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:]) {
  buf.append("func __derive_eq_");
  append_u32_decimal(buf, root);
@@ -4609,17 +4624,26 @@ fn emit_derive_eq(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_pa
    buf.push('\n');
   }
  } else {
-  buf.append("  return case __l, __r of\n");
+  // The numbers of the constructors differ or decide. What they hold only counts if they are the same.
+  append_derive_numbers(buf, tree, pool, ctors, "__l");
+  append_derive_numbers(buf, tree, pool, ctors, "__r");
+  var holding: i64 = 0;
   for cid in ctors {
    let arity, _ = derive_ctor_arity(tree, cid);
-   buf.append("    ");
-   append_derive_ctor_pattern(buf, tree, pool, cid, "__l", false);
-   buf.append(", ");
-   append_derive_ctor_pattern(buf, tree, pool, cid, "__r", false);
-   buf.append(" => ");
-   if arity == 0 {
-    buf.append("true\n");
-   } else {
+   if arity != 0 { holding += 1; }
+  }
+  if holding == 0 {
+   buf.append("  return __tl == __tr\n");
+  } else {
+   buf.append("  if __tl != __tr: return false\n  return case __l, __r of\n");
+   for cid in ctors {
+    let arity, _ = derive_ctor_arity(tree, cid);
+    if arity == 0 { continue; }
+    buf.append("    ");
+    append_derive_ctor_pattern(buf, tree, pool, cid, "__l", false);
+    buf.append(", ");
+    append_derive_ctor_pattern(buf, tree, pool, cid, "__r", false);
+    buf.append(" => ");
     for fi in 0..arity {
      if fi > 0 { buf.append(" and "); }
      buf.push('(');
@@ -4632,8 +4656,8 @@ fn emit_derive_eq(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_pa
     }
     buf.push('\n');
    }
+   buf.append("    _, _ => true\n");
   }
-  buf.append("    _, _ => false\n");
  }
  buf.append("const ");
  buf.append(type_name);
@@ -4753,22 +4777,8 @@ fn emit_derive_ord(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_p
    buf.push('\n');
   }
  } else {
-  buf.append("  let __tl = case __l of\n");
-  for cid, ci in ctors {
-   buf.append("    ");
-   append_derive_ctor_pattern(buf, tree, pool, cid, "__x", true);
-   buf.append(" => ");
-   append_u32_decimal(buf, ci as u32);
-   buf.append("u32\n");
-  }
-  buf.append("  let __tr = case __r of\n");
-  for cid, ci in ctors {
-   buf.append("    ");
-   append_derive_ctor_pattern(buf, tree, pool, cid, "__x", true);
-   buf.append(" => ");
-   append_u32_decimal(buf, ci as u32);
-   buf.append("u32\n");
-  }
+  append_derive_numbers(buf, tree, pool, ctors, "__l");
+  append_derive_numbers(buf, tree, pool, ctors, "__r");
   buf.append("  let __tc = ");
   buf.append(prefix);
   buf.append("Ord.cmp __tl __tr\n  if not __tc.is_equal:\n    return __tc\n  return case __l, __r of\n");
