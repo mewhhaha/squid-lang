@@ -441,8 +441,10 @@ tyres. Recovery retains that dirt. [pictures.sq](pictures.sq) builds a
 tile of grazing impacts and smaller droplets torn from each clump.
 As the film builds up, each group appears together. Its colour, relief
 and arrival threshold are filtered with its coverage. The pattern wraps
-from the doors around the boot. It approximates the distribution of
-deposits without tracking every particle after it has landed.
+from the doors around the boot and across the bumper inserts, lights and
+plates. Deposits attenuate both the tail and brake filaments. This
+approximates spray exposure without tracking every particle after it
+has landed.
 
 The models are
 built from dimensions and profiles in Squid. No manufacturer CAD, telemetry,

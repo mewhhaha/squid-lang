@@ -350,9 +350,9 @@ void main() {
     gl_Position = vec4(2.0,2.0,2.0,1.0);
     return;
   }
-  bool animated = wheelCentre || trait.z >= 35u || trait.z == 18u ||
+  bool animated = wheelCentre || (trait.z >= 35u && trait.z != 39u) || trait.z == 18u ||
                   trait.z == 19u || (trait.z >= 22u && trait.z <= 24u);
-  if (trait.z >= 31u && trait.z < 40u && !animated)
+  if (trait.z >= 31u && trait.z <= 34u && !animated)
     p.x += badge.w == 86.0 ? -0.317 : 0.317;
   if (animated) {
     vec3 last = p, last_n = n;

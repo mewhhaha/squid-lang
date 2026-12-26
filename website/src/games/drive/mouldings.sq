@@ -9,11 +9,11 @@ import * as shape from "./shape"
 import { Chassis } from "./fleet"
 import { Shape, Stuff, corner, stuff, triangle, weave } from "./shape"
 
-const rubber = stuff 0x141519 0.39 0.0 shape.plain 0.74
-const black = stuff 0x090b0e 0.46 0.0 shape.plain 0.62
-const chrome = stuff 0xd4d8df 0.19 0.94 shape.plain 0.91
+const rubber = stuff 0x141519 0.39 0.0 shape.trim 0.74
+const black = stuff 0x090b0e 0.46 0.0 shape.trim 0.62
+const chrome = stuff 0xd4d8df 0.19 0.94 shape.trim 0.91
 const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
-const red = stuff 0xc42219 0.31 0.08 shape.plain 0.82
+const red = stuff 0xc42219 0.31 0.08 shape.trim 0.82
 const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
 type Bar is data = $Bar {
@@ -219,8 +219,8 @@ pub func tow (out: own Shape) -> (car: Chassis): Shape =>
   let p = vec (if car.id == fleet.peugeot then -0.544 else -0.363) level (0.014 - bar.nose)
   let x = vec 1.0 0.0 0.0
   let z = vec 0.0 0.0 1.0
-  let grip = stuff 0x585956 0.45 0.71 shape.plain 0.77
-  let red = stuff 0xc92214 0.66 0.0 shape.plain 0.72
+  let grip = stuff 0x585956 0.45 0.71 shape.trim 0.77
+  let red = stuff 0xc92214 0.66 0.0 shape.trim 0.72
   out := shape.rounded self (p + up * 0.031) 0.033 0.049 0.027 0.008 grip
   out := shape.rod self (p - z * 0.039) (p + z * 0.031) 0.012 0.012 10 chrome
   out := shape.rod self (p - z * 0.039) (p - z * 0.041) 0.012 0.0 6 grip

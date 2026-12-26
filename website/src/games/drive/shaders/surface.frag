@@ -459,79 +459,6 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     s.tint *= 1.0 - 0.91 * gap;
     s.open *= 1.0 - 0.7 * gap;
     s.rough = mix(s.rough, 0.7, gap);
-    // Wrap the mud around the two rear corners. Projecting each side
-    // separately from the boot would split a droplet at the shut line.
-    float coat_mud = mix(condition.z, condition.y, smoothstep(-0.15,0.15,q.x));
-    float axle = trabi ? 1.01 : munich ? 1.285 : golf ? 1.2375 : french ? 1.210 : 1.2;
-    float end = trabi ? 1.755 : munich ? 2.1625 : golf ? 1.9925 :
-                french ? 1.8525 : escort ? 1.989 : 2.1025;
-    float strip_x = q.x + (q.z + end)*smoothstep(0.0,0.39,side)*sign(q.x);
-    vec2 uv = vec2(strip_x, q.y + 0.21*abs(strip_x));
-    vec3 grainy = texture(grain, uv * vec2(2.6, 3.2)).bga;
-    vec4 spray = texture(clouds, uv * vec2(0.37,0.81));
-    // The film is deepest immediately behind each arch. A few faster
-    // flecks reach the window line before the sill is fully covered.
-    float rear = 1.0 - smoothstep(0.09,0.54,abs(q.z+axle+0.58));
-    float front = 1.0 - smoothstep(0.14,0.95,abs(q.z-axle+0.69));
-    float apron = smoothstep(end-0.45,end-0.08,-q.z);
-    float fan = max(rear,front) * smoothstep(0.0,0.49,flank);
-    float height = q.y - 0.29*fan - 0.10*apron;
-    float coverage = 0.22 + 0.53*coat_mud - height + 0.28*(spray.g - 0.46);
-    float dust = 0.71 * grainy.z + 0.28 * spray.b;
-    float speck = smoothstep(0.22,0.43,coverage + dust - 0.29);
-    float stain = (speck + 0.34*smoothstep(-0.37,0.27,coverage))*smoothstep(0.02,0.51,coat_mud);
-    float film = clamp(stain*0.52,0.0,0.68);
-    vec3 umber = mix(vec3(0.041,0.023,0.014),vec3(0.147,0.093,0.053),spray.g)*(0.47+grainy.r);
-    s.tint = mix(s.tint, umber, film);
-    s.n = normalize(s.n + (grainy.xyy-0.5)*0.20*film);
-    s.rough = mix(s.rough,0.69-0.13*spray.g,film);
-    // Each clump and the droplets shed from it arrive together. Divide
-    // by coverage after filtering, keeping the birth threshold and
-    // tone of isolated specks independent of their projected size.
-    vec4 hit = texture(spatter,uv*vec2(0.87,1.08)+badge.w*vec2(0.618,0.215));
-    float area = max(hit.r,0.001);
-    float caught = 1.38*(coat_mud-0.02) + 0.18*fan + 0.11*apron;
-    float order = 0.93*hit.g/area + 0.75*(height-0.35);
-    float spread = smoothstep(-0.04,0.045,caught-order)*smoothstep(0.02,0.12,coat_mud);
-    spread *= 1.0-smoothstep(0.61,0.92,height-0.12*coat_mud + 0.17*(spray.b-0.5));
-    float clay = spread*hit.r;
-    float value = hit.a/area;
-    vec3 earth = mix(vec3(0.018,0.010,0.006),vec3(0.255,0.147,0.068),value*value);
-    s.tint = mix(s.tint, earth*(0.78+0.43*grainy.x),clay);
-    s.rough = mix(s.rough,0.55+0.14*value-0.11*weather.x,clay);
-    s.n = nap(at*1000.0,s.n,1.72*spread*hit.b);
-    if (clay + (1.0-clay)*film > 0.60) s.stuff = 0.0;
-    vec4 scar = q.x > 0.0 ? scuffs[0] : scuffs[3];
-    vec4 nose = q.x > 0.0 ? scuffs[1] : scuffs[4];
-    vec4 tail = q.x > 0.0 ? scuffs[2] : scuffs[5];
-    if (coverage_at(nose,q.z)>coverage_at(scar,q.z)) scar = nose;
-    if (coverage_at(tail,q.z)>coverage_at(scar,q.z)) scar = tail;
-    if (scar.w > 0.001 && flank > 0.25) {
-      // The two raised ribs polish off streaks of mud, then cut into
-      // the finish. Broken ends and thin lines follow the slide.
-      float span = min(q.z-scar.x,scar.y-q.z);
-      float y = q.y - scar.z - 0.013*q.z + 0.004*(spray.g-0.5);
-      vec3 cut = texture(clouds,vec2(q.z*0.36+1.6,y*18.7)).rgb;
-      float pressure = smoothstep(-0.15,0.12,span + (cut.g-0.5)*0.46)
-        * smoothstep(0.25,0.76,flank) * sqrt(scar.w);
-      float ridge = abs(y)-0.098;
-      float width = 0.023 + 0.042 * scar.w;
-      float band = 1.0-smoothstep(0.0,width,abs(ridge) + 0.054*(cut.b-0.52));
-      // Fine grooves sit in the wider abrasion. Soften them according
-      // to their projected width and break them up along the door.
-      float pixel = max(0.0015,fwidth(y));
-      float dist = min(abs(ridge-0.014),abs(ridge+0.006)) + 0.002*(grainy.r-0.5);
-      float groove = (1.0-smoothstep(0.001,0.0027+pixel,dist)) * min(1.0,0.005/pixel);
-      groove *= smoothstep(0.22,0.62,cut.r-0.22*grainy.b);
-      float streak = pressure * max(band * smoothstep(0.18,0.46,cut.g),groove);
-      float raw = max(groove,smoothstep(0.53,0.70,cut.r*0.89+grainy.b*0.21));
-      vec3 exposed = mix(vec3(0.014,0.012,0.009),vec3(0.59,0.55,0.51),raw);
-      if (trabi) exposed = mix(vec3(0.067,0.034,0.013),vec3(0.34,0.20,0.093),raw);
-      s.tint = mix(s.tint,exposed,streak * (0.50 + 0.49*scar.w));
-      s.rough = mix(s.rough,0.67-raw*0.43,streak);
-      s.n = normalize(s.n + vec3(0,(cut.g-0.5)*0.34*streak,0));
-      if (streak > 0.6) s.stuff = trabi ? 0.0 : raw*0.79;
-    }
   }
   if (length(at) < 9.0) {
     vec2 drop = (q.xz + q.y * vec2(0.65, 0.89)) * 48.0;
@@ -553,6 +480,105 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     vec3 bulge = mat3(model)*vec3(bead.x,0.0,bead.y);
     s.n = normalize(s.n + bulge * wet * 2.8);
     s.rough = max(0.09,s.rough-0.15*wet);
+  }
+}
+
+// Continue the same impacts over paint, bumper inserts, lamp units
+// and plates. Work in body coordinates before the car's pose is applied.
+void deposits(inout Skin s, vec3 q, float flank, bool lens, bool panel) {
+  bool trabi = badge.w == 6.0;
+  bool french = badge.w == 21.0;
+  bool golf = badge.w == 9.0;
+  bool munich = badge.w == 23.0;
+  bool escort = badge.w == 18.0;
+  float side = abs(q.x);
+  // Wrap the mud around the two rear corners. Projecting each side
+  // separately from the boot would split a droplet at the shut line.
+  float coat_mud = mix(condition.z, condition.y, smoothstep(-0.15,0.15,q.x));
+  float axle = trabi ? 1.01 : munich ? 1.285 : golf ? 1.2375 : french ? 1.210 : 1.2;
+  float end = trabi ? 1.755 : munich ? 2.1625 : golf ? 1.9925 :
+              french ? 1.8525 : escort ? 1.989 : 2.1025;
+  float width = trabi ? 1.505 : munich ? 1.645 : golf ? 1.665 :
+                french || escort ? 1.572 : 1.625;
+  float strip_x = sign(q.x) * (mix(side,width-side,smoothstep(-axle,axle,q.z)) + q.z + end);
+  vec2 uv = vec2(strip_x, q.y + 0.21*abs(strip_x));
+  vec3 grainy = texture(grain, uv * vec2(2.6, 3.2)).bga;
+  vec4 spray = texture(clouds, uv * vec2(0.37,0.81));
+  // The film is deepest immediately behind each arch. A few faster
+  // flecks reach the window line before the sill is fully covered.
+  float rear = 1.0 - smoothstep(0.09,0.54,abs(q.z+axle+0.58));
+  float front = 1.0 - smoothstep(0.14,0.95,abs(q.z-axle+0.69));
+  float apron = smoothstep(end-0.45,end-0.08,-q.z);
+  float fan = max(rear,front) * smoothstep(0.0,0.49,flank);
+  float height = q.y - 0.29*fan - 0.10*apron;
+  // The front face is sheltered from the tyres. It catches a much
+  // lighter mist from other cars, as do the polished lamp lenses.
+  float nose_zone = smoothstep(end-0.60, end-0.20, q.z);
+  float shield = (1.0-0.61*nose_zone)*(lens ? 0.58 : 1.0);
+  float coverage = 0.22 + 0.53*coat_mud - height + 0.28*(spray.g - 0.46);
+  float dust = 0.71 * grainy.z + 0.28 * spray.b;
+  float speck = smoothstep(0.22,0.43,coverage + dust - 0.29);
+  float stain = (speck + 0.34*smoothstep(-0.37,0.27,coverage))*smoothstep(0.02,0.51,coat_mud);
+  float film = clamp(stain*0.52,0.0,0.68)*shield;
+  vec3 umber = mix(vec3(0.041,0.023,0.014),vec3(0.147,0.093,0.053),spray.g)*(0.47+grainy.r);
+  s.tint = mix(s.tint, umber, film);
+  s.n = normalize(s.n + (grainy.xyy-0.5)*0.20*film);
+  s.rough = mix(s.rough,0.69-0.13*spray.g,film);
+  // Each clump and the droplets shed from it arrive together. Divide
+  // by coverage after filtering, keeping the birth threshold and
+  // tone of isolated specks independent of their projected size.
+  vec4 hit = texture(spatter,uv*vec2(0.87,1.08)+badge.w*vec2(0.618,0.215));
+  float area = max(hit.r,0.001);
+  float caught = 1.38*(coat_mud-0.02) + 0.18*fan + 0.11*apron;
+  float order = 0.93*hit.g/area + 0.75*(height-0.35);
+  float spread = smoothstep(-0.04,0.045,caught-order)*smoothstep(0.02,0.12,coat_mud);
+  spread *= 1.0-smoothstep(0.61,0.92,height-0.12*coat_mud + 0.17*(spray.b-0.5));
+  spread *= shield;
+  float clay = spread*hit.r;
+  float value = hit.a/area;
+  vec3 earth = mix(vec3(0.018,0.010,0.006),vec3(0.255,0.147,0.068),value*value);
+  s.tint = mix(s.tint, earth*(0.78+0.43*grainy.x),clay);
+  s.rough = mix(s.rough,0.55+0.14*value-0.11*weather.x,clay);
+  s.n = nap(at*1000.0,s.n,1.72*spread*hit.b);
+  float dirt = clay + (1.0-clay)*film;
+  if (s.stuff == 4.0) {
+    // Translucent spots on the lit face attenuate brake light and
+    // tail light together. Preserve a little scatter at their edges.
+    s.glow = s.glow*(1.0-0.94*dirt) + earth*dirt*0.21;
+    return;
+  }
+  if (dirt > 0.60) s.stuff = 0.0;
+  if (!panel) return;
+  vec4 scar = q.x > 0.0 ? scuffs[0] : scuffs[3];
+  vec4 nose = q.x > 0.0 ? scuffs[1] : scuffs[4];
+  vec4 tail = q.x > 0.0 ? scuffs[2] : scuffs[5];
+  if (coverage_at(nose,q.z)>coverage_at(scar,q.z)) scar = nose;
+  if (coverage_at(tail,q.z)>coverage_at(scar,q.z)) scar = tail;
+  if (scar.w > 0.001 && flank > 0.25) {
+    // The two raised ribs polish off streaks of mud, then cut into
+    // the finish. Broken ends and thin lines follow the slide.
+    float span = min(q.z-scar.x,scar.y-q.z);
+    float y = q.y - scar.z - 0.013*q.z + 0.004*(spray.g-0.5);
+    vec3 cut = texture(clouds,vec2(q.z*0.36+1.6,y*18.7)).rgb;
+    float pressure = smoothstep(-0.15,0.12,span + (cut.g-0.5)*0.46)
+      * smoothstep(0.25,0.76,flank) * sqrt(scar.w);
+    float ridge = abs(y)-0.098;
+    float width = 0.023 + 0.042 * scar.w;
+    float band = 1.0-smoothstep(0.0,width,abs(ridge) + 0.054*(cut.b-0.52));
+    // Fine grooves sit in the wider abrasion. Soften them according
+    // to their projected width and break them up along the door.
+    float pixel = max(0.0015,fwidth(y));
+    float dist = min(abs(ridge-0.014),abs(ridge+0.006)) + 0.002*(grainy.r-0.5);
+    float groove = (1.0-smoothstep(0.001,0.0027+pixel,dist)) * min(1.0,0.005/pixel);
+    groove *= smoothstep(0.22,0.62,cut.r-0.22*grainy.b);
+    float streak = pressure * max(band * smoothstep(0.18,0.46,cut.g),groove);
+    float raw = max(groove,smoothstep(0.53,0.70,cut.r*0.89+grainy.b*0.21));
+    vec3 exposed = mix(vec3(0.014,0.012,0.009),vec3(0.59,0.55,0.51),raw);
+    if (trabi) exposed = mix(vec3(0.067,0.034,0.013),vec3(0.34,0.20,0.093),raw);
+    s.tint = mix(s.tint,exposed,streak * (0.50 + 0.49*scar.w));
+    s.rough = mix(s.rough,0.67-raw*0.43,streak);
+    s.n = normalize(s.n + vec3(0,(cut.g-0.5)*0.34*streak,0));
+    if (streak > 0.6) s.stuff = trabi ? 0.0 : raw*0.79;
   }
 }
 
@@ -1049,7 +1075,7 @@ void main() {
     s.n = nap(at*1000.0,s.n,relief);
     s.open = 0.83;
   }
-  else if (kind == 17u || kind == 23u || (kind >= 31u && kind != 34u)) {
+  else if (kind == 17u || kind == 23u || (kind >= 31u && kind != 34u && kind != 39u)) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
     if (kind >= 40u) st = skin * vec2(0.25,0.22);
     vec2 weave = sin(st * 2130.0);
@@ -1178,6 +1204,10 @@ void main() {
     s.open = 0.76;
     s.rough = mix(0.32,0.056,lens*(1.0-sunstrip));
     s.stuff = mix(0.93,0.17,sunstrip)*lens;
+  }
+  bool lens = kind == 11u || kind == 30u || kind == 21u;
+  if (lens || kind == 12u || kind == 39u || (kind == 3u && local.y < 1.13)) {
+    deposits(s, local, abs(normalize(face_local).x), lens, kind == 3u && extra > 0.5);
   }
   #else
   else if (kind == 1u) ground(s, w, far);

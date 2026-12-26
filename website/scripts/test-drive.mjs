@@ -935,7 +935,8 @@ for (let batch = 0; batch < 64; batch++) {
         }
         // Every exterior cabin carries its own moving controls.
         if (words[i + 2] >= 272 && words[i + 2] < 278) {
-          assert([11, 12, 20, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));
+          assert([11, 12, 20, 21, 23, 24, 25, 30, 39].every((kind) => kinds.has(kind)));
+          const inserts = new Set();
           const motors = new Set();
           const id = name - 272;
           const floorEdges = new Map(),
@@ -946,6 +947,14 @@ for (let batch = 0; batch < 64; batch++) {
           const reach = 0.5 * wheelbases[id];
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
+            // Both bumper returns pick up spray, including the 601's
+            // rubber end caps and the Escort's chrome blades.
+            if (
+              ((trait >>> 16) & 255) === 39 &&
+              Math.abs(points[j]) > 0.6 &&
+              Math.abs(points[j + 2]) > reach + 0.18
+            )
+              inserts.add((points[j] < 0 ? 1 : 0) + (points[j + 2] < 0 ? 2 : 0));
             if (((trait >>> 16) & 255) === 25) {
               const slot = trait >>> 24;
               motors.add(slot);
@@ -981,6 +990,7 @@ for (let batch = 0; batch < 64; batch++) {
           assert.equal(floorEdges.size, 2);
           assert.deepEqual(kickEdges, floorEdges);
           const rear = [272, 274, 276].includes(words[i + 2]);
+          assert.equal(inserts.size, 4);
           assert.deepEqual(motors, new Set(rear ? [0, 255, 128] : [0, 255]));
           assert.equal(rearEdges[name - 272].length >= 4, rear);
         }
