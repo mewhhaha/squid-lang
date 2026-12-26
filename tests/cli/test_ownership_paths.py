@@ -15,6 +15,7 @@ GUARDS = (FIXTURES / "ownership_guards.sq").read_text()
 FIELD_RANGES = (FIXTURES / "ownership_field_ranges.sq").read_text()
 NESTED = (FIXTURES / "ownership_nested.sq").read_text()
 MULTIPLE = (FIXTURES / "ownership_multiple.sq").read_text()
+OBSERVATIONS = (FIXTURES / "ownership_observations.sq").read_text()
 RANGES = (FIXTURES / "ownership_ranges.sq").read_text()
 
 
@@ -38,6 +39,91 @@ class OwnershipPaths(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout.splitlines()[0])["code"], rejected)
         else:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_read_before_receiver_transfer(self):
+        self.compile(OBSERVATIONS)
+        for entry in ("run", "local", "field", "scalar", "callback"):
+            with self.subTest(entry=entry):
+                expected = "7"
+                if entry == "callback":
+                    expected = "9"
+                self.assertEqual(cli("run", self.module, entry, "7"), expected)
+        for original, borrowed in (
+            ("@copy (store.rows.at index)", "store.rows.at index"),
+            ("x.append (@copy value)", "x.append value"),
+            ("(grow #[n]).at 1", "((grow #[#[n]]).at 1).at 0"),
+        ):
+            with self.subTest(borrowed=borrowed):
+                self.compile(OBSERVATIONS.replace(original, borrowed), "own_argument")
+
+    def test_copy_of_a_view_or_capture_still_borrows_the_receiver(self):
+        template = """type Box is data = $Box { values: #[U32] }
+func Box.extract (box: Box): TYPE => GET
+func Box.change (box: own Box) -> (arg: TYPE): U32 =>
+  box.values[0] := 12u32
+  return READ
+func change (x: own Box) =>
+  BODY
+io run (n: U32): U32 => change ($Box { values: #[n] })
+"""
+        for ty, get, read in (
+            ("{ part: &[U32] }", "{ part: &box.values[..] }", "arg.part.at 0"),
+            ("(U32 -> U32)", "func i => box.values.at i", "arg 0"),
+        ):
+            source = template.replace("TYPE", ty).replace("GET", get).replace("READ", read)
+            for body in ("return x.change x.extract", "return x.change (@copy x.extract)",
+                         "let value = x.extract\n  return x.change value"):
+                with self.subTest(ty=ty, body=body):
+                    self.compile(source.replace("BODY", body), "own_argument")
+
+    def test_indexed_writes_follow_generic_calls(self):
+        template = """type Box a is data = $Box { rows: #[a], saved: a }
+func Box.absorb (box: own (Box a)) -> (row: a) =>
+  box.rows := self.push row
+  return box
+func identity value => value
+func unbox record => record.row
+func first rows => rows.at 0
+func change (own row) =>
+  if row.length == 0: return row
+  row[0] := 12u32
+  return row
+func forward (own row) => change row
+func append (x: own (Box a)) =>
+  let value = @copy x.saved
+  let z = x.absorb ARG
+  if z.rows.length < 2: return 0
+  z.rows[1] := forward self
+  return value.at 0
+io run (n: U32): U32 => append ($Box { rows: #[#[n]], saved: #[n] })
+"""
+        for expr in ("value", "(identity value)", "(unbox { row: value })", "(first #[value])"):
+            with self.subTest(expr=expr):
+                self.compile(template.replace("ARG", expr), "own_argument")
+        self.compile(template.replace("ARG", "(@copy value)"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "7")
+
+    def test_scalar_and_view_arguments_alongside_an_owner(self):
+        template = """type Box a is data = $Box { items: a }
+type Counter is data = $Counter { digits: #[U32] }
+func Counter.read (c: Counter) => GET
+func consume (own x) -> (value: TYPE) =>
+  if x.items.digits.length == 0: return 0
+  x.items.digits[0] := 12u32
+  return RESULT
+func work (own x) -> rec =>
+  let k = x.items.read
+  return rec.emit (own x) k
+io run (n: U32): U32 => work ($Box { items: $Counter { digits: #[n] } }) { emit: consume }
+"""
+        for ty, get, read, rejected in (
+            ("U32", "c.digits.length", "value", None),
+            ("&[U32]", "&c.digits[..]", "value.at 0", "own_argument"),
+        ):
+            source = template.replace("TYPE", ty).replace("GET", get).replace("RESULT", read)
+            self.compile(source, rejected)
+            if rejected is None:
+                self.assertEqual(cli("run", self.module, "run", "7"), "1")
 
     def test_generic_element_moves_are_path_sensitive(self):
         template = """type Bin a is data = $Bin { rows: #[a] }
@@ -692,7 +778,8 @@ io size (n: U32): U32 =>
                 ("return (ROW).push 9u32", "own_argument"),
                 ("return grow (ROW)", "own_argument"),
                 ("let row = ROW\n  return grow row", "own_argument"),
-                ("let row = ROW\n  row[0] := 9u32\n  return row", "aliased_update"),
+                ("let row = ROW\n  row[0] := 9u32\n  return row",
+                 "own_argument" if accessor in ("(pack rows).items", "(gather rows).at 0") else "aliased_update"),
             ]:
                 with self.subTest(accessor=accessor, body=body):
                     self.compile(source.replace("BODY", body.replace("ROW", accessor)), error)
@@ -925,7 +1012,7 @@ io run (n: U32): U32 =>
             with self.subTest(expression=expression):
                 self.compile(source.replace("ROW", expression), "lent_result_value")
         self.compile(source.replace("func edit", "func holder () => { identity: func v => v }\nfunc edit")
-                     .replace("ROW", "(holder ()).identity x"), "result_not_owned")
+                     .replace("ROW", "(holder ()).identity x"), "lent_result_value")
         self.compile(source.replace("let value = ROW",
                                     "let mine = x.copy\n  let f = func () => mine\n  let value = f ()"),
                      "result_not_owned")
