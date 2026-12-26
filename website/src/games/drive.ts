@@ -364,7 +364,7 @@ class Painter {
       const buffer = gl.createBuffer();
       gl.bindVertexArray(array);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      let pieces = 2;
+      let pieces = name === "puffs" ? 3 : 2;
       if (name === "flat" || name === "instruments") pieces = 4;
       for (let i = 0; i < pieces; i++) {
         gl.enableVertexAttribArray(i);
@@ -681,7 +681,7 @@ class Painter {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
     if (!kept) return;
-    kept.count = words.length / 8;
+    kept.count = words.length / (name === "puffs" ? 12 : 8);
     if (name === "flat" || name === "instruments") kept.count /= 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);

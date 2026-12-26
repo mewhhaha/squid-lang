@@ -41,7 +41,15 @@ Each tyre combines longitudinal slip and slip angle under a shared grip
 limit. Spring compression, damping, wheel speed and torque react to the same
 surface. [circuit.sq](circuit.sq) samples the course, banking, pace notes and
 the main puddles. [land.sq](land.sq) builds a road mesh from that profile.
-The finer gravel, water ripples and individual stones are visual details.
+Surface grip and the wheel wake change through the ruts, puddles and turf.
+[spray.sq](spray.sq) throws stones, soil and water from each loaded wheel.
+They land on the road profile, while dust and mist slow in the air. Fine
+gravel, ripples and the individual stones are visual details.
+
+The opponents steer, brake and accelerate through the same tyre model.
+They choose a passing side, hold it while the cars overlap, and reduce
+their corner speed to leave a lane free. Driver pace targets differ. The
+race has no catch-up boost or scripted finish.
 
 ## Materials
 

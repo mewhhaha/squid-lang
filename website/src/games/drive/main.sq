@@ -20,6 +20,7 @@ import * as pictures from "./pictures"
 import * as plants from "./plants"
 import * as shape from "./shape"
 import * as rain from "./rain"
+import * as wake from "./spray"
 import * as sound from "./sound"
 import * as trackside from "./trackside"
 
@@ -29,7 +30,7 @@ const a_picture: U32 = 2    // name, width, height, pixels
 const a_herd: U32 = 3       // name, four numbers for each that stands there
 const the_draws: U32 = 4    // program, mesh, herd, model, where it shows, colour, colour, brake light
 const the_models: U32 = 5   // two matrices of twelve numbers: now and a frame ago
-const the_puffs: U32 = 6
+const the_puffs: U32 = 6    // position/size, kind/opacity/spin/age and velocity/seed
 const the_skids: U32 = 7
 const the_flat: U32 = 8
 const the_voice: U32 = 9
@@ -77,9 +78,7 @@ const stretch: U32 = 24
 @[derive(Eq)]
 type Mode is data = $Title | $Lights | $Racing | $Home
 
-type Puff is data = $Puff { x: F32, y: F32, z: F32, vx: F32, vy: F32, vz: F32, size: F32, grow: F32, kind: F32, dark: F32, turn: F32, age: F32, life: F32 }
-
-type Skid is data = $Skid { x: F32, y: F32, z: F32, ax: F32, az: F32, dark: F32, along: F32, joined: Bool }
+type Skid is data = $Skid { foot: Vec3, across: Vec3, dark: F32, along: F32, previous: U32 }
 
 type Eye is data = $Eye { place: Vec3, to: Vec3, lens: F32, cut: Bool }
 
@@ -92,9 +91,10 @@ type State is data = $State {
   flock: #[U32],
   cars: #[motion.Car],
   poses: #[F32],
-  puffs: #[Puff],
+  wake: wake.Wake,
   skids: #[Skid],
   skid_next: U32,
+  tracks: #[U32],
   skids_moved: Bool,
   sound: sound.Sound,
   screen: rain.Screen,
@@ -124,7 +124,7 @@ func begin (seed: U32): State =>
     loaded: 0,
     road,
     hills: $land.Land { heights: #[], shade: #[], far: #[] },
-    firs: #[], flock: #[], cars: #[], poses: #[], puffs: #[], skids: #[],
+    firs: #[], flock: #[], cars: #[], poses: #[], wake: wake.clear seed, skids: #[], tracks: #[],
     skid_next: 0, skids_moved: false,
     sound: sound.tune (), screen: rain.empty seed,
     mode: $Title,
@@ -259,13 +259,13 @@ func line_up (state: own State): State =>
     let left = if (slot & 1) == 0 then 1.45 else -1.45
     let nerve = if n == 0 then 0.975 else 0.891 - 0.014 * U32.to_f32 (n - 1)
     let car = motion.put state.road (143.0 - 5.2 * U32.to_f32 slot) left nerve (fleet.spec n)
-    let lanes = #[0.0, 0.0, 0.9, -0.8, 0.5, -0.4]
-    let racer = @copy car
-    racer.lane := at lanes n
-    cars := self.push racer
+    cars := self.push car
   state.cars := cars
   state.poses := #[]
-  state.puffs := #[]
+  state.wake := wake.clear state.dice
+  state.skids := #[]
+  state.tracks := Array.create (4 * fleet.count) 0xffffffff
+  state.skid_next := 0
   state.lap := 0
   state.lap_began := 0.0
   state.last := 0.0
@@ -379,99 +379,81 @@ func watch (state: own State): State =>
   state.eye.lens := clamp 0.10 0.62 (3.0 / max 1.0 far)
   return state
 
-// --- Smoke, spray and rubber ---
+// --- Water, gravel and tyre tracks ---
+
+const track_capacity: U32 = 768
 
 func mess (state: own State) -> (dt: F32): State =>
-  let kept: #[Puff] = Array.with_capacity 220
-  for p in state.puffs:
-    if p.age + dt < p.life:
-      let q = @copy p
-      let slow = fade 1.6 dt
-      q.x := self + p.vx * dt
-      q.y := self + p.vy * dt
-      q.z := self + p.vz * dt
-      q.vx := self * slow
-      q.vy := self * slow + 0.25 * dt
-      q.vz := self * slow
-      q.size := self + p.grow * dt
-      q.age := self + dt
-      q.turn := self + 0.3 * dt
-      kept := self.push q
-  state.skids_moved := false
+  state.wake := wake.advance self state.road dt
+  state.skids_moved := state.since <= dt
   for i in 0..state.cars.length:
-    if i < state.cars.length:
-      let car = state.cars[i]
-      let t = turn_of car
-      let speed = car.speed
-      for side in 0u32..2u32:
-        let wheel = if side == 0 then car.c else car.d
-        let way = if side == 0 then 1.0 else -1.0
-        let foot = vec car.x car.y car.z + t.left * (car.chassis.rear * way) - t.ahead * (car.chassis.wheelbase * car.chassis.front)
-        state.dice := self * 1664525 + 1013904223
-        let roll = chance state.dice i
-        let hot = wheel.slip > 1.25 and wheel.slide > 3.5 and wheel.load > 300.0
-        let grassy = wheel.turf > 0.5
-        let dusty = grassy and speed > 6.0 and wheel.load > 0.0
-        let wet = speed > 9.0 and not grassy and wheel.load > 0.0
-        if kept.length < 200 and ((hot and roll < 0.8) or (dusty and roll < 0.55) or (wet and roll < 0.18 + wheel.water * 0.78)):
-          let kind = if dusty then 2.0 else if hot then 0.0 else 1.0
-          let r2 = chance state.dice 7
-          let r3 = chance state.dice 8
-          let drag = if hot then 0.25 else 0.62
-          kept := self.push ($Puff {
-            x: foot.x + (r2 - 0.5) * 0.3, y: car.y + 0.10, z: foot.z + (r3 - 0.5) * 0.3,
-            vx: car.vx * drag + (r2 - 0.5) * 2.0, vy: 0.5 + r3 * 1.2, vz: car.vz * drag + (r3 - 0.5) * 2.0,
-            size: if hot then 0.30 else 0.22, grow: if hot then 1.9 else 1.25,
-            kind, dark: if hot then 0.34 else if dusty then 0.40 else 0.045 + 0.0011 * speed + wheel.water * 0.16,
-            turn: roll * 6.0, age: 0.0, life: if hot then 1.7 else 0.75,
-          })
-        // Rubber stays on the road. Marks go round in a ring of five hundred.
-        let mark = clamp 0.0 1.0 ((wheel.slip - 1.10) * 1.4) * (if wheel.load > 300.0 and speed > 2.0 and not grassy then 1.0 else 0.0)
-        if i == 0 and (state.frame % 2 == side):
-          let last = if state.skids.length == 0 then 0u32 else (state.skid_next + 498) % 500
-          let was = if last < state.skids.length then state.skids[last].dark else 0.0
-          if mark > 0.05 or was > 0.0:
-            let made = $Skid {
-              x: foot.x, y: circuit.height state.road (circuit.locate_near state.road car.spot.index foot.x foot.z) + 0.012, z: foot.z,
-              ax: t.left.x, az: t.left.z, dark: mark * 0.75, along: car.gone, joined: was > 0.0 or mark > 0.05,
-            }
-            let next = state.skid_next
-            if next < state.skids.length:
-              state.skids[next] := made
-            else:
-              state.skids := self.push made
-            state.skid_next := (next + 1) % 500
-            state.skids_moved := true
-  state.puffs := kept
+    let car = state.cars[i]
+    let t = turn_of car
+    let nearby = (vec car.x car.y car.z - state.eye.place).length < 82.0
+    if nearby:
+      for n in 0u32..4u32:
+        let tyre = if n == 0 then car.a else if n == 1 then car.b else if n == 2 then car.c else car.d
+        let key = i * 4 + n
+        let side = if (n & 1) == 0 then 1.0 else -1.0
+        let x = (if n < 2 then car.chassis.track else car.chassis.rear) * side
+        let z = car.chassis.wheelbase * ((if n < 2 then 1.0 else 0.0) - car.chassis.front)
+        let hub = vec car.x car.y car.z + t.left * x + t.ahead * z
+        let bed = circuit.locate_near state.road car.spot.index hub.x hub.z
+        let foot = vec hub.x (circuit.height state.road bed + 0.011) hub.z
+        let (s,c) = sin_cos (if n < 2 then motion.steering car.steer x car.chassis.wheelbase else 0.0)
+        let ahead = t.ahead * c + t.left * s
+        let left = t.left * c - t.ahead * s
+        state.wake := wake.wheel self car tyre key foot ahead left dt
+        // Every contact has its own chain of marks. A chain stops at
+        // recovery or lift-off. An overwritten ring entry is never reused.
+        let slip = smoothstep 0.33 1.34 tyre.slip
+        let trace = if n >= 2 then 0.12 + 0.16 * tyre.water else 0.0
+        let mark = min 0.84 (trace + slip * 0.61) * (1.0 - tyre.turf * 0.85)
+        if key < state.tracks.length:
+          let end = state.tracks[key]
+          let next = state.skid_next
+          let last = end % track_capacity
+          if tyre.load < 200.0 or car.speed < 1.0 or mark < 0.041:
+            state.tracks[key] := 0xffffffff
+          else:
+            let distance = if end < next and next - end < track_capacity and last < state.skids.length then (foot - state.skids[last].foot).length else 99.0
+            if distance > 0.65:
+              let made = $Skid {
+                foot, across: left * (car.chassis.tyre * 0.64), dark: mark, along: car.gone,
+                previous: if distance < 3.9 then end else 0xffffffff,
+              }
+              let slot = next % track_capacity
+              if slot < state.skids.length:
+                state.skids[slot] := made
+              else:
+                state.skids := self.push made
+              state.tracks[key] := next
+              state.skid_next := next + 1
+              state.skids_moved := true
   return state
 
 func skid_words (skids: #[Skid]) -> (next: U32): #[U32] =>
   let out: #[U32] = Array.with_capacity (skids.length * 48)
-  let n = skids.length
-  for i in 0..n:
-    let j = (i + 2) % max 1 n
-    // Left and right marks take turns, so the one before is two back.
-    if j < n and i < n and j != (next % max 1 n) and j != ((next + 1) % max 1 n):
-      let p = skids[i]
-      let q = skids[j]
-      let dx = q.x - p.x
-      let dz = q.z - p.z
-      if (p.dark > 0.0 or q.dark > 0.0) and dx * dx + dz * dz < 25.0:
-        let put_down = (func (out: own #[U32]) -> (s: Skid) -> (way: F32): #[U32] =>
-          out := self.push (F32.to_bits (s.x + s.ax * way * 0.15))
-          out := self.push (F32.to_bits s.y)
-          out := self.push (F32.to_bits (s.z + s.az * way * 0.15))
-          out := self.push (F32.to_bits s.dark)
-          out := self.push (F32.to_bits way)
-          out := self.push (F32.to_bits s.along)
-          out := self.push 0
-          return out.push 0)
-        out := put_down self p 1.0
-        out := put_down self p (-1.0)
-        out := put_down self q 1.0
-        out := put_down self q 1.0
-        out := put_down self p (-1.0)
-        out := put_down self q (-1.0)
+  for q in skids:
+    let last = q.previous % track_capacity
+    if q.previous < next and next - q.previous <= track_capacity and last < skids.length:
+      let p = skids[last]
+      let put_down = (func (v: own #[U32]) -> (s: Skid) -> (way: F32): #[U32] =>
+        let edge = s.foot + s.across * way
+        v := self.push (F32.to_bits edge.x)
+        v := self.push (F32.to_bits edge.y)
+        v := self.push (F32.to_bits edge.z)
+        v := self.push (F32.to_bits s.dark)
+        v := self.push (F32.to_bits way)
+        v := self.push (F32.to_bits s.along)
+        v := self.push 0
+        return v.push 0)
+      out := put_down self p 1.0
+      out := put_down self p (-1.0)
+      out := put_down self q 1.0
+      out := put_down self q 1.0
+      out := put_down self p (-1.0)
+      out := put_down self q (-1.0)
   return out
 
 // --- The race ---
@@ -539,33 +521,12 @@ func race (state: own State) -> (told: Told): State =>
   let cars = @copy state.cars
   for i in 0..cars.length:
     let car = cars[i]
-    let hands = if waiting then idle
-      else if i == 0 and mine then hands_of told car
-      else motion.judge state.road car
-    // Keep out of the back of whoever is in front: move over, or lift.
-    let lane = car.lane
-    let gas = hands.gas
-    let brake = hands.brake
-    if i > 0 or not mine:
-      let wish = if i == 0 then 0.0 else at #[0.0, 0.0, 0.9, -0.8, 0.5, -0.4] i
-      for j in 0..cars.length:
-        if j != i:
-          let other = cars[j]
-          let gap = other.gone - car.gone
-          let beside = other.spot.left - car.spot.left
-          if gap > 0.5 and gap < 8.0 + car.speed * 0.35 and abs beside < 2.4:
-            wish := if other.spot.left > 0.0 then other.spot.left - 3.4 else other.spot.left + 3.4
-            if gap < 7.0 and abs beside < 1.9 and car.speed > other.speed - 1.0:
-              gas := 0.0
-              brake := max self 0.25
-      let line_here = circuit.between state.road state.road.line car.spot
-      let aim = if wish == 0.0 or abs wish < 1.0 then wish else wish - line_here
-      lane := self + clamp (-2.6 * dt) (2.6 * dt) (aim - self)
-    let held_by = $motion.Hands { steer: hands.steer, gas, brake, lock: hands.lock }
-    let now = motion.drive state.road car held_by dt
-    let kept = @copy now
-    kept.lane := lane
-    cars[i] := kept
+    if waiting:
+      cars[i] := motion.drive state.road car idle dt
+    else if i == 0 and mine:
+      cars[i] := motion.drive state.road car (hands_of told car) dt
+    else:
+      cars[i] := motion.follow state.road state.cars i car dt
   for i in 0..cars.length:
     for j in i + 1..cars.length:
       if i < cars.length and j < cars.length:
@@ -579,6 +540,9 @@ func race (state: own State) -> (told: Told): State =>
     let set = @copy fresh
     set.gone := gone
     cars[0] := set
+    for j in 0u32..4u32:
+      if j < state.tracks.length:
+        state.tracks[j] := 0xffffffff
     state.eye.cut := true
   state.cars := cars
   if mine and state.cars.length > 0:
@@ -910,12 +874,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   out := parcel self the_lights (numbers lamps)
   out := send_herd self near_woods (close_trees state.firs view.place)
   out := parcel self the_draws (draws state view)
-  let smoke: #[U32] = Array.with_capacity 1800
-  for p in state.puffs:
-    let t = p.age / p.life
-    for value in #[p.x, p.y, p.z, p.size, p.kind, p.dark * min 1.0 (t * 8.0) * (1.0 - t) * (1.0 - t), p.turn, t]:
-      smoke := self.push (F32.to_bits value)
-  out := parcel self the_puffs smoke
+  out := parcel self the_puffs (numbers (wake.describe state.wake))
   if state.skids_moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))

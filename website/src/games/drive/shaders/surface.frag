@@ -81,9 +81,9 @@ void ground(inout Skin s, vec3 w, float far) {
 // A crown, two wheel paths and the ragged, stony shoulders of a logging
 // road. Project the larger texture in world space so the repeats never
 // line up with the finer texture, which follows the bends.
-void gravel(inout Skin s, vec3 w, float left, float along, float line_at, float far) {
+void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float far) {
   vec4 cloud = texture(clouds, w.xz * 0.033);
-  vec4 broken = texture(clouds, vec2(left * 0.53, along * 0.071));
+  vec4 broken = texture(clouds, vec2(left * 0.53, lap * 289.0));
   float side = abs(left);
   float margin = side + 0.69 * (cloud.b - 0.5) + 0.51 * (broken.b - 0.5);
   float verge = smoothstep(3.14, 4.12, margin);
@@ -91,7 +91,7 @@ void gravel(inout Skin s, vec3 w, float left, float along, float line_at, float 
   float path = abs(left - line_at * 0.69 + (broken.g - 0.5) * 0.15);
   float tracks = 1.0 - smoothstep(0.04, 0.42, abs(path - 0.73));
   float worn = clamp(0.82 * tracks + 0.35 * rut, 0.0, 1.0);
-  vec2 fine = vec2(left, -along) / 3.15;
+  vec2 fine = vec2(left / 3.15, -lap * 1294.0);
   vec2 wide = w.xz * 0.173;
   vec3 stones = albedo(fine, 0.0);
   vec3 relief = material(fine, 1.0);
@@ -106,7 +106,8 @@ void gravel(inout Skin s, vec3 w, float left, float along, float line_at, float 
   vec2 tilt = (relief.rg - 0.5) * (0.48 + 0.57 * grit) + (pebble.rg - 0.5) * 0.43;
 
   // Match circuit.water at tyre scale. Small stones stand proud of the film.
-  float hollow = sin(along * 0.19 + left * 0.75) + sin(along * 0.061 - left * 1.65) + rut * 0.45;
+  float phase = lap * 2.0 * PI;
+  float hollow = sin(phase * 123.0 + left * 0.75) + sin(phase * 40.0 - left * 1.65) + rut * 0.45;
   float water = hollow + (broken.g - 0.5) * 0.73 + (0.8 - relief.b) * 0.61;
   float pool = smoothstep(1.08, 1.40, water) * mood.x;
   float damp = smoothstep(-0.49, 1.04, water + 0.72 * worn) * mood.x;

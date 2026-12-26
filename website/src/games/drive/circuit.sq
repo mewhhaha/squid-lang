@@ -157,8 +157,9 @@ func tighten (x: #[F32]) -> (z: #[F32]) -> (ax: #[F32]) -> (az: #[F32]): #[F32] 
   return smooth fine 3 6
 
 // How hard the tyres can push sideways, in metres per second squared.
-pub const grip: F32 = 7.4
-const braking: F32 = 6.0
+// Leave some traction for braking while turning on the loose surface.
+const grip: F32 = 7.0
+const braking: F32 = 5.1
 
 func paced (x: #[F32]) -> (z: #[F32]) -> (ax: #[F32]) -> (az: #[F32]) -> (line: #[F32]) -> (step: F32): #[F32] =>
   let n = x.length
@@ -315,24 +316,30 @@ pub func find (road: Circuit) -> (x: F32) -> (z: F32): Spot =>
 
 // A crowned logging road with shallow wheel ruts. The shoulders drain
 // into a ditch and the banks climb again beyond the guardrail.
-pub func profile (left: F32) -> (bank: F32) -> (along: F32): F32 =>
+func profile (left: F32) -> (bank: F32) -> (phase: F32): F32 =>
   let side = abs left
   let width = min side half
   let tilt = clamp (-5.0) 5.0 left * bank
   let crown = 0.0 - width * width * 0.0038
-  let rut = (1.0 - smoothstep 0.07 0.52 (abs (side - 0.72))) * (0.014 + 0.005 * sin (along * 0.45))
-  let chop = sin (along * 0.83 + left * 0.42) * 0.006 + sin (along * 0.39 - left * 1.7) * 0.008
+  let rut = (1.0 - smoothstep 0.07 0.52 (abs (side - 0.72))) * (0.014 + 0.005 * sin (phase * 292.0))
+  let chop = sin (phase * 538.0 + left * 0.42) * 0.006 + sin (phase * 253.0 - left * 1.7) * 0.008
   let ditch = 0.135 * smoothstep (half + 0.12) (half + 1.22) side
-  let bank_height = 1.7 + 1.20 * sin (along * 0.043 + left * 0.11) + 0.95 * sin (along * 0.018 - left * 0.21)
+  let bank_height = 1.7 + 1.20 * sin (phase * 28.0 + left * 0.11) + 0.95 * sin (phase * 12.0 - left * 0.21)
   return tilt + crown + chop - rut - ditch + bank_height * smoothstep 4.65 8.90 side
 
 pub func height (road: Circuit) -> (spot: Spot): F32 =>
-  return between road road.y spot + profile spot.left (between road road.bank spot) spot.along
+  // Use whole cycles around the loop. The elevation and its derivative
+  // match where the final strip meets the first, even in the outer ditch.
+  let phase = spot.along * 6.2831853 / road.length
+  return between road road.y spot + profile spot.left (between road road.bank spot) phase
 
-pub func place (road: Circuit) -> (along: F32) -> (left: F32): Vec3 =>
+pub func offset (road: Circuit) -> (along: F32) -> (left: F32): Spot =>
   let far = wrap road.length along / road.step
   let index = F32.to_u32 far % road.count
-  let spot = $Spot { along, left, index, part: far - floor far }
+  return $Spot { along, left, index, part: far - floor far }
+
+pub func place (road: Circuit) -> (along: F32) -> (left: F32): Vec3 =>
+  let spot = offset road along left
   return $Vec3 {
     x: between road road.x spot + between road road.ahead_z spot * left,
     y: height road spot,
@@ -340,7 +347,8 @@ pub func place (road: Circuit) -> (along: F32) -> (left: F32): Vec3 =>
   }
 
 // Match the road material's depressions, including the two worn ruts.
-pub func water (spot: Spot): F32 =>
-  let hollow = sin (spot.along * 0.19 + spot.left * 0.75) + sin (spot.along * 0.061 - spot.left * 1.65)
+pub func water (spot: Spot) -> (length: F32): F32 =>
+  let phase = spot.along * 6.2831853 / length
+  let hollow = sin (phase * 123.0 + spot.left * 0.75) + sin (phase * 40.0 - spot.left * 1.65)
   let rut = 1.0 - smoothstep 0.06 0.40 (abs (abs spot.left - 0.72))
   return smoothstep 0.86 1.65 (hollow + rut * 0.45)

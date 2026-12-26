@@ -262,7 +262,7 @@ pub func strip (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps
       let r = ground road land along (left - 0.08)
       let sunk = if abs left > 15.0 then 2.8 else 0.0
       let here_made = $shape.Stuff { tint: made.tint | worn, trait: made.trait }
-      out := corner self (vec p.x (p.y - sunk) p.z) (ahead.cross (l - r)) left along here_made
+      out := corner self (vec p.x (p.y - sunk) p.z) (ahead.cross (l - r)) left (U32.to_f32 (first + n) / U32.to_f32 road.count) here_made
   return shape.weave out 0 (steps + 1) rows.length true
 
 const beam: #[F32] = #[

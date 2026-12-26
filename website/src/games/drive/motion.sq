@@ -124,7 +124,7 @@ pub func steering (angle: F32) -> (offset: F32) -> (base: F32): F32 =>
 
 // Travel is measured from the loaded ride height. The rubber stop stiffens
 // the last two centimetres. At full droop the wheel leaves the ground.
-func squeeze (w: own Wheel) -> (chassis: Chassis) -> (spot: circuit.Spot) -> (share: F32) -> (travel: F32) -> (dt: F32): Wheel =>
+func squeeze (w: own Wheel) -> (chassis: Chassis) -> (spot: circuit.Spot) -> (length: F32) -> (share: F32) -> (travel: F32) -> (dt: F32): Wheel =>
   let weight = (chassis.mass + 75.0) * gravity * 0.5 * share
   let rest = weight / chassis.spring
   let press = max (0.0 - rest) travel
@@ -133,7 +133,7 @@ func squeeze (w: own Wheel) -> (chassis: Chassis) -> (spot: circuit.Spot) -> (sh
   w.press := press
   w.load := if press > 0.0 - rest then clamp 0.0 18000.0 force else 0.0
   w.turf := smoothstep (circuit.half - 0.15) (circuit.half + 0.8) (abs spot.left)
-  w.water := circuit.water spot * (1.0 - w.turf)
+  w.water := circuit.water spot length * (1.0 - w.turf)
   return w
 
 // A 240th of a second.
@@ -159,7 +159,7 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
     let point = contact z x
     let travel = circuit.height road point - (car.y + car.pitch * z + car.lean * x)
     let share = if z > 0.0 then setup.front else 1.0 - setup.front
-    return squeeze (@copy w) setup point share travel dt)
+    return squeeze (@copy w) setup point road.length share travel dt)
   let a = hang car.a front track
   let b = hang car.b front (-track)
   let c = hang car.c (-rear) back
@@ -322,8 +322,11 @@ pub func judge (road: circuit.Circuit) -> (car: Car): Hands =>
   let speed = car.speed
   let look = 5.0 + speed * 0.42
   let far = car.spot.along + look
-  let aim_spot = $circuit.Spot { along: far, left: 0.0, index: F32.to_u32 (wrap road.length far / road.step) % road.count, part: 0.0 }
-  let wish = clamp (1.0 - circuit.half) (circuit.half - 1.0) (circuit.between road road.line aim_spot + car.lane)
+  let aim_spot = circuit.offset road far 0.0
+  // With another car alongside, use only a fraction of the full road
+  // width to straighten the corner. Both drivers follow parallel arcs.
+  let line = circuit.between road road.line aim_spot
+  let wish = line * (1.0 - abs car.lane * 0.44) + car.lane
   let aim = circuit.place road far wish
   let (sy, cy) = sin_cos car.yaw
   let dx = aim.x - car.x
@@ -332,9 +335,10 @@ pub func judge (road: circuit.Circuit) -> (car: Car): Hands =>
   let left = dx * cy - dz * sy
   let reach = max 4.0 (forth * forth + left * left)
   let slide = if speed > 5.0 then (car.vx * cy - car.vz * sy) / speed else 0.0
-  let steer = clamp (-0.5) 0.5 (2.0 * car.chassis.wheelbase * left / reach * (1.0 + speed * speed * 0.00042) + slide * 0.55 - car.yawing * 0.012)
-  let ahead = $circuit.Spot { along: far, left: 0.0, index: F32.to_u32 (wrap road.length (car.spot.along + speed * 0.12) / road.step) % road.count, part: 0.0 }
-  let want = circuit.between road road.pace ahead * car.nerve
+  let steer = clamp (-0.5) 0.5 (2.0 * car.chassis.wheelbase * left / reach * (1.0 + speed * speed * 0.00042) + slide * 0.25 - car.yawing * 0.012)
+  let ahead = circuit.offset road (car.spot.along + speed * 0.32) 0.0
+  // Two abreast, a tighter radius leaves less spare grip for braking.
+  let want = circuit.between road road.pace ahead * car.nerve * (1.0 - 0.079 * abs car.lane)
   let gap = want - speed
   return $Hands {
     steer,
@@ -342,6 +346,37 @@ pub func judge (road: circuit.Circuit) -> (car: Car): Hands =>
     brake: clamp 0.0 1.0 ((0.0 - gap - 0.4) * 0.32),
     lock: false,
   }
+
+// Make every decision from the same snapshot of the field.
+pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: Car) -> (dt: F32): Car =>
+  let hands = judge road car
+  // Keep the side we picked until the whole car is clear. Also
+  // leave room for a faster driver coming up from behind.
+  let nearest = 100.0
+  let wish = 0.0
+  for j in 0..cars.length:
+    if j != i:
+      let other = cars[j]
+      let half = road.length * 0.5
+      let gap = wrap road.length (other.gone - car.gone + half) - half
+      let closing = car.speed - other.speed
+      let alongside = abs gap
+      let catch = if gap >= 0.0 then closing else 0.0 - closing
+      let range = 8.0 + min 5.0 (car.speed * 0.19) + clamp (-2.0) 10.0 (catch * 1.35)
+      let beside = car.spot.left - other.spot.left
+      if alongside < range and alongside < nearest:
+        nearest := alongside
+        let bias = car.lane - other.lane
+        let side = if abs bias > 0.3 then bias else if abs beside > 0.55 then beside else if i < j then -1.0 else 1.0
+        wish := if side > 0.0 then 1.2 else -1.2
+      // Allow time to move across before we reach their bumper.
+      if gap > 0.0 and gap < 5.2 + max 0.0 closing * 0.78 and abs beside < 1.95 and closing > -0.25:
+        hands.gas := 0.0
+        hands.brake := max self (clamp 0.05 1.0 (0.18 * closing + (4.8 - gap) * 0.4))
+  let lane = car.lane + clamp (-1.75 * dt) (1.75 * dt) (wish - car.lane)
+  let now = drive road car hands dt
+  now.lane := lane
+  return now
 
 // A shove at one end of a car, `lever` ahead of its middle.
 func shoved (car: own Car) -> (dx: F32) -> (dz: F32) -> (kick: F32) -> (over: F32) -> (lever: F32): Car =>

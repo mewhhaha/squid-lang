@@ -1,17 +1,62 @@
-// Smoke, spray and dust. Eight numbers each: place, size, kind, strength, turn, age.
+// Suspended spray and larger particles under gravity. The centre moves
+// in world space. Project its velocity over the shutter interval so a
+// fast flung drop catches the headlight as a short streak.
 layout(location = 0) in vec4 a;
 layout(location = 1) in vec4 b;
+layout(location = 2) in vec4 velocity;
 uniform vec3 right;
 uniform vec3 up;
 out vec2 spot;
 out vec4 puff;
 out vec3 at;
+flat out vec3 shape;
+flat out vec3 lighting;
+
 void main() {
   vec2 c = vec2(gl_VertexID % 2, gl_VertexID / 2) * 2.0 - 1.0;
   spot = c;
   puff = b;
   float s = sin(b.z), k = cos(b.z);
-  vec2 q = mat2(k, s, -s, k) * c * a.w;
-  at = a.xyz - eye.xyz + right * q.x + up * q.y;
+  vec2 q = mat2(k,s,-s,k)*c;
+  vec3 center = a.xyz - eye.xyz;
+  float stretch = 1.0;
+  float area = 1.0;
+  float radius = a.w;
+  if (b.x > 2.5) {
+    vec4 here = lens_still * vec4(center,1);
+    vec4 last = lens_before * vec4(center-velocity.xyz*reach.w,1);
+    vec2 shift = here.xy/max(here.w,0.1) - last.xy/max(last.w,0.1);
+    vec2 move = shift * size.xy * 0.5;
+    float speed = length(move);
+    float pixels = a.w*size.y*0.86/max(0.1,here.w);
+    area = min(1.0,pixels*pixels * 1.83);
+    radius = max(radius,here.w/size.y*0.83);
+    if (speed>0.42) {
+      vec2 along = move/speed;
+      stretch = 1.0+min(5.5,speed*mood.z*0.39/max(pixels,1.0));
+      q = mat2(along,vec2(-along.y,along.x))*vec2(c.x*stretch,c.y);
+    }
+  }
+  at = center + (right*q.x+up*q.y)*radius;
+  shape = vec3(stretch,area,velocity.w);
+  // Light the suspended water from either side. Brake filaments put a
+  // faint red pool into the wake immediately behind the rear wheels.
+  vec3 light = vec3(0);
+  for (int i=0;i<6;i++) {
+    vec3 delta = a.xyz-cars[i].xyz;
+    float d2 = dot(delta,delta);
+    if (d2>900.0) continue;
+    vec3 axis = heading[i].xyz;
+    float z = dot(delta,axis);
+    vec3 off = delta-axis*z;
+    float back = max(0.0,-z-heading[i].w);
+    if (z>heading[i].w) {
+      vec2 extent = vec2((length(off.xz)-0.58)/(0.52+z*0.32),(off.y-0.64+z*0.034)/(0.21+z*0.112));
+      light += vec3(1.0,0.74,0.45)*exp(-dot(extent,extent)) * 12.0/(13.0+d2);
+    } else if (z < -heading[i].w+0.48) {
+      light += vec3(1.0,0.039,0.018) * (0.058+0.32*cars[i].w)/(0.37 + back*back + dot(off,off));
+    }
+  }
+  lighting = light;
   gl_Position = lens * vec4(at, 1.0);
 }
