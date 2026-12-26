@@ -359,20 +359,18 @@ void main() {
     s.stuff = kind == 3u ? 0.0 : 2.0;
   }
 #else
-  #ifndef OUTSIDE
-  // The driver sees only the bonnet. Keep the whole shell in shadow passes.
-  if (coat.w > 1.5 && local.z < 1.016) discard;
+  #ifdef BONNET
+  if (local.z < 1.016) discard;
   #endif
   #ifndef CUT_ONLY
   float far = length(at);
-  if (kind == 1u) ground(s, w, far);
-  else if (kind == 2u) gravel(s, w, skin.x, skin.y, sqrt(colour.r) * 12.0 - 6.0, far);
-  else if (kind == 3u) bodywork(s, local, normalize(face_local), extra > 0.5);
-  else if (kind == 5u) {
+  if (kind == 5u) {
     float ribs = 0.84 + 0.16 * sin(local.x * 524.0);
     s.glow = colour.rgb * extra * 40.0 * ribs;
     s.stuff = 4.0;
   }
+  #ifdef CAR
+  else if (kind == 3u) bodywork(s, local, normalize(face_local), extra > 0.5);
   else if (kind == 21u) {
     // Moulded lenses. Individual flutes dissolve into their mean
     // brightness before they become narrower than a pixel.
@@ -431,22 +429,6 @@ void main() {
     float label = wordmark(skin, min(7, int(extra*10.0+0.5)));
     s.tint = mix(vec3(0.008),vec3(0.74),label);
     s.stuff = 0.3;
-  }
-  else if (kind == 6u) { s.tint = texture(signs, skin).rgb; s.tint *= s.tint; }
-  else if (kind == 7u) {
-    vec2 a = texture(clouds, w.xz * 0.06 + eye.w * vec2(0.010, 0.006)).rg - texture(clouds, w.xz * 0.06 + eye.w * vec2(0.010, 0.006) + 0.013).rg;
-    vec2 b = texture(clouds, w.zx * 0.017 - eye.w * vec2(0.004, 0.003)).ba - texture(clouds, w.zx * 0.017 - eye.w * vec2(0.004, 0.003) + 0.013).ba;
-    float calm = 1.0 / (1.0 + far * 0.012);
-    s.n = normalize(vec3((a.x + b.x) * 0.55 * calm, 1.0, (a.y + b.y) * 0.55 * calm));
-    // Opposing capillary waves break up the reflection of the far bank.
-    vec2 wave = vec2(sin(dot(w.xz,vec2(0.8,2.1)) + eye.w * 1.4),
-                     cos(dot(w.xz,vec2(-1.6,0.5)) - eye.w));
-    s.n = normalize(s.n + vec3(wave.x,0.0,wave.y) * 0.034);
-    float bed = texture(chart, (w.xz + 1536.0) / 3072.0).r;
-    float shallow = 1.0 - smoothstep(0.0, 3.8, w.y - bed);
-    s.tint = mix(vec3(0.009,0.047,0.058), vec3(0.045,0.155,0.142), shallow);
-    s.rough = 0.08 + 0.09 * shallow;
-    s.stuff = 5.0;
   }
   else if (kind == 8u) {
     // Tread on top, ribs on the wall.
@@ -513,6 +495,25 @@ void main() {
     s.tint += vec3(0.068,0.126,0.165)*glint*glass;
     s.stuff = 0.53*glass;
   }
+  #else
+  else if (kind == 1u) ground(s, w, far);
+  else if (kind == 2u) gravel(s, w, skin.x, skin.y, sqrt(colour.r) * 12.0 - 6.0, far);
+  else if (kind == 6u) { s.tint = texture(signs, skin).rgb; s.tint *= s.tint; }
+  else if (kind == 7u) {
+    vec2 a = texture(clouds, w.xz * 0.06 + eye.w * vec2(0.010, 0.006)).rg - texture(clouds, w.xz * 0.06 + eye.w * vec2(0.010, 0.006) + 0.013).rg;
+    vec2 b = texture(clouds, w.zx * 0.017 - eye.w * vec2(0.004, 0.003)).ba - texture(clouds, w.zx * 0.017 - eye.w * vec2(0.004, 0.003) + 0.013).ba;
+    float calm = 1.0 / (1.0 + far * 0.012);
+    s.n = normalize(vec3((a.x + b.x) * 0.55 * calm, 1.0, (a.y + b.y) * 0.55 * calm));
+    // Opposing capillary waves break up the reflection of the far bank.
+    vec2 wave = vec2(sin(dot(w.xz,vec2(0.8,2.1)) + eye.w * 1.4),
+                     cos(dot(w.xz,vec2(-1.6,0.5)) - eye.w));
+    s.n = normalize(s.n + vec3(wave.x,0.0,wave.y) * 0.034);
+    float bed = texture(chart, (w.xz + 1536.0) / 3072.0).r;
+    float shallow = 1.0 - smoothstep(0.0, 3.8, w.y - bed);
+    s.tint = mix(vec3(0.009,0.047,0.058), vec3(0.045,0.155,0.142), shallow);
+    s.rough = 0.08 + 0.09 * shallow;
+    s.stuff = 5.0;
+  }
   else if (kind == 15u) {
     vec2 uv = skin + extra * 3.7;
     vec3 relief = material(uv, 5.0);
@@ -537,6 +538,7 @@ void main() {
       s.glow = mix(vec3(0.25, 16.0, 1.4), vec3(24.0, 0.15, 0.055), step(0.0, start_lights));
     }
   }
+  #endif
   else if (extra > 0.0) s.open = extra;
   #endif
 #endif

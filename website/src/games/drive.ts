@@ -289,7 +289,9 @@ type Draw = {
 };
 type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number; height: number };
 
-const KINDS = ["", "STAND LEAF", "STAND FAR", "STAND GRASS"];
+// Isolate the bonnet cutout. The undisturbed opaque surfaces can then
+// use early depth rejection before any of the material samples.
+const KINDS = ["", "STAND LEAF", "STAND FAR", "STAND GRASS", "CAR", "CAR BONNET"];
 
 /** Everything that talks to the graphics card. */
 class Painter {
@@ -316,6 +318,9 @@ class Painter {
   #mirrorAt: V3 = [0, 0, 0];
   #mirrorDone = 0;
   #shadowFrames: WebGLFramebuffer[] = [];
+  #shadowCentres: V3[] = [];
+  #lastLighting = new Float32Array(48);
+  #lastSkyTime = -1;
   #glow = new Float32Array(36);
   #gbuffer: Target | undefined;
   #paint: Target | undefined;
@@ -835,7 +840,7 @@ class Painter {
         // Building programs is slow the first time. Do it before anybody watches.
         () => KINDS.forEach((_, kind) => this.#surface(kind, "")),
         () => [0, 1, 2].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
-        () => [0, 2].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
+        () => [0, 2, 4].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("light", screen, light),
       );
       this.#skySteps.reverse();
@@ -1026,10 +1031,12 @@ class Painter {
       const mesh = this.#meshes.get(draw.mesh);
       const herd = draw.herd === NONE ? undefined : this.#herds.get(draw.herd);
       if (!mesh || (draw.herd !== NONE && !herd?.count)) continue;
+      const moving = draw.model !== NONE && (bit === SEEN || bit === MIRRORED);
+      const kind = moving ? (draw.brake > 1.5 ? 5 : 4) : draw.program;
       const program =
         bit === GLAZING
           ? this.#program("windows", solid, windowFragment)
-          : this.#surface(draw.program, pass);
+          : this.#surface(kind, pass);
       if (program !== last) {
         gl.useProgram(program.program);
         if (view) gl.uniformMatrix4fv(program.at("view"), false, view);
@@ -1200,8 +1207,33 @@ class Painter {
     // whole texels, or edges would crawl.
     const across = unitLong(cross([0, 1, 0], sun));
     const over = cross(sun, across);
-    const suns = RINGS.map((radius) => {
-      const middle = eye.map((value, i) => value - (back[i] ?? 0) * radius * 0.78) as V3;
+    // When all six cars are still, only wind and reflected clouds can
+    // change the probe or shadows. Check the whole fleet, including pitch
+    // and brake lights, so even a parked driver sees moving rivals.
+    const time = head[15] ?? 0;
+    const lamps = this.#blockData.subarray(172, 220);
+    const breeze = time - this.#lastSkyTime >= 0.12;
+    const refresh =
+      cut || breeze || lamps.some((x, i) => Math.abs(x - (this.#lastLighting[i] ?? 0)) > 0.001);
+    if (refresh) {
+      this.#lastSkyTime = time;
+      this.#lastLighting.set(lamps);
+    }
+    const redraw: boolean[] = [];
+    const suns = RINGS.map((radius, ring) => {
+      const target = eye.map((value, i) => value - (back[i] ?? 0) * radius * 0.78) as V3;
+      const prior = this.#shadowCentres[ring];
+      // The far cascade mostly covers trees. Stagger its update with
+      // the middle one on smaller cards. A fast pan forces a new map.
+      const stride = ring === 2 ? (this.#weak ? 4 : 2) : ring === 1 && this.#weak ? 2 : 1;
+      const changed =
+        !prior || target.some((x, i) => Math.abs(x - (prior[i] ?? 0)) > radius * 0.09);
+      const due = cut || breeze || changed || (refresh && (this.#frame + ring) % stride === 0);
+      redraw.push(due);
+      // The centre belongs to the stored texture. The eye is always
+      // this frame's eye, even when reusing the map.
+      const middle = !due && prior ? prior : target;
+      this.#shadowCentres[ring] = middle;
       const texel = (radius * 2) / this.#shadowSize;
       const snap = (value: number) => Math.round(value / texel) * texel;
       const x = dot(eye, across) - snap(dot(middle, across));
@@ -1243,7 +1275,7 @@ class Painter {
       before,
       suns,
       eye,
-      time: head[15] ?? 0,
+      time,
       lights: head[39] ?? 0,
       sun,
       dt: head[3] ?? 0.016,
@@ -1255,24 +1287,29 @@ class Painter {
     gl.depthMask(true);
 
     // What the paint reflects, two sides of the cube a frame. All six after a cut.
-    this.#mirrorAt = car;
-    this.#sendFrame({ ...about, eye: car });
-    this.#drawMirror(car, cut || this.#mirrorDone < 6 ? 6 : this.#weak ? 1 : 2);
+    if (refresh) {
+      this.#mirrorAt = car;
+      this.#sendFrame({ ...about, eye: car });
+      this.#drawMirror(car, cut || this.#mirrorDone < 6 ? 6 : this.#weak ? 1 : 2);
+    }
     this.#sendFrame(about);
 
     // What the sun sees.
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.6, 2);
     const sunward = eye.map((value, i) => value + (sun[i] ?? 0) * 4000) as V3;
+    gl.viewport(0, 0, this.#shadowSize, this.#shadowSize);
     RINGS.forEach((_, ring) => {
+      if (!redraw[ring]) return;
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.#shadowFrames[ring] ?? null);
-      gl.viewport(0, 0, this.#shadowSize, this.#shadowSize);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       this.#drawAll(SHADOW[ring] ?? 0, "OUTSIDE SHADOW", suns[ring], sunward);
     });
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.#shadowFrames[3] ?? null);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    this.#drawAll(HEADLIGHT, "OUTSIDE SHADOW", beam, car);
+    if (refresh) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.#shadowFrames[3] ?? null);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      this.#drawAll(HEADLIGHT, "OUTSIDE SHADOW", beam, car);
+    }
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
     // What every pixel is made of.

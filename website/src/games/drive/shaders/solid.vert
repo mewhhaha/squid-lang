@@ -102,6 +102,7 @@ void main() {
   p += sway(stand.xyz, bend, seed, eye.w);
   old += sway(stand.xyz, bend, seed, eye.w - reach.w);
 #else
+  #ifdef CAR
   // Look into the bend. The neck yields slightly to cornering loads.
   if (trait.z == 18u || trait.z == 19u || trait.z == 22u) {
     vec2 pivot = vec2(badge.w == 86.0 ? -0.317 : 0.317, -0.096);
@@ -124,6 +125,7 @@ void main() {
     p += vec3(shift.x,0,0) + slope*shift.y;
     n.xy = turn*n.xy;
   }
+  #endif
   old = (model_before * vec4(p, 1.0)).xyz;
   p = (model * vec4(p, 1.0)).xyz;
   n = mat3(model) * n;
