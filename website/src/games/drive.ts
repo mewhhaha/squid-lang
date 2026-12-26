@@ -1708,10 +1708,12 @@ class Painter {
       "backdrop",
       screen,
       `in vec2 uv; uniform mat3 face_turn; uniform samplerCube heaven;
+        uniform sampler2D clouds;
         layout(location = 0) out vec4 light;
         void main() {
           vec3 d = normalize(face_turn * vec3(uv * 2.0 - 1.0, 1.0));
-          light = vec4(under_clouds(textureLod(heaven, d, 1.0).rgb, d), 1.0);
+          vec3 sky = under_clouds(textureLod(heaven, d, 1.0).rgb, d);
+          light = vec4(stratus(sky, sky, d, 60000.0, clouds), 1.0);
         }`,
     );
     gl.useProgram(backdrop.program);

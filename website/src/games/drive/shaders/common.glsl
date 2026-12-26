@@ -137,6 +137,39 @@ float haze(vec3 to, float far) {
   return exp(-mist * max(run,0.0) * (1.0 - 0.42*high) - mix(0.0011*far,dry,high));
 }
 
+// Sample two overlapping layers of stratus above the pass.
+// Their positions and lighting agree on both sides of a skyline and
+// in the mirrors. All layers drift a whole number of tiles per 1000 s.
+vec3 stratus(vec3 beyond, vec3 sky, vec3 ray, float dist, sampler2D cloud) {
+  float top = eye.y + ray.y * dist;
+  if (ray.y <= 0.02 || top <= 130.0) return beyond;
+  vec2 slope = ray.xz / max(ray.y,0.07);
+  vec2 drift = eye.w * vec2(-0.001,0.001);
+  vec2 lo = (eye.xz + slope * (285.0 - eye.y)) / 2400.0 + drift;
+  vec2 hi = (eye.xz + slope * (490.0 - eye.y)) / 2400.0 + drift;
+  vec2 lower = textureLod(cloud,lo,0.4).rg;
+  vec2 upper = textureLod(cloud,hi,0.6).rg;
+  float tendrils = textureLod(cloud,5.0*lo+0.29*upper,0.2).g;
+  float bottom = smoothstep(0.35,0.78,dot(lower,vec2(0.61,0.20)) + 0.19*tendrils);
+  float veil = smoothstep(0.30,0.76,dot(upper,vec2(0.53,0.34)) + 0.13*lower.y);
+  float column = (0.08 + 0.77*bottom) * smoothstep(130.0,430.0,top)
+               + (0.16 + 1.21*veil) * smoothstep(300.0,680.0,top);
+  float path = smoothstep(0.02,0.14,ray.y) / max(ray.y,0.25);
+  float direct = exp(-column * (0.90 + 0.65*weather.y) * path);
+  vec3 air = sky * (0.93-0.18*bottom) + diffuse_sky()*vec3(0.012,0.015,0.020);
+  return mix(air,beyond,direct);
+}
+
+// The valley catches a warm horizon glow. Higher up the colour of
+// the air follows the cloud overhead in the direction of this ray.
+vec3 ridge_light(vec3 c, vec3 fog, float through, vec3 ray, float dist, samplerCube dome, sampler2D cloud) {
+  float top = eye.y + ray.y * dist;
+  if (top <= 130.0 || ray.y <= 0.02) return mix(fog,c,through);
+  vec3 sky = under_clouds(textureLod(dome,ray,0.0).rgb,ray);
+  vec3 aerial = mix(fog,0.49*sky,smoothstep(130.0,470.0,top)*smoothstep(0.04,0.21,ray.y));
+  return stratus(mix(aerial,c,through),sky,ray,dist,cloud);
+}
+
 vec3 film(vec3 c) {
   // Stephen Hill's fit of the ACES curve.
   c = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * c;

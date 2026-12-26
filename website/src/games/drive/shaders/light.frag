@@ -392,6 +392,7 @@ void main() {
   vec4 air = atmosphere(far,open);
   if (depth >= 1.0) {
     vec3 c = under_clouds(textureLod(heaven, d, 0.0).rgb, d);
+    c = stratus(c, c, d, far, clouds);
     float s = dot(d, sun.xyz);
     c += SUN * 1.7 * smoothstep(0.999955, 0.99997, s) * smoothstep(0.0, 1.0, 3.0 / (1.0 + dot(c, vec3(0.33))));
     light = vec4(c*air.a + air.rgb, 1.0);
@@ -482,23 +483,13 @@ void main() {
   // foreground geometry crosses a bright sky.
   float mu = dot(d,sun.xyz);
   float through = haze(d, far);
-  // A broken deck drapes across the spurs. Sample in world space at
-  // cloud height, so a nearby slope can stand in front of the veil.
-  if (p.y > 160.0 && far > 530.0) {
-    vec2 q = eye.xz + d.xz * (325.0-eye.y) / d.y;
-    // Keep the 2400 m and 510 m texture repeats continuous at rollover.
-    vec2 drift = eye.w * vec2(-0.001,0.001);
-    vec2 vapour = textureLod(clouds,q/2400.0+drift,0.6).rg;
-    float wisps = textureLod(clouds,q/510.0+5.0*drift+0.24*vapour,0.3).g;
-    float veil = smoothstep(0.41,0.81,dot(vapour,vec2(0.61,0.26))+0.21*wisps);
-    through *= 1.0-(0.60+0.34*weather.y)*veil*smoothstep(160.0,510.0,p.y);
-  }
-  // Haze takes the colour of the sky just above the hills, without its clouds.
+  // The valley haze takes its colour from just above the horizon.
   vec3 sky = diffuse_sky() * textureLod(heaven, normalize(vec3(d.x, 0.07 * length(d.xz), d.z)), 5.0).rgb;
   // Away from a low sun that part of the sky is mauve, not green.
   float grey = dot(sky, vec3(0.2126, 0.7152, 0.0722));
   sky = mix(grey * mix(vec3(0.92, 0.94, 1.20), vec3(1.16, 0.97, 0.76), smoothstep(-0.2, 0.7, mu)), sky, smoothstep(0.5, 0.95, mu));
-  light.rgb = light.rgb * through + sky * mix(vec3(0.19,0.24,0.28), vec3(0.66), smoothstep(65.0, 370.0, far)) * (1.0 - through);
+  vec3 fog = sky * mix(vec3(0.19,0.24,0.28), vec3(0.66), smoothstep(65.0, 370.0, far));
+  light.rgb = ridge_light(light.rgb, fog, through, d, far, heaven, clouds);
   light.rgb = light.rgb*air.a + air.rgb;
   if (any(isnan(light.rgb))) light.rgb = vec3(0.0);
   light.rgb = min(light.rgb, vec3(900.0));

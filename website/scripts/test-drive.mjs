@@ -727,8 +727,21 @@ for (let batch = 0; batch < 64; batch++) {
         }
         // The mountains need continuous land between the small near
         // tiles and the outer ridge, even where trees hide it.
-        if (words[i + 2] === 256 || summits.includes(words[i + 2]))
+        if (words[i + 2] === 256 || summits.includes(words[i + 2])) {
           ridge.set(words[i + 2], words.slice(i + 4, i + 4 + vertices * 8));
+          // The stitched fan must face the same way as the regular
+          // rings. Only the innermost ring may collapse to one point.
+          const faces = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
+          for (let j = 0; j < faces.length; j += 3) {
+            const a = faces[j] * 8;
+            const b = faces[j + 1] * 8;
+            const c = faces[j + 2] * 8;
+            const turn =
+              (points[b] - points[a]) * (points[c + 2] - points[a + 2]) -
+              (points[c] - points[a]) * (points[b + 2] - points[a + 2]);
+            assert(turn > 0 || (turn === 0 && points[a] === 0 && points[a + 2] === 0));
+          }
+        }
         if (words[i + 2] === 256) {
           const rings = new Set();
           for (let j = 0; j < points.length; j += 8)
@@ -1067,15 +1080,20 @@ await Promise.all(reductions);
 assert.equal(windowFrames.size, 0);
 // Closing the loop must reproduce the exact position and normal at
 // each boundary, including the change of detail from floor to peaks.
-const valleyEdge = ridge.get(256).slice(-385 * 8);
+const peakSegments = 64;
+const rowWords = (peakSegments + 1) * 8;
+const valleyEdge = ridge.get(256).slice(-(peakSegments * summits.length + 1) * 8);
 for (const [part, id] of summits.entries()) {
   const section = ridge.get(id);
   const next = ridge.get(summits[(part + 1) % summits.length]);
-  assert.equal(section.length, 32 * 33 * 8);
-  const start = part * 32 * 8;
-  assert.deepEqual(section.subarray(0, 33 * 8), valleyEdge.subarray(start, start + 33 * 8));
-  for (let row = 0; row < section.length; row += 33 * 8)
-    assert.deepEqual(section.subarray(row + 32 * 8, row + 33 * 8), next.subarray(row, row + 8));
+  assert.equal(section.length, 32 * rowWords);
+  const start = part * peakSegments * 8;
+  assert.deepEqual(section.subarray(0, rowWords), valleyEdge.subarray(start, start + rowWords));
+  for (let row = 0; row < section.length; row += rowWords)
+    assert.deepEqual(
+      section.subarray(row + peakSegments * 8, row + rowWords),
+      next.subarray(row, row + 8),
+    );
 }
 ridge.clear();
 assert.equal(vegetation.size, 6);

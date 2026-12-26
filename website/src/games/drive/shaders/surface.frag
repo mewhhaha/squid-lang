@@ -1359,7 +1359,8 @@ void main() {
   #endif
   float far_off = length(at);
   float through = haze(normalize(at), far_off);
-  c = mix(diffuse_sky() * textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8, c, through);
+  vec3 fog = diffuse_sky() * textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8;
+  c = ridge_light(c, fog, through, normalize(at), far_off, heaven, clouds);
   light = vec4(min(c, vec3(60.0)), 1.0);
   #else
   // Glittering normals make noise, so what the eye cannot resolve becomes roughness.

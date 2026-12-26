@@ -609,9 +609,16 @@ uses the current car's reading throughout. Headlamps and signals have
 their own light sources.
 
 The mountain mesh runs under the near tiles to close the valley in long
-downhill views. Twelve sectors share vertices at their boundaries and
-each camera culls them independently. A thin cloud layer crosses the
-high ridges. Fog attenuation uses the depth of each pixel and the range
+downhill views. The valley floor uses 128 rays. A fan of triangles
+joins it to 768 rays around the skyline. The rings stay close together
+where most of the cliffs rise, between 1.4 and 5 km from the centre.
+Twelve sectors share positions and normals along their edges. Each
+camera culls them independently.
+
+Two wind-driven layers of cloud cross the high ridges. The view and
+reflections pick up the sky colour in the direction of each ray.
+The longer its path through the cloud, the less rock shows through.
+Fog attenuation uses the depth of each pixel and the range
 of each airborne particle. At half resolution, rays sample the height
 and the shadow cast by the hills at the same six-metre grid corners.
 A shallow layer of mist follows the valleys and drifts with the rain.
