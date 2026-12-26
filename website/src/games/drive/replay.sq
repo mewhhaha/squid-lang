@@ -3,6 +3,7 @@
 // Only the camera and the display refresh rate can change during playback.
 import { Car } from "./motion"
 import * as timing from "./timing"
+import * as gauges from "./gauges"
 
 pub type Input is data = $Input {
   dt: F32, held: U32, pressed: U32, steer: F32, gas: F32, brake: F32,
@@ -17,9 +18,24 @@ pub type Result is data = $Result {
   place: U32, watch: timing.Watch, best: F32, cars: #[Car],
 }
 
+// Seek points store the six full vehicle states at a physics step, not
+// interpolated render transforms. After a jump the same input drives
+// suspension, steering, fuel use, pace calls and timing as before.
+pub type Point is data = $Point {
+  next: U32, frame: U32, time: F32, since: F32,
+  watch: timing.Watch, meters: gauges.Readings, cars: #[Car],
+  turn: F32, manual: Bool, assisted: Bool, best: F32, spoken: F32, quiet: F32,
+}
+
+// A numbered place is a confirmed overtake. The two line crossings
+// have place zero, so a last-lap pass cannot hide the finish.
+pub type Mark is data = $Mark { seconds: F32, place: U32 }
+
 pub type Tape is data = $Tape {
   inputs: #[Input], start: Start, finish: Result, playing: Bool,
   full: Bool, next: U32, credit: F32,
+  points: #[Point], interval: F32, save_at: F32, marks: #[Mark],
+  best_place: U32, pending: U32, when: F32,
 }
 
 // Up to 6 MiB of controls. Even a 240 Hz display can record 18 minutes.
@@ -33,6 +49,8 @@ pub func empty (_: Unit): Tape => $Tape {
     place: 0, watch: timing.zero, best: 0.0, cars: #[],
   },
   playing: false, full: false, next: 0, credit: 0.0,
+  points: #[], interval: 2.0, save_at: 0.0, marks: #[],
+  best_place: 6, pending: 6, when: 0.0,
 }
 
 pub func record (tape: own Tape) -> (input: own Input): Tape =>
@@ -41,6 +59,8 @@ pub func record (tape: own Tape) -> (input: own Input): Tape =>
   if tape.inputs.length >= capacity:
     tape.full := true
     tape.inputs := #[]
+    tape.points := #[]
+    tape.marks := #[]
   else:
     tape.inputs := self.push input
   return tape
@@ -70,3 +90,76 @@ pub func due (tape: own Tape) -> (dt: F32): Tape =>
       budget := budget - step
   tape.credit := budget
   return tape
+
+// Preserve two-second resolution for ordinary races. On a particularly
+// long run, retain every second point and double the interval. This keeps
+// the bound independent of display rate and time spent off the road.
+pub const max_points: U32 = 512
+
+pub func save (tape: own Tape) -> (point: own Point): Tape =>
+  if tape.points.length >= max_points:
+    let kept: #[Point] = #[]
+    for i in 0..tape.points.length:
+      if i < tape.points.length and (i & 1) == 0:
+        kept := self.push (@copy tape.points[i])
+    tape.points := kept
+    tape.interval := self * 2.0
+  tape.save_at := self + tape.interval
+  tape.points := self.push point
+  return tape
+
+// The lead can swap several times through a hairpin. Only mark a gain
+// held for a full second and record where it began. The previous best
+// also bounds the number of pass markers to five, even after a spin.
+pub func note (tape: own Tape) -> (elapsed: F32) -> (place: U32) -> (crossed: Bool): Tape =>
+  if place != tape.pending:
+    tape.pending := place
+    tape.when := elapsed
+  if place < tape.best_place and elapsed - tape.when >= 1.0:
+    tape.marks := self.push ($Mark { seconds: tape.when, place })
+    tape.best_place := place
+  if crossed:
+    tape.marks := self.push ($Mark { seconds: elapsed, place: 0 })
+    tape.when := elapsed
+  return tape
+
+// Pick the last saved physics step at or before the requested race time.
+pub func locate (points: #[Point]) -> (seconds: F32): U32 =>
+  let low = 0u32
+  let high = points.length
+  while low + 1 < high:
+    let i = low + (high - low) / 2
+    if i < points.length and F64.to_f32 points[i].watch.running <= seconds:
+      low := i
+    else:
+      high := i
+  return low
+
+// A highlight lasts from its saved lead-in through the pass itself.
+// Previous skips that whole lead-in, even on a slow display. Two marks
+// sharing the same start count as a single stop in either direction.
+pub func jump (tape: Tape) -> (position: F32) -> (forward: Bool): U32 =>
+  let last = 0u32
+  let before = 0u32
+  let active = 0u32
+  let passed = -1.0
+  let count = 0u32
+  for mark in tape.marks:
+    let index = locate tape.points (mark.seconds - 3.25)
+    if index < tape.points.length:
+      let start = F64.to_f32 tape.points[index].watch.running
+      if forward:
+        if start > position + 0.3:
+          return index
+      else if start <= position:
+        if count == 0 or active != index:
+          before := active
+          active := index
+          count := self + 1
+        passed := mark.seconds
+      last := index
+  if forward:
+    return 0
+  if count > 0 and position >= passed + 0.4:
+    return active
+  return if count > 1 then before else last

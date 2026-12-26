@@ -244,6 +244,8 @@ const browse: PadButton[] = [
   { label: "→", name: "Next car", button: 2 },
 ];
 const replayView: PadButton[] = [
+  { label: "←", name: "Previous race highlight", button: 1 },
+  { label: "→", name: "Next race highlight", button: 2 },
   { label: "View", name: "Change replay camera", button: 32 },
   { label: "HUD", name: "Toggle replay display", button: 256 },
 ];

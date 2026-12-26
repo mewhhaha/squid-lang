@@ -844,3 +844,53 @@ func check_layout (): Unit ! { test.Test } =>
   return ()
 
 io test_layout (): test.Report => test.run check_layout
+
+func check_seek (): Unit ! { test.Test } =>
+  let tape = replay.empty ()
+  tape := replay.note self 2.0 5 false
+  tape := replay.note self 2.4 6 false
+  use test.eq "nose ahead is not a pass" 0u32 tape.marks.length
+  tape := replay.note self 7.5 5 false
+  tape := replay.note self 8.6 5 false
+  tape := replay.note self 9.0 6 false
+  tape := replay.note self 11.0 5 false
+  tape := replay.note self 12.5 5 false
+  use test.eq "first confirmed gain" 1u32 tape.marks.length
+  if tape.marks.length == 1:
+    use test.eq "marker at the pass" 7.5 tape.marks[0].seconds
+  tape := replay.note self 15.0 4 false
+  tape := replay.note self 16.0 4 false
+  tape := replay.note self 22.0 4 true
+  tape := replay.note self 46.0 4 true
+  use test.eq "two passes and both lines" 4u32 tape.marks.length
+  for i in 0u32..replay.max_points:
+    let watch = @copy timing.zero
+    watch.running := F32.to_f64 (2.0 * U32.to_f32 i)
+    tape := replay.save self ($replay.Point {
+      next: i * 120, frame: i * 120 + 1, time: 4.2 + F64.to_f32 watch.running, since: F64.to_f32 watch.running,
+      watch, meters: gauges.ready, cars: #[], turn: 0.0, manual: false, assisted: true, best: 0.0, spoken: -50.0, quiet: 0.0,
+    })
+  use test.eq "first lead-in" 2u32 (replay.jump tape (-1.0) true)
+  use test.eq "next lead-in" 5u32 (replay.jump tape 4.2 true)
+  use test.eq "previous lead-in" 2u32 (replay.jump tape 10.1 false)
+  use test.eq "previous during lead-in" 2u32 (replay.jump tape 13.0 false)
+  use test.eq "previous at the pass" 2u32 (replay.jump tape 15.0 false)
+  use test.eq "revisit this pass" 5u32 (replay.jump tape 15.5 false)
+  use test.eq "lap marker" 9u32 (replay.jump tape 11.0 true)
+  use test.eq "finish approach" 21u32 (replay.jump tape 18.0 true)
+  use test.eq "from start to finish" 21u32 (replay.jump tape 0.0 false)
+  use test.eq "requested time" 34u32 (replay.locate tape.points 69.8)
+  use test.eq "before first" 0u32 (replay.locate tape.points (-3.0))
+  use test.eq "after last" (replay.max_points - 1) (replay.locate tape.points 1100.0)
+  if tape.points.length > 0:
+    let another = @copy tape.points[0]
+    another.watch.running := F32.to_f64 tape.save_at
+    tape := replay.save self another
+  use test.eq "compact snapshots" (replay.max_points / 2 + 1) tape.points.length
+  use test.eq "double the interval" 4.0 tape.interval
+  use test.eq "locate after compaction" 17u32 (replay.locate tape.points 69.8)
+  if tape.points.length > 17:
+    use test.eq "original input index" 4080u32 tape.points[17].next
+  return ()
+
+io test_seek (): test.Report => test.run check_seek

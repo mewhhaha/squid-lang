@@ -1193,7 +1193,11 @@
     }
 
     .game[data-road="replay"] .pad {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+
+    .game[data-road="replay"] .pad button:not([data-button="1"], [data-button="2"]) {
+      font-size: clamp(0.65rem, 3vw, 1rem);
     }
 
     .game[data-road] :is(.pad-move, .pad-act) {

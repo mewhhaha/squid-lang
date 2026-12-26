@@ -16,7 +16,11 @@ At the finish, click Replay, press V or click the left stick to watch
 your race. Press C to switch between the trackside broadcast, the
 driver's seat and two chase cameras. H hides the strip, R restarts the
 replay and V returns to the results. The touch pad has the same controls.
-You can still pause the game while watching.
+You can still pause the game while watching. Use left and right on the
+keyboard, D-pad or touch pad to jump between highlights. Each jump starts
+a few seconds before a pass or line crossing. Click or tap the progress
+bar to seek elsewhere. Amber dots mark new positions held for at least a
+second. The white ticks mark the end of each lap.
 
 [Race timing](timing.sq) starts on green. During the countdown the replay
 shows GRID. The clocks accumulate the simulated driving steps in double
@@ -30,6 +34,10 @@ step in memory. All six cars run the physics again with that timing.
 The display can draw several steps together or repeat a picture while
 waiting for the next one. You can move the camera and listen to the
 co-driver without changing the saved result or setting a new best lap.
+Seek points hold the chassis, wheels, driving settings, gauges, race clock
+and co-driver state every two seconds. A jump resumes at the preceding
+point and clears transient tyre marks, spray and glass droplets. After
+512 points the game keeps every second entry and doubles the interval.
 Starting another race, returning to the garage or closing the page
 clears the recording. The 262,144-step limit fits just over 18 minutes
 at 240 Hz. A longer run still counts, with the replay button omitted.
