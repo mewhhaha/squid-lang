@@ -227,7 +227,7 @@ export class RallyMix {
       if (this.#intercom) this.#call(-1, when);
     }
     if (call > 0 || (call < 0 && this.#intercom)) this.#call(call, when);
-    const cabin = head[28] === 1;
+    const cabin = head[28] !== 0;
     const rpm = Math.max(600, head[30] ?? 950);
     const speed = head[31] ?? 0;
     const gas = head[34] ?? 0;

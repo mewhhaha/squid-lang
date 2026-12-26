@@ -416,6 +416,28 @@ func clear_rail (road: circuit.Circuit) -> (car: motion.Car) -> (p: Vec3): Vec3 
   let edge = circuit.place road spot.along (clamp (-4.82) 4.82 spot.left)
   return vec edge.x (max p.y (edge.y + 1.17)) edge.z
 
+// Two small fixed cameras in the passenger compartment. Both point
+// across the car from the other seat. Keep the driver's view and both
+// chase views in their usual order while racing.
+func passenger (state: State): Bool =>
+  return if state.mode == $Garage then state.angle >= 3 else state.tape.playing and state.camera >= 4
+
+func in_car (state: State): Bool => onboard state or passenger state
+
+func mounted (state: State) -> (aspect: F32): Eye =>
+  if state.cars.length == 0: return state.eye
+  let car = state.cars[0]
+  let t = turn_of car
+  let base = body_origin car t
+  let across = t.left * fleet.seat car.chassis.id
+  let side = if state.mode == $Garage then state.angle == 3 else state.camera == 4
+  let eye = if side then base + across*0.484 + t.up*1.14 + t.ahead*0.296
+    else base + across*0.108 + t.up*1.152 - t.ahead*0.256
+  let aim = if side then base - across*0.305 + t.up*0.906 + t.ahead*0.108
+    else base - across*0.226 + t.up*0.945 + t.ahead*0.381
+  let lens = if side then max 0.499 (0.569/max 0.71 aspect) else max 0.525 (0.620/max 0.75 aspect)
+  return $Eye { place: eye, to: aim, lens, cut: state.eye.cut }
+
 func chase (state: State) -> (dt: F32): (Vec3, Eye) =>
   if state.cars.length < 1:
     return (state.arm, state.eye)
@@ -1181,6 +1203,13 @@ func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy
 func driver_view (state: State) -> (told: Told): View =>
   let shape = told.wide / max 1.0 told.high
   let eye = @copy state.eye
+  if passenger state and state.cars.length > 0:
+    // The mount pitches and rolls with the car. Airborne and on a
+    // banked turn, the interior stays fixed relative to the lens.
+    let t = turn_of state.cars[0]
+    let back = (eye.place-eye.to).normalized
+    let right = (t.up.cross back).normalized
+    return $View { place: eye.place, right, up: back.cross right, back, high: eye.lens, wide: eye.lens*shape }
   if state.cars.length > 0 and state.mode == $Racing and not television state:
     // The road comes through the seat.
     let car = state.cars[0]
@@ -1271,7 +1300,9 @@ func leave_replay (state: own State): State =>
   return state
 
 func frame_camera (state: own State) -> (told: Told): State =>
-  if state.mode == $Garage:
+  if passenger state:
+    state.eye := mounted state (told.wide/told.high)
+  else if state.mode == $Garage:
     state.eye := inspection state (told.wide / told.high)
   else if television state:
     state := watch self
@@ -1283,12 +1314,14 @@ func frame_camera (state: own State) -> (told: Told): State =>
 func camera_controls (state: own State) -> (told: Told): State =>
   if (told.pressed & key_eye) != 0:
     if state.mode == $Garage and (told.pressed & (key_start | key_hand | key_gas)) == 0:
-      state.angle := (self + 1) % 3
+      state.angle := (self + 1) % 5
     else if state.tape.playing:
       state.camera := case self of
         3 => 1
         1 => 0
         0 => 2
+        2 => 4
+        4 => 5
         _ => 3
       if state.camera == 3:
         state.spot_from := -1000.0
@@ -1329,7 +1362,7 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
   state.poses := poses state.cars
   let strike = 0.0
   let side = 0.0
-  if onboard state and state.cars.length > 0:
+  if in_car state and state.cars.length > 0:
     let me = state.cars[0]
     let spray = (me.a.water + me.b.water + me.c.water + me.d.water) * 0.25
     let steady = before.length == state.poses.length and not state.eye.cut
@@ -1472,7 +1505,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     car.x, car.y, car.z, min 0.36 (0.006 / told.dt),
     land.sun_x, land.sun_y, land.sun_z, 0.175,
     // Cockpit, controller feedback and chassis motion, words 28–39.
-    if onboard state then 1.0 else 0.0, me.steer, me.revs, me.speed,
+    // A negative seat code looks through the insides of the world
+    // windows. Only the driver gets the first-person dashboard.
+    if onboard state then 1.0 else if passenger state then -1.0 else 0.0, me.steer, me.revs, me.speed,
     if state.mode == $Racing and not playing then impact else 0.0,
     if state.mode == $Racing and not playing then buzz else 0.0,
     me.throttle, if state.mode == $Racing then me.brake else 0.0,
@@ -1571,12 +1606,13 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   if moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))
-  if onboard state:
+  if in_car state:
     let (low, high) = body.front_glass me.chassis
     out := parcel self the_water (numbers (rain.patches state.screen (rain.dimensions low high)))
     out := parcel self the_film (numbers (rain.streaks state.screen))
     out := parcel self the_streams (numbers (rain.streams state.screen))
     out := parcel self the_impacts (numbers (rain.impacts state.screen))
+  if onboard state:
     out := parcel self the_instruments (numbers (instruments state))
 
   let here = vec me.x me.y me.z - view.place
@@ -1624,7 +1660,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let noise = $sound.Noise {
       revs: me.revs * pitch_of_car, gas: me.throttle, speed: me.speed, slip: slide,
       knock: me.knock, turf, spray, shift: me.shift, distance_gain: mine,
-      cabin: onboard state, wiper: rain.swish me.wiper tempo, rain: fall,
+      cabin: in_car state, wiper: rain.swish me.wiper tempo, rain: fall,
       other_revs: other.revs * pitch_of_rival,
       other_gain: level, other_pan: pan * 0.82,
       other_cylinders: fleet.cylinders other.chassis.id,

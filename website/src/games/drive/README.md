@@ -1,7 +1,8 @@
 # Apex Ink · forest rally
 
 Pick any of six cars with the arrows, A and D, keys 1 to 6, the D-pad or
-a tap on its name. C changes the garage view. Start with Enter, Space, the
+a tap on its name. C cycles through three exterior views, a camera facing
+the driver and a view over the shoulder. Start with Enter, Space, the
 accelerator or the Race button. V lets you watch a demonstration. G or D-pad
 down returns to the garage and ends the current race.
 
@@ -33,7 +34,7 @@ operates the rear stop lamps independently.
 
 At the finish, click Replay, press V or click the left stick to watch
 your race. Press C to switch between the trackside broadcast, the
-driver's seat and two chase cameras. H hides the strip, R restarts the
+driver's seat, two chase distances, DRIVER and SHOULDER. H hides the strip, R restarts the
 replay and V returns to the results. The touch pad has the same controls.
 You can still pause the game while watching. Use left and right on the
 keyboard, D-pad or touch pad to jump between highlights. Each jump starts
@@ -42,6 +43,12 @@ new positions held for at least a second. White ticks mark lap endings.
 Green flags mark the drift that saved the most time in each quarter of
 each lap. Tap a flag to watch the entry through the exit, or tap anywhere
 on the bar to seek. Unbanked slides leave no flag.
+
+The two passenger cameras are bolted to the car and switch sides
+with the driver. DRIVER shows the steering and gear changes. SHOULDER
+looks past the helmet and out onto the road. Both use the interior mix
+and see the same splashes through the windscreen. A depth test keeps
+the water behind the controls and the driver.
 
 The replay wheel shows the actual steering wheel angle after assists.
 It turns green during opposite lock. The number in the hub is the gear.

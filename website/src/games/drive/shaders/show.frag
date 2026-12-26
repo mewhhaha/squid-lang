@@ -62,7 +62,7 @@ void main() {
   float scale = min(out_size.y / 720.0, out_size.x / 1050.0);
   vec2 p = (uv - vec2(0.5, 0.0)) * out_size / scale;
   vec2 centre;
-  vec4 bead = driver.x > 0.5 ? water_lens(uv,centre) : vec4(0);
+  vec4 bead = driver.x != 0.0 ? water_lens(uv,centre) : vec4(0);
   vec2 px = size.zw;
   vec2 mid = uv - 0.5;
   // Glass bends red and blue a little differently towards the edge.

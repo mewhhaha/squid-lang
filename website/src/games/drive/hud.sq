@@ -420,6 +420,8 @@ pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (e
     0 => &b"CHASE"[..]
     1 => &b"COCKPIT"[..]
     2 => &b"WIDE"[..]
+    4 => &b"DRIVER"[..]
+    5 => &b"SHOULDER"[..]
     _ => &b"TRACKSIDE"[..]
   out := darken self start (20.0 * s) (316.0 * s) (124.0 * s) 0.73
   out := racing_stripe self start (29.0 * s) (26.0 * s)

@@ -1317,13 +1317,21 @@ class Painter {
     this.#gl.uniformMatrix4fv(place, false, m);
   }
 
-  #drawAll(bit: number, pass: string, view: Matrix | undefined, viewer: V3, lamp = -1): void {
+  #drawAll(
+    bit: number,
+    pass: string,
+    view: Matrix | undefined,
+    viewer: V3,
+    lamp = -1,
+    insideGlass = false,
+  ): void {
     const gl = this.#gl;
     const clip = this.#frustum;
     clip.set(view ?? this.#blockData, this.#blockData);
     let last: Program | undefined;
     for (const draw of this.#draws) {
       if (!(draw.passes & bit)) continue;
+      if (insideGlass) gl.cullFace(draw.model === 0 ? gl.FRONT : gl.BACK);
       if (lamp >= 0) {
         if (draw.model === lamp * FRAMES_PER_CAR) continue;
         // On slower devices only the player's beams need the bank,
@@ -1855,7 +1863,8 @@ class Painter {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.enable(gl.CULL_FACE);
-    this.#drawAll(GLAZING, "", undefined, eye);
+    this.#drawAll(GLAZING, "", undefined, eye, -1, head[28] === -1);
+    gl.cullFace(gl.BACK);
     gl.disable(gl.CULL_FACE);
     this.#drawLoose(
       "sheets",
@@ -1924,7 +1933,7 @@ class Painter {
     }
     gl.disable(gl.BLEND);
 
-    if (head[28] === 1) {
+    if (head[28] !== 0) {
       // Add the depths of the spherical caps and their wakes to the
       // film left by the blades before tracing through the water.
       const sheet = this.#droplets;
@@ -1948,8 +1957,16 @@ class Painter {
     this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
     const { at } = this.#pass(null, "show", cockpit + "\n" + show);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
-    if (head[28] === 1) {
-      glassView(head, this.#models, this.#condition, this.#seat, this.#glassMap, this.#glassBasis);
+    if (head[28] !== 0) {
+      const depth = glassView(
+        head,
+        this.#models,
+        this.#condition,
+        this.#seat,
+        this.#glassMap,
+        this.#glassBasis,
+      );
+      gl.uniform1f(at("to_glass"), depth);
       gl.uniformMatrix3fv(at("panel_basis"), false, this.#glassBasis);
       gl.uniformMatrix3fv(at("panel_view"), false, this.#glassMap);
       gl.uniform3fv(at("outline"), this.#glass);

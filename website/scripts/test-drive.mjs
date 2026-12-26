@@ -888,7 +888,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             if (mesh === 577 || mesh === 578 || (mesh >= 546 && mesh < 552)) {
               const slot = reply[i + 5 + j] / FRAMES_PER_CAR;
               assert.equal(passes, 1);
-              assert(slot !== 0 || !head[28]);
+              assert(slot !== 0 || head[28] !== 1);
               if (mesh === 577) {
                 assert(hubs.delete(slot));
                 drivers.add(slot);
@@ -1089,7 +1089,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   if (cues[9] > 0) instructions.push(cues[9]);
   assert(cues[0] >= 1 && cues[0] <= 5);
   shifted ||= cues[0] > 1 && cues[1] > 0;
-  assert.equal(Boolean(water), head[28] === 1);
+  assert.equal(Boolean(water), head[28] !== 0);
   if (water) {
     const [base, top, span] = water;
     assert(top < base && base < 850 && top > 550 && span > 550 && span < 1024);
@@ -1101,7 +1101,16 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     // recover their positions on the panel as the water pass does.
     const map = new Float32Array(9);
     const basis = new Float32Array(9);
-    glassView(head, models, condition, cues[12], map, basis);
+    const glassDistance = glassView(head, models, condition, cues[12], map, basis);
+    if (head[28] < 0) {
+      // The passenger mounts sit on the other side of the tunnel.
+      // Compare in the car frame, independent of the slope of the grid.
+      const offset = (axis) =>
+        [0, 1, 2].reduce((v, k) => v + models[axis + k] * (head[4 + k] - models[9 + k]), 0);
+      assert(Math.abs(offset(3) - 1.146) < 0.012);
+      assert(offset(0) * cues[12] > 0.05);
+      assert(glassDistance > 0.06 && glassDistance < 1.5);
+    }
     for (const a of [0, 3, 6]) {
       for (const b of [0, 3, 6]) {
         const d = [0, 1, 2].reduce((sum, i) => sum + basis[a + i] * basis[b + i], 0);
@@ -1125,6 +1134,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       );
       const facing = point.reduce((sum, value, k) => sum + value * basis[k + 6], 0);
       assert(facing > 0);
+      assert(Math.abs(facing - glassDistance) < 0.00001);
       for (let k = 0; k < 3; k++) {
         const scuttle = models[9 + k] + models[3 + k] * lowY + models[6 + k] * lowZ;
         const tip = scuttle + (basis[k] * tipX + basis[k + 3] * tipY) * 0.001;
@@ -1365,6 +1375,14 @@ for (let id = 0; id < 6; id++) {
   assert.equal(selected.panel, 0);
   assert.equal(selected.cockpit, 0);
   assert(selected.overlay.length > 0);
+  // Inspect each driving side. The two fixed cameras are available
+  // in the garage and replay, outside the live driver's camera cycle.
+  for (const seat of [0, 0, -1, -1, 0]) {
+    const next = frame(0, 32);
+    assert.equal(next.cockpit, seat);
+    assert.equal(next.panel, 0);
+    assert.equal(next.cut, 1);
+  }
   const grid = frame(0, 0, false, 1126, 650);
   assert.equal(grid.cockpit, 1);
   assert.equal(grid.panel, 1);

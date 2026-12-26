@@ -58,6 +58,7 @@ export function glassView(
     out[3 * i + 1] = scale * 1000 * (y * w - z * dot(ray, along));
     out[3 * i + 2] = scale * w;
   }
+  return -z;
 }
 
 // The four loaded hubs do not sit at equal heights above the road.
