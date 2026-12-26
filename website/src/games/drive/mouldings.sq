@@ -29,6 +29,7 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   let tips = car.id == fleet.trabant
   let height = case car.id of
     0 => if sign > 0.0 then 0.439 else 0.457
+    2 => if sign > 0.0 then 0.431 else 0.398
     4 => if sign > 0.0 then 0.419 else 0.457
     5 => 0.407
     3 => 0.389
@@ -108,14 +109,17 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32): Shape =>
     out := sweep self bar sign 0.064 0.009 0.019 0.031 0.010 black
     out := sweep self bar sign 0.018 0.002 0.028 0.013 0.005 enamel
     return sweep out bar sign (-0.065) 0.002 0.007 0.012 0.005 black
-  let gti = car.id == fleet.golf
+  if car.id == fleet.golf:
+    out := sweep self bar sign 0.0 0.0 0.073 0.079 0.013 rubber
+    out := sweep self bar sign (-0.011) 0.004 0.046 0.014 0.007 black
+    return sweep out bar sign 0.045 0.003 0.005 0.012 0.003 red
   if car.id == fleet.peugeot:
     out := sweep self bar sign 0.0 0.0 0.062 0.078 0.015 rubber
     out := sweep self bar sign 0.0 0.004 0.013 0.021 0.004 black
     return sweep out bar sign 0.0 0.008 0.0065 0.011 0.003 red
-  out := sweep self bar sign 0.0 0.0 (if gti then 0.079 else 0.064) 0.079 0.018 rubber
+  out := sweep self bar sign 0.0 0.0 0.064 0.079 0.018 rubber
   out := sweep self bar sign 0.003 0.006 0.025 0.022 0.008 black
-  return sweep out bar sign 0.006 0.009 (if gti then 0.007 else 0.005) 0.011 0.003 (if gti then red else chrome)
+  return sweep out bar sign 0.006 0.009 0.005 0.011 0.003 chrome
 
 // Follow the pressings in both directions. Each door has its own rail
 // with rounded ends short of the shut lines. The GTIs carry a second,

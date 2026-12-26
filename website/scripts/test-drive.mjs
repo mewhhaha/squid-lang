@@ -1094,7 +1094,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.641, 0.574, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking === 1 || braking === 0);
-    const lampHeights = [0.665, 0.725, 0.731, 0.679, 0.612, braking ? 0.632 : 0.706];
+    const lampHeights = [0.665, 0.725, 0.621, 0.679, 0.612, braking ? 0.632 : 0.706];
     assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
     const key = 2 * id + braking;
     if (!checkedLamps.has(key)) {

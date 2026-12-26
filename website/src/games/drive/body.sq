@@ -9,6 +9,7 @@ import { Chassis } from "./fleet"
 import * as shape from "./shape"
 import * as trueno from "./trueno"
 import * as peugeot from "./peugeot"
+import * as golf from "./golf"
 import * as trabant from "./trabant"
 import * as crown from "./roof"
 import * as coach from "./coach"
@@ -51,11 +52,14 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
   let y = shoulder p end door - 0.095
   let handle = vec (way * coach.across car y door) y door
   if car.id == fleet.trabant: return trabant.handle out handle way
-  out := rounded self handle 0.011 0.024 0.089 0.009 seal
-  out := rounded self (handle + vertical * 0.011) 0.019 0.011 0.073 0.006 (if car.id == fleet.escort then steel else trim)
-  let pin = handle + vec (0.0 - 0.009 * way) (-0.047) (-0.035)
-  out := rod self pin (pin + vec (way * 0.013) 0.0 0.0) 0.012 0.0 12 steel
-  out := block self (pin + vec (way * 0.013) 0.0 0.0) 0.001 0.006 0.0015 dark
+  if car.id == fleet.golf:
+    out := golf.handle self car handle way
+  else:
+    out := rounded self handle 0.011 0.024 0.089 0.009 seal
+    out := rounded self (handle + vertical * 0.011) 0.019 0.011 0.073 0.006 (if car.id == fleet.escort then steel else trim)
+    let pin = handle + vec (0.0 - 0.009 * way) (-0.047) (-0.035)
+    out := rod self pin (pin + vec (way * 0.013) 0.0 0.0) 0.012 0.0 12 steel
+    out := block self (pin + vec (way * 0.013) 0.0 0.0) 0.001 0.006 0.0015 dark
   return mouldings.flank out car way (sideglass.cut car.id).foot (p.sill_z - 0.116)
 
 // A section bent round the window corners and folded into the
@@ -220,6 +224,8 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     out := mirrors.outside self car.id base way w
   if car.id == fleet.peugeot:
     out := peugeot.spoiler self lintel
+  if car.id == fleet.golf:
+    out := golf.spoiler self lintel
   out := crown.gasket self low high 1.0
   out := crown.gasket self sill lintel (-1.0)
   let glass_edge = if car.id == fleet.trueno then 0.958 else 1.0
@@ -261,6 +267,7 @@ func head_up (p: Profile) -> (id: U32): F32 =>
 func rear_height (p: Profile) -> (id: U32) -> (stop: Bool): F32 =>
   if id == fleet.trueno: return p.tail - 0.224
   if id == fleet.peugeot: return p.tail - 0.252
+  if id == fleet.golf: return p.tail - 0.244
   let y = p.tail - 0.134
   if id != fleet.trabant:
     return y
@@ -287,8 +294,10 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   let amber = stuff 0xd4640c 0.14 0.0 shape.tail 0.36
   let coupe = car.id == fleet.trueno
   let high = car.id == fleet.trabant
-  let hatch = car.id == fleet.peugeot
-  if hatch:
+  let hatch = car.id == fleet.peugeot or car.id == fleet.golf
+  if car.id == fleet.golf:
+    out := golf.rear self end (rear_height p car.id false)
+  else if hatch:
     out := peugeot.rear self end (rear_height p car.id false)
   else if coupe:
     out := trueno.rear self end (rear_height p car.id false)
@@ -296,17 +305,10 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
     out := rounded self (vec 0.0 y (end + 0.043)) (w - 0.046) 0.094 0.029 0.024 trim
   else:
     out := trabant.boot self end
-  if car.id == fleet.golf:
-    let latch = vec 0.0 y (end - 0.006)
-    out := rounded self latch 0.107 0.029 0.018 0.014 trim
-    out := rounded self (latch - vec 0.0 0.011 0.014) 0.087 0.009 0.012 0.008 seal
   if not high and not coupe and not hatch:
     let at = vec (-0.246) (y + 0.010) (end + 0.007)
-    let code = if car.id == fleet.bmw then 0.3 else if car.id == fleet.escort then 0.5 else 0.4
-    let span = if car.id == fleet.golf then 0.053 else 0.085
-    out := block self at span 0.018 0.006 (stuff 0xe9e9d4 0.3 0.4 shape.badge code)
-    if car.id == fleet.golf:
-      out := block self (vec 0.247 y (end + 0.007)) 0.068 0.019 0.006 (stuff 0xe9e9d4 0.3 0.4 shape.badge 0.7)
+    let code = if car.id == fleet.bmw then 0.3 else 0.5
+    out := block self at 0.085 0.018 0.006 (stuff 0xe9e9d4 0.3 0.4 shape.badge code)
   for way in #[-1.0, 1.0]:
     if high:
       let at = vec (way * tail_out car) (rear_height p car.id false) end
@@ -413,6 +415,12 @@ func front (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
       out := pin self car p side
     out := peugeot.nose self end (head_out car) y
     return mouldings.bumper out car 1.0
+  if car.id == fleet.golf:
+    out := golf.nose self end y
+    for way in #[-1.0,1.0]:
+      out := pin self car p way
+      out := round_lamp self (vec (way * head_out car) y (end - 0.009)) 0.089 trim
+    return mouldings.bumper out car 1.0
   let indicator = stuff 0xff7615 0.17 0.0 shape.indicator 0.0
   let screen = vec 0.0 y (end - 0.022)
   if classic:
@@ -430,14 +438,6 @@ func front (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   for i in 0..bars:
     let h = U32.to_f32 i / U32.to_f32 (bars - 1) - 0.50
     out := block self (vec 0.0 (y + 0.156 * h) (end + 0.003)) 0.366 0.005 0.008 gun
-  if car.id == fleet.golf:
-    for sign in #[-1.0, 1.0]:
-      out := rod self (vec (-0.719) (y + sign * 0.098) (end + 0.007)) (vec 0.719 (y + sign * 0.098) (end + 0.007)) 0.005 0.005 6 scarlet
-      out := rod self (vec (sign * 0.724) (y - 0.098) (end + 0.007)) (vec (sign * 0.724) (y + 0.098) (end + 0.007)) 0.005 0.005 6 scarlet
-    let centre = vec 0.0 y (end + 0.022)
-    out := rod self (centre - vec 0.0 0.0 0.014) centre 0.072 0.069 24 steel
-    out := rod self centre (centre + vec 0.0 0.0 0.013) 0.063 0.0 24 trim
-    out := block self (vec 0.19 y (end + 0.017)) 0.058 0.021 0.007 (stuff 0xfafad2 0.3 0.4 shape.badge 0.4)
   if car.id == fleet.escort:
     out := rounded self (vec 0.0 y (end + 0.018)) 0.088 0.036 0.012 0.030 gun
     out := rounded self (vec 0.0 y (end + 0.024)) 0.082 0.030 0.009 0.029 (stuff 0x103184 0.25 0.0 shape.plain 0.8)
@@ -455,7 +455,7 @@ func front (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   for way in #[-1.0,1.0]:
     let x = way * head_out car
     out := pin self car p way
-    let count = if car.id == fleet.bmw or car.id == fleet.golf then 2u32 else 1u32
+    let count = if car.id == fleet.bmw then 2u32 else 1u32
     for i in 0..count:
       let at = vec (x - way * 0.201 * U32.to_f32 i) y end
       let r = if count == 2 then 0.082 else 0.096
@@ -568,7 +568,8 @@ pub func silhouette (car: Chassis): Shape =>
   let plate = stuff 0xfff9d1 0.48 0.0 shape.plate 0.0
   let coupe = car.id == fleet.trueno
   let hatch = car.id == fleet.peugeot
-  let aft = vec 0.0 (if coupe or hatch then rear_height p car.id false else p.tail - 0.134) (0.0 - end)
+  let mk2 = car.id == fleet.golf
+  let aft = vec 0.0 (if coupe or hatch or mk2 then rear_height p car.id false else p.tail - 0.134) (0.0 - end)
   let chrome = car.id == fleet.escort
   let red = stuff 0xff2411 0.12 0.0 shape.tail 1.0
   let warm = stuff 0xffd69a 0.09 0.0 shape.lamp 0.50
@@ -580,6 +581,7 @@ pub func silhouette (car: Chassis): Shape =>
   for sign in #[-1.0,1.0]:
     let y = case car.id of
       0 => 0.448
+      2 => if sign > 0.0 then 0.431 else 0.398
       3 => 0.389
       4 => if sign > 0.0 then 0.419 else 0.457
       5 => 0.407
@@ -590,6 +592,10 @@ pub func silhouette (car: Chassis): Shape =>
     out := block self (vec 0.0 0.599 end) 0.419 0.087 0.009 gun
     out := block self (vec 0.0 0.407 (end + 0.021)) 0.229 0.056 0.009 plate
     out := block self (vec 0.0 0.626 (0.0 - end)) 0.229 0.056 0.009 plate
+  else if mk2:
+    out := block self (vec 0.0 up end) 0.733 0.111 0.009 trim
+    out := block self (vec 0.0 0.422 (end + 0.024)) 0.260 0.055 0.009 plate
+    out := block self (vec 0.0 0.676 (0.0 - end - 0.01)) 0.260 0.055 0.009 plate
   else if hatch:
     out := block self (vec 0.0 up end) 0.401 0.088 0.009 trim
     out := block self (vec 0.0 0.329 (end + 0.024)) 0.231 0.055 0.009 plate
@@ -612,7 +618,7 @@ pub func silhouette (car: Chassis): Shape =>
       out := block self (lamp - vec 0.0 0.0 0.066) 0.143 0.093 0.080 trim
       out := block self (lamp + vec 0.0 0.0 0.012) 0.124 0.066 0.009 warm
     else:
-      let count = if car.id == fleet.bmw or car.id == fleet.golf then 2u32 else 1u32
+      let count = if car.id == fleet.bmw then 2u32 else 1u32
       for i in 0..count:
         let at = lamp - vec (way * 0.201 * U32.to_f32 i) 0.0 0.0
         out := rod self (at - vec 0.0 0.0 0.095) (at + vec 0.0 0.0 0.013) 0.112 0.107 10 (if trabi then enamel else trim)
@@ -621,6 +627,10 @@ pub func silhouette (car: Chassis): Shape =>
       let at = aft + vec (way * tail_out car) (-0.08) (-0.011)
       out := block self at 0.052 0.076 0.025 red
       out := block self (at + vertical * 0.114) 0.047 0.039 0.024 (stuff 0xd4640c 0.14 0.0 shape.tail 0.36)
+    else if mk2:
+      let lower = aft + vec (way * tail_out car) 0.0 0.0
+      out := block self lower 0.158 0.053 0.010 red
+      out := block self (lower + vertical * 0.110) 0.133 0.053 0.009 (stuff 0xe18010 0.19 0.0 shape.tail 0.35)
     else:
       let span = if hatch then 0.105 else 0.169
       if hatch:
