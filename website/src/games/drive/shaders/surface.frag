@@ -651,11 +651,20 @@ void main() {
 
 #ifdef LEAF
   if (kind == 1u) {
-    vec4 leaf = texture(materials, vec3(skin, 8.0));
-    float lod = max(0.0, log2(length(fwidth(skin)) * 1024.0));
-    if (leaf.a < mix(0.44, 0.125, smoothstep(0.0, 4.5, lod))) discard;
+    vec4 leaf = texture(materials, vec3(skin,17.0));
+    float size = float(textureSize(materials,0).x);
+    float lod = max(0.0, log2(length(fwidth(skin)) * size));
+    if (leaf.a < mix(0.43,0.224,smoothstep(0.9,5.0,lod))) discard;
+    vec3 canopy = leaf.rgb / max(0.181,leaf.a);
     vec3 tint = mix(vec3(0.69,0.90,0.79),vec3(0.98,1.04,0.71),colour.a);
-    s.tint = leaf.rgb * leaf.rgb * tint * vec3(0.58,0.68,0.85);
+    float shade = (0.82+0.29*extra) * (0.71+0.38*smoothstep(0.0,0.9,skin.y));
+    s.tint = canopy*canopy * tint * vec3(0.61,0.65,0.83) * shade;
+    // In a filtered spray the dense interior is darker. Let the thin
+    // exposed needles catch warmer light at the margins.
+    vec3 reach = vec3(s.n.z,0.001,-s.n.x);
+    vec2 tilt = vec2(skin.x-0.5, 0.64 - leaf.a);
+    s.n = bend(s.n,reach,tilt * vec2(0.53,0.74));
+    s.tint *= mix(vec3(1.34,1.30,1.12),vec3(0.73,0.76,0.81),smoothstep(0.24,0.92,leaf.a));
     s.rough = 0.81;
     s.stuff = 2.0;
     s.open = colour.r;

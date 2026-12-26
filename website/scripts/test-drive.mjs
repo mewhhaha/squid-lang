@@ -271,6 +271,7 @@ const meshes = new Set([
   270,
   271,
   296,
+  297,
   ...Array.from({ length: 11 }, (_, i) => 500 + i),
   ...fleet,
 ]);
@@ -666,6 +667,45 @@ for (let batch = 0; batch < 64; batch++) {
           assert([...kinds].every((kind) => kind < 8));
         }
         const name = words[i + 2];
+        if (name === 297) {
+          // Each terminal shoot reads one of three photographed sprigs
+          // from stem to tip. Bark and needles share the bake target.
+          assert.deepEqual(kinds, new Set([0, 2]));
+          const shoots = new Set();
+          let count = 0;
+          for (let j = 0; j < points.length; j += 4 * 8) {
+            if (((words[i + 4 + j + 7] >>> 16) & 255) !== 2) continue;
+            const left = points[j + 4],
+              right = points[j + 12];
+            const base = points[j + 5],
+              tip = points[j + 21];
+            assert(left > 0 && right <= 1 && right - left > 0.22);
+            assert(tip > 0 && base <= 1 && base - tip > 0.25);
+            assert.equal(points[j + 29], tip);
+            assert.equal(points[j + 28], left);
+            shoots.add(left);
+            count++;
+          }
+          assert.equal(shoots.size, 3);
+          assert(count >= 120);
+        }
+        if (name === 260) {
+          // Both side shoots must move with the main bough. A change
+          // of growth code midway through the group tears it apart.
+          const codes = new Set();
+          let count = 0,
+            code;
+          for (let j = 0; j < points.length; j += 8) {
+            const trait = words[i + 4 + j + 7];
+            if (((trait >>> 16) & 255) !== 1) continue;
+            if (count % 17 === 0) code = trait >>> 24;
+            assert.equal(trait >>> 24, code);
+            codes.add(code);
+            count++;
+          }
+          assert.equal(count % 17, 0);
+          assert(codes.size > 70);
+        }
         if (name >= 571 && name <= 576) {
           assert.deepEqual(kinds, new Set([14, 15, 16]));
           // Trace rays from the eye to the moulded glasses. Their

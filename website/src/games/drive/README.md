@@ -478,10 +478,17 @@ particle spray. Lamp glow spreads across the mirror before tone mapping.
 ## Materials
 
 [plants.sq](plants.sq) builds firs, wild cherries, grass clumps,
-arching ferns and broadleaf shrubs. At startup the renderer bakes curved
-sprays of leaves for the cherry branches and records two views of each
-tree species. Between 78% and 100% of the detail range a shared coverage
-mask blends the near branches into the distant tree images.
+arching ferns and broadleaf shrubs. A fir bough has a crooked leader with
+15 forks. Squid places three kinds of photographed needle shoots along
+the twigs. At startup the renderer bakes these and the curved cherry
+sprays into two layers of the material array. Premultiplied colours keep
+the edges clean as the smaller mip levels average the needles and gaps.
+Each near fir carries 21 whorls. The arched bough and both side sprays
+share a growth code, so their angle, reach and sag vary together from
+tree to tree. The tips flex farther than the trunk in the wind.
+The renderer records two views of each tree species. Between 78% and
+100% of the detail range a shared coverage mask blends the near branches
+into the distant tree images.
 
 The ground cover, logs and rocks follow the banks in
 [land.sq](land.sq). Each road section has its own patches, so smaller

@@ -1063,7 +1063,7 @@ class Painter {
     const target = gl.TEXTURE_2D_ARRAY;
     const side = this.#weak ? 512 : 1024;
     this.#bind("materials", texture, target);
-    gl.texStorage3D(target, Math.log2(side) + 1, gl.RGBA8, side, side, MATERIALS.length + 1);
+    gl.texStorage3D(target, Math.log2(side) + 1, gl.RGBA8, side, side, MATERIALS.length + 2);
     const skyMap = new URL("./drive/materials/overcast.webp", import.meta.url).href;
     const sheets = [...MATERIALS, skyMap];
     await Promise.all(
@@ -1226,27 +1226,40 @@ class Painter {
     });
   }
 
-  // Paint overlapping leaves in a separate target, then copy them
-  // into the array's last layer. The result has premultiplied alpha.
+  // The final two layers are assembled once from smaller shoots.
+  // Mipmaps filter premultiplied colours and coverage together.
   #takeBranch(): void {
     const gl = this.#gl;
-    const mesh = this.#meshes.get(296);
-    if (!mesh) return;
+    const sprays = [296, 297];
     const side = this.#weak ? 512 : 1024;
     const target = this.#target(side, side, [gl.RGBA8]);
     gl.viewport(0, 0, side, side);
     gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.disable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const branch = this.#program("branch", twigVertex, twigFragment);
     gl.useProgram(branch.program);
-    gl.bindVertexArray(this.#array(mesh, NONE));
-    gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
-    gl.disable(gl.BLEND);
     gl.activeTexture(gl.TEXTURE0 + unit("materials"));
-    gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, MATERIALS.length, 0, 0, side, side);
+    for (const [layer, name] of sprays.entries()) {
+      const mesh = this.#meshes.get(name);
+      if (!mesh) throw new Error("Missing branch mesh " + name);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindVertexArray(this.#array(mesh, NONE));
+      gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
+      gl.copyTexSubImage3D(
+        gl.TEXTURE_2D_ARRAY,
+        0,
+        0,
+        0,
+        MATERIALS.length + layer,
+        0,
+        0,
+        side,
+        side,
+      );
+    }
+    gl.disable(gl.BLEND);
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
     this.#drop(target);
   }

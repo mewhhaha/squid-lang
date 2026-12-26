@@ -268,7 +268,19 @@ void main() {
   if (distance_xz > switch_at) high = 0.0;
   // Some firs have lost their lowest whorls to shade. Let the crown
   // vary independently of the height and lean of the trunk.
-  if (trait.z == 1u) p.y += (1.0 - p.y) * fract(seed * 8.67) * 0.31 * smoothstep(7.0, 16.0, high);
+  if (trait.z == 1u) {
+    // All three sprays of a bough carry the same growth code.
+    // Vary their length, azimuth and sag together around the stem.
+    float branch = float(trait.w);
+    vec3 change = fract(vec3(0.0731,0.0417,0.1319)*branch + seed*vec3(3.2,8.2,13.1))-0.5;
+    vec2 radial = p.xz - vec2(sin(p.y*6.0)*0.005,p.y*p.y*0.016);
+    p.y += (1.0 - p.y) * fract(seed * 8.67) * 0.31 * smoothstep(7.0, 16.0, high);
+    p.y += change.y*0.34*length(radial);
+    p.xz = vec2(sin(p.y*6.0)*0.005,p.y*p.y*0.016)
+         + (1.0+change.x*0.39)*radial + change.z*0.35*vec2(-radial.y,radial.x);
+    n.y -= change.y*0.31;
+    n.xz += change.z*0.35*vec2(-n.z,n.x);
+  }
   // Keep the forks attached while changing the length of each snag.
   if (trait.z >= 4u) {
     float growth = fract(41.3 * seed + 0.073 * float(trait.w));
@@ -286,6 +298,11 @@ void main() {
   float bend = stone || litter ? 0.0 : place.y * place.y * high * 0.085 * gone;
   #else
   float bend = place.y * place.y * min(1.0, high) * 0.10;
+  #ifdef LEAF
+  // Small tips move more than the centre of the tree. Evaluate
+  // the same deflection at both ends of the shutter interval.
+  if (trait.z == 1u) bend += length(place.xz) * min(1.0, high) * 0.186;
+  #endif
   #endif
   #ifndef CAPTURE
   p += sway(stand.xyz, bend, seed, eye.w);
