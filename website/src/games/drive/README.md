@@ -143,6 +143,32 @@ designs fitted to a shared 350 mm rally wheel. The **601** keeps its
 column lever. The **Escort** spokes are drilled through, with light falling
 on the bevels as they turn.
 
+[wheels.sq](wheels.sq) builds a separate brake assembly for each axle.
+The disc or drum is rotationally symmetric. Its support follows the hub
+and steering without rotating the caliper with the rim. The model uses
+these disc diameters and drum bores, in millimetres.
+
+| Car                                                                                         |      Front |       Rear |
+| ------------------------------------------------------------------------------------------- | ---------: | ---------: |
+| [Trueno A-5275 p. 9](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86) |   234 disc |   231 disc |
+| [325i A-5292 p. 9](https://historicdb.fia.com/car/bmw-325-i-0)                              |   260 disc |   258 disc |
+| [Golf A-5212 p. 9](https://historicdb.fia.com/car/volkswagen-19-golf-gti)                   |   239 disc |   226 disc |
+| [Escort RS2000](https://www.rsownersclub.co.uk/rs-marques/escorts/escort-mk1/mk1-rs2000/)   | 244.5 disc | 203.2 drum |
+| [205 A-5213 pp. 8–9](https://historicdb.fia.com/car/peugeot-205-gti-0)                      |   247 disc |   180 drum |
+| 601, VEB Sachsenring _Reparaturhandbuch Trabant 601_, 12th edition p. 10                    |   200 drum |   200 drum |
+
+Every car has a different wheel face. The models interpret the optional
+14-inch alloy in the [GT Apex equipment list](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=30),
+the BMW's recessed alloy, pressed steel on the Golf and Escort, the
+[205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
+and the 601's raised hubcap. The Escort and Trabant use 13-inch rims.
+Each vent opens through the metal. Below a projected radius of 14 pixels
+in a 720-line view (23 on the cheaper path), a second rotating mesh
+keeps those holes but leaves out the valve, nuts and separate brakes.
+
+The caliper shapes and clearance around the hub are estimates. Braking
+uses the tyre solver and a shared nominal brake bias.
+
 Each side picks up mud according to the slip and
 surface under its two tyres. Recovery retains that dirt. The models are
 built from dimensions and profiles in Squid. No manufacturer CAD, telemetry,

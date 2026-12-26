@@ -29,6 +29,7 @@ import * as timing from "./timing"
 import * as wake from "./spray"
 import * as sound from "./sound"
 import * as trackside from "./trackside"
+import * as wheels from "./wheels"
 
 // Parcels.
 const a_mesh: U32 = 1       // name, words of corners, corners, triangles
@@ -77,7 +78,9 @@ const shell: U32 = 272
 const wheel_mesh: U32 = 278
 const glass: U32 = 284
 const relief: U32 = 290
-const claw: U32 = 259
+const brake_mesh: U32 = 552
+const small_rim: U32 = 564
+const frames_per_car: U32 = 9
 const cherry: U32 = 271
 const twigs: U32 = 296
 const strips: U32 = 300
@@ -241,10 +244,12 @@ func load (state: own State): (State, #[U32]) =>
     for i in 0..fleet.count:
       let type_of_car = fleet.spec i
       out := send_shape self (shell + i) (body.car type_of_car)
-      out := send_shape self (wheel_mesh + i) (body.wheel type_of_car)
+      out := send_shape self (wheel_mesh + i) (wheels.wheel type_of_car)
+      out := send_shape self (small_rim + i) (wheels.rolling type_of_car)
       out := send_shape self (glass + i) (body.windows type_of_car)
       out := send_shape self (relief + i) (body.silhouette type_of_car)
-    out := send_shape self claw (body.caliper ())
+      out := send_shape self (brake_mesh + 2 * i) (wheels.hardware i true)
+      out := send_shape self (brake_mesh + 2 * i + 1) (wheels.hardware i false)
     out := send_shape self lake (land.pond ())
     out := send_shape self stands (trackside.all state.road state.hills)
   else if n == 6:
@@ -348,14 +353,14 @@ func pose (out: own #[F32]) -> (x: Vec3) -> (y: Vec3) -> (z: Vec3) -> (p: Vec3):
     out := self.push part.z
   return out
 
-// Body, four wheels and the two front brake calipers.
+// Body, four spinning wheels and four steering knuckles.
 func poses (cars: #[motion.Car]): #[F32] =>
-  let out: #[F32] = Array.with_capacity 520
+  let out: #[F32] = Array.with_capacity (cars.length * frames_per_car * 12)
   for car in cars:
     let t = turn_of car
     let middle = body_origin car t
     out := pose self t.left t.up t.ahead middle
-    for n in 0u32..6u32:
+    for n in 0u32..8u32:
       let k = n % 4
       let wheel = if k == 0 then car.a else if k == 1 then car.b else if k == 2 then car.c else car.d
       let way = if (k & 1) == 0 then 1.0 else -1.0
@@ -368,7 +373,10 @@ func poses (cars: #[motion.Car]): #[F32] =>
       let (sr, cr) = sin_cos (if n < 4 then wheel.turn else 0.0)
       let up_spun = t.up * cr + ahead * sr
       let ahead_spun = ahead * cr - t.up * sr
-      out := pose self (left * way) up_spun (ahead_spun * way) hub
+      // Fixed brake castings face the same end of the car on both
+      // sides. Reflect only their lateral axis on the right.
+      let forward = if n < 4 then ahead_spun * way else ahead
+      out := pose self (left * way) up_spun forward hub
   return out
 
 // --- The eye ---
@@ -515,7 +523,7 @@ func mess (state: own State) -> (dt: F32): State =>
         if tyre.water > 0.04 and car.speed >= 0.6 and state.poses.length > 0:
           // Reconstruct the previous footprint from the rigid body.
           // The sprung wheel centre moves sideways as the chassis rolls.
-          let base = i * 7 * 12
+          let base = i * frames_per_car * 12
           let along = (if n < 2 then 0.5 else -0.5) * car.chassis.wheelbase
           let last_x = at state.poses (base + 9) + x * at state.poses base + along * at state.poses (base + 6)
           let last_z = at state.poses (base + 11) + x * at state.poses (base + 2) + along * at state.poses (base + 8)
@@ -962,7 +970,7 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     let shade = (if far < 24.0 then near_shadow else 0) | (if far < 60.0 then mid_shadow else 0) | (if far < 210.0 then far_shadow else 0)
     // Nobody sees themselves in their own paint.
     let mirror = if i > 0 and far < 62.0 then mirrored | headlight else 0
-    let first = i * 7
+    let first = i * frames_per_car
     let coat = word coats car.chassis.id
     let badge = word stripes car.chassis.id
     let inside_it = i == 0 and onboard state
@@ -979,10 +987,17 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
       out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
     if not inside_it and not distant:
       out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
+      // Projected size in a 720-line view. A long lens on a trackside
+      // camera keeps the close detail for longer than a wide chase view.
+      let radius = 360.0 * car.chassis.radius / max 0.01 (far * view.high)
+      let close = radius >= (if economy then 23.0 else 14.0)
+      let rim = if close then wheel_mesh else small_rim
       for n in 0u32..4u32:
-        out := draw self solid (wheel_mesh + car.chassis.id) no_herd (first + 1 + n) shows 0 0 0.0
-      for n in 0u32..2u32:
-        out := draw self solid claw no_herd (first + 5 + n) shows 0 0 0.0
+        out := draw self solid (rim + car.chassis.id) no_herd (first + 1 + n) shows 0 0 0.0
+      if close:
+        for n in 0u32..4u32:
+          let brake_id = brake_mesh + 2 * car.chassis.id + n / 2
+          out := draw self solid brake_id no_herd (first + 5 + n) shows 0 0 0.0
   out := draw self solid stands no_herd no_model (seen | mid_shadow | far_shadow | mirrored | headlight) 0 0 0.0
   let cover: #[U32] = #[]
   for i in 0..state.road.count / stretch:
@@ -1393,8 +1408,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for i in 0..header:
     out := self.push (F32.to_bits (at head i))
 
-  // Every car has seven matrices, each with the one of a frame ago.
-  let models: #[U32] = Array.with_capacity 1100
+  // Every car has nine matrices, each with the one of a frame ago.
+  let models: #[U32] = Array.with_capacity (state.poses.length * 2)
   let steady = before.length == state.poses.length and not cut
   for i in 0..state.poses.length / 12:
     for k in 0u32..12u32:
@@ -1405,11 +1420,11 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   // Local lights use the same positions and axes as the car meshes.
   let lamps: #[F32] = Array.with_capacity 96
   for i in 0..state.cars.length:
-    let k = i * 7 * 12 + 9
+    let k = i * frames_per_car * 12 + 9
     let brake = if stopping state.cars[i] state.mode then 1.0 else 0.0
     lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), brake]
   for i in 0..state.cars.length:
-    let k = i * 7 * 12 + 6
+    let k = i * frames_per_car * 12 + 6
     lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), state.cars[i].chassis.length * 0.5]
   for car in state.cars:
     lamps := self.extend (body.lamps car.chassis (stopping car state.mode))

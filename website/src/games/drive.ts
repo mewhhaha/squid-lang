@@ -2,7 +2,15 @@ import streakVertex from "./drive/shaders/streak.vert?raw";
 import streakFragment from "./drive/shaders/streak.frag?raw";
 import beadVertex from "./drive/shaders/bead.vert?raw";
 import beadFragment from "./drive/shaders/bead.frag?raw";
-import { cross, dot, unitLong, reflectedView, type V3 } from "./drive/view";
+import {
+  cross,
+  dot,
+  unitLong,
+  reflectedView,
+  FRAMES_PER_CAR,
+  POSE_STRIDE,
+  type V3,
+} from "./drive/view";
 import { bounds, type Bounds, Frustum } from "./drive/frustum";
 import { Speaker } from "./drive/mixer";
 import { loadGuest, type Start } from "./guest";
@@ -1267,13 +1275,13 @@ class Painter {
       }
       if (!mesh || (draw.herd !== NONE && !herd?.count)) continue;
       if (bit === REFLECTED) {
-        const i = draw.model / 7;
+        const i = draw.model / FRAMES_PER_CAR;
         const matrix = this.#roadViews.subarray(16 * i, 16 * i + 16);
         if (!reflectedView(matrix, this.#models, i, viewer, this.#blockData[199 + 4 * i]!))
           continue;
       } else if (draw.model !== NONE) {
         // Test a rotating car as a whole, including wheels and occupants.
-        const pose = Math.floor(draw.model / 7) * 168 + 9;
+        const pose = Math.floor(draw.model / FRAMES_PER_CAR) * POSE_STRIDE + 9;
         const m = this.#models;
         if (clip.outside(m[pose]!, m[pose + 1]!, m[pose + 2]!, 2.9, 2.1, 2.9)) continue;
       } else if (!herd) {
@@ -1293,7 +1301,7 @@ class Painter {
         last = program;
       }
       if (bit === REFLECTED) {
-        const i = draw.model / 7;
+        const i = draw.model / FRAMES_PER_CAR;
         const w = this.#reflections.width / 3;
         const h = this.#reflections.height / 2;
         gl.viewport(w * (i % 3), h * Math.floor(i / 3), w, h);
@@ -1302,9 +1310,9 @@ class Painter {
       this.#sendModel(program.at("model"), draw.model, false);
       this.#sendModel(program.at("model_before"), draw.model, true);
       if (draw.model !== NONE) {
-        const car = Math.floor(draw.model / 7);
+        const car = Math.floor(draw.model / FRAMES_PER_CAR);
         gl.uniform4fv(program.at("condition"), this.#condition, 4 * car, 4);
-        if (draw.model % 7 === 0) {
+        if (draw.model % FRAMES_PER_CAR === 0) {
           gl.uniform4fv(program.at("gears"), this.#condition, 24 + 4 * car, 4);
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
