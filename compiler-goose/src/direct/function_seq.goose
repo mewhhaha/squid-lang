@@ -5056,12 +5056,9 @@ fn emitSeqWordLeaf(g: Generator&, f: Fn&, plan: const ForInRedPlan&, ptr: u32, k
         br(g, f, OP_br_if, loop_top);
         close(g, f);
     } else {
-        // Compute n*(n-1)/2 in 64 bits before narrowing, including n > 65536.
         lget(g, acc); lget(g, ptr); loadI32(g, SEQ_RAMP_START);
         lget(g, len); op(g, OP_i32_mul); op(g, OP_i32_add);
-        lget(g, len); op(g, OP_i64_extend_i32_u);
-        lget(g, len); i32Const(g, 1); op(g, OP_i32_sub); op(g, OP_i64_extend_i32_u);
-        op(g, OP_i64_mul); i64Const(g, 1); op(g, OP_i64_shr_u); op(g, OP_i32_wrap_i64);
+        emitTriangularSum(g, len);
         lget(g, ptr); loadI32(g, SEQ_RAMP_STEP);
         op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, acc);
     }

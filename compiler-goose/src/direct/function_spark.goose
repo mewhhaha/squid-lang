@@ -7642,15 +7642,17 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
     return true;
 }
 
-fn streamOp(g: Generator&, m: const Module&, id: u32) -> core::Op {
+// Only a primitive operation or a dispatch that resolves to its exact
+// primitive alias can be reassociated. A user method can have effects.
+fn streamOp(g: Generator&, m: const Module&, id: u32, operand: Ty = wasmty::u32_) -> core::Op {
     let n = m.node(id);
-    if n.tag == core::Tag.scalar { return n.op; }
-    if n.tag != core::Tag.associated { return core::Op.none; }
-    if n.op != core::Op.none { return n.op; }
-    let op_, alias, ok = resolveSparkScalarOp(g, m, n.op, n.c, true, wasmty::u32_);
-    if !ok { return core::Op.none; }
+    let associated = n.tag == core::Tag.associated;
+    if !associated && n.tag != core::Tag.scalar { return core::Op.none; }
+    let member = if associated { n.c } else { 0 };
+    let machine, alias, ok = resolveSparkScalarOp(g, m, n.op, member, associated || n.c == 1, operand);
+    if !ok || machine == core::Op.none { return core::Op.none; }
     if alias.binding != 0 { g.recordInlined(alias.unit, alias.binding); }
-    return op_;
+    return machine;
 }
 
 // Peel at most one iter.fold adapter forwarding both arguments unchanged.
@@ -7984,7 +7986,30 @@ fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: co
     if plain {
         lget(g, ptr_a); simdMemOpMem(g, SIMD_v128_load, 2, 0, mem); lset(g, vacc0);
         lget(g, ptr_a); i32Const(g, 16); op(g, OP_i32_add); lset(g, ptr_a);
-        lget(g, rem); i32Const(g, 4); op(g, OP_i32_sub); ltee(g, rem);
+        lget(g, rem); i32Const(g, 4); op(g, OP_i32_sub); lset(g, rem);
+
+        // Process 16 checked words at a time in the selected memory.
+        // Alternating accumulators lets two additions or XORs run in parallel.
+        lget(g, rem); i32Const(g, 16); op(g, OP_i32_ge_u);
+        let bulk = open(g, f, OP_if_);
+        let other = local(g, f, VT_v128);
+        v128Const4(g, 0); lset(g, other);
+        let top = open(g, f, OP_loop);
+        for k in 0..4 {
+            let slot = 3 - k;
+            let acc = if (slot & 1) == 0 { vacc0 } else { other };
+            lget(g, ptr_a); simdMemOpMem(g, SIMD_v128_load, 2, (slot as u32) * 16, mem);
+            lget(g, acc); simdOp(g, vop); lset(g, acc);
+        }
+        lget(g, ptr_a); i32Const(g, 64); op(g, OP_i32_add); lset(g, ptr_a);
+        lget(g, rem); i32Const(g, 16); op(g, OP_i32_sub); ltee(g, rem);
+        i32Const(g, 16); op(g, OP_i32_ge_u); br(g, f, OP_br_if, top);
+        close(g, f);
+        lget(g, vacc0); lget(g, other); simdOp(g, vop); lset(g, vacc0);
+        close(g, f);
+
+        // The existing four-word loop has at most three vectors left.
+        lget(g, rem);
         let more = open(g, f, OP_if_);
     }
     let r_top = open(g, f, OP_loop);
@@ -8051,9 +8076,172 @@ fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: co
     return Error.none;
 }
 
-// Array and view reductions, both direct and through inlined push streams.
-// The scalar loop handles leftovers and any view whose base needs rechecking.
-fn tryEmitArrayStreamVectorReduce(
+// Sum i for i in 0..n in U32. The product needs all 64 bits before
+// dividing by two, even though the final sum wraps at 32 bits.
+fn emitTriangularSum(g: Generator&, n: u32) {
+    lget(g, n); op(g, OP_i64_extend_i32_u);
+    lget(g, n); i32Const(g, 1); op(g, OP_i32_sub); op(g, OP_i64_extend_i32_u);
+    op(g, OP_i64_mul); i64Const(g, 1); op(g, OP_i64_shr_u); op(g, OP_i32_wrap_i64);
+}
+
+// Match the resolved, typed implementation, including both returns. A
+// range-shaped record alone says nothing about the order or effects of next.
+fn unitStrideNext(g: Generator&, target: BindingRef, cursor: Ty, just_tag: u32) -> bool {
+    if !g.hasUnit(target.unit) || target.binding == 0 { return false; }
+    let m .= g.units[target.unit - 1];
+    let body .= m.body(target.binding);
+    if !body || !body.is_function || body.runtime ||
+        squid_parse_ast::isNoInlineHint(m.binding(target.binding).capability_parameters.inline_hint) { return false; }
+    let params = m.bodyParameters(body);
+    if params.len != 1 || params[0].binding == 0 { return false; }
+    let receiver, concrete = lowerInEnv(g, m, params[0].ty, Env {});
+    if !concrete || receiver != cursor { return false; }
+    let r = params[0].binding;
+    let root = peelStreamExpr(m, body.root);
+    if root == 0 || m.node(root).tag != core::Tag.block_ || m.node(root).c != 0 { return false; }
+    let stmts = m.children(root);
+    if stmts.len != 2 { return false; }
+    let check = m.node(stmts[0]);
+    if check.tag != core::Tag.if_stmt || check.c != 0 || streamOp(g, m, check.a) != core::Op.greater_equal { return false; }
+    let cmp = m.node(check.a);
+    if !streamField(m, cmp.a, r, "start") || !streamField(m, cmp.b, r, "end") { return false; }
+    if m.node(check.b).tag != core::Tag.suite || m.children(check.b).len != 1 { return false; }
+    let stop = m.node(m.children(check.b)[0]);
+    let result = m.node(stmts[1]);
+    if stop.tag != core::Tag.return_ || result.tag != core::Tag.return_ ||
+        stop.b != body.root || result.b != body.root { return false; }
+    let no = m.node(stop.a);
+    let yes = m.node(result.a);
+    if no.tag != core::Tag.construct || yes.tag != core::Tag.construct || no.b != 0 ||
+        m.constructor(no.a).tag == just_tag || m.constructor(yes.a).tag != just_tag ||
+        hasConstructorInvariants(g, m, m.typeOf(stop.a), m.constructor(no.a).tag) ||
+        hasConstructorInvariants(g, m, m.typeOf(result.a), just_tag) { return false; }
+    if yes.b == 0 || m.node(yes.b).tag != core::Tag.product { return false; }
+    let pair = m.children(yes.b);
+    if pair.len != 2 || !streamField(m, pair[0], r, "start") { return false; }
+    let rest = m.node(pair[1]);
+    if rest.tag != core::Tag.construct || rest.b == 0 || m.node(rest.b).tag != core::Tag.record ||
+        m.constructor(rest.a).nominal == 0 ||
+        !sameNominal(m.nominal(m.constructor(rest.a).nominal).identity, g.types.nominalIdentity(cursor)) ||
+        hasConstructorInvariants(g, m, m.typeOf(pair[1]), m.constructor(rest.a).tag) { return false; }
+    let fields = m.children(rest.b);
+    if fields.len != 2 { return false; }
+    for field, i in fields {
+        let dest = m.recordDestinations(rest.b)[i];
+        let name = m.fieldSpelling(m.types.recordField(m.types.node(m.typeOf(rest.b)), dest).name);
+        if !name.present { return false; }
+        if name.value == "start" {
+            let add = m.node(field);
+            if streamOp(g, m, field) != core::Op.add || !streamField(m, add.a, r, "start") ||
+                !isConstIntVal(m, add.b, 1) { return false; }
+        } else if name.value != "end" || !streamField(m, field, r, "end") { return false; }
+    }
+    g.recordInlined(target.unit, target.binding);
+    return true;
+}
+
+// A range bound to a local uses the cursor protocol. Its initializer has
+// already run. Require the complete next/unpack/break/update sequence and
+// just one other carry, and leave the cursor in its actual terminal state.
+fn tryEmitCursorSum(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
+    in_place: const bool[64]&) -> bool {
+    if iteration.len != 2 || in_place[0] || in_place[1] || mayFork(g, f) { return false; }
+    let m .= g.units[f.unit - 1];
+    if m.node(info.body).tag != core::Tag.suite || m.children(info.body).len != 5 { return false; }
+    let step, suite, back = iteratorBackedge(m, info.body);
+    if step.item == 0 || step.update_index != 2 || suite != info.body { return false; }
+    let moves = m.loopCarries(id);
+    let ci: i64 = if moves[0].backedge == back { 0 } else { 1 };
+    let ai = 1 - ci;
+    let cursor = g.s.vals[iteration.start + ci];
+    let acc = g.s.vals[iteration.start + ai];
+    if moves[ci].backedge != back || cursor.len != 2 || g.types.node(cursor.ty).tag != wasmty::Tag.nominal ||
+        acc.ty != wasmty::u32_ || acc.len != 1 { return false; }
+    let unpack = m.node(step.pattern_bind);
+    if unpack.c == 0 || m.node(unpack.c).tag != core::Tag.suite || m.children(unpack.c).len != 1 { return false; }
+    let exit = m.children(unpack.c)[0];
+    if exit == 0 || m.node(exit).tag != core::Tag.break_ || m.node(exit).a != id ||
+        m.node(exit).op != core::Op.none || m.breakValues(exit).len != 2 { return false; }
+    for move, i in moves {
+        if localRef(m, m.breakValues(exit)[i]) != move.iteration { return false; }
+    }
+    let stmts = m.children(suite);
+    let item = m.node(stmts[3]);
+    let update = m.node(stmts[4]);
+    if item.tag != core::Tag.bind || item.a == 0 || item.c != 0 || localRef(m, item.b) != step.item ||
+        update.tag != core::Tag.bind || update.a != moves[ai].backedge || update.c != 1 ||
+        streamOp(g, m, update.b) != core::Op.add { return false; }
+    let add = m.node(update.b);
+    let left = localRef(m, add.a) == moves[ai].iteration;
+    if !left && localRef(m, add.b) != moves[ai].iteration { return false; }
+    let term = if left { add.b } else { add.a };
+    let ok, scale, bias = matchAffineI32OfIter(g, f.env, m, term, item.a, 0);
+    if !ok { return false; }
+    let next = m.node(step.next_expr);
+    if next.tag != core::Tag.project || m.projectionVariants(next.b).len != 0 ||
+        localRef(m, next.a) != moves[ci].iteration { return false; }
+    let variants, err = g.types.variants(cursor.ty);
+    if err != Error.none || variants.len != 1 { return false; }
+    let rec = g.types.variantPayloads(variants)[0];
+    if g.types.node(rec).tag != wasmty::Tag.record || g.types.node(rec).b != 2 ||
+        g.types.recordField(rec, 0).ty != wasmty::u32_ || g.types.recordField(rec, 1).ty != wasmty::u32_ { return false; }
+    let lo = g.types.findField(rec, g.types.fieldName("start"));
+    let hi = g.types.findField(rec, g.types.fieldName("end"));
+    if lo < 0 || hi < 0 { return false; }
+    let target, found, known = g.dispatchTargetForReceiver(m, m.typeOf(next.a), cursor.ty,
+        m.projection(next.b).field, types::Operator.none);
+    if !found || !known || !unitStrideNext(g, target, cursor.ty, m.constructor(m.pattern(unpack.a).a).tag) { return false; }
+    emitRangeSum(g, f, w(g, cursor, lo as u32), w(g, cursor, hi as u32), acc, 0, scale, bias, true);
+    return true;
+}
+
+// Compose the proven maps before emitting anything. A range has no
+// storage accesses to preserve and its bounds have already run once.
+fn tryEmitRangeSum(g: Generator&, f: Fn&, reduction: const StreamReduction&,
+    index: u32, end: u32, state: Val, flags: u32) -> bool {
+    if reduction.is_xor || reduction.divisor != 0 { return false; }
+    var scale: u32 = 1;
+    var bias: u32 = 0;
+    for stage in reduction.stages[..reduction.count] {
+        let m .= g.units[stage.unit - 1];
+        let ok, a, b = matchAffineI32OfIter(g, stage.env, m, stage.expr, stage.param, 0);
+        if !ok { return false; }
+        scale *= a;
+        bias = a * bias + b;
+    }
+
+    emitRangeSum(g, f, index, end, state, flags, scale, bias, false);
+    return true;
+}
+
+fn emitRangeSum(g: Generator&, f: Fn&, index: u32, end: u32, state: Val,
+    flags: u32, scale: u32, bias: u32, finish_cursor: bool) {
+    // For n positive terms, sum(a*i + b) = a*(n*start + n*(n-1)/2) + n*b.
+    // An empty range (end <= start) preserves the seed and every Step flag.
+    lget(g, end); lget(g, index); op(g, OP_i32_gt_u);
+    let nonempty = open(g, f, OP_if_);
+    let n = local32(g, f);
+    lget(g, end); lget(g, index); op(g, OP_i32_sub); lset(g, n);
+    let acc = w(g, state, flags);
+    lget(g, acc);
+    if scale != 0 {
+        emitTriangularSum(g, n);
+        lget(g, n); lget(g, index); op(g, OP_i32_mul); op(g, OP_i32_add);
+        if scale != 1 { i32Const(g, scale); op(g, OP_i32_mul); }
+        op(g, OP_i32_add);
+    }
+    if bias != 0 {
+        lget(g, n); i32Const(g, bias); op(g, OP_i32_mul); op(g, OP_i32_add);
+    }
+    lset(g, acc);
+    for i in 0..flags { i32Const(g, 1); lset(g, w(g, state, i)); }
+    if finish_cursor { lget(g, end); lset(g, index); }
+    close(g, f);
+}
+
+// Direct reductions and inlined push streams share the same checks for
+// carries, maps and cancellation. Only fully matched ranges skip the loop.
+fn tryEmitStreamReduction(
     plan: SparkVecPlan&,
     g: Generator&,
     f: Fn&,
@@ -8070,12 +8258,16 @@ fn tryEmitArrayStreamVectorReduce(
     seed_flags: u32,
     complete: bool&,
 ) -> Error {
-    plan = SparkVecPlan { loop_id: loop_id, .. };
     if mayFork(g, f) || info.pattern == 0 || info.body == 0 { return Error.none; }
     var arr_base = range.base;
     var mem: u32 = 0;
     let kind = tagOf(g, source.ty);
-    if kind == wasmty::Tag.view {
+    let is_range = info.kind == core::LoopKind.range;
+    if is_range {
+        // The entire backedge must reduce to one scalar or one continuing
+        // Step. There is no scalar remainder to update other carries.
+        if iteration.len != 1 || carry_in_place[0] { return Error.none; }
+    } else if kind == wasmty::Tag.view {
         if range.host_ro_mem != 0 { return Error.none; }
         if host_pointer {
             arr_base = index;
@@ -8088,7 +8280,7 @@ fn tryEmitArrayStreamVectorReduce(
         let ada = findDirectArrayBySlot(f, w(g, source, 0));
         if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }
     } else { return Error.none; }
-    let elem = g.types.node(source.ty).a;
+    let elem = if is_range { wasmty::u32_ } else { g.types.node(source.ty).a };
     let bytes = elem == wasmty::u8_ && kind == wasmty::Tag.array;
     if !bytes && tagOf(g, elem) != wasmty::Tag.u32_ { return Error.none; }
     let input = if bytes { wasmty::u8_ } else { wasmty::u32_ };
@@ -8124,6 +8316,7 @@ fn tryEmitArrayStreamVectorReduce(
                 pushes = true;
                 acc_ci = ci;
             } else if iv.len == 1 && tagOf(g, iv.ty) == wasmty::Tag.u32_ {
+                if is_range && iv.ty != wasmty::u32_ { return Error.none; }
                 acc_ci = ci;
             } else if iv.len == 2 && tagOf(g, iv.ty) == wasmty::Tag.tuple {
                 let titems = g.types.tupleItems(iv.ty);
@@ -8222,6 +8415,11 @@ fn tryEmitArrayStreamVectorReduce(
     if !continuingSteps(reduction, wrappers, seed_flags) { return Error.none; }
     let state = g.s.vals[iteration.start + acc_ci];
     let offset: u32 = if pushes { 1 + wrappers } else { 0 };
+    if is_range {
+        complete = !is_scan && tryEmitRangeSum(g, f, reduction, index, end_local, state, offset);
+        return Error.none;
+    }
+    plan = SparkVecPlan { loop_id: loop_id, .. };
     let cloc = w(g, state, offset);
     if !is_scan && !checkStreamReduction(g, f, plan, reduction, input) { return Error.none; }
     // A speculative base of zero means the scalar path must validate
@@ -11943,7 +12141,7 @@ fn tryEmitForInArrayReduction(
     let is_pk, _, pk_err = g.types.packedBitfieldCarrier(elem_ty);
     if pk_err != Error.none { g.dropFailure(); return Error.none; }
     if is_pk { return Error.none; }
-    // Plain U32 arrays already passed through tryEmitArrayStreamVectorReduce.
+    // Plain U32 arrays already passed through tryEmitStreamReduction.
     if elem_ty == wasmty::u32_ { return Error.none; }
     let plan = analyzeForInRedPlan(g, f, loop_id, info, iteration, slots, elem_ty);
     if !plan.matched { return Error.none; }
@@ -12176,19 +12374,21 @@ recursive fn isPureNonTrappingPushExpr(
 
 recursive fn matchAffineI32OfIter(
     g: Generator&,
-    f: const Fn&,
+    env: Env,
     m: const Module&,
     id: u32,
     iter_b: u32,
     depth: i64,
 ) -> bool, u32, u32 {
     if id == 0 || depth > 12 { return false, 0, 0; }
-    let ty, tok = lowerInEnv(g, m, m.typeOf(id), f.env);
+    let ty, tok = lowerInEnv(g, m, m.typeOf(id), env);
     if !tok { return false, 0, 0; }
-    let t = tagOf(g, ty);
-    if t != wasmty::Tag.u32_ && t != wasmty::Tag.i32_ { return false, 0, 0; }
+    // A narrower integer domain can share this carrier without sharing
+    // its wrapping arithmetic. Prove every intermediate at full width.
+    if ty != wasmty::u32_ && ty != wasmty::i32_ { return false, 0, 0; }
     let n = m.node(id);
     if n.tag == core::Tag.constant {
+        reloc::unpatchableOperand(m.unit, id);
         return true, 0, n.a;
     }
     if n.tag == core::Tag.reference {
@@ -12196,28 +12396,28 @@ recursive fn matchAffineI32OfIter(
         if iter_b != 0 && b == iter_b { return true, 1, 0; }
         return false, 0, 0;
     }
-    let is_op = n.tag == core::Tag.scalar || (n.tag == core::Tag.associated && n.op != core::Op.none);
-    if !is_op { return false, 0, 0; }
+    let machine = streamOp(g, m, id, ty);
+    if machine == core::Op.none { return false, 0, 0; }
     if n.b == 0 {
-        if n.op == core::Op.neg {
-            let ok, a, b = matchAffineI32OfIter(g, f, m, n.a, iter_b, depth + 1);
+        if machine == core::Op.neg {
+            let ok, a, b = matchAffineI32OfIter(g, env, m, n.a, iter_b, depth + 1);
             if !ok { return false, 0, 0; }
             return true, 0 - a, 0 - b;
         }
         return false, 0, 0;
     }
-    let ok1, a1, b1 = matchAffineI32OfIter(g, f, m, n.a, iter_b, depth + 1);
+    let ok1, a1, b1 = matchAffineI32OfIter(g, env, m, n.a, iter_b, depth + 1);
     if !ok1 { return false, 0, 0; }
-    let ok2, a2, b2 = matchAffineI32OfIter(g, f, m, n.b, iter_b, depth + 1);
+    let ok2, a2, b2 = matchAffineI32OfIter(g, env, m, n.b, iter_b, depth + 1);
     if !ok2 { return false, 0, 0; }
-    if n.op == core::Op.add { return true, a1 + a2, b1 + b2; }
-    if n.op == core::Op.sub { return true, a1 - a2, b1 - b2; }
-    if n.op == core::Op.mul {
+    if machine == core::Op.add { return true, a1 + a2, b1 + b2; }
+    if machine == core::Op.sub { return true, a1 - a2, b1 - b2; }
+    if machine == core::Op.mul {
         if a1 == 0 { return true, b1 * a2, b1 * b2; }
         if a2 == 0 { return true, a1 * b2, b1 * b2; }
         return false, 0, 0;
     }
-    if n.op == core::Op.shift_left && a2 == 0 {
+    if machine == core::Op.shift_left && a2 == 0 {
         let sh = b2 & 31;
         return true, a1 << sh, b1 << sh;
     }
@@ -12617,7 +12817,7 @@ fn analyzeFastPushRangeLoop(
         }
         plan.scalar_is_inv = !uses_it;
         if uses_it && (etag == wasmty::Tag.u32_ || etag == wasmty::Tag.i32_) {
-            let aok, aa, ab = matchAffineI32OfIter(g, f, m, plan.val_expr_id, plan.iter_b, 0);
+            let aok, aa, ab = matchAffineI32OfIter(g, f.env, m, plan.val_expr_id, plan.iter_b, 0);
             if aok {
                 plan.scalar_is_aff = true;
                 plan.scalar_aff_a = aa;
@@ -12681,7 +12881,7 @@ fn analyzeFastPushRangeLoop(
         plan.rec_steps[fi] = fstep;
         plan.rec_is_inv[fi] = !uses_it;
         if uses_it && (ftag == wasmty::Tag.u32_ || ftag == wasmty::Tag.i32_) {
-            let aok, aa, ab = matchAffineI32OfIter(g, f, m, plan.rec_exprs[fi], plan.iter_b, 0);
+            let aok, aa, ab = matchAffineI32OfIter(g, f.env, m, plan.rec_exprs[fi], plan.iter_b, 0);
             if aok {
                 plan.rec_is_aff[fi] = true;
                 plan.rec_aff_a[fi] = aa;
