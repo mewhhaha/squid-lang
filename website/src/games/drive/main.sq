@@ -1289,7 +1289,10 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
     let seat = fleet.seat me.chassis.id
     let fall = rain.intensity (rain.cover me.x me.z state.time)
     let (low, high) = body.front_glass me.chassis
-    state.screen := rain.step self state.time told.dt me.speed (me.push_side * seat) spray fall me.wiper (rain.dimensions low high)
+    let sheet = rain.dimensions low high
+    let axes = turn_of me
+    let flow = rain.flow sheet seat axes.left axes.up axes.ahead (vec me.vx me.vy me.vz) me.push_side me.push_long
+    state.screen := rain.step self state.time told.dt me.speed flow spray fall me.wiper sheet
     if steady and (told.pressed & key_reset) == 0:
       let then_pane = wake.pane before low high
       let now_pane = wake.pane state.poses low high

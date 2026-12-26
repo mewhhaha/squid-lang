@@ -4,18 +4,22 @@
 // simulation. The rotor sweeps a whole arc between samples.
 import { Vec3 } from "std/vector"
 import * as math from "std/math"
-import { chance, word } from "./bits"
+import { chance, fade, word } from "./bits"
 
 pub const period: F32 = 1.72
 const limit: U32 = 2304
 const width: U32 = 160
 const height: U32 = 86
 
-pub type Glass is data = $Glass { base: F32, top: F32, span: F32 }
+pub type Glass is data = $Glass { base: F32, top: F32, span: F32, rise: F32, run: F32 }
 pub func dimensions (low: Vec3) -> (high: Vec3): Glass =>
   let rise = high.y - low.y
   let run = low.z - high.z
-  return $Glass { base: low.x * 1000.0, top: high.x * 1000.0, span: sqrt (rise*rise + run*run) * 1000.0 }
+  let span = sqrt (rise*rise + run*run)
+  return $Glass {
+    base: low.x * 1000.0, top: high.x * 1000.0, span: span * 1000.0,
+    rise: rise / span, run: (0.0 - run) / span,
+  }
 
 // The linkage matches body.sq and wiper_pin in common.glsl.
 pub func pivot_x (right: Bool): F32 => if right then 385.0 else -50.0
@@ -34,7 +38,7 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
 func edge (surface: Glass) -> (y: F32): F32 =>
   return lerp surface.base surface.top (y / surface.span)
 
-type Drop is data = $Drop {
+pub type Drop is data = $Drop {
   x: F32, y: F32, r: F32, vx: F32, vy: F32,
   // Vector back up the trail left by the moving bead.
   tx: F32, ty: F32, silt: F32, birth: F32, life: F32, seed: F32, carried: Bool,
@@ -147,28 +151,107 @@ func swept (x: F32) -> (y: F32) -> (old_s: F32) -> (old_c: F32) -> (s: F32) -> (
   let after = x * c - y * s
   return radius > arm.heel * arm.heel and radius < arm.tip * arm.tip and x * s + y * c > 0.0 and (before * after <= 0.0 or abs after < 4.3)
 
-// At road speeds air runs up the sloping screen. A little side
-// acceleration can unpin the larger drops even before the car moves fast.
-func slide (d: own Drop) -> (dt: F32) -> (time: F32) -> (wind: F32) -> (lateral: F32): Drop =>
-  let roll = (1.0 - 0.89 * d.silt) * smoothstep (1.84 + 0.72 * d.seed) 4.48 (d.r + abs lateral * 0.05 + wind * 0.29)
-  let rate = min 1.0 (dt * 8.4)
-  let wobble = sin (d.y * 0.067 + time * 2.92 + d.seed * 67.0)
-  d.vx := self + (roll * (wobble * 15.0 + lateral * 8.2 + wind * d.x * 0.056) - self) * rate
-  d.vy := self + (roll * (wind - 1.0) * (89.0 + d.seed * 74.0) - self) * rate
-  let dx = d.vx * dt
-  let dy = d.vy * dt
-  // Water that does not make it into the trail stays in the bead.
-  d.x := self + dx
-  d.y := self + dy
-  d.tx := (self - dx) / (1.0 + 5.2 * dt)
-  d.ty := (self - dy) / (1.0 + 5.2 * dt)
-  d.r := self - (abs dx + abs dy) * 0.0025
+// Effective acceleration along the two glass axes (m/s²) and estimated
+// pressure of the air running along the windscreen (Pa). At rest only
+// the component of gravity parallel to the raked sheet pulls the water.
+pub type Flow is data = $Flow { x: F32, y: F32, air_x: F32, air_y: F32 }
+pub func flow (sheet: Glass) -> (seat: F32) -> (left: Vec3) -> (up: Vec3) -> (ahead: Vec3) -> (velocity: Vec3) -> (lateral: F32) -> (forward: F32): Flow =>
+  let along = up * sheet.rise + ahead * sheet.run
+  let x = seat * (lateral + 9.81 * left.y)
+  let y = 0.0 - 9.81 * along.y - forward * sheet.run
+  // Air nearest the glass is slower than the free stream. Resolve
+  // sideslip separately so opposite turns have opposite effects.
+  let u = seat * 0.31 * velocity.dot left
+  let v = (0.18 - 0.175 * sheet.run) * velocity.dot ahead
+  let pressure = 0.6125 * sqrt (u*u + v*v)
+  return $Flow { x, y, air_x: pressure*u, air_y: pressure*v }
+
+// Approximate a bead by a spherical cap. Large drops flatten. Water
+// volume in mm³ also gives its mass in mg, so mass * acceleration
+// and pressure * exposed area in mm² both yield micronewtons.
+func cap (r: F32): F32 => min 1.9 (r * 0.56)
+pub func volume (r: F32): F32 =>
+  let h = cap r
+  return 0.5235988 * h * (3.0*r*r + h*h)
+
+// Invert the cap volume. Below the flattening point it is proportional
+// to r³. Start Newton's method at the larger of the two previous radii.
+func combined (water: F32) -> (large: F32): F32 =>
+  if water >= volume (1.9 / 0.56):
+    return min 7.2 (sqrt ((water / 0.9948377 - 3.61) / 3.0))
+  let r = large
+  let cube = water / 0.9715983
+  for _ in 0u32..4u32:
+    r := (2.0 * self + cube / (self * self)) / 3.0
+  return r
+
+// Terminal velocity of the contact line (mm/s). The smallest beads
+// sit low in the slower air at the glass. Use the exposed segment
+// of their cap as the drag area.
+func terminal (forces: Flow) -> (x: F32) -> (y: F32) -> (r: F32) -> (seed: F32) -> (pin: F32) -> (drag: F32): (F32, F32) =>
+  let water = volume r
+  let h = cap r
+  let area = 1.33 * h * r * (0.32 + 0.68 * smoothstep 0.35 1.9 h)
+  let fx = water * forces.x + area * (forces.air_x + forces.air_y * x * 0.00023)
+  let fy = water * forces.y + area * forces.air_y
+  let adhesion = r * pin
+  let force2 = fx*fx + fy*fy
+  if force2 <= adhesion*adhesion:
+    return (0.0,0.0)
+  let force = sqrt force2
+  // Fade retention once the contact line breaks free. Make this a
+  // function of the load so a small dt cannot make a stuck drop creep.
+  let hold = adhesion * (1.0 - 0.38*smoothstep adhesion (2.1*adhesion) force)
+  let speed = (force - hold) * 1000.0 / (drag * water)
+  let scale = speed / (force * sqrt (1.0 + speed*speed / 291600.0))
+  let bend = 0.16 * sin (y * 0.086 - x * 0.037 + seed * 15.0)
+  return ((fx + fy*bend)*scale,(fy - fx*bend)*scale)
+
+pub func slide (d: own Drop) -> (dt: F32) -> (forces: Flow): Drop =>
+  // Surface tension (72 mN/m) acting across the wetted diameter with
+  // local contact-angle hysteresis. Mud raises retention and drag.
+  let pin = 144.0 * (0.17 + 0.16*d.seed) * (1.0 + 1.6*d.silt)
+  let drag = 24.0 + 57.0*d.silt
+  let count = max 1u32 (F32.to_u32 (dt * 60.0 + 0.999))
+  let step = dt / U32.to_f32 count
+  for i in 0..count:
+    let (a,b) = terminal forces d.x d.y d.r d.seed pin drag
+    if a == 0.0 and b == 0.0 and abs d.vx + abs d.vy < 0.02:
+      let rest = fade 5.2 (dt - step * U32.to_f32 i)
+      d.vx := 0.0
+      d.vy := 0.0
+      d.tx := self * rest
+      d.ty := self * rest
+      return d
+    // Predict the position and the smaller wet footprint at mid-step.
+    let half = step * 0.5
+    let decay = fade drag half
+    let duration = (1.0 - decay) / drag
+    let u = a * half + (d.vx - a)*duration
+    let v = b * half + (d.vy - b)*duration
+    let r = d.r - sqrt (u*u + v*v)*0.0031
+    let (vx,vy) = terminal forces (d.x+u) (d.y+v) r d.seed pin drag
+    // Integrate the same exponential velocity for the distance and
+    // the fading trail behind the bead, including impact momentum.
+    let keep = decay*decay
+    let trail = fade 5.2 step
+    let memory = (trail-keep)/(drag-5.2)
+    let dx = vx*step + (d.vx-vx)*((1.0-keep)/drag)
+    let dy = vy*step + (d.vy-vy)*((1.0-keep)/drag)
+    d.tx := self*trail - vx*((1.0-trail)/5.2) - (d.vx-vx)*memory
+    d.ty := self*trail - vy*((1.0-trail)/5.2) - (d.vy-vy)*memory
+    d.vx := lerp vx self keep
+    d.vy := lerp vy self keep
+    d.x := self + dx
+    d.y := self + dy
+    d.r := self - sqrt (dx*dx + dy*dy)*0.0031
   return d
 
-// Wet footprints combine by area, preserving their centre of mass.
-func joined (a: own Drop) -> (b: Drop): Drop =>
-  let area = a.r * a.r + b.r * b.r
-  let k = b.r * b.r / area
+// Preserve mass, momentum and suspended dirt as the drops coalesce.
+// Limit the footprint of a merged drop to a 7.2 mm radius.
+pub func joined (a: own Drop) -> (b: Drop): Drop =>
+  let water = volume a.r + volume b.r
+  let k = volume b.r / water
   let old_x = a.x
   let old_y = a.y
   a.x := lerp self b.x k
@@ -186,7 +269,7 @@ func joined (a: own Drop) -> (b: Drop): Drop =>
     a.ty := self + old_y - a.y
   a.carried := a.carried or b.carried
   a.silt := lerp self b.silt k
-  a.r := min 7.2 (sqrt area)
+  a.r := combined water (max self b.r)
   return a
 
 // A blade spreads a fraction of each bead over a short arc. The
@@ -235,10 +318,9 @@ pub func streaks (glass: Screen): #[F32] =>
       ]
   return out
 
-pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (lateral: F32) -> (spray: F32) -> (fall: F32) -> (motor: F32) -> (surface: Glass): Screen =>
+pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (forces: Flow) -> (spray: F32) -> (fall: F32) -> (motor: F32) -> (surface: Glass): Screen =>
   let first = glass.last < 0.0 or time - glass.last > 0.25
   let dt = min 0.05 seconds
-  let wind = min 3.2 (speed * speed * 0.00189)
   let near_arm = linkage surface true
   let far_arm = linkage surface false
   let blade = blade_at motor
@@ -258,7 +340,7 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
   let already = if first then 0u32 else glass.beads.length
   for i in 0..already + add:
     let drop = if i < already and i < glass.beads.length then @copy glass.beads[i] else splat (glass.next + i - already) time first surface
-    let d = slide drop dt time wind lateral
+    let d = slide drop dt forces
     let right = swept (d.x - pivot_x true) (d.y - pivot_y true) old_s old_c s c near_arm
     let hit = right or swept (d.x - pivot_x false) (d.y - pivot_y false) old_s old_c s c far_arm
     // Part of the water rides the leading edge and spills back onto

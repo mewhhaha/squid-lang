@@ -262,6 +262,69 @@ func check_calls (): Unit ! { test.Test } =>
 
 io test_calls (): test.Report => test.run check_calls
 
+func still_air (glass: rain.Glass) -> (speed: F32): rain.Flow =>
+  return rain.flow glass 1.0 (vec 1.0 0.0 0.0) (vec 0.0 1.0 0.0) (vec 0.0 0.0 1.0) (vec 0.0 0.0 speed) 0.0 0.0
+
+func bead (r: F32): rain.Drop => $rain.Drop {
+  x: 0.0, y: 460.0, r, seed: 0.5, silt: 0.0, vx: 0.0, vy: 0.0,
+  tx: 0.0, ty: 0.0, birth: 0.0, life: 9.0, carried: false,
+}
+
+func drip (d: own rain.Drop) -> (forces: rain.Flow) -> (hz: U32): rain.Drop =>
+  for _ in 0..hz:
+    d := rain.slide self (1.0 / U32.to_f32 hz) forces
+  return d
+
+func check_rivulets (): Unit ! { test.Test } =>
+  let (a,b) = body.front_glass (fleet.spec fleet.trueno)
+  let sheet = rain.dimensions a b
+  let (c,d) = body.front_glass (fleet.spec fleet.trabant)
+  let steep = rain.dimensions c d
+  let calm = still_air sheet 0.0
+  let fast = still_air sheet 33.0
+  let split = drip (bead 1.8) calm 30
+  use test.near "pinned bead" 0.0001 460.0 split.y
+  let down = drip (bead 4.0) calm 60
+  let upward = drip (bead 4.0) fast 60
+  let upright = drip (bead 4.0) (still_air steep 0.0) 60
+  use test.holds "gravity leaves a trail above the drop" (down.y < 380.0 and down.ty > 10.0)
+  use test.holds "faster on a steep screen" (upright.y < down.y - 60.0)
+  use test.holds "airflow reverses the trail" (upward.y > 580.0 and upward.ty < -15.0)
+  use test.holds "trail takes liquid" (down.r < 4.0 and upright.r < down.r)
+  let dirty = bead 4.0
+  dirty.silt := 0.97
+  dirty := drip self calm 60
+  use test.holds "mud sticks to the glass" (dirty.y > down.y + 55.0)
+  let lateral = rain.flow sheet 1.0 (vec 1.0 0.0 0.0) (vec 0.0 1.0 0.0) (vec 0.0 0.0 1.0) (vec 1.0 0.0 12.0) 6.0 (-5.0)
+  let right = drip (bead 4.0) lateral 60
+  use test.holds "braking left, water runs right and down" (right.x > 75.0 and right.y < down.y)
+  for force in #[calm,fast,lateral]:
+    let fine = drip (bead 4.0) force 240
+    for rate in #[20u32,30u32,50u32,60u32,90u32,120u32]:
+      let rough = drip (bead 4.0) force rate
+      use test.near "runoff across" 0.20 fine.x rough.x
+      use test.near "runoff up" 0.20 fine.y rough.y
+      use test.near "wet trail" 0.20 fine.ty rough.ty
+      use test.near "droplet footprint" 0.003 fine.r rough.r
+  // Small caps, flattened drops and a pair crossing the transition.
+  for radius in #[0.7,1.4,2.4,3.3,3.6,4.2,5.0]:
+    let drop = bead radius
+    drop.x := 1.0
+    drop.vx := 7.0
+    drop.silt := 0.75
+    let other = bead (radius * 0.91)
+    other.x := 5.0
+    other.vx := -2.0
+    let p = rain.volume drop.r
+    let q = rain.volume other.r
+    let next = rain.joined drop other
+    use test.near "liquid volume" 0.0001 (p+q) (rain.volume next.r)
+    use test.near "silt dilution" 0.00001 (0.75*p/(p+q)) next.silt
+    use test.near "merged momentum" 0.0001 ((7.0*p-2.0*q)/(p+q)) next.vx
+    use test.near "wet centre" 0.0001 ((p+5.0*q)/(p+q)) next.x
+  return ()
+
+io test_rivulets (): test.Report => test.run check_rivulets
 func check_glass (): Unit ! { test.Test } =>
   // The blade and heel must clear the scuttle, roof and tapered sides.
   // The parallel linkages pass close to one another at the park stop.
@@ -310,7 +373,7 @@ func check_glass (): Unit ! { test.Test } =>
   use test.near "glass axis towards driver" 0.001 (-420.0) x
   use test.near "opposite seat" 0.001 420.0 reflected
   use test.near "half way along the rake" 0.001 (0.5 * panel.span) y
-  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 0.0 0.0 1.0 0.0 panel
+  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 (still_air panel 0.0) 0.0 1.0 0.0 panel
   glass := rain.splash self 0.0 73.0 428.0 1.0 true
   let dirt = 0u32
   for d in glass.beads:
@@ -320,7 +383,7 @@ func check_glass (): Unit ! { test.Test } =>
   let dragged = false
   let cleared = false
   for i in 1u32..45u32:
-    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 0.0 0.0 1.0 (U32.to_f32 i * 0.04) panel
+    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 (still_air panel 16.0) 0.0 1.0 (U32.to_f32 i * 0.04) panel
     let dirty = false
     for trace in glass.film:
       if trace.silt > 0.05 and trace.right and trace.way > 0.0:
@@ -1087,8 +1150,8 @@ func check_showers (): Unit ! { test.Test } =>
       use test.holds "continuous" (reversals == 5 and rests < 15)
   let (low, high) = body.front_glass (fleet.spec fleet.trueno)
   let panel = rain.dimensions low high
-  let drizzle = rain.step (rain.empty 818) 0.0 0.05 16.0 0.0 0.0 (rain.intensity 0.0) 0.0 panel
-  let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 0.0 0.0 (rain.intensity 1.0) 0.0 panel
+  let drizzle = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 0.0) 0.0 panel
+  let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 1.0) 0.0 panel
   use test.holds "bead density" (heavy.beads.length > drizzle.beads.length * 2)
   for n in 0u32..24u32:
     heavy := rain.splash self 0.0 21.0 192.0 1.0 false

@@ -482,6 +482,15 @@ already saturated road stays in the same hollows.
 [rain.sq](rain.sq) measures droplets in millimetres on each tapered
 windscreen. The area controls the amount of rain caught. Small beads stay
 pinned while larger ones run under gravity, lateral load and airflow.
+Each bead is a spherical cap with a height limit of 1.9 mm. Its volume
+sets the mass. The solver projects gravity and the car's accelerations onto
+the glass and estimates local pressure from speed, sideslip and rake.
+It balances the force on the cap against retention at its wetted edge,
+using 72 mN/m surface tension. Contact angle, air speed at the surface
+and drag are approximations. The middle of each step is sampled before
+integrating velocity, position and the fading trail. Merging weights the
+motion and mud by volume, with a 7.2 mm limit on footprint radius.
+
 The rubber sweeps two arcs, gathering water on the leading edges. Each contact
 can leave a short, thinning trail of water and dirt along the blade's
 path until the return stroke wipes it away. The renderer sums the heights
