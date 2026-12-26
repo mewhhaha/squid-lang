@@ -83,13 +83,28 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
       head = data.subarray(0, 40);
       for (let i = 40; i < reply.length; i += 2 + reply[i + 1]) {
         const parcel = data.subarray(i + 2, i + 2 + reply[i + 1]);
+        if (reply[i] === 3 && reply[i + 2] === 597) {
+          assert.equal((parcel.length - 1) % 4, 0);
+          for (let k = 1; k < parcel.length; k += 4) {
+            const dx = parcel[k] - head[4],
+              dz = parcel[k + 2] - head[6];
+            assert(dx * head[24] + dz * head[26] > 0);
+            assert(Math.hypot(dx, dz) >= 35.99 && Math.hypot(dx, dz) < 160.01);
+          }
+        }
         if (reply[i] === 4) {
-          let crown = false;
+          let crown = false,
+            uphill = false;
           const bodies = new Set();
           for (let j = 0; j < parcel.length; j += 8) {
             const mesh = reply[i + 3 + j];
             const herd = reply[i + 4 + j];
             const passes = reply[i + 6 + j];
+            if (herd === 597) {
+              assert.equal(mesh, 261);
+              assert.equal(passes, 2);
+              uphill = true;
+            }
             if (herd === 598) {
               assert.equal(mesh, economy ? 261 : 260);
               crown = true;
@@ -111,7 +126,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
               }
             }
           }
-          assert(crown);
+          assert(crown && uphill);
         }
         if (reply[i] === 5) models = parcel;
         if (reply[i] === 6) {

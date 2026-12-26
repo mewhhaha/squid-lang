@@ -74,6 +74,7 @@ const layers: U32 = 6
 const woods: U32 = 600
 const near_woods: U32 = 599
 const canopy: U32 = 598
+const high_woods: U32 = 597
 
 const header: U32 = 40
 const laps: U32 = 2
@@ -851,6 +852,7 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     out := draw self far_tree fir_card canopy no_model near_shadow 0 0 0.0
   else:
     out := draw self tree fir canopy no_model near_shadow 0 0 0.0
+  out := draw self far_tree fir_card high_woods no_model near_shadow 0 0 0.0
   for i in 0..state.flock.length:
     if word state.flock i > 0:
       let x = U32.to_f32 (i & 7) * 160.0 - 560.0
@@ -896,23 +898,32 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
 func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy: Bool): #[U32] =>
   let visible: #[F32] = #[]
   let shade: #[F32] = #[]
+  let high: #[F32] = #[]
   let across = (vec land.sun_z 0.0 (0.0 - land.sun_x)).normalized
   let above = (vec land.sun_x land.sun_y land.sun_z).cross across
   let centre = view.place - view.back * (11.0 * 0.78)
   for i in 0..firs.length / 4:
     let dx = at firs (i * 4) - view.place.x
     let dz = at firs (i * 4 + 2) - view.place.z
-    if dx * dx + dz * dz < 1296.0:
+    // A tall fir uphill can block the sun long before its trunk
+    // enters the close group. Keep just a strip facing the sun.
+    let distance2 = dx * dx + dz * dz
+    let close = distance2 < 1296.0
+    if close or (distance2 < 25600.0 and abs (dx * across.x + dz * across.z) < 30.0 and dx * land.sun_x + dz * land.sun_z > 0.0):
       let foot = vec (at firs (i * 4)) (at firs (i * 4 + 1)) (at firs (i * 4 + 2))
       let word = at firs (i * 4 + 3)
       let h = floor word / 16.0
       let r = h * 0.31
       let ball = foot + up_by (h * 0.48)
-      if (not economy or dx * dx + dz * dz < 289.0) and sees view ball (h * 0.59):
+      if close and (not economy or distance2 < 289.0) and sees view ball (h * 0.59):
         visible := self.extend #[foot.x, foot.y, foot.z, word]
       let offset = ball - centre
       if abs (across.dot offset) < 11.1 + r and abs (above.dot offset) < 11.1 + h * 0.56:
-        shade := self.extend #[foot.x, foot.y, foot.z, word]
+        if close:
+          shade := self.extend #[foot.x, foot.y, foot.z, word]
+        else:
+          high := self.extend #[foot.x, foot.y, foot.z, word]
+  out := send_herd self high_woods high
   out := send_herd self near_woods visible
   return send_herd out canopy shade
 

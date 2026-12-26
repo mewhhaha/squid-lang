@@ -13,7 +13,7 @@ pub const cell: F32 = 6.0
 pub const edge: F32 = 1536.0
 pub const lake: F32 = 3.2
 
-// Which way the sun is. It stands low, so shadows are six times as long as things are high.
+// Which way the sun is. It stands low, so shadows are nearly four times as long as things are high.
 pub const sun_x: F32 = 0.5497
 pub const sun_y: F32 = 0.2470
 pub const sun_z: F32 = 0.7980
@@ -339,6 +339,23 @@ func rail (out: own shape.Shape) -> (road: circuit.Circuit) -> (land: Land) -> (
 
 // --- What grows ---
 
+// Low growth at the lakeshore, on two areas of exposed high ground
+// and in a narrow logging cut running uphill into the sun.
+func opening (x: F32) -> (z: F32): F32 =>
+  let hollow = (func (a: F32) -> (b: F32): F32 =>
+    1.0 - smoothstep 0.17 1.0 (a * a + b * b))
+  let shore = hollow ((x + 325.0) / 55.0) ((z - 76.0) / 82.0)
+  let west = hollow ((x + 373.0) / 49.0) ((z - 369.0) / 55.0)
+  let east = hollow ((x - 344.0) / 64.0) ((z - 396.0) / 47.0)
+  let dx = x - 178.0
+  let dz = z - 332.0
+  let cut = hollow ((dx * 0.823 - dz * 0.567) / 21.0) ((dx * 0.567 + dz * 0.823) / 104.0)
+  let gap = max (max shore west) (max east cut)
+  if gap < 0.01:
+    return 0.0
+  let edge = (bump (x * 0.097) (z * 0.097)).h
+  return smoothstep 0.04 0.91 (gap + (edge - 0.5) * 0.53)
+
 // Place the closest trees in road coordinates. The sparse height grid
 // cannot describe the ditch accurately enough to root them there.
 pub func trees (road: circuit.Circuit) -> (land: Land): #[F32] =>
@@ -355,10 +372,10 @@ pub func trees (road: circuit.Circuit) -> (land: Land): #[F32] =>
           let p = ground road land along (dist * way)
           let young = chance id 14 < 0.26
           let tall = if young then 2.8 + chance id 9 * 6.5 else 14.0 + 14.0 * chance id 9
-          out := self.push p.x
-          out := self.push (p.y - 0.21)
-          out := self.push p.z
-          out := self.push (floor (tall * 16.0) + chance id 15 * 0.99)
+          let clearing = opening p.x p.z
+          if chance id 27 >= clearing * 0.91:
+            let high = tall * (1.0 - clearing * (0.62 + 0.27 * chance id 26))
+            out := self.extend #[p.x, p.y - 0.21, p.z, floor (high * 16.0) + chance id 15 * 0.99]
   // Blue ranks in the mist. Jitter a grid to avoid an even spacing.
   let pitch = 4.8
   for j in 0u32..280u32:
@@ -370,10 +387,10 @@ pub func trees (road: circuit.Circuit) -> (land: Land): #[F32] =>
       if d > 16.0 and d < 99.0:
         let y = level land x z
         if y > lake + 0.6 and chance id 13 < 0.92:
-          out := self.push x
-          out := self.push (y - 0.45)
-          out := self.push z
-          out := self.push (floor ((13.0 + 16.0 * chance id 14) * 16.0) + chance id 15 * 0.99)
+          let clearing = opening x z
+          if chance id 27 >= clearing * 0.93:
+            let high = (13.0 + 16.0 * chance id 14) * (1.0 - clearing * 0.83)
+            out := self.extend #[x, y - 0.45, z, floor (high * 16.0) + chance id 15 * 0.99]
   return out
 
 // The same shape covers both chipped stone and outcrops. Each instance

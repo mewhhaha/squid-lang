@@ -114,7 +114,12 @@ and the car badges.
 ## Light in the valley
 
 The mountain mesh runs under the near tiles to close the valley in long
-downhill views. The local light origins come from the same measurements in
+downhill views. Four breaks in the tree cover mark the shore, two ridges
+and the logging cut. The three sun shadow maps blend by distance as well
+as coverage. A narrow strip of taller trees farther uphill can cast long
+shadows into the closest map even when their trunks are out of frame.
+
+The local light origins come from the same measurements in
 [body.sq](body.sq) as the headlamps and tail lenses. [light.frag](shaders/light.frag)
 uses the distance from a wet surface's reflection ray to each bulb to
 spread its reflection across rough gravel. The same lamp positions light

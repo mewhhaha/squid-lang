@@ -20,16 +20,7 @@ vec3 place(vec2 u, float d) {
   return p.xyz / p.w;
 }
 
-float sunlit(vec3 p, vec3 n, float turn) {
-  int ring = 0;
-  vec3 s;
-  for (; ring < 3; ring++) {
-    float texel = reach[ring] * 2.0 / float(textureSize(shadows, 0).x);
-    vec3 q = p + n * texel * 1.6 + sun.xyz * texel;
-    s = (sun_lens[ring] * vec4(q, 1.0)).xyz * 0.5 + 0.5;
-    if (all(lessThan(abs(s.xy - 0.5), vec2(0.485))) && s.z < 1.0) break;
-  }
-  if (ring == 3) return 1.0;
+float penumbra(int ring, vec3 s, float turn) {
   #ifdef LOW_COST
   return texture(shadows, vec4(s.xy, float(ring), s.z));
   #else
@@ -53,6 +44,25 @@ float sunlit(vec3 p, vec3 n, float turn) {
   for (int i = 0; i < 12; i++) lit += texture(shadows, vec4(s.xy + spin * DISC[i] * soft, float(ring), s.z));
   return lit / 12.0;
   #endif
+}
+
+float sunlit(vec3 p, vec3 n, float turn) {
+  float distance_to_eye = length(p);
+  float shadow = 0.0;
+  float remaining = 1.0;
+  for (int ring = 0; ring < 3; ring++) {
+    if (distance_to_eye > 1.73 * reach[ring]) continue;
+    float texel = reach[ring] * 2.0 / float(textureSize(shadows, 0).x);
+    vec3 q = p + n * texel * 1.6 + sun.xyz * texel;
+    vec3 s = (sun_lens[ring] * vec4(q,1.0)).xyz * 0.5 + 0.5;
+    float weight = remaining * sun_coverage(ring, s, distance_to_eye);
+    if (weight > 0.001) {
+      shadow += weight * (1.0 - penumbra(ring,s,turn));
+      remaining -= weight;
+      if (remaining < 0.001) break;
+    }
+  }
+  return 1.0 - shadow;
 }
 
 float beads(float nh, float a) { float d = nh * nh * (a * a - 1.0) + 1.0; return a * a / (PI * d * d); }

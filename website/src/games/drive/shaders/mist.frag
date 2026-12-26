@@ -11,11 +11,20 @@ float lit(vec3 p) {
   vec3 w = p + eye.xyz;
   vec2 key = (w.xz + 1536.0) / 3072.0;
   float hill = smoothstep(-5.0, 0.4, w.y - textureLod(chart, key, 0.0).g);
+  float remaining = 1.0;
+  float shadow = 0.0;
+  float far = length(p);
   for (int ring = 1; ring < 3; ring++) {
-    vec3 s = (sun_lens[ring] * vec4(p, 1.0)).xyz * 0.5 + 0.5;
-    if (all(lessThan(abs(s.xy - 0.5), vec2(0.49)))) return hill * texture(shadows, vec4(s.xy, float(ring), s.z - 0.0004));
+    if (far > 1.73 * reach[ring]) continue;
+    vec3 s = (sun_lens[ring] * vec4(p,1.0)).xyz * 0.5 + 0.5;
+    float weight = remaining * sun_coverage(ring,s,far);
+    if (weight > 0.001) {
+      shadow += weight * (1.0 - texture(shadows,vec4(s.xy,float(ring),s.z-0.0004)));
+      remaining -= weight;
+      if (remaining < 0.001) break;
+    }
   }
-  return hill;
+  return hill * (1.0 - shadow);
 }
 void main() {
   float depth = textureLod(depths, uv, 0.0).r;

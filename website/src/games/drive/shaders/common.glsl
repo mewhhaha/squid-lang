@@ -78,3 +78,12 @@ float beam_clear(sampler2DArrayShadow maps, vec3 point) {
   if (q.w < 0.1 || any(greaterThan(abs(u.xy - 0.5), vec2(0.5)))) return 0.0;
   return texture(maps, vec4(u.xy, 3.0, u.z - 0.00017));
 }
+
+// Looking toward a low sun, distant receivers can project into the
+// innermost map. Crossfade over both view distance and map borders.
+float sun_coverage(int ring, vec3 coordinate, float distance_to_eye) {
+  vec2 edge = abs(coordinate.xy - 0.5);
+  float inset = 1.0 - smoothstep(0.387,0.473,max(edge.x,edge.y));
+  float range = 1.0 - smoothstep(1.02,1.73,distance_to_eye / reach[ring]);
+  return inset * range * step(0.0, coordinate.z) * step(coordinate.z,1.0);
+}
