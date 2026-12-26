@@ -667,7 +667,7 @@ pub func insert (index: U32) -> (value: a) -> (values: own #[a]): #[a] =>
   let n = values.length
   if index > n:
     @panic "array insert index out of bounds"
-  let out = @storage.push values value
+  use out <- @storage.push values value
   let i = n
   for ever:
     if i <= index:

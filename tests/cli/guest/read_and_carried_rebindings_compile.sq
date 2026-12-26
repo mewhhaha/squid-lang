@@ -8,12 +8,8 @@ io const arm = func (n: U32) : U32 => return do:
   let beat = if n > 0 then $Up else $Down
   let count = 2
   let result = case beat of
-    $Up => do:
-      count := count + 5
-      return count
-    $Down => do:
-      count := self + 1
-      return count
+    $Up => count + 5
+    $Down => count + 1
   return result
 io const branch = func (n: U32) : U32 => return do:
   let count = 0

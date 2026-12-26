@@ -34,7 +34,7 @@ io test_carries (): U32 =>
       misses := misses + 1
       continue
   let at1: U32 = 0
-  let p1: Pair = #for f in #fields Pair:
+  use p1: Pair <- #for f in #fields Pair:
     let $Just v = maybe_at at1 else:
       at1 := at1 + 1
       return 7
@@ -50,7 +50,7 @@ io test_carries (): U32 =>
     at3 := at3 + 1
     return at3
   let at4: U32 = 0
-  let p4: Pair = case true of
+  use p4: Pair <- case true of
     true => #for f in #fields Pair:
       at4 := at4 + 1
       return at4

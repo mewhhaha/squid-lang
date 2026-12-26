@@ -1263,7 +1263,25 @@ ScopedProducer = "produce" LoopLabel? "scoped" Application ":" Suite
 - With `else:`, a failed pattern runs the suite, which must exit (`return`,
   `break`, `continue`, or trap).
 - **Value restriction:** Only a `let` bound to a syntactic `func` generalizes.
-- The RHS of `let` must be pure.
+- The initializer must be pure after local handling (§9.7). Bindings in
+  scope when the initializer starts are read-only throughout its evaluation.
+  Rebinding one, writing a field or element, traversing it in place, or
+  mutating it through a storage primitive is a `let_capture` error. This
+  includes handler state and discarded results. The rule is lexical, even
+  on the last use of a binding or a path that exits the function.
+- Each nested `let` starts its own boundary. A loop, field builder, `case`
+  arm, `region:`, or nested `use` cannot remove an enclosing boundary.
+  The pattern and failure suite are outside their own initializer. A
+  function body runs when called and has its own scope and capture rules.
+- Locals introduced inside the initializer may evolve there. Ownership
+  transfer to an `own` parameter, explicit copies and isolated `fork`
+  bindings retain their normal rules (§§9.3–9.4). There is no implicit
+  copy. A second name does not make aliased storage unique.
+- Source order determines which binding each name denotes. Independent
+  pure initializers have no additional sequencing requirement. The compiler
+  may place them wherever it preserves dependencies, ownership, control
+  flow, termination, traps and observable effects. This grants no forward
+  references. Strict `use` statements execute in source order (§9.7).
 
 ### 9.2 Shadowing: `:=` and `self`
 
@@ -1843,7 +1861,9 @@ its own calls. Subsequent cursor pulls and producer steps may
 perform effects (Section 9.5). These contribute to the enclosing effect row.
 
 Strict `use` statements execute in source order. Each evaluates its operand
-once, then binds, discards or returns the result. Optimizations of intervening
+once, then binds, discards or returns the result. Use this form when the
+order of operations such as two pops from the same array matters.
+It preserves the usual ownership and borrowing checks. Optimizations of intervening
 pure expressions must preserve observable values, effect order and traps.
 Here `Tick.read` receives 1 on the first call and 2 on the second.
 

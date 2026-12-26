@@ -202,6 +202,24 @@ pub func reachable (road: circuit.Circuit) -> (tx: U32) -> (tz: U32): Bool =>
       return true
   return false
 
+// The bank sinks below the strip at the road. Use the same heights
+// and diagonal as the triangles in tile when rooting the outer brush.
+func corner_level (land: Land) -> (k: U32): F32 =>
+  let sink = 3.8 * (1.0 - smoothstep 8.0 13.0 (at land.far k))
+  return at land.heights k - sink
+
+func on_bank (land: Land) -> (x: F32) -> (z: F32): F32 =>
+  let u = (x + edge) / cell
+  let v = (z + edge) / cell
+  let k = spot (F32.to_u32 u) (F32.to_u32 v)
+  let a = u - floor u
+  let b = v - floor v
+  let east = corner_level land (k + 1)
+  let north = corner_level land (k + side)
+  if a + b < 1.0:
+    return east * a + north * b + corner_level land k * (1.0 - a - b)
+  return east * (1.0 - b) + north * (1.0 - a) + corner_level land (k + side + 1) * (a + b - 1.0)
+
 // One tile of the near land, 32 cells a side.
 pub func tile (land: Land) -> (tx: U32) -> (tz: U32): shape.Shape =>
   let out = shape.blank ()
@@ -215,9 +233,7 @@ pub func tile (land: Land) -> (tx: U32) -> (tz: U32): shape.Shape =>
       let n = at h (spot i (max 1 j - 1))
       let f = at h (spot i (min (side - 1) (j + 1)))
       let d = at land.far (spot i j)
-      // Under the road the land steps back and leaves the ground to the strip.
-      let sink = 3.8 * (1.0 - smoothstep 8.0 13.0 d)
-      let p = vec (U32.to_f32 i * cell - edge) (at h (spot i j) - sink) (U32.to_f32 j * cell - edge)
+      let p = vec (U32.to_f32 i * cell - edge) (corner_level land (spot i j)) (U32.to_f32 j * cell - edge)
       out := corner self p (vec (l - r) (2.0 * cell) (n - f)) d 0.0 earth
   return shape.weave out 0 33 33 true
 
@@ -526,6 +542,19 @@ pub func scatter (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (ste
     let along = U32.to_f32 first * road.step + chance id 1 * long
     let c = chance id 2
     let way = if (hash id & 1) == 0 then 1.0 else -1.0
+    if layer == 2:
+      // In the openings, low growth follows the lip of the earth
+      // beyond the roadside strip. Interleave it with the near brush
+      // so the smaller preset still samples the full depth of the bank.
+      let outer = (14.2 + 8.8 * chance id 71 * chance id 72) * way
+      let site = circuit.place road along outer
+      let light = opening site.x site.z
+      if light > 0.06 and chance id 73 < 0.92 * light:
+        let patch = cover along outer
+        let y = on_bank land site.x site.z
+        if y > lake + 0.38 and patch > 0.19:
+          let tall = 0.34 + 0.76 * patch + 0.74 * chance id 74
+          out := self.extend #[site.x,y - tall * 0.09,site.z,floor (tall * 1024.0) + chance id 75 * 0.99]
     let out_by = if layer == 0 then 3.49 + c * c * 9.5
       else if layer == 1 then 4.12 + c * 8.3
       else if layer == 2 then 5.85 + c * 6.9

@@ -195,7 +195,10 @@ The ground cover, logs and rocks follow the banks in
 details can drop out with distance. [frustum.ts](frustum.ts) tests the
 actual six clip planes for each shadow, mirror and view. It keeps whole
 cars, offsets for moving spectators and full plant sizes through the
-distance fade. Patches retain their original ordering and random seeds.
+distance fade. The tallest brush and outcrops still shape the skyline
+up to 148 and 96 metres away, respectively. In clearings, low shrubs
+follow the actual triangles at the lip of the valley floor. The nearest
+and outermost plants are interleaved so the smaller preset keeps both.
 
 The game serves local WebP textures prepared from [CC0 Poly Haven
 assets](https://polyhaven.com/license). Each ground or bark relief map packs
@@ -263,6 +266,23 @@ their own curved covers above the printed scales. The four trip drums
 measure course progress from the start line in kilometres, with two light
 drums showing tenths and hundredths.
 
+## Reflections in the ruts
+
+Each car within 36 metres can appear in the water, including the
+player's own car in the chase view. [view.ts](view.ts) estimates the
+banking and grade from the diagonals between the four wheel hubs. It
+reflects the camera in that plane and fits the car into one of six
+rectangles in a shared colour and depth texture. The smaller model
+includes the floor, axle details, exhaust and mud flaps. On rear-drive
+cars the shaft and differential are visible from below. Their shapes and
+positions are illustrative.
+
+The lighting pass follows the reflection ray at each wet pixel. It first
+samples the near side of the car, then uses the depth of the visible panel
+or tyre to correct the projection through a wave. It blends the two nearest
+reflections where their edges overlap. Screen-space reflections on the rest
+of the scene use the motion of the object at the hit point.
+
 ## Tyre wakes
 
 Each loaded tyre traces a segment between successive road contacts. Width,
@@ -274,6 +294,13 @@ The field covers 32 metres around the camera, shifts by whole texels as
 the car moves and advances in steps no longer than 50 ms. This keeps
 the waves fixed to the road as the view changes. The smaller graphics
 preset uses 256 cells per side in place of 512.
+
+As a tyre enters a flooded rut, the [outside edge](spray.sq) also throws
+a thin fan of water. Samples at most 23 cm apart follow the tread. Each
+[strip](shaders/sheet.vert) rises and curls outwards under gravity and
+linear drag. The upper rim breaks up over 190 ms. Tyre width, wheel load,
+speed, slip and water coverage control the shape. These empirical jets
+approximate spray and do not feed a fluid pressure back into the chassis.
 
 Smaller waves come from raindrops. The impact point changes with every
 drop. The crests fade when the projected width of a pixel is too large

@@ -45,6 +45,7 @@ const the_cues: U32 = 12     // the mixer's driveline and surface readings
 const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage and windscreen
 const the_film: U32 = 16     // arcs left by water and dirt on the blades
 const the_pressure: U32 = 17 // swept tyre contacts on standing water
+const the_sheets: U32 = 18   // water thrown sideways by the tread
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
 
 // Programs, and the passes something is drawn in.
@@ -59,6 +60,7 @@ const far_shadow: U32 = 8
 const mirrored: U32 = 16
 const headlight: U32 = 32
 const glazing: U32 = 64
+const reflected: U32 = 128
 
 // Meshes and herds by name.
 const tiles: U32 = 0
@@ -956,7 +958,10 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     // The closed shell still has windows, plate, lamps and moving
     // brake lights. Sub-pixel steering, tread and occupants drop out.
     let distant = i > 0 and far > (if economy then 23.0 else 47.0)
-    let simple = shade | mirror | (if distant then shows else 0)
+    // A wet road can see the underside of our own car and vehicles
+    // just outside the picture. Capture one closed shell per car.
+    let pool = if not inside_it and far < 36.0 then reflected else 0
+    let simple = shade | mirror | pool | (if distant then shows else 0)
     out := draw self solid (relief + car.chassis.id) no_herd first simple coat badge brake
     if not distant:
       out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
@@ -977,12 +982,16 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     out := draw self solid (strips + i) no_herd no_model ((if shows then seen else 0) | mirror) 0 0 0.0
     let shade = (if far < 60.0 then near_shadow else 0) | (if far < 90.0 then mid_shadow else 0) | (if far < 260.0 then far_shadow else 0)
     out := draw self solid (fences + i) no_herd no_model ((if shows then seen else 0) | shade | mirror) 0 0 0.0
-    if far < 88.0:
+    // On the open hills the tallest brush can break the skyline
+    // well past the end of the grass. Leave 30 m for the span of a
+    // strip, or 38 m for the outer brush. Cull individual roots on the host.
+    if far < 186.0:
       for layer in 0..layers:
-        let range = if layer == 3 or layer == 5 then 46.0 else if layer == 2 or layer == 4 then 88.0 else 68.0
+        let range = if layer == 3 or layer == 5 then 50.0 else if layer == 2 then 186.0 else if layer == 4 then 126.0 else 72.0
         let cast = if not economy and (layer == 2 or layer == 4) then shade & (near_shadow | mid_shadow) else 0
         let visible = if shows and far < range then seen else 0
-        cover := draw self understory (tuft + layer) (patches + i * layers + layer) no_model (visible | cast) 0 0 0.0
+        if visible != 0 or cast != 0:
+          cover := draw self understory (tuft + layer) (patches + i * layers + layer) no_model (visible | cast) 0 0 0.0
   for i in 0..land.viewpoints.length:
     let site = at land.viewpoints i
     let p = circuit.place state.road (abs site) (if site > 0.0 then 8.0 else -8.0)
@@ -1362,6 +1371,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   out := parcel self the_draws (draws state view told.economy)
   out := parcel self the_puffs (numbers (wake.describe state.wake))
   out := parcel self the_pressure (numbers state.pressure)
+  out := parcel self the_sheets (numbers (wake.curtains state.wake))
   if moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))

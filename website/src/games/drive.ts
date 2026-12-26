@@ -2,6 +2,7 @@ import streakVertex from "./drive/shaders/streak.vert?raw";
 import streakFragment from "./drive/shaders/streak.frag?raw";
 import beadVertex from "./drive/shaders/bead.vert?raw";
 import beadFragment from "./drive/shaders/bead.frag?raw";
+import { cross, dot, unitLong, reflectedView, type V3 } from "./drive/view";
 import { bounds, type Bounds, Frustum } from "./drive/frustum";
 import { Speaker } from "./drive/mixer";
 import { loadGuest, type Start } from "./guest";
@@ -16,6 +17,8 @@ import lampFragment from "./drive/shaders/lamp.frag?raw";
 import light from "./drive/shaders/light.frag?raw";
 import meter from "./drive/shaders/meter.frag?raw";
 import mist from "./drive/shaders/mist.frag?raw";
+import sheetFragment from "./drive/shaders/sheet.frag?raw";
+import sheetVertex from "./drive/shaders/sheet.vert?raw";
 import puffFragment from "./drive/shaders/puff.frag?raw";
 import puffVertex from "./drive/shaders/puff.vert?raw";
 import pressureVertex from "./drive/shaders/pressure.vert?raw";
@@ -59,6 +62,7 @@ const CONDITION = 14;
 const MOTOR = 15;
 const FILM = 16;
 const PRESSURE = 17;
+const SHEETS = 18;
 const TUFT = 262;
 const PATCHES = 700;
 const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
@@ -73,6 +77,7 @@ const SHADOW = [2, 4, 8];
 const MIRRORED = 16;
 const HEADLIGHT = 32;
 const GLAZING = 64;
+const REFLECTED = 128;
 
 const RINGS = [11, 42, 136];
 
@@ -208,18 +213,6 @@ function inverse(m: Matrix): Matrix {
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) out[c * 4 + r] = a[r]?.[c + 4] ?? 0;
   return out;
 }
-
-type V3 = [number, number, number];
-const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): V3 => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-];
-const unitLong = (a: V3): V3 => {
-  const long = Math.hypot(...a) || 1;
-  return [a[0] / long, a[1] / long, a[2] / long];
-};
 
 const NEAR = 0.18;
 const FAR = 24000;
@@ -369,6 +362,8 @@ class Painter {
   #displays: Target;
   #droplets: Target;
   #pressure: Target;
+  #reflections: Target;
+  #roadViews = new Float32Array(16 * 6);
   #waves: [Target, Target];
   #waterX = 0;
   #waterZ = 0;
@@ -436,6 +431,14 @@ class Painter {
     this.#cabinDepth = this.#target(3 * tile, tile, [gl.DEPTH_COMPONENT24]);
     this.#bind("cabin_depth", this.#cabinDepth.textures[0] as WebGLTexture);
     this.#pressure = this.#target(tile, tile, [gl.RG8], false);
+    const pane = this.#weak ? 128 : 256;
+    this.#reflections = this.#target(
+      pane * 3,
+      pane * 1.25,
+      [gl.RGBA16F, gl.DEPTH_COMPONENT24],
+      true,
+      5,
+    );
     this.#waves = [this.#target(tile, tile, [gl.RGBA16F]), this.#target(tile, tile, [gl.RGBA16F])];
     this.#droplets = this.#target(1920, 896, [gl.RG8]);
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
@@ -447,6 +450,7 @@ class Painter {
       ["drops", 1],
       ["film", 1],
       ["pressure", 1],
+      ["sheets", 1],
       ["skids", 0],
       ["flat", 1],
       ["instruments", 1],
@@ -456,7 +460,7 @@ class Painter {
       gl.bindVertexArray(array);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       let pieces = name === "puffs" ? 3 : 2;
-      if (name === "flat" || name === "instruments") pieces = 4;
+      if (name === "flat" || name === "instruments" || name === "sheets") pieces = 4;
       for (let i = 0; i < pieces; i++) {
         gl.enableVertexAttribArray(i);
         gl.vertexAttribPointer(i, 4, gl.FLOAT, false, pieces * 16, i * 16);
@@ -784,14 +788,14 @@ class Painter {
   }
 
   loose(
-    name: "pressure" | "drops" | "film" | "puffs" | "skids" | "flat" | "instruments",
+    name: "sheets" | "pressure" | "drops" | "film" | "puffs" | "skids" | "flat" | "instruments",
     words: Uint32Array,
   ): void {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
     if (!kept) return;
     kept.count = words.length / (name === "puffs" ? 12 : 8);
-    if (name === "flat" || name === "instruments") kept.count /= 2;
+    if (name === "flat" || name === "instruments" || name === "sheets") kept.count /= 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
   }
@@ -1009,6 +1013,7 @@ class Painter {
         () => KINDS.forEach((_, kind) => this.#surface(kind, "")),
         () => [0, 1, 2].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
         () => [0, 2, 4].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
+        () => this.#program("sheets", sheetVertex, sheetFragment),
         () => this.#program("light", screen, light),
       );
       this.#skySteps.reverse();
@@ -1250,7 +1255,12 @@ class Painter {
         herd = this.#instances(draw.herd, this.#plants, used);
       }
       if (!mesh || (draw.herd !== NONE && !herd?.count)) continue;
-      if (draw.model !== NONE) {
+      if (bit === REFLECTED) {
+        const i = draw.model / 7;
+        const matrix = this.#roadViews.subarray(16 * i, 16 * i + 16);
+        if (!reflectedView(matrix, this.#models, i, viewer, this.#blockData[199 + 4 * i]!))
+          continue;
+      } else if (draw.model !== NONE) {
         // Test a rotating car as a whole, including wheels and occupants.
         const pose = Math.floor(draw.model / 7) * 168 + 9;
         const m = this.#models;
@@ -1259,7 +1269,7 @@ class Painter {
         const { x, y, z, dx, dy, dz } = mesh.bounds;
         if (clip.outside(x, y, z, dx, dy, dz)) continue;
       }
-      const moving = draw.model !== NONE && (bit === SEEN || bit === MIRRORED);
+      const moving = draw.model !== NONE && (bit === SEEN || bit === MIRRORED || bit === REFLECTED);
       const kind = moving ? (draw.brake > 1.5 ? 5 : 4) : draw.program;
       const program =
         bit === GLAZING
@@ -1270,6 +1280,13 @@ class Painter {
         if (view) gl.uniformMatrix4fv(program.at("view"), false, view);
         gl.uniform3fv(program.at("viewer"), viewer);
         last = program;
+      }
+      if (bit === REFLECTED) {
+        const i = draw.model / 7;
+        const w = this.#reflections.width / 3;
+        const h = this.#reflections.height / 2;
+        gl.viewport(w * (i % 3), h * Math.floor(i / 3), w, h);
+        gl.uniformMatrix4fv(program.at("view"), false, this.#roadViews, i * 16, 16);
       }
       this.#sendModel(program.at("model"), draw.model, false);
       this.#sendModel(program.at("model_before"), draw.model, true);
@@ -1312,7 +1329,13 @@ class Painter {
     if (!kept?.count) return;
     gl.useProgram(program.program);
     gl.bindVertexArray(kept.array);
-    if (copies) gl.drawArraysInstanced(shape, 0, name === "film" ? 26 : 4, kept.count);
+    if (copies)
+      gl.drawArraysInstanced(
+        shape,
+        0,
+        name === "film" ? 26 : name === "sheets" ? 18 : 4,
+        kept.count,
+      );
     else gl.drawArrays(shape, 0, kept.count);
   }
 
@@ -1429,6 +1452,27 @@ class Painter {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.#bind("rearview", target.textures[0] as WebGLTexture);
     gl.generateMipmap(gl.TEXTURE_2D);
+  }
+
+  // Six independently aimed cameras in a single texture. Keep only the
+  // closed body and wheels. The light pass uses the depth of the nearest
+  // painted surface to correct the reflection when waves bend a ray.
+  #roadMirrors(eye: V3): void {
+    const gl = this.#gl;
+    this.#roadViews.fill(0);
+    const target = this.#reflections;
+    const active = this.#draws.some((draw) => draw.passes & REFLECTED);
+    if (active) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.frame);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      this.#drawAll(REFLECTED, "OUTSIDE MIRROR", undefined, eye);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    // Reuse two units whose colour passes begin after lighting.
+    this.#bind("fresh", target.textures[0] as WebGLTexture);
+    if (active) gl.generateMipmap(gl.TEXTURE_2D);
+    this.#bind("mist", target.textures[1] as WebGLTexture);
   }
 
   #drawMirror(at: V3, sides: number): void {
@@ -1608,6 +1652,7 @@ class Painter {
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
     this.#pools(eye, time);
+    this.#roadMirrors(eye);
 
     // What every pixel is made of.
     gl.bindFramebuffer(gl.FRAMEBUFFER, gbuffer.frame);
@@ -1648,7 +1693,10 @@ class Painter {
     this.#pass(open, "ao", ao);
     this.#cover();
     this.#bind("opens", first(open));
-    this.#pass(lit, "light", light);
+    const lighting = this.#pass(lit, "light", light);
+    gl.uniform1i(lighting.at("car_image"), unit("fresh"));
+    gl.uniform1i(lighting.at("car_depth"), unit("mist"));
+    gl.uniformMatrix4fv(lighting.at("road_views[0]"), false, this.#roadViews);
     this.#cover();
 
     // Smoke and spray hang in front of what is lit.
@@ -1657,6 +1705,12 @@ class Painter {
     gl.enable(gl.CULL_FACE);
     this.#drawAll(GLAZING, "", undefined, eye);
     gl.disable(gl.CULL_FACE);
+    this.#drawLoose(
+      "sheets",
+      this.#program("sheets", sheetVertex, sheetFragment),
+      gl.TRIANGLE_STRIP,
+      true,
+    );
     const puffs = this.#program("puff", puffVertex, puffFragment);
     gl.useProgram(puffs.program);
     gl.uniform3fv(puffs.at("right"), right);
@@ -1816,6 +1870,7 @@ export const startDrive: Start = async (
       else if (kind === FLAT) painter.loose("flat", body);
       else if (kind === DROPS) painter.rain(body);
       else if (kind === PRESSURE) painter.pressure(body);
+      else if (kind === SHEETS) painter.loose("sheets", body);
       else if (kind === FILM) painter.loose("film", body);
       else if (kind === CUES) {
         const cues = new Float32Array(body.buffer, body.byteOffset, body.length);

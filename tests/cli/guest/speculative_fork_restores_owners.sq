@@ -28,7 +28,7 @@ func test_grow_fork (): U32 =>
 func test_resize_and_seal_fork (): U32 =>
   let buf: #[U32] = #[5, 10, 15, 20]
   let spec = fork buf:
-    let p = @storage.pop buf
+    use p <- @storage.pop buf
     buf := @storage.truncate self 2
     buf := @storage.push self 77
     return p + buf.length * 100 + buf.at 0 + buf.at 2

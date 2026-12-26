@@ -25,7 +25,7 @@ io walk (n: U32): U32 =>
 io last (n: U32): U32 =>
   let state = { rows: #[#[n]] }
   if state.rows.length == 0 or state.rows[0].length == 0: return 0
-  let value = @storage.pop state.rows[0]
+  use value <- @storage.pop state.rows[0]
   if state.rows[0].length == 0: return value
   return state.rows[0][0]
 

@@ -38,7 +38,7 @@ func build_and_read (): U32 =>
 
 func build_resize_and_freeze (): U32 =>
   let buf: #[U32] = #[5, 10, 15]
-  let popped = @storage.pop buf
+  use popped <- @storage.pop buf
   let shared: *#[U32] = @freeze buf
   // shared is freely aliasable!
   let a = shared

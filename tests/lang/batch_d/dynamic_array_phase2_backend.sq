@@ -53,7 +53,7 @@ io indexed_update_rhs_promotes_to_heap (): U32 =>
 io indexed_update_rhs_pop_must_trap (): U32 =>
   let xs: #[U32] = #[10]
   xs[0] := do:
-    let _ = @storage.pop xs
+    use _ <- @storage.pop xs
     return 42
   return xs.at 0
 

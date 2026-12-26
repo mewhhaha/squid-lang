@@ -695,10 +695,58 @@ func front (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
       let at = vec (way * (w - 0.154)) (if car.id == fleet.escort then 0.317 else 0.356) (end + 0.012)
       out := rounded self at 0.074 0.022 0.012 0.010 indicator
   return bumper out car 1.0
+
+// Low viewpoints and wet gravel see below the sills. Rails and the
+// exhaust follow the wheelbase and rear overhang. Only a driven rear
+// axle needs a longitudinal shaft and differential under the boot.
+func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
+  let end = car.length * 0.5
+  let half = car.width * 0.5
+  let axle = car.wheelbase * 0.5
+  let reach = axle - car.radius - 0.066
+  let pan = stuff 0x222020 0.69 0.37 shape.plain 0.53
+  let plate = stuff 0x484441 0.53 0.71 shape.plain 0.59
+  out := block self (vec 0.0 0.344 0.0) (half - 0.27) 0.174 (end - 0.092) dark
+  out := block self (vec 0.0 0.192 0.0) (half - 0.058) 0.023 reach pan
+  out := block self (vec 0.0 0.169 axle) (half * 0.52) 0.028 0.334 plate
+  for way in #[-1.0,1.0]:
+    let middle = vec (way * (half - 0.336)) 0.172 0.0
+    out := block self middle 0.043 0.023 (end - 0.16) pan
+    let x = way * 0.44
+    for z in #[0.0 - axle, axle]:
+      let track = if z < 0.0 then car.rear else car.track
+      let hub = vec (way * track) car.radius z
+      out := rod self (vec x 0.203 (z + 0.056)) hub 0.047 0.024 6 trim
+      if simple:
+        let pad = vec (way * (half - 0.119)) 0.196 (z - car.radius - 0.094)
+        out := block self pad 0.103 0.114 0.008 (if z < 0.0 then flap else trim)
+  if not car.front_drive:
+    let rear = vec 0.0 0.25 (0.0 - axle)
+    out := rod self (rear - vec 0.0 0.0 0.081) rear 0.082 0.113 8 gun
+    out := rod self rear (rear + vec 0.0 (-0.041) 0.18) 0.113 0.074 8 pan
+    out := rod self (vec 0.0 0.17 (0.08 - axle)) (vec 0.0 0.17 axle) 0.032 0.032 7 gun
+  let tip = outlet car 0
+  let wide = if car.id == fleet.bmw then 0.097 else 0.078
+  let back = vec (tip.x - 0.059) 0.195 (0.164 - end)
+  let length = min 0.324 (end - axle - 0.41)
+  out := block self (back + vec 0.0 0.0 (length * 0.5)) wide 0.052 (length * 0.5) plate
+  for n in 0..pipes car:
+    let pipe = outlet car n
+    if simple:
+      let bore = if car.id == fleet.trabant then 0.019 else if car.id == fleet.trueno then 0.038 else 0.028
+      out := rod self pipe (pipe + vec 0.0 0.0 0.23) bore bore 7 steel
+      out := rod self pipe (pipe + vec 0.0 0.0 0.001) bore 0.0 7 dark
+  if not simple:
+    let over = vec (tip.x - 0.21) 0.205 (0.0 - axle)
+    let bend = vec (tip.x - 0.21) 0.163 (0.35 - axle)
+    out := rod self back over 0.024 0.024 9 gun
+    out := rod self over bend 0.024 0.024 9 gun
+    out := rod self bend (vec 0.139 0.163 axle) 0.024 0.024 9 gun
+  return out
 pub func car (car: Chassis): Shape =>
   let p = profile car.id
   let out = shape.blank ()
-  out := block self (vec 0.0 0.344 0.0) (car.width * 0.5 - 0.27) 0.174 (car.length * 0.5 - 0.092) dark
+  out := floor_pan self car false
   out := flank self car p 1.0
   out := flank self car p (-1.0)
   out := cabin self car false
@@ -772,6 +820,7 @@ pub func silhouette (car: Chassis): Shape =>
         out := corner self belt (n + vertical) 0.0 0.0 skin
         out := corner self low n 0.0 0.0 skin
   out := weave self 0 9 4 true
+  out := floor_pan self car true
   let roof = car.height - 0.032
   let right = vec (0.0 - p.narrow) roof p.screen_z
   let left = vec p.narrow roof p.screen_z
@@ -822,5 +871,6 @@ pub func silhouette (car: Chassis): Shape =>
       let centre = vec (way * track) car.radius (axle * car.wheelbase * 0.5)
       let offset = vec (way * car.tyre * 0.5) 0.0 0.0
       out := rod self (centre - offset) (centre + offset) car.radius car.radius 14 tyre
+      out := rod self (centre - offset) centre car.radius 0.0 14 tyre
       out := rod self (centre + offset) centre car.radius 0.0 14 tyre
   return out

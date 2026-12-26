@@ -2,7 +2,7 @@
 const pool: #[U32] = #[1, 2, 3]
 func body (x: U32): U32 =>
   let stack: #[#[U32]] = #[pool]
-  let popped = @storage.pop stack
+  use popped <- @storage.pop stack
   popped := @storage.push self 99
   return x
 io bad (xs: #[U32]): #[U32] => return @spark #[body x | x <- xs]

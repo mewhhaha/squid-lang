@@ -8,7 +8,7 @@ io test_simd_store (idx: U32): U32 =>
   let a = #[10, 20, 30, 40]
   if idx < a.length:
     let before = a[idx]
-    let _ = @simd.store a idx (99, 88, 77, 66)
+    use _ <- @simd.store a idx (99, 88, 77, 66)
     let after = a[idx]
     return before * 100 + after
   return 0

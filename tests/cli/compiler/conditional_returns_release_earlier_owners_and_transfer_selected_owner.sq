@@ -7,5 +7,5 @@ const choose = func (limit: U32): Array U32 => do:
 io const answer = func (limit: U32) => return do:
   let selected = choose limit
   let independent: Array U32 = #[100]
-  let grown = @storage.push selected 7
+  use grown <- @storage.push selected 7
   return @u32.add (selected.at 0) independent[0]

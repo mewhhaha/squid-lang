@@ -27,7 +27,7 @@ func prefix (limit: U32): Consumer [U32, #[U32], #[U32]] =>
   let step = func (xs: own #[U32]) -> x =>
     if xs.length >= limit:
       @panic "revisited a stopped owner"
-    let items = @storage.push xs x
+    use items <- @storage.push xs x
     return $Step { more: items.length < limit, value: items }
   let finish = func (xs: own #[U32]) => @storage.push xs (100u32 + limit)
   return (#[], step, finish)

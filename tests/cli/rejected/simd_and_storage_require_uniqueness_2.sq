@@ -1,5 +1,5 @@
 // rejects: aliased_update
 func touch (xs: #[U32]): U32 =>
-  let _ = @simd.store xs 0 (1, 2, 3, 4)
+  use _ <- @simd.store xs 0 (1, 2, 3, 4)
   return xs[0]
 io bad (): U32 => return touch #[0, 0, 0, 0]

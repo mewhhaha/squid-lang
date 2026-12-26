@@ -75,7 +75,7 @@ io selective_invalidation (n: U32): U32 =>
     dst := @storage.push self (src[i] * 2)
     meta := bump_counter self
   if dst.length > 2:
-    let _ = @storage.pop dst
+    use _ <- @storage.pop dst
     dst := @storage.truncate self (dst.length - 1)
   let $Counter { rev, count } = meta
   return small_sum_loop dst dst.length + rev + count
