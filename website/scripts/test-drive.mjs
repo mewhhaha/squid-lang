@@ -21,6 +21,7 @@ import {
   GAZE,
   PEDALS,
   SHOES,
+  FLAPS,
   DRIVER_WORDS,
   rememberDrivers,
   FRAMES_PER_CAR,
@@ -29,9 +30,9 @@ import {
 import { connectProcess, loadGuest } from "../src/games/guest.ts";
 
 // A rendered pose survives skipped or repeated simulation steps. The
-// previous-transform shader expects six vec4s per driver, in this order.
+// previous-transform shader expects seven vec4s per car, in this order.
 const history = new Float32Array(6 * DRIVER_WORDS);
-const signals = Float32Array.from({ length: SHOES + 12 }, (_, i) => i + 0.5);
+const signals = Float32Array.from({ length: FLAPS + 24 }, (_, i) => i + 0.5);
 for (let posePass = 0; posePass < 2; posePass++) {
   for (let i = 0; i < signals.length; i++) signals[i] += posePass;
   rememberDrivers(history, signals);
@@ -40,6 +41,7 @@ for (let posePass = 0; posePass < 2; posePass++) {
       Array.from(signals.subarray(start + 4 * car, start + 4 * car + 4)),
     );
     expected.push(...signals.subarray(SHOES + 2 * car, SHOES + 2 * car + 2), 1, 0);
+    expected.push(...signals.subarray(FLAPS + 4 * car, FLAPS + 4 * car + 4));
     assert.deepEqual(
       Array.from(history.subarray(car * DRIVER_WORDS, (car + 1) * DRIVER_WORDS)),
       expected,
@@ -877,9 +879,41 @@ for (let batch = 0; batch < 64; batch++) {
           assert(edge.size >= 80);
           for (const ends of edge.values()) assert.equal(ends.size, 2);
         }
+        if ((name >= 272 && name < 278) || (name >= 290 && name < 296)) {
+          const simple = name >= 290;
+          const id = name - (simple ? 290 : 272);
+          const radius = outerRadii[id],
+            reach = wheelbases[id] * 0.5;
+          const flaps = Array.from({ length: 4 }, () => new Map());
+          for (let j = 0; j < points.length; j += 8) {
+            if (((words[i + 4 + j + 7] >>> 16) & 255) !== 20) continue;
+            const x = points[j],
+              y = points[j + 1],
+              z = points[j + 2];
+            const index = (x > 0 ? 0 : 1) + (z > 0 ? 0 : 2);
+            const strip = flaps[index];
+            if (!strip.has(y)) strip.set(y, []);
+            strip.get(y).push(z - points[j + 5]);
+            // Sweep a cylinder through full lock with a further 24 mm
+            // of allowance for sidewall bulge and shear. The strip
+            // slopes away from the wheel even on rebound.
+            const envelope = Math.hypot(radius + 0.004, sections[id] * 0.5 + 0.024);
+            assert(Math.sign(z) * reach - z > envelope + 0.018);
+          }
+          for (const strip of flaps) {
+            // The skin offset restores one neutral plane through both faces.
+            const plane = Array.from(strip.values()).flat();
+            assert(
+              strip.size >= (simple ? 4 : 8) &&
+                Math.max(...strip.keys()) > 0.21 &&
+                Math.min(...strip.keys()) < 0.07,
+            );
+            assert(Math.max(...plane) - Math.min(...plane) < 0.000001);
+          }
+        }
         // Every exterior cabin carries its own moving controls.
         if (words[i + 2] >= 272 && words[i + 2] < 278) {
-          assert([11, 12, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));
+          assert([11, 12, 20, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));
           const motors = new Set();
           const id = name - 272;
           const floorEdges = new Map(),
@@ -1387,8 +1421,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, SHOES + 12);
-  for (let k = PEDALS; k < condition.length; k++) {
+  assert.equal(condition.length, FLAPS + 24);
+  assert(condition.subarray(FLAPS).every((a) => a >= -0.161 && a <= 1.211));
+  for (let k = PEDALS; k < FLAPS; k++) {
     assert(condition[k] >= 0 && condition[k] <= 1);
   }
   for (let i = 0; i < 6; i++) {
@@ -1974,7 +2009,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
       assert.equal(cues.length, 44);
       assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : 6));
       assert.equal(bulbs.length, 96);
-      assert.equal(material.length, SHOES + 12);
+      assert.equal(material.length, FLAPS + 24);
       assert.deepEqual(boards, lesson ? [578 + lesson] : []);
       assert.equal(bulbs[2], poses[11]);
       if (lesson) {

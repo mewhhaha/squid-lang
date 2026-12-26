@@ -30,6 +30,7 @@ pub const end_grain: U32 = 16
 pub const cloth: U32 = 17
 pub const helmet: U32 = 18
 pub const visor: U32 = 19
+pub const mudguard: U32 = 20
 pub const headlamp: U32 = 21
 pub const fitting: U32 = 22
 pub const steering: U32 = 23

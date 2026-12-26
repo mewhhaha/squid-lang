@@ -28,6 +28,7 @@ export async function reduceBody(packet: Uint32Array) {
       kind === 11 ||
       kind === 12 ||
       kind === 13 ||
+      kind === 20 ||
       kind === 21 ||
       (kind >= 23 && kind <= 25) ||
       kind === 30

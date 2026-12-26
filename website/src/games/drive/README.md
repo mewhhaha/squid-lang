@@ -410,8 +410,10 @@ the BMW's recessed alloy, pressed steel on the Golf and Escort, the
 [205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
 and the 601's raised hubcap. The Escort and Trabant use 13-inch rims.
 Each vent opens through the metal. Below a projected radius of 14 pixels
-in a 720-line view (23 on the cheaper path), a second rotating mesh
-keeps those holes but leaves out the valve, nuts and separate brakes.
+in a 720-line view, a second rotating mesh keeps those holes but leaves
+out the valve, nuts and separate brakes. In the lower-cost renderer
+opponents switch at 23 pixels. The player's wheels keep the full detail
+through both chase views.
 
 The caliper shapes and clearance around the hub are estimates. Braking
 uses the tyre solver and a shared nominal brake bias.
@@ -425,6 +427,14 @@ force deform each visible tyre with a 14 ms response time. At 185 mm
 section the estimated vertical stiffness is about 200 N/mm. The model
 doesn't simulate pressure or temperature. Clay packs into the grooves on
 the verge and washes out in standing water. Spin speeds up drainage.
+
+The four rubber mud flaps bend under the local air speed, fore-and-aft
+acceleration and the spray thrown off each loaded tyre. The lower 145 mm
+of each strip curls on a circular arc below a bolted clamp. Hard suspension
+compression can push the lip back. A damped spring returns it towards the
+moulded curve. Shadows and wet-road reflections follow the same bend.
+Stiffness, inertia, drag and spray forces are estimates.
+The flaps have no effect on grip or lap times.
 
 Each side picks up mud according to the slip and
 surface under its two tyres. Recovery retains that dirt. The models are

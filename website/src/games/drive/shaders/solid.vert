@@ -64,6 +64,26 @@ vec3 gust(vec3 p, uint kind, vec2 joint, float t) {
   return vec3(1.0,0.58,0.29) * wave;
 }
 
+#if defined(CAR) || (defined(SHADOW) && !defined(STAND))
+uniform vec4 flaps;
+// Integrate a constant-curvature strip from the clamp to this row.
+// A half-angle chord preserves arc length and skin.y keeps the two
+// faces 5.2 mm apart even at the tightest part of the curl.
+void flex_guard(inout vec3 p, inout vec3 n, float bend) {
+  float span = max(0.0,0.204-p.y);
+  if (span == 0.0) return;
+  float a = (0.21+bend) * span / 0.145;
+  vec2 dir = vec2(cos(0.5*a),sin(0.5*a));
+  vec2 tangent = vec2(1.0-2.0*dir.y*dir.y, 2.0*dir.x*dir.y);
+  p.yz += vec2(span,0) - dir * (2.0*dir.y*span/a)
+        + spot.y * vec2(-tangent.y,tangent.x-1.0);
+  n.yz = mat2(tangent,vec2(-tangent.y,tangent.x)) * n.yz;
+}
+int guard_index(vec3 p) {
+  return (p.z > 0.0 ? 0 : 2) + (p.x > 0.0 ? 0 : 1);
+}
+#endif
+
 #ifdef CAR
 uniform vec2 shoes; // left clutch travel and movement across to the brake
 
@@ -98,7 +118,7 @@ void footwell(inout vec3 p, inout vec3 n, uvec2 part, vec2 shoes, vec4 pedals) {
 
 // A moving glove needs its own velocity even when camera and chassis
 // are fixed together. Use the same joint solution at both shutters.
-uniform vec4 previousPose[6];
+uniform vec4 previousPose[7];
 void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
                  vec4 gears, vec4 grips, vec4 pedals, vec2 shoes) {
   if (trait.z >= 35u && trait.z <= 38u) {
@@ -342,6 +362,13 @@ void main() {
                   previousPose[3],previousPose[4],previousPose[5].xy);
     } else last = p;
     old = (model_before * vec4(last,1.0)).xyz;
+  } else if (trait.z == 20u) {
+    int index = guard_index(p);
+    vec3 last = p, last_n = n;
+    flex_guard(p,n,flaps[index]);
+    if (previousPose[5].z > 0.5) flex_guard(last,last_n,previousPose[6][index]);
+    else last = p;
+    old = (model_before * vec4(last,1.0)).xyz;
   } else if (trait.z == 8u && trait.w == 255u) {
     vec3 last_n = n;
     vec3 last = loaded_tyre(p, transpose(mat3(model_before))*pavement[1], flex.yw, last_n);
@@ -371,6 +398,12 @@ void main() {
   #endif
   old = (model_before * vec4(p, 1.0)).xyz;
   #ifndef CAR
+  #ifdef SHADOW
+  if (trait.z == 20u) {
+    float bend = flaps[guard_index(p)];
+    flex_guard(p,n,bend);
+  }
+  #endif
   if (trait.z == 26u || trait.z == 27u) {
     old += gust(place,trait.z,spot,eye.w-reach.w);
     p += gust(place,trait.z,spot,eye.w);

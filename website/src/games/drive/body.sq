@@ -33,8 +33,60 @@ const scarlet = stuff 0xb1170d 0.32 0.2 shape.plain 0.82
 const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
 const gun = stuff 0x42454a 0.29 0.82 shape.plain 0.81
 const tyre = stuff 0x101112 0.75 0.0 shape.rubber 0.0
-const flap = stuff 0x8c1f11 0.66 0.0 shape.plain 0.56
 const vertical: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+
+// The last 145 mm of rubber can bend below its clamp. Leave the
+// unbent skin coordinates in metres so its two faces follow concentric
+// arcs as the wheel loads up. The shoe narrows around the bottom corners.
+func mudguard (out: own Shape) -> (car: Chassis) -> (way: F32) -> (axle: F32) -> (simple: Bool): Shape =>
+  let front = axle > 0.0
+  let track = if front then car.track else car.rear
+  let inner = track - car.tyre * 0.5 - 0.012
+  let outer = car.width * 0.5 + 0.008
+  let width = (outer - inner) * 0.5
+  let x = way * ((outer + inner) * 0.5)
+  let z = axle - car.radius - 0.083
+  let made = stuff (if front then 0x282728 else 0xc2341b) 0.59 0.0 shape.mudguard 0.83
+  if simple:
+    // The small shadow and reflection caster follows the same bend
+    // with three spans. No fasteners or bevels at this distance.
+    for sign in #[1.0, -1.0]:
+      let base = out.count
+      let d = 0.0026 * sign
+      for y in #[0.255, 0.204, 0.132, 0.059]:
+        for side in #[-1.0, 1.0]:
+          let u = (if y < 0.06 then width - 0.01 else width) * side
+          out := corner self (vec (x + u) y (z + d)) (vec 0.0 0.0 sign) u d made
+      out := weave self base 4 2 (sign > 0.0)
+    return out
+  let start = out.count
+  let levels = #[0.255, 0.204, 0.179, 0.154, 0.129, 0.104, 0.079, 0.067, 0.061, 0.059]
+  for y in levels:
+    let cut = if y > 0.070 then 0.0 else if y > 0.063 then 0.003 else if y > 0.060 then 0.009 else 0.018
+    let edge = width - cut
+    let d = if y > 0.060 then 0.0026 else 0.0016
+    // Round over the long sides. The bottom has a small bevel.
+    for sign in #[1.0, -1.0]:
+      let u = (edge - 0.002) * sign
+      let n = vec 0.0 (if y < 0.060 then -0.75 else 0.0) (0.0 - sign)
+      out := corner self (vec (x - u) y (z - sign * d)) n (0.0 - u) (0.0 - sign * d) made
+      out := corner self (vec (x + u) y (z - sign * d)) n u (0.0 - sign * d) made
+      out := corner self (vec (x + sign * edge) y (z - sign * d * 0.46)) (vec sign 0.0 (-0.35 * sign)) (sign * edge) (-0.46 * sign * d) made
+      out := corner self (vec (x + sign * edge) y (z + sign * d * 0.46)) (vec sign 0.0 (0.35 * sign)) (sign * edge) (0.46 * sign * d) made
+    let closing = vec 0.0 (if y < 0.060 then -0.75 else 0.0) (-1.0)
+    out := corner self (vec (x - (edge - 0.002)) y (z - d)) closing (0.002 - edge) (0.0 - d) made
+  out := weave self start levels.length 9 false
+  let bottom = start + (levels.length - 1) * 9
+  for i in 1u32..7u32:
+    out := shape.triangle self bottom (bottom + i) (bottom + i + 1)
+    out := shape.triangle self start (start + i + 1) (start + i)
+  let centre = vec x 0.217 z
+  out := block self centre (width - 0.006) 0.011 0.005 gun
+  for side in #[-1.0, 1.0]:
+    let bolt = centre + vec (side * (width - 0.026)) 0.0 (-0.0045)
+    out := rod self bolt (bolt + vec 0.0 0.0 (-0.003)) 0.0065 0.005 8 steel
+    out := rod self (bolt + vec 0.0 0.0 (-0.003)) (bolt + vec 0.0 0.0 (-0.0039)) 0.005 0.0 8 steel
+  return out
 
 func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Shape =>
   let w = car.width * 0.5
@@ -46,8 +98,7 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
   let span = axle - arch
   out := interior.door self car p way brow span
   for centre in #[0.0 - axle, axle]:
-    let pad = vec ((w - 0.119) * way) 0.196 (centre - arch - 0.023)
-    out := box self pad (vec 0.106 0.0 0.0) (vec 0.0 0.114 0.024) (vec 0.0 0.0 0.006) (if centre < 0.0 then flap else trim)
+    out := mudguard self car way centre false
   out := rounded self (vec (way * (w - 0.092)) 0.173 0.0) 0.024 0.018 (axle - arch - 0.025) 0.011 trim
   let door = (sideglass.cut car.id).foot + 0.161
   let y = shoulder p end door - 0.095
@@ -454,8 +505,7 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
       let hub = vec (way * track) car.radius z
       out := rod self (vec x 0.203 (z + 0.056)) hub 0.047 0.024 6 trim
       if simple:
-        let pad = vec (way * (half - 0.119)) 0.196 (z - car.radius - 0.094)
-        out := block self pad 0.103 0.114 0.008 (if z < 0.0 then flap else trim)
+        out := mudguard self car way z true
   if not car.front_drive:
     let rear = vec 0.0 0.25 (0.0 - axle)
     out := rod self (rear - vec 0.0 0.0 0.081) rear 0.082 0.113 8 gun

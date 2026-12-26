@@ -832,6 +832,24 @@ void main() {
   }
   #ifdef CAR
   else if (kind == 3u) bodywork(s, local, normalize(face_local), extra > 0.5);
+  else if (kind == 20u) {
+    // Moulded ribs across the foot. The exposed lip and the wheel
+    // side pick up more dirt than the sheltered back of the strip.
+    vec2 st = local.xy + local.z * vec2(0.079,0.034);
+    vec3 grainy = texture(grain, st * 3.9).bga;
+    float edge = (0.090-local.y) * 112.0;
+    float freq = max(fwidth(edge),0.05);
+    float ridge = (1.0-smoothstep(0.19,0.89,freq)) * smoothstep(0.0,0.5,edge);
+    float groove = ridge * (0.5 + 0.5*cos(6.283185*edge));
+    float load = local.x > 0.0 ? condition.y : condition.z;
+    float cover = load * (0.51 + 0.57 * smoothstep(0.0,0.17,0.21-local.y) + 0.32*step(0.0,skin.y));
+    float muck = smoothstep(0.71,0.88,0.66*grainy.z+cover+0.07*groove);
+    s.tint *= 0.84 + 0.33*grainy.y - 0.21*groove;
+    s.tint = mix(s.tint, vec3(0.107,0.057,0.025)*(0.42+grainy.x),muck);
+    s.rough = 0.43 + 0.17*grainy.x + 0.18*muck;
+    s.open *= 0.66+0.34*smoothstep(0.0,0.094,0.22-local.y);
+    s.n = normalize(s.n + mat3(model)[1] * (0.15*ridge*sin(6.283185*edge) + (grainy.x-0.5)*0.12));
+  }
   else if (kind == 21u) {
     // Moulded lenses. Individual flutes dissolve into their mean
     // brightness before they become narrower than a pixel.

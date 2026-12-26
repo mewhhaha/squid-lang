@@ -1559,6 +1559,33 @@ func check_rubber (): Unit ! { test.Test } =>
   for _ in 0..60:
     w := motion.tread self 0.282 0.0 (1.0 / 30.0)
   use test.holds "no more pickup in flight" (w.rubber.clay < 0.002 and w.rubber.film < 0.3)
+  // The wheel can turn freely in flight. Its mudguard still bends in
+  // the slipstream, but water is only thrown while the tyre is loaded.
+  let dt = 1.0 / 240.0
+  w.spin := 92.0
+  w.turf := 0.0
+  let spray = @copy w
+  spray.load := 2500.0
+  for _ in 0..240:
+    w := motion.deflect self 26.0 0.282 0.0 dt
+    spray := motion.deflect self 26.0 0.282 0.0 dt
+  let angle = w.rubber.bend
+  use test.near "air load balances the spring" 0.0001 (26.0 * 26.0 * 0.00054) (0.91 * angle * (1.0 + 0.77 * angle * angle))
+  use test.holds "water thrown onto the strip" (spray.rubber.bend > angle + 0.12)
+  let peak = 0.0
+  let low = 0.0
+  for _ in 0..240:
+    w := motion.deflect self 0.0 0.282 0.0 dt
+    low := min low w.rubber.bend
+  use test.holds "rebounds then settles" (low < -0.02 and abs w.rubber.bend < 0.0001 and abs w.rubber.rate < 0.001)
+  for hit in 0u32..80u32:
+    w.press := if hit < 12 then 0.105 else 0.0
+    w := motion.deflect self 0.0 0.282 0.0 dt
+    peak := max peak w.rubber.bend
+  use test.holds "folds back on hard compression" (peak > 0.6)
+  for _ in 0..100:
+    spray := motion.deflect self 60.0 0.282 12.0 dt
+    use test.holds "flap held inside limits" (spray.rubber.bend >= -0.16 and spray.rubber.bend <= 1.21)
   return ()
 
 io test_rubber (): test.Report => test.run check_rubber
