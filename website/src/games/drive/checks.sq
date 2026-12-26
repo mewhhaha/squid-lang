@@ -236,6 +236,13 @@ func check_motion (): Unit ! { test.Test } =>
     use test.holds "on the road" (abs car.spot.left < circuit.half)
     use test.holds "changes gear" (car.gear >= 2 and car.gear <= car.chassis.gears)
     let held = motion.drive road car lock 0.05
+    use test.eq "held handle" 0.05 held.locked
+    use test.eq "pedal still up" 0.0 held.brake
+    let both = @copy lock
+    both.brake := 0.15
+    let together = motion.drive road held both 0.025
+    use test.eq "foot pressure is independent" 0.15 together.brake
+    use test.near "handbrake duration" 0.00001 0.075 together.locked
     use test.holds "handbrake locks rear" (held.c.spin == 0.0 and held.d.spin == 0.0)
     use test.holds "front still rolling" (held.a.spin > 0.0 and held.b.spin > 0.0)
     let released = @copy car
@@ -1241,6 +1248,51 @@ func check_seek (): Unit ! { test.Test } =>
   use test.eq "lap marker" 9u32 (replay.jump tape 11.0 true)
   use test.eq "finish approach" 21u32 (replay.jump tape 18.0 true)
   use test.eq "from start to finish" 21u32 (replay.jump tape 0.0 false)
+  // A replay waits for the exit before saving the entry, even
+  // if it received a passing notification during the slide.
+  let run = @copy drift.empty
+  run.pending := 0.12
+  tape := replay.slide self 12.0 0 run
+  run.pending := 0.0
+  tape := replay.slide self 13.0 0 run
+  use test.eq "discard a spin" 4u32 tape.marks.length
+  run.pending := 0.27
+  tape := replay.slide self 14.0 0 run
+  run.count := 1
+  run.pending := 0.13
+  run.last := 0.51
+  tape := replay.slide self 17.0 0 run
+  run.count := 2
+  run.pending := 0.0
+  run.last := 0.39
+  tape := replay.slide self 18.0 1 run
+  use test.eq "linked slides in adjacent sectors" 6u32 tape.marks.length
+  if tape.marks.length == 6:
+    use test.eq "entry before the pass" 14.0 tape.marks[1].seconds
+    use test.eq "pass preserved" 15.0 tape.marks[2].seconds
+    use test.eq "link starts at award" tape.marks[1].until tape.marks[3].seconds
+  use test.eq "slide and pass share a lead-in" 5u32 (replay.jump tape 4.1 true)
+  use test.eq "next linked turn" 6u32 (replay.jump tape 10.1 true)
+  use test.eq "cannot skip to a lost slide" 2u32 (replay.jump tape 9.0 false)
+  run.pending := 0.14
+  tape := replay.slide self 19.0 1 run
+  run.count := 3
+  run.pending := 0.0
+  run.last := 0.37
+  tape := replay.slide self 20.0 1 run
+  use test.eq "keep stronger slide" 6u32 (replay.jump tape 10.1 true)
+  run.pending := 0.21
+  tape := replay.slide self 21.0 1 run
+  run.count := 4
+  run.pending := 0.0
+  run.last := 0.93
+  tape := replay.slide self 24.0 1 run
+  use test.eq "replace weaker slide" 8u32 (replay.jump tape 10.1 true)
+  use test.eq "replace in place" 6u32 tape.marks.length
+  use test.eq "flag tap gives lead-in" 17.75 (replay.target tape.marks 0.21 100.0 true)
+  use test.eq "seek directly above it" 21.0 (replay.target tape.marks 0.21 100.0 false)
+  use test.eq "empty track seeks freely" 37.5 (replay.target tape.marks 0.375 100.0 true)
+  use test.eq "line still reachable" 9u32 (replay.jump tape 16.1 true)
   use test.eq "requested time" 34u32 (replay.locate tape.points 69.8)
   use test.eq "before first" 0u32 (replay.locate tape.points (-3.0))
   use test.eq "after last" (replay.max_points - 1) (replay.locate tape.points 1100.0)

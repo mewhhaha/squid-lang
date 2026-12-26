@@ -27,7 +27,9 @@ the touch pads or a controller. Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
 overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
 start lamps stay on. The orange line on the route shows the next 180 m.
-The red and green bars under the rev counter show braking and throttle.
+The red and green bars under the rev counter show brake and throttle
+travel. An amber (!) shows a handbrake application. The foot brake
+operates the rear stop lamps independently.
 
 At the finish, click Replay, press V or click the left stick to watch
 your race. Press C to switch between the trackside broadcast, the
@@ -35,9 +37,15 @@ driver's seat and two chase cameras. H hides the strip, R restarts the
 replay and V returns to the results. The touch pad has the same controls.
 You can still pause the game while watching. Use left and right on the
 keyboard, D-pad or touch pad to jump between highlights. Each jump starts
-a few seconds before a pass or line crossing. Click or tap the progress
-bar to seek elsewhere. Amber dots mark new positions held for at least a
-second. The white ticks mark the end of each lap.
+a few seconds before turn-in, a pass or a line crossing. Amber dots mark
+new positions held for at least a second. White ticks mark lap endings.
+Green flags mark the drift that saved the most time in each quarter of
+each lap. Tap a flag to watch the entry through the exit, or tap anywhere
+on the bar to seek. Unbanked slides leave no flag.
+
+The replay wheel shows the actual steering wheel angle after assists.
+It turns green during opposite lock. The number in the hub is the gear.
+The three bars on the right separate the gas, foot brake and handbrake.
 
 [Race timing](timing.sq) starts on green. During the countdown the replay
 shows GRID. The clocks accumulate the simulated driving steps in double

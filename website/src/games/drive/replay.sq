@@ -3,6 +3,7 @@
 // Only the camera and the display refresh rate can change during playback.
 import { Car } from "./motion"
 import * as timing from "./timing"
+import { Run } from "./drift"
 import * as gauges from "./gauges"
 
 pub type Input is data = $Input {
@@ -27,15 +28,16 @@ pub type Point is data = $Point {
   turn: F32, manual: Bool, assisted: Bool, best: F32, spoken: F32, quiet: F32,
 }
 
-// A numbered place is a confirmed overtake. The two line crossings
-// have place zero, so a last-lap pass cannot hide the finish.
-pub type Mark is data = $Mark { seconds: F32, place: U32 }
+// Save a drift's entry and exit separately. The lead-in should
+// include the flick and previous should skip the whole manoeuvre.
+pub type Event is data = $Line | $Pass U32 | $Slide (U32,F32)
+pub type Mark is data = $Mark { seconds: F32, until: F32, event: Event }
 
 pub type Tape is data = $Tape {
   inputs: #[Input], start: Start, finish: Result, playing: Bool,
   full: Bool, next: U32, credit: F32,
   points: #[Point], interval: F32, save_at: F32, marks: #[Mark],
-  best_place: U32, pending: U32, when: F32,
+  best_place: U32, pending: U32, when: F32, slides: U32, entry: F32,
 }
 
 // Up to 6 MiB of controls. Even a 240 Hz display can record 18 minutes.
@@ -50,7 +52,7 @@ pub func empty (_: Unit): Tape => $Tape {
   },
   playing: false, full: false, next: 0, credit: 0.0,
   points: #[], interval: 2.0, save_at: 0.0, marks: #[],
-  best_place: 6, pending: 6, when: 0.0,
+  best_place: 6, pending: 6, when: 0.0, slides: 0, entry: -1.0,
 }
 
 pub func record (tape: own Tape) -> (input: own Input): Tape =>
@@ -108,6 +110,41 @@ pub func save (tape: own Tape) -> (point: own Point): Tape =>
   tape.points := self.push point
   return tape
 
+// A pass is confirmed after a delay and a slide only on exit, so
+// notifications can arrive out of sequence. Keep starts in order.
+// At most five passes, two line crossings and eight slides survive.
+func insert (marks: own #[Mark]) -> (next: Mark): #[Mark] =>
+  let sorted: #[Mark] = #[]
+  let waiting = true
+  for mark in marks:
+    let (skip,keep) = case (next.event,mark.event) of
+      ($Slide (here,value),$Slide (there,best)) => (here == there, value <= best)
+      _ => (false,false)
+    if skip and keep:
+      return marks
+    if not skip:
+      if waiting and next.seconds < mark.seconds:
+        sorted := self.push (@copy next)
+        waiting := false
+      sorted := self.push (@copy mark)
+  if waiting:
+    sorted := self.push (@copy next)
+  return sorted
+
+// Keep the biggest banked time in each quarter of the road. In
+// linked corners one award and the next entry can share a step.
+pub func slide (tape: own Tape) -> (elapsed: F32) -> (sector: U32) -> (run: Run): Tape =>
+  if run.count > tape.slides:
+    let start = if tape.entry < 0.0 then elapsed else tape.entry
+    tape.marks := insert self ($Mark { seconds: start, until: elapsed, event: $Slide (sector,run.last) })
+    tape.slides := run.count
+    tape.entry := -1.0
+  if run.pending <= 0.0:
+    tape.entry := -1.0
+  else if tape.entry < 0.0:
+    tape.entry := elapsed
+  return tape
+
 // The lead can swap several times through a hairpin. Only mark a gain
 // held for a full second and record where it began. The previous best
 // also bounds the number of pass markers to five, even after a spin.
@@ -116,10 +153,10 @@ pub func note (tape: own Tape) -> (elapsed: F32) -> (place: U32) -> (crossed: Bo
     tape.pending := place
     tape.when := elapsed
   if place < tape.best_place and elapsed - tape.when >= 1.0:
-    tape.marks := self.push ($Mark { seconds: tape.when, place })
+    tape.marks := insert self ($Mark { seconds: tape.when, until: tape.when, event: $Pass place })
     tape.best_place := place
   if crossed:
-    tape.marks := self.push ($Mark { seconds: elapsed, place: 0 })
+    tape.marks := insert self ($Mark { seconds: elapsed, until: elapsed, event: $Line })
     tape.when := elapsed
   return tape
 
@@ -135,6 +172,25 @@ pub func locate (points: #[Point]) -> (seconds: F32): U32 =>
       high := i
   return low
 
+const lead: F32 = 3.25
+
+// Only snap a lower-row tap to a nearby drift flag. The closing
+// second leads to the last usable seek point, even on a short run.
+pub func target (marks: #[Mark]) -> (fraction: F32) -> (duration: F32) -> (lower: Bool): F32 =>
+  let elapsed = fraction * duration
+  let aim = min (duration - 1.0) elapsed
+  if lower:
+    let near = duration * (7.0/390.0)
+    for mark in marks:
+      let slide = case mark.event of
+        $Slide _ => true
+        _ => false
+      let distance = abs (mark.seconds - elapsed)
+      if slide and distance < near:
+        near := distance
+        aim := mark.seconds - lead
+  return aim
+
 // A highlight lasts from its saved lead-in through the pass itself.
 // Previous skips that whole lead-in, even on a slow display. Two marks
 // sharing the same start count as a single stop in either direction.
@@ -145,7 +201,7 @@ pub func jump (tape: Tape) -> (position: F32) -> (forward: Bool): U32 =>
   let passed = -1.0
   let count = 0u32
   for mark in tape.marks:
-    let index = locate tape.points (mark.seconds - 3.25)
+    let index = locate tape.points (mark.seconds - lead)
     if index < tape.points.length:
       let start = F64.to_f32 tape.points[index].watch.running
       if forward:
@@ -156,7 +212,7 @@ pub func jump (tape: Tape) -> (position: F32) -> (forward: Bool): U32 =>
           before := active
           active := index
           count := self + 1
-        passed := mark.seconds
+        passed := max passed mark.until
       last := index
   if forward:
     return 0

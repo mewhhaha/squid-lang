@@ -727,7 +727,7 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
   now.rub.work := 0.0
   now.rub.peak := 0.0
   now.gas := hands.gas
-  now.brake := if hands.lock then max hands.brake 0.6 else hands.brake
+  now.brake := hands.brake
   for _ in 0..steps:
     now.steer := self + clamp (-3.2 * dt) (3.2 * dt) (hands.steer - self)
     now.grip := rack.turn self now.steer dt
@@ -835,6 +835,11 @@ pub func pace (setup: Chassis): F32 =>
     return if id == fleet.trueno then 0.936 else 0.926 - 0.002 * U32.to_f32 (id - 1)
   return if id == fleet.trueno then 0.975 else 0.891 - 0.014 * U32.to_f32 (id - 1)
 
+// Opponents anticipate deceleration when the car in front is
+// sliding under the handbrake. Keep that estimate separate from
+// service brake travel, which drives the pedal and the stop lamps.
+func slowing (car: Car): F32 => if car.locked > 0.0 then max car.brake 0.6 else car.brake
+
 // Make every decision from the same snapshot of the field.
 pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: Car) -> (dt: F32): Car =>
   let hands = judge road car
@@ -871,7 +876,7 @@ pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: C
         let clear = 0.5 * (car.chassis.length + other.chassis.length) + 1.2
         let fast = max 0.0 (closing - 2.0)
         let margin = gap - clear - 0.09 * fast * fast
-        let follow = clamp (-1.0) 1.0 (0.36 + margin * 0.48 - closing * 0.58 - other.brake * 0.58)
+        let follow = clamp (-1.0) 1.0 (0.36 + margin * 0.48 - closing * 0.58 - slowing other * 0.58)
         let free = smoothstep 1.68 2.08 (abs beside)
         let pedal = hands.gas - hands.brake
         let allowed = lerp (min pedal follow) pedal free
@@ -879,7 +884,7 @@ pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: C
         hands.brake := max 0.0 (0.0 - allowed)
   // Open the throttle smoothly after a pass. A driver can get off
   // the gas and onto the brakes more quickly when traffic slows.
-  let pedal = if car.gas > 0.0 then car.gas else 0.0 - car.brake
+  let pedal = if car.gas > 0.0 then car.gas else 0.0 - slowing car
   let change = hands.gas - hands.brake - pedal
   let next = pedal + clamp (-13.25 * dt) (8.0 * dt) change
   hands.gas := max 0.0 next

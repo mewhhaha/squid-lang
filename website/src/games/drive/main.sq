@@ -848,6 +848,10 @@ func race (state: own State) -> (told: Told): State =>
     if not state.tape.playing and not state.tape.full:
       let seconds = F64.to_f32 (if crossed then state.watch.line else state.watch.running)
       state.tape := replay.note self seconds (place_of state.cars) crossed
+      if state.cup:
+        let fraction = max 0.0 state.cars[0].gone / state.road.length
+        let sector = min (4*laps-1) (F32.to_u32 (4.0*fraction))
+        state.tape := replay.slide self seconds sector state.cars[0].run
     let gone = state.cars[0].gone
     if crossed:
       let last = state.watch.last
@@ -893,7 +897,7 @@ func instruments (state: State): #[F32] =>
   let cyan = $dash.Ink { r: 0.94, g: 0.77, b: 0.52, a: 1.0 }
   let dim = $dash.Ink { r: 0.29, g: 0.23, b: 0.15, a: 0.78 }
   let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
-  out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and car.brake > 0.05) elapsed
+  out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and (car.brake > 0.05 or car.locked > 0.0)) elapsed
 
   out := dash.write self (&b"POS"[..]) 742.0 18.0 20.0 cyan
   out := dash.number self (place_of state.cars) 1 816.0 12.0 32.0 dash.white
@@ -934,7 +938,7 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     return hud.results (replay.ready state.tape) state.result (F64.to_f32 state.watch.line) state.best car w h s
   if state.tape.playing:
     if state.overlay:
-      out := hud.playback state.tape.marks state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (place_of state.cars) car.speed w h s
+      out := hud.playback state.tape.marks state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (place_of state.cars) car (gear_letter car) w h s
       if state.cup and state.mode == $Racing:
         out := hud.slide self car false true w s
       if state.notify > 0.0 and state.notice == $hud.Intercom:
@@ -1372,14 +1376,14 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     sub.pressed := tap & key_garage
     sub.held := 0
   else if state.tape.playing:
-    let pick = if state.overlay then hud.playback_pick told.wide told.high told.touch_x told.touch_y else -1.0
+    let (pick,lower) = if state.overlay then hud.playback_pick told.wide told.high told.touch_x told.touch_y else (-1.0,false)
     if (tap & key_reset) != 0:
       state := rewind self
       jumped := true
     else if state.tape.points.length > 0:
       if pick >= 0.0:
         let end = F64.to_f32 state.tape.finish.watch.line
-        let target = min (end - 1.0) (pick * end)
+        let target = replay.target state.tape.marks pick end lower
         let at = replay.locate state.tape.points target
         state := seek self at
         jumped := true

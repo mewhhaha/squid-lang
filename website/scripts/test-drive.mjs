@@ -1491,6 +1491,8 @@ late(4096 << 5);
 late(64);
 for (let i = 0; i < 40; i++) late();
 assert(Math.abs(late().tailHeight - 0.706) < 0.0001);
+// The mechanical handbrake does not trip the pedal switch.
+assert(Math.abs(frame(16).tailHeight - 0.706) < 0.0001);
 assert(Math.abs(frame(8).tailHeight - 0.632) < 0.0001);
 assert(Math.abs(frame(4).tailHeight - 0.706) < 0.0001);
 // Work through the column gate, then coast in fourth. The freewheel

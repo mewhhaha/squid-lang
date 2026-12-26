@@ -6,6 +6,7 @@ import * as dash from "./dash"
 import * as fleet from "./fleet"
 import * as circuit from "./circuit"
 import * as replay from "./replay"
+import * as rack from "./rack"
 import { Car } from "./motion"
 
 const ice: Ink = $Ink { r: 0.977, g: 0.981, b: 0.949, a: 1.0 }
@@ -204,6 +205,9 @@ pub func tachometer (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (manual: B
     out := centre self (&b"MAN"[..]) x (cy + 44.0 * s) (11.5 * s) amber
   if not assisted:
     out := centre self (&b"ASSISTS OFF"[..]) (cx + 16.0 * s) (cy + 75.0 * s) (12.5 * s) amber
+  if car.locked > 0.0:
+    out := arc self (cx-43.0*s) (cy+37.0*s) (10.0*s) (-3.5) 3.5 (2.1*s) amber
+    out := glyph self 33 (cx-43.0*s) (cy+31.0*s) (11.0*s) amber
   // Brake and throttle travel.
   let left = cx - 59.0 * s
   let y = cy + 59.0 * s
@@ -359,16 +363,56 @@ pub func finish_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
     return 2
   return 0
 
-// Use the full height of the timer row as the seek target.
-pub func playback_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): F32 =>
+// A tap below the timeline can select a green drift flag.
+// The timeline itself retains continuous scrubbing.
+pub func playback_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): (F32,Bool) =>
   let s = max 0.001 (min (w / 1050.0) (h / 720.0))
   let u = (x - 0.5 * w) / s
   let v = (h - y) / s
   if abs u > 202.0 or v < 35.0 or v > 77.0:
-    return -1.0
-  return clamp 0.0 1.0 (0.5 + u / 390.0)
+    return (-1.0,false)
+  return (clamp 0.0 1.0 (0.5 + u / 390.0), v <= 49.0)
 
-pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (speed: F32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+// Match the spoke angle in the cabin, including full turns through
+// top centre. The pointer travels left for positive road wheel angles.
+func controls (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (grid: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+  let x = 56.0*s
+  let y = h - 46.0*s
+  let angle = car.steer * rack.ratio
+  let counter = abs car.run.angle > 7.0 and car.run.angle*car.steer < 0.0 and abs car.steer > 0.012 and car.locked <= 0.0
+  let tint = if counter then green else ice
+  out := darken self x y (218.0*s) (87.0*s) 0.74
+  out := arc self x y (22.0*s) (-3.5) 3.5 (3.4*s) tint
+  for spoke in #[-1.42,1.42,3.14159265]:
+    let (a,b) = sin_cos (spoke-angle)
+    out := line self (x+8.0*a*s) (y-8.0*b*s) (x+22.0*a*s) (y-22.0*b*s) (2.9*s) tint
+  let (dx,dy) = sin_cos angle
+  out := line self (x-dx*17.5*s) (y-dy*17.5*s) (x-dx*26.0*s) (y-dy*26.0*s) (4.0*s) amber
+  out := panel self (x-10.0*s) (y-10.0*s) (20.0*s) (20.0*s) (10.0*s) black
+  out := glyph self gear x (y-6.5*s) (13.0*s) amber
+  let label = x + 40.0*s
+  out := text self (if counter then &b"COUNTERSTEER"[..] else &b"STEERING"[..]) label (y-20.0*s) (12.0*s) tint
+  let degrees = F32.to_u32 (abs angle*57.29578+0.5)
+  let number = label + (if degrees < 10 then 15.4 else if degrees < 100 then 30.8 else 46.2)*s
+  out := digits self degrees 1 number y (22.0*s) ice
+  out := arc self (number+5.0*s) (y+4.0*s) (3.7*s) (-3.5) 3.5 (1.7*s) ice
+  if degrees > 0:
+    out := glyph self (if angle>0.0 then 76 else 82) (number+25.0*s) (y+4.0*s) (17.0*s) amber
+  let end = w - 32.0*s
+  let pedal = end - 80.0*s
+  out := darken self (end-23.0*s) y (215.0*s) (88.0*s) 0.76
+  for i in 0u32..3u32:
+    let at = y + (U32.to_f32 i-1.0)*19.5*s
+    let name = if i == 0 then &b"THROTTLE"[..] else if i == 1 then &b"BRAKE"[..] else &b"HANDBRAKE"[..]
+    let level = if i == 0 then car.gas else if i == 1 then car.brake else if grid or car.locked > 0.0 then 1.0 else 0.0
+    let ink = if i == 0 then green else if i == 1 then ember else amber
+    out := right self name (pedal-10.0*s) (at-6.0*s) (12.0*s) (if level > 0.0 then ice else soft)
+    out := strip self pedal (at-3.0*s) (80.0*s) (6.0*s) rule
+    if level > 0.0:
+      out := strip self pedal (at-3.0*s) (80.0*s*level) (6.0*s) ink
+  return out
+
+pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (car: Car) -> (gear: U32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let out: #[F32] = #[]
   let start = 32.0 * s
   let end = w - start
@@ -386,12 +430,13 @@ pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (e
   out := digits self place 1 (end - 159.0 * s) (29.0 * s) (26.0 * s) ice
   out := text self (&b"/ 6"[..]) (end - 154.0 * s) (37.0 * s) (17.0 * s) soft
   out := strip self (end - 112.0 * s) (30.0 * s) (1.3 * s) (25.0 * s) rule
-  out := digits self (F32.to_u32 (speed * 3.6 + 0.5)) 1 (end - 44.0 * s) (29.0 * s) (26.0 * s) ice
+  out := digits self (F32.to_u32 (car.speed * 3.6 + 0.5)) 1 (end - 44.0 * s) (29.0 * s) (26.0 * s) ice
   out := right self (&b"KM/H"[..]) end (40.0 * s) (13.0 * s) soft
   let y = h - 61.0 * s
   let x = w * 0.5
   let play = clamp 0.0 1.0 (elapsed / max 0.01 duration)
   out := darken self x h (w * 1.13) (133.0 * s) 0.82
+  out := controls self car gear grid w h s
   if grid:
     out := right self (&b"GRID"[..]) (x - 217.0 * s) y (17.0 * s) amber
   else:
@@ -401,12 +446,16 @@ pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (e
   out := panel self (x - 195.0 * s) (y + 6.0 * s) (390.0 * s * play) (3.5 * s) 0.0 amber
   for mark in marks:
     let tick = clamp 0.0 1.0 (mark.seconds / max 0.01 duration)
-    let line = mark.place == 0
     let along = x + (-195.0 + 390.0 * tick) * s
-    if line:
-      out := strip self (along - 1.4 * s) (y + 0.5 * s) (2.8 * s) (14.5 * s) ice
-    else:
-      out := panel self (along - 3.8 * s) (y - 6.0 * s) (7.6 * s) (7.6 * s) (3.8 * s) amber
+    out := case mark.event of
+      $replay.Line => strip self (along - 1.4 * s) (y + 0.5 * s) (2.8 * s) (14.5 * s) ice
+      $replay.Pass _ => panel self (along - 3.8 * s) (y - 6.0 * s) (7.6 * s) (7.6 * s) (3.8 * s) amber
+      $replay.Slide _ => do:
+        let span = max 5.0 (390.0 * (mark.until-mark.seconds) / max 0.01 duration)
+        let active = elapsed >= mark.seconds - 3.25 and elapsed <= mark.until + 0.40
+        let tint = if active then ice else green
+        let tab = strip self (along-1.6*s) (y+13.5*s) (3.2*s) (8.0*s) tint
+        return strip tab (along-0.8*s) (y+13.5*s) (span*s) (3.2*s) tint
   out := strip self (x + (-197.0 + 390.0 * play) * s) (y + 2.0 * s) (4.0 * s) (11.0 * s) ice
   return centre out (&b"<  >  HIGHLIGHTS        C  CAMERA        H  HIDE        R  RESTART        V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
 
