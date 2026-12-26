@@ -335,6 +335,7 @@ class Painter {
   #before: { lens: Matrix; eye: V3 } | undefined;
   #loose = new Map<string, { array: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number }>();
   #skySteps: Array<() => void> = [];
+  #skyTotal = 0;
 
   get economy(): boolean {
     return this.#weak;
@@ -752,7 +753,8 @@ class Painter {
 
   // --- Before the first frame ---
 
-  async materials(signal: AbortSignal): Promise<void> {
+  async materials(signal: AbortSignal, progress?: (n: number) => void): Promise<void> {
+    let count = 0;
     const gl = this.#gl;
     const texture = gl.createTexture();
     const target = gl.TEXTURE_2D_ARRAY;
@@ -776,6 +778,7 @@ class Painter {
           gl.texSubImage3D(target, 0, 0, 0, layer, side, side, 1, gl.RGBA, gl.UNSIGNED_BYTE, map);
         } finally {
           map.close();
+          if (!signal.aborted) progress?.((++count / MATERIALS.length) * 0.2);
         }
       }),
     );
@@ -793,7 +796,7 @@ class Painter {
   }
 
   /** The sky takes a while, so it is painted a strip at a time. True when it is done. */
-  prepare(sun: V3): boolean {
+  prepare(sun: V3, progress?: (n: number) => void): boolean {
     const gl = this.#gl;
     if (!this.#skySteps.length) {
       const size = this.#heavenSize;
@@ -836,9 +839,11 @@ class Painter {
         () => this.#program("light", screen, light),
       );
       this.#skySteps.reverse();
+      this.#skyTotal = this.#skySteps.length;
     }
     const steps = 2;
     for (let i = 0; i < steps; i++) this.#skySteps.pop()?.();
+    progress?.(0.94 - 0.27 * (this.#skySteps.length / this.#skyTotal));
     return !this.#skySteps.length;
   }
 
@@ -1402,7 +1407,11 @@ class Painter {
   }
 }
 
-export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, signal: leaving }) => {
+export const startDrive: Start = async (
+  canvas,
+  url,
+  { seed, onRest, onFail, onProgress, onRoad, signal: leaving },
+) => {
   const context = canvas.getContext("webgl2", {
     antialias: true,
     alpha: false,
@@ -1428,19 +1437,24 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
   leaving?.addEventListener("abort", close, { once: true });
-  const [guest] = await Promise.all([loadGuest(url, seed), painter.materials(events.signal)]).catch(
-    (error: unknown) => {
-      close();
-      throw error;
-    },
-  );
+  const [guest] = await Promise.all([
+    loadGuest(url, seed),
+    painter.materials(events.signal, onProgress),
+  ]).catch((error: unknown) => {
+    close();
+    throw error;
+  });
 
+  const panels = ["garage", "race", "demo", "results"] as const;
+  let panel = -1;
+  let selection = -1;
   let ready = false;
   let head = new Float32Array(HEADER);
 
   function take(reply: Uint32Array<ArrayBuffer>): void {
     ready = reply[0] !== 0;
     head = new Float32Array(reply.slice(0, HEADER).buffer);
+    if (!ready) onProgress?.(0.2 + 0.47 * (head[1] ?? 0));
     for (let at = HEADER; at < reply.length;) {
       const kind = reply[at] ?? 0;
       const length = reply[at + 1] ?? 0;
@@ -1460,6 +1474,11 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       else if (kind === CUES) {
         const cues = new Float32Array(body.buffer, body.byteOffset, body.length);
         painter.dashboard(cues);
+        if (panel !== cues[13] || selection !== cues[10]) {
+          panel = cues[13] ?? 0;
+          selection = cues[10] ?? 0;
+          onRoad?.(panels[panel] ?? "garage", selection);
+        }
         speaker.update(head, cues);
       } else if (kind === VOICE) speaker.play(body);
       at += 2 + length;
@@ -1492,6 +1511,11 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
     canvas.focus();
   });
   on("keydown", (event) => {
+    if (event.code === "KeyP" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      canvas.blur();
+      return;
+    }
     const key = KEYS[event.code];
     if (!key || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
@@ -1508,7 +1532,19 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
   on("blur", () => {
     focused = false;
     holding.clear();
+    tapped = 0;
+    touchX = touchY = 0;
+    if (running) onRest?.((resting = true));
   });
+  // A tab switch may suspend animation frames before the next tick.
+  window.addEventListener("blur", () => canvas.blur(), { signal });
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.hidden) canvas.blur();
+    },
+    { signal },
+  );
   canvas.addEventListener(
     "pad",
     (event) => {
@@ -1516,7 +1552,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       speaker.wake();
       if (held) {
         tapped |= button;
-        holding.set(`pad${button}`, button);
+        if (panel === 1 && button < 32) holding.set(`pad${button}`, button);
       } else holding.delete(`pad${button}`);
     },
     { signal },
@@ -1677,7 +1713,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       try {
         if (disposed) return done();
         if (!ready) guest.step(nothing, take);
-        else if (painter.prepare(sun)) return done();
+        else if (painter.prepare(sun, onProgress)) return done();
         requestAnimationFrame(build);
       } catch (error) {
         fail(error);
@@ -1688,7 +1724,10 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
   });
   try {
     await built;
-    if (!disposed) step(0.016);
+    if (!disposed) {
+      step(0.016);
+      onProgress?.(1);
+    }
   } catch (error) {
     close();
     throw error;

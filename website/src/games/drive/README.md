@@ -8,7 +8,7 @@ down returns to the garage and ends the current race.
 You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
 the touch pads or a controller. Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
-overlay. N or D-pad up toggles the co-driver. The clocks, trip computer and
+overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
 start lamps stay on. The orange line on the route shows the next 180 m.
 The red and green bars under the rev counter show braking and throttle.
 

@@ -147,7 +147,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length >= 13 && cues.every(Number.isFinite));
+  assert(cues.length >= 14 && cues.every(Number.isFinite));
   assert(Number.isInteger(cues[9]) && cues[9] >= -1 && cues[9] <= 18);
   if (cues[9] > 0) instructions.push(cues[9]);
   assert(cues[0] >= 1 && cues[0] <= 5);
@@ -194,6 +194,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   stereo ||= audio[0] !== audio[1];
   rumble = Math.max(rumble, head[32], head[33]);
   return {
+    panel: cues[13],
     intercom: cues[9],
     choice,
     turn: head[29],
@@ -212,13 +213,17 @@ assert.equal(frame().choice, 0);
 for (let id = 0; id < 6; id++) {
   const selected = frame(0, 0, false, 43 + (id + 0.5) * ((1280 - 336) / 6), 650);
   assert.equal(selected.choice, id);
+  assert.equal(selected.panel, 0);
   assert.equal(selected.cockpit, 0);
   assert(selected.overlay.length > 0);
   const grid = frame(0, 0, false, 1126, 650);
   assert.equal(grid.cockpit, 1);
+  assert.equal(grid.panel, 1);
   assert.equal(grid.choice, id);
   assert.equal(frame(0, 1024).choice, id);
 }
+assert.equal(frame(0, 2048).panel, 2);
+assert.equal(frame(0, 1024).panel, 0);
 assert.equal(frame(0, 2).choice, 0);
 assert.equal(frame(0, 1).choice, 5);
 for (let id = 5; id >= 0; id--) assert.equal(frame(0, 4096 << id).choice, id);
