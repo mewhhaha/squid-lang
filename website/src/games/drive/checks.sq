@@ -77,6 +77,32 @@ func check_fleet (): Unit ! { test.Test } =>
 
 io test_fleet (): test.Report => test.run check_fleet
 
+func check_cup (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let first = 0.0
+  let last = 1000.0
+  for i in 0..fleet.count:
+    let cup = fleet.cup i
+    let factory = fleet.spec i
+    use test.holds "two distinct classes" (cup.cup and not factory.cup)
+    use test.eq "original layout" factory.front_drive cup.front_drive
+    use test.eq "original gear count" factory.gears cup.gears
+    use test.near "original mass" 0.01 factory.mass cup.mass
+    use test.near "original redline" 0.01 factory.limit cup.limit
+    use test.near "competition output at rated speed" 0.01 cup.kw (fleet.torque cup cup.rated * cup.rated / 9549.297)
+    let top = cup.limit * 0.37699112 * cup.radius / fleet.ratio cup cup.gears
+    use test.holds "overall gearing" (top > 185.0 and top < 203.0)
+    let car = motion.put road 150.0 0.0 1.0 cup
+    for _ in 0..450:
+      car := motion.drive road self (motion.judge road car) (1.0 / 30.0)
+    first := max first car.gone
+    last := min last car.gone
+    use test.holds "stays on the gravel" (abs car.spot.left < circuit.half)
+  use test.holds "comparable pace through the opening bends" (last > 250.0 and first - last < 19.0)
+  return ()
+
+io test_cup (): test.Report => test.run check_cup
+
 func check_patch (): Unit ! { test.Test } =>
   // Use one wheel so no suspension, grade or aero term can hide a
   // second application of torque, or a lag between force and slip.

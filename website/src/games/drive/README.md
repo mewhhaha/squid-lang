@@ -72,6 +72,31 @@ beat the more powerful BMW through the bends.
 
 ## Cars
 
+### Drift Cup preparation
+
+The competition builds in [fleet.sq](fleet.sq) are fictional. Each has
+a limited-slip differential, a new final drive and a scaled torque curve.
+Mass, wheelbase, driven axle, individual gear pairs and engine speeds
+stay with the original car. The 601 needs the most extensive conversion
+to race in this field. Its Cup build also assumes a lower centre of gravity,
+firmer springs and dampers, and reduced aerodynamic drag.
+
+| Cup car         |   kW | Final drive |
+| --------------- | ---: | ----------: |
+| Sprinter Trueno | 96.5 |        4.94 |
+| 325i            |  113 |        4.74 |
+| Golf            |   96 |        4.10 |
+| Escort          |   94 |        3.44 |
+| 205             |   89 |        4.45 |
+| 601             | 66.5 |        2.26 |
+
+The tuning targets roughly nine seconds from idle to 100 km/h on a level,
+dry gravel straight and about 185 km/h in top gear under the same conditions.
+Each car runs the same contact and drivetrain simulation throughout a race.
+Standings have no effect on engine output or tyre grip.
+
+### Factory
+
 These are representative period road trims. [fleet.sq](fleet.sq) holds their
 dimensions, mass, driveline and engine data. The links below identify the
 model families and the output figures used as reference points. PS is metric
@@ -125,7 +150,7 @@ gear except direct fourth. Nominal ratios above are rounded.
 
 The engine curve interpolates rated power and peak torque. The solver adds
 a 75 kg driver to the kerb mass. Final drives, rolling radii and weights represent
-one setup per car. Centre of gravity, axle split, suspension, grip, drag,
+one production configuration per car. Centre of gravity, axle split, suspension, grip, drag,
 clutch and differential behaviour are estimates. The rally equipment, tyre
 choice, shift scheduling, brake and steering assists are game settings.
 Keyboard and touch steering build up over a short press. Holding a turn
