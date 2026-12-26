@@ -12,6 +12,13 @@ overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip compute
 start lamps stay on. The orange line on the route shows the next 180 m.
 The red and green bars under the rev counter show braking and throttle.
 
+The driver shifts for you by default. In a race, press Q to shift down or E
+to shift up and take control. M switches between manual and automatic shifts.
+On a standard controller use the left and right bumpers and the west face
+button (X on Xbox). In manual the driver still operates the clutch. A downshift
+that would over-rev the engine is rejected. Hold the brake at walking pace to
+reverse. Recovery starts you in first and preserves your shift mode.
+
 Follow the arrow above the dash. The number grades the corner from 1 (tight)
 to 6 (fast). The distance counts down to its apex. Brake early in a straight
 line and ease the throttle back in as the road opens. A well-driven Toyota can

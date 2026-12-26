@@ -108,7 +108,7 @@ pub func score (out: own #[F32]) -> (place: U32) -> (lap: U32) -> (elapsed: F32)
     out := timer self best end (106.0 * s) (16.0 * s) amber
   return out
 
-pub func tachometer (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func tachometer (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (manual: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let cx = w - 136.0 * s
   let cy = h - 111.0 * s
   out := darken self cx cy (170.0 * s) (165.0 * s) 0.68
@@ -141,8 +141,11 @@ pub func tachometer (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (w: F32) -
   out := digits self kmh 1 end (cy - 33.0 * s) (53.0 * s) ice
   out := centre self (&b"KM/H"[..]) cx (cy + 30.0 * s) (13.5 * s) soft
   let x = cx + 79.0 * s
-  out := strip self (x - 19.0 * s) (cy + 5.0 * s) (38.0 * s) (42.0 * s) (if car.revs > car.chassis.limit - 800.0 then ember else amber)
-  out := glyph self gear x (cy + 12.0 * s) (28.0 * s) black
+  let top = cy + (if manual then -2.0 else 5.0) * s
+  out := strip self (x - 19.0 * s) top (38.0 * s) (42.0 * s) (if car.revs > car.chassis.limit - 800.0 then ember else amber)
+  out := glyph self gear x (top + 7.0 * s) (28.0 * s) black
+  if manual:
+    out := centre self (&b"MAN"[..]) x (cy + 44.0 * s) (11.5 * s) amber
   // Brake and throttle travel.
   let left = cx - 59.0 * s
   let y = cy + 59.0 * s
@@ -209,10 +212,16 @@ func symbol (out: own #[F32]) -> (note: circuit.Bend) -> (x: F32) -> (y: F32) ->
     out := line self tx ty (tx - side * (dx - k * dy) * 9.0 * s) (ty + (dy + k * dx) * 9.0 * s) (4.5 * s) ink
   return out
 
-// A very short straight can put several apexes inside the call distance.
-// Choose by forward distance, including when a bend wraps past the start.
-pub func radio (out: own #[F32]) -> (on: Bool) -> (x: F32) -> (y: F32) -> (s: F32): #[F32] =>
-  out := strip self (x - 79.0 * s) (y - 10.0 * s) (158.0 * s) (34.0 * s) shade
+pub type Notice is data = $Intercom | $Gearbox | $TooFast
+
+pub func message (out: own #[F32]) -> (what: Notice) -> (on: Bool) -> (manual: Bool) -> (x: F32) -> (y: F32) -> (s: F32): #[F32] =>
+  out := strip self (x - 101.0 * s) (y - 10.0 * s) (202.0 * s) (34.0 * s) shade
+  if what == $TooFast:
+    return centre out (&b"TOO FAST TO SHIFT DOWN"[..]) x y (14.0 * s) amber
+  if what == $Gearbox:
+    if manual:
+      return centre out (&b"MANUAL SHIFT"[..]) x y (14.0 * s) amber
+    return centre out (&b"AUTO SHIFT"[..]) x y (14.0 * s) green
   if on:
     return centre out (&b"INTERCOM ON"[..]) x y (14.0 * s) green
   return centre out (&b"INTERCOM OFF"[..]) x y (14.0 * s) ice

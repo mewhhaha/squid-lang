@@ -244,7 +244,7 @@ export class RallyMix {
         this.#play(
           "shift",
           gain * (cabin ? 0.33 : 0.14),
-          -0.34,
+          (cues[12] ?? 1) * -0.34,
           gear > this.#gear ? 1.09 : 0.95,
           when,
         );

@@ -99,6 +99,8 @@ export const games: GameInfo[] = [
       ["Arrows or WASD", "steer, throttle and brake"],
       ["Enter or Space", "start the race"],
       ["Space", "handbrake"],
+      ["Q / E", "take control and shift down / up"],
+      ["M", "switch between manual and automatic shifts"],
       ["C", "garage views, cockpit or chase cameras"],
       ["G", "end the race and return to the garage"],
       ["V", "watch a race from the garage"],
@@ -106,7 +108,10 @@ export const games: GameInfo[] = [
       ["N", "toggle the co-driver’s intercom"],
       ["P", "pause"],
       ["R", "back on the road"],
-      ["Game controller", "stick, triggers and supported rumble"],
+      [
+        "Game controller",
+        "stick to steer, triggers for pedals, bumpers to shift and X to switch modes",
+      ],
     ],
     move: [
       { label: "←", name: "Left", button: 1 },

@@ -23,7 +23,8 @@ pub type Wheel is data = $Wheel {
 }
 
 // What the driver does.
-pub type Hands is data = $Hands { steer: F32, gas: F32, brake: F32, lock: Bool }
+pub type Change is data = $Automatic | $Hold | $Raise | $Lower
+pub type Hands is data = $Hands { steer: F32, gas: F32, brake: F32, lock: Bool, change: Change }
 
 pub type Car is data = $Car {
   chassis: Chassis,
@@ -36,8 +37,9 @@ pub type Car is data = $Car {
   steer: F32,
   gas: F32,
   brake: F32,
-  gear: U32,
-  shift: F32,
+  gear: U32, previous: U32,
+  // Seconds disconnected, and elapsed time for the hand on the lever.
+  shift: F32, changing: F32,
   revs: F32,
   spot: circuit.Spot,
   // How far it has gone since the start line, and how hard it last hit something.
@@ -66,7 +68,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
     a: still, b: still, c: still, d: still,
     steer: 0.0, gas: 0.0, brake: 0.0,
-    gear: 1, shift: 0.0, revs: fleet.idle chassis,
+    gear: 1, previous: 1, shift: 0.0, changing: 1.0, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
     soil_left: 0.02, soil_right: 0.02,
     lane: left, nerve,
@@ -299,6 +301,38 @@ func coat (before: F32) -> (front: Wheel) -> (rear: Wheel) -> (metres: F32): F32
   let rinse = 0.0016 * wet * wet * (1.0 - loose)
   return clamp 0.0 1.0 (before + metres * (pickup * (1.0 - before) - rinse * before))
 
+// Automatic and hand-selected shifts share the ratios, torque cut and
+// clutch. A downshift may be unsafe even at idle with a freewheeling
+// gearbox or a locked driven axle. Check the road speed as well.
+pub func gearbox (car: own Car) -> (hands: Hands) -> (seconds: F32): Car =>
+  car.changing := min 1.0 (self + seconds)
+  car.shift := max 0.0 (self - seconds)
+  if car.shift > 0.0 or hands.lock or hands.change == $Hold:
+    return car
+  let setup = car.chassis
+  let gear = car.gear
+  let rolling = car.speed / setup.radius
+  let ratio = fleet.ratio setup gear
+  let rpm = rolling * ratio * 9.549297
+  let auto = hands.change == $Automatic
+  let climb = car.revs > setup.limit - 350.0 and rpm > setup.limit * 0.72
+  if (hands.change == $Raise or (auto and climb)) and gear < setup.gears:
+    car.gear := gear + 1
+    car.shift := 0.19
+  else if gear > 1 and (auto or hands.change == $Lower):
+    let spin = if setup.front_drive then car.a.spin + car.b.spin else car.c.spin + car.d.spin
+    let lower = fleet.ratio setup (gear - 1)
+    let coupled = max rolling (abs spin * 0.5) * lower * 9.549297
+    let synced = if setup.id == fleet.trabant and gear == 4 then rpm else car.revs
+    let drop = synced * lower / ratio < setup.limit * (if hands.brake > 0.1 then 0.78 else 0.69)
+    if (auto and drop) or (not auto and coupled < setup.limit):
+      car.gear := gear - 1
+      car.shift := 0.14
+  if gear != car.gear:
+    car.previous := gear
+    car.changing := 0.0
+  return car
+
 pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (seconds: F32): Car =>
   let steps = max 1 (F32.to_u32 (seconds * 240.0 + 0.5))
   let dt = seconds / U32.to_f32 steps
@@ -312,20 +346,7 @@ pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (secon
     now := moment road self hands dt
     now.spot := circuit.locate_near road self.index now.x now.z
     now := fenced road self
-  // Change gear by ear.
-  now.shift := max 0.0 (self - seconds)
-  if now.shift <= 0.0 and not hands.lock:
-    let rolling_rpm = now.speed / now.chassis.radius * fleet.ratio now.chassis now.gear * 9.549297
-    if now.revs > now.chassis.limit - 350.0 and rolling_rpm > now.chassis.limit * 0.72 and now.gear < now.chassis.gears:
-      now.gear := self + 1
-      now.shift := 0.19
-    else if now.gear > 1:
-      // The freewheel decouples crank speed from wheel speed on overrun.
-      let synced = if now.chassis.id == fleet.trabant and now.gear == 4 then rolling_rpm else now.revs
-      let lower = synced * fleet.ratio now.chassis (now.gear - 1) / fleet.ratio now.chassis now.gear
-      if lower < now.chassis.limit * (if hands.brake > 0.1 then 0.78 else 0.69):
-        now.gear := self - 1
-        now.shift := 0.14
+  now := gearbox self hands seconds
   let moved = now.spot.along - before
   let whole = if moved < 0.0 - road.length * 0.5 then moved + road.length else if moved > road.length * 0.5 then moved - road.length else moved
   now.gone := self + whole
@@ -363,7 +384,7 @@ pub func judge (road: circuit.Circuit) -> (car: Car): Hands =>
     steer,
     gas: clamp 0.0 1.0 (0.35 + gap * 0.55) * (if gap > -0.6 then 1.0 else 0.0),
     brake: clamp 0.0 1.0 ((0.0 - gap - 0.4) * 0.32),
-    lock: false,
+    lock: false, change: $Automatic,
   }
 
 // Make every decision from the same snapshot of the field.

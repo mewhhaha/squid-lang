@@ -54,9 +54,9 @@ io test_fleet (): test.Report => test.run check_fleet
 
 func check_motion (): Unit ! { test.Test } =>
   let road = circuit.survey ()
-  let coast = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: false }
-  let brake = $motion.Hands { steer: 0.0, gas: 0.0, brake: 1.0, lock: false }
-  let lock = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true }
+  let coast = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: false, change: $motion.Automatic }
+  let brake = $motion.Hands { steer: 0.0, gas: 0.0, brake: 1.0, lock: false, change: $motion.Automatic }
+  let lock = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true, change: $motion.Automatic }
   for id in 0..fleet.count:
     let car = motion.put road 150.0 0.0 1.0 (fleet.spec id)
     // Let each virtual driver pull away and run the first few bends alone.
@@ -152,3 +152,42 @@ func check_glass (): Unit ! { test.Test } =>
   return ()
 
 io test_glass (): test.Report => test.run check_glass
+
+func check_change (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let hands = $motion.Hands { steer: 0.0, gas: 1.0, brake: 0.0, lock: false, change: $motion.Hold }
+  for id in 0..fleet.count:
+    let spec = fleet.spec id
+    let car = motion.put road 150.0 0.0 1.0 spec
+    hands.change := $motion.Lower
+    car := motion.gearbox self hands 0.02
+    use test.eq "no gear below first" 1u32 car.gear
+    for g in 1..spec.gears:
+      let scale = spec.radius / (9.549297 * fleet.ratio spec g)
+      car.vz := (spec.limit + 40.0) * scale
+      car.revs := spec.limit
+      hands.change := $motion.Hold
+      car := motion.gearbox self hands 0.28
+      use test.eq "hold to limiter" g car.gear
+      hands.change := $motion.Raise
+      car := motion.gearbox self hands 0.02
+      use test.eq "one up" (g + 1) car.gear
+      use test.eq "lever came from" g car.previous
+      use test.near "cut on upshift" 0.001 0.19 car.shift
+      car := motion.gearbox self hands 0.03
+      use test.eq "clutch busy" (g + 1) car.gear
+      car.revs := fleet.idle spec
+      hands.change := $motion.Lower
+      car := motion.gearbox self hands 0.20
+      use test.eq "reject overrev" (g + 1) car.gear
+      car.vz := spec.limit * 0.79 * scale
+      car := motion.gearbox self hands 0.03
+      use test.eq "one down" g car.gear
+      use test.near "cut on downshift" 0.001 0.14 car.shift
+      hands.change := $motion.Raise
+      car := motion.gearbox self hands 0.29
+    car := motion.gearbox self hands 0.24
+    use test.eq "top of the box" spec.gears car.gear
+  return ()
+
+io test_change (): test.Report => test.run check_change

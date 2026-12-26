@@ -170,7 +170,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length >= 16 && cues.every(Number.isFinite));
+  assert(cues.length >= 19 && cues.every(Number.isFinite));
+  assert(cues[16] === 0 || cues[16] === 1);
+  assert(cues[17] >= 1 && cues[17] <= 5 && cues[18] >= 0 && cues[18] <= 1);
   assert(Math.abs(cues[14]) <= 1 && Math.abs(cues[15]) <= 1);
   if (!water) assert.equal(cues[14], 0);
   assert(Number.isInteger(cues[9]) && cues[9] >= -1 && cues[9] <= 18);
@@ -227,6 +229,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   rumble = Math.max(rumble, head[32], head[33]);
   return {
     panel: cues[13],
+    manual: cues[16] === 1,
+    gear: cues[0],
+    previous: cues[17],
+    changing: cues[18],
     intercom: cues[9],
     choice,
     eye: head.subarray(4, 7),
@@ -334,6 +340,19 @@ assert(tracks > 100);
 assert.equal(frame(0, 512).intercom, -1);
 assert.equal(frame().intercom, -1);
 assert.equal(frame(0, 512).intercom, 0);
+// The assisted clutch cuts power while the lever is in transit.
+// The next tap takes control, stays in gear and survives a recovery.
+const manual = 1048576,
+  raise = 524288,
+  lower = 262144;
+assert.equal(frame().manual, false);
+const up = frame(0, raise);
+assert(up.manual && up.gear === 2 && up.previous === 1 && up.changing === 0);
+assert.equal(frame(0, raise).gear, 2);
+for (let i = 0; i < 30; i++) assert.equal(frame().gear, 2);
+assert.equal(frame(0, lower).gear, 1);
+assert(frame(0, 128).manual);
+assert.equal(frame(0, manual).manual, false);
 console.log(
-  "ok    forest, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, tyre tracks, shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
+  "ok    forest, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
 );

@@ -116,6 +116,10 @@ const UNITS = [
 type Unit = (typeof UNITS)[number];
 const unit = (name: Unit) => UNITS.indexOf(name);
 
+const LOWER = 262144;
+const RAISE = 524288;
+const MANUAL = 1048576;
+
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
   KeyA: 1,
@@ -139,6 +143,9 @@ const KEYS: Record<string, number> = {
   Digit4: 32768,
   Digit5: 65536,
   Digit6: 131072,
+  KeyQ: LOWER,
+  KeyE: RAISE,
+  KeyM: MANUAL,
 };
 
 // --- Four by four matrices, column after column ---
@@ -1620,6 +1627,9 @@ export const startDrive: Start = async (
     let bits = 0;
     if (pressed(0) || pressed(1)) bits |= 16;
     if (pressed(3)) bits |= 32;
+    if (pressed(2)) bits |= MANUAL;
+    if (pressed(4)) bits |= LOWER;
+    if (pressed(5)) bits |= RAISE;
     if (pressed(9) || pressed(7)) bits |= 64;
     if (pressed(14)) bits |= 1;
     if (pressed(15)) bits |= 2;
