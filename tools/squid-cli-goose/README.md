@@ -5,7 +5,15 @@ Build with `just dev` or `just build`. To iterate on the CLI alone, run
 compiler is used when the release compiler is absent. Set `SQUIDC_BIN`
 to select a particular compiler.
 
+`squid guide` prints a short tour. `squid guide --full` prints the whole
+language reference. `squid idioms` and its alias `squid guide --idioms`
+print runnable recipes. Each command accepts `--list` or a topic name.
+The v0.25.0 bundle uses `squid guide` for the full text and
+`squid guide --idioms` for recipes.
+
 ```sh
+build/squid guide
+build/squid idioms ownership
 build/squid guide streams
 build/squid run examples/streams.sq summary 7   # #[7, 16]
 build/squid guide effects

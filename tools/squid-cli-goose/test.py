@@ -597,6 +597,67 @@ io noop (): Unit => ()
                         example.write_text(match[1], encoding="utf-8")
                         cli("check", example)
 
+    def test_manual_commands(self):
+        tour = cli("guide")
+        self.assertIn("squid run main.sq", tour)
+        full = cli("guide", "--full")
+        self.assertTrue(full.startswith(tour))
+        self.assertNotEqual(tour, full)
+        self.assertEqual(full, (ROOT / "docs/language/guide.md").read_text(encoding="utf-8"))
+        patterns = cli("idioms")
+        for alias in ("--idioms", "idioms"):
+            self.assertEqual(cli("guide", alias), patterns)
+        self.assertEqual(cli("guide", "--cheatsheet"), cli("guide", "cheatsheet"))
+        overview = cli("--help")
+        self.assertEqual(cli("-h"), overview)
+        for command in ("guide", "idioms"):
+            with self.subTest(command=command):
+                self.assertIn(f"squid {command}", overview)
+                help_text = cli(command, "--help")
+                self.assertIn(f"Usage: squid {command}", help_text)
+                self.assertEqual(cli(command, "-h"), help_text)
+                listing = cli(command, "--list")
+                self.assertIn(listing, help_text)
+                topics = listing.splitlines()[1].split()
+                required = {"collections", "streams", "ownership", "blocks", "simd", "parallel",
+                            "batches", "operators", "effects", "comptime", "errors"}
+                if command == "guide":
+                    required.update(("rules", "types", "control", "cli"))
+                self.assertCountEqual(topics, required)
+                for topic in topics:
+                    section = cli(command, topic)
+                    self.assertTrue(section.lower().startswith(f"## {topic} "))
+                    self.assertEqual(section.count("\n## "), 0)
+                    self.assertEqual(section, cli("guide", topic.upper()))
+                    if command == "idioms":
+                        self.assertIn(section, patterns)
+                        self.assertIn("```squid", section)
+                for args, code, error in [(("unknown",), 1, "Unknown topic"),
+                                          (("ownership", "extra"), 2, "Expected a single topic")]:
+                    result = subprocess.run([CLI, command, *args], capture_output=True,
+                                            text=True, timeout=30)
+                    self.assertEqual(result.returncode, code)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn(error, result.stderr)
+
+    def test_printed_examples(self):
+        # The comment on each main is the result readers should see.
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "main.sq"
+            for args in (("guide",), ("guide", "--cheatsheet"), ("idioms",)):
+                output = cli(*args)
+                examples = re.findall(r"^```squid\n(.*?)^```$", output, re.MULTILINE | re.DOTALL)
+                self.assertTrue(examples, args)
+                self.assertEqual(len(examples), output.count("```squid"))
+                for i, example in enumerate(examples, 1):
+                    with self.subTest(args=args, example=i):
+                        expected = re.search(r"^io main .*?  // (.+)$", example, re.MULTILINE)
+                        self.assertIsNotNone(expected, example)
+                        command = re.match(r"// squid run main\.sq main (\d+)\n", example)
+                        inputs = ("main", command[1]) if command else ()
+                        source.write_text(example, encoding="utf-8")
+                        self.assertEqual(cli("run", source, *inputs), expected[1] + "\n")
+
     def test_guide(self):
         streams = cli("guide", "streams")
         self.assertIn("produce:", streams)
