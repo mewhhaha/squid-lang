@@ -796,6 +796,12 @@ fn projectionSel(a: const Analyzer&, g: Generator&, m: const Module&, index: u32
     }
     return 0;
 }
+// A chain such as `world.code.length` gets a dispatch signature on every step before
+// the checker knows which steps are fields. A step that was resolved to a field has
+// variants, and the backend reads the field then (`projectFieldOrMethod`).
+fn mayDispatch(m: const Module&, id: u32) -> bool {
+    return m.dispatchSignature(id) != 0 && m.projectionVariants(m.node(id).b).len == 0;
+}
 fn isFieldProjection(a: Analyzer&, g: const Generator&, m: const Module&, index: u32) -> bool {
     let pidx = (a.unit_proj_off[(m.unit - 1) as i64] as i64) + (index as i64);
     let cached = a.proj_is_field[pidx];
@@ -873,6 +879,30 @@ recursive fn coreReceiverIdentity(m: const Module&, ty: TId, depth: i64 = 0) -> 
     }
 }
 
+// The selector of field `member` when the receiver is a record, or a nominal type whose
+// only constructor has that field. The checker can leave such a step without variants, as
+// in `items.get 0 |> Maybe.map (func one => one.size)`, where the type of `one` is known
+// only after the step was seen. The backend looks for the field before any method.
+fn receiverFieldSel(a: const Analyzer&, g: Generator&, m: const Module&, recv_ty: TId, member: u32) -> u32 {
+    if recordHasField(m, recv_ty, member) { return fieldSel(g, m, member); }
+    let identity, known = coreReceiverIdentity(m, recv_ty);
+    if !known { return 0; }
+    let entry, indexed = squid_direct_map::get(a.nom_index, key(identity.unit, identity.decl));
+    if !indexed { return 0; }
+    let om .= g.units[a.nom_unit[entry as i64] - 1];
+    let constructors = om.nominalConstructors(a.nom_idx[entry as i64]);
+    if constructors.len != 1 { return 0; }
+    let payload = om.types.node(om.constructors[constructors[0]].payload);
+    if payload.tag != types::Tag.record { return 0; }
+    let name, named = g.types.fieldNameOf(m, member, true);
+    if !named { return 0; }
+    for at in 0..(payload.b as i64) {
+        let symbol = om.types.recordField(payload, at).name;
+        let other, other_named = g.types.fieldNameOf(om, symbol, true);
+        if other_named && other == name { return fieldSel(g, om, symbol); }
+    }
+    return 0;
+}
 fn resolveMethodTarget(g: Generator&, m: const Module&, recv_ty: TId, member: u32) -> BindingRef, bool {
     let identity, has_id = coreReceiverIdentity(m, recv_ty);
     if !has_id { return BindingRef { 0, 0 }, false; }
@@ -1297,12 +1327,13 @@ recursive fn projectNode(a: Analyzer&, g: Generator&, unit: u32, id: u32, want: 
     let m .= g.units[unit - 1];
     let n = m.node(id);
     let receiver = visit(a, g, unit, n.a);
-    let has_dispatch = m.dispatchSignature(id) != 0;
+    let has_dispatch = mayDispatch(m, id);
     if !want && !has_dispatch && isFieldProjection(a, g, m, n.b) {
         return 0;
     }
     var sel: u32 = 0;
     if !has_dispatch { sel = projectionSel(a, g, m, n.b); }
+    if sel == 0 { sel = receiverFieldSel(a, g, m, m.typeOf(n.a), m.projection(n.b).field); }
     if sel != 0 {
         if !want { return 0; }
         if receiver == 0 { return result(a, m, id, topVertex(a)); }
@@ -1794,8 +1825,9 @@ fn collectEdges(a: Analyzer&, g: Generator&, m: const Module&, root: u32, owner_
             },
             project => {
                 a.work.push(n.a);
-                var need_method = m.dispatchSignature(id) != 0;
+                var need_method = mayDispatch(m, id);
                 if !need_method && !isFieldProjection(a, g, m, n.b) { need_method = true; }
+                if need_method && receiverFieldSel(a, g, m, m.typeOf(n.a), m.projection(n.b).field) != 0 { need_method = false; }
                 if need_method {
                     let field = m.projection(n.b).field;
                     let target, ok = resolveMethodTarget(g, m, m.typeOf(n.a), field);
@@ -2097,7 +2129,7 @@ fn preScanRoot(m: const Module&, root: u32, proj_start: u32, record_edges: bool,
             },
             project => {
                 pre_work.push(n.a);
-                var need_method = m.dispatchSignature(id) != 0;
+                var need_method = mayDispatch(m, id);
                 if !need_method && pre_proj_is_field[(proj_start + n.b) as i64] != 2 { need_method = true; }
                 if need_method {
                     pre_events.push(PreEvent { tag: PRE_EV_METHOD_PROJ, a: n.b, b: n.ty, c: m.typeOf(n.a) });
@@ -2570,6 +2602,7 @@ fn replayPreEvents(a: Analyzer&, g: Generator&, m: const Module&, ev_start: u32,
             }
         } else if tag == PRE_EV_METHOD_PROJ {
             let field = m.projection(ev.a).field;
+            if receiverFieldSel(a, g, m, ev.c, field) != 0 { continue; }
             let target, ok = resolveMethodTarget(g, m, ev.c, field);
             if ok {
                 let gi = resolvedGlobal(a, g, m, target);
