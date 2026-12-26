@@ -286,7 +286,7 @@ actual operations of every member to establish the narrower properties.
 A call outside the analyzed set or an unsupported operation prevents
 a positive conclusion. `SQUID_LSS_TRACE=1` logs the seven phase durations
 in microseconds, and `membership_bytes` counts the retained set entries
-alone. The [edit study](../../benchmarks/evidence/measurements/2026-12-15-qualification/README.md)
+alone. The [edit study](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-15-qualification/README.md)
 compares fresh, retained and disabled-specialization execution.
 
 Handler diagnostics now distinguish a missing lexical context, a depth

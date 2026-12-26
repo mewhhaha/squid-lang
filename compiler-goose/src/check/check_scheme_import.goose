@@ -367,7 +367,6 @@ fn clear(map: WordMap&) {
 }
 fn deinit(map: WordMap&) { release(map.slots); map.slots=default<dictionary_slot<u32,u32>[:]>(); map.count = 0;map.failure=Error.none; }
 fn clone(map: const WordMap&) -> WordMap { var copy = WordMap {..}; if map.slots.len != 0 { let slots = pool_WordMap.alloc_slice(map.slots.len); for slot,index in map.slots { slots[index] = slot; } copy.slots = slots; copy.count = map.count; copy.touched = map.touched; } return copy; }
-fn each<F>(map: WordMap&) { for &slot in map.slots { if slot.tag != 0 { F(slot.key,&slot.val); } } }
 
 reusable[] var pool_WordMap:dictionary_slot<u32,u32>[>..];
 fn restore(map:WordMap&,slots:const dictionary_slot<u32,u32>[:],count:i64)->Error {map.deinit();if slots.len==0 {if count!=0 {return Error.invalid_artifact;}return Error.none;}let run=pool_WordMap.alloc_slice(slots.len);var live:i64=0;for slot,index in slots {run[index]=slot;if slot.tag!=0 && live<map.touched.len {map.touched[live]=index;live+=1;}}map.slots=run;map.count=count;return Error.none;}
@@ -397,7 +396,6 @@ fn remove(map: IdentityMap&,key: Identity) -> bool {
 fn clear(map: IdentityMap&) { for &slot in map.slots { slot.tag = 0; } map.count = 0; }
 fn deinit(map: IdentityMap&) { release(map.slots); map.slots=default<dictionary_slot<Identity,Identity>[:]>(); map.count = 0;map.failure=Error.none; }
 fn clone(map: const IdentityMap&) -> IdentityMap { var copy = IdentityMap {..}; if map.slots.len != 0 { let slots = pool_IdentityMap.alloc_slice(map.slots.len); for slot,index in map.slots { slots[index] = slot; } copy.slots = slots; copy.count = map.count; } return copy; }
-fn each<F>(map: IdentityMap&) { for &slot in map.slots { if slot.tag != 0 { F(slot.key,&slot.val); } } }
 
 reusable[] var pool_IdentityMap:dictionary_slot<Identity,Identity>[>..];
 fn restore(map:IdentityMap&,slots:const dictionary_slot<Identity,Identity>[:],count:i64)->Error {map.deinit();if slots.len==0 {if count!=0 {return Error.invalid_artifact;}return Error.none;}let run=pool_IdentityMap.alloc_slice(slots.len);for slot,index in slots {run[index]=slot;}map.slots=run;map.count=count;return Error.none;}

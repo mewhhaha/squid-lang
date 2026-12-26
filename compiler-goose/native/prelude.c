@@ -1,5 +1,6 @@
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 extern int32_t squid_open_regular_sized(const uint8_t *, uint64_t, int64_t *);
@@ -23,6 +24,104 @@ static const unsigned char worker_core[] = "";
 uint64_t squid_standard_image(uint64_t *size) {
     *size = sizeof(standard) - 1;
     return (uintptr_t)standard;
+}
+
+/* Each module of the standard library is one LZ4 block. Only the bootstrap
+ * packs, so the shipped compiler carries the reader alone. The reader trusts
+ * its input: these bytes come from the build, never from a file. */
+#ifndef SQUID_PRELUDE_DATA
+static uint32_t read32(const uint8_t *at) {
+    uint32_t value;
+    memcpy(&value, at, 4);
+    return value;
+}
+static uint8_t *write_length(uint8_t *to, size_t rest) {
+    for (; rest >= 255; rest -= 255) *to++ = 255;
+    *to++ = (uint8_t)rest;
+    return to;
+}
+static uint8_t *write_literals(uint8_t *to, const uint8_t *from, size_t count, size_t match) {
+    *to++ = (uint8_t)((count < 15 ? count : 15) << 4 | (match < 15 ? match : 15));
+    if (count >= 15) to = write_length(to, count - 15);
+    memcpy(to, from, count);
+    return to + count;
+}
+uint64_t squid_standard_pack(const uint8_t *from, uint64_t size, uint8_t *out) {
+    enum { hash_bits = 16, window = 65535, tries = 256, good = 2048 };
+    static int64_t heads[1 << hash_bits];
+    int64_t *previous = malloc((size + 1) * sizeof *previous);
+    if (!previous) return 0;
+    memset(heads, -1, sizeof heads);
+    uint8_t *to = out;
+    size_t at = 0, literals = 0;
+#define SLOT(at) ((read32(from + (at)) * 2654435761u) >> (32 - hash_bits))
+    /* LZ4 ends with literals and starts no match in the last twelve bytes. */
+    while (at + 12 < size) {
+        size_t length = 0, distance = 0, limit = size - 5 - at;
+        int64_t candidate = heads[SLOT(at)];
+        for (int n = tries; candidate >= 0 && at - (size_t)candidate <= window && n; n--) {
+            size_t same = 0;
+            while (same < limit && from[at + same] == from[candidate + same]) same++;
+            if (same > length) { length = same; distance = at - (size_t)candidate; }
+            if (length > good) break;
+            candidate = previous[candidate];
+        }
+        size_t next = at + (length < 4 ? 1 : length);
+        if (length >= 4) {
+            to = write_literals(to, from + literals, at - literals, length - 4);
+            *to++ = (uint8_t)distance;
+            *to++ = (uint8_t)(distance >> 8);
+            if (length >= 19) to = write_length(to, length - 19);
+            literals = next;
+        }
+        for (; at < next; at++) {
+            uint32_t slot = SLOT(at);
+            previous[at] = heads[slot];
+            heads[slot] = (int64_t)at;
+        }
+    }
+#undef SLOT
+    to = write_literals(to, from + literals, size - literals, 0);
+    free(previous);
+    return (uint64_t)(to - out);
+}
+#else
+uint64_t squid_standard_pack(const uint8_t *from, uint64_t size, uint8_t *out) {
+    (void)from; (void)size; (void)out;
+    return 0;
+}
+#endif
+
+static size_t read_length(const uint8_t **from, size_t length) {
+    if (length < 15) return length;
+    uint8_t more;
+    do { more = *(*from)++; length += more; } while (more == 255);
+    return length;
+}
+/* Returns the unpacked bytes as a handle for copy_library. */
+uint64_t squid_standard_unpack(uint64_t offset, uint8_t *to, uint64_t size) {
+    const uint8_t *from = standard + offset, *end = to + size;
+    const uint64_t handle = (uintptr_t)to;
+    for (;;) {
+        uint8_t token = *from++;
+        size_t count = read_length(&from, token >> 4);
+        /* Short copies of a fixed size are cheaper than a call. */
+        if (count <= 16 && end - to >= 16) memcpy(to, from, 16);
+        else memcpy(to, from, count);
+        to += count;
+        from += count;
+        if (to == end) return handle;
+        size_t distance = from[0] | (size_t)from[1] << 8;
+        from += 2;
+        count = read_length(&from, token & 15) + 4;
+        const uint8_t *match = to - distance;
+        if (distance >= 16 && (size_t)(end - to) >= count + 16) {
+            for (size_t done = 0; done < count; done += 16) memcpy(to + done, match + done, 16);
+        } else {
+            for (size_t done = 0; done < count; done++) to[done] = match[done];
+        }
+        to += count;
+    }
 }
 
 bool squid_standard_prelude_source(const uint8_t *bytes, uint64_t len) {

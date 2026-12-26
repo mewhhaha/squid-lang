@@ -1,18 +1,18 @@
 # Runtime representation boundaries
 
-[Interpreter dispatch and guest calls](../evidence/measurements/2026-12-20-dispatch/README.md)
+[Interpreter dispatch and guest calls](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-dispatch/README.md)
 measures the current interpreter against the two preceding hosts, including
 the cost of launching a fresh process.
 
-[Nested loops and vector arithmetic](../evidence/measurements/2026-12-20-registers/README.md)
+[Nested loops and vector arithmetic](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-registers/README.md)
 measures the same Wasm in two interpreter builds across the idiomatic
 suite and three larger cases.
 
-[Loop guards and text search](../evidence/measurements/2026-12-20-runtime/README.md)
+[Loop guards and text search](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-runtime/README.md)
 compares the default interpreter on identical Wasm and measures the
 standard library changes separately on text and byte workloads.
 
-[Bulk memory in the default interpreter](../evidence/measurements/2026-12-20-bulk/README.md)
+[Bulk memory in the default interpreter](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-bulk/README.md)
 compares two Goose wtime releases on the same Wasm, with a scalar control.
 
 These public kernels reproduce the numeric-row and ownership costs reported in

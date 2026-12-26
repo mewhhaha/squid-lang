@@ -37,7 +37,7 @@ imports by the longest chain they can unblock, using syntax node counts
 to estimate the work. Wasm emission selects its workers separately.
 
 For unchanged projects, the [CLI build cache](../tools/squid-cli-goose/README.md#running-from-source)
-can skip the frontend entirely. Use `--no-cache` to [measure a fresh build](../benchmarks/evidence/measurements/2026-12-20-fresh/README.md)
+can skip the frontend entirely. Use `--no-cache` to [measure a fresh build](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-fresh/README.md)
 with the shipped standard library and no previously compiled application.
 
 ## Scheduling scalar lets
@@ -182,8 +182,7 @@ describes invalidation and the first edit after a hit.
 ## Tests
 
 - `just test` (or `python3 scripts/test_compiler.py`) runs the Python tooling
-  tests, release build, verifiers, three reference suites, Goose CLI and host tests and the native Squid suites. See [the handoff](../CONTINUE.md)
-  for current qualification results.
+  tests, release build, verifiers, three reference suites, Goose CLI and host tests and the native Squid suites.
 - `python3 scripts/test_compiler.py --dev [FILES...]` builds the debug compiler
   and runs the specified `.sq` files, defaulting to `tests/std`. Use
   `squid test tests/std` and `squid test tests/lang` to run the native suites
@@ -212,7 +211,7 @@ WABT, Node and the pinned Z3 dependency in the script.
 
 Use [emitted-code receipts](../docs/compiler/RECEIPTS.md) to enforce a
 scratch or journal budget and check dispatch, growth and index guards.
-The [measurements and reproduction commands](../benchmarks/evidence/measurements/2026-12-15-evidence/README.md)
+The [measurements and reproduction commands](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-15-evidence/README.md)
 include fresh and retained builds, negative tests and instrumented runs.
 
 ## Checking published types

@@ -1,5 +1,0 @@
-@[noinline]
-func read (xs: #[U32]) -> (i: U32): U32 => return xs[i]
-io run (n: U32): U32 =>
-  let xs: #[U32] = #[1, 2]
-  return read xs n

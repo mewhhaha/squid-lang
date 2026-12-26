@@ -15,7 +15,7 @@ also exercise separate storage for fields and constructor tags. Run
 `python3 benchmarks/iterators/run.py --suite equivalence --size 8191`
 and add `--backend v8` to measure V8.
 
-The [source idioms audit](../evidence/measurements/2026-12-22-source-idioms/README.md)
+The [source idioms audit](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-22-source-idioms/README.md)
 checks the cost of `yield @copy item` with a scalar item. `view_unit`
 tests a unit stride against the direct range. `view_ordinal` uses
 `iter.enumerate` to get the position of each item in a stepped range.
@@ -219,7 +219,7 @@ The two-map case also benefits from keeping both maps inline.
 | Typed stream helper | 95.23 | 104.54 | -0.5% | 6 → 6 |
 | Filter | 73.69 | 76.08 | -0.1% | 3 → 3 |
 
-[Raw pairs](collect.jsonl) are in nanoseconds, baseline first. The runner
+[Raw pairs](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/collect.jsonl) are in nanoseconds, baseline first. The runner
 alternates execution order, discards 20 warm-up pairs and records 100 pairs
 per case. It times reset and guest execution, then verifies every result
 element outside the timed interval. Each case starts with fresh instances.
@@ -237,7 +237,7 @@ through these layers when every callback forwards one item and the
 collector always continues. Returning `iter.map` from a helper also benefits
 from keeping the mapper and its source visible to the caller.
 
-The [paired measurements](collect-typed.jsonl) compare 62112c7b with 36fdb2fc
+The [paired measurements](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/collect-typed.jsonl) compare 62112c7b with 36fdb2fc
 on the same host, using the method above. The first six cases use
 one less 64 KiB page each. The filter remains on the checked path.
 
@@ -259,7 +259,7 @@ and caps the result at each `take` limit in order. A zip starts with the
 shorter length. Collection still evaluates the source once and respects
 downstream cancellation.
 
-The [raw pairs](collect-bounded.jsonl) compare [36fdb2fc](https://github.com/mewhhaha/squid-lang/commit/36fdb2fc00abd6dbfbe6861a34bef1abceeaee6c)
+The [raw pairs](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/collect-bounded.jsonl) compare [36fdb2fc](https://github.com/mewhhaha/squid-lang/commit/36fdb2fc00abd6dbfbe6861a34bef1abceeaee6c)
 with the bounded collection optimization using the same methodology.
 Each new case collects 16,384 items. The `take` and window cases start
 with the range `0..4294967295u32`. The two zip inputs differ by one
@@ -289,7 +289,7 @@ taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation benchmarks/iterators/c
 
 ### Jumping over skipped items
 
-The [raw pairs](collect-skip.jsonl) compare [cd67d222](https://github.com/mewhhaha/squid-lang/commit/cd67d2220ad29810e38ad7f7b54a3933a7fc7d5a)
+The [raw pairs](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/collect-skip.jsonl) compare [cd67d222](https://github.com/mewhhaha/squid-lang/commit/cd67d2220ad29810e38ad7f7b54a3933a7fc7d5a)
 with the compiler that advances the source index before the loop. Use the
 commands above with `BASELINE` built at cd67d222. The runner checks each
 returned array or checksum. It records 100 alternating pairs after 20
@@ -336,7 +336,7 @@ grew. With no prefix to skip, the wrapper cost about 7 ns more than
 walking. These numbers measure a producer with constant-time positioning.
 The factory determines the cost of seeking.
 
-[Raw samples](seek.jsonl) are nanoseconds per call on Node 24.19.0,
+[Raw samples](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/seek.jsonl) are nanoseconds per call on Node 24.19.0,
 Linux x86-64, Ryzen 7 7800X3D, CPU 4. The runner rotates execution order
 and records 100 rounds after 20 warm-ups. Each sample averages 128 calls
 except the two long walks, which use one call per round. Each call includes
@@ -355,7 +355,7 @@ The [composed routes](seek.sq) also sum the final eight items. Both
 skip half the prefix first, then skip the other half. The mixed route
 places a take and a map between the two skips.
 
-[Paired measurements](seek-offsets.jsonl) use the same host and runner as
+[Paired measurements](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/seek-offsets.jsonl) use the same host and runner as
 above. The baseline uses [214691a1](https://github.com/mewhhaha/squid-lang/commit/214691a14780ecc680bf2b5115f2babca5e2bec3)
 and its standard library. The old map and take required an ordinary
 stream, so the baseline starts those two routes with `iter.skip 0`.
@@ -384,7 +384,7 @@ combined offset exceeds `U32.max`, the callback consumes the excess.
 A filter, an unknown mapper, or a call that might trap can still require
 walking a prefix.
 
-The [24 collection controls](collect-offsets.jsonl) retained the same
+The [24 collection controls](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/collect-offsets.jsonl) retained the same
 guest memory sizes. The ordinary range → skip → take → collect case
 went from 16.32 to 14.61 µs. The full collection benchmark grew from
 38,197 to 38,415 Wasm bytes.
@@ -404,7 +404,7 @@ taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
 
 ### Seeking through helpers
 
-The [helper comparison](seek-helpers.jsonl) uses identical [Squid source](seek.sq)
+The [helper comparison](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/seek-helpers.jsonl) uses identical [Squid source](seek.sq)
 on [ba245df5](https://github.com/mewhhaha/squid-lang/commit/ba245df5b87e74e4d28979ae2d93bb1a33bf0cb9)
 and the updated compiler. The runner uses the same host, warm-up, sampling
 and checksum checks as the adapter comparison. Each route consumes the
@@ -452,7 +452,7 @@ reads from `0..2*n`, the shifted test from `5..3*n+5`, and the low-bit
 test from `0..4*n`. The two threshold cases select opposite halves of
 `0..2*n`. The window takes the first `n` even items from `0..4*n`.
 
-The [raw samples](filters.jsonl) compare the same source with
+The [raw samples](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/filters.jsonl) compare the same source with
 [f3631dc6](https://github.com/mewhhaha/squid-lang/commit/f3631dc6cc7aa9c7d0edb2400055bc1750cdb2d4)
 and the updated compiler, each with its own standard library. The runner
 uses the host and sampling method above. It checks every sum, rotates
@@ -510,7 +510,7 @@ strategies, and finishes the invocation.
 - **Index** builds `iter.indexed_filter` once. Each `iter.skip` starts
   at the requested match position and `iter.take` stops after eight rows.
 
-The [raw samples](indexed.jsonl) include setup and index construction
+The [raw samples](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/indexed.jsonl) include setup and index construction
 even for a single page. With zero pages, the scan column measures row
 construction alone. The 32-page workload walks backwards from the last
 page. Longer runs cycle through 64 pages at either end of the matches.
@@ -621,7 +621,7 @@ The position index had lower lookup costs at every density. For many
 reads of the same selection, consider how much memory you can spend
 to avoid the bitmap search.
 
-The [raw results](bitmap.jsonl) at [602998bc](https://github.com/mewhhaha/squid-lang/commit/602998bc) include thread CPU time in microseconds
+The [raw results](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/bitmap.jsonl) at [602998bc](https://github.com/mewhhaha/squid-lang/commit/602998bc) include thread CPU time in microseconds
 and wall time in nanoseconds. The runner rotates routes and workloads,
 checks every checksum against JavaScript, and records 60 rounds after
 12 warm-ups. Each sample averages 128 calls for row creation alone, 48
@@ -658,7 +658,7 @@ order until the consumer stops. There is no single global density cutoff.
 
 ### Mixed densities
 
-The original [mixed benchmark](mixed.jsonl) compared the whole-array policy at
+The original [mixed benchmark](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/mixed.jsonl) compared the whole-array policy at
 [6eee0143](https://github.com/mewhhaha/squid-lang/commit/6eee0143)
 with the first block implementation at
 [71062e5c](https://github.com/mewhhaha/squid-lang/commit/71062e5c).
@@ -715,7 +715,7 @@ and spare capacity. They exclude the input.
 
 ### Density sweep and reproduction
 
-The [density sweep](adaptive.jsonl) sets the low bit of each score using
+The [density sweep](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/adaptive.jsonl) sets the low bit of each score using
 a shuffled row order to produce eleven exact match counts. With 2,176
 matches on 65,536 rows, the two global choices tie at 8,704 bytes and
 blocks use 5,376 bytes. With 4,096 matches spread this way, the selected
@@ -750,7 +750,7 @@ taskset -c 4 node --no-liftoff --no-wasm-lazy-compilation \
 
 ## Directory search and construction memory
 
-The [directory benchmark](directory.jsonl) compares both versions of
+The [directory benchmark](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/directory.jsonl) compares both versions of
 `iter.adaptive_filter` against the same independently generated matches,
 layout costs and page checksums. **Before** is [71062e5c](https://github.com/mewhhaha/squid-lang/commit/71062e5c).
 All selected layouts and logical payload sizes stayed the same.
@@ -883,7 +883,7 @@ new metadata or construction pass.
 
 ### Results
 
-The [focused comparison](uniform.jsonl) uses three builds of the same
+The [focused comparison](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/uniform.jsonl) uses three builds of the same
 [query](bitmap.sq). Binary is [71062e5c](https://github.com/mewhhaha/squid-lang/commit/71062e5c),
 four-way is [799c848d](https://github.com/mewhhaha/squid-lang/commit/799c848d)
 and estimate adds the checked prediction to four-way. Each row gives
@@ -910,7 +910,7 @@ respectively. Skew almost always pays for both the estimate and the
 search. Its native lookup cost rose by 3.2%. V8 results for Skew varied
 in direction across exploratory runs.
 
-A separate [repeat of the seven-layout benchmark](uniform-control.jsonl)
+A separate [repeat of the seven-layout benchmark](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/iterators/uniform-control.jsonl)
 compared four-way and estimate using `bitmap.mjs --directory`. At
 2,048 blocks, Uniform fell from 49.2 to 38.6 ns per query in V8. The
 paired whole invocation saved 18.9%. Each other layout took the same

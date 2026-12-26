@@ -82,16 +82,13 @@ fn freeTextMap(map:maps::Map<const u8[:],const u8[:]>&) {
  for slot in map.slots {if slot.tag!=0 {free(slot.key);free(slot.val);}}
  map.deinit(text_map_pool);
 }
-fn deinitIndexes(self_:Snapshot&) {self_.state().path_index.deinit(index_pool);self_.state().file_index.deinit(index_pool);for slot in self_.state().import_index.slots {if slot.tag!=0 {free(slot.key);}}self_.state().import_index.deinit(index_pool);freeTextMap(self_.state().dir_canon);freeTextMap(self_.state().prefetched);self_.state().digests.deinit(digest_pool);}
 fn destroy(slot:u32,generation:u64) {assert(slot!=0 && slot-1<states.len && states[slot-1].live && states[slot-1].generation==generation);let at=slot-1;let state:State& =states[at];if state.sources.present {state.sources.value.deinit();}freeOptions(state.options);for entry in state.paths.items {entry.deinit();}for entry in state.files.items {entry.deinit();}for entry in state.imports.items {entry.deinit();}state.paths.deinit(entry_pool);state.files.deinit(entry_pool);state.imports.deinit(resolution_pool);state.path_index.deinit(index_pool);state.file_index.deinit(index_pool);for slot in state.import_index.slots {if slot.tag!=0 {free(slot.key);}}state.import_index.deinit(index_pool);freeTextMap(state.dir_canon);freeTextMap(state.prefetched);state.digests.deinit(digest_pool);free(state.last_cause);state=State{};states.free(at);}
 fn deinit(self_:Snapshot&) {if self_.slot==0 {return;}assert(self_.valid());destroy(self_.slot,self_.generation);self_=Snapshot{};}
 fn view(self_:const Snapshot&)->View {assert(self_.valid());return View{self_.state().options,self_.state().paths.items,self_.state().files.items,self_.state().imports.items,self_.state().counts};}
 struct Frozen {slot:u32=0,generation:u64=0}
 fn valid(self_:Frozen)->bool {return self_.slot!=0 && self_.slot-1<states.len && states[self_.slot-1].live && states[self_.slot-1].frozen && states[self_.slot-1].generation==self_.generation;}
-fn frozenOwner(slot:u32,generation:u64)->Frozen {assert(slot!=0 && slot-1<states.len && states[slot-1].live && states[slot-1].frozen && states[slot-1].generation==generation);return Frozen{slot,generation};}
 fn freeze(self_:Snapshot&)->Frozen {assert(self_.valid());self_.deinitIndexes();let state:State& =states[self_.slot-1];state.frozen=true;let result=frozenOwner(self_.slot,self_.generation);self_=Snapshot{};return result;}
 fn deinit(self_:Frozen&) {if self_.slot!=0 {destroy(self_.slot,self_.generation);}self_=Frozen{};}
-fn frozenView(slot:u32,generation:u64)->View {assert(slot!=0 && slot-1<states.len && states[slot-1].live && states[slot-1].frozen && states[slot-1].generation==generation);let state:const State& =states[slot-1];return View{state.options,state.paths.items,state.files.items,state.imports.items,state.counts};}
 fn view(self_:const Frozen&)->View {return frozenView(self_.slot,self_.generation);}
 fn capturedSource(self_:const Frozen&,path:const u8[:])->Text {return self_.view().capturedSource(path);}
 fn capturedSource(self_:const Snapshot&,path:const u8[:])->Text {assert(self_.valid());let position .= self_.state().file_index.get(path);if !position {return opt::none<const u8[:]>();}return success(self_.state().files.items[position].result);}

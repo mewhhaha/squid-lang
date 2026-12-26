@@ -811,7 +811,6 @@ fn resetUnitCaches(s: State&, unit_id: u32) {
     s.sys_split_cache.clear();
 }
 
-
 // `units` is the caller's slice. Emitter code reads modules as
 // `g.units[unit - 1]` in place: a module reference returned by a helper is
 // bounded by `g` for the lifetime checker and then conflicts with every
@@ -823,7 +822,6 @@ inline fn key64(high: u32, low: u32) -> u64 { let wide: u64 = high; return (wide
 // --- Pools --------------------------------------------------------------
 
 inline fn word(g: const Generator&, value: Val, at: i64) -> u32 { return g.s.words[value.start + at]; }
-inline fn val(g: const Generator&, values: Vals, at: i64) -> Val { return g.s.vals[values.start + at]; }
 inline fn tysOf(g: const Generator&, values: Tys) -> const Ty[:] { return g.s.tys[values.start..values.start + values.len]; }
 // `count` default values, to be filled in.
 let emit_zeros_u8: u8[4096] = [0; 4096];

@@ -1,5 +1,4 @@
-// Uniqueness of `:=` paths through storage (tasks/MEMORY_MODEL.md, rules 4
-// and 5). A path update that reaches
+// Uniqueness of `:=` paths through storage. A path update that reaches
 // storage writes in place, which is only the successor semantics of `:=` when
 // nothing else can observe the old root. This pass proves that inside one
 // body and rejects the rest with `aliased_update`. One fact crosses a call:

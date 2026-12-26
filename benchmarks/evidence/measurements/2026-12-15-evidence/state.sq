@@ -1,9 +1,0 @@
-type State a is effect = {get: Unit -> a, set: a -> Unit}
-io run (n: U32): U32 =>
-  let local = @effect.state (State.get U32) (State.set U32) 7
-  let (total, _) = do local:
-    for i in 0..n:
-      use value <- State.get U32 ()
-      use State.set U32 (value * 3 + i)
-    return ()
-  return total

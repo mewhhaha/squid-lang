@@ -58,7 +58,7 @@ HTTP checks. On a Ryzen 7 7800X3D, five paired trials of 20,000 requests
 each gave a median paired Squid server CPU change of **+18.2%** for one-row
 pages and **+5.8%** for 25-row pages. The runs used one client and one
 worker on separate physical cores. The compiler and standard library
-came from Squid `b259ea8f`. [Raw samples and artifact hashes](effect-results.json)
+came from Squid `b259ea8f`. [Raw samples and artifact hashes](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/sqlite-api/effect-results.json)
 
 | Rows per page | Server CPU µs/request, Rust / Squid | Requests/s, Rust / Squid | p99 µs, Rust / Squid |
 | ---: | ---: | ---: | ---: |
@@ -70,7 +70,7 @@ typed-effect handler with the same compiler and AOT backend. Both passed
 27 exact HTTP checks on the same database. Across five alternating pairs,
 the typed-effect handler used **1.8% less** server CPU at the median.
 Individual pairs ranged from 9.8% less to 9.2% more.
-[Matched two-export comparison](effect-vs-previous.json)
+[Matched two-export comparison](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/sqlite-api/effect-vs-previous.json)
 
 ### Original two-export implementation
 
@@ -94,7 +94,7 @@ exact HTTP checks per handler. Their optimized compiler came from Squid
 `b716a728`, with this case study's `std/json` export included in the
 standard library used to build the guest. The raw files pin the binaries
 and database.
-[First run](results.json) · [Second run](results-repeat.json)
+[First run](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/sqlite-api/results.json) · [Second run](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/sqlite-api/results-repeat.json)
 
 ## Reproduce
 

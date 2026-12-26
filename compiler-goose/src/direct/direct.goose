@@ -1,6 +1,6 @@
 // Direct backend entry: one Wasm function per `(binding, concrete type)`
 // instance reached from the entry module's exports, with fixed layouts and
-// no cross-call analysis. See tasks/FAST_COMPILE.md.
+// no cross-call analysis.
 //
 // Direct Wasm backend driver. The generator's three stores
 // (types, the Wasm module and the emitter state) are roots owned by

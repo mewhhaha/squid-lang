@@ -121,8 +121,6 @@ operation_shape_enabled:(bool)& =inactive_scalars.operation_shape_enabled,
 }
 struct Options { resolution_cache: bool = true, closed_graphs: bool = false, composite_cache: bool = true, composite_min_growth: i64 = 4 }
 
-
-
 inline fn node(self_: const Store&, id: Id) -> Node { return self_.nodes.items[id]; }
 inline fn list(self_: const Store&, span: List) -> const Id[:] { return self_.extra.items[span.start..span.start + span.len]; }
 fn saveList(self_: Store&, values: const Id[:]) -> List, Error {
@@ -936,47 +934,6 @@ fn tagCode(value: Tag) -> u32 {
         rigid => { return 25; },
         usage => { return 26; },
         instance_version => { return 27; },
-    }
-}
-fn tagFromCode(code: u32) -> Tag, Error {
-    match code {
-        28 => { return Tag.unsigned8, Error.none; },
-        29 => { return Tag.signed32, Error.none; },
-        30 => { return Tag.unsigned64, Error.none; },
-        31 => { return Tag.signed64, Error.none; },
-        32 => { return Tag.floating64, Error.none; },
-        33 => { return Tag.signed8, Error.none; },
-        34 => { return Tag.unsigned16, Error.none; },
-        35 => { return Tag.signed16, Error.none; },
-        0 => { return Tag.absent, Error.none; },
-        1 => { return Tag.unit, Error.none; },
-        2 => { return Tag.boolean, Error.none; },
-        3 => { return Tag.unsigned32, Error.none; },
-        4 => { return Tag.floating32, Error.none; },
-        5 => { return Tag.never, Error.none; },
-        6 => { return Tag.variable, Error.none; },
-        7 => { return Tag.function, Error.none; },
-        8 => { return Tag.product, Error.none; },
-        9 => { return Tag.record, Error.none; },
-        10 => { return Tag.nominal, Error.none; },
-        11 => { return Tag.array, Error.none; },
-        12 => { return Tag.list, Error.none; },
-        13 => { return Tag.cursor, Error.none; },
-        14 => { return Tag.type_constructor, Error.none; },
-        15 => { return Tag.resolver, Error.none; },
-        16 => { return Tag.provider, Error.none; },
-        17 => { return Tag.state_provider, Error.none; },
-        18 => { return Tag.projection, Error.none; },
-        19 => { return Tag.scoped, Error.none; },
-        20 => { return Tag.instance_selection, Error.none; },
-        21 => { return Tag.erased_proof, Error.none; },
-        22 => { return Tag.forall, Error.none; },
-        23 => { return Tag.existential, Error.none; },
-        24 => { return Tag.bound, Error.none; },
-        25 => { return Tag.rigid, Error.none; },
-        26 => { return Tag.usage, Error.none; },
-        27 => { return Tag.instance_version, Error.none; },
-        _ => { return Tag.absent, Error.type_mismatch; },
     }
 }
 
@@ -3376,10 +3333,6 @@ fn squid_structural::equal(left: types::ObligationKind, right: types::Obligation
 fn squid_check_types::squidStructuralHash<S>(value: types::ObligationKind,sink: S&) { squid_structural::hash(sink, types::obligationKindCode(value) as! u8); }
 fn usageKindFromCode(code: u32) -> UsageKind, bool { if code > 8 { return 0, false; } return code, true; }
 
-
-
-
-
 struct ScalarDefaults {
 owner_id:u64=default<u64>(),
 use_closed_rows:bool=true,
@@ -3482,36 +3435,6 @@ var inactive_effects=effects::Store{..};
 var inactive_resolved=squid_reuse_epoch_resolution_cache::Cache{..};
 var inactive_composites=squid_reuse_composite_resolution_cache::Cache{..};
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 reusable var owner_states:OwnerState[>..]=[];
 var next_owner_generation:u64=1;
 
@@ -3526,7 +3449,6 @@ fn pop(self_:Table_nodes&)->Node {assert(self_.len!=0);let value=self_.items[sel
 fn pop_n(self_:Table_nodes&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_nodes&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
 fn deinit(self_:Table_nodes&) {buffers::deinit(self_,pool_Table_nodes);self_.len=0;self_.failure=Error.none;}
-fn index_of(self_:const Table_nodes&,value:const Node&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Table_nodes&,values:const Node[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
 struct Table_extra {storage:Id[:]=default<Id[:]>(),items:Id[:]=default<Id[:]>(),len:i64=0,failure:Error=Error.none}
@@ -3540,7 +3462,6 @@ fn pop(self_:Table_extra&)->Id {assert(self_.len!=0);let value=self_.items[self_
 fn pop_n(self_:Table_extra&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_extra&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
 fn deinit(self_:Table_extra&) {buffers::deinit(self_,pool_Table_extra);self_.len=0;self_.failure=Error.none;}
-fn index_of(self_:const Table_extra&,value:const Id&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Table_extra&,values:const Id[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
 struct Table_variables {storage:Variable[:]=default<Variable[:]>(),items:Variable[:]=default<Variable[:]>(),len:i64=0,failure:Error=Error.none}
@@ -3554,7 +3475,6 @@ fn pop(self_:Table_variables&)->Variable {assert(self_.len!=0);let value=self_.i
 fn pop_n(self_:Table_variables&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_variables&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
 fn deinit(self_:Table_variables&) {buffers::deinit(self_,pool_Table_variables);self_.len=0;self_.failure=Error.none;}
-fn index_of(self_:const Table_variables&,value:const Variable&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Table_variables&,values:const Variable[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
 struct Table_versions {storage:Version[:]=default<Version[:]>(),items:Version[:]=default<Version[:]>(),len:i64=0,failure:Error=Error.none}
@@ -3568,7 +3488,6 @@ fn pop(self_:Table_versions&)->Version {assert(self_.len!=0);let value=self_.ite
 fn pop_n(self_:Table_versions&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_versions&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
 fn deinit(self_:Table_versions&) {buffers::deinit(self_,pool_Table_versions);self_.len=0;self_.failure=Error.none;}
-fn index_of(self_:const Table_versions&,value:const Version&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Table_versions&,values:const Version[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
 struct Table_operations {storage:Operation[:]=default<Operation[:]>(),items:Operation[:]=default<Operation[:]>(),len:i64=0,failure:Error=Error.none}
@@ -3582,7 +3501,6 @@ fn pop(self_:Table_operations&)->Operation {assert(self_.len!=0);let value=self_
 fn pop_n(self_:Table_operations&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_operations&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
 fn deinit(self_:Table_operations&) {buffers::deinit(self_,pool_Table_operations);self_.len=0;self_.failure=Error.none;}
-fn index_of(self_:const Table_operations&,value:const Operation&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Table_operations&,values:const Operation[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
 struct Table_operation_links {storage:OperationLink[:]=default<OperationLink[:]>(),items:OperationLink[:]=default<OperationLink[:]>(),len:i64=0,failure:Error=Error.none}
@@ -3596,7 +3514,6 @@ fn pop(self_:Table_operation_links&)->OperationLink {assert(self_.len!=0);let va
 fn pop_n(self_:Table_operation_links&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_operation_links&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
 fn deinit(self_:Table_operation_links&) {buffers::deinit(self_,pool_Table_operation_links);self_.len=0;self_.failure=Error.none;}
-fn index_of(self_:const Table_operation_links&,value:const OperationLink&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Table_operation_links&,values:const OperationLink[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
 struct Table_occurs_seen {storage:u32[:]=default<u32[:]>(),items:u32[:]=default<u32[:]>(),len:i64=0,failure:Error=Error.none}
@@ -3610,7 +3527,6 @@ fn pop(self_:Table_occurs_seen&)->u32 {assert(self_.len!=0);let value=self_.item
 fn pop_n(self_:Table_occurs_seen&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_occurs_seen&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
 fn deinit(self_:Table_occurs_seen&) {buffers::deinit(self_,pool_Table_occurs_seen);self_.len=0;self_.failure=Error.none;}
-fn index_of(self_:const Table_occurs_seen&,value:const u32&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Table_occurs_seen&,values:const u32[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
 struct Table_closed_row_index {storage:RowCertificate[:]=default<RowCertificate[:]>(),items:RowCertificate[:]=default<RowCertificate[:]>(),len:i64=0,failure:Error=Error.none}
@@ -3624,7 +3540,6 @@ fn pop(self_:Table_closed_row_index&)->RowCertificate {assert(self_.len!=0);let 
 fn pop_n(self_:Table_closed_row_index&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_closed_row_index&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
 fn deinit(self_:Table_closed_row_index&) {buffers::deinit(self_,pool_Table_closed_row_index);self_.len=0;self_.failure=Error.none;}
-fn index_of(self_:const Table_closed_row_index&,value:const RowCertificate&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Table_closed_row_index&,values:const RowCertificate[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
 struct Table_closed_operation_index {storage:RowCertificate[:]=default<RowCertificate[:]>(),items:RowCertificate[:]=default<RowCertificate[:]>(),len:i64=0,failure:Error=Error.none}
@@ -3638,7 +3553,6 @@ fn pop(self_:Table_closed_operation_index&)->RowCertificate {assert(self_.len!=0
 fn pop_n(self_:Table_closed_operation_index&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Table_closed_operation_index&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
 fn deinit(self_:Table_closed_operation_index&) {buffers::deinit(self_,pool_Table_closed_operation_index);self_.len=0;self_.failure=Error.none;}
-fn index_of(self_:const Table_closed_operation_index&,value:const RowCertificate&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Table_closed_operation_index&,values:const RowCertificate[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 inline fn fastHashU64(key: u64) -> u64 {
     let p = key * 0x9e3779b97f4a7c15;
@@ -3683,7 +3597,6 @@ fn remove(map: Map_variable_views&,key: u64) -> bool {
 fn clear(map: Map_variable_views&) { for &slot in map.slots { slot.tag = 0; } map.count = 0; }
 fn deinit(map: Map_variable_views&) { release(map.slots); map.slots = default<dictionary_slot<u64,Id>[:]>(); map.count = 0;map.failure=Error.none; }
 fn clone(map: const Map_variable_views&) -> Map_variable_views { var copy = Map_variable_views {..}; if map.slots.len != 0 { let slots = pool_Map_variable_views.alloc_slice(map.slots.len); for slot,index in map.slots { slots[index] = slot; } copy.slots = slots; copy.count = map.count; } return copy; }
-fn each<F>(map: Map_variable_views&) { for &slot in map.slots { if slot.tag != 0 { F(slot.key,&slot.val); } } }
 
 reusable[] var pool_Map_variable_views:dictionary_slot<u64,Id>[>..];
 fn restore(map:Map_variable_views&,slots:const dictionary_slot<u64,Id>[:],count:i64)->Error {map.deinit();if slots.len==0 {if count!=0 {return Error.invalid_artifact;}return Error.none;}let run=pool_Map_variable_views.alloc_slice(slots.len);for slot,index in slots {run[index]=slot;}map.slots=run;map.count=count;return Error.none;}
@@ -3717,7 +3630,6 @@ fn remove(map: Map_associated_equations&,key: Id) -> bool {
 fn clear(map: Map_associated_equations&) { for &slot in map.slots { slot.tag = 0; } map.count = 0; }
 fn deinit(map: Map_associated_equations&) { release(map.slots); map.slots=default<dictionary_slot<Id,Id>[:]>(); map.count = 0;map.failure=Error.none; }
 fn clone(map: const Map_associated_equations&) -> Map_associated_equations { var copy = Map_associated_equations {..}; if map.slots.len != 0 { let slots = pool_Map_associated_equations.alloc_slice(map.slots.len); for slot,index in map.slots { slots[index] = slot; } copy.slots = slots; copy.count = map.count; } return copy; }
-fn each<F>(map: Map_associated_equations&) { for &slot in map.slots { if slot.tag != 0 { F(slot.key,&slot.val); } } }
 
 reusable[] var pool_Map_associated_equations:dictionary_slot<Id,Id>[>..];
 fn restore(map:Map_associated_equations&,slots:const dictionary_slot<Id,Id>[:],count:i64)->Error {map.deinit();if slots.len==0 {if count!=0 {return Error.invalid_artifact;}return Error.none;}let run=pool_Map_associated_equations.alloc_slice(slots.len);for slot,index in slots {run[index]=slot;}map.slots=run;map.count=count;return Error.none;}
@@ -3776,7 +3688,6 @@ fn clear(map: Map_projection_resolutions&) {
     map.count=0;
 }
 fn deinit(map: Map_projection_resolutions&) { release(map.slots); map.slots=default<dictionary_slot<ProjectionResolution,Id>[:]>(); map.count = 0;map.failure=Error.none; }
-fn each<F>(map: Map_projection_resolutions&) { for &slot in map.slots { if slot.tag != 0 { F(slot.key,&slot.val); } } }
 
 reusable[] var pool_Map_projection_resolutions:dictionary_slot<ProjectionResolution,Id>[>..];
 fn restore(map:Map_projection_resolutions&,slots:const dictionary_slot<ProjectionResolution,Id>[:],count:i64)->Error {
@@ -3826,7 +3737,6 @@ fn remove(map: Map_operation_chains&,key: OperationKey) -> bool {
 fn clear(map: Map_operation_chains&) { for &slot in map.slots { slot.tag = 0; } map.count = 0; }
 fn deinit(map: Map_operation_chains&) { release(map.slots); map.slots=default<dictionary_slot<OperationKey,OperationChain>[:]>(); map.count = 0;map.failure=Error.none; }
 fn clone(map: const Map_operation_chains&) -> Map_operation_chains { var copy = Map_operation_chains {..}; if map.slots.len != 0 { let slots = pool_Map_operation_chains.alloc_slice(map.slots.len); for slot,index in map.slots { slots[index] = slot; } copy.slots = slots; copy.count = map.count; } return copy; }
-fn each<F>(map: Map_operation_chains&) { for &slot in map.slots { if slot.tag != 0 { F(slot.key,&slot.val); } } }
 
 reusable[] var pool_Map_operation_chains:dictionary_slot<OperationKey,OperationChain>[>..];
 fn restore(map:Map_operation_chains&,slots:const dictionary_slot<OperationKey,OperationChain>[:],count:i64)->Error {map.deinit();if slots.len==0 {if count!=0 {return Error.invalid_artifact;}return Error.none;}let run=pool_Map_operation_chains.alloc_slice(slots.len);for slot,index in slots {run[index]=slot;}map.slots=run;map.count=count;return Error.none;}
@@ -3845,8 +3755,6 @@ fn initPooled(options:Options=Options{..})->Store,Error {if next_owner_generatio
 fn init()->Store,Error {return initPooled();}
 fn initWithOptions(options:Options)->Store,Error {return initPooled(options);}
 fn deinit(self_:Store&) {if self_.lease==0 {return;}assert(valid(self_));self_.nodes.deinit();self_.extra.deinit();self_.variables.deinit();self_.versions.deinit();self_.operations.deinit();self_.operation_links.deinit();self_.occurs_seen.deinit();self_.closed_row_index.deinit();self_.closed_operation_index.deinit();self_.variable_views.deinit();self_.associated_equations.deinit();self_.projection_resolutions.deinit();self_.operation_chains.deinit();self_.effects.deinit();self_.resolved.deinit();self_.composites.deinit();let index=self_.lease-1;owner_states[index].live=false;owner_states.free(index);self_=Store{..};}
-fn withStore<C,F>(context:C&)->Error {let initialized,error=initPooled();if error!=Error.none {return error;}var store=initialized;let result=F(context,store);store.deinit();return result;}
-fn withStoreValue<C,R,F>(context:C&)->R,Error {let initialized,error=initPooled();if error!=Error.none {return default<R>(),error;}var store=initialized;let result,failure=F(context,store);store.deinit();return result,failure;}
 
 fn obligationKindName(kind:ObligationKind)->const u8[:] {match kind {
 arithmetic=>{return "arithmetic";},

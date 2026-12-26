@@ -1,5 +1,5 @@
 // Canonical FlatNumeric wire layouts, PersistentSafe validation, and FNV-1a 64-bit
-// schema / implementation / binding hashes (tasks/CONCURRENCY_VNEXT.md §2.4 & §4.2.2).
+// schema / implementation / binding hashes.
 namespace squid_check_wire_schema;
 namespace core = squid_check_core;
 namespace storage = squid_check_storage_types;

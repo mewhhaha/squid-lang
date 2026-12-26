@@ -228,4 +228,3 @@ fn operation(op: core::Op, lane: Lane) -> opt::Option<Intrinsic> {
     }
     return opt::none<Intrinsic>();
 }
-fn pairs(op: core::Op) -> bool { op == core::Op.select || op == core::Op.relaxed_madd || op == core::Op.relaxed_nmadd || op == core::Op.shuffle }

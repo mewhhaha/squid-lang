@@ -3,11 +3,11 @@
 > [!NOTE]
 > The runner now covers Squid, Goose and C++. For the recorded Rust comparisons, use the [archived suite](https://github.com/mewhhaha/squid-lang/tree/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/goose-suite).
 
-`plot_charts.py` renders the historical reports with all four languages. New runs write their measurements as JSON.
+Runs write their measurements as JSON.
 
 ## Squid 0.11.1
 
-The [December 12 comparison](../evidence/measurements/2026-12-12-squid-0.11/README.md)
+The [December 12 comparison](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-12-squid-0.11/README.md)
 uses the Linux x64 package, Rust 1.99.0 and eight rotated rounds. The
 runner checks each invocation, including warmup, and records the median
 child CPU time and maximum measured RSS. The following sections describe

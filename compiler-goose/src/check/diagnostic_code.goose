@@ -24,24 +24,5 @@ fn message(self_: Code, detail: const u8[:]) -> const u8[:] {
     }
 }
 
-fn codeCode(value: Code) -> u32 {
-    match value {
-        missing_associated => { return 0; },
-        type_mismatch => { return 1; },
-        unsupported => { return 2; },
-        no_entry => { return 3; },
-        entry_type => { return 4; },
-        complexity => { return 5; },
-        storage_unsupported => { return 6; },
-        kernel_type => { return 7; },
-        own_argument => { return 8; },
-        aliased_update => { return 9; },
-        result_not_owned => { return 10; },
-        lent_result_value => { return 11; },
-        own_function_value => { return 12; },
-        kept_value => { return 13; },
-    }
-}
-
 fn squid_structural::equal(left: squid_check_diagnostic_code::Code, right: squid_check_diagnostic_code::Code) -> bool { return left == right; }
 fn squid_check_diagnostic_code::squidStructuralHash<S>(value: squid_check_diagnostic_code::Code,sink: S&) { squid_structural::hash(sink, squid_check_diagnostic_code::codeCode(value) as! u8); }

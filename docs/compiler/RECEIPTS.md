@@ -57,7 +57,7 @@ io run (n: U32): U32 =>
 ```
 
 Recompile this version and check `--require no-scratch --require no-indirect`.
-The [measured cases](../../benchmarks/evidence/measurements/2026-12-15-evidence/receipts.json)
+The [measured cases](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-15-evidence/receipts.json)
 also include an edit that adds an array push. The path for `no-growth`
 leads from `run` into `apply` and ends at the slow growth helper.
 
@@ -110,7 +110,7 @@ allocations whose lengths are unmodified i32 arguments of the selected
 Wasm function. The parameter number is zero-based in the emitted signature.
 Interpret the argument as unsigned. Add the constant to the sum of each
 parameter times its stride, rounding each product up to its alignment.
-For example, the [two-branch case](../../benchmarks/evidence/measurements/2026-12-15-qualification/dynamic.sq)
+For example, the [two-branch case](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-15-qualification/dynamic.sq)
 gives `16 + align16(4 * n)`. The 16-byte fixed branch and the variable
 branch are mutually exclusive. Counting both is conservative.
 
@@ -133,7 +133,7 @@ A second push or an unrecognized helper loses the formula.
 formula with unbounded Python integers for U32 range limits and a
 30-bit byte capacity. Its `fits` result applies only to the loop entry
 state supplied. It cannot certify the module-wide `no-growth` policy.
-The [measured cases](../../benchmarks/evidence/measurements/2026-12-15-qualification/README.md)
+The [measured cases](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-15-qualification/README.md)
 exercise reversed ranges, exact fit, insufficient capacity and overflow.
 
 ## Dependencies and diagnostics

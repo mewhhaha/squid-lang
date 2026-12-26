@@ -131,24 +131,6 @@ fn hash64(seed: u64, bytes: const u8[:]) -> u64 {
     let at = n - n % 32;
     return finish64(seed,frame ^ combine(lanes),tail(frame,bytes[at..]));
 }
-fn hashWords(values: const u64[:]) -> u64 {
-    var rest = values;
-    let frame = values.len as u64 * 8 * length_salt;
-    var prefix = frame;
-    if rest.len >= 4 {
-        var lanes = initial(0);
-        while rest.len >= 4 {
-            stripe64(lanes,rest[0],rest[1],rest[2],rest[3]);
-            rest = rest[4..];
-        }
-        prefix ^= combine(lanes);
-    }
-    var suffix: u64 = 0;
-    if rest.len == 1 { suffix = rest[0]; }
-    if rest.len == 2 { suffix = tailPair(frame,rest[0],rest[1]); }
-    if rest.len == 3 { suffix = tailFour(frame,rest[0],rest[1],rest[1],rest[2]); }
-    return finish64(0,prefix,suffix);
-}
 fn update(state: State64&, bytes: const u8[:]) {
     let used = (state.length & 31) as i64;
     assert(bytes.len as u64 <= ~state.length);

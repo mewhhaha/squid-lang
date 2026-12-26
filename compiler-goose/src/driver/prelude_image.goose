@@ -340,8 +340,8 @@ fn loadEntry(entry:const u8[:],options:project::Options,workers:u8,
 
 // The bootstrap checks one project importing the entire standard library.
 // The directory indexes each module separately so a fresh process only
-// decodes the dependencies it actually loaded. All offsets are image-relative.
-let directory_entry:i64=44; // Three u32 offsets and a 32-byte source digest.
+// unpacks the dependencies it actually loaded.
+let directory_entry:i64=44; // Packed offset, metadata size, full size and a 32-byte source digest.
 fn prepareStandard(entry:const u8[:],root:const u8[:],prelude:const u8[:],output:const u8[:])->bool,Error {
     let options=project::Options{prelude_path:squid_support::some(prelude),std_root:squid_support::some(root),..};
     let limit=squid_inference_limits::configure(100000000);
@@ -359,7 +359,6 @@ fn prepareStandard(entry:const u8[:],root:const u8[:],prelude:const u8[:],output
     let count=source.units.len;
     writer.write_u32(count as u32);
     writer.write_u32(source.symbols.entries.len as u32);
-    // Three offsets per unit, for the metadata, flat tables and end.
     packet.resize(8+directory_entry*count,0);
     var ids:u32[>..]=[];
     var paths:bool[>..]=[];
@@ -398,21 +397,26 @@ fn prepareStandard(entry:const u8[:],root:const u8[:],prelude:const u8[:],output
         let measured=wire::writeValue(counter,module,0);
         if measured!=ok {return false,measured;}
         let start=packet.len;
-        let flat=start+counter.len;
-        let end=flat+counter.flat;
+        let size=counter.len+counter.flat;
         let at=8+directory_entry*index;
         squid_bytes::put_u32(packet[..],at,start as u32);
-        squid_bytes::put_u32(packet[..],at+4,flat as u32);
-        squid_bytes::put_u32(packet[..],at+8,end as u32);
+        squid_bytes::put_u32(packet[..],at+4,counter.len as u32);
+        squid_bytes::put_u32(packet[..],at+8,size as u32);
         packet[at+12..at+44].move_from(module.identity.source_digest[..]);
-        let data=wire::encoded_bytes.alloc_slice(end-start);
+        let data=wire::encoded_bytes.alloc_slice(size);
         var encoder=wire::Encoder{image:true,flat:counter.len,out:data,writing:true,remaining:limits.elements,..};
         let encoded=wire::writeValue(encoder,module,0);
         if encoded!=ok {return false,encoded;}
-        packet.append(data);
+        // LZ4 grows bytes it cannot shorten by at most 1 in 255.
+        packet.resize(start+size+size/255+16,0);
+        let packed=squid_native::standard_pack(data[0],size as u64,packet[start]) as! i64;
         wire::release(data);
+        if packed==0 {return false,Error.out_of_memory;}
+        packet.resize(start+packed);
         frozen.deinit();
     }
+    // The reader copies sixteen bytes at a time.
+    packet.resize(packet.len+16,0);
     let written=squid_io::write_file(output,packet[..]);
     checked.deinit();
     source.deinit();
@@ -456,6 +460,7 @@ fn useStandard(source:project::Project&,
     var resolution=modules[0].resolution_used;
     var associated=modules[0].associated_used;
     let budget=squid_inference_limits::configured();
+    var unpacked:u8[>..]=[];
     var digests:u8[32][>..]=[];
     for unit,index in source.units.items {
         if index==0 || !reuse[index] {digests.push([0;32]);continue;}
@@ -474,16 +479,15 @@ fn useStandard(source:project::Project&,
         if modules[j].core.unit!=0 {return;}
         let flat=squid_bytes::get_u32(header[..],offset+4) as i64;
         let end=squid_bytes::get_u32(header[..],offset+8) as i64;
+        if unpacked.len<end {unpacked.resize(end,0);}
+        let tables=squid_native::standard_unpack(start as u64,unpacked[0],end as u64);
         var owner,err=payload::init();
         if err!=ok {return;}
         owners[j]=owner;
-        let data=wire::encoded_bytes.alloc_slice(flat-start);
-        squid_native::copy_library(mapping,start as u64,data[0],data.len as u64);
         let limits=wire::Limits{};
-        var reader=wire::Decoder<payload::Owner>{owner:owner,bytes:data,limits:limits,remaining:limits.elements,mapping:mapping,flat:flat,end:end,trusted:true,..};
+        var reader=wire::Decoder<payload::Owner>{owner:owner,bytes:unpacked[..flat],limits:limits,remaining:limits.elements,mapping:tables,flat:flat,end:end,trusted:true,..};
         let module,error=wire::readValue(reader,default<Module>(),0);
-        wire::release(data);
-        if error!=ok || reader.at!=flat-start || reader.flat!=end {return;}
+        if error!=ok || reader.at!=flat || reader.flat!=end {return;}
         let name=module.identity.normalized_path;
         let path=source.filename((j+1) as u32);
         let at=path.len-name.len;

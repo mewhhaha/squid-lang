@@ -212,18 +212,6 @@ fn jsonStringify<T>(value: T,writer: Writer&) -> err::Error {
     const for <N,A> in fields<T> { let error = field(writer,sourceName(N),value.A); if error != err::Error.none { return error; } } return endObject(writer);
 }
 fn toBytes<T>(value: T,out: u8[>..]&,options: Options = Options {..}) -> err::Error { var writer = Writer { out,options , ..}; let error = write(writer,value); if error != err::Error.none { return error; } return writer.failure; }
-fn unionValue<T>(writer: Writer&,value: T) -> err::Error {
-    match value {
-        const for <N,V> in variants<T> {
-            V payload => {
-                var field_count: i64 = 0; const for <FN,A> in fields<V> { field_count++; }
-                if field_count == 0 { return enumName(writer,N); }
-                let opened = beginObject(writer); if opened != err::Error.none { return opened; } let named = key(writer,sourceName(N)); if named != err::Error.none { return named; } let written = jsonStringify(payload,writer); if written != err::Error.none { return written; } return endObject(writer);
-            },
-        }
-    }
-}
-
 
 fn write<JsonWriter,T>(writer:JsonWriter&,value:T)->err::Error {return value.squidJsonWrite(writer);}
 fn write(writer:Writer&,value:const u8[:])->err::Error {return squidJsonWrite(value,writer);}

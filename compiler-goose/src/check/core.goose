@@ -893,60 +893,6 @@ fn tagCode(value: Tag) -> u32 {
         use_batch => { return 48; },
     }
 }
-fn tagFromCode(code: u32) -> Tag, err::Error {
-    match code {
-        0 => { return Tag.invalid, err::Error.none; },
-        1 => { return Tag.constant, err::Error.none; },
-        2 => { return Tag.reference, err::Error.none; },
-        3 => { return Tag.scalar, err::Error.none; },
-        4 => { return Tag.logical, err::Error.none; },
-        5 => { return Tag.call, err::Error.none; },
-        6 => { return Tag.if_value, err::Error.none; },
-        7 => { return Tag.block_, err::Error.none; },
-        8 => { return Tag.suite, err::Error.none; },
-        9 => { return Tag.bind, err::Error.none; },
-        10 => { return Tag.return_, err::Error.none; },
-        11 => { return Tag.if_stmt, err::Error.none; },
-        12 => { return Tag.product, err::Error.none; },
-        13 => { return Tag.record, err::Error.none; },
-        14 => { return Tag.construct, err::Error.none; },
-        15 => { return Tag.project, err::Error.none; },
-        16 => { return Tag.match_, err::Error.none; },
-        17 => { return Tag.pattern_bind, err::Error.none; },
-        18 => { return Tag.update, err::Error.none; },
-        19 => { return Tag.array, err::Error.none; },
-        20 => { return Tag.array_op, err::Error.none; },
-        21 => { return Tag.closure, err::Error.none; },
-        22 => { return Tag.apply, err::Error.none; },
-        23 => { return Tag.constructor_function, err::Error.none; },
-        24 => { return Tag.associated, err::Error.none; },
-        25 => { return Tag.primitive_function, err::Error.none; },
-        26 => { return Tag.panic, err::Error.none; },
-        27 => { return Tag.loop_, err::Error.none; },
-        28 => { return Tag.break_, err::Error.none; },
-        29 => { return Tag.type_same, err::Error.none; },
-        30 => { return Tag.result_associated, err::Error.none; },
-        31 => { return Tag.type_constructor, err::Error.none; },
-        32 => { return Tag.operation_value, err::Error.none; },
-        33 => { return Tag.effect_provider, err::Error.none; },
-        34 => { return Tag.state_provider, err::Error.none; },
-        35 => { return Tag.handle, err::Error.none; },
-        36 => { return Tag.effect_reflection, err::Error.none; },
-        37 => { return Tag.contract_method, err::Error.none; },
-        38 => { return Tag.staging, err::Error.none; },
-        39 => { return Tag.storage, err::Error.none; },
-        40 => { return Tag.fork_, err::Error.none; },
-        41 => { return Tag.with_handle, err::Error.none; },
-        42 => { return Tag.comptime_for, err::Error.none; },
-        43 => { return Tag.comptime_if, err::Error.none; },
-        44 => { return Tag.comptime_meta, err::Error.none; },
-        45 => { return Tag.spark, err::Error.none; },
-        46 => { return Tag.flat_op, err::Error.none; },
-        47 => { return Tag.trace, err::Error.none; },
-        48 => { return Tag.use_batch, err::Error.none; },
-        _ => { return Tag.invalid, err::Error.core_limit; },
-    }
-}
 
 fn opCode(value: Op) -> u32 {
     match value {
@@ -1194,13 +1140,6 @@ fn patternTagCode(value: PatternTag) -> u32 {
     }
 }
 
-fn primitiveKindCode(value: PrimitiveKind) -> u32 {
-    match value {
-        scalar => { return 0; },
-        array => { return 1; },
-    }
-}
-
 fn updateKindCode(value: UpdateKind) -> u32 {
     match value {
         field => { return 0; },
@@ -1215,28 +1154,6 @@ fn loopKindCode(value: LoopKind) -> u32 {
         range => { return 1; },
         array => { return 2; },
         update_ => { return 3; },
-    }
-}
-
-fn codeCode(value: Code) -> u32 {
-    match value {
-        unchecked => { return 0; },
-        unsupported => { return 1; },
-        unresolved_binding => { return 2; },
-        invalid_call => { return 3; },
-        complexity => { return 4; },
-        aliased_update => { return 5; },
-        spent_value => { return 6; },
-        own_argument => { return 7; },
-        own_function_value => { return 8; },
-        result_not_owned => { return 9; },
-        lent_result_value => { return 10; },
-        kept_value => { return 11; },
-        parallel_mutable_capture => { return 12; },
-        stream_escape => { return 13; },
-        stream_state => { return 14; },
-        loop_ownership => { return 15; },
-        outer_update => { return 16; },
     }
 }
 
@@ -1295,7 +1212,6 @@ fn deinit(self_: Module&) {
     self_.types.operations = default<const types::Operation[:]>();
     self_.owner_id = 0; self_.types.owner_id = 0;
 }
-
 
 fn squid_structural::equal(left: core::Tag, right: core::Tag) -> bool { return left == right; }
 fn squid_check_core::squidStructuralHash<S>(value: core::Tag,sink: S&) { squid_structural::hash(sink, core::tagCode(value) as! u8); }
