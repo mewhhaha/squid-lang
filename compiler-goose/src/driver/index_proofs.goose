@@ -716,9 +716,28 @@ fn guardFact(units: const Module[:], m: const Module&, definitions: const u32[:]
 }
 
 fn origin(m: const Module&, definitions: const u32[:], id: u32) -> u32 {
-    let binding = local(m, id);
-    if binding != 0 && (binding as i64) < definitions.len && definitions[binding] != 0 { return definitions[binding]; }
-    return id;
+    var cur = id;
+    let binding = local(m, cur);
+    if binding != 0 && (binding as i64) < definitions.len && definitions[binding] != 0 {
+        cur = definitions[binding];
+    }
+    for _ in 0..4 {
+        if cur == 0 { break; }
+        let n = m.node(cur);
+        if n.tag == core::Tag.update && m.updateSelectors(cur).len == 0 && m.updatePath(cur).len == 0 {
+            let v = m.updateInfo(cur).value;
+            if v != 0 && v != cur {
+                cur = v;
+                let vb = local(m, cur);
+                if vb != 0 && (vb as i64) < definitions.len && definitions[vb] != 0 {
+                    cur = definitions[vb];
+                }
+                continue;
+            }
+        }
+        break;
+    }
+    return cur;
 }
 
 fn literalLength(m: const Module&, owner: u32) -> u32, bool {
@@ -1465,6 +1484,34 @@ fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const
             if added && c == 1 && (proven(m, definitions, binding, local(m, i), facts) ||
                 isStrictlyLessThanNode(units, m, definitions, i, node.a, facts)) { return true; }
         }
+    }
+    if operator == core::Op.div {
+        var b_div: i64 = 128;
+        let dr = numberRange(units, m, definitions, node.b, facts, [], b_div);
+        if dr.lo >= 1 {
+            if binding != 0 && proven(m, definitions, binding, local(m, node.a), facts) { return true; }
+            if opath.binding != 0 && provenPath(units, m, definitions, opath, m.typeOf(owner), node.a, facts) { return true; }
+            if binding != 0 {
+                let sa, sc, ok_s = matchSubConst(units, m, definitions, node.a, facts);
+                if ok_s && sc >= 1 && hasLeOwnerLen(units, m, definitions, binding, sa, facts) { return true; }
+                if dr.lo >= 2 && hasLeOwnerLen(units, m, definitions, binding, node.a, facts) &&
+                    lengthRange(units, m, definitions, owner, facts, b_div).lo >= 1 { return true; }
+            }
+        }
+        return false;
+    }
+    if operator == core::Op.shift_right {
+        if binding != 0 && proven(m, definitions, binding, local(m, node.a), facts) { return true; }
+        if opath.binding != 0 && provenPath(units, m, definitions, opath, m.typeOf(owner), node.a, facts) { return true; }
+        if binding != 0 {
+            let sa, sc, ok_s = matchSubConst(units, m, definitions, node.a, facts);
+            if ok_s && sc >= 1 && hasLeOwnerLen(units, m, definitions, binding, sa, facts) { return true; }
+            let sh, ksh = sameConstU32(m, definitions, node.b);
+            var b_shr: i64 = 128;
+            if ksh && sh >= 1 && sh < 32 && hasLeOwnerLen(units, m, definitions, binding, node.a, facts) &&
+                lengthRange(units, m, definitions, owner, facts, b_shr).lo >= 1 { return true; }
+        }
+        return false;
     }
     if operator == core::Op.rem {
         let divisor = origin(m, definitions, node.b);
@@ -3053,6 +3100,7 @@ recursive fn isStrictlyLessThanNode(units: const Module[:], m: const Module&, de
     let sub_a, sub_c, is_sub = matchSubConst(units, m, definitions, expr, facts);
     if is_sub {
         if isStrictlyLessThanNode(units, m, definitions, sub_a, limit, facts, depth + 1) { return true; }
+        if sub_c >= 1 && hasLeFact(units, m, definitions, sub_a, limit, facts) { return true; }
         let lim_big, lim_c, lim_is_sub = matchSubConst(units, m, definitions, limit, facts);
         if lim_is_sub && sub_c >= lim_c && isStrictlyLessThanNode(units, m, definitions, sub_a, lim_big, facts, depth + 1) {
             return true;
@@ -3126,6 +3174,51 @@ recursive fn isStrictlyLessThanNode(units: const Module[:], m: const Module&, de
                     }
                 }
             }
+            // Scaled row + column bound from divided upper bound:
+            // `r <= (big - d) / k` (non-wrapping `d >= c + 1`) with `big <= limit` proves `r * k + c < limit` without overflow.
+            if op == core::Op.add || op == core::Op.mul {
+                let sc_base, sc_c, sc_is_add = matchAddConst(units, m, definitions, src);
+                let sc_prod = if sc_is_add { sc_base } else { src };
+                let sc_col: u32 = if sc_is_add { sc_c } else { 0 };
+                if sc_col < 0xffffffff {
+                    let sc_row, sc_k, sc_okm = matchSmallMultiple(units, m, definitions, sc_prod);
+                    if sc_okm && sc_k >= 2 {
+                        var sfi: i64 = facts.len;
+                        while sfi > 0 {
+                            sfi--;
+                            let sf = facts[sfi];
+                            var rhs_div: u32 = 0;
+                            if (sf.comparison == core::Op.less_equal || sf.comparison == core::Op.equal) &&
+                                sameTerm(units, m, definitions, sf.left, sc_row) {
+                                rhs_div = sf.right;
+                            } else if (sf.comparison == core::Op.greater_equal || sf.comparison == core::Op.equal) &&
+                                sameTerm(units, m, definitions, sf.right, sc_row) {
+                                rhs_div = sf.left;
+                            }
+                            if rhs_div == 0 { continue; }
+                            let rdn = m.node(origin(m, definitions, rhs_div));
+                            if rdn.ty != types::u32_type || (rdn.tag != core::Tag.scalar && rdn.tag != core::Tag.associated) { continue; }
+                            let rdop = scalarOperator(units, m, rdn);
+                            let rdk, rdk_ok = sameConstU32(m, definitions, rdn.b);
+                            let matches_k = (rdop == core::Op.div && rdk_ok && rdk == sc_k) ||
+                                (rdop == core::Op.shift_right && rdk_ok && rdk > 0 && rdk < 16 && ((1 as u32) << rdk) == sc_k);
+                            if !matches_k { continue; }
+                            let dbig, dd, ok_d = matchSubConst(units, m, definitions, rdn.a, facts);
+                            if ok_d && dd >= sc_col + 1 &&
+                                (sameTerm(units, m, definitions, dbig, limit) || hasLeFact(units, m, definitions, dbig, limit, facts)) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            if op == core::Op.div {
+                var bd: i64 = 64;
+                if numberRange(units, m, definitions, sn.b, facts, [], bd).lo >= 1 &&
+                    isStrictlyLessThanNode(units, m, definitions, sn.a, limit, facts, depth + 1) {
+                    return true;
+                }
+            }
             if op == core::Op.rem && sameTerm(units, m, definitions, sn.b, limit) { return true; }
             if op == core::Op.bit_and {
                 let ma, mc, oka = matchSubConst(units, m, definitions, sn.a, facts);
@@ -3133,8 +3226,11 @@ recursive fn isStrictlyLessThanNode(units: const Module[:], m: const Module&, de
                 let mb, md, okb = matchSubConst(units, m, definitions, sn.b, facts);
                 if okb && md > 0 && sameTerm(units, m, definitions, mb, limit) { return true; }
             }
-            // Shift-right: for unsigned `a, limit` and `0 < k < 32`, `a < (limit << k)` unconditionally implies `(a >> k) < limit`.
+            // Shift-right: unsigned `a >> s <= a < limit`, and for `0 < k < 32`, `a < (limit << k)` unconditionally implies `(a >> k) < limit`.
             if op == core::Op.shift_right {
+                if isStrictlyLessThanNode(units, m, definitions, sn.a, limit, facts, depth + 1) {
+                    return true;
+                }
                 let k, kk = sameConstU32(m, definitions, sn.b);
                 if kk && k > 0 && k < 32 {
                     var cfi: i64 = facts.len;
@@ -4154,11 +4250,50 @@ fn sameMulTerms(units: const Module[:], m: const Module&, definitions: const u32
 
 fn ownerExactLengthNode(units: const Module[:], m: const Module&, definitions: const u32[:], owner_node: u32) -> u32 {
     var cur = owner_node;
+    var cur_b: u32 = 0;
     var hops: i64 = 0;
-    while cur != 0 && hops < 8 {
+    let bindings = m.bindings.len;
+    let has_tables = definitions.len == tables * bindings;
+    while (cur != 0 || cur_b != 0) && hops < 10 {
         hops++;
+        if cur_b != 0 {
+            if (cur_b as i64) < definitions.len && definitions[cur_b] != 0 {
+                cur = definitions[cur_b];
+                cur_b = 0;
+            } else if has_tables {
+                let lid = definitions[2 * bindings + cur_b];
+                var stepped_b = false;
+                if lid != 0 && (lid as i64) < m.nodes.len {
+                    let ln = m.node(lid);
+                    if ln.tag == core::Tag.loop_ || ln.tag == core::Tag.comptime_for {
+                        for carry, ordinal in lengthCarries(m, lid) {
+                            if (cur_b == carry.iteration || cur_b == carry.outgoing) &&
+                                loopKeepsLength(m, definitions, lid, carry, ordinal, cur_b == carry.outgoing) {
+                                if carry.incoming != 0 && carry.incoming != cur_b {
+                                    cur_b = carry.incoming;
+                                    stepped_b = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if stepped_b { continue; }
+                break;
+            } else {
+                break;
+            }
+        }
         let src = origin(m, definitions, cur);
         let n = m.node(src);
+        if n.tag == core::Tag.reference && has_tables {
+            let rb = local(m, src);
+            if rb != 0 && definitions[2 * bindings + rb] != 0 {
+                cur = 0;
+                cur_b = rb;
+                continue;
+            }
+        }
         if n.tag == core::Tag.array_op {
             let aop = m.arrayOperation(src);
             let args = m.children(src);
@@ -4273,7 +4408,17 @@ fn elementSource(m: const Module&, definitions: const u32[:], value: u32, facts:
     let binding = local(m, source);
     if binding != 0 {
         for &fact in facts {
-            if fact.element_binding == binding { return fact.element_source; }
+            if fact.element_binding == binding {
+                var cur_b = fact.element_source;
+                for _ in 0..8 {
+                    if cur_b == 0 || (cur_b as i64) >= definitions.len || definitions[cur_b] == 0 { return cur_b; }
+                    if m.node(definitions[cur_b]).tag != core::Tag.reference { return cur_b; }
+                    let next_b = local(m, definitions[cur_b]);
+                    if next_b == 0 || next_b == cur_b { return cur_b; }
+                    cur_b = next_b;
+                }
+                return cur_b;
+            }
         }
     }
     return 0;
@@ -4363,6 +4508,8 @@ fn checkProductFitsOwner(
 
     // 2. Find strict upper bound `rows` for `r` (`r < rows`)
     let r_b = local(m, r);
+    let r_sub_base, r_sub_c, r_is_sub = matchSubConst(units, m, definitions, r, facts);
+    let r_sub_b = if r_is_sub && r_sub_c >= 1 { local(m, r_sub_base) } else { 0 };
     let indices = elementSource(m, definitions, r, facts);
     let exact_owner_len = ownerExactLengthNode(units, m, definitions, owner_node);
 
@@ -4400,9 +4547,35 @@ fn checkProductFitsOwner(
             rows = cf.right;
         } else if cf.comparison == core::Op.greater && sameTerm(units, m, definitions, cf.right, r) {
             rows = cf.left;
+        } else if r_is_sub && r_sub_c >= 1 {
+            if cf.loop_end != 0 && cf.index != 0 && r_sub_b != 0 && cf.index == r_sub_b {
+                rows = cf.loop_end;
+            } else if (cf.comparison == core::Op.less || cf.comparison == core::Op.less_equal || cf.comparison == core::Op.equal) &&
+                sameTerm(units, m, definitions, cf.left, r_sub_base) {
+                rows = cf.right;
+            } else if (cf.comparison == core::Op.greater || cf.comparison == core::Op.greater_equal || cf.comparison == core::Op.equal) &&
+                sameTerm(units, m, definitions, cf.right, r_sub_base) {
+                rows = cf.left;
+            }
         }
-        if rows == 0 && indices != 0 && cf.element_source == indices && cf.element_limit != 0 &&
-            !isCollectionType(m, m.typeOf(cf.element_limit)) { rows = cf.element_limit; }
+        if rows == 0 && indices != 0 && cf.element_source == indices && cf.element_limit != 0 {
+            if !isCollectionType(m, m.typeOf(cf.element_limit)) {
+                rows = cf.element_limit;
+            } else {
+                rows = ownerExactLengthNode(units, m, definitions, cf.element_limit);
+                if rows == 0 {
+                    let lim_owner = indexBoundOwner(units, m, definitions, cf.element_limit);
+                    if lim_owner != 0 {
+                        for &sf in facts {
+                            if sf.exact_len_owner == lim_owner && sf.exact_len_start == 0 && sf.exact_len_node != 0 {
+                                rows = sf.exact_len_node;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if rows == 0 { continue; }
 
         // A loop may use the capacity directly or guard a smaller row count.
@@ -6042,23 +6215,48 @@ recursive fn bindingPreservesCarryBound(
 
     let def = if binding < definitions.len { definitions[binding] } else { 0 };
     if def != 0 {
-        let ref_b = local(m, def);
+        var expr_id = def;
+        var self_b: u32 = 0;
+        if m.node(def).tag == core::Tag.update && m.updateSelectors(def).len == 0 && m.updatePath(def).len == 0 {
+            let uinfo = m.updateInfo(def);
+            if uinfo.value != 0 {
+                expr_id = uinfo.value;
+                if local(m, uinfo.root) == iter_binding { self_b = uinfo.self_binding; }
+            }
+        }
+        let ref_b = local(m, expr_id);
         if ref_b != 0 {
-            if ref_b == iter_binding { return true; }
+            if ref_b == iter_binding || (self_b != 0 && ref_b == self_b) { return true; }
             return bindingPreservesCarryBound(units, m, definitions, ref_b, iter_binding, is_strict, limit_node, limit_owner, facts, depth + 1);
         }
-        let dn = m.node(def);
-        if dn.ty == types::u32_type && (dn.tag == core::Tag.scalar || dn.tag == core::Tag.associated) &&
-            scalarOperator(units, m, dn) == core::Op.sub {
-            let c, kc = sameConstU32(m, definitions, dn.b);
-            if kc && c > 0 && local(m, dn.a) == iter_binding &&
-                bindingAtLeastConst(m, definitions, iter_binding, c, facts[..]) {
-                return true;
+        let dn = m.node(expr_id);
+        if dn.ty == types::u32_type && (dn.tag == core::Tag.scalar || dn.tag == core::Tag.associated) {
+            let dop = scalarOperator(units, m, dn);
+            if dop == core::Op.sub {
+                let c, kc = sameConstU32(m, definitions, dn.b);
+                let la = local(m, dn.a);
+                if kc && c > 0 && (la == iter_binding || (self_b != 0 && la == self_b)) &&
+                    bindingAtLeastConst(m, definitions, iter_binding, c, facts[..]) {
+                    return true;
+                }
+            } else if dop == core::Op.div || dop == core::Op.shift_right {
+                var div_ok = dop == core::Op.shift_right;
+                if !div_ok {
+                    var bd: i64 = 48;
+                    div_ok = numberRange(units, m, definitions, dn.b, facts[..], [], bd).lo >= 1;
+                }
+                if div_ok {
+                    let la = local(m, dn.a);
+                    if la == iter_binding || (self_b != 0 && la == self_b) { return true; }
+                    let sa, sc, ok_s = matchSubConst(units, m, definitions, dn.a, facts[..]);
+                    let lsa = local(m, sa);
+                    if ok_s && sc > 0 && (lsa == iter_binding || (self_b != 0 && lsa == self_b)) { return true; }
+                }
             }
         }
         if limit_node != 0 {
-            if isStrictlyLessThanNode(units, m, definitions, def, limit_node, facts[..]) { return true; }
-            if !is_strict && hasLeFact(units, m, definitions, def, limit_node, facts[..]) { return true; }
+            if isStrictlyLessThanNode(units, m, definitions, expr_id, limit_node, facts[..]) { return true; }
+            if !is_strict && hasLeFact(units, m, definitions, expr_id, limit_node, facts[..]) { return true; }
         }
     }
 
@@ -6151,6 +6349,36 @@ fn findForeverCarryCandidate(
         if ok_sub && c > 0 {
             let big_owner = lengthOwner(units, m, origin(m, definitions, big));
             return true, true, big, big_owner;
+        }
+        // 1b. `incoming = a / d` (constant `d >= 2`) or `a >> s` (`1 <= s <= 15`) where `a < base * d` => strict `< base`
+        let inc_n = m.node(origin(m, definitions, inc_def));
+        if inc_n.ty == types::u32_type && (inc_n.tag == core::Tag.scalar || inc_n.tag == core::Tag.associated) {
+            let iop = scalarOperator(units, m, inc_n);
+            let ik, ik_ok = sameConstU32(m, definitions, inc_n.b);
+            var div_d: u32 = 0;
+            if iop == core::Op.div && ik_ok && ik >= 2 { div_d = ik; }
+            else if iop == core::Op.shift_right && ik_ok && ik >= 1 && ik <= 15 { div_d = (1 as u32) << ik; }
+            if div_d >= 2 {
+                var dfi: i64 = facts.len;
+                while dfi > 0 {
+                    dfi--;
+                    let df = facts[dfi];
+                    var lim: u32 = 0;
+                    if df.loop_end != 0 && !df.upper_only && df.index != 0 && local(m, inc_n.a) == df.index {
+                        lim = df.loop_end;
+                    } else if df.comparison == core::Op.less && sameTerm(units, m, definitions, df.left, inc_n.a) {
+                        lim = df.right;
+                    } else if df.comparison == core::Op.greater && sameTerm(units, m, definitions, df.right, inc_n.a) {
+                        lim = df.left;
+                    }
+                    if lim == 0 { continue; }
+                    let lbase, lmul, ok_lm = matchSmallMultiple(units, m, definitions, lim);
+                    if ok_lm && lmul == div_d {
+                        let bo = lengthOwner(units, m, origin(m, definitions, lbase));
+                        return true, true, lbase, bo;
+                    }
+                }
+            }
         }
         // 2. `incoming = owner.length` (including via local alias `let n = owner.length`) => non-strict `<= owner.length`
         let lo = lengthOwner(units, m, origin(m, definitions, inc_def));
@@ -6928,14 +7156,43 @@ fn collectLoopCarryFacts(
                     let df = dom_buf[di];
                     if df.comparison == core::Op.none { continue; }
                     var cand_big: u32 = 0;
+                    var cand_strict = false;
                     if (df.comparison == core::Op.less || df.comparison == core::Op.less_equal) &&
                         local(m, df.left) == carry.iteration {
-                        let big_s, _, ok_s = matchSubConstOrSat(units, m, definitions, df.right, facts[..]);
-                        cand_big = if ok_s { big_s } else { df.right };
+                        let rn = m.node(origin(m, definitions, df.right));
+                        let rop = if rn.ty == types::u32_type && (rn.tag == core::Tag.scalar || rn.tag == core::Tag.associated) { scalarOperator(units, m, rn) } else { core::Op.none };
+                        if rop == core::Op.div || rop == core::Op.shift_right {
+                            let rna_n = m.node(origin(m, definitions, rn.a));
+                            if rna_n.ty == types::u32_type && (rna_n.tag == core::Tag.scalar || rna_n.tag == core::Tag.associated) &&
+                                scalarOperator(units, m, rna_n) == core::Op.sub {
+                                cand_big = rna_n.a;
+                            } else {
+                                cand_big = rn.a;
+                            }
+                            var db: i64 = 32;
+                            cand_strict = numberRange(units, m, definitions, cand_big, facts[..], [], db).lo >= 1;
+                        } else {
+                            let big_s, _, ok_s = matchSubConstOrSat(units, m, definitions, df.right, facts[..]);
+                            cand_big = if ok_s { big_s } else { df.right };
+                        }
                     } else if (df.comparison == core::Op.greater || df.comparison == core::Op.greater_equal) &&
                         local(m, df.right) == carry.iteration {
-                        let big_s, _, ok_s = matchSubConstOrSat(units, m, definitions, df.left, facts[..]);
-                        cand_big = if ok_s { big_s } else { df.left };
+                        let ln = m.node(origin(m, definitions, df.left));
+                        let lop = if ln.ty == types::u32_type && (ln.tag == core::Tag.scalar || ln.tag == core::Tag.associated) { scalarOperator(units, m, ln) } else { core::Op.none };
+                        if lop == core::Op.div || lop == core::Op.shift_right {
+                            let lna_n = m.node(origin(m, definitions, ln.a));
+                            if lna_n.ty == types::u32_type && (lna_n.tag == core::Tag.scalar || lna_n.tag == core::Tag.associated) &&
+                                scalarOperator(units, m, lna_n) == core::Op.sub {
+                                cand_big = lna_n.a;
+                            } else {
+                                cand_big = ln.a;
+                            }
+                            var db: i64 = 32;
+                            cand_strict = numberRange(units, m, definitions, cand_big, facts[..], [], db).lo >= 1;
+                        } else {
+                            let big_s, _, ok_s = matchSubConstOrSat(units, m, definitions, df.left, facts[..]);
+                            cand_big = if ok_s { big_s } else { df.left };
+                        }
                     } else {
                         var diff_n: u32 = 0;
                         if df.comparison == core::Op.greater_equal || df.comparison == core::Op.greater {
@@ -6996,10 +7253,31 @@ fn collectLoopCarryFacts(
                     }
                     if cand_big != 0 {
                         found = true;
-                        is_strict = false;
+                        is_strict = cand_strict;
                         limit_node = cand_big;
                         limit_owner = lengthOwner(units, m, origin(m, definitions, cand_big));
                         break;
+                    }
+                }
+                // Secondary dominating-guard fallback (e.g. heap sift-down `let left = k * 2 + 1; if left >= count: break; ... k := child`):
+                // propose a non-constant positive upper bound `lim` from any dominating `x < lim` guard in `dom_buf`.
+                if !found {
+                    for di in 0..dom_count {
+                        let df = dom_buf[di];
+                        var cand_lim: u32 = 0;
+                        if df.comparison == core::Op.less { cand_lim = df.right; }
+                        else if df.comparison == core::Op.greater { cand_lim = df.left; }
+                        if cand_lim == 0 || m.typeOf(cand_lim) != types::u32_type { continue; }
+                        let _, is_k = sameConstU32(m, definitions, cand_lim);
+                        if is_k { continue; }
+                        var lb2: i64 = 32;
+                        if numberRange(units, m, definitions, cand_lim, facts[..], [], lb2).lo >= 1 {
+                            found = true;
+                            is_strict = true;
+                            limit_node = cand_lim;
+                            limit_owner = lengthOwner(units, m, origin(m, definitions, cand_lim));
+                            break;
+                        }
                     }
                 }
                 if !found && loop_.kind == core::LoopKind.range && loop_.end != 0 {
@@ -7852,9 +8130,26 @@ fn ltInvSlot(units: const Module[:], m: const Module&, definitions: const u32[:]
 
 recursive fn ltInvSlotScaled(units: const Module[:], m: const Module&, definitions: const u32[:], expr: u32, factor: u32, binding_opt: u32, base_node_opt: u32, du: const Module&, def_nom: u32, ctor_tag: u32, slot: u32, facts: const Fact[:], is_len: bool, depth: i64 = 0) -> bool {
     if depth > 4 { return false; }
-    if factor <= 1 {
-        return ltInvSlot(units, m, definitions, expr, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, facts, is_len);
+    if ltInvSlot(units, m, definitions, expr, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, facts, is_len) {
+        return true;
     }
+    let expr_n = m.node(origin(m, definitions, expr));
+    if expr_n.ty == types::u32_type && (expr_n.tag == core::Tag.scalar || expr_n.tag == core::Tag.associated) {
+        let eop = scalarOperator(units, m, expr_n);
+        let ek, ek_ok = sameConstU32(m, definitions, expr_n.b);
+        var div_d: u32 = 0;
+        if eop == core::Op.div && ek_ok && ek >= 2 { div_d = ek; }
+        else if eop == core::Op.shift_right && ek_ok && ek >= 1 && ek <= 15 { div_d = (1 as u32) << ek; }
+        if div_d >= 2 {
+            let eff_factor = if factor <= 1 { 1 as u64 } else { factor as u64 };
+            let next_factor = eff_factor * (div_d as u64);
+            if next_factor <= 0xffffffff &&
+                ltInvSlotScaled(units, m, definitions, expr_n.a, next_factor as u32, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, facts, is_len, depth + 1) {
+                return true;
+            }
+        }
+    }
+    if factor <= 1 { return false; }
     // Nested radix decomposition: `expr = u * m + r` (or `(u << s) | r`) with `0 <= r < m`, `factor % m == 0`
     // and `u < (factor / m) * slot` proves `expr < factor * slot` (e.g. tree children `node * 2`, `node * 2 + 1`).
     let clean = stripAddZero(units, m, definitions, expr);
@@ -8166,10 +8461,17 @@ fn checkInvProvesIndex(units: const Module[:], m: const Module&, definitions: co
         if count_slot != 0xffffffff && stride_k >= 1 {
             let idx_clean = stripAddZero(units, m, definitions, index);
             let add_base, add_c, is_add = matchAddConst(units, m, definitions, idx_clean);
-            let prod_expr = if is_add { add_base } else { idx_clean };
-            let off_c: u32 = if is_add { add_c } else { 0 };
+            var prod_expr = if is_add { add_base } else { idx_clean };
+            var off_c: u64 = if is_add { add_c as u64 } else { 0 };
+            if is_add {
+                let add_base2, add_c2, is_add2 = matchAddConst(units, m, definitions, add_base);
+                if is_add2 {
+                    prod_expr = add_base2;
+                    off_c += add_c2 as u64;
+                }
+            }
             let row_expr, mult_s, okm = matchSmallMultiple(units, m, definitions, prod_expr);
-            if okm && mult_s >= 1 && off_c < mult_s && (stride_k % mult_s) == 0 {
+            if okm && mult_s >= 1 && off_c < (mult_s as u64) && (stride_k % mult_s) == 0 {
                 let factor = stride_k / mult_s;
                 if ltInvSlotScaled(units, m, definitions, row_expr, factor, count_b, base_node, du, def_nom, ctor_tag, count_slot, facts, count_is_len) {
                     return true;
@@ -11186,6 +11488,14 @@ fn bindingDefinitions(m: const Module&, definitions: u32[>..<]&) {
     }
     for is_mut, bi in mutable_binding {
         if is_mut { definitions[bi] = 0; }
+    }
+    for node, nid in m.nodes {
+        if node.tag == core::Tag.update && m.updateSelectors(nid as u32).len == 0 && m.updatePath(nid as u32).len == 0 {
+            let uinfo = m.updateInfo(nid as u32);
+            if uinfo.self_binding != 0 && uinfo.root != 0 && (uinfo.self_binding as i64) < definitions.len && definitions[uinfo.self_binding] == 0 {
+                definitions[uinfo.self_binding] = uinfo.root;
+            }
+        }
     }
 
     // Three more tables follow for `proveLength`: the merge (plus one) and the

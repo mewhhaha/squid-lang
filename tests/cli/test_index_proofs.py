@@ -1624,4 +1624,168 @@ io run (n: U32): U32 =>
         self.assertIn("index_dynamic=0 ", self.compile(source))
         self.assertEqual(cli("run", self.module, "run", "1"), "52")
 
+    def test_wave55_array_loop_alias_divided_length_and_strided_sub(self):
+        source = """func sum_pairs (pairs: #[U32]): U32 =>
+  let count = pairs.length / 2
+  if count == 0:
+    return 0
+  if count == 1:
+    return pairs[0] + pairs[1]
+  let out = Array.create (count * 2) 0
+  let keys = Array.create count 0
+  for p in 0..count:
+    let a = pairs[p * 2]
+    let b = pairs[p * 2 + 1]
+    let key = a + b
+    let i = p
+    while i > 0:
+      let j = i - 1
+      if keys[j] <= key:
+        break
+      keys[i] := keys[j]
+      out[i * 2] := out[j * 2]
+      out[i * 2 + 1] := out[j * 2 + 1]
+      i := j
+    keys[i] := key
+    out[i * 2] := a
+    out[i * 2 + 1] := b
+  let acc: U32 = 0
+  for p in 0..count:
+    acc := self + out[p * 2] + out[p * 2 + 1]
+  return acc
+
+func alias_for_stride (m: U32): U32 =>
+  if m > 0x5555_5555:
+    return 0
+  let lo = Array.create (m * 3) 1u32
+  let mine: #[U32] = #[]
+  for k in 0..m:
+    if (k & 1) == 0:
+      mine := self.push k
+  let live = mine
+  let sum: U32 = 0
+  for k in live:
+    let o = k * 3
+    sum := self + lo[o] + lo[o + 1] + lo[o + 2]
+  return sum
+
+io run (n: U32): U32 =>
+  let a = sum_pairs #[n, 10]
+  let b = sum_pairs #[5, 6, 1, 2, 3, 4]
+  let c = alias_for_stride 4
+  return a + b + c
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        self.assertEqual(cli("run", self.module, "run", "7"), "44")
+
+    def test_wave55_binary_and_dary_heap_carries(self):
+        source = """func heap2_step (heap: own #[U32]) -> (count: U32): U32 =>
+  if count == 0 or count > heap.length:
+    return 0
+  let top = heap[0]
+  count := self - 1
+  if count > 0:
+    let moved = heap[count]
+    let k: U32 = 0
+    for 0..32:
+      let left = k * 2 + 1
+      if left >= count:
+        break
+      let child = left
+      let best = heap[left]
+      if left + 1 < count:
+        let rv = heap[left + 1]
+        if rv < best:
+          child := left + 1
+          best := rv
+      if moved <= best:
+        break
+      heap[k] := best
+      k := child
+    heap[k] := moved
+  return top + heap[0]
+
+func heap4_roundtrip (heap: own #[U32]) -> (count: U32) -> (val: U32): U32 =>
+  if count == 0 or count > heap.length:
+    return 0
+  let at: U32 = count - 1
+  for 0..16:
+    if at == 0:
+      break
+    let parent = (at - 1) / 4
+    let pv = heap[parent]
+    if pv <= val:
+      break
+    heap[at] := pv
+    at := parent
+  heap[at] := val
+  let out = heap[0]
+  count := self - 1
+  if count > 0:
+    let moved = heap[count]
+    let cur: U32 = 0
+    for 0..16:
+      if count < 2 or cur > (count - 2) / 4:
+        break
+      let first = cur * 4 + 1
+      let child = first
+      let best = heap[first]
+      if first + 1 < count and heap[first + 1] < best:
+        child := first + 1
+        best := heap[first + 1]
+      if first + 2 < count and heap[first + 2] < best:
+        child := first + 2
+        best := heap[first + 2]
+      if first + 3 < count and heap[first + 3] < best:
+        child := first + 3
+        best := heap[first + 3]
+      if moved <= best:
+        break
+      heap[cur] := best
+      cur := child
+    heap[cur] := moved
+  return out + heap[0]
+
+io run (v: U32): U32 =>
+  let a = heap2_step #[1, 5, 3, 8, 9] 5
+  let b = heap4_roundtrip #[2, 6, 7, 8, 9, 10] 6 v
+  return a + b
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        self.assertEqual(cli("run", self.module, "run", "1"), "7")
+
+    def test_wave55_strided_invariant_nested_offset_and_div_carry(self):
+        source = """@[invariant(bounds.length == base * 12)]
+type Tree is data = $Tree { base: U32, bounds: #[U32] }
+
+func refit (tree: own Tree) -> (node: U32) -> (v: U32): Tree =>
+  let $Tree { base, bounds } = tree
+  if node >= base * 2:
+    return $Tree { base, bounds }
+  let o = node * 6
+  bounds[o] := v
+  bounds[o + 5] := v + 1
+  let parent = node / 2
+  for 0..32:
+    if parent == 0:
+      break
+    let slot = parent * 6
+    let a = parent * 12
+    let sibling = a + 6
+    bounds[slot] := bounds[a] + bounds[sibling]
+    bounds[slot + 5] := bounds[a + 5] + bounds[sibling + 5]
+    parent := self / 2
+  return $Tree { base, bounds }
+
+io run (v: U32): U32 =>
+  let t = $Tree { base: 4, bounds: Array.create 48 1u32 }
+  let t2 = refit t 5 v
+  if t2.bounds.length < 12:
+    return 0
+  return t2.bounds[6] + t2.bounds[11]
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        self.assertEqual(cli("run", self.module, "run", "10"), "25")
+
+
 

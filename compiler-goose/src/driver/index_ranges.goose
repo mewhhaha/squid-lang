@@ -674,6 +674,13 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
             return if is_unsigned_dom { clampToInterval(Interval {src_lo, src_hi}, unknown) } else { Interval {src_lo, src_hi} };
         }
     }
+    if n.tag == core::Tag.update && m.updateSelectors(id).len == 0 && m.updatePath(id).len == 0 {
+        let uinfo = m.updateInfo(id);
+        if uinfo.value != 0 {
+            let inner = numberRangeImpl(units, m, definitions, uinfo.value, facts, substitutions, budget, extra);
+            return if is_unsigned_dom { clampToInterval(inner, unknown) } else { inner };
+        }
+    }
     if n.tag == core::Tag.reference {
         let binding = local(m, id);
         if binding != 0 && m.binding(binding).kind != iface::Kind.global {
@@ -1762,6 +1769,47 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
                 } else if keepsLength(m, definitions, binding, right) {
                     let bound = numberRangeImpl(units, m, definitions, current.left, facts[..fi], ArgumentRanges {}, budget);
                     length = constrainInterval(length, bound, reversedComparison(current.comparison));
+                } else {
+                    var div_op = current.comparison;
+                    var div_other: u32 = 0;
+                    var div_k: u32 = 0;
+                    let lm, ld = rowCapacity(units, m, definitions, current.left);
+                    if lm != 0 && keepsLength(m, definitions, binding, lm) {
+                        let k, ok_k = sameConstU32(m, definitions, ld);
+                        if ok_k && k >= 2 { div_k = k; div_other = current.right; }
+                    }
+                    if div_k == 0 {
+                        let rm, rd = rowCapacity(units, m, definitions, current.right);
+                        if rm != 0 && keepsLength(m, definitions, binding, rm) {
+                            let k, ok_k = sameConstU32(m, definitions, rd);
+                            if ok_k && k >= 2 { div_k = k; div_other = current.left; div_op = reversedComparison(current.comparison); }
+                        }
+                    }
+                    if div_k >= 2 && div_other != 0 {
+                        let bound = numberRangeImpl(units, m, definitions, div_other, facts[..fi], ArgumentRanges {}, budget);
+                        let ku = div_k as u64;
+                        var new_lo = length.lo;
+                        var new_hi = length.hi;
+                        if div_op == core::Op.equal || div_op == core::Op.greater_equal {
+                            let cand = bound.lo * ku;
+                            if cand <= 0xffffffff && cand > new_lo { new_lo = cand; }
+                        } else if div_op == core::Op.greater {
+                            let cand = (bound.lo + 1) * ku;
+                            if cand <= 0xffffffff && cand > new_lo { new_lo = cand; }
+                        } else if div_op == core::Op.not_equal && bound.lo == 0 && bound.hi == 0 {
+                            if ku > new_lo { new_lo = ku; }
+                        }
+                        if div_op == core::Op.equal || div_op == core::Op.less_equal {
+                            let cand = (bound.hi + 1) * ku - 1;
+                            if cand < new_hi { new_hi = cand; }
+                        } else if div_op == core::Op.less && bound.hi >= 1 {
+                            let cand = bound.hi * ku - 1;
+                            if cand < new_hi { new_hi = cand; }
+                        }
+                        if new_lo <= new_hi {
+                            length = Interval { new_lo, new_hi };
+                        }
+                    }
                 }
             }
         }
