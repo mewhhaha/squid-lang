@@ -1144,8 +1144,8 @@
     "lint": "0cbf239b00e91dd66dc772678a1d494273848c25762c53920a0b0fbd959ffbac"
   },
   "tests/lang/batch_d/frontend_invariants_and_domains.sq": {
-    "fmt": "3a9fabd942d787b267872d85ef4a3e38a09449162d8454f078576ca278e35f7a",
-    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    "fmt": "b6ef5cb3b10f0f18934bb65dabcfd7b34a9431c9882e5ee52846201cde174922",
+    "lint": "ad61b64bd8a685ac435c4e7cbf942c00451b5eace98870f80649053e1b5b54a3"
   },
   "tests/lang/batch_d/function_aliases_ownership.sq": {
     "fmt": "16058f0736c1fb4cec813ca74f546f5484ef8515f476745ff60d3f73b48eee27",
@@ -1226,6 +1226,10 @@
   "tests/lang/batch_d/owners_and_views.sq": {
     "fmt": "818f401f3b0b0bac4335679b5dab973bc727816e272027f60118f74a9366b097",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/ownership_ergonomics_and_bounds_proving.sq": {
+    "fmt": "c32041e450d9bdf47385728de1617b92815a7c0116f99e62360c990293461595",
+    "lint": "426ff0b0f7c6f592cb8a4b6d440636b76b7dac85a4e8f5eeec80580139c183c9"
   },
   "tests/lang/batch_d/recursive_push_loop_execution.sq": {
     "fmt": "9a29f90419deb9a9ca92130eb12e693ad08c2e6ce083342bc335bd195902e690",

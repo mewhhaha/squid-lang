@@ -11251,8 +11251,78 @@ fn selectorComparison(self_: const Engine&, leaf: u32, carrier: u32) -> types::O
     return self_.bindings[method.binding].capability_parameters.scalar_op;
 }
 
+fn invariantTermConst(self_: const Engine&, term: ast::InvariantTerm) -> bool, u64 {
+    if !term.valid { return false, 0; }
+    if term.field == 0 { return true, term.const_val as u64; }
+    if term.node_id != 0 && (term.node_id as i64) < self_.expr_types.len && self_.expr_types[term.node_id] != 0 {
+        let s = storage::intDomainSingleton(self_.types, self_.types.head(self_.expr_types[term.node_id], 0));
+        if s.present { return true, s.value; }
+    }
+    return false, 0;
+}
+
+fn evalNominalInvariantField(self_: const Engine&, raw_ty: u32, field_name: const u8[:], is_len: bool, t_hi: u64) -> bool, u64, u64 {
+    if raw_ty == 0 { return false, 0, 0; }
+    let ty = storage::unwrapShared(self_.types, self_.types.head(raw_ty, 0));
+    let tn = self_.types.node(ty);
+    if tn.tag != types::Tag.nominal { return false, 0, 0; }
+    let idx_opt = self_.nominalIndex(Identity { tn.a, tn.b });
+    if !idx_opt.present { return false, 0, 0; }
+    let nominal = self_.nominals[idx_opt.value];
+    if nominal.identity.unit != self_.unit || nominal.declaration == 0 { return false, 0, 0; }
+    let dnode = self_.tree.node(nominal.declaration);
+    if dnode.tag != ast::tag_data_decl { return false, 0, 0; }
+    let field_sym, has_sym = self_.pool.lookup(field_name);
+    if !has_sym { return false, 0, 0; }
+    let meta = checkedAstRange(self_.tree, dnode.c, dnode.c + 4);
+    let attr_list = ast::List { self_.tree.list(meta)[2], self_.tree.list(meta)[3], .. };
+    var lo: u64 = 0;
+    var hi: u64 = t_hi;
+    var tightened = false;
+    let attr_count = self_.tree.list(attr_list).len;
+    for ai in 0..attr_count {
+        let attr_id = self_.tree.list(attr_list)[ai];
+        if !ast::isInvariantAttr(self_.tree, self_.pool, attr_id) { continue; }
+        let payload_expr = self_.tree.node(attr_id).a;
+        if payload_expr == 0 || self_.tree.node(payload_expr).tag != ast::tag_apply { continue; }
+        var atoms: ast::ParsedInvariant[32] = [ast::ParsedInvariant {}; 32];
+        var atom_len: i64 = 0;
+        if !ast::collectInvariantAtoms(self_.tree, self_.pool, self_.tree.node(payload_expr).b, atoms[..], atom_len, 0) { continue; }
+        for k in 0..atom_len {
+            let atom = atoms[k];
+            if atom.rhs_op != 0 || atom.cmp_op < 1 || atom.cmp_op > 6 { continue; }
+            var cmp: u8 = 0;
+            var ok_c = false;
+            var cv: u64 = 0;
+            if atom.lhs.valid && atom.lhs.field == field_sym && atom.lhs.is_len == is_len {
+                ok_c, cv = invariantTermConst(self_, atom.rhs1);
+                cmp = atom.cmp_op;
+            } else if atom.rhs1.valid && atom.rhs1.field == field_sym && atom.rhs1.is_len == is_len {
+                ok_c, cv = invariantTermConst(self_, atom.lhs);
+                cmp = ast::invariantFlipCmp(atom.cmp_op);
+            }
+            if !ok_c { continue; }
+            // ast::invariantCmpCode: 1:==, 2:!=, 3:<, 4:<=, 5:>, 6:>=
+            if cmp == 1 {
+                if cv > lo { lo = cv; tightened = true; }
+                if cv < hi { hi = cv; tightened = true; }
+            } else if cmp == 3 && cv > 0 {
+                if cv - 1 < hi { hi = cv - 1; tightened = true; }
+            } else if cmp == 4 {
+                if cv < hi { hi = cv; tightened = true; }
+            } else if cmp == 5 && cv < t_hi {
+                if cv + 1 > lo { lo = cv + 1; tightened = true; }
+            } else if cmp == 6 {
+                if cv > lo { lo = cv; tightened = true; }
+            }
+        }
+    }
+    if tightened && lo <= hi { return true, lo, hi; }
+    return false, 0, 0;
+}
+
 // Evaluates conservative unsigned/signed interval bounds for an expression using
-// literals, flow narrowings, IntDomains, arithmetic ops, and min/max.
+// literals, flow narrowings, IntDomains, invariants, arithmetic ops, and min/max.
 recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, depth: i64 = 0) -> bool, u64, u64 {
     if raw_id == 0 || depth >= 16 { return false, 0, 0; }
     let ok_s, t_lo, t_hi, signed = storage::scalarRange(carrier);
@@ -11341,6 +11411,20 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
                     if ok_d && dsgn == signed {
                         if !signed && dhi <= t_hi { return true, dlo, dhi; }
                         if signed && (dlo as! i64) >= (t_lo as! i64) && (dhi as! i64) <= (t_hi as! i64) { return true, dlo, dhi; }
+                    }
+                }
+            }
+            if !signed {
+                let d2 = firstDot(rest1);
+                if !d2.present {
+                    let ok_inv, ilo, ihi = evalNominalInvariantField(self_, self_.bindings[b].ty, rest1, false, t_hi);
+                    if ok_inv { return true, ilo, ihi; }
+                } else {
+                    let fname = rest1[..d2.value];
+                    let tail = rest1[d2.value + 1..];
+                    if tail == "length" {
+                        let ok_inv, ilo, ihi = evalNominalInvariantField(self_, self_.bindings[b].ty, fname, true, t_hi);
+                        if ok_inv { return true, ilo, ihi; }
                     }
                 }
             }
@@ -11446,6 +11530,29 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
                 if ok_src && shi <= t_hi { return true, slo, shi; }
                 return true, 0, t_hi;
             }
+        }
+        if field == "length" {
+            let base = unwrapGroupNode(self_.tree, cn.a);
+            if base != 0 {
+                let bn = self_.tree.node(base);
+                if bn.tag == ast::tag_field_access && (bn.a as i64) < self_.expr_types.len {
+                    let ok_inv, ilo, ihi = evalNominalInvariantField(self_, self_.expr_types[bn.a], self_.pool.get(bn.b), true, t_hi);
+                    if ok_inv { return true, ilo, ihi; }
+                } else if bn.tag == ast::tag_name && (base as i64) < self_.resolved.len && self_.resolved[base] != 0 {
+                    let bsp = self_.pool.get(bn.a);
+                    let bd = firstDot(bsp);
+                    if bd.present {
+                        let fname = bsp[bd.value + 1..];
+                        if !firstDot(fname).present {
+                            let ok_inv, ilo, ihi = evalNominalInvariantField(self_, self_.bindings[self_.resolved[base]].ty, fname, true, t_hi);
+                            if ok_inv { return true, ilo, ihi; }
+                        }
+                    }
+                }
+            }
+        } else if (cn.a as i64) < self_.expr_types.len {
+            let ok_inv, ilo, ihi = evalNominalInvariantField(self_, self_.expr_types[cn.a], field, false, t_hi);
+            if ok_inv { return true, ilo, ihi; }
         }
     }
     if cn.tag == ast::tag_if_expr {

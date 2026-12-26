@@ -684,11 +684,18 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         if target.binding != 0 {
             let defining .= units[target.unit - 1];
             let symbol = defining.binding(target.binding);
-            let body .= defining.body(target.binding);
-            if symbol.kind == iface::Kind.global && body && !body.runtime && !body.is_function {
-                let origin = squid_direct_function::scratchReturned(defining, body.root);
-                if origin != 0 && isUnsignedTypeIn(defining.types, defining.typeOf(origin)) {
-                    value = numberRangeImpl(units, defining, [], origin, [], ArgumentRanges {}, budget);
+            if symbol.kind == iface::Kind.global && symbol.capability_parameters.const_u64_valid {
+                let cv = symbol.capability_parameters.const_u64_value;
+                if cv <= limit {
+                    value = Interval { cv, cv };
+                }
+            } else {
+                let body .= defining.body(target.binding);
+                if symbol.kind == iface::Kind.global && body && !body.runtime && !body.is_function {
+                    let origin = squid_direct_function::scratchReturned(defining, body.root);
+                    if origin != 0 && isUnsignedTypeIn(defining.types, defining.typeOf(origin)) {
+                        value = numberRangeImpl(units, defining, [], origin, [], ArgumentRanges {}, budget);
+                    }
                 }
             }
         }
@@ -800,13 +807,16 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
             if is_simd { return if is_unsigned_dom { clampToInterval(sr, unknown) } else { sr }; }
         }
         if !isUnsignedTypeIn(defining.types, defining.typeOf(result)) { return unknown; }
-        var arguments = ArgumentRanges { len: parameters.len, .. };
+        var arguments = ArgumentRanges { len: 0, .. };
         for param, index in parameters {
             if !isUnsignedTypeIn(defining.types, param.ty) || !isUnsignedTypeIn(m.types, m.typeOf(cargs[index])) {
-                return unknown;
+                continue;
             }
             let value = numberRangeImpl(units, m, definitions, cargs[index], facts, substitutions, budget, extra);
-            arguments.items[index] = ArgumentRange {param.binding, value};
+            if arguments.len < arguments.items.len {
+                arguments.items[arguments.len] = ArgumentRange {param.binding, value};
+                arguments.len += 1;
+            }
         }
         let res = numberRangeImpl(units, defining, [], result, [], arguments, budget);
         return if is_unsigned_dom { clampToInterval(res, unknown) } else { res };
@@ -838,8 +848,8 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
                 }
             }
         }
-        let owner = lengthOwner(units, m, id);
-        if owner != 0 { return lengthRange(units, m, definitions, n.a, facts, budget); }
+        let ltarget = lengthTargetNode(units, m, id);
+        if ltarget != 0 { return lengthRange(units, m, definitions, ltarget, facts, budget); }
         return invariantFieldInterval(units, m, n.a, projection, false, unknown);
     }
     if n.tag == core::Tag.array_op && m.arrayOperation(id) == collections::Op.length {
@@ -1676,11 +1686,16 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
                 if target.binding != 0 {
                     let defining .= units[target.unit - 1];
                     let symbol = defining.binding(target.binding);
-                    let body .= defining.body(target.binding);
-                    if symbol.kind == iface::Kind.global && body && !body.is_function {
-                        let init = squid_direct_function::scratchReturned(defining, body.root);
-                        if init != 0 {
-                            length = lengthRange(units, defining, [], init, [], budget);
+                    if symbol.kind == iface::Kind.global && symbol.capability_parameters.const_arr_len != 0xffffffff {
+                        let cl = symbol.capability_parameters.const_arr_len as u64;
+                        length = Interval { cl, cl };
+                    } else {
+                        let body .= defining.body(target.binding);
+                        if symbol.kind == iface::Kind.global && body && !body.is_function {
+                            let init = squid_direct_function::scratchReturned(defining, body.root);
+                            if init != 0 {
+                                length = lengthRange(units, defining, [], init, [], budget);
+                            }
                         }
                     }
                 }

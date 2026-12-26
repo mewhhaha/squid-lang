@@ -242,6 +242,34 @@ const meshes = new Set([
 const vegetation = new Set();
 const species = new Set();
 const bladeTips = new Float32Array(12);
+// A pose and its reflection both use the same local light origins.
+// Check them against the actual lit triangles, including the 601's
+// separate stop bulbs and the Trueno's raised headlamps.
+const lenses = new Map();
+const checkedLamps = new Set();
+function lensFaces(points, indices) {
+  const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const lit = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const type = traits[8 * indices[i] + 7] >>> 16,
+      kind = type & 255;
+    if (kind !== 21 && !(kind === 11 && type >>> 8 > 178)) continue;
+    const project = (n) => [points[8 * n], points[8 * n + 1]];
+    lit.push([kind, project(indices[i]), project(indices[i + 1]), project(indices[i + 2])]);
+  }
+  return (lamp, x, y) => {
+    const side = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+    return lit.some(([kind, a, b, c]) => {
+      if (kind !== lamp) return false;
+      const u = side(a, b),
+        v = side(b, c),
+        w = side(c, a);
+      return (
+        Math.abs(u + v + w) > 1e-10 && (Math.min(u, v, w) >= -1e-7 || Math.max(u, v, w) <= 1e-7)
+      );
+    });
+  };
+}
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
 
@@ -252,12 +280,38 @@ function checkPanelRims(points, indices, length) {
   const edges = new Map();
   const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const position = (i) => [points[i], points[i + 1], points[i + 2]].join(",");
+  const component = (i, shift) => (traits[i + 3] << (22 - shift)) >> 22;
+  // When pressing the wing into the nose, the first few degrees of
+  // the turn can fold triangles back on themselves. Compare the face
+  // direction with the three packed normals through the whole skin.
+  function checkFacing(a, b, c) {
+    const bx = points[b] - points[a],
+      by = points[b + 1] - points[a + 1],
+      bz = points[b + 2] - points[a + 2];
+    const cx = points[c] - points[a],
+      cy = points[c + 1] - points[a + 1],
+      cz = points[c + 2] - points[a + 2];
+    const average = (shift) =>
+      (component(a, shift) + component(b, shift) + component(c, shift)) / (511 * 3);
+    const x = by * cz - bz * cy,
+      y = bz * cx - bx * cz,
+      z = bx * cy - by * cx;
+    assert(
+      x * average(0) + y * average(10) + z * average(20) > 0.15 * Math.hypot(x, y, z),
+      "folded body panel at " + position(a),
+    );
+  }
   for (let k = 0; k < indices.length; k += 3) {
     if (traits[8 * indices[k] + 7] >>> 16 !== 0xff03) continue; // body panel
+    if (
+      traits[8 * indices[k + 1] + 7] >>> 16 === 0xff03 &&
+      traits[8 * indices[k + 2] + 7] >>> 16 === 0xff03
+    )
+      checkFacing(8 * indices[k], 8 * indices[k + 1], 8 * indices[k + 2]);
     for (let j = 0; j < 3; j++) {
       const a = 8 * indices[k + j];
       const b = 8 * indices[k + ((j + 1) % 3)];
-      if (Math.min(Math.abs(points[a + 2]), Math.abs(points[b + 2])) < length / 2 - 0.0471)
+      if (Math.min(Math.abs(points[a + 2]), Math.abs(points[b + 2])) < length / 2 - 0.0771)
         continue;
       if (Math.max(points[a + 1], points[b + 1]) < 0.165) continue;
       const start = position(a);
@@ -501,6 +555,7 @@ for (let batch = 0; batch < 64; batch++) {
         const car = words[i + 2] - 272;
         if (car >= 0 && car < lengths.length) {
           checkPanelRims(points, indices, lengths[car]);
+          lenses.set(car, lensFaces(points, indices));
           windowFrames.set(car, frameEdges(points, indices));
         }
         if (name >= 284 && name < 290) checkSideGlass(name - 284, points, indices);
@@ -767,7 +822,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 30 && cues.every(Number.isFinite));
+  assert(cues.length === 36 && cues.every(Number.isFinite));
+  assert(cues[30] === 0 || cues[30] === 1);
+  assert(Number.isInteger(cues[31]) && cues[31] >= 0);
+  assert(cues[32] >= 0 && cues[33] >= 0);
+  if (!cues[30]) assert.equal(cues[31] + cues[32] + cues[33], 0);
   assert(cues[26] >= 0.85 && cues[26] <= 1.22);
   if (cues[13] === 1 || cues[13] === 0) assert.equal(cues[26], 1);
   assert(Math.abs(cues[21]) <= 1 && (cues[22] === 0 || cues[22] === 1));
@@ -976,8 +1035,17 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.641, 0.574, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking === 1 || braking === 0);
-    const heights = [0.755, 0.725, 0.731, 0.679, 0.73, braking ? 0.632 : 0.706];
+    const heights = [0.665, 0.725, 0.731, 0.679, 0.73, braking ? 0.632 : 0.706];
     assert(Math.abs(tailUp - heights[id]) < 0.0001);
+    const key = 2 * id + braking;
+    if (!checkedLamps.has(key)) {
+      const covers = lenses.get(id);
+      for (const side of [-1, 1]) {
+        assert(covers(21, side * lampsOut, lampsUp), "headlight outside lens " + id);
+        assert(covers(11, side * tailOut, tailUp), "tail light outside lens " + id);
+      }
+      checkedLamps.add(key);
+    }
     assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
   }
   if (compare) {
@@ -1000,6 +1068,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     elapsed: head[3],
     time: head[15],
     panel: cues[13],
+    cup: cues[30] === 1,
+    bank: cues[32],
+    slides: cues[31],
     manual: cues[16] === 1,
     assisted: cues[20] === 1,
     gear: cues[0],
@@ -1025,7 +1096,19 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
 
 // Six garage buttons. A swap must keep the original livery and
 // dimensions on both cars. Resume and recovery retain the choice.
-assert.equal(frame().choice, 0);
+const initial = frame();
+assert.equal(initial.choice, 0);
+assert(initial.cup);
+const swapClass = 4194304;
+const tuned = frame(0, 131072);
+assert(tuned.cup && tuned.choice === 5);
+assert.equal(frame(0, 64).panel, 1);
+assert(frame(0, swapClass).cup, "class is fixed on the grid");
+assert.equal(frame(0, 1024).panel, 0);
+assert(!frame(0, 0, false, 1126, 581).cup, "tap for Factory");
+assert(!frame(0, 4096).cup, "keep Factory on car change");
+assert(frame(0, swapClass).cup, "B for Drift Cup");
+assert(!frame(0, swapClass).cup, "B for Factory");
 // Picks share the garage coordinates with the game. Driving assists and
 // the shift mode are independent and survive a change of car.
 const assists = 2097152;

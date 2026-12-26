@@ -5,6 +5,23 @@ a tap on its name. C changes the garage view. Start with Enter, Space, the
 accelerator or the Race button. V lets you watch a demonstration. G or D-pad
 down returns to the garage and ends the current race.
 
+**Drift Cup** starts with six competition builds tuned for close racing.
+Press **B** in the garage, tap the class switch, or press Back on a
+controller to choose **Factory**. Factory keeps the original engine
+outputs and gearing. The first car across the line wins in Factory.
+In Drift Cup the lowest race time after drift credit wins. The position
+shown while driving is your place on the road. Each class keeps separate
+best laps for each car during the session.
+
+For a first slide, turn into a medium bend, tap Space for about a third of a
+second and release. As the rear steps out, point the front wheels back
+towards the direction of travel. Aim for the green band and unwind as the
+car straightens. A shorter tap is often enough with the assists off.
+Try feeding the throttle back in earlier in a front-drive car to pull
+the nose towards the exit. In a rear-drive car, ease off if the tail
+keeps coming round. The steering keys have extra opposite lock during
+unaided slides. H hides the angle scale along with the rest of the overlay.
+
 You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
 the touch pads or a controller. Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
@@ -42,8 +59,8 @@ Starting another race, returning to the garage or closing the page
 clears the recording. The 262,144-step limit fits just over 18 minutes
 at 240 Hz. A longer run still counts, with the replay button omitted.
 
-The garage has two independent switches. Tap either one or press the
-indicated key in the garage or during a race.
+Two independent switches control shifting and driving assists. Tap them
+in the garage or use the keys there and during a race.
 
 - **M** selects manual or automatic shifts. In a race Q and E take manual
   control and shift down and up. On a controller use the west face button
@@ -73,6 +90,8 @@ beat the more powerful BMW through the bends.
 ## Cars
 
 ### Drift Cup preparation
+
+The tuned 601 has a replacement 180 km/h dial. Factory keeps the original 120 km/h dial.
 
 The competition builds in [fleet.sq](fleet.sq) are fictional. Each has
 a limited-slip differential, a new final drive and a scaled torque curve.
@@ -182,13 +201,23 @@ The rear and door mirrors use one live rear camera. The two curved
 glasses reflect different parts of its field as the driver's head moves.
 The camera is shared, so the two mirrors approximate close parallax.
 
+[coach.sq](coach.sq) shapes the steel and Duroplast panels in metres.
+Each body has its own plan taper, shoulder, rocker, wheel flare and
+bonnet crown. The lip, opening and wheelhouse all follow the same arch.
+The shader uses surface normals sampled across the curved sheet so
+reflections follow the wings as the car moves. The panel profiles are
+visual estimates within the published dimensions.
+
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle
 use the foot of the same centre post. The early Golf has a separate front
 quarter light. The E30 reverses the rake of the rear window at the sill.
-The Trueno's painted pillars follow the
-[Japanese three-door catalogue photo](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=8).
+The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,
+raised lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
+follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
+See the side view of the three-door on pages 6–7, the raised lamps on
+8–9 and the hatch on 15. The lights stay raised throughout the stage.
 The short roof, rounded quarter glass and two side inserts of the 205
 follow the white car on the first spread of the 1985 brochure. These
 proportions and trim details are visual estimates.

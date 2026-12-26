@@ -1803,7 +1803,7 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
             return emitOffsetAddress(g, f, f.checked_views[cv].base, index, step), Error.none;
         }
         let arr_base, arr_len = ensureCheckedArray(g, f, container);
-        var skip_extent = proven_index;
+        var skip_extent = proven_index || findProvenView(f, slot, gen, vstart, vlen) >= 0;
         if !skip_extent {
             let cs, ks = constU32(f, vstart);
             if ks && cs.value == 0 && (vlen == arr_len || findCheckedLe(f, vlen, arr_len) >= 0) {
@@ -4375,7 +4375,7 @@ fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id:
             return emitOffsetAddress(g, f, f.checked_views[cv].base, index, step), Error.none;
         }
         let arr_base, arr_len = ensureCheckedArray(g, f, container);
-        var skip_extent = false;
+        var skip_extent = findProvenView(f, w(g, container, 0), w(g, container, 1), vstart, vlen) >= 0;
         let cs, ks = constU32(f, vstart);
         if ks && cs.value == 0 && (vlen == arr_len || findCheckedLe(f, vlen, arr_len) >= 0) {
             useConstU32(cs);
@@ -5404,51 +5404,57 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
     return container, Error.none;
 }
 fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u32, ty: Ty, id: u32) -> Val, Error {
-    let length, error = lengthOf(g, f, container, id);
-    if error != Error.none { return neverVal(), error; }
     let proven_view = squid_direct_proven::isProven(f.unit, id);
-    var start_le_end = proven_view || start == end || provesUnsignedLe(f, start, end) || findCheckedBound(f, start, end) >= 0;
-    var end_le_len = proven_view || end == length || provesUnsignedLe(f, end, length) || findCheckedBound(f, end, length) >= 0;
     let cs, ks = constU32(f, start);
     let ce, ke = constU32(f, end);
-    let cl, kl = constU32(f, length);
-    if !start_le_end && ks {
-        if cs.value == 0 {
-            useConstU32(cs);
-            start_le_end = true;
-        } else if ke && cs.value <= ce.value {
-            useConstU32(cs);
-            useConstU32(ce);
-            start_le_end = true;
+    var length: u32 = 0xffffffff;
+    if !proven_view {
+        let l, error = lengthOf(g, f, container, id);
+        if error != Error.none { return neverVal(), error; }
+        length = l;
+        var start_le_end = start == end || provesUnsignedLe(f, start, end) || findCheckedBound(f, start, end) >= 0;
+        var end_le_len = end == length || provesUnsignedLe(f, end, length) || findCheckedBound(f, end, length) >= 0;
+        let cl, kl = constU32(f, length);
+        if !start_le_end && ks {
+            if cs.value == 0 {
+                useConstU32(cs);
+                start_le_end = true;
+            } else if ke && cs.value <= ce.value {
+                useConstU32(cs);
+                useConstU32(ce);
+                start_le_end = true;
+            }
         }
+        if !end_le_len && ke && kl && ce.value <= cl.value {
+            useConstU32(ce);
+            useConstU32(cl);
+            end_le_len = true;
+        }
+        if !start_le_end && !end_le_len {
+            lget(g, start);
+            lget(g, end);
+            op(g, OP_i32_gt_u);
+            lget(g, end);
+            lget(g, length);
+            op(g, OP_i32_gt_u);
+            op(g, OP_i32_or);
+            trapBounds(g, f, id);
+        } else if !start_le_end {
+            lget(g, start);
+            lget(g, end);
+            op(g, OP_i32_gt_u);
+            trapBounds(g, f, id);
+        } else if !end_le_len {
+            lget(g, end);
+            lget(g, length);
+            op(g, OP_i32_gt_u);
+            trapBounds(g, f, id);
+        }
+        recordCheckedLe(f, start, end);
+        recordCheckedLe(f, end, length);
+    } else {
+        recordCheckedLe(f, start, end);
     }
-    if !end_le_len && ke && kl && ce.value <= cl.value {
-        useConstU32(ce);
-        useConstU32(cl);
-        end_le_len = true;
-    }
-    if !start_le_end && !end_le_len {
-        lget(g, start);
-        lget(g, end);
-        op(g, OP_i32_gt_u);
-        lget(g, end);
-        lget(g, length);
-        op(g, OP_i32_gt_u);
-        op(g, OP_i32_or);
-        trapBounds(g, f, id);
-    } else if !start_le_end {
-        lget(g, start);
-        lget(g, end);
-        op(g, OP_i32_gt_u);
-        trapBounds(g, f, id);
-    } else if !end_le_len {
-        lget(g, end);
-        lget(g, length);
-        op(g, OP_i32_gt_u);
-        trapBounds(g, f, id);
-    }
-    recordCheckedLe(f, start, end);
-    recordCheckedLe(f, end, length);
     let ctag_v = tagOf(g, container.ty);
     let da_view_idx = if ctag_v == wasmty::Tag.array || ctag_v == wasmty::Tag.view {
         findDirectArrayBySlot(f, w(g, container, 0))
@@ -5465,7 +5471,7 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
             op(g, OP_i32_add);
             lset(g, vstart_loc);
         }
-        if ks && cs.value == 0 && end == length {
+        if ks && cs.value == 0 && (end == length || end == da.len_local) {
             useConstU32(cs);
             vlen_loc = end;
         } else {
@@ -5504,14 +5510,23 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
     }
     if tagOf(g, container.ty) == wasmty::Tag.array {
         if g.module.has_host_ro { recordViewMem(f, w(g, result, 0), 0); }
-        let base, _ = ensureCheckedArray(g, f, container);
-        let element, elem_err = elementOf(g, f, ty, id);
-        if elem_err == Error.none {
-            let step, step_err = stride(g, f, element, id);
-            if step_err == Error.none {
-                let view_base = if ks && cs.value == 0 { useConstU32(cs); base } else { emitOffsetAddress(g, f, base, start, step) };
-                recordCheckedView(f, w(g, result, 0), w(g, result, 1), w(g, result, 2), w(g, result, 3), view_base);
+        let cslot = w(g, container, 0);
+        let cgen = w(g, container, 1);
+        let already_checked = findDirectArrayBySlot(f, cslot) >= 0 ||
+            findWorkerR(g, f, cslot, cgen) >= 0 ||
+            findCheckedArray(f, cslot, cgen) >= 0;
+        if already_checked {
+            let base, _ = ensureCheckedArray(g, f, container);
+            let element, elem_err = elementOf(g, f, ty, id);
+            if elem_err == Error.none {
+                let step, step_err = stride(g, f, element, id);
+                if step_err == Error.none {
+                    let view_base = if ks && cs.value == 0 { useConstU32(cs); base } else { emitOffsetAddress(g, f, base, start, step) };
+                    recordCheckedView(f, w(g, result, 0), w(g, result, 1), w(g, result, 2), w(g, result, 3), view_base);
+                }
             }
+        } else {
+            recordProvenView(f, w(g, result, 0), w(g, result, 1), w(g, result, 2), w(g, result, 3));
         }
     } else if tagOf(g, container.ty) == wasmty::Tag.view {
         let vm = viewMemKind(g, f, container);
@@ -5528,6 +5543,8 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
                         recordCheckedView(f, w(g, result, 0), w(g, result, 1), w(g, result, 2), w(g, result, 3), view_base);
                     }
                 }
+            } else if findProvenView(f, w(g, container, 0), w(g, container, 1), w(g, container, 2), w(g, container, 3)) >= 0 {
+                recordProvenView(f, w(g, result, 0), w(g, result, 1), w(g, result, 2), w(g, result, 3));
             }
         }
     } else if g.module.has_host_ro {
@@ -5814,16 +5831,26 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if error != Error.none { return container, error; }
             if tagOf(g, container.ty) == wasmty::Tag.view {
                 let vm = viewMemKind(g, f, container);
+                let vslot = w(g, container, 0);
+                let vgen = w(g, container, 1);
+                let vstart = w(g, container, 2);
+                let vlen = w(g, container, 3);
                 if vm == 0 {
-                    let _, backing_length = ensureCheckedArray(g, f, container);
-                    checkViewExtent(g, f, w(g, container, 2), w(g, container, 3), backing_length, id);
+                    if findCheckedView(f, vslot, vgen, vstart, vlen) < 0 {
+                        let _, backing_length = ensureCheckedArray(g, f, container);
+                        if findProvenView(f, vslot, vgen, vstart, vlen) < 0 {
+                            checkViewExtent(g, f, vstart, vlen, backing_length, id);
+                        }
+                    }
                 } else if vm == 2 {
-                    lget(g, w(g, container, 0));
+                    lget(g, vslot);
                     i32Const(g, host_ro_view_slot);
                     op(g, OP_i32_ne);
                     let chk_if = open(g, f, OP_if_);
                     let _, backing_length = ensureCheckedArray(g, f, container);
-                    checkViewExtent(g, f, w(g, container, 2), w(g, container, 3), backing_length, id);
+                    if findProvenView(f, vslot, vgen, vstart, vlen) < 0 {
+                        checkViewExtent(g, f, vstart, vlen, backing_length, id);
+                    }
                     popCheckedArraysAt(f, chk_if);
                     close(g, f);
                 }
@@ -6044,10 +6071,40 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if error != Error.none { return counted, error; }
             let count, error = scalarLocal(g, f, counted, id);
             if error != Error.none { return neverVal(), error; }
-            lget(g, w(g, container, 0));
-            lget(g, w(g, container, 1));
-            lget(g, count);
-            callf(g, g.runtime_().truncate);
+            if !mayFork(g, f) && tagOf(g, container.ty) == wasmty::Tag.array &&
+                findDirectArrayBySlot(f, w(g, container, 0)) < 0 {
+                let entry = ensureCheckedGrow(g, f, container);
+                checkMutableOwner(g, f, container);
+                let cc, kc = constU32(f, count);
+                var count_in_bounds = false;
+                if kc && cc.value == 0 {
+                    useConstU32(cc);
+                    count_in_bounds = true;
+                } else {
+                    let ca = findCheckedArray(f, w(g, container, 0), w(g, container, 1));
+                    if ca >= 0 {
+                        let alen = f.checked_arrays[ca].length;
+                        if count == alen || provesUnsignedLe(f, count, alen) || findCheckedBound(f, count, alen) >= 0 {
+                            count_in_bounds = true;
+                        }
+                    }
+                }
+                if !count_in_bounds {
+                    lget(g, count);
+                    lget(g, entry);
+                    loadI32(g, rt::entry_length);
+                    op(g, OP_i32_gt_u);
+                    trap(g, f);
+                }
+                lget(g, entry);
+                lget(g, count);
+                storeI32(g, rt::entry_length);
+            } else {
+                lget(g, w(g, container, 0));
+                lget(g, w(g, container, 1));
+                lget(g, count);
+                callf(g, g.runtime_().truncate);
+            }
             if is_direct && tagOf(g, container.ty) == wasmty::Tag.array {
                 invalidateCheckedOwner(g, f, container);
             } else {

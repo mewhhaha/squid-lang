@@ -28,6 +28,8 @@ struct Parameters {
     inline_hint: u8 = 0,
     stores_once: u32 = 0,
     unstored_inputs: u32 = 0,
+    non_escaping_inputs: u32 = 0,
+    non_escaping_arity: u8 = 0,
     tag_guard_ctor: u32 = 0xffffffff,
     tag_guard_truth: bool = false,
     const_u64_valid: bool = false,

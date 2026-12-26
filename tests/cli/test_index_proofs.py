@@ -874,7 +874,7 @@ io run (n: U32): U32 =>
                 with self.subTest(change=change, control=control):
                     source = prefix + check + control.format(change)
                     rejection = "index_proof_required"
-                    if control == "  {}\n" and change.startswith("state."):
+                    if control == "  {}\n":
                         rejection = "array_bounds"
                     self.compile(source + read, rejection=rejection)
                     self.compile(source + check + read)
@@ -1374,3 +1374,114 @@ io run (xs: #[F32]): F32 =>
             else:
                 self.assertIn("budget=1", log)
                 self.assertIn("index_dynamic=0 ", log)
+
+    def test_conditional_guard_implication_proves_guarded_index(self):
+        source = """func check_pair (arr: #[U32]) -> (n: U32) -> (has_a: Bool) -> (ia: U32) -> (has_b: Bool) -> (ib: U32): U32 =>
+  if n > 0x2aaa_aaaa or arr.length < n * 3: return 0
+  if (has_a and ia >= n) or (has_b and ib >= n): return 0
+  let a = if has_a then arr[ia * 3] + arr[ia * 3 + 2] else 0
+  let b = if has_b then arr[ib * 3 + 1] else 0
+  return a + b
+
+io run (ia: U32): U32 =>
+  let arr: #[U32] = #[1u32, 2, 3, 10, 20, 30]
+  return check_pair arr 2 (ia < 10) ia true 1
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        self.assertEqual(cli("run", self.module, "run", "0"), "24")
+        self.assertEqual(cli("run", self.module, "run", "99"), "20")
+        self.compile(
+            source.replace("if (has_a and ia >= n) or (has_b and ib >= n): return 0", "if has_b and ib >= n: return 0"),
+            rejection="index_proof_required",
+        )
+
+    def test_inferred_return_domain_and_invariant_bounds_prove_indexing(self):
+        source = """@[invariant(count < 16)]
+type SmallCounter is data = $SmallCounter { count: U32 }
+
+func mask16 (x: U32) => x & 15
+func counter_slot (c: SmallCounter) => c.count
+
+io run (n: U32): U32 =>
+  let lut: #[16; U32] = #[0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+  let c = $SmallCounter { count: n & 15 }
+  return lut[mask16 n] + lut[counter_slot c]
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        self.assertEqual(cli("run", self.module, "run", "23"), "14")
+        self.compile(source.replace("x & 15", "x & 31"), rejection="index_proof_required")
+
+    def test_disjoint_field_borrows_in_aliasing_loop_and_brief_calls(self):
+        source = """type RowsState is data = $RowsState { rows: #[#[U32]], out: #[U32] }
+func first_half (xs: #[U32]): &[U32] => &xs[..(xs.length / 2)]
+func append_sum (v: &[U32]) -> (dst: own #[U32]): #[U32] =>
+  let acc: U32 = 0
+  for x in v:
+    acc := self + x
+  return dst.push acc
+
+io run (n: U32): U32 =>
+  let s = $RowsState { rows: #[#[n, 2u32], #[3u32]], out: #[] }
+  for row in s.rows:
+    s.out := self.push row.length
+  s.rows := self.push #[4u32]
+  if s.rows.length == 0: return 0
+  s.out := append_sum (first_half s.rows[0]) self
+  if s.out.length < 3: return 0
+  return s.out[0] + s.out[2] + s.rows.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "10"), "15")
+        escaped = """type RowsState is data = $RowsState { rows: #[#[U32]], out: #[U32] }
+io run (n: U32): U32 =>
+  let s = $RowsState { rows: #[#[n]], out: #[] }
+  let saved: #[#[U32]] = #[]
+  for row in s.rows:
+    saved := self.push row
+    s.out := self.push row.length
+  s.rows := self.push #[1u32]
+  return saved.length + s.out.length
+"""
+        self.compile(escaped, rejection="own_argument")
+        # Even when `row` escaped into `saved`, sibling `s.out` stays uniquely mutable.
+        self.compile(escaped.replace("s.rows := self.push #[1u32]", "s.out := self.push 9"))
+        self.assertEqual(cli("run", self.module, "run", "5"), "3")
+
+    def test_cross_module_non_escaping_read_only_parameter(self):
+        (self.work / "slice_helper.sq").write_text(
+            "pub type Cfg is data = $Cfg { limit: U32, notes: #[U32] }\n"
+            "pub type BoxView is data = $BoxView { flag: Bool, items: &[U32] }\n"
+            "pub func pick (cfg: Cfg) -> (src: #[U32]): &[U32] =>\n"
+            "  let want = min cfg.limit src.length\n"
+            "  return &src[..want]\n"
+            "pub func mark_flag (b: BoxView): BoxView =>\n"
+            "  b.flag := true\n"
+            "  return b\n"
+        )
+        source = """import { Cfg, BoxView, pick, mark_flag } from "./slice_helper"
+io run (n: U32): U32 =>
+  let cfg = $Cfg { limit: 2, notes: #[n] }
+  let src = #[10u32, 20, 30]
+  let v = pick cfg src
+  cfg.notes := self.push 7
+  let sum: U32 = 0
+  for x in v:
+    sum := self + x
+  return sum + cfg.notes.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "32")
+        self.compile(
+            source.replace("cfg.notes := self.push 7", "src := self.push 40"),
+            rejection="own_argument",
+        )
+        # Updating a scalar field on a view-holding parameter still returns its views.
+        rebound = """import { BoxView, mark_flag } from "./slice_helper"
+io run (n: U32): U32 =>
+  let src = #[n, 20u32]
+  let b = mark_flag ($BoxView { flag: false, items: &src[..] })
+  src := self.push 30
+  return b.items.length + src.length
+"""
+        self.compile(rebound, rejection="own_argument")
+

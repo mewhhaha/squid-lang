@@ -243,6 +243,8 @@ float coverage_at(vec4 scar, float z) {
   return scar.w * smoothstep(-0.25,0.07,edge);
 }
 
+float wordmark(vec2 st, int which);
+
 // Enamel, mouldings, panel joints and a simple period door number.
 void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool panda = badge.w == 86.0;
@@ -258,10 +260,12 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     float gap = 0.0;
     float strip = 0.0;
     if (panda) {
-      // Black lower half with two narrow stripes just below the crease.
-      float belt = 0.496 - 0.017 * q.z;
-      strip = max(1.0 - smoothstep(belt, belt + 0.006, q.y), line(q.y, belt + 0.022, 0.007));
-      strip = max(strip, step(q.z, -1.99) * (1.0 - smoothstep(0.827, 0.836, q.y)));
+      // A black rocker, bright return and a dark pinstripe above the
+      // external rubbing strip. Continue the bands behind the bumpers.
+      float belt = 0.509 - 0.011 * q.z;
+      strip = max(1.0 - smoothstep(belt-0.052,belt-0.048,q.y), line(q.y,belt,0.017));
+      strip = max(strip, line(q.y,belt+0.052,0.009));
+      strip = max(strip, smoothstep(1.86, 2.01,-q.z) * (1.0 - smoothstep(0.755, 0.764, q.y)));
     }
     if (flank > 0.30) {
       if (skin.x > 0.0 && skin.y < 0.0) {
@@ -285,20 +289,44 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.806,0.817,q.y)));
     }
     if (m.y > 0.40) {
-      gap = max(gap, line(side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003) * step(0.84,q.z));
-      gap = max(gap, line(q.z,1.98 - 0.11*q.x*q.x,0.004) * step(side,0.61));
+      if (panda) {
+        float seam = 0.687 + 0.017 * smoothstep(0.97,1.58,q.z);
+        gap = max(gap,line(side,seam,0.0026)*step(0.964,q.z)*step(q.z,1.612));
+        float bezel = box(vec2(side,q.z),vec2(0.5515,1.784),vec2(0.152,0.199),0.016);
+        gap = max(gap,line(bezel,0.0,0.0023));
+        gap = max(gap,line(q.z,1.985-0.017*q.x*q.x,0.0025)*step(side,0.418));
+      } else {
+        gap = max(gap, line(side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003) * step(0.84,q.z));
+        gap = max(gap, line(q.z,1.98 - 0.11*q.x*q.x,0.004) * step(side,0.61));
+      }
       if (escort) strip = max(strip, line(side, 0.18, 0.11));
     }
     s.tint = mix(s.tint, panda || escort || trabi ? badge.rgb : vec3(0.012),strip);
+    if (panda && q.z < -1.89 && q.y >= 0.766) {
+      // Black transfers follow the paint on the rolled tailgate.
+      bool left = q.x > 0.0;
+      vec2 uv = vec2(0.5) + vec2(0.513-side,q.y-0.812)/(left ? vec2(0.268,0.030) : vec2(0.181,0.035));
+      if (!left) uv.x = 1.0 - uv.x;
+      if (all(lessThan(abs(uv - 0.5),vec2(0.5)))) {
+        float ink = wordmark(uv,left ? 9 : 0);
+        s.tint = mix(s.tint,vec3(0.014),ink);
+      }
+      float shut = line(side,0.688,0.0027)*smoothstep(0.764,0.796,q.y);
+      gap = max(gap,shut);
+    }
     if (badge.w == 21.0 || badge.w == 9.0) {
       float lip = line(q.y - 0.014 * q.z, 0.458, 0.007) * smoothstep(0.40,0.70,flank);
       s.tint = mix(s.tint,vec3(0.41,0.015,0.012),lip);
     }
     if (flank > 0.36) {
-      vec2 plate = vec2(-along, q.y - 0.53);
-      float disc = inside(plate, vec2(0.0,0.0), vec2(0.202,0.164), 0.012);
-      float ink = race_number((plate + vec2(0.167,0.135)) / vec2(0.167,0.27));
-      s.tint = mix(s.tint, mix(vec3(0.82,0.81,0.74),vec3(0.011),ink),disc);
+      // Keep the whole competition number above the door moulding.
+      vec2 plate = vec2(0.14*sign(q.x)-along, q.y-(trabi ? 0.547 : 0.650));
+      vec2 blank = vec2(0.116,0.091);
+      float disc = inside(plate,vec2(0),blank,0.010);
+      float keyline = inside(plate,vec2(0),blank-0.006,0.006);
+      float ink = race_number((plate-vec2(0.12*plate.y,0.0)+vec2(0.101,0.084))/vec2(0.101,0.168));
+      vec3 paper = mix(vec3(0.054),vec3(0.81,0.79,0.70),keyline);
+      s.tint = mix(s.tint,mix(paper,vec3(0.009),ink),disc);
     }
     s.tint *= 1.0 - 0.91 * gap;
     s.open *= 1.0 - 0.7 * gap;
@@ -382,8 +410,8 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[43] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70, 49,46,54);
-  const int offset[10] = int[](0,6,12,20,24,27,33,36,40,43);
+  const int text[59] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70, 49,46,54, 65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54);
+  const int offset[11] = int[](0,6,12,20,24,27,33,36,40,43,59);
   int start = offset[which];
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
@@ -675,7 +703,7 @@ void main() {
     // catches other cars' headlights. Only the sidelight has a filament.
     vec2 q = 2.0 * skin - 1.0;
     float rim = 1.0 - smoothstep(0.72,1.0,max(abs(q.x),abs(q.y)));
-    vec2 p = local.xy * vec2(117,134);
+    vec2 p = vec2(mix(local.x,local.z,abs(face_local.x)),local.y) * vec2(117,134);
     vec2 waves = cos(6.2832 * p) * (1.0 - smoothstep(vec2(0.15),vec2(0.62),fwidth(p)));
     float facets = (0.63 + 0.21 * waves.x) * (1.0 + 0.26 * waves.y);
     float centre = exp(-2.7 * dot(q,q));

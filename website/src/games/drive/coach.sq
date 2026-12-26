@@ -1,0 +1,332 @@
+// Cross sections of the pressed bodywork. The window openings and
+// the bonnet share the same top edge. Dimensions are in metres.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as fleet from "./fleet"
+import { Chassis } from "./fleet"
+import * as shape from "./shape"
+import * as sideglass from "./sideglass"
+import { Shape, Stuff, corner, stuff, triangle, weave } from "./shape"
+
+const skin = stuff 0xffffff 0.30 0.0 shape.paint 1.0
+const seal = stuff 0x090a0d 0.71 0.0 shape.plain 0.46
+const dark = stuff 0x050506 0.85 0.0 shape.plain 0.12
+const trim = stuff 0x1c1c1e 0.45 0.0 shape.plain 0.72
+
+// Where the glass meets the roof and the belt line. The four corners
+// describe a fastback, a short hatch or a three-box saloon.
+pub type Profile is data = $Profile {
+  nose: F32, waist: F32, tail: F32,
+  sill_z: F32, screen_z: F32, roof_z: F32, hatch_z: F32, narrow: F32,
+}
+
+pub func profile (id: U32): Profile => case id of
+  1 => $Profile { nose: 0.742, waist: 0.826, tail: 0.859, sill_z: 0.87, screen_z: 0.22, roof_z: -0.97, hatch_z: -1.53, narrow: 0.641 }
+  2 => $Profile { nose: 0.745, waist: 0.849, tail: 0.865, sill_z: 0.94, screen_z: 0.32, roof_z: -1.52, hatch_z: -1.89, narrow: 0.667 }
+  3 => $Profile { nose: 0.756, waist: 0.805, tail: 0.813, sill_z: 0.83, screen_z: 0.23, roof_z: -0.86, hatch_z: -1.39, narrow: 0.618 }
+  4 => $Profile { nose: 0.689, waist: 0.787, tail: 0.864, sill_z: 1.01, screen_z: 0.19, roof_z: -1.021, hatch_z: -1.762, narrow: 0.638 }
+  5 => $Profile { nose: 0.821, waist: 0.863, tail: 0.885, sill_z: 0.66, screen_z: 0.34, roof_z: -0.96, hatch_z: -1.30, narrow: 0.641 }
+  _ => $Profile { nose: 0.671, waist: 0.773, tail: 0.889, sill_z: 0.97, screen_z: 0.192, roof_z: -0.833, hatch_z: -1.966, narrow: 0.621 }
+
+pub func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
+  // The door skin terminates at the lower edge of the side glass.
+  let t = clamp 0.0 1.0 ((p.sill_z - z) / (p.sill_z - p.hatch_z))
+  let belt = lerp p.waist p.tail t
+  return lerp belt p.nose (smoothstep p.sill_z end z)
+
+// Line of maximum breadth, radius of the rolled shoulder, tuck under
+// the rocker, plan taper into the lamps and draw around the wheel arch.
+// The 601 has a high, almost level fin. The Escort has a round haunch
+// and a much deeper roll under the doors than the two GTIs.
+type Die is data = $Die {
+  seam: F32, roll: F32, tuck: F32, taper: F32,
+  waist: F32, flare: F32, reach: F32, crown: F32,
+}
+
+func die (id: U32): Die => case id of
+  1 => $Die { seam: 0.102, roll: 0.047, tuck: 0.060, taper: 0.055, waist: 0.026, flare: 0.028, reach: 0.134, crown: 0.026 }
+  2 => $Die { seam: 0.092, roll: 0.049, tuck: 0.046, taper: 0.046, waist: 0.028, flare: 0.025, reach: 0.116, crown: 0.022 }
+  3 => $Die { seam: 0.121, roll: 0.072, tuck: 0.085, taper: 0.096, waist: 0.022, flare: 0.025, reach: 0.161, crown: 0.037 }
+  4 => $Die { seam: 0.086, roll: 0.043, tuck: 0.061, taper: 0.065, waist: 0.030, flare: 0.026, reach: 0.137, crown: 0.024 }
+  5 => $Die { seam: 0.057, roll: 0.044, tuck: 0.032, taper: 0.065, waist: 0.015, flare: 0.010, reach: 0.091, crown: 0.036 }
+  _ => $Die { seam: 0.081, roll: 0.055, tuck: 0.067, taper: 0.075, waist: 0.029, flare: 0.032, reach: 0.122, crown: 0.026 }
+
+const base: F32 = 0.164
+const margin: F32 = 0.077
+
+// Ratio of the width drawn in at the corners. The taper starts well
+// aft of the turn at the lamp, so the flanks also curve in plan view.
+func plan (d: Die) -> (end: F32) -> (z: F32): F32 =>
+  let t = abs z / end
+  let c = max 0.0 (1.0 - (end - margin - abs z) * 2.3)
+  let depth = if z < 0.0 then 0.46 else 1.0
+  return d.taper * (0.27 * t * t * t * t + 0.73 * c * c * c) * depth
+
+func arch (car: Chassis): F32 => car.radius + 0.068
+
+// The flare blends radially into the wing. At the ends of the arch
+// it continues down into the rocker instead of disappearing abruptly.
+func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): F32 =>
+  let end = car.length * 0.5
+  let top = shoulder p end z
+  let depth = top - y
+  let a = (depth - d.seam) / (top - d.seam - base)
+  let below = max 0.0 a
+  let curved = min 1.0 (max 0.0 (1.0 - depth / d.seam))
+  let rolled = d.roll * (1.0 - sqrt (max 0.0 (1.0 - curved * curved)))
+  let rocker = smoothstep 0.86 1.0 below
+  let tuck = d.tuck * (below * below * 0.58 + rocker * 0.42)
+  let recess = 0.0040 * smoothstep (-0.002) 0.025 (depth - d.seam)
+  let rise = max 0.0 (y - car.radius)
+  let offset = abs z - car.wheelbase * 0.5
+  let radius = sqrt (rise * rise + offset * offset) - arch car
+  let relief = (1.0 - smoothstep 0.016 d.reach radius) * smoothstep 0.028 0.106 depth
+  let swell = relief * (d.flare + 0.72 * tuck)
+  return car.width * 0.5 - d.waist - plan d end z - tuck - rolled - recess + swell
+
+pub func across (car: Chassis) -> (y: F32) -> (z: F32): F32 =>
+  return height car (profile car.id) (die car.id) z y
+// Sample the derivatives of the continuous press, independently of
+// the triangle grid. This matters at the crown of the arch, where
+// the distance between successive rows changes by a factor of ten.
+func facing (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32) -> (way: F32): Vec3 =>
+  let pitch = (height car p d (z - 0.001) y - height car p d (z + 0.001) y) * 500.0
+  let lean = (height car p d z (y - 0.001) - height car p d z (y + 0.001)) * 500.0
+  return vec way lean pitch
+
+func rise (p: Profile) -> (end: F32) -> (z: F32): F32 =>
+  return (shoulder p end (z - 0.001) - shoulder p end (z + 0.001)) * 500.0
+
+const ranks = 16u32
+const middle = 10u32
+
+func level (top: F32) -> (low: F32) -> (d: Die) -> (i: U32): F32 =>
+  let seam = max (top - d.seam) (low + 0.024)
+  if i <= middle:
+    let k = case i of
+      0 => 0.0
+      1 => 0.045
+      2 => 0.093
+      3 => 0.14
+      4 => 0.22
+      5 => 0.39
+      6 => 0.58
+      7 => 0.77
+      8 => 0.91
+      9 => 0.957
+      _ => 1.0
+    return lerp low seam k
+  let r = case i of
+    11 => 0.29
+    12 => 0.58
+    13 => 0.82
+    14 => 0.953
+    _ => 1.0
+  return if i == 15 then top else lerp seam top r
+
+// Keep exactly the same arc for the sheet, the lip and the lining.
+// Two short returns finish it under the sill. The sine spacing puts
+// the most sections where the curve turns almost vertical.
+const turns = 32u32
+const corners = turns + 4
+func opening (car: Chassis) -> (i: U32): (F32,F32) =>
+  let r = arch car
+  if i == 0 or i == corners: return ((if i == 0 then -1.0 else 1.0) * (r + 0.029), base)
+  if i == 1 or i == corners - 1: return ((if i == 1 then -1.0 else 1.0) * (r + 0.009), car.radius - 0.072)
+  let (s,c) = sin_cos (U32.to_f32 (i - 2) * 0.09817477)
+  return (0.0 - c * r, car.radius + max 0.0 s * r)
+
+const apron = 15u32
+const doors = 26u32
+const far = apron + corners + doors
+const count = far + corners + apron
+
+func station (car: Chassis) -> (i: U32): (F32,F32) =>
+  let edge = car.length * 0.5 - margin
+  let axle = car.wheelbase * 0.5
+  let width = arch car + 0.029
+  let near = axle - width
+  if i < apron or i > count - apron:
+    let n = if i < apron then i else count - i
+    let t = U32.to_f32 n / U32.to_f32 apron
+    let z = lerp edge (axle + width) t
+    return (if i < apron then 0.0 - z else z, base)
+  if i > apron + corners and i < far:
+    let r = U32.to_f32 (i - apron - corners) / U32.to_f32 doors
+    return (near * (2.0 * r - 1.0), base)
+  let front = i >= far
+  let (x,y) = opening car (if front then i - far else i - apron)
+  return (if front then axle + x else x - axle, y)
+// More sections at the corners, where the edge of the bonnet rolls
+// into the wing. Each row terminates exactly on the opposite half.
+const width = 17u32
+
+func fraction (k: U32): F32 => case k of
+  0 => 1.0
+  1 => 0.995
+  2 => 0.981
+  3 => 0.957
+  4 => 0.924
+  5 => 0.886
+  6 => 0.842
+  7 => 0.792
+  8 => 0.735
+  9 => 0.692
+  10 => 0.668
+  11 => 0.592
+  _ => U32.to_f32 (16 - k) * 0.12
+
+func round_end (t: F32): F32 =>
+  let ridge = max 0.0 (1.0 - (1.0 - t) / 0.16)
+  return 0.039 * sqrt (max 0.0 (1.0 - ridge * ridge)) + 0.015 * (1.0 - t * t)
+
+func crown (d: Die) -> (t: F32): F32 =>
+  let fold = smoothstep 0.667 0.736 t * (1.0 - smoothstep 0.736 1.0 t)
+  return d.crown * (1.0 - t * t + fold * 0.164)
+
+func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (k: U32): (Vec3,Vec3) =>
+  let end = car.length * 0.5
+  let top = shoulder p end z
+  let breadth = height car p d z top
+  let t = fraction k
+  let sign = if z < 0.0 then -1.0 else 1.0
+  // A short hatch has only a few centimetres between the tailgate
+  // and the apron. Keep the rear edge under the lower window gasket.
+  let start = if sign < 0.0 then 0.0 - p.hatch_z else p.sill_z
+  let amount = smoothstep (max start (end - margin - 0.19)) (end - margin) (abs z)
+  let nose = z + sign * amount * round_end t
+  let inset = plan d end nose - plan d end z
+  let point = vec (way * t * (breadth - inset)) (top + crown d t) nose
+  let tilt = (crown d (t - 0.001) - crown d (t + 0.001)) * 500.0 / breadth
+  return (point, vec (tilt * way) 1.0 (rise p end z))
+
+// Actual height and normal at a bonnet pin. Use the same intermediate
+// crease as the bonnet instead of assuming a flat or conical surface.
+pub func bonnet (car: Chassis) -> (z: F32) -> (x: F32): (Vec3,Vec3) =>
+  let d = die car.id
+  let p = profile car.id
+  let end = car.length * 0.5
+  let top = shoulder p end z
+  let breadth = height car p d z top
+  let t = abs x / breadth
+  let a = vec x (top + crown d t) z
+  let tilt = d.crown * 2.0 * x / (breadth * breadth)
+  return (a, (vec tilt 1.0 (rise p end z)).normalized)
+
+func jamb (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (low: F32) -> (i: U32): (Vec3,Vec3) =>
+  if i == ranks - 1:
+    return deck car p d way z 0
+  let y = level (shoulder p (car.length * 0.5) z) low d i
+  let at = vec (way * height car p d z y) y z
+  return (at, facing car p d z y way)
+// The valance tucks under the bumper. The steel immediately around
+// the lamps projects farther forward and rolls back under the bonnet.
+func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (k: U32) -> (i: U32): Vec3 =>
+  if i == ranks - 1:
+    let (a,_) = deck car p d way z k
+    return a
+  let top = shoulder p (car.length * 0.5) z
+  let y = level top base d i
+  let t = fraction k
+  let x = way * height car p d z y
+  let turn = round_end t
+  let tuck = 0.79 * (1.0 - smoothstep base 0.392 y)
+  let roll = smoothstep (top - 0.076) top y
+  let delta = turn * (1.0 - tuck + 0.13 * (1.0 - roll))
+  let nose = if z < 0.0 then z - delta else z + delta
+  let end = car.length * 0.5
+  let inset = plan d end nose - plan d end z
+  return vec ((x - way * inset) * t) (y + crown d t * roll) nose
+
+func end_panel (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (sign: F32): Shape =>
+  let z = (car.length * 0.5 - margin) * sign
+  let first = out.count
+  let surface = (func (k: U32) -> (i: U32): Vec3 => end_point car p d way z k i)
+  for k in 0..width:
+    for i in 0..ranks:
+      let place = surface k i
+      let v = surface k (min (ranks - 1) (i + 1)) - surface k (max 1 i - 1)
+      let u = surface (min (width - 1) (k + 1)) i - surface (max 1 k - 1) i
+      let n = (v.cross u * (way * sign)).normalized
+      if k == 0:
+        let (_,side) = jamb car p d way z base i
+        n := side
+      else if k == width - 1:
+        n.x := 0.0
+      if i == ranks - 1:
+        let (_,roof) = deck car p d way z k
+        n := roof
+      out := corner self place n 0.0 0.0 skin
+  return weave out first width ranks (sign * way < 0.0)
+
+// Allow a steered tyre to turn into the wheelhouse. At maximum lock
+// the inside wheel turns about 35 degrees with Ackermann.
+pub func tunnel (car: Chassis): F32 =>
+  return car.track - (car.radius + 0.012) * 0.59 - car.tyre * 0.42 - 0.018
+
+func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (centre: F32): Shape =>
+  let inset = tunnel car
+  let panel = out.count
+  let side = vec way 0.0 0.0
+  out := corner self (vec (inset * way) 0.18 centre) side 0.0 0.0 dark
+  for i in 0..corners + 1:
+    let (a,y) = opening car i
+    out := corner self (vec (inset * way) y (centre + a)) side 0.0 0.0 dark
+    if i > 0:
+      let k = panel + i
+      out := if way > 0.0 then triangle self panel k (k + 1) else triangle self panel (k + 1) k
+
+  // The GTIs carry a moulded guard. On the other shells the sheet is
+  // pressed out over the tyre and doubled over on the inner edge.
+  let lining = out.count
+  let guard = car.id == fleet.golf or car.id == fleet.peugeot
+  let lip = if guard then trim else skin
+  let offset = if guard then 0.012 else 0.003
+  let span = if guard then 0.062 else if car.id == fleet.trabant then 0.013 else 0.026
+  for i in 0..corners + 1:
+    let (a,y) = opening car i
+    let z = centre + a
+    let x = height car p d z y
+    let radial = (vec 0.0 (max 0.0 (y - car.radius)) a).normalized
+    let edge = (func (t: F32) -> (extra: F32): Vec3 =>
+      let h = y + radial.y * (span * t)
+      let along = z + radial.z * (span * t)
+      return vec (way * (height car p d along h + extra)) h along)
+    let inner = radial * (-1.0)
+    let norm = facing car p d z y way
+    out := corner self (vec (way * inset) y z) inner 0.0 0.0 dark
+    out := corner self (vec (way * (x - 0.019)) y z) inner 0.0 0.0 seal
+    out := corner self (vec (way * (x - 0.004)) y z) (inner + norm * 0.24) 0.0 0.0 lip
+    out := corner self (edge 0.11 offset) (norm + inner * 0.47) 0.0 0.0 lip
+    out := corner self (edge 0.71 offset) (norm + radial * 0.15) 0.0 0.0 lip
+    out := corner self (edge 0.91 (offset * 0.67)) (norm + radial * 0.66) 0.0 0.0 lip
+    out := corner self (edge 1.0 (-0.005)) (norm + radial * 1.52) 0.0 0.0 lip
+  return weave out lining (corners + 1) 7 (way < 0.0)
+
+pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Shape =>
+  let d = die car.id
+  let first = out.count
+  let hinge = p.sill_z - 0.116
+  let shut = (sideglass.cut car.id).foot
+  for j in 0..count + 1:
+    let (z,low) = station car j
+    for i in 0..ranks:
+      let (a,n) = jamb car p d way z low i
+      out := corner self a n hinge shut skin
+  out := weave self first (count + 1) ranks (way < 0.0)
+
+  for sign in #[-1.0,1.0]:
+    let first_top = out.count
+    let rows = 0u32
+    let limit = if sign < 0.0 then 0.0 - p.hatch_z else p.sill_z
+    for j in 0..count + 1:
+      let (z,_) = station car (if sign < 0.0 then j else count - j)
+      for k in 0..width:
+        let (place,n) = deck car p d way z k
+        out := corner self place n 0.0 0.0 skin
+      rows := self + 1
+      if sign * z <= limit: break
+    out := weave self first_top rows width (way * sign > 0.0)
+    out := end_panel self car p d way sign
+    out := wheelhouse self car p d way (sign * car.wheelbase * 0.5)
+  return out

@@ -6,7 +6,9 @@ namespace ops = squid_check_storage_ops;
 namespace storage = squid_check_storage_types;
 namespace types = squid_check_types;
 namespace err = squid_error;
+namespace iface = squid_reuse_principal_interface;
 import .index_ranges;
+import reuse.principal_interface;
 import .index_histograms;
 import .index_scans;
 import check.core;
@@ -88,6 +90,12 @@ struct Fact {
     grow_owner: u32 = 0,
     grow_prev: u32 = 0,
     grow_min: u32 = 0,
+    // Conditional guard implication: when `cond_node` has value `cond_truth`,
+    // `implied_guard` holds with value `implied_truth` (e.g. `!(A and B)` => `A -> !B`).
+    cond_node: u32 = 0,
+    cond_truth: bool = false,
+    implied_guard: u32 = 0,
+    implied_truth: bool = false,
 }
 
 fn lastOwnerInvalidation(m: const Module&, definitions: const u32[:], owner_binding: u32, facts: const Fact[:]) -> i64 {
@@ -1300,6 +1308,36 @@ fn sameConstU32(m: const Module&, definitions: const u32[:], id: u32) -> u32, bo
     return 0, false;
 }
 
+fn sameConstU32InUnits(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32) -> u32, bool {
+    let v, ok = sameConstU32(m, definitions, id);
+    if ok { return v, true; }
+    let src = origin(m, definitions, id);
+    if src == 0 { return 0, false; }
+    let n = m.node(src);
+    if n.tag == core::Tag.reference && n.ty == types::u32_type {
+        let target = referenceTarget(units, m, m.reference(src));
+        if target.binding != 0 {
+            let defining .= units[target.unit - 1];
+            let symbol = defining.binding(target.binding);
+            if symbol.kind == iface::Kind.global && symbol.capability_parameters.const_u64_valid &&
+                symbol.capability_parameters.const_u64_value <= 0xffffffff {
+                return symbol.capability_parameters.const_u64_value as u32, true;
+            }
+            let body .= defining.body(target.binding);
+            if symbol.kind == iface::Kind.global && body && !body.runtime && !body.is_function {
+                let root = squid_direct_function::scratchReturned(defining, body.root);
+                if root != 0 {
+                    let rn = defining.node(root);
+                    if rn.tag == core::Tag.constant && rn.ty == types::u32_type {
+                        return rn.a, true;
+                    }
+                }
+            }
+        }
+    }
+    return 0, false;
+}
+
 // A write to another top-level field preserves the entire projected
 // value. Do not follow writes into the selected field, even when they
 // preserve its length.
@@ -1673,6 +1711,16 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
             collectGuardFacts(units, m, definitions, n.b, yes, out, count, depth + 1);
         } else if depth < 4 {
             commonBounds(units, m, definitions, n.a, yes, n.b, yes, out, count, depth + 1);
+            let c_truth = !yes;
+            let i_truth = yes;
+            if count < out.len {
+                out[count] = Fact { owner: 0, index: 0, cond_node: n.a, cond_truth: c_truth, implied_guard: n.b, implied_truth: i_truth, .. };
+                count++;
+            }
+            if count < out.len {
+                out[count] = Fact { owner: 0, index: 0, cond_node: n.b, cond_truth: c_truth, implied_guard: n.a, implied_truth: i_truth, .. };
+                count++;
+            }
         }
         return;
     }
@@ -1700,6 +1748,50 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
     if fact.comparison != core::Op.none && count < out.len {
         out[count] = fact;
         count++;
+    }
+}
+
+fn implicationOwnerInvalidated(units: const Module[:], m: const Module&, definitions: const u32[:],
+                               guard_id: u32, after_facts: const Fact[:]) -> bool {
+    if after_facts.len == 0 { return false; }
+    var any_inv = false;
+    for &f in after_facts { if f.invalidated != 0 { any_inv = true; break; } }
+    if !any_inv { return false; }
+    let g = guardFact(units, m, definitions, guard_id, false);
+    if g.comparison != core::Op.none {
+        let lo = lengthOwner(units, m, origin(m, definitions, g.left));
+        if lo != 0 && lastOwnerInvalidation(m, definitions, lo, after_facts) >= 0 { return true; }
+        let ro = lengthOwner(units, m, origin(m, definitions, g.right));
+        if ro != 0 && lastOwnerInvalidation(m, definitions, ro, after_facts) >= 0 { return true; }
+        return false;
+    }
+    // Conservatively drop complex compound implications across an invalidation.
+    return true;
+}
+
+fn collectImpliedFacts(units: const Module[:], m: const Module&, definitions: const u32[:],
+                       cond_id: u32, truth: bool, facts: const Fact[:], out: Fact[:], count: i64&) {
+    if cond_id == 0 || count >= out.len { return; }
+    var cur = cond_id;
+    var want = truth;
+    for _ in 0..4 {
+        let inner, is_not = isBoolNotCall(units, m, cur);
+        if is_not { cur = inner; want = !want; continue; }
+        break;
+    }
+    for fi in 0..facts.len {
+        if count >= out.len { break; }
+        let f = facts[fi];
+        if f.cond_node == 0 || f.cond_truth != want { continue; }
+        var matched = sameTerm(units, m, definitions, f.cond_node, cur);
+        if !matched {
+            let fb = local(m, f.cond_node);
+            let cb = local(m, cur);
+            if fb != 0 && fb == cb { matched = true; }
+        }
+        if !matched { continue; }
+        if implicationOwnerInvalidated(units, m, definitions, f.implied_guard, facts[fi + 1..]) { continue; }
+        collectGuardFacts(units, m, definitions, f.implied_guard, f.implied_truth, out, count, 1);
     }
 }
 
@@ -1954,13 +2046,13 @@ recursive fn matchSmallMultiple(units: const Module[:], m: const Module&, defini
     if n.ty == types::u32_type && (n.tag == core::Tag.scalar || n.tag == core::Tag.associated) {
         let op = scalarOperator(units, m, n);
         if op == core::Op.mul {
-            let cb, kb = sameConstU32(m, definitions, n.b);
+            let cb, kb = sameConstU32InUnits(units, m, definitions, n.b);
             if kb && cb >= 1 && cb <= 64 { return n.a, cb, true; }
-            let ca, ka = sameConstU32(m, definitions, n.a);
+            let ca, ka = sameConstU32InUnits(units, m, definitions, n.a);
             if ka && ca >= 1 && ca <= 64 { return n.b, ca, true; }
         }
         if op == core::Op.shift_left {
-            let k, kk = sameConstU32(m, definitions, n.b);
+            let k, kk = sameConstU32InUnits(units, m, definitions, n.b);
             if kk && k <= 6 { return n.a, (1 as u32) << k, true; }
         }
         if op == core::Op.add {
@@ -2003,10 +2095,10 @@ fn baseDivBoundedBy(units: const Module[:], m: const Module&, definitions: const
         let rop = scalarOperator(units, m, rn);
         var div_val: u32 = 0;
         if rop == core::Op.div {
-            let d, kd = sameConstU32(m, definitions, rn.b);
+            let d, kd = sameConstU32InUnits(units, m, definitions, rn.b);
             if kd && d >= mult { div_val = d; }
         } else if rop == core::Op.shift_right {
-            let k, kk = sameConstU32(m, definitions, rn.b);
+            let k, kk = sameConstU32InUnits(units, m, definitions, rn.b);
             if kk && k < 31 && ((1 as u32) << k) >= mult { div_val = (1 as u32) << k; }
         }
         if div_val == 0 { continue; }
@@ -4240,7 +4332,7 @@ fn sliceAccess(units: const Module[:], m: const Module&, definitions: const u32[
         return Failure {..};
     }
     // Constant count: `count == 0` needs `start <= owner.length`; `count > 0` uses `[start .. start + count)`.
-    let kc, known_c = sameConstU32(m, definitions, count);
+    let kc, known_c = sameConstU32InUnits(units, m, definitions, count);
     if known_c {
         if kc == 0 {
             if isLeOwnerLenTerm(units, m, definitions, owner, owner_binding, start, active) ||
@@ -4620,7 +4712,7 @@ fn wholeBlocks(units: const Module[:], m: const Module&, definitions: const u32[
     if n.ty != types::u32_type || (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) { return false; }
     let op = scalarOperator(units, m, n);
     if op != core::Op.div && op != core::Op.shift_right { return false; }
-    let k, known = sameConstU32(m, definitions, n.b);
+    let k, known = sameConstU32InUnits(units, m, definitions, n.b);
     if !known || (op == core::Op.shift_right && k >= 31) { return false; }
     let divisor = if op == core::Op.div { k } else { (1 as u32) << k };
     return divisor >= width && hasLeOwnerLen(units, m, definitions, owner, n.a, facts);
@@ -9583,6 +9675,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             var added: Fact[16] = [Fact {0, 0, ..}; 16];
             var count: i64 = 0;
             collectGuardFacts(units, m, definitions, n.a, n.op == core::Op.and_, added[..], count);
+            collectImpliedFacts(units, m, definitions, n.a, n.op == core::Op.and_, facts[..], added[..], count);
             let saved = facts.len;
             addEvidence(pass, m, definitions, facts, added[..count]);
             let res = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.b), facts, depth + 1);
@@ -9598,6 +9691,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 var added: Fact[16] = [Fact {0, 0, ..}; 16];
                 var count: i64 = 0;
                 collectGuardFacts(units, m, definitions, n.a, branch == 0, added[..], count);
+                collectImpliedFacts(units, m, definitions, n.a, branch == 0, facts[..], added[..], count);
                 if branch == 1 && m.node(n.a).tag == core::Tag.logical && count < added.len {
                     for &fact in facts[..] {
                         if fact.else_branch == id {
@@ -9648,6 +9742,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 if arm.guard_ != 0 {
                     count = 0;
                     collectGuardFacts(units, m, definitions, arm.guard_, true, added[..], count);
+                    collectImpliedFacts(units, m, definitions, arm.guard_, true, facts[..], added[..], count);
                     addEvidence(pass, m, definitions, facts, added[..count]);
                 }
                 let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, arm.body), facts, depth + 1);

@@ -1,0 +1,229 @@
+// The early three-door liftback. The headlight stands in a pivoting
+// bucket below a folded lid. Its rear edge sits on the actual bonnet.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import { Chassis } from "./fleet"
+import * as coach from "./coach"
+import * as shape from "./shape"
+import * as mouldings from "./mouldings"
+import { Shape, Stuff, block, corner, rod, rounded, stuff, weave } from "./shape"
+
+const paint = stuff 0xffffff 0.29 0.0 shape.paint 0.0
+const trim = stuff 0x17181b 0.43 0.0 shape.plain 0.77
+const seal = stuff 0x0d0e11 0.60 0.0 shape.plain 0.39
+const shade = stuff 0x030405 0.85 0.0 shape.plain 0.13
+const grille = stuff 0x16181b 0.39 0.0 shape.mesh 0.0
+const chrome = stuff 0xc3c6c8 0.20 0.91 shape.plain 0.98
+const graphite = stuff 0x46484a 0.32 0.76 shape.plain 0.78
+const amber = stuff 0xff6d08 0.15 0.0 shape.indicator 0.0
+const clear = stuff 0xffdeb0 0.18 0.0 shape.indicator 1.0
+const headlamp = stuff 0xffe6b8 0.06 0.0 shape.headlamp 0.0
+const badge = stuff 0xf6f6f1 0.26 0.3 shape.badge 0.0
+
+const x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+
+func bucket (out: own Shape) -> (car: Chassis) -> (centre: Vec3): Shape =>
+  // The casting tapers towards its hinge. Give the front bezel an
+  // actual reveal, a rolled edge and four Phillips screws.
+  let lamp = centre
+  out := rounded self (lamp - z * 0.041 - y * 0.027) 0.130 0.071 0.042 0.016 seal
+  out := rounded self (lamp - z * 0.002 - y * 0.005) 0.132 0.086 0.007 0.013 trim
+  out := rounded self (lamp + z * 0.003) 0.114 0.078 0.006 0.019 shade
+  out := rounded self (lamp + z * 0.007) 0.105 0.073 0.006 0.018 graphite
+  out := rounded self (lamp + z * 0.013) 0.101 0.069 0.004 0.017 chrome
+  out := rounded self (lamp + z * 0.015) 0.097 0.065 0.005 0.016 headlamp
+  for side in #[-1.0,1.0]:
+    for level in #[-1.0,1.0]:
+      let at = lamp + vec (side * 0.120) (level * 0.058) 0.005
+      out := rod self at (at + z * 0.002) 0.0042 0.0 8 graphite
+      out := block self (at + z * 0.002) 0.0021 0.0006 0.0004 shade
+      out := block self (at + z * 0.002) 0.0006 0.0021 0.0004 shade
+  let (hinge,_) = coach.bonnet car (lamp.z - 0.359) lamp.x
+  let rear = hinge + y * 0.005
+  let top = lamp + vec 0.0 0.098 0.016
+  let tilt = (top.y - rear.y) / (top.z - rear.z)
+  let rise = (y - z * tilt).normalized
+  let fore = (z + y * tilt).normalized
+  let length = (top - rear).length
+  let skin = out.count
+  // A slight crown runs across the lid and the front corners turn
+  // back another centimetre. Roll the steel under all three edges.
+  for i in 0u32..14u32:
+    let k = clamp 0.0 1.0 ((U32.to_f32 i - 2.0) / 8.0)
+    let frame = rear + fore * (k * length)
+    let end = if i < 2 then -1.0 else 1.0
+    let (a,b) = sin_cos ((U32.to_f32 i - (k * 8.0 + 2.0)) * end * 0.52359878)
+    let w = lerp 0.147 0.133 k
+    for j in 0u32..15u32:
+      let t = clamp (-1.0) 1.0 ((U32.to_f32 j - 7.0) * 0.25)
+      let side = if j < 7 then -1.0 else 1.0
+      let (s,c) = sin_cos ((U32.to_f32 j - (t * 4.0 + 7.0)) * side * 0.52359878)
+      let lip = 0.0035 * (1.0 - t * t)
+      let camber = 0.0065 * (1.0 - t * t)
+      let place = frame + x * (w * t + side * 0.009 * s) + fore * (0.008 * a * end + k * lip)
+      let n = rise * (b * c) + x * (side * s + t * 0.092) + fore * (end * a)
+      out := corner self (place + rise * (camber - 0.010 * (2.0 - c - b))) n t k paint
+  out := weave self skin 14 15 true
+
+  let folded = out.count
+  for i in 0u32..9u32:
+    let k = U32.to_f32 i * 0.125
+    let at = rear + fore * (k * length) - rise * 0.009
+    let span = lerp 0.147 0.133 k
+    for side in #[-1.0,1.0]:
+      out := corner self (at + x * (side * span)) (rise * (-1.0)) k side seal
+  out := weave self folded 9 2 false
+  for side in #[-1.0,1.0]:
+    let first = out.count
+    let n = x * side
+    for i in 0u32..9u32:
+      let k = U32.to_f32 i * 0.125
+      let place = rear + fore * (k * length) + n * (lerp 0.143 0.132 k)
+      let low = vec place.x (lamp.y - 0.106) (place.z - k * 0.011)
+      out := corner self (low - n * 0.012) (n - y) 0.0 0.0 seal
+      out := corner self (low + y * 0.012) n 0.0 0.0 seal
+      out := corner self (place - rise * 0.023) (n + z * 0.025) 0.0 0.0 trim
+      out := corner self (place - rise * 0.008) (n + rise * 0.12) 0.0 0.0 trim
+      out := corner self (place - n * 0.027 - rise * 0.005) rise 0.0 0.0 trim
+    out := weave self first 9 5 (side < 0.0)
+    let pin = lamp + vec (0.134 * side) 0.007 (-0.066)
+    out := rod self (pin - n * 0.008) (pin + n * 0.004) 0.013 0.012 12 shade
+    out := rod self (pin + n * 0.004) (pin + n * 0.006) 0.008 0.0 8 graphite
+    let tab = hinge + n * 0.101
+    out := rod self (tab - n * 0.024) (tab + n * 0.024) 0.010 0.010 8 trim
+  return out
+
+// The turn-signal wraps over the wing just ahead of the pop-up lamp.
+// Its tangent is set by the same plan taper as the body panel.
+func corner_light (out: own Shape) -> (car: Chassis) -> (way: F32): Shape =>
+  let end = car.length * 0.5
+  let first = out.count
+  for i in 0u32..13u32:
+    let (a,b) = sin_cos (U32.to_f32 i * 0.112)
+    let n = vec (way * a) 0.0 b
+    let at = vec (way * 0.610) 0.581 (end - 0.104) + n * 0.107
+    let tall = 0.054 - 0.011 * a * a
+    out := corner self (at - n * 0.056 - y * tall) (y * (-1.0)) 0.0 0.0 trim
+    out := corner self (at - n * 0.008 - y * tall) (n - y * 1.7) 0.0 0.0 trim
+    out := corner self (at - y * (tall - 0.007)) (n - y * 0.13) 0.0 0.0 trim
+    out := corner self (at + y * (tall - 0.007)) (n + y * 0.13) 0.0 0.0 trim
+    out := corner self (at - n * 0.008 + y * tall) (n + y * 1.7) 0.0 0.0 trim
+    out := corner self (at - n * 0.056 + y * tall) y 0.0 0.0 trim
+  out := weave self first 13 6 (way > 0.0)
+  let along = end - 0.174
+  let h = 0.585
+  let inset = coach.across car h along
+  let slope = (coach.across car h (along - 0.088) - coach.across car h (along + 0.088)) / 0.176
+  let n = (vec way 0.0 slope).normalized
+  let right = y.cross n
+  let p = vec (way * inset) h along - n * 0.011
+  out := shape.oriented self p right y 0.113 0.045 0.015 0.010 0.0 4 trim
+  out := shape.oriented self (p + n * 0.016) right y 0.104 0.035 0.004 0.008 0.0 4 seal
+  out := shape.oriented self (p + n * 0.020) right y 0.100 0.032 0.006 0.008 0.0 4 amber
+  let screw = p + n * 0.026 + right * (way * 0.079)
+  out := rod self screw (screw + n * 0.001) 0.0045 0.0 8 chrome
+  return out
+
+func scoop (out: own Shape) -> (end: F32): Shape =>
+  let mouth = vec 0.0 0.267 (end - 0.018)
+  out := shape.tapered self (mouth - z * 0.014) 0.497 0.084 0.041 0.034 (-0.27) trim
+  out := shape.tapered self (mouth + z * 0.025) 0.479 0.069 0.006 0.023 (-0.27) grille
+  for i in 0u32..9u32:
+    let k = U32.to_f32 i * 0.25 - 1.0
+    let at = mouth + vec (k * 0.109 * 4.0) 0.0 0.031
+    out := shape.box self at (x * 0.006) (vec (k * 0.017) 0.069 0.0) (z * 0.009) seal
+  out := rounded self (mouth + z * 0.030) 0.477 0.004 0.006 0.004 seal
+  for way in #[-1.0,1.0]:
+    let port = vec (way * 0.608) 0.263 (end - 0.056)
+    out := rounded self port 0.074 0.053 0.032 0.022 trim
+    out := rounded self (port + z * 0.034) 0.059 0.039 0.006 0.014 grille
+    out := rounded self (port + z * 0.038) 0.057 0.004 0.006 0.003 seal
+  return out
+
+pub func front (out: own Shape) -> (car: Chassis) -> (offset: F32) -> (h: F32): Shape =>
+  let end = car.length * 0.5
+  let face = vec 0.0 0.581 (end - 0.024)
+  out := rounded self face 0.619 0.055 0.025 0.021 seal
+  out := rounded self (face + z * 0.022) 0.518 0.051 0.006 0.009 grille
+  for i in 0u32..4u32:
+    let at = face + vec 0.0 ((U32.to_f32 i - 1.5) * 0.024) 0.029
+    out := rounded self at 0.533 0.003 0.009 0.002 trim
+  // The badge and parking lamps sit in the bumper intake, below the
+  // dark strip in front of the lifting lamps.
+  out := mouldings.bumper self car 1.0
+  let shelf = vec 0.0 0.452 (end + 0.006)
+  out := rounded self shelf 0.632 0.046 0.017 0.011 trim
+  out := rounded self (shelf + z * 0.016) 0.413 0.040 0.006 0.007 grille
+  for i in 0u32..15u32:
+    let dx = U32.to_f32 i * 0.055 - 0.385
+    out := block self (shelf + vec dx 0.0 0.023) 0.003 0.039 0.004 trim
+  out := rounded self (shelf + z * 0.028) 0.127 0.033 0.007 0.007 seal
+  out := block self (shelf + z * 0.036) 0.111 0.024 0.002 badge
+  for way in #[-1.0,1.0]:
+    let corner = shelf + x * (way * 0.519)
+    out := rounded self (corner + z * 0.013) 0.101 0.042 0.010 0.009 seal
+    out := rounded self (corner + z * 0.022) 0.095 0.037 0.005 0.008 graphite
+    out := rounded self (corner + vec (way * 0.036) 0.0 0.028) 0.057 0.034 0.006 0.007 amber
+    out := rounded self (corner + vec (way * (-0.058)) 0.0 0.028) 0.034 0.034 0.006 0.006 clear
+    out := corner_light self car way
+    out := bucket self car (vec (way * offset) h (end - 0.151))
+  out := scoop self end
+  let plate = vec 0.0 0.301 (end + 0.039)
+  out := rounded self plate 0.184 0.092 0.029 0.014 trim
+  return rounded out (plate + z * 0.029) 0.165 0.082 0.004 0.009 (stuff 0xe6e1d4 0.38 0.12 shape.plate 0.0)
+
+// The red and amber prisms continue around the corner as one moulding.
+// Each horizontal section has its own rolled edge and dark separator.
+func turn (out: own Shape) -> (way: F32) -> (end: F32) -> (h: F32) -> (half: F32) -> (depth: F32) -> (made: Stuff): Shape =>
+  let first = out.count
+  let r = 0.145
+  let dark = made.trait == trim.trait
+  let bevel = if dark then 0.009 else 0.003
+  let recess = if dark then 0.064 else 0.012
+  for i in 0u32..18u32:
+    let k = U32.to_f32 (min 16 i)
+    let (a,b) = sin_cos (k * 0.09817477)
+    let n = vec (way * a) 0.0 (0.0 - b)
+    let point = vec (way * 0.616) h (end + r + (if i == 17 then 0.055 else 0.0)) + n * (r + depth)
+    let u = U32.to_f32 i / 17.0
+    out := corner self (point - n * recess - y * half) (y * (-1.0)) u 0.0 made
+    out := corner self (point - n * bevel - y * half) (n - y) u 0.0 made
+    out := corner self (point - y * (half - bevel)) (n - y * 0.11) u 0.07 made
+    out := corner self (point + y * (half - bevel)) (n + y * 0.11) u 0.93 made
+    out := corner self (point - n * bevel + y * half) (n + y) u 1.0 made
+    out := corner self (point - n * recess + y * half) y u 1.0 made
+  out := weave self first 18 6 (way < 0.0)
+  let a = first + 17 * 6
+  for i in 1u32..5u32:
+    out := if way > 0.0 then shape.triangle self a (a + i + 1) (a + i) else shape.triangle self a (a + i) (a + i + 1)
+  return out
+
+pub func rear (out: own Shape) -> (end: F32) -> (h: F32): Shape =>
+  let red = stuff 0xee2211 0.12 0.0 shape.tail 1.0
+  let ruby = stuff 0x911609 0.16 0.0 shape.tail 0.55
+  let reverse = stuff 0xb5b7bd 0.16 0.2 shape.tail 0.0
+  let inset = vec 0.0 (h - 0.013) (end + 0.020)
+  out := rounded self inset 0.622 0.111 0.025 0.016 trim
+  out := rounded self (inset - z * 0.022) 0.245 0.098 0.010 0.024 seal
+  for way in #[-1.0,1.0]:
+    let middle = vec (way * 0.423) h (end - 0.006)
+    out := rounded self middle 0.195 0.086 0.012 0.011 seal
+    out := rounded self (middle - z * 0.011) 0.191 0.074 0.009 0.009 red
+    out := turn self way end (h - 0.013) 0.111 0.005 trim
+    out := turn self way end h 0.084 0.018 seal
+    out := turn self way end (h + 0.045) 0.029 0.026 ruby
+    out := turn self way end (h - 0.003) 0.016 0.026 amber
+    out := turn self way end (h - 0.050) 0.024 0.026 ruby
+    let pane = middle - z * 0.021
+    out := block self (pane + y * 0.015) 0.192 0.003 0.003 trim
+    out := block self (pane - y * 0.022) 0.192 0.003 0.003 trim
+    out := block self (pane - x * (way * 0.064) - y * 0.004) 0.055 0.017 0.003 reverse
+    out := block self (pane + x * (way * 0.149) - y * 0.004) 0.043 0.017 0.003 amber
+    out := block self (pane + x * (way * 0.009)) 0.002 0.074 0.003 trim
+  let lock = vec 0.0 (h + 0.177) (end + 0.035)
+  out := rod self lock (lock - z * 0.023) 0.015 0.014 16 chrome
+  out := rod self (lock - z * 0.023) (lock - z * 0.024) 0.011 0.0 16 graphite
+  out := block self (lock - z * 0.025) 0.002 0.007 0.001 shade
+  return out
