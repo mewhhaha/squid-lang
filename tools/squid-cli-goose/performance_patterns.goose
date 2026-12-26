@@ -67,13 +67,6 @@ fn imported(all: const Word[:], alias: Text, path: Text) -> bool {
     return false;
 }
 
-fn ends_argument(w: const Word[:], end: i64) -> bool {
-    if end >= w.len { return true; }
-    if one_of(w[end].text,". [") { return false; }
-    return w[end].tag == tok::comment || w[end].line != w[end-1].line ||
-           one_of(w[end].text,") ] , } + - * == != < > <= >= then else :");
-}
-
 // A helper must have a concrete, non-owning parameter and scalar result.
 // Never infer a borrow from a call name or from whether a copy compiles.
 fn reader(all: const Word[:], name: Text, element: Text, traversal: bool = false) -> bool {
@@ -88,7 +81,7 @@ fn reader(all: const Word[:], name: Text, element: Text, traversal: bool = false
             var found = false;
             for k in i+13..all.len {
                 let t = all[k];
-                if t.line != all[k-1].line && t.indent == 0 { break; }
+                if t.starts_statement && t.indent == 0 { break; }
                 if one_of(t.text,"@spark @par_reduce @par_spark fork func handler use do") { return false; }
                 if one_of(t.text,"let for") && at(all,k+1) == arg { return false; }
                 if t.text == "for" && at(all,k+2) == "in" && at(all,k+3) == arg &&
@@ -137,7 +130,7 @@ fn duplicate_reduction(all: const Word[:], owner: Subject, w: const Word[:], bod
 // inputs, effects and the first possible trap.
 fn scan_candidate(all: const Word[:], owner: Subject, w: const Word[:], i: i64, probes: Probe[>..]&) {
     let input = owner.input;
-    if w[i].indent == 0 || w[i-1].line == w[i].line || at(w,i+2) != "in" { return; }
+    if w[i].indent == 0 || !w[i].starts_statement || at(w,i+2) != "in" { return; }
     for t in w[..i] {
         if t.tag != tok::comment && t.indent > 0 && t.indent < w[i].indent { return; }
     }
@@ -185,7 +178,7 @@ fn concat_candidate(owner: Subject, w: const Word[:], i: i64, probes: Probe[>..]
     else if at(w,first) != "self" || at(w,first+1) != "." || at(w,first+2) != "concat" { return; }
     if at(w,array) != "#" || at(w,array+1) != "[" || at(w,array+2) != w[i+1].text ||
        at(w,array+3) != "]" || at(w,array+4) != "return" || at(w,array+5) != acc ||
-       w[array+4].indent != w[i].indent || w[array+4].line == w[array+3].line { return; }
+       w[array+4].indent != w[i].indent || !w[array+4].starts_statement { return; }
     var p = site(owner,Pattern.Concat,w,first,array+4);
     p.argument = w[i+1].text;
     probes.push(p);
@@ -234,7 +227,7 @@ fn scalar_index(w: const Word[:], open: i64) -> bool {
 // A named temporary must be a complete statement and used solely for
 // scalar reads or direct traversal. Even a single escape disqualifies it.
 fn read_only(w: const Word[:], index: i64, end: i64, element: Text) -> bool {
-    if at(w,index-1) != "=" || end >= w.len || w[end].line == w[end-1].line ||
+    if at(w,index-1) != "=" || end >= w.len || !w[end].starts_statement ||
        w[end].indent != w[index].indent { return false; }
     var binding = index-3;
     if at(w,index-2) == "]" && at(w,index-3) == element && at(w,index-4) == "[" &&
@@ -467,7 +460,7 @@ fn stream_reader(all: const Word[:], name: Text) -> bool {
            at(all,i+8) != ")" || at(all,i+9) != ":" || at(all,i+10) != "[" ||
            at(all,i+11) != "U32" || at(all,i+12) != "]" || at(all,i+13) != "=>" { return false; }
         for k in i+14..all.len {
-            if all[k].line != all[k-1].line && all[k].indent == 0 { break; }
+            if all[k].starts_statement && all[k].indent == 0 { break; }
             if one_of(all[k].text,"@par_reduce @par_spark @spark fork spark use handler own") { return false; }
         }
         return true;
@@ -500,7 +493,7 @@ fn generated_range(all: const Word[:], owner: Subject, body: const Word[:], prob
         end = 11;
     }
     let local = body[1].text;
-    if local == owner.input || body[end].line == body[end-1].line ||
+    if local == owner.input || !body[end].starts_statement ||
        body[end].indent != body[0].indent { return false; }
     var seen = false;
     for i in end..body.len {

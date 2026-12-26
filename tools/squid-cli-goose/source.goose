@@ -11,6 +11,7 @@ type Text = const u8[:];
 struct Word {
     text: Text,
     tag: u32,
+    starts_statement: bool,
     start: i64,
     end: i64,
     line: i64,
@@ -38,6 +39,7 @@ fn scan(s: Text, words: Word[>..]&, layout: u32[>..]&) -> bool {
     var line = 0;
     var base = 0;
     var indent = 0;
+    var statement = true;
     while i < tokens.len || c < comments.len {
         var t = tok::Token {0, 0, 0};
         if c < comments.len && (i == tokens.len || comments[c].start < tokens[i].start) {
@@ -47,6 +49,8 @@ fn scan(s: Text, words: Word[>..]&, layout: u32[>..]&) -> bool {
             t = tokens[i];
             i++;
             layout.push(t.tag);
+            // The lexer suppresses newlines inside groups and continuations.
+            if t.tag == tok::newline { statement = true; }
         }
         if t.start == t.end || t.tag == tok::newline || t.tag == tok::dedent || t.tag == tok::indent { continue; }
         while pos < t.start {
@@ -54,7 +58,8 @@ fn scan(s: Text, words: Word[>..]&, layout: u32[>..]&) -> bool {
             pos++;
         }
         if words.len == 0 || words[words.len-1].line != line { indent = pos - base; }
-        words.push(Word {s[t.start..t.end], t.tag, t.start as i64, t.end as i64, line, pos-base, indent});
+        words.push(Word {s[t.start..t.end],t.tag,statement,t.start as i64,t.end as i64,line,pos-base,indent});
+        if t.tag != tok::comment { statement = false; }
     }
     return status == squid_error::Error.none && errors.len == 0;
 }
@@ -98,6 +103,21 @@ fn overrides_builtins(w: const Word[:]) -> bool {
 fn at(w: const Word[:], i: i64) -> Text {
     if i < 0 || i >= w.len { return ""; }
     return w[i].text;
+}
+
+// A physical line can end halfway through a lambda or branch, even at
+// the same indentation inside a group. Trust the compiler's layout tokens.
+fn expression_end(w: const Word[:], end: i64, operators: Text = "") -> bool {
+    if end < 0 || end > w.len { return false; }
+    var next = end;
+    while next < w.len && w[next].tag == tok::comment { next++; }
+    return next == w.len || w[next].starts_statement ||
+           one_of(w[next].text,") ] , } : then else") || one_of(w[next].text,operators);
+}
+
+// A selector, index or curried application can change the argument.
+fn ends_argument(w: const Word[:], end: i64) -> bool {
+    return expression_end(w,end,"+ - * / % == != < > <= >= and or |>");
 }
 
 fn row_end(w: const Word[:], i: i64) -> i64 {

@@ -118,7 +118,7 @@ fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, 
     var probes: Probe[>..] = [];
     var start = 0;
     for t,i in w {
-        if i > 0 && t.indent == 0 && t.line != w[i-1].line && t.tag != tok::comment {
+        if i > 0 && t.indent == 0 && t.starts_statement && t.tag != tok::comment {
             candidate(s,w,w[start..i],probes);
             start = i;
         }

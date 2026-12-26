@@ -434,6 +434,12 @@ push loop to `collect` requires review of iteration and allocation traps.
 It stays out of quick fixes and Fix All. Storage intrinsics can carry
 bounds proofs that a method call loses, so those updates also stay manual.
 
+The lexer tells the linter where statements end. A line ending in
+`func x => x` may continue with `+ 3` or `|> inc`, even after a comment.
+Only the complete identity function can become `identity`. This check
+also keeps a continued operand such as `n == n` followed by `+ 1` from
+triggering a self-comparison diagnostic.
+
 Comparing a value with `true` does not prove that the value is a Boolean.
 A type can implement `Flag.eq` with a `Bool` argument. Simplifying this
 comparison requires a Boolean annotation or a binding to a Boolean literal.

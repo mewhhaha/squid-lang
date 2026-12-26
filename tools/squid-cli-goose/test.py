@@ -1616,6 +1616,77 @@ io size (xs: #[U32]): U32 => (Array.slice xs 1 5).length
             issue, = json.loads(cli("lint", candidate, "--json"))
             self.assertEqual(issue["code"], "UNUSED_IMPORT")
 
+    def test_logical_lines_bound_lambdas_and_operands(self):
+        # The multiplication is inside parentheses, so even equal indentation
+        # does not end the lambda. Only the two complete lambdas are editable.
+        src = """func inc (x: U32): U32 => x + 1
+
+io run (n: U32): U32 =>
+  let add = func x => x
+    // The operator belongs to the function body.
+    + 3
+  let scale = (func _ => 2u32
+  * 3)
+  let piped = func x => x
+    |> inc
+  let one = func _ => 1u32
+  let plain = func x => x
+  let v = add n
+  v := self
+    + scale n
+  return v + piped n + one n + plain n
+
+io projected (xs: #[U32]): U32 =>
+  let r = { values: xs }
+  return @array.length r.values
+
+io compare (n: U32): Bool =>
+  return n == n
+    + 1
+
+io nonempty (xs: #[U32]): Bool =>
+  return xs.length > 0
+    + 1
+
+io left (n: U32): Bool =>
+  return 3 +
+    n == n
+
+func negate (x: Bool): Bool => not x
+
+io bool_arg (flag: Bool): Bool =>
+  return negate
+    flag == false
+
+io literal (): U32 =>
+  return @copy 1u32
+    |> inc
+"""
+        args = [("run", "4"), ("projected", "[3]"), ("projected", "[]"),
+                ("compare", "17"), ("nonempty", "[3]"), ("left", "3"),
+                ("bool_arg", "true"), ("bool_arg", "false"), ("literal", "()")]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+
+            def outputs():
+                return [cli("run", path, name, value).strip() for name, value in args]
+
+            path.write_text(src)
+            expected = ["23", "1", "0", "false", "false", "false", "true", "false", "2"]
+            self.assertEqual(outputs(), expected)
+            reports = json.loads(cli("lint", "--json", "--simplify", path))
+            self.assertEqual(path.read_text(), src)
+            self.assertEqual([(r["line"], r["code"]) for r in reports],
+                             [(11, "PREFER_PRELUDE"), (12, "PREFER_PRELUDE")])
+            fixed, edits = fix_all(path, src)
+            self.assertEqual(edits, 2)
+            self.assertEqual(fixed, src.replace("func _ => 1u32", "always 1u32")
+                             .replace("let plain = func x => x", "let plain = identity"))
+            path.write_text(fixed)
+            cli("check", path)
+            self.assertEqual(outputs(), expected)
+            self.assertEqual(fix_all(path, fixed), (fixed, 0))
+
     def test_fix_all_preserves_branch_boundaries_and_lazy_arithmetic(self):
         src = """io fallback (n: U32): U32 =>
   let option = if n == 0 then $Just 7u32 else $Nothing

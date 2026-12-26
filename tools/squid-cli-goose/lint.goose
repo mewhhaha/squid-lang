@@ -20,12 +20,6 @@ fn scalar(t: Word) -> bool {
     return t.tag == tok::integer || t.tag == tok::float || one_of(t.text,"true false");
 }
 
-fn redundant_copy(row: const Word[:]) -> bool {
-    // A nested copy or array literal may allocate, trap or be moved.
-    return row.len >= 2 && scalar(row[1]) &&
-           (row.len == 2 || one_of(at(row,2),", ) ] }") || row[2].tag == tok::comment);
-}
-
 // A selector may invoke a method. Shortening a view of box.values
 // would remove one evaluation of values, including its effects or traps.
 fn view_range(row: const Word[:]) -> i64,i64 {
@@ -74,11 +68,10 @@ fn boundary(t: Text) -> bool {
     return t.len == 0 || one_of(t,"( ) , : = := => [ ] { } |> if then else return and or not break");
 }
 
-// Never apply a partial rewrite to an argument with a selector or index.
-// Parenthesize nested receiver expressions when necessary.
+// The caller checked the argument boundary. Parenthesize a nested
+// replacement so it cannot change the surrounding application.
 fn intrinsic_fix(row: const Word[:], first: i64, end: i64, replacement: Text) -> u8[>..] {
     let after = at(row,end);
-    if one_of(after,". [") { return []; }
     if (first == 0 || one_of(at(row,first-1),"= := => return ( [ , if then else")) &&
        (end == row.len || row[end].tag == tok::comment || one_of(after,") ] , : then else")) { return str(replacement); }
     return str("(",replacement,")");
@@ -144,7 +137,8 @@ fn fixed_operand(before: const Word[:], arg: const Word[:], ns: Text) -> bool {
         let explicit = at(before,i+1) == ":" && at(before,i+2) == ns &&
                        (param || (local && at(before,i+3) == "="));
         let literal = local && ns == "Bool" && at(before,i+1) == "=" &&
-                      one_of(at(before,i+2),"true false") && row_end(before,i) == i+3;
+                      one_of(at(before,i+2),"true false") && row_end(before,i) == i+3 &&
+                      expression_end(before,i+3);
         if !explicit && !literal { return false; }
         typed = true;
         scope = t.indent;
@@ -215,17 +209,6 @@ fn array_or_float(w: const Word[:], before: const Word[:], name: Text) -> bool,b
         }
     }
     return array,floating;
-}
-
-// A closing delimiter or the end of the statement must immediately
-// follow the branch. "else false and x" is not a literal false branch.
-fn complete_branch(w: const Word[:], end: i64) -> bool {
-    if end >= w.len || one_of(w[end].text,") ] , } : then else") { return true; }
-    let prev = w[end-1];
-    var next = end;
-    while next < w.len && w[next].tag == tok::comment { next++; }
-    return next == w.len || (w[next].line > prev.line && w[next].indent <= prev.indent &&
-           !one_of(w[next].text,"and or |> . + - * / % & ^ | == != < > <= >="));
 }
 
 // A case can transfer an owned payload where the prelude helper only
@@ -538,9 +521,11 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                          "`. Check ownership and bounds proofs before using `self.",op,"`"));
                 } else if a == "@array.fill" {
                     emit(t.start,t.end,"RAW_INTRINSIC","Avoid raw intrinsic `@array.fill` in non-library code; use prelude `Array.create`",false,"Array.create");
-                } else if one_of(a,"@array.length @storage.length") && i+1 < row.len && row[i+1].tag == tok::identifier {
+                } else if one_of(a,"@array.length @storage.length") && i+1 < row.len && row[i+1].tag == tok::identifier &&
+                          ends_argument(w,end-row.len+i+2) {
                     emit(t.start,row[i+1].end,"RAW_INTRINSIC",str("Avoid raw intrinsic `",a,"` in non-library code; use `",b,".length`"),false,intrinsic_fix(row,i,i+2,str(b,".length")));
-                } else if a == "@array.get" && i+2 < row.len && simple(row[i+1]) && simple(row[i+2]) {
+                } else if a == "@array.get" && i+2 < row.len && simple(row[i+1]) && simple(row[i+2]) &&
+                          ends_argument(w,end-row.len+i+3) {
                     emit(t.start,row[i+2].end,"RAW_INTRINSIC",str("Avoid raw intrinsic `",a,"` in non-library code; use `",b,".at ",c,"`"),false,intrinsic_fix(row,i,i+3,str(b,".at ",c)));
                 }
             }
@@ -548,7 +533,8 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                alias_for(w[decl..end-row.len+i],row,i) && can_introduce(c) {
                 emit(t.start,row[i+2].end,"PREFER_PRELUDE",str("Prefer prelude `",c,"` over `",a,".",c,"`"),true,c);
             }
-            if !prelude && a == "func" && c == "=>" && i+3 < row.len && (i+4 == row.len || one_of(at(row,i+4),") ] , }")) {
+            if !prelude && a == "func" && c == "=>" && i+3 < row.len &&
+               expression_end(w,end-row.len+i+4) {
                 if row[i+3].text == b && b != "_" && row[i+1].tag == tok::identifier && can_introduce("identity") {
                     emit(t.start,row[i+3].end,"PREFER_PRELUDE",str("Prefer prelude `identity` over `func ",b," => ",b,"`"),true,"identity");
                 } else if b == "_" && scalar(row[i+3]) && can_introduce("always") {
@@ -563,7 +549,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 if simple(row[i+1]) && simple(row[i+2]) { then++; }
                 if at(row,then) == "then" && one_of(at(row,then+1),"true false") && at(row,then+2) == "else" &&
                    one_of(at(row,then+3),"true false") && row[then+1].text != row[then+3].text &&
-                   complete_branch(w,end-row.len+then+4) {
+                   expression_end(w,end-row.len+then+4) {
                     let cond = s[row[i+1].start..row[then-1].end];
                     let yes = row[then+1].text;
                     let no = row[then+3].text;
@@ -610,7 +596,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 // which floating-point value survives a tie or NaN.
                 if one_of(c,"< >") && at(row,i+4) == "then" && at(row,i+6) == "else" &&
                    i+7 < row.len && simple(row[i+1]) && simple(row[i+3]) && row[i+5].text == b &&
-                   row[i+7].text == row[i+3].text && complete_branch(w,end-row.len+i+8) && !prelude {
+                   row[i+7].text == row[i+3].text && expression_end(w,end-row.len+i+8) && !prelude {
                     let helper = if c == "<" { "min" } else { "max" };
                     if can_introduce(helper) {
                         let repl = str(helper," ",b," ",row[i+3].text);
@@ -622,7 +608,9 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 emit(t.start,t.end,"UNFINISHED_TODO","Replace `@todo` with an implementation before this branch runs");
             } else if a == "if" && prev != "#" && one_of(b,"true false") && one_of(c,": then") {
                 emit(row[i+1].start,row[i+1].end,"CONSTANT_CONDITION",str("Condition is always `",b,"` (dead branch)"));
-            } else if a == "@copy" && redundant_copy(row[i..]) {
+            } else if a == "@copy" && i+1 < row.len && scalar(row[i+1]) &&
+                      expression_end(w,end-row.len+i+2) {
+                // A nested copy or array literal may allocate, trap or be moved.
                 emit(t.start,row[i+1].start,"REDUNDANT_COPY","Remove the redundant `@copy`",true);
             } else if a == "&" && (i == 0 || row[i-1].end < t.start || one_of(prev,"( [ , = =>")) {
                 let left,right = view_range(row[i..]);
@@ -660,14 +648,18 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                         emit(row[i+1].start,row[i+1].end,"UNUSED_IN_PLACE_UPDATE","In-place update loop (`for ... := in ...:`) never rebinds any element binding; use `for ... in ...:` for read-only iteration");
                     }
                 }
-                if c == a && one_of(b,"== != <= >= < >") && boundary(prev) && boundary(at(row,i+3)) {
+                // On a continued line the receiver can itself be the last
+                // argument of a call or the right operand of an addition.
+                let start_operand = i > 0 || t.starts_statement;
+                if start_operand && c == a && one_of(b,"== != <= >= < >") && boundary(prev) && boundary(at(row,i+3)) &&
+                   (i+3 < row.len || expression_end(w,end)) {
                     let _,floating = array_or_float(w,w[decl..end-row.len+i],a);
                     if !floating {
                         emit(t.start,row[i+2].end,"SELF_COMPARISON",str("Suspicious self-comparison `",a," ",b," ",a,"`"));
                     }
                 }
-                if b == "." && c == "length" && one_of(at(row,i+3),"== != >") && at(row,i+4) == "0" &&
-                   boundary(prev) && boundary(at(row,i+5)) {
+                if start_operand && b == "." && c == "length" && one_of(at(row,i+3),"== != >") && at(row,i+4) == "0" &&
+                   boundary(prev) && boundary(at(row,i+5)) && (i+5 < row.len || expression_end(w,end)) {
                     let array,_ = array_or_float(w,w[decl..end-row.len+i],a);
                     if array && !referenced(w[decl..end-row.len+i],"is_empty",0) {
                         let op = row[i+3].text;
@@ -687,14 +679,14 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                         emit(t.start,t.end,"UNUSED_PARAMETER",str("Unused parameter `",a,"` (prefix with `_",a,"` to silence)"));
                     }
                 }
-                if b == ":=" && c == "self" && i+3 == row.len {
+                if b == ":=" && c == "self" && i+3 == row.len && expression_end(w,end) {
                     emit(t.start,row[i+2].end,"REDUNDANT_SELF_REBIND","This rebind leaves the value unchanged");
                 }
                 // Associated equality can take a Bool as the right operand
                 // even if the left operand is a user-defined type.
-                if (b == "==" || b == "!=") && one_of(c,"true false") &&
+                if start_operand && (b == "==" || b == "!=") && one_of(c,"true false") &&
                    (i == 0 || one_of(prev,"return if ( => = and or")) &&
-                   (i+3 == row.len || one_of(at(row,i+3),": ) then and or")) &&
+                   ((i+3 == row.len && expression_end(w,end)) || one_of(at(row,i+3),": ) then and or")) &&
                    fixed_operand(w[decl..end-row.len+i],row[i..],"Bool") {
                     let neg = (b == "==") != (c == "true");
                     let replacement = if neg { str("not ",a) } else { str(a) };
