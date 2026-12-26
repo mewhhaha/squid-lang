@@ -699,6 +699,29 @@ io traverse (xs: #[U32]): U32 =>
             cli("check", path)
             self.assertEqual(self.findings(path), [])
 
+    @unittest.skipUnless(os.name == "posix", "uses a compiler launch counter")
+    def test_one_session_per_matching_file(self):
+        compiler = os.getenv("SQUIDC_BIN")
+        if not compiler:
+            path = ROOT / "compiler-goose/build/squidc-goose"
+            compiler = str(path if path.is_file() else path.with_name("squidc-goose-dev"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            counter = root / "launches"
+            proxy = root / "compiler"
+            proxy.write_text('#!/bin/sh\necho "$1" >> "$LAUNCHES"\nexec "$REAL_SQUIDC" "$@"\n')
+            proxy.chmod(0o755)
+            app = root / "main.sq"
+            app.write_text("io x (xs: #[U32]): U32 => (@copy xs).length + xs.copy.length\n")
+            clean = root / "clean.sq"
+            clean.write_text("io y (xs: #[U32]): U32 => xs.length\n")
+            with patch.dict(os.environ, SQUIDC_BIN=str(proxy), REAL_SQUIDC=compiler,
+                            LAUNCHES=str(counter)):
+                self.assertEqual(self.findings(root, "--no-performance"), [])
+                self.assertFalse(counter.exists())
+                self.assertEqual(len(self.findings(root)), 2)
+                self.assertEqual(counter.read_text().splitlines(), ["serve-project"])
+
     def test_simplify_keeps_allocations_and_rechecks_scalars(self):
         src = """io value (xs: #[U32]): U32 =>
   let tmp = @copy (@copy xs)

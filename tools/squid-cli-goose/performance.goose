@@ -1,7 +1,6 @@
 // Confirm a candidate against two checked builds. No fixes are published:
 // removing an allocation can change heap exhaustion and trap order.
 import std;
-import json;
 import source;
 import project;
 import generators;
@@ -164,27 +163,13 @@ fn candidate(all: const Word[:], w: const Word[:], probes: Probe[>..]&) {
     }
 }
 
-// Use the same overlay protocol as the CLI's virtual sources. Never run
-// user generators, execute guest code or replace files to test a suggestion.
-fn compile_probe(path: Text, source: Text, wasm: u8[>..]&) -> bool {
-    var args: u8[:][>..] = [];
-    var cmd = str(tool("SQUIDC_BIN","squidc"),"\0serve-project\0");
-    project_defaults(cmd,path,args,"serve-project");
-    let id = open_channel(cmd,1);
-    if id == 0 { return false; }
+// Send the complete source on each request. Earlier alternatives never
+// become the source for a subsequent comparison, even after a rejection.
+fn compile_probe(session: OverlaySession&, path: Text, source: Text, wasm: u8[>..]&) -> bool {
     var meta: u8[>..] = [];
     let overlay = [Generated {path,"","","",0,source.len}];
-    let ok = project_exchange(id,path,args,true,overlay,source,meta,wasm);
-    let _ = wait_process(id,2);
-    close_process(id);
-    if !ok { return false; }
-    var nodes: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
-    let result,_ = json::parse(meta,nodes,decoded);
-    let success,valid = json::as_bool(json::member(result,"success"));
-    if !valid { return false; }
-    if !success { wasm.resize(0); }
-    return true;
+    if !project_exchange(session,true,overlay,source,meta,wasm) { return false; }
+    return session.success == (wasm.len > 0);
 }
 
 // Require a unique named body with a matching typed ABI. Skip imported
@@ -257,8 +242,23 @@ fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, 
     candidate(w,w[start..],probes);
     if probes.len == 0 { return true; }
     let entry = absolute(path);
+    var args: u8[:][>..] = [];
+    var cmd = str(tool("SQUIDC_BIN","squidc"),"\0serve-project\0");
+    project_defaults(cmd,entry,args,"serve-project");
+    let id = open_channel(cmd,1);
+    if id == 0 { return false; }
+    var session = OverlaySession {id,..};
+    let ok = open_overlay(session,entry,args) &&
+             check_probes(session,entry,s,probes,issues,messages);
+    let _ = wait_process(id,2);
+    close_process(id);
+    return ok;
+}
+
+fn check_probes(session: OverlaySession&, entry: Text, s: Text, probes: const Probe[:],
+                issues: Issue[>..]&, messages: u8[>..]&) -> bool {
     var original: u8[>..] = [];
-    if !compile_probe(entry,s,original) { return false; }
+    if !compile_probe(session,entry,s,original) { return false; }
     if original.len == 0 { return true; }
     for p in probes {
         var before = BodyCost {..};
@@ -283,7 +283,7 @@ fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, 
             alt = str(s[..p.start],replacement,s[p.end..]);
         }
         var changed: u8[>..] = [];
-        if !compile_probe(entry,alt,changed) { return false; }
+        if !compile_probe(session,entry,alt,changed) { return false; }
         var after = BodyCost {..};
         if !cost_of(changed,p,after) { continue; }
         var code: Text = "";

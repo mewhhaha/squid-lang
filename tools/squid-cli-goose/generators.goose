@@ -196,8 +196,14 @@ fn source_diagnostic(issue: json::Node&, files: const Generated[:], payload: Tex
         ",\"endLine\":",last,",\"endCol\":",stop,"}",extra,"}\n");
 }
 
-fn project_exchange(id: i64, entry: Text, args: u8[:][:], build: bool, files: const Generated[:],
-                    payload: Text, response_meta: u8[>..]&, wasm: u8[>..]&) -> bool {
+// A build commits one revision only on success. A check or failed
+// alternative leaves the previous revision live for the next overlay.
+struct OverlaySession {
+    id: i64, seq: i64 = 1, revision: i64 = 0, success: bool = false, epoch: u8[>..] = [],
+}
+
+fn open_overlay(session: OverlaySession&, entry: Text, args: u8[:][:]) -> bool {
+    let id = session.id;
     var frame: u8[>..] = [];
     if !read_frame(id,frame,5000) { return false; }
     var nodes: json::Node[>..] = [];
@@ -211,19 +217,33 @@ fn project_exchange(id: i64, entry: Text, args: u8[:][:], build: bool, files: co
     var strings: u8[>..] = [];
     let opened,_ = json::parse(answer,tree,strings);
     if string_field(opened,"kind") != "open" || int_field(opened,"id") != 1 { return false; }
-    let epoch = string_field(opened,"epoch");
+    let rev,valid = json::as_i64(json::member(opened,"revision"));
+    session.epoch.append(string_field(opened,"epoch"));
+    return valid && rev == 0 && session.epoch.len > 0;
+}
+
+fn project_exchange(session: OverlaySession&, build: bool, files: const Generated[:],
+                    payload: Text, response_meta: u8[>..]&, wasm: u8[>..]&) -> bool {
+    session.seq++;
     let kind = if build { "build" } else { "check" };
-    var req = str("{\"id\":2,\"epoch\":",quote(epoch),",\"kind\":",quote(kind),",\"revision\":0,\"sources\":[");
+    var req = str("{\"id\":",session.seq,",\"epoch\":",quote(session.epoch),",\"kind\":",quote(kind),
+                  ",\"revision\":",session.revision,",\"sources\":[");
     for file,i in files {
         if i > 0 { req.push(','); }
         format(req,"{\"path\":",quote(file.path),",\"start\":",file.start,",\"length\":",file.end-file.start,",\"deleted\":false}");
     }
     req.append("]}");
-    if !write_frame(id,req,payload) || !read_frame_data(id,response_meta,wasm,120000) { return false; }
+    if !write_frame(session.id,req,payload) || !read_frame_data(session.id,response_meta,wasm,120000) { return false; }
     var rn: json::Node[>..] = [];
     var rd: u8[>..] = [];
     let res,_ = json::parse(response_meta,rn,rd);
-    return string_field(res,"kind") == kind && int_field(res,"id") == 2 && string_field(res,"epoch") == epoch;
+    let success,valid = json::as_bool(json::member(res,"success"));
+    let rev,number = json::as_i64(json::member(res,"revision"));
+    if !valid || !number || string_field(res,"kind") != kind || int_field(res,"id") != session.seq ||
+       string_field(res,"epoch") != session.epoch[..] { return false; }
+    if build && success { session.revision++; }
+    session.success = success;
+    return rev == session.revision;
 }
 
 // -1 leaves unconfigured projects on the ordinary CLI compiler path.
@@ -261,7 +281,9 @@ fn generated_project(action: Text, entry: Text, dest: Text, args: u8[:][:], extr
     if id == 0 { return fail("Cannot open compiler session for generated source"); }
     var response_meta: u8[>..] = [];
     var wasm: u8[>..] = [];
-    let ok = project_exchange(id,absolute(entry),args,build,files,payload,response_meta,wasm);
+    var session = OverlaySession {id,..};
+    let ok = open_overlay(session,absolute(entry),args) &&
+             project_exchange(session,build,files,payload,response_meta,wasm);
     let _ = wait_process(id,2);
     let saved = save_log(id,log);
     close_process(id);
@@ -270,8 +292,7 @@ fn generated_project(action: Text, entry: Text, dest: Text, args: u8[:][:], extr
     var tree: json::Node[>..] = [];
     var strings: u8[>..] = [];
     let result,_ = json::parse(response_meta,tree,strings);
-    let success,valid = json::as_bool(json::member(result,"success"));
-    if !valid { return fail("Missing compiler success status"); }
+    let success = session.success;
     let diagnostics = json::member(result,"diagnostics");
     if diagnostics {
         var issue = diagnostics.first;
