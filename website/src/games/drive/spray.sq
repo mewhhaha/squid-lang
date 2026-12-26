@@ -14,6 +14,7 @@ const water: F32 = 4.0
 const flint: F32 = 5.0
 const vapour: F32 = 6.0
 const oil: F32 = 7.0
+const leaf: F32 = 8.0
 const limit: U32 = 1856
 
 type Particle is data = $Particle {
@@ -23,11 +24,11 @@ type Particle is data = $Particle {
 }
 
 pub type Wake is data = $Wake {
-  particles: #[Particle], serial: U32, pulse: U32, fraction: #[F32],
+  particles: #[Particle], serial: U32, pulse: U32, wind: U32, fraction: #[F32],
 }
 
 pub func clear (seed: U32): Wake => $Wake {
-  particles: #[], serial: seed, pulse: seed, fraction: Array.create 60 0.0,
+  particles: #[], serial: seed, pulse: seed, wind: seed, fraction: Array.create 72 0.0,
 }
 
 pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake =>
@@ -38,7 +39,30 @@ pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake 
       q.was := p.p
       q.age := self + dt
       q.size := self + p.grow * dt
-      if p.kind >= vapour:
+      if p.kind == leaf:
+        if not p.bounced:
+          // Drag depends on the area across the wind. The wake's
+          // upward flow dies away and the leaf flutters to the road.
+          let rate = 7.5 + p.seed * 7.0
+          let phase = p.seed * 52.3 + q.age * rate
+          let (s,c) = sin_cos phase
+          q.angle := 1.26 * s + 0.27 * sin (phase * 0.39)
+          let air = 3.2 + 3.5 * c * c
+          let lift = (2.9 + 1.8 * p.seed) * fade 4.3 q.age
+          let drift = vec (0.47 + 1.69 * s) (lift - 9.81 / air) (1.84 * c)
+          q.v := drift + (p.v - drift) * fade air dt
+          q.p := self + (p.v + q.v) * (dt * 0.5)
+          let hit = circuit.locate_near road p.index q.p.x q.p.z
+          q.index := hit.index
+          let ground = circuit.height road hit + 0.012
+          if q.p.y < ground:
+            q.p.y := ground
+            q.v := vec 0.0 0.0 0.0
+            q.bounced := true
+            q.life := min self (q.age + 0.43)
+        else:
+          q.angle := self * fade 29.0 dt
+      else if p.kind >= vapour:
         // Buoyant gas rapidly loses momentum to the surrounding air.
         let curl = sin (p.angle + p.age * 4.1)
         let rise = vec (0.33 + 0.25 * curl) (0.40 + 0.14 * p.seed) (0.13 * curl)
@@ -172,12 +196,48 @@ pub func wheel (wake: own Wake) -> (car: Car) -> (tyre: Wheel) -> (k: U32) -> (f
         })
   return wake
 
+// Loose leaves lift in the wake just behind the rear tyres. Keep a
+// separate generator and a fractional count for each side. The denser
+// verge and a drier surface both increase the chance of lifting one.
+pub func stir (wake: own Wake) -> (car: Car) -> (tyre: Wheel) -> (k: U32) -> (foot: Vec3) -> (ahead: Vec3) -> (left: Vec3) -> (patch: F32) -> (dt: F32): Wake =>
+  let speed = car.speed
+  if speed <= 5.0 or tyre.load < 120.0 or k % 4 < 2:
+    return wake
+  let slot = 60 + (k / 4) * 2 + k % 2
+  let bed = 1.0 - smoothstep 0.27 0.50 patch
+  let wind = smoothstep 5.0 21.0 speed
+  let loose = 0.005 + 0.156 * bed + 0.38 * tyre.turf
+  let rate = (1.0 - 0.88 * tyre.water) * loose * speed * wind
+  let amount = at wake.fraction slot + dt * rate
+  if slot < wake.fraction.length:
+    wake.fraction[slot] := amount - floor amount
+  let velocity = vec car.vx car.vy car.vz
+  let side = if k % 2 == 0 then 1.0 else -1.0
+  let way = if velocity.dot ahead > 0.0 then 1.0 else -1.0
+  for j in 0..F32.to_u32 amount:
+    if wake.particles.length < limit - 224:
+      let id = wake.wind
+      wake.wind := self + 1
+      let salt = chance id 33
+      let span = chance id 34
+      let toss = chance id 35
+      let age = (amount - U32.to_f32 j - 1.0) / rate
+      let side_step = side * (0.065 + 0.15 * salt)
+      let v = velocity * (0.22 + 0.26 * salt) + left * (side * (2.1 * span + 1.4 * wind))
+        + vec 0.0 (1.5 + wind * (0.57 + 3.17 * toss)) 0.0
+      let p = foot + left * side_step - ahead * (way * 0.12) + vec 0.0 0.065 0.0 + (v - velocity) * age
+      wake.particles := self.push ($Particle {
+        p, was: p, v, size: 0.035 + 0.044 * span, kind: leaf, opacity: 0.97, angle: 0.0,
+        seed: salt, age, grow: 0.0, life: 2.71, index: car.spot.index, bounced: false,
+      })
+  return wake
+
 pub func describe (wake: Wake): #[F32] =>
   let out: #[F32] = Array.with_capacity (wake.particles.length * 12)
   for p in wake.particles:
     let t = p.age / p.life
-    let alpha = if p.kind >= vapour then (1.0 - t) * (1.0 - t) else if p.kind < clod then min 1.0 (t * 15.0) * (1.0 - t) * (1.0 - t) else 1.0 - smoothstep 0.72 1.0 t
-    out := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,t, p.v.x,p.v.y,p.v.z,p.seed]
+    let alpha = if p.kind == leaf then smoothstep 0.0 0.40 (p.life - p.age) else if p.kind >= vapour then (1.0 - t) * (1.0 - t) else if p.kind < clod then min 1.0 (t * 15.0) * (1.0 - t) * (1.0 - t) else 1.0 - smoothstep 0.72 1.0 t
+    out := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,if p.kind == leaf then p.age else t, p.v.x,p.v.y,p.v.z,p.seed]
   return out
 
 // Keep the crossing in car space. The screen turns and pitches between

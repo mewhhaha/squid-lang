@@ -544,7 +544,7 @@ assert(Math.abs(released[24]) < 0.003);
 assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
 assert(longestArc > 0.15);
 assert.equal(matched, 450);
-assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7]));
+assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]));
 assert(tracks > 100);
 assert.equal(frame(0, 512).intercom, -1);
 assert.equal(frame().intercom, -1);
@@ -593,5 +593,5 @@ assert.equal(late(32, 0.1).cockpit, 0);
 assert.equal(late(32, 0.1).cockpit, 0);
 assert.equal(late(32, 0.1).cockpit, 1);
 console.log(
-  "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
+  "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
 );

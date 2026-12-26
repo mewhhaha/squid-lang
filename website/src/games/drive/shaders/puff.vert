@@ -6,6 +6,7 @@ layout(location = 1) in vec4 b;
 layout(location = 2) in vec4 velocity;
 uniform vec3 right;
 uniform vec3 up;
+uniform sampler2DArrayShadow shadows;
 out vec2 spot;
 out vec4 puff;
 out vec3 at;
@@ -42,6 +43,26 @@ void main() {
   }
   at = center + (right*q.x+up*q.y)*radius;
   shape = vec3(stretch,area,velocity.w);
+  if (b.x > 7.5) {
+    // The thin blade can turn edge on, even when the camera moves.
+    // Pitch comes from the same flutter that changes the drag force.
+    float yaw = velocity.w * 39.0 + (velocity.w-0.5) * 7.4 * (1.0-exp(-b.w*2.7));
+    vec3 wide = vec3(cos(yaw),0,sin(yaw));
+    vec3 stem = vec3(-wide.z*k,s,wide.x*k);
+    vec3 normal = cross(stem,wide);
+    at = center + (wide*(c.x*0.62) + stem*c.y) * radius;
+    float distance_to_eye = length(center);
+    float exposed = 1.0;
+    for (int ring=0;ring<2;ring++) {
+      vec3 pos = (sun_lens[ring] * vec4(center+sun.xyz*0.03,1)).xyz*0.5+0.5;
+      if (sun_coverage(ring,pos,distance_to_eye)>0.3) {
+        exposed = texture(shadows,vec4(pos.xy,float(ring),pos.z));
+        break;
+      }
+    }
+    shape.xy = vec2(abs(normal.y),abs(dot(sun.xyz,normal))*exposed);
+    puff.y *= 1.0-smoothstep(21.0,40.0,distance_to_eye);
+  }
   // Light the suspended water from either side. Brake filaments put a
   // faint red pool into the wake immediately behind the rear wheels.
   vec3 light = vec3(0);

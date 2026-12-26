@@ -487,6 +487,9 @@ func mess (state: own State) -> (dt: F32): State =>
         let ahead = t.ahead * c + t.left * s
         let left = t.left * c - t.ahead * s
         state.wake := wake.wheel self car tyre key foot ahead left dt
+        if n >= 2 and car.speed > 5.0:
+          let patch = land.cover bed.along bed.left
+          state.wake := wake.stir self car tyre key foot ahead left patch dt
         // Every contact has its own chain of marks. A chain stops at
         // recovery or lift-off. An overwritten ring entry is never reused.
         let slip = smoothstep 0.33 1.34 tyre.slip

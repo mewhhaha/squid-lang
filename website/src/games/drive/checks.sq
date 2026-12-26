@@ -368,3 +368,51 @@ func check_exhaust (): Unit ! { test.Test } =>
   return ()
 
 io test_exhaust (): test.Report => test.run check_exhaust
+
+func check_leaves (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let car = motion.put road 0.0 0.0 1.0 (fleet.spec fleet.trueno)
+  let foot = vec car.x car.y car.z
+  let ahead = vec 0.0 0.0 1.0
+  let left = vec 1.0 0.0 0.0
+  let stationary = spray.stir (spray.clear 75) car car.c 2 foot ahead left 0.1 1.0
+  use test.eq "no wake at rest" 0u32 stationary.particles.length
+  car.vz := 25.0
+  let flooded = @copy car.c
+  flooded.water := 1.0
+  let verge = @copy car.c
+  verge.turf := 1.0
+  for hz in #[20u32, 60u32, 120u32]:
+    let wake = spray.clear 75
+    let bare = spray.clear 75
+    let wet = spray.clear 75
+    let grass = spray.clear 75
+    let dt = 1.0 / U32.to_f32 hz
+    for _ in 0..hz:
+      wake := spray.stir self car car.c 2 foot ahead left 0.1 dt
+      bare := spray.stir self car car.c 2 foot ahead left 0.9 dt
+      wet := spray.stir self car flooded 2 foot ahead left 0.1 dt
+      grass := spray.stir self car verge 2 foot ahead left 0.1 dt
+    use test.eq "loose leaf count" 4u32 wake.particles.length
+    use test.eq "bare patch" 0u32 bare.particles.length
+    use test.eq "water pins leaves down" 0u32 wet.particles.length
+    use test.eq "thicker verge" 13u32 grass.particles.length
+    use test.eq "independent gravel" 75u32 wake.serial
+    use test.eq "independent exhaust" 75u32 wake.pulse
+    for _ in 0..hz / 5:
+      wake := spray.advance self road dt
+    let flying = spray.describe wake
+    use test.eq "leaves airborne" 48u32 flying.length
+    for k in 0..flying.length / 12:
+      let i = k * 12
+      if i + 10 < flying.length:
+        use test.eq "leaf stream" 8.0 flying[i+4]
+        use test.holds "lift" (flying[i+1] > foot.y + 0.17)
+        use test.holds "flutter" (abs flying[i+6] <= 1.54)
+        use test.holds "wind drag" (abs flying[i+10] < 9.0)
+    for _ in 0..hz * 2:
+      wake := spray.advance self road dt
+    use test.eq "settled on road" 0u32 wake.particles.length
+  return ()
+
+io test_leaves (): test.Report => test.run check_leaves
