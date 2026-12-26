@@ -27,7 +27,12 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   let classic = car.id == fleet.trabant or car.id == fleet.escort
   let coupe = car.id == fleet.trueno
   let tips = car.id == fleet.trabant
-  let height = if coupe then (if sign > 0.0 then 0.439 else 0.457) else if tips then 0.407 else if classic then 0.389 else 0.355
+  let height = case car.id of
+    0 => if sign > 0.0 then 0.439 else 0.457
+    4 => if sign > 0.0 then 0.419 else 0.457
+    5 => 0.407
+    3 => 0.389
+    _ => 0.355
   let gap = end - car.wheelbase * 0.5 - car.radius - 0.091
   let until = if classic then min gap 0.32 else if coupe then gap else min gap 0.427
   return $Bar {
@@ -103,7 +108,11 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32): Shape =>
     out := sweep self bar sign 0.064 0.009 0.019 0.031 0.010 black
     out := sweep self bar sign 0.018 0.002 0.028 0.013 0.005 enamel
     return sweep out bar sign (-0.065) 0.002 0.007 0.012 0.005 black
-  let gti = car.id == fleet.golf or car.id == fleet.peugeot
+  let gti = car.id == fleet.golf
+  if car.id == fleet.peugeot:
+    out := sweep self bar sign 0.0 0.0 0.062 0.078 0.015 rubber
+    out := sweep self bar sign 0.0 0.004 0.013 0.021 0.004 black
+    return sweep out bar sign 0.0 0.008 0.0065 0.011 0.003 red
   out := sweep self bar sign 0.0 0.0 (if gti then 0.079 else 0.064) 0.079 0.018 rubber
   out := sweep self bar sign 0.003 0.006 0.025 0.022 0.008 black
   return sweep out bar sign 0.006 0.009 (if gti then 0.007 else 0.005) 0.011 0.003 (if gti then red else chrome)
@@ -138,8 +147,8 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
   let coupe = car.id == fleet.trueno
   let gti = car.id == fleet.peugeot or car.id == fleet.golf
   let inside = car.wheelbase * 0.5 - car.radius - 0.057
-  let centre = if coupe then 0.509 else 0.456
-  let lean = if coupe then -0.011 else 0.014
+  let centre = if coupe then 0.509 else if car.id == fleet.peugeot then 0.438 else 0.456
+  let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.012 else 0.014
   let left = 0.0 - inside
   let right = inside
   let h = hinge - 0.046
@@ -156,12 +165,51 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
         out := rail self car way a b 0.013 0.007 (centre - 0.037) lean enamel
   return out
 
+// Local frame of the lamp. The amber corners at the front of the
+// 205 lean with the main beam and narrow towards the bonnet.
+pub type Turn is data = $Turn {
+  pivot: Vec3, outwards: Vec3, rise: Vec3, front: Vec3, radius: F32, flare: F32,
+}
+
+pub func rear_corner (pivot: Vec3) -> (way: F32) -> (radius: F32): Turn =>
+  return $Turn { pivot, outwards: vec way 0.0 0.0, rise: up, front: vec 0.0 0.0 (-1.0), radius, flare: 0.0 }
+
+// The red and amber prisms continue around the corner as one moulding.
+// Each horizontal section has its own rolled edge and dark separator.
+pub func lens (out: own Shape) -> (bend: Turn) -> (over: F32) -> (dark: Bool) -> (half: F32) -> (depth: F32) -> (made: Stuff): Shape =>
+  let first = out.count
+  let y = bend.rise
+  let reverse = (bend.outwards.cross y).dot bend.front > 0.0
+  let bevel = if dark then 0.009 else 0.003
+  let recess = if dark then min 0.064 (bend.radius * 0.77) else 0.012
+  for i in 0u32..18u32:
+    let k = U32.to_f32 (min 16 i)
+    let (a,b) = sin_cos (k * 0.09817477)
+    let radial = bend.outwards * a + bend.front * b
+    let tilt = if i == 17 then bend.flare else if i == 16 then 0.5 * bend.flare else 0.0
+    let facing = radial + bend.front * tilt
+    let n = facing - y * ((facing.dot y) / (y.dot y))
+    let reach = bend.outwards * bend.flare - bend.front
+    let point = bend.pivot + reach * (if i == 17 then over else 0.0) + radial * (bend.radius + depth)
+    let u = U32.to_f32 i / 17.0
+    out := corner self (point - n * recess - y * half) (y * (-1.0)) u 0.0 made
+    out := corner self (point - n * bevel - y * half) (n - y) u 0.0 made
+    out := corner self (point - y * (half - bevel)) (n - y * 0.11) u 0.07 made
+    out := corner self (point + y * (half - bevel)) (n + y * 0.11) u 0.93 made
+    out := corner self (point - n * bevel + y * half) (n + y) u 1.0 made
+    out := corner self (point - n * recess + y * half) y u 1.0 made
+  out := weave self first 18 6 reverse
+  let a = first + 17 * 6
+  for i in 1u32..5u32:
+    out := if not reverse then shape.triangle self a (a + i + 1) (a + i) else shape.triangle self a (a + i) (a + i + 1)
+  return out
+
 // A doubled recovery strap loops below a steel clevis. Its anchor
 // follows the bumper on the higher saloons and on the low hatches.
 pub func tow (out: own Shape) -> (car: Chassis): Shape =>
   let bar = bend car (-1.0)
   let level = bar.height - (if car.id == fleet.trueno then 0.121 else 0.075)
-  let p = vec (-0.363) level (0.014 - bar.nose)
+  let p = vec (if car.id == fleet.peugeot then -0.544 else -0.363) level (0.014 - bar.nose)
   let x = vec 1.0 0.0 0.0
   let z = vec 0.0 0.0 1.0
   let grip = stuff 0x585956 0.45 0.71 shape.plain 0.77

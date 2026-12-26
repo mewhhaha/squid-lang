@@ -229,8 +229,11 @@ follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/compan
 See the side view of the three-door on pages 6–7, the raised lamps on
 8–9 and the hatch on 15. The lights stay raised throughout the stage.
 The short roof, rounded quarter glass and two side inserts of the 205
-follow the white car on the first spread of the 1985 brochure. These
-proportions and trim details are visual estimates.
+follow the white car on the first spread of the 1985 brochure.
+[peugeot.sq](peugeot.sq) builds the sloped main lamps, painted grille
+and separate yellow driving lights. The rear glass ends above a sloping
+hatch, a ribbed insert and early wraparound amber lights. The number
+plates are fictional. Proportions and trim details are visual estimates.
 
 [crew.sq](crew.sq) builds a helmeted driver and animated steering assembly
 for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms

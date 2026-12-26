@@ -16,22 +16,25 @@ const trim = stuff 0x1c1c1e 0.45 0.0 shape.plain 0.72
 // Where the glass meets the roof and the belt line. The four corners
 // describe a fastback, a short hatch or a three-box saloon.
 pub type Profile is data = $Profile {
-  nose: F32, waist: F32, tail: F32,
+  nose: F32, waist: F32, tail: F32, drop: F32,
   sill_z: F32, screen_z: F32, roof_z: F32, hatch_z: F32, narrow: F32,
 }
 
 pub func profile (id: U32): Profile => case id of
-  1 => $Profile { nose: 0.742, waist: 0.826, tail: 0.859, sill_z: 0.87, screen_z: 0.22, roof_z: -0.97, hatch_z: -1.53, narrow: 0.641 }
-  2 => $Profile { nose: 0.745, waist: 0.849, tail: 0.865, sill_z: 0.94, screen_z: 0.32, roof_z: -1.52, hatch_z: -1.89, narrow: 0.667 }
-  3 => $Profile { nose: 0.756, waist: 0.805, tail: 0.813, sill_z: 0.83, screen_z: 0.23, roof_z: -0.86, hatch_z: -1.39, narrow: 0.618 }
-  4 => $Profile { nose: 0.689, waist: 0.787, tail: 0.864, sill_z: 1.01, screen_z: 0.19, roof_z: -1.021, hatch_z: -1.762, narrow: 0.638 }
-  5 => $Profile { nose: 0.767, waist: 0.863, tail: 0.885, sill_z: 0.66, screen_z: 0.34, roof_z: -0.96, hatch_z: -1.30, narrow: 0.641 }
-  _ => $Profile { nose: 0.671, waist: 0.773, tail: 0.889, sill_z: 0.97, screen_z: 0.192, roof_z: -0.833, hatch_z: -1.966, narrow: 0.621 }
+  1 => $Profile { nose: 0.742, waist: 0.826, tail: 0.859, drop: 0.0, sill_z: 0.87, screen_z: 0.22, roof_z: -0.97, hatch_z: -1.53, narrow: 0.641 }
+  2 => $Profile { nose: 0.745, waist: 0.849, tail: 0.865, drop: 0.0, sill_z: 0.94, screen_z: 0.32, roof_z: -1.52, hatch_z: -1.89, narrow: 0.667 }
+  3 => $Profile { nose: 0.756, waist: 0.805, tail: 0.813, drop: 0.0, sill_z: 0.83, screen_z: 0.23, roof_z: -0.86, hatch_z: -1.39, narrow: 0.618 }
+  4 => $Profile { nose: 0.689, waist: 0.787, tail: 0.864, drop: 0.162, sill_z: 1.01, screen_z: 0.19, roof_z: -1.021, hatch_z: -1.637, narrow: 0.638 }
+  5 => $Profile { nose: 0.767, waist: 0.863, tail: 0.885, drop: 0.0, sill_z: 0.66, screen_z: 0.34, roof_z: -0.96, hatch_z: -1.30, narrow: 0.641 }
+  _ => $Profile { nose: 0.671, waist: 0.773, tail: 0.889, drop: 0.0, sill_z: 0.97, screen_z: 0.192, roof_z: -0.833, hatch_z: -1.966, narrow: 0.621 }
 
 pub func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
   // The door skin terminates at the lower edge of the side glass.
   let t = clamp 0.0 1.0 ((p.sill_z - z) / (p.sill_z - p.hatch_z))
-  let belt = lerp p.waist p.tail t
+  // The early 205's hatch continues below the glass and meets
+  // the top edge of the ribbed panel between the lamps.
+  let deck = if p.drop > 0.0 then p.drop * smoothstep (0.0 - p.hatch_z) (end - margin) (0.0 - z) else 0.0
+  let belt = lerp p.waist p.tail t - deck
   return lerp belt p.nose (smoothstep p.sill_z end z)
 
 // Line of maximum breadth, radius of the rolled shoulder, tuck under
