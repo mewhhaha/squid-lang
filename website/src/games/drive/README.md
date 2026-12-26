@@ -513,6 +513,13 @@ motion and mud by volume, with a 7.2 mm limit on footprint radius.
 Each 16 mm cell indexes every bead inside it. A growing drop checks
 neighbouring cells until it stops touching other drops.
 
+On contact, impact speed normal to the screen determines how far the
+water spreads. The incoming diameter and Weber number give an estimated
+maximum radius, with tangential velocity displacing the crest along the
+glass. The [broken rim](shaders/impact.frag) distorts the scene until the
+water retracts or the wiper reaches it. The smaller drops thrown off a
+raindrop come from its volume. The transient sheet is a visual approximation.
+
 The rubber sweeps two arcs, gathering water on the leading edges. Each contact
 can leave a short, thinning trail of water and dirt along the blade's
 path until the return stroke wipes it away. The renderer sums the heights

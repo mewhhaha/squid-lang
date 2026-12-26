@@ -1255,3 +1255,32 @@ func check_grips (): Unit ! { test.Test } =>
   return ()
 
 io test_grips (): test.Report => test.run check_grips
+
+func check_impacts (): Unit ! { test.Test } =>
+  let (a,b) = body.front_glass (fleet.spec fleet.trueno)
+  let sheet = rain.dimensions a b
+  let d = bead 3.8
+  let slow = rain.strike d 0.0 sheet 0.0
+  let hit = rain.strike d 24.0 sheet 0.0
+  let slide = rain.strike d 24.0 sheet (-5.0)
+  use test.holds "impact spreads and flattens" (slow.radius > d.r and hit.radius > slow.radius and hit.height < 1.9)
+  use test.holds "gravity along the rake" (slow.v < 0.0 and hit.v > 0.0)
+  use test.holds "tangential approach" (hit.u == 0.0 and slide.u < 0.0)
+  let calm = still_air sheet 0.0
+  let glass = rain.empty 191
+  glass.last := 0.1
+  glass := rain.splash self 0.1 95.0 415.0 0.9 false
+  use test.eq "one spreading rim" 1u32 glass.crowns.length
+  glass := rain.step self 0.14 0.04 0.0 calm 0.0 0.0 0.0 sheet
+  use test.eq "rim lasts more than one frame" 8u32 (rain.impacts glass).length
+  glass := rain.step self 0.34 0.04 0.0 calm 0.0 0.0 0.0 sheet
+  use test.eq "sheet collapsed" 0u32 glass.crowns.length
+  use test.holds "water remains after breakup" (glass.beads.length > 4)
+  // Place a fresh impact in the swept sector, then move the blades.
+  glass.blade := -0.5
+  glass := rain.splash self 0.34 345.0 359.0 0.8 true
+  glass := rain.step self 0.38 0.04 0.0 calm 0.0 0.0 0.855 sheet
+  use test.eq "wiper removes splash" 0u32 glass.crowns.length
+  return ()
+
+io test_impacts (): test.Report => test.run check_impacts

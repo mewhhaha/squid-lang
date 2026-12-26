@@ -43,12 +43,49 @@ pub type Drop is data = $Drop {
   // Vector back up the trail left by the moving bead.
   tx: F32, ty: F32, silt: F32, birth: F32, life: F32, seed: F32, carried: Bool,
 }
+// The first few milliseconds of a strike are almost flat. A jagged
+// rim propagates through the wet film, retracts and breaks apart.
+// Keep this short-lived footprint in glass coordinates after the
+// mobile water leaves it, or until a blade crosses its centre.
+pub type Crown is data = $Crown {
+  x: F32, y: F32, radius: F32, height: F32,
+  u: F32, v: F32, mark: F32, born: F32, life: F32,
+}
+const crown_limit: U32 = 256
+
+pub func impacts (screen: Screen): #[F32] =>
+  let out: #[F32] = Array.with_capacity (screen.crowns.length*8)
+  for hit in screen.crowns:
+    let phase = clamp 0.0 1.0 ((screen.last - hit.born) / hit.life)
+    out := self.extend #[hit.x, hit.y, hit.radius, hit.height, hit.u, hit.v, hit.mark, phase]
+  return out
+
+// Weber number based on speed normal to the pane. Use the incident
+// diameter of a ball with the same volume as the resting cap, in mm.
+// Below the flattening point, D is very close to 1.23 times r.
+pub func strike (drop: Drop) -> (speed: F32) -> (sheet: Glass) -> (drift: F32): Crown =>
+  let r = drop.r
+  let diameter = if r <= 3.393 then 1.229*r else 4.17 + (r-3.393)*(0.79-0.017*(r-3.393))
+  let falling = min 9.0 (3.4+1.54*diameter)
+  let into = max 0.0 (speed*sheet.rise - falling*sheet.run)
+  let along = 0.0 - speed*sheet.run - falling*sheet.rise
+  let weber = into*into*diameter / 0.072
+  let spread = min 8.7 (1.13 * sqrt (sqrt weber))
+  let radius = max (r*1.41) (0.5*diameter*spread)
+  let scale = 0.67 / max 1.0 (into + sqrt (drift*drift+along*along))
+  let vigor = smoothstep 160.0 8800.0 weber
+  return $Crown {
+    x: drop.x, y: drop.y, radius,
+    height: min 1.15 (r * (0.137+0.077*vigor)), u: drift*scale, v: along*scale,
+    mark: drop.seed, born: drop.birth, life: 0.045 + 0.018*r,
+  }
+
 pub type Screen is data = $Screen {
-  beads: #[Drop], film: #[Streak], blade: F32, last: F32, carry: F32, next: U32, settled: Bool,
+  beads: #[Drop], crowns: #[Crown], film: #[Streak], blade: F32, last: F32, carry: F32, next: U32, settled: Bool,
 }
 
 pub func empty (seed: U32): Screen => $Screen {
-  beads: #[], film: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed, settled: false,
+  beads: #[], crowns: #[], film: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed, settled: false,
 }
 
 // Successive showers, blown across the whole valley. Use world metres
@@ -115,6 +152,14 @@ func splat (i: U32) -> (time: F32) -> (first: Bool) -> (surface: Glass): Drop =>
 pub func splash (glass: own Screen) -> (time: F32) -> (x: F32) -> (y: F32) -> (amount: F32) -> (dirt: Bool): Screen =>
   glass.settled := false
   let count = F32.to_u32 (4.0 + 51.0 * amount * amount)
+  if glass.crowns.length < crown_limit:
+    let seed = chance glass.next 12
+    glass.crowns := self.push ($Crown {
+      x, y, radius: 11.0+62.0*amount, height: 0.53+1.24*amount,
+      u: (seed-0.5)*0.32, v: 0.23*amount,
+      mark: if dirt then -0.75-0.25*seed else seed, born: time-0.008,
+      life: 0.082+0.13*amount,
+    })
   let pin = 0u32
   for j in 0..count:
     let i = glass.next + j
@@ -360,16 +405,70 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
   glass.carry := self + dt * rate
   let add = F32.to_u32 glass.carry + (if first then F32.to_u32 (1520.0 * area * (0.42 + 0.58 * fall)) else 0)
   glass.carry := self - floor self
+  let strikes: #[Crown] = Array.with_capacity crown_limit
+  if not first:
+    for ring in glass.crowns:
+      if time < ring.born + ring.life and time >= ring.born:
+        let one = swept (ring.x - pivot_x true) (ring.y - pivot_y true) old_s old_c s c near_arm
+        let two = swept (ring.x - pivot_x false) (ring.y - pivot_y false) old_s old_c s c far_arm
+        if not one and not two:
+          strikes := self.push ring
   let already = if first then 0u32 else glass.beads.length
-  let out: #[Drop] = Array.with_capacity (already + add)
-  let links: #[U32] = Array.with_capacity (already + add)
+  if first:
+    glass.beads := Array.with_capacity add
+  // Recover the direction of the crosswind at impact from the shear
+  // pressure. A broadside slide throws the leading edge sideways.
+  let air = sqrt (forces.air_x*forces.air_x+forces.air_y*forces.air_y)
+  let drift = forces.air_x / max 0.1 (0.31*sqrt (0.6125*air))
+  for j in 0..add:
+    let k = glass.next + j
+    let d = splat k time first surface
+    if not first:
+      d.birth := time - chance k 12 * dt
+      if d.r > 2.18 and strikes.length < crown_limit:
+        let ring = strike d speed surface drift
+        let one = swept (d.x - pivot_x true) (d.y - pivot_y true) old_s old_c s c near_arm
+        let two = swept (d.x - pivot_x false) (d.y - pivot_y false) old_s old_c s c far_arm
+        if not one and not two:
+          strikes := self.push ring
+          // The torus sheds small drops. Subtract their volume from
+          // the central bead before handing everything to the solver.
+          let mass = volume d.r
+          let water = mass
+          let count = min 6u32 (F32.to_u32 (ring.radius * 0.33))
+          for n in 0..count:
+            let seed = chance (k*157 + n) 9
+            let a = d.seed + (U32.to_f32 n + seed*0.52)/U32.to_f32 count
+            let (sine,cosine) = sin_cos (a * 6.2831853)
+            let x = cosine + ring.u
+            let y = sine + ring.v
+            let reach = ring.radius * (0.47+0.19*seed)
+            let fling = ring.radius * (19.0+21.0*seed)
+            let r = 0.66 + (0.09+0.108*seed)*d.r
+            if water - volume r > 0.58*mass:
+              water := self - volume r
+              let small = $Drop {
+                x: d.x+x*reach, y: d.y+y*reach, r, seed, silt: 0.0,
+                vx: x*fling, vy: y*fling, tx: 0.0, ty: 0.0,
+                birth: d.birth, life: 0.34+seed*1.41, carried: false,
+              }
+              glass.beads := self.push small
+          d.r := combined water self
+          d.vx := ring.u * 220.0
+          d.vy := ring.v * 220.0
+    glass.beads := self.push d
+  glass.crowns := strikes
+  let size = glass.beads.length
+  let out: #[Drop] = Array.with_capacity size
+  let links: #[U32] = Array.with_capacity size
   let bins = Array.create (width * height) 0u32
-  let fresh: #[Drop] = Array.with_capacity (add + 384)
-  for i in 0..already + add:
-    let drop = if i < already and i < glass.beads.length then @copy glass.beads[i] else splat (glass.next + i - already) time first surface
+  let fresh: #[Drop] = Array.with_capacity (size-already + 384)
+  for i in 0..glass.beads.length:
+    let drop = @copy glass.beads[i]
     let x0 = drop.x
     let y0 = drop.y
-    let d = slide drop dt forces
+    let age = time - drop.birth
+    let d = slide drop (min dt (max 0.0 age)) forces
     let right = swept (d.x - pivot_x true) (d.y - pivot_y true) old_s old_c s c near_arm
     let hit = right or swept (d.x - pivot_x false) (d.y - pivot_y false) old_s old_c s c far_arm
     // Part of the water rides the leading edge and spills back onto

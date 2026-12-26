@@ -1,3 +1,5 @@
+import impactVertex from "./drive/shaders/impact.vert?raw";
+import impactFragment from "./drive/shaders/impact.frag?raw";
 import streakVertex from "./drive/shaders/streak.vert?raw";
 import streakFragment from "./drive/shaders/streak.frag?raw";
 import beadVertex from "./drive/shaders/bead.vert?raw";
@@ -83,6 +85,7 @@ const MOTOR = 15;
 const FILM = 16;
 const PRESSURE = 17;
 const SHEETS = 18;
+const IMPACTS = 19;
 const TUFT = 262;
 const PATCHES = 700;
 const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
@@ -477,6 +480,7 @@ class Painter {
       ["puffs", 1],
       ["drops", 1],
       ["film", 1],
+      ["impacts", 1],
       ["pressure", 1],
       ["sheets", 1],
       ["skids", 0],
@@ -816,7 +820,16 @@ class Painter {
   }
 
   loose(
-    name: "sheets" | "pressure" | "drops" | "film" | "puffs" | "skids" | "flat" | "instruments",
+    name:
+      | "sheets"
+      | "pressure"
+      | "drops"
+      | "film"
+      | "impacts"
+      | "puffs"
+      | "skids"
+      | "flat"
+      | "instruments",
     words: Uint32Array,
   ): void {
     const gl = this.#gl;
@@ -1875,6 +1888,8 @@ class Painter {
       gl.blendFunc(gl.ONE, gl.ONE);
       const film = this.#program("film", streakVertex, streakFragment);
       this.#drawLoose("film", film, gl.TRIANGLE_STRIP, true);
+      const impacts = this.#program("impacts", impactVertex, impactFragment);
+      this.#drawLoose("impacts", impacts, gl.TRIANGLE_STRIP, true);
       const beads = this.#program("beads", beadVertex, beadFragment);
       this.#drawLoose("drops", beads, gl.TRIANGLE_STRIP, true);
       gl.disable(gl.BLEND);
@@ -1972,6 +1987,7 @@ export const startDrive: Start = async (
       else if (kind === DROPS) painter.rain(body);
       else if (kind === PRESSURE) painter.pressure(body);
       else if (kind === SHEETS) painter.loose("sheets", body);
+      else if (kind === IMPACTS) painter.loose("impacts", body);
       else if (kind === FILM) painter.loose("film", body);
       else if (kind === CUES) {
         const cues = new Float32Array(body.buffer, body.byteOffset, body.length);
