@@ -83,7 +83,7 @@ struct CheckedGrow {
     entry: u32 = 0,
     depth: u32 = 0
 }
-let max_checked_views = 16;
+let max_checked_views = 64;
 struct CheckedView {
     slot: u32 = 0xffffffff,
     generation: u32 = 0,
@@ -174,6 +174,7 @@ struct ExtU32U64 {
 struct MutableOwner {
     slot: u32 = 0,
     generation: u32 = 0,
+    depth: u32 = 0,
 }
 struct LoopInvariant {
     bindings_end: u32 = 0,
@@ -373,7 +374,7 @@ struct Fn {
     const_u64_len: i64 = 0,
     ext_u32_u64: ExtU32U64[16] = [ExtU32U64 {}; 16],
     ext_u32_u64_len: i64 = 0,
-    known_mutable: MutableOwner[32] = [MutableOwner {}; 32],
+    known_mutable: MutableOwner[64] = [MutableOwner {}; 64],
     known_mutable_len: i64 = 0,
     invariants: LoopInvariant[8] = [LoopInvariant {}; 8],
     invariants_len: i64 = 0,
@@ -385,9 +386,9 @@ struct Fn {
     read_ramp_start: u32 = 0,
     read_ramp_step: u32 = 0,
     checked_range: CheckedRange = CheckedRange {},
-    checked_arrays: CheckedArray[16] = [CheckedArray {}; 16],
+    checked_arrays: CheckedArray[64] = [CheckedArray {}; 64],
     checked_arrays_len: i64 = 0,
-    checked_grows: CheckedGrow[8] = [CheckedGrow {}; 8],
+    checked_grows: CheckedGrow[64] = [CheckedGrow {}; 64],
     checked_grows_len: i64 = 0,
     checked_views: CheckedView[max_checked_views] = [CheckedView {}; max_checked_views],
     checked_views_len: i64 = 0,
@@ -398,11 +399,11 @@ struct Fn {
     view_mem_len: i64 = 0,
     checked_elems: CheckedElem[8] = [CheckedElem {}; 8],
     checked_elems_len: i64 = 0,
-    checked_field_vals: CheckedFieldVal[16] = [CheckedFieldVal {}; 16],
+    checked_field_vals: CheckedFieldVal[64] = [CheckedFieldVal {}; 64],
     checked_field_vals_len: i64 = 0,
-    checked_bounds: CheckedBound[32] = [CheckedBound {}; 32],
+    checked_bounds: CheckedBound[64] = [CheckedBound {}; 64],
     checked_bounds_len: i64 = 0,
-    checked_le: CheckedLeBound[16] = [CheckedLeBound {}; 16],
+    checked_le: CheckedLeBound[32] = [CheckedLeBound {}; 32],
     checked_le_len: i64 = 0,
     checked_ge_const: CheckedGeConst[16] = [CheckedGeConst {}; 16],
     checked_ge_const_len: i64 = 0,
@@ -410,7 +411,7 @@ struct Fn {
     checked_masks_len: i64 = 0,
     checked_adds: CheckedAdd[32] = [CheckedAdd {}; 32],
     checked_adds_len: i64 = 0,
-    checked_simd: CheckedSimdWindow[8] = [CheckedSimdWindow {}; 8],
+    checked_simd: CheckedSimdWindow[32] = [CheckedSimdWindow {}; 32],
     checked_simd_len: i64 = 0,
     checked_affines: CheckedAffineBound[16] = [CheckedAffineBound {}; 16],
     checked_affines_len: i64 = 0,
@@ -919,10 +920,16 @@ fn findCheckedMask(f: const Fn&, index: u32) -> i64 {
 fn recordDomainMask(g: const Generator&, f: Fn&, val: Val) {
     if val.len != 1 { return; }
     let loc = w(g, val, 0);
-    if isShadowWord(loc) || findCheckedMask(f, loc) >= 0 { return; }
-    let ok, _, hi, is_signed = g.types.domainBounds32(val.ty);
+    if isShadowWord(loc) { return; }
+    let ok, lo, hi, is_signed = g.types.domainBounds32(val.ty);
     if ok && !is_signed {
-        recordCheckedMask(f, loc, 0xffffffff, hi, true);
+        if findCheckedMask(f, loc) < 0 {
+            recordCheckedMask(f, loc, 0xffffffff, hi, true);
+        }
+        if lo >= 1 {
+            recordCheckedBound(f, 0xfffffffe, loc);
+            recordCheckedGeConst(f, loc, lo, 0, 0);
+        }
     }
 }
 fn recordCheckedAdd(f: Fn&, res: u32, base: u32, idx: u32, c: u32, neg: bool = false) {
@@ -939,7 +946,7 @@ fn findCheckedAdd(f: const Fn&, res: u32) -> i64 {
     return -1;
 }
 fn recordCheckedSimdWindow(f: Fn&, slot: u32, generation: u32, base_local: u32, idx_local: u32, min_delta: i32, max_end_delta: i32) {
-    if f.checked_simd_len >= 8 { return; }
+    if f.checked_simd_len >= 32 { return; }
     f.checked_simd[f.checked_simd_len] = CheckedSimdWindow { slot, generation, base_local, idx_local, min_delta, max_end_delta, f.depth };
     f.checked_simd_len += 1;
 }
@@ -1044,10 +1051,16 @@ fn knownMutable(g: const Generator&, f: const Fn&, owner: Val) -> bool {
     }
     return false;
 }
-fn recordMutable(g: const Generator&, f: Fn&, owner: Val) {
-    if !isMutableOwnerTag(tagOf(g, owner.ty)) || f.known_mutable_len >= 32 || knownMutable(g, f, owner) { return; }
-    f.known_mutable[f.known_mutable_len] = MutableOwner { w(g, owner, 0), w(g, owner, 1) };
+fn recordMutableAtDepth(g: const Generator&, f: Fn&, owner: Val, depth: u32) {
+    if !isMutableOwnerTag(tagOf(g, owner.ty)) || f.known_mutable_len >= 64 || knownMutable(g, f, owner) { return; }
+    f.known_mutable[f.known_mutable_len] = MutableOwner { w(g, owner, 0), w(g, owner, 1), depth };
     f.known_mutable_len += 1;
+}
+fn recordMutable(g: const Generator&, f: Fn&, owner: Val) {
+    recordMutableAtDepth(g, f, owner, 0);
+}
+fn recordMutableScoped(g: const Generator&, f: Fn&, owner: Val) {
+    recordMutableAtDepth(g, f, owner, f.depth);
 }
 
 fn hasFiniteF32(f: const Fn&, binding: u32) -> bool {
@@ -1228,6 +1241,17 @@ fn popCheckedArrays(f: Fn&, max_depth: u32) {
     while f.known_closures_len > 0 && f.known_closures[f.known_closures_len - 1].depth > max_depth {
         f.known_closures_len -= 1;
     }
+    if f.known_mutable_len != 0 {
+        var mout: i64 = 0;
+        for mi in 0..f.known_mutable_len {
+            let entry = f.known_mutable[mi];
+            if entry.depth == 0 || entry.depth <= max_depth {
+                f.known_mutable[mout] = entry;
+                mout += 1;
+            }
+        }
+        f.known_mutable_len = mout;
+    }
 }
 fn popCheckedArraysAt(f: Fn&, depth: u32) {
     while f.checked_arrays_len > 0 && f.checked_arrays[f.checked_arrays_len - 1].depth >= depth {
@@ -1280,6 +1304,17 @@ fn popCheckedArraysAt(f: Fn&, depth: u32) {
     }
     while f.known_closures_len > 0 && f.known_closures[f.known_closures_len - 1].depth >= depth {
         f.known_closures_len -= 1;
+    }
+    if f.known_mutable_len != 0 {
+        var mout: i64 = 0;
+        for mi in 0..f.known_mutable_len {
+            let entry = f.known_mutable[mi];
+            if entry.depth == 0 || entry.depth < depth {
+                f.known_mutable[mout] = entry;
+                mout += 1;
+            }
+        }
+        f.known_mutable_len = mout;
     }
 }
 fn findKnownClosure(f: const Fn&, fn_local: u32, env_local: u32) -> i64 {
@@ -1363,7 +1398,7 @@ fn findCheckedArray(f: const Fn&, slot: u32, generation: u32) -> i64 {
 }
 fn recordCheckedArrayAtDepth(f: Fn&, slot: u32, generation: u32, base: u32, length: u32, depth: u32) {
     if findCheckedArray(f, slot, generation) >= 0 { return; }
-    if f.checked_arrays_len >= 16 { return; }
+    if f.checked_arrays_len >= 64 { return; }
     f.checked_arrays[f.checked_arrays_len] = CheckedArray { slot: slot, generation: generation, base: base, length: length, depth: depth };
     f.checked_arrays_len += 1;
 }
@@ -1381,7 +1416,7 @@ fn findCheckedGrow(f: const Fn&, slot: u32, generation: u32) -> i64 {
 }
 fn recordCheckedGrow(f: Fn&, slot: u32, generation: u32, entry: u32) {
     if findCheckedGrow(f, slot, generation) >= 0 { return; }
-    if f.checked_grows_len >= 8 { return; }
+    if f.checked_grows_len >= 64 { return; }
     f.checked_grows[f.checked_grows_len] = CheckedGrow { slot: slot, generation: generation, entry: entry, depth: f.depth };
     f.checked_grows_len += 1;
 }
@@ -1718,7 +1753,7 @@ fn findCheckedFieldVal(f: const Fn&, ptr: u32, offset: u32, ty: Ty) -> i64 {
 }
 fn recordCheckedFieldVal(f: Fn&, ptr: u32, offset: u32, val: Val) {
     if findCheckedFieldVal(f, ptr, offset, val.ty) >= 0 { return; }
-    if f.checked_field_vals_len >= 16 { return; }
+    if f.checked_field_vals_len >= 64 { return; }
     f.checked_field_vals[f.checked_field_vals_len] = CheckedFieldVal { ptr: ptr, offset: offset, val: val, depth: f.depth };
     f.checked_field_vals_len += 1;
 }
@@ -1845,7 +1880,7 @@ fn findCheckedLe(f: const Fn&, a: u32, b: u32) -> i64 {
 }
 fn recordCheckedLe(f: Fn&, a: u32, b: u32) {
     if a == b || findCheckedLe(f, a, b) >= 0 { return; }
-    if f.checked_le_len >= 16 { return; }
+    if f.checked_le_len >= 32 { return; }
     f.checked_le[f.checked_le_len] = CheckedLeBound { a: a, b: b, depth: f.depth };
     f.checked_le_len += 1;
 }
@@ -1872,8 +1907,8 @@ fn provesUnsignedLe(f: const Fn&, a: u32, b: u32) -> bool {
     if a == b || findCheckedLe(f, a, b) >= 0 { return true; }
     if a == 0xffffffff || b == 0xffffffff || f.checked_le_len < 2 { return false; }
     // Monotone reachability in the live unsigned inequalities. Each of
-    // the 16 edges can fire once, including in cyclic packs.
-    var reached: u32[17] = [0; 17];
+    // the 32 edges can fire once, including in cyclic packs.
+    var reached: u32[33] = [0; 33];
     reached[0] = a;
     var queued: i64 = 1;
     var cursor: i64 = 0;
@@ -1922,7 +1957,7 @@ fn recordCheckedBoundSized(f: Fn&, index: u32, bound: u32, sized_len_ty: TId) {
         let entry = f.checked_bounds[i];
         if entry.index == index && entry.bound == bound && entry.sized_len_ty == sized_len_ty { return; }
     }
-    if f.checked_bounds_len >= 32 { return; }
+    if f.checked_bounds_len >= 64 { return; }
     f.checked_bounds[f.checked_bounds_len] = CheckedBound { index: index, bound: bound, sized_len_ty: sized_len_ty, depth: f.depth };
     f.checked_bounds_len += 1;
 }
@@ -1930,16 +1965,19 @@ fn recordCheckedBound(f: Fn&, index: u32, bound: u32) {
     if findCheckedBound(f, index, bound) >= 0 { return; }
     recordCheckedBoundSized(f, index, bound, 0);
 }
-fn invalidateCheckedContainers(f: Fn&) {
+fn invalidateCheckedArrayState(f: Fn&) {
     f.checked_arrays_len = 0;
     f.checked_views_len = 0;
     f.checked_elems_len = 0;
-    f.checked_field_vals_len = 0;
     f.checked_bounds_len = 0;
     f.checked_le_len = 0;
     f.checked_ge_const_len = 0;
     f.checked_affines_len = 0;
     f.checked_simd_len = 0;
+}
+fn invalidateCheckedContainers(f: Fn&) {
+    invalidateCheckedArrayState(f);
+    f.checked_field_vals_len = 0;
 }
 fn invalidateCheckedArrayVal(g: const Generator&, f: Fn&, value: Val) {
     if value.len == 0 { return; }
@@ -2272,6 +2310,7 @@ fn w(g: const Generator&, value: Val, at: i64) -> u32 { return g.s.words[value.s
 fn bindPut(g: Generator&, f: Fn&, binding: u32, value: Val) {
     g.s.vals.push(value);
     intmap::put(g.s.map_pool, f.bindings, binding, (g.s.vals.len - 1) as u32);
+    if g.types.isDomain(value.ty) { recordDomainMask(g, f, value); }
 }
 fn bindGet(g: const Generator&, f: const Fn&, binding: u32) -> Val, bool {
     let at, present = intmap::get(g.s.map_pool, f.bindings, binding);

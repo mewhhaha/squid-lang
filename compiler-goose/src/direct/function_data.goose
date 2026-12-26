@@ -1150,15 +1150,27 @@ recursive fn sharedFieldUpdate(g: Generator&, f: Fn&, id: u32, value: Val, cases
     if terr != Error.none { return neverVal(), terr; }
     lset(g, vtag);
     let exit = open(g, f, OP_block);
+    var covered: i64 = 0;
+    for case_at in 0..(cases.len as i64) {
+        let payload_ty = g.types.variant_payloads[cases.payloads + case_at];
+        if tagOf(g, payload_ty) == wasmty::Tag.record && g.types.findField(payload_ty, name) >= 0 { covered += 1; }
+    }
+    let all_covered = covered == (cases.len as i64) && covered > 0;
+    var emitted: i64 = 0;
     for case_at in 0..(cases.len as i64) {
         let tag = g.types.variant_tags[cases.tags + case_at];
         let payload_ty = g.types.variant_payloads[cases.payloads + case_at];
         if tagOf(g, payload_ty) != wasmty::Tag.record || g.types.findField(payload_ty, name) < 0 { continue; }
-        let next = open(g, f, OP_block);
-        lget(g, vtag);
-        i32Const(g, tag);
-        op(g, OP_i32_ne);
-        br(g, f, OP_br_if, next);
+        emitted += 1;
+        let is_final = all_covered && emitted == covered;
+        var next: u32 = 0;
+        if !is_final {
+            next = open(g, f, OP_block);
+            lget(g, vtag);
+            i32Const(g, tag);
+            op(g, OP_i32_ne);
+            br(g, f, OP_br_if, next);
+        }
         let unwrapped, error = unwrapVariant(g, f, value, tag, id);
         if error != Error.none { return neverVal(), error; }
         let pboxed, pberr = isBoxed(g, f, unwrapped.ty, id);
@@ -1178,11 +1190,11 @@ recursive fn sharedFieldUpdate(g: Generator&, f: Fn&, id: u32, value: Val, cases
             if error != Error.none { return neverVal(), error; }
             let copied = copy(g, f, wrapped, result, id);
             if copied != Error.none { return neverVal(), copied; }
-            br(g, f, OP_br, exit);
+            if !is_final { br(g, f, OP_br, exit); }
         }
-        close(g, f);
+        if !is_final { close(g, f); }
     }
-    op(g, OP_unreachable_);
+    if !all_covered { op(g, OP_unreachable_); }
     close(g, f);
     return result, Error.none;
 }
@@ -2561,6 +2573,12 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
         let field_val, error = tupleItem(g, f, value, variants[0].field, id);
         if error == Error.none {
             let ref_b = localRef(m, n.a);
+            if ref_b != 0 && isUniqueOwned(g, f, ref_b) && isMutableOwnerTag(tagOf(g, field_val.ty)) && !g.types.arrayFrozen(field_val.ty) {
+                recordMutable(g, f, field_val);
+            }
+            if g.types.isDomain(field_val.ty) {
+                recordDomainMask(g, f, field_val);
+            }
             if ref_b != 0 && isUniqueBoxed(g, f, ref_b) {
                 let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
                 if cberr == Error.none && !is_cb {
@@ -2694,6 +2712,12 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
         }
         if error == Error.none {
             let ref_b = localRef(m, n.a);
+            if ref_b != 0 && isUniqueOwned(g, f, ref_b) && isMutableOwnerTag(tagOf(g, field_val.ty)) && !g.types.arrayFrozen(field_val.ty) {
+                recordMutable(g, f, field_val);
+            }
+            if g.types.isDomain(field_val.ty) {
+                recordDomainMask(g, f, field_val);
+            }
             if ref_b != 0 && isUniqueBoxed(g, f, ref_b) {
                 let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
                 if cberr == Error.none && !is_cb {
@@ -3920,13 +3944,22 @@ fn sharedField(g: Generator&, f: Fn&, value: Val, projection: u32, name: u32, id
     lset(g, tag);
     var has_result = false;
     var result = neverVal();
+    var all_covered = false;
+    let scases, scerr = g.types.variants(value.ty);
+    if scerr == Error.none && variants.len == (scases.len as i64) && variants.len > 0 {
+        all_covered = true;
+    }
     let exit = open(g, f, OP_block);
-    for variant in variants {
-        let next = open(g, f, OP_block);
-        lget(g, tag);
-        i32Const(g, variant.tag);
-        op(g, OP_i32_ne);
-        br(g, f, OP_br_if, next);
+    for variant, vi in variants {
+        let is_final = all_covered && vi == variants.len - 1;
+        var next: u32 = 0;
+        if !is_final {
+            next = open(g, f, OP_block);
+            lget(g, tag);
+            i32Const(g, variant.tag);
+            op(g, OP_i32_ne);
+            br(g, f, OP_br_if, next);
+        }
         let payload, error = unwrapVariant(g, f, value, variant.tag, id);
         if error != Error.none { return neverVal(), error; }
         let position = g.types.findField(payload.ty, name);
@@ -3941,10 +3974,12 @@ fn sharedField(g: Generator&, f: Fn&, value: Val, projection: u32, name: u32, id
         }
         let copied = copy(g, f, item, result, id);
         if copied != Error.none { return neverVal(), copied; }
-        br(g, f, OP_br, exit);
-        close(g, f);
+        if !is_final {
+            br(g, f, OP_br, exit);
+            close(g, f);
+        }
     }
-    op(g, OP_unreachable_);
+    if !all_covered { op(g, OP_unreachable_); }
     close(g, f);
     return result, Error.none;
 }

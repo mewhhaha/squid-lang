@@ -479,8 +479,8 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
         seq => { arity = 1; self_.has_seq_type = true; },
         // Retain the immutable backing of *#[T] in specialization keys.
         // Its layout and element type are identical to #[T].
-        array => { arity = if payload.len == 2 && payload[1] == 1 { 2 } else { 1 }; },
-        packed, ref, view, link, provider, cell => { arity = 1; },
+        array, view => { arity = if payload.len == 2 && payload[1] != 0 { 2 } else { 1 }; },
+        packed, ref, link, provider, cell => { arity = 1; },
         state_provider => { arity = 3; listed = true; },
         nominal => { if payload.len < 2 { return 0, Error.unsupported; } listed = true; },
         tuple, record, domain => { listed = true; },
@@ -504,8 +504,8 @@ fn intern(self_: Types&, tag: Tag, payload: const u32[:]) -> Ty, Error {
         record => { value = Node { tag, start, (payload.len / 2) as u32 }; },
         nominal => { value = Node { tag, start, (payload.len - 2) as u32 }; },
         function => { value = Node { tag, first, payload[1] }; },
-        array => { value = Node { tag, first, (arity - 1) as u32 }; },
-        packed, seq, ref, view, link, provider, cell => { value = Node { tag, first, 0 }; },
+        array, view => { value = Node { tag, first, if payload.len >= 2 { payload[1] } else { 0 } }; },
+        packed, seq, ref, link, provider, cell => { value = Node { tag, first, 0 }; },
     }
     var cdepth: u8 = 0;
     match tag {
@@ -754,12 +754,34 @@ fn scalarNicheInfo(self_: const Types&, ty: Ty) -> bool, u32, u32, bool {
     }
     return false, 0, 0, false;
 }
+fn packContainerMeta(min_len: u32, exact: bool, frozen: bool) -> u32 {
+    let clamped = if min_len > 0x3fffffff { 0x3fffffff } else { min_len };
+    return (clamped << 2) | (if exact { 2 as u32 } else { 0 as u32 }) | (if frozen { 1 as u32 } else { 0 as u32 });
+}
+fn arrayFrozen(self_: const Types&, ty: Ty) -> bool {
+    let n = self_.nodes[ty];
+    return n.tag == Tag.array && (n.b & 1) != 0;
+}
+fn containerMinLen(self_: const Types&, ty: Ty) -> u32 {
+    let n = self_.nodes[ty];
+    if n.tag == Tag.array || n.tag == Tag.view { return n.b >> 2; }
+    return 0;
+}
+fn coreLengthLiteral(m: const Module&, len_ty: TId) -> u32, bool {
+    if len_ty == 0 { return 0, false; }
+    let ln = m.types.node(m.types.head(len_ty, 0));
+    if ln.tag == types::Tag.nominal && storage::isLengthLiteral(ln.a, ln.b) {
+        return storage::lengthLiteralValue(ln.b), true;
+    }
+    return 0, false;
+}
 recursive fn sameImplType(self_: const Types&, a: Ty, b: Ty) -> bool {
     if a == b || carrier(self_, a) == carrier(self_, b) { return true; }
     let sa = self_.nodes[a];
     let sb = self_.nodes[b];
-    // Shared arrays lift their element-preserving read-only implementations.
-    if sa.tag == Tag.array && sb.tag == Tag.array { return sa.a == sb.a; }
+    // Shared/sized arrays and views share element-preserving read-only implementations.
+    if sa.tag == Tag.array && sb.tag == Tag.array { return sameImplType(self_, sa.a, sb.a); }
+    if sa.tag == Tag.view && sb.tag == Tag.view { return sameImplType(self_, sa.a, sb.a); }
     if sa.tag == Tag.tuple && sb.tag == Tag.tuple && sa.b == sb.b {
         for i in 0..sa.b {
             if !sameImplType(self_, self_.words[sa.a + i], self_.words[sb.a + i]) { return false; }
@@ -1196,7 +1218,7 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                     if error != Error.none { return 0, error; }
                     let carrier = self_.node(inner);
                     if carrier.tag == Tag.array {
-                        let frozen, err = intern(self_, Tag.array, [carrier.a, 1]);
+                        let frozen, err = intern(self_, Tag.array, [carrier.a, carrier.b | 1]);
                         if err != Error.none { return 0, err; }
                         result = frozen;
                     } else { result = inner; }
@@ -1216,14 +1238,18 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                     if arguments.len != 2 { return 0, fail(self_, m, ty, "storage type arity"); }
                     let element, error = lowerInner(self_, m, arguments[1], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
-                    let made, error = intern(self_, Tag.view, [element]);
+                    let n_val, has_n = coreLengthLiteral(m, arguments[0]);
+                    let meta = if has_n && n_val > 0 { packContainerMeta(n_val, true, false) } else { 0 as u32 };
+                    let made, error = if meta != 0 { intern(self_, Tag.view, [element, meta]) } else { intern(self_, Tag.view, [element]) };
                     if error != Error.none { return 0, error; }
                     result = made;
                 } else if storage::isFixedOrShaped(kind.value) || storage::isMinArray(kind.value) {
                     if arguments.len != 2 { return 0, fail(self_, m, ty, "storage type arity"); }
                     let element, error = lowerInner(self_, m, arguments[1], env, child_open, depth + 1);
                     if error != Error.none { return 0, error; }
-                    let made, error = intern(self_, Tag.array, [element]);
+                    let n_val, has_n = coreLengthLiteral(m, arguments[0]);
+                    let meta = if has_n && n_val > 0 { packContainerMeta(n_val, storage::isFixedOrShaped(kind.value), false) } else { 0 as u32 };
+                    let made, error = if meta != 0 { intern(self_, Tag.array, [element, meta]) } else { intern(self_, Tag.array, [element]) };
                     if error != Error.none { return 0, error; }
                     result = made;
                 } else {

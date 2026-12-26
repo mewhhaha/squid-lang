@@ -4195,7 +4195,7 @@ fn emitSeqSetVal(g: Generator&, f: Fn&, container: Val, index: u32, value: Val, 
     lget(g, index);
     seqPushVal(g, value);
     callf(g, set_fn);
-    invalidateCheckedContainers(f);
+    invalidateCheckedArrayState(f);
     return container, Error.none;
 }
 
@@ -4283,7 +4283,7 @@ fn emitSeqPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32, se
     seqPushVal(g, value);
     callf(g, ins_fn);
     close(g, f);
-    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
     return container, Error.none;
 }
 
@@ -4332,7 +4332,7 @@ fn emitSeqPushFrontVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u3
     seqPushVal(g, value);
     callf(g, ins_fn);
     close(g, f);
-    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
     return container, Error.none;
 }
 
@@ -4350,7 +4350,7 @@ fn emitSeqInsertVal(g: Generator&, f: Fn&, container: Val, index: u32, value: Va
     lget(g, index);
     seqPushVal(g, value);
     callf(g, ins_fn);
-    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
     return container, Error.none;
 }
 
@@ -4411,7 +4411,7 @@ fn emitSeqPopFrontVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, se
     if perr != Error.none { return val, perr; }
     let _ = copy(g, f, val, out, id);
     close(g, f);
-    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
     return out, Error.none;
 }
 
@@ -4428,7 +4428,7 @@ fn emitSeqRemoveVal(g: Generator&, f: Fn&, container: Val, index: u32, ty: Ty, i
     callf(g, rem_fn);
     let val, perr = pop(g, f, ty, id);
     if perr != Error.none { return val, perr; }
-    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
     return val, Error.none;
 }
 
@@ -4766,7 +4766,7 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
         lget(g, dhdr); lget(g, nlen); storeI32(g, SEQ_HDR_LEN);
         lget(g, entry); lget(g, nlen); storeI32(g, rt::entry_length);
         close(g, f);
-        if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedContainers(f); }
+        if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedArrayState(f); }
         return dst, Error.none;
     }
 
@@ -4862,7 +4862,7 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
     if selective && !dst_is_seq && tagOf(g, dst.ty) == wasmty::Tag.array {
         invalidateCheckedOwner(g, f, dst);
     } else {
-        invalidateCheckedContainers(f);
+        invalidateCheckedArrayState(f);
     }
     return dst, Error.none;
 }

@@ -6269,7 +6269,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 let holds, herr = g.contentsHoldMemory(pushed.ty);
                 if herr != Error.none { return neverVal(), false, herr; }
                 if holds { return neverVal(), false, Error.none; }
-                let value, error = emitStoragePushVal(g, f, g.s.vals[forwarded.start], pushed, id);
+                let value, error = emitStoragePushVal(g, f, g.s.vals[forwarded.start], pushed, id, false);
                 return value, true, error;
             },
             truncate => {
@@ -6281,7 +6281,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 lget(g, w(g, container, 1));
                 lget(g, count);
                 callf(g, g.runtime_().truncate);
-                invalidateCheckedContainers(f);
+                invalidateCheckedArrayState(f);
                 return container, true, Error.none;
             },
             copy => {

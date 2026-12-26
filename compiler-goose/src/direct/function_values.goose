@@ -505,10 +505,11 @@ fn emitU32StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, le
         if reciprocal.divisor != divisor { continue; }
         // Without an unconditional, trap-free prefix, defer a zero
         // divisor trap to the operation that actually executes.
-        if reciprocal.check_at_use && !g.types.domainNonZero(right.ty) {
+        if reciprocal.check_at_use && !g.types.domainNonZero(right.ty) && findCheckedBound(f, 0xfffffffe, divisor) < 0 {
             lget(g, divisor);
             op(g, OP_i32_eqz);
             trap(g, f);
+            recordCheckedBound(f, 0xfffffffe, divisor);
         }
         if remainder && reciprocal.iv_rem != 0xffffffff && left.len == 1 && w(g, left, 0) == reciprocal.iv_local {
             lget(g, reciprocal.iv_rem);
