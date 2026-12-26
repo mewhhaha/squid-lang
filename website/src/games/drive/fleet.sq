@@ -108,3 +108,22 @@ pub func torque (car: Chassis) -> (rpm: F32): F32 =>
     return min (car.kw * 9549.297 / rpm) (lerp car.torque rated ((rpm - car.peak) / (car.rated - car.peak)))
   let high = (rpm - car.rated) / (car.limit - car.rated)
   return rated * car.rated / rpm * (1.0 - 0.16 * high * high)
+
+// Short inscriptions in the cluster and the service park.
+pub func badge (id: U32): &[U8] => case id of
+  1 => &b"E30"[..]
+  2 => &b"GTI"[..]
+  3 => &b"RS"[..]
+  4 => &b"205"[..]
+  5 => &b"601"[..]
+  _ => &b"AE86"[..]
+
+pub func cylinders (id: U32): F32 => if id == bmw then 6.0 else if id == trabant then 2.0 else 4.0
+pub func seat (id: U32): F32 => if id == trueno then 1.0 else -1.0
+pub func thousands (id: U32): U32 => if id == trueno then 9 else if id == trabant then 6 else 8
+pub func speed_scale (id: U32): U32 => case id of
+  0 => 180
+  1 => 240
+  2 => 220
+  5 => 120
+  _ => 200

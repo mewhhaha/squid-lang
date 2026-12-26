@@ -11,7 +11,9 @@ vec3 look(vec2 u) { return textureLod(bright, u, 0.0).rgb; }
 void main() {
   float scale = min(out_size.y / 720.0, out_size.x / 1050.0);
   vec2 p = (uv - vec2(0.5, 0.0)) * out_size / scale;
-  vec3 bead = driver.x > 0.5 ? water_lens(p) : vec3(0);
+  vec2 pane = vec2(p.x * seat, p.y);
+  vec3 bead = driver.x > 0.5 ? water_lens(pane) : vec3(0);
+  bead.x *= seat;
   vec2 glass = clamp(uv - bead.xy * vec2(0.042,0.068),0.0,1.0);
   vec2 px = size.zw;
   vec2 mid = uv - 0.5;
@@ -52,13 +54,13 @@ void main() {
     c *= 1.0 - 0.22*bead.z - 0.35*rim - max(n.y,0.0)*0.28;
     c += vec3(0.75,0.86,1.0) * (0.44*sky+0.52*glint*glint+0.045*bead.z);
     c += 0.24*min(vec3(1.0),halo)*rim;
-    float filmLeft = residue(p-vec2(-185.0,154.0),551.0);
-    float filmRight = residue(p-vec2(318.0,164.0),573.0);
+    float filmLeft = residue(pane-vec2(-185.0,154.0),551.0);
+    float filmRight = residue(pane-vec2(318.0,164.0),573.0);
     c += max(filmLeft,filmRight) * (vec3(0.019,0.022,0.025)+min(halo,vec3(1.0))*0.038);
-    c = sweep(c,p-vec2(-185.0,154.0),551.0);
-    c = sweep(c,p-vec2(318.0,164.0),573.0);
-    vec2 m = vec2(p.x + 242.0, (uv.y - 1.0) * out_size.y / scale + 66.0);
-    m.y -= 0.044 * m.x;
+    c = sweep(c,pane-vec2(-185.0,154.0),551.0);
+    c = sweep(c,pane-vec2(318.0,164.0),573.0);
+    vec2 m = vec2(p.x + 242.0 * seat, (uv.y - 1.0) * out_size.y / scale + 66.0);
+    m.y -= 0.044 * m.x * seat;
     m.x *= 1.0 + m.y * 0.00078;
     float frame = inset(m, vec2(137.0, 37.0), 10.0);
     if (abs(m.x) < 14.0 && m.y > 30.0) c = vec3(0.05);

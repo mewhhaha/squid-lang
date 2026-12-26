@@ -5,6 +5,7 @@ in vec3 colour;
 in vec2 skin;
 flat in uvec4 made;
 uniform mat3 basis;
+uniform vec2 cluster;
 uniform vec4 driver;
 uniform sampler2D instruments;
 uniform sampler2D grain;
@@ -124,7 +125,7 @@ void main() {
     float stepAt = float(made.w) / 255.0;
     vec3 lamp = mix(vec3(0.23,1.0,0.54),vec3(1.0,0.57,0.03),step(0.55,stepAt));
     if (stepAt > 0.80) lamp = vec3(1.0,0.16,0.02);
-    float lit = step(3600.0 + 3550.0 * stepAt, driver.z);
+    float lit = step(mix(cluster.y * 0.47, cluster.y - 450.0, stepAt), driver.z);
     if (start_lights > 0.0) {
       lamp = vec3(1.0,0.10,0.04);
       lit = step(stepAt * 4.0 + 0.5, start_lights);
@@ -148,7 +149,7 @@ void main() {
   float sunlit = texture(shadows,vec4(q.xy,0.0,q.z-0.00015));
   // The pillar casts a broad diagonal shadow across the padded brow.
   vec3 toward = transpose(basis) * light;
-  float pillar = position.x + toward.x * 295.0 + 645.0 - position.z * 0.16;
+  float pillar = position.x + toward.x * 295.0 + (645.0 - position.z * 0.16) * cluster.x;
   sunlit *= mix(0.14,1.0,smoothstep(40.0,99.0,abs(pillar)));
   float skylight = smoothstep(-0.2,0.44,n.y);
   float open = smoothstep(-365.0,-160.0,position.y);

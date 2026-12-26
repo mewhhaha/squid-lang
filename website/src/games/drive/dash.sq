@@ -123,9 +123,12 @@ func scale_label (out: own #[F32]) -> (value: U32) -> (x: F32) -> (y: F32) -> (s
     done := left == 0
   return out
 
-// Twin analogue clocks with the Japanese 180 km/h scale on the left.
+// Twin analogue clocks, scaled to the car in the service park.
 // The bottom third sits in the shadow of the steering boss.
-pub func dial (out: own #[F32]) -> (x: F32) -> (tacho: Bool) -> (reading: F32): #[F32] =>
+pub func dial (out: own #[F32]) -> (x: F32) -> (scale: U32) -> (reading: F32) -> (limit: F32): #[F32] =>
+  let tacho = limit > 0.0
+  let step = if tacho then 1u32 else 20u32
+  let ticks = 5 * scale / step
   let y = 124.0
   let rim = $Ink { r: 0.30, g: 0.26, b: 0.21, a: 1.0 }
   let black = $Ink { r: 0.03, g: 0.03, b: 0.04, a: 1.0 }
@@ -134,15 +137,15 @@ pub func dial (out: own #[F32]) -> (x: F32) -> (tacho: Bool) -> (reading: F32): 
   let low = -2.31
   let high = 2.31
   if tacho:
-    out := arc self x y 104.0 (lerp low high (7600.0 / 9000.0)) high 14.0 orange
-  for i in 0u32..46u32:
-    let (a,b) = sin_cos (lerp low high (U32.to_f32 i / 45.0))
+    out := arc self x y 104.0 (lerp low high limit) high 14.0 orange
+  for i in 0u32..ticks + 1:
+    let (a,b) = sin_cos (lerp low high (U32.to_f32 i / U32.to_f32 ticks))
     let major = i % 5 == 0
     let r = if major then 84.0 else 94.0
-    let colour = if tacho and i >= 38 then coral else backlit
+    let colour = if tacho and U32.to_f32 i >= limit * U32.to_f32 ticks then coral else backlit
     out := line self (x + a * 100.0) (y - b * 100.0) (x + a * r) (y - b * r) (if major then 4.2 else 1.9) colour
     if major:
-      let digit = if tacho then i / 5 else i * 4
+      let digit = i / 5 * step
       let size = if tacho then 21.0 else 16.0
       out := scale_label self digit (x + a * 66.0) (y - b * 66.0) size colour
   let unit = if tacho then &b"X1000"[..] else &b"KM/H"[..]

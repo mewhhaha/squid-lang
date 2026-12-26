@@ -19,9 +19,14 @@ const clips = {
   grit0: [40.08, 0.65],
   grit1: [40.81, 0.65],
   grit2: [41.54, 0.65],
+  twinIdle: [42.43, 4],
+  twin: [46.83, 4],
+  sixIdle: [51.23, 4],
+  six: [55.63, 4],
 } as const;
 type Clip = keyof typeof clips;
-const continuous = ["idle", "intake", "exhaust", "rain", "gravel"] as const;
+const engines = ["idle", "intake", "exhaust", "twinIdle", "twin", "sixIdle", "six"] as const;
+const continuous = [...engines, "rain", "gravel"] as const;
 type Loop = (typeof continuous)[number];
 type Layer = { source: AudioBufferSourceNode; gain: GainNode };
 
@@ -43,6 +48,7 @@ export class RallyMix {
   #calls?: AudioBuffer;
   #intercom?: GainNode;
   readonly #duck: GainNode;
+  #car = -1;
   #gear = 1;
   #strike = -1;
   #splash = -1;
@@ -179,25 +185,52 @@ export class RallyMix {
       gain = 1,
       sweep = 0,
       call = 0,
+      car = 0,
     ] = cues;
+    if (car !== this.#car) {
+      // Car changes only happen in the service park. Crossfade between
+      // the engines and leave the rain bed running.
+      for (const key of engines) this.#loop(key, 0, 1, when);
+      this.#car = car;
+    }
     if (call > 0 || (call < 0 && this.#intercom)) this.#call(call, when);
     const cabin = head[28] === 1;
     const time = head[15] ?? 0;
-    const rpm = Math.max(850, head[30] ?? 950);
+    const rpm = Math.max(600, head[30] ?? 950);
     const speed = head[31] ?? 0;
     const gas = shift > 0 ? 0 : (head[34] ?? 0);
     const torque = 0.36 + 0.64 * gas;
     const move = ramp(0.2, 14, speed);
-    const lift = ramp(1250, 2650, rpm);
-    const band = ramp(3300, 5400, rpm);
+
     const engine = gain * (cabin ? 1 : 1.24);
     this.#motor.frequency.setTargetAtTime(cabin ? 3100 + gas * 1250 : 11000, when, 0.05);
     this.#room.gain.setTargetAtTime(cabin ? 0.058 : 0.154, when, 0.05);
-    // The sample roots were measured from their firing frequencies.
-    // Two firings per revolution gives rpm = pulse frequency * 30.
-    this.#loop("idle", 0.66 * engine * Math.sqrt(1 - lift), rpm / 1395, when);
-    this.#loop("intake", engine * torque * Math.sqrt(lift) * (0.94 - 0.6 * band), rpm / 2865, when);
-    this.#loop("exhaust", engine * torque * Math.sqrt(band) * 1.03, rpm / 5250, when);
+    // Tune to the strongest firing orders in each loop. The guest
+    // synthesizes the individual pulses, including the car alongside.
+    if (car === 5) {
+      // Air-cooled twin. A rough 21 Hz idle, a 63 Hz chattering exhaust.
+      const lift = ramp(870, 1710, rpm);
+      this.#loop("twinIdle", 0.76 * engine * Math.sqrt(1 - lift), rpm / 630, when);
+      this.#loop("twin", 1.16 * engine * torque * Math.sqrt(lift), rpm / 1890, when);
+    } else if (car === 1) {
+      // Three firings per revolution in the M20 six.
+      const lift = ramp(1210, 2640, rpm);
+      this.#loop("sixIdle", 0.88 * engine * Math.sqrt(1 - lift), rpm / 850, when);
+      this.#loop("six", 1.09 * engine * torque * Math.sqrt(lift), rpm / 4760, when);
+    } else {
+      const lift = ramp(1250, 2650, rpm);
+      const band = ramp(3300, 5400, rpm);
+      const induction = car === 3 ? 0.73 : car === 4 ? 1.18 : 1;
+      const tailpipe = car === 3 ? 1.12 : car === 2 ? 0.91 : 1;
+      this.#loop("idle", 0.66 * engine * Math.sqrt(1 - lift), rpm / 1395, when);
+      this.#loop(
+        "intake",
+        engine * induction * torque * Math.sqrt(lift) * (0.94 - 0.6 * band),
+        rpm / 2865,
+        when,
+      );
+      this.#loop("exhaust", engine * tailpipe * torque * Math.sqrt(band) * 1.03, rpm / 5250, when);
+    }
     this.#loop("rain", cabin ? 0.29 : 0.15, 1, when);
     this.#loop(
       "gravel",
@@ -330,13 +363,9 @@ export class Speaker {
     );
   }
 
-  update(head: Float32Array, words: Uint32Array): void {
+  update(head: Float32Array, cues: Float32Array): void {
     if (!this.#context || !this.#mix) return;
-    this.#mix.update(
-      head,
-      new Float32Array(words.buffer, words.byteOffset, words.length),
-      this.#context.currentTime,
-    );
+    this.#mix.update(head, cues, this.#context.currentTime);
   }
 
   play(words: Uint32Array): void {

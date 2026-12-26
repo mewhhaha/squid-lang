@@ -129,6 +129,14 @@ const KEYS: Record<string, number> = {
   KeyR: 128,
   KeyH: 256,
   KeyN: 512,
+  KeyG: 1024,
+  KeyV: 2048,
+  Digit1: 4096,
+  Digit2: 8192,
+  Digit3: 16384,
+  Digit4: 32768,
+  Digit5: 65536,
+  Digit6: 131072,
 };
 
 // --- Four by four matrices, column after column ---
@@ -296,6 +304,8 @@ class Painter {
   #blockData = new Float32Array(236);
   #models = new Float32Array();
   #condition = new Float32Array(24);
+  #seat = 1;
+  #limiter = 7600;
   #draws: Draw[] = [];
   #empty: WebGLVertexArrayObject;
   #heaven: WebGLTexture;
@@ -710,6 +720,11 @@ class Painter {
     this.#blockData.set(new Float32Array(words.buffer, words.byteOffset, words.length), 172);
   }
 
+  dashboard(cues: Float32Array): void {
+    this.#limiter = cues[11] ?? 7600;
+    this.#seat = cues[12] ?? 1;
+  }
+
   condition(words: Uint32Array): void {
     this.#condition.set(new Float32Array(words.buffer, words.byteOffset, words.length));
   }
@@ -1083,6 +1098,7 @@ class Painter {
     gl.useProgram(program);
     gl.uniform2f(at("viewport"), width, height);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
+    gl.uniform2f(at("cluster"), this.#seat, this.#limiter);
     gl.uniform3fv(at("motion"), head.subarray(36, 39));
     gl.uniformMatrix3fv(at("basis"), false, [
       ...head.subarray(8, 11),
@@ -1367,6 +1383,7 @@ class Painter {
     this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
     const { at } = this.#pass(null, "show", cockpit + "\n" + show);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
+    gl.uniform1f(at("seat"), this.#seat);
     gl.uniform1f(at("wiper"), this.#angle);
     gl.uniform2f(at("out_size"), screenWidth, screenHeight);
     gl.uniform3fv(at("rear"), head.subarray(16, 19));
@@ -1440,8 +1457,11 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       else if (kind === INSTRUMENTS) painter.loose("instruments", body);
       else if (kind === FLAT) painter.loose("flat", body);
       else if (kind === DROPS) painter.rain(body);
-      else if (kind === CUES) speaker.update(head, body);
-      else if (kind === VOICE) speaker.play(body);
+      else if (kind === CUES) {
+        const cues = new Float32Array(body.buffer, body.byteOffset, body.length);
+        painter.dashboard(cues);
+        speaker.update(head, cues);
+      } else if (kind === VOICE) speaker.play(body);
       at += 2 + length;
     }
   }
@@ -1450,6 +1470,8 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
 
   const holding = new Map<string, number>();
   let tapped = 0;
+  let touchX = 0,
+    touchY = 0;
   let focused = false;
   let padBefore = 0;
   let nextPulse = 0;
@@ -1461,7 +1483,11 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
     listener: (event: HTMLElementEventMap[K]) => void,
   ) => canvas.addEventListener(name, listener, { signal });
 
-  on("pointerdown", () => {
+  on("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    const rect = canvas.getBoundingClientRect();
+    touchX = (event.clientX - rect.left) / Math.max(1, rect.width);
+    touchY = (event.clientY - rect.top) / Math.max(1, rect.height);
     speaker.wake();
     canvas.focus();
   });
@@ -1512,7 +1538,10 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
     let bits = 0;
     if (pressed(0) || pressed(1)) bits |= 16;
     if (pressed(3)) bits |= 32;
-    if (pressed(9)) bits |= 64;
+    if (pressed(9) || pressed(7)) bits |= 64;
+    if (pressed(14)) bits |= 1;
+    if (pressed(15)) bits |= 2;
+    if (pressed(13)) bits |= 1024;
     if (pressed(8)) bits |= 128;
     if (pressed(12)) bits |= 512;
     tapped |= bits & ~padBefore;
@@ -1597,7 +1626,10 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       gas,
       brake,
       painter.economy ? 1 : 0,
+      touchX * canvas.width,
+      touchY * canvas.height,
     ]);
+    touchX = touchY = 0;
     tapped = 0;
     guest.step(input, take);
     painter.paint(head, canvas.width, canvas.height);
@@ -1675,8 +1707,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       if (disposed) return;
       speaker.wake();
       canvas.focus({ preventScroll: true });
-      // Pressing Play starts the race; a race that has begun just goes on.
-      tapped |= 64;
+      // The service park is interactive. Focus and resume without joining a grid.
     },
     setRunning(next) {
       if (running === next || disposed) return;

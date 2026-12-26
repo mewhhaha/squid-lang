@@ -14,6 +14,7 @@ float edge(float d) { return 1.0 - smoothstep(-0.9, 0.9, d); }
 mat2 rotateBy(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
 
 uniform sampler2D droplets;
+uniform float seat;
 uniform float wiper; // angle from rain.sq
 
 // The central difference of the summed water heights gives one smooth

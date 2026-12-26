@@ -136,7 +136,7 @@ func arm (out: own Shape) -> (x: F32) -> (side: F32) -> (high: F32): Shape =>
 pub func build (out: own Shape) -> (car: Chassis): Shape =>
   let high = car.height - 0.091
   let rim = if car.id == fleet.trueno then stuff 0xbd9557 0.46 0.55 shape.plain 0.72 else steel
-  let driver = if car.id == fleet.trueno then -1.0 else 1.0
+  let driver = 0.0 - fleet.seat car.id
   let coat = stuff 0x263244 0.76 0.0 shape.cloth 0.83
   let top = vec 0.548 high (-0.542)
   let cowl = vec 0.0 0.787 0.629

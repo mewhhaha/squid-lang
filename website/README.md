@@ -68,9 +68,11 @@ state stays in the module, and the module imports nothing.
   WebGL 2 and lights them with the shaders in `drive/shaders/`. The top of
   `drive/main.sq` says what is in the parcels. It starts only when somebody
   presses Play, because it asks a lot of a graphics card.
-  Press Enter or Space to start the two-lap forest rally. Drive the 1985
-  Sprinter Trueno with WASD, arrows or a gamepad. Space applies the handbrake
-  and R recovers the car. C cycles through the cockpit and two chase views.
+  Choose the 1985 Sprinter Trueno or one of five other classics with the
+  arrows or numbers 1 to 6. Press Enter to start the two-lap forest rally.
+  Use WASD, arrows or a gamepad. Space applies the handbrake and R recovers
+  the car. C changes views, N toggles the co-driver and G ends the race and
+  returns to the garage.
   The arrow counts down to the next apex. A 1 is tight and a 6 is fast.
   The driver’s hands move with the wheel. The analogue gauges and the trip
   computer share a live texture on the cockpit meshes in `drive/cabin.sq`.

@@ -64,11 +64,12 @@ let parked = false,
   extended = false,
   runningWater = false,
   shifted = false;
-function frame(held = 0, pressed = 0, economy = false) {
+function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
+  const skins = new Map();
   let head, models, audio, instruments, lights, water, cues, condition, overlay;
   const samples = 533;
   game.step(
-    new Float32Array([1 / 60, held, pressed, 1280, 720, samples, 0, 0, 0, +economy]),
+    new Float32Array([1 / 60, held, pressed, 1280, 720, samples, 0, 0, 0, +economy, x, y]),
     (reply) => {
       const data = new Float32Array(reply.slice().buffer);
       head = data.subarray(0, 40);
@@ -86,6 +87,12 @@ function frame(held = 0, pressed = 0, economy = false) {
               crown = true;
             }
             if (mesh >= 272 && mesh < 284) assert.equal(passes, 1);
+            if (mesh >= 290 && mesh < 296) {
+              const slot = reply[i + 5 + j] / 7;
+              const number = reply[i + 8 + j] >>> 24;
+              assert.equal(number, [86, 23, 9, 18, 21, 6][mesh - 290]);
+              skins.set(slot, mesh - 290);
+            }
             // A distant car uses its closed shell in both the depth
             // and main passes. Never render both bodies over each other.
             if ((mesh >= 272 && mesh < 278) || (mesh >= 290 && mesh < 296)) {
@@ -140,7 +147,7 @@ function frame(held = 0, pressed = 0, economy = false) {
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length >= 10 && cues.every(Number.isFinite));
+  assert(cues.length >= 13 && cues.every(Number.isFinite));
   assert(Number.isInteger(cues[9]) && cues[9] >= -1 && cues[9] <= 18);
   if (cues[9] > 0) instructions.push(cues[9]);
   assert(cues[0] >= 1 && cues[0] <= 5);
@@ -161,21 +168,26 @@ function frame(held = 0, pressed = 0, economy = false) {
   if (instruments) {
     assert.equal(instruments.length % 16, 0);
     assert(instruments.every(Number.isFinite));
-    const x = instruments.filter((_, i) => i % 16 === 0);
-    assert(x.some((v) => v < 512) && x.some((v) => v >= 512));
+    const dialX = instruments.filter((_, i) => i % 16 === 0);
+    assert(dialX.some((v) => v < 512) && dialX.some((v) => v >= 512));
   }
   assert.equal(models.length, 6 * 7 * 24);
   assert(models.every(Number.isFinite));
   assert.equal(lights.length, 48);
+  const choice = cues[10];
+  assert.equal(cues[11], [7600, 6500, 6400, 6200, 6800, 4800][choice]);
+  assert.equal(cues[12], choice === 0 ? 1 : -1);
   for (let car = 0; car < 6; car++) {
+    const id = car === 0 ? choice : car === choice ? 0 : car;
+    if (skins.has(car)) assert.equal(skins.get(car), id);
     const start = car * 7 * 24;
     const loc = (wheel) => models.subarray(start + wheel * 24 + 9, start + wheel * 24 + 12);
     const dir = models.subarray(start + 6, start + 9);
     const separation = dir.reduce((sum, v, i) => sum + v * (loc(1)[i] - loc(3)[i]), 0);
-    assert(Math.abs(separation - wheelbases[car]) < 0.0002);
+    assert(Math.abs(separation - wheelbases[id]) < 0.0002);
     assert.deepEqual(lights.subarray(4 * car, 4 * car + 3), loc(0));
     assert.deepEqual(lights.subarray(24 + 4 * car, 27 + 4 * car), dir);
-    assert(Math.abs(lights[27 + 4 * car] * 2 - lengths[car]) < 0.0002);
+    assert(Math.abs(lights[27 + 4 * car] * 2 - lengths[id]) < 0.0002);
   }
   assert.equal(audio.length, samples * 2);
   assert(audio.every((v) => Math.abs(v) < 1));
@@ -183,6 +195,7 @@ function frame(held = 0, pressed = 0, economy = false) {
   rumble = Math.max(rumble, head[32], head[33]);
   return {
     intercom: cues[9],
+    choice,
     turn: head[29],
     cockpit: head[28],
     speed: head[31],
@@ -193,6 +206,22 @@ function frame(held = 0, pressed = 0, economy = false) {
   };
 }
 
+// Six garage buttons. A swap must keep the original livery and
+// dimensions on both cars. Resume and recovery retain the choice.
+assert.equal(frame().choice, 0);
+for (let id = 0; id < 6; id++) {
+  const selected = frame(0, 0, false, 43 + (id + 0.5) * ((1280 - 336) / 6), 650);
+  assert.equal(selected.choice, id);
+  assert.equal(selected.cockpit, 0);
+  assert(selected.overlay.length > 0);
+  const grid = frame(0, 0, false, 1126, 650);
+  assert.equal(grid.cockpit, 1);
+  assert.equal(grid.choice, id);
+  assert.equal(frame(0, 1024).choice, id);
+}
+assert.equal(frame(0, 2).choice, 0);
+assert.equal(frame(0, 1).choice, 5);
+for (let id = 5; id >= 0; id--) assert.equal(frame(0, 4096 << id).choice, id);
 assert.equal(frame(0, 64).cockpit, 1);
 const lights = new Set();
 for (let i = 0; i < 240; i++) {
@@ -257,5 +286,5 @@ assert.equal(frame(0, 512).intercom, -1);
 assert.equal(frame().intercom, -1);
 assert.equal(frame(0, 512).intercom, 0);
 console.log(
-  "ok    forest, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, tyre tracks, shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
+  "ok    forest, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, tyre tracks, shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
 );

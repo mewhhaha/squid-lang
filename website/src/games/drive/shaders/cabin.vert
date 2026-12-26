@@ -7,6 +7,7 @@ layout(location = 4) in uvec4 trait;
 uniform vec2 viewport;
 uniform vec4 driver;
 uniform vec3 motion;
+uniform vec2 cluster; // seat side, limiter rpm
 uniform bool steering;
 uniform bool inPanel;
 
@@ -49,7 +50,7 @@ void main() {
     }
     p.yz = rotation(0.26) * p.yz;
     n.yz = rotation(0.26) * n.yz;
-    p += vec3(68.0, -265.0, 532.0);
+    p += vec3(68.0 * cluster.x, -265.0, 532.0);
   }
   // Tip the top of the instrument faces away from the driver. The
   // co-driver unit also turns inward on its mounting bracket.
@@ -61,6 +62,12 @@ void main() {
     p.yz = vec2(-248.0,670.0) + rotation(0.13) * (p.yz - vec2(-248.0,670.0));
     n.yz = rotation(0.13) * n.yz;
   }
+  // Mirror the dashboard shell for left-hand drive. The controls
+  // themselves keep their handedness, as do the printed dial faces.
+  if (!steering) {
+    p.x *= cluster.x;
+    n.x *= cluster.x;
+  }
   // The head moves relative to the column under braking and lateral load.
   p.xz -= clamp(motion.xy, -15.0, 15.0) * vec2(1.65, -1.5);
   p.y += motion.y * 0.75 + 3.0;
@@ -69,6 +76,7 @@ void main() {
   local = place;
   colour = tint.rgb * tint.rgb;
   skin = spot;
+  if (cluster.x < 0.0 && (trait.z == 4u || trait.z == 5u)) skin.x = 1.0 - skin.x;
   made = trait;
   position = p;
   facing = n;
