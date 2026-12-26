@@ -2826,7 +2826,12 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
         var cache_off: u32 = 0;
         var field_val = neverVal();
         var error = Error.none;
-        if record.len == 1 && (ftag == wasmty::Tag.array || ftag == wasmty::Tag.view || ftag == wasmty::Tag.packed || ftag == wasmty::Tag.seq) {
+        var cacheable_field = ftag == wasmty::Tag.array || ftag == wasmty::Tag.view || ftag == wasmty::Tag.packed || ftag == wasmty::Tag.seq;
+        if !cacheable_field && (ftag == wasmty::Tag.nominal || ftag == wasmty::Tag.record) {
+            let f_boxed, fberr = isBoxed(g, f, fty, id);
+            if fberr == Error.none && f_boxed { cacheable_field = true; }
+        }
+        if record.len == 1 && cacheable_field {
             let rec_boxed, rberr = isBoxed(g, f, record.ty, id);
             if rberr == Error.none && rec_boxed {
                 let foff, foerr = fieldOffset(g, f, record.ty, position, id);

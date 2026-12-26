@@ -351,6 +351,34 @@ struct SparkBuffer {
     length: u32 = 0,
 }
 
+struct CondSnap {
+    valid: bool = false,
+    for_true: bool = false,
+    unit: u32 = 0,
+    node: u32 = 0,
+    depth: u32 = 0,
+    arrays: CheckedArray[16] = [CheckedArray {}; 16],
+    arrays_len: i64 = 0,
+    grows: CheckedGrow[16] = [CheckedGrow {}; 16],
+    grows_len: i64 = 0,
+    views: CheckedView[8] = [CheckedView {}; 8],
+    views_len: i64 = 0,
+    pviews: ProvenView[16] = [ProvenView {}; 16],
+    pviews_len: i64 = 0,
+    pools: CheckedPool[8] = [CheckedPool {}; 8],
+    pools_len: i64 = 0,
+    fields: CheckedFieldVal[16] = [CheckedFieldVal {}; 16],
+    fields_len: i64 = 0,
+    bounds: CheckedBound[16] = [CheckedBound {}; 16],
+    bounds_len: i64 = 0,
+    le: CheckedLeBound[8] = [CheckedLeBound {}; 8],
+    le_len: i64 = 0,
+    ge: CheckedGeConst[8] = [CheckedGeConst {}; 8],
+    ge_len: i64 = 0,
+    mutables: MutableOwner[16] = [MutableOwner {}; 16],
+    mutables_len: i64 = 0,
+}
+
 // `Fn.shared_blocks`.
 let SHARED_BLOCKS_UNKNOWN: u8 = 0;
 let SHARED_BLOCKS_NONE: u8 = 1;
@@ -423,6 +451,7 @@ struct Fn {
     checked_elems_len: i64 = 0,
     checked_field_vals: CheckedFieldVal[64] = [CheckedFieldVal {}; 64],
     checked_field_vals_len: i64 = 0,
+    cond_snap: CondSnap = CondSnap {},
     checked_bounds: CheckedBound[64] = [CheckedBound {}; 64],
     checked_bounds_len: i64 = 0,
     checked_le: CheckedLeBound[32] = [CheckedLeBound {}; 32],
@@ -1412,6 +1441,156 @@ fn promoteCheckedFactsTo(f: Fn&, min_depth: u32, to_depth: u32) {
 fn promoteCheckedFacts(f: Fn&, from_depth: u32) {
     if from_depth == 0 { return; }
     promoteCheckedFactsTo(f, from_depth, from_depth - 1);
+}
+// Captures dominating checks recorded at `depth >= min_depth` on the executed
+// RHS of a short-circuit `and` / `or` so an enclosing `if` or chained logical
+// can reuse them in the branch that only executes when that RHS succeeded.
+fn saveCondSnap(f: Fn&, unit: u32, node: u32, min_depth: u32, for_true: bool, merge_existing: bool) {
+    if !merge_existing {
+        f.cond_snap.arrays_len = 0;
+        f.cond_snap.grows_len = 0;
+        f.cond_snap.views_len = 0;
+        f.cond_snap.pviews_len = 0;
+        f.cond_snap.pools_len = 0;
+        f.cond_snap.fields_len = 0;
+        f.cond_snap.bounds_len = 0;
+        f.cond_snap.le_len = 0;
+        f.cond_snap.ge_len = 0;
+        f.cond_snap.mutables_len = 0;
+    }
+    for i in 0..f.checked_arrays_len {
+        let e = f.checked_arrays[i];
+        if e.depth >= min_depth && f.cond_snap.arrays_len < 16 {
+            f.cond_snap.arrays[f.cond_snap.arrays_len] = e;
+            f.cond_snap.arrays_len += 1;
+        }
+    }
+    for i in 0..f.checked_grows_len {
+        let e = f.checked_grows[i];
+        if e.depth >= min_depth && f.cond_snap.grows_len < 16 {
+            f.cond_snap.grows[f.cond_snap.grows_len] = e;
+            f.cond_snap.grows_len += 1;
+        }
+    }
+    for i in 0..f.checked_views_len {
+        let e = f.checked_views[i];
+        if e.depth >= min_depth && f.cond_snap.views_len < 8 {
+            f.cond_snap.views[f.cond_snap.views_len] = e;
+            f.cond_snap.views_len += 1;
+        }
+    }
+    for i in 0..f.proven_views_len {
+        let e = f.proven_views[i];
+        if e.depth >= min_depth && f.cond_snap.pviews_len < 16 {
+            f.cond_snap.pviews[f.cond_snap.pviews_len] = e;
+            f.cond_snap.pviews_len += 1;
+        }
+    }
+    for i in 0..f.checked_pools_len {
+        let e = f.checked_pools[i];
+        if e.depth >= min_depth && f.cond_snap.pools_len < 8 {
+            f.cond_snap.pools[f.cond_snap.pools_len] = e;
+            f.cond_snap.pools_len += 1;
+        }
+    }
+    for i in 0..f.checked_field_vals_len {
+        let e = f.checked_field_vals[i];
+        if e.depth >= min_depth && f.cond_snap.fields_len < 16 {
+            f.cond_snap.fields[f.cond_snap.fields_len] = e;
+            f.cond_snap.fields_len += 1;
+        }
+    }
+    for i in 0..f.checked_bounds_len {
+        let e = f.checked_bounds[i];
+        if e.depth >= min_depth && f.cond_snap.bounds_len < 16 {
+            f.cond_snap.bounds[f.cond_snap.bounds_len] = e;
+            f.cond_snap.bounds_len += 1;
+        }
+    }
+    for i in 0..f.checked_le_len {
+        let e = f.checked_le[i];
+        if e.depth >= min_depth && f.cond_snap.le_len < 8 {
+            f.cond_snap.le[f.cond_snap.le_len] = e;
+            f.cond_snap.le_len += 1;
+        }
+    }
+    for i in 0..f.checked_ge_const_len {
+        let e = f.checked_ge_const[i];
+        if e.depth >= min_depth && f.cond_snap.ge_len < 8 {
+            f.cond_snap.ge[f.cond_snap.ge_len] = e;
+            f.cond_snap.ge_len += 1;
+        }
+    }
+    for i in 0..f.known_mutable_len {
+        let e = f.known_mutable[i];
+        if e.depth != 0 && e.depth >= min_depth && f.cond_snap.mutables_len < 16 {
+            f.cond_snap.mutables[f.cond_snap.mutables_len] = e;
+            f.cond_snap.mutables_len += 1;
+        }
+    }
+    let has_any = f.cond_snap.arrays_len != 0 || f.cond_snap.grows_len != 0 || f.cond_snap.views_len != 0 ||
+        f.cond_snap.pviews_len != 0 || f.cond_snap.pools_len != 0 || f.cond_snap.fields_len != 0 ||
+        f.cond_snap.bounds_len != 0 || f.cond_snap.le_len != 0 || f.cond_snap.ge_len != 0 ||
+        f.cond_snap.mutables_len != 0;
+    f.cond_snap.valid = has_any;
+    f.cond_snap.unit = unit;
+    f.cond_snap.node = node;
+    f.cond_snap.depth = min_depth - 1;
+    f.cond_snap.for_true = for_true;
+}
+fn applyCondSnap(f: Fn&, snap: const CondSnap&) {
+    for i in 0..snap.arrays_len {
+        let e = snap.arrays[i];
+        recordCheckedArray(f, e.slot, e.generation, e.base, e.length);
+    }
+    for i in 0..snap.grows_len {
+        let e = snap.grows[i];
+        recordCheckedGrow(f, e.slot, e.generation, e.entry);
+    }
+    for i in 0..snap.views_len {
+        let e = snap.views[i];
+        recordCheckedView(f, e.slot, e.generation, e.start, e.length, e.base);
+    }
+    for i in 0..snap.pviews_len {
+        let e = snap.pviews[i];
+        recordProvenView(f, e.slot, e.generation, e.start, e.length);
+    }
+    for i in 0..snap.pools_len {
+        var e = snap.pools[i];
+        if findCheckedPool(f, e.unit, e.binding, e.ty) < 0 && f.checked_pools_len < 32 {
+            e.depth = f.depth;
+            f.checked_pools[f.checked_pools_len] = e;
+            f.checked_pools_len += 1;
+        }
+    }
+    for i in 0..snap.fields_len {
+        let e = snap.fields[i];
+        recordCheckedFieldVal(f, e.ptr, e.offset, e.val);
+    }
+    for i in 0..snap.bounds_len {
+        let e = snap.bounds[i];
+        recordCheckedBoundSized(f, e.index, e.bound, e.sized_len_ty);
+    }
+    for i in 0..snap.le_len {
+        let e = snap.le[i];
+        recordCheckedLe(f, e.a, e.b);
+    }
+    for i in 0..snap.ge_len {
+        let e = snap.ge[i];
+        recordCheckedGeConst(f, e.local, e.min_const, e.origin_unit, e.origin_node);
+    }
+    for i in 0..snap.mutables_len {
+        let e = snap.mutables[i];
+        var exists = false;
+        for j in 0..f.known_mutable_len {
+            let cur = f.known_mutable[j];
+            if cur.slot == e.slot && cur.generation == e.generation { exists = true; break; }
+        }
+        if !exists && f.known_mutable_len < 64 {
+            f.known_mutable[f.known_mutable_len] = MutableOwner { e.slot, e.generation, f.depth };
+            f.known_mutable_len += 1;
+        }
+    }
 }
 fn findKnownClosure(f: const Fn&, fn_local: u32, env_local: u32) -> i64 {
     var i = f.known_closures_len;

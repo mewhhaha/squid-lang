@@ -1787,5 +1787,72 @@ io run (v: U32): U32 =>
         self.assertIn("index_dynamic=0 ", self.compile(source))
         self.assertEqual(cli("run", self.module, "run", "10"), "25")
 
+    def test_wave6_multi_term_stride_reverse_sub_half_shift_and_element_carries(self):
+        source = """func strided_blocks (rows: #[U32]) -> (row_width: U32) -> (jac: own #[U32]): #[U32] =>
+  if row_width < 23:
+    return jac
+  let count = rows.length / row_width
+  if count > 0x0555_5555 or jac.length != count * 42:
+    return jac
+  for c in 0..count:
+    let o = c * row_width
+    let j = c * 42
+    for block in 0..3:
+      let d = if block == 0 then 2 else if block == 1 then 17 else 20
+      let sum = rows[o + d] + rows[o + d + 1] + rows[o + d + 2]
+      let k = j + block * 12
+      jac[k] := sum
+      jac[k + 11] := sum + 1
+  return jac
+
+func tree_build (n: U32) -> (vals: #[U32]): #[U32] =>
+  if n < 2 or n > 0x1555_5555 or vals.length != n:
+    return #[]
+  let base = n
+  let bounds = Array.create (base * 12) 0u32
+  for i in 0..n:
+    let node = base + i
+    let o = node * 6
+    bounds[o] := vals[i]
+    bounds[o + 5] := vals[i] + 1
+  for k in 1..base:
+    let node = base - k
+    let o = node * 6
+    let a = node * 12
+    let b = a + 6
+    bounds[o] := bounds[a] + bounds[b]
+    bounds[o + 5] := bounds[a + 5] + bounds[b + 5]
+  return bounds
+
+func chase_roots (m: U32) -> (start: U32) -> (weights: #[U32]): U32 =>
+  if m == 0 or start >= m or weights.length != m:
+    return 0
+  let parent = Array.create m 0u32
+  parent[0] := 0
+  for i in 1..m:
+    parent[i] := i - 1
+  let cur = start
+  let acc = 0u32
+  for 0..m:
+    acc := self + weights[cur]
+    let up = parent[cur]
+    if up == cur:
+      break
+    cur := up
+  return acc
+
+io run (v: U32): U32 =>
+  let rows = Array.create 46 2u32
+  let jac = strided_blocks rows 23 (Array.create 84 0u32)
+  let tb = tree_build 4 #[v, v + 1, v + 2, v + 3]
+  let cr = chase_roots 4 3 #[1u32, 2, 3, 4]
+  if jac.length < 42 or tb.length < 12:
+    return 0
+  return jac[0] + jac[35] + tb[6] + tb[11] + cr
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        self.assertEqual(cli("run", self.module, "run", "1"), "47")
+
+
 
 

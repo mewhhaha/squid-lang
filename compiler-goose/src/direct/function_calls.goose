@@ -4690,21 +4690,40 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     // Invalidate CheckedArray ONLY for potentially resized `own` args (Mode 3 or
                     // non-worker own params); keep Mode-2 non-resizing arrays and Mode-3 CheckedGrow entries!
                     let own_mask = tm.binding(body.binding).capability_parameters.own;
-                    if own_mask != 0 || f.evidence_context != 0 {
-                        f.checked_field_vals_len = 0;
-                    }
+                    var invalidate_fields = f.evidence_context != 0;
                     for at in 0..(direct.len as i64) {
+                        let arg_v = g.s.vals[direct.start + at];
+                        let atag = tagOf(g, arg_v.ty);
+                        if atag == wasmty::Tag.provider || atag == wasmty::Tag.state_provider || atag == wasmty::Tag.cell {
+                            invalidate_fields = true;
+                        }
                         let pmode = if at < 8 { spec.param_modes[at] } else { 0 };
-                        if pmode == 1 || pmode == 2 { continue; }
+                        if pmode == 1 { continue; }
+                        if pmode == 2 {
+                            if isMutableOwnerTag(atag) {
+                                let elem = g.types.node(arg_v.ty).a;
+                                let elem_holds, herr = g.contentsHoldMemory(elem);
+                                if herr != Error.none || elem_holds { invalidate_fields = true; }
+                            } else {
+                                invalidate_fields = true;
+                            }
+                            continue;
+                        }
                         if pmode == 3 || (own_mask != 0 && (at >= 32 || ((own_mask >> (at as u32)) & 1) != 0)) {
-                            let arg_v = g.s.vals[direct.start + at];
-                            if pmode == 3 && tagOf(g, arg_v.ty) == wasmty::Tag.array {
+                            if pmode == 3 && atag == wasmty::Tag.array {
+                                let elem = g.types.node(arg_v.ty).a;
+                                let elem_holds, herr = g.contentsHoldMemory(elem);
+                                if herr != Error.none || elem_holds { invalidate_fields = true; }
                                 invalidateCheckedOwner(g, f, arg_v);
                             } else if !invalidateOwnedFlatVal(g, f, arg_v) {
+                                invalidate_fields = true;
                                 invalidateCheckedContainers(f);
                                 break;
                             }
                         }
+                    }
+                    if invalidate_fields {
+                        f.checked_field_vals_len = 0;
                     }
                     let res_ty = g.s.instances[instance].result;
                     if !spec.no_scope_alloc {

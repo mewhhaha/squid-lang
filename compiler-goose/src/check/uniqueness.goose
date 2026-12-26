@@ -93,7 +93,7 @@ struct Entry { field: u32, fact: Fact }
 struct Record { default_: Fact, start: u32, len: u32 }
 struct Change { binding: u32, old: Fact, defined: bool = false }
 struct IndexGuard { condition: u32, yes: bool }
-struct LoopOuter { binding: u32, fact: Fact }
+struct LoopOuter { binding: u32, backedge: Fact, exit: Fact }
 struct GuardMove { arm: i64, binding: u32, fact: Fact }
 // A live reader saves the ownership fact for its path in loan_fields.
 // An empty path denotes the whole binding.
@@ -429,6 +429,10 @@ root struct Analyzer {
     keeps_root: u32 = 0,
     // The function a `return` being read leaves, or 0.
     leaving_root: u32 = 0,
+    // The loop an unconditional `break` leaves, or 0.
+    leaving_loop: u32 = 0,
+    // For `Tag.reference` nodes that are the direct base of a non-dispatch `Tag.project`.
+    proj_parent: u32[>..<] = [],
     // The record or tuple a `return` leaves with: its parts may move
     // fields out of the function's own locals.
     result_node: u32 = 0,
@@ -612,6 +616,8 @@ fn resetAnalyzer(a: Analyzer&) {
     a.exempt_root = 0;
     a.keeps_root = 0;
     a.leaving_root = 0;
+    a.leaving_loop = 0;
+    a.proj_parent.clear();
     a.result_node = 0;
     a.lent_constant = false;
     a.tails.clear();
@@ -1274,6 +1280,7 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, collect_origi
     // A closure can be the last reader of one capture but not its
     // siblings. Give each capture in the extra table its own read site.
     analyzer.last_read.resize(node_count + module.extra.len, false);
+    analyzer.proj_parent.resize(node_count, 0);
     analyzer.heads.resize(node_count, false);
     analyzer.noted.resize(node_count, false);
     analyzer.inner.resize(node_count, false);
@@ -1970,7 +1977,41 @@ fn ownedInScope(self_: const Analyzer&, binding: u32, loop_id: u32) -> bool {
     if self_.born[binding] == loop_id { return true; }
     if self_.function_roots.len == 0 { return false; }
     let root = self_.function_roots[self_.function_roots.len - 1];
-    return self_.leaving_root == root && self_.home[binding] == root && withCellSlot(self_, binding) < 0;
+    if self_.home[binding] != root || withCellSlot(self_, binding) >= 0 { return false; }
+    if self_.leaving_root == root { return true; }
+    if self_.leaving_loop != 0 {
+        var target_idx: i64 = -1;
+        for lf, idx in self_.loops {
+            if lf.id == self_.leaving_loop { target_idx = idx; break; }
+        }
+        if target_idx >= 0 {
+            let enclosing: u32 = if target_idx == 0 { 0 } else { self_.loops[target_idx - 1].id };
+            if self_.born[binding] == enclosing { return true; }
+            for idx in target_idx..self_.loops.len {
+                if self_.born[binding] == self_.loops[idx].id { return true; }
+            }
+        }
+    }
+    return false;
+}
+// True iff every read of `origin` in the current body other than `ref_node`
+// is a direct non-dispatch field projection of a field different from `field_name`.
+fn uniqueFieldUse(self_: const Analyzer&, m: const Module&, origin: u32, ref_node: u32, field_name: u32) -> bool {
+    if origin == 0 || ref_node == 0 || field_name == 0 { return false; }
+    if !local(self_, origin) || self_.flows[origin] { return false; }
+    var i: i64 = 0;
+    while i + 1 < self_.reads.len {
+        let b = self_.reads[i];
+        let rnode = self_.reads[i + 1];
+        i += 2;
+        if b != origin { continue; }
+        if rnode == ref_node { continue; }
+        if rnode >= written || (rnode as i64) >= self_.proj_parent.len { return false; }
+        let pid = self_.proj_parent[rnode];
+        if pid == 0 { return false; }
+        if m.projection(m.node(pid).b).field == field_name { return false; }
+    }
+    return true;
 }
 // A read spends a single-use stream immediately, before we know who
 // receives it. Only the old name is spent. Moving the closure does not
@@ -3837,16 +3878,24 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
             held(self_, m, n.b, result, 0, true);
             result.origin = 0;
         }
-        // Only a whole binding takes the field out of a last-use local.
-        // In particular, an argument to an in-place update must leave the
-        // rest of its parent available for the writeback.
+        // Only a whole binding takes the field out of a last-use local, or a
+        // single field when no other read in the body touches that field or whole local.
         if n.c < 2 && result.origin != 0 && value.tag == core::Tag.project && m.dispatchSignature(n.b) == 0 &&
-            moves(self_, m, value.a, result.origin) && !isWithCell(self_, result.origin) &&
-            !storage::isShared(m.types, m.typeOf(value.a)) {
-            let part = field(self_, self_.facts[result.origin], m.projection(value.b).field);
+            !isWithCell(self_, result.origin) && !storage::isShared(m.types, m.typeOf(value.a)) {
+            let fname = m.projection(value.b).field;
+            let part = field(self_, self_.facts[result.origin], fname);
             if part != spent && part != none && !loopLoan(part) {
-                kill(self_, result.origin);
-                result = Value { fact: part, exits: result.exits, .. };
+                if moves(self_, m, value.a, result.origin) {
+                    kill(self_, result.origin);
+                    result = Value { fact: part, exits: result.exits, .. };
+                } else if !self_.dry && owns(self_, m, m.typeOf(n.b)) && movableHere(self_, result.origin) &&
+                    uniqueFieldUse(self_, m, result.origin, value.a, fname) {
+                    let fpath: u32[1] = [fname];
+                    let given = replace(self_, self_.facts[result.origin], fpath[..], spent);
+                    set(self_, result.origin, given);
+                    if self_.collect_origins { self_.killer[result.origin] = n.b; }
+                    result = Value { fact: part, exits: result.exits, .. };
+                }
             }
         }
         if n.c < 2 && result.origin != 0 && canTakeRow(self_, m, n.b, result.origin) {
@@ -4264,6 +4313,9 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
         // Open projections can carry a dispatch signature even for a
         // physical field. The real pass still checks for a spent name.
         if self_.dry && !based && readsWrittenScalar(m, id) { return Value { .. }; }
+        if self_.dry && m.dispatchSignature(id) == 0 && m.node(n.a).tag == core::Tag.reference && (n.a as i64) < self_.proj_parent.len {
+            self_.proj_parent[n.a] = id;
+        }
         let loans = self_.loans.len;
         let value = receiver(self_, m, n.a, n.ty, brief, lends_to);
         if !self_.dry && value.origin != 0 {
@@ -8304,7 +8356,12 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exi
     let do_block = m.node(id).tag == core::Tag.block_ && m.node(id).c != 1;
     let stmts = m.children(id);
     let outer_leaving = self_.leaving_root;
+    let outer_leaving_loop = self_.leaving_loop;
     if leavesFunction(self_, m, stmts) { self_.leaving_root = self_.function_roots[self_.function_roots.len - 1]; }
+    else {
+        let broken_loop = leavesLoop(self_, m, stmts);
+        if broken_loop != 0 { self_.leaving_loop = broken_loop; }
+    }
     for child, i in stmts {
         self_.statement_mark = mark;
         self_.statement_loops = self_.loops.len;
@@ -8338,6 +8395,7 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exi
         }
     }
     self_.leaving_root = outer_leaving;
+    self_.leaving_loop = outer_leaving_loop;
     while self_.block_joins.len > joins {
         var join = self_.block_joins[self_.block_joins.len - 1];
         self_.block_joins.resize(self_.block_joins.len - 1);
@@ -8501,6 +8559,20 @@ recursive fn literalPart(self_: Analyzer&, m: const Module&, child: u32, later: 
         held(self_, m, child, value, holder, temporary);
         return none, value.exits;
     }
+    if !self_.dry && value.origin != 0 && m.node(child).tag == core::Tag.project && m.dispatchSignature(child) == 0 &&
+        !isWithCell(self_, value.origin) && !storage::isShared(m.types, m.typeOf(m.node(child).a)) &&
+        owns(self_, m, m.typeOf(child)) && movableHere(self_, value.origin) {
+        let cn = m.node(child);
+        let fname = m.projection(cn.b).field;
+        let part = field(self_, self_.facts[value.origin], fname);
+        if part != spent && part != none && !loopLoan(part) && uniqueFieldUse(self_, m, value.origin, cn.a, fname) {
+            let fpath: u32[1] = [fname];
+            let given = replace(self_, self_.facts[value.origin], fpath[..], spent);
+            set(self_, value.origin, given);
+            if self_.collect_origins { self_.killer[value.origin] = child; }
+            return part, value.exits;
+        }
+    }
     return taken(self_, m, child, value), value.exits;
 }
 
@@ -8558,6 +8630,31 @@ fn leavesFunction(self_: const Analyzer&, m: const Module&, stmts: const u32[:])
         appendChildren(open, m, id);
     }
     return true;
+}
+// Whether these statements of a loop's body run at most once before exiting
+// `target` via `break` (not `continue`), with no nested loops or other jumps.
+fn leavesLoop(self_: const Analyzer&, m: const Module&, stmts: const u32[:]) -> u32 {
+    if self_.dry || self_.loops.len == 0 || stmts.len < 2 || self_.function_roots.len == 0 { return 0; }
+    let last = m.node(stmts[stmts.len - 1]);
+    if last.tag != core::Tag.break_ || last.op == core::Op.continue_ { return 0; }
+    let target = last.a;
+    var found = false;
+    for lf in self_.loops {
+        if lf.id == target { found = true; break; }
+    }
+    if !found { return 0; }
+    let root = self_.function_roots[self_.function_roots.len - 1];
+    var open: u32[>..<] = [];
+    open.append(stmts[..stmts.len - 1]);
+    while open.len != 0 {
+        let id = open[open.len - 1];
+        open.pop();
+        let n = m.node(id);
+        if n.tag == core::Tag.break_ || n.tag == core::Tag.loop_ || n.tag == core::Tag.comptime_for ||
+            (n.tag == core::Tag.return_ && n.b != root) { return 0; }
+        appendChildren(open, m, id);
+    }
+    return target;
 }
 fn sameIndex(m: const Module&, left: u32, right: u32) -> bool {
     let a = m.localBinding(left);
@@ -8800,7 +8897,7 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     }
     var separate = false;
     var conflict: u32 = 0;
-    if !self_.dry && self_.loans.len != 0 && old != deep && !reflective && !holds(self_, m, leaf) && !openType(self_, m, leaf) {
+    if !self_.dry && self_.loans.len != 0 && old != deep && !reflective && !shared && (!openType(self_, m, leaf) || replacement == deep) {
         separate, conflict = disjointReads(self_, m, root.origin, self_.fields[mark..], selectors);
     }
     var available = old;
@@ -10129,7 +10226,7 @@ recursive fn comptimeFor(self_: Analyzer&, m: const Module&, id: u32) -> Value {
 fn applyComptimeOuter(self_: Analyzer&, start: i64) {
     for at in start..self_.loop_outer.len {
         let entry = self_.loop_outer[at];
-        let met = meet(self_, self_.facts[entry.binding], entry.fact);
+        let met = meet(self_, self_.facts[entry.binding], entry.exit);
         if !same(self_, met, self_.facts[entry.binding]) { set(self_, entry.binding, met); }
     }
     self_.loop_outer.resize(start);
@@ -10171,7 +10268,9 @@ recursive fn comptimeForPass(self_: Analyzer&, m: const Module&, id: u32, carrie
     if builder { block_ = n.b; }
     let frame = LoopFrame { id: id, start: start, len: count, trail_mark: self_.trail.len, outer_start: self_.loop_outer.len, comptime_block: block_ };
     let outer_leaving = self_.leaving_root;
+    let outer_leaving_loop = self_.leaving_loop;
     self_.leaving_root = 0;
+    self_.leaving_loop = 0;
     self_.straight = self_.part_updates.len;
     self_.loops.push(frame);
     for carry, at in carries {
@@ -10199,6 +10298,7 @@ recursive fn comptimeForPass(self_: Analyzer&, m: const Module&, id: u32, carrie
     self_.straight = self_.part_updates.len;
     self_.loops.resize(self_.loops.len - 1);
     self_.leaving_root = outer_leaving;
+    self_.leaving_loop = outer_leaving_loop;
     for carry, at in carries {
         var backedge: Fact = none;
         read(self_, carry.backedge, id);
@@ -10609,6 +10709,11 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         // Inside a probe: one optimistic pass approximates the carries.
         let outer_start = self_.loop_outer.len;
         loopPass(self_, m, id, carries, assumed, outer_start);
+        for at in outer_start..self_.loop_outer.len {
+            let entry = self_.loop_outer[at];
+            let met = meet(self_, self_.facts[entry.binding], entry.exit);
+            if !same(self_, met, self_.facts[entry.binding]) { set(self_, entry.binding, met); }
+        }
         self_.loop_outer.resize(outer_start);
     } else {
         self_.probing += 1;
@@ -10621,7 +10726,8 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         self_.probing -= 1;
         for at in probe_outer_start..self_.loop_outer.len {
             let entry = self_.loop_outer[at];
-            let met = meet(self_, self_.facts[entry.binding], entry.fact);
+            if entry.backedge == top { continue; }
+            let met = meet(self_, self_.facts[entry.binding], entry.backedge);
             if !same(self_, met, self_.facts[entry.binding]) { set(self_, entry.binding, met); }
         }
         self_.loop_outer.resize(probe_outer_start);
@@ -10669,6 +10775,7 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             var outer_changed = false;
             for at in check_outer_start..self_.loop_outer.len {
                 let entry = self_.loop_outer[at];
+                if entry.backedge == top { continue; }
                 // Compare against pre-pass state recorded in the trail, if any.
                 var before = self_.facts[entry.binding];
                 for t in checked..self_.trail.len {
@@ -10677,13 +10784,18 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                         break;
                     }
                 }
-                let met = meet(self_, before, entry.fact);
+                let met = meet(self_, before, entry.backedge);
                 if !same(self_, met, before) {
                     outer_changed = true;
                     stable = false;
                 }
             }
             if stable {
+                for at in check_outer_start..self_.loop_outer.len {
+                    let entry = self_.loop_outer[at];
+                    let met = meet(self_, self_.facts[entry.binding], entry.exit);
+                    if !same(self_, met, self_.facts[entry.binding]) { set(self_, entry.binding, met); }
+                }
                 self_.loop_outer.resize(check_outer_start);
                 break;
             }
@@ -10694,7 +10806,8 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             if outer_changed {
                 for at in check_outer_start..self_.loop_outer.len {
                     let entry = self_.loop_outer[at];
-                    let met = meet(self_, self_.facts[entry.binding], entry.fact);
+                    if entry.backedge == top { continue; }
+                    let met = meet(self_, self_.facts[entry.binding], entry.backedge);
                     if !same(self_, met, self_.facts[entry.binding]) { set(self_, entry.binding, met); }
                 }
             }
@@ -10822,7 +10935,7 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
 }
 // Records every outer (non-loop-born) local whose fact changed since
 // `frame.trail_mark` onto `self_.loop_outer[frame.outer_start..]`.
-fn recordLoopOuter(self_: Analyzer&, frame: LoopFrame) {
+fn recordLoopOuter(self_: Analyzer&, frame: LoopFrame, is_break: bool = false) {
     for t in frame.trail_mark..self_.trail.len {
         let b = self_.trail[t].binding;
         if !local(self_, b) || self_.born[b] == frame.id { continue; }
@@ -10830,14 +10943,18 @@ fn recordLoopOuter(self_: Analyzer&, frame: LoopFrame) {
         var found = false;
         for k in frame.outer_start..self_.loop_outer.len {
             if self_.loop_outer[k].binding == b {
-                let met = meet(self_, self_.loop_outer[k].fact, cur_fact);
-                self_.loop_outer[k].fact = met;
+                let met_exit = meet(self_, self_.loop_outer[k].exit, cur_fact);
+                self_.loop_outer[k].exit = met_exit;
+                if !is_break {
+                    let met_back = meet(self_, self_.loop_outer[k].backedge, cur_fact);
+                    self_.loop_outer[k].backedge = met_back;
+                }
                 found = true;
                 break;
             }
         }
         if !found {
-            self_.loop_outer.push(LoopOuter { binding: b, fact: cur_fact });
+            self_.loop_outer.push(LoopOuter { binding: b, backedge: if is_break { top } else { cur_fact }, exit: cur_fact });
         }
     }
 }
@@ -10852,7 +10969,9 @@ recursive fn loopPass(self_: Analyzer&, m: const Module&, id: u32, carries: cons
     let trail_mark = self_.trail.len;
     let frame = LoopFrame { id: id, start: start, len: count, trail_mark: trail_mark, outer_start: outer_start };
     let outer_leaving = self_.leaving_root;
+    let outer_leaving_loop = self_.leaving_loop;
     self_.leaving_root = 0;
+    self_.leaving_loop = 0;
     self_.straight = self_.part_updates.len;
     self_.loops.push(frame);
     // Defined inside the frame: each iteration has its own version.
@@ -10881,6 +11000,7 @@ recursive fn loopPass(self_: Analyzer&, m: const Module&, id: u32, carries: cons
     self_.straight = self_.part_updates.len;
     self_.loops.resize(self_.loops.len - 1);
     self_.leaving_root = outer_leaving;
+    self_.leaving_loop = outer_leaving_loop;
     for carry, at in carries {
         var backedge: Fact = none;
         if info.kind == core::LoopKind.update_ && at == 0 {
@@ -10963,7 +11083,7 @@ recursive fn breakNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     // In particular a break cannot also write the same row back on fallthrough.
     if found {
         self_.jump = min(self_.jump, at);
-        recordLoopOuter(self_, frame);
+        recordLoopOuter(self_, frame, n.op != core::Op.continue_);
         return Value { exits: true, .. };
     }
     return Value { .. };

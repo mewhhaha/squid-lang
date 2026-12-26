@@ -2270,6 +2270,7 @@ recursive fn logical(g: Generator&, f: Fn&, id: u32, stack_result: bool = false)
         let right, rerr = pushCondition(g, f, n.b);
         if rerr != Error.none { return right, rerr; }
         if right.ty == wasmty::never { return right, Error.none; }
+        f.cond_snap.valid = false;
         if n.op == core::Op.and_ { op(g, OP_i32_and); }
         else { op(g, OP_i32_or); }
         if stack_result { return Val { ty: wasmty::boolean }, Error.none; }
@@ -2277,13 +2278,30 @@ recursive fn logical(g: Generator&, f: Fn&, id: u32, stack_result: bool = false)
     }
     let left, error = pushCondition(g, f, n.a);
     if error != Error.none { return left, error; }
+    let is_and = n.op == core::Op.and_;
+    var lhs_has_snap = false;
+    var lhs_snap = CondSnap {};
+    if f.cond_snap.valid && f.cond_snap.unit == f.unit && f.cond_snap.node == n.a &&
+        f.cond_snap.depth == f.depth && f.cond_snap.for_true == is_and {
+        lhs_snap = f.cond_snap;
+        lhs_has_snap = true;
+        f.cond_snap.valid = false;
+    }
     // Both arms produce one Bool directly on the stack. The right operand
     // may diverge on its own arm without making the expression diverge.
     let opened = open(g, f, OP_if_, VT_i32);
-    if n.op == core::Op.and_ {
+    if is_and {
+        if lhs_has_snap { applyCondSnap(f, lhs_snap); }
         recordCondBounds(g, f, g.units[f.unit - 1], n.a, false);
         let right, error = pushCondition(g, f, n.b, true);
         if error != Error.none { return right, error; }
+        if right.ty != wasmty::never {
+            let merge_rhs = f.cond_snap.valid && f.cond_snap.unit == f.unit && f.cond_snap.node == n.b &&
+                f.cond_snap.depth == opened && f.cond_snap.for_true;
+            saveCondSnap(f, f.unit, id, opened, true, merge_rhs);
+        } else {
+            f.cond_snap.valid = false;
+        }
         popCheckedArraysAt(f, opened);
         op(g, OP_else_);
         i32Const(g, 0);
@@ -2291,9 +2309,17 @@ recursive fn logical(g: Generator&, f: Fn&, id: u32, stack_result: bool = false)
         i32Const(g, 1);
         popCheckedArraysAt(f, opened);
         op(g, OP_else_);
+        if lhs_has_snap { applyCondSnap(f, lhs_snap); }
         recordCondBounds(g, f, g.units[f.unit - 1], n.a, true);
         let right, error = pushCondition(g, f, n.b, true);
         if error != Error.none { return right, error; }
+        if right.ty != wasmty::never {
+            let merge_rhs = f.cond_snap.valid && f.cond_snap.unit == f.unit && f.cond_snap.node == n.b &&
+                f.cond_snap.depth == opened && !f.cond_snap.for_true;
+            saveCondSnap(f, f.unit, id, opened, false, merge_rhs);
+        } else {
+            f.cond_snap.valid = false;
+        }
     }
     close(g, f);
     if stack_result { return Val { ty: wasmty::boolean }, Error.none; }

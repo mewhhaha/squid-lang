@@ -1881,3 +1881,87 @@ io run (n: U32): U32 =>
             seed = (seed * 1103515245 + 12345) & 0xffff
             total += (seed ^ i) + 1
         self.assertEqual(cli("run", module, "run_grow", "500"), f"#[515, {total}]")
+
+    def test_wave6_hoisted_view_param_logical_and_destructured_mut(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32] }
+type Inner is data = $Inner { xs: #[U32] }
+type Outer is data = $Outer { inner: Inner }
+
+@[noinline]
+func decode8 (text: &[U32]) -> (start: U32): U32 =>
+  let c0 = if start < text.length then text[start] else 0
+  let c1 = if start + 1 < text.length then text[start + 1] else 0
+  let c2 = if start + 2 < text.length then text[start + 2] else 0
+  let c3 = if start + 3 < text.length then text[start + 3] else 0
+  let c4 = if start + 4 < text.length then text[start + 4] else 0
+  let c5 = if start + 5 < text.length then text[start + 5] else 0
+  return c0 + c1 + c2 + c3 + c4 + c5
+
+func pair_at (text: &[U32]) -> (start: U32): U32 =>
+  let a = if start < text.length then text[start] else 0
+  let b = if start + 1 < text.length then text[start + 1] else 0
+  return a + b
+
+@[noinline]
+func from_text_multi (text: &[U32]): U32 =>
+  return pair_at text 0 + pair_at text 2 + pair_at text 4
+
+@[noinline]
+func guarded_and (text: &[U32]) -> (i: U32): U32 =>
+  if i < text.length and text[i] > 3:
+    return text[i] + 1
+  return 0
+
+@[noinline]
+func two_level (o: Outer) -> (i: U32): U32 =>
+  if i < o.inner.xs.length and i + 1 < o.inner.xs.length:
+    return o.inner.xs[i] + o.inner.xs[i + 1]
+  return 0
+
+@[noinline]
+func destruct_mut (p: own Pair) -> (v: U32): Pair =>
+  let $Pair { a, b } = p
+  if a.length > 0:
+    a[0] := v
+  if b.length > 0:
+    b[0] := v + 1
+  return $Pair { a, b }
+
+io run (v: U32): U32 =>
+  let xs = #[1u32, 2, 3, 4, 5, 6]
+  let d = decode8 (&xs[..]) 1
+  let m = from_text_multi (&xs[..])
+  let g = guarded_and (&xs[..]) 4
+  let t = two_level ($Outer { inner: $Inner { xs: #[v, v + 2] } }) 0
+  let p = destruct_mut ($Pair { a: #[0u32], b: #[0u32] }) v
+  let pa = if p.a.length > 0 then p.a[0] else 0
+  let pb = if p.b.length > 0 then p.b[0] else 0
+  return d + m + g + t + pa + pb
+"""
+        src = self.work / "wave6.sq"
+        wasm = self.work / "wave6.wasm"
+        src.write_text(source)
+        res = subprocess.run(
+            [COMPILER, "build-project", src, wasm, "--std-root", ROOT / "std",
+             "--prelude", ROOT / "std/prelude.sq"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        wat = with_calls(subprocess.check_output(["wasm2wat", "--enable-all", wasm], text=True, timeout=30))
+        # `decode8` and `from_text_multi` hoist the view parameter's handle + extent check once to entry.
+        decode8 = named_body(wat, "decode8")
+        self.assertEqual(decode8.count("call $runtime.check"), 1, decode8)
+        multi = named_body(wat, "from_text_multi")
+        self.assertEqual(multi.count("call $runtime.check"), 1, multi)
+        # `guarded_and` reuses the RHS view/handle check inside the `then` branch.
+        g_and = named_body(wat, "guarded_and")
+        self.assertEqual(g_and.count("call $runtime.check"), 1, g_and)
+        # `two_level` caches the boxed sub-record pointer and array field across `if` and body.
+        two = named_body(wat, "two_level")
+        self.assertEqual(two.count("call $runtime.check"), 1, two)
+        # `destruct_mut` marks destructured owned record fields mutable (no static-pool trap).
+        destruct = named_body(wat, "destruct_mut")
+        self.assertNotIn("i32.const 16777216", destruct)
+        # Execute witness.
+        self.assertEqual(cli("run", wasm, "run", "7"), "78")
+
