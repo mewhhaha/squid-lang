@@ -1302,6 +1302,92 @@ io direct (xs: #[U32]): U32 =>
             cli("lint", "--simplify", path)
             self.assertEqual(path.read_text(), expected)
 
+    def test_numeric_fixes_preserve_width_and_first_class_functions(self):
+        src = """io add (): U32 =>
+  let x = @u8.add 220 70
+  return x.to_u32
+
+io multiply (): U32 =>
+  let x = @u8.mul 200 2
+  return x.to_u32
+
+io large (): U32 =>
+  let precise = F64.abs 16777217.0
+  return precise.to_u32
+
+io squared (): U32 =>
+  let precise = F64.square 4097.0
+  return precise.to_u32
+
+io negate (): Bool =>
+  let invert = Bool.not
+  return invert true
+
+io direct (): Bool => Bool.not true
+io typed (x: F64): F64 => F64.abs x
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+
+            def outputs():
+                return [cli("run", path, name).strip()
+                        for name in ("add", "multiply", "large", "squared", "negate", "direct")]
+
+            path.write_text(src)
+            baseline = outputs()
+            self.assertEqual(baseline, ["34", "144", "16777217", "16785409", "false", "false"])
+            fixed, count = fix_all(path, src)
+            self.assertEqual(count, 4)
+            self.assertEqual(fixed, src.replace("@u8.", "U8.").replace("Bool.not true", "not true")
+                             .replace("F64.abs x", "abs x"))
+            path.write_text(fixed)
+            cli("check", path)
+            self.assertEqual(outputs(), baseline)
+            self.assertEqual(fix_all(path, fixed), (fixed, 0))
+
+    def test_numeric_aliases_match_the_shipped_prelude(self):
+        prelude = (ROOT / "std/prelude.sq").read_text()
+        aliases = re.findall(r"^pub const ((?:[IUF]\d+)\.\w+) = (@\w+\.\w+)$", prelude, re.M)
+        self.assertGreater(len(aliases), 250)
+        src = "".join(f"const f{i} = {raw}\n" for i, (_, raw) in enumerate(aliases))
+        expected = "".join(f"const f{i} = {name}\n" for i, (name, _) in enumerate(aliases))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            fixed, count = fix_all(path, src)
+            self.assertEqual(count, len(aliases))
+            self.assertEqual(fixed, expected)
+            path.write_text(fixed)
+            cli("check", path)
+
+    def test_local_associated_members_override_the_prelude(self):
+        src = """func U8.add (_: U8) -> (_: U8): U8 => 99
+func Array.slice (xs: #[U32]) -> (_: U32) -> (_: U32): #[U32] => @copy xs
+io value (): U32 =>
+  let n = @u8.add 255 1
+  return n.to_u32
+io size (xs: #[U32]): U32 => (Array.slice xs 1 5).length
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            self.assertEqual(cli("run", path, "value"), "0\n")
+            self.assertEqual(cli("run", path, "size", "[1,2,3]"), "3\n")
+            self.assertEqual(json.loads(cli("lint", "--json", path)), [])
+            self.assertEqual(fix_all(path, src), (src, 0))
+            path.write_text(src.replace("@u8.add", "U8.add"))
+            self.assertEqual(cli("run", path, "value"), "99\n")
+
+    def test_keep_bounds_intrinsics(self):
+        path = ROOT / "tests/lang/batch_a/tuple_reflection.sq"
+        source = path.read_text()
+        fixed, _ = fix_all(path, source)
+        self.assertIn("@u32.lt index", fixed)
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = Path(tmp) / "main.sq"
+            candidate.write_text(fixed)
+            cli("check", candidate)
+
     def test_explicit_prelude_overrides(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "main.sq"
@@ -1748,7 +1834,7 @@ class LanguageServer(unittest.TestCase):
                   "  $Nothing => 0u32\n")
         r = editor_session({uri: source}, {"all": actions(0, 0, 0, "source.fixAll")})
         self.assertEqual(replacements("all"), [
-            "(n + 1)", "Maybe.unwrap_or 0u32 (lookup xs)",
+            "U32.add", "Maybe.unwrap_or 0u32 (lookup xs)",
         ])
 
     def test_signature_help(self):

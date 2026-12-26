@@ -441,6 +441,14 @@ Named type imports can supply implicit operator implementations, including
 `Mul` for `quaternion * vector`. Import cleanup retains possible trait
 providers. Test files with `// prelude: none` keep their raw intrinsics.
 
+Numeric intrinsic edits use the exact prelude alias, leaving arguments
+and type constraints intact. For example, `@u8.add 220 70` becomes
+`U8.add 220 70`, which still wraps to `34`. The unannotated expression
+`220 + 70` would produce `290` when inferred as `U32`. Generic helpers
+such as `abs` require an argument with a known width. The linter skips
+builtin-dependent advice in the presence of local overrides. It keeps
+`U32` intrinsics when indexed operations may rely on a bounds proof.
+
 Run `python3 tools/squid-cli-goose/check_fixes.py --suites` to apply the
 server's Fix All actions in a temporary copy. It checks each edited file
 against the original dependencies, then runs the standard library and

@@ -124,10 +124,10 @@ fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, 
         }
     }
     candidate(s,w,w[start..],probes);
-    if probes.len == 0 || disables_prelude(w) { return true; }
+    if probes.len == 0 { return true; }
     let entry = absolute(path);
     var args: u8[:][>..] = [];
-    if !shipped_library(entry) { return true; }
+    if !shipped_library(entry,w) { return true; }
     var cmd = str(tool("SQUIDC_BIN","squidc"),"\0serve-project\0");
     project_defaults(cmd,entry,args,"serve-project");
     let id = open_channel(cmd,1);

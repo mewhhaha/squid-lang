@@ -75,6 +75,21 @@ fn disables_prelude(w: const Word[:]) -> bool {
     return false;
 }
 
+// A local qualified function can override the spelling of a prelude
+// helper even when method syntax still resolves to the shipped version.
+fn overrides_builtins(w: const Word[:]) -> bool {
+    for t,i in w {
+        if !one_of(t.text,"func const io type") { continue; }
+        let name = at(w,i+1);
+        if name == "(" && at(w,i+3) == ")" &&
+           one_of(at(w,i+2),"+ - * / % & ^ | << >> == != < > <= >= |>") { return true; }
+        let member = at(w,i+2) == "." && i+3 < w.len && w[i+3].tag == tok::identifier;
+        if (member || t.text == "type") &&
+           one_of(name,"U8 I8 U16 I16 U32 I32 U64 I64 F32 F64 Bool Array View Maybe") { return true; }
+    }
+    return false;
+}
+
 fn at(w: const Word[:], i: i64) -> Text {
     if i < 0 || i >= w.len { return ""; }
     return w[i].text;

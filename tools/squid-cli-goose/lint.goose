@@ -82,7 +82,7 @@ fn boundary(t: Text) -> bool {
 }
 
 // Never apply a partial rewrite to an argument with a selector or index.
-// Preserve a nested expression when replacing a call with an infix operator.
+// Parenthesize nested receiver expressions when necessary.
 fn intrinsic_fix(row: const Word[:], first: i64, end: i64, replacement: Text) -> u8[>..] {
     let after = at(row,end);
     if one_of(after,". [") { return []; }
@@ -91,17 +91,77 @@ fn intrinsic_fix(row: const Word[:], first: i64, end: i64, replacement: Text) ->
     return str("(",replacement,")");
 }
 
-fn operator_name(op: Text) -> Text {
-    let names: Text[16] = ["add","sub","mul","div","rem","bit_and","bit_or","bit_xor","shl","shr","eq","ne","lt","le","gt","ge"];
-    let symbols: Text[16] = ["+","-","*","/","%","&","|","^","<<",">>","==","!=","<","<=",">",">="];
-    for key,i in names { if key == op { return symbols[i]; } }
-    return "";
+// An explicit numeric primitive can be part of a strict bounds proof.
+// In particular, replacing @u32.lt with a qualified call can leave a
+// later storage read unproven even though both compute the same Bool.
+fn uses_index_proofs(w: const Word[:]) -> bool {
+    for t,i in w {
+        if t.text == "[" && i > 0 && w[i-1].end == t.start && !one_of(w[i-1].text,"# & % ~ @") { return true; }
+        if t.text == "." && i+1 < w.len {
+            let op = w[i+1].text;
+            if one_of(op,"at replace swap") || starts_with(op,"load_") || starts_with(op,"store_") { return true; }
+        }
+        if t.tag == tok::intrinsic &&
+           (one_of(t.text,"@storage.read @storage.write @array.get @array.set") ||
+            starts_with(t.text,"@bytes.") || starts_with(t.text,"@simd.")) { return true; }
+    }
+    return false;
 }
 
-fn alias_for(ns: Text, field: Text) -> bool {
-    if ns == "Bool" && field == "not" { return true; }
-    if ns == "F32" { return one_of(field,"abs min max clamp square sqrt floor ceil trunc sin cos tan sin_cos wrap lerp_angle is_finite"); }
-    return (field == "abs" && one_of(ns,"U8 U32 I32 U64 I64 F64")) || (ns == "F64" && field == "square");
+// Only exact pub const aliases in the shipped prelude. Replacing the
+// operator itself can widen an inferred value, e.g. @u8.add 255 1.
+fn numeric_alias(ns: Text, op: Text) -> bool {
+    if !one_of(ns,"@u8 @i8 @u16 @i16 @u32 @i32 @u64 @i64 @f32 @f64") { return false; }
+    if one_of(op,"add sub mul div eq ne lt le gt ge to_u8 to_i8 to_u16 to_i16 to_i32 to_u64 to_i64 to_f64") { return true; }
+    if op == "to_u32" { return ns != "@u32"; }
+    if op == "to_f32" { return ns != "@f32"; }
+    if one_of(ns,"@f32 @f64") {
+        return one_of(op,"neg abs sqrt floor ceil trunc to_bits from_bits") ||
+               (ns == "@f64" && one_of(op,"min max"));
+    }
+    if op == "neg" { return ns[1] == 'i'; }
+    if one_of(op,"bit_not abs") { return ns != "@u32"; }
+    return one_of(op,"rem bit_and bit_or bit_xor shl shr") || (ns == "@u64" && op == "mul_wide");
+}
+
+// Generic helpers infer their operand type. Require a direct, explicitly
+// typed argument so F64.abs 16777217.0 cannot silently become an F32 call.
+fn fixed_operand(before: const Word[:], arg: const Word[:], ns: Text) -> bool {
+    if arg.len == 0 || one_of(at(arg,1),". [") { return false; }
+    if scalar(arg[0]) {
+        if (arg[0].tag == tok::float) != (ns[0] == 'F') { return false; }
+        var suffix = str(ns);
+        to_lower(suffix);
+        return ends_with(arg[0].text,suffix);
+    }
+    if arg[0].tag != tok::identifier { return false; }
+    var typed = false;
+    for t,i in before {
+        if t.text != arg[0].text || at(before,i-1) == "." { continue; }
+        if typed && one_of(at(before,i-1),"if while + - * / % == != < > <= >=") { continue; }
+        if typed || !one_of(at(before,i-1),"( let") || at(before,i+1) != ":" || at(before,i+2) != ns {
+            return false;
+        }
+        typed = true;
+    }
+    return typed;
+}
+
+fn alias_for(before: const Word[:], row: const Word[:], i: i64) -> bool {
+    let ns = row[i].text;
+    let field = at(row,i+2);
+    if ns == "Bool" && field == "not" {
+        // The keyword is a unary operator, not a first-class function.
+        return one_of(at(row,i-1),"return => = := ( [ , if then else and or") &&
+               (at(row,i+3) == "(" || (i+3 < row.len && simple(row[i+3])));
+    }
+    if ns == "F32" && one_of(field,"sqrt floor ceil trunc sin cos tan sin_cos wrap lerp_angle is_finite") { return true; }
+    if (ns == "F32" && one_of(field,"abs min max clamp square")) ||
+       (ns == "F64" && one_of(field,"abs square")) ||
+       (field == "abs" && one_of(ns,"U8 I8 U16 I16 U32 I32 U64 I64")) {
+        return fixed_operand(before,row[i+3..],ns);
+    }
+    return false;
 }
 
 fn simple(t: Word) -> bool { return scalar(t) || t.tag == tok::identifier || t.tag == tok::char_literal; }
@@ -280,11 +340,12 @@ fn follows_if(w: const Word[:], indent: i64) -> bool {
 fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = "", standard: bool = true) {
     let library = library_path(path);
     let prelude = ends_with(path,"/prelude.sq") && library;
-    var shipped = if standard && !disables_prelude(w) { -1 } else { 0 };
+    var shipped = if standard { -1 } else { 0 };
+    var indexed = -1;
     fn emit(start: i64, end: i64, code: Text, msg: Text, hint: bool = false, fix: Text = "") {
         // Resolve project roots lazily, once per file with prelude advice.
         if one_of(code,"PREFER_PRELUDE WHOLE_VIEW RAW_INTRINSIC PREFER_IS_EMPTY REDUNDANT_BOOL") {
-            if shipped < 0 { shipped = shipped_library(path) as i64; }
+            if shipped < 0 { shipped = shipped_library(path,w) as i64; }
             if shipped == 0 { return; }
         }
         issues.push(Issue {start,end,code,messages.len,msg.len,hint,fix.len});
@@ -424,14 +485,16 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
             if a == "=>" { header = false; }
             if t.tag == tok::intrinsic && !library {
                 let ns,op,qualified = split_once(a,'.');
-                if qualified && one_of(ns,"@u8 @u32 @i32 @u64 @i64 @f32 @f64") {
-                    let sym = operator_name(op);
-                    if sym.len > 0 && i+2 < row.len && simple(row[i+1]) && simple(row[i+2]) {
-                        let repl = str(b," ",sym," ",c);
-                        emit(t.start,row[i+2].end,"RAW_INTRINSIC",str("Avoid raw intrinsic `",a,"` in non-library code; use operator `",repl,"`"),false,intrinsic_fix(row,i,i+3,repl));
-                    } else if one_of(op,"to_u8 to_u32 to_i32 to_u64 to_i64 to_f32 to_f64") && i+1 < row.len && row[i+1].tag == tok::identifier {
-                        emit(t.start,row[i+1].end,"RAW_INTRINSIC",str("Avoid raw intrinsic `",a,"` in non-library code; use `",b,".",op,"` or prelude `from ",b,"`"),false,intrinsic_fix(row,i,i+2,str(b,".",op)));
+                if qualified && numeric_alias(ns,op) {
+                    if ns == "@u32" || op == "to_u32" {
+                        if indexed < 0 { indexed = uses_index_proofs(w) as i64; }
+                        if indexed != 0 { continue; }
                     }
+                    var ty = str(ns[1..]);
+                    to_upper(ty);
+                    let repl = str(ty,".",op);
+                    emit(t.start,t.end,"RAW_INTRINSIC",str("Use prelude `",repl,
+                         "` to preserve the type of `",a,"`"),false,repl);
                 } else if ns == "@storage" && b == "self" && one_of(op,"push truncate reserve") {
                     // The bounds prover can rely on the intrinsic's monotonicity.
                     emit(t.start,row[i+1].end,"RAW_INTRINSIC",str("Raw storage update `",a,
@@ -444,7 +507,8 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                     emit(t.start,row[i+2].end,"RAW_INTRINSIC",str("Avoid raw intrinsic `",a,"` in non-library code; use `",b,".at ",c,"`"),false,intrinsic_fix(row,i,i+3,str(b,".at ",c)));
                 }
             }
-            if !prelude && b == "." && alias_for(a,c) && !one_of(prev,"func const io .") && can_introduce(w,c) {
+            if !prelude && b == "." && !one_of(prev,"func const io .") &&
+               alias_for(w[decl..end-row.len+i],row,i) && can_introduce(w,c) {
                 emit(t.start,row[i+2].end,"PREFER_PRELUDE",str("Prefer prelude `",c,"` over `",a,".",c,"`"),true,c);
             }
             if !prelude && a == "func" && c == "=>" && i+3 < row.len && (i+4 == row.len || one_of(at(row,i+4),") ] , }")) {

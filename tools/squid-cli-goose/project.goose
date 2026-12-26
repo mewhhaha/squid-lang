@@ -175,7 +175,8 @@ fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:], action: Text 
     }
 }
 
-fn shipped_library(entry: Text) -> bool {
+fn shipped_library(entry: Text, w: const Word[:]) -> bool {
+    if disables_prelude(w) || overrides_builtins(w) { return false; }
     if entry.len == 0 { return true; }
     var args: u8[:][>..] = [];
     // A project may replace the prelude or the entire standard library.
