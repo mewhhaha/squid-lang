@@ -569,7 +569,8 @@ function checkSideGlass(car, points, indices) {
   windowFrames.delete(car);
 }
 
-let badgeAtlas = 0;
+let badgeAtlas = 0,
+  spatterSheets = 0;
 let workLights = 0;
 // Preserve the actual triangles behind the animated parts, lettering
 // and lenses. A fan can have two identical corners at the axis.
@@ -581,7 +582,7 @@ async function checkReduction(packet) {
   assert(indices.length > 0 && indices.length < 0.45 * corners.length);
   assert(indices.every((i) => i < packet[1] / 8));
   assert(error > 0 && error <= 0.00501);
-  const moving = new Set([5, 11, 12, 13, 21, 23, 24, 25, 30]);
+  const moving = new Set([5, 11, 12, 13, 20, 21, 23, 24, 25, 30]);
   const same = (a, b) =>
     points[a * 8] === points[b * 8] &&
     points[a * 8 + 1] === points[b * 8 + 1] &&
@@ -606,6 +607,27 @@ for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
     ready = words[0] !== 0;
     for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
+      if (words[i] === 2 && words[i + 2] === 1) {
+        spatterSheets++;
+        const width = words[i + 3],
+          height = words[i + 4];
+        assert.equal(width, 512);
+        assert.equal(height, 512);
+        assert.equal(words[i + 1], 3 + width * height);
+        // All three attributes are premultiplied by coverage, even
+        // on the feathered edges where the mips sample bare paint.
+        let coverage = 0;
+        const stages = [0, 0, 0, 0];
+        for (const v of words.subarray(i + 5, i + 5 + width * height)) {
+          const area = v & 255,
+            when = (v >>> 8) & 255;
+          assert(when <= area && ((v >>> 16) & 255) <= area && v >>> 24 <= area);
+          coverage += area;
+          if (area > 127) stages[Math.min(3, Math.floor((4 * when) / area))]++;
+        }
+        const share = coverage / (255 * width * height);
+        assert(share > 0.2 && share < 0.37 && stages.every((n) => n > 8000));
+      }
       if (words[i] === 2 && words[i + 2] === 5) {
         badgeAtlas++;
         const width = words[i + 3],
@@ -1049,6 +1071,7 @@ ridge.clear();
 assert.equal(vegetation.size, 6);
 assert.equal(workLights, 1);
 assert.equal(badgeAtlas, 1);
+assert.equal(spatterSheets, 1);
 assert.deepEqual(species, new Set([-1, 1]));
 
 const debris = new Set();

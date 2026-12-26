@@ -253,7 +253,7 @@ func load (state: own State): (State, #[U32]) =>
   else if n == 2:
     out := send_picture self 0 (pictures.tarmac ())
   else if n == 3:
-    out := send_picture self 1 (pictures.soil ())
+    out := send_picture self 1 (pictures.spatter ())
   else if n == 4:
     out := send_picture self 2 (pictures.soft ())
     let ink = pictures.letters ()

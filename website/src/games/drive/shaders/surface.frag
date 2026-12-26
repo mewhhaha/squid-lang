@@ -12,7 +12,7 @@ in vec4 now;
 in vec4 before;
 
 uniform sampler2D grain;  // tarmac: slant, tone, height
-uniform sampler2D soil;   // earth and grass, the same way
+uniform sampler2D spatter; // coverage, arrival, thickness, tone
 uniform sampler2D ripples;
 uniform sampler2D clouds; // four soft noises
 vec3 material(vec2 uv, float layer) {
@@ -459,28 +459,48 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     s.tint *= 1.0 - 0.91 * gap;
     s.open *= 1.0 - 0.7 * gap;
     s.rough = mix(s.rough, 0.7, gap);
-    // Sidewall fans throw grit back along the rockers. The two sides
-    // are fed independently by the contact patches in motion.sq.
+    // Wrap the mud around the two rear corners. Projecting each side
+    // separately from the boot would split a droplet at the shut line.
     float coat_mud = mix(condition.z, condition.y, smoothstep(-0.15,0.15,q.x));
-    float axle = trabi ? 1.01 : badge.w == 23.0 ? 1.285 : 1.205;
-    float trail = mix(-q.x, q.z, smoothstep(0.1,0.55,flank));
-    vec2 uv = vec2(trail, q.y + 0.19 * trail);
+    float axle = trabi ? 1.01 : munich ? 1.285 : golf ? 1.2375 : french ? 1.210 : 1.2;
+    float end = trabi ? 1.755 : munich ? 2.1625 : golf ? 1.9925 :
+                french ? 1.8525 : escort ? 1.989 : 2.1025;
+    float strip_x = q.x + (q.z + end)*smoothstep(0.0,0.39,side)*sign(q.x);
+    vec2 uv = vec2(strip_x, q.y + 0.21*abs(strip_x));
     vec3 grainy = texture(grain, uv * vec2(2.6, 3.2)).bga;
     vec4 spray = texture(clouds, uv * vec2(0.37,0.81));
-    float rear = 1.0 - smoothstep(0.09,0.53,abs(q.z+axle+0.57));
-    float front = 1.0 - smoothstep(0.14,0.90,abs(q.z-axle+0.68));
-    float apron = smoothstep(1.59,2.01,-q.z);
-    float height = q.y - 0.32*max(rear,front) * smoothstep(0.0,0.49,flank) - 0.13*apron;
-    float coverage = 0.22 + 0.53 * coat_mud - height + 0.28 * (spray.g - 0.46);
+    // The film is deepest immediately behind each arch. A few faster
+    // flecks reach the window line before the sill is fully covered.
+    float rear = 1.0 - smoothstep(0.09,0.54,abs(q.z+axle+0.58));
+    float front = 1.0 - smoothstep(0.14,0.95,abs(q.z-axle+0.69));
+    float apron = smoothstep(end-0.45,end-0.08,-q.z);
+    float fan = max(rear,front) * smoothstep(0.0,0.49,flank);
+    float height = q.y - 0.29*fan - 0.10*apron;
+    float coverage = 0.22 + 0.53*coat_mud - height + 0.28*(spray.g - 0.46);
     float dust = 0.71 * grainy.z + 0.28 * spray.b;
     float speck = smoothstep(0.22,0.43,coverage + dust - 0.29);
-    float stain = (speck + 0.36 * smoothstep(-0.37,0.27,coverage)) * smoothstep(0.0,0.45,coat_mud);
-    float dirt = clamp(stain,0.0,0.94);
-    vec3 umber = mix(vec3(0.048,0.024,0.014),vec3(0.186,0.125,0.07),spray.g) * (0.44+grainy.r);
-    s.tint = mix(s.tint, umber, dirt);
-    s.n = normalize(s.n + (grainy.xyy-0.5) * 0.21 * dirt);
-    s.rough = mix(s.rough,0.72-0.13*spray.g,dirt);
-    if (dirt > 0.69) s.stuff = 0.0;
+    float stain = (speck + 0.34*smoothstep(-0.37,0.27,coverage))*smoothstep(0.02,0.51,coat_mud);
+    float film = clamp(stain*0.52,0.0,0.68);
+    vec3 umber = mix(vec3(0.041,0.023,0.014),vec3(0.147,0.093,0.053),spray.g)*(0.47+grainy.r);
+    s.tint = mix(s.tint, umber, film);
+    s.n = normalize(s.n + (grainy.xyy-0.5)*0.20*film);
+    s.rough = mix(s.rough,0.69-0.13*spray.g,film);
+    // Each clump and the droplets shed from it arrive together. Divide
+    // by coverage after filtering, keeping the birth threshold and
+    // tone of isolated specks independent of their projected size.
+    vec4 hit = texture(spatter,uv*vec2(0.87,1.08)+badge.w*vec2(0.618,0.215));
+    float area = max(hit.r,0.001);
+    float caught = 1.38*(coat_mud-0.02) + 0.18*fan + 0.11*apron;
+    float order = 0.93*hit.g/area + 0.75*(height-0.35);
+    float spread = smoothstep(-0.04,0.045,caught-order)*smoothstep(0.02,0.12,coat_mud);
+    spread *= 1.0-smoothstep(0.61,0.92,height-0.12*coat_mud + 0.17*(spray.b-0.5));
+    float clay = spread*hit.r;
+    float value = hit.a/area;
+    vec3 earth = mix(vec3(0.018,0.010,0.006),vec3(0.255,0.147,0.068),value*value);
+    s.tint = mix(s.tint, earth*(0.78+0.43*grainy.x),clay);
+    s.rough = mix(s.rough,0.55+0.14*value-0.11*weather.x,clay);
+    s.n = nap(at*1000.0,s.n,1.72*spread*hit.b);
+    if (clay + (1.0-clay)*film > 0.60) s.stuff = 0.0;
     vec4 scar = q.x > 0.0 ? scuffs[0] : scuffs[3];
     vec4 nose = q.x > 0.0 ? scuffs[1] : scuffs[4];
     vec4 tail = q.x > 0.0 ? scuffs[2] : scuffs[5];

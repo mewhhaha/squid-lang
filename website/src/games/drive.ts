@@ -162,7 +162,7 @@ const MATERIALS = [
 // Every sampler has a place of its own, so textures are bound once.
 const UNITS = [
   "grain",
-  "soil",
+  "spatter",
   "clouds",
   "materials",
   "panorama",
@@ -895,7 +895,7 @@ class Painter {
     const [index = 0, width = 1, height = 1] = body;
     const names: (Unit | undefined)[] = [
       "grain",
-      "soil",
+      "spatter",
       "clouds",
       undefined,
       undefined,
