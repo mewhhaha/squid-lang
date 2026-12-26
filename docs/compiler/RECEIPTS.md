@@ -25,7 +25,7 @@ From the repository root, build a loop with a state handler and enforce
 its dispatch and scratch budgets.
 
 ```sh
-d=benchmarks/evidence/measurements/2026-12-15-evidence
+d=docs/compiler/receipts
 squid build "$d/state.sq" build/receipts/state.wasm --function run \
   --require no-indirect --max-scratch 48 --max-journal 0 --json
 ```
