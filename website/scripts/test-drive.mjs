@@ -173,28 +173,14 @@ let parked = false,
 // process with the in-frame PCM throughout car changes and a race start.
 const motor = connectProcess(new WebAssembly.Instance(game.module, {}), "motor", 0);
 let matched = 0;
-function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
+function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60) {
   const skins = new Map();
   let head, models, audio, instruments, lights, water, cues, condition, overlay;
   const compare = matched < 450;
   const samples = compare ? 256 : 533;
   let controls;
   game.step(
-    new Float32Array([
-      1 / 60,
-      held,
-      pressed,
-      1280,
-      720,
-      samples,
-      0,
-      0,
-      0,
-      +economy,
-      x,
-      y,
-      +compare,
-    ]),
+    new Float32Array([dt, held, pressed, 1280, 720, samples, 0, 0, 0, +economy, x, y, +compare]),
     (reply) => {
       const data = new Float32Array(reply.slice().buffer);
       head = data.subarray(0, 40);
@@ -361,7 +347,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
     if (skins.has(car)) assert.equal(skins.get(car), id);
     const [now, previous, phase] = condition.subarray(48 + 4 * car, 51 + 4 * car);
     const [base, forward, rise, run] = condition.subarray(72 + 4 * car, 76 + 4 * car);
-    assert(now >= -1.511 && now <= 0.259 && Math.abs(now - previous) < 0.06);
+    assert(now >= -1.511 && now <= 0.259 && Math.abs(now - previous) < 3.6 * head[3] + 0.0001);
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
     assert(Math.abs(base - [0.773, 0.826, 0.849, 0.805, 0.787, 0.863][id]) < 0.0001);
     assert(forward > 0.65 && forward < 1.02);
@@ -394,6 +380,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   stereo ||= audio[0] !== audio[1];
   rumble = Math.max(rumble, head[32], head[33]);
   return {
+    cut: head[2],
+    elapsed: head[3],
+    time: head[15],
     panel: cues[13],
     manual: cues[16] === 1,
     assisted: cues[20] === 1,
@@ -542,6 +531,31 @@ assert.equal(frame(0, manual).manual, false);
 assert.equal(frame(0, assists).assisted, false);
 assert.equal(frame(0, 128).assisted, false);
 assert.equal(frame(0, assists).assisted, true);
+// A missed refresh must carry button edges, camera cuts, clock time,
+// intercom clips and motion vectors over all internal physics slices.
+const late = (pressed = 0, dt = 1 / 8) => frame(4, pressed, true, 0, 0, dt);
+assert.equal(late(1024 | 32).panel, 0);
+const beforeGrid = late(0, 1.8);
+assert.equal(beforeGrid.elapsed, Math.fround(0.15));
+const heard = instructions.length;
+const grid = late(64 | 32 | manual | assists);
+assert.equal(grid.cockpit, 1);
+assert(grid.manual && !grid.assisted);
+assert.equal(grid.cut, 1);
+assert.deepEqual(grid.models.slice(12, 24), grid.models.slice(0, 12));
+for (let i = 0; i < 38; i++) late();
+assert.deepEqual(instructions.slice(heard), [13, 14, 15, 16]);
+const beforeMotion = late();
+const moving = late();
+assert.equal(moving.cut, 0);
+assert(moving.speed > 0.1);
+assert(Math.abs(moving.time - grid.time - 40 / 8) < 0.0002);
+for (let i = 0; i < moving.models.length; i += 24) {
+  assert.deepEqual(moving.models.slice(i + 12, i + 24), beforeMotion.models.slice(i, i + 12));
+}
+assert.equal(late(32, 0.1).cockpit, 0);
+assert.equal(late(32, 0.1).cockpit, 0);
+assert.equal(late(32, 0.1).cockpit, 1);
 console.log(
-  "ok    frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
+  "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
 );

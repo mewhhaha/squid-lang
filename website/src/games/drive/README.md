@@ -96,7 +96,10 @@ built from dimensions and profiles in Squid. No manufacturer CAD, telemetry,
 dyno curves or factory handling validation was available.
 
 [motion.sq](motion.sq) advances four wheel contacts in small time steps.
-Each tyre combines longitudinal slip and slip angle under a shared grip
+A display frame can span up to three 50 ms simulation intervals. The
+blades, wheels, cameras and wheel spray advance together through each
+interval. A longer stall slows the race so that the car cannot get too
+far ahead of the driver. Each tyre combines longitudinal slip and slip angle under a shared grip
 limit. Spring compression, damping, wheel speed and torque react to the same
 surface. [circuit.sq](circuit.sq) samples the course, banking, pace notes and
 the main puddles. [land.sq](land.sq) builds a road mesh from that profile.

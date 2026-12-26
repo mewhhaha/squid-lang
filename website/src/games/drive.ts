@@ -1943,7 +1943,7 @@ export const startDrive: Start = async (
     last = now;
     try {
       pace(passed);
-      step(Math.min(passed / 1000, 0.05));
+      step(passed / 1000);
     } catch (error) {
       close();
       onFail?.();

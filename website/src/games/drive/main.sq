@@ -1012,7 +1012,19 @@ func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy
   out := send_herd self near_woods visible
   return send_herd out canopy shade
 
-func frame (state: own State) -> (told: Told): (State, #[U32]) =>
+func driver_view (state: State) -> (told: Told): View =>
+  let shape = told.wide / max 1.0 told.high
+  let eye = @copy state.eye
+  if state.cars.length > 0 and state.mode == $Racing:
+    // The road comes through the seat.
+    let car = state.cars[0]
+    let rough = (if abs car.spot.left > circuit.half then 0.028 else 0.0035) * min 1.0 (car.speed / 40.0) + min 0.10 (car.knock * 0.012)
+    eye.place := self + vec ((chance state.frame 1 - 0.5) * rough) ((chance state.frame 2 - 0.5) * rough) ((chance state.frame 3 - 0.5) * rough)
+  return view_of eye shape
+
+// Advance the moving parts together. Keep the swept glass and flying
+// stones in the same interval even if the display misses a refresh.
+func advance (state: own State) -> (told: Told): (State, F32, F32) =>
   if (told.pressed & key_eye) != 0:
     if state.mode == $Garage and (told.pressed & (key_start | key_hand | key_gas)) == 0:
       state.angle := (self + 1) % 3
@@ -1041,18 +1053,66 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let (arm, eye) = chase state told.dt
     state.arm := arm
     state.eye := eye
-  let cut = state.eye.cut
   state.poses := poses state.cars
-  let shape = told.wide / max 1.0 told.high
-  let eye = @copy state.eye
-  if state.cars.length > 0 and state.mode == $Racing:
-    // The road comes through the seat.
-    let car = state.cars[0]
-    let rough = (if abs car.spot.left > circuit.half then 0.028 else 0.0035) * min 1.0 (car.speed / 40.0) + min 0.10 (car.knock * 0.012)
-    eye.place := self + vec ((chance state.frame 1 - 0.5) * rough) ((chance state.frame 2 - 0.5) * rough) ((chance state.frame 3 - 0.5) * rough)
-  let view = view_of eye shape
-  state.eye.cut := false
+  let strike = 0.0
+  let side = 0.0
+  if onboard state and state.cars.length > 0:
+    let me = state.cars[0]
+    let spray = (me.a.water + me.b.water + me.c.water + me.d.water) * 0.25
+    let steady = before.length == state.poses.length and not state.eye.cut
+    let seat = fleet.seat me.chassis.id
+    state.screen := rain.step self state.time told.dt me.speed (me.push_side * seat) spray
+    if steady and (told.pressed & key_reset) == 0:
+      let (low, high) = body.front_glass me.chassis
+      let then_pane = wake.pane before low high
+      let now_pane = wake.pane state.poses low high
+      let view = driver_view state told
+      let scale = max 0.001 (min (told.high / 720.0) (told.wide / 1050.0))
+      for hit in wake.strikes state.wake then_pane now_pane:
+        let offset = hit.place - view.place
+        let z = 0.0 - offset.dot view.back
+        if z > 0.10:
+          let across = offset.dot view.right / (z * view.wide)
+          let above = offset.dot view.up / (z * view.high)
+          let x = across * told.wide * 0.5 / scale
+          let y = (1.0 + above) * told.high * 0.5 / scale
+          if not hit.stone and abs x < 992.0 and y > 114.0 and y < 912.0:
+            state.screen := rain.splash self state.time (seat * x) y hit.amount hit.dirt
+          // The louder strike wins a simultaneous pair. A stone or a
+          // clod has a sharper note than a fan of spray.
+          if hit.amount > abs strike:
+            strike := if hit.stone or hit.dirt then 0.0 - hit.amount else hit.amount
+            side := clamp (-1.0) 1.0 across
+  return (state, strike, side)
 
+func frame (state: own State) -> (told: Told): (State, #[U32]) =>
+  // Up to three 50 ms slices. A stall cannot run the race far ahead
+  // of the player. Draw once, with motion from the previous picture.
+  let count = if told.dt > 0.10 then 3u32 else if told.dt > 0.05 then 2u32 else 1u32
+  let before = state.poses.copy
+  let sub = @copy told
+  sub.dt := self / U32.to_f32 count
+  let strike = 0.0
+  let side = 0.0
+  let clip = 0u32
+  let cut = false
+  let moved = false
+  for i in 0..count:
+    if i > 0:
+      sub.pressed := 0
+      sub.touch_x := 0.0
+      sub.touch_y := 0.0
+    (state, let hit, let pan) := advance self sub
+    if abs hit > abs strike:
+      strike := hit
+      side := pan
+    if state.clip != 0:
+      clip := state.clip
+    cut := self or state.eye.cut
+    moved := self or state.skids_moved
+    state.eye.cut := false
+  state.clip := clip
+  let view = driver_view state told
   let out: #[U32] = Array.with_capacity 40000
   if state.cars.length == 0:
     return (state, out)
@@ -1126,34 +1186,10 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)
   out := parcel self the_puffs (numbers (wake.describe state.wake))
-  if state.skids_moved:
+  if moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))
-  let strike = 0.0
-  let side = 0.0
   if onboard state:
-    let seat = fleet.seat me.chassis.id
-    state.screen := rain.step self state.time told.dt me.speed (me.push_side * seat) spray
-    if steady and (told.pressed & key_reset) == 0:
-      let (low, high) = body.front_glass me.chassis
-      let then_pane = wake.pane before low high
-      let now_pane = wake.pane state.poses low high
-      let scale = max 0.001 (min (told.high / 720.0) (told.wide / 1050.0))
-      for hit in wake.strikes state.wake then_pane now_pane:
-        let offset = hit.place - view.place
-        let z = 0.0 - offset.dot view.back
-        if z > 0.10:
-          let across = offset.dot view.right / (z * view.wide)
-          let above = offset.dot view.up / (z * view.high)
-          let x = across * told.wide * 0.5 / scale
-          let y = (1.0 + above) * told.high * 0.5 / scale
-          if not hit.stone and abs x < 992.0 and y > 114.0 and y < 912.0:
-            state.screen := rain.splash self state.time (seat * x) y hit.amount hit.dirt
-          // The louder strike wins a simultaneous pair. A stone or a
-          // clod has a sharper note than a fan of spray.
-          if hit.amount > abs strike:
-            strike := if hit.stone or hit.dirt then 0.0 - hit.amount else hit.amount
-            side := clamp (-1.0) 1.0 across
     out := parcel self the_water (numbers (rain.patches state.screen))
     out := parcel self the_film (numbers (rain.streaks state.screen))
     out := parcel self the_instruments (numbers (instruments state))
@@ -1220,7 +1256,7 @@ func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
     out := self.extend parts
     return (state, out)
   let told = $Told {
-    dt: clamp 0.002 0.05 (at input 0),
+    dt: clamp 0.002 0.15 (at input 0),
     held: F32.to_u32 (at input 1),
     pressed: F32.to_u32 (at input 2),
     wide: max 64.0 (at input 3),
