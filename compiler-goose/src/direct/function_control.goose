@@ -1212,6 +1212,8 @@ recursive fn pushCondition(g: Generator&, f: Fn&, id: u32, may_diverge: bool = f
 }
 
 recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+    let is_returned = f.lead.choice == id && f.direct_returns;
+    f.lead.choice = 0;
     let sc_val, sc_done, sc_err = tryIfShortCircuitBreak(g, f, id);
     if sc_err != Error.none { return sc_val, sc_err; }
     if sc_done { return sc_val, Error.none; }
@@ -1305,11 +1307,26 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var m_t_da_ok: bool[64] = [false; 64];
     var m_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_e_da_ok: bool[64] = [false; 64];
+    // Of a value that the function returns, an arm that opens no storage returns at once, and the marks go into the
+    // other one.
+    let is_split = is_returned && !f.allocates;
+    var is_then_quick = false;
     let if_locals_mark = localCount(g, f);
     let opened = open(g, f, OP_if_);
+    let then_start = g.s.code.len;
     if has_then_snap { applyCondSnap(f, cond_snap); }
     recordCondBounds(g, f, g.units[f.unit - 1], n.a, false);
-    let then, error = stmt(g, f, n.b);
+    if is_split { f.lead.body = NO_LEAD_BLOCK; }
+    var then, error = stmt(g, f, n.b);
+    if is_split && error == Error.none {
+        if then.ty != wasmty::never {
+            let returned, failed = returnAtOnce(g, f, then);
+            if failed != Error.none { return neverVal(), failed; }
+            if returned { then = neverVal(); } else { f.lead.body = 0; }
+        }
+        is_then_quick = !f.allocates && f.lead.body == NO_LEAD_BLOCK;
+        f.lead.body = 0;
+    }
     if if_carry_active {
         f.inplace_carry_bind = 0;
         f.inplace_carry_val = Val {};
@@ -1409,10 +1426,27 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     } else {
         op(g, OP_else_);
         if n.c != 0 {
+            if is_then_quick {
+                f.lead.at = g.s.code.len;
+                leadInto(f, m, n.c);
+            }
             if has_else_snap { applyCondSnap(f, cond_snap); }
             recordCondBounds(g, f, g.units[f.unit - 1], n.a, true);
-            let otherwise, error = stmt(g, f, n.c);
+            // Only the other arm has opened storage, so this one can still return at once.
+            let is_else_open = is_split && f.allocates;
+            if is_else_open { f.allocates = false; f.lead.body = NO_LEAD_BLOCK; }
+            var otherwise, error = stmt(g, f, n.c);
             if error != Error.none { return otherwise, error; }
+            if is_split && otherwise.ty != wasmty::never {
+                let returned, failed = returnAtOnce(g, f, otherwise);
+                if failed != Error.none { return neverVal(), failed; }
+                if returned { otherwise = neverVal(); } else { f.lead.body = 0; }
+            }
+            if is_else_open {
+                if !f.allocates && f.lead.body == NO_LEAD_BLOCK { f.lead.at = then_start; }
+                f.allocates = true;
+                f.lead.body = 0;
+            }
             if otherwise.ty != wasmty::never {
                 else_falls = true;
                 else_mutable = knownMutable(g, f, otherwise);
@@ -4229,6 +4263,74 @@ fn emitRegionRelease(g: Generator&, f: Fn&, id: u32, res_val: Val, owner_mark: u
     emitMergeEscapeMin(g, f, cur_esc, saved_esc);
     return res_val, Error.none;
 }
+// Before a statement of the function's own block: the marks can wait until here if nothing has opened storage yet, and
+// if every way that has left the function did so at once. `result` is where values for the end of the block go.
+fn leadStatement(g: Generator&, f: Fn&, m: const Module&, id: u32, at: i64, result: u32) {
+    let is_reached = result != NO_LEAD_BLOCK && g.s.slots[result].deliver_count != 0;
+    if is_reached || f.allocates || f.handles_len != 0 || f.tco_inhibit != 0 {
+        f.lead.body = 0;
+        return;
+    }
+    f.lead.at = g.s.code.len;
+    let children = m.children(id);
+    if at == children.len - 1 { leadInto(f, m, children[at]); }
+}
+// Goes on with the statements, or with the `if`, that give the value of the function.
+fn leadInto(f: Fn&, m: const Module&, id: u32) {
+    var node = id;
+    while node != 0 && m.node(node).tag == core::Tag.return_ && m.node(node).c == 0 { node = m.node(node).a; }
+    if node == 0 { return; }
+    let n = m.node(node);
+    if n.tag == core::Tag.if_value { f.lead.choice = node; }
+    else if (n.tag == core::Tag.block_ || n.tag == core::Tag.suite) && n.c == 0 { f.lead.body = node; }
+}
+// Leaves the function with a value, before it has opened any storage. False if the value has to go to the end.
+fn returnAtOnce(g: Generator&, f: Fn&, value: Val) -> bool, Error {
+    if f.allocates || value.ty != g.s.instances[f.instance_id].result || f.handles_len != 0 || f.tco_inhibit != 0 ||
+        f.scratch_cut.target != 0 || f.worker_spec >= 0 {
+        return false, Error.none;
+    }
+    let error = materializeVal(g, f, value);
+    if error != Error.none { return false, error; }
+    push(g, value);
+    keepCallerEscape(g, f, g.s.code);
+    op(g, OP_return_);
+    return true, Error.none;
+}
+// What a return at once has to do if the marks are recorded before it: `finishLead` takes it out where they are not.
+fn keepCallerEscape(g: const Generator&, f: const Fn&, out: u8[>..<]&) {
+    if !f.lead.is_on { return; }
+    let escape = g.runtime_().escape_min_slot;
+    for _ in 0..2 {
+        out.push(OP_global_get);
+        wasm::uleb(out, escape);
+        out.push(OP_local_get);
+        wasm::uleb(out, f.lead.saved_esc);
+    }
+    out.push(OP_i32_lt_u);
+    out.push(OP_select);
+    out.push(OP_global_set);
+    wasm::uleb(out, escape);
+}
+// Takes out what returns before the marks do, or all of it for a function without any.
+fn finishLead(g: Generator&, f: const Fn&, has_marks: bool) {
+    if !f.lead.is_on { return; }
+    var kept: u8[>..<] = [];
+    keepCallerEscape(g, f, kept);
+    let code .= g.s.code;
+    let end = if has_marks { f.lead.at } else { code.len };
+    var at = f.code_base;
+    while at + kept.len < end {
+        if code[at] != kept[0] || code[at + kept.len] != OP_return_ { at += 1; continue; }
+        var is_same = true;
+        for byte, offset in kept {
+            if code[at + offset] != byte { is_same = false; break; }
+        }
+        if !is_same { at += 1; continue; }
+        for offset in 0..kept.len { code[at + offset] = OP_nop; }
+        at += kept.len;
+    }
+}
 recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let flat_req = f.pending_flat_sum_node == id && f.pending_flat_sum.active;
     let dest_req = !flat_req && f.pending_dest_node == id && f.pending_dest_val.len >= 2 && !isShadowVal(g, f.pending_dest_val);
@@ -4300,6 +4402,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     while at < children.len {
         // Statements after one that always diverges are unreachable.
         if last.ty == wasmty::never { break; }
+        if f.lead.body == id { leadStatement(g, f, m, id, at, result); }
         if at >= guarded_until { guarded_until = at + guardAccessRun(g, f, m, children[at..]); }
         if id == f.scratch_body {
             markScratchPair(g, f, children, at);
@@ -5779,9 +5882,12 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         } else if f.worker_spec >= 0 {
             pushWorkerResult(g, f, value);
         } else { push(g, value); }
+        keepCallerEscape(g, f, g.s.code);
         op(g, OP_return_);
         return neverVal(), Error.none;
     }
+    // The way over the end of the function needs the marks.
+    if n.c == 1 || (fn_exit && f.direct_returns) { f.lead.body = 0; }
     let builder = findComptimeBlock(f, n.b);
     if builder >= 0 {
         let frame = f.comptime_frames[builder];
@@ -6684,6 +6790,126 @@ recursive fn isIrrefutableSubpat(m: const Module&, pat_id: u32, depth: i64 = 0) 
         record_payload => { return isIrrefutableSubpat(m, pat.b, depth + 1); },
         _ => { return false; },
     }
+}
+
+// Constructor tags that lead to the same arm.
+const TAG_SET_WORDS: i64 = 16;
+struct TagSet { words: u64[16] = [0; 16], count: i64 = 0 }
+
+// Whether a pattern takes every value and names none of it.
+recursive fn takesAny(m: const Module&, id: u32, depth: i64 = 0) -> bool {
+    if id == 0 { return true; }
+    if depth >= 16 { return false; }
+    let pat = m.pattern(id);
+    match pat.tag {
+        wildcard => { return true; },
+        product => {
+            for child in m.patternChildren(id) {
+                if !takesAny(m, child, depth + 1) { return false; }
+            }
+            return true;
+        },
+        record_payload => { return takesAny(m, pat.b, depth + 1); },
+        _ => { return false; },
+    }
+}
+
+// Adds the tags of an arm that only asks for constructors. False if it asks for more than that.
+fn addArmTags(m: const Module&, arm: core::MatchArm, set: TagSet&) -> bool {
+    if arm.guard_ != 0 { return false; }
+    for row in m.armRows(arm) {
+        let patterns = m.rowPatterns(row);
+        if patterns.len != 1 { return false; }
+        let pat = m.pattern(patterns[0]);
+        if pat.tag != core::PatternTag.constructor || !takesAny(m, pat.b) { return false; }
+        let tag = m.constructor(pat.a).tag as i64;
+        if tag >= TAG_SET_WORDS * 64 { return false; }
+        let bit = (1 as u64) << ((tag & 63) as u32);
+        if (set.words[tag >> 6] & bit) == 0 { set.count += 1; }
+        set.words[tag >> 6] |= bit;
+    }
+    return true;
+}
+
+fn nextTag(set: const TagSet&, from: i64) -> i64 {
+    var tag = from;
+    while tag < TAG_SET_WORDS * 64 {
+        if (set.words[tag >> 6] >> ((tag & 63) as u32) & 1) != 0 { return tag; }
+        tag += 1;
+    }
+    return -1;
+}
+
+// Whether two arms have the same constant as their only result.
+fn sameConstantBody(m: const Module&, a: u32, b: u32) -> bool {
+    let first = unwrapSingleBody(m, a);
+    let second = unwrapSingleBody(m, b);
+    if first == 0 || second == 0 { return false; }
+    let x = m.node(first);
+    let y = m.node(second);
+    return x.tag == core::Tag.constant && y.tag == core::Tag.constant && x.a == y.a && x.b == y.b && m.typeOf(first) == m.typeOf(second);
+}
+
+// Goes on to `fail` unless the tag is in the set. Tags that are at most 64 apart take one test together.
+fn emitTagSetTest(g: Generator&, f: Fn&, value: Val, set: const TagSet&, fail: u32, id: u32) -> Error {
+    let error = emitValueTag(g, f, value, id);
+    if error != Error.none { return error; }
+    let tag = local32(g, f);
+    lset(g, tag);
+    let matched = open(g, f, OP_block);
+    var low = nextTag(set, 0);
+    while low >= 0 {
+        var high = low;
+        var count: i64 = 0;
+        var mask: u64 = 0;
+        var at = low;
+        while at >= 0 && at < low + 64 {
+            mask |= (1 as u64) << ((at - low) as u32);
+            count += 1;
+            high = at;
+            at = nextTag(set, at + 1);
+        }
+        let is_last = at < 0;
+        if count == 1 {
+            lget(g, tag);
+            i32Const(g, low as u32);
+            op(g, if is_last { OP_i32_ne } else { OP_i32_eq });
+        } else {
+            // Up to 63 the tag can be the number of its bit.
+            let first: i64 = if high < 64 && count != high - low + 1 { 0 } else { low };
+            var moved = tag;
+            if first != 0 {
+                moved = local32(g, f);
+                lget(g, tag);
+                i32Const(g, first as u32);
+                op(g, OP_i32_sub);
+                lset(g, moved);
+            }
+            lget(g, moved);
+            i32Const(g, (high - first + 1) as u32);
+            op(g, OP_i32_lt_u);
+            if count != high - low + 1 {
+                let bits = mask << ((low - first) as u32);
+                if high - first < 32 {
+                    i32Const(g, bits as u32);
+                    lget(g, moved);
+                    op(g, OP_i32_shr_u);
+                } else {
+                    i64Const(g, bits as! i64);
+                    lget(g, moved);
+                    op(g, OP_i64_extend_i32_u);
+                    op(g, OP_i64_shr_u);
+                    op(g, OP_i32_wrap_i64);
+                }
+                op(g, OP_i32_and);
+            }
+            if is_last { op(g, OP_i32_eqz); }
+        }
+        br(g, f, OP_br_if, if is_last { fail } else { matched });
+        low = at;
+    }
+    close(g, f);
+    return Error.none;
 }
 
 // Whether a match of all constructors gives each its tag as a `U32`, plus the same number for all.
@@ -8061,7 +8287,12 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var match_join_views_len: i64 = 0;
     var match_join_fields = match_in_fields;
     var match_join_fields_len: i64 = 0;
+    // Arms that only ask for constructors are tested as a set, together with the following ones of the same constant.
+    let can_test_sets = !has_flat_input && split_input.len == 0 && inputs.len == 1 && fbip_block == 0
+        && tagOf(g, g.s.vals[values.start].ty) == wasmty::Tag.nominal;
+    var arms_done: i64 = 0;
     for arm, arm_index in arms {
+        if arm_index < arms_done { continue; }
         if arm_index > 0 {
             f.checked_arrays = match_in_arrays;
             f.checked_arrays_len = match_in_arrays_len;
@@ -8119,7 +8350,30 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         var next: u32 = 0;
         if !is_final_irref { next = open(g, f, OP_block); }
-        if rows.len == 1 {
+        var tags = TagSet {};
+        var set_end = arm_index;
+        if can_test_sets && !is_final_irref && !final_skip_nom_tag && addArmTags(m, arm, tags) {
+            set_end = arm_index + 1;
+            while merges.len == 0 && set_end < arms.len - 1 && sameConstantBody(m, arm.body, arms[set_end].body) {
+                var more = tags;
+                if !addArmTags(m, arms[set_end], more) { break; }
+                tags = more;
+                set_end += 1;
+            }
+        }
+        if tags.count >= 3 && set_end > arm_index {
+            arms_done = set_end;
+            for at in arm_index..set_end {
+                if set_end > arm_index + 1 { reloc::unpatchableOperand(m.unit, unwrapSingleBody(m, arms[at].body)); }
+                if !seq_has_nom { continue; }
+                for row in m.armRows(arms[at]) {
+                    let vp, vpe = variantPosition(g, f, seq_nom_cases, m.constructor(m.pattern(m.rowPatterns(row)[0]).a).tag, id);
+                    if vpe == Error.none && vp < 64 { seq_nom_cov |= (1 as u64) << (vp as u64); }
+                }
+            }
+            let tested = emitTagSetTest(g, f, g.s.vals[values.start], tags, next, id);
+            if tested != Error.none { return neverVal(), tested; }
+        } else if rows.len == 1 {
             let patterns = m.rowPatterns(rows[0]);
             if final_skip_bool_cmp {
                 // Both Bool cases covered; no comparison needed on the final arm.
@@ -21499,6 +21753,7 @@ recursive fn emitLoopCore(
 
 fn insertLoopPrefix(g: Generator&, f: Fn&, at_start: i64, prefix: const u8[:]) {
     if f.exit_merge.count > 0 && f.exit_merge.ends[f.exit_merge.count - 1] > at_start { f.exit_merge.count = 0; }
+    if at_start < f.lead.at { f.lead.at += prefix.len; }
     let s .= g.s;
     reloc::insert(f.sites_base, at_start, prefix.len);
     if g.s.parallel_readonly { emit::shiftParallelPatches(at_start, prefix.len); }

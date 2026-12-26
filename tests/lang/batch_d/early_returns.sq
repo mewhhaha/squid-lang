@@ -1,0 +1,72 @@
+//! Functions that open storage only after they may have returned.
+
+import * as test from "std/test"
+
+type Box is data = $Box { items: #[U32], more: #[U32] }
+
+@[noinline]
+func above (words: #[U32]) -> (at: U32): #[U32] => #[one | one <- words, one > at]
+
+@[noinline]
+func early (words: #[U32]) -> (at: U32): U32 =>
+  if at > 5: return 100
+  let half = at / 2
+  if half == 1:
+    if words.length > 100: return 200
+    return 300 + words.length
+  let found: #[U32] = #[]
+  for one in words:
+    if one > at: found := self.push one
+  return found.length
+
+@[noinline]
+func choice (words: #[U32]) -> (at: U32): U32 =>
+  let same = at * 3
+  return if same > 12 then same else if at == 0 then (above words 3).length else 7
+
+@[noinline]
+func other_way (words: #[U32]) -> (at: U32): U32 =>
+  return if at < 3 then (above words at).length + (above words 9).length else at
+
+// The array that comes back stays, whether or not something was opened.
+@[noinline]
+func grown (box: own Box) -> (at: U32): (Box, Bool) =>
+  if at % 3 == 0: return (box, false)
+  let is_small = box.items.length < 4
+  if is_small:
+    box.items := self.push at
+    return (box, true)
+  let found = above box.items at
+  box.more := #[]
+  for one in found:
+    box.more := self.push (one + 1)
+  return (box, found.length > 2)
+
+@[noinline]
+func in_loop (words: #[U32]) -> (wanted: U32): U32 =>
+  for i in 0 .. words.length:
+    if words[i] == wanted: return i
+  let rest = above words wanted
+  for one in rest:
+    if one % 5 == 0: return 1000 + one
+  return rest.length + 50
+
+@[test.suite]
+test "the value before and after storage is opened":
+  let words: #[U32] = #[1, 2, 3, 9, 12, 0]
+  use test.eq "early" #[5, 4, 306, 306, 2, 2, 100] #[early words i | i <- 0 .. 7]
+  use test.eq "choice" #[2, 7, 7, 7, 7, 15, 18] #[choice words i | i <- 0 .. 7]
+  use test.eq "other way" #[6, 5, 4, 3, 4] #[other_way words i | i <- 0 .. 5]
+  use test.eq "in a loop" #[5, 0, 1, 2, 52, 52] #[in_loop words i | i <- 0 .. 6]
+  use test.eq "in a later loop" 1015u32 (in_loop #[7, 15, 8] 6)
+
+@[test.suite]
+test "arrays that come back":
+  let box = $Box { items: #[], more: #[] }
+  let count = 0u32
+  for i in 0 .. 3000:
+    (box, let is_more) := grown box i
+    if is_more: count := self + 1
+  use test.eq "items" #[1, 2, 4, 5] box.items
+  use test.eq "more" 0u32 box.more.length
+  use test.eq "count" 4u32 count

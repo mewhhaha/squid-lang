@@ -4872,6 +4872,12 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                 }
             }
             f.scratch_body = scratchBody(m, root);
+            if key.kind == emit::InstanceKind.named && !closure && !g.s.instances[id].inferring && threaded.unit == 0 &&
+                !has_tco_loop && !f.direct_returns && !f.allocates && !wasm::singleShotEnabled() {
+                f.lead = Lead { is_on: true, at: g.s.code.len, saved_esc: saved_esc };
+                f.direct_returns = true;
+                leadInto(f, m, root);
+            }
             let made, error = stmt(g, f, root);
             if error != Error.none { return error; }
             value = made;
@@ -4955,6 +4961,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
             else { res_slots_len = 0; }
         }
     }
+    finishLead(g, f, release);
     if release {
         let rt = g.runtime_();
         let fn_esc = local32(g, f);
@@ -4962,6 +4969,12 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         lset(g, fn_esc);
         releaseFrame(g, f, owner_mark, stack_mark, fn_esc, res_slots[..res_slots_len]);
         emitMergeEscapeMin(g, f, fn_esc, saved_esc);
+        if f.lead.is_on {
+            var marks: u8[>..<] = [];
+            recordMarks(g, marks, owner_mark, stack_mark, saved_esc);
+            insertLoopPrefix(g, f, f.lead.at, marks[..]);
+            release = false;
+        }
     }
     if result.ty == wasmty::never { op(g, OP_unreachable_); } else { push(g, result); }
     if threaded.unit != 0 {
@@ -5746,6 +5759,20 @@ fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: 
     return true;
 }
 
+// What a body that releases its storage at the end does before it opens any.
+fn recordMarks(g: Generator&, out: u8[>..<]&, owner_mark: u32, stack_mark: u32, saved_esc: u32) {
+    markInto(g, out, owner_mark, stack_mark);
+    let esc_global = g.runtime_().escape_min_slot;
+    out.push(OP_global_get);
+    wasm::uleb(out, esc_global);
+    out.push(OP_local_set);
+    wasm::uleb(out, saved_esc);
+    out.push(OP_i32_const);
+    wasm::sleb(out, -1);
+    out.push(OP_global_set);
+    wasm::uleb(out, esc_global);
+}
+
 // Encodes the body: local declarations (in runs of one type), the marks a
 // releasing body records on entry, then code.
 fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_mark: u32, stack_mark: u32, saved_esc: u32) {
@@ -5775,17 +5802,8 @@ fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_m
         at = end;
     }
     if release {
-        markInto(g, finish_body_scratch, if compact { local_ids[owner_mark] } else { owner_mark },
-            if compact { local_ids[stack_mark] } else { stack_mark });
-        let esc_global = g.runtime_().escape_min_slot;
-        finish_body_scratch.push(OP_global_get);
-        wasm::uleb(finish_body_scratch, esc_global);
-        finish_body_scratch.push(OP_local_set);
-        wasm::uleb(finish_body_scratch, if compact { local_ids[saved_esc] } else { saved_esc });
-        finish_body_scratch.push(OP_i32_const);
-        wasm::sleb(finish_body_scratch, -1);
-        finish_body_scratch.push(OP_global_set);
-        wasm::uleb(finish_body_scratch, esc_global);
+        recordMarks(g, finish_body_scratch, if compact { local_ids[owner_mark] } else { owner_mark },
+            if compact { local_ids[stack_mark] } else { stack_mark }, if compact { local_ids[saved_esc] } else { saved_esc });
     }
     if g.s.parallel_readonly {
         let header_len = finish_body_scratch.len - mark;

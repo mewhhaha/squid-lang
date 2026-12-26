@@ -626,6 +626,9 @@ struct Fn {
     self_tco_inputs: Vals = Vals {},
     tail_call_node: u32 = 0,
     direct_returns: bool = false,
+    // Where the body of the function records its marks. The statements before it open no storage, so what they
+    // return leaves the function at once.
+    lead: Lead = Lead {},
     assoc_tco_local: u32 = 0xffffffff,
     assoc_tco_opcode: u8 = 0,
     assoc_tco_ty: Ty = 0,
@@ -3021,6 +3024,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             // Like a block, a suite ends when its previous statement
             // diverges. A never-returning initializer binds no value.
             while at < children.len && last.ty != wasmty::never {
+                if f.lead.body == id { leadStatement(g, f, m, id, at, NO_LEAD_BLOCK); }
                 if at >= guarded_until { guarded_until = at + guardAccessRun(g, f, m, children[at..]); }
                 let bval, bcount, berr = tryEmitBatchPush(g, f, children, at);
                 if berr != Error.none { f.skip_fill_len = saved_skip; return bval, berr; }
@@ -4734,6 +4738,21 @@ fn allocate(g: Generator&, f: Fn&, bytes: u32) -> u32 {
     opIndex(g, OP_local_set, address);
     return address;
 }
+// The statements at the start of a function, as long as they open no storage. What they return leaves the function at
+// once, and the marks are recorded after them.
+struct Lead {
+    // Whether the function has such a start, and the block whose statements are looked at now.
+    is_on: bool = false,
+    body: u32 = 0,
+    // An `if` whose value the function returns.
+    choice: u32 = 0,
+    // Where the marks go in the code.
+    at: i64 = 0,
+    // The local that keeps the lowest escaped slot of the caller.
+    saved_esc: u32 = 0,
+}
+// Stands for statements that no search finds.
+const NO_LEAD_BLOCK: u32 = 0xffffffff;
 fn noteAllocation(f: Fn&) {
     f.allocates = true;
     f.allocations += 1;
