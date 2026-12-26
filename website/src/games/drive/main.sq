@@ -59,6 +59,7 @@ const far_shadow: U32 = 8
 const mirrored: U32 = 16
 const headlight: U32 = 32
 const glazing: U32 = 64
+const reflected: U32 = 128
 
 // Meshes and herds by name.
 const tiles: U32 = 0
@@ -956,7 +957,10 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     // The closed shell still has windows, plate, lamps and moving
     // brake lights. Sub-pixel steering, tread and occupants drop out.
     let distant = i > 0 and far > (if economy then 23.0 else 47.0)
-    let simple = shade | mirror | (if distant then shows else 0)
+    // A wet road can see the underside of our own car and vehicles
+    // just outside the picture. Capture one closed shell per car.
+    let pool = if not inside_it and far < 36.0 then reflected else 0
+    let simple = shade | mirror | pool | (if distant then shows else 0)
     out := draw self solid (relief + car.chassis.id) no_herd first simple coat badge brake
     if not distant:
       out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake

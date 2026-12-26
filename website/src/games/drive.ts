@@ -2,6 +2,7 @@ import streakVertex from "./drive/shaders/streak.vert?raw";
 import streakFragment from "./drive/shaders/streak.frag?raw";
 import beadVertex from "./drive/shaders/bead.vert?raw";
 import beadFragment from "./drive/shaders/bead.frag?raw";
+import { cross, dot, unitLong, reflectedView, type V3 } from "./drive/view";
 import { bounds, type Bounds, Frustum } from "./drive/frustum";
 import { Speaker } from "./drive/mixer";
 import { loadGuest, type Start } from "./guest";
@@ -73,6 +74,7 @@ const SHADOW = [2, 4, 8];
 const MIRRORED = 16;
 const HEADLIGHT = 32;
 const GLAZING = 64;
+const REFLECTED = 128;
 
 const RINGS = [11, 42, 136];
 
@@ -208,18 +210,6 @@ function inverse(m: Matrix): Matrix {
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) out[c * 4 + r] = a[r]?.[c + 4] ?? 0;
   return out;
 }
-
-type V3 = [number, number, number];
-const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): V3 => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-];
-const unitLong = (a: V3): V3 => {
-  const long = Math.hypot(...a) || 1;
-  return [a[0] / long, a[1] / long, a[2] / long];
-};
 
 const NEAR = 0.18;
 const FAR = 24000;
@@ -369,6 +359,8 @@ class Painter {
   #displays: Target;
   #droplets: Target;
   #pressure: Target;
+  #reflections: Target;
+  #roadViews = new Float32Array(16 * 6);
   #waves: [Target, Target];
   #waterX = 0;
   #waterZ = 0;
@@ -436,6 +428,14 @@ class Painter {
     this.#cabinDepth = this.#target(3 * tile, tile, [gl.DEPTH_COMPONENT24]);
     this.#bind("cabin_depth", this.#cabinDepth.textures[0] as WebGLTexture);
     this.#pressure = this.#target(tile, tile, [gl.RG8], false);
+    const pane = this.#weak ? 128 : 256;
+    this.#reflections = this.#target(
+      pane * 3,
+      pane * 1.25,
+      [gl.RGBA16F, gl.DEPTH_COMPONENT24],
+      true,
+      5,
+    );
     this.#waves = [this.#target(tile, tile, [gl.RGBA16F]), this.#target(tile, tile, [gl.RGBA16F])];
     this.#droplets = this.#target(1920, 896, [gl.RG8]);
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
@@ -1250,7 +1250,12 @@ class Painter {
         herd = this.#instances(draw.herd, this.#plants, used);
       }
       if (!mesh || (draw.herd !== NONE && !herd?.count)) continue;
-      if (draw.model !== NONE) {
+      if (bit === REFLECTED) {
+        const i = draw.model / 7;
+        const matrix = this.#roadViews.subarray(16 * i, 16 * i + 16);
+        if (!reflectedView(matrix, this.#models, i, viewer, this.#blockData[199 + 4 * i]!))
+          continue;
+      } else if (draw.model !== NONE) {
         // Test a rotating car as a whole, including wheels and occupants.
         const pose = Math.floor(draw.model / 7) * 168 + 9;
         const m = this.#models;
@@ -1259,7 +1264,7 @@ class Painter {
         const { x, y, z, dx, dy, dz } = mesh.bounds;
         if (clip.outside(x, y, z, dx, dy, dz)) continue;
       }
-      const moving = draw.model !== NONE && (bit === SEEN || bit === MIRRORED);
+      const moving = draw.model !== NONE && (bit === SEEN || bit === MIRRORED || bit === REFLECTED);
       const kind = moving ? (draw.brake > 1.5 ? 5 : 4) : draw.program;
       const program =
         bit === GLAZING
@@ -1270,6 +1275,13 @@ class Painter {
         if (view) gl.uniformMatrix4fv(program.at("view"), false, view);
         gl.uniform3fv(program.at("viewer"), viewer);
         last = program;
+      }
+      if (bit === REFLECTED) {
+        const i = draw.model / 7;
+        const w = this.#reflections.width / 3;
+        const h = this.#reflections.height / 2;
+        gl.viewport(w * (i % 3), h * Math.floor(i / 3), w, h);
+        gl.uniformMatrix4fv(program.at("view"), false, this.#roadViews, i * 16, 16);
       }
       this.#sendModel(program.at("model"), draw.model, false);
       this.#sendModel(program.at("model_before"), draw.model, true);
@@ -1429,6 +1441,27 @@ class Painter {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.#bind("rearview", target.textures[0] as WebGLTexture);
     gl.generateMipmap(gl.TEXTURE_2D);
+  }
+
+  // Six independently aimed cameras in a single texture. Keep only the
+  // closed body and wheels. The light pass uses the depth of the nearest
+  // painted surface to correct the reflection when waves bend a ray.
+  #roadMirrors(eye: V3): void {
+    const gl = this.#gl;
+    this.#roadViews.fill(0);
+    const target = this.#reflections;
+    const active = this.#draws.some((draw) => draw.passes & REFLECTED);
+    if (active) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.frame);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      this.#drawAll(REFLECTED, "OUTSIDE MIRROR", undefined, eye);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    // Reuse two units whose colour passes begin after lighting.
+    this.#bind("fresh", target.textures[0] as WebGLTexture);
+    if (active) gl.generateMipmap(gl.TEXTURE_2D);
+    this.#bind("mist", target.textures[1] as WebGLTexture);
   }
 
   #drawMirror(at: V3, sides: number): void {
@@ -1608,6 +1641,7 @@ class Painter {
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
     this.#pools(eye, time);
+    this.#roadMirrors(eye);
 
     // What every pixel is made of.
     gl.bindFramebuffer(gl.FRAMEBUFFER, gbuffer.frame);
@@ -1648,7 +1682,10 @@ class Painter {
     this.#pass(open, "ao", ao);
     this.#cover();
     this.#bind("opens", first(open));
-    this.#pass(lit, "light", light);
+    const lighting = this.#pass(lit, "light", light);
+    gl.uniform1i(lighting.at("car_image"), unit("fresh"));
+    gl.uniform1i(lighting.at("car_depth"), unit("mist"));
+    gl.uniformMatrix4fv(lighting.at("road_views[0]"), false, this.#roadViews);
     this.#cover();
 
     // Smoke and spray hang in front of what is lit.

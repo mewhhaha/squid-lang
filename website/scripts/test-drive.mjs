@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
+import { reflectedView } from "../src/games/drive/view.ts";
 import { connectProcess, loadGuest } from "../src/games/guest.ts";
 
 // A shadow box and mirrored lenses looking both ways from an offset eye.
@@ -54,6 +55,45 @@ const roots = new Float32Array([
 ]);
 assert.equal(clip.cover(2, roots, subset, false), 8);
 assert.equal(clip.cover(4, roots, subset, false), 4);
+
+// A point on a wheel and its specular bounce in a banked puddle
+// must project to the same pixel from the virtual eye below the plane.
+const reflection = new Float32Array(16);
+for (const bank of [-0.13, 0, 0.07]) {
+  const c = Math.cos(bank),
+    s = Math.sin(bank);
+  const rotate = ([across, up, along]) => [across * c - up * s, across * s + up * c, along];
+  const poses = new Float32Array(168);
+  poses.set([...rotate([1, 0, 0]), ...rotate([0, 1, 0]), 0, 0, 1]);
+  for (let k = 0; k < 4; k++)
+    poses.set(rotate([k & 1 ? -0.68 : 0.68, 0.3, k < 2 ? 1.2 : -1.2]), 33 + 24 * k);
+  const eye = rotate([1.54, 1.3, -4.8]);
+  assert(reflectedView(reflection, poses, 0, eye, 2.1));
+  const project = (point) => {
+    const p = rotate(point).map((v, i) => v - eye[i]);
+    const clipAxis = (k) =>
+      reflection[k] * p[0] +
+      reflection[k + 4] * p[1] +
+      reflection[k + 8] * p[2] +
+      reflection[k + 12];
+    const w = clipAxis(3);
+    const depth = (clipAxis(2) / w) * 0.5 + 0.5;
+    assert(Math.abs(6.4 / (64 - depth * 63.9) - w) < 0.0001);
+    return [clipAxis(0) / w, clipAxis(1) / w];
+  };
+  const wheel = [-0.68, 0.3, -1.2];
+  const bounce = [1.54, -1.3, -4.8].map((v, i) => v + ((wheel[i] - v) * 1.3) / 1.6);
+  const aim = project(wheel);
+  assert(aim.every((v) => Math.abs(v) < 1));
+  assert(project(bounce).every((v, i) => Math.abs(v - aim[i]) < 0.00001));
+  for (const hidden of [
+    [0, 0.63, 0],
+    [0, 2, -43],
+  ]) {
+    assert(!reflectedView(reflection, poses, 0, hidden, 2.1));
+    assert(reflection.every((v) => v === 0));
+  }
+}
 
 const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.url));
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);
@@ -238,6 +278,7 @@ const motor = connectProcess(new WebAssembly.Instance(game.module, {}), "motor",
 let matched = 0;
 function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60) {
   const skins = new Map();
+  const mirrored = new Set();
   let head, models, audio, instruments, lights, water, cues, condition, overlay, pressure;
   const compare = matched < 450;
   const samples = compare ? 256 : 533;
@@ -290,6 +331,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               const number = reply[i + 8 + j] >>> 24;
               assert.equal(number, [86, 23, 9, 18, 21, 6][mesh - 290]);
               skins.set(slot, mesh - 290);
+              if (passes & 128) mirrored.add(slot);
             }
             // A distant car uses its closed shell in both the depth
             // and main passes. Never render both bodies over each other.
@@ -454,6 +496,14 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert.deepEqual(lights.subarray(4 * car, 4 * car + 3), loc(0));
     assert.deepEqual(lights.subarray(24 + 4 * car, 27 + 4 * car), dir);
     assert(Math.abs(lights[27 + 4 * car] * 2 - lengths[id]) < 0.0002);
+    const distanceToEye = Math.hypot(...loc(0).map((v, i) => v - head[4 + i]));
+    if (Math.abs(distanceToEye - 36) > 0.35) {
+      assert.equal(mirrored.has(car), distanceToEye < 36 && (car !== 0 || head[28] !== 1));
+    }
+    if (mirrored.has(car) && distanceToEye > 3 && distanceToEye < 35) {
+      assert(reflectedView(reflection, models, car, head.subarray(4, 7), lengths[id] * 0.5));
+      assert(reflection.every(Number.isFinite));
+    }
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
     assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.641, 0.574, 0.756][id]) < 0.0001);
@@ -668,5 +718,5 @@ assert(Math.abs(frame(8).tailHeight - 0.632) < 0.0001);
 assert(Math.abs(frame(4).tailHeight - 0.706) < 0.0001);
 assert(furrows > 0);
 console.log(
-  "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
+  "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
 );
