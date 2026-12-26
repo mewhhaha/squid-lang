@@ -118,7 +118,7 @@ type State is data = $State {
   lap_began: F32,
   race_time: F32,
   overlay: Bool,
-  radio: Bool, manual: Bool, notice: hud.Notice, notify: F32,
+  radio: Bool, manual: Bool, assisted: Bool, notice: hud.Notice, notify: F32,
   spoken: F32, quiet: F32, clip: U32,
   turn_key: F32,
   records: #[F32],
@@ -148,7 +148,7 @@ func begin (seed: U32): State =>
     mode: $Garage, choice: fleet.trueno, angle: 0,
     since: 0.0, time: 0.0, frame: 0,
     lap: 0, lap_began: 0.0, race_time: 0.0, overlay: true, turn_key: 0.0, records: Array.create fleet.count 0.0, best: 0.0, last: 0.0, result: 0,
-    radio: true, manual: false, notice: $hud.Intercom, notify: 0.0, spoken: -50.0, quiet: 0.0, clip: 0,
+    radio: true, manual: false, assisted: true, notice: $hud.Intercom, notify: 0.0, spoken: -50.0, quiet: 0.0, clip: 0,
     camera: 1,
     eye: $Eye { place: vec 0.0 20.0 0.0, to: vec 0.0 20.0 1.0, lens: 0.5, cut: true },
     arm: vec 0.0 0.0 1.0,
@@ -547,6 +547,7 @@ const first_car: U32 = 4096
 const key_downshift: U32 = 262144
 const key_upshift: U32 = 524288
 const key_manual: U32 = 1048576
+const key_assists: U32 = 2097152
 const lights_out: F32 = 4.2
 
 // Keys and touch buttons are on/off. A tap should allow a small
@@ -558,7 +559,7 @@ func key_turn (told: Told) -> (previous: F32): F32 =>
   let next = lerp key previous (fade rate told.dt)
   return if abs next < 0.001 then 0.0 else next
 
-func hands_of (told: Told) -> (key: F32) -> (car: motion.Car) -> (manual_gears: Bool): motion.Hands =>
+func hands_of (told: Told) -> (key: F32) -> (car: motion.Car) -> (manual_gears: Bool) -> (assisted: Bool): motion.Hands =>
   let speed = car.speed
   let angle = car.chassis.wheelbase * 11.5 / max 55.0 (speed * speed)
   let stick = told.steer * min 0.52 (angle + 0.105)
@@ -567,18 +568,20 @@ func hands_of (told: Told) -> (key: F32) -> (car: motion.Car) -> (manual_gears: 
   let request = clamp (-most) most (manual + stick)
   let (sy, cy) = sin_cos car.yaw
   let slide = if speed > 6.0 then (car.vx * cy - car.vz * sy) / speed else 0.0
-  // A good driver steers into a slide without thinking about it, and so does this.
-  let steer = clamp (-0.56) 0.56 (request + clamp (-0.35) 0.35 (slide * 0.75) - car.yawing * 0.02)
+  // With the aids off, the player catches a slide. Give the stick
+  // enough travel for opposite lock and keep keys speed-sensitive.
+  let steer = if assisted then clamp (-0.56) 0.56 (request + clamp (-0.35) 0.35 (slide * 0.75) - car.yawing * 0.02)
+    else clamp (-0.52) 0.52 (manual + told.steer * 0.52)
   let tap = told.pressed & (key_downshift | key_upshift)
   let change = if not manual_gears then $motion.Automatic else if tap == key_upshift then $motion.Raise else if tap == key_downshift then $motion.Lower else $motion.Hold
   return $motion.Hands {
-    steer, change,
+    steer, change, assisted,
     gas: clamp 0.0 1.0 ((if (told.held & key_gas) != 0 then 1.0 else 0.0) + told.gas),
     brake: clamp 0.0 1.0 ((if (told.held & key_brake) != 0 then 1.0 else 0.0) + told.brake),
     lock: (told.held & key_hand) != 0,
   }
 
-const idle: motion.Hands = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true, change: $motion.Hold }
+const idle: motion.Hands = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true, change: $motion.Hold, assisted: true }
 
 func place_of (cars: #[motion.Car]): U32 =>
   if cars.length < 1:
@@ -650,12 +653,17 @@ func race (state: own State) -> (told: Told): State =>
   let waiting = state.mode == $Lights or state.mode == $Garage
   let mine = state.mode == $Racing
   let change = tap & (key_downshift | key_upshift)
-  let switch = (tap & key_manual) != 0
+  let switch = (tap & key_manual) != 0 or picked == 8
+  let driving = mine or state.mode == $Lights or state.mode == $Garage
+  if driving and ((tap & key_assists) != 0 or picked == 9):
+    state.assisted := not self
+    state.notice := $hud.Assists
+    state.notify := if state.mode == $Garage then 0.0 else 1.6
   let take_over = mine and (change == key_upshift or change == key_downshift) and not state.manual
-  if (switch and (mine or state.mode == $Lights)) or take_over:
+  if (switch and driving) or take_over:
     state.manual := not self
     state.notice := $hud.Gearbox
-    state.notify := 1.35
+    state.notify := if state.mode == $Garage then 0.0 else 1.35
   state.turn_key := if mine then key_turn told self else 0.0
   let cars = @copy state.cars
   for i in 0..cars.length:
@@ -663,7 +671,7 @@ func race (state: own State) -> (told: Told): State =>
     if waiting:
       cars[i] := motion.drive state.road car idle dt
     else if i == 0 and mine:
-      let hands = hands_of told state.turn_key car state.manual
+      let hands = hands_of told state.turn_key car state.manual state.assisted
       let driven = motion.drive state.road car hands dt
       if hands.change == $motion.Lower and car.gear > 1 and not hands.lock and car.shift <= dt and car.gear == driven.gear:
         state.notice := $hud.TooFast
@@ -745,6 +753,8 @@ func instruments (state: State): #[F32] =>
   out := dash.letter self (gear_letter car) 238.0 65.0 54.0 dash.amber
   if state.manual:
     out := dash.centred self (&b"M"[..]) 256.0 126.0 21.0 dash.amber
+  if not state.assisted:
+    out := dash.centred self (&b"ASSISTS OFF"[..]) 256.0 20.0 14.0 dash.amber
   out := dash.centred self (fleet.badge car.chassis.id) 256.0 172.0 18.0 cyan
 
   out := dash.write self (&b"POS"[..]) 742.0 18.0 20.0 cyan
@@ -776,7 +786,7 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
   let middle = w * 0.5
   if state.mode == $Garage:
     if state.overlay:
-      return hud.garage (fleet.spec state.choice) w h s
+      return hud.garage (fleet.spec state.choice) state.manual state.assisted w h s
     return out
   if state.mode == $Title:
     return hud.title w h s
@@ -789,10 +799,10 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     let elapsed = if state.mode == $Racing then state.time - state.lap_began else 0.0
     let progress = clamp 0.0 1.0 (car.gone / state.road.length - U32.to_f32 state.lap)
     out := hud.score self (place_of state.cars) (min laps (state.lap + 1)) elapsed state.best progress w s
-    out := hud.tachometer self car (gear_letter car) state.manual w h s
+    out := hud.tachometer self car (gear_letter car) state.manual state.assisted w h s
     out := hud.route self state.road state.cars h s
   if state.notify > 0.0:
-    out := hud.message self state.notice state.radio state.manual middle (126.0 * s) s
+    out := hud.message self state.notice state.radio state.manual state.assisted middle (126.0 * s) s
   if state.mode == $Lights or state.since < 0.92:
     return hud.lights out (start_bulbs state) (state.mode == $Racing) state.since middle s
   if not state.overlay:
@@ -1137,6 +1147,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     strike, side,
     if state.manual then 1.0 else 0.0,
     if state.mode == $Garage then 0.0 else crowd, position, pitch,
+    if state.assisted then 1.0 else 0.0,
   ])
 
   if told.samples > 0 and state.cars.length > 0:

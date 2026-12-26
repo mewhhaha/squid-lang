@@ -86,7 +86,7 @@ export const games: GameInfo[] = [
   {
     id: "drive",
     name: "Apex Ink",
-    after: "Gran Turismo, 1997",
+    after: "1980s mountain rallying",
     pitch:
       "Take the 1985 Sprinter Trueno, a Trabant or one of four other classics from sixth to first on two wet laps through the pines. Listen to your co-driver or follow the arrow above the dash. One is tight, six is fast, and the distance counts down to the apex.",
     alt: "Gloved hands on the Trueno’s wheel, illuminated analogue gauges and five rivals on a rain-soaked forest road.",
@@ -101,6 +101,7 @@ export const games: GameInfo[] = [
       ["Space", "handbrake"],
       ["Q / E", "take control and shift down / up"],
       ["M", "switch between manual and automatic shifts"],
+      ["T", "toggle steering, throttle and brake assists"],
       ["C", "garage views, cockpit or chase cameras"],
       ["G", "end the race and return to the garage"],
       ["V", "watch a race from the garage"],
@@ -110,7 +111,7 @@ export const games: GameInfo[] = [
       ["R", "back on the road"],
       [
         "Game controller",
-        "stick to steer, triggers for pedals, bumpers to shift and X to switch modes",
+        "stick to steer, triggers for pedals, bumpers to shift, X for gearbox and right stick click for assists",
       ],
     ],
     move: [

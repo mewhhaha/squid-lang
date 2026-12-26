@@ -12,12 +12,22 @@ overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip compute
 start lamps stay on. The orange line on the route shows the next 180 m.
 The red and green bars under the rev counter show braking and throttle.
 
-The driver shifts for you by default. In a race, press Q to shift down or E
-to shift up and take control. M switches between manual and automatic shifts.
-On a standard controller use the left and right bumpers and the west face
-button (X on Xbox). In manual the driver still operates the clutch. A downshift
-that would over-rev the engine is rejected. Hold the brake at walking pace to
-reverse. Recovery starts you in first and preserves your shift mode.
+The garage has two independent switches. Tap either one or press the
+indicated key in the garage or during a race.
+
+- **M** selects manual or automatic shifts. In a race Q and E take manual
+  control and shift down and up. On a controller use the west face button
+  (X on Xbox) to switch and the bumpers to shift. Manual mode adds minus
+  and plus buttons to the touch pad. The driver operates the clutch and
+  rejects downshifts that would over-rev the engine. Hold the brake at
+  walking pace to reverse.
+- **T** or a click of the right stick toggles countersteer, yaw damping,
+  throttle modulation and anti-lock braking. They help by default.
+  With assists off, feed in the throttle, catch a slide with opposite
+  lock and back off the brakes if the tyres lock. The stick has full
+  steering travel at speed. Keyboard and touch keep a speed-sensitive rack.
+
+Recovery starts you in first and preserves both switches.
 
 Follow the arrow above the dash. The number grades the corner from 1 (tight)
 to 6 (fast). The distance counts down to its apex. Brake early in a straight
@@ -206,7 +216,7 @@ Zero means no new call, −1 silences the intercom.
 
 From `website/`, run `pnpm build:games squid drive` after Squid changes.
 Run `squid test src/games/drive/checks.sq` for the six engine curves,
-ratios, acceleration, braking, weight transfer and freewheel. Run
+ratios, acceleration, braking, weight transfer, assists and freewheel. Run
 `node scripts/test-drive.mjs` to exercise the compiled process and
 `pnpm check` to check the site. Run `pnpm dev`, open the examples page
 at `#drive` and press Play to test the renderer. The game uses WebGL 2 with

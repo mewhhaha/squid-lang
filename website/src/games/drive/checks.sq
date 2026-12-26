@@ -54,9 +54,9 @@ io test_fleet (): test.Report => test.run check_fleet
 
 func check_motion (): Unit ! { test.Test } =>
   let road = circuit.survey ()
-  let coast = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: false, change: $motion.Automatic }
-  let brake = $motion.Hands { steer: 0.0, gas: 0.0, brake: 1.0, lock: false, change: $motion.Automatic }
-  let lock = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true, change: $motion.Automatic }
+  let coast = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: false, assisted: true, change: $motion.Automatic }
+  let brake = $motion.Hands { steer: 0.0, gas: 0.0, brake: 1.0, lock: false, assisted: true, change: $motion.Automatic }
+  let lock = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true, assisted: true, change: $motion.Automatic }
   for id in 0..fleet.count:
     let car = motion.put road 150.0 0.0 1.0 (fleet.spec id)
     // Let each virtual driver pull away and run the first few bends alone.
@@ -155,7 +155,7 @@ io test_glass (): test.Report => test.run check_glass
 
 func check_change (): Unit ! { test.Test } =>
   let road = circuit.survey ()
-  let hands = $motion.Hands { steer: 0.0, gas: 1.0, brake: 0.0, lock: false, change: $motion.Hold }
+  let hands = $motion.Hands { steer: 0.0, gas: 1.0, brake: 0.0, lock: false, assisted: true, change: $motion.Hold }
   for id in 0..fleet.count:
     let spec = fleet.spec id
     let car = motion.put road 150.0 0.0 1.0 spec
@@ -191,3 +191,47 @@ func check_change (): Unit ! { test.Test } =>
   return ()
 
 io test_change (): test.Report => test.run check_change
+
+func check_assists (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let pedal = $motion.Hands { steer: 0.0, gas: 0.0, brake: 1.0, lock: false, assisted: true, change: $motion.Hold }
+  for id in 0..fleet.count:
+    let spec = fleet.spec id
+    let at_speed = motion.put road 44.0 0.0 1.0 spec
+    // Same launch speed, gear and tyres. The driver who stands on
+    // the brakes with no assistance can lock either axle.
+    at_speed.vz := 17.0
+    at_speed.gear := 3
+    at_speed.a.spin := 17.0 / spec.radius
+    at_speed.b.spin := 17.0 / spec.radius
+    at_speed.c.spin := 17.0 / spec.radius
+    at_speed.d.spin := 17.0 / spec.radius
+    let direct = @copy pedal
+    direct.assisted := false
+    let abs_car = @copy at_speed
+    let hard = @copy at_speed
+    for _ in 0u32..9u32:
+      abs_car := motion.drive road self pedal (1.0 / 30.0)
+      hard := motion.drive road self direct (1.0 / 30.0)
+    use test.holds "brakes on moving car" (hard.speed > 10.0 and abs_car.speed > 10.0)
+    use test.holds "eased brakes" (abs_car.a.spin > 10.0 and abs_car.b.spin > 10.0)
+    use test.holds "rolling rear wheels with ABS" (abs_car.c.spin > 10.0 and abs_car.d.spin > 10.0)
+    use test.holds "locked rear wheels under full pressure" (hard.c.spin == 0.0 and hard.d.spin == 0.0)
+    use test.holds "front slip rises without ABS" (hard.a.spin + hard.b.spin < (abs_car.a.spin + abs_car.b.spin) * 0.72)
+    // Keep the rear axle moving faster than the road and ask for
+    // full throttle. The limiter is above both test engine speeds.
+    if id == fleet.trueno:
+      direct.gas := 1.0
+      direct.brake := 0.0
+      let aid = @copy direct
+      aid.assisted := true
+      at_speed.c.spin := 29.0 / spec.radius
+      at_speed.d.spin := 29.0 / spec.radius
+      at_speed.yawing := 0.55
+      let catch = motion.drive road at_speed aid (1.0 / 120.0)
+      let loose = motion.drive road at_speed direct (1.0 / 120.0)
+      use test.holds "wheelspin left to driver" (loose.c.spin + loose.d.spin > catch.c.spin + catch.d.spin)
+      use test.holds "yaw left to driver" (loose.yawing > catch.yawing)
+  return ()
+
+io test_assists (): test.Report => test.run check_assists

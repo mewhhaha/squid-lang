@@ -125,6 +125,7 @@ const unit = (name: Unit) => UNITS.indexOf(name);
 const LOWER = 262144;
 const RAISE = 524288;
 const MANUAL = 1048576;
+const ASSISTS = 2097152;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -152,6 +153,7 @@ const KEYS: Record<string, number> = {
   KeyQ: LOWER,
   KeyE: RAISE,
   KeyM: MANUAL,
+  KeyT: ASSISTS,
 };
 
 // --- Four by four matrices, column after column ---
@@ -1636,6 +1638,8 @@ export const startDrive: Start = async (
   const panels = ["garage", "race", "demo", "results"] as const;
   let panel = -1;
   let selection = -1;
+  let manual = false;
+  let assisted = true;
   let ready = false;
   let head = new Float32Array(HEADER);
 
@@ -1662,10 +1666,17 @@ export const startDrive: Start = async (
       else if (kind === CUES) {
         const cues = new Float32Array(body.buffer, body.byteOffset, body.length);
         painter.dashboard(cues);
-        if (panel !== cues[13] || selection !== cues[10]) {
+        if (
+          panel !== cues[13] ||
+          selection !== cues[10] ||
+          manual !== (cues[16] === 1) ||
+          assisted !== (cues[20] === 1)
+        ) {
           panel = cues[13] ?? 0;
           selection = cues[10] ?? 0;
-          onRoad?.(panels[panel] ?? "garage", selection);
+          manual = cues[16] === 1;
+          assisted = cues[20] === 1;
+          onRoad?.(panels[panel] ?? "garage", selection, manual, assisted);
         }
         speaker.update(head, cues);
       } else if (kind === VOICE) speaker.play(body);
@@ -1763,6 +1774,7 @@ export const startDrive: Start = async (
     if (pressed(0) || pressed(1)) bits |= 16;
     if (pressed(3)) bits |= 32;
     if (pressed(2)) bits |= MANUAL;
+    if (pressed(11)) bits |= ASSISTS;
     if (pressed(4)) bits |= LOWER;
     if (pressed(5)) bits |= RAISE;
     if (pressed(9) || pressed(7)) bits |= 64;

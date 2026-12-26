@@ -24,7 +24,7 @@ pub type Wheel is data = $Wheel {
 
 // What the driver does.
 pub type Change is data = $Automatic | $Hold | $Raise | $Lower
-pub type Hands is data = $Hands { steer: F32, gas: F32, brake: F32, lock: Bool, change: Change }
+pub type Hands is data = $Hands { steer: F32, gas: F32, brake: F32, lock: Bool, change: Change, assisted: Bool }
 
 pub type Car is data = $Car {
   chassis: Chassis,
@@ -93,7 +93,7 @@ const peak_side: F32 = 0.155
 type Shove is data = $Shove { wheel: Wheel, ahead: F32, left: F32 }
 
 // One wheel for one moment. `u` and `s` are how its hub moves, ahead and to the left.
-func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32) -> (drive: F32) -> (brake: F32) -> (lock: Bool) -> (dt: F32): Shove =>
+func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32) -> (drive: F32) -> (brake: F32) -> (lock: Bool) -> (assisted: Bool) -> (dt: F32): Shove =>
   let (sa, ca) = sin_cos angle
   let along = u * ca + s * sa
   let across = s * ca - u * sa
@@ -107,7 +107,8 @@ func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32) ->
   let firm = g.stiff / peak_long * radius * radius / pace * dt / wheel_inertia
   let next = w.spin + (drive - g.long * radius) * dt / wheel_inertia / (1.0 + firm)
   // Anti-lock: let go a little when the wheel slows too much.
-  let eased = brake * (1.0 - 0.85 * smoothstep 0.9 1.7 (if along < 0.0 then 0.0 - long else long))
+  let easing = if assisted then 0.85 * smoothstep 0.9 1.7 (if along < 0.0 then 0.0 - long else long) else 0.0
+  let eased = brake * (1.0 - easing)
   let most = eased * dt / wheel_inertia / (1.0 + firm)
   let spin = if lock or abs next <= most then 0.0 else next - (if next > 0.0 then most else 0.0 - most)
   let wheel = $Wheel {
@@ -184,12 +185,12 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   let launch = idle + pedal * (if disconnected then 0.80 else 0.27) * setup.limit
   let target = if disconnected or (freewheel and pedal < 0.01) then launch else max launch road_rpm
   let revs = clamp idle (setup.limit + 100.0) (car.revs + (target - car.revs) * dt * 18.0)
-  let tail = if hands.lock or u < 6.0 then 0.0 else abs (s - car.yawing * rear) / u
+  let tail = if not hands.assisted or hands.lock or u < 6.0 then 0.0 else abs (s - car.yawing * rear) / u
   let calm = 1.0 - 0.78 * smoothstep 0.15 0.42 tail
   // Modulate the virtual driver's clutch/throttle at launch. A freely
   // spinning tyre on gravel must not upshift the car while it stands still.
   let slip = (abs spinning * radius - abs u) / max 3.0 (abs u)
-  let bite = 1.0 - 0.82 * smoothstep 0.16 0.52 slip
+  let bite = if hands.assisted then 1.0 - 0.82 * smoothstep 0.16 0.52 slip else 1.0
   let gas = if car.shift > 0.0 or disconnected or road_rpm > setup.limit + 120.0 then 0.0 else pedal * calm * bite
   let overrun = if freewheel then 0.0 else setup.torque * 0.125
   let drag = (1.0 - gas) * overrun * clamp (-1.0) 1.0 (spinning * 0.095)
@@ -204,10 +205,10 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   let left_drive = pull * 0.5 + share
   let right_drive = pull * 0.5 - share
   let fwd = setup.front_drive
-  let fa = roll a radius (u - car.yawing * track) (s + car.yawing * front) (steering car.steer track setup.wheelbase) (if fwd then left_drive else 0.0) (stop * 0.32) false dt
-  let fb = roll b radius (u + car.yawing * track) (s + car.yawing * front) (steering car.steer (-track) setup.wheelbase) (if fwd then right_drive else 0.0) (stop * 0.32) false dt
-  let fc = roll c radius (u - car.yawing * back) (s - car.yawing * rear) 0.0 (if fwd then 0.0 else left_drive) (stop * 0.18) hands.lock dt
-  let fd = roll d radius (u + car.yawing * back) (s - car.yawing * rear) 0.0 (if fwd then 0.0 else right_drive) (stop * 0.18) hands.lock dt
+  let fa = roll a radius (u - car.yawing * track) (s + car.yawing * front) (steering car.steer track setup.wheelbase) (if fwd then left_drive else 0.0) (stop * 0.32) false hands.assisted dt
+  let fb = roll b radius (u + car.yawing * track) (s + car.yawing * front) (steering car.steer (-track) setup.wheelbase) (if fwd then right_drive else 0.0) (stop * 0.32) false hands.assisted dt
+  let fc = roll c radius (u - car.yawing * back) (s - car.yawing * rear) 0.0 (if fwd then 0.0 else left_drive) (stop * 0.18) hands.lock hands.assisted dt
+  let fd = roll d radius (u + car.yawing * back) (s - car.yawing * rear) 0.0 (if fwd then 0.0 else right_drive) (stop * 0.18) hands.lock hands.assisted dt
 
   let ahead = fa.ahead + fb.ahead + fc.ahead + fd.ahead
   let left = fa.left + fb.left + fc.left + fd.left
@@ -235,7 +236,7 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   // steering assist damps excess yaw. The handbrake disables it.
   let asked = clamp (-8.3 / max 6.0 u) (8.3 / max 6.0 u) (u * car.steer / setup.wheelbase)
   let excess = asked - turned_by
-  let yawing = if hands.lock or u < 6.0 or excess * turned_by > 0.0 then turned_by else turned_by + excess * 5.0 * dt
+  let yawing = if not hands.assisted or hands.lock or u < 6.0 or excess * turned_by > 0.0 then turned_by else turned_by + excess * 5.0 * dt
   let pitching = (car.pitching + nodding * dt / (mass * 1.22)) * (1.0 - 1.2 * dt)
   let leaning = (car.leaning + tipping * dt / (mass * 0.375)) * (1.0 - 1.2 * dt)
   let vy = car.vy + (lift / mass - gravity - down / mass) * dt
@@ -386,7 +387,7 @@ pub func judge (road: circuit.Circuit) -> (car: Car): Hands =>
     steer,
     gas: clamp 0.0 1.0 (0.35 + gap * 0.55) * (if gap > -0.6 then 1.0 else 0.0),
     brake: clamp 0.0 1.0 ((0.0 - gap - 0.4) * 0.32),
-    lock: false, change: $Automatic,
+    lock: false, change: $Automatic, assisted: true,
   }
 
 // Make every decision from the same snapshot of the field.

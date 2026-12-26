@@ -108,7 +108,7 @@ pub func score (out: own #[F32]) -> (place: U32) -> (lap: U32) -> (elapsed: F32)
     out := timer self best end (106.0 * s) (16.0 * s) amber
   return out
 
-pub func tachometer (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (manual: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func tachometer (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (manual: Bool) -> (assisted: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let cx = w - 136.0 * s
   let cy = h - 111.0 * s
   out := darken self cx cy (170.0 * s) (165.0 * s) 0.68
@@ -146,6 +146,8 @@ pub func tachometer (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (manual: B
   out := glyph self gear x (top + 7.0 * s) (28.0 * s) black
   if manual:
     out := centre self (&b"MAN"[..]) x (cy + 44.0 * s) (11.5 * s) amber
+  if not assisted:
+    out := centre self (&b"ASSISTS OFF"[..]) (cx + 16.0 * s) (cy + 75.0 * s) (12.5 * s) amber
   // Brake and throttle travel.
   let left = cx - 59.0 * s
   let y = cy + 59.0 * s
@@ -212,12 +214,16 @@ func symbol (out: own #[F32]) -> (note: circuit.Bend) -> (x: F32) -> (y: F32) ->
     out := line self tx ty (tx - side * (dx - k * dy) * 9.0 * s) (ty + (dy + k * dx) * 9.0 * s) (4.5 * s) ink
   return out
 
-pub type Notice is data = $Intercom | $Gearbox | $TooFast
+pub type Notice is data = $Intercom | $Gearbox | $TooFast | $Assists
 
-pub func message (out: own #[F32]) -> (what: Notice) -> (on: Bool) -> (manual: Bool) -> (x: F32) -> (y: F32) -> (s: F32): #[F32] =>
+pub func message (out: own #[F32]) -> (what: Notice) -> (on: Bool) -> (manual: Bool) -> (assisted: Bool) -> (x: F32) -> (y: F32) -> (s: F32): #[F32] =>
   out := strip self (x - 101.0 * s) (y - 10.0 * s) (202.0 * s) (34.0 * s) shade
   if what == $TooFast:
     return centre out (&b"TOO FAST TO SHIFT DOWN"[..]) x y (14.0 * s) amber
+  if what == $Assists:
+    if assisted:
+      return centre out (&b"ASSISTS ON"[..]) x y (14.0 * s) green
+    return centre out (&b"ASSISTS OFF"[..]) x y (14.0 * s) amber
   if what == $Gearbox:
     if manual:
       return centre out (&b"MANUAL SHIFT"[..]) x y (14.0 * s) amber
@@ -344,9 +350,16 @@ func engine (id: U32): &[U8] => case id of
 
 func track_width (w: F32) -> (s: F32): F32 => (w - 336.0 * s) / U32.to_f32 fleet.count
 
-// Zero misses, 1–6 choose a car, 7 puts it on the grid.
+// Zero misses, 1–6 choose a car, 7 starts, 8 and 9 toggle the
+// gearbox and aids. Keep the hit areas in the same HUD coordinates.
 pub func pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
   let s = min (h / 720.0) (w / 1050.0)
+  if y >= h - 157.0 * s and y < h - 109.0 * s:
+    let dx = x - w * 0.5
+    if dx >= -186.0 * s and dx < 0.0:
+      return 8
+    if dx >= 0.0 and dx < 186.0 * s:
+      return 9
   if y < h - 109.0 * s or y > h - 26.0 * s:
     return 0
   if x >= w - 275.0 * s and x < w - 27.0 * s:
@@ -356,7 +369,14 @@ pub func pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
     return 1 + F32.to_u32 col
   return 0
 
-pub func garage (car: fleet.Chassis) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+func switch (out: own #[F32]) -> (x: F32) -> (y: F32) -> (s: F32) -> (key: U32) -> (label: &[U8]) -> (chosen: Bool): #[F32] =>
+  let ink = if chosen then amber else ice
+  out := strip self (x - 86.0 * s) (y - 11.0 * s) (172.0 * s) (37.0 * s) shade
+  out := strip self (x - 73.0 * s) (y - 3.0 * s) (22.0 * s) (22.0 * s) ink
+  out := glyph self key (x - 62.0 * s) (y + 1.0 * s) (14.0 * s) black
+  return centre out label (x + 15.0 * s) y (15.0 * s) ink
+
+pub func garage (car: fleet.Chassis) -> (manual: Bool) -> (assisted: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let out: #[F32] = #[]
   let x = 43.0 * s
   let id = car.id
@@ -392,6 +412,10 @@ pub func garage (car: fleet.Chassis) -> (w: F32) -> (h: F32) -> (s: F32): #[F32]
   let bottom = h - 99.0 * s
   let slot = track_width w s
   out := text self (&b"SELECT CAR    /    A   D"[..]) x (bottom - 34.0 * s) (14.0 * s) ice
+  let shift = if manual then &b"MANUAL"[..] else &b"AUTO"[..]
+  let aids = if assisted then &b"ASSISTS ON"[..] else &b"ASSISTS OFF"[..]
+  out := switch self (w * 0.5 - 91.0 * s) (bottom - 40.0 * s) s 77 shift manual
+  out := switch self (w * 0.5 + 91.0 * s) (bottom - 40.0 * s) s 84 aids (not assisted)
   out := right self (&b"C   VIEW"[..]) (w - x) (bottom - 34.0 * s) (14.0 * s) soft
   for i in 0..fleet.count:
     let at = x + U32.to_f32 i * slot

@@ -71,8 +71,10 @@ state stays in the module, and the module imports nothing.
   Choose the 1985 Sprinter Trueno or one of five other classics with the
   arrows or numbers 1 to 6. Press Enter to start the two-lap forest rally.
   Use WASD, arrows or a gamepad. Space applies the handbrake and R recovers
-  the car. C changes views, N toggles the co-driver and G ends the race and
-  returns to the garage.
+  the car. C changes views, N toggles the co-driver and G returns to the garage.
+  T switches steering, throttle and brake assists. M toggles manual shifts.
+  Q shifts down and E shifts up. On touchscreens tap the switches in the
+  garage to choose assists and show the shift buttons during the race.
   The arrow counts down to the next apex. A 1 is tight and a 6 is fast.
   The driver’s hands move with the wheel. The analogue gauges and the trip
   computer share a live texture on the cockpit meshes in `drive/cabin.sq`.

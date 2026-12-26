@@ -226,7 +226,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 20 && cues.every(Number.isFinite));
+  assert(cues.length === 21 && cues.every(Number.isFinite));
+  assert(cues[20] === 0 || cues[20] === 1);
   assert(cues[17] >= 0 && cues[17] <= 1);
   assert(Math.abs(cues[18]) <= 1 && cues[19] > 0.87 && cues[19] < 1.18);
   if (cues[13] === 0) assert.equal(cues[17], 0);
@@ -303,6 +304,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   return {
     panel: cues[13],
     manual: cues[16] === 1,
+    assisted: cues[20] === 1,
     gear: cues[0],
     previous: condition[24],
     changing: condition[26],
@@ -323,6 +325,17 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
 // Six garage buttons. A swap must keep the original livery and
 // dimensions on both cars. Resume and recovery retain the choice.
 assert.equal(frame().choice, 0);
+// Picks share the garage coordinates with the game. Driving assists and
+// the shift mode are independent and survive a change of car.
+const assists = 2097152;
+assert(frame().assisted && !frame().manual);
+assert(frame(0, 0, false, 549, 581).manual);
+const chosen = frame(0, 0, false, 731, 581);
+assert(!chosen.assisted && chosen.manual && chosen.panel === 0);
+const swapped = frame(0, 8192);
+assert(!swapped.assisted && swapped.manual && swapped.choice === 1);
+const normal = frame(0, 1048576 | assists | 4096);
+assert(normal.assisted && !normal.manual && normal.choice === 0);
 for (let id = 0; id < 6; id++) {
   const selected = frame(0, 0, false, 43 + (id + 0.5) * ((1280 - 336) / 6), 650);
   assert.equal(selected.choice, id);
@@ -430,6 +443,9 @@ assert(change[6].reach > 0.99 && change[29].reach < 0.01);
 assert.equal(frame(0, lower).gear, 1);
 assert(frame(0, 128).manual);
 assert.equal(frame(0, manual).manual, false);
+assert.equal(frame(0, assists).assisted, false);
+assert.equal(frame(0, 128).assisted, false);
+assert.equal(frame(0, assists).assisted, true);
 console.log(
   "ok    forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
 );

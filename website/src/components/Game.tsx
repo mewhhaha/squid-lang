@@ -18,7 +18,12 @@ export function Game({ game }: { game: GameInfo }) {
   const mutedRef = useRef(false);
   const [status, setStatus] = useState<Status>("idle");
   const [progress, setProgress] = useState(0);
-  const [road, setRoad] = useState<{ panel: RoadPanel; car: number }>();
+  const [road, setRoad] = useState<{
+    panel: RoadPanel;
+    car: number;
+    manual: boolean;
+    assisted: boolean;
+  }>();
   const [begun, setBegun] = useState(false);
   const [resting, setResting] = useState(true);
   const [seen, setSeen] = useState(false);
@@ -48,7 +53,7 @@ export function Game({ game }: { game: GameInfo }) {
           seed,
           onRest: setResting,
           onFail: () => setStatus("failed"),
-          onRoad: (panel, car) => setRoad({ panel, car }),
+          onRoad: (panel, car, manual, assisted) => setRoad({ panel, car, manual, assisted }),
           onProgress: setProgress,
           signal,
         }),
@@ -161,11 +166,18 @@ export function Game({ game }: { game: GameInfo }) {
         )}
       </div>
       {begun && (!panel || (!waiting && status === "ready")) && (
-        <Pad canvas={canvasRef} move={game.move} act={game.act} panel={panel} />
+        <Pad
+          canvas={canvasRef}
+          move={game.move}
+          act={game.act}
+          panel={panel}
+          manual={panel === "race" && road?.manual === true}
+        />
       )}
       {selection && (
         <output className="road-sr">
-          {selection}, {panel}
+          {selection}, {panel}, {road?.manual ? "manual" : "automatic"}, assists{" "}
+          {road?.assisted ? "on" : "off"}
         </output>
       )}
       <div
@@ -245,13 +257,14 @@ function options(panel: RoadPanel): PadButton[] {
 
 type PadProps = {
   panel?: RoadPanel | undefined;
+  manual: boolean;
   canvas: React.RefObject<HTMLCanvasElement | null>;
   move: PadButton[];
   act: PadButton[];
 };
 
 /** Buttons for thumbs. Only shown where the pointer is a finger. */
-function Pad({ canvas, move, act, panel }: PadProps) {
+function Pad({ canvas, move, act, panel, manual }: PadProps) {
   const menu = panel && panel !== "race";
   const press = (button: number, held: boolean) =>
     canvas.current?.dispatchEvent(new CustomEvent("pad", { detail: { button, held } }));
@@ -276,9 +289,13 @@ function Pad({ canvas, move, act, panel }: PadProps) {
     </button>
   );
   return (
-    <div className="pad">
+    <div className="pad" data-shift={manual ? "manual" : undefined}>
       <div className="pad-move">{(menu ? browse : move).map(key)}</div>
-      <div className="pad-act">{(menu ? options(panel) : act).map(key)}</div>
+      <div className="pad-act">
+        {(menu ? options(panel) : act).map(key)}
+        {manual && key({ label: "−", name: "Shift down", button: 262144 })}
+        {manual && key({ label: "+", name: "Shift up", button: 524288 })}
+      </div>
     </div>
   );
 }

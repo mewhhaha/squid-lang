@@ -1225,6 +1225,10 @@
       grid-template-columns: repeat(12, minmax(0, 1fr));
     }
 
+    .game[data-road="race"] .pad[data-shift="manual"] {
+      grid-template-columns: repeat(16, minmax(0, 1fr));
+    }
+
     .game[data-road="race"] .pad button {
       grid-column: span 2;
     }
@@ -1241,6 +1245,17 @@
       grid-column: span 3;
       min-height: 3.6rem;
       border-color: #a7a9ab;
+    }
+
+    .game[data-road="race"]
+      .pad[data-shift="manual"]
+      :is([data-button="1"], [data-button="2"], [data-button="8"], [data-button="4"]) {
+      grid-column: span 4;
+    }
+
+    .game[data-road="race"] .pad :is([data-button="262144"], [data-button="524288"]) {
+      font-size: 1.35rem;
+      color: #ffbc26;
     }
 
     .game[data-road="race"] .pad [data-button="4"] {
@@ -1271,6 +1286,11 @@
       grid-template-columns: 1.4fr 1.4fr repeat(4, 1fr) 1.1fr 1.4fr 1.4fr;
     }
 
+    .game[data-road="race"] .pad[data-shift="manual"] {
+      grid-template-columns: 1.4fr 1.4fr repeat(6, minmax(0, 1fr)) 1.1fr 1.4fr 1.4fr;
+    }
+
+    .game[data-road="race"] .pad[data-shift="manual"] button[data-button],
     .game[data-road="race"] .pad button[data-button] {
       grid-column: auto;
       min-height: 2.85rem;

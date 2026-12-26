@@ -71,7 +71,7 @@ export type Start = (
     /** Told whenever the game stops or starts listening to the person. */
     onRest?: (resting: boolean) => void;
     /** The road game changes the thumb controls when it leaves the garage. */
-    onRoad?: (panel: RoadPanel, car: number) => void;
+    onRoad?: (panel: RoadPanel, car: number, manual: boolean, assisted: boolean) => void;
     /** Fraction of the scene built so far. */
     onProgress?: (fraction: number) => void;
     /** Told when the game breaks after it has started. */
