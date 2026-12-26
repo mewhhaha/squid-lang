@@ -2397,6 +2397,16 @@ fn wrap_comprehension(p: Parser&,tokens: const Token[:],qualifiers: const Qualif
  }
  return body;
 }
+fn mentions_self(source: const u8[:],span: Span) -> bool {
+ let text=source[span.start..span.end]; let word="self";
+ var i=0 as i64;
+ while i+word.len<=text.len {
+  if text[i..i+word.len]==word && (i==0||!name_byte(text[i-1])) && (i+word.len==text.len||!name_byte(text[i+word.len])) { return true; }
+  i++;
+ }
+ return false;
+}
+fn name_byte(byte: u8) -> bool { return byte=='_'||(byte>='a'&&byte<='z')||(byte>='A'&&byte<='Z')||(byte>='0'&&byte<='9'); }
 recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],result: Id,start: u32,collection_kind: u32=0) -> Id {
  var qualifiers=ScratchQualifierBuffer {};
  comprehension_qualifiers(p,source,tokens,qualifiers);
@@ -2404,10 +2414,18 @@ recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:]
  let empty=collection_literal(p,tokens,[],start,collection_kind);
  let initial=collection_binding(p,tokens,accumulator,empty,start);
  let target=add(p,tokens,a_name,accumulator,0,0,start); let receiver=add(p,tokens,a_name,accumulator,0,0,start);
+ var element=result; var steps=ScratchIdBuffer {};
+ // In `xs := #[self.get i | i <- places]`, `self` is `xs`. The append below
+ // binds `self` to the accumulator, so such an element is computed before it.
+ if p.failure==Error.none && mentions_self(source,p.tree.span(result)) {
+  let name=collection_name(p,tokens,start);
+  steps.push(collection_binding(p,tokens,name,result,start));
+  element=add(p,tokens,a_name,name,0,0,start);
+ }
  // The accumulator is fresh and private, even when elements are borrowed.
- let appended=collection_intrinsic(p,tokens,"@storage.push",[receiver,result],start);
- let rebind=add(p,tokens,a_rebind_stmt,target,appended,0,start);
- let leaf=list_node(p,tokens,a_block,[rebind],start);
+ let appended=collection_intrinsic(p,tokens,"@storage.push",[receiver,element],start);
+ steps.push(add(p,tokens,a_rebind_stmt,target,appended,0,start));
+ let leaf=list_node(p,tokens,a_block,steps.items,start); steps.deinit();
  // An identity array comprehension over a push source can pass the
  // source to the ordinary builder. Its generic step keeps row loans.
  var collect: Symbol=0;
