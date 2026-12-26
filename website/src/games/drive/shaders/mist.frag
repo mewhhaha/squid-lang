@@ -71,10 +71,6 @@ void main() {
   float stride = reach_to / float(STEPS);
   float density = 0.017 + 0.017*weather.y;
   vec3 overcast = from_above(vec3(0,1,0))*vec3(0.31,0.39,0.48);
-  float headlights = 0.0;
-  vec3 axis = heading[0].xyz;
-  vec3 origin = cars[0].xyz - eye.xyz + axis * heading[0].w + normalize(cross(axis,vec3(axis.z,0.0,-axis.x))) * lamps[0].y;
-  float near_field = min(55.0, far);
   for (int i = 0; i < STEPS; i++) {
     float t = (float(i) + turn) / float(STEPS);
     vec3 point = d * (t * reach_to);
@@ -85,21 +81,12 @@ void main() {
     lifted += through*loss*sunlit;
     shafts += through * sunlit;
     through *= 1.0-loss;
-    vec3 pos = d * t * near_field;
-    vec3 q = pos - origin;
-    float z = dot(q,axis);
-    if (z > 0.0) {
-      vec3 off = q - z * axis;
-      vec2 spread = vec2((length(off.xz) - lamps[0].x) / (0.32+0.34*z), (off.y+0.049*z)/(0.20+0.112*z));
-      headlights += exp(-dot(spread,spread)) * beam_clear(shadows,pos,0) / (1.0+z*z*0.039);
-    }
   }
   // A little light has scattered more than once, even in deep shade.
   shafts = mix(0.13, 1.0, shafts / float(STEPS));
 
   float low = exp(-max(eye.y + d.y * reach_to * 0.5 - 6.0, 0.0) / 60.0);
   c += SUN * phase * shafts * (1.0 - exp(-reach_to * 0.0040 * low)) * 0.82;
-  c += vec3(1.0,0.78,0.48) * headlights * near_field * (0.008 / float(STEPS));
   c += overcast * (1.0-through) + SUN * phase * lifted * 0.62;
   light = vec4(c, through);
 }

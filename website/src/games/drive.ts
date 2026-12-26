@@ -27,6 +27,8 @@ import flatFragment from "./drive/shaders/flat.frag?raw";
 import flatVertex from "./drive/shaders/flat.vert?raw";
 import fallVertex from "./drive/shaders/fall.vert?raw";
 import fallFragment from "./drive/shaders/fall.frag?raw";
+import beamVertex from "./drive/shaders/beam.vert?raw";
+import beamFragment from "./drive/shaders/beam.frag?raw";
 import lampVertex from "./drive/shaders/lamp.vert?raw";
 import lampFragment from "./drive/shaders/lamp.frag?raw";
 import light from "./drive/shaders/light.frag?raw";
@@ -1044,6 +1046,7 @@ class Painter {
         () => [0, 2, 4].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
         () => this.#program("fall", fallVertex, fallFragment),
+        () => this.#program("beams", beamVertex, beamFragment),
         () => this.#program("light", screen, light),
       );
       this.#skySteps.reverse();
@@ -1754,6 +1757,14 @@ class Painter {
     // by the visibility pass. The sharp image is only needed after TAA.
     this.#pass(air, "mist", mist);
     this.#cover();
+    // Integrate light only inside each pair of cones. Add scattered
+    // energy and leave the computed mist transmittance in alpha intact.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    const cones = this.#program("beams", beamVertex, beamFragment);
+    gl.useProgram(cones.program);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 12);
+    gl.disable(gl.BLEND);
     this.#bind("sharp", first(air));
     const lighting = this.#pass(lit, "light", light);
     gl.uniform1i(lighting.at("volume"), unit("sharp"));

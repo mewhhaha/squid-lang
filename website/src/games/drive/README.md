@@ -369,6 +369,14 @@ obstructs its own. Wet reflections, spray and falling raindrops all
 test this layer. In the lighter renderer only cars cast into an
 opponent's tile. Distant shadows fade between 56 and 73 metres.
 
+[beam.vert](shaders/beam.vert) projects the twelve pairs of front and rear
+lamps. It clips the edges of each light volume at the camera before
+sizing its rectangle. [beam.frag](shaders/beam.frag) clips the viewing ray
+again at the sides of the beam and at opaque surfaces. It samples more
+densely near the source, integrates the two cones through the mist, then
+adds that light to the sun shafts without changing the amount of visible
+background. Rainfall, viewing angle and brake effort affect the glow.
+
 The cockpit has a separate depth atlas in millimetres. One square
 maps the sun through the cabin, while the other two squares form
 the driver's view for short-range contact shadows. The analogue dials have
