@@ -252,8 +252,9 @@ and separate yellow driving lights. The rear glass ends above a sloping
 hatch, a ribbed insert and early wraparound amber lights. The number
 plates are fictional. Proportions and trim details are visual estimates.
 
-[crew.sq](crew.sq) builds a helmeted driver and animated steering assembly
-for each exterior. [driver.sq](driver.sq) makes the sleeves, palms and
+[crew.sq](crew.sq) builds the seated driver and steering assembly.
+[helmet.sq](helmet.sq) forms the shell, gasket, smoked visor and catches.
+Each driver wears their car number on the helmet. [driver.sq](driver.sq) makes the sleeves, palms and
 individual fingers at two resolutions. Both views use [steering.glsl](shaders/steering.glsl)
 to solve the 317 mm upper arm and 307 mm forearm from the hand positions.
 The sleeve wraps around their shared elbow. Each grip follows the oval cross-section of the

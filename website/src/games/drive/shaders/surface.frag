@@ -522,7 +522,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[133] = int[](
+  const int text[137] = int[](
     84,82,85,69,78,79,                                   //  0 TRUENO
     84,79,89,79,84,65,                                   //  1 TOYOTA
     84,87,73,78,32,67,65,77,                             //  2 TWIN CAM
@@ -542,9 +542,10 @@ float wordmark(vec2 st, int which) {
     87,79,66,32,71,32,49,56,52,                          // 16 WOB G 184
     75,32,82,83,32,50,48,48,48,                          // 17 K RS 2000
     70,32,79,32,82,32,68,                                // 18 F O R D
-    77,32,88,65,32,49,57,56,53                           // 19 M XA 1985
+    77,32,88,65,32,49,57,56,53,                          // 19 M XA 1985
+    65,80,69,88                                          // 20 APEX
   );
-  const int offset[21] = int[](0,6,12,20,24,27,33,36,40,43,59,68,75,80,83,90,99,108,117,124,133);
+  const int offset[22] = int[](0,6,12,20,24,27,33,36,40,43,59,68,75,80,83,90,99,108,117,124,133,137);
   int start = offset[which];
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
@@ -992,27 +993,50 @@ void main() {
     s.open = kind >= 40u ? 0.83 : extra;
   }
   else if (kind == 18u) {
-    float crest = abs(skin.y - 0.312 - 0.059 * cos(12.566*skin.x));
-    float cheek = abs(skin.y - 0.672 - cos(12.566*skin.x)*0.042);
-    float red = 1.0 - smoothstep(0.027,0.038, min(crest,cheek));
-    float border = 1.0 - smoothstep(0.003,0.010,abs(crest-0.073));
-    vec3 ink = mix(vec3(0.61,0.028,0.009),vec3(0.025,0.093,0.17),step(0.5,skin.y));
-    s.tint = mix(s.tint, ink, red);
-    s.tint *= 1.0 - 0.89 * max(border,smoothstep(0.78,0.799,skin.y));
-    vec2 st = vec2(abs(skin.x-0.5),skin.y);
-    float ring = inside(st,vec2(0.285,0.555),vec2(0.035,0.022),0.007);
-    s.tint = mix(s.tint,vec3(0.032,0.021,0.012),ring*0.68);
-    s.rough = 0.227;
+    // The paint runs across the curved crown and returns below the
+    // hinges. Match the pair of numbers to the field, including replays.
+    float turn = abs(skin.x-0.5);
+    float h = skin.y;
+    float wave = cos(12.56637*turn);
+    vec3 ivory = vec3(0.82,0.78,0.66);
+    vec3 navy = vec3(0.009,0.024,0.048);
+    vec3 accent = vec3(0.57,0.023,0.008);
+    if (badge.w == 6.0) accent = vec3(0.024,0.26,0.23);
+    if (badge.w == 23.0) accent = vec3(0.056,0.16,0.57);
+    if (badge.w == 18.0) accent = vec3(0.73,0.12,0.006);
+    if (badge.w == 21.0) navy = vec3(0.014,0.085,0.29);
+    if (badge.w == 9.0) ivory *= vec3(0.58,0.54,0.45);
+    float crest = h-0.083-0.020*wave+0.006*sin(6.283*turn);
+    float jaw = h+0.074+0.019*wave-0.031*smoothstep(0.22,0.46,turn);
+    s.tint = mix(ivory,navy,max(line(crest,0.003,0.019),line(jaw,0.0,0.014)));
+    s.tint = mix(s.tint,accent,max(line(crest,0.006,0.0105),line(jaw,-0.021,0.0042)));
+    s.tint = mix(s.tint,ivory,line(crest,-0.0068,0.0014));
+    s.tint = mix(s.tint,navy,max(line(crest,0.028,0.002),line(jaw,0.020,0.0018)));
+    float zone = skin.x-0.5;
+    vec2 num = vec2((zone-sign(zone)*0.341)*29.0,h*22.0+0.416);
+    s.tint = mix(s.tint,navy,race_number(num+vec2(1.0,0.0)));
+    float rim = min(abs(h-(0.025+0.042*wave)),0.26-turn);
+    s.open = 0.94 - 0.18*(1.0-smoothstep(0.0,0.018,rim))*(1.0-step(0.25,turn));
+    s.rough = 0.197;
     s.stuff = 3.0;
   }
   else if (kind == 19u) {
     float edge = min(min(skin.x,skin.y),min(1.0-skin.x,1.0-skin.y));
-    float glass = smoothstep(0.035,0.079,edge);
-    s.tint = mix(vec3(0.007), mix(vec3(0.020,0.049,0.075),vec3(0.09,0.057,0.032),skin.y),glass);
-    s.rough = 0.39-0.33*glass;
-    float glint = exp(-62.0*pow(abs(skin.y-0.76+0.12*cos(skin.x*6.28)),2.0));
-    s.tint += vec3(0.068,0.126,0.165)*glint*glass;
-    s.stuff = 0.53*glass;
+    float lens = smoothstep(0.009,0.038,edge);
+    float angle = clamp(dot(s.n,normalize(-at)),0.0,1.0);
+    float tint = smoothstep(0.02,0.95,angle);
+    vec3 smoke = mix(vec3(0.18,0.064,0.018),vec3(0.026,0.074,0.12),tint);
+    smoke = mix(smoke,vec3(0.018,0.029,0.041),smoothstep(0.52,0.93,skin.y));
+    float sunstrip = smoothstep(0.806,0.812,skin.y);
+    s.tint = mix(vec3(0.006),smoke,lens);
+    s.tint = mix(s.tint,vec3(0.011,0.019,0.029),sunstrip);
+    s.tint = mix(s.tint,vec3(0.71,0.030,0.016),line(skin.y,0.825,0.010));
+    vec2 label = (skin-vec2(0.5,0.910))*vec2(7.0,7.56)+0.5;
+    float ink = wordmark(label,20)*step(abs(label.x-0.5),0.5)*step(abs(label.y-0.5),0.5);
+    s.tint = mix(s.tint,vec3(0.75,0.77,0.68),ink);
+    s.open = 0.76;
+    s.rough = mix(0.32,0.056,lens*(1.0-sunstrip));
+    s.stuff = mix(0.93,0.17,sunstrip)*lens;
   }
   #else
   else if (kind == 1u) ground(s, w, far);

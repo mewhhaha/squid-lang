@@ -197,12 +197,15 @@ void main() {
   #ifdef CAR
   // Look into the bend. The neck yields slightly to cornering loads.
   if (trait.z == 18u || trait.z == 19u || trait.z == 22u) {
-    vec2 pivot = vec2(badge.w == 86.0 ? -0.317 : 0.317, -0.096);
-    float glance = -clamp(condition.x * 0.92, -0.28, 0.28);
-    mat2 turn = mat2(cos(glance),sin(glance),-sin(glance),cos(glance));
-    p.xz = pivot + turn * (p.xz - pivot);
-    p.x -= clamp(condition.w * 0.0025, -0.021, 0.021);
-    n.xz = turn * n.xz;
+    vec3 centre = vec3(badge.w == 86.0 ? -0.317 : 0.317,1.103,-0.096);
+    mat2 glance = rotation(-clamp(condition.x * 0.92, -0.28, 0.28));
+    mat2 lean = rotation(clamp(condition.w * 0.0045,-0.065,0.065));
+    p.xz = glance*p.xz;
+    n.xz = glance*n.xz;
+    p.xy = lean*(p.xy+vec2(0,0.112))-vec2(0,0.112);
+    n.xy = lean*n.xy;
+    p += centre;
+    p.x -= clamp(condition.w * 0.002,-0.021,0.021);
   }
   // The cabin frame looks along +z with +x to the driver's right.
   // Reflect x once at the wheel, including the selector on the 601.

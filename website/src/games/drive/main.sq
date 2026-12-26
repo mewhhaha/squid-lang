@@ -17,6 +17,7 @@ import * as dash from "./dash"
 import * as drift from "./drift"
 import * as driver from "./driver"
 import * as cluster from "./cluster"
+import * as helmet from "./helmet"
 import * as hud from "./hud"
 import * as fleet from "./fleet"
 import * as mirrors from "./mirrors"
@@ -85,6 +86,7 @@ const fir_card: U32 = 261
 const tuft: U32 = 262
 const hub: U32 = 546
 const arms: U32 = 577
+const headgear: U32 = 578
 const shell: U32 = 272
 const wheel_mesh: U32 = 278
 const glass: U32 = 284
@@ -274,6 +276,7 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self 269 (cabin.wheel ())
     out := send_shape self 270 (cabin.panel ())
     out := send_shape self arms (driver.figure ())
+    out := send_shape self headgear (helmet.build ())
     for i in 0..fleet.count:
       out := send_shape self (540 + i) (cabin.cluster i)
       out := send_shape self (hub + i) (cabin.centre i)
@@ -1036,6 +1039,7 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
       // Share the horn pad and spokes with the driver's view.
       out := draw self solid (hub + car.chassis.id) no_herd first shows coat badge brake
       out := draw self solid arms no_herd first shows coat badge brake
+      out := draw self solid headgear no_herd first shows coat badge brake
       out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
       // Projected size in a 720-line view. A long lens on a trackside
       // camera keeps the close detail for longer than a wide chase view.

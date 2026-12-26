@@ -27,57 +27,6 @@ func oval (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (
 func pad (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (made: Stuff): Shape =>
   return oval out p x y z 7 11 made
 
-// A full-face shell with a projecting chin guard, rubber eye seal,
-// separate smoked visor and two pivots. Dimensions in metres.
-func headgear (out: own Shape) -> (p: Vec3): Shape =>
-  let seal = stuff 0x090b0e 0.41 0.0 shape.fitting 0.82
-  let bolt = stuff 0xb5b9ba 0.27 0.90 shape.fitting 0.76
-  let shell = stuff 0xedece0 0.26 0.0 shape.helmet 0.0
-  let shield = stuff 0x171f27 0.07 0.48 shape.visor 0.0
-  let first = out.count
-  for i in 0u32..15u32:
-    let latitude = U32.to_f32 i * 0.182
-    let (a,b) = sin_cos latitude
-    let r = min 1.0 (a + smoothstep 1.73 2.62 latitude * 0.21)
-    for j in 0u32..25u32:
-      let t = U32.to_f32 j / 24.0
-      let (s,c) = sin_cos (t * 6.2831853)
-      let chin = smoothstep 0.28 0.98 c * smoothstep 1.76 2.46 latitude
-      let n = vec (s * a) b (c * a)
-      let point = p + vec (s * r * 0.133) (b * 0.151 - chin * 0.006) (c * r * 0.153 + chin * 0.039)
-      out := corner self point n t (latitude / 3.14159265) shell
-  out := weave self first 15 25 false
-  let edge = out.count
-  for i in 0u32..6u32:
-    let t = U32.to_f32 i * 0.2
-    for j in 0u32..25u32:
-      let a = U32.to_f32 j / 12.0 - 1.0
-      let (s,c) = sin_cos (1.51 * a)
-      let width = 1.0 - 0.51 * abs (a * a * a)
-      let y = (t - 0.5) * 0.099 * width + 0.014
-      let curve = 1.0 - y * y * 18.0
-      let point = p + vec (s * 0.141 * curve) y (c * 0.165 * curve)
-      out := corner self point (vec s (y * 5.2) c) (a * 0.5 + 0.5) t shield
-  out := weave self edge 6 25 true
-  for side in #[-1.0,1.0]:
-    let pivot = p + vec (0.127 * side) 0.009 0.006
-    let axis = vec side 0.0 0.0
-    out := rod self pivot (pivot + axis * 0.016) 0.023 0.022 11 seal
-    out := rod self (pivot + axis * 0.016) (pivot + axis * 0.019) 0.019 0.0 11 bolt
-    out := rod self (pivot + axis * 0.019) (pivot + axis * 0.022) 0.008 0.0 7 seal
-    for j in 0u32..3u32:
-      let z = 0.151 + U32.to_f32 j * 0.004
-      let x = 0.054 - U32.to_f32 j * 0.009
-      let inlet = p + vec (x * side) (-0.085) z
-      out := rod self inlet (inlet + vec (-0.003 * side) 0.019 0.0) 0.0042 0.0031 4 seal
-  let chin = p + vec 0.0 (-0.078) 0.166
-  out := pad self chin 0.044 0.022 0.009 seal
-  for i in 0u32..3u32:
-    let y = U32.to_f32 i * 0.008 - 0.008
-    let at = chin + vec 0.0 y 0.009
-    out := rod self (at - vec 0.031 0.0 0.0) (at + vec 0.031 0.0 0.0) 0.0016 0.0016 5 bolt
-  return out
-
 func controls (out: own Shape) -> (x: F32): Shape =>
   let grip = stuff 0x2f2c2d 0.78 0.0 shape.steering 1.0
   let centre = vec x 0.842 0.350
@@ -140,7 +89,7 @@ pub func build (out: own Shape) -> (car: Chassis): Shape =>
     for side in #[-1.0,1.0]:
       out := pad self (vec (x + 0.188 * side) 0.756 (-0.248)) 0.042 0.203 0.10 seat
     if way == driver:
-      let neck = vec x (high - 0.284) (-0.109)
+      let neck = vec x 0.96 (-0.109)
       out := pad self (vec x (high - 0.473) (-0.153)) 0.196 0.292 0.136 coat
       out := rod self neck (neck + up * 0.112) 0.083 0.073 10 rubber
       out := controls self x
@@ -159,5 +108,4 @@ pub func build (out: own Shape) -> (car: Chassis): Shape =>
         out := rod self (vec (x + sign * 0.092) 0.462 (-0.143)) knee 0.094 0.063 10 coat
         out := rod self knee (knee + vec 0.0 (-0.218) 0.327) 0.064 0.044 9 coat
       out := pad self (neck + vec 0.0 0.006 0.0) 0.147 0.032 0.119 rubber
-      out := headgear self (neck + vec 0.0 0.132 0.013)
   return rod out top (vec (0.0 - top.x) top.y top.z) 0.022 0.022 8 rim

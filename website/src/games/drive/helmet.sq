@@ -1,0 +1,171 @@
+// A full-face shell. All six drivers share this mesh. The car shader
+// seats it over the collar and turns the visor and fittings with it.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, beading, corner, oriented, rod, stuff, weave } from "./shape"
+
+const rubber = stuff 0x101217 0.53 0.0 shape.fitting 0.78
+const lock = stuff 0x22252c 0.37 0.23 shape.fitting 0.88
+const steel = stuff 0xb5b7b7 0.25 0.92 shape.fitting 0.93
+const alloy = stuff 0x565960 0.33 0.75 shape.fitting 0.74
+const enamel = stuff 0xf6f1db 0.24 0.0 shape.helmet 0.93
+const glass = stuff 0x141d2e 0.08 0.42 shape.visor 0.88
+const right = vec 1.0 0.0 0.0
+const up = vec 0.0 1.0 0.0
+const front = vec 0.0 0.0 1.0
+
+// Height, half width and radii at the brow and nape, all in mm.
+// Below the opening the shell projects over the driver's chin.
+// Tuck the return inside the lower lip and roll it up at the back.
+const sections: #[(F32, F32, F32, F32)] = #[
+  (149.0,0.0,0.0,0.0), (148.2,17.0,16.0,19.0), (145.0,35.0,34.0,41.0),
+  (138.0,55.0,56.0,63.0), (128.0,75.0,76.0,84.0), (114.0,93.0,96.0,102.0),
+  (96.0,109.0,116.0,121.0), (81.0,119.0,130.0,132.0), (71.0,124.0,137.0,138.0),
+  (62.0,127.0,141.0,143.0), (56.0,128.0,142.0,146.0), (43.0,130.0,144.0,150.0),
+  (22.0,131.0,146.0,153.0), (0.0,131.0,148.0,154.0), (-16.0,130.0,151.0,153.0),
+  (-29.0,129.0,155.0,152.0), (-42.0,128.0,161.0,149.0), (-54.0,127.0,166.0,144.0),
+  (-75.0,125.0,172.0,135.0), (-94.0,121.0,175.0,123.0), (-106.0,117.0,173.0,115.0),
+  (-113.0,114.0,170.0,110.0), (-117.0,112.0,167.0,106.0), (-120.0,110.0,164.0,103.0),
+  (-121.0,109.0,163.0,102.0), (-123.0,110.0,164.0,103.0), (-128.0,108.0,159.0,100.0),
+  (-130.0,105.0,155.0,98.0), (-131.0,99.0,144.0,93.0), (-130.0,87.0,116.0,84.0),
+  (-125.0,78.0,84.0,75.0),
+]
+
+func section (band: (F32, F32, F32, F32)) -> (a: F32): Vec3 =>
+  let (s,c) = sin_cos a
+  let (h,r,nose,back) = band
+  let rake = smoothstep 4.0 128.0 (0.0 - h)
+  let nape = 25.0 * smoothstep (-0.25) 0.92 (0.0 - c)
+  let over = 9.0 * smoothstep 0.1 0.96 c
+  let y = h + (nape - over) * rake
+  let z = c * (if c > 0.0 then nose else back)
+  let cheek = 1.0 - 0.13 * smoothstep 0.24 1.0 c * rake
+  return vec (s*r*cheek) y z * 0.001
+
+func shell (out: own Shape): Shape =>
+  let first = out.count
+  for i in 0..sections.length:
+    let row = sections[i]
+    for j in 0u32..49u32:
+      let u = U32.to_f32 j / 48.0
+      let angle = (u-0.5) * 6.2831853
+      let p = section row angle
+      let across = section row (angle+0.002) - section row (angle-0.002)
+      let down = section sections[min (i+1) (sections.length-1)] angle - section sections[max 1 i - 1] angle
+      let normal = if i == 0 then up else down.cross across
+      let made = if i < 24 then enamel else rubber
+      out := corner self p normal u p.y made
+  return weave out first sections.length 49 true
+
+// The visor has a cylindrical crown and a deeper lower edge. Curve
+// the rubber reveal and the acrylic to the same sections. The two
+// mounting tabs narrow behind the temples and sit over the washers.
+func pane (a: F32) -> (v: F32) -> (seal: Bool): Vec3 =>
+  let cut = abs a
+  let round = abs (2.0*v-1.0)
+  let tab = smoothstep 0.73 1.0 cut * round*round*round
+  let (s,c) = sin_cos (a * ((if seal then 1.739 else 1.72) - 0.068*tab))
+  let high = 68.0 - 9.0*cut*cut - 21.0*smoothstep 0.47 0.92 cut - 4.0*smoothstep 0.92 1.0 cut
+  let low = -39.0 + 13.0*cut*cut + 12.0*smoothstep 0.52 0.94 cut + 4.0*smoothstep 0.94 1.0 cut
+  let edge = if seal then 4.2 else 0.0
+  let y = lerp (low-edge) (high+edge) v
+  let taper = max 0.0 (y-15.0)
+  let thickness = if seal then -2.7 else 0.0
+  let x = s*(139.0 - 0.0019*taper*taper + thickness)
+  let z = c*(163.0 - 0.0025*taper*taper - 0.103*y + thickness)
+  return vec x y z * 0.001
+
+func window (out: own Shape) -> (seal: Bool): Shape =>
+  let first = out.count
+  let made = if seal then rubber else glass
+  for i in 0u32..13u32:
+    let v = U32.to_f32 i / 12.0
+    for j in 0u32..41u32:
+      let u = U32.to_f32 j / 40.0
+      let a = u*2.0-1.0
+      let p = pane a v seal
+      let tangent = pane (a+0.0007) v seal - pane (a-0.0007) v seal
+      let rise = pane a (v+0.001) seal - pane a (v-0.001) seal
+      out := corner self p (tangent.cross rise) u v made
+  out := weave self first 13 41 false
+  // Turn in all four edges. The outer edge beds onto the rubber,
+  // and the inside wall of the rubber extends under the paint.
+  let depth = if seal then 0.018 else 0.004
+  for v in #[0.0,1.0]:
+    let lip = out.count
+    for j in 0u32..41u32:
+      let u = U32.to_f32 j / 40.0
+      let a = u*2.0-1.0
+      let p = pane a v seal
+      let radial = (vec p.x 0.0 p.z).normalized
+      let tangent = pane (a+0.001) v seal - pane (a-0.001) v seal
+      let n = (radial.cross tangent) * (v*2.0-1.0)
+      let q = p - radial*depth
+      out := corner self p n u v made
+      out := corner self q n u v made
+    out := weave self lip 41 2 (v > 0.5)
+  for a in #[-1.0,1.0]:
+    let lip = out.count
+    for j in 0u32..13u32:
+      let v = U32.to_f32 j / 12.0
+      let p = pane a v seal
+      let radial = (vec p.x 0.0 p.z).normalized
+      let rise = pane a (v+0.001) seal - pane a (v-0.001) seal
+      let n = (rise.cross radial)*a
+      let q = p - radial*depth
+      out := corner self p n (a*0.5+0.5) v made
+      out := corner self q n (a*0.5+0.5) v made
+    out := weave self lip 13 2 (a < 0.0)
+  return out
+
+func pivot (out: own Shape) -> (way: F32): Shape =>
+  let axis = right * way
+  let p = vec (way*0.127) 0.012 (-0.003)
+  out := rod self p (p + axis*0.010) 0.025 0.022 20 rubber
+  out := rod self (p+axis*0.010) (p+axis*0.014) 0.021 0.019 20 lock
+  out := rod self (p+axis*0.014) (p+axis*0.015) 0.019 0.0 20 lock
+  out := rod self (p+axis*0.014) (p+axis*0.016) 0.014 0.013 20 alloy
+  out := rod self (p+axis*0.016) (p+axis*0.0164) 0.013 0.0 20 alloy
+  out := rod self (p+axis*0.015) (p+axis*0.017) 0.0088 0.0076 18 steel
+  out := rod self (p+axis*0.017) (p+axis*0.0173) 0.0076 0.0 18 steel
+  let screw = p+axis*0.01745
+  let slot = (front + up*0.43)*0.0048
+  out := beading self (screw-slot) (screw+slot) 0.00092 0.00092 6 rubber
+  let catch = vec (way*0.136) 0.007 0.048
+  out := rod self (catch - axis*0.006) (catch+axis*0.001) 0.0058 0.004 12 steel
+  return rod out (catch+axis*0.001) (catch+axis*0.0016) 0.004 0.0 12 lock
+
+// A recessed inlet in the chin and two pairs of small cheek vents.
+func inlets (out: own Shape): Shape =>
+  let centre = vec 0.0 (-0.086) 0.171
+  let rise = vec 0.0 0.988 (-0.154)
+  let lead = right.cross rise
+  out := oriented self centre right rise 0.037 0.017 0.005 0.012 (-0.15) 5 lock
+  out := oriented self (centre+lead*0.005) right rise 0.033 0.014 0.001 0.010 (-0.15) 5 rubber
+  for i in 0u32..3u32:
+    let k = U32.to_f32 i
+    let at = centre + lead*0.0065 + rise*(0.006*k-0.006)
+    let reach = right*(0.026 + 0.0017*k)
+    out := beading self (at-reach) (at+reach) 0.0013 0.0013 7 alloy
+  for way in #[-1.0,1.0]:
+    for j in 0u32..3u32:
+      let a = (0.376 + U32.to_f32 j*0.074) * way
+      let p = section (-72.0,125.0,171.0,136.0) a
+      let q = section (-93.0,121.0,175.0,123.0) (a + way*0.029)
+      let normal = (vec (way*0.68) 0.0 1.0).normalized
+      out := beading self (p+normal*0.0007) q 0.0027 0.0026 7 rubber
+    let a = 0.98 * way
+    let point = section (-51.0,127.0,165.0,144.0) a
+    let axis = vec (way*0.88) 0.0 0.475
+    out := rod self (point-axis*0.001) (point+axis*0.0016) 0.0057 0.005 11 steel
+    out := rod self (point+axis*0.0016) (point+axis*0.002) 0.005 0.0 11 alloy
+  return out
+
+pub func build (_: Unit): Shape =>
+  let out = shell (shape.blank ())
+  out := window self true
+  out := window self false
+  out := pivot self 1.0
+  out := pivot self (-1.0)
+  return inlets out

@@ -227,6 +227,7 @@ const meshes = new Set([
   570,
   ...Array.from({ length: 6 }, (_, i) => 571 + i),
   577,
+  578,
   261,
   262,
   263,
@@ -629,9 +630,27 @@ for (let batch = 0; batch < 64; batch++) {
           }
           assert.equal(grips.size, 12); // Palm, thumb and all four fingers on each side.
         }
-        // A helmet, visor and moving controls in every exterior cabin.
+        // The shield turns back into the gasket around all four edges.
+        // Match each edge point of the curved window with its return.
+        if (name === 578) {
+          assert.deepEqual(kinds, new Set([18, 19, 22]));
+          const edge = new Map();
+          for (let j = 0; j < points.length; j += 8) {
+            if (((words[i + 4 + j + 7] >>> 16) & 255) !== 19) continue;
+            const u = points[j + 4],
+              v = points[j + 5];
+            if (u > 0 && u < 1 && v > 0 && v < 1) continue;
+            const key = [u, v].join("/");
+            let ends = edge.get(key);
+            if (!ends) edge.set(key, (ends = new Set()));
+            ends.add([points[j], points[j + 1], points[j + 2]].join("/"));
+          }
+          assert(edge.size >= 80);
+          for (const ends of edge.values()) assert.equal(ends.size, 2);
+        }
+        // Every exterior cabin carries its own moving controls.
         if (words[i + 2] >= 272 && words[i + 2] < 278) {
-          assert([11, 12, 18, 19, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));
+          assert([11, 12, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));
           const motors = new Set();
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
@@ -776,7 +795,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           let crown = false,
             uphill = false;
           const bodies = new Set();
-          const hubs = new Set();
+          const hubs = new Set(),
+            drivers = new Set();
           for (let j = 0; j < parcel.length; j += 8) {
             const mesh = reply[i + 3 + j];
             const herd = reply[i + 4 + j];
@@ -801,11 +821,14 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               crown = true;
             }
             if (mesh >= 272 && mesh < 284) assert.equal(passes, 1);
-            if (mesh === 577 || (mesh >= 546 && mesh < 552)) {
+            if (mesh === 577 || mesh === 578 || (mesh >= 546 && mesh < 552)) {
               const slot = reply[i + 5 + j] / FRAMES_PER_CAR;
               assert.equal(passes, 1);
               assert(slot !== 0 || !head[28]);
-              if (mesh === 577) assert(hubs.delete(slot));
+              if (mesh === 577) {
+                assert(hubs.delete(slot));
+                drivers.add(slot);
+              } else if (mesh === 578) assert(drivers.delete(slot));
               else {
                 assert.equal(mesh - 546, skins.get(slot));
                 hubs.add(slot);
@@ -843,6 +866,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             }
           }
           assert.equal(hubs.size, 0);
+          assert.equal(drivers.size, 0);
           assert(crown && uphill);
         }
         if (reply[i] === 5) models = parcel;
