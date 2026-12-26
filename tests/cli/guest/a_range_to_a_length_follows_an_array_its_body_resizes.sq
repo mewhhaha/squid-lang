@@ -19,7 +19,7 @@ io shrunk (n: U32): #[U32] =>
   let xs = @array.generate n (func q => q)
   for i in 0u32..xs.length:
     if xs.length > 2:
-      let last = @storage.pop xs
+      use last <- @storage.pop xs
       if xs.length > 0:
         xs[0] := self + last
   return xs

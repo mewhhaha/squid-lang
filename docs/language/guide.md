@@ -313,6 +313,26 @@ allows `_` discard slots and inline irrefutable `let <pattern>` slots (such as
 `(q, let popped) := self.pop_front` or `(let plan, world) := step self dt`),
 binding `self` on the RHS whenever exactly one slot is rebound.
 
+An initializer can read the names it starts with, but it cannot write to
+them. This applies even when the name is never used again. The compiler
+may reorder independent pure definitions when that preserves control
+flow, traps and observable results. Use `use` to specify an order.
+
+```squid
+func digits (n: U32): U32 =>
+  let tens = n * 10
+  let ones = n + 1
+  let items = #[ones, tens]
+  use a <- @storage.pop items
+  use b <- @storage.pop items
+  return a + b
+```
+
+Either of the first two definitions can run first. Both must precede
+`items`, and the first pop gets `tens`. Writing `let a = @storage.pop items`
+would give `let_capture`. Putting that pop inside a nested `do:` or changing
+the loop that surrounds it cannot make it a pure definition.
+
 `return value` finishes the nearest result scope in the current call (a
 block-bodied function, `do:`, `fork`, or `region:`). Conditions and loops inside
 it share that scope. A callback has its own function body and result scope.
@@ -517,11 +537,8 @@ that is never read inside that block is rejected with `dead_rebinding`. Rebind
 with `if`/`else` or a statement `case`, or assign the value of a `case`
 expression.
 
-Such a block cannot change an array from outside it either, while the outer
-name is still read after the block. The compiler reports `outer_update`. This
-holds for every change when something uses the value of the block, as in
-`let x = do:` or `f (do: ...)`, and for a loop in any such block. Build the
-array in the block and return it:
+Inside a `let` initializer, build the array locally and return it. The loop
+can update `kept` because the initializer introduces it.
 
 ```squid
 func evens (limit: U32): #[U32] =>
@@ -533,16 +550,22 @@ func evens (limit: U32): #[U32] =>
   return found
 ```
 
-To add to an array that exists already, start with `@copy` of it inside the
-block, or leave out the `do:`. Single writes such as `out[0] := 9` stay
-allowed in a block that is a statement of its own, and in a `#for` builder. A
+To extend an existing array, update it in the surrounding suite, or pass
+it to a function taking an `own` parameter and bind the returned successor.
+Use `@copy` when you need two independent versions.
+
+Outside a `let` initializer, the separate `outer_update` ownership check
+protects live arrays in value blocks such as `f (do: ...)` and in loops.
+Single writes such as `out[0] := 9` stay allowed in a block that is a
+statement of its own, and in an ordered `#for` builder. A
 loop around that block, inside another one, counts as a loop in the outer
 block. After such a write the outer name still shows the array, so in the rest
 of the block a loop, a call or another name cannot change it.
 
-The same holds for `region:`. The state of a handler is shared by its
-operations, so a block in one still changes it. Loops over a producer such as `xs.iter` or
-`(0..6).step 2` are not checked yet, and still change the outer value.
+The same holds for `region:`. Handler operations share state, but their
+`let` initializers can only read that state. The initializer rule applies
+equally to ranges, cursors such as `xs.iter`, and push producers. Outside
+initializers, the older loop ownership check still has gaps for iterators.
 
 `return value` exits the enclosing result scope (function body, `do:`, `fork`,
 `region:` or a field of a `#for ... in #fields` builder); a loop creates no new result scope. `break` / `break[label]`

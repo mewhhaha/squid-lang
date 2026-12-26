@@ -5,5 +5,5 @@ type Table is data = $Table { buf: #[U32], mask: U32 }
 io main (n: U32): U32 =>
   let tables = #[$Table { buf: #[1, 2, 3, 4], mask: 3 }]
   for $Table { buf, mask } := in tables:
-    let _ = @storage.truncate buf n
+    use _ <- @storage.truncate buf n
   return tables.length

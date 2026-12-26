@@ -56,7 +56,7 @@ func encode (value: t): #[F32] =>
 
 func decode (values: #[F32]): Maybe t =>
   let at: U32 = 0
-  let built: t = #for field in #fields t:
+  use built: t <- #for field in #fields t:
     #if field.has_tag $Skip:
       #if field.has_default:
         return field.default

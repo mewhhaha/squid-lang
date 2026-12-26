@@ -103,7 +103,11 @@ void main() {
   bool litter = trait.z == 3u;
   bool shrub = trait.z == 2u;
   bool chip = stone && high < 0.13;
-  float end = litter || chip ? 20.0 : (shrub || stone ? 60.0 : 42.0);
+  float end = litter || chip ? 20.0 : 42.0;
+  // Large bushes and boulders still shape the silhouette of the bank
+  // across a clearing. Keep them longer than the small shoots below.
+  if (shrub) end = mix(70.0,148.0,smoothstep(0.65,1.56,high));
+  if (stone && !chip) end = mix(45.0,96.0,smoothstep(0.36,1.48,high));
   float gone = 1.0 - smoothstep(end * 0.62, end, distance_xz);
   if (stone) {
     vec3 scale = vec3(0.66 + seed * 0.79, 0.39 + fract(seed * 78.9) * 0.68,

@@ -77,8 +77,11 @@ fn arity(op: Op) -> u32 {
         view, insert, slice, ramp, swap, replace_at => { return 3; },
     }
 }
+fn mutates(op: Op) -> bool {
+    match op { push, pop, truncate, reserve, extend, push_front, pop_front, insert, remove, swap => { return true; }, _ => { return false; }, }
+}
 fn writes(op: Op) -> bool {
-    match op { push, push_sized, pop, pop_sized, truncate, share, reserve, extend, push_front, pop_front, insert, remove, swap, replace_at => { return true; }, _ => { return false; }, }
+    return mutates(op) || op == Op.push_sized || op == Op.pop_sized || op == Op.share || op == Op.replace_at;
 }
 
 fn opCode(value: Op) -> u32 {

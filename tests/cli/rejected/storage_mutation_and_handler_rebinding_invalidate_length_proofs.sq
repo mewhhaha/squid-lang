@@ -1,5 +1,5 @@
 // rejects: index_proof_required
 io trunc_literal (): U32 =>
   let xs: #[U32] = #[10, 20, 30]
-  let _ = @storage.truncate xs 0
+  use _ <- @storage.truncate xs 0
   return xs[0]

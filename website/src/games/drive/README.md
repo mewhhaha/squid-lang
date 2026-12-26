@@ -195,7 +195,10 @@ The ground cover, logs and rocks follow the banks in
 details can drop out with distance. [frustum.ts](frustum.ts) tests the
 actual six clip planes for each shadow, mirror and view. It keeps whole
 cars, offsets for moving spectators and full plant sizes through the
-distance fade. Patches retain their original ordering and random seeds.
+distance fade. The tallest brush and outcrops still shape the skyline
+up to 148 and 96 metres away, respectively. In clearings, low shrubs
+follow the actual triangles at the lip of the valley floor. The nearest
+and outermost plants are interleaved so the smaller preset keeps both.
 
 The game serves local WebP textures prepared from [CC0 Poly Haven
 assets](https://polyhaven.com/license). Each ground or bark relief map packs
@@ -262,6 +265,23 @@ the driver's view for short-range contact shadows. The analogue dials have
 their own curved covers above the printed scales. The four trip drums
 measure course progress from the start line in kilometres, with two light
 drums showing tenths and hundredths.
+
+## Reflections in the ruts
+
+Each car within 36 metres can appear in the water, including the
+player's own car in the chase view. [view.ts](view.ts) estimates the
+banking and grade from the diagonals between the four wheel hubs. It
+reflects the camera in that plane and fits the car into one of six
+rectangles in a shared colour and depth texture. The smaller model
+includes the floor, axle details, exhaust and mud flaps. On rear-drive
+cars the shaft and differential are visible from below. Their shapes and
+positions are illustrative.
+
+The lighting pass follows the reflection ray at each wet pixel. It first
+samples the near side of the car, then uses the depth of the visible panel
+or tyre to correct the projection through a wave. It blends the two nearest
+reflections where their edges overlap. Screen-space reflections on the rest
+of the scene use the motion of the object at the hit point.
 
 ## Tyre wakes
 

@@ -81,7 +81,7 @@ test "a stop propagates through stateful adapters":
 test "fold_until returns the owned accumulator at the stopping point":
   let collected = iter.range 1 8
     |> iter.fold_until (func (items: own #[U32]) -> item =>
-      let next = @storage.push items item
+      use next <- @storage.push items item
       if item == 3u32:
         return iter.stop_with next
       return iter.continue_with next) #[]
