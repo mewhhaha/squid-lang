@@ -296,10 +296,17 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
           gap = max(gap,line(cover,0.0,0.0026));
         }
       }
-      if (!panda && !trabi) {
+      if (escort) {
+        float height = q.y + 0.006*q.z;
+        float trim = box(vec2(q.z,height),vec2(-0.02,0.560),vec2(1.748,0.104),0.032);
+        float mark = max(1.0-smoothstep(-0.002,0.002,trim),line(trim,0.017,0.005));
+        // The narrow border turns above the wheel and clears the rolled edge.
+        float arch = length(vec2(abs(q.z)-1.2,max(0.0,q.y-0.285)));
+        strip = mark * smoothstep(0.375,0.380,arch) * smoothstep(0.34,0.63,flank);
+      }
+      if (!panda && !trabi && !escort) {
         float belt = french ? 0.438-0.012*q.z : 0.456+0.014*q.z;
         strip = max(strip,line(q.y,belt,0.026));
-        if (escort) strip = max(strip, line(q.y, 0.36, 0.051));
       }
     }
     if (trabi && q.z < -1.25) {
@@ -308,6 +315,13 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float lip = line(q.y, 0.777, 0.003) * (1.0 - smoothstep(0.52,0.59,side));
       float sideCut = line(side,0.574 + 0.012*smoothstep(0.779,0.88,q.y),0.0025);
       gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.770,0.780,q.y)));
+    }
+    if (escort && q.z < -1.478 && q.y > 0.635) {
+      // The boot opens across the rear face, then up both wings
+      // and back across the scuttle just behind the ventilation slots.
+      float lid = box(vec2(q.x,q.z),vec2(0,-1.805),vec2(0.584,0.301),0.041);
+      gap = max(gap,line(lid,0.0,0.0026));
+      gap = max(gap,line(q.y,0.639,0.003)*step(q.z,-1.889)*step(side,0.583));
     }
     if (golf && q.z < -1.89) {
       // The glass sits above a continuous dark vinyl surround.
@@ -329,6 +343,17 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float bezel = box(vec2(side,q.z),vec2(0.5515,1.784),vec2(0.152,0.199),0.016);
         gap = max(gap,line(bezel,0.0,0.0023));
         gap = max(gap,line(q.z,1.985-0.017*q.x*q.x,0.0025)*step(side,0.418));
+      } else if (escort) {
+        float radius = 0.435+0.058*(1.0-smoothstep(0.83,1.92,q.z));
+        float shut = line(side,radius,0.0028)*step(0.846,q.z)*step(q.z,1.927);
+        gap = max(gap,shut);
+        if (q.z > 0.896) {
+          vec2 pos = vec2(q.x,q.z + 0.041*q.x*q.x);
+          float panel = box(pos,vec2(0.0,1.34),vec2(radius-0.043,0.546),0.067);
+          float insert = box(pos,vec2(0.0,1.285),vec2(radius-0.076,0.447),0.058);
+          float outline = max(line(panel,0.0,0.006),line(insert,0.0,0.004));
+          strip = max(outline,step(panel,-0.016)*step(0.014,insert));
+        }
       } else if (golf) {
         float seam = 0.683 - 0.013*smoothstep(0.97,1.87,q.z);
         gap = max(gap,line(side,seam,0.003)*step(0.948,q.z)*step(q.z,1.933));
@@ -344,9 +369,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         gap = max(gap, line(side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003) * step(0.84,q.z));
         gap = max(gap, line(q.z,1.98 - 0.11*q.x*q.x,0.004) * step(side,0.61));
       }
-      if (escort) strip = max(strip, line(side, 0.18, 0.11));
     }
     s.tint = mix(s.tint, panda || escort || trabi ? badge.rgb : vec3(0.012),strip);
+    if (escort && ((q.z > 1.745 && m.y > 0.5) || (q.z < -1.91 && q.y > 0.64))) {
+      vec2 uv = q.z > 0.0 ? vec2(q.x,1.807-q.z-0.041*q.x*q.x) : vec2(-q.x,q.y-0.691);
+      uv = uv/vec2(0.476,0.065)+0.5;
+      float ink = wordmark(uv,18)*step(abs(uv.x-0.5),0.5)*step(abs(uv.y-0.5),0.5);
+      s.tint = mix(s.tint,vec3(0.89,0.86,0.79),ink);
+    }
     if (trabi && q.z < -1.686 && q.y < 0.767 && q.y > 0.521) {
       // District plate, oval country mark and two angled transfers.
       vec2 label = vec2(-q.x - 0.416,q.y - 0.634);
@@ -474,8 +504,8 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[108] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70, 49,46,54, 65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54, 84,77,82,32,48,54,45,48,49, 84,82,65,66,65,78,84, 54,48,49,32,83, 68,68,82, 80,69,85,71,69,79,84, 50,48,53,32,82,65,32,50,53, 87,79,66,32,71,32,49,56,52);
-  const int offset[18] = int[](0,6,12,20,24,27,33,36,40,43,59,68,75,80,83,90,99,108);
+  const int text[124] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70, 49,46,54, 65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54, 84,77,82,32,48,54,45,48,49, 84,82,65,66,65,78,84, 54,48,49,32,83, 68,68,82, 80,69,85,71,69,79,84, 50,48,53,32,82,65,32,50,53, 87,79,66,32,71,32,49,56,52, 75,32,82,83,32,50,48,48,48, 70,32,79,32,82,32,68);
+  const int offset[20] = int[](0,6,12,20,24,27,33,36,40,43,59,68,75,80,83,90,99,108,117,124);
   int start = offset[which];
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
@@ -818,15 +848,16 @@ void main() {
     s.tint = mix(vec3(0.82,0.83,0.77),vec3(0.008,0.010,0.011),min(1.0,ink));
     s.rough = 0.39;
   }
-  else if (kind == 12u && badge.w == 9.0) {
+  else if (kind == 12u && (badge.w == 9.0 || badge.w == 18.0)) {
     // Black DIN numerals on a pale plate. The two circular inspection
     // and district seals sit in the space after the local prefix.
     vec2 p = (skin-0.5)*vec2(1.09,1.12)+0.5;
-    float ink = wordmark(p,16)*step(abs(p.x-0.5),0.5)*step(abs(p.y-0.5),0.5);
+    bool ford = badge.w == 18.0;
+    float ink = wordmark(p,ford ? 17 : 16)*step(abs(p.x-0.5),0.5)*step(abs(p.y-0.5),0.5);
     float edge = box(skin,vec2(0.5),vec2(0.481,0.434),0.018);
     ink += line(edge,0.0,0.008);
     s.tint = mix(vec3(0.81,0.808,0.746),vec3(0.0085),min(ink,1.0));
-    vec2 label = (p-vec2(3.5/9.0,0.50))*vec2(4.85,1.0);
+    vec2 label = (p-vec2((ford ? 1.5 : 3.5)/9.0,0.50))*vec2(4.85,1.0);
     float d = length(vec2(label.x,abs(label.y)-0.165));
     float stamp = 1.0-smoothstep(0.117,0.152,d);
     vec3 dye = label.y > 0.0 ? vec3(0.27,0.39,0.60) : vec3(0.63,0.24,0.15);

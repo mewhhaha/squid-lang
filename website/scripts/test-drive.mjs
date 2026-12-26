@@ -363,8 +363,31 @@ const windowFrames = new Map();
 const pointTag = (p, j) => [p[j], p[j + 1], p[j + 2]].join(",");
 function frameEdges(points, indices) {
   const edges = new Set();
+  const deck = [];
+  const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (let k = 0; k < indices.length; k += 3) {
     const a = 8 * indices[k];
+    if (
+      traits[a + 7] >>> 16 === 0xff03 &&
+      points[a + 1] > 0.68 &&
+      !points[a + 4] &&
+      !points[a + 5]
+    ) {
+      // Save the crown while the opaque mesh is still in the transport.
+      for (let j = 0; j < 3; j++) {
+        const b = 8 * indices[k + j],
+          c = 8 * indices[k + ((j + 1) % 3)];
+        if (points[b + 2] < points[c + 2])
+          deck.push([
+            points[b],
+            points[b + 1],
+            points[b + 2],
+            points[c],
+            points[c + 1],
+            points[c + 2],
+          ]);
+      }
+    }
     if (points[a + 1] < 0.75 || Math.abs(points[a]) < 0.55) continue;
     for (let j = 0; j < 3; j++) {
       const first = 8 * indices[k + j];
@@ -372,12 +395,33 @@ function frameEdges(points, indices) {
       edges.add(pointTag(points, first) + "/" + pointTag(points, last));
     }
   }
-  return edges;
+  return { edges, deck };
+}
+
+// Slice the front and rear pressings along the base of each pane.
+// Keep at least 10 mm of the 23 mm seal proud of the metal.
+function checkGlassSills(points, deck) {
+  for (const i of [0, 32]) {
+    const [side, base, along] = points.subarray(i, i + 3);
+    let extent = 0;
+    for (const [ax, ay, az, bx, by, bz] of deck) {
+      if (along < az || along > bz) continue;
+      const t = (along - az) / (bz - az);
+      const x = ax + (bx - ax) * t;
+      if (Math.abs(x) > Math.abs(side) - 0.035) continue;
+      const at = ay + (by - ay) * t;
+      assert(at < base + 0.013, "paint covers the windscreen seal");
+      if (Math.abs(x) < 0.02) assert(at >= base - 0.012, "open gap under glass");
+      extent |= Math.abs(x) < 0.02 ? 1 : x < -0.5 ? 2 : x > 0.5 ? 4 : 0;
+    }
+    assert.equal(extent, 7);
+  }
 }
 
 function checkSideGlass(car, points, indices) {
   checkHatchWiper(car, points);
-  const rimEdges = windowFrames.get(car);
+  const { edges: rimEdges, deck } = windowFrames.get(car);
+  checkGlassSills(points, deck);
   const lights = [new Set(), new Set()];
   const normals = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (let k = 0; k < indices.length; k += 3) {
@@ -1091,10 +1135,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     }
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
-    assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.641, 0.574, 0.756][id]) < 0.0001);
+    assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.616, 0.574, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking === 1 || braking === 0);
-    const lampHeights = [0.665, 0.725, 0.621, 0.679, 0.612, braking ? 0.632 : 0.706];
+    const lampHeights = [0.665, 0.725, 0.621, 0.557, 0.612, braking ? 0.632 : 0.706];
     assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
     const key = 2 * id + braking;
     if (!checkedLamps.has(key)) {

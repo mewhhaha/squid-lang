@@ -228,7 +228,10 @@ raised lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
 follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
 See the side view of the three-door on pages 6–7, the raised lamps on
 8–9 and the hatch on 15. The lights stay raised throughout the stage.
-The short bumpers, two main beams, narrow pillars and sloped rear lamps
+The pinched grille, two chrome quarter bumpers and side stripe in
+[escort.sq](escort.sq) follow [the Mk I RS2000](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg).
+The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
+shows the boot vents and inset tail lamps. The short bumpers, two main beams, narrow pillars and sloped rear lamps
 in [golf.sq](golf.sq) follow [Golf II GTI A-5212, photos A and B](https://historicdb.fia.com/car/volkswagen-19-golf-gti).
 The short roof, rounded quarter glass and two side inserts of the 205
 follow the white car on the first spread of the 1985 brochure.

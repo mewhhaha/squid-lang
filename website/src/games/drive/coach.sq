@@ -49,7 +49,7 @@ type Die is data = $Die {
 func die (id: U32): Die => case id of
   1 => $Die { seam: 0.102, roll: 0.047, tuck: 0.060, taper: 0.055, waist: 0.026, flare: 0.028, reach: 0.134, crown: 0.026 }
   2 => $Die { seam: 0.092, roll: 0.049, tuck: 0.046, taper: 0.046, waist: 0.028, flare: 0.025, reach: 0.116, crown: 0.022 }
-  3 => $Die { seam: 0.121, roll: 0.072, tuck: 0.085, taper: 0.096, waist: 0.022, flare: 0.025, reach: 0.161, crown: 0.037 }
+  3 => $Die { seam: 0.121, roll: 0.072, tuck: 0.085, taper: 0.069, waist: 0.022, flare: 0.025, reach: 0.161, crown: 0.037 }
   4 => $Die { seam: 0.086, roll: 0.043, tuck: 0.061, taper: 0.065, waist: 0.030, flare: 0.026, reach: 0.137, crown: 0.024 }
   5 => $Die { seam: 0.084, roll: 0.064, tuck: 0.029, taper: 0.070, waist: 0.014, flare: 0.015, reach: 0.077, crown: 0.045 }
   _ => $Die { seam: 0.081, roll: 0.055, tuck: 0.067, taper: 0.075, waist: 0.029, flare: 0.032, reach: 0.122, crown: 0.026 }
@@ -96,6 +96,11 @@ func facing (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32) -
   let pitch = (height car p d (z - 0.001) y - height car p d (z + 0.001) y) * 500.0
   let lean = (height car p d z (y - 0.001) - height car p d z (y + 0.001)) * 500.0
   return vec way lean pitch
+
+pub func flank_point (car: Chassis) -> (way: F32) -> (h: F32) -> (z: F32): (Vec3,Vec3) =>
+  let p = profile car.id
+  let d = die car.id
+  return (vec (way * height car p d z h) h z, (facing car p d z h way).normalized)
 
 func rise (p: Profile) -> (end: F32) -> (z: F32): F32 =>
   return (shoulder p end (z - 0.001) - shoulder p end (z + 0.001)) * 500.0
@@ -198,12 +203,24 @@ func crown (d: Die) -> (t: F32): F32 =>
 
 // The two-stroke has a domed bonnet and a lip rolled down toward the
 // grille. The wing crests on either side rise above this surface.
-func press (car: Chassis) -> (d: Die) -> (z: F32) -> (t: F32): F32 =>
+func raised (car: Chassis) -> (d: Die) -> (z: F32) -> (t: F32): F32 =>
+  if car.id == fleet.escort:
+    // The wings stand proud of the centre at the grille. The bonnet
+    // rolls downward ahead of the raised centre pressing.
+    let bend = smoothstep 1.40 1.91 (abs z)
+    let top = if z > 0.0 then 0.044 else 0.025
+    return crown d t - top * bend * (1.0 - smoothstep 0.49 0.84 t)
   if car.id != fleet.trabant: return crown d t
   let end = car.length * 0.5 - margin
   let roll = smoothstep (end - 0.315) end (abs z)
   let depth = if z > 0.0 then 0.043 else 0.019
   return (d.crown - depth * roll) * (1.0 - t * t)
+
+// Ease the crown down at the scuttle so the width of the gasket is
+// continuous. A short tailgate has little space to rise before the lip.
+func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F32 =>
+  let run = if z > 0.0 then z - p.sill_z else p.hatch_z - z
+  return raised car d z t * (0.17 + 0.83 * smoothstep 0.04 0.31 run)
 
 func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (k: U32): (Vec3,Vec3) =>
   let end = car.length * 0.5
@@ -218,9 +235,9 @@ func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
   let lip = if car.id == fleet.trabant and z < 0.0 then 0.56 else 1.0
   let nose = z + sign * amount * (round_end t * lip)
   let inset = plan d end nose - plan d end z
-  let point = vec (way * t * (breadth - inset)) (top + press car d z t) nose
-  let tilt = (press car d z (t - 0.001) - press car d z (t + 0.001)) * 500.0 / breadth
-  let slope = (press car d (z - 0.001) t - press car d (z + 0.001) t) * 500.0
+  let point = vec (way * t * (breadth - inset)) (top + press car p d z t) nose
+  let tilt = (press car p d z (t - 0.001) - press car p d z (t + 0.001)) * 500.0 / breadth
+  let slope = (press car p d (z - 0.001) t - press car p d (z + 0.001) t) * 500.0
   return (point, vec (tilt * way) 1.0 (rise p end z + slope))
 
 // Actual height and normal at a bonnet pin. Use the same intermediate
@@ -232,9 +249,9 @@ pub func bonnet (car: Chassis) -> (z: F32) -> (x: F32): (Vec3,Vec3) =>
   let top = shoulder p end z
   let breadth = height car p d z top
   let t = abs x / breadth
-  let a = vec x (top + press car d z t) z
-  let tilt = press car d z 0.0 * 2.0 * x / (breadth * breadth)
-  let slope = (press car d (z - 0.001) t - press car d (z + 0.001) t) * 500.0
+  let a = vec x (top + press car p d z t) z
+  let tilt = (press car p d z (t - 0.001) - press car p d z (t + 0.001)) * (if x < 0.0 then -500.0 else 500.0) / breadth
+  let slope = (press car p d (z - 0.001) t - press car p d (z + 0.001) t) * 500.0
   return (a, (vec tilt 1.0 (rise p end z + slope)).normalized)
 
 func jamb (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (low: F32) -> (i: U32): (Vec3,Vec3) =>
@@ -262,7 +279,7 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
   let nose = if z < 0.0 then z - delta else z + delta
   let end = car.length * 0.5
   let inset = plan d end nose - plan d end z
-  return vec ((x - way * inset) * t) (y + press car d z t * roll) nose
+  return vec ((x - way * inset) * t) (y + press car p d z t * roll) nose
 
 func end_panel (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (sign: F32): Shape =>
   let z = (car.length * 0.5 - margin) * sign

@@ -32,7 +32,7 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
     2 => if sign > 0.0 then 0.431 else 0.398
     4 => if sign > 0.0 then 0.419 else 0.457
     5 => 0.407
-    3 => 0.389
+    3 => 0.363
     _ => 0.355
   let gap = end - car.wheelbase * 0.5 - car.radius - 0.091
   let until = if classic then min gap 0.32 else if coupe then gap else min gap 0.427
@@ -98,11 +98,10 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32): Shape =>
     return sweep out bar sign 0.0 0.0 0.048 0.083 0.016 enamel
   if classic:
     out := sweep self bar sign 0.0 0.0 0.040 0.071 0.016 chrome
-    out := sweep self bar sign 0.0 0.008 0.012 0.014 0.005 black
     for side in #[-1.0,1.0]:
       let at = vec (side * (bar.half - 0.193)) bar.height (sign * (bar.nose - 0.026))
-      out := shape.rounded self at 0.027 0.060 0.032 0.014 rubber
-      out := shape.rounded self (at + vec 0.0 0.0 (sign * 0.023)) 0.021 0.040 0.012 0.011 black
+      out := shape.rounded self at 0.037 0.078 0.051 0.023 chrome
+      out := shape.rounded self (at + vec 0.0 0.0 (sign * 0.041)) 0.023 0.069 0.018 0.013 black
     return out
   if coupe:
     out := sweep self bar sign 0.0 0.0 0.096 0.084 0.021 rubber
