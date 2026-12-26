@@ -129,6 +129,14 @@ func on_an_element (k: U32) -> (own out: #[U32]) -> (at: U32): #[U32] =>
     return out.push 1
   return on_an_element (k - 1) out at
 
+// The value of an `if`.
+func if_value (k: U32) -> (own out: #[U32]) -> (z: U32): #[U32] =>
+  if k == 0:
+    let next = if z == 0 then out.push 1 else out.push 2
+    next := self.push 5
+    return next
+  return if_value (k - 1) out z
+
 @[test.suite]
 test "a recursive function grows its array in a loop":
   use test.eq "length at the end" 12u32 (at_the_end 7 #[2, 3]).length
@@ -141,3 +149,5 @@ test "a recursive function grows its array in a loop":
   use test.eq "many names" #[2u32, 1, 16] (many_names 7 #[2] 0)
   use test.eq "one element" #[2u32, 3, 1] (on_an_element 7 #[2] 0)
   use test.eq "another element" #[2u32, 9, 1] (on_an_element 7 #[2] 2)
+  use test.eq "the value of an if" #[2u32, 1, 5] (if_value 7 #[2] 0)
+  use test.eq "the value of its other arm" #[2u32, 2, 5] (if_value 7 #[2] 3)

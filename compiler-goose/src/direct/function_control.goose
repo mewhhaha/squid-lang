@@ -1357,7 +1357,6 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     mutable_merge = mutable_merge && eok && knownMutable(g, f, ev);
                 }
                 if mutable_merge { recordMutable(g, f, bound_val); }
-                mergeWorkerArray(g, f, bound_val, merge.then_binding, !then_diverges, merge.else_binding, else_falls);
                 if at < 16 && !reused_same {
                     let s0 = w(g, bound_val, 0);
                     let s1 = w(g, bound_val, 1);
@@ -4834,34 +4833,6 @@ fn heldDirectArray(g: const Generator&, f: const Fn&, binding: u32) -> i64 {
     if !present || value.len < 2 || tagOf(g, value.ty) != wasmty::Tag.array { return -1; }
     return findDirectArrayBySlot(f, w(g, value, 0));
 }
-// A worker has some arrays in another form than a slot and a generation. Where
-// every arm that goes on holds the same one, so does the merged value.
-fn mergeWorkerArray(g: Generator&, f: Fn&, merged: Val, then_binding: u32, then_falls: bool, else_binding: u32, else_falls: bool) {
-    if (f.worker_r < 0 && f.worker_m < 0) || merged.len < 2 || !isMutableOwnerTag(tagOf(g, merged.ty)) { return; }
-    var read: i64 = -1;
-    var change: i64 = -1;
-    var first = true;
-    for arm in 0..2 {
-        let goes_on = if arm == 0 { then_falls } else { else_falls };
-        if !goes_on { continue; }
-        let value, present = bindGet(g, f, if arm == 0 { then_binding } else { else_binding });
-        if !present || value.len < 2 { return; }
-        let r = findWorkerR(g, f, w(g, value, 0), w(g, value, 1));
-        let m = findWorkerM(g, f, w(g, value, 0), w(g, value, 1));
-        if first {
-            read = r;
-            change = m;
-            first = false;
-            continue;
-        }
-        if read >= 0 && (r < 0 || g.s.worker_facts[r].base != g.s.worker_facts[read].base || g.s.worker_facts[r].length != g.s.worker_facts[read].length) { read = -1; }
-        if change >= 0 && (m < 0 || g.s.worker_facts[m].entry != g.s.worker_facts[change].entry) { change = -1; }
-    }
-    let slot = w(g, merged, 0);
-    let generation = w(g, merged, 1);
-    if read >= 0 { recordWorkerR(g, f, slot, generation, g.s.worker_facts[read].base, g.s.worker_facts[read].length); }
-    if change >= 0 { recordWorkerM(g, f, slot, generation, g.s.worker_facts[change].entry); }
-}
 // The arrays of a merged record or tuple that have a place of their own in this
 // function. No copied word finds that place, so where every arm that goes on
 // has the same array, the merged value keeps the arm's words.
@@ -4897,6 +4868,29 @@ fn mergeDirectParts(g: Generator&, f: const Fn&, merged: Val, then_binding: u32,
     return Val { ty: merged.ty, start: start, len: merged.len }, true;
 }
 // Copies `value` into a lazily allocated result slot.
+// A worker has some arrays in another form than a slot and a generation. The
+// value of a branch or block is known as such an array while every arm that
+// reaches it brings the same one.
+fn deliverWorkerArray(g: Generator&, f: Fn&, value: Val, dst: Val, first: bool) {
+    if (f.worker_r < 0 && f.worker_m < 0) || value.len < 2 || dst.len < 2 || !isMutableOwnerTag(tagOf(g, value.ty)) { return; }
+    let r = findWorkerR(g, f, w(g, value, 0), w(g, value, 1));
+    let m = findWorkerM(g, f, w(g, value, 0), w(g, value, 1));
+    let slot = w(g, dst, 0);
+    let generation = w(g, dst, 1);
+    if first {
+        if r >= 0 { recordWorkerR(g, f, slot, generation, g.s.worker_facts[r].base, g.s.worker_facts[r].length); }
+        if m >= 0 { recordWorkerM(g, f, slot, generation, g.s.worker_facts[m].entry); }
+        return;
+    }
+    let known_r = findWorkerR(g, f, slot, generation);
+    if known_r >= 0 && (r < 0 || g.s.worker_facts[r].base != g.s.worker_facts[known_r].base || g.s.worker_facts[r].length != g.s.worker_facts[known_r].length) {
+        forgetWorkerFact(g, known_r);
+    }
+    let known_m = findWorkerM(g, f, slot, generation);
+    if known_m >= 0 && (m < 0 || g.s.worker_facts[m].entry != g.s.worker_facts[known_m].entry) {
+        forgetWorkerFact(g, known_m);
+    }
+}
 fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == wasmty::never { return Error.none; }
     if !g.s.slots[slot].present {
@@ -4998,6 +4992,7 @@ fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if in_place {
         return copyParallel(g, f, value, dst, id);
     }
+    deliverWorkerArray(g, f, value, dst, first_delivery);
     // Delivering a statically known unit variant of a pure-scalar flat nominal sum
     // only needs its tag word; payload words are never read on unit-variant matches.
     if is_unit_flat_nominal && dst.len == value.len && !isShadowVal(g, dst) {
@@ -6512,7 +6507,6 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                 if found { bound_val = kept; }
             }
             bindPut(g, f, merge.result, bound_val);
-            mergeWorkerArray(g, f, bound_val, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
             if tagOf(g, slot_ty) == wasmty::Tag.array {
                 let tv, tok = bindGet(g, f, merge.then_binding);
                 let ev, eok = bindGet(g, f, merge.else_binding);
@@ -6886,7 +6880,6 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, lm_arm0_falls, merge.else_binding, lm_arm1_falls);
                 if found { bound_val = kept; }
                 bindPut(g, f, merge.result, bound_val);
-                mergeWorkerArray(g, f, bound_val, merge.then_binding, lm_arm0_falls, merge.else_binding, lm_arm1_falls);
             }
         }
         if !falls { return neverVal(), Error.none; }
@@ -7701,7 +7694,6 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
             if found { bound_val = kept; }
             bindPut(g, f, merge.result, bound_val);
-            mergeWorkerArray(g, f, bound_val, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
             if tagOf(g, slot.value.ty) == wasmty::Tag.array {
                 let tv, tok = bindGet(g, f, merge.then_binding);
                 let ev, eok = bindGet(g, f, merge.else_binding);

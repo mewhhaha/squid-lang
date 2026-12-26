@@ -805,6 +805,10 @@ fn recordWorkerM(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32) 
     g.s.worker_facts.push(emit::WorkerFact { slot: slot, generation: generation, entry: entry, next: f.worker_m });
     f.worker_m = (g.s.worker_facts.len as i64) - 1;
 }
+fn forgetWorkerFact(g: Generator&, at: i64) {
+    g.s.worker_facts[at].slot = 0xffffffff;
+    g.s.worker_facts[at].generation = 0xffffffff;
+}
 fn consumeSkipFillNode(f: Fn&, id: u32) -> bool {
     if id == 0 || f.skip_fill_len == 0 { return false; }
     for i in 0..f.skip_fill_len {
