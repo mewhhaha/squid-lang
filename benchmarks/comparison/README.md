@@ -22,9 +22,6 @@ Reproducible cross-language benchmark suite backing the numbers in the root
   Mandelbrot tiles for multi-core isolated-guest scaling, an ABI 8 `#kernel`
   (`mandelbrot_row`) for Deno `KernelPool`, and a persistent `#process`
   (`particle_sim`) for zero-alloc step throughput.
-- [bench_multicore_kernel.ts](bench_multicore_kernel.ts): Deno `KernelPool`
-  (0, 1, 2, 4, 8 workers) and `Processes` runner for `multicore_aos_bench.sq`
-  (default and `--wasm3`).
 - [rust_bench_main.rs](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/comparison/rust_bench_main.rs) + [Cargo.toml](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/comparison/Cargo.toml): Unified
   benchmark runner executing Squid Wasm (default and `--wasm3`) and Rust Wasm on
   the same `wtime-aot 0.1.11` (`--backend x64 --target-cpu native --guard-pages
@@ -32,8 +29,6 @@ Reproducible cross-language benchmark suite backing the numbers in the root
   `bevy_ecs 0.20.1` native worlds, AoS `Vec2`/`Vec4` record SIMD, 1–8 thread
   isolated-guest scaling, and persistent `#process` throughput with bit-exact
   checksum verification on every matching workload.
-- [plot_benchmarks.py](plot_benchmarks.py): Generates the SVG graphs embedded in
-  [BENCHMARK.md](../../BENCHMARK.md) directly from the recorded JSON evidence.
 - [par_macro_bench.sq](par_macro_bench.sq), [par_macro_bench_rust.rs](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/comparison/par_macro_bench_rust.rs),
   [par_macro_bench_cpp.cpp](par_macro_bench_cpp.cpp), and [run_par_macro.py](run_par_macro.py):
   Head-to-head in-process multi-core harness comparing Squid `par_spark` /
@@ -86,7 +81,7 @@ build/squid run build/ink-ecs.wasm ecs_spawn_batch 10000
   rounds × `1, 4, 8` threads, 48/48 bit-exact U64 checksums) comparing Squid
   `fast` / `peak`, native Rust `1.99.0 -O3`, and Clang `23.1.5` C++20 `-O3`.
 
-- [2026-11-27-rust-and-bevy-ecs-wtime-0.1.11.json](../evidence/measurements/2026-11-27-rust-and-bevy-ecs-wtime-0.1.11.json):
+- [2026-11-27-rust-and-bevy-ecs-wtime-0.1.11.json](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-11-27-rust-and-bevy-ecs-wtime-0.1.11.json):
   Raw medians (15 timed samples after warmup; 9 samples for compile speed) on
   AMD Ryzen 7 7800X3D with `squidc-goose` (`e508d586`), `wtime-aot 0.1.11`
   (`--backend x64 --target-cpu native --guard-pages`, `x64-v4`, `91d6cfe`),

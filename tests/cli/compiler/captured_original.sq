@@ -1,9 +1,0 @@
-const make_adder = func (value: U32): U32 -> U32 => return func other => return value + other
-io const add_forty: U32 -> U32 = make_adder 40
-io const expected: U32 = add_forty 2
-io const answer = func (): U32 => return do:
-  let value = 999
-  let increment = make_adder 1
-  let result = compose increment add_forty
-  return result 1
-io const folded = answer ()

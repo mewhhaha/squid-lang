@@ -45,7 +45,6 @@ Qualify correctness before timing. Pair each compiler with its standard library
 and record executable/hello identities, source/settings digests, Wasm hash,
 actual ABI, host/engine version, workload sizes and measurement boundary.
 Release measurements use the qualified release compiler, not development builds.
-See [CONTINUE.md](../CONTINUE.md).
 
 Keep guest runtime, declared/committed memory, compiler CPU, requested
 allocation and process RSS separate. Fixed ABI 8 memory includes reserved
@@ -57,4 +56,4 @@ Retained compilation is a separate measurement from cold compilation. Keep a
 project session open across edits; distinguish population, first edit, later
 edit, no-op and process restart. Failed edits must preserve the preceding good
 revision. Existing benchmark harnesses retain useful workloads, but each result
-qualifies its exact backend and candidate rather than the unfinished rewrite.
+qualifies its exact backend and candidate only.

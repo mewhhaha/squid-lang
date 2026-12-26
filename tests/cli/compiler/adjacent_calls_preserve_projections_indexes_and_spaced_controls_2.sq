@@ -1,2 +1,0 @@
-const make = func (value: U32) : #[2; U32] => return #[value, @u32.add value 2]
-io const answer = func (value: U32) => return make(value)[1]

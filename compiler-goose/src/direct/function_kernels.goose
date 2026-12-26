@@ -1,6 +1,6 @@
 // Physical-stride recursive FlatNumeric pack/unpack, `@flat.encode`/`@flat.decode`,
 // `#kernel` & `#process` ABI 8 wrappers, and `squid:kernels`/`squid:processes`
-// v1 custom sections (tasks/CONCURRENCY_VNEXT.md §3.1, §3.2, §4.2.3).
+// v1 custom sections.
 namespace squid_direct_function;
 namespace storage = squid_check_storage_types;
 namespace types = squid_check_types;

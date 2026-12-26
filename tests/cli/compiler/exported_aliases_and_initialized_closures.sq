@@ -1,5 +1,0 @@
-const identity = func value => return value
-io const alias: U32 -> U32 = identity
-const build = func base => return func value => return @u32.add base value
-io const captured = build 40
-io let initialized = build 20

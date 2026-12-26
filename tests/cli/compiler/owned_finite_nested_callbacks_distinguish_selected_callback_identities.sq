@@ -1,6 +1,0 @@
-const invoke = func callback -> value => return use callback value
-const successor = func (value: U32) => return @u32.add value 1
-const outer = func (value: U32) => return invoke successor value
-io const answer = func (input: U32) => return do:
-  let rows: Array U32 = #[input]
-  return invoke outer rows[0]

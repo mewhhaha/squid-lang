@@ -1,3 +1,0 @@
-const unused: Array {borrow: &U32} = #[]
-const live: Array U32 = #[42]
-io const answer = func () => return live[0]

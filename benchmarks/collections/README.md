@@ -34,7 +34,6 @@ matched across implementations (21 samples after five warmups).
   - [`run_collections.py`](run_collections.py): Unified builder, verifier, runner, and SVG chart generator.
   - [`cpp_collections.cpp`](cpp_collections.cpp): C++20 reference implementations (`std::vector`, `std::deque`, manual split-stream, manual SoA).
   - [`rust_collections.rs`](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/collections/rust_collections.rs) + [`Cargo.toml`](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/benchmarks/collections/Cargo.toml): Rust reference implementations (`Vec`, `VecDeque`, manual split-stream, manual SoA, and `imbl::Vector`).
-  - [`../tools/bench_collections_3way.ts`](../tools/bench_collections_3way.ts): Quick 3-way Squid runner supporting both Deno/V8 (default) and native `--wtime-aot`.
 
 ## Reproduce
 
@@ -46,10 +45,6 @@ C++ implementation returned 1631421043. The runner stops on a mismatch.
 ```bash
 # Squid with runtime index checks, C++20 and charts
 WTIME_AOT_BIN=$PWD/build/wtime-aot python3 benchmarks/collections/run_collections.py --samples 21 --warmup 5 --out-dir build/collection-measurements
-
-# Squid 3-way on Deno/V8 or native wtime-aot
-deno run -A benchmarks/tools/bench_collections_3way.ts --samples 11
-deno run -A benchmarks/tools/bench_collections_3way.ts --wtime-aot --samples 11
 ```
 
 ## Recorded Evidence

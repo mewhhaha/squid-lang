@@ -1,6 +1,0 @@
-io const answer = func (count: U32): U32 => return do:
-  let rows: Array U32 = #[]
-  rows := @storage.reserve self count
-  for i in 0 .. count:
-    rows := @storage.push self i
-  return rows.length

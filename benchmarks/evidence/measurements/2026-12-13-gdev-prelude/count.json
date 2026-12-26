@@ -1,9 +1,0 @@
-{
-  "modules": 341,
-  "consumers": 340,
-  "sharing": 331,
-  "methods": 248463,
-  "shared_methods": 191318,
-  "shared_operators": 56270,
-  "wasm": "0f65b82bceab31a9793d1341c8280813ba88ca430b5cdb5e0a2d97cc56fcddd4"
-}

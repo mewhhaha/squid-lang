@@ -1349,7 +1349,7 @@ fn calleeOf(g: Generator&, f: const Fn&, target: BindingRef, arguments: Vals, id
 // look up `op`'s operator) applies to a U32, F32 or Bool receiver. The
 // receiver's type must have the member; one that aliases a primitive applies
 // that primitive. Function members stand for the machine operation until
-// traits replace this dispatch (tasks/LANGUAGE_COHERENCE.md C).
+// traits replace this dispatch.
 // `catalog` is the module whose associated members the operator sees; `id` in
 // this function's module is where a missing member is reported.
 fn scalarMember(g: Generator&, f: const Fn&, catalog: const Module&, receiver: Ty, member: u32, standard: Op, id: u32) -> Op, Error {

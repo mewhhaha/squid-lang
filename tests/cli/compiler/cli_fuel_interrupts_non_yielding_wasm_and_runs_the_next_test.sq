@@ -1,5 +1,0 @@
-io test_a_loop (): Unit =>
-  for ever:
-    continue
-  return ()
-io test_unit (): Unit => return ()

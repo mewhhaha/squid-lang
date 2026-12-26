@@ -1,3 +1,0 @@
-type Box is data = $Box { value: U32 }
-const make = func value => return $Box { value }
-io const answer = make(($Box { value: 42 }).value).value

@@ -1,1 +1,0 @@
-io answer (value: U32) => return from value + 2

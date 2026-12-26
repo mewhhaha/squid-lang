@@ -1,5 +1,0 @@
-type Box is data = $Box { value: U32 }
-const add = func left => return func right => return @u32.add left right
-io const answer = func () => return do:
-  let values = #[$Box { value: 40 }]
-  return add values[0].value 2

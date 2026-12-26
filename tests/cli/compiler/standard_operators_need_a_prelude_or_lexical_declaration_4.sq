@@ -1,2 +1,0 @@
-func inc x => x
-io const answer = func () => return 40 |> inc
