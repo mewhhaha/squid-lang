@@ -6,6 +6,9 @@ layout(location = 4) in uvec4 trait;
 // Trees and grass stand here in their thousands.
 layout(location = 5) in vec4 stand;
 
+#ifdef CAPTURE
+uniform float captureAngle;
+#endif
 uniform vec4 condition;
 uniform vec4 gears;
 uniform vec4 sweep; // current and previous blade angle, phase, distance
@@ -23,6 +26,9 @@ out vec3 face_local;
 out vec2 skin;
 out vec4 colour;
 flat out uvec4 made;
+#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+flat out float crown;
+#endif
 out vec4 now;
 out vec4 before;
 
@@ -45,8 +51,12 @@ void main() {
   vec3 old;
   float seed = 0.0;
 #ifdef STAND
-  seed = fract(stand.w) / 0.99;
+  seed = fract(abs(stand.w)) / 0.99;
+  #ifdef CAPTURE
+  float turn = captureAngle;
+  #else
   float turn = seed * 97.0;
+  #endif
   mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
   #ifdef LOW_COST
   const float switch_at = 17.0;
@@ -54,17 +64,23 @@ void main() {
   const float switch_at = 36.0;
   #endif
   float distance_xz = distance(stand.xz, eye.xz);
+  #if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+  crown = smoothstep(0.78*switch_at,switch_at,distance_xz)
+        * (1.0-smoothstep(164.0,190.0,distance_xz));
+  #endif
   #ifdef FAR
-  float high = floor(stand.w) / 16.0;
+  float high = floor(abs(stand.w)) / 16.0;
   vec3 to = stand.xyz - viewer;
   vec2 side = normalize(vec2(-to.z, to.x) + 1.0e-5);
   #ifndef OUTSIDE
   // The ones close by stand here in full.
-  if (distance_xz < switch_at || distance_xz > 190.0) high = 0.0;
+  if (distance_xz < 0.78*switch_at || distance_xz > 190.0) high = 0.0;
   #endif
-  float width = 0.75 + seed * 0.56;
-  p = stand.xyz + vec3(side.x * place.x * width, place.y, side.y * place.x * width) * high;
-  p.xz += place.y * high * vec2(fract(seed * 37.0) - 0.5, fract(seed * 103.0) - 0.5) * 0.058;
+  float span = stand.w < 0.0 ? 1.02 : 0.55;
+  float width = (0.75 + seed * 0.56)*2.0*span;
+  float y = (place.y + 0.02)*(1.12/1.02) - 0.055;
+  p = stand.xyz + vec3(side.x * place.x * width, y, side.y * place.x * width) * high;
+  p.xz += spin * (vec2(fract(seed * 37.0) - 0.5, fract(seed * 103.0) - 0.5) * (0.058*y*high));
   n = normalize(vec3(-to.x, 0.0, -to.z));
   #elif defined(GRASS)
   float high = floor(stand.w) / 1024.0;
@@ -90,7 +106,7 @@ void main() {
   p = stand.xyz + p * (high * gone);
   n.xz = spin * n.xz;
   #else
-  float high = floor(stand.w) / 16.0;
+  float high = floor(abs(stand.w)) / 16.0;
   #ifndef CAPTURE
   if (distance_xz > switch_at) high = 0.0;
   // Some firs have lost their lowest whorls to shade. Let the crown
@@ -109,8 +125,10 @@ void main() {
   #else
   float bend = place.y * place.y * min(1.0, high) * 0.10;
   #endif
+  #ifndef CAPTURE
   p += sway(stand.xyz, bend, seed, eye.w);
   old += sway(stand.xyz, bend, seed, eye.w - reach.w);
+  #endif
 #else
   // The coarse inner hills stay buried under the gravel and the
   // finely sampled valley floor within the camera's immediate reach.
@@ -188,6 +206,9 @@ void main() {
   skin = spot;
   colour = vec4(tint.rgb * tint.rgb, seed);
   made = trait;
+  #ifdef FAR
+  made.w = (stand.w < 0.0 ? 1u : 0u) + (fract(seed*5.53) < 0.5 ? 2u : 0u);
+  #endif
 #ifdef OUTSIDE
   gl_Position = view * vec4(p - eye.xyz, 1.0);
 #else

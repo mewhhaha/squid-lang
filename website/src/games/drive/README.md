@@ -101,14 +101,20 @@ particle spray. Lamp glow spreads across the mirror before tone mapping.
 
 ## Materials
 
-[plants.sq](plants.sq) builds firs, grass clumps, arching ferns and
-broadleaf shrubs. The ground cover, logs and rocks follow the banks in
+[plants.sq](plants.sq) builds firs, wild cherries, grass clumps,
+arching ferns and broadleaf shrubs. At startup the renderer bakes curved
+sprays of leaves for the cherry branches and records two views of each
+tree species. Between 78% and 100% of the detail range a shared coverage
+mask blends the near branches into the distant tree images.
+
+The ground cover, logs and rocks follow the banks in
 [land.sq](land.sq). Each road section has its own patches, so smaller
 details can drop out with distance.
 
 The game serves local WebP textures prepared from [CC0 Poly Haven
 assets](https://polyhaven.com/license). Each ground or bark relief map packs
-the X and Y tangent-space normals with ambient occlusion. Plant maps combine
+the X and Y tangent-space normals with ambient occlusion or, for the wild
+cherries, bark luminance. Plant maps combine
 the diffuse and alpha sheets. The four fabric and leather height fields
 are in a single atlas with 16 pixels of wrapped padding on each side.
 The meshes, layout, paint schemes and course
@@ -117,6 +123,7 @@ were made for this example.
 - [Forest Ground 04](https://polyhaven.com/a/forest_ground_04), Rob Tuytel and Rico Cilliers
 - [Mud Forest](https://polyhaven.com/a/mud_forest), eye-candy.xyz
 - [Pine Bark](https://polyhaven.com/a/pine_bark), Dimitrios Savva
+- [Sakura Bark](https://polyhaven.com/a/sakura_bark), Charlotte Baglioni
 - [Mossy Rock](https://polyhaven.com/a/mossy_rock), Rob Tuytel
 - [Fir Tree 01](https://polyhaven.com/a/fir_tree_01), [Fern 02](https://polyhaven.com/a/fern_02) and [Grass Medium 01](https://polyhaven.com/a/grass_medium_01), Rob Tuytel and Rico Cilliers
 - [Scuba Suede](https://polyhaven.com/a/scuba_suede) and [Cotton Jersey](https://polyhaven.com/a/cotton_jersey), colormass and Rico Cilliers

@@ -6,8 +6,26 @@ import { loadGuest } from "../src/games/guest.ts";
 const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.url));
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);
 const fleet = Array.from({ length: 24 }, (_, i) => 272 + i);
-const meshes = new Set([256, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, ...fleet]);
+const meshes = new Set([
+  256,
+  259,
+  260,
+  261,
+  262,
+  263,
+  264,
+  265,
+  266,
+  267,
+  268,
+  269,
+  270,
+  271,
+  296,
+  ...fleet,
+]);
 const vegetation = new Set();
+const species = new Set();
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
 let ready = false;
@@ -15,6 +33,19 @@ for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
     ready = words[0] !== 0;
     for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
+      if (words[i] === 3 && words[i + 2] >= 600 && words[i + 2] < 664) {
+        const forest = new Float32Array(
+          words.buffer,
+          words.byteOffset + 4 * (i + 3),
+          words[i + 1] - 1,
+        );
+        assert.equal(forest.length % 4, 0);
+        for (let j = 3; j < forest.length; j += 4) {
+          const high = Math.floor(Math.abs(forest[j])) / 16;
+          assert(high >= 1 && high < 30);
+          species.add(Math.sign(forest[j]));
+        }
+      }
       if (words[i] === 3 && words[i + 2] >= 700) {
         const plants = new Float32Array(
           words.buffer,
@@ -62,6 +93,7 @@ for (let batch = 0; batch < 64; batch++) {
 assert(ready);
 assert.equal(meshes.size, 0);
 assert.equal(vegetation.size, 6);
+assert.deepEqual(species, new Set([-1, 1]));
 
 const debris = new Set();
 const instructions = [];
@@ -83,6 +115,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
       head = data.subarray(0, 40);
       for (let i = 40; i < reply.length; i += 2 + reply[i + 1]) {
         const parcel = data.subarray(i + 2, i + 2 + reply[i + 1]);
+        if (reply[i] === 3 && [595, 596, 599].includes(reply[i + 2])) {
+          const sign = reply[i + 2] === 599 ? 1 : -1;
+          for (let k = 4; k < parcel.length; k += 4) assert.equal(Math.sign(parcel[k]), sign);
+        }
         if (reply[i] === 3 && reply[i + 2] === 597) {
           assert.equal((parcel.length - 1) % 4, 0);
           for (let k = 1; k < parcel.length; k += 4) {
@@ -100,6 +136,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
             const mesh = reply[i + 3 + j];
             const herd = reply[i + 4 + j];
             const passes = reply[i + 6 + j];
+            if (herd === 595 || herd === 596) {
+              assert.equal(mesh, 271);
+              assert.equal(passes, herd === 595 ? 2 : 1);
+              if (herd === 595) assert(!economy);
+            }
             if (herd === 597) {
               assert.equal(mesh, 261);
               assert.equal(passes, 2);

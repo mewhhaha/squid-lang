@@ -5,6 +5,9 @@ in vec3 face_local;
 in vec2 skin;
 in vec4 colour;
 flat in uvec4 made;
+#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+flat in float crown;
+#endif
 in vec4 now;
 in vec4 before;
 
@@ -258,6 +261,16 @@ float wordmark(vec2 st, int which) {
 }
 #endif
 
+// A few cool green crowns among trees turning gold and copper.
+// The same tree keeps its tint across the distance transition.
+vec3 fall_colour(vec3 tint, float seed) {
+  float yellow = smoothstep(0.19,0.61,seed);
+  float umber = smoothstep(0.62,0.95,seed);
+  float light = dot(tint,vec3(0.30,0.64,0.06));
+  vec3 gold = mix(vec3(2.31,1.10,0.13),vec3(1.94,0.46,0.095),umber);
+  return mix(tint*vec3(0.83,1.03,0.90),light*gold,yellow*0.89);
+}
+
 void main() {
   vec3 w = at + eye.xyz;
   Skin s;
@@ -280,6 +293,27 @@ void main() {
     s.rough = 0.81;
     s.stuff = 2.0;
     s.open = colour.r;
+  } else if (kind == 2u) {
+    vec4 leaf = texture(materials,vec3(skin,16.0));
+    float level = max(0.0,log2(length(fwidth(skin))*float(textureSize(materials,0).x)));
+    if (leaf.a < mix(0.48,0.20,smoothstep(0.7,5.1,level))) discard;
+    vec3 canopy = leaf.rgb / max(0.29,leaf.a);
+    s.tint = canopy*canopy*mix(vec3(0.73,0.77,0.69),vec3(1.12,0.84,0.49),extra);
+    #ifndef CAPTURE
+    s.tint = fall_colour(s.tint,colour.a);
+    #endif
+    s.open = colour.r;
+    s.stuff = 2.0;
+    s.rough = 0.76;
+  } else if (kind == 3u) {
+    // Smooth banded bark. The green-grey lower stem is in deeper shade.
+    vec2 st = vec2(skin.x, w.y*0.625);
+    vec3 bands = material(st,15.0);
+    float lighter = smoothstep(0.005,0.24,local.y);
+    s.tint = (0.023 + 0.42*bands.b*bands.b) * mix(vec3(0.51,0.61,0.44), vec3(1.0,0.87,0.71),lighter);
+    s.n = bend(s.n, vec3(s.n.z,0.001,-s.n.x), bands.xy-0.5);
+    s.rough = 0.59;
+    s.open = (0.42+0.46*lighter) * (0.57+0.57*bands.b);
   } else {
     vec2 bark = vec2(skin.x, w.y * 0.49);
     vec3 relief = material(bark, 5.0);
@@ -290,8 +324,11 @@ void main() {
   }
 #elif defined(FAR)
   vec2 flip = vec2(colour.a > 0.5 ? 1.0 - skin.x : skin.x, skin.y);
+  bool cherry = (made.w & 1u) != 0u;
+  flip.y = 0.5 * (flip.y + float(made.w >> 1));
+  flip.x = cherry ? (1.0+2.0*flip.x)/3.0 : flip.x/3.0;
   vec4 seen = texture(tree_tint, flip);
-  float lod = max(0.0, log2(length(fwidth(skin)) * 256.0));
+  float lod = max(0.0, log2(length(fwidth(flip)*vec2(textureSize(tree_tint,0))) * 0.53));
   if (seen.a * (1.0 + lod * 0.19) < 0.43) discard;
   #ifndef CUT_ONLY
   vec4 way = texture(tree_face, flip) / max(seen.a, 0.2);
@@ -301,7 +338,9 @@ void main() {
   vec3 right = vec3(forth.z, 0.0, -forth.x);
   s.n = normalize(right * bent.x + vec3(0.0, bent.y, 0.0) + forth * bent.z);
   vec3 leaf = seen.rgb / max(seen.a, 0.2);
-  s.tint = leaf * leaf * mix(vec3(1.0), vec3(1.28,1.12,1.04), colour.a);
+  s.tint = leaf * leaf;
+  if (cherry && way.a >= 0.5) s.tint = fall_colour(s.tint,colour.a);
+  else if (!cherry) s.tint *= mix(vec3(1.0), vec3(1.28,1.12,1.04), colour.a);
   // Resolve the photographed material independently of height. A branch
   // can hang below another tree's lowest needles, especially on the slope.
   s.open = way.a >= 0.5 ? (way.a-0.5)*2.0 : way.a*2.0;
@@ -554,11 +593,21 @@ void main() {
   #endif
 #endif
 
+// Complementary coverage through the overlap keeps both detail
+// levels from drawing a hard edge on a moving frame.
+#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+  float choice = hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0);
+  #ifdef LEAF
+  if (choice < crown) discard;
+  #else
+  if (choice >= crown) discard;
+  #endif
+#endif
 #ifdef SHADOW
   return;
 #elif defined(CAPTURE)
   out_tint = vec4(sqrt(s.tint), 1.0);
-  out_face = vec4(s.n * 0.5 + 0.5, 0.495 * s.open + (kind == 1u ? 0.5 : 0.0));
+  out_face = vec4(s.n * 0.5 + 0.5, 0.495 * s.open + (kind == 1u || kind == 2u ? 0.5 : 0.0));
   out_drift = vec2(0.0);
 #else
   #ifdef MIRROR

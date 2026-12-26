@@ -24,6 +24,8 @@ import skidFragment from "./drive/shaders/skid.frag?raw";
 import skidVertex from "./drive/shaders/skid.vert?raw";
 import sky from "./drive/shaders/sky.frag?raw";
 import solid from "./drive/shaders/solid.vert?raw";
+import twigVertex from "./drive/shaders/twig.vert?raw";
+import twigFragment from "./drive/shaders/twig.frag?raw";
 import surface from "./drive/shaders/surface.frag?raw";
 import taa from "./drive/shaders/taa.frag?raw";
 import windowFragment from "./drive/shaders/window.frag?raw";
@@ -80,6 +82,7 @@ const MATERIALS = [
   "birch",
   "numerals",
   "fibres",
+  "cherry",
 ].map((name) => new URL(`./drive/materials/${name}.webp`, import.meta.url).href);
 
 // Every sampler has a place of its own, so textures are bound once.
@@ -798,7 +801,7 @@ class Painter {
     const target = gl.TEXTURE_2D_ARRAY;
     const side = this.#weak ? 512 : 1024;
     this.#bind("materials", texture, target);
-    gl.texStorage3D(target, Math.log2(side) + 1, gl.RGBA8, side, side, MATERIALS.length);
+    gl.texStorage3D(target, Math.log2(side) + 1, gl.RGBA8, side, side, MATERIALS.length + 1);
     await Promise.all(
       MATERIALS.map(async (url, layer) => {
         const response = await fetch(url, { signal });
@@ -869,6 +872,7 @@ class Painter {
           gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
           this.#measureSky(frame);
         },
+        () => this.#takeBranch(),
         () => this.#takeTree(),
         // Building programs is slow the first time. Do it before anybody watches.
         () => KINDS.forEach((_, kind) => this.#surface(kind, "")),
@@ -941,29 +945,71 @@ class Painter {
     });
   }
 
-  /** Takes a picture of a fir from the side. Firs far away are that picture. */
+  // Paint overlapping leaves in a separate target, then copy them
+  // into the array's last layer. The result has premultiplied alpha.
+  #takeBranch(): void {
+    const gl = this.#gl;
+    const mesh = this.#meshes.get(296);
+    if (!mesh) return;
+    const side = this.#weak ? 512 : 1024;
+    const target = this.#target(side, side, [gl.RGBA8]);
+    gl.viewport(0, 0, side, side);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const branch = this.#program("branch", twigVertex, twigFragment);
+    gl.useProgram(branch.program);
+    gl.bindVertexArray(this.#array(mesh, NONE));
+    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+    gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE0 + unit("materials"));
+    gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, MATERIALS.length, 0, 0, side, side);
+    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    this.#drop(target);
+  }
+
+  /** The distant trees use the same material and profile as the close ones. */
   #takeTree(): void {
     const gl = this.#gl;
     const fir = this.#meshes.get(260);
-    if (!fir) return;
+    const cherry = this.#meshes.get(271);
+    if (!fir || !cherry) return;
     const one: Herd = { buffer: gl.createBuffer(), count: 1, size: 4 };
     this.#herds.set(998, one);
     gl.bindBuffer(gl.ARRAY_BUFFER, one.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 0, 16]), gl.STATIC_DRAW);
-    const target = this.#target(256, 512, [gl.RGBA8, gl.RGBA8, gl.RG16F, gl.DEPTH_COMPONENT24]);
+    const height = this.#weak ? 448 : 896;
+    const width = (3 * height) / 2;
+    const target = this.#target(width, height * 2, [
+      gl.RGBA8,
+      gl.RGBA8,
+      gl.RG16F,
+      gl.DEPTH_COMPONENT24,
+    ]);
     const { program, at } = this.#program("capture", solid, surface, "STAND LEAF OUTSIDE CAPTURE");
     gl.useProgram(program);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.frame);
-    gl.viewport(0, 0, 256, 512);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
-    // A flat lens half a metre wide and a little over one high. The eye is at the origin.
-    const flat = [4, 0, 0, 0, 0, 2 / 1.02, 0, 0, 0, 0, -1, 0, 0, -0.98 / 1.02, 0, 1];
     this.#sendFrame({ eye: [0, 0, 0] });
-    gl.uniformMatrix4fv(at("view"), false, flat);
-    gl.bindVertexArray(this.#array(fir, 998));
-    gl.drawElementsInstanced(gl.TRIANGLES, fir.count, gl.UNSIGNED_INT, 0, 1);
+    // The cherry has a spreading crown. Give it twice the space of
+    // the fir, with the same height and a little headroom for wind.
+    for (const [row, turn] of [0.39, 4.71].entries()) {
+      gl.uniform1f(at("captureAngle"), turn);
+      for (const [mesh, x, pixels, span] of [
+        [fir, 0, height / 2, 0.55],
+        [cherry, height / 2, height, 1.02],
+      ] as const) {
+        gl.viewport(x, row * height, pixels, height);
+        const flat = [2 / span, 0, 0, 0, 0, 2 / 1.12, 0, 0, 0, 0, -1, 0, 0, -1.01 / 1.12, 0, 1];
+        gl.uniformMatrix4fv(at("view"), false, flat);
+        gl.bindVertexArray(this.#array(mesh, 998));
+        gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, 1);
+      }
+    }
     gl.disable(gl.DEPTH_TEST);
     (["tree_tint", "tree_face"] as const).forEach((name, i) => {
       // Storage with a single level cannot hold smaller copies, so move it.
@@ -971,7 +1017,7 @@ class Painter {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.frame);
       gl.readBuffer(gl.COLOR_ATTACHMENT0 + i);
       this.#bind(name, texture);
-      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 0, 0, 256, 512, 0);
+      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 0, 0, width, height * 2, 0);
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);

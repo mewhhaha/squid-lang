@@ -356,6 +356,14 @@ func opening (x: F32) -> (z: F32): F32 =>
   let edge = (bump (x * 0.097) (z * 0.097)).h
   return smoothstep 0.04 0.91 (gap + (edge - 0.5) * 0.53)
 
+// Reserve the sign of the instance word for wild cherries. They form
+// small stands in lighter woods and are shorter than the conifers.
+func tree (high: F32) -> (chance_of_cherry: F32) -> (id: U32): F32 =>
+  let cherry = chance id 28 < chance_of_cherry
+  let height = max 1.0 (if cherry then high * 0.63 else high)
+  let word = floor (height * 16.0) + chance id 15 * 0.99
+  return if cherry then 0.0 - word else word
+
 // Place the closest trees in road coordinates. The sparse height grid
 // cannot describe the ditch accurately enough to root them there.
 pub func trees (road: circuit.Circuit) -> (land: Land): #[F32] =>
@@ -375,7 +383,8 @@ pub func trees (road: circuit.Circuit) -> (land: Land): #[F32] =>
           let clearing = opening p.x p.z
           if chance id 27 >= clearing * 0.91:
             let high = tall * (1.0 - clearing * (0.62 + 0.27 * chance id 26))
-            out := self.extend #[p.x, p.y - 0.21, p.z, floor (high * 16.0) + chance id 15 * 0.99]
+            let sun = 0.044 + 0.46 * smoothstep 0.50 0.78 glade + clearing * 0.54
+            out := self.extend #[p.x, p.y - 0.21, p.z, tree high sun id]
   // Blue ranks in the mist. Jitter a grid to avoid an even spacing.
   let pitch = 4.8
   for j in 0u32..280u32:
@@ -390,7 +399,8 @@ pub func trees (road: circuit.Circuit) -> (land: Land): #[F32] =>
           let clearing = opening x z
           if chance id 27 >= clearing * 0.93:
             let high = (13.0 + 16.0 * chance id 14) * (1.0 - clearing * 0.83)
-            out := self.extend #[x, y - 0.45, z, floor (high * 16.0) + chance id 15 * 0.99]
+            let sun = 0.082 + 0.41 * clearing
+            out := self.extend #[x, y - 0.45, z, tree high sun id]
   return out
 
 // The same shape covers both chipped stone and outcrops. Each instance
