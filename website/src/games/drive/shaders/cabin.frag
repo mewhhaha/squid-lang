@@ -194,14 +194,18 @@ void main() {
   }
 
   if (kind == 7u) {
-    vec2 p = local.xy;
-    // Enamel rally crest in the horn button.
-    float ring = abs(length(p)-22.0);
-    if (ring < 1.1) base = vec3(0.51,0.37,0.12);
-    float stripe = abs(p.x - 0.58*p.y);
-    if (abs(p.y)<8.0 && stripe<10.0 && abs(stripe-2.0)>1.2) {
-      base = p.x-0.58*p.y < 0.0 ? vec3(0.84,0.09,0.022) : vec3(0.9,0.65,0.22);
-    }
+    // Moulded lettering on the steering pad uses the same signed
+    // distance field as the dials. Leave the leather visible around it.
+    float glyph = textureLod(materials,vec3(skin,13.0),0.0).r;
+    float blur = clamp(fwidth(glyph)*0.54,0.06,0.30);
+    if (glyph < 0.5-blur) discard;
+    base *= smoothstep(0.5-blur,0.5+blur,glyph);
+  }
+  if (kind == 0u && made.w == 255u) {
+    vec2 leather = st/62.0;
+    float relief = textile(leather,vec2(0,0));
+    n = nap(n,relief*0.14);
+    base *= 1.0+relief*0.40+grit.r*0.18;
   }
   vec3 normal = world(n);
   vec3 reflected = reflect(-world(v), normal);

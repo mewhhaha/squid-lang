@@ -257,6 +257,7 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self 270 (cabin.panel ())
     for i in 0..fleet.count:
       out := send_shape self (540 + i) (cabin.cluster i)
+      out := send_shape self (546 + i) (cabin.centre i)
   else if n == 7:
     state.firs := land.trees state.road state.hills
     for wood in 0u32..64u32:

@@ -1,0 +1,69 @@
+import * as test from "std/test"
+
+// An early return leaves with another length than the end of the function.
+// The caller reads the length that the array really has.
+func grown (n: U32) -> (own out: #[U32]): #[U32] =>
+  if n > 3: return out.push 5
+  return out
+
+func shrunk (n: U32) -> (own out: #[U32]): #[U32] =>
+  if n > 3:
+    let (rest, last) = out.pop
+    return rest
+  return out
+
+func in_case (n: U32) -> (own out: #[U32]): #[U32] =>
+  let k = 0u32
+  case n of
+    7 =>
+      return[in_case] out.push 5
+    _ => k := 2
+  return out
+
+func pair (n: U32) -> (own a: #[U32]) -> (own b: #[U32]): (#[U32], #[U32]) =>
+  if n > 3: return (a.push 5, b.push 6)
+  return (a, b)
+
+func nested (own out: #[U32]) -> (n: U32): #[U32] => grown n out
+
+func third (n: U32): U32 =>
+  let xs = grown n #[1, 2]
+  return if xs.length > 2 then xs[2] else 0
+
+func total (n: U32): U32 =>
+  let xs = grown n #[1, 2]
+  let sum = 0u32
+  for x in xs:
+    sum := self + x
+  return sum
+
+func both (n: U32): U32 =>
+  let (a, b) = pair n #[1, 2] #[3]
+  return a.length * 10 + b.length
+
+func closure (n: U32): U32 =>
+  let grow = func (own out: #[U32]): #[U32] =>
+    if n > 3: return out.push 5
+    return out
+  let xs = grow #[1, 2]
+  return xs.length
+
+@[test.suite]
+test "an array grown before an early return keeps its new length":
+  use test.eq "grown 7 #[1, 2]" 3u32 (grown 7 #[1, 2]).length
+  use test.eq "grown 1 #[1, 2]" 2u32 (grown 1 #[1, 2]).length
+  use test.eq "grown 7 (grown 7 #[1, 2])" 4u32 (grown 7 (grown 7 #[1, 2])).length
+  use test.eq "in_case 7 #[1, 2]" 3u32 (in_case 7 #[1, 2]).length
+  use test.eq "nested #[1, 2] 7" 3u32 (nested #[1, 2] 7).length
+  use test.eq "third 7" 5u32 (third 7)
+  use test.eq "third 1" 0u32 (third 1)
+  use test.eq "total 7" 8u32 (total 7)
+  use test.eq "total 1" 3u32 (total 1)
+  use test.eq "both 7" 32u32 (both 7)
+  use test.eq "both 1" 21u32 (both 1)
+  use test.eq "closure 7" 3u32 (closure 7)
+
+@[test.suite]
+test "an array shrunk before an early return keeps its new length":
+  use test.eq "shrunk 7 #[1, 2]" 1u32 (shrunk 7 #[1, 2]).length
+  use test.eq "shrunk 1 #[1, 2]" 2u32 (shrunk 1 #[1, 2]).length
