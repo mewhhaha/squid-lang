@@ -1122,21 +1122,11 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var m_t_ca_ok: bool[16] = [false; 16];
     var m_t_cg_entry: u32[16] = [0; 16];
     var m_t_cg_ok: bool[16] = [false; 16];
-    var m_t_wr_base: u32[16] = [0; 16];
-    var m_t_wr_len: u32[16] = [0; 16];
-    var m_t_wr_ok: bool[16] = [false; 16];
-    var m_t_wm_entry: u32[16] = [0; 16];
-    var m_t_wm_ok: bool[16] = [false; 16];
     var m_e_ca_base: u32[16] = [0; 16];
     var m_e_ca_len: u32[16] = [0; 16];
     var m_e_ca_ok: bool[16] = [false; 16];
     var m_e_cg_entry: u32[16] = [0; 16];
     var m_e_cg_ok: bool[16] = [false; 16];
-    var m_e_wr_base: u32[16] = [0; 16];
-    var m_e_wr_len: u32[16] = [0; 16];
-    var m_e_wr_ok: bool[16] = [false; 16];
-    var m_e_wm_entry: u32[16] = [0; 16];
-    var m_e_wm_ok: bool[16] = [false; 16];
     var m_t_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
     var m_t_da_ok: bool[64] = [false; 64];
     var m_e_da: emit::DirectArray[64] = [emit::DirectArray {}; 64];
@@ -1177,10 +1167,6 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     if ca >= 0 { m_t_ca_ok[at] = true; m_t_ca_base[at] = f.checked_arrays[ca].base; m_t_ca_len[at] = f.checked_arrays[ca].length; }
                     let cg = findCheckedGrow(f, s0, s1);
                     if cg >= 0 { m_t_cg_ok[at] = true; m_t_cg_entry[at] = f.checked_grows[cg].entry; }
-                    let wr = findWorkerR(g, f, s0, s1);
-                    if wr >= 0 { m_t_wr_ok[at] = true; m_t_wr_base[at] = g.s.worker_facts[wr].base; m_t_wr_len[at] = g.s.worker_facts[wr].length; }
-                    let wm = findWorkerM(g, f, s0, s1);
-                    if wm >= 0 { m_t_wm_ok[at] = true; m_t_wm_entry[at] = g.s.worker_facts[wm].entry; }
                 }
             }
         }
@@ -1243,10 +1229,6 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                             if ca >= 0 { m_e_ca_ok[at] = true; m_e_ca_base[at] = f.checked_arrays[ca].base; m_e_ca_len[at] = f.checked_arrays[ca].length; }
                             let cg = findCheckedGrow(f, s0, s1);
                             if cg >= 0 { m_e_cg_ok[at] = true; m_e_cg_entry[at] = f.checked_grows[cg].entry; }
-                            let wr = findWorkerR(g, f, s0, s1);
-                            if wr >= 0 { m_e_wr_ok[at] = true; m_e_wr_base[at] = g.s.worker_facts[wr].base; m_e_wr_len[at] = g.s.worker_facts[wr].length; }
-                            let wm = findWorkerM(g, f, s0, s1);
-                            if wm >= 0 { m_e_wm_ok[at] = true; m_e_wm_entry[at] = g.s.worker_facts[wm].entry; }
                         }
                     }
                 }
@@ -1274,10 +1256,6 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         if ca >= 0 { m_e_ca_ok[at] = true; m_e_ca_base[at] = f.checked_arrays[ca].base; m_e_ca_len[at] = f.checked_arrays[ca].length; }
                         let cg = findCheckedGrow(f, s0, s1);
                         if cg >= 0 { m_e_cg_ok[at] = true; m_e_cg_entry[at] = f.checked_grows[cg].entry; }
-                        let wr = findWorkerR(g, f, s0, s1);
-                        if wr >= 0 { m_e_wr_ok[at] = true; m_e_wr_base[at] = g.s.worker_facts[wr].base; m_e_wr_len[at] = g.s.worker_facts[wr].length; }
-                        let wm = findWorkerM(g, f, s0, s1);
-                        if wm >= 0 { m_e_wm_ok[at] = true; m_e_wm_entry[at] = g.s.worker_facts[wm].entry; }
                     }
                 }
             }
@@ -1379,6 +1357,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     mutable_merge = mutable_merge && eok && knownMutable(g, f, ev);
                 }
                 if mutable_merge { recordMutable(g, f, bound_val); }
+                mergeWorkerArray(g, f, bound_val, merge.then_binding, !then_diverges, merge.else_binding, else_falls);
                 if at < 16 && !reused_same {
                     let s0 = w(g, bound_val, 0);
                     let s1 = w(g, bound_val, 1);
@@ -1389,22 +1368,12 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         if m_t_cg_ok[at] && m_e_cg_ok[at] && m_t_cg_entry[at] == m_e_cg_entry[at] {
                             recordCheckedGrow(f, s0, s1, m_t_cg_entry[at]);
                         }
-                        if m_t_wr_ok[at] && m_e_wr_ok[at] && m_t_wr_base[at] == m_e_wr_base[at] && m_t_wr_len[at] == m_e_wr_len[at] {
-                            recordWorkerR(g, f, s0, s1, m_t_wr_base[at], m_t_wr_len[at]);
-                        }
-                        if m_t_wm_ok[at] && m_e_wm_ok[at] && m_t_wm_entry[at] == m_e_wm_entry[at] {
-                            recordWorkerM(g, f, s0, s1, m_t_wm_entry[at]);
-                        }
                     } else if !then_diverges {
                         if m_t_ca_ok[at] { recordCheckedArray(f, s0, s1, m_t_ca_base[at], m_t_ca_len[at]); }
                         if m_t_cg_ok[at] { recordCheckedGrow(f, s0, s1, m_t_cg_entry[at]); }
-                        if m_t_wr_ok[at] { recordWorkerR(g, f, s0, s1, m_t_wr_base[at], m_t_wr_len[at]); }
-                        if m_t_wm_ok[at] { recordWorkerM(g, f, s0, s1, m_t_wm_entry[at]); }
                     } else if else_falls {
                         if m_e_ca_ok[at] { recordCheckedArray(f, s0, s1, m_e_ca_base[at], m_e_ca_len[at]); }
                         if m_e_cg_ok[at] { recordCheckedGrow(f, s0, s1, m_e_cg_entry[at]); }
-                        if m_e_wr_ok[at] { recordWorkerR(g, f, s0, s1, m_e_wr_base[at], m_e_wr_len[at]); }
-                        if m_e_wm_ok[at] { recordWorkerM(g, f, s0, s1, m_e_wm_entry[at]); }
                     }
                 }
                 var uo_ok = true;
@@ -4865,6 +4834,34 @@ fn heldDirectArray(g: const Generator&, f: const Fn&, binding: u32) -> i64 {
     if !present || value.len < 2 || tagOf(g, value.ty) != wasmty::Tag.array { return -1; }
     return findDirectArrayBySlot(f, w(g, value, 0));
 }
+// A worker has some arrays in another form than a slot and a generation. Where
+// every arm that goes on holds the same one, so does the merged value.
+fn mergeWorkerArray(g: Generator&, f: Fn&, merged: Val, then_binding: u32, then_falls: bool, else_binding: u32, else_falls: bool) {
+    if (f.worker_r < 0 && f.worker_m < 0) || merged.len < 2 || !isMutableOwnerTag(tagOf(g, merged.ty)) { return; }
+    var read: i64 = -1;
+    var change: i64 = -1;
+    var first = true;
+    for arm in 0..2 {
+        let goes_on = if arm == 0 { then_falls } else { else_falls };
+        if !goes_on { continue; }
+        let value, present = bindGet(g, f, if arm == 0 { then_binding } else { else_binding });
+        if !present || value.len < 2 { return; }
+        let r = findWorkerR(g, f, w(g, value, 0), w(g, value, 1));
+        let m = findWorkerM(g, f, w(g, value, 0), w(g, value, 1));
+        if first {
+            read = r;
+            change = m;
+            first = false;
+            continue;
+        }
+        if read >= 0 && (r < 0 || g.s.worker_facts[r].base != g.s.worker_facts[read].base || g.s.worker_facts[r].length != g.s.worker_facts[read].length) { read = -1; }
+        if change >= 0 && (m < 0 || g.s.worker_facts[m].entry != g.s.worker_facts[change].entry) { change = -1; }
+    }
+    let slot = w(g, merged, 0);
+    let generation = w(g, merged, 1);
+    if read >= 0 { recordWorkerR(g, f, slot, generation, g.s.worker_facts[read].base, g.s.worker_facts[read].length); }
+    if change >= 0 { recordWorkerM(g, f, slot, generation, g.s.worker_facts[change].entry); }
+}
 // The arrays of a merged record or tuple that have a place of their own in this
 // function. No copied word finds that place, so where every arm that goes on
 // has the same array, the merged value keeps the arm's words.
@@ -6515,25 +6512,12 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                 if found { bound_val = kept; }
             }
             bindPut(g, f, merge.result, bound_val);
+            mergeWorkerArray(g, f, bound_val, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
             if tagOf(g, slot_ty) == wasmty::Tag.array {
                 let tv, tok = bindGet(g, f, merge.then_binding);
                 let ev, eok = bindGet(g, f, merge.else_binding);
                 if tok && eok && knownMutable(g, f, tv) && knownMutable(g, f, ev) {
                     recordMutable(g, f, bound_val);
-                }
-                if tok && eok && tagOf(g, tv.ty) == wasmty::Tag.array && tagOf(g, ev.ty) == wasmty::Tag.array {
-                    let s0 = w(g, bound_val, 0);
-                    let s1 = w(g, bound_val, 1);
-                    let wr_t = findWorkerR(g, f, w(g, tv, 0), w(g, tv, 1));
-                    let wr_e = findWorkerR(g, f, w(g, ev, 0), w(g, ev, 1));
-                    if wr_t >= 0 && wr_e >= 0 && g.s.worker_facts[wr_t].base == g.s.worker_facts[wr_e].base && g.s.worker_facts[wr_t].length == g.s.worker_facts[wr_e].length {
-                        recordWorkerR(g, f, s0, s1, g.s.worker_facts[wr_t].base, g.s.worker_facts[wr_t].length);
-                    }
-                    let wm_t = findWorkerM(g, f, w(g, tv, 0), w(g, tv, 1));
-                    let wm_e = findWorkerM(g, f, w(g, ev, 0), w(g, ev, 1));
-                    if wm_t >= 0 && wm_e >= 0 && g.s.worker_facts[wm_t].entry == g.s.worker_facts[wm_e].entry {
-                        recordWorkerM(g, f, s0, s1, g.s.worker_facts[wm_t].entry);
-                    }
                 }
                 let tb = merge.then_binding;
                 let eb = merge.else_binding;
@@ -6902,6 +6886,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, lm_arm0_falls, merge.else_binding, lm_arm1_falls);
                 if found { bound_val = kept; }
                 bindPut(g, f, merge.result, bound_val);
+                mergeWorkerArray(g, f, bound_val, merge.then_binding, lm_arm0_falls, merge.else_binding, lm_arm1_falls);
             }
         }
         if !falls { return neverVal(), Error.none; }
@@ -7716,25 +7701,12 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
             if found { bound_val = kept; }
             bindPut(g, f, merge.result, bound_val);
+            mergeWorkerArray(g, f, bound_val, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
             if tagOf(g, slot.value.ty) == wasmty::Tag.array {
                 let tv, tok = bindGet(g, f, merge.then_binding);
                 let ev, eok = bindGet(g, f, merge.else_binding);
                 if tok && eok && knownMutable(g, f, tv) && knownMutable(g, f, ev) {
                     recordMutable(g, f, bound_val);
-                }
-                if tok && eok && tagOf(g, tv.ty) == wasmty::Tag.array && tagOf(g, ev.ty) == wasmty::Tag.array {
-                    let s0 = w(g, slot.value, 0);
-                    let s1 = w(g, slot.value, 1);
-                    let wr_t = findWorkerR(g, f, w(g, tv, 0), w(g, tv, 1));
-                    let wr_e = findWorkerR(g, f, w(g, ev, 0), w(g, ev, 1));
-                    if wr_t >= 0 && wr_e >= 0 && g.s.worker_facts[wr_t].base == g.s.worker_facts[wr_e].base && g.s.worker_facts[wr_t].length == g.s.worker_facts[wr_e].length {
-                        recordWorkerR(g, f, s0, s1, g.s.worker_facts[wr_t].base, g.s.worker_facts[wr_t].length);
-                    }
-                    let wm_t = findWorkerM(g, f, w(g, tv, 0), w(g, tv, 1));
-                    let wm_e = findWorkerM(g, f, w(g, ev, 0), w(g, ev, 1));
-                    if wm_t >= 0 && wm_e >= 0 && g.s.worker_facts[wm_t].entry == g.s.worker_facts[wm_e].entry {
-                        recordWorkerM(g, f, s0, s1, g.s.worker_facts[wm_t].entry);
-                    }
                 }
                 let tb = merge.then_binding;
                 let eb = merge.else_binding;
