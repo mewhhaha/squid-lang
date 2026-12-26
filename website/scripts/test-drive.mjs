@@ -11,6 +11,7 @@ import {
   TREADS,
   TYRE_FLOATS,
   BLADES,
+  GRIPS,
   FRAMES_PER_CAR,
   POSE_STRIDE,
 } from "../src/games/drive/view.ts";
@@ -222,6 +223,7 @@ const meshes = new Set([
   ...Array.from({ length: 18 }, (_, i) => 552 + i),
   260,
   570,
+  ...Array.from({ length: 6 }, (_, i) => 571 + i),
   261,
   262,
   263,
@@ -388,6 +390,28 @@ for (let batch = 0; batch < 64; batch++) {
           assert([...kinds].every((kind) => kind < 8));
         }
         const name = words[i + 2];
+        if (name >= 571 && name <= 576) {
+          assert.deepEqual(kinds, new Set([14, 15, 16]));
+          // Trace rays from the eye to the moulded glasses. Their
+          // centres must show the adjacent lane and our own lane.
+          const glass = new Set();
+          for (let j = 0; j < points.length; j += 8) {
+            const surface = (words[i + 4 + j + 7] >>> 16) & 255;
+            if (surface === 16) continue;
+            const face = words[i + 4 + j + 3];
+            const n = [0, 10, 20].map((b) => ((face << (22 - b)) >> 22) / 511);
+            const reach =
+              (-2 * n.reduce((sum, d, k) => sum + d * points[j + k], 0)) /
+              n.reduce((sum, d) => sum + d * d, 0);
+            const [x, y, z] = n.map((d, k) => points[j + k] + d * reach);
+            assert(z < 0 && Math.abs(x / z) < 1.13 && Math.abs((y - 0.044 * z) / z) < 0.23);
+            if (points[j + 4] !== 0.5 || points[j + 5] !== 0.5) continue;
+            assert(Math.abs(x / -z - (surface === 14 ? 0.47 : 0)) < 0.004);
+            assert(Math.abs(y / z - 0.044) < 0.004);
+            glass.add(surface);
+          }
+          assert.deepEqual(glass, new Set([14, 15]));
+        }
         if ((name >= 278 && name < 284) || (name >= 564 && name < 570)) {
           const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
           rimVents(name - (name < 284 ? 278 : 564), points, indices);
@@ -708,7 +732,12 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, BLADES + 24);
+  assert.equal(condition.length, GRIPS + 24);
+  for (let k = GRIPS; k < condition.length; k += 4) {
+    const [left, right, openLeft, openRight] = condition.subarray(k, k + 4);
+    assert(left > -0.56 && left < 1.12 && right > -1.12 && right < 0.56);
+    assert(openLeft >= 0 && openRight >= 0 && openLeft + openRight < 1.001);
+  }
   assert(condition.every(Number.isFinite));
   assert.equal(condition[0], head[29]);
   for (let i = 0; i < 24; i += 4) {

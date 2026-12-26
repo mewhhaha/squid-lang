@@ -4,6 +4,7 @@
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as fleet from "./fleet"
+import * as mirrors from "./mirrors"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
 import * as sideglass from "./sideglass"
@@ -329,7 +330,6 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     let front = b way
     let end = c way
     let back = d way
-    let behind = car.id == fleet.trueno
     let x = vec way 0.0 0.0
     let classic = car.id == fleet.trabant
     let cut = sideglass.cut car.id
@@ -363,12 +363,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     out := beading self (front - vertical * 0.027) (end - vertical * 0.027) 0.022 0.022 8 seal
     out := beading self (drip + z * 0.018) (stop - z * 0.018) 0.009 0.009 8 (if classic then steel else trim)
     out := beading self base back 0.023 0.027 8 seal
-    // Door mirror with a short rubber stalk, cap and silvered insert.
-    let mirror = vec (way * (w + 0.075)) (p.waist + 0.108) (p.sill_z - 0.345)
-    out := rod self (base - vec 0.0 0.0 0.24) mirror 0.032 0.023 8 trim
-    out := rounded self mirror 0.093 0.054 0.044 0.023 trim
-    out := rounded self (mirror + vertical * 0.038) 0.088 0.015 0.042 0.012 (if behind then trim else enamel)
-    out := rounded self (mirror - vec 0.0 0.0 0.046) 0.079 0.040 0.003 0.016 steel
+    out := mirrors.outside self car.id base way w
   for sign in #[-1.0,1.0]:
     let hem = out.count
     let z = vec 0.0 0.0 sign

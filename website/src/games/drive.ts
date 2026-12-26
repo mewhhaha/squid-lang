@@ -14,6 +14,7 @@ import {
   TREADS,
   TYRE_FLOATS,
   BLADES,
+  GRIPS,
   FRAMES_PER_CAR,
   POSE_STRIDE,
   type V3,
@@ -90,6 +91,7 @@ const STEERING = 269;
 const PANEL = 270;
 const CLUSTER = 540;
 const HUB = 546;
+const MIRRORS = 571;
 
 const HEADER = 40;
 const NONE = 0xffffffff;
@@ -354,7 +356,7 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(368);
   #models = new Float32Array();
-  #condition = new Float32Array(BLADES + 24);
+  #condition = new Float32Array(GRIPS + 24);
   #roadUp = new Float32Array(6 * 6);
   #seat = 1;
   #limiter = 7600;
@@ -1353,6 +1355,7 @@ class Painter {
           gl.uniform3fv(program.at("pavement[0]"), this.#roadUp, car * 6, 6);
         }
         if (part === 0) {
+          gl.uniform4fv(program.at("grips"), this.#condition, GRIPS + 4 * car, 4);
           gl.uniform4fv(program.at("gears"), this.#condition, 24 + 4 * car, 4);
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
@@ -1457,6 +1460,7 @@ class Painter {
     gl.uniform2f(at("viewport"), width, height);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     gl.uniform2f(at("cluster"), this.#seat, this.#limiter);
+    gl.uniform4fv(at("grips"), this.#condition, GRIPS, 4);
     gl.uniform4fv(at("gears"), this.#condition, 24, 4);
     gl.uniform1i(at("columnShift"), Number(this.#chassis === 5));
     gl.uniform1i(at("chassis"), this.#chassis);
@@ -1466,7 +1470,14 @@ class Painter {
       ...head.subarray(12, 15),
       ...head.subarray(16, 19),
     ]);
-    for (const id of [FASCIA, PANEL, CLUSTER + this.#chassis, STEERING, HUB + this.#chassis]) {
+    for (const id of [
+      FASCIA,
+      PANEL,
+      CLUSTER + this.#chassis,
+      STEERING,
+      HUB + this.#chassis,
+      MIRRORS + this.#chassis,
+    ]) {
       const mesh = this.#meshes.get(id);
       if (!mesh) continue;
       gl.uniform1i(at("inPanel"), Number(id === PANEL || id === CLUSTER + this.#chassis));
@@ -1872,14 +1883,12 @@ class Painter {
     this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
     const { at } = this.#pass(null, "show", cockpit + "\n" + show);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
-    gl.uniform1f(at("seat"), this.#seat);
     if (head[28] === 1) {
       glassView(head, this.#models, this.#condition, this.#seat, this.#glassMap, this.#glassBasis);
       gl.uniformMatrix3fv(at("panel_basis"), false, this.#glassBasis);
       gl.uniformMatrix3fv(at("panel_view"), false, this.#glassMap);
       gl.uniform3fv(at("outline"), this.#glass);
     }
-    gl.uniform3fv(at("motion"), head.subarray(36, 39));
     gl.uniform2f(at("out_size"), screenWidth, screenHeight);
     gl.uniform1f(at("shade"), 1);
     this.#cover();

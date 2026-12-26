@@ -139,6 +139,16 @@ func bad_bounded_const (n: U32): U32 =>
   let c = $BoundedChunk { items: Array.create n 1u32 }
   return c.items.length
 
+func match_invariant_wildcard (m: Maybe BoundedChunk): U32 =>
+  case m of
+    $Just ($BoundedChunk _) => 1u32
+    $Nothing => 0u32
+
+func match_invariant_pow2_wildcard (m: Maybe Pow2Table): U32 =>
+  case m of
+    $Just ($Pow2Table _) => 1u32
+    $Nothing => 0u32
+
 @[test.suite]
 test "frontend invariants, const lengths, uniqueness fixes, and domain narrowing":
   use test.holds "min const arrays" (min_const_array #[1, 2, 3, 4, 5, 6, 7, 8, 9] #[10, 20, 30, 40] == 59u32)
@@ -173,6 +183,8 @@ test "frontend invariants, const lengths, uniqueness fixes, and domain narrowing
   use test.holds "narrowed masked loop" (narrowed_masked_loop 13u32 == 10u32)
   use test.holds "narrowed let + signed true" (narrowed_let_and_signed 3u32 true == -2i32)
   use test.holds "narrowed let + signed false" (narrowed_let_and_signed 2u32 false == 1i32)
+  use test.holds "invariant wildcard pattern 1" (match_invariant_wildcard ($Just bc) == 1u32)
+  use test.holds "invariant wildcard pattern 2" (match_invariant_pow2_wildcard ($Just p2) == 1u32)
 
 test expect_trap "pow2 invariant traps on non-pow2" => bad_pow2 6u32
 test expect_trap "indexed .all invariant traps on OOB ctor" => bad_indexed_ctor 5u32

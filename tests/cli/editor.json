@@ -1140,7 +1140,7 @@
     "lint": "0cbf239b00e91dd66dc772678a1d494273848c25762c53920a0b0fbd959ffbac"
   },
   "tests/lang/batch_d/frontend_invariants_and_domains.sq": {
-    "fmt": "956989982286d4e6195766c4d572fc1ce34878e554befde6d008c828f3f1b1d0",
+    "fmt": "15220996f1ad3753cc30f65779cfa29e1a9c1ab18b5ca1a5c2e629520b85065b",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/function_aliases_ownership.sq": {

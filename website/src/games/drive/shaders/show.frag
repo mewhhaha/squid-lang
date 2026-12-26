@@ -61,7 +61,6 @@ vec3 through_water(vec3 dry, vec2 at, vec4 bead) {
 void main() {
   float scale = min(out_size.y / 720.0, out_size.x / 1050.0);
   vec2 p = (uv - vec2(0.5, 0.0)) * out_size / scale;
-  vec2 pane = vec2(p.x * seat, p.y);
   vec2 centre;
   vec4 bead = driver.x > 0.5 ? water_lens(uv,centre) : vec4(0);
   vec2 px = size.zw;
@@ -100,12 +99,8 @@ void main() {
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.07);
   c = pow(max(c, 0.0), vec3(1.0 / 2.2));
   if (driver.x > 0.5) {
-    float scuttle = 1.0 - smoothstep(232.0,328.0,p.y);
+    float scuttle = 1.0 - smoothstep(232.0,328.0,p.y-0.35*max(0.0,out_size.y/scale-720.0));
     c = mix(c,vec3(0.30,0.31,0.32),scuttle*0.10);
-    float exposure = mood.w * mix(1.34,lens_open,0.64);
-    vec2 m = vec2(p.x + 242.0 * seat, (uv.y - 1.0) * out_size.y / scale + 66.0);
-    c = inside_mirror(c,m,exposure);
-    if (pane.x>448.0) c = wing_mirror(c,pane,exposure);
   }
   c += (hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0) - 0.5) * 0.016;
   colour = vec4(c * shade, 1.0);

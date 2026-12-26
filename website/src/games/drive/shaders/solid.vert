@@ -10,6 +10,7 @@ layout(location = 5) in vec4 stand;
 uniform float captureAngle;
 #endif
 uniform vec4 condition;
+uniform vec4 grips;
 uniform vec4 gears;
 uniform vec4 sweep; // current and previous blade angle, phase, distance
 uniform vec4 hatch;
@@ -230,7 +231,11 @@ void main() {
       Reach reach = reach_for(trait.z == 20u && q.x*side > 0.0 ? gears.w : 0.0,columnShift);
       float take = reach.across;
       float weight = float(trait.w)/255.0;
-      float angle = -1.37 * atan(condition.x * 8.3) * weight * (1.0-take);
+      float wheel = rack(condition.x);
+      Hold hold = hand_angle(grips,-sign(q.x));
+      float angle = -(trait.z == 20u ? hold.angle : wheel) * weight * (1.0-take);
+      if (trait.z == 20u)
+        p.z -= 0.007*hold.feed*weight*(1.0-reach.spread)*(1.0-take);
       mat2 turn = mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
       vec3 slope = vec3(0,0.976,0.218);
       vec2 delta = vec2(q.x,dot(slope,q));
