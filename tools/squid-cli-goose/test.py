@@ -21,10 +21,14 @@ def cli(*args, source="", status=0):
     return p.stdout
 
 
+requires_native = unittest.skipUnless(
+    os.name == "posix" and Path(os.getenv("WTIME_AOT_BIN", ROOT / "build/wtime-aot")).is_file(),
+    "requires POSIX and wtime-aot",
+)
+
+
 class Projects(unittest.TestCase):
-    @unittest.skipUnless(os.name == "posix" and
-                         Path(os.getenv("WTIME_AOT_BIN", ROOT / "build/wtime-aot")).is_file(),
-                         "requires POSIX and wtime-aot")
+    @requires_native
     def test_native_build_and_execution(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "native.sq"
@@ -43,6 +47,91 @@ class Projects(unittest.TestCase):
             cli("run", "--aot", "--fuel", "10", wasm, "answer", "2", status=2)
             cli("run", "--opt=peak", "--pgo-gen", "stats", src, status=2)
             cli("run", wasm, "--unknown", status=2)
+
+    @requires_native
+    def test_native_globals_and_result_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "values.sq"
+            wasm = src.with_suffix(".wasm")
+            src.write_text("""io const selected = 7
+io const flag = true
+io const byte = 255u8
+io const signed = -41i32
+io const wide = 4294967297u64
+io const negative = -4294967297i64
+io const small = 1.25f32
+io const exact = 1.5f64
+io const empty = ()
+func helper (x: U32): U32 => x + 1
+io let started: U32 = helper 1
+io let delayed = func () => return 42
+io fractional (n: U32): F32 => n.to_f32 / 6555.0
+io bytes (): #[U8] => #[0u8, 10, 13, 26, 255]
+""")
+            cli("build", src)
+            self.assertEqual(cli("run", "--aot", src, "selected"), "7\n")
+            for name in ("selected", "flag", "byte", "signed", "wide", "negative", "small",
+                         "exact", "empty", "started", "delayed", "fractional", "bytes"):
+                args = (wasm, name, "1") if name == "fractional" else (wasm, name)
+                expected = cli("run", *args)
+                for opt in ("fast", "peak"):
+                    with self.subTest(name=name, opt=opt):
+                        self.assertEqual(cli("run", f"--opt={opt}", *args), expected)
+            # A manifest cannot turn an i32 global into a float or a pointer.
+            original = wasm.read_bytes()
+            entry = b"\x08selected\x01"
+            self.assertIn(entry, original)
+            for tag in (3, 5):
+                wasm.write_bytes(original.replace(entry, entry[:-1] + bytes([tag])))
+                cli("run", "--aot", wasm, "selected", status=2)
+
+    @requires_native
+    def test_native_trace_and_parallel_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "trace.sq"
+            wasm = src.with_suffix(".wasm")
+            src.write_text("""import * as text from "std/text"
+
+io main (n: U32): U32 =>
+  @trace "α本🦑"
+  let sum = @par_reduce 0u32 (+) #[i | i <- 0u32..n]
+  @trace (text.format sum)
+  @trace ""
+  return sum + 1
+""", encoding="utf-8")
+            cli("build", src)
+            original = wasm.read_bytes()
+            for path, opts in ((src, ["--aot"]), (wasm, ["--opt=peak"]), (wasm, [])):
+                with self.subTest(path=path, opts=opts):
+                    result = subprocess.run([CLI, "run", *opts, path, "main", "65"],
+                                            text=True, capture_output=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "2081\n")
+                    self.assertEqual(result.stderr, "α本🦑\n2080\n\n")
+            self.assertEqual(wasm.read_bytes(), original)
+
+    @requires_native
+    @unittest.skipUnless(shutil.which("wat2wasm"), "requires WABT")
+    def test_native_trace_bounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wat = Path(tmp) / "trace.wat"
+            wasm = wat.with_suffix(".wasm")
+            # Two code points starting at the last four bytes of memory.
+            # Reject the entire span before reading or printing the first.
+            wat.write_text(r"""(module
+  (import "squid:debug" "trace" (func $t (param i32 i32)))
+  (memory (export "squid:memory") 1)
+  (data (i32.const 65532) "X\00\00\00")
+  (func (export "main") (param i32) (result i32)
+    i32.const 65532 i32.const 2 call $t i32.const 19)
+  (@custom "squid:abi" "\08\01\04main\00\01\00")
+  (@custom "squid:debug" "\01")
+)""")
+            subprocess.run(["wat2wasm", "--enable-all", wat, "-o", wasm], check=True, timeout=30)
+            result = subprocess.run([CLI, "run", "--aot", wasm], capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertEqual(result.stdout, b"")
+            self.assertNotIn(b"X", result.stderr)
 
     @unittest.skipUnless(shutil.which("wasm-opt"), "requires Binaryen")
     def test_guest_optimizer(self):

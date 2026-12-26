@@ -47,6 +47,17 @@ AArch64 backend by default. macOS and Windows use the C backend, which
 requires Clang or GCC. `--opt=peak` also selects the C backend on Linux.
 Use `squid build --aot input.sq -o output.so` to save a shared library.
 
+`squid run --aot` reads scalar `io const` and `io let` exports by name.
+For example, `io const selected = 7` prints `7` with
+`squid run --aot main.sq selected`. An `io let` bound to a function stays
+callable. The CLI formats scalar results the same way in both execution modes.
+
+`@trace` writes one UTF-8 line to stderr, leaving stdout for the result.
+The native runner packs the trace pointer and length into a single callback
+argument in a private copy of the module. This adapter applies only to
+`squid run --aot`. Saved Wasm retains the ABI 8 trace import. The default
+callback ABI used by `squid build --aot` cannot accept that two-argument import.
+
 Run `python3 tools/squid-cli-goose/compare.py` to compare formatting and
 ordered lint reports to the reviewed [editor corpus](../../tests/cli/editor.json).
 It checks a second format pass as well. After reviewing deliberate changes,
