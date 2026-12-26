@@ -36,6 +36,9 @@ pub const fitting: U32 = 22
 pub const steering: U32 = 23
 pub const selector: U32 = 24
 pub const wiper: U32 = 25
+pub const wave: U32 = 26
+pub const ribbon: U32 = 27
+pub const anorak: U32 = 28
 
 pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
 

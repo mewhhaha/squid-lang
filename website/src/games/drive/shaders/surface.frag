@@ -588,6 +588,20 @@ void main() {
     s.rough = 0.08 + 0.09 * shallow;
     s.stuff = 5.0;
   }
+  else if (kind == 28u) {
+    vec2 wet = texture(grain, w.xz*0.84+vec2(w.y*1.83,-w.y*2.7)).gb;
+    s.rough = 0.27 + 0.32*wet.y;
+    s.tint *= 0.79+0.38*wet.x;
+    s.open = 0.81 + 0.16*extra;
+  }
+  else if (kind == 27u) {
+    // Red and white diagonals blur towards their average in the distance.
+    float band = skin.x*10.0 - 0.15*skin.y;
+    float blur = max(0.006,0.5*fwidth(band));
+    float red = smoothstep(0.25-blur,0.25+blur,abs(fract(band)-0.5));
+    s.tint = mix(s.tint,vec3(0.80,0.025,0.013),red);
+    s.open = 0.91;
+  }
   else if (kind == 15u) {
     vec2 uv = skin + extra * 3.7;
     vec3 relief = material(uv, 5.0);

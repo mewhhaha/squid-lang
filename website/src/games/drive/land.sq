@@ -364,6 +364,15 @@ func tree (high: F32) -> (chance_of_cherry: F32) -> (id: U32): F32 =>
   let word = floor (height * 16.0) + chance id 15 * 0.99
   return if cherry then 0.0 - word else word
 
+// The sign chooses the bank. Leave a small clearing for the crowd
+// and its cordon, retaining the taller trees behind it.
+pub const viewpoints: #[F32] = #[126.0, -156.0, -325.0, 833.0, -946.0, -1565.0, -2014.0, 2478.0, -2678.0, -3380.0, -3751.0]
+func reserved (along: F32) -> (way: F32): Bool =>
+  for site in viewpoints:
+    if abs (site - way * along) < 10.4:
+      return true
+  return false
+
 // Place the closest trees in road coordinates. The sparse height grid
 // cannot describe the ditch accurately enough to root them there.
 pub func trees (road: circuit.Circuit) -> (land: Land): #[F32] =>
@@ -376,7 +385,7 @@ pub func trees (road: circuit.Circuit) -> (land: Land): #[F32] =>
         let along = (U32.to_f32 k + chance id 51) * road.step
         let dist = 5.95 + U32.to_f32 rank * 3.5 + chance id 11 * 3.3
         let glade = (bump (along * 0.013) (way * 23.0)).h
-        if chance id 13 > glade * 0.53 and (rank > 0 or glade < 0.77):
+        if chance id 13 > glade * 0.53 and (rank > 0 or glade < 0.77) and (dist > 11.7 or not reserved along way):
           let p = ground road land along (dist * way)
           let young = chance id 14 < 0.26
           let tall = if young then 2.8 + chance id 9 * 6.5 else 14.0 + 14.0 * chance id 9
@@ -443,7 +452,7 @@ pub func chip (_: Unit): shape.Shape =>
 
 // Rest the small objects on the actual triangles of the road strip.
 // At a crest the continuous road can be above the chord of the mesh.
-func on_strip (road: circuit.Circuit) -> (land: Land) -> (along: F32) -> (left: F32): Vec3 =>
+pub func on_strip (road: circuit.Circuit) -> (land: Land) -> (along: F32) -> (left: F32): Vec3 =>
   let segment = floor (along / road.step)
   let a = segment * road.step
   let b = a + road.step
@@ -492,7 +501,7 @@ pub func scatter (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (ste
       else if layer == 2 then patch > 0.55
       else if layer == 3 then patch < 0.43 and (out_by > 2.65 or chance id 6 < 0.09)
       else layer == 5 or patch < 0.58
-    if keep:
+    if keep and (out_by > 11.4 or out_by < 5.2 or layer == 0 or not reserved along way):
       let offset = if layer == 4 then max out_by (circuit.fence + tall * 1.53) else out_by
       let p = if small then on_strip road land along (way * offset) else ground road land along (way * offset)
       let drop = if layer == 3 then -0.009 else if layer >= 4 then 0.07 * tall else min 0.096 (0.13 * tall)
@@ -544,7 +553,7 @@ func logging (out: own shape.Shape) -> (road: circuit.Circuit) -> (land: Land) -
     let offset = 6.34 + 3.9 * chance id 1
     let radius = 0.14 + 0.24 * chance id 2
     let p = ground road land along (way * offset)
-    let roll = chance id 3
+    let roll = if reserved (along + 2.0) way then 0.68 else chance id 3
     if roll < 0.28:
       let cut = p + up * (0.19 + 0.58 * chance id 4)
       out := timber self (p - up * (radius + 0.15)) cut (radius * 1.42) radius id

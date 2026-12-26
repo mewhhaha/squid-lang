@@ -45,6 +45,20 @@ mat3 blade_frame(vec3 x,vec3 y,float angle) {
 }
 #endif
 
+// The hand swings about the elbow. The ribbon is anchored at the
+// stakes, so only its centre flutters. Include the preceding pose for
+// motion blur and use this pose for depth, reflections and shadows.
+vec3 gust(vec3 p, uint kind, vec2 joint, float t) {
+  if (kind == 26u) {
+    float a = 0.63 * sin(7.5*t + joint.x * 2.45 + joint.y);
+    float h = max(0.0,p.y - joint.x);
+    return h * vec3(sin(joint.y)*sin(a),cos(a)-1.0,cos(joint.y)*sin(a));
+  }
+  float loose = 4.0 * joint.x * (1.0-joint.x);
+  float wave = 0.039 * loose * sin(6.7*t + p.x*1.53 - p.z*2.88);
+  return vec3(1.0,0.58,0.29) * wave;
+}
+
 void main() {
   vec3 p = place;
   vec3 n = face.xyz;
@@ -196,6 +210,12 @@ void main() {
   } else
   #endif
   old = (model_before * vec4(p, 1.0)).xyz;
+  #ifndef CAR
+  if (trait.z == 26u || trait.z == 27u) {
+    old += gust(place,trait.z,spot,eye.w-reach.w);
+    p += gust(place,trait.z,spot,eye.w);
+  }
+  #endif
   p = (model * vec4(p, 1.0)).xyz;
   n = mat3(model) * n;
 #endif

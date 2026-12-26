@@ -147,6 +147,11 @@ and the logging cut. The three sun shadow maps blend by distance as well
 as coverage. A narrow strip of taller trees farther uphill can cast long
 shadows into the closest map even when their trunks are out of frame.
 
+[bank.sq](bank.sq) builds eleven small viewing areas. Their banks stay
+clear of trees, rocks and stacks of timber. Boots and stakes rest on
+the actual triangles of the road strip. Waving arms and the sagging
+tape use the same poses in the shadows, the mirrors and the main view.
+
 The local light origins come from the same measurements in
 [body.sq](body.sq) as the headlamps and tail lenses. [light.frag](shaders/light.frag)
 uses the distance from a wet surface's reflection ray to each bulb to
@@ -179,10 +184,15 @@ beads until fresh rain dilutes them or the blades carry them away.
 [sound.sq](sound.sq) synthesises the engine firing pulses, transmission, road
 noise and the nearest rival in stereo. [mixer.ts](mixer.ts) blends this with
 original sound effects generated with OpenAI Sound. The local `forest.mp3`
-contains looped idle, intake, exhaust, rain and gravel, plus individual
+contains looped idle, intake, exhaust, rain, gravel and crowds, plus
+individual
 wiper, gear, water, impact and stone sounds. The recordings were filtered,
 pitch-stabilised and crossfaded for playback. They approximate the sound
 of the specified vehicles.
+
+Each viewing area contributes to the level, stereo position and Doppler
+shift of the crowd. The cockpit filters the cheers and the co-driver
+turns the level down during calls. The garage silences this channel.
 
 The co-driver calls the same apex as the display. The call moves earlier
 at speed and on tight bends. A bookmark in metres prevents a second call

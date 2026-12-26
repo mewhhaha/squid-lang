@@ -22,6 +22,7 @@ const meshes = new Set([
   270,
   271,
   296,
+  ...Array.from({ length: 11 }, (_, i) => 500 + i),
   ...fleet,
 ]);
 const vegetation = new Set();
@@ -82,6 +83,19 @@ for (let batch = 0; batch < 64; batch++) {
         // A helmet, visor and moving controls in every exterior cabin.
         if (words[i + 2] >= 272 && words[i + 2] < 278)
           assert([11, 12, 18, 19, 20, 21, 23, 24, 25].every((kind) => kinds.has(kind)));
+        // Each spectator area has a ribbon and raincoats, the first
+        // also has a waving arm with a world-space elbow height.
+        if (words[i + 2] >= 500) {
+          assert(kinds.has(27) && kinds.has(28));
+          if (words[i + 2] === 500) assert(kinds.has(26));
+          for (let j = 0; j < points.length; j += 8) {
+            const kind = (words[i + 4 + j + 7] >>> 16) & 255;
+            if (kind === 26) {
+              assert(Math.abs(points[j + 1] - points[j + 4]) < 0.6);
+              assert(Math.abs(points[j + 5]) <= Math.PI);
+            }
+          }
+        }
         const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
@@ -100,6 +114,7 @@ const instructions = [];
 let tracks = 0;
 let rumble = 0;
 let stereo = false;
+const cheering = new Set();
 let parked = false,
   extended = false,
   runningWater = false,
@@ -211,7 +226,12 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length >= 17 && cues.every(Number.isFinite));
+  assert(cues.length === 20 && cues.every(Number.isFinite));
+  assert(cues[17] >= 0 && cues[17] <= 1);
+  assert(Math.abs(cues[18]) <= 1 && cues[19] > 0.87 && cues[19] < 1.18);
+  if (cues[13] === 0) assert.equal(cues[17], 0);
+  if (cues[13] === 1 && cues[17] > 0.35 && Math.abs(cues[18]) > 0.25)
+    cheering.add(Math.sign(cues[18]));
   assert.equal(condition[25], cues[0]);
   for (let k = 24; k < 48; k += 4) {
     for (let j = 0; j < 2; j++) assert(condition[k + j] >= 1 && condition[k + j] <= 5);
@@ -339,6 +359,7 @@ for (let i = 0; i < 279; i++) frame(4);
 const rolling = frame().speed;
 assert(rolling > 10 && rolling < 22, `unexpected grid launch at ${rolling} m/s`);
 assert(stereo && rumble > 0 && shifted);
+assert.deepEqual(cheering, new Set([-1, 1]));
 // Three, two, one, go, left six. No duplicate calls across the countdown.
 assert.deepEqual(instructions, [13, 14, 15, 16, 6]);
 assert(parked && extended && runningWater);
@@ -410,5 +431,5 @@ assert.equal(frame(0, lower).gear, 1);
 assert(frame(0, 128).manual);
 assert.equal(frame(0, manual).manual, false);
 console.log(
-  "ok    forest, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
+  "ok    forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
 );

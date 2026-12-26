@@ -23,10 +23,11 @@ const clips = {
   twin: [46.83, 4],
   sixIdle: [51.23, 4],
   six: [55.63, 4],
+  crowd: [60.03, 11.5],
 } as const;
 type Clip = keyof typeof clips;
 const engines = ["idle", "intake", "exhaust", "twinIdle", "twin", "sixIdle", "six"] as const;
-const continuous = [...engines, "rain", "gravel"] as const;
+const continuous = [...engines, "rain", "gravel", "crowd"] as const;
 type Loop = (typeof continuous)[number];
 type Layer = { source: AudioBufferSourceNode; gain: GainNode };
 
@@ -44,6 +45,8 @@ export class RallyMix {
   readonly #synth: GainNode;
   readonly #room: GainNode;
   readonly #layers = new Map<Loop, Layer>();
+  #stands?: StereoPannerNode;
+  #air?: BiquadFilterNode;
   #audio?: AudioBuffer;
   #calls?: AudioBuffer;
   #intercom?: GainNode;
@@ -114,7 +117,13 @@ export class RallyMix {
       source.loopStart = start;
       source.loopEnd = start + length;
       const engine = key !== "rain" && key !== "gravel";
-      source.connect(gain).connect(engine ? this.#motor : this.#main);
+      if (key === "crowd") {
+        this.#stands = this.#ctx.createStereoPanner();
+        this.#air = this.#ctx.createBiquadFilter();
+        this.#air.type = "lowpass";
+        this.#air.Q.value = -4;
+        source.connect(gain).connect(this.#air).connect(this.#stands).connect(this.#duck);
+      } else source.connect(gain).connect(engine ? this.#motor : this.#main);
       source.start(when, start);
       this.#layers.set(key, { source, gain });
     }
@@ -232,6 +241,11 @@ export class RallyMix {
       );
       this.#loop("exhaust", engine * tailpipe * torque * Math.sqrt(band) * 1.03, rpm / 5250, when);
     }
+    // The closed cabin rolls off the edge of nearby cheers. The
+    // intercom ducks this channel along with the engine.
+    this.#stands?.pan.setTargetAtTime((cues[18] ?? 0) * 0.82, when, 0.032);
+    this.#air?.frequency.setTargetAtTime(cabin ? 1650 : 6500, when, 0.055);
+    this.#loop("crowd", (cues[17] ?? 0) * (cabin ? 0.38 : 0.65), cues[19] ?? 1, when);
     this.#loop("rain", cabin ? 0.29 : 0.15, 1, when);
     this.#loop(
       "gravel",

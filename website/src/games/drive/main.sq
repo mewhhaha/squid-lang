@@ -9,6 +9,7 @@
 import { Eq } from "std/equality"
 import { Vec3 } from "std/vector"
 import { at, chance, fade, vec, word } from "./bits"
+import * as bank from "./bank"
 import * as body from "./body"
 import * as cabin from "./cabin"
 import * as circuit from "./circuit"
@@ -71,6 +72,7 @@ const cherry: U32 = 271
 const twigs: U32 = 296
 const strips: U32 = 300
 const fences: U32 = 400
+const crowds: U32 = 500
 const patches: U32 = 700
 const layers: U32 = 6
 const woods: U32 = 600
@@ -265,6 +267,8 @@ func load (state: own State): (State, #[U32]) =>
         out := send_shape self (tiles + tile) (land.tile state.hills (tile & 15) (tile >> 4))
   else:
     // The road and what lines it, a few stretches at a time.
+    if n - 24 < land.viewpoints.length:
+      out := send_shape self (crowds + n - 24) (bank.group state.road state.hills (n - 24))
     let all = state.road.count / stretch
     for i in 0..all:
       if i % 12 == n - 24:
@@ -892,6 +896,14 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
         let cast = if not economy and (layer == 2 or layer == 4) then shade & (near_shadow | mid_shadow) else 0
         let visible = if shows and far < range then seen else 0
         cover := draw self understory (tuft + layer) (patches + i * layers + layer) no_model (visible | cast) 0 0 0.0
+  for i in 0..land.viewpoints.length:
+    let site = at land.viewpoints i
+    let p = circuit.place state.road (abs site) (if site > 0.0 then 8.0 else -8.0)
+    let far = (p - me).length
+    if far < 128.0:
+      let shows = if sees view p 13.0 then seen else 0
+      let shade = (if far < 30.0 then near_shadow else 0) | (if far < 68.0 then mid_shadow | mirrored | headlight else 0)
+      out := draw self solid (crowds + i) no_herd no_model (shows | shade) 0 0 0.0
   out := self.extend cover
   out := draw self tree fir near_woods no_model seen 0 0 0.0
   out := draw self tree cherry near_cherries no_model seen 0 0 0.0
@@ -1115,6 +1127,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   let far = (vec me.x me.y me.z - view.place).length
   let mine = 1.0 / (1.0 + max 0.0 (far - 6.0) * 0.045)
   let right_water = (me.b.water + me.d.water - me.a.water - me.c.water) * 0.5
+  let (crowd, position, pitch) = bank.listen state.road view.place view.right (vec me.vx 0.0 me.vz)
   out := parcel self the_cues (numbers #[
     U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (state.time / rain.period),
     if state.radio then U32.to_f32 state.clip else -1.0,
@@ -1123,6 +1136,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if state.mode == $Garage then 0.0 else if state.mode == $Title then 2.0 else if state.mode == $Home then 3.0 else 1.0,
     strike, side,
     if state.manual then 1.0 else 0.0,
+    if state.mode == $Garage then 0.0 else crowd, position, pitch,
   ])
 
   if told.samples > 0 and state.cars.length > 0:

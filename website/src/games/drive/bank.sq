@@ -1,0 +1,262 @@
+// A handful of spectator areas in the clearings. Dimensions are metres.
+// Each group shares one draw call with its stakes and rain-soaked tape.
+import * as math from "std/math"
+import { Vec3 } from "std/vector"
+import { at, chance, vec, word } from "./bits"
+import * as land from "./land"
+import * as circuit from "./circuit"
+import * as shape from "./shape"
+import { Shape, Stuff, box, corner, rod, stuff } from "./shape"
+
+const up = vec 0.0 1.0 0.0
+const oilskin = stuff 0x141823 0.53 0.0 shape.plain 0.89
+const black = stuff 0x12141a 0.35 0.31 shape.plain 0.63
+const silver = stuff 0xddd8c5 0.24 0.21 shape.plain 0.93
+const steel = stuff 0x838794 0.25 0.81 shape.plain 0.89
+const coats: #[U32] = #[0x236181, 0x772537, 0x203551, 0xc65328, 0x583a59, 0xd69521, 0x2d5153, 0x273b32, 0x42435a]
+const boots = stuff 0x211c1b 0.42 0.0 shape.plain 0.49
+
+// An oval cut on a vertical axis. Short stacks close the rounded ends
+// of sleeves and boots and give the hoods a softer silhouette.
+func oval (out: own Shape) -> (p: Vec3) -> (r: Vec3) -> (h: F32) -> (f: Vec3) -> (made: Stuff): Shape =>
+  let first = out.count
+  for i in 0u32..5u32:
+    let (a,b) = sin_cos (U32.to_f32 i * 0.78539816)
+    for j in 0u32..9u32:
+      let (s,c) = sin_cos (U32.to_f32 j * 0.78539816)
+      let n = r * (s * a / r.dot r) + up * (b / h) + f * (c * a / f.dot f)
+      out := corner self (p + r * (s * a) + up * (b * h) + f * (c * a)) n 0.0 0.0 made
+  return shape.weave out first 5 9 false
+
+// Eight panels curve down to a scalloped edge. One small rivet
+// catches the light over the wet fabric.
+func brolly (out: own Shape) -> (hand: Vec3) -> (r: Vec3) -> (f: Vec3) -> (colour: Stuff) -> (striped: Bool): Shape =>
+  let shaft = (up - r * 0.14 - f * 0.13).normalized
+  let top = hand + shaft * 0.94
+  let edge = (r + up * 0.14).normalized * 0.64
+  let front = (f + up * 0.13).normalized * 0.64
+  out := rod self (hand - shaft * 0.1) (top + shaft * 0.042) 0.012 0.008 6 steel
+  for i in 0u32..8u32:
+    let made = if striped and (i & 1) == 1 then oilskin else colour
+    let first = out.count
+    for j in 0u32..3u32:
+      let (s,c) = sin_cos (U32.to_f32 (i * 2 + j) * 0.3926991)
+      let reach = edge * s + front * c
+      let long = (if j == 1 then 0.96 else 1.0)
+      let low = if j == 1 then 0.222 else 0.295
+      out := corner self top shaft 0.0 0.0 made
+      out := corner self (top + reach * (long * 0.61) - shaft * 0.06) (shaft + reach * 0.65) 0.0 0.0 made
+      out := corner self (top + reach * long - shaft * low) (shaft + reach * 1.63) 0.0 0.0 made
+    out := shape.weave self first 3 3 true
+  return out
+
+func camera (out: own Shape) -> (eye: Vec3) -> (r: Vec3) -> (f: Vec3): Shape =>
+  let p = eye + f * 0.164
+  out := box self p (r * 0.083) (up * 0.051) (f * 0.036) black
+  out := box self (p + up * 0.061) (r * 0.028) (up * 0.016) (f * 0.029) steel
+  out := rod self p (p + f * 0.195) 0.039 0.044 9 black
+  out := rod self (p + f * 0.124) (p + f * 0.159) 0.047 0.047 9 steel
+  out := rod self (p + f * 0.194) (p + f * 0.196) 0.041 0.0 9 (stuff 0x486684 0.14 0.68 shape.plain 0.92)
+  return out
+
+// A different cap, rain hood or knitted hat gives each silhouette a
+// distinct outline even at a distance in the headlights.
+func face (out: own Shape) -> (eye: Vec3) -> (r: Vec3) -> (f: Vec3) -> (coat: Stuff) -> (id: U32) -> (official: Bool): Shape =>
+  let pale = chance id 28
+  let skin = stuff (if pale > 0.6 then 0xc98e69 else if pale > 0.22 then 0xab7253 else 0x7d4830) 0.58 0.0 shape.plain 0.57
+  let hat = if official then 1 else id % 3
+  let hair = stuff (if chance id 73 > 0.62 then 0x604133 else 0x2d1f1b) 0.71 0.0 shape.plain 0.68
+  let top = if hat == 2 then coat else oilskin
+  let brow = stuff 0x382820 0.72 0.0 shape.plain 0.41
+  let p = eye - up * 0.013
+  out := oval self p (r * 0.092) 0.126 (f * 0.111) skin
+  out := rod self (eye + f * 0.099 - up * 0.022) (eye + f * 0.126 - up * 0.028) 0.018 0.010 5 skin
+  let chin = eye + f * 0.073 - up * 0.084
+  out := oval self chin (r * 0.051) 0.049 (f * 0.031) (if chance id 23 < 0.43 then hair else skin)
+  let mouth = eye + f * 0.104 - up * 0.058
+  out := rod self (mouth - r * 0.023) (mouth + r * 0.023) 0.004 0.006 5 brow
+  for side in #[-1.0,1.0]:
+    let iris = eye + r * (side * 0.038) + f * 0.100
+    out := oval self iris (r * 0.011) 0.007 (f * 0.005) brow
+    out := rod self (iris + up * 0.018 - r * (side * 0.021) + f * 0.008) (iris + up * 0.018 + r * (side * 0.020) - f * 0.011) 0.007 0.004 5 hair
+    out := oval self (p + r * (side * 0.090)) (r * 0.014) 0.034 (f * 0.017) skin
+  out := oval self (eye - f * 0.031 + up * 0.03) (r * 0.101) 0.124 (f * 0.105) hair
+  if hat == 2:
+    out := oval self (eye - f * 0.047) (r * 0.132) 0.176 (f * 0.130) coat
+  else:
+    out := rod self (eye + up * 0.039) (eye + up * 0.101) 0.116 0.094 9 top
+    out := oval self (eye + up * 0.104) (r * 0.095) 0.068 (f * 0.096) top
+    if hat == 1:
+      out := oval self (eye + up * 0.042 + f * 0.090) (r * 0.081) 0.013 (f * 0.113) (if official then coat else oilskin)
+    else:
+      out := rod self (eye + up * 0.056) (eye + up * 0.074) 0.112 0.110 9 coat
+  out := rod self (eye - up * 0.231) (eye - up * 0.118 - f * 0.048) 0.158 0.124 9 coat
+  out := oval self (eye - up * 0.125 - f * 0.043) (r * 0.126) 0.044 (f * 0.137) oilskin
+  return out
+
+// Give the vertices from the elbow out a joint and the bearing of
+// the wave. The shadow, main view and mirror all use the same pose.
+func wave (out: own Shape) -> (start: U32) -> (elbow: Vec3) -> (r: Vec3): Shape =>
+  let turn = math.atan2_f32 r.x r.z
+  for i in start..out.count:
+    let k = i * 8
+    let a = k + 4
+    let b = k + 5
+    let trait = k + 7
+    if a < out.points.length:
+      out.points[a] := F32.to_bits elbow.y
+    if b < out.points.length:
+      out.points[b] := F32.to_bits turn
+    if trait < out.points.length:
+      out.points[trait] := (out.points[trait] & 0xff00ffff) | (shape.wave << 16)
+  return out
+
+func visitor (out: own Shape) -> (road: circuit.Circuit) -> (hills: land.Land) -> (along: F32) -> (side: F32) -> (id: U32) -> (official: Bool): Shape =>
+  let offset = side * (if official then 7.30 else 7.83 + chance id 0 * 1.75)
+  let p = land.on_strip road hills along offset
+  let aim = circuit.place road (along - 4.2 + 5.3 * (chance id 1 - 0.5)) 0.0
+  let f = (vec (aim.x - p.x) 0.0 (aim.z - p.z)).normalized
+  let r = vec f.z 0.0 (0.0 - f.x)
+  let u = up * (0.94 + 0.16 * chance id 2)
+  let kind = id % 4
+  let photo = not official and kind == 0
+  let cheer = not official and kind == 1
+  let cover = not official and kind == 3
+  let colour = word coats ((id * 17 + 3) % coats.length)
+  let coat = stuff (if official then 0xe94d13 else colour) 0.53 0.0 shape.anorak (chance id 33)
+  let radio = official and id % 2 == 1
+  let stance = chance id 31 - 0.5
+  let jeans = stuff (if chance id 6 < 0.43 then 0x25354b else 0x292a2b) 0.87 0.0 shape.plain 0.69
+  let chest = p + u * 1.297 + r * (stance * 0.16) + f * (if photo then 0.112 else 0.076 + 0.081 * stance)
+  let eye = chest + u * 0.313 + f * 0.067
+  let hip = p + u * 0.847 + r * (stance * 0.081)
+  let belt = if official then silver else oilskin
+  // Trouser cuffs close over the boots. Shorten the uphill leg on the bank.
+  for way in #[-1.0,1.0]:
+    let heel = land.on_strip road hills (along + way * (0.127 + 0.106 * chance id 68)) (offset + way * side * (0.039 + 0.16 * stance))
+    let ankle = heel + up * 0.105
+    let knee = ankle + (hip - ankle) * 0.46 + f * 0.029
+    out := oval self (ankle - up * 0.033 + f * 0.056) (r * 0.072) 0.094 (f * 0.169) boots
+    out := rod self ankle knee 0.085 0.079 7 jeans
+    out := rod self (knee - u * 0.058) (hip + (heel - p) * 0.51) 0.084 0.107 7 jeans
+  // Weatherproof overtrousers and a belted jacket.
+  out := oval self hip (r * 0.208) 0.169 (f * 0.139) jeans
+  // The rain shell tapers under the arms and folds in at the waist.
+  let start = out.count
+  let width = 0.91 + 0.16 * chance id 44
+  let folds: #[F32] = #[0.105,0.216,0.221,0.195,0.207,0.201,0.224,0.237,0.211,0.155,0.082]
+  for j in 0..folds.length:
+    let at_z = U32.to_f32 j / 10.0
+    let deep = (at folds j) * 0.795
+    let middle = hip + (chest - hip) * (1.42 * at_z - 0.176)
+    for k in 0u32..13u32:
+      let (s,c) = sin_cos (U32.to_f32 k * 0.5235988)
+      let n = r * s + f * c + up * (if j < 1 then -2.0 else if j > 7 then 0.42 else chance (k % 12) (j + id) * 0.28 - 0.14)
+      let made = if j == 2 and official then belt else coat
+      out := corner self (middle + r * (s * at folds j * width) + f * (c * deep)) n s at_z made
+  out := shape.weave self start folds.length 13 true
+  let base = hip + f * 0.177
+  let collar = chest + f * 0.184 + u * 0.034
+  out := rod self base collar 0.011 0.009 5 oilskin
+  if official:
+    for side in #[-1.0,1.0]:
+      out := rod self (hip + r * (side * 0.095) + f * 0.134 + u * 0.061) (chest + r * (side * 0.125) + f * 0.157 + u * 0.04) 0.028 0.026 6 silver
+    let tag = collar + r * 0.083 - up * 0.129
+    out := box self tag (r * 0.058) (up * 0.079) (f * 0.012) black
+    out := box self (tag + f * 0.014) (r * 0.051) (up * 0.068) (f * 0.005) silver
+    out := box self (tag + f * 0.021 + up * 0.018) (r * 0.047) (up * 0.009) (f * 0.004) coat
+  else if not cover and not photo and chance id 9 > 0.49:
+    let pack = hip + r * 0.146 + up * 0.073 + f * 0.158
+    out := box self pack (r * 0.129) (up * 0.115) (f * 0.074) oilskin
+    out := rod self pack (collar - r * 0.166) 0.021 0.024 6 oilskin
+  out := face self eye r f coat id official
+  let held = chest + f * 0.26 + r * 0.17
+  if photo:
+    out := camera self eye r f
+  if cover:
+    let shade = stuff (word coats ((id * 5 + 2) % coats.length)) 0.38 0.0 shape.plain 0.77
+    out := brolly self held r f shade (chance id 8 > 0.41)
+  for way in #[-1.0,1.0]:
+    let raised = cheer and (way > 0.0 or chance id 7 < 0.48)
+    let taking = cover and way > 0.0
+    let talking = radio and way < 0.0
+    let relaxed = not taking and not photo and not raised and not talking and chance (if way > 0.0 then 95 else 118) id > 0.6
+    let shoulder = chest + r * (0.208 * way)
+    let elbow = shoulder + r * ((if raised then 0.23 else if relaxed then 0.036 else 0.077) * way)
+      + f * (if photo or talking then 0.19 else if relaxed then -0.024 else 0.058) + u * (if raised then 0.232 else if photo then -0.084 else if talking then -0.119 else -0.293)
+    let wrist = if raised then elbow + u * 0.33 + f * 0.025
+      else if photo then eye + f * 0.172 + r * (0.081 * way) - u * 0.064
+      else if talking then eye - r * 0.137 - up * 0.13 + f * 0.149
+      else if relaxed then hip + r * (0.25 * way) - u * 0.144 + f * 0.066
+      else if taking then held
+      else hip + r * (0.13 * way) + f * 0.174 + u * 0.054
+    if talking:
+      let mic = wrist + f * 0.024 - r * 0.017
+      out := box self mic (r * 0.039) (up * 0.092) (f * 0.027) black
+      out := rod self (mic + up * 0.076) (mic + up * 0.311 - r * 0.063) 0.007 0.004 5 black
+    let joint = elbow - (elbow - shoulder).normalized * 0.025
+    out := rod self shoulder elbow 0.107 0.081 7 coat
+    out := oval self shoulder (r * 0.103) 0.109 (f * 0.103) coat
+    out := oval self joint (r * 0.082) 0.092 (f * 0.081) coat
+    let begin = out.count
+    out := rod self elbow wrist 0.083 0.057 7 coat
+    out := rod self (wrist - (wrist - elbow) * 0.23) wrist 0.063 0.054 7 belt
+    out := oval self (wrist + (wrist - elbow).normalized * 0.036) (r * 0.052) (if raised then 0.094 else 0.066) (f * 0.050) oilskin
+    if raised:
+      out := wave self begin elbow r
+  return out
+
+// Two loose ribbons tied between weathered marker stakes.
+func cordon (out: own Shape) -> (road: circuit.Circuit) -> (hills: land.Land) -> (along: F32) -> (side: F32): Shape =>
+  let offset = side * 6.46
+  let wood = stuff 0x684d32 0.79 0.0 shape.plain 0.82
+  let tape = stuff 0xf6e8cd 0.33 0.0 shape.ribbon 0.0
+  let last = land.on_strip road hills (along - 8.0) offset
+  for i in 0u32..5u32:
+    let p = land.on_strip road hills (along - 8.0 + U32.to_f32 i * 4.0) offset
+    out := rod self (p - up * 0.28) (p + up * 1.06) 0.031 0.025 6 wood
+    out := rod self (p + up * 1.06) (p + up * 1.12) 0.025 0.0 6 silver
+    if i != 0:
+      let normal = ((p - last).cross up).normalized * side
+      for h in #[0.61, 0.98]:
+        let first = out.count
+        for j in 0u32..9u32:
+          let u = U32.to_f32 j / 8.0
+          let middle = last + (p - last) * u + up * (h - 0.48 * u * (1.0 - u)) + normal * 0.02
+          out := corner self (middle - up * 0.032) normal u 0.0 tape
+          out := corner self (middle + up * 0.032) normal u 1.0 tape
+        out := shape.weave self first 9 2 false
+    last := p
+  return out
+
+pub func group (road: circuit.Circuit) -> (hills: land.Land) -> (i: U32): Shape =>
+  let site = at land.viewpoints i
+  let side = if site > 0.0 then 1.0 else -1.0
+  let centre = abs site
+  let out = cordon (shape.blank ()) road hills centre side
+  let count = if i < 2 then 6 else 3 + i % 4
+  for j in 0..count:
+    let id = (i + 1) * 157 + j * 11
+    let along = centre - 6.16 + 12.32 * ((U32.to_f32 j + 0.32 + chance id 4 * 0.36) / U32.to_f32 count)
+    out := visitor self road hills along side id (j == 0 and i % 3 != 2)
+  return out
+
+// A bank of spectators is a stationary source. Sum nearby groups and
+// weight the stereo position and Doppler shift by their contributions.
+// This keeps the sound continuous between the two sides of the grid.
+pub func listen (road: circuit.Circuit) -> (ear: Vec3) -> (right: Vec3) -> (speed: Vec3): (F32, F32, F32) =>
+  let level = 0.0
+  let pan = 0.0
+  let shift = 0.0
+  for site in land.viewpoints:
+    let p = circuit.place road (abs site) (if site > 0.0 then 8.6 else -8.6)
+    let to = p + up * 1.53 - ear
+    let range = to.length
+    if range < 71.0:
+      let weight = (1.0 - smoothstep 24.0 71.0 range) / (1.0 + 0.0087 * range * range)
+      let dir = to * (1.0 / max 1.0 range)
+      level := self + weight
+      pan := self + weight * (dir.dot right)
+      shift := self + weight * (dir.dot speed)
+  let total = max 0.0001 level
+  return (min 1.0 level, clamp (-1.0) 1.0 (pan / total), 343.0 / (343.0 - clamp (-50.0) 50.0 (shift / total)))
