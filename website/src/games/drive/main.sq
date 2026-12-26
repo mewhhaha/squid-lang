@@ -759,6 +759,9 @@ func practice (state: own State) -> (told: Told) -> (enter: Bool): State =>
     if (tap & key_right) != 0:
       id := if self == school.count then 1 else self + 1
       pick := true
+  // A steering correction can carry over the finish line. Numbered
+  // tabs are deliberate selections, even on the first frame back.
+  if menu or done:
     for i in 0..school.count:
       if (tap & (first_car << i)) != 0:
         id := i + 1

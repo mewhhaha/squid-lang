@@ -1783,6 +1783,14 @@ function checkSchool() {
     if (i === 4) assert.equal(replay.camera, -1);
   }
   assert.deepEqual(replay, result);
+  // A last correction at the line should leave the results alone.
+  // Deliberate taps on numbered tabs work immediately, even after
+  // watching only part of the run and skipping back to the card.
+  assert.equal(schoolFrame(0, 2).panel, 7);
+  assert.equal(schoolFrame(0, 2048).panel, 4);
+  assert.equal(schoolFrame(0, 2048).panel, 7);
+  assert.equal(schoolFrame(0, 0, 879, 213).lesson, 3);
+  assert.equal(schoolFrame(0, 4096).lesson, 1);
   const retry = schoolFrame(0, 64);
   assert.equal(retry.best, 3);
   assert.equal(retry.record, 0);
