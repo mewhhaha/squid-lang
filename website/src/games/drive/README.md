@@ -260,6 +260,12 @@ hatch, a ribbed insert and early wraparound amber lights. The number
 plates are fictional. Proportions and trim details are visual estimates.
 
 [crew.sq](crew.sq) builds the seated driver and steering assembly.
+[bucket.sq](bucket.sq) shapes the two reclined seats. Each shoulder strap
+runs from the central release over the driver's suit, through a radiused
+slot and around the crossbar. [suit.sq](suit.sq) builds the webbing,
+adjusters and stitched collar in seat coordinates so the same harness
+can switch driving sides.
+
 [helmet.sq](helmet.sq) forms the shell, gasket, smoked visor and catches.
 Each driver wears their car number on the helmet. [driver.sq](driver.sq) makes the sleeves, palms and
 individual fingers at two resolutions. Both views use [steering.glsl](shaders/steering.glsl)

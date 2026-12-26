@@ -962,7 +962,7 @@ void main() {
     s.rough = 0.52 - 0.19 * wire;
     s.stuff = 0.24;
   }
-  else if (kind == 17u || kind == 23u || kind >= 40u) {
+  else if (kind == 17u || kind == 23u || (kind >= 31u && kind != 34u)) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
     if (kind >= 40u) st = skin * vec2(0.25,0.22);
     vec2 weave = sin(st * 2130.0);
@@ -971,14 +971,49 @@ void main() {
     float seam = abs(skin.x-0.5);
     vec3 ivory = vec3(0.69,0.61,0.49);
     vec3 red = vec3(0.53,0.046,0.016);
-    if (kind == 41u || kind == 46u) {
+    if (kind == 17u && made.w == 237u) {
+      // The centre pad has a sewn perimeter and an embroidered crest.
+      float edge = inside(skin,vec2(0.5),vec2(0.423,0.40),0.112);
+      float inner = inside(skin,vec2(0.5),vec2(0.414,0.39),0.109);
+      vec2 mark = (skin-vec2(0.5,0.615))*vec2(1.81,4.13)+0.5;
+      float ink = wordmark(mark,20)*step(abs(mark.x-0.5),0.5)*step(abs(mark.y-0.5),0.5);
+      s.tint = mix(s.tint,red*0.64,edge-inner);
+      s.tint = mix(s.tint,ivory*0.83,ink);
+    } else if (kind == 31u) {
+      // Piped shoulder yoke and narrow seams in the quilted suit.
+      float x = abs(local.x);
+      float yoke = skin.y-0.912+0.013*cos(15.8*x);
+      float field = smoothstep(0.0,0.008,yoke);
+      s.tint = mix(s.tint,red*0.82,field);
+      s.tint = mix(s.tint,ivory,line(yoke,-0.008,0.002));
+      float stitch = abs(fract(skin.y*13.0)-0.5);
+      s.tint *= 1.0-0.31*line(stitch,0.0,0.014);
+      s.tint *= 0.53+0.47*smoothstep(0.003,0.021,x);
+      s.open = 0.85-0.36*field;
+    } else if (kind == 32u) {
+      // Woven webbing with a rolled edge. The stitched size label sits
+      // below the metal slider. Fade the threads before they alias.
+      float grain = cos(skin.x*109.956)*cos(skin.y*1600.0);
+      float thread = (1.0-smoothstep(0.18,1.8,fwidth(skin.x)*109.956));
+      s.tint *= (0.93 + 0.07*grain*thread)*(1.0-0.43*line(seam,0.444,0.019));
+      s.tint = mix(s.tint,red*0.23,smoothstep(0.457,0.499,seam));
+      vec2 label = vec2((skin.y-0.765)*10.0,0.5-skin.x)*vec2(sign(local.x),sign(local.x))+0.5;
+      float cloth = inside(label,vec2(0.5),vec2(0.49,0.392),0.053);
+      vec2 printAt = (label-0.5)*vec2(1.13,1.53)+0.5;
+      float ink = wordmark(printAt,20)*step(abs(printAt.x-0.5),0.5)*step(abs(printAt.y-0.5),0.5);
+      float seamLine = line(abs(label.y-0.5),0.337,0.01);
+      vec3 printColour = mix(vec3(0.015,0.019,0.027),ivory,max(ink,seamLine*0.52));
+      s.tint = mix(s.tint,printColour,cloth);
+      s.open = 0.94-0.32*line(skin.y,0.857,0.024);
+    } else if (kind == 41u || kind == 46u) {
       float sleeve = line(skin.x,0.5,0.067);
       float welt = line(seam,0.073,0.009);
       if (kind == 41u) {
         sleeve = max(sleeve,line(skin.y,0.195,0.035));
         welt = max(welt,line(skin.y,0.149,0.010));
       }
-      s.tint = mix(mix(s.tint,red,sleeve),ivory,welt);
+      float fade = kind == 46u ? 1.0-smoothstep(0.80,0.99,skin.y) : 1.0;
+      s.tint = mix(mix(s.tint,red,sleeve*fade),ivory,welt*fade);
     } else if (kind == 40u) {
       float inset = inside(skin,vec2(0.5,0.58),vec2(0.123,0.158),0.042);
       s.tint = mix(s.tint,red,smoothstep(0.15,0.19,seam+0.04*sin(8.0*skin.y)));
@@ -990,7 +1025,7 @@ void main() {
       s.tint = mix(red*0.68,s.tint,smoothstep(-0.02,0.02,edge));
       s.tint *= 0.45+0.47*(1.0-smoothstep(0.12,0.34,seam));
     }
-    s.open = kind >= 40u ? 0.83 : extra;
+    if (kind != 31u && kind != 32u) s.open = kind >= 40u ? 0.83 : extra;
   }
   else if (kind == 18u) {
     // The paint runs across the curved crown and returns below the

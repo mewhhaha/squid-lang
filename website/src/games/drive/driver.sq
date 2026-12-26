@@ -177,17 +177,22 @@ func sleeve (out: own Shape) -> (side: F32) -> (outside: Bool): Shape =>
   // The head of the sleeve tucks into the shoulder of the suit.
   let shoulder = out.count
   let suit = stuff 0x282e37 0.83 0.0 14 (if side > 0.0 then 1.0 else 0.0)
-  for i in 0u32..17u32:
-    let t = U32.to_f32 i / 16.0
+  for i in 0u32..22u32:
+    let t = min 1.0 (U32.to_f32 i / 16.0)
+    // The last five rings roll over the shoulder. Keep them on
+    // the same axis as the arm, so there is no seam on rotation.
+    let (end,cap) = sin_cos (U32.to_f32 (max i 16 - 16) * 0.31415926)
     for k in 0..columns:
       let u = U32.to_f32 k / U32.to_f32 (columns - 1)
       let a = (u - 0.5) * 6.2831853
       let (s,c) = sin_cos a
       let swell = 70.0 + 9.0 * t + 6.0 * sin (t * 4.12)
+      let taper = 11.0 * smoothstep 0.44 0.725 t + 3.8 * smoothstep 0.81 1.0 t
       let fold = (2.5 * sin (a * 4.0 - 57.0 * t) + 2.8 * cos (38.0 * t - s)) * (1.0 - t)
-      let r = lerp (width 1.0 a) (swell + fold) (smoothstep 0.0 0.14 t)
-      out := corner self (vec (s * r) (c * r) t) (vec s c 0.0) u t suit
-  return weave out shoulder 17 columns (side > 0.0)
+      let r = lerp (width 1.0 a) (swell - taper + fold) (smoothstep 0.0 0.14 t)
+      let q = vec (s * r * cap) (c * r * cap) (t + end * r / 317.0)
+      out := corner self q (vec (s*cap) (c*cap) end) u t suit
+  return weave out shoulder 22 columns (side > 0.0)
 
 // The 601 linkage slides into the dash and swings from side to side.
 // cabin.vert moves the steel shaft and the turned grip as a single piece.

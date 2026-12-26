@@ -196,9 +196,11 @@ void main() {
   if (trait.z == 1u && spot.x < 0.0)
     p.y -= 90.0 * (1.0 - smoothstep(92.0,170.0,distance(eye.xz,p.xz)));
   #ifdef CAR
+  if (trait.z >= 31u && trait.z < 40u)
+    p.x += badge.w == 86.0 ? -0.317 : 0.317;
   // Look into the bend. The neck yields slightly to cornering loads.
   if (trait.z == 18u || trait.z == 19u || trait.z == 22u) {
-    vec3 centre = vec3(badge.w == 86.0 ? -0.317 : 0.317,1.103,-0.096);
+    vec3 centre = vec3(badge.w == 86.0 ? -0.317 : 0.317,1.114,-0.096);
     mat2 glance = rotation(-gaze.x);
     mat2 lean = rotation(gaze.z);
     mat2 pitch = rotation(-gaze.y);
@@ -209,7 +211,7 @@ void main() {
     p.xy = lean*(p.xy+vec2(0,0.112))-vec2(0,0.112);
     n.xy = lean*n.xy;
     p += centre;
-    p.x -= clamp(condition.w * 0.002,-0.021,0.021);
+    p.x -= clamp(condition.w * 0.0014,-0.015,0.015);
     p.z -= clamp(gaze.w * 0.002,-0.024,0.024);
   }
   // The cabin frame looks along +z with +x to the driver's right.

@@ -1,0 +1,148 @@
+// Seated driver in metres, relative to the centre of the bucket seat.
+// Both driving sides use this mesh. The knitted collar sits under
+// the helmet. The shoulder seams meet the moving sleeves in driver.sq.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, Stuff, beading, corner, oriented, rod, rounded, stuff, weave } from "./shape"
+
+const right = vec 1.0 0.0 0.0
+const up = vec 0.0 1.0 0.0
+const front = vec 0.0 0.0 1.0
+const suit = stuff 0x263244 0.78 0.0 shape.jacket 0.82
+const trim = stuff 0x191b21 0.71 0.0 shape.garment 0.80
+const ivory = stuff 0xe7dbc1 0.74 0.0 shape.garment 0.87
+const red = stuff 0xb02318 0.78 0.0 shape.garment 0.81
+const web = stuff 0xda2817 0.71 0.0 shape.harness 0.94
+const steel = stuff 0xc6c7bd 0.29 0.83 shape.clasp 0.90
+const gunmetal = stuff 0x55575c 0.36 0.63 shape.clasp 0.77
+const catch = stuff 0x141920 0.38 0.33 shape.clasp 0.79
+
+// Section height, half width, spine centre and depth from collar to lap.
+// The neck sits forward of the shoulders. Press the fabric in under the
+// lap belt, then let it gather along the top of the thighs.
+const body: #[(F32,F32,F32,F32)] = #[
+  (1.041,0.062,-0.109,0.063), (0.996,0.078,-0.125,0.074), (0.990,0.118,-0.137,0.088),
+  (0.982,0.168,-0.150,0.090), (0.969,0.211,-0.156,0.100), (0.951,0.230,-0.158,0.114),
+  (0.926,0.231,-0.155,0.127), (0.889,0.217,-0.148,0.134), (0.856,0.205,-0.138,0.136),
+  (0.828,0.198,-0.131,0.135), (0.806,0.198,-0.136,0.141), (0.795,0.193,-0.137,0.138),
+  (0.753,0.184,-0.132,0.136), (0.712,0.175,-0.122,0.128), (0.696,0.178,-0.118,0.130),
+  (0.672,0.171,-0.116,0.125), (0.642,0.175,-0.111,0.127), (0.632,0.173,-0.114,0.124),
+  (0.617,0.166,-0.113,0.130), (0.596,0.165,-0.112,0.132), (0.578,0.170,-0.111,0.130),
+  (0.552,0.186,-0.095,0.141), (0.522,0.187,-0.083,0.149), (0.490,0.174,-0.090,0.149),
+  (0.468,0.138,-0.097,0.117), (0.456,0.097,-0.101,0.096),
+]
+
+func torso (out: own Shape): Shape =>
+  let first = out.count
+  for i in 0..body.length:
+    let (h,w,z,d) = body[i]
+    let (h0,w0,z0,d0) = body[max 1 i - 1]
+    let (h1,w1,z1,d1) = body[min (body.length-1) (i+1)]
+    for j in 0u32..33u32:
+      let u = U32.to_f32 j / 32.0
+      let a = (u-0.5)*6.2831853
+      let (s,c) = sin_cos a
+      let fold = (0.0039*sin (a*7.0+h*19.0) + 0.0016*cos (a*11.0-h*75.0))*s
+      let forward = c*(1.0+0.125*s*s)
+      let p = vec (s*(w+fold)) h (z+forward*(d+fold))
+      let across = vec (c*w) 0.0 (s*d*(-0.75-0.375*s*s))
+      let down = vec (s*(w1-w0)) (h1-h0) (z1-z0+forward*(d1-d0))
+      out := corner self p (down.cross across) u h suit
+  out := weave self first body.length 33 true
+  let neck = vec 0.0 0.981 (-0.119)
+  out := rod self neck (neck+up*0.063) 0.086 0.071 20 trim
+  out := rod self neck (neck+up*0.009) 0.089 0.087 20 red
+  out := rod self (neck+up*0.009) (neck+up*0.012) 0.087 0.086 20 ivory
+  // The zipper follows the front seam through the folds of the suit.
+  for i in 4..min 21 body.length:
+    let (y0,_,z0,d0) = body[i - 1]
+    let (y1,_,z1,d1) = body[i]
+    let a = vec 0.0 y0 (z0+d0)
+    let b = vec 0.0 y1 (z1+d1)
+    out := beading self a b 0.0040 0.0040 5 trim
+  out := rounded self (vec 0.0 0.879 (-0.006)) 0.0046 0.0105 0.0035 0.0035 gunmetal
+  return out
+
+// A strap has rolled selvedges and a darker return. End sections follow
+// the same curve as the leading face to give a solid profile from the side.
+func strap (out: own Shape) -> (path: #[Vec3]) -> (across: Vec3) -> (made: Stuff): Shape =>
+  let first = out.count
+  for i in 0..path.length:
+    let p = path[i]
+    let a = if i > 0 then path[i-1] else p
+    let b = if i+1 < path.length then path[i+1] else p
+    let along = (b-a).normalized
+    let curl = smoothstep 0.55 0.805 p.y * smoothstep (-0.16) (-0.045) p.z
+    let across_now = across - front*(across.x*p.x*3.4*curl)
+    let facing = (across_now.cross along).normalized
+    let axis = (along.cross facing).normalized
+    for (x,z) in #[
+      (-0.029,-0.002), (-0.031,0.0), (-0.030,0.002), (-0.027,0.003),
+      (0.0,0.004), (0.027,0.003), (0.030,0.002), (0.031,0.0), (0.029,-0.002),
+      (0.0,-0.003), (-0.029,-0.002),
+    ]:
+      let n = (facing*(z*330.0)+axis*(x*4.0)).normalized
+      out := corner self (p+axis*x+facing*z) n (x/0.062+0.5) p.y made
+  return weave out first path.length 11 false
+
+// The adjuster sits on top of the webbing with the free end doubled
+// underneath the middle bar. The shallow flanges catch the work lights.
+func buckle (out: own Shape) -> (p: Vec3) -> (side: F32): Shape =>
+  let rise = (vec (side*0.154) 1.0 (-0.307)).normalized
+  let reach = (vec 1.0 (side*(-0.154)) (-0.335*side)).normalized
+  let n = (reach.cross rise).normalized
+  let top = p+n*0.0065
+  for sign in #[-1.0,1.0]:
+    let edge = top+reach*(sign*0.033)
+    out := oriented self edge reach rise 0.0039 0.021 0.0040 0.0025 0.0 3 steel
+    let bridge = top+rise*(sign*0.0176)
+    out := oriented self bridge reach rise 0.033 0.0034 0.0033 0.0028 0.0 3 steel
+  out := oriented self (top+n*0.001) reach rise 0.032 0.005 0.004 0.003 0.0 4 gunmetal
+  return oriented out (top+n*0.0041) reach rise 0.029 0.002 0.0019 0.0019 0.0 3 steel
+
+func belts (out: own Shape) -> (side: F32): Shape =>
+  let at = func (x: F32) -> (y: F32) -> (z: F32): Vec3 => vec (side*x) y z
+  let shoulder = #[
+    at 0.029 0.595 0.039, at 0.048 0.641 0.019, at 0.058 0.693 0.012,
+    at 0.070 0.757 0.003, at 0.081 0.810 0.001, at 0.093 0.857 (-0.009),
+    at 0.103 0.889 (-0.020), at 0.120 0.925 (-0.032), at 0.146 0.956 (-0.043),
+    at 0.160 0.974 (-0.060), at 0.168 0.987 (-0.081), at 0.170 1.002 (-0.108),
+    at 0.166 1.010 (-0.146), at 0.157 1.003 (-0.178), at 0.141 0.982 (-0.220),
+    at 0.123 0.960 (-0.296), at 0.110 0.945 (-0.361), at 0.089 0.927 (-0.958),
+    at 0.089 0.925 (-0.970), at 0.089 0.917 (-0.980), at 0.089 0.905 (-0.983),
+    at 0.089 0.893 (-0.980), at 0.089 0.887 (-0.965), at 0.089 0.892 (-0.944),
+    at 0.089 0.904 (-0.925), at 0.092 0.918 (-0.881),
+  ]
+  out := strap self shoulder right web
+  out := buckle self (at 0.093 0.857 (-0.009)) side
+  let lap = #[
+    at 0.012 0.590 0.040, at 0.049 0.588 0.037, at 0.102 0.580 0.026,
+    at 0.141 0.571 0.003, at 0.169 0.553 (-0.032), at 0.187 0.533 (-0.078),
+    at 0.191 0.489 (-0.132), at 0.194 0.355 (-0.184),
+  ]
+  out := strap self lap (up*(0.0-side)) web
+  // Tabs from the four straps feed into the central release.
+  out := rounded self (at 0.045 0.588 0.041) 0.018 0.022 0.0037 0.005 steel
+  let upper = (at 0.35 0.94 0.0).normalized
+  let cross = upper.cross front
+  return oriented out (at 0.036 0.624 0.041) cross upper 0.024 0.019 0.0038 0.004 0.0 3 gunmetal
+
+func release (out: own Shape): Shape =>
+  let base = vec 0.0 0.594 0.040
+  let ring = base+front*0.011
+  out := rod self base ring 0.045 0.043 24 catch
+  out := rod self ring (ring+front*0.001) 0.043 0.0 24 catch
+  out := rod self ring (ring+front*0.003) 0.034 0.031 24 steel
+  out := rod self (ring+front*0.003) (ring+front*0.0035) 0.031 0.0 24 gunmetal
+  let lock = ring+front*0.004
+  out := rod self lock (lock+front*0.002) 0.025 0.0 24 red
+  let across = (vec 1.0 (-0.27) 0.0).normalized
+  let rise = front.cross across
+  return oriented out (lock+front*0.005) across rise 0.035 0.009 0.005 0.008 0.0 4 catch
+
+pub func dress (out: own Shape): Shape =>
+  out := torso self
+  out := belts self (-1.0)
+  out := belts self 1.0
+  return release out

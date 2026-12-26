@@ -29,6 +29,8 @@ import * as plants from "./plants"
 import * as shape from "./shape"
 import * as rain from "./rain"
 import * as replay from "./replay"
+import * as suit from "./suit"
+import * as bucket from "./bucket"
 import * as timing from "./timing"
 import * as wake from "./spray"
 import * as sound from "./sound"
@@ -85,7 +87,7 @@ const fir: U32 = 260
 const fir_card: U32 = 261
 const tuft: U32 = 262
 const hub: U32 = 546
-const arms: U32 = 577
+const occupant: U32 = 577
 const headgear: U32 = 578
 const shell: U32 = 272
 const wheel_mesh: U32 = 278
@@ -275,7 +277,7 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self 268 (cabin.fascia ())
     out := send_shape self 269 (cabin.wheel ())
     out := send_shape self 270 (cabin.panel ())
-    out := send_shape self arms (driver.figure ())
+    out := send_shape self occupant (bucket.pair (suit.dress (driver.figure ())))
     out := send_shape self headgear (helmet.build ())
     for i in 0..fleet.count:
       out := send_shape self (540 + i) (cabin.cluster i)
@@ -1040,7 +1042,7 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     if not inside_it and not distant:
       // Share the horn pad and spokes with the driver's view.
       out := draw self solid (hub + car.chassis.id) no_herd first shows coat badge brake
-      out := draw self solid arms no_herd first shows coat badge brake
+      out := draw self solid occupant no_herd first shows coat badge brake
       out := draw self solid headgear no_herd first shows coat badge brake
       out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
       // Projected size in a 720-line view. A long lens on a trackside

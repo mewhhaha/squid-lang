@@ -40,6 +40,10 @@ pub const ribbon: U32 = 27
 pub const anorak: U32 = 28
 pub const guardrail: U32 = 29
 pub const indicator: U32 = 30
+pub const jacket: U32 = 31
+pub const harness: U32 = 32
+pub const garment: U32 = 33
+pub const clasp: U32 = 34
 
 pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
 

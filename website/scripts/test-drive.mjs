@@ -421,6 +421,64 @@ function checkGlassSills(points, deck) {
   }
 }
 
+// Sample the cross section at both edges of the seat back, then
+// trace the webbing through both left- and right-hand installations.
+function checkHarness(points, indices) {
+  const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const kind = (i) => (traits[i + 7] >>> 16) & 255;
+  const wall = [];
+  const straps = [];
+  for (let k = 0; k < indices.length; k += 3) {
+    const a = 8 * indices[k],
+      b = 8 * indices[k + 1],
+      c = 8 * indices[k + 2];
+    if (kind(a) === 32) {
+      for (const [i, j] of [
+        [a, b],
+        [b, c],
+        [c, a],
+      ]) {
+        const z = points[i + 2];
+        for (const depth of [-0.337, -0.393]) {
+          if (z < depth || points[j + 2] >= depth) continue;
+          const t = (depth - z) / (points[j + 2] - z);
+          straps.push([
+            points[i] + (points[j] - points[i]) * t,
+            points[i + 1] + (points[j + 1] - points[i + 1]) * t,
+          ]);
+        }
+      }
+    } else if (kind(a) === 0 || kind(a) === 17) {
+      const dx = points[b] - points[a],
+        dy = points[b + 1] - points[a + 1];
+      const ex = points[c] - points[a],
+        ey = points[c + 1] - points[a + 1];
+      const det = dx * ey - dy * ex;
+      if (Math.abs(det) > 1e-10) wall.push([points[a], points[a + 1], dx, dy, ex, ey, det]);
+    }
+  }
+  const covered = (x, y) =>
+    wall.some(([u, v, dx, dy, ex, ey, det]) => {
+      const a = ((x - u) * ey - (y - v) * ex) / det;
+      const b = ((y - v) * dx - (x - u) * dy) / det;
+      return a >= -1e-5 && b >= -1e-5 && a + b <= 1.00001;
+    });
+  assert(straps.length >= 40);
+  for (const seat of [-0.317, 0.317]) {
+    for (const [x, y] of straps) assert(!covered(seat + x, y), "harness hits the seat");
+    for (const side of [-1, 1]) {
+      const slot = side * 0.111;
+      const through = straps.filter(([x]) => Math.sign(x) === side).map(([x]) => x);
+      assert(Math.max(...through) - Math.min(...through) > 0.06);
+      for (const sign of [-1, 1]) {
+        assert(!covered(seat + slot + sign * 0.039, 0.946));
+        assert(covered(seat + slot + sign * 0.058, 0.946));
+        assert(covered(seat + slot, 0.946 + sign * 0.033));
+      }
+    }
+  }
+}
+
 function checkSideGlass(car, points, indices) {
   checkHatchWiper(car, points);
   const { edges: rimEdges, deck } = windowFrames.get(car);
@@ -698,6 +756,7 @@ for (let batch = 0; batch < 64; batch++) {
           lenses.set(car, lensFaces(points, indices));
           windowFrames.set(car, frameEdges(points, indices));
         }
+        if (name === 577) checkHarness(points, indices);
         if (name >= 284 && name < 290) checkSideGlass(name - 284, points, indices);
       }
     }
