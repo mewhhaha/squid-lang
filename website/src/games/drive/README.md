@@ -128,6 +128,14 @@ Sliding friction, the 14 cm corner cuts and restitution are estimates.
 The body stays rigid. Mirrors, deformation and vertical separation do
 not enter this test.
 
+[Roadside contacts](motion.sq) compare this outline with the actual
+line segments between posts. A second edge can touch at a bend. The
+solver uses the point of contact for both yaw and sliding friction,
+including after a rival shoves the car sideways. Steel rails on the
+outsides of fast bends give a more elastic hit than the open bank.
+The open bank uses a continuous soft boundary at the post line.
+Individual trees, posts, people and logs are scenery.
+
 The opponents steer, brake and accelerate through the same tyre model.
 They choose a passing side, hold it while the cars overlap, and reduce
 their corner speed to leave a lane free. Driver pace targets differ. The

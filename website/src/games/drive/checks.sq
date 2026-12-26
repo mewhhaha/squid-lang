@@ -416,3 +416,53 @@ func check_leaves (): Unit ! { test.Test } =>
   return ()
 
 io test_leaves (): test.Report => test.run check_leaves
+
+// The first straight runs north with both verges open. Use the actual
+// dimensions to predict the lateral room at a range of body angles.
+func check_edge (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let wall = circuit.fence - circuit.rail_lip
+  for i in 0..fleet.count:
+    let spec = fleet.spec i
+    for side in #[-1.0,1.0]:
+      for heading in #[0.0,0.24,0.69,1.08,1.5707963,2.4,-0.54,-1.5707963,-2.61,3.1415926]:
+        let (s,c) = sin_cos heading
+        let span = 0.5 * (abs c * spec.width + abs s * spec.length) - 0.14 * min (abs s) (abs c)
+        let shift = (0.5 - spec.front) * spec.wheelbase * s
+        let room = wall - span - side * shift
+        let incoming = motion.put road 32.0 (side * (room + 0.06)) 1.0 spec
+        incoming.yaw := heading
+        incoming.vx := side * 4.0
+        incoming.vz := 15.0
+        let hit = motion.fenced road (@copy incoming)
+        use test.near "outline clears edge" 0.001 room (side * hit.spot.left)
+        use test.holds "impact changes speed" (hit.knock > 0.1 and hit.vx * side < 4.0)
+        use test.holds "passive barrier" (energy hit <= energy incoming + 0.1)
+        let again = motion.fenced road (@copy hit)
+        use test.near "no second impact" 0.001 hit.yawing again.yawing
+        incoming.vx := 0.0 - side * 4.0
+        let leaving = motion.fenced road incoming
+        use test.eq "free to separate" (-4.0) (leaving.vx * side)
+        use test.eq "no friction without load" 15.0 leaving.vz
+        use test.eq "no impact on exit" 0.0 leaving.knock
+      let close = wall - 0.5 * spec.width - 0.09
+      let first = motion.put road 32.0 (side * close) 1.0 spec
+      let next = motion.put road 32.0 (side * (close - spec.width + 0.32)) 1.0 spec
+      next.vx := side * 7.0
+      let cars = motion.contacts road #[first,next]
+      if cars.length == 2:
+        use test.near "a rival cannot push through a post" 0.001 wall (side * cars[0].spot.left + spec.width * 0.5)
+  // Fit steel to the same stretch to isolate the material response.
+  let slide = motion.put road 32.0 (wall - 0.78) 1.0 (fleet.spec fleet.trueno)
+  slide.vx := 4.0
+  slide.vz := 18.0
+  let bank = motion.fenced road (@copy slide)
+  let steel = @copy road
+  if steel.bend.length > 12:
+    steel.bend[12] := -0.02
+  let rail = motion.fenced steel slide
+  use test.holds "steel gives a stronger rebound" (rail.vx < bank.vx and bank.vx < 0.0)
+  use test.holds "bank has more drag" (rail.vz > bank.vz and rail.vz < 18.0)
+  return ()
+
+io test_edge (): test.Report => test.run check_edge

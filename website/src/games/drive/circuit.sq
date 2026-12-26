@@ -8,6 +8,8 @@ import { at } from "./bits"
 // Half the gravel width, then the line of banks and guardrails.
 pub const half: F32 = 3.65
 pub const fence: F32 = 5.65
+pub const rail_lip: F32 = 0.035
+pub const stretch: U32 = 24
 // How far out the strip of ground belongs to the road and not to the land.
 pub const verge: F32 = 12.0
 
@@ -284,6 +286,12 @@ pub func survey (_: Unit): Circuit =>
   let pace = paced x z ahead_x ahead_z line step
   let notes = pacenotes bend step
   return $Circuit { count, step, length, x, y, z, ahead_x, ahead_z, slope, bend, bank, line, pace, notes }
+
+// The renderer and the contact solver use the same material for
+// each stretch. Steel follows the outside of fast bends.
+pub func steel (road: Circuit) -> (index: U32) -> (side: F32): Bool =>
+  let middle = (index / stretch) * stretch + stretch / 2
+  return side * at road.bend middle <= -0.010
 
 // --- Finding your way ---
 

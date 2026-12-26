@@ -88,7 +88,7 @@ const cherry_shade: U32 = 595
 const header: U32 = 40
 const laps: U32 = 2
 const rivals: U32 = 5
-const stretch: U32 = 24
+const stretch: U32 = circuit.stretch
 
 @[derive(Eq)]
 type Mode is data = $Garage | $Title | $Lights | $Racing | $Home
@@ -707,12 +707,7 @@ func race (state: own State) -> (told: Told): State =>
       cars[i] := driven
     else:
       cars[i] := motion.follow state.road state.cars i car dt
-  for i in 0..cars.length:
-    for j in i + 1..cars.length:
-      if i < cars.length and j < cars.length:
-        let (one, two) = motion.bump (@copy cars[i]) (@copy cars[j])
-        cars[i] := one
-        cars[j] := two
+  cars := motion.contacts state.road self
   if mine and (told.pressed & key_reset) != 0 and cars.length > 0:
     // Back on the road, pointing the right way.
     let gone = cars[0].gone

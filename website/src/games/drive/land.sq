@@ -325,7 +325,7 @@ pub func strip (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps
   return shape.weave out 0 (steps + 1) rows.length true
 
 const beam: #[F32] = #[
-  0.00, 0.78, 0.035, 0.75, 0.035, 0.69, -0.03, 0.635, -0.03, 0.605, 0.035, 0.55, 0.035, 0.47, 0.0, 0.44,
+  0.00, 0.78, circuit.rail_lip, 0.75, circuit.rail_lip, 0.69, -0.03, 0.635, -0.03, 0.605, circuit.rail_lip, 0.55, circuit.rail_lip, 0.47, 0.0, 0.44,
 ]
 
 // Steel rails protect the outside of fast bends. Leave the verge open
@@ -334,8 +334,7 @@ pub func rails (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps
   let out = shape.blank ()
   for way in #[-1.0, 1.0]:
     out := logging self road land first steps way
-    let bend = at road.bend (first + steps / 2)
-    if way * bend > -0.010:
+    if not circuit.steel road first way:
       for n in 0..steps / 6:
         let along = U32.to_f32 (first + n * 6) * road.step
         let p = ground road land along (way * (circuit.fence + 0.06))
