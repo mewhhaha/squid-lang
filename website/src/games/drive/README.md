@@ -111,6 +111,18 @@ the Japanese gross output of the 4A-GEU.
   shows the three rear bulbs. Braking lights the lowest bulb and moves
   the red glare and reflection down with it.
 
+[fleet.sq](fleet.sq) uses the **standard manual** column of the following
+FIA homologation forms. The pairs are driven teeth over driving teeth.
+Gearing uses the fractions, including the T50's constant mesh on every
+gear except direct fourth. Nominal ratios above are rounded.
+
+| Model and source                                                                              | Constant mesh | First | Second | Third | Fourth | Fifth | Reverse | Axle  |
+| --------------------------------------------------------------------------------------------- | ------------- | ----- | ------ | ----- | ------ | ----- | ------- | ----- |
+| [Trueno A-5275 p. 6–7](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86) | 33/23         | 35/14 | 31/22  | 27/28 | Direct | 21/35 | 34/14   | 43/10 |
+| [Golf A-5212 p. 6–7](https://historicdb.fia.com/car/volkswagen-19-golf-gti)                   | —             | 38/11 | 36/17  | 39/27 | 35/31  | 42/47 | 38/12   | 66/18 |
+| [205 A-5213 p. 6–7](https://historicdb.fia.com/car/peugeot-205-gti-0)                         | —             | 43/13 | 32/17  | 34/25 | 31/29  | 32/37 | 40/12   | 65/16 |
+| [601 Group 1 No. 5630 p. 10](https://historicdb.fia.com/car/veb-trabant-601-0)                | —             | 49/12 | 44/19  | 38/25 | 32/29  | —     | 46/12   | 75/19 |
+
 The engine curve interpolates rated power and peak torque. The solver adds
 a 75 kg driver to the kerb mass. Final drives, rolling radii and weights represent
 one setup per car. Centre of gravity, axle split, suspension, grip, drag,
