@@ -1500,11 +1500,31 @@ func check_grips (): Unit ! { test.Test } =>
   let (target,_) = rack.contact 1.12 1.0
   use test.near "resume two hands" 0.001 target pose.right.angle
   use test.near "release settled" 0.001 0.0 pose.right.open
+  use test.eq "seated on rim" 0.0 (rack.progress 0.0)
+  use test.eq "seated on knob" 1.0 (rack.progress 1.0)
+  let stroke = 0.0
+  for i in 1u32..241u32:
+    let at = rack.progress (U32.to_f32 i / 240.0)
+    use test.holds "steady reach" (at > stroke and at <= 1.0)
+    stroke := at
+  use test.holds "clear wheel early" (rack.progress 0.25 > 0.3)
+  use test.holds "time to cross" (rack.progress 0.75 - rack.progress 0.25 < 0.4)
+  for from in #[1u32, 3u32]:
+    let meet = rack.selector from 2 0.0
+    use test.eq "time to grip" (if from == 1 then 0.134 else 0.107) meet
+    let changing = rack.idle
+    for i in 0u32..120u32:
+      let t = U32.to_f32 i * dt
+      changing := rack.operate self (rack.selector from 2 t) false dt
+      if t >= meet and t <= 0.19:
+        use test.eq "hand follows the throw" 1.0 changing.reach
+      use test.eq "no brake during change" 0.0 changing.stroke
+    use test.eq "return after selecting" 0.0 changing.reach
   let hand = rack.idle
   let peak = 0.0
   for i in 0u32..151u32:
     let before = hand.stroke
-    hand := rack.operate self false (i<5) dt
+    hand := rack.operate self 0.0 (i<5) dt
     if hand.stroke > before:
       use test.holds "grip before pull" (hand.reach >= 0.985 and hand.across >= 0.985)
     peak := max peak hand.stroke

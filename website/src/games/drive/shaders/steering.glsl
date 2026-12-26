@@ -173,16 +173,26 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
   contact += over*transfer;
   mat3 palm = mat3(wind);
   if (take > 0.0) {
-    contact.x += side*288.0*take*(1.0-take);
+    // Give the thumb room past the upright brake on the way down.
+    float clearPost = columnShift ? 0.0 : 90.0*smoothstep(0.52,0.87,take)*(1.0-brake);
+    contact.x += side*(288.0+clearPost)*take*(1.0-take);
     // From a low hold, arc over the knob on the way to second or fourth.
     contact.yz += vec2(210.0,-96.0)*take*(1.0-take)*(columnShift ? brake : 1.0);
-    // Align the row of knuckles with the actual lever. Convert the
-    // floor pivot to this frame before measuring the two angles.
-    vec3 shaft = knob - vec3(side*317.0,rotation(-0.26)*vec2(-444.0,-65.0));
-    float tilt = -side*0.349-atan(shaft.x,length(shaft.yz));
-    float roll = mix(hold.angle,mix(columnShift ? lever.y-1.663 : tilt,-side*0.349,brake),take);
-    mat2 pitch = rotation(mix(columnShift ? 0.0 : atan(shaft.z,shaft.y),handle_pitch(brakeHand.y),brake)*take);
+    // Cup the ball from above and roll the forearm across the
+    // tunnel. In the wheel frame each lane is 39 mm apart and
+    // the throw travels 40 mm either side of the centre at +2.
+    // The column shift and handbrake have cylindrical grips.
+    float lane = side * lever.x / 39.0;
+    float throwZ = (lever.y-2.0) / 40.0;
+    float bank = columnShift ? lever.y-1.663 : side*(0.872-0.095*lane+0.01*throwZ);
+    float rock = columnShift ? 0.0 : -0.32+0.10*lane+0.06*throwZ;
+    float roll = mix(hold.angle,mix(bank,-side*0.349,brake),take);
+    mat2 pitch = rotation(mix(rock,handle_pitch(brakeHand.y),brake)*take);
     palm = mat3(1,0,0, 0,pitch[0], 0,pitch[1])*mat3(rotation(roll));
+    if (!columnShift) {
+      mat2 swing = rotation(-side*(0.77+0.075*lane)*(1.0-brake)*take);
+      palm = mat3(swing[0].x,0,swing[0].y, 0,1,0, swing[1].x,0,swing[1].y)*palm;
+    }
     contact += palm*vec3(side*8.0,2.91,0.0)*reach.spread*reach.spread*take;
   }
 
@@ -211,8 +221,26 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
   vec3 original = contact + palm * vec3(vec2(side*234.35,-9.41)-grip.xy, -103.0);
   vec3 outward = normalize(palm*vec3(side*0.40994,-0.51026,-0.75603));
   vec3 joint = original - outward*63.0;
-  vec3 elbow = elbow_at(joint,side,outward,0.27*follow,outsideArm ? room : 0.52);
+  // The column lever turns through a different arc. Pull the
+  // elbow inwards a little more to reach first and third.
+  float tuck = 0.27*follow;
+  if (columnShift) tuck += 0.39*smoothstep(0.30,0.60,extension)*(1.0-brake);
+  vec3 elbow = elbow_at(joint,side,outward,tuck,outsideArm ? room : 0.52);
   vec3 axis = normalize(elbow-joint);
+  // While the grip is open, let the palm follow the forearm.
+  // Keep the centre of contact on the arc above the levers.
+  float loose = 0.68*smoothstep(0.08,0.36,extension)*(1.0-smoothstep(0.53,0.76,extension));
+  loose = max(loose,0.61*transfer);
+  if (loose > 0.0) {
+    vec3 guide = normalize(mix(outward,axis,loose));
+    palm = mat3(aim_arm(outward,guide,palm[0]),
+                aim_arm(outward,guide,palm[1]),
+                aim_arm(outward,guide,palm[2]));
+    joint = contact + aim_arm(outward,guide,joint-contact);
+    outward = guide;
+    elbow = elbow_at(joint,side,outward,tuck,0.52);
+    axis = normalize(elbow-joint);
+  }
   if (sleeve) {
     vec3 cuffX = aim_arm(outward,axis,palm*vec3(side*0.77958,0.62630,0.0));
     vec3 cuffY = cross(cuffX,axis)*side;

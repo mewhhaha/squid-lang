@@ -275,11 +275,17 @@ through temporal filtering and motion blur. A camera cut clears that history.
 All six rally builds have an upright handbrake. The inboard hand lets go
 of the wheel, wraps the grip and pivots the lever. If a change follows,
 the driver opens the fingers and reaches straight for the selector.
+The elbow guides the open hand over the tunnel. A downshift gives
+the hand 107 ms to reach the shifter, an upshift 134 ms and a pull of
+the handbrake 179 ms. The fingers open and close near the ends of the
+stroke, leaving most of the time for the trip between the controls.
 Gear changes take priority when the controls overlap. Even a short tap
 can play a complete pull. The tyres respond immediately to the actual
 press and release, independently of the animation. The floor shifter
 has a 42 mm ball, with the centres of the rubber bellows following the
-shaft at each fold. The base stays on the tunnel as the driver changes gear.
+shaft at each fold. The driver cups the ball from above and rolls the
+forearm as it crosses the gate. The 601 driver tucks the elbow in
+to reach the lower positions on the steering column.
 
 [footwell.sq](footwell.sq) fits the suit legs, driving shoes and three
 floor-hinged pedals to the bucket seat. The left foot operates the
