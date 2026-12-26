@@ -128,10 +128,23 @@ vec4 on_screen(vec3 p, vec3 d, float turn, float rough) {
   #endif
 }
 
+// Reflection of a lamp with finite size. Measure the miss distance
+// between the mirror ray and the bulb. Rough stones scatter the same
+// light over a wider patch, with a much fainter centre.
+float reflected_lamp(vec3 toLamp, vec3 ray, float rough, float radius) {
+  float t = dot(toLamp, ray);
+  if (t <= 0.0 || rough > 0.56) return 0.0;
+  vec3 miss = toLamp - ray * t;
+  float width = radius + t * (0.023 + 1.15 * rough * rough);
+  float core = radius * width / (width * width + dot(miss, miss));
+  return core * core * (1.0 - smoothstep(0.32,0.56,rough));
+}
+
 // Two dipped halogen beams, the warm kick off the tail lenses and
 // the penumbra underneath each car. p is relative to the camera.
 vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float contact) {
   vec3 lit = vec3(0.0);
+  vec3 ray = reflect(-v,n);
   for (int i = 0; i < 6; i++) {
     vec3 to = p + (eye.xyz - cars[i].xyz);
     float d2 = dot(to,to);
@@ -144,29 +157,44 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
     float height = dot(to, up);
     float nose = heading[i].w;
     if (abs(along) < nose + 0.6 && height < 0.25) {
-      float under = smoothstep(0.0, 0.49, min(nose + 0.28 - abs(along), 1.10 - abs(side)));
-      contact *= 1.0 - under * 0.86 * (1.0 - smoothstep(0.01, 0.24, height));
+      float track = along > 0.0 ? axles[i].y : axles[i].z;
+      vec2 footprint = vec2(abs(side) - track, abs(along) - axles[i].x);
+      footprint /= vec2(axles[i].w * 0.96, 0.27);
+      float tyre = exp(-dot(footprint,footprint));
+      float under = smoothstep(0.0, 0.52, min(nose + 0.36 - abs(along), track + 0.48 - abs(side)));
+      float shade = (0.80 + 0.20 * tyre) * under;
+      contact *= 1.0 - shade * (1.0 - smoothstep(0.026, 0.24, height));
     }
     float z = along - nose;
     if (z > 0.0) {
-      float y = height - (i == 0 ? 0.78 : 0.62);
+      float y = height - lamps[i].y;
       float spread = z * 0.38 + 0.48;
-      float extent = (abs(side) - 0.54) / spread;
+      float extent = (abs(side) - lamps[i].x) / spread;
       float cone = (1.0 - smoothstep(0.06, 0.18, (y + 0.01 * z) / (z + 0.9)))
                  * smoothstep(-0.49, -0.17, y / (z + 1.2)) * exp(-extent * extent);
+      vec3 bulb = left * (sign(side) * lamps[i].x - side) - axis * z - up * y;
+      if (height < 0.36 && z < 22.0 && ray.y > -0.02) {
+        float spot = reflected_lamp(bulb,ray,rough,0.119);
+        lit += vec3(1.0,0.74,0.43) * spot * (1.12 + 5.2 * cone);
+      }
       if (cone < 0.002) continue;
       float hot = exp(-12.0 * extent * extent - 110.0 * pow(abs((y + z * 0.042) / (z + 0.6)), 2.0));
       float power = (67.0 + 165.0 * hot) / (12.0 + z*z);
       if (i == 0) cone *= beam_clear(shadows, p + n * 0.025);
       else cone *= 0.59 * (1.0 - smoothstep(20.0, 34.0, z));
-      vec3 l = normalize(left * (sign(side) * 0.54 - side) - axis * z - up * y);
+      vec3 l = normalize(bulb);
       vec3 h = normalize(l+v);
       float nl = max(0.0, dot(n,l));
       float nh = clamp(dot(n,h),0.0,1.0);
       float spec = min(0.65, beads(nh,max(0.22,rough * rough)) * 0.018);
       lit += vec3(1.0,0.78,0.49) * power * cone * ((0.12 + nl) * base + nl * spec);
     } else if (z < -2.0 * nose && height < 1.38 && d2 < 75.0) {
-      vec3 delta = vec3(abs(side) - 0.56, height - 0.67, along + nose);
+      vec3 delta = vec3(abs(side) - lamps[i].z, height - lamps[i].w, along + nose);
+      if (height < 0.35 && n.y > 0.35) {
+        vec3 bulb = -left * delta.x * sign(side) - up * delta.y - axis * delta.z;
+        float spot = reflected_lamp(bulb,ray,rough,0.16);
+        lit += vec3(1.0,0.018,0.004) * (0.93 + 4.25 * cars[i].w) * spot;
+      }
       float glow = (0.32 + 1.7 * cars[i].w) / (0.53 + dot(delta,delta));
       lit += vec3(1.0,0.032,0.004) * glow * (base + 0.017) * max(n.y,0.0)
          * (1.0 - smoothstep(16.0,75.0,d2));

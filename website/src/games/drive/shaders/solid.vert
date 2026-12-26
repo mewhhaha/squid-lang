@@ -102,6 +102,10 @@ void main() {
   p += sway(stand.xyz, bend, seed, eye.w);
   old += sway(stand.xyz, bend, seed, eye.w - reach.w);
 #else
+  // The coarse inner hills stay buried under the gravel and the
+  // finely sampled valley floor within the camera's immediate reach.
+  if (trait.z == 1u && spot.x < 0.0)
+    p.y -= 90.0 * (1.0 - smoothstep(92.0,170.0,distance(eye.xz,p.xz)));
   #ifdef CAR
   // Look into the bend. The neck yields slightly to cornering loads.
   if (trait.z == 18u || trait.z == 19u || trait.z == 22u) {

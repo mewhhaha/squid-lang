@@ -6,7 +6,7 @@ import { loadGuest } from "../src/games/guest.ts";
 const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.url));
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);
 const fleet = Array.from({ length: 24 }, (_, i) => 272 + i);
-const meshes = new Set([259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, ...fleet]);
+const meshes = new Set([256, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, ...fleet]);
 const vegetation = new Set();
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
@@ -37,6 +37,14 @@ for (let batch = 0; batch < 64; batch++) {
         for (let j = 0; j < points.length; j += 8) {
           assert(Number.isFinite(points[j] + points[j + 1] + points[j + 2]));
           kinds.add((words[i + 4 + j + 7] >>> 16) & 255);
+        }
+        // The mountains need continuous land between the small near
+        // tiles and the outer ridge, even where trees hide it.
+        if (words[i + 2] === 256) {
+          const rings = new Set();
+          for (let j = 0; j < points.length; j += 8)
+            rings.add(Math.floor(Math.max(Math.abs(points[j]), Math.abs(points[j + 2])) / 80));
+          for (let band = 0; band < 18; band++) assert(rings.has(band));
         }
         // Steering geometry includes both gloves, curled fingers and sleeves.
         if (words[i + 2] === 269) assert(kinds.has(8) && kinds.has(9) && kinds.has(10));
@@ -173,7 +181,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   }
   assert.equal(models.length, 6 * 7 * 24);
   assert(models.every(Number.isFinite));
-  assert.equal(lights.length, 48);
+  assert.equal(lights.length, 96);
+  assert(lights.every(Number.isFinite));
   const choice = cues[10];
   assert.equal(cues[11], [7600, 6500, 6400, 6200, 6800, 4800][choice]);
   assert.equal(cues[12], choice === 0 ? 1 : -1);
@@ -188,6 +197,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
     assert.deepEqual(lights.subarray(4 * car, 4 * car + 3), loc(0));
     assert.deepEqual(lights.subarray(24 + 4 * car, 27 + 4 * car), dir);
     assert(Math.abs(lights[27 + 4 * car] * 2 - lengths[id]) < 0.0002);
+    const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
+    assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
+    assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.641, 0.574, 0.756][id]) < 0.0001);
+    assert(Math.abs(tailUp - [0.755, 0.725, 0.731, 0.679, 0.73, 0.667][id]) < 0.0001);
+    assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
   }
   assert.equal(audio.length, samples * 2);
   assert(audio.every((v) => Math.abs(v) < 1));

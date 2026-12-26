@@ -8,6 +8,8 @@ import common from "./drive/shaders/common.glsl?raw";
 import down from "./drive/shaders/down.frag?raw";
 import flatFragment from "./drive/shaders/flat.frag?raw";
 import flatVertex from "./drive/shaders/flat.vert?raw";
+import lampVertex from "./drive/shaders/lamp.vert?raw";
+import lampFragment from "./drive/shaders/lamp.frag?raw";
 import light from "./drive/shaders/light.frag?raw";
 import meter from "./drive/shaders/meter.frag?raw";
 import mist from "./drive/shaders/mist.frag?raw";
@@ -303,7 +305,7 @@ class Painter {
   #meshes = new Map<number, Mesh>();
   #herds = new Map<number, Herd>();
   #block: WebGLBuffer;
-  #blockData = new Float32Array(236);
+  #blockData = new Float32Array(284);
   #models = new Float32Array();
   #condition = new Float32Array(24);
   #seat = 1;
@@ -1263,10 +1265,10 @@ class Painter {
         value -
         (this.#blockData[172 + i] ?? 0) -
         (forward[i] ?? 0) * ((forward[3] ?? 0) - 0.72) -
-        (i === 1 ? 0.76 : 0);
+        (i === 1 ? (this.#blockData[221] ?? 0.76) : 0);
     });
     const beam = times(lamp, offset);
-    this.#blockData.set(beam, 220);
+    this.#blockData.set(beam, 268);
     const mood = [head[19] ?? 1, 6, head[23] ?? 0.5, head[27] ?? 0.1];
     const about = {
       lens,
@@ -1365,6 +1367,11 @@ class Painter {
     gl.uniform3fv(puffs.at("right"), right);
     gl.uniform3fv(puffs.at("up"), upward);
     this.#drawLoose("puffs", puffs, gl.TRIANGLE_STRIP, true);
+    const bulbs = this.#program("lamps", lampVertex, lampFragment);
+    gl.useProgram(bulbs.program);
+    gl.bindVertexArray(this.#empty);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 6 * 4);
     gl.disable(gl.BLEND);
 
     this.#pass(air, "mist", mist);

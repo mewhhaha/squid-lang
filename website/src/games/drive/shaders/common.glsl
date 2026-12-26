@@ -22,6 +22,8 @@ layout(std140) uniform Frame {
   vec4 glow[9];     // light from the whole sky, as nine harmonics
   vec4 cars[6];     // centre between axles, braking
   vec4 heading[6];  // direction, distance to nose
+  vec4 lamps[6];    // half spacing and height for the head and tail lamps
+  vec4 axles[6];    // half wheelbase, half front/rear track, tyre width
   mat4 beam_lens;
 };
 

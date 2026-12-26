@@ -51,7 +51,7 @@ void main() {
     vec3 off = delta-axis*z;
     float back = max(0.0,-z-heading[i].w);
     if (z>heading[i].w) {
-      vec2 extent = vec2((length(off.xz)-0.58)/(0.52+z*0.32),(off.y-0.64+z*0.034)/(0.21+z*0.112));
+      vec2 extent = vec2((length(off.xz)-lamps[i].x)/(0.52+z*0.32),(off.y-lamps[i].y+z*0.034)/(0.21+z*0.112));
       light += vec3(1.0,0.74,0.45)*exp(-dot(extent,extent)) * 12.0/(13.0+d2);
     } else if (z < -heading[i].w+0.48) {
       light += vec3(1.0,0.039,0.018) * (0.058+0.32*cars[i].w)/(0.37 + back*back + dot(off,off));

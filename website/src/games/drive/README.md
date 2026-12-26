@@ -111,6 +111,16 @@ a cap height of 88 and a distance range of 10 pixels on either side.
 [pictures.sq](pictures.sq) draws the segmented lettering for the trip computer
 and the car badges.
 
+## Light in the valley
+
+The mountain mesh runs under the near tiles to close the valley in long
+downhill views. The local light origins come from the same measurements in
+[body.sq](body.sq) as the headlamps and tail lenses. [light.frag](shaders/light.frag)
+uses the distance from a wet surface's reflection ray to each bulb to
+spread its reflection across rough gravel. The same lamp positions light
+airborne water and mist. Five depth samples across a lens control how
+much of its halo is visible around an obstruction.
+
 ## Wet glass and sound
 
 [rain.sq](rain.sq) moves droplets on the windscreen. Small beads stay pinned,

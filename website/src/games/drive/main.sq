@@ -39,7 +39,7 @@ const the_instruments: U32 = 10
 const the_water: U32 = 13    // wiper angle, then one quad per drop
 const the_cues: U32 = 12     // the mixer's driveline and surface readings
 const the_condition: U32 = 14  // steering, dirt on left and right, lateral acceleration
-const the_lights: U32 = 11   // six centres with brake, six headings with half length
+const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
 
 // Programs, and the passes something is drawn in.
 const solid: U32 = 0
@@ -231,7 +231,7 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self lake (land.pond ())
     out := send_shape self stands (trackside.all state.road state.hills)
   else if n == 6:
-    out := send_shape self peaks (land.mountains ())
+    out := send_shape self peaks (land.mountains state.hills)
     // Camera-space mesh IDs shared with drive.ts.
     out := send_shape self 268 (cabin.fascia ())
     out := send_shape self 269 (cabin.wheel ())
@@ -995,7 +995,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       models := self.push (F32.to_bits (if steady then at before (i * 12 + k) else at state.poses (i * 12 + k)))
   out := parcel self the_models models
   // Local lights use the same positions and axes as the car meshes.
-  let lamps: #[F32] = Array.with_capacity 48
+  let lamps: #[F32] = Array.with_capacity 96
   for i in 0..state.cars.length:
     let k = i * 7 * 12 + 9
     let brake = if state.cars[i].brake > 0.05 and state.mode != $Lights and state.mode != $Garage then 1.0 else 0.0
@@ -1003,6 +1003,11 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for i in 0..state.cars.length:
     let k = i * 7 * 12 + 6
     lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), state.cars[i].chassis.length * 0.5]
+  for car in state.cars:
+    lamps := self.extend (body.lamps car.chassis)
+  for car in state.cars:
+    let chassis = car.chassis
+    lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
   out := parcel self the_lights (numbers lamps)
   let condition: #[F32] = Array.with_capacity 24
   for car in state.cars:
