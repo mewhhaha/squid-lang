@@ -408,7 +408,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
     assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.641, 0.574, 0.756][id]) < 0.0001);
-    assert(Math.abs(tailUp - [0.755, 0.725, 0.731, 0.679, 0.73, 0.667][id]) < 0.0001);
+    const braking = lights[4 * car + 3];
+    assert(braking === 1 || braking === 0);
+    const heights = [0.755, 0.725, 0.731, 0.679, 0.73, braking ? 0.632 : 0.706];
+    assert(Math.abs(tailUp - heights[id]) < 0.0001);
     assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
   }
   if (compare) {
@@ -444,6 +447,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     rpm: head[30],
     speed: head[31],
     lights: head[39],
+    tailHeight: lights[51],
     models,
     condition,
     overlay,
@@ -604,6 +608,15 @@ for (let i = 0; i < moving.models.length; i += 24) {
 assert.equal(late(32, 0.1).cockpit, 0);
 assert.equal(late(32, 0.1).cockpit, 0);
 assert.equal(late(32, 0.1).cockpit, 1);
+// The 601 has separate running and brake bulbs. Even the light sent
+// to the renderer must move when the brake pedal is pressed.
+late(1024);
+late(4096 << 5);
+late(64);
+for (let i = 0; i < 40; i++) late();
+assert(Math.abs(late().tailHeight - 0.706) < 0.0001);
+assert(Math.abs(frame(8).tailHeight - 0.632) < 0.0001);
+assert(Math.abs(frame(4).tailHeight - 0.706) < 0.0001);
 console.log(
   "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
 );
