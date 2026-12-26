@@ -18469,7 +18469,7 @@ recursive fn skippableThreshLet(
     if n.tag == core::Tag.constant || localRef(m, id) != 0 { return true; }
     let read, element, _ = matchThreshElemAccess(g, f, m, id, iter_b, loop_id, lbs, lexprs, llen);
     if read { return element.start == tested.start && element.ty == tested.ty; }
-    if !isScalarOrAssocOp(n) || !isSafeNonTrappingOp(n.op) { return false; }
+    if !isScalarOrAssocOp(n) || !core::isSafeNonTrappingOp(n.op) { return false; }
     // An operator with an operand of any other type may call a function.
     for operand in [n.a, n.b] {
         if operand == 0 { continue; }

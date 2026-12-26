@@ -3494,15 +3494,6 @@ fn loadElementAtOffset(g: Generator&, f: Fn&, addr: u32, offset: u32, ty: Ty, id
     }
     return loadElement(g, f, addr, offset, ty, id);
 }
-fn isSafeNonTrappingOp(op_: core::Op) -> bool {
-    match op_ {
-        add, sub, mul, equal, not_equal, less, less_equal, greater, greater_equal,
-        bit_and, bit_or, bit_xor, shift_left, shift_right, shift_right_signed,
-        and_, or_, neg, abs, ceil, floor, trunc, sqrt, convert_u32_f32, convert_i32_f32,
-        min, max, bit_not, bit_andnot, not_ => { return true; },
-        _ => { return false; },
-    }
-}
 recursive fn isPureNonTrappingConst(g: const Generator&, unit: u32, id: u32, budget: i64&, depth: i64) -> bool {
     if id == 0 { return true; }
     if depth > 12 || budget <= 0 { return false; }
@@ -3527,7 +3518,7 @@ recursive fn isPureNonTrappingConst(g: const Generator&, unit: u32, id: u32, bud
             return true;
         },
         scalar => {
-            if !isSafeNonTrappingOp(n.op) { return false; }
+            if !core::isSafeNonTrappingOp(n.op) { return false; }
             budget -= 1;
             if !isPureNonTrappingConst(g, unit, n.a, budget, depth + 1) { return false; }
             return isPureNonTrappingConst(g, unit, n.b, budget, depth + 1);
