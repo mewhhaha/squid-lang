@@ -90,6 +90,27 @@ export function Game({ game }: { game: GameInfo }) {
     sessionRef.current?.then((session) => session.setRunning(running)).catch(() => {});
   }, [load, running, seen, still]);
 
+  // The thumb controls appear after the first frame and can run
+  // below a short viewport. Bring them into view once on play and
+  // when turning a phone sideways. Leave normal page scrolling alone.
+  useEffect(() => {
+    const cabinet = gameRef.current;
+    if (kind !== "road" || !begun || resting || status !== "ready" || !cabinet) return;
+    const landscape = window.matchMedia("(pointer: coarse) and (orientation: landscape)");
+    const fit = () => {
+      if (!landscape.matches || document.fullscreenElement) return;
+      const bounds = cabinet.getBoundingClientRect();
+      if (bounds.top < 0 || bounds.bottom > window.innerHeight)
+        window.scrollBy({
+          top: bounds.top + (bounds.height - window.innerHeight) * 0.5,
+          behavior: "instant",
+        });
+    };
+    fit();
+    landscape.addEventListener("change", fit);
+    return () => landscape.removeEventListener("change", fit);
+  }, [begun, kind, resting, status]);
+
   const mute = (next: boolean) => {
     mutedRef.current = next;
     setMuted(next);

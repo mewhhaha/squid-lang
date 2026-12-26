@@ -486,7 +486,7 @@ func engine (id: U32): &[U8] => case id of
 
 func track_width (w: F32) -> (s: F32): F32 => (w - 336.0 * s) / U32.to_f32 fleet.count
 
-// Zero misses, 1–6 choose a car, 7 starts, 8 and 9 toggle the
+// Zero misses, 1–6 choose a car, 7 starts, 8 to 10 toggle the
 // gearbox, aids and class. Keep the hit areas in the same HUD coordinates.
 pub func pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
   let s = min (h / 720.0) (w / 1050.0)

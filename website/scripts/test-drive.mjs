@@ -242,6 +242,34 @@ const meshes = new Set([
 const vegetation = new Set();
 const species = new Set();
 const bladeTips = new Float32Array(12);
+// A pose and its reflection both use the same local light origins.
+// Check them against the actual lit triangles, including the 601's
+// separate stop bulbs and the Trueno's raised headlamps.
+const lenses = new Map();
+const checkedLamps = new Set();
+function lensFaces(points, indices) {
+  const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const lit = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const type = traits[8 * indices[i] + 7] >>> 16,
+      kind = type & 255;
+    if (kind !== 21 && !(kind === 11 && type >>> 8 > 178)) continue;
+    const project = (n) => [points[8 * n], points[8 * n + 1]];
+    lit.push([kind, project(indices[i]), project(indices[i + 1]), project(indices[i + 2])]);
+  }
+  return (lamp, x, y) => {
+    const side = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+    return lit.some(([kind, a, b, c]) => {
+      if (kind !== lamp) return false;
+      const u = side(a, b),
+        v = side(b, c),
+        w = side(c, a);
+      return (
+        Math.abs(u + v + w) > 1e-10 && (Math.min(u, v, w) >= -1e-7 || Math.max(u, v, w) <= 1e-7)
+      );
+    });
+  };
+}
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
 
@@ -527,6 +555,7 @@ for (let batch = 0; batch < 64; batch++) {
         const car = words[i + 2] - 272;
         if (car >= 0 && car < lengths.length) {
           checkPanelRims(points, indices, lengths[car]);
+          lenses.set(car, lensFaces(points, indices));
           windowFrames.set(car, frameEdges(points, indices));
         }
         if (name >= 284 && name < 290) checkSideGlass(name - 284, points, indices);
@@ -1006,8 +1035,17 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.641, 0.574, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking === 1 || braking === 0);
-    const heights = [0.755, 0.725, 0.731, 0.679, 0.73, braking ? 0.632 : 0.706];
+    const heights = [0.665, 0.725, 0.731, 0.679, 0.73, braking ? 0.632 : 0.706];
     assert(Math.abs(tailUp - heights[id]) < 0.0001);
+    const key = 2 * id + braking;
+    if (!checkedLamps.has(key)) {
+      const covers = lenses.get(id);
+      for (const side of [-1, 1]) {
+        assert(covers(21, side * lampsOut, lampsUp), "headlight outside lens " + id);
+        assert(covers(11, side * tailOut, tailUp), "tail light outside lens " + id);
+      }
+      checkedLamps.add(key);
+    }
     assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
   }
   if (compare) {

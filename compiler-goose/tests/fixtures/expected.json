@@ -3434,11 +3434,11 @@
      "syntax_nodes": 721,
      "type_nodes": 1741,
      "type_versions": 305,
-     "wasm_bytes": 16734
+     "wasm_bytes": 16703
     }
    ],
-   "wasm_bytes": 16734,
-   "wasm_sha256": "e9086c8c787db72cb56f7f0cf7316985b67047a017286081d208ceec4992b5ce"
+   "wasm_bytes": 16703,
+   "wasm_sha256": "6f0b8c10ebdc0805e5932e77fa6fbf583eeffd6a10576a75f275969fb2c274e1"
   },
   "direct/unused_generic_fields.sq": {
    "exit": 0,
@@ -8515,11 +8515,11 @@
      "syntax_nodes": 34998,
      "type_nodes": 2652,
      "type_versions": 212,
-     "wasm_bytes": 21194
+     "wasm_bytes": 21138
     }
    ],
-   "wasm_bytes": 21194,
-   "wasm_sha256": "db6f8498e33127315860e20fae297701e7031b687d8f7b03fbe1a8560ebc05ff"
+   "wasm_bytes": 21138,
+   "wasm_sha256": "486f9b410c4d0d103a56bd031e7373d5adea099e61fbedc09773358e917c75df"
   },
   "stream_bitmap_borrow.sq": {
    "exit": 1,
