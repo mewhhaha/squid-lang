@@ -90,6 +90,12 @@ struct Fact {
     grow_owner: u32 = 0,
     grow_prev: u32 = 0,
     grow_min: u32 = 0,
+    // Conditional guard implication: when `cond_node` has value `cond_truth`,
+    // `implied_guard` holds with value `implied_truth` (e.g. `!(A and B)` => `A -> !B`).
+    cond_node: u32 = 0,
+    cond_truth: bool = false,
+    implied_guard: u32 = 0,
+    implied_truth: bool = false,
 }
 
 fn lastOwnerInvalidation(m: const Module&, definitions: const u32[:], owner_binding: u32, facts: const Fact[:]) -> i64 {
@@ -1705,6 +1711,16 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
             collectGuardFacts(units, m, definitions, n.b, yes, out, count, depth + 1);
         } else if depth < 4 {
             commonBounds(units, m, definitions, n.a, yes, n.b, yes, out, count, depth + 1);
+            let c_truth = !yes;
+            let i_truth = yes;
+            if count < out.len {
+                out[count] = Fact { owner: 0, index: 0, cond_node: n.a, cond_truth: c_truth, implied_guard: n.b, implied_truth: i_truth, .. };
+                count++;
+            }
+            if count < out.len {
+                out[count] = Fact { owner: 0, index: 0, cond_node: n.b, cond_truth: c_truth, implied_guard: n.a, implied_truth: i_truth, .. };
+                count++;
+            }
         }
         return;
     }
@@ -1732,6 +1748,50 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
     if fact.comparison != core::Op.none && count < out.len {
         out[count] = fact;
         count++;
+    }
+}
+
+fn implicationOwnerInvalidated(units: const Module[:], m: const Module&, definitions: const u32[:],
+                               guard_id: u32, after_facts: const Fact[:]) -> bool {
+    if after_facts.len == 0 { return false; }
+    var any_inv = false;
+    for &f in after_facts { if f.invalidated != 0 { any_inv = true; break; } }
+    if !any_inv { return false; }
+    let g = guardFact(units, m, definitions, guard_id, false);
+    if g.comparison != core::Op.none {
+        let lo = lengthOwner(units, m, origin(m, definitions, g.left));
+        if lo != 0 && lastOwnerInvalidation(m, definitions, lo, after_facts) >= 0 { return true; }
+        let ro = lengthOwner(units, m, origin(m, definitions, g.right));
+        if ro != 0 && lastOwnerInvalidation(m, definitions, ro, after_facts) >= 0 { return true; }
+        return false;
+    }
+    // Conservatively drop complex compound implications across an invalidation.
+    return true;
+}
+
+fn collectImpliedFacts(units: const Module[:], m: const Module&, definitions: const u32[:],
+                       cond_id: u32, truth: bool, facts: const Fact[:], out: Fact[:], count: i64&) {
+    if cond_id == 0 || count >= out.len { return; }
+    var cur = cond_id;
+    var want = truth;
+    for _ in 0..4 {
+        let inner, is_not = isBoolNotCall(units, m, cur);
+        if is_not { cur = inner; want = !want; continue; }
+        break;
+    }
+    for fi in 0..facts.len {
+        if count >= out.len { break; }
+        let f = facts[fi];
+        if f.cond_node == 0 || f.cond_truth != want { continue; }
+        var matched = sameTerm(units, m, definitions, f.cond_node, cur);
+        if !matched {
+            let fb = local(m, f.cond_node);
+            let cb = local(m, cur);
+            if fb != 0 && fb == cb { matched = true; }
+        }
+        if !matched { continue; }
+        if implicationOwnerInvalidated(units, m, definitions, f.implied_guard, facts[fi + 1..]) { continue; }
+        collectGuardFacts(units, m, definitions, f.implied_guard, f.implied_truth, out, count, 1);
     }
 }
 
@@ -9615,6 +9675,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             var added: Fact[16] = [Fact {0, 0, ..}; 16];
             var count: i64 = 0;
             collectGuardFacts(units, m, definitions, n.a, n.op == core::Op.and_, added[..], count);
+            collectImpliedFacts(units, m, definitions, n.a, n.op == core::Op.and_, facts[..], added[..], count);
             let saved = facts.len;
             addEvidence(pass, m, definitions, facts, added[..count]);
             let res = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.b), facts, depth + 1);
@@ -9630,6 +9691,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 var added: Fact[16] = [Fact {0, 0, ..}; 16];
                 var count: i64 = 0;
                 collectGuardFacts(units, m, definitions, n.a, branch == 0, added[..], count);
+                collectImpliedFacts(units, m, definitions, n.a, branch == 0, facts[..], added[..], count);
                 if branch == 1 && m.node(n.a).tag == core::Tag.logical && count < added.len {
                     for &fact in facts[..] {
                         if fact.else_branch == id {
@@ -9680,6 +9742,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                 if arm.guard_ != 0 {
                     count = 0;
                     collectGuardFacts(units, m, definitions, arm.guard_, true, added[..], count);
+                    collectImpliedFacts(units, m, definitions, arm.guard_, true, facts[..], added[..], count);
                     addEvidence(pass, m, definitions, facts, added[..count]);
                 }
                 let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, arm.body), facts, depth + 1);

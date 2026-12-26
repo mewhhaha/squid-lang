@@ -807,13 +807,16 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
             if is_simd { return if is_unsigned_dom { clampToInterval(sr, unknown) } else { sr }; }
         }
         if !isUnsignedTypeIn(defining.types, defining.typeOf(result)) { return unknown; }
-        var arguments = ArgumentRanges { len: parameters.len, .. };
+        var arguments = ArgumentRanges { len: 0, .. };
         for param, index in parameters {
             if !isUnsignedTypeIn(defining.types, param.ty) || !isUnsignedTypeIn(m.types, m.typeOf(cargs[index])) {
-                return unknown;
+                continue;
             }
             let value = numberRangeImpl(units, m, definitions, cargs[index], facts, substitutions, budget, extra);
-            arguments.items[index] = ArgumentRange {param.binding, value};
+            if arguments.len < arguments.items.len {
+                arguments.items[arguments.len] = ArgumentRange {param.binding, value};
+                arguments.len += 1;
+            }
         }
         let res = numberRangeImpl(units, defining, [], result, [], arguments, budget);
         return if is_unsigned_dom { clampToInterval(res, unknown) } else { res };

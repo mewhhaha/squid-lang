@@ -101,7 +101,7 @@ struct GuardMove { arm: i64, binding: u32, fact: Fact }
 struct Loan { holder: u32, source: u32, start: u32, len: u32, fact: Fact, kills: u32, live: bool, access: u32 = 0 }
 // A local a closure captured for the length of one call: its fact before,
 // and how often it had changed once the closure was made.
-struct Captured { binding: u32, fact: Fact, stamp: u32, scalar_loop: bool = false }
+struct Captured { binding: u32, fact: Fact, stamp: u32, scalar_loop: bool = false, kills: u32 = 0, field_len: u8 = 0, fields: u32[8] = [0; 8] }
 // An expression's result: the fact of a fresh value, or the version whose
 // storage it may alias. `exits` means control only leaves the function.
 // `shell_slot` (>= 0) marks the tuple slot of a 2-tuple result that retains
@@ -5208,10 +5208,32 @@ fn operationKeepsViews(self_: Analyzer&, m: const Module&, label: effects::Label
 // A summary can only change a call whose result might borrow an argument.
 // Scan its local callee once. If that answer can depend on another local
 // call, solve the module in declaration order, including recursive groups.
+fn pureParamReadChain(m: const Module&, node: u32, pbindings: const u32[:]) -> u32 {
+    var cur = node;
+    var steps: i64 = 0;
+    while steps < 16 && cur != 0 && cur < m.nodes.len {
+        let cn = m.node(cur);
+        if cn.tag == core::Tag.reference { return paramBitOfRef(m, cur, pbindings); }
+        if cn.tag == core::Tag.project && m.dispatchSignature(cur) == 0 {
+            cur = cn.a;
+            steps += 1;
+            continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+fn importedNonEscaping(m: const Module&, binding: u32, count: i64) -> u32 {
+    if binding == 0 || binding >= m.bindings.len { return 0; }
+    let cp = m.binding(binding).capability_parameters;
+    if cp.non_escaping_arity != 0 && count >= (cp.non_escaping_arity as i64) { return cp.non_escaping_inputs; }
+    return 0;
+}
 fn nonEscaping(self_: Analyzer&, m: const Module&, binding: u32, count: i64) -> u32 {
     if binding == 0 || binding >= self_.non_escaping_arity.len { return 0; }
     let arity = self_.non_escaping_arity[binding];
-    if arity == 0 || count < arity as i64 { return 0; }
+    if arity == 0 { return importedNonEscaping(m, binding, count); }
+    if count < arity as i64 { return 0; }
     if self_.non_escaping_params.len == 0 {
         self_.non_escaping_params.resize(m.bindings.len, 0);
         self_.non_escaping_known.resize(m.bindings.len, false);
@@ -5317,11 +5339,58 @@ recursive fn paramNonEscapingMask(
         }
         return mask;
     }
+    if n.tag == core::Tag.project {
+        if n.ty != 0 && !holds(self_, m, n.ty) && !openType(self_, m, n.ty) {
+            let dsig = m.dispatchSignature(id);
+            if dsig == 0 && pureParamReadChain(m, id, pbindings) != 0 {
+                return mask;
+            }
+            if dsig != 0 && pureParamReadChain(m, n.a, pbindings) != 0 {
+                let callee = calleeBinding(self_, m, id);
+                if callee == 0 || (importedNonEscaping(m, callee, 1) & 1) != 0 ||
+                    (callee < self_.non_escaping_params.len && self_.non_escaping_arity[callee] == 1 && (self_.non_escaping_params[callee] & 1) != 0) ||
+                    arrowsHaveNoConcreteEffects(m, dsig, 1, true) {
+                    return mask;
+                }
+            }
+        }
+    }
+    if n.tag == core::Tag.associated {
+        if n.ty != 0 && !holds(self_, m, n.ty) && !openType(self_, m, n.ty) {
+            if n.a != 0 && pureParamReadChain(m, n.a, pbindings) == 0 {
+                mask = paramNonEscapingMask(self_, m, n.a, pbindings, mask, depth + 1, false, saw_local_call);
+                if mask == 0 { return 0; }
+            }
+            if n.b != 0 && pureParamReadChain(m, n.b, pbindings) == 0 {
+                mask = paramNonEscapingMask(self_, m, n.b, pbindings, mask, depth + 1, false, saw_local_call);
+                if mask == 0 { return 0; }
+            }
+            return mask;
+        }
+    }
+    if n.tag == core::Tag.array_op {
+        let aop = m.arrayOperation(id);
+        let safe_first = aop == collections::Op.length ||
+            ((aop == collections::Op.get || aop == collections::Op.simd_load || aop == collections::Op.simd_load_u8x16 ||
+                aop == collections::Op.simd_load_f64x2 || aop == collections::Op.simd_load_u16x8 ||
+                aop == collections::Op.simd_load_u64x2 || aop == collections::Op.load_u32_le ||
+                aop == collections::Op.load_u64_le) && n.ty != 0 && !holds(self_, m, n.ty) && !openType(self_, m, n.ty));
+        if safe_first {
+            for child, at in m.children(id) {
+                if at == 0 && pureParamReadChain(m, child, pbindings) != 0 { continue; }
+                mask = paramNonEscapingMask(self_, m, child, pbindings, mask, depth + 1, false, saw_local_call);
+                if mask == 0 { return 0; }
+            }
+            return mask;
+        }
+    }
     if n.tag == core::Tag.storage {
         let op, err = ops::opFromCode(n.c);
-        let safe_first = err == err::Error.none && ((discarded && op == ops::Op.push) || op == ops::Op.truncate || op == ops::Op.length);
+        let safe_read = op == ops::Op.read && n.ty != 0 && !holds(self_, m, n.ty) && !openType(self_, m, n.ty);
+        let safe_first = err == err::Error.none && ((discarded && op == ops::Op.push) || op == ops::Op.truncate || op == ops::Op.length || safe_read);
+        let allow_chain = err == err::Error.none && (op == ops::Op.length || safe_read);
         for child, at in m.children(id) {
-            if at == 0 && safe_first && paramBitOfRef(m, child, pbindings) != 0 { continue; }
+            if at == 0 && safe_first && (paramBitOfRef(m, child, pbindings) != 0 || (allow_chain && pureParamReadChain(m, child, pbindings) != 0)) { continue; }
             mask = paramNonEscapingMask(self_, m, child, pbindings, mask, depth + 1, false, saw_local_call);
             if mask == 0 { return 0; }
         }
@@ -5335,6 +5404,8 @@ recursive fn paramNonEscapingMask(
         if callee != 0 && callee < self_.non_escaping_params.len && self_.non_escaping_arity[callee] != 0 && args.len >= (self_.non_escaping_arity[callee] as i64) {
             callee_mask = self_.non_escaping_params[callee];
             saw_local_call = true;
+        } else if callee != 0 && callee < self_.non_escaping_arity.len && self_.non_escaping_arity[callee] == 0 {
+            callee_mask = importedNonEscaping(m, callee, args.len);
         }
         var has_closure = false;
         for arg in args { if m.node(arg).tag == core::Tag.closure { has_closure = true; break; } }
@@ -5374,6 +5445,8 @@ recursive fn paramNonEscapingMask(
         if callee != 0 && callee < self_.non_escaping_params.len && self_.non_escaping_arity[callee] != 0 && (given + offset) >= (self_.non_escaping_arity[callee] as i64) {
             callee_mask = self_.non_escaping_params[callee];
             saw_local_call = true;
+        } else if callee != 0 && callee < self_.non_escaping_arity.len && self_.non_escaping_arity[callee] == 0 {
+            callee_mask = importedNonEscaping(m, callee, given + offset);
         }
         if head_tag == core::Tag.project {
             if !((callee_mask & 1) != 0 && paramBitOfRef(m, recv, pbindings) != 0) {
@@ -6759,8 +6832,15 @@ fn held(self_: Analyzer&, m: const Module&, child: u32, value: Value, lends_to: 
     }
     if brief && local(self_, value.origin) && self_.facts[value.origin] != spent {
         let fact = self_.facts[value.origin];
+        let target, found = place(self_, m, child);
+        if found && target.binding == value.origin && target.len != 0 && target.len <= 8 {
+            let part = partFact(self_, fact, target.fields[..target.len]);
+            set(self_, value.origin, replace(self_, fact, target.fields[..target.len], none));
+            self_.briefs.push(Captured { binding: value.origin, fact: part, stamp: self_.touch[value.origin], kills: self_.kills[value.origin], field_len: target.len as! u8, fields: target.fields, .. });
+            return;
+        }
         set(self_, value.origin, none);
-        self_.briefs.push(Captured { binding: value.origin, fact: fact, stamp: self_.touch[value.origin], .. });
+        self_.briefs.push(Captured { binding: value.origin, fact: fact, stamp: self_.touch[value.origin], kills: self_.kills[value.origin], .. });
         return;
     }
     escape(self_, value);
@@ -6777,7 +6857,18 @@ fn restoreBriefs(self_: Analyzer&, base: i64) {
     while at > base {
         at -= 1;
         let entry = self_.briefs[at];
-        if !self_.kept[entry.binding] && self_.touch[entry.binding] == entry.stamp && self_.facts[entry.binding] != spent { set(self_, entry.binding, entry.fact); }
+        if self_.kept[entry.binding] || self_.facts[entry.binding] == spent { continue; }
+        if entry.field_len != 0 {
+            if self_.kills[entry.binding] == entry.kills {
+                let path = entry.fields[..(entry.field_len as i64)];
+                let cur = self_.facts[entry.binding];
+                if partFact(self_, cur, path) == none {
+                    set(self_, entry.binding, replace(self_, cur, path, entry.fact));
+                }
+            }
+        } else if self_.touch[entry.binding] == entry.stamp {
+            set(self_, entry.binding, entry.fact);
+        }
     }
 }
 // A one-field write proves this is a physical field, even when the
@@ -10076,18 +10167,20 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         if local(self_, source.origin) && self_.facts[source.origin] != spent {
             let fact = self_.facts[source.origin];
             var weakened: Fact = none;
-            if !aliasing {
-                let target, found = place(self_, m, info.first);
-                if found && target.binding == source.origin && target.len != 0 {
-                    let part = partFact(self_, fact, target.fields[..target.len]);
-                    var borrowed = none;
-                    if unique(part) && loan != none {
-                        source_place = target;
-                        source_fact = part;
-                        borrowed = loan;
-                    }
-                    weakened = replace(self_, fact, target.fields[..target.len], borrowed);
+            var field_target = Place { .. };
+            var has_field_target = false;
+            let target, found = place(self_, m, info.first);
+            if found && target.binding == source.origin && target.len != 0 && target.len <= 8 {
+                let part = partFact(self_, fact, target.fields[..target.len]);
+                var borrowed = none;
+                if unique(part) && loan != none {
+                    source_place = target;
+                    source_fact = part;
+                    borrowed = loan;
                 }
+                weakened = replace(self_, fact, target.fields[..target.len], borrowed);
+                field_target = target;
+                has_field_target = true;
             }
             // For a named field borrow, the loop reads the alias but
             // carries its owner. Track the field through the same joins as
@@ -10110,7 +10203,12 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
                 }
             }
             set(self_, source.origin, weakened);
-            self_.briefs.push(Captured { binding: source.origin, fact: fact, stamp: self_.touch[source.origin], scalar_loop: !aliasing });
+            if has_field_target && aliasing {
+                let part = partFact(self_, fact, field_target.fields[..field_target.len]);
+                self_.briefs.push(Captured { binding: source.origin, fact: part, stamp: self_.touch[source.origin], scalar_loop: false, kills: self_.kills[source.origin], field_len: field_target.len as! u8, fields: field_target.fields });
+            } else {
+                self_.briefs.push(Captured { binding: source.origin, fact: fact, stamp: self_.touch[source.origin], scalar_loop: !aliasing, kills: self_.kills[source.origin], .. });
+            }
         } else if !aliasing {
             iterated = source.origin;
         } else {
@@ -10232,17 +10330,32 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
         }
     }
     // An element can leave the loop only in a carry, and a carry that is
-    // its own all the way down holds none.
+    // its own all the way down holds none. Check before restoring `source_place`
+    // (temporarily restoring `loan` on the iterated field itself so sibling-only
+    // mutation does not look like an escaped element).
     var kept = false;
+    if aliasing {
+        for carry, at in carries {
+            if carry.outgoing < m.bindings.len {
+                var chk = meet(self_, self_.loop_facts[assumed + at], self_.loop_facts[outgoing + at]);
+                if source_place.binding != 0 && carry.incoming == source_place.binding {
+                    let path = if named_loan >= 0 { loanPath(self_, self_.loans[named_loan]) } else { source_place.fields[..source_place.len] };
+                    if partFact(self_, chk, path) == loan { chk = replace(self_, chk, path, source_fact); }
+                }
+                let ty = m.bindings[carry.outgoing].ty;
+                if holds(self_, m, ty) && !ownedAs(self_, m, chk, ty, 0) { kept = true; break; }
+            }
+        }
+    }
     for carry, at in carries {
         var met = meet(self_, self_.loop_facts[assumed + at], self_.loop_facts[outgoing + at]);
         // Keep the field shared throughout the loop. Restore only that
-        // field on the outgoing version, leaving all sibling facts intact.
+        // field on the outgoing version (when no element escaped), leaving all sibling facts intact.
         if source_place.binding != 0 && carry.incoming == source_place.binding {
             let path = if named_loan >= 0 { loanPath(self_, self_.loans[named_loan]) } else { source_place.fields[..source_place.len] };
             if partFact(self_, met, path) == loan {
-                met = replace(self_, met, path, source_fact);
-                if named_loan >= 0 && self_.loans[named_loan].live &&
+                met = replace(self_, met, path, if kept { none } else { source_fact });
+                if !kept && named_loan >= 0 && self_.loans[named_loan].live &&
                     self_.loans[named_loan].kills == self_.kills[carry.incoming] {
                     // Other readers of the iterated field share its
                     // lifetime across this carry, even after iteration ends.
@@ -10274,10 +10387,6 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             }
             if ct != 0 { setForkTaint(self_, carry.outgoing, maxU32(getForkTaint(self_, carry.outgoing), ct)); }
         }
-        if aliasing && carry.outgoing < m.bindings.len {
-            let ty = m.bindings[carry.outgoing].ty;
-            if holds(self_, m, ty) && !ownedAs(self_, m, met, ty, 0) { kept = true; }
-        }
     }
     self_.loop_facts.resize(incoming);
     // A temporary borrow inside the loop can advance the root's touch
@@ -10286,13 +10395,22 @@ recursive fn loop_(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     if source_place.binding != 0 {
         let current = self_.facts[source_place.binding];
         if partFact(self_, current, source_place.fields[..source_place.len]) == loan {
-            set(self_, source_place.binding, replace(self_, current, source_place.fields[..source_place.len], source_fact));
+            set(self_, source_place.binding, replace(self_, current, source_place.fields[..source_place.len], if kept { none } else { source_fact }));
         }
     }
     if !kept {
         endBriefs(self_, ends);
     } else if self_.blocks.len == 0 || info.kind != core::LoopKind.array || self_.blocks[self_.blocks.len - 1].source != info.first {
-        for at in ends..self_.briefs.len { kill(self_, self_.briefs[at].binding); }
+        for at in ends..self_.briefs.len {
+            let entry = self_.briefs[at];
+            if entry.field_len != 0 {
+                let cur = self_.facts[entry.binding];
+                let path = entry.fields[..(entry.field_len as i64)];
+                if cur != spent { set(self_, entry.binding, replace(self_, cur, path, none)); }
+            } else {
+                kill(self_, entry.binding);
+            }
+        }
         self_.briefs.resize(ends);
     }
     if indexed_update_has_root {
