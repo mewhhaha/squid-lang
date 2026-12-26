@@ -27,8 +27,10 @@ typedef void (*fn_drop)(void *);
 typedef uint32_t (*fn_imp_count)(void);
 typedef int32_t (*fn_imp_name)(uint32_t, const uint8_t **, size_t *, const uint8_t **, size_t *);
 typedef int32_t (*fn_call_export)(void *, const uint8_t *, size_t, uint64_t, uint64_t *, uint8_t *);
+typedef int32_t (*fn_get_global)(void *, const uint8_t *, size_t, uint64_t *, uint8_t *);
 typedef int32_t (*fn_call_finish)(void *, int32_t *, uint8_t *);
 typedef void (*fn_mem_data)(void *, uint8_t **, size_t *);
+typedef void (*fn_active_mem_data)(ActiveCall *, uint8_t **, size_t *);
 typedef int32_t (*fn_alloc)(void *, uint32_t, uint32_t *, uint8_t *);
 typedef int32_t (*fn_trap_msg)(uint8_t, const uint8_t **, size_t *);
 typedef int32_t (*fn_bind_ro)(void *, uint32_t, const uint8_t *, size_t);
@@ -62,6 +64,8 @@ typedef struct {
 
 typedef struct {
     int32_t par_imp_idx;
+    int32_t trace_imp_idx;
+    fn_active_mem_data active_mem_data;
     fn_pure_worker call_worker;
     uint32_t num_threads;
 #ifndef _WIN32
@@ -156,18 +160,53 @@ static void par_pool_destroy(ParHostState *st) {
 
 #endif
 
-static int32_t par_host_cb(void *user_ctx, ActiveCall *ac, uint32_t imp_idx,
-                           uint64_t tok, uint64_t arg_bits, uint64_t *ret_out) {
+static void write_scalar(FILE *stream, uint32_t cp) {
+    if ((cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) cp = 0xfffd;
+    if (cp < 0x80) {
+        fputc((int)cp, stream);
+        return;
+    }
+    if (cp < 0x800) {
+        fputc(0xc0 | (cp >> 6), stream);
+    } else {
+        if (cp < 0x10000) {
+            fputc(0xe0 | (cp >> 12), stream);
+        } else {
+            fputc(0xf0 | (cp >> 18), stream);
+            fputc(0x80 | ((cp >> 12) & 0x3f), stream);
+        }
+        fputc(0x80 | ((cp >> 6) & 0x3f), stream);
+    }
+    fputc(0x80 | (cp & 0x3f), stream);
+}
+
+static int32_t host_cb(void *user_ctx, ActiveCall *ac, uint32_t imp_idx,
+                       uint64_t tok, uint64_t arg_bits, uint64_t *ret_out) {
     (void)tok;
     ParHostState *st = (ParHostState *)user_ctx;
-    if (!st || !ac || !ac->mem || (int32_t)imp_idx != st->par_imp_idx || !st->call_worker) {
-        return 1;
+    if (!st || !ac || !st->active_mem_data) return 1;
+    uint8_t *mem = NULL;
+    size_t mlen = 0;
+    st->active_mem_data(ac, &mem, &mlen);
+    size_t offset = (uint32_t)arg_bits;
+    if (!mem || offset > mlen) return 1;
+    if ((int32_t)imp_idx == st->trace_imp_idx) {
+        size_t count = (uint32_t)(arg_bits >> 32);
+        if (count > (mlen - offset) / 4) return 1;
+        for (size_t i = 0; i < count; ++i) {
+            const uint8_t *p = mem + offset + i * 4;
+            write_scalar(stderr, p[0] | (uint32_t)p[1] << 8 |
+                                 (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24);
+        }
+        fputc('\n', stderr);
+        return ferror(stderr) != 0;
     }
-    uint32_t desc_ptr = (uint32_t)arg_bits;
+    if ((int32_t)imp_idx != st->par_imp_idx || !st->call_worker || mlen - offset < 12) return 1;
+    uint32_t desc_ptr = (uint32_t)offset;
     uint32_t slot = 0, total_len = 0, chunk_count = 0;
-    memcpy(&slot, ac->mem + desc_ptr, 4);
-    memcpy(&total_len, ac->mem + desc_ptr + 4, 4);
-    memcpy(&chunk_count, ac->mem + desc_ptr + 8, 4);
+    memcpy(&slot, mem + offset, 4);
+    memcpy(&total_len, mem + offset + 4, 4);
+    memcpy(&chunk_count, mem + offset + 8, 4);
     if (chunk_count == 0u) {
         *ret_out = 0;
         return 0;
@@ -292,6 +331,15 @@ static int32_t aot_allocate(
     return rc;
 }
 
+// wtime_aot_get_global returns the physical Wasm type alongside the bits.
+static int raw_scalar_kind(const char *kind) {
+    if (strcmp(kind, "raw_i32") == 0) return 0;
+    if (strcmp(kind, "raw_i64") == 0) return 1;
+    if (strcmp(kind, "raw_f32") == 0) return 2;
+    if (strcmp(kind, "raw_f64") == 0) return 3;
+    return -1;
+}
+
 int main(int argc, char **argv) {
     if (argc < 6) {
         fprintf(stderr, "usage: aot_runner <lib.so> <export> <arg_kind> <res_kind> <arg_val> [extra]\n");
@@ -337,6 +385,8 @@ int main(int argc, char **argv) {
     ParHostState par_state;
     memset(&par_state, 0, sizeof(par_state));
     par_state.par_imp_idx = -1;
+    par_state.trace_imp_idx = -1;
+    par_state.active_mem_data = (fn_active_mem_data)dlsym(dl, "wtime_aot_active_mem_data");
     par_state.call_worker = pure_worker;
     par_state.num_threads = resolve_par_threads();
     if (imp_count && imp_name) {
@@ -344,22 +394,20 @@ int main(int argc, char **argv) {
         for (uint32_t ii = 0; ii < nimp; ii++) {
             const uint8_t *mp = NULL, *np = NULL;
             size_t ml = 0, nl = 0;
-            if (imp_name(ii, &mp, &ml, &np, &nl) == 0 &&
-                ml == 9 && memcmp(mp, "squid:par", 9) == 0 &&
+            if (imp_name(ii, &mp, &ml, &np, &nl) != 0) continue;
+            if (ml == 9 && memcmp(mp, "squid:par", 9) == 0 &&
                 nl == 8 && memcmp(np, "dispatch", 8) == 0) {
                 par_state.par_imp_idx = (int32_t)ii;
-                break;
+            } else if (ml == 11 && memcmp(mp, "squid:debug", 11) == 0 &&
+                       nl == 12 && memcmp(np, "trace_packed", 12) == 0) {
+                par_state.trace_imp_idx = (int32_t)ii;
             }
         }
     }
 
     uint8_t trap = 0;
-    void *inst = inst_new(
-        par_state.par_imp_idx >= 0 ? (void *)&par_state : NULL,
-        par_state.par_imp_idx >= 0 ? par_host_cb : NULL,
-        0,
-        &trap
-    );
+    int callbacks = par_state.par_imp_idx >= 0 || par_state.trace_imp_idx >= 0;
+    void *inst = inst_new(callbacks ? &par_state : NULL, callbacks ? host_cb : NULL, 0, &trap);
     if (!inst) {
         fprintf(stderr, "wtime_aot_new failed (trap=%u)\n", (unsigned)trap);
         dlclose(dl);
@@ -451,7 +499,24 @@ int main(int argc, char **argv) {
     }
 
     uint64_t res = 0;
-    int32_t rc = call_export(inst, (const uint8_t *)exp_name, strlen(exp_name), arg_bits, &res, &trap);
+    int global = strcmp(arg_kind, "global") == 0;
+    int scalar = raw_scalar_kind(res_kind);
+    int32_t rc = 0;
+    if (global) {
+        fn_get_global get_global = (fn_get_global)dlsym(dl, "wtime_aot_get_global");
+        uint8_t kind = 0;
+        if (!get_global || scalar < 0 ||
+            get_global(inst, (const uint8_t *)exp_name, strlen(exp_name), &res, &kind) != 0 ||
+            kind != scalar) {
+            fprintf(stderr, "missing or incompatible AOT global '%s'\n", exp_name);
+            par_pool_destroy(&par_state);
+            inst_drop(inst);
+            dlclose(dl);
+            return 2;
+        }
+    } else {
+        rc = call_export(inst, (const uint8_t *)exp_name, strlen(exp_name), arg_bits, &res, &trap);
+    }
     if (ro_bound && unbind_ro) {
         unbind_ro(inst, 1);
         ro_bound = 0;
@@ -474,19 +539,28 @@ int main(int argc, char **argv) {
         return 3;
     }
 
-    if (strcmp(res_kind, "test_report") == 0) {
+    if (scalar >= 0) {
+        uint8_t bytes[8];
+        for (size_t i = 0; i < sizeof(bytes); ++i) bytes[i] = (uint8_t)(res >> (8 * i));
+#ifdef _WIN32
+        if (_setmode(_fileno(stdout), _O_BINARY) < 0) return 1;
+#endif
+        if (fwrite(bytes, 1, sizeof(bytes), stdout) != sizeof(bytes)) return 1;
+    } else if (strcmp(res_kind, "test_report") == 0 || strcmp(res_kind, "raw_u32_arr") == 0 ||
+               strcmp(res_kind, "raw_u8_arr") == 0) {
         uint8_t *mem = NULL;
         size_t mlen = 0;
         mem_data(inst, &mem, &mlen);
         size_t ptr = (uint32_t)res;
-        uint32_t words = 0;
+        size_t width = strcmp(res_kind, "raw_u8_arr") == 0 ? 1 : 4;
+        uint32_t count = 0;
         if (!mem || !ptr || ptr % 4 || ptr > mlen || mlen - ptr < 4) return 1;
-        memcpy(&words, mem + ptr, 4);
-        if (words > (mlen - ptr - 4) / 4) return 1;
+        memcpy(&count, mem + ptr, 4);
+        if (count > (mlen - ptr - 4) / width) return 1;
 #ifdef _WIN32
         if (_setmode(_fileno(stdout), _O_BINARY) < 0) return 1;
 #endif
-        if (fwrite(mem + ptr + 4, 4, words, stdout) != words) return 1;
+        if (fwrite(mem + ptr + 4, width, count, stdout) != count) return 1;
     } else if (strcmp(res_kind, "unit") == 0) {
         printf("()\n");
     } else if (strcmp(res_kind, "bool") == 0) {
@@ -515,10 +589,7 @@ int main(int argc, char **argv) {
         for (uint32_t i = 0; i < len; i++) {
             uint32_t cp = 0;
             memcpy(&cp, mem + ptr + 4 + i * 4, 4);
-            if (cp < 0x80) putchar((int)cp);
-            else if (cp < 0x800) { putchar((int)(0xc0 | (cp >> 6))); putchar((int)(0x80 | (cp & 0x3f))); }
-            else if (cp < 0x10000) { putchar((int)(0xe0 | (cp >> 12))); putchar((int)(0x80 | ((cp >> 6) & 0x3f))); putchar((int)(0x80 | (cp & 0x3f))); }
-            else { putchar((int)(0xf0 | (cp >> 18))); putchar((int)(0x80 | ((cp >> 12) & 0x3f))); putchar((int)(0x80 | ((cp >> 6) & 0x3f))); putchar((int)(0x80 | (cp & 0x3f))); }
+            write_scalar(stdout, cp);
         }
         putchar('\n');
     } else if (strcmp(res_kind, "u8_arr") == 0) {
@@ -553,7 +624,7 @@ int main(int argc, char **argv) {
         printf("%" PRIu64 "\n", res);
     }
 
-    if (call_finish) {
+    if (!global && call_finish) {
         int32_t leaked = 0;
         call_finish(inst, &leaked, &trap);
     }
