@@ -61,7 +61,7 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
   let out: #[F32] = Array.with_capacity (count * 2)
   let rush = min 1.0 (now.speed / 65.0)
   let shift = now.shift > 0.0 and s.shift <= 0.0
-  let load = if now.shift > 0.0 then 0.0 else now.gas
+  let load = now.gas
   if shift:
     s.impact := max self 0.34
   s.shift := now.shift
