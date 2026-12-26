@@ -206,6 +206,15 @@ vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
   return light;
 }
 
+// Quick rally rack. Read the driver's two independent grip angles
+// and finger releases from the same physics step as the steering.
+float rack(float steer) { return 9.4*steer; }
+struct Hold { float angle; float feed; };
+Hold hand_angle(vec4 grips, float side) {
+  if (side < 0.0) return Hold(grips.x,grips.z);
+  return Hold(grips.y,grips.w);
+}
+
 // Open the grip and draw the wrist back before crossing the rim.
 // The return stroke retraces this path in reverse. Both driver models
 // use the same release, even on a downshift with no intervening grip.
@@ -218,7 +227,10 @@ Reach reach_for(float t, bool columnShift) {
   float spread = smoothstep(0.0,0.175,t)*(1.0-smoothstep(columnShift ? 0.83 : 0.65,1.0,t));
   float lower = columnShift ? smoothstep(0.62,0.87,t) : smoothstep(0.69,1.0,t);
   float lift = smoothstep(0.13,0.41,t)*(1.0-lower);
-  return Reach(across, forward, spread, 113.0*lift+4.0*spread*spread);
+  // The column joint sits just outside the rim in third and fourth.
+  // Lift before extending the little finger past the pivot.
+  float away = columnShift ? 35.0*(1.0-smoothstep(0.18,0.35,t)) : 0.0;
+  return Reach(across, forward, spread, 113.0*lift+(4.0+away)*spread*spread);
 }
 
 // First and third are down on the 601. The outer pair draws the

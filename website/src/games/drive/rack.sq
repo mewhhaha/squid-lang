@@ -1,0 +1,48 @@
+// Push-pull steering. Angles are measured from each hand's normal
+// contact with the rim. Positive rotation is a left turn at the wheel.
+import { fade } from "./bits"
+
+pub const ratio: F32 = 9.4
+pub const rate: F32 = 10.8
+pub const acceleration: F32 = 192.0
+pub type Hand is data = $Hand { angle: F32, velocity: F32, open: F32 }
+pub type Grip is data = $Grip { left: Hand, right: Hand }
+const neutral: Hand = $Hand { angle: 0.0, velocity: 0.0, open: 0.0 }
+pub const resting: Grip = $Grip { left: neutral, right: neutral }
+
+// Hold a fixed point on the leather during the working stroke. Feed
+// the rim through the other hand. From ten and two the first pass
+// is short, then the strokes alternate with a little overlap.
+pub func contact (wheel: F32) -> (side: F32): (F32, F32) =>
+  let push = wheel * side > 0.0
+  let t = abs wheel
+  let start = if push then 2.26 else 1.03
+  let cycle = max 0.0 (floor ((t - start) / 2.46))
+  let x = clamp 0.0 1.0 ((t - start - 2.46 * cycle) / 1.07)
+  let y = if push then clamp 0.0 1.0 ((t - 0.24) / 0.67) else 0.0
+  let reset = 1.90*smoothstep 0.0 1.0 y + 2.46*(cycle+smoothstep 0.0 1.0 x)
+  let open = smoothstep 0.0 0.14 (max (x*(1.0-x)) (y*(1.0-y)))
+  return (wheel + (if wheel < 0.0 then reset else 0.0 - reset), open)
+
+// On a fast catch the rim can spin faster than the hands can follow.
+// Limit speed and acceleration, leaving enough room to slow to rest
+// at the new grip. A held wheel settles with both hands closed.
+func move (hand: Hand) -> (target: F32) -> (feed: F32) -> (dt: F32): Hand =>
+  let d = target - hand.angle
+  let step = acceleration * dt
+  let braking = sqrt (2.0*abs d*acceleration + step*step*0.25) - step*0.5
+  let desired = min rate braking * (if d < 0.0 then -1.0 else 1.0)
+  let v = clamp (hand.velocity-step) (hand.velocity+step) desired
+  let open = lerp feed hand.open (fade 38.0 dt)
+  return $Hand { angle: hand.angle + dt*v, velocity: v, open }
+
+pub func turn (hands: Grip) -> (steer: F32) -> (dt: F32): Grip =>
+  let wheel = steer * ratio
+  let (l,a) = contact wheel (-1.0)
+  let (r,b) = contact wheel 1.0
+  // Only release the hand which is sliding back along the rim.
+  let slip = smoothstep 0.006 0.052 (max (abs (l-hands.left.angle)) (abs (r-hands.right.angle)))
+  return $Grip {
+    left: move hands.left l (a * slip) dt,
+    right: move hands.right r (b * slip) dt,
+  }

@@ -13,6 +13,7 @@ out vec3 sunshine;
 #endif
 uniform vec4 driver;
 uniform vec3 motion;
+uniform vec4 grips;
 uniform vec4 gears; // previous gear, next gear, seconds since change, reach
 uniform bool columnShift;
 uniform vec2 cluster; // seat side, limiter rpm
@@ -48,13 +49,53 @@ void open_finger(inout vec3 p, inout vec3 n, float side, float spread) {
   n.xy = transpose(localGrip)*n.xy;
 }
 
+// Rotate between two unit directions without choosing a roll angle.
+vec3 aim_arm(vec3 a, vec3 b, vec3 v) {
+  vec3 axis = cross(a,b);
+  return v + cross(axis,v + cross(axis,v) / max(0.001,1.0+dot(a,b)));
+}
+
+// Intersection of the spheres reached by the upper and lower arms.
+// The elbow tracks downwards and outwards about the line of reach.
+vec3 elbow_at(vec3 wrist, float side) {
+  vec3 shoulder = vec3(side*190.0,-29.0,-512.0);
+  vec3 reach = shoulder - wrist;
+  float span = length(reach);
+  vec3 axis = reach/span;
+  vec3 pole = vec3(side*0.52,-1.0,-0.23);
+  vec3 down = normalize(pole-axis*dot(pole,axis));
+  const float arm = 317.0;
+  const float forearm = 307.0;
+  float at = (span*span + forearm*forearm - arm*arm) / (2.0*span);
+  return wrist + axis*at + down*sqrt(max(0.0,forearm*forearm-at*at));
+}
+
+// Conform to the elliptical grip under this hand as the leather
+// slides past. At a spoke, leave room for the web on the inside
+// of the rim, fingers behind it and the thumb in front.
+vec3 on_rim(vec3 p, mat2 turn, bool thumb, float change) {
+  vec2 q = transpose(turn)*p.xy;
+  float r = length(q);
+  if (change>=1.0 || r<80.0 || r>235.0 || abs(p.z)>46.0) return p;
+  float swell = 1.0-smoothstep(0.04,0.26,abs(q.y/r-0.3));
+  float width = 18.5+5.0*swell;
+  float center = 175.0-3.0*swell;
+  vec2 radial = vec2((r-center)/width,p.z/21.0);
+  float scale = max(1.0,0.980/max(0.1,length(radial)));
+  vec3 fitted = vec3(p.xy*(center+radial.x*scale*width)/r,p.z*scale);
+  if (trait.z==10u) {
+    float web = 1.0-smoothstep(149.0,170.0,length(fitted.xy));
+    if (thumb) fitted.z = mix(fitted.z,min(fitted.z,-15.0),web);
+    else fitted.z = mix(fitted.z,max(fitted.z,19.5),web);
+  }
+  return mix(fitted,p,change);
+}
+
 void main() {
   vec3 p = place;
   vec3 n = face.xyz;
   if (steering) {
-    // Compress the last part of the virtual rack so both hands can stay
-    // on the rim while the front wheels use their full range of lock.
-    float angle = 1.37 * atan(driver.y * 8.3);
+    float angle = rack(driver.y);
     mat2 turn = rotation(angle);
     vec2 lever = travel(gears.xyz,columnShift);
     vec3 hub = vec3(236.0,-12.0,lever.x);
@@ -78,36 +119,38 @@ void main() {
       vec3 grip = vec3(side*161.63,58.83,0.0);
       vec3 knob = columnShift ? hub + vec3(rotation(lever.y)*vec2(92.43,-4.61),1.57)
                               : vec3(side*359.0 + lever.x,-192.0,-28.0+lever.y);
+      Hold hold = hand_angle(grips,side);
+      mat2 wind = rotation(hold.angle);
+      // A guiding hand cups the rim lightly. Keep the outside hand
+      // closed when the other hand is moving the selector.
+      float feed = hold.feed*(1.0-smoothstep(0.0,0.28,gears.w));
+      reach.spread = max(reach.spread,0.41*feed);
       vec2 raised = grip.xy + vec2(side*8.0,2.91)*reach.spread*reach.spread;
-      vec3 contact = vec3(mix(turn*raised,knob.xy,take),knob.z*reach.forward-reach.lift);
+      vec3 contact = vec3(mix(wind*raised,knob.xy,take),knob.z*reach.forward-reach.lift-6.0*feed);
       contact.x += side*288.0*take*(1.0-take);
-      float roll = mix(angle,columnShift ? lever.y-1.663 : side*0.52,take);
+      float roll = mix(hold.angle,columnShift ? lever.y-1.663 : side*0.52,take);
       mat2 twist = rotation(roll);
-      // The wrist turns with the column lever. Lift away from the handle
-      // along the hand's local radius just as on the wheel.
       if (columnShift) contact.xy += twist*vec2(8.0,2.91)*reach.spread*reach.spread*take;
+
+      // Steer the gauntlet from the base of the palm. The cuff and
+      // forearm stay on one line even when changing to opposite lock.
+      vec3 original = contact + vec3(twist * (vec2(side*234.35,-9.41)-grip.xy), -103.0);
+      vec3 outward = normalize(vec3(twist*vec2(side*0.40994,-0.51026),-0.75603));
+      vec3 joint = original - outward*63.0;
+      vec3 elbow = elbow_at(joint,side);
+      vec3 axis = normalize(elbow-joint);
       if (sleeve) {
-        // Position and section axes of the last ring of the glove
-        // in driver.sq, with the same rotation as the shifting hand.
-        vec3 wrist = contact + vec3(twist * (vec2(side*234.35,-9.41)-grip.xy), -103.0);
-        vec3 cuffX = vec3(twist * vec2(side*0.77958,0.62630),0.0);
-        vec3 cuffY = vec3(twist * vec2(-side*0.47350,0.58938),-0.65454);
-        vec3 outwards = vec3(twist * vec2(side*0.40994,-0.51026),-0.75603);
-        vec3 elbow = vec3(side*(268.0+take*45.0), -228.0-take*40.0, -310.0);
+        vec3 cuffX = aim_arm(outward,axis,vec3(twist*vec2(side*0.77958,0.62630),0.0));
+        vec3 cuffY = cross(cuffX,axis)*side;
         float t = place.z;
-        vec3 bend = vec3(24.0*side, 12.0, -104.0);
-        vec3 center = mix(wrist, elbow, t) + bend * (t * (1.0-t));
-        vec3 axis = normalize(elbow - wrist + bend * (1.0 - 2.0*t));
+        vec3 center = mix(joint + axis*63.0, elbow, t);
+        // Rotate the seam progressively between cuff and elbow.
         vec3 across = normalize(cross(axis,vec3(0,1,0))) * side;
-        vec3 forward = cross(across, axis) * side;
-        float turn = (roll*side*0.72+0.46)*(1.0-t);
-        float join = smoothstep(0.0,0.19,t);
-        center = mix(wrist + outwards*t*340.0, center, join);
-        vec3 dx = normalize(mix(cuffX,cos(turn)*across+sin(turn)*forward,join));
-        vec3 dy = mix(cuffY,cos(turn)*forward-sin(turn)*across,join);
-        dy = normalize(dy - dx*dot(dx,dy));
+        float twistBack = atan(dot(across,cuffY),dot(across,cuffX))*smoothstep(0.0,1.0,t);
+        vec3 dx = cos(twistBack)*cuffX + sin(twistBack)*cuffY;
+        vec3 dy = cross(dx,axis)*side;
         p = center + place.x * dx + place.y * dy;
-        n = normalize(dx * n.x + dy * n.y + mix(outwards,axis,join) * n.z);
+        n = normalize(dx * n.x + dy * n.y + axis * n.z);
       } else {
         vec3 delta = p - grip;
         if (trait.z == 10u) {
@@ -122,6 +165,17 @@ void main() {
         }
         p = vec3(twist * delta.xy,delta.z) + contact;
         n.xy = twist * n.xy;
+        bool thumb = trait.z==10u && trait.w==255u;
+        if (trait.z != 10u || thumb) {
+          float row = thumb ? 3.2+15.0*spot.y :
+                      trait.z==12u ? 0.25+3.5*spot.y :
+                      trait.z==13u ? 0.8+2.4*spot.y : 15.0*spot.y;
+          float amount = 1.0-smoothstep(1.0,7.5,row);
+          vec3 bend = normalize(mix(outward,axis,amount));
+          p = joint+aim_arm(outward,bend,p-joint);
+          n = aim_arm(outward,bend,n);
+        }
+        p = on_rim(p,turn,thumb,smoothstep(0.0,0.65,take));
       }
     } else {
       p.xy = turn * p.xy;

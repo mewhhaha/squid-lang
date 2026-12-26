@@ -6,6 +6,7 @@ import * as math from "std/math"
 import { at, fade } from "./bits"
 import * as circuit from "./circuit"
 import * as fleet from "./fleet"
+import * as rack from "./rack"
 import { Chassis } from "./fleet"
 
 const gravity: F32 = 9.81
@@ -60,7 +61,7 @@ pub type Car is data = $Car {
   vx: F32, vy: F32, vz: F32,
   yawing: F32, pitching: F32, leaning: F32,
   a: Wheel, b: Wheel, c: Wheel, d: Wheel,
-  steer: F32, wiper: F32,
+  steer: F32, grip: rack.Grip, wiper: F32,
   gas: F32,       // requested by the driver
   throttle: F32,  // actual opening after shifts, limiter and traction control
   brake: F32,
@@ -95,7 +96,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     vx: 0.0, vy: 0.0, vz: 0.0,
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
     a: still, b: still, c: still, d: still,
-    steer: 0.0, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0,
+    steer: 0.0, grip: rack.resting, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0,
     gear: 1, previous: 1, shift: 0.0, changing: 1.0, hand: 0.0, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
     soil_left: 0.02, soil_right: 0.02, rub: free, paint_left: fresh, paint_right: fresh,
@@ -664,6 +665,7 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
   now.brake := if hands.lock then max hands.brake 0.6 else hands.brake
   for _ in 0..steps:
     now.steer := self + clamp (-3.2 * dt) (3.2 * dt) (hands.steer - self)
+    now.grip := rack.turn self now.steer dt
     now := moment road self hands dt neutral
     now.spot := circuit.locate_near road self.index now.x now.z
     now := fenced road self

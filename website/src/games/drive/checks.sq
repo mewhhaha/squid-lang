@@ -5,6 +5,7 @@ import * as gauges from "./gauges"
 import * as body from "./body"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
+import * as rack from "./rack"
 import * as rain from "./rain"
 import * as spray from "./spray"
 import * as sound from "./sound"
@@ -1224,3 +1225,33 @@ func check_rubber (): Unit ! { test.Test } =>
   return ()
 
 io test_rubber (): test.Report => test.run check_rubber
+
+func check_grips (): Unit ! { test.Test } =>
+  let pose = rack.resting
+  let mirror = rack.resting
+  let dt = 1.0 / 240.0
+  let high = 0.0
+  let low = 0.0
+  let feel = 0.0
+  for aim in #[0.24,-0.1,0.4,-0.56,0.56,-0.32,0.015,-0.024,0.0]:
+    for k in 0u32..110u32:
+      let last = pose.right
+      let steer = aim * smoothstep 0.0 43.0 (U32.to_f32 k)
+      pose := rack.turn pose steer dt
+      mirror := rack.turn mirror (0.0 - steer) dt
+      high := max high pose.right.angle
+      low := min low pose.right.angle
+      feel := max feel pose.right.open
+      use test.near "opposite lock" 0.00001 pose.right.angle (0.0 - mirror.left.angle)
+      use test.near "mirrored pressure" 0.00001 pose.left.open mirror.right.open
+      use test.holds "one hand on the wheel" (pose.left.open + pose.right.open < 1.001)
+      use test.holds "hand speed" (abs (last.angle - pose.right.angle) < rack.rate*dt + 0.0001)
+      use test.holds "change of speed" (abs (last.velocity - pose.right.velocity) < rack.acceleration*dt + 0.0001)
+  use test.holds "push then pull" (high > 0.28 and low < -0.75)
+  use test.holds "stay within reach" (high < 0.56 and low > -1.12)
+  use test.holds "feed the rim" (feel > 0.65)
+  use test.near "hands at rest" 0.001 0.0 pose.left.angle
+  use test.near "grip restored" 0.001 0.0 pose.right.open
+  return ()
+
+io test_grips (): test.Report => test.run check_grips

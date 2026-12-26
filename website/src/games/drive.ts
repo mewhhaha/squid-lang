@@ -14,6 +14,7 @@ import {
   TREADS,
   TYRE_FLOATS,
   BLADES,
+  GRIPS,
   FRAMES_PER_CAR,
   POSE_STRIDE,
   type V3,
@@ -355,7 +356,7 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(368);
   #models = new Float32Array();
-  #condition = new Float32Array(BLADES + 24);
+  #condition = new Float32Array(GRIPS + 24);
   #roadUp = new Float32Array(6 * 6);
   #seat = 1;
   #limiter = 7600;
@@ -1354,6 +1355,7 @@ class Painter {
           gl.uniform3fv(program.at("pavement[0]"), this.#roadUp, car * 6, 6);
         }
         if (part === 0) {
+          gl.uniform4fv(program.at("grips"), this.#condition, GRIPS + 4 * car, 4);
           gl.uniform4fv(program.at("gears"), this.#condition, 24 + 4 * car, 4);
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
@@ -1458,6 +1460,7 @@ class Painter {
     gl.uniform2f(at("viewport"), width, height);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     gl.uniform2f(at("cluster"), this.#seat, this.#limiter);
+    gl.uniform4fv(at("grips"), this.#condition, GRIPS, 4);
     gl.uniform4fv(at("gears"), this.#condition, 24, 4);
     gl.uniform1i(at("columnShift"), Number(this.#chassis === 5));
     gl.uniform1i(at("chassis"), this.#chassis);

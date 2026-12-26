@@ -1462,7 +1462,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let chassis = car.chassis
     lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 480
+  let condition: #[F32] = Array.with_capacity 504
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   // One identical lever motion for the outside and cockpit views.
@@ -1507,6 +1507,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     for right in #[false,true]:
       let blade = rain.linkage glass right
       condition := self.extend #[blade.heel * 0.001, blade.tip * 0.001]
+  for car in state.cars:
+    let hold = car.grip
+    condition := self.extend #[hold.left.angle, hold.right.angle, hold.left.open, hold.right.open]
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)

@@ -132,7 +132,15 @@ Keyboard and touch steering build up over a short press. Holding a turn
 adds up to 1.6° of wheel angle through fast bends. Both recentre on release
 and use a smaller maximum steering angle at speed. The stick
 accepts a continuous position. Neither control reads the racing line.
-The steering animation compresses the travel near full lock.
+The rally rack has a 9.4 to 1 ratio. [rack.sq](rack.sq) moves the hands
+independently. During a long turn, one hand guides the leather while the
+other grips it. Both settle when the driver holds the wheel steady.
+The elbows follow the moving wrists with a fixed arm span. The column
+lever and the fingers use the same path in the exterior and cabin views.
+
+The rear and door mirrors use one live rear camera. The two curved
+glasses reflect different parts of its field as the driver's head moves.
+The camera is shared, so the two mirrors approximate close parallax.
 
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
