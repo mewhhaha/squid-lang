@@ -478,6 +478,7 @@ typing loop.
 | `VIEW_MATERIALIZATION` | `to_array` allocates and copies a numeric view before a read. Compare reading the view itself, keeping its bounds. |
 | `IDENTITY_ARRAY_BUILD` | An identity comprehension, `Array.collect` or `iter.collect_array` copies an existing input. |
 | `RANGE_MATERIALIZATION` | A traversal constructs `#[i \| i <- 0..n]`. A direct range saves storage and loop sites. Measure both if vectorization changes. |
+| `GENERATED_RANGE` | One traversal or typed stream reader consumes an identity array from `@array.generate`. Compare binding a range. |
 | `ARRAY_FILL_SIZE` | `(Array.create n 7u32).length` emits an allocation and a fill. Compare using the count directly. For `.is_empty`, compare `n == 0`. |
 | `CONCAT_LENGTH` | `(xs.concat xs).length` emits an allocation and two copies. Adding lengths can change overflow and allocation traps. |
 | `LOOP_CONCAT_APPEND` | Repeated single-element concat copies a growing accumulator. Compare `buf := self.push x`. |
@@ -536,6 +537,26 @@ closed scalar predicates and arithmetic on the element and a literal,
 with a direct standard consumer. A captured threshold, effectful callback,
 division or unrecognized iterator adapter does not qualify.
 
+Several iterator benchmarks first build an array of indices.
+
+```squid
+io total (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let result = 0u32
+  for x in xs:
+    result := self + x
+  return result
+```
+
+Try `let xs = (0..n)`. The linter checks this exact substitution for an
+initial binding with a single use in a loop, a comprehension or a local
+function taking and returning a `[U32]` stream. It also recognizes the
+prelude's `identity` function. It skips mutations, escapes, slicing, repeated
+uses and generic readers. The range must remove one allocation and at
+least one loop site without adding bulk transfers or fills. A range can
+introduce more load sites inside the remaining loop. The hint calls out
+that tradeoff when the measured count increases.
+
 The CLI screens explicit `io` functions, including `io const` lambdas, for
 a borrowed numeric array or view, a `U32` count or a unit input. It opens
 one compiler session per matching file. It sends full source overlays,
@@ -592,9 +613,14 @@ implements `Array.is_empty` as a length comparison.
 Run `python3 tools/squid-cli-goose/test.py Performance` and
 `node tools/squid-cli-goose/bench_performance.mjs` with Node 24.
 Pass the release CLI from before this change as the optional first
-argument to compare lint overhead on the ordinary corpus and all three
-positive fixtures. Each of the 36 guest pairs uses the same module,
-input, invocation cleanup and result checks. Host views use memory 1,
-array arguments use packets and the append comparison copies both results
-back. The harness warms both paths, alternates order and prints all
+argument to compare lint overhead on the ordinary corpus, 3,000 repeated
+qualified calls and all three positive fixtures. Each of the 39 guest
+pairs uses the same module, input, invocation cleanup and result checks.
+Host views use memory 1, array arguments use packets and the append and
+prefix comparisons copy both results back. The harness warms both paths, alternates order and prints all
 eleven rounds and medians.
+
+With Binaryen and wtime-aot installed, add `--verify-backends` to the Node
+command. For each pair it compares four more inputs through `squid run`,
+`squid run --aot --opt=peak` and an O3 build from
+`squid build --no-cache --wasm-opt=O3`. These checks run after timing.

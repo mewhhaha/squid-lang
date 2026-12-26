@@ -8,7 +8,7 @@ namespace tok = squid_parse_token;
 
 enum Pattern {
     Copy, Slice, Window, View, Identity, Range, Fill, Count, Concat, ConcatSize, Scan, Duplicate,
-    Pipeline, FilterSize, TransformSize, SliceSize
+    Pipeline, FilterSize, TransformSize, SliceSize, GeneratedRange
 }
 
 struct Subject {
@@ -457,6 +457,75 @@ fn consumer(s: Text, all: const Word[:], owner: Subject, body: const Word[:], pr
     return true;
 }
 
+// A stream parameter fixes dispatch at the call site. A generic reader
+// might choose a different operation for an array and a Range.
+fn stream_reader(all: const Word[:], name: Text) -> bool {
+    for t,i in all {
+        if t.tag != tok::kw_func || at(all,i+1) != name || i+13 >= all.len { continue; }
+        if at(all,i+2) != "(" || all[i+3].tag != tok::identifier || at(all,i+4) != ":" ||
+           at(all,i+5) != "[" || at(all,i+6) != "U32" || at(all,i+7) != "]" ||
+           at(all,i+8) != ")" || at(all,i+9) != ":" || at(all,i+10) != "[" ||
+           at(all,i+11) != "U32" || at(all,i+12) != "]" || at(all,i+13) != "=>" { return false; }
+        for k in i+14..all.len {
+            if all[k].line != all[k-1].line && all[k].indent == 0 { break; }
+            if one_of(all[k].text,"@par_reduce @par_spark @spark fork spark use handler own") { return false; }
+        }
+        return true;
+    }
+    return false;
+}
+
+// A fresh list of indices serving one iteration, comprehension or
+// explicitly typed stream read. Exclude views, mutation, escaping arrays,
+// generic dispatch and multiply referenced bindings even if a probe builds.
+fn generated_range(all: const Word[:], owner: Subject, body: const Word[:], probes: Probe[>..]&) -> bool {
+    if owner.storage.len != 0 || owner.element != "U32" || body.len < 7 ||
+       body[0].text != "let" || body[1].tag != tok::identifier || body[2].text != "=" ||
+       body[3].text != "@array.generate" || body[4].text != owner.input { return false; }
+    var end = 6;
+    let grouped = body[5].text == "(" && at(body,6) == "identity" && at(body,7) == ")";
+    if grouped || body[5].text == "identity" {
+        // Also recognize the prelude spelling after an ordinary Fix All.
+        if grouped { end = 8; }
+        if body.len <= end { return false; }
+        for t,k in all {
+            if t.text != "identity" { continue; }
+            let start = if at(all,k-1) == "(" { k-3 } else { k-2 };
+            if at(all,start) != "@array.generate" { return false; }
+        }
+    } else {
+        if body.len < 12 || body[5].text != "(" || body[6].text != "func" ||
+           body[7].tag != tok::identifier || body[8].text != "=>" ||
+           body[9].text != body[7].text || body[10].text != ")" { return false; }
+        end = 11;
+    }
+    let local = body[1].text;
+    if local == owner.input || body[end].line == body[end-1].line ||
+       body[end].indent != body[0].indent { return false; }
+    var seen = false;
+    for i in end..body.len {
+        let t = body[i];
+        if t.tag == tok::template_string || one_of(t.text,
+            "own fork spark @spark @par_spark @par_reduce use handler do case @trace @panic") ||
+           (t.text == "#" && at(body,i+1) != "[") ||
+           (t.tag == tok::kw_func && !scalar_lambda(body,i-1,false)) { return false; }
+        if t.text != local { continue; }
+        if seen { return false; }
+        seen = true;
+        if traversal(body,i,i+1) { continue; }
+        if at(body,i-3) == "|" && body[i-2].tag == tok::identifier &&
+           at(body,i-1) == "<-" && at(body,i+1) == "]" { continue; }
+        if !one_of(at(body,i-2),"return (") || !one_of(at(body,i+1),") |>") ||
+           !stream_reader(all,body[i-1].text) { return false; }
+        for u,k in body {
+            if u.text == body[i-1].text && !one_of(at(body,k-1),"return (") { return false; }
+        }
+    }
+    if !seen { return false; }
+    probes.push(site(owner,Pattern.GeneratedRange,body,3,end));
+    return true;
+}
+
 fn candidate(s: Text, all: const Word[:], w: const Word[:], probes: Probe[>..]&) {
     var owner = Subject {"","","",""};
     let start = subject(w,owner);
@@ -466,7 +535,8 @@ fn candidate(s: Text, all: const Word[:], w: const Word[:], probes: Probe[>..]&)
         if i < start || t.tag == tok::comment { continue; }
         if body < 0 && t.text == "=>" {
             body = i+1;
-            if consumer(s,all,owner,w[body..],probes) { return; }
+            if consumer(s,all,owner,w[body..],probes) ||
+               generated_range(all,owner,w[body..],probes) { return; }
             continue;
         }
         if one_of(t.text,"true false") && one_of(at(w,i-1),"if while and or") { return; }

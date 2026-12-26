@@ -644,7 +644,7 @@ class Performance(unittest.TestCase):
              "REPEATED_ARRAY_SCAN", "VIEW_MATERIALIZATION", "ARRAY_FILL_SIZE", "CONCAT_LENGTH",
              "IDENTITY_ARRAY_BUILD", "RANGE_MATERIALIZATION", "ITER_COUNT_LENGTH",
              "DUPLICATE_ARRAY_SCAN", "LOOP_CONCAT_APPEND", "FILTER_SIZE", "TRANSFORM_LENGTH",
-             "PIPELINE_MATERIALIZATION", "SLICE_LENGTH"}
+             "PIPELINE_MATERIALIZATION", "SLICE_LENGTH", "GENERATED_RANGE"}
 
     def findings(self, path, *args):
         return [d for d in json.loads(cli("lint", "--json", *args, path))
@@ -699,7 +699,12 @@ class Performance(unittest.TestCase):
                 (62, 12, "LOOP_CONCAT_APPEND", b"self.concat #[x]"),
                 (74, 21, "REPEATED_ARRAY_SCAN", b"array.sum &xs[..]"),
                 (84, 50, "DUPLICATE_ARRAY_SCAN", b"iter.sum xs"),
+                (91, 12, "GENERATED_RANGE", b"@array.generate n (func i => i)"),
+                (100, 12, "GENERATED_RANGE", b"@array.generate n (func i => i)"),
+                (108, 12, "GENERATED_RANGE", b"@array.generate n (func i => i)"),
             ])
+            self.assertIn("more in-loop load sites", result[-1]["message"])
+            self.assertEqual(result[-1]["message"].count("Benchmark both versions"), 1)
             self.assertTrue(all(d["severity"] == "hint" and "trap" in d["message"] for d in result))
             self.assertEqual(result, self.findings(path, "--simplify"))
             self.assertEqual(path.read_bytes(), data)
@@ -875,6 +880,96 @@ io foreign_scan (xs: #[U32]): U32 => iter.sum xs + iter.sum xs
 io foreign_build (xs: #[U32]): U32 => (iter.collect_array xs).length
 """)
             cli("build", "--no-cache", path, root / "custom.wasm")
+            self.assertEqual(self.findings(path), [])
+
+    def test_generated_ranges_in_real_programs(self):
+        fixtures = ROOT / "compiler-goose/tests/fixtures"
+        programs = {
+            ROOT / "benchmarks/iterators/collect.sq":
+                ["array", "typed", "typed_nested", "typed_map", "via_helper", "array_tail"],
+            fixtures / "stream_append.sq": ["mapped", "stopped", "filtered"],
+            fixtures / "stream_bounds.sq": ["typed"],
+            fixtures / "stream_collect.sq": ["nested", "captured"],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for src, names in programs.items():
+                with self.subTest(src=src):
+                    path = Path(tmp) / src.name
+                    data = src.read_bytes()
+                    path.write_bytes(data)
+                    before, after = Path(tmp) / "before.wasm", Path(tmp) / "after.wasm"
+                    cli("build", "--no-cache", path, before)
+                    hints = [d for d in self.findings(path) if d["code"] == "GENERATED_RANGE"]
+                    self.assertEqual([re.findall(rb"^io (\w+) ", data[:d["start"]], re.M)[-1].decode()
+                                      for d in hints], names)
+                    for d in reversed(hints):
+                        self.assertEqual(data[d["start"]:d["end"]], b"@array.generate n (func i => i)")
+                        self.assertIn("(0..n)", d["message"])
+                        data = data[:d["start"]] + b"(0..n)" + data[d["end"]:]
+                    path.write_bytes(data)
+                    cli("build", "--no-cache", path, after)
+                    self.assertFalse(any(d["code"] == "GENERATED_RANGE" for d in self.findings(path)))
+                    for name in names:
+                        for n in ("0", "1", "7", "42", "270"):
+                            self.assertEqual(cli("run", before, name, n), cli("run", after, name, n), (name, n))
+
+    def test_generated_range_keeps_ownership_and_evaluation(self):
+        src = """import * as it from "std/iter"
+io escaped (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return xs
+io mutate (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  if n > 0: xs[0] := 99
+  return it.sum xs
+io shifted (n: U32): U32 =>
+  let xs = @array.generate n (func i => i + 1)
+  let sum = 0u32
+  for x in xs:
+    sum := self + x
+  return sum
+io repeated (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let sum = 0u32
+  for x in xs:
+    sum := self + x
+  return sum + xs.length
+io view (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  return it.sum &xs[..]
+io parallel (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let items = @par_spark #[i | i <- 0..n]
+  let sum = 0u32
+  for x in xs:
+    sum := self + x
+  return sum + items.length
+func generic xs => [x | x <- xs]
+io unknown (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  return generic xs |> it.sum
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            cli("build", "--no-cache", path, path.with_suffix(".wasm"))
+            self.assertEqual(self.findings(path), [])
+            loop = """io sum (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let total = 0u32
+  for x in xs:
+    total := self + x
+  return total
+"""
+            fixed, edits = fix_all(path, loop)
+            self.assertEqual((fixed, edits), (loop.replace("func i => i", "identity"), 1))
+            path.write_text(fixed)
+            self.assertEqual(cli("run", path, "sum", "4"), "6\n")
+            hint, = self.findings(path)
+            self.assertEqual(hint["code"], "GENERATED_RANGE")
+            self.assertEqual(fix_all(path, fixed), (fixed, 0))
+            path.write_text("func identity (x: U32): U32 => x + 1\n" + fixed)
+            self.assertEqual(cli("run", path, "sum", "4"), "10\n")
             self.assertEqual(self.findings(path), [])
 
     def test_materialization_in_compiler_fixture(self):

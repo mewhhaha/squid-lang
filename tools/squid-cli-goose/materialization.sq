@@ -86,3 +86,38 @@ io double_sum (xs: #[U32]): U32 => iter.sum xs + iter.sum xs
 io single_sum (xs: #[U32]): U32 =>
   let value = iter.sum xs
   return value + value
+
+io generated_sum (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let total = 0u32
+  for x in xs:
+    total := self + x
+  return total
+
+func shift (xs: [U32]): [U32] => [x * 3 + 1 | x <- xs]
+
+io generated_stream (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  return shift xs |> iter.sum
+
+io direct_stream (n: U32): U32 =>
+  let xs = (0..n)
+  return shift xs |> iter.sum
+
+io generated_prefix (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  let source = produce:
+    for x in xs:
+      yield x
+  return source
+    |> iter.take 2
+    |> iter.collect_array
+
+io direct_prefix (n: U32): #[U32] =>
+  let xs = (0..n)
+  let source = produce:
+    for x in xs:
+      yield x
+  return source
+    |> iter.take 2
+    |> iter.collect_array

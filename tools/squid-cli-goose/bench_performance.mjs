@@ -6,6 +6,8 @@ import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 
 const cli = "build/squid";
+const reference = process.argv.slice(2).find(arg => arg !== "--verify-backends");
+const initialCases = [], materialCases = [], consumerCases = [];
 const fixture = "tools/squid-cli-goose/performance.sq";
 const wasm = "build/lint-performance.wasm";
 execFileSync(cli, ["build", "--no-cache", fixture, wasm]);
@@ -41,6 +43,7 @@ for (const [left, right, count, repeats] of [
   ["take", "view", 65536, 40],
   ["repeated", "cached", 4096, 20],
 ]) {
+  initialCases.push([left, right, false]);
   const values = array(count);
   for (const sample of [array(0), array(1), array(37), Uint32Array.of(0xffffffff, 2), values]) {
     const window = sample.length < 4 ? sample.subarray(0,0) : sample.subarray(1,4);
@@ -80,9 +83,13 @@ for (const [left, right, expected, size, repeats] of [
   ["append_concat", "append_push", same, 1024, 20],
   ["nested_sum", "cached_sum", xs => Math.imul(sum(xs), xs.length+1) >>> 0, 4096, 20],
   ["double_sum", "single_sum", xs => (2 * sum(xs)) >>> 0, 65536, 40],
+  ["generated_sum", "range_direct", range, 65536, 40],
+  ["generated_stream", "direct_stream", n => (3 * range(n) + n) >>> 0, 65536, 40],
+  ["generated_prefix", "direct_prefix", n => Uint32Array.of(0, 1).slice(0, n), 65536, 40],
 ]) {
-  const returnsPacket = left === "append_concat";
-  const scalar = ["range_direct", "direct_size", "direct_empty"].includes(right);
+  const returnsPacket = left === "append_concat" || left === "generated_prefix";
+  const scalar = ["range_direct", "direct_size", "direct_empty", "direct_stream", "direct_prefix"].includes(right);
+  materialCases.push([left, right, scalar]);
   const view = ["direct_view", "view_length"].includes(right);
   const input = scalar ? size : array(size);
   // A view entry accepts a count and reads memory 1 from offset zero.
@@ -125,6 +132,7 @@ for (const [left, right, expected] of [
   ["short_slice", "short_length", xs => xs.length < 6 ? 0 : 5],
   ["tail_slice", "tail_length", xs => Math.max(xs.length - 1, 0)],
 ]) {
+  consumerCases.push([left, right, false]);
   const values = array(65536);
   const samples = [array(0), array(1), array(5), array(6), Uint32Array.of(0, 9, 10),
                    Uint32Array.of(0xffffffff, 2, 11), values];
@@ -136,13 +144,13 @@ for (const [left, right, expected] of [
 }
 const lint = (bin, paths, flags=[]) => () => execFileSync(bin, ["lint", "--json", ...flags, ...paths]);
 const corpus = ["examples","std","tests/lang","tests/std"];
-if (process.argv[2]) {
+if (reference) {
   const dir = mkdtempSync("build/lint-alias-");
   const file = dir + "/calls.sq";
   try {
     writeFileSync(file, Array.from({length: 3000}, (_, i) =>
       `func f${i} (n: F32): F32 => F32.sqrt n\n`).join(""));
-    const before = lint(process.argv[2], [file]), after = lint(cli, [file]);
+    const before = lint(reference, [file]), after = lint(cli, [file]);
     const issues = JSON.parse(after());
     assert.equal(issues.length, 3000);
     assert.deepEqual(JSON.parse(before()), issues);
@@ -152,7 +160,7 @@ if (process.argv[2]) {
     rmdirSync(dir);
   }
   for (const paths of [corpus, [fixture], [more], [consumers]]) {
-    const baseline = lint(process.argv[2], paths), current = lint(cli, paths);
+    const baseline = lint(reference, paths), current = lint(cli, paths);
     const before = JSON.parse(baseline()), after = JSON.parse(current());
     if (paths[0] === fixture) {
       assert.deepEqual(before, after);
@@ -161,12 +169,12 @@ if (process.argv[2]) {
       if (paths[0] === consumers) {
         assert.deepEqual(before, []);
         assert.deepEqual(fast, []);
-        assert.equal(after.length, 10);
+        assert.equal(after.length, consumerCases.length);
       } else if (paths[0] === more) {
         // Only the manual push message changed in the ordinary lint pass.
         const sites = ds => ds.map(({message, ...site}) => site);
         assert.deepEqual(sites(before), sites(fast));
-        assert.equal(after.length - fast.length, 16);
+        assert.equal(after.length - fast.length, materialCases.length);
         assert.deepEqual(after.filter(d => d.code === "PREFER_PRELUDE"), fast);
       } else {
         // The safety fixes intentionally change the ordinary corpus.
@@ -182,4 +190,32 @@ for (const paths of [corpus, [fixture], [more], [consumers]]) {
   const fast = lint(cli, paths, ["--no-performance"]), normal = lint(cli, paths);
   console.log(JSON.stringify({paths, fast: JSON.parse(fast()).length, normal: JSON.parse(normal()).length}));
   compare("fast / default " + paths.join(" ") + ", ms", fast, normal, 1, 1);
+}
+
+// Keep engine and compiler launches outside the timing loops. These extra
+// runs need Binaryen and wtime-aot, so enable them explicitly.
+if (process.argv.includes("--verify-backends")) {
+  let inputs = 0, calls = 0;
+  for (const [file, plain, pairs] of [[fixture, wasm, initialCases], [more, artifact, materialCases],
+                                     [consumers, built, consumerCases]]) {
+    const optimized = plain.replace(".wasm", "-o3.wasm");
+    execFileSync(cli, ["build", "--no-cache", "--wasm-opt=O3", file, optimized]);
+    for (const [left, right, scalar] of pairs) {
+      const samples = scalar ? ["0", "1", "13", "300"] : ["[]", "[1]", "[0,10,11,45,2,8,7]", "[4294967295,1,7]"];
+      for (const arg of samples) {
+        let expected;
+        for (const mode of [[plain], ["--aot", "--opt=peak", plain], [optimized]]) {
+          for (const name of [left, right]) {
+            const args = ["run", ...mode, name, arg];
+            const value = execFileSync(cli, args, {encoding: "utf8", timeout: 120000});
+            expected ??= value;
+            assert.equal(value, expected, args.join(" "));
+            calls++;
+          }
+        }
+        inputs++;
+      }
+    }
+  }
+  console.log(JSON.stringify({backends:["host", "peak", "O3"], inputs, calls}));
 }

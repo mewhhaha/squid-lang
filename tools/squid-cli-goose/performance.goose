@@ -125,6 +125,11 @@ fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, 
     }
     candidate(s,w,w[start..],probes);
     if probes.len == 0 { return true; }
+    // A project may define a different iterator for Range. Check only
+    // cost probes here so unrelated numeric fixes remain available.
+    for t,i in w {
+        if t.text == "Range" && one_of(at(w,i-1),"type func io const as { ,") { return true; }
+    }
     let entry = absolute(path);
     var args: u8[:][>..] = [];
     if !shipped_library(entry,w) { return true; }
@@ -164,6 +169,7 @@ fn alternative(p: Probe) -> u8[>..] {
     if p.kind == Pattern.ConcatSize { return str("(",input,".length + ",input,".length)"); }
     if p.kind == Pattern.Concat { return str("self.push ",p.argument); }
     if p.kind == Pattern.Range { return str("0..",input); }
+    if p.kind == Pattern.GeneratedRange { return str("(0..",input,")"); }
     return str(input);
 }
 
@@ -255,6 +261,14 @@ fn evidence(p: Probe, before: const BodyCost&, after: const BodyCost&,
                        " just to read the length. Consider `",replacement,
                        "` only if changing overflow or allocation traps is acceptable"));
         return "CONCAT_LENGTH";
+    }
+    if p.kind == Pattern.GeneratedRange {
+        if copies != 0 || loop_copies != 0 || loop_allocations != 0 ||
+           before.loops <= after.loops || before.loads == 0 ||
+           before.helper_calls != after.helper_calls { return ""; }
+        msg.append(str("Wasm allocates an array of indices and emits extra loop sites.",
+                       " Consider binding `",replacement,"` instead if changing size or allocation traps is acceptable"));
+        return "GENERATED_RANGE";
     }
     if p.kind == Pattern.Range {
         if copies != 0 || loop_copies != 0 || before.loops <= after.loops { return ""; }
@@ -364,9 +378,11 @@ fn compare_entries(session: OverlaySession&, entry: Text, s: Text, original: Tex
         var msg: u8[>..] = [];
         let code = evidence(p,before,after,s[p.start..p.end],replacement,msg);
         if code.len == 0 { continue; }
-        if before.loop_simd && !after.loop_simd && after.loops > 0 {
-            msg.append(". The alternative also loses SIMD instructions in the loop. Benchmark both versions");
-        }
+        let extra_loads = p.kind == Pattern.GeneratedRange && after.loads > before.loads;
+        let lost_simd = before.loop_simd && !after.loop_simd && after.loops > 0;
+        if extra_loads { msg.append(". The range version has more in-loop load sites"); }
+        if lost_simd { msg.append(". The alternative also loses SIMD instructions in the loop"); }
+        if extra_loads || lost_simd { msg.append(". Benchmark both versions"); }
         let hint = Issue {p.start,p.end,code,messages.len,msg.len,true,0};
         var i = issues.len;
         issues.push(hint);
