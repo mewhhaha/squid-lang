@@ -28,6 +28,26 @@ flat out uvec4 made;
 
 mat2 rotation(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
 
+void bend_joint(inout vec3 p, inout vec3 n, vec2 pivot, float amount) {
+  mat2 r = rotation(-amount);
+  p.xz = pivot + r*(p.xz-pivot);
+  n.xz = r*n.xz;
+}
+
+// Work in the same frame at each grip as driver.fingers. Start at the
+// last joint so each segment inherits the bends closer to the palm.
+void open_finger(inout vec3 p, inout vec3 n, float side, float spread) {
+  mat2 localGrip = mat2(0.93969*side,-0.34202*side,0.34202,0.93969);
+  p.xy = localGrip*p.xy;
+  n.xy = localGrip*n.xy;
+  float j = float(trait.w);
+  bend_joint(p,n,vec2(-8.88+2.4*j,24.44+0.3*j),0.74*spread*smoothstep(0.66,0.85,spot.y));
+  bend_joint(p,n,vec2(23.4+j,19.5-1.42*j),0.91*spread*smoothstep(0.42,0.61,spot.y));
+  bend_joint(p,n,vec2(30.9-0.76*j,-15.0-1.12*j),0.38*spread*smoothstep(0.16,0.34,spot.y));
+  p.xy = transpose(localGrip)*p.xy;
+  n.xy = transpose(localGrip)*n.xy;
+}
+
 void main() {
   vec3 p = place;
   vec3 n = face.xyz;
@@ -51,17 +71,21 @@ void main() {
     } else if (trait.z >= 8u) {
       bool sleeve = trait.z == 9u;
       float side = sleeve ? (trait.w > 0u ? 1.0 : -1.0) : sign(place.x);
-      float take = side * cluster.x < 0.0 ? gears.w : 0.0;
+      Reach reach = reach_for(side * cluster.x < 0.0 ? gears.w : 0.0,columnShift);
+      float take = reach.across;
       // Let go, lift clear of the rim, then reach for the knob. The
       // floor-mounted levers are between the seats below the sightline.
       vec3 grip = vec3(side*161.63,58.83,0.0);
-      vec3 knob = columnShift ? hub + vec3(rotation(lever.y)*vec2(91.0,0.0),0.0)
+      vec3 knob = columnShift ? hub + vec3(rotation(lever.y)*vec2(92.43,-4.61),1.57)
                               : vec3(side*359.0 + lever.x,-192.0,-28.0+lever.y);
-      vec3 contact = mix(vec3(turn*grip.xy,grip.z),knob,take);
-      float release = 4.0 * take * (1.0 - take);
-      contact += vec3(side*43.0,17.0,-65.0) * release;
-      float roll = mix(angle,columnShift ? (lever.y-0.8)*0.61 : side*0.52,take);
+      vec2 raised = grip.xy + vec2(side*8.0,2.91)*reach.spread*reach.spread;
+      vec3 contact = vec3(mix(turn*raised,knob.xy,take),knob.z*reach.forward-reach.lift);
+      contact.x += side*288.0*take*(1.0-take);
+      float roll = mix(angle,columnShift ? lever.y-1.663 : side*0.52,take);
       mat2 twist = rotation(roll);
+      // The wrist turns with the column lever. Lift away from the handle
+      // along the hand's local radius just as on the wheel.
+      if (columnShift) contact.xy += twist*vec2(8.0,2.91)*reach.spread*reach.spread*take;
       if (sleeve) {
         // Position and section axes of the last ring of the glove
         // in driver.sq, with the same rotation as the shifting hand.
@@ -86,17 +110,15 @@ void main() {
         n = normalize(dx * n.x + dy * n.y + mix(outwards,axis,join) * n.z);
       } else {
         vec3 delta = p - grip;
-        if (trait.z == 10u && trait.w > 0u) {
-          // The thumb lifts and splays in the opposite direction.
-          float lift = release * smoothstep(0.35,0.82,spot.y);
-          delta += vec3(-15.0*side, 8.0, -13.0) * lift;
-        } else if (trait.z == 10u) {
-          // Uncurl the fingertips as they come off the leather wrap.
-          float open = release * smoothstep(0.24,0.94,spot.y);
-          mat2 straighten = rotation(-side*open*0.78);
-          vec2 knuckle = vec2(side*26.0,-13.0);
-          delta.xz = straighten * (delta.xz-knuckle) + knuckle;
-          n.xz = straighten * n.xz;
+        if (trait.z == 10u) {
+          if (trait.w == 255u) {
+            // Clear the inner lip, then close a little tighter around
+            // the 601's narrower handle.
+            float lift = reach.spread - (columnShift ? 0.0577*take : 0.0);
+            delta += vec3(-30.0*side,3.0,-9.0) * lift * smoothstep(0.27,0.73,spot.y);
+          } else if (reach.spread > 0.0) {
+            open_finger(delta,n,side,reach.spread);
+          }
         }
         p = vec3(twist * delta.xy,delta.z) + contact;
         n.xy = twist * n.xy;

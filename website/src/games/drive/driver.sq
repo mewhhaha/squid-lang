@@ -5,7 +5,6 @@ import { vec } from "./bits"
 import { Shape, corner, rod, stuff, turned, weave } from "./shape"
 
 const leather = stuff 0x222029 0.65 0.0 8 0.0
-const finger = stuff 0x342f32 0.56 0.0 10 0.0
 const patch = stuff 0xd2c7af 0.60 0.0 10 1.0
 
 func grip (side: F32) -> (p: Vec3): Vec3 =>
@@ -28,6 +27,8 @@ func contact (p: Vec3): Vec3 =>
 func fingers (out: own Shape) -> (side: F32): Shape =>
   for k in 0u32..4u32:
     let j = U32.to_f32 k
+    // cabin.vert uses the finger index to place three separate joints.
+    let finger = stuff 0x342f32 0.56 0.0 10 (j / 255.0)
     let r = 11.6 - j * 0.69
     let y = 33.5 - j * 21.3
     let start = out.count

@@ -389,7 +389,7 @@ for (let batch = 0; batch < 64; batch++) {
             assert(distance > 0.9789);
             if (distance <= 1.002) grips.add([Math.sign(x), kind, trait >>> 24].join("/"));
           }
-          assert.equal(grips.size, 6); // Palm, thumb and fingers on each side.
+          assert.equal(grips.size, 12); // Palm, thumb and all four fingers on each side.
         }
         // A helmet, visor and moving controls in every exterior cabin.
         if (words[i + 2] >= 272 && words[i + 2] < 278) {

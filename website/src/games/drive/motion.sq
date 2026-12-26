@@ -668,8 +668,9 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
     now.spot := circuit.locate_near road self.index now.x now.z
     now := fenced road self
   now := gearbox self hands seconds
+  // Meet the linkage after 102 ms (see travel in common.glsl).
   // Leave the hand on the lever across consecutive downshifts.
-  now.hand := clamp 0.0 1.0 (self + seconds * (if now.changing < 0.217 then 8.6 else -4.15))
+  now.hand := clamp 0.0 1.0 (self + seconds * (if now.changing < 0.217 then 9.81 else -4.15))
   now.gone := self + travelled road before now.spot.along
   let metres = now.speed * seconds
   now.soil_left := coat car.soil_left now.a now.c metres

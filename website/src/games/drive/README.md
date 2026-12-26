@@ -137,10 +137,11 @@ The steering animation compresses the travel near full lock.
 for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms
 and individual fingers. Each grip follows the oval cross-section of the
 rim, including the thicker pads behind the spokes. The cuff, woven strap
-and embroidered tab curve around the same wrist. The shifting hand opens
-on release and follows
-the lever on the appropriate side of the wheel. The arm stays extended
-between consecutive downshifts. Each car has its own spokes, horn pad and
+and embroidered tab curve around the same wrist. Three joints in each
+finger open before the wrist clears the rim. The shifting hand closes on
+the correct side of the wheel before the lever crosses neutral. The 601
+driver rotates the wrist with the column lever. Both views keep the hand
+on the lever between consecutive downshifts. Each car has its own spokes, horn pad and
 lettering in [cabin.sq](cabin.sq). These are interpretations of period
 designs fitted to a shared 350 mm rally wheel. The **601** keeps its
 column lever. The **Escort** spokes are drilled through, with light falling

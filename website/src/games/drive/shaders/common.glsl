@@ -206,6 +206,21 @@ vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
   return light;
 }
 
+// Open the grip and draw the wrist back before crossing the rim.
+// The return stroke retraces this path in reverse. Both driver models
+// use the same release, even on a downshift with no intervening grip.
+struct Reach { float across; float forward; float spread; float lift; };
+Reach reach_for(float t, bool columnShift) {
+  // A column shift ends farther into the dash. Cross the wheel early
+  // so an open hand can slide over the handle before the grip closes.
+  float across = smoothstep(0.32,columnShift ? 0.742 : 0.98,t);
+  float forward = columnShift ? smoothstep(0.61,0.87,t) : smoothstep(0.67,1.0,t);
+  float spread = smoothstep(0.0,0.175,t)*(1.0-smoothstep(columnShift ? 0.83 : 0.65,1.0,t));
+  float lower = columnShift ? smoothstep(0.62,0.87,t) : smoothstep(0.69,1.0,t);
+  float lift = smoothstep(0.13,0.41,t)*(1.0-lower);
+  return Reach(across, forward, spread, 113.0*lift+4.0*spread*spread);
+}
+
 // First and third are down on the 601. The outer pair draws the
 // selector out of the dash. Cross the gate with the grip in neutral.
 vec2 gate(float g, bool columnShift) {
@@ -214,7 +229,9 @@ vec2 gate(float g, bool columnShift) {
 }
 vec2 travel(vec3 gears, bool columnShift) {
   vec2 a = gate(gears.x,columnShift), b = gate(gears.y,columnShift);
-  float t = smoothstep(0.074,0.15,gears.z);
+  // motion_step takes 102 ms to reach the lever. End each throw before
+  // the clutch closes, including the 140 ms change into a lower gear.
+  float t = smoothstep(0.102,gears.y < gears.x ? 0.14 : 0.186,gears.z);
   float middle = columnShift ? 0.71 : 0.0;
   float y = mix(a.y, middle, smoothstep(0.0,0.48,t));
   return vec2(mix(a.x,b.x,smoothstep(0.25,0.75,t)),mix(y,b.y,smoothstep(0.52,1.0,t)));

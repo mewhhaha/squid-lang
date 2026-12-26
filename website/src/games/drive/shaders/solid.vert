@@ -227,7 +227,8 @@ void main() {
       p += joint;
     } else {
       vec3 q = p-hub;
-      float take = trait.z == 20u && q.x*side > 0.0 ? gears.w : 0.0;
+      Reach reach = reach_for(trait.z == 20u && q.x*side > 0.0 ? gears.w : 0.0,columnShift);
+      float take = reach.across;
       float weight = float(trait.w)/255.0;
       float angle = -1.37 * atan(condition.x * 8.3) * weight * (1.0-take);
       mat2 turn = mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
@@ -236,9 +237,16 @@ void main() {
       vec2 shift = turn * delta - delta;
       p += vec3(shift.x,0,0) + slope*shift.y;
       n.xy = turn*n.xy;
-      vec3 palm = hub + vec3(0.17*side,0.051,-0.008);
-      vec3 release = vec3(side*0.043,0.017,-0.065)*(4.0*take*(1.0-take));
-      p += weight*(take*(knob-palm)+release);
+      if (weight > 0.0 && (reach.spread > 0.0 || take > 0.0)) {
+        vec3 palm = vec3(0.17*side,0.051,-0.008);
+        vec2 at = vec2(palm.x,dot(slope,palm));
+        vec2 rot = turn*at - at;
+        vec3 from = palm + vec3(rot.x,0,0) + slope*rot.y;
+        vec3 offset = (knob-hub-from) * vec3(take,take,reach.forward);
+        vec2 lift = turn*vec2(side*0.008,0.00291)*reach.spread*reach.spread*(1.0-take);
+        offset += vec3(side*0.288*take*(1.0-take)+lift.x,lift.y,-reach.lift*0.001);
+        p += weight*offset;
+      }
     }
   }
   if (trait.z == 8u && trait.w == 255u) {
