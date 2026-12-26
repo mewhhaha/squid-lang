@@ -334,7 +334,7 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(284);
   #models = new Float32Array();
-  #condition = new Float32Array(120);
+  #condition = new Float32Array(264);
   #seat = 1;
   #limiter = 7600;
   #column = false;
@@ -1195,6 +1195,7 @@ class Painter {
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
           gl.uniform4fv(program.at("hatch"), this.#condition, 96 + 4 * car, 4);
+          gl.uniform4fv(program.at("scuffs[0]"), this.#condition, 120 + 24 * car, 24);
         }
       }
       const { coat, badge } = draw;
@@ -1698,7 +1699,7 @@ export const startDrive: Start = async (
     throw error;
   });
 
-  const panels = ["garage", "race", "demo", "results"] as const;
+  const panels = ["garage", "race", "demo", "results", "replay", "finish"] as const;
   let panel = -1;
   let selection = -1;
   let manual = false;
@@ -1839,6 +1840,7 @@ export const startDrive: Start = async (
     if (pressed(0) || pressed(1)) bits |= 16;
     if (pressed(3)) bits |= 32;
     if (pressed(2)) bits |= MANUAL;
+    if (pressed(10)) bits |= 2048;
     if (pressed(11)) bits |= ASSISTS;
     if (pressed(4)) bits |= LOWER;
     if (pressed(5)) bits |= RAISE;

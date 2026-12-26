@@ -12,6 +12,28 @@ overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip compute
 start lamps stay on. The orange line on the route shows the next 180 m.
 The red and green bars under the rev counter show braking and throttle.
 
+At the finish, click Replay, press V or click the left stick to watch
+your race. Press C to switch between the trackside broadcast, the
+driver's seat and two chase cameras. H hides the strip, R restarts the
+replay and V returns to the results. The touch pad has the same controls.
+You can still pause the game while watching.
+
+[Race timing](timing.sq) starts on green. During the countdown the replay
+shows GRID. The clocks accumulate the simulated driving steps in double
+precision. The finish order and lap splits use the instant each car's
+centre crosses the line, interpolated between successive positions.
+Any time left in the step continues into the next lap. The replay bar
+and result card share the same finishing time.
+
+[Replay](replay.sq) stores the inputs and the duration of each driving
+step in memory. All six cars run the physics again with that timing.
+The display can draw several steps together or repeat a picture while
+waiting for the next one. You can move the camera and listen to the
+co-driver without changing the saved result or setting a new best lap.
+Starting another race, returning to the garage or closing the page
+clears the recording. The 262,144-step limit fits just over 18 minutes
+at 240 Hz. A longer run still counts, with the replay button omitted.
+
 The garage has two independent switches. Tap either one or press the
 indicated key in the garage or during a race.
 
@@ -76,6 +98,10 @@ the Japanese gross output of the 4A-GEU.
   [Figure 20 on page 17](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=18)
   shows the dash linkage. The grip swings up for second and fourth and
   pulls out from the dash to reach third and fourth.
+  The cover shows the tapered grille and rectangular indicators.
+  [Figure 60 on page 51](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=52)
+  shows the three rear bulbs. Braking lights the lowest bulb and moves
+  the red glare and reflection down with it.
 
 The engine curve interpolates rated power and peak torque. The solver adds
 a 75 kg driver to the kerb mass. Final drives, rolling radii and weights represent
@@ -136,10 +162,20 @@ outsides of fast bends give a more elastic hit than the open bank.
 The open bank uses a continuous soft boundary at the post line.
 Individual trees, posts, people and logs are scenery.
 
+Impacts pan towards the contact point. Frictional work against steel
+drives a sustained scraping sound and two cosmetic streaks at the
+height of the rail. Each side keeps separate marks on the door and
+the two corners, even after recovery. A fast scrape can throw a few
+briefly glowing fragments from the point of contact. The Trabant's outer
+panels show brown composite under the paint and produce no sparks.
+Starting a new race restores the finish.
+
 The opponents steer, brake and accelerate through the same tyre model.
 They choose a passing side, hold it while the cars overlap, and reduce
-their corner speed to leave a lane free. Driver pace targets differ. The
-race has no catch-up boost or scripted finish.
+their corner speed to leave a lane free. In line, they balance the gap
+between the bumpers, closing speed and the other driver's braking.
+They ease back onto the throttle as a passing lane opens. Driver pace
+targets differ. The race has no catch-up boost or scripted finish.
 
 The centre and driver-side mirrors use different parts of a single
 rear-facing HDR view. This view turns with the body even while the driver
@@ -250,10 +286,15 @@ beads until fresh rain dilutes them or the blades carry them away.
 [sound.sq](sound.sq) synthesises the engine firing pulses, transmission, road
 noise and the nearest rival in stereo. [mixer.ts](mixer.ts) blends this with
 original sound effects generated with OpenAI Sound. The local `forest.mp3`
-contains looped idle, intake, exhaust, rain, gravel and crowds, plus
-individual wiper, gear, water, impact and stone sounds. The recordings were filtered,
+contains looped idle, intake, exhaust, rain, gravel, crowd and steel
+scrape sounds, plus individual wiper, gear, water, impact and stone sounds. The recordings were filtered,
 pitch-stabilised and crossfaded for playback. They approximate the sound
 of the specified vehicles.
+
+Roadside cameras use the radial velocities of the microphone and the
+two engines to shift their pitches. Stationary cameras hear each car
+approach and recede. The tracking and cockpit cameras travel with the
+driver. The player's tachometer always reads crankshaft speed.
 
 When AudioWorklet is available, [motor.ts](motor.ts) receives 17 control
 values per update and runs the Squid `motor` process on the audio thread.
@@ -280,7 +321,8 @@ Zero means no new call, −1 silences the intercom.
 
 From `website/`, run `pnpm build:games squid drive` after Squid changes.
 Run `squid test src/games/drive/checks.sq` for the six engine curves,
-ratios, acceleration, braking, weight transfer, assists and freewheel. Run
+ratios, acceleration, braking, weight transfer, assists, freewheel,
+contacts, passing, spray, sound and replay timing. Run
 `node scripts/test-drive.mjs` to exercise the compiled process and
 `pnpm check` to check the site. Run `pnpm dev`, open the examples page
 at `#drive` and press Play to test the renderer. The game uses WebGL 2 with

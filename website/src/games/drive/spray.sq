@@ -15,6 +15,7 @@ const flint: F32 = 5.0
 const vapour: F32 = 6.0
 const oil: F32 = 7.0
 const leaf: F32 = 8.0
+const spark: F32 = 9.0
 const limit: U32 = 1856
 
 type Particle is data = $Particle {
@@ -24,11 +25,11 @@ type Particle is data = $Particle {
 }
 
 pub type Wake is data = $Wake {
-  particles: #[Particle], serial: U32, pulse: U32, wind: U32, fraction: #[F32],
+  particles: #[Particle], serial: U32, pulse: U32, wind: U32, chips: U32, fraction: #[F32],
 }
 
 pub func clear (seed: U32): Wake => $Wake {
-  particles: #[], serial: seed, pulse: seed, wind: seed, fraction: Array.create 72 0.0,
+  particles: #[], serial: seed, pulse: seed, wind: seed, chips: seed, fraction: Array.create 78 0.0,
 }
 
 pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake =>
@@ -62,7 +63,7 @@ pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake 
             q.life := min self (q.age + 0.43)
         else:
           q.angle := self * fade 29.0 dt
-      else if p.kind >= vapour:
+      else if p.kind == vapour or p.kind == oil:
         // Buoyant gas rapidly loses momentum to the surrounding air.
         let curl = sin (p.angle + p.age * 4.1)
         let rise = vec (0.33 + 0.25 * curl) (0.40 + 0.14 * p.seed) (0.13 * curl)
@@ -75,7 +76,7 @@ pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake 
         q.v := self * fade 2.8 dt + vec 0.27 0.18 0.0 * dt
         q.angle := self + (0.25 + 0.4 * p.seed) * dt
       else:
-        let drag = fade (if p.kind == water then 1.72 else 0.42) dt
+        let drag = fade (if p.kind == water then 1.72 else if p.kind == spark then 2.92 else 0.42) dt
         q.v := self * drag - vec 0.0 9.81 0.0 * dt
         q.p := self + (p.v + q.v) * (dt * 0.5)
         q.angle := self + (5.0 + p.seed * 24.0) * dt
@@ -84,7 +85,7 @@ pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake 
         if q.v.y < 0.0:
           let floor_y = circuit.height road hit + q.size * 0.48
           if q.p.y < floor_y:
-            if p.bounced or p.kind == water:
+            if p.bounced or p.kind == water or p.kind == spark:
               q.life := 0.0
             else:
               // The stony part of the track gives a sharper bounce.
@@ -232,11 +233,42 @@ pub func stir (wake: own Wake) -> (car: Car) -> (tyre: Wheel) -> (k: U32) -> (fo
       })
   return wake
 
+// Small incandescent chips come off a fast steel-on-steel scrape.
+// Accumulate work rather than elapsed frames. The point and tangent
+// stay on the beam even as the car rebounds. The Trabant's outer
+// panels are composite and do not produce this effect.
+pub func grind (wake: own Wake) -> (car: Car) -> (i: U32) -> (dt: F32): Wake =>
+  let rub = car.rub
+  if rub.work <= 0.0 or car.chassis.id == fleet.trabant:
+    return wake
+  let slot = 72 + i
+  let amount = at wake.fraction slot + rub.work * 0.32
+  if slot < wake.fraction.length:
+    wake.fraction[slot] := amount - floor amount
+  let normal = vec rub.nx 0.0 rub.nz
+  let slide = vec rub.nz 0.0 (0.0 - rub.nx) * rub.slide
+  let source = vec rub.x rub.y rub.z - normal * 0.018
+  for _ in 0..min 17u32 (F32.to_u32 amount):
+    if wake.particles.length < limit:
+      let id = wake.chips
+      wake.chips := self + 1
+      let salt = chance id 51
+      let layer = if salt < 0.5 then -0.098 else 0.098
+      let age = chance id 52 * dt
+      let flick = 6.7 * chance id 53 - 2.7
+      let v = slide * (0.11 + 0.68 * chance id 54) - normal * (0.27 + 1.12 * chance id 55) + vec 0.0 flick 0.0
+      let p = source + vec 0.0 layer 0.0 + v * age
+      wake.particles := self.push ($Particle {
+        p, was: p, v, size: 0.004 + 0.007 * chance id 56, kind: spark, opacity: 1.0, angle: 0.0,
+        seed: salt, age, grow: 0.0, life: 0.084 + 0.151 * chance id 57, index: car.spot.index, bounced: false,
+      })
+  return wake
+
 pub func describe (wake: Wake): #[F32] =>
   let out: #[F32] = Array.with_capacity (wake.particles.length * 12)
   for p in wake.particles:
     let t = p.age / p.life
-    let alpha = if p.kind == leaf then smoothstep 0.0 0.40 (p.life - p.age) else if p.kind >= vapour then (1.0 - t) * (1.0 - t) else if p.kind < clod then min 1.0 (t * 15.0) * (1.0 - t) * (1.0 - t) else 1.0 - smoothstep 0.72 1.0 t
+    let alpha = if p.kind == leaf then smoothstep 0.0 0.40 (p.life - p.age) else if p.kind == vapour or p.kind == oil then (1.0 - t) * (1.0 - t) else if p.kind < clod then min 1.0 (t * 15.0) * (1.0 - t) * (1.0 - t) else 1.0 - smoothstep 0.72 1.0 t
     out := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,if p.kind == leaf then p.age else t, p.v.x,p.v.y,p.v.z,p.seed]
   return out
 

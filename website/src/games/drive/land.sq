@@ -349,7 +349,7 @@ pub func rails (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps
   return out
 
 func rail (out: own shape.Shape) -> (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps: U32) -> (way: F32): shape.Shape =>
-  let steel = stuff 0x939594 0.42 0.9 shape.plain 0.55
+  let steel = stuff 0x939594 0.42 0.9 shape.guardrail 0.55
   let post = stuff 0x808689 0.55 0.8 shape.plain 0.5
   let start = out.count
   let wide = beam.length / 2
@@ -366,7 +366,7 @@ func rail (out: own shape.Shape) -> (road: circuit.Circuit) -> (land: Land) -> (
       let dx = at beam (after * 2) - at beam (before * 2)
       let dy = at beam (after * 2 + 1) - at beam (before * 2 + 1)
       let away = inward * (0.0 - dy) + vec 0.0 dx 0.0
-      out := corner self (foot + inward * x + vec 0.0 y 0.0) away along y steel
+      out := corner self (foot + inward * x + vec 0.0 y 0.0) away (U32.to_f32 (first + n) * 0.5) y steel
   out := shape.weave self start (steps + 1) wide (way < 0.0)
   for n in 0..steps / 2:
     let along = U32.to_f32 (first + n * 2) * road.step

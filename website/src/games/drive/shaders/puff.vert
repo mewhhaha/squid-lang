@@ -26,7 +26,8 @@ void main() {
   float stretch = 1.0;
   float area = 1.0;
   float radius = a.w;
-  if (b.x > 2.5 && b.x < 5.5) {
+  bool chip = b.x > 8.5;
+  if ((b.x > 2.5 && b.x < 5.5) || chip) {
     vec4 here = lens_still * vec4(center,1);
     vec4 last = lens_before * vec4(center-velocity.xyz*reach.w,1);
     vec2 shift = here.xy/max(here.w,0.1) - last.xy/max(last.w,0.1);
@@ -34,16 +35,21 @@ void main() {
     float speed = length(move);
     float pixels = a.w*size.y*0.86/max(0.1,here.w);
     area = min(1.0,pixels*pixels * 1.83);
-    radius = max(radius,here.w/size.y*0.83);
+    radius = max(radius,here.w/size.y*(chip ? 1.4 : 0.83));
+    if (chip) area = min(1.0,1.3*pixels);
     if (speed>0.42) {
       vec2 along = move/speed;
       stretch = 1.0+min(5.5,speed*mood.z*0.39/max(pixels,1.0));
+      if (chip) {
+        float shutter = min(1.0,0.011/max(reach.w,0.001));
+        stretch = 1.0+min(10.0,0.42*speed*shutter/max(pixels,1.4));
+      }
       q = mat2(along,vec2(-along.y,along.x))*vec2(c.x*stretch,c.y);
     }
   }
   at = center + (right*q.x+up*q.y)*radius;
   shape = vec3(stretch,area,velocity.w);
-  if (b.x > 7.5) {
+  if (b.x > 7.5 && !chip) {
     // The thin blade can turn edge on, even when the camera moves.
     // Pitch comes from the same flutter that changes the drag force.
     float yaw = velocity.w * 39.0 + (velocity.w-0.5) * 7.4 * (1.0-exp(-b.w*2.7));

@@ -1,10 +1,14 @@
 // Run with squid test src/games/drive/checks.sq from website/.
 import * as test from "std/test"
 import * as fleet from "./fleet"
+import * as body from "./body"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
 import * as rain from "./rain"
 import * as spray from "./spray"
+import * as sound from "./sound"
+import * as replay from "./replay"
+import * as timing from "./timing"
 import { vec } from "./bits"
 
 func check_fleet (): Unit ! { test.Test } =>
@@ -17,6 +21,12 @@ func check_fleet (): Unit ! { test.Test } =>
   for i in 0..fleet.count:
     let car = fleet.spec i
     use test.eq "identity" i car.id
+    let tail = body.lamps car false
+    let stop = body.lamps car true
+    use test.eq "two pairs of lamps" 4u32 tail.length
+    if tail.length == 4 and stop.length == 4:
+      use test.near "lateral stop bulb offset" 0.0001 tail[2] stop[2]
+      use test.near "lower stop bulb on the saloon" 0.0001 (if i == fleet.trabant then 0.074 else 0.0) (tail[3] - stop[3])
     use test.eq "driven axle" (i == 2 or i == 4 or i == 5) car.front_drive
     use test.eq "gear count" (if i == 3 or i == 5 then 4u32 else 5u32) car.gears
     if i < kg.length:
@@ -460,9 +470,186 @@ func check_edge (): Unit ! { test.Test } =>
   let steel = @copy road
   if steel.bend.length > 12:
     steel.bend[12] := -0.02
-  let rail = motion.fenced steel slide
+  let rail = motion.fenced steel (@copy slide)
   use test.holds "steel gives a stronger rebound" (rail.vx < bank.vx and bank.vx < 0.0)
   use test.holds "bank has more drag" (rail.vz > bank.vz and rail.vz < 18.0)
+  use test.holds "soft shoulder leaves enamel intact" (bank.paint_left.door.wear == 0.0 and bank.rub.grind == 0.0 and not bank.rub.steel)
+  use test.holds "left shoulder impact" (rail.rub.steel and rail.rub.pan < -0.9 and rail.rub.grind > 0.1)
+  use test.holds "scraped flank" (rail.paint_left.door.wear > 0.0 and rail.paint_right.door.wear == 0.0)
+  use test.holds "paint follows the height of the beam" (rail.paint_left.door.height > 0.28 and rail.paint_left.door.height < 0.74)
+  use test.holds "mark surrounds point" (rail.paint_left.door.low < rail.rub.along and rail.paint_left.door.high > rail.rub.along)
+  if steel.bend.length > 12:
+    steel.bend[12] := 0.02
+  let opposite = motion.put steel 32.0 (0.78 - wall) 1.0 (fleet.spec fleet.trueno)
+  opposite.vx := -4.0
+  opposite.vz := 18.0
+  let right = motion.fenced steel opposite
+  use test.holds "right shoulder impact" (right.rub.steel and right.rub.pan > 0.9 and right.rub.grind > 0.1)
+  use test.holds "other flank" (right.paint_right.door.wear > 0.0 and right.paint_left.door.wear == 0.0)
+  use test.near "symmetric scrape" 0.001 rail.rub.grind right.rub.grind
+  if steel.bend.length > 12:
+    for k in 8..17:
+      if k < steel.bend.length:
+        steel.bend[k] := -0.02
+  let first = motion.put steel 32.0 (wall - 1.20) 1.0 (fleet.spec fleet.trueno)
+  first.yaw := 0.25
+  first.vx := 6.0
+  first.vz := 18.0
+  let marked = motion.fenced steel first
+  use test.holds "front corner" (marked.paint_left.nose.wear > 0.0 and marked.paint_left.nose.low > 0.76)
+  let second = motion.put steel 32.0 (wall - 1.20) 1.0 (fleet.spec fleet.trueno)
+  second.paint_left := marked.paint_left
+  second.yaw := -0.25
+  second.vx := 6.0
+  second.vz := 18.0
+  let both = motion.fenced steel second
+  use test.holds "rear corner" (both.paint_left.tail.wear > 0.0 and both.paint_left.tail.high < -0.76)
+  use test.holds "two corner hits spare the door" (both.paint_left.nose.wear > 0.0 and both.paint_left.door.wear == 0.0)
+  use test.holds "work dissipates on steel" (rail.rub.work > 4.0 and bank.rub.work == 0.0)
+  use test.near "rail tangent" 0.001 18.0 (abs rail.rub.slide)
+  use test.near "source at rail" 0.001 wall (rail.rub.x - slide.x + slide.spot.left)
+  let sparks = spray.grind (spray.clear 24) rail 0 0.016
+  let flying = spray.describe sparks
+  use test.holds "few fragments on heavy contact" (sparks.particles.length >= 1 and sparks.particles.length <= 17)
+  use test.eq "gravel stream unchanged" 24u32 sparks.serial
+  for k in 0..flying.length / 12:
+    let i = k * 12
+    if i + 10 < flying.length:
+      use test.eq "chip stream" 9.0 flying[i+4]
+      use test.holds "free of beam" (flying[i] < rail.rub.x and flying[i+8] < 0.0)
+      use test.holds "along the rail" (flying[i+10] > 0.0 and flying[i+10] < 18.0)
+  let cold = spray.advance sparks steel 0.25
+  use test.eq "cooled" 0u32 cold.particles.length
+  let composite = @copy rail
+  composite.chassis := fleet.spec fleet.trabant
+  let quiet = spray.grind (spray.clear 24) composite 1 0.016
+  use test.eq "no sparks on composite" 0u32 quiet.particles.length
+  let slow = @copy slide
+  slow.vz := 5.0
+  if steel.bend.length > 12:
+    steel.bend[12] := -0.02
+  let crawl = motion.fenced steel slow
+  use test.holds "low-speed ding" (crawl.rub.grind > 0.0 and crawl.rub.work == 0.0)
   return ()
 
 io test_edge (): test.Report => test.run check_edge
+
+// A 30 m/s pass, then two moving cars. Equal source and receiver
+// velocity must have no audible shift in any direction.
+func check_pass (): Unit ! { test.Test } =>
+  let still = vec 0.0 0.0 0.0
+  let moving = vec 0.0 0.0 30.0
+  let approaching = vec 0.0 0.0 (-20.0)
+  let leaving = vec 0.0 0.0 20.0
+  use test.near "approach" 0.00001 (343.0/313.0) (sound.doppler approaching still moving)
+  use test.near "depart" 0.00001 (343.0/373.0) (sound.doppler leaving still moving)
+  use test.near "catching another car" 0.00001 (373.0/363.0) (sound.doppler leaving moving (vec 0.0 0.0 20.0))
+  use test.eq "beside the lens" 1.0 (sound.doppler (vec 0.0 4.0 0.0) still moving)
+  for to in #[still, approaching, leaving, vec 3.0 1.0 2.0]:
+    use test.eq "on board" 1.0 (sound.doppler to moving moving)
+  return ()
+
+io test_pass (): test.Report => test.run check_pass
+
+// Two nearly identical gaps used to flip a following driver between a
+// braking jab and full throttle. Keep the response continuous at 5.2 m.
+func check_follow (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let make = (func (gap: F32) -> (side: F32): motion.Car =>
+    let other = motion.put road (32.0 + gap) side 1.0 (fleet.spec fleet.golf)
+    other.vz := 16.0
+    return other)
+  let car = motion.put road 32.0 (-1.20) 1.0 (fleet.spec fleet.trueno)
+  car.vz := 16.0
+  car.gas := 0.32
+  let next = (func (front: own motion.Car): motion.Car =>
+    let cars = #[(@copy car), front]
+    return motion.follow road cars 0 car 0.05)
+  let close = next (make 5.18 (-1.20))
+  let far = next (make 5.22 (-1.20))
+  use test.holds "steady pressure" (far.gas > close.gas and close.gas > 0.12 and far.gas < 0.60 and far.gas - close.gas < 0.03)
+  use test.eq "no brake chatter" 0.0 (far.brake + close.brake)
+  let ahead = make 5.18 (-1.20)
+  ahead.brake := 0.44
+  let lift = next ahead
+  use test.holds "watch the brake lamps" (lift.gas < close.gas)
+  let open = next (make 5.18 1.20)
+  use test.holds "room to overtake" (open.gas > close.gas and open.gas <= car.gas + 0.4001)
+  let slow = make 7.0 (-1.20)
+  slow.vz := 6.0
+  let stop = next slow
+  use test.holds "slow car ahead" (stop.brake > 0.2 and stop.gas == 0.0)
+  return ()
+
+io test_follow (): test.Report => test.run check_follow
+
+func check_clock (): Unit ! { test.Test } =>
+  let (lap,part) = timing.tick timing.zero 500.0 499.75 500.75 0.04
+  use test.eq "split within a step" 0.25 part
+  use test.near "only time to the line" 0.000001 0.01 lap.last
+  use test.near "rest on next lap" 0.000001 0.03 (timing.current lap)
+  let (back,_) = timing.tick lap 500.0 500.75 499.5 0.04
+  let (again,repeat) = timing.tick back 500.0 499.5 500.5 0.04
+  use test.eq "no second time through the same gate" (-1.0) repeat
+  use test.eq "backtracking" 1u32 again.lap
+  let (done,last) = timing.tick again 500.0 999.4 1000.0 0.03
+  use test.eq "exact crossing" 1.0 last
+  use test.near "second lap" 0.000001 0.14 done.last
+  use test.near_f64 "total" 0.000001f64 0.15f64 done.line
+  // At a constant 25 m/s, two 4 km laps from 33 m back take 321.32 s.
+  // The split should be stable well below the displayed millisecond.
+  for hz in #[20u32,30u32,60u32,144u32,240u32]:
+    let dt = 1.0 / U32.to_f32 hz
+    let watch = timing.zero
+    let before = -33.0
+    for i in 1..323 * hz:
+      let after = U32.to_f32 i * dt * 25.0 - 33.0
+      let (updated,_) = timing.tick watch 4000.0 before after dt
+      watch := updated
+      before := after
+    use test.eq "two complete laps" 2u32 watch.lap
+    use test.near "flying lap" 0.00009 160.0 watch.last
+    use test.near_f64 "same finishing time" 0.00009f64 321.32f64 watch.line
+  // A rival draws ahead after the leading car crosses the line
+  // but before the next image. Only the first crossing counts.
+  let road = circuit.survey ()
+  let make = (func (distance: F32): motion.Car =>
+    let car = motion.put road 150.0 0.0 1.0 (fleet.spec fleet.trueno)
+    car.gone := distance
+    return car)
+  let before = #[make 499.75,make 499.6]
+  let after = #[make 500.75,make 500.9]
+  use test.eq "flag before pass" 1u32 (timing.place before after 500.0 part)
+  use test.eq "pass before flag" 2u32 (timing.place before after 500.0 0.5)
+  return ()
+
+io test_clock (): test.Report => test.run check_clock
+
+func check_replay (): Unit ! { test.Test } =>
+  let tape = replay.empty ()
+  let step = $replay.Input { dt: 0.02, held: 4, pressed: 128, steer: 0.375, gas: 0.8, brake: 0.0 }
+  for _ in 0u32..40u32:
+    tape := replay.record self (@copy step)
+  use test.holds "unfinished race" (not (replay.ready tape))
+  tape := replay.rewind self
+  tape := replay.record self step
+  use test.eq "playback controls are separate" 40u32 tape.inputs.length
+  for i in 0u32..40u32:
+    tape := replay.due self 0.01
+    use test.eq "fast viewer" (max 1 ((i+1)/2)) tape.next
+  tape := replay.due self 0.15
+  use test.eq "slow viewer" 27u32 tape.next
+  tape := replay.due self 0.01
+  use test.eq "credit carried" 28u32 tape.next
+  tape := replay.due self 0.15
+  tape := replay.due self 0.15
+  use test.eq "stop at the finish" 40u32 tape.next
+  tape := replay.rewind self
+  use test.eq "rewind index" 0u32 tape.next
+  use test.eq "rewind budget" 0.0 tape.credit
+  if tape.inputs.length > 13:
+    use test.eq "recorded recovery" 128u32 tape.inputs[13].pressed
+    use test.eq "analogue steering" 0.375 tape.inputs[13].steer
+  return ()
+
+io test_replay (): test.Report => test.run check_replay

@@ -17,6 +17,17 @@ void main() {
   vec3 sky = from_above(vec3(0.0,1.0,0.0));
   float mu = dot(normalize(at),sun.xyz);
   float visible = smoothstep(0.38,1.38,length(at));
+  if (puff.x > 8.5) {
+    // At first the core glows yellow. Cool through red over the
+    // short flight. A longer exposure spreads the same light out.
+    float heat = 1.0-puff.w;
+    float core = 1.0-smoothstep(0.0,0.78,abs(spot.y));
+    float tail = (1.0-smoothstep(0.60,1.0,abs(spot.x)))*(0.71+0.29*spot.x);
+    float alpha = puff.y * visible * core * tail * shape.y / sqrt(shape.x);
+    vec3 glow = vec3(1.0,0.065+0.51*heat*heat,0.071*heat*heat);
+    light = vec4(glow*(3.6+shape.z*3.1)*heat*heat,alpha);
+    return;
+  }
   if (puff.x > 7.5) {
     // Same leaf atlas as the litter. Cover sub-pixel silhouettes
     // smoothly when the leaf turns over or sails into the distance.

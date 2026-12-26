@@ -243,7 +243,16 @@ const browse: PadButton[] = [
   { label: "←", name: "Previous car", button: 1 },
   { label: "→", name: "Next car", button: 2 },
 ];
+const replayView: PadButton[] = [
+  { label: "View", name: "Change replay camera", button: 32 },
+  { label: "HUD", name: "Toggle replay display", button: 256 },
+];
 function options(panel: RoadPanel): PadButton[] {
+  if (panel === "replay")
+    return [
+      { label: "Restart", name: "Restart replay", button: 128 },
+      { label: "Results", name: "Return to results", button: 2048 },
+    ];
   return [
     ...(panel === "garage"
       ? [
@@ -251,7 +260,12 @@ function options(panel: RoadPanel): PadButton[] {
           { label: "Watch", name: "Watch a race", button: 2048 },
         ]
       : [{ label: "Cars", name: "Return to garage", button: 1024 }]),
-    { label: panel === "results" ? "Retry" : "Race", name: "Start race", button: 64 },
+    ...(panel === "results" ? [{ label: "Replay", name: "Replay your race", button: 2048 }] : []),
+    {
+      label: panel === "results" || panel === "finish" ? "Retry" : "Race",
+      name: "Start race",
+      button: 64,
+    },
   ];
 }
 
@@ -290,7 +304,9 @@ function Pad({ canvas, move, act, panel, manual }: PadProps) {
   );
   return (
     <div className="pad" data-shift={manual ? "manual" : undefined}>
-      <div className="pad-move">{(menu ? browse : move).map(key)}</div>
+      <div className="pad-move">
+        {(panel === "replay" ? replayView : menu ? browse : move).map(key)}
+      </div>
       <div className="pad-act">
         {(menu ? options(panel) : act).map(key)}
         {manual && key({ label: "−", name: "Shift down", button: 262144 })}

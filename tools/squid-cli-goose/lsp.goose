@@ -119,8 +119,12 @@ fn compact(server: Session) {
         let p = server.pulls[i];
         server.pulls[i] = Pull {save(fresh,get(server,p.id)),save(fresh,get(server,p.uri))};
     }
-    server.data.resize(0);
-    server.data.append(fresh);
+    replace_data(server.data,fresh);
+}
+
+fn replace_data(data: u8[>..]&, fresh: Text) {
+    data.resize(0);
+    data.append(fresh);
 }
 
 fn publish(server: Session, d: Doc) {
@@ -307,7 +311,11 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
         d.due = clock_ns();
         server.docs[idx] = d;
     } else if method == "textDocument/diagnostic" {
-        if d.due == 0 { report(id,get(server,d.items)); }
+        if string_field(params,"identifier") == "squid-performance" {
+            let findings = pull_performance(server,uri,get(server,d.text));
+            if findings.len == 0 { reject(id,-32603,"Could not run compiler performance checks"); }
+            else { report(id,findings); }
+        } else if d.due == 0 { report(id,get(server,d.items)); }
         else { server.pulls.push(Pull {save(server.data,id),d.uri}); }
     } else if id.len > 0 {
         if method == "textDocument/completion" {

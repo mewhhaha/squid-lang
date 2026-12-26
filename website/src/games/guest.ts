@@ -73,7 +73,7 @@ export type Session = {
   dispose(): void;
 };
 
-export type RoadPanel = "garage" | "race" | "demo" | "results";
+export type RoadPanel = "garage" | "race" | "demo" | "results" | "replay" | "finish";
 
 export type Start = (
   canvas: HTMLCanvasElement,

@@ -153,12 +153,77 @@ source metadata or 64 MiB of Wasm are left uncached. Keep the matching `squidc` 
 ## Editor
 
 The language server embeds [the editor reference](../editor-docs.json) for keyword,
-operator and intrinsic documentation. The Goose formatter checks whitespace
-edits against the compiler lexer, normalizes expression parentheses and
-wraps long declarations, pipelines, conditionals and literals. It checks
-the resulting tokens and comments again and asks the compiler to parse
-changed files before writing them when the compiler is available.
-The CLI and editor share lint diagnostics and fixes.
+operator and intrinsic documentation.
+
+### Formatting
+
+Run `squid fmt --stdout main.sq` to preview a file,
+`squid fmt src` to write, or `squid fmt --check src` in CI. Helix can use
+`["fmt", "--stdin"]` as its external formatter. LSP document formatting
+uses the same style, including for unsaved buffers.
+
+Use two spaces per suite or continuation. Keep short expressions together,
+but put each stage of a multi-stage pipeline on its own line. Once a list
+spans lines, give each element a line and align the closing delimiter with
+its opening line. Keep the author's commas, parentheses and comments.
+
+Before
+
+```squid
+func f x =>
+    let r = { a: 1, b: 2, // note
+         c: x }
+    return (r) |> first |> second
+```
+
+After
+
+```squid
+func f x =>
+  let r = {
+    a: 1,
+    b: 2,  // note
+    c: x
+  }
+  return (r)
+    |> first
+    |> second
+```
+
+The soft limit is 100 UTF-8 bytes, including indentation. Break long
+curried signatures at outer arrows and `where`, long conditional expressions
+at `then` and `else`, and logical chains at `and` or `or`. Nest the suite
+under the final arrow. For example, this signature from `std/rolling.sq`
+
+```squid
+pub func group (combine: s -> s -> s) -> (inverse: s -> s) -> (identity: s) -> (width: U32) -> values =>
+```
+
+becomes
+
+```squid
+pub func group (combine: s -> s -> s)
+  -> (inverse: s -> s)
+  -> (identity: s)
+  -> (width: U32)
+  -> values =>
+```
+
+The body starts four spaces in. Long literals, trailing comments and
+expressions without a safe break may exceed the limit. The embedded
+compiler lexer checks every token, comment and layout marker. The parser
+checks syntax nodes, roots, extra words and symbol identities, ignoring
+source spans for imports. On invalid input, disagreement or an unstable
+second pass the original bytes win. A clean format check therefore does
+not imply a successful `squid check`.
+
+Run `python3 tools/squid-cli-goose/check_format.py --tools ../squid-tools`
+after building. Pass `--compiler compiler-goose/build/squidc-goose-dev`
+for development and `--baseline build/squid-base` to compare against a
+saved pre-change binary. The check uses scratch copies for indentation
+perturbations, parses both versions and compares emitted guest bytes.
+
+### Editor behavior
 
 The language server accepts full-document updates and reports UTF-16
 positions. Set `rootUri` in the initialize request to include closed files
@@ -295,3 +360,77 @@ lexical scope and direct imports. Complex patterns, re-exports, inferred
 types and specialized refactorings such as handler generation have incomplete
 coverage. Organize imports skips commented or split import blocks to keep
 comments and intervening declarations intact.
+
+## Checking array traffic
+
+Run `squid lint --json main.sq` for the standard checks, including
+compiler-backed performance hints. Use `--no-performance` to skip
+compiler probes. Live editing stays lightweight. To inspect an unsaved
+buffer, explicitly pull `textDocument/diagnostic` with
+`"identifier": "squid-performance"`. This synchronous request returns only
+the performance hints. It overlays the current file, skipping imports when
+other documents are open. Use it on demand, outside the typing loop.
+
+| Hint | What to investigate |
+| --- | --- |
+| `LOOP_ARRAY_COPY` | Both the allocation and bulk transfer are inside a Wasm loop. Read the input directly when possible. |
+| `BORROWED_ARRAY_COPY` | A read, traversal or temporary uses `@copy xs` on a borrowed numeric array. |
+| `FULL_SLICE_READ` | A read or traversal uses `@array.slice xs 0 xs.length`. |
+| `SLICE_TRAVERSAL` | A traversal materializes a fixed window or a packet tail. Compare `&xs[1..4]` or `&xs[1..]`. |
+| `REPEATED_ARRAY_SCAN` | Moving an invariant call such as `sum xs` out of a traversal removes a nested loop containing loads. Check whether evaluating the call once is valid, including on empty input. |
+
+For example, consider the cost of indexing a copy on every iteration.
+
+```squid
+io sum (xs: #[U32]): U32 =>
+  let total = 0
+  for i in 0..xs.length:
+    total := total + (@copy xs)[i]
+  return total
+```
+
+Compare `total := total + xs[i]` under the same load. A copy can trap on
+allocation, and a view can change bounds checks, vectorization or the
+lifetime of a borrow. Keep these decisions manual. The hints never participate
+in `--simplify`, quick fixes or `--deny-warnings`.
+
+The CLI prefilters direct `io` functions with one explicit borrowed numeric
+array parameter. It builds the original using the project protocol and
+compiles each alternative separately in memory. A file without candidates
+needs no builds. An unavailable compiler yields a warning on stderr and
+leaves ordinary diagnostics available.
+
+- Both builds must have a matching typed ABI and a unique named Wasm body.
+  Each experiment changes one site. Several sites in one function can
+  produce independent diagnostics in source order.
+- A copy hint requires exactly one fewer `runtime.open_array` call and
+  one fewer decoded `memory.copy`, with matching changes in loop counts.
+  For an out-of-line `Array.slice`, count a direct call only after checking
+  that the helper contains one allocation and one transfer. This covers
+  intrinsic and method syntax, simple snapshots, direct reads, traversals
+  and calls to local helpers with explicit borrowed parameters.
+- The scan check looks for a call on the same input in the first
+  statement of a traversal. The local helper must traverse that input.
+  Hoisting the call in the experiment must remove all loop nesting while
+  preserving the total number of loops, allocations and bulk copies.
+  Cached calls and constant-time reads such as `xs.length` stay quiet.
+
+These counts describe emitted sites in ordinary Squid Wasm before optional
+Binaryen or AOT optimizations. They do not predict how often a path runs
+or guarantee a speedup. The pass skips owned inputs (see `moveCopied`),
+sequences, packed or nested types, ambiguous bindings, parallel bodies,
+modules with Wasm imports and unsupported instructions. Failed type or
+bounds checks yield no hint. The pass never invokes project generators.
+
+Squid can reserve once for unconditional push loops, so starting with
+`#[]` alone no longer triggers a capacity recommendation. `PREFER_IS_EMPTY`
+is an idiom hint with no automatic edit or speed claim. The prelude
+implements `Array.is_empty` as a length comparison.
+
+Run `python3 tools/squid-cli-goose/test.py Performance` and
+`node tools/squid-cli-goose/bench_performance.mjs` with Node 24. Optionally
+pass a saved pre-change CLI path to check unaffected diagnostics in order
+and measure default overhead. Each pair uses the same guest, argument packet, invocation cleanup
+and output assertions. The harness warms both paths, alternates order and
+prints all eleven rounds and medians. Benchmark on the intended engine
+before adopting a change, especially for views.

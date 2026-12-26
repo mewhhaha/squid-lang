@@ -26,6 +26,26 @@ pub type Wheel is data = $Wheel {
 pub type Change is data = $Automatic | $Hold | $Raise | $Lower
 pub type Hands is data = $Hands { steer: F32, gas: F32, brake: F32, lock: Bool, change: Change, assisted: Bool }
 
+// The strongest impact determines the knock. Sliding along steel has
+// its own energy envelope so a light scrape can outlast the first hit.
+pub type Rub is data = $Rub {
+  pan: F32, steel: Bool,
+  grind: F32, cross: F32, along: F32, height: F32, pace: F32,
+  // Fresh high-speed work per kg, and the hottest contact on the rail.
+  work: F32, peak: F32, x: F32, y: F32, z: F32, nx: F32, nz: F32, slide: F32,
+}
+pub type Scuff is data = $Scuff {
+  low: F32, high: F32, height: F32, wear: F32,
+}
+pub type Paint is data = $Paint { door: Scuff, nose: Scuff, tail: Scuff }
+const free: Rub = $Rub {
+  pan: 0.0, steel: false, grind: 0.0, cross: 0.0, along: 0.0, height: 0.0, pace: 0.0,
+  work: 0.0, peak: 0.0, x: 0.0, y: 0.0, z: 0.0, nx: 0.0, nz: 0.0, slide: 0.0,
+}
+const clean: Scuff = $Scuff {low: 0.0, high: 0.0, height: 0.0, wear: 0.0}
+
+const fresh: Paint = $Paint {door: clean, nose: clean, tail: clean}
+
 pub type Car is data = $Car {
   chassis: Chassis,
   x: F32, y: F32, z: F32,
@@ -48,6 +68,7 @@ pub type Car is data = $Car {
   push_long: F32,
   push_side: F32,
   soil_left: F32, soil_right: F32,
+  rub: Rub, paint_left: Paint, paint_right: Paint,
   // Who drives: where they like to be on the road and how brave they are.
   lane: F32,
   nerve: F32,
@@ -70,7 +91,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     steer: 0.0, gas: 0.0, brake: 0.0,
     gear: 1, previous: 1, shift: 0.0, changing: 1.0, hand: 0.0, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
-    soil_left: 0.02, soil_right: 0.02,
+    soil_left: 0.02, soil_right: 0.02, rub: free, paint_left: fresh, paint_right: fresh,
     lane: left, nerve,
   }
 
@@ -226,7 +247,10 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   let lift = a.load + b.load + c.load + d.load
   // A hard landing or kerb strike can last less than one displayed frame.
   let peak = max (max a.load b.load) (max c.load d.load)
-  car.knock := max self (5.0 * smoothstep 9600.0 18000.0 peak * smoothstep 2.0 8.0 (abs u))
+  let jolt = 5.0 * smoothstep 9600.0 18000.0 peak * smoothstep 2.0 8.0 (abs u)
+  if jolt > car.knock:
+    let side = clamp (-1.0) 1.0 ((max a.load c.load - max b.load d.load) / 8700.0)
+    car := mark self jolt (side * track) false
   let turning = (fa.left + fb.left) * front - (fc.left + fd.left) * rear + (fb.ahead - fa.ahead) * track + (fd.ahead - fc.ahead) * back
   let nodding = (a.load + b.load) * front - (c.load + d.load) * rear + ahead * low
   let tipping = (a.load - b.load) * track + (c.load - d.load) * back + left * low
@@ -329,6 +353,36 @@ func contact (road: circuit.Circuit) -> (car: Car) -> (h: Hull): Contact =>
     z := end_z
   return hit
 
+func score (old: own Scuff) -> (rub: Rub) -> (lost: F32) -> (length: F32): Scuff =>
+  let wear = min 1.0 (lost * 0.125)
+  let height = lerp old.height rub.height (wear / (old.wear + wear))
+  return $Scuff {
+    low: min (rub.along - length) (if old.wear > 0.0 then old.low else rub.along),
+    high: max (rub.along + length) (if old.wear > 0.0 then old.high else rub.along),
+    wear: old.wear + (1.0 - old.wear) * wear, height,
+  }
+
+// A positive body x is the driver's left. Stereo pan increases right.
+// A car can clip the rail first with the nose and then the tail,
+// without ever touching the door. Track three patches on each side.
+// A nearly parallel scrape rubs a longer section of the panel.
+func scrape (paint: own Paint) -> (rub: Rub) -> (lost: F32) -> (skew: F32): Paint =>
+  let length = 0.06 + min 0.30 (rub.pace * 0.010) + min 1.65 (0.013 / (0.006 + skew))
+  if rub.along > 0.76:
+    paint.nose := score self rub lost length
+  else if rub.along < -0.76:
+    paint.tail := score self rub lost length
+  else:
+    paint.door := score self rub lost length
+  return paint
+
+func mark (car: own Car) -> (strength: F32) -> (side: F32) -> (steel: Bool): Car =>
+  if strength > car.knock:
+    car.knock := strength
+    car.rub.pan := clamp (-1.0) 1.0 (0.0 - side * 2.0 / car.chassis.width)
+    car.rub.steel := steel
+  return car
+
 pub func fenced (road: circuit.Circuit) -> (car: own Car): Car =>
   // Even the longest car has room to spin this close to the middle.
   if abs car.spot.left < 2.8:
@@ -364,7 +418,43 @@ pub func fenced (road: circuit.Circuit) -> (car: own Car): Car =>
       car.vx := self - (nx * kick + nz * drag) * h.inverse
       car.vz := self - (nz * kick - nx * drag) * h.inverse
       car.yawing := self - (arm * kick + lever * drag) * h.spin
-      car.knock := max self (kick * h.inverse)
+      let x = hit.ax * h.c - hit.az * h.s
+      car := mark self (kick * h.inverse) x hit.steel
+      // Friction impulse times mean sliding speed gives the energy
+      // lost to scraping, here per kilogram. Record the point in body
+      // space at the height of the raised ribs of the guardrail.
+      let after = along - cross * kick - tangent * drag
+      let lost = max 0.0 (0.5 * (along + after) * drag * h.inverse)
+      if hit.steel and lost > 0.0001 and abs along > 1.0:
+        let z = hit.ax * h.s + hit.az * h.c
+        let sx = car.x + hit.ax - nx * hit.depth
+        let sz = car.z + hit.az - nz * hit.depth
+        let line = circuit.locate_near road car.spot.index sx sz
+        let sy = circuit.height road line + 0.59
+        let height = sy - car.y - x * car.lean - z * car.pitch
+        // At speed a few chips can glow briefly. Use the actual point
+        // on the beam before the cars move apart during the next step.
+        let heat = lost * smoothstep 7.5 18.0 (abs along)
+        car.rub.work := self + heat
+        if heat > car.rub.peak:
+          car.rub.peak := heat
+          car.rub.x := sx
+          car.rub.y := sy
+          car.rub.z := sz
+          car.rub.nx := nx
+          car.rub.nz := nz
+          car.rub.slide := along
+        car.rub.height := clamp 0.29 0.73 height
+        car.rub.cross := x
+        car.rub.along := z - (0.5 - car.chassis.front) * car.chassis.wheelbase
+        car.rub.pace := abs along
+        car.rub.grind := min 1.0 (self + lost * 0.085)
+        if abs x > h.half - 0.15:
+          let skew = abs (h.s * nx + h.c * nz)
+          if x > 0.0:
+            car.paint_left := scrape self car.rub lost skew
+          else:
+            car.paint_right := scrape self car.rub lost skew
     car.x := self - nx * hit.depth
     car.z := self - nz * hit.depth
     car.spot := circuit.locate_near road self.index car.x car.z
@@ -421,6 +511,9 @@ pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (secon
   let before = car.spot.along
   let now = @copy car
   now.knock := self * fade 14.0 seconds
+  now.rub.grind := self * fade 11.0 seconds
+  now.rub.work := 0.0
+  now.rub.peak := 0.0
   now.gas := hands.gas
   now.brake := if hands.lock then max hands.brake 0.6 else hands.brake
   for _ in 0..steps:
@@ -520,10 +613,27 @@ pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: C
         let bias = car.lane - other.lane
         let side = if abs bias > 0.3 then bias else if abs beside > 0.55 then beside else if i < j then -1.0 else 1.0
         wish := if side > 0.0 then 1.2 else -1.2
-      // Allow time to move across before we reach their bumper.
-      if gap > 0.0 and gap < 5.2 + max 0.0 closing * 0.78 and abs beside < 1.95 and closing > -0.25:
-        hands.gas := 0.0
-        hands.brake := max self (clamp 0.05 1.0 (0.18 * closing + (4.8 - gap) * 0.4))
+      // Match the car ahead progressively. A fixed on/off threshold
+      // makes two cars at almost the same speed jab at both pedals.
+      // Leave space for the bumpers, the closing speed and a fraction
+      // of the extra braking distance on a fast approach.
+      if gap > 0.0 and gap < 34.0 and abs beside < 2.08:
+        let clear = 0.5 * (car.chassis.length + other.chassis.length) + 1.2
+        let fast = max 0.0 (closing - 2.0)
+        let margin = gap - clear - 0.09 * fast * fast
+        let follow = clamp (-1.0) 1.0 (0.36 + margin * 0.48 - closing * 0.58 - other.brake * 0.58)
+        let free = smoothstep 1.68 2.08 (abs beside)
+        let pedal = hands.gas - hands.brake
+        let allowed = lerp (min pedal follow) pedal free
+        hands.gas := max 0.0 allowed
+        hands.brake := max 0.0 (0.0 - allowed)
+  // Open the throttle smoothly after a pass. A driver can get off
+  // the gas and onto the brakes more quickly when traffic slows.
+  let pedal = if car.gas > 0.0 then car.gas else 0.0 - car.brake
+  let change = hands.gas - hands.brake - pedal
+  let next = pedal + clamp (-13.25 * dt) (8.0 * dt) change
+  hands.gas := max 0.0 next
+  hands.brake := max 0.0 (0.0 - next)
   let lane = car.lane + clamp (-1.75 * dt) (1.75 * dt) (wish - car.lane)
   let now = drive road car hands dt
   now.lane := lane
@@ -614,8 +724,8 @@ func collide (a: own Car) -> (b: own Car) -> (one: Hull) -> (two: Hull) -> (nx: 
     b.vx := self + dx * kick * two.inverse
     b.vz := self + dz * kick * two.inverse
     b.yawing := self + rb * kick * two.spin
-  a.knock := max self (magnitude * one.inverse)
-  b.knock := max self (magnitude * two.inverse)
+  a := mark self (magnitude * one.inverse) (ax * one.c - az * one.s) false
+  b := mark self (magnitude * two.inverse) (bx * two.c - bz * two.s) false
   // Remove overlap independently of velocity so that two stationary
   // cars can separate without gaining any kinetic energy.
   let distance = depth / inertia

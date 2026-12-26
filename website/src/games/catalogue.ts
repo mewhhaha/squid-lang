@@ -104,14 +104,14 @@ export const games: GameInfo[] = [
       ["T", "toggle steering, throttle and brake assists"],
       ["C", "garage views, cockpit or chase cameras"],
       ["G", "end the race and return to the garage"],
-      ["V", "watch a race from the garage"],
+      ["V", "watch a demo in the garage, replay your finish or leave the replay"],
       ["H", "show or hide the race display"],
       ["N", "toggle the co-driver’s intercom"],
       ["P", "pause"],
-      ["R", "back on the road"],
+      ["R", "recover the car or restart the replay"],
       [
         "Game controller",
-        "stick to steer, triggers for pedals, bumpers to shift, X for gearbox and right stick click for assists",
+        "stick to steer, triggers for pedals, bumpers to shift, X for gearbox, right stick click for assists and left stick click for replay",
       ],
     ],
     move: [

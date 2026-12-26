@@ -31,6 +31,7 @@ uniform sampler2D chart;
 uniform vec4 coat;   // the car's colour; w: how hard it brakes
 uniform mat4 model;
 uniform vec4 sweep; // two blade angles, sweep fraction, course progress
+uniform vec4 scuffs[6]; // start, end, height, paint removed
 uniform vec4 condition; // wheel angle, mud on each side, lateral acceleration
 uniform vec4 badge;  // the car's second colour; w: its number
 
@@ -192,6 +193,13 @@ float race_number(vec2 p) {
   return min(1.0, digit_ink(p, tens) + digit_ink(p - vec2(1.0, 0.0), badge.w - tens * 10.0));
 }
 
+// Keep distinct front and rear hits apart. Where two marks overlap,
+// favour the deeper cut. A clean patch never hides a scored one.
+float coverage_at(vec4 scar, float z) {
+  float edge = min(z-scar.x,scar.y-z);
+  return scar.w * smoothstep(-0.25,0.07,edge);
+}
+
 // Enamel, mouldings, panel joints and a simple period door number.
 void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool panda = badge.w == 86.0;
@@ -221,6 +229,13 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         strip = line(q.y - 0.014*q.z, trabi ? 0.728 : 0.456, trabi ? 0.007 : 0.026);
         if (escort) strip = max(strip, line(q.y, 0.36, 0.051));
       }
+    }
+    if (trabi && q.z < -1.25) {
+      // The boot shut line follows the rolled panel all the way
+      // around the back of the fin.
+      float lip = line(q.y, 0.812, 0.003) * (1.0 - smoothstep(0.52,0.59,side));
+      float sideCut = line(side,0.57 + 0.008*smoothstep(0.812,0.88,q.y),0.0025);
+      gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.806,0.817,q.y)));
     }
     if (m.y > 0.40) {
       gap = max(gap, line(side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003) * step(0.84,q.z));
@@ -263,6 +278,37 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     s.n = normalize(s.n + (grainy.xyy-0.5) * 0.21 * dirt);
     s.rough = mix(s.rough,0.72-0.13*spray.g,dirt);
     if (dirt > 0.69) s.stuff = 0.0;
+    vec4 scar = q.x > 0.0 ? scuffs[0] : scuffs[3];
+    vec4 nose = q.x > 0.0 ? scuffs[1] : scuffs[4];
+    vec4 tail = q.x > 0.0 ? scuffs[2] : scuffs[5];
+    if (coverage_at(nose,q.z)>coverage_at(scar,q.z)) scar = nose;
+    if (coverage_at(tail,q.z)>coverage_at(scar,q.z)) scar = tail;
+    if (scar.w > 0.001 && flank > 0.25) {
+      // The two raised ribs polish off streaks of mud, then cut into
+      // the finish. Broken ends and thin lines follow the slide.
+      float span = min(q.z-scar.x,scar.y-q.z);
+      float y = q.y - scar.z - 0.013*q.z + 0.004*(spray.g-0.5);
+      vec3 cut = texture(clouds,vec2(q.z*0.36+1.6,y*18.7)).rgb;
+      float pressure = smoothstep(-0.15,0.12,span + (cut.g-0.5)*0.46)
+        * smoothstep(0.25,0.76,flank) * sqrt(scar.w);
+      float ridge = abs(y)-0.098;
+      float width = 0.023 + 0.042 * scar.w;
+      float band = 1.0-smoothstep(0.0,width,abs(ridge) + 0.054*(cut.b-0.52));
+      // Fine grooves sit in the wider abrasion. Soften them according
+      // to their projected width and break them up along the door.
+      float pixel = max(0.0015,fwidth(y));
+      float dist = min(abs(ridge-0.014),abs(ridge+0.006)) + 0.002*(grainy.r-0.5);
+      float groove = (1.0-smoothstep(0.001,0.0027+pixel,dist)) * min(1.0,0.005/pixel);
+      groove *= smoothstep(0.22,0.62,cut.r-0.22*grainy.b);
+      float streak = pressure * max(band * smoothstep(0.18,0.46,cut.g),groove);
+      float raw = max(groove,smoothstep(0.53,0.70,cut.r*0.89+grainy.b*0.21));
+      vec3 exposed = mix(vec3(0.014,0.012,0.009),vec3(0.59,0.55,0.51),raw);
+      if (trabi) exposed = mix(vec3(0.067,0.034,0.013),vec3(0.34,0.20,0.093),raw);
+      s.tint = mix(s.tint,exposed,streak * (0.50 + 0.49*scar.w));
+      s.rough = mix(s.rough,0.67-raw*0.43,streak);
+      s.n = normalize(s.n + vec3(0,(cut.g-0.5)*0.34*streak,0));
+      if (streak > 0.6) s.stuff = trabi ? 0.0 : raw*0.79;
+    }
   }
   if (length(at) < 9.0) {
     vec2 drop = (q.xz + q.y * vec2(0.65, 0.89)) * 48.0;
@@ -466,15 +512,41 @@ void main() {
     // brightness before they become narrower than a pixel.
     vec2 q = 2.0 * skin - 1.0;
     float rim = extra > 0.5 ? length(q) : max(abs(q.x),abs(q.y));
-    float flute = local.x * 125.0 + 0.08 * floor(local.y * 37.0);
+    // The top and bottom prisms throw a broad fan onto the verge
+    // while the centre of the reflector throws a tighter beam.
+    float split = smoothstep(0.30,0.36,abs(q.y+0.07));
+    float sweep = mix(0.11,0.28,split);
+    float flute = local.x * 126.0 + sweep * floor(q.y * 3.2);
     float rib = cos(6.2832 * flute) * (1.0 - smoothstep(0.10,0.65,fwidth(flute)));
-    float band = cos(59.0 * q.y) * (1.0 - smoothstep(0.026,0.13,fwidth(q.y)));
-    float bulb = dot(q,q);
-    float spot = 21.0 * exp(-12.0 * bulb) + 4.5 * exp(-2.2 * bulb);
-    float energy = (0.65 + spot) * (1.0 + 0.27 * rib + 0.16 * band);
-    energy *= 1.0 - 0.92 * smoothstep(0.80,1.0,rim);
-    s.glow = mix(vec3(1.0,0.69,0.32),vec3(1.0,0.87,0.61),exp(-3.1*bulb)) * energy;
+    float band = cos(20.106 * q.y) * (1.0 - smoothstep(0.052,0.25,fwidth(q.y)));
+    vec2 bulb = q + vec2(0.0,0.052);
+    float r2 = dot(bulb,bulb);
+    float core = 17.0 * exp(-13.0 * r2) + 4.3 * exp(-2.2 * r2);
+    float cut = 0.21 + 0.79 * smoothstep(0.08,0.29, abs(q.y - 0.14 * q.x));
+    float lip = exp(-150.0 * (rim - 0.79) * (rim - 0.79));
+    float energy = (0.25 + core + lip * 0.86) * (1.0 + 0.42 * rib + 0.13 * band);
+    energy *= (1.0 - 0.98 * smoothstep(0.83,0.99,rim)) * mix(1.0,cut,0.51);
+    s.glow = mix(vec3(1.0,0.64,0.25),vec3(1.0,0.87,0.61),exp(-3.1*r2)) * energy;
     s.stuff = 4.0;
+  }
+  else if (kind == 30u) {
+    // Facets under a rolled edge. The amber reflector is passive and
+    // catches other cars' headlights. Only the sidelight has a filament.
+    vec2 q = 2.0 * skin - 1.0;
+    float rim = 1.0 - smoothstep(0.72,1.0,max(abs(q.x),abs(q.y)));
+    vec2 p = local.xy * vec2(117,134);
+    vec2 waves = cos(6.2832 * p) * (1.0 - smoothstep(vec2(0.15),vec2(0.62),fwidth(p)));
+    float facets = (0.63 + 0.21 * waves.x) * (1.0 + 0.26 * waves.y);
+    float centre = exp(-2.7 * dot(q,q));
+    float lens = (0.49 + 0.51 * rim) * (facets + 0.35 * centre);
+    if (extra > 0.5) {
+      s.glow = colour.rgb * lens * (1.14 + 2.22 * centre);
+      s.stuff = 4.0;
+    } else {
+      s.tint *= lens;
+      s.rough = 0.20 - 0.11 * rim;
+      s.stuff = 0.32;
+    }
   }
   else if (kind == 11u) {
     // Twin filament bulbs behind a prismatic reflector. Keep a deep
@@ -484,14 +556,16 @@ void main() {
     float ribs = 0.69 + 0.31 * (1.0 - dot(r,r) * 1.93);
     float rim = mix(0.30,1.0,1.0 - smoothstep(0.8,1.0,max(abs(q.x),abs(q.y))));
     float v = dot(q,q);
-    if (extra > 0.9) {
-      bool end = badge.w == 6.0 || abs(face_local.x) > 0.65;
+    if (extra > 0.7) {
+      bool stacked = badge.w == 6.0;
+      bool end = stacked || abs(face_local.x) > 0.65;
       vec2 bulb = end ? q : vec2((abs(q.x)-0.47)*2.1, q.y);
       float b = dot(bulb,bulb);
       float filament = exp(-1.85*b) * 0.87 + exp(-19.0*b) * 0.54;
       float grid = mix(ribs,0.81,smoothstep(2.8,12.0,length(at)));
-      float boost = min(1.0,coat.w);
-      float red = (0.31 + boost * 0.85 + (0.96 + 2.91 * boost) * filament) * rim * grid;
+      float boost = stacked && extra > 0.9 ? 0.0 : min(1.0,coat.w);
+      float running = extra > 0.9 ? 0.31 + 0.96 * filament : 0.083;
+      float red = (running + boost * (0.85 + 2.91 * filament)) * rim * grid;
       red *= mix(1.0,0.65,abs(face_local.x));
       s.glow = vec3(red, 0.007 + red * 0.002, 0.012 + red * 0.005);
       s.stuff = 4.0;
@@ -543,13 +617,20 @@ void main() {
     s.rough = 0.57 + mud * 0.16;
   }
   else if (kind == 9u) {
-    // Carbon: threads that go over two and under two.
-    vec2 c = (abs(face_local.y) > 0.6 ? local.xz : abs(face_local.x) > 0.6 ? local.zy : local.xy) * 160.0;
-    float over = step(2.0, mod(floor(c.x) + floor(c.y), 4.0));
-    float fade_out = clamp(1.0 - fwidth(c.x), 0.0, 1.0);
-    s.tint = vec3(mix(0.016, mix(0.010, 0.030, over), fade_out));
-    s.rough = 0.24;
-    s.stuff = 3.0;
+    // A stamped mesh in front of the radiator, behind the grille
+    // slats. Integrate the openings as the wires become subpixel.
+    bool silver = badge.w == 6.0;
+    vec2 cell = local.xy * (silver ? vec2(75,54) : vec2(68,95));
+    if (!silver) cell = mat2(0.707,0.707,-0.707,0.707) * cell;
+    vec2 spread = max(fwidth(cell),0.012);
+    vec2 dist = abs(fract(cell)-0.5);
+    vec2 coverage = smoothstep(vec2(0.38)-0.5*spread,vec2(0.38)+0.5*spread,dist);
+    coverage = mix(coverage,vec2(0.24),smoothstep(vec2(0.48),vec2(1.0),spread));
+    float wire = 1.0 - (1.0 - coverage.x) * (1.0 - coverage.y);
+    s.tint = vec3(0.005) + (silver ? vec3(0.47,0.48,0.46) : vec3(0.037)) * wire;
+    s.open = 0.52 + 0.48 * wire;
+    s.rough = 0.52 - 0.19 * wire;
+    s.stuff = silver ? 0.56 : 0.24;
   }
   else if (kind == 17u || kind == 20u || kind == 23u) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
@@ -617,6 +698,38 @@ void main() {
     float red = smoothstep(0.25-blur,0.25+blur,abs(fract(band)-0.5));
     s.tint = mix(s.tint,vec3(0.80,0.025,0.013),red);
     s.open = 0.91;
+  }
+  else if (kind == 29u) {
+    // The W-beam is a thin sheet. Its folded faces point into the
+    // road, so a camera up on the bank must shade the opposite side.
+    if (!gl_FrontFacing) s.n = -s.n;
+    s.open = 0.62;
+    #ifndef MIRROR
+    // One repeat runs post to post. Rain leaves dark runs below
+    // the fasteners and wears the exposed silver ridges smooth.
+    vec3 grainy = texture(grain, skin * vec2(3.55,0.82)).bga;
+    vec3 zinc = texture(clouds, skin * vec2(2.07,0.64)).rgb;
+    float seam = (fract(skin.x+0.5)-0.5)*4.0;
+    float lip = min(abs(skin.y-0.72),abs(skin.y-0.51));
+    float worn = (1.0-smoothstep(0.0,0.065,lip))*smoothstep(0.27,0.72,zinc.g);
+    float drip = (1.0-smoothstep(0.0,0.035,abs(seam)+0.014*grainy.b))
+      *smoothstep(0.0,0.09,0.617-skin.y);
+    float edge = smoothstep(0.733,0.780,skin.y);
+    s.tint *= (0.53 + 0.57 * zinc.r + 0.46*grainy.g + 0.31*edge) * (1.0-0.43*drip);
+    s.rough = 0.48 - 0.23*worn + 0.16*(zinc.b-0.55) - 0.13*edge;
+    vec2 bolt = vec2(seam,skin.y-0.620);
+    float d = length(bolt);
+    float px = max(0.001,length(fwidth(skin*vec2(4,1)))*0.46);
+    float close = 1.0-smoothstep(0.008,0.024,px);
+    float rim = (1.0-smoothstep(0.024-px,0.024+px,d))*close;
+    float cap = (1.0-smoothstep(0.016-px,0.016+px,d))*close;
+    vec3 tangent = normalize(vec3(s.n.z,0,-s.n.x));
+    s.tint = mix(s.tint,vec3(0.026),rim);
+    s.tint = mix(s.tint,vec3(0.42,0.39,0.35),cap);
+    s.n = normalize(s.n + (bolt.x*tangent+vec3(0,bolt.y,0))*cap*46.0);
+    s.n = normalize(s.n + (grainy.xyy-0.5)*0.042);
+    s.open = mix(s.open,0.91,edge);
+    #endif
   }
   else if (kind == 15u) {
     vec2 uv = skin + extra * 3.7;
