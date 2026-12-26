@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { reduceBody } from "../src/games/drive/distance.ts";
 import { elements, lensRadii } from "../src/games/drive/elements.ts";
+import { thumbAxis } from "../src/games/drive/thumb.ts";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
   beamTile,
@@ -1948,10 +1949,10 @@ assert(Math.abs(coast.rpm - 650) < 1);
 assert.equal(coast.economyLights, "G------");
 assert(furrows > 0 && spraySheets > 0);
 
-function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0) {
+function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
   let report;
   game.step(
-    new Float32Array([1 / 30, buttons, pressed, 1280, 720, 0, 0, 0, 0, 1, x, y]),
+    new Float32Array([1 / 30, buttons, pressed, 1280, 720, 0, 0, 0, 0, 1, x, y, 0, thumb]),
     (words) => {
       const f = new Float32Array(words.buffer, words.byteOffset, words.length);
       const boards = [];
@@ -1994,6 +1995,8 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0) {
         grade: cues[38],
         best: cues[39],
         record: cues[41],
+        steer: f[29],
+        speed: f[31],
         gone: material[51],
         camera: f[28],
       };
@@ -2030,6 +2033,24 @@ function checkSchool() {
   let first = schoolFrame(4, 64);
   assert.equal(first.panel, 1);
   assert.equal(schoolFrame(4, 128).gone, first.gone);
+  // Slide across the gap without releasing the other thumb. Check the
+  // neutral zone and both limits at the same rolling start.
+  let previous = -1;
+  for (let i = -120; i <= 120; i++) {
+    const axis = thumbAxis(i / 100);
+    assert(axis >= previous && axis <= 1);
+    assert(axis === -thumbAxis(-i / 100));
+    if (Math.abs(i) < 7) assert(axis === 0);
+    previous = axis;
+  }
+  const left = schoolFrame(1, 128).steer;
+  const right = schoolFrame(2, 128).steer;
+  assert(left > 0 && right === -left);
+  assert.equal(schoolFrame(0, 128, 0, 0, thumbAxis(1)).steer, left);
+  assert.equal(schoolFrame(0, 128, 0, 0, thumbAxis(-1)).steer, right);
+  assert.equal(schoolFrame(0, 128, 0, 0, 0.5).steer, left / 2);
+  assert.equal(schoolFrame(0, 128, 0, 0, -0.5).steer, right / 2);
+  assert.equal(schoolFrame(0, 128, 0, 0, 0).steer, 0);
   let result;
   let steps = 0;
   for (const [keys, duration] of plan) {
@@ -2064,6 +2085,23 @@ function checkSchool() {
   assert.equal(retry.record, 0);
   assert.equal(retry.credit, 0);
   assert.equal(retry.mask, 0);
+  // Record fractional steering throughout the exercise. Feed a
+  // different position during playback to detect any live input leak.
+  const trail = [];
+  for (const [keys, duration] of plan) {
+    for (let i = 0; i < duration && trail.at(-1)?.panel !== 7; i++) {
+      const thumb = keys & 1 ? 0.95 : keys & 2 ? -0.95 : 0;
+      trail.push(schoolFrame(keys & ~3, trail.length ? 0 : 128, 0, 0, thumb));
+    }
+  }
+  assert.equal(trail.at(-1).grade, 3);
+  for (const [i, row] of trail.entries()) {
+    const view = schoolFrame(0, i === 0 ? 2048 : 0, 0, 0, 0.37);
+    assert.equal(view.steer, row.steer);
+    assert.equal(view.speed, row.speed);
+    assert.equal(view.gone, row.gone);
+    assert.equal(view.credit, row.credit);
+  }
   assert.equal(schoolFrame(0, 1024).cup, 0);
   assert.equal(schoolFrame(0, 8388608).best, 3);
   assert.equal(schoolFrame(0, 0, 353, 551).panel, 0);

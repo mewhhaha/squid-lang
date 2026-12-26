@@ -1259,13 +1259,15 @@ io test_clock (): test.Report => test.run check_clock
 
 func check_replay (): Unit ! { test.Test } =>
   let tape = replay.empty ()
-  let step = $replay.Input { dt: 0.02, held: 4, pressed: 128, steer: 0.375, gas: 0.8, brake: 0.0 }
+  let step = $replay.Input { dt: 0.02, held: 4, pressed: 128, steer: 0.375, gas: 0.8, brake: 0.0, thumb: -0.5 }
   for _ in 0u32..40u32:
     tape := replay.record self (@copy step)
   use test.holds "unfinished race" (not (replay.ready tape))
   tape := replay.rewind self
   tape := replay.record self step
   use test.eq "playback controls are separate" 40u32 tape.inputs.length
+  if tape.inputs.length > 0:
+    use test.eq "saved thumb travel" (-0.5f32) tape.inputs[0].thumb
   for i in 0u32..40u32:
     tape := replay.due self 0.01
     use test.eq "fast viewer" (max 1 ((i+1)/2)) tape.next

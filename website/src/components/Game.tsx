@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { GameInfo, PadButton } from "../games/catalogue";
 import type { RoadPanel, RoadStatus, Session } from "../games/guest";
+import { TouchPad, type PadSignal } from "../games/drive/thumb";
 
 type Status = "idle" | "loading" | "ready" | "failed";
 
@@ -380,8 +381,23 @@ type PadProps = {
 function Pad({ canvas, move, act, panel, manual, times }: PadProps) {
   const menu = panel && panel !== "race";
   const school = panel === "school" || panel === "review" || panel === "summary";
-  const press = (button: number, held: boolean) =>
-    canvas.current?.dispatchEvent(new CustomEvent("pad", { detail: { button, held } }));
+  const [touches] = useState(() => new TouchPad());
+  useEffect(() => {
+    const target = canvas.current;
+    if (panel !== "race" || !target) return;
+    const clear = () => touches.clear();
+    target.addEventListener("blur", clear);
+    return () => {
+      target.removeEventListener("blur", clear);
+      clear();
+    };
+  }, [canvas, panel, touches]);
+  const press = (detail: PadSignal) =>
+    canvas.current?.dispatchEvent(new CustomEvent("pad", { detail }));
+  const release = (button: number, pointer: number) => {
+    touches.release(pointer);
+    press({ button, held: false, pointer });
+  };
   const key = ({ label, name, button }: PadButton) => (
     <button
       type="button"
@@ -392,11 +408,17 @@ function Pad({ canvas, move, act, panel, manual, times }: PadProps) {
         // Leave the focus on the game, or it would stop to wait.
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
-        press(button, true);
+        if (panel === "race")
+          touches.down(event.pointerId, event.currentTarget, button, event.clientX);
+        press({ button, held: true, pointer: event.pointerId });
       }}
-      onPointerUp={() => press(button, false)}
-      onPointerCancel={() => press(button, false)}
-      onLostPointerCapture={() => press(button, false)}
+      onPointerMove={(event) => {
+        const axis = touches.move(event.pointerId, event.clientX);
+        if (axis !== undefined) press({ button, held: true, pointer: event.pointerId, axis });
+      }}
+      onPointerUp={(event) => release(button, event.pointerId)}
+      onPointerCancel={(event) => release(button, event.pointerId)}
+      onLostPointerCapture={(event) => release(button, event.pointerId)}
       onContextMenu={(event) => event.preventDefault()}
     >
       {label}

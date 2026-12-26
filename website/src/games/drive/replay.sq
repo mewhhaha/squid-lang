@@ -7,7 +7,7 @@ import { Run } from "./drift"
 import * as gauges from "./gauges"
 
 pub type Input is data = $Input {
-  dt: F32, held: U32, pressed: U32, steer: F32, gas: F32, brake: F32,
+  dt: F32, held: U32, pressed: U32, steer: F32, gas: F32, brake: F32, thumb: F32,
 }
 
 pub type Start is data = $Start {

@@ -103,6 +103,10 @@ export const games: GameInfo[] = [
         "jump between passes, drift entries and lap endings, or tap a green flag to review a drift",
       ],
       ["Arrows or WASD", "steer, throttle and brake"],
+      [
+        "Touch",
+        "tap or slide between arrows to steer. Slide between Brake and Gas to adjust the pedals",
+      ],
       ["Enter or Space", "start the race"],
       ["Space", "handbrake"],
       ["Q / E", "take control and shift down / up"],

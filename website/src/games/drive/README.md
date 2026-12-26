@@ -54,7 +54,11 @@ with the same cameras, controls and steering display as a race.
 ## Racing and replays
 
 You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
-the touch pads or a controller. Space locks the rear wheels. C cycles between
+the touch pads or a controller. Tap or hold an arrow on a touch screen.
+Slide across to the other arrow to unwind and countersteer in one movement.
+The gap is straight ahead. Slide between Brake and Gas to feather the pedals
+or coast in the middle. Both thumbs work independently with Slide held.
+Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
 overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
 start lamps stay on. The orange line on the route shows the next 180 m.

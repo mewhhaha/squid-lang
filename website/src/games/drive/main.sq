@@ -679,7 +679,7 @@ func skid_words (skids: #[Skid]) -> (next: U32): #[U32] =>
 
 // --- The race ---
 
-type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, clocked: Bool, steer: F32, gas: F32, brake: F32, economy: Bool, touch_x: F32, touch_y: F32 }
+type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, clocked: Bool, steer: F32, gas: F32, brake: F32, thumb: F32, economy: Bool, touch_x: F32, touch_y: F32 }
 
 const key_left: U32 = 1
 const key_right: U32 = 2
@@ -702,11 +702,12 @@ const key_class: U32 = 4194304
 const key_school: U32 = 8388608
 const lights_out: F32 = 4.2
 
-// Keys and touch buttons are on/off. A tap should allow a small
-// correction before the rack reaches its limit. Release or reverse
-// a little faster. Controller sticks already supply continuous travel.
+// A thumb sliding between arrows requests a fraction of the same
+// travel as a held key. Use one rack filter across the middle so
+// countersteering has no jump. Sticks have their own continuous input.
 func key_turn (told: Told) -> (previous: F32): F32 =>
-  let key = (if (told.held & key_left) != 0 then 1.0 else 0.0) - (if (told.held & key_right) != 0 then 1.0 else 0.0)
+  let buttons = (if (told.held & key_left) != 0 then 1.0 else 0.0) - (if (told.held & key_right) != 0 then 1.0 else 0.0)
+  let key = clamp (-1.0) 1.0 (buttons + told.thumb)
   let rate = if key * previous > 0.0 then 14.0 else 16.0
   let next = lerp key previous (fade rate told.dt)
   return if abs next < 0.001 then 0.0 else next
@@ -868,7 +869,7 @@ func race (state: own State) -> (told: Told): State =>
     if picked == 9:
       commands := self | key_assists
     state.tape := replay.record self ($replay.Input {
-      dt, held: told.held, pressed: commands, steer: told.steer, gas: told.gas, brake: told.brake,
+      dt, held: told.held, pressed: commands, steer: told.steer, gas: told.gas, brake: told.brake, thumb: told.thumb,
     })
   // Positive clip numbers are one-frame events for the intercom.
   let was = state.since
@@ -1608,6 +1609,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       sub.held := step.held
       sub.pressed := step.pressed
       sub.steer := step.steer
+      sub.thumb := step.thumb
       sub.gas := step.gas
       sub.brake := step.brake
       sub.touch_x := 0.0
@@ -1918,6 +1920,7 @@ func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
     steer: clamp (-1.0) 1.0 (at input 6),
     gas: clamp 0.0 1.0 (at input 7),
     brake: clamp 0.0 1.0 (at input 8),
+    thumb: clamp (-1.0) 1.0 (at input 13),
     economy: at input 9 > 0.5, touch_x: at input 10, touch_y: at input 11,
   }
   return frame state told

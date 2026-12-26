@@ -1284,6 +1284,23 @@
       color: #040304;
     }
 
+    .game[data-road="race"] .pad button[data-thumb] {
+      --flow: to right;
+      color: #fff;
+      background: linear-gradient(var(--flow), #765114 var(--travel), #13171d 0);
+      border-color: #ffbc26;
+    }
+
+    .game[data-road="race"] .pad button[data-thumb="left"] {
+      --flow: to left;
+    }
+
+    .game[data-road="race"] .pad button[data-held] {
+      background: #ffbc26;
+      color: #14110b;
+      border-color: #ffda7c;
+    }
+
     .game[data-road]:fullscreen .pad {
       position: static;
       flex-shrink: 0;

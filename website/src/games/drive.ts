@@ -1,3 +1,4 @@
+import type { PadSignal } from "./drive/thumb";
 import type { Reduced } from "./drive/distance";
 import { elements, lensRadii } from "./drive/elements";
 import streamVertex from "./drive/shaders/stream.vert?raw";
@@ -2234,6 +2235,7 @@ export const startDrive: Start = async (
     "review",
     "summary",
   ] as const;
+  const contacts = new Map<number, PadSignal>();
   let panel = -1;
   let arrivals = -1;
   let drill = 0;
@@ -2305,6 +2307,7 @@ export const startDrive: Start = async (
         ) {
           arrivals = count;
           panel = cues[13] ?? 0;
+          if (panel !== 1) contacts.clear();
           drill = cues[36] ?? 0;
           selection = cues[10] ?? 0;
           manual = cues[16] === 1;
@@ -2395,6 +2398,7 @@ export const startDrive: Start = async (
   on("blur", () => {
     focused = false;
     holding.clear();
+    contacts.clear();
     tapped = 0;
     touchX = touchY = 0;
     if (running) onRest?.((resting = true));
@@ -2411,12 +2415,22 @@ export const startDrive: Start = async (
   canvas.addEventListener(
     "pad",
     (event) => {
-      const { button, held } = (event as CustomEvent<{ button: number; held: boolean }>).detail;
-      speaker.wake(guest.module);
-      if (held) {
+      const contact = (event as CustomEvent<PadSignal>).detail;
+      const { button, held, pointer, axis } = contact;
+      if (!held) {
+        contacts.delete(pointer);
+      } else if (axis !== undefined) {
+        // Captured pointer motion must not repeat a tap, resume a
+        // paused race or revive a contact released on a menu change.
+        if (contacts.has(pointer)) {
+          tapped &= ~button;
+          contacts.set(pointer, contact);
+        }
+      } else {
+        speaker.wake(guest.module);
         tapped |= button;
-        if (panel === 1 && button < 32) holding.set(`pad${button}`, button);
-      } else holding.delete(`pad${button}`);
+        if (panel === 1 && button < 32) contacts.set(pointer, contact);
+      }
     },
     { signal },
   );
@@ -2517,9 +2531,21 @@ export const startDrive: Start = async (
 
   function step(seconds: number): void {
     if (!layout()) return;
-    const { steer, gas, brake } = controller();
+    const pad = controller();
+    let gas = pad.gas,
+      brake = pad.brake,
+      thumb = 0;
     let held = tapped;
     for (const key of holding.values()) held |= key;
+    for (const { button, axis } of contacts.values()) {
+      if (axis === undefined) held |= button;
+      else if (button <= 2) thumb += axis;
+      else {
+        // Brake is left of Gas. A thumb can coast in the gap.
+        brake = Math.max(brake, axis);
+        gas = Math.max(gas, -axis);
+      }
+    }
     const input = new Float32Array([
       seconds,
       held,
@@ -2527,13 +2553,14 @@ export const startDrive: Start = async (
       canvas.width,
       canvas.height,
       speaker.wanted,
-      steer,
+      pad.steer,
       gas,
       brake,
       painter.economy ? 1 : 0,
       touchX * canvas.width,
       touchY * canvas.height,
       speaker.clocked ? 1 : 0,
+      thumb,
     ]);
     touchX = touchY = 0;
     tapped = 0;
