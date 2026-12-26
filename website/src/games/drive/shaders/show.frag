@@ -34,14 +34,6 @@ void main() {
   c = film(c * 1.35);
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.07);
   c = pow(max(c, 0.0), vec3(1.0 / 2.2));
-  // Falling rain lengthens at speed and catches the low sun.
-  vec2 vel = vec2(0.17,1.0) + (p-vec2(0,355)) * driver.w * 0.000050;
-  vec2 rain = vec2(p.x-p.y*vel.x, p.y) + vec2(eye.w * 14.0, eye.w * (713.0+driver.w*1.2));
-  vec2 cell = rain / vec2(12.0, 92.0);
-  float ice = hash12(floor(cell));
-  vec2 line = (fract(cell) - vec2(0.15+0.70*hash12(floor(cell)+13.0),0.5))*vec2(12,92);
-  float streak = edge(abs(line.x)-0.21) * smoothstep(0.77,1.0,ice);
-  c += streak * (0.094 + driver.w * 0.0016) * edge(abs(line.y)-6.0-9.0*ice);
   if (driver.x > 0.5) {
     // Reflected sky at the lower lip and a dark rim on the upper side.
     // Nearby lights refract into small highlights in the rain.

@@ -9,6 +9,8 @@ pub const peugeot: U32 = 4
 pub const trabant: U32 = 5
 pub const count: U32 = 6
 
+const counter: F32 = 33.0 / 23.0
+
 pub type Chassis is data = $Chassis {
   id: U32, mass: F32, centre: F32, front: F32,
   length: F32, width: F32, height: F32, wheelbase: F32,
@@ -37,8 +39,9 @@ pub func spec (id: U32): Chassis => case id of
     length: 3.985, width: 1.665, height: 1.395, wheelbase: 2.475,
     track: 0.7135, rear: 0.711, radius: 0.288, tyre: 0.185,
     spring: 29200.0, damper: 2670.0, drag: 0.415,
-    front_drive: true, gears: 5, final: 3.667, reverse: 3.167,
-    first: 3.455, second: 2.118, third: 1.444, fourth: 1.129, fifth: 0.912,
+    // FIA form A-5212, articles 603 and 605. Standard manual box.
+    front_drive: true, gears: 5, final: 66.0 / 18.0, reverse: 38.0 / 12.0,
+    first: 38.0 / 11.0, second: 36.0 / 17.0, third: 39.0 / 27.0, fourth: 35.0 / 31.0, fifth: 42.0 / 47.0,
     torque: 150.0, peak: 3500.0, kw: 82.0, rated: 5500.0, limit: 6400.0,
   }
   // Escort Mk I RS2000, Pinto.
@@ -57,8 +60,9 @@ pub func spec (id: U32): Chassis => case id of
     length: 3.705, width: 1.572, height: 1.355, wheelbase: 2.420,
     track: 0.6965, rear: 0.664, radius: 0.289, tyre: 0.185,
     spring: 26300.0, damper: 2390.0, drag: 0.399,
-    front_drive: true, gears: 5, final: 4.063, reverse: 3.333,
-    first: 3.251, second: 1.850, third: 1.280, fourth: 0.969, fifth: 0.757,
+    // FIA form A-5213, articles 603 and 605. Early XU5J BE1.
+    front_drive: true, gears: 5, final: 65.0 / 16.0, reverse: 40.0 / 12.0,
+    first: 43.0 / 13.0, second: 32.0 / 17.0, third: 34.0 / 25.0, fourth: 31.0 / 29.0, fifth: 32.0 / 37.0,
     torque: 134.4, peak: 4000.0, kw: 77.3, rated: 6250.0, limit: 6800.0,
   }
   // P 601 saloon, P65/66 two-stroke twin. Freewheel in fourth.
@@ -67,8 +71,9 @@ pub func spec (id: U32): Chassis => case id of
     length: 3.510, width: 1.505, height: 1.440, wheelbase: 2.020,
     track: 0.603, rear: 0.6275, radius: 0.275, tyre: 0.145,
     spring: 16300.0, damper: 1580.0, drag: 0.464,
-    front_drive: true, gears: 4, final: 3.95, reverse: 3.83,
-    first: 4.08, second: 2.32, third: 1.52, fourth: 1.103, fifth: 0.0,
+    // FIA form 5630, articles 277 and 293. Original 4th and axle.
+    front_drive: true, gears: 4, final: 75.0 / 19.0, reverse: 46.0 / 12.0,
+    first: 49.0 / 12.0, second: 44.0 / 19.0, third: 38.0 / 25.0, fourth: 32.0 / 29.0, fifth: 0.0,
     torque: 53.95, peak: 3000.0, kw: 19.1, rated: 4200.0, limit: 4800.0,
   }
   // Early Japanese three-door Sprinter Trueno GT Apex. 4A-GEU, T50.
@@ -77,8 +82,11 @@ pub func spec (id: U32): Chassis => case id of
     length: 4.205, width: 1.625, height: 1.335, wheelbase: 2.400,
     track: 0.6775, rear: 0.6725, radius: 0.282, tyre: 0.185,
     spring: 31400.0, damper: 2890.0, drag: 0.378,
-    front_drive: false, gears: 5, final: 4.30, reverse: 3.484,
-    first: 3.587, second: 2.022, third: 1.384, fourth: 1.000, fifth: 0.861,
+    // FIA form A-5275. Fourth locks input to output. All other
+    // gears pass through the common 33/23 countershaft pair.
+    front_drive: false, gears: 5, final: 43.0 / 10.0, reverse: counter * 34.0 / 14.0,
+    first: counter * 35.0 / 14.0, second: counter * 31.0 / 22.0, third: counter * 27.0 / 28.0,
+    fourth: 1.0, fifth: counter * 21.0 / 35.0,
     torque: 149.0, peak: 5200.0, kw: 95.6, rated: 6600.0, limit: 7600.0,
   }
 

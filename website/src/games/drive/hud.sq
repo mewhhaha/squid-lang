@@ -5,6 +5,7 @@ import { Ink, arc, line, panel, piece } from "./dash"
 import * as dash from "./dash"
 import * as fleet from "./fleet"
 import * as circuit from "./circuit"
+import * as replay from "./replay"
 import { Car } from "./motion"
 
 const ice: Ink = $Ink { r: 0.977, g: 0.981, b: 0.949, a: 1.0 }
@@ -303,7 +304,16 @@ pub func finish_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
     return 2
   return 0
 
-pub func playback (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (speed: F32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+// Use the full height of the timer row as the seek target.
+pub func playback_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): F32 =>
+  let s = max 0.001 (min (w / 1050.0) (h / 720.0))
+  let u = (x - 0.5 * w) / s
+  let v = (h - y) / s
+  if abs u > 202.0 or v < 35.0 or v > 77.0:
+    return -1.0
+  return clamp 0.0 1.0 (0.5 + u / 390.0)
+
+pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (speed: F32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let out: #[F32] = #[]
   let start = 32.0 * s
   let end = w - start
@@ -334,8 +344,17 @@ pub func playback (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: 
   out := timer self duration (x + 299.0 * s) y (17.0 * s) soft
   out := panel self (x - 195.0 * s) (y + 6.0 * s) (390.0 * s) (3.5 * s) 0.0 rule
   out := panel self (x - 195.0 * s) (y + 6.0 * s) (390.0 * s * play) (3.5 * s) 0.0 amber
+  for mark in marks:
+    let tick = clamp 0.0 1.0 (mark.seconds / max 0.01 duration)
+    let line = mark.place == 0
+    let along = x + (-195.0 + 390.0 * tick) * s
+    if line:
+      out := strip self (along - 1.4 * s) (y + 0.5 * s) (2.8 * s) (14.5 * s) ice
+    else:
+      out := panel self (along - 3.8 * s) (y - 6.0 * s) (7.6 * s) (7.6 * s) (3.8 * s) amber
   out := strip self (x + (-197.0 + 390.0 * play) * s) (y + 2.0 * s) (4.0 * s) (11.0 * s) ice
-  return centre out (&b"C  CAMERA         H  HIDE         R  RESTART         V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
+  return centre out (&b"<  >  HIGHLIGHTS        C  CAMERA        H  HIDE        R  RESTART        V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
+
 pub func results (can_replay: Bool) -> (place: U32) -> (total: F32) -> (best: F32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let x = w * 0.5
   let y = h * 0.5 - 152.0 * s

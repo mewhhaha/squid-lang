@@ -780,6 +780,9 @@ func race (state: own State) -> (told: Told): State =>
       state.result := timing.place state.cars cars (state.road.length * U32.to_f32 laps) part
   state.cars := cars
   if mine and state.cars.length > 0:
+    if not state.tape.playing and not state.tape.full:
+      let seconds = F64.to_f32 (if crossed then state.watch.line else state.watch.running)
+      state.tape := replay.note self seconds (place_of state.cars) crossed
     let gone = state.cars[0].gone
     if crossed:
       let last = state.watch.last
@@ -866,7 +869,7 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
   let car = state.cars[0]
   if state.tape.playing:
     if state.overlay:
-      out := hud.playback state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (place_of state.cars) car.speed w h s
+      out := hud.playback state.tape.marks state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (place_of state.cars) car.speed w h s
       if state.notify > 0.0 and state.notice == $hud.Intercom:
         out := hud.message self state.notice state.radio state.manual state.assisted middle (126.0 * s) s
     return out
@@ -1107,6 +1110,43 @@ func rewind (state: own State): State =>
   state.eye.cut := true
   return state
 
+// Seek at a step boundary. Keep the viewer's camera, overlay and audio
+// choices. Drop visual histories that belong to a different bend.
+func seek (state: own State) -> (index: U32): State =>
+  if index >= state.tape.points.length:
+    return state
+  let point = @copy state.tape.points[index]
+  state.tape.next := point.next
+  state.tape.credit := 0.0
+  state.mode := $Racing
+  state.cars := @copy point.cars
+  state.poses := poses state.cars
+  state.frame := point.frame
+  state.time := point.time
+  state.since := point.since
+  state.watch := @copy point.watch
+  state.meters := @copy point.meters
+  state.manual := point.manual
+  state.assisted := point.assisted
+  state.turn_key := point.turn
+  state.best := point.best
+  state.spoken := point.spoken
+  state.quiet := point.quiet
+  state.notify := 0.0
+  state.clip := 0
+  state.screen := rain.empty state.dice
+  state.wake := wake.clear state.dice
+  state.skids := #[]
+  state.skid_next := 0
+  state.tracks := Array.create (4 * fleet.count) 0xffffffff
+  state.spot_from := -1000.0
+  state.shot := 1
+  state.eye.cut := true
+  if state.cars.length > 0:
+    let t = turn_of state.cars[0]
+    state.arm := vec t.ahead.x 0.0 t.ahead.z
+  return state
+
 func leave_replay (state: own State): State =>
   state.tape.playing := false
   state.time := state.tape.finish.time
@@ -1177,6 +1217,14 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
   state := race self told
   state.time := self + told.dt
   state.frame := self + 1
+  if state.mode == $Racing and not state.tape.playing and not state.tape.full and F64.to_f32 state.watch.running >= state.tape.save_at:
+    let point = $replay.Point {
+      next: state.tape.inputs.length, frame: state.frame, time: state.time, since: state.since,
+      watch: @copy state.watch, meters: @copy state.meters, cars: @copy state.cars,
+      turn: state.turn_key, manual: state.manual, assisted: state.assisted,
+      best: state.best, spoken: state.spoken, quiet: state.quiet,
+    }
+    state.tape := replay.save self point
   state := mess self told.dt
   state := frame_camera self told
   state.poses := poses state.cars
@@ -1224,14 +1272,29 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       sub.pressed := self | key_start
     else if picked == 2:
       tap := self | key_demo
+  let jumped = false
   let leaving = state.tape.playing and (tap & (key_garage | key_start | key_demo)) != 0
   if leaving:
     state := leave_replay self
     sub.pressed := tap & key_garage
     sub.held := 0
   else if state.tape.playing:
+    let pick = if state.overlay then hud.playback_pick told.wide told.high told.touch_x told.touch_y else -1.0
     if (tap & key_reset) != 0:
       state := rewind self
+      jumped := true
+    else if state.tape.points.length > 0:
+      if pick >= 0.0:
+        let end = F64.to_f32 state.tape.finish.watch.line
+        let target = min (end - 1.0) (pick * end)
+        let at = replay.locate state.tape.points target
+        state := seek self at
+        jumped := true
+      else if (tap & (key_left | key_right)) != 0:
+        let position = if state.mode == $Lights then -1.0 else F64.to_f32 state.watch.running
+        let at = replay.jump state.tape position ((tap & key_right) != 0)
+        state := seek self at
+        jumped := true
   else if state.mode == $Home and (tap & key_demo) != 0 and replay.ready state.tape:
     state := rewind self
   let playing = state.tape.playing
@@ -1249,7 +1312,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   let side = 0.0
   let clip = 0u32
   let cut = state.eye.cut
-  let moved = leaving
+  let moved = leaving or jumped
   if count == 0 and cut:
     state := frame_camera self told
     state.eye.cut := false
