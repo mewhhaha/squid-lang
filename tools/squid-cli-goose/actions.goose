@@ -19,15 +19,16 @@ fn edit(a: Actions, start: i64, end: i64, text: Text) -> u8[>..] {
     return str("{\"range\":",span(a.s,start,end),",\"newText\":",quote(text),"}");
 }
 
-fn offer(a: Actions, title: Text, kind: Text, edits: Text) {
-    if edits.len == 0 { return; }
-    if a.kinds.len > 0 {
-        var match_kind = false;
-        for filter in split(a.kinds,' ') {
-            if filter == kind || starts_with(kind,str(filter,".")) { match_kind = true; break; }
-        }
-        if !match_kind { return; }
+fn wants_action(a: Actions, kind: Text) -> bool {
+    if a.kinds.len == 0 { return true; }
+    for filter in split(a.kinds,' ') {
+        if filter == kind || starts_with(kind,str(filter,".")) { return true; }
     }
+    return false;
+}
+
+fn offer(a: Actions, title: Text, kind: Text, edits: Text) {
+    if edits.len == 0 || !wants_action(a,kind) { return; }
     comma(a.out);
     format(a.out,"{\"title\":",quote(title),",\"kind\":",quote(kind),",\"edit\":{\"changes\":{",quote(a.uri),":[",edits,"]}}}");
 }
@@ -211,6 +212,10 @@ fn fill_case(a: Actions, w: const Word[:], ids: const i64[:], i: i64) {
 }
 
 fn refactors(server: Session, a: Actions, w: const Word[:]) {
+    // A type annotation queries the live compiler. Filter before asking,
+    // even when a client requests Fix All over the entire document.
+    let rewrite = wants_action(a,"refactor.rewrite");
+    if !rewrite && !wants_action(a,"quickfix") && !wants_action(a,"refactor.extract") { return; }
     let ids = bindings(w);
     var i = 0;
     while i < w.len {
@@ -224,7 +229,7 @@ fn refactors(server: Session, a: Actions, w: const Word[:]) {
         for t,j in row {
             let idx = start+j;
             if t.text == "case" { fill_case(a,w,ids,idx); }
-            if t.text == "let" && at(row,j+2) == "=" {
+            if rewrite && t.text == "let" && at(row,j+2) == "=" {
                 let name = row[j+1];
                 var ty: u8[>..] = [];
                 for k in idx+3..w.len {

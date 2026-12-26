@@ -2325,6 +2325,8 @@ class LanguageServer(unittest.TestCase):
         r = editor_session({uri: source}, {
             "imports": actions(0, 0, 2, "source.organizeImports"),
             "let": actions(5, 6, 6, "refactor.rewrite"),
+            "refactor": actions(5, 6, 6, "refactor"),
+            "unrestricted": actions(5, 6, 6),
             "invert": actions(7, 14, 14, "refactor.rewrite"),
             "case": actions(8, 3, 3, "quickfix"),
             "extract": actions(7, 16, 29, "refactor.extract"),
@@ -2336,6 +2338,8 @@ class LanguageServer(unittest.TestCase):
 
         self.assertEqual(replacements("imports"), ['import { lines, parse_u32 } from "std/text"'])
         self.assertEqual(replacements("let"), [": Lines"])
+        self.assertEqual(r["refactor"], r["let"])
+        self.assertIn(r["let"][0], r["unrestricted"])
         self.assertEqual(replacements("invert"), ["if not (ls.length > 0) then 2 else 1"])
         self.assertEqual(replacements("case"), ["\n    $South => @hole\n    $East => @hole\n    $West => @hole"])
         self.assertEqual(replacements("extract"), ["let extracted = ls.length > 0\n  ", "extracted"])
@@ -2617,11 +2621,12 @@ class LanguageServer(unittest.TestCase):
             original = "io main (): U32 => 42\n"
             src.write_text(original)
             doc = {"uri": src.as_uri(), "version": 1, "text": "io main (): U32 => missing\n"}
-            with subprocess.Popen([CLI, "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+            with subprocess.Popen([CLI, "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as p:
                 self.addCleanup(p.kill)
 
-                def send(method, key=None):
-                    msg = {"jsonrpc":"2.0","method":method,"params":{"textDocument":doc}}
+                def send(method, key=None, **options):
+                    msg = {"jsonrpc":"2.0","method":method,"params":{"textDocument":doc, **options}}
                     if key is not None:
                         msg["id"] = key
                     body = json.dumps(msg).encode()
@@ -2641,10 +2646,27 @@ class LanguageServer(unittest.TestCase):
                     self.assertEqual(items[0]["code"],"unknown_value")
                     self.assertEqual(src.read_text(), original)
                     self.assertEqual(list(Path(tmp).glob("*.sq-tmp")), [])
+                    # A full-range Fix All must not ask the compiler for type
+                    # annotations on owned locals. Wait for a live checked overlay.
+                    text = ("io main (n: U32): U32 =>\n  let xs = @array.generate n (func i => i)\n"
+                            "  let total = 0u32\n  for x in xs:\n    total := self + x\n  return total\n")
+                    doc.update(version=2, text=text)
+                    send("textDocument/didChange", contentChanges=[{"text": text}])
+                    self.assertEqual(receive()["method"], "textDocument/publishDiagnostics")
+                    area = {"start": {"line": 0, "character": 0}, "end": {"line": 6, "character": 0}}
+                    for key, kind in enumerate(("source.fixAll", "quickfix", "source.organizeImports"), 3):
+                        send("textDocument/codeAction", key, range=area, context={"only": [kind]})
+                        actions = receive()["result"]
+                        self.assertTrue(all(action["kind"] == kind for action in actions))
+                        if kind == "source.fixAll":
+                            edits = [e for a in actions for e in a["edit"]["changes"][doc["uri"]]]
+                            self.assertEqual([e["newText"] for e in edits], ["identity"])
+                    self.assertEqual(src.read_text(), original)
                     send("shutdown",2)
                     self.assertEqual(receive()["id"],2)
                     send("exit")
                     self.assertEqual(p.wait(timeout=5),0)
+                    self.assertNotIn(b"goose runtime error", p.stderr.read())
                 finally:
                     if p.poll() is None:
                         p.kill()
