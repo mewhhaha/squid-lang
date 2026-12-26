@@ -76,6 +76,48 @@ func check_fleet (): Unit ! { test.Test } =>
 
 io test_fleet (): test.Report => test.run check_fleet
 
+func check_patch (): Unit ! { test.Test } =>
+  // Use one wheel so no suspension, grade or aero term can hide a
+  // second application of torque, or a lag between force and slip.
+  let inertia = 0.94
+  let radius = 0.282
+  let dt = 1.0 / 240.0
+  for i in 0u32..48u32:
+    let speed = if (i & 1) == 0 then 1.5 else -23.0
+    let across = if (i & 2) == 0 then 0.0 else 3.2
+    let load = case i / 16 of
+      0 => 3500.0
+      1 => 15800.0
+      _ => 0.0
+    let torque = if (i & 4) == 0 then 0.0 else 972.0
+    let w = $motion.Wheel {
+      water: 0.0, turf: 0.0, load, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0,
+      spin: speed / radius + (if (i & 8) == 0 then 0.0 else 57.0),
+    }
+    let push = motion.roll w radius speed across 0.0 torque 0.0 false false dt
+    let spin = push.wheel.spin
+    let fx = push.ahead
+    let fy = push.left
+    let momentum = inertia * (spin - w.spin)
+    use test.near "reaction torque" 0.00006 ((torque - fx * radius) * dt) momentum
+    let road = (speed - radius * spin) * fx + across * fy
+    use test.holds "friction dissipates work" (road < 0.01)
+    let grip = load * 0.95 * (1.04 - min 0.28 (load * 0.000028))
+    let x = (speed - radius * spin) / (max 3.0 (abs speed) * 0.155)
+    let y = across / (max 2.2 (abs speed) * 0.155)
+    let slip = sqrt (x * x + y * y)
+    let force = sqrt (fx * fx + fy * fy)
+    let fraction = if slip < 1.0 then slip * (1.5 - 0.5 * slip * slip) else 1.0 - 0.13 * smoothstep 1.0 4.5 slip
+    use test.near "force at resolved slip" 0.1 (fraction * grip) force
+    use test.holds "shared grip circle" (force <= grip + 0.005)
+    let stopped = motion.roll w radius speed across 0.0 0.0 50000.0 false false dt
+    use test.near "brake holds in either direction" 0.0001 0.0 stopped.wheel.spin
+    if load == 0.0:
+      use test.near "no airborne shove" 0.0001 0.0 force
+      use test.near "free spin" 0.0001 (w.spin + torque * dt / inertia) spin
+  return ()
+
+io test_patch (): test.Report => test.run check_patch
 func check_motion (): Unit ! { test.Test } =>
   let road = circuit.survey ()
   let coast = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: false, assisted: true, change: $motion.Automatic }

@@ -97,51 +97,88 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
 
 pub func Car.speed (self: Car): F32 => sqrt (self.vx * self.vx + self.vz * self.vz)
 
-type Grip is data = $Grip { long: F32, side: F32, stiff: F32, amount: F32 }
-
-// The force of one tyre. `long` and `side` are how it slips, 1 being the most it likes.
-func tyre (load: F32) -> (long: F32) -> (side: F32) -> (hold: F32): Grip =>
-  let s = sqrt (long * long + side * side)
-  // A tyre with twice the load does not hold twice as well.
-  let mu = hold * (1.04 - min 0.28 (load * 0.000028))
-  let curve = if s < 1.0 then 1.5 - 0.5 * s * s else (1.0 - 0.13 * smoothstep 1.0 4.5 s) / s
-  let f = 0.0 - mu * load * curve
-  return $Grip { long: f * long, side: f * side, stiff: mu * load * 1.5, amount: s }
-
 const peak_long: F32 = 0.155
 const peak_side: F32 = 0.155
 
-type Shove is data = $Shove { wheel: Wheel, ahead: F32, left: F32 }
+// The combined longitudinal and lateral slip peaks at length one.
+// Return force per unit slip and the derivative of longitudinal
+// force with respect to longitudinal slip, both divided by grip.
+@[inline] func curve (long: F32) -> (side2: F32): (F32, F32) =>
+  let length2 = long * long + side2
+  if length2 <= 1.0:
+    let ratio = 1.5 - 0.5 * length2
+    return (ratio, ratio - long * long)
+  let length = sqrt length2
+  let t = min 1.0 ((length - 1.0) / 3.5)
+  let ratio = (1.0 - 0.13 * t * t * (3.0 - 2.0 * t)) / length
+  let slope = (0.0 - 0.78 / 3.5) * t * (1.0 - t)
+  return (ratio, (slope * long * long + ratio * side2) / length2)
 
+// The wheel would slip by 'free' without the road. Solve for its
+// slip at the END of this step, including the road's reaction torque.
+// x + response * x * curve(x) = free. The normalized force x*curve
+// never exceeds one. Keep Newton's steps inside the resulting bounds.
+func settled (free: F32) -> (side2: F32) -> (response: F32): F32 =>
+  let target = abs free
+  let low = max (target - response) (target / (1.0 + 1.5 * response))
+  let high = target
+  let x = low
+  for _ in 0..8:
+    let (ratio, slope) = curve x side2
+    let error = x * (1.0 + response * ratio) - target
+    if abs error < 0.000002:
+      break
+    if error > 0.0:
+      high := x
+    else:
+      low := x
+    let guess = x - error / max 0.05 (1.0 + response * slope)
+    x := if guess < low or guess > high then (low + high) * 0.5 else guess
+  return if free < 0.0 then 0.0 - x else x
+
+pub type Shove is data = $Shove { wheel: Wheel, ahead: F32, left: F32 }
 // One wheel for one moment. `u` and `s` are how its hub moves, ahead and to the left.
-func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32) -> (drive: F32) -> (brake: F32) -> (lock: Bool) -> (assisted: Bool) -> (dt: F32): Shove =>
+pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32) -> (drive: F32) -> (brake: F32) -> (lock: Bool) -> (assisted: Bool) -> (dt: F32): Shove =>
   let (sa, ca) = sin_cos angle
   let along = u * ca + s * sa
   let across = s * ca - u * sa
   let pace = max 3.0 (abs along)
-  let long = (along - w.spin * radius) / pace / peak_long
+  let scale = pace * peak_long
   let side = across / max 2.2 (abs along) / peak_side
   let film = w.water * smoothstep 6.0 48.0 (abs along)
   let hold = lerp (0.95 - 0.39 * film) 0.52 w.turf
-  let g = tyre w.load long side hold
-  // The wheel answers so quickly that it has to be solved for, not stepped.
-  let firm = g.stiff / peak_long * radius * radius / pace * dt / wheel_inertia
-  let next = w.spin + (drive - g.long * radius) * dt / wheel_inertia / (1.0 + firm)
-  // Anti-lock: let go a little when the wheel slows too much.
-  let easing = if assisted then 0.85 * smoothstep 0.9 1.7 (if along < 0.0 then 0.0 - long else long) else 0.0
-  let eased = brake * (1.0 - easing)
-  let most = eased * dt / wheel_inertia / (1.0 + firm)
-  let spin = if lock or abs next <= most then 0.0 else next - (if next > 0.0 then most else 0.0 - most)
+  // A tyre with twice the load does not hold twice as well.
+  let grip = w.load * hold * (1.04 - min 0.28 (w.load * 0.000028))
+  let step = dt / wheel_inertia
+  let unloaded = w.spin + drive * step
+  let locked = lock
+  if brake > 0.0 and not lock:
+    // The torque needed to hold zero spin includes the road's
+    // pull on a stationary tyre. A brake cannot drive it in reverse.
+    let slow = (along - w.spin * radius) / scale
+    let easing = if assisted then 0.85 * smoothstep 0.9 1.7 (if along < 0.0 then 0.0 - slow else slow) else 0.0
+    let stop = brake * step * (1.0 - easing)
+    let (ratio, _) = curve (along / scale) (side * side)
+    let need = unloaded + step * radius * grip * ratio * along / scale
+    locked := abs need <= stop
+    unloaded := self - (if need > 0.0 then stop else 0.0 - stop)
+  let free = (along - unloaded * radius) / scale
+  let response = grip * radius * radius * step / scale
+  let long = if locked then along / scale else settled free (side * side) response
+  let (ratio, _) = curve long (side * side)
+  let fx = 0.0 - grip * ratio * long
+  let fy = 0.0 - grip * ratio * side
+  let spin = if locked then 0.0 else unloaded - fx * radius * step
   let wheel = $Wheel {
     water: w.water, turf: w.turf,
     spin,
     turn: wrap 6.2831853 (w.turn + spin * dt),
     press: w.press,
     load: w.load,
-    slip: if w.load > 0.0 then g.amount else 0.0,
+    slip: if w.load > 0.0 then sqrt (long * long + side * side) else 0.0,
     slide: abs across + abs (along - spin * radius),
   }
-  return $Shove { wheel, ahead: g.long * ca - g.side * sa, left: g.long * sa + g.side * ca }
+  return $Shove { wheel, ahead: fx * ca - fy * sa, left: fx * sa + fy * ca }
 
 // Inside and outside fronts follow different radii around one turn centre.
 pub func steering (angle: F32) -> (offset: F32) -> (base: F32): F32 =>
@@ -241,8 +278,9 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   let rolling = mass * gravity * (0.023 + 0.082 * loose + 0.037 * water) * clamp (-1.0) 1.0 (2.0 * u)
   let slope_ahead = (circuit.height road (contact front 0.0) - circuit.height road (contact (-rear) 0.0)) / setup.wheelbase
   let slope_left = (circuit.height road (contact 0.0 track) - circuit.height road (contact 0.0 (-track))) / (2.0 * track)
-  // A driver and the reflected inertia of the four spinning wheels.
-  let al = (ahead - wind - rolling) / (mass + 4.0 * wheel_inertia / (radius * radius)) - gravity * slope_ahead
+  // Each tyre has already spent some of its torque accelerating the
+  // wheel. The external contact forces accelerate the car and driver.
+  let al = (ahead - wind - rolling) / mass - gravity * slope_ahead
   let as_left = left / mass - gravity * slope_left
   let lift = a.load + b.load + c.load + d.load
   // A hard landing or kerb strike can last less than one displayed frame.

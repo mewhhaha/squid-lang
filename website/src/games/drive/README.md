@@ -152,7 +152,13 @@ A display frame can span up to three 50 ms simulation intervals. The
 blades, wheels, cameras and wheel spray advance together through each
 interval. A longer stall slows the race so that the car cannot get too
 far ahead of the driver. Each tyre combines longitudinal slip and slip angle
-under a shared grip limit. Spring compression, damping, wheel speed and torque react to the same
+under a shared grip limit. The solver uses a wheel inertia of 0.94 kg m².
+It finds the end-of-step slip that balances the applied drive and brake
+torques with the tyre's reaction torque. The same contact force accelerates
+the car. At zero spin, the brake can hold against that contact up to its
+available torque. A lifted tyre keeps turning but exerts no road force.
+
+Spring compression, damping, wheel speed and torque react to the same
 surface. [circuit.sq](circuit.sq) samples the course, banking, pace notes and
 the main puddles. [land.sq](land.sq) builds a road mesh from that profile.
 Surface grip and the wheel wake change through the ruts, puddles and turf.
