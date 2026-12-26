@@ -3370,6 +3370,9 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
             if error != Error.none { g.dropFailure(); return true; }
             let made, problem = g.types.lower(m, m.typeOf(id), f.env);
             if problem != Error.none { g.dropFailure(); return true; }
+            if m.node(id).tag == core::Tag.storage && m.node(id).c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.copy) {
+                return holdsBorrow(g, made);
+            }
             let tag = m.node(id).tag;
             if (tag == core::Tag.storage || tag == core::Tag.array_op) && (part == made || m.children(id)[0] == argument) { return holdsRows(g, part); }
             return holdsArray(g, part);
@@ -3405,6 +3408,12 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         return holdsArray(g, item);
     }
     if member.tag == core::Tag.project {
+        if argument == 0 {
+            let result, err = g.types.lower(m, m.typeOf(id), f.env);
+            if err != Error.none { g.dropFailure(); return true; }
+            if result <= wasmty::never { return false; }
+            if holdsBorrow(g, result) { return true; }
+        }
         let receiver, error = g.types.lower(m, m.typeOf(member.a), f.env);
         if error != Error.none { g.dropFailure(); return true; }
         let field = m.projection(member.b).field;

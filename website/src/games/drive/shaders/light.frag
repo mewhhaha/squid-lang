@@ -164,6 +164,34 @@ float rear_light(vec3 toLamp, vec3 n, float behind) {
   return (0.17 + 0.83 * facing) * (0.12 + incidence) / (0.53 + distance2);
 }
 
+// A pair of wide lamps at the line. Broaden the specular lobe by the
+// angular radius of a reflector, particularly on wet paint and chrome.
+vec3 service_light(vec3 p, vec3 n, vec3 v, vec3 base, vec3 f0, float al, bool lacquer) {
+  vec3 c = vec3(0.0);
+  float nv = max(dot(n,v),0.015);
+  for (int i=0;i<2;i++) {
+    vec3 reach = work_lights[i].xyz-eye.xyz-p;
+    float d2 = dot(reach,reach);
+    if (d2 > 600.0) continue;
+    vec3 l = reach * inversesqrt(max(d2,0.001));
+    float nl = dot(n,l);
+    if (nl <= 0.0) continue;
+    float gate = flood_light(shadows,p+n*0.026,i);
+    if (gate < 0.001) continue;
+    vec3 h = normalize(v+l);
+    float nh = clamp(dot(n,h),0.0,1.0), vh = clamp(dot(v,h),0.0,1.0);
+    float span = 0.17 * inversesqrt(1.0+d2);
+    float a = min(1.0,al+span);
+    vec3 spec = rim(f0,vh) * beads(nh,a) * veil(nv,nl,a);
+    if (lacquer) {
+      float reflectance = 0.04+0.96*pow(1.0-vh,5.0);
+      spec = spec*(1.0-reflectance) + reflectance * beads(nh,span+0.005)*veil(nv,nl,span);
+    }
+    vec3 energy = work_colour(i) * (gate * work_lights[i].w / (1.0+d2));
+    c += nl * energy * (base/PI + min(spec,vec3(48.0)));
+  }
+  return c;
+}
 // Two dipped halogen beams, the warm kick off the tail lenses and
 // the penumbra underneath each car. p is relative to the camera.
 vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float contact) {
@@ -416,6 +444,7 @@ void main() {
     if (far < 100.0) {
       float contact = 1.0;
       vec3 beams = rally_lights(p, n, v, base, rough, contact);
+      if (work_target.w > 0.5) beams += service_light(p,n,v,base,f0,al,lacquer) * (1.0-smoothstep(52.0,71.0,distance(eye.xyz,work_target.xyz)));
       c = c * contact + beams * mix(0.6, 1.0, open);
     }
     light = vec4(c, 1.0);

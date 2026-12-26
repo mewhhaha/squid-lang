@@ -249,6 +249,8 @@ float wordmark(vec2 st, int which);
 void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool panda = badge.w == 86.0;
   bool trabi = badge.w == 6.0;
+  bool french = badge.w == 21.0;
+  bool golf = badge.w == 9.0;
   bool escort = badge.w == 18.0;
   float flank = abs(m.x);
   float side = abs(q.x);
@@ -256,6 +258,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   s.stuff = 3.0;
   s.rough = 0.265;
   s.tint = coat.rgb;
+  if (trabi && panel && m.y < -0.93 && q.y < 0.34) {
+    // Bituminous coating under the raised valances.
+    s.tint = vec3(0.013,0.011,0.010);
+    s.rough = 0.75;
+    s.stuff = 0.02;
+    s.open *= 0.37;
+    return;
+  }
   if (panel) {
     float gap = 0.0;
     float strip = 0.0;
@@ -276,17 +286,55 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
         gap = line(seam,0.0,0.003);
       }
-      if (!panda) {
-        strip = line(q.y - 0.014*q.z, trabi ? 0.728 : 0.456, trabi ? 0.007 : 0.026);
-        if (escort) strip = max(strip, line(q.y, 0.36, 0.051));
+      if (golf) {
+        float key = q.y - 0.008*q.z;
+        float belt = line(key,0.706,0.006);
+        belt += line(key,0.722,0.0025);
+        strip = min(belt,1.0)*smoothstep(0.60,0.79,flank);
+        if (q.x < 0.0 && q.z < -1.32) {
+          float cover = box(q.zy,vec2(-1.681,0.605),vec2(0.076,0.064),0.011);
+          gap = max(gap,line(cover,0.0,0.0026));
+        }
+      }
+      if (escort) {
+        float height = q.y + 0.006*q.z;
+        float trim = box(vec2(q.z,height),vec2(-0.02,0.560),vec2(1.748,0.104),0.032);
+        float mark = max(1.0-smoothstep(-0.002,0.002,trim),line(trim,0.017,0.005));
+        // The narrow border turns above the wheel and clears the rolled edge.
+        float arch = length(vec2(abs(q.z)-1.2,max(0.0,q.y-0.285)));
+        strip = mark * smoothstep(0.375,0.380,arch) * smoothstep(0.34,0.63,flank);
+      }
+      if (!panda && !trabi && !escort) {
+        float belt = french ? 0.438-0.012*q.z : 0.456+0.014*q.z;
+        strip = max(strip,line(q.y,belt,0.026));
       }
     }
     if (trabi && q.z < -1.25) {
       // The boot shut line follows the rolled panel all the way
       // around the back of the fin.
-      float lip = line(q.y, 0.812, 0.003) * (1.0 - smoothstep(0.52,0.59,side));
-      float sideCut = line(side,0.57 + 0.008*smoothstep(0.812,0.88,q.y),0.0025);
-      gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.806,0.817,q.y)));
+      float lip = line(q.y, 0.777, 0.003) * (1.0 - smoothstep(0.52,0.59,side));
+      float sideCut = line(side,0.574 + 0.012*smoothstep(0.779,0.88,q.y),0.0025);
+      gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.770,0.780,q.y)));
+    }
+    if (escort && q.z < -1.478 && q.y > 0.635) {
+      // The boot opens across the rear face, then up both wings
+      // and back across the scuttle just behind the ventilation slots.
+      float lid = box(vec2(q.x,q.z),vec2(0,-1.805),vec2(0.584,0.301),0.041);
+      gap = max(gap,line(lid,0.0,0.0026));
+      gap = max(gap,line(q.y,0.639,0.003)*step(q.z,-1.889)*step(side,0.583));
+    }
+    if (golf && q.z < -1.89) {
+      // The glass sits above a continuous dark vinyl surround.
+      float surround = smoothstep(0.811,0.820,q.y) * (1.0-smoothstep(0.736,0.745,side));
+      strip = max(strip,surround);
+      float shut = line(q.y,0.553,0.0035) * step(side,0.755);
+      float turn = line(side,0.500 + 0.087*smoothstep(0.774,0.852,q.y),0.003);
+      gap = max(gap,max(shut,turn*step(0.780,q.y)));
+    }
+    if (french && q.z < -1.60 && q.y > 0.684) {
+      // The tailgate wraps inward to meet the inner edges of the lamps.
+      float shut = 0.517 + 0.152 * smoothstep(0.705,0.865,q.y);
+      gap = max(gap,line(side,shut,0.003));
     }
     if (m.y > 0.40) {
       if (panda) {
@@ -295,13 +343,58 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float bezel = box(vec2(side,q.z),vec2(0.5515,1.784),vec2(0.152,0.199),0.016);
         gap = max(gap,line(bezel,0.0,0.0023));
         gap = max(gap,line(q.z,1.985-0.017*q.x*q.x,0.0025)*step(side,0.418));
+      } else if (escort) {
+        float radius = 0.435+0.058*(1.0-smoothstep(0.83,1.92,q.z));
+        float shut = line(side,radius,0.0028)*step(0.846,q.z)*step(q.z,1.927);
+        gap = max(gap,shut);
+        if (q.z > 0.896) {
+          vec2 pos = vec2(q.x,q.z + 0.041*q.x*q.x);
+          float panel = box(pos,vec2(0.0,1.34),vec2(radius-0.043,0.546),0.067);
+          float insert = box(pos,vec2(0.0,1.285),vec2(radius-0.076,0.447),0.058);
+          float outline = max(line(panel,0.0,0.006),line(insert,0.0,0.004));
+          strip = max(outline,step(panel,-0.016)*step(0.014,insert));
+        }
+      } else if (golf) {
+        float seam = 0.683 - 0.013*smoothstep(0.97,1.87,q.z);
+        gap = max(gap,line(side,seam,0.003)*step(0.948,q.z)*step(q.z,1.933));
+        gap = max(gap,line(q.z,1.952-0.045*q.x*q.x,0.003)*step(side,0.674));
+      } else if (french) {
+        float seam = 0.634 + 0.040*smoothstep(1.01,1.72,q.z);
+        gap = max(gap,line(side,seam,0.0025)*step(1.01,q.z)*step(q.z,1.795));
+        gap = max(gap,line(q.z,1.812-0.083*side*side,0.0025)*step(side,0.673));
+      } else if (trabi) {
+        float seam = 0.614 - 0.036*smoothstep(0.848,1.62,q.z);
+        gap = max(gap,line(side,seam,0.003) * step(0.677,q.z));
       } else {
         gap = max(gap, line(side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003) * step(0.84,q.z));
         gap = max(gap, line(q.z,1.98 - 0.11*q.x*q.x,0.004) * step(side,0.61));
       }
-      if (escort) strip = max(strip, line(side, 0.18, 0.11));
     }
     s.tint = mix(s.tint, panda || escort || trabi ? badge.rgb : vec3(0.012),strip);
+    if (escort && ((q.z > 1.745 && m.y > 0.5) || (q.z < -1.91 && q.y > 0.64))) {
+      vec2 uv = q.z > 0.0 ? vec2(q.x,1.807-q.z-0.041*q.x*q.x) : vec2(-q.x,q.y-0.691);
+      uv = uv/vec2(0.476,0.065)+0.5;
+      float ink = wordmark(uv,18)*step(abs(uv.x-0.5),0.5)*step(abs(uv.y-0.5),0.5);
+      s.tint = mix(s.tint,vec3(0.89,0.86,0.79),ink);
+    }
+    if (trabi && q.z < -1.686 && q.y < 0.767 && q.y > 0.521) {
+      // District plate, oval country mark and two angled transfers.
+      vec2 label = vec2(-q.x - 0.416,q.y - 0.634);
+      if (q.x > 0.232) {
+        vec2 st = vec2(0.433-q.x,q.y-0.616);
+        float oval = length(st/vec2(0.090,0.055));
+        float aa = max(fwidth(oval),0.015);
+        float ink = wordmark(st/vec2(0.126,0.056)+0.5,13)*step(abs(st.y),0.028)*step(abs(st.x),0.063);
+        vec3 mark = vec3(0.71,0.73,0.69)*(1.0-0.95*max(ink,line(oval,0.91,0.03)));
+        s.tint = mix(s.tint,mark,1.0-smoothstep(1.0-aa,1.0+aa,oval));
+      } else {
+        label.y -= label.x*0.145;
+        bool title = label.y > 0.0;
+        vec2 st = (label-vec2(title ? 0.015 : 0.0,title ? 0.035 : -0.018)) / vec2(title ? 0.188 : 0.209,0.042)+0.5;
+        float print_ink = wordmark(st,title ? 11 : 12)*step(abs(st.x-0.5),0.5)*step(abs(st.y-0.5),0.5);
+        s.tint = mix(s.tint,vec3(0.009),print_ink);
+      }
+    }
     if (panda && q.z < -1.89 && q.y >= 0.766) {
       // Black transfers follow the paint on the rolled tailgate.
       bool left = q.x > 0.0;
@@ -314,8 +407,9 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float shut = line(side,0.688,0.0027)*smoothstep(0.764,0.796,q.y);
       gap = max(gap,shut);
     }
-    if (badge.w == 21.0 || badge.w == 9.0) {
-      float lip = line(q.y - 0.014 * q.z, 0.458, 0.007) * smoothstep(0.40,0.70,flank);
+    if (french || golf) {
+      float belt = french ? 0.438-0.012*q.z : 0.458+0.014*q.z;
+      float lip = line(q.y, belt, 0.007) * smoothstep(0.40,0.70,flank);
       s.tint = mix(s.tint,vec3(0.41,0.015,0.012),lip);
     }
     if (flank > 0.36) {
@@ -410,8 +504,8 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[59] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70, 49,46,54, 65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54);
-  const int offset[11] = int[](0,6,12,20,24,27,33,36,40,43,59);
+  const int text[124] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70, 49,46,54, 65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54, 84,77,82,32,48,54,45,48,49, 84,82,65,66,65,78,84, 54,48,49,32,83, 68,68,82, 80,69,85,71,69,79,84, 50,48,53,32,82,65,32,50,53, 87,79,66,32,71,32,49,56,52, 75,32,82,83,32,50,48,48,48, 70,32,79,32,82,32,68);
+  const int offset[20] = int[](0,6,12,20,24,27,33,36,40,43,59,68,75,80,83,90,99,108,117,124);
   int start = offset[which];
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
@@ -696,6 +790,7 @@ void main() {
     float energy = (0.25 + core + lip * 0.86) * (1.0 + 0.42 * rib + 0.13 * band);
     energy *= (1.0 - 0.98 * smoothstep(0.83,0.99,rim)) * mix(1.0,cut,0.51);
     s.glow = mix(vec3(1.0,0.64,0.25),vec3(1.0,0.87,0.61),exp(-3.1*r2)) * energy;
+    if (extra > 0.15 && extra < 0.45) s.glow = vec3(1.0,0.52,0.045) * energy * 0.63;
     s.stuff = 4.0;
   }
   else if (kind == 30u) {
@@ -744,6 +839,40 @@ void main() {
       s.stuff = 0.22;
     }
   }
+  else if (kind == 12u && badge.w == 6.0) {
+    // Fictional three-letter district registration, black on white.
+    vec2 p = (skin-0.5)*vec2(1.088,1.08)+0.5;
+    float ink = wordmark(p,10)*step(0.0,p.x)*step(p.x,1.0);
+    ink += 1.0-inside(skin,vec2(0.5),vec2(0.492,0.469),0.016);
+    ink += 1.0-smoothstep(0.025,0.042,length(vec2((abs(skin.x-0.5)-0.467)*4.0,skin.y-0.5)));
+    s.tint = mix(vec3(0.82,0.83,0.77),vec3(0.008,0.010,0.011),min(1.0,ink));
+    s.rough = 0.39;
+  }
+  else if (kind == 12u && (badge.w == 9.0 || badge.w == 18.0)) {
+    // Black DIN numerals on a pale plate. The two circular inspection
+    // and district seals sit in the space after the local prefix.
+    vec2 p = (skin-0.5)*vec2(1.09,1.12)+0.5;
+    bool ford = badge.w == 18.0;
+    float ink = wordmark(p,ford ? 17 : 16)*step(abs(p.x-0.5),0.5)*step(abs(p.y-0.5),0.5);
+    float edge = box(skin,vec2(0.5),vec2(0.481,0.434),0.018);
+    ink += line(edge,0.0,0.008);
+    s.tint = mix(vec3(0.81,0.808,0.746),vec3(0.0085),min(ink,1.0));
+    vec2 label = (p-vec2((ford ? 1.5 : 3.5)/9.0,0.50))*vec2(4.85,1.0);
+    float d = length(vec2(label.x,abs(label.y)-0.165));
+    float stamp = 1.0-smoothstep(0.117,0.152,d);
+    vec3 dye = label.y > 0.0 ? vec3(0.27,0.39,0.60) : vec3(0.63,0.24,0.15);
+    s.tint = mix(s.tint,dye*(1.0-0.83*line(d,0.101,0.02)),stamp);
+    s.rough = 0.34;
+  }
+  else if (kind == 12u && badge.w == 21.0) {
+    // French-market pressed aluminium number plate, black ground.
+    vec2 p = (skin-0.5)*vec2(1.1,1.15)+0.5;
+    float ink = wordmark(p,15)*step(abs(p.x-0.5),0.5)*step(abs(p.y-0.5),0.5);
+    ink += 1.0-inside(skin,vec2(0.5),vec2(0.492,0.469),0.016);
+    ink += 1.0-smoothstep(0.025,0.042,length(vec2((abs(skin.x-0.5)-0.467)*4.0,skin.y-0.5)));
+    s.tint = mix(vec3(0.0068),vec3(0.75),min(1.0,ink));
+    s.rough = 0.38;
+  }
   else if (kind == 12u) {
     float tens = floor(badge.w / 10.0);
     float ink = race_number((skin - vec2(0.04,0.038)) * vec2(4.4,1.53));
@@ -760,10 +889,10 @@ void main() {
   }
   else if (kind == 13u) {
     int row = int(extra*10.0+0.5);
-    bool side = row >= 8;
+    bool side = row == 8 || row == 9;
     vec2 p = skin;
     if (side) p.x = (p.x-0.5)*(row == 8 ? 1.24 : 2.3)+0.5;
-    float label = wordmark(p,row == 8 ? 4 : min(row,8)) * step(0.0,p.x) * step(p.x,1.0);
+    float label = wordmark(p,row == 10 ? 14 : row == 8 ? 4 : min(row,8)) * step(0.0,p.x) * step(p.x,1.0);
     float ribs = row == 9 ? line(abs(skin.y-0.5),0.19,0.038)*step(0.26,abs(skin.x-0.5)) : 0.0;
     s.tint = mix(vec3(0.008+ribs*0.017),side ? colour.rgb : vec3(0.74),label);
     s.stuff = 0.3;
@@ -778,18 +907,16 @@ void main() {
   else if (kind == 9u) {
     // A stamped mesh in front of the radiator, behind the grille
     // slats. Integrate the openings as the wires become subpixel.
-    bool silver = badge.w == 6.0;
-    vec2 cell = local.xy * (silver ? vec2(75,54) : vec2(68,95));
-    if (!silver) cell = mat2(0.707,0.707,-0.707,0.707) * cell;
+    vec2 cell = mat2(0.707,0.707,-0.707,0.707) * (local.xy * vec2(68,95));
     vec2 spread = max(fwidth(cell),0.012);
     vec2 dist = abs(fract(cell)-0.5);
     vec2 coverage = smoothstep(vec2(0.38)-0.5*spread,vec2(0.38)+0.5*spread,dist);
     coverage = mix(coverage,vec2(0.24),smoothstep(vec2(0.48),vec2(1.0),spread));
     float wire = 1.0 - (1.0 - coverage.x) * (1.0 - coverage.y);
-    s.tint = vec3(0.005) + (silver ? vec3(0.47,0.48,0.46) : vec3(0.037)) * wire;
+    s.tint = vec3(0.005) + vec3(0.037) * wire;
     s.open = 0.52 + 0.48 * wire;
     s.rough = 0.52 - 0.19 * wire;
-    s.stuff = silver ? 0.56 : 0.24;
+    s.stuff = 0.24;
   }
   else if (kind == 17u || kind == 20u || kind == 23u) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);

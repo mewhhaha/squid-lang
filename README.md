@@ -20,7 +20,7 @@
 
 **[Download Squid 0.25.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.25.0)** · [Streams and consumers](#streams-and-consumers) · [Effects](#effects-that-compose) · [Interactive tour](https://mewhhaha/squid-lang/tour)
 
-Squid compiled all 339 modules of Gdev to WebAssembly in **352 ms** and rebuilt a lighting change in **13 ms**. Including native x64 compilation took **506 ms** from scratch. These are medians from the [December 18 measurements](benchmarks/evidence/measurements/2026-12-18-squid-0.17/README.md) on a Ryzen 7 7800X3D.
+Squid compiled all 339 modules of Gdev to WebAssembly in **352 ms** and rebuilt a lighting change in **13 ms**. Including native x64 compilation took **506 ms** from scratch. These are medians from the [December 18 measurements](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-18-squid-0.17/README.md) on a Ryzen 7 7800X3D.
 
 ```squid
 type Clock is effect = { tick: Unit -> U32 }
@@ -295,29 +295,29 @@ Run `squid explain <CODE>` for the full cause, minimal repro, and fix guide for 
 
 The compiler rechecked one module and patched four Wasm operands on each lighting change. It still read all source inputs and returned the complete module. The table compares local builds using eight workers for fresh compilation. The December 18 measurements above use automatic worker selection.
 
-The replay measures game logic, protocol handling and hashing. It excludes GPU rendering. The first hardware-rendered frame and its trace also matched the baseline byte for byte. [Gdev study](benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md) · [Historical results](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)
+The replay measures game logic, protocol handling and hashing. It excludes GPU rendering. The first hardware-rendered frame and its trace also matched the baseline byte for byte. [Gdev study](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-16-squid-0.16/README.md) · [Historical results](BENCHMARK.md#suite-5-compiler-cold-build-incremental-edit--scaling)
 
 ### Runtime benchmarks
 
-Squid led all 46 runtime comparisons in the [December 12 study](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md). [Cross-language overview](benchmarks/readme-overview.svg)
+Squid led all 46 runtime comparisons in the [December 12 study](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md). [Cross-language overview](benchmarks/readme-overview.svg)
 
 ### Multi-core `@par_spark` and `@par_reduce`
 
-Using the faster Squid tier for each workload and thread count, Squid beat both native references in **12/12 cases**. Its geometric mean runtime was **0.27× Rust** and **0.23× C++20**. With the default fast tier alone, the ratios were 0.28× and 0.23×. [All thread counts](benchmarks/evidence/measurements/2026-12-12-squid-0.11/parallel/results.json)
+Using the faster Squid tier for each workload and thread count, Squid beat both native references in **12/12 cases**. Its geometric mean runtime was **0.27× Rust** and **0.23× C++20**. With the default fast tier alone, the ratios were 0.28× and 0.23×. [All thread counts](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-12-squid-0.11/parallel/results.json)
 
-![Four parallel workloads at one, four and eight threads](benchmarks/evidence/measurements/2026-12-12-squid-0.11/parallel/par_macro_overview.svg)
+![Four parallel workloads at one, four and eight threads](https://raw.githubusercontent.com/mewhhaha/squid-lang/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-12-squid-0.11/parallel/par_macro_overview.svg)
 
 ### Idiomatic Wasm
 
-In the December 14 run on Deno 2.9.7 / V8, Squid ran faster than Rust Wasm `-O3` on **18/18 workloads**, with **0.51×** the runtime by geometric mean and **41.4 ms** vs **59.0 ms** cold compile time (**0.70×** Rust). All 126 outputs matched across seven seeds. [Per-workload measurements](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/idiomatic/results.json)
+In the December 14 run on Deno 2.9.7 / V8, Squid ran faster than Rust Wasm `-O3` on **18/18 workloads**, with **0.51×** the runtime by geometric mean and **41.4 ms** vs **59.0 ms** cold compile time (**0.70×** Rust). All 126 outputs matched across seven seeds. [Per-workload measurements](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/idiomatic/results.json)
 
-![Runtime, compilation and module size for 18 paired Wasm programs on December 14](benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/idiomatic/idiomatic_overview.svg)
+![Runtime, compilation and module size for 18 paired Wasm programs on December 14](https://raw.githubusercontent.com/mewhhaha/squid-lang/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-14-gdev-subsecond/idiomatic/idiomatic_overview.svg)
 
 ### Suite 1 cross-language comparison
 
-Squid had the lowest median CPU time on **16/16** medium workloads and beat Goose on **16/16**. By geometric mean, Squid used **0.71× Goose CPU time**, **0.60× expert C++ CPU time** and **0.58× expert C++ peak memory** (all 93 implementations from the [December 12 run](benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md)). [All 93 implementations](benchmarks/evidence/measurements/2026-12-12-simd-streams/suite1/results.json)
+Squid had the lowest median CPU time on **16/16** medium workloads and beat Goose on **16/16**. By geometric mean, Squid used **0.71× Goose CPU time**, **0.60× expert C++ CPU time** and **0.58× expert C++ peak memory** (all 93 implementations from the [December 12 run](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-12-simd-streams/README.md)). [All 93 implementations](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-12-simd-streams/suite1/results.json)
 
-![Suite 1 runtime, peak memory and native build CPU time](benchmarks/evidence/measurements/2026-12-12-simd-streams/suite1/summary_overview.svg)
+![Suite 1 runtime, peak memory and native build CPU time](https://raw.githubusercontent.com/mewhhaha/squid-lang/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-12-simd-streams/suite1/summary_overview.svg)
 
 ### Earlier case studies
 
@@ -439,13 +439,13 @@ squid run examples/effects.sq run 8       # #[8, 7]
 
 Repeated `squid build`, `squid run` and `squid test` calls [reuse compiled Wasm](tools/squid-cli-goose/README.md#running-from-source)
 when the source, imports and compiler configuration still match. The
-[latest seven-program comparison](benchmarks/evidence/measurements/2026-12-20-fresh/README.md)
+[latest seven-program comparison](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-fresh/README.md)
 measured a median speedup of 2.12× for fresh builds and 17.87× for
-unchanged builds against the [original baseline](benchmarks/evidence/measurements/2026-12-20-rebuilds/README.md).
+unchanged builds against the [original baseline](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-rebuilds/README.md).
 Use `--no-cache` to bypass Wasm reuse. The compiler can still use
 prechecked standard modules when their sources match.
 
-On Linux x64 the [rolling example](benchmarks/evidence/measurements/2026-12-20-rolling/queues.md)
+On Linux x64 the [rolling example](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-rolling/queues.md)
 took 177 ms with reuse and 388 ms without. Adding `--aot` for native
 execution reduced the repeated call to 38 ms. Small programs can take
 longer with `--aot`. Running a prebuilt `.wasm` file also skips parsing.
@@ -523,7 +523,7 @@ The release workflow does this automatically.
 | Inspect all benchmark suites & raw data | [Benchmarks](BENCHMARK.md) |
 | Dive into compiler internals | [Compiler README](compiler-goose/README.md) |
 | Inspect the Wasm guest ABI | [Guest ABI](docs/host/guest-abi.md) |
-| Contribute or check active priorities | [AGENTS.md](AGENTS.md) · [CONTINUE.md](CONTINUE.md) · [Docs Index](docs/README.md) |
+| Contribute or check active priorities | [AGENTS.md](AGENTS.md) · [Docs Index](docs/README.md) |
 
 > [!NOTE]
 > Squid is a greenfield project under active development—expect breaking changes. Prebuilt releases target Linux (`x64`, `arm64`), macOS (`arm64`, `x64`), and Windows (`x64`), and the compiler targets WebAssembly guest ABI 8 executed via `wtime`.

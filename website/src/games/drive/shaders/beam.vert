@@ -8,22 +8,35 @@ flat out vec4 slope;
 flat out vec3 limits;
 
 void main() {
-  int car = gl_InstanceID / 2;
-  bool front = (gl_InstanceID & 1) == 0;
-  vehicle = car;
-  vec3 axis = heading[car].xyz;
-  vec3 left = normalize(vec3(axis.z,0,-axis.x));
-  vec3 up = cross(axis,left);
-  vec2 lamp = front ? lamps[car].xy : lamps[car].zw;
-  axis *= front ? 1.0 : -1.0;
-  source = cars[car].xyz - eye.xyz + axis * heading[car].w + up * lamp.y;
-  axes = mat3(left,up,axis);
-  // Half-widths at the glass, horizontal and vertical spread per metre.
-  slope = front ? vec4(0.99,0.42,0.56,0.22) : vec4(1.0,0.42,0.72,0.61);
-  float span = front ? (car==0 ? 46.0 : 28.0) : 5.4;
-  float power = front ? 1.0 : 0.075 + 0.925*cars[car].w;
-  float fade = 1.0 - smoothstep(front ? 46.0 : 24.0, front ? 73.0 : 41.0, length(source));
-  limits = vec3(lamp.x, span, power * fade);
+  vehicle = gl_InstanceID < 12 ? gl_InstanceID / 2 : gl_InstanceID-6;
+  float fade, span;
+  if (vehicle >= 6) {
+    vec4 lamp = work_lights[vehicle-6];
+    source = lamp.xyz - eye.xyz;
+    vec3 axis = normalize(work_target.xyz-lamp.xyz);
+    vec3 left = normalize(vec3(axis.z,0,-axis.x));
+    axes = mat3(left,cross(axis,left),axis);
+    slope = vec4(0.0,0.0,0.89,0.62);
+    span = 23.0;
+    fade = 1.0 - smoothstep(52.0,71.0,distance(eye.xyz,work_target.xyz));
+    limits = vec3(0.0,span,lamp.w*fade);
+  } else {
+    int car = vehicle;
+    bool front = (gl_InstanceID & 1) == 0;
+    vec3 axis = heading[car].xyz;
+    vec3 left = normalize(vec3(axis.z,0,-axis.x));
+    vec3 up = cross(axis,left);
+    vec2 lamp = front ? lamps[car].xy : lamps[car].zw;
+    axis *= front ? 1.0 : -1.0;
+    source = cars[car].xyz - eye.xyz + axis * heading[car].w + up * lamp.y;
+    axes = mat3(left,up,axis);
+    // Half-widths at the glass, horizontal and vertical spread per metre.
+    slope = front ? vec4(0.99,0.42,0.56,0.22) : vec4(1.0,0.42,0.72,0.61);
+    span = front ? (car==0 ? 46.0 : 28.0) : 5.4;
+    float power = front ? 1.0 : 0.075 + 0.925*cars[car].w;
+    fade = 1.0 - smoothstep(front ? 46.0 : 24.0, front ? 73.0 : 41.0, length(source));
+    limits = vec3(lamp.x, span, power * fade);
+  }
   uv = vec2(0.5);
   gl_Position = vec4(3,3,3,1);
   if (fade <= 0.0) return;

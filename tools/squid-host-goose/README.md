@@ -37,7 +37,7 @@ block. Branches beyond those labels, unsupported instructions and loops
 over 512 instructions use normal dispatch. Metered loops with conditional
 or vector operations retain per-instruction accounting. The fast loop caches
 sparse memory page offsets and returns to general execution for growth or
-unhandled operations. The [measurements](../../benchmarks/evidence/measurements/2026-12-20-dispatch/README.md)
+unhandled operations. The [measurements](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-dispatch/README.md)
 cover warm invocations and fresh CLI processes on identical Wasm.
 
 In larger functions the stack interpreter keeps floating-point constants,
@@ -92,7 +92,7 @@ Status 3 carries the trap site and arena failure flag as two 32-bit words
 followed by the diagnostic. Status 1 carries a host error and ends the
 session. Traces stream to standard error independently of the result.
 
-[Rolling benchmark across three wtime revisions](../../benchmarks/evidence/measurements/2026-12-20-rolling/README.md) compares the Linux x64 release host with early Goose and the embedded engine in one experiment.
+[Rolling benchmark across three wtime revisions](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-rolling/README.md) compares the Linux x64 release host with early Goose and the embedded engine in one experiment.
 
 ## Historical comparisons
 

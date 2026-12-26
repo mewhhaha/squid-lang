@@ -635,9 +635,6 @@ fn publishPersistentInterface(tree:const squid_parse_ast::Tree&,module:const Mod
     return Error.none;
 }
 
-fn blocking(self_:DeclarationBatch&,unit:u32)->bool {
-    return squid_native::persist_blocking(self_.shared,unit);
-}
 fn wanted(self_:DeclarationBatch&,unit:u32)->u32 {
     return squid_native::persist_wanted_binding(self_.shared,unit);
 }

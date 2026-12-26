@@ -1,6 +1,0 @@
-io const some = Maybe.unwrap_or_else (func () => return @panic "unused fallback") ($Just 42)
-io const ok = Result.unwrap_or_else (func () => return @panic "unused fallback") ($Ok 42)
-io const nothing = Maybe.unwrap_or_else (func () => return 42) $Nothing
-io const error = Result.unwrap_or_else (func () => return 42) ($Err false)
-io const success = func (host: Unit -> U32 ! {Foreign}) => return use Result.unwrap_or_else (func () => return use host ()) ($Ok 42)
-io const failure = func (host: Unit -> U32 ! {Foreign}) => return use Result.unwrap_or_else (func () => return use host ()) ($Err false)

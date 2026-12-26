@@ -3230,8 +3230,7 @@ alone.
 Runtime allocation/collector measurements from retired backends are
 historical evidence, not cost guarantees for the current compiler. Qualify the
 current backend through executed ownership, bounds and numerical laws, then
-measure fresh release artifacts separately. See [spec.md](spec.md) and
-[CONTINUE.md](../../CONTINUE.md).
+measure fresh release artifacts separately. See [spec.md](spec.md).
 
 For a small import, `std/array_core` provides `generate`, `fill`, `at`, `map`,
 `slice`, `filter`, `concat`, `push`, `any`, and `all`. These are also exported
@@ -4056,8 +4055,7 @@ and permits shrinking after a local borrow’s final use. Language task executio
 is excluded from this model; host worker jobs and data queues remain in scope.
 
 Ink and Gdev use owned storage and copied packets; see
-[spec.md](spec.md) and [CONTINUE.md](../../CONTINUE.md) for the supported
-operations, lifetime checks, and current frontier.
+[spec.md](spec.md) for the supported operations and lifetime checks.
 
 Imports precede declarations: `import * as math from "./math"` or
 `import { Point as Position, distance } from "./geometry"`. Relative paths may

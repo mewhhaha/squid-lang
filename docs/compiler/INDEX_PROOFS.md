@@ -48,7 +48,7 @@ Wchair's twelve-value props and Ink's three-index triangles. Before
 the change, strict mode rejected the first and last column in all
 16 reduced cases (array and view, widths 3, 4, 8 and 12). It now accepts
 those reads and still rejects all eight one-past-the-row cases.
-[Measurements](../../benchmarks/evidence/measurements/2026-12-13-complete-rows/)
+[Measurements](https://github.com/mewhhaha/squid-lang/tree/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-13-complete-rows)
 cover a loop and a reduced prop decoder. The executed tests also cover
 variable strides, changed bindings and incomplete rows.
 
@@ -70,7 +70,7 @@ ordinary bounds check on the inner access still runs independently.
 
 The [fixture](../../compiler-goose/tests/fixtures/validated_indices.sq)
 uses an incomplete final vertex. [The site survey and paired Wasm
-measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/)
+measurements](https://github.com/mewhhaha/squid-lang/tree/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-13-validated-indices)
 cover the corresponding navigation mesh pattern. The original survey
 predates propagation into consumer functions.
 
@@ -130,7 +130,7 @@ A method with the spelling `length` alone supplies no evidence.
 
 The [fixture](../../compiler-goose/tests/fixtures/ordered_positions.sq)
 generates a key for each row and composes the order with the original
-positions. The [mesh benchmark](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/composition/)
+positions. The [mesh benchmark](https://github.com/mewhhaha/squid-lang/tree/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-13-validated-indices/composition)
 uses a scoped view and passes typed positions into key callbacks.
 
 ### Generating and reordering indices
@@ -158,7 +158,7 @@ about contents. A budget of 64 steps bounds the search. No sorting
 property or uniqueness follows.
 
 The [executed fixture](../../compiler-goose/tests/fixtures/generated_indices.sq)
-checks composition and swaps. The [Wasm measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/generated/)
+checks composition and swaps. The [Wasm measurements](https://github.com/mewhhaha/squid-lang/tree/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-13-validated-indices/generated)
 compare generated indices with a separate validation scan.
 
 ### Descending cursors
@@ -174,7 +174,7 @@ The positive lower bound stays inside the loop.
 
 The [stable run fixture](../../compiler-goose/tests/fixtures/sorted_index_runs.sq)
 combines these proofs in an insertion sort. The
-[execution measurements](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/insertion/)
+[execution measurements](https://github.com/mewhhaha/squid-lang/tree/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-13-validated-indices/insertion)
 compare it with explicit guards and runtime checks.
 
 ### Merging runs
@@ -205,7 +205,7 @@ In the false arm of `i < mid and (j >= high or p)`, either
 false, which implies `j < high` directly. The checker records that
 bound only for this arm. The [full sort](../../compiler-goose/tests/fixtures/merged_index_runs.sq)
 uses the proof for three merge passes in the
-[short-array benchmark](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/merging/).
+[short-array benchmark](https://github.com/mewhhaha/squid-lang/tree/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-13-validated-indices/merging).
 
 ### Counting passes
 
@@ -241,7 +241,7 @@ still visits its operands. Standard library modules normally retain
 runtime checks, so the compiler inspects their loop headers and runs
 this self-contained proof on candidates without inferring any caller
 requirements. See the [generic fixture](../../compiler-goose/tests/fixtures/radix_indices.sq)
-and [both benchmarks](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/radix/).
+and [both benchmarks](https://github.com/mewhhaha/squid-lang/tree/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-13-validated-indices/radix).
 
 ### Returning an array of positions
 
@@ -266,7 +266,7 @@ separately. A bound supplied by a collection is measured by its length
 when calculating numeric intervals.
 
 See the [producer and consumer fixture](../../compiler-goose/tests/fixtures/returned_indices.sq)
-and [measurements for a single pass](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/returned/).
+and [measurements for a single pass](https://github.com/mewhhaha/squid-lang/tree/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-13-validated-indices/returned).
 
 ### Direct consumers of validated indices
 
@@ -284,7 +284,7 @@ When a helper changes, the compiler rechecks its callers, including
 reused bodies. No proof metadata crosses the session protocol.
 
 See the [wrapper fixture](../../compiler-goose/tests/fixtures/caller_validated_indices.sq)
-and [caller benchmark](../../benchmarks/evidence/measurements/2026-12-13-validated-indices/callers/).
+and [caller benchmark](https://github.com/mewhhaha/squid-lang/tree/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-13-validated-indices/callers).
 
 ## December 12, 2026 survey
 
@@ -687,14 +687,14 @@ Cross-function summaries store up to 32 names. Forwarding a projected
 argument prepends its fields to the remaining requirement. An indexed
 parent or a path that exceeds the budget stops inference. See the
 [returned record example](../../compiler-goose/tests/fixtures/index_call_paths.sq)
-and [paired measurements](../../benchmarks/evidence/measurements/2026-12-21-call-bounds/).
+and [paired measurements](https://github.com/mewhhaha/squid-lang/tree/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-21-call-bounds).
 
 At 33 fields the checker discards the entire cross-function path.
 Using only its first 32 fields could incorrectly apply a sibling's
 bound. Local guards still follow the original projection nodes.
 In strict mode a missing proof gives `index_proof_required`. In runtime
 mode a separate optimization can still prove an access. In the
-[32/33-field benchmark](../../benchmarks/evidence/measurements/2026-12-21-call-boundary/),
+[32/33-field benchmark](https://github.com/mewhhaha/squid-lang/tree/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-21-call-boundary),
 the forwarded array compiled to identical Wasm at both depths.
 The returned slice needed an extra comparison and trap branch in the
 loop. Reading the length after the call removed that check. In that
@@ -1217,4 +1217,4 @@ When the walk stops early these are partial observations. An open effect
 row stays open even when all inspected bodies use only arithmetic.
 A length fact does not prove purity or termination. Unknown operations
 still prevent the length optimization. For concrete examples see the
-[qualification runs](../../benchmarks/evidence/measurements/2026-12-15-qualification/README.md).
+[qualification runs](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-15-qualification/README.md).

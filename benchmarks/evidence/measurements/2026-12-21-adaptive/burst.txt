@@ -1,8 +1,0 @@
-release c603df5c58b848a444c17b2ea32b0d636df14b03deac2bea1824b9ef0a04cad3
-candidate 1a1334e124990c60d60d7f1fc1da974041548df3fd475a4fcfc1cca2b2d2fd58
-fixed 12de6f8a685d123fb1417dd27fbf3399d14c63d8493a61f01ab85513260d7721
-adaptive 12de6f8a685d123fb1417dd27fbf3399d14c63d8493a61f01ab85513260d7721
-burst release emit_trace: total_q=45 opens=0 chunks=0 pre=45 between=0 applied=0 fallback=0 reasons=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] cs=[]
-burst candidate emit_trace: total_q=45 opens=1 chunks=1 pre=13 between=0 applied=32 fallback=0 reasons=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] cs=[32]
-burst fixed emit_trace: total_q=45 opens=0 chunks=0 pre=45 between=0 applied=0 fallback=0 reasons=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] cs=[]
-burst adaptive emit_trace: total_q=45 opens=1 chunks=1 pre=13 between=0 applied=32 fallback=0 reasons=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] cs=[32]

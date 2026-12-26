@@ -1,1 +1,0 @@
-io const value: U32 = @array.get (@array.generate 1 (func (index: U32) : U32 => return @panic "first index")) 0

@@ -534,6 +534,26 @@ io rows (n: U32): U32 =>
                     with self.session() as cold:
                         self.assertEqual(cold.build(sources={self.entry: edited}).diagnostics, rejected.diagnostics)
 
+    def test_receiver_transfers_follow_imported_reads(self):
+        fixture = (ROOT / "compiler-goose/tests/fixtures/ownership_observations.sq").read_text()
+        methods, body = fixture.split("func repeat_first", 1)
+        store = self.tmp / "store.sq"
+        store.write_text(methods)
+        self.entry.write_text('import { Store } from "./store"\n\nfunc repeat_first' + body)
+        with self.session() as server:
+            good = server.build()
+            self.assertTrue(good.success, good.diagnostics)
+            self.wasm.write_bytes(good.wasm)
+            for entry in ("run", "local"):
+                self.assertEqual(cli("run", self.wasm, entry, "7"), "7")
+            sources = {store: methods.replace("@copy ", "")}
+            edited = server.build(sources=sources)
+            self.assertFalse(edited.success)
+            self.assertEqual(edited.diagnostics[0]["code"], "own_argument")
+            with self.session() as cold:
+                self.assertEqual(cold.build(sources=sources).diagnostics, edited.diagnostics)
+            self.assertEqual(server.build(sources={store: methods}).wasm, good.wasm)
+
     def test_handler_transfers_follow_imported_methods(self):
         fixture = (ROOT / "compiler-goose/tests/fixtures/effect_members.sq").read_text()
         methods, body = fixture.split("type Bag", 1)

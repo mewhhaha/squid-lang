@@ -1,0 +1,148 @@
+// Early French-market 205 GTI. The upper grille has three painted
+// slats. A second pair of rectangular lamps sits in the lower apron.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as mouldings from "./mouldings"
+import * as shape from "./shape"
+import { Shape, beading, block, oriented, rod, rounded, stuff, tapered } from "./shape"
+
+const paint = stuff 0xffffff 0.29 0.0 shape.paint 0.0
+const trim = stuff 0x1d1e20 0.47 0.0 shape.plain 0.77
+const seal = stuff 0x0d0e11 0.60 0.0 shape.plain 0.48
+const black = stuff 0x080908 0.78 0.0 shape.plain 0.36
+const grille = stuff 0x16181b 0.39 0.0 shape.mesh 0.0
+const zinc = stuff 0xb9bdbb 0.30 0.77 shape.plain 0.92
+const chrome = stuff 0xc3c6c8 0.20 0.91 shape.plain 0.98
+const amber = stuff 0xff740a 0.15 0.0 shape.indicator 0.0
+const lens = stuff 0xffe6b8 0.06 0.0 shape.headlamp 0.0
+const yellow = stuff 0xffd21a 0.09 0.0 shape.headlamp 0.25
+const plate = stuff 0xdad7ca 0.39 0.0 shape.plate 0.0
+const label = stuff 0xdddcd5 0.29 0.51 shape.badge 0.6
+const x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+
+func lamp (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
+  // The face of each lamp follows both the bonnet slope and the
+  // curve of the front wing. Continue the turn on the amber corner.
+  let right = (vec 1.0 0.0 (way * (-0.124))).normalized
+  let up = (y - (right.cross y) * 0.157).normalized
+  let n = right.cross up
+  out := oriented self (p - n * 0.022) right up 0.147 0.090 0.023 0.012 0.139 5 seal
+  out := oriented self (p + n * 0.001) right up 0.139 0.084 0.008 0.009 0.142 5 zinc
+  out := oriented self (p + n * 0.009) right up 0.132 0.078 0.007 0.008 0.147 4 lens
+  let outwards = right * way
+  let edge = $mouldings.Turn {
+    pivot: p + outwards * 0.145 - n * 0.045,
+    outwards, rise: up - outwards * 0.139, front: n, radius: 0.051, flare: 0.244,
+  }
+  out := mouldings.lens self edge 0.069 true 0.090 0.0 seal
+  return mouldings.lens out edge 0.062 false 0.084 0.008 amber
+
+func driving (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
+  let right = (vec 1.0 0.0 (way * (-0.136))).normalized
+  let n = right.cross y
+  out := oriented self (p - n * 0.022) right y 0.115 0.072 0.032 0.015 0.0 5 paint
+  out := oriented self (p + n * 0.004) right y 0.105 0.064 0.012 0.011 0.0 5 trim
+  out := oriented self (p + n * 0.017) right y 0.097 0.056 0.006 0.009 0.0 5 chrome
+  return oriented out (p + n * 0.023) right y 0.091 0.050 0.005 0.008 0.0 5 yellow
+
+pub func nose (out: own Shape) -> (end: F32) -> (width: F32) -> (height: F32): Shape =>
+  let p = vec 0.0 height (end - 0.006)
+  let up = (y - z * 0.138).normalized
+  let n = x.cross up
+  out := oriented self (p - n * 0.021) x up 0.403 0.091 0.024 0.014 (-0.117) 4 seal
+  out := oriented self (p - n * 0.001) x up 0.389 0.083 0.007 0.007 (-0.116) 4 black
+  for i in 0u32..3u32:
+    let k = U32.to_f32 i - 1.0
+    let at = p + n * 0.010 + up * (k * 0.052)
+    out := oriented self at x up (0.394 + k * 0.010) 0.013 0.007 0.004 0.0 3 paint
+  out := oriented self (p + n * 0.021) x up 0.054 0.068 0.010 0.007 0.0 4 trim
+  out := oriented self (p + n * 0.032) x up 0.042 0.023 0.003 0.004 0.0 3 label
+  let air = vec 0.0 0.262 (end - 0.023)
+  out := tapered self air 0.462 0.074 0.026 0.019 (-0.38) seal
+  out := tapered self (air + z * 0.026) 0.443 0.058 0.006 0.013 (-0.35) grille
+  for v in #[-0.03,0.0,0.03]:
+    out := block self (air + y * v + z * 0.034) (0.443 + v * 0.36) 0.004 0.009 trim
+  for way in #[-1.0,1.0]:
+    out := lamp self (p + x * (width * way) - z * 0.002) way
+    out := driving self (vec (way * 0.558) 0.266 (end - 0.018)) way
+  let mark = vec 0.0 0.329 (end + 0.010)
+  out := tapered self mark 0.264 0.082 0.025 0.019 (-0.16) trim
+  return rounded out (mark + z * 0.026) 0.231 0.055 0.004 0.006 plate
+
+// Short black lip above the rear wiper and triangular end caps. Use
+// the same roof edge as the glass rather than a fixed world height.
+pub func spoiler (out: own Shape) -> (lintel: Vec3): Shape =>
+  let p = vec 0.0 (lintel.y + 0.018) (lintel.z - 0.061)
+  let across = lintel.x + 0.026
+  let axis = (z + y * 0.023).normalized
+  let slope = axis.cross x
+  out := oriented self p x slope across 0.018 0.076 0.016 0.0 5 trim
+  out := oriented self (p - z * 0.073 + y * 0.008) x slope across 0.014 0.008 0.009 0.0 4 seal
+  for way in #[-1.0,1.0]:
+    let edge = p + x * (way * (across - 0.031))
+    let lead = edge + z * 0.043
+    let tail = edge - z * 0.047 - y * 0.054
+    out := beading self lead tail 0.025 0.021 8 trim
+  return out
+
+func cluster (out: own Shape) -> (end: F32) -> (way: F32) -> (height: F32): Shape =>
+  let red = stuff 0xff2411 0.12 0.0 shape.tail 1.0
+  let ruby = stuff 0x900804 0.18 0.1 shape.tail 0.54
+  let orange = stuff 0xe96208 0.13 0.0 shape.tail 0.35
+  let clear = stuff 0xb9b8ad 0.13 0.1 shape.tail 0.0
+  let p = vec (way * 0.584) height (end + 0.031)
+  let right = (vec (-1.0) 0.0 (way * (-0.070))).normalized
+  let n = right.cross y
+  let width = right * (0.0 - way)
+  out := oriented self p right y 0.068 0.087 0.024 0.010 0.0 4 seal
+  let face = p + n * 0.027
+  out := oriented self (face + y * 0.032) right y 0.062 0.049 0.009 0.007 0.0 4 red
+  out := oriented self (face - width * 0.033 - y * 0.049) right y 0.029 0.031 0.009 0.005 0.0 3 clear
+  out := oriented self (face + width * 0.030 - y * 0.049) right y 0.032 0.031 0.009 0.005 0.0 3 ruby
+  // The amber lens continues from the two red cells around to the
+  // quarter panel. Its outer edge stays inside the bumper return.
+  let edge = mouldings.rear_corner (vec (way * 0.648) height (end + 0.100)) way 0.095
+  out := mouldings.lens self edge 0.053 true 0.087 0.0 seal
+  return mouldings.lens out edge 0.048 false 0.080 0.006 orange
+
+pub func filler (out: own Shape) -> (place: Vec3) -> (up: Vec3): Shape =>
+  let axis = z.cross up
+  let cap = place + axis * 0.036
+  out := rod self place cap 0.049 0.047 24 seal
+  out := rod self cap (cap + axis * 0.005) 0.047 0.041 24 trim
+  out := rod self (cap + axis * 0.005) (cap + axis * 0.009) 0.041 0.034 24 zinc
+  out := rod self (cap + axis * 0.009) (cap + axis * 0.011) 0.034 0.025 24 seal
+  out := rod self (cap + axis * 0.011) (cap + axis * 0.012) 0.025 0.0 24 trim
+  out := rod self (cap + axis * 0.012) (cap + axis * 0.014) 0.013 0.0 16 chrome
+  return oriented out (cap + axis * 0.015) z up 0.002 0.008 0.001 0.001 0.0 2 black
+
+pub func rear (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
+  let p = vec 0.0 height (end - 0.001)
+  out := rounded self (p + z * 0.015) 0.518 0.088 0.021 0.011 seal
+  for i in 0u32..7u32:
+    let at = p + y * (0.024 * (U32.to_f32 i - 3.0))
+    out := rounded self (at - z * 0.006) 0.511 0.010 0.005 0.003 trim
+  let key = p - y * 0.018
+  out := rod self key (key - z * 0.020) 0.035 0.030 24 seal
+  out := rod self (key - z * 0.020) (key - z * 0.034) 0.030 0.025 24 trim
+  out := rod self (key - z * 0.034) (key - z * 0.035) 0.025 0.0 24 zinc
+  out := block self (key - z * 0.036) 0.003 0.014 0.001 seal
+  let make = stuff 0xdcdedc 0.3 0.4 shape.badge 1.0
+  let gt = stuff 0xef2417 0.41 0.21 shape.badge 0.8
+  let band = p + y * 0.023 - z * 0.014
+  out := rounded self (band + x * 0.345) 0.107 0.022 0.005 0.003 make
+  out := rounded self (band - x * 0.287) 0.054 0.023 0.005 0.003 label
+  out := rounded self (band - x * 0.401) 0.059 0.023 0.005 0.003 gt
+  let at = vec 0.0 0.298 (end + 0.016)
+  out := rounded self at 0.277 0.076 0.025 0.019 trim
+  out := rounded self (at - z * 0.029) 0.231 0.055 0.005 0.006 plate
+  let fog = stuff 0x9e1009 0.19 0.2 shape.tail 0.54
+  for way in #[-1.0,1.0]:
+    out := cluster self end way height
+    let light = at + x * (way * 0.394) + z * 0.009
+    out := rounded self light 0.097 0.052 0.020 0.011 trim
+    out := rounded self (light - z * 0.020) 0.082 0.040 0.008 0.008 fog
+    out := rounded self (at + vec (way * 0.164) 0.074 (-0.029)) 0.036 0.007 0.006 0.003 (stuff 0xffeaae 0.12 0.0 shape.lamp 0.042)
+  return out

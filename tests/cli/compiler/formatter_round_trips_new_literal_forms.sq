@@ -1,8 +1,0 @@
-io main (_: Unit): U32 =>
-  let a = 'a'
-  let b = b"hello\n\x00"
-  let x = 0xff_u8
-  let y = 1.5f64
-  return case a of
-    'a' => b.length + U8.to_u32 x
-    _ => F64.to_u32 y

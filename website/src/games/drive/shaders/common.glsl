@@ -27,6 +27,9 @@ layout(std140) uniform Frame {
   mat4 beam_lens;
   vec4 weather;     // rainfall, cloud cover, skylight and mist
   mat4 other_beams[5];
+  vec4 work_lights[2];
+  vec4 work_target;
+  mat4 work_lens[2];
 };
 
 const float PI = 3.14159265;
@@ -161,6 +164,32 @@ float beam_clear(sampler2DArrayShadow maps, vec3 point, int car) {
   return mix(clear,1.0,smoothstep(56.0,73.0,distance(eye.xyz,cars[car].xyz)));
 }
 
+// The last half-row of the headlamp map holds the two tripod views.
+// Each shadow test stays inside its own tile, including the filter.
+float flood_light(sampler2DArrayShadow maps, vec3 point, int i) {
+  vec4 q = work_lens[i] * vec4(point, 1.0);
+  if (q.w < 0.28 || q.w > 23.0) return 0.0;
+  vec3 u = q.xyz / q.w;
+  float cone = (1.0 - smoothstep(0.11,0.98,dot(u.xy,u.xy))) * (1.0 - smoothstep(15.0,23.0,q.w));
+  if (cone < 0.001) return 0.0;
+  float side = float(textureSize(maps,0).x);
+  vec2 size = vec2(side*0.25, floor(side/6.0));
+  vec2 base = side*0.5 + vec2(float(i),2.0)*size;
+  vec2 st = (base + clamp((0.5+0.5*u.xy)*size,vec2(1.45),size-1.45))/side;
+  #ifdef LOW_COST
+  return cone * texture(maps,vec4(st,3.0,0.5+0.5*u.z-0.00051));
+  #else
+  float clear = 0.0;
+  for (int k=0;k<4;k++) {
+    vec2 shift = (vec2(k%2,k/2)*2.0-1.0)*0.63/side;
+    clear += texture(maps,vec4(st+shift,3.0,0.5+0.5*u.z-0.00023));
+  }
+  return cone * (clear*0.25);
+  #endif
+}
+vec3 work_colour(int i) {
+  return i == 0 ? vec3(1.0,0.726,0.43) : vec3(0.49,0.74,1.0);
+}
 // Looking toward a low sun, distant receivers can project into the
 // innermost map. Crossfade over both view distance and map borders.
 float sun_coverage(int ring, vec3 coordinate, float distance_to_eye) {

@@ -1,6 +1,0 @@
-const scaled = func (value: U32) => return from value / 65536.0
-io const run = func (index: U32) => return do:
-  let pair = (scaled index + 0.5, func value => return value)
-  let (x, identity) = pair
-  let first = identity 41
-  return @f32.add x (@u32.to_f32 first)

@@ -156,7 +156,7 @@ root struct Pass {
     // The reads of each name.
     uses: u32[>..<] = [],
     next_uses: u32[>..<] = [],
-    // What each type can hold: 1 for no arrays, 2 for some.
+    // What each type can hold: 1 for no arrays, 2 for some, 0 if nobody asked.
     kinds: u8[>..<] = [],
     // The closure whose body is this closure.
     outer: dictionary<u32, u32> = dictionary<u32, u32> {},
@@ -766,7 +766,11 @@ fn askPush(self_: Pass&, m: const Module&, id: u32, path: u32, conditions: u32) 
     if step.key == contained { part = path; }
     ask(self_, Origin.node, children[1], part, partConditions(self_, m, id, children[1], conditions));
 }
-fn shares(self_: const Pass&, ty: u32) -> bool { return ty == 0 || ty >= self_.kinds.len || self_.kinds[ty] != 1; }
+fn shares(self_: Pass&, m: const Module&, ty: u32) -> bool {
+    if ty == 0 || ty >= self_.kinds.len { return true; }
+    if self_.kinds[ty] == 0 { self_.kinds[ty] = if uniq::sharesArray(m, ty) { 2 } else { 1 }; }
+    return self_.kinds[ty] != 1;
+}
 fn readsPart(m: const Module&, id: u32) -> bool {
     let n = m.node(id);
     if n.tag == core::Tag.array_op { return m.arrayOperation(id) == core::ArrayOp.get; }
@@ -810,7 +814,7 @@ recursive fn askNode(self_: Pass&, m: const Module&, id: u32, path: u32, conditi
     let n = m.node(id);
     // A scalar used to build a row cannot lend it storage.
     if n.ty != 0 && n.ty <= types::never { return; }
-    if (self_.twice || self_.member != no_binding) && !shares(self_, n.ty) { return; }
+    if (self_.twice || self_.member != no_binding) && !shares(self_, m, n.ty) { return; }
     if self_.twice && self_.lent.get(id) { self_.edges.push(core::LoanEdge { from: self_.state, to: self_.state, test: callOf(self_, m, id), argument: id }); }
     let step = self_.steps[path];
     if isWhole(self_, path) {
@@ -2096,6 +2100,24 @@ fn showFresh(self_: Pass&, m: const Module&, id: u32, child: u32, binding: u32, 
     self_.lent.insert(child, 1);
     shown.push(child);
 }
+// The method is allowed to take its receiver only when the earlier
+// observation no longer holds it. Encode that test like any other loan.
+fn writeObservation(pass: Pass&, m: const Module&, id: u32, words: u32[>..<]&) {
+    let call = m.node(parentOf(pass, m, id));
+    if call.tag != core::Tag.apply || call.a != id { words.push(0); return; }
+    let owner = m.localBinding(m.node(id).a);
+    var input, selector, holder = uniq::observation(m, call.b, owner);
+    if holder != 0 && m.node(holder).borrow == core::read_again {
+        let source, made, _ = uniq::observation(m, holder, owner);
+        input = source;
+        selector = made;
+    }
+    if input == 0 { words.push(0); return; }
+    let tag = m.node(selector).tag;
+    var argument: u32 = 0;
+    if tag == core::Tag.array_op || tag == core::Tag.storage { argument = input; }
+    words.append([selector, argument, 0]);
+}
 fn mark(owner: payload::Owner&, m: Module&, stop: core::BindingRef) -> Error {
     var needed = false;
     for node, index in m.nodes { if m.freshResult(node.borrow) || needsMark(m, index as! u32) { needed = true; break; } }
@@ -2130,7 +2152,7 @@ fn mark(owner: payload::Owner&, m: Module&, stop: core::BindingRef) -> Error {
     for index in 1..m.nodes.len { showLent(pass, m, index as! u32, shown); showKept(pass, m, index as! u32); }
     for kept in pass.kept { shown.push(kept.part); }
     if !needed && shown.len == 0 && members.len == 0 { return Error.none; }
-    if shown.len != 0 || members.len != 0 { uniq::sharingTypes(m, pass.kinds); }
+    if shown.len != 0 || members.len != 0 { pass.kinds.resize(m.types.nodes.len, 0); }
     if pass.first_sources.len == 0 { collect(pass, m); }
     var words: u32[>..<] = [];
     for index in 0..m.nodes.len {
@@ -2148,7 +2170,12 @@ fn mark(owner: payload::Owner&, m: Module&, stop: core::BindingRef) -> Error {
             // An empty condition always holds.
             if node.borrow == core::fresh_unavailable { words.push(0); }
             else if isBorrowed(pass, m, node.a) { if fresh { words.push(0); } else { lender = core::is_borrowed; } }
-            else { writeAlternatives(pass, words, 0); }
+            else {
+                writeAlternatives(pass, words, 0);
+                if m.node(node.a).borrow == core::read_again && selectedLater(m, id) {
+                    writeObservation(pass, m, id, words);
+                }
+            }
         } else if node.tag == core::Tag.call {
             let call = m.call(id);
             for child, i in call.arguments {
