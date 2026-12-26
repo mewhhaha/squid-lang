@@ -1220,6 +1220,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             if param_bs[pi] == 0 { continue; }
             let aval = g.s.vals[eval_args.start + pi];
             if isMutableOwnerTag(tagOf(g, aval.ty)) && calleeReturnsParamHandle(g, lm, final_body, param_bs[pi], 0) {
+                if !lengthFollowsBody(g, lm, final_body) { invalidateCheckedOwner(g, f, aval); }
                 propagateArrayFacts(g, f, aval, ret_val);
                 break;
             }
@@ -5784,6 +5785,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             let aval = g.s.vals[direct.start + at];
             if tagOf(g, aval.ty) != wasmty::Tag.array || aval.len < 2 { continue; }
             if calleeReturnsParamHandle(g, tm, body_root, param_bindings[at], 0) {
+                if !lengthFollowsBody(g, tm, body_root) { invalidateCheckedOwner(g, f, aval); }
                 propagateArrayFacts(g, f, aval, ret_val);
                 if aval.ty == ret_val.ty {
                     return aval, true, Error.none;
@@ -5821,6 +5823,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                         let aval = g.s.vals[direct.start + at];
                         if tagOf(g, aval.ty) != wasmty::Tag.array || aval.len < 2 { continue; }
                         if calleeReturnsParamAt(g, tm, body_root, param_bindings[at], ei, 0) {
+                            if !lengthFollowsBody(g, tm, body_root) { invalidateCheckedOwner(g, f, aval); }
                             propagateArrayFacts(g, f, aval, elem_val);
                             break;
                         }
@@ -5831,6 +5834,64 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         }
     }
     return ret_val, true, Error.none;
+}
+
+// What is known of an argument's length after an inlined body is what held at
+// the end of the body. An early return leaves from another place, where the
+// body may have resized the array.
+fn lengthFollowsBody(g: Generator&, m: const Module&, body_root: u32) -> bool {
+    var left: i64 = 1024;
+    if !returnsEarly(m, body_root, true, left) { return true; }
+    left = 1024;
+    return noStorageResize(g, m, body_root, left);
+}
+// Whether `id` may return from another place than its end. `tail`: `id` is there.
+recursive fn returnsEarly(m: const Module&, id: u32, tail: bool, left: i64&) -> bool {
+    if id == 0 { return false; }
+    if left <= 0 { return true; }
+    left -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, reference, panic, closure => { return false; },
+        return_ => { return !tail || returnsEarly(m, n.a, true, left); },
+        suite, block_ => {
+            let children = m.children(id);
+            for child, at in children { if returnsEarly(m, child, tail && at + 1 == children.len, left) { return true; } }
+            return false;
+        },
+        product, record, array, array_op, storage => {
+            for child in m.children(id) { if returnsEarly(m, child, false, left) { return true; } }
+            return false;
+        },
+        bind, construct => { return returnsEarly(m, n.b, false, left); },
+        project => { return returnsEarly(m, n.a, false, left); },
+        scalar, logical, apply, associated => { return returnsEarly(m, n.a, false, left) || returnsEarly(m, n.b, false, left); },
+        if_stmt, if_value => {
+            return returnsEarly(m, n.a, false, left) || returnsEarly(m, n.b, false, left) || returnsEarly(m, n.c, false, left);
+        },
+        call => {
+            for argument in m.call(id).arguments { if returnsEarly(m, argument, false, left) { return true; } }
+            return false;
+        },
+        loop_ => {
+            let info = m.loopInfo(id);
+            return returnsEarly(m, info.first, false, left) || returnsEarly(m, info.end, false, left) || returnsEarly(m, info.body, false, left);
+        },
+        match_ => {
+            for input in m.matchInputs(id) { if returnsEarly(m, input, false, left) { return true; } }
+            for arm in m.matchArms(id) {
+                if returnsEarly(m, arm.guard_, false, left) || returnsEarly(m, arm.body, false, left) { return true; }
+            }
+            return false;
+        },
+        update => {
+            for selector in m.updateSelectors(id) {
+                if selector.kind == core::UpdateKind.index && returnsEarly(m, selector.index, false, left) { return true; }
+            }
+            return returnsEarly(m, m.updateInfo(id).value, false, left);
+        },
+        _ => { return true; },
+    }
 }
 
 fn propagateArrayFacts(g: const Generator&, f: Fn&, src: Val, dst: Val) {
