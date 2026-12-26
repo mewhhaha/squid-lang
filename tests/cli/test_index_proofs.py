@@ -71,7 +71,7 @@ io path (xs: #[U32]): U32 =>
 
         for original, replacement in [
             ("i >= xs.length", "i > xs.length"),
-            ("return via i xs", "let removed = @storage.pop xs\n  return via i xs"),
+            ("return via i xs", "use removed <- @storage.pop xs\n  return via i xs"),
             ("xs[i]", "xs[i + 1]"),
             ("get xs i", "get xs (i + 1)"),
             ("0..xs.length", "0..(xs.length + 1)"),
@@ -161,7 +161,7 @@ io run (n: U32): U32 =>
   let xs = #[1u32, 3, 5]
   for x in samples n:
     xs[2] := x
-    let removed = @storage.pop xs
+    use removed <- @storage.pop xs
   return xs.length
 """
         for iterable in ["samples n", "0u32..n", "#[1u32, n]"]:
@@ -174,7 +174,7 @@ io run (n: U32): U32 =>
                     self.compile(program, runtime=True)
                     cli("run", self.module, "run", "2", status=3)
             other = source.replace("samples n:", iterable + ":").replace(
-                "let removed = @storage.pop xs", "let ys = #[x]\n    let removed = @storage.pop ys")
+                "use removed <- @storage.pop xs", "let ys = #[x]\n    use removed <- @storage.pop ys")
             self.compile(other)
             self.assertEqual(cli("run", self.module, "run", "2"), "3")
 
@@ -195,7 +195,7 @@ io run (xs: own #[U32]): U32 =>
         self.assertEqual(cli("run", self.module, "run", "#[]"), "0")
         self.assertEqual(cli("run", self.module, "run", "#[1, 2, 3, 4]"), "6")
         for change in ["", "  if xs.length < 3: return 0\n",
-                       "  if xs.length < 4: return 0\n  let dropped = @storage.pop xs\n"]:
+                       "  if xs.length < 4: return 0\n  use dropped <- @storage.pop xs\n"]:
             with self.subTest(change=change):
                 self.compile(source.replace("  if xs.length < 4: return 0\n", change),
                              rejection="index_proof_required")
@@ -206,16 +206,16 @@ io run (xs: own #[U32]): U32 =>
         for snippet in [
             "return case n of\n    _ if @storage.pop xs == 0 => n\n    _ => xs[0]",
             "return case n of\n    _ if xs.length > 0 and @storage.pop xs == 1 => xs[0]\n    _ => n",
-            "let k = n == 1 and @storage.pop xs == 2\n  return xs[0]",
-            "let k = not xs.is_empty\n  let x = @storage.pop xs\n  if k: return xs[0]\n  return x",
-            "for i in 0..n:\n    let x = @storage.pop xs\n  return xs[0]",
+            "use k <- n == 1 and @storage.pop xs == 2\n  return xs[0]",
+            "let k = not xs.is_empty\n  use x <- @storage.pop xs\n  if k: return xs[0]\n  return x",
+            "for i in 0..n:\n    use x <- @storage.pop xs\n  return xs[0]",
         ]:
             with self.subTest(snippet=snippet):
                 self.compile(head + snippet + "\n", rejection="index_proof_required")
                 self.compile(head + snippet + "\n", runtime=True)
                 cli("run", self.module, "run", "1", status=3)
 
-        after_pop = head + "let size = xs.length\n  let x = @storage.pop xs\n  "
+        after_pop = head + "let size = xs.length\n  use x <- @storage.pop xs\n  "
         for snippet in [
             "if size > 0: return xs[0]\n  return x",
             "let v = &xs[..size]\n  return v.length",
@@ -230,7 +230,7 @@ io run (xs: own #[U32]): U32 =>
                 self.compile(after_pop + snippet.replace("size", "xs.length") + "\n")
                 cli("run", self.module, "run", "1")
 
-        self.compile(head + "for i in 0..n:\n    let a = xs[0]\n    let x = @storage.pop xs\n  return n\n",
+        self.compile(head + "for i in 0..n:\n    let a = xs[0]\n    use x <- @storage.pop xs\n  return n\n",
                      rejection="index_proof_required")
 
     def test_update_rechecks_its_target_after_evaluating_the_value(self):
@@ -238,7 +238,7 @@ io run (xs: own #[U32]): U32 =>
         source = """io run (n: U32): U32 =>
   let xs = #[n]
   xs[0] := do:
-    let x = @storage.pop xs
+    use x <- @storage.pop xs
     return 42
   return xs.length
 """
@@ -254,7 +254,7 @@ io run (xs: own #[U32]): U32 =>
             ("  if n == 1:\n", "", "    "),
             ("  case n of\n    1 =>\n", "    _ =>\n      return n\n", "      "),
         ]:
-            pops = "".join(f"{indent}let x{i} = @storage.pop xs{i}\n" for i in range(17))
+            pops = "".join(f"{indent}use x{i} <- @storage.pop xs{i}\n" for i in range(17))
             source = head + branch + pops + tail + "  return xs16[0]\n"
             self.compile(source, rejection="index_proof_required")
             self.compile(source, runtime=True)
@@ -520,13 +520,13 @@ io run (x: U32): U32 => read #[11, 22] x
         for replacement in [
             "xs := self.reserve 1",
             "xs := self.push i\n  xs := self.truncate base",
-            "let item = @storage.pop xs\n  xs := self.push item",
+            "use item <- @storage.pop xs\n  xs := self.push item",
             "let ys: #[U32] = #[]\n  xs := ys.push i",
         ]:
             with self.subTest(change=replacement):
                 self.compile(source.replace(step, replacement), rejection="index_proof_required")
         helper = """func replace (values: own #[U32]): #[U32] =>
-  let item = @storage.pop values
+  use item <- @storage.pop values
   return values.push item
 
 """
@@ -830,7 +830,7 @@ io run (n: U32): U32 =>
             if row.endswith("[0]"):
                 head += f"if {row[:-3]}.length == 0: return 0\n  "
             guard = f"if {row}.length == 0: return 0"
-            pop = f"let removed = @storage.pop {row}"
+            pop = f"use removed <- @storage.pop {row}"
             read = f"return {row}[0]"
             for body in [
                 f"{guard}\n  {pop}\n  {read}",
@@ -843,7 +843,7 @@ io run (n: U32): U32 =>
                     self.compile(head + body + "\n", rejection="index_proof_required")
                     self.compile(head + body + "\n", runtime=True)
                     cli("run", self.module, "run", "1", status=3)
-            for shrink in [pop, f"let short = @storage.truncate {row} 0"]:
+            for shrink in [pop, f"use short <- @storage.truncate {row} 0"]:
                 loop = f"for i in 0..n:\n    let x = {row}[0]\n    {shrink}"
                 self.compile(head + f"{guard}\n  {loop}\n  return n\n", rejection="index_proof_required")
             for runtime in [False, True]:

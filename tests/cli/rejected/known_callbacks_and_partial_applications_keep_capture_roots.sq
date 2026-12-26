@@ -3,5 +3,5 @@ io const bad = func () => return do:
   let items: Array U32 = #[42]
   let reference = &items[0]
   let read = func () => return @storage.load reference
-  let shrunk = @storage.truncate items 0
+  use shrunk <- @storage.truncate items 0
   return read ()

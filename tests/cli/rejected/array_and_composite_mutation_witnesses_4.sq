@@ -3,7 +3,7 @@ type Holder is data = $Holder { arr: #[#[U32]] }
 func body (sw: *Holder) -> (x: U32): U32 =>
   let r = $Holder { arr: #[row | row <- sw.arr] }
   if r.arr.length == 0 or r.arr[0].length < 4: return 0
-  let _ = @simd.store r.arr[0] 0 (99, 0, 0, 0)
+  use _ <- @simd.store r.arr[0] 0 (99, 0, 0, 0)
   return x
 io bad (xs: #[U32]): #[U32] =>
   let sw: *Holder = @freeze ($Holder { arr: #[#[1, 2, 3, 4]] })
