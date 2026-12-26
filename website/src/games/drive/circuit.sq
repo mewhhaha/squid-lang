@@ -192,6 +192,32 @@ func paced (x: #[F32]) -> (z: #[F32]) -> (ax: #[F32]) -> (az: #[F32]) -> (line: 
 // curvature in each 56 m window so one hairpin gets one call.
 pub type Bend is data = $Bend { apex: F32, left: Bool, grade: U32 }
 
+// The map and the intercom must agree even at the seam in the circuit.
+// A finish nearer than the next corner takes precedence on the last lap.
+pub type Call is data = $Call { index: U32, metres: F32 }
+pub const notice: F32 = 163.0
+
+pub func upcoming (road: Circuit) -> (along: F32) -> (remaining: F32): Call =>
+  let next = $Call { index: road.notes.length, metres: max 0.0 remaining }
+  for i in 0..road.notes.length:
+    let ahead = wrap road.length (road.notes[i].apex - along)
+    if ahead < next.metres:
+      next := $Call { index: i, metres: ahead }
+  return next
+
+// Left 1–6, right 1–6. Allow extra time for the two tightest grades.
+// Use distance since the start as the bookmark so that backing up or
+// recovering a car never calls the same corner twice.
+pub func speak (road: Circuit) -> (next: Call) -> (forward: F32) -> (gone: F32) -> (spoken: F32): U32 =>
+  if next.index >= road.notes.length or forward < 1.5 or gone + next.metres < spoken + 3.0:
+    return 0
+  let note = road.notes[next.index]
+  let extra = if note.grade <= 2 then 0.7 else 0.0
+  let reach = min notice (32.0 + forward * (2.9 + extra))
+  if next.metres > reach or next.metres < 6.0:
+    return 0
+  return note.grade + (if note.left then 0 else 6)
+
 func pacenotes (bend: #[F32]) -> (step: F32): #[Bend] =>
   let out: #[Bend] = #[]
   for i in 0..bend.length:

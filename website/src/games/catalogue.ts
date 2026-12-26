@@ -88,7 +88,7 @@ export const games: GameInfo[] = [
     name: "Apex Ink",
     after: "Gran Turismo, 1997",
     pitch:
-      "Start sixth in a 1985 Sprinter Trueno. Find a way past a Trabant, a Peugeot 205 GTI and three more classics on two wet laps through the pines. Read the bends from the arrow above the dash. One is tight, six is fast, and the distance counts down to the apex.",
+      "Start sixth in a 1985 Sprinter Trueno. Find a way past a Trabant, a Peugeot 205 GTI and three more classics on two wet laps through the pines. Listen to your co-driver or follow the arrow above the dash. One is tight, six is fast, and the distance counts down to the apex.",
     alt: "Gloved hands on the Trueno’s wheel, illuminated analogue gauges and five rivals on a rain-soaked forest road.",
     url: drive,
     poster: drivePoster,
@@ -100,6 +100,7 @@ export const games: GameInfo[] = [
       ["Space", "handbrake"],
       ["C", "cockpit or chase cameras"],
       ["H", "show or hide the race display"],
+      ["N", "toggle the co-driver’s intercom"],
       ["R", "back on the road"],
       ["Game controller", "stick, triggers and supported rumble"],
     ],

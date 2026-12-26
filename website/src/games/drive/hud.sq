@@ -207,16 +207,22 @@ func symbol (out: own #[F32]) -> (note: circuit.Bend) -> (x: F32) -> (y: F32) ->
 
 // A very short straight can put several apexes inside the call distance.
 // Choose by forward distance, including when a bend wraps past the start.
-pub func next_bend (out: own #[F32]) -> (road: circuit.Circuit) -> (along: F32) -> (x: F32) -> (y: F32) -> (s: F32): #[F32] =>
-  let which = road.notes.length
-  let distance = 163.0
-  for i in 0..road.notes.length:
-    let ahead = wrap road.length (road.notes[i].apex - along)
-    if ahead < distance:
-      which := i
-      distance := ahead
-  if which >= road.notes.length:
+pub func radio (out: own #[F32]) -> (on: Bool) -> (x: F32) -> (y: F32) -> (s: F32): #[F32] =>
+  out := strip self (x - 79.0 * s) (y - 10.0 * s) (158.0 * s) (34.0 * s) shade
+  if on:
+    return centre out (&b"INTERCOM ON"[..]) x y (14.0 * s) green
+  return centre out (&b"INTERCOM OFF"[..]) x y (14.0 * s) ice
+
+pub func next_bend (out: own #[F32]) -> (road: circuit.Circuit) -> (next: circuit.Call) -> (x: F32) -> (y: F32) -> (s: F32): #[F32] =>
+  let which = next.index
+  let distance = next.metres
+  if distance > circuit.notice:
     return out
+  if which >= road.notes.length:
+    out := strip self (x - 79.0 * s) y (158.0 * s) (56.0 * s) shade
+    out := text self (&b"FINISH"[..]) (x - 70.0 * s) (y + 18.0 * s) (20.0 * s) amber
+    out := digits self (F32.to_u32 (distance * 0.2) * 5) 1 (x + 50.0 * s) (y + 16.0 * s) (21.0 * s) ice
+    return text out (&b"M"[..]) (x + 52.0 * s) (y + 23.0 * s) (14.0 * s) amber
   let note = road.notes[which]
   let col = if note.grade <= 2 then ember else if note.grade <= 4 then amber else green
   let start = x - 79.0 * s
@@ -228,7 +234,7 @@ pub func next_bend (out: own #[F32]) -> (road: circuit.Circuit) -> (along: F32) 
   out := digits self (F32.to_u32 (distance * 0.2) * 5) 1 (x + 50.0 * s) (y + 16.0 * s) (21.0 * s) ice
   out := text self (&b"M"[..]) (x + 52.0 * s) (y + 23.0 * s) (14.0 * s) col
   out := strip self (start - 4.0 * s) (y + dy) (158.0 * s) (3.0 * s) (alpha shade 0.75)
-  return strip out (start - 4.0 * s) (y + dy) (158.0 * s * (1.0 - distance / 163.0)) (3.0 * s) col
+  return strip out (start - 4.0 * s) (y + dy) (158.0 * s * (1.0 - distance / circuit.notice)) (3.0 * s) col
 
 pub func lights (out: own #[F32]) -> (n: U32) -> (rolling: Bool) -> (since: F32) -> (x: F32) -> (s: F32): #[F32] =>
   let y = 52.0 * s

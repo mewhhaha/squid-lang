@@ -85,3 +85,31 @@ func check_motion (): Unit ! { test.Test } =>
   return ()
 
 io test_motion (): test.Report => test.run check_motion
+
+func check_calls (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let finish = 2.0 * road.length
+  // Follow every metre, including the 150 m between the map seam
+  // and the line. Never call bends from a third lap.
+  let spoken = -50.0
+  let count = 0u32
+  for i in 0..F32.to_u32 finish:
+    let gone = U32.to_f32 i
+    let along = wrap road.length (gone + 150.0)
+    let next = circuit.upcoming road along (finish - gone)
+    let clip = circuit.speak road next 30.0 gone spoken
+    if clip > 0 and next.index < road.notes.length:
+      let note = road.notes[next.index]
+      use test.eq "direction and severity" (note.grade + (if note.left then 0 else 6)) clip
+      use test.holds "ahead" (next.metres > 6.0 and next.metres <= circuit.notice)
+      use test.eq "silent in reverse" 0u32 (circuit.speak road next (-5.0) gone spoken)
+      spoken := gone + next.metres
+      use test.eq "no repeated call after recovery" 0u32 (circuit.speak road next 30.0 gone spoken)
+      count := self + 1
+  use test.eq "first two laps only" (road.notes.length * 2) count
+  let last = circuit.upcoming road 110.0 40.0
+  use test.eq "finish before another bend" road.notes.length last.index
+  use test.near "metres left" 0.1 40.0 last.metres
+  return ()
+
+io test_calls (): test.Report => test.run check_calls

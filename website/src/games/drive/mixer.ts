@@ -2,6 +2,7 @@
 // PCM from sound.sq. These longer recordings play continuously between
 // frames. All offsets are in seconds in one gapless, 48 kHz source.
 import effects from "./forest.mp3?url";
+import calls from "./calls.mp3?url";
 
 const rate = 32000;
 const clips = {
@@ -39,6 +40,9 @@ export class RallyMix {
   readonly #room: GainNode;
   readonly #layers = new Map<Loop, Layer>();
   #audio?: AudioBuffer;
+  #calls?: AudioBuffer;
+  #intercom?: GainNode;
+  readonly #duck: GainNode;
   #gear = 1;
   #strike = -1;
   #splash = -1;
@@ -62,7 +66,8 @@ export class RallyMix {
     this.#motor.type = "lowpass";
     this.#motor.frequency.value = 4000;
     this.#motor.Q.value = -3;
-    this.#motor.connect(this.#main);
+    this.#duck = context.createGain();
+    this.#motor.connect(this.#duck).connect(this.#main);
     this.#synth = context.createGain();
     this.#synth.gain.value = 0.56;
     this.#synth.connect(this.#motor);
@@ -108,6 +113,39 @@ export class RallyMix {
     }
   }
 
+  navigator(samples: AudioBuffer): void {
+    this.#calls = samples;
+  }
+
+  #call(id: number, when: number): void {
+    if (!this.#calls || id === 0) return;
+    if (this.#intercom) {
+      this.#intercom.gain.setTargetAtTime(0, when, 0.006);
+      this.#intercom = undefined;
+    }
+    const duck = this.#duck.gain;
+    duck.cancelScheduledValues(when);
+    if (id < 0 || id > 18) {
+      duck.setTargetAtTime(1, when, 0.04);
+      return;
+    }
+    // Left 1–6, right 1–6, countdown, final lap and finish.
+    const start =
+      id <= 12 ? (id - 1) * 1.2 : id <= 16 ? 14.4 + (id - 13) * 0.7 : 17.2 + (id - 17) * 1.2;
+    const length = id === 18 ? 1.4 : id >= 13 && id <= 16 ? 0.7 : 1.2;
+    const voice = this.#ctx.createBufferSource();
+    const gain = this.#ctx.createGain();
+    this.#intercom = gain;
+    voice.buffer = this.#calls;
+    gain.gain.value = 0.74;
+    // The helmet feed bypasses the echo. Ease back the engine only as
+    // the mic opens so we can hear syllables over a downshift.
+    duck.setTargetAtTime(0.65, when, 0.018);
+    duck.setTargetAtTime(1, when + length - 0.18, 0.073);
+    voice.connect(gain).connect(this.#main);
+    voice.start(when, start, length);
+  }
+
   #loop(key: Loop, level: number, pitch: number, when: number): void {
     const layer = this.#layers.get(key);
     if (!layer) return;
@@ -140,7 +178,9 @@ export class RallyMix {
       side = 0,
       gain = 1,
       sweep = 0,
+      call = 0,
     ] = cues;
+    if (call > 0 || (call < 0 && this.#intercom)) this.#call(call, when);
     const cabin = head[28] === 1;
     const time = head[15] ?? 0;
     const rpm = Math.max(850, head[30] ?? 950);
@@ -252,15 +292,19 @@ export class Speaker {
       this.#context = context;
       this.#mix = new RallyMix(context);
       this.#mix.muted = this.#muted;
-      void fetch(effects, { signal: this.#signal })
-        .then((response) => response.arrayBuffer())
-        .then((bytes) => context.decodeAudioData(bytes))
-        .then((buffer) => {
-          if (!this.#signal.aborted) this.#mix?.attach(buffer, context.currentTime);
-        })
-        .catch(() => {
-          // A missing recording leaves the in-game synthesizer playable.
-        });
+      const load = (url: string, attach: (mix: RallyMix, buffer: AudioBuffer) => void) => {
+        void fetch(url, { signal: this.#signal })
+          .then((response) => response.arrayBuffer())
+          .then((bytes) => context.decodeAudioData(bytes))
+          .then((buffer) => {
+            if (!this.#signal.aborted && this.#mix) attach(this.#mix, buffer);
+          })
+          .catch(() => {
+            // The Squid synthesizer can play without either recording.
+          });
+      };
+      load(calls, (mix, buffer) => mix.navigator(buffer));
+      load(effects, (mix, buffer) => mix.attach(buffer, context.currentTime));
     }
     if (this.#running && this.#context.state === "suspended") void this.#context.resume();
   }

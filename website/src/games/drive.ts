@@ -128,6 +128,7 @@ const KEYS: Record<string, number> = {
   Enter: 64,
   KeyR: 128,
   KeyH: 256,
+  KeyN: 512,
 };
 
 // --- Four by four matrices, column after column ---
@@ -1513,6 +1514,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
     if (pressed(3)) bits |= 32;
     if (pressed(9)) bits |= 64;
     if (pressed(8)) bits |= 128;
+    if (pressed(12)) bits |= 512;
     tapped |= bits & ~padBefore;
     padBefore = bits;
     if (bits & 16) holding.set("controller", 16);

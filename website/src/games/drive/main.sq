@@ -111,6 +111,8 @@ type State is data = $State {
   lap_began: F32,
   race_time: F32,
   overlay: Bool,
+  radio: Bool, notify: F32,
+  spoken: F32, quiet: F32, clip: U32,
   turn_key: F32,
   best: F32,
   last: F32,
@@ -138,6 +140,7 @@ func begin (seed: U32): State =>
     mode: $Title,
     since: 0.0, time: 0.0, frame: 0,
     lap: 0, lap_began: 0.0, race_time: 0.0, overlay: true, turn_key: 0.0, best: 0.0, last: 0.0, result: 0,
+    radio: true, notify: 0.0, spoken: -50.0, quiet: 0.0, clip: 0,
     camera: 1,
     eye: $Eye { place: vec 0.0 20.0 0.0, to: vec 0.0 20.0 1.0, lens: 0.5, cut: true },
     arm: vec 0.0 0.0 1.0,
@@ -285,6 +288,8 @@ func line_up (state: own State): State =>
   state.lap := 0
   state.lap_began := 0.0
   state.race_time := 0.0
+  state.spoken := -50.0
+  state.quiet := 0.0
   state.turn_key := 0.0
   state.last := 0.0
   state.since := 0.0
@@ -487,6 +492,8 @@ const key_eye: U32 = 32
 const key_start: U32 = 64
 const key_reset: U32 = 128
 const key_overlay: U32 = 256
+const key_radio: U32 = 512
+const lights_out: F32 = 4.2
 
 // Keys and touch buttons are on/off. A tap should allow a small
 // correction before the rack reaches its limit. Release or reverse
@@ -527,6 +534,12 @@ func place_of (cars: #[motion.Car]): U32 =>
       place := self + 1
   return place
 
+func next_call (state: State) -> (car: motion.Car): circuit.Call =>
+  return circuit.upcoming state.road car.spot.along (state.road.length * U32.to_f32 laps - car.gone)
+
+func forward (road: circuit.Circuit) -> (car: motion.Car): F32 =>
+  return car.vx * circuit.between road road.ahead_x car.spot + car.vz * circuit.between road road.ahead_z car.spot
+
 func race (state: own State) -> (told: Told): State =>
   let dt = told.dt
   // The handbrake starts a race too, but not while somebody is still pulling it over the line.
@@ -540,8 +553,19 @@ func race (state: own State) -> (told: Told): State =>
     if state.cars.length > 0:
       let t = turn_of state.cars[0]
       state.arm := vec t.ahead.x 0.0 t.ahead.z
+  // Positive clip numbers are one-frame events for the intercom.
+  let was = state.since
   state.since := self + dt
-  if state.mode == $Lights and state.since > 4.2:
+  state.clip := 0
+  state.quiet := max 0.0 (self - dt)
+  if state.mode == $Lights:
+    for i in 0u32..3u32:
+      let second = lights_out - 3.0 + U32.to_f32 i
+      if was < second and state.since >= second:
+        state.clip := 13 + i
+  if state.mode == $Lights and state.since > lights_out:
+    state.clip := 16
+    state.quiet := 1.0
     state.mode := $Racing
     state.since := 0.0
     state.lap_began := state.time
@@ -588,10 +612,20 @@ func race (state: own State) -> (told: Told): State =>
         state.best := state.last
       state.lap := lap
       state.lap_began := state.time
+      state.clip := if lap >= laps then 18 else 17
+      state.quiet := 1.2
       if lap >= laps:
         state.result := place_of state.cars
         state.mode := $Home
         state.since := 0.0
+    if state.quiet <= 0.0:
+      let me = state.cars[0]
+      let next = next_call state me
+      let call = circuit.speak state.road next (forward state.road me) gone state.spoken
+      if call > 0:
+        state.clip := call
+        state.spoken := gone + next.metres
+        state.quiet := 1.2
   return state
 
 // --- The dashboard ---
@@ -655,15 +689,17 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     out := hud.score self (place_of state.cars) (min laps (state.lap + 1)) elapsed state.best progress w s
     out := hud.tachometer self car (gear_letter car) w h s
     out := hud.route self state.road state.cars h s
+  if state.notify > 0.0:
+    out := hud.radio self state.radio middle (108.0 * s) s
   if state.mode == $Lights or state.since < 0.92:
     return hud.lights out (start_bulbs state) (state.mode == $Racing) state.since middle s
   if not state.overlay:
     return out
-  let wrong = car.vx * circuit.between state.road state.road.ahead_x car.spot + car.vz * circuit.between state.road state.road.ahead_z car.spot
+  let wrong = forward state.road car
   let stuck = state.since > 4.0 and car.gas > 0.5 and car.speed < 1.5 and abs car.spot.left > circuit.half
   if stuck or wrong < -3.0:
     return hud.recover out (wrong < -3.0) middle (h * 0.30) s
-  return hud.next_bend out state.road car.spot.along middle (27.0 * s) s
+  return hud.next_bend out state.road (next_call state car) middle (27.0 * s) s
 
 func start_bulbs (state: State): U32 => min 5 (F32.to_u32 (state.since / 0.6))
 
@@ -815,6 +851,10 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     state.eye.cut := true
   if (told.pressed & key_overlay) != 0:
     state.overlay := not self
+  state.notify := max 0.0 (self - told.dt)
+  if (told.pressed & key_radio) != 0:
+    state.radio := not self
+    state.notify := 1.15
   let before = state.poses.copy
   state := race self told
   state.time := self + told.dt
@@ -905,7 +945,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   let mine = 1.0 / (1.0 + max 0.0 (far - 6.0) * 0.045)
   let right_water = (me.b.water + me.d.water - me.a.water - me.c.water) * 0.5
   out := parcel self the_cues (numbers #[
-    U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (state.time / rain.period)
+    U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (state.time / rain.period),
+    if state.radio then U32.to_f32 state.clip else -1.0,
   ])
 
   if told.samples > 0 and state.cars.length > 0:

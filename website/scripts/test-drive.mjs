@@ -56,6 +56,7 @@ assert.equal(meshes.size, 0);
 assert.equal(vegetation.size, 6);
 
 const debris = new Set();
+const instructions = [];
 let tracks = 0;
 let rumble = 0;
 let stereo = false;
@@ -139,7 +140,9 @@ function frame(held = 0, pressed = 0, economy = false) {
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length >= 9 && cues.every(Number.isFinite));
+  assert(cues.length >= 10 && cues.every(Number.isFinite));
+  assert(Number.isInteger(cues[9]) && cues[9] >= -1 && cues[9] <= 18);
+  if (cues[9] > 0) instructions.push(cues[9]);
   assert(cues[0] >= 1 && cues[0] <= 5);
   shifted ||= cues[0] > 1 && cues[1] > 0;
   assert.equal(Boolean(water), head[28] === 1);
@@ -179,6 +182,7 @@ function frame(held = 0, pressed = 0, economy = false) {
   stereo ||= audio[0] !== audio[1];
   rumble = Math.max(rumble, head[32], head[33]);
   return {
+    intercom: cues[9],
     turn: head[29],
     cockpit: head[28],
     speed: head[31],
@@ -208,6 +212,8 @@ for (let i = 0; i < 279; i++) frame(4);
 const rolling = frame().speed;
 assert(rolling > 10 && rolling < 22, `unexpected grid launch at ${rolling} m/s`);
 assert(stereo && rumble > 0 && shifted);
+// Three, two, one, go, left six. No duplicate calls across the countdown.
+assert.deepEqual(instructions, [13, 14, 15, 16, 6]);
 assert(parked && extended && runningWater);
 for (let i = 0; i < 12; i++) frame(1);
 const { models } = frame(1);
@@ -247,6 +253,9 @@ assert(Math.abs(released[24]) < 0.003);
 assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5]));
 assert(tracks > 100);
+assert.equal(frame(0, 512).intercom, -1);
+assert.equal(frame().intercom, -1);
+assert.equal(frame(0, 512).intercom, 0);
 console.log(
-  "ok    forest, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, tyre tracks, shifts, instruments, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
+  "ok    forest, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, tyre tracks, shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
 );

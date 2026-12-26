@@ -4,7 +4,7 @@ Press Enter or Space to join the grid. You start last, in the right-hand-drive
 Trueno. There are two laps of a 4.076 km forest road. Use WASD, arrows, the
 touch pads or a controller. Space locks the rear wheels while driving. C cycles
 between the cockpit and both chase distances. R recovers you on the road.
-H hides the pace notes and chase display. The clocks, trip computer and
+H hides the pace notes and chase display. N or D-pad up toggles the co-driver. The clocks, trip computer and
 start lamps stay on. The orange line on the route shows the next 180 m.
 The red and green bars under the rev counter show braking and throttle.
 
@@ -121,6 +121,14 @@ contains looped idle, intake, exhaust, rain and gravel, plus individual
 wiper, gear, water, impact and stone sounds. The recordings were filtered,
 pitch-stabilised and crossfaded for playback. They approximate the sound
 of the specified vehicles.
+
+The co-driver calls the same apex as the display. The call moves earlier
+at speed and on tight bends. A bookmark in metres prevents a second call
+after a recovery. The 18 original OpenAI Sound speech clips in `calls.mp3`
+are trimmed, levelled and filtered for a helmet intercom. The engine
+drops a few decibels during each call. Cues in the mixer's tenth word
+are 1–6 left, 7–12 right, 13–16 countdown, 17 final lap, 18 finish.
+Zero means no new call, −1 silences the intercom.
 
 ## Working on the race
 
