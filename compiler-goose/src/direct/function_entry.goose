@@ -4065,7 +4065,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     var release = false;
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
-    if f.allocates && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() {
+    if f.allocations != f.handed_on && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() {
         let res_ty = g.s.instances[id].result;
         if spec.drop_param != 0xff && spec.drop_ret_pos == -1 {
             // Worker returns void (the sole array owner lives in the wrapper's frame).
@@ -4650,7 +4650,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     var release = false;
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
-    if f.allocates && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() {
+    if f.allocations != f.handed_on && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() {
         let res_ty = g.s.instances[id].result;
         let holds, error = g.holdsMemory(res_ty);
         if error != Error.none { return error; }
