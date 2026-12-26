@@ -263,6 +263,25 @@ their own curved covers above the printed scales. The four trip drums
 measure course progress from the start line in kilometres, with two light
 drums showing tenths and hundredths.
 
+## Tyre wakes
+
+Each loaded tyre traces a segment between successive road contacts. Width,
+wheel load, speed and standing water determine the impulse. The GPU spreads
+it across the tread and banks displaced water on both sides. A damped
+shallow-water wave equation carries that disturbance into the reflections
+of nearby puddles. Its reference depth of 29 mm models a flooded rut.
+The field covers 32 metres around the camera, shifts by whole texels as
+the car moves and advances in steps no longer than 50 ms. This keeps
+the waves fixed to the road as the view changes. The smaller graphics
+preset uses 256 cells per side in place of 512.
+
+Smaller waves come from raindrops. The impact point changes with every
+drop. The crests fade when the projected width of a pixel is too large
+to resolve them. In flight, [larger drops](shaders/puff.frag) reflect and
+refract the local environment map through two spherical interfaces using
+a water refractive index of 1.333. The sunlight on each drop depends on
+the shadow at its centre.
+
 ## Wet glass and sound
 
 [rain.sq](rain.sq) moves droplets on the windscreen. Small beads stay pinned,

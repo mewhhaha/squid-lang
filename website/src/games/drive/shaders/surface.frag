@@ -13,6 +13,7 @@ in vec4 before;
 
 uniform sampler2D grain;  // tarmac: slant, tone, height
 uniform sampler2D soil;   // earth and grass, the same way
+uniform sampler2D ripples;
 uniform sampler2D clouds; // four soft noises
 // Interleaved colour / tangent normal + ambient occlusion, then cutouts.
 uniform sampler2DArray materials;
@@ -124,6 +125,27 @@ void ground(inout Skin s, vec3 w, float far) {
   s.tint *= mix(1.0, 0.52, smoothstep(20.0, 115.0, far));
 }
 
+// The die-away behind each crest fits inside its cell. Give every
+// impact a new centre and filter the closely spaced crests across the
+// footprint of the pixel, especially in grazing reflections.
+vec2 rings(vec2 cell, mat2 footprint, float rate) {
+  vec2 id = floor(cell);
+  float phase = eye.w * rate + hash12(id);
+  float age = fract(phase);
+  float cycle = mod(floor(phase), rate * 1000.0);
+  vec2 seed = id + vec2(cycle,-cycle*0.484375);
+  vec2 origin = vec2(hash12(seed + 47.31),hash12(seed - 9.18));
+  vec2 p = fract(cell) - 0.5 - (origin - 0.5) * 0.434;
+  float r = length(p);
+  vec2 dir = p / max(r,0.008);
+  float size = hash12(seed - 27.1);
+  float front = r - age * (0.209 + 0.061*size);
+  float frequency = 91.0 + 29.0 * size;
+  vec2 span = dir * footprint * frequency;
+  float fade = exp(-dot(span,span)/16.0 - 379.0*front*front);
+  float pulse = sin(front*frequency) * fade * (1.0 - age) * (0.045 + 0.039*size);
+  return dir * pulse * smoothstep(0.0,0.07,age) * (1.0-smoothstep(0.23,0.28,r));
+}
 // A crown, two wheel paths and the ragged, stony shoulders of a logging
 // road. Project the larger texture in world space so the repeats never
 // line up with the finer texture, which follows the bends.
@@ -161,11 +183,28 @@ void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float fa
   float rough = mix(0.71 - 0.13 * worn, 0.31, damp);
   rough = mix(rough, 0.051, pool);
   tilt *= (1.0 - pool) * (1.0 - 0.48 * damp);
-  vec2 cell = w.xz * 3.1;
-  float age = fract(eye.w * 1.6 + hash12(floor(cell)));
-  vec2 ripple = fract(cell) - 0.5;
-  float wave = length(ripple) - age * 0.42;
-  tilt += ripple * sin(wave * 117.0) * exp(-abs(wave)*25.0) * 0.20 * pool * (1.0-age);
+  mat2 footprint = mat2(dFdx(w.xz),dFdy(w.xz));
+  if (pool > 0.001 && far < 24.0) {
+    vec2 rain = rings(w.xz * 2.08, footprint * 2.08, 1.83);
+    #ifndef LOW_COST
+    mat2 shift = mat2(0.8,0.6,-0.6,0.8);
+    rain += 0.64 * (rings(shift * w.xz * 3.27, shift * footprint * 3.27, 2.76) * shift);
+    #endif
+    tilt += vec2(-rain.x,rain.y) * pool * (1.0 - smoothstep(12.0,24.0,far));
+
+    // The tyre wake stores height, vertical speed and both surface
+    // slopes. Project the wave onto the same irregular flooded areas
+    // that drive tyre grip. No water sheen reaches the dry gravel.
+    float cellSize = 32.0 / float(textureSize(ripples,0).x);
+    vec2 centre = floor(eye.xz/cellSize+0.5)*cellSize;
+    vec2 q = (w.xz-centre)/32.0;
+    float fade = 1.0 - smoothstep(0.39,0.49,max(abs(q.x),abs(q.y)));
+    vec4 wake = textureLod(ripples,q+0.5,0.0) * (fade * pool);
+    float agitated = min(1.0,length(wake.ba)*3.1 + abs(wake.g)*1.8);
+    tilt += vec2(-wake.b,wake.a);
+    rough += agitated*0.19;
+    road += vec3(0.11,0.10,0.089) * (agitated + max(wake.r,0.0)*9.0);
+  }
 
   // The water in the ruts reflects as a dielectric over dark soil.
   s.tint = mix(road, soil * vec3(0.89, 1.20, 0.81), verge);

@@ -4,27 +4,26 @@ const row = func (value: U32): Row => return $Row {point: $Point {y: -0.0, paddi
 io const ordered = func (input: U32) => return do:
   let rows: Array Row = #[row input]
   let effects: Array U32 = #[0]
-  let idx0 = do:
-    effects[0] := self + 1
-    return 0
+  effects[0] := self + 1
+  let idx0 = 0
   if idx0 < rows.length:
+    effects[0] := self * 10 + 2
+    if 0 < rows.length:
+      rows[0].untouched := 77
     rows[idx0].count := do:
-      effects[0] := self * 10 + 2
-      if 0 < rows.length:
-        rows[0].untouched := 77
       return @u32.add self 5
   if 0 < rows.length:
-    rows[0].count := do:
+    rows := do:
       let grown = @storage.extend rows (@array.generate 64 row)
       if 64 < grown.length:
         if grown[64].count != 63:
           @panic "Expected appended rows"
-      if 0 < rows.length:
-        rows[0].prefix := 83
-      return @u32.add self 7
-  let idx1 = do:
-    effects[0] := self + 1
-    return 0
+      return grown
+    if 0 < rows.length:
+      rows[0].prefix := 83
+      rows[0].count := @u32.add self 7
+  effects[0] := self + 1
+  let idx1 = 0
   if idx1 < rows.length and 0 < rows.length and 64 < rows.length:
     let selected = rows[idx1].count
     return #[rows[0].count, rows[0].untouched, rows[0].prefix, effects[0], @storage.length rows, rows[64].count, selected]
@@ -32,8 +31,8 @@ io const ordered = func (input: U32) => return do:
 io const floating = func (input: F32) => return do:
   let rows: Array Row = #[row 0]
   rows[0].point.x := input
+  rows[0].point.padding := 47
   rows[0].point.y := do:
-    rows[0].point.padding := 47
     return self
   return #[rows[0].point.x, rows[0].point.y, @u32.to_f32 rows[0].point.padding, @u32.to_f32 rows[0].prefix]
 io const joined = func (choose_left: Bool) => return do:
@@ -54,8 +53,10 @@ io const out_of_bounds_ok = func (): Array U32 => return do:
   let rows: Array Row = #[row 1]
   let trace: Array U32 = #[0]
   rows[0].count := do:
-    trace[0] := 1
-    return 99
+    let inner: Array U32 = #[1]
+    inner[0] := self + 98
+    return inner[0]
+  trace[0] := 1
   return #[rows[0].count, trace[0]]
 io const empty = func (): U32 => return do:
   let rows: Array Row = #[]

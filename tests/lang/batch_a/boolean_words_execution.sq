@@ -6,15 +6,14 @@ io const classify = func (value: Bool) => return case value of
   true => 42
   false => 7
 io const scoped = func (value: Bool) => return do:
-  let calls: Array U32 = #[0]
   let result = value and (do:
-    calls[0] := @u32.add calls[0] 1
+    if not value: @panic "ran the conjunction body"
     return true
   ) or (do:
-    calls[0] := @u32.add calls[0] 10
+    if value: @panic "ran the disjunction body"
     return false
   )
-  return if result then calls[0] else @u32.add calls[0] 100
+  return if result then 1 else 110
 
 test "and binds more tightly than or" => precedence ()
 test "false and skips its right operand" => if conjunction false then false else true

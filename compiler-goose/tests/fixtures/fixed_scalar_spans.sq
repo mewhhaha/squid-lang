@@ -50,8 +50,8 @@ const nested = func (rows: own Array U32) -> (limit: U32): Array U32 => return d
 const write = func (rows: own Array U32) -> (index: U32): Array U32 => return do:
   let trace: Array U32 = #[0]
   if @u32.lt index (@array.length rows):
+    trace[0] := 1
     rows[index] := do:
-      trace[0] := 1
       return 42
     if @u32.lt 0 (@array.length rows):
       return #[rows[0], trace[0]]

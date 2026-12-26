@@ -12,6 +12,18 @@ out vec4 puff;
 out vec3 at;
 flat out vec3 shape;
 flat out vec3 lighting;
+out vec2 bead;
+flat out float exposed_to_sun;
+
+float sunlight(vec3 center, float distance_to_eye) {
+  for (int ring=0;ring<2;ring++) {
+    vec3 pos = (sun_lens[ring] * vec4(center+sun.xyz*0.03,1)).xyz*0.5+0.5;
+    if (sun_coverage(ring,pos,distance_to_eye)>0.3) {
+      return texture(shadows,vec4(pos.xy,float(ring),pos.z));
+    }
+  }
+  return 1.0;
+}
 
 void main() {
   vec2 c = vec2(gl_VertexID % 2, gl_VertexID / 2) * 2.0 - 1.0;
@@ -25,7 +37,11 @@ void main() {
   puff.y *= haze(center / max(0.001,length(center)), length(center));
   float stretch = 1.0;
   float area = 1.0;
-  float radius = a.w;
+  bool drop = abs(b.x-4.0)<0.5;
+  float radius = drop ? a.w*(0.39+0.29*velocity.w) : a.w;
+  bead = q;
+  exposed_to_sun = 1.0;
+  if (drop) exposed_to_sun = sunlight(center,length(center));
   bool chip = b.x > 8.5;
   if ((b.x > 2.5 && b.x < 5.5) || chip) {
     vec4 here = lens_still * vec4(center,1);
@@ -33,7 +49,7 @@ void main() {
     vec2 shift = here.xy/max(here.w,0.1) - last.xy/max(last.w,0.1);
     vec2 move = shift * size.xy * 0.5;
     float speed = length(move);
-    float pixels = a.w*size.y*0.86/max(0.1,here.w);
+    float pixels = radius*size.y*0.86/max(0.1,here.w);
     area = min(1.0,pixels*pixels * 1.83);
     radius = max(radius,here.w/size.y*(chip ? 1.4 : 0.83));
     if (chip) area = min(1.0,1.3*pixels);
@@ -44,7 +60,9 @@ void main() {
         float shutter = min(1.0,0.011/max(reach.w,0.001));
         stretch = 1.0+min(10.0,0.42*speed*shutter/max(pixels,1.4));
       }
-      q = mat2(along,vec2(-along.y,along.x))*vec2(c.x*stretch,c.y);
+      mat2 trail = mat2(along,vec2(-along.y,along.x));
+      q = trail*vec2(c.x*stretch,c.y);
+      bead = trail*c;
     }
   }
   at = center + (right*q.x+up*q.y)*radius;
@@ -58,14 +76,7 @@ void main() {
     vec3 normal = cross(stem,wide);
     at = center + (wide*(c.x*0.62) + stem*c.y) * radius;
     float distance_to_eye = length(center);
-    float exposed = 1.0;
-    for (int ring=0;ring<2;ring++) {
-      vec3 pos = (sun_lens[ring] * vec4(center+sun.xyz*0.03,1)).xyz*0.5+0.5;
-      if (sun_coverage(ring,pos,distance_to_eye)>0.3) {
-        exposed = texture(shadows,vec4(pos.xy,float(ring),pos.z));
-        break;
-      }
-    }
+    float exposed = sunlight(center,distance_to_eye);
     shape.xy = vec2(abs(normal.y),abs(dot(sun.xyz,normal))*exposed);
     puff.y *= 1.0-smoothstep(21.0,40.0,distance_to_eye);
   }

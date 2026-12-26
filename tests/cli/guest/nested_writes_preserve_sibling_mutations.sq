@@ -1,8 +1,9 @@
 type Point is data = $Point {z: U32, x: U32}
 io const answer = func (): Array U32 => return do:
   let rows: Array {point: Point, count: U32} = #[{point: $Point (7, 1), count: 3}]
-  rows[0].point.x := do:
+  do:
     rows[0].point.z := 9
     rows[0].count := 4
+  rows[0].point.x := do:
     return self + 1
   return #[rows[0].point.x, rows[0].point.z, rows[0].count]

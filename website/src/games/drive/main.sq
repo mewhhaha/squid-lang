@@ -44,6 +44,7 @@ const the_motor: U32 = 15    // controls for synthesis on the audio thread
 const the_cues: U32 = 12     // the mixer's driveline and surface readings
 const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage and windscreen
 const the_film: U32 = 16     // arcs left by water and dirt on the blades
+const the_pressure: U32 = 17 // swept tyre contacts on standing water
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
 
 // Programs, and the passes something is drawn in.
@@ -109,6 +110,7 @@ type State is data = $State {
   cars: #[motion.Car],
   poses: #[F32],
   wake: wake.Wake,
+  pressure: #[F32],
   skids: #[Skid],
   skid_next: U32,
   tracks: #[U32],
@@ -144,7 +146,7 @@ func begin (seed: U32): State =>
     loaded: 0,
     road,
     hills: $land.Land { heights: #[], shade: #[], far: #[] },
-    firs: #[], flock: #[], cars: #[], poses: #[], wake: wake.clear seed, skids: #[], tracks: #[],
+    firs: #[], flock: #[], cars: #[], poses: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
     skid_next: 0, skids_moved: false,
     sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (),
     mode: $Garage, choice: fleet.trueno, angle: 0,
@@ -471,6 +473,9 @@ const track_capacity: U32 = 768
 
 func mess (state: own State) -> (dt: F32): State =>
   state.wake := wake.advance self state.road dt
+  let start = at state.pressure 0
+  if state.pressure.length > 0:
+    state.pressure[0] := start + dt
   state.skids_moved := state.since <= dt
   for i in 0..state.cars.length:
     let car = state.cars[i]
@@ -497,6 +502,14 @@ func mess (state: own State) -> (dt: F32): State =>
         let ahead = t.ahead * c + t.left * s
         let left = t.left * c - t.ahead * s
         state.wake := wake.wheel self car tyre key foot ahead left dt
+        if tyre.water > 0.04 and car.speed >= 0.6 and state.poses.length > 0:
+          // Reconstruct the previous footprint from the rigid body.
+          // The sprung wheel centre moves sideways as the chassis rolls.
+          let base = i * 7 * 12
+          let along = (if n < 2 then 0.5 else -0.5) * car.chassis.wheelbase
+          let last_x = at state.poses (base + 9) + x * at state.poses base + along * at state.poses (base + 6)
+          let last_z = at state.poses (base + 11) + x * at state.poses (base + 2) + along * at state.poses (base + 8)
+          state.pressure := wake.furrow self tyre car.speed car.chassis.tyre (vec last_x 0.0 last_z) foot start dt
         if n >= 2 and car.speed > 5.0:
           let patch = land.cover bed.along bed.left
           state.wake := wake.stir self car tyre key foot ahead left patch dt
@@ -1194,6 +1207,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   // Live input can be split into up to three slices. During a replay
   // consume the recorded slices at their own cadence, even if the viewer
   // switches to a more expensive camera or a faster screen.
+  state.pressure := #[0.0]
   let sub = @copy told
   let tap = told.pressed
   if state.mode == $Home and replay.ready state.tape:
@@ -1347,6 +1361,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)
   out := parcel self the_puffs (numbers (wake.describe state.wake))
+  out := parcel self the_pressure (numbers state.pressure)
   if moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))
