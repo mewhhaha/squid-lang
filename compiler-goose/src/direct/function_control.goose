@@ -4867,7 +4867,6 @@ fn mergeDirectParts(g: Generator&, f: const Fn&, merged: Val, then_binding: u32,
     }
     return Val { ty: merged.ty, start: start, len: merged.len }, true;
 }
-// Copies `value` into a lazily allocated result slot.
 // A worker has some arrays in another form than a slot and a generation. The
 // value of a branch or block is known as such an array while every arm that
 // reaches it brings the same one.
@@ -4891,6 +4890,7 @@ fn deliverWorkerArray(g: Generator&, f: Fn&, value: Val, dst: Val, first: bool) 
         forgetWorkerFact(g, known_m);
     }
 }
+// Copies `value` into a lazily allocated result slot.
 fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == wasmty::never { return Error.none; }
     if !g.s.slots[slot].present {
