@@ -1,0 +1,309 @@
+// The engine's individual firing pulses and road noise arrive as stereo
+// PCM from sound.sq. These longer recordings play continuously between
+// frames. All offsets are in seconds in one gapless, 48 kHz source.
+import effects from "./forest.mp3?url";
+
+const rate = 32000;
+const clips = {
+  idle: [0.16, 4],
+  intake: [4.56, 4],
+  exhaust: [8.96, 4],
+  rain: [13.36, 10],
+  gravel: [23.76, 8],
+  shift: [32, 0.68],
+  wiper: [32.76, 1.3],
+  return: [34.14, 1.3],
+  water: [35.52, 2.1],
+  impact: [37.7, 2.3],
+  grit0: [40.08, 0.65],
+  grit1: [40.81, 0.65],
+  grit2: [41.54, 0.65],
+} as const;
+type Clip = keyof typeof clips;
+const continuous = ["idle", "intake", "exhaust", "rain", "gravel"] as const;
+type Loop = (typeof continuous)[number];
+type Layer = { source: AudioBufferSourceNode; gain: GainNode };
+
+function ramp(low: number, high: number, value: number): number {
+  const x = Math.max(0, Math.min(1, (value - low) / (high - low)));
+  return x * x * (3 - 2 * x);
+}
+
+/** The graph takes explicit event times so offline playback uses the same
+ * crossfades, filtering and mechanical cues as the browser. */
+export class RallyMix {
+  readonly #ctx: BaseAudioContext;
+  readonly #main: GainNode;
+  readonly #motor: BiquadFilterNode;
+  readonly #synth: GainNode;
+  readonly #room: GainNode;
+  readonly #layers = new Map<Loop, Layer>();
+  #audio?: AudioBuffer;
+  #gear = 1;
+  #strike = -1;
+  #splash = -1;
+  #grit = -1;
+  #last = -1;
+  #sweep = -1;
+  #wet = false;
+  #collision = false;
+
+  constructor(context: BaseAudioContext) {
+    this.#ctx = context;
+    this.#main = context.createGain();
+    const limiter = context.createDynamicsCompressor();
+    limiter.threshold.value = -9;
+    limiter.knee.value = 8;
+    limiter.ratio.value = 10;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.135;
+    this.#main.connect(limiter).connect(context.destination);
+    this.#motor = context.createBiquadFilter();
+    this.#motor.type = "lowpass";
+    this.#motor.frequency.value = 4000;
+    this.#motor.Q.value = -3;
+    this.#motor.connect(this.#main);
+    this.#synth = context.createGain();
+    this.#synth.gain.value = 0.56;
+    this.#synth.connect(this.#motor);
+    // Short, unequal returns from the banks on either side of the road.
+    this.#room = context.createGain();
+    this.#room.gain.value = 0.1;
+    this.#motor.connect(this.#room);
+    for (const [seconds, pan] of [
+      [0.048, -0.75],
+      [0.091, 0.63],
+    ] as const) {
+      const wall = context.createDelay(0.15);
+      const side = context.createStereoPanner();
+      const treble = context.createBiquadFilter();
+      treble.frequency.value = 2050;
+      wall.delayTime.value = seconds;
+      side.pan.value = pan;
+      this.#room.connect(wall).connect(treble).connect(side).connect(this.#main);
+    }
+  }
+
+  set muted(muted: boolean) {
+    const now = this.#ctx.currentTime;
+    this.#main.gain.cancelScheduledValues(now);
+    this.#main.gain.setTargetAtTime(muted ? 0 : 1, now, 0.009);
+  }
+
+  attach(samples: AudioBuffer, when: number): void {
+    this.#audio = samples;
+    for (const key of continuous) {
+      const [start, length] = clips[key];
+      const gain = this.#ctx.createGain();
+      const source = this.#ctx.createBufferSource();
+      gain.gain.value = 0;
+      source.buffer = samples;
+      source.loop = true;
+      source.loopStart = start;
+      source.loopEnd = start + length;
+      const engine = key !== "rain" && key !== "gravel";
+      source.connect(gain).connect(engine ? this.#motor : this.#main);
+      source.start(when, start);
+      this.#layers.set(key, { source, gain });
+    }
+  }
+
+  #loop(key: Loop, level: number, pitch: number, when: number): void {
+    const layer = this.#layers.get(key);
+    if (!layer) return;
+    layer.gain.gain.setTargetAtTime(level, when, 0.028);
+    layer.source.playbackRate.setTargetAtTime(pitch, when, 0.017);
+  }
+
+  #play(key: Clip, level: number, pan: number, pitch: number, when: number): void {
+    if (!this.#audio || level < 0.004) return;
+    const [start, length] = clips[key];
+    const gain = this.#ctx.createGain();
+    const source = this.#ctx.createBufferSource();
+    const stereo = this.#ctx.createStereoPanner();
+    gain.gain.value = level;
+    stereo.pan.value = pan;
+    source.buffer = this.#audio;
+    source.playbackRate.value = pitch;
+    source.connect(gain).connect(stereo).connect(this.#main);
+    source.start(when, start, length);
+  }
+
+  update(head: Float32Array, cues: Float32Array, when: number): void {
+    const [
+      gear = 1,
+      shift = 0,
+      hit = 0,
+      slip = 0,
+      dirt = 0,
+      water = 0,
+      side = 0,
+      gain = 1,
+      sweep = 0,
+    ] = cues;
+    const cabin = head[28] === 1;
+    const time = head[15] ?? 0;
+    const rpm = Math.max(850, head[30] ?? 950);
+    const speed = head[31] ?? 0;
+    const gas = shift > 0 ? 0 : (head[34] ?? 0);
+    const torque = 0.36 + 0.64 * gas;
+    const move = ramp(0.2, 14, speed);
+    const lift = ramp(1250, 2650, rpm);
+    const band = ramp(3300, 5400, rpm);
+    const engine = gain * (cabin ? 1 : 1.24);
+    this.#motor.frequency.setTargetAtTime(cabin ? 3100 + gas * 1250 : 11000, when, 0.05);
+    this.#room.gain.setTargetAtTime(cabin ? 0.058 : 0.154, when, 0.05);
+    // The sample roots were measured from their firing frequencies.
+    // Two firings per revolution gives rpm = pulse frequency * 30.
+    this.#loop("idle", 0.66 * engine * Math.sqrt(1 - lift), rpm / 1395, when);
+    this.#loop("intake", engine * torque * Math.sqrt(lift) * (0.94 - 0.6 * band), rpm / 2865, when);
+    this.#loop("exhaust", engine * torque * Math.sqrt(band) * 1.03, rpm / 5250, when);
+    this.#loop("rain", cabin ? 0.29 : 0.15, 1, when);
+    this.#loop(
+      "gravel",
+      move * gain * (0.3 + 0.32 * dirt + 0.17 * water),
+      0.66 + Math.min(0.85, speed * 0.019),
+      when,
+    );
+    if (this.#last >= 0 && time >= this.#last) {
+      if (gear !== this.#gear && shift > 0)
+        this.#play(
+          "shift",
+          gain * (cabin ? 0.33 : 0.14),
+          -0.34,
+          gear > this.#gear ? 1.09 : 0.95,
+          when,
+        );
+      if (cabin && sweep !== this.#sweep && this.#sweep >= 0) {
+        this.#play(sweep % 2 ? "wiper" : "return", 0.22, -0.08, 1.04, when);
+      }
+      if (hit > 1.3 && !this.#collision && time > this.#strike) {
+        this.#play(
+          "impact",
+          gain * (0.11 + 0.65 * ramp(1.0, 9.0, hit)),
+          Math.tanh((head[36] ?? 0) * 0.07),
+          0.85 + 0.22 * move,
+          when,
+        );
+        this.#strike = time + 0.48;
+      }
+      if (water > 0.32 && !this.#wet && time > this.#splash && speed > 4) {
+        this.#play(
+          "water",
+          gain * move * (0.21 + water * 0.39),
+          side * 0.74,
+          0.91 + 0.52 * ramp(6, 38, speed),
+          when,
+        );
+        this.#splash = time + 0.67;
+      }
+      const loose = move * Math.min(1, 0.14 + 0.82 * dirt + 0.65 * ramp(0.38, 1.8, slip));
+      if (loose > 0.07 && time > this.#grit) {
+        const grit: Clip = time % 1 < 0.33 ? "grit0" : time % 1 < 0.67 ? "grit1" : "grit2";
+        this.#play(
+          grit,
+          gain * loose * 0.43,
+          Math.sin(time * 8) * 0.73,
+          0.88 + 0.5 * move + 0.16 * Math.sin(time * 17),
+          when,
+        );
+        this.#grit = time + 0.31 + 1.63 * (1 - loose) ** 2;
+      }
+    }
+    this.#collision = hit > 0.96;
+    this.#wet = water > 0.19;
+    this.#gear = gear;
+    this.#sweep = sweep;
+    this.#last = time;
+  }
+
+  wave(samples: Float32Array, when: number): void {
+    const count = samples.length / 2;
+    const buffer = this.#ctx.createBuffer(2, count, rate);
+    for (let ear = 0; ear < 2; ear++) {
+      const channel = buffer.getChannelData(ear);
+      for (let i = 0; i < count; i++) channel[i] = samples[2 * i + ear] ?? 0;
+    }
+    const source = this.#ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.#synth);
+    source.start(when);
+  }
+}
+
+// Short look-ahead for Squid's PCM. The recording loops remain continuous
+// if a frame arrives late. Pause the audio clock while the game is hidden.
+export class Speaker {
+  #context?: AudioContext;
+  #mix?: RallyMix;
+  #next = 0;
+  #muted = false;
+  #running = false;
+  readonly #signal: AbortSignal;
+
+  constructor(signal: AbortSignal) {
+    this.#signal = signal;
+  }
+
+  wake(): void {
+    if (this.#signal.aborted || typeof AudioContext === "undefined") return;
+    if (!this.#context) {
+      const context = new AudioContext();
+      this.#context = context;
+      this.#mix = new RallyMix(context);
+      this.#mix.muted = this.#muted;
+      void fetch(effects, { signal: this.#signal })
+        .then((response) => response.arrayBuffer())
+        .then((bytes) => context.decodeAudioData(bytes))
+        .then((buffer) => {
+          if (!this.#signal.aborted) this.#mix?.attach(buffer, context.currentTime);
+        })
+        .catch(() => {
+          // A missing recording leaves the in-game synthesizer playable.
+        });
+    }
+    if (this.#running && this.#context.state === "suspended") void this.#context.resume();
+  }
+
+  set running(on: boolean) {
+    this.#running = on;
+    if (!this.#context) return;
+    if (on) void this.#context.resume();
+    else void this.#context.suspend();
+  }
+  set muted(muted: boolean) {
+    this.#muted = muted;
+    if (this.#mix) this.#mix.muted = muted;
+  }
+
+  get wanted(): number {
+    const context = this.#context;
+    if (!context || context.state !== "running" || this.#muted) return 0;
+    if (this.#next < context.currentTime) this.#next = context.currentTime + 0.016;
+    return Math.max(
+      0,
+      Math.min(4096, Math.ceil((context.currentTime + 0.085 - this.#next) * rate)),
+    );
+  }
+
+  update(head: Float32Array, words: Uint32Array): void {
+    if (!this.#context || !this.#mix) return;
+    this.#mix.update(
+      head,
+      new Float32Array(words.buffer, words.byteOffset, words.length),
+      this.#context.currentTime,
+    );
+  }
+
+  play(words: Uint32Array): void {
+    if (!this.#mix || !words.length) return;
+    this.#mix.wave(new Float32Array(words.buffer, words.byteOffset, words.length), this.#next);
+    this.#next += words.length / (rate * 2);
+  }
+
+  dispose(): void {
+    void this.#context?.close();
+    this.#mix = undefined;
+    this.#context = undefined;
+  }
+}

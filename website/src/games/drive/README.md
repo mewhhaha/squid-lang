@@ -57,6 +57,21 @@ were made for this example.
 - [Mossy Rock](https://polyhaven.com/a/mossy_rock), Rob Tuytel
 - [Fir Tree 01](https://polyhaven.com/a/fir_tree_01), [Fern 02](https://polyhaven.com/a/fern_02) and [Grass Medium 01](https://polyhaven.com/a/grass_medium_01), Rob Tuytel and Rico Cilliers
 
+## Wet glass and sound
+
+[rain.sq](rain.sq) moves droplets on the windscreen. Small beads stay pinned,
+larger ones run under gravity, lateral load and airflow. The blades clear two
+arcs, gathering some of the water on their leading edges. The renderer sums
+the water heights, then uses their gradient for refraction.
+
+[sound.sq](sound.sq) synthesises the engine firing pulses, transmission, road
+noise and the nearest rival in stereo. [mixer.ts](mixer.ts) blends this with
+original sound effects generated with OpenAI Sound. The local `forest.mp3`
+contains looped idle, intake, exhaust, rain and gravel, plus individual
+wiper, gear, water, impact and stone sounds. The recordings were filtered,
+pitch-stabilised and crossfaded for playback. They approximate the sound
+of the specified vehicles.
+
 ## Working on the race
 
 From `website/`, run `pnpm build:games squid drive` after Squid changes.

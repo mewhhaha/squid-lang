@@ -13,27 +13,56 @@ float inset(vec2 p, vec2 halfSize, float r) {
 float edge(float d) { return 1.0 - smoothstep(-0.9, 0.9, d); }
 mat2 rotateBy(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
 
-// Phase since the blade last passed this angle, on either half of its sweep.
-float wiped(vec2 p, float phase) {
-  float angle = atan(p.x, p.y);
-  float pass = acos(clamp(angle / 1.55, -1.0, 1.0)) / (2.0 * PI);
-  float age = min(fract(phase - pass), fract(phase + pass));
-  float radius = length(p);
-  if (radius > 552.0 || radius < 88.0 || abs(angle) > 1.55) return 1.0;
-  return smoothstep(0.0, 0.72, age);
+uniform sampler2D droplets;
+uniform float wiper; // angle from rain.sq
+
+// The central difference of the summed water heights gives one smooth
+// optical surface. The trail is much shallower than the bead pulling it.
+vec3 water_lens(vec2 p) {
+  vec2 stepBy = 1.0 / vec2(textureSize(droplets,0));
+  vec2 st = p * stepBy + vec2(0.5,0.0);
+  if (any(greaterThan(abs(st-0.5),vec2(0.499)))) return vec3(0);
+  float thick = textureLod(droplets,st,0.0).r;
+  vec2 slope = vec2(
+    textureLodOffset(droplets,st,0.0,ivec2(-1,0)).r - textureLodOffset(droplets,st,0.0,ivec2(1,0)).r,
+    textureLodOffset(droplets,st,0.0,ivec2(0,-1)).r - textureLodOffset(droplets,st,0.0,ivec2(0,1)).r);
+  float cover = smoothstep(0.008,0.104,thick);
+  return vec3(normalize(vec3(2.84 * slope,1.0)).xy * cover,cover);
 }
 
-// One drop per cell, gathering, running and leaving a fine trail.
-vec3 drops(vec2 p, float t, float wet) {
-  vec2 id = floor(p);
-  float seed = hash12(id);
-  float life = fract(t * (0.46 + seed) + hash12(id + 19.0));
-  vec2 q = fract(p) - vec2(0.2 + hash12(id + 1.7) * 0.6, 0.72 - life * life * 0.52);
-  q.x += 0.018 * sin(q.y * 22.0 + seed * 31.0);
-  q.y *= 0.93 - 0.38 * life;
-  float r = (0.045 + 0.094 * seed) * smoothstep(0.0, 0.075, life) * (1.0 - smoothstep(0.78, 1.0, life));
-  r *= smoothstep(life * 0.8, life * 0.8 + 0.18, wet);
-  float bead = 1.0 - smoothstep(r * 0.6, r + 0.001, length(q));
-  float trail = step(0.0, q.y) * (1.0 - smoothstep(0.0, 0.022, abs(q.x))) * r;
-  return vec3(q * bead, bead + trail);
+// The rubber leaves fine concentric streaks that catch stray light.
+float residue(vec2 p,float tip) {
+  float r = length(p);
+  float sweep = smoothstep(88.0,94.0,r) * (1.0 - smoothstep(tip-4.0,tip+3.0,r));
+  vec2 q = rotateBy(wiper)*p;
+  float spot = 1.0-smoothstep(12.0,255.0,abs(q.x));
+  float reach = step(0.0,q.y)*step(0.0,p.y)*step(p.x,0.27*p.y);
+  float line = 0.5 + 0.5*sin(r*4.4+sin(r*0.94));
+  return sweep*spot*reach*line;
+}
+
+float segment(vec2 p, vec2 a, vec2 b) {
+  vec2 d = b - a;
+  return length(p-a-d*clamp(dot(p-a,d)/dot(d,d),0.0,1.0));
+}
+
+// A rubber insert, steel backing rail and riveted yoke for each blade.
+vec3 sweep(vec3 c, vec2 p, float tip) {
+  vec2 q = rotateBy(wiper) * p;
+  if (abs(q.x)>28.0 || q.y>tip+6.0 || q.y<0.0) return c;
+  float mid = 0.5*(tip+88.0);
+  vec2 blade = q - vec2(0.0,mid);
+  float rubber = inset(blade,vec2(4.0,mid-88.0),2.8);
+  float rib = inset(blade-vec2(-1.35,0.0),vec2(1.0,mid-91.0),0.8);
+  vec2 end = vec2(12.0,mid-64.0);
+  float arm = min(segment(q,vec2(-7.0,-3.0),end)-4.5,segment(q,end,vec2(4.0,mid))-4.4);
+  float yoke = min(segment(vec2(q.x,abs(blade.y)),vec2(6.6,0.0),vec2(1.6,132.0))-3.2,
+                   inset(blade-vec2(3.0,0.0),vec2(7.5,25.0),3.0));
+  vec3 graphite = vec3(0.031,0.034,0.042);
+  c = mix(c,graphite + edge(rib)*0.111,edge(rubber));
+  float black = min(arm,yoke);
+  float ridge = edge(abs(black+1.25)-0.58);
+  c = mix(c,graphite*1.77 + ridge*(0.082+0.036*cos(wiper)),edge(black));
+  c += (0.25-0.14*edge(length(blade-vec2(5,14))-1.0))*edge(length(blade-vec2(5,14))-2.8);
+  return c;
 }

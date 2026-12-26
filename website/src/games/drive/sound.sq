@@ -57,7 +57,7 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
   s.impact := max self (min 1.0 (now.knock * 0.16))
   let slide = smoothstep 0.85 2.4 now.slip * (1.0 - now.turf) * smoothstep 1.0 8.0 now.speed
   let roar = rush * (0.25 + 0.95 * now.spray + 2.0 * now.turf)
-  let sweep = if now.cabin then sin (now.time * tau * 0.64) else 0.0
+  let sweep = if now.cabin then sin (now.time * tau / 1.72) else 0.0
   let revolutions = if now.two_stroke then 60.0 else 120.0
   let start = @copy s
   for i in 0..count:

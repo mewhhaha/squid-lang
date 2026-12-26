@@ -1,3 +1,6 @@
+import beadVertex from "./drive/shaders/bead.vert?raw";
+import beadFragment from "./drive/shaders/bead.frag?raw";
+import { Speaker } from "./drive/mixer";
 import { loadGuest, type Start } from "./guest";
 import ao from "./drive/shaders/ao.frag?raw";
 import blur from "./drive/shaders/blur.frag?raw";
@@ -40,16 +43,14 @@ const FLAT = 8;
 const VOICE = 9;
 const INSTRUMENTS = 10;
 const LIGHTS = 11;
+const CUES = 12;
+const DROPS = 13;
 const FASCIA = 268;
 const STEERING = 269;
 const PANEL = 270;
 
 const HEADER = 40;
 const NONE = 0xffffffff;
-const RATE = 32000;
-// How far ahead of the ear sound is made, in seconds.
-const LEAD = 0.09;
-
 const SEEN = 1;
 const SHADOW = [2, 4, 8];
 const MIRRORED = 16;
@@ -104,6 +105,7 @@ const UNITS = [
   "glow_map",
   "metered",
   "instruments",
+  "droplets",
 ] as const;
 type Unit = (typeof UNITS)[number];
 const unit = (name: Unit) => UNITS.indexOf(name);
@@ -307,6 +309,8 @@ class Painter {
   #sharp: Target | undefined;
   #meter: Target;
   #displays: Target;
+  #droplets: Target;
+  #angle = 0;
   #bloom: Target[] = [];
   #width = 0;
   #height = 0;
@@ -344,11 +348,14 @@ class Painter {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.#mirrorFrame);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
     this.#makeShadows();
+    this.#droplets = this.#target(1920, 896, [gl.R8]);
+    this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
     this.#displays = this.#target(1024, 256, [gl.RGBA8]);
     this.#meter = this.#target(1, 1, [gl.RGBA16F]);
     this.#bind("metered", this.#meter.textures[0] as WebGLTexture);
     for (const [name, strides] of [
       ["puffs", 1],
+      ["drops", 1],
       ["skids", 0],
       ["flat", 1],
       ["instruments", 1],
@@ -670,7 +677,7 @@ class Painter {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
   }
 
-  loose(name: "puffs" | "skids" | "flat" | "instruments", words: Uint32Array): void {
+  loose(name: "drops" | "puffs" | "skids" | "flat" | "instruments", words: Uint32Array): void {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
     if (!kept) return;
@@ -678,6 +685,11 @@ class Painter {
     if (name === "flat" || name === "instruments") kept.count /= 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
+  }
+
+  rain(words: Uint32Array): void {
+    this.#angle = new Float32Array(words.buffer, words.byteOffset, 1)[0] ?? 0;
+    this.loose("drops", words.subarray(1));
   }
 
   lights(words: Uint32Array): void {
@@ -1308,10 +1320,25 @@ class Painter {
     }
     gl.disable(gl.BLEND);
 
+    if (head[28] === 1) {
+      // The overlapping domes add up before refraction. There's one
+      // continuous surface normal across a pair of merging droplets.
+      const sheet = this.#droplets;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, sheet.frame);
+      gl.viewport(0, 0, sheet.width, sheet.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      const beads = this.#program("beads", beadVertex, beadFragment);
+      this.#drawLoose("drops", beads, gl.TRIANGLE_STRIP, true);
+      gl.disable(gl.BLEND);
+    }
     this.#bind("bright", first(sharp));
     this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
     const { at } = this.#pass(null, "show", cockpit + "\n" + show);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
+    gl.uniform1f(at("wiper"), this.#angle);
     gl.uniform2f(at("out_size"), screenWidth, screenHeight);
     gl.uniform3fv(at("rear"), head.subarray(16, 19));
     gl.uniform3fv(at("across"), head.subarray(8, 11));
@@ -1329,48 +1356,6 @@ class Painter {
   }
 }
 
-/** Plays the samples the game makes, one short piece after another. */
-class Speaker {
-  muted = false;
-  #context: AudioContext | undefined;
-  #next = 0;
-
-  wake(): void {
-    this.#context ??= new AudioContext({ sampleRate: RATE });
-    if (this.#context.state === "suspended") void this.#context.resume();
-  }
-
-  /** How many samples are missing until there is enough in store. */
-  get wanted(): number {
-    const context = this.#context;
-    if (!context || context.state !== "running") return 0;
-    if (this.#next < context.currentTime) this.#next = context.currentTime + 0.02;
-    return Math.max(0, Math.min(4096, Math.ceil((context.currentTime + LEAD - this.#next) * RATE)));
-  }
-
-  play(words: Uint32Array): void {
-    const context = this.#context;
-    if (!context || !words.length) return;
-    const wave = new Float32Array(words.buffer, words.byteOffset, words.length);
-    const count = wave.length / 2;
-    const buffer = context.createBuffer(2, count, RATE);
-    for (let ear = 0; ear < 2; ear++) {
-      const samples = buffer.getChannelData(ear);
-      for (let i = 0; i < count; i++) samples[i] = this.muted ? 0 : (wave[i * 2 + ear] ?? 0);
-    }
-    const source = context.createBufferSource();
-    source.buffer = buffer;
-    source.connect(context.destination);
-    source.start(this.#next);
-    this.#next += count / RATE;
-  }
-
-  dispose(): void {
-    void this.#context?.close();
-    this.#context = undefined;
-  }
-}
-
 export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, signal: leaving }) => {
   const context = canvas.getContext("webgl2", {
     antialias: true,
@@ -1381,11 +1366,11 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
   if (!context) throw new Error("no WebGL2");
   const gl = context;
   const painter = new Painter(gl);
-  const speaker = new Speaker();
+  const events = new AbortController();
+  const speaker = new Speaker(events.signal);
   let disposed = false;
   let running = false;
   let frame = 0;
-  const events = new AbortController();
 
   function close(): void {
     if (disposed) return;
@@ -1424,6 +1409,8 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       else if (kind === SKIDS) painter.loose("skids", body);
       else if (kind === INSTRUMENTS) painter.loose("instruments", body);
       else if (kind === FLAT) painter.loose("flat", body);
+      else if (kind === DROPS) painter.rain(body);
+      else if (kind === CUES) speaker.update(head, body);
       else if (kind === VOICE) speaker.play(body);
       at += 2 + length;
     }
@@ -1658,6 +1645,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
     setRunning(next) {
       if (running === next || disposed) return;
       running = next;
+      speaker.running = next;
       if (running) {
         last = performance.now();
         frame = requestAnimationFrame(tick);
