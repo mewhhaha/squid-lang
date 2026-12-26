@@ -1067,24 +1067,34 @@ recursive fn updateStep(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> 
                 recordDirectArray(f, info.self_binding, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
             }
         }
-        if at == 0 && info.self_binding != 0 && !(g.s.has_rt && mayFork(g, f)) && !bindingCaptured(g, f, info.self_binding) {
-            if f.reuse_block != 0 && value.len == 1 && f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id) {
-                let pre_flag: u32 = if f.reuse_preexisting { UNIQUE_BOXED_PREEXISTING } else { 0 };
-                f.reuse_block = 0;
-                f.reuse_preexisting = false;
-                intmap::put(g.s.map_pool, f.unique_boxed, info.self_binding, (f.loop_depth + 1) | pre_flag);
-            }
-            let rb = localRef(m, info.root);
+        let km_self_mark = f.known_mutable_len;
+        let rb = localRef(m, info.root);
+        if info.self_binding != 0 && !(g.s.has_rt && mayFork(g, f)) && !bindingCaptured(g, f, info.self_binding) {
             if !f.exported && rb != 0 && (isUniqueOwned(g, f, rb) || isUniqueBoxed(g, f, rb)) &&
                 isMutableOwnerTag(tagOf(g, value.ty)) && !g.types.arrayFrozen(value.ty) {
                 recordMutable(g, f, value);
             }
-            if rb != 0 && isUniqueOwned(g, f, rb) && ownedTotalUses(g, f, rb) == 1 && !bindingCaptured(g, f, rb) {
-                intmap::put(g.s.map_pool, f.unique_owned, info.self_binding, f.loop_depth + 1);
+            if at == 0 {
+                if f.reuse_block != 0 && value.len == 1 && f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id) {
+                    let pre_flag: u32 = if f.reuse_preexisting { UNIQUE_BOXED_PREEXISTING } else { 0 };
+                    f.reuse_block = 0;
+                    f.reuse_preexisting = false;
+                    intmap::put(g.s.map_pool, f.unique_boxed, info.self_binding, (f.loop_depth + 1) | pre_flag);
+                }
+                if rb != 0 && isUniqueOwned(g, f, rb) && ownedTotalUses(g, f, rb) == 1 && !bindingCaptured(g, f, rb) {
+                    intmap::put(g.s.map_pool, f.unique_owned, info.self_binding, f.loop_depth + 1);
+                }
             }
         }
+        let km_self_added = at > 0 && f.known_mutable_len > km_self_mark;
         let replacement, error = stmt(g, f, info.value);
         if f.direct_arrays_len > da_self_mark { f.direct_arrays_len = da_self_mark; }
+        if km_self_added && f.known_mutable_len > km_self_mark {
+            f.known_mutable_len -= 1;
+            if km_self_mark < f.known_mutable_len {
+                f.known_mutable[km_self_mark] = f.known_mutable[f.known_mutable_len];
+            }
+        }
         if error != Error.none || replacement.ty == wasmty::never { return replacement, error; }
         if replacement.ty != value.ty && reflectiveUpdate(selectors) {
             return neverVal(), g.fail(m, id, "comptime update changes the selected field's type");

@@ -2359,6 +2359,16 @@
           "unstored_inputs"
         ],
         [
+          "non_escaping_inputs",
+          "u32",
+          "non_escaping_inputs"
+        ],
+        [
+          "non_escaping_arity",
+          "u8",
+          "non_escaping_arity"
+        ],
+        [
           "tag_guard_ctor",
           "u32",
           "tag_guard_ctor"

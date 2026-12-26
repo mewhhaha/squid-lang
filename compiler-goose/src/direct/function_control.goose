@@ -6,6 +6,7 @@ namespace core = squid_check_core;
 namespace ops = squid_check_storage_ops;
 namespace storage = squid_check_storage_types;
 namespace types = squid_check_types;
+namespace effects = squid_check_effects;
 namespace emit = squid_direct_emit;
 namespace reloc = squid_direct_relocations;
 namespace rt = squid_direct_runtime;
@@ -17,6 +18,7 @@ namespace iface = squid_reuse_principal_interface;
 namespace intmap = squid_support_intmap;
 namespace buffers = squid_support_pooled_buffer;
 import .function;
+import check.effects;
 import check.uniqueness;
 
 // `count` empty result slots; the first one's index.
@@ -9725,7 +9727,7 @@ recursive fn resizeFree(
         },
         array_op => {
             match m.arrayOperation(id) {
-                length, get, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
+                length, get, set, slice, identity, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
                     for item in m.children(id) {
                         if !child(item) { return false; }
                     }
@@ -9738,7 +9740,7 @@ recursive fn resizeFree(
             let op_kind, ok = ops::opFromCode(n.c);
             if ok != err::Error.none { return false; }
             match op_kind {
-                length, read, view, index, index_value => {
+                length, read, view, full_view, suffix_view, index, index_value, indices, with_indices, copy, with_capacity, slice, repeat, ramp, from_frozen, swap, replace_at, reverse, zeroize, zip, zip_length, zip_start, zip_step => {
                     for item in m.children(id) {
                         if !child(item) { return false; }
                     }
@@ -10017,6 +10019,26 @@ fn isCheckReadContainer(m: const Module&, tid: TId) -> bool {
     }
     return false;
 }
+fn pureFunctionArrow(m: const Module&, raw_ty: u32) -> bool, bool, u32 {
+    if raw_ty == 0 || raw_ty >= m.types.nodes.len { return false, false, 0; }
+    var cur = raw_ty;
+    var steps: i64 = 0;
+    while steps < 8 && cur != 0 && cur < m.types.nodes.len && m.types.node(cur).tag == types::Tag.forall {
+        cur = m.types.node(cur).b;
+        steps += 1;
+    }
+    if cur == 0 || cur >= m.types.nodes.len { return false, false, 0; }
+    let fn_node = m.types.node(cur);
+    if fn_node.tag != types::Tag.function { return false, false, 0; }
+    if fn_node.c != 0 {
+        if fn_node.c >= m.types.effects.rows.len { return false, false, 0; }
+        let row = m.types.effects.rows[fn_node.c];
+        if row.labels.len != 0 || row.tail != effects::Tail.closed { return false, false, 0; }
+    }
+    let takes_own = fn_node.a != 0 && fn_node.a < m.types.nodes.len && m.types.node(fn_node.a).tag == types::Tag.usage;
+    return true, takes_own, fn_node.b;
+}
+
 // `resized` every direct local `Tag.array` binding that may be pushed/popped/truncated.
 recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, resized: u32[16]&, resized_len: i64&, left: i64&) -> bool {
     fn scan(node: u32) -> bool {
@@ -10112,7 +10134,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
         },
         array_op => {
             match m.arrayOperation(id) {
-                length, get => {
+                length, get, set, slice, identity, simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
                     for child in m.children(id) {
                         if !scan(child) { return false; }
                     }
@@ -10126,13 +10148,13 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
             if ok != err::Error.none { return false; }
             let ch = m.children(id);
             match op_kind {
-                length, read, view, index, index_value => {
+                length, read, view, full_view, suffix_view, index, index_value, indices, with_indices, copy, with_capacity, slice, repeat, ramp, from_frozen, swap, replace_at, reverse, zeroize, zip, zip_length, zip_start, zip_step => {
                     for child in ch {
                         if !scan(child) { return false; }
                     }
                     return true;
                 },
-                push, pop, truncate, reserve, extend, push_front, pop_front, insert, remove => {
+                push, push_sized, pop, pop_sized, truncate, reserve, extend, push_front, pop_front, insert, remove => {
                     if ch.len == 0 { return false; }
                     let target_b = localRef(m, ch[0]);
                     if target_b == 0 || !isCheckMutableContainer(m, m.typeOf(ch[0])) { return false; }
@@ -10164,26 +10186,45 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
             }
             if scratchScalarCallee(g, m, call) { return true; }
             let target = g.resolve(m, call.target);
-            if !g.hasUnit(target.unit) { return false; }
-            let tm .= g.units[target.unit - 1];
-            let body .= tm.body(target.binding);
-            if !body || !body.is_function || body.exported { return false; }
-            let params = tm.bodyParameters(body);
-            if params.len != call.arguments.len { return false; }
-            var ibudget: i64 = 256;
-            if !canInlineBody(g, tm, body.root, target, ibudget) { return false; }
-            var cbudget: i64 = 512;
-            if noStorageResize(g, tm, body.root, cbudget) { return true; }
-            // Callee has no effects/closures and may only resize its `own` parameters.
-            let own_mask = tm.binding(body.binding).capability_parameters.own;
-            for pi in 0..params.len {
-                if pi >= 64 { return false; }
-                if (own_mask & ((1 as u64) << (pi as u64))) != 0 {
+            if g.hasUnit(target.unit) {
+                let tm .= g.units[target.unit - 1];
+                let body .= tm.body(target.binding);
+                if body && body.is_function && !body.exported {
+                    let params = tm.bodyParameters(body);
+                    if params.len == call.arguments.len {
+                        var ibudget: i64 = 256;
+                        if canInlineBody(g, tm, body.root, target, ibudget) {
+                            var cbudget: i64 = 512;
+                            if noStorageResize(g, tm, body.root, cbudget) { return true; }
+                            // Callee has no effects/closures and may only resize its `own` parameters.
+                            let own_mask = tm.binding(body.binding).capability_parameters.own;
+                            for pi in 0..params.len {
+                                if pi >= 64 { return false; }
+                                if (own_mask & ((1 as u64) << (pi as u64))) != 0 {
+                                    let arg_id = call.arguments[pi];
+                                    let arg_b = localRef(m, arg_id);
+                                    if arg_b == 0 || !isCheckMutableContainer(m, m.typeOf(arg_id)) { return false; }
+                                    if !addResizedSet(resized, resized_len, arg_b) { return false; }
+                                }
+                            }
+                            return true;
+                        }
+                    }
+                }
+            }
+            // Any pure Squid callee (empty effect row on every arrow) can only
+            // resize arrays passed to its `own` parameters.
+            var cur_ty = call.callee_type;
+            for pi in 0..call.arguments.len {
+                let is_pure, takes_own, next_ty = pureFunctionArrow(m, cur_ty);
+                if !is_pure { return false; }
+                if takes_own {
                     let arg_id = call.arguments[pi];
                     let arg_b = localRef(m, arg_id);
                     if arg_b == 0 || !isCheckMutableContainer(m, m.typeOf(arg_id)) { return false; }
                     if !addResizedSet(resized, resized_len, arg_b) { return false; }
                 }
+                cur_ty = next_ty;
             }
             return true;
         },
@@ -10204,6 +10245,17 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
                     if target_b == 0 || !addResizedSet(resized, resized_len, target_b) { return false; }
                     return scan(owner) && scan(n.b);
                 }
+            }
+            // A pure function value (no effects, not a `once` closure) can only
+            // resize an argument passed to an `own` parameter.
+            let is_pure, takes_own, _ = pureFunctionArrow(m, m.typeOf(n.a));
+            if is_pure {
+                if takes_own {
+                    let arg_b = localRef(m, n.b);
+                    if arg_b == 0 || !isCheckMutableContainer(m, m.typeOf(n.b)) { return false; }
+                    if !addResizedSet(resized, resized_len, arg_b) { return false; }
+                }
+                return scan(n.a) && scan(n.b);
             }
             return false;
         },

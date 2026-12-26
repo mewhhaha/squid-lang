@@ -59,8 +59,8 @@ Starting another race, returning to the garage or closing the page
 clears the recording. The 262,144-step limit fits just over 18 minutes
 at 240 Hz. A longer run still counts, with the replay button omitted.
 
-The garage has two independent switches. Tap either one or press the
-indicated key in the garage or during a race.
+Two independent switches control shifting and driving assists. Tap them
+in the garage or use the keys there and during a race.
 
 - **M** selects manual or automatic shifts. In a race Q and E take manual
   control and shift down and up. On a controller use the west face button
@@ -201,13 +201,23 @@ The rear and door mirrors use one live rear camera. The two curved
 glasses reflect different parts of its field as the driver's head moves.
 The camera is shared, so the two mirrors approximate close parallax.
 
+[coach.sq](coach.sq) shapes the steel and Duroplast panels in metres.
+Each body has its own plan taper, shoulder, rocker, wheel flare and
+bonnet crown. The lip, opening and wheelhouse all follow the same arch.
+The shader uses surface normals sampled across the curved sheet so
+reflections follow the wings as the car moves. The panel profiles are
+visual estimates within the published dimensions.
+
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle
 use the foot of the same centre post. The early Golf has a separate front
 quarter light. The E30 reverses the rake of the rear window at the sill.
-The Trueno's painted pillars follow the
-[Japanese three-door catalogue photo](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=8).
+The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,
+raised lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
+follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
+See the side view of the three-door on pages 6–7, the raised lamps on
+8–9 and the hatch on 15. The lights stay raised throughout the stage.
 The short roof, rounded quarter glass and two side inserts of the 205
 follow the white car on the first spread of the 1985 brochure. These
 proportions and trim details are visual estimates.
