@@ -263,6 +263,11 @@ scrape sounds, plus individual wiper, gear, water, impact and stone sounds. The 
 pitch-stabilised and crossfaded for playback. They approximate the sound
 of the specified vehicles.
 
+Roadside cameras use the radial velocities of the microphone and the
+two engines to shift their pitches. Stationary cameras hear each car
+approach and recede. The tracking and cockpit cameras travel with the
+driver. The player's tachometer always reads crankshaft speed.
+
 When AudioWorklet is available, [motor.ts](motor.ts) receives 17 control
 values per update and runs the Squid `motor` process on the audio thread.
 The browser shares the compiled code and gives the synthesizer its own

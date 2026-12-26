@@ -5,6 +5,7 @@ import * as circuit from "./circuit"
 import * as motion from "./motion"
 import * as rain from "./rain"
 import * as spray from "./spray"
+import * as sound from "./sound"
 import { vec } from "./bits"
 
 func check_fleet (): Unit ! { test.Test } =>
@@ -523,3 +524,20 @@ func check_edge (): Unit ! { test.Test } =>
   return ()
 
 io test_edge (): test.Report => test.run check_edge
+
+// A 30 m/s pass, then two moving cars. Equal source and receiver
+// velocity must have no audible shift in any direction.
+func check_pass (): Unit ! { test.Test } =>
+  let still = vec 0.0 0.0 0.0
+  let moving = vec 0.0 0.0 30.0
+  let approaching = vec 0.0 0.0 (-20.0)
+  let leaving = vec 0.0 0.0 20.0
+  use test.near "approach" 0.00001 (343.0/313.0) (sound.doppler approaching still moving)
+  use test.near "depart" 0.00001 (343.0/373.0) (sound.doppler leaving still moving)
+  use test.near "catching another car" 0.00001 (373.0/363.0) (sound.doppler leaving moving (vec 0.0 0.0 20.0))
+  use test.eq "beside the lens" 1.0 (sound.doppler (vec 0.0 4.0 0.0) still moving)
+  for to in #[still, approaching, leaving, vec 3.0 1.0 2.0]:
+    use test.eq "on board" 1.0 (sound.doppler to moving moving)
+  return ()
+
+io test_pass (): test.Report => test.run check_pass

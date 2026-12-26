@@ -1,10 +1,18 @@
 // Stereo cockpit synthesis at 32 kHz. Keep oscillators, resonators and
 // envelopes between packets, even when the browser asks for uneven blocks.
+import { Vec3 } from "std/vector"
 import { at } from "./bits"
 import * as fleet from "./fleet"
 
 pub const rate: F32 = 32000.0
 const tau: F32 = 6.2831853
+
+// 'to' points from the microphone to the car. Only the two radial
+// velocities change the wavelength. A microphone bolted to a car
+// hears exactly its own RPM. Take 343 m/s for the speed of sound.
+pub func doppler (to: Vec3) -> (ear: Vec3) -> (source: Vec3): F32 =>
+  let dir = to * (1.0 / max 1.0 to.length)
+  return (343.0 + clamp (-60.0) 60.0 (dir.dot ear)) / (343.0 + clamp (-60.0) 60.0 (dir.dot source))
 
 pub type Noise is data = $Noise {
   revs: F32, gas: F32, speed: F32, slip: F32, knock: F32, turf: F32, spray: F32,

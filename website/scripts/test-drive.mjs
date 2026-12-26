@@ -321,7 +321,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 26 && cues.every(Number.isFinite));
+  assert(cues.length === 27 && cues.every(Number.isFinite));
+  assert(cues[26] >= 0.85 && cues[26] <= 1.22);
+  if (cues[13] === 1 || cues[13] === 0) assert.equal(cues[26], 1);
   assert(Math.abs(cues[21]) <= 1 && (cues[22] === 0 || cues[22] === 1));
   assert(cues[23] >= 0 && cues[23] <= 1 && Math.abs(cues[24]) <= 1 && cues[25] >= 0);
   for (let k = 120; k < condition.length; k += 4) {
@@ -412,7 +414,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   if (compare) {
     assert.equal(controls.length, 17);
     assert.equal(controls[16], choice);
-    assert.equal(controls[0], head[30]);
+    assert.equal(controls[0], Math.fround(head[30] * cues[26]));
     motor.step(controls, (words) => {
       assert.deepEqual(new Float32Array(words.buffer, words.byteOffset, words.length), audio);
       matched++;

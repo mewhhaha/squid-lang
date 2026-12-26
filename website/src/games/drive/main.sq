@@ -421,6 +421,14 @@ func inspection (state: State) -> (aspect: F32): Eye =>
   let look = centre - side * across + up_by (if state.overlay then 0.52 else 0.635)
   return $Eye { place, to: look, lens, cut: state.eye.cut }
 
+func television (state: State): Bool => state.mode == $Title or state.mode == $Home
+
+// A roadside camera pans and zooms from a fixed point. Only the two
+// tracking shots move at the speed of the driver, as in chase view.
+func microphone (state: State) -> (velocity: Vec3): Vec3 =>
+  let kind = state.shot % 5
+  return if television state and kind != 2 and kind != 4 then vec 0.0 0.0 0.0 else velocity
+
 // The way television shows a race: a camera by the road that waits, turns and zooms.
 func watch (state: own State): State =>
   if state.cars.length < 1:
@@ -1053,7 +1061,7 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
   state := mess self told.dt
   if state.mode == $Garage:
     state.eye := inspection state (told.wide / told.high)
-  else if state.mode == $Title or state.mode == $Home:
+  else if television state:
     state := watch self
   else:
     let (arm, eye) = chase state told.dt
@@ -1211,10 +1219,14 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     out := parcel self the_film (numbers (rain.streaks state.screen))
     out := parcel self the_instruments (numbers (instruments state))
 
-  let far = (vec me.x me.y me.z - view.place).length
+  let here = vec me.x me.y me.z - view.place
+  let far = here.length
+  let speed_of_car = vec me.vx me.vy me.vz
+  let ear = microphone state speed_of_car
+  let pitch_of_car = sound.doppler here ear speed_of_car
   let mine = 1.0 / (1.0 + max 0.0 (far - 6.0) * 0.045)
   let right_water = (me.b.water + me.d.water - me.a.water - me.c.water) * 0.5
-  let (crowd, position, pitch) = bank.listen state.road view.place view.right (vec me.vx 0.0 me.vz)
+  let (crowd, position, pitch) = bank.listen state.road view.place view.right ear
   out := parcel self the_cues (numbers #[
     U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (state.time / rain.period),
     if state.radio then U32.to_f32 state.clip else -1.0,
@@ -1226,7 +1238,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if state.mode == $Garage then 0.0 else crowd, position, pitch,
     if state.assisted then 1.0 else 0.0,
     me.rub.pan, if me.rub.steel then 1.0 else 0.0,
-    me.rub.grind, clamp (-1.0) 1.0 (0.0 - me.rub.cross * 2.0 / me.chassis.width), me.rub.pace,
+    me.rub.grind, clamp (-1.0) 1.0 (0.0 - me.rub.cross * 2.0 / me.chassis.width), me.rub.pace, pitch_of_car,
   ])
 
   if (told.clocked or told.samples > 0) and state.cars.length > 0:
@@ -1243,13 +1255,12 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let to = vec other.x other.y other.z - view.place
     let pan = clamp (-1.0) 1.0 (to.dot view.right / max 1.0 nearest)
     let level = 0.62 / (1.0 + nearest * nearest * 0.006)
-    let relative = vec (other.vx - me.vx) 0.0 (other.vz - me.vz)
-    let away = clamp (-80.0) 80.0 (relative.dot to / max 1.0 nearest)
+    let pitch_of_rival = sound.doppler to ear (vec other.vx other.vy other.vz)
     let noise = $sound.Noise {
-      revs: me.revs, gas: me.gas, speed: me.speed, slip: slide,
+      revs: me.revs * pitch_of_car, gas: me.gas, speed: me.speed, slip: slide,
       knock: me.knock, turf, spray, shift: me.shift, distance_gain: mine,
       cabin: onboard state, time: state.time,
-      other_revs: other.revs * 343.0 / (343.0 + away),
+      other_revs: other.revs * pitch_of_rival,
       other_gain: level, other_pan: pan * 0.82,
       other_cylinders: fleet.cylinders other.chassis.id,
       other_twin: other.chassis.id == fleet.trabant,

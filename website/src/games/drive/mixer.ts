@@ -58,6 +58,7 @@ export class RallyMix {
   #intercom?: GainNode;
   readonly #duck: GainNode;
   #car = -1;
+  #doppler = 1;
   #gear = 1;
   #strike = -1;
   #splash = -1;
@@ -177,7 +178,10 @@ export class RallyMix {
     const layer = this.#layers.get(key);
     if (!layer) return;
     layer.gain.gain.setTargetAtTime(level, when, 0.028);
-    layer.source.playbackRate.setTargetAtTime(pitch, when, 0.017);
+    // Match the mechanical layers to the microphone. Rain surrounds
+    // the listener. The crowd already has a shift of its own.
+    const ratio = key === "rain" || key === "crowd" ? 1 : this.#doppler;
+    layer.source.playbackRate.setTargetAtTime(pitch * ratio, when, 0.017);
   }
 
   #play(key: Clip, level: number, pan: number, pitch: number, when: number): void {
@@ -189,7 +193,7 @@ export class RallyMix {
     gain.gain.value = level;
     stereo.pan.value = pan;
     source.buffer = this.#audio;
-    source.playbackRate.value = pitch;
+    source.playbackRate.value = pitch * this.#doppler;
     source.connect(gain).connect(stereo).connect(this.#main);
     source.start(when, start, length);
   }
@@ -208,6 +212,7 @@ export class RallyMix {
       call = 0,
       car = 0,
     ] = cues;
+    this.#doppler = cues[26] ?? 1;
     if (car !== this.#car) {
       // Car changes only happen in the service park. Crossfade between
       // the engines and leave the rain bed running.
