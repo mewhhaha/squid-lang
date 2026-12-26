@@ -98,7 +98,7 @@ void main() {
   float drops = texture(clouds, skin * vec2(5.2, 1.3)).r * (1.0-0.74*clear) * (0.57+0.43*weather.x);
   vec3 reflection = textureLod(mirror, reflect(d,n), 0.28 + drops * 0.84 + bead * 0.65).rgb;
   vec2 edge = min(skin, 1.0 - skin);
-  float seal = 1.0 - smoothstep(0.014, 0.032, min(edge.x,edge.y));
+  float seal = side ? 0.0 : 1.0 - smoothstep(0.014, 0.032, min(edge.x,edge.y));
   float heater = 0.0;
   if (!side && face_local.z < 0.0) {
     float pitch = local.y * (badge.w == 86.0 ? 35.0 : 24.0);

@@ -267,6 +267,46 @@ function checkPanelRims(points, indices, length) {
   assert(edges.size > 0);
   for (const [edge, balance] of edges) assert.equal(balance, 0, "open panel edge " + edge);
 }
+
+// The transparent side panes share an exact edge with the rubber
+// inserts in the opaque mesh. Check both the seal and the winding.
+const windowFrames = new Map();
+const pointTag = (p, j) => [p[j], p[j + 1], p[j + 2]].join(",");
+function frameEdges(points, indices) {
+  const edges = new Set();
+  for (let k = 0; k < indices.length; k += 3) {
+    const a = 8 * indices[k];
+    if (points[a + 1] < 0.75 || Math.abs(points[a]) < 0.55) continue;
+    for (let j = 0; j < 3; j++) {
+      const first = 8 * indices[k + j];
+      const last = 8 * indices[k + ((j + 1) % 3)];
+      edges.add(pointTag(points, first) + "/" + pointTag(points, last));
+    }
+  }
+  return edges;
+}
+
+function checkSideGlass(car, points, indices) {
+  const rimEdges = windowFrames.get(car);
+  const lights = [new Set(), new Set()];
+  const normals = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  for (let k = 0; k < indices.length; k += 3) {
+    const a = 8 * indices[k],
+      b = 8 * indices[k + 1],
+      c = 8 * indices[k + 2];
+    if (Math.abs((normals[a + 3] << 22) >> 22) < 0.7 * 511) continue;
+    const sign = Math.sign(points[a]);
+    lights[sign > 0 ? 1 : 0].add(a);
+    const cross =
+      (points[b + 1] - points[a + 1]) * (points[c + 2] - points[a + 2]) -
+      (points[c + 1] - points[a + 1]) * (points[b + 2] - points[a + 2]);
+    assert(cross * sign > 0);
+    assert(rimEdges.has(pointTag(points, c) + "/" + pointTag(points, b)), "unsealed side window");
+  }
+  for (const side of lights) assert.equal(side.size, car === 2 ? 3 : 2);
+  windowFrames.delete(car);
+}
+
 let ready = false;
 for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
@@ -435,7 +475,11 @@ for (let batch = 0; batch < 64; batch++) {
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
         const car = words[i + 2] - 272;
-        if (car >= 0 && car < lengths.length) checkPanelRims(points, indices, lengths[car]);
+        if (car >= 0 && car < lengths.length) {
+          checkPanelRims(points, indices, lengths[car]);
+          windowFrames.set(car, frameEdges(points, indices));
+        }
+        if (name >= 284 && name < 290) checkSideGlass(name - 284, points, indices);
       }
     }
   });
@@ -443,6 +487,7 @@ for (let batch = 0; batch < 64; batch++) {
 }
 assert(ready);
 assert.equal(meshes.size, 0);
+assert.equal(windowFrames.size, 0);
 // Closing the loop must reproduce the exact position and normal at
 // each boundary, including the change of detail from floor to peaks.
 const valleyEdge = ridge.get(256).slice(-385 * 8);

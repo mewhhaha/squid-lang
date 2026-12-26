@@ -264,10 +264,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       strip = max(strip, step(q.z, -1.99) * (1.0 - smoothstep(0.827, 0.836, q.y)));
     }
     if (flank > 0.30) {
-      float front = 0.79 - 0.072 * smoothstep(0.2,0.65,q.y);
-      float rear = -0.57 - 0.03 * smoothstep(0.42,0.71,q.y);
-      gap = max(line(q.z, front, 0.003),line(q.z, rear, 0.0035));
-      gap = max(gap,line(q.y, 0.224, 0.003));
+      if (skin.x > 0.0 && skin.y < 0.0) {
+        // The shut line runs into the same B pillar as the door handle.
+        float front = skin.x - 0.075 * (1.0-smoothstep(0.23,0.78,q.y));
+        float rear = skin.y + 0.013 * (1.0-smoothstep(0.23,0.66,q.y));
+        vec2 corner = vec2(max(rear-q.z,q.z-front),0.224-q.y) + 0.036;
+        float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
+        gap = line(seam,0.0,0.003);
+      }
       if (!panda) {
         strip = line(q.y - 0.014*q.z, trabi ? 0.728 : 0.456, trabi ? 0.007 : 0.026);
         if (escort) strip = max(strip, line(q.y, 0.36, 0.051));
@@ -378,8 +382,8 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[40] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70);
-  const int offset[9] = int[](0,6,12,20,24,27,33,36,40);
+  const int text[43] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70, 49,46,54);
+  const int offset[10] = int[](0,6,12,20,24,27,33,36,40,43);
   int start = offset[which];
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
@@ -727,8 +731,13 @@ void main() {
     s.stuff = 4.0;
   }
   else if (kind == 13u) {
-    float label = wordmark(skin, min(7, int(extra*10.0+0.5)));
-    s.tint = mix(vec3(0.008),vec3(0.74),label);
+    int row = int(extra*10.0+0.5);
+    bool side = row >= 8;
+    vec2 p = skin;
+    if (side) p.x = (p.x-0.5)*(row == 8 ? 1.24 : 2.3)+0.5;
+    float label = wordmark(p,row == 8 ? 4 : min(row,8)) * step(0.0,p.x) * step(p.x,1.0);
+    float ribs = row == 9 ? line(abs(skin.y-0.5),0.19,0.038)*step(0.26,abs(skin.x-0.5)) : 0.0;
+    s.tint = mix(vec3(0.008+ribs*0.017),side ? colour.rgb : vec3(0.74),label);
     s.stuff = 0.3;
   }
   else if (kind == 8u) {

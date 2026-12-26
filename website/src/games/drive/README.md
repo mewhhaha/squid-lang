@@ -133,6 +133,18 @@ adds up to 1.6° of wheel angle through fast bends. Both recentre on release
 and use a smaller maximum steering angle at speed. The stick
 accepts a continuous position. Neither control reads the racing line.
 The steering animation compresses the travel near full lock.
+
+The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
+the door and rear quarter of each car. A row of common points joins the
+turned pillar, the frame and the glass seal. The door shut line and handle
+use the foot of the same centre post. The early Golf has a separate front
+quarter light. The E30 reverses the rake of the rear window at the sill.
+The Trueno's painted pillars follow the
+[Japanese three-door catalogue photo](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=8).
+The short roof, rounded quarter glass and two side inserts of the 205
+follow the white car on the first spread of the 1985 brochure. These
+proportions and trim details are visual estimates.
+
 [crew.sq](crew.sq) builds a helmeted driver and animated steering assembly
 for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms
 and individual fingers. Each grip follows the oval cross-section of the
