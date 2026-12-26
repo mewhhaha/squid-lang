@@ -3733,45 +3733,7 @@ fn tryEmitBatchPush(g: Generator&, f: Fn&, children: const u32[:], at: i64) -> V
     lget(g, len);
     op(g, OP_i32_lt_u);
     trap(g, f);
-    let max_elems = if rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
-    let need_bytes = emitScaledBytes(g, f, next_len, step);
-    let cap = local32(g, f);
-    let wm = findWorkerM(f, w(g, dest, 0), w(g, dest, 1));
-    lget(g, entry);
-    loadI32(g, rt::entry_capacity);
-    if wm >= 0 || knownMutable(g, f, dest) {
-        i32Const(g, rt::capacity_mask);
-        op(g, OP_i32_and);
-        lget(g, need_bytes);
-        op(g, OP_i32_lt_u);
-        lget(g, next_len);
-        i32Const(g, max_elems);
-        op(g, OP_i32_gt_u);
-        op(g, OP_i32_or);
-    } else {
-        ltee(g, cap);
-        i32Const(g, 0);
-        op(g, OP_i32_lt_s);
-        lget(g, next_len);
-        i32Const(g, max_elems);
-        op(g, OP_i32_le_u);
-        op(g, OP_i32_and);
-        lget(g, need_bytes);
-        lget(g, cap);
-        i32Const(g, rt::capacity_mask);
-        op(g, OP_i32_and);
-        op(g, OP_i32_le_u);
-        op(g, OP_i32_and);
-        op(g, OP_i32_eqz);
-    }
-    let need_grow = open(g, f, OP_if_);
-    lget(g, w(g, dest, 0));
-    lget(g, w(g, dest, 1));
-    lget(g, next_len);
-    i32Const(g, step);
-    callf(g, rt.reserve);
-    popCheckedArraysAt(f, need_grow);
-    close(g, f);
+    reserveArray(g, f, dest, entry, len, next_len, step);
     let base = local32(g, f);
     lget(g, entry);
     loadI32(g, rt::entry_base);

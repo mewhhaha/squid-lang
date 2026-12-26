@@ -1,0 +1,39 @@
+import * as test from "std/test"
+
+// A recursive function that takes an array over and grows it in a loop.
+func at_the_end (k: U32) -> (own out: #[U32]): #[U32] =>
+  if k <= 1:
+    for i in 0..10:
+      out := self.push (i + k)
+    return out
+  return at_the_end (k - 1) out
+
+func each_level (k: U32) -> (own out: #[U32]): #[U32] =>
+  if k == 0: return out
+  for i in 0..k:
+    out := self.push i
+  return each_level (k - 1) out
+
+func not_in_tail (k: U32) -> (own out: #[U32]): #[U32] =>
+  if k <= 1:
+    for i in 0..3:
+      out := self.push i
+    return out
+  let grown = not_in_tail (k - 1) out
+  return grown.push k
+
+func bytes (k: U32) -> (own out: #[U8]): #[U8] =>
+  if k <= 1:
+    for i in 0..25:
+      out := self.push 7
+    return out
+  return bytes (k - 1) out
+
+@[test.suite]
+test "a recursive function grows its array in a loop":
+  use test.eq "length at the end" 12u32 (at_the_end 7 #[2, 3]).length
+  use test.eq "values at the end" #[2u32, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] (at_the_end 7 #[2, 3])
+  use test.eq "length for each level" 30u32 (each_level 7 #[2, 3]).length
+  use test.eq "the same values" #[2u32, 3, 0, 1, 2, 0, 1, 0] (each_level 3 #[2, 3])
+  use test.eq "not in the tail" #[9u32, 0, 1, 2, 2, 3] (not_in_tail 3 #[9])
+  use test.eq "bytes" 26u32 (bytes 7 #[2]).length

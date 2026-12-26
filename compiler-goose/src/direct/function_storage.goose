@@ -3041,11 +3041,32 @@ fn emitRodataRead(g: Generator&, f: Fn&, rd: emit::RodataEntry, idx_node: u32, i
     return readElementAt(g, f, scaled, rd.addr, rd.elem_ty, id);
 }
 
+// Calls the runtime to grow an array to `next_len` elements. A mutable worker
+// has the array's entry where others have a slot and a generation.
+fn growArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_len: u32, need: u32, cap: u32, step: u32) {
+    let rt = g.runtime_();
+    if findWorkerM(f, w(g, dst, 0), w(g, dst, 1)) >= 0 {
+        // Only fork-free code can use a worker. push_grow never
+        // consults the slot for that runtime.
+        i32Const(g, 0);
+        lget(g, entry);
+        lget(g, need);
+        lget(g, length);
+        i32Const(g, step);
+        lget(g, cap);
+        callf(g, rt.push_grow);
+    } else {
+        lget(g, w(g, dst, 0));
+        lget(g, w(g, dst, 1));
+        lget(g, next_len);
+        i32Const(g, step);
+        callf(g, rt.reserve);
+    }
+}
 // Growth can relocate the payload. Keep only the entry across the
 // call, then reload the base before storing. A mutable worker receives
 // the checked entry instead of a (slot, generation) pair.
 fn reserveArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_len: u32, step: u32) {
-    let rt = g.runtime_();
     let fast = entry != 0xffffffff;
     let worker = fast && findWorkerM(f, w(g, dst, 0), w(g, dst, 1)) >= 0;
     var need: u32 = 0;
@@ -3085,23 +3106,7 @@ fn reserveArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_l
         }
         grow = open(g, f, OP_if_);
     }
-    if worker {
-        // Only fork-free code can use a worker. push_grow never
-        // consults the slot for that runtime.
-        i32Const(g, 0);
-        lget(g, entry);
-        lget(g, need);
-        lget(g, length);
-        i32Const(g, step);
-        lget(g, cap);
-        callf(g, rt.push_grow);
-    } else {
-        lget(g, w(g, dst, 0));
-        lget(g, w(g, dst, 1));
-        lget(g, next_len);
-        i32Const(g, step);
-        callf(g, rt.reserve);
-    }
+    growArray(g, f, dst, entry, length, next_len, need, cap, step);
     if fast {
         popCheckedArraysAt(f, grow);
         close(g, f);
