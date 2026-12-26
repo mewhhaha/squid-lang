@@ -9,6 +9,7 @@ in vec2 skin;
 flat in uvec4 made;
 uniform mat3 basis;
 uniform vec2 cluster;
+uniform int chassis;
 uniform vec4 driver;
 uniform sampler2D instruments;
 uniform sampler2D grain;
@@ -108,6 +109,9 @@ void main() {
     base *= 1.0 + height * 0.57 + grit.b * 0.24;
     n = nap(n, height*0.27);
     if (kind == 1u) {
+      // Burgundy upper trim on the early GT Apex.
+      if (chassis == 0) base *= vec3(1.43,0.64,0.61);
+      if (chassis == 5) base *= vec3(1.38,1.31,1.07);
       // Stitched seam along the leading edge of the dash.
       float edge = skin.y - 10.0;
       base *= 0.39 + 0.61 * smoothstep(0.0,0.52,abs(edge));
@@ -190,14 +194,18 @@ void main() {
   }
 
   if (kind == 7u) {
-    vec2 p = local.xy;
-    // Enamel rally crest in the horn button.
-    float ring = abs(length(p)-22.0);
-    if (ring < 1.1) base = vec3(0.51,0.37,0.12);
-    float stripe = abs(p.x - 0.58*p.y);
-    if (abs(p.y)<8.0 && stripe<10.0 && abs(stripe-2.0)>1.2) {
-      base = p.x-0.58*p.y < 0.0 ? vec3(0.84,0.09,0.022) : vec3(0.9,0.65,0.22);
-    }
+    // Moulded lettering on the steering pad uses the same signed
+    // distance field as the dials. Leave the leather visible around it.
+    float glyph = textureLod(materials,vec3(skin,13.0),0.0).r;
+    float blur = clamp(fwidth(glyph)*0.54,0.06,0.30);
+    if (glyph < 0.5-blur) discard;
+    base *= smoothstep(0.5-blur,0.5+blur,glyph);
+  }
+  if (kind == 0u && made.w == 255u) {
+    vec2 leather = st/62.0;
+    float relief = textile(leather,vec2(0,0));
+    n = nap(n,relief*0.14);
+    base *= 1.0+relief*0.40+grit.r*0.18;
   }
   vec3 normal = world(n);
   vec3 reflected = reflect(-world(v), normal);
@@ -213,10 +221,29 @@ void main() {
     float brightness = 0.91 + 0.035 * sin(skin.y * 690.0);
     vec3 glass = env * fresnel * exposure * 0.76 + vec3(0.004,0.007,0.010);
     glass += vec3(0.024,0.029,0.036) * smoothstep(0.60, 1.35, skin.y + skin.x * 0.32);
+    if (kind == 4u && chassis == 5 && !clock) {
+      // The 601 clocks are mounted on a painted steel plate. Preserve
+      // the markings but lose the LCD scan lines on its stippled finish.
+      float chip = texture(grain, st / 38.0).g;
+      float falloff = smoothstep(0.0,0.12,bezel);
+      brightness = (0.66 + 0.18*chip) * (0.84+0.16*falloff);
+      glass *= 0.39;
+      glass += 0.043 * env * exposure * (0.55 + chip);
+    }
+    if (kind == 4u && chassis == 0) {
+      // The GT Apex uses a single smoked window over the phosphors.
+      // Let the bright bars scatter a little onto their unlit neighbours.
+      vec2 dx = vec2(2.3/float(textureSize(instruments,0).x),0.0);
+      vec2 dy = vec2(0.0,2.3/float(textureSize(instruments,0).y));
+      vec3 spread = texture(instruments,uv+dx).rgb + texture(instruments,uv-dx).rgb
+                  + texture(instruments,uv+dy).rgb + texture(instruments,uv-dy).rgb;
+      glass = glass*0.52 + spread*spread*vec3(0.004,0.008,0.009);
+      brightness = 0.96 - 0.14*smoothstep(0.8,1.0,skin.y);
+    }
     if (clock) {
       // The top of the bezel shades the dial. Light from the bulbs
       // spreads into the printed face beneath the curved glass.
-      vec2 p = vec2(abs(skin.x*512.0-256.0)-134.0,skin.y*256.0-132.0) / 110.0;
+      vec2 p = local.xy;
       float r = length(p);
       vec2 texel = 1.7/vec2(textureSize(instruments,0));
       vec3 scatter = texture(instruments,uv+texel).rgb + texture(instruments,uv-texel).rgb

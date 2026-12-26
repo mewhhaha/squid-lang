@@ -14,8 +14,10 @@ import * as body from "./body"
 import * as cabin from "./cabin"
 import * as circuit from "./circuit"
 import * as dash from "./dash"
+import * as cluster from "./cluster"
 import * as hud from "./hud"
 import * as fleet from "./fleet"
+import * as gauges from "./gauges"
 import * as land from "./land"
 import * as motion from "./motion"
 import * as pictures from "./pictures"
@@ -45,6 +47,7 @@ const the_cues: U32 = 12     // the mixer's driveline and surface readings
 const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage and windscreen
 const the_film: U32 = 16     // arcs left by water and dirt on the blades
 const the_pressure: U32 = 17 // swept tyre contacts on standing water
+const the_sheets: U32 = 18   // water thrown sideways by the tread
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
 
 // Programs, and the passes something is drawn in.
@@ -123,6 +126,7 @@ type State is data = $State {
   time: F32,
   frame: U32,
   watch: timing.Watch,
+  meters: gauges.Readings,
   overlay: Bool,
   radio: Bool, manual: Bool, assisted: Bool, notice: hud.Notice, notify: F32,
   spoken: F32, quiet: F32, clip: U32,
@@ -152,7 +156,7 @@ func begin (seed: U32): State =>
     sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (),
     mode: $Garage, choice: fleet.trueno, angle: 0,
     since: 0.0, time: 0.0, frame: 0,
-    watch: timing.zero, overlay: true, turn_key: 0.0, records: Array.create fleet.count 0.0, best: 0.0, result: 0,
+    watch: timing.zero, meters: gauges.ready, overlay: true, turn_key: 0.0, records: Array.create fleet.count 0.0, best: 0.0, result: 0,
     radio: true, manual: false, assisted: true, notice: $hud.Intercom, notify: 0.0, spoken: -50.0, quiet: 0.0, clip: 0,
     camera: 1,
     eye: $Eye { place: vec 0.0 20.0 0.0, to: vec 0.0 20.0 1.0, lens: 0.5, cut: true },
@@ -251,6 +255,9 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self 268 (cabin.fascia ())
     out := send_shape self 269 (cabin.wheel ())
     out := send_shape self 270 (cabin.panel ())
+    for i in 0..fleet.count:
+      out := send_shape self (540 + i) (cabin.cluster i)
+      out := send_shape self (546 + i) (cabin.centre i)
   else if n == 7:
     state.firs := land.trees state.road state.hills
     for wood in 0u32..64u32:
@@ -310,6 +317,7 @@ func line_up (state: own State): State =>
   state.tracks := Array.create (4 * fleet.count) 0xffffffff
   state.skid_next := 0
   state.watch := timing.zero
+  state.meters := gauges.ready
   state.best := at state.records state.choice
   state.spoken := -50.0
   state.quiet := 0.0
@@ -761,6 +769,8 @@ func race (state: own State) -> (told: Told): State =>
       if j < state.tracks.length:
         state.tracks[j] := 0xffffffff
     state.eye.cut := true
+  if cars.length > 0:
+    state.meters := gauges.sample self cars[0] dt
   let crossed = false
   if mine and cars.length > 0 and state.cars.length > 0:
     let (watch,part) = timing.tick state.watch state.road.length state.cars[0].gone cars[0].gone dt
@@ -814,17 +824,8 @@ func instruments (state: State): #[F32] =>
   let car = state.cars[0]
   let cyan = $dash.Ink { r: 0.94, g: 0.77, b: 0.52, a: 1.0 }
   let dim = $dash.Ink { r: 0.29, g: 0.23, b: 0.15, a: 0.78 }
-  let top = fleet.speed_scale car.chassis.id
-  let scale = fleet.thousands car.chassis.id
-  let rpm = 1000.0 * U32.to_f32 scale
-  out := dash.dial self 122.0 top (car.speed * 3.6 / U32.to_f32 top) 0.0 car.gone
-  out := dash.dial self 390.0 scale (car.revs / rpm) (car.chassis.limit / rpm) 0.0
-  out := dash.letter self (gear_letter car) 238.0 65.0 54.0 dash.amber
-  if state.manual:
-    out := dash.centred self (&b"M"[..]) 256.0 126.0 21.0 dash.amber
-  if not state.assisted:
-    out := dash.centred self (&b"ASSISTS OFF"[..]) 256.0 20.0 14.0 dash.amber
-  out := dash.centred self (fleet.badge car.chassis.id) 256.0 172.0 18.0 cyan
+  let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
+  out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and car.brake > 0.05) elapsed
 
   out := dash.write self (&b"POS"[..]) 742.0 18.0 20.0 cyan
   out := dash.number self (place_of state.cars) 1 816.0 12.0 32.0 dash.white
@@ -833,7 +834,6 @@ func instruments (state: State): #[F32] =>
   out := dash.write self (&b"/2"[..]) 950.0 17.0 22.0 cyan
   out := dash.panel self 742.0 52.0 246.0 2.0 1.0 dim
   out := dash.write self (&b"LAP TIME"[..]) 742.0 69.0 20.0 cyan
-  let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
   out := dash.clock self elapsed 973.0 97.0 38.0 dash.white
   out := dash.write self (&b"BEST"[..]) 742.0 154.0 20.0 cyan
   out := dash.clock self state.best 973.0 183.0 38.0 dash.grey
@@ -1370,6 +1370,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   out := parcel self the_draws (draws state view told.economy)
   out := parcel self the_puffs (numbers (wake.describe state.wake))
   out := parcel self the_pressure (numbers state.pressure)
+  out := parcel self the_sheets (numbers (wake.curtains state.wake))
   if moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))
