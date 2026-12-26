@@ -1128,7 +1128,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/ergonomics_batch_a.sq": {
-    "fmt": "043554ac80fa963edeae57a8b97ad64a02843cfdde1a5e061db27d3ec3d9bfb3",
+    "fmt": "08c022022b92cf155bfc0dd0ab0e6912215b64c3418ad622e11267c9d6e65e5f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/ergonomics_control_flow.sq": {
