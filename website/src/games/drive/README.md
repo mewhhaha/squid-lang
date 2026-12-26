@@ -280,6 +280,16 @@ show the instruments, indicator colours and reserve lamp. The lamp comes
 on at an estimated four litres left in its 26-litre tank. The seven light
 thresholds are tuned to the fuel flow of the simulated P65/66.
 
+The [BMW instruments](https://www.e30zone.net/e30wiki/index.php/Instruments)
+include an econometer below the rev counter, the early 55-litre fuel
+gauge and an expanded section for normal coolant temperatures. The Golf's
+green multifunction display times the lap. The Escort has a six-dial
+cluster with battery, fuel, oil pressure and coolant temperature as
+described by the RS Owners Club. The 205 uses the four small gauges
+and the 0–80 rev scale in hundreds of rpm from the cockpit spread in
+the 1985 brochure. The brake reminder and STOP warning are separate.
+Scale markings are simplified for legibility through the steering wheel.
+
 [gauges.sq](gauges.sq) estimates fuel flow from the torque curve, engine
 speed, throttle, gear changes and fuel cut. The tank starts at 72%.
 For the water-cooled engines, a thermostat, fan and road speed influence

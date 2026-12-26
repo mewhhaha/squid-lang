@@ -3,6 +3,7 @@
 import { Vec3 } from "std/vector"
 import * as driver from "./driver"
 import * as fleet from "./fleet"
+import * as gauges from "./gauges"
 import { vec } from "./bits"
 import * as shape from "./shape"
 import { Shape, Stuff, block, box, corner, rod, stuff, weave } from "./shape"
@@ -155,8 +156,14 @@ pub func cluster (id: U32): Shape =>
     for y in #[-182.5,-270.0]:
       out := screw self (vec 178.75 y 685.3) 4.1
   else if id != fleet.trueno:
-    out := clock self 122.0 124.0 110.0
-    out := clock self 390.0 124.0 110.0
+    let face = gauges.layout id
+    for side in 0u32..2u32:
+      let x = if side == 0 then face.x else 512.0 - face.x
+      let small = if side == 0 then face.small_x else 512.0 - face.small_x
+      out := clock self x 124.0 face.radius
+      for row in 0..face.rows:
+        let y = if row == 0 then face.small_y else 248.0 - face.small_y
+        out := clock self small y face.small_r
   return out
 
 pub func panel (_: Unit): Shape =>

@@ -823,7 +823,8 @@ func instruments (state: State): #[F32] =>
   let car = state.cars[0]
   let cyan = $dash.Ink { r: 0.94, g: 0.77, b: 0.52, a: 1.0 }
   let dim = $dash.Ink { r: 0.29, g: 0.23, b: 0.15, a: 0.78 }
-  out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and car.brake > 0.05)
+  let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
+  out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and car.brake > 0.05) elapsed
 
   out := dash.write self (&b"POS"[..]) 742.0 18.0 20.0 cyan
   out := dash.number self (place_of state.cars) 1 816.0 12.0 32.0 dash.white
@@ -832,7 +833,6 @@ func instruments (state: State): #[F32] =>
   out := dash.write self (&b"/2"[..]) 950.0 17.0 22.0 cyan
   out := dash.panel self 742.0 52.0 246.0 2.0 1.0 dim
   out := dash.write self (&b"LAP TIME"[..]) 742.0 69.0 20.0 cyan
-  let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
   out := dash.clock self elapsed 973.0 97.0 38.0 dash.white
   out := dash.write self (&b"BEST"[..]) 742.0 154.0 20.0 cyan
   out := dash.clock self state.best 973.0 183.0 38.0 dash.grey

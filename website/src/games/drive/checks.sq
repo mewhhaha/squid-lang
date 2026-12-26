@@ -811,3 +811,36 @@ func check_gauges (): Unit ! { test.Test } =>
   return ()
 
 io test_gauges (): test.Report => test.run check_gauges
+
+func check_layout (): Unit ! { test.Test } =>
+  // The rolled bead of a dial is wider than its visible glass. A 56.2 mm
+  // outside radius surrounds a nominal 110 px lens at 242 mm/512 px.
+  let edge = 56.2 * 512.0 / (242.0 * 110.0)
+  for id in #[fleet.escort,fleet.bmw,fleet.golf,fleet.peugeot]:
+    let face = gauges.layout id
+    let big = face.radius * edge
+    use test.holds "main rings have clearance" (face.x > big and 256.0 - face.x > big)
+    for row in 0..face.rows:
+      let y = if row == 0 then face.small_y else 248.0 - face.small_y
+      let small = face.small_r * edge
+      use test.holds "auxiliary rings stay on the plate" (face.small_x > small and y > small and y + small < 256.0)
+      let dx = face.x - face.small_x
+      let dy = 124.0 - y
+      use test.holds "separate auxiliary rings" (sqrt (dx * dx + dy * dy) > big + small + 2.0)
+    if face.rows == 2:
+      use test.holds "auxiliary rings have clearance" (124.0 - face.small_y > face.small_r * edge)
+  let running = @copy gauges.ready
+  running.flow := 10.0
+  use test.eq "econometer stop" 30.0 (gauges.per_hundred running 0.0)
+  use test.near "econometer at 90" 0.001 11.11111 (gauges.per_hundred running 25.0)
+  running.flow := 0.0
+  use test.eq "econometer under fuel cut" 0.0 (gauges.per_hundred running 10.0)
+  let previous = 0.0
+  for i in 0u32..80u32:
+    running.coolant := 45.0 + U32.to_f32 i
+    let t = gauges.temperature running fleet.bmw
+    use test.holds "progressive temperature needle" (t >= previous and t <= 1.0)
+    previous := t
+  return ()
+
+io test_layout (): test.Report => test.run check_layout
