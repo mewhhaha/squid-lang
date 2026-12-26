@@ -6,6 +6,7 @@ import * as dash from "./dash"
 import * as fleet from "./fleet"
 import * as circuit from "./circuit"
 import * as replay from "./replay"
+import * as timing from "./timing"
 import * as rack from "./rack"
 import * as school from "./school"
 import { Car } from "./motion"
@@ -351,16 +352,18 @@ pub func title (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   out := strip self (start - 152.0 * s) bottom (304.0 * s) (56.0 * s) amber
   return centre out (&b"ENTER  /  SPACE TO RACE"[..]) start (bottom + 19.0 * s) (18.0 * s) black
 
-// The race-again and replay keys also work as hit areas on the card.
+// Retry, times and replay share the same row on both finish cards.
 pub func finish_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
   let s = max 0.001 (min (w / 1050.0) (h / 720.0))
   let u = (x - 0.5 * w) / s
   let v = (y - 0.5 * h) / s
   if v < 95.0 or v > 150.0:
     return 0
-  if u >= -236.0 and u < 18.0:
+  if u >= -236.0 and u < -60.0:
     return 1
-  if u >= 23.0 and u < 235.0:
+  if u >= -56.0 and u < 70.0:
+    return 3
+  if u >= 74.0 and u < 235.0:
     return 2
   return 0
 
@@ -465,7 +468,7 @@ pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (e
   out := strip self (x + (-197.0 + 390.0 * play) * s) (y + 2.0 * s) (4.0 * s) (11.0 * s) ice
   return centre out (&b"<  >  HIGHLIGHTS        C  CAMERA        H  HIDE        R  RESTART        V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
 
-pub func results (can_replay: Bool) -> (place: U32) -> (total: F32) -> (best: F32) -> (car: Car) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+func summary (place: U32) -> (road: U32) -> (total: F32) -> (best: F32) -> (car: Car) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let x = w * 0.5
   let y = h * 0.5 - 152.0 * s
   let out: #[F32] = #[]
@@ -474,6 +477,9 @@ pub func results (can_replay: Bool) -> (place: U32) -> (total: F32) -> (best: F3
   out := strip self (x - 216.0 * s) y (464.0 * s) (4.0 * s) (if place == 1 then amber else ember)
   let event = if car.chassis.cup then &b"DRIFT CUP"[..] else &b"FACTORY"[..]
   out := text self event (x - 175.0 * s) (y + 30.0 * s) (14.0 * s) amber
+  if car.chassis.cup:
+    out := text self (&b"ROAD POS"[..]) (x - 34.0 * s) (y + 30.0 * s) (14.0 * s) soft
+    out := digits self road 1 (x + 71.0 * s) (y + 29.0 * s) (15.0 * s) ice
   let label = if place == 1 then &b"VICTORY"[..] else &b"FINISHED"[..]
   out := text self label (x - 181.0 * s) (y + 56.0 * s) (45.0 * s) ice
   out := digits self place 1 (x + 130.0 * s) (y + 40.0 * s) (62.0 * s) amber
@@ -493,12 +499,87 @@ pub func results (can_replay: Bool) -> (place: U32) -> (total: F32) -> (best: F3
     out := timer self total (x + 174.0 * s) (y + 145.0 * s) (21.0 * s) ice
     out := text self (&b"BEST LAP"[..]) (x - 192.0 * s) (y + 189.0 * s) (16.0 * s) soft
     out := timer self best (x + 169.0 * s) (y + 184.0 * s) (21.0 * s) ice
-  if not can_replay:
-    return centre out (&b"ENTER  /  SPACE TO RACE AGAIN"[..]) x (y + 270.0 * s) (18.0 * s) ice
-  out := strip self (x - 232.0 * s) (y + 249.0 * s) (248.0 * s) (51.0 * s) amber
-  out := strip self (x + 25.0 * s) (y + 249.0 * s) (207.0 * s) (51.0 * s) shade
-  out := centre self (&b"ENTER    RACE AGAIN"[..]) (x - 108.0 * s) (y + 265.0 * s) (17.0 * s) black
-  return centre out (&b"V    REPLAY"[..]) (x + 129.0 * s) (y + 265.0 * s) (17.0 * s) ice
+  return out
+
+func competitor (id: U32): &[U8] => case id of
+  1 => &b"BMW 325I"[..]
+  2 => &b"GOLF II GTI"[..]
+  3 => &b"ESCORT RS2000"[..]
+  4 => &b"205 GTI"[..]
+  5 => &b"TRABANT 601"[..]
+  _ => &b"AE86 TRUENO"[..]
+
+// Read across from the official position to the road result and
+// the credit that changed it. Unfinished times stay off the sheet.
+func standings (board: timing.Board) -> (cup: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+  let x = w * 0.5
+  let y = h * 0.5 - 248.0 * s
+  let edge = (if cup then 375.0 else 266.0) * s
+  let left = x - edge
+  let end = x + edge
+  let span = edge * 2.0 + 92.0 * s
+  let out: #[F32] = #[]
+  out := darken self x (y + 164.0 * s) (span * 0.68) (410.0 * s) 0.77
+  out := strip self (left - 46.0 * s) y span (335.0 * s) shade
+  out := strip self (left - 24.0 * s) y span (4.0 * s) amber
+  out := text self (&b"STANDINGS"[..]) left (y + 21.0 * s) (26.0 * s) ice
+  let event = if cup then &b"DRIFT CUP"[..] else &b"FACTORY"[..]
+  let label = if timing.complete board then event else &b"ON STAGE"[..]
+  out := right self label end (y + 28.0 * s) (15.0 * s) amber
+  let row = y + 66.0 * s
+  let note = 13.0 * s
+  out := text self (&b"POS"[..]) left row note soft
+  out := text self (&b"CAR"[..]) (left + 61.0 * s) row note soft
+  if cup:
+    out := right self (&b"ROAD POS"[..]) (x - 66.0 * s) row note soft
+    out := right self (&b"ROAD TIME"[..]) (x + 53.0 * s) row note soft
+    out := right self (&b"DRIFTS"[..]) (x + 144.0 * s) row note soft
+    out := right self (&b"CREDIT"[..]) (x + 246.0 * s) row note soft
+  else:
+    out := right self (&b"GAP"[..]) (x + 99.0 * s) row note soft
+  out := right self (&b"FINAL TIME"[..]) end row note soft
+  out := strip self left (row + 21.0 * s) (2.0 * edge) (1.4 * s) rule
+  let y0 = y + 101.0 * s
+  let leader = 0.0
+  for line in timing.rows board:
+    let ink = if line.player then amber else if line.place == 0 then soft else ice
+    if line.player:
+      out := strip self (left - 9.0 * s) (y0 - 8.0 * s) (2.0 * edge + 18.0 * s) (34.0 * s) (alpha amber 0.13)
+      out := strip self (left - 10.0 * s) (y0 - 8.0 * s) (4.0 * s) (34.0 * s) amber
+    out := text self (competitor line.id) (left + 61.0 * s) y0 (17.0 * s) ink
+    if line.place == 0:
+      out := right self (&b"ON STAGE"[..]) end (y0 + 2.0 * s) note soft
+    else:
+      out := digits self line.place 1 (left + 21.0 * s) y0 (17.0 * s) ink
+      if cup:
+        let colour = if line.road > line.place then green else if line.road < line.place then ember else soft
+        out := digits self line.road 1 (x - 66.0 * s) y0 (17.0 * s) colour
+        out := timer self line.time (x + 53.0 * s) y0 (17.0 * s) soft
+        out := digits self line.slides 1 (x + 144.0 * s) y0 (17.0 * s) ink
+        out := seconds self line.credit (x + 246.0 * s) y0 (17.0 * s) green
+      else if line.place == 1:
+        leader := line.final
+        out := right self (&b"LEADER"[..]) (x + 99.0 * s) (y0 + 2.0 * s) note green
+      else:
+        out := timer self (line.final - leader) (x + 99.0 * s) y0 (17.0 * s) soft
+      out := timer self line.final end (y0 - 1.0 * s) (19.0 * s) ink
+    y0 := self + 38.0 * s
+  return out
+
+pub func results (can_replay: Bool) -> (place: U32) -> (total: F32) -> (best: F32) -> (car: Car) -> (board: timing.Board) -> (detail: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+  let x = w * 0.5
+  let y = h * 0.5 + 97.0 * s
+  let out = if detail then standings board car.chassis.cup w h s
+    else summary place (timing.rank board 0 false) total best car w h s
+  out := strip self (x - 232.0 * s) y (170.0 * s) (51.0 * s) amber
+  out := centre self (&b"ENTER    RETRY"[..]) (x - 147.0 * s) (y + 16.0 * s) (16.0 * s) black
+  let button = if detail then &b"C    BACK"[..] else &b"C    TIMES"[..]
+  out := strip self (x - 53.0 * s) y (121.0 * s) (51.0 * s) shade
+  out := centre self button (x + 7.5 * s) (y + 16.0 * s) (16.0 * s) ice
+  if can_replay:
+    out := strip self (x + 77.0 * s) y (155.0 * s) (51.0 * s) shade
+    out := centre self (&b"V    REPLAY"[..]) (x + 154.5 * s) (y + 16.0 * s) (16.0 * s) ice
+  return out
 
 pub func recover (out: own #[F32]) -> (wrong: Bool) -> (x: F32) -> (y: F32) -> (s: F32): #[F32] =>
   let label = if wrong then &b"WRONG WAY"[..] else &b"OFF COURSE"[..]

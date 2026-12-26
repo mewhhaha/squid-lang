@@ -62,6 +62,7 @@ const the_sheets: U32 = 18   // water thrown sideways by the tread
 const the_impacts: U32 = 19  // spreading rims of raindrops and wheel spray
 const the_streams: U32 = 20  // rivulets left by mobile beads
 const the_work_lights: U32 = 21
+const the_times: U32 = 22    // finish sheet for accessible standings
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
 
 // Programs, and the passes something is drawn in.
@@ -160,7 +161,7 @@ type State is data = $State {
   records: #[F32],
   trial: school.Attempt, medals: #[school.Mark],
   best: F32,
-  result: U32,
+  result: U32, board: timing.Board, standings: Bool,
   camera: U32,
   eye: Eye,
   arm: Vec3,
@@ -186,6 +187,7 @@ func begin (seed: U32): State =>
     mode: $Garage, choice: fleet.trueno, cup: true, angle: 0,
     since: 0.0, time: 0.0, frame: 0,
     watch: timing.zero, meters: gauges.ready, overlay: true, turn_key: 0.0, records: Array.create (2 * fleet.count) 0.0, best: 0.0, result: 0,
+    board: timing.blank (), standings: false,
     radio: true, manual: false, assisted: true, notice: $hud.Intercom, notify: 0.0, spoken: -50.0, quiet: 0.0, clip: 0,
     camera: 1,
     eye: $Eye { place: vec 0.0 20.0 0.0, to: vec 0.0 20.0 1.0, lens: 0.5, cut: true },
@@ -359,6 +361,8 @@ func line_up (state: own State): State =>
   state.poses := #[]
   if not state.tape.playing:
     state.tape := replay.empty ()
+    state.board := timing.blank ()
+    state.standings := false
   state.screen := rain.empty state.dice
   state.wake := wake.clear state.dice
   state.skids := #[]
@@ -940,8 +944,7 @@ func race (state: own State) -> (told: Told): State =>
     let length = if solo then school.gate (school.course state.trial.id) else state.road.length
     let gate = if solo then length else length * U32.to_f32 laps
     let (watch,part) = timing.tick state.watch length state.cars[0].gone cars[0].gone dt
-    if state.cup or solo:
-      cars := timing.scored state.road state.cars self gate state.watch.running dt
+    cars := timing.scored state.road state.cars self gate state.watch.running dt
     state.watch := watch
     crossed := part >= 0.0
     if solo:
@@ -955,8 +958,9 @@ func race (state: own State) -> (told: Told): State =>
           let slot = school.index state.trial.id state.choice
           if state.trial.record and slot < state.medals.length:
             state.medals[slot] := @copy state.trial.mark
-    else if crossed and state.watch.lap >= laps:
-      state.result := if state.cup then timing.classification state.road cars gate state.watch.running else timing.place state.cars cars gate part
+    else if crossed and state.watch.lap >= laps and not state.tape.playing:
+      state.board := timing.classify state.road cars gate state.watch.running
+      state.result := timing.rank state.board 0 true
   for i in 0..cars.length:
     let car = @copy cars[i]
     let fall = rain.intensity (rain.cover car.x car.z (state.time + dt))
@@ -1066,7 +1070,7 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
   if state.mode == $Title:
     return hud.title w h s
   if state.mode == $Home:
-    return hud.results (replay.ready state.tape) state.result (F64.to_f32 state.watch.line) state.best car w h s
+    return hud.results (replay.ready state.tape) state.result (F64.to_f32 state.watch.line) state.best car state.board state.standings w h s
   if state.tape.playing:
     if state.overlay:
       out := hud.playback state.tape.marks state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (if state.trial.id > 0 then 0 else place_of state.cars) car (gear_letter car) w h s
@@ -1535,12 +1539,17 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       tap := self | key_demo
     else if picked == 6:
       sub.pressed := self | key_garage
-  else if state.mode == $Home and replay.ready state.tape:
+  else if state.mode == $Home and not state.tape.playing:
     let picked = hud.finish_pick told.wide told.high told.touch_x told.touch_y
     if picked == 1:
       sub.pressed := self | key_start
-    else if picked == 2:
+    else if picked == 2 and replay.ready state.tape:
       tap := self | key_demo
+    // At the finish the TV camera is automatic. Switch the view
+    // between our time and the full field, keeping the next grid intact.
+    if picked == 3 or (tap & key_eye) != 0:
+      state.standings := not self
+      sub.pressed := self & (0xffffffff - key_eye)
   let jumped = false
   let leaving = state.tape.playing and (tap & (key_garage | key_start | key_demo)) != 0
   if leaving:
@@ -1619,6 +1628,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     state := leave_replay self
     cut := true
   state.clip := clip
+  if state.mode == $Home and state.trial.id == 0 and not (timing.complete state.board):
+    state.board := timing.progress state.road self (if told.economy then 4 else 8)
   let view = driver_view state told
   let out: #[U32] = Array.with_capacity 40000
   if state.cars.length == 0:
@@ -1812,6 +1823,12 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   let right_grit = (lf.grit * lf.pan + rf.grit * rf.pan + lr.grit * lr.pan + rr.grit * rr.pan) / max 0.01 grit_sum
   let (crowd, position, pitch) = bank.listen state.road view.place view.right ear
   let best = drill_best state
+  if state.mode == $Home and state.trial.id == 0:
+    let sheet = #[U32.to_f32 (timing.rank state.board 0 false)]
+    if state.standings:
+      for row in timing.rows state.board:
+        sheet := self.extend #[U32.to_f32 row.id, U32.to_f32 row.road, row.time, U32.to_f32 row.slides, row.credit, row.final]
+    out := parcel self the_times (numbers sheet)
   out := parcel self the_cues (numbers #[
     U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (me.wiper / rain.period),
     if state.radio then U32.to_f32 state.clip else -1.0,

@@ -35,7 +35,7 @@ import {
 } from "./drive/view";
 import { bounds, type Bounds, Frustum } from "./drive/frustum";
 import { Speaker } from "./drive/mixer";
-import { loadGuest, type Start } from "./guest";
+import { loadGuest, type Start, type Arrival } from "./guest";
 import ao from "./drive/shaders/ao.frag?raw";
 import blur from "./drive/shaders/blur.frag?raw";
 import common from "./drive/shaders/common.glsl?raw";
@@ -104,6 +104,7 @@ const SHEETS = 18;
 const IMPACTS = 19;
 const STREAMS = 20;
 const WORK_LIGHTS = 21;
+const TIMES = 22;
 const TUFT = 262;
 const PATCHES = 700;
 const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
@@ -2210,6 +2211,7 @@ export const startDrive: Start = async (
     "summary",
   ] as const;
   let panel = -1;
+  let arrivals = -1;
   let drill = 0;
   let selection = -1;
   let manual = false;
@@ -2219,6 +2221,8 @@ export const startDrive: Start = async (
   let head = new Float32Array(HEADER);
 
   function take(reply: Uint32Array<ArrayBuffer>): void {
+    let road = 0;
+    let standings: Arrival[] | undefined;
     ready = reply[0] !== 0;
     head = new Float32Array(reply.slice(0, HEADER).buffer);
     if (!ready) onProgress?.(0.2 + 0.47 * (head[1] ?? 0));
@@ -2244,10 +2248,29 @@ export const startDrive: Start = async (
       else if (kind === STREAMS) painter.loose("streams", body);
       else if (kind === IMPACTS) painter.loose("impacts", body);
       else if (kind === FILM) painter.loose("film", body);
-      else if (kind === CUES) {
+      else if (kind === TIMES) {
+        const sheet = new Float32Array(body.buffer, body.byteOffset, body.length);
+        road = sheet[0] ?? 0;
+        if (sheet.length > 1) {
+          standings = [];
+          for (let i = 1; i + 5 < sheet.length; i += 6)
+            standings.push({
+              car: sheet[i] ?? 0,
+              road: sheet[i + 1] ?? 0,
+              time: sheet[i + 2] ?? 0,
+              slides: sheet[i + 3] ?? 0,
+              credit: sheet[i + 4] ?? 0,
+              final: sheet[i + 5] ?? 0,
+            });
+        }
+      } else if (kind === CUES) {
         const cues = new Float32Array(body.buffer, body.byteOffset, body.length);
         painter.dashboard(cues);
+        // Announce a new arrival once, without reading the whole sheet
+        // every frame while competitors are still on the road.
+        const count = standings?.filter((row) => row.road > 0).length ?? -1;
         if (
+          arrivals !== count ||
           panel !== cues[13] ||
           drill !== cues[36] ||
           selection !== cues[10] ||
@@ -2255,6 +2278,7 @@ export const startDrive: Start = async (
           assisted !== (cues[20] === 1) ||
           cup !== (cues[30] === 1)
         ) {
+          arrivals = count;
           panel = cues[13] ?? 0;
           drill = cues[36] ?? 0;
           selection = cues[10] ?? 0;
@@ -2282,6 +2306,8 @@ export const startDrive: Start = async (
               ? {
                   result: {
                     place: cues[34] ?? 0,
+                    road,
+                    ...(standings ? { times: standings } : {}),
                     time: cues[35] ?? 0,
                     slides: cues[31] ?? 0,
                     credit: cues[32] ?? 0,

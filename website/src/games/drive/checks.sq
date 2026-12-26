@@ -14,6 +14,7 @@ import * as spray from "./spray"
 import * as sound from "./sound"
 import * as replay from "./replay"
 import * as timing from "./timing"
+import * as hud from "./hud"
 import { vec } from "./bits"
 
 func check_fleet (): Unit ! { test.Test } =>
@@ -1120,9 +1121,9 @@ func check_clock (): Unit ! { test.Test } =>
   let timed = timing.scored road before (@copy after) 500.0 12.0f64 0.04
   if timed.length >= 2:
     use test.near_f64 "personal finish instant" 0.000001f64 12.01f64 timed[0].run.finish
-    use test.eq "time without credit" 1u32 (timing.classification road timed 500.0 12.04f64)
+    use test.eq "time without credit" 1u32 (timing.rank (timing.classify road timed 500.0 12.04f64) 0 true)
     timed[1].run.bank := 1.0
-    use test.eq "later arrival wins on drift credit" 2u32 (timing.classification road timed 500.0 12.04f64)
+    use test.eq "later arrival wins on drift credit" 2u32 (timing.rank (timing.classify road timed 500.0 12.04f64) 0 true)
     timed[1].run.finish := 0.0f64
     timed[1].run.bank := 0.0
     timed[1].run.pending := 0.2
@@ -1136,10 +1137,49 @@ func check_clock (): Unit ! { test.Test } =>
   let late = motion.put road 149.0 (-1.25) 1.0 (fleet.cup fleet.golf)
   late.run.bank := 0.75
   late.gone := road.length - 1.0
-  use test.eq "chasing rival too slow" 1u32 (timing.classification road #[line,late] road.length 150.0f64)
+  let provisional = timing.classify road #[line,late] road.length 150.0f64
+  use test.eq "chasing rival too slow" 1u32 (timing.rank provisional 0 true)
+  use test.eq "no invented arrival" 0u32 (timing.rank provisional 1 true)
+  use test.holds "still running" (not (timing.complete provisional))
+  let sheet = timing.progress road (@copy provisional) 100
+  use test.holds "other car finishes" (timing.complete sheet)
+  use test.eq "finish order confirmed" 1u32 (timing.rank sheet 0 true)
+  let settled = timing.progress road (@copy sheet) 5
+  use test.eq "clock stops" sheet.clock settled.clock
   late.vx := 20.0 * sin late.yaw
   late.vz := 20.0 * cos late.yaw
-  use test.eq "chasing rival beats leader" 2u32 (timing.classification road #[line,late] road.length 150.0f64)
+  late.run.count := 2
+  let pass = timing.classify road #[line,late] road.length 150.0f64
+  use test.eq "chasing rival beats leader" 2u32 (timing.rank pass 0 true)
+  let rows = timing.rows pass
+  use test.eq "both drivers on sheet" 2u32 rows.length
+  if rows.length == 2:
+    use test.eq "Golf ahead" fleet.golf rows[0].id
+    use test.eq "came in second" 2u32 rows[0].road
+    use test.eq "two slides" 2u32 rows[0].slides
+    use test.near "time saved" 0.00002 rows[0].credit (rows[0].time - rows[0].final)
+    use test.holds "player row follows" (rows[1].player and not rows[0].player)
+    use test.eq "came in first" 1u32 rows[1].road
+    use test.eq "classified second" 2u32 rows[1].place
+  let tie = timing.classify road #[line,line] road.length 150.0f64
+  use test.eq "photo tie" 1u32 (timing.rank tie 0 true)
+  use test.eq "second car in a photo tie" 2u32 (timing.rank tie 1 true)
+  let just = @copy line
+  just.run.finish := 149.999999f64
+  let narrow = timing.classify road #[line,just] road.length 150.0f64
+  use test.eq "order before rounding" 2u32 (timing.rank narrow 0 false)
+  let shown = timing.rows provisional
+  use test.eq "all entrants listed" 2u32 shown.length
+  if shown.length == 2:
+    use test.eq "unfinished has no place" 0u32 shown[1].place
+    use test.eq "unfinished has no time" 0.0 shown[1].final
+  for (w,h) in #[(1280.0,720.0),(844.0,390.0),(390.0,844.0)]:
+    let s = min (w / 1050.0) (h / 720.0)
+    let y = h * 0.5 + 122.0 * s
+    use test.eq "retry button" 1u32 (hud.finish_pick w h (w * 0.5 - 147.0 * s) y)
+    use test.eq "standings button" 3u32 (hud.finish_pick w h (w * 0.5 + 7.5 * s) y)
+    use test.eq "replay button" 2u32 (hud.finish_pick w h (w * 0.5 + 154.5 * s) y)
+    use test.eq "no button in time sheet" 0u32 (hud.finish_pick w h (w * 0.5) (h * 0.5))
   use test.near_f64 "finish frame is immutable" 0.000001f64 0.0f64 late.run.finish
   return ()
 

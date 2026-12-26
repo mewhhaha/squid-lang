@@ -62,7 +62,13 @@ The red and green bars under the rev counter show brake and throttle
 travel. An amber (!) shows a handbrake application. The foot brake
 operates the rear stop lamps independently.
 
-At the finish, click Replay, press V or click the left stick to watch
+At the finish, press **C**, tap **Times** or use the upper face button
+to see all six cars. The amber row is yours. Drift Cup shows road
+position and time alongside the number of drifts, credit and final time.
+Factory shows the gap to the winner. Cars still driving have no time
+until they reach the line. Press C again to see your result.
+
+Click Replay, press V or click the left stick to watch
 your race. Press C to switch between the trackside broadcast, the
 driver's seat, two chase distances, DRIVER and SHOULDER. H hides the strip, R restarts the
 replay and V returns to the results. The touch pad has the same controls.
@@ -182,8 +188,11 @@ loses pending time. Repeating a stretch never earns credit twice.
 [timing.sq](timing.sq) records each individual crossing, subtracts banked
 time and ranks the field on corrected time. An unfinished rival can still
 win. Even including pending credit, each second of play adds at most
-0.88 s to the award. The simulation only has to keep running until the
-last threat finishes or its minimum possible time exceeds the player's.
+0.88 s to the award. Your position is certain once the last challenger
+finishes or its minimum possible time exceeds yours. A separate copy of
+the field then advances in short batches to time the remaining arrivals.
+The order uses the unrounded times. The finish camera and replay keep
+their own clocks.
 
 ### Factory
 
