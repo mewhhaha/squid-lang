@@ -334,6 +334,13 @@ cut. The three sun shadow maps blend by distance as well
 as coverage. A narrow strip of taller trees farther uphill can cast long
 shadows into the closest map even when their trunks are out of frame.
 
+Near the road each fir grows fluted roots, forked dead branches and
+snapped limbs. The lower bole takes on damp lichen. [plants.sq](plants.sq)
+keeps this detail separate from the crown. Each instance shares the
+orientation, lean and wind of its trunk. Coverage fades from 13.5 to
+17 metres in the main view and the first sun shadow map. Lighter
+devices use 8.5 to 11 metres and keep the simpler shadow.
+
 [bank.sq](bank.sq) builds eleven small viewing areas. Their banks stay
 clear of trees, rocks and stacks of timber. Boots and stakes rest on
 the actual triangles of the road strip. Waving arms and the sagging

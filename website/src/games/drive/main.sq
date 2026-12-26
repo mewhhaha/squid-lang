@@ -71,6 +71,9 @@ const valley: U32 = 256
 const peaks: U32 = 520
 const lake: U32 = 257
 const stands: U32 = 258
+const snags: U32 = 570
+const stubs: U32 = 594
+const stub_shade: U32 = 593
 const fir: U32 = 260
 const fir_card: U32 = 261
 const tuft: U32 = 262
@@ -232,6 +235,7 @@ func load (state: own State): (State, #[U32]) =>
     out := send_picture self 6 (pictures.signs ink)
   else if n == 5:
     out := send_shape self fir (plants.fir ())
+    out := send_shape self snags (plants.snags ())
     out := send_shape self twigs (plants.spray ())
     out := send_shape self cherry (plants.cherry ())
     out := send_shape self fir_card (plants.card ())
@@ -1037,11 +1041,13 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
       let shade = (if far < 30.0 then near_shadow else 0) | (if far < 68.0 then mid_shadow | mirrored | headlight else 0)
       out := draw self solid (crowds + i) no_herd no_model (shows | shade) 0 0 0.0
   out := self.extend cover
+  out := draw self tree snags stubs no_model seen 0 0 0.0
   out := draw self tree fir near_woods no_model seen 0 0 0.0
   out := draw self tree cherry near_cherries no_model seen 0 0 0.0
   if economy:
     out := draw self far_tree fir_card canopy no_model near_shadow 0 0 0.0
   else:
+    out := draw self tree snags stub_shade no_model near_shadow 0 0 0.0
     out := draw self tree fir canopy no_model near_shadow 0 0 0.0
     out := draw self tree cherry cherry_shade no_model near_shadow 0 0 0.0
   out := draw self far_tree fir_card high_woods no_model near_shadow 0 0 0.0
@@ -1073,6 +1079,8 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
 // may shade the road, and a tree in front can miss it entirely.
 func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy: Bool): #[U32] =>
   let visible: #[F32] = #[]
+  let knots: #[F32] = #[]
+  let casts: #[F32] = #[]
   let cherries: #[F32] = #[]
   let leaves: #[F32] = #[]
   let shade: #[F32] = #[]
@@ -1092,6 +1100,7 @@ func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy
       let word = at firs (i * 4 + 3)
       let h = floor (abs word) / 16.0
       let broad = word < 0.0
+      let detail = not broad and h >= 4.0 and distance2 < (if economy then 121.0 else 289.0)
       let r = h * (if broad then 0.51 else 0.31)
       let ball = foot + up_by (h * 0.48)
       if close and (not economy or distance2 < 289.0) and sees view ball (h * (if broad then 0.72 else 0.59)):
@@ -1099,14 +1108,20 @@ func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy
           cherries := self.extend #[foot.x, foot.y, foot.z, word]
         else:
           visible := self.extend #[foot.x, foot.y, foot.z, word]
+          if detail:
+            knots := self.extend #[foot.x, foot.y, foot.z, word]
       let offset = ball - centre
       if abs (across.dot offset) < 11.1 + r and abs (above.dot offset) < 11.1 + h * 0.56:
         if close and broad and not economy:
           leaves := self.extend #[foot.x, foot.y, foot.z, word]
         else if close:
           shade := self.extend #[foot.x, foot.y, foot.z, word]
+          if detail and not economy:
+            casts := self.extend #[foot.x, foot.y, foot.z, word]
         else:
           high := self.extend #[foot.x, foot.y, foot.z, word]
+  out := send_herd self stubs knots
+  out := send_herd self stub_shade casts
   out := send_herd self near_cherries cherries
   out := send_herd self cherry_shade leaves
   out := send_herd self high_woods high

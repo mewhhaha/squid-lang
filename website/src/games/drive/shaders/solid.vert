@@ -27,7 +27,7 @@ out vec3 face_local;
 out vec2 skin;
 out vec4 colour;
 flat out uvec4 made;
-#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+#if (!defined(OUTSIDE) && (defined(LEAF) || defined(FAR))) || (defined(SHADOW) && defined(LEAF))
 flat out float crown;
 #endif
 out vec4 now;
@@ -101,9 +101,21 @@ void main() {
   const float switch_at = 36.0;
   #endif
   float distance_xz = distance(stand.xz, eye.xz);
-  #if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+  #if (!defined(OUTSIDE) && (defined(LEAF) || defined(FAR))) || (defined(SHADOW) && defined(LEAF))
+  #ifdef SHADOW
+  crown = 0.0;
+  #else
   crown = smoothstep(0.78*switch_at,switch_at,distance_xz)
         * (1.0-smoothstep(164.0,190.0,distance_xz));
+  #endif
+  #ifdef LEAF
+  // The same stipple fades the extra wood and its shadow.
+  #ifdef LOW_COST
+  if (trait.z >= 4u) crown = smoothstep(8.5,11.0,distance_xz);
+  #else
+  if (trait.z >= 4u) crown = smoothstep(13.5,17.0,distance_xz);
+  #endif
+  #endif
   #endif
   #ifdef FAR
   float high = floor(abs(stand.w)) / 16.0;
@@ -153,6 +165,11 @@ void main() {
   // Some firs have lost their lowest whorls to shade. Let the crown
   // vary independently of the height and lean of the trunk.
   if (trait.z == 1u) p.y += (1.0 - p.y) * fract(seed * 8.67) * 0.31 * smoothstep(7.0, 16.0, high);
+  // Keep the forks attached while changing the length of each snag.
+  if (trait.z >= 4u) {
+    float growth = fract(41.3 * seed + 0.073 * float(trait.w));
+    p.xz *= trait.z == 4u ? 0.84 + growth*0.32 : 0.42 + growth*0.81;
+  }
   p.xz *= 0.75 + seed * 0.56;
   p.xz += p.y * vec2(fract(seed * 37.0) - 0.5, fract(seed * 103.0) - 0.5) * 0.058;
   #endif

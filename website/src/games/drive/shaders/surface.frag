@@ -5,7 +5,7 @@ in vec3 face_local;
 in vec2 skin;
 in vec4 colour;
 flat in uvec4 made;
-#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+#if (!defined(OUTSIDE) && (defined(LEAF) || defined(FAR))) || (defined(SHADOW) && defined(LEAF))
 flat in float crown;
 #endif
 in vec4 now;
@@ -510,13 +510,39 @@ void main() {
     s.n = bend(s.n, vec3(s.n.z,0.001,-s.n.x), bands.xy-0.5);
     s.rough = 0.59;
     s.open = (0.42+0.46*lighter) * (0.57+0.57*bands.b);
+  } else if (kind == 6u) {
+    s.tint = vec3(0.24,0.12,0.051)*(0.55+extra*0.61);
+    s.rough = 0.84;
+    s.open = 0.72;
   } else {
+    #ifndef CUT_ONLY
+    // Offset the grain from tree to tree. Wrap the same strips down
+    // each fluted root, then collect damp lichen on the upper surface.
+    float seed = colour.a;
     vec2 bark = vec2(skin.x, w.y * 0.49);
-    vec3 relief = material(bark, 5.0);
-    s.tint = albedo(bark, 4.0) * vec3(0.64, 0.77, 0.68);
+    if (kind == 4u) bark.y -= length(local.xz)*9.4;
+    if (kind == 5u) bark = skin+vec2(extra, w.y*0.81);
+    bark += vec2(seed,fract(7.5*seed));
+    vec3 relief = material(bark,5.0);
+    vec3 wood = albedo(bark,4.0);
+    s.tint = wood * mix(vec3(0.53,0.57,0.49), vec3(0.91,0.90,0.78), seed);
+    s.open = relief.b * (0.54 + 0.32 * smoothstep(0.0, 0.15, local.y));
+    s.rough = 0.54 - 0.09*weather.x;
+    float high = local.y;
+    if (kind == 4u || (kind == 0u && high < 0.20)) {
+      vec2 uv = (w.xz + w.y*vec2(0.36,-0.83))*1.12;
+      vec3 moss = albedo(uv,6.0);
+      vec3 bank = material(uv,7.0);
+      float stain = 0.70*bank.b + 0.49*relief.b + 0.35*s.n.y
+                   + 0.23*seed - 7.8*max(0.0,high-0.017);
+      float lichen = smoothstep(0.60,1.195,stain);
+      s.tint = mix(s.tint, moss*vec3(0.41,0.73,0.28),lichen);
+      s.open = mix(s.open,0.71*bank.b,lichen);
+      s.rough = mix(s.rough,0.72,lichen);
+      relief.xy = mix(relief.xy,bank.xy,lichen);
+    }
     s.n = bend(s.n, vec3(s.n.z, 0.001, -s.n.x), relief.xy - 0.5);
-    s.open = relief.b * (0.50 + 0.35 * smoothstep(0.0, 0.15, local.y));
-    s.rough = 0.59;
+    #endif
   }
 #elif defined(FAR)
   vec2 flip = vec2(colour.a > 0.5 ? 1.0 - skin.x : skin.x, skin.y);
@@ -857,8 +883,12 @@ void main() {
 
 // Complementary coverage through the overlap keeps both detail
 // levels from drawing a hard edge on a moving frame.
-#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+#if (!defined(OUTSIDE) && (defined(LEAF) || defined(FAR))) || (defined(SHADOW) && defined(LEAF))
+  #ifdef SHADOW
+  float choice = hash12(gl_FragCoord.xy);
+  #else
   float choice = hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0);
+  #endif
   #ifdef LEAF
   if (choice < crown) discard;
   #else

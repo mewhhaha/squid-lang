@@ -170,6 +170,7 @@ const meshes = new Set([
   256,
   ...Array.from({ length: 18 }, (_, i) => 552 + i),
   260,
+  570,
   261,
   262,
   263,
@@ -260,6 +261,18 @@ for (let batch = 0; batch < 64; batch++) {
               Math.abs(points[j + 2] - box.z) <= box.dz,
           );
           kinds.add((words[i + 4 + j + 7] >>> 16) & 255);
+        }
+        if (words[i + 2] === 570) {
+          assert.deepEqual(kinds, new Set([4, 5, 6]));
+          // Fluted roots extend below the bank. Every twig belongs
+          // to the bottom third of the trunk and fits the crown bounds.
+          let floor = 0;
+          for (let j = 0; j < points.length; j += 8) {
+            floor = Math.min(floor, points[j + 1]);
+            assert(points[j + 1] < 0.36);
+            assert(Math.hypot(points[j], points[j + 2]) < 0.16);
+          }
+          assert(floor < -0.035);
         }
         // The mountains need continuous land between the small near
         // tiles and the outer ridge, even where trees hide it.
@@ -387,6 +400,7 @@ const motor = connectProcess(new WebAssembly.Instance(game.module, {}), "motor",
 let matched = 0;
 function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60) {
   const skins = new Map();
+  const timber = new Map();
   const mirrored = new Set();
   let head, models, audio, instruments, lights, water, cues, condition, overlay, pressure, sheets;
   const compare = matched < 450;
@@ -399,6 +413,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       head = data.subarray(0, 40);
       for (let i = 40; i < reply.length; i += 2 + reply[i + 1]) {
         const parcel = data.subarray(i + 2, i + 2 + reply[i + 1]);
+        if (reply[i] === 3 && [593, 594, 598, 599].includes(reply[i + 2]))
+          timber.set(reply[i + 2], parcel);
         if (reply[i] === 3 && [595, 596, 599].includes(reply[i + 2])) {
           const sign = reply[i + 2] === 599 ? 1 : -1;
           for (let k = 4; k < parcel.length; k += 4) assert.equal(Math.sign(parcel[k]), sign);
@@ -413,6 +429,25 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           }
         }
         if (reply[i] === 4) {
+          // Roots and snapped branches must use each trunk's exact
+          // coordinates, scale, facing seed and per-pass visibility.
+          for (const [detail, base] of [
+            [594, 599],
+            [593, 598],
+          ]) {
+            const close = timber.get(detail),
+              trees = timber.get(base);
+            assert(close && trees);
+            const reach = economy ? 11 : 17;
+            let n = 1;
+            for (let k = 1; k < trees.length; k += 4) {
+              if (trees[k + 3] < 64 || (detail === 593 && economy)) continue;
+              const range = Math.hypot(trees[k] - head[4], trees[k + 2] - head[6]);
+              if (range >= reach) continue;
+              for (let j = 0; j < 4; j++) assert.equal(close[n++], trees[k + j]);
+            }
+            assert.equal(n, close.length);
+          }
           let crown = false,
             uphill = false;
           const bodies = new Set();
@@ -420,6 +455,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             const mesh = reply[i + 3 + j];
             const herd = reply[i + 4 + j];
             const passes = reply[i + 6 + j];
+            if (herd === 593 || herd === 594) {
+              assert.equal(mesh, 570);
+              assert.equal(passes, herd === 593 ? 2 : 1);
+              if (herd === 593) assert(!economy);
+            }
             if (herd === 595 || herd === 596) {
               assert.equal(mesh, 271);
               assert.equal(passes, herd === 595 ? 2 : 1);
