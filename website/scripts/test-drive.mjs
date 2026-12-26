@@ -256,6 +256,9 @@ const meshes = new Set([
   ...Array.from({ length: 6 }, (_, i) => 571 + i),
   577,
   578,
+  579,
+  580,
+  581,
   261,
   262,
   263,
@@ -1170,7 +1173,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 36 && cues.every(Number.isFinite));
+  assert(cues.length === 42 && cues.every(Number.isFinite));
   assert(cues[30] === 0 || cues[30] === 1);
   assert(Number.isInteger(cues[31]) && cues[31] >= 0);
   assert(cues[32] >= 0 && cues[33] >= 0);
@@ -1676,6 +1679,121 @@ assert.equal(coast.gear, 4);
 assert(Math.abs(coast.rpm - 650) < 1);
 assert.equal(coast.economyLights, "G------");
 assert(furrows > 0 && spraySheets > 0);
+
+function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0) {
+  let report;
+  game.step(
+    new Float32Array([1 / 30, buttons, pressed, 1280, 720, 0, 0, 0, 0, 1, x, y]),
+    (words) => {
+      const f = new Float32Array(words.buffer, words.byteOffset, words.length);
+      const boards = [];
+      let cues, poses, bulbs, material;
+      for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
+        const part = f.subarray(i + 2, i + 2 + words[i + 1]);
+        if (words[i] === 4) {
+          for (let j = 0; j < part.length; j += 8) {
+            const mesh = words[i + j + 3];
+            if (mesh >= 579 && mesh <= 581) boards.push(mesh);
+          }
+        }
+        if (words[i] === 5) poses = part;
+        if (words[i] === 11) bulbs = part;
+        if (words[i] === 12) cues = part;
+        if (words[i] === 14) material = part;
+      }
+      const lesson = cues[36];
+      assert.equal(cues.length, 42);
+      assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : 6));
+      assert.equal(bulbs.length, 96);
+      assert.equal(material.length, SHOES + 12);
+      assert.deepEqual(boards, lesson ? [578 + lesson] : []);
+      assert.equal(bulbs[2], poses[11]);
+      if (lesson) {
+        assert.equal(cues[30], 1);
+        for (let i = 1; i < 6; i++) assert(bulbs[4 * i + 1] < -8000);
+      }
+      assert(
+        cues.every(Number.isFinite) &&
+          poses.every(Number.isFinite) &&
+          material.every(Number.isFinite),
+      );
+      report = {
+        panel: cues[13],
+        cup: cues[30],
+        lesson,
+        credit: cues[32],
+        mask: cues[37],
+        grade: cues[38],
+        best: cues[39],
+        record: cues[41],
+        gone: material[51],
+        camera: f[28],
+      };
+    },
+  );
+  return report;
+}
+
+// Enter the lesson from a Factory grid. The course temporarily uses
+// the same Cup chassis and scoring as the race. Keep the vehicle count
+// dynamic while the lighting and material rows retain their fixed stride.
+function checkSchool() {
+  const showroom = frame(0, 1024);
+  const preset =
+    4096 |
+    (showroom.manual ? 1048576 : 0) |
+    (showroom.assisted ? 0 : 2097152) |
+    (showroom.cup ? 4194304 : 0);
+  assert(!frame(0, preset).cup);
+  assert.equal(schoolFrame(0, 0, 129, 583).panel, 6);
+  assert.equal(schoolFrame(0, 2).lesson, 2);
+  assert.equal(schoolFrame(0, 0, 879, 213).lesson, 3);
+  assert.equal(schoolFrame(0, 0, 364, 214).lesson, 1);
+  // Six periods of held keys. Enter on the gas, turn right, briefly
+  // lock the rear, countersteer left and unwind before the finish.
+  const plan = [
+    [4, 27],
+    [6, 43],
+    [18, 9],
+    [5, 10],
+    [6, 17],
+    [4, 100],
+  ];
+  let first = schoolFrame(4, 64);
+  assert.equal(first.panel, 1);
+  assert.equal(schoolFrame(4, 128).gone, first.gone);
+  let result;
+  let steps = 0;
+  for (const [keys, duration] of plan) {
+    for (let i = 0; i < duration && result?.panel !== 7; i++) {
+      result = schoolFrame(keys, steps++ === 0 ? 128 : 0);
+    }
+  }
+  assert.equal(result.panel, 7);
+  assert.equal(result.mask, 1);
+  assert.equal(result.grade, 3);
+  assert(result.credit > 0.8 && result.credit < 1.0);
+  assert.equal(result.record, 1);
+  // Replay from the result card, including a view of the driver.
+  let replay = schoolFrame(0, 0, 601, 553);
+  assert.equal(replay.panel, 4);
+  assert.equal(replay.gone, first.gone);
+  for (let i = 1; i < steps; i++) {
+    replay = schoolFrame(0, i <= 4 ? 32 : 0);
+    if (i === 4) assert.equal(replay.camera, -1);
+  }
+  assert.deepEqual(replay, result);
+  const retry = schoolFrame(0, 64);
+  assert.equal(retry.best, 3);
+  assert.equal(retry.record, 0);
+  assert.equal(retry.credit, 0);
+  assert.equal(retry.mask, 0);
+  assert.equal(schoolFrame(0, 1024).cup, 0);
+  assert.equal(schoolFrame(0, 8388608).best, 3);
+  assert.equal(schoolFrame(0, 0, 353, 551).panel, 0);
+}
+checkSchool();
+
 console.log(
-  "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
+  "ok    slow frames, frustum bounds, forest, crowds, garage, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
 );

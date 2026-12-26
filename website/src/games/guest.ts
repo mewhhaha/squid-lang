@@ -73,7 +73,16 @@ export type Session = {
   dispose(): void;
 };
 
-export type RoadPanel = "garage" | "race" | "demo" | "results" | "replay" | "finish";
+export type RoadPanel =
+  | "garage"
+  | "race"
+  | "demo"
+  | "results"
+  | "replay"
+  | "finish"
+  | "school"
+  | "review"
+  | "summary";
 
 export type RoadStatus = {
   panel: RoadPanel;
@@ -81,6 +90,7 @@ export type RoadStatus = {
   manual: boolean;
   assisted: boolean;
   cup: boolean;
+  school?: { lesson: number; grade: number; best: number; credit: number };
   result?: { place: number; time: number; slides: number; credit: number };
 };
 

@@ -186,6 +186,7 @@ const RAISE = 524288;
 const MANUAL = 1048576;
 const ASSISTS = 2097152;
 const CLASS = 4194304;
+const SCHOOL = 8388608;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -215,6 +216,7 @@ const KEYS: Record<string, number> = {
   KeyM: MANUAL,
   KeyT: ASSISTS,
   KeyB: CLASS,
+  KeyF: SCHOOL,
 };
 
 // --- Four by four matrices, column after column ---
@@ -1017,7 +1019,7 @@ class Painter {
 
   condition(words: Uint32Array): void {
     this.#condition.set(new Float32Array(words.buffer, words.byteOffset, words.length));
-    for (let car = 0; car < 6; car++) {
+    for (let car = 0; car < this.#models.length / POSE_STRIDE; car++) {
       this.#roadUp.set(roadNormal(this.#models, car, this.#condition), car * 6);
       this.#roadUp.set(roadNormal(this.#models, car, this.#condition, 1), car * 6 + 3);
     }
@@ -1987,7 +1989,7 @@ class Painter {
     gl.useProgram(bulbs.program);
     gl.bindVertexArray(this.#empty);
     gl.blendFunc(gl.ONE, gl.ONE);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 6 * 4);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, (this.#models.length / POSE_STRIDE) * 4);
     gl.disable(gl.BLEND);
 
     this.#bind("fresh", first(lit));
@@ -2134,8 +2136,19 @@ export const startDrive: Start = async (
     throw error;
   });
 
-  const panels = ["garage", "race", "demo", "results", "replay", "finish"] as const;
+  const panels = [
+    "garage",
+    "race",
+    "demo",
+    "results",
+    "replay",
+    "finish",
+    "school",
+    "review",
+    "summary",
+  ] as const;
   let panel = -1;
+  let drill = 0;
   let selection = -1;
   let manual = false;
   let assisted = true;
@@ -2174,12 +2187,14 @@ export const startDrive: Start = async (
         painter.dashboard(cues);
         if (
           panel !== cues[13] ||
+          drill !== cues[36] ||
           selection !== cues[10] ||
           manual !== (cues[16] === 1) ||
           assisted !== (cues[20] === 1) ||
           cup !== (cues[30] === 1)
         ) {
           panel = cues[13] ?? 0;
+          drill = cues[36] ?? 0;
           selection = cues[10] ?? 0;
           manual = cues[16] === 1;
           assisted = cues[20] === 1;
@@ -2191,6 +2206,16 @@ export const startDrive: Start = async (
             manual,
             assisted,
             cup,
+            ...(drill > 0
+              ? {
+                  school: {
+                    lesson: drill,
+                    grade: cues[38] ?? 0,
+                    best: cues[39] ?? 0,
+                    credit: cues[32] ?? 0,
+                  },
+                }
+              : {}),
             ...(status === "results" || status === "finish"
               ? {
                   result: {
@@ -2297,7 +2322,8 @@ export const startDrive: Start = async (
     const steady = Math.abs(stick) < 0.09 ? 0 : stick;
     const pressed = (index: number) => pad.buttons[index]?.pressed ?? false;
     let bits = 0;
-    if (pressed(0) || pressed(1)) bits |= 16;
+    if (pressed(0)) bits |= 16;
+    if (pressed(1)) bits |= panel === 0 ? SCHOOL : panel >= 6 ? 1024 : 16;
     if (pressed(3)) bits |= 32;
     if (pressed(2)) bits |= MANUAL;
     if (pressed(10)) bits |= 2048;

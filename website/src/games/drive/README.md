@@ -14,14 +14,44 @@ In Drift Cup the lowest race time after drift credit wins. The position
 shown while driving is your place on the road. Each class keeps separate
 best laps for each car during the session.
 
-For a first slide, turn into a medium bend, tap Space for about a third of a
-second and release. As the rear steps out, point the front wheels back
-towards the direction of travel. Aim for the green band and unwind as the
-car straightens. A shorter tap is often enough with the assists off.
-Try feeding the throttle back in earlier in a front-drive car to pull
-the nose towards the exit. In a rear-drive car, ease off if the tail
-keeps coming round. The steering keys have extra opposite lock during
-unaided slides. H hides the angle scale along with the rest of the overlay.
+## Drift School
+
+Press **F** in the garage, tap **Drift School** or **Drill**, or press
+the east face button (B on Xbox). Use left and right, 1–3 or a route
+diagram to choose a run. Enter, Space or the accelerator puts you on
+the road at speed. Each run uses the selected car's Cup setup. G or
+D-pad down takes you back to your previous class. R, Retry or Back
+on a controller restarts the exercise immediately.
+
+| Run        |   Start | Distance | Bends to catch           | Gold credit |
+| ---------- | ------: | -------: | ------------------------ | ----------: |
+| Sweeper    | 90 km/h |    145 m | Right                    |      0.55 s |
+| Switchback | 72 km/h |    245 m | Right, left              |      0.75 s |
+| Hairpin    | 90 km/h |    415 m | Right, left, tight right |      1.25 s |
+
+Turn in as you approach the paired amber boards. Tap Space or Slide
+for about a third of a second and release. As the rear steps out, point
+the front wheels back towards the direction of travel. On the first
+right, this means steering left. Aim for 17–30 degrees in the green
+band and unwind as the car straightens. Get straight before the
+chequered boards to bank the last slide.
+
+A shorter tap is often enough with the assists off. Try feeding the
+throttle back in earlier in a front-drive car to pull the nose towards
+the exit. In a rear-drive car, ease off if the tail keeps coming round.
+The steering keys have extra opposite lock during unaided slides.
+H hides the angle scale and coach along with the rest of the overlay.
+
+The [school](school.sq) uses the race's drift judge and timing beam.
+There are no rivals. Bronze requires a catch on each marked bend.
+For silver, stay on the gravel without hitting anything and save at
+least 0.25 s on the Sweeper, or link a pair of opposite turns on the
+other two runs. Gold adds the total credit target in the table.
+Each car keeps its best medal per run during the session. More credit
+breaks a tie, then the quicker finish. V replays a run from the results,
+with the same cameras, controls and steering display as a race.
+
+## Racing and replays
 
 You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
 the touch pads or a controller. Space locks the rear wheels. C cycles between

@@ -96,6 +96,7 @@ export const games: GameInfo[] = [
     source: "website/src/games/drive",
     keys: [
       ["← → or 1–6", "choose a car"],
+      ["F in the garage", "practise a drift, a transition or the hairpin from a rolling start"],
       ["B in the garage", "switch between Drift Cup and Factory"],
       [
         "← → in replay",
@@ -113,10 +114,10 @@ export const games: GameInfo[] = [
       ["H", "show or hide the race display"],
       ["N", "toggle the co-driver’s intercom"],
       ["P", "pause"],
-      ["R", "recover the car or restart the replay"],
+      ["R", "recover the car, retry an exercise or restart the replay"],
       [
         "Game controller",
-        "stick to steer, triggers for pedals, bumpers to shift, X for gearbox, Back for class in the garage, right stick click for assists and left stick click for replay",
+        "stick to steer, triggers for pedals, bumpers to shift, X for gearbox, Back for class and B for Drift School in the garage, right stick click for assists and left stick click for replay",
       ],
     ],
     move: [

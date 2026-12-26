@@ -6,6 +6,7 @@ import * as body from "./body"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
 import * as drift from "./drift"
+import * as school from "./school"
 import * as rack from "./rack"
 import * as rain from "./rain"
 import * as spray from "./spray"
@@ -1575,3 +1576,62 @@ func check_gaze (): Unit ! { test.Test } =>
   return ()
 
 io test_gaze (): test.Report => test.run check_gaze
+
+func check_school (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  for id in 1..school.count+1:
+    let course = school.course id
+    use test.holds "lesson stays on the stage" (course.from > 150.0 and course.to > course.from and course.to < road.length)
+    for bend in 0..id:
+      let entry = school.turn_in id bend
+      use test.holds "approach on the stage" (course.from < entry and entry < course.to)
+    for i in 0..fleet.count:
+      let setup = fleet.cup i
+      let car = school.rolling road course setup
+      use test.near "rolling start" 0.001 course.speed (car.speed * 3.6)
+      use test.near "no credited lead in" 0.001 car.gone car.run.farthest
+      use test.near "transponder" 0.001 (course.to - course.from) (school.gate course - car.gone)
+      use test.holds "legal gear" (car.gear > 0 and car.gear <= setup.gears and car.revs < setup.limit and car.gear == car.previous)
+      use test.near "no clutch slip" 0.002 car.revs (car.c.spin * fleet.ratio setup car.gear * 9.549297)
+      for wheel in #[car.a, car.b, car.c, car.d]:
+        use test.near "rolling tyre" 0.001 car.speed (wheel.spin * setup.radius)
+      let mark = school.finish (school.ready id) 2.0 10.0 school.blank
+      use test.holds "must catch every bend" (mark.mark.grade == 0 and not mark.record)
+  // Two catches in the same right hander are only one of the targets.
+  let run = school.ready 3
+  let a = school.rolling road (school.course 3) (fleet.cup 0)
+  a.run.pending := 0.30
+  a.run.direction := -1.0
+  a.run.chain := 1
+  let b = @copy a
+  b.run.count := 1
+  b.run.direction := 1.0
+  b.run.chain := 2
+  b.gone := 3090.0
+  run.entry := 3134.0
+  run := school.update self a b
+  use test.eq "direct switch awards old direction" 1u32 run.caught
+  use test.near "new entry after direct switch" 0.001 3240.0 run.entry
+  run.entry := 3190.0
+  run := school.update self a b
+  use test.eq "two in the same turn" 1u32 run.caught
+  let c = @copy b
+  c.run.count := 2
+  c.run.pending := 0.0
+  run := school.update self b c
+  use test.eq "missing the hairpin" 3u32 run.caught
+  run.entry := 3380.0
+  run := school.update self a b
+  use test.holds "all three targets" (school.complete run)
+  let silver = school.finish run 0.95 20.0 school.blank
+  use test.eq "caught a clean pair" 2u32 silver.mark.grade
+  let gold = school.finish run (school.credit 3) 21.0 silver.mark
+  use test.holds "more credit beats quicker road time" (gold.record and gold.mark.grade == 3)
+  use test.holds "same run cannot beat itself" (not school.better gold.mark gold.mark)
+  c.hit := true
+  run := school.update self b c
+  let bronze = school.finish run 1.8 19.0 silver.mark
+  use test.holds "a hit costs the clean-run medal" (bronze.mark.grade == 1 and not bronze.record)
+  return ()
+
+io test_school (): test.Report => test.run check_school
