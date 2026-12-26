@@ -116,7 +116,13 @@ The steering animation compresses the travel near full lock.
 for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms
 and individual fingers. The shifting hand opens on release and follows
 the lever on the appropriate side of the wheel. The arm stays extended
-between consecutive downshifts. Each side picks up mud according to the slip and
+between consecutive downshifts. Each car has its own spokes, horn pad and
+lettering in [cabin.sq](cabin.sq). These are interpretations of period
+designs fitted to a shared 350 mm rally wheel. The **601** keeps its
+column lever. The **Escort** spokes are drilled through, with light falling
+on the bevels as they turn.
+
+Each side picks up mud according to the slip and
 surface under its two tyres. Recovery retains that dirt. The models are
 built from dimensions and profiles in Squid. No manufacturer CAD, telemetry,
 dyno curves or factory handling validation was available.

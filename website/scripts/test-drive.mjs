@@ -102,7 +102,7 @@ const summits = Array.from({ length: 12 }, (_, i) => 520 + i);
 const ridge = new Map();
 const meshes = new Set([
   ...summits,
-  ...Array.from({ length: 6 }, (_, i) => 540 + i),
+  ...Array.from({ length: 12 }, (_, i) => 540 + i),
   256,
   259,
   260,
@@ -213,6 +213,10 @@ for (let batch = 0; batch < 64; batch++) {
           for (let j = 0; j < points.length; j += 8)
             if (words[i + 4 + j + 7] >>> 16 === 0xff04) covers++;
           assert.equal(covers > 0, words[i + 2] !== 540); // One flat window on the GT Apex.
+        }
+        if (words[i + 2] >= 546 && words[i + 2] <= 551) {
+          assert(kinds.has(7));
+          assert([...kinds].every((kind) => kind < 8));
         }
         // Steering geometry includes gloves, curled fingers, sleeves and the column shifter.
         if (words[i + 2] === 269) assert([8, 9, 10, 11].every((kind) => kinds.has(kind)));
