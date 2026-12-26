@@ -370,8 +370,27 @@ for (let batch = 0; batch < 64; batch++) {
           const outside = drum ? diameter + 20 : Math.hypot(diameter + 26, span);
           assert(Math.abs(extent - outside) < 0.001);
         }
-        // Steering geometry includes gloves, curled fingers, sleeves and the column shifter.
-        if (words[i + 2] === 269) assert([8, 9, 10, 11].every((kind) => kinds.has(kind)));
+        if (name === 269) {
+          // Palms, sleeves, fingers, column lever, straps and wrist tabs.
+          assert([8, 9, 10, 11, 12, 13].every((kind) => kinds.has(kind)));
+          const grips = new Set();
+          for (let j = 0; j < points.length; j += 8) {
+            const trait = words[i + 4 + j + 7];
+            const kind = (trait >>> 16) & 255;
+            if (kind !== 8 && kind !== 10) continue;
+            const x = points[j],
+              y = points[j + 1],
+              z = points[j + 2];
+            const r = Math.hypot(x, y);
+            const t = Math.max(0, Math.min(1, (Math.abs(y / r - 0.3) - 0.04) / 0.22));
+            const pad = 1 - t * t * (3 - 2 * t);
+            // At most half a millimetre of compression on the oval grip.
+            const distance = Math.hypot((r - 175 + 3 * pad) / (18.5 + 5 * pad), z / 21);
+            assert(distance > 0.9789);
+            if (distance <= 1.002) grips.add([Math.sign(x), kind, trait >>> 24].join("/"));
+          }
+          assert.equal(grips.size, 6); // Palm, thumb and fingers on each side.
+        }
         // A helmet, visor and moving controls in every exterior cabin.
         if (words[i + 2] >= 272 && words[i + 2] < 278) {
           assert([11, 12, 18, 19, 20, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));

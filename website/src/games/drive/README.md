@@ -135,7 +135,10 @@ accepts a continuous position. Neither control reads the racing line.
 The steering animation compresses the travel near full lock.
 [crew.sq](crew.sq) builds a helmeted driver and animated steering assembly
 for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms
-and individual fingers. The shifting hand opens on release and follows
+and individual fingers. Each grip follows the oval cross-section of the
+rim, including the thicker pads behind the spokes. The cuff, woven strap
+and embroidered tab curve around the same wrist. The shifting hand opens
+on release and follows
 the lever on the appropriate side of the wheel. The arm stays extended
 between consecutive downshifts. Each car has its own spokes, horn pad and
 lettering in [cabin.sq](cabin.sq). These are interpretations of period

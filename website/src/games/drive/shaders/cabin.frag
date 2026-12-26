@@ -150,19 +150,27 @@ void main() {
     if (kind == 8u) {
       seam = abs(u-0.18 + 0.04*sin(8.0*t));
       base = mix(base, red, smoothstep(0.15,0.19,u+0.04*sin(8.0*t)));
-      // Leather patches over knuckles, quick release wrist strap and piping.
-      if (t < 0.26) {
-        base = red * (0.50 + smoothstep(0.15,0.26,t)*0.28);
-        if (abs(t - 0.20)<0.013 || abs(t - 0.045)<0.012) base = ivory;
-        if (u < 0.105 && abs(t-0.126)<0.056) base = vec3(0.017);
-      } else {
-        vec2 mesh = fract(uv * vec2(38.0,20.0)) - 0.5;
-        if (dot(mesh,mesh)<0.034) base *= 0.31;
-        float mark = abs(uv.x - 0.48 - 0.31*(t-0.57));
-        if (t>0.46 && t<0.665 && mark<0.079 && abs(mark-0.028)>0.012)
-          base = mark < 0.027 ? red : ivory;
-        base *= 0.79+0.21*smoothstep(0.8,0.9,t);
-      }
+      // Perforated leather with a reinforced knuckle panel. Fade the
+      // punch pattern to its mean coverage once the holes are subpixel.
+      vec2 holes = uv * vec2(38.0,20.0);
+      vec2 footprint = fwidth(holes);
+      float diameter = min(0.52,0.5*max(footprint.x,footprint.y));
+      float dist = length(fract(holes) - 0.5);
+      float punch = 1.0-smoothstep(0.18-diameter,0.18+diameter,dist);
+      punch = mix(punch,0.102,smoothstep(0.16,0.48,diameter));
+      vec2 panelUV = vec2((uv.x-0.5)*1.25,t-0.58);
+      panelUV.y += panelUV.x*0.32;
+      vec2 q = abs(panelUV)-vec2(0.101,0.106);
+      float border = length(max(q,0.0))+min(0.0,max(q.x,q.y))-0.052;
+      float guard = 1.0-smoothstep(-0.005,0.004,border);
+      seam = min(seam,abs(border));
+      base = mix(base*(1.0-0.62*punch),vec3(0.018,0.016,0.019),guard);
+      float mark = abs(uv.x - 0.48 - 0.31*(t-0.57));
+      float trim = (1.0-smoothstep(0.075,0.080,mark)) * smoothstep(0.009,0.014,abs(mark-0.028));
+      trim *= (1.0-smoothstep(0.096,0.102,abs(t-0.56))) * guard;
+      base = mix(base,mark<0.028 ? red : ivory,trim);
+      weave += 0.38*guard - 0.29*punch*(1.0-guard);
+      base *= 0.79+0.21*smoothstep(0.8,0.9,t);
     } else if (kind == 9u) {
       seam = min(abs(u-0.24),abs(t-0.24));
       if (u<0.067 || abs(t-0.195)<0.035) base = red;
@@ -180,8 +188,13 @@ void main() {
         float edge = t - 0.35 + 0.095*cos(uv.x*2.0*PI);
         base = mix(red*0.68,base,smoothstep(-0.02,0.02,edge));
         if (abs(edge)<0.013) base = ivory*0.7;
-        float crease = abs(t - 0.676 + 0.058*sin(uv.x*2.0*PI));
-        base *= 0.66 + 0.34*smoothstep(0.0,0.027,crease);
+        float bend = t - 0.676 + 0.058*sin(uv.x*2.0*PI);
+        float crease = 1.0-smoothstep(0.0,0.039,abs(bend));
+        float folds = 1.0-smoothstep(0.0,0.027,abs(abs(bend)-0.055));
+        float worn = smoothstep(0.82,0.90,t) * (1.0-smoothstep(0.09,0.34,u));
+        base *= (1.0 - 0.27*crease - 0.21*folds - 0.34*worn) * (1.0+grit.r*0.37);
+        weave += 0.37*worn - 0.81*crease - 0.41*folds;
+        seam = min(seam,abs(edge-0.01));
       }
       base *= 0.45 + 0.47 * (1.0-smoothstep(0.12,0.34,u));
     }
@@ -191,6 +204,42 @@ void main() {
     thread *= smoothstep(0.24,0.36,abs(fract(t*27.0)-0.5));
     base += 0.19*ivory*thread;
     n = nap(n, weave*relief - ridge*0.46 + thread*0.34);
+  }
+
+  if (kind == 12u || kind == 13u) {
+    // Woven cuff, rolled piping and embroidered fastening tab.
+    bool tab = kind == 13u;
+    vec2 ends = min(skin,1.0-skin);
+    float edge = tab ? min(ends.x*2.15,ends.y) : ends.y;
+    float weave = textile(skin * (tab ? vec2(0.31,0.15) : vec2(1.25,0.21)),vec2(0,1));
+    float lip = 1.0-smoothstep(0.028,0.077,abs(edge-0.12));
+    float groove = 1.0-smoothstep(0.0,0.072,abs(edge-0.22));
+    float needle = ends.x*2.15 < ends.y && tab ? skin.y*10.0 : skin.x*(tab ? 25.0 : 89.0);
+    float thread = groove*smoothstep(0.09,0.24,abs(fract(needle)-0.5));
+    vec3 ivory = vec3(0.69,0.61,0.49);
+    float crest = 0.0;
+    if (tab) {
+      // Four glyphs on the same atlas as the steering pad.
+      const int letters[4] = int[](65,80,69,88);
+      vec2 at = vec2((skin.x-0.251-0.052*(skin.y-0.5))/0.148,1.0-(skin.y-0.082)/0.836);
+      float cell = float(letters[int(clamp(floor(at.x),0.0,3.0))] - 32);
+      vec2 grid = vec2(mod(cell,8.0), floor(cell/8.0));
+      vec2 uv = vec2(0.5+(fract(at.x)-0.5)*0.63,clamp(at.y,0.0,1.0));
+      float d = textureLod(materials,vec3((grid+uv)/8.0,13.0),0.0).r;
+      float blur = clamp(fwidth(d)*0.54,0.06,0.27);
+      if (at.x>=0.0 && at.x<4.0) crest = smoothstep(0.5-blur,0.5+blur,d);
+      float bar = abs(skin.x-0.184+0.086*(0.5-skin.y));
+      float accent = (1.0-smoothstep(0.016,0.029,bar))*smoothstep(0.24,0.28,ends.y);
+      base = mix(base,vec3(0.63,0.045,0.012),accent);
+      base = mix(base,ivory,crest);
+      base += vec3(0.018)*lip;
+      crest += accent;
+    } else {
+      base = mix(base,ivory*0.76,lip);
+    }
+    base *= (1.0 + weave*0.78 - 0.47*groove);
+    base += ivory*thread*(tab ? 0.15 : 0.31);
+    n = nap(n,0.38*lip - 0.40*groove + 0.34*thread + 0.64*weave + 0.34*crest);
   }
 
   if (kind == 7u) {
@@ -307,7 +356,7 @@ void main() {
     c += base * (0.72 + 0.36 * grit.x) * pow(1.0 - nv, 2.0);
     c += vec3(0.072,0.059,0.046) * open * smoothstep(0.12,0.83,n.y);
   }
-  if (kind >= 8u && kind <= 10u) {
+  if ((kind >= 8u && kind <= 10u) || kind == 12u || kind == 13u) {
     c += base * (0.22+0.3*grit.b) * (1.0 - nv);
     c *= 0.72 + 0.28 * smoothstep(0.0,0.85,n.y);
   }
