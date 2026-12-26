@@ -29,6 +29,32 @@ func bytes (k: U32) -> (own out: #[U8]): #[U8] =>
     return out
   return bytes (k - 1) out
 
+// More than 16 branches that each grow it.
+func many_branches (k: U32) -> (own out: #[U32]): #[U32] =>
+  if k == 0:
+    if k < 1: out := self.push 0
+    if k < 2: out := self.push 1
+    if k < 3: out := self.push 2
+    if k < 4: out := self.push 3
+    if k < 5: out := self.push 4
+    if k < 6: out := self.push 5
+    if k < 7: out := self.push 6
+    if k < 8: out := self.push 7
+    if k < 9: out := self.push 8
+    if k < 10: out := self.push 9
+    if k < 11: out := self.push 10
+    if k < 12: out := self.push 11
+    if k < 13: out := self.push 12
+    if k < 14: out := self.push 13
+    if k < 15: out := self.push 14
+    if k < 16: out := self.push 15
+    if k < 17: out := self.push 16
+    if k < 18: out := self.push 17
+    for i in 0..2:
+      out := self.push i
+    return out
+  return many_branches (k - 1) out
+
 @[test.suite]
 test "a recursive function grows its array in a loop":
   use test.eq "length at the end" 12u32 (at_the_end 7 #[2, 3]).length
@@ -37,3 +63,4 @@ test "a recursive function grows its array in a loop":
   use test.eq "the same values" #[2u32, 3, 0, 1, 2, 0, 1, 0] (each_level 3 #[2, 3])
   use test.eq "not in the tail" #[9u32, 0, 1, 2, 2, 3] (not_in_tail 3 #[9])
   use test.eq "bytes" 26u32 (bytes 7 #[2]).length
+  use test.eq "many branches" 21u32 (many_branches 7 #[2]).length

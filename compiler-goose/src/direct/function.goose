@@ -249,17 +249,6 @@ struct PackedF32x4 {
     vloc: u32 = 0,
     depth: u32 = 0,
 }
-struct WorkerR {
-    slot: u32 = 0xffffffff,
-    generation: u32 = 0,
-    base: u32 = 0,
-    length: u32 = 0,
-}
-struct WorkerM {
-    slot: u32 = 0xffffffff,
-    generation: u32 = 0,
-    entry: u32 = 0,
-}
 let known_closure_host_view: u8 = 4;
 
 // Statically known closure value within the current Wasm function (surviving
@@ -598,10 +587,10 @@ struct Fn {
     // Active specialized recursive worker state (never cleared by invalidateCheckedContainers).
     worker_spec: i64 = -1,
     worker_scc_idx: i64 = -1,
-    worker_r: WorkerR[16] = [WorkerR {}; 16],
-    worker_r_len: i64 = 0,
-    worker_m: WorkerM[16] = [WorkerM {}; 16],
-    worker_m_len: i64 = 0,
+    // The newest facts in `g.s.worker_facts`: arrays that this function got as a
+    // base and a length, and arrays that it got as an entry.
+    worker_r: i64 = -1,
+    worker_m: i64 = -1,
     // 1-level small-leaf peeling state inside a self-recursive worker.
     peel_active: bool = false,
     peel_d_idx: i64 = -1,
@@ -789,31 +778,32 @@ recursive fn branch(g: Generator&, f: Fn&, id: u32, is_if: bool) -> Val, Error {
     f.arms_falling = falling;
     return value, error;
 }
-fn findWorkerR(f: const Fn&, slot: u32, generation: u32) -> i64 {
-    var i = f.worker_r_len;
-    while i > 0 {
-        i -= 1;
-        if f.worker_r[i].slot == slot && f.worker_r[i].generation == generation { return i; }
+// The words of a worker's array are no slot and generation, so every value
+// that holds one must be known here.
+fn findWorkerFact(g: const Generator&, newest: i64, slot: u32, generation: u32) -> i64 {
+    var at = newest;
+    while at >= 0 {
+        let fact = g.s.worker_facts[at];
+        if fact.slot == slot && fact.generation == generation { return at; }
+        at = fact.next;
     }
     return -1;
 }
-fn recordWorkerR(f: Fn&, slot: u32, generation: u32, base: u32, length: u32) {
-    if findWorkerR(f, slot, generation) >= 0 || f.worker_r_len >= 16 { return; }
-    f.worker_r[f.worker_r_len] = WorkerR { slot, generation, base, length };
-    f.worker_r_len += 1;
+fn findWorkerR(g: const Generator&, f: const Fn&, slot: u32, generation: u32) -> i64 {
+    return findWorkerFact(g, f.worker_r, slot, generation);
 }
-fn findWorkerM(f: const Fn&, slot: u32, generation: u32) -> i64 {
-    var i = f.worker_m_len;
-    while i > 0 {
-        i -= 1;
-        if f.worker_m[i].slot == slot && f.worker_m[i].generation == generation { return i; }
-    }
-    return -1;
+fn recordWorkerR(g: Generator&, f: Fn&, slot: u32, generation: u32, base: u32, length: u32) {
+    if findWorkerR(g, f, slot, generation) >= 0 { return; }
+    g.s.worker_facts.push(emit::WorkerFact { slot: slot, generation: generation, base: base, length: length, next: f.worker_r });
+    f.worker_r = (g.s.worker_facts.len as i64) - 1;
 }
-fn recordWorkerM(f: Fn&, slot: u32, generation: u32, entry: u32) {
-    if findWorkerM(f, slot, generation) >= 0 || f.worker_m_len >= 16 { return; }
-    f.worker_m[f.worker_m_len] = WorkerM { slot, generation, entry };
-    f.worker_m_len += 1;
+fn findWorkerM(g: const Generator&, f: const Fn&, slot: u32, generation: u32) -> i64 {
+    return findWorkerFact(g, f.worker_m, slot, generation);
+}
+fn recordWorkerM(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32) {
+    if findWorkerM(g, f, slot, generation) >= 0 { return; }
+    g.s.worker_facts.push(emit::WorkerFact { slot: slot, generation: generation, entry: entry, next: f.worker_m });
+    f.worker_m = (g.s.worker_facts.len as i64) - 1;
 }
 fn consumeSkipFillNode(f: Fn&, id: u32) -> bool {
     if id == 0 || f.skip_fill_len == 0 { return false; }

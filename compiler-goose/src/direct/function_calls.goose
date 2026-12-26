@@ -4232,8 +4232,8 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 for at in 0..(direct.len as i64) {
                     let arg_v = g.s.vals[direct.start + at];
                     if tagOf(g, arg_v.ty) == wasmty::Tag.array &&
-                        (findWorkerR(f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0 ||
-                         findWorkerM(f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0) {
+                        (findWorkerR(g, f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0 ||
+                         findWorkerM(g, f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0) {
                         has_worker_arr_arg = true;
                         break;
                     }
@@ -5945,13 +5945,13 @@ fn propagateArrayFacts(g: const Generator&, f: Fn&, src: Val, dst: Val) {
     if cg >= 0 {
         recordCheckedGrow(f, d0, d1, f.checked_grows[cg].entry);
     }
-    let wr = findWorkerR(f, s0, s1);
+    let wr = findWorkerR(g, f, s0, s1);
     if wr >= 0 {
-        recordWorkerR(f, d0, d1, f.worker_r[wr].base, f.worker_r[wr].length);
+        recordWorkerR(g, f, d0, d1, g.s.worker_facts[wr].base, g.s.worker_facts[wr].length);
     }
-    let wm = findWorkerM(f, s0, s1);
+    let wm = findWorkerM(g, f, s0, s1);
     if wm >= 0 {
-        recordWorkerM(f, d0, d1, f.worker_m[wm].entry);
+        recordWorkerM(g, f, d0, d1, g.s.worker_facts[wm].entry);
     }
 }
 

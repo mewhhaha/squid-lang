@@ -54,8 +54,8 @@ fn resolveBoundLocal(g: Generator&, f: const Fn&, m: const Module&, node_id: u32
                 if da_i >= 0 {
                     return f.direct_arrays[da_i].len_local, true;
                 }
-                let worker = findWorkerR(f, w(g, hv, 0), w(g, hv, 1));
-                if worker >= 0 { return f.worker_r[worker].length, true; }
+                let worker = findWorkerR(g, f, w(g, hv, 0), w(g, hv, 1));
+                if worker >= 0 { return g.s.worker_facts[worker].length, true; }
                 let ca = findCheckedArray(f, w(g, hv, 0), w(g, hv, 1));
                 if ca >= 0 {
                     return f.checked_arrays[ca].length, true;
@@ -1177,10 +1177,10 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     if ca >= 0 { m_t_ca_ok[at] = true; m_t_ca_base[at] = f.checked_arrays[ca].base; m_t_ca_len[at] = f.checked_arrays[ca].length; }
                     let cg = findCheckedGrow(f, s0, s1);
                     if cg >= 0 { m_t_cg_ok[at] = true; m_t_cg_entry[at] = f.checked_grows[cg].entry; }
-                    let wr = findWorkerR(f, s0, s1);
-                    if wr >= 0 { m_t_wr_ok[at] = true; m_t_wr_base[at] = f.worker_r[wr].base; m_t_wr_len[at] = f.worker_r[wr].length; }
-                    let wm = findWorkerM(f, s0, s1);
-                    if wm >= 0 { m_t_wm_ok[at] = true; m_t_wm_entry[at] = f.worker_m[wm].entry; }
+                    let wr = findWorkerR(g, f, s0, s1);
+                    if wr >= 0 { m_t_wr_ok[at] = true; m_t_wr_base[at] = g.s.worker_facts[wr].base; m_t_wr_len[at] = g.s.worker_facts[wr].length; }
+                    let wm = findWorkerM(g, f, s0, s1);
+                    if wm >= 0 { m_t_wm_ok[at] = true; m_t_wm_entry[at] = g.s.worker_facts[wm].entry; }
                 }
             }
         }
@@ -1243,10 +1243,10 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                             if ca >= 0 { m_e_ca_ok[at] = true; m_e_ca_base[at] = f.checked_arrays[ca].base; m_e_ca_len[at] = f.checked_arrays[ca].length; }
                             let cg = findCheckedGrow(f, s0, s1);
                             if cg >= 0 { m_e_cg_ok[at] = true; m_e_cg_entry[at] = f.checked_grows[cg].entry; }
-                            let wr = findWorkerR(f, s0, s1);
-                            if wr >= 0 { m_e_wr_ok[at] = true; m_e_wr_base[at] = f.worker_r[wr].base; m_e_wr_len[at] = f.worker_r[wr].length; }
-                            let wm = findWorkerM(f, s0, s1);
-                            if wm >= 0 { m_e_wm_ok[at] = true; m_e_wm_entry[at] = f.worker_m[wm].entry; }
+                            let wr = findWorkerR(g, f, s0, s1);
+                            if wr >= 0 { m_e_wr_ok[at] = true; m_e_wr_base[at] = g.s.worker_facts[wr].base; m_e_wr_len[at] = g.s.worker_facts[wr].length; }
+                            let wm = findWorkerM(g, f, s0, s1);
+                            if wm >= 0 { m_e_wm_ok[at] = true; m_e_wm_entry[at] = g.s.worker_facts[wm].entry; }
                         }
                     }
                 }
@@ -1274,10 +1274,10 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         if ca >= 0 { m_e_ca_ok[at] = true; m_e_ca_base[at] = f.checked_arrays[ca].base; m_e_ca_len[at] = f.checked_arrays[ca].length; }
                         let cg = findCheckedGrow(f, s0, s1);
                         if cg >= 0 { m_e_cg_ok[at] = true; m_e_cg_entry[at] = f.checked_grows[cg].entry; }
-                        let wr = findWorkerR(f, s0, s1);
-                        if wr >= 0 { m_e_wr_ok[at] = true; m_e_wr_base[at] = f.worker_r[wr].base; m_e_wr_len[at] = f.worker_r[wr].length; }
-                        let wm = findWorkerM(f, s0, s1);
-                        if wm >= 0 { m_e_wm_ok[at] = true; m_e_wm_entry[at] = f.worker_m[wm].entry; }
+                        let wr = findWorkerR(g, f, s0, s1);
+                        if wr >= 0 { m_e_wr_ok[at] = true; m_e_wr_base[at] = g.s.worker_facts[wr].base; m_e_wr_len[at] = g.s.worker_facts[wr].length; }
+                        let wm = findWorkerM(g, f, s0, s1);
+                        if wm >= 0 { m_e_wm_ok[at] = true; m_e_wm_entry[at] = g.s.worker_facts[wm].entry; }
                     }
                 }
             }
@@ -1390,21 +1390,21 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                             recordCheckedGrow(f, s0, s1, m_t_cg_entry[at]);
                         }
                         if m_t_wr_ok[at] && m_e_wr_ok[at] && m_t_wr_base[at] == m_e_wr_base[at] && m_t_wr_len[at] == m_e_wr_len[at] {
-                            recordWorkerR(f, s0, s1, m_t_wr_base[at], m_t_wr_len[at]);
+                            recordWorkerR(g, f, s0, s1, m_t_wr_base[at], m_t_wr_len[at]);
                         }
                         if m_t_wm_ok[at] && m_e_wm_ok[at] && m_t_wm_entry[at] == m_e_wm_entry[at] {
-                            recordWorkerM(f, s0, s1, m_t_wm_entry[at]);
+                            recordWorkerM(g, f, s0, s1, m_t_wm_entry[at]);
                         }
                     } else if !then_diverges {
                         if m_t_ca_ok[at] { recordCheckedArray(f, s0, s1, m_t_ca_base[at], m_t_ca_len[at]); }
                         if m_t_cg_ok[at] { recordCheckedGrow(f, s0, s1, m_t_cg_entry[at]); }
-                        if m_t_wr_ok[at] { recordWorkerR(f, s0, s1, m_t_wr_base[at], m_t_wr_len[at]); }
-                        if m_t_wm_ok[at] { recordWorkerM(f, s0, s1, m_t_wm_entry[at]); }
+                        if m_t_wr_ok[at] { recordWorkerR(g, f, s0, s1, m_t_wr_base[at], m_t_wr_len[at]); }
+                        if m_t_wm_ok[at] { recordWorkerM(g, f, s0, s1, m_t_wm_entry[at]); }
                     } else if else_falls {
                         if m_e_ca_ok[at] { recordCheckedArray(f, s0, s1, m_e_ca_base[at], m_e_ca_len[at]); }
                         if m_e_cg_ok[at] { recordCheckedGrow(f, s0, s1, m_e_cg_entry[at]); }
-                        if m_e_wr_ok[at] { recordWorkerR(f, s0, s1, m_e_wr_base[at], m_e_wr_len[at]); }
-                        if m_e_wm_ok[at] { recordWorkerM(f, s0, s1, m_e_wm_entry[at]); }
+                        if m_e_wr_ok[at] { recordWorkerR(g, f, s0, s1, m_e_wr_base[at], m_e_wr_len[at]); }
+                        if m_e_wm_ok[at] { recordWorkerM(g, f, s0, s1, m_e_wm_entry[at]); }
                     }
                 }
                 var uo_ok = true;
@@ -6524,15 +6524,15 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                 if tok && eok && tagOf(g, tv.ty) == wasmty::Tag.array && tagOf(g, ev.ty) == wasmty::Tag.array {
                     let s0 = w(g, bound_val, 0);
                     let s1 = w(g, bound_val, 1);
-                    let wr_t = findWorkerR(f, w(g, tv, 0), w(g, tv, 1));
-                    let wr_e = findWorkerR(f, w(g, ev, 0), w(g, ev, 1));
-                    if wr_t >= 0 && wr_e >= 0 && f.worker_r[wr_t].base == f.worker_r[wr_e].base && f.worker_r[wr_t].length == f.worker_r[wr_e].length {
-                        recordWorkerR(f, s0, s1, f.worker_r[wr_t].base, f.worker_r[wr_t].length);
+                    let wr_t = findWorkerR(g, f, w(g, tv, 0), w(g, tv, 1));
+                    let wr_e = findWorkerR(g, f, w(g, ev, 0), w(g, ev, 1));
+                    if wr_t >= 0 && wr_e >= 0 && g.s.worker_facts[wr_t].base == g.s.worker_facts[wr_e].base && g.s.worker_facts[wr_t].length == g.s.worker_facts[wr_e].length {
+                        recordWorkerR(g, f, s0, s1, g.s.worker_facts[wr_t].base, g.s.worker_facts[wr_t].length);
                     }
-                    let wm_t = findWorkerM(f, w(g, tv, 0), w(g, tv, 1));
-                    let wm_e = findWorkerM(f, w(g, ev, 0), w(g, ev, 1));
-                    if wm_t >= 0 && wm_e >= 0 && f.worker_m[wm_t].entry == f.worker_m[wm_e].entry {
-                        recordWorkerM(f, s0, s1, f.worker_m[wm_t].entry);
+                    let wm_t = findWorkerM(g, f, w(g, tv, 0), w(g, tv, 1));
+                    let wm_e = findWorkerM(g, f, w(g, ev, 0), w(g, ev, 1));
+                    if wm_t >= 0 && wm_e >= 0 && g.s.worker_facts[wm_t].entry == g.s.worker_facts[wm_e].entry {
+                        recordWorkerM(g, f, s0, s1, g.s.worker_facts[wm_t].entry);
                     }
                 }
                 let tb = merge.then_binding;
@@ -7725,15 +7725,15 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if tok && eok && tagOf(g, tv.ty) == wasmty::Tag.array && tagOf(g, ev.ty) == wasmty::Tag.array {
                     let s0 = w(g, slot.value, 0);
                     let s1 = w(g, slot.value, 1);
-                    let wr_t = findWorkerR(f, w(g, tv, 0), w(g, tv, 1));
-                    let wr_e = findWorkerR(f, w(g, ev, 0), w(g, ev, 1));
-                    if wr_t >= 0 && wr_e >= 0 && f.worker_r[wr_t].base == f.worker_r[wr_e].base && f.worker_r[wr_t].length == f.worker_r[wr_e].length {
-                        recordWorkerR(f, s0, s1, f.worker_r[wr_t].base, f.worker_r[wr_t].length);
+                    let wr_t = findWorkerR(g, f, w(g, tv, 0), w(g, tv, 1));
+                    let wr_e = findWorkerR(g, f, w(g, ev, 0), w(g, ev, 1));
+                    if wr_t >= 0 && wr_e >= 0 && g.s.worker_facts[wr_t].base == g.s.worker_facts[wr_e].base && g.s.worker_facts[wr_t].length == g.s.worker_facts[wr_e].length {
+                        recordWorkerR(g, f, s0, s1, g.s.worker_facts[wr_t].base, g.s.worker_facts[wr_t].length);
                     }
-                    let wm_t = findWorkerM(f, w(g, tv, 0), w(g, tv, 1));
-                    let wm_e = findWorkerM(f, w(g, ev, 0), w(g, ev, 1));
-                    if wm_t >= 0 && wm_e >= 0 && f.worker_m[wm_t].entry == f.worker_m[wm_e].entry {
-                        recordWorkerM(f, s0, s1, f.worker_m[wm_t].entry);
+                    let wm_t = findWorkerM(g, f, w(g, tv, 0), w(g, tv, 1));
+                    let wm_e = findWorkerM(g, f, w(g, ev, 0), w(g, ev, 1));
+                    if wm_t >= 0 && wm_e >= 0 && g.s.worker_facts[wm_t].entry == g.s.worker_facts[wm_e].entry {
+                        recordWorkerM(g, f, s0, s1, g.s.worker_facts[wm_t].entry);
                     }
                 }
                 let tb = merge.then_binding;
@@ -11456,7 +11456,7 @@ fn matchWideByteSpanRead(
     if av_tag == wasmty::Tag.array {
         // A zero-trip range does not validate either array. Use only a dominating receipt.
         if findDirectArrayBySlot(f, w(g, av, 0)) >= 0 { return false; }
-        if findWorkerR(f, w(g, av, 0), w(g, av, 1)) < 0 && findCheckedArray(f, w(g, av, 0), w(g, av, 1)) < 0 { return false; }
+        if findWorkerR(g, f, w(g, av, 0), w(g, av, 1)) < 0 && findCheckedArray(f, w(g, av, 0), w(g, av, 1)) < 0 { return false; }
         let bl, ll = ensureCheckedArray(g, f, av);
         base_loc = bl;
         len_loc = ll;
@@ -11471,7 +11471,7 @@ fn matchWideByteSpanRead(
             let vslot = w(g, av, 0);
             let vgen = w(g, av, 1);
             if findDirectArrayBySlot(f, vslot) >= 0 { return false; }
-            if findWorkerR(f, vslot, vgen) < 0 && findCheckedArray(f, vslot, vgen) < 0 { return false; }
+            if findWorkerR(g, f, vslot, vgen) < 0 && findCheckedArray(f, vslot, vgen) < 0 { return false; }
             let bl = tryHoistViewBase(g, f, vslot, vgen, w(g, av, 2), w(g, av, 3), 1, false);
             if bl == 0xffffffff { return false; }
             base_loc = bl;
@@ -11948,7 +11948,7 @@ recursive fn tryEmitSingleAppendLoop(
         let sl = w(g, iv, 0);
         let gen = w(g, iv, 1);
         let checked = findCheckedGrow(f, sl, gen);
-        let worker = findWorkerM(f, sl, gen);
+        let worker = findWorkerM(g, f, sl, gen);
         if checked < 0 && worker < 0 { continue; }
         if packed {
             if worker >= 0 || holdsContainer(g, elem_ty, 0) { continue; }
@@ -11956,7 +11956,7 @@ recursive fn tryEmitSingleAppendLoop(
             if err != Error.none || plan.mode != PACKED_SOA { continue; }
             columns = plan;
         }
-        entry = if worker >= 0 { f.worker_m[worker].entry } else { f.checked_grows[checked].entry };
+        entry = if worker >= 0 { g.s.worker_facts[worker].entry } else { f.checked_grows[checked].entry };
         target_ci = ci;
         target_step = if packed { 1 } else { step };
         target_val = iv;
@@ -21352,8 +21352,8 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let ctag = tagOf(g, value.ty);
             var in_place = false;
             if !held && isMutableOwnerTag(ctag) {
-                if findWorkerR(f, w(g, value, 0), w(g, value, 1)) >= 0 ||
-                    findWorkerM(f, w(g, value, 0), w(g, value, 1)) >= 0 {
+                if findWorkerR(g, f, w(g, value, 0), w(g, value, 1)) >= 0 ||
+                    findWorkerM(g, f, w(g, value, 0), w(g, value, 1)) >= 0 {
                     in_place = true;
                 } else {
                     var cbudget: i64 = 8192;
@@ -21636,7 +21636,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let s0 = w(g, iv, 0);
             if findDirectArrayBySlot(f, s0) >= 0 { continue; }
             let s1 = w(g, iv, 1);
-            if findWorkerM(f, s0, s1) >= 0 || findWorkerR(f, s0, s1) >= 0 { continue; }
+            if findWorkerM(g, f, s0, s1) >= 0 || findWorkerR(g, f, s0, s1) >= 0 { continue; }
             if !body_no_resize && (!selective_resize || bindingResizedInLoop(m, id, carry.iteration, resized_bindings, resized_len)) {
                 if findCheckedGrow(f, s0, s1) < 0 {
                     let _ = ensureCheckedGrow(g, f, iv);
@@ -21673,7 +21673,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                     if hasWord(g, iv, s0) || hasWord(g, iv, s1) { is_mut_carry = true; break; }
                 }
                 if is_mut_carry { continue; }
-                if findWorkerR(f, s0, s1) >= 0 || findCheckedArray(f, s0, s1) >= 0 { continue; }
+                if findWorkerR(g, f, s0, s1) >= 0 || findCheckedArray(f, s0, s1) >= 0 { continue; }
                 let _, _ = ensureCheckedArray(g, f, rv);
             }
         }
@@ -21956,7 +21956,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let owner, found = bindGet(g, f, binding);
             if !found || !isMutableOwnerTag(tagOf(g, owner.ty)) { continue; }
             // A worker gets the base and length of an array that it only reads.
-            if findWorkerR(f, w(g, owner, 0), w(g, owner, 1)) >= 0 { continue; }
+            if findWorkerR(g, f, w(g, owner, 0), w(g, owner, 1)) >= 0 { continue; }
             if findDirectArray(f, binding) >= 0 || findDirectArrayBySlot(f, w(g, owner, 0)) >= 0 { continue; }
             let _ = ensureCheckedGrow(g, f, owner);
         }

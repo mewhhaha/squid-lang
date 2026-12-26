@@ -1096,20 +1096,20 @@ fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
         return f.direct_arrays[da_idx].base, f.direct_arrays[da_idx].len_local;
     }
     let generation = w(g, container, 1);
-    let wr = findWorkerR(f, slot, generation);
+    let wr = findWorkerR(g, f, slot, generation);
     if wr >= 0 {
-        return f.worker_r[wr].base, f.worker_r[wr].length;
+        return g.s.worker_facts[wr].base, g.s.worker_facts[wr].length;
     }
     let cached = findCheckedArray(f, slot, generation);
     if cached >= 0 {
         let entry = f.checked_arrays[cached];
         return entry.base, entry.length;
     }
-    let wm = findWorkerM(f, slot, generation);
+    let wm = findWorkerM(g, f, slot, generation);
     let cg = if wm >= 0 { -1 } else { findCheckedGrow(f, slot, generation) };
     var entry: u32 = 0;
     if wm >= 0 {
-        entry = f.worker_m[wm].entry;
+        entry = g.s.worker_facts[wm].entry;
         lget(g, entry);
     } else if cg >= 0 {
         entry = f.checked_grows[cg].entry;
@@ -1293,8 +1293,8 @@ fn createUninit(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, u32
 fn ensureCheckedGrow(g: Generator&, f: Fn&, container: Val) -> u32 {
     let slot = w(g, container, 0);
     let generation = w(g, container, 1);
-    let wm = findWorkerM(f, slot, generation);
-    if wm >= 0 { return f.worker_m[wm].entry; }
+    let wm = findWorkerM(g, f, slot, generation);
+    if wm >= 0 { return g.s.worker_facts[wm].entry; }
     let cached = findCheckedGrow(f, slot, generation);
     if cached >= 0 { return f.checked_grows[cached].entry; }
     let entry = local32(g, f);
@@ -3045,7 +3045,7 @@ fn emitRodataRead(g: Generator&, f: Fn&, rd: emit::RodataEntry, idx_node: u32, i
 // has the array's entry where others have a slot and a generation.
 fn growArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_len: u32, need: u32, cap: u32, step: u32) {
     let rt = g.runtime_();
-    if findWorkerM(f, w(g, dst, 0), w(g, dst, 1)) >= 0 {
+    if findWorkerM(g, f, w(g, dst, 0), w(g, dst, 1)) >= 0 {
         // Only fork-free code can use a worker. push_grow never
         // consults the slot for that runtime.
         i32Const(g, 0);
@@ -3068,7 +3068,7 @@ fn growArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_len:
 // the checked entry instead of a (slot, generation) pair.
 fn reserveArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_len: u32, step: u32) {
     let fast = entry != 0xffffffff;
-    let worker = fast && findWorkerM(f, w(g, dst, 0), w(g, dst, 1)) >= 0;
+    let worker = fast && findWorkerM(g, f, w(g, dst, 0), w(g, dst, 1)) >= 0;
     var need: u32 = 0;
     var cap: u32 = 0;
     var grow: u32 = 0;
@@ -5253,7 +5253,7 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
             close(g, f);
         }
     } else if !mayFork(g, f) && step > 0 && step <= 65536 && ctag == wasmty::Tag.array {
-        let wm = findWorkerM(f, w(g, container, 0), w(g, container, 1));
+        let wm = findWorkerM(g, f, w(g, container, 0), w(g, container, 1));
         let entry = ensureCheckedGrow(g, f, container);
         let len = local32(g, f);
         let next_len = local32(g, f);
