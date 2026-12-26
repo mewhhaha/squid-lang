@@ -1,0 +1,20 @@
+// `get` of an array of large records, and `unwrap_or` of what it gives, move ten words out of a call each time.
+
+type Part is data = $Part { kind: U32, flags: U32, parent: U32, name: U32, type_node: U32, first: U32, last: U32, start: U32, end: U32 }
+
+let nothing = $Part { kind: 0, flags: 0, parent: 0, name: 0, type_node: 0, first: 0, last: 0, start: 0, end: 0 }
+
+func part (parts: #[Part]) -> (at: U32): Part => parts.get at |> Maybe.unwrap_or nothing
+func kind_of (parts: #[Part]) -> (at: U32): U32 => (part parts at).kind
+func parent_kind (parts: #[Part]) -> (at: U32): U32 => kind_of parts (part parts at).parent
+
+func measure (parts: #[Part]) -> (at: U32): U32 =>
+  let one = part parts at
+  let width = one.end - one.start
+  let kinds = kind_of parts at * 100 + parent_kind parts at * 10 + parent_kind parts (at + 1)
+  if let $Just last = parts.get one.last: return kinds + width + last.name
+  return kinds + width
+
+io measured (n: U32): U32 =>
+  let parts = #[$Part { kind: at + 1, flags: 0, parent: at / 2, name: at * 1000, type_node: 0, first: 0, last: at + 2, start: at, end: at * 3 } | at <- 0 .. 6]
+  return measure parts n
