@@ -641,7 +641,9 @@ io noop (): Unit => ()
 class Performance(unittest.TestCase):
     fixture = Path(__file__).with_name("performance.sq")
     codes = {"BORROWED_ARRAY_COPY", "FULL_SLICE_READ", "LOOP_ARRAY_COPY", "SLICE_TRAVERSAL",
-             "REPEATED_ARRAY_SCAN"}
+             "REPEATED_ARRAY_SCAN", "VIEW_MATERIALIZATION", "ARRAY_FILL_SIZE", "CONCAT_LENGTH",
+             "IDENTITY_ARRAY_BUILD", "RANGE_MATERIALIZATION", "ITER_COUNT_LENGTH",
+             "DUPLICATE_ARRAY_SCAN", "LOOP_CONCAT_APPEND"}
 
     def findings(self, path, *args):
         return [d for d in json.loads(cli("lint", "--json", *args, path))
@@ -670,6 +672,221 @@ class Performance(unittest.TestCase):
             self.assertFalse(any(d["code"] in self.codes for d in json.loads(cli("lint", "--no-performance", "--json", path))))
             self.assertIn("hint [LOOP_ARRAY_COPY]", cli("lint", path))
             cli("check", path)
+
+    def test_materialization_locations_and_controls(self):
+        fixture = self.fixture.with_name("materialization.sq")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / fixture.name
+            data = fixture.read_bytes()
+            path.write_bytes(data)
+            result = self.findings(path, "--deny-warnings")
+            self.assertEqual([(d["line"], d["col"], d["code"], data[d["start"]:d["end"]])
+                              for d in result], [
+                (7, 12, "VIEW_MATERIALIZATION", b"xs.to_array"),
+                (17, 38, "VIEW_MATERIALIZATION", b"View.to_array xs"),
+                (19, 36, "ITER_COUNT_LENGTH", b"xs |> iter.count"),
+                (20, 34, "VIEW_MATERIALIZATION", b"(&xs[..]).to_array"),
+                (21, 61, "BORROWED_ARRAY_COPY", b"xs.clone"),
+                (23, 36, "IDENTITY_ARRAY_BUILD", b"iter.collect_array xs"),
+                (24, 37, "ITER_COUNT_LENGTH", b"iter.count xs"),
+                (26, 39, "CONCAT_LENGTH", b"(xs.concat xs).length"),
+                (31, 12, "IDENTITY_ARRAY_BUILD", b"#[item | item <- xs]"),
+                (43, 12, "RANGE_MATERIALIZATION", b"#[x | x <- 0..n]"),
+                (53, 33, "ITER_COUNT_LENGTH", b"iter.count (0..n)"),
+                (54, 31, "ARRAY_FILL_SIZE", b"(Array.create n 7u32).length"),
+                (56, 33, "ARRAY_FILL_SIZE", b"(Array.create n 0u8).is_empty"),
+                (62, 12, "LOOP_CONCAT_APPEND", b"self.concat #[x]"),
+                (74, 21, "REPEATED_ARRAY_SCAN", b"array.sum &xs[..]"),
+                (84, 50, "DUPLICATE_ARRAY_SCAN", b"iter.sum xs"),
+            ])
+            self.assertTrue(all(d["severity"] == "hint" and "trap" in d["message"] for d in result))
+            self.assertEqual(result, self.findings(path, "--simplify"))
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(self.findings(path, "--no-performance"), [])
+            cli("check", path)
+            cli("fmt", "--check", path)
+
+    def test_materialization_counterexamples(self):
+        src = """import * as iter from "std/iter"
+import * as array from "std/array"
+
+io moving (xs: own #[U32]): U32 => xs.clone.length
+io escaped (xs: &[U32]): #[U32] => xs.to_array
+io mutate (xs: &[U32]): U32 =>
+  let ys = xs.to_array
+  if ys.length == 0: return 0
+  ys[0] := 42
+  return ys[0]
+
+io filtered (xs: #[U32]): U32 => iter.count (iter.filter (>= 4) xs)
+io pipeline (xs: #[U32]): U32 => iter.take 2 xs |> iter.count
+io subset (xs: #[U32]): U32 => iter.count &xs[..]
+io changed (xs: #[U32]): U32 => #[x + 1 | x <- xs].length
+io guarded (xs: #[U32]): U32 => #[x | x <- xs, if x > 0].length
+io partial (n: U32): U32 => iter.count (1..n)
+io computed (n: U32): U32 => iter.count (0..(n + 1))
+io distinct (xs: #[U32]): U32 => iter.sum xs + iter.product xs
+io already_cached (xs: #[U32]): U32 =>
+  let s = array.sum &xs[..]
+  return s + s
+io different (xs: #[U32]): U32 =>
+  if xs.length == 0: return 0
+  return array.sum &xs[..] + array.sum &xs[1..]
+
+io nonliteral (n: U32): U32 => (Array.create n n).length
+io trap (n: U32): U32 => (Array.create n (123u32 / n)).length
+io scalar_read (n: U32): U32 =>
+  if n == 0: return 0
+  return (Array.create n 7u32)[0]
+
+io more_than_one (xs: #[U32]): #[U32] =>
+  let buf: #[U32] = #[]
+  for x in xs:
+    buf := self.concat #[x, x]
+  return buf
+
+io prepend (xs: #[U32]): #[U32] =>
+  let buf: #[U32] = #[]
+  for x in xs:
+    buf := @array.concat #[x] self
+  return buf
+
+io parallel (xs: #[U32]): U32 =>
+  let items = @par_spark #[i | i <- 0..xs.length]
+  return items.length + iter.count xs
+io dead (n: U32): U32 =>
+  if false: return (Array.create n 0u8).length
+  return n
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "main.sq"
+            path.write_text(src)
+            cli("build", "--no-cache", path, root / "negatives.wasm")
+            self.assertEqual(self.findings(path), [])
+            # Deliberately similar names and costs in a different module.
+            (root / "custom.sq").write_text("""pub func count (xs: #[U32]): U32 =>
+  let total = 0u32
+  for x in xs:
+    if x > 10: total := self + 1
+  return total
+pub func sum (xs: #[U32]): U32 =>
+  let total = 0u32
+  for x in xs:
+    total := self + x * 2
+  return total
+pub func collect_array (xs: #[U32]): #[U32] => @copy xs
+""")
+            path.write_text("""import * as iter from "./custom"
+io foreign_count (xs: #[U32]): U32 => iter.count xs
+io foreign_scan (xs: #[U32]): U32 => iter.sum xs + iter.sum xs
+io foreign_build (xs: #[U32]): U32 => (iter.collect_array xs).length
+""")
+            cli("build", "--no-cache", path, root / "custom.wasm")
+            self.assertEqual(self.findings(path), [])
+
+    def test_materialization_in_compiler_fixture(self):
+        fixtures = ROOT / "compiler-goose/tests/fixtures"
+        path = fixtures / "buffer_access.sq"
+        item, = self.findings(path)
+        self.assertEqual(item["code"], "ARRAY_FILL_SIZE")
+        self.assertEqual(path.read_bytes()[item["start"]:item["end"]],
+                         b"(@array.fill (1 + (i & 1)) 0u8).length")
+        self.assertIn("inside a loop", item["message"])
+        self.assertEqual(self.findings(fixtures / "stream_methods/main.sq"), [])
+
+    def test_unsaved_hints_without_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            direct = "io size (xs: &[U32]): U32 => xs.length\n"
+            path.write_text(direct)
+            src = direct.replace("xs.length", "xs.to_array.length")
+            replies = editor_session({path.as_uri(): src}, {
+                "probe": ("diagnostic", 0, 0, {"identifier": "squid-performance"}),
+                "fix": ("codeAction", 0, 30, {"context": {"only": ["quickfix", "source.fixAll"]},
+                        "range": {"start": {"line": 0, "character": 0},
+                                  "end": {"line": 0, "character": 48}}}),
+            })
+            item, = replies["probe"]["items"]
+            self.assertEqual(item["code"], "VIEW_MATERIALIZATION")
+            self.assertEqual(item["range"]["start"]["character"], src.index("xs.to_array"))
+            self.assertEqual(item["severity"], 4)
+            self.assertEqual(replies["fix"], [])
+            self.assertEqual(path.read_text(), direct)
+            self.assertEqual(self.findings(path), [])
+
+    def test_materialization_manual_recheck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            src = ("import * as seq from \"std/iter\"\n"
+                   "io check (xs: #[U32]): U32 =>\n"
+                   "  return seq.count xs + (Array.create xs.length 0u32).length\n")
+            path.write_text(src)
+            self.assertEqual([d["code"] for d in self.findings(path)],
+                             ["ITER_COUNT_LENGTH", "ARRAY_FILL_SIZE"])
+            args = ["[]", "[1]", "[7,11,13]"]
+            outputs = [cli("run", path, "check", arg) for arg in args]
+            path.write_text(src.replace("seq.count xs", "xs.length")
+                            .replace("(Array.create xs.length 0u32).length", "xs.length"))
+            cli("check", path)
+            self.assertEqual(self.findings(path), [])
+            self.assertEqual(outputs, [cli("run", path, "check", arg) for arg in args])
+
+    def test_explicit_views_and_reductions(self):
+        src = """import * as it from "std/iter"
+import * as lib from "std/array"
+io tail (xs: #[U32]): U32 =>
+  if xs.length == 0: return 0
+  let total = 0u32
+  for x in (&xs[1..]).to_array:
+    total := self + x
+  return total
+io size (xs: #[U32]): U32 => (Array.collect xs).length
+io array_copy (xs: #[U32]): U32 => (Array.clone xs).length
+io full (xs: #[U32]): U32 => (Array.slice xs 0 xs.length).length
+io repeated (xs: #[U32]): U32 => lib.sum &xs[..] - lib.sum &xs[..]
+io count (n: U32): U32 => (0..n) |> it.count
+io product (xs: #[U32]): U32 =>
+  let total = 0u32
+  for x in xs:
+    total := self + it.product xs + x
+  return total
+io append (xs: #[U32]): #[U32] =>
+  let buf: #[U32] = #[]
+  for x in xs:
+    buf := @array.concat self #[x]
+  return buf
+io doubled (xs: #[U32]): U32 => (@array.concat xs xs).length
+io fixed (): U32 => (@array.fill 1024 0u32).length
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            results = self.findings(path)
+            self.assertEqual([d["code"] for d in results], [
+                "VIEW_MATERIALIZATION", "IDENTITY_ARRAY_BUILD", "BORROWED_ARRAY_COPY",
+                "FULL_SLICE_READ", "DUPLICATE_ARRAY_SCAN", "ITER_COUNT_LENGTH",
+                "REPEATED_ARRAY_SCAN", "LOOP_CONCAT_APPEND", "CONCAT_LENGTH", "ARRAY_FILL_SIZE",
+            ])
+            self.assertIn("(&xs[1..])", results[0]["message"])
+
+    def test_nonstandard_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "squid.json").write_text(json.dumps({"dependencies": {"std": {"path": "local"}}}))
+            lib = root / "local"
+            lib.mkdir()
+            shutil.copyfile(ROOT / "std/prelude.sq", lib / "prelude.sq")
+            (lib / "iter.sq").write_text("""pub func count (xs: #[U32]): U32 =>
+  let odd = 0u32
+  for x in xs:
+    odd := self + (x & 1)
+  return odd
+""")
+            path = root / "main.sq"
+            path.write_text('import * as seq from "std/iter"\nio f (xs: #[U32]): U32 => seq.count xs\n')
+            self.assertEqual(cli("run", path, "f", "[1,2,2]"), "1\n")
+            self.assertEqual(self.findings(path), [])
 
     def test_independent_sites_and_manual_recheck(self):
         src = """io twice (xs: #[U32]): U32 =>

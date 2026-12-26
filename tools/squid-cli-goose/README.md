@@ -405,6 +405,14 @@ other documents are open. Use it on demand, outside the typing loop.
 | `FULL_SLICE_READ` | A read or traversal uses `@array.slice xs 0 xs.length`. |
 | `SLICE_TRAVERSAL` | A traversal materializes a fixed window or a packet tail. Compare `&xs[1..4]` or `&xs[1..]`. |
 | `REPEATED_ARRAY_SCAN` | Moving an invariant call such as `sum xs` out of a traversal removes a nested loop containing loads. Check whether evaluating the call once is valid, including on empty input. |
+| `VIEW_MATERIALIZATION` | `to_array` allocates and copies a numeric view before a read. Compare reading the view itself, keeping its bounds. |
+| `IDENTITY_ARRAY_BUILD` | An identity comprehension, `Array.collect` or `iter.collect_array` copies an existing input. |
+| `RANGE_MATERIALIZATION` | A traversal constructs `#[i \| i <- 0..n]`. A direct range saves storage and loop sites. Measure both if vectorization changes. |
+| `ARRAY_FILL_SIZE` | `(Array.create n 7u32).length` emits an allocation and a fill. Compare using the count directly. For `.is_empty`, compare `n == 0`. |
+| `CONCAT_LENGTH` | `(xs.concat xs).length` emits an allocation and two copies. Adding lengths can change overflow and allocation traps. |
+| `LOOP_CONCAT_APPEND` | Repeated single-element concat copies a growing accumulator. Compare `buf := self.push x`. |
+| `ITER_COUNT_LENGTH` | `iter.count` emits a loop for a concrete array, view or `0..n`. Compare the length or range bound. |
+| `DUPLICATE_ARRAY_SCAN` | Two identical standard reductions in a scalar expression emit twice as many loop and in-loop load sites as a single binding. |
 
 For example, consider the cost of indexing a copy on every iteration.
 
@@ -421,43 +429,73 @@ allocation, and a view can change bounds checks, vectorization or the
 lifetime of a borrow. Keep these decisions manual. The hints never participate
 in `--simplify`, quick fixes or `--deny-warnings`.
 
-The CLI prefilters direct `io` functions with one explicit borrowed numeric
-array parameter. It builds the original using the project protocol and
-compiles each alternative separately in memory. A file without candidates
-needs no builds. An unavailable compiler yields a warning on stderr and
-leaves ordinary diagnostics available.
+Another example is building a result by concatenating one element at a time.
+
+```squid
+io append (xs: #[U32]): #[U32] =>
+  let buf: #[U32] = #[]
+  for x in xs:
+    buf := self.concat #[x]
+  return buf
+```
+
+Try `buf := self.push x` in the same loop. The check requires a decrease
+of at least one array allocation and two bulk copies inside the emitted
+loop. It only considers a fresh empty buffer, a single append of the
+unchanged element and an immediate return. Keep other uses of the old
+buffer, allocation limits and trap order in mind.
+
+The CLI screens explicit `io` functions, including `io const` lambdas, for
+a borrowed numeric array or view, a `U32` count or a unit input. It opens
+one compiler session per matching file. It sends full source overlays,
+verifies the reply identity and revision and always starts comparisons
+from the original source. A file without candidates needs no builds.
+An unavailable compiler yields a warning on stderr and leaves ordinary
+diagnostics available.
 
 - Both builds must have a matching typed ABI and a unique named Wasm body.
   Each experiment changes one site. Several sites in one function can
   produce independent diagnostics in source order.
-- A copy hint requires exactly one fewer `runtime.open_array` call and
-  one fewer decoded `memory.copy`, with matching changes in loop counts.
-  For an out-of-line `Array.slice`, count a direct call only after checking
-  that the helper contains one allocation and one transfer. This covers
-  intrinsic and method syntax, simple snapshots, direct reads, traversals
-  and calls to local helpers with explicit borrowed parameters.
-- The scan check looks for a call on the same input in the first
-  statement of a traversal. The local helper must traverse that input.
-  Hoisting the call in the experiment must remove all loop nesting while
-  preserving the total number of loops, allocations and bulk copies.
-  Cached calls and constant-time reads such as `xs.length` stay quiet.
+- A copy hint requires exactly one fewer `runtime.open_array` or
+  `runtime.create` call and one fewer decoded `memory.copy`. The two
+  deltas must agree inside loops too. For out-of-line `Array.slice`,
+  `View.to_array` and `Array.concat`, follow the actual direct call index
+  and check the specialized helper body. Allocation sites can use the
+  stack. These counts make no assumption about heap traffic.
+- The fill check requires one allocation and one `memory.fill` to
+  disappear. It keeps the count expression intact and accepts only a
+  literal fill value. For `iter.count`, one loop must disappear with
+  unchanged allocation, copy and fill counts. Filters, adapters and
+  arbitrary sequences are outside the check.
+- The nested scan check accepts local readers with an explicit borrowed
+  parameter and a traversal of that input, plus direct standard
+  reductions. Hoisting must remove all loop nesting while preserving
+  total loop, allocation, copy and fill counts. A duplicate scan must
+  be the same standard reduction on both sides of one arithmetic
+  operator. Both checks inspect decoded scalar and SIMD loads.
+- The pass skips owned inputs, ambiguous bindings, parallel bodies,
+  replaced project preludes or standard libraries, modules with Wasm
+  imports and unsupported instructions. Failed type or bounds checks
+  yield no hint. The pass never invokes project generators.
 
-These counts describe emitted sites in ordinary Squid Wasm before optional
-Binaryen or AOT optimizations. They do not predict how often a path runs
-or guarantee a speedup. The pass skips owned inputs (see `moveCopied`),
-sequences, packed or nested types, ambiguous bindings, parallel bodies,
-modules with Wasm imports and unsupported instructions. Failed type or
-bounds checks yield no hint. The pass never invokes project generators.
+These counts describe emitted sites in ordinary Squid Wasm before
+optional Binaryen or AOT optimizations. They do not predict branch
+frequency or guarantee a speedup. In particular a direct traversal can
+lose SIMD and run **slower** despite avoiding an allocation. The diagnostic
+notes when all in-loop SIMD instructions disappear and loops remain.
+Measure the actual inputs on the intended engine before changing code.
 
 Squid can reserve once for unconditional push loops, so starting with
-`#[]` alone no longer triggers a capacity recommendation. `PREFER_IS_EMPTY`
+`#[]` alone does not trigger a capacity recommendation. `PREFER_IS_EMPTY`
 is an idiom hint with no automatic edit or speed claim. The prelude
 implements `Array.is_empty` as a length comparison.
 
 Run `python3 tools/squid-cli-goose/test.py Performance` and
-`node tools/squid-cli-goose/bench_performance.mjs` with Node 24. Optionally
-pass a saved pre-change CLI path to check unaffected diagnostics in order
-and measure default overhead. Each pair uses the same guest, argument packet, invocation cleanup
-and output assertions. The harness warms both paths, alternates order and
-prints all eleven rounds and medians. Benchmark on the intended engine
-before adopting a change, especially for views.
+`node tools/squid-cli-goose/bench_performance.mjs` with Node 24.
+Pass the release CLI from before this change as the optional first
+argument to compare lint overhead on the ordinary corpus and both
+positive fixtures. Each of the 26 guest pairs uses the same module,
+input, invocation cleanup and result checks. Host views use memory 1,
+array arguments use packets and the append comparison copies both results
+back. The harness warms both paths, alternates order and prints all
+eleven rounds and medians.

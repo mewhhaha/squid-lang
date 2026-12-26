@@ -8,160 +8,9 @@ import wire;
 import runtime;
 import wasi_link;
 import lint;
+import performance_patterns;
 import parse.token;
 namespace tok = squid_parse_token;
-
-struct Probe {
-    name: Text, input: Text, element: Text, start: i64, end: i64,
-    slice: bool = false, scan: bool = false, skip: Text = "", limit: i64 = -1,
-    hoist: i64 = -1,
-}
-
-// A helper must have a concrete, non-owning parameter and scalar result.
-// Never infer a borrow from a call name or from whether a copy compiles.
-fn reader(all: const Word[:], name: Text, element: Text, traversal: bool = false) -> bool {
-    for t,i in all {
-        if t.text != "func" || at(all,i+1) != name || i+12 >= all.len { continue; }
-        if at(all,i+2) == "(" && all[i+3].tag == tok::identifier && at(all,i+4) == ":" &&
-           at(all,i+5) == "#" && at(all,i+6) == "[" && at(all,i+7) == element &&
-           at(all,i+8) == "]" && at(all,i+9) == ")" && at(all,i+10) == ":" &&
-           one_of(at(all,i+11),"U8 U16 U32 U64 I8 I16 I32 I64 F32 F64 Bool") &&
-           at(all,i+12) == "=>" {
-            let arg = all[i+3].text;
-            var found = false;
-            for k in i+13..all.len {
-                let t = all[k];
-                if t.line != all[k-1].line && t.indent == 0 { break; }
-                if one_of(t.text,"@spark @par_reduce @par_spark fork func handler use do") { return false; }
-                if one_of(t.text,"let for") && at(all,k+1) == arg { return false; }
-                if t.text == "for" && at(all,k+2) == "in" && at(all,k+3) == arg &&
-                   at(all,k+4) == ":" { found = true; }
-            }
-            return !traversal || found;
-        }
-    }
-    return false;
-}
-
-// Only move a direct call in the first statement of a top-level traversal.
-// The temporary is an experiment, never a fix (even an empty loop matters).
-fn scan_candidate(all: const Word[:], w: const Word[:], i: i64, probes: Probe[>..]&) {
-    let input = w[3].text;
-    if w[i].indent == 0 || w[i-1].line == w[i].line || at(w,i+2) != "in" { return; }
-    for t in w[10..i] {
-        if t.tag != tok::comment && t.indent > 0 && t.indent < w[i].indent { return; }
-    }
-    var j = i+3;
-    if at(w,j) == input { j++; }
-    else if at(w,j) == "0" && at(w,j+1) == ".." && at(w,j+2) == input &&
-            at(w,j+3) == "." && at(w,j+4) == "length" { j += 5; }
-    else { return; }
-    if at(w,j) != ":" || j+1 >= w.len || w[j+1].indent <= w[i].indent { return; }
-    let end = row_end(w,j+1);
-    for k in j+1..end {
-        if w[k].tag != tok::identifier || at(w,k+1) != input || k+1 >= end ||
-           !one_of(at(w,k-1),"= := + - * (") ||
-           (k+2 < end && !one_of(at(w,k+2),"+ - * )") && w[k+2].tag != tok::comment) ||
-           !reader(all,w[k].text,w[7].text,true) { continue; }
-        for t,n in w {
-            if t.text == "squid_lint_cached_value" || (t.text == w[k].text && n != k) { return; }
-        }
-        probes.push(Probe {w[1].text,input,w[7].text,w[k].start,w[k+1].end,false,false,"",-1,w[i].start});
-        return;
-    }
-}
-
-fn copy_candidate(all: const Word[:], w: const Word[:], index: i64, probes: Probe[>..]&) {
-    let input = w[3].text;
-    let method = w[index].text == input;
-    if method {
-        if at(w,index-1) == "." || at(w,index+1) != "." || !one_of(at(w,index+2),"copy slice") { return; }
-    } else if at(w,index+1) != input { return; }
-    let slice = if method { at(w,index+2) == "slice" } else { w[index].text == "@array.slice" };
-    var end = if method { index+3 } else { index+2 };
-    var offset = -1;
-    var limit = -1;
-    if slice {
-        if at(w,end) == "0" && at(w,end+1) == input && at(w,end+2) == "." &&
-           at(w,end+3) == "length" {
-            end += 4;
-        } else {
-            // Fixed windows or a literal prefix with its exact complement.
-            // Never duplicate expressions or synthesize wrapping arithmetic.
-            if end+1 >= w.len || w[end].tag != tok::integer { return; }
-            offset = end;
-            let skip = w[end].text;
-            let n,valid = parse_uint(skip,10);
-            if !valid || n > 4294967295 { return; }
-            if w[end+1].tag == tok::integer {
-                let length,ok = parse_uint(w[end+1].text,10);
-                if !ok || length == 0 || length > 4294967295-n { return; }
-                limit = (n+length) as i64;
-                end += 2;
-            } else {
-                if n == 0 || at(w,end+1) != "(" || at(w,end+2) != input || at(w,end+3) != "." ||
-                   at(w,end+4) != "length" || at(w,end+5) != "-" ||
-                   at(w,end+6) != skip || at(w,end+7) != ")" { return; }
-                end += 8;
-            }
-        }
-    }
-    let scan = at(w,index-3) == "for" && w[index-2].tag == tok::identifier &&
-               at(w,index-1) == "in" && at(w,end) == ":";
-    let skip = at(w,offset);
-    if skip.len > 0 && !scan { return; }
-    let grouped = at(w,index-1) == "(" && at(w,end) == ")";
-    let next = if grouped { end+1 } else { end };
-    let read = (grouped || (method && !slice)) &&
-               ((at(w,next) == "." && at(w,next+1) == "length") ||
-                (at(w,next) == "[" && w[next-1].end == w[next].start));
-    let call = grouped && at(w,index-3) == "return" && w[index-2].tag == tok::identifier &&
-               reader(all,w[index-2].text,w[7].text);
-    // A named temporary must be a complete statement and used solely
-    // for scalar reads or direct traversal. Even a single escape disqualifies it.
-    if !scan && !read && !call {
-        if at(w,index-3) != "let" || at(w,index-1) != "=" || end >= w.len ||
-           w[end].line == w[end-1].line || w[end].indent != w[index].indent { return; }
-        let local = w[index-2].text;
-        var used = false;
-        for token,j in w {
-            if j < end { continue; }
-            if token.text == ":=" && w[j-1].tag != tok::identifier { return; }
-            if token.text != local { continue; }
-            if one_of(at(w,j-1),"let for .") { return; }
-            if at(w,j-1) == "in" && at(w,j+1) == ":" { used = true; continue; }
-            if at(w,j+1) == "." && at(w,j+2) == "length" { used = true; continue; }
-            if at(w,j+1) != "[" || token.end != w[j+1].start { return; }
-            used = true;
-        }
-        if !used { return; }
-    }
-    probes.push(Probe {w[1].text,input,w[7].text,w[index].start,w[end-1].end,slice,scan,skip,limit,..});
-}
-
-// Only a borrowed scalar-array parameter, never a last-use owner or
-// a sequence. Restrict its consumer to a read or a direct for source.
-fn candidate(all: const Word[:], w: const Word[:], probes: Probe[>..]&) {
-    if w.len < 14 || at(w,0) != "io" || w[1].tag != tok::identifier ||
-       at(w,2) != "(" || w[3].tag != tok::identifier || at(w,4) != ":" ||
-       at(w,5) != "#" || at(w,6) != "[" || at(w,8) != "]" || at(w,9) != ")" ||
-       !one_of(at(w,7),"U8 U16 U32 U64 I8 I16 I32 I64 F32 F64") { return; }
-    let input = w[3].text;
-    for t,i in w {
-        if i < 10 || t.tag == tok::comment { continue; }
-        if one_of(t.text,"true false") && one_of(at(w,i-1),"if while and or") { return; }
-        if one_of(t.text,"own fork spark @spark @par_spark @par_reduce func case use handler produce do #") { return; }
-        // No destructuring, shadowing, captured snapshots or parallel bodies.
-        if one_of(t.text,"let for") && (i+1 >= w.len || w[i+1].tag != tok::identifier ||
-            at(w,i+1) == input || !one_of(at(w,i+2),"= : in")) { return; }
-        if t.text == input && one_of(at(w,i+1),":= =>") { return; }
-    }
-    for t,i in w {
-        if i < 10 { continue; }
-        if one_of(t.text,"@copy @array.slice") || (t.text == input && at(w,i+1) == ".") { copy_candidate(all,w,i,probes); }
-        if t.text == "for" { scan_candidate(all,w,i,probes); }
-    }
-}
 
 // Send the complete source on each request. Earlier alternatives never
 // become the source for a subsequent comparison, even after a rejection.
@@ -172,16 +21,26 @@ fn compile_probe(session: OverlaySession&, path: Text, source: Text, wasm: u8[>.
     return session.success == (wasm.len > 0);
 }
 
+struct Helper { index: i64, copies: i64 }
+
 // Require a unique named body with a matching typed ABI. Skip imported
 // modules rather than guess the offset from function index to code index.
 fn cost_of(wasm: Text, p: Probe, cost: BodyCost&) -> bool {
     var abi: Export[>..] = [];
     if !exports(wasm,abi) { return false; }
-    let selected = select_function(abi,p.name);
-    if selected < 0 || type_name(abi[selected].param) != str("#[",p.element,"]")[..] { return false; }
+    let selected = select_function(abi,p.owner.name);
+    if selected < 0 || abi[selected].stream { return false; }
+    let param = type_name(abi[selected].param);
+    if p.owner.storage.len == 0 {
+        if param != p.owner.element { return false; }
+    } else if param != str(p.owner.storage,"[",p.owner.element,"]")[..] { return false; }
+    cost.result = abi[selected].result;
     var names = Cursor {data:section(wasm,"name"),..};
     var target = -1;
-    let prefix = str("named.",p.name,"#");
+    var open_array = -1;
+    var create = -1;
+    var helpers: Helper[>..] = [];
+    let prefix = str("named.",p.owner.name,"#");
     while names.ok && names.pos < names.data.len {
         let kind = byte(names);
         var map = Cursor {data:string(names),..};
@@ -190,11 +49,11 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&) -> bool {
         for i in n {
             let idx = leb(map);
             let name = string(map);
-            if name == "runtime.open_array" { cost.allocator = idx; }
-            if p.slice && starts_with(name,"named.Array.slice#") {
-                if cost.slice_helper >= 0 { return false; }
-                cost.slice_helper = idx;
-            }
+            if name == "runtime.open_array" { open_array = idx; }
+            if name == "runtime.create" { create = idx; }
+            if starts_with(name,"named.Array.slice#") || starts_with(name,"named.View.to_array#") {
+                helpers.push(Helper {idx,1});
+            } else if starts_with(name,"named.Array.concat#") { helpers.push(Helper {idx,2}); }
             if starts_with(name,prefix) {
                 if target >= 0 { return false; }
                 target = idx;
@@ -202,14 +61,29 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&) -> bool {
         }
         if !done(map) { return false; }
     }
-    if target < 0 || !done(names) { return false; }
-    if !body_cost(wasm,target,cost) { return false; }
-    // Array.slice can remain out of line. Charge each direct call only
-    // after proving that the unique callee still materializes its result.
-    if cost.slice_calls > 0 {
-        var helper = BodyCost {allocator:cost.allocator,..};
-        if !body_cost(wasm,cost.slice_helper,helper) || helper.allocations != 1 ||
-           helper.copies != 1 || helper.loops != 0 { return false; }
+    if target < 0 || !done(names) || !body_cost(wasm,target,cost) { return false; }
+    // A module can contain several specializations. Resolve the actual
+    // direct call, then verify its allocation and bulk transfer counts.
+    for call in cost.calls {
+        if call.index == open_array || call.index == create {
+            cost.allocations++;
+            if call.in_loop { cost.loop_allocations++; }
+            continue;
+        }
+        for helper in helpers {
+            if call.index != helper.index { continue; }
+            var body = BodyCost {..};
+            if !body_cost(wasm,call.index,body) || body.copies != helper.copies ||
+               body.fills != 0 || body.loops != 0 { return false; }
+            for inner in body.calls {
+                if inner.index == open_array || inner.index == create { body.allocations++; }
+            }
+            if body.allocations != 1 { return false; }
+            cost.helper_calls++;
+            cost.allocations++;
+            cost.copies += body.copies;
+            if call.in_loop { cost.loop_allocations++; cost.loop_copies += body.copies; }
+        }
     }
     return true;
 }
@@ -235,14 +109,25 @@ fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, 
     var start = 0;
     for t,i in w {
         if i > 0 && t.indent == 0 && t.line != w[i-1].line && t.tag != tok::comment {
-            candidate(w,w[start..i],probes);
+            candidate(s,w,w[start..i],probes);
             start = i;
         }
     }
-    candidate(w,w[start..],probes);
+    candidate(s,w,w[start..],probes);
     if probes.len == 0 { return true; }
     let entry = absolute(path);
     var args: u8[:][>..] = [];
+    // A project may replace the prelude or the entire standard library.
+    // Built-in-looking names in such a project need not have their usual meaning.
+    var defaults: u8[>..] = [];
+    project_defaults(defaults,entry,args);
+    let flags = split(defaults,0 as u8);
+    let root = str(home(),"/std");
+    for flag,i in flags {
+        if i+1 == flags.len { break; }
+        if flag == "--std-root" && flags[i+1] != root[..] { return true; }
+        if flag == "--prelude" && flags[i+1] != str(root,"/prelude.sq")[..] { return true; }
+    }
     var cmd = str(tool("SQUIDC_BIN","squidc"),"\0serve-project\0");
     project_defaults(cmd,entry,args,"serve-project");
     let id = open_channel(cmd,1);
@@ -255,6 +140,113 @@ fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, 
     return ok;
 }
 
+fn alternative(p: Probe) -> u8[>..] {
+    let input = p.owner.input;
+    if p.kind == Pattern.Window {
+        var view = str("&",input,"[",p.argument,"..");
+        if p.limit >= 0 { format(view,p.limit); }
+        view.push(']');
+        return view;
+    }
+    if p.kind == Pattern.View && p.argument.len > 0 { return str(p.argument); }
+    if p.kind == Pattern.Fill {
+        if p.empty { return str("(",p.argument," == 0)"); }
+        return str(p.argument);
+    }
+    if p.kind == Pattern.Count && p.owner.storage.len > 0 { return str(input,".length"); }
+    if p.kind == Pattern.ConcatSize { return str("(",input,".length + ",input,".length)"); }
+    if p.kind == Pattern.Concat { return str("self.push ",p.argument); }
+    if p.kind == Pattern.Range { return str("0..",input); }
+    return str(input);
+}
+
+// Report an observed difference in emitted code. Never infer a heap
+// allocation, a speedup, or the safety of moving or removing a trap.
+fn evidence(p: Probe, before: const BodyCost&, after: const BodyCost&,
+            original: Text, replacement: Text, msg: u8[>..]&) -> Text {
+    // A direct traversal can vectorize into a main loop and a scalar tail.
+    // Compare loop counts only for diagnostics that actually promise fewer loops.
+    if before.result != after.result ||
+       after.allocations > before.allocations || after.copies > before.copies ||
+       after.fills > before.fills { return ""; }
+    let allocations = before.allocations-after.allocations;
+    let copies = before.copies-after.copies;
+    let fills = before.fills-after.fills;
+    let loop_allocations = before.loop_allocations-after.loop_allocations;
+    let loop_copies = before.loop_copies-after.loop_copies;
+    let loop_fills = before.loop_fills-after.loop_fills;
+    if p.kind == Pattern.Duplicate {
+        if after.loads == 0 || before.loads != 2*after.loads || before.loops != 2*after.loops ||
+           allocations != 0 || copies != 0 || fills != 0 { return ""; }
+        msg.append(str("Wasm emits two scans for `",original,"`. Binding the result once halves the",
+                       " loop and in-loop load sites. Check effects and traps before reusing the result"));
+        return "DUPLICATE_ARRAY_SCAN";
+    }
+    if p.kind == Pattern.Scan {
+        if before.nested_loads == 0 || after.nested_loops != 0 || before.loops != after.loops ||
+           allocations != 0 || copies != 0 || fills != 0 { return ""; }
+        msg.append(str("Wasm emits loads in a nested loop for `",original,
+                       "`. Computing it once before the loop removes the nesting.",
+                       " Check effects, traps and empty inputs before moving it"));
+        return "REPEATED_ARRAY_SCAN";
+    }
+    if p.kind == Pattern.Count {
+        if before.loops != after.loops+1 || allocations != 0 || copies != 0 || fills != 0 ||
+           loop_allocations != 0 || loop_copies != 0 || loop_fills != 0 { return ""; }
+        let source = if p.owner.storage.len == 0 { "range" } else { "input" };
+        msg.append(str("Wasm emits a loop to count this ",source,". Reading `",replacement,
+                       "` removes it. Check trap order before changing evaluation"));
+        return "ITER_COUNT_LENGTH";
+    }
+    let where = if loop_allocations == 1 { " inside a loop" } else { "" };
+    if p.kind == Pattern.Fill {
+        if allocations != 1 || copies != 0 || fills != 1 || loop_allocations != loop_fills ||
+           (loop_fills != 0 && loop_fills != 1) || loop_copies != 0 { return ""; }
+        msg.append(str("Wasm allocates and fills an array",where,
+                       " just to read its size. Consider `",replacement,
+                       "` if changing size or allocation traps is acceptable"));
+        return "ARRAY_FILL_SIZE";
+    }
+    if fills != 0 || loop_fills != 0 { return ""; }
+    if p.kind == Pattern.Concat {
+        if allocations < 1 || copies < 2 || loop_allocations < 1 || loop_copies < 2 { return ""; }
+        msg.append(str("Wasm allocates and copies the growing array inside the loop.",
+                       " Consider `",replacement,"` if changing allocation or size traps is acceptable"));
+        return "LOOP_CONCAT_APPEND";
+    }
+    if allocations != 1 || (loop_allocations != 0 && loop_allocations != 1) { return ""; }
+    if p.kind == Pattern.ConcatSize {
+        if copies != 2 || loop_copies != 2*loop_allocations { return ""; }
+        msg.append(str("Wasm allocates and copies both concat inputs",where,
+                       " just to read the length. Consider `",replacement,
+                       "` only if changing overflow or allocation traps is acceptable"));
+        return "CONCAT_LENGTH";
+    }
+    if p.kind == Pattern.Range {
+        if copies != 0 || loop_copies != 0 || before.loops <= after.loops { return ""; }
+        msg.append(str("Wasm allocates a temporary array and emits extra loops.",
+                       " Consider iterating `",replacement,"` directly if changing size or allocation traps is acceptable"));
+        return "RANGE_MATERIALIZATION";
+    }
+    if copies != 1 || loop_allocations != loop_copies { return ""; }
+    let use = if p.traversal { "iterating" } else { "reading" };
+    let part = if p.kind == Pattern.Window { "a slice" } else if p.kind == Pattern.View || p.owner.storage == "&" {
+        "the view"
+    } else { "the full array" };
+    let operation = if before.helper_calls > after.helper_calls {
+        "Wasm calls a helper that allocates and copies "
+    } else { "Wasm emits an allocation and a copy of " };
+    msg.append(str(operation,part,where,
+                   ". Consider ",use," `",replacement,
+                   "` directly if changing allocation or bounds traps is acceptable"));
+    if loop_allocations == 1 { return "LOOP_ARRAY_COPY"; }
+    if p.kind == Pattern.Window { return "SLICE_TRAVERSAL"; }
+    if p.kind == Pattern.Slice { return "FULL_SLICE_READ"; }
+    if p.kind == Pattern.View { return "VIEW_MATERIALIZATION"; }
+    if p.kind == Pattern.Identity { return "IDENTITY_ARRAY_BUILD"; }
+    return "BORROWED_ARRAY_COPY";
+}
+
 fn check_probes(session: OverlaySession&, entry: Text, s: Text, probes: const Probe[:],
                 issues: Issue[>..]&, messages: u8[>..]&) -> bool {
     var original: u8[>..] = [];
@@ -265,53 +257,33 @@ fn check_probes(session: OverlaySession&, entry: Text, s: Text, probes: const Pr
         if !cost_of(original,p,before) { continue; }
         // Every comparison changes exactly one site, including functions
         // with several copies. Require agreement in the loop counters too.
-        var replacement = str(p.input);
-        if p.skip.len > 0 {
-            replacement = str("&",p.input,"[",p.skip,"..");
-            if p.limit >= 0 { format(replacement,p.limit); }
-            replacement.push(']');
-        }
+        let replacement = alternative(p);
         var alt: u8[>..] = [];
-        if p.hoist >= 0 {
+        if p.kind == Pattern.Duplicate {
+            if before.loads == 0 { continue; }
+            alt = str(s[..p.hoist],"\n  let squid_lint_cached_value = ",s[p.start..p.end],
+                      "\n  return squid_lint_cached_value ",p.argument," squid_lint_cached_value",s[p.end..]);
+        } else if p.kind == Pattern.Scan {
             if before.nested_loads == 0 { continue; }
             var line = p.hoist;
             while line > 0 && s[line-1] != '\n' { line--; }
             alt = str(s[..p.hoist],"let squid_lint_cached_value = ",s[p.start..p.end],"\n",
                       s[line..p.start],"squid_lint_cached_value",s[p.end..]);
         } else {
-            if before.allocations == 0 || before.copies == 0 { continue; }
+            if p.kind == Pattern.Count {
+                if before.loops == 0 { continue; }
+            } else if before.allocations == 0 { continue; }
             alt = str(s[..p.start],replacement,s[p.end..]);
         }
         var changed: u8[>..] = [];
         if !compile_probe(session,entry,alt,changed) { return false; }
         var after = BodyCost {..};
         if !cost_of(changed,p,after) { continue; }
-        var code: Text = "";
         var msg: u8[>..] = [];
-        if p.hoist >= 0 {
-            if after.nested_loops != 0 || before.loops != after.loops ||
-               before.allocations != after.allocations || before.copies != after.copies { continue; }
-            code = "REPEATED_ARRAY_SCAN";
-            msg = str("Wasm emits loads in a nested loop for `",s[p.start..p.end],
-                      "`. Computing it once before the loop removes the nesting.",
-                      " Check effects, traps and empty inputs before moving it");
-        } else {
-            if before.allocations != after.allocations+1 || before.copies != after.copies+1 { continue; }
-            let repeated = before.loop_allocations == after.loop_allocations+1 &&
-                           before.loop_copies == after.loop_copies+1;
-            if !repeated && (before.loop_allocations != after.loop_allocations ||
-                             before.loop_copies != after.loop_copies) { continue; }
-            code = if repeated { "LOOP_ARRAY_COPY" } else if p.skip.len > 0 { "SLICE_TRAVERSAL" }
-                   else if p.slice { "FULL_SLICE_READ" } else { "BORROWED_ARRAY_COPY" };
-            let where = if repeated { " inside a loop" } else { "" };
-            let use = if p.scan { "iterating" } else { "reading" };
-            let part = if p.skip.len > 0 { "a slice" } else { "the full array" };
-            let operation = if before.slice_calls > after.slice_calls {
-                "Wasm calls a helper that allocates and copies "
-            } else { "Wasm emits an allocation and a copy of " };
-            msg = str(operation,part,where,
-                      ". Consider ",use," `",replacement,
-                      "` directly if changing allocation or bounds traps is acceptable");
+        let code = evidence(p,before,after,s[p.start..p.end],replacement,msg);
+        if code.len == 0 { continue; }
+        if before.loop_simd && !after.loop_simd && after.loops > 0 {
+            msg.append(". The alternative also loses SIMD instructions in the loop. Benchmark both versions");
         }
         let hint = Issue {p.start,p.end,code,messages.len,msg.len,true,0};
         var i = issues.len;

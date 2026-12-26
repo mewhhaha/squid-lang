@@ -34,13 +34,14 @@ fn reference(r: Cursor&, fixes: Fix[>..]&, kind: RefKind) {
     fixes.push(Fix {kind,idx,pos,r.pos});
 }
 
-// Count only decoded instructions. A loop site must have both its array
-// allocation and bulk transfer inside the same loop.
+// Record direct calls and bulk transfers at decoded instruction boundaries.
+// Resolve compiler-specific names and costs only in the performance linter.
+struct CallSite { index: i64, in_loop: bool }
 struct BodyCost {
-    allocator: i64 = -1, allocations: i64 = 0, copies: i64 = 0,
-    slice_helper: i64 = -1, slice_calls: i64 = 0,
-    loop_allocations: i64 = 0, loop_copies: i64 = 0,
-    loops: i64 = 0, nested_loops: i64 = 0, nested_loads: i64 = 0,
+    allocations: i64 = 0, copies: i64 = 0, fills: i64 = 0,
+    loop_allocations: i64 = 0, loop_copies: i64 = 0, loop_fills: i64 = 0,
+    loops: i64 = 0, nested_loops: i64 = 0, loads: i64 = 0, nested_loads: i64 = 0,
+    loop_simd: bool = false, helper_calls: i64 = 0, result: u8 = 0, calls: CallSite[>..] = [],
 }
 
 // Record index operands at instruction boundaries. The same records drive
@@ -64,19 +65,15 @@ fn scan_body(data: Text, fixes: Fix[>..]&, direct: i64, adapter: i64, cost: Body
             } else if op == 11 {
                 if loops.len > 0 && loops[loops.len-1] == depth { loops.resize(loops.len-1); }
                 depth--;
-            } else if op >= 0x28 && op <= 0x35 && loops.len > 1 { cost.nested_loads++; }
+            } else if op >= 0x28 && op <= 0x35 && loops.len > 0 {
+                cost.loads++;
+                if loops.len > 1 { cost.nested_loads++; }
+            }
         }
         if op == 0x10 || op == 0x12 || op == 0xd2 {
             reference(r,fixes,RefKind.Function);
-            if cost && op == 0x10 && fixes[fixes.len-1].index == cost.allocator {
-                cost.allocations++;
-                if loops.len > 0 { cost.loop_allocations++; }
-            }
-            if cost && op == 0x10 && fixes[fixes.len-1].index == cost.slice_helper {
-                cost.slice_calls++;
-                cost.allocations++;
-                cost.copies++;
-                if loops.len > 0 { cost.loop_allocations++; cost.loop_copies++; }
+            if cost && op == 0x10 {
+                cost.calls.push(CallSite {fixes[fixes.len-1].index,loops.len > 0});
             }
         }
         else if op == 0x23 || op == 0x24 { reference(r,fixes,RefKind.Global); }
@@ -113,12 +110,20 @@ fn scan_body(data: Text, fixes: Fix[>..]&, direct: i64, adapter: i64, cost: Body
                 cost.copies++;
                 if loops.len > 0 { cost.loop_copies++; }
             }
+            if cost && sub == 11 {
+                cost.fills++;
+                if loops.len > 0 { cost.loop_fills++; }
+            }
             if sub >= 12 { fixes.push(Fix {RefKind.Table,0,r.pos,r.pos}); }
             if sub >= 8 { let _ = leb(r); }
             if sub == 8 || sub == 10 || sub == 12 || sub == 14 { let _ = leb(r); }
         } else if op == 0xfd {
             let sub = leb(r);
-            if cost && loops.len > 1 && (sub <= 10 || sub == 92 || sub == 93) { cost.nested_loads++; }
+            if cost && loops.len > 0 { cost.loop_simd = true; }
+            if cost && loops.len > 0 && (sub <= 10 || sub == 92 || sub == 93) {
+                cost.loads++;
+                if loops.len > 1 { cost.nested_loads++; }
+            }
             if sub <= 11 || sub == 92 || sub == 93 { memarg(r); }
             else if sub == 12 || sub == 13 { let _ = take(r,16); }
             else if sub >= 21 && sub <= 34 { let _ = byte(r); }

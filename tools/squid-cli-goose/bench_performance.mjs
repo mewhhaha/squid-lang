@@ -51,17 +51,79 @@ for (const [left, right, count, repeats] of [
   }
   compare(`${left} / ${right}, ${count} U32, us`, () => invoke(left, values), () => invoke(right, values), repeats, 1000);
 }
+const more = "tools/squid-cli-goose/materialization.sq";
+const artifact = "build/lint-materialization.wasm";
+execFileSync(cli, ["build", "--no-cache", more, artifact]);
+const { invoke: run, host } = loadGuest(artifact);
+const sum = xs => xs.reduce((a,x) => (a+x) >>> 0, 0);
+const length = xs => xs.length;
+const same = x => x;
+const empty = x => Number(x === 0);
+const range = n => (n*(n-1)/2) >>> 0;
+// Use a JS oracle as well as a differential check. Include the same ABI
+// conversion, cleanup and (for append) copying the result on both sides.
+for (const [left, right, expected, size, repeats] of [
+  ["view_scan", "direct_view", sum, 65536, 40],
+  ["view_size", "view_length", length, 65536, 40],
+  ["view_count", "view_length", length, 65536, 40],
+  ["via_view", "length", length, 65536, 40],
+  ["clone_length", "length", length, 65536, 40],
+  ["collected", "length", length, 65536, 40],
+  ["array_count", "length", length, 65536, 40],
+  ["concat_length", "double_length", xs => 2 * xs.length, 65536, 40],
+  ["identity_build", "direct", sum, 65536, 40],
+  ["range_build", "range_direct", range, 65536, 40],
+  ["count_range", "direct_size", same, 65536, 40],
+  ["fill_size", "direct_size", same, 65536, 40],
+  ["fill_empty", "direct_empty", empty, 65536, 40],
+  ["append_concat", "append_push", same, 1024, 20],
+  ["nested_sum", "cached_sum", xs => Math.imul(sum(xs), xs.length+1) >>> 0, 4096, 20],
+  ["double_sum", "single_sum", xs => (2 * sum(xs)) >>> 0, 65536, 40],
+]) {
+  const returnsPacket = left === "append_concat";
+  const scalar = ["range_direct", "direct_size", "direct_empty"].includes(right);
+  const view = ["direct_view", "view_length"].includes(right);
+  const input = scalar ? size : array(size);
+  // A view entry accepts a count and reads memory 1 from offset zero.
+  // Populate host memory once per sample, outside both timed calls.
+  function prepare(arg) {
+    if (!view) return arg;
+    if (arg.byteLength > host.buffer.byteLength) {
+      host.grow(Math.ceil((arg.byteLength - host.buffer.byteLength) / 65536));
+    }
+    new Uint32Array(host.buffer).set(arg);
+    return arg.length;
+  }
+  const samples = scalar ? [0, 1, 2, 37, 127, 256, input] :
+    [array(0), array(1), array(2), array(37), Uint32Array.of(0xffffffff, 2), input];
+  function execute(name, arg) {
+    return returnsPacket ? run(name, arg, Uint32Array) : run(name, arg) >>> 0;
+  }
+  for (const arg of samples) {
+    const prepared = prepare(arg);
+    for (const name of [left, right]) assert.deepEqual(execute(name, prepared), expected(arg), name);
+  }
+  const prepared = prepare(input);
+  compare(`${left} / ${right}, ${size} ${scalar ? "items" : "U32"}, us`,
+    () => execute(left, prepared), () => execute(right, prepared), repeats, 1000);
+}
 const lint = (bin, paths, flags=[]) => () => execFileSync(bin, ["lint", "--json", ...flags, ...paths]);
 const corpus = ["examples","std","tests/lang","tests/std"];
 if (process.argv[2]) {
-  const baseline = lint(process.argv[2], corpus), current = lint(cli, corpus);
-  // Only the two retired heuristics may differ on the baseline corpus.
-  const unaffected = buf => JSON.parse(buf).filter(d =>
-    !["LOOP_PUSH_WITHOUT_CAPACITY", "INEFFICIENT_LENGTH_CHECK", "PREFER_IS_EMPTY"].includes(d.code));
-  assert.deepEqual(unaffected(baseline()), unaffected(current()));
-  compare("baseline / default corpus, ms", baseline, current, 1, 1);
+  for (const paths of [corpus, [fixture], [more]]) {
+    const baseline = lint(process.argv[2], paths), current = lint(cli, paths);
+    const before = JSON.parse(baseline()), after = JSON.parse(current());
+    if (paths[0] === more) {
+      // Only new performance hints may differ on the new matched controls.
+      assert.deepEqual(before, JSON.parse(lint(cli, paths, ["--no-performance"])()));
+      assert.equal(after.length - before.length, 16);
+    } else {
+      assert.deepEqual(before, after);
+    }
+    compare("baseline / default " + paths.join(" ") + ", ms", baseline, current, 1, 1);
+  }
 }
-for (const paths of [corpus, [fixture]]) {
+for (const paths of [corpus, [fixture], [more]]) {
   const fast = lint(cli, paths, ["--no-performance"]), normal = lint(cli, paths);
   console.log(JSON.stringify({paths, fast: JSON.parse(fast()).length, normal: JSON.parse(normal()).length}));
   compare("fast / default " + paths.join(" ") + ", ms", fast, normal, 1, 1);
