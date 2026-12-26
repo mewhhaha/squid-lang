@@ -251,14 +251,14 @@ struct Reach { float across; float forward; float spread; float lift; };
 Reach reach_for(float t, bool columnShift) {
   // A column shift ends farther into the dash. Cross the wheel early
   // so an open hand can slide over the handle before the grip closes.
-  float across = smoothstep(0.32,columnShift ? 0.742 : 0.98,t);
-  float forward = columnShift ? smoothstep(0.61,0.87,t) : smoothstep(0.67,1.0,t);
-  float spread = smoothstep(0.0,0.175,t)*(1.0-smoothstep(columnShift ? 0.83 : 0.65,1.0,t));
-  float lower = columnShift ? smoothstep(0.62,0.87,t) : smoothstep(0.69,1.0,t);
+  float across = smoothstep(columnShift ? 0.32 : 0.24,columnShift ? 0.742 : 0.82,t);
+  float forward = columnShift ? smoothstep(0.61,0.87,t) : smoothstep(0.57,0.83,t);
+  float spread = smoothstep(0.0,0.175,t)*(1.0-smoothstep(columnShift ? 0.83 : 0.85,1.0,t));
+  float lower = columnShift ? smoothstep(0.62,0.87,t) : smoothstep(0.59,0.83,t);
   float lift = smoothstep(0.13,0.41,t)*(1.0-lower);
   // The column joint sits just outside the rim in third and fourth.
   // Lift before extending the little finger past the pivot.
-  float away = columnShift ? 35.0*(1.0-smoothstep(0.18,0.35,t)) : 0.0;
+  float away = columnShift ? 35.0*(1.0-smoothstep(0.18,0.35,t)) : 2.8;
   return Reach(across, forward, spread, 113.0*lift+(4.0+away)*spread*spread);
 }
 

@@ -226,6 +226,7 @@ const meshes = new Set([
   260,
   570,
   ...Array.from({ length: 6 }, (_, i) => 571 + i),
+  577,
   261,
   262,
   263,
@@ -590,13 +591,26 @@ for (let batch = 0; batch < 64; batch++) {
           const outside = drum ? diameter + 20 : Math.hypot(diameter + 26, span);
           assert(Math.abs(extent - outside) < 0.001);
         }
-        if (name === 269) {
+        if (name === 269 || name === 577) {
+          const base = name === 577 ? 32 : 0;
           // Palms, sleeves, fingers, column lever, straps and wrist tabs.
-          assert([8, 9, 10, 11, 12, 13].every((kind) => kinds.has(kind)));
+          assert([8, 9, 10, 12, 13, base ? 14 : 11].every((kind) => kinds.has(base + kind)));
           const grips = new Set();
+          const forearm = [],
+            upperArm = [];
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
-            const kind = (trait >>> 16) & 255;
+            const kind = ((trait >>> 16) & 255) - base;
+            // Both sides of the elbow share a ring, including the
+            // creases. The shader turns that ring by half the bend.
+            if (base && (kind === 9 || kind === 14) && points[j + 2] === (kind === 9 ? 1 : 0)) {
+              (kind === 9 ? forearm : upperArm).push([
+                trait >>> 24,
+                points[j + 4],
+                points[j],
+                points[j + 1],
+              ]);
+            }
             if (kind !== 8 && kind !== 10) continue;
             const x = points[j],
               y = points[j + 1],
@@ -609,11 +623,15 @@ for (let batch = 0; batch < 64; batch++) {
             assert(distance > 0.9789);
             if (distance <= 1.002) grips.add([Math.sign(x), kind, trait >>> 24].join("/"));
           }
+          if (base) {
+            assert(forearm.length >= 24);
+            assert.deepEqual(forearm, upperArm);
+          }
           assert.equal(grips.size, 12); // Palm, thumb and all four fingers on each side.
         }
         // A helmet, visor and moving controls in every exterior cabin.
         if (words[i + 2] >= 272 && words[i + 2] < 278) {
-          assert([11, 12, 18, 19, 20, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));
+          assert([11, 12, 18, 19, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));
           const motors = new Set();
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
@@ -758,6 +776,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           let crown = false,
             uphill = false;
           const bodies = new Set();
+          const hubs = new Set();
           for (let j = 0; j < parcel.length; j += 8) {
             const mesh = reply[i + 3 + j];
             const herd = reply[i + 4 + j];
@@ -782,6 +801,16 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               crown = true;
             }
             if (mesh >= 272 && mesh < 284) assert.equal(passes, 1);
+            if (mesh === 577 || (mesh >= 546 && mesh < 552)) {
+              const slot = reply[i + 5 + j] / FRAMES_PER_CAR;
+              assert.equal(passes, 1);
+              assert(slot !== 0 || !head[28]);
+              if (mesh === 577) assert(hubs.delete(slot));
+              else {
+                assert.equal(mesh - 546, skins.get(slot));
+                hubs.add(slot);
+              }
+            }
             if (mesh >= 564 && mesh < 570) {
               const model = reply[i + 5 + j];
               const wheel = model % FRAMES_PER_CAR;
@@ -813,6 +842,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               }
             }
           }
+          assert.equal(hubs.size, 0);
           assert(crown && uphill);
         }
         if (reply[i] === 5) models = parcel;

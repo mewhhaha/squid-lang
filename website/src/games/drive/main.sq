@@ -15,6 +15,7 @@ import * as cabin from "./cabin"
 import * as circuit from "./circuit"
 import * as dash from "./dash"
 import * as drift from "./drift"
+import * as driver from "./driver"
 import * as cluster from "./cluster"
 import * as hud from "./hud"
 import * as fleet from "./fleet"
@@ -82,6 +83,8 @@ const stub_shade: U32 = 593
 const fir: U32 = 260
 const fir_card: U32 = 261
 const tuft: U32 = 262
+const hub: U32 = 546
+const arms: U32 = 577
 const shell: U32 = 272
 const wheel_mesh: U32 = 278
 const glass: U32 = 284
@@ -270,9 +273,10 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self 268 (cabin.fascia ())
     out := send_shape self 269 (cabin.wheel ())
     out := send_shape self 270 (cabin.panel ())
+    out := send_shape self arms (driver.figure ())
     for i in 0..fleet.count:
       out := send_shape self (540 + i) (cabin.cluster i)
-      out := send_shape self (546 + i) (cabin.centre i)
+      out := send_shape self (hub + i) (cabin.centre i)
       out := send_shape self (571 + i) (mirrors.cabin i)
   else if n == 7:
     state.firs := land.trees state.road state.hills
@@ -1029,6 +1033,9 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     if not distant:
       out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
     if not inside_it and not distant:
+      // Share the horn pad and spokes with the driver's view.
+      out := draw self solid (hub + car.chassis.id) no_herd first shows coat badge brake
+      out := draw self solid arms no_herd first shows coat badge brake
       out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
       // Projected size in a 720-line view. A long lens on a trackside
       // camera keeps the close detail for longer than a wide chase view.

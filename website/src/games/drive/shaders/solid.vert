@@ -10,6 +10,7 @@ layout(location = 5) in vec4 stand;
 uniform float captureAngle;
 #endif
 uniform vec4 condition;
+uniform bool wheelCentre;
 uniform vec4 grips;
 uniform vec4 gears;
 uniform vec4 sweep; // current and previous blade angle, phase, distance
@@ -203,55 +204,52 @@ void main() {
     p.x -= clamp(condition.w * 0.0025, -0.021, 0.021);
     n.xz = turn * n.xz;
   }
-  // The exterior rig looks forward along +z. The selector and the
-  // reaching hand share the same gate as the close-up in cabin.vert.
-  if (trait.z == 20u || trait.z == 23u || trait.z == 24u) {
-    vec3 hub = vec3(badge.w == 86.0 ? -0.317 : 0.317, 0.842, 0.313);
+  // The cabin frame looks along +z with +x to the driver's right.
+  // Reflect x once at the wheel, including the selector on the 601.
+  if (wheelCentre || trait.z >= 40u || trait.z == 23u || trait.z == 24u) {
+    float seat = badge.w == 86.0 ? 1.0 : -1.0;
+    vec3 hub = vec3(-0.317*seat,0.842,0.350);
     bool columnShift = badge.w == 6.0;
+    mat2 rake = rotation(0.26);
+    mat2 turn = rotation(rack(condition.x));
     vec2 lever = travel(gears.xyz,columnShift);
-    float side = -sign(hub.x);
-    vec3 joint = vec3(0.0,0.398,0.285);
-    vec3 knob = joint + vec3(-lever.x*0.001,0.247,lever.y*0.001);
-    if (columnShift) {
-      joint = hub + vec3(-0.236,-0.012,lever.x*0.001);
-      knob = joint + vec3(-cos(lever.y),sin(lever.y),0.0)*0.091;
-    }
-    if (trait.z == 24u) {
-      if (columnShift) {
-        float c = cos(lever.y), s = sin(lever.y);
-        mat2 tilt = mat2(c,-s,s,c);
+    if (trait.z == 24u && !columnShift) {
+      vec3 joint = vec3(0.0,0.398,0.285);
+      vec3 handle = floor_knob(-seat,lever);
+      vec3 knob = hub + vec3(-handle.x,rake*handle.yz)*0.001;
+      // The boot stays fixed. Tilt only the shaft beneath the ball.
+      float follow = trait.w == 255u ? 1.0 : p.y/0.247;
+      p += joint + (knob-joint-vec3(0,0.247,0))*follow;
+    } else {
+      if (trait.z >= 40u) {
+        steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever);
+        p *= 0.001;
+        p.x = -p.x;
+        n.x = -n.x;
+      } else if (trait.z == 24u) {
+        p.x = -p.x;
+        n.x = -n.x;
+        mat2 tilt = rotation(-lever.y);
         p.xy = tilt*p.xy;
         n.xy = tilt*n.xy;
+        p += vec3(-0.236,-0.012,lever.x*0.001);
       } else {
-        p.xz += (knob.xz-joint.xz)*(p.y/0.247);
+        if (wheelCentre) {
+          // Reuse the cockpit spokes and horn boss, omitting only
+          // the small SDF letters facing away from the glass.
+          if (trait.z == 7u) {
+            gl_Position = vec4(2.0,2.0,2.0,1.0);
+            return;
+          }
+          p *= vec3(-0.001,0.001,0.001);
+          n.x = -n.x;
+        }
+        p.xy = transpose(turn)*p.xy;
+        n.xy = transpose(turn)*n.xy;
       }
-      p += joint;
-    } else {
-      vec3 q = p-hub;
-      Reach reach = reach_for(trait.z == 20u && q.x*side > 0.0 ? gears.w : 0.0,columnShift);
-      float take = reach.across;
-      float weight = float(trait.w)/255.0;
-      float wheel = rack(condition.x);
-      Hold hold = hand_angle(grips,-sign(q.x));
-      float angle = -(trait.z == 20u ? hold.angle : wheel) * weight * (1.0-take);
-      if (trait.z == 20u)
-        p.z -= 0.007*hold.feed*weight*(1.0-reach.spread)*(1.0-take);
-      mat2 turn = mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
-      vec3 slope = vec3(0,0.976,0.218);
-      vec2 delta = vec2(q.x,dot(slope,q));
-      vec2 shift = turn * delta - delta;
-      p += vec3(shift.x,0,0) + slope*shift.y;
-      n.xy = turn*n.xy;
-      if (weight > 0.0 && (reach.spread > 0.0 || take > 0.0)) {
-        vec3 palm = vec3(0.17*side,0.051,-0.008);
-        vec2 at = vec2(palm.x,dot(slope,palm));
-        vec2 rot = turn*at - at;
-        vec3 from = palm + vec3(rot.x,0,0) + slope*rot.y;
-        vec3 offset = (knob-hub-from) * vec3(take,take,reach.forward);
-        vec2 lift = turn*vec2(side*0.008,0.00291)*reach.spread*reach.spread*(1.0-take);
-        offset += vec3(side*0.288*take*(1.0-take)+lift.x,lift.y,-reach.lift*0.001);
-        p += weight*offset;
-      }
+      p.yz = rake*p.yz;
+      n.yz = rake*n.yz;
+      p += hub;
     }
   }
   if (trait.z == 8u && trait.w == 255u) {
@@ -295,6 +293,12 @@ void main() {
   skin = spot;
   colour = vec4(tint.rgb * tint.rgb, seed);
   made = trait;
+  #ifdef CAR
+  if (wheelCentre) {
+    made.zw = uvec2(23u,230u);
+    local *= 0.001;
+  }
+  #endif
   #ifdef FAR
   made.w = (stand.w < 0.0 ? 1u : 0u) + (fract(seed*5.53) < 0.5 ? 2u : 0u);
   #endif

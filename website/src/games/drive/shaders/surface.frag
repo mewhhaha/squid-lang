@@ -961,16 +961,35 @@ void main() {
     s.rough = 0.52 - 0.19 * wire;
     s.stuff = 0.24;
   }
-  else if (kind == 17u || kind == 20u || kind == 23u) {
+  else if (kind == 17u || kind == 23u || kind >= 40u) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
+    if (kind >= 40u) st = skin * vec2(0.25,0.22);
     vec2 weave = sin(st * 2130.0);
-    s.tint *= 0.89 + 0.12 * weave.x * weave.y;
-    if (kind == 20u && skin.y > 0.0) {
-      float piping = max(line(skin.y,0.83,0.012),line(skin.y,0.76,0.007));
-      float sleeve = max(line(skin.x,0.5,0.032),line(abs(skin.x-0.50),0.42,0.012));
-      s.tint = mix(s.tint,vec3(0.82,0.76,0.69),max(sleeve, piping));
+    vec2 pitch = fwidth(st) * 2130.0;
+    s.tint *= 0.93 + 0.11 * weave.x * weave.y * (1.0-smoothstep(0.7,3.8,max(pitch.x,pitch.y)));
+    float seam = abs(skin.x-0.5);
+    vec3 ivory = vec3(0.69,0.61,0.49);
+    vec3 red = vec3(0.53,0.046,0.016);
+    if (kind == 41u || kind == 46u) {
+      float sleeve = line(skin.x,0.5,0.067);
+      float welt = line(seam,0.073,0.009);
+      if (kind == 41u) {
+        sleeve = max(sleeve,line(skin.y,0.195,0.035));
+        welt = max(welt,line(skin.y,0.149,0.010));
+      }
+      s.tint = mix(mix(s.tint,red,sleeve),ivory,welt);
+    } else if (kind == 40u) {
+      float inset = inside(skin,vec2(0.5,0.58),vec2(0.123,0.158),0.042);
+      s.tint = mix(s.tint,red,smoothstep(0.15,0.19,seam+0.04*sin(8.0*skin.y)));
+      s.tint = mix(s.tint,vec3(0.018),inset);
+      float trim = abs(skin.x-0.48-0.31*(skin.y-0.57));
+      s.tint = mix(s.tint,trim<0.028 ? red : ivory,line(trim,0.04,0.035)*line(skin.y,0.56,0.096)*inset);
+    } else if (kind == 42u) {
+      float edge = skin.y-0.35+0.095*cos(skin.x*6.283);
+      s.tint = mix(red*0.68,s.tint,smoothstep(-0.02,0.02,edge));
+      s.tint *= 0.45+0.47*(1.0-smoothstep(0.12,0.34,seam));
     }
-    s.open = kind == 20u ? 0.83 : extra;
+    s.open = kind >= 40u ? 0.83 : extra;
   }
   else if (kind == 18u) {
     float crest = abs(skin.y - 0.312 - 0.059 * cos(12.566*skin.x));

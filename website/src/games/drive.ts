@@ -51,7 +51,8 @@ import pressureVertex from "./drive/shaders/pressure.vert?raw";
 import pressureFragment from "./drive/shaders/pressure.frag?raw";
 import ripples from "./drive/shaders/ripples.frag?raw";
 import screen from "./drive/shaders/screen.vert?raw";
-import cabinVertex from "./drive/shaders/cabin.vert?raw";
+import steering from "./drive/shaders/steering.glsl?raw";
+import cabinMesh from "./drive/shaders/cabin.vert?raw";
 import cabinFragment from "./drive/shaders/cabin.frag?raw";
 import cockpit from "./drive/shaders/cockpit.glsl?raw";
 import show from "./drive/shaders/show.frag?raw";
@@ -347,6 +348,9 @@ type Draw = {
   brake: number;
 };
 type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number; height: number };
+
+const cabinVertex = steering + cabinMesh;
+const carVertex = steering + solid;
 
 // Isolate the bonnet cutout. The undisturbed opaque surfaces can then
 // use early depth rejection before any of the material samples.
@@ -1286,7 +1290,13 @@ class Painter {
   }
 
   #surface(kind: number, pass: string): Program {
-    return this.#program(`surface ${kind} ${pass}`, solid, surface, `${KINDS[kind] ?? ""} ${pass}`);
+    const features = KINDS[kind] ?? "";
+    return this.#program(
+      `surface ${kind} ${pass}`,
+      features.includes("CAR") ? carVertex : solid,
+      surface,
+      `${features} ${pass}`,
+    );
   }
 
   #model = new Float32Array(16);
@@ -1374,6 +1384,7 @@ class Painter {
       if (draw.model !== NONE) {
         const car = Math.floor(draw.model / FRAMES_PER_CAR);
         gl.uniform4fv(program.at("condition"), this.#condition, 4 * car, 4);
+        gl.uniform1i(program.at("wheelCentre"), Number(draw.mesh >= HUB && draw.mesh < HUB + 6));
         const part = draw.model % FRAMES_PER_CAR;
         if (part > 0 && part <= 4) {
           const index = TREADS + (car * 4 + part - 1) * TYRE_FLOATS;
