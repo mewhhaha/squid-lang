@@ -279,7 +279,7 @@ func check_glass (): Unit ! { test.Test } =>
   use test.near "outside tapered pane" 0.001 0.0 miss
   let (_, graze) = spray.contact before now edge edge 0.08
   use test.holds "edge inside plume" (graze > 0.0 and graze < 1.0)
-  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 0.0 0.0
+  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 0.0 0.0 1.0 0.0
   glass := rain.splash self 0.0 73.0 428.0 1.0 true
   let dirt = 0u32
   for d in glass.beads:
@@ -289,7 +289,7 @@ func check_glass (): Unit ! { test.Test } =>
   let dragged = false
   let cleared = false
   for i in 1u32..45u32:
-    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 0.0 0.0
+    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 0.0 0.0 1.0 (U32.to_f32 i * 0.04)
     let dirty = false
     for trace in glass.film:
       if trace.silt > 0.05 and trace.right and trace.way > 0.0:
@@ -1016,3 +1016,56 @@ func check_seek (): Unit ! { test.Test } =>
   return ()
 
 io test_seek (): test.Report => test.run check_seek
+
+func check_showers (): Unit ! { test.Test } =>
+  // The host wraps its clock at 1000 seconds. A shower crosses both laps.
+  for i in 0u32..9u32:
+    let x = U32.to_f32 i * 120.0 - 480.0
+    use test.near "cloud seam" 0.00002 (rain.cover x 30.0 0.0) (rain.cover x 30.0 1000.0)
+    use test.near "same shower" 0.006 (rain.cover x 30.0 9.0) (rain.cover (x + 0.5) 30.0 9.0)
+  use test.holds "rain reaches the same road later" (abs (rain.cover 0.0 30.0 0.0 - rain.cover 0.0 30.0 168.0) > 0.1)
+  for cloud in #[0.0, 0.44, 0.6, 1.0]:
+    let rate = rain.intensity cloud
+    let tempo = rain.tempo 22.0 rate
+    let a = 0.0
+    let b = 0.0
+    let c = 0.0
+    let reversals = 0u32
+    let rests = 0u32
+    for i in 0u32..120u32:
+      let was = rain.blade_at a
+      let old = a
+      a := rain.advance self 0.05 22.0 rate
+      if (old >= rain.period) != (a >= rain.period):
+        reversals := self + 1
+      for j in 0u32..3u32:
+        b := rain.advance self (1.0 / 60.0) 22.0 rate
+      for k in 0u32..6u32:
+        c := rain.advance self (1.0 / 120.0) 22.0 rate
+      let blade = rain.blade_at a
+      use test.near "motor 60 Hz" 0.001 blade (rain.blade_at b)
+      use test.near "motor 120 Hz" 0.001 blade (rain.blade_at c)
+      use test.holds "no skips" (abs (blade - was) <= 3.56 * tempo * 0.05)
+      if blade < -1.509999:
+        rests := self + 1
+        use test.near "silent at park" 0.003 0.0 (rain.swish a tempo)
+    if cloud == 0.0:
+      use test.holds "intermittent" (reversals == 1 and rests > 45)
+    if cloud == 1.0:
+      use test.holds "continuous" (reversals == 5 and rests < 15)
+  let drizzle = rain.step (rain.empty 818) 0.0 0.05 16.0 0.0 0.0 (rain.intensity 0.0) 0.0
+  let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 0.0 0.0 (rain.intensity 1.0) 0.0
+  use test.holds "bead density" (heavy.beads.length > drizzle.beads.length * 2)
+  for n in 0u32..9u32:
+    heavy := rain.splash self 0.0 21.0 192.0 1.0 false
+  use test.eq "full screen" 2304u32 heavy.beads.length
+  heavy := rain.splash self 0.0 12.0 340.0 1.0 true
+  let stained = 0u32
+  for bead in heavy.beads:
+    if bead.silt > 0.0:
+      stained := self + 1
+  use test.eq "clod in a downpour" 55u32 stained
+  use test.eq "bounded after impact" 2304u32 heavy.beads.length
+  return ()
+
+io test_showers (): test.Report => test.run check_showers

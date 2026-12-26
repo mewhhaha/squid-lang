@@ -25,6 +25,7 @@ layout(std140) uniform Frame {
   vec4 lamps[6];    // half spacing and height for the head and tail lamps
   vec4 axles[6];    // half wheelbase, half front/rear track, tyre width
   mat4 beam_lens;
+  vec4 weather;     // rainfall, sun, skylight and mist
 };
 
 const float PI = 3.14159265;

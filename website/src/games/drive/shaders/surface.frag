@@ -144,6 +144,9 @@ vec2 rings(vec2 cell, mat2 footprint, float rate) {
   vec2 span = dir * footprint * frequency;
   float fade = exp(-dot(span,span)/16.0 - 379.0*front*front);
   float pulse = sin(front*frequency) * fade * (1.0 - age) * (0.045 + 0.039*size);
+  // Thin whole impacts in drizzle. Keep radius and propagation speed
+  // independent of rain rate when a car moves between two showers.
+  pulse *= smoothstep(size-0.09,size+0.09,weather.x) * sqrt(max(weather.x,1.0));
   return dir * pulse * smoothstep(0.0,0.07,age) * (1.0-smoothstep(0.23,0.28,r));
 }
 // A crown, two wheel paths and the ragged, stony shoulders of a logging

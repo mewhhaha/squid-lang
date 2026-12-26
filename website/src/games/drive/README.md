@@ -394,7 +394,12 @@ milliseconds of camera and wind motion, lights it with the sky, shadows
 and nearby cars, then checks the scene depth along the streak. This
 happens after temporal filtering so a drop cannot leave a ghost on the
 car behind it. The streaks, pool rings and water deposited on glass are
-separate samples of the shower.
+separate samples of the same shower. Three drifting wave patterns describe
+rainfall across the valley. Each car samples them from its position and
+the simulation clock, including on the second lap and in replay. In a
+downpour there are more streaks, rings and beads, the roof resonates
+more often and the steady patter gets louder. Standing water on this
+already saturated road stays in the same hollows.
 
 ## Wet glass and sound
 
@@ -406,7 +411,9 @@ path until the return stroke wipes it away. The renderer sums the heights
 of beads, rivulets and deposits. Their gradient bends the view and picks
 up the colours of bright lamps on the rims of the drops. The exterior
 front blades share this timing. They rotate in the plane of each
-windscreen. The Toyota, Golf and 205 have a separate rear arm that
+windscreen. Each driver speeds up the motor in heavy rain and lets it
+park between strokes in drizzle. The swish follows the signed speed of
+the blade. The Toyota, Golf and 205 have a separate rear arm that
 clears a fan across the hatch every four seconds.
 A separate exterior shader estimates the wetness from the time since a
 blade last passed. On the bonnet, streaks move with distance travelled.

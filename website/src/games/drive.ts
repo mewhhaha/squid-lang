@@ -334,7 +334,7 @@ class Painter {
   #coverPatches = new Map<number, Float32Array>();
   #plants = new Float32Array(0);
   #block: WebGLBuffer;
-  #blockData = new Float32Array(284);
+  #blockData = new Float32Array(288).fill(1, 284);
   #models = new Float32Array();
   #condition = new Float32Array(264);
   #seat = 1;
@@ -888,6 +888,7 @@ class Painter {
     this.#limiter = cues[11] ?? 7600;
     this.#seat = cues[12] ?? 1;
     this.#chassis = cues[10] ?? 0;
+    this.#blockData[284] = cues[27] ?? 1;
   }
 
   condition(words: Uint32Array): void {
@@ -1748,7 +1749,8 @@ class Painter {
     gl.useProgram(fall.program);
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.#weak ? 3840 : 9600);
+    const drops = Math.ceil((this.#weak ? 3840 : 9600) * (this.#blockData[284]! + 0.06));
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
     gl.disable(gl.BLEND);
 
     // Bright things glow: halve the picture a few times, and add it up again.
