@@ -1,6 +1,7 @@
 // Exercise the committed race through the browser's real guest adapter.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { elements } from "../src/games/drive/elements.ts";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
   beamTile,
@@ -781,7 +782,29 @@ for (let batch = 0; batch < 64; batch++) {
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
         const car = words[i + 2] - 272;
+        const raw = words.subarray(i + 4, i + 4 + vertices * 8);
+        const packed = elements(name, raw, indices);
+        const full = packed.subarray(0, indices.length);
+        assert(
+          full.every(
+            (v, k) =>
+              v === indices[k] && v !== (packed.BYTES_PER_ELEMENT === 2 ? 65535 : 0xffffffff),
+          ),
+        );
         if (car >= 0 && car < lengths.length) {
+          let bonnet = indices.length;
+          for (let n = 0; n < indices.length; n += 3) {
+            const a = indices[n],
+              b = indices[n + 1],
+              c = indices[n + 2];
+            const trait = raw[c * 8 + 7];
+            const front = ((trait >>> 16) & 255) === 25 && trait >>> 24 !== 128;
+            if (front || [a, b, c].some((v) => points[v * 8 + 2] >= 1.0159)) {
+              assert(packed[bonnet++] === a && packed[bonnet++] === b && packed[bonnet++] === c);
+            }
+          }
+          assert.equal(bonnet, packed.length);
+          assert(bonnet > indices.length && bonnet < indices.length * 1.5);
           checkPanelRims(points, indices, car);
           lenses.set(car, lensFaces(points, indices));
           windowFrames.set(car, frameEdges(points, indices));

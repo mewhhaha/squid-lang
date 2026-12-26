@@ -227,7 +227,7 @@ void main() {
   // finely sampled valley floor within the camera's immediate reach.
   if (trait.z == 1u && spot.x < 0.0)
     p.y -= 90.0 * (1.0 - smoothstep(92.0,170.0,distance(eye.xz,p.xz)));
-  #ifdef CAR
+  #if defined(CAR) && !defined(BONNET)
   if (inPanel) {
     if (!mount_panel(p,n,badge.w == 6.0)) {
       gl_Position = vec4(2.0,2.0,2.0,1.0);
@@ -311,7 +311,10 @@ void main() {
     vec3 last = loaded_tyre(p, transpose(mat3(model_before))*pavement[1], flex.yw, last_n);
     old = (model_before * vec4(last,1.0)).xyz;
     p = loaded_tyre(p, transpose(mat3(model))*pavement[0], flex.xz, n);
-  } else if (trait.z == 25u) {
+  } else
+  #endif
+  #ifdef CAR
+  if (trait.z == 25u) {
     bool rear = trait.w == 128u;
     vec4 pane = rear ? hatch : windscreen;
     vec3 x = vec3(rear || badge.w==86.0 ? -1.0 : 1.0,0,0);
@@ -347,7 +350,7 @@ void main() {
   skin = spot;
   colour = vec4(tint.rgb * tint.rgb, seed);
   made = trait;
-  #ifdef CAR
+  #if defined(CAR) && !defined(BONNET)
   if (inPanel) {
     made.z = 50u + trait.z;
     if (badge.w != 86.0) skin.x = 1.0-skin.x;

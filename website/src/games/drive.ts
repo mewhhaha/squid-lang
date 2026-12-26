@@ -1,3 +1,4 @@
+import { elements } from "./drive/elements";
 import streamVertex from "./drive/shaders/stream.vert?raw";
 import streamFragment from "./drive/shaders/stream.frag?raw";
 import impactVertex from "./drive/shaders/impact.vert?raw";
@@ -336,6 +337,8 @@ type Mesh = {
   bounds: Bounds;
   buffer: WebGLBuffer;
   corners: WebGLBuffer;
+  indexType: number;
+  bonnet: number;
   count: number;
   arrays: Map<number, WebGLVertexArrayObject>;
 };
@@ -726,18 +729,21 @@ class Painter {
     const [name = 0, words = 0] = body;
     const points = body.subarray(2, 2 + words);
     const corners = body.subarray(2 + words);
+    const indices = elements(name, points, corners);
     const mesh: Mesh = {
       bounds: bounds(points),
       buffer: gl.createBuffer(),
       corners: gl.createBuffer(),
       count: corners.length,
+      indexType: indices.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT,
+      bonnet: indices.length - corners.length,
       arrays: new Map(),
     };
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.corners);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, corners, gl.STATIC_DRAW);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     this.#meshes.set(name, mesh);
   }
 
@@ -1172,7 +1178,7 @@ class Painter {
     const branch = this.#program("branch", twigVertex, twigFragment);
     gl.useProgram(branch.program);
     gl.bindVertexArray(this.#array(mesh, NONE));
-    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+    gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
     gl.disable(gl.BLEND);
     gl.activeTexture(gl.TEXTURE0 + unit("materials"));
     gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, MATERIALS.length, 0, 0, side, side);
@@ -1217,7 +1223,7 @@ class Painter {
         const flat = [2 / span, 0, 0, 0, 0, 2 / 1.12, 0, 0, 0, 0, -1, 0, 0, -1.01 / 1.12, 0, 1];
         gl.uniformMatrix4fv(at("view"), false, flat);
         gl.bindVertexArray(this.#array(mesh, TREE_CAPTURE));
-        gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, 1);
+        gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, 1);
       }
     }
     gl.disable(gl.DEPTH_TEST);
@@ -1438,8 +1444,11 @@ class Painter {
       );
       gl.bindVertexArray(this.#array(mesh, draw.herd));
       if (herd) {
-        gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, herd.count);
-      } else gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+        gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, herd.count);
+      } else if (kind === 5 && mesh.bonnet > 0) {
+        const offset = mesh.count * (mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4);
+        gl.drawElements(gl.TRIANGLES, mesh.bonnet, mesh.indexType, offset);
+      } else gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
     }
   }
 
@@ -1545,7 +1554,7 @@ class Painter {
       gl.uniform1i(at("inPanel"), Number(id === PANEL || id === CLUSTER + this.#chassis));
       gl.uniform1i(at("steering"), Number(id === STEERING || id === HUB + this.#chassis));
       gl.bindVertexArray(this.#array(mesh, NONE));
-      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+      gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
     }
   }
 
