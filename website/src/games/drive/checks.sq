@@ -1459,8 +1459,8 @@ func check_grips (): Unit ! { test.Test } =>
     for k in 0u32..110u32:
       let last = pose.right
       let steer = aim * smoothstep 0.0 43.0 (U32.to_f32 k)
-      pose := rack.turn pose steer dt
-      mirror := rack.turn mirror (0.0 - steer) dt
+      pose := rack.turn pose steer 0.0 dt
+      mirror := rack.turn mirror (0.0 - steer) 0.0 dt
       high := max high pose.right.angle
       low := min low pose.right.angle
       feel := max feel pose.right.open
@@ -1473,6 +1473,32 @@ func check_grips (): Unit ! { test.Test } =>
   use test.holds "stay within reach" (high < 0.34 and low > -0.85)
   use test.holds "feed the rim" (feel > 0.65)
   use test.near "hands at rest" 0.001 0.0 pose.left.angle
+  // Drive through the first re-grip with the inboard hand off the rim.
+  // The door-side hand cannot reverse until the other one is planted.
+  // Try both sides of the cabin, then stop in mid-stroke.
+  pose := rack.resting
+  mirror := rack.resting
+  for i in 0u32..256u32:
+    let wheel = min 1.12 (U32.to_f32 i * 0.008)
+    let support = if i < 114 then 1.0 else 0.0
+    let before = pose.right
+    pose := rack.turn pose (wheel / rack.ratio) support dt
+    mirror := rack.turn mirror (0.0 - wheel / rack.ratio) (0.0 - support) dt
+    use test.near "outside palm mirrors" 0.00001 pose.right.angle (0.0 - mirror.left.angle)
+    use test.holds "hand-off has support" (pose.left.open + pose.right.open <= 1.0001)
+    if i < 141:
+      use test.holds "guide through release" (pose.right.angle >= before.angle - 0.00001)
+      use test.near "support on rim" 0.001 0.0 pose.right.open
+    if i == 34:
+      // Once the arm is up to speed the glove stays on the same
+      // point, within 1.25 mm of the nominal patch on a 175 mm rim.
+      use test.near "match leather speed" 0.001 1.92 pose.right.velocity
+      use test.near "follow one point of leather" 0.00125 0.0 (0.175 * (wheel-pose.right.angle))
+    if i == 128:
+      use test.near "arm clears shoulder strap" 0.001 0.44 pose.right.angle
+  let (target,_) = rack.contact 1.12 1.0
+  use test.near "resume two hands" 0.001 target pose.right.angle
+  use test.near "release settled" 0.001 0.0 pose.right.open
   let hand = rack.idle
   let peak = 0.0
   for i in 0u32..151u32:

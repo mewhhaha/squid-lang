@@ -250,8 +250,14 @@ other grips it. Both settle when the driver holds the wheel steady.
 The palms roll about the rim as the elbows rise, feeding a fresh grip
 before the lower hand reaches the lap. A two-bone solve keeps each cuff
 in line with the forearm. The driver tucks the outer elbow under the
-window on the upstroke, allowing for the narrower 601 door. The column lever and the fingers use the same
-path in the exterior and cabin views.
+window on the upstroke, allowing for the narrower 601 door. The column
+lever and the fingers use the same path in the exterior and cabin views.
+
+With a hand on either lever, the door-side hand follows one point on
+the leather through a 70-degree stroke. Beyond that reach, the rim
+slides through the palm. The hand waits for the returning fingers to
+grip before moving back into the two-handed sequence. Holding the wheel
+still for 115 ms allows a fresh grip in the middle of a stroke.
 
 For the views inside the car and alongside it, the renderer saves all six
 driver poses once per displayed frame. It solves the joints again for the
