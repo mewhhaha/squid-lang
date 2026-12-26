@@ -1075,6 +1075,10 @@ recursive fn updateStep(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> 
                 intmap::put(g.s.map_pool, f.unique_boxed, info.self_binding, (f.loop_depth + 1) | pre_flag);
             }
             let rb = localRef(m, info.root);
+            if !f.exported && rb != 0 && (isUniqueOwned(g, f, rb) || isUniqueBoxed(g, f, rb)) &&
+                isMutableOwnerTag(tagOf(g, value.ty)) && !g.types.arrayFrozen(value.ty) {
+                recordMutable(g, f, value);
+            }
             if rb != 0 && isUniqueOwned(g, f, rb) && ownedTotalUses(g, f, rb) == 1 && !bindingCaptured(g, f, rb) {
                 intmap::put(g.s.map_pool, f.unique_owned, info.self_binding, f.loop_depth + 1);
             }
@@ -2662,7 +2666,10 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
         let field_val, error = tupleItem(g, f, value, variants[0].field, id);
         if error == Error.none {
             let ref_b = localRef(m, n.a);
-            if ref_b != 0 && isUniqueOwned(g, f, ref_b) && isMutableOwnerTag(tagOf(g, field_val.ty)) && !g.types.arrayFrozen(field_val.ty) {
+            var root_cur = n.a;
+            while m.node(root_cur).tag == core::Tag.project { root_cur = m.node(root_cur).a; }
+            let root_b = localRef(m, root_cur);
+            if !f.exported && root_b != 0 && isUniqueOwned(g, f, root_b) && isMutableOwnerTag(tagOf(g, field_val.ty)) && !g.types.arrayFrozen(field_val.ty) {
                 recordMutable(g, f, field_val);
             }
             if g.types.isDomain(field_val.ty) {
@@ -2801,7 +2808,10 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
         }
         if error == Error.none {
             let ref_b = localRef(m, n.a);
-            if ref_b != 0 && isUniqueOwned(g, f, ref_b) && isMutableOwnerTag(tagOf(g, field_val.ty)) && !g.types.arrayFrozen(field_val.ty) {
+            var root_cur = n.a;
+            while m.node(root_cur).tag == core::Tag.project { root_cur = m.node(root_cur).a; }
+            let root_b = localRef(m, root_cur);
+            if !f.exported && root_b != 0 && isUniqueOwned(g, f, root_b) && isMutableOwnerTag(tagOf(g, field_val.ty)) && !g.types.arrayFrozen(field_val.ty) {
                 recordMutable(g, f, field_val);
             }
             if g.types.isDomain(field_val.ty) {

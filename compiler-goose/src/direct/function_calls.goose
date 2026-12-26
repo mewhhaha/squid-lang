@@ -1173,6 +1173,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.inline_operation_frame = saved_frame;
     f.lexical_len = saved_lexical;
     var final_err = b_err;
+    let no_early_exit = s.slots[slot].deliver_count == 0;
     if final_err == Error.none && stream && body_val.ty == after_ty && !s.slots[slot].present {
         forwardFactoryResult(g, f, slot, exit, first_closure, body_val);
     } else if final_err == Error.none {
@@ -1186,6 +1187,9 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             knownMutable(g, f, s.slots[slot].last_src) {
             recordMutable(g, f, s.slots[slot].value);
         }
+    }
+    if final_err == Error.none && no_early_exit && body_val.ty != wasmty::never {
+        promoteCheckedFacts(f, exit);
     }
     close(g, f);
     if final_err == Error.none {
@@ -1478,6 +1482,7 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
             forwarded = true;
         }
     }
+    let no_early_exit_n = s.slots[slot].deliver_count == 0;
     if final_err == Error.none && !forwarded {
         let derr = deliver(g, f, body_val, slot, body_root);
         if derr == Error.unsupported { g.recordFailure(g.units[target.unit - 1], body_root); }
@@ -1489,6 +1494,9 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
             knownMutable(g, f, s.slots[slot].last_src) {
             recordMutable(g, f, s.slots[slot].value);
         }
+    }
+    if final_err == Error.none && no_early_exit_n && body_val.ty != wasmty::never {
+        promoteCheckedFacts(f, exit);
     }
     close(g, f);
     if final_err == Error.none {
@@ -1552,6 +1560,13 @@ fn primitiveFunction(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 // A global array constant: one persistent owner per instance, initialized on
 // first use.
 fn pool(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, id: u32) -> Val, Error {
+    if tagOf(g, ty) == wasmty::Tag.array {
+        let cached = findCheckedPool(f, target.unit, target.binding, ty);
+        if cached >= 0 {
+            let cp = f.checked_pools[cached];
+            return valOf2(g, ty, cp.slot, cp.generation), Error.none;
+        }
+    }
     let key = InstanceKey { emit::InstanceKind.pool, target.unit, target.binding, ty, 0, 0 };
     var instance, present = g.find(key);
     if !present {
@@ -1573,7 +1588,11 @@ fn pool(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, id: u32) -> Val, Erro
         }
     }
     callf(g, g.s.instances[instance].function);
-    return pop(g, f, ty, id);
+    let popped, perr = pop(g, f, ty, id);
+    if perr == Error.none && tagOf(g, ty) == wasmty::Tag.array && popped.len == 2 {
+        recordCheckedPool(f, target.unit, target.binding, ty, w(g, popped, 0), w(g, popped, 1));
+    }
+    return popped, perr;
 }
 // Emit a memoized helper `persist_rec(old_ptr: i32) -> new_ptr: i32` that copies a
 // recursive nominal node into the persistent bump region and recursively persists
@@ -5705,6 +5724,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.pending_dest_used = false;
     f.defer_f32_nan = saved_defer_nan;
     var final_err = b_err;
+    let no_early_exit_c = !use_flat_sum && s.slots[slot].deliver_count == 0;
     if final_err == Error.none {
         if factory != 0 && body_val.ty == after {
             forwardFactoryResult(g, f, slot, exit, first_closure, body_val);
@@ -5737,6 +5757,9 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             knownMutable(g, f, s.slots[slot].last_src) {
             recordMutable(g, f, s.slots[slot].value);
         }
+    }
+    if final_err == Error.none && no_early_exit_c && body_val.ty != wasmty::never {
+        promoteCheckedFacts(f, exit);
     }
     close(g, f);
     var final_flat_sum = f.active_flat_sum;

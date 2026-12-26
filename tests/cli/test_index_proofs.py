@@ -874,7 +874,7 @@ io run (n: U32): U32 =>
                 with self.subTest(change=change, control=control):
                     source = prefix + check + control.format(change)
                     rejection = "index_proof_required"
-                    if control == "  {}\n" and change.startswith("state."):
+                    if control == "  {}\n":
                         rejection = "array_bounds"
                     self.compile(source + read, rejection=rejection)
                     self.compile(source + check + read)
