@@ -1541,6 +1541,34 @@ io checked_view (n: U32): U32 =>
                 with self.subTest(export=export, n=n):
                     self.assertEqual(cli("run", module, export, "#" + str(xs)), "#" + str(expected))
 
+    def test_short_literal_views_only_reduce_the_selected_words(self):
+        # The three-word window fits entirely in the scalar prefix. The
+        # fourth word is the first length that needs the SIMD path.
+        values = [999, 0xffffffff, 7, 11, 13, 777]
+        for kind in ("#[U32]", "&[U32]"):
+            source = self.work / "windows.sq"
+            for op in ("+", "^"):
+                source.write_text("".join(f"""
+io window_{n} (xs: {kind}): U32 =>
+  if xs.length < {n + 1}: return 1u32 / (xs.length - xs.length)
+  let total = 31u32
+  for x in &xs[1..{n + 1}]:
+    total := self {op} x
+  return total
+""" for n in range(5)))
+                module, wat = self.build(str(source.with_suffix("")), "--no-cache")
+                expected = 31
+                for n in range(5):
+                    name = f"window_{n}"
+                    if n:
+                        expected = (expected + values[n]) & 0xffffffff if op == "+" else expected ^ values[n]
+                    with self.subTest(kind=kind, op=op, length=n):
+                        body = named_body(wat, name)
+                        self.assertEqual("v128.load" in body, n == 4)
+                        for xs in (values[:n + 1], values):
+                            self.assertEqual(cli("run", module, name, "#" + str(xs)), str(expected))
+                        cli("run", module, name, "#" + str(values[:n]), status=3)
+
     def test_view_reductions_respect_offsets_tails_and_early_stops(self):
         name = "../../compiler-goose/tests/fixtures/view_reductions"
         self.check_view_reductions(name, "v128.load ")

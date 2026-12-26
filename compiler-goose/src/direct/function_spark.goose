@@ -7962,6 +7962,29 @@ fn plainViewReduction(reduction: const StreamReduction&, width: u32) -> bool {
     return width == 4 && reduction.count == 0 && reduction.divisor == 0;
 }
 
+// The view and its bounds checks have already run. Literal endpoints can
+// make the entire SIMD path unreachable, even in a dynamically sized array.
+fn literalViewLength(m: const Module&, id: u32) -> u32, bool {
+    if id == 0 || m.node(id).tag != core::Tag.storage { return 0, false; }
+    let kind, err = ops::opFromCode(m.node(id).c);
+    if err != squid_error::Error.none || kind != ops::Op.view { return 0, false; }
+    let args = m.children(id);
+    if args.len != 3 { return 0, false; }
+    let has_lo, lo = loopLiteral(m, args[1]);
+    let has_hi, hi = loopLiteral(m, args[2]);
+    if !has_lo || !has_hi || hi < lo { return 0, false; }
+    return hi - lo, true;
+}
+
+fn reduceViewWords(g: Generator&, acc: u32, base: u32, count: u32, mem: u32, scalar: u8) {
+    if count == 0 { return; }
+    lget(g, acc);
+    for lane in 0..count {
+        lget(g, base); op(g, OP_i32_load); emitMemArg(g, 2, (lane * 4) as u32, mem); op(g, scalar);
+    }
+    lset(g, acc);
+}
+
 // Load in descending order and alternate two accumulators. The scalar tail
 // resumes at simd_n, bounded by both input lengths for a zipped reduction.
 fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: const StreamReduction&,
@@ -8453,17 +8476,23 @@ fn tryEmitStreamReduction(
     let plain_view = plainViewReduction(reduction, width);
     if plain_view {
         let scalar = if reduction.is_xor { OP_i32_xor } else { OP_i32_add };
+        if range.trusted_view || host_pointer {
+            let count, fixed = literalViewLength(g.units[f.unit - 1], info.first);
+            if fixed && count < width {
+                reduceViewWords(g, cloc, arr_base, count, mem, scalar);
+                lget(g, limit); lset(g, processed);
+                finishReduction(g, f, state, offset, index, processed);
+                complete = true;
+                return Error.none;
+            }
+        }
         let cursor = local32(g, f);
         lget(g, arr_base); lset(g, cursor);
         let done = open(g, f, OP_block);
         for size in 1..3 {
             lget(g, limit); i32Const(g, size as u32); op(g, OP_i32_and);
             let take = open(g, f, OP_if_);
-            lget(g, cloc);
-            for lane in 0..size {
-                lget(g, cursor); op(g, OP_i32_load); emitMemArg(g, 2, (lane * 4) as u32, mem); op(g, scalar);
-            }
-            lset(g, cloc);
+            reduceViewWords(g, cloc, cursor, size as u32, mem, scalar);
             lget(g, limit); i32Const(g, (size * 2) as u32); op(g, OP_i32_lt_u); br(g, f, OP_br_if, done);
             lget(g, cursor); i32Const(g, (size * 4) as u32); op(g, OP_i32_add); lset(g, cursor);
             close(g, f);

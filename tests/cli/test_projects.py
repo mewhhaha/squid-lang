@@ -2139,6 +2139,26 @@ io run (n: U32): U32 =>
                 self.assertEqual(cli("run", self.wasm, "run", "137"), str(value))
             self.assertEqual(edit.wasm, first.wasm)
 
+    def test_view_sum_edits_recheck_both_literal_endpoints(self):
+        source = """io run (xs: #[U32]): U32 =>
+  if xs.length < 6: return 0
+  let total = 7u32
+  for x in &xs[1..4]:
+    total := self + x
+  return total
+"""
+        self.entry.write_text(source)
+        data = [1, 2, 4, 8, 16, 32]
+        with self.session() as server:
+            for lo, hi in [(1, 4), (2, 4), (2, 6), (2, 2), (0, 3), (1, 4)]:
+                sources = {self.entry: source.replace("1..4", f"{lo}..{hi}")}
+                result = server.build(sources=sources)
+                self.assertTrue(result.success, result.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(result.wasm, cold.build(sources=sources).wasm)
+                self.wasm.write_bytes(result.wasm)
+                self.assertEqual(cli("run", self.wasm, "run", "#" + str(data)), str(7 + sum(data[lo:hi])))
+
     def test_range_cursor_sum_follows_the_actual_iterator(self):
         fixture = ROOT / "compiler-goose/tests/fixtures/range_sums.sq"
         self.entry.write_bytes(fixture.read_bytes())
