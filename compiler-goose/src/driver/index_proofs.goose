@@ -6817,6 +6817,7 @@ fn emitPatternInvariantFacts(units: const Module[:], m: const Module&, def_u: u3
         }
     } else {
         let list_pat = if rp.tag == core::PatternTag.record_payload { rp.b } else { rec_pat_id };
+        if list_pat == 0 || m.pattern(list_pat).tag != core::PatternTag.product { return; }
         let pchildren = m.patternChildren(list_pat);
         for mi in 0..min<i64>(m_rec.b as i64, pchildren.len) {
             let child = m.pattern(pchildren[mi]);
