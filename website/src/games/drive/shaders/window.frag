@@ -26,7 +26,7 @@ float wiped(vec2 pane, float slot) {
   float start = 0.045 + 0.91*acos(clamp(-(angle+0.626)/0.884,-1.0,1.0))/(2.0*PI);
   float age = min(fract(sweep.z-start),fract(sweep.z+start));
   float swath = smoothstep(0.075,0.083,r) * (1.0-smoothstep(tip-0.004,tip+0.004,r));
-  return swath * (0.97-0.47*smoothstep(0.0,0.98,age));
+  return swath * (0.97-0.47*smoothstep(0.0,0.98,age * (0.50+0.50*weather.x)));
 }
 
 float rear_clear(vec2 pane, inout float rim) {
@@ -44,7 +44,7 @@ float rear_clear(vec2 pane, inout float rim) {
   float beads = 0.5 + 0.5*sin(76.0*angle+sin(angle*31.0)*2.1);
   rim = (1.0-smoothstep(0.001,0.006,ridge)) * max(0.0,1.0-age*3.2+0.42*beads);
   float band = smoothstep(0.075,0.083,r) * (1.0-smoothstep(tip-0.004,tip+0.004,r));
-  return band * (0.97-0.88*smoothstep(0.0,0.76,age));
+  return band * (0.97-0.88*smoothstep(0.0,0.76,age * (0.42+0.58*weather.x)));
 }
 
 void main() {
@@ -81,19 +81,20 @@ void main() {
     vec2 index = floor(grid);
     float amount = hash12(index + 0.35);
     vec2 st = fract(grid) - 0.22 - 0.56 * vec2(hash12(index),hash12(index+2.17));
+    float fresh = smoothstep(0.0,1.0,weather.x * 0.69 + amount - 0.51);
     float dropRadius = 0.034 + 0.097 * amount * amount;
     vec2 q = st * vec2(1.0, 1.31 - 0.49 * smoothstep(0.79,1.0,amount));
     q.x += q.y * q.y * 0.38;
     float px = max(0.02, length(fwidth(pane)) * 11.0);
     float footprint = 1.0 - smoothstep(dropRadius-px,dropRadius+px,length(q));
-    bead = near * (1.0-clear) * footprint * smoothstep(0.1,0.84,amount) * min(1.0,dropRadius/px);
+    bead = near * (0.19+0.81*fresh) * (1.0-clear) * footprint * smoothstep(0.1,0.84,amount) * min(1.0,dropRadius/px);
     vec2 slope = q / dropRadius;
     n = normalize(n + bead * (horizontal * slope.x + vertical * slope.y));
     sparkle += bead * smoothstep(0.0,0.77,-slope.y) * 0.67;
   }
   float nv = clamp(dot(n, -d), 0.0, 1.0);
   float fresnel = 0.062 + 0.938 * pow(1.0 - nv, 5.0);
-  float drops = texture(clouds, skin * vec2(5.2, 1.3)).r * (1.0-0.74*clear);
+  float drops = texture(clouds, skin * vec2(5.2, 1.3)).r * (1.0-0.74*clear) * (0.57+0.43*weather.x);
   vec3 reflection = textureLod(mirror, reflect(d,n), 0.28 + drops * 0.84 + bead * 0.65).rgb;
   vec2 edge = min(skin, 1.0 - skin);
   float seal = 1.0 - smoothstep(0.014, 0.032, min(edge.x,edge.y));

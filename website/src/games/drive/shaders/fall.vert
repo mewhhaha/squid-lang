@@ -27,7 +27,15 @@ void main() {
     gl_Position = vec4(2.0,2.0,2.0,1.0);
     return;
   }
+  // Extend the same population as the shower intensifies. A short
+  // fade band avoids switching a whole curtain on at once.
+#ifdef LOW_COST
+  float layer = id / 3840.0;
+#else
+  float layer = id / 9600.0;
+#endif
   float fade = 1.0 - smoothstep(span*0.36,span*0.5,far);
+  fade *= 1.0 - smoothstep(weather.x,weather.x+0.06,layer);
   fade *= close ? smoothstep(0.96,1.85,far) : smoothstep(4.0,7.7,far);
 
   // The lens matrices include camera motion. Project both ends of a

@@ -334,7 +334,7 @@ class Painter {
   #coverPatches = new Map<number, Float32Array>();
   #plants = new Float32Array(0);
   #block: WebGLBuffer;
-  #blockData = new Float32Array(284);
+  #blockData = new Float32Array(288);
   #models = new Float32Array();
   #condition = new Float32Array(264);
   #seat = 1;
@@ -400,6 +400,7 @@ class Painter {
     this.#weak =
       /swiftshader|llvmpipe|software/i.test(card) ||
       (navigator.maxTouchPoints > 0 && memory !== undefined && memory <= 4);
+    this.#blockData.set([1, 0, 1, 1], 284);
     this.#block = gl.createBuffer();
     gl.bindBuffer(gl.UNIFORM_BUFFER, this.#block);
     gl.bufferData(gl.UNIFORM_BUFFER, this.#blockData.byteLength, gl.DYNAMIC_DRAW);
@@ -888,6 +889,11 @@ class Painter {
     this.#limiter = cues[11] ?? 7600;
     this.#seat = cues[12] ?? 1;
     this.#chassis = cues[10] ?? 0;
+    const cover = cues[29] ?? 0;
+    this.#blockData[284] = cues[27] ?? 1;
+    this.#blockData[285] = cover;
+    this.#blockData[286] = 1.09 - 0.36 * cover * cover;
+    this.#blockData[287] = 0.9 + 0.46 * cover * cover;
   }
 
   condition(words: Uint32Array): void {
@@ -1429,7 +1435,10 @@ class Painter {
       screen,
       `in vec2 uv; uniform mat3 face_turn; uniform samplerCube heaven;
         layout(location = 0) out vec4 light;
-        void main() { light = vec4(textureLod(heaven, face_turn * vec3(uv * 2.0 - 1.0, 1.0), 1.0).rgb, 1.0); }`,
+        void main() {
+          vec3 d = normalize(face_turn * vec3(uv * 2.0 - 1.0, 1.0));
+          light = vec4(under_clouds(textureLod(heaven, d, 1.0).rgb, d), 1.0);
+        }`,
     );
     gl.useProgram(backdrop.program);
     gl.uniformMatrix3fv(backdrop.at("face_turn"), false, [
@@ -1748,7 +1757,8 @@ class Painter {
     gl.useProgram(fall.program);
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.#weak ? 3840 : 9600);
+    const drops = Math.ceil((this.#weak ? 3840 : 9600) * (this.#blockData[284]! + 0.06));
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
     gl.disable(gl.BLEND);
 
     // Bright things glow: halve the picture a few times, and add it up again.

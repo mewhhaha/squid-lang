@@ -305,6 +305,7 @@ func line_up (state: own State): State =>
     let nerve = if id == fleet.trueno then 0.975 else 0.891 - 0.014 * U32.to_f32 (id - 1)
     let along = if state.mode == $Garage then (if n == 0 then 104.0 else 248.0 + 8.0 * U32.to_f32 n) else 143.0 - 5.2 * U32.to_f32 slot
     let car = motion.put state.road along (if state.mode == $Garage then 0.0 else left) nerve (fleet.spec id)
+    car.wiper := U32.to_f32 n * 0.419
     cars := self.push car
   state.cars := cars
   state.poses := #[]
@@ -762,6 +763,7 @@ func race (state: own State) -> (told: Told): State =>
     let fresh = motion.put state.road (wrap state.road.length (gone + 150.0)) 0.0 1.0 cars[0].chassis
     let set = @copy fresh
     set.gone := gone
+    set.wiper := cars[0].wiper
     set.soil_left := cars[0].soil_left
     set.soil_right := cars[0].soil_right
     set.paint_left := cars[0].paint_left
@@ -781,6 +783,11 @@ func race (state: own State) -> (told: Told): State =>
     crossed := part >= 0.0
     if crossed and state.watch.lap >= laps:
       state.result := timing.place state.cars cars (state.road.length * U32.to_f32 laps) part
+  for i in 0..cars.length:
+    let car = @copy cars[i]
+    let fall = rain.intensity (rain.cover car.x car.z (state.time + dt))
+    car.wiper := rain.advance self dt car.speed fall
+    cars[i] := car
   state.cars := cars
   if mine and state.cars.length > 0:
     if not state.tape.playing and not state.tape.full:
@@ -1238,7 +1245,8 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
     let spray = (me.a.water + me.b.water + me.c.water + me.d.water) * 0.25
     let steady = before.length == state.poses.length and not state.eye.cut
     let seat = fleet.seat me.chassis.id
-    state.screen := rain.step self state.time told.dt me.speed (me.push_side * seat) spray
+    let fall = rain.intensity (rain.cover me.x me.z state.time)
+    state.screen := rain.step self state.time told.dt me.speed (me.push_side * seat) spray fall me.wiper
     if steady and (told.pressed & key_reset) == 0:
       let (low, high) = body.front_glass me.chassis
       let then_pane = wake.pane before low high
@@ -1309,7 +1317,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     count := state.tape.next - first
   else:
     sub.dt := self / U32.to_f32 count
-  let last_time = state.time
+  let previous_wipers: #[F32] = #[]
+  for car in state.cars:
+    previous_wipers := self.push car.wiper
   let before = state.poses.copy
   let strike = 0.0
   let side = 0.0
@@ -1353,6 +1363,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   if state.cars.length == 0:
     return (state, out)
   let me = state.cars[0]
+  let veil = rain.cover me.x me.z state.time
+  let fall = rain.intensity veil
+  let tempo = rain.tempo me.speed fall
   let car = vec me.x (me.y + 1.08) me.z
   let slide = max (max me.a.slip me.b.slip) (max me.c.slip me.d.slip)
   let spray = (me.a.water + me.b.water + me.c.water + me.d.water) * 0.25
@@ -1413,9 +1426,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   // The driver's pair follows the exact same linkage as rain.step.
   // Offset the rivals' motors so they sweep independently.
   for i in 0..state.cars.length:
-    let time = state.time + U32.to_f32 i * 0.419
+    let time = state.cars[i].wiper
     let phase = wrap rain.period time / rain.period
-    condition := self.extend #[rain.blade_at time, rain.blade_at (if cut then time else last_time + U32.to_f32 i * 0.419), phase, state.cars[i].gone]
+    condition := self.extend #[rain.blade_at time, rain.blade_at (if cut then time else at previous_wipers i), phase, state.cars[i].gone]
   for car in state.cars:
     let (low, high) = body.front_glass car.chassis
     let slope = (vec 0.0 (high.y - low.y) (high.z - low.z)).normalized
@@ -1454,7 +1467,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   let right_water = (me.b.water + me.d.water - me.a.water - me.c.water) * 0.5
   let (crowd, position, pitch) = bank.listen state.road view.place view.right ear
   out := parcel self the_cues (numbers #[
-    U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (state.time / rain.period),
+    U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (me.wiper / rain.period),
     if state.radio then U32.to_f32 state.clip else -1.0,
     U32.to_f32 me.chassis.id, me.chassis.limit, fleet.seat me.chassis.id,
     // The host can offer thumb controls that fit this part of the race.
@@ -1466,6 +1479,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if state.assisted then 1.0 else 0.0,
     me.rub.pan, if me.rub.steel then 1.0 else 0.0,
     me.rub.grind, clamp (-1.0) 1.0 (0.0 - me.rub.cross * 2.0 / me.chassis.width), me.rub.pace, pitch_of_car,
+    fall, tempo, veil,
   ])
 
   if (told.clocked or told.samples > 0) and state.cars.length > 0:
@@ -1486,7 +1500,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let noise = $sound.Noise {
       revs: me.revs * pitch_of_car, gas: me.throttle, speed: me.speed, slip: slide,
       knock: me.knock, turf, spray, shift: me.shift, distance_gain: mine,
-      cabin: onboard state, time: state.time,
+      cabin: onboard state, wiper: rain.swish me.wiper tempo, rain: fall,
       other_revs: other.revs * pitch_of_rival,
       other_gain: level, other_pan: pan * 0.82,
       other_cylinders: fleet.cylinders other.chassis.id,

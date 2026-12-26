@@ -23,9 +23,52 @@ pub func empty (seed: U32): Screen => $Screen {
   beads: #[], film: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed,
 }
 
-pub func blade_at (time: F32): F32 =>
-  let t = clamp 0.0 1.0 ((wrap period time / period - 0.045) / 0.91)
-  return -0.626 - 0.884 * cos (t * 6.2831853)
+// Successive showers, blown across the whole valley. Use world metres
+// rather than lap distance so nearby cars pass through the same weather.
+// The three wave trains meet again at the renderer's 1000 second wrap.
+pub func cover (x: F32) -> (z: F32) -> (time: F32): F32 =>
+  let t = wrap 1000.0 time * 0.0062831853
+  let broad = 0.264 * sin (0.0105 * x + 0.0085 * z - 3.0 * t + 1.47262)
+  let streak = 0.184 * sin (-0.0071 * x + 0.0178 * z + 7.0 * t + 0.19635)
+  let gap = 0.120 * sin (0.014 * x - 0.023 * z - 11.0 * t + 1.76715)
+  return clamp 0.0 1.0 (0.50 + broad + streak + gap)
+
+pub func intensity (cloud: F32): F32 =>
+  return 0.18 + 1.38 * smoothstep 0.10 0.90 cloud
+
+// A crank wiper runs through a complete outbound and return stroke,
+// then waits at its park switch in light rain. Keep the two revolutions
+// distinct for the alternating sounds, even during long replays.
+pub func tempo (speed: F32) -> (fall: F32): F32 =>
+  return 0.93 + 0.48 * smoothstep 0.70 1.52 fall + 0.08 * smoothstep 12.0 36.0 speed
+
+pub func advance (motor: F32) -> (dt: F32) -> (speed: F32) -> (fall: F32): F32 =>
+  let rate = tempo speed fall
+  let start = if motor >= period then period else 0.0
+  let phase = motor - start
+  let edge = 0.955 * period
+  let rest = period - edge
+  let run = edge / rate
+  let dwell = rest / rate + 1.42 * (1.0 - smoothstep 0.2 0.8 fall)
+  // Convert the unchanging linkage position to seconds at this rate.
+  // Crossing the switch with time left in this step must neither skip
+  // a piece of the stroke nor incur a full frame of extra delay.
+  let past = if phase <= edge then phase / rate else run + (phase - edge) * dwell / rest
+  let now = past + dt
+  let turn = now >= run + dwell
+  let t = if turn then now - run - dwell else now
+  let next = if t <= run then rate * t else edge + (t - run) * rest / dwell
+  return wrap (2.0 * period) (start + (if turn then period else 0.0) + next)
+
+func angle (motor: F32): F32 =>
+  let t = clamp 0.0 1.0 ((wrap period motor / period - 0.045) / 0.91)
+  return t * 6.2831853
+
+pub func blade_at (motor: F32): F32 =>
+  return -0.626 - 0.884 * cos (angle motor)
+
+pub func swish (motor: F32) -> (rate: F32): F32 =>
+  return rate * sin (angle motor)
 
 func splat (i: U32) -> (time: F32) -> (first: Bool): Drop =>
   let size = chance i 11
@@ -41,7 +84,8 @@ func splat (i: U32) -> (time: F32) -> (first: Bool): Drop =>
 // centre and smaller beads racing away from it. All enter the same
 // bins and wiper sweep as rain hitting the glass.
 pub func splash (glass: own Screen) -> (time: F32) -> (x: F32) -> (y: F32) -> (amount: F32) -> (dirt: Bool): Screen =>
-  let count = min (limit - glass.beads.length) (F32.to_u32 (4.0 + 51.0 * amount * amount))
+  let count = F32.to_u32 (4.0 + 51.0 * amount * amount)
+  let pin = 0u32
   for j in 0..count:
     let i = glass.next + j
     let seed = chance i 1
@@ -51,13 +95,24 @@ pub func splash (glass: own Screen) -> (time: F32) -> (x: F32) -> (y: F32) -> (a
     let fling = (100.0 + 316.0 * far) * amount * (if dirt then 0.52 else 1.0)
     let size = 0.95 + 6.24 * amount * (1.0 - 0.67 * far) * chance i 6
     let weight = if dirt then 0.55 + 0.45 * seed else 0.0
-    glass.beads := self.push ($Drop {
+    let drop = $Drop {
       x: x + c * reach, y: y + s * reach * 0.74,
       vx: c * fling, vy: s * fling * 0.74 + 80.0 * amount,
       tx: 0.0 - c * reach * 0.34, ty: 0.0 - s * reach * 0.26,
       r: size, birth: time - 0.018, life: 1.6 + chance i 2 * 4.0 + weight * 5.0,
       silt: weight, seed, carried: false,
-    })
+    }
+    if glass.beads.length < limit:
+      glass.beads := self.push drop
+    else:
+      // A wall of spray can arrive while every slot is in use. Retire
+      // tiny clear beads in age order before dropping an impact. Leave
+      // the moving edge of the wiper and previous dirt deposits intact.
+      while pin < glass.beads.length and (glass.beads[pin].silt > 0.0 or glass.beads[pin].carried or glass.beads[pin].r > 1.65):
+        pin := self + 1
+      if pin < glass.beads.length:
+        glass.beads[pin] := drop
+        pin := self + 1
   glass.next := self + count
   return glass
 
@@ -155,18 +210,18 @@ pub func streaks (glass: Screen): #[F32] =>
       ]
   return out
 
-pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (lateral: F32) -> (spray: F32): Screen =>
+pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (lateral: F32) -> (spray: F32) -> (fall: F32) -> (motor: F32): Screen =>
   let first = glass.last < 0.0 or time - glass.last > 0.25
   let dt = min 0.05 seconds
   let wind = min 3.2 (speed * speed * 0.00189)
-  let blade = blade_at time
+  let blade = blade_at motor
   glass.film := if first then #[] else thinning glass blade dt
   let moving = abs (blade - glass.blade) > 0.0001
   let (s,c) = sin_cos blade
   let (old_s,old_c) = sin_cos glass.blade
-  let rate = 395.0 + 11.6 * speed + 580.0 * spray * smoothstep 4.0 22.0 speed
+  let rate = (395.0 + 11.6 * speed) * fall + 580.0 * spray * smoothstep 4.0 22.0 speed
   glass.carry := self + dt * rate
-  let add = F32.to_u32 glass.carry + (if first then 1520 else 0)
+  let add = F32.to_u32 glass.carry + (if first then F32.to_u32 (1520.0 * (0.42 + 0.58 * fall)) else 0)
   glass.carry := self - floor self
   let out: #[Drop] = Array.with_capacity limit
   // One representative per 12-pixel bin. A moving drop checks the four

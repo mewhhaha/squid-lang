@@ -16,7 +16,7 @@ pub func doppler (to: Vec3) -> (ear: Vec3) -> (source: Vec3): F32 =>
 
 pub type Noise is data = $Noise {
   revs: F32, gas: F32, speed: F32, slip: F32, knock: F32, turf: F32, spray: F32,
-  shift: F32, distance_gain: F32, cabin: Bool, time: F32,
+  shift: F32, distance_gain: F32, cabin: Bool, wiper: F32, rain: F32,
   other_revs: F32, other_pan: F32, other_gain: F32, other_cylinders: F32, other_twin: Bool, engine: U32,
 }
 
@@ -68,7 +68,9 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
   s.impact := max self (min 1.0 (now.knock * 0.16))
   let slide = smoothstep 0.85 2.4 now.slip * (1.0 - now.turf) * smoothstep 1.0 8.0 now.speed
   let roar = rush * (0.25 + 0.95 * now.spray + 2.0 * now.turf)
-  let sweep = if now.cabin then sin (now.time * tau / 1.72) else 0.0
+  let sweep = if now.cabin then now.wiper else 0.0
+  let threshold = 1.0 - 0.009 * now.rain
+  let rain = (0.012 + rush * 0.021) * sqrt now.rain
   let revolutions = if now.other_twin then 60.0 else 120.0
   let twin = now.engine == fleet.trabant
   let six = now.engine == fleet.bmw
@@ -118,9 +120,8 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
 
     // Independent drops excite the two sides of the roof. Rubber swishes
     // fastest halfway across the glass, in sync with the camera shader.
-    s.roof_l := ring self (if a > 0.991 then b else 0.0) 1130.0 0.062
-    s.roof_r := ring self (if b > 0.991 then a else 0.0) 1470.0 0.074
-    let rain = 0.012 + rush * 0.021
+    s.roof_l := ring self (if a > threshold then b else 0.0) 1130.0 0.062
+    s.roof_r := ring self (if b > threshold then a else 0.0) 1470.0 0.074
     let blade = s.wind * abs wipe * 0.24
     let motor = if now.cabin then 0.41 else 0.55
     let mine = (engine * motor + whine + wash + skid + knock) * now.distance_gain
@@ -141,9 +142,9 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
 // oscillator phases and acoustic resonators on the receiving side.
 pub func controls (v: Noise): #[F32] => #[
   v.revs, v.gas, v.speed, v.slip, v.knock, v.turf, v.spray,
-  v.shift, v.distance_gain, if v.cabin then 1.0 else 0.0, v.time,
+  v.shift, v.distance_gain, if v.cabin then 1.0 else 0.0, v.wiper,
   v.other_revs, v.other_pan, v.other_gain, v.other_cylinders,
-  if v.other_twin then 1.0 else 0.0, U32.to_f32 v.engine,
+  if v.other_twin then 1.0 else 0.0, U32.to_f32 v.engine, v.rain,
 ]
 
 pub func begin (_: U32): Sound => tune ()
@@ -153,7 +154,7 @@ pub func block (s: own Sound) -> (p: #[F32]): (Sound, #[F32]) =>
   let now = $Noise {
     revs: at p 0, gas: at p 1, speed: at p 2, slip: at p 3, knock: at p 4,
     turf: at p 5, spray: at p 6, shift: at p 7, distance_gain: at p 8,
-    cabin: at p 9 > 0.5, time: at p 10,
+    cabin: at p 9 > 0.5, wiper: at p 10, rain: at p 17,
     other_revs: at p 11, other_pan: at p 12, other_gain: at p 13,
     other_cylinders: at p 14, other_twin: at p 15 > 0.5, engine: F32.to_u32 (at p 16),
   }

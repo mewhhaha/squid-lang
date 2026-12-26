@@ -144,6 +144,9 @@ vec2 rings(vec2 cell, mat2 footprint, float rate) {
   vec2 span = dir * footprint * frequency;
   float fade = exp(-dot(span,span)/16.0 - 379.0*front*front);
   float pulse = sin(front*frequency) * fade * (1.0 - age) * (0.045 + 0.039*size);
+  // Thin whole impacts in drizzle. Keep radius and propagation speed
+  // independent of rain rate when a car moves between two showers.
+  pulse *= smoothstep(size-0.09,size+0.09,weather.x) * sqrt(max(weather.x,1.0));
   return dir * pulse * smoothstep(0.0,0.07,age) * (1.0-smoothstep(0.23,0.28,r));
 }
 // A crown, two wheel paths and the ragged, stony shoulders of a logging
@@ -823,7 +826,7 @@ void main() {
   float lit = smoothstep(-5.0, 0.4, w.y - ground_at.g);
   float d = max(dot(s.n, sun.xyz), 0.0);
   if (s.stuff > 1.5 && s.stuff < 2.5) d = d * 0.6 + 0.25;
-  vec3 c = s.tint * (SUN * d * lit * mix(0.6, 1.0, s.open) + from_above(s.n) * s.open) + s.glow;
+  vec3 c = s.tint * (direct_at(at + eye.xyz) * d * lit * mix(0.6, 1.0, s.open) + from_above(s.n) * s.open) + s.glow;
   #if !defined(FAR) && !defined(CAR)
   // Contact patches and dipped light on the gravel are visible in
   // both mirrors. The tiny reflected road uses one lobe per lamp pair.
@@ -851,7 +854,7 @@ void main() {
   #endif
   float far_off = length(at);
   float through = haze(normalize(at), far_off);
-  c = mix(textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8, c, through);
+  c = mix(diffuse_sky() * textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8, c, through);
   light = vec4(min(c, vec3(60.0)), 1.0);
   #else
   // Glittering normals make noise, so what the eye cannot resolve becomes roughness.

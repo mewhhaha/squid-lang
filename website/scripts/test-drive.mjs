@@ -436,7 +436,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 27 && cues.every(Number.isFinite));
+  assert(cues.length === 30 && cues.every(Number.isFinite));
   assert(cues[26] >= 0.85 && cues[26] <= 1.22);
   if (cues[13] === 1 || cues[13] === 0) assert.equal(cues[26], 1);
   assert(Math.abs(cues[21]) <= 1 && (cues[22] === 0 || cues[22] === 1));
@@ -523,6 +523,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     }
     assert(Math.abs((band - 1) * 100 - head[30]) <= 101);
   }
+  assert(cues[27] > 0.17 && cues[27] < 1.57);
+  assert(cues[28] > 0.92 && cues[28] < 1.5);
+  assert(cues[29] >= 0 && cues[29] <= 1);
   assert.equal(cues[11], [7600, 6500, 6400, 6200, 6800, 4800][choice]);
   assert.equal(cues[12], choice === 0 ? 1 : -1);
   for (let car = 0; car < 6; car++) {
@@ -530,7 +533,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     if (skins.has(car)) assert.equal(skins.get(car), id);
     const [now, previous, phase] = condition.subarray(48 + 4 * car, 51 + 4 * car);
     const [base, forward, rise, run] = condition.subarray(72 + 4 * car, 76 + 4 * car);
-    assert(now >= -1.511 && now <= 0.259 && Math.abs(now - previous) < 3.6 * head[3] + 0.0001);
+    assert(now >= -1.511 && now <= 0.259 && Math.abs(now - previous) < 5.3 * head[3] + 0.0001);
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
     assert(Math.abs(base - [0.773, 0.826, 0.849, 0.805, 0.787, 0.863][id]) < 0.0001);
     assert(forward > 0.65 && forward < 1.02);
@@ -571,7 +574,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
   }
   if (compare) {
-    assert.equal(controls.length, 17);
+    assert.equal(controls.length, 18);
+    assert.equal(controls[17], cues[27]);
+    assert(Math.abs(controls[10]) <= cues[28] + 0.0001);
     assert.equal(controls[16], choice);
     assert.equal(controls[0], Math.fround(head[30] * cues[26]));
     motor.step(controls, (words) => {

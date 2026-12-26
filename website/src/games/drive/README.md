@@ -281,6 +281,12 @@ The sky map stores the top half of a 4K HDR panorama, reduced to
 2048 × 512 pixels. The RGB channels encode `log2(1 + radiance) / 4`
 relative to median luminance. The shader lines the break in the clouds
 up with the sun. The same cube map feeds the lighting, fog and reflections.
+The moving showers also filter this light. Cloud cover colours the sky,
+attenuates the direct sun and thickens the valley mist. On the full
+renderer each patch of ground samples cover at its world position, so
+a sunny corner can be visible beyond a dark straight. The cheaper path
+uses the current car's reading throughout. Headlamps and signals have
+their own light sources.
 
 The mountain mesh runs under the near tiles to close the valley in long
 downhill views. Twelve sectors share vertices at their boundaries and
@@ -394,7 +400,12 @@ milliseconds of camera and wind motion, lights it with the sky, shadows
 and nearby cars, then checks the scene depth along the streak. This
 happens after temporal filtering so a drop cannot leave a ghost on the
 car behind it. The streaks, pool rings and water deposited on glass are
-separate samples of the shower.
+separate samples of the same shower. Three drifting wave patterns describe
+rainfall across the valley. Each car samples them from its position and
+the simulation clock, including on the second lap and in replay. In a
+downpour there are more streaks, rings and beads, the roof resonates
+more often and the steady patter gets louder. Standing water on this
+already saturated road stays in the same hollows.
 
 ## Wet glass and sound
 
@@ -406,7 +417,9 @@ path until the return stroke wipes it away. The renderer sums the heights
 of beads, rivulets and deposits. Their gradient bends the view and picks
 up the colours of bright lamps on the rims of the drops. The exterior
 front blades share this timing. They rotate in the plane of each
-windscreen. The Toyota, Golf and 205 have a separate rear arm that
+windscreen. Each driver speeds up the motor in heavy rain and lets it
+park between strokes in drizzle. The swish follows the signed speed of
+the blade. The Toyota, Golf and 205 have a separate rear arm that
 clears a fan across the hatch every four seconds.
 A separate exterior shader estimates the wetness from the time since a
 blade last passed. On the bonnet, streaks move with distance travelled.
