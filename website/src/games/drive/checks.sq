@@ -1,0 +1,87 @@
+// Run with squid test src/games/drive/checks.sq from website/.
+import * as test from "std/test"
+import * as fleet from "./fleet"
+import * as circuit from "./circuit"
+import * as motion from "./motion"
+
+func check_fleet (): Unit ! { test.Test } =>
+  let nm: #[F32] = #[149.0, 226.0, 150.0, 145.1, 134.4, 53.95]
+  let peak: #[F32] = #[5200.0, 4000.0, 3500.0, 3750.0, 4000.0, 3000.0]
+  let ps: #[F32] = #[130.0, 171.0, 112.0, 100.0, 105.0, 26.0]
+  let rated: #[F32] = #[6600.0, 5800.0, 5500.0, 5750.0, 6250.0, 4200.0]
+  let kg: #[F32] = #[940.0, 1120.0, 920.0, 900.0, 850.0, 615.0]
+  use test.eq "six road trims" 6u32 fleet.count
+  for i in 0..fleet.count:
+    let car = fleet.spec i
+    use test.eq "identity" i car.id
+    use test.eq "driven axle" (i == 2 or i == 4 or i == 5) car.front_drive
+    use test.eq "gear count" (if i == 3 or i == 5 then 4u32 else 5u32) car.gears
+    if i < kg.length:
+      use test.near "kerb mass" 0.1 kg[i] car.mass
+    if i < nm.length and i < peak.length:
+      use test.near "peak torque" 0.01 nm[i] (fleet.torque car peak[i])
+    if i < ps.length and i < rated.length:
+      let rpm = rated[i]
+      let power = fleet.torque car rpm * rpm * tau / 60.0
+      use test.near "metric horsepower" 0.55 ps[i] (power / 735.499)
+    for n in 1..car.gears:
+      use test.holds "gears in order" (fleet.ratio car n > fleet.ratio car (n + 1))
+    use test.holds "usable top gear" (fleet.ratio car car.gears > 0.0)
+    for n in 7..78:
+      let rpm = U32.to_f32 n * 100.0
+      let torque = fleet.torque car rpm
+      use test.holds "torque envelope" (torque >= 0.0 and torque <= car.torque + 0.01)
+      use test.holds "power envelope" (torque * rpm * tau / 60000.0 < car.kw + 0.01)
+    use test.near "fuel cutoff" 0.001 0.0 (fleet.torque car car.limit)
+  let toyota = fleet.spec fleet.trueno
+  let t50: #[F32] = #[3.587, 2.022, 1.384, 1.0, 0.861]
+  for i in 0..t50.length:
+    use test.near "T50 with 4.30 final" 0.0001 (t50[i] * 4.3) (fleet.ratio toyota (i + 1))
+  use test.near "T50 reverse" 0.0001 3.484 toyota.reverse
+  let trabant = fleet.spec fleet.trabant
+  use test.near "601 front axle" 0.1 363.0 (trabant.mass * trabant.front)
+  // Handbook, p. 62. Nominal road speeds at 4,200 rpm on 13-inch wheels.
+  let speeds: #[F32] = #[27.0, 47.0, 72.0, 100.0]
+  for i in 0..speeds.length:
+    let kph = trabant.rated * tau * trabant.radius * 0.06 / fleet.ratio trabant (i + 1)
+    use test.near "601 road speed" 0.7 speeds[i] kph
+  return ()
+
+io test_fleet (): test.Report => test.run check_fleet
+
+func check_motion (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let coast = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: false }
+  let brake = $motion.Hands { steer: 0.0, gas: 0.0, brake: 1.0, lock: false }
+  let lock = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true }
+  for id in 0..fleet.count:
+    let car = motion.put road 150.0 0.0 1.0 (fleet.spec id)
+    // Let each virtual driver pull away and run the first few bends alone.
+    for _ in 0..450:
+      car := motion.drive road self (motion.judge road car) (1.0 / 30.0)
+    use test.holds "15 seconds from rest" (car.gone > 100.0 and car.gone < 370.0)
+    use test.holds "on the road" (abs car.spot.left < circuit.half)
+    use test.holds "changes gear" (car.gear >= 2 and car.gear <= car.chassis.gears)
+    let held = motion.drive road car lock 0.05
+    use test.holds "handbrake locks rear" (held.c.spin == 0.0 and held.d.spin == 0.0)
+    use test.holds "front still rolling" (held.a.spin > 0.0 and held.b.spin > 0.0)
+    let released = @copy car
+    let slowed = @copy car
+    for _ in 0..15:
+      released := motion.drive road self coast (1.0 / 30.0)
+      slowed := motion.drive road self brake (1.0 / 30.0)
+    use test.holds "brake slows faster than lifting" (slowed.speed + 1.0 < released.speed)
+    use test.holds "weight transfer" (slowed.a.load + slowed.b.load > released.a.load + released.b.load)
+    use test.holds "coupled on overrun in a low gear" (released.revs > 1500.0)
+    if id == fleet.trabant:
+      // The 601 needs the downhill straight to reach fourth.
+      for _ in 0..750:
+        car := motion.drive road self (motion.judge road car) (1.0 / 30.0)
+      use test.eq "601 has reached top gear" 4u32 car.gear
+      for _ in 0..15:
+        car := motion.drive road self coast (1.0 / 30.0)
+      use test.eq "fourth still engaged" 4u32 car.gear
+      use test.near "601 freewheels on overrun" 1.0 650.0 car.revs
+  return ()
+
+io test_motion (): test.Report => test.run check_motion

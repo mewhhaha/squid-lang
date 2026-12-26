@@ -66,7 +66,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
     a: still, b: still, c: still, d: still,
     steer: 0.0, gas: 0.0, brake: 0.0,
-    gear: 1, shift: 0.0, revs: 950.0,
+    gear: 1, shift: 0.0, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
     soil_left: 0.02, soil_right: 0.02,
     lane: left, nerve,
@@ -172,14 +172,16 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   let l = if setup.front_drive then a.spin else c.spin
   let r = if setup.front_drive then b.spin else d.spin
   let spinning = (l + r) * 0.5
-  let ratio = fleet.ratio setup car.gear
-  let road_rpm = abs spinning * ratio * 9.549297
   let backwards = hands.brake > 0.1 and u < 0.65 and hands.gas < 0.1
+  let ratio = if backwards then setup.reverse * setup.final else fleet.ratio setup car.gear
+  let road_rpm = abs spinning * ratio * 9.549297
+  let freewheel = setup.id == fleet.trabant and car.gear == 4 and not backwards
   let disconnected = hands.lock and not setup.front_drive
   let pedal = if backwards then hands.brake else hands.gas
-  let launch = 950.0 + pedal * (if disconnected then 0.80 else 0.27) * setup.limit
-  let target = if disconnected then launch else max launch road_rpm
-  let revs = clamp 900.0 (setup.limit + 100.0) (car.revs + (target - car.revs) * dt * 18.0)
+  let idle = fleet.idle setup
+  let launch = idle + pedal * (if disconnected then 0.80 else 0.27) * setup.limit
+  let target = if disconnected or (freewheel and pedal < 0.01) then launch else max launch road_rpm
+  let revs = clamp idle (setup.limit + 100.0) (car.revs + (target - car.revs) * dt * 18.0)
   let tail = if hands.lock or u < 6.0 then 0.0 else abs (s - car.yawing * rear) / u
   let calm = 1.0 - 0.78 * smoothstep 0.15 0.42 tail
   // Modulate the virtual driver's clutch/throttle at launch. A freely
@@ -187,10 +189,10 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   let slip = (abs spinning * radius - abs u) / max 3.0 (abs u)
   let bite = 1.0 - 0.82 * smoothstep 0.16 0.52 slip
   let gas = if car.shift > 0.0 or disconnected or road_rpm > setup.limit + 120.0 then 0.0 else pedal * calm * bite
-  let overrun = if setup.id == fleet.trabant and car.gear == 4 then 0.0 else setup.torque * 0.125
+  let overrun = if freewheel then 0.0 else setup.torque * 0.125
   let drag = (1.0 - gas) * overrun * clamp (-1.0) 1.0 (spinning * 0.095)
   let crank = fleet.torque setup revs * gas
-  let pull = if backwards then (if u > -8.0 then 0.0 - crank * setup.first * setup.final * 0.77 else 0.0)
+  let pull = if backwards then (if u > -8.0 then 0.0 - crank * ratio * 0.77 else 0.0)
     else if disconnected or car.shift > 0.0 then 0.0 else (crank - drag) * ratio * 0.86
   // Mild limited slip on the Trueno. Open differentials let a wheel
   // spin on a wet verge without magically feeding its torque to the other.
@@ -318,7 +320,9 @@ pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (secon
       now.gear := self + 1
       now.shift := 0.19
     else if now.gear > 1:
-      let lower = now.revs * fleet.ratio now.chassis (now.gear - 1) / fleet.ratio now.chassis now.gear
+      // The freewheel decouples crank speed from wheel speed on overrun.
+      let synced = if now.chassis.id == fleet.trabant and now.gear == 4 then rolling_rpm else now.revs
+      let lower = synced * fleet.ratio now.chassis (now.gear - 1) / fleet.ratio now.chassis now.gear
       if lower < now.chassis.limit * (if hands.brake > 0.1 then 0.78 else 0.69):
         now.gear := self - 1
         now.shift := 0.14

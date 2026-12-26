@@ -21,17 +21,34 @@ model families and the output figures used as reference points. PS is metric
 horsepower. Market, body, equipment and test standard matter, especially for
 the Japanese gross output of the 4A-GEU.
 
-| Car                                                                       | Engine                   |  PS |   Nm |   kg | Wheelbase | Drive | Gears |
-| ------------------------------------------------------------------------- | ------------------------ | --: | ---: | ---: | --------: | ----- | ----: |
-| [1985 Sprinter Trueno GT Apex](https://en.wikipedia.org/wiki/Toyota_AE86) | 1587 cc inline four      | 130 |  149 |  940 |   2400 mm | Rear  |     5 |
-| [E30 325i](https://de.wikipedia.org/wiki/BMW_E30)                         | 2494 cc inline six       | 171 |  226 | 1120 |   2570 mm | Rear  |     5 |
-| [Golf II GTI 8V](https://de.wikipedia.org/wiki/VW_Golf_II)                | 1781 cc inline four      | 112 |  155 |  920 |   2475 mm | Front |     5 |
-| [Escort Mk I RS2000](https://de.wikipedia.org/wiki/Ford_Escort)           | 1993 cc inline four      | 100 |  146 |  900 |   2400 mm | Rear  |     4 |
-| [205 GTI 1.6](https://fr.wikipedia.org/wiki/Peugeot_205)                  | 1580 cc inline four      | 105 |  134 |  855 |   2420 mm | Front |     5 |
-| [Trabant 601 saloon](https://de.wikipedia.org/wiki/Trabant_601)           | 594.5 cc two-stroke twin |  26 | 53.9 |  620 |   2020 mm | Front |     4 |
+| Car                                                                                                                                      | Engine                   |  PS |    Nm |   kg | Wheelbase | Drive | Gears |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | --: | ----: | ---: | --------: | ----- | ----: |
+| [1985 Sprinter Trueno GT Apex](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=29) | 1587 cc inline four      | 130 |   149 |  940 |   2400 mm | Rear  |     5 |
+| [E30 325i](https://www.bmwgroup-classic.com/en/models/bmw-classics/product-description-page.ad-110-1.bmw-325i-e30.html)                  | 2494 cc inline six       | 171 |   226 | 1120 |   2570 mm | Rear  |     5 |
+| [Golf II GTI 8V](https://www.volkswagen-newsroom.com/en/engine-versions-golf-2-gti-profile-19504)                                        | 1781 cc inline four      | 112 |   150 |  920 |   2475 mm | Front |     5 |
+| [Escort Mk I RS2000](https://www.rsownersclub.co.uk/rs-marques/escorts/escort-mk1/mk1-rs2000/)                                           | 1993 cc inline four      | 100 | 145.1 |  900 |   2400 mm | Rear  |     4 |
+| [205 GTI 1.6](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)                      | 1580 cc inline four      | 105 | 134.4 |  850 |   2420 mm | Front |     5 |
+| [Trabant 601 saloon](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=63)                                | 594.5 cc two-stroke twin |  26 | 53.95 |  615 |   2020 mm | Front |     4 |
+
+- The early three-door Japanese GT Apex uses the T50 manual with the
+  4.30 final drive. Toyota's Japanese catalogue on page 29 gives separate
+  figures for vehicle weight (940 kg) and loaded weight (1215 kg).
+  The [English archive](https://www.toyota-global.com/company/history_of_toyota/75years/vehicle_lineage/car/id60009032/index.html)
+  labels the larger figure as curb mass. The catalogue also gives
+  15.2 kgf·m at 5200 rpm and 130 PS at 6600 rpm.
+- The [E30 gearbox](https://www.e30zone.net/e30wiki/index.php/Gearbox)
+  uses the Getrag 260 ratios. The 325i is the early non-catalyst version.
+  The Golf takes its engine data and [dimensions](https://www.volkswagen-newsroom.com/en/vehicle-data-golf-2-gti-profile-19503)
+  from Volkswagen's Golf II GTI profile. The Escort uses the RS Owners Club's
+  four-speed and 3.54 axle. The 205 uses the DIN figures in the
+  [1985 sales brochure](https://www.site.205gticlubdefrance.fr/brochures).
+- The Trabant follows pages 62–65 of the 1987 factory handbook. Its
+  unloaded front axle carries 363 kg. A one-way clutch lets the engine
+  drop to idle on overrun in fourth. At 4200 rpm the four gears with
+  the 3.95 axle give roughly 27, 47, 72 and 100 km/h before tyre slip.
 
 The engine curve interpolates rated power and peak torque. The solver adds
-a driver to the kerb mass. Final drives, rolling radii and weights represent
+a 75 kg driver to the kerb mass. Final drives, rolling radii and weights represent
 one setup per car. Centre of gravity, axle split, suspension, grip, drag,
 clutch and differential behaviour are estimates. The rally equipment, tyre
 choice, shift scheduling, brake and steering assists are game settings.
@@ -108,7 +125,9 @@ of the specified vehicles.
 ## Working on the race
 
 From `website/`, run `pnpm build:games squid drive` after Squid changes.
-Run `node scripts/test-drive.mjs` to exercise the compiled process and
+Run `squid test src/games/drive/checks.sq` for the six engine curves,
+ratios, acceleration, braking, weight transfer and freewheel. Run
+`node scripts/test-drive.mjs` to exercise the compiled process and
 `pnpm check` to check the site. Run `pnpm dev`, open the examples page
 at `#drive` and press Play to test the renderer. The game uses WebGL 2 with
 floating-point colour buffers. Use a browser with hardware acceleration.

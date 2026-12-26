@@ -78,7 +78,8 @@ state stays in the module, and the module imports nothing.
   assumptions and material credits.
   On compatible controllers, the strong motor responds to impacts and gear
   changes, the weak motor to sliding, grass and standing water.
-  Run `node scripts/test-drive.mjs` to check the race through the browser's
+  Run `squid test src/games/drive/checks.sq` to check the drivetrain and
+  suspension, then `node scripts/test-drive.mjs` for the race through the browser's
   guest adapter, including steering, audio, rumble signals and camera changes.
 
 To add a game, write its `#process const game`, list its files in

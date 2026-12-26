@@ -9,7 +9,7 @@ const fleet = Array.from({ length: 24 }, (_, i) => 272 + i);
 const meshes = new Set([259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, ...fleet]);
 const vegetation = new Set();
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
-const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.555];
+const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
 let ready = false;
 for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
