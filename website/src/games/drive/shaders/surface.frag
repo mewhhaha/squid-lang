@@ -258,9 +258,11 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     float gap = 0.0;
     float strip = 0.0;
     if (panda) {
-      // Black lower half with two narrow stripes just below the crease.
-      float belt = 0.496 - 0.017 * q.z;
-      strip = max(1.0 - smoothstep(belt, belt + 0.006, q.y), line(q.y, belt + 0.022, 0.007));
+      // A black rocker, bright return and a dark pinstripe above the
+      // external rubbing strip. Continue the bands behind the bumpers.
+      float belt = 0.509 - 0.011 * q.z;
+      strip = max(1.0 - smoothstep(belt-0.052,belt-0.048,q.y), line(q.y,belt,0.017));
+      strip = max(strip, line(q.y,belt+0.052,0.009));
       strip = max(strip, step(q.z, -1.99) * (1.0 - smoothstep(0.827, 0.836, q.y)));
     }
     if (flank > 0.30) {
@@ -295,10 +297,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       s.tint = mix(s.tint,vec3(0.41,0.015,0.012),lip);
     }
     if (flank > 0.36) {
-      vec2 plate = vec2(-along, q.y - 0.53);
-      float disc = inside(plate, vec2(0.0,0.0), vec2(0.202,0.164), 0.012);
-      float ink = race_number((plate + vec2(0.167,0.135)) / vec2(0.167,0.27));
-      s.tint = mix(s.tint, mix(vec3(0.82,0.81,0.74),vec3(0.011),ink),disc);
+      // Keep the whole competition number above the door moulding.
+      vec2 plate = vec2(0.14*sign(q.x)-along, q.y-(trabi ? 0.547 : 0.650));
+      vec2 blank = vec2(0.116,0.091);
+      float disc = inside(plate,vec2(0),blank,0.010);
+      float keyline = inside(plate,vec2(0),blank-0.006,0.006);
+      float ink = race_number((plate-vec2(0.12*plate.y,0.0)+vec2(0.101,0.084))/vec2(0.101,0.168));
+      vec3 paper = mix(vec3(0.054),vec3(0.81,0.79,0.70),keyline);
+      s.tint = mix(s.tint,mix(paper,vec3(0.009),ink),disc);
     }
     s.tint *= 1.0 - 0.91 * gap;
     s.open *= 1.0 - 0.7 * gap;
