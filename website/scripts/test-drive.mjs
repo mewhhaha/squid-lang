@@ -75,6 +75,31 @@ const vegetation = new Set();
 const species = new Set();
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
+
+// Every exterior edge at the nose and tail, except the floor, must
+// have a matching triangle on the other side. Compare actual positions
+// so different normals or material splits cannot hide a gap.
+function checkPanelRims(points, indices, length) {
+  const edges = new Map();
+  const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const position = (i) => [points[i], points[i + 1], points[i + 2]].join(",");
+  for (let k = 0; k < indices.length; k += 3) {
+    if (traits[8 * indices[k] + 7] >>> 16 !== 0xff03) continue; // body panel
+    for (let j = 0; j < 3; j++) {
+      const a = 8 * indices[k + j];
+      const b = 8 * indices[k + ((j + 1) % 3)];
+      if (Math.min(Math.abs(points[a + 2]), Math.abs(points[b + 2])) < length / 2 - 0.0471)
+        continue;
+      if (Math.max(points[a + 1], points[b + 1]) < 0.165) continue;
+      const start = position(a);
+      const end = position(b);
+      const edge = start < end ? start + "/" + end : end + "/" + start;
+      edges.set(edge, (edges.get(edge) ?? 0) + (start < end ? 1 : -1));
+    }
+  }
+  assert(edges.size > 0);
+  for (const [edge, balance] of edges) assert.equal(balance, 0, "open panel edge " + edge);
+}
 let ready = false;
 for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
@@ -136,7 +161,7 @@ for (let batch = 0; batch < 64; batch++) {
         if (words[i + 2] === 269) assert([8, 9, 10, 11].every((kind) => kinds.has(kind)));
         // A helmet, visor and moving controls in every exterior cabin.
         if (words[i + 2] >= 272 && words[i + 2] < 278) {
-          assert([11, 12, 18, 19, 20, 21, 23, 24, 25].every((kind) => kinds.has(kind)));
+          assert([11, 12, 18, 19, 20, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));
           const motors = new Set();
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
@@ -161,6 +186,8 @@ for (let batch = 0; batch < 64; batch++) {
         const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
+        const car = words[i + 2] - 272;
+        if (car >= 0 && car < lengths.length) checkPanelRims(points, indices, lengths[car]);
       }
     }
   });

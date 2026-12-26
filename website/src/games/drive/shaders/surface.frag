@@ -230,6 +230,13 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         if (escort) strip = max(strip, line(q.y, 0.36, 0.051));
       }
     }
+    if (trabi && q.z < -1.25) {
+      // The boot shut line follows the rolled panel all the way
+      // around the back of the fin.
+      float lip = line(q.y, 0.812, 0.003) * (1.0 - smoothstep(0.52,0.59,side));
+      float sideCut = line(side,0.57 + 0.008*smoothstep(0.812,0.88,q.y),0.0025);
+      gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.806,0.817,q.y)));
+    }
     if (m.y > 0.40) {
       gap = max(gap, line(side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003) * step(0.84,q.z));
       gap = max(gap, line(q.z,1.98 - 0.11*q.x*q.x,0.004) * step(side,0.61));
