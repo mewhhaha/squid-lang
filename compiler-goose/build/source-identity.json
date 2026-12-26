@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": null
   },
-  "digest": "57a84beaf13b596f5fd8453faa5a54860aded624bf582c8bab9711cc3f0de7fb",
+  "digest": "d0c2c87da098ae4bb9e885594c3b89ab5e340aab8e46db8e8fbe1b9d1c278a8d",
   "goose": null,
   "qualification": "unverified source and build inputs",
   "resource_roots": [],
@@ -970,9 +970,9 @@
       "sha256": "f5256b72e5b0d4e0080c908489ee9ec9811d4e64fd3679c96f0f0ade2f2607dd"
     },
     {
-      "bytes": 70808,
+      "bytes": 70838,
       "path": "../std/prelude.sq",
-      "sha256": "ca46f1f8053ddb9d00d90e1d0056f6792f18345f514ca7bf223df19d544ae013"
+      "sha256": "fd9e2651addc8d36360008798a7d6438996b5b2e27246fd4941229714d85aff4"
     }
   ]
 }

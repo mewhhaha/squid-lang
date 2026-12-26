@@ -457,6 +457,10 @@ io run (n: U32): U32 =>
                 _, wat = self.build("guest/" + name, "--no-cache")
                 self.assertNotRegex(wat, r"\b(?:return_)?call_indirect\b")
 
+    def test_array_reads_go_into_their_callers(self):
+        _, wat = self.build("guest/array_reads_go_into_their_callers", "--no-cache")
+        self.assertNotRegex(wat, r"\$named\.(?:Array\.get|Maybe\.unwrap_or)\b")
+
     def test_locals_share_a_slot(self):
         _, wat = self.build("guest/locals_share_a_slot_when_their_uses_do_not_overlap", "--no-cache")
         declared, = re.findall(r"^    \(local ([^)]*)\)", named_body(wat, "measure"), re.M)

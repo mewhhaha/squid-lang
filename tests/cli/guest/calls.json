@@ -16,6 +16,7 @@
   "array_and_composite_mutation_witnesses": [["good", "#[5, 7]", "#[16, 18]"], ["nested", "#[5, 7]", "#[16, 18]"]],
   "array_and_composite_mutation_witnesses_2": [["ok", "21"]],
   "array_pattern_return": [["folded", "42"], ["run", "12"], ["empty", "0"], ["product", "42"]],
+  "array_reads_go_into_their_callers": [["measured", "0", "2111"], ["measured", "4", "541"], ["measured", "9", "11"]],
   "associated_function_results_retain_selected_latent_effect_rows": [["answer", "2.0", "6.0"], ["answer", "10.0", "10.0"]],
   "associated_function_results_retain_selected_latent_effect_rows_2": [["answer", "2.0", "16.0"]],
   "associated_outputs_execute_nested_records_arrays_and_foreign_rows": [["count", "41", "42"]],
