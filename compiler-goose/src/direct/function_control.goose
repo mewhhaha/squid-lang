@@ -22643,7 +22643,19 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     var u8_bitmask_done = false;
     var loop_plan = SparkVecPlan {};
     var selection = StreamSelection {};
-    if info.kind == core::LoopKind.range && !mayFork(g, f) && guardedRange(m, info, selection) {
+    if info.kind == core::LoopKind.range ||
+        (info.kind == core::LoopKind.array && (ptr_view_step == 0 || ptr_view_step == 4)) {
+        let reduce_err = tryEmitStreamReduction(loop_plan, g, f, id, info, iteration, carry_in_place,
+            source, index, w(g, end, 0), range, source_base, ptr_view_step == 4, seed_flags, counted_done);
+        if reduce_err != Error.none { return neverVal(), reduce_err; }
+    } else if body_no_resize && info.kind == core::LoopKind.forever {
+        counted_done = tryEmitCursorSum(g, f, id, info, iteration, carry_in_place);
+    }
+    if counted_done {
+        let err = assign(g, f, iteration, outgoing, id);
+        if err != Error.none { return neverVal(), err; }
+    }
+    if !counted_done && info.kind == core::LoopKind.range && !mayFork(g, f) && guardedRange(m, info, selection) {
         // Dense sums and XORs can process all lanes in parallel. For
         // sparse selections, skip the rejected indices altogether.
         if selection.stride > 8 || !matchMaskedRangeU32Reduce(g, f, id, info, iteration, carry_in_place).matched {
@@ -22718,14 +22730,6 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         let fp_err = tryEmitFastPushRangeLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0));
         if fp_err != Error.none { return neverVal(), fp_err; }
     }
-    if info.kind == core::LoopKind.array && (ptr_view_step == 0 || ptr_view_step == 4) {
-        let svec_err = tryEmitArrayStreamVectorReduce(loop_plan, g, f, id, info, iteration, carry_in_place, source, index, w(g, end, 0), range, source_base, ptr_view_step == 4, seed_flags, counted_done);
-        if svec_err != Error.none { return neverVal(), svec_err; }
-        if counted_done {
-            let err = assign(g, f, iteration, outgoing, id);
-            if err != Error.none { return neverVal(), err; }
-        }
-    }
     if !counted_done && body_no_resize && info.kind == core::LoopKind.array {
         let is_ptr_u8 = ptr_view_step == 1;
         let u8p_arr_err = tryEmitU8PopcntAndLoop(g, f, id, info, iteration, carry_in_place, index, w(g, end, 0), source, zipped_views, is_ptr_u8);
@@ -22743,7 +22747,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     }
     var copy_tail_done = false;
     var forever_emitted = false;
-    if body_no_resize && info.kind == core::LoopKind.forever {
+    if !counted_done && body_no_resize && info.kind == core::LoopKind.forever {
         let bs_done, bs_err = tryEmitHalvingBinarySearchLoop(g, f, id, info, iteration, outgoing, carry_in_place);
         if bs_err != Error.none { return neverVal(), bs_err; }
         if bs_done {

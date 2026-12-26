@@ -1300,6 +1300,99 @@ io run (n: U32): U32 =>
                     with self.subTest(name=name, n=n, flags=flags):
                         self.assertEqual(cli("run", module, name, str(n)), result)
 
+    def test_affine_range_sums_keep_u32_wrap_and_stream_semantics(self):
+        def series(start, end):
+            return max(0, end - start) * (start + end - 1) // 2
+
+        fixture = "../../compiler-goose/tests/fixtures/range_sums"
+        for flags in [(), ("--single-shot",), ("--memory64",)]:
+            module, wat = self.build(fixture, "--no-cache", *flags)
+            for name in ("plain", "bound", "bound_affine", "cursor_final",
+                         "shifted", "counted", "wrapped", "mapped", "pipeline"):
+                body = named_body(wat, name)
+                self.assertNotIn("loop", body, name)
+                self.assertIn("i64.mul", body, name)
+
+            # Compute the oracle with unbounded integers. In particular the
+            # product overflows U32 before division when n exceeds 65536.
+            for n in (0, 1, 5, 6, 11, 12, 65535, 65536, 65537, 0x80000001, 0xffffffc1, 0xffffffff):
+                expected = {
+                    "plain": series(0, n),
+                    "bound": series(0, n),
+                    "bound_affine": 0xf0000000 + 3 * series(17, n),
+                    "cursor_final": 31 + series(5, n) + max(5, n) + n,
+                    "shifted": 17 + series(11, n),
+                    "wrapped": 0xfffffffd + 7 * max(0, n - 0xffffffc0) - 5 * series(0xffffffc0, n),
+                    "mapped": 3 * series(0, n) + n,
+                    "pipeline": 14 * series(5, n) + 4 * max(0, n - 5),
+                }
+                if n:
+                    expected["counted"] = n + 4 * series(12 // n, n)
+                for name, result in expected.items():
+                    with self.subTest(export=name, flags=flags, n=n):
+                        self.assertEqual(cli("run", module, name, str(n)), str(result & 0xffffffff))
+
+            for n in (0, 1, 3, 5, 6, 17, 127):
+                value, total = 5, 7
+                for i in range(n):
+                    total += i
+                    value = (3 * value + total) & 0xffffffff
+                expected = {
+                    "squares": 11 + sum(i * i for i in range(n)),
+                    "two_carries": value,
+                    "stepped": 17 + sum(range(1, n, 3)),
+                    "stopped": sum(3 * i + 1 for i in range(min(n, 3))),
+                    "stop_now": 31 if n <= 5 else 36,
+                    "filtered": sum(range(0, n, 7)),
+                    "logged": 31 * n + 2 * series(0, n),
+                }
+                for name, result in expected.items():
+                    with self.subTest(export=name, flags=flags, n=n):
+                        self.assertEqual(cli("run", module, name, str(n)), str(result))
+            # A trapping bound still runs even when the upper bound is zero.
+            cli("run", module, "counted", "0", status=3)
+            self.assertEqual(cli("run", module, "division", "0"), "9")
+            self.assertEqual(cli("run", module, "division", "3"), "31")
+            cli("run", module, "division", "4", status=3)
+
+    def test_reductions_preserve_step_constructor_invariants(self):
+        # The same two fields as Step do not guarantee a pure constructor.
+        # Both a direct constructor and a forwarding helper can trap.
+        source = self.work / "limited.sq"
+        module = source.with_suffix(".wasm")
+        source.write_text("""@[invariant(value <= 10)]
+type Limited is data = $Limited { more: Bool, value: U32 }
+
+func advance (value: U32): Limited => $Limited { more: true, value }
+
+io checked_range (n: U32): U32 =>
+  let step = func (acc: U32) -> (x: U32) => advance (acc + x)
+  let state = $Limited { more: true, value: 0u32 }
+  for x in 0..n:
+    let next = step state.value x
+    state := next
+    if not state.more: break
+  return state.value
+
+io checked_view (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let step = func (acc: U32) -> (x: U32) => $Limited { more: true, value: acc + x }
+  let state = $Limited { more: true, value: 0u32 }
+  let ys = &xs[..]
+  for x in ys:
+    let next = step state.value x
+    state := next
+    if not state.more: break
+  return state.value
+""")
+        cli("build", source, module, "--no-cache")
+        for name in ("checked_range", "checked_view"):
+            with self.subTest(export=name):
+                self.assertEqual(cli("run", module, name, "0"), "0")
+                self.assertEqual(cli("run", module, name, "5"), "10")
+                for n in (6, 8, 20, 37):
+                    cli("run", module, name, str(n), status=3)
+
     def test_guarded_ranges_skip_only_the_rejected_indices(self):
         def fold(seed, items):
             for item in items:
@@ -1464,10 +1557,12 @@ io run (n: U32): U32 =>
                 self.assertNotIn("v128.load", body)
             else:
                 self.assertIn(load, body)
+                if name in ("total", "shifted", "fold_view", "separate"):
+                    self.assertIn(load + "offset=48", body)
                 self.assertIn("v128.xor" if name == "fold_view" else "i32x4.add", body)
         # Sentinels on both sides distinguish the selected extent from
         # its backing array. Exercise every scalar tail and prefix scan.
-        for n in [*range(19), 31, 32, 33, 63, 64, 65, 257]:
+        for n in [*range(26), 31, 32, 33, 35, 36, 37, 63, 64, 65, 257]:
             middle = [(7919 * i + 0xfffffff0) & 0xffffffff for i in range(n)]
             data = [2 + n % 7, max(n - 2, 0), *middle, 91]
             values = data[1:-1]

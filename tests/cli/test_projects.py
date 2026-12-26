@@ -2119,6 +2119,62 @@ io run (n: U32): U32 =>
                 self.assertEqual(cli("run", self.wasm, "run", "137"), str(value))
             self.assertEqual(edit.wasm, first.wasm)
 
+    def test_range_cursor_sum_follows_the_actual_iterator(self):
+        fixture = ROOT / "compiler-goose/tests/fixtures/range_sums.sq"
+        self.entry.write_bytes(fixture.read_bytes())
+        prelude = ROOT / "std/prelude.sq"
+        original = prelude.read_text()
+        advance = "return $Just (r.start, $Range { start: r.start + 1, end: r.end })"
+        start = "pub func Range.iter (r: Range): Range => r"
+        declaration = "pub type Range is data"
+        self.assertEqual(original.count(declaration), 1)
+        guarded = original.replace(declaration, "@[invariant(start <= 10)]\n" + declaration)
+        self.assertEqual(original.count(advance), 1)
+        self.assertEqual(original.count(start), 1)
+        with self.session() as server:
+            for source, expected in [
+                (original, sum(range(19))),
+                # Constructing the next cursor can trap even for a unit stride.
+                (guarded, None),
+                (original.replace(advance, advance.replace("+ 1", "+ 2")), sum(range(0, 19, 2))),
+                (original.replace(advance, advance.replace("(r.start,", "(r.end,")), 19 * 19),
+                (original.replace(start, start.replace("=> r", "=> $Range { start: 5, end: r.end }")), sum(range(5, 19))),
+                (original, sum(range(19))),
+            ]:
+                sources = {prelude: source}
+                result = server.build(sources=sources)
+                self.assertTrue(result.success, result.diagnostics)
+                with self.session() as fresh:
+                    self.assertEqual(result.wasm, fresh.build(sources=sources).wasm)
+                self.wasm.write_bytes(result.wasm)
+                if expected is None:
+                    self.assertEqual(cli("run", self.wasm, "bound", "10"), "45")
+                    cli("run", self.wasm, "bound", "11", status=3)
+                else:
+                    self.assertEqual(cli("run", self.wasm, "bound", "19"), str(expected))
+
+    def test_range_sum_edits_recheck_maps_and_folded_constants(self):
+        source = """import * as iter from "std/iter"
+func shift (xs: [U32]): [U32] => [x * 3 + 1 | x <- xs]
+io run (n: U32): U32 => shift (5..n) |> iter.sum
+"""
+        self.entry.write_text(source)
+        with self.session() as server:
+            for expr, expected in [
+                ("x * 3 + 1", lambda x: x * 3 + 1),
+                ("x * 7 + 4", lambda x: x * 7 + 4),
+                ("x * x + 4", lambda x: x * x + 4),
+                ("x * 0 + 1", lambda x: 1),
+                ("x * 3 + 1", lambda x: x * 3 + 1),
+            ]:
+                sources = {self.entry: source.replace("x * 3 + 1", expr)}
+                edit = server.build(sources=sources)
+                self.assertTrue(edit.success, edit.diagnostics)
+                with self.session() as cold:
+                    self.assertEqual(edit.wasm, cold.build(sources=sources).wasm)
+                self.wasm.write_bytes(edit.wasm)
+                self.assertEqual(cli("run", self.wasm, "run", "137"), str(sum(map(expected, range(5, 137)))))
+
     def test_literal_edits_can_enable_integer_reductions(self):
         initial = """io scale (n: U32): U32 => 3 * n
 io divide (n: U32): U32 => n / 0
