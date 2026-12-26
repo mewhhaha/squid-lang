@@ -223,6 +223,11 @@ in line with the forearm. The driver tucks the outer elbow under the
 window on the upstroke, allowing for the narrower 601 door. The column lever and the fingers use the same
 path in the exterior and cabin views.
 
+For the views inside the car and alongside it, the renderer saves all six
+driver poses once per displayed frame. It solves the joints again for the
+previous pose to follow the motion of the hands, controls, feet and helmet
+through temporal filtering and motion blur. A camera cut clears that history.
+
 All six rally builds have an upright handbrake. The inboard hand lets go
 of the wheel, wraps the grip and pivots the lever. If a change follows,
 the driver opens the fingers and reaches straight for the selector.

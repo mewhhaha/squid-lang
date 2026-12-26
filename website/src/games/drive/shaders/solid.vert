@@ -69,7 +69,7 @@ uniform vec2 shoes; // left clutch travel and movement across to the brake
 
 // Work in the hinged pedal frame, with the driving shoe resting flat
 // against the pad. Lift the toe clear while crossing between pedals.
-void footwell(inout vec3 p, inout vec3 n, uvec2 part) {
+void footwell(inout vec3 p, inout vec3 n, uvec2 part, vec2 shoes, vec4 pedals) {
   float across = shoes.y;
   // The 601 has a shallow pedal box behind its front wheelhouses.
   float setback = badge.w == 6.0 ? 0.061 : 0.0;
@@ -94,6 +94,75 @@ void footwell(inout vec3 p, inout vec3 n, uvec2 part) {
   p.yz = hinge * p.yz + vec2(0.2544,0.545-setback);
   if (part.x == 37u) p.y += 0.004*across*(1.0-across);
   n.yz = hinge * n.yz;
+}
+
+// A moving glove needs its own velocity even when camera and chassis
+// are fixed together. Use the same joint solution at both shutters.
+uniform vec4 previousPose[6];
+void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
+                 vec4 gears, vec4 grips, vec4 pedals, vec2 shoes) {
+  if (trait.z >= 35u && trait.z <= 38u) {
+    footwell(p,n,trait.zw,shoes,pedals);
+    p.x += badge.w == 86.0 ? -0.317 : 0.317;
+  }
+  // Look into the bend. The neck yields slightly to cornering loads.
+  if (trait.z == 18u || trait.z == 19u || trait.z == 22u) {
+    vec3 centre = vec3(badge.w == 86.0 ? -0.317 : 0.317,1.114,-0.096);
+    mat2 glance = rotation(-gaze.x);
+    mat2 lean = rotation(gaze.z);
+    mat2 pitch = rotation(-gaze.y);
+    p.yz = pitch*(p.yz+vec2(0.112,0))-vec2(0.112,0);
+    n.yz = pitch*n.yz;
+    p.xz = glance*p.xz;
+    n.xz = glance*n.xz;
+    p.xy = lean*(p.xy+vec2(0,0.112))-vec2(0,0.112);
+    n.xy = lean*n.xy;
+    p += centre;
+    p.x -= clamp(condition.w * 0.0014,-0.015,0.015);
+    p.z -= clamp(gaze.w * 0.002,-0.024,0.024);
+  }
+  // The cabin frame looks along +z with +x to the driver's right.
+  // Reflect x once at the wheel, including the selector on the 601.
+  if (wheelCentre || trait.z >= 40u || trait.z == 23u || trait.z == 24u) {
+    float seat = badge.w == 86.0 ? 1.0 : -1.0;
+    vec3 hub = vec3(-0.317*seat,0.842,0.350);
+    bool columnShift = badge.w == 6.0;
+    mat2 rake = rotation(0.26);
+    mat2 turn = rotation(rack(condition.x));
+    vec2 lever = travel(gears.xyz,columnShift);
+    if (trait.z == 24u && !columnShift) {
+      vec3 joint = vec3(0.0,0.398,0.285);
+      vec3 handle = floor_knob(-seat,lever);
+      vec3 knob = hub + vec3(-handle.x,rake*handle.yz)*0.001;
+      move_stick(p,n,knob-joint,0.247,trait.w);
+      p += joint;
+    } else {
+      if (trait.z >= 40u) {
+        if (trait.z == 49u) parking_lever(p,n,seat,trait.w == 255u,pedals.y);
+        else steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever,pedals.xy);
+        p *= 0.001;
+        p.x = -p.x;
+        n.x = -n.x;
+      } else if (trait.z == 24u) {
+        p.x = -p.x;
+        n.x = -n.x;
+        mat2 tilt = rotation(-lever.y);
+        p.xy = tilt*p.xy;
+        n.xy = tilt*n.xy;
+        p += vec3(-0.236,-0.012,lever.x*0.001);
+      } else {
+        if (wheelCentre) {
+          p *= vec3(-0.001,0.001,0.001);
+          n.x = -n.x;
+        }
+        p.xy = transpose(turn)*p.xy;
+        n.xy = transpose(turn)*n.xy;
+      }
+      p.yz = rake*p.yz;
+      n.yz = rake*n.yz;
+      p += hub;
+    }
+  }
 }
 
 uniform vec4 casing;      // free radius, tyre section, mud and surface water
@@ -239,74 +308,24 @@ void main() {
     p = vec3(side*(p.x+249.0),1107.0+p.y,p.z-182.0)*0.001;
     n.x *= side;
   }
-  if (trait.z >= 35u && trait.z <= 38u) footwell(p,n,trait.zw);
-  if (trait.z >= 31u && trait.z < 40u)
+  // The wheel's small printed legend only faces the cockpit camera.
+  if (wheelCentre && trait.z == 7u) {
+    gl_Position = vec4(2.0,2.0,2.0,1.0);
+    return;
+  }
+  bool animated = wheelCentre || trait.z >= 35u || trait.z == 18u ||
+                  trait.z == 19u || (trait.z >= 22u && trait.z <= 24u);
+  if (trait.z >= 31u && trait.z < 40u && !animated)
     p.x += badge.w == 86.0 ? -0.317 : 0.317;
-  // Look into the bend. The neck yields slightly to cornering loads.
-  if (trait.z == 18u || trait.z == 19u || trait.z == 22u) {
-    vec3 centre = vec3(badge.w == 86.0 ? -0.317 : 0.317,1.114,-0.096);
-    mat2 glance = rotation(-gaze.x);
-    mat2 lean = rotation(gaze.z);
-    mat2 pitch = rotation(-gaze.y);
-    p.yz = pitch*(p.yz+vec2(0.112,0))-vec2(0.112,0);
-    n.yz = pitch*n.yz;
-    p.xz = glance*p.xz;
-    n.xz = glance*n.xz;
-    p.xy = lean*(p.xy+vec2(0,0.112))-vec2(0,0.112);
-    n.xy = lean*n.xy;
-    p += centre;
-    p.x -= clamp(condition.w * 0.0014,-0.015,0.015);
-    p.z -= clamp(gaze.w * 0.002,-0.024,0.024);
-  }
-  // The cabin frame looks along +z with +x to the driver's right.
-  // Reflect x once at the wheel, including the selector on the 601.
-  if (wheelCentre || trait.z >= 40u || trait.z == 23u || trait.z == 24u) {
-    float seat = badge.w == 86.0 ? 1.0 : -1.0;
-    vec3 hub = vec3(-0.317*seat,0.842,0.350);
-    bool columnShift = badge.w == 6.0;
-    mat2 rake = rotation(0.26);
-    mat2 turn = rotation(rack(condition.x));
-    vec2 lever = travel(gears.xyz,columnShift);
-    if (trait.z == 24u && !columnShift) {
-      vec3 joint = vec3(0.0,0.398,0.285);
-      vec3 handle = floor_knob(-seat,lever);
-      vec3 knob = hub + vec3(-handle.x,rake*handle.yz)*0.001;
-      move_stick(p,n,knob-joint,0.247,trait.w);
-      p += joint;
-    } else {
-      if (trait.z >= 40u) {
-        if (trait.z == 49u) parking_lever(p,n,seat,trait.w == 255u);
-        else steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever);
-        p *= 0.001;
-        p.x = -p.x;
-        n.x = -n.x;
-      } else if (trait.z == 24u) {
-        p.x = -p.x;
-        n.x = -n.x;
-        mat2 tilt = rotation(-lever.y);
-        p.xy = tilt*p.xy;
-        n.xy = tilt*n.xy;
-        p += vec3(-0.236,-0.012,lever.x*0.001);
-      } else {
-        if (wheelCentre) {
-          // Reuse the cockpit spokes and horn boss, omitting only
-          // the small SDF letters facing away from the glass.
-          if (trait.z == 7u) {
-            gl_Position = vec4(2.0,2.0,2.0,1.0);
-            return;
-          }
-          p *= vec3(-0.001,0.001,0.001);
-          n.x = -n.x;
-        }
-        p.xy = transpose(turn)*p.xy;
-        n.xy = transpose(turn)*n.xy;
-      }
-      p.yz = rake*p.yz;
-      n.yz = rake*n.yz;
-      p += hub;
-    }
-  }
-  if (trait.z == 8u && trait.w == 255u) {
+  if (animated) {
+    vec3 last = p, last_n = n;
+    driver_pose(p,n,condition,gaze,gears,grips,pedals,shoes);
+    if (previousPose[5].z > 0.5) {
+      driver_pose(last,last_n,previousPose[0],previousPose[1],previousPose[2],
+                  previousPose[3],previousPose[4],previousPose[5].xy);
+    } else last = p;
+    old = (model_before * vec4(last,1.0)).xyz;
+  } else if (trait.z == 8u && trait.w == 255u) {
     vec3 last_n = n;
     vec3 last = loaded_tyre(p, transpose(mat3(model_before))*pavement[1], flex.yw, last_n);
     old = (model_before * vec4(last,1.0)).xyz;

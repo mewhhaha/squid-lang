@@ -19,10 +19,33 @@ import {
   GAZE,
   PEDALS,
   SHOES,
+  DRIVER_WORDS,
+  rememberDrivers,
   FRAMES_PER_CAR,
   POSE_STRIDE,
 } from "../src/games/drive/view.ts";
 import { connectProcess, loadGuest } from "../src/games/guest.ts";
+
+// A rendered pose survives skipped or repeated simulation steps. The
+// previous-transform shader expects six vec4s per driver, in this order.
+const history = new Float32Array(6 * DRIVER_WORDS);
+const signals = Float32Array.from({ length: SHOES + 12 }, (_, i) => i + 0.5);
+for (let posePass = 0; posePass < 2; posePass++) {
+  for (let i = 0; i < signals.length; i++) signals[i] += posePass;
+  rememberDrivers(history, signals);
+  for (let car = 0; car < 6; car++) {
+    const expected = [0, GAZE, 24, GRIPS, PEDALS].flatMap((start) =>
+      Array.from(signals.subarray(start + 4 * car, start + 4 * car + 4)),
+    );
+    expected.push(...signals.subarray(SHOES + 2 * car, SHOES + 2 * car + 2), 1, 0);
+    assert.deepEqual(
+      Array.from(history.subarray(car * DRIVER_WORDS, (car + 1) * DRIVER_WORDS)),
+      expected,
+    );
+  }
+}
+signals.fill(0);
+assert(history[0] > 0);
 
 // A shadow box and mirrored lenses looking both ways from an offset eye.
 // A car which straddles the edge must still cast a shadow or reflection.

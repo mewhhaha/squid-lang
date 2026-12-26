@@ -49,7 +49,7 @@ void main() {
       p.yz = rotation(-0.26)*p.yz;
       n.yz = rotation(-0.26)*n.yz;
     } else if (trait.z == 17u) {
-      parking_lever(p,n,cluster.x,trait.w == 255u);
+      parking_lever(p,n,cluster.x,trait.w == 255u,pedals.y);
     } else if (trait.z == 11u) {
       if (!columnShift) {
         gl_Position = vec4(2.0,2.0,2.0,1.0);
@@ -61,7 +61,7 @@ void main() {
       }
       if (trait.w != 0u) p += hub;
     } else if (trait.z >= 8u) {
-      steer_arm(p,n,trait.zw,spot.y,turn,cluster.x,columnShift,gears,grips,lever);
+      steer_arm(p,n,trait.zw,spot.y,turn,cluster.x,columnShift,gears,grips,lever,pedals.xy);
     } else {
       p.xy = turn * p.xy;
       n.xy = turn * n.xy;

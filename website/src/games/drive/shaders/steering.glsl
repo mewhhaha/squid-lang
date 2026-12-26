@@ -111,26 +111,26 @@ void move_stick(inout vec3 p, inout vec3 n, vec3 shaft, float height, uint secti
 // z and w are accelerator and service brake travel.
 uniform vec4 pedals;
 
-float handle_pitch() { return mix(0.67,0.43,pedals.y)-0.26; }
+float handle_pitch(float pull) { return mix(0.67,0.43,pull)-0.26; }
 vec3 handle_pivot(float side) {
   return vec3(250.0*side,rotation(-0.26)*vec2(-451.0,-350.0));
 }
 
-void parking_lever(inout vec3 p, inout vec3 n, float seat, bool moves) {
-  mat2 pitch = rotation(moves ? handle_pitch() : -0.26);
+void parking_lever(inout vec3 p, inout vec3 n, float seat, bool moves, float pull) {
+  mat2 pitch = rotation(moves ? handle_pitch(pull) : -0.26);
   p.yz = pitch * p.yz;
   n.yz = pitch * n.yz;
   p += handle_pivot(-seat);
 }
 
 void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
-               float seat, bool columnShift, vec4 gears, vec4 grips, vec2 lever) {
+               float seat, bool columnShift, vec4 gears, vec4 grips, vec2 lever, vec2 brakeHand) {
   vec3 hub = vec3(236.0,-12.0,lever.x);
   bool upper = part.x == 14u;
   bool sleeve = part.x == 9u || upper;
   float side = sleeve ? (part.y > 0u ? 1.0 : -1.0) : sign(p.x);
   float extension = side * seat < 0.0 ? gears.w : 0.0;
-  float crossGate = extension>0.0 ? pedals.x : 0.0;
+  float crossGate = extension>0.0 ? brakeHand.x : 0.0;
   // Open the fingers before the wrist departs either handle.
   float release = smoothstep(0.0,0.076,min(crossGate,1.0-crossGate));
   float brake = smoothstep(0.057,0.943,crossGate);
@@ -147,7 +147,7 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
   vec3 grip = vec3(side*161.63,58.83,0.0);
   vec3 knob = columnShift ? hub + vec3(rotation(lever.y)*vec2(92.43,-4.61),1.57)
                           : floor_knob(side,lever);
-  vec3 handle = handle_pivot(side) + vec3(0,rotation(handle_pitch())*vec2(296.0,0));
+  vec3 handle = handle_pivot(side) + vec3(0,rotation(handle_pitch(brakeHand.y))*vec2(296.0,0));
   vec3 target = mix(knob,handle,brake);
   float transfer = 4.0*brake*(1.0-brake)*take;
   // A transfer starts with the same small lift off the knob as a
@@ -181,7 +181,7 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
     vec3 shaft = knob - vec3(side*317.0,rotation(-0.26)*vec2(-444.0,-65.0));
     float tilt = -side*0.349-atan(shaft.x,length(shaft.yz));
     float roll = mix(hold.angle,mix(columnShift ? lever.y-1.663 : tilt,-side*0.349,brake),take);
-    mat2 pitch = rotation(mix(columnShift ? 0.0 : atan(shaft.z,shaft.y),handle_pitch(),brake)*take);
+    mat2 pitch = rotation(mix(columnShift ? 0.0 : atan(shaft.z,shaft.y),handle_pitch(brakeHand.y),brake)*take);
     palm = mat3(1,0,0, 0,pitch[0], 0,pitch[1])*mat3(rotation(roll));
     contact += palm*vec3(side*8.0,2.91,0.0)*reach.spread*reach.spread*take;
   }

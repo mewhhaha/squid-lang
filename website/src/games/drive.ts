@@ -26,6 +26,8 @@ import {
   GAZE,
   PEDALS,
   SHOES,
+  DRIVER_WORDS,
+  rememberDrivers,
   FRAMES_PER_CAR,
   POSE_STRIDE,
   type V3,
@@ -383,6 +385,7 @@ class Painter {
   #blockData = new Float32Array(412);
   #models = new Float32Array();
   #condition = new Float32Array(SHOES + 12);
+  #lastDrivers = new Float32Array(DRIVER_WORDS * 6);
   #roadUp = new Float32Array(6 * 6);
   #seat = 1;
   #limiter = 7600;
@@ -1481,6 +1484,14 @@ class Painter {
           gl.uniform3fv(program.at("pavement[0]"), this.#roadUp, car * 6, 6);
         }
         if (part === 0) {
+          if (bit === SEEN && kind === 4) {
+            gl.uniform4fv(
+              program.at("previousPose[0]"),
+              this.#lastDrivers,
+              DRIVER_WORDS * car,
+              DRIVER_WORDS,
+            );
+          }
           gl.uniform4fv(program.at("grips"), this.#condition, GRIPS + 4 * car, 4);
           gl.uniform4fv(program.at("gaze"), this.#condition, GAZE + 4 * car, 4);
           gl.uniform4fv(program.at("pedals"), this.#condition, PEDALS + 4 * car, 4);
@@ -1733,7 +1744,10 @@ class Painter {
     const [right, upward, back] = [three(8), three(12), three(16)];
     const high = head[7] ?? 0.5;
     this.#focal = this.#height / (2 * high);
-    if (cut) this.#reduced.fill(0);
+    if (cut) {
+      this.#reduced.fill(0);
+      this.#lastDrivers.fill(0);
+    }
     const wide = head[11] ?? 0.8;
     const car = three(20);
     const sun = unitLong(three(24));
@@ -2077,6 +2091,7 @@ class Painter {
     gl.uniform2f(flat.at("screen"), screenWidth, screenHeight);
     this.#drawLoose("flat", flat, gl.TRIANGLE_STRIP, true);
     gl.disable(gl.BLEND);
+    rememberDrivers(this.#lastDrivers, this.#condition);
   }
 }
 

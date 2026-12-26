@@ -71,6 +71,23 @@ export const GRIPS = BLADES + 6 * 4;
 export const GAZE = GRIPS + 6 * 4;
 export const PEDALS = GAZE + 6 * 4;
 export const SHOES = PEDALS + 6 * 4;
+// Save one pose per car per presented picture. A replay may simulate
+// several inputs between draws, or show the same state twice.
+export const DRIVER_WORDS = 24;
+const PARTS = [0, GAZE, 24, GRIPS, PEDALS];
+export function rememberDrivers(previous: Float32Array, condition: Float32Array) {
+  for (let car = 0; car < 6; car++) {
+    let dst = car * DRIVER_WORDS;
+    for (const start of PARTS) {
+      const offset = start + car * 4;
+      for (let i = 0; i < 4; i++) previous[dst++] = condition[offset + i]!;
+    }
+    previous[dst++] = condition[SHOES + car * 2]!;
+    previous[dst++] = condition[SHOES + car * 2 + 1]!;
+    previous[dst] = 1;
+  }
+}
+
 export function roadNormal(
   poses: Float32Array,
   car: number,
