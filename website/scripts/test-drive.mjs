@@ -14,6 +14,7 @@ import {
   TYRE_FLOATS,
   BLADES,
   GRIPS,
+  GAZE,
   FRAMES_PER_CAR,
   POSE_STRIDE,
 } from "../src/games/drive/view.ts";
@@ -968,8 +969,13 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, GRIPS + 24);
-  for (let k = GRIPS; k < condition.length; k += 4) {
+  assert.equal(condition.length, GAZE + 24);
+  for (let k = GAZE; k < condition.length; k += 4) {
+    const [yaw, pitch, roll] = condition.subarray(k, k + 3);
+    assert(Math.abs(yaw) < 0.545 && Math.abs(pitch) < 0.123 && Math.abs(roll) < 0.113);
+  }
+  assert.equal(condition[GAZE + 3], head[37]);
+  for (let k = GRIPS; k < GAZE; k += 4) {
     const [left, right, openLeft, openRight] = condition.subarray(k, k + 4);
     assert(left > -0.56 && left < 1.12 && right > -1.12 && right < 0.56);
     assert(openLeft >= 0 && openRight >= 0 && openLeft + openRight < 1.001);

@@ -202,6 +202,13 @@ other grips it. Both settle when the driver holds the wheel steady.
 The elbows follow the moving wrists with a fixed arm span. The column
 lever and the fingers use the same path in the exterior and cabin views.
 
+The eye sits relative to the body, independent of front axle load.
+At speed the driver looks ahead along the road and follows the direction
+of travel during a slide. A damped head turn follows that point. The
+first-person camera follows one fifth of the turn, with the wheel,
+dashboard and mirrors moving in the same frame. The gaze is purely
+visual and does not affect the steering, pace or drift score.
+
 The rear and door mirrors use one live rear camera. The two curved
 glasses reflect different parts of its field as the driver's head moves.
 The camera is shared, so the two mirrors approximate close parallax.

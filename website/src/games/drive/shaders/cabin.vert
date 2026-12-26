@@ -12,6 +12,7 @@ uniform bool fromSun;
 out vec3 sunshine;
 #endif
 uniform vec4 driver;
+uniform vec4 gaze;
 uniform vec3 motion;
 uniform vec4 grips;
 uniform vec4 gears; // previous gear, next gear, seconds since change, reach
@@ -81,6 +82,14 @@ void main() {
   p.y += motion.y * 0.75 + 3.0;
   p.xy = rotation(-motion.z * 0.55) * p.xy;
   n.xy = rotation(-motion.z * 0.55) * n.xy;
+  // The head turns towards the exit. Pan the dashboard in the same
+  // camera frame as the projected rain and the blades on the glass.
+  mat2 glance = rotation(-atan(gaze.x*0.20));
+  mat2 nod = rotation(atan(gaze.y*0.15));
+  p.xz = glance*p.xz;
+  n.xz = glance*n.xz;
+  p.yz = nod*p.yz;
+  n.yz = nod*n.yz;
   local = place;
   // Curved acrylic covers are spherical caps of the same curvature
   // in dial space. Keep the centre fixed when mirroring the binnacle.

@@ -67,6 +67,7 @@ export const TREADS = 264;
 export const TYRE_FLOATS = 8;
 export const BLADES = TREADS + 6 * 4 * TYRE_FLOATS;
 export const GRIPS = BLADES + 6 * 4;
+export const GAZE = GRIPS + 6 * 4;
 export function roadNormal(
   poses: Float32Array,
   car: number,

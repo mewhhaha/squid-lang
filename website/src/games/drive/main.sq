@@ -423,8 +423,10 @@ func chase (state: State) -> (dt: F32): (Vec3, Eye) =>
     // Match the exterior seat and wheel. Braking pulls the driver forward.
     let side = clamp (-0.075) 0.075 (car.push_side * 0.005)
     let nod = clamp (-0.08) 0.08 (car.push_long * 0.006)
-    let eye = vec car.x car.y car.z + t.up * 1.116 + t.left * (-0.317 * fleet.seat car.chassis.id - side) - t.ahead * (0.152 + nod)
-    let look = t.ahead + t.left * (car.steer * 0.16) - t.up * (0.064 - nod * 0.32)
+    let eye = body_origin car t + t.up * 1.116 + t.left * (-0.317 * fleet.seat car.chassis.id - side) - t.ahead * (0.152 + nod)
+    // Stabilise the first-person view. Only part of a head turn
+    // moves the whole picture. The rest is the driver's eye movement.
+    let look = t.ahead + t.left * (car.gaze.yaw.angle * 0.20) - t.up * (0.064 - nod * 0.32 - car.gaze.pitch.angle*0.15)
     return (state.arm, $Eye { place: eye, to: eye + look, lens: 0.55 + speed * 0.0007, cut: state.eye.cut })
   // The arm swings after the way the car goes, not after the way it points.
   let heading = if speed > 4.0 then (vec (car.vx / speed) 0.0 (car.vz / speed)) * 0.62 + (vec t.ahead.x 0.0 t.ahead.z) * 0.38 else vec t.ahead.x 0.0 t.ahead.z
@@ -1498,7 +1500,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let chassis = car.chassis
     lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 504
+  let condition: #[F32] = Array.with_capacity 528
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   // One identical lever motion for the outside and cockpit views.
@@ -1546,6 +1548,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for car in state.cars:
     let hold = car.grip
     condition := self.extend #[hold.left.angle, hold.right.angle, hold.left.open, hold.right.open]
+  for car in state.cars:
+    let look_at = car.gaze
+    condition := self.extend #[look_at.yaw.angle, look_at.pitch.angle, look_at.roll.angle, car.push_long]
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)

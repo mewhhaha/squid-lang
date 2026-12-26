@@ -54,6 +54,13 @@ const clean: Scuff = $Scuff {low: 0.0, high: 0.0, height: 0.0, wear: 0.0}
 
 const fresh: Paint = $Paint {door: clean, nose: clean, tail: clean}
 
+// The driver turns ahead of a bend and lags behind a sudden movement
+// of the car. These three damped axes are visual, never steering inputs.
+pub type Axis is data = $Axis { angle: F32, velocity: F32 }
+pub type Gaze is data = $Gaze { yaw: Axis, pitch: Axis, roll: Axis }
+const centred: Axis = $Axis {angle: 0.0, velocity: 0.0}
+pub const forward: Gaze = $Gaze {yaw: centred, pitch: centred, roll: centred}
+
 pub type Car is data = $Car {
   chassis: Chassis,
   run: drift.Run, locked: F32, cooldown: F32, hit: Bool,
@@ -63,7 +70,7 @@ pub type Car is data = $Car {
   vx: F32, vy: F32, vz: F32,
   yawing: F32, pitching: F32, leaning: F32,
   a: Wheel, b: Wheel, c: Wheel, d: Wheel,
-  steer: F32, grip: rack.Grip, wiper: F32,
+  steer: F32, grip: rack.Grip, gaze: Gaze, wiper: F32,
   gas: F32,       // requested by the driver
   throttle: F32,  // actual opening after shifts, limiter and traction control
   brake: F32,
@@ -99,7 +106,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     vx: 0.0, vy: 0.0, vz: 0.0,
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
     a: still, b: still, c: still, d: still,
-    steer: 0.0, grip: rack.resting, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0,
+    steer: 0.0, grip: rack.resting, gaze: forward, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0,
     gear: 1, previous: 1, shift: 0.0, changing: 1.0, hand: 0.0, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
     soil_left: 0.02, soil_right: 0.02, rub: free, paint_left: fresh, paint_right: fresh,
@@ -113,6 +120,40 @@ pub func angle (car: Car): F32 =>
   let (sy, cy) = sin_cos car.yaw
   let along = car.vx * sy + car.vz * cy
   return math.atan2_f32 (car.vz * sy - car.vx * cy) along
+
+func track (axis: Axis) -> (target: F32) -> (rate: F32) -> (dt: F32): Axis =>
+  // Critically damped response over the complete physics step. Carry
+  // angular velocity through quick changes of direction on the gravel.
+  let distance = axis.angle - target
+  let change = (axis.velocity + rate*distance)*dt
+  let decay = fade rate dt
+  return $Axis {
+    angle: target + (distance+change)*decay,
+    velocity: (axis.velocity-rate*change)*decay,
+  }
+
+// Follow the road about a second ahead. The car can face well inside
+// the turn during a slide. Blend the sightline with travel over ground,
+// so catching a slide doesn't snap the driver's head to the other side.
+pub func watch (road: circuit.Circuit) -> (car: Car) -> (dt: F32): Gaze =>
+  let speed = car.speed
+  let range = clamp 7.0 34.0 (speed*1.03)
+  let point = circuit.place road (car.spot.along+range) (car.spot.left*0.68)
+  let (s,c) = sin_cos car.yaw
+  let x = point.x - car.x
+  let z = point.z - car.z
+  let bend = math.atan2_f32 (x*c-z*s) (max 1.0 (x*s+z*c))
+  let travel = math.atan2_f32 (car.vx*c-car.vz*s) (max 2.0 (car.vx*s+car.vz*c))
+  let moving = smoothstep 1.8 7.0 speed
+  let turn = lerp (car.steer*0.45) (lerp bend travel 0.38) moving
+  let rise = ((point.y-car.y)/range - car.pitch)*moving
+  let pitch = clamp (-0.12) 0.12 (rise*0.47+car.push_long*0.0062)
+  let roll = clamp (-0.11) 0.11 (car.push_side*0.0045-car.lean*0.5)
+  return $Gaze {
+    yaw: track car.gaze.yaw (clamp (-0.54) 0.54 turn) 16.0 dt,
+    pitch: track car.gaze.pitch pitch 21.0 dt,
+    roll: track car.gaze.roll roll 17.0 dt,
+  }
 
 pub func measured (road: circuit.Circuit) -> (car: Car): drift.Sample =>
   let forward = car.vx * circuit.between road road.ahead_x car.spot + car.vz * circuit.between road road.ahead_z car.spot
@@ -693,6 +734,7 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
     now := moment road self hands dt neutral
     now.spot := circuit.locate_near road self.index now.x now.z
     now := fenced road self
+  now.gaze := watch road now seconds
   now := gearbox self hands seconds
   // Meet the linkage after 102 ms (see travel in common.glsl).
   // Leave the hand on the lever across consecutive downshifts.

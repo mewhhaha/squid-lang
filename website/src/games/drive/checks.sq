@@ -1457,3 +1457,44 @@ func check_streams (): Unit ! { test.Test } =>
   return ()
 
 io test_streams (): test.Report => test.run check_streams
+
+func check_gaze (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let pose = motion.put road 150.0 0.0 1.0 (fleet.spec fleet.trueno)
+  let mirror = @copy pose
+  pose.steer := 0.42
+  mirror.steer := -0.42
+  for i in 0u32..45u32:
+    let before = pose.gaze.yaw.angle
+    pose.gaze := motion.watch road pose (1.0 / 60.0)
+    mirror.gaze := motion.watch road mirror (1.0 / 60.0)
+    use test.near "stationary look is symmetric" 0.00001 pose.gaze.yaw.angle (0.0-mirror.gaze.yaw.angle)
+    use test.holds "controlled turn" (abs (before-pose.gaze.yaw.angle)<0.020)
+  use test.near "head settles toward the turn" 0.0002 (0.42*0.45) pose.gaze.yaw.angle
+
+  // With the nose 25 degrees left of our path, lift off and catch
+  // the car. A sudden change of lock must not fling the head around.
+  let (s,c) = sin_cos pose.yaw
+  pose.vx := s*18.0
+  pose.vz := c*18.0
+  pose.yaw := self+0.4363
+  pose.push_long := -8.0
+  pose.push_side := 5.0
+  pose.lean := -0.04
+  pose.gaze := motion.forward
+  mirror := @copy pose
+  mirror.steer := -0.53
+  let fast = @copy mirror
+  for _ in 0u32..15u32:
+    pose.gaze := motion.watch road pose 0.05
+    mirror.gaze := motion.watch road mirror 0.05
+    for _ in 0u32..6u32:
+      fast.gaze := motion.watch road fast (1.0 / 120.0)
+    use test.near "eyes follow the road" 0.00001 pose.gaze.yaw.angle mirror.gaze.yaw.angle
+    use test.near "same glance on a slower display" 0.003 pose.gaze.yaw.angle fast.gaze.yaw.angle
+  use test.holds "look through the slide" (pose.gaze.yaw.angle < -0.19)
+  use test.holds "deceleration tips the helmet forward" (pose.gaze.pitch.angle < -0.014)
+  use test.holds "centrifugal load" (pose.gaze.roll.angle > 0.04)
+  return ()
+
+io test_gaze (): test.Report => test.run check_gaze
