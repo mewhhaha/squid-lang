@@ -17,6 +17,7 @@ namespace iface = squid_reuse_principal_interface;
 namespace intmap = squid_support_intmap;
 namespace buffers = squid_support_pooled_buffer;
 import .function;
+import check.uniqueness;
 
 // `count` empty result slots; the first one's index.
 fn newSlots(g: Generator&, count: i64) -> u32 {
@@ -4154,12 +4155,57 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     return res_val, Error.none;
 }
+// A handler outside the fork could retain an owner even if the result is
+// scalar. Check each applied arrow, including the receiver of a method.
+// Unknown operations and open effect rows keep the enclosing escape bound.
+fn pureScalarFork(m: const Module&, body: u32) -> bool {
+    if !isScalarCoreType(m, m.typeOf(body)) { return false; }
+    var pending: u32[>..<] = [];
+    pending.push(body);
+    while pending.len != 0 {
+        let id = pending.pop();
+        if id == 0 { continue; }
+        let n = m.node(id);
+        match n.tag {
+            constant, reference, scalar, logical, if_value, block_, suite, bind, return_,
+            if_stmt, product, record, construct, match_, pattern_bind, update, array,
+            array_op, storage, loop_, break_, fork_ => {},
+            associated => {
+                if !isScalarCoreType(m, m.typeOf(n.a)) { return false; }
+            },
+            call => {
+                let call = m.call(id);
+                if !coreCallTypeIsPure(m, call.callee_type, call.arguments.len) { return false; }
+            },
+            project => {
+                let signature = m.dispatchSignature(id);
+                if signature != 0 && !coreCallTypeIsPure(m, signature, 1) { return false; }
+            },
+            apply => {
+                if !coreCallTypeIsPure(m, m.typeOf(n.a), 1) { return false; }
+            },
+            _ => { return false; },
+        }
+        squid_check_uniqueness::appendChildren(pending, m, id);
+    }
+    return true;
+}
 recursive fn forkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     let rt = g.runtime_();
     let saved_mark = local32(g, f);
     let saved_undo = local32(g, f);
+    // A pure scalar fork can only expose a new owner through writes that
+    // rollback undoes. Keep those escapes live inside the fork, including
+    // across calls, and preserve any escape that predates the fork.
+    let restore_escape = pureScalarFork(m, n.a);
+    var saved_escape: u32 = 0;
+    if restore_escape {
+        saved_escape = local32(g, f);
+        gget(g, rt.escape_min_slot);
+        lset(g, saved_escape);
+    }
     gget(g, rt.fork_owner_mark);
     lset(g, saved_mark);
     gget(g, rt.undo_sp);
@@ -4184,6 +4230,10 @@ recursive fn forkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     callf(g, rt.undo_rewind);
     lget(g, saved_mark);
     gset(g, rt.fork_owner_mark);
+    if restore_escape {
+        lget(g, saved_escape);
+        gset(g, rt.escape_min_slot);
+    }
     return result, Error.none;
 }
 
