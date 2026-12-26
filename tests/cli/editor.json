@@ -260,8 +260,8 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/prelude.sq": {
-    "fmt": "cdb42d542a48c16cf9863061a5ac8e2dde1fa3ed943504c7f5dc5a4baf905c9b",
-    "lint": "ad71afa60f37409b52f69857b16d3c2e0b8368339dea959efafd1374b3703594"
+    "fmt": "90886b8e6f143f3397289fad13cbc461eb1cea58695b930c603ddc3ff94cfd0a",
+    "lint": "be52c80994a7016199ff4d729b508967e7200a1d73736a80f837a82fa3b53999"
   },
   "std/process.sq": {
     "fmt": "3826dbe73bdf8ac77942ffd5eab6080a303ec4e07bf8296e84c3b2aa07250d3a",
@@ -1082,6 +1082,10 @@
   "tests/lang/batch_d/dynamic_array_phase2_growth.sq": {
     "fmt": "777ee2b106207e9289e6d704588086371d736c27b3759386c8d8fe338f047eb5",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/early_return_array_length_execution.sq": {
+    "fmt": "9c99af8aa9163287c784f9382e678ca24a74a6356eef3e3e70ee95d95c98a4b0",
+    "lint": "481072dd593f64adbd2d62d2500ca3b4e679722e0ac0f5177a64c56904d193c7"
   },
   "tests/lang/batch_d/effect_runner_execution_action_operand_before_installation.sq": {
     "fmt": "d07c0e4d6df7d0dbf02da924a8702beac958d1114fdf1fd5795a7789e4fba352",

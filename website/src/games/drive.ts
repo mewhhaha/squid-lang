@@ -70,6 +70,7 @@ const FASCIA = 268;
 const STEERING = 269;
 const PANEL = 270;
 const CLUSTER = 540;
+const HUB = 546;
 
 const HEADER = 40;
 const NONE = 0xffffffff;
@@ -1406,11 +1407,11 @@ class Painter {
       ...head.subarray(12, 15),
       ...head.subarray(16, 19),
     ]);
-    for (const id of [FASCIA, PANEL, CLUSTER + this.#chassis, STEERING]) {
+    for (const id of [FASCIA, PANEL, CLUSTER + this.#chassis, STEERING, HUB + this.#chassis]) {
       const mesh = this.#meshes.get(id);
       if (!mesh) continue;
       gl.uniform1i(at("inPanel"), Number(id === PANEL || id === CLUSTER + this.#chassis));
-      gl.uniform1i(at("steering"), Number(id === STEERING));
+      gl.uniform1i(at("steering"), Number(id === STEERING || id === HUB + this.#chassis));
       gl.bindVertexArray(this.#array(mesh, NONE));
       gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
     }

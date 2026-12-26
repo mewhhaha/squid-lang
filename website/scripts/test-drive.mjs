@@ -102,7 +102,7 @@ const summits = Array.from({ length: 12 }, (_, i) => 520 + i);
 const ridge = new Map();
 const meshes = new Set([
   ...summits,
-  ...Array.from({ length: 6 }, (_, i) => 540 + i),
+  ...Array.from({ length: 12 }, (_, i) => 540 + i),
   256,
   259,
   260,
@@ -213,6 +213,10 @@ for (let batch = 0; batch < 64; batch++) {
           for (let j = 0; j < points.length; j += 8)
             if (words[i + 4 + j + 7] >>> 16 === 0xff04) covers++;
           assert.equal(covers > 0, words[i + 2] !== 540); // One flat window on the GT Apex.
+        }
+        if (words[i + 2] >= 546 && words[i + 2] <= 551) {
+          assert(kinds.has(7));
+          assert([...kinds].every((kind) => kind < 8));
         }
         // Steering geometry includes gloves, curled fingers, sleeves and the column shifter.
         if (words[i + 2] === 269) assert([8, 9, 10, 11].every((kind) => kinds.has(kind)));
@@ -486,6 +490,15 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   assert.equal(lights.length, 96);
   assert(lights.every(Number.isFinite));
   const choice = cues[10];
+  let economyLights = "";
+  if (instruments && choice === 5) {
+    for (let p = 0; p < instruments.length; p += 16) {
+      if (instruments[p + 12] === 3 && Math.abs(instruments[p + 15] - 10.4) < 0.001)
+        economyLights += instruments[p + 9] > 0.65 ? (instruments[p + 8] > 0.5 ? "Y" : "G") : "-";
+    }
+    assert.equal(economyLights.length, 7);
+    assert.match(economyLights, /^(G{0,3}-+|GGGGY{0,3}-*)$/);
+  }
   if (instruments && choice === 0) {
     // Read back the illuminated strokes on the actual digital speedometer.
     const kmh = Math.round(head[31] * 3.6);
@@ -591,6 +604,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     speed: head[31],
     lights: head[39],
     tailHeight: lights[51],
+    economyLights,
     models,
     condition,
     overlay,
@@ -760,6 +774,19 @@ for (let i = 0; i < 40; i++) late();
 assert(Math.abs(late().tailHeight - 0.706) < 0.0001);
 assert(Math.abs(frame(8).tailHeight - 0.632) < 0.0001);
 assert(Math.abs(frame(4).tailHeight - 0.706) < 0.0001);
+// Work through the column gate, then coast in fourth. The freewheel
+// lets the crank and the flow indicator drop back to idle together.
+let allLit = false;
+for (let i = 0; i < 64; i++) {
+  const pull = late(i === 14 || i === 38 || i === 55 ? raise : 0);
+  allLit ||= pull.economyLights === "GGGGYYY";
+}
+assert(allLit);
+let coast;
+for (let i = 0; i < 8; i++) coast = frame(0, 0, true, 0, 0, 1 / 8);
+assert.equal(coast.gear, 4);
+assert(Math.abs(coast.rpm - 650) < 1);
+assert.equal(coast.economyLights, "G------");
 assert(furrows > 0 && spraySheets > 0);
 console.log(
   "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
