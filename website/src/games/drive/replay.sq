@@ -2,6 +2,7 @@
 // five rivals, run the same physics again at the original step lengths.
 // Only the camera and the display refresh rate can change during playback.
 import { Car } from "./motion"
+import * as timing from "./timing"
 
 pub type Input is data = $Input {
   dt: F32, held: U32, pressed: U32, steer: F32, gas: F32, brake: F32,
@@ -13,7 +14,7 @@ pub type Start is data = $Start {
 
 pub type Result is data = $Result {
   time: F32, manual: Bool, assisted: Bool, camera: U32, overlay: Bool,
-  place: U32, total: F32, last: F32, best: F32, cars: #[Car],
+  place: U32, watch: timing.Watch, best: F32, cars: #[Car],
 }
 
 pub type Tape is data = $Tape {
@@ -29,7 +30,7 @@ pub func empty (_: Unit): Tape => $Tape {
   inputs: #[], start: $Start { time: 0.0, frame: 0, manual: false, assisted: true, best: 0.0 },
   finish: $Result {
     time: 0.0, manual: false, assisted: true, camera: 1, overlay: true,
-    place: 0, total: 0.0, last: 0.0, best: 0.0, cars: #[],
+    place: 0, watch: timing.zero, best: 0.0, cars: #[],
   },
   playing: false, full: false, next: 0, credit: 0.0,
 }

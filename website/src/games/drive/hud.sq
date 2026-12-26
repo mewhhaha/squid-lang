@@ -303,7 +303,7 @@ pub func finish_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
     return 2
   return 0
 
-pub func playback (camera: U32) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (speed: F32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func playback (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (speed: F32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let out: #[F32] = #[]
   let start = 32.0 * s
   let end = w - start
@@ -327,7 +327,10 @@ pub func playback (camera: U32) -> (elapsed: F32) -> (duration: F32) -> (place: 
   let x = w * 0.5
   let play = clamp 0.0 1.0 (elapsed / max 0.01 duration)
   out := darken self x h (w * 1.13) (133.0 * s) 0.82
-  out := timer self elapsed (x - 217.0 * s) y (17.0 * s) ice
+  if grid:
+    out := right self (&b"GRID"[..]) (x - 217.0 * s) y (17.0 * s) amber
+  else:
+    out := timer self elapsed (x - 217.0 * s) y (17.0 * s) ice
   out := timer self duration (x + 299.0 * s) y (17.0 * s) soft
   out := panel self (x - 195.0 * s) (y + 6.0 * s) (390.0 * s) (3.5 * s) 0.0 rule
   out := panel self (x - 195.0 * s) (y + 6.0 * s) (390.0 * s * play) (3.5 * s) 0.0 amber

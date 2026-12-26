@@ -8,6 +8,7 @@ import * as rain from "./rain"
 import * as spray from "./spray"
 import * as sound from "./sound"
 import * as replay from "./replay"
+import * as timing from "./timing"
 import { vec } from "./bits"
 
 func check_fleet (): Unit ! { test.Test } =>
@@ -581,6 +582,48 @@ func check_follow (): Unit ! { test.Test } =>
   return ()
 
 io test_follow (): test.Report => test.run check_follow
+
+func check_clock (): Unit ! { test.Test } =>
+  let (lap,part) = timing.tick timing.zero 500.0 499.75 500.75 0.04
+  use test.eq "split within a step" 0.25 part
+  use test.near "only time to the line" 0.000001 0.01 lap.last
+  use test.near "rest on next lap" 0.000001 0.03 (timing.current lap)
+  let (back,_) = timing.tick lap 500.0 500.75 499.5 0.04
+  let (again,repeat) = timing.tick back 500.0 499.5 500.5 0.04
+  use test.eq "no second time through the same gate" (-1.0) repeat
+  use test.eq "backtracking" 1u32 again.lap
+  let (done,last) = timing.tick again 500.0 999.4 1000.0 0.03
+  use test.eq "exact crossing" 1.0 last
+  use test.near "second lap" 0.000001 0.14 done.last
+  use test.near_f64 "total" 0.000001f64 0.15f64 done.line
+  // At a constant 25 m/s, two 4 km laps from 33 m back take 321.32 s.
+  // The split should be stable well below the displayed millisecond.
+  for hz in #[20u32,30u32,60u32,144u32,240u32]:
+    let dt = 1.0 / U32.to_f32 hz
+    let watch = timing.zero
+    let before = -33.0
+    for i in 1..323 * hz:
+      let after = U32.to_f32 i * dt * 25.0 - 33.0
+      let (updated,_) = timing.tick watch 4000.0 before after dt
+      watch := updated
+      before := after
+    use test.eq "two complete laps" 2u32 watch.lap
+    use test.near "flying lap" 0.00009 160.0 watch.last
+    use test.near_f64 "same finishing time" 0.00009f64 321.32f64 watch.line
+  // A rival draws ahead after the leading car crosses the line
+  // but before the next image. Only the first crossing counts.
+  let road = circuit.survey ()
+  let make = (func (distance: F32): motion.Car =>
+    let car = motion.put road 150.0 0.0 1.0 (fleet.spec fleet.trueno)
+    car.gone := distance
+    return car)
+  let before = #[make 499.75,make 499.6]
+  let after = #[make 500.75,make 500.9]
+  use test.eq "flag before pass" 1u32 (timing.place before after 500.0 part)
+  use test.eq "pass before flag" 2u32 (timing.place before after 500.0 0.5)
+  return ()
+
+io test_clock (): test.Report => test.run check_clock
 
 func check_replay (): Unit ! { test.Test } =>
   let tape = replay.empty ()
