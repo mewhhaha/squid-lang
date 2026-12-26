@@ -1071,7 +1071,7 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
   if state.mode == $Title:
     return hud.title w h s
   if state.mode == $Home:
-    return hud.results (replay.ready state.tape) state.result (F64.to_f32 state.watch.line) state.best car state.board state.standings w h s
+    return hud.results (replay.ready state.tape) state.result (F64.to_f32 state.watch.line) state.best car state.board state.standings w h
   if state.tape.playing:
     if state.overlay:
       out := hud.playback state.tape.marks state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (if state.trial.id > 0 then 0 else place_of state.cars) car (gear_letter car) w h s

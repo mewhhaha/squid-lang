@@ -1186,6 +1186,7 @@
   @media (pointer: coarse) {
     .game[data-road] .pad {
       display: grid;
+      align-items: stretch;
       grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: 0.36rem;
       width: min(100%, 54rem);
@@ -1223,7 +1224,7 @@
       grid-column: span 2;
     }
 
-    .game[data-road="garage"] .pad [data-button="64"] {
+    .game:is([data-road="garage"], [data-road="results"]) .pad [data-button="64"] {
       grid-column: auto;
     }
 

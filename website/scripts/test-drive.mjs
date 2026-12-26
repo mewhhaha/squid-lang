@@ -566,6 +566,7 @@ function checkSideGlass(car, points, indices) {
   windowFrames.delete(car);
 }
 
+let badgeAtlas = 0;
 let workLights = 0;
 // Preserve the actual triangles behind the animated parts, lettering
 // and lenses. A fan can have two identical corners at the axis.
@@ -602,6 +603,29 @@ for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
     ready = words[0] !== 0;
     for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
+      if (words[i] === 2 && words[i + 2] === 5) {
+        badgeAtlas++;
+        const width = words[i + 3],
+          height = words[i + 4];
+        assert.equal(width, 16 * 48);
+        assert.equal(height, 6 * 48);
+        assert.equal(words[i + 1], 3 + width * height);
+        // Keep opaque strokes and partial coverage at letter edges.
+        // Red also drives the original full-size dashboard glyphs.
+        let solid = 0,
+          edges = 0;
+        for (const word of words.subarray(i + 5, i + 5 + width * height)) {
+          const distance = word & 255,
+            coverage = (word >>> 8) & 255;
+          if (distance < 110) assert.equal(coverage, 0);
+          if (distance > 145) {
+            assert.equal(coverage, 255);
+            solid++;
+          }
+          if (coverage > 0 && coverage < 255) edges++;
+        }
+        assert(solid > 8000 && edges > 1000);
+      }
       if (words[i] === 21) {
         const park = new Float32Array(words.buffer, words.byteOffset + 4 * (i + 2), words[i + 1]);
         assert.equal(park.length, 12);
@@ -989,6 +1013,7 @@ for (const [part, id] of summits.entries()) {
 ridge.clear();
 assert.equal(vegetation.size, 6);
 assert.equal(workLights, 1);
+assert.equal(badgeAtlas, 1);
 assert.deepEqual(species, new Set([-1, 1]));
 
 const debris = new Set();

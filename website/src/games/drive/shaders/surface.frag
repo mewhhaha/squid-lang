@@ -223,14 +223,28 @@ void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float fa
 }
 #endif
 
+// The text has two representations. Resolve the distance field for
+// large glyphs and average true ink coverage below one texel. Estimate
+// the gradient before wrapping between letter cells. Keep even the
+// coarsest sample inside the glyph's own six by six mip tile.
+float transfer(float cell, vec2 st, vec2 dx, vec2 dy) {
+  const vec2 grid = vec2(16.0,6.0);
+  vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
+  float width = max(length(dx),length(dy));
+  float factor = min(0.84,(8.0/48.0)/max(width,0.0001));
+  vec2 pad = vec2(0.5/48.0)*max(1.0,48.0*width*factor);
+  vec2 uv = (atlas + clamp(st,pad,1.0-pad))/grid;
+  vec2 ink = textureGrad(letters,uv,dx*factor/grid,dy*factor/grid).rg;
+  float soft = clamp(width * 3.4,0.015,0.16);
+  float nearInk = smoothstep(0.5-soft,0.5+soft,ink.r);
+  float cover = mix(nearInk,ink.g,smoothstep(0.016,0.047,width));
+  return cover * (1.0-smoothstep(0.56,1.5,width));
+}
+
 float digit_ink(vec2 p, float n) {
-  // Digits sit in the first row of the letters, one cell each.
-  float cell = 16.0 + n;
-  vec2 cell_at = vec2(mod(cell, 16.0), floor(cell / 16.0));
-  float d = texture(letters, (cell_at + clamp(vec2(p.x, 1.0 - p.y), 0.0, 1.0)) / vec2(16.0, 6.0)).r;
-  float soft = max(fwidth(d), 0.01);
-  vec2 out_by = abs(p - 0.5);
-  return max(out_by.x, out_by.y) > 0.5 ? 0.0 : smoothstep(0.5 - soft, 0.5 + soft, d);
+  vec2 q = vec2(p.x,1.0-p.y);
+  float ink = transfer(16.0+n, q, dFdx(q), dFdy(q));
+  return max(abs(q.x-0.5),abs(q.y-0.5))>0.5 ? 0.0 : ink;
 }
 
 float race_number(vec2 p) {
@@ -552,9 +566,7 @@ float wordmark(vec2 st, int which) {
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
   float cell = float(text[start + int(clamp(floor(p.x),0.0,cells-1.0))] - 32);
-  vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
-  float d = textureLod(letters, (atlas + vec2(fract(p.x),p.y)) / vec2(16.0,6.0), 0.0).r;
-  return smoothstep(0.38,0.59,d);
+  return transfer(cell,vec2(fract(p.x),p.y), dFdx(p), dFdy(p));
 }
 
 // Raised lettering on the outboard wall. Char codes and the signed
@@ -573,9 +585,8 @@ float tyre_letters(float radius, float gap, float angle, float pixel) {
   const int typeface[6] = int[](82,65,68,73,65,76);
   int slot = int(p.x);
   float cell = float((size ? digits[slot] : typeface[min(5,slot)])-32);
-  vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
-  float d = textureLod(letters, (atlas + vec2(fract(p.x),p.y))/vec2(16.0,6.0), 0.0).r;
-  return smoothstep(0.39,0.57,d) * (1.0 - smoothstep(0.0016,0.004,pixel));
+  return transfer(cell,vec2(fract(p.x),p.y),dFdx(p),dFdy(p))
+         * (1.0-smoothstep(0.0016,0.004,pixel));
 }
 
 void tyre(inout Skin s) {

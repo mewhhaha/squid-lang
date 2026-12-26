@@ -1226,9 +1226,28 @@ func check_clock (): Unit ! { test.Test } =>
   if shown.length == 2:
     use test.eq "unfinished has no place" 0u32 shown[1].place
     use test.eq "unfinished has no time" 0.0 shown[1].final
-  for (w,h) in #[(1280.0,720.0),(844.0,390.0),(390.0,844.0)]:
-    let s = min (w / 1050.0) (h / 720.0)
+  for (w,h) in #[(1280.0,720.0),(844.0,390.0),(390.0,844.0),(657.0,280.0),(322.0,181.0)]:
+    let s = 1.32 * min (w / 950.0) (h / 460.0)
     let y = h * 0.5 + 122.0 * s
+    // Exercise the emitted rectangles as well as the pointer mapping.
+    for detail in #[true, false]:
+      let art = hud.results true 2 150.0 72.0 line pass detail w h
+      let targets = 0u32
+      let fits = true
+      for i in 0..art.length / 16:
+        let k = i * 16
+        if k + 12 < art.length and art[k + 12] == 6.0:
+          let x0 = art[k]
+          let y0 = art[k + 1]
+          let wide = art[k + 2]
+          let high = art[k + 3]
+          fits := self and x0 >= 0.0 and y0 >= 0.0 and x0 + wide <= w and y0 + high <= h
+          if abs (high - 51.0 * s) < 0.01:
+            let button = hud.finish_pick w h (x0 + wide * 0.5) (y0 + high * 0.5)
+            targets := self | (1 << button)
+      use test.holds "summary and standings fit" fits
+      use test.eq "centres of all three controls" 14u32 targets
+    use test.eq "below the buttons" 0u32 (hud.finish_pick w h (w * 0.5) (y + 29.0 * s))
     use test.eq "retry button" 1u32 (hud.finish_pick w h (w * 0.5 - 147.0 * s) y)
     use test.eq "standings button" 3u32 (hud.finish_pick w h (w * 0.5 + 7.5 * s) y)
     use test.eq "replay button" 2u32 (hud.finish_pick w h (w * 0.5 + 154.5 * s) y)

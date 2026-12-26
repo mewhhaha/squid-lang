@@ -361,7 +361,7 @@ function options(panel: RoadPanel, times: boolean): PadButton[] {
     ...(panel === "results" ? [{ label: "Replay", name: "Replay your race", button: 2048 }] : []),
     {
       label: panel === "results" || panel === "finish" ? "Retry" : "Race",
-      name: "Start race",
+      name: panel === "results" || panel === "finish" ? "Retry race" : "Start race",
       button: 64,
     },
   ];

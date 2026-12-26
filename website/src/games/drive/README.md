@@ -559,7 +559,9 @@ by the Barlow Project authors under the [SIL Open Font License](Barlow-OFL.txt).
 The atlas uses 8 by 8 cells for ASCII 32–95, each 128 pixels square, with
 a cap height of 88 and a distance range of 10 pixels on either side.
 [pictures.sq](pictures.sq) draws the segmented lettering for the trip computer
-and the car badges.
+and the car badges. The badge atlas stores both stroke distance and
+ink coverage. The paint shader uses distance for close shots, then filters
+coverage across the pixel footprint for oblique or distant lettering.
 
 ## Light in the valley
 

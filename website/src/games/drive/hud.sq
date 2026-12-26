@@ -352,9 +352,14 @@ pub func title (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   out := strip self (start - 152.0 * s) bottom (304.0 * s) (56.0 * s) amber
   return centre out (&b"ENTER  /  SPACE TO RACE"[..]) start (bottom + 19.0 * s) (18.0 * s) black
 
-// Retry, times and replay share the same row on both finish cards.
+// There is no live driving HUD to leave room for after the line.
+// Fit the full six-car sheet first. Scale the shorter summary and
+// the buttons together so switching views never moves the targets.
+func sheet_scale (w: F32) -> (h: F32): F32 => max 0.001 (min (w / 950.0) (h / 460.0))
+const result_ratio = 1.32
+
 pub func finish_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
-  let s = max 0.001 (min (w / 1050.0) (h / 720.0))
+  let s = sheet_scale w h * result_ratio
   let u = (x - 0.5 * w) / s
   let v = (y - 0.5 * h) / s
   if v < 95.0 or v > 150.0:
@@ -513,7 +518,7 @@ func competitor (id: U32): &[U8] => case id of
 // the credit that changed it. Unfinished times stay off the sheet.
 func standings (board: timing.Board) -> (cup: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let x = w * 0.5
-  let y = h * 0.5 - 248.0 * s
+  let y = h * 0.5 - 220.0 * s
   let edge = (if cup then 375.0 else 266.0) * s
   let left = x - edge
   let end = x + edge
@@ -566,10 +571,12 @@ func standings (board: timing.Board) -> (cup: Bool) -> (w: F32) -> (h: F32) -> (
     y0 := self + 38.0 * s
   return out
 
-pub func results (can_replay: Bool) -> (place: U32) -> (total: F32) -> (best: F32) -> (car: Car) -> (board: timing.Board) -> (detail: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func results (can_replay: Bool) -> (place: U32) -> (total: F32) -> (best: F32) -> (car: Car) -> (board: timing.Board) -> (detail: Bool) -> (w: F32) -> (h: F32): #[F32] =>
+  let sheet = sheet_scale w h
+  let s = result_ratio * sheet
   let x = w * 0.5
   let y = h * 0.5 + 97.0 * s
-  let out = if detail then standings board car.chassis.cup w h s
+  let out = if detail then standings board car.chassis.cup w h sheet
     else summary place (timing.rank board 0 false) total best car w h s
   out := strip self (x - 232.0 * s) y (170.0 * s) (51.0 * s) amber
   out := centre self (&b"ENTER    RETRY"[..]) (x - 147.0 * s) (y + 16.0 * s) (16.0 * s) black
