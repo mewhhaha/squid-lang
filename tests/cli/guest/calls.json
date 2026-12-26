@@ -346,6 +346,7 @@
   "scalar_array_aliases": [["folded", "42"], ["run", "1", "42"]],
   "scalar_array_snapshots": [["folded", "41"], ["run", "1", "41"]],
   "scalar_callbacks_recover_from_host_errors_invalid_results_and_panics": [["pure", "7"]],
+  "scalar_forks_release_speculative_owners": [["repeated", "10", "47"], ["repeated", "800000", "400042"], ["nested", "7", "80742"]],
   "scalar_only_abi_has_an_invocation_boundary_without_transport": [["next", "1", "42"], ["next", "2", "43"]],
   "scalar_only_guests_validate_arguments_and_read_constants": [["integer", "4294967295", "4294967295"], ["boolean", "false", "false"], ["unit", "()"]],
   "scalar_ranges_preserve_bounds_early_exits_and_visible_writes": [["next", "#[]", "0"]],
