@@ -1742,7 +1742,7 @@ class Painter {
       (halton((this.#frame % 16) + 1, 3) * 2 - 1) / this.#height,
     ];
     const still = lensOf(right, upward, back, wide, high);
-    const lens = lensOf(right, upward, back, wide, high, nudge);
+    const lens = cut ? still : lensOf(right, upward, back, wide, high, nudge);
     // Where the last eye saw a place that is measured from this one.
     const shift = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     const last = cut || !this.#before ? { lens: still, eye } : this.#before;
@@ -1979,7 +1979,9 @@ class Painter {
     this.#bind("fresh", first(lit));
 
     const join = this.#pass(newer, "taa", taa);
-    gl.uniform1f(join.at("keep"), cut ? 0 : 0.93);
+    // A single old sample has half the weight on frame two. Increase
+    // confidence only as independent subpixel samples accumulate.
+    gl.uniform1f(join.at("keep"), Math.min(0.93, 1 - 1 / this.#frame));
     this.#cover();
 
     this.#bind("sharp", first(newer));
