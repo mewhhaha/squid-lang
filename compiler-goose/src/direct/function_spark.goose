@@ -12764,7 +12764,7 @@ recursive fn emitFastPushFlatBackend(
     lget(g, cap); i32Const(g, rt::capacity_mask); op(g, OP_i32_and); lset(g, cap_bytes);
     lget(g, need_bytes); lget(g, cap_bytes); op(g, OP_i32_gt_u);
     let grow_if = open(g, f, OP_if_);
-    lget(g, w(g, dest, 0)); lget(g, w(g, dest, 1)); lget(g, new_len); i32Const(g, plan.elem_step); callf(g, rt.reserve);
+    growArray(g, f, dest, entry, old_len, new_len, need_bytes, cap, plan.elem_step);
     popCheckedArraysAt(f, grow_if);
     close(g, f);
 

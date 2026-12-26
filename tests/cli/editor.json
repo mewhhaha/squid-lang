@@ -1219,6 +1219,10 @@
     "fmt": "818f401f3b0b0bac4335679b5dab973bc727816e272027f60118f74a9366b097",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/recursive_push_loop_execution.sq": {
+    "fmt": "9a29f90419deb9a9ca92130eb12e693ad08c2e6ce083342bc335bd195902e690",
+    "lint": "6ecb1fdb60a41617b38cc0189a6e2828ce8ca10734db9cc7603b5684bf8cff0d"
+  },
   "tests/lang/batch_d/rejected/array_push_borrowed_inner_mutate.sq": {
     "fmt": "a686efd22c26e47635171719e70df00ba11d125e45e2ce1eeb8e3d0c963c8f29",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
