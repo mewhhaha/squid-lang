@@ -38,7 +38,7 @@ const the_voice: U32 = 9
 const the_instruments: U32 = 10
 const the_water: U32 = 13    // wiper angle, then one quad per drop
 const the_cues: U32 = 12     // the mixer's driveline and surface readings
-const the_condition: U32 = 14  // steering, dirt on left and right, lateral acceleration
+const the_condition: U32 = 14  // steering, mud, lateral acceleration and gear linkage
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
 
 // Programs, and the passes something is drawn in.
@@ -1041,9 +1041,12 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let chassis = car.chassis
     lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 24
+  let condition: #[F32] = Array.with_capacity 48
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
+  // One identical lever motion for the outside and cockpit views.
+  for car in state.cars:
+    condition := self.extend #[U32.to_f32 car.previous, U32.to_f32 car.gear, car.changing, smoothstep 0.0 1.0 car.hand]
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)
@@ -1089,7 +1092,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     // The host can offer thumb controls that fit this part of the race.
     if state.mode == $Garage then 0.0 else if state.mode == $Title then 2.0 else if state.mode == $Home then 3.0 else 1.0,
     strike, side,
-    if state.manual then 1.0 else 0.0, U32.to_f32 me.previous, me.changing,
+    if state.manual then 1.0 else 0.0,
   ])
 
   if told.samples > 0 and state.cars.length > 0:

@@ -461,7 +461,7 @@ void main() {
     s.rough = 0.24;
     s.stuff = 3.0;
   }
-  else if (kind == 17u || kind == 20u) {
+  else if (kind == 17u || kind == 20u || kind == 23u) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
     vec2 weave = sin(st * 2130.0);
     s.tint *= 0.89 + 0.12 * weave.x * weave.y;

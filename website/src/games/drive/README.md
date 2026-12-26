@@ -57,6 +57,9 @@ the Japanese gross output of the 4A-GEU.
   unloaded front axle carries 363 kg. A one-way clutch lets the engine
   drop to idle on overrun in fourth. At 4200 rpm the four gears with
   the 3.95 axle give roughly 27, 47, 72 and 100 km/h before tyre slip.
+  [Figure 20 on page 17](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=18)
+  shows the dash linkage. The grip swings up for second and fourth and
+  pulls out from the dash to reach third and fourth.
 
 The engine curve interpolates rated power and peak torque. The solver adds
 a 75 kg driver to the kerb mass. Final drives, rolling radii and weights represent
@@ -69,7 +72,9 @@ accepts a continuous position. Neither control reads the racing line.
 The steering animation compresses the travel near full lock.
 [crew.sq](crew.sq) builds a helmeted driver and animated steering assembly
 for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms
-and individual fingers. Each side picks up mud according to the slip and
+and individual fingers. The shifting hand opens on release and follows
+the lever on the appropriate side of the wheel. The arm stays extended
+between consecutive downshifts. Each side picks up mud according to the slip and
 surface under its two tyres. Recovery retains that dirt. The models are
 built from dimensions and profiles in Squid. No manufacturer CAD, telemetry,
 dyno curves or factory handling validation was available.

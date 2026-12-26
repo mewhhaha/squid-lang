@@ -33,6 +33,8 @@ pub const visor: U32 = 19
 pub const moving: U32 = 20
 pub const headlamp: U32 = 21
 pub const fitting: U32 = 22
+pub const steering: U32 = 23
+pub const selector: U32 = 24
 
 pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
 

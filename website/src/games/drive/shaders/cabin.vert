@@ -7,6 +7,8 @@ layout(location = 4) in uvec4 trait;
 uniform vec2 viewport;
 uniform vec4 driver;
 uniform vec3 motion;
+uniform vec4 gears; // previous gear, next gear, seconds since change, reach
+uniform bool columnShift;
 uniform vec2 cluster; // seat side, limiter rpm
 uniform bool steering;
 uniform bool inPanel;
@@ -28,22 +30,63 @@ void main() {
     // on the rim while the front wheels use their full range of lock.
     float angle = 1.37 * atan(driver.y * 8.3);
     mat2 turn = rotation(angle);
-    if (trait.z == 9u) {
-      float side = trait.w > 0u ? 1.0 : -1.0;
-      vec3 wrist = vec3(turn * vec2(side * 230.0, -0.5), -92.0);
-      vec3 elbow = vec3(side * 268.0, -228.0, -310.0);
-      // A bend at the wrist keeps the forearm clear of the steering rim.
-      vec3 bend = vec3(24.0 * side, 12.0, -104.0);
-      float t = place.z;
-      vec3 center = mix(wrist, elbow, t) + bend * (t * (1.0-t));
-      vec3 axis = normalize(elbow - wrist + bend * (1.0 - 2.0*t));
-      vec3 across = normalize(cross(axis,vec3(0,1,0))) * side;
-      vec3 forward = cross(across, axis) * side;
-      mat2 twist = rotation(angle * side * (1.0-t) * 0.6 - 0.12);
-      vec2 d = twist * place.xy;
-      vec2 f = twist * n.xy;
-      p = center + d.x * across + d.y * forward;
-      n = normalize(across * f.x + forward * f.y + axis * n.z);
+    vec2 lever = travel(gears.xyz,columnShift);
+    vec3 hub = vec3(236.0,-12.0,lever.x);
+    if (trait.z == 11u) {
+      if (!columnShift) {
+        gl_Position = vec4(2.0,2.0,2.0,1.0);
+        return;
+      }
+      if (trait.w == 255u) {
+        p.xy = rotation(lever.y) * p.xy;
+        n.xy = rotation(lever.y) * n.xy;
+      }
+      if (trait.w != 0u) p += hub;
+    } else if (trait.z >= 8u) {
+      bool sleeve = trait.z == 9u;
+      float side = sleeve ? (trait.w > 0u ? 1.0 : -1.0) : sign(place.x);
+      float take = side * cluster.x < 0.0 ? gears.w : 0.0;
+      // Let go, lift clear of the rim, then reach for the knob. The
+      // floor-mounted levers are between the seats below the sightline.
+      vec3 grip = vec3(side*161.63,58.83,0.0);
+      vec3 knob = columnShift ? hub + vec3(rotation(lever.y)*vec2(91.0,0.0),0.0)
+                              : vec3(side*359.0 + lever.x,-192.0,-28.0+lever.y);
+      vec3 contact = mix(vec3(turn*grip.xy,grip.z),knob,take);
+      float release = 4.0 * take * (1.0 - take);
+      contact += vec3(side*43.0,17.0,-65.0) * release;
+      float roll = mix(angle,columnShift ? (lever.y-0.8)*0.61 : side*0.52,take);
+      mat2 twist = rotation(roll);
+      if (sleeve) {
+        vec3 wrist = contact + vec3(twist * (vec2(side*230.0,-0.5)-grip.xy), -92.0);
+        vec3 elbow = vec3(side*(268.0+take*45.0), -228.0-take*40.0, -310.0);
+        vec3 bend = vec3(24.0*side, 12.0, -104.0);
+        float t = place.z;
+        vec3 center = mix(wrist, elbow, t) + bend * (t * (1.0-t));
+        vec3 axis = normalize(elbow - wrist + bend * (1.0 - 2.0*t));
+        vec3 across = normalize(cross(axis,vec3(0,1,0))) * side;
+        vec3 forward = cross(across, axis) * side;
+        mat2 fold = rotation(roll * side * (1.0-t) * 0.6 - 0.12);
+        vec2 d = fold * place.xy;
+        vec2 f = fold * n.xy;
+        p = center + d.x * across + d.y * forward;
+        n = normalize(across * f.x + forward * f.y + axis * n.z);
+      } else {
+        vec3 delta = p - grip;
+        if (trait.z == 10u && trait.w > 0u) {
+          // The thumb lifts and splays in the opposite direction.
+          float lift = release * smoothstep(0.35,0.82,spot.y);
+          delta += vec3(-15.0*side, 8.0, -13.0) * lift;
+        } else if (trait.z == 10u) {
+          // Uncurl the fingertips as they come off the leather wrap.
+          float open = release * smoothstep(0.24,0.94,spot.y);
+          mat2 straighten = rotation(-side*open*0.78);
+          vec2 knuckle = vec2(side*26.0,-13.0);
+          delta.xz = straighten * (delta.xz-knuckle) + knuckle;
+          n.xz = straighten * n.xz;
+        }
+        p = vec3(twist * delta.xy,delta.z) + contact;
+        n.xy = twist * n.xy;
+      }
     } else {
       p.xy = turn * p.xy;
       n.xy = turn * n.xy;
@@ -55,6 +98,11 @@ void main() {
   // Tip the top of the instrument faces away from the driver. The
   // co-driver unit also turns inward on its mounting bracket.
   if (inPanel) {
+    if (columnShift && p.x < -120.0 && p.x > -196.0) {
+      // The switch bank makes way for the shifter on a 601.
+      gl_Position = vec4(2.0,2.0,2.0,1.0);
+      return;
+    }
     if (p.x < -202.0) {
       p.xz = vec2(-358.0,656.0) + rotation(0.22) * (p.xz - vec2(-358.0,656.0));
       n.xz = rotation(0.22) * n.xz;

@@ -7,6 +7,7 @@ layout(location = 4) in uvec4 trait;
 layout(location = 5) in vec4 stand;
 
 uniform vec4 condition;
+uniform vec4 gears;
 uniform vec4 badge;
 uniform mat4 model;
 uniform mat4 model_before;
@@ -116,18 +117,44 @@ void main() {
     p.x -= clamp(condition.w * 0.0025, -0.021, 0.021);
     n.xz = turn * n.xz;
   }
-  // The wheel and glove mesh shares the interior wheel's steering
-  // curve. The shoulder stays in the seat as the forearm follows.
-  if (trait.z == 20u) {
+  // The exterior rig looks forward along +z. The selector and the
+  // reaching hand share the same gate as the close-up in cabin.vert.
+  if (trait.z == 20u || trait.z == 23u || trait.z == 24u) {
     vec3 hub = vec3(badge.w == 86.0 ? -0.317 : 0.317, 0.842, 0.313);
-    float angle = -1.37 * atan(condition.x * 8.3) * float(trait.w) / 255.0;
-    mat2 turn = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
-    vec3 slope = vec3(0,0.976,0.218);
-    vec3 q = p-hub;
-    vec2 delta = vec2(q.x,dot(slope,q));
-    vec2 shift = turn * delta - delta;
-    p += vec3(shift.x,0,0) + slope*shift.y;
-    n.xy = turn*n.xy;
+    bool columnShift = badge.w == 6.0;
+    vec2 lever = travel(gears.xyz,columnShift);
+    float side = -sign(hub.x);
+    vec3 joint = vec3(0.0,0.398,0.285);
+    vec3 knob = joint + vec3(-lever.x*0.001,0.247,lever.y*0.001);
+    if (columnShift) {
+      joint = hub + vec3(-0.236,-0.012,lever.x*0.001);
+      knob = joint + vec3(-cos(lever.y),sin(lever.y),0.0)*0.091;
+    }
+    if (trait.z == 24u) {
+      if (columnShift) {
+        float c = cos(lever.y), s = sin(lever.y);
+        mat2 tilt = mat2(c,-s,s,c);
+        p.xy = tilt*p.xy;
+        n.xy = tilt*n.xy;
+      } else {
+        p.xz += (knob.xz-joint.xz)*(p.y/0.247);
+      }
+      p += joint;
+    } else {
+      vec3 q = p-hub;
+      float take = trait.z == 20u && q.x*side > 0.0 ? gears.w : 0.0;
+      float weight = float(trait.w)/255.0;
+      float angle = -1.37 * atan(condition.x * 8.3) * weight * (1.0-take);
+      mat2 turn = mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+      vec3 slope = vec3(0,0.976,0.218);
+      vec2 delta = vec2(q.x,dot(slope,q));
+      vec2 shift = turn * delta - delta;
+      p += vec3(shift.x,0,0) + slope*shift.y;
+      n.xy = turn*n.xy;
+      vec3 palm = hub + vec3(0.17*side,0.051,-0.008);
+      vec3 release = vec3(side*0.043,0.017,-0.065)*(4.0*take*(1.0-take));
+      p += weight*(take*(knob-palm)+release);
+    }
   }
   #endif
   old = (model_before * vec4(p, 1.0)).xyz;

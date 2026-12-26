@@ -55,7 +55,7 @@ void main() {
     n = normalize(n + grit * 0.06);
   }
 
-  if (kind >= 8u) {
+  if (kind >= 8u && kind <= 10u) {
     // Hands, cuff and sleeves share continuous coordinates along the seams.
     vec2 uv = skin;
     float u = abs(uv.x - 0.50);
@@ -88,6 +88,13 @@ void main() {
     } else {
       seam = abs(u-0.26);
       if (made.w == 0u && t<0.45) base = mix(red,ivory,smoothstep(0.16,0.21,t));
+      if (made.w > 0u) {
+        float edge = t - 0.35 + 0.095*cos(uv.x*2.0*PI);
+        base = mix(red*0.68,base,smoothstep(-0.02,0.02,edge));
+        if (abs(edge)<0.013) base = ivory*0.7;
+        float crease = abs(t - 0.676 + 0.058*sin(uv.x*2.0*PI));
+        base *= 0.66 + 0.34*smoothstep(0.0,0.027,crease);
+      }
       base *= 0.45 + 0.47 * (1.0-smoothstep(0.12,0.34,u));
     }
     base *= (0.43 + 0.57*smoothstep(0.0,0.014,seam)) * (1.0 + nap.r*0.42);
@@ -168,7 +175,7 @@ void main() {
     c += base * (0.72 + 0.36 * grit.x) * pow(1.0 - nv, 2.0);
     c += vec3(0.072,0.059,0.046) * open * smoothstep(0.12,0.83,n.y);
   }
-  if (kind >= 8u) {
+  if (kind >= 8u && kind <= 10u) {
     c += base * (0.22+0.3*grit.b) * (1.0 - nv);
     c *= 0.72 + 0.28 * smoothstep(0.0,0.85,n.y);
   }

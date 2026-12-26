@@ -39,7 +39,7 @@ pub type Car is data = $Car {
   brake: F32,
   gear: U32, previous: U32,
   // Seconds disconnected, and elapsed time for the hand on the lever.
-  shift: F32, changing: F32,
+  shift: F32, changing: F32, hand: F32,
   revs: F32,
   spot: circuit.Spot,
   // How far it has gone since the start line, and how hard it last hit something.
@@ -68,7 +68,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
     a: still, b: still, c: still, d: still,
     steer: 0.0, gas: 0.0, brake: 0.0,
-    gear: 1, previous: 1, shift: 0.0, changing: 1.0, revs: fleet.idle chassis,
+    gear: 1, previous: 1, shift: 0.0, changing: 1.0, hand: 0.0, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
     soil_left: 0.02, soil_right: 0.02,
     lane: left, nerve,
@@ -347,6 +347,8 @@ pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (secon
     now.spot := circuit.locate_near road self.index now.x now.z
     now := fenced road self
   now := gearbox self hands seconds
+  // Leave the hand on the lever across consecutive downshifts.
+  now.hand := clamp 0.0 1.0 (self + seconds * (if now.changing < 0.217 then 8.6 else -4.15))
   let moved = now.spot.along - before
   let whole = if moved < 0.0 - road.length * 0.5 then moved + road.length else if moved > road.length * 0.5 then moved - road.length else moved
   now.gone := self + whole

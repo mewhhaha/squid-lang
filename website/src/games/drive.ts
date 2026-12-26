@@ -314,9 +314,10 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(284);
   #models = new Float32Array();
-  #condition = new Float32Array(24);
+  #condition = new Float32Array(48);
   #seat = 1;
   #limiter = 7600;
+  #column = false;
   #draws: Draw[] = [];
   #empty: WebGLVertexArrayObject;
   #heaven: WebGLTexture;
@@ -738,6 +739,7 @@ class Painter {
   dashboard(cues: Float32Array): void {
     this.#limiter = cues[11] ?? 7600;
     this.#seat = cues[12] ?? 1;
+    this.#column = cues[10] === 5;
   }
 
   condition(words: Uint32Array): void {
@@ -1057,6 +1059,7 @@ class Painter {
       if (draw.model !== NONE) {
         const car = Math.floor(draw.model / 7);
         gl.uniform4fv(program.at("condition"), this.#condition, 4 * car, 4);
+        gl.uniform4fv(program.at("gears"), this.#condition, 24 + 4 * car, 4);
       }
       const { coat, badge } = draw;
       gl.uniform4f(
@@ -1120,6 +1123,8 @@ class Painter {
     gl.uniform2f(at("viewport"), width, height);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     gl.uniform2f(at("cluster"), this.#seat, this.#limiter);
+    gl.uniform4fv(at("gears"), this.#condition, 24, 4);
+    gl.uniform1i(at("columnShift"), Number(this.#column));
     gl.uniform3fv(at("motion"), head.subarray(36, 39));
     gl.uniformMatrix3fv(at("basis"), false, [
       ...head.subarray(8, 11),

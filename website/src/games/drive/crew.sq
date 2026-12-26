@@ -13,7 +13,7 @@ const seat = stuff 0x20232b 0.88 0.0 shape.cloth 0.71
 const rubber = stuff 0x090b0e 0.41 0.0 shape.plain 0.82
 const steel = stuff 0xb5b9ba 0.27 0.90 shape.plain 0.76
 const tape = stuff 0xd52b18 0.65 0.0 shape.cloth 0.98
-const hub = stuff 0x202127 0.51 0.21 shape.moving 1.0
+const hub = stuff 0x202127 0.51 0.21 shape.steering 1.0
 const suede = stuff 0x2f2c2d 0.78 0.0 shape.moving 1.0
 const red = stuff 0xa62214 0.69 0.0 shape.moving 1.0
 const stitching = stuff 0xe7dcbf 0.71 0.0 shape.moving 1.0
@@ -80,6 +80,7 @@ func headgear (out: own Shape) -> (p: Vec3): Shape =>
   return out
 
 func controls (out: own Shape) -> (x: F32): Shape =>
+  let grip = stuff 0x2f2c2d 0.78 0.0 shape.steering 1.0
   let p = vec x 0.842 0.313
   let over = vec 0.0 0.976 0.218
   let across = vec 1.0 0.0 0.0
@@ -94,7 +95,7 @@ func controls (out: own Shape) -> (x: F32): Shape =>
     for j in 0u32..7u32:
       let (a,b) = sin_cos (U32.to_f32 j * 1.04719755)
       let normal = n * b + axis * a
-      out := corner self (centre + normal * 0.016) normal 0.0 0.0 suede
+      out := corner self (centre + normal * 0.016) normal 0.0 0.0 grip
   out := weave self first 33 7 false
   for side in #[-1.0,1.0]:
     out := rod self p (p + across * (side * 0.164)) 0.021 0.017 6 hub
@@ -133,6 +134,21 @@ func arm (out: own Shape) -> (x: F32) -> (side: F32) -> (high: F32): Shape =>
     out := rod self tip (tip + vec (-0.022 * side) 0.0 (-0.012)) 0.0085 0.007 6 stitching
   return out
 
+// Selector geometry relative to its pivot. The whole cabin uses metres.
+func lever (out: own Shape) -> (car: Chassis): Shape =>
+  let chrome = stuff 0x8e8d86 0.32 0.73 shape.selector 0.0
+  let knob = stuff 0x211e21 0.46 0.0 shape.selector 0.0
+  let base = vec 0.0 0.0 0.0
+  if car.id == fleet.trabant:
+    let grip = vec (-0.091) 0.0 0.0
+    out := rod self base (vec 0.0 0.0 0.17) 0.008 0.012 8 chrome
+    out := rod self base grip 0.008 0.006 8 chrome
+    return pad out grip 0.031 0.019 0.019 knob
+  let grip = up * 0.247
+  out := pad self (vec 0.0 0.398 0.285) 0.083 0.063 0.105 rubber
+  out := rod self base grip 0.011 0.008 8 chrome
+  return pad out grip 0.029 0.037 0.029 knob
+
 pub func build (out: own Shape) -> (car: Chassis): Shape =>
   let high = car.height - 0.091
   let rim = if car.id == fleet.trueno then stuff 0xbd9557 0.46 0.55 shape.plain 0.72 else steel
@@ -162,6 +178,7 @@ pub func build (out: own Shape) -> (car: Chassis): Shape =>
       out := pad self (vec x (high - 0.473) (-0.153)) 0.196 0.292 0.136 coat
       out := rod self neck (neck + up * 0.112) 0.083 0.073 10 rubber
       out := controls self x
+      out := lever self car
       for sign in #[-1.0,1.0]:
         out := arm self x sign high
         let shoulder = neck + vec (sign * 0.115) 0.019 0.074

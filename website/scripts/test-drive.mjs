@@ -46,11 +46,11 @@ for (let batch = 0; batch < 64; batch++) {
             rings.add(Math.floor(Math.max(Math.abs(points[j]), Math.abs(points[j + 2])) / 80));
           for (let band = 0; band < 18; band++) assert(rings.has(band));
         }
-        // Steering geometry includes both gloves, curled fingers and sleeves.
-        if (words[i + 2] === 269) assert(kinds.has(8) && kinds.has(9) && kinds.has(10));
+        // Steering geometry includes gloves, curled fingers, sleeves and the column shifter.
+        if (words[i + 2] === 269) assert([8, 9, 10, 11].every((kind) => kinds.has(kind)));
         // A helmet, visor and moving controls in every exterior cabin.
         if (words[i + 2] >= 272 && words[i + 2] < 278)
-          assert([11, 12, 18, 19, 20, 21].every((kind) => kinds.has(kind)));
+          assert([11, 12, 18, 19, 20, 21, 23, 24].every((kind) => kinds.has(kind)));
         const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
@@ -164,15 +164,19 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   );
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, 24);
+  assert.equal(condition.length, 48);
   assert(condition.every(Number.isFinite));
   assert.equal(condition[0], head[29]);
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length >= 19 && cues.every(Number.isFinite));
+  assert(cues.length >= 17 && cues.every(Number.isFinite));
+  assert.equal(condition[25], cues[0]);
+  for (let k = 24; k < 48; k += 4) {
+    for (let j = 0; j < 2; j++) assert(condition[k + j] >= 1 && condition[k + j] <= 5);
+    for (let j = 2; j < 4; j++) assert(condition[k + j] >= 0 && condition[k + j] <= 1);
+  }
   assert(cues[16] === 0 || cues[16] === 1);
-  assert(cues[17] >= 1 && cues[17] <= 5 && cues[18] >= 0 && cues[18] <= 1);
   assert(Math.abs(cues[14]) <= 1 && Math.abs(cues[15]) <= 1);
   if (!water) assert.equal(cues[14], 0);
   assert(Number.isInteger(cues[9]) && cues[9] >= -1 && cues[9] <= 18);
@@ -231,8 +235,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
     panel: cues[13],
     manual: cues[16] === 1,
     gear: cues[0],
-    previous: cues[17],
-    changing: cues[18],
+    previous: condition[24],
+    changing: condition[26],
+    reach: condition[27],
     intercom: cues[9],
     choice,
     eye: head.subarray(4, 7),
@@ -349,7 +354,9 @@ assert.equal(frame().manual, false);
 const up = frame(0, raise);
 assert(up.manual && up.gear === 2 && up.previous === 1 && up.changing === 0);
 assert.equal(frame(0, raise).gear, 2);
-for (let i = 0; i < 30; i++) assert.equal(frame().gear, 2);
+const change = Array.from({ length: 30 }, () => frame());
+assert(change.every((tick) => tick.gear === 2));
+assert(change[6].reach > 0.99 && change[29].reach < 0.01);
 assert.equal(frame(0, lower).gear, 1);
 assert(frame(0, 128).manual);
 assert.equal(frame(0, manual).manual, false);

@@ -87,3 +87,17 @@ float sun_coverage(int ring, vec3 coordinate, float distance_to_eye) {
   float range = 1.0 - smoothstep(1.02,1.73,distance_to_eye / reach[ring]);
   return inset * range * step(0.0, coordinate.z) * step(coordinate.z,1.0);
 }
+
+// First and third are down on the 601. The outer pair draws the
+// selector out of the dash. Cross the gate with the grip in neutral.
+vec2 gate(float g, bool columnShift) {
+  if (columnShift) return vec2((g > 2.5 ? 41.0 : 91.0), mod(g,2.0) > 0.5 ? 0.09 : 1.33);
+  return vec2((floor((g-1.0)*0.5)-1.0)*39.0,mod(g,2.0) > 0.5 ? 42.0 : -38.0);
+}
+vec2 travel(vec3 gears, bool columnShift) {
+  vec2 a = gate(gears.x,columnShift), b = gate(gears.y,columnShift);
+  float t = smoothstep(0.074,0.15,gears.z);
+  float middle = columnShift ? 0.71 : 0.0;
+  float y = mix(a.y, middle, smoothstep(0.0,0.48,t));
+  return vec2(mix(a.x,b.x,smoothstep(0.25,0.75,t)),mix(y,b.y,smoothstep(0.52,1.0,t)));
+}
