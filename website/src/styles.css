@@ -1192,6 +1192,10 @@
       margin-inline: auto;
     }
 
+    .game[data-road="replay"] .pad {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
     .game[data-road] :is(.pad-move, .pad-act) {
       display: contents;
     }

@@ -6,6 +6,7 @@ import * as motion from "./motion"
 import * as rain from "./rain"
 import * as spray from "./spray"
 import * as sound from "./sound"
+import * as replay from "./replay"
 import { vec } from "./bits"
 
 func check_fleet (): Unit ! { test.Test } =>
@@ -573,3 +574,32 @@ func check_follow (): Unit ! { test.Test } =>
   return ()
 
 io test_follow (): test.Report => test.run check_follow
+
+func check_replay (): Unit ! { test.Test } =>
+  let tape = replay.empty ()
+  let step = $replay.Input { dt: 0.02, held: 4, pressed: 128, steer: 0.375, gas: 0.8, brake: 0.0 }
+  for _ in 0u32..40u32:
+    tape := replay.record self (@copy step)
+  use test.holds "unfinished race" (not (replay.ready tape))
+  tape := replay.rewind self
+  tape := replay.record self step
+  use test.eq "playback controls are separate" 40u32 tape.inputs.length
+  for i in 0u32..40u32:
+    tape := replay.due self 0.01
+    use test.eq "fast viewer" (max 1 ((i+1)/2)) tape.next
+  tape := replay.due self 0.15
+  use test.eq "slow viewer" 27u32 tape.next
+  tape := replay.due self 0.01
+  use test.eq "credit carried" 28u32 tape.next
+  tape := replay.due self 0.15
+  tape := replay.due self 0.15
+  use test.eq "stop at the finish" 40u32 tape.next
+  tape := replay.rewind self
+  use test.eq "rewind index" 0u32 tape.next
+  use test.eq "rewind budget" 0.0 tape.credit
+  if tape.inputs.length > 13:
+    use test.eq "recorded recovery" 128u32 tape.inputs[13].pressed
+    use test.eq "analogue steering" 0.375 tape.inputs[13].steer
+  return ()
+
+io test_replay (): test.Report => test.run check_replay

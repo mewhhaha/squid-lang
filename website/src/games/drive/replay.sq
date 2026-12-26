@@ -1,0 +1,71 @@
+// Store the controls reaching each driving step. The cars, including the
+// five rivals, run the same physics again at the original step lengths.
+// Only the camera and the display refresh rate can change during playback.
+import { Car } from "./motion"
+
+pub type Input is data = $Input {
+  dt: F32, held: U32, pressed: U32, steer: F32, gas: F32, brake: F32,
+}
+
+pub type Start is data = $Start {
+  time: F32, frame: U32, manual: Bool, assisted: Bool, best: F32,
+}
+
+pub type Result is data = $Result {
+  time: F32, manual: Bool, assisted: Bool, camera: U32, overlay: Bool,
+  place: U32, total: F32, last: F32, best: F32, cars: #[Car],
+}
+
+pub type Tape is data = $Tape {
+  inputs: #[Input], start: Start, finish: Result, playing: Bool,
+  full: Bool, next: U32, credit: F32,
+}
+
+// Up to 6 MiB of controls. Even a 240 Hz display can record 18 minutes.
+// A player who takes longer can still finish, set a record and race again.
+pub const capacity: U32 = 262144
+
+pub func empty (_: Unit): Tape => $Tape {
+  inputs: #[], start: $Start { time: 0.0, frame: 0, manual: false, assisted: true, best: 0.0 },
+  finish: $Result {
+    time: 0.0, manual: false, assisted: true, camera: 1, overlay: true,
+    place: 0, total: 0.0, last: 0.0, best: 0.0, cars: #[],
+  },
+  playing: false, full: false, next: 0, credit: 0.0,
+}
+
+pub func record (tape: own Tape) -> (input: own Input): Tape =>
+  if tape.playing or tape.full:
+    return tape
+  if tape.inputs.length >= capacity:
+    tape.full := true
+    tape.inputs := #[]
+  else:
+    tape.inputs := self.push input
+  return tape
+
+pub func ready (tape: Tape): Bool =>
+  return not tape.full and tape.inputs.length > 0 and tape.finish.cars.length > 0
+
+pub func rewind (tape: own Tape): Tape =>
+  tape.playing := true
+  tape.next := 0
+  tape.credit := 0.0
+  return tape
+
+// The display can outrun the recorded input or fall behind it. Take
+// whole steps, retaining the fractional time for the next picture.
+// Bound catch-up work after long stalls without dropping any commands.
+pub func due (tape: own Tape) -> (dt: F32): Tape =>
+  let budget = min 0.20 (tape.credit + dt)
+  let last = min (tape.next + 16) tape.inputs.length
+  for i in tape.next..last:
+    if i < tape.inputs.length:
+      let step = tape.inputs[i].dt
+      if i > 0 and budget + 0.000001 < step:
+        tape.credit := budget
+        return tape
+      tape.next := i + 1
+      budget := budget - step
+  tape.credit := budget
+  return tape

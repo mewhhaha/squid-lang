@@ -75,6 +75,7 @@ state stays in the module, and the module imports nothing.
   arrows or numbers 1 to 6. Press Enter to start the two-lap forest rally.
   Use WASD, arrows or a gamepad. Space applies the handbrake and R recovers
   the car. C changes views, N toggles the co-driver and G returns to the garage.
+  After the finish, V replays your race. R rewinds and V returns to the results.
   T switches steering, throttle and brake assists. M toggles manual shifts.
   Q shifts down and E shifts up. On touchscreens tap the switches in the
   garage to choose assists and show the shift buttons during the race.
