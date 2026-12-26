@@ -708,7 +708,14 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     // Project the tips of the actual blades into the camera, then
     // recover their positions on the panel as the water pass does.
     const map = new Float32Array(9);
-    glassView(head, models, condition, cues[12], map);
+    const basis = new Float32Array(9);
+    glassView(head, models, condition, cues[12], map, basis);
+    for (const a of [0, 3, 6]) {
+      for (const b of [0, 3, 6]) {
+        const d = [0, 1, 2].reduce((sum, i) => sum + basis[a + i] * basis[b + i], 0);
+        assert(Math.abs(d - Number(a === b)) < 0.00001);
+      }
+    }
     const [lowY, lowZ, rise, run] = condition.subarray(72, 76);
     for (const [pin, height, length] of [
       [-50, 22, condition[BLADES + 1] * 1000],
@@ -724,6 +731,13 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           models[3 + axis] * (lowY + tipY * 0.001 * rise) +
           models[6 + axis] * (lowZ + tipY * 0.001 * run),
       );
+      const facing = point.reduce((sum, value, k) => sum + value * basis[k + 6], 0);
+      assert(facing > 0);
+      for (let k = 0; k < 3; k++) {
+        const scuttle = models[9 + k] + models[3 + k] * lowY + models[6 + k] * lowZ;
+        const tip = scuttle + (basis[k] * tipX + basis[k + 3] * tipY) * 0.001;
+        assert(Math.abs(tip - head[k + 4] - point[k]) < 0.000001);
+      }
       const project = (j) => point.reduce((sum, value, k) => sum + value * head[j + k], 0);
       const u = -project(8) / (head[11] * project(16)),
         v = -project(12) / (head[7] * project(16));

@@ -13,27 +13,35 @@ float edge(float d) { return 1.0 - smoothstep(-0.9, 0.9, d); }
 uniform sampler2D droplets;
 uniform float seat;
 uniform mat3 panel_view;
+uniform mat3 panel_basis;
 uniform vec3 outline; // sill and roof half-widths, distance between them
 
 // The central difference of the summed water heights gives one smooth
 // optical surface. The trail is much shallower than the bead pulling it.
-vec4 water_lens(vec2 at) {
+vec4 film_sample(vec2 st) {
+  vec2 layer = textureLod(droplets,st,0.0).rg;
+  if (layer.x<0.004) return vec4(0);
+  vec2 a = vec2(textureLodOffset(droplets,st,0.0,ivec2(-1,0)).r,
+                textureLodOffset(droplets,st,0.0,ivec2(0,-1)).r);
+  vec2 b = vec2(textureLodOffset(droplets,st,0.0,ivec2(1,0)).r,
+                textureLodOffset(droplets,st,0.0,ivec2(0,1)).r);
+  // Close to the perimeter the outer sample can miss the whole
+  // cap. Lean towards the one-sided derivative on the wet side.
+  vec2 outer = smoothstep(vec2(0.0),vec2(0.065),a+b-2.0*layer.x);
+  vec2 slope = (a-b)*(1.0+0.69*outer);
+  // Heights are encoded in units of 2.4 mm. The stencil spans 2 mm.
+  return vec4(slope * 1.2, smoothstep(0.004,0.096,layer.x), smoothstep(0.018,0.41,layer.y));
+}
+
+vec4 water_lens(vec2 at, out vec2 centre) {
+  centre = vec2(0);
   vec3 ray = panel_view * vec3(at*2.0-1.0,1.0);
   vec2 p = ray.xy / max(0.001,ray.z);
-  vec2 dx = dFdx(p), dy = dFdy(p);
   float limit = mix(outline.x,outline.y,p.y/outline.z);
   if (ray.z<=0.0 || p.y<=0.0 || p.y>=outline.z || abs(p.x)>=limit) return vec4(0);
   vec2 stepBy = 1.0 / vec2(textureSize(droplets,0));
-  vec2 st = p * stepBy + vec2(0.5,0.0);
-  vec2 layer = textureLod(droplets,st,0.0).rg;
-  vec2 slope = vec2(
-    textureLodOffset(droplets,st,0.0,ivec2(-1,0)).r - textureLodOffset(droplets,st,0.0,ivec2(1,0)).r,
-    textureLodOffset(droplets,st,0.0,ivec2(0,-1)).r - textureLodOffset(droplets,st,0.0,ivec2(0,1)).r);
-  float cover = smoothstep(0.008,0.104,layer.x);
-  // Turn the meniscus towards the eye on a raked or banked screen.
-  vec2 axis = vec2(dot(slope,dx),dot(slope,dy));
-  axis *= length(slope)/max(0.00001,length(axis));
-  return vec4(normalize(vec3(2.84*axis,1.0)).xy*cover,cover,smoothstep(0.018,0.41,layer.y));
+  centre = p * stepBy + vec2(0.5,0.0);
+  return film_sample(centre);
 }
 
 float segment(vec2 p, vec2 a, vec2 b) {
