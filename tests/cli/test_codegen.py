@@ -1355,6 +1355,44 @@ io run (n: U32): U32 =>
             self.assertEqual(cli("run", module, "division", "3"), "31")
             cli("run", module, "division", "4", status=3)
 
+    def test_reductions_preserve_step_constructor_invariants(self):
+        # The same two fields as Step do not guarantee a pure constructor.
+        # Both a direct constructor and a forwarding helper can trap.
+        source = self.work / "limited.sq"
+        module = source.with_suffix(".wasm")
+        source.write_text("""@[invariant(value <= 10)]
+type Limited is data = $Limited { more: Bool, value: U32 }
+
+func advance (value: U32): Limited => $Limited { more: true, value }
+
+io checked_range (n: U32): U32 =>
+  let step = func (acc: U32) -> (x: U32) => advance (acc + x)
+  let state = $Limited { more: true, value: 0u32 }
+  for x in 0..n:
+    let next = step state.value x
+    state := next
+    if not state.more: break
+  return state.value
+
+io checked_view (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let step = func (acc: U32) -> (x: U32) => $Limited { more: true, value: acc + x }
+  let state = $Limited { more: true, value: 0u32 }
+  let ys = &xs[..]
+  for x in ys:
+    let next = step state.value x
+    state := next
+    if not state.more: break
+  return state.value
+""")
+        cli("build", source, module, "--no-cache")
+        for name in ("checked_range", "checked_view"):
+            with self.subTest(export=name):
+                self.assertEqual(cli("run", module, name, "0"), "0")
+                self.assertEqual(cli("run", module, name, "5"), "10")
+                for n in (6, 8, 20, 37):
+                    cli("run", module, name, str(n), status=3)
+
     def test_guarded_ranges_skip_only_the_rejected_indices(self):
         def fold(seed, items):
             for item in items:

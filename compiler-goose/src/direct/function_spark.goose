@@ -5523,8 +5523,12 @@ fn streamField(m: const Module&, id: u32, binding: u32, name: const u8[:]) -> bo
     return field.present && field.value == name;
 }
 
-fn streamStepFields(unit: const Module&, root: u32) -> u32, u32 {
+fn streamStepFields(g: Generator&, unit: const Module&, root: u32) -> u32, u32 {
     if root == 0 || unit.node(root).tag != core::Tag.construct { return 0, 0; }
+    // A user-defined Step-shaped record may check its payload on every
+    // construction. Neither a folded sum nor a vector may skip that trap.
+    let ctor = unit.constructor(unit.node(root).a);
+    if hasConstructorInvariants(g, unit, unit.typeOf(root), ctor.tag) { return 0, 0; }
     let rec = unit.node(root).b;
     if rec == 0 || unit.node(rec).tag != core::Tag.record || unit.children(rec).len != 2 { return 0, 0; }
     let fields = unit.children(rec);
@@ -5557,7 +5561,7 @@ fn streamAdapter(g: Generator&, m: const Module&, id: u32, kind: StreamAdapter) 
     if !body || !body.is_function || body.runtime { return 0, 0; }
     let params = unit.bodyParameters(body);
     if params.len != call.arguments.len { return 0, 0; }
-    let more, value = streamStepFields(unit, peelStreamExpr(unit, body.root));
+    let more, value = streamStepFields(g, unit, peelStreamExpr(unit, body.root));
     if more == 0 || value == 0 { return 0, 0; }
     if keep {
         if !streamField(unit, more, params[1].binding, "more") || unit.node(value).tag != core::Tag.product { return 0, 0; }
@@ -5890,7 +5894,7 @@ fn streamPairBindings(m: const Module&, stmt: u32, param: u32) -> u32, u32 {
 fn noteStepSeed(g: Generator&, f: Fn&, target: BindingRef, root: u32, param: u32, arg: Val, result: Val) {
     if param == 0 || arg.len + 1 != result.len || g.types.stepPayload(result.ty) != arg.ty { return; }
     let m .= g.units[target.unit - 1];
-    let flag, value = streamStepFields(m, forwardingRoot(m, root));
+    let flag, value = streamStepFields(g, m, forwardingRoot(m, root));
     if flag == 0 || !isConstIntVal(m, flag, 1) || localRef(m, value) != param { return; }
     recordConstU32(f, w(g, result, 0), 1, target.unit, flag);
     for i in 0..(arg.len as i64) {
@@ -5969,7 +5973,7 @@ fn groupResult(g: Generator&, m: const Module&, tail: const u32[:], results: con
     if ret.tag != core::Tag.return_ || ret.c != 0 { return false; }
     var demand: u32 = 0;
     if tail.len == 1 {
-        let more, values = streamStepFields(m, ret.a);
+        let more, values = streamStepFields(g, m, ret.a);
         if !groupValues(m, values, results) { return false; }
         demand = more;
     } else {
@@ -6031,7 +6035,7 @@ fn mappedCallbacks(g: Generator&, kc: const KnownClosure&, m: const Module&, stm
     if loop_node.tag != core::Tag.comptime_for || m.extra[loop_node.c + 2] != 3 ||
         m.extra[loop_node.c + 1] != 1 || m.node(loop_node.b).tag != core::Tag.block_ { return false; }
     let carry = m.loop_carries[m.extra[loop_node.c]];
-    let demand, fields = streamStepFields(m, ret.a);
+    let demand, fields = streamStepFields(g, m, ret.a);
     if carry.incoming != start.a || demand == 0 || fields == 0 ||
         localRef(m, demand) != carry.outgoing || localRef(m, fields) != value.a { return false; }
     let row = m.children(loop_node.b);
@@ -6132,7 +6136,7 @@ recursive fn continuingResult(g: Generator&, unit: u32, root: u32, depth: u32) -
 }
 
 fn continuingPayload(g: Generator&, m: const Module&, id: u32) -> u32 {
-    let more, value = streamStepFields(m, id);
+    let more, value = streamStepFields(g, m, id);
     if more != 0 {
         if !isConstIntVal(m, more, 1) { return 0; }
         return value;
@@ -6587,7 +6591,7 @@ fn streamTakeStep(g: Generator&, m: const Module&, guard_id: u32, ret: u32, coun
     let exit = m.node(stmts[1]);
     if left.tag != core::Tag.bind || left.c != 0 || !streamCounterOp(m, left.b, core::Op.sub, counter, 1) ||
         exit.tag != core::Tag.return_ { return false; }
-    let more, value = streamStepFields(m, exit.a);
+    let more, value = streamStepFields(g, m, exit.a);
     if more == 0 || !streamCounterOp(m, more, core::Op.not_equal, left.a, 0) ||
         m.node(value).tag != core::Tag.product { return false; }
     let pair = m.children(value);
@@ -7082,7 +7086,7 @@ fn singleStreamTraversal(g: Generator&, m: const Module&, root: u32, step: u32, 
 // A counter may be bypassed only if it cannot be observed afterwards.
 // Match the actual Step destructuring and result, including the flag
 // used to resume the caller of a producer stopped by its own limit.
-fn dropsStreamCounter(m: const Module&, items: const u32[:], input: u32, limit: bool) -> bool {
+fn dropsStreamCounter(g: Generator&, m: const Module&, items: const u32[:], input: u32, limit: bool) -> bool {
     if items.len != 2 { return false; }
     let unpack = m.node(items[0]);
     let ret = m.node(items[1]);
@@ -7098,7 +7102,7 @@ fn dropsStreamCounter(m: const Module&, items: const u32[:], input: u32, limit: 
         m.pattern(fields[1]).tag != core::PatternTag.product { return false; }
     let pair = m.patternChildren(fields[1]);
     if pair.len != 2 || m.pattern(pair[1]).tag != core::PatternTag.bind { return false; }
-    let more, value = streamStepFields(m, ret.a);
+    let more, value = streamStepFields(g, m, ret.a);
     if more == 0 || localRef(m, value) != m.pattern(pair[1]).a { return false; }
     let flag = m.pattern(fields[0]).a;
     if !limit { return localRef(m, more) == flag; }
@@ -7139,7 +7143,7 @@ fn streamSkipDriver(g: Generator&, m: const Module&, body: const core::Body&, it
     let root = unwrapStreamBody(tm, drop.root);
     if tm.node(root).tag != core::Tag.block_ && tm.node(root).tag != core::Tag.suite { return false; }
     g.recordInlined(target.unit, target.binding);
-    return dropsStreamCounter(tm, tm.children(root), tm.bodyParameters(drop)[0].binding, false);
+    return dropsStreamCounter(g, tm, tm.children(root), tm.bodyParameters(drop)[0].binding, false);
 }
 
 // A transparent adapter invokes its driver once with a new callback
@@ -7175,7 +7179,7 @@ fn singleStreamAdapter(g: Generator&, m: const Module&, body: const core::Body&,
     if m.node(seed).tag != core::Tag.product { return false; }
     let pair = m.children(seed);
     return pair.len == 2 && localRef(m, pair[0]) == params[0].binding && localRef(m, pair[1]) == params[3].binding &&
-        dropsStreamCounter(m, stmts[3..], out.a, true);
+        dropsStreamCounter(g, m, stmts[3..], out.a, true);
 }
 
 // A suffix does not report how many items preceded it. Only move a
