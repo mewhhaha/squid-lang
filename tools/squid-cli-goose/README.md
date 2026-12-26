@@ -363,8 +363,9 @@ comments and intervening declarations intact.
 
 ## Checking array traffic
 
-Use `squid lint --performance --json main.sq` for a compiler-backed pass.
-The ordinary lint and live editor paths stay fast. To inspect an unsaved
+Run `squid lint --json main.sq` for the standard checks, including
+compiler-backed performance hints. Use `--no-performance` to skip
+compiler probes. Live editing stays lightweight. To inspect an unsaved
 buffer, explicitly pull `textDocument/diagnostic` with
 `"identifier": "squid-performance"`. This synchronous request returns only
 the performance hints. It overlays the current file, skipping imports when
@@ -375,7 +376,8 @@ other documents are open. Use it on demand, outside the typing loop.
 | `LOOP_ARRAY_COPY` | Both the allocation and bulk transfer are inside a Wasm loop. Read the input directly when possible. |
 | `BORROWED_ARRAY_COPY` | A read, traversal or temporary uses `@copy xs` on a borrowed numeric array. |
 | `FULL_SLICE_READ` | A read or traversal uses `@array.slice xs 0 xs.length`. |
-| `SLICE_TRAVERSAL` | A loop copies the tail of a packet after a literal header. Compare a view such as `&xs[1..]`. |
+| `SLICE_TRAVERSAL` | A traversal materializes a fixed window or a packet tail. Compare `&xs[1..4]` or `&xs[1..]`. |
+| `REPEATED_ARRAY_SCAN` | Moving an invariant call such as `sum xs` out of a traversal removes a nested loop containing loads. Check whether evaluating the call once is valid, including on empty input. |
 
 For example, consider the cost of indexing a copy on every iteration.
 
@@ -392,27 +394,43 @@ allocation, and a view can change bounds checks, vectorization or the
 lifetime of a borrow. Keep these decisions manual. The hints never participate
 in `--simplify`, quick fixes or `--deny-warnings`.
 
-The CLI prefilters direct `io` functions with one explicit borrowed scalar
-array argument and one candidate site. It builds the original using the
-project protocol and compiles each alternative separately in memory. It
-requires a matching typed ABI, a unique named Wasm body, one direct
-`runtime.open_array` call and one decoded `memory.copy`, both absent after
-the change. These are emitted sites. Whether control reaches them and how
-often they run depends on the input. The check concerns ordinary Squid
-output before optional Binaryen or AOT optimizations.
+The CLI prefilters direct `io` functions with one explicit borrowed numeric
+array parameter. It builds the original using the project protocol and
+compiles each alternative separately in memory. A file without candidates
+needs no builds. An unavailable compiler yields a warning on stderr and
+leaves ordinary diagnostics available.
 
-The first version deliberately skips last-use owners (see `moveCopied`),
+- Both builds must have a matching typed ABI and a unique named Wasm body.
+  Each experiment changes one site. Several sites in one function can
+  produce independent diagnostics in source order.
+- A copy hint requires exactly one fewer `runtime.open_array` call and
+  one fewer decoded `memory.copy`, with matching changes in loop counts.
+  For an out-of-line `Array.slice`, count a direct call only after checking
+  that the helper contains one allocation and one transfer. This covers
+  intrinsic and method syntax, simple snapshots, direct reads, traversals
+  and calls to local helpers with explicit borrowed parameters.
+- The scan check looks for a call on the same input in the first
+  statement of a traversal. The local helper must traverse that input.
+  Hoisting the call in the experiment must remove all loop nesting while
+  preserving the total number of loops, allocations and bulk copies.
+  Cached calls and constant-time reads such as `xs.length` stay quiet.
+
+These counts describe emitted sites in ordinary Squid Wasm before optional
+Binaryen or AOT optimizations. They do not predict how often a path runs
+or guarantee a speedup. The pass skips owned inputs (see `moveCopied`),
 sequences, packed or nested types, ambiguous bindings, parallel bodies,
 modules with Wasm imports and unsupported instructions. Failed type or
 bounds checks yield no hint. The pass never invokes project generators.
-A clean report provides no guarantee that a module is allocation-free.
-A matching file costs one build plus one per eligible site. The normal
-linter does no extra builds.
+
+Squid can reserve once for unconditional push loops, so starting with
+`#[]` alone no longer triggers a capacity recommendation. `PREFER_IS_EMPTY`
+is an idiom hint with no automatic edit or speed claim. The prelude
+implements `Array.is_empty` as a length comparison.
 
 Run `python3 tools/squid-cli-goose/test.py Performance` and
 `node tools/squid-cli-goose/bench_performance.mjs` with Node 24. Optionally
-pass a saved pre-change CLI path to check ordered JSON and measure default
-overhead. Each pair uses the same guest, argument packet, invocation cleanup
+pass a saved pre-change CLI path to check unaffected diagnostics in order
+and measure default overhead. Each pair uses the same guest, argument packet, invocation cleanup
 and output assertions. The harness warms both paths, alternates order and
 prints all eleven rounds and medians. Benchmark on the intended engine
 before adopting a change, especially for views.

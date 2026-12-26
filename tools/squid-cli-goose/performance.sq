@@ -35,6 +35,7 @@ io snapshot (xs: #[U32]): U32 =>
 
 io size (xs: #[U32]): U32 =>
   return xs.length
+
 io framed (xs: #[U32]): U32 =>
   if xs.length == 0:
     return 0
@@ -42,10 +43,60 @@ io framed (xs: #[U32]): U32 =>
   for x in @array.slice xs 1 (xs.length - 1):
     total := total + x
   return total
+
 io viewed (xs: #[U32]): U32 =>
   if xs.length == 0:
     return 0
   let total = 0
   for x in &xs[1..]:
+    total := total + x
+  return total
+
+func sum (xs: #[U32]): U32 =>
+  let total = 0
+  for x in xs:
+    total := total + x
+  return total
+
+io repeated (xs: #[U32]): U32 =>
+  let total = 0
+  for i in 0..xs.length:
+    total := total + sum xs + xs[i]
+  return total
+
+io cached (xs: #[U32]): U32 =>
+  let total = 0
+  let value = sum xs
+  for i in 0..xs.length:
+    total := total + value + xs[i]
+  return total
+
+io helper (xs: #[U32]): U32 =>
+  return sum (@copy xs)
+
+io window (xs: #[U32]): U32 =>
+  if xs.length < 4:
+    return 0
+  let total = 0
+  for x in @array.slice xs 1 3:
+    total := total + x
+  return total
+
+io view (xs: #[U32]): U32 =>
+  if xs.length < 4:
+    return 0
+  let total = 0
+  for x in &xs[1..4]:
+    total := total + x
+  return total
+
+io length_copy (xs: #[U32]): U32 =>
+  return xs.copy.length
+
+io take (xs: #[U32]): U32 =>
+  if xs.length < 4:
+    return 0
+  let total = 0
+  for x in xs.slice 1 3:
     total := total + x
   return total

@@ -640,10 +640,11 @@ io noop (): Unit => ()
 
 class Performance(unittest.TestCase):
     fixture = Path(__file__).with_name("performance.sq")
-    codes = {"BORROWED_ARRAY_COPY", "FULL_SLICE_READ", "LOOP_ARRAY_COPY", "SLICE_TRAVERSAL"}
+    codes = {"BORROWED_ARRAY_COPY", "FULL_SLICE_READ", "LOOP_ARRAY_COPY", "SLICE_TRAVERSAL",
+             "REPEATED_ARRAY_SCAN"}
 
     def findings(self, path, *args):
-        return [d for d in json.loads(cli("lint", "--json", "--performance", *args, path))
+        return [d for d in json.loads(cli("lint", "--json", *args, path))
                 if d["code"] in self.codes]
 
     def test_stable_locations_and_no_automatic_fixes(self):
@@ -655,16 +656,64 @@ class Performance(unittest.TestCase):
             self.assertEqual([(d["line"], d["col"], d["code"]) for d in result], [
                 (5, 12, "BORROWED_ARRAY_COPY"), (11, 12, "FULL_SLICE_READ"),
                 (24, 23, "LOOP_ARRAY_COPY"), (34, 13, "BORROWED_ARRAY_COPY"),
-                (43, 12, "SLICE_TRAVERSAL")])
+                (44, 12, "SLICE_TRAVERSAL"), (65, 22, "REPEATED_ARRAY_SCAN"),
+                (76, 15, "BORROWED_ARRAY_COPY"), (82, 12, "SLICE_TRAVERSAL"),
+                (95, 10, "BORROWED_ARRAY_COPY"), (101, 12, "SLICE_TRAVERSAL")])
             self.assertEqual([original[d["start"]:d["end"]] for d in result],
                              [b"@copy xs", b"@array.slice xs 0 xs.length", b"@copy xs",
-                              b"@copy xs", b"@array.slice xs 1 (xs.length - 1)"])
+                              b"@copy xs", b"@array.slice xs 1 (xs.length - 1)", b"sum xs",
+                              b"@copy xs", b"@array.slice xs 1 3", b"xs.copy", b"xs.slice 1 3"])
+            self.assertIn("&xs[1..4]", result[-1]["message"])
             self.assertTrue(all(d["severity"] == "hint" and "trap" in d["message"] for d in result))
             self.assertEqual(result, self.findings(tmp, "--simplify"))
             self.assertEqual(path.read_bytes(), original)
-            self.assertFalse(any(d["code"] in self.codes for d in json.loads(cli("lint", "--json", path))))
-            self.assertIn("hint [LOOP_ARRAY_COPY]", cli("lint", "--performance", path))
+            self.assertFalse(any(d["code"] in self.codes for d in json.loads(cli("lint", "--no-performance", "--json", path))))
+            self.assertIn("hint [LOOP_ARRAY_COPY]", cli("lint", path))
             cli("check", path)
+
+    def test_independent_sites_and_manual_recheck(self):
+        src = """io twice (xs: #[U32]): U32 =>
+  return (@copy xs).length + (@copy xs).length
+io mixed (xs: #[U32]): U32 =>
+  let total = (@copy xs).length
+  for i in 0..xs.length:
+    total := total + (@copy xs)[i]
+  return total
+io traverse (xs: #[U32]): U32 =>
+  let tmp = @copy xs
+  let total = 0
+  for x in tmp:
+    total := total + x
+  return total
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mixed.sq"
+            path.write_text(src)
+            results = self.findings(path)
+            self.assertEqual([(d["line"], d["col"], d["code"]) for d in results], [
+                (2, 11, "BORROWED_ARRAY_COPY"), (2, 31, "BORROWED_ARRAY_COPY"),
+                (4, 16, "BORROWED_ARRAY_COPY"), (6, 23, "LOOP_ARRAY_COPY"),
+                (9, 13, "BORROWED_ARRAY_COPY")])
+            self.assertEqual(results, self.findings(path))
+            path.write_text(src.replace("@copy xs", "xs"))
+            cli("check", path)
+            self.assertEqual(self.findings(path), [])
+
+    def test_simplify_keeps_allocations_and_rechecks_scalars(self):
+        src = """io value (xs: #[U32]): U32 =>
+  let tmp = @copy (@copy xs)
+  let more = @copy #[1, 2]
+  let n = @copy 5
+  return tmp.length + more.length + n
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "literal.sq"
+            path.write_text(src)
+            before = cli("run", path, "value", "[1,2,3]")
+            cli("lint", "--simplify", path)
+            self.assertEqual(path.read_text(), src.replace("@copy 5", "5"))
+            cli("check", path)
+            self.assertEqual(cli("run", path, "value", "[1,2,3]"), before)
 
     def test_counterexamples(self):
         # The owned argument may be moved at its last read. A mutated
@@ -682,8 +731,31 @@ io prefix (xs: #[U32]): U32 =>
   if xs.length == 0:
     return 0
   return (@array.slice xs 0 1).length
-io ambiguous (xs: #[U32]): U32 =>
-  return (@copy xs).length + (@copy xs).length
+func size (xs: #[U32]): U32 => xs.length
+io cheap (xs: #[U32]): U32 =>
+  let total = 0
+  for x in xs:
+    total := total + size xs + x
+  return total
+func unrelated (xs: #[U32]): U32 =>
+  let ys = #[xs.length, xs.length + 1]
+  let total = 0
+  for y in ys:
+    total := total + y
+  return total
+io other_input (xs: #[U32]): U32 =>
+  let total = 0
+  for x in xs:
+    total := total + unrelated xs + x
+  return total
+io parallel (xs: #[U32]): U32 =>
+  let nums = @par_spark #[i | i <- 0..xs.length]
+  return nums.length + (@copy xs).length
+io dynamic (xs: #[U32]): U32 =>
+  let total = 0
+  for x in @array.slice xs 0 (xs.length / 2):
+    total := total + x
+  return total
 io dead (xs: #[U32]): U32 =>
   if false:
     return (@copy xs).length
@@ -842,7 +914,8 @@ class Editor(unittest.TestCase):
                 "func gather (n: U32): #[U32] =>\n  let xs = #[]\n  for i in 0..n:\n    xs := self.push i\n  return xs\n"
             )
             issues = json.loads(cli("lint", src, "--json"))
-            self.assertEqual([(x["line"], x["code"]) for x in issues], [(16, "LOOP_PUSH_WITHOUT_CAPACITY")])
+            # Squid can reserve once for unconditional push loops.
+            self.assertEqual(issues, [])
 
     def test_use_bindings_and_witnesses(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -885,7 +958,7 @@ class Editor(unittest.TestCase):
             )
             issues = json.loads(cli("lint", src, "--json"))
             self.assertEqual([(x["line"], x["code"]) for x in issues], [
-                (3, "UNUSED_LOCAL"), (4, "COLLAPSIBLE_IF"), (4, "INEFFICIENT_LENGTH_CHECK"),
+                (3, "UNUSED_LOCAL"), (4, "COLLAPSIBLE_IF"), (4, "PREFER_IS_EMPTY"),
                 (13, "PREFER_PRELUDE"),
             ])
             src.write_text("func read (x: *U32) -> (xs: *#[U32]) => return x\n")
@@ -912,7 +985,7 @@ class Editor(unittest.TestCase):
                 'func mag (x: F64) => F64.abs x\n'
             )
             self.assertEqual([x["code"] for x in json.loads(cli("lint", src, "--json"))], [
-                "UNUSED_IMPORT", "INEFFICIENT_LENGTH_CHECK", "SELF_COMPARISON",
+                "UNUSED_IMPORT", "PREFER_IS_EMPTY", "SELF_COMPARISON",
                 "RAW_INTRINSIC", "PREFER_PRELUDE",
             ])
             std = Path(tmp) / "std"

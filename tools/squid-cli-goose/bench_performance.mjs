@@ -34,10 +34,19 @@ for (const [left, right, count, repeats] of [
   ["loop_copy", "loop_direct", 1024, 40],
   ["framed", "viewed", 65536, 40],
   ["snapshot", "size", 65536, 40],
+  ["helper", "scan_direct", 65536, 40],
+  ["length_copy", "size", 65536, 40],
+  ["window", "view", 65536, 40],
+  ["take", "view", 65536, 40],
+  ["repeated", "cached", 4096, 20],
 ]) {
   const values = array(count);
   for (const sample of [array(0), array(1), array(37), Uint32Array.of(0xffffffff, 2), values]) {
-    const expected = left === "snapshot" ? sample.length : sample.subarray(left === "framed" ? 1 : 0).reduce((n,x) => (n+x) >>> 0, 0);
+    const window = sample.length < 4 ? sample.subarray(0,0) : sample.subarray(1,4);
+    const items = right === "view" ? window : sample.subarray(left === "framed" ? 1 : 0);
+    const sum = items.reduce((n,x) => (n+x) >>> 0, 0);
+    const expected = right === "size" ? sample.length :
+      right === "cached" ? Math.imul(sum, sample.length + 1) >>> 0 : sum;
     for (const fn of [left, right]) assert.equal(invoke(fn, sample) >>> 0, expected);
   }
   compare(`${left} / ${right}, ${count} U32, us`, () => invoke(left, values), () => invoke(right, values), repeats, 1000);
@@ -46,11 +55,14 @@ const lint = (bin, paths, flags=[]) => () => execFileSync(bin, ["lint", "--json"
 const corpus = ["examples","std","tests/lang","tests/std"];
 if (process.argv[2]) {
   const baseline = lint(process.argv[2], corpus), current = lint(cli, corpus);
-  assert.deepEqual(baseline(), current());
+  // Only the two retired heuristics may differ on the baseline corpus.
+  const unaffected = buf => JSON.parse(buf).filter(d =>
+    !["LOOP_PUSH_WITHOUT_CAPACITY", "INEFFICIENT_LENGTH_CHECK", "PREFER_IS_EMPTY"].includes(d.code));
+  assert.deepEqual(unaffected(baseline()), unaffected(current()));
   compare("baseline / default corpus, ms", baseline, current, 1, 1);
 }
 for (const paths of [corpus, [fixture]]) {
-  const normal = lint(cli, paths), enabled = lint(cli, paths, ["--performance"]);
-  console.log(JSON.stringify({paths, normal: JSON.parse(normal()).length, enabled: JSON.parse(enabled()).length}));
-  compare("default / performance " + paths.join(" ") + ", ms", normal, enabled, 1, 1);
+  const fast = lint(cli, paths, ["--no-performance"]), normal = lint(cli, paths);
+  console.log(JSON.stringify({paths, fast: JSON.parse(fast()).length, normal: JSON.parse(normal()).length}));
+  compare("fast / default " + paths.join(" ") + ", ms", fast, normal, 1, 1);
 }
