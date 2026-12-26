@@ -195,7 +195,10 @@ The ground cover, logs and rocks follow the banks in
 details can drop out with distance. [frustum.ts](frustum.ts) tests the
 actual six clip planes for each shadow, mirror and view. It keeps whole
 cars, offsets for moving spectators and full plant sizes through the
-distance fade. Patches retain their original ordering and random seeds.
+distance fade. The tallest brush and outcrops still shape the skyline
+up to 148 and 96 metres away, respectively. In clearings, low shrubs
+follow the actual triangles at the lip of the valley floor. The nearest
+and outermost plants are interleaved so the smaller preset keeps both.
 
 The game serves local WebP textures prepared from [CC0 Poly Haven
 assets](https://polyhaven.com/license). Each ground or bark relief map packs

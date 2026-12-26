@@ -28,7 +28,7 @@ for (const sign of [-1, 1]) {
   assert(!clip.outside(210, 20, -371 + sign * 10, 0, 1, 0));
 }
 
-// One patch straddles the frustum and the three ground cover limits.
+// One patch straddles the frustum and the ground cover limits.
 // Its surviving instances keep the exact order and seed words.
 clip.set(new Float64Array([0.01, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 0.01, 0, 0, 0, 0, 1]), frameBlock);
 const patch = new Float32Array([
@@ -36,7 +36,7 @@ const patch = new Float32Array([
   14, -312, 890.26, 271, 14, -371, 452.39,
 ]);
 const subset = new Float32Array(patch.length);
-for (const [layer, count] of [3, 3, 4, 2, 4, 2].entries()) {
+for (const [layer, count] of [3, 3, 5, 2, 5, 2].entries()) {
   const used = clip.cover(layer, patch, subset, false);
   assert.equal(used, count * 4);
   assert.deepEqual(
@@ -45,6 +45,15 @@ for (const [layer, count] of [3, 3, 4, 2, 4, 2].entries()) {
   );
   assert.equal(clip.cover(layer, patch, subset, true), Math.min(3, count) * 4);
 }
+
+// A bush can remain on the far bank after the last boulder fades.
+const horizon = new Float32Array([0.005, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 0.005, 0, 0, 0, 0, 1]);
+clip.set(horizon, frameBlock);
+const roots = new Float32Array([
+  306, 14, -371, 1734.53, 358, 14, -371, 1734.58, 359, 14, -371, 1734.82,
+]);
+assert.equal(clip.cover(2, roots, subset, false), 8);
+assert.equal(clip.cover(4, roots, subset, false), 4);
 
 const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.url));
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);

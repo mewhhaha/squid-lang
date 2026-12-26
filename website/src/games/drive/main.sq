@@ -977,12 +977,16 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     out := draw self solid (strips + i) no_herd no_model ((if shows then seen else 0) | mirror) 0 0 0.0
     let shade = (if far < 60.0 then near_shadow else 0) | (if far < 90.0 then mid_shadow else 0) | (if far < 260.0 then far_shadow else 0)
     out := draw self solid (fences + i) no_herd no_model ((if shows then seen else 0) | shade | mirror) 0 0 0.0
-    if far < 88.0:
+    // On the open hills the tallest brush can break the skyline
+    // well past the end of the grass. Leave 30 m for the span of a
+    // strip, or 38 m for the outer brush. Cull individual roots on the host.
+    if far < 186.0:
       for layer in 0..layers:
-        let range = if layer == 3 or layer == 5 then 46.0 else if layer == 2 or layer == 4 then 88.0 else 68.0
+        let range = if layer == 3 or layer == 5 then 50.0 else if layer == 2 then 186.0 else if layer == 4 then 126.0 else 72.0
         let cast = if not economy and (layer == 2 or layer == 4) then shade & (near_shadow | mid_shadow) else 0
         let visible = if shows and far < range then seen else 0
-        cover := draw self understory (tuft + layer) (patches + i * layers + layer) no_model (visible | cast) 0 0 0.0
+        if visible != 0 or cast != 0:
+          cover := draw self understory (tuft + layer) (patches + i * layers + layer) no_model (visible | cast) 0 0 0.0
   for i in 0..land.viewpoints.length:
     let site = at land.viewpoints i
     let p = circuit.place state.road (abs site) (if site > 0.0 then 8.0 else -8.0)
