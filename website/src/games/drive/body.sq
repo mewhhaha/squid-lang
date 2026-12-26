@@ -7,7 +7,7 @@ import * as fleet from "./fleet"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
 import * as crew from "./crew"
-import { Shape, Stuff, block, box, corner, quad, rod, rounded, stuff, tapered, turned, weave } from "./shape"
+import { Shape, Stuff, beading, block, box, corner, quad, rod, rounded, stuff, tapered, turned, weave } from "./shape"
 
 const skin = stuff 0xffffff 0.30 0.0 shape.paint 1.0
 const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
@@ -38,9 +38,10 @@ func profile (id: U32): Profile => case id of
   _ => $Profile { nose: 0.671, waist: 0.773, tail: 0.889, sill_z: 0.97, screen_z: 0.192, roof_z: -0.833, hatch_z: -1.966, narrow: 0.621 }
 
 func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
-  let front = smoothstep p.sill_z end z
-  let back = smoothstep 0.12 (0.0 - p.hatch_z) (0.0 - z)
-  return lerp (lerp p.waist p.tail back) p.nose front
+  // The door skin terminates at the lower edge of the side glass.
+  let t = clamp 0.0 1.0 ((p.sill_z - z) / (p.sill_z - p.hatch_z))
+  let belt = lerp p.waist p.tail t
+  return lerp belt p.nose (smoothstep p.sill_z end z)
 
 // The same eight points describe the wing, its return into the front
 // apron or tail panel, and the rolled sill below. At either end we
@@ -96,8 +97,8 @@ func section (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32) ->
     return out
   // The deck stops at the window seals so it clears the driver's arms.
   let inside = z > p.hatch_z and z < p.sill_z
-  let inset = if inside then w - 0.092 else x * 0.69
-  let inner = if inside then w - 0.107 else 0.0
+  let inset = if inside then min (w - 0.092) (x - 0.079) else x * 0.69
+  let inner = if inside then inset - 0.021 else 0.0
   out := corner self (spot inset (y + (if inside then 0.0 else crown * 0.60)) 0.0) (vec (way * 0.037) 1.0 slope) 0.0 0.0 skin
   return corner out (spot inner (y + (if inside then -0.015 else crown)) 0.0) (vec 0.0 1.0 slope) 0.0 0.0 skin
 
@@ -156,7 +157,7 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
     let pad = vec ((w - 0.119) * way) 0.196 (centre - arch - 0.023)
     out := box self pad (vec 0.106 0.0 0.0) (vec 0.0 0.114 0.024) (vec 0.0 0.0 0.006) (if centre < 0.0 then flap else trim)
   out := rounded self (vec (way * (w - 0.034)) 0.186 0.0) 0.029 0.032 (axle - arch) 0.014 trim
-  let handle = vec (way * (w - 0.015)) (p.waist - 0.094) (-0.42)
+  let handle = vec (way * (w - 0.015)) (shoulder p end (-0.42) - 0.094) (-0.42)
   out := rounded self handle 0.011 0.024 0.089 0.009 seal
   out := rounded self (handle + vertical * 0.009) 0.019 0.010 0.073 0.006 (if classic then steel else gun)
   let pin = handle + vec (0.008 * way) (-0.047) (-0.035)
@@ -164,7 +165,7 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
   if classic:
     let a = vec ((w + 0.001) * way) 0.711 (0.215 - end)
     let b = vec ((w + 0.001) * way) 0.744 (end - 0.217)
-    out := rod self a b 0.008 0.008 6 steel
+    out := beading self a b 0.008 0.008 6 steel
   return out
 
 // A section bent round the window corners and folded into the
@@ -177,7 +178,8 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
   for i in 0u32..9u32:
     let k = U32.to_f32 i * 0.125
     let eased = 1.0 - k
-    let axis = low * eased + high * k - vertical * (0.046 * eased * eased * eased * eased)
+    let root = eased * eased * eased * eased
+    let axis = low * eased + high * k - vertical * (0.046 * root) - x * (0.024 * root * root)
     let w = lerp wide thin k
     let n = x + vertical * 0.14
     let v = axis - z * w
@@ -190,8 +192,8 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
     out := corner self (v + x * 0.018) (n - z * 0.47) k 0.0 metal
     out := corner self (v - x * 0.008) (n * 0.1 - z) k 0.0 seal
   out := weave self first 9 8 (sign * way < 0.0)
-  out := rod self (low - x * 0.063) (high - x * 0.063) 0.024 0.020 8 seal
-  return rod out (low - z * wide) (high - z * thin) 0.019 0.021 8 trim
+  out := beading self (low - x * 0.063) (high - x * 0.063) 0.024 0.020 8 seal
+  return beading out (low - z * wide) (high - z * thin) 0.019 0.021 8 trim
 // The windows are a separate mesh. They are lit after the interior so
 // the driver's helmet and cage remain visible behind the reflections.
 // Left two corners in body space. The pane narrows towards the roof.
@@ -260,20 +262,19 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       for i in 0u32..4u32:
         let k = 0.341 + U32.to_f32 i * 0.044
         let here = back * (1.0 - k) + end * k + x * 0.027 + z * 0.031
-        out := rod self here (here + z * 0.122) 0.0065 0.0065 6 trim
+        out := beading self here (here + z * 0.122) 0.0065 0.0065 6 trim
     // Folded roof edge and black weatherstrip.
     let drip = front + x * 0.028 - vertical * 0.017
     let stop = end + x * 0.028 - vertical * 0.017
-    out := rod self front end 0.026 0.026 10 polar
-    out := rod self (front - vertical * 0.027) (end - vertical * 0.027) 0.022 0.022 8 seal
-    out := rod self (drip + z * 0.018) (stop - z * 0.018) 0.009 0.009 8 (if classic then steel else trim)
-    out := rod self base back 0.023 0.027 8 seal
-    out := rod self (base - vertical * 0.034) (back - vertical * 0.034) 0.037 0.043 8 enamel
-    let bottom = vec (way * lower) (p.waist + (if behind then 0.044 else 0.025)) (-0.55)
+    out := beading self front end 0.026 0.026 10 polar
+    out := beading self (front - vertical * 0.027) (end - vertical * 0.027) 0.022 0.022 8 seal
+    out := beading self (drip + z * 0.018) (stop - z * 0.018) 0.009 0.009 8 (if classic then steel else trim)
+    out := beading self base back 0.023 0.027 8 seal
+    let bottom = vec (way * lower) (shoulder p (car.length * 0.5) (-0.55)) (-0.55)
     let top = vec (way * p.narrow) (roof - 0.015) (-0.48)
     let post_span = top - bottom
     out := box self ((bottom + top) * 0.5) (vec 0.026 0.0 0.0) (post_span * 0.5) (vec 0.0 0.0 0.049) trim
-    out := rod self (bottom + x * 0.027 - z * 0.008) (top + x * 0.027 - z * 0.008) 0.006 0.006 6 gun
+    out := beading self (bottom + x * 0.027 - z * 0.008) (top + x * 0.027 - z * 0.008) 0.006 0.006 6 gun
     // Door mirror with a short rubber stalk, cap and silvered insert.
     let mirror = vec (way * (w + 0.075)) (p.waist + 0.108) (p.sill_z - 0.345)
     out := rod self (base - vec 0.0 0.0 0.24) mirror 0.032 0.023 8 trim
@@ -294,8 +295,8 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       out := corner self (place + z * 0.023 - vertical * 0.017) n t 0.0 seal
       out := corner self (place - vertical * 0.039) z t 0.0 seal
     out := weave self hem 17 4 (sign > 0.0)
-  out := rod self (d (-1.0)) (d 1.0) 0.030 0.030 10 trim
-  out := rod self (a (-1.0)) (a 1.0) 0.023 0.023 10 seal
+  out := beading self (d (-1.0)) (d 1.0) 0.030 0.030 10 trim
+  out := beading self (a (-1.0)) (a 1.0) 0.023 0.023 10 seal
   // Coordinates relative to the pivots. solid.vert tips the
   // assemblies onto this car's pane at the current sweep angle.
   let normal = vec 0.0 0.0 1.0

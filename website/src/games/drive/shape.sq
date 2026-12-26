@@ -137,6 +137,21 @@ pub func rod (shape: own Shape) -> (from: Vec3) -> (to: Vec3) -> (thick: F32) ->
     shape := corner self (to + radial * thin) n 1.0 0.0 made
   return weave shape first (sides + 1) 2 true
 
+// Soft caps at both ends of a rubber seal. Adjacent runs can
+// meet at an arbitrary angle without leaving a hollow tube exposed.
+pub func beading (out: own Shape) -> (from: Vec3) -> (to: Vec3) -> (thick: F32) -> (thin: F32) -> (sides: U32) -> (made: Stuff): Shape =>
+  let axis = (to - from).normalized
+  let start = out.count
+  out := rod self from to thick thin sides made
+  let tip = out.count
+  out := corner self (from - axis * (thick * 0.79)) (axis * (-1.0)) 0.0 0.0 made
+  out := corner self (to + axis * (thin * 0.79)) axis 1.0 0.0 made
+  for i in 0..sides:
+    let j = start + i * 2
+    out := triangle self tip (j + 2) j
+    out := triangle self (tip + 1) (j + 1) (j + 3)
+  return out
+
 // Turns an outline around the x axis: pairs of how far along and how far out.
 // Each stretch of the outline gets corners of its own, so its edges stay sharp.
 pub func turned (shape: own Shape) -> (outline: #[F32]) -> (sides: U32) -> (made: Stuff): Shape =>
