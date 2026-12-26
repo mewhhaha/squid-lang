@@ -55,3 +55,26 @@ pub func sample (s: Readings) -> (car: motion.Car) -> (dt: F32): Readings =>
   let pump = min 5.2 (rpm * 0.00178 * clamp 0.63 1.25 (1.0 - 0.008 * (s.oil - 90.0)))
   out.pressure := lerp self pump (dt / (0.17 + dt))
   return out
+
+// Centres and radii on the 512 x 256 instrument card. The printed
+// legends and the curved covers use the same dimensions.
+pub type Layout is data = $Layout {
+  x: F32, radius: F32, small_x: F32, small_y: F32, small_r: F32, rows: U32,
+}
+
+pub func layout (id: U32): Layout => case id of
+  1 => $Layout { x: 160.0, radius: 86.0, small_x: 38.0, small_y: 177.0, small_r: 32.0, rows: 1 }
+  2 => $Layout { x: 114.0, radius: 99.0, small_x: 0.0, small_y: 0.0, small_r: 0.0, rows: 0 }
+  3 => $Layout { x: 156.0, radius: 82.0, small_x: 46.0, small_y: 50.0, small_r: 36.0, rows: 2 }
+  _ => $Layout { x: 150.0, radius: 84.0, small_x: 38.0, small_y: 59.0, small_r: 31.0, rows: 2 }
+
+// The dashboard consumption scale is L/100 km. It pegs at the high
+// stop at rest and comes back towards zero on the overrun.
+pub func per_hundred (s: Readings) -> (speed: F32): F32 =>
+  min 30.0 (s.flow * 100.0 / max 0.1 (3.6 * speed))
+
+pub func temperature (s: Readings) -> (id: U32): F32 =>
+  if id == fleet.bmw:
+    let t = s.coolant
+    return 0.2 * smoothstep 55.0 81.0 t + 0.6 * smoothstep 80.0 101.0 t + 0.2 * smoothstep 101.0 118.0 t
+  return clamp 0.0 1.0 ((s.coolant - 50.0) / 70.0)
