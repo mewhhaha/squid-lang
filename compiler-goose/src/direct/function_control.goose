@@ -3676,7 +3676,7 @@ recursive fn isBatchPushSafeCallee(g: const Generator&, unit: u32, id: u32, budg
             return isBatchPushSafeCallee(g, unit, n.a, budget);
         },
         scalar => {
-            if !isSafeNonTrappingOp(n.op) { return false; }
+            if !core::isSafeNonTrappingOp(n.op) { return false; }
             return isBatchPushSafeCallee(g, unit, n.a, budget) && isBatchPushSafeCallee(g, unit, n.b, budget);
         },
         logical => {
@@ -3726,7 +3726,7 @@ recursive fn isBatchPushSafeExpr(g: const Generator&, unit: u32, id: u32, dest_b
             return isBatchPushSafeExpr(g, unit, n.a, dest_b, budget);
         },
         scalar => {
-            if !isSafeNonTrappingOp(n.op) { return false; }
+            if !core::isSafeNonTrappingOp(n.op) { return false; }
             return isBatchPushSafeExpr(g, unit, n.a, dest_b, budget) && isBatchPushSafeExpr(g, unit, n.b, dest_b, budget);
         },
         logical => {
@@ -3754,7 +3754,7 @@ recursive fn isBatchPushSafeExpr(g: const Generator&, unit: u32, id: u32, dest_b
             let prim, is_prim = primitiveAlias(ctm, callee_ref.binding);
             if is_prim {
                 let pinfo = ctm.primitive(prim);
-                if pinfo.kind != core::PrimitiveKind.scalar || !isSafeNonTrappingOp(pinfo.op) {
+                if pinfo.kind != core::PrimitiveKind.scalar || !core::isSafeNonTrappingOp(pinfo.op) {
                     return false;
                 }
             } else {

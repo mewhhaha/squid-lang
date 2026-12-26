@@ -180,6 +180,17 @@ let capture_block:u32=3;
 let ensure_block:u32=4;
 let abort_transfer:u32=1;
 
+// Only for primitive operands, after ruling out user dispatch.
+fn isSafeNonTrappingOp(op_: Op) -> bool {
+    match op_ {
+        add, sub, mul, equal, not_equal, less, less_equal, greater, greater_equal,
+        bit_and, bit_or, bit_xor, shift_left, shift_right, shift_right_signed,
+        and_, or_, neg, abs, ceil, floor, trunc, sqrt, convert_u32_f32, convert_i32_f32,
+        min, max, bit_not, bit_andnot, not_ => { return true; },
+        _ => { return false; },
+    }
+}
+
 // bind: a = the name's binding, b = its value, c = 1 when `:=` rebinds it.
 struct Node {
     tag: Tag,

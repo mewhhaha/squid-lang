@@ -1,0 +1,49 @@
+// Expose a single-use chain even when an independent let separates the steps.
+io chain (n: U32): U32 =>
+  let a = n + 4
+  let b = n * 3
+  let c = a * 11
+  return c - b
+
+io adjacent (n: U32): U32 =>
+  let b = n * 3
+  let a = n + 4
+  let c = a * 11
+  return c - b
+
+io shared (n: U32): U32 =>
+  let a = n + 4
+  let b = n * (a + 3)
+  return a + b
+
+io ordered (n: U32): U32 =>
+  let a = n + 4
+  use b <- n * 3
+  return a - b
+
+io divide (n: U32): U32 =>
+  let a = n + 4
+  let b = 21u32 / n
+  return a + b
+
+io versions (n: U32): U32 =>
+  let x = n
+  let a = x + 4
+  x := self * 3
+  return a - x
+
+io strict_first (n: U32): U32 =>
+  use a <- n + 4
+  let b = n * 3
+  return a - b
+
+io nested (n: U32): U32 =>
+  let a = n + 4
+  let b = n * 3
+  let c = n * 7
+  return (a + b) * c
+
+io trap_first (n: U32): U32 =>
+  let a = 21u32 / n
+  let b = n + 4
+  return a + b
