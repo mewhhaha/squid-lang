@@ -1027,6 +1027,10 @@
     "fmt": "9736206d72131997bc282deaea8536e0702f60e167ac3237cafec8f854cdf3c6",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/bounds_extend_and_stride.sq": {
+    "fmt": "535a268f50d65579620f4de994eeeddc98c8e8f5f36b4c7905394a079f090dd5",
+    "lint": "fe3dafc0381bb05c6b954d6af43fee291d8fa93c548b8c14ac0c07be2d69ac59"
+  },
   "tests/lang/batch_d/builder_results.sq": {
     "fmt": "5ae07c783e6044f445bc05baeea8d7469c785c9a7b86e237e220ef7c5259f25a",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
