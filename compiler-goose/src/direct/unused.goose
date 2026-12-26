@@ -7,6 +7,8 @@
 // callers. It only runs for a module that no later build changes in place.
 namespace squid_direct_unused;
 namespace wasm = squid_direct_writer;
+namespace rt = squid_direct_runtime;
+import direct.runtime;
 import direct.writer;
 import std;
 
@@ -141,8 +143,16 @@ fn hasOpcodes(p: const Pass&, opcodes: const u8[:]) -> bool {
 // The checks that an array still exists and that an index is inside of it never fail in a checked program, so that they go
 // away together with the access. All other failures stay.
 fn isCheck(p: const Pass&) -> bool {
-    return hasOpcodes(p, [wasm::OP_local_get, wasm::OP_local_get, wasm::OP_i32_ge_u, wasm::OP_if_]) ||
-        hasOpcodes(p, [wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_local_get, wasm::OP_i32_eqz, wasm::OP_i32_or, wasm::OP_if_]);
+    return hasOpcodes(p, [wasm::OP_local_get, wasm::OP_local_get, wasm::OP_i32_ge_u, wasm::OP_if_]) || isOwnerCheck(p);
+}
+// The table entry of an owner is found by its slot, and its last word has to be the generation.
+fn isOwnerCheck(p: const Pass&) -> bool {
+    if !hasOpcodes(p, [wasm::OP_i32_shl, wasm::OP_i32_const, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) &&
+        !hasOpcodes(p, [wasm::OP_i32_and, wasm::OP_i32_const, wasm::OP_i32_shl, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) {
+        return false;
+    }
+    let generation = p.steps[p.steps.len - 4];
+    return p.code[generation.end - 1] == rt::entry_generation;
 }
 
 // Notes the values on top of the stack that leave the function at this step.

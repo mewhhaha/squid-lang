@@ -3757,6 +3757,34 @@ fn ownBoxedParamSafe(g: Generator&, f: const Fn&, m: const Module&, obligations:
     return directSubfieldsOwnSafe(g, f, param_ty, false, 0);
 }
 
+// Gives back what a function opened, unless something older or one of the `kept` owners of its result is part of it.
+// Most calls open nothing, so that this is tested first.
+fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped: u32, kept: const u32[:]) {
+    let rt = g.runtime_();
+    if kept.len != 0 {
+        gget(g, rt.owner_top);
+        lget(g, owner_mark);
+        op(g, OP_i32_ne);
+        gget(g, rt.stack_pointer);
+        lget(g, stack_mark);
+        op(g, OP_i32_ne);
+        op(g, OP_i32_or);
+        let _ = open(g, f, OP_if_);
+    }
+    lget(g, escaped);
+    lget(g, owner_mark);
+    op(g, OP_i32_ge_u);
+    for slot in kept {
+        openedSince(g, owner_mark, slot);
+        op(g, OP_i32_eqz);
+        op(g, OP_i32_and);
+    }
+    let _ = open(g, f, OP_if_);
+    releaseTo(g, owner_mark, stack_mark);
+    close(g, f);
+    if kept.len != 0 { close(g, f); }
+}
+
 recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: i64) -> Error {
     let s .= g.s;
     let code_mark = s.code.len;
@@ -4077,23 +4105,8 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
         let rt = g.runtime_();
         let fn_esc = local32(g, f);
         gget(g, rt.escape_min_slot);
-        ltee(g, fn_esc);
-        lget(g, owner_mark);
-        op(g, OP_i32_ge_u);
-        for si in 0..res_slots_len {
-            let rslot = res_slots[si];
-            lget(g, rslot);
-            lget(g, owner_mark);
-            op(g, OP_i32_lt_u);
-            lget(g, rslot);
-            i32Const(g, rt.layout.persistent_split);
-            op(g, OP_i32_ge_u);
-            op(g, OP_i32_or);
-            op(g, OP_i32_and);
-        }
-        let opened = open(g, f, OP_if_);
-        releaseTo(g, owner_mark, stack_mark);
-        close(g, f);
+        lset(g, fn_esc);
+        releaseFrame(g, f, owner_mark, stack_mark, fn_esc, res_slots[..res_slots_len]);
         emitMergeEscapeMin(g, f, fn_esc, saved_esc);
     }
     if result.ty == wasmty::never { op(g, OP_unreachable_); }
@@ -4654,23 +4667,8 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         let rt = g.runtime_();
         let fn_esc = local32(g, f);
         gget(g, rt.escape_min_slot);
-        ltee(g, fn_esc);
-        lget(g, owner_mark);
-        op(g, OP_i32_ge_u);
-        for si in 0..res_slots_len {
-            let rslot = res_slots[si];
-            lget(g, rslot);
-            lget(g, owner_mark);
-            op(g, OP_i32_lt_u);
-            lget(g, rslot);
-            i32Const(g, rt.layout.persistent_split);
-            op(g, OP_i32_ge_u);
-            op(g, OP_i32_or);
-            op(g, OP_i32_and);
-        }
-        let opened = open(g, f, OP_if_);
-        releaseTo(g, owner_mark, stack_mark);
-        close(g, f);
+        lset(g, fn_esc);
+        releaseFrame(g, f, owner_mark, stack_mark, fn_esc, res_slots[..res_slots_len]);
         emitMergeEscapeMin(g, f, fn_esc, saved_esc);
     }
     if result.ty == wasmty::never { op(g, OP_unreachable_); } else { push(g, result); }

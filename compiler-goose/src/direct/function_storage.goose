@@ -1090,9 +1090,6 @@ fn emitOwnerEntry(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32)
     loadI32(g, rt::entry_generation);
     lget(g, generation);
     op(g, OP_i32_ne);
-    lget(g, generation);
-    op(g, OP_i32_eqz);
-    op(g, OP_i32_or);
     trap(g, f);
     lget(g, entry);
 }
@@ -6270,10 +6267,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
             popCheckedArraysAt(f, nonzero);
             op(g, OP_else_);
-            i32Const(g, 0);
-            i32Const(g, step);
-            i32Const(g, 0);
-            callf(g, rt.create);
+            callf(g, rt.create_empty);
             lset(g, w(g, result, 1));
             lset(g, w(g, result, 0));
             close(g, f);

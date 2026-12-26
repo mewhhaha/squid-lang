@@ -185,6 +185,7 @@ struct Runtime {
     open_persistent: u32 = 0,
     open_heap: u32 = 0,
     open_array: u32 = 0,
+    create_empty: u32 = 0,
     detach_temp_slot: u32 = 0,
     release: u32 = 0,
     check: u32 = 0,
@@ -364,8 +365,8 @@ fn emitFlatOwner(h: H&, layout: const Layout&, slot_local: u32) {
 }
 // Leaves the table entry of the owner in parameters 0 (slot) and 1 (generation).
 // Closing an owner changes its generation, so a match also means that the slot
-// is open. Handles only come from `open`, so the slot is in range and its block
-// exists.
+// is open. Handles only come from `open`, so the slot is in range, its block
+// exists, and the generation is not 0, which only slots never opened have.
 fn emitCheck(h: H&, r: const Runtime&) {
     let entry = temp(h);
     if r.layout.flat_owners != 0 {
@@ -388,9 +389,6 @@ fn emitCheck(h: H&, r: const Runtime&) {
     load(h, entry_generation);
     get(h, 1);
     op(h, wasm::OP_i32_ne);
-    get(h, 1);
-    op(h, wasm::OP_i32_eqz);
-    op(h, wasm::OP_i32_or);
     trapIf(h);
     get(h, entry);
 }
@@ -463,6 +461,20 @@ fn emitNewOwnerBlock(h: H&, r: const Runtime&) {
     op(h, wasm::OP_drop);
     k(h, owner_block_bytes);
     call(h, r.alloc_raw);
+}
+// Leaves whether this many bytes more than the global counts are too many.
+fn emitOverBudget(h: H&, used: u32, bytes: u32, budget: u32) {
+    gget(h, used);
+    get(h, bytes);
+    op(h, wasm::OP_i32_add);
+    gget(h, used);
+    op(h, wasm::OP_i32_lt_u);
+    gget(h, used);
+    get(h, bytes);
+    op(h, wasm::OP_i32_add);
+    k(h, budget);
+    op(h, wasm::OP_i32_gt_u);
+    op(h, wasm::OP_i32_or);
 }
 // Takes the next temporary slot and leaves its table entry.
 fn emitTempSlot(h: H&, r: const Runtime&, slot: u32, dir: u32, blk: u32) {
@@ -631,6 +643,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     r.open_persistent = helper(module, 3, 2);
     r.open_heap = helper(module, 2, 4);
     r.open_array = helper(module, 2, 3);
+    r.create_empty = helper(module, 0, 2);
     r.detach_temp_slot = helper(module, 1, 0);
     r.release = helper(module, 1, 0);
     r.check = helper(module, 2, 1);
@@ -849,7 +862,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         let blk = temp(h);
         let entry = temp(h);
         let dir = temp(h);
-        // A free slot has no base, length or capacity, so that it needs none until the allocation succeeds.
+        // A free slot has no capacity, so that it needs none until the allocation succeeds.
         emitTempSlot(h, r, slot, dir, blk);
         set(h, entry);
         emitFirstGeneration(h, entry, gen);
@@ -949,12 +962,30 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         emitTempSlot(h, r, slot, dir, blk);
         set(h, entry);
         emitFirstGeneration(h, entry, gen);
+        // The chunk ends at a multiple of 16 bytes and is within the budget, so that what fits still fits when it is rounded up.
         get(h, 0);
-        op(h, wasm::OP_i32_eqz);
+        gget(h, r.stack_limit);
+        gget(h, r.stack_pointer);
+        tee(h, base);
+        op(h, wasm::OP_i32_sub);
+        op(h, wasm::OP_i32_le_u);
         open(h, wasm::OP_if_);
-        k(h, 16);
-        set(h, base);
+        get(h, 0);
+        k(h, 15);
+        op(h, wasm::OP_i32_add);
+        k(h, 0xfffffff0);
+        op(h, wasm::OP_i32_and);
+        tee(h, need);
+        get(h, base);
+        op(h, wasm::OP_i32_add);
+        gset(h, r.stack_pointer);
+        gget(h, r.stack_live_bytes);
+        get(h, need);
+        op(h, wasm::OP_i32_add);
+        gset(h, r.stack_live_bytes);
+        get(h, 0);
         k(h, state_stack);
+        op(h, wasm::OP_i32_or);
         set(h, cap_word);
         op(h, wasm::OP_else_);
         k(h, 0);
@@ -980,24 +1011,9 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         op(h, wasm::OP_i32_and);
         open(h, wasm::OP_if_);
         get(h, need);
-        gget(h, r.stack_limit);
-        gget(h, r.stack_pointer);
-        op(h, wasm::OP_i32_sub);
-        op(h, wasm::OP_i32_le_u);
-        open(h, wasm::OP_if_);
-        gget(h, r.stack_pointer);
-        tee(h, base);
-        get(h, need);
-        op(h, wasm::OP_i32_add);
-        gset(h, r.stack_pointer);
-        get(h, next_live);
-        gset(h, r.stack_live_bytes);
-        op(h, wasm::OP_else_);
-        get(h, need);
         k(h, 1);
         call(h, r.stack_slow);
         set(h, base);
-        op(h, wasm::OP_end);
         op(h, wasm::OP_end);
         get(h, base);
         open(h, wasm::OP_if_);
@@ -1029,6 +1045,31 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         finish(h, module, r.open_array);
     }
 
+    // create_empty() -> (slot, gen): an array without elements, which gets its storage when it grows.
+    {
+        var h = H { parameters: 0, locals: 0, .. };
+        let slot = temp(h);
+        let gen = temp(h);
+        let blk = temp(h);
+        let entry = temp(h);
+        let dir = temp(h);
+        emitTempSlot(h, r, slot, dir, blk);
+        set(h, entry);
+        emitFirstGeneration(h, entry, gen);
+        get(h, entry);
+        k(h, 16);
+        store(h, entry_base);
+        get(h, entry);
+        k(h, 0);
+        store(h, entry_length);
+        get(h, entry);
+        k(h, state_stack);
+        store(h, entry_capacity);
+        get(h, slot);
+        get(h, gen);
+        finish(h, module, r.create_empty);
+    }
+
     // detach_temp_slot(slot): zero base/length/capacity so release(1) does not free transferred backing.
     {
         var h = H { parameters: 1, locals: 1, .. };
@@ -1048,6 +1089,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     }
 
     // release(mark): every temp owner opened above mark is invalidated and its backing freed.
+    // The capacity of a free slot is 0, so that nothing is freed twice if an allocation fails.
     {
         var h = H { parameters: 1, locals: 1, .. };
         let slot = temp(h);
@@ -1059,10 +1101,11 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         open(h, wasm::OP_block);
         open(h, wasm::OP_loop);
         gget(h, r.owner_top);
+        tee(h, slot);
         get(h, 0);
         op(h, wasm::OP_i32_le_u);
         idx(h, wasm::OP_br_if, 1);
-        gget(h, r.owner_top);
+        get(h, slot);
         k(h, 1);
         op(h, wasm::OP_i32_sub);
         tee(h, slot);
@@ -1087,12 +1130,6 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         get(h, entry);
         load(h, entry_capacity);
         set(h, capacity);
-        get(h, entry);
-        k(h, 0);
-        store(h, entry_base);
-        get(h, entry);
-        k(h, 0);
-        store(h, entry_length);
         get(h, entry);
         k(h, 0);
         store(h, entry_capacity);
@@ -1372,6 +1409,30 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         k(h, 16);
         op(h, wasm::OP_return_);
         op(h, wasm::OP_end);
+        // As in open_array, what fits in the chunk is within the budget.
+        get(h, 0);
+        gget(h, r.stack_limit);
+        gget(h, r.stack_pointer);
+        tee(h, address);
+        op(h, wasm::OP_i32_sub);
+        op(h, wasm::OP_i32_le_u);
+        open(h, wasm::OP_if_);
+        get(h, 0);
+        k(h, 15);
+        op(h, wasm::OP_i32_add);
+        k(h, 0xfffffff0);
+        op(h, wasm::OP_i32_and);
+        tee(h, need);
+        get(h, address);
+        op(h, wasm::OP_i32_add);
+        gset(h, r.stack_pointer);
+        gget(h, r.stack_live_bytes);
+        get(h, need);
+        op(h, wasm::OP_i32_add);
+        gset(h, r.stack_live_bytes);
+        get(h, address);
+        op(h, wasm::OP_return_);
+        op(h, wasm::OP_end);
         get(h, 0);
         k(h, 15);
         op(h, wasm::OP_i32_add);
@@ -1393,24 +1454,8 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         op(h, wasm::OP_i32_or);
         trapIf(h);
         get(h, need);
-        gget(h, r.stack_limit);
-        gget(h, r.stack_pointer);
-        op(h, wasm::OP_i32_sub);
-        op(h, wasm::OP_i32_gt_u);
-        open(h, wasm::OP_if_);
-        get(h, need);
         k(h, 0);
         call(h, r.stack_slow);
-        op(h, wasm::OP_return_);
-        op(h, wasm::OP_end);
-        gget(h, r.stack_pointer);
-        tee(h, address);
-        get(h, need);
-        op(h, wasm::OP_i32_add);
-        gset(h, r.stack_pointer);
-        get(h, next_live);
-        gset(h, r.stack_live_bytes);
-        get(h, address);
         finish(h, module, r.stack);
     }
 
@@ -1578,56 +1623,30 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     } else {
         var h = H { parameters: 1, locals: 1, .. };
         let class = temp(h);
-        let head = temp(h);
         let address = temp(h);
         let size = temp(h);
-        let next_live = temp(h);
         get(h, 0);
-        k(h, heap_budget);
+        k(h, if heap_budget < max_heap_block { heap_budget } else { max_heap_block });
         op(h, wasm::OP_i32_gt_u);
-        get(h, 0);
-        k(h, max_heap_block);
-        op(h, wasm::OP_i32_gt_u);
-        op(h, wasm::OP_i32_or);
         trapIf(h);
         emitPow2Class(h, 0, class, size);
-        // Logical heap budget check FIRST (history-independent, offset 640 == 0).
-        gget(h, r.heap_live_bytes);
-        get(h, size);
-        op(h, wasm::OP_i32_add);
-        tee(h, next_live);
-        gget(h, r.heap_live_bytes);
-        op(h, wasm::OP_i32_lt_u);
-        get(h, next_live);
-        k(h, heap_budget);
-        op(h, wasm::OP_i32_gt_u);
-        op(h, wasm::OP_i32_or);
-        trapIf(h);
         get(h, class);
-        k(h, 4);
-        op(h, wasm::OP_i32_mul);
-        k(h, layout.free_lists);
-        op(h, wasm::OP_i32_add);
-        tee(h, head);
-        load(h, 0);
+        k(h, 2);
+        op(h, wasm::OP_i32_shl);
+        tee(h, class);
+        load(h, layout.free_lists);
         tee(h, address);
         open(h, wasm::OP_if_);
-        get(h, head);
+        // What is on a free list was within the budget before.
+        get(h, class);
         get(h, address);
         load(h, 0);
-        store(h, 0);
+        store(h, layout.free_lists);
         op(h, wasm::OP_else_);
-        gget(h, r.heap_top);
-        get(h, size);
-        op(h, wasm::OP_i32_add);
-        gget(h, r.heap_top);
-        op(h, wasm::OP_i32_lt_u);
-        gget(h, r.heap_top);
-        get(h, size);
-        op(h, wasm::OP_i32_add);
-        k(h, heap_budget);
-        op(h, wasm::OP_i32_gt_u);
-        op(h, wasm::OP_i32_or);
+        // Logical heap budget check FIRST (history-independent, offset 640 == 0).
+        emitOverBudget(h, r.heap_live_bytes, size, heap_budget);
+        trapIf(h);
+        emitOverBudget(h, r.heap_top, size, heap_budget);
         trapOomIf(h, layout.arena_oom_offset);
         get(h, size);
         call(h, r.alloc_raw);
@@ -1637,7 +1656,9 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         op(h, wasm::OP_i32_add);
         gset(h, r.heap_top);
         op(h, wasm::OP_end);
-        get(h, next_live);
+        gget(h, r.heap_live_bytes);
+        get(h, size);
+        op(h, wasm::OP_i32_add);
         gset(h, r.heap_live_bytes);
         get(h, address);
         get(h, size);
@@ -1728,7 +1749,28 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         get(h, 5);
         k(h, capacity_mask);
         op(h, wasm::OP_i32_and);
-        set(h, old_cap);
+        tee(h, old_cap);
+        if !has_fork {
+            // Most arrays start empty, and there is nothing to copy or to free then.
+            op(h, wasm::OP_i32_eqz);
+            open(h, wasm::OP_if_);
+            get(h, 2);
+            call(h, r.heap_alloc);
+            set(h, size);
+            set(h, fresh);
+            get(h, 1);
+            get(h, fresh);
+            store(h, entry_base);
+            get(h, 1);
+            get(h, size);
+            k(h, state_heap);
+            op(h, wasm::OP_i32_or);
+            store(h, entry_capacity);
+            op(h, wasm::OP_return_);
+            op(h, wasm::OP_end);
+        } else {
+            op(h, wasm::OP_drop);
+        }
         get(h, old_cap);
         k(h, 1);
         op(h, wasm::OP_i32_shl);
@@ -1788,33 +1830,13 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         op(h, wasm::OP_i32_and);
         open(h, wasm::OP_if_);
         // Deterministic logical budget check FIRST (identical to heap_alloc, offset 640 == 0).
-        gget(h, r.heap_live_bytes);
-        get(h, size);
-        op(h, wasm::OP_i32_add);
-        gget(h, r.heap_live_bytes);
-        op(h, wasm::OP_i32_lt_u);
-        gget(h, r.heap_live_bytes);
-        get(h, size);
-        op(h, wasm::OP_i32_add);
-        k(h, heap_budget);
-        op(h, wasm::OP_i32_gt_u);
-        op(h, wasm::OP_i32_or);
+        emitOverBudget(h, r.heap_live_bytes, size, heap_budget);
         trapIf(h);
         get(h, size);
         get(h, old_cap);
         op(h, wasm::OP_i32_sub);
         set(h, ext_delta);
-        gget(h, r.heap_top);
-        get(h, ext_delta);
-        op(h, wasm::OP_i32_add);
-        gget(h, r.heap_top);
-        op(h, wasm::OP_i32_lt_u);
-        gget(h, r.heap_top);
-        get(h, ext_delta);
-        op(h, wasm::OP_i32_add);
-        k(h, heap_budget);
-        op(h, wasm::OP_i32_gt_u);
-        op(h, wasm::OP_i32_or);
+        emitOverBudget(h, r.heap_top, ext_delta, heap_budget);
         trapOomIf(h, layout.arena_oom_offset);
         get(h, ext_delta);
         call(h, r.alloc_raw);
@@ -3333,6 +3355,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     wasm::setName(module, r.open_persistent, "runtime.open_persistent");
     wasm::setName(module, r.open_heap, "runtime.open_heap");
     wasm::setName(module, r.open_array, "runtime.open_array");
+    wasm::setName(module, r.create_empty, "runtime.create_empty");
     wasm::setName(module, r.detach_temp_slot, "runtime.detach_temp_slot");
     wasm::setName(module, r.release, "runtime.release");
     wasm::setName(module, r.check, "runtime.check");
