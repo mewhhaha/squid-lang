@@ -1,0 +1,25 @@
+// `x |> f` in a function with evidence calls `f` directly, with the evidence for the type at `f`.
+
+type Node is data = $Node U32
+type Leaf is data = $Leaf U32
+func node (n: U32): Node => $Node (n + 100)
+func node_word ($Node n: Node): U32 => n
+func leaf (n: U32): Leaf => $Leaf (n * 2)
+func leaf_word ($Leaf n: Leaf): U32 => n
+
+type Word a is trait = { to_word: a -> U32, from_word: U32 -> a }
+const Node.Word: Word Node = { to_word: node_word, from_word: node }
+const Leaf.Word: Word Leaf = { to_word: leaf_word, from_word: leaf }
+
+@[noinline]
+func read (words: #[U32]) -> (at: U32): a where { Word a } =>
+  words.get at |> Maybe.unwrap_or 0 |> Word.from_word
+
+@[noinline]
+func changed (value: a): b where { Word a, Word b } => value |> Word.to_word |> Word.from_word
+
+io run (words: #[U32]): U32 =>
+  let a: Node = read words 0
+  let b: Leaf = read words 1
+  let c: Leaf = changed a
+  return node_word a * 1000000 + leaf_word b * 1000 + leaf_word c

@@ -10,6 +10,7 @@ namespace reloc = squid_direct_relocations;
 namespace wasmty = squid_direct_types;
 namespace ast = squid_parse_ast;
 namespace intmap = squid_support_intmap;
+namespace iface = squid_reuse_principal_interface;
 import .function;
 
 // Generic requirements specialize in the caller's evidence context. A
@@ -388,6 +389,23 @@ fn methodCallee(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, id: 
     return calleeOf(g, f, target, arguments, id);
 }
 
+// The function that `id` names, if it takes `count` arguments, and its type here. A function
+// with evidence keeps no known closures, because they could be used where other evidence
+// holds. An application of the name itself still knows its target: `x |> Word.from_word`.
+fn namedHead(g: Generator&, f: Fn&, id: u32, count: i64) -> BindingRef, Ty, bool {
+    let none = BindingRef { 0, 0 };
+    let m .= g.units[f.unit - 1];
+    if m.node(id).tag != core::Tag.reference { return none, 0, false; }
+    let target = g.resolve(m, m.reference(id));
+    if !g.hasUnit(target.unit) { return none, 0, false; }
+    let tm .= g.units[target.unit - 1];
+    if target.binding == 0 || target.binding >= (tm.bindings.len as u32) || tm.binding(target.binding).kind != iface::Kind.global { return none, 0, false; }
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || tm.bodyParameters(body).len != count { return none, 0, false; }
+    let ty, known = lowerInEnv(g, m, m.typeOf(id), f.env);
+    return target, ty, known && g.types.concrete(ty, 0);
+}
+
 recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val, Error {
     let is_tail = f.tail_call_node == id;
     f.tail_call_node = 0;
@@ -440,6 +458,24 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val,
             return res_v, res_err;
         }
         return applyChain(g, f, field_val, chain_args, chain_len, id, is_tail, cursor);
+    }
+    if chain_len > 0 && f.evidence_context != 0 {
+        let target, callee, is_named = namedHead(g, f, cursor, chain_len);
+        if is_named {
+            let arguments = g.reserveVals(chain_len);
+            for step in 0..chain_len {
+                let value, error = expr(g, f, chain_args[chain_len - 1 - step]);
+                if error != Error.none { return value, error; }
+                g.s.vals[arguments.start + step] = value;
+            }
+            let rest, error = restType(g, f, callee, chain_len, id);
+            if error != Error.none { return neverVal(), error; }
+            // The type at the name selects the evidence.
+            if is_tail { f.tail_call_node = cursor; }
+            let res, cerr = callTarget(g, f, target, arguments, callee, rest, cursor);
+            f.tail_call_node = 0;
+            return res, cerr;
+        }
     }
     if chain_len > 0 && m.node(cursor).tag != core::Tag.operation_value {
         let head_val, herr = expr(g, f, cursor);

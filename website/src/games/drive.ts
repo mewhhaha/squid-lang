@@ -69,6 +69,8 @@ const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
 const FASCIA = 268;
 const STEERING = 269;
 const PANEL = 270;
+const CLUSTER = 540;
+const HUB = 546;
 
 const HEADER = 40;
 const NONE = 0xffffffff;
@@ -335,7 +337,7 @@ class Painter {
   #condition = new Float32Array(264);
   #seat = 1;
   #limiter = 7600;
-  #column = false;
+  #chassis = 0;
   #draws: Draw[] = [];
   #empty: WebGLVertexArrayObject;
   #panorama: WebGLTexture | null = null;
@@ -883,7 +885,7 @@ class Painter {
   dashboard(cues: Float32Array): void {
     this.#limiter = cues[11] ?? 7600;
     this.#seat = cues[12] ?? 1;
-    this.#column = cues[10] === 5;
+    this.#chassis = cues[10] ?? 0;
   }
 
   condition(words: Uint32Array): void {
@@ -1397,18 +1399,19 @@ class Painter {
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     gl.uniform2f(at("cluster"), this.#seat, this.#limiter);
     gl.uniform4fv(at("gears"), this.#condition, 24, 4);
-    gl.uniform1i(at("columnShift"), Number(this.#column));
+    gl.uniform1i(at("columnShift"), Number(this.#chassis === 5));
+    gl.uniform1i(at("chassis"), this.#chassis);
     gl.uniform3fv(at("motion"), head.subarray(36, 39));
     gl.uniformMatrix3fv(at("basis"), false, [
       ...head.subarray(8, 11),
       ...head.subarray(12, 15),
       ...head.subarray(16, 19),
     ]);
-    for (const id of [FASCIA, PANEL, STEERING]) {
+    for (const id of [FASCIA, PANEL, CLUSTER + this.#chassis, STEERING, HUB + this.#chassis]) {
       const mesh = this.#meshes.get(id);
       if (!mesh) continue;
-      gl.uniform1i(at("inPanel"), Number(id === PANEL));
-      gl.uniform1i(at("steering"), Number(id === STEERING));
+      gl.uniform1i(at("inPanel"), Number(id === PANEL || id === CLUSTER + this.#chassis));
+      gl.uniform1i(at("steering"), Number(id === STEERING || id === HUB + this.#chassis));
       gl.bindVertexArray(this.#array(mesh, NONE));
       gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
     }

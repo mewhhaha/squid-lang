@@ -185,10 +185,16 @@ pub func rounded (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F3
 // A pressed bezel with a wider base. The taper is the change in
 // half-width per unit of height. Shear the edge normals with it.
 pub func tapered (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (radius: F32) -> (taper: F32) -> (made: Stuff): Shape =>
+  return mould out p x y z radius taper 4 made
+
+// Interior pieces can come within half a metre of the eye. Use more
+// samples around the corners without taxing the exterior mouldings.
+pub func mould (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (radius: F32) -> (taper: F32) -> (per_corner: U32) -> (made: Stuff): Shape =>
   let r = min (min x y * 0.99) radius
   let bevel = min (r * 0.83) (z * 0.62)
   let first = out.count
-  let count = 16u32
+  let steps = max 2u32 per_corner
+  let count = steps * 4
   for row in 0u32..4u32:
     let face = if row < 2 then -1.0 else 1.0
     let flat = row == 0 or row == 3
@@ -196,8 +202,8 @@ pub func tapered (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F3
     let rad = if flat then r - bevel else r
     for i in 0..count + 1:
       let k = i % count
-      let quarter = k / 4
-      let (s,c) = sin_cos ((U32.to_f32 quarter + U32.to_f32 (k % 4) / 3.0) * 1.57079633)
+      let quarter = k / steps
+      let (s,c) = sin_cos ((U32.to_f32 quarter + U32.to_f32 (k % steps) / U32.to_f32 (steps - 1)) * 1.57079633)
       let dx = (if quarter == 0 or quarter == 3 then x - r else r - x) + rad * c
       let dy = (if quarter < 2 then y - r else r - y) + rad * s
       let n = if flat then vec (c * 0.09) (s * 0.09) face else vec c s (face * 0.11)
