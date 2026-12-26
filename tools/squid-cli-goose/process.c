@@ -318,3 +318,13 @@ int64_t squid_path_kind(Bytes path) {
 #endif
     return 1;
 }
+
+// Parser pool leases are local to the single-threaded editor process.
+uint64_t squid_owner_id(void) {
+    static uint64_t next = 1;
+    return next == UINT64_MAX ? 0 : next++;
+}
+
+_Bool squid_equal_bytes(const uint8_t *a, const uint8_t *b, uint64_t n) {
+    return memcmp(a, b, (size_t)n) == 0;
+}

@@ -1,4 +1,4 @@
-"""Build the native Goose CLI against this checkout's Squid lexer."""
+"""Build the native Goose CLI against this checkout's Squid parser."""
 import json
 import os
 import platform
@@ -29,7 +29,12 @@ def main():
         stage = Path(tmp)
         for path in CLI.glob("*.goose"):
             shutil.copyfile(path, stage / path.name)
-        for module in ("parse/lexer", "parse/token", "support/bytes", "support/error"):
+        for module in (
+            "parse/lexer", "parse/token", "parse/parser", "parse/ast", "parse/symbols",
+            "backend/loop_targets", "check/typed_staging_names", "support/bytes",
+            "support/error", "support/native", "support/option", "support/pooled_buffer",
+            "support/pooled_map", "support/word_hash", "support/goosehash",
+        ):
             path = Path(module + ".goose")
             (stage / path.parent).mkdir(exist_ok=True)
             shutil.copyfile(ROOT / "compiler-goose/src" / path, stage / path)
