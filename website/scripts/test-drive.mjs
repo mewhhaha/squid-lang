@@ -42,7 +42,7 @@ for (let batch = 0; batch < 64; batch++) {
         if (words[i + 2] === 269) assert(kinds.has(8) && kinds.has(9) && kinds.has(10));
         // A helmet, visor and moving controls in every exterior cabin.
         if (words[i + 2] >= 272 && words[i + 2] < 278)
-          assert(kinds.has(18) && kinds.has(19) && kinds.has(20));
+          assert([11, 12, 18, 19, 20, 21].every((kind) => kinds.has(kind)));
         const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
@@ -75,6 +75,7 @@ function frame(held = 0, pressed = 0, economy = false) {
         const parcel = data.subarray(i + 2, i + 2 + reply[i + 1]);
         if (reply[i] === 4) {
           let crown = false;
+          const bodies = new Set();
           for (let j = 0; j < parcel.length; j += 8) {
             const mesh = reply[i + 3 + j];
             const herd = reply[i + 4 + j];
@@ -84,7 +85,15 @@ function frame(held = 0, pressed = 0, economy = false) {
               crown = true;
             }
             if (mesh >= 272 && mesh < 284) assert.equal(passes, 1);
-            if (mesh >= 290 && mesh < 296) assert.equal(passes & 1, 0);
+            // A distant car uses its closed shell in both the depth
+            // and main passes. Never render both bodies over each other.
+            if ((mesh >= 272 && mesh < 278) || (mesh >= 290 && mesh < 296)) {
+              if (passes & 1) {
+                const id = mesh >= 290 ? mesh - 290 : mesh - 272;
+                assert(!bodies.has(id));
+                bodies.add(id);
+              }
+            }
           }
           assert(crown);
         }

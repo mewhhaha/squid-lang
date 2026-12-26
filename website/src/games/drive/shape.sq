@@ -147,3 +147,35 @@ pub func weave_card (shape: own Shape): Shape =>
   let first = max 4 shape.count - 4
   shape := triangle self first (first + 1) (first + 2)
   return triangle shape first (first + 2) (first + 3)
+
+// Round the plan and the rim independently. Two bevels catch a strip
+// of light as a moulding turns away from the sky. Map the front and back
+// in reading order so the inserts can carry reversible lens and plate UVs.
+pub func rounded (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (radius: F32) -> (made: Stuff): Shape =>
+  let r = min (min x y * 0.99) radius
+  let bevel = min (r * 0.83) (z * 0.62)
+  let first = out.count
+  let count = 16u32
+  for row in 0u32..4u32:
+    let face = if row < 2 then -1.0 else 1.0
+    let flat = row == 0 or row == 3
+    let h = z - (if flat then 0.0 else bevel)
+    let rad = if flat then r - bevel else r
+    for i in 0..count + 1:
+      let k = i % count
+      let quarter = k / 4
+      let (s,c) = sin_cos ((U32.to_f32 quarter + U32.to_f32 (k % 4) / 3.0) * 1.57079633)
+      let dx = (if quarter == 0 or quarter == 3 then x - r else r - x) + rad * c
+      let dy = (if quarter < 2 then y - r else r - y) + rad * s
+      let n = if flat then vec (c * 0.09) (s * 0.09) face else vec c s (face * 0.11)
+      let q = p + vec dx dy (face * h)
+      out := corner self q n (0.5 + 0.5 * dx / x * face) (0.5 + 0.5 * dy / y) made
+  out := weave self first 4 (count + 1) false
+  for i in 0u32..2u32:
+    let q = i * 3 * (count + 1) + first
+    let sign = U32.to_f32 i * 2.0 - 1.0
+    let centre = out.count
+    out := corner self (p + vec 0.0 0.0 (sign * z)) (vec 0.0 0.0 sign) 0.5 0.5 made
+    for k in 0..count:
+      out := if i == 0 then triangle self centre (q + k + 1) (q + k) else triangle self centre (q + k) (q + k + 1)
+  return out

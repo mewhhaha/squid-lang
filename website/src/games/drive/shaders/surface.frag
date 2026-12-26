@@ -173,7 +173,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       gap = max(line(q.z, front, 0.003),line(q.z, rear, 0.0035));
       gap = max(gap,line(q.y, 0.224, 0.003));
       if (!panda) {
-        strip = line(q.y - 0.014*q.z, trabi ? 0.651 : 0.456, trabi ? 0.007 : 0.026);
+        strip = line(q.y - 0.014*q.z, trabi ? 0.728 : 0.456, trabi ? 0.007 : 0.026);
         if (escort) strip = max(strip, line(q.y, 0.36, 0.051));
       }
     }
@@ -183,6 +183,10 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       if (escort) strip = max(strip, line(side, 0.18, 0.11));
     }
     s.tint = mix(s.tint, panda || escort || trabi ? badge.rgb : vec3(0.012),strip);
+    if (badge.w == 21.0 || badge.w == 9.0) {
+      float lip = line(q.y - 0.014 * q.z, 0.458, 0.007) * smoothstep(0.40,0.70,flank);
+      s.tint = mix(s.tint,vec3(0.41,0.015,0.012),lip);
+    }
     if (flank > 0.36) {
       vec2 plate = vec2(-along, q.y - 0.53);
       float disc = inside(plate, vec2(0.0,0.0), vec2(0.202,0.164), 0.012);
@@ -216,19 +220,25 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (dirt > 0.69) s.stuff = 0.0;
   }
   if (length(at) < 9.0) {
-    vec2 drop = (q.xz + q.y * vec2(0.43, 0.79)) * 92.0;
-    vec2 bead = fract(drop) - 0.5;
-    float wet = (1.0 - smoothstep(0.06,0.24,length(bead))) * step(0.62,hash12(floor(drop)));
-    s.n = normalize(s.n + vec3(bead.x,0.0,bead.y) * wet * (1.0 - smoothstep(2.0,8.0,length(at))));
-    s.rough -= 0.075 * wet;
+    vec2 drop = (q.xz + q.y * vec2(0.65, 0.89)) * 48.0;
+    vec2 cell = floor(drop);
+    float scale = hash12(cell);
+    vec2 bead = fract(drop) - 0.23 - vec2(hash12(cell+1.045),hash12(cell-9.824))*0.54;
+    float radius = 0.049 + 0.135 * scale * scale;
+    float blur = clamp(length(fwidth(q))*12.0,0.014,0.31);
+    float wet = 1.0 - smoothstep(radius-blur,radius+blur,length(bead));
+    wet *= smoothstep(0.30,0.91,scale) * (1.0-smoothstep(3.0,9.0,length(at))) * min(1.0, radius/blur);
+    s.n = normalize(s.n + vec3(bead.x,0.0,bead.y) * wet * 2.8);
+    s.rough = max(0.09,s.rough-0.15*wet);
   }
 }
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[21] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77,32);
-  int start = which * 6;
-  float cells = which == 2 ? 8.0 : 6.0;
+  const int text[40] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70);
+  const int offset[9] = int[](0,6,12,20,24,27,33,36,40);
+  int start = offset[which];
+  float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
   float cell = float(text[start + int(clamp(floor(p.x),0.0,cells-1.0))] - 32);
   vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
@@ -363,6 +373,21 @@ void main() {
     s.glow = colour.rgb * extra * 40.0 * ribs;
     s.stuff = 4.0;
   }
+  else if (kind == 21u) {
+    // Moulded lenses. Individual flutes dissolve into their mean
+    // brightness before they become narrower than a pixel.
+    vec2 q = 2.0 * skin - 1.0;
+    float rim = extra > 0.5 ? length(q) : max(abs(q.x),abs(q.y));
+    float flute = local.x * 125.0 + 0.08 * floor(local.y * 37.0);
+    float rib = cos(6.2832 * flute) * (1.0 - smoothstep(0.10,0.65,fwidth(flute)));
+    float band = cos(59.0 * q.y) * (1.0 - smoothstep(0.026,0.13,fwidth(q.y)));
+    float bulb = dot(q,q);
+    float spot = 21.0 * exp(-12.0 * bulb) + 4.5 * exp(-2.2 * bulb);
+    float energy = (0.65 + spot) * (1.0 + 0.27 * rib + 0.16 * band);
+    energy *= 1.0 - 0.92 * smoothstep(0.80,1.0,rim);
+    s.glow = mix(vec3(1.0,0.69,0.32),vec3(1.0,0.87,0.61),exp(-3.1*bulb)) * energy;
+    s.stuff = 4.0;
+  }
   else if (kind == 11u) {
     // Twin filament bulbs behind a prismatic reflector. Keep a deep
     // ruby border even when braking instead of lighting the entire lid.
@@ -403,7 +428,7 @@ void main() {
     s.stuff = 4.0;
   }
   else if (kind == 13u) {
-    float label = wordmark(skin, int(extra*2.0+0.5));
+    float label = wordmark(skin, min(7, int(extra*10.0+0.5)));
     s.tint = mix(vec3(0.008),vec3(0.74),label);
     s.stuff = 0.3;
   }

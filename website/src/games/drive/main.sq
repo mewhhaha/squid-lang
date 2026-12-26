@@ -803,9 +803,14 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     let badge = word stripes i
     let inside_it = i == 0 and onboard state
     let brake = if inside_it then 2.0 else if car.brake > 0.05 and state.mode != $Lights then 1.0 else 0.0
-    out := draw self solid (relief + car.chassis.id) no_herd first (shade | mirror) coat badge brake
-    out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
-    if not inside_it:
+    // The closed shell still has windows, plate, lamps and moving
+    // brake lights. Sub-pixel steering, tread and occupants drop out.
+    let distant = i > 0 and far > (if economy then 23.0 else 47.0)
+    let simple = shade | mirror | (if distant then shows else 0)
+    out := draw self solid (relief + car.chassis.id) no_herd first simple coat badge brake
+    if not distant:
+      out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
+    if not inside_it and not distant:
       out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
       for n in 0u32..4u32:
         out := draw self solid (wheel_mesh + car.chassis.id) no_herd (first + 1 + n) shows 0 0 0.0

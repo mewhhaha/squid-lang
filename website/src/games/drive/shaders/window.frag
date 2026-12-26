@@ -14,11 +14,42 @@ void main() {
   float depth = texelFetch(depths, ivec2(gl_FragCoord.xy), 0).r;
   if (gl_FragCoord.z > depth + 0.000001) discard;
   vec3 d = normalize(at);
-  vec3 n = normalize(facing + vec3(0.0, (local.y - 1.07) * 0.34, 0.0));
+  vec3 up = vec3(0,1,0);
+  vec3 horizontal = normalize(cross(up,facing));
+  vec3 vertical = normalize(cross(facing,horizontal));
+  bool side = abs(face_local.x) > 0.7;
+  vec2 pane = vec2(side ? local.z : local.x, local.y / max(0.35,vertical.y));
+  // A slight bow across the windows keeps the reflected crowns from
+  // all moving at once as the car pitches and rolls.
+  vec3 n = normalize(facing + up * (local.y - 1.07) * 0.36
+      + horizontal * (skin.x - 0.5) * (side ? 0.17 : 0.31));
+  float far = length(at);
+  float near = 1.0 - smoothstep(2.0,10.0,far);
+  float bead = 0.0;
+  float sparkle = 0.0;
+  if (near > 0.0) {
+    // Surface tension pins small beads to the glass. The larger drops
+    // creep down separate runs and leave a thin trailing edge.
+    vec2 grid = pane * vec2(37.0,26.0);
+    float lane = hash12(vec2(floor(grid.x),4.3));
+    grid.y += eye.w * (0.32 + lane * 0.71) * step(0.81,lane);
+    vec2 index = floor(grid);
+    float amount = hash12(index + 0.35);
+    vec2 st = fract(grid) - 0.22 - 0.56 * vec2(hash12(index),hash12(index+2.17));
+    float dropRadius = 0.034 + 0.097 * amount * amount;
+    vec2 q = st * vec2(1.0, 1.31 - 0.49 * smoothstep(0.79,1.0,amount));
+    q.x += q.y * q.y * 0.38;
+    float px = max(0.02, length(fwidth(pane)) * 11.0);
+    float footprint = 1.0 - smoothstep(dropRadius-px,dropRadius+px,length(q));
+    bead = near * footprint * smoothstep(0.1,0.84,amount) * min(1.0,dropRadius/px);
+    vec2 slope = q / dropRadius;
+    n = normalize(n + bead * (horizontal * slope.x + vertical * slope.y));
+    sparkle = bead * smoothstep(0.0,0.77,-slope.y) * 0.67;
+  }
   float nv = clamp(dot(n, -d), 0.0, 1.0);
   float fresnel = 0.062 + 0.938 * pow(1.0 - nv, 5.0);
   float drops = texture(clouds, skin * vec2(5.2, 1.3)).r;
-  vec3 reflection = textureLod(mirror, reflect(d,n), 0.63 + drops * 0.84).rgb;
+  vec3 reflection = textureLod(mirror, reflect(d,n), 0.28 + drops * 0.84 + bead * 0.65).rgb;
   vec2 edge = min(skin, 1.0 - skin);
   float seal = 1.0 - smoothstep(0.014, 0.032, min(edge.x,edge.y));
   float heater = 0.0;
@@ -27,7 +58,8 @@ void main() {
     heater = (1.0 - smoothstep(0.015,0.015+fwidth(pitch),abs(fract(pitch) - 0.5)))
        * (1.0 - smoothstep(4.0, 9.0, length(at)));
   }
-  float alpha = mix(clamp(0.28 + fresnel + drops * 0.12,0.18,0.94),1.0,seal);
+  float alpha = mix(clamp(0.29 + fresnel + drops * 0.11 + bead * 0.48,0.18,0.94),1.0,seal);
   vec3 c = reflection * (fresnel / alpha) + vec3(0.004,0.011,0.016) + heater * vec3(0.058,0.032,0.016);
+  c += sparkle * vec3(0.33,0.41,0.54);
   light = vec4(mix(c,vec3(0.006),seal), alpha);
 }
