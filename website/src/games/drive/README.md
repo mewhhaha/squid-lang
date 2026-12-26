@@ -74,6 +74,14 @@ Green flags mark the drift that saved the most time in each quarter of
 each lap. Tap a flag to watch the entry through the exit, or tap anywhere
 on the bar to seek. Unbanked slides leave no flag.
 
+The [trackside cameras](broadcast.sq) check the approach, racing line
+and exit against trees, banks and railings before choosing a verge. Each
+camera pans from a fixed point. The lens opens to fit the car as it
+slides past, including on a phone in portrait orientation. The two
+moving shots pick a side at the cut, rise above a passing rival and
+stay inside the guardrails. Another car can still pass in front of a
+stationary camera.
+
 The two passenger cameras are bolted to the car and switch sides
 with the driver. DRIVER shows the steering and gear changes. SHOULDER
 looks past the helmet and out onto the road. Both use the interior mix

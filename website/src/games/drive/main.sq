@@ -11,6 +11,7 @@ import { Vec3 } from "std/vector"
 import { at, chance, fade, vec, word } from "./bits"
 import * as bank from "./bank"
 import * as body from "./body"
+import * as broadcast from "./broadcast"
 import * as cabin from "./cabin"
 import * as circuit from "./circuit"
 import * as dash from "./dash"
@@ -164,6 +165,7 @@ type State is data = $State {
   arm: Vec3,
   shake: F32,
   spot_from: F32,
+  tv_side: F32,
   shot: U32,
   dice: U32,
 }
@@ -188,7 +190,7 @@ func begin (seed: U32): State =>
     eye: $Eye { place: vec 0.0 20.0 0.0, to: vec 0.0 20.0 1.0, lens: 0.5, cut: true },
     arm: vec 0.0 0.0 1.0,
     shake: 0.0,
-    spot_from: -1000.0,
+    spot_from: -1000.0, tv_side: 1.0,
     shot: seed % 5,
     dice: seed,
   }
@@ -422,15 +424,6 @@ func poses (cars: #[motion.Car]): #[F32] =>
 
 // --- The eye ---
 
-// An outside camera can swing through the guardrail on a hairpin.
-// Move it in over the verge before a bank fills the frame.
-func clear_rail (road: circuit.Circuit) -> (car: motion.Car) -> (p: Vec3): Vec3 =>
-  let spot = circuit.locate road car.spot.index p.x p.z
-  if abs spot.left <= 4.82:
-    return vec p.x (max p.y (circuit.height road spot + 0.55)) p.z
-  let edge = circuit.place road spot.along (clamp (-4.82) 4.82 spot.left)
-  return vec edge.x (max p.y (edge.y + 1.17)) edge.z
-
 // Two small fixed cameras in the passenger compartment. Both point
 // across the car from the other seat. Keep the driver's view and both
 // chase views in their usual order while racing.
@@ -478,7 +471,7 @@ func chase (state: State) -> (dt: F32): (Vec3, Eye) =>
   let high = if state.camera == 2 then 3.06 else 2.03
   let foot = vec car.x car.y car.z
   let place = foot - arm * far + up_by high
-  let raised = clear_rail state.road car place
+  let raised = broadcast.protect state.road car.spot.index place
   let aim = foot + up_by 1.08 + arm * 2.6
   return (arm, $Eye { place: raised, to: aim, lens: 0.50 + 0.0016 * speed, cut: state.eye.cut })
 
@@ -514,8 +507,21 @@ func microphone (state: State) -> (velocity: Vec3): Vec3 =>
   let kind = state.shot % 5
   return if television state and kind != 2 and kind != 4 then vec 0.0 0.0 0.0 else velocity
 
+// A tracking lens stays on the chosen side until the next cut. It
+// can rise over an overtaking car without jumping across the road.
+func beside (state: State) -> (car: motion.Car) -> (aim: Vec3) -> (centre: Vec3) -> (side: Vec3): Vec3 =>
+  let eye = broadcast.protect state.road car.spot.index (centre + side)
+  let rise = 0.0
+  for i in 1..state.cars.length:
+    let other = state.cars[i]
+    if abs (other.x-car.x) < 14.0 and abs (other.z-car.z) < 14.0:
+      let t = turn_of other
+      let place = body_origin other t
+      let box = vec other.chassis.width other.chassis.height other.chassis.length
+      rise := max self (broadcast.clearance eye aim place t.ahead box)
+  return eye + up_by rise
 // The way television shows a race: a camera by the road that waits, turns and zooms.
-func watch (state: own State): State =>
+func watch (state: own State) -> (aspect: F32): State =>
   if state.cars.length < 1:
     return state
   let car = state.cars[0]
@@ -532,22 +538,36 @@ func watch (state: own State): State =>
   let t = turn_of car
   if kind == 2 or kind == 4:
     // Beside the car, low, as from another one.
-    let drift = clamp (-1.0) 1.0 (ahead / 60.0)
-    let side = if kind == 2 then 1.0 else -1.0
-    let eye = foot + t.left * (side * (3.1 + 0.5 * drift)) + t.ahead * (if kind == 2 then 3.6 - 2.2 * drift else -4.2 - drift) + up_by 0.72
-    state.eye.place := clear_rail state.road car eye
-    state.eye.to := foot + up_by 0.60 + t.ahead * (if kind == 2 then 0.3 else 0.9)
+    let drift = clamp (-1.0) 1.0 ((car.gone - state.spot_from) / 60.0)
+    let centre = foot + t.ahead * (if kind == 2 then 3.6 - 2.2 * drift else -4.2 - drift) + up_by 0.72
+    let across = t.left * (3.1 + 0.5 * drift)
+    let aim = foot + up_by 0.60 + t.ahead * (if kind == 2 then 0.3 else 0.9)
+    let side = if done then (if kind == 2 then 1.0 else -1.0) else state.tv_side
+    let eye = beside state car aim centre (across * side)
+    if done:
+      let opposite = beside state car aim centre (across * (0.0-side))
+      if opposite.y + 0.21 < eye.y:
+        side := 0.0 - self
+        eye := opposite
+      state.tv_side := side
+    state.eye.place := eye
+    state.eye.to := aim
     state.eye.lens := 0.44
-    return state
-  let way = if chance state.shot 9 > 0.5 then 1.0 else -1.0
-  let high = if kind == 0 then 0.62 else if kind == 1 then 1.55 else 3.4
-  let out_by = if kind == 0 then 4.0 else 4.55
-  let place = circuit.place state.road along (way * out_by)
-  let to = foot + up_by 0.62
-  let far = (to - place).length
-  state.eye.place := place + up_by high
-  state.eye.to := to
-  state.eye.lens := clamp 0.10 0.62 (3.0 / max 1.0 far)
+  else:
+    if done:
+      let way = if chance state.shot 9 > 0.5 then 1.0 else -1.0
+      let high = if kind == 0 then 0.92 else if kind == 1 then 1.71 else 3.55
+      state.eye.place := broadcast.perch state.road state.firs along (car.gone - state.spot_from) way high
+    state.eye.to := body_origin car t + up_by 0.62
+    let far = (state.eye.to - state.eye.place).length
+    let reach = max 3.0 (4.0 / max 0.38 aspect)
+    state.eye.lens := max 0.10 (reach / sqrt (far*far+4.0))
+  // Frame the whole shell as the car passes broadside. The limiting
+  // corner may be at either end when the driver countersteers.
+  let left = t.left * (car.chassis.width * 0.5 + 0.083)
+  let length = t.ahead * (car.chassis.length * 0.5 + 0.03)
+  let roof = t.up * car.chassis.height
+  state.eye.lens := max self (broadcast.fit state.eye.place state.eye.to aspect (body_origin car t) left length roof)
   return state
 
 // --- Water, gravel and tyre tracks ---
@@ -1404,7 +1424,7 @@ func frame_camera (state: own State) -> (told: Told): State =>
   else if state.mode == $Garage:
     state.eye := inspection state (told.wide / told.high)
   else if television state:
-    state := watch self
+    state := watch self (told.wide / max 1.0 told.high)
   else:
     let (arm, eye) = chase state told.dt
     state.arm := arm
