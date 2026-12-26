@@ -43,13 +43,15 @@ const the_skids: U32 = 7
 const the_flat: U32 = 8
 const the_voice: U32 = 9
 const the_instruments: U32 = 10
-const the_water: U32 = 13    // wiper angle, then one quad per drop
+const the_water: U32 = 13    // glass dimensions, then one quad per drop
 const the_motor: U32 = 15    // controls for synthesis on the audio thread
 const the_cues: U32 = 12     // the mixer's driveline and surface readings
 const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage and windscreen
 const the_film: U32 = 16     // arcs left by water and dirt on the blades
 const the_pressure: U32 = 17 // swept tyre contacts on standing water
 const the_sheets: U32 = 18   // water thrown sideways by the tread
+const the_impacts: U32 = 19  // spreading rims of raindrops and wheel spray
+const the_streams: U32 = 20  // rivulets left by mobile beads
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
 
 // Programs, and the passes something is drawn in.
@@ -1523,6 +1525,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let (low, high) = body.front_glass me.chassis
     out := parcel self the_water (numbers (rain.patches state.screen (rain.dimensions low high)))
     out := parcel self the_film (numbers (rain.streaks state.screen))
+    out := parcel self the_streams (numbers (rain.streams state.screen))
+    out := parcel self the_impacts (numbers (rain.impacts state.screen))
     out := parcel self the_instruments (numbers (instruments state))
 
   let here = vec me.x me.y me.z - view.place

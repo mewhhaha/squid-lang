@@ -221,7 +221,7 @@ type Axle is data = $Axle {
 type Pair is data = $Pair { a: Shove, b: Shove, sensitivity: F32 }
 
 func axle (x: Axle) -> (pull: F32) -> (driven: Bool) -> (limited: Bool) -> (dt: F32): Pair =>
-  // Mild limited slip on the Trueno. An open differential splits
+  // Limited slip on the Trueno and Cup cars. An open diff splits
   // torque almost equally even with one tyre spinning on a wet verge.
   let bias = if limited then 12.0 + abs pull * 0.22 else 6.0
   let transfer = if driven then (x.b.spin - x.a.spin) * 18.0 else 0.0
@@ -257,7 +257,7 @@ func couple (car: Car) -> (x: Axle) -> (reverse: Bool) -> (gas: F32) -> (dt: F32
   let low = if freewheel then 0.0 else max (0.0 - capacity) ((speed - (setup.limit + 100.0) / rpm_per_rad) / step)
   let high = min capacity ((speed - idle / rpm_per_rad) / step)
   let torque = clamp low high crank
-  let limited = setup.id == fleet.trueno
+  let limited = setup.cup or setup.id == fleet.trueno
   let efficiency = if reverse then 0.77 else 0.86
   let through = gear * (if torque < 0.0 then 1.0 / efficiency else efficiency)
   let driven = axle x (through * torque) true limited dt
@@ -714,7 +714,7 @@ pub func stage (road: circuit.Circuit) -> (car: Car) -> (pedal: F32) -> (assiste
 // Looks a second down the road and steers for the quick line.
 pub func judge (road: circuit.Circuit) -> (car: Car): Hands =>
   let speed = car.speed
-  let look = 5.0 + speed * 0.42
+  let look = if car.chassis.cup then 4.0 + speed * 0.39 else 5.0 + speed * 0.42
   let far = car.spot.along + look
   let aim_spot = circuit.offset road far 0.0
   // With another car alongside, use only a fraction of the full road
@@ -730,7 +730,7 @@ pub func judge (road: circuit.Circuit) -> (car: Car): Hands =>
   let reach = max 4.0 (forth * forth + left * left)
   let slide = if speed > 5.0 then (car.vx * cy - car.vz * sy) / speed else 0.0
   let steer = clamp (-0.5) 0.5 (2.0 * car.chassis.wheelbase * left / reach * (1.0 + speed * speed * 0.00042) + slide * 0.25 - car.yawing * 0.012)
-  let ahead = circuit.offset road (car.spot.along + speed * 0.32) 0.0
+  let ahead = circuit.offset road (car.spot.along + speed * (if car.chassis.cup then 0.40 else 0.32)) 0.0
   // Two abreast, a tighter radius leaves less spare grip for braking.
   let want = circuit.between road road.pace ahead * car.nerve * (1.0 - 0.079 * abs car.lane)
   let gap = want - speed

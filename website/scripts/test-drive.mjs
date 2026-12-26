@@ -531,6 +531,8 @@ assert.deepEqual(species, new Set([-1, 1]));
 const debris = new Set();
 const instructions = [];
 let longestArc = 0;
+let widestSplash = 0;
+let longestStream = 0;
 let furrows = 0;
 let spraySheets = 0;
 let tracks = 0;
@@ -689,6 +691,28 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         if (reply[i] === 15) controls = parcel;
         if (reply[i] === 17) pressure = parcel;
         if (reply[i] === 18) sheets = parcel;
+        if (reply[i] === 20) {
+          assert.equal(parcel.length % 8, 0);
+          assert(parcel.length <= 3072 * 8 && parcel.every(Number.isFinite));
+          for (let j = 0; j < parcel.length; j += 8) {
+            const [, , dx, dy, r, dirt, start, end] = parcel.subarray(j, j + 8);
+            assert(r > 1.98 && r <= 7.21 && dirt >= 0 && dirt <= 1);
+            assert(start >= end && start <= 1 && end >= 0);
+            const distance = Math.hypot(dx, dy);
+            assert(distance >= 0.999);
+            longestStream = Math.max(longestStream, distance);
+          }
+        }
+        if (reply[i] === 19) {
+          assert.equal(parcel.length % 8, 0);
+          assert(parcel.length <= 256 * 8 && parcel.every(Number.isFinite));
+          for (let j = 0; j < parcel.length; j += 8) {
+            const [, , radius, height, u, v, mark, age] = parcel.subarray(j, j + 8);
+            assert(radius > 0 && radius <= 73 && height > 0 && height < 1.8);
+            assert(Math.hypot(u, v) < 0.68 && Math.abs(mark) <= 1 && age >= 0 && age <= 1);
+            widestSplash = Math.max(widestSplash, radius);
+          }
+        }
         if (reply[i] === 16) {
           assert.equal(parcel.length % 8, 0);
           assert(parcel.length <= 360 * 8 && parcel.every(Number.isFinite));
@@ -1104,6 +1128,8 @@ const released = Array.from({ length: 25 }, () => frame().turn);
 assert(Math.abs(released[24]) < 0.003);
 assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
 assert(longestArc > 0.15);
+assert(widestSplash > 10);
+assert(longestStream > 14);
 assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]));
 assert(tracks > 100);
