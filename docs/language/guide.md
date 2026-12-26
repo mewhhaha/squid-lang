@@ -538,7 +538,7 @@ block, or leave out the `do:`. Single writes such as `out[0] := 9` stay
 allowed in a block that is a statement of its own, and in a `#for` builder. A
 loop around that block, inside another one, counts as a loop in the outer
 block. After such a write the outer name still shows the array, so in the rest
-of the block another name for it cannot change it.
+of the block a loop, a call or another name cannot change it.
 
 The same holds for `region:`. The state of a handler is shared by its
 operations, so a block in one still changes it. Loops over a producer such as `xs.iter` or

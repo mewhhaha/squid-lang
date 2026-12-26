@@ -2908,6 +2908,13 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
                 self.compile(source.replace("BODY", body))
                 self.assertEqual(cli("run", self.module, "run", "7"), answer)
 
+    def test_a_return_takes_an_outer_array_along(self):
+        # Nothing reads the names outside the block after it.
+        self.compile("func f (n: U32) -> (own out: #[U32]): #[U32] =>\n  do:\n    if n > 3:\n      if out.length > 0: out[0] := 9\n      return[f] out\n  return out\nio run (n: U32): U32 => (f n #[1, 2]).at 0 * 10 + (f 1 #[1, 2]).at 0\n")
+        self.assertEqual(cli("run", self.module, "run", "7"), "91")
+        self.compile("type R = { a: #[U32], k: U32 }\nfunc f (n: U32) -> (own r: R): R =>\n  do:\n    r.k := 5\n    if n > 3: return[f] r\n  return r\nio run (n: U32): U32 => (f n { a: #[1], k: 2 }).k * 10 + (f 1 { a: #[1], k: 2 }).k\n")
+        self.assertEqual(cli("run", self.module, "run", "7"), "52")
+
     def test_a_block_leaves_an_outer_array_alone(self):
         source = "io run (n: U32): U32 =>\n  let out: #[U32] = #[1, 2]\n  let r = { a: #[1u32], b: 2u32 }\n  BODY\n"
         maybe = "let $Just x = (if n > 3 then $Nothing else $Just 3) else:"
@@ -2957,6 +2964,7 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             "do:\n    out[1] := 5\n    let q = if n > 1 then out else #[3, 4]\n    for x := in q: x := 9\n    let e = q.at 0\n  return out[0]",
             "do:\n    r.b := 5\n    let q = r.a\n    for x := in q: x := 9\n    let e = q.at 0\n  return r.a.at 0",
             "do:\n    out[1] := 5\n    r.a := out\n    for x := in r.a: x := 9\n    let e = r.a.at 0\n  return out[0]",
+            "let g = #[#[1u32], #[2]]\n  let q = #[4u32]\n  do:\n    g[0] := q\n    if g[0].length > 0: g[0][0] := 9\n  return q[0]",
             "let g = #[#[1u32], #[2]]\n  do:\n    g[1] := #[5]\n    let q = g[0]\n    for x := in q: x := 9\n    let e = q.at 0\n  return g[0].at 0",
         ]:
             with self.subTest(body=body): self.compile(source.replace("BODY", body), "aliased_update")
@@ -2969,6 +2977,12 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             ("do:\n    for x := in r.a: x := self + 1\n    for x := in r.a: x := self + 1\n    let e = r.a.at 0\n  return n", "7"),
             # Single writes in a statement, one after the other.
             ("do:\n    out[1] := 5\n    out[0] := out[1] + self\n    if n > 2: out[0] := self + 1\n    out[1] := 3\n  return out[0] * 10 + out[1]", "73"),
+            # The outer name shows the new element, so the old one is free.
+            ("let g = #[#[1u32], #[2]]\n  do:\n    g[0] := self.push 3\n    g[0] := self.push 4\n  return g[0].length", "3"),
+            ("let g = #[#[1u32], #[2]]\n  for i in 0..2:\n    do:\n      g[i] := self.push 1\n  return g[0].length * 10 + g[1].length", "22"),
+            # Shared elements leave the array itself open to single writes.
+            ("let s = \"ccc\"\n  let g = #[\"a\", \"b\"]\n  do:\n    g[0] := s\n    g[1] := s\n  return g[0].length + g[1].length", "6"),
+            ("let q = #[4u32]\n  let g = #[#[1u32], #[2]]\n  for i in 0..2:\n    do:\n      g[i] := q\n      if i == 0: continue\n    g[0] := #[3]\n  return g[0].at 0 * 10 + g[1].at 0", "34"),
             # `continue` and `break` pass the changed array on to the loop.
             ("for i in 0..3:\n    do:\n      if n > i + 5:\n        out[0] := self + 9\n        continue\n    out[1] := self + 1\n  return out[0] * 100 + out[1]", "1903"),
             ("for i in 0..3:\n    do:\n      if n > i:\n        out[0] := self + 9\n        break\n    out[1] := self + 1\n  for x := in out: x := self + 1\n  return out[0] * 100 + out[1]", "1103"),

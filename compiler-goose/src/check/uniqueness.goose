@@ -79,7 +79,9 @@ let deferred: Fact = 4;
 // An array that a name outside a block such as `do:` still shows. A single
 // update may change it, and nothing can take it over.
 let outer: Fact = 5;
-let first_loan: Fact = 6;
+// The same for an array that is a `shell`: something may share its elements.
+let outer_shell: Fact = 6;
+let first_loan: Fact = 7;
 let first_record: Fact = 0x10000000;
 fn loopLoan(fact: Fact) -> bool { return fact >= first_loan && fact < first_record; }
 let top: Fact = 0xffffffff;
@@ -237,6 +239,9 @@ root struct Analyzer {
     outside: bool[>..<] = [],
     // Whether any fact has an `outer` part.
     has_outer: bool = false,
+    // The names that got such a fact, and whether a name is in that list.
+    shown_names: u32[>..<] = [],
+    in_shown: bool[>..<] = [],
     was_owner: bool[>..<] = [],
     // Values that the function made or took over, and names for their parts.
     // `kept_reads` are the reads of such a value after which it is used
@@ -483,6 +488,8 @@ fn resetAnalyzer(a: Analyzer&) {
     a.own_value.clear();
     a.outside.clear();
     a.has_outer = false;
+    a.shown_names.clear();
+    a.in_shown.clear();
     a.straight = 0;
     a.own_blocks.clear();
     a.own_calls.clear();
@@ -1106,6 +1113,7 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, collect_origi
     analyzer.was_owner.resize(binding_count, false);
     analyzer.own_value.resize(binding_count, false);
     analyzer.outside.resize(binding_count, false);
+    analyzer.in_shown.resize(binding_count, false);
     analyzer.kills.resize(binding_count, 0);
     analyzer.kept.resize(binding_count, false);
     analyzer.taken_over.resize(binding_count, false);
@@ -1563,8 +1571,23 @@ fn defineOuter(self_: Analyzer&, binding: u32, fact: Fact) {
         self_.depth[binding] = self_.blocks.len;
         setKept(self_, binding, false);
         if self_.function_roots.len != 0 { self_.home[binding] = self_.function_roots[self_.function_roots.len - 1]; }
+        if self_.has_outer && !self_.in_shown[binding] && (fact == outer || fact == outer_shell || (fact >= first_record && fact < spent)) {
+            self_.in_shown[binding] = true;
+            self_.shown_names.push(binding);
+        }
     }
     set(self_, binding, fact, true);
+}
+// The function returns, so nothing reads the names outside its blocks again.
+// The caller restores the facts.
+fn leaveOuter(self_: Analyzer&) {
+    if !self_.has_outer || self_.function_roots.len == 0 { return; }
+    for at in 0..self_.shown_names.len {
+        let binding = self_.shown_names[at];
+        if self_.home[binding] != self_.function_roots[self_.function_roots.len - 1] { continue; }
+        let fact = carriedOn(self_, self_.facts[binding]);
+        if fact != self_.facts[binding] { set(self_, binding, fact); }
+    }
 }
 // A read of `binding` at `node`, for the dry run.
 fn read(self_: Analyzer&, binding: u32, node: u32) {
@@ -2221,7 +2244,7 @@ recursive fn partShared(self_: const Analyzer&, fact: Fact) -> bool {
     let value = self_.records[fact - first_record];
     for at in 0..value.len {
         let part = self_.entries[value.start + at].fact;
-        if part == none || part == outer || part == deferred || loopLoan(part) || partShared(self_, part) { return true; }
+        if part == none || part == outer || part == outer_shell || part == deferred || loopLoan(part) || partShared(self_, part) { return true; }
     }
     return false;
 }
@@ -2299,24 +2322,28 @@ fn withField(self_: Analyzer&, fact: Fact, symbol: u32, replacement: Fact) -> Fa
     return result;
 }
 // `outer` parts shared for good, for a name that takes the value over.
-fn settle(self_: Analyzer&, fact: Fact) -> Fact { return if self_.has_outer { exchange(self_, fact, outer, none) } else { fact }; }
+fn settle(self_: Analyzer&, fact: Fact) -> Fact { return if self_.has_outer { exchange(self_, fact, none, none) } else { fact }; }
 // What a name outside still shows after an update in a block.
 fn showOutside(self_: Analyzer&, fact: Fact) -> Fact {
     self_.has_outer = true;
-    return exchange(self_, exchange(self_, fact, shell, none), deep, outer);
+    return exchange(self_, fact, outer, outer_shell);
 }
 // `continue` and `break` in a block pass the changed value to the loop, where
 // it takes the place of the name outside the block.
-fn carriedOn(self_: Analyzer&, fact: Fact) -> Fact { return if self_.has_outer { exchange(self_, fact, outer, deep) } else { fact }; }
-recursive fn exchange(self_: Analyzer&, fact: Fact, from: Fact, to: Fact) -> Fact {
-    if fact == from { return to; }
+fn carriedOn(self_: Analyzer&, fact: Fact) -> Fact { return if self_.has_outer { exchange(self_, fact, deep, shell) } else { fact }; }
+// Gives each part of `fact` that is unique, as `outer` or not, the fact `whole`,
+// or `shared` where something may share the elements. With `none` for both,
+// only the `outer` parts change.
+recursive fn exchange(self_: Analyzer&, fact: Fact, whole: Fact, shared: Fact) -> Fact {
+    if fact == outer || (fact == deep && whole != none) { return whole; }
+    if fact == outer_shell || (fact == shell && whole != none) { return shared; }
     if fact < first_record || fact >= spent { return fact; }
     let value = record(self_, fact);
-    let default_ = exchange(self_, value.default_, from, to);
+    let default_ = exchange(self_, value.default_, whole, shared);
     let mark = self_.scratch.len;
     for at in 0..value.len {
         let entry = self_.entries[value.start + at];
-        let part = exchange(self_, entry.fact, from, to);
+        let part = exchange(self_, entry.fact, whole, shared);
         self_.scratch.push(Entry { field: entry.field, fact: part });
     }
     let result = makeRecord(self_, default_, mark);
@@ -2330,8 +2357,9 @@ recursive fn meet(self_: Analyzer&, left: Fact, right: Fact) -> Fact {
     if left == spent || right == spent { return spent; }
     if left == once || right == once { return once; }
     if left == none || right == none || left == deferred || right == deferred { return none; }
-    if left == outer { return exchange(self_, exchange(self_, right, shell, none), deep, outer); }
-    if right == outer { return exchange(self_, exchange(self_, left, shell, none), deep, outer); }
+    if left == outer || left == outer_shell || right == outer || right == outer_shell {
+        return showOutside(self_, meet(self_, carriedOn(self_, left), carriedOn(self_, right)));
+    }
     // A replacement or escape on even one path loses the loan identity.
     if loopLoan(left) || loopLoan(right) { return none; }
     if left < first_record && right < first_record { return min(left, right); }
@@ -2933,7 +2961,7 @@ fn readBase(m: const Module&, cursor: u32) -> u32 {
 recursive fn weaken(self_: Analyzer&, fact: Fact, fields: const u32[:]) -> Fact {
     if fields.len == 0 {
         if fact == deep { return shell; }
-        if fact == outer { return none; }
+        if fact == outer { return outer_shell; }
         if fact == spent { return spent; }
         if fact >= first_record { return none; }
         return fact;
@@ -3263,6 +3291,7 @@ recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
             }
         }
     }
+    if leaves { leaveOuter(self_); }
     var result = visit(self_, m, n.a);
     if self_.result_node == n.a && result.origin != 0 && canTakeRow(self_, m, n.a, result.origin) {
         if !leaves { kill(self_, result.origin); }
@@ -8165,6 +8194,7 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     // other block it may, and then nothing else can take the arrays over.
     let strict_block = blockAround(self_, root.origin, true);
     let any_block = blockAround(self_, root.origin, false);
+    let strict = self_.has_outer && (strict_block >= 0 || (local(self_, root.origin) && self_.loops.len > loopsAround(self_, root.origin)));
     let outside = strict_block >= 0 && keptAfterBlock(self_, root.origin, id, strict_block);
     let shown = any_block >= 0 && self_.in_fork == 0 && keptAfterBlock(self_, root.origin, id + shown_outside, any_block);
     // `self` in the value is the old leaf, which this update replaces: it
@@ -8173,8 +8203,9 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     // down. So `world.items := grown self x` can give the old leaf away.
     if info.self_binding != 0 && local(self_, info.self_binding) {
         var leaf: Fact = none;
+        var element = false;
         if local(self_, root.origin) && self_.facts[root.origin] != spent {
-            leaf = self_.facts[root.origin];
+            leaf = if strict { settle(self_, self_.facts[root.origin]) } else { self_.facts[root.origin] };
             for step in selectors {
                 if step.kind == core::UpdateKind.field {
                     leaf = field(self_, leaf, m.projection(step.projection).field);
@@ -8184,14 +8215,18 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
                     } else if leaf != deep {
                         leaf = none;
                     }
-                } else if leaf != deep {
-                    leaf = none;
+                } else {
+                    element = true;
+                    if leaf != deep && leaf != outer { leaf = none; }
                 }
             }
             if selectors.len == 0 { for projection in m.updatePath(id) { leaf = field(self_, leaf, m.projection(projection).field); } }
         }
         if local(self_, root.origin) { self_.outside[info.self_binding] = self_.outside[root.origin]; }
-        if (outside || shown) && holds(self_, m, m.typeOf(info.value)) { leaf = none; self_.outside[info.self_binding] = true; }
+        // The outer name shows the new element, so the old one is free. An
+        // array in a field it keeps.
+        if element && !outside { leaf = carriedOn(self_, leaf); }
+        else if (outside || shown) && holds(self_, m, m.typeOf(info.value)) { leaf = none; self_.outside[info.self_binding] = true; }
         define(self_, info.self_binding, leaf);
         if self_.in_fork != 0 { setForkTaint(self_, info.self_binding, nodeTaint(self_, m, info.root, 0)); }
     }
@@ -8223,8 +8258,8 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     if local(self_, root.origin) { old = self_.facts[root.origin]; }
     if old == deferred && selectors.len != 0 && selectors[0].kind == core::UpdateKind.index &&
         deferredInput(m, info.root) != 0 { old = deep; }
-    if self_.has_outer && (strict_block >= 0 || self_.loops.len > loopsAround(self_, root.origin)) { old = settle(self_, old); }
-    if local(self_, root.origin) && local(self_, successor) && (outside || shown || self_.outside[root.origin]) { self_.outside[successor] = true; }
+    if strict { old = settle(self_, old); }
+    if local(self_, root.origin) && local(self_, successor) && (outside || self_.outside[root.origin] || (shown && (through_storage || replacement != none))) { self_.outside[successor] = true; }
     let mark = self_.fields.len;
     if reflective && partSpent(self_, old) {
         rejectSubject(self_, m, id, core::Code.spent_value, root.origin);
@@ -8310,7 +8345,7 @@ fn accepts(self_: Analyzer&, m: const Module&, fact: Fact, selectors: const Upda
             if current >= first_record && current < spent { current = deep; }
             else if current != deep { current = none; }
         } else {
-            if (!unique(current) && current != outer) || isNonUniqueStorage(m, step.source_type) { return false; }
+            if (!unique(current) && current != outer && current != outer_shell) || isNonUniqueStorage(m, step.source_type) { return false; }
             if current != deep && current != outer { current = none; }
         }
     }
