@@ -29,6 +29,9 @@ struct Parameters {
     stores_once: u32 = 0,
     unstored_inputs: u32 = 0,
     tag_guard_ctor: u32 = 0xffffffff,
-    tag_guard_truth: bool = false
+    tag_guard_truth: bool = false,
+    const_u64_valid: bool = false,
+    const_u64_value: u64 = 0,
+    const_arr_len: u32 = 0xffffffff
 }
 fn withOwnership(self_: Parameters, previous: Parameters) -> Parameters { return previous; }

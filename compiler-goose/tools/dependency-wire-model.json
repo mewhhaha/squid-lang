@@ -2367,6 +2367,21 @@
           "tag_guard_truth",
           "bool",
           "tag_guard_truth"
+        ],
+        [
+          "const_u64_valid",
+          "bool",
+          "const_u64_valid"
+        ],
+        [
+          "const_u64_value",
+          "u64",
+          "const_u64_value"
+        ],
+        [
+          "const_arr_len",
+          "u32",
+          "const_arr_len"
         ]
       ],
       "unwired": []

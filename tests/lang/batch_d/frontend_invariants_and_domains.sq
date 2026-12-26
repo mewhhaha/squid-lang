@@ -1,0 +1,180 @@
+import * as test from "std/test"
+
+const N: U32 = 8u32
+const WEIGHTS = #[10u32, 20u32, 30u32, 40u32]
+
+// 1. Generalized minimum-length array syntax `#[N..; T]` and `#[WEIGHTS.length..; T]`.
+pub func min_const_array (xs: #[N..; U32]) -> (ys: #[WEIGHTS.length..; U32]): U32 =>
+  return xs[0] + xs[7] + ys[0] + ys[3]
+
+pub func fixed_const_len_array (xs: #[WEIGHTS.length; U32]): U32 =>
+  return xs[0] + xs[1] + xs[2] + xs[3]
+
+// 2. `@[invariant]` with named constants, `.length` constants, generic collection fields,
+//    power-of-two checks, and element-bound `.all` quantifiers!
+@[invariant(items.length >= WEIGHTS.length and items.length <= N)]
+type BoundedChunk is data = $BoundedChunk { items: #[U32] }
+
+pub func read_bounded_chunk (c: BoundedChunk): U32 =>
+  return c.items[0] + c.items[3]
+
+@[invariant(heads.length == width * height and points.length >= 1)]
+type GenericGrid p is data = $GenericGrid { width: U32, height: U32, heads: #[U32], points: p }
+
+pub func read_generic_grid (g: GenericGrid #[F32]): F32 =>
+  return g.points[0]
+
+@[invariant(cap > 0 and (cap & (cap - 1)) == 0 and buf.length == cap)]
+type Pow2Table is data = $Pow2Table { cap: U32, buf: #[U32] }
+
+pub func probe_pow2 (t: Pow2Table) -> (h: U32): U32 =>
+  let mask = t.cap - 1
+  return t.buf[h & mask]
+
+@[invariant(indices.all (func i => i < table.length))]
+type IndexedTable is data = $IndexedTable { indices: #[U32], table: #[F32] }
+
+@[invariant(indices.all (< count) and values.length >= count)]
+type IndexedSection is data = $IndexedSection { count: U32, indices: #[U32], values: #[F32] }
+
+pub func sum_indexed_direct (t: IndexedTable): F32 =>
+  let total = 0.0
+  for k in 0u32..t.indices.length:
+    total := self + t.table[t.indices[k]]
+  return total
+
+pub func sum_indexed_destructured (t: IndexedTable): F32 =>
+  let $IndexedTable { indices, table } = t
+  let total = 0.0
+  for idx in indices:
+    total := self + table[idx]
+  return total
+
+pub func sum_indexed_section (s: IndexedSection): F32 =>
+  let total = 0.0
+  for k in 0u32..s.indices.length:
+    total := self + s.values[s.indices[k]]
+  return total
+
+// 3. Uniqueness improvements:
+//    a) `@array.generate` recovers ownership of captured read-only local array.
+pub func generate_keeps_owner (xs: own #[U32]): #[U32] =>
+  let doubled = @array.generate xs.length (func i => xs[i] * 2u32)
+  // `xs` is still uniquely owned and can be mutated in place after `@array.generate`!
+  for i in 0u32..xs.length:
+    xs[i] := self + doubled[i]
+  return xs
+
+//    b) Loop-exit `own` move and `@freeze` on an outer owned binding when leaving the function.
+func consume_sum (arr: own #[U32]): U32 =>
+  arr := self.push 1u32
+  let s = 0u32
+  for x in arr:
+    s := self + x
+  return s
+
+pub func loop_exit_own_move (limit: U32): U32 =>
+  let buf: #[U32] = #[10u32, 20u32]
+  for i in 0u32..limit:
+    if i == 2u32:
+      return consume_sum buf
+  return buf.length
+
+pub func loop_exit_freeze (limit: U32): U32 =>
+  let buf: #[U32] = #[3u32, 4u32]
+  for i in 0u32..limit:
+    if i == 1u32:
+      let frozen = @freeze buf
+      return frozen.length
+  return buf.length
+
+//    c) Destructuring a partially-owned record preserves ownership of its owned field.
+type PairState is data = $PairState { owned_buf: #[U32], shared_buf: #[U32] }
+
+pub func destructure_partial_record (shared_in: #[U32]): U32 =>
+  let st = $PairState { owned_buf: #[1u32, 2u32], shared_buf: shared_in }
+  let $PairState { owned_buf, shared_buf } = st
+  if owned_buf.length > 0u32:
+    owned_buf[0] := 99u32
+    return owned_buf[0] + shared_buf.length
+  return shared_buf.length
+
+// 4. Integer domain inference:
+//    a) `for i in lo..hi:` with `evalExprInterval` upper bound.
+pub func narrowed_masked_loop (x: U32): U32 =>
+  let acc = 0u32
+  for i in 0u32..(x & 7u32):
+    let slot: 0..=6 = i
+    acc := self + slot
+  return acc
+
+//    b) Single-assignment `let` interval forwarding + signed `add`/`sub`/`mul`/`min`/`max`/`if`.
+pub func narrowed_let_and_signed (x: U32) -> (flag: Bool): I32 =>
+  let masked = x & 3u32
+  let lane: 0..=3 = masked
+  let a: -4..=4 = if flag then -2i32 else 3i32
+  let b: -2..=2 = if flag then 1i32 else -1i32
+  let sum: -6..=6 = a + b
+  let diff: -6..=6 = a - b
+  let prod: -8..=8 = a * b
+  let lo: -6..=6 = min sum diff
+  return lo + prod + U32.to_i32 lane
+
+// Soundness traps!
+func bad_pow2 (c: U32): U32 =>
+  let t = $Pow2Table { cap: c, buf: Array.create c 0u32 }
+  return t.cap
+
+func bad_indexed_ctor (bad_idx: U32): U32 =>
+  let t = $IndexedTable { indices: #[0u32, bad_idx], table: #[1.0, 2.0] }
+  return t.indices.length
+
+func bad_indexed_element_write (bad_idx: U32): F32 =>
+  let t = $IndexedTable { indices: #[0u32, 1u32], table: #[1.0, 2.0] }
+  if t.indices.length > 1u32:
+    t.indices[1] := bad_idx
+  return sum_indexed_direct t
+
+func bad_bounded_const (n: U32): U32 =>
+  let c = $BoundedChunk { items: Array.create n 1u32 }
+  return c.items.length
+
+@[test.suite]
+test "frontend invariants, const lengths, uniqueness fixes, and domain narrowing":
+  use test.holds "min const arrays" (min_const_array #[1, 2, 3, 4, 5, 6, 7, 8, 9] #[10, 20, 30, 40] == 59u32)
+  use test.holds "fixed const len array" (fixed_const_len_array #[1, 2, 3, 4] == 10u32)
+
+  let bc = $BoundedChunk { items: #[5u32, 6u32, 7u32, 8u32] }
+  use test.holds "bounded const invariant" (read_bounded_chunk bc == 13u32)
+
+  let gg = $GenericGrid { width: 2u32, height: 2u32, heads: #[0, 1, 2, 3], points: #[42.0] }
+  use test.holds "generic grid invariant" (read_generic_grid gg == 42.0)
+
+  let p2 = $Pow2Table { cap: 4u32, buf: #[10u32, 20u32, 30u32, 40u32] }
+  use test.holds "pow2 invariant probe" (probe_pow2 p2 7u32 == 40u32)
+
+  let it = $IndexedTable { indices: #[1u32, 0u32, 2u32], table: #[1.5, 2.5, 3.5] }
+  use test.holds "indexed direct sum" (sum_indexed_direct it == 7.5)
+  use test.holds "indexed destructured sum" (sum_indexed_destructured it == 7.5)
+
+  let isec = $IndexedSection { count: 2u32, indices: #[1u32, 0u32], values: #[10.0, 20.0, 30.0] }
+  use test.holds "indexed section sum" (sum_indexed_section isec == 30.0)
+
+  let gen = generate_keeps_owner #[1u32, 2u32, 3u32]
+  use test.holds "generate keeps owner len" (gen.length == 3u32)
+  if gen.length == 3u32:
+    use test.holds "generate keeps owner val" (gen[0] == 3u32 and gen[1] == 6u32 and gen[2] == 9u32)
+
+  use test.holds "loop exit own move taken" (loop_exit_own_move 5u32 == 31u32)
+  use test.holds "loop exit own move skipped" (loop_exit_own_move 1u32 == 2u32)
+  use test.holds "loop exit freeze taken" (loop_exit_freeze 5u32 == 2u32)
+  use test.holds "partial record destructure" (destructure_partial_record #[7u32, 8u32] == 101u32)
+
+  use test.holds "narrowed masked loop" (narrowed_masked_loop 13u32 == 10u32)
+  use test.holds "narrowed let + signed true" (narrowed_let_and_signed 3u32 true == -2i32)
+  use test.holds "narrowed let + signed false" (narrowed_let_and_signed 2u32 false == 1i32)
+
+test expect_trap "pow2 invariant traps on non-pow2" => bad_pow2 6u32
+test expect_trap "indexed .all invariant traps on OOB ctor" => bad_indexed_ctor 5u32
+test expect_trap "indexed .all invariant traps on OOB element write" => bad_indexed_element_write 99u32
+test expect_trap "const-bounded invariant traps when too short" => bad_bounded_const 2u32

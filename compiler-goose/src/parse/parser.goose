@@ -793,7 +793,7 @@ recursive fn parse_type_length_atom(p: Parser&,source: const u8[:],tokens: const
   return res;
  }
  if lt.tag==t_identifier || lt.tag==t_type_identifier {
-  let res: Id = add(p,tokens,a_type_name,identifier(p,source,tokens),0,0,lt.start);
+  let res: Id = add(p,tokens,a_type_name,qualified(p,source,tokens),0,0,lt.start);
   p.depth--;
   return res;
  }
@@ -885,15 +885,10 @@ recursive fn type_atom(p: Parser&,source: const u8[:],tokens: const Token[:]) ->
     } else {
      let __cleanup_result_len_0: Id = fail(p,tokens,c_expected_type); { p.depth--; } return __cleanup_result_len_0;
     }
-   } else if at(p,tokens,t_integer) && peek(p,tokens,1)==t_dot_dot && peek(p,tokens,2)==t_semicolon {
-    let lt=current(p,tokens);
-    advance(p,tokens); advance(p,tokens);
-    is_min_length=true;
-    let len_name=str("@storage.Len.",text(source,lt));
-    len_node=add(p,tokens,a_type_name,intern(p,tokens,len_name),0,0,lt.start);
    } else {
     len_node=parse_type_length_expr(p,source,tokens);
     if p.failure!=Error.none { { p.depth--; } return len_node; }
+    if eat(p,tokens,t_dot_dot) { is_min_length=true; }
    }
    expect(p,tokens,t_semicolon);
   }

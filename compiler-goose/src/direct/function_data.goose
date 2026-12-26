@@ -1020,10 +1020,18 @@ recursive fn updateAt(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> Va
     let m .= g.units[f.unit - 1];
     let selectors = m.updateSelectors(id);
     let path = m.updatePath(id);
-    if at + 1 != max(selectors.len, path.len) || invariantOwner(g, updated.ty).unit == 0 { return updated, Error.none; }
+    let steps = max(selectors.len, path.len);
+    if at >= steps { return updated, Error.none; }
+    let found_owner = invariantOwner(g, updated.ty);
+    if found_owner.unit == 0 { return updated, Error.none; }
     var step = default<core::UpdateStep>();
     if selectors.len != 0 { step = selectors[at]; } else { step.projection = path[at]; }
-    let checked = checkUpdatedField(g, f, id, updated, step);
+    if at + 1 != steps {
+        if step.kind == core::UpdateKind.index { return updated, Error.none; }
+        let name, named = updateFieldName(g, f, m, step);
+        if !named || !readsElements(g, found_owner, every_field, name) { return updated, Error.none; }
+    }
+    let checked = checkUpdatedField(g, f, id, updated, step, at + 1 != steps);
     if checked != Error.none { return neverVal(), checked; }
     return updated, Error.none;
 }
@@ -1515,10 +1523,21 @@ fn checkInvariants(
     for inv in du.invariants {
         if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
         if name != every_field && !readsField(g, du, core_rec, inv, name, keeps_length) { continue; }
-        let e_lhs = emitInvariantTermI64(g, f, du, core_rec, fields, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
-        if e_lhs != Error.none { return e_lhs; }
-        let lhs_loc = local(g, f, VT_i64);
-        lset(g, lhs_loc);
+        if inv.cmp_op == 7 {
+            let e_lhs = emitInvariantTermI64(g, f, du, core_rec, fields, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
+            if e_lhs != Error.none { return e_lhs; }
+            let lhs_loc = local(g, f, VT_i64);
+            lset(g, lhs_loc);
+            lget(g, lhs_loc);
+            lget(g, lhs_loc);
+            i64Const(g, 1);
+            if inv.rhs1_const == 1 { op(g, OP_i64_add); } else { op(g, OP_i64_sub); }
+            op(g, OP_i64_and);
+            i64Const(g, 0);
+            op(g, OP_i64_ne);
+            rejectValue(g, f, id, failed);
+            continue;
+        }
         let e_r1 = emitInvariantTermI64(g, f, du, core_rec, fields, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, id);
         if e_r1 != Error.none { return e_r1; }
         let r1_loc = local(g, f, VT_i64);
@@ -1556,6 +1575,47 @@ fn checkInvariants(
             rhs_loc = local(g, f, VT_i64);
             lset(g, rhs_loc);
         }
+        if inv.cmp_op == 8 || inv.cmp_op == 9 {
+            let sym = du.types.recordField(core_rec, inv.lhs_slot).name;
+            let fname, has_fn = g.types.fieldNameOf(du, sym, true);
+            if !has_fn { return g.fail(g.units[f.unit - 1], id, "invariant field spelling missing"); }
+            let pos = g.types.findField(fields.ty, fname);
+            if pos < 0 { return g.fail(g.units[f.unit - 1], id, "invariant field missing on payload"); }
+            let col_val, ferr = recordField(g, f, fields, pos, id);
+            if ferr != Error.none { return ferr; }
+            let len_loc, lerr = lengthOf(g, f, col_val, id);
+            if lerr != Error.none { return lerr; }
+            let idx_loc = local32(g, f);
+            i32Const(g, 0);
+            lset(g, idx_loc);
+            let done_b = open(g, f, OP_block);
+            let loop_b = open(g, f, OP_loop);
+            lget(g, idx_loc);
+            lget(g, len_loc);
+            op(g, OP_i32_ge_u);
+            br(g, f, OP_br_if, done_b);
+            let elem_val, rerr = readElement(g, f, col_val, idx_loc, id, 0, false, true);
+            if rerr != Error.none { return rerr; }
+            let eloc, serr = scalarLocal(g, f, elem_val, id);
+            if serr != Error.none { return serr; }
+            lget(g, eloc);
+            op(g, OP_i64_extend_i32_u);
+            lget(g, rhs_loc);
+            if inv.cmp_op == 8 { op(g, OP_i64_ge_u); } else { op(g, OP_i64_gt_u); }
+            rejectValue(g, f, id, failed);
+            lget(g, idx_loc);
+            i32Const(g, 1);
+            op(g, OP_i32_add);
+            lset(g, idx_loc);
+            br(g, f, OP_br, loop_b);
+            close(g, f);
+            close(g, f);
+            continue;
+        }
+        let e_lhs = emitInvariantTermI64(g, f, du, core_rec, fields, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
+        if e_lhs != Error.none { return e_lhs; }
+        let lhs_loc = local(g, f, VT_i64);
+        lset(g, lhs_loc);
         lget(g, lhs_loc);
         lget(g, rhs_loc);
         if inv.cmp_op == 1 { op(g, OP_i64_eq); }
@@ -1571,15 +1631,15 @@ fn checkInvariants(
 }
 
 // Checks `value` again after its field `step` changed.
-fn checkUpdatedField(g: Generator&, f: Fn&, id: u32, value: Val, step: core::UpdateStep) -> Error {
+fn checkUpdatedField(g: Generator&, f: Fn&, id: u32, value: Val, step: core::UpdateStep, nested_element: bool = false) -> Error {
     if step.kind == core::UpdateKind.index || invariantOwner(g, value.ty).unit == 0 { return Error.none; }
     let m .= g.units[f.unit - 1];
     let name, named = updateFieldName(g, f, m, step);
     if !named { return Error.none; }
     let info = m.updateInfo(id);
     let change = m.node(info.value);
-    let keeps_length = change.tag == core::Tag.storage && change.c == ops::opCode(ops::Op.swap) &&
-        info.self_binding != 0 && localRef(m, m.children(info.value)[0]) == info.self_binding;
+    let keeps_length = nested_element || (change.tag == core::Tag.storage && change.c == ops::opCode(ops::Op.swap) &&
+        info.self_binding != 0 && localRef(m, m.children(info.value)[0]) == info.self_binding);
     let cases, error = g.types.variants(value.ty);
     if error != Error.none { return g.typeFailure(m, id); }
     if cases.len == 1 {
@@ -1611,7 +1671,20 @@ fn checkUpdatedField(g: Generator&, f: Fn&, id: u32, value: Val, step: core::Upd
 fn refuseResize(g: Generator&, m: const Module&, id: u32) -> Error {
     return g.failCode(m, id, squid_check_diagnostic_code::Code.aliased_update, "This would change the length of a field that an `@[invariant(...)]` reads. Take the value apart, change its fields and build it again");
 }
-// Whether an invariant of constructor `tag` reads the length of a field, or of
+// Whether an invariant of constructor `tag` reads element values (`.all`) of `name`.
+fn readsElements(g: Generator&, found: InvariantOwner, tag: u32, name: u32) -> bool {
+    let owner .= g.units[found.unit - 1];
+    let constructors = owner.nominalConstructors(found.nominal);
+    for inv in owner.invariants {
+        if inv.nominal_index != found.nominal || (tag != every_field && inv.ctor_tag != tag) { continue; }
+        if inv.cmp_op != 8 && inv.cmp_op != 9 { continue; }
+        if name == every_field { return true; }
+        let record = owner.types.node(owner.constructor(constructors[inv.ctor_tag]).payload);
+        if record.tag == types::Tag.record && readsSlot(g, owner, record, inv.lhs_slot, false, name, false) { return true; }
+    }
+    return false;
+}
+// Whether an invariant of constructor `tag` reads the length (or elements) of a field, or of
 // the field `name`.
 fn readsLength(g: Generator&, found: InvariantOwner, tag: u32, name: u32) -> bool {
     let owner .= g.units[found.unit - 1];
@@ -1619,7 +1692,7 @@ fn readsLength(g: Generator&, found: InvariantOwner, tag: u32, name: u32) -> boo
     for inv in owner.invariants {
         if inv.nominal_index != found.nominal || (tag != every_field && inv.ctor_tag != tag) { continue; }
         if name == every_field {
-            if inv.lhs_is_len || inv.rhs1_is_len || inv.rhs2_is_len { return true; }
+            if inv.lhs_is_len || inv.rhs1_is_len || inv.rhs2_is_len || inv.cmp_op == 8 || inv.cmp_op == 9 { return true; }
             continue;
         }
         let record = owner.types.node(owner.constructor(constructors[inv.ctor_tag]).payload);

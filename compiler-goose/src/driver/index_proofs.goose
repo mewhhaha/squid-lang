@@ -6913,6 +6913,28 @@ fn emitPatternInvariantFacts(units: const Module[:], m: const Module&, def_u: u3
     }
 }
 
+// Helper: whether `expr` reads an element of the collection in `(binding_opt, base_node_opt, slot)`.
+fn readsElementFromInvSlot(units: const Module[:], m: const Module&, definitions: const u32[:], expr: u32, binding_opt: u32, base_node_opt: u32, du: const Module&, def_nom: u32, ctor_tag: u32, slot: u32, facts: const Fact[:]) -> bool {
+    if expr == 0 || slot == 0xffffffff { return false; }
+    let src = origin(m, definitions, expr);
+    let arr_node, _ = readOperands(m, src);
+    if arr_node != 0 {
+        if matchesInvSlotNode(units, m, definitions, arr_node, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, false) {
+            return true;
+        }
+    }
+    let esrc = elementSource(m, definitions, expr, facts);
+    if esrc != 0 {
+        if binding_opt != 0 && esrc == binding_opt { return true; }
+        if base_node_opt != 0 && (esrc as i64) < definitions.len && definitions[esrc] != 0 {
+            if matchesInvSlotNode(units, m, definitions, definitions[esrc], 0, base_node_opt, du, def_nom, ctor_tag, slot, false) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn invariantFieldInterval(units: const Module[:], m: const Module&, base_node: u32, projection: core::Projection, is_len: bool, current: Interval) -> Interval {
     let def_u, def_nom = findNominalDefByType(units, m, m.typeOf(base_node));
     if def_u == 0 { return current; }
@@ -7017,6 +7039,20 @@ fn ltInvSlot(units: const Module[:], m: const Module&, definitions: const u32[:]
                 if finv.rhs_op == 0 && !finv.lhs_is_len && !finv.rhs1_is_len && f.inv_lhs_b != 0 && f.inv_rhs1_b != 0 {
                     if finv.cmp_op == 3 && eb != 0 && eb == f.inv_lhs_b && binding_opt != 0 && f.inv_rhs1_b == binding_opt { return true; }
                     if finv.cmp_op == 5 && eb != 0 && eb == f.inv_rhs1_b && binding_opt != 0 && f.inv_lhs_b == binding_opt { return true; }
+                    if finv.cmp_op == 8 && binding_opt != 0 && f.inv_rhs1_b == binding_opt &&
+                        readsElementFromInvSlot(units, m, definitions, expr, f.inv_lhs_b, 0, fdu, finv.nominal_index, finv.ctor_tag, finv.lhs_slot, facts) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    if !is_len && base_node_opt != 0 {
+        for finv in du.invariants {
+            if finv.nominal_index != def_nom || finv.ctor_tag != ctor_tag { continue; }
+            if finv.cmp_op == 8 && finv.rhs_op == 0 && !finv.rhs1_is_len && finv.rhs1_slot == slot && finv.lhs_slot != 0xffffffff {
+                if readsElementFromInvSlot(units, m, definitions, expr, 0, base_node_opt, du, def_nom, ctor_tag, finv.lhs_slot, facts) {
+                    return true;
                 }
             }
         }
@@ -7114,12 +7150,21 @@ fn checkInvProvesIndex(units: const Module[:], m: const Module&, definitions: co
     if inv.rhs_op == 0 && owner_is_r1 && !inv.lhs_is_len && inv.lhs_slot != 0xffffffff && inv.cmp_op == 3 {
         if leInvSlot(units, m, definitions, index, b_lhs, base_node, du, def_nom, ctor_tag, inv.lhs_slot, facts) { return true; }
     }
-    // Case B: `arr.length >= s` / `== s` (or `s <= arr.length`) => any `index < s` (or `x % s` with `s >= 1`) is in bounds!
+    // Case B: `arr.length >= s` / `== s` (or `s <= arr.length`) => any `index < s`, `x % s` (`s >= 1`), or `x & (s - 1)` (`s >= 1`) is in bounds!
     if inv.rhs_op == 0 && owner_is_lhs && !inv.rhs1_is_len && inv.rhs1_slot != 0xffffffff && (inv.cmp_op == 1 || inv.cmp_op == 5 || inv.cmp_op == 6) {
         if ltInvSlot(units, m, definitions, index, b_r1, base_node, du, def_nom, ctor_tag, inv.rhs1_slot, facts) { return true; }
         if idx_op == core::Op.rem && matchesInvSlotNode(units, m, definitions, idx_n.b, b_r1, base_node, du, def_nom, ctor_tag, inv.rhs1_slot) {
             var br: i64 = 64;
             if numberRange(units, m, definitions, idx_n.b, facts, [], br).lo >= 1 { return true; }
+        }
+        if idx_op == core::Op.bit_and {
+            for side in [idx_n.a, idx_n.b] {
+                let sb, sc, ok_s = matchSubConst(units, m, definitions, side, facts);
+                if ok_s && sc >= 1 && matchesInvSlotNode(units, m, definitions, sb, b_r1, base_node, du, def_nom, ctor_tag, inv.rhs1_slot) {
+                    var br: i64 = 64;
+                    if numberRange(units, m, definitions, sb, facts, [], br).lo >= (sc as u64) { return true; }
+                }
+            }
         }
     }
     if inv.rhs_op == 0 && owner_is_r1 && !inv.lhs_is_len && inv.lhs_slot != 0xffffffff && (inv.cmp_op == 1 || inv.cmp_op == 3 || inv.cmp_op == 4) {
@@ -7127,6 +7172,15 @@ fn checkInvProvesIndex(units: const Module[:], m: const Module&, definitions: co
         if idx_op == core::Op.rem && matchesInvSlotNode(units, m, definitions, idx_n.b, b_lhs, base_node, du, def_nom, ctor_tag, inv.lhs_slot) {
             var br: i64 = 64;
             if numberRange(units, m, definitions, idx_n.b, facts, [], br).lo >= 1 { return true; }
+        }
+        if idx_op == core::Op.bit_and {
+            for side in [idx_n.a, idx_n.b] {
+                let sb, sc, ok_s = matchSubConst(units, m, definitions, side, facts);
+                if ok_s && sc >= 1 && matchesInvSlotNode(units, m, definitions, sb, b_lhs, base_node, du, def_nom, ctor_tag, inv.lhs_slot) {
+                    var br: i64 = 64;
+                    if numberRange(units, m, definitions, sb, facts, [], br).lo >= (sc as u64) { return true; }
+                }
+            }
         }
     }
     // Case C: `a.length == b.length` / `a.length >= b.length` on direct projections (`base.a[i]` when `i < base.b.length`)
@@ -7297,6 +7351,12 @@ fn checkInvProvesIndex(units: const Module[:], m: const Module&, definitions: co
                 ltInvSlot(units, m, definitions, idx_n.a, b_r1, base_node, du, def_nom, ctor_tag, inv.rhs1_slot, facts) {
                 return true;
             }
+        }
+    }
+    // Case H: Element-bound quantifier `indices.all (\i => i < table.length)` (cmp_op == 8)
+    if inv.cmp_op == 8 && inv.rhs_op == 0 && owner_is_r1 && inv.rhs1_is_len && inv.lhs_slot != 0xffffffff {
+        if readsElementFromInvSlot(units, m, definitions, index, b_lhs, base_node, du, def_nom, ctor_tag, inv.lhs_slot, facts) {
+            return true;
         }
     }
     return false;
@@ -7537,6 +7597,75 @@ fn arrayFillOrGenLenArg(m: const Module&, definitions: const u32[:], nid: u32) -
 
 // Returns: `1` = statically proven true, `0` = needs runtime check, `-1` = statically impossible.
 fn proveInvariantAtom(units: const Module[:], m: const Module&, definitions: const u32[:], inv: core::Invariant, slot_nodes: const u32[:], facts: const Fact[:]) -> i32 {
+    let ln: u32 = if inv.lhs_slot < 64 { slot_nodes[inv.lhs_slot] } else { 0 };
+    let r1n: u32 = if inv.rhs1_slot < 64 { slot_nodes[inv.rhs1_slot] } else { 0 };
+    let r2n: u32 = if inv.rhs2_slot < 64 { slot_nodes[inv.rhs2_slot] } else { 0 };
+    if inv.cmp_op == 7 {
+        let lhs_iv, ok_l = evalInvTermInterval(units, m, definitions, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, slot_nodes, facts);
+        if ok_l && lhs_iv.lo == lhs_iv.hi {
+            let v = lhs_iv.lo;
+            if inv.rhs1_const == 1 { return if ((v + 1) & v) == 0 { 1 } else { -1 }; }
+            return if (v & (v - 1)) == 0 { 1 } else { -1 };
+        }
+        if ln != 0 && !inv.lhs_is_len {
+            let src = origin(m, definitions, ln);
+            let sn = m.node(src);
+            if inv.rhs1_const == 0 && sn.ty == types::u32_type && scalarOperator(units, m, sn) == core::Op.shift_left {
+                let c1, ok1 = sameConstU32(m, definitions, sn.a);
+                if ok1 && c1 == 1 { return 1; }
+            }
+            if inv.rhs1_const == 1 {
+                let sb, sc, is_sub = matchSubConst(units, m, definitions, ln, facts);
+                if is_sub && sc == 1 {
+                    let sbn = m.node(origin(m, definitions, sb));
+                    if sbn.ty == types::u32_type && scalarOperator(units, m, sbn) == core::Op.shift_left {
+                        let c1, ok1 = sameConstU32(m, definitions, sbn.a);
+                        if ok1 && c1 == 1 { return 1; }
+                    }
+                }
+            }
+        }
+    } else if inv.cmp_op == 8 || inv.cmp_op == 9 {
+        if ln != 0 {
+            var bud: i64 = 128;
+            let len_iv = lengthRange(units, m, definitions, ln, facts, bud);
+            if len_iv.hi == 0 { return 1; }
+            let r1_iv, ok_r1 = evalInvTermInterval(units, m, definitions, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, slot_nodes, facts);
+            if ok_r1 {
+                var rhs_iv = r1_iv;
+                var rhs_ok = true;
+                if inv.rhs_op != 0 {
+                    let r2_iv, ok_r2 = evalInvTermInterval(units, m, definitions, inv.rhs2_slot, inv.rhs2_is_len, inv.rhs2_const, slot_nodes, facts);
+                    if !ok_r2 { rhs_ok = false; }
+                    else if inv.rhs_op == 1 { rhs_iv = Interval { r1_iv.lo + r2_iv.lo, r1_iv.hi + r2_iv.hi }; }
+                    else if inv.rhs_op == 2 {
+                        if r1_iv.lo < r2_iv.hi { rhs_ok = false; }
+                        else { rhs_iv = Interval { r1_iv.lo - r2_iv.hi, r1_iv.hi - r2_iv.lo }; }
+                    } else if inv.rhs_op == 3 { rhs_iv = Interval { r1_iv.lo * r2_iv.lo, r1_iv.hi * r2_iv.hi }; }
+                    else if inv.rhs_op == 4 { rhs_iv = Interval { (r1_iv.lo + r2_iv.lo) >> (inv.rhs2_shift as u64), (r1_iv.hi + r2_iv.hi) >> (inv.rhs2_shift as u64) }; }
+                }
+                let src = origin(m, definitions, ln);
+                let sn = m.node(src);
+                if rhs_ok && sn.tag == core::Tag.array_op && m.arrayOperation(src) == collections::Op.fill && m.children(src).len >= 2 {
+                    var vb: i64 = 64;
+                    let val_iv = numberRange(units, m, definitions, m.children(src)[1], facts, [], vb);
+                    if inv.cmp_op == 8 && val_iv.hi < rhs_iv.lo { return 1; }
+                    if inv.cmp_op == 9 && val_iv.hi <= rhs_iv.lo { return 1; }
+                }
+            }
+            let lb = local(m, ln);
+            if inv.cmp_op == 8 && inv.rhs_op == 0 && lb != 0 && r1n != 0 {
+                if inv.rhs1_is_len && validatedIndices(units, m, definitions, r1n, lb, 1, facts) { return 1; }
+                if !inv.rhs1_is_len {
+                    for &ef in facts {
+                        if ef.element_source == lb && ef.element_limit != 0 && sameTerm(units, m, definitions, ef.element_limit, r1n) {
+                            return 1;
+                        }
+                    }
+                }
+            }
+        }
+    } else {
     let lhs_iv, ok_l = evalInvTermInterval(units, m, definitions, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, slot_nodes, facts);
     let r1_iv, ok_r1 = evalInvTermInterval(units, m, definitions, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, slot_nodes, facts);
     if !ok_l || !ok_r1 { return 0; }
@@ -7582,9 +7711,6 @@ fn proveInvariantAtom(units: const Module[:], m: const Module&, definitions: con
         }
     }
     // 2. Symbolic / relational proofs when exact intervals are open!
-    let ln: u32 = if inv.lhs_slot < 64 { slot_nodes[inv.lhs_slot] } else { 0 };
-    let r1n: u32 = if inv.rhs1_slot < 64 { slot_nodes[inv.rhs1_slot] } else { 0 };
-    let r2n: u32 = if inv.rhs2_slot < 64 { slot_nodes[inv.rhs2_slot] } else { 0 };
     if inv.rhs_op == 0 && ln != 0 && r1n != 0 {
         if inv.lhs_is_len && inv.rhs1_is_len {
             let lb = local(m, ln);
@@ -7696,6 +7822,7 @@ fn proveInvariantAtom(units: const Module[:], m: const Module&, definitions: con
                 }
             }
         }
+    }
     }
     // Preserved invariant from destructured parent: if all involved slots match an active `inv_*` fact with the same invariant!
     var fi: i64 = facts.len;

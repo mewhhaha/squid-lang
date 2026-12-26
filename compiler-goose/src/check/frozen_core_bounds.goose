@@ -247,7 +247,7 @@ fn executableCatalogs(self_: Bounds) -> Error {
         { let propagated_error = index(nominal.constructors.len,value.ctor_tag); if propagated_error != Error.none { return propagated_error; } }
         let ctor=m.constructors[m.extra[nominal.constructors.start+value.ctor_tag]];
         let rec=m.types.nodes[ctor.payload];
-        { let propagated_error = require(rec.tag == types::Tag.record && value.cmp_op >= 1 && value.cmp_op <= 6 && value.rhs_op <= 4 && value.rhs2_shift <= 31); if propagated_error != Error.none { return propagated_error; } }
+        { let propagated_error = require(rec.tag == types::Tag.record && value.cmp_op >= 1 && value.cmp_op <= 9 && value.rhs_op <= 4 && value.rhs2_shift <= 31); if propagated_error != Error.none { return propagated_error; } }
         if value.lhs_slot != 0xffffffff { { let propagated_error = require(value.lhs_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }
         if value.rhs1_slot != 0xffffffff { { let propagated_error = require(value.rhs1_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }
         if value.rhs2_slot != 0xffffffff { { let propagated_error = require(value.rhs2_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }

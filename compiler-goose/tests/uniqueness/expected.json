@@ -390,14 +390,7 @@
    "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
   ]
  ],
- "c19_generate_capture": [
-  [
-   "aliased_update",
-   458,
-   470,
-   "This := writes through storage that something else may still observe; take values.copy first to keep the old value, or end earlier borrows before updating"
-  ]
- ],
+ "c19_generate_capture": [],
  "c20_fill_shared_scalar": [
   [
    "aliased_update",

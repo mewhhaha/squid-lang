@@ -1189,9 +1189,15 @@ fn stageInvariantsHold(g: Generator&, s: const Stage&, unit: u32, decl: u32, tag
         let value = s.parts.items[start].value;
         if value.ty != stage_aggregate || s.aggregates.items[value.bits].kind != core::Tag.record { return false; }
         let payload = s.aggregates.items[value.bits];
-        let left, left_known = stageInvariantTerm(g, s, owner, record, payload, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const);
+        if inv.cmp_op == 7 {
+            let left, left_known = stageInvariantTerm(g, s, owner, record, payload, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const);
+            if !left_known { return false; }
+            let ok = if inv.rhs1_const == 1 { ((left + 1) & left) == 0 } else { (left & (left - 1)) == 0 };
+            if !ok { return false; }
+            continue;
+        }
         let first, first_known = stageInvariantTerm(g, s, owner, record, payload, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const);
-        if !left_known || !first_known { return false; }
+        if !first_known { return false; }
         var right = first;
         if inv.rhs_op != 0 {
             let second, known = stageInvariantTerm(g, s, owner, record, payload, inv.rhs2_slot, inv.rhs2_is_len, inv.rhs2_const);
@@ -1203,6 +1209,31 @@ fn stageInvariantsHold(g: Generator&, s: const Stage&, unit: u32, decl: u32, tag
                 _ => { right = (first + second) >> inv.rhs2_shift; },
             }
         }
+        if inv.cmp_op == 8 || inv.cmp_op == 9 {
+            let name, named = g.types.fieldNameOf(owner, owner.types.recordField(record, inv.lhs_slot).name, true);
+            if !named { return false; }
+            var found_col = false;
+            for at in 0..(payload.len as i64) {
+                let part = s.parts.items[payload.start + at];
+                if part.name != name { continue; }
+                found_col = true;
+                if part.value.ty != stage_aggregate { return false; }
+                let array = s.aggregates.items[part.value.bits];
+                if array.kind != core::Tag.array { return false; }
+                for ei in 0..(array.len as i64) {
+                    let ev = s.parts.items[array.start + ei].value;
+                    if ev.ty == stage_aggregate { return false; }
+                    let v = ev.bits as u64;
+                    if inv.cmp_op == 8 && v >= right { return false; }
+                    if inv.cmp_op == 9 && v > right { return false; }
+                }
+                break;
+            }
+            if !found_col { return false; }
+            continue;
+        }
+        let left, left_known = stageInvariantTerm(g, s, owner, record, payload, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const);
+        if !left_known { return false; }
         var holds = left >= right;
         match inv.cmp_op {
             1 => { holds = left == right; },

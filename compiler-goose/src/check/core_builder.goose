@@ -3013,6 +3013,21 @@ fn findRecordFieldSlot(self_:const Builder&,rec:types::Node,sym:u32)->u32 {
  }
  return 0xffffffff;
 }
+fn resolveLoweredInvariantTerm(self_: const Builder&, rec: types::Node, term: ast::InvariantTerm) -> bool, u32, u32, bool {
+ if term.field == 0 { return true, 0xffffffff, term.const_val, false; }
+ let slot = self_.findRecordFieldSlot(rec, term.field);
+ if slot != 0xffffffff { return true, slot, 0, term.is_len; }
+ if term.node_id != 0 && (term.node_id as i64) < self_.source.checked.expr_types.len {
+  let ety = self_.source.checked.expr_types[term.node_id];
+  if ety != 0 {
+   let single = storage::intDomainSingleton(self_.source.checked.types, self_.source.checked.types.head(ety, 0));
+   if single.present && single.value <= 0xffffffff {
+    return true, 0xffffffff, single.value as u32, false;
+   }
+  }
+ }
+ return false, 0xffffffff, 0, false;
+}
 fn lowerInvariantAttr(self_:Builder&,nominal_ordinal:i64,ctor_tag:u32,attr_id:ast::Id) {
  let nom=self_.tables.nominals[nominal_ordinal];
  if ctor_tag>=nom.constructors.len { return; }
@@ -3029,36 +3044,35 @@ fn lowerInvariantAttr(self_:Builder&,nominal_ordinal:i64,ctor_tag:u32,attr_id:as
  if !ast::collectInvariantAtoms(self_.source.tree,self_.source.names,arg_expr,atoms[..],atom_len,0) { return; }
  for i in 0..atom_len {
   let atom=atoms[i];
-  var lhs_slot:u32=0xffffffff;
-  if atom.lhs.field!=0 {
-   lhs_slot=self_.findRecordFieldSlot(rec,atom.lhs.field);
-   if lhs_slot==0xffffffff { continue; }
-  }
-  var r1_slot:u32=0xffffffff;
-  if atom.rhs1.field!=0 {
-   r1_slot=self_.findRecordFieldSlot(rec,atom.rhs1.field);
-   if r1_slot==0xffffffff { continue; }
-  }
-  var r2_slot:u32=0xffffffff;
-  if atom.rhs2.field!=0 {
-   r2_slot=self_.findRecordFieldSlot(rec,atom.rhs2.field);
-   if r2_slot==0xffffffff { continue; }
+  let lok, lhs_slot, lhs_const, lhs_is_len = self_.resolveLoweredInvariantTerm(rec, atom.lhs);
+  if !lok { continue; }
+  let r1ok, r1_slot, r1_const, r1_is_len = self_.resolveLoweredInvariantTerm(rec, atom.rhs1);
+  if !r1ok { continue; }
+  var r2_slot: u32 = 0xffffffff;
+  var r2_const: u32 = 0;
+  var r2_is_len = false;
+  if atom.rhs_op != 0 {
+   let r2ok, s2, c2, l2 = self_.resolveLoweredInvariantTerm(rec, atom.rhs2);
+   if !r2ok { continue; }
+   r2_slot = s2;
+   r2_const = c2;
+   r2_is_len = l2;
   }
   self_.tables.invariants.push(core::Invariant{
    nominal_index:nominal_ordinal as u32,
    ctor_tag:ctor_tag,
    lhs_slot:lhs_slot,
-   lhs_const:atom.lhs.const_val,
+   lhs_const:lhs_const,
    rhs1_slot:r1_slot,
-   rhs1_const:atom.rhs1.const_val,
+   rhs1_const:r1_const,
    rhs2_slot:r2_slot,
-   rhs2_const:atom.rhs2.const_val,
+   rhs2_const:r2_const,
    rhs2_shift:atom.rhs2_shift,
    cmp_op:atom.cmp_op,
    rhs_op:atom.rhs_op,
-   lhs_is_len:atom.lhs.is_len,
-   rhs1_is_len:atom.rhs1.is_len,
-   rhs2_is_len:atom.rhs2.is_len,
+   lhs_is_len:lhs_is_len,
+   rhs1_is_len:r1_is_len,
+   rhs2_is_len:r2_is_len,
   });
  }
 }

@@ -1821,6 +1821,12 @@ fn movableHere(self_: const Analyzer&, binding: u32) -> bool {
     if self_.born[binding] != loop_id && self_.leaving_root != root { return false; }
     return self_.home[binding] == root;
 }
+fn ownedInScope(self_: const Analyzer&, binding: u32, loop_id: u32) -> bool {
+    if self_.born[binding] == loop_id { return true; }
+    if self_.function_roots.len == 0 { return false; }
+    let root = self_.function_roots[self_.function_roots.len - 1];
+    return self_.leaving_root == root && self_.home[binding] == root && withCellSlot(self_, binding) < 0;
+}
 // A read spends a single-use stream immediately, before we know who
 // receives it. Only the old name is spent. Moving the closure does not
 // transfer ownership of its captures to the new name.
@@ -3765,8 +3771,13 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
                             }
                         }
                     }
-                } else if taken(self_, m, n.b, whole) == deep {
-                    ownPattern(self_, m, n.a, 0);
+                } else {
+                    let tf = taken(self_, m, n.b, whole);
+                    if tf == deep {
+                        ownPattern(self_, m, n.a, 0);
+                    } else if tf == shell || (tf >= first_record && tf < spent) {
+                        ownPatternWithFact(self_, m, n.a, tf, 0);
+                    }
                 }
             }
         }
@@ -6866,6 +6877,44 @@ recursive fn ownPattern(self_: Analyzer&, m: const Module&, pattern: u32, depth:
     if shape.tag == core::PatternTag.product { for child in m.patternChildren(pattern) { ownPattern(self_, m, child, depth + 1); } return; }
     if shape.tag == core::PatternTag.constructor || shape.tag == core::PatternTag.record_payload { ownPattern(self_, m, shape.b, depth + 1); }
 }
+// Unpacks per-field record ownership (`first_record`) and `shell` facts when destructuring.
+recursive fn ownPatternWithFact(self_: Analyzer&, m: const Module&, pattern: u32, fact: Fact, depth: i64) {
+    if pattern == 0 || pattern >= m.patterns.len || depth > 64 { return; }
+    if fact == deep { ownPattern(self_, m, pattern, depth); return; }
+    if fact != shell && !(fact >= first_record && fact < spent) { return; }
+    let shape = m.pattern(pattern);
+    if storage::isShared(m.types, shape.ty) { return; }
+    if shape.tag == core::PatternTag.bind { define(self_, shape.a, fact); return; }
+    if shape.tag == core::PatternTag.constructor { ownPatternWithFact(self_, m, shape.b, fact, depth + 1); return; }
+    if shape.tag == core::PatternTag.product {
+        if fact < first_record { return; }
+        let rec = m.types.node(shape.ty);
+        if rec.tag != types::Tag.record { return; }
+        let pchildren = m.patternChildren(pattern);
+        let n = min<i64>(rec.b as i64, pchildren.len);
+        for i in 0..n {
+            let ffact = partFact(self_, fact, [m.types.recordField(rec, i as u32).name]);
+            ownPatternWithFact(self_, m, pchildren[i], ffact, depth + 1);
+        }
+        return;
+    }
+    if shape.tag == core::PatternTag.record_payload {
+        if fact < first_record { return; }
+        let rec = m.types.node(shape.ty);
+        if rec.tag != types::Tag.record { return; }
+        if shape.b != 0 && m.pattern(shape.b).tag == core::PatternTag.product {
+            let pchildren = m.patternChildren(shape.b);
+            let n = min<i64>(rec.b as i64, pchildren.len);
+            for i in 0..n {
+                let ffact = partFact(self_, fact, [m.types.recordField(rec, i as u32).name]);
+                ownPatternWithFact(self_, m, pchildren[i], ffact, depth + 1);
+            }
+        } else if rec.b == 1 {
+            let ffact = partFact(self_, fact, [m.types.recordField(rec, 0).name]);
+            ownPatternWithFact(self_, m, shape.b, ffact, depth + 1);
+        }
+    }
+}
 // A binding that flows through a branch merge or loop carry can outlive
 // the statements that read it here. Leave those loans conservative.
 recursive fn patternReaders(self_: Analyzer&, m: const Module&, pattern: u32, depth: i64) -> bool {
@@ -7589,8 +7638,9 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
             }
         } else if named != 0 {
             let nf = self_.facts[named];
-            accepted = self_.born[named] == loop_id && ownedAs(self_, m, nf, ty, 0);
-            if !accepted && allow_shell && self_.born[named] == loop_id && unique(nf) {
+            let in_scope = ownedInScope(self_, named, loop_id);
+            accepted = in_scope && ownedAs(self_, m, nf, ty, 0);
+            if !accepted && allow_shell && in_scope && unique(nf) {
                 accepted = true;
                 weakened = true;
                 if weakened_site == 0 && self_.weakened_at[named] != 0 { weakened_site = self_.weakened_at[named]; }
@@ -7608,8 +7658,9 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
             if open && partShared(self_, nf) { accepted = false; }
         } else if part.len != 0 && value.origin == part.binding {
             let fact = partFact(self_, self_.facts[part.binding], part.fields[..part.len]);
-            accepted = self_.born[part.binding] == loop_id && fact != spent && ownedAs(self_, m, fact, ty, 0);
-            if !accepted && allow_shell && self_.born[part.binding] == loop_id && fact != spent && unique(fact) {
+            let in_scope = ownedInScope(self_, part.binding, loop_id);
+            accepted = in_scope && fact != spent && ownedAs(self_, m, fact, ty, 0);
+            if !accepted && allow_shell && in_scope && fact != spent && unique(fact) {
                 accepted = true;
                 weakened = true;
                 if weakened_site == 0 && self_.weakened_at[part.binding] != 0 { weakened_site = self_.weakened_at[part.binding]; }
@@ -8497,7 +8548,11 @@ recursive fn arrayOp(self_: Analyzer&, m: const Module&, id: u32, bound: bool, b
                 exits = value.exits || exits;
             }
         }
-        self_.captured.resize(cap_base);
+        if gen_elements_deep || (!elementHolds(self_, m, n.ty) && !lends(self_, m, n.ty) && !openType(self_, m, n.ty)) {
+            giveBack(self_, cap_base);
+        } else {
+            self_.captured.resize(cap_base);
+        }
         let fact = freshContainer(self_, m, n.ty, gen_elements_deep);
         return Value { fact: fact, exits: exits, .. };
     }
@@ -9061,10 +9116,10 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
             if value.origin == 0 {
                 accepted = ownedAs(self_, m, value.fact, input_ty, 0);
             } else if named != 0 {
-                accepted = self_.born[named] == loop_id && ownedAs(self_, m, self_.facts[named], input_ty, 0);
+                accepted = ownedInScope(self_, named, loop_id) && ownedAs(self_, m, self_.facts[named], input_ty, 0);
             } else if part.len != 0 && value.origin == part.binding {
                 let fact = partFact(self_, self_.facts[part.binding], part.fields[..part.len]);
-                accepted = self_.born[part.binding] == loop_id && fact != spent && ownedAs(self_, m, fact, input_ty, 0);
+                accepted = ownedInScope(self_, part.binding, loop_id) && fact != spent && ownedAs(self_, m, fact, input_ty, 0);
             }
             if !accepted {
                 var subject: u32 = value.origin;
@@ -9109,10 +9164,10 @@ recursive fn storageOp(self_: Analyzer&, m: const Module&, id: u32, rebind: bool
                 if value.origin == 0 {
                     accepted = ownedAs(self_, m, value.fact, input_ty, 0);
                 } else if named != 0 {
-                    accepted = self_.born[named] == loop_id && ownedAs(self_, m, self_.facts[named], input_ty, 0);
+                    accepted = ownedInScope(self_, named, loop_id) && ownedAs(self_, m, self_.facts[named], input_ty, 0);
                 } else if part.len != 0 && value.origin == part.binding {
                     let fact = partFact(self_, self_.facts[part.binding], part.fields[..part.len]);
-                    accepted = self_.born[part.binding] == loop_id && fact != spent && ownedAs(self_, m, fact, input_ty, 0);
+                    accepted = ownedInScope(self_, part.binding, loop_id) && fact != spent && ownedAs(self_, m, fact, input_ty, 0);
                 }
             }
             if !accepted && !self_.dry {
@@ -9298,6 +9353,7 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32) 
     // Only a fresh value or the last read of a unique local can transfer.
     var ignored: u32 = 0;
     var transfer = inputs.len == 1;
+    var transfer_fact: Fact = none;
     for branch in m.matchArms(id) {
         if m.armRows(branch).len != 1 || !observing(self_, m, branch.guard_, 0, ignored, 0) { transfer = false; }
     }
@@ -9331,11 +9387,19 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32) 
                 borrow_input = input;
             } else {
                 let fact = taken(self_, m, input, value);
-                transfer = transfer && fact == deep && !storage::isShared(m.types, m.typeOf(input));
+                if transfer && !storage::isShared(m.types, m.typeOf(input)) && (fact == deep || (fact >= first_record && fact < spent)) {
+                    transfer_fact = fact;
+                } else {
+                    transfer = false;
+                }
             }
         } else {
             let fact = taken(self_, m, input, value);
-            transfer = transfer && fact == deep && !storage::isShared(m.types, m.typeOf(input));
+            if transfer && !storage::isShared(m.types, m.typeOf(input)) && (fact == deep || (fact >= first_record && fact < spent)) {
+                transfer_fact = fact;
+            } else {
+                transfer = false;
+            }
         }
         exits = value.exits || exits;
     }
@@ -9361,7 +9425,11 @@ recursive fn match_(self_: Analyzer&, m: const Module&, id: u32, lends_to: u32) 
                     if (pat.tag == core::PatternTag.constructor && pat.b != 0) ||
                         pat.tag == core::PatternTag.product ||
                         pat.tag == core::PatternTag.record_payload {
-                        ownPattern(self_, m, pat_id, 0);
+                        if transfer_fact == deep {
+                            ownPattern(self_, m, pat_id, 0);
+                        } else if transfer_fact >= first_record && transfer_fact < spent {
+                            ownPatternWithFact(self_, m, pat_id, transfer_fact, 0);
+                        }
                     }
                 } else if borrow_scrutinee != 0 && col == 0 {
                     let _ = patternReaders(self_, m, pat_id, 0);
