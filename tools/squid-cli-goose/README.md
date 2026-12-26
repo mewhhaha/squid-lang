@@ -144,7 +144,7 @@ cache can keep two images alongside the portable bundle. The strict image
 contains the whole library. The smaller image for sharing skips standard
 library tables that the compiler already loads.
 
-In the [Ink measurements](../../benchmarks/evidence/measurements/2026-12-21-shared/README.md),
+In the [Ink measurements](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-21-shared/README.md),
 the physics bundle saved 51 ms on a fresh physics build. A smaller bundle
 of math and codec cost more to load than it saved across four parallel
 builds. Choose imports shared by the entries that take the longest to check.

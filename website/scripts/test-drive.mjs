@@ -244,6 +244,28 @@ const meshes = new Set([
 const vegetation = new Set();
 const species = new Set();
 const bladeTips = new Float32Array(12);
+const rearEdges = Array.from({ length: 6 }, () => []);
+// Sweep the actual rubber across the trapezoidal hatch, including
+// both parked positions. Allow room for the seals on all four sides.
+function checkHatchWiper(id, glass) {
+  const edge = rearEdges[id];
+  if (!edge.length) return;
+  const [base, sill, rear] = glass.subarray(32, 35);
+  const [top, roof, front] = glass.subarray(56, 59);
+  const length = Math.hypot(sill - roof, rear - front);
+  assert(base > top && roof > sill && front > rear);
+  for (let step = 0; step <= 600; step++) {
+    const angle = 1.39 * (step / 300 - 1);
+    const sin = Math.sin(angle),
+      cos = Math.cos(angle);
+    for (const [x, y] of edge) {
+      const along = 0.038 + y * cos - x * sin;
+      const across = 0.052 + y * sin + x * cos;
+      const half = base + ((top - base) * along) / length;
+      assert(along > 0.024 && along < length - 0.024 && Math.abs(across) < half - 0.024);
+    }
+  }
+}
 // A pose and its reflection both use the same local light origins.
 // Check them against the actual lit triangles, including the 601's
 // separate stop bulbs and the Trueno's raised headlamps.
@@ -341,8 +363,31 @@ const windowFrames = new Map();
 const pointTag = (p, j) => [p[j], p[j + 1], p[j + 2]].join(",");
 function frameEdges(points, indices) {
   const edges = new Set();
+  const deck = [];
+  const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (let k = 0; k < indices.length; k += 3) {
     const a = 8 * indices[k];
+    if (
+      traits[a + 7] >>> 16 === 0xff03 &&
+      points[a + 1] > 0.68 &&
+      !points[a + 4] &&
+      !points[a + 5]
+    ) {
+      // Save the crown while the opaque mesh is still in the transport.
+      for (let j = 0; j < 3; j++) {
+        const b = 8 * indices[k + j],
+          c = 8 * indices[k + ((j + 1) % 3)];
+        if (points[b + 2] < points[c + 2])
+          deck.push([
+            points[b],
+            points[b + 1],
+            points[b + 2],
+            points[c],
+            points[c + 1],
+            points[c + 2],
+          ]);
+      }
+    }
     if (points[a + 1] < 0.75 || Math.abs(points[a]) < 0.55) continue;
     for (let j = 0; j < 3; j++) {
       const first = 8 * indices[k + j];
@@ -350,11 +395,33 @@ function frameEdges(points, indices) {
       edges.add(pointTag(points, first) + "/" + pointTag(points, last));
     }
   }
-  return edges;
+  return { edges, deck };
+}
+
+// Slice the front and rear pressings along the base of each pane.
+// Keep at least 10 mm of the 23 mm seal proud of the metal.
+function checkGlassSills(points, deck) {
+  for (const i of [0, 32]) {
+    const [side, base, along] = points.subarray(i, i + 3);
+    let extent = 0;
+    for (const [ax, ay, az, bx, by, bz] of deck) {
+      if (along < az || along > bz) continue;
+      const t = (along - az) / (bz - az);
+      const x = ax + (bx - ax) * t;
+      if (Math.abs(x) > Math.abs(side) - 0.035) continue;
+      const at = ay + (by - ay) * t;
+      assert(at < base + 0.013, "paint covers the windscreen seal");
+      if (Math.abs(x) < 0.02) assert(at >= base - 0.012, "open gap under glass");
+      extent |= Math.abs(x) < 0.02 ? 1 : x < -0.5 ? 2 : x > 0.5 ? 4 : 0;
+    }
+    assert.equal(extent, 7);
+  }
 }
 
 function checkSideGlass(car, points, indices) {
-  const rimEdges = windowFrames.get(car);
+  checkHatchWiper(car, points);
+  const { edges: rimEdges, deck } = windowFrames.get(car);
+  checkGlassSills(points, deck);
   const lights = [new Set(), new Set()];
   const normals = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (let k = 0; k < indices.length; k += 3) {
@@ -556,6 +623,8 @@ for (let batch = 0; batch < 64; batch++) {
               if (slot !== 128) {
                 const arm = (name - 272) * 2 + (slot === 255 ? 1 : 0);
                 bladeTips[arm] = Math.max(bladeTips[arm], points[j + 1]);
+              } else if (points[j + 2] < 0.0001 && points[j + 1] > 0.076) {
+                rearEdges[name - 272].push([points[j], points[j + 1]]);
               }
             }
             // The low carpet must stop between the two wheel wells.
@@ -567,6 +636,7 @@ for (let batch = 0; batch < 64; batch++) {
           }
           const rear = [272, 274, 276].includes(words[i + 2]);
           assert.deepEqual(motors, new Set(rear ? [0, 255, 128] : [0, 255]));
+          assert.equal(rearEdges[name - 272].length >= 4, rear);
         }
         // Each spectator area has a ribbon and raincoats, the first
         // also has a waving arm with a world-space elbow height.
@@ -1017,10 +1087,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     if ([0, 2, 4].includes(id)) {
       const [sill, back, up, slope] = hatch;
       assert(Math.abs(sill - [0.889, 0, 0.865, 0, 0.864][id]) < 0.0001);
-      assert(Math.abs(back + [1.966, 0, 1.89, 0, 1.762][id]) < 0.0001);
+      assert(Math.abs(back + [1.966, 0, 1.89, 0, 1.637][id]) < 0.0001);
       assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
       // The tip must fit below the roof even in mid sweep.
-      const tip = id === 0 ? 0.565 : 0.493;
+      const tip = Math.max(...rearEdges[id].map(([, distance]) => distance));
       assert(sill + (0.038 + tip) * up < glassTop(id));
     } else assert(hatch.every((v) => v === 0));
     const start = car * POSE_STRIDE;
@@ -1065,10 +1135,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     }
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
-    assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.641, 0.574, 0.756][id]) < 0.0001);
+    assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.616, 0.574, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking === 1 || braking === 0);
-    const lampHeights = [0.665, 0.725, 0.731, 0.679, 0.73, braking ? 0.632 : 0.706];
+    const lampHeights = [0.665, 0.725, 0.621, 0.557, 0.612, braking ? 0.632 : 0.706];
     assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
     const key = 2 * id + braking;
     if (!checkedLamps.has(key)) {

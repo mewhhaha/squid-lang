@@ -24,7 +24,7 @@ pub func cut (id: U32): Cut => case id of
   1 => $Cut { foot: -0.544, head: -0.428, wide: 0.195, thin: 0.155, door: 0.060, quarter: 0.087 }
   2 => $Cut { foot: -0.490, head: -0.398, wide: 0.322, thin: 0.180, door: 0.046, quarter: 0.114 }
   3 => $Cut { foot: -0.506, head: -0.411, wide: 0.263, thin: 0.175, door: 0.104, quarter: 0.143 }
-  4 => $Cut { foot: -0.485, head: -0.442, wide: 0.656, thin: 0.084, door: 0.079, quarter: 0.161 }
+  4 => $Cut { foot: -0.485, head: -0.442, wide: 0.531, thin: 0.084, door: 0.079, quarter: 0.161 }
   5 => $Cut { foot: -0.392, head: -0.336, wide: 0.151, thin: 0.116, door: 0.079, quarter: 0.085 }
   _ => $Cut { foot: -0.595, head: -0.476, wide: 0.309, thin: 0.123, door: 0.054, quarter: 0.081 }
 

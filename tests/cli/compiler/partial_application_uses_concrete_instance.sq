@@ -1,8 +1,0 @@
-const pair = func a => return func b => return (a, b)
-const wrap = func scope => return func value => return use scope value
-io const main = func (x: U32) => return do:
-  let left = pair 1
-  let twice = wrap (func p => return (p, p))
-  let (_, value) = left x
-  let (_, same) = twice value
-  return same

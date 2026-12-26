@@ -94,7 +94,7 @@ cover empty inputs, all tag alignments, partial tag words and saved operands.
 Three processes timed unmodified release Wasm with rotated variant order.
 A separate instrumented guest verified the same checksum and counted
 `memory.copy` bytes. Sub-microsecond join timings include the callback
-boundary. [Measurements](../evidence/measurements/2026-11-18-squid-list-builders.json) · [Per-process samples](../evidence/measurements/2026-11-18-squid-list-builders.raw.json.gz)
+boundary.
 
 ### Growing one list across case arms
 

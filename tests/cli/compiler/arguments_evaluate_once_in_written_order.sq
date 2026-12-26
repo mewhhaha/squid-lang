@@ -1,8 +1,0 @@
-const combine = func first -> second => return @u32.add first second
-const dimensions = func (fields: { width: U32, height: U32 }) => return @u32.mul fields.width fields.height
-const staged = func (tick: U32 -> U32 ! {Foreign}) => return do:
-  use base <- tick 3
-  return func (value: U32) => return @u32.add base value
-io const positional = func (tick: U32 -> U32 ! {Foreign}) => return use combine (tick 1) (tick 2)
-io const named = func (tick: U32 -> U32 ! {Foreign}) => return use dimensions { height: tick 2, width: tick 1 }
-io const later = func (tick: U32 -> U32 ! {Foreign}) => return use (staged tick) 4

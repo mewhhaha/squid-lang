@@ -1,7 +1,0 @@
-module,instructions,stack_loads,stack_stores,branches,jumps,calls,returns
-./before.so,164,36,46,25,11,2,2
-./seed.so,110,16,19,19,7,2,2
-./inline.so,59,12,14,7,3,0,0
-./after.so,52,10,13,5,3,0,0
-./four.so,397,136,140,40,19,2,2
-./loop.so,36,4,3,3,1,0,0

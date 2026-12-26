@@ -1,3 +1,0 @@
-type Box is data = $Box { value: U32 }
-const add = func value => return @u32.add value 2
-io const answer = func () => return add ($Box { value: 40 }).value

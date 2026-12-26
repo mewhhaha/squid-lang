@@ -5,7 +5,6 @@ Revision 6 — 23 December 2026.
 This document defines the Squid vNext language target. It specifies syntax,
 static rules, ownership, effects, traits, compile-time evaluation and dynamic
 traps. The [executable guide](guide.md) describes the current compiler.
-The [compiler roadmap](../compiler/VNEXT_ROADMAP.md) tracks implementation.
 
 Revision 6 specifies how inference preserves input modes (§9.3), how layout
 affects member selection (§8.4), which bindings an update replaces (§9.2),

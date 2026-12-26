@@ -168,7 +168,12 @@ the Japanese gross output of the 4A-GEU.
   The cover shows the tapered grille and rectangular indicators.
   [Figure 60 on page 51](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=52)
   shows the three rear bulbs. Braking lights the lowest bulb and moves
-  the red glare and reflection down with it.
+  the red glare and reflection down with it. [trabant.sq](trabant.sq)
+  models the raised wings, domed bonnet badge, bright seams, boot catch
+  and sloping rear units. The paint and trim draw on both the
+  [601 S](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_I.jpg)
+  and [the saloon with a contrasting roof](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg).
+  The East German registration is fictional.
 
 [fleet.sq](fleet.sq) uses the **standard manual** column of the following
 FIA homologation forms. The pairs are driven teeth over driving teeth.
@@ -223,9 +228,17 @@ raised lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
 follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
 See the side view of the three-door on pages 6–7, the raised lamps on
 8–9 and the hatch on 15. The lights stay raised throughout the stage.
+The pinched grille, two chrome quarter bumpers and side stripe in
+[escort.sq](escort.sq) follow [the Mk I RS2000](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg).
+The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
+shows the boot vents and inset tail lamps. The short bumpers, two main beams, narrow pillars and sloped rear lamps
+in [golf.sq](golf.sq) follow [Golf II GTI A-5212, photos A and B](https://historicdb.fia.com/car/volkswagen-19-golf-gti).
 The short roof, rounded quarter glass and two side inserts of the 205
-follow the white car on the first spread of the 1985 brochure. These
-proportions and trim details are visual estimates.
+follow the white car on the first spread of the 1985 brochure.
+[peugeot.sq](peugeot.sq) builds the sloped main lamps, painted grille
+and separate yellow driving lights. The rear glass ends above a sloping
+hatch, a ribbed insert and early wraparound amber lights. The number
+plates are fictional. Proportions and trim details are visual estimates.
 
 [crew.sq](crew.sq) builds a helmeted driver and animated steering assembly
 for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms

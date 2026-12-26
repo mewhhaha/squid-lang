@@ -1,2 +1,0 @@
-const add = func value => return @u32.add value 2
-io const answer = func () => return add (#[40])[0]

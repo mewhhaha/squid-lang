@@ -471,4 +471,3 @@ The [Goose project client](../../tools/squid-cli-goose/live.goose) reads the
 completion replies. The [LSP server](../../tools/squid-cli-goose/lsp.goose)
 tracks open documents and
 converts between editor UTF-16 positions and compiler UTF-8 byte offsets.
-See [CONTINUE.md](../../CONTINUE.md) for recent compiler qualification.
