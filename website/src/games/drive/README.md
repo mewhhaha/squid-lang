@@ -749,6 +749,23 @@ drops a few decibels during each call. Cues in the mixer's tenth word
 are 1–6 left, 7–12 right, 13–16 countdown, 17 final lap, 18 finish.
 Zero means no new call, −1 silences the intercom.
 
+## Car detail at a distance
+
+The full-size body is available as soon as the guest builds it. With the
+driver's camera, [the index buffer](elements.ts) skips bodywork behind the
+bonnet cut while keeping both articulated wipers. It shares the vertex
+buffer with the exterior views.
+
+A background worker uses [meshoptimizer](meshoptimizer-MIT.txt) to build
+a second set of triangles for each rival's body and helmet. It keeps the
+same vertex positions, the steering, levers, wipers, lamps and plates.
+The renderer projects the [error estimate](distance.ts) onto the near end
+of the car through the current lens. It switches down at 0.68 render pixels
+and back up at 0.83 pixels. Close passes, the player's car and the animated
+arms use the full mesh. If workers are unavailable the full mesh stays in use.
+The simplified closed shells used for shadows, reflections and very
+distant traffic come from [body.sq](body.sq).
+
 ## Working on the race
 
 From `website/`, run `pnpm build:games squid drive` after Squid changes.

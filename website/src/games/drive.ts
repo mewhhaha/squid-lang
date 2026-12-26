@@ -1,3 +1,4 @@
+import type { Reduced } from "./drive/distance";
 import { elements } from "./drive/elements";
 import streamVertex from "./drive/shaders/stream.vert?raw";
 import streamFragment from "./drive/shaders/stream.frag?raw";
@@ -339,6 +340,7 @@ type Mesh = {
   corners: WebGLBuffer;
   indexType: number;
   bonnet: number;
+  distant?: { error: number; mesh: Mesh };
   count: number;
   arrays: Map<number, WebGLVertexArrayObject>;
 };
@@ -371,6 +373,9 @@ class Painter {
   #mirrorSize: number;
   #programs = new Map<string, Program>();
   #meshes = new Map<number, Mesh>();
+  #work?: Worker;
+  #focal = 1;
+  #reduced = new Uint8Array(6);
   #herds = new Map<number, Herd>();
   #coverPatches = new Map<number, Float32Array>();
   #plants = new Float32Array(0);
@@ -724,6 +729,49 @@ class Painter {
 
   // --- Taking parcels ---
 
+  // Make distance levels in parallel with the forest. A failed
+  // worker leaves the original full-resolution geometry in use.
+  simplify(signal: AbortSignal): void {
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./drive/detail.worker.ts", import.meta.url), { type: "module" });
+    } catch {
+      return;
+    }
+    this.#work = worker;
+    const stop = () => {
+      this.#work = undefined;
+      worker.terminate();
+      signal.removeEventListener("abort", stop);
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    worker.addEventListener("error", stop);
+    let pending = 7; // Six shells and the helmet.
+    worker.addEventListener(
+      "message",
+      ({ data: { name, error, indices } }: MessageEvent<Reduced>) => {
+        const close = this.#meshes.get(name);
+        const gl = this.#gl;
+        if (close && !signal.aborted && indices.length < close.count) {
+          const mesh: Mesh = {
+            bounds: close.bounds,
+            buffer: close.buffer,
+            corners: gl.createBuffer(),
+            count: indices.length,
+            bonnet: 0,
+            arrays: new Map(),
+            indexType: indices.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT,
+          };
+          gl.bindVertexArray(null);
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.corners);
+          gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+          close.distant = { error, mesh };
+        }
+        if (--pending === 0) stop();
+      },
+    );
+  }
+
   mesh(body: Uint32Array): void {
     const gl = this.#gl;
     const [name = 0, words = 0] = body;
@@ -745,6 +793,10 @@ class Painter {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.corners);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     this.#meshes.set(name, mesh);
+    if (this.#work && (mesh.bonnet > 0 || name === 578)) {
+      const copy = body.slice();
+      this.#work.postMessage(copy, [copy.buffer]);
+    }
   }
 
   /** The corners of a mesh, joined with the places where copies of it stand. */
@@ -1345,7 +1397,7 @@ class Painter {
         // crowd and rails. A rival is still blocked by every other car.
         if (lamp > 0 && this.#weak && draw.model === NONE) continue;
       }
-      const mesh = this.#meshes.get(draw.mesh);
+      let mesh = this.#meshes.get(draw.mesh);
       let herd = draw.herd === NONE ? undefined : this.#herds.get(draw.herd);
       if (draw.program === 3) {
         const patch = this.#coverPatches.get(draw.herd);
@@ -1374,6 +1426,21 @@ class Painter {
         const pose = Math.floor(draw.model / FRAMES_PER_CAR) * POSE_STRIDE + 9;
         const m = this.#models;
         if (clip.outside(m[pose]!, m[pose + 1]!, m[pose + 2]!, 2.9, 2.1, 2.9)) continue;
+        if (bit === SEEN && draw.model !== 0 && mesh.distant && this.#before) {
+          // Project the geometric error onto the closest end of the
+          // shell, in render pixels. A long lens keeps the detail.
+          const lens = this.#before.lens;
+          const depth =
+            (m[pose]! - viewer[0]) * lens[3]! +
+            (m[pose + 1]! - viewer[1]) * lens[7]! +
+            (m[pose + 2]! - viewer[2]) * lens[11]!;
+          const near = depth - 2.7;
+          const car = draw.model / FRAMES_PER_CAR;
+          const tolerance = this.#reduced[car] ? 0.83 : 0.68;
+          const useSmall = mesh.distant.error * this.#focal < near * tolerance;
+          if (draw.mesh !== 578) this.#reduced[car] = Number(useSmall);
+          if (useSmall) mesh = mesh.distant.mesh;
+        }
       } else if (!herd) {
         const { x, y, z, dx, dy, dz } = mesh.bounds;
         if (clip.outside(x, y, z, dx, dy, dz)) continue;
@@ -1665,6 +1732,8 @@ class Painter {
     const eye = three(4);
     const [right, upward, back] = [three(8), three(12), three(16)];
     const high = head[7] ?? 0.5;
+    this.#focal = this.#height / (2 * high);
+    if (cut) this.#reduced.fill(0);
     const wide = head[11] ?? 0.8;
     const car = three(20);
     const sun = unitLong(three(24));
@@ -2025,6 +2094,7 @@ export const startDrive: Start = async (
   const painter = new Painter(gl);
   const events = new AbortController();
   const speaker = new Speaker(events.signal);
+  painter.simplify(events.signal);
   let disposed = false;
   let running = false;
   let frame = 0;

@@ -1,6 +1,7 @@
 // Exercise the committed race through the browser's real guest adapter.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { reduceBody } from "../src/games/drive/distance.ts";
 import { elements } from "../src/games/drive/elements.ts";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
@@ -508,6 +509,36 @@ function checkSideGlass(car, points, indices) {
 }
 
 let workLights = 0;
+// Preserve the actual triangles behind the animated parts, lettering
+// and lenses. A fan can have two identical corners at the axis.
+const reductions = [];
+async function checkReduction(packet) {
+  const { indices, error } = await reduceBody(packet);
+  const corners = packet.subarray(2 + packet[1]);
+  const points = new Float32Array(packet.buffer, packet.byteOffset + 8, packet[1]);
+  assert(indices.length > 0 && indices.length < 0.45 * corners.length);
+  assert(indices.every((i) => i < packet[1] / 8));
+  assert(error > 0 && error <= 0.00501);
+  const moving = new Set([5, 11, 12, 13, 21, 23, 24, 25, 30]);
+  const same = (a, b) =>
+    points[a * 8] === points[b * 8] &&
+    points[a * 8 + 1] === points[b * 8 + 1] &&
+    points[a * 8 + 2] === points[b * 8 + 2];
+  const triangles = (stream) => {
+    const seen = new Set();
+    for (let i = 0; i < stream.length; i += 3) {
+      const a = stream[i],
+        b = stream[i + 1],
+        c = stream[i + 2];
+      if (!moving.has((packet[c * 8 + 9] >>> 16) & 255)) continue;
+      if (same(a, b) || same(b, c) || same(c, a)) continue;
+      seen.add([a, b, c].join("/"));
+    }
+    return seen;
+  };
+  assert.deepEqual(triangles(indices), triangles(corners));
+}
+
 let ready = false;
 for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
@@ -809,6 +840,8 @@ for (let batch = 0; batch < 64; batch++) {
           lenses.set(car, lensFaces(points, indices));
           windowFrames.set(car, frameEdges(points, indices));
         }
+        if ((name >= 272 && name < 278) || name === 578)
+          reductions.push(checkReduction(words.slice(i + 2, i + 2 + words[i + 1])));
         if (name === 577) checkHarness(points, indices);
         if (name >= 284 && name < 290) checkSideGlass(name - 284, points, indices);
       }
@@ -818,6 +851,8 @@ for (let batch = 0; batch < 64; batch++) {
 }
 assert(ready);
 assert.equal(meshes.size, 0);
+assert.equal(reductions.length, 7);
+await Promise.all(reductions);
 assert.equal(windowFrames.size, 0);
 // Closing the loop must reproduce the exact position and normal at
 // each boundary, including the change of detail from floor to peaks.
