@@ -26,6 +26,7 @@ uniform sampler2D tree_tint;
 uniform sampler2D tree_face;
 uniform sampler2D chart;
 uniform vec4 coat;   // the car's colour; w: how hard it brakes
+uniform vec4 condition; // wheel angle, mud on each side, lateral acceleration
 uniform vec4 badge;  // the car's second colour; w: its number
 
 #ifdef SHADOW
@@ -191,14 +192,28 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     s.tint *= 1.0 - 0.91 * gap;
     s.open *= 1.0 - 0.7 * gap;
     s.rough = mix(s.rough, 0.7, gap);
-    // Mud kicked up at the wheels dries in a fan behind each opening.
-    vec2 uv = vec2(q.z + q.x, q.y + 0.24 * q.z);
-    float dust = texture(grain, uv * 0.88).a;
-    float plume = texture(clouds, uv * vec2(0.47, 0.76)).b;
-    float dirt = (1.0 - smoothstep(0.13,0.65,q.y - 0.19 * plume)) * (0.32 + dust * 1.18);
-    float speck = smoothstep(0.32,0.69,dirt);
-    s.tint = mix(s.tint, vec3(0.061,0.040,0.022), speck * (0.36 + 0.49 * plume));
-    s.rough = mix(s.rough,0.63,speck * 0.8);
+    // Sidewall fans throw grit back along the rockers. The two sides
+    // are fed independently by the contact patches in motion.sq.
+    float coat_mud = mix(condition.z, condition.y, smoothstep(-0.15,0.15,q.x));
+    float axle = trabi ? 1.01 : badge.w == 23.0 ? 1.285 : 1.205;
+    float trail = mix(-q.x, q.z, smoothstep(0.1,0.55,flank));
+    vec2 uv = vec2(trail, q.y + 0.19 * trail);
+    vec3 grainy = texture(grain, uv * vec2(2.6, 3.2)).bga;
+    vec4 spray = texture(clouds, uv * vec2(0.37,0.81));
+    float rear = 1.0 - smoothstep(0.09,0.53,abs(q.z+axle+0.57));
+    float front = 1.0 - smoothstep(0.14,0.90,abs(q.z-axle+0.68));
+    float apron = smoothstep(1.59,2.01,-q.z);
+    float height = q.y - 0.32*max(rear,front) * smoothstep(0.0,0.49,flank) - 0.13*apron;
+    float coverage = 0.22 + 0.53 * coat_mud - height + 0.28 * (spray.g - 0.46);
+    float dust = 0.71 * grainy.z + 0.28 * spray.b;
+    float speck = smoothstep(0.22,0.43,coverage + dust - 0.29);
+    float stain = (speck + 0.36 * smoothstep(-0.37,0.27,coverage)) * smoothstep(0.0,0.45,coat_mud);
+    float dirt = clamp(stain,0.0,0.94);
+    vec3 umber = mix(vec3(0.048,0.024,0.014),vec3(0.186,0.125,0.07),spray.g) * (0.44+grainy.r);
+    s.tint = mix(s.tint, umber, dirt);
+    s.n = normalize(s.n + (grainy.xyy-0.5) * 0.21 * dirt);
+    s.rough = mix(s.rough,0.72-0.13*spray.g,dirt);
+    if (dirt > 0.69) s.stuff = 0.0;
   }
   if (length(at) < 9.0) {
     vec2 drop = (q.xz + q.y * vec2(0.43, 0.79)) * 92.0;
@@ -349,15 +364,28 @@ void main() {
     s.stuff = 4.0;
   }
   else if (kind == 11u) {
-    // Moulded reflector and brake filament behind ribbed red glass.
-    float ribs = 0.62 + 0.38 * abs(sin(local.x * 214.0) * cos(local.y * 270.0));
+    // Twin filament bulbs behind a prismatic reflector. Keep a deep
+    // ruby border even when braking instead of lighting the entire lid.
+    vec2 q = skin * 2.0 - 1.0;
+    vec2 r = vec2(fract(local.x*90.0), fract(local.y*108.0))-0.5;
+    float ribs = 0.69 + 0.31 * (1.0 - dot(r,r) * 1.93);
+    float rim = mix(0.30,1.0,1.0 - smoothstep(0.8,1.0,max(abs(q.x),abs(q.y))));
+    float v = dot(q,q);
     if (extra > 0.9) {
-      float hot = 1.0 - smoothstep(0.005,0.076,abs(skin.y-0.52)*0.16);
-      s.glow = vec3(1.0,0.014,0.004) * (0.56 + 0.92 * hot + 7.5 * min(1.0,coat.w)) * ribs;
+      bool end = badge.w == 6.0 || abs(face_local.x) > 0.65;
+      vec2 bulb = end ? q : vec2((abs(q.x)-0.47)*2.1, q.y);
+      float b = dot(bulb,bulb);
+      float filament = exp(-1.85*b) * 0.87 + exp(-19.0*b) * 0.54;
+      float grid = mix(ribs,0.81,smoothstep(2.8,12.0,length(at)));
+      float boost = min(1.0,coat.w);
+      float red = (0.31 + boost * 0.85 + (0.96 + 2.91 * boost) * filament) * rim * grid;
+      red *= mix(1.0,0.65,abs(face_local.x));
+      s.glow = vec3(red, 0.007 + red * 0.002, 0.012 + red * 0.005);
       s.stuff = 4.0;
     } else {
-      s.tint *= ribs * 0.68;
-      s.rough = 0.19;
+      s.tint *= (0.51-0.18*min(1.0,v)) * ribs * rim;
+      s.rough = 0.18;
+      s.stuff = 0.22;
     }
   }
   else if (kind == 12u) {
@@ -400,6 +428,11 @@ void main() {
     float r = length(local.yz);
     float tread = smoothstep(0.261, 0.274, r);
     float cut = max(line(abs(local.x), 0.035, 0.006), line(abs(local.x), 0.085, 0.005));
+    float theta = atan(local.y,local.z);
+    float pitch = theta * 10.8225 + 6.8*abs(local.x) - 0.19*sign(local.x);
+    float sipe = abs(fract(pitch) - 0.5);
+    float block = 1.0 - smoothstep(0.084,0.084 + max(0.001,fwidth(pitch)*0.63),sipe);
+    cut = max(cut, block * (1.0-smoothstep(0.25,1.0,fwidth(pitch))));
     s.open = 1.0 - 0.7 * cut * tread;
     s.tint = mix(vec3(0.020), vec3(0.028), tread) * (1.0 - 0.6 * cut * tread);
     float ring = line(r, 0.196, 0.0025) + line(r, 0.252, 0.002);
@@ -407,6 +440,10 @@ void main() {
     float mark = inside(vec2(atan(local.y, local.z) * 0.29, r), vec2(0.0, 0.226), vec2(0.13, 0.009), 0.002)
       + inside(vec2(atan(-local.y, -local.z) * 0.29, r), vec2(0.0, 0.226), vec2(0.13, 0.009), 0.002);
     s.tint = mix(s.tint, vec3(0.076, 0.067, 0.049), mark * 0.8 * (1.0 - tread));
+    vec3 soil = texture(grain,local.zy*1.73).bga;
+    float mud = smoothstep(0.16,0.94,soil.z * 0.85 + (condition.y+condition.z)*0.43);
+    s.tint = mix(s.tint,vec3(0.104,0.068,0.044)*(0.55+soil.r),mud*0.68*(1.0-0.44*cut));
+    s.rough = 0.57 + mud * 0.16;
   }
   else if (kind == 9u) {
     // Carbon: threads that go over two and under two.
@@ -416,6 +453,40 @@ void main() {
     s.tint = vec3(mix(0.016, mix(0.010, 0.030, over), fade_out));
     s.rough = 0.24;
     s.stuff = 3.0;
+  }
+  else if (kind == 17u || kind == 20u) {
+    vec2 st = local.xy + local.z * vec2(0.65,0.81);
+    vec2 weave = sin(st * 2130.0);
+    s.tint *= 0.89 + 0.12 * weave.x * weave.y;
+    if (kind == 20u && skin.y > 0.0) {
+      float piping = max(line(skin.y,0.83,0.012),line(skin.y,0.76,0.007));
+      float sleeve = max(line(skin.x,0.5,0.032),line(abs(skin.x-0.50),0.42,0.012));
+      s.tint = mix(s.tint,vec3(0.82,0.76,0.69),max(sleeve, piping));
+    }
+    s.open = kind == 20u ? 0.83 : extra;
+  }
+  else if (kind == 18u) {
+    float crest = abs(skin.y - 0.312 - 0.059 * cos(12.566*skin.x));
+    float cheek = abs(skin.y - 0.672 - cos(12.566*skin.x)*0.042);
+    float red = 1.0 - smoothstep(0.027,0.038, min(crest,cheek));
+    float border = 1.0 - smoothstep(0.003,0.010,abs(crest-0.073));
+    vec3 ink = mix(vec3(0.61,0.028,0.009),vec3(0.025,0.093,0.17),step(0.5,skin.y));
+    s.tint = mix(s.tint, ink, red);
+    s.tint *= 1.0 - 0.89 * max(border,smoothstep(0.78,0.799,skin.y));
+    vec2 st = vec2(abs(skin.x-0.5),skin.y);
+    float ring = inside(st,vec2(0.285,0.555),vec2(0.035,0.022),0.007);
+    s.tint = mix(s.tint,vec3(0.032,0.021,0.012),ring*0.68);
+    s.rough = 0.227;
+    s.stuff = 3.0;
+  }
+  else if (kind == 19u) {
+    float edge = min(min(skin.x,skin.y),min(1.0-skin.x,1.0-skin.y));
+    float glass = smoothstep(0.035,0.079,edge);
+    s.tint = mix(vec3(0.007), mix(vec3(0.020,0.049,0.075),vec3(0.09,0.057,0.032),skin.y),glass);
+    s.rough = 0.39-0.33*glass;
+    float glint = exp(-62.0*pow(abs(skin.y-0.76+0.12*cos(skin.x*6.28)),2.0));
+    s.tint += vec3(0.068,0.126,0.165)*glint*glass;
+    s.stuff = 0.53*glass;
   }
   else if (kind == 15u) {
     vec2 uv = skin + extra * 3.7;

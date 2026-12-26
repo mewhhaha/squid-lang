@@ -27,6 +27,12 @@ pub const badge: U32 = 13
 pub const stone: U32 = 14
 pub const timber: U32 = 15
 pub const end_grain: U32 = 16
+pub const cloth: U32 = 17
+pub const helmet: U32 = 18
+pub const visor: U32 = 19
+pub const moving: U32 = 20
+pub const headlamp: U32 = 21
+pub const fitting: U32 = 22
 
 pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
 

@@ -27,7 +27,7 @@ void main() {
     heater = (1.0 - smoothstep(0.015,0.015+fwidth(pitch),abs(fract(pitch) - 0.5)))
        * (1.0 - smoothstep(4.0, 9.0, length(at)));
   }
-  float alpha = min(0.99,0.73 + fresnel + 0.2 * seal);
-  vec3 c = reflection * fresnel + vec3(0.003,0.009,0.015) + heater * vec3(0.058,0.032,0.016);
+  float alpha = mix(clamp(0.28 + fresnel + drops * 0.12,0.18,0.94),1.0,seal);
+  vec3 c = reflection * (fresnel / alpha) + vec3(0.004,0.011,0.016) + heater * vec3(0.058,0.032,0.016);
   light = vec4(mix(c,vec3(0.006),seal), alpha);
 }

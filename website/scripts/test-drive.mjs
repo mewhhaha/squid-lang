@@ -40,6 +40,9 @@ for (let batch = 0; batch < 64; batch++) {
         }
         // Steering geometry includes both gloves, curled fingers and sleeves.
         if (words[i + 2] === 269) assert(kinds.has(8) && kinds.has(9) && kinds.has(10));
+        // A helmet, visor and moving controls in every exterior cabin.
+        if (words[i + 2] >= 272 && words[i + 2] < 278)
+          assert(kinds.has(18) && kinds.has(19) && kinds.has(20));
         const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
@@ -61,7 +64,7 @@ let parked = false,
   runningWater = false,
   shifted = false;
 function frame(held = 0, pressed = 0, economy = false) {
-  let head, models, audio, instruments, lights, water, cues;
+  let head, models, audio, instruments, lights, water, cues, condition;
   const samples = 533;
   game.step(
     new Float32Array([1 / 60, held, pressed, 1280, 720, samples, 0, 0, 0, +economy]),
@@ -114,9 +117,16 @@ function frame(held = 0, pressed = 0, economy = false) {
         if (reply[i] === 11) lights = parcel;
         if (reply[i] === 12) cues = parcel;
         if (reply[i] === 13) water = parcel;
+        if (reply[i] === 14) condition = parcel;
       }
     },
   );
+  assert.equal(condition.length, 24);
+  assert(condition.every(Number.isFinite));
+  assert.equal(condition[0], head[29]);
+  for (let i = 0; i < 24; i += 4) {
+    for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
+  }
   assert(cues.length >= 9 && cues.every(Number.isFinite));
   assert(cues[0] >= 1 && cues[0] <= 5);
   shifted ||= cues[0] > 1 && cues[1] > 0;
@@ -156,7 +166,7 @@ function frame(held = 0, pressed = 0, economy = false) {
   assert(audio.every((v) => Math.abs(v) < 1));
   stereo ||= audio[0] !== audio[1];
   rumble = Math.max(rumble, head[32], head[33]);
-  return { cockpit: head[28], speed: head[31], lights: head[39], models };
+  return { cockpit: head[28], speed: head[31], lights: head[39], models, condition };
 }
 
 assert.equal(frame(0, 64).cockpit, 1);
@@ -185,9 +195,17 @@ const alignment = (i) => pose(i)[0] * pose(0)[0] + pose(i)[2] * pose(0)[2];
 assert(Math.abs(alignment(1)) < Math.abs(alignment(2)));
 for (const wheel of [1, 2]) assert.deepEqual(pose(wheel).slice(9), pose(wheel + 4).slice(9));
 for (const mode of [0, 0, 1]) assert.equal(frame(0, 32).cockpit, mode);
-assert(frame(0, 128, true).speed < 0.1);
+const muddy = frame().condition;
+assert(muddy[1] > 0.025 && muddy[2] > 0.025);
+assert(Math.abs(muddy[1] - muddy[2]) > 0.002);
+const recovery = frame(0, 128, true);
+assert(recovery.speed < 0.1);
+assert(
+  Math.abs(recovery.condition[1] - muddy[1]) < 0.005 &&
+    Math.abs(recovery.condition[2] - muddy[2]) < 0.005,
+);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5]));
 assert(tracks > 100);
 console.log(
-  "ok    forest, fleet, wheelbases, lights, driver, wet glass, wheel spray, tyre tracks, shifts, instruments, race start, wheel poses, stereo, rumble, cameras and recovery",
+  "ok    forest, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, tyre tracks, shifts, instruments, race start, wheel poses, stereo, rumble, cameras and recovery",
 );

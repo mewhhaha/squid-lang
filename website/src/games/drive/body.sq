@@ -6,6 +6,7 @@ import { vec } from "./bits"
 import * as fleet from "./fleet"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
+import * as crew from "./crew"
 import { Shape, Stuff, block, box, corner, quad, rod, stuff, turned, weave } from "./shape"
 
 const skin = stuff 0xffffff 0.30 0.0 shape.paint 1.0
@@ -72,9 +73,17 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
     out := corner self (spot (x - 0.030) (y - 0.010)) (n 1.75) 0.0 0.0 skin
     out := corner self (spot (x - 0.072) y) (n 8.6) 0.0 0.0 skin
     let slope = (shoulder p end (z - 0.01) - shoulder p end (z + 0.01)) * 50.0
-    out := corner self (spot (x * 0.69) (y + 0.011)) (vec (way * 0.037) 1.0 slope) 0.0 0.0 skin
-    out := corner self (spot 0.0 (y + 0.019)) (vec 0.0 1.0 slope) 0.0 0.0 skin
+    // The deck stops at the window seals. An unbroken sheet here
+    // would cut straight across the driver's arms.
+    let inside = z > p.hatch_z and z < p.sill_z
+    let inset = if inside then w - 0.092 else x * 0.69
+    let inner = if inside then w - 0.107 else 0.0
+    let crown = if car.id == fleet.trabant then 0.031 else 0.019
+    out := corner self (spot inset (y + (if inside then 0.0 else crown * 0.60))) (vec (way * 0.037) 1.0 slope) 0.0 0.0 skin
+    out := corner self (spot inner (y + (if inside then -0.015 else crown))) (vec 0.0 1.0 slope) 0.0 0.0 skin
   out := weave self first (steps + 1) 10 (way < 0.0)
+  let inner = (w - 0.098) * way
+  out := quad self (vec inner 0.213 p.hatch_z) (vec inner p.tail p.hatch_z) (vec inner p.waist p.sill_z) (vec inner 0.213 p.sill_z) trim
   for centre in #[0.0 - axle, axle]:
     let liner = out.count
     for i in 0u32..37u32:
@@ -283,47 +292,6 @@ func front (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
     out := block self (vec (way * (w - 0.154)) 0.356 (end + 0.008)) 0.073 0.022 0.01 indicator
   return bumper out car 1.0
 
-// Sculpted bucket seats, a six-point cage and a helmeted driver. These
-// are in car space. The cockpit has a separate pair of articulated arms.
-func seats (out: own Shape) -> (car: Chassis): Shape =>
-  let high = car.height - 0.108
-  let rim = if car.id == fleet.trueno then stuff 0x997552 0.46 0.55 shape.plain 0.65 else gun
-  let racer = if car.id == fleet.trueno then -1.0 else 1.0
-  let coat = stuff 0x293443 0.78 0.0 shape.plain 0.78
-  let helmet = stuff 0xefe9d8 0.29 0.0 shape.plain 0.78
-  let harness = stuff 0xcb3114 0.73 0.0 shape.plain 0.8
-  let top = vec 0.558 high (-0.542)
-  for way in #[-1.0,1.0]:
-    let x = way * 0.317
-    let brace = vec (top.x * way) top.y top.z
-    let end = vec (top.x * way) 0.696 (-1.432)
-    out := rod self (vec (way * 0.61) 0.263 (-0.512)) brace 0.022 0.022 8 rim
-    out := rod self brace end 0.019 0.019 8 rim
-    out := rod self brace (vec (0.0 - end.x) end.y end.z) 0.017 0.017 8 rim
-    let seat = vec x 0.803 (-0.34)
-    out := box self seat (vec 0.209 0.0 0.0) (vec 0.0 0.266 (-0.069)) (vec 0.0 0.0 0.053) trim
-    out := block self (vec x 1.048 (-0.414)) 0.141 0.126 0.068 seal
-    if way == racer:
-      let neck = vec x (high - 0.257) (-0.115)
-      out := rod self (vec x 0.447 (-0.055)) neck 0.18 0.148 12 coat
-      for sign in #[-1.0,1.0]:
-        let shoulder = neck + vec (sign * 0.171) (-0.041) 0.0
-        let hand = vec (x + sign * 0.12) 0.83 0.35
-        out := rod self shoulder hand 0.069 0.048 9 coat
-        out := rod self (shoulder + vec 0.0 0.0 0.036) (vec (x + sign * 0.07) 0.61 0.094) 0.021 0.019 6 harness
-      let head = neck + vec 0.0 0.119 0.013
-      let first = out.count
-      for i in 0u32..13u32:
-        let (s,c) = sin_cos (U32.to_f32 i * 0.225)
-        for j in 0u32..21u32:
-          let (u,v) = sin_cos (U32.to_f32 j * 0.31415927)
-          let n = vec (u * s) c (v * s)
-          let dome = head + vec (n.x * 0.126) (n.y * 0.139) (n.z * 0.145)
-          let made = if i >= 5 and i < 8 and n.z > 0.32 then seal else if i == 3 then harness else helmet
-          out := corner self dome n 0.0 0.0 made
-      out := weave self first 13 21 false
-  return rod out top (vec (0.0 - top.x) top.y top.z) 0.022 0.022 8 rim
-
 pub func car (car: Chassis): Shape =>
   let p = profile car.id
   let out = shape.blank ()
@@ -331,9 +299,12 @@ pub func car (car: Chassis): Shape =>
   out := flank self car p 1.0
   out := flank self car p (-1.0)
   out := cabin self car false
+  let half = car.width * 0.5 - 0.088
+  out := block self (vec 0.0 (p.waist - 0.063) (p.sill_z - 0.11)) half 0.065 0.134 trim
+  out := block self (vec 0.0 (p.tail - 0.103) (p.hatch_z + 0.164)) half 0.079 0.203 trim
   out := rear self car p
   out := front self car p
-  return seats out car
+  return crew.build out car
 
 // The hub is at the origin and the outside face looks along +x.
 pub func wheel (car: Chassis): Shape =>

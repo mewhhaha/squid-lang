@@ -6,6 +6,8 @@ layout(location = 4) in uvec4 trait;
 // Trees and grass stand here in their thousands.
 layout(location = 5) in vec4 stand;
 
+uniform vec4 condition;
+uniform vec4 badge;
 uniform mat4 model;
 uniform mat4 model_before;
 uniform mat4 view; // the shadow's or the mirror's own lens
@@ -100,6 +102,28 @@ void main() {
   p += sway(stand.xyz, bend, seed, eye.w);
   old += sway(stand.xyz, bend, seed, eye.w - reach.w);
 #else
+  // Look into the bend. The neck yields slightly to cornering loads.
+  if (trait.z == 18u || trait.z == 19u || trait.z == 22u) {
+    vec2 pivot = vec2(badge.w == 86.0 ? -0.317 : 0.317, -0.096);
+    float glance = -clamp(condition.x * 0.92, -0.28, 0.28);
+    mat2 turn = mat2(cos(glance),sin(glance),-sin(glance),cos(glance));
+    p.xz = pivot + turn * (p.xz - pivot);
+    p.x -= clamp(condition.w * 0.0025, -0.021, 0.021);
+    n.xz = turn * n.xz;
+  }
+  // The wheel and glove mesh shares the interior wheel's steering
+  // curve. The shoulder stays in the seat as the forearm follows.
+  if (trait.z == 20u) {
+    vec3 hub = vec3(badge.w == 86.0 ? -0.317 : 0.317, 0.842, 0.313);
+    float angle = -1.37 * atan(condition.x * 8.3) * float(trait.w) / 255.0;
+    mat2 turn = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+    vec3 slope = vec3(0,0.976,0.218);
+    vec3 q = p-hub;
+    vec2 delta = vec2(q.x,dot(slope,q));
+    vec2 shift = turn * delta - delta;
+    p += vec3(shift.x,0,0) + slope*shift.y;
+    n.xy = turn*n.xy;
+  }
   old = (model_before * vec4(p, 1.0)).xyz;
   p = (model * vec4(p, 1.0)).xyz;
   n = mat3(model) * n;

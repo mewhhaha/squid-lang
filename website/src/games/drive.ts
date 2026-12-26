@@ -45,6 +45,7 @@ const INSTRUMENTS = 10;
 const LIGHTS = 11;
 const CUES = 12;
 const DROPS = 13;
+const CONDITION = 14;
 const FASCIA = 268;
 const STEERING = 269;
 const PANEL = 270;
@@ -291,6 +292,7 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(236);
   #models = new Float32Array();
+  #condition = new Float32Array(24);
   #draws: Draw[] = [];
   #empty: WebGLVertexArrayObject;
   #heaven: WebGLTexture;
@@ -705,6 +707,10 @@ class Painter {
     this.#blockData.set(new Float32Array(words.buffer, words.byteOffset, words.length), 172);
   }
 
+  condition(words: Uint32Array): void {
+    this.#condition.set(new Float32Array(words.buffer, words.byteOffset, words.length));
+  }
+
   models(words: Uint32Array): void {
     this.#models = new Float32Array(words.slice().buffer);
   }
@@ -1009,6 +1015,10 @@ class Painter {
       }
       this.#sendModel(program.at("model"), draw.model, false);
       this.#sendModel(program.at("model_before"), draw.model, true);
+      if (draw.model !== NONE) {
+        const car = Math.floor(draw.model / 7);
+        gl.uniform4fv(program.at("condition"), this.#condition, 4 * car, 4);
+      }
       const { coat, badge } = draw;
       gl.uniform4f(
         program.at("coat"),
@@ -1421,6 +1431,7 @@ export const startDrive: Start = async (canvas, url, { seed, onRest, onFail, sig
       else if (kind === DRAWS) painter.draws(body);
       else if (kind === MODELS) painter.models(body);
       else if (kind === LIGHTS) painter.lights(body);
+      else if (kind === CONDITION) painter.condition(body);
       else if (kind === PUFFS) painter.loose("puffs", body);
       else if (kind === SKIDS) painter.loose("skids", body);
       else if (kind === INSTRUMENTS) painter.loose("instruments", body);

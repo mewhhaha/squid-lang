@@ -37,6 +37,7 @@ const the_voice: U32 = 9
 const the_instruments: U32 = 10
 const the_water: U32 = 13    // wiper angle, then one quad per drop
 const the_cues: U32 = 12     // the mixer's driveline and surface readings
+const the_condition: U32 = 14  // steering, dirt on left and right, lateral acceleration
 const the_lights: U32 = 11   // six centres with brake, six headings with half length
 
 // Programs, and the passes something is drawn in.
@@ -550,6 +551,8 @@ func race (state: own State) -> (told: Told): State =>
     let fresh = motion.put state.road (wrap state.road.length (gone + 150.0)) 0.0 1.0 (fleet.spec fleet.trueno)
     let set = @copy fresh
     set.gone := gone
+    set.soil_left := cars[0].soil_left
+    set.soil_right := cars[0].soil_right
     cars[0] := set
     for j in 0u32..4u32:
       if j < state.tracks.length:
@@ -799,7 +802,7 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     let coat = word coats i
     let badge = word stripes i
     let inside_it = i == 0 and onboard state
-    let brake = if inside_it then 2.0 else if car.brake > 0.05 then 1.0 else 0.0
+    let brake = if inside_it then 2.0 else if car.brake > 0.05 and state.mode != $Lights then 1.0 else 0.0
     out := draw self solid (relief + car.chassis.id) no_herd first (shade | mirror) coat badge brake
     out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
     if not inside_it:
@@ -911,6 +914,10 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let k = i * 7 * 12 + 6
     lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), state.cars[i].chassis.length * 0.5]
   out := parcel self the_lights (numbers lamps)
+  let condition: #[F32] = Array.with_capacity 24
+  for car in state.cars:
+    condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
+  out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)
   out := parcel self the_puffs (numbers (wake.describe state.wake))

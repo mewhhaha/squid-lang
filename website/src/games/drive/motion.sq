@@ -45,6 +45,7 @@ pub type Car is data = $Car {
   knock: F32,
   push_long: F32,
   push_side: F32,
+  soil_left: F32, soil_right: F32,
   // Who drives: where they like to be on the road and how brave they are.
   lane: F32,
   nerve: F32,
@@ -67,6 +68,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     steer: 0.0, gas: 0.0, brake: 0.0,
     gear: 1, shift: 0.0, revs: 950.0,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
+    soil_left: 0.02, soil_right: 0.02,
     lane: left, nerve,
   }
 
@@ -285,6 +287,16 @@ func fenced (road: circuit.Circuit) -> (car: own Car): Car =>
   car.knock := max self hit
   return car
 
+// The tyre throws dirt onto the sill behind it. Mud sticks faster on
+// churned shoulders, while a sheet of clean water washes some off.
+func coat (before: F32) -> (front: Wheel) -> (rear: Wheel) -> (metres: F32): F32 =>
+  let wet = (front.water + rear.water) * 0.5
+  let loose = (front.turf + rear.turf) * 0.5
+  let slip = min 1.0 ((front.slip + rear.slip) * 0.44)
+  let pickup = (0.000067 + 0.00066 * slip + 0.0039 * loose) * (1.0 + 1.8 * wet)
+  let rinse = 0.0016 * wet * wet * (1.0 - loose)
+  return clamp 0.0 1.0 (before + metres * (pickup * (1.0 - before) - rinse * before))
+
 pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (seconds: F32): Car =>
   let steps = max 1 (F32.to_u32 (seconds * 240.0 + 0.5))
   let dt = seconds / U32.to_f32 steps
@@ -313,6 +325,9 @@ pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (secon
   let moved = now.spot.along - before
   let whole = if moved < 0.0 - road.length * 0.5 then moved + road.length else if moved > road.length * 0.5 then moved - road.length else moved
   now.gone := self + whole
+  let metres = now.speed * seconds
+  now.soil_left := coat car.soil_left now.a now.c metres
+  now.soil_right := coat car.soil_right now.b now.d metres
   return now
 
 // --- Drivers ---

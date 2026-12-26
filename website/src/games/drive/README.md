@@ -32,7 +32,11 @@ a driver to the kerb mass. Final drives, rolling radii and weights represent
 one setup per car. Centre of gravity, axle split, suspension, grip, drag,
 clutch and differential behaviour are estimates. The rally equipment, tyre
 choice, shift scheduling, brake and steering assists are game settings.
-The steering animation compresses the travel near full lock. The models are
+The steering animation compresses the travel near full lock.
+[crew.sq](crew.sq) builds a helmeted driver and animated steering assembly
+for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms
+and individual fingers. Each side picks up mud according to the slip and
+surface under its two tyres. Recovery retains that dirt. The models are
 built from dimensions and profiles in Squid. No manufacturer CAD, telemetry,
 dyno curves or factory handling validation was available.
 
