@@ -217,6 +217,21 @@ class Codegen(unittest.TestCase):
         self.assertEqual(cli("run", module, "divided", "4"), "7")
         cli("run", module, "divided", "0", status=3)
 
+    def test_text_in_a_record(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/text_in_a_record", "--no-cache")
+        for name in ("skip_letters", "skip_page"):
+            before, loop = re.split(r"\bloop\b", named_body(wat, name))
+            # One check in front of the loop holds for every byte.
+            self.assertIn("unreachable", before)
+            self.assertNotIn("unreachable", loop)
+        for name, argument, expected in [
+            ("letters", "#[97, 98, 10, 99]", "2"), ("letters", "#[97, 98]", "2"), ("letters", "#[]", "0"),
+            ("line", "#[97, 98, 10, 99]", "102"), ("line", "#[]", "100"),
+            ("turns", "#[1, 2, 3, 4]", "20"), ("turns", "#[]", "14"),
+            ("upper", "#[97, 98]", "#[66]"), ("upper", "#[]", "#[]"),
+        ]:
+            self.assertEqual(cli("run", module, name, argument), expected)
+
     def test_owner_table(self):
         # From a heap of 512 MiB on, the owners are in one table, and a check does not need the directory.
         for heap, is_flat in [("511", False), ("512", True)]:

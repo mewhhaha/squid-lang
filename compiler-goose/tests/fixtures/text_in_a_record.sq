@@ -1,0 +1,54 @@
+type Cursor is data = $Cursor { text: &[U8], position: U32 }
+
+type Page is data = $Page { cursor: Cursor, lines: U32 }
+
+func is_letter (ch: U8): Bool => ch >= 97 and ch <= 122
+
+@[noinline]
+func skip_letters (c: Cursor): U32 =>
+  let at = c.position
+  while at < c.text.length:
+    if not (is_letter c.text[at]): break
+    at := self + 1
+  return at
+
+@[inline]
+func Cursor.skip_while (c: own Cursor) -> (accept: U8 -> Bool): Cursor =>
+  let at = c.position
+  while at < c.text.length:
+    if not (accept c.text[at]): break
+    at := self + 1
+  c.position := at
+  return c
+
+@[noinline]
+func skip_page (page: own Page): U32 =>
+  page.cursor := self.skip_while (func ch => ch != 10)
+  return page.cursor.position + page.lines
+
+/// The end of the first word.
+io letters (text: #[U8]): U32 => skip_letters ($Cursor { text: &text[..], position: 0 })
+
+io line (text: #[U8]): U32 => skip_page ($Page { cursor: $Cursor { text: &text[..], position: 0 }, lines: 100 })
+
+/// Reads another text in every round, so what holds for one does not hold for the next.
+io turns (text: #[U8]): U32 =>
+  let short: #[U8] = #[7]
+  let (one, other) = ($Cursor { text: &text[..], position: 1 }, $Cursor { text: &short[..], position: 2 })
+  let total: U32 = 0
+  for i in 0 .. 6:
+    if i / 2 < one.text.length:
+      total := self + one.text[i / 2].to_u32 * one.position
+    let last = one
+    one := other
+    other := last
+  return total
+
+/// Collects while it reads.
+io upper (text: #[U8]): #[U8] =>
+  let c = $Cursor { text: &text[..], position: 1 }
+  let made: #[U8] = #[]
+  while c.position < c.text.length:
+    made := self.push (c.text[c.position] - 32)
+    c.position := self + 1
+  return made

@@ -5299,11 +5299,11 @@
      "syntax_nodes": 315,
      "type_nodes": 642,
      "type_versions": 93,
-     "wasm_bytes": 9045
+     "wasm_bytes": 8999
     }
    ],
-   "wasm_bytes": 9045,
-   "wasm_sha256": "cf8ce923adaca54b355bf887df03d1933e32883c4a5f220df04023c05c47ccbe"
+   "wasm_bytes": 8999,
+   "wasm_sha256": "d8a6c6159ff5ea782629079da8b3eb6fefa43c21b4c10eacc984dc3076abc943"
   },
   "input_alias_borrow_escape.sq": {
    "exit": 0,
@@ -9895,6 +9895,47 @@
    ],
    "wasm_bytes": 14821,
    "wasm_sha256": "35bbc8097016bae964321f15e47409f807a07159c5333e774557c5dac5851c2f"
+  },
+  "text_in_a_record.sq": {
+   "exit": 0,
+   "records": [
+    {
+     "body_elaborations": 8,
+     "body_lowerings": 8,
+     "check_occurs_steps": 86,
+     "checker": {
+      "associated_steps": 0,
+      "inference_steps": 317,
+      "instantiations": 56,
+      "memo_declined": 0,
+      "memo_hits": 0,
+      "memo_misses": 0,
+      "obligations_appended": 0,
+      "pending_peak": 0,
+      "projection_memo_hits": 0,
+      "shared_uses": 0,
+      "use_expansions": 0
+     },
+     "core_nodes": 5851,
+     "effect_rows": 150,
+     "emitted_functions": 42,
+     "filename": "text_in_a_record.sq",
+     "files": 2,
+     "imported_schemes": 19,
+     "kind": "compilation",
+     "row_versions": 83,
+     "shared_modules": 0,
+     "source_bytes": 72477,
+     "stage": "build-project",
+     "success": true,
+     "syntax_nodes": 289,
+     "type_nodes": 545,
+     "type_versions": 64,
+     "wasm_bytes": 7890
+    }
+   ],
+   "wasm_bytes": 7890,
+   "wasm_sha256": "5da1054820e263aa266da355016e74391fc1b3133d5baba0c95075cf6feabcd3"
   },
   "trait_loops.sq": {
    "exit": 0,
