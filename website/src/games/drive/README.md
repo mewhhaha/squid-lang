@@ -16,7 +16,11 @@ At the finish, click Replay, press V or click the left stick to watch
 your race. Press C to switch between the trackside broadcast, the
 driver's seat and two chase cameras. H hides the strip, R restarts the
 replay and V returns to the results. The touch pad has the same controls.
-You can still pause the game while watching.
+You can still pause the game while watching. Use left and right on the
+keyboard, D-pad or touch pad to jump between highlights. Each jump starts
+a few seconds before a pass or line crossing. Click or tap the progress
+bar to seek elsewhere. Amber dots mark new positions held for at least a
+second. The white ticks mark the end of each lap.
 
 [Race timing](timing.sq) starts on green. During the countdown the replay
 shows GRID. The clocks accumulate the simulated driving steps in double
@@ -30,6 +34,10 @@ step in memory. All six cars run the physics again with that timing.
 The display can draw several steps together or repeat a picture while
 waiting for the next one. You can move the camera and listen to the
 co-driver without changing the saved result or setting a new best lap.
+Seek points hold the chassis, wheels, driving settings, gauges, race clock
+and co-driver state every two seconds. A jump resumes at the preceding
+point and clears transient tyre marks, spray and glass droplets. After
+512 points the game keeps every second entry and doubles the interval.
 Starting another race, returning to the garage or closing the page
 clears the recording. The 262,144-step limit fits just over 18 minutes
 at 240 Hz. A longer run still counts, with the replay button omitted.
@@ -103,6 +111,18 @@ the Japanese gross output of the 4A-GEU.
   shows the three rear bulbs. Braking lights the lowest bulb and moves
   the red glare and reflection down with it.
 
+[fleet.sq](fleet.sq) uses the **standard manual** column of the following
+FIA homologation forms. The pairs are driven teeth over driving teeth.
+Gearing uses the fractions, including the T50's constant mesh on every
+gear except direct fourth. Nominal ratios above are rounded.
+
+| Model and source                                                                              | Constant mesh | First | Second | Third | Fourth | Fifth | Reverse | Axle  |
+| --------------------------------------------------------------------------------------------- | ------------- | ----- | ------ | ----- | ------ | ----- | ------- | ----- |
+| [Trueno A-5275 p. 6–7](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86) | 33/23         | 35/14 | 31/22  | 27/28 | Direct | 21/35 | 34/14   | 43/10 |
+| [Golf A-5212 p. 6–7](https://historicdb.fia.com/car/volkswagen-19-golf-gti)                   | —             | 38/11 | 36/17  | 39/27 | 35/31  | 42/47 | 38/12   | 66/18 |
+| [205 A-5213 p. 6–7](https://historicdb.fia.com/car/peugeot-205-gti-0)                         | —             | 43/13 | 32/17  | 34/25 | 31/29  | 32/37 | 40/12   | 65/16 |
+| [601 Group 1 No. 5630 p. 10](https://historicdb.fia.com/car/veb-trabant-601-0)                | —             | 49/12 | 44/19  | 38/25 | 32/29  | —     | 46/12   | 75/19 |
+
 The engine curve interpolates rated power and peak torque. The solver adds
 a 75 kg driver to the kerb mass. Final drives, rolling radii and weights represent
 one setup per car. Centre of gravity, axle split, suspension, grip, drag,
@@ -132,7 +152,13 @@ A display frame can span up to three 50 ms simulation intervals. The
 blades, wheels, cameras and wheel spray advance together through each
 interval. A longer stall slows the race so that the car cannot get too
 far ahead of the driver. Each tyre combines longitudinal slip and slip angle
-under a shared grip limit. Spring compression, damping, wheel speed and torque react to the same
+under a shared grip limit. The solver uses a wheel inertia of 0.94 kg m².
+It finds the end-of-step slip that balances the applied drive and brake
+torques with the tyre's reaction torque. The same contact force accelerates
+the car. At zero spin, the brake can hold against that contact up to its
+available torque. A lifted tyre keeps turning but exerts no road force.
+
+Spring compression, damping, wheel speed and torque react to the same
 surface. [circuit.sq](circuit.sq) samples the course, banking, pace notes and
 the main puddles. [land.sq](land.sq) builds a road mesh from that profile.
 Surface grip and the wheel wake change through the ruts, puddles and turf.
@@ -346,6 +372,15 @@ to resolve them. In flight, [larger drops](shaders/puff.frag) reflect and
 refract the local environment map through two spherical interfaces using
 a water refractive index of 1.333. The sunlight on each drop depends on
 the shadow at its centre.
+
+[Falling rain](shaders/fall.vert) travels through two overlapping volumes
+in world space. Estimated terminal speed varies with diameter, from
+roughly 3.6 to 8.1 m/s. The renderer projects each drop through six
+milliseconds of camera and wind motion, lights it with the sky, shadows
+and nearby cars, then checks the scene depth along the streak. This
+happens after temporal filtering so a drop cannot leave a ghost on the
+car behind it. The streaks, pool rings and water deposited on glass are
+separate samples of the shower.
 
 ## Wet glass and sound
 

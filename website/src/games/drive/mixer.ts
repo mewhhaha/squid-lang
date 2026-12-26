@@ -220,9 +220,9 @@ export class RallyMix {
       this.#car = car;
     }
     const time = head[15] ?? 0;
-    // A replay rewinds the race clock. Clear old one-shot deadlines
-    // and close the intercom before the next countdown.
-    if (time < this.#last) {
+    // A replay can jump either way. Stop the old pace note and let the
+    // sounds at the new location start immediately, in either direction.
+    if (time < this.#last || time > this.#last + 0.3) {
       this.#strike = this.#splash = this.#glass = this.#grit = -1;
       if (this.#intercom) this.#call(-1, when);
     }

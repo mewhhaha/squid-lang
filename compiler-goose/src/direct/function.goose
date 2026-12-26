@@ -249,23 +249,6 @@ struct PackedF32x4 {
     vloc: u32 = 0,
     depth: u32 = 0,
 }
-struct DirectArray {
-    unit: u32 = 0,
-    binding: u32 = 0,
-    slot_local: u32 = 0xffffffff,
-    base: u32 = 0,
-    len_local: u32 = 0,
-    length: u32 = 0,
-    elem_ty: Ty = 0,
-    step: u32 = 0,
-    depth: u32 = 0,
-    // Scalar-packed register mode for tiny <= 16-byte U8/Bool non-escaping buffers.
-    scalar_packed: bool = false,
-    pack_lo: u32 = 0xffffffff,
-    pack_hi: u32 = 0xffffffff,
-    // Non-zero constant byte base for single-shot static .bss arrays (survives loop const_u32 resets).
-    static_addr: u32 = 0,
-}
 struct WorkerR {
     slot: u32 = 0xffffffff,
     generation: u32 = 0,
@@ -607,8 +590,11 @@ struct Fn {
     skip_fill_nodes: u32[8] = [0; 8],
     skip_fill_len: i64 = 0,
     // Backend-only stack-inlined small fixed local arrays (skip owner table open/check/release).
-    direct_arrays: DirectArray[192] = [DirectArray {}; 192],
+    direct_arrays: emit::DirectArray[192] = [emit::DirectArray {}; 192],
     direct_arrays_len: i64 = 0,
+    // The innermost `if` or `case`: its depth, and how many arms went on so far.
+    arms_depth: u32 = 0,
+    arms_falling: u32 = 0,
     // Active specialized recursive worker state (never cleared by invalidateCheckedContainers).
     worker_spec: i64 = -1,
     worker_scc_idx: i64 = -1,
@@ -752,7 +738,7 @@ fn makePreservingDirectVal(g: Generator&, f: Fn&, ty: Ty, template: Val, id: u32
 }
 fn recordDirectArray(f: Fn&, binding: u32, slot_local: u32, base: u32, len_local: u32, length: u32, elem_ty: Ty, step: u32, scalar_packed: bool = false, pack_lo: u32 = 0xffffffff, pack_hi: u32 = 0xffffffff, static_addr: u32 = 0) {
     if binding == 0 { return; }
-    let entry = DirectArray { f.unit, binding, slot_local, base, len_local, length, elem_ty, step, f.depth, scalar_packed, pack_lo, pack_hi, static_addr };
+    let entry = emit::DirectArray { f.unit, binding, slot_local, base, len_local, length, elem_ty, step, f.depth, scalar_packed, pack_lo, pack_hi, static_addr };
     var at = f.direct_arrays_len;
     while at > 0 {
         at -= 1;
@@ -765,6 +751,43 @@ fn recordDirectArray(f: Fn&, binding: u32, slot_local: u32, base: u32, len_local
     if f.direct_arrays_len >= 192 { return; }
     f.direct_arrays[f.direct_arrays_len] = entry;
     f.direct_arrays_len += 1;
+}
+// Saves the direct arrays made deeper than `depth` for `restoreArrays`.
+fn holdArrays(g: Generator&, f: const Fn&, depth: u32) {
+    for at in 0..f.direct_arrays_len {
+        if f.direct_arrays[at].depth > depth { g.s.held_arrays.push(f.direct_arrays[at]); }
+    }
+}
+// Makes the arrays saved since `mark` known again at this depth.
+fn restoreArrays(g: Generator&, f: Fn&, mark: i64) {
+    for at in mark..g.s.held_arrays.len {
+        if f.direct_arrays_len >= 192 { break; }
+        var entry = g.s.held_arrays[at];
+        entry.depth = f.depth;
+        f.direct_arrays[f.direct_arrays_len] = entry;
+        f.direct_arrays_len += 1;
+    }
+    g.s.held_arrays.resize(mark);
+}
+// Called where an arm of the innermost `if` or `case` goes on after it.
+fn armFalls(g: Generator&, f: Fn&) {
+    f.arms_falling += 1;
+    if f.arms_falling == 1 { holdArrays(g, f, f.arms_depth); }
+}
+// An `if` or `case`. Where only one arm goes on, the names it binds are the
+// names after it, so the direct arrays it made stay known.
+recursive fn branch(g: Generator&, f: Fn&, id: u32, is_if: bool) -> Val, Error {
+    let depth = f.arms_depth;
+    let falling = f.arms_falling;
+    let mark = g.s.held_arrays.len;
+    f.arms_depth = f.depth;
+    f.arms_falling = 0;
+    let value, error = if is_if { ifNode(g, f, id) } else { match_(g, f, id) };
+    if error != Error.none || f.arms_falling != 1 { g.s.held_arrays.resize(mark); }
+    restoreArrays(g, f, mark);
+    f.arms_depth = depth;
+    f.arms_falling = falling;
+    return value, error;
 }
 fn findWorkerR(f: const Fn&, slot: u32, generation: u32) -> i64 {
     var i = f.worker_r_len;
@@ -2642,7 +2665,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             if dest_here { f.pending_dest_node = id; }
             return associated(g, f, id, elide_f32_nan, elide_narrow);
         },
-        if_value, if_stmt => { return ifNode(g, f, id); },
+        if_value, if_stmt => { return branch(g, f, id, true); },
         block_ => {
             if n.c==core::capture_block || n.c==core::ensure_block {return protectedBlock(g,f,id);}
             if flat_sum_here { f.pending_flat_sum_node = id; }
@@ -2709,7 +2732,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             if perr == Error.none { recordDomainMask(g, f, pv); }
             return pv, perr;
         },
-        match_ => { return match_(g, f, id); },
+        match_ => { return branch(g, f, id, false); },
         pattern_bind => { return patternBind(g, f, id); },
         loop_ => { return emitLoop(g, f, id, m.loopInfo(id)); },
         closure => {

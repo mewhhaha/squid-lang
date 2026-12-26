@@ -1035,6 +1035,10 @@
     "fmt": "5ae07c783e6044f445bc05baeea8d7469c785c9a7b86e237e220ef7c5259f25a",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/case_keeps_record_arrays_execution.sq": {
+    "fmt": "1adf330314a545ec8dd0df34bfe9d4f9b73f5b296b6ca2f4a9372c3b0360d466",
+    "lint": "8feb446980dada912c4972e255ebfc9d739af97c2a39b73c3b1afc0878c4630c"
+  },
   "tests/lang/batch_d/checked_invariants_and_flow.sq": {
     "fmt": "6d45df3a6030b2263ea81f30ebce4db5bdd6f10bc7457c2ca55a820923bf0403",
     "lint": "c62c184ee0778114494f67a414c00b649377f74087a11c64f96bab24bfe66531"
