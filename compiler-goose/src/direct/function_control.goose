@@ -1349,42 +1349,9 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     propagated_da = true;
                 }
             }
-            if !propagated_da && !isMutableOwnerTag(tagOf(g, slot.value.ty)) && f.direct_arrays_len > 0 && slot.value.len >= 2 {
-                var tv_ok = false;
-                var ev_ok = false;
-                var tv = neverVal();
-                var ev = neverVal();
-                if !then_diverges { tv, tv_ok = bindGet(g, f, merge.then_binding); }
-                if else_falls { ev, ev_ok = bindGet(g, f, merge.else_binding); }
-                let has_t = !then_diverges && tv_ok && tv.ty == slot.value.ty && tv.len == slot.value.len;
-                let has_e = else_falls && ev_ok && ev.ty == slot.value.ty && ev.len == slot.value.len;
-                if (has_t && valHasDirectArray(g, f, tv)) || (has_e && valHasDirectArray(g, f, ev)) {
-                    var offs: i64[16] = [0; 16];
-                    var olen: i64 = 0;
-                    collectDirectArrayWordOffsets(g, slot.value.ty, 0, offs, olen, 0);
-                    if olen > 0 {
-                        let start = g.s.words.len as u32;
-                        for wi in 0..(slot.value.len as i64) {
-                            var rep = w(g, slot.value, wi);
-                            for oi in 0..olen {
-                                let p = offs[oi];
-                                if wi == p || wi == p + 1 {
-                                    if has_t && has_e && w(g, tv, p) == w(g, ev, p) && findDirectArrayBySlot(f, w(g, tv, p)) >= 0 {
-                                        rep = w(g, tv, wi);
-                                    } else if has_t && !has_e && findDirectArrayBySlot(f, w(g, tv, p)) >= 0 {
-                                        rep = w(g, tv, wi);
-                                    } else if !has_t && has_e && findDirectArrayBySlot(f, w(g, ev, p)) >= 0 {
-                                        rep = w(g, ev, wi);
-                                    }
-                                    break;
-                                }
-                            }
-                            g.s.words.push(rep);
-                        }
-                        bound_val = Val { ty: slot.value.ty, start: start, len: slot.value.len };
-                        propagated_da = true;
-                    }
-                }
+            if !propagated_da {
+                let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, !then_diverges, merge.else_binding, else_falls);
+                if found { bound_val = kept; propagated_da = true; }
             }
             if !propagated_da && isMutableOwnerTag(tagOf(g, slot.value.ty)) && !then_diverges && else_falls && at < 16 {
                 let tv, tok = bindGet(g, f, merge.then_binding);
@@ -4918,6 +4885,40 @@ fn mergeStateCell(g: Generator&, f: Fn&, result: u32, then_binding: u32, else_bi
     }
     return false;
 }
+// The arrays of a merged record or tuple that have a place of their own in this
+// function. No copied word finds that place, so where every arm that goes on
+// has the same array, the merged value keeps the arm's words.
+fn mergeDirectParts(g: Generator&, f: const Fn&, merged: Val, then_binding: u32, then_falls: bool, else_binding: u32, else_falls: bool) -> Val, bool {
+    if isMutableOwnerTag(tagOf(g, merged.ty)) || f.direct_arrays_len == 0 || merged.len < 2 { return merged, false; }
+    var tv_ok = false;
+    var ev_ok = false;
+    var tv = neverVal();
+    var ev = neverVal();
+    if then_falls { tv, tv_ok = bindGet(g, f, then_binding); }
+    if else_falls { ev, ev_ok = bindGet(g, f, else_binding); }
+    let has_t = tv_ok && tv.ty == merged.ty && tv.len == merged.len;
+    let has_e = ev_ok && ev.ty == merged.ty && ev.len == merged.len;
+    if !(has_t && valHasDirectArray(g, f, tv)) && !(has_e && valHasDirectArray(g, f, ev)) { return merged, false; }
+    var offs: i64[16] = [0; 16];
+    var olen: i64 = 0;
+    collectDirectArrayWordOffsets(g, merged.ty, 0, offs, olen, 0);
+    let start = g.s.words.len as u32;
+    for wi in 0..(merged.len as i64) {
+        var word = w(g, merged, wi);
+        for p in offs[..olen] {
+            if wi != p && wi != p + 1 { continue; }
+            if has_t && has_e {
+                if w(g, tv, p) == w(g, ev, p) && findDirectArrayBySlot(f, w(g, tv, p)) >= 0 { word = w(g, tv, wi); }
+            } else {
+                let only = if has_t { tv } else { ev };
+                if findDirectArrayBySlot(f, w(g, only, p)) >= 0 { word = w(g, only, wi); }
+            }
+            break;
+        }
+        g.s.words.push(word);
+    }
+    return Val { ty: merged.ty, start: start, len: merged.len }, true;
+}
 // Copies `value` into a lazily allocated result slot.
 fn deliver(g: Generator&, f: Fn&, value: Val, slot: u32, id: u32) -> Error {
     if value.ty == wasmty::never { return Error.none; }
@@ -6526,6 +6527,10 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
                 }
             }
+            if slot.present && !is_skipped_da {
+                let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
+                if found { bound_val = kept; }
+            }
             bindPut(g, f, merge.result, bound_val);
             if tagOf(g, slot_ty) == wasmty::Tag.array {
                 let tv, tok = bindGet(g, f, merge.then_binding);
@@ -6909,6 +6914,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                         recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
                     }
                 }
+                let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, lm_arm0_falls, merge.else_binding, lm_arm1_falls);
+                if found { bound_val = kept; }
                 bindPut(g, f, merge.result, bound_val);
             }
         }
@@ -7707,6 +7714,8 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     recordDirectArray(f, merge.result, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, false, 0xffffffff, 0xffffffff, da.static_addr);
                 }
             }
+            let kept, found = mergeDirectParts(g, f, slot.value, merge.then_binding, m_arm0_falls, merge.else_binding, m_arm1_falls);
+            if found { bound_val = kept; }
             bindPut(g, f, merge.result, bound_val);
             if tagOf(g, slot.value.ty) == wasmty::Tag.array {
                 let tv, tok = bindGet(g, f, merge.then_binding);

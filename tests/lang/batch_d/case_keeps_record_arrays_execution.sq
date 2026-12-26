@@ -1,0 +1,80 @@
+import * as test from "std/test"
+
+type Step is data =
+  | $Tick
+  | $Push U32
+  | $Pair (U32, U32, F64)
+
+type Rows is data = $Rows { a: #[U32], g: #[U32], t: U32 }
+
+// Each record holds arrays that never leave the function. After the `case`,
+// the record still has them, whichever arm ran.
+func two_arms (n: U32): U32 =>
+  let r = { a: #[1u32, 2, 3], g: #[1u32, 2], t: 0u32 }
+  case n == 7 of
+    true => r.t := 5
+    false =>
+      if r.a.length > 1: r.a[1] := self + n
+  if r.g.length > 1: r.g[1] := self + 1
+  return (if r.a.length > 1 then r.a[1] else 0) * 100 + (if r.g.length > 1 then r.g[1] else 0) * 10 + r.t
+
+func many_arms (n: U32): U32 =>
+  let r = $Rows { a: #[1u32, 2, 3], g: #[1u32, 2], t: 0u32 }
+  case n of
+    1 => r.a := #[4, 5]
+    7 =>
+      if r.a.length > 1: r.a[1] := self + n
+    _ => r.t := 2
+  if r.a.length > 0: r.a[0] := self + 1
+  if r.g.length > 1: r.g[1] := self + 1
+  return (if r.a.length > 0 then r.a[0] else 0) * 1000 + (if r.a.length > 1 then r.a[1] else 0) * 100 + (if r.g.length > 1 then r.g[1] else 0) * 10 + r.t
+
+func arm_leaves (n: U32): U32 =>
+  let r = { a: #[1u32, 2, 3], t: 0u32 }
+  case n == 3 of
+    true =>
+      return[arm_leaves] 5
+    false =>
+      if r.a.length > 1: r.a[1] := self + n
+  if r.a.length > 0: r.a[0] := self + 1
+  return (if r.a.length > 1 then r.a[1] else 0) * 10 + (if r.a.length > 0 then r.a[0] else 0)
+
+func maybe_arm (n: U32): U32 =>
+  let r = { a: #[1u32, 2, 3], g: #[1u32, 2], t: 0u32 }
+  if let $Just x = (if n > 3 then $Just n else $Nothing):
+    if r.a.length > 1: r.a[1] := self + x
+  else:
+    r.t := 1
+  if r.g.length > 1: r.g[1] := self + 1
+  return (if r.a.length > 1 then r.a[1] else 0) * 100 + (if r.g.length > 1 then r.g[1] else 0) * 10 + r.t
+
+func in_a_loop (n: U32): U32 =>
+  let steps: %[Step] = %[]
+  for i in 0..n:
+    steps := self.push $Tick
+    steps := self.push ($Push i)
+    steps := self.push ($Pair (i, i, 1.0))
+  let r = { a: #[1u32, 2, 3], t: 0u32 }
+  for step in steps:
+    case step of
+      $Tick => r.t := self + 1
+      $Push x =>
+        if r.a.length > 1: r.a[1] := self + x
+      $Pair (x, _, _) =>
+        if r.a.length > 2: r.a[2] := self + x
+    if r.a.length > 0: r.a[0] := self + 1
+    r.t := self + (if r.a.length > 0 then r.a[0] else 0)
+  return (if r.a.length > 1 then r.a[1] else 0) * 10000 + (if r.a.length > 2 then r.a[2] else 0) * 1000 + r.t
+
+@[test.suite]
+test "a record keeps its arrays after a case":
+  use test.eq "first of two arms" 235u32 (two_arms 7)
+  use test.eq "second of two arms" 330u32 (two_arms 1)
+  use test.eq "arm with new array" 5530u32 (many_arms 1)
+  use test.eq "arm with write" 2930u32 (many_arms 7)
+  use test.eq "last arm" 2232u32 (many_arms 9)
+  use test.eq "arm that leaves" 5u32 (arm_leaves 3)
+  use test.eq "arm that stays" 62u32 (arm_leaves 4)
+  use test.eq "if let" 930u32 (maybe_arm 7)
+  use test.eq "if let else" 231u32 (maybe_arm 1)
+  use test.eq "in a loop" 254259u32 (in_a_loop 7)
