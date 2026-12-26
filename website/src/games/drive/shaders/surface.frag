@@ -657,6 +657,38 @@ void main() {
     s.tint = mix(s.tint,vec3(0.80,0.025,0.013),red);
     s.open = 0.91;
   }
+  else if (kind == 29u) {
+    // The W-beam is a thin sheet. Its folded faces point into the
+    // road, so a camera up on the bank must shade the opposite side.
+    if (!gl_FrontFacing) s.n = -s.n;
+    s.open = 0.62;
+    #ifndef MIRROR
+    // One repeat runs post to post. Rain leaves dark runs below
+    // the fasteners and wears the exposed silver ridges smooth.
+    vec3 grainy = texture(grain, skin * vec2(3.55,0.82)).bga;
+    vec3 zinc = texture(clouds, skin * vec2(2.07,0.64)).rgb;
+    float seam = (fract(skin.x+0.5)-0.5)*4.0;
+    float lip = min(abs(skin.y-0.72),abs(skin.y-0.51));
+    float worn = (1.0-smoothstep(0.0,0.065,lip))*smoothstep(0.27,0.72,zinc.g);
+    float drip = (1.0-smoothstep(0.0,0.035,abs(seam)+0.014*grainy.b))
+      *smoothstep(0.0,0.09,0.617-skin.y);
+    float edge = smoothstep(0.733,0.780,skin.y);
+    s.tint *= (0.53 + 0.57 * zinc.r + 0.46*grainy.g + 0.31*edge) * (1.0-0.43*drip);
+    s.rough = 0.48 - 0.23*worn + 0.16*(zinc.b-0.55) - 0.13*edge;
+    vec2 bolt = vec2(seam,skin.y-0.620);
+    float d = length(bolt);
+    float px = max(0.001,length(fwidth(skin*vec2(4,1)))*0.46);
+    float close = 1.0-smoothstep(0.008,0.024,px);
+    float rim = (1.0-smoothstep(0.024-px,0.024+px,d))*close;
+    float cap = (1.0-smoothstep(0.016-px,0.016+px,d))*close;
+    vec3 tangent = normalize(vec3(s.n.z,0,-s.n.x));
+    s.tint = mix(s.tint,vec3(0.026),rim);
+    s.tint = mix(s.tint,vec3(0.42,0.39,0.35),cap);
+    s.n = normalize(s.n + (bolt.x*tangent+vec3(0,bolt.y,0))*cap*46.0);
+    s.n = normalize(s.n + (grainy.xyy-0.5)*0.042);
+    s.open = mix(s.open,0.91,edge);
+    #endif
+  }
   else if (kind == 15u) {
     vec2 uv = skin + extra * 3.7;
     vec3 relief = material(uv, 5.0);
