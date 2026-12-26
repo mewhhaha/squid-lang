@@ -2923,6 +2923,17 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             "let d = region:\n    out[0] := 9\n    return 3u32\n  return d + out[0]",
             "let d = do:\n    do:\n      out[0] := 9\n    return 3u32\n  return d + out[0]",
             "do:\n    let d = do:\n      out[0] := 9\n      return 3u32\n    out[1] := d\n  return out[0]",
+            # An earlier write in the statement block shares the outer array.
+            "do:\n    out[1] := 5\n    let d = do:\n      out[0] := 9\n      return 3u32\n  return out[0]",
+            "do:\n    out[1] := 5\n    for i in 0..2:\n      out[i] := 9\n  return out[0]",
+            "do:\n    out[1] := 5\n    for x := in out: x := 9\n  return out[0]",
+            "do:\n    if n > 1: out[1] := 5\n    let d = do:\n      out[0] := 9\n      return 3u32\n  return out[0]",
+            "let g = #[#[1u32], #[2]]\n  do:\n    if g[1].length > 0: g[1][0] := 4\n    for x := in g[0]: x := 9\n  return g[0].at 0",
+            # Another path goes on after the block.
+            "let d = do:\n    out[0] := 9\n    if n == 3: return[run] 5\n    return 3u32\n  return d + out[0]",
+            "let d = do:\n    out[0] := 9\n    for i in 0..3:\n      if i == n: return[run] 5\n    return 3u32\n  return d + out[0]",
+            f"let d = do:\n    out[0] := 9\n    {maybe}\n      return[run] 5\n    return x\n  return d + out[0]",
+            "for i in 0..3:\n    let d = do:\n      if n > 1:\n        out[0] := 9\n        break\n      return 3u32\n    out[1] := d\n  return out[0]",
             # The call reads its first argument after the block.
             "let f = func (a: #[U32]) -> (k: U32): U32 => a.at 0 * 10 + k\n  return f out (do:\n    out[0] := 9\n    return 5u32)",
             "let f = func (a: #[U32]) -> (k: U32): U32 => a.at 0 * 10 + k\n  return f out (do:\n    for i in 0..2:\n      out[i] := 9\n    return 5u32)",
@@ -2934,6 +2945,11 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
         ]:
             with self.subTest(body=body): self.compile(source.replace("BODY", body), "outer_update")
         for body, answer in [
+            # The path that writes leaves the function.
+            ("let d = do:\n    if n > 1:\n      out[0] := 9\n      let k = out[0] + 1\n      return[run] k\n    return 3u32\n  return d + out[0]", "10"),
+            ("let t = 0u32\n  for i in 0..3:\n    let d = do:\n      if i == 1:\n        out[0] := 9\n        return[run] out[0] + t\n      return out[0]\n    t := self + d\n  return t", "10"),
+            # A `#for` builder carries outer names on, like a statement.
+            ("let c: { x: U32, y: U32 } = #for f in #fields { x: U32, y: U32 }:\n    if f.index == 0:\n      if out.length > 0: out[0] := self + 1\n      return 7\n    return 8\n  return c.x * 10 + out.at 0", "72"),
             # Nothing uses the value of a block that is a statement.
             ("do:\n    out[0] := 9\n  return out[0]", "9"),
             ("region:\n    let k = #[4u32]\n    out[0] := k[0]\n  return out[0]", "4"),

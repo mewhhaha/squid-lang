@@ -534,10 +534,11 @@ func evens (limit: U32): #[U32] =>
 ```
 
 To add to an array that exists already, start with `@copy` of it inside the
-block, or leave out the `do:`. A block that is a statement of its own may
-change single elements of an outer array: `do: out[0] := 9`.
+block, or leave out the `do:`. Single writes such as `out[0] := 9` stay
+allowed in a block that is a statement of its own, and in a `#for` builder.
 
-The same holds for `region:`. Loops over a producer such as `xs.iter` or
+The same holds for `region:`. The state of a handler is shared by its
+operations, so a block in one still changes it. Loops over a producer such as `xs.iter` or
 `(0..6).step 2` are not checked yet, and still change the outer value.
 
 `return value` exits the enclosing result scope (function body, `do:`, `fork`,
