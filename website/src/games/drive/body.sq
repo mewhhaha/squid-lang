@@ -250,16 +250,25 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     out := weave self hem 17 4 (sign > 0.0)
   out := rod self (d (-1.0)) (d 1.0) 0.030 0.030 10 trim
   out := rod self (a (-1.0)) (a 1.0) 0.023 0.023 10 seal
-  // Two wipers in the parked position, viewed from outside.
-  let slope = (b 0.0 - a 0.0).normalized
-  let n = vec 0.0 (0.0 - slope.z) slope.y
-  let side = if car.id == fleet.trueno then -1.0 else 1.0
-  for slot in #[-0.33,0.31]:
-    let pin = a 0.0 + vec (slot + side * 0.177) 0.0 0.0 + n * 0.017
-    let end = pin + vec (side * (-0.206)) 0.0 0.0 + slope * 0.078 + n * 0.005
-    out := rod self pin end 0.012 0.007 7 trim
-    let blade = vec 0.217 0.0 0.0 - slope * (side * 0.031)
-    out := rod self (end - blade) (end + blade) 0.008 0.008 7 seal
+  // Coordinates relative to the pivots. solid.vert tips the two
+  // assemblies onto this car's pane at the current sweep angle.
+  let normal = vec 0.0 0.0 1.0
+  for slot in #[0.0,1.0]:
+    let rail = stuff 0x303338 0.38 0.46 shape.wiper slot
+    let edge = stuff 0x0d1113 0.70 0.0 shape.wiper slot
+    let bolt = stuff 0x797771 0.35 0.68 shape.wiper slot
+    let mid = 0.297 + 0.011 * slot
+    let end = vec 0.0 mid 0.019
+    let elbow = vec 0.014 (mid - 0.069) 0.032
+    out := rod self (normal * 0.007) (normal * 0.031) 0.019 0.013 10 rail
+    out := rod self (normal * 0.031) (normal * 0.034) 0.013 0.0 10 bolt
+    out := rod self (normal * 0.024) elbow 0.009 0.006 7 rail
+    out := rod self elbow end 0.006 0.006 7 rail
+    out := block self end 0.010 0.026 0.009 rail
+    out := rod self end (end + normal * 0.011) 0.006 0.0 7 bolt
+    out := block self (vec 0.0 mid 0.006) 0.005 (mid - 0.079) 0.006 edge
+    for way in #[-1.0,1.0]:
+      out := rod self end (vec 0.0 (mid + way * 0.136) 0.011) 0.005 0.003 6 rail
   if car.id == fleet.trueno or car.id == fleet.golf or car.id == fleet.peugeot:
     // Rear wiper and spindle sit proud of the sloping glass.
     let pivot = vec (-0.08) (p.tail + 0.026) (p.hatch_z - 0.019)
@@ -454,6 +463,36 @@ func round_lamp (out: own Shape) -> (p: Vec3) -> (r: F32) -> (trim: Stuff): Shap
       out := corner self place (front + n * 0.33) (0.5 + 0.5 * n.x) (0.5 + 0.5 * n.y) lens
   return weave out first 4 25 false
 
+// Quick-release bonnet pins. Match the pitch and crown of the panel so
+// the rubber washer touches it along the complete circumference.
+func pin (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Shape =>
+  let end = car.length * 0.5
+  let z = end - 0.470
+  let crown = if car.id == fleet.trabant then 0.031 else 0.019
+  let x = car.width * 0.208
+  let fall = crown * 0.40 / (car.width * 0.5 * 0.69)
+  let slope = (shoulder p end (z - 0.01) - shoulder p end (z + 0.01)) * 50.0
+  let mid = vec (way * x) (shoulder p end z + crown - x * fall) z
+  let up = (vec (way * fall) 1.0 slope).normalized
+  let r = vec way (0.0 - fall) 0.0
+  let f = up.cross r * (0.0 - way)
+  let washer = mid + up * 0.004
+  let stud = mid + up * 0.023
+  out := rod self (mid - up * 0.005) washer 0.038 0.036 20 seal
+  out := rod self washer (washer + up * 0.002) 0.035 0.0 20 steel
+  out := rod self washer stud 0.008 0.007 12 gun
+  out := rod self stud (stud + up * 0.002) 0.007 0.0 12 steel
+  // The R clip slides through the stud. Its painted pull end lies
+  // diagonally across the polished disc.
+  let clip = mid + up * 0.014
+  let direction = r - f * 0.36
+  let bent = clip + direction * 0.029
+  let close = bent - f * 0.015
+  out := rod self (clip - direction * 0.023) bent 0.0026 0.0026 6 steel
+  out := rod self bent close 0.0038 0.0038 8 scarlet
+  out := rod self close (clip - f * 0.009) 0.0026 0.0026 6 steel
+  return out
+
 func front (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   let end = car.length * 0.5
   let w = car.width * 0.5
@@ -517,21 +556,26 @@ func front (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   out := rounded self (plate + vec 0.0 0.0 0.018) 0.165 0.061 0.004 0.009 (stuff 0xe6e1d4 0.38 0.12 shape.plate 0.0)
   for way in #[-1.0,1.0]:
     let x = way * head_out car
+    out := pin self car p way
     if coupe:
       let at = vec x (head_up p car.id) (end - 0.171)
       // The flip-up housing rotates out of the bonnet. A folded
       // return at either end of the lid closes over the dark cheeks.
-      out := rounded self at 0.160 0.102 0.071 0.021 trim
+      out := rounded self (at - vec 0.0 0.032 0.012) 0.157 0.066 0.080 0.013 trim
       out := rounded self (at + vec 0.0 0.0 0.075) 0.129 0.079 0.012 0.023 gun
       out := rounded self (at + vec 0.0 0.0 0.083) 0.119 0.070 0.009 0.020 steel
       out := rounded self (at + vec 0.0 0.0 0.089) 0.113 0.064 0.009 0.018 lens
       let lid = at + vec 0.0 0.032 (-0.097)
       let slope = vec 0.0 0.082 0.195
-      out := box self lid (vec 0.158 0.0 0.0) (vec 0.0 0.007 (-0.004)) slope enamel
+      let normal = (vec 0.0 0.195 (-0.082)).normalized
+      out := box self lid (vec 0.158 0.0 0.0) (normal * 0.007) slope enamel
+      out := rod self (lid - slope - vec 0.158 0.0 0.0) (lid - slope + vec 0.158 0.0 0.0) 0.007 0.007 8 enamel
       out := rod self (lid + slope - vec 0.158 0.0 0.0) (lid + slope + vec 0.158 0.0 0.0) 0.007 0.007 8 enamel
       for sign in #[-1.0,1.0]:
         let side = at + vec (sign * 0.153) 0.0 0.0
         out := box self (side + vec 0.0 (-0.052) (-0.096)) (vec 0.006 0.0 0.0) (vec 0.0 0.074 0.0) (vec 0.0 0.081 0.181) trim
+        let bolt = side + vec (sign * 0.006) 0.012 (-0.052)
+        out := rod self bolt (bolt + vec (sign * 0.003) 0.0 0.0) 0.008 0.0 10 gun
         let edge = lid + vec (sign * 0.158) 0.0 0.0
         out := rod self (edge - slope) (edge + slope) 0.007 0.007 6 enamel
       out := rounded self (vec x (y + 0.017) (end + 0.008)) 0.115 0.022 0.012 0.009 (stuff 0xe7d9bb 0.21 0.0 shape.lamp 0.039)

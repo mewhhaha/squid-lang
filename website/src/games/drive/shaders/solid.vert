@@ -8,6 +8,8 @@ layout(location = 5) in vec4 stand;
 
 uniform vec4 condition;
 uniform vec4 gears;
+uniform vec4 sweep; // current and previous blade angle, phase, distance
+uniform vec4 windscreen; // scuttle yz, uphill unit vector yz
 uniform vec4 badge;
 uniform mat4 model;
 uniform mat4 model_before;
@@ -29,6 +31,13 @@ vec3 sway(vec3 p, float high, float seed, float when) {
   float a = sin(when * (2.1 + seed) + p.x * 0.7 + seed * 40.0);
   return vec3(0.8, 0.0, 0.6) * (a * 0.6 + gust) * high;
 }
+
+#ifdef CAR
+mat3 blade_frame(vec3 x,vec3 y,float angle) {
+  float c = cos(angle), s = sin(angle);
+  return mat3(c*x-s*y,s*x+c*y,vec3(0,-y.z,y.y));
+}
+#endif
 
 void main() {
   vec3 p = place;
@@ -156,6 +165,17 @@ void main() {
       p += weight*(take*(knob-palm)+release);
     }
   }
+  if (trait.z == 25u) {
+    vec3 x = vec3(badge.w==86.0 ? -1.0 : 1.0,0,0);
+    vec3 y = vec3(0,windscreen.zw);
+    vec2 pin = wiper_pin(float(trait.w)/255.0);
+    vec3 base = vec3(0,windscreen.xy) + x*pin.x + y*pin.y;
+    mat3 swung = blade_frame(x,y,sweep.x);
+    p = base + swung*place;
+    n = swung*n;
+    vec3 last = base + blade_frame(x,y,sweep.y)*place;
+    old = (model_before * vec4(last,1.0)).xyz;
+  } else
   #endif
   old = (model_before * vec4(p, 1.0)).xyz;
   p = (model * vec4(p, 1.0)).xyz;

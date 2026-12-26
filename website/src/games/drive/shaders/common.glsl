@@ -30,6 +30,12 @@ layout(std140) uniform Frame {
 const float PI = 3.14159265;
 const vec3 SUN = vec3(1.0, 0.82, 0.59) * 2.9;
 
+// Front wiper pivots in metres from the lower middle of the glass.
+// The horizontal coordinate is positive towards the driver.
+vec2 wiper_pin(float slot) {
+  return vec2(mix(-0.114,0.363,slot),0.032);
+}
+
 float hash12(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
   q += dot(q, q.yzx + 33.33);

@@ -159,7 +159,10 @@ drums showing tenths and hundredths.
 [rain.sq](rain.sq) moves droplets on the windscreen. Small beads stay pinned,
 larger ones run under gravity, lateral load and airflow. The blades clear two
 arcs, gathering some of the water on their leading edges. The renderer sums
-the water heights, then uses their gradient for refraction.
+the water heights, then uses their gradient for refraction. The exterior
+blades share this timing. They rotate in the plane of each windscreen.
+A separate exterior shader estimates the wetness from the time since a
+blade last passed. On the bonnet, streaks move with distance travelled.
 
 [spray.sq](spray.sq) intersects the paths of airborne clods, stones and water
 with the moving, tilted windscreen of the selected car. Impacts scatter

@@ -38,7 +38,7 @@ const the_voice: U32 = 9
 const the_instruments: U32 = 10
 const the_water: U32 = 13    // wiper angle, then one quad per drop
 const the_cues: U32 = 12     // the mixer's driveline and surface readings
-const the_condition: U32 = 14  // steering, mud, lateral acceleration and gear linkage
+const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage and windscreen
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
 
 // Programs, and the passes something is drawn in.
@@ -1041,12 +1041,22 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let chassis = car.chassis
     lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 48
+  let condition: #[F32] = Array.with_capacity 96
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   // One identical lever motion for the outside and cockpit views.
   for car in state.cars:
     condition := self.extend #[U32.to_f32 car.previous, U32.to_f32 car.gear, car.changing, smoothstep 0.0 1.0 car.hand]
+  // The driver's pair follows the exact same linkage as rain.step.
+  // Offset the rivals' motors so they sweep independently.
+  for i in 0..state.cars.length:
+    let time = state.time + U32.to_f32 i * 0.419
+    let phase = wrap rain.period time / rain.period
+    condition := self.extend #[rain.blade_at time, rain.blade_at (time - told.dt), phase, state.cars[i].gone]
+  for car in state.cars:
+    let (low, high) = body.front_glass car.chassis
+    let slope = (vec 0.0 (high.y - low.y) (high.z - low.z)).normalized
+    condition := self.extend #[low.y, low.z, slope.y, slope.z]
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)

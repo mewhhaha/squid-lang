@@ -8,7 +8,25 @@ in vec2 skin;
 uniform samplerCube mirror;
 uniform highp sampler2D depths;
 uniform sampler2D clouds;
+uniform vec4 badge;
+uniform vec4 sweep;
+uniform vec4 windscreen;
 layout(location = 0) out vec4 light;
+
+// Invert the crank motion from rain.sq to find when the rubber
+// last passed over this point, on either half of the stroke.
+float wiped(vec2 pane, float slot) {
+  vec2 p = pane-wiper_pin(slot);
+  float r = length(p);
+  float tip = 0.515 + 0.022*slot;
+  if (r <= 0.075 || r > tip + 0.004) return 0.0;
+  float angle = atan(p.x,p.y);
+  if (angle < -1.51 || angle > 0.258) return 0.0;
+  float start = 0.045 + 0.91*acos(clamp(-(angle+0.626)/0.884,-1.0,1.0))/(2.0*PI);
+  float age = min(fract(sweep.z-start),fract(sweep.z+start));
+  float swath = smoothstep(0.075,0.083,r) * (1.0-smoothstep(tip-0.004,tip+0.004,r));
+  return swath * (0.97-0.47*smoothstep(0.0,0.98,age));
+}
 
 void main() {
   float depth = texelFetch(depths, ivec2(gl_FragCoord.xy), 0).r;
@@ -25,6 +43,12 @@ void main() {
       + horizontal * (skin.x - 0.5) * (side ? 0.17 : 0.31));
   float far = length(at);
   float near = 1.0 - smoothstep(2.0,10.0,far);
+  float clear = 0.0;
+  if (!side && face_local.z > 0.0 && near > 0.0) {
+    float x = badge.w==86.0 ? -local.x : local.x;
+    vec2 st = vec2(x,dot(local.yz-windscreen.xy,windscreen.zw));
+    clear = max(wiped(st,0.0),wiped(st,1.0));
+  }
   float bead = 0.0;
   float sparkle = 0.0;
   if (near > 0.0) {
@@ -41,14 +65,14 @@ void main() {
     q.x += q.y * q.y * 0.38;
     float px = max(0.02, length(fwidth(pane)) * 11.0);
     float footprint = 1.0 - smoothstep(dropRadius-px,dropRadius+px,length(q));
-    bead = near * footprint * smoothstep(0.1,0.84,amount) * min(1.0,dropRadius/px);
+    bead = near * (1.0-clear) * footprint * smoothstep(0.1,0.84,amount) * min(1.0,dropRadius/px);
     vec2 slope = q / dropRadius;
     n = normalize(n + bead * (horizontal * slope.x + vertical * slope.y));
     sparkle = bead * smoothstep(0.0,0.77,-slope.y) * 0.67;
   }
   float nv = clamp(dot(n, -d), 0.0, 1.0);
   float fresnel = 0.062 + 0.938 * pow(1.0 - nv, 5.0);
-  float drops = texture(clouds, skin * vec2(5.2, 1.3)).r;
+  float drops = texture(clouds, skin * vec2(5.2, 1.3)).r * (1.0-0.74*clear);
   vec3 reflection = textureLod(mirror, reflect(d,n), 0.28 + drops * 0.84 + bead * 0.65).rgb;
   vec2 edge = min(skin, 1.0 - skin);
   float seal = 1.0 - smoothstep(0.014, 0.032, min(edge.x,edge.y));

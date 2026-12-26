@@ -50,7 +50,7 @@ for (let batch = 0; batch < 64; batch++) {
         if (words[i + 2] === 269) assert([8, 9, 10, 11].every((kind) => kinds.has(kind)));
         // A helmet, visor and moving controls in every exterior cabin.
         if (words[i + 2] >= 272 && words[i + 2] < 278)
-          assert([11, 12, 18, 19, 20, 21, 23, 24].every((kind) => kinds.has(kind)));
+          assert([11, 12, 18, 19, 20, 21, 23, 24, 25].every((kind) => kinds.has(kind)));
         const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
@@ -164,7 +164,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   );
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, 48);
+  assert.equal(condition.length, 96);
   assert(condition.every(Number.isFinite));
   assert.equal(condition[0], head[29]);
   for (let i = 0; i < 24; i += 4) {
@@ -185,6 +185,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   shifted ||= cues[0] > 1 && cues[1] > 0;
   assert.equal(Boolean(water), head[28] === 1);
   if (water) {
+    assert.equal(condition[48], water[0]);
     assert.equal((water.length - 1) % 8, 0);
     assert(water.length > 1 && water.length <= 1 + 8 * 2304 && water.every(Number.isFinite));
     parked ||= water[0] < -1.5;
@@ -213,6 +214,13 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   for (let car = 0; car < 6; car++) {
     const id = car === 0 ? choice : car === choice ? 0 : car;
     if (skins.has(car)) assert.equal(skins.get(car), id);
+    const [now, previous, phase] = condition.subarray(48 + 4 * car, 51 + 4 * car);
+    const [base, forward, rise, run] = condition.subarray(72 + 4 * car, 76 + 4 * car);
+    assert(now >= -1.511 && now <= 0.259 && Math.abs(now - previous) < 0.06);
+    assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
+    assert(Math.abs(base - [0.773, 0.826, 0.849, 0.805, 0.787, 0.863][id]) < 0.0001);
+    assert(forward > 0.65 && forward < 1.02);
+    assert(rise > 0.47 && run < 0 && Math.abs(Math.hypot(rise, run) - 1) < 0.0001);
     const start = car * 7 * 24;
     const loc = (wheel) => models.subarray(start + wheel * 24 + 9, start + wheel * 24 + 12);
     const dir = models.subarray(start + 6, start + 9);

@@ -35,6 +35,7 @@ pub const headlamp: U32 = 21
 pub const fitting: U32 = 22
 pub const steering: U32 = 23
 pub const selector: U32 = 24
+pub const wiper: U32 = 25
 
 pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
 
@@ -118,12 +119,17 @@ pub func rod (shape: own Shape) -> (from: Vec3) -> (to: Vec3) -> (thick: F32) ->
   let other = if abs axis.y > 0.9 then vec 1.0 0.0 0.0 else vec 0.0 1.0 0.0
   let r = (other.cross axis).normalized
   let u = axis.cross r
+  // The normal of a tapered section leans along the axis. In
+  // particular a shallow closing cap faces out, not sideways.
+  let edge = to - from
+  let span = sqrt (edge.x * edge.x + edge.y * edge.y + edge.z * edge.z)
   let first = shape.count
   for i in 0..sides + 1:
     let (s, c) = sin_cos (U32.to_f32 i / U32.to_f32 sides * 6.2831853)
-    let n = r * c + u * s
-    shape := corner self (from + n * thick) n 0.0 0.0 made
-    shape := corner self (to + n * thin) n 1.0 0.0 made
+    let radial = r * c + u * s
+    let n = radial * span + axis * (thick - thin)
+    shape := corner self (from + radial * thick) n 0.0 0.0 made
+    shape := corner self (to + radial * thin) n 1.0 0.0 made
   return weave shape first (sides + 1) 2 true
 
 // Turns an outline around the x axis: pairs of how far along and how far out.

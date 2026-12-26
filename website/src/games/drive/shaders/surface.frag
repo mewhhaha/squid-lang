@@ -26,6 +26,8 @@ uniform sampler2D tree_tint;
 uniform sampler2D tree_face;
 uniform sampler2D chart;
 uniform vec4 coat;   // the car's colour; w: how hard it brakes
+uniform mat4 model;
+uniform vec4 sweep; // two blade angles, sweep fraction, course progress
 uniform vec4 condition; // wheel angle, mud on each side, lateral acceleration
 uniform vec4 badge;  // the car's second colour; w: its number
 
@@ -221,14 +223,23 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   }
   if (length(at) < 9.0) {
     vec2 drop = (q.xz + q.y * vec2(0.65, 0.89)) * 48.0;
+    // On the bonnet, some runs slip towards the windscreen. Integrate
+    // the airflow by distance so a gear change cannot jump a streak.
+    float upper = step(0.75,m.y) * step(0.77,q.z);
+    float lane = hash12(vec2(floor(drop.x),9.2));
+    float flow = upper*smoothstep(0.51,0.92,lane);
+    drop.y += flow * (sweep.w*(0.11+0.12*lane) - 0.63*eye.w);
     vec2 cell = floor(drop);
     float scale = hash12(cell);
     vec2 bead = fract(drop) - 0.23 - vec2(hash12(cell+1.045),hash12(cell-9.824))*0.54;
     float radius = 0.049 + 0.135 * scale * scale;
     float blur = clamp(length(fwidth(q))*12.0,0.014,0.31);
     float wet = 1.0 - smoothstep(radius-blur,radius+blur,length(bead));
+    float trail = smoothstep(-0.15,0.04,bead.y)*(1.0-smoothstep(0.05,0.39,bead.y));
+    wet = max(wet,0.54*flow*trail*(1.0-smoothstep(0.018,0.046+blur,abs(bead.x))));
     wet *= smoothstep(0.30,0.91,scale) * (1.0-smoothstep(3.0,9.0,length(at))) * min(1.0, radius/blur);
-    s.n = normalize(s.n + vec3(bead.x,0.0,bead.y) * wet * 2.8);
+    vec3 bulge = mat3(model)*vec3(bead.x,0.0,bead.y);
+    s.n = normalize(s.n + bulge * wet * 2.8);
     s.rough = max(0.09,s.rough-0.15*wet);
   }
 }

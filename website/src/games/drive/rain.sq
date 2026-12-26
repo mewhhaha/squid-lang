@@ -22,7 +22,7 @@ pub func empty (seed: U32): Screen => $Screen {
   beads: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed,
 }
 
-func blade_at (time: F32): F32 =>
+pub func blade_at (time: F32): F32 =>
   let t = clamp 0.0 1.0 ((wrap period time / period - 0.045) / 0.91)
   return -0.626 - 0.884 * cos (t * 6.2831853)
 
