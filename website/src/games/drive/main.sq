@@ -9,6 +9,7 @@
 import { Eq } from "std/equality"
 import { Vec3 } from "std/vector"
 import { at, chance, fade, vec, word } from "./bits"
+import * as acoustics from "./acoustics"
 import * as bank from "./bank"
 import * as body from "./body"
 import * as broadcast from "./broadcast"
@@ -138,7 +139,7 @@ type State is data = $State {
   road: circuit.Circuit,
   hills: land.Land,
   firs: #[F32],
-  tree_bounds: #[grove.Stand],
+  tree_bounds: #[grove.Stand], timber: #[F32],
   // How many trees each square of land has, and how many come before them.
   flock: #[U32],
   cars: #[motion.Car],
@@ -183,7 +184,7 @@ func begin (seed: U32): State =>
     loaded: 0,
     road,
     hills: $land.Land { heights: #[], shade: #[], far: #[] },
-    firs: #[], tree_bounds: #[], flock: #[], cars: #[], poses: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
+    firs: #[], tree_bounds: #[], timber: #[], flock: #[], cars: #[], poses: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
     skid_next: 0, skids_moved: false,
     sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (),
     trial: school.off, medals: Array.create (fleet.count * school.count) school.blank,
@@ -299,6 +300,7 @@ func load (state: own State): (State, #[U32]) =>
   else if n == 7:
     state.firs := land.trees state.road state.hills
     state.tree_bounds := grove.group state.firs
+    state.timber := acoustics.timber state.firs
     let tiles = grove.divide state.firs
     for wood in 0..tiles.length:
       let here = tiles[wood]
@@ -1833,7 +1835,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       for row in timing.rows state.board:
         sheet := self.extend #[U32.to_f32 row.id, U32.to_f32 row.road, row.time, U32.to_f32 row.slides, row.credit, row.final]
     out := parcel self the_times (numbers sheet)
-  out := parcel self the_cues (numbers #[
+  let cues = #[
     U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (me.wiper / rain.period),
     if state.radio then U32.to_f32 state.clip else -1.0,
     U32.to_f32 me.chassis.id, me.chassis.limit, fleet.seat me.chassis.id,
@@ -1855,7 +1857,10 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     U32.to_f32 state.trial.id, U32.to_f32 state.trial.caught, U32.to_f32 state.trial.mark.grade,
     U32.to_f32 best.grade, best.credit, if state.trial.record then 1.0 else 0.0,
     right_grit, body_pan,
-  ])
+  ]
+  let source = vec me.x (me.y + 0.47) me.z - axes.ahead * 0.38
+  cues := acoustics.returns self state.road state.hills state.timber me.spot source view.place view.right
+  out := parcel self the_cues (numbers cues)
 
   if (told.clocked or told.samples > 0) and state.cars.length > 0:
     // A stable slot for every rival keeps the engines distinct as

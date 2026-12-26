@@ -1480,7 +1480,13 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 44 && cues.every(Number.isFinite));
+  assert(cues.length === 62 && cues.every(Number.isFinite));
+  for (let k = 44; k < cues.length; k += 3) {
+    const [delay, pan, gain] = cues.subarray(k, k + 3);
+    assert(delay >= 0 && delay < 0.181);
+    assert(Math.abs(pan) < 0.971);
+    assert(gain >= 0 && gain < 1.201);
+  }
   assert(cues[30] === 0 || cues[30] === 1);
   assert(Number.isInteger(cues[31]) && cues[31] >= 0);
   assert(cues[32] >= 0 && cues[33] >= 0);
@@ -2039,7 +2045,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
         if (words[i] === 14) material = part;
       }
       const lesson = cues[36];
-      assert.equal(cues.length, 44);
+      assert.equal(cues.length, 62);
       assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : 6));
       assert.equal(bulbs.length, 96);
       assert.equal(material.length, FLAPS + 24);

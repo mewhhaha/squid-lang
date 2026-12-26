@@ -14,6 +14,8 @@ import * as spray from "./spray"
 import * as sound from "./sound"
 import * as replay from "./replay"
 import * as timing from "./timing"
+import * as acoustics from "./acoustics"
+import * as land from "./land"
 import * as grove from "./grove"
 import * as hud from "./hud"
 import { vec } from "./bits"
@@ -1950,3 +1952,47 @@ func check_grove (): Unit ! { test.Test } =>
   return ()
 
 io test_grove (): test.Report => test.run check_grove
+
+func check_echoes (): Unit ! { test.Test } =>
+  let centre = vec 0.0 0.6 0.0
+  let right = vec (-1.0) 0.0 0.0
+  let left = vec 1.0 0.0 0.0
+  let wall = vec 6.0 0.0 0.0
+  let path = acoustics.trace centre centre right wall left
+  use test.near "return trip to the wall" 0.000001 (12.0 / acoustics.speed) path.seconds
+  use test.near "left pan" 0.0001 (-0.97) path.pan
+  let reverse = acoustics.trace centre centre left wall left
+  use test.near "listener looking back" 0.0001 (0.0-path.pan) reverse.pan
+  let near = centre + left*3.0
+  let close = acoustics.trace near near right wall left
+  use test.holds "the closer wall is louder" (close.gain > path.gain)
+  use test.near "half the round trip" 0.000001 (0.5*path.seconds) close.seconds
+  let outside = centre + left*7.0
+  use test.near "opposite sides of the plane" 0.0001 0.0 (acoustics.trace centre outside right wall left).gain
+  let ear = vec 0.0 1.8 5.0
+  let diagonal = acoustics.trace centre ear right wall left
+  let expected = (sqrt (169.0 + 1.44) - sqrt (25.0 + 1.44)) / acoustics.speed
+  use test.near "only delay by the extra path" 0.000001 expected diagonal.seconds
+  use test.near "reflection height" 0.0001 1.2 diagonal.height
+  let fir = acoustics.timber #[0.0,0.0,0.0,384.0]
+  let cherry = acoustics.timber #[0.0,0.0,0.0,-384.0]
+  use test.near "equal stand heights" 0.0001 (acoustics.cover fir centre) (acoustics.cover cherry centre)
+  use test.near "clearing" 0.0001 0.0 (acoustics.cover fir (vec 26.0 0.0 0.0))
+  use test.holds "density varies continuously" (acoustics.cover fir centre > acoustics.cover fir near and acoustics.cover fir near > 0.0)
+  let road = circuit.survey ()
+  let hills = $land.Land { heights: #[], shade: #[], far: #[] }
+  let spot = circuit.offset road 32.0 0.0
+  let p = circuit.place road 32.0 0.0 + centre
+  if road.bend.length > 12:
+    for side in #[1.0,-1.0]:
+      road.bend[12] := side * (-0.03)
+      let mix = acoustics.returns #[] road hills #[] spot p p right
+      use test.eq "six paths, time pan and gain" 18u32 mix.length
+      if mix.length == 18:
+        use test.eq "left rail follows the guard" (side > 0.0) (mix[2] > 0.0)
+        use test.eq "right rail follows the guard" (side < 0.0) (mix[11] > 0.0)
+        use test.holds "rail, bank, forest by distance" (mix[0] < mix[3] and mix[3] < mix[6])
+        use test.holds "no timber in a clearing" (mix[8] == 0.0 and mix[17] == 0.0)
+  return ()
+
+io test_echoes (): test.Report => test.run check_echoes

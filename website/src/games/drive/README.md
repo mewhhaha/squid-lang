@@ -894,6 +894,17 @@ graphics frame the engine keeps firing at its last rpm. The game also
 generates PCM directly while the worklet starts, if it fails or if the
 browser lacks the API.
 
+[acoustics.sq](acoustics.sq) estimates six early reflections of the car
+and road sounds. On each side the steel rail, earth bank and trees have
+different delays, directions and high-frequency roll-offs. Delay is the
+extra distance to a mirrored source divided by 343 m/s. Rail coverage
+comes from the collision map. The height of the shoulder and the density
+of the planted trees affect the other four paths. Each face is a local
+vertical plane. The car and nearby traffic share one source for this
+approximation. The direct engines retain their individual positions.
+[mixer.ts](mixer.ts) fades the returns during a camera cut and lets
+the delays refill after seeking through a replay.
+
 Each viewing area contributes to the level, stereo position and Doppler
 shift of the crowd. The cockpit filters the cheers and the co-driver
 turns the level down during calls. The garage silences this channel.
