@@ -1482,10 +1482,12 @@ fn borrow(self_: Analyzer&, m: const Module&, holder: u32, source: u32, node: u3
         self_.loan_fields[mark + i] = symbol;
     }
     let path = self_.loan_fields[mark..];
-    // In `rows[0] := value`, the reader may see what `self` stands for.
+    // In `rows[0] := value`, the reader may see what `self` stands for. For
+    // `world.rows[0]`, only a reader of `world.rows` counts: a call such as
+    // `clock_of world` mostly reads another field.
     for at in 0..self_.open_updates.len {
         let open = self_.open_updates[at];
-        if open.binding != source || (open.field != 0 && path.len != 0 && path[0] != open.field) { continue; }
+        if open.binding != source || (open.field != 0 && (path.len == 0 || path[0] != open.field)) { continue; }
         kill(self_, open.self_binding);
     }
     let parent = coveringLoan(self_, source, path);
