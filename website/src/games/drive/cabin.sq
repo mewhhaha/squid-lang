@@ -2,6 +2,8 @@
 // its own origin at the steering shaft. cabin.vert turns it before tilting it.
 import { Vec3 } from "std/vector"
 import * as driver from "./driver"
+import * as fleet from "./fleet"
+import * as gauges from "./gauges"
 import { vec } from "./bits"
 import * as shape from "./shape"
 import { Shape, Stuff, block, box, corner, rod, stuff, weave } from "./shape"
@@ -110,42 +112,62 @@ pub func fascia (_: Unit): Shape =>
       out := screw self (at - vec 0.0 0.0 35.0) 5.0
   return out
 
-// A rolled rim around each independent acrylic dial cover. Sample the
-// printed scales in the same coordinates as the flat panel underneath.
-func clock (out: own Shape) -> (side: F32): Shape =>
-  let centre = vec (88.0 + side * 63.33594) (-223.10938) 685.5
+// Screen pixels locate each centre and outer radius. The shader reverses
+// the casing on left-hand drive cars while keeping the legends upright.
+func clock (out: own Shape) -> (x: F32) -> (y: F32) -> (radius: F32): Shape =>
+  let centre = vec (88.0 - (x - 256.0) * 0.47265625) (-225.0 + (128.0 - y) * 0.47265625) 685.5
+  let scale = radius / 110.0
   let rim = #[
     (56.2,0.8,1.0,0.0), (56.2,-4.8,1.0,-0.1), (55.9,-6.8,0.8,-0.6),
     (54.5,-7.7,0.4,-1.0), (53.5,-7.9,0.0,-1.0), (52.1,-7.1,-0.6,-0.85),
     (51.7,-6.4,-1.0,-0.1), (51.4,0.4,-1.0,0.0),
   ]
   let start = out.count
+  let steps = if radius < 70.0 then 32u32 else 64u32
+  let angle = 6.2831853 / U32.to_f32 steps
   for i in 0..rim.length:
-    let (r,z,x,y) = rim[i]
+    let (r,z,u,v) = rim[i]
     let finish = if i == 3 or i == 4 then metal else if i > 5 then dark else alloy
-    for j in 0u32..65u32:
-      let (s,c) = sin_cos (U32.to_f32 j * 0.09817477)
-      out := corner self (centre + vec (c * r) (s * r) z) (vec (c * x) (s * x) y) 0.0 0.0 finish
-  out := weave self start rim.length 65 false
+    for j in 0..steps + 1:
+      let (s,c) = sin_cos (U32.to_f32 j * angle)
+      out := corner self (centre + vec (c * r * scale) (s * r * scale) z) (vec (c * u) (s * u) v) 0.0 0.0 finish
+  out := weave self start rim.length (steps + 1) false
   let glass = stuff 0x111215 0.10 0.0 4 1.0
   let first = out.count
   for i in 0u32..6u32:
     let t = U32.to_f32 i * 0.2
-    for j in 0u32..65u32:
-      let (s,c) = sin_cos (U32.to_f32 j * 0.09817477)
-      let v = centre + vec (c * 51.95 * t) (s * 51.95 * t) (t * t * 3.9 - 5.65)
+    for j in 0..steps + 1:
+      let (s,c) = sin_cos (U32.to_f32 j * angle)
+      let r = 51.95 * t * scale
+      let v = centre + vec (c * r) (s * r) (scale * (t * t - 1.0) * 3.9 - 1.75)
       let n = vec (c * t * 0.15) (s * t * 0.15) (-1.0)
       let u = (v.x - 88.0) / 242.0 + 0.5
       let h = (v.y + 225.0) / 121.0 + 0.5
       out := corner self v n u h glass
-  return weave out first 6 65 true
+  return weave out first 6 (steps + 1) true
 
-// Recessed driver instruments, shift lights and co-driver trip computer.
+// Only the driver's instrument binnacle changes between cars. The trip
+// computer, switches, cage and shift light bar are shared rally equipment.
+pub func cluster (id: U32): Shape =>
+  let out = display (shape.blank ()) (vec 88.0 (-225.0) 687.0) 121.0 4
+  if id == fleet.trabant:
+    out := clock self 225.0 124.0 110.0
+    out := clock self 418.0 130.0 66.0
+    for y in #[-182.5,-270.0]:
+      out := screw self (vec 178.75 y 685.3) 4.1
+  else if id != fleet.trueno:
+    let face = gauges.layout id
+    for side in 0u32..2u32:
+      let x = if side == 0 then face.x else 512.0 - face.x
+      let small = if side == 0 then face.small_x else 512.0 - face.small_x
+      out := clock self x 124.0 face.radius
+      for row in 0..face.rows:
+        let y = if row == 0 then face.small_y else 248.0 - face.small_y
+        out := clock self small y face.small_r
+  return out
+
 pub func panel (_: Unit): Shape =>
   let out = shape.blank ()
-  out := display self (vec 88.0 (-225.0) 687.0) 121.0 4
-  out := clock self (-1.0)
-  out := clock self 1.0
   for i in 0u32..14u32:
     let x = 88.0 + (U32.to_f32 i - 6.5) * 11.0
     let led = stuff 0xffffff 0.2 0.0 6 (U32.to_f32 i / 13.0)

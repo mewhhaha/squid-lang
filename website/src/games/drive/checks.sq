@@ -1,6 +1,7 @@
 // Run with squid test src/games/drive/checks.sq from website/.
 import * as test from "std/test"
 import * as fleet from "./fleet"
+import * as gauges from "./gauges"
 import * as body from "./body"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
@@ -613,6 +614,82 @@ func check_furrows (): Unit ! { test.Test } =>
 
 io test_furrows (): test.Report => test.run check_furrows
 
+func check_sheets (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let car = motion.put road 0.0 0.0 1.0 (fleet.spec fleet.trueno)
+  let tyre = @copy car.a
+  tyre.load := 2100.0
+  tyre.water := 1.0
+  let forward = vec 0.0 0.0 1.0
+  let left = vec 1.0 0.0 0.0
+  let pass = (func (wake: own spray.Wake) -> (car: motion.Car) -> (tyre: motion.Wheel) -> (k: U32) -> (distance: F32) -> (dt: F32): spray.Wake =>
+    let step = spray.advance wake road dt
+    return spray.wheel step car tyre k (vec 0.0 0.0 distance) forward left dt)
+  let initial = pass (spray.clear 20) car tyre 0 0.0 0.016
+  use test.eq "still water" 0u32 (spray.curtains initial).length
+  car.vz := 24.0
+  for hz in #[20u32,30u32,60u32,120u32]:
+    let dt = 1.0 / U32.to_f32 hz
+    for side in #[0u32,1u32]:
+      let wake = spray.clear 20
+      for i in 0..hz / 2 + 1:
+        wake := pass self car tyre side (24.0 * dt * U32.to_f32 i) dt
+      let spans = spray.curtains wake
+      use test.holds "active sheet" (spans.length > 16)
+      let total = 0.0
+      let error = 0.0
+      let furthest = 0.0
+      let rise = 0.0
+      for n in 0..spans.length / 16:
+        let k = n * 16
+        if k + 15 < spans.length:
+          let step = spans[k + 10] - spans[k + 2]
+          let time = spans[k + 7] - spans[k + 15]
+          total := self + step
+          furthest := max self step
+          error := max self (abs (step - 24.0 * time))
+          rise := max self spans[k + 5]
+          if n > 0:
+            error := max self (abs (spans[k + 2] - spans[k - 6]))
+            error := max self (abs (spans[k + 7] - spans[k - 1]))
+      use test.near "wet length" 0.24 4.56 total
+      use test.holds "a continuous strip" (error < 0.00001)
+      use test.holds "bounded sample spacing" (furthest <= 0.231)
+      use test.near "launch speed up" 0.001 2.88 rise
+      if spans.length > 6:
+        use test.eq "travel outwards" (side == 0) (spans[4] > 0.0)
+        use test.near "forward carry" 0.001 3.84 spans[6]
+      let dry = spray.advance wake road 0.2
+      use test.eq "sheet lifetime" 0u32 (spray.curtains dry).length
+  let rolling = pass (spray.clear 20) car tyre 0 0.0 0.04
+  let jumped = pass rolling car tyre 0 8.0 0.04
+  use test.eq "no jet from the recovery" 0u32 (spray.curtains jumped).length
+  tyre.load := 0.0
+  let lifted = pass jumped car tyre 0 9.0 0.04
+  use test.eq "no jet off the ground" 0u32 (spray.curtains lifted).length
+  tyre.load := 2100.0
+  tyre.water := 0.0
+  let bare = pass lifted car tyre 0 10.0 0.04
+  use test.eq "dry road" 0u32 (spray.curtains bare).length
+  tyre.water := 1.0
+  let enter = pass bare car tyre 0 11.0 0.04
+  let spans = spray.curtains enter
+  use test.eq "bridge the first wet metre" 80u32 spans.length
+  if spans.length == 80:
+    use test.eq "first edge starts dry" 0.0 spans[3]
+    use test.near "progressive lift" 0.00001 0.6 spans[43]
+    use test.eq "last edge takes full load" 1.0 spans[75]
+  tyre.water := 0.0
+  let exit = pass enter car tyre 0 12.0 0.04
+  let emptied = pass exit car tyre 0 13.0 0.04
+  let trail = spray.curtains emptied
+  use test.eq "only bridge the last wet metre" 160u32 trail.length
+  if trail.length == 160:
+    use test.eq "the tail tapers away" 0.0 trail[155]
+  return ()
+
+io test_sheets (): test.Report => test.run check_sheets
+
 func check_clock (): Unit ! { test.Test } =>
   let (lap,part) = timing.tick timing.zero 500.0 499.75 500.75 0.04
   use test.eq "split within a step" 0.25 part
@@ -683,3 +760,87 @@ func check_replay (): Unit ! { test.Test } =>
   return ()
 
 io test_replay (): test.Report => test.run check_replay
+
+func check_gauges (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  // Independent double precision integration over a minute at rated power.
+  let hot: #[F32] = #[108.283,114.3,104.318,102.532,103.791]
+  for id in 0..fleet.count:
+    let engine = fleet.spec id
+    let car = motion.put road 0.0 0.0 1.0 engine
+    let tick = gauges.sample gauges.ready car 0.05
+    use test.holds "idle uses fuel" (tick.flow > 0.0 and tick.litres > 0.0)
+    car.gas := 1.0
+    car.revs := engine.rated
+    car.vz := 24.0
+    let fast = @copy gauges.ready
+    for i in 0u32..1200u32:
+      fast := gauges.sample self car 0.05
+    let more = @copy gauges.ready
+    for i in 0u32..3600u32:
+      more := gauges.sample self car (1.0 / 60.0)
+    use test.near "litres independent of frame rate" 0.00005 fast.litres more.litres
+    use test.near "temperature independent of frame rate" 0.01 fast.coolant more.coolant
+    use test.near "indicated l/h" 0.005 (fast.litres * 60.0) fast.flow
+    use test.holds "running consumption" (fast.flow > 9.0 and fast.flow < 54.0)
+    use test.holds "gauge falls" (gauges.left fast id < gauges.left gauges.ready id)
+    if id == fleet.trabant:
+      use test.eq "air-cooled" gauges.ready.coolant fast.coolant
+    else:
+      use test.holds "working thermostat" (fast.coolant > 82.0 and fast.coolant < 100.0)
+      if id < hot.length:
+        use test.near "oil warms up" 0.02 hot[id] fast.oil
+      use test.near "oil pressure limited" 0.001 5.2 fast.pressure
+    car.revs := engine.limit + 50.0
+    let over = gauges.sample fast car 0.05
+    use test.eq "limiter cuts fuel" fast.litres over.litres
+    car.revs := engine.rated
+    car.gas := 0.0
+    let coast = gauges.sample fast car 0.05
+    use test.holds "fuel flow eases off" (coast.flow < fast.flow)
+    use test.eq "injection overrun" (id != fleet.escort and id != fleet.trabant) (coast.litres == fast.litres)
+    car.revs := fleet.idle engine
+    car.vz := 0.0
+    let idle = @copy coast
+    for i in 0u32..450u32:
+      idle := gauges.sample self car 0.05
+    use test.holds "low flow at idle" (idle.flow > 0.3 and idle.flow < 1.1)
+    if id != fleet.trabant:
+      use test.holds "cool down" (idle.coolant < fast.coolant and idle.coolant > 80.0)
+      use test.holds "idle pressure" (idle.pressure < 2.0 and idle.pressure > 0.8)
+  return ()
+
+io test_gauges (): test.Report => test.run check_gauges
+
+func check_layout (): Unit ! { test.Test } =>
+  // The rolled bead of a dial is wider than its visible glass. A 56.2 mm
+  // outside radius surrounds a nominal 110 px lens at 242 mm/512 px.
+  let edge = 56.2 * 512.0 / (242.0 * 110.0)
+  for id in #[fleet.escort,fleet.bmw,fleet.golf,fleet.peugeot]:
+    let face = gauges.layout id
+    let big = face.radius * edge
+    use test.holds "main rings have clearance" (face.x > big and 256.0 - face.x > big)
+    for row in 0..face.rows:
+      let y = if row == 0 then face.small_y else 248.0 - face.small_y
+      let small = face.small_r * edge
+      use test.holds "auxiliary rings stay on the plate" (face.small_x > small and y > small and y + small < 256.0)
+      let dx = face.x - face.small_x
+      let dy = 124.0 - y
+      use test.holds "separate auxiliary rings" (sqrt (dx * dx + dy * dy) > big + small + 2.0)
+    if face.rows == 2:
+      use test.holds "auxiliary rings have clearance" (124.0 - face.small_y > face.small_r * edge)
+  let running = @copy gauges.ready
+  running.flow := 10.0
+  use test.eq "econometer stop" 30.0 (gauges.per_hundred running 0.0)
+  use test.near "econometer at 90" 0.001 11.11111 (gauges.per_hundred running 25.0)
+  running.flow := 0.0
+  use test.eq "econometer under fuel cut" 0.0 (gauges.per_hundred running 10.0)
+  let previous = 0.0
+  for i in 0u32..80u32:
+    running.coolant := 45.0 + U32.to_f32 i
+    let t = gauges.temperature running fleet.bmw
+    use test.holds "progressive temperature needle" (t >= previous and t <= 1.0)
+    previous := t
+  return ()
+
+io test_layout (): test.Report => test.run check_layout

@@ -136,6 +136,9 @@ void main() {
   p.xy = rotation(-motion.z * 0.55) * p.xy;
   n.xy = rotation(-motion.z * 0.55) * n.xy;
   local = place;
+  // Curved acrylic covers are spherical caps of the same curvature
+  // in dial space. Keep the centre fixed when mirroring the binnacle.
+  if (trait.z == 4u && trait.w == 255u) local.xy = face.xy * vec2(cluster.x,1.0) / 0.15;
   colour = tint.rgb * tint.rgb;
   skin = spot;
   if (cluster.x < 0.0 && (trait.z == 4u || trait.z == 5u)) skin.x = 1.0 - skin.x;

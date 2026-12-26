@@ -266,6 +266,38 @@ their own curved covers above the printed scales. The four trip drums
 measure course progress from the start line in kilometres, with two light
 drums showing tenths and hundredths.
 
+### Driver instruments
+
+The [instrument layouts](cluster.sq) take cues from the road cars. The gear
+indicator, shift lights, roll cage and trip computer are rally additions.
+The early Japanese GT Apex gets a fluorescent digital speedometer, a curved
+0–8000 rpm band and vertical fuel and temperature gauges. See Toyota's
+[cockpit spread and display detail on pages 12–13 and 22](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=22).
+
+The 601 uses a single 120 km/h speedometer beside the separate bank of
+economy lights. [Figures 2, 19 and 22 in the 1987 handbook](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=19)
+show the instruments, indicator colours and reserve lamp. The lamp comes
+on at an estimated four litres left in its 26-litre tank. The seven light
+thresholds are tuned to the fuel flow of the simulated P65/66.
+
+The [BMW instruments](https://www.e30zone.net/e30wiki/index.php/Instruments)
+include an econometer below the rev counter, the early 55-litre fuel
+gauge and an expanded section for normal coolant temperatures. The Golf's
+green multifunction display times the lap. The Escort has a six-dial
+cluster with battery, fuel, oil pressure and coolant temperature as
+described by the RS Owners Club. The 205 uses the four small gauges
+and the 0–80 rev scale in hundreds of rpm from the cockpit spread in
+the 1985 brochure. The brake reminder and STOP warning are separate.
+Scale markings are simplified for legibility through the steering wheel.
+
+[gauges.sq](gauges.sq) estimates fuel flow from the torque curve, engine
+speed, throttle, gear changes and fuel cut. The tank starts at 72%.
+For the water-cooled engines, a thermostat, fan and road speed influence
+cooling. Oil temperature follows more slowly and pressure rises with
+pump speed to a relief limit. The models start warm and keep their state
+through recovery. They drive the instruments only. The heat capacities,
+fuel consumption rates, pump curve and gauge calibrations are estimates.
+
 ## Reflections in the ruts
 
 Each car within 36 metres can appear in the water, including the
@@ -294,6 +326,13 @@ The field covers 32 metres around the camera, shifts by whole texels as
 the car moves and advances in steps no longer than 50 ms. This keeps
 the waves fixed to the road as the view changes. The smaller graphics
 preset uses 256 cells per side in place of 512.
+
+As a tyre enters a flooded rut, the [outside edge](spray.sq) also throws
+a thin fan of water. Samples at most 23 cm apart follow the tread. Each
+[strip](shaders/sheet.vert) rises and curls outwards under gravity and
+linear drag. The upper rim breaks up over 190 ms. Tyre width, wheel load,
+speed, slip and water coverage control the shape. These empirical jets
+approximate spray and do not feed a fluid pressure back into the chassis.
 
 Smaller waves come from raindrops. The impact point changes with every
 drop. The crests fade when the projected width of a pixel is too large

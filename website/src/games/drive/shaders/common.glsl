@@ -112,6 +112,38 @@ float sun_coverage(int ring, vec3 coordinate, float distance_to_eye) {
   return inset * range * step(0.0, coordinate.z) * step(coordinate.z,1.0);
 }
 
+float sunlight(sampler2DArrayShadow maps, vec3 center, float distance_to_eye) {
+  for (int ring=0;ring<2;ring++) {
+    vec3 pos = (sun_lens[ring] * vec4(center+sun.xyz*0.03,1)).xyz*0.5+0.5;
+    if (sun_coverage(ring,pos,distance_to_eye)>0.3) {
+      return texture(maps,vec4(pos.xy,float(ring),pos.z));
+    }
+  }
+  return 1.0;
+}
+
+vec3 spray_light(vec3 point) {
+  // Light the suspended water from either side. Brake filaments put a
+  // faint red pool into the wake immediately behind the rear wheels.
+  vec3 light = vec3(0);
+  for (int i=0;i<6;i++) {
+    vec3 delta = point-cars[i].xyz;
+    float d2 = dot(delta,delta);
+    if (d2>900.0) continue;
+    vec3 axis = heading[i].xyz;
+    float z = dot(delta,axis);
+    vec3 off = delta-axis*z;
+    float back = max(0.0,-z-heading[i].w);
+    if (z>heading[i].w) {
+      vec2 extent = vec2((length(off.xz)-lamps[i].x)/(0.52+z*0.32),(off.y-lamps[i].y+z*0.034)/(0.21+z*0.112));
+      light += vec3(1.0,0.74,0.45)*exp(-dot(extent,extent)) * 12.0/(13.0+d2);
+    } else if (z < -heading[i].w+0.48) {
+      light += vec3(1.0,0.039,0.018) * (0.058+0.32*cars[i].w)/(0.37 + back*back + dot(off,off));
+    }
+  }
+  return light;
+}
+
 // First and third are down on the 601. The outer pair draws the
 // selector out of the dash. Cross the gate with the grip in neutral.
 vec2 gate(float g, bool columnShift) {

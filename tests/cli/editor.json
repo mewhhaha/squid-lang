@@ -1036,7 +1036,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/case_keeps_record_arrays_execution.sq": {
-    "fmt": "3441098bb4845b126cbecceed818081655c00b6793a862a1134ba3aa74d11c61",
+    "fmt": "ede0d78303044f95108aff63448a7d8cfef64cfcec19e5b4a1fd04986d9356b6",
     "lint": "8feb446980dada912c4972e255ebfc9d739af97c2a39b73c3b1afc0878c4630c"
   },
   "tests/lang/batch_d/checked_invariants_and_flow.sq": {

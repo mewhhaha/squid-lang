@@ -92,6 +92,11 @@ emission, next to `squid_check_wire_schema::analyze`.
   retains its own identity, and all its children (parameters, results and
   fields) become `top`. Exported, test, kernel/process, and unresolved
   dispatch targets start `top`.
+  A field step is not a method call, although the checker can leave a dispatch
+  signature on it: in `one.size`, where the type of `one` is known only after
+  the step was seen, or inside `site.code.length`. The pass looks for the field
+  first, like the backend. Otherwise every method with the name of such a field
+  would start `top`.
 - **Result.** For each node, global constant, function return, and
   function-bearing composite field, the union of its class's set over every
   instantiation (copies are merged across `unify` via a circular ring), or
