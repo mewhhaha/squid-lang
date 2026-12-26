@@ -1836,28 +1836,32 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   ])
 
   if (told.clocked or told.samples > 0) and state.cars.length > 0:
-    // The loudest of the others, by how near it is.
-    let nearest = 1.0e9
-    let loud = 0u32
-    for i in 1..state.cars.length:
+    // A stable slot for every rival keeps the engines distinct as
+    // they pass on opposite sides. The acoustic centre is near the tail.
+    let rival = (func (i: U32): sound.Source =>
+      if i >= state.cars.length: return sound.absent
       let other = state.cars[i]
-      let away_from = (vec other.x other.y other.z - view.place).length
-      if away_from < nearest:
-        nearest := away_from
-        loud := i
-    let other = if loud < state.cars.length then state.cars[loud] else me
-    let to = vec other.x other.y other.z - view.place
-    let pan = clamp (-1.0) 1.0 (to.dot view.right / max 1.0 nearest)
-    let level = 0.62 / (1.0 + nearest * nearest * 0.006)
-    let pitch_of_rival = sound.doppler to ear (vec other.vx other.vy other.vz)
+      let t = turn_of other
+      let centre = body_origin other t
+      let to = centre - t.ahead * (other.chassis.length * 0.29) + t.up * 0.29 - view.place
+      let metres = max 1.0 to.length
+      let pan = clamp (-0.9) 0.9 (to.dot view.right / metres)
+      let pitch = sound.doppler to ear (vec other.vx other.vy other.vz)
+      let behind = to.dot t.ahead / metres
+      let spread = 1.0 / sqrt (1.0 + metres * metres * 0.034)
+      let level = (if in_cabin then 0.19 else 0.274) * spread * (0.95 + 0.23 * behind)
+      let water = (other.a.water + other.b.water + other.c.water + other.d.water) * 0.25
+      let scrub = min 1.5 ((other.a.slip + other.b.slip + other.c.slip + other.d.slip) * 0.25)
+      let wash = min 1.0 (other.speed / 28.0) * (0.32 + 0.71 * water + 0.48 * scrub)
+      return $sound.Source {
+        revs: other.revs * pitch, pan: pan * 0.9, level,
+        gas: other.throttle, road: wash, engine: other.chassis.id,
+      })
     let noise = $sound.Noise {
       revs: me.revs * pitch_of_car, gas: me.throttle, speed: me.speed, slip: slide,
       knock: me.knock, turf, spray, shift: me.shift, distance_gain: mine,
       cabin: in_car state, wiper: rain.swish me.wiper tempo, rain: fall,
-      other_revs: other.revs * pitch_of_rival,
-      other_gain: level, other_pan: pan * 0.82,
-      other_cylinders: fleet.cylinders other.chassis.id,
-      other_twin: other.chassis.id == fleet.trabant,
+      one: rival 1, two: rival 2, three: rival 3, four: rival 4, five: rival 5,
       engine: me.chassis.id, pan: body_pan,
       gears: sound.mesh me.chassis me.a.spin me.b.spin me.c.spin me.d.spin pitch_of_car,
       a: lf, b: rf, c: lr, d: rr,

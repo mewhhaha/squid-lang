@@ -1009,10 +1009,10 @@ function archChannels() {
   for (let wheel = 0; wheel < 4; wheel++) {
     let near = 0;
     let far = 0;
-    const packet = new Float32Array(48);
+    const packet = new Float32Array(73);
     packet[0] = 1100;
     packet[8] = 1;
-    const k = 20 + wheel * 7;
+    const k = 15 + wheel * 7;
     const read = (guest) => {
       let pcm;
       guest.step(packet, (words) => {
@@ -1020,15 +1020,15 @@ function archChannels() {
       });
       return pcm;
     };
-    for (let i = 0; i < 30; i++) {
-      packet.fill(0, 20);
+    for (let i = 0; i < 60; i++) {
+      packet.fill(0, 15);
       const base = read(centre);
       packet.set([0, 1, 0.6, 0.25, 0, 872, -0.75], k);
       const a = read(left);
       packet[k + 6] = 0.75;
       const b = read(right);
-      if (i < 10) continue;
-      for (let j = 0; j < 512; j += 2) {
+      if (i < 20) continue;
+      for (let j = 0; j < a.length; j += 2) {
         assert.equal(a[j], b[j + 1]);
         assert.equal(a[j + 1], b[j]);
         near += (a[j] - base[j]) ** 2;
@@ -1039,6 +1039,41 @@ function archChannels() {
   }
 }
 archChannels();
+
+const invert = (v) => v / (1 - Math.abs(v));
+
+// Recover the signal before the final soft limiter. All five rivals
+// playing together must equal the sum of the same engines heard alone.
+function packChannels() {
+  const slots = Array.from({ length: 6 }, microphone);
+  const energy = new Float64Array(10);
+  for (let i = 0; i < 50; i++) {
+    const packet = new Float32Array(73);
+    const mix = new Float64Array(256);
+    for (let k = 0; k < 5; k++) {
+      const track = new Float32Array(73);
+      const offset = 43 + 6 * k;
+      track.set([3000 + 145 * k + i * 9, (k - 2) * 0.4, 0.23, 0.69, 0.22, k + 1], offset);
+      packet.set(track.subarray(offset, offset + 6), offset);
+      slots[k].step(track, (words) => {
+        const pcm = new Float32Array(words.buffer, words.byteOffset, words.length);
+        assert.equal(pcm.length, mix.length);
+        for (let j = 0; j < pcm.length; j++) {
+          mix[j] += invert(pcm[j]);
+          energy[2 * k + (j & 1)] += pcm[j] * pcm[j];
+        }
+      });
+    }
+    slots[5].step(packet, (words) => {
+      const pcm = new Float32Array(words.buffer, words.byteOffset, words.length);
+      for (let j = 0; j < pcm.length; j++) assert(Math.abs(invert(pcm[j]) - mix[j]) < 0.000002);
+    });
+  }
+  assert(energy.every((v) => v > 0));
+  assert(energy[0] > 25 * energy[1] && energy[9] > 25 * energy[8]);
+  assert.equal(energy[4], energy[5]);
+}
+packChannels();
 // Compare two drives through the launch spray. Watching the car from
 // outside must not freeze the film or discard an impact on a camera cut.
 function glassAfterChase(changeView) {
@@ -1078,7 +1113,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   const closePanels = new Set();
   let head, models, audio, instruments, lights, water, cues, condition, overlay, pressure, sheets;
   const compare = matched < 450;
-  const samples = compare ? 256 : 533;
+  const samples = compare ? 128 : 533;
   let controls;
   game.step(
     new Float32Array([dt, held, pressed, 1280, 720, samples, 0, 0, 0, +economy, x, y, +compare]),
@@ -1576,19 +1611,27 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
   }
   if (compare) {
-    assert.equal(controls.length, 48);
-    assert.equal(controls[19], cues[43]);
-    assert(controls[18] >= 0 && controls[18] <= 3800);
-    for (let i = 20; i < 48; i += 7) {
+    assert.equal(controls.length, 73);
+    assert.equal(controls[14], cues[43]);
+    assert(controls[13] >= 0 && controls[13] <= 3800);
+    for (let i = 15; i < 43; i += 7) {
       const [roll, rub, stones, wetHiss, pitch, frequency, pan] = controls.subarray(i, i + 7);
       assert(roll >= 0 && rub >= 0 && stones >= 0 && wetHiss >= 0);
       assert(pitch >= 0 && pitch <= 3200);
       assert(frequency >= 270 && frequency < 2400);
       assert(Math.abs(pan) <= 0.901);
     }
-    assert.equal(controls[17], cues[27]);
+    for (let car = 1; car < 6; car++) {
+      const first = 43 + 6 * (car - 1);
+      const [revs, pan, level, gas, wash, id] = controls.subarray(first, first + 6);
+      assert.equal(id, car === choice ? 0 : car);
+      assert(revs > 0 && revs < 12000 && Math.abs(pan) < 0.82);
+      assert(level > 0 && level <= 0.33 && gas >= 0 && gas <= 1);
+      assert(wash >= 0 && wash < 1.76);
+    }
+    assert.equal(controls[12], cues[27]);
     assert(Math.abs(controls[10]) <= cues[28] + 0.0001);
-    assert.equal(controls[16], choice);
+    assert.equal(controls[11], choice);
     assert.equal(controls[0], Math.fround(head[30] * cues[26]));
     motor.step(controls, (words) => {
       assert.deepEqual(new Float32Array(words.buffer, words.byteOffset, words.length), audio);

@@ -796,7 +796,7 @@ beads from that point and pan the sound across the cabin. Dirt slows the
 beads until fresh rain dilutes them or the blades carry them away.
 
 [sound.sq](sound.sq) synthesises the engine firing pulses, transmission, road
-noise and the nearest rival in stereo. [mixer.ts](mixer.ts) blends this with
+noise and all five rival engines in stereo. [mixer.ts](mixer.ts) blends this with
 original sound effects generated with OpenAI Sound. The local `forest.mp3`
 contains looped idle, intake, exhaust, rain, gravel, crowd and steel
 scrape sounds, plus individual wiper, gear, water, impact and stone sounds. The recordings were filtered,
@@ -804,9 +804,16 @@ pitch-stabilised and crossfaded for playback. They approximate the sound
 of the specified vehicles.
 
 Roadside cameras use the radial velocities of the microphone and the
-two engines to shift their pitches. Stationary cameras hear each car
+six engines to shift their pitches. Stationary cameras hear each car
 approach and recede. The tracking and cockpit cameras travel with the
 driver. The player's tachometer always reads crankshaft speed.
+
+Each rival keeps a crank phase, intake resonance, exhaust resonance
+and stereo position even when another car passes between it and the
+listener. Cycle-to-cycle variation is greatest on the two-stroke at
+small throttle openings. Distance softens high frequencies, with the
+exhaust louder behind the car. Speed, slip and water at the four wheels
+set the strength of the tyre hiss travelling with each engine.
 
 Each wheel excites its own set of filters. Wheel speed sets the 68-block
 tread frequency. Load and slip control a rubber resonance and the strike
@@ -823,10 +830,10 @@ the final ratio, so locking both rear wheels interrupts the whine on
 a rear-drive car. Pinion counts are nominal for the Ford and BMW and
 stay fixed when changing to Cup gearing.
 
-When AudioWorklet is available, [motor.ts](motor.ts) receives 48 control
+When AudioWorklet is available, [motor.ts](motor.ts) receives 73 control
 values per update and runs the Squid `motor` process on the audio thread.
 The browser shares the compiled code and gives the synthesizer its own
-memory. Each call generates 256 stereo samples at 32 kHz. Cubic
+memory. Each call generates 128 stereo samples at 32 kHz. Cubic
 interpolation adapts that stream to the output device. On a slow
 graphics frame the engine keeps firing at its last rpm. The game also
 generates PCM directly while the worklet starts, if it fails or if the
