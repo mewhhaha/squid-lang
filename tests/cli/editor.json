@@ -2148,7 +2148,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/byte_streams.sq": {
-    "fmt": "8ef83517657ecdffba7b1621de8e902bbab0a3e657741cadd25d0558c4b38814",
+    "fmt": "20f02addd03dcacdc7a9110a1226120a94ba45004ff94cdb8a1fd4b01dacb30a",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/bytes.sq": {

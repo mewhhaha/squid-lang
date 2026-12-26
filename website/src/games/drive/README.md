@@ -208,6 +208,11 @@ The shader uses surface normals sampled across the curved sheet so
 reflections follow the wings as the car moves. The panel profiles are
 visual estimates within the published dimensions.
 
+[roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
+panel. The top of the glass is 72 mm below the crown on the two-tone 601,
+42 mm below on the other cars. The upper rubber seal follows the slope
+of each windscreen and back window.
+
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle
@@ -462,8 +467,15 @@ obstructs its own. Wet reflections, spray and falling raindrops all
 test this layer. In the lighter renderer only cars cast into an
 opponent's tile. Distant shadows fade between 56 and 73 metres.
 
+Two tripod lights share the last half-row. [trackside.sq](trackside.sq)
+supplies the centres of their reflector bars and the spot on the road
+between them. Their warm and cool beams illuminate the inspection area.
+Chrome, wet panels and car windows reflect the lights. Each view clips
+its contribution against the actual cars and rails, including in the
+mist. Beyond 72 metres the renderer skips both views.
+
 [beam.vert](shaders/beam.vert) projects the twelve pairs of front and rear
-lamps. It clips the edges of each light volume at the camera before
+lamps and the nearby work lights. It clips the edges of each light volume at the camera before
 sizing its rectangle. [beam.frag](shaders/beam.frag) clips the viewing ray
 again at the sides of the beam and at opaque surfaces. It samples more
 densely near the source, integrates the two cones through the mist, then

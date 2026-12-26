@@ -1,0 +1,127 @@
+// The crown rolls into a continuous folded edge above the door
+// openings. The top of each window is the datum for the return.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as coach from "./coach"
+import * as fleet from "./fleet"
+import * as shape from "./shape"
+import { Chassis } from "./fleet"
+import { Shape, corner, stuff, weave } from "./shape"
+
+const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
+const ivory = stuff 0xebe6d9 0.30 0.0 shape.plain 0.83
+const trim = stuff 0x17181a 0.43 0.0 shape.plain 0.64
+const seal = stuff 0x090a0d 0.71 0.0 shape.plain 0.46
+const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
+const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+
+pub func datum (car: Chassis): F32 =>
+  return car.height - (if car.id == fleet.trabant then 0.072 else 0.042)
+
+// The skin, hem and rolled gutter share a single contour. Give the
+// corners a real radius in plan and the skin a crown in both planes.
+type Crown is data = $Crown {
+  high: F32, waist: F32, centre: F32, span: F32, half: F32, corner: F32,
+}
+
+func profile (car: Chassis): Crown =>
+  let p = coach.profile car.id
+  let half = p.narrow + 0.032
+  let span = (p.screen_z - p.roof_z) * 0.5 + 0.029
+  return $Crown { high: car.height, waist: datum car, centre: (p.screen_z + p.roof_z) * 0.5,
+    half, span, corner: if car.id == fleet.trabant then 0.055 else 0.039 }
+
+func drop (f: F32): F32 =>
+  let a = f * f
+  let b = a * a
+  return 0.54 * a + 0.23 * b * b + 0.23 * b * b * b * b
+
+func cap (p: Crown) -> (t: F32) -> (u: F32): Vec3 =>
+  let across = max 0.0 (1.0 - p.half * (1.0 - abs t) / p.corner)
+  let along = max 0.0 (1.0 - p.span * (1.0 - abs u) / p.corner)
+  let x = t * p.half - (if t < 0.0 then -1.0 else 1.0) * p.corner * across * (1.0 - sqrt (1.0 - 0.5 * along * along))
+  let z = u * p.span - (if u < 0.0 then -1.0 else 1.0) * p.corner * along * (1.0 - sqrt (1.0 - 0.5 * across * across))
+  let y = p.high - (p.high - p.waist - 0.009) * (0.67 * drop t + 0.33 * drop u)
+  return vec x y (z + p.centre)
+
+func normal (p: Crown) -> (x: F32) -> (z: F32): Vec3 =>
+  let t = clamp (-0.998) 0.998 x
+  let u = clamp (-0.998) 0.998 z
+  let along = cap p t (u + 0.001) - cap p t (u - 0.001)
+  let across = cap p (t + 0.001) u - cap p (t - 0.001) u
+  return (along.cross across).normalized
+
+const steps = 24u32
+
+func fraction (i: U32): F32 =>
+  if i == 0: return -1.0
+  if i == steps: return 1.0
+  return sin ((U32.to_f32 i - 12.0) * 0.13089969)
+
+// Counter-clockwise from the right rear, increasing x across the boot.
+func edge (i: U32): (F32,F32) =>
+  let f = fraction (i % steps)
+  let side = (i / steps) % 4
+  return case side of
+    0 => (f, -1.0)
+    1 => (1.0, f)
+    2 => (0.0 - f, 1.0)
+    _ => (-1.0, 0.0 - f)
+
+func perimeter (p: Crown) -> (i: U32): Vec3 =>
+  let (t,u) = edge i
+  return cap p t u
+
+pub func panel (out: own Shape) -> (car: Chassis): Shape =>
+  let p = profile car
+  let old = car.id == fleet.trabant
+  let finish = if old then ivory else enamel
+  let metal = if old or car.id == fleet.escort then steel else trim
+  let first = out.count
+  for i in 0..steps + 1:
+    let u = fraction i
+    for j in 0..steps + 1:
+      let t = fraction j
+      out := corner self (cap p t u) (normal p t u) t u finish
+  out := weave self first (steps + 1) (steps + 1) true
+
+  let start = out.count
+  for i in 0..steps * 4 + 1:
+    let (t,u) = edge i
+    let a = cap p t u
+    let along = perimeter p (i + 1) - perimeter p (i + steps * 4 - 1)
+    let n = (up.cross along).normalized
+    let b = vec a.x p.waist a.z
+    let k = U32.to_f32 i
+    out := corner self a (normal p t u) k 0.0 finish
+    out := corner self (a + n * 0.003 - up * 0.003) (n + up * 0.49) k 0.1 finish
+    out := corner self (b + n * 0.004) n k 0.2 finish
+    out := corner self (b + n * 0.003 - up * 0.004) (n - up * 0.51) k 0.3 finish
+    out := corner self (b + n * 0.002 - up * 0.006) n k 0.4 metal
+    out := corner self (b + n * 0.004 - up * 0.008) (n + up) k 0.5 metal
+    out := corner self (b + n * 0.004 - up * 0.012) (n - up * 0.5) k 0.6 metal
+    out := corner self (b + n * 0.001 - up * 0.014) (n - up * 1.4) k 0.7 metal
+    out := corner self (b - n * 0.008 - up * 0.014) (n * 0.4 - up) k 0.8 seal
+    out := corner self (b - n * 0.015 - up * 0.008) (n * (-0.3) - up) k 0.9 seal
+  return weave out start (steps * 4 + 1) 10 true
+
+// The upper seal sits on the plane of the glass, even on a fastback.
+// A larger bend at each end rounds off the top of the opening.
+pub func gasket (out: own Shape) -> (a: Vec3) -> (b: Vec3) -> (sign: F32): Shape =>
+  let z = vec 0.0 0.0 sign
+  let down = vec 0.0 (a.y - b.y) (a.z - b.z)
+  let slope = down.normalized
+  let n = (z * (0.0 - slope.y) + up * abs slope.z).normalized
+  let first = out.count
+  for i in 0..steps + 1:
+    let t = fraction i
+    let place = vec ((b.x - 0.056) * t) b.y b.z
+    let bend = max 0.0 (1.0 - (b.x - 0.056) * (1.0 - abs t) / 0.052)
+    let curve = bend * bend
+    let low = place + slope * (0.022 + 0.036 * curve)
+    out := corner self (place + n * 0.013 - slope * 0.002) n t 0.0 seal
+    out := corner self (place + n * 0.019 + slope * (0.011 + 0.016 * curve)) n t 0.2 trim
+    out := corner self (low + n * 0.014) (n + slope * 0.27) t 0.5 seal
+    out := corner self (low + n * 0.007 + slope * 0.006) (n + slope * 0.7) t 0.8 seal
+    out := corner self (low - n * 0.009 + slope * 0.010) slope t 1.0 seal
+  return weave out first (steps + 1) 5 (sign < 0.0)

@@ -381,8 +381,11 @@ let read_repeatedly: u32 = 6;
 // On one that a function gets which does not take it over, but whose result
 // can hold it, any number of times.
 let read_lent: u32 = 7;
+// An observation passed alongside its owner must have no storage or
+// captures when the caller supplies its type.
+let read_plain: u32 = 8;
 // Plus a place in `extra`. See `borrowedIf`.
-let conditional_borrow: u32 = 8;
+let conditional_borrow: u32 = 9;
 // The first word of a mark in `extra` that says `fresh_result` too.
 let fresh_word: u32 = 0xffffffff;
 struct Projection {

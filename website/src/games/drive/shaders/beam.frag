@@ -53,6 +53,11 @@ void main() {
     float place = mix(section.x,section.y,d.z>0.0 ? fraction : 1.0-fraction);
     vec3 local = origin+d*place;
     float z = local.z;
+    if (vehicle >= 6) {
+      float gate = flood_light(shadows,ray*place,vehicle-6);
+      amount += gate*(0.47+1.06*t) / ((1.0+dot(local,local))*(1.0+0.014*weather.w*place));
+      continue;
+    }
     vec2 spread = front ? vec2(0.224+0.27*z,0.162+0.098*z) : vec2(0.26+0.32*z,0.19+0.31*z);
     vec2 at = vec2(abs(local.x)-limits.x,local.y + (front ? 0.046*z : 0.0))/spread;
     float falloff = dot(at,at);
@@ -68,5 +73,6 @@ void main() {
   // A beam viewed almost head-on scatters more light toward the eye.
   float phase = 1.0 + (front ? 1.9 : 0.39)*pow(max(0.0,-d.z),6.0);
   vec3 tint = front ? vec3(1.0,0.76,0.446)*0.0085 : vec3(1.0,0.033,0.009)*0.014;
+  if (vehicle >= 6) tint = work_colour(vehicle-6) * 0.00124;
   light = vec4(tint*(amount*span/float(STEPS)*phase*weight*limits.z),0.0);
 }

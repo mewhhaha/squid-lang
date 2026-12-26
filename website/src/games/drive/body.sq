@@ -8,6 +8,7 @@ import * as mirrors from "./mirrors"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
 import * as trueno from "./trueno"
+import * as crown from "./roof"
 import * as coach from "./coach"
 import * as mouldings from "./mouldings"
 import { Profile, profile, shoulder, tunnel } from "./coach"
@@ -76,16 +77,20 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
     let axis = low * eased + high * k + toe * root - x * ((if fast then 0.032 else 0.024) * root * root)
     let n = x + vertical * 0.14
     let v = foot * eased + head * k
-    out := corner self (axis - x * 0.066 + normal * 0.010) normal k 0.0 metal
-    out := corner self (axis - x * 0.051 + normal * 0.023) normal k 0.0 metal
-    out := corner self (axis - x * 0.007 + normal * 0.026) (normal + n * 0.15) k 0.0 metal
-    out := corner self (axis + x * 0.018 + normal * 0.017) (normal + n) k 0.0 metal
+    let top = k * k * k * k
+    let face = vec normal.x (normal.y * (1.0 - top)) normal.z
+    let tip = top * top
+    axis := self - x * (0.008 * tip) - z * (0.004 * tip)
+    out := corner self (axis - x * 0.066 + face * 0.010) normal k 0.0 metal
+    out := corner self (axis - x * 0.051 + face * 0.023) normal k 0.0 metal
+    out := corner self (axis - x * 0.007 + face * 0.026) (normal + n * 0.15) k 0.0 metal
+    out := corner self (axis + x * 0.018 + face * 0.017) (normal + n) k 0.0 metal
     out := corner self (axis + x * 0.025 - z * 0.006) (n + normal * 0.17) k 0.0 metal
     out := corner self (v + x * 0.002 + z * 0.010) n k 0.0 metal
     out := corner self v n k 0.0 metal
     out := corner self (v - x * 0.021 - z * 0.009) (n * (-0.44) - z) k 0.0 seal
   out := weave self first 9 8 (sign * way < 0.0)
-  return beading out (low - x * 0.063) (high - x * 0.063) 0.024 0.020 8 seal
+  return beading out (low - x * 0.063) (high - x * 0.065 - (high - low).normalized * 0.026) 0.023 0.015 8 seal
 
 // The windows are a separate mesh. They are lit after the interior so
 // the driver's helmet and cage remain visible behind the reflections.
@@ -94,7 +99,7 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
 pub func front_glass (car: Chassis): (Vec3, Vec3) =>
   let p = profile car.id
   let low = vec (car.width * 0.5 - 0.069) p.waist p.sill_z
-  let high = vec p.narrow (car.height - 0.042) p.screen_z
+  let high = vec p.narrow (crown.datum car) p.screen_z
   return (low, high)
 
 pub func rear_wiper (car: Chassis): Bool =>
@@ -103,7 +108,7 @@ pub func rear_wiper (car: Chassis): Bool =>
 pub func rear_glass (car: Chassis): (Vec3, Vec3) =>
   let p = profile car.id
   let low = vec (car.width * 0.5 - 0.084) p.tail p.hatch_z
-  let high = vec p.narrow (car.height - 0.042) p.roof_z
+  let high = vec p.narrow (crown.datum car) p.roof_z
   return (low, high)
 
 // The steel support splits the spring load across four claw clips.
@@ -171,18 +176,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       out := sideglass.side self car.id way (a way) (b way) (c way) (d way) true
     return out
 
-  let centre = (p.screen_z + p.roof_z) * 0.5
-  let span = (p.screen_z - p.roof_z) * 0.5
-  let polar = if car.id == fleet.trabant then stuff 0xede6d7 0.3 0.0 shape.plain 0.79 else enamel
-  let first = out.count
-  for i in 0u32..9u32:
-    let f = U32.to_f32 i * 0.25 - 1.0
-    for j in 0u32..17u32:
-      let t = U32.to_f32 j * 0.125 - 1.0
-      let curve = if car.id == fleet.trabant then 0.047 else 0.031
-      let place = vec (p.narrow * t) (car.height - curve * t * t - 0.011 * f * f) (centre + span * f)
-      out := corner self place (vec (t * 0.096) 1.0 (f * 0.022)) t f polar
-  out := weave self first 9 17 true
+  out := crown.panel self car
   for way in #[-1.0, 1.0]:
     let base = a way
     let front = b way
@@ -215,28 +209,12 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
         let here = back * (1.0 - k) + end * k + x * 0.027 + z * 0.031
         out := beading self here (here + z * 0.122) 0.0065 0.0065 6 trim
     // Folded roof edge and black weatherstrip.
-    let drip = front + x * 0.028 - vertical * 0.017
-    let stop = end + x * 0.028 - vertical * 0.017
-    out := beading self front end 0.026 0.026 10 polar
-    out := beading self (front - vertical * 0.027) (end - vertical * 0.027) 0.022 0.022 8 seal
-    out := beading self (drip + z * 0.018) (stop - z * 0.018) 0.009 0.009 8 (if classic then steel else trim)
+    out := beading self (front - vertical * 0.024) (end - vertical * 0.024) 0.017 0.017 8 seal
     let sill_end = if car.id == fleet.trueno then back + z * 0.034 - x * 0.006 else back
     out := beading self base sill_end 0.019 0.021 10 seal
     out := mirrors.outside self car.id base way w
-  for sign in #[-1.0,1.0]:
-    let hem = out.count
-    let z = vec 0.0 0.0 sign
-    let n = (vertical + z * 1.5).normalized
-    for i in 0u32..17u32:
-      let t = U32.to_f32 i * 0.125 - 1.0
-      let place = if sign < 0.0 then c t else b t
-      let curve = if car.id == fleet.trabant then 0.047 else 0.031
-      let surface = place + vertical * (0.031 - curve * t * t)
-      out := corner self surface (vertical + n * 0.25) t 0.0 polar
-      out := corner self (surface + z * 0.017 - vertical * 0.011) n t 0.0 polar
-      out := corner self (place + z * 0.023 - vertical * 0.017) n t 0.0 seal
-      out := corner self (place - vertical * 0.039) z t 0.0 seal
-    out := weave self hem 17 4 (sign > 0.0)
+  out := crown.gasket self low high 1.0
+  out := crown.gasket self sill lintel (-1.0)
   let glass_edge = if car.id == fleet.trueno then 0.958 else 1.0
   out := beading self (d (0.0 - glass_edge)) (d glass_edge) 0.023 0.023 12 trim
   out := beading self (a (-1.0)) (a 1.0) 0.023 0.023 10 seal

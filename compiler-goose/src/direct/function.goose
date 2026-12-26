@@ -2723,6 +2723,9 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         }
     }
     if n.tag == core::Tag.reference {
+        if n.borrow == core::read_plain && leadsToArray(g, f, m, id) {
+            return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, "");
+        }
         if n.borrow == core::is_borrowed && returnsLoan(g, f, m, id) { return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.lent_result_value, ""); }
     } else if n.tag == core::Tag.closure && n.borrow != core::not_borrowed {
         var part = lentPart(g, f, m, n.borrow);

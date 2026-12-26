@@ -6,6 +6,7 @@ in vec3 facing;
 in vec3 face_local;
 in vec2 skin;
 uniform samplerCube mirror;
+uniform sampler2DArrayShadow shadows;
 uniform highp sampler2D depths;
 uniform sampler2D clouds;
 uniform vec4 badge;
@@ -97,6 +98,20 @@ void main() {
   float fresnel = 0.062 + 0.938 * pow(1.0 - nv, 5.0);
   float drops = texture(clouds, skin * vec2(5.2, 1.3)).r * (1.0-0.74*clear) * (0.57+0.43*weather.x);
   vec3 reflection = textureLod(mirror, reflect(d,n), 0.28 + drops * 0.84 + bead * 0.65).rgb;
+  if (work_target.w > 0.5) {
+    vec3 ray = reflect(d,n);
+    for(int i=0;i<2;i++) {
+      vec3 to = work_lights[i].xyz-eye.xyz-at;
+      float t = dot(to,ray);
+      if (t <= 0.0 || dot(to,n) <= 0.0) continue;
+      vec3 miss = to - ray*t;
+      float width = 0.24+t*(0.012+0.053*drops);
+      float match = 0.21*width/(width*width+dot(miss,miss));
+      if (match < 0.008) continue;
+      float gate = flood_light(shadows,at+n*0.02,i);
+      reflection += work_colour(i) * (gate*work_lights[i].w*match*match);
+    }
+  }
   vec2 edge = min(skin, 1.0 - skin);
   float seal = side ? 0.0 : 1.0 - smoothstep(0.014, 0.032, min(edge.x,edge.y));
   float heater = 0.0;
