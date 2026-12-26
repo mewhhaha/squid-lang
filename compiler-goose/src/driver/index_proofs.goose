@@ -876,11 +876,18 @@ recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], curr
     return true;
 }
 
+// The type that stands for the length of a binding, or 0.
+fn lengthType(m: const Module&, definitions: const u32[:], binding: u32) -> u32 {
+    let bindings = m.bindings.len;
+    if definitions.len == tables * bindings { return definitions[3 * bindings + binding]; }
+    return squid_direct_function::collectionProofLength(m, m.binding(binding).ty);
+}
+
 recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&, shortened: const bool[:] = []) -> bool {
     let projected = proof.path.binding != 0;
     if !projected {
-        let cur_len = squid_direct_function::collectionProofLength(m, m.binding(current).ty);
-        let old_len = squid_direct_function::collectionProofLength(m, m.binding(old).ty);
+        let cur_len = lengthType(m, definitions, current);
+        let old_len = if cur_len == 0 { 0 } else { lengthType(m, definitions, old) };
         if cur_len != 0 && old_len != 0 && squid_direct_function::sameSizedLength(m, cur_len, old_len) { return true; }
     }
     let value = if (current as i64) < definitions.len { definitions[current] } else { 0 };
@@ -932,7 +939,7 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
     // Tables from `bindingDefinitions` name the merge and the first node
     // that introduce this binding, so there is no need to search for them.
     let bindings = m.bindings.len;
-    let indexed = definitions.len == 3 * bindings;
+    let indexed = definitions.len == tables * bindings;
     let merge_from: i64 = if !indexed { 0 } else if definitions[bindings + current] == 0 { m.merges.len }
         else { definitions[bindings + current] as i64 - 1 };
     for merge in m.merges[merge_from..] {
@@ -9836,6 +9843,9 @@ recursive fn visitEdges(pass: ProofPass&, units: const Module[:], graph: const G
     return Failure {..};
 }
 
+// What `bindingDefinitions` writes for each binding, one table after another.
+let tables: i64 = 4;
+
 fn introduces(definitions: u32[>..<]&, base: i64, binding: u32, node: i64) {
     if definitions[base + binding] == 0 { definitions[base + binding] = node as u32; }
 }
@@ -9866,10 +9876,14 @@ fn bindingDefinitions(m: const Module&, definitions: u32[>..<]&) {
         if is_mut { definitions[bi] = 0; }
     }
 
-    // Two more tables follow: the merge (plus one) and the first loop or
-    // `replace_at` pattern that introduces each binding, for `proveLength`.
+    // Three more tables follow for `proveLength`: the merge (plus one) and the
+    // first loop or `replace_at` pattern that introduces each binding, and the
+    // type of its length.
     let bindings = m.bindings.len;
-    definitions.resize(3 * bindings, 0);
+    definitions.resize(tables * bindings, 0);
+    for at in 1..bindings {
+        definitions[3 * bindings + at] = squid_direct_function::collectionProofLength(m, m.binding(at as u32).ty);
+    }
     for merge, i in m.merges {
         let slot = bindings + merge.result;
         if definitions[slot] == 0 { definitions[slot] = i as u32 + 1; }
