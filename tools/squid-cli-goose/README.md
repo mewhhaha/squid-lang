@@ -563,8 +563,10 @@ io total (n: U32): U32 =>
 Try `let xs = (0..n)`. The linter checks this exact substitution for an
 initial binding with a single use in a loop, a comprehension or a local
 function taking and returning a `[U32]` stream. It also recognizes the
-prelude's `identity` function. It skips mutations, escapes, slicing, repeated
-uses and generic readers. The range must remove one allocation and at
+prelude's `identity` function after Fix All, even if another generator uses
+a length such as `(n + 2)`. A local or imported `identity` suppresses this
+shorthand. It skips mutations, escapes, slicing, repeated uses and generic
+readers. The range must remove one allocation and at
 least one loop site without adding bulk transfers or fills. A range can
 introduce more load sites inside the remaining loop. The hint calls out
 that tradeoff when the measured count increases.

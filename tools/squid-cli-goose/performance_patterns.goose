@@ -468,10 +468,37 @@ fn stream_reader(all: const Word[:], name: Text) -> bool {
     return false;
 }
 
+// After Fix All, unrelated generators can also use the prelude identity
+// callback. Their length may be a grouped expression such as (n + 2).
+// Walk over it only to classify this reference, never to rewrite it.
+fn identity_callbacks(w: const Word[:]) -> bool {
+    for t,i in w {
+        if t.text != "identity" { continue; }
+        var length = i-1;
+        if at(w,length) == "(" {
+            if at(w,i+1) != ")" { return false; }
+            length--;
+        }
+        if at(w,length) == ")" {
+            var depth = 1;
+            while length > 0 && depth > 0 {
+                length--;
+                if w[length].text == ")" { depth++; }
+                if w[length].text == "(" { depth--; }
+            }
+            if depth != 0 { return false; }
+        } else if at(w,length) == "length" && at(w,length-1) == "." { length -= 2; }
+        // Abstain on any other occurrence, including imports or local bindings.
+        if at(w,length-1) != "@array.generate" { return false; }
+    }
+    return true;
+}
+
 // A fresh list of indices serving one iteration, comprehension or
 // explicitly typed stream read. Exclude views, mutation, escaping arrays,
 // generic dispatch and multiply referenced bindings even if a probe builds.
-fn generated_range(all: const Word[:], owner: Subject, body: const Word[:], probes: Probe[>..]&) -> bool {
+fn generated_range(all: const Word[:], owner: Subject, body: const Word[:], probes: Probe[>..]&,
+                   identity: i64&) -> bool {
     if owner.storage.len != 0 || owner.element != "U32" || body.len < 7 ||
        body[0].text != "let" || body[1].tag != tok::identifier || body[2].text != "=" ||
        body[3].text != "@array.generate" || body[4].text != owner.input { return false; }
@@ -481,11 +508,8 @@ fn generated_range(all: const Word[:], owner: Subject, body: const Word[:], prob
         // Also recognize the prelude spelling after an ordinary Fix All.
         if grouped { end = 8; }
         if body.len <= end { return false; }
-        for t,k in all {
-            if t.text != "identity" { continue; }
-            let start = if at(all,k-1) == "(" { k-3 } else { k-2 };
-            if at(all,start) != "@array.generate" { return false; }
-        }
+        if identity < 0 { identity = identity_callbacks(all) as i64; }
+        if identity == 0 { return false; }
     } else {
         if body.len < 12 || body[5].text != "(" || body[6].text != "func" ||
            body[7].tag != tok::identifier || body[8].text != "=>" ||
@@ -519,7 +543,7 @@ fn generated_range(all: const Word[:], owner: Subject, body: const Word[:], prob
     return true;
 }
 
-fn candidate(s: Text, all: const Word[:], w: const Word[:], probes: Probe[>..]&) {
+fn candidate(s: Text, all: const Word[:], w: const Word[:], probes: Probe[>..]&, identity: i64&) {
     var owner = Subject {"","","",""};
     let start = subject(w,owner);
     if start < 0 || (owner.storage.len > 0 && !one_of(owner.element,numeric_elements)) { return; }
@@ -529,7 +553,7 @@ fn candidate(s: Text, all: const Word[:], w: const Word[:], probes: Probe[>..]&)
         if body < 0 && t.text == "=>" {
             body = i+1;
             if consumer(s,all,owner,w[body..],probes) ||
-               generated_range(all,owner,w[body..],probes) { return; }
+               generated_range(all,owner,w[body..],probes,identity) { return; }
             continue;
         }
         if one_of(t.text,"true false") && one_of(at(w,i-1),"if while and or") { return; }

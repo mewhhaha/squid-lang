@@ -913,6 +913,28 @@ io foreign_build (xs: #[U32]): U32 => (iter.collect_array xs).length
                         for n in ("0", "1", "7", "42", "270"):
                             self.assertEqual(cli("run", before, name, n), cli("run", after, name, n), (name, n))
 
+    def test_cost_hints_survive_format_simplify_and_fix_all(self):
+        fixtures = ROOT / "compiler-goose/tests/fixtures"
+        sources = [self.fixture, self.fixture.with_name("materialization.sq"),
+                   self.fixture.with_name("consumers.sq"), ROOT / "benchmarks/iterators/collect.sq",
+                   *(fixtures / (name + ".sq") for name in
+                     ("buffer_access", "stream_append", "stream_bounds", "stream_collect"))]
+        with tempfile.TemporaryDirectory() as tmp:
+            for src in sources:
+                with self.subTest(src=src):
+                    path = Path(tmp) / src.name
+                    path.write_bytes(src.read_bytes())
+                    expected = [d["code"] for d in self.findings(path)]
+                    self.assertTrue(expected)
+                    cli("fmt", path)
+                    cli("lint", "--simplify", path)
+                    fixed, _ = fix_all(path, path.read_text())
+                    path.write_text(fixed)
+                    cli("fmt", path)
+                    cli("check", path)
+                    self.assertEqual([d["code"] for d in self.findings(path)], expected)
+                    self.assertEqual(fix_all(path, path.read_text())[1], 0)
+
     def test_generated_range_keeps_ownership_and_evaluation(self):
         src = """import * as it from "std/iter"
 io escaped (n: U32): #[U32] =>
@@ -968,9 +990,17 @@ io unknown (n: U32): U32 =>
             hint, = self.findings(path)
             self.assertEqual(hint["code"], "GENERATED_RANGE")
             self.assertEqual(fix_all(path, fixed), (fixed, 0))
-            path.write_text("func identity (x: U32): U32 => x + 1\n" + fixed)
-            self.assertEqual(cli("run", path, "sum", "4"), "10\n")
-            self.assertEqual(self.findings(path), [])
+            siblings = """io more (xs: #[U32]): #[U32] => @array.generate xs.length (identity)
+io longer (n: U32): #[U32] => @array.generate ((n + 1) * 2) identity
+"""
+            path.write_text(fixed + siblings)
+            self.assertEqual([d["code"] for d in self.findings(path)], ["GENERATED_RANGE"])
+            override = "func identity (x: U32): U32 => x + 1\n"
+            path.with_name("helpers.sq").write_text("pub " + override)
+            for decl in (override, 'import { identity } from "./helpers"\n'):
+                path.write_text(decl + fixed + siblings)
+                self.assertEqual(cli("run", path, "sum", "4"), "10\n")
+                self.assertEqual(self.findings(path), [])
 
     def test_materialization_in_compiler_fixture(self):
         fixtures = ROOT / "compiler-goose/tests/fixtures"

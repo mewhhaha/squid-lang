@@ -116,14 +116,15 @@ fn body_cost(wasm: Text, target: i64, cost: BodyCost&) -> bool {
 
 fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&) -> bool {
     var probes: Probe[>..] = [];
+    var identity = -1;  // Resolve unqualified generator callbacks once per file.
     var start = 0;
     for t,i in w {
         if i > 0 && t.indent == 0 && t.starts_statement && t.tag != tok::comment {
-            candidate(s,w,w[start..i],probes);
+            candidate(s,w,w[start..i],probes,identity);
             start = i;
         }
     }
-    candidate(s,w,w[start..],probes);
+    candidate(s,w,w[start..],probes,identity);
     if probes.len == 0 { return true; }
     // A project may define a different iterator for Range. Check only
     // cost probes here so unrelated numeric fixes remain available.
