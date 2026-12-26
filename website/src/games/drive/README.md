@@ -360,7 +360,10 @@ can switch driving sides.
 
 [helmet.sq](helmet.sq) forms the shell, gasket, smoked visor and catches.
 Each driver wears their car number on the helmet. [driver.sq](driver.sq) makes the sleeves, palms and
-individual fingers at two resolutions. Both views use [steering.glsl](shaders/steering.glsl)
+individual fingers at two resolutions. The fingertips carry rounded caps
+with a shared normal at each pole. Both views sample the same leather,
+perforations, stitching and cuff embroidery in [textile.glsl](shaders/textile.glsl).
+They use [steering.glsl](shaders/steering.glsl)
 to solve the 317 mm upper arm and 307 mm forearm from the hand positions.
 The sleeve wraps around their shared elbow. Each grip follows the oval cross-section of the
 rim, including the thicker pads behind the spokes. The cuff, woven strap

@@ -790,6 +790,7 @@ for (let batch = 0; batch < 64; batch++) {
           if (base) assert([35, 36, 37, 38].every((kind) => kinds.has(kind)));
           else assert(kinds.has(18));
           assert([8, 9, 10, 12, 13, 17, base ? 14 : 11].every((kind) => kinds.has(base + kind)));
+          const tips = new Map();
           const grips = new Set();
           const forearm = [],
             upperArm = [];
@@ -810,6 +811,14 @@ for (let batch = 0; batch < 64; batch++) {
             const x = points[j],
               y = points[j + 1],
               z = points[j + 2];
+            // The final ring of each fingertip collapses to a single
+            // pole. The normal must also meet there for a rounded highlight.
+            if (kind === 10 && points[j + 5] === 1) {
+              const digit = [Math.sign(x), trait >>> 24].join("/");
+              const pole = [x, y, z, words[i + 4 + j + 3]];
+              if (tips.has(digit)) assert.deepEqual(tips.get(digit), pole);
+              else tips.set(digit, pole);
+            }
             const r = Math.hypot(x, y);
             const t = Math.max(0, Math.min(1, (Math.abs(y / r - 0.3) - 0.04) / 0.22));
             const pad = 1 - t * t * (3 - 2 * t);
@@ -822,6 +831,7 @@ for (let batch = 0; batch < 64; batch++) {
             assert(forearm.length >= 24);
             assert.deepEqual(forearm, upperArm);
           }
+          assert.equal(tips.size, 10);
           assert.equal(grips.size, 12); // Palm, thumb and all four fingers on each side.
         }
         // The shield turns back into the gasket around all four edges.

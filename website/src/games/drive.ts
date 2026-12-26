@@ -72,7 +72,8 @@ import sky from "./drive/shaders/sky.frag?raw";
 import solid from "./drive/shaders/solid.vert?raw";
 import twigVertex from "./drive/shaders/twig.vert?raw";
 import twigFragment from "./drive/shaders/twig.frag?raw";
-import surface from "./drive/shaders/surface.frag?raw";
+import bodySurface from "./drive/shaders/surface.frag?raw";
+import textile from "./drive/shaders/textile.glsl?raw";
 import taa from "./drive/shaders/taa.frag?raw";
 import windowSurface from "./drive/shaders/window.frag?raw";
 import up from "./drive/shaders/up.frag?raw";
@@ -365,7 +366,8 @@ type Draw = {
 type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number; height: number };
 
 const cabinVertex = steering + cabinMesh;
-const cabinFragment = wetPane + cabinSurface;
+const surface = textile + bodySurface;
+const cabinFragment = wetPane + textile + cabinSurface;
 const windowFragment = waterSurface + wetPane + windowSurface;
 const viewFragment = waterSurface + cockpit + "\n" + show;
 const carVertex = steering + solid;

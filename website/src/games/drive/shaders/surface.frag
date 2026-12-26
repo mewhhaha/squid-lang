@@ -15,8 +15,6 @@ uniform sampler2D grain;  // tarmac: slant, tone, height
 uniform sampler2D soil;   // earth and grass, the same way
 uniform sampler2D ripples;
 uniform sampler2D clouds; // four soft noises
-// Interleaved colour / tangent normal + ambient occlusion, then cutouts.
-uniform sampler2DArray materials;
 vec3 material(vec2 uv, float layer) {
   return texture(materials, vec3(uv, layer)).rgb;
 }
@@ -995,6 +993,13 @@ void main() {
   else if (kind >= 50u) s.open = 0.74;
   else if (kind == 49u) s.open = 0.82;
   else if (kind == 38u) s.open = 0.75;
+  else if ((kind >= 40u && kind <= 42u) || kind == 44u || kind == 45u) {
+    vec2 st = local.xy + local.z * vec2(0.43,0.89);
+    float grit = texture(grain,st/148.0).r - 0.5;
+    float relief = tailoring(kind-32u,made.w,skin,grit,s.tint);
+    s.n = nap(at*1000.0,s.n,relief);
+    s.open = 0.83;
+  }
   else if (kind == 17u || kind == 23u || (kind >= 31u && kind != 34u)) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
     if (kind >= 40u) st = skin * vec2(0.25,0.22);
@@ -1071,25 +1076,11 @@ void main() {
       float field = line(seam,0.240,0.062);
       float dash = line(skin.y+16.0*seam,11.9,0.38);
       s.tint = mix(s.tint,ivory*0.84,field*dash);
-    } else if (kind == 41u || kind == 46u) {
+    } else if (kind == 46u) {
       float sleeve = line(skin.x,0.5,0.067);
       float welt = line(seam,0.073,0.009);
-      if (kind == 41u) {
-        sleeve = max(sleeve,line(skin.y,0.195,0.035));
-        welt = max(welt,line(skin.y,0.149,0.010));
-      }
-      float fade = kind == 46u ? 1.0-smoothstep(0.80,0.99,skin.y) : 1.0;
+      float fade = 1.0-smoothstep(0.80,0.99,skin.y);
       s.tint = mix(mix(s.tint,red,sleeve*fade),ivory,welt*fade);
-    } else if (kind == 40u) {
-      float inset = inside(skin,vec2(0.5,0.58),vec2(0.123,0.158),0.042);
-      s.tint = mix(s.tint,red,smoothstep(0.15,0.19,seam+0.04*sin(8.0*skin.y)));
-      s.tint = mix(s.tint,vec3(0.018),inset);
-      float trim = abs(skin.x-0.48-0.31*(skin.y-0.57));
-      s.tint = mix(s.tint,trim<0.028 ? red : ivory,line(trim,0.04,0.035)*line(skin.y,0.56,0.096)*inset);
-    } else if (kind == 42u) {
-      float edge = skin.y-0.35+0.095*cos(skin.x*6.283);
-      s.tint = mix(red*0.68,s.tint,smoothstep(-0.02,0.02,edge));
-      s.tint *= 0.45+0.47*(1.0-smoothstep(0.12,0.34,seam));
     }
     if (kind != 31u && kind != 32u) s.open = kind >= 40u ? 0.83 : extra;
   }
