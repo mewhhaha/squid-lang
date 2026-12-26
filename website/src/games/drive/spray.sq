@@ -137,6 +137,23 @@ pub func exhaust (wake: own Wake) -> (car: Car) -> (tip: Vec3) -> (ahead: Vec3) 
       })
   return wake
 
+// Send the swept contact patch, in metres and seconds, to the
+// shallow-water solver. Each segment starts where the last one ended.
+// Airborne tyres, a stopped car and recovery jumps leave no furrow.
+pub func furrow (out: own #[F32]) -> (tyre: Wheel) -> (speed: F32) -> (width: F32) -> (before: Vec3) -> (foot: Vec3) -> (start: F32) -> (dt: F32): #[F32] =>
+  if tyre.water < 0.045 or tyre.load < 120.0 or speed < 0.6:
+    return out
+  let dx = foot.x - before.x
+  let dz = foot.z - before.z
+  let distance = sqrt (dx * dx + dz * dz)
+  if distance < 0.0005 or distance > 0.09 + (speed + 4.0) * dt:
+    return out
+  let weight = smoothstep 120.0 1730.0 tyre.load
+  let force = tyre.water * weight * (0.18 + 0.82 * smoothstep 0.6 16.0 speed)
+  if force < 0.015:
+    return out
+  return out.extend #[before.x,before.z,foot.x,foot.z,width,force,start,start + dt]
+
 // Accumulate a fraction for every emitter. Both steady spray and
 // individual gravel grains are emitted per second of simulation time.
 pub func wheel (wake: own Wake) -> (car: Car) -> (tyre: Wheel) -> (k: U32) -> (foot: Vec3) -> (ahead: Vec3) -> (left: Vec3) -> (dt: F32): Wake =>

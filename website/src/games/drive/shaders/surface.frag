@@ -13,6 +13,7 @@ in vec4 before;
 
 uniform sampler2D grain;  // tarmac: slant, tone, height
 uniform sampler2D soil;   // earth and grass, the same way
+uniform sampler2D ripples;
 uniform sampler2D clouds; // four soft noises
 // Interleaved colour / tangent normal + ambient occlusion, then cutouts.
 uniform sampler2DArray materials;
@@ -166,6 +167,21 @@ void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float fa
   vec2 ripple = fract(cell) - 0.5;
   float wave = length(ripple) - age * 0.42;
   tilt += ripple * sin(wave * 117.0) * exp(-abs(wave)*25.0) * 0.20 * pool * (1.0-age);
+
+  // The tyre wake stores height, vertical speed and both surface
+  // slopes. Project the wave onto the same irregular flooded areas
+  // that drive tyre grip. No water sheen reaches the dry gravel.
+  if (pool > 0.001 && far < 24.0) {
+    float cellSize = 32.0 / float(textureSize(ripples,0).x);
+    vec2 centre = floor(eye.xz/cellSize+0.5)*cellSize;
+    vec2 q = (w.xz-centre)/32.0;
+    float fade = 1.0 - smoothstep(0.39,0.49,max(abs(q.x),abs(q.y)));
+    vec4 wake = textureLod(ripples,q+0.5,0.0) * (fade * pool);
+    float agitated = min(1.0,length(wake.ba)*3.1 + abs(wake.g)*1.8);
+    tilt += vec2(-wake.b,wake.a);
+    rough += agitated*0.19;
+    road += vec3(0.11,0.10,0.089) * (agitated + max(wake.r,0.0)*9.0);
+  }
 
   // The water in the ruts reflects as a dielectric over dark soil.
   s.tint = mix(road, soil * vec3(0.89, 1.20, 0.81), verge);

@@ -583,6 +583,36 @@ func check_follow (): Unit ! { test.Test } =>
 
 io test_follow (): test.Report => test.run check_follow
 
+func check_furrows (): Unit ! { test.Test } =>
+  let begin = vec 3.0 0.0 0.0
+  let press = (func (load: F32) -> (water: F32) -> (speed: F32) -> (distance: F32): #[F32] =>
+    let tyre = $motion.Wheel {
+      load, water, turf: 0.0, spin: 0.0, turn: 0.0, press: 0.0, slip: 0.0, slide: 0.0,
+    }
+    return spray.furrow #[] tyre speed 0.185 begin (vec 3.0 0.0 distance) 0.02 0.03)
+  let full = press 2200.0 1.0 20.0 0.6
+  use test.eq "one wet tyre sweep" 8u32 full.length
+  let light = press 550.0 1.0 20.0 0.6
+  let slow = press 2200.0 1.0 5.0 0.15
+  use test.eq "light contact recorded" 8u32 light.length
+  use test.eq "low speed contact recorded" 8u32 slow.length
+  if full.length == 8 and light.length == 8 and slow.length == 8:
+    use test.eq "contact x" 3.0 full[0]
+    use test.eq "contact z" 0.6 full[3]
+    use test.eq "width in metres" 0.185 full[4]
+    use test.eq "loaded tyre" 1.0 full[5]
+    use test.holds "lighter tyre" (light[5] < full[5])
+    use test.holds "slower car" (slow[5] < full[5])
+    use test.eq "from" 0.02 full[6]
+    use test.near "to" 0.00001 0.05 full[7]
+  use test.eq "stationary" 0u32 (press 2200.0 1.0 0.0 0.0).length
+  use test.eq "dry road" 0u32 (press 2200.0 0.0 20.0 0.6).length
+  use test.eq "lifted wheel" 0u32 (press 0.0 1.0 20.0 0.6).length
+  use test.eq "recovery jump" 0u32 (press 2200.0 1.0 20.0 3.5).length
+  return ()
+
+io test_furrows (): test.Report => test.run check_furrows
+
 func check_clock (): Unit ! { test.Test } =>
   let (lap,part) = timing.tick timing.zero 500.0 499.75 500.75 0.04
   use test.eq "split within a step" 0.25 part
