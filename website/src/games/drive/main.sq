@@ -59,7 +59,8 @@ const glazing: U32 = 64
 
 // Meshes and herds by name.
 const tiles: U32 = 0
-const peaks: U32 = 256
+const valley: U32 = 256
+const peaks: U32 = 520
 const lake: U32 = 257
 const stands: U32 = 258
 const fir: U32 = 260
@@ -211,7 +212,6 @@ func load (state: own State): (State, #[U32]) =>
   else if n == 1:
     let chart = land.chart state.hills
     out := send_picture self 7 ($pictures.Picture { wide: land.side, high: land.side, words: numbers chart })
-    out := send_picture self 4 (pictures.specks ())
   else if n == 2:
     out := send_picture self 0 (pictures.tarmac ())
   else if n == 3:
@@ -242,7 +242,9 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self lake (land.pond ())
     out := send_shape self stands (trackside.all state.road state.hills)
   else if n == 6:
-    out := send_shape self peaks (land.mountains state.hills)
+    let ridges = land.mountains state.hills
+    for i in 0..ridges.length:
+      out := send_shape self (if i == 0 then valley else peaks + i - 1) ridges[i]
     // Camera-space mesh IDs shared with drive.ts.
     out := send_shape self 268 (cabin.fascia ())
     out := send_shape self 269 (cabin.wheel ())
@@ -962,7 +964,9 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     let y = land.level state.hills x z
     let near = abs (x - me.x) < 245.0 and abs (z - me.z) < 245.0
     out := draw self solid (tiles + i) no_herd no_model ((if near and sees view (vec x y z) 190.0 then seen else 0) | (if near then mirrored else 0)) 0 0 0.0
-  out := draw self solid peaks no_herd no_model (seen | mirrored) 0 0 0.0
+  out := draw self solid valley no_herd no_model (seen | mirrored) 0 0 0.0
+  for i in 0..land.sectors:
+    out := draw self solid (peaks + i) no_herd no_model (seen | mirrored) 0 0 0.0
   if sees view (vec (-220.0) 3.0 55.0) 280.0:
     out := draw self solid lake no_herd no_model (seen | mirrored) 0 0 0.0
   return out

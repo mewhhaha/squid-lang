@@ -221,14 +221,16 @@ pub func tile (land: Land) -> (tx: U32) -> (tz: U32): shape.Shape =>
       out := corner self p (vec (l - r) (2.0 * cell) (n - f)) d 0.0 earth
   return shape.weave out 0 33 33 true
 
+pub const sectors: U32 = 12
+
 // Join the detailed tiles to the outer mountain ring. Without this inner
 // skirt a downhill view can see daylight underneath the opposite ridge.
 // The shape is continuous and shares its horizon with the reflection map.
-pub func mountains (land: Land): shape.Shape =>
+pub func mountains (land: Land): #[shape.Shape] =>
   let out = shape.blank ()
   let inner = 36u32
   let rings = inner + 32
-  let spokes = 144u32
+  let spokes = 384u32
   let reach = (func (r: U32): F32 =>
     if r < inner:
       return 1380.0 * U32.to_f32 r / U32.to_f32 inner
@@ -245,13 +247,52 @@ pub func mountains (land: Land): shape.Shape =>
       return vec x (level land x z - 8.0) z
     let tuck = if r < inner + 3 then 14.0 - 5.0 * U32.to_f32 (r - inner) else 0.0
     return vec x (natural x z 10 - tuck) z)
-  for r in 0..rings:
-    for s in 0..spokes + 1:
-      let p = peak r s
-      let a = peak (r + 1) s
-      let b = peak r (s + 1)
-      out := corner self p ((b - p).cross (a - p)) (if r < inner then -1.0 else 100.0) 0.0 earth
-  return shape.weave out 0 rings (spokes + 1) true
+  // The ridge needs many more angular samples than the unseen foot
+  // of the mountains. Reuse heights for neighbouring normals so each
+  // layer of erosion is evaluated only once per point.
+  let samples: #[Vec3] = Array.with_capacity ((rings + 1) * spokes)
+  for r in 0..rings + 1:
+    for s in 0..spokes:
+      samples := self.push (peak r s)
+  let add = (func (piece: own shape.Shape) -> (r: U32) -> (s: U32): shape.Shape =>
+    let k = r * spokes + s % spokes
+    let l = r * spokes + (s + spokes - 1) % spokes
+    let h = r * spokes + (s + 1) % spokes
+    let f = k + spokes
+    let b = max k spokes - spokes
+    if k < samples.length and l < samples.length and h < samples.length and f < samples.length and b < samples.length:
+      let n = if r == 0 then vec 0.0 1.0 0.0 else (samples[h] - samples[l]).cross (samples[f] - samples[b])
+      return corner piece samples[k] n (if r < inner then -1.0 else 100.0) 0.0 earth
+    return piece)
+
+  // A coarser floor below the near tiles. Fan out into the full
+  // resolution boundary so there are no T junctions along the seam.
+  let coarse = spokes / 3
+  for r in 0..inner:
+    for s in 0..coarse + 1:
+      out := add self r (s * 3)
+  out := shape.weave self 0 inner (coarse + 1) true
+  for s in 0..spokes + 1:
+    out := add self inner s
+  for s in 0..coarse:
+    let a = (inner - 1) * (coarse + 1) + s
+    let c = inner * (coarse + 1) + s * 3
+    out := shape.triangle self a c (c + 1)
+    out := shape.triangle self a (c + 1) (a + 1)
+    out := shape.triangle self (a + 1) (c + 1) (c + 2)
+    out := shape.triangle self (a + 1) (c + 2) (c + 3)
+
+  // Each camera, including a face of the reflection cube, can skip
+  // mountain sectors entirely behind it. Share the border normals.
+  let arc = spokes / sectors
+  let pieces: #[shape.Shape] = #[out]
+  for i in 0..sectors:
+    let sector = shape.blank ()
+    for r in inner..rings:
+      for s in 0..arc + 1:
+        sector := add self r (i * arc + s)
+    pieces := self.push (shape.weave sector 0 (rings - inner) (arc + 1) true)
+  return pieces
 
 pub func pond (_: Unit): shape.Shape =>
   let made = stuff 0x10201c 0.06 0.0 shape.water 0.0

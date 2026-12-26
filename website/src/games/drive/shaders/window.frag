@@ -85,5 +85,5 @@ void main() {
   float alpha = mix(clamp(0.29 + fresnel + drops * 0.11 + bead * 0.48,0.18,0.94),1.0,seal);
   vec3 c = reflection * (fresnel / alpha) + vec3(0.004,0.011,0.016) + heater * vec3(0.058,0.032,0.016);
   c += sparkle * vec3(0.33,0.41,0.54);
-  light = vec4(mix(c,vec3(0.006),seal), alpha);
+  light = vec4(mix(c,vec3(0.006),seal), alpha * haze(d,far));
 }

@@ -155,6 +155,7 @@ are in a single atlas with 16 pixels of wrapped padding on each side.
 The meshes, layout, paint schemes and course
 were made for this example.
 
+- [Kloppenheim 07 (Pure Sky)](https://polyhaven.com/a/kloppenheim_07_puresky), Greg Zaal and Jarod Guest
 - [Forest Ground 04](https://polyhaven.com/a/forest_ground_04), Rob Tuytel and Rico Cilliers
 - [Mud Forest](https://polyhaven.com/a/mud_forest), eye-candy.xyz
 - [Pine Bark](https://polyhaven.com/a/pine_bark), Dimitrios Savva
@@ -176,8 +177,16 @@ and the car badges.
 
 ## Light in the valley
 
+The sky map stores the top half of a 4K HDR panorama, reduced to
+2048 × 512 pixels. The RGB channels encode `log2(1 + radiance) / 4`
+relative to median luminance. The shader lines the break in the clouds
+up with the sun. The same cube map feeds the lighting, fog and reflections.
+
 The mountain mesh runs under the near tiles to close the valley in long
-downhill views. Four breaks in the tree cover mark the shore, two ridges
+downhill views. Twelve sectors share vertices at their boundaries and
+each camera culls them independently. A thin cloud layer crosses the
+high ridges. Fog attenuation uses the depth of each pixel and the range
+of each airborne particle. Light shafts use a lower resolution. Four breaks in the tree cover mark the shore, two ridges
 and the logging cut. The three sun shadow maps blend by distance as well
 as coverage. A narrow strip of taller trees farther uphill can cast long
 shadows into the closest map even when their trunks are out of frame.

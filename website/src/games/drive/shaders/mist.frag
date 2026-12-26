@@ -4,7 +4,6 @@ in vec2 uv;
 uniform highp sampler2D depths;
 uniform sampler2D chart;
 uniform sampler2DArrayShadow shadows;
-uniform samplerCube heaven;
 layout(location = 0) out vec4 light;
 
 float lit(vec3 p) {
@@ -35,12 +34,6 @@ void main() {
   float mu = dot(d, sun.xyz);
   float g = 0.72;
   float phase = 0.0796 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) + 0.018;
-  float through = depth >= 1.0 ? 1.0 : haze(d, far);
-  // Haze takes the colour of the sky just above the hills, without its clouds.
-  vec3 sky = textureLod(heaven, normalize(vec3(d.x, 0.07 * length(d.xz), d.z)), 5.0).rgb;
-  // Away from a low sun that part of the sky is mauve, not green.
-  float grey = dot(sky, vec3(0.2126, 0.7152, 0.0722));
-  sky = mix(grey * mix(vec3(0.92, 0.94, 1.20), vec3(1.16, 0.97, 0.76), smoothstep(-0.2, 0.7, mu)), sky, smoothstep(0.5, 0.95, mu));
   vec3 c = vec3(0.0);
   float reach_to = min(far, 190.0);
   float turn = scatter(gl_FragCoord.xy, sun.w);
@@ -71,7 +64,6 @@ void main() {
 
   float low = exp(-max(eye.y + d.y * reach_to * 0.5 - 6.0, 0.0) / 60.0);
   c += SUN * phase * shafts * (1.0 - exp(-reach_to * 0.0040 * low)) * 0.82;
-  c += sky * mix(vec3(0.19,0.24,0.28), vec3(0.66), smoothstep(65.0, 370.0, far)) * (1.0 - through);
   c += vec3(1.0,0.78,0.48) * headlights * near_field * (0.008 / float(STEPS));
-  light = vec4(c, through);
+  light = vec4(c, 1.0);
 }

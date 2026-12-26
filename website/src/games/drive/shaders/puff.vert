@@ -19,6 +19,9 @@ void main() {
   float s = sin(b.z), k = cos(b.z);
   vec2 q = mat2(k,s,-s,k)*c;
   vec3 center = a.xyz - eye.xyz;
+  // Spray can hang in front of very distant scenery. Use the
+  // distance to the droplet itself, not the bank behind it.
+  puff.y *= haze(center / max(0.001,length(center)), length(center));
   float stretch = 1.0;
   float area = 1.0;
   float radius = a.w;

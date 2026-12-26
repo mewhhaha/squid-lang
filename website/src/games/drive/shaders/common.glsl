@@ -67,7 +67,11 @@ float haze(vec3 to, float far) {
   float slope = to.y * drop;
   float mist = 0.011 * exp(-max(eye.y - 14.0, 0.0) * 0.009);
   float run = abs(slope * far) > 1.0e-4 ? (1.0 - exp(-slope * far)) / slope : far;
-  return exp(-mist * max(run, 0.0) - 0.0011 * far);
+  // A low wet layer fills the valley. High rays break out of it
+  // into much clearer air. Low rays still vanish in the trees.
+  float high = smoothstep(25.0,210.0,to.y * far) * smoothstep(210.0,1650.0,far);
+  float dry = 0.0011 * min(far,210.0) + 0.000115 * max(0.0,far - 210.0);
+  return exp(-mist * max(run,0.0) * (1.0 - 0.42*high) - mix(0.0011*far,dry,high));
 }
 
 vec3 film(vec3 c) {

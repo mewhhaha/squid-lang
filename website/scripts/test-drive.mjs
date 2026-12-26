@@ -49,7 +49,10 @@ for (const [layer, count] of [3, 3, 4, 2, 4, 2].entries()) {
 const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.url));
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);
 const fleet = Array.from({ length: 24 }, (_, i) => 272 + i);
+const summits = Array.from({ length: 12 }, (_, i) => 520 + i);
+const ridge = new Map();
 const meshes = new Set([
+  ...summits,
   256,
   259,
   260,
@@ -121,6 +124,8 @@ for (let batch = 0; batch < 64; batch++) {
         }
         // The mountains need continuous land between the small near
         // tiles and the outer ridge, even where trees hide it.
+        if (words[i + 2] === 256 || summits.includes(words[i + 2]))
+          ridge.set(words[i + 2], words.slice(i + 4, i + 4 + vertices * 8));
         if (words[i + 2] === 256) {
           const rings = new Set();
           for (let j = 0; j < points.length; j += 8)
@@ -134,7 +139,7 @@ for (let batch = 0; batch < 64; batch++) {
           assert([11, 12, 18, 19, 20, 21, 23, 24, 25].every((kind) => kinds.has(kind)));
         // Each spectator area has a ribbon and raincoats, the first
         // also has a waving arm with a world-space elbow height.
-        if (words[i + 2] >= 500) {
+        if (words[i + 2] >= 500 && words[i + 2] < 511) {
           assert(kinds.has(27) && kinds.has(28));
           if (words[i + 2] === 500) assert(kinds.has(26));
           for (let j = 0; j < points.length; j += 8) {
@@ -155,6 +160,19 @@ for (let batch = 0; batch < 64; batch++) {
 }
 assert(ready);
 assert.equal(meshes.size, 0);
+// Closing the loop must reproduce the exact position and normal at
+// each boundary, including the change of detail from floor to peaks.
+const valleyEdge = ridge.get(256).slice(-385 * 8);
+for (const [part, id] of summits.entries()) {
+  const section = ridge.get(id);
+  const next = ridge.get(summits[(part + 1) % summits.length]);
+  assert.equal(section.length, 32 * 33 * 8);
+  const start = part * 32 * 8;
+  assert.deepEqual(section.subarray(0, 33 * 8), valleyEdge.subarray(start, start + 33 * 8));
+  for (let row = 0; row < section.length; row += 33 * 8)
+    assert.deepEqual(section.subarray(row + 32 * 8, row + 33 * 8), next.subarray(row, row + 8));
+}
+ridge.clear();
 assert.equal(vegetation.size, 6);
 assert.deepEqual(species, new Set([-1, 1]));
 

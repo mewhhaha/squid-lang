@@ -4,6 +4,7 @@ uniform sampler2D tints;
 uniform sampler2D faces;
 uniform sampler2D opens;
 uniform sampler2D chart;
+uniform sampler2D clouds;
 uniform sampler2D past;      // the last picture, for reflections of what is on the screen
 uniform samplerCube heaven;
 uniform samplerCube mirror;
@@ -313,6 +314,26 @@ void main() {
     }
     light = vec4(c, 1.0);
   }
+  // Apply extinction at the depth of this pixel. Interpolating it
+  // from the half-resolution shaft pass draws a dark line where
+  // foreground geometry crosses a bright sky.
+  float mu = dot(d,sun.xyz);
+  float through = haze(d, far);
+  // A broken deck drapes across the spurs. Sample in world space at
+  // cloud height, so a nearby slope can stand in front of the veil.
+  if (p.y > 160.0 && far > 530.0) {
+    vec2 q = eye.xz + d.xz * (325.0-eye.y) / d.y;
+    vec2 vapour = textureLod(clouds,q/2400.0,0.6).rg;
+    float wisps = textureLod(clouds,q/510.0+0.24*vapour,0.3).g;
+    float veil = smoothstep(0.41,0.81,dot(vapour,vec2(0.61,0.26))+0.21*wisps);
+    through *= 1.0-0.87*veil*smoothstep(160.0,510.0,p.y);
+  }
+  // Haze takes the colour of the sky just above the hills, without its clouds.
+  vec3 sky = textureLod(heaven, normalize(vec3(d.x, 0.07 * length(d.xz), d.z)), 5.0).rgb;
+  // Away from a low sun that part of the sky is mauve, not green.
+  float grey = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+  sky = mix(grey * mix(vec3(0.92, 0.94, 1.20), vec3(1.16, 0.97, 0.76), smoothstep(-0.2, 0.7, mu)), sky, smoothstep(0.5, 0.95, mu));
+  light.rgb = light.rgb * through + sky * mix(vec3(0.19,0.24,0.28), vec3(0.66), smoothstep(65.0, 370.0, far)) * (1.0 - through);
   if (any(isnan(light.rgb))) light.rgb = vec3(0.0);
   light.rgb = min(light.rgb, vec3(900.0));
 }

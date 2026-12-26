@@ -93,6 +93,22 @@ void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float fa
 }
 #else
 void ground(inout Skin s, vec3 w, float far) {
+  if (w.y > 105.0) {
+    // Tall rock gullies and bands of darker conifers. World-space
+    // coordinates keep outcrops still when the eye moves down the pass.
+    vec2 wall = w.xz + vec2(0.31,-0.41)*w.y;
+    vec4 bed = texture(clouds,wall/585.0);
+    vec3 ribs = texture(clouds,(wall + 41.0*bed.xz)/205.0).rgb;
+    float tree = 1.0 - smoothstep(430.0,770.0,w.y + 250.0*(bed.x-0.5));
+    float stone = 1.0 - tree * smoothstep(0.25,0.76,s.n.y + 0.27*(ribs.g-0.42));
+    vec3 shale = vec3(0.106,0.119,0.146) * (0.34 + 0.62*bed.g + 0.84*ribs.r);
+    vec3 pine = vec3(0.014,0.042,0.036) * (0.41+0.93*bed.r);
+    s.tint = mix(pine,shale,stone);
+    s.n = normalize(s.n + vec3(ribs.r-0.5,bed.b-0.5,ribs.b-0.5)*0.43);
+    s.open = mix(0.45,0.96,bed.z);
+    s.rough = 0.93;
+    return;
+  }
   vec2 uv = w.xz / 2.35;
   vec3 relief = material(uv, 3.0);
   vec3 loam = albedo(uv, 2.0);
