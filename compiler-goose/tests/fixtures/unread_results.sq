@@ -1,0 +1,68 @@
+type Shape is data = $Empty | $One U32 | $Pair { left: U32, right: U32 } | $Triple { a: U32, b: U32, c: U32 }
+
+func word (words: #[U32]) -> (index: U32): U32 => words.get index |> Maybe.unwrap_or 0
+
+@[noinline]
+func shape (words: #[U32]) -> (tag: U32) -> (at: U32): Shape =>
+  return case tag of
+    0 => $Empty
+    1 => $One (word words at)
+    2 => $Pair { left: word words at, right: word words (at + 1) }
+    _ => $Triple { a: word words at, b: word words (at + 1), c: word words (at + 2) }
+
+@[noinline]
+func is_pair (words: #[U32]) -> (tag: U32): Bool => return
+  case shape words tag 0 of
+    $Pair _ => true
+    _ => false
+
+/// Only looks at the constructors.
+@[noinline]
+func kinds (words: #[U32]): U32 =>
+  let found = 0u32
+  for tag in 0u32 .. 4:
+    found := self * 10 + (if is_pair words tag then 2 else 1)
+  return found
+
+@[noinline]
+func first_of (words: #[U32]) -> (tag: U32): U32 => return
+  case shape words tag 0 of
+    $Empty => 0
+    $One value => value
+    $Pair { left } => left
+    $Triple { a } => a
+
+@[noinline]
+func all_of (words: #[U32]) -> (tag: U32): U32 => return
+  case shape words tag 0 of
+    $Empty => 1
+    $One value => value
+    $Pair { left, right } => left + right
+    $Triple { a, b, c } => a + b * c
+
+@[noinline]
+func both (value: U32) -> (by: U32): (U32, U32) => (value + 3, 100 / by)
+
+/// Results in a loop that only the next round reads.
+@[noinline]
+func summed (count: U32): (U32, U32) =>
+  let sum = 0u32
+  let last = 0u32
+  for i in 0u32 .. count + 1:
+    sum := self + i
+    last := i
+  return (sum, last)
+
+io kinds_of (n: U32): U32 => kinds #[n, n + 1, n + 2]
+io first (n: U32): U32 =>
+  let words = #[n, n + 1, n + 2]
+  return first_of words 0 + first_of words 1 + first_of words 2 + first_of words 3
+io all (n: U32): U32 =>
+  let words = #[n, n + 1, n + 2]
+  return all_of words 0 + all_of words 1 + all_of words 2 + all_of words 3
+io steps (n: U32): U32 =>
+  let (sum, _) = summed n
+  return sum
+io divided (by: U32): U32 =>
+  let (value, _) = both 4 by
+  return value

@@ -20,6 +20,8 @@ import check.types;
 import check.diagnostic_code;
 import check.wire_schema;
 import direct.writer;
+import direct.unused;
+import direct.relocations;
 import direct.types;
 import direct.emit;
 import direct.function;
@@ -440,6 +442,12 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         }
     }
     g.module.memory64 = wasm::memory64Enabled();
+    // A later build changes constants of a recorded module in place, so that its bodies stay as they are.
+    if !g.module.memory64 && !squid_direct_relocations::isRecording() {
+        let r_unused = squid_phase_profile::region("direct.unused", entry, 0, 0);
+        squid_direct_unused::run(g.module);
+        r_unused.exitWithItems(g.module.functions.len, g.module.text.len);
+    }
     let r_asm = squid_phase_profile::region("direct.assemble", entry, 0, 0);
     wasm::assemble(g.module, bytes);
     r_asm.exitWithItems(g.module.functions.len, bytes.len);
