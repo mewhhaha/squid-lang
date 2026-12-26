@@ -267,8 +267,7 @@ fn semantic_tokens(s: Text, w: const Word[:]) -> u8[>..] {
 
 fn document_feature(server: Session, method: Text, params: json::Node?, uri: Text, s: Text) -> u8[>..] {
     if method == "textDocument/formatting" {
-        let style = string_field(json::member(params,"options"),"squidStyle");
-        let formatted = format_source(s,style == "structured");
+        let formatted = format_source(s);
         if formatted[..] == s { return str("[]"); }
         return str("[{\"range\":",span(s,0,s.len),",\"newText\":",quote(formatted),"}]");
     }

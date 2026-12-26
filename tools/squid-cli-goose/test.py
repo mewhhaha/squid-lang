@@ -765,8 +765,8 @@ class Editor(unittest.TestCase):
              "func f () =>\n  use value :U32\n  use next: U32 <- 42"),
             ("func f " + " -> ".join(params) + ": U32 =>\n  return 42",
              "func f " + "\n  -> ".join(params) + ": U32 =>\n    return 42"),
-            ("let r = { " + ", ".join(fields) + " }", "let r = {\n  " + ",\n  ".join(fields) + ",\n}"),
-            ("@[inline] func f x => x |> g |> h", "@[inline]\nfunc f x => x\n  |> g\n  |> h"),
+            ("let r = { " + ", ".join(fields) + " }", "let r = {\n  " + ",\n  ".join(fields) + "\n}"),
+            ("@[inline] func f x => x |> g |> h", "@[inline] func f x => x\n  |> g\n  |> h"),
         ]
         for source, expected in cases:
             with self.subTest(source=source):
@@ -776,13 +776,13 @@ class Editor(unittest.TestCase):
 
     def test_expression_grouping(self):
         for before, after in [
-            ("(a*b)+c or b and c", "a * b + c or (b and c)"),
-            ("a | b & c", "a | (b & c)"),
-            ("x << 1+2", "x << (1 + 2)"),
+            ("(a*b)+c or b and c", "(a * b) + c or b and c"),
+            ("a | b & c", "a | b & c"),
+            ("x << 1+2", "x << 1 + 2"),
             ("solve ((a+1) * (b+1))", "solve ((a + 1) * (b + 1))"),
             ("(x+y).to_u8", "(x + y).to_u8"),
             ("#[(+ 1),(* 3),(10 -)]", "#[(+ 1), (* 3), (10 -)]"),
-            ("increment<$>$Just value", "increment <$> $Just value"),
+            ("increment<$>$Just value", "increment <$>$Just value"),
             ("case x of\n  -10 ..= -1 => false", "case x of\n  -10..= -1 => false"),
         ]:
             with self.subTest(before=before):
@@ -954,7 +954,7 @@ def editor_session(docs, requests, root=None):
     return replies
 
 
-class StructuredFormat(unittest.TestCase):
+class Formatting(unittest.TestCase):
     def test_examples(self):
         params = ["(very_long_parameter_name_" + str(i) + ": U32)" for i in range(3)]
         fields = ["very_long_field_name_" + str(i) + ": 100" for i in range(4)]
@@ -971,10 +971,10 @@ class StructuredFormat(unittest.TestCase):
         ]
         for source, expected in cases:
             with self.subTest(source=source):
-                self.assertEqual(cli("fmt", "--structured", "-", source=source), expected)
-                cli("fmt", "--structured", "--stdin", "--check", source=expected)
+                self.assertEqual(cli("fmt", "-", source=source), expected)
+                cli("fmt", "--stdin", "--check", source=expected)
         for bad in ['func f x => "unclosed', "func f x =>\n    return (", "func f x =>\nreturn 1"]:
-            self.assertEqual(cli("fmt", "--structured", "-", source=bad), bad)
+            self.assertEqual(cli("fmt", "-", source=bad), bad)
 
     def test_check_write_and_unsaved_document(self):
         src = "io answer ():U32 =>\n    return (42)"
@@ -982,16 +982,16 @@ class StructuredFormat(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "main.sq"
             path.write_text(src)
-            cli("fmt", "--structured", "--check", tmp, status=1)
+            cli("fmt", "--check", tmp, status=1)
             self.assertEqual(path.read_text(), src)
-            self.assertEqual(cli("fmt", "--structured", "--stdout", path), expected)
-            cli("fmt", "--structured", tmp)
+            self.assertEqual(cli("fmt", "--stdout", path), expected)
+            cli("fmt", tmp)
             self.assertEqual(path.read_text(), expected)
-            cli("fmt", "--structured", "--check", path)
+            cli("fmt", "--check", path)
             cli("check", path)
             self.assertEqual(cli("run", path, "answer").strip(), "42")
             response = editor_session({path.as_uri(): src}, {
-                "style": ("formatting", 0, 0, {"options": {"squidStyle": "structured"}}),
+                "style": ("formatting", 0, 0, {"options": {"tabSize": 8, "insertSpaces": False}}),
                 "default": ("formatting", 0, 0, {"options": {}}),
             })
             self.assertEqual(response["style"][0]["newText"], expected)

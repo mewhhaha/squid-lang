@@ -153,20 +153,14 @@ source metadata or 64 MiB of Wasm are left uncached. Keep the matching `squidc` 
 ## Editor
 
 The language server embeds [the editor reference](../editor-docs.json) for keyword,
-operator and intrinsic documentation. The Goose formatter checks whitespace
-edits against the compiler lexer, normalizes expression parentheses and
-wraps long declarations, pipelines, conditionals and literals. It checks
-the resulting tokens and comments again and asks the compiler to parse
-changed files before writing them when the compiler is available.
-The CLI and editor share lint diagnostics and fixes.
+operator and intrinsic documentation.
 
-### Structured formatting
+### Formatting
 
-Run `squid fmt --structured --stdout main.sq` to preview a file,
-`squid fmt --structured src` to write, or `squid fmt --structured --check src`
-in CI. Helix can pass `["fmt", "--structured", "--stdin"]` to the external
-formatter. For LSP, send `"squidStyle": "structured"` inside the formatting
-request's `options`. Omitting the option retains the reviewed default.
+Run `squid fmt --stdout main.sq` to preview a file,
+`squid fmt src` to write, or `squid fmt --check src` in CI. Helix can use
+`["fmt", "--stdin"]` as its external formatter. LSP document formatting
+uses the same style, including for unsaved buffers.
 
 Use two spaces per suite or continuation. Keep short expressions together,
 but put each stage of a multi-stage pipeline on its own line. Once a list
@@ -223,7 +217,7 @@ source spans for imports. On invalid input, disagreement or an unstable
 second pass the original bytes win. A clean format check therefore does
 not imply a successful `squid check`.
 
-Run `python3 tools/squid-cli-goose/check_structured.py --tools ../squid-tools`
+Run `python3 tools/squid-cli-goose/check_format.py --tools ../squid-tools`
 after building. Pass `--compiler compiler-goose/build/squidc-goose-dev`
 for development and `--baseline build/squid-base` to compare against a
 saved pre-change binary. The check uses scratch copies for indentation

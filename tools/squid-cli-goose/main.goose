@@ -18,7 +18,7 @@ import lint;
 import project;
 
 struct Options {
-    fmt: bool = false, structured: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
+    fmt: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
     json: bool = false, deny: bool = false, performance: bool = false, simplify: bool = false,
 }
 struct Stats { files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0 }
@@ -69,18 +69,6 @@ fn rewrite(path: Text, src: u8[>..]&) -> bool {
     return true;
 }
 
-fn parses(formatted: Text) -> bool {
-    let compiler = tool("SQUIDC_BIN","squidc");
-    if !file_exists(compiler) { return true; }
-    let path = temporary_path(".sq");
-    if !write_file_atomic(path,formatted) { return false; }
-    var report: u8[>..] = [];
-    let status = command(str(compiler,"\0parse\0",path,"\0"),report);
-    let _ = delete_file(path);
-    if status != 0 { write_stderr("Formatted output failed to parse. File left unchanged.\n"); }
-    return status == 0;
-}
-
 fn visit(opts: Options, stats: Stats&, path: Text, out: u8[>..]&) -> bool {
     var s: u8[>..] = [];
     if opts.stdin { read_stdin(s); }
@@ -88,13 +76,16 @@ fn visit(opts: Options, stats: Stats&, path: Text, out: u8[>..]&) -> bool {
     stats.files++;
     if opts.simplify && !rewrite(path,s) { return false; }
     if !opts.fmt { return lint_file(opts,stats,path,s,out); }
-    let result = format_source(s,opts.structured);
+    let result = format_source(s);
     if opts.stdout || (opts.stdin && !opts.check) { write_stdout(result); }
     else if s[..] != result[..] {
         stats.changed++;
         if opts.check {
             if !opts.stdin { write_stderr(str("needs formatting: ",path,"\n")); }
-        } else if !parses(result) || !write_file_atomic(path,result) { return false; }
+        } else if !write_file_atomic(path,result) { return false; }
+    } else if !opts.check && !valid_syntax(s) {
+        write_stderr(str("Invalid syntax. File left unchanged: ",path,"\n"));
+        return false;
     }
     return true;
 }
@@ -105,12 +96,11 @@ fn editor(argv: u8[:][:]) -> i32 {
     var paths: Text[>..] = [];
     for a in argv[2..] {
         if one_of(a,"--help -h") {
-            if opts.fmt { print("Usage: squid fmt [--structured] [--check] [--stdout] [--stdin] <FILE.sq|DIR...>"); }
+            if opts.fmt { print("Usage: squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>"); }
             else { print("Usage: squid lint [--performance] [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
             return 0;
         }
         if opts.fmt && one_of(a,"--stdin -") { opts.stdin = true; }
-        else if opts.fmt && a == "--structured" { opts.structured = true; }
         else if opts.fmt && a == "--check" { opts.check = true; }
         else if opts.fmt && a == "--stdout" { opts.stdout = true; }
         else if !opts.fmt && a == "--performance" { opts.performance = true; }

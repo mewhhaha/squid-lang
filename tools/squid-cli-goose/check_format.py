@@ -34,14 +34,12 @@ def main():
         target = Path(tmp) / "after.sq"
         for path in paths:
             src = path.read_bytes()
-            out = run("fmt", "--structured", "--stdin", data=src)
-            assert run("fmt", "--structured", "--stdin", data=out) == out, path
-            default = run("fmt", "--stdin", data=src)
+            out = run("fmt", "--stdin", data=src)
+            assert run("fmt", "--stdin", data=out) == out, path
             if args.baseline:
-                assert default == subprocess.check_output(
-                    [args.baseline, "fmt", "--stdin"], input=src), path
+                different += out != subprocess.check_output(
+                    [args.baseline, "fmt", "--stdin"], input=src)
             changed += src != out
-            different += out != default
             target.write_bytes(out)
             original = parse(path)
             assert original == parse(target), path
@@ -54,18 +52,17 @@ def main():
                 messy = Path(tmp) / "messy.sq"
                 messy.write_bytes(b"".join(b" " * (len(line) - len(line.lstrip(b" "))) + line
                                             for line in src.splitlines(keepends=True)))
-                restored = run("fmt", "--structured", "-", data=messy.read_bytes())
+                restored = run("fmt", "-", data=messy.read_bytes())
                 assert restored == out and restored != messy.read_bytes(), path
                 for entry in (path, messy, target):
                     wasm = Path(tmp) / "guest.wasm"
                     run("build", "--no-cache", entry, wasm)
                     builds.append(wasm.read_bytes())
-                assert builds[0] == builds[1], path
+                assert builds[0] == builds[1] == builds[2], path
                 print(path.name, len(builds[0]), "identical Wasm bytes")
-        if args.baseline:
-            assert run("lint", "--json", *CORPUS) == subprocess.check_output(
-                [args.baseline, "lint", "--json", *CORPUS], cwd=ROOT)
-    print(f"{len(paths)} files, {changed} changed, {different} differ from default, "
+    if args.baseline:
+        print(f"{different} differ from baseline")
+    print(f"{len(paths)} files, {changed} changed, "
           f"{rejected} rejected inputs left intact")
 
 

@@ -4223,10 +4223,12 @@ io answer value => return case $Second value of
 Indented expression continuations extend the preceding expression; `:` and `of`
 open statement and case suites. Leading `|` can align with the first alternative
 in a case arm. Parentheses also allow continuation across lines.
-`squid fmt path.sq` normalizes spacing and blank lines, separates long data
-alternatives, and removes parentheses that do not affect expression grouping.
-`--check` checks without writing. The formatter verifies that the parsed
-structure is unchanged before writing.
+`squid fmt path.sq` and editor formatting share one style. They use two
+spaces per level and wrap long signatures, lists and data alternatives
+at a soft limit of 100 UTF-8 bytes. They preserve parentheses, commas,
+comments and literal spelling. `--check` checks without writing. An edit
+must preserve compiler tokens, layout and parsed structure and produce
+the same output on a second pass. See the [examples](../../tools/squid-cli-goose/README.md#formatting).
 
 ## Sparks, parallel comprehensions, regions, kernels and isolated processes
 
