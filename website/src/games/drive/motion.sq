@@ -358,6 +358,35 @@ pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (secon
   now.soil_right := coat car.soil_right now.b now.d metres
   return now
 
+const parked: Hands = $Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true, change: $Hold, assisted: true }
+
+// With the clutch open only the crank and flywheel have to accelerate.
+// Estimate their combined inertia in kg m². An assisted start holds the
+// engine at the lower of peak torque and 60% of the rev limit. Unassisted
+// starts can reach the fuel cut. Fuel resumes after a small drop in rpm.
+pub func stage (road: circuit.Circuit) -> (car: Car) -> (pedal: F32) -> (assisted: Bool) -> (seconds: F32): Car =>
+  let setup = car.chassis
+  let idle = fleet.idle setup
+  let inertia = if setup.id == fleet.trabant then 0.075 else if setup.id == fleet.bmw then 0.246 else 0.165
+  let top = min setup.peak (0.60 * setup.limit)
+  let steps = max 1 (F32.to_u32 (seconds * 240.0 + 0.5))
+  let dt = seconds / U32.to_f32 steps
+  let rpm = car.revs
+  let gas = car.gas
+  for _ in 0..steps:
+    let hold = if assisted then 1.0 - smoothstep (top - 210.0) top rpm else 1.0
+    let cut = rpm >= setup.limit or (gas == 0.0 and rpm > setup.limit * 0.975)
+    gas := if cut then 0.0 else pedal * hold
+    let drag = setup.torque * (0.093 + rpm / setup.limit * 0.26)
+    let torque = fleet.torque setup rpm * gas - drag
+    rpm := clamp idle (setup.limit + 100.0) (self + torque * dt * 9.549297 / inertia)
+  // Let the suspension settle and keep the handbrake on. The engine is
+  // coupled to the driven axle again by the first normal driving step.
+  let ready = drive road car parked seconds
+  ready.revs := rpm
+  ready.gas := gas
+  return ready
+
 // --- Drivers ---
 
 // Looks a second down the road and steers for the quick line.

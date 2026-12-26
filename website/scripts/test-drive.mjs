@@ -314,6 +314,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
     eye: head.subarray(4, 7),
     turn: head[29],
     cockpit: head[28],
+    rpm: head[30],
     speed: head[31],
     lights: head[39],
     models,
@@ -358,6 +359,7 @@ const lights = new Set();
 for (let i = 0; i < 240; i++) {
   const start = frame(4);
   assert(start.speed < 0.1);
+  if (i > 120) assert(start.rpm > 4300 && start.rpm < 4560);
   // One strip behind the five lamps, with glyphs below the strip.
   assert.equal(start.overlay[12], 6);
   assert(start.overlay.some((v, index) => index % 16 === 12 && v === 4));

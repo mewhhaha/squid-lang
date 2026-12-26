@@ -29,6 +29,12 @@ indicated key in the garage or during a race.
 
 Recovery starts you in first and preserves both switches.
 
+The driver blips the engine when you pick a car. Hold the throttle during
+the countdown to build revs. The driver engages the clutch at green.
+With assists on, the driver targets the lower of peak torque rpm and
+60% of the limiter. With assists off, watch the rev counter and ease away
+from the fuel cut. The crank and flywheel inertia values are estimates.
+
 Follow the arrow above the dash. The number grades the corner from 1 (tight)
 to 6 (fast). The distance counts down to its apex. Brake early in a straight
 line and ease the throttle back in as the road opens. A well-driven Toyota can

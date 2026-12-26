@@ -235,3 +235,28 @@ func check_assists (): Unit ! { test.Test } =>
   return ()
 
 io test_assists (): test.Report => test.run check_assists
+
+func check_grid (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  for id in 0..fleet.count:
+    let spec = fleet.spec id
+    let staged = motion.put road 117.0 (-1.45) 1.0 spec
+    let direct = @copy staged
+    let peak = 0.0
+    let cut = false
+    for _ in 0u32..70u32:
+      staged := motion.stage road self 1.0 true 0.05
+      direct := motion.stage road self 1.0 false 0.05
+      peak := max self direct.revs
+      cut := cut or direct.gas == 0.0
+    use test.holds "decoupled on grid" (staged.speed < 0.01 and direct.speed < 0.01)
+    use test.near "start position" 0.03 staged.gone direct.gone
+    let top = min spec.peak (0.60 * spec.limit)
+    use test.holds "assisted launch rpm" (staged.revs <= top and staged.revs > top - 210.0)
+    use test.holds "free revs and limiter" (cut and peak > spec.limit * 0.97 and peak < spec.limit + 50.0)
+    for _ in 0u32..120u32:
+      direct := motion.stage road self 0.0 false 0.05
+    use test.near "idle on release" 0.1 (fleet.idle spec) direct.revs
+  return ()
+
+io test_grid (): test.Report => test.run check_grid

@@ -581,7 +581,19 @@ func hands_of (told: Told) -> (key: F32) -> (car: motion.Car) -> (manual_gears: 
     lock: (told.held & key_hand) != 0,
   }
 
-const idle: motion.Hands = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true, change: $motion.Hold, assisted: true }
+// Listen to the car as it arrives in the garage. On the grid, the
+// driver controls the throttle while each rival blips and then holds it.
+func staged_gas (told: Told) -> (garage: Bool) -> (since: F32) -> (slot: U32): F32 =>
+  if garage:
+    if slot != 0:
+      return 0.0
+    return 0.88 * smoothstep 0.22 0.32 since * (1.0 - smoothstep 0.72 0.80 since)
+  if slot == 0:
+    return clamp 0.0 1.0 ((if (told.held & key_gas) != 0 then 1.0 else 0.0) + told.gas)
+  let t = since - 0.13 * U32.to_f32 slot
+  let blip = smoothstep 0.24 0.44 t * (1.0 - smoothstep 0.76 0.96 t)
+  let start = smoothstep 2.79 3.17 t
+  return 0.72 * blip + (0.65 + 0.087 * sin (t * 15.0)) * start
 
 func place_of (cars: #[motion.Car]): U32 =>
   if cars.length < 1:
@@ -669,7 +681,8 @@ func race (state: own State) -> (told: Told): State =>
   for i in 0..cars.length:
     let car = cars[i]
     if waiting:
-      cars[i] := motion.drive state.road car idle dt
+      let gas = staged_gas told (state.mode == $Garage) state.since i
+      cars[i] := motion.stage state.road car gas (i != 0 or state.assisted) dt
     else if i == 0 and mine:
       let hands = hands_of told state.turn_key car state.manual state.assisted
       let driven = motion.drive state.road car hands dt
