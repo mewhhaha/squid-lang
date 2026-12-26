@@ -7941,7 +7941,7 @@
      "kind": "compilation",
      "row_versions": 294,
      "shared_modules": 0,
-     "source_bytes": 234519,
+     "source_bytes": 234543,
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 34612,

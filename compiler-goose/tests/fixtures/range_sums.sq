@@ -77,10 +77,14 @@ io squares (n: U32): U32 =>
     total := self + i * i
   return total
 
-io stopped (n: U32): U32 => shift (0..n) |> iter.take 3 |> iter.sum
+io stopped (n: U32): U32 => shift (0..n)
+  |> iter.take 3
+  |> iter.sum
 
 io filtered (n: U32): U32 =>
-  return iter.range 0 n |> iter.filter (func i => i % 7 == 0) |> iter.sum
+  return iter.range 0 n
+    |> iter.filter (func i => i % 7 == 0)
+    |> iter.sum
 
 io division (n: U32): U32 =>
   let total = 9u32
@@ -106,5 +110,7 @@ func record (x: U32): U32 ! { Visits.get, Visits.set } =>
 
 io logged (n: U32): U32 =>
   let (count, value) = do visits:
-    return use iter.range 0 n |> iter.map record |> iter.sum
+    return use iter.range 0 n
+      |> iter.map record
+      |> iter.sum
   return count * 31 + value
