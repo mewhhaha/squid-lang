@@ -266,6 +266,22 @@ their own curved covers above the printed scales. The four trip drums
 measure course progress from the start line in kilometres, with two light
 drums showing tenths and hundredths.
 
+### Driver instruments
+
+The [instrument layouts](cluster.sq) take cues from the road cars. The gear
+indicator, shift lights, roll cage and trip computer are rally additions.
+The early Japanese GT Apex gets a fluorescent digital speedometer, a curved
+0–8000 rpm band and vertical fuel and temperature gauges. See Toyota's
+[cockpit spread and display detail on pages 12–13 and 22](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=22).
+
+[gauges.sq](gauges.sq) estimates fuel flow from the torque curve, engine
+speed, throttle, gear changes and fuel cut. The tank starts at 72%.
+For the water-cooled engines, a thermostat, fan and road speed influence
+cooling. Oil temperature follows more slowly and pressure rises with
+pump speed to a relief limit. The models start warm and keep their state
+through recovery. They drive the instruments only. The heat capacities,
+fuel consumption rates, pump curve and gauge calibrations are estimates.
+
 ## Reflections in the ruts
 
 Each car within 36 metres can appear in the water, including the

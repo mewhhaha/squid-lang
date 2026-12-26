@@ -2,6 +2,7 @@
 // its own origin at the steering shaft. cabin.vert turns it before tilting it.
 import { Vec3 } from "std/vector"
 import * as driver from "./driver"
+import * as fleet from "./fleet"
 import { vec } from "./bits"
 import * as shape from "./shape"
 import { Shape, Stuff, block, box, corner, rod, stuff, weave } from "./shape"
@@ -140,12 +141,17 @@ func clock (out: own Shape) -> (side: F32): Shape =>
       out := corner self v n u h glass
   return weave out first 6 65 true
 
-// Recessed driver instruments, shift lights and co-driver trip computer.
+// Only the driver's instrument binnacle changes between cars. The trip
+// computer, switches, cage and shift light bar are shared rally equipment.
+pub func cluster (id: U32): Shape =>
+  let out = display (shape.blank ()) (vec 88.0 (-225.0) 687.0) 121.0 4
+  if id != fleet.trueno:
+    out := clock self (-1.0)
+    out := clock self 1.0
+  return out
+
 pub func panel (_: Unit): Shape =>
   let out = shape.blank ()
-  out := display self (vec 88.0 (-225.0) 687.0) 121.0 4
-  out := clock self (-1.0)
-  out := clock self 1.0
   for i in 0u32..14u32:
     let x = 88.0 + (U32.to_f32 i - 6.5) * 11.0
     let led = stuff 0xffffff 0.2 0.0 6 (U32.to_f32 i / 13.0)

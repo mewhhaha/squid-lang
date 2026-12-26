@@ -9,6 +9,7 @@ in vec2 skin;
 flat in uvec4 made;
 uniform mat3 basis;
 uniform vec2 cluster;
+uniform int chassis;
 uniform vec4 driver;
 uniform sampler2D instruments;
 uniform sampler2D grain;
@@ -108,6 +109,8 @@ void main() {
     base *= 1.0 + height * 0.57 + grit.b * 0.24;
     n = nap(n, height*0.27);
     if (kind == 1u) {
+      // Burgundy upper trim on the early GT Apex.
+      if (chassis == 0) base *= vec3(1.43,0.64,0.61);
       // Stitched seam along the leading edge of the dash.
       float edge = skin.y - 10.0;
       base *= 0.39 + 0.61 * smoothstep(0.0,0.52,abs(edge));
@@ -213,6 +216,16 @@ void main() {
     float brightness = 0.91 + 0.035 * sin(skin.y * 690.0);
     vec3 glass = env * fresnel * exposure * 0.76 + vec3(0.004,0.007,0.010);
     glass += vec3(0.024,0.029,0.036) * smoothstep(0.60, 1.35, skin.y + skin.x * 0.32);
+    if (kind == 4u && chassis == 0) {
+      // The GT Apex uses a single smoked window over the phosphors.
+      // Let the bright bars scatter a little onto their unlit neighbours.
+      vec2 dx = vec2(2.3/float(textureSize(instruments,0).x),0.0);
+      vec2 dy = vec2(0.0,2.3/float(textureSize(instruments,0).y));
+      vec3 spread = texture(instruments,uv+dx).rgb + texture(instruments,uv-dx).rgb
+                  + texture(instruments,uv+dy).rgb + texture(instruments,uv-dy).rgb;
+      glass = glass*0.52 + spread*spread*vec3(0.004,0.008,0.009);
+      brightness = 0.96 - 0.14*smoothstep(0.8,1.0,skin.y);
+    }
     if (clock) {
       // The top of the bezel shades the dial. Light from the bulbs
       // spreads into the printed face beneath the curved glass.

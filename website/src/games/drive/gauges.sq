@@ -1,0 +1,57 @@
+// Sender readings for the rally instruments. Approximate a warmed-up
+// engine at the start. Readings are continuous across a recovery, just
+// like the trip counter, and never modify torque or the starting weight.
+import * as fleet from "./fleet"
+import * as motion from "./motion"
+
+pub type Readings is data = $Readings {
+  litres: F32, flow: F32, coolant: F32, oil: F32, pressure: F32,
+}
+
+pub const ready: Readings = $Readings {
+  litres: 0.0, flow: 0.0, coolant: 80.0, oil: 75.0, pressure: 1.8,
+}
+
+pub func tank (id: U32): F32 => case id of
+  1 => 55.0
+  2 => 55.0
+  3 => 41.0
+  5 => 26.0
+  _ => 50.0
+
+pub func left (s: Readings) -> (id: U32): F32 =>
+  max 0.0 (0.72 - s.litres / tank id)
+
+// Estimate power from the same torque curve as the engine. Flow is in
+// litres per hour. The two-stroke has a higher specific fuel consumption.
+pub func sample (s: Readings) -> (car: motion.Car) -> (dt: F32): Readings =>
+  let engine = car.chassis
+  let air_cooled = engine.id == fleet.trabant
+  let injected = not air_cooled and engine.id != fleet.escort
+  let rpm = car.revs
+  let demand = if car.shift > 0.0 then 0.0 else car.gas
+  let power = fleet.torque engine rpm * rpm * demand / 9549.297
+  let idle = 0.38 + 0.005 * engine.kw
+  let loss = idle * (0.68 + 0.32 * rpm / fleet.idle engine)
+  let coast = demand < 0.005 and rpm > 1700.0
+  let cut = rpm >= engine.limit or (injected and coast)
+  let flow = if cut then 0.0 else loss + power * (if air_cooled then 0.45 else 0.28) / 0.745
+  let out = @copy s
+  out.litres := self + flow * dt / 3600.0
+  out.flow := lerp self flow (dt / (0.13 + dt))
+  if air_cooled:
+    return out
+  // Heat in kW, thermal mass in kJ/K. The thermostat opens progressively
+  // and a fan supplements the airflow at low road speed. Oil heats and
+  // cools more slowly. Model the relief valve on the oil pump.
+  let thermostat = smoothstep 81.0 98.0 s.coolant
+  let fan = smoothstep 94.0 100.0 s.coolant
+  let rate = 0.026 + thermostat * (0.18 + 0.026 * car.speed + 0.53 * fan)
+  let radiator = rate * (s.coolant - 12.0)
+  let heat = 2.3 + power * 0.72 + rpm * 0.00052
+  out.coolant := self + (heat - radiator) * dt / (65.0 + 0.57 * engine.kw)
+  let target = s.coolant + 0.28 * power + 0.0011 * rpm
+  out.oil := lerp self target (dt / (57.0 + dt))
+  let pump = min 5.2 (rpm * 0.00178 * clamp 0.63 1.25 (1.0 - 0.008 * (s.oil - 90.0)))
+  out.pressure := lerp self pump (dt / (0.17 + dt))
+  return out

@@ -1,6 +1,7 @@
 // Run with squid test src/games/drive/checks.sq from website/.
 import * as test from "std/test"
 import * as fleet from "./fleet"
+import * as gauges from "./gauges"
 import * as body from "./body"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
@@ -759,3 +760,54 @@ func check_replay (): Unit ! { test.Test } =>
   return ()
 
 io test_replay (): test.Report => test.run check_replay
+
+func check_gauges (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  // Independent double precision integration over a minute at rated power.
+  let hot: #[F32] = #[108.283,114.3,104.318,102.532,103.791]
+  for id in 0..fleet.count:
+    let engine = fleet.spec id
+    let car = motion.put road 0.0 0.0 1.0 engine
+    let tick = gauges.sample gauges.ready car 0.05
+    use test.holds "idle uses fuel" (tick.flow > 0.0 and tick.litres > 0.0)
+    car.gas := 1.0
+    car.revs := engine.rated
+    car.vz := 24.0
+    let fast = @copy gauges.ready
+    for i in 0u32..1200u32:
+      fast := gauges.sample self car 0.05
+    let more = @copy gauges.ready
+    for i in 0u32..3600u32:
+      more := gauges.sample self car (1.0 / 60.0)
+    use test.near "litres independent of frame rate" 0.00005 fast.litres more.litres
+    use test.near "temperature independent of frame rate" 0.01 fast.coolant more.coolant
+    use test.near "indicated l/h" 0.005 (fast.litres * 60.0) fast.flow
+    use test.holds "running consumption" (fast.flow > 9.0 and fast.flow < 54.0)
+    use test.holds "gauge falls" (gauges.left fast id < gauges.left gauges.ready id)
+    if id == fleet.trabant:
+      use test.eq "air-cooled" gauges.ready.coolant fast.coolant
+    else:
+      use test.holds "working thermostat" (fast.coolant > 82.0 and fast.coolant < 100.0)
+      if id < hot.length:
+        use test.near "oil warms up" 0.02 hot[id] fast.oil
+      use test.near "oil pressure limited" 0.001 5.2 fast.pressure
+    car.revs := engine.limit + 50.0
+    let over = gauges.sample fast car 0.05
+    use test.eq "limiter cuts fuel" fast.litres over.litres
+    car.revs := engine.rated
+    car.gas := 0.0
+    let coast = gauges.sample fast car 0.05
+    use test.holds "fuel flow eases off" (coast.flow < fast.flow)
+    use test.eq "injection overrun" (id != fleet.escort and id != fleet.trabant) (coast.litres == fast.litres)
+    car.revs := fleet.idle engine
+    car.vz := 0.0
+    let idle = @copy coast
+    for i in 0u32..450u32:
+      idle := gauges.sample self car 0.05
+    use test.holds "low flow at idle" (idle.flow > 0.3 and idle.flow < 1.1)
+    if id != fleet.trabant:
+      use test.holds "cool down" (idle.coolant < fast.coolant and idle.coolant > 80.0)
+      use test.holds "idle pressure" (idle.pressure < 2.0 and idle.pressure > 0.8)
+  return ()
+
+io test_gauges (): test.Report => test.run check_gauges

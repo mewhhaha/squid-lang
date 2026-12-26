@@ -107,7 +107,7 @@ const orange: Ink = $Ink { r: 1.0, g: 0.24, b: 0.04, a: 1.0 }
 
 // Upright numerals for the two analogue faces. The smaller trip
 // computer keeps its segmented lettering.
-func scale_label (out: own #[F32]) -> (value: U32) -> (x: F32) -> (y: F32) -> (size: F32) -> (ink: Ink): #[F32] =>
+pub func scale_label (out: own #[F32]) -> (value: U32) -> (x: F32) -> (y: F32) -> (size: F32) -> (ink: Ink): #[F32] =>
   let left = value
   let digits = if value > 99 then 3.0 else if value > 9 then 2.0 else 1.0
   let centre = x + (digits - 1.0) * 0.331 * size
@@ -125,7 +125,7 @@ func scale_label (out: own #[F32]) -> (value: U32) -> (x: F32) -> (y: F32) -> (s
 
 // Two whole kilometres, tenths and hundredths. The lighter wheels
 // distinguish fractions on a mechanical trip counter.
-func trip (out: own #[F32]) -> (x: F32) -> (y: F32) -> (distance: F32): #[F32] =>
+pub func trip (out: own #[F32]) -> (x: F32) -> (y: F32) -> (distance: F32): #[F32] =>
   let digits = F32.to_u32 (max 0.0 distance / 10.0)
   let ivory = $Ink { r: 0.92, g: 0.76, b: 0.53, a: 1.0 }
   let charcoal = $Ink { r: 0.14, g: 0.12, b: 0.10, a: 1.0 }

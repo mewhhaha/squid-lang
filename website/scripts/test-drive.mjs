@@ -102,6 +102,7 @@ const summits = Array.from({ length: 12 }, (_, i) => 520 + i);
 const ridge = new Map();
 const meshes = new Set([
   ...summits,
+  ...Array.from({ length: 6 }, (_, i) => 540 + i),
   256,
   259,
   260,
@@ -205,6 +206,13 @@ for (let batch = 0; batch < 64; batch++) {
           for (let j = 0; j < points.length; j += 8)
             rings.add(Math.floor(Math.max(Math.abs(points[j]), Math.abs(points[j + 2])) / 80));
           for (let band = 0; band < 18; band++) assert(rings.has(band));
+        }
+        if (words[i + 2] >= 540 && words[i + 2] <= 545) {
+          assert(kinds.has(4));
+          let covers = 0;
+          for (let j = 0; j < points.length; j += 8)
+            if (words[i + 4 + j + 7] >>> 16 === 0xff04) covers++;
+          assert.equal(covers > 0, words[i + 2] !== 540); // One flat window on the GT Apex.
         }
         // Steering geometry includes gloves, curled fingers, sleeves and the column shifter.
         if (words[i + 2] === 269) assert([8, 9, 10, 11].every((kind) => kinds.has(kind)));
@@ -478,6 +486,30 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   assert.equal(lights.length, 96);
   assert(lights.every(Number.isFinite));
   const choice = cues[10];
+  if (instruments && choice === 0) {
+    // Read back the illuminated strokes on the actual digital speedometer.
+    const kmh = Math.round(head[31] * 3.6);
+    const segments = [];
+    let band = 0;
+    for (let p = 0; p < instruments.length; p += 16) {
+      if (instruments[p + 12] !== 3 || instruments[p] >= 512) continue;
+      const weight = instruments[p + 15];
+      if (weight > 6 && weight < 7) segments.push(Number(instruments[p + 9] > 0.6));
+      if (Math.abs(weight - 3.8) < 0.001 && instruments[p + 9] > 0.25) band++;
+    }
+    assert.equal(segments.length, 21);
+    for (let i = 0; i < 3; i++) {
+      const expected =
+        kmh < 10 ** i && i > 0
+          ? 0
+          : [63, 6, 91, 79, 102, 109, 125, 7, 127, 111][Math.floor(kmh / 10 ** i) % 10];
+      assert.equal(
+        segments.slice(i * 7, i * 7 + 7).reduce((a, v, k) => a + (v << k), 0),
+        expected,
+      );
+    }
+    assert(Math.abs((band - 1) * 100 - head[30]) <= 101);
+  }
   assert.equal(cues[11], [7600, 6500, 6400, 6200, 6800, 4800][choice]);
   assert.equal(cues[12], choice === 0 ? 1 : -1);
   for (let car = 0; car < 6; car++) {
