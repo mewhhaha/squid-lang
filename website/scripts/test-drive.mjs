@@ -274,11 +274,16 @@ function lensFaces(points, indices) {
 }
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
+const heights = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44];
+const glassTop = (car) => heights[car] - (car === 5 ? 0.072 : 0.042);
 
 // Every exterior edge at the nose and tail, except the floor, must
 // have a matching triangle on the other side. Compare actual positions
 // so different normals or material splits cannot hide a gap.
-function checkPanelRims(points, indices, length) {
+function checkPanelRims(points, indices, car) {
+  const length = lengths[car];
+  const hem = glassTop(car);
+  let high = 0;
   const edges = new Map();
   const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const position = (i) => [points[i], points[i + 1], points[i + 2]].join(",");
@@ -304,24 +309,28 @@ function checkPanelRims(points, indices, length) {
     );
   }
   for (let k = 0; k < indices.length; k += 3) {
-    if (traits[8 * indices[k] + 7] >>> 16 !== 0xff03) continue; // body panel
-    if (
-      traits[8 * indices[k + 1] + 7] >>> 16 === 0xff03 &&
-      traits[8 * indices[k + 2] + 7] >>> 16 === 0xff03
-    )
-      checkFacing(8 * indices[k], 8 * indices[k + 1], 8 * indices[k + 2]);
+    // Check both the pressed crown and its rounded outer return. The
+    // corners of the rim fold over first if the inner radius is too small.
+    const a = indices[k] * 8,
+      b = indices[k + 1] * 8,
+      c = indices[k + 2] * 8;
+    high = Math.max(high, points[a + 1], points[b + 1], points[c + 1]);
+    if (Math.min(points[a + 1], points[b + 1], points[c + 1]) > hem - 0.0141) checkFacing(a, b, c);
+    if (traits[a + 7] >>> 16 !== 0xff03) continue; // body panel
+    if (traits[b + 7] >>> 16 === 0xff03 && traits[c + 7] >>> 16 === 0xff03) checkFacing(a, b, c);
     for (let j = 0; j < 3; j++) {
-      const a = 8 * indices[k + j];
-      const b = 8 * indices[k + ((j + 1) % 3)];
-      if (Math.min(Math.abs(points[a + 2]), Math.abs(points[b + 2])) < length / 2 - 0.0771)
+      const first = 8 * indices[k + j];
+      const second = 8 * indices[k + ((j + 1) % 3)];
+      if (Math.min(Math.abs(points[first + 2]), Math.abs(points[second + 2])) < length / 2 - 0.0771)
         continue;
-      if (Math.max(points[a + 1], points[b + 1]) < 0.165) continue;
-      const start = position(a);
-      const end = position(b);
+      if (Math.max(points[first + 1], points[second + 1]) < 0.165) continue;
+      const start = position(first);
+      const end = position(second);
       const edge = start < end ? start + "/" + end : end + "/" + start;
       edges.set(edge, (edges.get(edge) ?? 0) + (start < end ? 1 : -1));
     }
   }
+  assert(Math.abs(high - heights[car]) < 0.0001);
   assert(edges.size > 0);
   for (const [edge, balance] of edges) assert.equal(balance, 0, "open panel edge " + edge);
 }
@@ -577,7 +586,7 @@ for (let batch = 0; batch < 64; batch++) {
         assert(indices.every((index) => index < vertices));
         const car = words[i + 2] - 272;
         if (car >= 0 && car < lengths.length) {
-          checkPanelRims(points, indices, lengths[car]);
+          checkPanelRims(points, indices, car);
           lenses.set(car, lensFaces(points, indices));
           windowFrames.set(car, frameEdges(points, indices));
         }
@@ -1002,7 +1011,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         length >= 299 && length <= 526 && Math.abs(length / 25 - Math.round(length / 25)) < 0.0001,
       );
       const top = base + (tip + (arm === 0 ? 0.022 : 0.038)) * rise;
-      assert(top > 1.1 && top < [1.335, 1.38, 1.395, 1.391, 1.355, 1.44][id] - 0.042);
+      assert(top > 1.1 && top < glassTop(id));
     }
     const hatch = condition.subarray(96 + 4 * car, 100 + 4 * car);
     if ([0, 2, 4].includes(id)) {
@@ -1012,7 +1021,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
       // The tip must fit below the roof even in mid sweep.
       const tip = id === 0 ? 0.565 : 0.493;
-      assert(sill + (0.038 + tip) * up < [1.335, 0, 1.395, 0, 1.355][id] - 0.042);
+      assert(sill + (0.038 + tip) * up < glassTop(id));
     } else assert(hatch.every((v) => v === 0));
     const start = car * POSE_STRIDE;
     const loc = (wheel) => models.subarray(start + wheel * 24 + 9, start + wheel * 24 + 12);
@@ -1059,8 +1068,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.641, 0.574, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking === 1 || braking === 0);
-    const heights = [0.665, 0.725, 0.731, 0.679, 0.73, braking ? 0.632 : 0.706];
-    assert(Math.abs(tailUp - heights[id]) < 0.0001);
+    const lampHeights = [0.665, 0.725, 0.731, 0.679, 0.73, braking ? 0.632 : 0.706];
+    assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
     const key = 2 * id + braking;
     if (!checkedLamps.has(key)) {
       const covers = lenses.get(id);

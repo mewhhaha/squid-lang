@@ -208,6 +208,11 @@ The shader uses surface normals sampled across the curved sheet so
 reflections follow the wings as the car moves. The panel profiles are
 visual estimates within the published dimensions.
 
+[roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
+panel. The top of the glass is 72 mm below the crown on the two-tone 601,
+42 mm below on the other cars. The upper rubber seal follows the slope
+of each windscreen and back window.
+
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle
