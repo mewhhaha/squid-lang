@@ -181,7 +181,7 @@ fn project_command(argv: u8[:][:], aot: Aot, build: WasmBuild) -> i32 {
 
 fn main() {
     let argv = args();
-    if argv.len < 2 || one_of(argv[1],"--help -h") { print("Usage: squid <run|test|exports|validate|check|build|dependencies|fmt|lint|lsp|guide|explain|doc|pkg|aot> [options]"); return; }
+    if argv.len < 2 || one_of(argv[1],"--help -h") { print("Usage: squid <run|test|exports|validate|check|build|dependencies|fmt|lint|lsp|guide|idioms|explain|doc|pkg|aot> [options]"); return; }
     if one_of(argv[1],"--version -V") { print(str("squid ",cli_version," (Goose wtime)")); return; }
     if argv[1] == "doc" { exit(doc_command(argv)); }
     if argv[1] == "aot" {
@@ -193,7 +193,7 @@ fn main() {
         exit(status);
     }
     if argv[1] == "pkg" { exit(packages(argv)); }
-    if one_of(argv[1],"guide explain") { exit(manual(argv)); }
+    if one_of(argv[1],"guide idioms explain") { exit(manual(argv)); }
     if argv[1] == "lsp" && argv.len > 2 && one_of(argv[2],"--help -h") { print("Usage: squid lsp [--stdio] [project options]"); return; }
     var native = Aot {..};
     var checks: u8[>..] = [];

@@ -1,69 +1,114 @@
-# Squid executable language guide
+# Squid language guide
 
-Start with `squid guide streams` to follow values from a producer to a
-consumer, or `squid guide effects` to see a handler return a result.
-The [specification](spec.md) covers ownership and how values cross calls.
-Examples are complete modules unless introduced as excerpts or project files.
+Save any one Squid block below as `main.sq`. Check it with `squid check main.sq`,
+then run `squid run main.sq`. The comment on `main` shows the result.
+
+## Functions and values
+
+`io` exposes an entry point. Call a function by writing its arguments after
+its name. Each `->` introduces another argument. Use `=>` for the body.
+
+```squid
+func price (count: U32) -> (each: U32): U32 => count * each
+
+io main (): U32 => price 3 14  // 42
+```
+
+## Bindings and control flow
+
+Indent a suite and return its result explicitly. `let` introduces a fresh
+name. `:=` gives an existing name its next value. On the right, `self`
+means the old value of the target. A loop carries each update forward.
+
+```squid
+io main (): U32 =>  // 12
+  let total = 0u32
+  for n in 0..7:
+    if n % 2 == 0:
+      total := self + n
+  return total
+```
+
+## Arrays and ownership
+
+`#[U32]` stores unsigned integers. `&[U32]` is a read-only view. An unmarked
+array parameter borrows. An `own` parameter takes the array, so bind the
+returned owner before using it again. Finish reading a view before editing
+the storage it covers.
+
+```squid
+func append_size (xs: own #[U32]): #[U32] =>
+  let size = xs.length
+  return xs.push size
+
+io main (): #[U32] =>  // #[4, 8, 2]
+  let values = #[4u32, 8]
+  values := append_size self
+  return values
+```
+
+An outer array can hold shared rows. Replacing a row and editing a cell
+require different access. `squid idioms ownership` shows how `@copy` makes
+rows independent. In a nested `do:`, build or copy the array locally and
+return it. See `squid idioms blocks`.
+
+## Patterns and effects
+
+A `$` introduces a constructor. A failed `let` pattern needs an exit.
+Use `Maybe` for absence and `Result` when the caller needs a reason.
+
+```squid
+func half (n: U32): Maybe U32 =>
+  if n % 2 == 0: return $Just (n / 2)
+  return $Nothing
+
+io main (): U32 =>  // 21
+  let $Just value = half 42 else: return 0
+  return value
+```
+
+Use `use value <- call` to sequence an effectful call. A handler supplies
+the operations. `use value <~ call` groups independent work and allows
+sequential execution. For pure maps and reductions see `squid idioms parallel`.
+
+## Where to go next
+
+- `squid guide --list` lists topics. Try `squid guide types`.
+- `squid guide --cheatsheet` gives syntax at a glance.
+- `squid idioms` shows practical patterns. Try `squid idioms streams`.
+- `squid guide --full` prints the complete reference.
+- `squid explain SPENT_VALUE` explains a diagnostic.
 
 ## Quick reference
 
-- **Functions** use `func` and curried arguments. A single expression gives
-  the result directly. In an indented suite, use `return value` or
-  `return use call`.
-- **Array & ownership type symbols:**
-  - `#[T]` (unified owned dynamic array, equivalent to `Array T`),
-  - `#[n; T]` (length-indexed array with symbolic arithmetic `#[n + 1; T]`, `#[a + b; T]`) and `#[k..; T]` (non-empty / minimum-length array such as `#[1..; T]`),
-  - `0..<n` / `Index n` (bounded indices) and integer domains (`0..=255`, `1..`, `0..`),
-  - `&[T]` / `&[n; T]` (read-only borrowed views),
-  - `%[T]` (packed non-indexable sequential storage: SoA record/tuple columns and split-stream sums, equivalent to `Packed T`),
-  - `~[T]` (reversible 16-way SIMD-RRB sequence with O(1) reverse, O(1) copy for flat elements and O(log₁₆ m) split/concat/slice, equivalent to `Seq T`),
-  - `*T` (shared immutable handle via `@freeze`),
-  - `*(A -> B)` (frozen closure value).
-  - Collection destructuring patterns `[a, b]`, `[head, ...rest]`, and `[..., last]` work uniformly across `#[T]` (`#[n; T]`, `&[T]`, `*#[T]`), `%[T]` (`*%[T]`), and `~[T]` (`*~[T]`) in `case`, `let`, `if let`, `while let`, and `for`.
-- **UTF-8 `String`, `$"..."` Templates & `Text`:** `String` (`type String is opaque = #[U8]`, `std/string`) is the default type of `"..."` string literals; `$"..."` template strings support symmetric interpolation and pattern matching across `String`, `StringView`, `Text`, and `&[U8]`; `Text` (`#[U32]` Unicode scalar values, `std/text`) remains available and `"..."` literals unify contextually with `String`, `Text`, or literal string domains.
-- **Bitfields, derives, narrowing & mixed-operand operators:** `@[packed]` packs range/integer/bool/enum records into a single machine word; `@[derive(Eq, Hash, Ord, Codec)]` generates structural trait impls; `if`/`and`/`or`/`not` narrow paths, sum variants, and cross-function type guards; read-only traits lift automatically across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`, and integer domains; and binary operators support right-operand fallback (`2.0 * v` via `rmul`) and multi-parameter `std/ops` traits (`Add`/`Sub`/`Mul`/`Div`/`Rem` with `{ output }`).
-- **Operators, composition, sections & backtick infix:** All standard symbolic operators are ordinary prelude functions (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `<|`, `>>>`, `<<<`); custom operators use parenthesized names (`func (++) a -> b => ...`), operator sections (`(+ 1)`, `(10 -)`, `(== ',')`) desugar to single-argument functions, and any 2-argument function (`f`, `mod.f`, `Type.f`) can be called infix in backticks (``x `F32.min` y``) at precedence `80` (left-associative).
-- **Control flow, `do try:`, loops & targeted jumps:**
-  - `if cond:` / `if let pat = expr:` chains with `else if cond:`, `else let pat = expr:`, and `else:`; single-line statement clauses (`if cond: return v`, `else if cond: break`, `while i < n: i := self + 1`, `while let $Just x = next_item i: i := self + x`) work anywhere an indented suite does.
-  - Pure rebinding-carried loops: `for i in a..b:`, `for pat in xs:`, `for pat := in place:` (value-semantic in-place element updates on uniquely owned `#[T]`, `#[n; T]`, `%[T]`, and `~[T]`), `for ever:`, `while cond:`, and pattern-matching `while let pat = expr:`. Simultaneous tuple destructuring rebinding `(a, b) := (b, a)` supports `_` wildcards and inline irrefutable `let <pat>` slots such as `(q, let popped) := self.pop_front` or `(visited, let added) := self.insert_new k` (binding `self` on the RHS whenever there is a single rebound target). Attach a loop label with no space (`for[outer] ...:`, `while[scan] cond:`, `while[scan] let pat = expr:`) to jump directly with `break[label]` or `continue[label]`, and use `return[name] value` (or `return[do] value`, powering zero-overhead `do try:` error propagation) for targeted non-local exits.
-- **Single-use streams**. A `[T]` parameter accepts a collection, view or stream. Use `produce:` and `yield` to emit items on demand. A consumer can stop early. See [Single-use streams](#single-use-streams).
-- **Lazy stream comprehensions:** Bare `[expr | pat <- source, guard]` produces a zero-allocation push stream directly (equivalent to `iter.stream [expr | ...]`), supporting `|>` consumers (`iter.sum`, `iter.fold`, `iter.collect_array`) and collection into `#[...]` / `%[...]` / `~[...]`.
-- **Zero-runtime fixed arrays, bounds proofs, cold outlining & explicit SIMD (`std/simd`):**
-  - Fixed-length arrays `#[N; T]` and local `@array.fill N val` scratch buffers stay allocation-free (static `.bss` up to 64 KiB in single-shot builds or stack scratch otherwise) alongside zero-copy `&CONST_ARRAY[..]` `.rodata` views (regardless of declaration order), local `&work[..]` views, streaming `read_at` entries, `@[inline]` helpers returning `#[N; T]` or tuples `(#[N; T], ...)`, and flat structural records or single-constructor data structs, with stack-clean scalar RMW (`arr[i] := self + 1`) and elided narrow masks. Pass `--report-alloc` to inspect storage placement. `@[cold]` and `@[noinline]` keep cold paths out-of-line through both `squidc` and Binaryen `--wasm-opt[=LEVEL]`.
-  - Domain-typed element arrays (`#[256; 0..4096]`), checker interval refinement through `&`/`%`/`>>`/`|`/`^`/`if`/narrowed `.to_u*` and unannotated `let` flow narrowings, unified inductive carry bounds across `for`/`while`/nested loops (`while pos + K <= bound:` for both owner-length and constant-bounded `bound`, plus runtime `if p <= CONST:` SIMD guards), bilinear grid bounds, `u8_any_gt`/`u8_max` SIMD lane-bound propagation, and caller-fact propagation across `@[inline]` helpers eliminate redundant bounds checks.
-  - `std/simd` provides `U32x4`, `I32x4`, `F32x4`, `U64x2`, `I64x2`, `F64x2`, `U16x8`, `I16x8`, `U8x16`, and `I8x16`, compile-time `v128.const` literal constructors (`simd.u8x16 #[...]`, `simd.u16x8 #[...]`, `simd.i16x8 #[...]`, and constant `*_splat`) preserved zero-spill across `@[inline]` returns, full `u8_*`/`i8_*`/`u16_*` bitwise/comparison/predicate (`i8_lt`/`gt`/`le`/`ge`, `i8_any_*`)/extract/multi-byte slides (`u8_slide_right_{1,2,4,8}`, `u8_slide_left_{1,2,4,8}`)/`(u8_shr k x) & mask` -> `i16x8.shr_u` fusion/`i32_dot_i16`/`u32_extadd_pairwise_u16` ops, `u8_bitmask`/`u16_bitmask`/`u32_bitmask`, byte-offset slices (`simd.u8x16_slice_u64`, `simd.u8x16_slice_u32`), unaligned `bytes.write_u32_le`/`write_u64_le` & `simd.store_u32_le`/`store_u64_le`, and method-style `buf.load_u8x16` / `buf := self.store_u8x16` / `load_u32_le` / `store_u32_le` / `load_u64_le` / `store_u64_le` on `Array`, `View`, and `SizedArray`.
-- **Composable effect handlers** give each installation its own state.
-  Write `const name: Effect = handler:` and define the operations with `func`.
-  [A handler can also return a result](#a-handler-that-returns-a-result),
-  recover a typed abort, or perform cleanup.
-- **Speculative undo scopes:** `fork x:` shadows linear `x` inside an indented
-  suite, logs in-place updates, and restores `x` on exit (rejecting `Foreign`
-  effects inside `fork`).
-- **Typed compile-time introspection:** `#for field in #fields T:` and
-  `#for variant in #variants T:` unroll over a concrete record/sum type's
-  fields or variants, supporting `val.(field)` reads, `val.(field) := expr`
-  updates, `#if` / `#else` compile-time conditionals, field metadata
-  (`field.name`, `field.index`, `field.has_default`, `field.default`,
-  `field.has_tag`, `field.tag`), and expression-position reflected record
-  builders (`let built: T = #for field in #fields T: ... return value`).
+The rest of this guide is a reference. A Squid block without an `io`
+entry is a library example for `squid check`. Run an exported function
+with `squid run main.sq NAME` followed by its arguments. Blocks marked
+`excerpt` or `project` need their surrounding code or files. See the
+[specification](spec.md) for the language rules.
+
+- [Functions](#layout-names-values-functions) and [loops](#loops)
+- [Patterns](#data-records-tuples-patterns) and [operators](#operators-and-compile-time-associated-dispatch)
+- [Arrays](#arrays-and-libraries) and [single-use streams](#single-use-streams)
+- [Owned updates](#owned-updates-and-copies) and [calls](#ownership-across-calls)
+- [Runtime text](#runtime-text), [SIMD](#simd) and [effects](#effects-and-host-capabilities)
+- [Compile-time evaluation](#modules-constants-current-limits) and [parallel work](#sparks-parallel-comprehensions-regions-kernels-and-isolated-processes)
 
 ## Commands
 
-The standalone `squid` CLI runs Wasm with Goose wtime through `squid-host-goose`.
+In the source checkout or unpacked bundle, run these from the root with
+`squid` on your path. The CLI runs Wasm through `squid-host-goose`.
 
 ```sh
-squid guide                                 # full language guide
-squid guide --cheatsheet                    # condensed one-page cheatsheet
-squid guide --idioms                        # idiomatic patterns (IDIOMS.md)
-squid guide --list                          # list focused guide topics
-squid explain SPENT_VALUE                   # explain any diagnostic code
-squid check examples/arrays.sq              # type-check a module or project
-squid build examples/arrays.sq build/arrays.wasm
-squid build examples/arrays.sq build/arrays.wasm --wasm-opt          # Binaryen -O2 (or --wasm-opt=O3|O4|Os|Oz|none)
-squid build examples/arrays.sq build/arrays.wasm --wasi --wasm-opt=O4 --report-alloc
-squid build examples/arrays.sq build/arrays.wasm --aot -o build/arrays
-squid run examples/scalar.sq answer         # compile and execute via wtime
-squid test tests/std                        # run Squid unit tests via wtime
+squid guide
+squid guide --list
+squid guide --cheatsheet
+squid idioms ownership
+squid explain SPENT_VALUE
+squid check examples/streams.sq
+squid run examples/streams.sq summary 7     # #[7, 16]
+squid run examples/effects.sq run 2         # #[42, 5]
+squid build examples/streams.sq streams.wasm
 ```
 
 For a full build, `--report-alloc` also prints `opt:` records to stderr.
@@ -75,17 +120,8 @@ declined specializations and storage walks that exhausted their budget.
 These counts cover serial lowering attempts, including speculative ones.
 Use the final Wasm to count surviving instructions.
 
-Build the compiler and CLI from source with these commands.
-
-```sh
-sh compiler-goose/build.sh --release
-python3 scripts/build_goose_host.py
-python3 scripts/build_goose_cli.py
-```
-
-The host loads the Wasm module and calls the `io`, `io const` and
-`io let` declarations of the compiled file. In the sibling Gdev checkout,
-`just dev` starts Pen with hot reload. `just run` compiles once and plays.
+To build from source, run `just build` in the checkout. The host can
+call the module's `io`, `io const` and `io let` entries.
 
 An edit loop compiles with the development tier (`codegenTier: "development"` in
 a project session), which skips the optional scalar and vector passes and
@@ -517,8 +553,8 @@ that is never read inside that block is rejected with `dead_rebinding`. Rebind
 with `if`/`else` or a statement `case`, or assign the value of a `case`
 expression.
 
-A loop inside such a block cannot change an array from outside it either. The
-compiler reports `outer_update`. Build the array in the block and return it:
+A range loop in a nested `do:` that writes an array from outside the
+block is rejected with `outer_update`. Build the array locally and return it.
 
 ```squid
 func evens (limit: U32): #[U32] =>
@@ -533,8 +569,10 @@ func evens (limit: U32): #[U32] =>
 To add to an array that exists already, start with `@copy` of it inside the
 block, or leave out the `do:`.
 
-The same holds for `region:`. Loops over a producer such as `xs.iter` or
-`(0..6).step 2` are not checked yet, and still change the outer value.
+Use the same discipline in `region:`. The diagnostic does not catch
+every write. A direct indexed write in a nested `do:` or a loop over
+`(0u32..1u32).step 1` can still change the outer array. Avoid relying on that
+behavior.
 
 `return value` exits the enclosing result scope (function body, `do:`, `fork`,
 `region:` or a field of a `#for ... in #fields` builder); a loop creates no new result scope. `break` / `break[label]`
@@ -2439,14 +2477,12 @@ scalars are plain values. `:=` is the only update statement:
   aliased updates with `aliased_update`: take `values.copy` first to keep the
   old value, or end earlier borrows before updating.
 
-A root is unique after it is bound to an array literal, a comprehension,
-`values.copy`, or a fresh `@array` result (`fill`, `generate`, `set`, `concat`,
-`slice`, `flatten`), and it stays unique across its own `:=` updates. A record
-local is unique along a path when every array the path passes through is. The
-root can be borrowed through another name, a pattern, a closure or an
-element such as `let row = grid[r]`. While that reader is live, an update
-must leave everything it can observe unchanged. Reading a plain element
-or the length does not create an alias.
+An array literal or eager comprehension owns its outer storage. Each
+element can still refer to shared storage. Replacing `rows[i]` with a
+fresh row requires exclusive access to the slot. Updating `rows[i][j]`
+also requires a writable path through that row. A live name, view,
+pattern binding or closure can keep a path borrowed. Reading an inline
+scalar or the array length makes no such alias.
 
 A value moves at its local's last read. When the local is named for the last
 time and that read binds it to another name, puts it in a record, an array or
@@ -2497,16 +2533,15 @@ io successors () => return do:
 `successors` returns 22: `before` is a copy and keeps the old element, while
 `set_second` takes ownership of `rows` and updates it in place. Without
 `.copy`, `let before = rows` would make `rows[1] := 20` an `aliased_update`
-(and passing `rows` to an `own` parameter an `own_argument`). Under the value
-restriction, only a `let` bound to a syntactic `func` generalizes, so every
-non-`func` local (including any storage-holding local) keeps one type and its
-updates and reads always agree.
+(and passing `rows` to an `own` parameter an `own_argument`). A whole local
+can change type at a rebind outside loop carries and branch joins.
 
 ### Ownership across calls
 
-A function's result belongs to its caller alone, and a call only borrows
-its arguments. So a local stays unique after it is passed to a function,
-and what a function returns can be updated in place with `:=`:
+An unmarked array parameter borrows. An `own` parameter takes the input
+and spends the caller's name or field until it is rebound. Check what
+the result retains, too. Here `scaled` borrows the input and builds a
+fresh array of numbers. The caller can edit both arrays independently.
 
 ```squid
 func scaled (rows: Array U32) -> (k: U32): Array U32 => return #[x * k | x <- rows]
@@ -2520,24 +2555,12 @@ io run (n: U32) : U32 => return do:
   return more[0] + rows[1]
 ```
 
-For that to hold, each `return` must give a value nothing else holds: a
-fresh value, or a local that alone holds its value. A parameter, a field of
-one, an element read out of an array of arrays, a module constant, or a
-record that puts one array in two fields is `result_not_owned`. Return
-`values.copy` of it, or take the parameter over with `own` (below). A
-literal is a fresh value each time; a module constant is one shared array.
-
-Two kinds of function are not held to this, and their results are not
-taken to be unique either:
-
-- an `io` entry function, whose result goes to the host, which copies it;
-- a trait's member, which passes on what the chosen implementation
-  returns. Implementations are held to it. One with type parameters is
-  checked for the types it is used with: `{ get: func box => box.items }`
-  can give a number away, but an array needs `@copy box.items`. For a
-  member that is not written as a function or a function's name, such as
-  `{ get: read 3 }`, the type decides: if an array in the result can come
-  from an input, write `func box => @copy (read 3 box)`.
+When a result must be owned, return fresh storage, transfer an owner
+or explicitly copy. A borrowed array cannot serve as an owned result
+(`result_not_owned`). A helper can return a reader that keeps an input
+borrowed. Likewise a fresh collection can contain borrowed rows. See
+[the ownership rules](spec.md#93-ownership-borrowing-own-freeze-and-copy).
+An `io` entry can return a numeric array for the host to copy.
 
 A generic function is checked at the types it is used with:
 `func twice (own box: Box a) => (box.items, box.items)` may give a number
@@ -2585,15 +2608,9 @@ passes on what it was lent is judged where it is called. A handler that answers
 an operation with the same array each time is refused too; answer with
 `@copy row`.
 
-A result whose type owns no array is not checked: a number, a view, a
-function, a type variable. Every owned array `#[T]` (`Array T`) follows these
-rules: a function returning one returns its own, and an `own` parameter takes
-an array nothing else holds. A type that hides its representation follows them
-as well: an importer cannot see the array in a `BitSet`, but still passes one
-to an `own` parameter only when nothing else holds it. `@copy set` makes a
-separate one to edit. A `for` over such a value lends it out until the loop
-ends. Keep a running total in a local, not in a field beside the value, if you
-edit the value afterwards.
+A wrapper can hide array storage. For example, an importer cannot see
+the array in a `BitSet`, but still needs exclusive access to transfer
+it to an `own` parameter. Use `@copy set` to edit a separate copy.
 
 **Names that borrow.** Binding a name to something a local still holds
 shares it only while the name is in use:
@@ -3127,16 +3144,15 @@ What is not built yet:
 
 ### Named owners and explicit copies
 
-Declare independent owners and keep their payloads alive through every borrowed
-use. Assigning an owner to another binding, placing it in an access record or
-capturing it in a known callback preserves its identity. Stores write through
-those aliases. Inline records and scalar values copy by value.
+Track a borrow until its last use, including reads through a closure
+or record field. A live reader prevents updates that it could observe.
+Scalars and flat records copy by value.
 
-`values.copy` (in std, `@copy values`) creates independent array
-storage. Use it for retained history and previous-state data; copy separately
-referenced payloads as needed.
-A view records a borrowed range and length, not a snapshot of its contents.
-Use `&values[..]` for a view spanning the whole collection.
+`@copy values` copies mutable storage recursively. If `rows` contains
+one mutable array twice, `rows.copy` gives each slot an independent row.
+Copying a view, link or closure preserves its borrow. A view such as
+`&values[..]` describes a range. Use `view.to_array` for a separate
+outer array and copy any borrowed rows before editing their contents.
 
 Run `squid lint src` to preview suggestions. `squid lint --simplify src`
 edits files in place. It shortens whole views on matching names or field
@@ -3152,11 +3168,8 @@ separating the inputs or taking a snapshot.
 `consume &values[..]` passes that view as one argument. A space before `&`
 and an adjacent operand after it mark an attached borrow in a call.
 `left & right` and `left&right` use the infix operator.
-`@freeze value` produces a read-only shared `*T` handle without copying the
-payload. Functions can return fresh owners directly; their checked lifetime
-transfers to the caller. Return an owner together with any borrowed fields that
-need it. A bare borrow cannot outlive its owner. Do not store borrowed rows in
-older storage or carry a fresh owner through a loop.
+`@freeze value` consumes a suitable owner and produces a shared read-only
+`*T` handle. A bare borrow cannot outlive its owner.
 
 The planner checks fixed rows, owner capacities and lexical reuse. Capacity
 exhaustion traps; it does not trigger collection or implicit growth beyond the
@@ -3236,10 +3249,10 @@ io total_length () => return
 
 ## Runtime text
 
-`Text` is an alias for `Array U32` containing Unicode scalar values. A string
-literal such as `"Hi, 世界🙂"` is an ordinary `Text` value. Text length,
-indexing and `std/array.slice` count scalars, rather than UTF-8 bytes or
-grapheme clusters; the example has seven elements. Equality in `std/text`
+String literals default to UTF-8 `String`. With an expected `Text` type,
+`"Hi, 世界🙂"` holds seven Unicode scalar values. `Text` is an alias for
+`Array U32`. Length, indexing and `std/array.slice` on `Text` count
+scalars. Equality in `std/text`
 compares scalar sequences exactly and does not perform Unicode normalization.
 Text has no implicit IO.
 
@@ -3443,11 +3456,11 @@ can also transform the answer, recover from an abort or clean up.
 For a single operation, `@effect.provider operation implementation` creates
 a provider. `do provider:` handles it in that scope. `use value <- call` sequences
 an effectful result; `use call` discards it. `use value <~ expr` (or `use <~ expr`)
-registers a deferred independent batch item whose siblings cannot reference each
-other (`DEPENDENT_LAZY_USE`) and resolve together at the first demand barrier
-(parallel multi-core dispatch for pure non-allocating batches, one concurrent
-`SSYS1` `OP_BATCH` round-trip for host `Sys`-backed effects, or deterministic
-source-order fallback for local/stateful handlers). `let` and `:=` require purity.
+registers a deferred item. Siblings cannot read a pending result
+(`dependent_lazy_use`) or both take the same owner. The first demand,
+strict `use`, rebind or control-flow barrier resolves the batch. Independent
+pure bindings can occur between items. Sequential execution is always
+permitted. See `squid idioms batches`. `let` and `:=` require purity.
 Providers are synchronous function implementations, not resumable continuations.
 
 Host callbacks are explicit values with the sealed `Foreign` effect; source
@@ -4032,13 +4045,10 @@ modules. Source imports those modules normally, for example
 the file reader. See [typed asset imports](../host/assets.md) for JSON and
 shader integration.
 
-`io`, `io const` and `io let` mark host entrypoints. Exactly the
-entry module's entry declarations become Wasm exports, under their own names; a build needs at
-least one, and nothing else is exported. An entry's final type must fit the
-guest ABI: functions over Unit, U32, F32, Bool, Array U32 or Array F32 (or one
-scalar `! {Foreign}` callback) that handle every other effect, and Unit, U32,
-F32 or Bool values. A generic entry, an `Array` value or a function that leaves
-an effect unhandled is an error. Only the entry module reaches the host, so a
+`io`, `io const` and `io let` mark host entry points. Use a concrete
+signature supported by the [guest ABI](../host/guest-abi.md), such as
+`U32`, `F64` or `#[U32]`. Handle ordinary source effects before returning
+to the host. Only the entry module reaches the host, so a
 module it imports cannot declare entries. `io` is contextual at top level (`io main () => ...`, `io const`, `io let`), so `io`, `entry`, `kernel` and `process` remain ordinary
 names elsewhere, as in `func launch io => io ()`.
 
@@ -4063,9 +4073,9 @@ function.
 `let name = expression` initializes once at runtime when the module starts, if
 an entry reaches it. Compile-time expressions can build immutable values,
 closures, and builders, but cannot do foreign IO. `@panic "message"` fails const
-evaluation or traps in Wasm. String literals are also ordinary runtime Unicode `Text` (`#[U32]`) values such
-as `"é🙂"`; intrinsics that require a literal still read their argument as
-source syntax. Compile-time reflection is provided by `#for #fields` /
+evaluation or traps in Wasm. String literals adopt an
+expected `Text` (`#[U32]`) type or default to UTF-8 `String`. Intrinsics
+that require a literal read their argument as source syntax. Compile-time reflection is provided by `#for #fields` /
 `#variants`, `#if` / `#else`, `val.(field)` reads/updates, field defaults
 (`field.default`), `field.index`, `@[...]` data tags, and reflected record
 builders.
@@ -4116,11 +4126,6 @@ func step count => return
   if count < 42 then $Just ($Continue (count + 1)) else $Just ($Done count)
 io answer () => return Maybe.unwrap_or 0 (Maybe.iterate 0 step)
 ```
-
-Not yet executable: F64, arbitrary first-class
-type-valued computation outside `#for`/`#if`, and exposed multi-shot
-continuation values. Do not infer availability from editor highlighting or
-design examples.
 
 The native CLI uses the Goose wtime host. The owned-storage integration
 uses guest ABI 8 and session protocol 2. The host rejects mixed-profile modules. Numeric
@@ -4247,34 +4252,26 @@ Squid provides composable, compiler-verified concurrency and deterministic memor
    1D or row-partitioned 2D/3D ranges) and map-reduce (with selective SoA column
    loads over `*%[T]`). Captures must be shareable (`*T`, `&[T]`, or scalars;
    non-frozen owned containers are rejected statically with `parallel_mutable_capture`).
-   Native AOT hosts (`squid run --aot`) run chunks across an OS thread pool
-   (`SQUID_THREADS=N`) and combine `@par_reduce` partials in fixed deterministic
-   order, keeping even `F32`/`F64` reductions bit-exact across thread counts.
+   The native runner can dispatch chunks to threads. `SQUID_THREADS` controls
+   its thread count. Reduction combines partials in fixed chunk order.
+   The host may execute sequentially. See `squid idioms parallel` for
+   runnable map and reduction examples.
 3. **`region:`** — deterministic `O(1)` scratch arena scope. Any temporary
    arrays created inside `region:` rewind automatically on exit, and escaping
    views, references, closures, or frozen handles are statically rejected. Arrays
    of plain elements survive as the result, alone or inside a tuple, record or
    variant. A small one is copied out of the scratch once; one that grew onto the
    heap keeps its storage.
-4. **Zero-copy host views (`&[T]`) & stdlib scaling structures** — `io` entries
-   can accept read-only `&[U8]`..`&[F64]` views (or `(meta, &[T])`) mapped
-   directly from host memory (`squid:host_ro`, memory 1) without packet copies.
-   Use `std/iter` push `Stream`s, `std/ring` (`Pow2`, `Ring a`), `std/pool`
-   (`Pool a`, `Handle a`), and `@[inline]`/`@[cold]` for zero-allocation hot
-   loops; compile with `--opt=peak` for `wtime-aot` C-backend optimization or
-   `--memory64` for 64-bit Wasm linear memory addressing.
-5. **`#kernel`** — pure, compiler-verified multi-core batch kernels
-   (stateless `#kernel func name (x: Item): Out => ...` or prepared-context
-   `#kernel const name: Kernel [WireCtx, Item, Out] = { prepare: p, run: r }`),
-   binding an opaque entry-module `Kernel [Ctx, Item, Out]` handle and emitting
-   schema-validated `squid:kernels` metadata for warm host `KernelPool`s.
-6. **`#process`** — isolated stateful sequential actors
-   (`#process const name: Process [Config, Cmd, Reply] = { init: i, step: s }` where
-   `step` takes `own State`), emitting `squid:processes` metadata for
-   deterministic host schedulers (`Processes`).
+4. **Host views** — A compatible host can lend a numeric view to an
+   `io` entry for one invocation. See [the guest ABI](../host/guest-abi.md).
+5. **Host workers** — `#kernel` describes stateless or prepared operations.
+   `#process` describes isolated state with a step that takes `own State`.
+   The following declarations can be checked together. Only `double` is
+   directly callable with `squid run`. The worker declarations need a
+   host that understands their metadata.
 
 ```squid
-// Pure data-parallel map (vectorizes to 4-wide Wasm SIMD):
+// Ordered map. Vectorization depends on the compiler.
 io double (xs: #[U32]): #[U32] =>
   return @spark #[x * 2 | x <- xs]
 
