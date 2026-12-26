@@ -10,6 +10,7 @@ uniform sampler2D drift;
 uniform sampler2D car_image;
 uniform highp sampler2D car_depth;
 uniform mat4 road_views[6];
+uniform vec4 footprints[54]; // per car: road normal and four (centre, direction) pairs
 uniform vec4 light_size[6]; // half width and height of head, tail lenses
 uniform sampler2D past;      // the last picture, for reflections of what is on the screen
 uniform samplerCube heaven;
@@ -216,6 +217,31 @@ vec3 service_light(vec3 p, vec3 n, vec3 v, vec3 base, vec3 f0, float al, bool la
   }
   return c;
 }
+// Evaluate the nearest tyre in its own steering plane. The belt lies
+// flat at the contact patch. The rounded shoulders screen a wider part
+// of the sky further up, even as the tyre starts to lift off the road.
+float tyre_light(int car, vec3 point, float side, float along) {
+  int first = car * 9;
+  int wheel = (along > 0.0 ? 0 : 2) + (side > 0.0 ? 0 : 1);
+  int k = first + 1 + 2 * wheel;
+  vec4 centre = footprints[k];
+  vec3 delta = point - centre.xyz;
+  float d2 = dot(delta,delta);
+  if (d2 >= 0.25) return 1.0;
+  vec3 road = footprints[first].xyz;
+  float above = dot(road,delta);
+  if (above >= 0.09) return 1.0;
+  vec4 axle = footprints[k+1];
+  vec3 across = normalize(cross(road,axle.xyz));
+  vec2 offset = vec2(dot(delta,across),dot(delta,cross(across,road)));
+  vec2 extent = vec2(centre.w,axle.w);
+  float gap = max(-above,0.0);
+  float sole = blockage(offset,extent,gap+0.013);
+  float shoulder = blockage(offset,vec2(extent.x+0.021,0.18),gap+0.074);
+  float fade = (1.0-smoothstep(0.012,0.09,above)) * (1.0-smoothstep(0.12,0.25,d2));
+  return 1.0 - fade * (0.945*sole + 0.73*shoulder*(1.0-sole));
+}
+
 // Two dipped halogen beams, the warm kick off the tail lenses and
 // the penumbra underneath each car. p is relative to the camera.
 vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float contact) {
@@ -226,20 +252,15 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
     float d2 = dot(to,to);
     if (d2 > 4900.0 || (i != 0 && d2 > 1200.0)) continue;
     vec3 axis = heading[i].xyz;
-    vec3 left = normalize(vec3(axis.z,0.0,-axis.x));
-    vec3 up = cross(axis, left);
+    vec3 up = upright[i].xyz;
+    vec3 left = cross(up,axis);
     float side = dot(to, left);
     float along = dot(to, axis);
     float height = dot(to, up);
     float nose = heading[i].w;
-    if (abs(along) < nose + 0.6 && height < 0.25) {
-      float track = along > 0.0 ? axles[i].y : axles[i].z;
-      vec2 footprint = vec2(abs(side) - track, abs(along) - axles[i].x);
-      footprint /= vec2(axles[i].w * 0.96, 0.27);
-      float tyre = exp(-dot(footprint,footprint));
-      float under = smoothstep(0.0, 0.52, min(nose + 0.36 - abs(along), track + 0.48 - abs(side)));
-      float shade = (0.80 + 0.20 * tyre) * under;
-      contact *= 1.0 - shade * (1.0 - smoothstep(0.026, 0.24, height));
+    if (d2 < 13.0 && height < 0.2) {
+      contact *= floor_light(side,along,height,upright[i].w,nose);
+      contact *= tyre_light(i,to,side,along);
     }
     float z = along - nose;
     if (z > 0.0) {

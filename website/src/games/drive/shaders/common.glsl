@@ -23,7 +23,7 @@ layout(std140) uniform Frame {
   vec4 cars[6];     // centre between axles, braking
   vec4 heading[6];  // direction, distance to nose
   vec4 lamps[6];    // half spacing and height for the head and tail lamps
-  vec4 axles[6];    // half wheelbase, half front/rear track, tyre width
+  vec4 upright[6];  // body up including suspension roll, half width
   mat4 beam_lens;
   vec4 weather;     // rainfall, cloud cover, skylight and mist
   mat4 other_beams[5];
@@ -242,6 +242,24 @@ float sunlight(sampler2DArrayShadow maps, vec3 center, float distance_to_eye) {
   return 1.0;
 }
 
+// Diffuse view factor of a long strip. Approximate a rectangular
+// occluder by combining its two perpendicular strips. A larger gap
+// both softens the penumbra and lets more light reach the ground.
+float blockage(vec2 offset, vec2 extent, float gap) {
+  vec4 edges = extent.xyxy + vec4(offset,-offset);
+  vec4 angle = edges * inversesqrt(edges * edges + gap * gap);
+  vec2 amount = 0.5 * (angle.xy + angle.zw);
+  return amount.x * amount.y;
+}
+
+float floor_light(float across, float along, float height, float width, float reach) {
+  vec2 edge = abs(vec2(across,along)) - vec2(width,reach);
+  float near = 1.0 - smoothstep(0.42,0.84,max(edge.x,edge.y));
+  float gap = max(0.065,0.17-height);
+  float pan = blockage(vec2(across,along),vec2(width-0.058,reach-0.092),gap);
+  return 1.0 - 0.86 * near * pan * (1.0-smoothstep(0.025,0.19,height));
+}
+
 vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
   // Light the suspended water from either side. Brake filaments put a
   // faint red pool into the wake immediately behind the rear wheels.
@@ -255,7 +273,9 @@ vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
     vec3 off = delta-axis*z;
     float back = max(0.0,-z-heading[i].w);
     if (z>heading[i].w) {
-      vec2 extent = vec2((length(off.xz)-lamps[i].x)/(0.52+z*0.32),(off.y-lamps[i].y+z*0.034)/(0.21+z*0.112));
+      vec3 up = upright[i].xyz;
+      float side = abs(dot(off,cross(up,axis)));
+      vec2 extent = vec2((side-lamps[i].x)/(0.52+z*0.32),(dot(off,up)-lamps[i].y+z*0.034)/(0.21+z*0.112));
       float load = dot(extent,extent);
       if (load < 6.0) {
         float clear=beam_clear(maps,point-eye.xyz,i);

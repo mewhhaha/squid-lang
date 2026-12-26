@@ -437,6 +437,12 @@ section the estimated vertical stiffness is about 200 N/mm. The model
 doesn't simulate pressure or temperature. Clay packs into the grooves on
 the verge and washes out in standing water. Spin speeds up drainage.
 
+Each tyre casts a contact shadow along its own steering direction. Its
+footprint follows the loaded radius, tread width and sideways flex of the
+belt. The shadow widens and softens when the suspension lifts a wheel.
+The floor pan uses the same approximation of how much sky a rectangle
+blocks at a given height above the gravel.
+
 The four rubber mud flaps bend under the local air speed, fore-and-aft
 acceleration and the spray thrown off each loaded tyre. The lower 145 mm
 of each strip curls on a circular arc below a bolted clamp. Hard suspension
@@ -657,11 +663,13 @@ around an obstruction.
 
 The fourth layer of the shadow texture holds the six headlamp views.
 Each projects from 72 cm behind its own bumper at the height of its
-lamps. The player's beam uses the lower half. Five smaller tiles above
-it cover the opponents. A car casts into the other beams. It never
-obstructs its own. Wet reflections, spray and falling raindrops all
-test this layer. In the lighter renderer only cars cast into an
-opponent's tile. Distant shadows fade between 56 and 73 metres.
+lamps. The light cones, shadow views, glints on the bulbs and lighting
+of the spray roll with the body on its suspension. The player's beam
+uses the lower half. Five smaller tiles above it cover the opponents.
+A car casts into the other beams. It never obstructs its own. Wet
+reflections, spray and falling raindrops all test this layer. In the
+lighter renderer only cars cast into an opponent's tile. Distant shadows
+fade between 56 and 73 metres.
 
 Two tripod lights share the last half-row. [trackside.sq](trackside.sq)
 supplies the centres of their reflector bars and the spot on the road

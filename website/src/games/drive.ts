@@ -21,6 +21,8 @@ import {
   workTile,
   workView,
   roadNormal,
+  tyreFootprints,
+  FOOTPRINT_WORDS,
   glassView,
   paneArea,
   TREADS,
@@ -414,6 +416,7 @@ class Painter {
   #models = new Float32Array();
   #condition = new Float32Array(FLAPS + 24);
   #lastDrivers = new Float32Array(DRIVER_WORDS * 6);
+  #footprints = new Float32Array(FOOTPRINT_WORDS * 6);
   #roadUp = new Float32Array(6 * 6);
   #seat = 1;
   #limiter = 7600;
@@ -1068,7 +1071,9 @@ class Painter {
   condition(words: Uint32Array): void {
     this.#condition.set(new Float32Array(words.buffer, words.byteOffset, words.length));
     for (let car = 0; car < this.#models.length / POSE_STRIDE; car++) {
-      this.#roadUp.set(roadNormal(this.#models, car, this.#condition), car * 6);
+      const normal = roadNormal(this.#models, car, this.#condition);
+      this.#roadUp.set(normal, car * 6);
+      tyreFootprints(this.#footprints, this.#models, car, this.#condition, normal);
       this.#roadUp.set(roadNormal(this.#models, car, this.#condition, 1), car * 6 + 3);
     }
   }
@@ -2103,6 +2108,7 @@ class Painter {
     const lighting = this.#pass(lit, "light", light);
     gl.uniform1i(lighting.at("volume"), unit("sharp"));
     gl.uniform4fv(lighting.at("light_size[0]"), this.#lightSize);
+    gl.uniform4fv(lighting.at("footprints[0]"), this.#footprints);
     gl.uniform1i(lighting.at("car_image"), unit("fresh"));
     gl.uniform1i(lighting.at("car_depth"), unit("mist"));
     gl.uniformMatrix4fv(lighting.at("road_views[0]"), false, this.#roadViews);

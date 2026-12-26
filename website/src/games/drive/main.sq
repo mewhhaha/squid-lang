@@ -68,7 +68,7 @@ const the_ridges: U32 = 24   // water on both leading edges
 const the_dash: U32 = 25     // shell mesh and range reflected by the windscreen
 const the_gravel: U32 = 23   // size, material and two tumbling poses
 const the_times: U32 = 22    // finish sheet for accessible standings
-const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
+const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, up/half width
 
 // Programs, and the passes something is drawn in.
 const solid: U32 = 0
@@ -1733,7 +1733,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let brake = if stopping state.cars[i] state.mode then 1.0 else 0.0
     lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), brake]
   // Keep empty slots outside the local light volume and give their
-  // matrices a valid forward axis even though no beam is drawn.
+  // matrices valid axes even though no beam is drawn.
   for i in size..fleet.count:
     lamps := self.extend #[0.0, -8192.0, 0.0, 0.0]
   for i in 0..state.cars.length:
@@ -1744,10 +1744,11 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for car in state.cars:
     lamps := self.extend (body.lamps car.chassis (stopping car state.mode))
   lamps := complete_row self size 4
-  for car in state.cars:
-    let chassis = car.chassis
-    lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
-  lamps := complete_row self size 4
+  for i in 0..size:
+    let k = i * frames_per_car * 12 + 3
+    lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), state.cars[i].chassis.width * 0.5]
+  for i in size..fleet.count:
+    lamps := self.extend #[0.0, 1.0, 0.0, 0.0]
   out := parcel self the_lights (numbers lamps)
   let condition: #[F32] = Array.with_capacity 588
   for car in state.cars:

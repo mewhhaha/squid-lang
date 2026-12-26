@@ -12,6 +12,9 @@ import {
   workView,
   reflectedView,
   roadNormal,
+  cross as cross3,
+  tyreFootprints,
+  FOOTPRINT_WORDS,
   glassView,
   paneArea,
   TREADS,
@@ -114,8 +117,8 @@ for (const side of [512, 2048]) {
     tiles.push([x, y, w, h]);
   }
 }
-// Aim each light up and down a grade. Its two bulb centres should be
-// symmetric and level from its own view, regardless of the driver's eye.
+// Aim up and down a grade as the body rolls. The two bulb centres
+// should stay level in their own shadow map from any driver's eye.
 for (const grade of [-0.28, 0.12]) {
   const lighting = new Float32Array(96);
   const origin = [85, 12, 13],
@@ -125,11 +128,15 @@ for (const grade of [-0.28, 0.12]) {
   for (let i = 0; i < 6; i++) {
     const facing = 1.073 * i;
     const axis = [Math.sin(facing) * c, s, Math.cos(facing) * c];
-    const up = [-Math.sin(facing) * s, c, -Math.cos(facing) * s];
-    const right = [-Math.cos(facing), 0, Math.sin(facing)];
+    const vertical = [-Math.sin(facing) * s, c, -Math.cos(facing) * s];
+    const lateral = [-Math.cos(facing), 0, Math.sin(facing)];
+    const roll = 0.06 * (i - 2);
+    const up = vertical.map((v, j) => v * Math.cos(roll) + lateral[j] * Math.sin(roll));
+    const right = lateral.map((v, j) => v * Math.cos(roll) - vertical[j] * Math.sin(roll));
     lighting.set(origin, 4 * i);
     lighting.set([...axis, 2.1], 24 + 4 * i);
     lighting.set([0.6, 0.71], 48 + 4 * i);
+    lighting.set(up, 72 + 4 * i);
     const lens = beamView(lighting, i, eye);
     const project = (offset, reach) => {
       const p = origin.map(
@@ -337,6 +344,7 @@ const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const outerRadii = [0.2888, 0.30455, 0.2888, 0.2971, 0.2888, 0.2811];
 const sections = [0.185, 0.195, 0.185, 0.165, 0.185, 0.145];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
+const bodyWidths = [1.625, 1.645, 1.665, 1.572, 1.572, 1.505];
 const heights = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44];
 const glassTop = (car) => heights[car] - (car === 5 ? 0.072 : 0.042);
 
@@ -1697,6 +1705,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   assert(cues[29] >= 0 && cues[29] <= 1);
   assert.equal(cues[11], [7600, 6500, 6400, 6200, 6800, 4800][choice]);
   assert.equal(cues[12], choice === 0 ? 1 : -1);
+  const feet = new Float32Array(FOOTPRINT_WORDS * 6);
   for (let car = 0; car < 6; car++) {
     const id = car === 0 ? choice : car === choice ? 0 : car;
     if (skins.has(car)) assert.equal(skins.get(car), id);
@@ -1740,6 +1749,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const start = car * POSE_STRIDE;
     const loc = (wheel) => models.subarray(start + wheel * 24 + 9, start + wheel * 24 + 12);
     const dir = models.subarray(start + 6, start + 9);
+    const normal = roadNormal(models, car, condition);
+    tyreFootprints(feet, models, car, condition, normal);
+    const patches = car * FOOTPRINT_WORDS;
+    assert.deepEqual(feet.subarray(patches, patches + 3), new Float32Array(normal));
     for (let k = 1; k <= 4; k++) {
       const wheel = TREADS + (car * 4 + k - 1) * TYRE_FLOATS;
       const [radius, width, mud, film, dent, oldDent, shear, oldShear] = condition.subarray(
@@ -1753,6 +1766,16 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       for (const movement of [shear, oldShear]) assert(Math.abs(movement) <= 0.016001);
       const axle = start + k * 24;
       const brake = axle + 4 * 24;
+      // The centre of the shadow sits one loaded radius below the hub,
+      // and lateral flex moves it along the road plane.
+      const foot = patches + 4 + 8 * (k - 1);
+      const delta = Array.from(loc(k), (v, j) => v - loc(0)[j] - feet[foot + j]);
+      assert(Math.abs(delta.reduce((v, d, j) => v + d * normal[j], 0) - (radius - dent)) < 1e-6);
+      const restored = delta.map((d, j) => d + models[axle + j] * shear);
+      assert(Math.hypot(...cross3(restored, normal)) < 1e-6);
+      assert.deepEqual(feet.subarray(foot + 4, foot + 7), models.subarray(brake + 6, brake + 9));
+      assert(Math.abs(Math.hypot(feet[foot + 7], radius - dent) - radius) < 1e-6);
+      assert(Math.abs(feet[foot + 3] - (width * 0.5 - 0.011 + 0.49 * dent)) < 1e-6);
       for (const n of [0, 12]) {
         // Both follow the same hub and steering axis, but only the
         // tyre turns about that axis. Test current and previous poses.
@@ -1793,7 +1816,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       }
       checkedLamps.add(key);
     }
-    assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
+    assert.deepEqual(
+      lights.subarray(72 + 4 * car, 75 + 4 * car),
+      models.subarray(start + 3, start + 6),
+    );
+    assert(Math.abs(lights[75 + 4 * car] * 2 - bodyWidths[id]) < 0.0002);
   }
   if (compare) {
     assert.equal(controls.length, 73);
@@ -2116,7 +2143,10 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
       assert.equal(bulbs[2], poses[11]);
       if (lesson) {
         assert.equal(cues[30], 1);
-        for (let i = 1; i < 6; i++) assert(bulbs[4 * i + 1] < -8000);
+        for (let i = 1; i < 6; i++) {
+          assert(bulbs[4 * i + 1] < -8000);
+          assert.deepEqual([...bulbs.subarray(72 + i * 4, 76 + i * 4)], [0, 1, 0, 0]);
+        }
       }
       assert(
         cues.every(Number.isFinite) &&

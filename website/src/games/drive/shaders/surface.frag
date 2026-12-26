@@ -1340,12 +1340,11 @@ void main() {
       vec3 delta = w - cars[i].xyz;
       if (dot(delta,delta) > 400.0) continue;
       vec3 axis = heading[i].xyz;
-      vec3 left = normalize(vec3(axis.z,0.0,-axis.x));
+      vec3 left = cross(upright[i].xyz,axis);
       float side = abs(dot(delta,left));
       float along = dot(delta,axis);
       float z = along - heading[i].w;
-      float under = min(heading[i].w + 0.26 - abs(along), axles[i].y + 0.40 - side);
-      c *= 1.0 - 0.87 * smoothstep(0.0,0.49,under);
+      c *= floor_light(side,along,dot(delta,upright[i].xyz),upright[i].w,heading[i].w);
       if (z > 0.0) {
         float spread = (side - lamps[i].x) / (0.50 + z*0.34);
         float beam = exp(-spread*spread) * smoothstep(0.0,1.8,z) * (1.0-smoothstep(12.0,19.5,z));
