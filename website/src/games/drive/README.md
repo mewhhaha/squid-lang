@@ -42,6 +42,15 @@ the exit. In a rear-drive car, ease off if the tail keeps coming round.
 The steering keys have extra opposite lock during unaided slides.
 H hides the angle scale and coach along with the rest of the overlay.
 
+Press V, tap Watch or click the left stick on the lesson card to watch
+a gold run in the selected car. Space, the lower face button or ½×
+switches between half and full speed. Watch the wheel and pedals at the
+bottom of the picture and the cues above the road. C changes camera,
+R restarts the example and V takes you back to the card. Press Enter or
+tap My turn to retry from the same start with your own shift and assist
+settings. The example runs the ordinary driving physics with a stick,
+automatic gears and assists. It cannot change a medal or set a record.
+
 The [school](school.sq) uses the race's drift judge and timing beam.
 There are no rivals. Bronze requires a catch on each marked bend.
 For silver, stay on the gravel without hitting anything and save at

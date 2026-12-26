@@ -2236,6 +2236,8 @@ export const startDrive: Start = async (
     "school",
     "review",
     "summary",
+    "example",
+    "slow",
   ] as const;
   const contacts = new Map<number, PadSignal>();
   let panel = -1;

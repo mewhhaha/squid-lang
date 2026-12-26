@@ -1197,7 +1197,9 @@
       grid-template-columns: repeat(6, minmax(0, 1fr));
     }
 
-    .game[data-road="replay"] .pad button:not([data-button="1"], [data-button="2"]) {
+    .game:is([data-road="replay"], [data-road="example"], [data-road="slow"])
+      .pad
+      button:not([data-button="1"], [data-button="2"]) {
       font-size: clamp(0.65rem, 3vw, 1rem);
     }
 
@@ -1228,7 +1230,7 @@
       grid-column: auto;
     }
 
-    .game:is([data-road="school"], [data-road="summary"]) .pad [data-button="1024"] {
+    .game[data-road="summary"] .pad [data-button="1024"] {
       grid-column: span 2;
     }
 

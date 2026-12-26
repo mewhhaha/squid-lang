@@ -2066,6 +2066,8 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
         lesson,
         credit: cues[32],
         mask: cues[37],
+        manual: cues[16],
+        assisted: cues[20],
         grade: cues[38],
         best: cues[39],
         record: cues[41],
@@ -2094,6 +2096,52 @@ function checkSchool() {
   assert.equal(schoolFrame(0, 2).lesson, 2);
   assert.equal(schoolFrame(0, 0, 879, 213).lesson, 3);
   assert.equal(schoolFrame(0, 0, 364, 214).lesson, 1);
+  // The instructor drives the selected car, taking no input from a
+  // held steering key. Restarting at half speed should put us in the
+  // same pose after two frames as one at normal speed.
+  const prefs = 1048576 | 2097152;
+  const settings = schoolFrame(0, prefs);
+  assert.equal(settings.assisted, 0);
+  assert.equal(settings.manual, 1);
+  const gold = schoolFrame(9, 0, 607, 555);
+  assert.equal(gold.panel, 9);
+  assert.equal(gold.manual, 0);
+  assert.equal(gold.assisted, 1);
+  assert.equal(schoolFrame(0, 0, 620, 674).panel, 10);
+  const slow = schoolFrame(0, 128);
+  assert.equal(slow.panel, 10);
+  assert(slow.gone < gold.gone);
+  const again = schoolFrame(6, 32);
+  assert.equal(again.gone, gold.gone);
+  assert.equal(again.steer, gold.steer);
+  assert.equal(again.speed, gold.speed);
+  assert.equal(schoolFrame(0, 0, 458, 674).panel, 6);
+  assert.equal(schoolFrame(0, 2048).panel, 9);
+  const mine = schoolFrame(0, 0, 802, 674);
+  assert.equal(mine.panel, 1);
+  assert.equal(mine.manual, 1);
+  assert.equal(mine.assisted, 0);
+  assert.equal(mine.credit, 0);
+  assert.equal(mine.mask, 0);
+  assert.equal(schoolFrame(0, 1024).cup, 0);
+  assert.equal(schoolFrame(0, prefs | 8388608).panel, 6);
+  let sample = schoolFrame(0, 2048);
+  let credit = 0;
+  let mask = 0;
+  for (let i = 0; i < 210 && sample.panel === 9; i++) {
+    credit = sample.credit;
+    mask = sample.mask;
+    assert.equal(sample.grade, 0);
+    assert.equal(sample.record, 0);
+    sample = schoolFrame(17, i % 21 === 0 ? 32 : 0);
+  }
+  assert.equal(sample.panel, 6);
+  assert.equal(mask, 1);
+  assert(credit >= 0.55);
+  assert.equal(sample.best, 0);
+  assert.equal(sample.manual, 0);
+  assert.equal(sample.assisted, 1);
+
   // Six periods of held keys. Enter on the gas, turn right, briefly
   // lock the rear, countersteer left and unwind before the finish.
   const plan = [

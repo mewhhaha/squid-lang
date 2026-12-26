@@ -348,6 +348,8 @@ func line_up (state: own State): State =>
     if solo:
       let course = school.course state.trial.id
       car := if state.mode == $School then motion.put state.road course.from course.side 1.0 setup else school.rolling state.road course setup
+    if state.tape.guide.active:
+      car.nerve := school.pace id state.trial.id
     car.wiper := U32.to_f32 n * 0.419
     cars := self.push car
   state.cars := cars
@@ -705,24 +707,7 @@ func key_turn (told: Told) -> (previous: F32): F32 =>
   return if abs next < 0.001 then 0.0 else next
 
 func hands_of (told: Told) -> (key: F32) -> (car: motion.Car) -> (manual_gears: Bool) -> (assisted: Bool): motion.Hands =>
-  let speed = car.speed
-  let angle = car.chassis.wheelbase * 11.5 / max 55.0 (speed * speed)
-  let stick = told.steer * min 0.52 (angle + 0.105)
-  // The first part of a tap stays gentle. A held key needs a
-  // little more travel to reach peak tyre slip on a fast bend.
-  let extra = 0.028 * smoothstep 0.45 0.96 (abs key)
-  let manual = key * min 0.52 (angle + 0.07 + extra)
-  let most = min 0.52 (angle + 0.105)
-  let request = clamp (-most) most (manual + stick)
-  let (sy, cy) = sin_cos car.yaw
-  let slide = if speed > 6.0 then (car.vx * cy - car.vz * sy) / speed else 0.0
-  // With the aids off, the player catches a slide. Give the stick
-  // enough travel for opposite lock and keep keys speed-sensitive.
-  // A held opposite key must be able to reach racing lock. This
-  // expands available travel only in the player's chosen direction.
-  let room = if car.chassis.cup and key * slide > 0.0 then 1.12 * max 0.0 (abs slide - 0.09) else 0.0
-  let steer = if assisted then clamp (-0.56) 0.56 (request + clamp (-0.35) 0.35 (slide * 0.75) - car.yawing * 0.02)
-    else clamp (-0.52) 0.52 (manual + room * key + told.steer * 0.52)
+  let steer = motion.request car key told.steer assisted
   let tap = told.pressed & (key_downshift | key_upshift)
   let change = if not manual_gears then $motion.Automatic else if tap == key_upshift then $motion.Raise else if tap == key_downshift then $motion.Lower else $motion.Hold
   return $motion.Hands {
@@ -944,9 +929,9 @@ func race (state: own State) -> (told: Told): State =>
     if solo:
       // Replaying is observational. Keep the driver's report and best
       // run intact even if the viewer seeks or leaves mid-corner.
-      if not state.tape.playing and cars.length > 0:
+      if (not state.tape.playing or state.tape.guide.active) and cars.length > 0:
         state.trial := school.update self state.cars[0] cars[0]
-        if crossed:
+        if crossed and not state.tape.playing:
           let best = drill_best state
           state.trial := school.finish self cars[0].run.bank state.watch.last best
           let slot = school.index state.trial.id state.choice
@@ -1067,6 +1052,8 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     return hud.results (replay.ready state.tape) state.result (F64.to_f32 state.watch.line) state.best car state.board state.standings w h
   if state.tape.playing:
     if state.overlay:
+      if state.tape.guide.active:
+        return hud.example state.trial car (gear_letter car) (state.camera == 1) state.tape.guide.slow w h s
       out := hud.playback state.tape.marks state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (if state.trial.id > 0 then 0 else place_of state.cars) car (gear_letter car) w h s
       if car.chassis.cup and state.mode == $Racing:
         out := hud.slide self car false true w s
@@ -1346,6 +1333,8 @@ func rewind (state: own State): State =>
   let camera = if state.tape.playing then state.camera else 3u32
   let overlay = if state.tape.playing then state.overlay else true
   state.tape := replay.rewind self
+  if state.tape.guide.active:
+    state.trial := school.ready state.trial.id
   state.mode := if state.trial.id > 0 then $Racing else $Lights
   state := line_up self
   state.time := state.tape.start.time
@@ -1358,6 +1347,23 @@ func rewind (state: own State): State =>
   state.spot_from := -1000.0
   state.shot := 1
   state.eye.cut := true
+  return state
+
+// Reuse the replay clock and the normal controller input path. Keep
+// the player's transmission, assists and racing camera for their turn.
+func illustrate (state: own State): State =>
+  let tape = replay.empty ()
+  tape.guide.active := true
+  tape.start.time := state.time
+  tape.start.frame := state.frame
+  tape.finish.time := state.time
+  tape.finish.manual := state.manual
+  tape.finish.assisted := state.assisted
+  tape.finish.camera := state.camera
+  tape.finish.overlay := state.overlay
+  state.tape := tape
+  state := rewind self
+  state.camera := 0
   return state
 
 // Seek at a step boundary. Keep the viewer's camera, overlay and audio
@@ -1404,6 +1410,17 @@ func leave_replay (state: own State): State =>
   state.assisted := state.tape.finish.assisted
   state.camera := state.tape.finish.camera
   state.overlay := state.tape.finish.overlay
+  if state.tape.guide.active:
+    state.trial := school.ready state.trial.id
+    state.mode := $School
+    state.frame := state.tape.start.frame
+    state.tape.guide := school.idle
+    state := line_up self
+    state.poses := poses state.cars
+    state.spot_from := -1000.0
+    state.shot := 1
+    state.eye.cut := true
+    return state
   state.watch := @copy state.tape.finish.watch
   state.result := state.tape.finish.place
   state.best := state.tape.finish.best
@@ -1533,7 +1550,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       sub.pressed := self | (first_car << (picked - 1))
     else if picked == 4:
       sub.pressed := self | key_start
-    else if picked == 5 and state.mode == $Home and replay.ready state.tape:
+    else if picked == 5 and (state.mode == $School or replay.ready state.tape):
       tap := self | key_demo
     else if picked == 6:
       sub.pressed := self | key_garage
@@ -1548,17 +1565,25 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if picked == 3 or (tap & key_eye) != 0:
       state.standings := not self
       sub.pressed := self & (0xffffffff - key_eye)
+  if state.tape.guide.active and state.overlay:
+    let button = hud.example_pick told.wide told.high told.touch_x told.touch_y
+    if button == 1: tap := self | key_demo
+    if button == 2: tap := self | key_hand
+    if button == 3: tap := self | key_start
   let jumped = false
   let leaving = state.tape.playing and (tap & (key_garage | key_start | key_demo)) != 0
   if leaving:
+    let play = state.tape.guide.active and (tap & key_start) != 0 and (tap & key_garage) == 0
     state := leave_replay self
-    sub.pressed := tap & key_garage
+    sub.pressed := if play then key_start else tap & key_garage
     sub.held := 0
   else if state.tape.playing:
     let (pick,lower) = if state.overlay then hud.playback_pick told.wide told.high told.touch_x told.touch_y else (-1.0,false)
     if (tap & key_reset) != 0:
       state := rewind self
       jumped := true
+    else if state.tape.guide.active:
+      if (tap & key_hand) != 0: state.tape.guide.slow := not self
     else if state.tape.points.length > 0:
       if pick >= 0.0:
         let end = F64.to_f32 state.tape.finish.watch.line
@@ -1571,6 +1596,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
         let at = replay.jump state.tape position ((tap & key_right) != 0)
         state := seek self at
         jumped := true
+  else if state.mode == $School and (tap & key_demo) != 0 and (tap & (key_garage | key_start)) == 0:
+    state := illustrate self
   else if state.mode == $Home and (tap & key_demo) != 0 and replay.ready state.tape:
     state := rewind self
   let playing = state.tape.playing
@@ -1578,7 +1605,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   let count = if told.dt > 0.10 then 3u32 else if told.dt > 0.05 then 2u32 else 1u32
   if playing:
     state := camera_controls self told
-    state.tape := replay.due self told.dt
+    let elapsed = if state.tape.guide.slow then told.dt*0.5 else told.dt
+    state.tape := replay.due self elapsed
     count := state.tape.next - first
   else:
     sub.dt := self / U32.to_f32 count
@@ -1599,7 +1627,18 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     state.eye.cut := false
   for i in 0..count:
     let k = first + i
-    if playing and k < state.tape.inputs.length:
+    if state.tape.guide.active and state.cars.length > 0:
+      (state.tape.guide, let steer, let gas, let brake, let hand) := school.teach self state.road state.trial.id state.cars[0]
+      sub.dt := school.interval
+      sub.held := if hand then key_hand else 0
+      sub.pressed := 0
+      sub.steer := steer
+      sub.thumb := 0.0
+      sub.gas := gas
+      sub.brake := brake
+      sub.touch_x := 0.0
+      sub.touch_y := 0.0
+    else if playing and k < state.tape.inputs.length:
       let step = state.tape.inputs[k]
       sub.dt := step.dt
       sub.held := step.held
@@ -1623,8 +1662,15 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     cut := self or state.eye.cut
     moved := self or state.skids_moved
     state.eye.cut := false
-  if playing and state.tape.next == state.tape.inputs.length:
+    if state.tape.guide.active and state.mode == $Home: break
+  let example_done = state.tape.guide.active and state.mode == $Home
+  if playing and (example_done or (not state.tape.guide.active and state.tape.next == state.tape.inputs.length)):
     state := leave_replay self
+    if example_done:
+      moved := true
+      state := frame_camera self told
+      state.eye.cut := false
+      clip := 0
     cut := true
   state.clip := clip
   if state.mode == $Home and state.trial.id == 0 and not (timing.complete state.board):
@@ -1840,7 +1886,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if state.radio then U32.to_f32 state.clip else -1.0,
     U32.to_f32 me.chassis.id, me.chassis.limit, fleet.seat me.chassis.id,
     // The host can offer thumb controls that fit this part of the race.
-    if state.tape.playing then 4.0 else if state.mode == $Garage then 0.0 else if state.mode == $Title then 2.0
+    if state.tape.guide.active then (if state.tape.guide.slow then 10.0 else 9.0)
+    else if state.tape.playing then 4.0 else if state.mode == $Garage then 0.0 else if state.mode == $Title then 2.0
       else if state.mode == $School then 6.0
       else if state.mode == $Home and state.trial.id > 0 then (if replay.ready state.tape then 7.0 else 8.0)
       else if state.mode == $Home then (if replay.ready state.tape then 3.0 else 5.0) else 1.0,

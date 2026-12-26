@@ -1830,6 +1830,30 @@ func check_school (): Unit ! { test.Test } =>
         use test.near "rolling tyre" 0.001 car.speed (wheel.spin * setup.radius)
       let mark = school.finish (school.ready id) 2.0 10.0 school.blank
       use test.holds "must catch every bend" (mark.mark.grade == 0 and not mark.record)
+      // Drive every advertised gold example from the rolling start.
+      // Route the stick through the same limits and aids as a human.
+      let driver = school.idle
+      driver.active := true
+      car.nerve := school.pace i id
+      let watch = school.ready id
+      let gate = school.gate course
+      let elapsed = 0.0f64
+      for _ in 0..3600:
+        (driver, let axis, let gas, let brake, let lock) := school.teach self road id car
+        let hands = $motion.Hands {
+          steer: motion.request car 0.0 axis true, gas, brake, lock, assisted: true, change: $motion.Automatic,
+        }
+        let driven = motion.drive road car hands school.interval
+        let after = timing.scored road #[car] #[driven] gate elapsed school.interval
+        if after.length == 0: break
+        watch := school.update self car after[0]
+        car := @copy after[0]
+        if car.gone >= gate: break
+        elapsed := self + school.interval.to_f64
+      watch := school.finish self car.run.bank (F64.to_f32 car.run.finish) school.blank
+      use test.holds "the instructor crossed the beam" (car.run.finish > 0.0f64)
+      use test.holds "one pull per bend" (driver.bend == id)
+      use test.holds "gold with no contact or excursions" (watch.mark.grade == 3 and watch.clean)
   // Two catches in the same right hander are only one of the targets.
   let run = school.ready 3
   let a = school.rolling road (school.course 3) (fleet.cup 0)

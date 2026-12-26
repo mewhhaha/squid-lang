@@ -210,7 +210,9 @@ export function Game({ game }: { game: GameInfo }) {
             <>
               . Drift School, {lessons[practice.lesson - 1]}.
               {panel === "school" &&
-                " Choose an exercise with left and right. Enter starts a rolling run."}
+                " Choose an exercise with left and right. V shows a gold run. Enter starts a rolling run."}
+              {(panel === "example" || panel === "slow") &&
+                ` Watching a gold run at ${panel === "slow" ? "half" : "full"} speed. Space changes speed. Enter starts your attempt. V returns to the lessons.`}
               {review &&
                 ` ${medals[practice.grade]}. ${practice.credit.toFixed(2)} seconds of drift credit.`}
               {practice.best > 0 && ` Best medal in this car is ${medals[practice.best]}.`}
@@ -318,6 +320,10 @@ const browse: PadButton[] = [
   { label: "←", name: "Previous car", button: 1 },
   { label: "→", name: "Next car", button: 2 },
 ];
+const exampleView: PadButton[] = [
+  { label: "View", name: "Change camera", button: 32 },
+  { label: "Restart", name: "Restart the example", button: 128 },
+];
 const replayView: PadButton[] = [
   { label: "←", name: "Previous race highlight", button: 1 },
   { label: "→", name: "Next race highlight", button: 2 },
@@ -330,12 +336,24 @@ function options(panel: RoadPanel, times: boolean): PadButton[] {
       { label: "Cars", name: "Return to garage", button: 1024 },
       ...(panel === "review"
         ? [{ label: "Replay", name: "Replay your exercise", button: 2048 }]
-        : []),
+        : panel === "school"
+          ? [{ label: "Watch", name: "Watch a gold run", button: 2048 }]
+          : []),
       {
         label: panel === "school" ? "Start" : "Retry",
         name: panel === "school" ? "Start exercise" : "Retry exercise",
         button: 64,
       },
+    ];
+  if (panel === "example" || panel === "slow")
+    return [
+      { label: "Back", name: "Back to the lessons", button: 2048 },
+      {
+        label: panel === "slow" ? "1×" : "½×",
+        name: panel === "slow" ? "Full speed" : "Half speed",
+        button: 16,
+      },
+      { label: "My turn", name: "Start my attempt", button: 64 },
     ];
   if (panel === "replay")
     return [
@@ -380,6 +398,7 @@ type PadProps = {
 /** Buttons for thumbs. Only shown where the pointer is a finger. */
 function Pad({ canvas, move, act, panel, manual, times }: PadProps) {
   const menu = panel && panel !== "race";
+  const example = panel === "example" || panel === "slow";
   const school = panel === "school" || panel === "review" || panel === "summary";
   const [touches] = useState(() => new TouchPad());
   useEffect(() => {
@@ -427,7 +446,16 @@ function Pad({ canvas, move, act, panel, manual, times }: PadProps) {
   return (
     <div className="pad" data-shift={manual ? "manual" : undefined}>
       <div className="pad-move">
-        {(panel === "replay" ? replayView : school ? drills : menu ? browse : move).map(key)}
+        {(panel === "replay"
+          ? replayView
+          : example
+            ? exampleView
+            : school
+              ? drills
+              : menu
+                ? browse
+                : move
+        ).map(key)}
       </div>
       <div className="pad-act">
         {(menu ? options(panel, times) : act).map(key)}

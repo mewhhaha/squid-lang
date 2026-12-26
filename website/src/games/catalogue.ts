@@ -97,6 +97,7 @@ export const games: GameInfo[] = [
     keys: [
       ["← → or 1–6", "choose a car"],
       ["F in the garage", "practise a drift, a transition or the hairpin from a rolling start"],
+      ["V in Drift School", "watch a gold run. Space changes speed and Enter starts your attempt"],
       ["B in the garage", "switch between Drift Cup and Factory"],
       [
         "← → in replay",
