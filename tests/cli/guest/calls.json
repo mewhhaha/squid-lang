@@ -195,6 +195,7 @@
   "linked_length_loops_and_fbip_reuse_3": [["main", "300"]],
   "literal_lengths_follow_local_versions_across_edits_and_loops": [["run", "3", "9"]],
   "local_fixed_arrays_and_bounds": [["test_lut", "10", "48"], ["test_hist", "32", "272"], ["test_oob", "2", "3"]],
+  "locals_share_a_slot_when_their_uses_do_not_overlap": [["run", "3", "1782141"], ["run", "20", "212955915"], ["run", "1000", "272619085"]],
   "logical_short_circuit": [["conjunction", "false", "false"], ["disjunction", "true", "true"], ["conjunction", "true", "!trap"]],
   "loop_and_early_return_uses_read_their_instance": [["main", "7", "31"]],
   "loop_local_slice_builders_release_scratch_and_preserve_escaping_stores": [["main", "#[1, 11, 3, 13]"]],

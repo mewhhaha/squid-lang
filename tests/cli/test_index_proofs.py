@@ -1086,7 +1086,7 @@ io run (n: U32): U32 =>
         self.compile(local_slice, runtime=True)
         run_local = self.module.read_bytes()
         self.assertEqual(run_local, strict_local)
-        self.assertEqual(len(run_local), len(run32))
+        self.assertLess(len(run_local), len(run33))
         self.assertEqual(cli("run", self.module, "run", "4"), "46")
 
         if wasm2wat:
