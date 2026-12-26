@@ -4,11 +4,12 @@ in vec3 at;
 flat in vec3 shape;
 flat in vec3 lighting;
 uniform sampler2D clouds;
+uniform sampler2DArray materials;
 uniform highp sampler2D depths;
 layout(location = 0) out vec4 light;
 void main() {
   float r = length(spot);
-  if (r > 1.0) discard;
+  if (r > 1.0 && puff.x < 7.5) discard;
   vec2 uv = gl_FragCoord.xy * size.zw;
   vec4 q = unlens * vec4(uv * 2.0 - 1.0, textureLod(depths,uv,0.0).r * 2.0 - 1.0,1.0);
   float separation = length(q.xyz/q.w)-length(at);
@@ -16,6 +17,29 @@ void main() {
   vec3 sky = from_above(vec3(0.0,1.0,0.0));
   float mu = dot(normalize(at),sun.xyz);
   float visible = smoothstep(0.38,1.38,length(at));
+  if (puff.x > 8.5) {
+    // At first the core glows yellow. Cool through red over the
+    // short flight. A longer exposure spreads the same light out.
+    float heat = 1.0-puff.w;
+    float core = 1.0-smoothstep(0.0,0.78,abs(spot.y));
+    float tail = (1.0-smoothstep(0.60,1.0,abs(spot.x)))*(0.71+0.29*spot.x);
+    float alpha = puff.y * visible * core * tail * shape.y / sqrt(shape.x);
+    vec3 glow = vec3(1.0,0.065+0.51*heat*heat,0.071*heat*heat);
+    light = vec4(glow*(3.6+shape.z*3.1)*heat*heat,alpha);
+    return;
+  }
+  if (puff.x > 7.5) {
+    // Same leaf atlas as the litter. Cover sub-pixel silhouettes
+    // smoothly when the leaf turns over or sails into the distance.
+    vec2 st = mix(vec2(0.703,0.774),vec2(0.938,0.390),spot*0.5+0.5);
+    vec4 leaf = texture(materials,vec3(st,12.0));
+    vec3 tint = mix(vec3(0.88,0.18,0.052),vec3(2.35,0.91,0.22),shape.z);
+    vec3 albedo = leaf.rgb * leaf.rgb * tint;
+    float edge = smoothstep(0.065,0.72,leaf.a);
+    vec3 radiance = sky * (0.50+0.39*shape.x) + SUN * shape.y * (0.26+0.57*max(0.0,mu));
+    light = vec4(albedo*(radiance+lighting*1.35),edge*puff.y*visible);
+    return;
+  }
   if (puff.x > 2.5 && puff.x < 5.5) {
     float angle = atan(spot.y,spot.x)+puff.z;
     float broken = sin(angle*5.0)*0.084+cos(angle*3.0)*0.09;

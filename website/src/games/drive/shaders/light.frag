@@ -4,6 +4,7 @@ uniform sampler2D tints;
 uniform sampler2D faces;
 uniform sampler2D opens;
 uniform sampler2D chart;
+uniform sampler2D clouds;
 uniform sampler2D past;      // the last picture, for reflections of what is on the screen
 uniform samplerCube heaven;
 uniform samplerCube mirror;
@@ -150,6 +151,14 @@ float reflected_lamp(vec3 toLamp, vec3 ray, float rough, float radius) {
   return core * core * (1.0 - smoothstep(0.32,0.56,rough));
 }
 
+float rear_light(vec3 toLamp, vec3 n, float behind) {
+  float distance2 = dot(toLamp,toLamp) + 0.01;
+  float inverse = inversesqrt(distance2);
+  float incidence = max(dot(n,toLamp) * inverse,0.0);
+  float facing = behind * inverse;
+  return (0.17 + 0.83 * facing) * (0.12 + incidence) / (0.53 + distance2);
+}
+
 // Two dipped halogen beams, the warm kick off the tail lenses and
 // the penumbra underneath each car. p is relative to the camera.
 vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float contact) {
@@ -183,10 +192,12 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
       float cone = (1.0 - smoothstep(0.06, 0.18, (y + 0.01 * z) / (z + 0.9)))
                  * smoothstep(-0.49, -0.17, y / (z + 1.2)) * exp(-extent * extent);
       vec3 bulb = left * (sign(side) * lamps[i].x - side) - axis * z - up * y;
+      float forward = smoothstep(0.0,0.22,z);
       if (height < 0.36 && z < 22.0 && ray.y > -0.02) {
         float spot = reflected_lamp(bulb,ray,rough,0.119);
-        lit += vec3(1.0,0.74,0.43) * spot * (1.12 + 5.2 * cone);
+        lit += vec3(1.0,0.74,0.43) * spot * (1.12 + 5.2 * cone) * forward;
       }
+      cone *= forward;
       if (cone < 0.002) continue;
       float hot = exp(-12.0 * extent * extent - 110.0 * pow(abs((y + z * 0.042) / (z + 0.6)), 2.0));
       float power = (67.0 + 165.0 * hot) / (12.0 + z*z);
@@ -198,16 +209,25 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
       float nh = clamp(dot(n,h),0.0,1.0);
       float spec = min(0.65, beads(nh,max(0.22,rough * rough)) * 0.018);
       lit += vec3(1.0,0.78,0.49) * power * cone * ((0.12 + nl) * base + nl * spec);
-    } else if (z < -2.0 * nose && height < 1.38 && d2 < 75.0) {
-      vec3 delta = vec3(abs(side) - lamps[i].z, height - lamps[i].w, along + nose);
-      if (height < 0.35 && n.y > 0.35) {
-        vec3 bulb = -left * delta.x * sign(side) - up * delta.y - axis * delta.z;
-        float spot = reflected_lamp(bulb,ray,rough,0.16);
-        lit += vec3(1.0,0.018,0.004) * (0.93 + 4.25 * cars[i].w) * spot;
+    } else if (along < -nose && height < 1.65 && d2 < 75.0) {
+      // The near field resolves into two patches. A lamp emits much
+      // less at grazing angles, even just behind the bumper. The
+      // far lamp can also glint off a wet rut across the centre line.
+      float stop = cars[i].w;
+      float behind = -along - nose;
+      vec3 commonTo = axis * behind + up * (lamps[i].w - height) - left * side;
+      vec3 halfWidth = left * lamps[i].z;
+      vec3 a = commonTo - halfWidth;
+      vec3 b = commonTo + halfWidth;
+      float cut = smoothstep(0.0,0.24,behind) * (1.0 - smoothstep(16.0,75.0,d2))
+                * (1.0 - smoothstep(1.05,1.65,height));
+      float lobe = rear_light(a,n,behind) + rear_light(b,n,behind);
+      lit += vec3(1.0,0.025,0.004) * (0.32 + 1.7 * stop) * (base + 0.017) * (cut * lobe);
+      if (height < 0.42 && n.y > 0.25 && rough < 0.56) {
+        float spot = reflected_lamp(a,ray,rough,0.16) + reflected_lamp(b,ray,rough,0.16);
+        float roadFacing = smoothstep(0.25,0.58,n.y) * (1.0 - smoothstep(0.30,0.42,height));
+        lit += vec3(1.0,0.018,0.004) * (0.93 + 4.25 * stop) * (cut * roadFacing * spot);
       }
-      float glow = (0.32 + 1.7 * cars[i].w) / (0.53 + dot(delta,delta));
-      lit += vec3(1.0,0.032,0.004) * glow * (base + 0.017) * max(n.y,0.0)
-         * (1.0 - smoothstep(16.0,75.0,d2));
     }
   }
   return lit;
@@ -313,6 +333,26 @@ void main() {
     }
     light = vec4(c, 1.0);
   }
+  // Apply extinction at the depth of this pixel. Interpolating it
+  // from the half-resolution shaft pass draws a dark line where
+  // foreground geometry crosses a bright sky.
+  float mu = dot(d,sun.xyz);
+  float through = haze(d, far);
+  // A broken deck drapes across the spurs. Sample in world space at
+  // cloud height, so a nearby slope can stand in front of the veil.
+  if (p.y > 160.0 && far > 530.0) {
+    vec2 q = eye.xz + d.xz * (325.0-eye.y) / d.y;
+    vec2 vapour = textureLod(clouds,q/2400.0,0.6).rg;
+    float wisps = textureLod(clouds,q/510.0+0.24*vapour,0.3).g;
+    float veil = smoothstep(0.41,0.81,dot(vapour,vec2(0.61,0.26))+0.21*wisps);
+    through *= 1.0-0.87*veil*smoothstep(160.0,510.0,p.y);
+  }
+  // Haze takes the colour of the sky just above the hills, without its clouds.
+  vec3 sky = textureLod(heaven, normalize(vec3(d.x, 0.07 * length(d.xz), d.z)), 5.0).rgb;
+  // Away from a low sun that part of the sky is mauve, not green.
+  float grey = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+  sky = mix(grey * mix(vec3(0.92, 0.94, 1.20), vec3(1.16, 0.97, 0.76), smoothstep(-0.2, 0.7, mu)), sky, smoothstep(0.5, 0.95, mu));
+  light.rgb = light.rgb * through + sky * mix(vec3(0.19,0.24,0.28), vec3(0.66), smoothstep(65.0, 370.0, far)) * (1.0 - through);
   if (any(isnan(light.rgb))) light.rgb = vec3(0.0);
   light.rgb = min(light.rgb, vec3(900.0));
 }

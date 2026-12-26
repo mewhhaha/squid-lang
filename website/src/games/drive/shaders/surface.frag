@@ -31,6 +31,7 @@ uniform sampler2D chart;
 uniform vec4 coat;   // the car's colour; w: how hard it brakes
 uniform mat4 model;
 uniform vec4 sweep; // two blade angles, sweep fraction, course progress
+uniform vec4 scuffs[6]; // start, end, height, paint removed
 uniform vec4 condition; // wheel angle, mud on each side, lateral acceleration
 uniform vec4 badge;  // the car's second colour; w: its number
 
@@ -93,6 +94,22 @@ void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float fa
 }
 #else
 void ground(inout Skin s, vec3 w, float far) {
+  if (w.y > 105.0) {
+    // Tall rock gullies and bands of darker conifers. World-space
+    // coordinates keep outcrops still when the eye moves down the pass.
+    vec2 wall = w.xz + vec2(0.31,-0.41)*w.y;
+    vec4 bed = texture(clouds,wall/585.0);
+    vec3 ribs = texture(clouds,(wall + 41.0*bed.xz)/205.0).rgb;
+    float tree = 1.0 - smoothstep(430.0,770.0,w.y + 250.0*(bed.x-0.5));
+    float stone = 1.0 - tree * smoothstep(0.25,0.76,s.n.y + 0.27*(ribs.g-0.42));
+    vec3 shale = vec3(0.106,0.119,0.146) * (0.34 + 0.62*bed.g + 0.84*ribs.r);
+    vec3 pine = vec3(0.014,0.042,0.036) * (0.41+0.93*bed.r);
+    s.tint = mix(pine,shale,stone);
+    s.n = normalize(s.n + vec3(ribs.r-0.5,bed.b-0.5,ribs.b-0.5)*0.43);
+    s.open = mix(0.45,0.96,bed.z);
+    s.rough = 0.93;
+    return;
+  }
   vec2 uv = w.xz / 2.35;
   vec3 relief = material(uv, 3.0);
   vec3 loam = albedo(uv, 2.0);
@@ -176,6 +193,13 @@ float race_number(vec2 p) {
   return min(1.0, digit_ink(p, tens) + digit_ink(p - vec2(1.0, 0.0), badge.w - tens * 10.0));
 }
 
+// Keep distinct front and rear hits apart. Where two marks overlap,
+// favour the deeper cut. A clean patch never hides a scored one.
+float coverage_at(vec4 scar, float z) {
+  float edge = min(z-scar.x,scar.y-z);
+  return scar.w * smoothstep(-0.25,0.07,edge);
+}
+
 // Enamel, mouldings, panel joints and a simple period door number.
 void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool panda = badge.w == 86.0;
@@ -247,6 +271,37 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     s.n = normalize(s.n + (grainy.xyy-0.5) * 0.21 * dirt);
     s.rough = mix(s.rough,0.72-0.13*spray.g,dirt);
     if (dirt > 0.69) s.stuff = 0.0;
+    vec4 scar = q.x > 0.0 ? scuffs[0] : scuffs[3];
+    vec4 nose = q.x > 0.0 ? scuffs[1] : scuffs[4];
+    vec4 tail = q.x > 0.0 ? scuffs[2] : scuffs[5];
+    if (coverage_at(nose,q.z)>coverage_at(scar,q.z)) scar = nose;
+    if (coverage_at(tail,q.z)>coverage_at(scar,q.z)) scar = tail;
+    if (scar.w > 0.001 && flank > 0.25) {
+      // The two raised ribs polish off streaks of mud, then cut into
+      // the finish. Broken ends and thin lines follow the slide.
+      float span = min(q.z-scar.x,scar.y-q.z);
+      float y = q.y - scar.z - 0.013*q.z + 0.004*(spray.g-0.5);
+      vec3 cut = texture(clouds,vec2(q.z*0.36+1.6,y*18.7)).rgb;
+      float pressure = smoothstep(-0.15,0.12,span + (cut.g-0.5)*0.46)
+        * smoothstep(0.25,0.76,flank) * sqrt(scar.w);
+      float ridge = abs(y)-0.098;
+      float width = 0.023 + 0.042 * scar.w;
+      float band = 1.0-smoothstep(0.0,width,abs(ridge) + 0.054*(cut.b-0.52));
+      // Fine grooves sit in the wider abrasion. Soften them according
+      // to their projected width and break them up along the door.
+      float pixel = max(0.0015,fwidth(y));
+      float dist = min(abs(ridge-0.014),abs(ridge+0.006)) + 0.002*(grainy.r-0.5);
+      float groove = (1.0-smoothstep(0.001,0.0027+pixel,dist)) * min(1.0,0.005/pixel);
+      groove *= smoothstep(0.22,0.62,cut.r-0.22*grainy.b);
+      float streak = pressure * max(band * smoothstep(0.18,0.46,cut.g),groove);
+      float raw = max(groove,smoothstep(0.53,0.70,cut.r*0.89+grainy.b*0.21));
+      vec3 exposed = mix(vec3(0.014,0.012,0.009),vec3(0.59,0.55,0.51),raw);
+      if (trabi) exposed = mix(vec3(0.067,0.034,0.013),vec3(0.34,0.20,0.093),raw);
+      s.tint = mix(s.tint,exposed,streak * (0.50 + 0.49*scar.w));
+      s.rough = mix(s.rough,0.67-raw*0.43,streak);
+      s.n = normalize(s.n + vec3(0,(cut.g-0.5)*0.34*streak,0));
+      if (streak > 0.6) s.stuff = trabi ? 0.0 : raw*0.79;
+    }
   }
   if (length(at) < 9.0) {
     vec2 drop = (q.xz + q.y * vec2(0.65, 0.89)) * 48.0;
@@ -601,6 +656,38 @@ void main() {
     float red = smoothstep(0.25-blur,0.25+blur,abs(fract(band)-0.5));
     s.tint = mix(s.tint,vec3(0.80,0.025,0.013),red);
     s.open = 0.91;
+  }
+  else if (kind == 29u) {
+    // The W-beam is a thin sheet. Its folded faces point into the
+    // road, so a camera up on the bank must shade the opposite side.
+    if (!gl_FrontFacing) s.n = -s.n;
+    s.open = 0.62;
+    #ifndef MIRROR
+    // One repeat runs post to post. Rain leaves dark runs below
+    // the fasteners and wears the exposed silver ridges smooth.
+    vec3 grainy = texture(grain, skin * vec2(3.55,0.82)).bga;
+    vec3 zinc = texture(clouds, skin * vec2(2.07,0.64)).rgb;
+    float seam = (fract(skin.x+0.5)-0.5)*4.0;
+    float lip = min(abs(skin.y-0.72),abs(skin.y-0.51));
+    float worn = (1.0-smoothstep(0.0,0.065,lip))*smoothstep(0.27,0.72,zinc.g);
+    float drip = (1.0-smoothstep(0.0,0.035,abs(seam)+0.014*grainy.b))
+      *smoothstep(0.0,0.09,0.617-skin.y);
+    float edge = smoothstep(0.733,0.780,skin.y);
+    s.tint *= (0.53 + 0.57 * zinc.r + 0.46*grainy.g + 0.31*edge) * (1.0-0.43*drip);
+    s.rough = 0.48 - 0.23*worn + 0.16*(zinc.b-0.55) - 0.13*edge;
+    vec2 bolt = vec2(seam,skin.y-0.620);
+    float d = length(bolt);
+    float px = max(0.001,length(fwidth(skin*vec2(4,1)))*0.46);
+    float close = 1.0-smoothstep(0.008,0.024,px);
+    float rim = (1.0-smoothstep(0.024-px,0.024+px,d))*close;
+    float cap = (1.0-smoothstep(0.016-px,0.016+px,d))*close;
+    vec3 tangent = normalize(vec3(s.n.z,0,-s.n.x));
+    s.tint = mix(s.tint,vec3(0.026),rim);
+    s.tint = mix(s.tint,vec3(0.42,0.39,0.35),cap);
+    s.n = normalize(s.n + (bolt.x*tangent+vec3(0,bolt.y,0))*cap*46.0);
+    s.n = normalize(s.n + (grainy.xyy-0.5)*0.042);
+    s.open = mix(s.open,0.91,edge);
+    #endif
   }
   else if (kind == 15u) {
     vec2 uv = skin + extra * 3.7;

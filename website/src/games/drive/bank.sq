@@ -259,4 +259,4 @@ pub func listen (road: circuit.Circuit) -> (ear: Vec3) -> (right: Vec3) -> (spee
       pan := self + weight * (dir.dot right)
       shift := self + weight * (dir.dot speed)
   let total = max 0.0001 level
-  return (min 1.0 level, clamp (-1.0) 1.0 (pan / total), 343.0 / (343.0 - clamp (-50.0) 50.0 (shift / total)))
+  return (min 1.0 level, clamp (-1.0) 1.0 (pan / total), 1.0 + clamp (-50.0) 50.0 (shift / total) / 343.0)

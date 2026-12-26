@@ -59,7 +59,8 @@ const glazing: U32 = 64
 
 // Meshes and herds by name.
 const tiles: U32 = 0
-const peaks: U32 = 256
+const valley: U32 = 256
+const peaks: U32 = 520
 const lake: U32 = 257
 const stands: U32 = 258
 const fir: U32 = 260
@@ -87,7 +88,7 @@ const cherry_shade: U32 = 595
 const header: U32 = 40
 const laps: U32 = 2
 const rivals: U32 = 5
-const stretch: U32 = 24
+const stretch: U32 = circuit.stretch
 
 @[derive(Eq)]
 type Mode is data = $Garage | $Title | $Lights | $Racing | $Home
@@ -211,7 +212,6 @@ func load (state: own State): (State, #[U32]) =>
   else if n == 1:
     let chart = land.chart state.hills
     out := send_picture self 7 ($pictures.Picture { wide: land.side, high: land.side, words: numbers chart })
-    out := send_picture self 4 (pictures.specks ())
   else if n == 2:
     out := send_picture self 0 (pictures.tarmac ())
   else if n == 3:
@@ -242,7 +242,9 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self lake (land.pond ())
     out := send_shape self stands (trackside.all state.road state.hills)
   else if n == 6:
-    out := send_shape self peaks (land.mountains state.hills)
+    let ridges = land.mountains state.hills
+    for i in 0..ridges.length:
+      out := send_shape self (if i == 0 then valley else peaks + i - 1) ridges[i]
     // Camera-space mesh IDs shared with drive.ts.
     out := send_shape self 268 (cabin.fascia ())
     out := send_shape self 269 (cabin.wheel ())
@@ -419,6 +421,14 @@ func inspection (state: State) -> (aspect: F32): Eye =>
   let look = centre - side * across + up_by (if state.overlay then 0.52 else 0.635)
   return $Eye { place, to: look, lens, cut: state.eye.cut }
 
+func television (state: State): Bool => state.mode == $Title or state.mode == $Home
+
+// A roadside camera pans and zooms from a fixed point. Only the two
+// tracking shots move at the speed of the driver, as in chase view.
+func microphone (state: State) -> (velocity: Vec3): Vec3 =>
+  let kind = state.shot % 5
+  return if television state and kind != 2 and kind != 4 then vec 0.0 0.0 0.0 else velocity
+
 // The way television shows a race: a camera by the road that waits, turns and zooms.
 func watch (state: own State): State =>
   if state.cars.length < 1:
@@ -467,6 +477,8 @@ func mess (state: own State) -> (dt: F32): State =>
     let t = turn_of car
     let nearby = (vec car.x car.y car.z - state.eye.place).length < 82.0
     if nearby:
+      if car.rub.work > 0.0:
+        state.wake := wake.grind self car i dt
       let count = body.pipes car.chassis
       for n in 0..count:
         let tip = body.outlet car.chassis n
@@ -485,6 +497,9 @@ func mess (state: own State) -> (dt: F32): State =>
         let ahead = t.ahead * c + t.left * s
         let left = t.left * c - t.ahead * s
         state.wake := wake.wheel self car tyre key foot ahead left dt
+        if n >= 2 and car.speed > 5.0:
+          let patch = land.cover bed.along bed.left
+          state.wake := wake.stir self car tyre key foot ahead left patch dt
         // Every contact has its own chain of marks. A chain stops at
         // recovery or lift-off. An overwritten ring entry is never reused.
         let slip = smoothstep 0.33 1.34 tyre.slip
@@ -702,12 +717,7 @@ func race (state: own State) -> (told: Told): State =>
       cars[i] := driven
     else:
       cars[i] := motion.follow state.road state.cars i car dt
-  for i in 0..cars.length:
-    for j in i + 1..cars.length:
-      if i < cars.length and j < cars.length:
-        let (one, two) = motion.bump (@copy cars[i]) (@copy cars[j])
-        cars[i] := one
-        cars[j] := two
+  cars := motion.contacts state.road self
   if mine and (told.pressed & key_reset) != 0 and cars.length > 0:
     // Back on the road, pointing the right way.
     let gone = cars[0].gone
@@ -716,6 +726,8 @@ func race (state: own State) -> (told: Told): State =>
     set.gone := gone
     set.soil_left := cars[0].soil_left
     set.soil_right := cars[0].soil_right
+    set.paint_left := cars[0].paint_left
+    set.paint_right := cars[0].paint_right
     cars[0] := set
     state.turn_key := 0.0
     for j in 0u32..4u32:
@@ -962,7 +974,9 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     let y = land.level state.hills x z
     let near = abs (x - me.x) < 245.0 and abs (z - me.z) < 245.0
     out := draw self solid (tiles + i) no_herd no_model ((if near and sees view (vec x y z) 190.0 then seen else 0) | (if near then mirrored else 0)) 0 0 0.0
-  out := draw self solid peaks no_herd no_model (seen | mirrored) 0 0 0.0
+  out := draw self solid valley no_herd no_model (seen | mirrored) 0 0 0.0
+  for i in 0..land.sectors:
+    out := draw self solid (peaks + i) no_herd no_model (seen | mirrored) 0 0 0.0
   if sees view (vec (-220.0) 3.0 55.0) 280.0:
     out := draw self solid lake no_herd no_model (seen | mirrored) 0 0 0.0
   return out
@@ -1047,7 +1061,7 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
   state := mess self told.dt
   if state.mode == $Garage:
     state.eye := inspection state (told.wide / told.high)
-  else if state.mode == $Title or state.mode == $Home:
+  else if television state:
     state := watch self
   else:
     let (arm, eye) = chase state told.dt
@@ -1166,7 +1180,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let chassis = car.chassis
     lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 96
+  let condition: #[F32] = Array.with_capacity 264
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   // One identical lever motion for the outside and cockpit views.
@@ -1182,6 +1196,17 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let (low, high) = body.front_glass car.chassis
     let slope = (vec 0.0 (high.y - low.y) (high.z - low.z)).normalized
     condition := self.extend #[low.y, low.z, slope.y, slope.z]
+  for car in state.cars:
+    if body.rear_wiper car.chassis:
+      let (low, high) = body.rear_glass car.chassis
+      let slope = (vec 0.0 (high.y - low.y) (high.z - low.z)).normalized
+      condition := self.extend #[low.y, low.z, slope.y, slope.z]
+    else:
+      condition := self.extend #[0.0, 0.0, 0.0, 0.0]
+  for car in state.cars:
+    for side in #[car.paint_left, car.paint_right]:
+      for patch in #[side.door, side.nose, side.tail]:
+        condition := self.extend #[patch.low, patch.high, patch.height, patch.wear]
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)
@@ -1194,10 +1219,14 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     out := parcel self the_film (numbers (rain.streaks state.screen))
     out := parcel self the_instruments (numbers (instruments state))
 
-  let far = (vec me.x me.y me.z - view.place).length
+  let here = vec me.x me.y me.z - view.place
+  let far = here.length
+  let speed_of_car = vec me.vx me.vy me.vz
+  let ear = microphone state speed_of_car
+  let pitch_of_car = sound.doppler here ear speed_of_car
   let mine = 1.0 / (1.0 + max 0.0 (far - 6.0) * 0.045)
   let right_water = (me.b.water + me.d.water - me.a.water - me.c.water) * 0.5
-  let (crowd, position, pitch) = bank.listen state.road view.place view.right (vec me.vx 0.0 me.vz)
+  let (crowd, position, pitch) = bank.listen state.road view.place view.right ear
   out := parcel self the_cues (numbers #[
     U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (state.time / rain.period),
     if state.radio then U32.to_f32 state.clip else -1.0,
@@ -1208,6 +1237,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if state.manual then 1.0 else 0.0,
     if state.mode == $Garage then 0.0 else crowd, position, pitch,
     if state.assisted then 1.0 else 0.0,
+    me.rub.pan, if me.rub.steel then 1.0 else 0.0,
+    me.rub.grind, clamp (-1.0) 1.0 (0.0 - me.rub.cross * 2.0 / me.chassis.width), me.rub.pace, pitch_of_car,
   ])
 
   if (told.clocked or told.samples > 0) and state.cars.length > 0:
@@ -1224,13 +1255,12 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let to = vec other.x other.y other.z - view.place
     let pan = clamp (-1.0) 1.0 (to.dot view.right / max 1.0 nearest)
     let level = 0.62 / (1.0 + nearest * nearest * 0.006)
-    let relative = vec (other.vx - me.vx) 0.0 (other.vz - me.vz)
-    let away = clamp (-80.0) 80.0 (relative.dot to / max 1.0 nearest)
+    let pitch_of_rival = sound.doppler to ear (vec other.vx other.vy other.vz)
     let noise = $sound.Noise {
-      revs: me.revs, gas: me.gas, speed: me.speed, slip: slide,
+      revs: me.revs * pitch_of_car, gas: me.gas, speed: me.speed, slip: slide,
       knock: me.knock, turf, spray, shift: me.shift, distance_gain: mine,
       cabin: onboard state, time: state.time,
-      other_revs: other.revs * 343.0 / (343.0 + away),
+      other_revs: other.revs * pitch_of_rival,
       other_gain: level, other_pan: pan * 0.82,
       other_cylinders: fleet.cylinders other.chassis.id,
       other_twin: other.chassis.id == fleet.trabant,

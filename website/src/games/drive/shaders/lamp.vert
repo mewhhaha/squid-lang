@@ -46,6 +46,7 @@ void main() {
   float falloff = 1.0 / (1.0 + q.w * q.w * 0.0015);
   power = (front ? vec3(1.0,0.70,0.34) : vec3(1.0,0.013,0.006)) *
     (visible / 6.0 * near * intensity * falloff * (1.0 - smoothstep(64.0,105.0,q.w)));
+  power *= haze(normalize(at),length(at));
   float radius = min(size.y * 0.23, pixels * (front ? 0.61 : 0.48) + size.y * 0.027);
   gl_Position = vec4(q.xy / q.w + spot * radius * size.zw * 2.0,0,1);
 }

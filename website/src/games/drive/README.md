@@ -99,15 +99,22 @@ dyno curves or factory handling validation was available.
 A display frame can span up to three 50 ms simulation intervals. The
 blades, wheels, cameras and wheel spray advance together through each
 interval. A longer stall slows the race so that the car cannot get too
-far ahead of the driver. Each tyre combines longitudinal slip and slip angle under a shared grip
-limit. Spring compression, damping, wheel speed and torque react to the same
+far ahead of the driver. Each tyre combines longitudinal slip and slip angle
+under a shared grip limit. Spring compression, damping, wheel speed and torque react to the same
 surface. [circuit.sq](circuit.sq) samples the course, banking, pace notes and
 the main puddles. [land.sq](land.sq) builds a road mesh from that profile.
 Surface grip and the wheel wake change through the ruts, puddles and turf.
 [spray.sq](spray.sq) throws stones, soil and water from each loaded wheel.
-They land on the road profile, while dust and mist slow in the air. Fine
-gravel, ripples and the individual stones are visual details. Exhaust
-starts at the moving tailpipes. At idle the cylinder count, firing cycle
+They land on the road profile, while dust and mist slow in the air.
+Fine gravel, ripples and the individual stones are visual details.
+
+Loose leaves lift behind the rear tyres, especially on the verge. The
+rate follows the same patches as the leaf litter, with fewer coming
+loose on wet ground. Each leaf turns in three dimensions. Its flutter
+changes the drag until it settles. A separate seed keeps the sequence
+of stones and water drops independent of the leaf motion.
+
+Exhaust starts at the moving tailpipes. At idle the cylinder count, firing cycle
 and rpm set the pulse rate. Close pulses merge at higher rpm. The
 Trabant burns premixed oil and leaves a longer blue-grey trail in the
 cold air. Plume density and pipe dimensions are visual estimates.
@@ -121,10 +128,28 @@ Sliding friction, the 14 cm corner cuts and restitution are estimates.
 The body stays rigid. Mirrors, deformation and vertical separation do
 not enter this test.
 
+[Roadside contacts](motion.sq) compare this outline with the actual
+line segments between posts. A second edge can touch at a bend. The
+solver uses the point of contact for both yaw and sliding friction,
+including after a rival shoves the car sideways. Steel rails on the
+outsides of fast bends give a more elastic hit than the open bank.
+The open bank uses a continuous soft boundary at the post line.
+Individual trees, posts, people and logs are scenery.
+
+Impacts pan towards the contact point. Frictional work against steel
+drives a sustained scraping sound and two cosmetic streaks at the
+height of the rail. Each side keeps separate marks on the door and
+the two corners, even after recovery. A fast scrape can throw a few
+briefly glowing fragments from the point of contact. The Trabant's outer
+panels show brown composite under the paint and produce no sparks.
+Starting a new race restores the finish.
+
 The opponents steer, brake and accelerate through the same tyre model.
 They choose a passing side, hold it while the cars overlap, and reduce
-their corner speed to leave a lane free. Driver pace targets differ. The
-race has no catch-up boost or scripted finish.
+their corner speed to leave a lane free. In line, they balance the gap
+between the bumpers, closing speed and the other driver's braking.
+They ease back onto the throttle as a passing lane opens. Driver pace
+targets differ. The race has no catch-up boost or scripted finish.
 
 The centre and driver-side mirrors use different parts of a single
 rear-facing HDR view. This view turns with the body even while the driver
@@ -155,6 +180,7 @@ are in a single atlas with 16 pixels of wrapped padding on each side.
 The meshes, layout, paint schemes and course
 were made for this example.
 
+- [Kloppenheim 07 (Pure Sky)](https://polyhaven.com/a/kloppenheim_07_puresky), Greg Zaal and Jarod Guest
 - [Forest Ground 04](https://polyhaven.com/a/forest_ground_04), Rob Tuytel and Rico Cilliers
 - [Mud Forest](https://polyhaven.com/a/mud_forest), eye-candy.xyz
 - [Pine Bark](https://polyhaven.com/a/pine_bark), Dimitrios Savva
@@ -176,9 +202,18 @@ and the car badges.
 
 ## Light in the valley
 
+The sky map stores the top half of a 4K HDR panorama, reduced to
+2048 × 512 pixels. The RGB channels encode `log2(1 + radiance) / 4`
+relative to median luminance. The shader lines the break in the clouds
+up with the sun. The same cube map feeds the lighting, fog and reflections.
+
 The mountain mesh runs under the near tiles to close the valley in long
-downhill views. Four breaks in the tree cover mark the shore, two ridges
-and the logging cut. The three sun shadow maps blend by distance as well
+downhill views. Twelve sectors share vertices at their boundaries and
+each camera culls them independently. A thin cloud layer crosses the
+high ridges. Fog attenuation uses the depth of each pixel and the range
+of each airborne particle. Light shafts use a lower resolution.
+Four breaks in the tree cover mark the shore, two ridges and the logging
+cut. The three sun shadow maps blend by distance as well
 as coverage. A narrow strip of taller trees farther uphill can cast long
 shadows into the closest map even when their trunks are out of frame.
 
@@ -190,8 +225,9 @@ tape use the same poses in the shadows, the mirrors and the main view.
 The local light origins come from the same measurements in
 [body.sq](body.sq) as the headlamps and tail lenses. [light.frag](shaders/light.frag)
 uses the distance from a wet surface's reflection ray to each bulb to
-spread its reflection across rough gravel. The same lamp positions light
-airborne water and mist. Five depth samples across a lens control how
+spread its reflection across rough gravel. Each brake lamp lights the
+road and nearby panels according to their orientation and its emission
+angle. The same lamp positions light airborne water and mist. Five depth samples across a lens control how
 much of its halo is visible around an obstruction.
 
 The cockpit has a separate depth atlas in millimetres. One square
@@ -210,7 +246,9 @@ can leave a short, thinning trail of water and dirt along the blade's
 path until the return stroke wipes it away. The renderer sums the heights
 of beads, rivulets and deposits. Their gradient bends the view and picks
 up the colours of bright lamps on the rims of the drops. The exterior
-blades share this timing. They rotate in the plane of each windscreen.
+front blades share this timing. They rotate in the plane of each
+windscreen. The Toyota, Golf and 205 have a separate rear arm that
+clears a fan across the hatch every four seconds.
 A separate exterior shader estimates the wetness from the time since a
 blade last passed. On the bonnet, streaks move with distance travelled.
 
@@ -222,10 +260,15 @@ beads until fresh rain dilutes them or the blades carry them away.
 [sound.sq](sound.sq) synthesises the engine firing pulses, transmission, road
 noise and the nearest rival in stereo. [mixer.ts](mixer.ts) blends this with
 original sound effects generated with OpenAI Sound. The local `forest.mp3`
-contains looped idle, intake, exhaust, rain, gravel and crowds, plus
-individual wiper, gear, water, impact and stone sounds. The recordings were filtered,
+contains looped idle, intake, exhaust, rain, gravel, crowd and steel
+scrape sounds, plus individual wiper, gear, water, impact and stone sounds. The recordings were filtered,
 pitch-stabilised and crossfaded for playback. They approximate the sound
 of the specified vehicles.
+
+Roadside cameras use the radial velocities of the microphone and the
+two engines to shift their pitches. Stationary cameras hear each car
+approach and recede. The tracking and cockpit cameras travel with the
+driver. The player's tachometer always reads crankshaft speed.
 
 When AudioWorklet is available, [motor.ts](motor.ts) receives 17 control
 values per update and runs the Squid `motor` process on the audio thread.

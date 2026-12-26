@@ -12,6 +12,7 @@ uniform float captureAngle;
 uniform vec4 condition;
 uniform vec4 gears;
 uniform vec4 sweep; // current and previous blade angle, phase, distance
+uniform vec4 hatch;
 uniform vec4 windscreen; // scuttle yz, uphill unit vector yz
 uniform vec4 badge;
 uniform mat4 model;
@@ -39,9 +40,9 @@ vec3 sway(vec3 p, float high, float seed, float when) {
 }
 
 #ifdef CAR
-mat3 blade_frame(vec3 x,vec3 y,float angle) {
+mat3 blade_frame(vec3 x, vec3 y, vec3 z, float angle) {
   float c = cos(angle), s = sin(angle);
-  return mat3(c*x-s*y,s*x+c*y,vec3(0,-y.z,y.y));
+  return mat3(c*x-s*y,s*x+c*y,z);
 }
 #endif
 
@@ -198,14 +199,21 @@ void main() {
     }
   }
   if (trait.z == 25u) {
-    vec3 x = vec3(badge.w==86.0 ? -1.0 : 1.0,0,0);
-    vec3 y = vec3(0,windscreen.zw);
-    vec2 pin = wiper_pin(float(trait.w)/255.0);
-    vec3 base = vec3(0,windscreen.xy) + x*pin.x + y*pin.y;
-    mat3 swung = blade_frame(x,y,sweep.x);
-    p = base + swung*place;
+    bool rear = trait.w == 128u;
+    vec4 pane = rear ? hatch : windscreen;
+    vec3 x = vec3(rear || badge.w==86.0 ? -1.0 : 1.0,0,0);
+    vec3 y = vec3(0,pane.zw);
+    vec3 z = vec3(0,-y.z,y.y) * (rear ? -1.0 : 1.0);
+    vec2 pin = rear ? HATCH_PIN : wiper_pin(float(trait.w)/255.0);
+    vec3 base = vec3(0,pane.xy) + x*pin.x + y*pin.y;
+    vec2 angle = rear ? vec2(hatch_angle(eye.w,badge.w),hatch_angle(eye.w-reach.w,badge.w)) : sweep.xy;
+    mat3 swung = blade_frame(x,y,z,angle.x);
+    vec3 arm = place;
+    // Keep the triangle winding when mirroring the right hand drive linkage.
+    if (!rear && x.x < 0.0) { arm.x = -arm.x; n.x = -n.x; }
+    p = base + swung*arm;
     n = swung*n;
-    vec3 last = base + blade_frame(x,y,sweep.y)*place;
+    vec3 last = base + blade_frame(x,y,z,angle.y)*arm;
     old = (model_before * vec4(last,1.0)).xyz;
   } else
   #endif

@@ -26,10 +26,12 @@ const clips = {
   sixIdle: [51.23, 4],
   six: [55.63, 4],
   crowd: [60.03, 11.5],
+  guard: [71.77, 1.29],
+  scrape: [73.3, 2.96],
 } as const;
 type Clip = keyof typeof clips;
 const engines = ["idle", "intake", "exhaust", "twinIdle", "twin", "sixIdle", "six"] as const;
-const continuous = [...engines, "rain", "gravel", "crowd"] as const;
+const continuous = [...engines, "rain", "gravel", "crowd", "scrape"] as const;
 type Loop = (typeof continuous)[number];
 type Layer = { source: AudioBufferSourceNode; gain: GainNode };
 
@@ -49,12 +51,14 @@ export class RallyMix {
   readonly #room: GainNode;
   readonly #layers = new Map<Loop, Layer>();
   #stands?: StereoPannerNode;
+  #rail?: StereoPannerNode;
   #air?: BiquadFilterNode;
   #audio?: AudioBuffer;
   #calls?: AudioBuffer;
   #intercom?: GainNode;
   readonly #duck: GainNode;
   #car = -1;
+  #doppler = 1;
   #gear = 1;
   #strike = -1;
   #splash = -1;
@@ -128,6 +132,9 @@ export class RallyMix {
         this.#air.type = "lowpass";
         this.#air.Q.value = -4;
         source.connect(gain).connect(this.#air).connect(this.#stands).connect(this.#duck);
+      } else if (key === "scrape") {
+        this.#rail = this.#ctx.createStereoPanner();
+        source.connect(gain).connect(this.#rail).connect(this.#motor);
       } else source.connect(gain).connect(engine ? this.#motor : this.#main);
       source.start(when, start);
       this.#layers.set(key, { source, gain });
@@ -171,7 +178,10 @@ export class RallyMix {
     const layer = this.#layers.get(key);
     if (!layer) return;
     layer.gain.gain.setTargetAtTime(level, when, 0.028);
-    layer.source.playbackRate.setTargetAtTime(pitch, when, 0.017);
+    // Match the mechanical layers to the microphone. Rain surrounds
+    // the listener. The crowd already has a shift of its own.
+    const ratio = key === "rain" || key === "crowd" ? 1 : this.#doppler;
+    layer.source.playbackRate.setTargetAtTime(pitch * ratio, when, 0.017);
   }
 
   #play(key: Clip, level: number, pan: number, pitch: number, when: number): void {
@@ -183,7 +193,7 @@ export class RallyMix {
     gain.gain.value = level;
     stereo.pan.value = pan;
     source.buffer = this.#audio;
-    source.playbackRate.value = pitch;
+    source.playbackRate.value = pitch * this.#doppler;
     source.connect(gain).connect(stereo).connect(this.#main);
     source.start(when, start, length);
   }
@@ -202,6 +212,7 @@ export class RallyMix {
       call = 0,
       car = 0,
     ] = cues;
+    this.#doppler = cues[26] ?? 1;
     if (car !== this.#car) {
       // Car changes only happen in the service park. Crossfade between
       // the engines and leave the rain bed running.
@@ -216,6 +227,19 @@ export class RallyMix {
     const gas = shift > 0 ? 0 : (head[34] ?? 0);
     const torque = 0.36 + 0.64 * gas;
     const move = ramp(0.2, 14, speed);
+
+    const steel = cues[22] === 1;
+    const strength = cues[23] ?? 0;
+    const pace = cues[25] ?? 0;
+    // The impact has a direction of its own. The continuous rasp
+    // follows the most recent sliding contact and dies out separately.
+    this.#rail?.pan.setTargetAtTime((cues[24] ?? 0) * 0.81, when, 0.016);
+    this.#loop(
+      "scrape",
+      gain * 0.88 * Math.sqrt(strength),
+      0.66 + Math.min(1.05, pace * 0.028),
+      when,
+    );
 
     const engine = gain * (cabin ? 1 : 1.24);
     this.#motor.frequency.setTargetAtTime(cabin ? 3100 + gas * 1250 : 11000, when, 0.05);
@@ -270,11 +294,14 @@ export class RallyMix {
       if (cabin && sweep !== this.#sweep && this.#sweep >= 0) {
         this.#play(sweep % 2 ? "wiper" : "return", 0.22, -0.08, 1.04, when);
       }
-      if (hit > 1.3 && !this.#collision && time > this.#strike) {
+      if (hit > (steel ? 0.68 : 1.3) && !this.#collision && time > this.#strike) {
+        const pan = (cues[21] ?? 0) * 0.74;
+        const level = ramp(1.0, 9.0, hit);
+        if (steel) this.#play("guard", gain * (0.25 + 0.58 * level), pan, 0.84 + 0.2 * move, when);
         this.#play(
           "impact",
-          gain * (0.11 + 0.65 * ramp(1.0, 9.0, hit)),
-          Math.tanh((head[36] ?? 0) * 0.07),
+          gain * (steel ? 0.39 * level : 0.11 + 0.65 * level),
+          pan,
           0.85 + 0.22 * move,
           when,
         );
@@ -314,7 +341,7 @@ export class RallyMix {
         this.#grit = time + 0.31 + 1.63 * (1 - loose) ** 2;
       }
     }
-    this.#collision = hit > 0.96;
+    this.#collision = hit > (steel ? 0.55 : 0.96);
     this.#wet = water > 0.19;
     this.#gear = gear;
     this.#sweep = sweep;

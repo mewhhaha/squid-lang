@@ -125,17 +125,6 @@ pub func soft (_: Unit): Picture =>
       words := self.push (rgba (of_seed 100) (of_seed 110) (of_seed 120) (of_seed 130))
   return $Picture { wide: side, high: side, words }
 
-// Pure chance. The second number is the first one of a pixel further on, which
-// lets one look at the picture stand for two layers of a solid noise.
-pub func specks (_: Unit): Picture =>
-  let words: #[U32] = Array.with_capacity 65536
-  for y in 0u32..256u32:
-    for x in 0u32..256u32:
-      let a = hash (y * 256 + x + 77) & 255
-      let b = hash (((y + 239) & 255) * 256 + ((x + 37) & 255) + 77) & 255
-      words := self.push (a | (b << 8) | 0xff000000)
-  return $Picture { wide: 256, high: 256, words }
-
 // The font is built out of strokes.
 func strokes (letter: U32): &[U8] => case letter of
   43 => &b"1333 2224"[..]

@@ -221,14 +221,16 @@ pub func tile (land: Land) -> (tx: U32) -> (tz: U32): shape.Shape =>
       out := corner self p (vec (l - r) (2.0 * cell) (n - f)) d 0.0 earth
   return shape.weave out 0 33 33 true
 
+pub const sectors: U32 = 12
+
 // Join the detailed tiles to the outer mountain ring. Without this inner
 // skirt a downhill view can see daylight underneath the opposite ridge.
 // The shape is continuous and shares its horizon with the reflection map.
-pub func mountains (land: Land): shape.Shape =>
+pub func mountains (land: Land): #[shape.Shape] =>
   let out = shape.blank ()
   let inner = 36u32
   let rings = inner + 32
-  let spokes = 144u32
+  let spokes = 384u32
   let reach = (func (r: U32): F32 =>
     if r < inner:
       return 1380.0 * U32.to_f32 r / U32.to_f32 inner
@@ -245,13 +247,52 @@ pub func mountains (land: Land): shape.Shape =>
       return vec x (level land x z - 8.0) z
     let tuck = if r < inner + 3 then 14.0 - 5.0 * U32.to_f32 (r - inner) else 0.0
     return vec x (natural x z 10 - tuck) z)
-  for r in 0..rings:
-    for s in 0..spokes + 1:
-      let p = peak r s
-      let a = peak (r + 1) s
-      let b = peak r (s + 1)
-      out := corner self p ((b - p).cross (a - p)) (if r < inner then -1.0 else 100.0) 0.0 earth
-  return shape.weave out 0 rings (spokes + 1) true
+  // The ridge needs many more angular samples than the unseen foot
+  // of the mountains. Reuse heights for neighbouring normals so each
+  // layer of erosion is evaluated only once per point.
+  let samples: #[Vec3] = Array.with_capacity ((rings + 1) * spokes)
+  for r in 0..rings + 1:
+    for s in 0..spokes:
+      samples := self.push (peak r s)
+  let add = (func (piece: own shape.Shape) -> (r: U32) -> (s: U32): shape.Shape =>
+    let k = r * spokes + s % spokes
+    let l = r * spokes + (s + spokes - 1) % spokes
+    let h = r * spokes + (s + 1) % spokes
+    let f = k + spokes
+    let b = max k spokes - spokes
+    if k < samples.length and l < samples.length and h < samples.length and f < samples.length and b < samples.length:
+      let n = if r == 0 then vec 0.0 1.0 0.0 else (samples[h] - samples[l]).cross (samples[f] - samples[b])
+      return corner piece samples[k] n (if r < inner then -1.0 else 100.0) 0.0 earth
+    return piece)
+
+  // A coarser floor below the near tiles. Fan out into the full
+  // resolution boundary so there are no T junctions along the seam.
+  let coarse = spokes / 3
+  for r in 0..inner:
+    for s in 0..coarse + 1:
+      out := add self r (s * 3)
+  out := shape.weave self 0 inner (coarse + 1) true
+  for s in 0..spokes + 1:
+    out := add self inner s
+  for s in 0..coarse:
+    let a = (inner - 1) * (coarse + 1) + s
+    let c = inner * (coarse + 1) + s * 3
+    out := shape.triangle self a c (c + 1)
+    out := shape.triangle self a (c + 1) (a + 1)
+    out := shape.triangle self (a + 1) (c + 1) (c + 2)
+    out := shape.triangle self (a + 1) (c + 2) (c + 3)
+
+  // Each camera, including a face of the reflection cube, can skip
+  // mountain sectors entirely behind it. Share the border normals.
+  let arc = spokes / sectors
+  let pieces: #[shape.Shape] = #[out]
+  for i in 0..sectors:
+    let sector = shape.blank ()
+    for r in inner..rings:
+      for s in 0..arc + 1:
+        sector := add self r (i * arc + s)
+    pieces := self.push (shape.weave sector 0 (rings - inner) (arc + 1) true)
+  return pieces
 
 pub func pond (_: Unit): shape.Shape =>
   let made = stuff 0x10201c 0.06 0.0 shape.water 0.0
@@ -284,7 +325,7 @@ pub func strip (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps
   return shape.weave out 0 (steps + 1) rows.length true
 
 const beam: #[F32] = #[
-  0.00, 0.78, 0.035, 0.75, 0.035, 0.69, -0.03, 0.635, -0.03, 0.605, 0.035, 0.55, 0.035, 0.47, 0.0, 0.44,
+  0.00, 0.78, circuit.rail_lip, 0.75, circuit.rail_lip, 0.69, -0.03, 0.635, -0.03, 0.605, circuit.rail_lip, 0.55, circuit.rail_lip, 0.47, 0.0, 0.44,
 ]
 
 // Steel rails protect the outside of fast bends. Leave the verge open
@@ -293,8 +334,7 @@ pub func rails (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps
   let out = shape.blank ()
   for way in #[-1.0, 1.0]:
     out := logging self road land first steps way
-    let bend = at road.bend (first + steps / 2)
-    if way * bend > -0.010:
+    if not circuit.steel road first way:
       for n in 0..steps / 6:
         let along = U32.to_f32 (first + n * 6) * road.step
         let p = ground road land along (way * (circuit.fence + 0.06))
@@ -309,7 +349,7 @@ pub func rails (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps
   return out
 
 func rail (out: own shape.Shape) -> (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps: U32) -> (way: F32): shape.Shape =>
-  let steel = stuff 0x939594 0.42 0.9 shape.plain 0.55
+  let steel = stuff 0x939594 0.42 0.9 shape.guardrail 0.55
   let post = stuff 0x808689 0.55 0.8 shape.plain 0.5
   let start = out.count
   let wide = beam.length / 2
@@ -326,7 +366,7 @@ func rail (out: own shape.Shape) -> (road: circuit.Circuit) -> (land: Land) -> (
       let dx = at beam (after * 2) - at beam (before * 2)
       let dy = at beam (after * 2 + 1) - at beam (before * 2 + 1)
       let away = inward * (0.0 - dy) + vec 0.0 dx 0.0
-      out := corner self (foot + inward * x + vec 0.0 y 0.0) away along y steel
+      out := corner self (foot + inward * x + vec 0.0 y 0.0) away (U32.to_f32 (first + n) * 0.5) y steel
   out := shape.weave self start (steps + 1) wide (way < 0.0)
   for n in 0..steps / 2:
     let along = U32.to_f32 (first + n * 2) * road.step
@@ -471,6 +511,10 @@ pub func on_strip (road: circuit.Circuit) -> (land: Land) -> (along: F32) -> (le
     return p * x + q * z + ground road land a near * (1.0 - x - z)
   return p * (1.0 - z) + q * (1.0 - x) + ground road land b far * (x + z - 1.0)
 
+// Keep the loose leaves in the wake in the same patches as those
+// lying in clumps on the road and verge.
+pub func cover (along: F32) -> (left: F32): F32 => (bump (along / 5.0) (left / 4.0)).h
+
 // One buffer per layer and section, so the renderer can drop the
 // smaller species first. The last number packs size and a random seed.
 pub func scatter (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps: U32) -> (layer: U32): #[F32] =>
@@ -487,7 +531,7 @@ pub func scatter (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (ste
       else if layer == 2 then 5.85 + c * 6.9
       else if layer == 3 then 4.7 - c * c * 4.7
       else if layer == 4 then 6.5 + 6.0 * c else 4.12 - 4.12 * c * c * c
-    let patch = (bump (along / 5.0) (out_by * way / 4.0)).h
+    let patch = cover along (out_by * way)
     let variation = chance id 3
     let height = smoothstep 3.48 5.12 (out_by + 0.53 * (patch - 0.5))
     let small = layer >= 3

@@ -36,6 +36,20 @@ vec2 wiper_pin(float slot) {
   return vec2(mix(-0.114,0.363,slot),0.032);
 }
 
+// The three hatchbacks park between sweeps. Use the same clock for
+// the rubber, its motion vector and the water left on the glass.
+// eye.w wraps every 1000 seconds, a whole number of these cycles.
+const float HATCH_SPAN = 1.39;
+const float HATCH_STROKE = 0.39;
+const vec2 HATCH_PIN = vec2(0.052,0.038);
+float hatch_phase(float time, float number) {
+  return fract(time * 0.25 + number * 0.317);
+}
+float hatch_angle(float time, float number) {
+  float phase = min(1.0, hatch_phase(time,number)/HATCH_STROKE);
+  return -HATCH_SPAN * cos(2.0 * PI * phase);
+}
+
 float hash12(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
   q += dot(q, q.yzx + 33.33);
@@ -67,7 +81,11 @@ float haze(vec3 to, float far) {
   float slope = to.y * drop;
   float mist = 0.011 * exp(-max(eye.y - 14.0, 0.0) * 0.009);
   float run = abs(slope * far) > 1.0e-4 ? (1.0 - exp(-slope * far)) / slope : far;
-  return exp(-mist * max(run, 0.0) - 0.0011 * far);
+  // A low wet layer fills the valley. High rays break out of it
+  // into much clearer air. Low rays still vanish in the trees.
+  float high = smoothstep(25.0,210.0,to.y * far) * smoothstep(210.0,1650.0,far);
+  float dry = 0.0011 * min(far,210.0) + 0.000115 * max(0.0,far - 210.0);
+  return exp(-mist * max(run,0.0) * (1.0 - 0.42*high) - mix(0.0011*far,dry,high));
 }
 
 vec3 film(vec3 c) {

@@ -99,7 +99,7 @@ const UNITS = [
   "soil",
   "clouds",
   "materials",
-  "specks",
+  "panorama",
   "letters",
   "signs",
   "chart",
@@ -334,12 +334,13 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(284);
   #models = new Float32Array();
-  #condition = new Float32Array(96);
+  #condition = new Float32Array(264);
   #seat = 1;
   #limiter = 7600;
   #column = false;
   #draws: Draw[] = [];
   #empty: WebGLVertexArrayObject;
+  #panorama: WebGLTexture | null = null;
   #heaven: WebGLTexture;
   #heavenSize: number;
   #mirror: WebGLTexture;
@@ -395,7 +396,7 @@ class Painter {
     this.#empty = gl.createVertexArray();
     this.#shadowSize = this.#weak ? 512 : 2048;
     this.#mirrorSize = this.#weak ? 128 : 512;
-    this.#heavenSize = this.#weak ? 128 : 512;
+    this.#heavenSize = this.#weak ? 256 : 512;
     this.#heaven = this.#cube("heaven", this.#heavenSize);
     this.#mirror = this.#cube("mirror", this.#mirrorSize);
     this.#mirrorFrame = gl.createFramebuffer();
@@ -733,7 +734,7 @@ class Painter {
       "soil",
       "clouds",
       undefined,
-      "specks",
+      undefined,
       "letters",
       "signs",
       "chart",
@@ -755,7 +756,7 @@ class Painter {
         gl.texParameterf(gl.TEXTURE_2D, fine.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, most));
       }
     }
-    const mips = name !== "chart" && name !== "specks";
+    const mips = name !== "chart";
     gl.texParameteri(
       gl.TEXTURE_2D,
       gl.TEXTURE_MIN_FILTER,
@@ -830,24 +831,37 @@ class Painter {
     const side = this.#weak ? 512 : 1024;
     this.#bind("materials", texture, target);
     gl.texStorage3D(target, Math.log2(side) + 1, gl.RGBA8, side, side, MATERIALS.length + 1);
+    const skyMap = new URL("./drive/materials/overcast.webp", import.meta.url).href;
+    const sheets = [...MATERIALS, skyMap];
     await Promise.all(
-      MATERIALS.map(async (url, layer) => {
+      sheets.map(async (url, layer) => {
+        const panorama = layer === MATERIALS.length;
         const response = await fetch(url, { signal });
         if (!response.ok) throw new Error(`Missing material ${url}`);
         const map = await createImageBitmap(await response.blob(), {
           colorSpaceConversion: "none",
           premultiplyAlpha: "none",
-          resizeWidth: side,
-          resizeHeight: side,
+          resizeWidth: panorama ? 2 * side : side,
+          resizeHeight: panorama ? side / 2 : side,
           resizeQuality: "high",
         });
         try {
           if (signal.aborted) return;
-          this.#bind("materials", texture, target);
-          gl.texSubImage3D(target, 0, 0, 0, layer, side, side, 1, gl.RGBA, gl.UNSIGNED_BYTE, map);
+          if (panorama) {
+            // Bake the upper hemisphere into the sky cube once, then
+            // discard the original. Wrap at the meridian, never at the pole.
+            this.#panorama = gl.createTexture();
+            this.#bind("panorama", this.#panorama);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, map);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          } else {
+            this.#bind("materials", texture, target);
+            gl.texSubImage3D(target, 0, 0, 0, layer, side, side, 1, gl.RGBA, gl.UNSIGNED_BYTE, map);
+          }
         } finally {
           map.close();
-          if (!signal.aborted) progress?.((++count / MATERIALS.length) * 0.2);
+          if (!signal.aborted) progress?.((++count / sheets.length) * 0.2);
         }
       }),
     );
@@ -899,6 +913,9 @@ class Painter {
           this.#bind("heaven", this.#heaven, gl.TEXTURE_CUBE_MAP);
           gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
           this.#measureSky(frame);
+          gl.deleteTexture(this.#panorama);
+          this.#panorama = null;
+          gl.deleteFramebuffer(frame);
         },
         () => this.#takeBranch(),
         () => this.#takeTree(),
@@ -1173,9 +1190,13 @@ class Painter {
       if (draw.model !== NONE) {
         const car = Math.floor(draw.model / 7);
         gl.uniform4fv(program.at("condition"), this.#condition, 4 * car, 4);
-        gl.uniform4fv(program.at("gears"), this.#condition, 24 + 4 * car, 4);
-        gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
-        gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
+        if (draw.model % 7 === 0) {
+          gl.uniform4fv(program.at("gears"), this.#condition, 24 + 4 * car, 4);
+          gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
+          gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
+          gl.uniform4fv(program.at("hatch"), this.#condition, 96 + 4 * car, 4);
+          gl.uniform4fv(program.at("scuffs[0]"), this.#condition, 120 + 24 * car, 24);
+        }
       }
       const { coat, badge } = draw;
       gl.uniform4f(

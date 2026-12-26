@@ -11,6 +11,7 @@ uniform sampler2D clouds;
 uniform vec4 badge;
 uniform vec4 sweep;
 uniform vec4 windscreen;
+uniform vec4 hatch;
 layout(location = 0) out vec4 light;
 
 // Invert the crank motion from rain.sq to find when the rubber
@@ -28,6 +29,24 @@ float wiped(vec2 pane, float slot) {
   return swath * (0.97-0.47*smoothstep(0.0,0.98,age));
 }
 
+float rear_clear(vec2 pane, inout float rim) {
+  vec2 p = pane-HATCH_PIN;
+  float r = length(p);
+  float tip = badge.w == 86.0 ? 0.565 : 0.493;
+  if (r <= 0.075 || r > tip + 0.016) return 0.0;
+  float angle = atan(p.x,p.y);
+  if (abs(angle) > HATCH_SPAN) return 0.0;
+  float phase = hatch_phase(eye.w,badge.w);
+  float outstroke = HATCH_STROKE * acos(clamp(-angle/HATCH_SPAN,-1.0,1.0))/(2.0*PI);
+  float age = min(fract(phase-outstroke),fract(phase-(HATCH_STROKE-outstroke)));
+  // A thin rim pushed beyond the tip breaks into beads after the stroke.
+  float ridge = abs(r - tip - 0.005 - 0.0017*sin(32.0*angle));
+  float beads = 0.5 + 0.5*sin(76.0*angle+sin(angle*31.0)*2.1);
+  rim = (1.0-smoothstep(0.001,0.006,ridge)) * max(0.0,1.0-age*3.2+0.42*beads);
+  float band = smoothstep(0.075,0.083,r) * (1.0-smoothstep(tip-0.004,tip+0.004,r));
+  return band * (0.97-0.88*smoothstep(0.0,0.76,age));
+}
+
 void main() {
   float depth = texelFetch(depths, ivec2(gl_FragCoord.xy), 0).r;
   if (gl_FragCoord.z > depth + 0.000001) discard;
@@ -43,14 +62,16 @@ void main() {
       + horizontal * (skin.x - 0.5) * (side ? 0.17 : 0.31));
   float far = length(at);
   float near = 1.0 - smoothstep(2.0,10.0,far);
-  float clear = 0.0;
+  float clear = 0.0, rim = 0.0;
   if (!side && face_local.z > 0.0 && near > 0.0) {
     float x = badge.w==86.0 ? -local.x : local.x;
     vec2 st = vec2(x,dot(local.yz-windscreen.xy,windscreen.zw));
     clear = max(wiped(st,0.0),wiped(st,1.0));
+  } else if (!side && face_local.z < 0.0 && hatch.x > 0.0 && near > 0.0) {
+    clear = rear_clear(vec2(-local.x,dot(local.yz-hatch.xy,hatch.zw)),rim);
   }
   float bead = 0.0;
-  float sparkle = 0.0;
+  float sparkle = near * 0.215 * rim;
   if (near > 0.0) {
     // Surface tension pins small beads to the glass. The larger drops
     // creep down separate runs and leave a thin trailing edge.
@@ -68,7 +89,7 @@ void main() {
     bead = near * (1.0-clear) * footprint * smoothstep(0.1,0.84,amount) * min(1.0,dropRadius/px);
     vec2 slope = q / dropRadius;
     n = normalize(n + bead * (horizontal * slope.x + vertical * slope.y));
-    sparkle = bead * smoothstep(0.0,0.77,-slope.y) * 0.67;
+    sparkle += bead * smoothstep(0.0,0.77,-slope.y) * 0.67;
   }
   float nv = clamp(dot(n, -d), 0.0, 1.0);
   float fresnel = 0.062 + 0.938 * pow(1.0 - nv, 5.0);
@@ -77,13 +98,14 @@ void main() {
   vec2 edge = min(skin, 1.0 - skin);
   float seal = 1.0 - smoothstep(0.014, 0.032, min(edge.x,edge.y));
   float heater = 0.0;
-  if (face_local.z < -0.5) {
-    float pitch = local.y * 24.0;
-    heater = (1.0 - smoothstep(0.015,0.015+fwidth(pitch),abs(fract(pitch) - 0.5)))
-       * (1.0 - smoothstep(4.0, 9.0, length(at)));
+  if (!side && face_local.z < 0.0) {
+    float pitch = local.y * (badge.w == 86.0 ? 35.0 : 24.0);
+    float px = max(0.014,fwidth(pitch));
+    heater = (1.0 - smoothstep(0.0,px,abs(fract(pitch) - 0.5)))
+       * min(1.0,0.059/px) * (1.0 - smoothstep(4.0, 9.0, far));
   }
   float alpha = mix(clamp(0.29 + fresnel + drops * 0.11 + bead * 0.48,0.18,0.94),1.0,seal);
   vec3 c = reflection * (fresnel / alpha) + vec3(0.004,0.011,0.016) + heater * vec3(0.058,0.032,0.016);
   c += sparkle * vec3(0.33,0.41,0.54);
-  light = vec4(mix(c,vec3(0.006),seal), alpha);
+  light = vec4(mix(c,vec3(0.006),seal), alpha * haze(d,far));
 }
