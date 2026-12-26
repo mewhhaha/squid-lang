@@ -110,10 +110,42 @@ pub func fascia (_: Unit): Shape =>
       out := screw self (at - vec 0.0 0.0 35.0) 5.0
   return out
 
+// A rolled rim around each independent acrylic dial cover. Sample the
+// printed scales in the same coordinates as the flat panel underneath.
+func clock (out: own Shape) -> (side: F32): Shape =>
+  let centre = vec (88.0 + side * 63.33594) (-223.10938) 685.5
+  let rim = #[
+    (56.2,0.8,1.0,0.0), (56.2,-4.8,1.0,-0.1), (55.9,-6.8,0.8,-0.6),
+    (54.5,-7.7,0.4,-1.0), (53.5,-7.9,0.0,-1.0), (52.1,-7.1,-0.6,-0.85),
+    (51.7,-6.4,-1.0,-0.1), (51.4,0.4,-1.0,0.0),
+  ]
+  let start = out.count
+  for i in 0..rim.length:
+    let (r,z,x,y) = rim[i]
+    let finish = if i == 3 or i == 4 then metal else if i > 5 then dark else alloy
+    for j in 0u32..65u32:
+      let (s,c) = sin_cos (U32.to_f32 j * 0.09817477)
+      out := corner self (centre + vec (c * r) (s * r) z) (vec (c * x) (s * x) y) 0.0 0.0 finish
+  out := weave self start rim.length 65 false
+  let glass = stuff 0x111215 0.10 0.0 4 1.0
+  let first = out.count
+  for i in 0u32..6u32:
+    let t = U32.to_f32 i * 0.2
+    for j in 0u32..65u32:
+      let (s,c) = sin_cos (U32.to_f32 j * 0.09817477)
+      let v = centre + vec (c * 51.95 * t) (s * 51.95 * t) (t * t * 3.9 - 5.65)
+      let n = vec (c * t * 0.15) (s * t * 0.15) (-1.0)
+      let u = (v.x - 88.0) / 242.0 + 0.5
+      let h = (v.y + 225.0) / 121.0 + 0.5
+      out := corner self v n u h glass
+  return weave out first 6 65 true
+
 // Recessed driver instruments, shift lights and co-driver trip computer.
 pub func panel (_: Unit): Shape =>
   let out = shape.blank ()
   out := display self (vec 88.0 (-225.0) 687.0) 121.0 4
+  out := clock self (-1.0)
+  out := clock self 1.0
   for i in 0u32..14u32:
     let x = 88.0 + (U32.to_f32 i - 6.5) * 11.0
     let led = stuff 0xffffff 0.2 0.0 6 (U32.to_f32 i / 13.0)

@@ -79,6 +79,7 @@ const MATERIALS = [
   "sprig",
   "birch",
   "numerals",
+  "fibres",
 ].map((name) => new URL(`./drive/materials/${name}.webp`, import.meta.url).href);
 
 // Every sampler has a place of its own, so textures are bound once.
@@ -113,6 +114,7 @@ const UNITS = [
   "instruments",
   "droplets",
   "rearview",
+  "cabin_depth",
 ] as const;
 type Unit = (typeof UNITS)[number];
 const unit = (name: Unit) => UNITS.indexOf(name);
@@ -344,6 +346,7 @@ class Painter {
   #displays: Target;
   #droplets: Target;
   #rearview: Target;
+  #cabinDepth: Target;
   #angle = 0;
   #bloom: Target[] = [];
   #width = 0;
@@ -399,6 +402,9 @@ class Painter {
       6,
     );
     this.#bind("rearview", this.#rearview.textures[0] as WebGLTexture);
+    const tile = this.#weak ? 256 : 512;
+    this.#cabinDepth = this.#target(3 * tile, tile, [gl.DEPTH_COMPONENT24]);
+    this.#bind("cabin_depth", this.#cabinDepth.textures[0] as WebGLTexture);
     this.#droplets = this.#target(1920, 896, [gl.RG8]);
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
     this.#displays = this.#target(1024, 256, [gl.RGBA8]);
@@ -525,7 +531,7 @@ class Painter {
         buffers.push(slot);
       }
     });
-    gl.drawBuffers(buffers);
+    gl.drawBuffers(buffers.length ? buffers : [gl.NONE]);
     return { frame, textures, width, height };
   }
 
@@ -1128,14 +1134,44 @@ class Painter {
     gl.uniform2f(flat.at("screen"), target.width, target.height);
     this.#drawLoose("instruments", flat, gl.TRIANGLE_STRIP, true);
     gl.disable(gl.BLEND);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, width, height);
     this.#bind("instruments", target.textures[0] as WebGLTexture);
+
+    // Pack the driver's depth view and the sun's view side by side.
+    // These are in millimetres. Neither needs the road's kilometre range.
+    const { frame, height: tile } = this.#cabinDepth;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
-    const { program, at } = this.#program("cabin", cabinVertex, cabinFragment);
+    const depth = this.#program("cabin depth", cabinVertex, "void main() {}", "CABIN_DEPTH");
+    gl.viewport(0, 0, tile * 2, tile);
+    this.#cabinMeshes(head, width, height, depth, false);
+    gl.viewport(tile * 2, 0, tile, tile);
+    this.#cabinMeshes(head, width, height, depth, true);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    this.#cabinMeshes(
+      head,
+      width,
+      height,
+      this.#program("cabin", cabinVertex, cabinFragment),
+      false,
+    );
+    gl.disable(gl.DEPTH_TEST);
+  }
+
+  #cabinMeshes(
+    head: Float32Array,
+    width: number,
+    height: number,
+    { program, at }: Program,
+    fromSun: boolean,
+  ): void {
+    const gl = this.#gl;
     gl.useProgram(program);
+    gl.uniform1i(at("fromSun"), Number(fromSun));
     gl.uniform2f(at("viewport"), width, height);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     gl.uniform2f(at("cluster"), this.#seat, this.#limiter);
@@ -1155,7 +1191,6 @@ class Painter {
       gl.bindVertexArray(this.#array(mesh, NONE));
       gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
     }
-    gl.disable(gl.DEPTH_TEST);
   }
 
   #reflection(at: V3, right: V3, top: V3, back: V3, wide: number, high: number): void {

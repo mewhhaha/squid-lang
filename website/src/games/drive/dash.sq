@@ -123,9 +123,24 @@ func scale_label (out: own #[F32]) -> (value: U32) -> (x: F32) -> (y: F32) -> (s
     done := left == 0
   return out
 
+// Two whole kilometres, tenths and hundredths. The lighter wheels
+// distinguish fractions on a mechanical trip counter.
+func trip (out: own #[F32]) -> (x: F32) -> (y: F32) -> (distance: F32): #[F32] =>
+  let digits = F32.to_u32 (max 0.0 distance / 10.0)
+  let ivory = $Ink { r: 0.92, g: 0.76, b: 0.53, a: 1.0 }
+  let charcoal = $Ink { r: 0.14, g: 0.12, b: 0.10, a: 1.0 }
+  let soot = $Ink { r: 0.05, g: 0.04, b: 0.03, a: 1.0 }
+  out := panel self (x - 34.0) (y - 14.0) 68.0 28.0 3.0 charcoal
+  for i in 0u32..4u32:
+    let at_x = x + (1.5 - U32.to_f32 i) * 15.0
+    out := panel self (at_x - 6.7) (y - 10.5) 13.4 21.0 0.7 (if i < 2 then ivory else soot)
+    out := scale_label self (digits % 10) at_x y 14.0 (if i < 2 then soot else ivory)
+    digits := self / 10
+  return out
+
 // Twin analogue clocks, scaled to the car in the service park.
 // The bottom third sits in the shadow of the steering boss.
-pub func dial (out: own #[F32]) -> (x: F32) -> (scale: U32) -> (reading: F32) -> (limit: F32): #[F32] =>
+pub func dial (out: own #[F32]) -> (x: F32) -> (scale: U32) -> (reading: F32) -> (limit: F32) -> (distance: F32): #[F32] =>
   let tacho = limit > 0.0
   let step = if tacho then 1u32 else 20u32
   let ticks = 5 * scale / step
@@ -148,9 +163,14 @@ pub func dial (out: own #[F32]) -> (x: F32) -> (scale: U32) -> (reading: F32) ->
       let digit = i / 5 * step
       let size = if tacho then 21.0 else 16.0
       out := scale_label self digit (x + a * 66.0) (y - b * 66.0) size colour
+  if not tacho:
+    out := trip self x (y + 60.0) distance
   let unit = if tacho then &b"X1000"[..] else &b"KM/H"[..]
   out := centred self unit x (y + 22.0) 16.0 amber
   let (s,c) = sin_cos (lerp low high (clamp 0.0 1.0 reading))
-  out := line self (x - s * 21.0) (y + c * 21.0) (x + s * 89.0) (y - c * 89.0) 5.2 orange
+  let shadow = $Ink { r: 0.014, g: 0.011, b: 0.008, a: 0.73 }
+  out := line self (x + 1.6 - s * 17.0) (y + 3.1 + c * 17.0) (x + 1.6 + s * 89.0) (y + 3.1 - c * 89.0) 6.4 shadow
+  out := line self (x - s * 19.0) (y + c * 19.0) (x + s * 88.0) (y - c * 88.0) 5.5 orange
+  out := line self x y (x + s * 93.0) (y - c * 93.0) 1.7 amber
   out := panel self (x - 13.0) (y - 13.0) 26.0 26.0 13.0 rim
   return panel out (x - 10.0) (y - 10.0) 20.0 20.0 10.0 black

@@ -730,8 +730,8 @@ func instruments (state: State): #[F32] =>
   let top = fleet.speed_scale car.chassis.id
   let scale = fleet.thousands car.chassis.id
   let rpm = 1000.0 * U32.to_f32 scale
-  out := dash.dial self 122.0 top (car.speed * 3.6 / U32.to_f32 top) 0.0
-  out := dash.dial self 390.0 scale (car.revs / rpm) (car.chassis.limit / rpm)
+  out := dash.dial self 122.0 top (car.speed * 3.6 / U32.to_f32 top) 0.0 car.gone
+  out := dash.dial self 390.0 scale (car.revs / rpm) (car.chassis.limit / rpm) 0.0
   out := dash.letter self (gear_letter car) 238.0 65.0 54.0 dash.amber
   if state.manual:
     out := dash.centred self (&b"M"[..]) 256.0 126.0 21.0 dash.amber

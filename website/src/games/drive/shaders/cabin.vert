@@ -5,6 +5,12 @@ layout(location = 3) in vec4 tint;
 layout(location = 4) in uvec4 trait;
 
 uniform vec2 viewport;
+uniform mat3 basis;
+#ifdef CABIN_DEPTH
+uniform bool fromSun;
+#else
+out vec3 sunshine;
+#endif
 uniform vec4 driver;
 uniform vec3 motion;
 uniform vec4 gears; // previous gear, next gear, seconds since change, reach
@@ -57,19 +63,27 @@ void main() {
       float roll = mix(angle,columnShift ? (lever.y-0.8)*0.61 : side*0.52,take);
       mat2 twist = rotation(roll);
       if (sleeve) {
-        vec3 wrist = contact + vec3(twist * (vec2(side*230.0,-0.5)-grip.xy), -92.0);
+        // Position and section axes of the last ring of the glove
+        // in driver.sq, with the same rotation as the shifting hand.
+        vec3 wrist = contact + vec3(twist * (vec2(side*234.35,-9.41)-grip.xy), -103.0);
+        vec3 cuffX = vec3(twist * vec2(side*0.77958,0.62630),0.0);
+        vec3 cuffY = vec3(twist * vec2(-side*0.47350,0.58938),-0.65454);
+        vec3 outwards = vec3(twist * vec2(side*0.40994,-0.51026),-0.75603);
         vec3 elbow = vec3(side*(268.0+take*45.0), -228.0-take*40.0, -310.0);
-        vec3 bend = vec3(24.0*side, 12.0, -104.0);
         float t = place.z;
+        vec3 bend = vec3(24.0*side, 12.0, -104.0);
         vec3 center = mix(wrist, elbow, t) + bend * (t * (1.0-t));
         vec3 axis = normalize(elbow - wrist + bend * (1.0 - 2.0*t));
         vec3 across = normalize(cross(axis,vec3(0,1,0))) * side;
         vec3 forward = cross(across, axis) * side;
-        mat2 fold = rotation(roll * side * (1.0-t) * 0.6 - 0.12);
-        vec2 d = fold * place.xy;
-        vec2 f = fold * n.xy;
-        p = center + d.x * across + d.y * forward;
-        n = normalize(across * f.x + forward * f.y + axis * n.z);
+        float turn = (roll*side*0.72+0.46)*(1.0-t);
+        float join = smoothstep(0.0,0.19,t);
+        center = mix(wrist + outwards*t*340.0, center, join);
+        vec3 dx = normalize(mix(cuffX,cos(turn)*across+sin(turn)*forward,join));
+        vec3 dy = mix(cuffY,cos(turn)*forward-sin(turn)*across,join);
+        dy = normalize(dy - dx*dot(dx,dy));
+        p = center + place.x * dx + place.y * dy;
+        n = normalize(dx * n.x + dy * n.y + mix(outwards,axis,join) * n.z);
       } else {
         vec3 delta = p - grip;
         if (trait.z == 10u && trait.w > 0u) {
@@ -128,6 +142,21 @@ void main() {
   made = trait;
   position = p;
   facing = n;
+  // Orthographic lens into the cockpit. Build it in the local frame
+  // so its range is independent of the camera's world coordinates.
+  vec3 light = transpose(basis) * sun.xyz * vec3(1.0,1.0,-1.0);
+  vec3 x = normalize(cross(light,vec3(0,1,0)));
+  vec3 y = cross(x,light);
+  vec3 offset = p - vec3(-125.0 * cluster.x,-160.0,655.0);
+  vec3 q = vec3(dot(x,offset),dot(y,offset),-dot(light,offset)) / vec3(875,875,1650);
+  #ifdef CABIN_DEPTH
+  if (fromSun) {
+    gl_Position = vec4(q,1.0);
+    return;
+  }
+  #else
+  sunshine = 0.5 + 0.5*q;
+  #endif
   float scale = min(viewport.y / 720.0, viewport.x / 1050.0);
   vec2 projected = p.xy * 668.0 * scale;
   projected.y += (358.0 * scale - 0.5 * viewport.y) * p.z;

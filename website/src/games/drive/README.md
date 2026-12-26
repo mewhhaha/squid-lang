@@ -109,7 +109,9 @@ details can drop out with distance.
 The game serves local WebP textures prepared from [CC0 Poly Haven
 assets](https://polyhaven.com/license). Each ground or bark relief map packs
 the X and Y tangent-space normals with ambient occlusion. Plant maps combine
-the diffuse and alpha sheets. The meshes, layout, paint schemes and course
+the diffuse and alpha sheets. The four fabric and leather height fields
+are in a single atlas with 16 pixels of wrapped padding on each side.
+The meshes, layout, paint schemes and course
 were made for this example.
 
 - [Forest Ground 04](https://polyhaven.com/a/forest_ground_04), Rob Tuytel and Rico Cilliers
@@ -117,6 +119,8 @@ were made for this example.
 - [Pine Bark](https://polyhaven.com/a/pine_bark), Dimitrios Savva
 - [Mossy Rock](https://polyhaven.com/a/mossy_rock), Rob Tuytel
 - [Fir Tree 01](https://polyhaven.com/a/fir_tree_01), [Fern 02](https://polyhaven.com/a/fern_02) and [Grass Medium 01](https://polyhaven.com/a/grass_medium_01), Rob Tuytel and Rico Cilliers
+- [Scuba Suede](https://polyhaven.com/a/scuba_suede) and [Cotton Jersey](https://polyhaven.com/a/cotton_jersey), colormass and Rico Cilliers
+- [Leather Red 02](https://polyhaven.com/a/leather_red_02) and [Leather White](https://polyhaven.com/a/leather_white), Rob Tuytel
 - [Small Tree 02](https://polyhaven.com/a/tree_small_02) and [Shrub 01](https://polyhaven.com/a/shrub_01), Rico Cilliers
 
 [hud.sq](hud.sq) lays out timing, pace calls and the chase display.
@@ -142,6 +146,13 @@ uses the distance from a wet surface's reflection ray to each bulb to
 spread its reflection across rough gravel. The same lamp positions light
 airborne water and mist. Five depth samples across a lens control how
 much of its halo is visible around an obstruction.
+
+The cockpit has a separate depth atlas in millimetres. One square
+maps the sun through the cabin, while the other two squares form
+the driver's view for short-range contact shadows. The analogue dials have
+their own curved covers above the printed scales. The four trip drums
+measure course progress from the start line in kilometres, with two light
+drums showing tenths and hundredths.
 
 ## Wet glass and sound
 

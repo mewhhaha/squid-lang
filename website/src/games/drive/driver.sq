@@ -96,17 +96,28 @@ func palm (out: own Shape) -> (side: F32): Shape =>
 func sleeve (out: own Shape) -> (side: F32): Shape =>
   let start = out.count
   let cloth = stuff 0x282e37 0.83 0.0 9 (if side > 0.0 then 1.0 else 0.0)
-  for i in 0u32..27u32:
-    let t = U32.to_f32 i / 26.0
+  // Share the first ring with the open edge of the gauntlet. Gather
+  // the cloth under it and let the thicker driving suit flare out.
+  let width = func (t: F32) -> (a: F32): F32 =>
+    let folds = sin (a * 3.0 + t * 32.0) * 2.4 + cos (t * 58.0 - sin (a * 2.0 + 0.8)) * 3.6
+    let join = smoothstep 0.0 0.045 t
+    let crease = folds * smoothstep 0.045 0.18 t
+    let hem = 2.7 * (1.0 - smoothstep 0.0 0.025 (abs (t - 0.103)))
+    let swell = 1.28 * sin (a * 4.0) * (1.0 - join)
+    return 40.0 + swell - 5.0 * join + hem + 17.0 * smoothstep 0.044 0.20 t + 16.0 * t + crease
+  for i in 0u32..39u32:
+    let phase = U32.to_f32 i / 38.0
+    let t = phase * (0.32 + 0.68 * phase)
     for k in 0u32..33u32:
       let u = U32.to_f32 k / 32.0
       let a = (u - 0.5) * 6.2831853
       let (s,c) = sin_cos a
-      let crease = sin (a * 3.0 + t * 34.0) * 2.9 + cos (t * 62.0 - sin (a * 2.0 + 0.8)) * 3.3
-      let r = 36.0 + 18.0 * smoothstep 0.02 0.27 t + 16.0 * t + crease
-      let n = vec s c (crease * 0.056)
-      out := corner self (vec (s * r) (c * r) t) n u t cloth
-  return weave out start 27 33 (side > 0.0)
+      let r = width t a
+      let stretch = 0.85 + 0.15 * smoothstep 0.0 0.12 t
+      let slope = (width (t - 0.002) a - width (t + 0.002) a) / 1.36
+      let n = vec s (c / stretch) slope
+      out := corner self (vec (s * r) (c * r * stretch) t) n u t cloth
+  return weave out start 39 33 (side > 0.0)
 
 // The 601 linkage slides into the dash and swings from side to side.
 // cabin.vert moves the steel shaft and the turned grip as a single piece.
