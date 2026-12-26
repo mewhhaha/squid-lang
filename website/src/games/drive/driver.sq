@@ -1,0 +1,146 @@
+// The steering rim is 350 mm in diameter. Work in a local frame at
+// each grip, +x outwards, +y along the rim, +z through the wheel.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import { Shape, corner, rod, stuff, turned, weave } from "./shape"
+
+const leather = stuff 0x222029 0.65 0.0 8 0.0
+const finger = stuff 0x342f32 0.56 0.0 10 0.0
+const patch = stuff 0xd2c7af 0.60 0.0 10 1.0
+
+func grip (side: F32) -> (p: Vec3): Vec3 =>
+  let x = p.x + 172.0
+  return vec ((x * 0.93969 - p.y * 0.34202) * side) (p.y * 0.93969 + x * 0.34202) p.z
+
+// Each finger hooks over the rim. The shallow grooves sit at the joints.
+func fingers (out: own Shape) -> (side: F32): Shape =>
+  for k in 0u32..4u32:
+    let j = U32.to_f32 k
+    let r = 11.6 - j * 0.69
+    let y = 33.5 - j * 21.3
+    let start = out.count
+    for i in 0u32..18u32:
+      let t = U32.to_f32 i / 17.0
+      let angle = -1.60 + t * (4.72 - j * 0.11)
+      let (s,c) = sin_cos angle
+      let knuckle = smoothstep 0.06 0.21 t * (1.0 - smoothstep 0.25 0.40 t)
+      let crease = abs (sin (t * 13.0 + 1.6))
+      let radius = r * (0.90 + 0.08 * crease + 0.12 * knuckle) * (1.0 - smoothstep 0.91 1.0 t)
+      let axis = vec c 0.0 s
+      let centre = axis * (29.0 - j * 0.4) + vec (6.0 - 4.0 * t) (y * (1.0 + t * 0.11)) (-2.0)
+      for q in 0u32..13u32:
+        let u = U32.to_f32 q / 12.0
+        let (a,b) = sin_cos (u * 6.2831853)
+        let n = axis * a + vec 0.0 b 0.0
+        let p = grip side (centre + n * radius)
+        out := corner self p (grip side n - grip side (vec 0.0 0.0 0.0)) u t finger
+    out := weave self start 18 13 (side < 0.0)
+  return out
+
+// A curved thumb rests over the inside of the rim, across the spoke.
+func thumb (out: own Shape) -> (side: F32): Shape =>
+  let start = out.count
+  let path = #[
+    vec 35.0 (-63.0) (-66.0), vec 30.0 (-59.0) (-65.0), vec 23.0 (-53.0) (-63.0),
+    vec 15.0 (-47.0) (-60.0), vec 6.0 (-39.0) (-56.0), vec (-3.0) (-31.0) (-49.0),
+    vec (-10.0) (-22.0) (-44.0), vec (-15.0) (-11.0) (-40.0), vec (-19.0) (-2.0) (-36.0),
+    vec (-24.0) 5.0 (-31.0), vec (-29.0) 14.0 (-27.0), vec (-31.0) 22.0 (-23.0),
+    vec (-31.0) 28.0 (-17.0), vec (-31.0) 34.0 (-10.0), vec (-30.0) 37.0 (-6.0),
+    vec (-29.0) 40.0 (-3.0), vec (-29.0) 41.0 (-2.0),
+  ]
+  for i in 0..path.length:
+    let t = U32.to_f32 i / U32.to_f32 (path.length - 1)
+    let axis = (path[min (path.length - 1) (i + 1)] - path[max 1 i - 1]).normalized
+    let up = (axis.cross (vec 1.0 0.0 0.0)).normalized
+    let across = up.cross axis
+    let pad = 12.7 + 7.6 * (1.0 - smoothstep 0.18 0.65 t) + 1.78 * sin (t * 18.0)
+    let r = pad * smoothstep 0.0 0.23 t * (1.0 - smoothstep 0.77 1.0 t)
+    for k in 0u32..17u32:
+      let u = U32.to_f32 k / 16.0
+      let (s,c) = sin_cos (u * 6.2831853)
+      let n = across * c + up * s
+      let p = grip side (path[i] + n * r)
+      out := corner self p (grip side n - grip side (vec 0.0 0.0 0.0)) u t patch
+  return weave out start path.length 17 (side < 0.0)
+
+// The seam running down the back of the glove continues to the cuff.
+func palm (out: own Shape) -> (side: F32): Shape =>
+  let start = out.count
+  let sections = #[
+    (45.0, -89.0, -103.0, 40.0, 34.0), (43.0, -83.0, -94.0, 43.0, 36.0),
+    (40.0, -72.0, -82.0, 40.0, 35.0), (37.0, -67.0, -75.0, 36.0, 32.0),
+    (35.0, -63.0, -70.0, 33.0, 29.0), (31.0, -55.0, -62.0, 35.0, 28.0),
+    (26.0, -44.0, -53.0, 38.0, 27.0), (22.0, -32.0, -46.0, 41.0, 26.0),
+    (19.0, -22.0, -39.0, 42.0, 25.0), (16.0, -11.0, -35.0, 41.0, 23.0),
+    (14.0, 3.0, -31.0, 38.0, 21.0), (12.0, 16.0, -29.0, 33.0, 18.0),
+    (12.0, 28.0, -27.0, 25.0, 14.0), (12.0, 35.0, -26.0, 18.0, 12.0),
+    (12.0, 41.0, -25.0, 10.0, 9.0), (12.0, 44.0, -26.0, 0.0, 0.0)
+  ]
+  for i in 0..sections.length:
+    let t = U32.to_f32 i / 15.0
+    let (x,y,z,wide,deep) = sections[i]
+    let axis = (vec (-0.34) 1.0 (1.22 - t)).normalized
+    let across = (vec 1.0 0.34 0.0).normalized
+    let back = axis.cross across
+    for k in 0u32..33u32:
+      let u = U32.to_f32 k / 32.0
+      let (s,c) = sin_cos ((u - 0.5) * 6.2831853)
+      let n = (across * s + back * (c * 1.47)).normalized
+      let swell = 1.0 + 0.032 * sin (u * 25.13 + t * 19.0)
+      let surface = vec x y z + (across * (s * wide) + back * (c * deep)) * swell
+      out := corner self (grip side surface) (grip side n - grip side (vec 0.0 0.0 0.0)) u t leather
+  return weave out start sections.length 33 (side > 0.0)
+
+// Radial coordinates are skinned from the moving wrist to the elbow
+// in cabin.vert. A few deep folds gather where the gauntlet ends.
+func sleeve (out: own Shape) -> (side: F32): Shape =>
+  let start = out.count
+  let cloth = stuff 0x282e37 0.83 0.0 9 (if side > 0.0 then 1.0 else 0.0)
+  // Share the first ring with the open edge of the gauntlet. Gather
+  // the cloth under it and let the thicker driving suit flare out.
+  let width = func (t: F32) -> (a: F32): F32 =>
+    let folds = sin (a * 3.0 + t * 32.0) * 2.4 + cos (t * 58.0 - sin (a * 2.0 + 0.8)) * 3.6
+    let join = smoothstep 0.0 0.045 t
+    let crease = folds * smoothstep 0.045 0.18 t
+    let hem = 2.7 * (1.0 - smoothstep 0.0 0.025 (abs (t - 0.103)))
+    let swell = 1.28 * sin (a * 4.0) * (1.0 - join)
+    return 40.0 + swell - 5.0 * join + hem + 17.0 * smoothstep 0.044 0.20 t + 16.0 * t + crease
+  for i in 0u32..39u32:
+    let phase = U32.to_f32 i / 38.0
+    let t = phase * (0.32 + 0.68 * phase)
+    for k in 0u32..33u32:
+      let u = U32.to_f32 k / 32.0
+      let a = (u - 0.5) * 6.2831853
+      let (s,c) = sin_cos a
+      let r = width t a
+      let stretch = 0.85 + 0.15 * smoothstep 0.0 0.12 t
+      let slope = (width (t - 0.002) a - width (t + 0.002) a) / 1.36
+      let n = vec s (c / stretch) slope
+      out := corner self (vec (s * r) (c * r * stretch) t) n u t cloth
+  return weave out start 39 33 (side > 0.0)
+
+// The 601 linkage slides into the dash and swings from side to side.
+// cabin.vert moves the steel shaft and the turned grip as a single piece.
+func column (out: own Shape): Shape =>
+  let mount = stuff 0x191819 0.6 0.0 11 0.0
+  let stem = stuff 0x817e76 0.33 0.67 11 0.5
+  let steel = stuff 0xb9b4a1 0.39 0.78 11 1.0
+  let knob = stuff 0x282728 0.38 0.0 11 1.0
+  let centre = vec 236.0 (-12.0) 0.0
+  out := rod self (centre + vec 0.0 0.0 204.0) (centre + vec 0.0 0.0 123.0) 24.0 14.0 24 mount
+  out := rod self (centre + vec 0.0 0.0 149.0) (centre + vec 0.0 0.0 146.0) 20.0 21.0 24 mount
+  out := rod self (centre + vec 0.0 0.0 146.0) (centre + vec 0.0 0.0 139.0) 21.0 16.0 24 mount
+  out := rod self (centre + vec 0.0 0.0 123.0) (centre + vec 0.0 0.0 119.0) 14.0 0.0 24 mount
+  out := rod self (vec 0.0 0.0 92.0) (vec 0.0 0.0 (-1.0)) 7.1 7.1 20 stem
+  out := turned self #[-9.0,0.0, -9.0,7.0, -5.0,10.0, 7.0,10.0, 12.0,6.6, 62.0,6.6] 20 steel
+  out := turned self #[50.0,0.0, 50.0,10.0, 52.0,12.0, 56.0,12.0, 60.0,11.0] 20 steel
+  return turned out #[57.0,0.0, 57.0,11.0, 61.0,15.0, 65.0,16.0, 91.0,17.0, 99.0,19.5, 107.0,19.0, 113.0,14.0, 116.0,8.0, 117.0,0.0] 24 knob
+
+pub func hands (out: own Shape): Shape =>
+  out := column self
+  for side in #[-1.0, 1.0]:
+    out := fingers self side
+    out := thumb self side
+    out := palm self side
+    out := sleeve self side
+  return out

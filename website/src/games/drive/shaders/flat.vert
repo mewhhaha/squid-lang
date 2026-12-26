@@ -16,6 +16,14 @@ void main() {
   ink = tint;
   how = more;
   wide = box.zw;
-  vec2 p = (box.xy + box.zw * c) / screen * 2.0 - 1.0;
+  vec2 pixel = box.xy + box.zw * c;
+  if (more.x == 4.0 || more.x == 6.0) {
+    pixel.x += more.y * box.w * (0.5 - c.y);
+  }
+  if (more.x == 3.0) {
+    vec2 d = box.zw * c - box.w * 0.5;
+    pixel = box.xy + mat2(more.y,more.z,-more.z,more.y) * d;
+  }
+  vec2 p = pixel / screen * 2.0 - 1.0;
   gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
 }

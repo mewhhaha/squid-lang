@@ -1,10 +1,8 @@
 // Final camera pass. Coordinates are in the same design pixels as dash.sq,
 // measured from the bottom centre of the glass, with +y pointing up.
 uniform vec4 driver; // in seat, steering angle, revs, metres/second
-uniform vec4 feedback; // impact, slip, throttle and brake
-uniform vec3 rear;
-uniform vec3 across;
-uniform samplerCube mirror;
+uniform sampler2D rearview;
+uniform vec3 motion;
 uniform vec2 out_size;
 
 float inset(vec2 p, vec2 halfSize, float r) {
@@ -14,117 +12,103 @@ float inset(vec2 p, vec2 halfSize, float r) {
 float edge(float d) { return 1.0 - smoothstep(-0.9, 0.9, d); }
 mat2 rotateBy(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
 
-// Phase since the blade last passed this angle, on either half of its sweep.
-float wiped(vec2 p, float phase) {
-  float angle = atan(p.x, p.y);
-  float pass = acos(clamp(angle / 1.55, -1.0, 1.0)) / (2.0 * PI);
-  float age = min(fract(phase - pass), fract(phase + pass));
-  float radius = length(p);
-  if (radius > 552.0 || radius < 88.0 || abs(angle) > 1.55) return 1.0;
-  return smoothstep(0.0, 0.72, age);
+uniform sampler2D droplets;
+uniform float seat;
+uniform float wiper; // angle from rain.sq
+
+// The central difference of the summed water heights gives one smooth
+// optical surface. The trail is much shallower than the bead pulling it.
+vec4 water_lens(vec2 p) {
+  vec2 stepBy = 1.0 / vec2(textureSize(droplets,0));
+  vec2 st = p * stepBy + vec2(0.5,0.0);
+  if (any(greaterThan(abs(st-0.5),vec2(0.499)))) return vec4(0);
+  vec2 layer = textureLod(droplets,st,0.0).rg;
+  vec2 slope = vec2(
+    textureLodOffset(droplets,st,0.0,ivec2(-1,0)).r - textureLodOffset(droplets,st,0.0,ivec2(1,0)).r,
+    textureLodOffset(droplets,st,0.0,ivec2(0,-1)).r - textureLodOffset(droplets,st,0.0,ivec2(0,1)).r);
+  float cover = smoothstep(0.008,0.104,layer.x);
+  return vec4(normalize(vec3(2.84 * slope,1.0)).xy * cover,cover,smoothstep(0.018,0.41,layer.y));
 }
 
-// One drop per cell, gathering, running and leaving a fine trail.
-vec3 drops(vec2 p, float t, float wet) {
-  vec2 id = floor(p);
-  float seed = hash12(id);
-  float life = fract(t * (0.46 + seed) + hash12(id + 19.0));
-  vec2 q = fract(p) - vec2(0.2 + hash12(id + 1.7) * 0.6, 0.72 - life * life * 0.52);
-  q.x += 0.018 * sin(q.y * 22.0 + seed * 31.0);
-  q.y *= 0.93 - 0.38 * life;
-  float r = (0.045 + 0.094 * seed) * smoothstep(0.0, 0.075, life) * (1.0 - smoothstep(0.78, 1.0, life));
-  r *= smoothstep(life * 0.8, life * 0.8 + 0.18, wet);
-  float bead = 1.0 - smoothstep(r * 0.6, r + 0.001, length(q));
-  float trail = step(0.0, q.y) * (1.0 - smoothstep(0.0, 0.022, abs(q.x))) * r;
-  return vec3(q * bead, bead + trail);
+float segment(vec2 p, vec2 a, vec2 b) {
+  vec2 d = b - a;
+  return length(p-a-d*clamp(dot(p-a,d)/dot(d,d),0.0,1.0));
 }
 
-vec3 leather(vec2 p, float shade) {
-  float grain = hash12(floor(p * 1.5)) + hash12(floor(p * 0.65)) * 0.6;
-  return vec3(0.070, 0.076, 0.094) * (0.7 + 0.40 * grain) * shade;
-}
-
-const vec3 mint = vec3(0.26, 1.0, 0.84);
-const vec3 amber = vec3(1.0, 0.40, 0.09);
-
-// Turned aluminium bezels, radial scale and a backlit needle.
-vec3 instrument(vec2 p, bool tach) {
-  float r = length(p);
-  float angle = atan(p.x, p.y);
-  float gloss = 0.5 + 0.5 * cos(angle * 2.0 - 1.6);
-  vec3 c = vec3(0.045, 0.055, 0.08) + max(0.0, p.y) * 0.0007;
-  c += vec3(0.31, 0.33, 0.35) * (0.1 + gloss) * edge(abs(r - 69.0) - 2.2);
-  c += mint * 0.65 * edge(abs(r - 64.0) - 0.75);
-  if (abs(angle) < 2.28 && r < 62.0) {
-    if (tach) {
-      float major = abs(fract((angle + 2.25) * 2.0 + 0.5) - 0.5);
-      float tick = abs(fract((angle + 2.25) * 10.0 + 0.5) - 0.5);
-      c += mix(vec3(0.94), amber, step(1.65, angle)) * edge(tick * 6.0 - 0.8) * edge(58.0 - r - 5.0 * step(major, 0.06));
-    } else {
-      float power = mix(feedback.z, feedback.w, step(angle, 0.0));
-      vec3 bar = mix(mint, amber, step(angle, 0.0));
-      c += bar * (0.15 + 0.85 * step(2.25 - power * 2.25, abs(angle))) * edge(abs(r - 55.0) - 4.0) * step(0.16, fract(angle * 7.0));
-    }
-  }
-  if (tach) {
-    vec2 needle = rotateBy(driver.z * 0.0005 - 2.25) * p;
-    c += amber * edge(inset(needle - vec2(0.0, 21.0), vec2(1.5, 35.0), 1.0));
-    c = mix(c, vec3(0.15 + 0.25 * gloss), edge(r - 8.0));
-    c = mix(c, vec3(0.04), edge(r - 6.0));
-  }
+// A rubber insert, steel backing rail and riveted yoke for each blade.
+vec3 sweep(vec3 c, vec2 p, float tip) {
+  vec2 q = rotateBy(wiper) * p;
+  if (abs(q.x)>28.0 || q.y>tip+6.0 || q.y<0.0) return c;
+  float mid = 0.5*(tip+88.0);
+  vec2 blade = q - vec2(0.0,mid);
+  float rubber = inset(blade,vec2(4.0,mid-88.0),2.8);
+  float rib = inset(blade-vec2(-1.35,0.0),vec2(1.0,mid-91.0),0.8);
+  vec2 end = vec2(12.0,mid-64.0);
+  float arm = min(segment(q,vec2(-7.0,-3.0),end)-4.5,segment(q,end,vec2(4.0,mid))-4.4);
+  float yoke = min(segment(vec2(q.x,abs(blade.y)),vec2(6.6,0.0),vec2(1.6,132.0))-3.2,
+                   inset(blade-vec2(3.0,0.0),vec2(7.5,25.0),3.0));
+  vec3 graphite = vec3(0.031,0.034,0.042);
+  c = mix(c,graphite + edge(rib)*0.111,edge(rubber));
+  float black = min(arm,yoke);
+  float ridge = edge(abs(black+1.25)-0.58);
+  c = mix(c,graphite*1.77 + ridge*(0.082+0.036*cos(wiper)),edge(black));
+  c += (0.25-0.14*edge(length(blade-vec2(5,14))-1.0))*edge(length(blade-vec2(5,14))-2.8);
   return c;
 }
 
-vec3 dashBoard(vec2 p, vec3 c) {
-  float x = abs(p.x);
-  float crown = 150.0 + 35.0 * (1.0 - smoothstep(120.0, 325.0, x)) - 0.000043 * x * x;
-  float down = crown - p.y;
-  if (down > 0.0) {
-    c = leather(p, 0.74 + 1.6 * exp(-down * 0.042));
-    c += vec3(0.43,0.27,0.12) * exp(-down * 0.09) * smoothstep(40.0, 600.0, -p.x);
-    c *= 1.0 - 0.75 * edge(abs(down - 24.0) - 2.0);
-    c += mint * 0.42 * edge(abs(down - 29.0) - 0.8) * step(0.32, fract(p.x / 7.0));
-    vec2 centre = vec2(p.x, p.y - 93.0);
-    float cluster = inset(centre, vec2(198.0, 82.0), 62.0);
-    if (cluster < 5.0) {
-      c = vec3(0.024,0.031,0.046) + 0.035 * exp(-abs(cluster + 6.0) * 0.3);
-      c += vec3(0.18) * edge(abs(cluster - 2.0) - 1.0);
-      vec2 dial = vec2(p.x - sign(p.x) * 106.0, centre.y);
-      if (length(dial) < 73.0) c = instrument(dial, p.x < 0.0);
-      if (x < 43.0 && abs(p.y - 142.0) < 7.0) {
-        float index = floor((p.x + 43.0) * 0.105);
-        float led = length(vec2(mod(p.x + 43.0, 9.52) - 4.76, p.y - 142.0));
-        c += mix(mint, amber, step(6.0, index)) * (0.12 + step(index, driver.z * 0.001)) * edge(led - 3.2);
-      }
-    }
-    float nav = inset(p - vec2(-422.0, 82.0), vec2(82.0, 71.0), 9.0);
-    if (nav < 6.0) c = vec3(0.04,0.079,0.10) + 0.21 * edge(abs(nav - 3.0) - 1.5);
-    // Air vents and knurled switch panel.
-    if (p.x > 320.0 && p.y < 117.0) {
-      vec2 vent = vec2(mod(p.x - 320.0, 105.0) - 52.5, p.y - 74.0);
-      float d = inset(vent, vec2(48.0, 37.0), 8.0);
-      if (d < 3.0) {
-        c = vec3(0.023 + 0.14 * pow(fract(p.y / 9.0), 3.0));
-        c += 0.28 * edge(abs(d) - 1.4);
-        c += 0.25 * edge(inset(vent, vec2(14.0, 3.0), 2.0));
-      }
-      vec2 button = vec2(mod(p.x, 61.0) - 30.5, p.y - 9.0);
-      if (abs(button.y) < 18.0) {
-        c += 0.10 * edge(inset(button, vec2(26.0, 17.0), 3.0));
-        c += amber * edge(inset(button - vec2(0.0, 6.0), vec2(8.0, 1.4), 1.0));
-      }
-    }
-  }
-  // The suede steering rim sits in front of the binnacle.
-  vec2 wheel = rotateBy(-driver.y * 5.2) * (p + vec2(0.0, 89.0));
-  float rim = length(wheel) - 292.0;
-  if (abs(rim) < 26.0) {
-    float a = atan(wheel.x, wheel.y);
-    float arc = sqrt(max(0.0, 1.0 - rim * rim / 676.0));
-    c = leather(wheel, 0.36 + arc * 1.38);
-    c += vec3(0.48,0.34,0.21) * exp(-abs(rim - 22.0) * 0.25) * (0.55 + 0.45 * cos(a + 0.8));
-    c += mint * 0.55 * edge(abs(rim + 16.0) - 1.2) * step(0.3, fract(a * 43.0));
-    c = mix(c, amber * (0.45 + arc * 0.55), edge(abs(a) * 292.0 - 10.0));
-  }
-  return c;
+// The centre and outside mirrors sample different angular ranges of
+// the same exposure. A little light from hot bulbs spreads in the glass.
+vec3 silver(vec2 ray, float exposure) {
+  vec2 st = ray / vec2(2.30,0.46) + 0.5;
+  vec3 c = textureLod(rearview,st,0.0).rgb;
+  // Diffusion in the glass and the driver's eye. Average radiance
+  // before tone mapping so the halo dims as a lamp recedes.
+  float lod = log2(float(textureSize(rearview,0).y)/96.0);
+  vec3 near = textureLod(rearview,st,1.8+lod).rgb;
+  vec3 far = textureLod(rearview,st,3.8+lod).rgb;
+  c = 0.93*c + 0.07*near;
+  c += max(near-vec3(0.9),vec3(0.0))*0.14 + max(far-vec3(0.21),vec3(0.0))*0.16;
+  return pow(film(c * exposure),vec3(0.455))*vec3(0.86,0.96,1.0);
+}
+
+vec3 inside_mirror(vec3 c, vec2 m, float exposure) {
+  m.y -= 0.044*m.x*seat;
+  m.x *= 1.0 + m.y*0.00078;
+  float frame = inset(m,vec2(137.0,37.0),10.0);
+  if (abs(m.x)<12.0 && m.y>30.0) c = vec3(0.034 + 0.065*smoothstep(8.5,12.0,abs(m.x)));
+  if (frame > 10.0) return c;
+  vec2 sight = m * 0.00485;
+  sight += vec2(-motion.x, motion.y) * 0.00155;
+  vec3 back = silver(sight,exposure);
+  // Rubber seal and a rear diagonal brace either side. The clear
+  // centre leaves a following car's headlights unobstructed.
+  float edgeBar = abs(abs(m.x) - (122.0 - 0.40*m.y));
+  float seal = max(edge(edgeBar-2.65), edge(m.y+32.0));
+  back = mix(back,vec3(0.030,0.036,0.042),seal*0.93);
+  float heat = abs(fract((m.y-0.017*m.x)/10.0)-0.5);
+  back *= 1.0 - 0.086*(1.0-smoothstep(0.01,0.09,heat));
+  back += vec3(0.014,0.017,0.021) * smoothstep(-21.0,38.0,m.y);
+  float bevel = 0.10*edge(abs(frame-5.0)-1.0) + 0.06*edge(abs(frame-1.6)-0.48);
+  vec3 housing = vec3(0.042 + bevel*(0.78+0.009*m.y));
+  return mix(c,mix(housing,back,edge(frame)),edge(frame-8.0));
+}
+
+vec3 wing_mirror(vec3 c, vec2 p, float exposure) {
+  vec2 m = p - vec2(563.0,298.0);
+  m += vec2(motion.x*seat*1.08,-motion.y*0.42);
+  m.y -= 0.054 * m.x;
+  m.x -= m.y*0.12;
+  m.y *= 1.0-0.0015*m.x;
+  float frame = inset(m,vec2(63.0,32.0),12.0);
+  float bracket = segment(m,vec2(-111.0,-54.0),vec2(-36.0,-28.0));
+  c = mix(c,vec3(0.033,0.034,0.041),edge(bracket-9.4));
+  if (frame > 13.0) return c;
+  vec2 sight = vec2((0.55+m.x*0.0058)*seat,m.y*0.0058-0.006);
+  vec3 back = silver(sight,exposure*1.04);
+  back += vec3(0.018,0.026,0.035);
+  float lip = edge(abs(frame-5.8)-1.36);
+  float upper = smoothstep(13.0,40.0,m.y);
+  vec3 housing = vec3(0.056,0.062,0.071) * (0.63+upper*1.53+lip*0.91);
+  housing += 0.17 * upper*edge(abs(frame-8.0)-0.79);
+  return mix(c,mix(housing,back,edge(frame)),edge(frame-9.7));
 }

@@ -10,11 +10,13 @@
       "wasm": "aa67d3ef27e28e7ccba593a54caa5bf71d2c23ca809fa67a20479a3654be455b"
     },
     "drive": {
-      "lines": 3170,
-      "bytes": 547361,
-      "buildMs": 138,
-      "source": "b1501c5547a920329629b395ca24f81f64c7b0b11d1c21dd47500454c6511a45",
-      "wasm": "effd36bed3781dfc540fc9c5900421d9e23b40d4bf556c5dcce455f33fc2587c"
+      "lines": 6593,
+      "bytes": 1245129,
+      "squid": "0.25.0",
+      "cpu": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+      "buildMs": 2586,
+      "source": "e04992b3c9bf3af7fb5e91230e84976232975573bee4c7ecad73fe5252b706f0",
+      "wasm": "38c63822e2c053cdd0a090df900a3624f4b08a09f96bd9e70813321ab0f6b23f"
     },
     "bunker": {
       "lines": 1492,
@@ -52,5 +54,5 @@
       "wasm": "1ca4498619f5d46b01c4213287573ed7e0ec0a5b4a8361400ce6bbdf93f5ce6d"
     }
   },
-  "lines": 10789
+  "lines": 14212
 }

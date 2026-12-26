@@ -17,7 +17,11 @@ void main() {
   float wide = clamp(0.9 / far * size.y * 0.5, 3.0, size.y * 0.14);
   float turn = scatter(gl_FragCoord.xy, sun.w) * 6.2831853;
   float hidden = 0.0;
+  #ifdef LOW_COST
+  const int TAPS = 5;
+  #else
   const int TAPS = 10;
+  #endif
   float jump = scatter(gl_FragCoord.yx + 17.0, sun.w);
   for (int i = 0; i < TAPS; i++) {
     float r = (float(i) + jump) / float(TAPS);

@@ -10,10 +10,8 @@ pub type Ink is data = $Ink { r: F32, g: F32, b: F32, a: F32 }
 pub const white: Ink = $Ink { r: 1.0, g: 1.0, b: 1.0, a: 0.95 }
 pub const grey: Ink = $Ink { r: 0.78, g: 0.80, b: 0.84, a: 0.80 }
 pub const coral: Ink = $Ink { r: 1.0, g: 0.36, b: 0.26, a: 1.0 }
-pub const gold: Ink = $Ink { r: 1.0, g: 0.78, b: 0.32, a: 1.0 }
-pub const night: Ink = $Ink { r: 0.02, g: 0.025, b: 0.04, a: 0.46 }
 
-func piece (out: own #[F32]) -> (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (cut: (F32, F32, F32, F32)) -> (ink: Ink) -> (how: (F32, F32, F32, F32)): #[F32] =>
+pub func piece (out: own #[F32]) -> (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (cut: (F32, F32, F32, F32)) -> (ink: Ink) -> (how: (F32, F32, F32, F32)): #[F32] =>
   let (u0, v0, u1, v1) = cut
   let (a, b, c, d) = how
   out := self.push x
@@ -82,13 +80,97 @@ pub func clock (out: own #[F32]) -> (seconds: F32) -> (x: F32) -> (y: F32) -> (s
 
 pub func map (out: own #[F32]) -> (road: circuit.Circuit) -> (x: F32) -> (y: F32) -> (size: F32): #[F32] =>
   let k = size / 1000.0
+  let ink = $Ink { r: 0.95, g: 0.96, b: 1.0, a: 0.75 }
   for n in 0..road.count / 8:
     let i = n * 8
+    let j = (i + 8) % road.count
     let px = x - at road.x i * k
     let py = y - at road.z i * k
-    out := panel self (px - 1.9 * k * 6.0) (py - 1.9 * k * 6.0) (k * 23.0) (k * 23.0) (k * 11.0) ($Ink { r: 0.95, g: 0.96, b: 1.0, a: 0.62 })
+    out := line self px py (x - at road.x j * k) (y - at road.z j * k) (k * 18.0) ink
   return out
 
 pub func dot (out: own #[F32]) -> (x: F32) -> (y: F32) -> (size: F32) -> (px: F32) -> (pz: F32) -> (big: F32) -> (ink: Ink): #[F32] =>
   let k = size / 1000.0
   return panel out (x - px * k - big * 0.5) (y - pz * k - big * 0.5) big big (big * 0.5) ink
+
+// From one point to another, rounded at each end. Only a narrow
+// rectangle around the segment is rasterised, even on a diagonal.
+pub func line (out: own #[F32]) -> (x: F32) -> (y: F32) -> (end_x: F32) -> (end_y: F32) -> (thick: F32) -> (ink: Ink): #[F32] =>
+  let dx = end_x - x
+  let dy = end_y - y
+  let span = max 0.001 (sqrt (dx * dx + dy * dy))
+  return piece out x y (span + thick + 2.0) (thick + 2.0) (0.0, 0.0, 0.0, 0.0) ink (3.0, dx / span, dy / span, thick)
+
+pub const amber: Ink = $Ink { r: 1.0, g: 0.69, b: 0.31, a: 1.0 }
+const backlit: Ink = $Ink { r: 1.0, g: 0.88, b: 0.65, a: 1.0 }
+const orange: Ink = $Ink { r: 1.0, g: 0.24, b: 0.04, a: 1.0 }
+
+// Upright numerals for the two analogue faces. The smaller trip
+// computer keeps its segmented lettering.
+func scale_label (out: own #[F32]) -> (value: U32) -> (x: F32) -> (y: F32) -> (size: F32) -> (ink: Ink): #[F32] =>
+  let left = value
+  let digits = if value > 99 then 3.0 else if value > 9 then 2.0 else 1.0
+  let centre = x + (digits - 1.0) * 0.331 * size
+  let span = size * 1.45454545
+  let done = false
+  while not done:
+    let k = left % 10
+    let u = U32.to_f32 (k & 7) * 0.125
+    let v = 0.25 + 0.125 * U32.to_f32 (k >> 3)
+    out := piece self (centre - 0.5 * span) (y - 0.5 * span) span span (u,v,u + 0.125,v + 0.125) ink (4.0,0.0,0.50,0.0)
+    centre := self - size * 0.662
+    left := self / 10
+    done := left == 0
+  return out
+
+// Two whole kilometres, tenths and hundredths. The lighter wheels
+// distinguish fractions on a mechanical trip counter.
+func trip (out: own #[F32]) -> (x: F32) -> (y: F32) -> (distance: F32): #[F32] =>
+  let digits = F32.to_u32 (max 0.0 distance / 10.0)
+  let ivory = $Ink { r: 0.92, g: 0.76, b: 0.53, a: 1.0 }
+  let charcoal = $Ink { r: 0.14, g: 0.12, b: 0.10, a: 1.0 }
+  let soot = $Ink { r: 0.05, g: 0.04, b: 0.03, a: 1.0 }
+  out := panel self (x - 34.0) (y - 14.0) 68.0 28.0 3.0 charcoal
+  for i in 0u32..4u32:
+    let at_x = x + (1.5 - U32.to_f32 i) * 15.0
+    out := panel self (at_x - 6.7) (y - 10.5) 13.4 21.0 0.7 (if i < 2 then ivory else soot)
+    out := scale_label self (digits % 10) at_x y 14.0 (if i < 2 then soot else ivory)
+    digits := self / 10
+  return out
+
+// Twin analogue clocks, scaled to the car in the service park.
+// The bottom third sits in the shadow of the steering boss.
+pub func dial (out: own #[F32]) -> (x: F32) -> (scale: U32) -> (reading: F32) -> (limit: F32) -> (distance: F32): #[F32] =>
+  let tacho = limit > 0.0
+  let step = if tacho then 1u32 else 20u32
+  let ticks = 5 * scale / step
+  let y = 124.0
+  let rim = $Ink { r: 0.30, g: 0.26, b: 0.21, a: 1.0 }
+  let black = $Ink { r: 0.03, g: 0.03, b: 0.04, a: 1.0 }
+  out := panel self (x - 110.0) (y - 110.0) 220.0 220.0 110.0 rim
+  out := panel self (x - 106.0) (y - 106.0) 212.0 212.0 106.0 black
+  let low = -2.31
+  let high = 2.31
+  if tacho:
+    out := arc self x y 104.0 (lerp low high limit) high 14.0 orange
+  for i in 0u32..ticks + 1:
+    let (a,b) = sin_cos (lerp low high (U32.to_f32 i / U32.to_f32 ticks))
+    let major = i % 5 == 0
+    let r = if major then 84.0 else 94.0
+    let colour = if tacho and U32.to_f32 i >= limit * U32.to_f32 ticks then coral else backlit
+    out := line self (x + a * 100.0) (y - b * 100.0) (x + a * r) (y - b * r) (if major then 4.2 else 1.9) colour
+    if major:
+      let digit = i / 5 * step
+      let size = if tacho then 21.0 else 16.0
+      out := scale_label self digit (x + a * 66.0) (y - b * 66.0) size colour
+  if not tacho:
+    out := trip self x (y + 60.0) distance
+  let unit = if tacho then &b"X1000"[..] else &b"KM/H"[..]
+  out := centred self unit x (y + 22.0) 16.0 amber
+  let (s,c) = sin_cos (lerp low high (clamp 0.0 1.0 reading))
+  let shadow = $Ink { r: 0.014, g: 0.011, b: 0.008, a: 0.73 }
+  out := line self (x + 1.6 - s * 17.0) (y + 3.1 + c * 17.0) (x + 1.6 + s * 89.0) (y + 3.1 - c * 89.0) 6.4 shadow
+  out := line self (x - s * 19.0) (y + c * 19.0) (x + s * 88.0) (y - c * 88.0) 5.5 orange
+  out := line self x y (x + s * 93.0) (y - c * 93.0) 1.7 amber
+  out := panel self (x - 13.0) (y - 13.0) 26.0 26.0 13.0 rim
+  return panel out (x - 10.0) (y - 10.0) 20.0 20.0 10.0 black

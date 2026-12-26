@@ -2,6 +2,7 @@
 // backend's function emitter (data and record emission).
 namespace squid_direct_function;
 namespace core = squid_check_core;
+namespace ops = squid_check_storage_ops;
 namespace types = squid_check_types;
 namespace wasmty = squid_direct_types;
 namespace iface = squid_reuse_principal_interface;
@@ -166,6 +167,59 @@ fn collectBoundedOwnerLocations(
     let ok, err = collectOwnerLocations(g, ty, loc, out, mode);
     len = out.len;
     return ok, err;
+}
+
+// Records a write into the array at `dst_slot`, over what is at `address + offset`.
+// An owner that is already there, as in `state[0].items := self.push item`, is
+// no new one: what was stored into that owner was recorded with its own slot.
+fn noteElementWrite(g: Generator&, f: Fn&, dst_slot: u32, address: u32, offset: u32, value: Val) -> Error {
+    if value.ty == wasmty::never { return Error.none; }
+    let holds, error = g.contentsHoldMemory(value.ty);
+    if error != Error.none { return error; }
+    if !holds { return Error.none; }
+    let boxed, berr = g.types.boxed(value.ty);
+    if berr != Error.none { return berr; }
+    let rec, rerr = g.types.isRecursive(value.ty);
+    if rerr != Error.none { return rerr; }
+    if rec { return noteStoreToSlot(g, f, dst_slot, value); }
+    var places: u32[16] = [0; 16];
+    var place_count: i64 = 0;
+    let found, ferr = collectBoundedOwnerLocations(g, value.ty, 0, places[..], place_count, OwnerLocationMode.flat_handles);
+    if ferr != Error.none { return ferr; }
+    if !found || place_count == 0 { return noteStoreToSlot(g, f, dst_slot, value); }
+    var slots: u32[16] = [0; 16];
+    var slot_count: i64 = 0;
+    if !boxed {
+        let ok, serr = collectBoundedOwnerLocations(g, value.ty, value.start, slots[..], slot_count, OwnerLocationMode.slot_handles);
+        if serr != Error.none { return serr; }
+        if !ok || slot_count != place_count { return noteStoreToSlot(g, f, dst_slot, value); }
+    }
+    for i in 0..place_count {
+        lget(g, address);
+        loadI32(g, offset + places[i]);
+        if boxed {
+            lget(g, w(g, value, 0));
+            loadI32(g, places[i]);
+        } else {
+            lget(g, slots[i]);
+        }
+        op(g, OP_i32_ne);
+        if i > 0 { op(g, OP_i32_or); }
+    }
+    if boxed {
+        // A block that is the element itself shows nothing of what was there.
+        lget(g, w(g, value, 0));
+        lget(g, address);
+        i32Const(g, offset);
+        op(g, OP_i32_add);
+        op(g, OP_i32_eq);
+        op(g, OP_i32_or);
+    }
+    let changed = open(g, f, OP_if_);
+    let noted = noteStoreToSlot(g, f, dst_slot, value);
+    if noted != Error.none { return noted; }
+    close(g, f);
+    return Error.none;
 }
 
 // Records an in-place write of `replacement` over `old` inside an existing
@@ -456,10 +510,6 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     f.reuse_block = prev_reuse_block;
     f.reuse_ty = prev_reuse_ty;
     f.reuse_preexisting = prev_reuse_preexisting;
-    if uerr == Error.none && result.ty != wasmty::never && !squid_direct_proven::isInvariantProven(f.unit, id) {
-        let ic_err = emitNominalUpdateInvariantChecks(g, f, m, m.typeOf(info.root), result, id);
-        if ic_err != Error.none { return neverVal(), ic_err; }
-    }
     return result, uerr;
 }
 // Pure expressions may carry lanes from `self` into a replacement without
@@ -504,6 +554,21 @@ recursive fn preservesElementWords(g: Generator&, f: const Fn&, m: const Module&
         },
         _ => { return false; },
     }
+}
+// The value of type `ty` that lies `offset` bytes into an element.
+fn loadInside(g: Generator&, f: Fn&, address: u32, offset: u32, ty: Ty, id: u32) -> Val, Error {
+    let boxed, error = copiedBox(g, f, ty, id);
+    if error != Error.none { return neverVal(), error; }
+    if !boxed { return loadAt(g, f, address, offset, ty, id); }
+    var start = address;
+    if offset != 0 {
+        start = local32(g, f);
+        lget(g, address);
+        i32Const(g, offset);
+        op(g, OP_i32_add);
+        lset(g, start);
+    }
+    return loadElement(g, f, start, 0, ty, id);
 }
 // `container[index].fields... := value` writes the selected place through the
 // owner and leaves the handle unchanged.
@@ -567,8 +632,12 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     var ty, error = elementOf(g, f, container.ty, id);
     if error != Error.none { return neverVal(), error; }
     var offset: u32 = 0;
+    var holder = ty;
+    var holder_offset: u32 = 0;
     for position_ in at + 1..selectors.len {
         let step = selectors[position_];
+        holder = ty;
+        holder_offset = offset;
         if step.kind == core::UpdateKind.index {
             // The place holds an owner: the write goes through it, so the
             // handle stored here is unchanged.
@@ -648,25 +717,9 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
             if error != Error.none { return neverVal(), error; }
             old = loaded;
         } else {
-            let boxed_sub, berr = copiedBox(g, f, ty, id);
-            if berr != Error.none { return neverVal(), berr; }
-            if boxed_sub {
-                var sub_addr = address;
-                if offset != 0 {
-                    sub_addr = local32(g, f);
-                    lget(g, address);
-                    i32Const(g, offset);
-                    op(g, OP_i32_add);
-                    lset(g, sub_addr);
-                }
-                let loaded, error = loadElement(g, f, sub_addr, 0, ty, id);
-                if error != Error.none { return neverVal(), error; }
-                old = loaded;
-            } else {
-                let loaded, error = loadAt(g, f, address, offset, ty, id);
-                if error != Error.none { return neverVal(), error; }
-                old = loaded;
-            }
+            let loaded, error = loadInside(g, f, address, offset, ty, id);
+            if error != Error.none { return neverVal(), error; }
+            old = loaded;
         }
         bindPut(g, f, info.self_binding, old);
         if whole_element && old.len > 1 { previous = old; }
@@ -683,8 +736,6 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     if replacement.ty != ty && reflectiveUpdate(selectors) {
         return neverVal(), g.fail(m, id, "comptime update changes the selected field's type");
     }
-    let noted = noteStoreToSlot(g, f, w(g, container, 0), replacement);
-    if noted != Error.none { return neverVal(), noted; }
     // Only when `info.value` cannot resize storage (compile-time fixed-length
     // `#[N; T]` or proved `noStorageResize` RHS) can we reuse the element
     // address computed before `info.value`.
@@ -697,6 +748,8 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
         if error != Error.none { return neverVal(), error; }
         target = recomputed;
     }
+    let noted = noteElementWrite(g, f, w(g, container, 0), target, offset, replacement);
+    if noted != Error.none { return neverVal(), noted; }
     if mayFork(g, f) {
         let fb, berr = flatBytes(g, f, replacement.ty, id);
         if berr != Error.none { return neverVal(), berr; }
@@ -741,6 +794,12 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
         written = writeFlatPack(g, f, target, offset, replacement, id);
     }
     if written != Error.none { return neverVal(), written; }
+    if !whole_element && invariantOwner(g, holder).unit != 0 {
+        let changed, error = loadInside(g, f, target, holder_offset, holder, id);
+        if error != Error.none { return neverVal(), error; }
+        let checked = checkUpdatedField(g, f, id, changed, selectors[selectors.len - 1]);
+        if checked != Error.none { return neverVal(), checked; }
+    }
     // Any element mutation invalidates other cached scalar element values for this owner,
     // while preserving cached elements of unrelated arrays and retaining the written scalar.
     if f.checked_elems_len != 0 {
@@ -953,7 +1012,22 @@ fn updateFieldName(g: Generator&, f: const Fn&, m: const Module&, step: core::Up
     return g.types.fieldNameOf(m, m.projection(step.projection).field, true);
 }
 
+// The last step of an update names the field that changes. The value that
+// holds the field is checked again, wherever in the place it sits.
 recursive fn updateAt(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> Val, Error {
+    let updated, error = updateStep(g, f, id, value, at);
+    if error != Error.none || updated.ty == wasmty::never { return updated, error; }
+    let m .= g.units[f.unit - 1];
+    let selectors = m.updateSelectors(id);
+    let path = m.updatePath(id);
+    if at + 1 != max(selectors.len, path.len) || invariantOwner(g, updated.ty).unit == 0 { return updated, Error.none; }
+    var step = default<core::UpdateStep>();
+    if selectors.len != 0 { step = selectors[at]; } else { step.projection = path[at]; }
+    let checked = checkUpdatedField(g, f, id, updated, step);
+    if checked != Error.none { return neverVal(), checked; }
+    return updated, Error.none;
+}
+recursive fn updateStep(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let info = m.updateInfo(id);
     let selectors = m.updateSelectors(id);
@@ -1351,28 +1425,95 @@ fn emitInvariantTermI64(g: Generator&, f: Fn&, du: const Module&, core_rec: type
     return Error.none;
 }
 
-fn emitInvariantChecks(g: Generator&, f: Fn&, m: const Module&, core_ty: u32, ctor_tag: u32, payload: Val, id: u32) -> Error {
-    if squid_direct_proven::isInvariantProven(f.unit, id) { return Error.none; }
-    let def_u, def_nom = findDefUnitNominalForInvariants(g, m, core_ty);
-    if def_u == 0 { return Error.none; }
-    let du .= g.units[def_u - 1];
+// The declaration of a nominal type with checked invariants, or unit 0.
+struct InvariantOwner { unit: u32 = 0, nominal: u32 = 0 }
+fn invariantOwner(g: const Generator&, ty: Ty) -> InvariantOwner {
+    if tagOf(g, ty) != wasmty::Tag.nominal { return InvariantOwner {}; }
+    let identity = g.types.nominalIdentity(ty);
+    return declaredInvariants(g, identity.unit, identity.decl);
+}
+fn declaredInvariants(g: const Generator&, unit: u32, decl: u32) -> InvariantOwner {
+    if unit == 0 || unit == 0xffffffff || !g.hasUnit(unit) { return InvariantOwner {}; }
+    let owner .= g.units[unit - 1];
+    if owner.invariants.len == 0 { return InvariantOwner {}; }
+    for nominal, at in owner.nominals {
+        if at == 0 || nominal.identity.decl != decl || (nominal.identity.unit != 0 && nominal.identity.unit != unit) { continue; }
+        for inv in owner.invariants {
+            if inv.nominal_index == (at as u32) { return InvariantOwner { unit, at as u32 }; }
+        }
+        return InvariantOwner {};
+    }
+    return InvariantOwner {};
+}
+// Whether `inv` reads the field `name`. A change that keeps an array's length
+// cannot break an invariant that only reads the length.
+fn readsField(g: Generator&, owner: const Module&, record: types::Node, inv: core::Invariant, name: u32, keeps_length: bool) -> bool {
+    return readsSlot(g, owner, record, inv.lhs_slot, inv.lhs_is_len, name, keeps_length) ||
+        readsSlot(g, owner, record, inv.rhs1_slot, inv.rhs1_is_len, name, keeps_length) ||
+        readsSlot(g, owner, record, inv.rhs2_slot, inv.rhs2_is_len, name, keeps_length);
+}
+fn readsSlot(g: Generator&, owner: const Module&, record: types::Node, slot: u32, is_len: bool, name: u32, keeps_length: bool) -> bool {
+    if slot == 0xffffffff || (is_len && keeps_length) { return false; }
+    let field, named = g.types.fieldNameOf(owner, owner.types.recordField(record, slot).name, true);
+    return named && field == name;
+}
+const every_field: u32 = 0xffffffff;
+const no_flag: u32 = 0xffffffff;
+// Consumes a condition: when it holds, traps or sets the local `failed`.
+fn rejectValue(g: Generator&, f: Fn&, id: u32, failed: u32) {
+    if failed == no_flag { trapBounds(g, f, id); return; }
+    let opened = open(g, f, OP_if_);
+    i32Const(g, 1);
+    lset(g, failed);
+    close(g, f);
+}
+// Traps, or sets `failed`, unless `payload` satisfies the invariants of the constructor `tag` of
+// `ty`, or only those that read the field `name`.
+fn checkInvariants(
+    g: Generator&,
+    f: Fn&,
+    ty: Ty,
+    ctor_tag: u32,
+    payload: Val,
+    id: u32,
+    name: u32 = every_field,
+    keeps_length: bool = false,
+    failed: u32 = no_flag,
+) -> Error {
+    let found = invariantOwner(g, ty);
+    if found.unit == 0 { return Error.none; }
+    let def_nom = found.nominal;
+    let du .= g.units[found.unit - 1];
     let ctors = du.nominalConstructors(def_nom);
     if (ctor_tag as i64) >= ctors.len { return Error.none; }
     let core_rec = du.types.node(du.constructor(ctors[ctor_tag]).payload);
-    if core_rec.tag != types::Tag.record || tagOf(g, payload.ty) != wasmty::Tag.record { return Error.none; }
+    if core_rec.tag != types::Tag.record { return Error.none; }
+    var fields = payload;
+    if tagOf(g, fields.ty) != wasmty::Tag.record {
+        // A constructor used as a function takes its only field as it is.
+        let cases, error = g.types.variants(ty);
+        if error != Error.none { return g.typeFailure(g.units[f.unit - 1], id); }
+        let position, error = variantPosition(g, f, cases, ctor_tag, id);
+        if error != Error.none { return error; }
+        fields.ty = g.types.variant_payloads[cases.payloads + position];
+        if tagOf(g, fields.ty) != wasmty::Tag.record || g.types.node(fields.ty).b != 1 || g.types.recordField(fields.ty, 0).ty != payload.ty {
+            return g.fail(g.units[f.unit - 1], id, "invariant needs the constructor's record");
+        }
+    }
     for inv in du.invariants {
         if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
-        let e_lhs = emitInvariantTermI64(g, f, du, core_rec, payload, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
+        if name != every_field && !readsField(g, du, core_rec, inv, name, keeps_length) { continue; }
+        let e_lhs = emitInvariantTermI64(g, f, du, core_rec, fields, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
         if e_lhs != Error.none { return e_lhs; }
         let lhs_loc = local(g, f, VT_i64);
         lset(g, lhs_loc);
-        let e_r1 = emitInvariantTermI64(g, f, du, core_rec, payload, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, id);
+        let e_r1 = emitInvariantTermI64(g, f, du, core_rec, fields, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, id);
         if e_r1 != Error.none { return e_r1; }
         let r1_loc = local(g, f, VT_i64);
         lset(g, r1_loc);
         var rhs_loc = r1_loc;
         if inv.rhs_op != 0 {
-            let e_r2 = emitInvariantTermI64(g, f, du, core_rec, payload, inv.rhs2_slot, inv.rhs2_is_len, inv.rhs2_const, id);
+            let e_r2 = emitInvariantTermI64(g, f, du, core_rec, fields, inv.rhs2_slot, inv.rhs2_is_len, inv.rhs2_const, id);
             if e_r2 != Error.none { return e_r2; }
             let r2_loc = local(g, f, VT_i64);
             lset(g, r2_loc);
@@ -1381,7 +1522,7 @@ fn emitInvariantChecks(g: Generator&, f: Fn&, m: const Module&, core_ty: u32, ct
                 lget(g, r1_loc);
                 lget(g, r2_loc);
                 op(g, OP_i64_lt_u);
-                trapBounds(g, f, id);
+                rejectValue(g, f, id, failed);
                 lget(g, r1_loc);
                 lget(g, r2_loc);
                 op(g, OP_i64_sub);
@@ -1412,19 +1553,114 @@ fn emitInvariantChecks(g: Generator&, f: Fn&, m: const Module&, core_ty: u32, ct
         else if inv.cmp_op == 5 { op(g, OP_i64_gt_u); }
         else { op(g, OP_i64_ge_u); }
         op(g, OP_i32_eqz);
-        trapBounds(g, f, id);
+        rejectValue(g, f, id, failed);
     }
     return Error.none;
 }
 
-fn emitNominalUpdateInvariantChecks(g: Generator&, f: Fn&, m: const Module&, core_ty: u32, result: Val, id: u32) -> Error {
-    if !hasConstructorInvariants(g, m, core_ty, 0) { return Error.none; }
-    if tagOf(g, result.ty) != wasmty::Tag.nominal { return Error.none; }
-    let cases, cerr = g.types.variants(result.ty);
-    if cerr != Error.none || cases.len != 1 { return Error.none; }
-    let payload, uerr = unwrapVariant(g, f, result, g.types.variant_tags[cases.tags], id);
-    if uerr != Error.none { return uerr; }
-    return emitInvariantChecks(g, f, m, core_ty, 0, payload, id);
+// Checks `value` again after its field `step` changed.
+fn checkUpdatedField(g: Generator&, f: Fn&, id: u32, value: Val, step: core::UpdateStep) -> Error {
+    if step.kind == core::UpdateKind.index || invariantOwner(g, value.ty).unit == 0 { return Error.none; }
+    let m .= g.units[f.unit - 1];
+    let name, named = updateFieldName(g, f, m, step);
+    if !named { return Error.none; }
+    let info = m.updateInfo(id);
+    let change = m.node(info.value);
+    let keeps_length = change.tag == core::Tag.storage && change.c == ops::opCode(ops::Op.swap) &&
+        info.self_binding != 0 && localRef(m, m.children(info.value)[0]) == info.self_binding;
+    let cases, error = g.types.variants(value.ty);
+    if error != Error.none { return g.typeFailure(m, id); }
+    if cases.len == 1 {
+        let tag = g.types.variant_tags[cases.tags];
+        let payload, error = unwrapVariant(g, f, value, tag, id);
+        if error != Error.none { return error; }
+        return checkInvariants(g, f, value.ty, tag, payload, id, name, keeps_length);
+    }
+    let held = local32(g, f);
+    let error = emitValueTag(g, f, value, id);
+    if error != Error.none { return error; }
+    lset(g, held);
+    for case_at in 0..(cases.len as i64) {
+        let tag = g.types.variant_tags[cases.tags + case_at];
+        let payload_ty = g.types.variant_payloads[cases.payloads + case_at];
+        if tagOf(g, payload_ty) != wasmty::Tag.record || g.types.findField(payload_ty, name) < 0 { continue; }
+        lget(g, held);
+        i32Const(g, tag);
+        op(g, OP_i32_eq);
+        let opened = open(g, f, OP_if_);
+        let payload, error = unwrapVariant(g, f, value, tag, id);
+        if error != Error.none { return error; }
+        let checked = checkInvariants(g, f, value.ty, tag, payload, id, name, keeps_length);
+        if checked != Error.none { return checked; }
+        close(g, f);
+    }
+    return Error.none;
+}
+fn refuseResize(g: Generator&, m: const Module&, id: u32) -> Error {
+    return g.failCode(m, id, squid_check_diagnostic_code::Code.aliased_update, "This would change the length of a field that an `@[invariant(...)]` reads. Take the value apart, change its fields and build it again");
+}
+// Whether an invariant of constructor `tag` reads the length of a field, or of
+// the field `name`.
+fn readsLength(g: Generator&, found: InvariantOwner, tag: u32, name: u32) -> bool {
+    let owner .= g.units[found.unit - 1];
+    let constructors = owner.nominalConstructors(found.nominal);
+    for inv in owner.invariants {
+        if inv.nominal_index != found.nominal || (tag != every_field && inv.ctor_tag != tag) { continue; }
+        if name == every_field {
+            if inv.lhs_is_len || inv.rhs1_is_len || inv.rhs2_is_len { return true; }
+            continue;
+        }
+        let record = owner.types.node(owner.constructor(constructors[inv.ctor_tag]).payload);
+        if record.tag == types::Tag.record && readsField(g, owner, record, inv, name, false) { return true; }
+    }
+    return false;
+}
+// Whether `pattern` binds `binding` below a constructor whose invariants read
+// a length.
+recursive fn bindsCheckedPart(g: Generator&, m: const Module&, pattern: u32, binding: u32, checked: bool) -> bool {
+    if pattern == 0 { return false; }
+    let pat = m.pattern(pattern);
+    match pat.tag {
+        bind => { return checked && pat.a == binding; },
+        product => {
+            for child in m.patternChildren(pattern) {
+                if bindsCheckedPart(g, m, child, binding, checked) { return true; }
+            }
+            return false;
+        },
+        constructor => {
+            let constructor = m.constructor(pat.a);
+            let identity = m.nominal(constructor.nominal).identity;
+            let unit = if identity.unit != 0 { identity.unit } else { m.unit };
+            let found = declaredInvariants(g, unit, identity.decl);
+            return bindsCheckedPart(g, m, pat.b, binding, checked || (found.unit != 0 && readsLength(g, found, constructor.tag, every_field)));
+        },
+        record_payload => { return bindsCheckedPart(g, m, pat.b, binding, checked); },
+        _ => { return false; },
+    }
+}
+// Storage operations change the length of the array they name in place, so
+// they cannot reach into a field that an invariant reads.
+fn checkResizePlace(g: Generator&, f: Fn&, id: u32, place: u32) -> Error {
+    let m .= g.units[f.unit - 1];
+    let n = m.node(place);
+    if n.tag == core::Tag.reference {
+        let binding = localRef(m, place);
+        if binding == 0 { return Error.none; }
+        // `for $Table { buf, mask } := in tables` binds parts of the row.
+        for info in m.loops {
+            if info.kind == core::LoopKind.update_ && bindsCheckedPart(g, m, info.pattern, binding, false) { return refuseResize(g, m, id); }
+        }
+        return Error.none;
+    }
+    if n.tag != core::Tag.project { return Error.none; }
+    let ty, error = typeOf(g, f, n.a);
+    if error != Error.none { return error; }
+    let found = invariantOwner(g, ty);
+    if found.unit == 0 { return Error.none; }
+    let name, named = g.types.fieldNameOf(m, m.projection(n.b).field, true);
+    if named && readsLength(g, found, every_field, name) { return refuseResize(g, m, id); }
+    return Error.none;
 }
 
 recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
@@ -1511,8 +1747,10 @@ recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if error != Error.none { return neverVal(), error; }
         ty = derived;
     }
-    let ic_err = emitInvariantChecks(g, f, m, m.typeOf(id), constructor.tag, payload, id);
-    if ic_err != Error.none { return neverVal(), ic_err; }
+    if !squid_direct_proven::isInvariantProven(f.unit, id) {
+        let checked = checkInvariants(g, f, ty, constructor.tag, payload, id);
+        if checked != Error.none { return neverVal(), checked; }
+    }
     if flat_here { f.pending_flat_sum_node = id; }
     return wrapVariant(g, f, ty, constructor.tag, payload, id);
 }

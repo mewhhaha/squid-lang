@@ -298,7 +298,8 @@ let EXPORT_memory: ExportKind = 2;
 let EXPORT_global: ExportKind = 3;
 struct Export { name: Range, kind: ExportKind = 0, index: u32 = 0 }
 // A defined function: its signature and complete encoded body (locals + code).
-struct Function { signature: u32 = 0, body: Range }
+// A `separate` function is never put into its callers (`@[noinline]`, `@[cold]`).
+struct Function { signature: u32 = 0, body: Range, separate: bool = false }
 struct Custom { name: Range, payload: Range }
 struct DataSegment { mem_offset: u32 = 0, start: u32 = 0, len: u32 = 0 }
 // A function's name for the standard `name` section.
@@ -765,6 +766,371 @@ fn section(out: u8[>..<]&, id: u8, payload: u8[>..<]&) {
     raw(out, payload[..]);
     payload.clear();
 }
+// Putting small functions into their callers. A Wasm engine does not do that by
+// itself, so a call of an accessor or of `runtime.check` costs more than what
+// it does. This works on the bytes at the very end: the bodies that the module
+// keeps stay as they were emitted, because a later build replays them.
+let small_limit: i64 = 48;
+let small_params: i64 = 16;
+let small_locals: i64 = 32;
+// Copies go into a copy up to this depth and this many bytes.
+let small_depth: i64 = 4;
+let copied_limit: i64 = 512;
+// A body may grow by half and by this many bytes. V8 takes at most 7.6 MB.
+let grown_limit: i64 = 512;
+let body_limit: i64 = 4 << 20;
+
+struct SmallFunction {
+    known: bool = false,
+    fits: bool = false,
+    // Set while a copy of it is written, so that functions that call each other are not unrolled.
+    open: bool = false,
+    // Where the instructions are in the body, without the last `end`.
+    first: i64 = 0,
+    end: i64 = 0,
+    params: u32 = 0,
+    locals: u32 = 0,
+    param_types: ValType[small_params] = [0; small_params],
+    local_types: ValType[small_locals] = [0; small_locals],
+    // Locals that may be read before they are written, so that they have to start at 0.
+    zeroed: u32 = 0,
+    // Parameters that get another value.
+    written: u32 = 0,
+    // Whether something leaves before the end. Then a block goes around it.
+    leaves: bool = false,
+    block_type: i64 = 0x40
+}
+
+root struct Inliner {
+    small: SmallFunction[>..<] = [],
+    // The locals added to the caller. Each is only busy while a copy that uses it is written.
+    added: ValType[>..<] = [],
+    busy: bool[>..<] = [],
+    base: u32 = 0,
+    caller: i64 = 0,
+    // Where a copy is long enough.
+    enough: i64 = 0,
+    code: u8[>..<] = [],
+    moves: squid_direct_relocations::Move[>..<] = []
+}
+
+// Reads the count and the types of the declared locals. `at` is at the first instruction then.
+fn skipLocals(code: const u8[:], at: i64&) -> u32, bool {
+    let groups, valid = codeU32(code, at);
+    if !valid { return 0, false; }
+    var total: u32 = 0;
+    for _ in 0..(groups as i64) {
+        let count, valid_count = codeU32(code, at);
+        if !valid_count || count > 50000 || at >= code.len { return 0, false; }
+        total += count;
+        at += 1;
+    }
+    return total, total <= 50000;
+}
+
+fn readSmall(module: const Module&, index: i64) -> SmallFunction {
+    var small = SmallFunction { known: true, .. };
+    let function = module.functions[index];
+    if function.separate || function.body.len == 0 || function.body.len > small_limit + 2 * small_locals { return small; }
+    let code = text(module, function.body);
+    let params = types(module, module.signatures[function.signature].params);
+    let results = types(module, module.signatures[function.signature].results);
+    if params.len > small_params { return small; }
+    for kind, i in params { small.param_types[i] = kind; }
+    small.params = params.len as! u32;
+    var at: i64 = 0;
+    let groups, valid = codeU32(code, at);
+    if !valid { return small; }
+    for _ in 0..(groups as i64) {
+        let count, valid_count = codeU32(code, at);
+        if !valid_count || at >= code.len || (small.locals as i64) + count > small_locals { return small; }
+        for _ in 0..(count as i64) {
+            small.local_types[small.locals] = code[at];
+            small.locals += 1;
+        }
+        at += 1;
+    }
+    small.first = at;
+    small.end = code.len - 1;
+    if small.end - small.first > small_limit { return small; }
+    // One bit for each open label, set for an `if`.
+    var labels: u64 = 0;
+    var depth: u32 = 0;
+    var jumped = false;
+    var seen: u32 = 0;
+    while at < small.end {
+        let opcode = code[at];
+        at += 1;
+        if opcode == OP_unreachable_ {
+            // A function that only fails is called once at most.
+            if depth == 0 { return small; }
+        } else if opcode == OP_return_ {
+            small.leaves = true;
+        } else if opcode == OP_br || opcode == OP_br_if {
+            let label, valid_label = codeU32(code, at);
+            if !valid_label { return small; }
+            if label == depth { small.leaves = true; }
+            else { jumped = true; }
+        } else if opcode == OP_br_table || opcode == OP_call_indirect || opcode == OP_return_call || opcode == OP_return_call_indirect {
+            return small;
+        } else if opcode == OP_call {
+            let called, valid_call = codeU32(code, at);
+            if !valid_call || called == index + module.imports.len { return small; }
+        } else if opcode == OP_block || opcode == OP_loop || opcode == OP_if_ {
+            if depth == 60 || !skipCodeLeb(code, at) { return small; }
+            labels = (labels << 1) | (if opcode == OP_if_ { 1 as u64 } else { 0 });
+            depth += 1;
+        } else if opcode == OP_end {
+            if depth == 0 { return small; }
+            labels >>= 1;
+            depth -= 1;
+        } else if opcode == OP_local_get || opcode == OP_local_set || opcode == OP_local_tee {
+            let local, valid_local = codeU32(code, at);
+            if !valid_local { return small; }
+            if local < small.params {
+                if opcode != OP_local_get { small.written |= (1 as u32) << local; }
+            } else {
+                let bit = (1 as u32) << (local - small.params);
+                if (seen & bit) == 0 && (opcode == OP_local_get || labels != 0 || jumped) { small.zeroed |= bit; }
+                seen |= bit;
+            }
+        } else if !skipCodeOperand(code, at, opcode) {
+            return small;
+        }
+    }
+    if at != small.end || depth != 0 { return small; }
+    for i in 0..(small.locals as i64) {
+        let kind = small.local_types[i];
+        if (small.zeroed >> (i as u32) & 1) != 0 && kind != VT_i32 && kind != VT_i64 && kind != VT_f32 && kind != VT_f64 { return small; }
+    }
+    if small.leaves {
+        if results.len == 1 {
+            small.block_type = results[0];
+        } else if results.len > 1 {
+            let none: ValType[1] = [0; 1];
+            let type_index, found = findSignature(module, none[0..0], results);
+            if !found { return small; }
+            small.block_type = type_index;
+        }
+    }
+    small.fits = true;
+    return small;
+}
+
+fn findSmall(module: const Module&, s: Inliner&, called: u32) -> i64 {
+    let index = called - module.imports.len;
+    if index < 0 || index >= module.functions.len || index == s.caller { return -1; }
+    if !s.small[index].known { s.small[index] = readSmall(module, index); }
+    return if s.small[index].fits && !s.small[index].open { index } else { -1 };
+}
+
+fn takeLocal(s: Inliner&, kind: ValType) -> u32 {
+    for other, i in s.added {
+        if other == kind && !s.busy[i] {
+            s.busy[i] = true;
+            return s.base + (i as u32);
+        }
+    }
+    s.added.push(kind);
+    s.busy.push(true);
+    return s.base + ((s.added.len - 1) as u32);
+}
+
+fn localOp(out: u8[>..<]&, opcode: u8, local: u32) {
+    byte(out, opcode);
+    uleb(out, local);
+}
+
+// Locals whose value is on top of the stack, as the last instructions read them one after the other.
+struct Reads { count: i64 = 0, locals: u32[small_params] = [0; small_params], starts: i64[small_params] = [0; small_params] }
+
+fn addRead(reads: Reads&, local: u32, start: i64) {
+    if reads.count == small_params {
+        for i in 1..small_params {
+            reads.locals[i - 1] = reads.locals[i];
+            reads.starts[i - 1] = reads.starts[i];
+        }
+        reads.count -= 1;
+    }
+    reads.locals[reads.count] = local;
+    reads.starts[reads.count] = start;
+    reads.count += 1;
+}
+
+// Writes a copy of a small function in place of a call. The last `direct` arguments are not on the stack: they are in the
+// last locals of `reads`.
+recursive fn copySmall(module: const Module&, s: Inliner&, index: i64, reads: const Reads&, direct: i64, depth: i64) {
+    let small = s.small[index];
+    s.small[index].open = true;
+    let params = small.params as i64;
+    let code = text(module, module.functions[index].body);
+    var places: u32[small_params + small_locals] = [0; small_params + small_locals];
+    var taken: bool[small_params + small_locals] = [false; small_params + small_locals];
+    var param = params;
+    while param > 0 {
+        param -= 1;
+        let is_direct = params - param <= direct;
+        let from = if is_direct { reads.locals[reads.count - (params - param)] } else { 0 };
+        if is_direct && (small.written >> (param as u32) & 1) == 0 {
+            places[param] = from;
+            continue;
+        }
+        places[param] = takeLocal(s, small.param_types[param]);
+        taken[param] = true;
+        if is_direct { localOp(s.code, OP_local_get, from); }
+        localOp(s.code, OP_local_set, places[param]);
+    }
+    for i in 0..(small.locals as i64) {
+        let kind = small.local_types[i];
+        places[params + i] = takeLocal(s, kind);
+        taken[params + i] = true;
+        if (small.zeroed >> (i as u32) & 1) == 0 { continue; }
+        if kind == VT_i32 || kind == VT_i64 {
+            byte(s.code, if kind == VT_i32 { OP_i32_const } else { OP_i64_const });
+            byte(s.code, 0);
+        } else {
+            byte(s.code, if kind == VT_f32 { OP_f32_const } else { OP_f64_const });
+            word(s.code, 0);
+            if kind == VT_f64 { word(s.code, 0); }
+        }
+        localOp(s.code, OP_local_set, places[params + i]);
+    }
+    if small.leaves {
+        byte(s.code, OP_block);
+        // A value type is one byte. The index of a signature is a number.
+        if small.block_type == 0x40 || module.signatures[module.functions[index].signature].results.len == 1 { byte(s.code, small.block_type as! u8); }
+        else { sleb(s.code, small.block_type); }
+    }
+    var inner = Reads {};
+    var labels: u32 = 0;
+    var at = small.first;
+    while at < small.end {
+        let start = at;
+        let opcode = code[at];
+        at += 1;
+        if opcode == OP_local_get || opcode == OP_local_set || opcode == OP_local_tee {
+            let local, valid = codeU32(code, at);
+            if opcode == OP_local_get { addRead(inner, places[local], s.code.len); }
+            else { inner.count = 0; }
+            localOp(s.code, opcode, places[local]);
+            continue;
+        }
+        if opcode == OP_call {
+            let called, valid = codeU32(code, at);
+            if depth < small_depth && s.code.len < s.enough {
+                let next = findSmall(module, s, called);
+                if next >= 0 {
+                    let wanted = s.small[next].params as i64;
+                    let given = if inner.count < wanted { inner.count } else { wanted };
+                    if given != 0 { s.code.resize(inner.starts[inner.count - given]); }
+                    copySmall(module, s, next, inner, given, depth + 1);
+                    inner.count = 0;
+                    continue;
+                }
+            }
+        } else if opcode == OP_return_ {
+            byte(s.code, OP_br);
+            uleb(s.code, labels);
+            inner.count = 0;
+            continue;
+        } else {
+            if opcode == OP_block || opcode == OP_loop || opcode == OP_if_ { labels += 1; }
+            if opcode == OP_end { labels -= 1; }
+            if opcode == OP_i32_const || opcode == OP_f32_const { squid_direct_relocations::copyOperand(index as! u32, start, s.code.len); }
+            let known = skipCodeOperand(code, at, opcode);
+            assert(known);
+        }
+        inner.count = 0;
+        raw(s.code, code[start..at]);
+    }
+    if small.leaves { byte(s.code, OP_end); }
+    for is_taken, i in taken {
+        if is_taken { s.busy[places[i] - s.base] = false; }
+    }
+    s.small[index].open = false;
+}
+
+// Appends a body with its small functions put in, if there are any that it calls.
+fn inlineBody(module: const Module&, s: Inliner&, index: i64, out: u8[>..<]&) -> bool {
+    let function = module.functions[index];
+    let code = text(module, function.body);
+    let first_copy = squid_direct_relocations::copyCount();
+    var at: i64 = 0;
+    let declared, valid = skipLocals(code, at);
+    if !valid { return false; }
+    let first = at;
+    s.caller = index;
+    s.base = module.signatures[function.signature].params.len as! u32 + declared;
+    s.added.clear();
+    s.busy.clear();
+    s.code.clear();
+    s.moves.clear();
+    var reads = Reads {};
+    var done = first;
+    while at < code.len {
+        let start = at;
+        let opcode = code[at];
+        at += 1;
+        if opcode == OP_local_get {
+            let local, valid_local = codeU32(code, at);
+            addRead(reads, local, start);
+            continue;
+        }
+        if opcode == OP_call {
+            let called, valid_call = codeU32(code, at);
+            let has_room = s.code.len - (done - first) < code.len / 2 + grown_limit && s.code.len < body_limit;
+            let small = if has_room { findSmall(module, s, called) } else { -1 };
+            if small >= 0 {
+                let wanted = s.small[small].params as i64;
+                let given = if reads.count < wanted { reads.count } else { wanted };
+                let end = if given == 0 { start } else { reads.starts[reads.count - given] };
+                raw(s.code, code[done..end]);
+                s.enough = s.code.len + copied_limit;
+                copySmall(module, s, small, reads, given, 1);
+                done = at;
+                s.moves.push(squid_direct_relocations::Move { from: at, shift: s.code.len - at });
+            }
+        } else if !skipCodeOperand(code, at, opcode) {
+            squid_direct_relocations::dropCopies(first_copy);
+            return false;
+        }
+        reads.count = 0;
+    }
+    if done == first || s.base + s.added.len > 50000 {
+        squid_direct_relocations::dropCopies(first_copy);
+        return false;
+    }
+    raw(s.code, code[done..code.len]);
+    // The locals come first, in groups of one type.
+    var head: i64 = 0;
+    let groups, valid_groups = codeU32(code, head);
+    var added_groups: u32 = 0;
+    for kind, i in s.added {
+        if i == 0 || kind != s.added[i - 1] { added_groups += 1; }
+    }
+    var header: u8[>..<] = [];
+    uleb(header, groups + added_groups);
+    raw(header, code[head..first]);
+    var run: i64 = 0;
+    for kind, i in s.added {
+        run += 1;
+        if i + 1 == s.added.len || kind != s.added[i + 1] {
+            uleb(header, run as! u64);
+            byte(header, kind);
+            run = 0;
+        }
+    }
+    uleb(out, (header.len + s.code.len) as! u64);
+    let position = out.len;
+    squid_direct_relocations::moveOperands(squid_direct_relocations::Move {  from: first, shift: header.len - first });
+    for move in s.moves { squid_direct_relocations::moveOperands(squid_direct_relocations::Move {  from: move.from, shift: move.shift + header.len }); }
+    squid_direct_relocations::placeCopies(first_copy, position + header.len);
+    squid_direct_relocations::linkBody(function.body.start, position);
+    raw(out, header[..]);
+    raw(out, s.code[..]);
+    return true;
+}
+
 // Appends the whole module to `out`.
 fn assemble(module: const Module&, out: u8[>..<]&) {
     var payload: u8[>..<] = [];
@@ -878,34 +1244,36 @@ fn assemble(module: const Module&, out: u8[>..<]&) {
         for function in module.table { uleb(payload, function); }
         section(out, 9, payload);
     }
-    // 10: code — stream bodies directly into `out` (avoids double-copying multi-MB code sections).
-    if module.memory64 {
-        uleb(payload, module.functions.len as! u64);
-        var body_buf: u8[>..<] = [];
-        for function in module.functions {
+    // 10: code
+    uleb(payload, module.functions.len as! u64);
+    var inliner = Inliner {};
+    inliner.small.resize(module.functions.len, SmallFunction {});
+    // What the host calls only prepares and cleans up. A call more does not count there.
+    var exported: bool[>..<] = [];
+    exported.resize(module.functions.len, false);
+    for item in module.exports {
+        if item.kind == EXPORT_function && item.index >= module.imports.len { exported[item.index - module.imports.len] = true; }
+    }
+    squid_direct_relocations::beginCode();
+    var body_buf: u8[>..<] = [];
+    for function, index in module.functions {
+        if module.memory64 {
+            // Memory instructions change here, so that no operand stays where it was.
             body_buf.clear();
             let param_count = module.signatures[function.signature].params.len as! u32;
             upgradeBodyToMemory64(text(module, function.body), param_count, body_buf);
             uleb(payload, body_buf.len as! u64);
             raw(payload, body_buf[..]);
+            continue;
         }
-        section(out, 10, payload);
-    } else {
-        var code_size: i64 = ulebLen(module.functions.len as! u64);
-        for function in module.functions {
-            code_size += ulebLen(function.body.len as! u64) + function.body.len;
-        }
-        byte(out, 10);
-        uleb(out, code_size as! u64);
-        let code_start = out.len;
-        uleb(out, module.functions.len as! u64);
-        for function in module.functions {
-            uleb(out, function.body.len as! u64);
-            squid_direct_relocations::linkBody(function.body.start, out.len - code_start);
-            raw(out, text(module, function.body));
-        }
-        squid_direct_relocations::finishCode(code_start);
+        if !exported[index] && inlineBody(module, inliner, index, payload) { continue; }
+        uleb(payload, function.body.len as! u64);
+        squid_direct_relocations::linkBody(function.body.start, payload.len);
+        raw(payload, text(module, function.body));
     }
+    let code_size = payload.len;
+    section(out, 10, payload);
+    if !module.memory64 { squid_direct_relocations::finishCode(out.len - code_size); }
     // 11: data
     if module.data_segments.len != 0 {
         var seg_count: u64 = 0;

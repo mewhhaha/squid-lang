@@ -4702,9 +4702,13 @@ recursive fn adapterBody(g: Generator&, f: Fn&, instance_id: u32, captures: Vals
                 if tagOf(g, payload) == wasmty::Tag.record {
                     let declared, error = declaredRecord(g, f, tm, argument, payload, constructor.payload);
                     if error != Error.none { return neverVal(), error; }
+                    let checked = checkInvariants(g, f, result, constructor.tag, declared, 0);
+                    if checked != Error.none { return neverVal(), checked; }
                     return wrapVariant(g, f, result, constructor.tag, declared, 0);
                 }
             }
+            let checked = checkInvariants(g, f, result, constructor.tag, argument, 0);
+            if checked != Error.none { return neverVal(), checked; }
             return wrapVariant(g, f, result, constructor.tag, argument, 0);
         },
         _ => { abort("adapter of another instance kind"); },

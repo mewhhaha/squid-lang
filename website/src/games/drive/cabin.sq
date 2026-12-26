@@ -1,0 +1,202 @@
+// Millimetres from the driver's eye, right, up and forward. The wheel has
+// its own origin at the steering shaft. cabin.vert turns it before tilting it.
+import { Vec3 } from "std/vector"
+import * as driver from "./driver"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, Stuff, block, box, corner, rod, stuff, weave } from "./shape"
+
+const rubber = stuff 0x262629 0.61 0.0 0 0.0
+const plastic = stuff 0x38393a 0.42 0.0 0 0.0
+const metal = stuff 0xb9b5ad 0.32 0.9 0 0.0
+const alloy = stuff 0x555559 0.31 0.72 0 0.0
+const fabric = stuff 0x292928 0.81 0.0 1 0.0
+const carbon = stuff 0x343538 0.26 0.3 2 0.0
+const grip = stuff 0x2b2b30 0.72 0.0 3 0.0
+const orange = stuff 0xff5d10 0.41 0.0 0 0.0
+const cage = stuff 0x353942 0.24 0.38 0 0.0
+const dark = stuff 0x07080a 0.95 0.0 0 0.0
+
+// Rounded instrument housings. Sweep the rounded rectangle from back
+// to front, rolling the last few millimetres over into the flat face.
+func casing (out: own Shape) -> (p: Vec3) -> (w: F32) -> (h: F32) -> (radius: F32) -> (depth: F32) -> (made: Stuff): Shape =>
+  let start = out.count
+  let bevel = min 3.0 (radius * 0.55)
+  for i in 0u32..5u32:
+    let (a, b) = sin_cos (U32.to_f32 (max 1 i - 1) * 0.5235988)
+    let z = if i == 0 then depth else bevel * (1.0 - a)
+    let r = radius - bevel * (1.0 - b)
+    for j in 0u32..29u32:
+      let k = j % 28
+      let (s, c) = sin_cos ((U32.to_f32 (k / 7) + U32.to_f32 (k % 7) / 6.0) * 1.5707963)
+      let x = if k < 7 or k >= 21 then w - radius else radius - w
+      let y = if k < 14 then h - radius else radius - h
+      let v = p + vec (x + c * r) (y + s * r) z
+      out := corner self v (vec (c * b) (s * b) (0.0 - a)) 0.0 0.0 made
+  out := weave self start 5 29 false
+  let centre = out.count
+  out := corner self p (vec 0.0 0.0 (-1.0)) 0.0 0.0 made
+  for i in 0u32..28u32:
+    out := shape.triangle self centre (start + 117 + i) (start + 116 + i)
+  return out
+
+func screw (out: own Shape) -> (p: Vec3) -> (r: F32): Shape =>
+  let end = p - vec 0.0 0.0 1.4
+  out := rod self p end r (r * 0.76) 14 metal
+  out := rod self end (end - vec 0.0 0.0 0.1) (r * 0.76) 0.0 14 alloy
+  return rod out (end - vec 0.0 0.0 0.2) (end - vec 0.0 0.0 0.3) (r * 0.46) 0.0 6 dark
+
+func display (out: own Shape) -> (p: Vec3) -> (w: F32) -> (kind: U32): Shape =>
+  let h = w * 0.5
+  out := casing self p (w + 17.0) (h + 14.0) 13.0 44.0 rubber
+  out := casing self (p - vec 0.0 0.0 1.0) (w + 5.0) (h + 5.0) 5.0 1.0 alloy
+  let r = vec w 0.0 0.0
+  let u = vec 0.0 h 0.0
+  let mid = p - vec 0.0 0.0 1.5
+  let glass = stuff 0x0b1014 0.13 0.0 kind 0.0
+  let n = vec 0.0 0.0 (-1.0)
+  out := corner self (mid - r - u) n 0.0 0.0 glass
+  out := corner self (mid + r - u) n 1.0 0.0 glass
+  out := corner self (mid + r + u) n 1.0 1.0 glass
+  out := corner self (mid - r + u) n 0.0 1.0 glass
+  out := shape.weave_card self
+  for side in #[-1.0, 1.0]:
+    for high in #[-1.0, 1.0]:
+      out := screw self (p + vec ((w + 10.0) * side) ((h + 6.0) * high) 0.0) 3.6
+  return out
+
+func vent (out: own Shape) -> (x: F32): Shape =>
+  let p = vec x (-308.0) 696.0
+  out := casing self p 72.0 50.0 11.0 52.0 alloy
+  out := casing self (p - vec 0.0 0.0 1.0) 68.0 46.0 9.0 2.0 dark
+  for i in 0u32..7u32:
+    let y = U32.to_f32 i * 11.8 - 35.4
+    out := box self (p + vec 0.0 y (-6.0)) (vec 63.0 0.0 0.0) (vec 0.0 1.2 (-0.6)) (vec 0.0 2.5 4.0) plastic
+  out := casing self (p - vec 0.0 0.0 19.0) 17.0 5.0 3.0 9.0 plastic
+  return block out (p - vec 0.0 0.0 20.0) 13.0 1.2 1.0 metal
+
+pub func fascia (_: Unit): Shape =>
+  let out = shape.blank ()
+  // The padded brow rolls over the front of the dash and rises above the clocks.
+  let start = out.count
+  for i in 0u32..161u32:
+    let x = U32.to_f32 i * 14.0 - 980.0
+    let rise = (func (v: F32): F32 => 76.0 * (1.0 - smoothstep 114.0 255.0 (abs (v - 88.0))))
+    let slope = (rise (x - 1.0) - rise (x + 1.0)) * 0.5
+    for j in 0u32..15u32:
+      let (s,c) = sin_cos (U32.to_f32 j / 14.0 * 1.65)
+      let y = -259.0 + rise x + c * 44.0
+      let z = 756.0 - s * 48.0 + (1.0 - smoothstep 0.0 1.0 (U32.to_f32 j)) * 255.0
+      out := corner self (vec x y z) (vec slope c (0.0 - s)) x (U32.to_f32 j) fabric
+  out := weave self start 161 15 true
+  out := block self (vec 0.0 (-405.0) 804.0) 1300.0 158.0 70.0 carbon
+  out := block self (vec 0.0 (-262.0) 726.0) 1250.0 4.0 10.0 alloy
+  out := block self (vec 0.0 (-271.0) 728.0) 1250.0 1.3 7.0 metal
+  out := vent self 419.0
+  out := vent self (-602.0)
+  out := vent self (-763.0)
+  // Roll cage, padded A pillars and windscreen seals.
+  for side in #[-1.0, 1.0]:
+    let centre = if side > 0.0 then -296.0 else -195.0
+    let base = vec (centre + side * 926.0) (-485.0) 842.0
+    let roof = vec (centre + side * 647.0) 475.0 786.0
+    out := rod self base roof 67.0 46.0 24 rubber
+    let offset = vec (side * (-12.0)) 0.0 (-89.0)
+    out := rod self (base + offset) (roof + offset) 32.0 32.0 28 cage
+    for height in #[0.38, 0.75]:
+      let at = base + offset + (roof - base) * height
+      let length = (roof - base).normalized * 13.0
+      out := rod self (at - length) (at + length) 35.0 35.0 24 alloy
+      out := screw self (at - vec 0.0 0.0 35.0) 5.0
+  return out
+
+// A rolled rim around each independent acrylic dial cover. Sample the
+// printed scales in the same coordinates as the flat panel underneath.
+func clock (out: own Shape) -> (side: F32): Shape =>
+  let centre = vec (88.0 + side * 63.33594) (-223.10938) 685.5
+  let rim = #[
+    (56.2,0.8,1.0,0.0), (56.2,-4.8,1.0,-0.1), (55.9,-6.8,0.8,-0.6),
+    (54.5,-7.7,0.4,-1.0), (53.5,-7.9,0.0,-1.0), (52.1,-7.1,-0.6,-0.85),
+    (51.7,-6.4,-1.0,-0.1), (51.4,0.4,-1.0,0.0),
+  ]
+  let start = out.count
+  for i in 0..rim.length:
+    let (r,z,x,y) = rim[i]
+    let finish = if i == 3 or i == 4 then metal else if i > 5 then dark else alloy
+    for j in 0u32..65u32:
+      let (s,c) = sin_cos (U32.to_f32 j * 0.09817477)
+      out := corner self (centre + vec (c * r) (s * r) z) (vec (c * x) (s * x) y) 0.0 0.0 finish
+  out := weave self start rim.length 65 false
+  let glass = stuff 0x111215 0.10 0.0 4 1.0
+  let first = out.count
+  for i in 0u32..6u32:
+    let t = U32.to_f32 i * 0.2
+    for j in 0u32..65u32:
+      let (s,c) = sin_cos (U32.to_f32 j * 0.09817477)
+      let v = centre + vec (c * 51.95 * t) (s * 51.95 * t) (t * t * 3.9 - 5.65)
+      let n = vec (c * t * 0.15) (s * t * 0.15) (-1.0)
+      let u = (v.x - 88.0) / 242.0 + 0.5
+      let h = (v.y + 225.0) / 121.0 + 0.5
+      out := corner self v n u h glass
+  return weave out first 6 65 true
+
+// Recessed driver instruments, shift lights and co-driver trip computer.
+pub func panel (_: Unit): Shape =>
+  let out = shape.blank ()
+  out := display self (vec 88.0 (-225.0) 687.0) 121.0 4
+  out := clock self (-1.0)
+  out := clock self 1.0
+  for i in 0u32..14u32:
+    let x = 88.0 + (U32.to_f32 i - 6.5) * 11.0
+    let led = stuff 0xffffff 0.2 0.0 6 (U32.to_f32 i / 13.0)
+    out := rod self (vec x (-158.0) 686.0) (vec x (-158.0) 683.0) 3.5 0.0 12 led
+  out := display self (vec (-358.0) (-236.0) 656.0) 120.0 5
+  out := casing self (vec (-358.0) (-236.0) 679.0) 148.0 83.0 21.0 72.0 carbon
+  // Rubber switches with machined collars and a recessed centre.
+  out := casing self (vec (-157.0) (-284.0) 674.0) 35.0 82.0 8.0 71.0 carbon
+  for i in 0u32..3u32:
+    let p = vec (-157.0) (-233.0 - 51.0 * U32.to_f32 i) 673.0
+    out := rod self p (p - vec 0.0 0.0 4.0) 21.0 18.0 24 metal
+    out := rod self (p - vec 0.0 0.0 4.0) (p - vec 0.0 0.0 7.0) 18.0 15.0 24 rubber
+    out := rod self (p - vec 0.0 0.0 7.0) (p - vec 0.0 0.0 9.0) 15.0 0.0 24 dark
+    let tip = p + vec 0.0 (if i == 1 then -11.0 else 11.0) (-33.0)
+    out := rod self p tip 4.8 4.1 12 metal
+    out := rod self tip (tip - vec 0.0 0.0 1.0) 4.1 0.0 12 metal
+  for i in 0u32..6u32:
+    let x = -468.0 + 44.0 * U32.to_f32 i
+    out := casing self (vec x (-332.0) 644.0) 18.0 20.0 4.0 40.0 plastic
+    out := block self (vec x (-322.0) 643.0) 7.0 1.4 1.0 (if i == 0 then orange else alloy)
+  return out
+
+pub func wheel (_: Unit): Shape =>
+  let out = shape.blank ()
+  // Elliptical grip with a palm swell on each side and a centre tape.
+  for i in 0u32..160u32:
+    let tape = i == 0 or i == 159
+    let made = if tape then orange else grip
+    let start = out.count
+    for k in i..i + 2:
+      let a = U32.to_f32 k * 6.2831853 / 160.0
+      let (s,c) = sin_cos a
+      let palm = 1.0 - smoothstep 0.04 0.26 (abs (c - 0.3))
+      for j in 0u32..25u32:
+        let b = U32.to_f32 j * 6.2831853 / 24.0
+        let (u,v) = sin_cos b
+        let r = 175.0 + (18.5 + palm * 5.0) * v - palm * 3.0
+        out := corner self (vec (r * s) (r * c) (u * 21.0)) (vec (s * v) (c * v) u) a b made
+    out := weave self start 2 25 false
+  for side in #[-1.0, 1.0]:
+    let along = vec (side * 71.0) 18.0 (-7.0)
+    let across = vec (-4.0 * side) 18.0 0.0
+    out := box self (vec (side * 99.0) 23.0 6.0) along across (vec 0.0 0.0 4.0) alloy
+    out := casing self (vec (side * 132.0) 32.0 (-5.0)) 21.0 27.0 10.0 15.0 rubber
+    out := casing self (vec (side * 132.0) 40.0 (-10.0)) 11.0 11.0 10.0 5.0 (if side > 0.0 then orange else plastic)
+    out := screw self (vec (side * 132.0) 16.0 (-5.0)) 3.8
+  out := rod self (vec 0.0 0.0 9.0) (vec 0.0 0.0 (-8.0)) 56.0 51.0 48 alloy
+  out := rod self (vec 0.0 0.0 (-8.0)) (vec 0.0 0.0 (-9.0)) 51.0 0.0 48 carbon
+  out := rod self (vec 0.0 0.0 (-9.0)) (vec 0.0 0.0 (-14.0)) 31.0 28.0 32 rubber
+  out := rod self (vec 0.0 0.0 (-14.0)) (vec 0.0 0.0 (-16.0)) 28.0 0.0 32 (stuff 0x141519 0.33 0.0 7 0.0)
+  for i in 0u32..6u32:
+    let (s,c) = sin_cos (U32.to_f32 i * 1.04719755)
+    out := screw self (vec (s * 41.0) (c * 41.0) (-9.0)) 5.0
+  return driver.hands out

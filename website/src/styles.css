@@ -1143,6 +1143,164 @@
     }
   }
 
+  /* The rally has a changing set of controls and two steering arrows.
+     Leave the whole windscreen visible when a phone is held upright. */
+  .road-loading {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 0.8rem;
+    color: #fff;
+    background: rgb(9 14 19 / 73%);
+    font-size: clamp(0.85rem, 2vw, 1.15rem);
+  }
+
+  .road-loading progress {
+    width: min(52vw, 16rem);
+    height: 0.5rem;
+    accent-color: #ffbc26;
+  }
+
+  .road-sr {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .game[data-road]:fullscreen {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .game[data-road]:fullscreen .game-stage {
+    height: min(100svh, 76vw);
+    width: min(100%, 235svh);
+  }
+
+  @media (pointer: coarse) {
+    .game[data-road] .pad {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 0.36rem;
+      width: min(100%, 54rem);
+      margin-inline: auto;
+    }
+
+    .game[data-road] :is(.pad-move, .pad-act) {
+      display: contents;
+    }
+
+    .game[data-road] .pad button {
+      grid-area: auto;
+      min-height: 2.85rem;
+      min-width: 0;
+      padding-inline: 0.05rem;
+      border-radius: 0.6rem;
+      font-size: clamp(0.74rem, 3.2vw, 1rem);
+      background: #13171d;
+      border: 1px solid #52565a;
+    }
+
+    .game[data-road] .pad :is([data-button="1"], [data-button="2"]) {
+      font-size: 1.5rem;
+    }
+
+    .game[data-road] .pad [data-button="64"] {
+      grid-column: span 2;
+    }
+
+    .game[data-road] .pad :is([data-button="64"], [data-button="4"]) {
+      background: #ffbc26;
+      color: #101316;
+      font-weight: 850;
+    }
+
+    .game[data-road="race"] .pad {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+    }
+
+    .game[data-road="race"] .pad[data-shift="manual"] {
+      grid-template-columns: repeat(16, minmax(0, 1fr));
+    }
+
+    .game[data-road="race"] .pad button {
+      grid-column: span 2;
+    }
+
+    .game[data-road="race"] .pad [data-button="16"] {
+      grid-column: span 4;
+      order: 1;
+    }
+
+    .game[data-road="race"]
+      .pad
+      :is([data-button="1"], [data-button="2"], [data-button="8"], [data-button="4"]) {
+      order: 2;
+      grid-column: span 3;
+      min-height: 3.6rem;
+      border-color: #a7a9ab;
+    }
+
+    .game[data-road="race"]
+      .pad[data-shift="manual"]
+      :is([data-button="1"], [data-button="2"], [data-button="8"], [data-button="4"]) {
+      grid-column: span 4;
+    }
+
+    .game[data-road="race"] .pad :is([data-button="262144"], [data-button="524288"]) {
+      font-size: 1.35rem;
+      color: #ffbc26;
+    }
+
+    .game[data-road="race"] .pad [data-button="4"] {
+      order: 3;
+    }
+
+    .game[data-road] .pad button:active {
+      background: #faf4df;
+      color: #040304;
+    }
+
+    .game[data-road]:fullscreen .pad {
+      position: static;
+      flex-shrink: 0;
+      padding: 0.35rem max(0.55rem, env(safe-area-inset-right))
+        max(0.35rem, env(safe-area-inset-bottom)) max(0.55rem, env(safe-area-inset-left));
+    }
+
+    .game[data-road]:fullscreen .game-stage {
+      flex-shrink: 1;
+      min-height: 0;
+      width: min(100%, calc((100svh - 3.55rem) * 2.35));
+    }
+  }
+
+  @media (pointer: coarse) and (min-width: 35rem) and (orientation: landscape) {
+    .game[data-road="race"] .pad {
+      grid-template-columns: 1.4fr 1.4fr repeat(4, 1fr) 1.1fr 1.4fr 1.4fr;
+    }
+
+    .game[data-road="race"] .pad[data-shift="manual"] {
+      grid-template-columns: 1.4fr 1.4fr repeat(6, minmax(0, 1fr)) 1.1fr 1.4fr 1.4fr;
+    }
+
+    .game[data-road="race"] .pad[data-shift="manual"] button[data-button],
+    .game[data-road="race"] .pad button[data-button] {
+      grid-column: auto;
+      min-height: 2.85rem;
+    }
+
+    .game[data-road="race"] .pad :is([data-button="1"], [data-button="2"]) {
+      order: -1;
+    }
+  }
+
   .fineprint {
     max-width: 48rem;
     margin-top: clamp(3rem, 7vw, 6rem);

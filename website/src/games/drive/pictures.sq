@@ -79,13 +79,13 @@ func relief (side: U32) -> (heights: #[F32]) -> (tones: #[F32]) -> (steep: F32):
 
 // Tarmac: two sizes of stone pressed into tar.
 pub func tarmac (_: Unit): Picture =>
-  let side = 512u32
+  let side = 256u32
   let heights: #[F32] = Array.with_capacity (side * side)
   let tones: #[F32] = Array.with_capacity (side * side)
   for y in 0..side:
     for x in 0..side:
-      let u = U32.to_f32 x / 512.0
-      let v = U32.to_f32 y / 512.0
+      let u = U32.to_f32 x / U32.to_f32 side
+      let v = U32.to_f32 y / U32.to_f32 side
       let big = stone (u * 74.0) (v * 74.0) 74 1
       let small = stone (u * 150.0) (v * 150.0) 150 2
       let a = smoothstep 0.02 0.34 (big.next - big.near) * (0.62 + 0.38 * U32.to_f32 (big.name >> 24) / 255.0)
@@ -98,13 +98,13 @@ pub func tarmac (_: Unit): Picture =>
 
 // Earth, roots and short grass.
 pub func soil (_: Unit): Picture =>
-  let side = 512u32
+  let side = 256u32
   let heights: #[F32] = Array.with_capacity (side * side)
   let tones: #[F32] = Array.with_capacity (side * side)
   for y in 0..side:
     for x in 0..side:
-      let u = U32.to_f32 x / 512.0
-      let v = U32.to_f32 y / 512.0
+      let u = U32.to_f32 x / U32.to_f32 side
+      let v = U32.to_f32 y / U32.to_f32 side
       let warp = layers (u * 8.0) (v * 8.0) 8 3 31
       let rough = layers (u * 9.0 + warp * 0.7) (v * 9.0 + warp * 0.7) 9 6 40
       let clump = stone (u * 38.0) (v * 38.0) 38 5
@@ -136,62 +136,7 @@ pub func specks (_: Unit): Picture =>
       words := self.push (a | (b << 8) | 0xff000000)
   return $Picture { wide: 256, high: 256, words }
 
-func needle (ink: own #[F32]) -> (x: F32) -> (y: F32) -> (dx: F32) -> (dy: F32) -> (long: F32) -> (thick: F32): #[F32] =>
-  let steps = F32.to_u32 (long * 1.6) + 1
-  for n in 0..steps:
-    let t = U32.to_f32 n / U32.to_f32 steps * long
-    let px = x + dx * t
-    let py = y + dy * t
-    let r = thick * (1.0 - 0.5 * t / long)
-    let x0 = F32.to_u32 (max 0.0 (px - r - 1.0))
-    let y0 = F32.to_u32 (max 0.0 (py - r - 1.0))
-    for j in 0u32..5u32:
-      for i in 0u32..5u32:
-        let qx = x0 + i
-        let qy = y0 + j
-        if qx < 256 and qy < 256:
-          let ox = U32.to_f32 qx - px
-          let oy = U32.to_f32 qy - py
-          let a = clamp 0.0 1.0 (r + 0.6 - sqrt (ox * ox + oy * oy))
-          let p = qy * 256 + qx
-          if p < ink.length:
-            ink[p] := max self a
-  return ink
-
-// A branch of a fir, stem at the left, seen from above.
-pub func twig (_: Unit): Picture =>
-  let ink: #[F32] = Array.create 65536 0.0
-  let shoot = (func (ink: own #[F32]) -> (x: F32) -> (y: F32) -> (dx: F32) -> (dy: F32) -> (long: F32) -> (seed: U32): #[F32] =>
-    ink := needle self x y dx dy long 1.5
-    let count = F32.to_u32 (long / 2.1)
-    for n in 0..count:
-      let t = U32.to_f32 n / U32.to_f32 count
-      let way = if (n & 1) == 0 then 1.0 else -1.0
-      let lean = 0.62 + 0.25 * chance n seed
-      let nx = dx * lean - dy * way * (1.25 - lean)
-      let ny = dy * lean + dx * way * (1.25 - lean)
-      let size = 13.0 * (0.75 + 0.5 * chance n (seed + 7)) * (1.0 - 0.45 * t)
-      ink := needle self (x + dx * long * t) (y + dy * long * t) nx ny size 0.95
-    return ink)
-  ink := shoot self 2.0 128.0 1.0 0.0 246.0 3
-  for n in 0u32..22u32:
-    let t = U32.to_f32 n / 22.0
-    let way = if (n & 1) == 0 then 1.0 else -1.0
-    let long = (112.0 * (1.0 - t) + 14.0) * smoothstep (-0.12) 0.22 t * (0.85 + 0.3 * chance n 5)
-    let lean = 0.66 + 0.16 * chance n 6
-    ink := shoot self (6.0 + t * 226.0) 128.0 lean (way * sqrt (1.0 - lean * lean)) long (n + 20)
-  let words: #[U32] = Array.with_capacity 65536
-  for i in 0..ink.length:
-    let x = i & 255
-    let y = i >> 8
-    let shade = ring (U32.to_f32 x / 9.0) (U32.to_f32 y / 9.0) 64 77
-    words := self.push (rgba 0.5 (0.25 + 0.6 * shade * (0.5 + 0.5 * ink[i])) 0.2 ink[i])
-  return $Picture { wide: 256, high: 256, words }
-
-// --- Letters ---
-
-// Each letter is a few strokes on a grid of 5 by 7: two digits a point, a
-// space between strokes. They start at '-' and leave out what nobody writes.
+// The font is built out of strokes.
 func strokes (letter: U32): &[U8] => case letter of
   43 => &b"1333 2224"[..]
   45 => &b"1333"[..]
@@ -290,10 +235,10 @@ const boards: #[U32] = #[
 func slogan (row: U32): &[U8] => case row of
   0 => &b"SQUID LANG"[..]
   1 => &b"INK ENGINE"[..]
-  2 => &b"APEX INK GP"[..]
-  3 => &b"TENTACLE TYRES"[..]
+  2 => &b"APEX INK RALLY"[..]
+  3 => &b"NORTH PASS"[..]
   4 => &b"PEN"[..]
-  5 => &b"DEEP SEA OIL"[..]
+  5 => &b"FOREST STAGE"[..]
   6 => &b"GOOSE"[..]
   _ => &b"WTIME"[..]
 

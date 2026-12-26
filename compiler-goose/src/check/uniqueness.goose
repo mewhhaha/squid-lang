@@ -106,7 +106,7 @@ struct Value { fact: Fact = 0, origin: u32 = 0, exits: bool = false, shell_slot:
 // at `start` in the shared `carried` stack, plus the trail mark and outer-
 // weakening slice for non-carried locals aliased inside the loop body.
 struct LoopFrame { id: u32, start: i64, len: i64, trail_mark: i64 = 0, outer_start: i64 = 0, comptime_block: u32 = 0 }
-struct BlockFrame { id: u32, fact: Fact = 0xffffffff, broken: bool = false, weakened_site: u32 = 0, source: u32 = 0, around: i64 = 0 }
+struct BlockFrame { id: u32, fact: Fact = 0xffffffff, broken: bool = false, weakened_site: u32 = 0, around: i64 = 0, held: i64 = 0, source: u32 = 0, used: bool = false }
 // A `for x := in` loop over a part of `binding`, inside block `at`.
 struct PartUpdate { binding: u32, id: u32, at: i64 }
 // `rows[0] := value` while its value is visited, inside `at` blocks.
@@ -222,6 +222,8 @@ root struct Analyzer {
     returned: bool = false,
     ends_scope: bool = false,
     scope_root: u32 = 0,
+    // A block that is a statement, so nothing uses its value.
+    standalone: u32 = 0,
     // Names that a loop gives to a value which is read after the block around
     // the loop, such as `do:`.
     outside: bool[>..<] = [],
@@ -459,6 +461,7 @@ fn resetAnalyzer(a: Analyzer&) {
     a.born.clear();
     a.depth.clear();
     a.part_updates.clear();
+    a.standalone = 0;
     a.open_updates.clear();
     a.home.clear();
     a.dry = false;
@@ -1562,16 +1565,19 @@ fn loopsAround(self_: const Analyzer&, binding: u32) -> i64 {
     while inside != 0 && self_.loops[inside - 1].id != self_.born[binding] { inside -= 1; }
     return inside;
 }
-// Whether a block here is in the value of an update of `binding`. The update
-// changes one part after the block, and the outer name keeps the others.
-fn updatedAround(self_: const Analyzer&, binding: u32) -> bool {
-    for open in self_.open_updates { if open.binding == binding && open.at < self_.blocks.len { return true; } }
+// Whether block `at` is in the value of an update of `binding`, or in a call
+// after an argument that lends it. The update changes one part after the
+// block, and the outer name keeps the others. The call reads the argument
+// after the block.
+fn updatedAround(self_: const Analyzer&, binding: u32, at: i64) -> bool {
+    for open in self_.open_updates { if open.binding == binding && open.at <= at { return true; } }
+    if at >= 0 { for held in self_.arguments_held[..self_.blocks[at].held] { if held == binding { return true; } } }
     return false;
 }
 // Whether a value from before loop `id` is still read after it, under a name
 // outside a block that keeps its own scope.
 fn keptOutside(self_: const Analyzer&, binding: u32, id: u32) -> bool {
-    if updatedAround(self_, binding) { return true; }
+    if updatedAround(self_, binding, self_.blocks.len - 1) { return true; }
     var last: u32 = 0;
     let found .= self_.last_carries.get(carryKey(id, binding));
     if found { last = found; }
@@ -1596,10 +1602,13 @@ fn outsideScope(self_: Analyzer&, binding: u32, id: u32) -> bool {
 // after it. Only the reads after the innermost block count.
 fn partOutsideBlock(self_: Analyzer&, binding: u32, id: u32) -> bool {
     if !local(self_, binding) || self_.depth[binding] >= self_.blocks.len { return false; }
-    let at = self_.blocks.len - 1;
+    return keptAfterBlock(self_, binding, id, self_.blocks.len - 1);
+}
+// Whether anything reads `binding` after block `at`, which holds update `id`.
+fn keptAfterBlock(self_: Analyzer&, binding: u32, id: u32, at: i64) -> bool {
     if self_.dry { self_.part_updates.push(PartUpdate { binding: binding, id: id, at: at }); return false; }
     let last .= self_.last_carries.get(carryKey(id, binding));
-    return !last || loopsAround(self_, binding) < self_.blocks[at].around || updatedAround(self_, binding);
+    return !last || loopsAround(self_, binding) < self_.blocks[at].around || updatedAround(self_, binding, at);
 }
 fn endPartUpdates(self_: Analyzer&) {
     if !self_.dry { return; }
@@ -1611,19 +1620,15 @@ fn endPartUpdates(self_: Analyzer&) {
     }
     self_.part_updates.resize(kept);
 }
-// Whether update `id` changes an array that a name outside the block around
-// it, such as a `do:`, still stands for.
-fn updatesOutside(self_: Analyzer&, binding: u32, id: u32, successor: u32) -> bool {
+// Whether update `id` changes an array that a name outside a block still
+// stands for, when something uses the value of that block, as in `let x = do:`.
+// A block that is a statement of its own may do that.
+fn updatesOutside(self_: Analyzer&, binding: u32, id: u32) -> bool {
     if !local(self_, binding) || withCellSlot(self_, binding) >= 0 { return false; }
-    if successor == 0 { return partOutsideBlock(self_, binding, id); }
-    if self_.dry { return false; }
-    // Next to where the name is made, or in the function's own body, no other
-    // name has the value. `r.b` after `r.a := x` may still read the old `r`.
-    let around = self_.blocks.len;
-    if around == 0 || self_.depth[binding] >= around { return false; }
-    let innermost = self_.blocks[around - 1].id;
-    if innermost != self_.scope_root && self_.function_roots.len != 0 && innermost == self_.function_roots[self_.function_roots.len - 1] { return false; }
-    return keptOutside(self_, binding, id);
+    var at = self_.blocks.len - 1;
+    while at >= self_.depth[binding] && !self_.blocks[at].used { at -= 1; }
+    if at < self_.depth[binding] { return false; }
+    return keptAfterBlock(self_, binding, id, at);
 }
 // The fact that loop `id` starts with for a value from before it.
 fn incomingFact(self_: Analyzer&, carry: core::LoopCarry, id: u32) -> Fact {
@@ -7733,6 +7738,7 @@ recursive fn statements(self_: Analyzer&, m: const Module&, id: u32, stop_on_exi
             column = disjointColumnRead(self_, m, stmts[i..]);
             if column != 0 { self_.last_read[column] = true; }
         }
+        if m.node(child).tag == core::Tag.block_ { self_.standalone = child; }
         var value = Value { .. };
         if do_block && breaksBlock(m, child, id) {
             value = conditional(self_, m, child, true);
@@ -7779,7 +7785,7 @@ recursive fn block_(self_: Analyzer&, m: const Module&, id: u32, holder: u32, br
         self_.exempt_root = 0;
         self_.keeps_root = 0;
         self_.function_roots.push(id);
-        self_.blocks.push(BlockFrame { id: id, around: self_.loops.len, .. });
+        self_.blocks.push(BlockFrame { id: id, around: self_.loops.len, held: self_.arguments_held.len, used: id != self_.standalone, .. });
         let outer_scope = self_.scope_root;
         let outer_ends = self_.ends_scope;
         self_.scope_root = id;
@@ -7799,7 +7805,7 @@ recursive fn block_(self_: Analyzer&, m: const Module&, id: u32, holder: u32, br
     var source: u32 = 0;
     if holder != 0 || brief { source = collectionSource(m, id); }
     let mark = self_.briefs.len;
-    self_.blocks.push(BlockFrame { id: id, around: self_.loops.len, source: source, .. });
+    self_.blocks.push(BlockFrame { id: id, around: self_.loops.len, held: self_.arguments_held.len, source: source, used: id != self_.standalone && (self_.function_roots.len == 0 || id != self_.function_roots[self_.function_roots.len - 1]), .. });
     let exits = statements(self_, m, id);
     let frame = self_.blocks[self_.blocks.len - 1];
     self_.blocks.resize(self_.blocks.len - 1);
@@ -8079,7 +8085,7 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     let open_mark = self_.open_updates.len;
     if local(self_, root.origin) && (selectors.len != 0 || m.updatePath(id).len != 0) { self_.open_updates.push(OpenUpdate { binding: root.origin, at: self_.blocks.len }); }
     for step in selectors { if step.kind == core::UpdateKind.index { visitEscaping(self_, m, step.index); } }
-    let outside = updatesOutside(self_, root.origin, id, successor);
+    let outside = updatesOutside(self_, root.origin, id);
     // `self` in the value is the old leaf, which this update replaces: it
     // is unique when every array the path goes through is, and a value
     // read out of an array is only when the array is unique all the way
@@ -8110,7 +8116,6 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     }
     let value = visit(self_, m, info.value);
     self_.open_updates.resize(open_mark);
-    if self_.dry && successor != 0 && local(self_, root.origin) { self_.reads.push(root.origin); self_.reads.push(id + written); }
     checkStoredStream(self_, m, info.value, value);
     let replacement = taken(self_, m, info.value, value);
     var through_storage = false;
@@ -9520,7 +9525,7 @@ recursive fn comptimeForPass(self_: Analyzer&, m: const Module&, id: u32, carrie
     var exits = false;
     var fact: Fact = none;
     if builder {
-        self_.blocks.push(BlockFrame { id: n.b, around: self_.loops.len, .. });
+        self_.blocks.push(BlockFrame { id: n.b, around: self_.loops.len, held: self_.arguments_held.len, used: true, .. });
         exits = statements(self_, m, n.b);
         let body_frame = self_.blocks[self_.blocks.len - 1];
         self_.blocks.resize(self_.blocks.len - 1);
@@ -10668,7 +10673,7 @@ recursive fn forkNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     let outer_scope = self_.scope_root;
     let outer_ends = self_.ends_scope;
     self_.scope_root = block_id;
-    self_.blocks.push(BlockFrame { id: block_id, around: self_.loops.len, .. });
+    self_.blocks.push(BlockFrame { id: block_id, around: self_.loops.len, held: self_.arguments_held.len, .. });
     for at in 0..entry_count {
         let bind_node = m.node(children[at]);
         let inner = bind_node.a;

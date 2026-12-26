@@ -7,24 +7,14 @@ uniform float shade;
 
 layout(location = 0) out vec4 colour;
 
-vec3 film(vec3 c) {
-  // Stephen Hill's fit of the ACES curve.
-  c = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * c;
-  c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081);
-  return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
-}
 vec3 look(vec2 u) { return textureLod(bright, u, 0.0).rgb; }
 void main() {
   float scale = min(out_size.y / 720.0, out_size.x / 1050.0);
   vec2 p = (uv - vec2(0.5, 0.0)) * out_size / scale;
-  vec2 pivot = p - vec2(-42.0, 144.0);
-  float phase = eye.w * 0.64;
-  vec3 bead = vec3(0.0);
-  if (driver.x > 0.5) {
-    float wet = wiped(pivot, phase);
-    bead = drops(p / 36.0, eye.w, wet) + drops(p / 16.0 + 1.7, eye.w * 1.3, wet);
-  }
-  vec2 glass = uv + bead.xy * 0.64;
+  vec2 pane = vec2(p.x * seat, p.y);
+  vec4 bead = driver.x > 0.5 ? water_lens(pane) : vec4(0);
+  bead.x *= seat;
+  vec2 glass = clamp(uv - bead.xy * vec2(0.042,0.068),0.0,1.0);
   vec2 px = size.zw;
   vec2 mid = uv - 0.5;
   // Glass bends red and blue a little differently towards the edge.
@@ -45,32 +35,41 @@ void main() {
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.07);
   c = pow(max(c, 0.0), vec3(1.0 / 2.2));
   // Falling rain lengthens at speed and catches the low sun.
-  vec2 rain = p + vec2(p.y * 0.16, eye.w * 820.0);
-  vec2 cell = rain / vec2(9.0, 76.0);
-  float streak = edge(abs(fract(cell.x) - 0.5) * 9.0 - 0.35) * step(0.89, hash12(floor(cell)));
-  c += streak * (0.055 + driver.w * 0.001) * edge(abs(fract(cell.y) - 0.5) * 76.0 - 10.0);
+  vec2 vel = vec2(0.17,1.0) + (p-vec2(0,355)) * driver.w * 0.000050;
+  vec2 rain = vec2(p.x-p.y*vel.x, p.y) + vec2(eye.w * 14.0, eye.w * (713.0+driver.w*1.2));
+  vec2 cell = rain / vec2(12.0, 92.0);
+  float ice = hash12(floor(cell));
+  vec2 line = (fract(cell) - vec2(0.15+0.70*hash12(floor(cell)+13.0),0.5))*vec2(12,92);
+  float streak = edge(abs(line.x)-0.21) * smoothstep(0.77,1.0,ice);
+  c += streak * (0.094 + driver.w * 0.0016) * edge(abs(line.y)-6.0-9.0*ice);
   if (driver.x > 0.5) {
-    c *= 1.0 - 0.39 * bead.z;
-    c += vec3(0.97,0.98,1.0) * (max(0.0, bead.y - bead.x * 0.5) * 6.5 + 0.11 * bead.z);
-    vec2 blade = rotateBy(1.55 * cos(phase * 2.0 * PI)) * pivot;
-    float rubber = inset(blade - vec2(0.0, 320.0), vec2(4.5,232.0), 3.0);
-    float arm = inset(blade - vec2(5.5, 160.0), vec2(4.0,165.0), 3.0);
-    c = mix(c, vec3(0.036 + 0.14 * edge(abs(blade.x - 3.0) - 0.7)), edge(min(rubber, arm)));
-    float pillar = min(uv.x, 1.0 - uv.x) * out_size.x / scale - (p.y - 88.0) * 0.24;
-    if (pillar < 0.0) {
-      c = leather(p, 0.92 + 1.38 * exp(pillar * 0.038));
-      c *= 1.0 - 0.64 * edge(abs(pillar + 9.0) - 4.0);
-      c += vec3(0.20,0.07,0.31) * edge(abs(pillar + 56.0) - 17.0);
+    // Reflected sky at the lower lip and a dark rim on the upper side.
+    // Nearby lights refract into small highlights in the rain.
+    float scuttle = 1.0 - smoothstep(232.0,328.0,p.y);
+    c = mix(c,vec3(0.30,0.31,0.32),scuttle*0.10);
+    vec2 n = bead.xy;
+    float rim = dot(n,n);
+    float glint = max(0.0,1.0-2.6*length(n-vec2(-0.175,-0.61)));
+    float sky = smoothstep(0.18,0.72,-n.y+0.30*n.x);
+    c *= 1.0 - 0.22*bead.z - 0.35*rim - max(n.y,0.0)*0.28;
+    c += vec3(0.75,0.86,1.0) * (0.44*sky+0.52*glint*glint+0.045*bead.z);
+    if (bead.z > 0.0) {
+      // The opposite rim of a drop gathers a wide inverted view of
+      // the sky, brake lamps and nearby headlights. Keep the light's
+      // colour as the meniscus passes across it.
+      vec2 spread = vec2(0.18 * out_size.y / out_size.x, 0.18);
+      vec3 source = textureLod(glow_map, clamp(uv - n * spread,0.0,1.0), 0.0).rgb;
+      vec3 light = source * lens_open * mood.w;
+      c += (0.18*min(vec3(1.0),halo) + 0.58*light/(light+0.38)) * rim;
     }
-    vec2 m = vec2(p.x - 145.0, (uv.y - 1.0) * out_size.y / scale + 66.0);
-    float frame = inset(m, vec2(137.0, 37.0), 10.0);
-    if (abs(m.x) < 14.0 && m.y > 30.0) c = vec3(0.05);
-    if (frame < 8.0) {
-      vec3 back = textureLod(mirror, rear + across * m.x * 0.004 + vec3(0.0,m.y * 0.004,0.0), 0.0).rgb;
-      vec3 reflection = pow(film(back * mood.w * 1.6), vec3(0.455));
-      c = mix(vec3(0.047 + 0.12 * edge(abs(frame - 5.0) - 1.0)), reflection * vec3(0.86,0.95,1.0), edge(frame));
-    }
-    c = dashBoard(p,c);
+    vec3 clay = vec3(0.178,0.108,0.066) * (0.73 + 0.42*sky + 0.54*rim);
+    c = mix(c,clay,bead.w * (0.89 - 0.35*glint));
+    c = sweep(c,pane-vec2(-185.0,154.0),551.0);
+    c = sweep(c,pane-vec2(318.0,164.0),573.0);
+    float exposure = mood.w * mix(1.34,lens_open,0.64);
+    vec2 m = vec2(p.x + 242.0 * seat, (uv.y - 1.0) * out_size.y / scale + 66.0);
+    c = inside_mirror(c,m,exposure);
+    if (pane.x>448.0) c = wing_mirror(c,pane,exposure);
   }
   c += (hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0) - 0.5) * 0.016;
   colour = vec4(c * shade, 1.0);

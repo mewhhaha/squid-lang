@@ -517,9 +517,11 @@ that is never read inside that block is rejected with `dead_rebinding`. Rebind
 with `if`/`else` or a statement `case`, or assign the value of a `case`
 expression.
 
-Such a block cannot change an array from outside it either, in a loop or
-without one, while the outer name is still read after the block. The compiler
-reports `outer_update`. Build the array in the block and return it:
+Such a block cannot change an array from outside it either, while the outer
+name is still read after the block. The compiler reports `outer_update`. This
+holds for every change when something uses the value of the block, as in
+`let x = do:` or `f (do: ...)`, and for a loop in any such block. Build the
+array in the block and return it:
 
 ```squid
 func evens (limit: U32): #[U32] =>
@@ -532,7 +534,8 @@ func evens (limit: U32): #[U32] =>
 ```
 
 To add to an array that exists already, start with `@copy` of it inside the
-block, or leave out the `do:`.
+block, or leave out the `do:`. A block that is a statement of its own may
+change single elements of an outer array: `do: out[0] := 9`.
 
 The same holds for `region:`. Loops over a producer such as `xs.iter` or
 `(0..6).step 2` are not checked yet, and still change the outer value.
@@ -2770,6 +2773,40 @@ Use `squid check entry.sq --explain-proofs` to see which bound is missing.
 For example, when reading `values[i]`, the compiler can ask for
 `i < values.length`. If an update conflicts with a named borrow, the
 diagnostic can identify the binding that still holds it.
+
+**Facts that hold for every value of a type.** `@[invariant(...)]` states how
+the fields of a record relate, so that functions can index without testing it
+again:
+
+```squid
+@[invariant(cells.length == width * height)]
+type Board is data = $Board { width: U32, height: U32, cells: #[U32] }
+
+func cell (board: Board) -> (x: U32) -> (y: U32): U32 =>
+  if x < board.width and y < board.height: return board.cells[y * board.width + x]
+  return 0
+
+func resize (board: own Board) -> (width: U32) -> (height: U32): Board =>
+  let $Board { cells } = board
+  cells := #[0 | _ <- 0..width * height]
+  return $Board { width, height, cells }
+```
+
+A fact compares a field, or the `length` of an array field, with a constant,
+another field, or two of them combined with `+`, `-` or `*`. The fields must be
+`U8`, `U16`, `U32` or an `Index`. Join several facts with `and`. In a type with several
+constructors, write the attribute in front of the constructor it belongs to.
+
+The compiler relies on these facts, so it checks them whenever a value is built
+and whenever a field they name changes, also deep inside another record or an
+array. It leaves the check out where it can prove the fact. A value that breaks
+one stops the program, or the build if `#run` or constants make it. `flat.decode`
+gives `$Nothing` for words that break one.
+
+Two fields that depend on each other can't change one at a time: take the value
+apart and build it again, as `resize` does. Do the same to write at an index that
+only the fact proves. Changing the length of such an array in place, as in
+`@storage.pop board.cells`, is refused.
 
 The compiler treats the borrow as retained if you store it in a record,
 tuple or array, pass it to a function value, or carry an element that

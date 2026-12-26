@@ -2920,6 +2920,12 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             "let d = case n of\n    7 => do:\n      out[0] := 9\n      return out[0]\n    _ => 3u32\n  return d + out[0]",
             "let d = do:\n    case n of\n      7 => out[0] := 9\n      _ => out[0] := 8\n    return out.length\n  return d + out[0]",
             "let d = do:\n    r.a := self.push 1\n    return r.a.length\n  return d + r.a.length",
+            "let d = region:\n    out[0] := 9\n    return 3u32\n  return d + out[0]",
+            "let d = do:\n    do:\n      out[0] := 9\n    return 3u32\n  return d + out[0]",
+            "do:\n    let d = do:\n      out[0] := 9\n      return 3u32\n    out[1] := d\n  return out[0]",
+            # The call reads its first argument after the block.
+            "let f = func (a: #[U32]) -> (k: U32): U32 => a.at 0 * 10 + k\n  return f out (do:\n    out[0] := 9\n    return 5u32)",
+            "let f = func (a: #[U32]) -> (k: U32): U32 => a.at 0 * 10 + k\n  return f out (do:\n    for i in 0..2:\n      out[i] := 9\n    return 5u32)",
             # The update around the block keeps the other parts of the outer array.
             "out[0] := do:\n    out[1] := 9\n    return 5\n  return out[0] * 10 + out[1]",
             "out[0] := do:\n    for i in 0..2:\n      out[i] := 9\n    return 5\n  return out[0] * 10 + out[1]",
@@ -2928,6 +2934,11 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
         ]:
             with self.subTest(body=body): self.compile(source.replace("BODY", body), "outer_update")
         for body, answer in [
+            # Nothing uses the value of a block that is a statement.
+            ("do:\n    out[0] := 9\n  return out[0]", "9"),
+            ("region:\n    let k = #[4u32]\n    out[0] := k[0]\n  return out[0]", "4"),
+            ("for i in 0..2:\n    do:\n      out[0] := self + 1\n  return out[0]", "3"),
+            ("let d = do:\n    region:\n      out[0] := 9\n    return out[0]\n  return d", "9"),
             # A new array in the record's place leaves the old one alone.
             ("let d = do:\n    r.a := #[5, 6]\n    r.b := self + 1\n    return r.a.length + r.b\n  return d * 10 + r.a.length", "51"),
             ("out := do:\n    for i in 0..2:\n      out := self.push i\n    return out.push 9\n  return out.length * 10 + out.at 0", "51"),

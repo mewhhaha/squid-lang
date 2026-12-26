@@ -23,7 +23,7 @@ const quotes: Record<GameId, { what: string; note: ReactNode }> = {
   },
   drive: {
     what: "catches a spin",
-    note: "Speed, steering and how fast the car turns make one correction, 240 times a second for each car.",
+    note: "With assists on, the driver corrects a slide about 240 times a second. Press T to take over.",
   },
   bunker: {
     what: "draws the first floor of the bunker as text",
@@ -148,11 +148,17 @@ function Examples() {
         </section>
 
         <p className="small fineprint">
-          Line counts include the drawing library the games share. Build times are the median of{" "}
-          <code>squid build</code> with Squid {numbers.squid} on a {numbers.cpu}; the planets were
-          measured on a {build.cpu.replace(/^AMD /, "")}. The games are tributes. Their code, art,
-          sounds and names are their own, and the makers of the originals had nothing to do with
-          them.
+          Line counts include the drawing library the games share. Each game shows the median of 15{" "}
+          <code>squid build</code> runs. We used Squid {numbers.squid} on a {numbers.cpu} by
+          default.{" "}
+          {games.map(({ id, name }) => {
+            const result: { squid?: string; cpu?: string; lines: number } = numbers.games[id];
+            return result.cpu
+              ? `${name} was measured with Squid ${result.squid} on a ${result.cpu}. `
+              : null;
+          })}
+          The planets were measured on a {build.cpu.replace(/^AMD /, "")}. The games are independent
+          tributes. Their makers have no affiliation with the makers of the originals.
         </p>
       </div>
       <InkEdge kind="drips" />

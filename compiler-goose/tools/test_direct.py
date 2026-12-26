@@ -24,7 +24,8 @@ flags lifting single-array capacity to 1 GiB - 1 / 256M elements and
 `r.open_array` automatic stack-to-heap spill), and on 23 December 2026 for
 `r.check` testing only the generation and for 4,096 owner directory entries,
 and on 24 December 2026 for `r.allocate` taking a free bank before it grows the
-last one (`runtime.expected` is 9405 bytes).
+last one, and on 25 December 2026 for small functions that go into their
+callers when the module is written (`runtime.expected` is 10253 bytes).
 The output must equal the record, and Goose must not warn.
 
 Usage: python3 compiler-goose/tools/test_direct.py [--goose EXE] [--stdlib DIR] [NAME ...]

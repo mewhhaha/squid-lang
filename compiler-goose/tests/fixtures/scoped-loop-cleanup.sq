@@ -96,8 +96,8 @@ io const checked_order = func (index: U32): Array U32 => return do:
   let rows: Array U32 = #[1]
   let trace: Array U32 = #[0]
   if @u32.lt index (@array.length rows):
+    trace[0] := 1
     rows[index] := do:
-      trace[0] := 1
       return 42
     return #[rows[0], trace[0]]
   return @panic "index out of bounds"

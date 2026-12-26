@@ -570,6 +570,18 @@ import scratch in `check/check_scheme_import.goose`. Re-recorded
 diffs across all 132 fixtures; only `effect_rows` (-13,378 total) and
 `type_nodes` (-17,178 total) strictly decreased on 121 fixtures.
 
+Stores of an owner in its place (25 December 2026) re-recorded the Wasm bytes
+of `direct/carried_owners.sq` (7482 -> 7493) and
+`direct/nested_updates_indexed.sq` (6220 -> 6242): an update of an array
+element lowers `escape_min_slot` only if it brings an owner that was not in
+that place before. All exit codes, diagnostics, and frontend counters are
+unchanged.
+
+Small functions in their callers (25 December 2026) re-recorded the Wasm bytes
+of all fixtures that build: at the end, `assemble` puts functions of at most 48
+bytes into their callers, except into what the host calls. All exit codes,
+diagnostics, and frontend counters are unchanged.
+
 Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """

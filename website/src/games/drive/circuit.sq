@@ -5,11 +5,11 @@
 import { Vec3 } from "std/vector"
 import { at } from "./bits"
 
-// Half the width of the tarmac, and how far out the barriers stand.
-pub const half: F32 = 6.2
-pub const fence: F32 = 11.4
+// Half the gravel width, then the line of banks and guardrails.
+pub const half: F32 = 3.65
+pub const fence: F32 = 5.65
 // How far out the strip of ground belongs to the road and not to the land.
-pub const verge: F32 = 16.0
+pub const verge: F32 = 12.0
 
 pub type Circuit is data = $Circuit {
   count: U32,
@@ -28,6 +28,7 @@ pub type Circuit is data = $Circuit {
   // Where the quick way round goes, to the left of the middle, and how fast.
   line: #[F32],
   pace: #[F32],
+  notes: #[Bend],
 }
 
 type Post is data = $Post { x: F32, z: F32, y: F32 }
@@ -35,39 +36,58 @@ type Post is data = $Post { x: F32, z: F32, y: F32 }
 @[inline] func post (x: F32) -> (z: F32) -> (y: F32): Post => $Post { x, z, y }
 
 func posts (_: Unit): #[Post] => #[
-  post (-400.0) (-250.0) 9.0,
-  post (-400.0) (-130.0) 7.0,
-  post (-400.0) 0.0 6.0,
-  post (-400.0) 130.0 7.0,
-  post (-385.0) 260.0 11.0,
-  post (-300.0) 365.0 17.0,
-  post (-175.0) 385.0 22.0,
-  post (-85.0) 310.0 24.0,
-  post (-85.0) 190.0 21.0,
-  post (-20.0) 100.0 19.0,
-  post 85.0 110.0 22.0,
-  post 150.0 200.0 29.0,
-  post 170.0 315.0 37.0,
-  post 255.0 405.0 44.0,
-  post 385.0 400.0 48.0,
-  post 475.0 300.0 47.0,
-  post 465.0 170.0 41.0,
-  post 390.0 65.0 36.0,
-  post 290.0 0.0 33.0,
-  post 225.0 (-85.0) 29.0,
-  post 265.0 (-185.0) 24.0,
-  post 365.0 (-235.0) 21.0,
-  post 440.0 (-300.0) 20.0,
-  post 445.0 (-375.0) 19.0,
-  post 385.0 (-405.0) 18.0,
-  post 300.0 (-385.0) 16.5,
-  post 185.0 (-415.0) 15.0,
-  post 75.0 (-365.0) 15.0,
-  post 15.0 (-250.0) 17.0,
-  post (-80.0) (-185.0) 18.0,
-  post (-185.0) (-235.0) 16.0,
-  post (-235.0) (-345.0) 13.0,
-  post (-335.0) (-375.0) 10.5,
+  post (-395.0) (-250.0) 12.0,
+  post (-395.0) (-150.0) 11.0,
+  post (-395.0) (-60.0) 10.0,
+  post (-395.0) 27.0 11.0,
+  post (-354.0) 74.0 14.0,
+  post (-359.0) 161.0 19.0,
+  post (-421.0) 211.0 22.0,
+  post (-404.0) 289.0 26.0,
+  post (-338.0) 365.0 31.0,
+  post (-234.0) 389.0 34.0,
+  post (-185.0) 323.0 31.0,
+  post (-197.0) 229.0 27.0,
+  post (-150.0) 193.0 23.0,
+  post (-92.0) 216.0 24.0,
+  post (-45.0) 164.0 22.0,
+  post (-76.0) 70.0 19.0,
+  post (-24.0) 17.0 17.0,
+  post 72.0 47.0 19.0,
+  post 112.0 131.0 25.0,
+  post 93.0 198.0 30.0,
+  post 139.0 292.0 35.0,
+  post 236.0 361.0 42.0,
+  post 357.0 385.0 49.0,
+  post 432.0 330.0 51.0,
+  post 448.0 249.0 50.0,
+  post 403.0 213.0 47.0,
+  post 323.0 228.0 42.0,
+  post 286.0 195.0 39.0,
+  post 296.0 143.0 38.0,
+  post 398.0 97.0 32.0,
+  post 417.0 28.0 30.0,
+  post 337.0 (-22.0) 27.0,
+  post 219.0 (-40.0) 24.0,
+  post 165.0 (-99.0) 18.0,
+  post 218.0 (-162.0) 15.0,
+  post 320.0 (-154.0) 12.0,
+  post 388.0 (-185.0) 9.0,
+  post 414.0 (-284.0) 8.0,
+  post 380.0 (-339.0) 11.0,
+  post 271.0 (-382.0) 18.0,
+  post 216.0 (-314.0) 20.0,
+  post 134.0 (-278.0) 17.0,
+  post 51.0 (-313.0) 16.0,
+  post 5.0 (-257.0) 19.0,
+  post 28.0 (-186.0) 24.0,
+  post (-10.0) (-149.0) 25.0,
+  post (-78.0) (-195.0) 23.0,
+  post (-173.0) (-218.0) 20.0,
+  post (-216.0) (-300.0) 16.0,
+  post (-262.0) (-383.0) 14.0,
+  post (-351.0) (-374.0) 14.0,
+  post (-395.0) (-321.0) 13.0,
 ]
 
 // A uniform cubic B-spline: it keeps clear of its posts, but its bends are smooth.
@@ -137,8 +157,9 @@ func tighten (x: #[F32]) -> (z: #[F32]) -> (ax: #[F32]) -> (az: #[F32]): #[F32] 
   return smooth fine 3 6
 
 // How hard the tyres can push sideways, in metres per second squared.
-pub const grip: F32 = 12.6
-const braking: F32 = 11.0
+// Leave some traction for braking while turning on the loose surface.
+const grip: F32 = 7.0
+const braking: F32 = 5.1
 
 func paced (x: #[F32]) -> (z: #[F32]) -> (ax: #[F32]) -> (az: #[F32]) -> (line: #[F32]) -> (step: F32): #[F32] =>
   let n = x.length
@@ -167,6 +188,51 @@ func paced (x: #[F32]) -> (z: #[F32]) -> (ax: #[F32]) -> (az: #[F32]) -> (line: 
     pace[i] := min self (sqrt (next * next + 2.0 * braking * step))
   return pace
 
+// A call marks the apex, not the turn-in point. Keep the strongest
+// curvature in each 56 m window so one hairpin gets one call.
+pub type Bend is data = $Bend { apex: F32, left: Bool, grade: U32 }
+
+// The map and the intercom must agree even at the seam in the circuit.
+// A finish nearer than the next corner takes precedence on the last lap.
+pub type Call is data = $Call { index: U32, metres: F32 }
+pub const notice: F32 = 163.0
+
+pub func upcoming (road: Circuit) -> (along: F32) -> (remaining: F32): Call =>
+  let next = $Call { index: road.notes.length, metres: max 0.0 remaining }
+  for i in 0..road.notes.length:
+    let ahead = wrap road.length (road.notes[i].apex - along)
+    if ahead < next.metres:
+      next := $Call { index: i, metres: ahead }
+  return next
+
+// Left 1–6, right 1–6. Allow extra time for the two tightest grades.
+// Use distance since the start as the bookmark so that backing up or
+// recovering a car never calls the same corner twice.
+pub func speak (road: Circuit) -> (next: Call) -> (forward: F32) -> (gone: F32) -> (spoken: F32): U32 =>
+  if next.index >= road.notes.length or forward < 1.5 or gone + next.metres < spoken + 3.0:
+    return 0
+  let note = road.notes[next.index]
+  let extra = if note.grade <= 2 then 0.7 else 0.0
+  let reach = min notice (32.0 + forward * (2.9 + extra))
+  if next.metres > reach or next.metres < 6.0:
+    return 0
+  return note.grade + (if note.left then 0 else 6)
+
+func pacenotes (bend: #[F32]) -> (step: F32): #[Bend] =>
+  let out: #[Bend] = #[]
+  for i in 0..bend.length:
+    let k = bend[i]
+    if abs k > 0.004:
+      let peak = true
+      for j in 1u32..15u32:
+        if at bend ((i + j) % bend.length) * k >= k * k or at bend ((i + bend.length - j) % bend.length) * k > k * k:
+          peak := false
+      if peak:
+        let r = 1.0 / abs k
+        let grade = if r < 31.0 then 1u32 else if r < 41.0 then 2u32 else if r < 54.0 then 3u32 else if r < 73.0 then 4u32 else if r < 99.0 then 5u32 else 6u32
+        out := self.push ($Bend { apex: U32.to_f32 i * step, left: k > 0.0, grade })
+  return out
+
 pub func survey (_: Unit): Circuit =>
   let posts = posts ()
   let around = U32.to_f32 posts.length
@@ -179,7 +245,8 @@ pub func survey (_: Unit): Circuit =>
     far[i] := far[i - 1] + (here - last).length
     last := here
   let length = far[fine]
-  let count = F32.to_u32 (length / 12.0) * 6
+  // Build whole 24-sample strips. The final seam is also driven over.
+  let count = F32.to_u32 (length / 48.0) * 24
   let step = length / U32.to_f32 count
   let x: #[F32] = Array.create count 0.0
   let y: #[F32] = Array.create count 0.0
@@ -215,7 +282,8 @@ pub func survey (_: Unit): Circuit =>
   let bank = #[clamp (-0.075) 0.075 (0.0 - k * 5.0) | k <- smooth raw 8 12]
   let line = tighten x z ahead_x ahead_z
   let pace = paced x z ahead_x ahead_z line step
-  return $Circuit { count, step, length, x, y, z, ahead_x, ahead_z, slope, bend, bank, line, pace }
+  let notes = pacenotes bend step
+  return $Circuit { count, step, length, x, y, z, ahead_x, ahead_z, slope, bend, bank, line, pace, notes }
 
 // --- Finding your way ---
 
@@ -272,28 +340,41 @@ pub func find (road: Circuit) -> (x: F32) -> (z: F32): Spot =>
 @[inline] pub func between (road: Circuit) -> (values: #[F32]) -> (spot: Spot): F32 =>
   return lerp (at values spot.index) (at values ((spot.index + 1) % road.count)) spot.part
 
-// Kerbs line both sides of the sharper bends.
-@[inline] pub func kerbed (bend: F32): F32 => smoothstep 0.0045 0.0075 (abs bend)
-
-// How high the ground beside the middle of the road is, compared with it.
-pub func profile (left: F32) -> (bank: F32) -> (bend: F32): F32 =>
+// A crowned logging road with shallow wheel ruts. The shoulders drain
+// into a ditch and the banks climb again beyond the guardrail.
+func profile (left: F32) -> (bank: F32) -> (phase: F32): F32 =>
   let side = abs left
-  let tarmac = min side half
-  let tilt = clamp (-8.0) 8.0 left * bank
-  let camber = 0.0 - tarmac * tarmac * 0.0011
-  let kerb = kerbed bend * 0.055 * smoothstep 0.0 0.25 (side - half) * (1.0 - smoothstep 0.95 1.15 (side - half))
-  let drop = 0.0 - 0.10 * smoothstep (half + 0.1) (half + 2.5) side
-  return tilt + camber + kerb + drop
+  let width = min side half
+  let tilt = clamp (-5.0) 5.0 left * bank
+  let crown = 0.0 - width * width * 0.0038
+  let rut = (1.0 - smoothstep 0.07 0.52 (abs (side - 0.72))) * (0.014 + 0.005 * sin (phase * 292.0))
+  let chop = sin (phase * 538.0 + left * 0.42) * 0.006 + sin (phase * 253.0 - left * 1.7) * 0.008
+  let ditch = 0.135 * smoothstep (half + 0.12) (half + 1.22) side
+  let bank_height = 1.7 + 1.20 * sin (phase * 28.0 + left * 0.11) + 0.95 * sin (phase * 12.0 - left * 0.21)
+  return tilt + crown + chop - rut - ditch + bank_height * smoothstep 4.65 8.90 side
 
 pub func height (road: Circuit) -> (spot: Spot): F32 =>
-  return between road road.y spot + profile spot.left (between road road.bank spot) (between road road.bend spot)
+  // Use whole cycles around the loop. The elevation and its derivative
+  // match where the final strip meets the first, even in the outer ditch.
+  let phase = spot.along * 6.2831853 / road.length
+  return between road road.y spot + profile spot.left (between road road.bank spot) phase
 
-pub func place (road: Circuit) -> (along: F32) -> (left: F32): Vec3 =>
+pub func offset (road: Circuit) -> (along: F32) -> (left: F32): Spot =>
   let far = wrap road.length along / road.step
   let index = F32.to_u32 far % road.count
-  let spot = $Spot { along, left, index, part: far - floor far }
+  return $Spot { along, left, index, part: far - floor far }
+
+pub func place (road: Circuit) -> (along: F32) -> (left: F32): Vec3 =>
+  let spot = offset road along left
   return $Vec3 {
     x: between road road.x spot + between road road.ahead_z spot * left,
     y: height road spot,
     z: between road road.z spot - between road road.ahead_x spot * left,
   }
+
+// Match the road material's depressions, including the two worn ruts.
+pub func water (spot: Spot) -> (length: F32): F32 =>
+  let phase = spot.along * 6.2831853 / length
+  let hollow = sin (phase * 123.0 + spot.left * 0.75) + sin (phase * 40.0 - spot.left * 1.65)
+  let rut = 1.0 - smoothstep 0.06 0.40 (abs (abs spot.left - 0.72))
+  return smoothstep 0.86 1.65 (hollow + rut * 0.45)

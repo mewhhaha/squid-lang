@@ -4,7 +4,12 @@
 namespace squid_direct_relocations;
 struct Site { unit:u32, node:u32, offset:i64 }
 struct BodySite { site:Site, function:u32, generation:i64 }
-struct BodyStart { generation:i64, position:i64 }
+// `moves` is where the changes of this body begin.
+struct BodyStart { generation:i64, position:i64, moves:i64 }
+// Operands from `from` on are `shift` further on than they were.
+struct Move { from:i64, shift:i64 }
+// An operand of a function that is also in a copy of it inside of another one.
+struct Copy { function:u32, offset:i64, position:i64 }
 struct Snapshot { sites:Site[:]=default<Site[:]>(), body_sites:BodySite[:]=default<BodySite[:]>(), has_staged:bool=false }
 reusable[] var site_pool:Site[>..]=[];
 reusable[] var body_site_pool:BodySite[>..]=[];
@@ -17,6 +22,12 @@ var bodies:BodySite[>..<]=[];
 var sites:Site[>..<]=[];
 var committed_bodies:BodySite[>..<]=[];
 var starts:BodyStart[>..<]=[];
+var moves:Move[>..<]=[];
+var moves_done:i64=0;
+var copies:Copy[>..<]=[];
+// The first of `bodies` for each function plus one, and the next one for each of `bodies`.
+var body_first:i64[>..<]=[];
+var body_next:i64[>..<]=[];
 var staged_seen:u64[>..<]=[];
 var staged_seen_count:i64=0;
 
@@ -74,7 +85,7 @@ fn beginReplay(previous:const BodySite[:],skip_fn:const u8[:],drop_unit:u32) {
     recording=true;
     staged_flag=false;
     suppressed_unit=drop_unit;
-    used=0; pending=[]; bodies=[]; starts=[]; sites=[]; committed_bodies=[]; clearStagedSeen();
+    used=0; pending=[]; bodies=[]; starts=[]; moves=[]; moves_done=0; copies=[]; body_first=[]; body_next=[]; sites=[]; committed_bodies=[]; clearStagedSeen();
     for record in previous {
         if record.site.offset==-1 {
             if drop_unit!=0 && record.site.unit==drop_unit { continue; }
@@ -92,7 +103,7 @@ fn beginReplay(previous:const BodySite[:],skip_fn:const u8[:],drop_unit:u32) {
 }
 fn abortReplay() {
     recording=false; staged_flag=false; suppressed_unit=0;
-    used=0; pending=[]; bodies=[]; starts=[]; sites=[]; committed_bodies=[]; clearStagedSeen();
+    used=0; pending=[]; bodies=[]; starts=[]; moves=[]; moves_done=0; copies=[]; body_first=[]; body_next=[]; sites=[]; committed_bodies=[]; clearStagedSeen();
 }
 fn mark()->i64 { return used; }
 fn rewind(first:i64) { if recording { used=first; } }
@@ -155,8 +166,46 @@ fn finishBody(first:i64,adjust:i64,index:u32,generation:i64) {
     }
     rewind(first);
 }
+fn beginCode() {
+    if !recording { return; }
+    for record in bodies {
+        while body_first.len<=record.function { body_first.push(0); }
+        body_next.push(body_first[record.function]);
+        body_first[record.function]=body_next.len;
+    }
+}
+fn copyCount()->i64 { return copies.len; }
+fn dropCopies(count:i64) { copies.resize(count); }
+fn copyOperand(function:u32,offset:i64,position:i64) {
+    if !recording || function>=body_first.len { return; }
+    var at=body_first[function];
+    while at!=0 {
+        if bodies[at-1].site.offset==offset {
+            copies.push(Copy{function,offset,position});
+            return;
+        }
+        at=body_next[at-1];
+    }
+}
+fn placeCopies(first:i64,position:i64) {
+    for i in first..copies.len { copies[i].position+=position; }
+}
+fn moveOperands(move:Move) { if recording { moves.push(move); } }
 fn linkBody(generation:i64,position:i64) {
-    if recording { starts.push(BodyStart{generation,position}); }
+    if !recording { return; }
+    starts.push(BodyStart{generation,position,moves_done});
+    moves_done=moves.len;
+}
+fn movedOffset(function:u32,offset:i64)->i64 {
+    var low=starts[function].moves;
+    let first=low;
+    var high=if function+1<starts.len { starts[function+1].moves } else { moves.len };
+    while low<high {
+        let mid=low+(high-low)/2;
+        if moves[mid].from<=offset { low=mid+1; }
+        else { high=mid; }
+    }
+    return if low==first { offset } else { offset+moves[low-1].shift };
 }
 fn finishCode(base:i64) {
     if !recording { return; }
@@ -166,9 +215,19 @@ fn finishCode(base:i64) {
         if body.generation!=record.generation { continue; }
         let site=record.site;
         var off=site.offset;
-        if off>=0 { off=base+body.position+off; }
+        if off>=0 { off=base+body.position+movedOffset(record.function,off); }
         sites.push(Site{site.unit,site.node,off});
         committed_bodies.push(record);
+    }
+    for copy in copies {
+        var at=body_first[copy.function];
+        while at!=0 {
+            let record=bodies[at-1];
+            at=body_next[at-1];
+            if record.site.offset!=copy.offset || starts[copy.function].generation!=record.generation { continue; }
+            sites.push(Site{record.site.unit,record.site.node,base+copy.position});
+            committed_bodies.push(record);
+        }
     }
 }
 fn finish()->Snapshot {
@@ -185,6 +244,6 @@ fn finish()->Snapshot {
         owned_b.move_from(committed_bodies[..]);
         snapshot.body_sites=owned_b;
     }
-    staged_flag=false; suppressed_unit=0; used=0; pending=[]; bodies=[]; starts=[]; sites=[]; committed_bodies=[]; clearStagedSeen();
+    staged_flag=false; suppressed_unit=0; used=0; pending=[]; bodies=[]; starts=[]; moves=[]; moves_done=0; copies=[]; body_first=[]; body_next=[]; sites=[]; committed_bodies=[]; clearStagedSeen();
     return snapshot;
 }

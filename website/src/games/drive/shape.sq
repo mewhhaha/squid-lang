@@ -20,6 +20,25 @@ pub const sign: U32 = 6
 pub const water: U32 = 7
 pub const rubber: U32 = 8
 pub const mesh: U32 = 9
+pub const signal: U32 = 10
+pub const tail: U32 = 11
+pub const plate: U32 = 12
+pub const badge: U32 = 13
+pub const stone: U32 = 14
+pub const timber: U32 = 15
+pub const end_grain: U32 = 16
+pub const cloth: U32 = 17
+pub const helmet: U32 = 18
+pub const visor: U32 = 19
+pub const moving: U32 = 20
+pub const headlamp: U32 = 21
+pub const fitting: U32 = 22
+pub const steering: U32 = 23
+pub const selector: U32 = 24
+pub const wiper: U32 = 25
+pub const wave: U32 = 26
+pub const ribbon: U32 = 27
+pub const anorak: U32 = 28
 
 pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
 
@@ -103,12 +122,17 @@ pub func rod (shape: own Shape) -> (from: Vec3) -> (to: Vec3) -> (thick: F32) ->
   let other = if abs axis.y > 0.9 then vec 1.0 0.0 0.0 else vec 0.0 1.0 0.0
   let r = (other.cross axis).normalized
   let u = axis.cross r
+  // The normal of a tapered section leans along the axis. In
+  // particular a shallow closing cap faces out, not sideways.
+  let edge = to - from
+  let span = sqrt (edge.x * edge.x + edge.y * edge.y + edge.z * edge.z)
   let first = shape.count
   for i in 0..sides + 1:
     let (s, c) = sin_cos (U32.to_f32 i / U32.to_f32 sides * 6.2831853)
-    let n = r * c + u * s
-    shape := corner self (from + n * thick) n 0.0 0.0 made
-    shape := corner self (to + n * thin) n 1.0 0.0 made
+    let radial = r * c + u * s
+    let n = radial * span + axis * (thick - thin)
+    shape := corner self (from + radial * thick) n 0.0 0.0 made
+    shape := corner self (to + radial * thin) n 1.0 0.0 made
   return weave shape first (sides + 1) 2 true
 
 // Turns an outline around the x axis: pairs of how far along and how far out.
@@ -134,3 +158,35 @@ pub func weave_card (shape: own Shape): Shape =>
   let first = max 4 shape.count - 4
   shape := triangle self first (first + 1) (first + 2)
   return triangle shape first (first + 2) (first + 3)
+
+// Round the plan and the rim independently. Two bevels catch a strip
+// of light as a moulding turns away from the sky. Map the front and back
+// in reading order so the inserts can carry reversible lens and plate UVs.
+pub func rounded (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (radius: F32) -> (made: Stuff): Shape =>
+  let r = min (min x y * 0.99) radius
+  let bevel = min (r * 0.83) (z * 0.62)
+  let first = out.count
+  let count = 16u32
+  for row in 0u32..4u32:
+    let face = if row < 2 then -1.0 else 1.0
+    let flat = row == 0 or row == 3
+    let h = z - (if flat then 0.0 else bevel)
+    let rad = if flat then r - bevel else r
+    for i in 0..count + 1:
+      let k = i % count
+      let quarter = k / 4
+      let (s,c) = sin_cos ((U32.to_f32 quarter + U32.to_f32 (k % 4) / 3.0) * 1.57079633)
+      let dx = (if quarter == 0 or quarter == 3 then x - r else r - x) + rad * c
+      let dy = (if quarter < 2 then y - r else r - y) + rad * s
+      let n = if flat then vec (c * 0.09) (s * 0.09) face else vec c s (face * 0.11)
+      let q = p + vec dx dy (face * h)
+      out := corner self q n (0.5 + 0.5 * dx / x * face) (0.5 + 0.5 * dy / y) made
+  out := weave self first 4 (count + 1) false
+  for i in 0u32..2u32:
+    let q = i * 3 * (count + 1) + first
+    let sign = U32.to_f32 i * 2.0 - 1.0
+    let centre = out.count
+    out := corner self (p + vec 0.0 0.0 (sign * z)) (vec 0.0 0.0 sign) 0.5 0.5 made
+    for k in 0..count:
+      out := if i == 0 then triangle self centre (q + k + 1) (q + k) else triangle self centre (q + k) (q + k + 1)
+  return out

@@ -1,0 +1,264 @@
+# Apex Ink · forest rally
+
+Pick any of six cars with the arrows, A and D, keys 1 to 6, the D-pad or
+a tap on its name. C changes the garage view. Start with Enter, Space, the
+accelerator or the Race button. V lets you watch a demonstration. G or D-pad
+down returns to the garage and ends the current race.
+
+You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
+the touch pads or a controller. Space locks the rear wheels. C cycles between
+the cockpit and two chase distances. R recovers you on the road. H hides the
+overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
+start lamps stay on. The orange line on the route shows the next 180 m.
+The red and green bars under the rev counter show braking and throttle.
+
+The garage has two independent switches. Tap either one or press the
+indicated key in the garage or during a race.
+
+- **M** selects manual or automatic shifts. In a race Q and E take manual
+  control and shift down and up. On a controller use the west face button
+  (X on Xbox) to switch and the bumpers to shift. Manual mode adds minus
+  and plus buttons to the touch pad. The driver operates the clutch and
+  rejects downshifts that would over-rev the engine. Hold the brake at
+  walking pace to reverse.
+- **T** or a click of the right stick toggles countersteer, yaw damping,
+  throttle modulation and anti-lock braking. They help by default.
+  With assists off, feed in the throttle, catch a slide with opposite
+  lock and back off the brakes if the tyres lock. The stick has full
+  steering travel at speed. Keyboard and touch keep a speed-sensitive rack.
+
+Recovery starts you in first and preserves both switches.
+
+The driver blips the engine when you pick a car. Hold the throttle during
+the countdown to build revs. The driver engages the clutch at green.
+With assists on, the driver targets the lower of peak torque rpm and
+60% of the limiter. With assists off, watch the rev counter and ease away
+from the fuel cut. The crank and flywheel inertia values are estimates.
+
+Follow the arrow above the dash. The number grades the corner from 1 (tight)
+to 6 (fast). The distance counts down to its apex. Brake early in a straight
+line and ease the throttle back in as the road opens. A well-driven Toyota can
+beat the more powerful BMW through the bends.
+
+## Cars
+
+These are representative period road trims. [fleet.sq](fleet.sq) holds their
+dimensions, mass, driveline and engine data. The links below identify the
+model families and the output figures used as reference points. PS is metric
+horsepower. Market, body, equipment and test standard matter, especially for
+the Japanese gross output of the 4A-GEU.
+
+| Car                                                                                                                                      | Engine                   |  PS |    Nm |   kg | Wheelbase | Drive | Gears |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | --: | ----: | ---: | --------: | ----- | ----: |
+| [1985 Sprinter Trueno GT Apex](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=29) | 1587 cc inline four      | 130 |   149 |  940 |   2400 mm | Rear  |     5 |
+| [E30 325i](https://www.bmwgroup-classic.com/en/models/bmw-classics/product-description-page.ad-110-1.bmw-325i-e30.html)                  | 2494 cc inline six       | 171 |   226 | 1120 |   2570 mm | Rear  |     5 |
+| [Golf II GTI 8V](https://www.volkswagen-newsroom.com/en/engine-versions-golf-2-gti-profile-19504)                                        | 1781 cc inline four      | 112 |   150 |  920 |   2475 mm | Front |     5 |
+| [Escort Mk I RS2000](https://www.rsownersclub.co.uk/rs-marques/escorts/escort-mk1/mk1-rs2000/)                                           | 1993 cc inline four      | 100 | 145.1 |  900 |   2400 mm | Rear  |     4 |
+| [205 GTI 1.6](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)                      | 1580 cc inline four      | 105 | 134.4 |  850 |   2420 mm | Front |     5 |
+| [Trabant 601 saloon](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=63)                                | 594.5 cc two-stroke twin |  26 | 53.95 |  615 |   2020 mm | Front |     4 |
+
+- The early three-door Japanese GT Apex uses the T50 manual with the
+  4.30 final drive. Toyota's Japanese catalogue on page 29 gives separate
+  figures for vehicle weight (940 kg) and loaded weight (1215 kg).
+  The [English archive](https://www.toyota-global.com/company/history_of_toyota/75years/vehicle_lineage/car/id60009032/index.html)
+  labels the larger figure as curb mass. The catalogue also gives
+  15.2 kgf·m at 5200 rpm and 130 PS at 6600 rpm.
+- The [E30 gearbox](https://www.e30zone.net/e30wiki/index.php/Gearbox)
+  uses the Getrag 260 ratios. The 325i is the early non-catalyst version.
+  The Golf takes its engine data and [dimensions](https://www.volkswagen-newsroom.com/en/vehicle-data-golf-2-gti-profile-19503)
+  from Volkswagen's Golf II GTI profile. The Escort uses the RS Owners Club's
+  four-speed and 3.54 axle. The 205 uses the DIN figures in the
+  [1985 sales brochure](https://www.site.205gticlubdefrance.fr/brochures).
+- The Trabant follows pages 62–65 of the 1987 factory handbook. Its
+  unloaded front axle carries 363 kg. A one-way clutch lets the engine
+  drop to idle on overrun in fourth. At 4200 rpm the four gears with
+  the 3.95 axle give roughly 27, 47, 72 and 100 km/h before tyre slip.
+  [Figure 20 on page 17](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=18)
+  shows the dash linkage. The grip swings up for second and fourth and
+  pulls out from the dash to reach third and fourth.
+
+The engine curve interpolates rated power and peak torque. The solver adds
+a 75 kg driver to the kerb mass. Final drives, rolling radii and weights represent
+one setup per car. Centre of gravity, axle split, suspension, grip, drag,
+clutch and differential behaviour are estimates. The rally equipment, tyre
+choice, shift scheduling, brake and steering assists are game settings.
+Keyboard and touch steering build up over a short press. They recentre
+on release and use a smaller maximum steering angle at speed. The stick
+accepts a continuous position. Neither control reads the racing line.
+The steering animation compresses the travel near full lock.
+[crew.sq](crew.sq) builds a helmeted driver and animated steering assembly
+for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms
+and individual fingers. The shifting hand opens on release and follows
+the lever on the appropriate side of the wheel. The arm stays extended
+between consecutive downshifts. Each side picks up mud according to the slip and
+surface under its two tyres. Recovery retains that dirt. The models are
+built from dimensions and profiles in Squid. No manufacturer CAD, telemetry,
+dyno curves or factory handling validation was available.
+
+[motion.sq](motion.sq) advances four wheel contacts in small time steps.
+A display frame can span up to three 50 ms simulation intervals. The
+blades, wheels, cameras and wheel spray advance together through each
+interval. A longer stall slows the race so that the car cannot get too
+far ahead of the driver. Each tyre combines longitudinal slip and slip angle under a shared grip
+limit. Spring compression, damping, wheel speed and torque react to the same
+surface. [circuit.sq](circuit.sq) samples the course, banking, pace notes and
+the main puddles. [land.sq](land.sq) builds a road mesh from that profile.
+Surface grip and the wheel wake change through the ruts, puddles and turf.
+[spray.sq](spray.sq) throws stones, soil and water from each loaded wheel.
+They land on the road profile, while dust and mist slow in the air. Fine
+gravel, ripples and the individual stones are visual details. Exhaust
+starts at the moving tailpipes. At idle the cylinder count, firing cycle
+and rpm set the pulse rate. Close pulses merge at higher rpm. The
+Trabant burns premixed oil and leaves a longer blue-grey trail in the
+cold air. Plume density and pipe dimensions are visual estimates.
+
+[Car contacts](motion.sq) use a horizontal eight-sided outline for each
+body. Its centre sits between the axles, offset from the mass centre.
+The solver finds the shallowest penetration and applies impulses at the
+overlap of the facing panels. The impact depends on closing speed, yaw,
+mass including the driver, and the distance from each centre of mass.
+Sliding friction, the 14 cm corner cuts and restitution are estimates.
+The body stays rigid. Mirrors, deformation and vertical separation do
+not enter this test.
+
+The opponents steer, brake and accelerate through the same tyre model.
+They choose a passing side, hold it while the cars overlap, and reduce
+their corner speed to leave a lane free. Driver pace targets differ. The
+race has no catch-up boost or scripted finish.
+
+The centre and driver-side mirrors use different parts of a single
+rear-facing HDR view. This view turns with the body even while the driver
+looks into a corner. It uses simplified cars and trees, and omits the
+particle spray. Lamp glow spreads across the mirror before tone mapping.
+
+## Materials
+
+[plants.sq](plants.sq) builds firs, wild cherries, grass clumps,
+arching ferns and broadleaf shrubs. At startup the renderer bakes curved
+sprays of leaves for the cherry branches and records two views of each
+tree species. Between 78% and 100% of the detail range a shared coverage
+mask blends the near branches into the distant tree images.
+
+The ground cover, logs and rocks follow the banks in
+[land.sq](land.sq). Each road section has its own patches, so smaller
+details can drop out with distance. [frustum.ts](frustum.ts) tests the
+actual six clip planes for each shadow, mirror and view. It keeps whole
+cars, offsets for moving spectators and full plant sizes through the
+distance fade. Patches retain their original ordering and random seeds.
+
+The game serves local WebP textures prepared from [CC0 Poly Haven
+assets](https://polyhaven.com/license). Each ground or bark relief map packs
+the X and Y tangent-space normals with ambient occlusion or, for the wild
+cherries, bark luminance. Plant maps combine
+the diffuse and alpha sheets. The four fabric and leather height fields
+are in a single atlas with 16 pixels of wrapped padding on each side.
+The meshes, layout, paint schemes and course
+were made for this example.
+
+- [Forest Ground 04](https://polyhaven.com/a/forest_ground_04), Rob Tuytel and Rico Cilliers
+- [Mud Forest](https://polyhaven.com/a/mud_forest), eye-candy.xyz
+- [Pine Bark](https://polyhaven.com/a/pine_bark), Dimitrios Savva
+- [Sakura Bark](https://polyhaven.com/a/sakura_bark), Charlotte Baglioni
+- [Mossy Rock](https://polyhaven.com/a/mossy_rock), Rob Tuytel
+- [Fir Tree 01](https://polyhaven.com/a/fir_tree_01), [Fern 02](https://polyhaven.com/a/fern_02) and [Grass Medium 01](https://polyhaven.com/a/grass_medium_01), Rob Tuytel and Rico Cilliers
+- [Scuba Suede](https://polyhaven.com/a/scuba_suede) and [Cotton Jersey](https://polyhaven.com/a/cotton_jersey), colormass and Rico Cilliers
+- [Leather Red 02](https://polyhaven.com/a/leather_red_02) and [Leather White](https://polyhaven.com/a/leather_white), Rob Tuytel
+- [Small Tree 02](https://polyhaven.com/a/tree_small_02) and [Shrub 01](https://polyhaven.com/a/shrub_01), Rico Cilliers
+
+[hud.sq](hud.sq) lays out timing, pace calls and the chase display.
+The display and dial numerals use a signed distance field generated from
+[Barlow Condensed Bold](https://github.com/google/fonts/tree/main/ofl/barlowcondensed)
+by the Barlow Project authors under the [SIL Open Font License](Barlow-OFL.txt).
+The atlas uses 8 by 8 cells for ASCII 32–95, each 128 pixels square, with
+a cap height of 88 and a distance range of 10 pixels on either side.
+[pictures.sq](pictures.sq) draws the segmented lettering for the trip computer
+and the car badges.
+
+## Light in the valley
+
+The mountain mesh runs under the near tiles to close the valley in long
+downhill views. Four breaks in the tree cover mark the shore, two ridges
+and the logging cut. The three sun shadow maps blend by distance as well
+as coverage. A narrow strip of taller trees farther uphill can cast long
+shadows into the closest map even when their trunks are out of frame.
+
+[bank.sq](bank.sq) builds eleven small viewing areas. Their banks stay
+clear of trees, rocks and stacks of timber. Boots and stakes rest on
+the actual triangles of the road strip. Waving arms and the sagging
+tape use the same poses in the shadows, the mirrors and the main view.
+
+The local light origins come from the same measurements in
+[body.sq](body.sq) as the headlamps and tail lenses. [light.frag](shaders/light.frag)
+uses the distance from a wet surface's reflection ray to each bulb to
+spread its reflection across rough gravel. The same lamp positions light
+airborne water and mist. Five depth samples across a lens control how
+much of its halo is visible around an obstruction.
+
+The cockpit has a separate depth atlas in millimetres. One square
+maps the sun through the cabin, while the other two squares form
+the driver's view for short-range contact shadows. The analogue dials have
+their own curved covers above the printed scales. The four trip drums
+measure course progress from the start line in kilometres, with two light
+drums showing tenths and hundredths.
+
+## Wet glass and sound
+
+[rain.sq](rain.sq) moves droplets on the windscreen. Small beads stay pinned,
+larger ones run under gravity, lateral load and airflow. The blades clear two
+arcs, gathering some of the water on their leading edges. Each contact
+can leave a short, thinning trail of water and dirt along the blade's
+path until the return stroke wipes it away. The renderer sums the heights
+of beads, rivulets and deposits. Their gradient bends the view and picks
+up the colours of bright lamps on the rims of the drops. The exterior
+blades share this timing. They rotate in the plane of each windscreen.
+A separate exterior shader estimates the wetness from the time since a
+blade last passed. On the bonnet, streaks move with distance travelled.
+
+[spray.sq](spray.sq) intersects the paths of airborne clods, stones and water
+with the moving, tilted windscreen of the selected car. Impacts scatter
+beads from that point and pan the sound across the cabin. Dirt slows the
+beads until fresh rain dilutes them or the blades carry them away.
+
+[sound.sq](sound.sq) synthesises the engine firing pulses, transmission, road
+noise and the nearest rival in stereo. [mixer.ts](mixer.ts) blends this with
+original sound effects generated with OpenAI Sound. The local `forest.mp3`
+contains looped idle, intake, exhaust, rain, gravel and crowds, plus
+individual wiper, gear, water, impact and stone sounds. The recordings were filtered,
+pitch-stabilised and crossfaded for playback. They approximate the sound
+of the specified vehicles.
+
+When AudioWorklet is available, [motor.ts](motor.ts) receives 17 control
+values per update and runs the Squid `motor` process on the audio thread.
+The browser shares the compiled code and gives the synthesizer its own
+memory. Each call generates 256 stereo samples at 32 kHz. Cubic
+interpolation adapts that stream to the output device. On a slow
+graphics frame the engine keeps firing at its last rpm. The game also
+generates PCM directly while the worklet starts, if it fails or if the
+browser lacks the API.
+
+Each viewing area contributes to the level, stereo position and Doppler
+shift of the crowd. The cockpit filters the cheers and the co-driver
+turns the level down during calls. The garage silences this channel.
+
+The co-driver calls the same apex as the display. The call moves earlier
+at speed and on tight bends. A bookmark in metres prevents a second call
+after a recovery. The 18 original OpenAI Sound speech clips in `calls.mp3`
+are trimmed, levelled and filtered for a helmet intercom. The engine
+drops a few decibels during each call. Cues in the mixer's tenth word
+are 1–6 left, 7–12 right, 13–16 countdown, 17 final lap, 18 finish.
+Zero means no new call, −1 silences the intercom.
+
+## Working on the race
+
+From `website/`, run `pnpm build:games squid drive` after Squid changes.
+Run `squid test src/games/drive/checks.sq` for the six engine curves,
+ratios, acceleration, braking, weight transfer, assists and freewheel. Run
+`node scripts/test-drive.mjs` to exercise the compiled process and
+`pnpm check` to check the site. Run `pnpm dev`, open the examples page
+at `#drive` and press Play to test the renderer. The game uses WebGL 2 with
+floating-point colour buffers. Use a browser with hardware acceleration.
+The road resolution follows frame times. Instruments and overlays keep
+the canvas resolution. Software renderers and touch devices reporting at
+most 4 GB of memory use smaller maps, fewer nearby trees and a reflection
+probe in place of screen-space ray marching. CPU rasterisation can still
+be too slow for real-time driving. The poster is a 960 × 600 capture of the actual game.

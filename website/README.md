@@ -53,7 +53,7 @@ properties at the top of `src/styles.css`. Orange is kept for what Squid adds:
 
 ## The games
 
-Every game on the examples page is one `#process` in `src/games`: `init` makes
+Every game on the examples page has a `#process` in `src/games`. Its `init` makes
 the state from a seed, and `step` takes an array of numbers and returns one. The
 state stays in the module, and the module imports nothing.
 
@@ -68,12 +68,25 @@ state stays in the module, and the module imports nothing.
   WebGL 2 and lights them with the shaders in `drive/shaders/`. The top of
   `drive/main.sq` says what is in the parcels. It starts only when somebody
   presses Play, because it asks a lot of a graphics card.
-  Drive the Squidmobile with WASD or a gamepad. C cycles through the cockpit
-  and two chase views. The left dial reads engine speed in thousands of RPM.
-  The orange and green arcs on the right show braking and throttle.
+  On browsers with AudioWorklet, a second process called `motor` runs in
+  a separate instance of the same compiled module. This keeps the audio
+  clock moving through a late video frame.
+  Choose the 1985 Sprinter Trueno or one of five other classics with the
+  arrows or numbers 1 to 6. Press Enter to start the two-lap forest rally.
+  Use WASD, arrows or a gamepad. Space applies the handbrake and R recovers
+  the car. C changes views, N toggles the co-driver and G returns to the garage.
+  T switches steering, throttle and brake assists. M toggles manual shifts.
+  Q shifts down and E shifts up. On touchscreens tap the switches in the
+  garage to choose assists and show the shift buttons during the race.
+  The arrow counts down to the next apex. A 1 is tight and a 6 is fast.
+  The driver’s hands move with the wheel. The analogue gauges and the trip
+  computer share a live texture on the cockpit meshes in `drive/cabin.sq`.
+  See [the rally notes](src/games/drive/README.md) for car data, modelling
+  assumptions and material credits.
   On compatible controllers, the strong motor responds to impacts and gear
   changes, the weak motor to sliding, grass and standing water.
-  Run `node scripts/test-drive.mjs` to check the race through the browser's
+  Run `squid test src/games/drive/checks.sq` to check the drivetrain and
+  suspension, then `node scripts/test-drive.mjs` for the race through the browser's
   guest adapter, including steering, audio, rumble signals and camera changes.
 
 To add a game, write its `#process const game`, list its files in
@@ -81,7 +94,8 @@ To add a game, write its `#process const game`, list its files in
 it in `src/games/catalogue.ts`. Let it play itself behind its title: that is
 what visitors see first, and where its poster comes from.
 
-After editing a game, run `pnpm build:games` and commit the module, the poster
+After editing a game, run `pnpm build:games` for the whole suite or
+`pnpm build:games squid drive` for just the race. Commit the module, the poster
 and `build.json` with the source. `pnpm check` fails if a module is stale.
 Inkblocks and Apex Ink are drawn by WebGL, so take their posters
 (`blocks.webp` and `drive.webp`, 960 by 600) from a browser.
