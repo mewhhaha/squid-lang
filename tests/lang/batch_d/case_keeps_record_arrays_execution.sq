@@ -66,6 +66,92 @@ func in_a_loop (n: U32): U32 =>
     r.t := self + (if r.a.length > 0 then r.a[0] else 0)
   return (if r.a.length > 1 then r.a[1] else 0) * 10000 + (if r.a.length > 2 then r.a[2] else 0) * 1000 + r.t
 
+// The same holds for an array with a name of its own, also where an inner
+// branch has only one arm that goes on.
+func case_in_case (n: U32): U32 =>
+  let a = #[13u32, 12]
+  let t = 0u32
+  case n > 9 of
+    true =>
+      case n of
+        _ =>
+          if a.length > 1: a[1] := self + n
+    false => t := 1
+  return a.length * 100 + (if a.length > 1 then a[1] else 0) + t
+
+func inner_arm_leaves (n: U32): U32 =>
+  let a = #[23u32, 7]
+  case n > 11 of
+    true =>
+      if a.length > 1: a[1] := self + 3
+    false =>
+      case n > 8 of
+        false => a[1] := self + 1
+        true =>
+          return[inner_arm_leaves] 2
+  if a.length > 1: a[1] := self + 1
+  return a[1]
+
+func inner_if_leaves (n: U32): U32 =>
+  let a = #[23u32, 7]
+  if n > 11:
+    if a.length > 1: a[1] := self + 3
+  else:
+    if n > 8:
+      return 2
+    else: a[1] := self + 1
+  if a.length > 1: a[1] := self + 1
+  return a[1]
+
+// Where one arm leaves, an array that the other arm made is the one after it.
+func new_in_else (n: U32): U32 =>
+  let a = #[24u32, 25, 7]
+  if n < 5:
+    return 4
+  else:
+    a := #[16, 3, 14, 28]
+  a[0] := self * 3 + n
+  return a[0] + a[3]
+
+func new_in_one_arm (n: U32): U32 =>
+  let a = #[24u32, 25, 7]
+  case n of
+    1 =>
+      return 4
+    2 =>
+      return 5
+    _ => a := #[16, 3, 14, n]
+  a[0] := self + 1
+  return a[0] + a[3]
+
+func new_in_a_loop (n: U32): U32 =>
+  let t = 0u32
+  for i in 0..n:
+    let a = #[24u32, 25, 7]
+    if i < 4:
+      continue
+    else:
+      a := #[i, 3, 14, 28]
+    a[1] := self + 1
+    t := self + a[0] + a[1]
+  return t
+
+func new_bytes (n: U32): U32 =>
+  let a = #[24u8, 25, 7]
+  if n < 5:
+    return 4
+  else:
+    a := #[16, 3, 14, 28]
+  return if a[3] == 28 then 1 else 0
+
+func new_for_maybe (n: U32): U32 =>
+  let a = #[24u32, 25, 7]
+  if let $Just x = (if n > 3 then $Just n else $Nothing):
+    a := #[1, 2, 3, x * 6]
+  else:
+    return 5
+  return a[3]
+
 @[test.suite]
 test "a record keeps its arrays after a case":
   use test.eq "first of two arms" 235u32 (two_arms 7)
@@ -78,3 +164,19 @@ test "a record keeps its arrays after a case":
   use test.eq "if let" 930u32 (maybe_arm 7)
   use test.eq "if let else" 231u32 (maybe_arm 1)
   use test.eq "in a loop" 254259u32 (in_a_loop 7)
+  use test.eq "case in case" 213u32 (case_in_case 7)
+  use test.eq "case in case, taken" 222u32 (case_in_case 10)
+  use test.eq "inner arm goes on" 9u32 (inner_arm_leaves 7)
+  use test.eq "inner arm leaves" 2u32 (inner_arm_leaves 9)
+  use test.eq "outer arm" 11u32 (inner_arm_leaves 12)
+  use test.eq "inner if goes on" 9u32 (inner_if_leaves 7)
+  use test.eq "inner if leaves" 2u32 (inner_if_leaves 9)
+  use test.eq "outer if" 11u32 (inner_if_leaves 12)
+  use test.eq "new array after if" 83u32 (new_in_else 7)
+  use test.eq "if leaves" 4u32 (new_in_else 1)
+  use test.eq "new array after case" 24u32 (new_in_one_arm 7)
+  use test.eq "case leaves" 5u32 (new_in_one_arm 2)
+  use test.eq "new array in a loop" 27u32 (new_in_a_loop 7)
+  use test.eq "new bytes" 1u32 (new_bytes 7)
+  use test.eq "new array for a value" 42u32 (new_for_maybe 7)
+  use test.eq "no value" 5u32 (new_for_maybe 1)
