@@ -275,6 +275,13 @@ the car moves and advances in steps no longer than 50 ms. This keeps
 the waves fixed to the road as the view changes. The smaller graphics
 preset uses 256 cells per side in place of 512.
 
+Smaller waves come from raindrops. The impact point changes with every
+drop. The crests fade when the projected width of a pixel is too large
+to resolve them. In flight, [larger drops](shaders/puff.frag) reflect and
+refract the local environment map through two spherical interfaces using
+a water refractive index of 1.333. The sunlight on each drop depends on
+the shadow at its centre.
+
 ## Wet glass and sound
 
 [rain.sq](rain.sq) moves droplets on the windscreen. Small beads stay pinned,
