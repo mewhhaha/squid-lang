@@ -209,11 +209,34 @@ pub func group (combine: s -> s -> s)
   -> values =>
 ```
 
-The body starts four spaces in. Long literals, trailing comments and
-expressions without a safe break may exceed the limit. The embedded
+The body starts four spaces in. When a comprehension needs multiple
+lines, keep a short element intact. Break before the generator bar and
+align further qualifiers with the first pattern.
+
+Before
+
+```squid
+func points samples =>
+  return #[(sample.position_x, sample.position_y) | sample <- samples, sample.visible, sample.count > 0]
+```
+
+After
+
+```squid
+func points samples =>
+  return #[
+    (sample.position_x, sample.position_y)
+    | sample <- samples,
+      sample.visible,
+      sample.count > 0
+  ]
+```
+
+Long literals, trailing comments and expressions without a safe break
+may exceed the limit. The embedded
 compiler lexer checks every token, comment and layout marker. The parser
 checks syntax nodes, roots, extra words and symbol identities, ignoring
-source spans for imports. On invalid input, disagreement or an unstable
+diagnostic offsets for imports, exports and entry names. On invalid input, disagreement or an unstable
 second pass the original bytes win. A clean format check therefore does
 not imply a successful `squid check`.
 
@@ -222,6 +245,10 @@ after building. Pass `--compiler compiler-goose/build/squidc-goose-dev`
 for development and `--baseline build/squid-base` to compare against a
 saved pre-change binary. The check uses scratch copies for indentation
 perturbations, parses both versions and compares emitted guest bytes.
+Add `--all-tracked` for every tracked Squid source, including benchmarks,
+compiler fixtures and website programs. It also checks that appending
+blank lines to valid files yields the same formatted result. This catches
+guard failures that return the original text on every pass.
 
 ### Editor behavior
 

@@ -83,10 +83,25 @@ fn wrap_chain(rows: Rows&, row: const Word[:], long: bool) -> bool {
     return false;
 }
 
-struct Group { open: i64, list: bool = false, excluded: bool = false }
+struct Group {
+    open: i64, list: bool = false, fixed: bool = false,
+    bar: i64 = -1, generator: bool = false,
+}
 
-// Expand one complete list at a time, including records nested in
-// applications. Commas belong to their elements. No synthetic tokens.
+// Only a generator directly in this bracket makes its first bar a
+// comprehension separator. Nested expressions can have their own bars.
+fn mark(group: Group&, words: const Word[:], i: i64) {
+    let t = words[i].text;
+    if t == "," { group.list = true; }
+    if t == ";" { group.fixed = true; }
+    if t == "|" && group.bar < 0 && words[group.open].text == "[" { group.bar = i; }
+    if t == "<-" && group.bar >= 0 { group.generator = true; }
+}
+
+fn expandable(g: Group) -> bool { return !g.fixed && (g.list || g.generator); }
+
+// Open the largest complete list first. Its elements may then fit
+// intact, especially a short tuple or record in a long comprehension.
 fn wrap_list(rows: Rows&, row: const Word[:]) -> bool {
     var stack: Group[>..] = [];
     var left = -1;
@@ -96,55 +111,37 @@ fn wrap_list(rows: Rows&, row: const Word[:]) -> bool {
         else if closing(t.text) {
             if stack.len == 0 { continue; }
             let group = stack[stack.len-1];
-            if group.list && !group.excluded && i-group.open > right-left {
+            if expandable(group) && i-group.open > right-left {
                 left = group.open;
                 right = i;
             }
             stack.resize(stack.len-1);
-        } else if stack.len > 0 {
-            if t.text == "," && !closing(at(row,i+1)) { stack[stack.len-1].list = true; }
-            if one_of(t.text,"; |") { stack[stack.len-1].excluded = true; }
-        }
+        } else if stack.len > 0 { mark(stack[stack.len-1],row,i); }
     }
     if left < 0 { return false; }
     piece(rows,row[..left+1],0);
-    var first = left+1;
-    var depth = 0;
-    for i in first..right {
-        if opening(row[i].text) { depth++; }
-        if closing(row[i].text) { depth--; }
-        if depth == 0 && row[i].text == "," {
-            piece(rows,row[first..i+1],2);
-            first = i+1;
-        }
-    }
-    piece(rows,row[first..right],2);
+    piece(rows,row[left+1..right],2);
     piece(rows,row[right..],0);
     return true;
 }
 
-// If a delimited list already spans lines, put each element on a
-// separate line, keeping trailing comments with the token on their left.
-fn expand_multiline(words: Word[>..]&) {
+// Expand existing and newly wrapped groups in the same pass. Splitting
+// an inner record can make an enclosing comprehension multiline too.
+fn expand_multiline(words: Word[>..]&, bars: bool[>..]&) {
     var stack: Group[>..] = [];
-    // A comprehension has one body even when its qualifiers contain commas.
     var expand: bool[>..] = [];
-    var qualifiers: bool[>..] = [];
     for t,i in words {
         expand.push(false);
-        qualifiers.push(false);
+        bars.push(false);
         if opening(t.text) { stack.push(Group {open:i,..}); }
         else if closing(t.text) && stack.len > 0 {
             let group = stack[stack.len-1];
-            if (group.list || qualifiers[group.open]) && !group.excluded && words[group.open].line < t.line {
+            if expandable(group) && words[group.open].line < t.line {
                 expand[group.open] = true;
+                if group.generator { bars[group.bar] = true; }
             }
             stack.resize(stack.len-1);
-        } else if stack.len > 0 {
-            if t.text == "," { stack[stack.len-1].list = true; }
-            if t.text == "|" { qualifiers[stack[stack.len-1].open] = true; }
-            if t.text == ";" { stack[stack.len-1].excluded = true; }
-        }
+        } else if stack.len > 0 { mark(stack[stack.len-1],words,i); }
     }
     stack.resize(0);
     var added = 0;
@@ -153,7 +150,7 @@ fn expand_multiline(words: Word[>..]&) {
         if i > 0 && stack.len > 0 {
             let open = stack[stack.len-1].open;
             if expand[open] && t.tag != tok::comment && t.line+added == words[i-1].line &&
-               (i == open+1 || (words[i-1].text == "," && !qualifiers[open]) || closing(t.text)) { added++; }
+               (i == open+1 || bars[i] || words[i-1].text == "," || closing(t.text)) { added++; }
         }
         words[i].line += added;
         if opening(t.text) { stack.push(Group {open:i,..}); }
@@ -164,11 +161,13 @@ fn expand_multiline(words: Word[>..]&) {
 // Delimited groups align their elements with each other. A suite nested
 // inside a group introduces its own indentation until the matching dedent.
 struct Indent {
-    original: i64, column: i64, depth: i64, delimiter: bool,
+    original: i64, column: i64, depth: i64, delimiter: bool, qualifiers: bool = false,
 }
 
 fn normalize_indent(w: Word[>..]&) {
-    var frames: Indent[>..] = [Indent {0,0,0,false}];
+    var bars: bool[>..] = [];
+    expand_multiline(w,bars);
+    var frames: Indent[>..] = [Indent {0,0,0,false,..}];
     var depth = 0;
     var start = 0;
     var suite = false;
@@ -200,7 +199,7 @@ fn normalize_indent(w: Word[>..]&) {
             }
         } else if suite && original > previous {
             col = previous_col+2;
-            frames.push(Indent {original,col,depth,false});
+            frames.push(Indent {original,col,depth,false,..});
         } else if !frames[frames.len-1].delimiter {
             while frames.len > 1 {
                 let top = frames[frames.len-1];
@@ -211,15 +210,20 @@ fn normalize_indent(w: Word[>..]&) {
             col = top.column;
             if original > top.original {
                 col += 2;
-                frames.push(Indent {original,col,depth,false});
+                frames.push(Indent {original,col,depth,false,..});
             }
+        }
+        // Line up later qualifiers under the first pattern after "| ".
+        if leading == 0 && frames[frames.len-1].delimiter {
+            if bars[start] { frames[frames.len-1].qualifiers = true; }
+            else if frames[frames.len-1].qualifiers { col += 2; }
         }
         let initial_depth = depth;
         for i in start..end {
             w[i].indent = col;
             if opening(w[i].text) {
                 depth++;
-                if depth > initial_depth { frames.push(Indent {original,col+2,depth,true}); }
+                if depth > initial_depth { frames.push(Indent {original,col+2,depth,true,..}); }
             } else if closing(w[i].text) && depth > 0 {
                 depth--;
                 while frames.len > 1 && frames[frames.len-1].depth > depth { frames.resize(frames.len-1); }
