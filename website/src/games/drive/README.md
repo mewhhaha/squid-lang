@@ -357,8 +357,17 @@ The local light origins come from the same measurements in
 uses the distance from a wet surface's reflection ray to each bulb to
 spread its reflection across rough gravel. Each brake lamp lights the
 road and nearby panels according to their orientation and its emission
-angle. The same lamp positions light airborne water and mist. Five depth samples across a lens control how
-much of its halo is visible around an obstruction.
+angle. The same lamp positions light airborne water and mist. Five
+depth samples across a lens control how much of its halo is visible
+around an obstruction.
+
+The fourth layer of the shadow texture holds the six headlamp views.
+Each projects from 72 cm behind its own bumper at the height of its
+lamps. The player's beam uses the lower half. Five smaller tiles above
+it cover the opponents. A car casts into the other beams. It never
+obstructs its own. Wet reflections, spray and falling raindrops all
+test this layer. In the lighter renderer only cars cast into an
+opponent's tile. Distant shadows fade between 56 and 73 metres.
 
 The cockpit has a separate depth atlas in millimetres. One square
 maps the sun through the cabin, while the other two squares form

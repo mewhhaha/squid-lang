@@ -91,7 +91,7 @@ void main() {
     if (z > 0.0) {
       vec3 off = q - z * axis;
       vec2 spread = vec2((length(off.xz) - lamps[0].x) / (0.32+0.34*z), (off.y+0.049*z)/(0.20+0.112*z));
-      headlights += exp(-dot(spread,spread)) * beam_clear(shadows,pos) / (1.0+z*z*0.039);
+      headlights += exp(-dot(spread,spread)) * beam_clear(shadows,pos,0) / (1.0+z*z*0.039);
     }
   }
   // A little light has scattered more than once, even in deep shade.

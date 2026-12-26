@@ -28,6 +28,6 @@ void main() {
   at = origin.xyz-eye.xyz + vec3(low.x,lift,low.y);
   source = origin.xyz;
   flight = vec3(level,t,origin.w);
-  lighting = vec4(spray_light(eye.xyz + at),sunlight(shadows,at,length(at)));
+  lighting = vec4(spray_light(shadows,eye.xyz + at),sunlight(shadows,at,length(at)));
   gl_Position = lens * vec4(at,1);
 }

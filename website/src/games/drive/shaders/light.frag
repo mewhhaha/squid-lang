@@ -198,6 +198,9 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
                  * smoothstep(-0.49, -0.17, y / (z + 1.2)) * exp(-extent * extent);
       vec3 bulb = left * (sign(side) * lamps[i].x - side) - axis * z - up * y;
       float forward = smoothstep(0.0,0.22,z);
+      float clear = beam_clear(shadows,p+n*0.025,i);
+      if (clear <= 0.001) continue;
+      forward *= clear;
       if (height < 0.36 && z < 22.0 && ray.y > -0.02) {
         float spot = reflected_lamp(bulb,ray,rough,0.119);
         lit += vec3(1.0,0.74,0.43) * spot * (1.12 + 5.2 * cone) * forward;
@@ -206,8 +209,7 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
       if (cone < 0.002) continue;
       float hot = exp(-12.0 * extent * extent - 110.0 * pow(abs((y + z * 0.042) / (z + 0.6)), 2.0));
       float power = (67.0 + 165.0 * hot) / (12.0 + z*z);
-      if (i == 0) cone *= beam_clear(shadows, p + n * 0.025);
-      else cone *= 0.59 * (1.0 - smoothstep(20.0, 34.0, z));
+      if (i != 0) cone *= 0.59 * (1.0 - smoothstep(20.0, 34.0, z));
       vec3 l = normalize(bulb);
       vec3 h = normalize(l+v);
       float nl = max(0.0, dot(n,l));

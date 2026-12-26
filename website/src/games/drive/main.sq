@@ -982,7 +982,10 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     let shows = if sees view p 3.2 and (i == 0 or (p - view.place).length > 2.9) then seen else 0
     let shade = (if far < 24.0 then near_shadow else 0) | (if far < 60.0 then mid_shadow else 0) | (if far < 210.0 then far_shadow else 0)
     // Nobody sees themselves in their own paint.
-    let mirror = if i > 0 and far < 62.0 then mirrored | headlight else 0
+    let mirror = if i > 0 and far < 62.0 then mirrored else 0
+    // Include the player when casting shadows for rival headlamps.
+    // The host skips the one car illuminating the current viewport.
+    let occluder = if far < 107.0 then headlight else 0
     let first = i * frames_per_car
     let coat = word coats car.chassis.id
     let badge = word stripes car.chassis.id
@@ -994,7 +997,7 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     // A wet road can see the underside of our own car and vehicles
     // just outside the picture. Capture one closed shell per car.
     let pool = if not inside_it and far < 36.0 then reflected else 0
-    let simple = shade | mirror | pool | (if distant then shows else 0)
+    let simple = shade | mirror | pool | occluder | (if distant then shows else 0)
     out := draw self solid (relief + car.chassis.id) no_herd first simple coat badge brake
     if not distant:
       out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake

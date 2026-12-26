@@ -7,6 +7,8 @@ import {
   dot,
   unitLong,
   reflectedView,
+  beamTile,
+  beamView,
   roadNormal,
   TREADS,
   TYRE_FLOATS,
@@ -95,6 +97,7 @@ const GLAZING = 64;
 const REFLECTED = 128;
 
 const RINGS = [11, 42, 136];
+const BEAM_SLOTS = [0, 1, 2, 3, 4, 5];
 
 // Layer order is shared with surface.frag. Pack colour and relief in one
 // array so the material pass stays inside WebGL 2's sampler limit.
@@ -345,7 +348,7 @@ class Painter {
   #coverPatches = new Map<number, Float32Array>();
   #plants = new Float32Array(0);
   #block: WebGLBuffer;
-  #blockData = new Float32Array(288);
+  #blockData = new Float32Array(368);
   #models = new Float32Array();
   #condition = new Float32Array(TREADS + 6 * 4 * TYRE_FLOATS);
   #roadUp = new Float32Array(6 * 6);
@@ -1265,13 +1268,19 @@ class Painter {
     this.#gl.uniformMatrix4fv(place, false, m);
   }
 
-  #drawAll(bit: number, pass: string, view: Matrix | undefined, viewer: V3): void {
+  #drawAll(bit: number, pass: string, view: Matrix | undefined, viewer: V3, lamp = -1): void {
     const gl = this.#gl;
     const clip = this.#frustum;
     clip.set(view ?? this.#blockData, this.#blockData);
     let last: Program | undefined;
     for (const draw of this.#draws) {
       if (!(draw.passes & bit)) continue;
+      if (lamp >= 0) {
+        if (draw.model === lamp * FRAMES_PER_CAR) continue;
+        // On slower devices only the player's beams need the bank,
+        // crowd and rails. A rival is still blocked by every other car.
+        if (lamp > 0 && this.#weak && draw.model === NONE) continue;
+      }
       const mesh = this.#meshes.get(draw.mesh);
       let herd = draw.herd === NONE ? undefined : this.#herds.get(draw.herd);
       if (draw.program === 3) {
@@ -1631,22 +1640,14 @@ class Painter {
       m[15] = 1;
       return m;
     });
-    // A fourth shadow map looks out through the two dipped beams. The
-    // lamp is slightly behind the bumper so its projection spans both.
-    const forward = this.#blockData.subarray(196, 200);
-    const rear: V3 = [-forward[0]!, -forward[1]!, -forward[2]!];
-    const side = unitLong(cross([0, 1, 0], rear));
-    const lamp = lensOf(side, cross(rear, side), rear, 1.22, 0.49);
-    const offset = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-    eye.forEach((value, i) => {
-      offset[i + 12] =
-        value -
-        (this.#blockData[172 + i] ?? 0) -
-        (forward[i] ?? 0) * ((forward[3] ?? 0) - 0.72) -
-        (i === 1 ? (this.#blockData[221] ?? 0.76) : 0);
+    // All six views share one depth layer. Keep the beam matrices
+    // relative to this eye even when a stationary depth map is reused.
+    const fleet = this.#blockData.subarray(172, 268);
+    const beams = BEAM_SLOTS.map((i) => {
+      const matrix = beamView(fleet, i, eye);
+      this.#blockData.set(matrix, i === 0 ? 268 : 288 + 16 * (i - 1));
+      return matrix;
     });
-    const beam = times(lamp, offset);
-    this.#blockData.set(beam, 268);
     const mood = [head[19] ?? 1, 6, head[23] ?? 0.5, head[27] ?? 0.1];
     const about = {
       lens,
@@ -1694,7 +1695,16 @@ class Painter {
     if (refresh) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.#shadowFrames[3] ?? null);
       gl.clear(gl.DEPTH_BUFFER_BIT);
-      this.#drawAll(HEADLIGHT, "OUTSIDE SHADOW", beam, car);
+      beams.forEach((beam, i) => {
+        const k = i * 4;
+        if (
+          i > 0 &&
+          Math.hypot(fleet[k]! - eye[0], fleet[k + 1]! - eye[1], fleet[k + 2]! - eye[2]) > 74
+        )
+          return;
+        gl.viewport(...beamTile(i, this.#shadowSize));
+        this.#drawAll(HEADLIGHT, "OUTSIDE SHADOW", beam, car, i);
+      });
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
 

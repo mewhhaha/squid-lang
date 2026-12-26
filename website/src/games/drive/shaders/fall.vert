@@ -60,7 +60,7 @@ void main() {
   float forward = max(0.0,dot(at/far,sun.xyz));
   vec3 colour = from_above(vec3(0,1,0))*0.46;
   colour += SUN*sunlight(shadows,at,far)*(0.12+1.6*pow(forward,27.0));
-  colour += 8.5*spray_light(eye.xyz+at);
+  colour += 8.5*spray_light(shadows,eye.xyz+at);
   // A fast or unresolved streak spreads the same light over more
   // pixels. Fade the widest near-camera drops out of focus.
   float coverage = min(1.0,width/spread)*inversesqrt(1.0+pixels/(1.2+width));

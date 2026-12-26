@@ -26,6 +26,7 @@ layout(std140) uniform Frame {
   vec4 axles[6];    // half wheelbase, half front/rear track, tyre width
   mat4 beam_lens;
   vec4 weather;     // rainfall, cloud cover, skylight and mist
+  mat4 other_beams[5];
 };
 
 const float PI = 3.14159265;
@@ -140,12 +141,24 @@ vec3 film(vec3 c) {
   return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
 }
 
-// Project the lamp cut-off and ask the fourth depth layer who is in it.
-float beam_clear(sampler2DArrayShadow maps, vec3 point) {
-  vec4 q = beam_lens * vec4(point, 1.0);
+// Keep comparison filtering inside each car's part of depth layer
+// three. Tile extents match beamTile in view.ts, even with a 512 map.
+float beam_clear(sampler2DArrayShadow maps, vec3 point, int car) {
+  vec4 q = car == 0 ? beam_lens * vec4(point, 1.0) : other_beams[max(0,car-1)] * vec4(point,1.0);
   vec3 u = q.xyz / max(q.w, 0.01) * 0.5 + 0.5;
-  if (q.w < 0.1 || any(greaterThan(abs(u.xy - 0.5), vec2(0.5)))) return 0.0;
-  return texture(maps, vec4(u.xy, 3.0, u.z - 0.00017));
+  if (q.w < 0.28 || any(greaterThan(abs(u.xy - 0.5), vec2(0.5)))) return 0.0;
+  float side = float(textureSize(maps,0).x);
+  vec2 size = vec2(side,side*0.5);
+  vec2 base = vec2(0.0);
+  if (car>0) {
+    size=vec2(side*0.5,floor(side/6.0));
+    base=vec2(0.0,side*0.5)+size*vec2((car-1)%2,(car-1)/2);
+  }
+  vec2 st = (base + clamp(u.xy*size,vec2(0.51),size-0.51))/side;
+  float bias = car==0 ? 0.00026 : 0.00044;
+  float clear = texture(maps, vec4(st,3.0,u.z-bias));
+  if (car==0) return clear;
+  return mix(clear,1.0,smoothstep(56.0,73.0,distance(eye.xyz,cars[car].xyz)));
 }
 
 // Looking toward a low sun, distant receivers can project into the
@@ -167,7 +180,7 @@ float sunlight(sampler2DArrayShadow maps, vec3 center, float distance_to_eye) {
   return 1.0;
 }
 
-vec3 spray_light(vec3 point) {
+vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
   // Light the suspended water from either side. Brake filaments put a
   // faint red pool into the wake immediately behind the rear wheels.
   vec3 light = vec3(0);
@@ -181,7 +194,11 @@ vec3 spray_light(vec3 point) {
     float back = max(0.0,-z-heading[i].w);
     if (z>heading[i].w) {
       vec2 extent = vec2((length(off.xz)-lamps[i].x)/(0.52+z*0.32),(off.y-lamps[i].y+z*0.034)/(0.21+z*0.112));
-      light += vec3(1.0,0.74,0.45)*exp(-dot(extent,extent)) * 12.0/(13.0+d2);
+      float load = dot(extent,extent);
+      if (load < 6.0) {
+        float clear=beam_clear(maps,point-eye.xyz,i);
+        light += vec3(1.0,0.74,0.45)*exp(-load)*clear*12.0/(13.0+d2);
+      }
     } else if (z < -heading[i].w+0.48) {
       light += vec3(1.0,0.039,0.018) * (0.058+0.32*cars[i].w)/(0.37 + back*back + dot(off,off));
     }

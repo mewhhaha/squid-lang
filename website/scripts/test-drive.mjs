@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
+  beamTile,
+  beamView,
   reflectedView,
   roadNormal,
   TREADS,
@@ -15,7 +17,7 @@ import { connectProcess, loadGuest } from "../src/games/guest.ts";
 // A shadow box and mirrored lenses looking both ways from an offset eye.
 // A car which straddles the edge must still cast a shadow or reflection.
 const clip = new Frustum();
-const frameBlock = new Float32Array(284);
+const frameBlock = new Float32Array(368);
 frameBlock.set([210, 14, -371], 112);
 for (const sign of [-1, 1]) {
   clip.set(new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), frameBlock);
@@ -62,6 +64,53 @@ const roots = new Float32Array([
 ]);
 assert.equal(clip.cover(2, roots, subset, false), 8);
 assert.equal(clip.cover(4, roots, subset, false), 4);
+
+// Six headlamp views share the same shadow layer. The small views
+// have integral rows even when the height is not divisible by six.
+for (const side of [512, 2048]) {
+  const tiles = [];
+  for (let i = 0; i < 6; i++) {
+    const [x, y, w, h] = beamTile(i, side);
+    assert([x, y, w, h].every(Number.isInteger));
+    assert(w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= side && y + h <= side);
+    for (const [u, v, r, t] of tiles) assert(x >= u + r || x + w <= u || y >= v + t || y + h <= v);
+    tiles.push([x, y, w, h]);
+  }
+}
+// Aim each light up and down a grade. Its two bulb centres should be
+// symmetric and level from its own view, regardless of the driver's eye.
+for (const grade of [-0.28, 0.12]) {
+  const lighting = new Float32Array(96);
+  const origin = [85, 12, 13],
+    eye = [118, -1, -64];
+  const c = Math.cos(grade),
+    s = Math.sin(grade);
+  for (let i = 0; i < 6; i++) {
+    const facing = 1.073 * i;
+    const axis = [Math.sin(facing) * c, s, Math.cos(facing) * c];
+    const up = [-Math.sin(facing) * s, c, -Math.cos(facing) * s];
+    const right = [-Math.cos(facing), 0, Math.sin(facing)];
+    lighting.set(origin, 4 * i);
+    lighting.set([...axis, 2.1], 24 + 4 * i);
+    lighting.set([0.6, 0.71], 48 + 4 * i);
+    const lens = beamView(lighting, i, eye);
+    const project = (offset, reach) => {
+      const p = origin.map(
+        (v, j) => v - eye[j] + axis[j] * reach + up[j] * 0.71 + right[j] * offset,
+      );
+      return [0, 1, 2, 3].map(
+        (k) => p[0] * lens[k] + p[1] * lens[k + 4] + p[2] * lens[k + 8] + lens[k + 12],
+      );
+    };
+    for (const offset of [-0.6, 0.6]) {
+      const [x, y, z, w] = project(offset, 2.1);
+      assert(Math.abs(y) < 1e-6 && Math.abs(x - offset / 1.22) < 1e-6 && Math.abs(w - 0.72) < 1e-6);
+      assert(Math.abs(x) < w && Math.abs(z) < w);
+    }
+    const [, , z, w] = project(0, 42);
+    assert.equal(z < w, i === 0);
+  }
+}
 
 // A point on a wheel and its specular bounce in a banked puddle
 // must project to the same pixel from the virtual eye below the plane.
@@ -493,6 +542,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               const number = reply[i + 8 + j] >>> 24;
               assert.equal(number, [86, 23, 9, 18, 21, 6][mesh - 290]);
               skins.set(slot, mesh - 290);
+              if (slot === 0 && head[28] === 1) assert(passes & 32);
               if (passes & 128) mirrored.add(slot);
             }
             // A distant car uses its closed shell in both the depth

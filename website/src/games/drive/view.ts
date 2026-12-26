@@ -104,3 +104,49 @@ export function reflectedView(
   row(3, axis, 1);
   return true;
 }
+
+// The fourth depth layer holds one wide view from the player and
+// five smaller ones, two per row. Keep the viewport edges integral.
+export function beamTile(car: number, side: number): [number, number, number, number] {
+  const half = side >> 1;
+  if (!car) return [0, 0, side, half];
+  const row = Math.floor(side / 6);
+  return [((car - 1) & 1) * half, half + ((car - 1) >> 1) * row, half, row];
+}
+
+// Project from a point slightly inside the nose to include both lamps.
+// One matrix is shared by the depth pass, wet road and suspended spray.
+// In light space +w is forward and the origin is relative to the viewer.
+export function beamView(lights: Float32Array, car: number, eye: V3): Float64Array {
+  const k = car * 4;
+  const forward: V3 = [lights[k + 24]!, lights[k + 25]!, lights[k + 26]!];
+  const right = unitLong([-forward[2], 0, forward[0]]);
+  const up = cross(right, forward);
+  const height = lights[k + 49]!,
+    length = lights[k + 27]! - 0.72;
+  const delta = eye.map(
+    (v, i) => v - lights[k + i]! - length * forward[i]! - height * up[i]!,
+  ) as V3;
+  const near = 0.28,
+    far = car === 0 ? 74 : 38;
+  const a = (far + near) / (far - near),
+    b = (-2 * far * near) / (far - near);
+  return new Float64Array([
+    right[0] / 1.22,
+    up[0] / 0.49,
+    forward[0] * a,
+    forward[0],
+    right[1] / 1.22,
+    up[1] / 0.49,
+    forward[1] * a,
+    forward[1],
+    right[2] / 1.22,
+    up[2] / 0.49,
+    forward[2] * a,
+    forward[2],
+    dot(delta, right) / 1.22,
+    dot(delta, up) / 0.49,
+    a * dot(delta, forward) + b,
+    dot(delta, forward),
+  ]);
+}
