@@ -1,6 +1,8 @@
 // From light to a picture, the way film does it.
 in vec2 uv;
 uniform sampler2D bright;
+uniform sampler2D sharp;
+uniform highp sampler2D pad_depth;
 uniform sampler2D glow_map;
 uniform sampler2D metered;
 uniform samplerCube mirror;
@@ -58,9 +60,55 @@ vec3 through_water(vec3 dry, vec2 at, vec4 bead) {
   return mix(dry,c,bead.z*0.81);
 }
 
+const float glass = 1.52;
+
+float reflectivity(float ca, float cg) {
+  float s = (ca-glass*cg)/(ca+glass*cg);
+  float p = (glass*ca-cg)/(glass*ca+cg);
+  return 0.5*(s*s+p*p);
+}
+
+float inside_glass(float ca) {
+  return sqrt(1.0-(1.0-ca*ca)/(glass*glass));
+}
+
+// The laminated screen reflects a second, slightly displaced image
+// at its outer surface. Water has an index closer to that of glass
+// than air, so the second return is weaker under a drop.
+vec3 dashboard(vec3 transmitted, vec2 centre, float wet) {
+  vec3 ray = normalize((unlens*vec4(uv*2.0-1.0,0.0,1.0)).xyz);
+  float ca = clamp(dot(ray,panel_basis[2]),0.0,1.0);
+  float cg = inside_glass(ca);
+  float inner = reflectivity(ca,cg);
+  float outer = inner*(1.0-inner)/(1.0+inner);
+  // 4.8 mm laminated plate. The second reflection re-enters the
+  // cabin a little further along the glass than the first.
+  vec3 walk = (ray-ca*panel_basis[2]) * (0.0096/(glass*cg));
+  vec2 edge = 0.5 / vec2(textureSize(sharp,0));
+  vec2 tap = clamp(uv*0.5,edge,0.5-edge);
+  vec3 first = textureLod(sharp,tap,0.0).rgb;
+  float depth = textureLod(pad_depth,tap,0.0).r;
+  vec2 at = uv*2.0-1.0;
+  float inverse_w = (unlens*vec4(at,2.0*depth-1.0,1.0)).w;
+  vec4 q = lens_still * vec4(walk,0.0);
+  vec2 shift = (q.xy - at*q.w) * (0.25*inverse_w / (1.0 + inverse_w*q.w));
+  vec3 second = textureLod(sharp,clamp(tap+shift,edge,0.5-edge),0.0).rgb;
+  vec3 light = inner*first + outer*(1.0-0.88*wet)*second;
+  // The meter sees the outside scene before the glass. Adapt to
+  // the transmission straight ahead, then let incidence vary over
+  // the whole pane, including rays that miss the dashboard.
+  vec3 forward = normalize((unlens*vec4(0.0,0.0,0.0,1.0)).xyz);
+  float cosine = clamp(dot(forward,panel_basis[2]),0.0,1.0);
+  float base = reflectivity(cosine,inside_glass(cosine));
+  float gain = (1.0+base) / max(0.72,1.0-base);
+  float tint = clamp((1.0-inner-outer)*gain,0.84,1.035);
+  vec2 pane = (centre-vec2(0.5,0.0))*vec2(textureSize(droplets,0));
+  float half_width = mix(outline.x,outline.y,pane.y/outline.z);
+  float margin = min(half_width-abs(pane.x),min(pane.y,outline.z-pane.y));
+  return mix(transmitted,transmitted*tint+light*gain,smoothstep(0.0,55.0,margin));
+}
+
 void main() {
-  float scale = min(out_size.y / 720.0, out_size.x / 1050.0);
-  vec2 p = (uv - vec2(0.5, 0.0)) * out_size / scale;
   vec2 centre;
   vec4 bead = driver.x != 0.0 ? water_lens(uv,centre) : vec4(0);
   vec2 px = size.zw;
@@ -91,6 +139,7 @@ void main() {
 #endif
     c = drop;
   }
+  if (driver.x != 0.0 && centre.y > 0.0) c = dashboard(c,centre,bead.z);
   vec3 halo = textureLod(glow_map, uv, 0.0).rgb;
   c = mix(c, halo, 0.055);
   // The lens opens in the woods and closes against the sun, but not all the way.
@@ -102,10 +151,6 @@ void main() {
   c = film(c * 1.35);
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.07);
   c = pow(max(c, 0.0), vec3(1.0 / 2.2));
-  if (driver.x > 0.5) {
-    float scuttle = 1.0 - smoothstep(232.0,328.0,p.y-0.35*max(0.0,out_size.y/scale-720.0));
-    c = mix(c,vec3(0.30,0.31,0.32),scuttle*0.10);
-  }
   c += (hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0) - 0.5) * 0.016;
   colour = vec4(c * shade, 1.0);
 }

@@ -250,6 +250,7 @@ function rimVents(id, points, indices) {
 }
 
 const ridge = new Map();
+const dashboards = new Map();
 const meshes = new Set([
   ...summits,
   ...Array.from({ length: 12 }, (_, i) => 540 + i),
@@ -1047,6 +1048,23 @@ for (let batch = 0; batch < 64; batch++) {
           }
           assert.equal(bonnet, packed.length);
           assert(bonnet > indices.length && bonnet < indices.length * 1.5);
+          // The reflection pass draws a contiguous range in the
+          // high-detail body. The bonnet indices follow that body.
+          const header = i + 2 + words[i + 1];
+          assert.deepEqual([...words.subarray(header, header + 3)], [25, 3, name]);
+          const start = words[header + 3];
+          const count = words[header + 4];
+          assert(start % 3 === 0 && count % 3 === 0 && start + count <= indices.length);
+          const pad = new Set(full.subarray(start, start + count));
+          assert(pad.size > 0);
+          const section = [];
+          for (const index of pad) {
+            const y = points[index * 8 + 1],
+              z = points[index * 8 + 2];
+            assert(y > 0.35 && y < 1.0 && z > 0.4 && z < 1.03);
+            section.push(y, z);
+          }
+          dashboards.set(car, section);
           checkPanelRims(points, indices, car);
           lenses.set(car, lensFaces(points, indices));
           // Physical half-extents in mm, including the pair of BMW
@@ -1098,6 +1116,7 @@ for (const [part, id] of summits.entries()) {
 ridge.clear();
 assert.equal(vegetation.size, 6);
 assert.equal(workLights, 1);
+assert.equal(dashboards.size, 6);
 assert.equal(badgeAtlas, 1);
 assert.equal(spatterSheets, 1);
 assert.deepEqual(species, new Set([-1, 1]));
@@ -1687,6 +1706,15 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
     assert(Math.abs(base - [0.773, 0.826, 0.849, 0.805, 0.787, 0.863][id]) < 0.0001);
     assert(forward > 0.65 && forward < 1.02);
+    // Check once against the actual glass plane in each body.
+    const pad = dashboards.get(id);
+    if (pad) {
+      let nearest = Infinity;
+      for (let j = 0; j < pad.length; j += 2)
+        nearest = Math.min(nearest, (pad[j] - base) * run + (forward - pad[j + 1]) * rise);
+      assert(nearest > 0.015 && nearest < 0.025);
+      dashboards.delete(id);
+    }
     assert(rise > 0.47 && run < 0 && Math.abs(Math.hypot(rise, run) - 1) < 0.0001);
     for (let arm = 0; arm < 2; arm++) {
       const offset = BLADES + 4 * car + 2 * arm;
@@ -2265,6 +2293,7 @@ function checkSchool() {
 }
 checkSchool();
 
+assert.equal(dashboards.size, 0);
 console.log(
   "ok    slow frames, frustum bounds, forest, crowds, garage, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
 );

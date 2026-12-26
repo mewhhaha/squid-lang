@@ -66,6 +66,8 @@ import pressureFragment from "./drive/shaders/pressure.frag?raw";
 import ripples from "./drive/shaders/ripples.frag?raw";
 import screen from "./drive/shaders/screen.vert?raw";
 import steering from "./drive/shaders/steering.glsl?raw";
+import scuttleVertex from "./drive/shaders/scuttle.vert?raw";
+import scuttleFragment from "./drive/shaders/scuttle.frag?raw";
 import cabinMesh from "./drive/shaders/cabin.vert?raw";
 import wetPane from "./drive/shaders/pane.glsl?raw";
 import cabinSurface from "./drive/shaders/cabin.frag?raw";
@@ -110,6 +112,7 @@ const SHEETS = 18;
 const IMPACTS = 19;
 const STREAMS = 20;
 const RIDGES = 24;
+const SCUTTLE = 25;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -417,6 +420,7 @@ class Painter {
   #rpm = 0;
   #chassis = 0;
   #draws: Draw[] = [];
+  #scuttles = new Map<number, { start: number; count: number }>();
   #lenses = new Map<number, Float32Array>();
   #lightSize = new Float32Array(4 * 6);
   #empty: WebGLVertexArrayObject;
@@ -809,6 +813,10 @@ class Painter {
     );
   }
 
+  scuttle(body: Uint32Array): void {
+    this.#scuttles.set(body[0]!, { start: body[1]!, count: body[2]! });
+  }
+
   mesh(body: Uint32Array): void {
     const gl = this.#gl;
     const [name = 0, words = 0] = body;
@@ -1195,6 +1203,7 @@ class Painter {
         () => this.#program("gravel", gravelVertex, gravelFragment),
         () => this.#program("fall", fallVertex, fallFragment),
         () => this.#program("beams", beamVertex, beamFragment),
+        () => this.#program("scuttle", scuttleVertex, scuttleFragment),
         () => this.#program("light", screen, light),
       );
       this.#skySteps.reverse();
@@ -1629,6 +1638,44 @@ class Painter {
     this.#bind("instruments", target.textures[0] as WebGLTexture);
   }
 
+  // By the time the lens sees the dashboard, all six puddle views
+  // have been sampled. Reuse their colour and depth at half the atlas
+  // dimensions. The eye is focused on the road, well beyond the glass.
+  #scuttle(depth: number): void {
+    const gl = this.#gl;
+    const target = this.#reflections;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.frame);
+    gl.depthMask(true);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const id = 272 + this.#chassis;
+    const range = this.#scuttles.get(id);
+    const mesh = this.#meshes.get(id);
+    if (range && mesh) {
+      gl.viewport(0, 0, target.width / 2, target.height / 2);
+      gl.enable(gl.DEPTH_TEST);
+      const { program, at } = this.#program("scuttle", scuttleVertex, scuttleFragment);
+      gl.useProgram(program);
+      this.#sendModel(at("model"), 0, false);
+      const normal = this.#glassBasis;
+      gl.uniform4f(at("glass_plane"), normal[6]!, normal[7]!, normal[8]!, depth);
+      gl.uniform3fv(at("uphill"), this.#glassBasis, 3, 3);
+      gl.uniform3f(
+        at("outline"),
+        this.#glass[0]! * 0.001,
+        this.#glass[1]! * 0.001,
+        this.#glass[2]! * 0.001,
+      );
+      gl.uniform2fv(at("foot"), this.#condition, 72, 2);
+      gl.bindVertexArray(this.#array(mesh, NONE));
+      const bytes = mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4;
+      gl.drawElements(gl.TRIANGLES, range.count, mesh.indexType, range.start * bytes);
+      gl.disable(gl.DEPTH_TEST);
+    }
+    gl.depthMask(false);
+    this.#bind("sharp", target.textures[0] as WebGLTexture);
+    this.#bind("mist", target.textures[1] as WebGLTexture);
+  }
   #cabin(head: Float32Array, width: number, height: number): void {
     const gl = this.#gl;
     this.#drawDisplays();
@@ -2162,12 +2209,9 @@ class Painter {
     }
     gl.disable(gl.BLEND);
 
-    this.#bind("bright", first(sharp));
-    this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
-    const { at } = this.#pass(null, "show", viewFragment);
-    gl.uniform4fv(at("driver"), head.subarray(28, 32));
+    let depth = 0;
     if (head[28] !== 0) {
-      const depth = glassView(
+      depth = glassView(
         head,
         this.#models,
         this.#condition,
@@ -2175,12 +2219,19 @@ class Painter {
         this.#glassMap,
         this.#glassBasis,
       );
+      this.#scuttle(depth);
+    }
+    this.#bind("bright", first(sharp));
+    this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
+    const { at } = this.#pass(null, "show", viewFragment);
+    gl.uniform4fv(at("driver"), head.subarray(28, 32));
+    if (head[28] !== 0) {
       gl.uniform1f(at("to_glass"), depth);
       gl.uniformMatrix3fv(at("panel_basis"), false, this.#glassBasis);
       gl.uniformMatrix3fv(at("panel_view"), false, this.#glassMap);
       gl.uniform3fv(at("outline"), this.#glass);
     }
-    gl.uniform2f(at("out_size"), screenWidth, screenHeight);
+    gl.uniform1i(at("pad_depth"), unit("mist"));
     gl.uniform1f(at("shade"), 1);
     this.#cover();
 
@@ -2270,6 +2321,7 @@ export const startDrive: Start = async (
       const length = reply[at + 1] ?? 0;
       const body = reply.subarray(at + 2, at + 2 + length);
       if (kind === MESH) painter.mesh(body);
+      else if (kind === SCUTTLE) painter.scuttle(body);
       else if (kind === PICTURE) painter.picture(body);
       else if (kind === HERD) painter.herd(body);
       else if (kind === DRAWS) painter.draws(body);

@@ -1,5 +1,4 @@
 uniform vec4 driver; // in seat, steering angle, revs, metres/second
-uniform vec2 out_size;
 uniform highp sampler2D depths;
 uniform float to_glass;
 uniform mat3 panel_view;

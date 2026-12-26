@@ -850,6 +850,17 @@ reflections back into the cabin. The brighter lower rim includes a spread
 of skylight. Four extra samples around each wet point approximate focusing
 on the road. The lower-cost renderer uses the centre ray alone.
 
+The [dashboard reflection](shaders/scuttle.vert) uses the fascia and
+recessed demister vents of the selected car. After the wet road has sampled
+the six car reflections, their buffer holds a view of that part of the
+body reflected in the windscreen. The [lighting pass](shaders/scuttle.frag)
+checks where sunlight crosses the edges of the pane and tests the trees
+outside for shade. A second, fainter image comes from the outer face of
+the glass. Its offset depends on the angle of incidence and the depth
+of the virtual image. A wet patch weakens this second return. All six
+cars use an estimated 4.8 mm laminated screen with an effective refractive
+index of 1.52. The exposure compensates for light lost straight ahead.
+
 Both views show the same three-dimensional arms and blades.
 Their lengths are chosen for the rally cars in 25 mm steps to clear the
 roof and pillars, with the linkage mirrored on the right-hand-drive Toyota. Each driver speeds up the motor in heavy rain and lets it

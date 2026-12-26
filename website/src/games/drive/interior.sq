@@ -20,8 +20,7 @@ const pad = stuff 0x1b1b1d 0.76 0.0 shape.cloth 0.78
 
 // Scuttle, brow, rolled lip, clock panel, belt and knee pad. The brow
 // projects towards the wheel to shade the clock glass and the shift LEDs.
-const section = 19u32
-func profile (x: F32) -> (low: Vec3) -> (i: U32): Vec3 =>
+func cushion (x: F32) -> (low: Vec3) -> (i: U32): Vec3 =>
   let raise = 1.0 - smoothstep 0.140 0.209 (abs (x - 0.337))
   let h = 0.836 + 0.151 * raise
   let z = 0.493 - 0.046 * raise
@@ -49,6 +48,50 @@ func profile (x: F32) -> (low: Vec3) -> (i: U32): Vec3 =>
     _ => (0.547,max 0.735 nose)
   return vec x height depth
 
+// A pair of demister slots moulded into the slope below the glass.
+// The scuttle is much shorter in the 601. Lay out the two lips and
+// the central vane along the surface so they keep their true width.
+const slats = 12u32
+const section = 19 + slats
+
+func aperture (x: F32): F32 =>
+  let end = abs (abs x - 0.337)
+  return 1.0 - smoothstep 0.119 0.145 end
+
+func profile (x: F32) -> (low: Vec3) -> (i: U32): Vec3 =>
+  if i < 2:
+    return cushion x low i
+  if i >= 2 + slats:
+    return cushion x low (i - slats)
+  let a = cushion x low 1
+  let b = cushion x low 2
+  let along = (b - a).normalized
+  let normal = vec 0.0 (0.0 - along.z) along.y
+  let (s,h) = case i of
+    2 => (-14.0,0.0)
+    3 => (-12.0,1.4)
+    4 => (-10.5,1.0)
+    5 => (-9.0,-5.7)
+    6 => (-2.0,-6.2)
+    7 => (-1.6,0.6)
+    8 => (0.7,0.6)
+    9 => (2.0,-6.2)
+    10 => (9.0,-5.7)
+    11 => (10.5,1.0)
+    12 => (12.0,1.4)
+    _ => (14.0,0.0)
+  return (a + b) * 0.5 + along * (s * 0.001) + normal * (h * 0.001 * aperture x)
+
+func finish (x: F32) -> (k: U32): Stuff =>
+  if k < 2 or k >= slats + 2:
+    if k < slats + 10:
+      return vinyl
+    return if k < slats + 13 then shadow else pad
+  if aperture x < 0.12:
+    return vinyl
+  if k == 5 or k == 6 or k == 9 or k == 10:
+    return shadow
+  return graphite
 func shell (out: own Shape) -> (low: Vec3) -> (half: F32) -> (side: F32): Shape =>
   let first = out.count
   let count = 97u32
@@ -59,8 +102,7 @@ func shell (out: own Shape) -> (low: Vec3) -> (half: F32) -> (side: F32): Shape 
       let tx = profile (x+0.001) low k - profile (x-0.001) low k
       let ty = profile x low (min (section-1) (k+1)) - profile x low (max 1 k - 1)
       let n = tx.cross ty
-      let finish = if k < 10 then vinyl else if k < 13 then shadow else pad
-      out := corner self (vec (side*p.x) p.y p.z) (vec (side*n.x) n.y n.z) x p.y finish
+      out := corner self (vec (side*p.x) p.y p.z) (vec (side*n.x) n.y n.z) x p.y (finish x k)
   out := weave self first count section (side > 0.0)
   return out
 
