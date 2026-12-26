@@ -117,21 +117,16 @@ if (process.argv[2]) {
       assert.deepEqual(before, after);
     } else {
       const fast = JSON.parse(lint(cli, paths, ["--no-performance"])());
-      // The safety fixes intentionally change these six reviewed corpus
-      // sites/files and the wording of manual push advice. Keep checking
-      // every unrelated diagnostic, including its order and text.
-      const unchanged = findings => findings.filter(({file, code}) => {
-        if (file === "std/bitset.sq" && code === "WHOLE_VIEW") return false;
-        return code !== "PREFER_PRELUDE" || ![
-          "examples/prelude.sq", "std/graph.sq", "std/btree.sq", "tests/std/bitset.sq",
-          "tests/lang/batch_d/batch9_idiomatic_18of18_gcd.sq", more,
-        ].includes(file);
-      });
-      assert.deepEqual(unchanged(before), unchanged(fast));
       if (paths[0] === more) {
+        // Only the manual push message changed in the ordinary lint pass.
+        const sites = ds => ds.map(({message, ...site}) => site);
+        assert.deepEqual(sites(before), sites(fast));
         assert.equal(after.length - fast.length, 16);
         assert.deepEqual(after.filter(d => d.code === "PREFER_PRELUDE"), fast);
       } else {
+        // The safety fixes intentionally change the ordinary corpus.
+        // Check the reviewed outputs, keeping this work outside timings.
+        execFileSync("python3", ["tools/squid-cli-goose/compare.py"]);
         assert.deepEqual(after, fast);
       }
     }

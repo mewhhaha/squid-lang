@@ -32,10 +32,10 @@ fn offer(a: Actions, title: Text, kind: Text, edits: Text) {
     format(a.out,"{\"title\":",quote(title),",\"kind\":",quote(kind),",\"edit\":{\"changes\":{",quote(a.uri),":[",edits,"]}}}");
 }
 
-fn quick_fixes(a: Actions, w: const Word[:]) {
+fn quick_fixes(server: Session, a: Actions, w: const Word[:]) {
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    lint(a.s,w,issues,messages,file_path(a.uri));
+    lint(a.s,w,issues,messages,file_path(a.uri),standard_library_options(server));
     var fixes: u8[>..] = [];
     var last = 0;
     for d in issues {
@@ -93,7 +93,7 @@ fn organize(a: Actions, w: const Word[:]) {
             if at(w,j+1) == "as" { j += 2; }
             if j >= limit || !identifier(w[j]) || !identifier(w[from]) { return; }
             let name = w[j].text;
-            if referenced(w[stop..],name,0) {
+            if imported_binding_used(w[stop..],w[j]) {
                 entries.push(ImportItem {rank,path,star,a.s[w[from].start..w[j].end]});
             } else {
                 unused = true;
@@ -273,7 +273,7 @@ fn code_actions(server: Session, params: json::Node?, uri: Text, s: Text, w: con
         }
     }
     let actions = Actions {out,uri,s,start,end,kinds};
-    quick_fixes(actions,w);
+    quick_fixes(server,actions,w);
     organize(actions,w);
     refactors(server,actions,w);
     out.push(']');

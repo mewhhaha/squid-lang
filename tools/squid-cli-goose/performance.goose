@@ -114,7 +114,7 @@ fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, 
         }
     }
     candidate(s,w,w[start..],probes);
-    if probes.len == 0 { return true; }
+    if probes.len == 0 || disables_prelude(w) { return true; }
     let entry = absolute(path);
     var args: u8[:][>..] = [];
     if !shipped_library(entry) { return true; }

@@ -55,6 +55,23 @@ fn referenced(w: const Word[:], name: Text, indent: i64, writes: bool = true) ->
     return false;
 }
 
+// A type import may bring a trait into scope. The compiler selects
+// implementations by member, not the trait's spelling. For instance,
+// quaternion * vector can require Mul even if that name never recurs.
+fn imported_binding_used(w: const Word[:], binding: Word) -> bool {
+    if referenced(w,binding.text,0) { return true; }
+    if binding.tag != tok::type_identifier { return false; }
+    var i = 0;
+    while i < w.len {
+        let t = w[i];
+        if t.text == "import" { i = row_end(w,i); continue; }
+        if t.tag == tok::template_string || one_of(t.text,
+            ". + - * / % & ^ | << >> == != < > <= >= for <- |> derive") { return true; }
+        i++;
+    }
+    return false;
+}
+
 fn library_path(path: Text) -> bool {
     for name in split(path,'/') { if one_of(name,"std stdlib") { return true; } }
     return false;
@@ -135,17 +152,25 @@ fn array_or_float(w: const Word[:], before: const Word[:], name: Text) -> bool,b
     return array,floating;
 }
 
-fn lazy_fallback(w: const Word[:]) -> bool {
-    if w.len <= 1 { return false; }
-    for t,i in w {
-        if t.tag == tok::intrinsic || (one_of(t.text,"# % ~") && at(w,i+1) == "[") { return true; }
-        if t.tag != tok::identifier { continue; }
-        if one_of(t.text,"copy clone to_array to_packed to_seq with_capacity create concat slice collect from_text compile parse empty") { return true; }
-        if i+1 == w.len { continue; }
-        let next = w[i+1];
-        if simple(next) || next.tag == tok::string || next.tag == tok::type_identifier || one_of(next.text,"( [ {") { return true; }
-    }
-    return false;
+// A closing delimiter or the end of the statement must immediately
+// follow the branch. "else false and x" is not a literal false branch.
+fn complete_branch(w: const Word[:], end: i64) -> bool {
+    if end >= w.len || one_of(w[end].text,") ] , } : then else") { return true; }
+    let prev = w[end-1];
+    var next = end;
+    while next < w.len && w[next].tag == tok::comment { next++; }
+    return next == w.len || (w[next].line > prev.line && w[next].indent <= prev.indent &&
+           !one_of(w[next].text,"and or |> . + - * / % & ^ | == != < > <= >="));
+}
+
+// A case can transfer an owned payload where the prelude helper only
+// borrows it. Restrict unwrap to scalar results. Even a division or
+// remainder can trap, so keep arithmetic inside the Nothing branch.
+fn scalar_fallback(w: const Word[:]) -> Text {
+    if w.len == 1 && (scalar(w[0]) || w[0].tag == tok::char_literal) { return "Maybe.unwrap_or"; }
+    if w.len == 3 && one_of(w[1].text,"+ - * / %") && simple(w[0]) && simple(w[2]) &&
+       (w[0].tag == tok::integer || w[2].tag == tok::integer) { return "Maybe.unwrap_or_else"; }
+    return "";
 }
 
 // A curried helper takes one argument at a time. Parenthesize calls and
@@ -181,11 +206,11 @@ fn maybe_helper(s: Text, arms: const Word[:], base: i64, subject: const Word[:],
     if some[4].text == "true" && none[3].text == "false" && none.len == 4 { helper = "Maybe.is_some"; }
     else if some[4].text == "false" && none[3].text == "true" && none.len == 4 { helper = "Maybe.is_none"; }
     else if some[2].text == some[4].text && some[2].text != "_" {
-        helper = "Maybe.unwrap_or";
-        if lazy_fallback(none[3..]) { helper = "Maybe.unwrap_or_else"; }
+        helper = scalar_fallback(none[3..]);
+        if helper.len == 0 { return "",0; }
     } else { return "",0; }
     replacement.append(helper);
-    // Keep an expensive fallback lazy so it only runs for $Nothing.
+    // Evaluate a potentially trapping expression only for $Nothing.
     let fallback = s[none[3].start..none[none.len-1].end];
     if helper == "Maybe.unwrap_or" { append_argument(replacement,s,none[3..]); }
     if helper == "Maybe.unwrap_or_else" { format(replacement," (func () => ",fallback,")"); }
@@ -252,13 +277,13 @@ fn follows_if(w: const Word[:], indent: i64) -> bool {
     return false;
 }
 
-fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = "") {
+fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = "", standard: bool = true) {
     let library = library_path(path);
     let prelude = ends_with(path,"/prelude.sq") && library;
-    var shipped = -1;
+    var shipped = if standard && !disables_prelude(w) { -1 } else { 0 };
     fn emit(start: i64, end: i64, code: Text, msg: Text, hint: bool = false, fix: Text = "") {
         // Resolve project roots lazily, once per file with prelude advice.
-        if one_of(code,"PREFER_PRELUDE WHOLE_VIEW RAW_INTRINSIC PREFER_IS_EMPTY") {
+        if one_of(code,"PREFER_PRELUDE WHOLE_VIEW RAW_INTRINSIC PREFER_IS_EMPTY REDUNDANT_BOOL") {
             if shipped < 0 { shipped = shipped_library(path) as i64; }
             if shipped == 0 { return; }
         }
@@ -360,7 +385,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                             break;
                         }
                     }
-                    if !referenced(w[end..],token.text,0) {
+                    if !imported_binding_used(w[end..],token) {
                         let left = if from == 4 { first.start } else { token.start };
                         let right = if from == 4 { last } else { token.end };
                         emit(left,right,"UNUSED_IMPORT",str("Unused import `",token.text,"` from ",path));
@@ -408,7 +433,9 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                         emit(t.start,row[i+1].end,"RAW_INTRINSIC",str("Avoid raw intrinsic `",a,"` in non-library code; use `",b,".",op,"` or prelude `from ",b,"`"),false,intrinsic_fix(row,i,i+2,str(b,".",op)));
                     }
                 } else if ns == "@storage" && b == "self" && one_of(op,"push truncate reserve") {
-                    emit(t.start,row[i+1].end,"RAW_INTRINSIC",str("Use `self.",op,"` for this storage update"),false,str("self.",op));
+                    // The bounds prover can rely on the intrinsic's monotonicity.
+                    emit(t.start,row[i+1].end,"RAW_INTRINSIC",str("Raw storage update `",a,
+                         "`. Check ownership and bounds proofs before using `self.",op,"`"));
                 } else if a == "@array.fill" {
                     emit(t.start,t.end,"RAW_INTRINSIC","Avoid raw intrinsic `@array.fill` in non-library code; use prelude `Array.create`",false,"Array.create");
                 } else if one_of(a,"@array.length @storage.length") && i+1 < row.len && row[i+1].tag == tok::identifier {
@@ -435,7 +462,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 if simple(row[i+1]) && simple(row[i+2]) { then++; }
                 if at(row,then) == "then" && one_of(at(row,then+1),"true false") && at(row,then+2) == "else" &&
                    one_of(at(row,then+3),"true false") && row[then+1].text != row[then+3].text &&
-                   (then == i+2 || boundary(at(row,then+4))) {
+                   complete_branch(w,end-row.len+then+4) {
                     let cond = s[row[i+1].start..row[then-1].end];
                     let yes = row[then+1].text;
                     let no = row[then+3].text;
@@ -457,7 +484,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                          "`) after checking effects and allocation traps"),true);
                 }
             }
-            if a == "case" && row[row.len-1].text == "of" && !prelude {
+            if a == "case" && row[row.len-1].text == "of" && prev != "use" && !prelude {
                 if i+2 >= row.len { continue; }
                 var replacement: u8[>..] = [];
                 let subject = row[i+1..row.len-1];
@@ -480,7 +507,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 // which floating-point value survives a tie or NaN.
                 if one_of(c,"< >") && at(row,i+4) == "then" && at(row,i+6) == "else" &&
                    i+7 < row.len && simple(row[i+1]) && simple(row[i+3]) && row[i+5].text == b &&
-                   row[i+7].text == row[i+3].text && boundary(at(row,i+8)) && !prelude {
+                   row[i+7].text == row[i+3].text && complete_branch(w,end-row.len+i+8) && !prelude {
                     let helper = if c == "<" { "min" } else { "max" };
                     if can_introduce(w,helper) {
                         let repl = str(helper," ",b," ",row[i+3].text);

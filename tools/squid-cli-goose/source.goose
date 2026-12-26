@@ -59,6 +59,22 @@ fn scan(s: Text, words: Word[>..]&, layout: u32[>..]&) -> bool {
     return status == squid_error::Error.none && errors.len == 0;
 }
 
+// The test runner accepts compiler directives only in leading // lines.
+fn test_directive(line: Text) -> Text,Text {
+    let key,value,ok = split_once(line[2..],':');
+    if !ok { return "",""; }
+    return trim(key),trim(value);
+}
+
+fn disables_prelude(w: const Word[:]) -> bool {
+    for t in w {
+        if t.tag != tok::comment || !starts_with(t.text,"//") { break; }
+        let name,value = test_directive(t.text);
+        if name == "prelude" && value == "none" { return true; }
+    }
+    return false;
+}
+
 fn at(w: const Word[:], i: i64) -> Text {
     if i < 0 || i >= w.len { return ""; }
     return w[i].text;

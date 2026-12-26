@@ -1210,6 +1210,105 @@ io direct (xs: #[U32]): U32 =>
             cli("lint", "--simplify", path)
             self.assertEqual(path.read_text(), expected)
 
+    def test_explicit_prelude_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            original = ("io selected (xs: #[U32]): U32 => (&xs[0..xs.length]).length\n"
+                        "io copy (xs: #[U32]): U32 => xs.copy.length\n")
+            path.write_text(original)
+            uri = path.as_uri()
+            start = {"line": 0, "character": 0}
+            requests = {"fix": ("codeAction", 0, 0, {"context": {"only": ["source.fixAll"]},
+                                                    "range": {"start": start, "end": start}}),
+                        "probe": ("diagnostic", 0, 0, {"identifier": "squid-performance"})}
+            ordinary = editor_session({uri: original}, requests, server_options=["--stdio"])
+            self.assertTrue(ordinary["fix"])
+            self.assertTrue(ordinary["probe"]["items"])
+            custom = editor_session({uri: original}, requests, server_options=["--prelude", "none"])
+            self.assertEqual(custom["fix"], [])
+            self.assertEqual(custom["probe"]["items"], [])
+            directive = "// Intro\n\n // prelude : none\n" + original
+            path.write_text(directive)
+            self.assertEqual(json.loads(cli("lint", "--json", "--simplify", path)), [])
+            self.assertEqual(path.read_text(), directive)
+            # A directive-shaped comment after the first declaration is ordinary prose.
+            path.write_text(original + "// prelude: none\n")
+            self.assertEqual([d["code"] for d in json.loads(cli("lint", "--json", path))],
+                             ["WHOLE_VIEW", "BORROWED_ARRAY_COPY"])
+
+    def test_operator_traits_are_implicit_import_uses(self):
+        path = ROOT / "tests/std/linalg.sq"
+        src = path.read_text()
+        self.assertIn('import { Mul } from "std/ops"', src)
+        self.assertNotIn("UNUSED_IMPORT", cli("lint", path, "--json"))
+        self.assertEqual(fix_all(path, src), (src, 0))
+        start = {"line": 0, "character": 0}
+        replies = editor_session({path.as_uri(): src}, {"organize": ("codeAction", 0, 0,
+            {"context": {"only": ["source.organizeImports"]},
+             "range": {"start": start, "end": start}})})
+        action, = replies["organize"]
+        edit, = action["edit"]["changes"][path.as_uri()]
+        self.assertIn('import { Mul } from "std/ops"', edit["newText"])
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = Path(tmp) / "main.sq"
+            candidate.write_text('import { Mul } from "std/ops"\nio same (x: U32): U32 => x\n')
+            issue, = json.loads(cli("lint", candidate, "--json"))
+            self.assertEqual(issue["code"], "UNUSED_IMPORT")
+
+    def test_fix_all_preserves_branch_boundaries_and_lazy_arithmetic(self):
+        src = """io fallback (n: U32): U32 =>
+  let option = if n == 0 then $Just 7u32 else $Nothing
+  return case option of
+    $Just value => value
+    $Nothing => 9u32 / n
+
+io chain (n: U32): Bool =>
+  let ok = n == 0
+  return if ok then true else false and false
+
+io complex (n: U32): Bool =>
+  let ok = n == 0
+  return if ok then false else true or true
+
+io ordinary (n: U32): Bool =>
+  let ok = n == 0
+  return if ok then true else false
+
+io smaller (n: U32): U32 =>
+  return if n < 8 then n else 8 + n
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+
+            def outputs():
+                return [cli("run", path, name, arg).strip()
+                        for name in ("fallback", "chain", "complex", "ordinary", "smaller")
+                        for arg in ("0", "3", "12")]
+
+            path.write_text(src)
+            baseline = outputs()
+            self.assertEqual(baseline[:6], ["7", "3", "0", "true", "false", "false"])
+            fixed, count = fix_all(path, src)
+            self.assertEqual(count, 2)
+            self.assertIn("Maybe.unwrap_or_else (func () => 9u32 / n) option", fixed)
+            self.assertIn("if ok then true else false and false", fixed)
+            self.assertIn("if n < 8 then n else 8 + n", fixed)
+            path.write_text(fixed)
+            cli("check", path)
+            self.assertEqual(outputs(), baseline)
+            self.assertEqual(fix_all(path, fixed), (fixed, 0))
+
+    def test_fix_all_preserves_case_ownership_effects_and_bounds(self):
+        for name in ("examples/syntax.sq", "std/csv.sq",
+                     "tests/lang/batch_d/vnext_syntax_and_symbols_ownership.sq",
+                     "tests/lang/batch_d/bounds_extend_and_stride.sq"):
+            with self.subTest(name=name):
+                path = ROOT / name
+                src = path.read_text()
+                fixed, _ = fix_all(path, src)
+                self.assertEqual(fixed.count("case "), src.count("case "))
+                self.assertEqual(fixed.count("@storage.push"), src.count("@storage.push"))
+
     def test_prelude_advice_respects_user_bindings(self):
         src = """func collect (_: #[U32]): #[U32] => #[42u32]
 
@@ -1343,7 +1442,7 @@ io magnitude (x: F64): F64 => F64.abs x
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "app.sq"
             src.write_text(
-                'import { Eq } from "std/equality"\n'
+                'import { eq } from "std/equality"\n'
                 'func f (flag: Bool) -> (xs: #[U32]) =>\n'
                 '  if flag:\n'
                 '    return xs.length == 0\n'
@@ -1367,7 +1466,7 @@ io magnitude (x: F64): F64 => F64.abs x
             self.assertNotIn("RAW_INTRINSIC", cli("lint", std, "--json"))
 
 
-def editor_session(docs, requests, root=None):
+def editor_session(docs, requests, root=None, *, server_options=()):
     frames = []
 
     def send(method, params, key=None):
@@ -1388,7 +1487,7 @@ def editor_session(docs, requests, root=None):
              "position": {"line": line, "character": col}, **options}, key)
     send("shutdown", {}, "end")
     send("exit", {})
-    out = subprocess.check_output([CLI, "lsp"], input=b"".join(frames), timeout=15)
+    out = subprocess.check_output([CLI, "lsp", *server_options], input=b"".join(frames), timeout=15)
     replies = {}
     while out:
         header, out = out.split(b"\r\n\r\n", 1)
@@ -1398,6 +1497,35 @@ def editor_session(docs, requests, root=None):
         if "id" in response:
             replies[response["id"]] = response.get("result", response.get("error"))
     return replies
+
+
+def fix_all(path, source):
+    uri = path.as_uri()
+    start = {"line": 0, "character": 0}
+    reply = editor_session({uri: source}, {
+        "all": ("codeAction", 0, 0, {"context": {"only": ["source.fixAll"]},
+                                     "range": {"start": start, "end": start}}),
+    })["all"]
+    if not reply:
+        return source, 0
+    # The server can return a separate action for unused imports.
+    edits = [edit for action in reply for edit in action["edit"]["changes"][uri]]
+    lines = source.splitlines(keepends=True)
+
+    def offset(pos):
+        line = pos["line"]
+        prefix = lines[line].encode("utf-16-le")[:2 * pos["character"]].decode("utf-16-le")
+        return sum(map(len, lines[:line])) + len(prefix)
+
+    edits.sort(key=lambda edit: offset(edit["range"]["start"]))
+    limit = len(source)
+    for edit in reversed(edits):
+        region = edit["range"]
+        first, end = offset(region["start"]), offset(region["end"])
+        assert 0 <= first <= end <= limit, (path, edit)
+        source = source[:first] + edit["newText"] + source[end:]
+        limit = first
+    return source, len(edits)
 
 
 class Formatting(unittest.TestCase):
@@ -1525,10 +1653,10 @@ class LanguageServer(unittest.TestCase):
         source = ("func next n => 2 * @u32.add n 1\n"
                   "func read xs => case lookup xs of\n"
                   "  $Just v => v\n"
-                  "  $Nothing => fallback ()\n")
+                  "  $Nothing => 0u32\n")
         r = editor_session({uri: source}, {"all": actions(0, 0, 0, "source.fixAll")})
         self.assertEqual(replacements("all"), [
-            "(n + 1)", "Maybe.unwrap_or_else (func () => fallback ()) (lookup xs)",
+            "(n + 1)", "Maybe.unwrap_or 0u32 (lookup xs)",
         ])
 
     def test_signature_help(self):

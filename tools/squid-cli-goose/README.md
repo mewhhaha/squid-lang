@@ -431,7 +431,22 @@ would drop an evaluation. Before offering a bare prelude helper such as
 of that name, including possible local bindings. It skips prelude advice
 in projects with a custom prelude or standard library. Converting a manual
 push loop to `collect` requires review of iteration and allocation traps.
-It stays out of quick fixes and Fix All.
+It stays out of quick fixes and Fix All. Storage intrinsics can carry
+bounds proofs that a method call loses, so those updates also stay manual.
+
+A `case` can transfer an owned payload where `Maybe.unwrap_or` borrows it.
+Unwrap suggestions require a scalar fallback. Keep arithmetic such as
+`9u32 / n` lazy with `Maybe.unwrap_or_else` so it cannot trap on `$Just`.
+Named type imports can supply implicit operator implementations, including
+`Mul` for `quaternion * vector`. Import cleanup retains possible trait
+providers. Test files with `// prelude: none` keep their raw intrinsics.
+
+Run `python3 tools/squid-cli-goose/check_fixes.py --suites` to apply the
+server's Fix All actions in a temporary copy. It checks each edited file
+against the original dependencies, then runs the standard library and
+language suites with all edits together. It omits deliberately rejected
+inputs from the edits. Pass `--cli PATH` to audit another language server
+with the same compiler and checks.
 
 ## Checking array traffic
 
@@ -441,7 +456,9 @@ compiler probes. Live editing stays lightweight. To inspect an unsaved
 buffer, explicitly pull `textDocument/diagnostic` with
 `"identifier": "squid-performance"`. This synchronous request returns only
 the performance hints. It overlays the current file, skipping imports when
-other documents are open. Use it on demand, outside the typing loop.
+other documents are open. It uses the project defaults and skips servers
+started with explicit compiler overrides. Use it on demand, outside the
+typing loop.
 
 | Hint | What to investigate |
 | --- | --- |
