@@ -846,15 +846,35 @@ func onboard (state: State): Bool => state.camera == 1 and (state.mode == $Light
 func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
   let out: #[U32] = Array.with_capacity 2400
   let me = view.place
-  for i in 0u32..256u32:
-    let x = U32.to_f32 (i & 15) * 192.0 - 1440.0
-    let z = U32.to_f32 (i >> 4) * 192.0 - 1440.0
-    let y = land.level state.hills x z
-    let near = abs (x - me.x) < 245.0 and abs (z - me.z) < 245.0
-    out := draw self solid (tiles + i) no_herd no_model ((if near and sees view (vec x y z) 190.0 then seen else 0) | (if near then mirrored else 0)) 0 0 0.0
-  out := draw self solid peaks no_herd no_model (seen | mirrored) 0 0 0.0
-  if sees view (vec (-220.0) 3.0 55.0) 280.0:
-    out := draw self solid lake no_herd no_model (seen | mirrored) 0 0 0.0
+  // Put the opaque cars and road in the depth buffer first. Most
+  // fragments on the hillside and distant peaks then cost no shading.
+  for i in 0..state.cars.length:
+    let car = state.cars[i]
+    let p = vec car.x car.y car.z
+    let far = (p - me).length
+    // A car that the lens would be inside of is left out of the picture.
+    let shows = if sees view p 3.2 and (i == 0 or (p - view.place).length > 2.9) then seen else 0
+    let shade = (if far < 24.0 then near_shadow else 0) | (if far < 60.0 then mid_shadow else 0) | (if far < 210.0 then far_shadow else 0)
+    // Nobody sees themselves in their own paint.
+    let mirror = if i > 0 and far < 62.0 then mirrored | headlight else 0
+    let first = i * 7
+    let coat = word coats car.chassis.id
+    let badge = word stripes car.chassis.id
+    let inside_it = i == 0 and onboard state
+    let brake = if inside_it then 2.0 else if car.brake > 0.05 and state.mode != $Lights and state.mode != $Garage then 1.0 else 0.0
+    // The closed shell still has windows, plate, lamps and moving
+    // brake lights. Sub-pixel steering, tread and occupants drop out.
+    let distant = i > 0 and far > (if economy then 23.0 else 47.0)
+    let simple = shade | mirror | (if distant then shows else 0)
+    out := draw self solid (relief + car.chassis.id) no_herd first simple coat badge brake
+    if not distant:
+      out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
+    if not inside_it and not distant:
+      out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
+      for n in 0u32..4u32:
+        out := draw self solid (wheel_mesh + car.chassis.id) no_herd (first + 1 + n) shows 0 0 0.0
+      for n in 0u32..2u32:
+        out := draw self solid claw no_herd (first + 5 + n) shows 0 0 0.0
   out := draw self solid stands no_herd no_model (seen | mid_shadow | far_shadow | mirrored | headlight) 0 0 0.0
   let cover: #[U32] = #[]
   for i in 0..state.road.count / stretch:
@@ -891,33 +911,15 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
       let shade = if abs (x - me.x) < 169.0 and abs (z - me.z) < 169.0 then mid_shadow | headlight else 0
       let visible = if near and sees view (vec x y z) 152.0 then seen else 0
       out := draw self far_tree fir_card (woods + i) no_model (visible | shade | (if near then far_shadow | mirrored else 0)) 0 0 0.0
-  for i in 0..state.cars.length:
-    let car = state.cars[i]
-    let p = vec car.x car.y car.z
-    let far = (p - me).length
-    // A car that the lens would be inside of is left out of the picture.
-    let shows = if sees view p 3.2 and (i == 0 or (p - view.place).length > 2.9) then seen else 0
-    let shade = (if far < 24.0 then near_shadow else 0) | (if far < 60.0 then mid_shadow else 0) | (if far < 210.0 then far_shadow else 0)
-    // Nobody sees themselves in their own paint.
-    let mirror = if i > 0 and far < 62.0 then mirrored | headlight else 0
-    let first = i * 7
-    let coat = word coats car.chassis.id
-    let badge = word stripes car.chassis.id
-    let inside_it = i == 0 and onboard state
-    let brake = if inside_it then 2.0 else if car.brake > 0.05 and state.mode != $Lights and state.mode != $Garage then 1.0 else 0.0
-    // The closed shell still has windows, plate, lamps and moving
-    // brake lights. Sub-pixel steering, tread and occupants drop out.
-    let distant = i > 0 and far > (if economy then 23.0 else 47.0)
-    let simple = shade | mirror | (if distant then shows else 0)
-    out := draw self solid (relief + car.chassis.id) no_herd first simple coat badge brake
-    if not distant:
-      out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
-    if not inside_it and not distant:
-      out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
-      for n in 0u32..4u32:
-        out := draw self solid (wheel_mesh + car.chassis.id) no_herd (first + 1 + n) shows 0 0 0.0
-      for n in 0u32..2u32:
-        out := draw self solid claw no_herd (first + 5 + n) shows 0 0 0.0
+  for i in 0u32..256u32:
+    let x = U32.to_f32 (i & 15) * 192.0 - 1440.0
+    let z = U32.to_f32 (i >> 4) * 192.0 - 1440.0
+    let y = land.level state.hills x z
+    let near = abs (x - me.x) < 245.0 and abs (z - me.z) < 245.0
+    out := draw self solid (tiles + i) no_herd no_model ((if near and sees view (vec x y z) 190.0 then seen else 0) | (if near then mirrored else 0)) 0 0 0.0
+  out := draw self solid peaks no_herd no_model (seen | mirrored) 0 0 0.0
+  if sees view (vec (-220.0) 3.0 55.0) 280.0:
+    out := draw self solid lake no_herd no_model (seen | mirrored) 0 0 0.0
   return out
 
 // Send just the crowns in the view and those that could cast a

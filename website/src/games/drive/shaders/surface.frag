@@ -69,6 +69,29 @@ vec3 bend(vec3 n, vec3 t, vec2 slant) {
 vec2 slant(vec4 texel) { return texel.xy * 2.0 - 1.0; }
 
 #ifndef CUT_ONLY
+// The view from the paint and rear-view mirror is a fraction of
+// the size of the road ahead. Sample the colour of the wheel paths,
+// loose stone and banks there, leaving out subpixel grit and ripples.
+#ifdef MIRROR
+void ground(inout Skin s, vec3 w, float far) {
+  s.tint = albedo(w.xz / 2.35,2.0) * vec3(0.82,1.08,0.83);
+  s.tint *= mix(1.0,0.52,smoothstep(20.0,115.0,far));
+  s.open = 0.62;
+}
+void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float far) {
+  vec2 dirt = texture(clouds,w.xz * 0.033).rg;
+  float path = abs(left - line_at * 0.69);
+  float worn = 1.0 - smoothstep(0.06,0.42,abs(path-0.73));
+  float verge = smoothstep(3.14,4.12,abs(left)+0.87*(dirt.g-0.5));
+  vec3 stones = albedo(vec2(left/3.15,-lap*1294.0),0.0);
+  vec3 mud = albedo(w.xz / 2.35,2.0);
+  float grit = clamp(0.65+0.32*dirt.g-0.59*worn,0.0,1.0);
+  vec3 road = mix(mix(vec3(0.056,0.040,0.024),mud,0.4),stones*vec3(0.77,0.7,0.61),grit);
+  road *= (0.66+0.56*dirt.r)*(1.0-mood.x*(0.24+0.29*worn));
+  s.tint = mix(road,mud*vec3(0.89,1.20,0.81),verge);
+  s.open = mix(0.91,0.53,verge);
+}
+#else
 void ground(inout Skin s, vec3 w, float far) {
   vec2 uv = w.xz / 2.35;
   vec3 relief = material(uv, 3.0);
@@ -136,6 +159,7 @@ void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float fa
   s.open = mix(mix(0.54 + 0.46 * relief.b, 1.0, pool), loam.b * 0.68, verge);
   if (pool > 0.45 && verge < 0.5) s.stuff = 5.0;
 }
+#endif
 
 float digit_ink(vec2 p, float n) {
   // Digits sit in the first row of the letters, one cell each.
