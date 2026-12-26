@@ -129,15 +129,27 @@ fn fixed_operand(before: const Word[:], arg: const Word[:], ns: Text) -> bool {
     }
     if arg[0].tag != tok::identifier { return false; }
     var typed = false;
+    var scope = 0;
+    var in_header = true;
     for t,i in before {
+        if t.tag == tok::fat_arrow { in_header = false; }
+        if typed && t.indent < scope && t.tag != tok::comment { return false; }
         if t.text != arg[0].text || at(before,i-1) == "." { continue; }
         if typed && one_of(at(before,i-1),"if while + - * / % == != < > <= >=") { continue; }
-        if typed || !one_of(at(before,i-1),"( let") || at(before,i+1) != ":" || at(before,i+2) != ns {
-            return false;
-        }
+        if typed { return false; }
+        // An annotation on a nested lambda's parameter says nothing
+        // about a later occurrence in its enclosing function.
+        let param = in_header && at(before,i-1) == "(" && at(before,i+3) == ")";
+        let local = at(before,i-1) == "let" && (i == 1 || before[i-2].line != t.line);
+        let explicit = at(before,i+1) == ":" && at(before,i+2) == ns &&
+                       (param || (local && at(before,i+3) == "="));
+        let literal = local && ns == "Bool" && at(before,i+1) == "=" &&
+                      one_of(at(before,i+2),"true false") && row_end(before,i) == i+3;
+        if !explicit && !literal { return false; }
         typed = true;
+        scope = t.indent;
     }
-    return typed;
+    return typed && arg[0].indent >= scope;
 }
 
 fn alias_for(before: const Word[:], row: const Word[:], i: i64) -> bool {
@@ -242,6 +254,21 @@ fn append_argument(out: u8[>..]&, s: Text, w: const Word[:]) {
     else { format(out," (",arg,")"); }
 }
 
+// Constructors are module bindings. A local sum or named import can use
+// exactly the spellings of the prelude constructors with a different type.
+fn standard_constructors(w: const Word[:]) -> bool {
+    var declaration = false;
+    for t,i in w {
+        if i == 0 || (t.line != w[i-1].line && t.indent == 0 && t.tag != tok::comment && t.text != "|") {
+            declaration = false;
+        }
+        if t.tag == tok::kw_type { declaration = true; }
+        if t.tag == tok::type_identifier && one_of(t.text,"Just Nothing") &&
+           (declaration || at(w,i-1) != "$") { return false; }
+    }
+    return true;
+}
+
 fn maybe_helper(s: Text, arms: const Word[:], base: i64, subject: const Word[:], replacement: u8[>..]&) -> Text,i64 {
     if arms.len == 0 || arms[0].indent <= base { return "",0; }
     let second = row_end(arms,0);
@@ -336,6 +363,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
     let prelude = ends_with(path,"/prelude.sq") && library;
     var shipped = if standard { -1 } else { 0 };
     var indexed = -1;
+    var constructors = -1;
     // A replacement may bind to a declaration, import, parameter or pattern
     // anywhere in the file. Check once per helper, even on generated code
     // with thousands of identical qualified calls.
@@ -563,6 +591,8 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 let subject = row[i+1..row.len-1];
                 let helper,last = maybe_helper(s,w[end..],t.indent,subject,replacement);
                 if helper.len > 0 {
+                    if constructors < 0 { constructors = standard_constructors(w) as i64; }
+                    if constructors == 0 { continue; }
                     emit(t.start,last,"PREFER_PRELUDE",str("Prefer prelude `",helper,"` (`",replacement,"`) over manual `case` expression"),true,replacement);
                 }
             }
@@ -660,8 +690,12 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 if b == ":=" && c == "self" && i+3 == row.len {
                     emit(t.start,row[i+2].end,"REDUNDANT_SELF_REBIND","This rebind leaves the value unchanged");
                 }
-                if one_of(b,"== !=") && one_of(c,"true false") && (i == 0 || one_of(prev,"return if ( => = and or")) &&
-                   (i+3 == row.len || one_of(at(row,i+3),": ) then and or")) {
+                // Associated equality can take a Bool as the right operand
+                // even if the left operand is a user-defined type.
+                if (b == "==" || b == "!=") && one_of(c,"true false") &&
+                   (i == 0 || one_of(prev,"return if ( => = and or")) &&
+                   (i+3 == row.len || one_of(at(row,i+3),": ) then and or")) &&
+                   fixed_operand(w[decl..end-row.len+i],row[i..],"Bool") {
                     let neg = (b == "==") != (c == "true");
                     let replacement = if neg { str("not ",a) } else { str(a) };
                     emit(t.start,row[i+2].end,"REDUNDANT_BOOL",str("Redundant boolean comparison `",a," ",b," ",c,"` — simplify to `",replacement,"`"),false,replacement);

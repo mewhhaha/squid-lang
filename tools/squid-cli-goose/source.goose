@@ -78,14 +78,19 @@ fn disables_prelude(w: const Word[:]) -> bool {
 // A local qualified function can override the spelling of a prelude
 // helper even when method syntax still resolves to the shipped version.
 fn overrides_builtins(w: const Word[:]) -> bool {
+    let builtin = "U8 I8 U16 I16 U32 I32 U64 I64 F32 F64 Bool Array View Packed Seq Maybe";
+    var importing = false;
     for t,i in w {
+        if t.tag == tok::kw_import { importing = true; }
+        if importing && (t.text == "from" || t.tag == tok::string) { importing = false; }
+        if importing && t.tag == tok::type_identifier && one_of(t.text,builtin) { return true; }
         if t.tag != tok::kw_func && t.tag != tok::kw_const && t.tag != tok::kw_type && t.text != "io" { continue; }
         let name = at(w,i+1);
         if name == "(" && at(w,i+3) == ")" &&
            one_of(at(w,i+2),"+ - * / % & ^ | << >> == != < > <= >= |>") { return true; }
         let member = at(w,i+2) == "." && i+3 < w.len && w[i+3].tag == tok::identifier;
         if (member || t.text == "type") &&
-           one_of(name,"U8 I8 U16 I16 U32 I32 U64 I64 F32 F64 Bool Array View Maybe") { return true; }
+           one_of(name,builtin) { return true; }
     }
     return false;
 }

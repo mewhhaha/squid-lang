@@ -434,6 +434,12 @@ push loop to `collect` requires review of iteration and allocation traps.
 It stays out of quick fixes and Fix All. Storage intrinsics can carry
 bounds proofs that a method call loses, so those updates also stay manual.
 
+Comparing a value with `true` does not prove that the value is a Boolean.
+A type can implement `Flag.eq` with a `Bool` argument. Simplifying this
+comparison requires a Boolean annotation or a binding to a Boolean literal.
+Likewise, a local data type or a named import can provide its own `$Just`
+and `$Nothing` constructors. Such cases keep their original branches.
+
 A `case` can transfer an owned payload where `Maybe.unwrap_or` borrows it.
 Unwrap suggestions require a scalar fallback. Keep arithmetic such as
 `9u32 / n` lazy with `Maybe.unwrap_or_else` so it cannot trap on `$Just`.

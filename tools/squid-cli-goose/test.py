@@ -1455,6 +1455,77 @@ io typed (x: F64): F64 => F64.abs x
             path.write_text(fixed)
             cli("check", path)
 
+    def test_comparison_with_bool_may_have_a_non_bool_receiver(self):
+        src = """type Flag is data = $Flag Bool
+func Flag.eq (_: Flag) -> (_: Bool): Bool => false
+func Flag.ne (_: Flag) -> (_: Bool): Bool => true
+io equal (): Bool =>
+  let x = $Flag true
+  return x == true
+io different (x: U32): Bool =>
+  let flag = $Flag (x > 0)
+  return flag != false
+const outside = $Flag true
+io captured (): Bool =>
+  let f = func (outside: Bool) => true
+  return outside == true
+io plain (x: Bool): Bool => x == true
+io local (): Bool =>
+  let flag = false
+  return flag == false
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            def run():
+                return [cli("run", path, *args) for args in
+                        [("equal",), ("different", "1"), ("captured",), ("plain", "true"),
+                         ("plain", "false"), ("local",)]]
+            before = run()
+            self.assertEqual(before, ["false\n", "true\n", "false\n", "true\n", "false\n", "true\n"])
+            fixed, edits = fix_all(path, src)
+            self.assertEqual(edits, 2)
+            self.assertIn("return x == true", fixed)
+            self.assertIn("return flag != false", fixed)
+            self.assertIn("Bool => x\n", fixed)
+            self.assertIn("return not flag", fixed)
+            path.write_text(fixed)
+            self.assertEqual(run(), before)
+            self.assertEqual(fix_all(path, fixed), (fixed, 0))
+
+    def test_lookalike_maybe_constructors_are_not_prelude_values(self):
+        body = """io value (): U32 =>
+  let x = $Just 4u32
+  return case x of
+    $Just value => value
+    $Nothing => 58
+io tag (): Bool =>
+  let x = $Just 4u32
+  return case x of
+    $Just _ => true
+    $Nothing => false
+"""
+        decl = "type Other is data = $Just U32 | $Nothing\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            (path.parent / "other.sq").write_text("pub " + decl)
+            for head in (decl, 'import { Just, Nothing } from "./other"\n'):
+                with self.subTest(head=head):
+                    src = head + body
+                    path.write_text(src)
+                    self.assertEqual(cli("run", path, "value"), "4\n")
+                    self.assertEqual(cli("run", path, "tag"), "true\n")
+                    self.assertNotIn("Maybe.", cli("lint", "--json", path))
+                    self.assertEqual(fix_all(path, src), (src, 0))
+            path.write_text(body)
+            fixed, edits = fix_all(path, body)
+            self.assertEqual(edits, 2)
+            self.assertIn("Maybe.is_some x", fixed)
+            self.assertIn("Maybe.unwrap_or 58 x", fixed)
+            path.write_text(fixed)
+            self.assertEqual(cli("run", path, "value"), "4\n")
+            self.assertEqual(cli("run", path, "tag"), "true\n")
+
     def test_local_associated_members_override_the_prelude(self):
         src = """func U8.add (_: U8) -> (_: U8): U8 => 99
 func Array.slice (xs: #[U32]) -> (_: U32) -> (_: U32): #[U32] => @copy xs
