@@ -2965,6 +2965,9 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             "do:\n    r.b := 5\n    let q = r.a\n    for x := in q: x := 9\n    let e = q.at 0\n  return r.a.at 0",
             "do:\n    out[1] := 5\n    r.a := out\n    for x := in r.a: x := 9\n    let e = r.a.at 0\n  return out[0]",
             "let g = #[#[1u32], #[2]]\n  let q = #[4u32]\n  do:\n    g[0] := q\n    if g[0].length > 0: g[0][0] := 9\n  return q[0]",
+            # A name in the value still holds what `self` stands for.
+            "let g = #[#[1u32], #[2]]\n  do:\n    g[1] := #[5]\n    g[0] := do:\n      let k = g[0]\n      for x := in self: x := 9\n      return #[k.at 0]\n  return g[0].at 0",
+            "let g = #[#[1u32], #[2]]\n  if n > 1:\n    g[0] := do:\n      let k = g[0]\n      for x := in self: x := 9\n      return #[k.at 0]\n  return g[0].at 0",
             "let g = #[#[1u32], #[2]]\n  do:\n    g[1] := #[5]\n    let q = g[0]\n    for x := in q: x := 9\n    let e = q.at 0\n  return g[0].at 0",
         ]:
             with self.subTest(body=body): self.compile(source.replace("BODY", body), "aliased_update")

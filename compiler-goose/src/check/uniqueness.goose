@@ -117,7 +117,8 @@ struct BlockFrame { id: u32, fact: Fact = 0xffffffff, broken: bool = false, weak
 // A `for x := in` loop over a part of `binding`, inside block `at`.
 struct PartUpdate { binding: u32, id: u32, at: i64 }
 // `rows[0] := value` while its value is visited, inside `at` blocks.
-struct OpenUpdate { binding: u32, at: i64 }
+// `self_binding` is the replaced element, below field `field` if that is not 0.
+struct OpenUpdate { binding: u32, at: i64, self_binding: u32 = 0, field: u32 = 0 }
 struct Rejection {
     node: u32,
     body: u32 = 0,
@@ -1481,6 +1482,12 @@ fn borrow(self_: Analyzer&, m: const Module&, holder: u32, source: u32, node: u3
         self_.loan_fields[mark + i] = symbol;
     }
     let path = self_.loan_fields[mark..];
+    // In `rows[0] := value`, the reader may see what `self` stands for.
+    for at in 0..self_.open_updates.len {
+        let open = self_.open_updates[at];
+        if open.binding != source || (open.field != 0 && path.len != 0 && path[0] != open.field) { continue; }
+        kill(self_, open.self_binding);
+    }
     let parent = coveringLoan(self_, source, path);
     var saved = none;
     if parent < 0 {
@@ -8188,7 +8195,12 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
     let root = visit(self_, m, info.root);
     self_.base_node = 0;
     let open_mark = self_.open_updates.len;
-    if local(self_, root.origin) && (selectors.len != 0 || m.updatePath(id).len != 0) { self_.open_updates.push(OpenUpdate { binding: root.origin, at: self_.blocks.len }); }
+    if local(self_, root.origin) && (selectors.len != 0 || m.updatePath(id).len != 0) {
+        var first: u32 = 0;
+        if selectors.len != 0 { if selectors[0].kind == core::UpdateKind.field { first = m.projection(selectors[0].projection).field; } }
+        else { for projection in m.updatePath(id) { first = m.projection(projection).field; break; } }
+        self_.open_updates.push(OpenUpdate { binding: root.origin, at: self_.blocks.len, self_binding: info.self_binding, field: first });
+    }
     for step in selectors { if step.kind == core::UpdateKind.index { visitEscaping(self_, m, step.index); } }
     // After a strict block the outer name must not show the change. After any
     // other block it may, and then nothing else can take the arrays over.
@@ -8225,7 +8237,7 @@ recursive fn update(self_: Analyzer&, m: const Module&, id: u32, successor: u32)
         if local(self_, root.origin) { self_.outside[info.self_binding] = self_.outside[root.origin]; }
         // The outer name shows the new element, so the old one is free. An
         // array in a field it keeps.
-        if element && !outside { leaf = carriedOn(self_, leaf); }
+        if element && !outside { leaf = carriedOn(self_, leaf); self_.outside[info.self_binding] = false; }
         else if (outside || shown) && holds(self_, m, m.typeOf(info.value)) { leaf = none; self_.outside[info.self_binding] = true; }
         define(self_, info.self_binding, leaf);
         if self_.in_fork != 0 { setForkTaint(self_, info.self_binding, nodeTaint(self_, m, info.root, 0)); }
