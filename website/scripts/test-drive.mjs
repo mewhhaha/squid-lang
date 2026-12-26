@@ -2,7 +2,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
-import { reflectedView, FRAMES_PER_CAR, POSE_STRIDE } from "../src/games/drive/view.ts";
+import {
+  reflectedView,
+  roadNormal,
+  TREADS,
+  TYRE_FLOATS,
+  FRAMES_PER_CAR,
+  POSE_STRIDE,
+} from "../src/games/drive/view.ts";
 import { connectProcess, loadGuest } from "../src/games/guest.ts";
 
 // A shadow box and mirrored lenses looking both ways from an offset eye.
@@ -67,6 +74,23 @@ for (const bank of [-0.13, 0, 0.07]) {
   poses.set([...rotate([1, 0, 0]), ...rotate([0, 1, 0]), 0, 0, 1]);
   for (let k = 0; k < 4; k++)
     poses.set(rotate([k & 1 ? -0.68 : 0.68, 0.3, k < 2 ? 1.2 : -1.2]), 33 + 24 * k);
+  // The outside front carries more load. Its lower hub must not
+  // change the bank inferred for the contact patch or its reflection.
+  const baseline = roadNormal(poses, 0);
+  const loaded = poses.slice(),
+    bias = new Float32Array(TREADS + 4 * TYRE_FLOATS);
+  for (const previous of [0, 1]) {
+    const off = 12 * previous;
+    loaded.set(poses.subarray(0, 12), off);
+    for (let k = 0; k < 4; k++) {
+      const sag = 0.003 + 0.009 * (previous ? 3 - k : k);
+      bias[TREADS + k * TYRE_FLOATS + 4 + previous] = sag;
+      const hub = 33 + 24 * k;
+      for (let d = 0; d < 3; d++) loaded[off + hub + d] = poses[hub + d] - sag * poses[3 + d];
+    }
+    const normal = roadNormal(loaded, 0, bias, previous);
+    for (let i = 0; i < 3; i++) assert(Math.abs(normal[i] - baseline[i]) < 1e-6);
+  }
   const eye = rotate([1.54, 1.3, -4.8]);
   assert(reflectedView(reflection, poses, 0, eye, 2.1));
   const project = (point) => {
@@ -515,7 +539,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, 264);
+  assert.equal(condition.length, TREADS + 24 * TYRE_FLOATS);
   assert(condition.every(Number.isFinite));
   assert.equal(condition[0], head[29]);
   for (let i = 0; i < 24; i += 4) {
@@ -526,7 +550,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   if (cues[13] === 1 || cues[13] === 0) assert.equal(cues[26], 1);
   assert(Math.abs(cues[21]) <= 1 && (cues[22] === 0 || cues[22] === 1));
   assert(cues[23] >= 0 && cues[23] <= 1 && Math.abs(cues[24]) <= 1 && cues[25] >= 0);
-  for (let k = 120; k < condition.length; k += 4) {
+  for (let k = 120; k < TREADS; k += 4) {
     const [low, high, height, wear] = condition.subarray(k, k + 4);
     assert(wear >= 0 && wear <= 1 && low <= high);
     if (wear) assert(height >= 0.289 && height <= 0.731);
@@ -637,6 +661,16 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const loc = (wheel) => models.subarray(start + wheel * 24 + 9, start + wheel * 24 + 12);
     const dir = models.subarray(start + 6, start + 9);
     for (let k = 1; k <= 4; k++) {
+      const wheel = TREADS + (car * 4 + k - 1) * TYRE_FLOATS;
+      const [radius, width, mud, film, dent, oldDent, shear, oldShear] = condition.subarray(
+        wheel,
+        wheel + TYRE_FLOATS,
+      );
+      assert(Math.abs(radius - [0.2888, 0.30455, 0.2888, 0.2971, 0.2888, 0.2811][id]) < 1e-6);
+      assert(Math.abs(width - [0.185, 0.195, 0.185, 0.165, 0.185, 0.145][id]) < 1e-6);
+      assert(mud >= 0 && mud <= 1 && film >= 0 && film <= 1);
+      for (const depth of [dent, oldDent]) assert(depth >= 0 && depth <= 0.033001);
+      for (const movement of [shear, oldShear]) assert(Math.abs(movement) <= 0.016001);
       const axle = start + k * 24;
       const brake = axle + 4 * 24;
       for (const n of [0, 12]) {
@@ -658,7 +692,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       assert.equal(mirrored.has(car), distanceToEye < 36 && (car !== 0 || head[28] !== 1));
     }
     if (mirrored.has(car) && distanceToEye > 3 && distanceToEye < 35) {
-      assert(reflectedView(reflection, models, car, head.subarray(4, 7), lengths[id] * 0.5));
+      assert(
+        reflectedView(reflection, models, car, head.subarray(4, 7), lengths[id] * 0.5, condition),
+      );
       assert(reflection.every(Number.isFinite));
     }
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);

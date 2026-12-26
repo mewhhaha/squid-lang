@@ -33,6 +33,7 @@ uniform vec4 coat;   // the car's colour; w: how hard it brakes
 uniform mat4 model;
 uniform vec4 sweep; // two blade angles, sweep fraction, course progress
 uniform vec4 scuffs[6]; // start, end, height, paint removed
+uniform vec4 casing;  // outer radius, section, clay and water
 uniform vec4 condition; // wheel angle, mud on each side, lateral acceleration
 uniform vec4 badge;  // the car's second colour; w: its number
 
@@ -387,6 +388,73 @@ float wordmark(vec2 st, int which) {
   float d = textureLod(letters, (atlas + vec2(fract(p.x),p.y)) / vec2(16.0,6.0), 0.0).r;
   return smoothstep(0.38,0.59,d);
 }
+
+// Raised lettering on the outboard wall. Char codes and the signed
+// distance field are shared with the hatch badges. Size follows section.
+float tyre_letters(float radius, float gap, float angle, float pixel) {
+  if (local.x < 0.0 || gap < 0.036 || gap > 0.083 || pixel > 0.004) return 0.0;
+  bool size = local.y > 0.0;
+  float a = size ? angle : atan(local.z, -local.y);
+  vec2 p = vec2(a * radius / 0.014 + (size ? 5.0 : 3.0),
+                (size ? 1.0 : -1.0) * (gap - 0.059) / 0.028 + 0.5);
+  if (p.y < 0.0 || p.y > 1.0 || p.x < 0.0 || p.x >= (size ? 10.0 : 6.0)) return 0.0;
+  int width = int(casing.y * 1000.0 + 0.5);
+  int aspect = width < 170 ? 80 : width == 195 ? 65 : 60;
+  int inch = width < 170 ? 13 : 14;
+  int digits[10] = int[](49,48+width/10%10,53,47,48+aspect/10,48+aspect%10,32,82,49,48+inch%10);
+  const int typeface[6] = int[](82,65,68,73,65,76);
+  int slot = int(p.x);
+  float cell = float((size ? digits[slot] : typeface[min(5,slot)])-32);
+  vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
+  float d = textureLod(letters, (atlas + vec2(fract(p.x),p.y))/vec2(16.0,6.0), 0.0).r;
+  return smoothstep(0.39,0.57,d) * (1.0 - smoothstep(0.0016,0.004,pixel));
+}
+
+void tyre(inout Skin s) {
+  float r = length(local.yz);
+  float gap = casing.x-r;
+  float tread = 1.0-smoothstep(0.009,0.035,gap);
+  float across = 2.0 * abs(local.x) / casing.y;
+  float a = atan(-local.z,local.y);
+  float pixel = length(fwidth(local))*0.66;
+  float fine = 1.0 - smoothstep(0.002,0.012,pixel);
+  // Two channels on each half, staggered diagonal blocks and fine
+  // cross cuts. Keep the number of blocks around the belt integral.
+  float pitch = a * (68.0/6.2831853) + 0.84 * across - 0.17 * sign(local.x);
+  float block = fract(pitch)-0.5;
+  float slit = 0.5-abs(block);
+  float soft = clamp(pixel*20.0,0.012,0.32);
+  float cut = 1.0-smoothstep(0.071-soft,0.071+soft,abs(block));
+  cut = max(cut, (1.0-smoothstep(0.021-soft,0.021+soft,slit))*fine);
+  float groove = min(abs(across-0.296),abs(across-0.684));
+  float blur = clamp(pixel*5.7,0.007,0.25);
+  float channel = 1.0-smoothstep(0.041-blur,0.041+blur,groove);
+  float recess = max(cut,channel)*tread;
+  float band = line(gap,0.033,0.0014)+line(gap,0.039,0.0007)+line(gap,0.080,0.0013);
+  float ribs = 0.5+0.5*sin(252.0*a + 119.0*gap);
+  float pattern = ribs * smoothstep(0.74,0.87,abs(sin(a))) * line(gap,0.059,0.013);
+  float label = tyre_letters(r,gap,a,pixel);
+  float raised = (0.32*band + 0.17*pattern)*fine+label;
+  // Small-scale changes to the normal across the lips of the grooves
+  // and the embossed characters stay aligned with the spinning carcass.
+  float emboss = raised*0.00063 - recess*0.0026;
+  vec3 dx = dFdx(at), dy = dFdy(at);
+  vec3 tx = cross(dy,s.n), ty = cross(s.n,dx);
+  float det = dot(dx,tx);
+  vec3 grad = dFdx(emboss)*tx + dFdy(emboss)*ty;
+  s.n = normalize(s.n - sign(det)*fine*grad/max(abs(det),1.0e-8));
+  vec3 soil = texture(grain, local.zy*1.73+local.x*vec2(3.21,1.96)).bga;
+  float clay = casing.z;
+  float film = casing.w;
+  float packed_in = smoothstep(0.52,1.15,soil.z*0.66 + clay*(0.62+0.31*recess)
+                    + (condition.y+condition.z)*0.103);
+  float mud = packed_in * (0.34 + 0.66*smoothstep(0.0,0.39,clay));
+  s.open = 1.0-(0.64-0.35*mud)*recess;
+  s.tint = vec3(0.021+0.008*tread+0.018*raised) * (0.88+0.24*soil.g)
+         * (1.0-0.54*recess) * (1.0-0.34*film);
+  s.tint = mix(s.tint,vec3(0.116,0.073,0.041)*(0.57+soil.r),mud);
+  s.rough = mix(0.57,0.235,film) + (0.168-0.08*film)*mud - 0.066*raised;
+}
 #endif
 
 // A few cool green crowns among trees turning gold and copper.
@@ -637,26 +705,11 @@ void main() {
     s.stuff = 0.3;
   }
   else if (kind == 8u) {
-    // Tread on top, ribs on the wall.
-    float r = length(local.yz);
-    float tread = smoothstep(0.261, 0.274, r);
-    float cut = max(line(abs(local.x), 0.035, 0.006), line(abs(local.x), 0.085, 0.005));
-    float theta = atan(local.y,local.z);
-    float pitch = theta * 10.8225 + 6.8*abs(local.x) - 0.19*sign(local.x);
-    float sipe = abs(fract(pitch) - 0.5);
-    float block = 1.0 - smoothstep(0.084,0.084 + max(0.001,fwidth(pitch)*0.63),sipe);
-    cut = max(cut, block * (1.0-smoothstep(0.25,1.0,fwidth(pitch))));
-    s.open = 1.0 - 0.7 * cut * tread;
-    s.tint = mix(vec3(0.020), vec3(0.028), tread) * (1.0 - 0.6 * cut * tread);
-    float ring = line(r, 0.196, 0.0025) + line(r, 0.252, 0.002);
-    s.tint += 0.02 * ring;
-    float mark = inside(vec2(atan(local.y, local.z) * 0.29, r), vec2(0.0, 0.226), vec2(0.13, 0.009), 0.002)
-      + inside(vec2(atan(-local.y, -local.z) * 0.29, r), vec2(0.0, 0.226), vec2(0.13, 0.009), 0.002);
-    s.tint = mix(s.tint, vec3(0.076, 0.067, 0.049), mark * 0.8 * (1.0 - tread));
-    vec3 soil = texture(grain,local.zy*1.73).bga;
-    float mud = smoothstep(0.16,0.94,soil.z * 0.85 + (condition.y+condition.z)*0.43);
-    s.tint = mix(s.tint,vec3(0.104,0.068,0.044)*(0.55+soil.r),mud*0.68*(1.0-0.44*cut));
-    s.rough = 0.57 + mud * 0.16;
+    if (extra > 0.5) tyre(s);
+    else {
+      s.tint = vec3(0.020);
+      s.rough = 0.52;
+    }
   }
   else if (kind == 9u) {
     // A stamped mesh in front of the radiator, behind the grille

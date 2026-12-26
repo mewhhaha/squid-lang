@@ -7,6 +7,9 @@ import {
   dot,
   unitLong,
   reflectedView,
+  roadNormal,
+  TREADS,
+  TYRE_FLOATS,
   FRAMES_PER_CAR,
   POSE_STRIDE,
   type V3,
@@ -344,7 +347,8 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(288);
   #models = new Float32Array();
-  #condition = new Float32Array(264);
+  #condition = new Float32Array(TREADS + 6 * 4 * TYRE_FLOATS);
+  #roadUp = new Float32Array(6 * 6);
   #seat = 1;
   #limiter = 7600;
   #chassis = 0;
@@ -906,6 +910,10 @@ class Painter {
 
   condition(words: Uint32Array): void {
     this.#condition.set(new Float32Array(words.buffer, words.byteOffset, words.length));
+    for (let car = 0; car < 6; car++) {
+      this.#roadUp.set(roadNormal(this.#models, car, this.#condition), car * 6);
+      this.#roadUp.set(roadNormal(this.#models, car, this.#condition, 1), car * 6 + 3);
+    }
   }
 
   models(words: Uint32Array): void {
@@ -1277,7 +1285,16 @@ class Painter {
       if (bit === REFLECTED) {
         const i = draw.model / FRAMES_PER_CAR;
         const matrix = this.#roadViews.subarray(16 * i, 16 * i + 16);
-        if (!reflectedView(matrix, this.#models, i, viewer, this.#blockData[199 + 4 * i]!))
+        if (
+          !reflectedView(
+            matrix,
+            this.#models,
+            i,
+            viewer,
+            this.#blockData[199 + 4 * i]!,
+            this.#condition,
+          )
+        )
           continue;
       } else if (draw.model !== NONE) {
         // Test a rotating car as a whole, including wheels and occupants.
@@ -1312,7 +1329,14 @@ class Painter {
       if (draw.model !== NONE) {
         const car = Math.floor(draw.model / FRAMES_PER_CAR);
         gl.uniform4fv(program.at("condition"), this.#condition, 4 * car, 4);
-        if (draw.model % FRAMES_PER_CAR === 0) {
+        const part = draw.model % FRAMES_PER_CAR;
+        if (part > 0 && part <= 4) {
+          const index = TREADS + (car * 4 + part - 1) * TYRE_FLOATS;
+          gl.uniform4fv(program.at("casing"), this.#condition, index, 4);
+          gl.uniform4fv(program.at("flex"), this.#condition, index + 4, 4);
+          gl.uniform3fv(program.at("pavement[0]"), this.#roadUp, car * 6, 6);
+        }
+        if (part === 0) {
           gl.uniform4fv(program.at("gears"), this.#condition, 24 + 4 * car, 4);
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);

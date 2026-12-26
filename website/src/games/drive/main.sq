@@ -366,7 +366,7 @@ func poses (cars: #[motion.Car]): #[F32] =>
       let way = if (k & 1) == 0 then 1.0 else -1.0
       let x = (if k < 2 then car.chassis.track else car.chassis.rear) * way
       let z = car.chassis.wheelbase * (if k < 2 then 0.5 else -0.5)
-      let hub = middle + t.left * x + t.up * (car.chassis.radius + min 0.08 wheel.press) + t.ahead * z
+      let hub = middle + t.left * x + t.up * (wheels.outer car.chassis - wheel.rubber.dent + min 0.08 wheel.press) + t.ahead * z
       let (ss, cs) = sin_cos (if k < 2 then motion.steering car.steer x car.chassis.wheelbase else 0.0)
       let ahead = t.ahead * cs + t.left * ss
       let left = t.left * cs - t.ahead * ss
@@ -772,6 +772,10 @@ func race (state: own State) -> (told: Told): State =>
     let set = @copy fresh
     set.gone := gone
     set.wiper := cars[0].wiper
+    set.a.rubber := cars[0].a.rubber
+    set.b.rubber := cars[0].b.rubber
+    set.c.rubber := cars[0].c.rubber
+    set.d.rubber := cars[0].d.rubber
     set.soil_left := cars[0].soil_left
     set.soil_right := cars[0].soil_right
     set.paint_left := cars[0].paint_left
@@ -795,6 +799,11 @@ func race (state: own State) -> (told: Told): State =>
     let car = @copy cars[i]
     let fall = rain.intensity (rain.cover car.x car.z (state.time + dt))
     car.wiper := rain.advance self dt car.speed fall
+    let radius = car.chassis.radius
+    car.a := motion.tread self radius fall dt
+    car.b := motion.tread self radius fall dt
+    car.c := motion.tread self radius fall dt
+    car.d := motion.tread self radius fall dt
     cars[i] := car
   state.cars := cars
   if mine and state.cars.length > 0:
@@ -1332,9 +1341,12 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     count := state.tape.next - first
   else:
     sub.dt := self / U32.to_f32 count
+  let previous_flex: #[F32] = Array.with_capacity 48
   let previous_wipers: #[F32] = #[]
   for car in state.cars:
     previous_wipers := self.push car.wiper
+    for r in #[car.a.rubber, car.b.rubber, car.c.rubber, car.d.rubber]:
+      previous_flex := self.extend #[r.dent, r.shear]
   let before = state.poses.copy
   let strike = 0.0
   let side = 0.0
@@ -1432,7 +1444,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let chassis = car.chassis
     lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 264
+  let condition: #[F32] = Array.with_capacity 456
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   // One identical lever motion for the outside and cockpit views.
@@ -1459,6 +1471,17 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     for side in #[car.paint_left, car.paint_right]:
       for patch in #[side.door, side.nose, side.tail]:
         condition := self.extend #[patch.low, patch.high, patch.height, patch.wear]
+  // Wheel geometry for this frame and the last displayed one. Locate
+  // the rubber in the same frame as the rim (+x is always outwards).
+  let j = 0u32
+  for car in state.cars:
+    let outside = wheels.outer car.chassis
+    for r in #[car.a.rubber, car.b.rubber, car.c.rubber, car.d.rubber]:
+      let rim_side = if (j & 2) == 0 then 1.0 else -1.0
+      let then_dent = if steady then at previous_flex j else r.dent
+      let then_shear = if steady then at previous_flex (j + 1) else r.shear
+      condition := self.extend #[outside, car.chassis.tyre, r.clay, r.film, r.dent, then_dent, r.shear * rim_side, then_shear * rim_side]
+      j := self + 2
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)

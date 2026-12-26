@@ -60,6 +60,28 @@ vec3 gust(vec3 p, uint kind, vec2 joint, float t) {
   return vec3(1.0,0.58,0.29) * wave;
 }
 
+#ifdef CAR
+uniform vec4 casing;      // free radius, tyre section, mud and surface water
+uniform vec4 flex;        // now and previous: vertical sag, lateral shear
+uniform vec3 pavement[2]; // normals to the contact plane, in world space
+
+vec3 loaded_tyre(vec3 p, vec3 up, vec2 shift, inout vec3 normal) {
+  // The belt follows the road plane. Let the tyre bulge under load
+  // but leave the bead at the rim and the wheel itself untouched.
+  float r = casing.x;
+  float d = r + dot(up,p);
+  float tread = smoothstep(r-0.09,r-0.04,length(p.yz));
+  float close = 1.0-smoothstep(0.0,0.126,d);
+  float side = smoothstep(0.21,0.50,abs(p.x)/casing.y);
+  p.x += tread*close*(shift.y + sign(p.x)*shift.x*0.49*side);
+  float sink = shift.x-r-dot(up,p);
+  p += up*max(0.0,sink);
+  float contact_mix = smoothstep(-0.002,0.003,sink);
+  normal = normalize(mix(normal,-up,contact_mix*0.97));
+  return p;
+}
+#endif
+
 void main() {
   vec3 p = place;
   vec3 n = face.xyz;
@@ -202,7 +224,12 @@ void main() {
       p += weight*(take*(knob-palm)+release);
     }
   }
-  if (trait.z == 25u) {
+  if (trait.z == 8u && trait.w == 255u) {
+    vec3 last_n = n;
+    vec3 last = loaded_tyre(p, transpose(mat3(model_before))*pavement[1], flex.yw, last_n);
+    old = (model_before * vec4(last,1.0)).xyz;
+    p = loaded_tyre(p, transpose(mat3(model))*pavement[0], flex.xz, n);
+  } else if (trait.z == 25u) {
     bool rear = trait.w == 128u;
     vec4 pane = rear ? hatch : windscreen;
     vec3 x = vec3(rear || badge.w==86.0 ? -1.0 : 1.0,0,0);

@@ -12,7 +12,13 @@ const gravity: F32 = 9.81
 // Moment of inertia of a 13–14 inch wheel and tyre, kg m².
 const wheel_inertia: F32 = 0.94
 
+// Deformation in metres, then the proportion of clay and water retained
+// by this tyre. Neither changes the effective rolling radius in the gears.
+pub type Rubber is data = $Rubber { dent: F32, shear: F32, clay: F32, film: F32 }
+pub const new_tread: Rubber = $Rubber { dent: 0.0, shear: 0.0, clay: 0.0, film: 0.0 }
+
 pub type Wheel is data = $Wheel {
+  rubber: Rubber,
   water: F32, turf: F32,
   spin: F32,
   turn: F32,
@@ -75,7 +81,7 @@ pub type Car is data = $Car {
   nerve: F32,
 }
 
-const still: Wheel = $Wheel { water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, press: 0.0, load: 3200.0, slip: 0.0, slide: 0.0 }
+const still: Wheel = $Wheel { rubber: new_tread, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, press: 0.0, load: 3200.0, slip: 0.0, slide: 0.0 }
 
 pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F32) -> (chassis: Chassis): Car =>
   let p = circuit.place road along left
@@ -137,7 +143,7 @@ func settled (free: F32) -> (side2: F32) -> (response: F32): F32 =>
     x := if guess < low or guess > high then (low + high) * 0.5 else guess
   return if free < 0.0 then 0.0 - x else x
 
-pub type Shove is data = $Shove { wheel: Wheel, ahead: F32, left: F32, response: F32 }
+pub type Shove is data = $Shove { wheel: Wheel, lateral: F32, ahead: F32, left: F32, response: F32 }
 // One wheel for one moment. `u` and `s` are how its hub moves, ahead and to the left.
 pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32) -> (drive: F32) -> (brake: F32) -> (lock: Bool) -> (assisted: Bool) -> (dt: F32): Shove =>
   let (sa, ca) = sin_cos angle
@@ -171,7 +177,7 @@ pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32
   let fy = 0.0 - grip * ratio * side
   let spin = if locked then 0.0 else unloaded - fx * radius * step
   let wheel = $Wheel {
-    water: w.water, turf: w.turf,
+    rubber: w.rubber, water: w.water, turf: w.turf,
     spin,
     turn: wrap 6.2831853 (w.turn + spin * dt),
     press: w.press,
@@ -182,7 +188,7 @@ pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32
   // Change of wheel speed per extra Nm. The clutch uses this when
   // matching the input and output shafts.
   let sensitivity = if locked then 0.0 else step / (1.0 + response * slope)
-  return $Shove { wheel, response: sensitivity, ahead: fx * ca - fy * sa, left: fx * sa + fy * ca }
+  return $Shove { wheel, lateral: fy, response: sensitivity, ahead: fx * ca - fy * sa, left: fx * sa + fy * ca }
 
 // Inside and outside fronts follow different radii around one turn centre.
 pub func steering (angle: F32) -> (offset: F32) -> (base: F32): F32 =>
@@ -275,6 +281,34 @@ func couple (car: Car) -> (x: Axle) -> (reverse: Bool) -> (gas: F32) -> (dt: F32
     driven := axle x (through * torque) true limited dt
   let revs = clamp idle (setup.limit + 100.0) ((speed - torque * step) * rpm_per_rad)
   return (driven, revs)
+// Use the forces that actually survived the combined grip limit. A
+// radial stiffness of about 200 N/mm for a 185 mm section, scaled by
+// width. A short relaxation damps changes in load between bumps.
+pub func flex (push: Shove) -> (section: F32) -> (dt: F32): Wheel =>
+  let w = @copy push.wheel
+  let sag = clamp 0.0 0.033 (w.load / (section * 1080000.0))
+  let shear = clamp (-0.016) 0.016 (push.lateral / (section * 1260000.0))
+  let response = dt / (0.014 + dt)
+  w.rubber.dent := lerp self sag response
+  w.rubber.shear := lerp self shear response
+  return w
+
+// Mud packs into grooves on the soft shoulder. Crossing standing water
+// washes them out. Water persists between puddles and drains faster at
+// high wheel speed. No contact means no more pickup from the surface.
+pub func tread (w: own Wheel) -> (radius: F32) -> (fall: F32) -> (dt: F32): Wheel =>
+  let rate = abs w.spin * radius
+  let touch = smoothstep 0.0 540.0 w.load
+  let water = w.water * touch
+  let churn = (rate + 0.34 * w.slide) * touch
+  let pick = churn * (0.006 + 0.019 * min 1.0 w.slip + 0.26 * w.turf) * (1.0 - water)
+  let wash = 0.028 * rate + (0.76 * rate + 0.32) * water
+  let rain = 0.081 * fall + water * (0.65 + 1.3 * rate)
+  let drain = 0.19 + 0.043 * rate
+  w.rubber.clay := (self + dt * pick) / (1.0 + dt * (pick + wash))
+  w.rubber.film := (self + dt * rain) / (1.0 + dt * (rain + drain))
+  return w
+
 // A 240th of a second.
 func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: F32) -> (neutral: Bool): Car =>
   let (sy, cy) = sin_cos car.yaw
@@ -385,10 +419,10 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   car.yawing := yawing
   car.pitching := pitching
   car.leaning := leaning
-  car.a := fa.wheel
-  car.b := fb.wheel
-  car.c := fc.wheel
-  car.d := fd.wheel
+  car.a := flex fa setup.tyre dt
+  car.b := flex fb setup.tyre dt
+  car.c := flex fc setup.tyre dt
+  car.d := flex fd setup.tyre dt
   car.revs := revs
   car.throttle := gas
   car.push_long := self + (al - self) * dt * 9.0

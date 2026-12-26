@@ -89,7 +89,7 @@ pub func hardware (id: U32) -> (front: Bool): Shape =>
   return out
 
 const full: F32 = 6.2831853
-const tyre = stuff 0x101112 0.75 0.0 shape.rubber 0.0
+const tyre = stuff 0x101112 0.75 0.0 shape.rubber 1.0
 const satin = stuff 0xcacbc6 0.30 0.57 shape.plain 0.94
 const cut = stuff 0xd7d4ca 0.19 0.90 shape.plain 0.97
 const recess = stuff 0x3e4041 0.42 0.57 shape.plain 0.62
@@ -258,9 +258,15 @@ func rostyle (out: own Shape): Shape =>
 pub func rim_radius (id: U32): F32 =>
   return 0.0127 * (if id == fleet.escort or id == fleet.trabant then 13.0 else 14.0)
 
+// Nominal unloaded radius. An 80% section represents the older SR
+// tyres. The chassis radius in fleet.sq is the effective rolling value.
+pub func outer (car: Chassis): F32 =>
+  let ratio = if car.id == fleet.escort or car.id == fleet.trabant then 0.80 else if car.id == fleet.bmw then 0.65 else 0.60
+  return rim_radius car.id + car.tyre * ratio
+
 pub func wheel (car: Chassis): Shape =>
   let w = car.tyre * 0.5
-  let r = car.radius
+  let r = outer car
   let edge = rim_radius car.id
   let p = profile car.id
   let out = turned (shape.blank ()) #[
@@ -305,7 +311,7 @@ pub func wheel (car: Chassis): Shape =>
 pub func rolling (car: Chassis): Shape =>
   let p = profile car.id
   let w = car.tyre * 0.5
-  let r = car.radius
+  let r = outer car
   let edge = rim_radius car.id
   let out = turned (shape.blank ()) #[
     0.0 - w,0.0, 0.0 - w,r - 0.033, 0.022 - w,r, w - 0.022,r,

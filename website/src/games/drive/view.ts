@@ -13,6 +13,31 @@ export const unitLong = (a: V3): V3 => {
   return [a[0] / long, a[1] / long, a[2] / long];
 };
 
+// The four loaded hubs do not sit at equal heights above the road.
+// Restore the different compression at each corner along the body's
+// up axis before fitting a plane to the two contact diagonals.
+export const TREADS = 264;
+export const TYRE_FLOATS = 8;
+export function roadNormal(
+  poses: Float32Array,
+  car: number,
+  condition?: Float32Array,
+  previous = 0,
+): V3 {
+  const base = car * POSE_STRIDE + previous * 12;
+  const restored = (wheel: number) =>
+    condition?.[TREADS + (car * 4 + wheel) * TYRE_FLOATS + 4 + previous] ?? 0;
+  const diagonal = (near: number, far: number): V3 => {
+    const bend = restored(near) - restored(far);
+    const difference = (d: number) =>
+      poses[base + 33 + near * 24 + d]! -
+      poses[base + 33 + far * 24 + d]! +
+      poses[base + 3 + d]! * bend;
+    return [difference(0), difference(1), difference(2)];
+  };
+  return unitLong(cross(diagonal(1, 2), diagonal(0, 3)));
+}
+
 // The road around each vehicle has its own pitch and camber. Reflect the
 // eye across the four contact patches to capture the sides and underside.
 // The input poses are body, four wheels and four brake assemblies, 24 floats each.
@@ -22,6 +47,7 @@ export function reflectedView(
   car: number,
   eye: V3,
   nose: number,
+  condition?: Float32Array,
 ): boolean {
   const index = car * POSE_STRIDE;
   const point = (k: number): V3 => [
@@ -38,14 +64,7 @@ export function reflectedView(
   view.fill(0);
   if (distance < 1.85 * 1.85 || distance > 36 * 36) return false;
 
-  // Equal tyre radii cancel when taking differences of hub positions.
-  // The wheel centres in the pose array are at offsets 33 (front left),
-  // 57 (front right), 81 (rear left) and 105 (rear right).
-  const diagonal = (near: number, far: number): V3 => {
-    const difference = (d: number) => poses[index + near + d]! - poses[index + far + d]!;
-    return [difference(0), difference(1), difference(2)];
-  };
-  const normal = unitLong(cross(diagonal(57, 81), diagonal(33, 105)));
+  const normal = roadNormal(poses, car, condition);
   const altitude = dot(normal, from);
   const down = altitude + Math.max(0.18, altitude);
   const delta: V3 = [normal[0] * down, normal[1] * down, normal[2] * down];

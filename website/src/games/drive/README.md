@@ -169,6 +169,16 @@ keeps those holes but leaves out the valve, nuts and separate brakes.
 The caliper shapes and clearance around the hub are estimates. Braking
 uses the tyre solver and a shared nominal brake bias.
 
+The moulded markings and tread follow the chosen tyre size. The Trueno,
+Golf and 205 run 185/60 R14, the BMW 195/65 R14, the Escort 165/80 R13 and
+the Trabant 145/80 R13. The older high-profile sizes assume an 80% section.
+Unloaded diameter comes from the rim and sidewall. The effective rolling
+radius used for speed and gearing is separate. Contact load and lateral
+force deform each visible tyre with a 14 ms response time. At 185 mm
+section the estimated vertical stiffness is about 200 N/mm. The model
+doesn't simulate pressure or temperature. Clay packs into the grooves on
+the verge and washes out in standing water. Spin speeds up drainage.
+
 Each side picks up mud according to the slip and
 surface under its two tyres. Recovery retains that dirt. The models are
 built from dimensions and profiles in Squid. No manufacturer CAD, telemetry,

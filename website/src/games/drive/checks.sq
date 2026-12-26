@@ -91,6 +91,7 @@ func check_patch (): Unit ! { test.Test } =>
       _ => 0.0
     let torque = if (i & 4) == 0 then 0.0 else 972.0
     let w = $motion.Wheel {
+      rubber: motion.new_tread,
       water: 0.0, turf: 0.0, load, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0,
       spin: speed / radius + (if (i & 8) == 0 then 0.0 else 57.0),
     }
@@ -710,6 +711,7 @@ func check_furrows (): Unit ! { test.Test } =>
   let begin = vec 3.0 0.0 0.0
   let press = (func (load: F32) -> (water: F32) -> (speed: F32) -> (distance: F32): #[F32] =>
     let tyre = $motion.Wheel {
+      rubber: motion.new_tread,
       load, water, turf: 0.0, spin: 0.0, turn: 0.0, press: 0.0, slip: 0.0, slide: 0.0,
     }
     return spray.furrow #[] tyre speed 0.185 begin (vec 3.0 0.0 distance) 0.02 0.03)
@@ -1069,3 +1071,44 @@ func check_showers (): Unit ! { test.Test } =>
   return ()
 
 io test_showers (): test.Report => test.run check_showers
+
+func check_rubber (): Unit ! { test.Test } =>
+  let push = $motion.Shove {
+    wheel: $motion.Wheel {
+      rubber: motion.new_tread,
+      water: 0.0, turf: 1.0, load: 1998.0, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, spin: 36.0,
+    },
+    lateral: -1165.5, ahead: 0.0, left: -1165.5, response: 0.0,
+  }
+  for _ in 0..240:
+    push.wheel := motion.flex push 0.185 (1.0 / 240.0)
+  use test.near "ten millimetres under load" 0.00001 0.010 push.wheel.rubber.dent
+  use test.near "lateral movement follows force" 0.00001 (-0.005) push.wheel.rubber.shear
+  push.wheel.load := 25000.0
+  push.lateral := 15000.0
+  for _ in 0..120:
+    push.wheel := motion.flex push 0.145 (1.0 / 240.0)
+  use test.near "vertical travel limit" 0.00001 0.033 push.wheel.rubber.dent
+  use test.near "lateral travel limit" 0.00001 0.016 push.wheel.rubber.shear
+  let w = @copy push.wheel
+  push.wheel.load := 0.0
+  push.lateral := 0.0
+  for _ in 0..72:
+    push.wheel := motion.flex push 0.145 (1.0 / 240.0)
+  use test.near "wheel unloaded" 0.00001 0.0 push.wheel.rubber.dent
+  use test.near "lateral recovery" 0.00001 0.0 push.wheel.rubber.shear
+  w.load := 1998.0
+  for _ in 0..60:
+    w := motion.tread self 0.282 0.0 (1.0 / 30.0)
+  use test.holds "soft shoulder packs the channels" (w.rubber.clay > 0.87 and w.rubber.film == 0.0)
+  w.water := 1.0
+  for _ in 0..30:
+    w := motion.tread self 0.282 0.0 (1.0 / 30.0)
+  use test.holds "flooded rut rinses tyre" (w.rubber.clay < 0.002 and w.rubber.film > 0.93)
+  w.load := 0.0
+  for _ in 0..60:
+    w := motion.tread self 0.282 0.0 (1.0 / 30.0)
+  use test.holds "no more pickup in flight" (w.rubber.clay < 0.002 and w.rubber.film < 0.3)
+  return ()
+
+io test_rubber (): test.Report => test.run check_rubber
