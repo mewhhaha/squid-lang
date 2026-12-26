@@ -556,6 +556,9 @@ struct Fn {
     allocates: bool = false,
     // Allocation events so far, so a loop can tell whether its body allocated.
     allocations: u32 = 0,
+    // How many of them are calls that only handed on what this body returns
+    // as well, like the state that a function changes for its caller.
+    handed_on: u32 = 0,
     // Direct child Core node eligible to elide F32 NaN canonicalization because
     // its immediate parent is itself a canonicalizing consumer.
     elide_f32_nan_node: u32 = 0,
@@ -4689,8 +4692,33 @@ fn trapClosure(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
 fn received(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
     let holds, error = g.holdsMemory(ty);
     if error != Error.none { return neverVal(), error; }
-    if holds { noteAllocation(f); }
+    if holds {
+        noteAllocation(f);
+        if handsOn(g, f, ty) { f.handed_on += 1; }
+    }
     return pop(g, f, ty, id);
+}
+// Whether everything in a call result that refers to memory has the type of a
+// part of this body's own result. The called function has released the rest, so
+// a body that receives nothing else has nothing of its own to release.
+fn handsOn(g: Generator&, f: const Fn&, ty: Ty) -> bool {
+    if f.instance_id == 0 || g.s.instances[f.instance_id].inferring { return false; }
+    let own = g.s.instances[f.instance_id].result;
+    let n = g.types.node(ty);
+    if n.tag != wasmty::Tag.tuple { return isPartOf(g, ty, own); }
+    for at in 0..(n.b as i64) {
+        let item = g.types.tupleItems(ty)[at];
+        let holds, error = g.holdsMemory(item);
+        if error != Error.none || (holds && !isPartOf(g, item, own)) { return false; }
+    }
+    return true;
+}
+fn isPartOf(g: Generator&, ty: Ty, whole: Ty) -> bool {
+    if ty == whole { return true; }
+    let n = g.types.node(whole);
+    if n.tag != wasmty::Tag.tuple { return false; }
+    for item in g.types.tupleItems(whole)[..n.b as i64] { if item == ty { return true; } }
+    return false;
 }
 
 // Allocates `bytes` of scope memory and returns its address local.

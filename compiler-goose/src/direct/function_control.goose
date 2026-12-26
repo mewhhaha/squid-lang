@@ -6686,6 +6686,23 @@ recursive fn isIrrefutableSubpat(m: const Module&, pat_id: u32, depth: i64 = 0) 
     }
 }
 
+// Whether a match of all constructors gives each its tag as a `U32`, plus the same number for all.
+fn numbersFollowTags(g: Generator&, f: const Fn&, m: const Module&, id: u32) -> bool, u32 {
+    let ty, known = lowerInEnv(g, m, m.typeOf(id), f.env);
+    if !known || ty != wasmty::u32_ { return false, 0; }
+    var shift: i64 = 0;
+    for arm, ai in m.matchArms(id) {
+        // An arm for several constructors gives them one number.
+        if m.armRows(arm).len != 1 { return false, 0; }
+        let pat = m.pattern(m.rowPatterns(m.armRows(arm)[0])[0]);
+        let body = unwrapSingleBody(m, arm.body);
+        if pat.tag != core::PatternTag.constructor || body == 0 || m.node(body).tag != core::Tag.constant { return false, 0; }
+        let difference = (m.node(body).a as i64) - (m.constructor(pat.a).tag as i64);
+        if ai == 0 { shift = difference; } else if difference != shift { return false, 0; }
+    }
+    return true, (shift as! i32) as! u32;
+}
+
 fn isNoopMatchBody(m: const Module&, body_id: u32) -> bool {
     if body_id == 0 { return true; }
     let bn = m.node(body_id);
@@ -7913,6 +7930,28 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                 }
                             }
                         }
+                    }
+                }
+                // Numbers in the order of the constructors are the tag itself, moved by the
+                // first number. A derived `Ord` and codes of an enumeration have this form.
+                if is_nom_switch && !info.statement && sw_wild < 0 {
+                    let is_shifted, shift = numbersFollowTags(g, f, m, id);
+                    if is_shifted {
+                        for arm in arms { reloc::unpatchableOperand(m.unit, unwrapSingleBody(m, arm.body)); }
+                        let terr = emitValueTag(g, f, in_val, id);
+                        if terr != Error.none { return neverVal(), terr; }
+                        if shift != 0 {
+                            i32Const(g, shift);
+                            op(g, OP_i32_add);
+                        }
+                        let number = local32(g, f);
+                        lset(g, number);
+                        let derr = deliver(g, f, valOf1(g, wasmty::u32_, number), result, id);
+                        if derr != Error.none { return neverVal(), derr; }
+                        armFalls(g, f);
+                        close(g, f);
+                        if g.s.slots[result].present { return g.s.slots[result].value, Error.none; }
+                        return neverVal(), Error.none;
                     }
                 }
                 if need_trap { let _ = open(g, f, OP_block); }
@@ -9269,6 +9308,22 @@ fn lengthReceiver(m: const Module&, id: u32) -> u32 {
     return localRef(m, args[0]);
 }
 
+// Whether a member of `receiver` gives nothing but the length of a collection.
+fn readsLength(g: Generator&, m: const Module&, receiver: u32, field: u32, env: Env) -> bool {
+    let source = m.typeOf(receiver);
+    let ty, known = lowerInEnv(g, m, source, env);
+    if !known || (tagOf(g, ty) != wasmty::Tag.view && !isMutableOwnerTag(tagOf(g, ty))) { return false; }
+    let target, exists, _ = g.dispatchTargetForReceiver(m, source, ty, field, types::Operator.none);
+    if !exists || !g.hasUnit(target.unit) { return false; }
+    let unit .= g.units[target.unit - 1];
+    let body .= unit.body(target.binding);
+    if !body || !body.is_function { return false; }
+    let params = unit.bodyParameters(body);
+    if params.len != 1 || lengthReceiver(unit, scratchReturned(unit, body.root)) != params[0].binding { return false; }
+    g.recordInlined(target.unit, target.binding);
+    return true;
+}
+
 fn coreSizedLength(m: const Module&, ty: TId) -> TId {
     if ty == 0 || ty >= m.types.nodes.len { return 0; }
     var cursor = ty;
@@ -9787,7 +9842,9 @@ recursive fn resizeFree(
                 let spelling = m.fieldSpelling(proj.field);
                 if spelling.present && spelling.value == "length" { return true; }
             }
-            return false;
+            var env = Env {};
+            if f && f.unit == m.unit && kc_depth == 0 { env = f.env; }
+            return readsLength(g, m, n.a, proj.field, env) && child(n.a);
         },
         scalar, associated, logical => {
             if n.tag == core::Tag.associated && n.op == core::Op.none { return false; }
@@ -10369,7 +10426,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
                 let owner, _ = resizedReceiver(g, m, id, env);
                 if owner != 0 { return addResizedSet(resized, resized_len, receiver_local); }
             }
-            return false;
+            return readsLength(g, m, n.a, proj.field, env) && scan(n.a);
         },
         scalar, associated, logical => {
             if n.tag == core::Tag.associated && n.op == core::Op.none {
@@ -12106,10 +12163,9 @@ recursive fn tryEmitForeverEqBoundLoop(
             (localRef(m, inc_n.b) == r_b && m.node(inc_n.a).tag == core::Tag.constant && m.node(inc_n.a).a == 1);
         if !is_inc1 { return false, Error.none; }
         // Collect arrays used in the loop body (including non-resizing carries).
-        var used_b: u32[64] = [0; 64];
-        var used_len: i64 = 0;
+        var used = LoopArrayUses {};
         var ubud: i64 = 256;
-        collectLoopArrayUses(g, m, f.env, info.body, used_b, used_len, ubud);
+        collectLoopArrayUses(g, m, f.env, info.body, used, ubud);
         for carry, ci in carries {
             if ci < 64 && carry_in_place[ci] {
                 let iv = g.s.vals[iteration.start + ci];
@@ -12122,9 +12178,9 @@ recursive fn tryEmitForeverEqBoundLoop(
                 }
             }
         }
-        for ui in 0..used_len {
+        for ui in 0..used.len {
             if arr_count >= 4 { break; }
-            let ub = used_b[ui];
+            let ub = used.bindings[ui];
             var bad = false;
             for carry, ci in carries {
                 if carry.iteration == ub && (ci >= 64 || !carry_in_place[ci]) { bad = true; break; }
@@ -12687,6 +12743,96 @@ fn singleAppendBody(g: Generator&, m: const Module&, id: u32, ty: Ty, owner: u32
     }
     return found && inBindingSet(same, count, backedge);
 }
+// An array that a loop fills gets at most this many bytes before the loop runs.
+let max_reserved_bytes: i64 = 1 << 24;
+
+// The value of a body that only pushes to the carried array.
+fn onlyPush(g: Generator&, m: const Module&, body: u32, ty: Ty, owner: u32, backedge: u32) -> u32 {
+    let stmt = unwrapSingleBody(m, body);
+    if stmt == 0 { return 0; }
+    let bind = m.node(stmt);
+    if bind.tag != core::Tag.bind || bind.c >= 2 || bind.a != backedge { return 0; }
+    var same: u32[64] = [0; 64];
+    same[0] = owner;
+    let ok, value = matchPushOnSet(g, m, ty, bind.b, same, 1);
+    if !ok { return 0; }
+    return value;
+}
+
+// The bytes and the offset of a number that is loaded, there or by a function
+// that does nothing else, like `bytes.read_u32_le_view`.
+fn loadedNumber(g: Generator&, m: const Module&, id: u32) -> collections::Op, u32, u32 {
+    let n = m.node(id);
+    if n.tag == core::Tag.array_op {
+        let args = m.children(id);
+        if args.len != 2 { return collections::Op.length, 0, 0; }
+        return m.arrayOperation(id), args[0], args[1];
+    }
+    if n.tag != core::Tag.call { return collections::Op.length, 0, 0; }
+    let call = m.call(id);
+    let target = g.resolve(m, call.target);
+    if call.arguments.len != 2 || !g.hasUnit(target.unit) { return collections::Op.length, 0, 0; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function { return collections::Op.length, 0, 0; }
+    let params = tm.bodyParameters(body);
+    let outer = unwrapSingleBody(tm, body.root);
+    let root = if outer == 0 { 0 } else { scratchReturned(tm, outer) };
+    if params.len != 2 || root == 0 || tm.node(root).tag != core::Tag.array_op { return collections::Op.length, 0, 0; }
+    let args = tm.children(root);
+    if args.len != 2 { return collections::Op.length, 0, 0; }
+    let first = localRef(tm, args[0]);
+    let second = localRef(tm, args[1]);
+    let swapped = first == params[1].binding && second == params[0].binding;
+    if !swapped && (first != params[0].binding || second != params[1].binding) { return collections::Op.length, 0, 0; }
+    g.recordInlined(target.unit, target.binding);
+    if swapped { return tm.arrayOperation(root), call.arguments[1], call.arguments[0]; }
+    return tm.arrayOperation(root), call.arguments[0], call.arguments[1];
+}
+
+// `#[load_u32_le bytes (i * 4) | i <- a .. b]` has the bytes as they are. This
+// copies all that are in the view, and moves the index to the end. Otherwise
+// the loop runs as usual, and stops at the first number that is not there.
+fn copyLoadedNumbers(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, pushed: u32, ty: Ty, step: u32, index: u32, end: u32, trip: u32, entry: u32, base: u32, length: u32) {
+    if info.pattern == 0 { return; }
+    let m .= g.units[f.unit - 1];
+    let pat = m.pattern(info.pattern);
+    if pat.tag != core::PatternTag.bind || pat.a == 0 { return; }
+    let operation, bytes, at = loadedNumber(g, m, pushed);
+    let element = tagOf(g, g.types.node(ty).a);
+    let is_u32 = operation == collections::Op.load_u32_le && element == wasmty::Tag.u32_ && step == 4;
+    let is_u64 = operation == collections::Op.load_u64_le && element == wasmty::Tag.u64_ && step == 8;
+    if !is_u32 && !is_u64 { return; }
+    let offset = m.node(at);
+    if offset.tag != core::Tag.scalar || offset.op != core::Op.mul { return; }
+    let factor = if localRef(m, offset.a) == pat.a { offset.b } else if localRef(m, offset.b) == pat.a { offset.a } else { 0 };
+    if factor == 0 || !isConstIntVal(m, factor, step) { return; }
+    let source = localRef(m, bytes);
+    if source == 0 { return; }
+    let view, found = bindGet(g, f, source);
+    if !found || tagOf(g, view.ty) != wasmty::Tag.view || viewMemKind(g, f, view) != 0 { return; }
+    let from = tryHoistViewBase(g, f, w(g, view, 0), w(g, view, 1), w(g, view, 2), w(g, view, 3), 1, false);
+    lget(g, from); i32Const(g, 0); op(g, OP_i32_ne);
+    lget(g, trip); i32Const(g, 0); op(g, OP_i32_ne);
+    op(g, OP_i32_and);
+    lget(g, end);
+    lget(g, w(g, view, 3)); i32Const(g, if is_u64 { 3 } else { 2 }); op(g, OP_i32_shr_u);
+    op(g, OP_i32_le_u);
+    op(g, OP_i32_and);
+    let all = open(g, f, OP_if_);
+    lget(g, emitOffsetAddress(g, f, base, length, step));
+    lget(g, emitOffsetAddress(g, f, from, index, step));
+    lget(g, trip); i32Const(g, step); op(g, OP_i32_mul);
+    memoryCopyOp(g);
+    lget(g, entry);
+    lget(g, length); lget(g, trip); op(g, OP_i32_add); ltee(g, length);
+    storeI32(g, rt::entry_length);
+    lget(g, end); lset(g, index);
+    popCheckedArraysAt(f, all);
+    close(g, f);
+    reportDecision(g, f, id, "loop", "proven", "copy_numbers");
+}
+
 recursive fn tryEmitSingleAppendLoop(
     g: Generator&,
     f: Fn&,
@@ -12777,6 +12923,32 @@ recursive fn tryEmitSingleAppendLoop(
         line.append(" pushes_per_iteration=1 fast_growth_bytes=0 fallback=checked\n");
         wasm::emitAllocReport(line[..]);
     }
+    let pushed = if columns.mode != PACKED_SOA && !filtered { onlyPush(g, m, info.body, target_val.ty, carries[target_ci].iteration, carries[target_ci].backedge) } else { 0 };
+    // A body that is a push and nothing else runs to the end of the range, so
+    // the array can get its last size at once instead of growing step by step.
+    if pushed != 0 && findWorkerM(g, f, w(g, target_val, 0), w(g, target_val, 1)) < 0 && !mayFork(g, f) {
+        let need = local(g, f, VT_i64);
+        lget(g, orig_len); op(g, wasm::OP_i64_extend_i32_u);
+        lget(g, trip); op(g, wasm::OP_i64_extend_i32_u);
+        op(g, OP_i64_add);
+        i64Const(g, target_step as i64); op(g, OP_i64_mul);
+        ltee(g, need);
+        lget(g, capacity); op(g, wasm::OP_i64_extend_i32_u);
+        op(g, OP_i64_gt_u);
+        lget(g, need); i64Const(g, max_reserved_bytes); op(g, wasm::OP_i64_le_u);
+        op(g, OP_i32_and);
+        let grow_if = open(g, f, OP_if_);
+        lget(g, w(g, target_val, 0)); lget(g, entry);
+        lget(g, need); op(g, OP_i32_wrap_i64);
+        lget(g, orig_len); i32Const(g, target_step);
+        lget(g, entry); loadI32(g, rt::entry_capacity);
+        callf(g, g.runtime_().push_grow);
+        lget(g, entry); loadI32(g, rt::entry_capacity);
+        i32Const(g, rt::capacity_mask); op(g, OP_i32_and);
+        lset(g, capacity);
+        popCheckedArraysAt(f, grow_if);
+        close(g, f);
+    }
     // Widened u64 capacity guard: (orig_len + trip) * step <= capacity
     lget(g, orig_len);
     op(g, wasm::OP_i64_extend_i32_u);
@@ -12797,12 +12969,11 @@ recursive fn tryEmitSingleAppendLoop(
     var view = neverVal();
     var view_base: u32 = 0;
     if filtered && f.checked_views_len < max_checked_views {
-        var ids: u32[64] = [0; 64];
-        var len: i64 = 0;
+        var used = LoopArrayUses {};
         var budget: i64 = 256;
-        collectLoopArrayUses(g, m, f.env, info.body, ids, len, budget);
-        for at in 0..len {
-            let b = ids[at];
+        collectLoopArrayUses(g, m, f.env, info.body, used, budget);
+        for at in 0..used.len {
+            let b = used.bindings[at];
             var carried = false;
             for carry in carries { if carry.iteration == b { carried = true; break; } }
             if carried { continue; }
@@ -12850,6 +13021,7 @@ recursive fn tryEmitSingleAppendLoop(
     }
     lget(g, orig_len);
     lset(g, cur_len);
+    if pushed != 0 { copyLoadedNumbers(g, f, id, info, pushed, target_val.ty, target_step, index, end_loc, trip, entry, base_loc, cur_len); }
     f.append_slot = w(g, target_val, 0);
     f.append_generation = w(g, target_val, 1);
     f.append_entry = entry;
@@ -13426,6 +13598,13 @@ recursive fn allocationFree(
     }
 }
 
+struct LoopArrayUses {
+    bindings: u32[64] = [0; 64],
+    len: i64 = 0,
+    // Reads of a view in a field of a local, by the node of the field.
+    fields: u32[16] = [0; 16],
+    fields_len: i64 = 0,
+}
 // Collect local array bindings accessed inside `id` (following nested in-place
 // loop carries back to their outer incoming binding) so `loop_` can pre-hoist
 // their `ensureCheckedArray` checks once before `OP_loop`.
@@ -13435,11 +13614,17 @@ fn addHoistCandidate(out: u32[8]&, len: i64&, b: u32) {
     out[len] = b;
     len += 1;
 }
-fn addLoopArrayCandidate(out: u32[64]&, len: i64&, b: u32) {
-    if b == 0 || len >= 64 { return; }
-    for i in 0..len { if out[i] == b { return; } }
-    out[len] = b;
-    len += 1;
+fn addLoopArrayCandidate(uses: LoopArrayUses&, b: u32) {
+    if b == 0 || uses.len >= 64 { return; }
+    for i in 0..uses.len { if uses.bindings[i] == b { return; } }
+    uses.bindings[uses.len] = b;
+    uses.len += 1;
+}
+fn addLoopReceiver(m: const Module&, uses: LoopArrayUses&, receiver: u32) {
+    addLoopArrayCandidate(uses, localRef(m, receiver));
+    if uses.fields_len >= 16 || m.node(receiver).tag != core::Tag.project { return; }
+    uses.fields[uses.fields_len] = receiver;
+    uses.fields_len += 1;
 }
 fn isViewType(m: const Module&, ty: TId) -> bool {
     let n = m.types.node(ty);
@@ -13447,11 +13632,11 @@ fn isViewType(m: const Module&, ty: TId) -> bool {
     let kind = storage::identity(n.a, n.b);
     return kind.present && (kind.value == storage::view || kind.value == storage::sized_view);
 }
-recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id: u32, out: u32[64]&, len: i64&, left: i64&) {
+recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id: u32, uses: LoopArrayUses&, left: i64&) {
     fn collect(node: u32) {
-        collectLoopArrayUses(g, m, env, node, out, len, left);
+        collectLoopArrayUses(g, m, env, node, uses, left);
     }
-    if id == 0 || left <= 0 || len >= 64 { return; }
+    if id == 0 || left <= 0 || uses.len >= 64 { return; }
     left -= 1;
     let n = m.node(id);
     match n.tag {
@@ -13480,14 +13665,14 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
             let linfo = m.loopInfo(id);
             collect(linfo.first);
             collect(linfo.end);
-            for nc in m.loopCarries(id) { addLoopArrayCandidate(out, len, nc.incoming); }
+            for nc in m.loopCarries(id) { addLoopArrayCandidate(uses, nc.incoming); }
             collect(linfo.body);
         },
         update => {
             let change = m.updateInfo(id);
             let sels = m.updateSelectors(id);
             if sels.len > 0 && sels[0].kind == core::UpdateKind.index {
-                addLoopArrayCandidate(out, len, localRef(m, change.root));
+                addLoopReceiver(m, uses, change.root);
             }
             collect(change.root);
             collect(change.value);
@@ -13501,7 +13686,7 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
             let ch = m.children(id);
             match m.arrayOperation(id) {
                 get, length, simd_load, simd_load_u8x16, simd_load_f64x2, simd_load_u16x8, simd_load_u64x2, load_u32_le, load_u64_le => {
-                    if ch.len > 0 { addLoopArrayCandidate(out, len, localRef(m, ch[0])); }
+                    if ch.len > 0 { addLoopReceiver(m, uses, ch[0]); }
                 },
                 _ => {},
             }
@@ -13513,7 +13698,7 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
             if ok == err::Error.none {
                 match op_kind {
                     read, length, push, pop, truncate, reserve, extend, push_front, pop_front, insert, remove => {
-                        if ch.len > 0 { addLoopArrayCandidate(out, len, localRef(m, ch[0])); }
+                        if ch.len > 0 { addLoopReceiver(m, uses, ch[0]); }
                     },
                     _ => {},
                 }
@@ -13528,7 +13713,7 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
             for arg in m.call(id).arguments {
                 let atag = m.types.node(m.typeOf(arg)).tag;
                 if atag == types::Tag.array || atag == types::Tag.usage || isViewType(m, m.typeOf(arg)) {
-                    addLoopArrayCandidate(out, len, localRef(m, arg));
+                    addLoopReceiver(m, uses, arg);
                 }
                 collect(arg);
             }
@@ -13539,7 +13724,7 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
                 if m.types.node(m.typeOf(receiver)).tag == types::Tag.array || isViewType(m, m.typeOf(receiver)) {
                     let owner, _ = resizedReceiver(g, m, id, env);
                     if owner != 0 || readsElementMethod(g, m, n.a, env) {
-                        addLoopArrayCandidate(out, len, localRef(m, receiver));
+                        addLoopReceiver(m, uses, receiver);
                     }
                 }
             }
@@ -21084,7 +21269,7 @@ recursive fn emitLoopCore(
     let stores = f.memory_stores;
     let unused = g.newSlot();
     let labels_mark = s.labels.len;
-    s.labels.push(emit::Label { target: id, depth: exit, result: unused, kind: emit::LabelKind.loop_, top: top, iteration: iteration, outgoing: outgoing, unchanged: unchanged, has_release: release, release_owner: owner_mark, release_stack: stack_mark, allocations: allocations, slots: slots, saved_esc: saved_esc, guards: guards, compaction: compaction, trace: trace, keeps_passes: !per_pass });
+    s.labels.push(emit::Label { target: id, depth: exit, result: unused, kind: emit::LabelKind.loop_, top: top, iteration: iteration, outgoing: outgoing, unchanged: unchanged, has_release: release, release_owner: owner_mark, release_stack: stack_mark, allocations: allocations, slots: slots, saved_esc: saved_esc, guards: guards, compaction: compaction, trace: trace, keeps_passes: !per_pass, steady: true });
     let previous_range = f.checked_range;
     f.checked_range = range;
     if has_index && !has_source && range.index != 0xffffffff {
@@ -21244,13 +21429,14 @@ recursive fn emitLoopCore(
                 if f.allocations != allocations && f.memory_stores == stores {
                     releaseIteration(g, f, label, iter_esc);
                 }
+                if label.steady { keepIterationEscape(g, f, labels_mark, iter_esc); }
                 if replaced && f.allocations != allocations { compactCarries(g, f, labels_mark, iter_esc); }
                 else { noteIterationEscape(g, f, labels_mark, iter_esc); }
                 if f.allocations != allocations {
                     let error = traceCarries(g, f, labels_mark, id);
                     if error != Error.none { f.loop_depth -= 1; s.labels.resize(labels_mark); f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
                 }
-                emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
+                if !label.steady { emitMergeEscapeMin(g, f, iter_esc, label.saved_esc); }
             }
             if bottom_inc {
                 advanceLoopIndex(g, index, inc_step, range_step);
@@ -21274,6 +21460,8 @@ recursive fn emitLoopCore(
     } else if release && f.allocations != allocations {
         var prefix: u8[>..<] = [];
         markInto(g, prefix, owner_mark, stack_mark);
+        insertLoopPrefix(g, f, mark_at, prefix[..]);
+        prefix.resize(0);
         let esc_global = g.runtime_().escape_min_slot;
         prefix.push(OP_global_get);
         wasm::uleb(prefix, esc_global);
@@ -21283,7 +21471,7 @@ recursive fn emitLoopCore(
         wasm::sleb(prefix, -1);
         prefix.push(OP_global_set);
         wasm::uleb(prefix, esc_global);
-        insertLoopPrefix(g, f, mark_at, prefix[..]);
+        insertLoopPrefix(g, f, loop_start, prefix[..]);
         if label_final.compaction.used {
             prefix.resize(0);
             markInto(g, prefix, label_final.compaction.owner, label_final.compaction.stack);
@@ -21301,6 +21489,7 @@ recursive fn emitLoopCore(
     }
     close(g, f);
     close(g, f);
+    if release && (f.allocations != allocations || label_final.used) { emitMergeEscapeMinCurrent(g, f, saved_esc); }
     if cell.address != 0xffffffff {
         insertLoopPrefix(g, f, loop_start, cell.prefix[..cell.len]);
         flushLoopCell(g, f, cell);
@@ -22046,6 +22235,80 @@ fn indexedIteration(g: Generator&, f: Fn&, m: const Module&, init: u32, id: u32,
     return none, false;
 }
 
+// Whether a loop resizes the array that `view` shows.
+fn viewOwnerResized(
+    g: const Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    carries: const core::LoopCarry[:],
+    iteration: Vals,
+    view: Val,
+    resized: const u32[16]&,
+    resized_len: i64,
+) -> bool {
+    fn owns(value: Val) -> bool {
+        return isMutableOwnerTag(tagOf(g, value.ty)) && w(g, value, 0) == w(g, view, 0) && w(g, value, 1) == w(g, view, 1);
+    }
+    for binding in resized[..resized_len] {
+        let owner, found = bindGet(g, f, binding);
+        if found && owns(owner) { return true; }
+    }
+    for carry, ci in carries {
+        if bindingResizedInLoop(m, id, carry.iteration, resized, resized_len) && owns(g.s.vals[iteration.start + ci]) { return true; }
+    }
+    return false;
+}
+
+// Checks before a loop that a view still shows its array, for all reads in it.
+fn hoistViewCheck(g: Generator&, f: Fn&, view: Val, id: u32) {
+    if viewMemKind(g, f, view) != 0 { return; }
+    let slot = w(g, view, 0);
+    let generation = w(g, view, 1);
+    let start = w(g, view, 2);
+    let length = w(g, view, 3);
+    if findCheckedView(f, slot, generation, start, length) >= 0 { return; }
+    let element, element_error = elementOf(g, f, view.ty, id);
+    if element_error != Error.none { return; }
+    let step, step_error = stride(g, f, element, id);
+    if step_error != Error.none { return; }
+    // An empty view need not have an owner, and every
+    // read of it fails its bounds check.
+    let base = constLocal(g, f, 0);
+    lget(g, length);
+    let filled = open(g, f, OP_if_);
+    let array_base, array_length = ensureCheckedArray(g, f, view);
+    ensureViewExtent(g, f, slot, generation, start, length, array_length, id);
+    lget(g, emitOffsetAddress(g, f, array_base, start, step));
+    lset(g, base);
+    close(g, f);
+    recordCheckedView(f, slot, generation, start, length, base);
+}
+
+// The field of a local that `id` reads, if its words are locals already.
+recursive fn unboxedField(g: Generator&, f: Fn&, id: u32) -> Val, bool {
+    let m .= g.units[f.unit - 1];
+    let n = m.node(id);
+    if n.tag != core::Tag.project {
+        let binding = localRef(m, id);
+        if binding == 0 { return neverVal(), false; }
+        let _, is_cell = withCellType(g, f, binding);
+        if is_cell { return neverVal(), false; }
+        return bindGet(g, f, binding);
+    }
+    let value, found = unboxedField(g, f, n.a);
+    if !found { return neverVal(), false; }
+    let tag = tagOf(g, value.ty);
+    if tag == wasmty::Tag.nominal {
+        let cases, cases_error = g.types.variants(value.ty);
+        if cases_error != Error.none || cases.len != 1 { return neverVal(), false; }
+    } else if tag != wasmty::Tag.record && tag != wasmty::Tag.tuple { return neverVal(), false; }
+    let boxed, boxed_error = g.types.boxed(value.ty);
+    if boxed_error != Error.none || boxed { return neverVal(), false; }
+    let field, _, is_method, error = projectFieldOrMethod(g, f, id, value);
+    return field, error == Error.none && !is_method;
+}
+
 // Forgets the cached length and storage of every array that the loop body resizes.
 fn dropResizedFacts(
     g: Generator&,
@@ -22779,11 +23042,10 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     if !selective_resize {
         // The body may resize or replace anything, but an owner that is open
         // around the loop keeps its table entry. Look those up only once.
-        var used: u32[64] = [0; 64];
-        var used_len: i64 = 0;
+        var used = LoopArrayUses {};
         var budget: i64 = 2048;
-        collectLoopArrayUses(g, m, f.env, info.body, used, used_len, budget);
-        for binding in used[..used_len] {
+        collectLoopArrayUses(g, m, f.env, info.body, used, budget);
+        for binding in used.bindings[..used.len] {
             var replaced = false;
             for carry, ci in carries {
                 if carry.iteration == binding && (ci >= 64 || !carry_in_place[ci]) { replaced = true; break; }
@@ -22798,14 +23060,13 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
         }
     }
     if selective_resize && f.checked_arrays_len < 56 {
-        var hoist_ids: u32[64] = [0; 64];
-        var hoist_len: i64 = 0;
+        var hoisted = LoopArrayUses {};
         var hoist_budget: i64 = 2048;
-        collectLoopArrayUses(g, m, f.env, info.body, hoist_ids, hoist_len, hoist_budget);
+        collectLoopArrayUses(g, m, f.env, info.body, hoisted, hoist_budget);
         // Leave room for the views that inner loops read.
         let view_limit = min(max_checked_views, f.checked_views_len + 32);
-        for hi in 0..hoist_len {
-            let b = hoist_ids[hi];
+        for hi in 0..hoisted.len {
+            let b = hoisted.bindings[hi];
             var mutating_carry = false;
             for carry, ci in carries {
                 if carry.iteration == b && (ci >= 64 || !carry_in_place[ci]) {
@@ -22817,51 +23078,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             let val, found = bindGet(g, f, b);
             if !found { continue; }
             if tagOf(g, val.ty) == wasmty::Tag.view {
-                if f.checked_views_len < view_limit && viewMemKind(g, f, val) == 0 {
-                    let vslot = w(g, val, 0);
-                    let vgen = w(g, val, 1);
-                    let vstart = w(g, val, 2);
-                    let vlen = w(g, val, 3);
-                    var view_owner_resized = false;
-                    if !body_no_resize {
-                        for ri in 0..resized_len {
-                            let rv, rok = bindGet(g, f, resized_bindings[ri]);
-                            if rok && isMutableOwnerTag(tagOf(g, rv.ty)) && w(g, rv, 0) == vslot && w(g, rv, 1) == vgen {
-                                view_owner_resized = true;
-                                break;
-                            }
-                        }
-                        if !view_owner_resized {
-                            for carry, ci in carries {
-                                if bindingResizedInLoop(m, id, carry.iteration, resized_bindings, resized_len) {
-                                    let iv = g.s.vals[iteration.start + ci];
-                                    if isMutableOwnerTag(tagOf(g, iv.ty)) && w(g, iv, 0) == vslot && w(g, iv, 1) == vgen {
-                                        view_owner_resized = true;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if !view_owner_resized && findCheckedView(f, vslot, vgen, vstart, vlen) < 0 {
-                        let elem_ty, elem_err = elementOf(g, f, val.ty, id);
-                        if elem_err == Error.none {
-                            let step, step_err = stride(g, f, elem_ty, id);
-                            if step_err == Error.none {
-                                // An empty view need not have an owner, and every
-                                // read of it fails its bounds check.
-                                let view_base = constLocal(g, f, 0);
-                                lget(g, vlen);
-                                let filled = open(g, f, OP_if_);
-                                let arr_base, arr_len = ensureCheckedArray(g, f, val);
-                                ensureViewExtent(g, f, vslot, vgen, vstart, vlen, arr_len, id);
-                                lget(g, emitOffsetAddress(g, f, arr_base, vstart, step));
-                                lset(g, view_base);
-                                close(g, f);
-                                recordCheckedView(f, vslot, vgen, vstart, vlen, view_base);
-                            }
-                        }
-                    }
+                if f.checked_views_len < view_limit &&
+                    (body_no_resize || !viewOwnerResized(g, f, m, id, carries, iteration, val, resized_bindings, resized_len)) {
+                    hoistViewCheck(g, f, val, id);
                 }
                 continue;
             }
@@ -22876,6 +23095,23 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if f.checked_arrays_len >= 56 { continue; }
             if findCheckedArray(f, w(g, val, 0), w(g, val, 1)) >= 0 { continue; }
             let _ec1, _ec2 = ensureCheckedArray(g, f, val);
+        }
+        // A view in a field of a local that the loop does not replace.
+        for field in hoisted.fields[..hoisted.fields_len] {
+            if f.checked_views_len >= view_limit { break; }
+            var root = field;
+            while m.node(root).tag == core::Tag.project { root = m.node(root).a; }
+            let root_binding = localRef(m, root);
+            var replaced = root_binding == 0 || bindingResizedInLoop(m, id, root_binding, resized_bindings, resized_len);
+            for carry in carries {
+                if carry.iteration == root_binding { replaced = true; break; }
+            }
+            if replaced { continue; }
+            let val, found = unboxedField(g, f, field);
+            if !found || tagOf(g, val.ty) != wasmty::Tag.view { continue; }
+            if !viewOwnerResized(g, f, m, id, carries, iteration, val, resized_bindings, resized_len) {
+                hoistViewCheck(g, f, val, id);
+            }
         }
         // Also hoist in-place array carries directly (a `self`-rebinding like
         // `arr := self.push x` references the inner synthetic `self` binding
@@ -23787,6 +24023,30 @@ fn replacesCarry(g: const Generator&, values: Vals, targets: Vals, slots: Words)
 // Folds one iteration's escapes into the loop's own mark.
 fn noteIterationEscape(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
     let label = g.s.labels[at];
+    if label.steady { return; }
+    noteEscape(g, label, iter_esc);
+}
+// A pass in which nothing escaped leaves the mark at the unsigned maximum. Any
+// other one adds its mark to those that the loop and its exits test.
+fn keepIterationEscape(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
+    let label = g.s.labels[at];
+    lget(g, iter_esc);
+    i32Const(g, 0xffffffff);
+    op(g, OP_i32_ne);
+    let _ = open(g, f, OP_if_);
+    noteEscape(g, label, iter_esc);
+    lget(g, iter_esc);
+    lget(g, label.saved_esc);
+    lget(g, iter_esc);
+    lget(g, label.saved_esc);
+    op(g, OP_i32_lt_u);
+    op(g, OP_select);
+    lset(g, label.saved_esc);
+    i32Const(g, 0xffffffff);
+    gset(g, g.runtime_().escape_min_slot);
+    close(g, f);
+}
+fn noteEscape(g: Generator&, label: emit::Label, iter_esc: u32) {
     for low in [if label.compaction.possible { label.compaction.low } else { 0xffffffff as u32 }, if label.trace.possible { label.trace.low } else { 0xffffffff as u32 }] {
         if low == 0xffffffff { continue; }
         lget(g, iter_esc);
@@ -24304,13 +24564,14 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if f.allocations != label.allocations {
                     releaseIteration(g, f, label, iter_esc);
                 }
+                if label.steady { keepIterationEscape(g, f, at, iter_esc); }
                 if replaced && f.allocations != label.allocations { compactCarries(g, f, at, iter_esc); }
                 else { noteIterationEscape(g, f, at, iter_esc); }
                 if f.allocations != label.allocations {
                     let error = traceCarries(g, f, at, id);
                     if error != Error.none { return neverVal(), error; }
                 }
-                emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
+                if !label.steady { emitMergeEscapeMin(g, f, iter_esc, label.saved_esc); }
             }
             br(g, f, OP_br, if label.update_iter_end != 0 { label.update_iter_end } else { label.top });
         } else {

@@ -668,10 +668,7 @@ fn emitPackedCreateSub(g: Generator&, f: Fn&, cap_local: u32, has_cap: bool, ste
     let sub_slot = local32(g, f);
     let sub_gen = local32(g, f);
     if !has_cap {
-        i32Const(g, 0);
-        i32Const(g, step);
-        i32Const(g, 0);
-        callf(g, rt.create);
+        callf(g, rt.create_empty);
         lset(g, sub_gen);
         lset(g, sub_slot);
         return sub_slot, sub_gen;
@@ -720,10 +717,7 @@ fn emitPackedCreateSub(g: Generator&, f: Fn&, cap_local: u32, has_cap: bool, ste
     }
     popCheckedArraysAt(f, nz);
     op(g, OP_else_);
-    i32Const(g, 0);
-    i32Const(g, step);
-    i32Const(g, 0);
-    callf(g, rt.create);
+    callf(g, rt.create_empty);
     lset(g, sub_gen);
     lset(g, sub_slot);
     close(g, f);

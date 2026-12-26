@@ -375,6 +375,10 @@
     "fmt": "1574aba75394ae0b0ee8dd3cf333f15bb4d3789dc320f1ddb8458188540fa8f1",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_a/enumerations.sq": {
+    "fmt": "251f6378d4eb58da42fdc2888354a1a5a09d6b053b420637f0a369a186a59522",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_a/explicit_return_execution.sq": {
     "fmt": "b154e1f1ae886f70f21185db6dbde5587db741d5363b21338bab920de9941949",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
@@ -1124,7 +1128,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/ergonomics_batch_a.sq": {
-    "fmt": "043554ac80fa963edeae57a8b97ad64a02843cfdde1a5e061db27d3ec3d9bfb3",
+    "fmt": "08c022022b92cf155bfc0dd0ab0e6912215b64c3418ad622e11267c9d6e65e5f",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/ergonomics_control_flow.sq": {
@@ -1210,6 +1214,18 @@
   "tests/lang/batch_d/lines_u32_case_pack_and_sep_tokens.sq": {
     "fmt": "a9132bb6823adbfa5ae7eb52b308b00ada416e9c09cbc0c702493da4a2f525df",
     "lint": "1907f56210468f031355c6853c9ff4a46fa644de86e2ac0100802631b5b7ed28"
+  },
+  "tests/lang/batch_d/loaded_numbers.sq": {
+    "fmt": "28e86fba1e625ebde012adc90d95e5268566ebfe6a29496011c2d03b7b98ea60",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/loop_escape_marks.sq": {
+    "fmt": "9606381fac0a859987aa9291c7de824f961f17f32faad6a3b938d8bc8dd2b500",
+    "lint": "134911ddb620c790a83f93d23fcbdee3fcf1505404db3b6226df0648bef2a44d"
+  },
+  "tests/lang/batch_d/loops_in_case_arms.sq": {
+    "fmt": "1ccf8220c901c9c498009960d0f0b332d130643ef86b481cb7fbb9cae0dc242a",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/marked_effects.sq": {
     "fmt": "9ee5e96c465f2cdad52fce5c69e81d245c8c4f2d9c70f2e03353b728b70e9efb",

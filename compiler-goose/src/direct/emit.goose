@@ -242,6 +242,9 @@ struct Label {
     // The local holding the enclosing scope's saved `rt.escape_min_slot`,
     // and the carried owner slots that must predate the iteration for a release to be safe.
     saved_esc: u32 = 0,
+    // `saved_esc` is taken once before the loop. A pass only touches the
+    // escape mark if something escaped in it.
+    steady: bool = false,
     guards: Words = Words {},
     // Carries held in loop slots (boxed values copied in place): one word
     // per carry, nonzero when held.
@@ -2836,7 +2839,7 @@ fn proposeTableSmall(g: Generator&, key: u64, elem_ty: Ty, step: u32, count: u32
 }
 
 fn tableAddress(cursor: u32) -> u32 {
-    let start = if cursor < rt::arena_start { rt::arena_start } else { cursor };
+    let start = if cursor < rt::arenaStart() { rt::arenaStart() } else { cursor };
     return (start + 7) & 0xfffffff8;
 }
 

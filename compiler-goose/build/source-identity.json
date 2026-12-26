@@ -1,138 +1,33 @@
 {
   "algorithm": "sha256",
-  "build_selected": true,
-  "cc": "/usr/bin/clang-23",
+  "build_selected": false,
+  "cc": null,
   "configuration": {
     "artifact_replay": false,
     "c_flags": [
       "-std=gnu11",
       "-D_GNU_SOURCE",
-      "-O2",
+      "-O0",
       "-pthread",
       "-Wno-parentheses-equality"
     ],
-    "cc_sha256": "f1de5b204f7c866bf70c1db5b6f7831be9031e76891062bef038ce07247eba5b",
+    "cc_sha256": null,
     "entry": "src/main.goose",
-    "goose_inline": "-O2",
-    "goose_sha256": "a90128024da134b28b33332c01a137b55efdf5ee841bb277e928fbb99c34a511",
+    "goose_inline": "-O0",
+    "goose_sha256": null,
     "host": "linux",
     "host_entry": "squid_goose_main",
     "inference_budget": 1000000,
     "machine": "x86_64",
-    "runtime_sha256": "58cb32160cac4a0de8058eb052ca675db10535084932f074f6db708a57dd7019",
+    "runtime_sha256": null,
     "schema": 1,
-    "stdlib": "/home/jacobt/src/goose-to-wasm/build/bin/stdlib"
+    "stdlib": null
   },
-  "digest": "b5ac1954969cb25c954e9b9d4314fa75bbcd9ccdacfd666fc2f956350d1e3b39",
-  "goose": "/home/jacobt/src/goose-to-wasm/build/bin/goosew",
+  "digest": "3b1ce1879474a8e9f3c6aacaee81ecb6736035f7b4f44647e96fee014c248472",
+  "goose": null,
   "qualification": "unverified source and build inputs",
-  "resource_roots": [
-    "/home/jacobt/src/goose-to-wasm/build/bin/stdlib"
-  ],
-  "resources": [
-    {
-      "bytes": 4031,
-      "path": "base64.goose",
-      "root": 0,
-      "sha256": "fa1111ce46e9534311f825880dbd2988953430aeb3f1f52d8f0eaecbbc298a61"
-    },
-    {
-      "bytes": 10591,
-      "path": "binary.goose",
-      "root": 0,
-      "sha256": "7d0a9d2b5ae12b1301dc0865fcdb6fd2144c927b224fbf0475578432d65f3c35"
-    },
-    {
-      "bytes": 2833,
-      "path": "csv.goose",
-      "root": 0,
-      "sha256": "a49b0647f4a2f8ca36170e5a184ab6c6e505492434d0a10a5e05127e96da61ba"
-    },
-    {
-      "bytes": 6948,
-      "path": "dictionary.goose",
-      "root": 0,
-      "sha256": "fb39f896731faf3799e81727f7261849a62bdfbdc92d5fdbc36405a85830f322"
-    },
-    {
-      "bytes": 1301,
-      "path": "exception.goose",
-      "root": 0,
-      "sha256": "093863eda5433176750182b597aa6760a93808d86b0c9b713681443d2fb29160"
-    },
-    {
-      "bytes": 1026,
-      "path": "ffi.goose",
-      "root": 0,
-      "sha256": "e092b245fbe13ee2fdc71599b7b8eb44198e5261cad9600b7681e13ad75a6c2e"
-    },
-    {
-      "bytes": 32872,
-      "path": "json.goose",
-      "root": 0,
-      "sha256": "6311cac1fc926a26d6f02549ea7aaa86283e50aef1c920eee22d47e77eaa02a2"
-    },
-    {
-      "bytes": 11651,
-      "path": "mat.goose",
-      "root": 0,
-      "sha256": "25223d15e91b4171316ef372b5914ba99617de363d4ca47223d462c35b36e25a"
-    },
-    {
-      "bytes": 6397,
-      "path": "math.goose",
-      "root": 0,
-      "sha256": "93c3bc6e99d1be4bca2860bd4b149a3160b3bddc377538ccaaca506e86ecad52"
-    },
-    {
-      "bytes": 4673,
-      "path": "os.goose",
-      "root": 0,
-      "sha256": "2204d548d82f88af969be6dcaeeb3fc35fc9159b3c85318bc6b4ae9fd22ecafd"
-    },
-    {
-      "bytes": 8159,
-      "path": "quat.goose",
-      "root": 0,
-      "sha256": "8f9bd5dfcc4490590f5a649140c48d44a42d3bf4241f77844fd9298787634f95"
-    },
-    {
-      "bytes": 45522,
-      "path": "regex.goose",
-      "root": 0,
-      "sha256": "9fb86509727e18997ea0c14d49f39e08243983b62de047738ca1cb516c4627d4"
-    },
-    {
-      "bytes": 7133,
-      "path": "slice_pool.goose",
-      "root": 0,
-      "sha256": "43795f99b6ddcb2fca8b16840364e8c8abaf5a60eeb68d9164a504f891cd857e"
-    },
-    {
-      "bytes": 1149,
-      "path": "slice_pool_internal.goose",
-      "root": 0,
-      "sha256": "34a7eae1269a87c59487e3c15ea13b3332d14d9cd4bee8306bb520fd828eb121"
-    },
-    {
-      "bytes": 5925,
-      "path": "slot_pool.goose",
-      "root": 0,
-      "sha256": "e392b81a5e891b3b90315770b2c2f79e09b20ea2a7e687bf3e74c9f625933dc4"
-    },
-    {
-      "bytes": 108907,
-      "path": "std.goose",
-      "root": 0,
-      "sha256": "3681a0a87091843dd275ba72d368cc54db2926075b57c52fbd8ac9c0fc27fb87"
-    },
-    {
-      "bytes": 3062,
-      "path": "vec.goose",
-      "root": 0,
-      "sha256": "2cac168c72047834433bfb419734c38455c9429ea045b1273898031c53faa82e"
-    }
-  ],
+  "resource_roots": [],
+  "resources": [],
   "sources": [
     {
       "bytes": 26834,
@@ -225,9 +120,9 @@
       "sha256": "98457fb01b44b24fc36eb1c939e5073a06e45a8626f89a1cba76cad015c83124"
     },
     {
-      "bytes": 1414239,
+      "bytes": 1414807,
       "path": "src/check/check.goose",
-      "sha256": "4147082fdd9f08de47059acc51f24c4afd90b1b2c71b03823e9bcaa3a99d6863"
+      "sha256": "e558bdbada558023ed6ad6740509c214f34d946b8e74af4a6bbcacca12ba50b5"
     },
     {
       "bytes": 59642,
@@ -420,14 +315,14 @@
       "sha256": "530f287283e83ab1847b0be10f6cc2999c0327f1adb48fb34ffa16f03f850ee6"
     },
     {
-      "bytes": 23931,
+      "bytes": 24369,
       "path": "src/direct/direct.goose",
-      "sha256": "bd049af28eeff8a848984ce8d84e30a8e1a336811c5446b9788b89182e9aa60e"
+      "sha256": "df3584ce60d9a80381d66b95063e83ac642a345a6b8f6c051e892ee2b28680c2"
     },
     {
-      "bytes": 247408,
+      "bytes": 247557,
       "path": "src/direct/emit.goose",
-      "sha256": "c2d73f7e44ca71ee7873343fd9a232821049aa9bb2b349f655bbfbe8481ffdde"
+      "sha256": "6922895062180f80821b9d3fa2ecfad20cc90ef2511f84bf9772bf2539d5bb14"
     },
     {
       "bytes": 10358,
@@ -435,9 +330,9 @@
       "sha256": "2b9871859571114abbdcfd48a4086ff24dd9257baba02f9a00efbd35ebbdc1f7"
     },
     {
-      "bytes": 227292,
+      "bytes": 228578,
       "path": "src/direct/function.goose",
-      "sha256": "d8f12577e27b31f687a34ca7c8407d9c21d85e6256e825a1a5bfeb324c15dc13"
+      "sha256": "e3fe7c55b0ce823137484eed63272a7045dc6b2ba22ce9da59b55a0d3deb1d0e"
     },
     {
       "bytes": 108099,
@@ -450,9 +345,9 @@
       "sha256": "2900a34c05d742252f95f12e5c2893b50fdfbd504396c2078032269d07a73efa"
     },
     {
-      "bytes": 1242842,
+      "bytes": 1255553,
       "path": "src/direct/function_control.goose",
-      "sha256": "3c5121d88335226457cddf909e49d5c97a5e922ec2b4967adfb3dbe197d8656f"
+      "sha256": "af19ab36bbf4b635852a8a8aa39b002183eeacba759f805eada4efafd76f1361"
     },
     {
       "bytes": 201824,
@@ -465,9 +360,9 @@
       "sha256": "f07e9890b29f970390286e0d716e1aafc0a86cd51b60dac43a3ff997d787c0b4"
     },
     {
-      "bytes": 292842,
+      "bytes": 292923,
       "path": "src/direct/function_entry.goose",
-      "sha256": "a1222f3e8aff663f5fbbac502706bf21e8997de9e49dd0c3bee14dc77a7fdc17"
+      "sha256": "2ce9e5cc0a1815e6c725ed4cfd9a54d41c57b174357e87311e426dba77ba7038"
     },
     {
       "bytes": 92371,
@@ -485,9 +380,9 @@
       "sha256": "062a62b1c547e89892503af2391178e4eeb991c462742affe7f91ff7b35f6762"
     },
     {
-      "bytes": 195700,
+      "bytes": 195574,
       "path": "src/direct/function_packed.goose",
-      "sha256": "7190db7da9d3ba81077ed01954d00553ec3ce5a6af7c8f04002268cb167a7d8f"
+      "sha256": "163aa31936a4806758fcadabe2df6239d20b491603df82bc3333d13ccbdfc8b7"
     },
     {
       "bytes": 71578,
@@ -510,14 +405,14 @@
       "sha256": "d7339bf574dbb29fb52df0f93394d8faa20689761fc5f859c67c5fceffea145d"
     },
     {
-      "bytes": 319120,
+      "bytes": 319188,
       "path": "src/direct/function_storage.goose",
-      "sha256": "1a6fc4adf536f3aafd4e90f42127a674ecced8748771e2a7c4b9e1ac19d1e3b7"
+      "sha256": "2d0f6580d28fd3eb17fc71bac779fdc772c7a354d3f64f8b0038ab6d4bbc4cf6"
     },
     {
-      "bytes": 64680,
+      "bytes": 65067,
       "path": "src/direct/function_trace.goose",
-      "sha256": "d5f8cec8c7dd4e70245adfeb0f02553d9910772eaa5e6494043a218da5ff7b7f"
+      "sha256": "462265ffd66e771a10e187912814b49bec2e114b9cc1cbd5a96c17bd687b9f85"
     },
     {
       "bytes": 103391,
@@ -550,19 +445,24 @@
       "sha256": "c479f6cca9478f59c08bd10c076c9a436852edfd238c359f78bfcf21e0792ac1"
     },
     {
-      "bytes": 104733,
+      "bytes": 107797,
       "path": "src/direct/runtime.goose",
-      "sha256": "c363ed49bde588e040d3affae80cb0cd3fafa33cb72db417c6df5e87508045b1"
+      "sha256": "e529f84eade7d6f9bffb435d1587cc5627962678b44bd18fd8791ba3b28d4f9d"
     },
     {
-      "bytes": 131382,
+      "bytes": 131596,
       "path": "src/direct/types.goose",
-      "sha256": "af8bf78c4348ffa1318f57cfd45234223505c8798e143f75857d6ec875b3eb84"
+      "sha256": "8ec754f3cf225c90efb7992459af246cd7334c5c5810723486fbb7476247ee63"
     },
     {
-      "bytes": 54660,
+      "bytes": 34178,
+      "path": "src/direct/unused.goose",
+      "sha256": "8fe2727b234a999bdd2340e266120fe50245d7d1082fee22fcb74652493ac8b1"
+    },
+    {
+      "bytes": 55501,
       "path": "src/direct/writer.goose",
-      "sha256": "b3a18d6ba4ec971994007d55f1489abc234f59b4732aaf239012dbde3a38e2d9"
+      "sha256": "aa4362d46a8e590759dada575773fa478f9a5500a74ba4efa15e6f80d9451e59"
     },
     {
       "bytes": 30775,
@@ -630,9 +530,9 @@
       "sha256": "7c72320b1aa2cb1cc69948f388a26ea34b97333e19f642e4aa21a989d6927b17"
     },
     {
-      "bytes": 274433,
+      "bytes": 275958,
       "path": "src/parse/parser.goose",
-      "sha256": "c81ad5b1e9f3eaf2403eb9bef98d815d322bd831badd2fb92c45dfe8046d29d6"
+      "sha256": "72b3b691f81b2106c390cd21f9d388bb088efde5cbfbeb4e66c34b171132abd8"
     },
     {
       "bytes": 58914,
@@ -1000,9 +900,9 @@
       "sha256": "6b3d946435d8cba1c74824f53dee6740480b1701f3ec1ee4bd720a71c3ef0dd8"
     },
     {
-      "bytes": 432793,
+      "bytes": 435742,
       "path": "src/support/json_adapters.goose",
-      "sha256": "795ac05d51d95fa66f7634d3f15fd20468346fd485d84102e2a7e3a917bc15e7"
+      "sha256": "23c7636085960e8b84c48dada61e2a6adb4110e51c9c6c1390488bc7cdc79190"
     },
     {
       "bytes": 9772,
@@ -1060,9 +960,9 @@
       "sha256": "2b45b129b1cb8c9a64c4ae5d83ae7b70dab628b3420a4849fac0b25d450721c2"
     },
     {
-      "bytes": 297340,
+      "bytes": 299606,
       "path": "src/support/structural_adapters.goose",
-      "sha256": "4b7d55224723b3d57683af1be9ac05cad96553de516a11b71a097dd442ff8d37"
+      "sha256": "4f9855b4ddbc7f8a609058d282d245e016ae48225d9d9039f91d0a4a415f0472"
     },
     {
       "bytes": 185,

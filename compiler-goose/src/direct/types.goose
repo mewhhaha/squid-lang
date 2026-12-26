@@ -1910,8 +1910,13 @@ fn boxed(self_: Types&, ty: Ty) -> bool, Error {
     }
     let slot, error = flatSlot(self_, ty);
     if error != Error.none { return false, error; }
-    let is_b = self_.meta[ty].recursive_.present ||
-        ((slot.len as i64) > box_words && (slot.len > accumulator_words || !flatAccumulator(self_, ty)));
+    var is_b = self_.meta[ty].recursive_.present || slot.len > accumulator_words;
+    if !is_b && (slot.len as i64) > box_words && !flatAccumulator(self_, ty) {
+        // Plain data has no storage that a loop or function has to keep.
+        let holds, error = tyHoldsMemory(self_, ty);
+        if error != Error.none { return false, error; }
+        is_b = holds;
+    }
     if is_b {
         self_.meta[ty].boxed = 2;
         self_.meta[ty].reg_layout = Slot { true, 0, 1 };
