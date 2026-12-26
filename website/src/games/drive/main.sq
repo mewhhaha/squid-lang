@@ -1369,7 +1369,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if onboard state then 1.0 else 0.0, me.steer, me.revs, me.speed,
     if state.mode == $Racing and not playing then impact else 0.0,
     if state.mode == $Racing and not playing then buzz else 0.0,
-    me.gas, if state.mode == $Racing then me.brake else 0.0,
+    me.throttle, if state.mode == $Racing then me.brake else 0.0,
     me.push_side, me.push_long, me.lean,
     // Number of lit red lamps on the gantry. A negative value means go.
     if state.mode == $Lights then U32.to_f32 (start_bulbs state) else if state.mode == $Racing and state.since < 1.2 then -1.0 else 0.0,
@@ -1481,7 +1481,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let level = 0.62 / (1.0 + nearest * nearest * 0.006)
     let pitch_of_rival = sound.doppler to ear (vec other.vx other.vy other.vz)
     let noise = $sound.Noise {
-      revs: me.revs * pitch_of_car, gas: me.gas, speed: me.speed, slip: slide,
+      revs: me.revs * pitch_of_car, gas: me.throttle, speed: me.speed, slip: slide,
       knock: me.knock, turf, spray, shift: me.shift, distance_gain: mine,
       cabin: onboard state, time: state.time,
       other_revs: other.revs * pitch_of_rival,

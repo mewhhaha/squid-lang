@@ -1220,7 +1220,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/recursive_push_loop_execution.sq": {
-    "fmt": "3959706fc34cdfff811e8c268123efe99b87ceb2e03b9bf367bdf2489080bd12",
+    "fmt": "61e6fe88e46045cc2a0069d21fa287339e8686fd05b4d3f0650bbbc2845e75c1",
     "lint": "6ecb1fdb60a41617b38cc0189a6e2828ce8ca10734db9cc7603b5684bf8cff0d"
   },
   "tests/lang/batch_d/rejected/array_push_borrowed_inner_mutate.sq": {

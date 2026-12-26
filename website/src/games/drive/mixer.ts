@@ -230,7 +230,7 @@ export class RallyMix {
     const cabin = head[28] === 1;
     const rpm = Math.max(600, head[30] ?? 950);
     const speed = head[31] ?? 0;
-    const gas = shift > 0 ? 0 : (head[34] ?? 0);
+    const gas = head[34] ?? 0;
     const torque = 0.36 + 0.64 * gas;
     const move = ramp(0.2, 14, speed);
 

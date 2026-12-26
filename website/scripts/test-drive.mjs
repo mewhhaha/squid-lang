@@ -782,8 +782,15 @@ for (let i = 0; i < 64; i++) {
   allLit ||= pull.economyLights === "GGGGYYY";
 }
 assert(allLit);
-let coast;
-for (let i = 0; i < 8; i++) coast = frame(0, 0, true, 0, 0, 1 / 8);
+const lifted = frame(0, 0, true, 0, 0, 1 / 8);
+assert(lifted.rpm > 1000);
+let coast = lifted;
+for (let i = 0; i < 11; i++) {
+  const priorRpm = coast.rpm;
+  coast = frame(0, 0, true, 0, 0, 1 / 8);
+  assert(coast.rpm <= priorRpm && priorRpm - coast.rpm < 140);
+}
+assert(coast.speed > 7);
 assert.equal(coast.gear, 4);
 assert(Math.abs(coast.rpm - 650) < 1);
 assert.equal(coast.economyLights, "G------");

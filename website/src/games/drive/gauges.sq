@@ -29,7 +29,7 @@ pub func sample (s: Readings) -> (car: motion.Car) -> (dt: F32): Readings =>
   let air_cooled = engine.id == fleet.trabant
   let injected = not air_cooled and engine.id != fleet.escort
   let rpm = car.revs
-  let demand = if car.shift > 0.0 then 0.0 else car.gas
+  let demand = car.throttle
   let power = fleet.torque engine rpm * rpm * demand / 9549.297
   let idle = 0.38 + 0.005 * engine.kw
   let loss = idle * (0.68 + 0.32 * rpm / fleet.idle engine)

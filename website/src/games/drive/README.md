@@ -158,6 +158,19 @@ torques with the tyre's reaction torque. The same contact force accelerates
 the car. At zero spin, the brake can hold against that contact up to its
 available torque. A lifted tyre keeps turning but exerts no road force.
 
+The clutch solver applies opposite torques at the crank and gearbox.
+It matches the input shaft to the engine when the plates have enough
+grip and lets them slip under load. It estimates the change in each
+wheel's speed for another Nm of torque and uses that to converge. An
+estimated 86% of input power reaches the driven axle in forward gears
+and 77% in reverse. The one-way coupling in the 601 cannot drive the
+crank from the road in fourth.
+
+The driver operates the clutch in both shift modes, lifts on upshifts and
+blips on downshifts to bring the crank up to speed. The pedal bar shows
+driver input. Engine audio, exhaust and fuel flow respond to the throttle
+after those adjustments, traction control and the rev limiter.
+
 Spring compression, damping, wheel speed and torque react to the same
 surface. [circuit.sq](circuit.sq) samples the course, banking, pace notes and
 the main puddles. [land.sq](land.sq) builds a road mesh from that profile.

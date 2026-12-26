@@ -144,11 +144,23 @@ func check_motion (): Unit ! { test.Test } =>
     use test.holds "coupled on overrun in a low gear" (released.revs > 1500.0)
     if id == fleet.trabant:
       // The 601 needs the downhill straight to reach fourth.
-      for _ in 0..750:
+      for _ in 0..680:
         car := motion.drive road self (motion.judge road car) (1.0 / 30.0)
       use test.eq "601 has reached top gear" 4u32 car.gear
+      let before = car.revs
       for _ in 0..15:
-        car := motion.drive road self coast (1.0 / 30.0)
+        let input = @copy coast
+        input.steer := (motion.judge road car).steer
+        car := motion.drive road self input (1.0 / 30.0)
+      let shaft = (car.a.spin + car.b.spin) * 0.5 * fleet.ratio car.chassis 4 * 9.549297
+      use test.holds "engine spins down independently" (car.revs < before - 300.0 and car.revs < shaft - 140.0)
+      use test.holds "crank still has momentum" (car.revs > 800.0)
+      use test.eq "fourth on lift" 4u32 car.gear
+      for _ in 0..84:
+        let input = @copy coast
+        input.steer := (motion.judge road car).steer
+        car := motion.drive road self input (1.0 / 30.0)
+      use test.holds "still rolling" (car.speed > 13.0 and abs car.spot.left < circuit.half)
       use test.eq "fourth still engaged" 4u32 car.gear
       use test.near "601 freewheels on overrun" 1.0 650.0 car.revs
   return ()
@@ -336,6 +348,59 @@ func check_change (): Unit ! { test.Test } =>
 
 io test_change (): test.Report => test.run check_change
 
+func shaft (car: motion.Car): F32 =>
+  let front = car.chassis.front_drive
+  let sum = if front then car.a.spin + car.b.spin else car.c.spin + car.d.spin
+  return sum * 0.5 * fleet.ratio car.chassis car.gear * 60.0 / tau
+
+func check_clutch (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let hands = $motion.Hands { steer: 0.0, gas: 1.0, brake: 0.0, lock: false, assisted: false, change: $motion.Hold }
+  for id in 0..fleet.count:
+    let spec = fleet.spec id
+    let car = motion.put road 150.0 0.0 1.0 spec
+    let speed = if id == fleet.trabant then 10.0 else 16.0
+    car.vx := speed * sin car.yaw
+    car.vz := speed * cos car.yaw
+    car.a.spin := speed / spec.radius
+    car.b.spin := speed / spec.radius
+    car.c.spin := speed / spec.radius
+    car.d.spin := speed / spec.radius
+    car.gear := 3
+    car.revs := shaft car
+    let dt = 1.0 / 240.0
+    let live = motion.drive road car hands dt
+    use test.near "in gear, shafts agree" 0.9 (shaft live) live.revs
+    // Starting from matching speeds, an open clutch lets the crank
+    // lose revs on an upshift even with the accelerator held down.
+    let up = @copy hands
+    up.change := $motion.Raise
+    let higher = motion.drive road (motion.gearbox (@copy car) up dt) hands dt
+    let loss = spec.torque * (0.095 + 0.147 * car.revs / spec.limit)
+    let change = dt * 60.0 / (motion.flywheel spec * tau)
+    use test.eq "fourth engaged" 4u32 higher.gear
+    use test.near "upshift throttle cut" 0.0001 0.0 higher.throttle
+    use test.near "free crank deceleration" 0.01 (car.revs - change * loss) higher.revs
+    use test.holds "still matching fourth" (higher.revs > shaft higher + 150.0)
+    // The automatic blip also operates during hand-selected changes.
+    let down = @copy hands
+    down.gas := 0.0
+    down.change := $motion.Lower
+    let lower = motion.drive road (motion.gearbox (@copy car) down dt) down dt
+    use test.eq "second engaged" 2u32 lower.gear
+    use test.holds "throttle blip" (lower.gas == 0.0 and lower.throttle > 0.5)
+    let net = fleet.torque spec car.revs * lower.throttle - loss * (1.0 - lower.throttle)
+    use test.near "free crank acceleration" 0.01 (car.revs + change * net) lower.revs
+    use test.holds "matching second" (lower.revs > car.revs and lower.revs < shaft lower)
+    // A disconnected low-rev engine cannot make an unsafe shift legal.
+    let coast = @copy down
+    coast.change := $motion.Automatic
+    car.revs := fleet.idle spec
+    car.vz := 50.0
+    use test.eq "automatic downshift guard" 3u32 (motion.gearbox car coast dt).gear
+  return ()
+
+io test_clutch (): test.Report => test.run check_clutch
 func check_assists (): Unit ! { test.Test } =>
   let road = circuit.survey ()
   let pedal = $motion.Hands { steer: 0.0, gas: 0.0, brake: 1.0, lock: false, assisted: true, change: $motion.Hold }
@@ -371,6 +436,8 @@ func check_assists (): Unit ! { test.Test } =>
       aid.assisted := true
       at_speed.c.spin := 29.0 / spec.radius
       at_speed.d.spin := 29.0 / spec.radius
+      // Start with the crank and axle turning together.
+      at_speed.revs := at_speed.c.spin * fleet.ratio spec 3 * 9.549297
       at_speed.yawing := 0.55
       let catch = motion.drive road at_speed aid (1.0 / 120.0)
       let loose = motion.drive road at_speed direct (1.0 / 120.0)
@@ -825,7 +892,7 @@ func check_gauges (): Unit ! { test.Test } =>
     let car = motion.put road 0.0 0.0 1.0 engine
     let tick = gauges.sample gauges.ready car 0.05
     use test.holds "idle uses fuel" (tick.flow > 0.0 and tick.litres > 0.0)
-    car.gas := 1.0
+    car.throttle := 1.0
     car.revs := engine.rated
     car.vz := 24.0
     let fast = @copy gauges.ready
@@ -850,7 +917,7 @@ func check_gauges (): Unit ! { test.Test } =>
     let over = gauges.sample fast car 0.05
     use test.eq "limiter cuts fuel" fast.litres over.litres
     car.revs := engine.rated
-    car.gas := 0.0
+    car.throttle := 0.0
     let coast = gauges.sample fast car 0.05
     use test.holds "fuel flow eases off" (coast.flow < fast.flow)
     use test.eq "injection overrun" (id != fleet.escort and id != fleet.trabant) (coast.litres == fast.litres)
