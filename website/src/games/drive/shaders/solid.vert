@@ -10,6 +10,9 @@ layout(location = 5) in vec4 stand;
 uniform float captureAngle;
 #endif
 uniform vec4 condition;
+uniform vec4 gaze;
+uniform bool wheelCentre;
+uniform vec4 grips;
 uniform vec4 gears;
 uniform vec4 sweep; // current and previous blade angle, phase, distance
 uniform vec4 hatch;
@@ -27,7 +30,7 @@ out vec3 face_local;
 out vec2 skin;
 out vec4 colour;
 flat out uvec4 made;
-#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+#if (!defined(OUTSIDE) && (defined(LEAF) || defined(FAR))) || (defined(SHADOW) && defined(LEAF))
 flat out float crown;
 #endif
 out vec4 now;
@@ -60,6 +63,28 @@ vec3 gust(vec3 p, uint kind, vec2 joint, float t) {
   return vec3(1.0,0.58,0.29) * wave;
 }
 
+#ifdef CAR
+uniform vec4 casing;      // free radius, tyre section, mud and surface water
+uniform vec4 flex;        // now and previous: vertical sag, lateral shear
+uniform vec3 pavement[2]; // normals to the contact plane, in world space
+
+vec3 loaded_tyre(vec3 p, vec3 up, vec2 shift, inout vec3 normal) {
+  // The belt follows the road plane. Let the tyre bulge under load
+  // but leave the bead at the rim and the wheel itself untouched.
+  float r = casing.x;
+  float d = r + dot(up,p);
+  float tread = smoothstep(r-0.09,r-0.04,length(p.yz));
+  float close = 1.0-smoothstep(0.0,0.126,d);
+  float side = smoothstep(0.21,0.50,abs(p.x)/casing.y);
+  p.x += tread*close*(shift.y + sign(p.x)*shift.x*0.49*side);
+  float sink = shift.x-r-dot(up,p);
+  p += up*max(0.0,sink);
+  float contact_mix = smoothstep(-0.002,0.003,sink);
+  normal = normalize(mix(normal,-up,contact_mix*0.97));
+  return p;
+}
+#endif
+
 void main() {
   vec3 p = place;
   vec3 n = face.xyz;
@@ -79,9 +104,21 @@ void main() {
   const float switch_at = 36.0;
   #endif
   float distance_xz = distance(stand.xz, eye.xz);
-  #if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+  #if (!defined(OUTSIDE) && (defined(LEAF) || defined(FAR))) || (defined(SHADOW) && defined(LEAF))
+  #ifdef SHADOW
+  crown = 0.0;
+  #else
   crown = smoothstep(0.78*switch_at,switch_at,distance_xz)
         * (1.0-smoothstep(164.0,190.0,distance_xz));
+  #endif
+  #ifdef LEAF
+  // The same stipple fades the extra wood and its shadow.
+  #ifdef LOW_COST
+  if (trait.z >= 4u) crown = smoothstep(8.5,11.0,distance_xz);
+  #else
+  if (trait.z >= 4u) crown = smoothstep(13.5,17.0,distance_xz);
+  #endif
+  #endif
   #endif
   #ifdef FAR
   float high = floor(abs(stand.w)) / 16.0;
@@ -131,6 +168,11 @@ void main() {
   // Some firs have lost their lowest whorls to shade. Let the crown
   // vary independently of the height and lean of the trunk.
   if (trait.z == 1u) p.y += (1.0 - p.y) * fract(seed * 8.67) * 0.31 * smoothstep(7.0, 16.0, high);
+  // Keep the forks attached while changing the length of each snag.
+  if (trait.z >= 4u) {
+    float growth = fract(41.3 * seed + 0.073 * float(trait.w));
+    p.xz *= trait.z == 4u ? 0.84 + growth*0.32 : 0.42 + growth*0.81;
+  }
   p.xz *= 0.75 + seed * 0.56;
   p.xz += p.y * vec2(fract(seed * 37.0) - 0.5, fract(seed * 103.0) - 0.5) * 0.058;
   #endif
@@ -156,53 +198,74 @@ void main() {
   #ifdef CAR
   // Look into the bend. The neck yields slightly to cornering loads.
   if (trait.z == 18u || trait.z == 19u || trait.z == 22u) {
-    vec2 pivot = vec2(badge.w == 86.0 ? -0.317 : 0.317, -0.096);
-    float glance = -clamp(condition.x * 0.92, -0.28, 0.28);
-    mat2 turn = mat2(cos(glance),sin(glance),-sin(glance),cos(glance));
-    p.xz = pivot + turn * (p.xz - pivot);
-    p.x -= clamp(condition.w * 0.0025, -0.021, 0.021);
-    n.xz = turn * n.xz;
+    vec3 centre = vec3(badge.w == 86.0 ? -0.317 : 0.317,1.103,-0.096);
+    mat2 glance = rotation(-gaze.x);
+    mat2 lean = rotation(gaze.z);
+    mat2 pitch = rotation(-gaze.y);
+    p.yz = pitch*(p.yz+vec2(0.112,0))-vec2(0.112,0);
+    n.yz = pitch*n.yz;
+    p.xz = glance*p.xz;
+    n.xz = glance*n.xz;
+    p.xy = lean*(p.xy+vec2(0,0.112))-vec2(0,0.112);
+    n.xy = lean*n.xy;
+    p += centre;
+    p.x -= clamp(condition.w * 0.002,-0.021,0.021);
+    p.z -= clamp(gaze.w * 0.002,-0.024,0.024);
   }
-  // The exterior rig looks forward along +z. The selector and the
-  // reaching hand share the same gate as the close-up in cabin.vert.
-  if (trait.z == 20u || trait.z == 23u || trait.z == 24u) {
-    vec3 hub = vec3(badge.w == 86.0 ? -0.317 : 0.317, 0.842, 0.313);
+  // The cabin frame looks along +z with +x to the driver's right.
+  // Reflect x once at the wheel, including the selector on the 601.
+  if (wheelCentre || trait.z >= 40u || trait.z == 23u || trait.z == 24u) {
+    float seat = badge.w == 86.0 ? 1.0 : -1.0;
+    vec3 hub = vec3(-0.317*seat,0.842,0.350);
     bool columnShift = badge.w == 6.0;
+    mat2 rake = rotation(0.26);
+    mat2 turn = rotation(rack(condition.x));
     vec2 lever = travel(gears.xyz,columnShift);
-    float side = -sign(hub.x);
-    vec3 joint = vec3(0.0,0.398,0.285);
-    vec3 knob = joint + vec3(-lever.x*0.001,0.247,lever.y*0.001);
-    if (columnShift) {
-      joint = hub + vec3(-0.236,-0.012,lever.x*0.001);
-      knob = joint + vec3(-cos(lever.y),sin(lever.y),0.0)*0.091;
-    }
-    if (trait.z == 24u) {
-      if (columnShift) {
-        float c = cos(lever.y), s = sin(lever.y);
-        mat2 tilt = mat2(c,-s,s,c);
+    if (trait.z == 24u && !columnShift) {
+      vec3 joint = vec3(0.0,0.398,0.285);
+      vec3 handle = floor_knob(-seat,lever);
+      vec3 knob = hub + vec3(-handle.x,rake*handle.yz)*0.001;
+      // The boot stays fixed. Tilt only the shaft beneath the ball.
+      float follow = trait.w == 255u ? 1.0 : p.y/0.247;
+      p += joint + (knob-joint-vec3(0,0.247,0))*follow;
+    } else {
+      if (trait.z >= 40u) {
+        steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever);
+        p *= 0.001;
+        p.x = -p.x;
+        n.x = -n.x;
+      } else if (trait.z == 24u) {
+        p.x = -p.x;
+        n.x = -n.x;
+        mat2 tilt = rotation(-lever.y);
         p.xy = tilt*p.xy;
         n.xy = tilt*n.xy;
+        p += vec3(-0.236,-0.012,lever.x*0.001);
       } else {
-        p.xz += (knob.xz-joint.xz)*(p.y/0.247);
+        if (wheelCentre) {
+          // Reuse the cockpit spokes and horn boss, omitting only
+          // the small SDF letters facing away from the glass.
+          if (trait.z == 7u) {
+            gl_Position = vec4(2.0,2.0,2.0,1.0);
+            return;
+          }
+          p *= vec3(-0.001,0.001,0.001);
+          n.x = -n.x;
+        }
+        p.xy = transpose(turn)*p.xy;
+        n.xy = transpose(turn)*n.xy;
       }
-      p += joint;
-    } else {
-      vec3 q = p-hub;
-      float take = trait.z == 20u && q.x*side > 0.0 ? gears.w : 0.0;
-      float weight = float(trait.w)/255.0;
-      float angle = -1.37 * atan(condition.x * 8.3) * weight * (1.0-take);
-      mat2 turn = mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
-      vec3 slope = vec3(0,0.976,0.218);
-      vec2 delta = vec2(q.x,dot(slope,q));
-      vec2 shift = turn * delta - delta;
-      p += vec3(shift.x,0,0) + slope*shift.y;
-      n.xy = turn*n.xy;
-      vec3 palm = hub + vec3(0.17*side,0.051,-0.008);
-      vec3 release = vec3(side*0.043,0.017,-0.065)*(4.0*take*(1.0-take));
-      p += weight*(take*(knob-palm)+release);
+      p.yz = rake*p.yz;
+      n.yz = rake*n.yz;
+      p += hub;
     }
   }
-  if (trait.z == 25u) {
+  if (trait.z == 8u && trait.w == 255u) {
+    vec3 last_n = n;
+    vec3 last = loaded_tyre(p, transpose(mat3(model_before))*pavement[1], flex.yw, last_n);
+    old = (model_before * vec4(last,1.0)).xyz;
+    p = loaded_tyre(p, transpose(mat3(model))*pavement[0], flex.xz, n);
+  } else if (trait.z == 25u) {
     bool rear = trait.w == 128u;
     vec4 pane = rear ? hatch : windscreen;
     vec3 x = vec3(rear || badge.w==86.0 ? -1.0 : 1.0,0,0);
@@ -238,6 +301,12 @@ void main() {
   skin = spot;
   colour = vec4(tint.rgb * tint.rgb, seed);
   made = trait;
+  #ifdef CAR
+  if (wheelCentre) {
+    made.zw = uvec2(23u,230u);
+    local *= 0.001;
+  }
+  #endif
   #ifdef FAR
   made.w = (stand.w < 0.0 ? 1u : 0u) + (fract(seed*5.53) < 0.5 ? 2u : 0u);
   #endif

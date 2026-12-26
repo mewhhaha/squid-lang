@@ -534,6 +534,26 @@ io rows (n: U32): U32 =>
                     with self.session() as cold:
                         self.assertEqual(cold.build(sources={self.entry: edited}).diagnostics, rejected.diagnostics)
 
+    def test_receiver_transfers_follow_imported_reads(self):
+        fixture = (ROOT / "compiler-goose/tests/fixtures/ownership_observations.sq").read_text()
+        methods, body = fixture.split("func repeat_first", 1)
+        store = self.tmp / "store.sq"
+        store.write_text(methods)
+        self.entry.write_text('import { Store } from "./store"\n\nfunc repeat_first' + body)
+        with self.session() as server:
+            good = server.build()
+            self.assertTrue(good.success, good.diagnostics)
+            self.wasm.write_bytes(good.wasm)
+            for entry in ("run", "local"):
+                self.assertEqual(cli("run", self.wasm, entry, "7"), "7")
+            sources = {store: methods.replace("@copy ", "")}
+            edited = server.build(sources=sources)
+            self.assertFalse(edited.success)
+            self.assertEqual(edited.diagnostics[0]["code"], "own_argument")
+            with self.session() as cold:
+                self.assertEqual(cold.build(sources=sources).diagnostics, edited.diagnostics)
+            self.assertEqual(server.build(sources={store: methods}).wasm, good.wasm)
+
     def test_handler_transfers_follow_imported_methods(self):
         fixture = (ROOT / "compiler-goose/tests/fixtures/effect_members.sq").read_text()
         methods, body = fixture.split("type Bag", 1)
@@ -2680,3 +2700,28 @@ const make: a -> a.item where { Identity a } = func value => return Identity.id 
             vals.append(vals[-1] + (i % 7) + 1)
         expected_sum = sum(vals[i] for i in range(0, 150, 3)) & 0xffffffff
         self.assertEqual(cli("run", self.wasm, "wide_locals", "3"), str(expected_sum))
+
+    def test_cross_module_const_lengths_and_invariants(self):
+        cfg = self.tmp / "cfg.sq"
+        cfg.write_text("""pub const N: U32 = 4u32
+pub const WEIGHTS = #[10u32, 20u32, 30u32]
+""")
+        self.entry.write_text("""import * as cfg from "./cfg"
+import { N } from "./cfg"
+
+@[invariant(items.length >= cfg.WEIGHTS.length and items.length <= cfg.N)]
+type Packet is data = $Packet { items: #[U32] }
+
+func sum_fixed (xs: #[cfg.N; U32]) -> (ys: #[cfg.WEIGHTS.length..; U32]) -> (zs: #[N..; U32]): U32 =>
+  return xs[0] + xs[3] + ys[0] + ys[2] + zs[0] + zs[3]
+
+io run (v: U32): U32 =>
+  let p = $Packet { items: #[v, 2u32, 3u32] }
+  return p.items[0] + p.items[2] + sum_fixed #[1u32, 2u32, 3u32, 4u32] #[5u32, 6u32, 7u32, 8u32] #[9u32, 10u32, 11u32, 12u32]
+""")
+        with self.session() as server:
+            build = server.build()
+            self.assertTrue(build.success, build.diagnostics)
+            self.wasm.write_bytes(build.wasm)
+            self.assertEqual(cli("run", self.wasm, "run", "10"), "51")
+

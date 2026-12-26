@@ -829,12 +829,26 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     }
     return container, Error.none;
 }
+// Container length/frozen metadata does not alter flat memory layout.
+// Nominal fields are statically checked by the frontend; structural records
+// only accept replacements that preserve or strengthen length metadata.
+fn compatibleBoxedField(g: const Generator&, nominal_owner: bool, repl_ty: Ty, field_ty: Ty) -> bool {
+    if repl_ty == field_ty { return true; }
+    let ra = g.types.node(repl_ty);
+    let fb = g.types.node(field_ty);
+    if ra.tag != fb.tag || (ra.tag != wasmty::Tag.array && ra.tag != wasmty::Tag.view) { return false; }
+    if ra.a != fb.a { return false; }
+    if nominal_owner { return true; }
+    return g.types.containerMinLen(repl_ty) >= g.types.containerMinLen(field_ty) &&
+        g.types.arrayFrozen(repl_ty) == g.types.arrayFrozen(field_ty);
+}
 // A boxed record (or one-constructor wrapper of one) with field `name`
 // replaced: a fresh copy of the block, then the field written.
 recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, at: i64) -> Val, Error {
     let m .= g.units[f.unit - 1];
+    let nominal_owner = tagOf(g, value.ty) == wasmty::Tag.nominal;
     var record_ty = value.ty;
-    if tagOf(g, value.ty) == wasmty::Tag.nominal {
+    if nominal_owner {
         let cases, error = g.types.variants(value.ty);
         if error != Error.none { return neverVal(), g.typeFailure(m, id); }
         if cases.len != 1 { return updateBoxedShared(g, f, id, value, cases, name, at); }
@@ -855,11 +869,12 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
     let old, error = readFlat(g, f, w(g, value, 0), offset, field_ty, id);
     if error != Error.none { return neverVal(), error; }
     let prev_nested_noop = f.boxed_noop_alias;
-    let replacement, error = updateAt(g, f, id, old, at + 1);
+    var replacement, error = updateAt(g, f, id, old, at + 1);
     f.boxed_noop_alias = prev_nested_noop;
     if error != Error.none { return replacement, error; }
     if replacement.ty == wasmty::never { return replacement, Error.none; }
-    if replacement.ty != field_ty { return neverVal(), g.fail(m, id, "an update that changes a boxed field's type"); }
+    if !compatibleBoxedField(g, nominal_owner, replacement.ty, field_ty) { return neverVal(), g.fail(m, id, "an update that changes a boxed field's type"); }
+    replacement.ty = field_ty;
     // A write through an owner inside the field leaves the field's words
     // as they were: the record is the same block.
     if replacement.len == old.len {
@@ -959,10 +974,11 @@ recursive fn updateBoxedShared(g: Generator&, f: Fn&, id: u32, value: Val, cases
     lset(g, old_address);
     let old, error = readFlat(g, f, old_address, 0, ty, id);
     if error != Error.none { return neverVal(), error; }
-    let replacement, error = updateAt(g, f, id, old, at + 1);
+    var replacement, error = updateAt(g, f, id, old, at + 1);
     if error != Error.none { return replacement, error; }
     if replacement.ty == wasmty::never { return replacement, Error.none; }
-    if replacement.ty != ty { return neverVal(), g.fail(m, id, "an update that changes a boxed field's type"); }
+    if !compatibleBoxedField(g, true, replacement.ty, ty) { return neverVal(), g.fail(m, id, "an update that changes a boxed field's type"); }
+    replacement.ty = ty;
     let direct_reuse = f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id);
     if direct_reuse || canDeferredReuseBoxed(g, f, m, id, value, at) {
         let preexisting = if direct_reuse {
@@ -1020,10 +1036,18 @@ recursive fn updateAt(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> Va
     let m .= g.units[f.unit - 1];
     let selectors = m.updateSelectors(id);
     let path = m.updatePath(id);
-    if at + 1 != max(selectors.len, path.len) || invariantOwner(g, updated.ty).unit == 0 { return updated, Error.none; }
+    let steps = max(selectors.len, path.len);
+    if at >= steps { return updated, Error.none; }
+    let found_owner = invariantOwner(g, updated.ty);
+    if found_owner.unit == 0 { return updated, Error.none; }
     var step = default<core::UpdateStep>();
     if selectors.len != 0 { step = selectors[at]; } else { step.projection = path[at]; }
-    let checked = checkUpdatedField(g, f, id, updated, step);
+    if at + 1 != steps {
+        if step.kind == core::UpdateKind.index { return updated, Error.none; }
+        let name, named = updateFieldName(g, f, m, step);
+        if !named || !readsElements(g, found_owner, every_field, name) { return updated, Error.none; }
+    }
+    let checked = checkUpdatedField(g, f, id, updated, step, at + 1 != steps);
     if checked != Error.none { return neverVal(), checked; }
     return updated, Error.none;
 }
@@ -1043,20 +1067,34 @@ recursive fn updateStep(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> 
                 recordDirectArray(f, info.self_binding, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
             }
         }
-        if at == 0 && info.self_binding != 0 && !(g.s.has_rt && mayFork(g, f)) && !bindingCaptured(g, f, info.self_binding) {
-            if f.reuse_block != 0 && value.len == 1 && f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id) {
-                let pre_flag: u32 = if f.reuse_preexisting { UNIQUE_BOXED_PREEXISTING } else { 0 };
-                f.reuse_block = 0;
-                f.reuse_preexisting = false;
-                intmap::put(g.s.map_pool, f.unique_boxed, info.self_binding, (f.loop_depth + 1) | pre_flag);
+        let km_self_mark = f.known_mutable_len;
+        let rb = localRef(m, info.root);
+        if info.self_binding != 0 && !(g.s.has_rt && mayFork(g, f)) && !bindingCaptured(g, f, info.self_binding) {
+            if !f.exported && rb != 0 && (isUniqueOwned(g, f, rb) || isUniqueBoxed(g, f, rb)) &&
+                isMutableOwnerTag(tagOf(g, value.ty)) && !g.types.arrayFrozen(value.ty) {
+                recordMutable(g, f, value);
             }
-            let rb = localRef(m, info.root);
-            if rb != 0 && isUniqueOwned(g, f, rb) && ownedTotalUses(g, f, rb) == 1 && !bindingCaptured(g, f, rb) {
-                intmap::put(g.s.map_pool, f.unique_owned, info.self_binding, f.loop_depth + 1);
+            if at == 0 {
+                if f.reuse_block != 0 && value.len == 1 && f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id) {
+                    let pre_flag: u32 = if f.reuse_preexisting { UNIQUE_BOXED_PREEXISTING } else { 0 };
+                    f.reuse_block = 0;
+                    f.reuse_preexisting = false;
+                    intmap::put(g.s.map_pool, f.unique_boxed, info.self_binding, (f.loop_depth + 1) | pre_flag);
+                }
+                if rb != 0 && isUniqueOwned(g, f, rb) && ownedTotalUses(g, f, rb) == 1 && !bindingCaptured(g, f, rb) {
+                    intmap::put(g.s.map_pool, f.unique_owned, info.self_binding, f.loop_depth + 1);
+                }
             }
         }
+        let km_self_added = at > 0 && f.known_mutable_len > km_self_mark;
         let replacement, error = stmt(g, f, info.value);
         if f.direct_arrays_len > da_self_mark { f.direct_arrays_len = da_self_mark; }
+        if km_self_added && f.known_mutable_len > km_self_mark {
+            f.known_mutable_len -= 1;
+            if km_self_mark < f.known_mutable_len {
+                f.known_mutable[km_self_mark] = f.known_mutable[f.known_mutable_len];
+            }
+        }
         if error != Error.none || replacement.ty == wasmty::never { return replacement, error; }
         if replacement.ty != value.ty && reflectiveUpdate(selectors) {
             return neverVal(), g.fail(m, id, "comptime update changes the selected field's type");
@@ -1150,15 +1188,27 @@ recursive fn sharedFieldUpdate(g: Generator&, f: Fn&, id: u32, value: Val, cases
     if terr != Error.none { return neverVal(), terr; }
     lset(g, vtag);
     let exit = open(g, f, OP_block);
+    var covered: i64 = 0;
+    for case_at in 0..(cases.len as i64) {
+        let payload_ty = g.types.variant_payloads[cases.payloads + case_at];
+        if tagOf(g, payload_ty) == wasmty::Tag.record && g.types.findField(payload_ty, name) >= 0 { covered += 1; }
+    }
+    let all_covered = covered == (cases.len as i64) && covered > 0;
+    var emitted: i64 = 0;
     for case_at in 0..(cases.len as i64) {
         let tag = g.types.variant_tags[cases.tags + case_at];
         let payload_ty = g.types.variant_payloads[cases.payloads + case_at];
         if tagOf(g, payload_ty) != wasmty::Tag.record || g.types.findField(payload_ty, name) < 0 { continue; }
-        let next = open(g, f, OP_block);
-        lget(g, vtag);
-        i32Const(g, tag);
-        op(g, OP_i32_ne);
-        br(g, f, OP_br_if, next);
+        emitted += 1;
+        let is_final = all_covered && emitted == covered;
+        var next: u32 = 0;
+        if !is_final {
+            next = open(g, f, OP_block);
+            lget(g, vtag);
+            i32Const(g, tag);
+            op(g, OP_i32_ne);
+            br(g, f, OP_br_if, next);
+        }
         let unwrapped, error = unwrapVariant(g, f, value, tag, id);
         if error != Error.none { return neverVal(), error; }
         let pboxed, pberr = isBoxed(g, f, unwrapped.ty, id);
@@ -1178,11 +1228,11 @@ recursive fn sharedFieldUpdate(g: Generator&, f: Fn&, id: u32, value: Val, cases
             if error != Error.none { return neverVal(), error; }
             let copied = copy(g, f, wrapped, result, id);
             if copied != Error.none { return neverVal(), copied; }
-            br(g, f, OP_br, exit);
+            if !is_final { br(g, f, OP_br, exit); }
         }
-        close(g, f);
+        if !is_final { close(g, f); }
     }
-    op(g, OP_unreachable_);
+    if !all_covered { op(g, OP_unreachable_); }
     close(g, f);
     return result, Error.none;
 }
@@ -1503,10 +1553,21 @@ fn checkInvariants(
     for inv in du.invariants {
         if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
         if name != every_field && !readsField(g, du, core_rec, inv, name, keeps_length) { continue; }
-        let e_lhs = emitInvariantTermI64(g, f, du, core_rec, fields, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
-        if e_lhs != Error.none { return e_lhs; }
-        let lhs_loc = local(g, f, VT_i64);
-        lset(g, lhs_loc);
+        if inv.cmp_op == 7 {
+            let e_lhs = emitInvariantTermI64(g, f, du, core_rec, fields, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
+            if e_lhs != Error.none { return e_lhs; }
+            let lhs_loc = local(g, f, VT_i64);
+            lset(g, lhs_loc);
+            lget(g, lhs_loc);
+            lget(g, lhs_loc);
+            i64Const(g, 1);
+            if inv.rhs1_const == 1 { op(g, OP_i64_add); } else { op(g, OP_i64_sub); }
+            op(g, OP_i64_and);
+            i64Const(g, 0);
+            op(g, OP_i64_ne);
+            rejectValue(g, f, id, failed);
+            continue;
+        }
         let e_r1 = emitInvariantTermI64(g, f, du, core_rec, fields, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, id);
         if e_r1 != Error.none { return e_r1; }
         let r1_loc = local(g, f, VT_i64);
@@ -1544,6 +1605,47 @@ fn checkInvariants(
             rhs_loc = local(g, f, VT_i64);
             lset(g, rhs_loc);
         }
+        if inv.cmp_op == 8 || inv.cmp_op == 9 {
+            let sym = du.types.recordField(core_rec, inv.lhs_slot).name;
+            let fname, has_fn = g.types.fieldNameOf(du, sym, true);
+            if !has_fn { return g.fail(g.units[f.unit - 1], id, "invariant field spelling missing"); }
+            let pos = g.types.findField(fields.ty, fname);
+            if pos < 0 { return g.fail(g.units[f.unit - 1], id, "invariant field missing on payload"); }
+            let col_val, ferr = recordField(g, f, fields, pos, id);
+            if ferr != Error.none { return ferr; }
+            let len_loc, lerr = lengthOf(g, f, col_val, id);
+            if lerr != Error.none { return lerr; }
+            let idx_loc = local32(g, f);
+            i32Const(g, 0);
+            lset(g, idx_loc);
+            let done_b = open(g, f, OP_block);
+            let loop_b = open(g, f, OP_loop);
+            lget(g, idx_loc);
+            lget(g, len_loc);
+            op(g, OP_i32_ge_u);
+            br(g, f, OP_br_if, done_b);
+            let elem_val, rerr = readElement(g, f, col_val, idx_loc, id, 0, false, true);
+            if rerr != Error.none { return rerr; }
+            let eloc, serr = scalarLocal(g, f, elem_val, id);
+            if serr != Error.none { return serr; }
+            lget(g, eloc);
+            op(g, OP_i64_extend_i32_u);
+            lget(g, rhs_loc);
+            if inv.cmp_op == 8 { op(g, OP_i64_ge_u); } else { op(g, OP_i64_gt_u); }
+            rejectValue(g, f, id, failed);
+            lget(g, idx_loc);
+            i32Const(g, 1);
+            op(g, OP_i32_add);
+            lset(g, idx_loc);
+            br(g, f, OP_br, loop_b);
+            close(g, f);
+            close(g, f);
+            continue;
+        }
+        let e_lhs = emitInvariantTermI64(g, f, du, core_rec, fields, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, id);
+        if e_lhs != Error.none { return e_lhs; }
+        let lhs_loc = local(g, f, VT_i64);
+        lset(g, lhs_loc);
         lget(g, lhs_loc);
         lget(g, rhs_loc);
         if inv.cmp_op == 1 { op(g, OP_i64_eq); }
@@ -1559,15 +1661,15 @@ fn checkInvariants(
 }
 
 // Checks `value` again after its field `step` changed.
-fn checkUpdatedField(g: Generator&, f: Fn&, id: u32, value: Val, step: core::UpdateStep) -> Error {
+fn checkUpdatedField(g: Generator&, f: Fn&, id: u32, value: Val, step: core::UpdateStep, nested_element: bool = false) -> Error {
     if step.kind == core::UpdateKind.index || invariantOwner(g, value.ty).unit == 0 { return Error.none; }
     let m .= g.units[f.unit - 1];
     let name, named = updateFieldName(g, f, m, step);
     if !named { return Error.none; }
     let info = m.updateInfo(id);
     let change = m.node(info.value);
-    let keeps_length = change.tag == core::Tag.storage && change.c == ops::opCode(ops::Op.swap) &&
-        info.self_binding != 0 && localRef(m, m.children(info.value)[0]) == info.self_binding;
+    let keeps_length = nested_element || (change.tag == core::Tag.storage && change.c == ops::opCode(ops::Op.swap) &&
+        info.self_binding != 0 && localRef(m, m.children(info.value)[0]) == info.self_binding);
     let cases, error = g.types.variants(value.ty);
     if error != Error.none { return g.typeFailure(m, id); }
     if cases.len == 1 {
@@ -1599,7 +1701,20 @@ fn checkUpdatedField(g: Generator&, f: Fn&, id: u32, value: Val, step: core::Upd
 fn refuseResize(g: Generator&, m: const Module&, id: u32) -> Error {
     return g.failCode(m, id, squid_check_diagnostic_code::Code.aliased_update, "This would change the length of a field that an `@[invariant(...)]` reads. Take the value apart, change its fields and build it again");
 }
-// Whether an invariant of constructor `tag` reads the length of a field, or of
+// Whether an invariant of constructor `tag` reads element values (`.all`) of `name`.
+fn readsElements(g: Generator&, found: InvariantOwner, tag: u32, name: u32) -> bool {
+    let owner .= g.units[found.unit - 1];
+    let constructors = owner.nominalConstructors(found.nominal);
+    for inv in owner.invariants {
+        if inv.nominal_index != found.nominal || (tag != every_field && inv.ctor_tag != tag) { continue; }
+        if inv.cmp_op != 8 && inv.cmp_op != 9 { continue; }
+        if name == every_field { return true; }
+        let record = owner.types.node(owner.constructor(constructors[inv.ctor_tag]).payload);
+        if record.tag == types::Tag.record && readsSlot(g, owner, record, inv.lhs_slot, false, name, false) { return true; }
+    }
+    return false;
+}
+// Whether an invariant of constructor `tag` reads the length (or elements) of a field, or of
 // the field `name`.
 fn readsLength(g: Generator&, found: InvariantOwner, tag: u32, name: u32) -> bool {
     let owner .= g.units[found.unit - 1];
@@ -1607,7 +1722,7 @@ fn readsLength(g: Generator&, found: InvariantOwner, tag: u32, name: u32) -> boo
     for inv in owner.invariants {
         if inv.nominal_index != found.nominal || (tag != every_field && inv.ctor_tag != tag) { continue; }
         if name == every_field {
-            if inv.lhs_is_len || inv.rhs1_is_len || inv.rhs2_is_len { return true; }
+            if inv.lhs_is_len || inv.rhs1_is_len || inv.rhs2_is_len || inv.cmp_op == 8 || inv.cmp_op == 9 { return true; }
             continue;
         }
         let record = owner.types.node(owner.constructor(constructors[inv.ctor_tag]).payload);
@@ -2561,6 +2676,15 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
         let field_val, error = tupleItem(g, f, value, variants[0].field, id);
         if error == Error.none {
             let ref_b = localRef(m, n.a);
+            var root_cur = n.a;
+            while m.node(root_cur).tag == core::Tag.project { root_cur = m.node(root_cur).a; }
+            let root_b = localRef(m, root_cur);
+            if !f.exported && root_b != 0 && isUniqueOwned(g, f, root_b) && isMutableOwnerTag(tagOf(g, field_val.ty)) && !g.types.arrayFrozen(field_val.ty) {
+                recordMutable(g, f, field_val);
+            }
+            if g.types.isDomain(field_val.ty) {
+                recordDomainMask(g, f, field_val);
+            }
             if ref_b != 0 && isUniqueBoxed(g, f, ref_b) {
                 let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
                 if cberr == Error.none && !is_cb {
@@ -2694,6 +2818,15 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
         }
         if error == Error.none {
             let ref_b = localRef(m, n.a);
+            var root_cur = n.a;
+            while m.node(root_cur).tag == core::Tag.project { root_cur = m.node(root_cur).a; }
+            let root_b = localRef(m, root_cur);
+            if !f.exported && root_b != 0 && isUniqueOwned(g, f, root_b) && isMutableOwnerTag(tagOf(g, field_val.ty)) && !g.types.arrayFrozen(field_val.ty) {
+                recordMutable(g, f, field_val);
+            }
+            if g.types.isDomain(field_val.ty) {
+                recordDomainMask(g, f, field_val);
+            }
             if ref_b != 0 && isUniqueBoxed(g, f, ref_b) {
                 let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
                 if cberr == Error.none && !is_cb {
@@ -3237,6 +3370,9 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
             if error != Error.none { g.dropFailure(); return true; }
             let made, problem = g.types.lower(m, m.typeOf(id), f.env);
             if problem != Error.none { g.dropFailure(); return true; }
+            if m.node(id).tag == core::Tag.storage && m.node(id).c == squid_check_storage_ops::opCode(squid_check_storage_ops::Op.copy) {
+                return holdsBorrow(g, made);
+            }
             let tag = m.node(id).tag;
             if (tag == core::Tag.storage || tag == core::Tag.array_op) && (part == made || m.children(id)[0] == argument) { return holdsRows(g, part); }
             return holdsArray(g, part);
@@ -3272,6 +3408,12 @@ fn preservesBorrow(g: Generator&, f: Fn&, m: const Module&, id: u32, argument: u
         return holdsArray(g, item);
     }
     if member.tag == core::Tag.project {
+        if argument == 0 {
+            let result, err = g.types.lower(m, m.typeOf(id), f.env);
+            if err != Error.none { g.dropFailure(); return true; }
+            if result <= wasmty::never { return false; }
+            if holdsBorrow(g, result) { return true; }
+        }
         let receiver, error = g.types.lower(m, m.typeOf(member.a), f.env);
         if error != Error.none { g.dropFailure(); return true; }
         let field = m.projection(member.b).field;
@@ -3494,15 +3636,6 @@ fn loadElementAtOffset(g: Generator&, f: Fn&, addr: u32, offset: u32, ty: Ty, id
     }
     return loadElement(g, f, addr, offset, ty, id);
 }
-fn isSafeNonTrappingOp(op_: core::Op) -> bool {
-    match op_ {
-        add, sub, mul, equal, not_equal, less, less_equal, greater, greater_equal,
-        bit_and, bit_or, bit_xor, shift_left, shift_right, shift_right_signed,
-        and_, or_, neg, abs, ceil, floor, trunc, sqrt, convert_u32_f32, convert_i32_f32,
-        min, max, bit_not, bit_andnot, not_ => { return true; },
-        _ => { return false; },
-    }
-}
 recursive fn isPureNonTrappingConst(g: const Generator&, unit: u32, id: u32, budget: i64&, depth: i64) -> bool {
     if id == 0 { return true; }
     if depth > 12 || budget <= 0 { return false; }
@@ -3527,7 +3660,7 @@ recursive fn isPureNonTrappingConst(g: const Generator&, unit: u32, id: u32, bud
             return true;
         },
         scalar => {
-            if !isSafeNonTrappingOp(n.op) { return false; }
+            if !core::isSafeNonTrappingOp(n.op) { return false; }
             budget -= 1;
             if !isPureNonTrappingConst(g, unit, n.a, budget, depth + 1) { return false; }
             return isPureNonTrappingConst(g, unit, n.b, budget, depth + 1);
@@ -3920,13 +4053,22 @@ fn sharedField(g: Generator&, f: Fn&, value: Val, projection: u32, name: u32, id
     lset(g, tag);
     var has_result = false;
     var result = neverVal();
+    var all_covered = false;
+    let scases, scerr = g.types.variants(value.ty);
+    if scerr == Error.none && variants.len == (scases.len as i64) && variants.len > 0 {
+        all_covered = true;
+    }
     let exit = open(g, f, OP_block);
-    for variant in variants {
-        let next = open(g, f, OP_block);
-        lget(g, tag);
-        i32Const(g, variant.tag);
-        op(g, OP_i32_ne);
-        br(g, f, OP_br_if, next);
+    for variant, vi in variants {
+        let is_final = all_covered && vi == variants.len - 1;
+        var next: u32 = 0;
+        if !is_final {
+            next = open(g, f, OP_block);
+            lget(g, tag);
+            i32Const(g, variant.tag);
+            op(g, OP_i32_ne);
+            br(g, f, OP_br_if, next);
+        }
         let payload, error = unwrapVariant(g, f, value, variant.tag, id);
         if error != Error.none { return neverVal(), error; }
         let position = g.types.findField(payload.ty, name);
@@ -3941,10 +4083,12 @@ fn sharedField(g: Generator&, f: Fn&, value: Val, projection: u32, name: u32, id
         }
         let copied = copy(g, f, item, result, id);
         if copied != Error.none { return neverVal(), copied; }
-        br(g, f, OP_br, exit);
-        close(g, f);
+        if !is_final {
+            br(g, f, OP_br, exit);
+            close(g, f);
+        }
     }
-    op(g, OP_unreachable_);
+    if !all_covered { op(g, OP_unreachable_); }
     close(g, f);
     return result, Error.none;
 }

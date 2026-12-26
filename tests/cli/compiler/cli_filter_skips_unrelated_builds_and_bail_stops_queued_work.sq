@@ -1,2 +1,0 @@
-io test_a_fails (): Bool => return false
-io test_b_target (): Bool => return true

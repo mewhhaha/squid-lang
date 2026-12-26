@@ -12,7 +12,9 @@ uniform bool fromSun;
 out vec3 sunshine;
 #endif
 uniform vec4 driver;
+uniform vec4 gaze;
 uniform vec3 motion;
+uniform vec4 grips;
 uniform vec4 gears; // previous gear, next gear, seconds since change, reach
 uniform bool columnShift;
 uniform vec2 cluster; // seat side, limiter rpm
@@ -26,15 +28,11 @@ out vec3 colour;
 out vec2 skin;
 flat out uvec4 made;
 
-mat2 rotation(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
-
 void main() {
   vec3 p = place;
   vec3 n = face.xyz;
   if (steering) {
-    // Compress the last part of the virtual rack so both hands can stay
-    // on the rim while the front wheels use their full range of lock.
-    float angle = 1.37 * atan(driver.y * 8.3);
+    float angle = rack(driver.y);
     mat2 turn = rotation(angle);
     vec2 lever = travel(gears.xyz,columnShift);
     vec3 hub = vec3(236.0,-12.0,lever.x);
@@ -49,58 +47,7 @@ void main() {
       }
       if (trait.w != 0u) p += hub;
     } else if (trait.z >= 8u) {
-      bool sleeve = trait.z == 9u;
-      float side = sleeve ? (trait.w > 0u ? 1.0 : -1.0) : sign(place.x);
-      float take = side * cluster.x < 0.0 ? gears.w : 0.0;
-      // Let go, lift clear of the rim, then reach for the knob. The
-      // floor-mounted levers are between the seats below the sightline.
-      vec3 grip = vec3(side*161.63,58.83,0.0);
-      vec3 knob = columnShift ? hub + vec3(rotation(lever.y)*vec2(91.0,0.0),0.0)
-                              : vec3(side*359.0 + lever.x,-192.0,-28.0+lever.y);
-      vec3 contact = mix(vec3(turn*grip.xy,grip.z),knob,take);
-      float release = 4.0 * take * (1.0 - take);
-      contact += vec3(side*43.0,17.0,-65.0) * release;
-      float roll = mix(angle,columnShift ? (lever.y-0.8)*0.61 : side*0.52,take);
-      mat2 twist = rotation(roll);
-      if (sleeve) {
-        // Position and section axes of the last ring of the glove
-        // in driver.sq, with the same rotation as the shifting hand.
-        vec3 wrist = contact + vec3(twist * (vec2(side*234.35,-9.41)-grip.xy), -103.0);
-        vec3 cuffX = vec3(twist * vec2(side*0.77958,0.62630),0.0);
-        vec3 cuffY = vec3(twist * vec2(-side*0.47350,0.58938),-0.65454);
-        vec3 outwards = vec3(twist * vec2(side*0.40994,-0.51026),-0.75603);
-        vec3 elbow = vec3(side*(268.0+take*45.0), -228.0-take*40.0, -310.0);
-        float t = place.z;
-        vec3 bend = vec3(24.0*side, 12.0, -104.0);
-        vec3 center = mix(wrist, elbow, t) + bend * (t * (1.0-t));
-        vec3 axis = normalize(elbow - wrist + bend * (1.0 - 2.0*t));
-        vec3 across = normalize(cross(axis,vec3(0,1,0))) * side;
-        vec3 forward = cross(across, axis) * side;
-        float turn = (roll*side*0.72+0.46)*(1.0-t);
-        float join = smoothstep(0.0,0.19,t);
-        center = mix(wrist + outwards*t*340.0, center, join);
-        vec3 dx = normalize(mix(cuffX,cos(turn)*across+sin(turn)*forward,join));
-        vec3 dy = mix(cuffY,cos(turn)*forward-sin(turn)*across,join);
-        dy = normalize(dy - dx*dot(dx,dy));
-        p = center + place.x * dx + place.y * dy;
-        n = normalize(dx * n.x + dy * n.y + mix(outwards,axis,join) * n.z);
-      } else {
-        vec3 delta = p - grip;
-        if (trait.z == 10u && trait.w > 0u) {
-          // The thumb lifts and splays in the opposite direction.
-          float lift = release * smoothstep(0.35,0.82,spot.y);
-          delta += vec3(-15.0*side, 8.0, -13.0) * lift;
-        } else if (trait.z == 10u) {
-          // Uncurl the fingertips as they come off the leather wrap.
-          float open = release * smoothstep(0.24,0.94,spot.y);
-          mat2 straighten = rotation(-side*open*0.78);
-          vec2 knuckle = vec2(side*26.0,-13.0);
-          delta.xz = straighten * (delta.xz-knuckle) + knuckle;
-          n.xz = straighten * n.xz;
-        }
-        p = vec3(twist * delta.xy,delta.z) + contact;
-        n.xy = twist * n.xy;
-      }
+      steer_arm(p,n,trait.zw,spot.y,turn,cluster.x,columnShift,gears,grips,lever);
     } else {
       p.xy = turn * p.xy;
       n.xy = turn * n.xy;
@@ -135,6 +82,14 @@ void main() {
   p.y += motion.y * 0.75 + 3.0;
   p.xy = rotation(-motion.z * 0.55) * p.xy;
   n.xy = rotation(-motion.z * 0.55) * n.xy;
+  // The head turns towards the exit. Pan the dashboard in the same
+  // camera frame as the projected rain and the blades on the glass.
+  mat2 glance = rotation(-atan(gaze.x*0.20));
+  mat2 nod = rotation(atan(gaze.y*0.15));
+  p.xz = glance*p.xz;
+  n.xz = glance*n.xz;
+  p.yz = nod*p.yz;
+  n.yz = nod*n.yz;
   local = place;
   // Curved acrylic covers are spherical caps of the same curvature
   // in dial space. Keep the centre fixed when mirroring the binnacle.
@@ -163,5 +118,9 @@ void main() {
   float scale = min(viewport.y / 720.0, viewport.x / 1050.0);
   vec2 projected = p.xy * 668.0 * scale;
   projected.y += (358.0 * scale - 0.5 * viewport.y) * p.z;
+  // Extra height on a portrait screen belongs above and below
+  // the dash. Anchor the rear-view mirror to the headlining.
+  bool overhead = !steering && trait.z >= 14u && place.y > 140.0;
+  projected.y += (overhead ? 1.0 : 0.35)*max(0.0,viewport.y - 720.0*scale)*p.z;
   gl_Position = vec4(projected * 2.0 / viewport, p.z - 400.0, p.z);
 }

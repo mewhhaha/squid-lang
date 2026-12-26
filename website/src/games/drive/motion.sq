@@ -6,13 +6,21 @@ import * as math from "std/math"
 import { at, fade } from "./bits"
 import * as circuit from "./circuit"
 import * as fleet from "./fleet"
+import * as drift from "./drift"
+import * as rack from "./rack"
 import { Chassis } from "./fleet"
 
 const gravity: F32 = 9.81
 // Moment of inertia of a 13–14 inch wheel and tyre, kg m².
 const wheel_inertia: F32 = 0.94
 
+// Deformation in metres, then the proportion of clay and water retained
+// by this tyre. Neither changes the effective rolling radius in the gears.
+pub type Rubber is data = $Rubber { dent: F32, shear: F32, clay: F32, film: F32 }
+pub const new_tread: Rubber = $Rubber { dent: 0.0, shear: 0.0, clay: 0.0, film: 0.0 }
+
 pub type Wheel is data = $Wheel {
+  rubber: Rubber,
   water: F32, turf: F32,
   spin: F32,
   turn: F32,
@@ -46,16 +54,25 @@ const clean: Scuff = $Scuff {low: 0.0, high: 0.0, height: 0.0, wear: 0.0}
 
 const fresh: Paint = $Paint {door: clean, nose: clean, tail: clean}
 
+// The driver turns ahead of a bend and lags behind a sudden movement
+// of the car. These three damped axes are visual, never steering inputs.
+pub type Axis is data = $Axis { angle: F32, velocity: F32 }
+pub type Gaze is data = $Gaze { yaw: Axis, pitch: Axis, roll: Axis }
+const centred: Axis = $Axis {angle: 0.0, velocity: 0.0}
+pub const forward: Gaze = $Gaze {yaw: centred, pitch: centred, roll: centred}
+
 pub type Car is data = $Car {
   chassis: Chassis,
+  run: drift.Run, locked: F32, cooldown: F32, hit: Bool,
   x: F32, y: F32, z: F32,
   yaw: F32, pitch: F32, lean: F32,
   // Metres a second in the world.
   vx: F32, vy: F32, vz: F32,
   yawing: F32, pitching: F32, leaning: F32,
   a: Wheel, b: Wheel, c: Wheel, d: Wheel,
-  steer: F32,
-  gas: F32,
+  steer: F32, grip: rack.Grip, gaze: Gaze, wiper: F32,
+  gas: F32,       // requested by the driver
+  throttle: F32,  // actual opening after shifts, limiter and traction control
   brake: F32,
   gear: U32, previous: U32,
   // Seconds disconnected, and elapsed time for the hand on the lever.
@@ -74,7 +91,7 @@ pub type Car is data = $Car {
   nerve: F32,
 }
 
-const still: Wheel = $Wheel { water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, press: 0.0, load: 3200.0, slip: 0.0, slide: 0.0 }
+const still: Wheel = $Wheel { rubber: new_tread, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, press: 0.0, load: 3200.0, slip: 0.0, slide: 0.0 }
 
 pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F32) -> (chassis: Chassis): Car =>
   let p = circuit.place road along left
@@ -83,12 +100,13 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
   let ahead_z = circuit.between road road.ahead_z spot
   return $Car {
     chassis: @copy chassis,
+    run: drift.empty, locked: 0.0, cooldown: 0.0, hit: false,
     x: p.x, y: p.y, z: p.z,
     yaw: math.atan2_f32 ahead_x ahead_z, pitch: circuit.between road road.slope spot, lean: circuit.between road road.bank spot,
     vx: 0.0, vy: 0.0, vz: 0.0,
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
     a: still, b: still, c: still, d: still,
-    steer: 0.0, gas: 0.0, brake: 0.0,
+    steer: 0.0, grip: rack.resting, gaze: forward, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0,
     gear: 1, previous: 1, shift: 0.0, changing: 1.0, hand: 0.0, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
     soil_left: 0.02, soil_right: 0.02, rub: free, paint_left: fresh, paint_right: fresh,
@@ -96,6 +114,54 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
   }
 
 pub func Car.speed (self: Car): F32 => sqrt (self.vx * self.vx + self.vz * self.vz)
+
+// Positive when the car points to the left of its direction of travel.
+pub func angle (car: Car): F32 =>
+  let (sy, cy) = sin_cos car.yaw
+  let along = car.vx * sy + car.vz * cy
+  return math.atan2_f32 (car.vz * sy - car.vx * cy) along
+
+func track (axis: Axis) -> (target: F32) -> (rate: F32) -> (dt: F32): Axis =>
+  // Critically damped response over the complete physics step. Carry
+  // angular velocity through quick changes of direction on the gravel.
+  let distance = axis.angle - target
+  let change = (axis.velocity + rate*distance)*dt
+  let decay = fade rate dt
+  return $Axis {
+    angle: target + (distance+change)*decay,
+    velocity: (axis.velocity-rate*change)*decay,
+  }
+
+// Follow the road about a second ahead. The car can face well inside
+// the turn during a slide. Blend the sightline with travel over ground,
+// so catching a slide doesn't snap the driver's head to the other side.
+pub func watch (road: circuit.Circuit) -> (car: Car) -> (dt: F32): Gaze =>
+  let speed = car.speed
+  let range = clamp 7.0 34.0 (speed*1.03)
+  let point = circuit.place road (car.spot.along+range) (car.spot.left*0.68)
+  let (s,c) = sin_cos car.yaw
+  let x = point.x - car.x
+  let z = point.z - car.z
+  let bend = math.atan2_f32 (x*c-z*s) (max 1.0 (x*s+z*c))
+  let travel = math.atan2_f32 (car.vx*c-car.vz*s) (max 2.0 (car.vx*s+car.vz*c))
+  let moving = smoothstep 1.8 7.0 speed
+  let turn = lerp (car.steer*0.45) (lerp bend travel 0.38) moving
+  let rise = ((point.y-car.y)/range - car.pitch)*moving
+  let pitch = clamp (-0.12) 0.12 (rise*0.47+car.push_long*0.0062)
+  let roll = clamp (-0.11) 0.11 (car.push_side*0.0045-car.lean*0.5)
+  return $Gaze {
+    yaw: track car.gaze.yaw (clamp (-0.54) 0.54 turn) 16.0 dt,
+    pitch: track car.gaze.pitch pitch 21.0 dt,
+    roll: track car.gaze.roll roll 17.0 dt,
+  }
+
+pub func measured (road: circuit.Circuit) -> (car: Car): drift.Sample =>
+  let forward = car.vx * circuit.between road road.ahead_x car.spot + car.vz * circuit.between road road.ahead_z car.spot
+  return $drift.Sample {
+    gone: car.gone, speed: car.speed, forward, bend: circuit.between road road.bend car.spot,
+    angle: angle car * 57.29578, steer: car.steer, yaw: car.yawing, locked: car.locked,
+    hit: car.hit or abs car.spot.left > circuit.half,
+  }
 
 const peak_long: F32 = 0.155
 const peak_side: F32 = 0.155
@@ -136,7 +202,7 @@ func settled (free: F32) -> (side2: F32) -> (response: F32): F32 =>
     x := if guess < low or guess > high then (low + high) * 0.5 else guess
   return if free < 0.0 then 0.0 - x else x
 
-pub type Shove is data = $Shove { wheel: Wheel, ahead: F32, left: F32 }
+pub type Shove is data = $Shove { wheel: Wheel, lateral: F32, ahead: F32, left: F32, response: F32 }
 // One wheel for one moment. `u` and `s` are how its hub moves, ahead and to the left.
 pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32) -> (drive: F32) -> (brake: F32) -> (lock: Bool) -> (assisted: Bool) -> (dt: F32): Shove =>
   let (sa, ca) = sin_cos angle
@@ -165,12 +231,12 @@ pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32
   let free = (along - unloaded * radius) / scale
   let response = grip * radius * radius * step / scale
   let long = if locked then along / scale else settled free (side * side) response
-  let (ratio, _) = curve long (side * side)
+  let (ratio, slope) = curve long (side * side)
   let fx = 0.0 - grip * ratio * long
   let fy = 0.0 - grip * ratio * side
   let spin = if locked then 0.0 else unloaded - fx * radius * step
   let wheel = $Wheel {
-    water: w.water, turf: w.turf,
+    rubber: w.rubber, water: w.water, turf: w.turf,
     spin,
     turn: wrap 6.2831853 (w.turn + spin * dt),
     press: w.press,
@@ -178,7 +244,10 @@ pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32
     slip: if w.load > 0.0 then sqrt (long * long + side * side) else 0.0,
     slide: abs across + abs (along - spin * radius),
   }
-  return $Shove { wheel, ahead: fx * ca - fy * sa, left: fx * sa + fy * ca }
+  // Change of wheel speed per extra Nm. The clutch uses this when
+  // matching the input and output shafts.
+  let sensitivity = if locked then 0.0 else step / (1.0 + response * slope)
+  return $Shove { wheel, lateral: fy, response: sensitivity, ahead: fx * ca - fy * sa, left: fx * sa + fy * ca }
 
 // Inside and outside fronts follow different radii around one turn centre.
 pub func steering (angle: F32) -> (offset: F32) -> (base: F32): F32 =>
@@ -199,8 +268,108 @@ func squeeze (w: own Wheel) -> (chassis: Chassis) -> (spot: circuit.Spot) -> (le
   w.water := circuit.water spot length * (1.0 - w.turf)
   return w
 
+// Wheel speeds and crank speed are solved together. One clutch
+// torque changes both, through the manual box and the differential.
+type Axle is data = $Axle {
+  a: Wheel, b: Wheel, radius: F32,
+  u: F32, delta: F32, side: F32, inner: F32, outer: F32,
+  brake: F32, lock: Bool, assisted: Bool,
+}
+
+type Pair is data = $Pair { a: Shove, b: Shove, sensitivity: F32 }
+
+func axle (x: Axle) -> (pull: F32) -> (driven: Bool) -> (limited: Bool) -> (dt: F32): Pair =>
+  // Limited slip on the Trueno and Cup cars. An open diff splits
+  // torque almost equally even with one tyre spinning on a wet verge.
+  let bias = if limited then 12.0 + abs pull * 0.22 else 6.0
+  let transfer = if driven then (x.b.spin - x.a.spin) * 18.0 else 0.0
+  let share = clamp (0.0 - bias) bias transfer
+  let a = roll x.a x.radius (x.u - x.delta) x.side x.inner (pull * 0.5 + share) x.brake x.lock x.assisted dt
+  let b = roll x.b x.radius (x.u + x.delta) x.side x.outer (pull * 0.5 - share) x.brake x.lock x.assisted dt
+  // Change in average wheel speed per added Nm at the axle.
+  let rate = if not limited or abs transfer < bias then 0.0 else if share * pull > 0.0 then 0.22 else -0.22
+  let sensitivity = 0.5 * (a.response * (0.5 + rate) + b.response * (0.5 - rate))
+  return $Pair { a, b, sensitivity }
+
+const rpm_per_rad: F32 = 9.549297
+
+pub func flywheel (setup: Chassis): F32 =>
+  return if setup.id == fleet.trabant then 0.075 else if setup.id == fleet.bmw then 0.246 else 0.165
+
+// The driver eases off the clutch to avoid stalling. The 601's
+// overrunning clutch cannot transmit torque from the road in fourth.
+func couple (car: Car) -> (x: Axle) -> (reverse: Bool) -> (gas: F32) -> (dt: F32): (Pair, F32) =>
+  let setup = car.chassis
+  let idle = fleet.idle setup
+  let gear = if reverse then 0.0 - setup.reverse * setup.final else fleet.ratio setup car.gear
+  let freewheel = setup.id == fleet.trabant and car.gear == 4 and not reverse
+  let road = (x.a.spin + x.b.spin) * gear * 0.5
+  let step = dt / flywheel setup
+  let friction = setup.torque * (0.095 + 0.147 * car.revs / setup.limit)
+  let crank = fleet.torque setup car.revs * gas - friction * (1.0 - gas)
+  let speed = max (idle / rpm_per_rad) (car.revs / rpm_per_rad + crank * step)
+  let launch = smoothstep idle (idle + 0.25 * setup.limit) car.revs
+  let rolling = smoothstep (idle + 85.0) (idle + 480.0) (road * rpm_per_rad)
+  let pressure = if x.lock or car.shift > 0.0 or (freewheel and gas < 0.01) then 0.0 else max rolling launch
+  let capacity = setup.torque * 1.35 * pressure
+  let low = if freewheel then 0.0 else max (0.0 - capacity) ((speed - (setup.limit + 100.0) / rpm_per_rad) / step)
+  let high = min capacity ((speed - idle / rpm_per_rad) / step)
+  let torque = clamp low high crank
+  let limited = setup.cup or setup.id == fleet.trueno
+  let efficiency = if reverse then 0.77 else 0.86
+  let through = gear * (if torque < 0.0 then 1.0 / efficiency else efficiency)
+  let driven = axle x (through * torque) true limited dt
+  // Equalise both shaft speeds if there is enough clutch capacity.
+  // At the limit the two sides can slip. A steep change in wheel
+  // response, e.g. locking a brake, falls back inside the bracket.
+  let above = false
+  let below = false
+  for _ in 0..16:
+    let error = speed - torque * step - gear * 0.5 * (driven.a.wheel.spin + driven.b.wheel.spin)
+    if abs error < 0.08 or (torque >= high and error > 0.0) or (torque <= low and error < 0.0):
+      break
+    if error > 0.0:
+      low := torque
+      below := true
+    else:
+      high := torque
+      above := true
+    let guess = torque + error / (step + gear * through * driven.sensitivity)
+    torque := if (below and guess <= low) or (above and guess >= high) then (low + high) * 0.5 else clamp low high guess
+    through := gear * (if torque < 0.0 then 1.0 / efficiency else efficiency)
+    driven := axle x (through * torque) true limited dt
+  let revs = clamp idle (setup.limit + 100.0) ((speed - torque * step) * rpm_per_rad)
+  return (driven, revs)
+// Use the forces that actually survived the combined grip limit. A
+// radial stiffness of about 200 N/mm for a 185 mm section, scaled by
+// width. A short relaxation damps changes in load between bumps.
+pub func flex (push: Shove) -> (section: F32) -> (dt: F32): Wheel =>
+  let w = @copy push.wheel
+  let sag = clamp 0.0 0.033 (w.load / (section * 1080000.0))
+  let shear = clamp (-0.016) 0.016 (push.lateral / (section * 1260000.0))
+  let response = dt / (0.014 + dt)
+  w.rubber.dent := lerp self sag response
+  w.rubber.shear := lerp self shear response
+  return w
+
+// Mud packs into grooves on the soft shoulder. Crossing standing water
+// washes them out. Water persists between puddles and drains faster at
+// high wheel speed. No contact means no more pickup from the surface.
+pub func tread (w: own Wheel) -> (radius: F32) -> (fall: F32) -> (dt: F32): Wheel =>
+  let rate = abs w.spin * radius
+  let touch = smoothstep 0.0 540.0 w.load
+  let water = w.water * touch
+  let churn = (rate + 0.34 * w.slide) * touch
+  let pick = churn * (0.006 + 0.019 * min 1.0 w.slip + 0.26 * w.turf) * (1.0 - water)
+  let wash = 0.028 * rate + (0.76 * rate + 0.32) * water
+  let rain = 0.081 * fall + water * (0.65 + 1.3 * rate)
+  let drain = 0.19 + 0.043 * rate
+  w.rubber.clay := (self + dt * pick) / (1.0 + dt * (pick + wash))
+  w.rubber.film := (self + dt * rain) / (1.0 + dt * (rain + drain))
+  return w
+
 // A 240th of a second.
-func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: F32): Car =>
+func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: F32) -> (neutral: Bool): Car =>
   let (sy, cy) = sin_cos car.yaw
   // Ahead is (sy, cy) and left is (cy, -sy), seen from above.
   let u = car.vx * sy + car.vz * cy
@@ -228,46 +397,42 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   let c = hang car.c (-rear) back
   let d = hang car.d (-rear) (-back)
 
-  // The clutch takes up gradually on launch. Once coupled, engine speed
-  // follows the mean of the driven wheels, including wheelspin.
-  let l = if setup.front_drive then a.spin else c.spin
-  let r = if setup.front_drive then b.spin else d.spin
-  let spinning = (l + r) * 0.5
-  let backwards = hands.brake > 0.1 and u < 0.65 and hands.gas < 0.1
-  let ratio = if backwards then setup.reverse * setup.final else fleet.ratio setup car.gear
-  let road_rpm = abs spinning * ratio * 9.549297
-  let freewheel = setup.id == fleet.trabant and car.gear == 4 and not backwards
-  let disconnected = hands.lock and not setup.front_drive
-  let pedal = if backwards then hands.brake else hands.gas
-  let idle = fleet.idle setup
-  let launch = idle + pedal * (if disconnected then 0.80 else 0.27) * setup.limit
-  let target = if disconnected or (freewheel and pedal < 0.01) then launch else max launch road_rpm
-  let revs = clamp idle (setup.limit + 100.0) (car.revs + (target - car.revs) * dt * 18.0)
-  let tail = if not hands.assisted or hands.lock or u < 6.0 then 0.0 else abs (s - car.yawing * rear) / u
-  let calm = 1.0 - 0.78 * smoothstep 0.15 0.42 tail
-  // Modulate the virtual driver's clutch/throttle at launch. A freely
-  // spinning tyre on gravel must not upshift the car while it stands still.
-  let slip = (abs spinning * radius - abs u) / max 3.0 (abs u)
-  let bite = if hands.assisted then 1.0 - 0.82 * smoothstep 0.16 0.52 slip else 1.0
-  let gas = if car.shift > 0.0 or disconnected or road_rpm > setup.limit + 120.0 then 0.0 else pedal * calm * bite
-  let overrun = if freewheel then 0.0 else setup.torque * 0.125
-  let drag = (1.0 - gas) * overrun * clamp (-1.0) 1.0 (spinning * 0.095)
-  let crank = fleet.torque setup revs * gas
-  let pull = if backwards then (if u > -8.0 then 0.0 - crank * ratio * 0.77 else 0.0)
-    else if disconnected or car.shift > 0.0 then 0.0 else (crank - drag) * ratio * 0.86
-  // Mild limited slip on the Trueno. Open differentials let a wheel
-  // spin on a wet verge without magically feeding its torque to the other.
-  let bias = if setup.id == fleet.trueno then 12.0 + abs pull * 0.22 else 6.0
-  let share = clamp (0.0 - bias) bias ((r - l) * 18.0)
-  let stop = if backwards then 0.0 else hands.brake * mass * gravity * radius * 1.20
-  let left_drive = pull * 0.5 + share
-  let right_drive = pull * 0.5 - share
   let fwd = setup.front_drive
-  let fa = roll a radius (u - car.yawing * track) (s + car.yawing * front) (steering car.steer track setup.wheelbase) (if fwd then left_drive else 0.0) (stop * 0.32) false hands.assisted dt
-  let fb = roll b radius (u + car.yawing * track) (s + car.yawing * front) (steering car.steer (-track) setup.wheelbase) (if fwd then right_drive else 0.0) (stop * 0.32) false hands.assisted dt
-  let fc = roll c radius (u - car.yawing * back) (s - car.yawing * rear) 0.0 (if fwd then 0.0 else left_drive) (stop * 0.18) hands.lock hands.assisted dt
-  let fd = roll d radius (u + car.yawing * back) (s - car.yawing * rear) 0.0 (if fwd then 0.0 else right_drive) (stop * 0.18) hands.lock hands.assisted dt
-
+  let spinning = if fwd then (a.spin + b.spin) * 0.5 else (c.spin + d.spin) * 0.5
+  let backwards = hands.brake > 0.1 and u < 0.65 and hands.gas < 0.1
+  let pedal = if backwards then (if u > -8.0 then hands.brake else 0.0) else hands.gas
+  let tail = if not hands.assisted or hands.lock or u < 6.0 then 0.0 else abs (s - car.yawing * rear) / u
+  // In the Cup a sliding rear axle is deliberate. Let the driver feed
+  // in power while countersteering. Keep a margin for catching a spin.
+  let slide = if setup.cup then smoothstep 0.07 0.18 tail * (1.0 - smoothstep 0.49 0.79 tail) else 0.0
+  let calm = 1.0 - 0.78 * smoothstep 0.15 0.42 tail * (1.0 - slide)
+  // The driver can lift to control wheelspin, and briefly open the
+  // throttle to match revs when selecting a lower gear.
+  let slip = (abs spinning * radius - abs u) / max 3.0 (abs u)
+  let bite = if hands.assisted and not hands.lock then 1.0 - 0.82 * smoothstep 0.16 0.52 slip * (1.0 - 0.45 * slide) else 1.0
+  let synced = spinning * fleet.ratio setup car.gear * rpm_per_rad
+  let blip = if car.gear < car.previous then 0.92 * smoothstep 25.0 365.0 (synced - car.revs) else 0.0
+  let gas = if car.revs >= setup.limit then 0.0 else if car.shift > 0.0 then blip else pedal * calm * bite
+  let stop = if backwards then 0.0 else hands.brake * mass * gravity * radius * 1.20
+  let nose = $Axle {
+    a, b, radius, u, delta: car.yawing * track, side: s + car.yawing * front,
+    inner: steering car.steer track setup.wheelbase,
+    outer: steering car.steer (-track) setup.wheelbase,
+    brake: stop * 0.32, lock: false, assisted: hands.assisted,
+  }
+  let tail_axle = $Axle {
+    a: c, b: d, radius, u, delta: car.yawing * back, side: s - car.yawing * rear,
+    inner: 0.0, outer: 0.0, brake: stop * 0.18, lock: hands.lock, assisted: hands.assisted,
+  }
+  let driving = if fwd then nose else tail_axle
+  let (driven, revs) = if neutral then (axle driving 0.0 false false dt, car.revs) else couple car driving backwards gas dt
+  let free = axle (if fwd then tail_axle else nose) 0.0 false false dt
+  let front_pair = if fwd then driven else free
+  let rear_pair = if fwd then free else driven
+  let fa = front_pair.a
+  let fb = front_pair.b
+  let fc = rear_pair.a
+  let fd = rear_pair.b
   let ahead = fa.ahead + fb.ahead + fc.ahead + fd.ahead
   let left = fa.left + fb.left + fc.left + fd.left
   // Air holds it back and presses it down.
@@ -298,7 +463,7 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   // steering assist damps excess yaw. The handbrake disables it.
   let asked = clamp (-8.3 / max 6.0 u) (8.3 / max 6.0 u) (u * car.steer / setup.wheelbase)
   let excess = asked - turned_by
-  let yawing = if not hands.assisted or hands.lock or u < 6.0 or excess * turned_by > 0.0 then turned_by else turned_by + excess * 5.0 * dt
+  let yawing = if not hands.assisted or hands.lock or u < 6.0 or excess * turned_by > 0.0 then turned_by else turned_by + excess * (5.0 - 4.2 * slide) * dt
   let pitching = (car.pitching + nodding * dt / (mass * 1.22)) * (1.0 - 1.2 * dt)
   let leaning = (car.leaning + tipping * dt / (mass * 0.375)) * (1.0 - 1.2 * dt)
   let vy = car.vy + (lift / mass - gravity - down / mass) * dt
@@ -316,11 +481,12 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   car.yawing := yawing
   car.pitching := pitching
   car.leaning := leaning
-  car.a := fa.wheel
-  car.b := fb.wheel
-  car.c := fc.wheel
-  car.d := fd.wheel
+  car.a := flex fa setup.tyre dt
+  car.b := flex fb setup.tyre dt
+  car.c := flex fc setup.tyre dt
+  car.d := flex fd setup.tyre dt
   car.revs := revs
+  car.throttle := gas
   car.push_long := self + (al - self) * dt * 9.0
   car.push_side := self + (as_left - self) * dt * 9.0
   return car
@@ -457,6 +623,7 @@ pub func fenced (road: circuit.Circuit) -> (car: own Car): Car =>
       car.vz := self - (nz * kick - nx * drag) * h.inverse
       car.yawing := self - (arm * kick + lever * drag) * h.spin
       let x = hit.ax * h.c - hit.az * h.s
+      car.hit := true
       car := mark self (kick * h.inverse) x hit.steel
       // Friction impulse times mean sliding speed gives the energy
       // lost to scraping, here per kilogram. Record the point in body
@@ -531,12 +698,13 @@ pub func gearbox (car: own Car) -> (hands: Hands) -> (seconds: F32): Car =>
     let coupled = max rolling (abs spin * 0.5) * lower * 9.549297
     let synced = if setup.id == fleet.trabant and gear == 4 then rpm else car.revs
     let drop = synced * lower / ratio < setup.limit * (if hands.brake > 0.1 then 0.78 else 0.69)
-    if (auto and drop) or (not auto and coupled < setup.limit):
+    if coupled < setup.limit and (drop or not auto):
       car.gear := gear - 1
       car.shift := 0.14
   if gear != car.gear:
     car.previous := gear
     car.changing := 0.0
+    car.throttle := 0.0
   return car
 
 func travelled (road: circuit.Circuit) -> (before: F32) -> (after: F32): F32 =>
@@ -544,10 +712,16 @@ func travelled (road: circuit.Circuit) -> (before: F32) -> (after: F32): F32 =>
   return if moved < 0.0 - road.length * 0.5 then moved + road.length else if moved > road.length * 0.5 then moved - road.length else moved
 
 pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (seconds: F32): Car =>
+  return motion_step road car hands seconds false
+
+func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (seconds: F32) -> (neutral: Bool): Car =>
   let steps = max 1 (F32.to_u32 (seconds * 240.0 + 0.5))
   let dt = seconds / U32.to_f32 steps
   let before = car.spot.along
   let now = @copy car
+  now.hit := false
+  now.locked := if hands.lock and not neutral then self + seconds else 0.0
+  now.cooldown := if now.locked > 0.0 and car.locked == 0.0 then 3.1 else max 0.0 (self - seconds)
   now.knock := self * fade 14.0 seconds
   now.rub.grind := self * fade 11.0 seconds
   now.rub.work := 0.0
@@ -556,12 +730,15 @@ pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (secon
   now.brake := if hands.lock then max hands.brake 0.6 else hands.brake
   for _ in 0..steps:
     now.steer := self + clamp (-3.2 * dt) (3.2 * dt) (hands.steer - self)
-    now := moment road self hands dt
+    now.grip := rack.turn self now.steer dt
+    now := moment road self hands dt neutral
     now.spot := circuit.locate_near road self.index now.x now.z
     now := fenced road self
+  now.gaze := watch road now seconds
   now := gearbox self hands seconds
+  // Meet the linkage after 102 ms (see travel in common.glsl).
   // Leave the hand on the lever across consecutive downshifts.
-  now.hand := clamp 0.0 1.0 (self + seconds * (if now.changing < 0.217 then 8.6 else -4.15))
+  now.hand := clamp 0.0 1.0 (self + seconds * (if now.changing < 0.217 then 9.81 else -4.15))
   now.gone := self + travelled road before now.spot.along
   let metres = now.speed * seconds
   now.soil_left := coat car.soil_left now.a now.c metres
@@ -577,7 +754,7 @@ const parked: Hands = $Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true, cha
 pub func stage (road: circuit.Circuit) -> (car: Car) -> (pedal: F32) -> (assisted: Bool) -> (seconds: F32): Car =>
   let setup = car.chassis
   let idle = fleet.idle setup
-  let inertia = if setup.id == fleet.trabant then 0.075 else if setup.id == fleet.bmw then 0.246 else 0.165
+  let inertia = flywheel setup
   let top = min setup.peak (0.60 * setup.limit)
   let steps = max 1 (F32.to_u32 (seconds * 240.0 + 0.5))
   let dt = seconds / U32.to_f32 steps
@@ -592,9 +769,10 @@ pub func stage (road: circuit.Circuit) -> (car: Car) -> (pedal: F32) -> (assiste
     rpm := clamp idle (setup.limit + 100.0) (self + torque * dt * 9.549297 / inertia)
   // Let the suspension settle and keep the handbrake on. The engine is
   // coupled to the driven axle again by the first normal driving step.
-  let ready = drive road car parked seconds
+  let ready = motion_step road car parked seconds true
   ready.revs := rpm
   ready.gas := gas
+  ready.throttle := gas
   return ready
 
 // --- Drivers ---
@@ -602,7 +780,7 @@ pub func stage (road: circuit.Circuit) -> (car: Car) -> (pedal: F32) -> (assiste
 // Looks a second down the road and steers for the quick line.
 pub func judge (road: circuit.Circuit) -> (car: Car): Hands =>
   let speed = car.speed
-  let look = 5.0 + speed * 0.42
+  let look = if car.chassis.cup then 4.0 + speed * 0.39 else 5.0 + speed * 0.42
   let far = car.spot.along + look
   let aim_spot = circuit.offset road far 0.0
   // With another car alongside, use only a fraction of the full road
@@ -618,9 +796,9 @@ pub func judge (road: circuit.Circuit) -> (car: Car): Hands =>
   let reach = max 4.0 (forth * forth + left * left)
   let slide = if speed > 5.0 then (car.vx * cy - car.vz * sy) / speed else 0.0
   let steer = clamp (-0.5) 0.5 (2.0 * car.chassis.wheelbase * left / reach * (1.0 + speed * speed * 0.00042) + slide * 0.25 - car.yawing * 0.012)
-  let ahead = circuit.offset road (car.spot.along + speed * 0.32) 0.0
+  let ahead = circuit.offset road (car.spot.along + speed * (if car.chassis.cup then 0.40 else 0.32)) 0.0
   // Two abreast, a tighter radius leaves less spare grip for braking.
-  let want = circuit.between road road.pace ahead * car.nerve * (1.0 - 0.079 * abs car.lane)
+  let want = circuit.between road road.pace ahead * car.nerve * (1.0 - (if car.chassis.cup then 0.04 else 0.079) * abs car.lane)
   let gap = want - speed
   return $Hands {
     steer,
@@ -629,12 +807,41 @@ pub func judge (road: circuit.Circuit) -> (car: Car): Hands =>
     lock: false, change: $Automatic, assisted: true,
   }
 
+// A short tap on entry and opposite lock as the rear comes round.
+// The car still has to negotiate the corner on its own four tyres.
+func fling (road: circuit.Circuit) -> (car: Car) -> (hands: own Hands) -> (clear: Bool) -> (dt: F32): Hands =>
+  if car.speed < 9.0:
+    return hands
+  let slip = angle car
+  let setup = car.chassis
+  let length = if setup.id == fleet.golf or setup.id == fleet.peugeot then 0.369 else if setup.id == fleet.trabant then 0.307 else 0.335
+  if clear and abs car.spot.left < 2.45 and abs slip < 0.31:
+    if car.locked > 0.0:
+      hands.lock := car.locked + 0.5 * dt < length - 0.045 * abs car.lane - 0.061 * smoothstep 22.0 28.0 car.speed
+    else if car.cooldown <= 0.0 and car.speed > 11.0 and abs hands.steer > 0.013:
+      let ahead = circuit.offset road (car.spot.along + car.speed * 0.64) 0.0
+      let turn = circuit.between road road.bend ahead
+      hands.lock := abs turn > 0.009 and turn * hands.steer > 0.0 and hands.brake < 0.75
+  if hands.lock:
+    hands.brake := 0.0
+    hands.gas := 0.0
+  let counter = (0.107 * slip + car.yawing * 0.047) * smoothstep 0.045 0.19 (abs slip)
+  hands.steer := clamp (-0.56) 0.56 (self - counter)
+  return hands
+
+pub func pace (setup: Chassis): F32 =>
+  let id = setup.id
+  if setup.cup:
+    return if id == fleet.trueno then 0.936 else 0.926 - 0.002 * U32.to_f32 (id - 1)
+  return if id == fleet.trueno then 0.975 else 0.891 - 0.014 * U32.to_f32 (id - 1)
+
 // Make every decision from the same snapshot of the field.
 pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: Car) -> (dt: F32): Car =>
   let hands = judge road car
   // Keep the side we picked until the whole car is clear. Also
   // leave room for a faster driver coming up from behind.
   let nearest = 100.0
+  let crowded = false
   let wish = 0.0
   for j in 0..cars.length:
     if j != i:
@@ -644,8 +851,13 @@ pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: C
       let closing = car.speed - other.speed
       let alongside = abs gap
       let catch = if gap >= 0.0 then closing else 0.0 - closing
-      let range = 8.0 + min 5.0 (car.speed * 0.19) + clamp (-2.0) 10.0 (catch * 1.35)
+      let space = if car.chassis.cup then 5.5 + min 5.0 (car.speed * 0.075) else 8.0 + min 5.0 (car.speed * 0.19)
+      let range = space + clamp (-2.0) 10.0 (catch * 1.35)
       let beside = car.spot.left - other.spot.left
+      // Allow for another second of closing speed in either direction
+      // before throwing the rear out across a neighbour's path.
+      if alongside < 7.6 + clamp (-1.0) 7.0 catch:
+        crowded := true
       if alongside < range and alongside < nearest:
         nearest := alongside
         let bias = car.lane - other.lane
@@ -673,6 +885,8 @@ pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: C
   hands.gas := max 0.0 next
   hands.brake := max 0.0 (0.0 - next)
   let lane = car.lane + clamp (-1.75 * dt) (1.75 * dt) (wish - car.lane)
+  if car.chassis.cup:
+    hands := fling road car self (not crowded and abs lane < 0.45) dt
   let now = drive road car hands dt
   now.lane := lane
   return now
@@ -762,6 +976,9 @@ func collide (a: own Car) -> (b: own Car) -> (one: Hull) -> (two: Hull) -> (nx: 
     b.vx := self + dx * kick * two.inverse
     b.vz := self + dz * kick * two.inverse
     b.yawing := self + rb * kick * two.spin
+  if magnitude > 0.0:
+    a.hit := true
+    b.hit := true
   a := mark self (magnitude * one.inverse) (ax * one.c - az * one.s) false
   b := mark self (magnitude * two.inverse) (bx * two.c - bz * two.s) false
   // Remove overlap independently of velocity so that two stationary

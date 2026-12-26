@@ -12764,7 +12764,7 @@ recursive fn emitFastPushFlatBackend(
     lget(g, cap); i32Const(g, rt::capacity_mask); op(g, OP_i32_and); lset(g, cap_bytes);
     lget(g, need_bytes); lget(g, cap_bytes); op(g, OP_i32_gt_u);
     let grow_if = open(g, f, OP_if_);
-    lget(g, w(g, dest, 0)); lget(g, w(g, dest, 1)); lget(g, new_len); i32Const(g, plan.elem_step); callf(g, rt.reserve);
+    growArray(g, f, dest, entry, old_len, new_len, need_bytes, cap, plan.elem_step);
     popCheckedArraysAt(f, grow_if);
     close(g, f);
 
@@ -18469,7 +18469,7 @@ recursive fn skippableThreshLet(
     if n.tag == core::Tag.constant || localRef(m, id) != 0 { return true; }
     let read, element, _ = matchThreshElemAccess(g, f, m, id, iter_b, loop_id, lbs, lexprs, llen);
     if read { return element.start == tested.start && element.ty == tested.ty; }
-    if !isScalarOrAssocOp(n) || !isSafeNonTrappingOp(n.op) { return false; }
+    if !isScalarOrAssocOp(n) || !core::isSafeNonTrappingOp(n.op) { return false; }
     // An operator with an operand of any other type may call a function.
     for operand in [n.a, n.b] {
         if operand == 0 { continue; }

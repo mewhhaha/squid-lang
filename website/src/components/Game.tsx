@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { GameInfo, PadButton } from "../games/catalogue";
-import type { RoadPanel, Session } from "../games/guest";
+import type { RoadPanel, RoadStatus, Session } from "../games/guest";
 
 type Status = "idle" | "loading" | "ready" | "failed";
 
@@ -18,12 +18,7 @@ export function Game({ game }: { game: GameInfo }) {
   const mutedRef = useRef(false);
   const [status, setStatus] = useState<Status>("idle");
   const [progress, setProgress] = useState(0);
-  const [road, setRoad] = useState<{
-    panel: RoadPanel;
-    car: number;
-    manual: boolean;
-    assisted: boolean;
-  }>();
+  const [road, setRoad] = useState<RoadStatus>();
   const [begun, setBegun] = useState(false);
   const [resting, setResting] = useState(true);
   const [seen, setSeen] = useState(false);
@@ -53,7 +48,7 @@ export function Game({ game }: { game: GameInfo }) {
           seed,
           onRest: setResting,
           onFail: () => setStatus("failed"),
-          onRoad: (panel, car, manual, assisted) => setRoad({ panel, car, manual, assisted }),
+          onRoad: setRoad,
           onProgress: setProgress,
           signal,
         }),
@@ -94,6 +89,27 @@ export function Game({ game }: { game: GameInfo }) {
     if (seen && !still) load();
     sessionRef.current?.then((session) => session.setRunning(running)).catch(() => {});
   }, [load, running, seen, still]);
+
+  // The thumb controls appear after the first frame and can run
+  // below a short viewport. Bring them into view once on play and
+  // when turning a phone sideways. Leave normal page scrolling alone.
+  useEffect(() => {
+    const cabinet = gameRef.current;
+    if (kind !== "road" || !begun || resting || status !== "ready" || !cabinet) return;
+    const landscape = window.matchMedia("(pointer: coarse) and (orientation: landscape)");
+    const fit = () => {
+      if (!landscape.matches || document.fullscreenElement) return;
+      const bounds = cabinet.getBoundingClientRect();
+      if (bounds.top < 0 || bounds.bottom > window.innerHeight)
+        window.scrollBy({
+          top: bounds.top + (bounds.height - window.innerHeight) * 0.5,
+          behavior: "instant",
+        });
+    };
+    fit();
+    landscape.addEventListener("change", fit);
+    return () => landscape.removeEventListener("change", fit);
+  }, [begun, kind, resting, status]);
 
   const mute = (next: boolean) => {
     mutedRef.current = next;
@@ -176,8 +192,15 @@ export function Game({ game }: { game: GameInfo }) {
       )}
       {selection && (
         <output className="road-sr">
-          {selection}, {panel}, {road?.manual ? "manual" : "automatic"}, assists{" "}
-          {road?.assisted ? "on" : "off"}
+          {selection}, {road?.cup ? "Drift Cup" : "Factory"}, {panel},{" "}
+          {road?.manual ? "manual" : "automatic"}, assists {road?.assisted ? "on" : "off"}
+          {road?.result && (
+            <>
+              . Place {road.result.place} of 6 in {road.result.time.toFixed(3)} seconds.
+              {road.cup &&
+                ` ${road.result.slides} drifts saved ${road.result.credit.toFixed(2)} seconds.`}
+            </>
+          )}
         </output>
       )}
       <div

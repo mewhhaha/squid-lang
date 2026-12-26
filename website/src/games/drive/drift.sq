@@ -1,0 +1,95 @@
+// Time credit for a controlled powerslide. All six cars are judged from
+// their actual contact and motion after collisions. The judge never changes
+// forces, pedal inputs, the path of a rival or the clock.
+pub type Run is data = $Run {
+  farthest: F32, bank: F32, pending: F32, last: F32, best: F32,
+  angle: F32, catch: F32, quiet: F32, settled: F32,
+  chain: U32, count: U32, link: F32, notice: F32, direction: F32,
+  finish: F64,
+}
+
+pub const empty: Run = $Run {
+  farthest: 0.0, bank: 0.0, pending: 0.0, last: 0.0, best: 0.0,
+  angle: 0.0, catch: 0.0, quiet: 0.0, settled: 0.0,
+  chain: 0, count: 0, link: 0.0, notice: 0.0, direction: 0.0,
+  finish: 0.0f64,
+}
+
+pub type Sample is data = $Sample {
+  gone: F32, speed: F32, forward: F32, bend: F32,
+  angle: F32, steer: F32, yaw: F32, locked: F32, hit: Bool,
+}
+
+pub func net (run: Run): F64 => run.finish - run.bank.to_f64
+
+// A failed exit loses this slide and the link to the next bend. Keep
+// banked time and the furthest point reached, even after a recovery.
+pub func drop (run: own Run): Run =>
+  if run.pending >= 0.04:
+    run.last := 0.0 - run.pending
+    run.notice := 1.15
+  run.pending := 0.0
+  run.catch := 0.0
+  run.link := 0.0
+  run.chain := 0
+  run.quiet := 0.0
+  run.settled := 0.0
+  return run
+
+func award (run: own Run): Run =>
+  if run.catch < 0.12 or run.pending < 0.055:
+    return drop run
+  run.bank := self + run.pending
+  run.count := self + 1
+  run.last := run.pending
+  run.best := max self run.pending
+  run.notice := 1.35
+  run.link := 5.0
+  run.catch := 0.0
+  run.pending := 0.0
+  run.quiet := 0.0
+  run.settled := 0.0
+  return run
+
+pub func score (run: own Run) -> (s: Sample) -> (dt: F32): Run =>
+  let advance = s.gone - run.farthest
+  run.farthest := max self s.gone
+  run.notice := max 0.0 (self - dt)
+  run.link := max 0.0 (self - dt)
+  run.angle := if s.speed > 6.0 then s.angle else 0.0
+  let angle = abs s.angle
+  if s.hit or angle > 46.0 or abs s.yaw > 2.25 or s.forward < 6.0 or s.locked > 0.81:
+    return drop run
+  let way = if s.angle > 0.0 then 1.0 else -1.0
+  let turn = way * s.bend
+  let opposite = 0.0 - way * s.steer
+  // Only fresh metres count. Both the road and the car must be
+  // turning into the drift. A skid on a straight earns nothing.
+  let live = advance > 0.0 and angle > 7.0 and angle < 40.0 and turn > 0.0035 and s.forward >= max 10.0 (s.speed * 0.80) and s.yaw * way > -0.16
+  if live:
+    // In a direct transition the driver catches the first slide by
+    // throwing the car into the next bend in the other direction.
+    if run.pending > 0.0 and run.direction != way:
+      run := award self
+    if run.pending == 0.0:
+      run.chain := if run.link > 0.0 and run.direction != way then min 5 (run.chain + 1) else 1
+      run.direction := way
+    run.quiet := 0.0
+    run.settled := 0.0
+    if opposite > 0.012 and s.locked <= 0.0:
+      run.catch := self + dt
+    let clean = if s.locked > 0.0 then 0.20 else 0.50 + 0.50 * smoothstep 0.0 0.13 opposite
+    let rotation = smoothstep 7.0 17.0 angle * (1.0 - smoothstep 30.0 40.0 angle)
+    let pace = 0.55 + 0.45 * smoothstep 10.0 25.0 s.forward
+    let corner = 0.50 + 0.50 * smoothstep 0.0035 0.010 turn
+    let rate = 0.68 + 0.05 * U32.to_f32 (run.chain - 1)
+    run.pending := self + min dt (advance / s.forward) * rate * rotation * pace * corner * clean
+  else if run.pending > 0.0:
+    run.quiet := self + dt
+    let straight = angle <= 5.5 and abs s.yaw < 0.85 and s.locked <= 0.0 and s.forward > 8.0
+    run.settled := if straight then self + dt else 0.0
+    if run.settled >= 0.23:
+      run := award self
+    else if run.quiet > 1.0:
+      run := drop self
+  return run

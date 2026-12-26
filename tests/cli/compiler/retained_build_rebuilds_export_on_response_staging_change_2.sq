@@ -1,3 +1,0 @@
-io reply (count: U32): #[U8] =>
-  let out: #[U8] = @array.fill count 19u8
-  return out

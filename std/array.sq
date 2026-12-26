@@ -80,6 +80,7 @@ pub func filter_map (transform: a -> Maybe b) -> values =>
 // Append readable elements in source order into the caller's owned array.
 pub func extend (destination: own #[a]) -> source : #[a] =>
   let count: U32 = source.length
+  destination := Array.reserve self count
   let at: U32 -> a = source.at
   for index in 0 .. count:
     destination := @storage.push self (at index)
@@ -98,7 +99,7 @@ pub func flatten_read (read: U32 -> a) -> (length: U32) -> ranges =>
     if next < total:
       @panic "array flatten length overflow"
     total := next
-  let result: #[a] = #[]
+  let result: #[a] = Array.with_capacity total
   for index in 0 .. ranges.length:
     let range = ranges.at index
     for offset in 0 .. range.count:

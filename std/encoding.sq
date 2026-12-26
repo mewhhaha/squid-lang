@@ -1,10 +1,24 @@
 //! Binary-to-text and percent encodings: Hex, Base64 (RFC 4648 standard and
 //! URL-safe), and RFC 3986 URL percent-encoding.
 
-const HEX_LOWER: #[U8] = b"0123456789abcdef"
-const HEX_UPPER: #[U8] = b"0123456789ABCDEF"
-const B64_STD: #[U8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-const B64_URL: #[U8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+const HEX_LOWER: #[16; U8] = #[
+  '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+]
+const HEX_UPPER: #[16; U8] = #[
+  '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F',
+]
+const B64_STD: #[64; U8] = #[
+  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P',
+  'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f',
+  'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v',
+  'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '/',
+]
+const B64_URL: #[64; U8] = #[
+  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P',
+  'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f',
+  'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v',
+  'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '_',
+]
 
 func bytes_to_string_own (raw: own #[U8]): String =>
   case String.from_bytes_own raw of
@@ -15,7 +29,7 @@ func bytes_to_string_own (raw: own #[U8]): String =>
 // Hexadecimal (RFC 4648 Section 8)
 // ---------------------------------------------------------------------------
 
-func hex_encode_table (table: #[U8]) -> (input: &[U8]): String =>
+func hex_encode_table (table: #[16; U8]) -> (input: &[U8]): String =>
   let out: #[U8] = Array.with_capacity (input.length * 2)
   for i in 0..input.length:
     let b = input[i]
@@ -56,7 +70,7 @@ pub func hex_decode (s: String): Maybe #[U8] => hex_decode_bytes s.as_bytes
 // Base64 & Base64URL (RFC 4648 Sections 4 & 5)
 // ---------------------------------------------------------------------------
 
-func base64_encode_impl (table: #[U8]) -> (pad: Bool) -> (input: &[U8]): String =>
+func base64_encode_impl (table: #[64; U8]) -> (pad: Bool) -> (input: &[U8]): String =>
   let n = input.length
   let out: #[U8] = Array.with_capacity (((n + 2) / 3) * 4)
   let i: U32 = 0

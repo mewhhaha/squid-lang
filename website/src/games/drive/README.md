@@ -5,6 +5,23 @@ a tap on its name. C changes the garage view. Start with Enter, Space, the
 accelerator or the Race button. V lets you watch a demonstration. G or D-pad
 down returns to the garage and ends the current race.
 
+**Drift Cup** starts with six competition builds tuned for close racing.
+Press **B** in the garage, tap the class switch, or press Back on a
+controller to choose **Factory**. Factory keeps the original engine
+outputs and gearing. The first car across the line wins in Factory.
+In Drift Cup the lowest race time after drift credit wins. The position
+shown while driving is your place on the road. Each class keeps separate
+best laps for each car during the session.
+
+For a first slide, turn into a medium bend, tap Space for about a third of a
+second and release. As the rear steps out, point the front wheels back
+towards the direction of travel. Aim for the green band and unwind as the
+car straightens. A shorter tap is often enough with the assists off.
+Try feeding the throttle back in earlier in a front-drive car to pull
+the nose towards the exit. In a rear-drive car, ease off if the tail
+keeps coming round. The steering keys have extra opposite lock during
+unaided slides. H hides the angle scale along with the rest of the overlay.
+
 You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
 the touch pads or a controller. Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
@@ -42,8 +59,8 @@ Starting another race, returning to the garage or closing the page
 clears the recording. The 262,144-step limit fits just over 18 minutes
 at 240 Hz. A longer run still counts, with the replay button omitted.
 
-The garage has two independent switches. Tap either one or press the
-indicated key in the garage or during a race.
+Two independent switches control shifting and driving assists. Tap them
+in the garage or use the keys there and during a race.
 
 - **M** selects manual or automatic shifts. In a race Q and E take manual
   control and shift down and up. On a controller use the west face button
@@ -71,6 +88,48 @@ line and ease the throttle back in as the road opens. A well-driven Toyota can
 beat the more powerful BMW through the bends.
 
 ## Cars
+
+### Drift Cup preparation
+
+The tuned 601 has a replacement 180 km/h dial. Factory keeps the original 120 km/h dial.
+
+The competition builds in [fleet.sq](fleet.sq) are fictional. Each has
+a limited-slip differential, a new final drive and a scaled torque curve.
+Mass, wheelbase, driven axle, individual gear pairs and engine speeds
+stay with the original car. The 601 needs the most extensive conversion
+to race in this field. Its Cup build also assumes a lower centre of gravity,
+firmer springs and dampers, and reduced aerodynamic drag.
+
+| Cup car         |   kW | Final drive |
+| --------------- | ---: | ----------: |
+| Sprinter Trueno | 96.5 |        4.94 |
+| 325i            |  113 |        4.74 |
+| Golf            |   96 |        4.10 |
+| Escort          |   94 |        3.44 |
+| 205             |   89 |        4.45 |
+| 601             | 66.5 |        2.26 |
+
+The tuning targets roughly nine seconds from idle to 100 km/h on a level,
+dry gravel straight and about 185 km/h in top gear under the same conditions.
+Each car runs the same contact and drivetrain simulation throughout a race.
+Standings have no effect on engine output or tyre grip.
+
+[drift.sq](drift.sq) measures the angle between the nose and the velocity
+of the car. A slide can earn time from 7 to 40 degrees, with the strongest
+reward between 17 and 30. The car must move forward along the bend at
+10 m/s or more. Countersteer, release the handbrake and settle the car
+below 5.5 degrees for 0.23 s to bank it. Turning directly into an opposite
+slide also counts as a catch. Alternating bends within five seconds link
+up to five slides. A spin, impact, excursion off the road or recovery
+loses pending time. Repeating a stretch never earns credit twice.
+
+[timing.sq](timing.sq) records each individual crossing, subtracts banked
+time and ranks the field on corrected time. An unfinished rival can still
+win. Even including pending credit, each second of play adds at most
+0.88 s to the award. The simulation only has to keep running until the
+last threat finishes or its minimum possible time exceeds the player's.
+
+### Factory
 
 These are representative period road trims. [fleet.sq](fleet.sq) holds their
 dimensions, mass, driveline and engine data. The links below identify the
@@ -109,7 +168,12 @@ the Japanese gross output of the 4A-GEU.
   The cover shows the tapered grille and rectangular indicators.
   [Figure 60 on page 51](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=52)
   shows the three rear bulbs. Braking lights the lowest bulb and moves
-  the red glare and reflection down with it.
+  the red glare and reflection down with it. [trabant.sq](trabant.sq)
+  models the raised wings, domed bonnet badge, bright seams, boot catch
+  and sloping rear units. The paint and trim draw on both the
+  [601 S](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_I.jpg)
+  and [the saloon with a contrasting roof](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg).
+  The East German registration is fictional.
 
 [fleet.sq](fleet.sq) uses the **standard manual** column of the following
 FIA homologation forms. The pairs are driven teeth over driving teeth.
@@ -125,22 +189,128 @@ gear except direct fourth. Nominal ratios above are rounded.
 
 The engine curve interpolates rated power and peak torque. The solver adds
 a 75 kg driver to the kerb mass. Final drives, rolling radii and weights represent
-one setup per car. Centre of gravity, axle split, suspension, grip, drag,
+one production configuration per car. Centre of gravity, axle split, suspension, grip, drag,
 clutch and differential behaviour are estimates. The rally equipment, tyre
 choice, shift scheduling, brake and steering assists are game settings.
-Keyboard and touch steering build up over a short press. They recentre
-on release and use a smaller maximum steering angle at speed. The stick
+Keyboard and touch steering build up over a short press. Holding a turn
+adds up to 1.6° of wheel angle through fast bends. Both recentre on release
+and use a smaller maximum steering angle at speed. The stick
 accepts a continuous position. Neither control reads the racing line.
-The steering animation compresses the travel near full lock.
-[crew.sq](crew.sq) builds a helmeted driver and animated steering assembly
-for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms
-and individual fingers. The shifting hand opens on release and follows
-the lever on the appropriate side of the wheel. The arm stays extended
-between consecutive downshifts. Each car has its own spokes, horn pad and
+The rally rack has a 9.4 to 1 ratio. [rack.sq](rack.sq) moves the hands
+independently. During a long turn, one hand guides the leather while the
+other grips it. Both settle when the driver holds the wheel steady.
+The elbows follow the moving wrists with a fixed arm span. The column
+lever and the fingers use the same path in the exterior and cabin views.
+
+The eye sits relative to the body, independent of front axle load.
+At speed the driver looks ahead along the road and follows the direction
+of travel during a slide. A damped head turn follows that point. The
+first-person camera follows one fifth of the turn, with the wheel,
+dashboard and mirrors moving in the same frame. The gaze is purely
+visual and does not affect the steering, pace or drift score.
+
+The rear and door mirrors use one live rear camera. The two curved
+glasses reflect different parts of its field as the driver's head moves.
+The camera is shared, so the two mirrors approximate close parallax.
+
+[coach.sq](coach.sq) shapes the steel and Duroplast panels in metres.
+Each body has its own plan taper, shoulder, rocker, wheel flare and
+bonnet crown. The lip, opening and wheelhouse all follow the same arch.
+The shader uses surface normals sampled across the curved sheet so
+reflections follow the wings as the car moves. The panel profiles are
+visual estimates within the published dimensions.
+
+[roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
+panel. The top of the glass is 72 mm below the crown on the two-tone 601,
+42 mm below on the other cars. The upper rubber seal follows the slope
+of each windscreen and back window. At the base of each pane the
+bonnet or boot curves down to meet the rubber. The host test slices
+each of these panels through the seal to check the clearance.
+
+The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
+the door and rear quarter of each car. A row of common points joins the
+turned pillar, the frame and the glass seal. The door shut line and handle
+use the foot of the same centre post. The early Golf has a separate front
+quarter light. The E30 reverses the rake of the rear window at the sill.
+
+The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,
+raised lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
+follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
+See the side view of the three-door on pages 6–7, the raised lamps on
+8–9 and the hatch on 15. The lights stay raised throughout the stage.
+
+[bmw.sq](bmw.sq) uses the slim steel bumpers, smaller paired lights
+and shallow rear clusters in [325i A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i-0).
+The two rows of indicators turn around each rear wing. The boot
+carries a raised metal badge.
+
+The pinched grille, two chrome quarter bumpers and side stripe in
+[escort.sq](escort.sq) follow [the Mk I RS2000](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg).
+The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
+shows the boot vents and inset tail lamps.
+
+The short bumpers, two main beams, narrow pillars and sloped rear lamps
+in [golf.sq](golf.sq) follow [Golf II GTI A-5212, photos A and B](https://historicdb.fia.com/car/volkswagen-19-golf-gti).
+
+The short roof, rounded quarter glass and two side inserts of the 205
+follow the white car on the first spread of the 1985 brochure.
+[peugeot.sq](peugeot.sq) builds the sloped main lamps, painted grille
+and separate yellow driving lights. The rear glass ends above a sloping
+hatch, a ribbed insert and early wraparound amber lights. The number
+plates are fictional. Proportions and trim details are visual estimates.
+
+[crew.sq](crew.sq) builds the seated driver and steering assembly.
+[helmet.sq](helmet.sq) forms the shell, gasket, smoked visor and catches.
+Each driver wears their car number on the helmet. [driver.sq](driver.sq) makes the sleeves, palms and
+individual fingers at two resolutions. Both views use [steering.glsl](shaders/steering.glsl)
+to solve the 317 mm upper arm and 307 mm forearm from the hand positions.
+The sleeve wraps around their shared elbow. Each grip follows the oval cross-section of the
+rim, including the thicker pads behind the spokes. The cuff, woven strap
+and embroidered tab curve around the same wrist. Three joints in each
+finger open before the wrist clears the rim. The shifting hand closes on
+the correct side of the wheel before the lever crosses neutral. The 601
+driver rotates the wrist with the column lever. Both views keep the hand
+on the lever between consecutive downshifts. Each car has its own spokes, horn pad and
 lettering in [cabin.sq](cabin.sq). These are interpretations of period
 designs fitted to a shared 350 mm rally wheel. The **601** keeps its
 column lever. The **Escort** spokes are drilled through, with light falling
 on the bevels as they turn.
+
+[wheels.sq](wheels.sq) builds a separate brake assembly for each axle.
+The disc or drum is rotationally symmetric. Its support follows the hub
+and steering without rotating the caliper with the rim. The model uses
+these disc diameters and drum bores, in millimetres.
+
+| Car                                                                                         |      Front |       Rear |
+| ------------------------------------------------------------------------------------------- | ---------: | ---------: |
+| [Trueno A-5275 p. 9](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86) |   234 disc |   231 disc |
+| [325i A-5292 p. 9](https://historicdb.fia.com/car/bmw-325-i-0)                              |   260 disc |   258 disc |
+| [Golf A-5212 p. 9](https://historicdb.fia.com/car/volkswagen-19-golf-gti)                   |   239 disc |   226 disc |
+| [Escort RS2000](https://www.rsownersclub.co.uk/rs-marques/escorts/escort-mk1/mk1-rs2000/)   | 244.5 disc | 203.2 drum |
+| [205 A-5213 pp. 8–9](https://historicdb.fia.com/car/peugeot-205-gti-0)                      |   247 disc |   180 drum |
+| 601, VEB Sachsenring _Reparaturhandbuch Trabant 601_, 12th edition p. 10                    |   200 drum |   200 drum |
+
+Every car has a different wheel face. The models interpret the optional
+14-inch alloy in the [GT Apex equipment list](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=30),
+the BMW's recessed alloy, pressed steel on the Golf and Escort, the
+[205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
+and the 601's raised hubcap. The Escort and Trabant use 13-inch rims.
+Each vent opens through the metal. Below a projected radius of 14 pixels
+in a 720-line view (23 on the cheaper path), a second rotating mesh
+keeps those holes but leaves out the valve, nuts and separate brakes.
+
+The caliper shapes and clearance around the hub are estimates. Braking
+uses the tyre solver and a shared nominal brake bias.
+
+The moulded markings and tread follow the chosen tyre size. The Trueno,
+Golf and 205 run 185/60 R14, the BMW 195/65 R14, the Escort 165/80 R13 and
+the Trabant 145/80 R13. The older high-profile sizes assume an 80% section.
+Unloaded diameter comes from the rim and sidewall. The effective rolling
+radius used for speed and gearing is separate. Contact load and lateral
+force deform each visible tyre with a 14 ms response time. At 185 mm
+section the estimated vertical stiffness is about 200 N/mm. The model
+doesn't simulate pressure or temperature. Clay packs into the grooves on
+the verge and washes out in standing water. Spin speeds up drainage.
 
 Each side picks up mud according to the slip and
 surface under its two tyres. Recovery retains that dirt. The models are
@@ -157,6 +327,19 @@ It finds the end-of-step slip that balances the applied drive and brake
 torques with the tyre's reaction torque. The same contact force accelerates
 the car. At zero spin, the brake can hold against that contact up to its
 available torque. A lifted tyre keeps turning but exerts no road force.
+
+The clutch solver applies opposite torques at the crank and gearbox.
+It matches the input shaft to the engine when the plates have enough
+grip and lets them slip under load. It estimates the change in each
+wheel's speed for another Nm of torque and uses that to converge. An
+estimated 86% of input power reaches the driven axle in forward gears
+and 77% in reverse. The one-way coupling in the 601 cannot drive the
+crank from the road in fourth.
+
+The driver operates the clutch in both shift modes, lifts on upshifts and
+blips on downshifts to bring the crank up to speed. The pedal bar shows
+driver input. Engine audio, exhaust and fuel flow respond to the throttle
+after those adjustments, traction control and the rev limiter.
 
 Spring compression, damping, wheel speed and torque react to the same
 surface. [circuit.sq](circuit.sq) samples the course, banking, pace notes and
@@ -267,16 +450,35 @@ The sky map stores the top half of a 4K HDR panorama, reduced to
 2048 × 512 pixels. The RGB channels encode `log2(1 + radiance) / 4`
 relative to median luminance. The shader lines the break in the clouds
 up with the sun. The same cube map feeds the lighting, fog and reflections.
+The moving showers also filter this light. Cloud cover colours the sky,
+attenuates the direct sun and thickens the valley mist. On the full
+renderer each patch of ground samples cover at its world position, so
+a sunny corner can be visible beyond a dark straight. The cheaper path
+uses the current car's reading throughout. Headlamps and signals have
+their own light sources.
 
 The mountain mesh runs under the near tiles to close the valley in long
 downhill views. Twelve sectors share vertices at their boundaries and
 each camera culls them independently. A thin cloud layer crosses the
 high ridges. Fog attenuation uses the depth of each pixel and the range
-of each airborne particle. Light shafts use a lower resolution.
+of each airborne particle. At half resolution, rays sample the height
+and the shadow cast by the hills at the same six-metre grid corners.
+A shallow layer of mist follows the valleys and drifts with the rain.
+Each step adds scattered light and attenuates what lies behind it.
+The lighting pass uses distances from the sky visibility buffer to
+combine nine neighbouring rays at the full resolution of the scene.
+This keeps a shaft in the woods from shining through a nearby car.
 Four breaks in the tree cover mark the shore, two ridges and the logging
 cut. The three sun shadow maps blend by distance as well
 as coverage. A narrow strip of taller trees farther uphill can cast long
 shadows into the closest map even when their trunks are out of frame.
+
+Near the road each fir grows fluted roots, forked dead branches and
+snapped limbs. The lower bole takes on damp lichen. [plants.sq](plants.sq)
+keeps this detail separate from the crown. Each instance shares the
+orientation, lean and wind of its trunk. Coverage fades from 13.5 to
+17 metres in the main view and the first sun shadow map. Lighter
+devices use 8.5 to 11 metres and keep the simpler shadow.
 
 [bank.sq](bank.sq) builds eleven small viewing areas. Their banks stay
 clear of trees, rocks and stacks of timber. Boots and stakes rest on
@@ -288,8 +490,32 @@ The local light origins come from the same measurements in
 uses the distance from a wet surface's reflection ray to each bulb to
 spread its reflection across rough gravel. Each brake lamp lights the
 road and nearby panels according to their orientation and its emission
-angle. The same lamp positions light airborne water and mist. Five depth samples across a lens control how
-much of its halo is visible around an obstruction.
+angle. The same lamp positions light airborne water and mist. Five
+depth samples across a lens control how much of its halo is visible
+around an obstruction.
+
+The fourth layer of the shadow texture holds the six headlamp views.
+Each projects from 72 cm behind its own bumper at the height of its
+lamps. The player's beam uses the lower half. Five smaller tiles above
+it cover the opponents. A car casts into the other beams. It never
+obstructs its own. Wet reflections, spray and falling raindrops all
+test this layer. In the lighter renderer only cars cast into an
+opponent's tile. Distant shadows fade between 56 and 73 metres.
+
+Two tripod lights share the last half-row. [trackside.sq](trackside.sq)
+supplies the centres of their reflector bars and the spot on the road
+between them. Their warm and cool beams illuminate the inspection area.
+Chrome, wet panels and car windows reflect the lights. Each view clips
+its contribution against the actual cars and rails, including in the
+mist. Beyond 72 metres the renderer skips both views.
+
+[beam.vert](shaders/beam.vert) projects the twelve pairs of front and rear
+lamps and the nearby work lights. It clips the edges of each light volume at the camera before
+sizing its rectangle. [beam.frag](shaders/beam.frag) clips the viewing ray
+again at the sides of the beam and at opaque surfaces. It samples more
+densely near the source, integrates the two cones through the mist, then
+adds that light to the sun shafts without changing the amount of visible
+background. Rainfall, viewing angle and brake effort affect the glow.
 
 The cockpit has a separate depth atlas in millimetres. One square
 maps the sun through the cabin, while the other two squares form
@@ -380,19 +606,63 @@ milliseconds of camera and wind motion, lights it with the sky, shadows
 and nearby cars, then checks the scene depth along the streak. This
 happens after temporal filtering so a drop cannot leave a ghost on the
 car behind it. The streaks, pool rings and water deposited on glass are
-separate samples of the shower.
+separate samples of the same shower. Three drifting wave patterns describe
+rainfall across the valley. Each car samples them from its position and
+the simulation clock, including on the second lap and in replay. In a
+downpour there are more streaks, rings and beads, the roof resonates
+more often and the steady patter gets louder. Standing water on this
+already saturated road stays in the same hollows.
 
 ## Wet glass and sound
 
-[rain.sq](rain.sq) moves droplets on the windscreen. Small beads stay pinned,
-larger ones run under gravity, lateral load and airflow. The blades clear two
-arcs, gathering some of the water on their leading edges. Each contact
+[rain.sq](rain.sq) measures droplets in millimetres on each tapered
+windscreen. The area controls the amount of rain caught. Small beads stay
+pinned while larger ones run under gravity, lateral load and airflow.
+Each bead is a spherical cap with a height limit of 1.9 mm. Its volume
+sets the mass. The solver projects gravity and the car's accelerations onto
+the glass and estimates local pressure from speed, sideslip and rake.
+It balances the force on the cap against retention at its wetted edge,
+using 72 mN/m surface tension. Contact angle, air speed at the surface
+and drag are approximations. The middle of each step is sampled before
+integrating velocity, position and the fading trail. Merging weights the
+motion and mud by volume, with a 7.2 mm limit on footprint radius.
+Each 16 mm cell indexes every bead inside it. A growing drop checks
+neighbouring cells until it stops touching other drops.
+
+On contact, impact speed normal to the screen determines how far the
+water spreads. The incoming diameter and Weber number give an estimated
+maximum radius, with tangential velocity displacing the crest along the
+glass. The [broken rim](shaders/impact.frag) distorts the scene until the
+water retracts or the wiper reaches it. The smaller drops thrown off a
+raindrop come from its volume. The transient sheet is a visual approximation.
+
+A moving bead leaves a [rivulet](shaders/stream.frag). Its older sections
+stay where the bead travelled, with separate timestamps at both ends.
+A receding film pinches into stationary pearls before it disappears.
+Near the scuttle the local air pressure is lower. At the same road speed
+a large drop can run down the bottom half and be blown up near the roof.
+
+The rubber sweeps two arcs, gathering water on the leading edges. Each contact
 can leave a short, thinning trail of water and dirt along the blade's
 path until the return stroke wipes it away. The renderer sums the heights
-of beads, rivulets and deposits. Their gradient bends the view and picks
-up the colours of bright lamps on the rims of the drops. The exterior
-front blades share this timing. They rotate in the plane of each
-windscreen. The Toyota, Golf and 205 have a separate rear arm that
+of beads, rivulets and deposits. [view.ts](view.ts) maps each viewing ray
+onto the pane so the water stays attached as the driver moves.
+
+[The lens](shaders/show.frag) traces light through the flat pane and the
+curved surface of the water using Snell’s law and a refractive index of
+1.333. The parallel faces of the glass cancel out of the angular calculation.
+It blends refraction and internal reflection using the two Fresnel
+coefficients. The forward view supplies the colours of passing lamps.
+The car’s environment map approximates rays leaving the screen and
+reflections back into the cabin. The brighter lower rim includes a spread
+of skylight. Four extra samples around each wet point approximate focusing
+on the road. The lower-cost renderer uses the centre ray alone.
+
+Both views show the same three-dimensional arms and blades.
+Their lengths are chosen for the rally cars in 25 mm steps to clear the
+roof and pillars, with the linkage mirrored on the right-hand-drive Toyota. Each driver speeds up the motor in heavy rain and lets it
+park between strokes in drizzle. The swish follows the signed speed of
+the blade. The Toyota, Golf and 205 have a separate rear arm that
 clears a fan across the hatch every four seconds.
 A separate exterior shader estimates the wetness from the time since a
 blade last passed. On the bonnet, streaks move with distance travelled.

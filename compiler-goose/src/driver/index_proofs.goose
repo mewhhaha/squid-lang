@@ -6,7 +6,9 @@ namespace ops = squid_check_storage_ops;
 namespace storage = squid_check_storage_types;
 namespace types = squid_check_types;
 namespace err = squid_error;
+namespace iface = squid_reuse_principal_interface;
 import .index_ranges;
+import reuse.principal_interface;
 import .index_histograms;
 import .index_scans;
 import check.core;
@@ -88,6 +90,12 @@ struct Fact {
     grow_owner: u32 = 0,
     grow_prev: u32 = 0,
     grow_min: u32 = 0,
+    // Conditional guard implication: when `cond_node` has value `cond_truth`,
+    // `implied_guard` holds with value `implied_truth` (e.g. `!(A and B)` => `A -> !B`).
+    cond_node: u32 = 0,
+    cond_truth: bool = false,
+    implied_guard: u32 = 0,
+    implied_truth: bool = false,
 }
 
 fn lastOwnerInvalidation(m: const Module&, definitions: const u32[:], owner_binding: u32, facts: const Fact[:]) -> i64 {
@@ -874,11 +882,18 @@ recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], curr
     return true;
 }
 
+// The type that stands for the length of a binding, or 0.
+fn lengthType(m: const Module&, definitions: const u32[:], binding: u32) -> u32 {
+    let bindings = m.bindings.len;
+    if definitions.len == tables * bindings { return definitions[3 * bindings + binding]; }
+    return squid_direct_function::collectionProofLength(m, m.binding(binding).ty);
+}
+
 recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&, shortened: const bool[:] = []) -> bool {
     let projected = proof.path.binding != 0;
     if !projected {
-        let cur_len = squid_direct_function::collectionProofLength(m, m.binding(current).ty);
-        let old_len = squid_direct_function::collectionProofLength(m, m.binding(old).ty);
+        let cur_len = lengthType(m, definitions, current);
+        let old_len = if cur_len == 0 { 0 } else { lengthType(m, definitions, old) };
         if cur_len != 0 && old_len != 0 && squid_direct_function::sameSizedLength(m, cur_len, old_len) { return true; }
     }
     let value = if (current as i64) < definitions.len { definitions[current] } else { 0 };
@@ -927,13 +942,22 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
             }
         }
     }
-    for merge in m.merges {
+    // Tables from `bindingDefinitions` name the merge and the first node
+    // that introduce this binding, so there is no need to search for them.
+    let bindings = m.bindings.len;
+    let indexed = definitions.len == tables * bindings;
+    let merge_from: i64 = if !indexed { 0 } else if definitions[bindings + current] == 0 { m.merges.len }
+        else { definitions[bindings + current] as i64 - 1 };
+    for merge in m.merges[merge_from..] {
         if merge.result == current {
             return keepsLengthWithin(m, definitions, merge.then_binding, old, proof, shortened) &&
                 keepsLengthWithin(m, definitions, merge.else_binding, old, proof, shortened);
         }
     }
-    for node, id in m.nodes {
+    let node_from: i64 = if !indexed { 0 } else if definitions[2 * bindings + current] == 0 { m.nodes.len }
+        else { definitions[2 * bindings + current] as i64 };
+    for node, offset in m.nodes[node_from..] {
+        let id = node_from + offset;
         // Track slot 0 of `let (arr, old) = @storage.replace_at src i v` as length-preserving.
         if !projected && node.tag == core::Tag.pattern_bind && node.b != 0 {
             let rhs = m.node(node.b);
@@ -953,11 +977,7 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
         // A #for introduces its own iteration and exit bindings. As with
         // runtime loops, follow them only when every backedge keeps length.
         if node.tag != core::Tag.loop_ && node.tag != core::Tag.comptime_for { continue; }
-        let carries = if node.tag == core::Tag.comptime_for {
-            let start = m.extra[node.c];
-            m.loop_carries[start..start + m.extra[node.c + 1]]
-        } else { m.loopCarries(id as u32) };
-        for carry, ordinal in carries {
+        for carry, ordinal in lengthCarries(m, id as u32) {
             if current != carry.iteration && current != carry.outgoing { continue; }
             if !keepsLengthWithin(m, definitions, carry.incoming, old, proof, shortened) { return false; }
             var back = LengthProof { remaining: proof.remaining, path: proof.path, check_shrinks: true, allow_grow: proof.allow_grow, .. };
@@ -1296,6 +1316,36 @@ fn sameConstU32(m: const Module&, definitions: const u32[:], id: u32) -> u32, bo
     let n = m.node(src);
     if n.tag == core::Tag.constant && n.ty == types::u32_type {
         return n.a, true;
+    }
+    return 0, false;
+}
+
+fn sameConstU32InUnits(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32) -> u32, bool {
+    let v, ok = sameConstU32(m, definitions, id);
+    if ok { return v, true; }
+    let src = origin(m, definitions, id);
+    if src == 0 { return 0, false; }
+    let n = m.node(src);
+    if n.tag == core::Tag.reference && n.ty == types::u32_type {
+        let target = referenceTarget(units, m, m.reference(src));
+        if target.binding != 0 {
+            let defining .= units[target.unit - 1];
+            let symbol = defining.binding(target.binding);
+            if symbol.kind == iface::Kind.global && symbol.capability_parameters.const_u64_valid &&
+                symbol.capability_parameters.const_u64_value <= 0xffffffff {
+                return symbol.capability_parameters.const_u64_value as u32, true;
+            }
+            let body .= defining.body(target.binding);
+            if symbol.kind == iface::Kind.global && body && !body.runtime && !body.is_function {
+                let root = squid_direct_function::scratchReturned(defining, body.root);
+                if root != 0 {
+                    let rn = defining.node(root);
+                    if rn.tag == core::Tag.constant && rn.ty == types::u32_type {
+                        return rn.a, true;
+                    }
+                }
+            }
+        }
     }
     return 0, false;
 }
@@ -1673,6 +1723,16 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
             collectGuardFacts(units, m, definitions, n.b, yes, out, count, depth + 1);
         } else if depth < 4 {
             commonBounds(units, m, definitions, n.a, yes, n.b, yes, out, count, depth + 1);
+            let c_truth = !yes;
+            let i_truth = yes;
+            if count < out.len {
+                out[count] = Fact { owner: 0, index: 0, cond_node: n.a, cond_truth: c_truth, implied_guard: n.b, implied_truth: i_truth, .. };
+                count++;
+            }
+            if count < out.len {
+                out[count] = Fact { owner: 0, index: 0, cond_node: n.b, cond_truth: c_truth, implied_guard: n.a, implied_truth: i_truth, .. };
+                count++;
+            }
         }
         return;
     }
@@ -1700,6 +1760,50 @@ recursive fn collectGuardFacts(units: const Module[:], m: const Module&, definit
     if fact.comparison != core::Op.none && count < out.len {
         out[count] = fact;
         count++;
+    }
+}
+
+fn implicationOwnerInvalidated(units: const Module[:], m: const Module&, definitions: const u32[:],
+                               guard_id: u32, after_facts: const Fact[:]) -> bool {
+    if after_facts.len == 0 { return false; }
+    var any_inv = false;
+    for &f in after_facts { if f.invalidated != 0 { any_inv = true; break; } }
+    if !any_inv { return false; }
+    let g = guardFact(units, m, definitions, guard_id, false);
+    if g.comparison != core::Op.none {
+        let lo = lengthOwner(units, m, origin(m, definitions, g.left));
+        if lo != 0 && lastOwnerInvalidation(m, definitions, lo, after_facts) >= 0 { return true; }
+        let ro = lengthOwner(units, m, origin(m, definitions, g.right));
+        if ro != 0 && lastOwnerInvalidation(m, definitions, ro, after_facts) >= 0 { return true; }
+        return false;
+    }
+    // Conservatively drop complex compound implications across an invalidation.
+    return true;
+}
+
+fn collectImpliedFacts(units: const Module[:], m: const Module&, definitions: const u32[:],
+                       cond_id: u32, truth: bool, facts: const Fact[:], out: Fact[:], count: i64&) {
+    if cond_id == 0 || count >= out.len { return; }
+    var cur = cond_id;
+    var want = truth;
+    for _ in 0..4 {
+        let inner, is_not = isBoolNotCall(units, m, cur);
+        if is_not { cur = inner; want = !want; continue; }
+        break;
+    }
+    for fi in 0..facts.len {
+        if count >= out.len { break; }
+        let f = facts[fi];
+        if f.cond_node == 0 || f.cond_truth != want { continue; }
+        var matched = sameTerm(units, m, definitions, f.cond_node, cur);
+        if !matched {
+            let fb = local(m, f.cond_node);
+            let cb = local(m, cur);
+            if fb != 0 && fb == cb { matched = true; }
+        }
+        if !matched { continue; }
+        if implicationOwnerInvalidated(units, m, definitions, f.implied_guard, facts[fi + 1..]) { continue; }
+        collectGuardFacts(units, m, definitions, f.implied_guard, f.implied_truth, out, count, 1);
     }
 }
 
@@ -1954,13 +2058,13 @@ recursive fn matchSmallMultiple(units: const Module[:], m: const Module&, defini
     if n.ty == types::u32_type && (n.tag == core::Tag.scalar || n.tag == core::Tag.associated) {
         let op = scalarOperator(units, m, n);
         if op == core::Op.mul {
-            let cb, kb = sameConstU32(m, definitions, n.b);
+            let cb, kb = sameConstU32InUnits(units, m, definitions, n.b);
             if kb && cb >= 1 && cb <= 64 { return n.a, cb, true; }
-            let ca, ka = sameConstU32(m, definitions, n.a);
+            let ca, ka = sameConstU32InUnits(units, m, definitions, n.a);
             if ka && ca >= 1 && ca <= 64 { return n.b, ca, true; }
         }
         if op == core::Op.shift_left {
-            let k, kk = sameConstU32(m, definitions, n.b);
+            let k, kk = sameConstU32InUnits(units, m, definitions, n.b);
             if kk && k <= 6 { return n.a, (1 as u32) << k, true; }
         }
         if op == core::Op.add {
@@ -2003,10 +2107,10 @@ fn baseDivBoundedBy(units: const Module[:], m: const Module&, definitions: const
         let rop = scalarOperator(units, m, rn);
         var div_val: u32 = 0;
         if rop == core::Op.div {
-            let d, kd = sameConstU32(m, definitions, rn.b);
+            let d, kd = sameConstU32InUnits(units, m, definitions, rn.b);
             if kd && d >= mult { div_val = d; }
         } else if rop == core::Op.shift_right {
-            let k, kk = sameConstU32(m, definitions, rn.b);
+            let k, kk = sameConstU32InUnits(units, m, definitions, rn.b);
             if kk && k < 31 && ((1 as u32) << k) >= mult { div_val = (1 as u32) << k; }
         }
         if div_val == 0 { continue; }
@@ -4240,7 +4344,7 @@ fn sliceAccess(units: const Module[:], m: const Module&, definitions: const u32[
         return Failure {..};
     }
     // Constant count: `count == 0` needs `start <= owner.length`; `count > 0` uses `[start .. start + count)`.
-    let kc, known_c = sameConstU32(m, definitions, count);
+    let kc, known_c = sameConstU32InUnits(units, m, definitions, count);
     if known_c {
         if kc == 0 {
             if isLeOwnerLenTerm(units, m, definitions, owner, owner_binding, start, active) ||
@@ -4620,7 +4724,7 @@ fn wholeBlocks(units: const Module[:], m: const Module&, definitions: const u32[
     if n.ty != types::u32_type || (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) { return false; }
     let op = scalarOperator(units, m, n);
     if op != core::Op.div && op != core::Op.shift_right { return false; }
-    let k, known = sameConstU32(m, definitions, n.b);
+    let k, known = sameConstU32InUnits(units, m, definitions, n.b);
     if !known || (op == core::Op.shift_right && k >= 31) { return false; }
     let divisor = if op == core::Op.div { k } else { (1 as u32) << k };
     return divisor >= width && hasLeOwnerLen(units, m, definitions, owner, n.a, facts);
@@ -6817,6 +6921,7 @@ fn emitPatternInvariantFacts(units: const Module[:], m: const Module&, def_u: u3
         }
     } else {
         let list_pat = if rp.tag == core::PatternTag.record_payload { rp.b } else { rec_pat_id };
+        if list_pat == 0 || m.pattern(list_pat).tag != core::PatternTag.product { return; }
         let pchildren = m.patternChildren(list_pat);
         for mi in 0..min<i64>(m_rec.b as i64, pchildren.len) {
             let child = m.pattern(pchildren[mi]);
@@ -6911,6 +7016,28 @@ fn emitPatternInvariantFacts(units: const Module[:], m: const Module&, def_u: u3
             }
         }
     }
+}
+
+// Helper: whether `expr` reads an element of the collection in `(binding_opt, base_node_opt, slot)`.
+fn readsElementFromInvSlot(units: const Module[:], m: const Module&, definitions: const u32[:], expr: u32, binding_opt: u32, base_node_opt: u32, du: const Module&, def_nom: u32, ctor_tag: u32, slot: u32, facts: const Fact[:]) -> bool {
+    if expr == 0 || slot == 0xffffffff { return false; }
+    let src = origin(m, definitions, expr);
+    let arr_node, _ = readOperands(m, src);
+    if arr_node != 0 {
+        if matchesInvSlotNode(units, m, definitions, arr_node, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, false) {
+            return true;
+        }
+    }
+    let esrc = elementSource(m, definitions, expr, facts);
+    if esrc != 0 {
+        if binding_opt != 0 && esrc == binding_opt { return true; }
+        if base_node_opt != 0 && (esrc as i64) < definitions.len && definitions[esrc] != 0 {
+            if matchesInvSlotNode(units, m, definitions, definitions[esrc], 0, base_node_opt, du, def_nom, ctor_tag, slot, false) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 fn invariantFieldInterval(units: const Module[:], m: const Module&, base_node: u32, projection: core::Projection, is_len: bool, current: Interval) -> Interval {
@@ -7017,6 +7144,20 @@ fn ltInvSlot(units: const Module[:], m: const Module&, definitions: const u32[:]
                 if finv.rhs_op == 0 && !finv.lhs_is_len && !finv.rhs1_is_len && f.inv_lhs_b != 0 && f.inv_rhs1_b != 0 {
                     if finv.cmp_op == 3 && eb != 0 && eb == f.inv_lhs_b && binding_opt != 0 && f.inv_rhs1_b == binding_opt { return true; }
                     if finv.cmp_op == 5 && eb != 0 && eb == f.inv_rhs1_b && binding_opt != 0 && f.inv_lhs_b == binding_opt { return true; }
+                    if finv.cmp_op == 8 && binding_opt != 0 && f.inv_rhs1_b == binding_opt &&
+                        readsElementFromInvSlot(units, m, definitions, expr, f.inv_lhs_b, 0, fdu, finv.nominal_index, finv.ctor_tag, finv.lhs_slot, facts) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    if !is_len && base_node_opt != 0 {
+        for finv in du.invariants {
+            if finv.nominal_index != def_nom || finv.ctor_tag != ctor_tag { continue; }
+            if finv.cmp_op == 8 && finv.rhs_op == 0 && !finv.rhs1_is_len && finv.rhs1_slot == slot && finv.lhs_slot != 0xffffffff {
+                if readsElementFromInvSlot(units, m, definitions, expr, 0, base_node_opt, du, def_nom, ctor_tag, finv.lhs_slot, facts) {
+                    return true;
                 }
             }
         }
@@ -7114,12 +7255,21 @@ fn checkInvProvesIndex(units: const Module[:], m: const Module&, definitions: co
     if inv.rhs_op == 0 && owner_is_r1 && !inv.lhs_is_len && inv.lhs_slot != 0xffffffff && inv.cmp_op == 3 {
         if leInvSlot(units, m, definitions, index, b_lhs, base_node, du, def_nom, ctor_tag, inv.lhs_slot, facts) { return true; }
     }
-    // Case B: `arr.length >= s` / `== s` (or `s <= arr.length`) => any `index < s` (or `x % s` with `s >= 1`) is in bounds!
+    // Case B: `arr.length >= s` / `== s` (or `s <= arr.length`) => any `index < s`, `x % s` (`s >= 1`), or `x & (s - 1)` (`s >= 1`) is in bounds!
     if inv.rhs_op == 0 && owner_is_lhs && !inv.rhs1_is_len && inv.rhs1_slot != 0xffffffff && (inv.cmp_op == 1 || inv.cmp_op == 5 || inv.cmp_op == 6) {
         if ltInvSlot(units, m, definitions, index, b_r1, base_node, du, def_nom, ctor_tag, inv.rhs1_slot, facts) { return true; }
         if idx_op == core::Op.rem && matchesInvSlotNode(units, m, definitions, idx_n.b, b_r1, base_node, du, def_nom, ctor_tag, inv.rhs1_slot) {
             var br: i64 = 64;
             if numberRange(units, m, definitions, idx_n.b, facts, [], br).lo >= 1 { return true; }
+        }
+        if idx_op == core::Op.bit_and {
+            for side in [idx_n.a, idx_n.b] {
+                let sb, sc, ok_s = matchSubConst(units, m, definitions, side, facts);
+                if ok_s && sc >= 1 && matchesInvSlotNode(units, m, definitions, sb, b_r1, base_node, du, def_nom, ctor_tag, inv.rhs1_slot) {
+                    var br: i64 = 64;
+                    if numberRange(units, m, definitions, sb, facts, [], br).lo >= (sc as u64) { return true; }
+                }
+            }
         }
     }
     if inv.rhs_op == 0 && owner_is_r1 && !inv.lhs_is_len && inv.lhs_slot != 0xffffffff && (inv.cmp_op == 1 || inv.cmp_op == 3 || inv.cmp_op == 4) {
@@ -7127,6 +7277,15 @@ fn checkInvProvesIndex(units: const Module[:], m: const Module&, definitions: co
         if idx_op == core::Op.rem && matchesInvSlotNode(units, m, definitions, idx_n.b, b_lhs, base_node, du, def_nom, ctor_tag, inv.lhs_slot) {
             var br: i64 = 64;
             if numberRange(units, m, definitions, idx_n.b, facts, [], br).lo >= 1 { return true; }
+        }
+        if idx_op == core::Op.bit_and {
+            for side in [idx_n.a, idx_n.b] {
+                let sb, sc, ok_s = matchSubConst(units, m, definitions, side, facts);
+                if ok_s && sc >= 1 && matchesInvSlotNode(units, m, definitions, sb, b_lhs, base_node, du, def_nom, ctor_tag, inv.lhs_slot) {
+                    var br: i64 = 64;
+                    if numberRange(units, m, definitions, sb, facts, [], br).lo >= (sc as u64) { return true; }
+                }
+            }
         }
     }
     // Case C: `a.length == b.length` / `a.length >= b.length` on direct projections (`base.a[i]` when `i < base.b.length`)
@@ -7297,6 +7456,12 @@ fn checkInvProvesIndex(units: const Module[:], m: const Module&, definitions: co
                 ltInvSlot(units, m, definitions, idx_n.a, b_r1, base_node, du, def_nom, ctor_tag, inv.rhs1_slot, facts) {
                 return true;
             }
+        }
+    }
+    // Case H: Element-bound quantifier `indices.all (\i => i < table.length)` (cmp_op == 8)
+    if inv.cmp_op == 8 && inv.rhs_op == 0 && owner_is_r1 && inv.rhs1_is_len && inv.lhs_slot != 0xffffffff {
+        if readsElementFromInvSlot(units, m, definitions, index, b_lhs, base_node, du, def_nom, ctor_tag, inv.lhs_slot, facts) {
+            return true;
         }
     }
     return false;
@@ -7537,6 +7702,75 @@ fn arrayFillOrGenLenArg(m: const Module&, definitions: const u32[:], nid: u32) -
 
 // Returns: `1` = statically proven true, `0` = needs runtime check, `-1` = statically impossible.
 fn proveInvariantAtom(units: const Module[:], m: const Module&, definitions: const u32[:], inv: core::Invariant, slot_nodes: const u32[:], facts: const Fact[:]) -> i32 {
+    let ln: u32 = if inv.lhs_slot < 64 { slot_nodes[inv.lhs_slot] } else { 0 };
+    let r1n: u32 = if inv.rhs1_slot < 64 { slot_nodes[inv.rhs1_slot] } else { 0 };
+    let r2n: u32 = if inv.rhs2_slot < 64 { slot_nodes[inv.rhs2_slot] } else { 0 };
+    if inv.cmp_op == 7 {
+        let lhs_iv, ok_l = evalInvTermInterval(units, m, definitions, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, slot_nodes, facts);
+        if ok_l && lhs_iv.lo == lhs_iv.hi {
+            let v = lhs_iv.lo;
+            if inv.rhs1_const == 1 { return if ((v + 1) & v) == 0 { 1 } else { -1 }; }
+            return if (v & (v - 1)) == 0 { 1 } else { -1 };
+        }
+        if ln != 0 && !inv.lhs_is_len {
+            let src = origin(m, definitions, ln);
+            let sn = m.node(src);
+            if inv.rhs1_const == 0 && sn.ty == types::u32_type && scalarOperator(units, m, sn) == core::Op.shift_left {
+                let c1, ok1 = sameConstU32(m, definitions, sn.a);
+                if ok1 && c1 == 1 { return 1; }
+            }
+            if inv.rhs1_const == 1 {
+                let sb, sc, is_sub = matchSubConst(units, m, definitions, ln, facts);
+                if is_sub && sc == 1 {
+                    let sbn = m.node(origin(m, definitions, sb));
+                    if sbn.ty == types::u32_type && scalarOperator(units, m, sbn) == core::Op.shift_left {
+                        let c1, ok1 = sameConstU32(m, definitions, sbn.a);
+                        if ok1 && c1 == 1 { return 1; }
+                    }
+                }
+            }
+        }
+    } else if inv.cmp_op == 8 || inv.cmp_op == 9 {
+        if ln != 0 {
+            var bud: i64 = 128;
+            let len_iv = lengthRange(units, m, definitions, ln, facts, bud);
+            if len_iv.hi == 0 { return 1; }
+            let r1_iv, ok_r1 = evalInvTermInterval(units, m, definitions, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, slot_nodes, facts);
+            if ok_r1 {
+                var rhs_iv = r1_iv;
+                var rhs_ok = true;
+                if inv.rhs_op != 0 {
+                    let r2_iv, ok_r2 = evalInvTermInterval(units, m, definitions, inv.rhs2_slot, inv.rhs2_is_len, inv.rhs2_const, slot_nodes, facts);
+                    if !ok_r2 { rhs_ok = false; }
+                    else if inv.rhs_op == 1 { rhs_iv = Interval { r1_iv.lo + r2_iv.lo, r1_iv.hi + r2_iv.hi }; }
+                    else if inv.rhs_op == 2 {
+                        if r1_iv.lo < r2_iv.hi { rhs_ok = false; }
+                        else { rhs_iv = Interval { r1_iv.lo - r2_iv.hi, r1_iv.hi - r2_iv.lo }; }
+                    } else if inv.rhs_op == 3 { rhs_iv = Interval { r1_iv.lo * r2_iv.lo, r1_iv.hi * r2_iv.hi }; }
+                    else if inv.rhs_op == 4 { rhs_iv = Interval { (r1_iv.lo + r2_iv.lo) >> (inv.rhs2_shift as u64), (r1_iv.hi + r2_iv.hi) >> (inv.rhs2_shift as u64) }; }
+                }
+                let src = origin(m, definitions, ln);
+                let sn = m.node(src);
+                if rhs_ok && sn.tag == core::Tag.array_op && m.arrayOperation(src) == collections::Op.fill && m.children(src).len >= 2 {
+                    var vb: i64 = 64;
+                    let val_iv = numberRange(units, m, definitions, m.children(src)[1], facts, [], vb);
+                    if inv.cmp_op == 8 && val_iv.hi < rhs_iv.lo { return 1; }
+                    if inv.cmp_op == 9 && val_iv.hi <= rhs_iv.lo { return 1; }
+                }
+            }
+            let lb = local(m, ln);
+            if inv.cmp_op == 8 && inv.rhs_op == 0 && lb != 0 && r1n != 0 {
+                if inv.rhs1_is_len && validatedIndices(units, m, definitions, r1n, lb, 1, facts) { return 1; }
+                if !inv.rhs1_is_len {
+                    for &ef in facts {
+                        if ef.element_source == lb && ef.element_limit != 0 && sameTerm(units, m, definitions, ef.element_limit, r1n) {
+                            return 1;
+                        }
+                    }
+                }
+            }
+        }
+    } else {
     let lhs_iv, ok_l = evalInvTermInterval(units, m, definitions, inv.lhs_slot, inv.lhs_is_len, inv.lhs_const, slot_nodes, facts);
     let r1_iv, ok_r1 = evalInvTermInterval(units, m, definitions, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, slot_nodes, facts);
     if !ok_l || !ok_r1 { return 0; }
@@ -7582,9 +7816,6 @@ fn proveInvariantAtom(units: const Module[:], m: const Module&, definitions: con
         }
     }
     // 2. Symbolic / relational proofs when exact intervals are open!
-    let ln: u32 = if inv.lhs_slot < 64 { slot_nodes[inv.lhs_slot] } else { 0 };
-    let r1n: u32 = if inv.rhs1_slot < 64 { slot_nodes[inv.rhs1_slot] } else { 0 };
-    let r2n: u32 = if inv.rhs2_slot < 64 { slot_nodes[inv.rhs2_slot] } else { 0 };
     if inv.rhs_op == 0 && ln != 0 && r1n != 0 {
         if inv.lhs_is_len && inv.rhs1_is_len {
             let lb = local(m, ln);
@@ -7696,6 +7927,7 @@ fn proveInvariantAtom(units: const Module[:], m: const Module&, definitions: con
                 }
             }
         }
+    }
     }
     // Preserved invariant from destructured parent: if all involved slots match an active `inv_*` fact with the same invariant!
     var fi: i64 = facts.len;
@@ -9163,6 +9395,156 @@ recursive fn previousShrinks(pass: ProofPass&, graph: const Graph&, definitions:
     }
 }
 
+// Whether every access in a small callee is in bounds for these arguments.
+fn inlineAccessesProven(units: const Module[:], m: const Module&, definitions: const u32[:], call: core::Call,
+    defining: const Module&, params: const core::Parameter[:], root: u32, facts: const Fact[:]) -> bool {
+    var reqs: InlineAccessReq[16] = [InlineAccessReq {}; 16];
+    var req_len: i64 = 0;
+    var budget: i64 = 512;
+    var local_bs: u32[16] = [0; 16];
+    var local_vals: u32[16] = [0; 16];
+    var local_len: i64 = 0;
+    if !collectInlineAccessReqs(units, defining, params, root, reqs, req_len, budget, 0, local_bs, local_vals, local_len) || req_len == 0 {
+        return false;
+    }
+    for &req in reqs[..req_len] {
+        if !verifyInlineAccessReq(units, m, definitions, call, req, facts) { return false; }
+    }
+    return true;
+}
+
+recursive fn visitLogical(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], id: u32, facts: Fact[>..<]&, depth: u32) -> Failure {
+    let m .= graph.m;
+    let n = m.node(id);
+    let lhs_fail = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.a), facts, depth + 1);
+    if lhs_fail.node != 0 { return lhs_fail; }
+    var added: Fact[16] = [Fact {0, 0, ..}; 16];
+    var count: i64 = 0;
+    collectGuardFacts(units, m, definitions, n.a, n.op == core::Op.and_, added[..], count);
+    collectImpliedFacts(units, m, definitions, n.a, n.op == core::Op.and_, facts[..], added[..], count);
+    let saved = facts.len;
+    addEvidence(pass, m, definitions, facts, added[..count]);
+    let res = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.b), facts, depth + 1);
+    keepInvalidations(facts, saved);
+    return res;
+}
+
+recursive fn visitBranches(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], id: u32, facts: Fact[>..<]&, depth: u32) -> Failure {
+    let m .= graph.m;
+    let n = m.node(id);
+    let condition = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.a), facts, depth + 1);
+    if condition.node != 0 { return condition; }
+    let mark = pass.changes.len;
+    for branch in 0..2 {
+        let target = if branch == 0 { n.b } else { n.c };
+        var added: Fact[16] = [Fact {0, 0, ..}; 16];
+        var count: i64 = 0;
+        collectGuardFacts(units, m, definitions, n.a, branch == 0, added[..], count);
+        collectImpliedFacts(units, m, definitions, n.a, branch == 0, facts[..], added[..], count);
+        if branch == 1 && m.node(n.a).tag == core::Tag.logical && count < added.len {
+            for &fact in facts[..] {
+                if fact.else_branch == id {
+                    added[count] = guardFact(units, m, definitions, fact.false_guard, false);
+                    count++;
+                    break;
+                }
+            }
+        }
+        let saved = facts.len;
+        addEvidence(pass, m, definitions, facts, added[..count]);
+        let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, target), facts, depth + 1);
+        finishBranch(facts, saved, pass.changes);
+        if failure.node != 0 { return failure; }
+    }
+    facts.append(pass.changes[mark..]);
+    pass.changes.resize(mark, Fact {0, 0, ..});
+    return Failure {..};
+}
+
+recursive fn visitMatch(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], id: u32, facts: Fact[>..<]&, depth: u32) -> Failure {
+    let m .= graph.m;
+    let inputs = m.matchInputs(id);
+    for inp in inputs {
+        let failed = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, inp), facts, depth + 1);
+        if failed.node != 0 { return failed; }
+    }
+    let mark = pass.changes.len;
+    for arm in m.matchArms(id) {
+        var added: Fact[16] = [Fact {0, 0, ..}; 16];
+        var count: i64 = 0;
+        let rows = m.armRows(arm);
+        if rows.len == 1 {
+            let pats = m.rowPatterns(rows[0]);
+            if pats.len == inputs.len {
+                for pi in 0..pats.len {
+                    collectPatternLengthFacts(units, m, definitions, pats[pi], inputs[pi], facts[..], added[..], count);
+                }
+            }
+        }
+        let saved = facts.len;
+        addEvidence(pass, m, definitions, facts, added[..count]);
+        if arm.guard_ != 0 {
+            let failed = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, arm.guard_), facts, depth + 1);
+            if failed.node != 0 { return failed; }
+        }
+        // Failed guards may run before a later arm. Only the matching
+        // body may rely on the guard being true.
+        let body_saved = facts.len;
+        if arm.guard_ != 0 {
+            count = 0;
+            collectGuardFacts(units, m, definitions, arm.guard_, true, added[..], count);
+            collectImpliedFacts(units, m, definitions, arm.guard_, true, facts[..], added[..], count);
+            addEvidence(pass, m, definitions, facts, added[..count]);
+        }
+        let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, arm.body), facts, depth + 1);
+        finishBranch(facts, body_saved, pass.changes);
+        keepInvalidations(facts, saved);
+        if failure.node != 0 { return failure; }
+    }
+    facts.append(pass.changes[mark..]);
+    pass.changes.resize(mark, Fact {0, 0, ..});
+    return Failure {..};
+}
+
+recursive fn visitLoop(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], id: u32, facts: Fact[>..<]&, depth: u32) -> Failure {
+    let m .= graph.m;
+    let loop_ = m.loopInfo(id);
+    for limit in [loop_.first, loop_.end] {
+        if limit != 0 {
+            let failed = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, limit), facts, depth + 1);
+            if failed.node != 0 { return failed; }
+        }
+    }
+    let saved = facts.len;
+    if pass.may_shrink { previousShrinks(pass, graph, definitions, graph.vertex(Kind.node, loop_.body), facts, depth + 1); }
+    if loop_.kind == core::LoopKind.range && !staleLength(pass, m, definitions, facts[..], loop_.end) {
+        pushRangeLoopFacts(units, m, definitions, id, facts);
+        pairedCursorGuard(units, m, definitions, id, facts);
+    } else if loop_.kind == core::LoopKind.array && loop_.pattern != 0 {
+        let pattern = m.pattern(loop_.pattern);
+        let source = local(m, loop_.first);
+        if pattern.tag == core::PatternTag.bind && source != 0 {
+            facts.push(Fact {owner: 0, index: 0, element_source: source, element_binding: pattern.a, ..});
+        }
+    }
+    var added: Fact[32] = [Fact {0, 0, ..}; 32];
+    var count: i64 = 0;
+    collectLoopCarryFacts(units, m, definitions, id, facts, false, added[..], count);
+    for ai in 0..count { facts.push(added[ai]); }
+    let res = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, loop_.body), facts, depth + 1);
+    if res.node != 0 {
+        facts.resize(saved, Fact {0, 0, ..});
+        return res;
+    }
+    if loop_.pattern != 0 {
+        let pres = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.pattern, loop_.pattern), facts, depth + 1);
+        keepInvalidations(facts, saved);
+        return pres;
+    }
+    keepInvalidations(facts, saved);
+    return Failure {..};
+}
+
 recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], vertex: i64, facts: Fact[>..<]&, depth: u32) -> Failure {
     let m .= graph.m;
     let item = graph.item(vertex);
@@ -9258,25 +9640,8 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
                                 }
                             }
                         }
-                        if !marked {
-                            var reqs: InlineAccessReq[16] = [InlineAccessReq {}; 16];
-                            var req_len: i64 = 0;
-                            var cbud: i64 = 512;
-                            var lbs: u32[16] = [0; 16];
-                            var lvs: u32[16] = [0; 16];
-                            var llen: i64 = 0;
-                            if collectInlineAccessReqs(units, defining, params, tbody.root, reqs, req_len, cbud, 0, lbs, lvs, llen) && req_len > 0 {
-                                var all_ok = true;
-                                for ri in 0..req_len {
-                                    if !verifyInlineAccessReq(units, m, definitions, ci, reqs[ri], facts[..]) {
-                                        all_ok = false;
-                                        break;
-                                    }
-                                }
-                                if all_ok {
-                                    squid_direct_proven::markProven(m.unit, id);
-                                }
-                            }
+                        if !marked && inlineAccessesProven(units, m, definitions, ci, defining, params, tbody.root, facts[..]) {
+                            squid_direct_proven::markProven(m.unit, id);
                         }
                     }
                 }
@@ -9450,86 +9815,13 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             return Failure {..};
         }
         if n.tag == core::Tag.logical {
-            let lhs_fail = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.a), facts, depth + 1);
-            if lhs_fail.node != 0 { return lhs_fail; }
-            var added: Fact[16] = [Fact {0, 0, ..}; 16];
-            var count: i64 = 0;
-            collectGuardFacts(units, m, definitions, n.a, n.op == core::Op.and_, added[..], count);
-            let saved = facts.len;
-            addEvidence(pass, m, definitions, facts, added[..count]);
-            let res = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.b), facts, depth + 1);
-            keepInvalidations(facts, saved);
-            return res;
+            return visitLogical(pass, units, graph, definitions, id, facts, depth);
         }
         if n.tag == core::Tag.if_stmt || n.tag == core::Tag.if_value {
-            let condition = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.a), facts, depth + 1);
-            if condition.node != 0 { return condition; }
-            let mark = pass.changes.len;
-            for branch in 0..2 {
-                let target = if branch == 0 { n.b } else { n.c };
-                var added: Fact[16] = [Fact {0, 0, ..}; 16];
-                var count: i64 = 0;
-                collectGuardFacts(units, m, definitions, n.a, branch == 0, added[..], count);
-                if branch == 1 && m.node(n.a).tag == core::Tag.logical && count < added.len {
-                    for &fact in facts[..] {
-                        if fact.else_branch == id {
-                            added[count] = guardFact(units, m, definitions, fact.false_guard, false);
-                            count++;
-                            break;
-                        }
-                    }
-                }
-                let saved = facts.len;
-                addEvidence(pass, m, definitions, facts, added[..count]);
-                let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, target), facts, depth + 1);
-                finishBranch(facts, saved, pass.changes);
-                if failure.node != 0 { return failure; }
-            }
-            facts.append(pass.changes[mark..]);
-            pass.changes.resize(mark, Fact {0, 0, ..});
-            return Failure {..};
+            return visitBranches(pass, units, graph, definitions, id, facts, depth);
         }
         if n.tag == core::Tag.match_ {
-            let inputs = m.matchInputs(id);
-            for inp in inputs {
-                let failed = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, inp), facts, depth + 1);
-                if failed.node != 0 { return failed; }
-            }
-            let mark = pass.changes.len;
-            for arm in m.matchArms(id) {
-                var added: Fact[16] = [Fact {0, 0, ..}; 16];
-                var count: i64 = 0;
-                let rows = m.armRows(arm);
-                if rows.len == 1 {
-                    let pats = m.rowPatterns(rows[0]);
-                    if pats.len == inputs.len {
-                        for pi in 0..pats.len {
-                            collectPatternLengthFacts(units, m, definitions, pats[pi], inputs[pi], facts[..], added[..], count);
-                        }
-                    }
-                }
-                let saved = facts.len;
-                addEvidence(pass, m, definitions, facts, added[..count]);
-                if arm.guard_ != 0 {
-                    let failed = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, arm.guard_), facts, depth + 1);
-                    if failed.node != 0 { return failed; }
-                }
-                // Failed guards may run before a later arm. Only the matching
-                // body may rely on the guard being true.
-                let body_saved = facts.len;
-                if arm.guard_ != 0 {
-                    count = 0;
-                    collectGuardFacts(units, m, definitions, arm.guard_, true, added[..], count);
-                    addEvidence(pass, m, definitions, facts, added[..count]);
-                }
-                let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, arm.body), facts, depth + 1);
-                finishBranch(facts, body_saved, pass.changes);
-                keepInvalidations(facts, saved);
-                if failure.node != 0 { return failure; }
-            }
-            facts.append(pass.changes[mark..]);
-            pass.changes.resize(mark, Fact {0, 0, ..});
-            return Failure {..};
+            return visitMatch(pass, units, graph, definitions, id, facts, depth);
         }
         if n.tag == core::Tag.spark {
             let sinfo = m.sparkInfo(id);
@@ -9595,41 +9887,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             return res;
         }
         if n.tag == core::Tag.loop_ {
-            let loop_ = m.loopInfo(id);
-            for limit in [loop_.first, loop_.end] {
-                if limit != 0 {
-                    let failed = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, limit), facts, depth + 1);
-                    if failed.node != 0 { return failed; }
-                }
-            }
-            let saved = facts.len;
-            if pass.may_shrink { previousShrinks(pass, graph, definitions, graph.vertex(Kind.node, loop_.body), facts, depth + 1); }
-            if loop_.kind == core::LoopKind.range && !staleLength(pass, m, definitions, facts[..], loop_.end) {
-                pushRangeLoopFacts(units, m, definitions, id, facts);
-                pairedCursorGuard(units, m, definitions, id, facts);
-            } else if loop_.kind == core::LoopKind.array && loop_.pattern != 0 {
-                let pattern = m.pattern(loop_.pattern);
-                let source = local(m, loop_.first);
-                if pattern.tag == core::PatternTag.bind && source != 0 {
-                    facts.push(Fact {owner: 0, index: 0, element_source: source, element_binding: pattern.a, ..});
-                }
-            }
-            var added: Fact[32] = [Fact {0, 0, ..}; 32];
-            var count: i64 = 0;
-            collectLoopCarryFacts(units, m, definitions, id, facts, false, added[..], count);
-            for ai in 0..count { facts.push(added[ai]); }
-            let res = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, loop_.body), facts, depth + 1);
-            if res.node != 0 {
-                facts.resize(saved, Fact {0, 0, ..});
-                return res;
-            }
-            if loop_.pattern != 0 {
-                let pres = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.pattern, loop_.pattern), facts, depth + 1);
-                keepInvalidations(facts, saved);
-                return pres;
-            }
-            keepInvalidations(facts, saved);
-            return Failure {..};
+            return visitLoop(pass, units, graph, definitions, id, facts, depth);
         }
     }
 
@@ -9646,6 +9904,20 @@ recursive fn visitEdges(pass: ProofPass&, units: const Module[:], graph: const G
         slot++;
     }
     return Failure {..};
+}
+
+// What `bindingDefinitions` writes for each binding, one table after another.
+let tables: i64 = 4;
+
+fn introduces(definitions: u32[>..<]&, base: i64, binding: u32, node: i64) {
+    if definitions[base + binding] == 0 { definitions[base + binding] = node as u32; }
+}
+
+fn lengthCarries(m: const Module&, id: u32) -> const core::LoopCarry[:] {
+    let node = m.node(id);
+    if node.tag != core::Tag.comptime_for { return m.loopCarries(id); }
+    let start = m.extra[node.c];
+    return m.loop_carries[start..start + m.extra[node.c + 1]];
 }
 
 fn bindingDefinitions(m: const Module&, definitions: u32[>..<]&) {
@@ -9665,6 +9937,34 @@ fn bindingDefinitions(m: const Module&, definitions: u32[>..<]&) {
     }
     for is_mut, bi in mutable_binding {
         if is_mut { definitions[bi] = 0; }
+    }
+
+    // Three more tables follow for `proveLength`: the merge (plus one) and the
+    // first loop or `replace_at` pattern that introduces each binding, and the
+    // type of its length.
+    let bindings = m.bindings.len;
+    definitions.resize(tables * bindings, 0);
+    for at in 1..bindings {
+        definitions[3 * bindings + at] = squid_direct_function::collectionProofLength(m, m.binding(at as u32).ty);
+    }
+    for merge, i in m.merges {
+        let slot = bindings + merge.result;
+        if definitions[slot] == 0 { definitions[slot] = i as u32 + 1; }
+    }
+    for node, nid in m.nodes {
+        if node.tag == core::Tag.pattern_bind && node.b != 0 {
+            let pattern = m.pattern(node.a);
+            if m.node(node.b).tag != core::Tag.storage || pattern.tag != core::PatternTag.product { continue; }
+            let parts = m.patternChildren(node.a);
+            if parts.len != 0 && m.pattern(parts[0]).tag == core::PatternTag.bind {
+                introduces(definitions, 2 * bindings, m.pattern(parts[0]).a, nid);
+            }
+        } else if node.tag == core::Tag.loop_ || node.tag == core::Tag.comptime_for {
+            for carry in lengthCarries(m, nid as u32) {
+                introduces(definitions, 2 * bindings, carry.iteration, nid);
+                introduces(definitions, 2 * bindings, carry.outgoing, nid);
+            }
+        }
     }
 }
 
@@ -9857,7 +10157,7 @@ fn checkUnit(units: const Module[:], m: const Module&, pass: ProofPass&) -> Fail
     }
     // Canonicalize 1-op length-preserving SIMD/bytes store wrapper calls to their source array arg
     // so `keepsLengthWithin` and loop/merge propagation track array length through stdlib store calls.
-    for def_id, bi in definitions {
+    for def_id, bi in definitions[..m.bindings.len] {
         if def_id == 0 { continue; }
         if !storage::arrayElement(m.types, m.binding(bi as u32).ty).present { continue; }
         let src_arg = lengthPreservingStoreCallArg(units, m, def_id);

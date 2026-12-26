@@ -1,5 +1,0 @@
-io scan (values: Array U32): U32 => do:
-  let sum = 0
-  for i in 0..values.length:
-    sum := self + values.at i
-  return sum

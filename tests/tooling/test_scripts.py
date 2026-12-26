@@ -470,3 +470,26 @@ class ProjectClientTests(unittest.TestCase):
                 self.assertEqual(edited.revision, 2)
                 self.assertEqual(edited.assets[0]["bytes"], b"\xff\x00")
                 self.assertEqual(first.assets[0]["bytes"], asset.read_bytes())
+
+
+class NativeTests(unittest.TestCase):
+    """The compiler's C sources that share memory between processes."""
+
+    def run_native(self, name, *sources, flags=()):
+        native = ROOT / "compiler-goose/native"
+        with tempfile.TemporaryDirectory() as work:
+            program = Path(work) / name
+            subprocess.run(["clang", "-std=gnu11", "-D_GNU_SOURCE", "-O1", "-pthread", "-I", native, *flags,
+                            native / "tests" / f"{name}.c", *sources, "-o", program], check=True)
+            subprocess.run([program], check=True, timeout=30)
+
+    def test_queue(self):
+        with tempfile.TemporaryDirectory() as work:
+            clock = Path(work) / "clock.c"
+            clock.write_text("#include <stdint.h>\n#include <time.h>\n"
+                             "uint64_t squid_clock_ns(void) { struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);"
+                             " return (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec; }\n")
+            self.run_native("persistent_queue_test", clock, flags=["-DPERSIST_WHITEBOX"])
+
+    def test_allocation_observer(self):
+        self.run_native("allocation_observer_test", ROOT / "compiler-goose/native/allocation_observer.c")

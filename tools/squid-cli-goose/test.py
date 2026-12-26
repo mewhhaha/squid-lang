@@ -21,10 +21,14 @@ def cli(*args, source="", status=0):
     return p.stdout
 
 
+requires_native = unittest.skipUnless(
+    os.name == "posix" and Path(os.getenv("WTIME_AOT_BIN", ROOT / "build/wtime-aot")).is_file(),
+    "requires POSIX and wtime-aot",
+)
+
+
 class Projects(unittest.TestCase):
-    @unittest.skipUnless(os.name == "posix" and
-                         Path(os.getenv("WTIME_AOT_BIN", ROOT / "build/wtime-aot")).is_file(),
-                         "requires POSIX and wtime-aot")
+    @requires_native
     def test_native_build_and_execution(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "native.sq"
@@ -43,6 +47,91 @@ class Projects(unittest.TestCase):
             cli("run", "--aot", "--fuel", "10", wasm, "answer", "2", status=2)
             cli("run", "--opt=peak", "--pgo-gen", "stats", src, status=2)
             cli("run", wasm, "--unknown", status=2)
+
+    @requires_native
+    def test_native_globals_and_result_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "values.sq"
+            wasm = src.with_suffix(".wasm")
+            src.write_text("""io const selected = 7
+io const flag = true
+io const byte = 255u8
+io const signed = -41i32
+io const wide = 4294967297u64
+io const negative = -4294967297i64
+io const small = 1.25f32
+io const exact = 1.5f64
+io const empty = ()
+func helper (x: U32): U32 => x + 1
+io let started: U32 = helper 1
+io let delayed = func () => return 42
+io fractional (n: U32): F32 => n.to_f32 / 6555.0
+io bytes (): #[U8] => #[0u8, 10, 13, 26, 255]
+""")
+            cli("build", src)
+            self.assertEqual(cli("run", "--aot", src, "selected"), "7\n")
+            for name in ("selected", "flag", "byte", "signed", "wide", "negative", "small",
+                         "exact", "empty", "started", "delayed", "fractional", "bytes"):
+                args = (wasm, name, "1") if name == "fractional" else (wasm, name)
+                expected = cli("run", *args)
+                for opt in ("fast", "peak"):
+                    with self.subTest(name=name, opt=opt):
+                        self.assertEqual(cli("run", f"--opt={opt}", *args), expected)
+            # A manifest cannot turn an i32 global into a float or a pointer.
+            original = wasm.read_bytes()
+            entry = b"\x08selected\x01"
+            self.assertIn(entry, original)
+            for tag in (3, 5):
+                wasm.write_bytes(original.replace(entry, entry[:-1] + bytes([tag])))
+                cli("run", "--aot", wasm, "selected", status=2)
+
+    @requires_native
+    def test_native_trace_and_parallel_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "trace.sq"
+            wasm = src.with_suffix(".wasm")
+            src.write_text("""import * as text from "std/text"
+
+io main (n: U32): U32 =>
+  @trace "α本🦑"
+  let sum = @par_reduce 0u32 (+) #[i | i <- 0u32..n]
+  @trace (text.format sum)
+  @trace ""
+  return sum + 1
+""", encoding="utf-8")
+            cli("build", src)
+            original = wasm.read_bytes()
+            for path, opts in ((src, ["--aot"]), (wasm, ["--opt=peak"]), (wasm, [])):
+                with self.subTest(path=path, opts=opts):
+                    result = subprocess.run([CLI, "run", *opts, path, "main", "65"],
+                                            text=True, capture_output=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "2081\n")
+                    self.assertEqual(result.stderr, "α本🦑\n2080\n\n")
+            self.assertEqual(wasm.read_bytes(), original)
+
+    @requires_native
+    @unittest.skipUnless(shutil.which("wat2wasm"), "requires WABT")
+    def test_native_trace_bounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wat = Path(tmp) / "trace.wat"
+            wasm = wat.with_suffix(".wasm")
+            # Two code points starting at the last four bytes of memory.
+            # Reject the entire span before reading or printing the first.
+            wat.write_text(r"""(module
+  (import "squid:debug" "trace" (func $t (param i32 i32)))
+  (memory (export "squid:memory") 1)
+  (data (i32.const 65532) "X\00\00\00")
+  (func (export "main") (param i32) (result i32)
+    i32.const 65532 i32.const 2 call $t i32.const 19)
+  (@custom "squid:abi" "\08\01\04main\00\01\00")
+  (@custom "squid:debug" "\01")
+)""")
+            subprocess.run(["wat2wasm", "--enable-all", wat, "-o", wasm], check=True, timeout=30)
+            result = subprocess.run([CLI, "run", "--aot", wasm], capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertEqual(result.stdout, b"")
+            self.assertNotIn(b"X", result.stderr)
 
     @unittest.skipUnless(shutil.which("wasm-opt"), "requires Binaryen")
     def test_guest_optimizer(self):
@@ -596,6 +685,67 @@ io noop (): Unit => ()
                     with self.subTest(path=name, line=line):
                         example.write_text(match[1], encoding="utf-8")
                         cli("check", example)
+
+    def test_manual_commands(self):
+        tour = cli("guide")
+        self.assertIn("squid run main.sq", tour)
+        full = cli("guide", "--full")
+        self.assertTrue(full.startswith(tour))
+        self.assertNotEqual(tour, full)
+        self.assertEqual(full, (ROOT / "docs/language/guide.md").read_text(encoding="utf-8"))
+        patterns = cli("idioms")
+        for alias in ("--idioms", "idioms"):
+            self.assertEqual(cli("guide", alias), patterns)
+        self.assertEqual(cli("guide", "--cheatsheet"), cli("guide", "cheatsheet"))
+        overview = cli("--help")
+        self.assertEqual(cli("-h"), overview)
+        for command in ("guide", "idioms"):
+            with self.subTest(command=command):
+                self.assertIn(f"squid {command}", overview)
+                help_text = cli(command, "--help")
+                self.assertIn(f"Usage: squid {command}", help_text)
+                self.assertEqual(cli(command, "-h"), help_text)
+                listing = cli(command, "--list")
+                self.assertIn(listing, help_text)
+                topics = listing.splitlines()[1].split()
+                required = {"collections", "streams", "ownership", "blocks", "simd", "parallel",
+                            "batches", "operators", "effects", "comptime", "errors"}
+                if command == "guide":
+                    required.update(("rules", "types", "control", "cli"))
+                self.assertCountEqual(topics, required)
+                for topic in topics:
+                    section = cli(command, topic)
+                    self.assertTrue(section.lower().startswith(f"## {topic} "))
+                    self.assertEqual(section.count("\n## "), 0)
+                    self.assertEqual(section, cli("guide", topic.upper()))
+                    if command == "idioms":
+                        self.assertIn(section, patterns)
+                        self.assertIn("```squid", section)
+                for args, code, error in [(("unknown",), 1, "Unknown topic"),
+                                          (("ownership", "extra"), 2, "Expected a single topic")]:
+                    result = subprocess.run([CLI, command, *args], capture_output=True,
+                                            text=True, timeout=30)
+                    self.assertEqual(result.returncode, code)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn(error, result.stderr)
+
+    def test_printed_examples(self):
+        # The comment on each main is the result readers should see.
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "main.sq"
+            for args in (("guide",), ("guide", "--cheatsheet"), ("idioms",)):
+                output = cli(*args)
+                examples = re.findall(r"^```squid\n(.*?)^```$", output, re.MULTILINE | re.DOTALL)
+                self.assertTrue(examples, args)
+                self.assertEqual(len(examples), output.count("```squid"))
+                for i, example in enumerate(examples, 1):
+                    with self.subTest(args=args, example=i):
+                        expected = re.search(r"^io main .*?  // (.+)$", example, re.MULTILINE)
+                        self.assertIsNotNone(expected, example)
+                        command = re.match(r"// squid run main\.sq main (\d+)\n", example)
+                        inputs = ("main", command[1]) if command else ()
+                        source.write_text(example, encoding="utf-8")
+                        self.assertEqual(cli("run", source, *inputs), expected[1] + "\n")
 
     def test_guide(self):
         streams = cli("guide", "streams")

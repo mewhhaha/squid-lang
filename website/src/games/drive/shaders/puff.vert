@@ -70,6 +70,6 @@ void main() {
     shape.xy = vec2(abs(normal.y),abs(dot(sun.xyz,normal))*exposed);
     puff.y *= 1.0-smoothstep(21.0,40.0,distance_to_eye);
   }
-  lighting = spray_light(a.xyz);
+  lighting = spray_light(shadows,a.xyz);
   gl_Position = lens * vec4(at, 1.0);
 }

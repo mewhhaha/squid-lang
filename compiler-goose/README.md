@@ -29,7 +29,8 @@ the entire set matches, it links the embedded names and module numbers
 to the current project and charges the saved work against the inference
 budget. Editing a standard module or changing its import targets sends
 the set through ordinary checking. Application modules, including the
-entry, always go through checking.
+entry, always go through checking. Each module is stored as one LZ4 block
+and unpacked when a program imports it.
 
 A build with one remaining module skips checker workers. Larger parallel
 builds share verified modules with the workers and prioritize ready
@@ -37,8 +38,32 @@ imports by the longest chain they can unblock, using syntax node counts
 to estimate the work. Wasm emission selects its workers separately.
 
 For unchanged projects, the [CLI build cache](../tools/squid-cli-goose/README.md#running-from-source)
-can skip the frontend entirely. Use `--no-cache` to [measure a fresh build](../benchmarks/evidence/measurements/2026-12-20-fresh/README.md)
+can skip the frontend entirely. Use `--no-cache` to [measure a fresh build](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-fresh/README.md)
 with the shipped standard library and no previously compiled application.
+
+## Scheduling scalar lets
+
+Core lowering can move an independent definition next to its first
+operand use. In this example the compiler emits `b`, then `a`, then `c`.
+
+```squid
+io chain (n: U32): U32 =>
+  let a = n + 4
+  let b = n * 3
+  let c = a * 11
+  return c - b
+```
+
+The Wasm emitter can leave `a` on the operand stack for the multiply.
+The existing read count still decides whether the local can disappear.
+
+The scheduler walks each statement list backwards after resolving names.
+It moves only primitive scalar operations across independent scalar lets.
+A dependency, strict `use`, rebind, call, possible trap or control-flow
+boundary stops the search. Suites containing `<~` keep their batch plan.
+Each search inspects at most 24 expression nodes and rotates statement IDs
+in place. A failed search leaves the order unchanged. These are compiler
+choices under [the language's placement rule](../docs/language/spec.md#91-let-always-new-names).
 
 ## Build
 
@@ -158,8 +183,7 @@ describes invalidation and the first edit after a hit.
 ## Tests
 
 - `just test` (or `python3 scripts/test_compiler.py`) runs the Python tooling
-  tests, release build, verifiers, three reference suites, Goose CLI and host tests and the native Squid suites. See [the handoff](../CONTINUE.md)
-  for current qualification results.
+  tests, release build, verifiers, three reference suites, Goose CLI and host tests and the native Squid suites.
 - `python3 scripts/test_compiler.py --dev [FILES...]` builds the debug compiler
   and runs the specified `.sq` files, defaulting to `tests/std`. Use
   `squid test tests/std` and `squid test tests/lang` to run the native suites
@@ -188,7 +212,7 @@ WABT, Node and the pinned Z3 dependency in the script.
 
 Use [emitted-code receipts](../docs/compiler/RECEIPTS.md) to enforce a
 scratch or journal budget and check dispatch, growth and index guards.
-The [measurements and reproduction commands](../benchmarks/evidence/measurements/2026-12-15-evidence/README.md)
+The [measurements and reproduction commands](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-15-evidence/README.md)
 include fresh and retained builds, negative tests and instrumented runs.
 
 ## Checking published types

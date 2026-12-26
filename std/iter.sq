@@ -273,7 +273,7 @@ pub func bitmap_filter (pred: a -> Bool ! { | e }) -> values: BitmapIndex a ! { 
 
 pub func BitmapIndex.length (source: BitmapIndex a): U32 =>
   let n = source.ranks.length
-  return if n == 0 then 0 else source.ranks.at (n - 1)
+  return if n == 0 then 0 else source.ranks[n - 1]
 
 /// Logical bytes in the bitmap and rank directory, excluding the borrowed rows.
 pub func BitmapIndex.index_bytes (source: BitmapIndex a): U32 =>
@@ -286,7 +286,7 @@ pub func BitmapIndex.index_bytes (source: BitmapIndex a): U32 =>
 func match_block (ranks: #[U32]) -> (offset: U32): (U32, U32) =>
   let n = ranks.length
   if n == 0: return (0, offset)
-  let total = ranks.at (n - 1)
+  let total = ranks[n - 1]
   if offset >= total: return (n, offset - total)
   let lo = 0u32
   let span = n
@@ -345,9 +345,10 @@ func bitmap_block (source: BitmapIndex a) -> (offset: U32): (U32, U32) =>
   let total = source.length
   if offset >= total: return (n, offset - total)
   let block = ((offset.to_u64 * n.to_u64) / total.to_u64).to_u32
-  let before = if block == 0 then 0 else source.ranks.at (block - 1)
-  if offset >= before and offset < source.ranks.at block:
-    return (block, offset - before)
+  if block < n:
+    let before = if block == 0 then 0 else source.ranks[block - 1]
+    if offset >= before and offset < source.ranks[block]:
+      return (block, offset - before)
   return match_block source.ranks offset
 
 @[inline]
@@ -361,6 +362,7 @@ pub func BitmapIndex.stream_from (source: BitmapIndex a)
 
 /// Each 512-row block stores local positions or bitmap words. Empty
 /// and full blocks need only their directory entries.
+@[invariant(ranks.length == offsets.length)]
 pub type BlockIndex a is opaque = {
   values: &[a],
   // The change in rank determines which buffer the offset refers to.
@@ -436,7 +438,7 @@ func compact_blocks (bitmap: own BitmapIndex a) -> (positions: own #[U16]) -> (s
 
 pub func BlockIndex.length (source: BlockIndex a): U32 =>
   let n = source.ranks.length
-  return if n == 0 then 0 else source.ranks.at (n - 1)
+  return if n == 0 then 0 else source.ranks[n - 1]
 
 func block_bytes (blocks: U32) -> (positions: U32) -> (words: U32): U32 =>
   blocks * 8 + positions * 2 + words * 8

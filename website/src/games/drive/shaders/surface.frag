@@ -5,7 +5,7 @@ in vec3 face_local;
 in vec2 skin;
 in vec4 colour;
 flat in uvec4 made;
-#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+#if (!defined(OUTSIDE) && (defined(LEAF) || defined(FAR))) || (defined(SHADOW) && defined(LEAF))
 flat in float crown;
 #endif
 in vec4 now;
@@ -33,6 +33,7 @@ uniform vec4 coat;   // the car's colour; w: how hard it brakes
 uniform mat4 model;
 uniform vec4 sweep; // two blade angles, sweep fraction, course progress
 uniform vec4 scuffs[6]; // start, end, height, paint removed
+uniform vec4 casing;  // outer radius, section, clay and water
 uniform vec4 condition; // wheel angle, mud on each side, lateral acceleration
 uniform vec4 badge;  // the car's second colour; w: its number
 
@@ -144,6 +145,9 @@ vec2 rings(vec2 cell, mat2 footprint, float rate) {
   vec2 span = dir * footprint * frequency;
   float fade = exp(-dot(span,span)/16.0 - 379.0*front*front);
   float pulse = sin(front*frequency) * fade * (1.0 - age) * (0.045 + 0.039*size);
+  // Thin whole impacts in drizzle. Keep radius and propagation speed
+  // independent of rain rate when a car moves between two showers.
+  pulse *= smoothstep(size-0.09,size+0.09,weather.x) * sqrt(max(weather.x,1.0));
   return dir * pulse * smoothstep(0.0,0.07,age) * (1.0-smoothstep(0.23,0.28,r));
 }
 // A crown, two wheel paths and the ragged, stony shoulders of a logging
@@ -239,10 +243,15 @@ float coverage_at(vec4 scar, float z) {
   return scar.w * smoothstep(-0.25,0.07,edge);
 }
 
+float wordmark(vec2 st, int which);
+
 // Enamel, mouldings, panel joints and a simple period door number.
 void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool panda = badge.w == 86.0;
   bool trabi = badge.w == 6.0;
+  bool french = badge.w == 21.0;
+  bool golf = badge.w == 9.0;
+  bool munich = badge.w == 23.0;
   bool escort = badge.w == 18.0;
   float flank = abs(m.x);
   float side = abs(q.x);
@@ -250,47 +259,186 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   s.stuff = 3.0;
   s.rough = 0.265;
   s.tint = coat.rgb;
+  if (trabi && panel && m.y < -0.93 && q.y < 0.34) {
+    // Bituminous coating under the raised valances.
+    s.tint = vec3(0.013,0.011,0.010);
+    s.rough = 0.75;
+    s.stuff = 0.02;
+    s.open *= 0.37;
+    return;
+  }
   if (panel) {
     float gap = 0.0;
     float strip = 0.0;
     if (panda) {
-      // Black lower half with two narrow stripes just below the crease.
-      float belt = 0.496 - 0.017 * q.z;
-      strip = max(1.0 - smoothstep(belt, belt + 0.006, q.y), line(q.y, belt + 0.022, 0.007));
-      strip = max(strip, step(q.z, -1.99) * (1.0 - smoothstep(0.827, 0.836, q.y)));
+      // A black rocker, bright return and a dark pinstripe above the
+      // external rubbing strip. Continue the bands behind the bumpers.
+      float belt = 0.509 - 0.011 * q.z;
+      strip = max(1.0 - smoothstep(belt-0.052,belt-0.048,q.y), line(q.y,belt,0.017));
+      strip = max(strip, line(q.y,belt+0.052,0.009));
+      strip = max(strip, smoothstep(1.86, 2.01,-q.z) * (1.0 - smoothstep(0.755, 0.764, q.y)));
     }
     if (flank > 0.30) {
-      float front = 0.79 - 0.072 * smoothstep(0.2,0.65,q.y);
-      float rear = -0.57 - 0.03 * smoothstep(0.42,0.71,q.y);
-      gap = max(line(q.z, front, 0.003),line(q.z, rear, 0.0035));
-      gap = max(gap,line(q.y, 0.224, 0.003));
-      if (!panda) {
-        strip = line(q.y - 0.014*q.z, trabi ? 0.728 : 0.456, trabi ? 0.007 : 0.026);
-        if (escort) strip = max(strip, line(q.y, 0.36, 0.051));
+      if (skin.x > 0.0 && skin.y < 0.0) {
+        // The shut line runs into the same B pillar as the door handle.
+        float front = skin.x - 0.075 * (1.0-smoothstep(0.23,0.78,q.y));
+        float rear = skin.y + 0.013 * (1.0-smoothstep(0.23,0.66,q.y));
+        vec2 corner = vec2(max(rear-q.z,q.z-front),0.224-q.y) + 0.036;
+        float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
+        gap = line(seam,0.0,0.003);
+      }
+      if (munich) {
+        float key = q.y + 0.008*q.z;
+        strip = line(key,0.706,0.0025) * smoothstep(0.52,0.81,flank);
+        if (q.x < 0.0 && q.z < -1.43) {
+          float cover = box(q.zy,vec2(-1.728,0.610),vec2(0.087,0.066),0.012);
+          gap = max(gap,line(cover,0.0,0.0025));
+        }
+      }
+      if (golf) {
+        float key = q.y - 0.008*q.z;
+        float belt = line(key,0.706,0.006);
+        belt += line(key,0.722,0.0025);
+        strip = min(belt,1.0)*smoothstep(0.60,0.79,flank);
+        if (q.x < 0.0 && q.z < -1.32) {
+          float cover = box(q.zy,vec2(-1.681,0.605),vec2(0.076,0.064),0.011);
+          gap = max(gap,line(cover,0.0,0.0026));
+        }
+      }
+      if (escort) {
+        float height = q.y + 0.006*q.z;
+        float trim = box(vec2(q.z,height),vec2(-0.02,0.560),vec2(1.748,0.104),0.032);
+        float mark = max(1.0-smoothstep(-0.002,0.002,trim),line(trim,0.017,0.005));
+        // The narrow border turns above the wheel and clears the rolled edge.
+        float arch = length(vec2(abs(q.z)-1.2,max(0.0,q.y-0.285)));
+        strip = mark * smoothstep(0.375,0.380,arch) * smoothstep(0.34,0.63,flank);
+      }
+      if (!panda && !trabi && !escort) {
+        float belt = french ? 0.438-0.012*q.z : munich ? 0.456-0.006*q.z : 0.456+0.014*q.z;
+        strip = max(strip,line(q.y,belt,0.026));
       }
     }
     if (trabi && q.z < -1.25) {
       // The boot shut line follows the rolled panel all the way
       // around the back of the fin.
-      float lip = line(q.y, 0.812, 0.003) * (1.0 - smoothstep(0.52,0.59,side));
-      float sideCut = line(side,0.57 + 0.008*smoothstep(0.812,0.88,q.y),0.0025);
-      gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.806,0.817,q.y)));
+      float lip = line(q.y, 0.777, 0.003) * (1.0 - smoothstep(0.52,0.59,side));
+      float sideCut = line(side,0.574 + 0.012*smoothstep(0.779,0.88,q.y),0.0025);
+      gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.770,0.780,q.y)));
+    }
+    if (escort && q.z < -1.478 && q.y > 0.635) {
+      // The boot opens across the rear face, then up both wings
+      // and back across the scuttle just behind the ventilation slots.
+      float lid = box(vec2(q.x,q.z),vec2(0,-1.805),vec2(0.584,0.301),0.041);
+      gap = max(gap,line(lid,0.0,0.0026));
+      gap = max(gap,line(q.y,0.639,0.003)*step(q.z,-1.889)*step(side,0.583));
+    }
+    if (munich && q.z < -1.54 && q.y > 0.688) {
+      float lid = box(vec2(q.x,q.z),vec2(0,-1.908),vec2(0.673,0.345),0.039);
+      gap = max(gap,line(lid,0.0,0.003));
+      gap = max(gap,line(q.y,0.697,0.003)*step(q.z,-2.047)*step(side,0.674));
+    }
+    if (golf && q.z < -1.89) {
+      // The glass sits above a continuous dark vinyl surround.
+      float surround = smoothstep(0.811,0.820,q.y) * (1.0-smoothstep(0.736,0.745,side));
+      strip = max(strip,surround);
+      float shut = line(q.y,0.553,0.0035) * step(side,0.755);
+      float turn = line(side,0.500 + 0.087*smoothstep(0.774,0.852,q.y),0.003);
+      gap = max(gap,max(shut,turn*step(0.780,q.y)));
+    }
+    if (french && q.z < -1.60 && q.y > 0.684) {
+      // The tailgate wraps inward to meet the inner edges of the lamps.
+      float shut = 0.517 + 0.152 * smoothstep(0.705,0.865,q.y);
+      gap = max(gap,line(side,shut,0.003));
     }
     if (m.y > 0.40) {
-      gap = max(gap, line(side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003) * step(0.84,q.z));
-      gap = max(gap, line(q.z,1.98 - 0.11*q.x*q.x,0.004) * step(side,0.61));
-      if (escort) strip = max(strip, line(side, 0.18, 0.11));
+      if (panda) {
+        float seam = 0.687 + 0.017 * smoothstep(0.97,1.58,q.z);
+        gap = max(gap,line(side,seam,0.0026)*step(0.964,q.z)*step(q.z,1.612));
+        float bezel = box(vec2(side,q.z),vec2(0.5515,1.784),vec2(0.152,0.199),0.016);
+        gap = max(gap,line(bezel,0.0,0.0023));
+        gap = max(gap,line(q.z,1.985-0.017*q.x*q.x,0.0025)*step(side,0.418));
+      } else if (escort) {
+        float radius = 0.435+0.058*(1.0-smoothstep(0.83,1.92,q.z));
+        float shut = line(side,radius,0.0028)*step(0.846,q.z)*step(q.z,1.927);
+        gap = max(gap,shut);
+        if (q.z > 0.896) {
+          vec2 pos = vec2(q.x,q.z + 0.041*q.x*q.x);
+          float panel = box(pos,vec2(0.0,1.34),vec2(radius-0.043,0.546),0.067);
+          float insert = box(pos,vec2(0.0,1.285),vec2(radius-0.076,0.447),0.058);
+          float outline = max(line(panel,0.0,0.006),line(insert,0.0,0.004));
+          strip = max(outline,step(panel,-0.016)*step(0.014,insert));
+        }
+      } else if (munich) {
+        float seam = 0.712 - 0.019*smoothstep(0.912,2.117,q.z);
+        gap = max(gap,line(side,seam,0.0025)*step(0.865,q.z)*step(q.z,2.112));
+        gap = max(gap,line(q.z,2.121-0.043*q.x*q.x,0.003)*step(side,0.694));
+      } else if (golf) {
+        float seam = 0.683 - 0.013*smoothstep(0.97,1.87,q.z);
+        gap = max(gap,line(side,seam,0.003)*step(0.948,q.z)*step(q.z,1.933));
+        gap = max(gap,line(q.z,1.952-0.045*q.x*q.x,0.003)*step(side,0.674));
+      } else if (french) {
+        float seam = 0.634 + 0.040*smoothstep(1.01,1.72,q.z);
+        gap = max(gap,line(side,seam,0.0025)*step(1.01,q.z)*step(q.z,1.795));
+        gap = max(gap,line(q.z,1.812-0.083*side*side,0.0025)*step(side,0.673));
+      } else if (trabi) {
+        float seam = 0.614 - 0.036*smoothstep(0.848,1.62,q.z);
+        gap = max(gap,line(side,seam,0.003) * step(0.677,q.z));
+      } else {
+        gap = max(gap, line(side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003) * step(0.84,q.z));
+        gap = max(gap, line(q.z,1.98 - 0.11*q.x*q.x,0.004) * step(side,0.61));
+      }
     }
     s.tint = mix(s.tint, panda || escort || trabi ? badge.rgb : vec3(0.012),strip);
-    if (badge.w == 21.0 || badge.w == 9.0) {
-      float lip = line(q.y - 0.014 * q.z, 0.458, 0.007) * smoothstep(0.40,0.70,flank);
+    if (escort && ((q.z > 1.745 && m.y > 0.5) || (q.z < -1.91 && q.y > 0.64))) {
+      vec2 uv = q.z > 0.0 ? vec2(q.x,1.807-q.z-0.041*q.x*q.x) : vec2(-q.x,q.y-0.691);
+      uv = uv/vec2(0.476,0.065)+0.5;
+      float ink = wordmark(uv,18)*step(abs(uv.x-0.5),0.5)*step(abs(uv.y-0.5),0.5);
+      s.tint = mix(s.tint,vec3(0.89,0.86,0.79),ink);
+    }
+    if (trabi && q.z < -1.686 && q.y < 0.767 && q.y > 0.521) {
+      // District plate, oval country mark and two angled transfers.
+      vec2 label = vec2(-q.x - 0.416,q.y - 0.634);
+      if (q.x > 0.232) {
+        vec2 st = vec2(0.433-q.x,q.y-0.616);
+        float oval = length(st/vec2(0.090,0.055));
+        float aa = max(fwidth(oval),0.015);
+        float ink = wordmark(st/vec2(0.126,0.056)+0.5,13)*step(abs(st.y),0.028)*step(abs(st.x),0.063);
+        vec3 mark = vec3(0.71,0.73,0.69)*(1.0-0.95*max(ink,line(oval,0.91,0.03)));
+        s.tint = mix(s.tint,mark,1.0-smoothstep(1.0-aa,1.0+aa,oval));
+      } else {
+        label.y -= label.x*0.145;
+        bool title = label.y > 0.0;
+        vec2 st = (label-vec2(title ? 0.015 : 0.0,title ? 0.035 : -0.018)) / vec2(title ? 0.188 : 0.209,0.042)+0.5;
+        float print_ink = wordmark(st,title ? 11 : 12)*step(abs(st.x-0.5),0.5)*step(abs(st.y-0.5),0.5);
+        s.tint = mix(s.tint,vec3(0.009),print_ink);
+      }
+    }
+    if (panda && q.z < -1.89 && q.y >= 0.766) {
+      // Black transfers follow the paint on the rolled tailgate.
+      bool left = q.x > 0.0;
+      vec2 uv = vec2(0.5) + vec2(0.513-side,q.y-0.812)/(left ? vec2(0.268,0.030) : vec2(0.181,0.035));
+      if (!left) uv.x = 1.0 - uv.x;
+      if (all(lessThan(abs(uv - 0.5),vec2(0.5)))) {
+        float ink = wordmark(uv,left ? 9 : 0);
+        s.tint = mix(s.tint,vec3(0.014),ink);
+      }
+      float shut = line(side,0.688,0.0027)*smoothstep(0.764,0.796,q.y);
+      gap = max(gap,shut);
+    }
+    if (french || golf) {
+      float belt = french ? 0.438-0.012*q.z : 0.458+0.014*q.z;
+      float lip = line(q.y, belt, 0.007) * smoothstep(0.40,0.70,flank);
       s.tint = mix(s.tint,vec3(0.41,0.015,0.012),lip);
     }
     if (flank > 0.36) {
-      vec2 plate = vec2(-along, q.y - 0.53);
-      float disc = inside(plate, vec2(0.0,0.0), vec2(0.202,0.164), 0.012);
-      float ink = race_number((plate + vec2(0.167,0.135)) / vec2(0.167,0.27));
-      s.tint = mix(s.tint, mix(vec3(0.82,0.81,0.74),vec3(0.011),ink),disc);
+      // Keep the whole competition number above the door moulding.
+      vec2 plate = vec2(0.14*sign(q.x)-along, q.y-(trabi ? 0.547 : 0.650));
+      vec2 blank = vec2(0.116,0.091);
+      float disc = inside(plate,vec2(0),blank,0.010);
+      float keyline = inside(plate,vec2(0),blank-0.006,0.006);
+      float ink = race_number((plate-vec2(0.12*plate.y,0.0)+vec2(0.101,0.084))/vec2(0.101,0.168));
+      vec3 paper = mix(vec3(0.054),vec3(0.81,0.79,0.70),keyline);
+      s.tint = mix(s.tint,mix(paper,vec3(0.009),ink),disc);
     }
     s.tint *= 1.0 - 0.91 * gap;
     s.open *= 1.0 - 0.7 * gap;
@@ -374,8 +522,30 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[40] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70);
-  const int offset[9] = int[](0,6,12,20,24,27,33,36,40);
+  const int text[137] = int[](
+    84,82,85,69,78,79,                                   //  0 TRUENO
+    84,79,89,79,84,65,                                   //  1 TOYOTA
+    84,87,73,78,32,67,65,77,                             //  2 TWIN CAM
+    51,50,53,73,                                         //  3 325I
+    71,84,73,                                            //  4 GTI
+    82,83,50,48,48,48,                                   //  5 RS2000
+    50,48,53,                                            //  6 205
+    71,79,76,70,                                         //  7 GOLF
+    49,46,54,                                            //  8 1.6
+    65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54,     //  9 APEX TWIN CAM 16
+    84,77,82,32,48,54,45,48,49,                          // 10 TMR 06-01
+    84,82,65,66,65,78,84,                                // 11 TRABANT
+    54,48,49,32,83,                                      // 12 601 S
+    68,68,82,                                            // 13 DDR
+    80,69,85,71,69,79,84,                                // 14 PEUGEOT
+    50,48,53,32,82,65,32,50,53,                          // 15 205 RA 25
+    87,79,66,32,71,32,49,56,52,                          // 16 WOB G 184
+    75,32,82,83,32,50,48,48,48,                          // 17 K RS 2000
+    70,32,79,32,82,32,68,                                // 18 F O R D
+    77,32,88,65,32,49,57,56,53,                          // 19 M XA 1985
+    65,80,69,88                                          // 20 APEX
+  );
+  const int offset[22] = int[](0,6,12,20,24,27,33,36,40,43,59,68,75,80,83,90,99,108,117,124,133,137);
   int start = offset[which];
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
@@ -383,6 +553,73 @@ float wordmark(vec2 st, int which) {
   vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
   float d = textureLod(letters, (atlas + vec2(fract(p.x),p.y)) / vec2(16.0,6.0), 0.0).r;
   return smoothstep(0.38,0.59,d);
+}
+
+// Raised lettering on the outboard wall. Char codes and the signed
+// distance field are shared with the hatch badges. Size follows section.
+float tyre_letters(float radius, float gap, float angle, float pixel) {
+  if (local.x < 0.0 || gap < 0.036 || gap > 0.083 || pixel > 0.004) return 0.0;
+  bool size = local.y > 0.0;
+  float a = size ? angle : atan(local.z, -local.y);
+  vec2 p = vec2(a * radius / 0.014 + (size ? 5.0 : 3.0),
+                (size ? 1.0 : -1.0) * (gap - 0.059) / 0.028 + 0.5);
+  if (p.y < 0.0 || p.y > 1.0 || p.x < 0.0 || p.x >= (size ? 10.0 : 6.0)) return 0.0;
+  int width = int(casing.y * 1000.0 + 0.5);
+  int aspect = width < 170 ? 80 : width == 195 ? 65 : 60;
+  int inch = width < 170 ? 13 : 14;
+  int digits[10] = int[](49,48+width/10%10,53,47,48+aspect/10,48+aspect%10,32,82,49,48+inch%10);
+  const int typeface[6] = int[](82,65,68,73,65,76);
+  int slot = int(p.x);
+  float cell = float((size ? digits[slot] : typeface[min(5,slot)])-32);
+  vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
+  float d = textureLod(letters, (atlas + vec2(fract(p.x),p.y))/vec2(16.0,6.0), 0.0).r;
+  return smoothstep(0.39,0.57,d) * (1.0 - smoothstep(0.0016,0.004,pixel));
+}
+
+void tyre(inout Skin s) {
+  float r = length(local.yz);
+  float gap = casing.x-r;
+  float tread = 1.0-smoothstep(0.009,0.035,gap);
+  float across = 2.0 * abs(local.x) / casing.y;
+  float a = atan(-local.z,local.y);
+  float pixel = length(fwidth(local))*0.66;
+  float fine = 1.0 - smoothstep(0.002,0.012,pixel);
+  // Two channels on each half, staggered diagonal blocks and fine
+  // cross cuts. Keep the number of blocks around the belt integral.
+  float pitch = a * (68.0/6.2831853) + 0.84 * across - 0.17 * sign(local.x);
+  float block = fract(pitch)-0.5;
+  float slit = 0.5-abs(block);
+  float soft = clamp(pixel*20.0,0.012,0.32);
+  float cut = 1.0-smoothstep(0.071-soft,0.071+soft,abs(block));
+  cut = max(cut, (1.0-smoothstep(0.021-soft,0.021+soft,slit))*fine);
+  float groove = min(abs(across-0.296),abs(across-0.684));
+  float blur = clamp(pixel*5.7,0.007,0.25);
+  float channel = 1.0-smoothstep(0.041-blur,0.041+blur,groove);
+  float recess = max(cut,channel)*tread;
+  float band = line(gap,0.033,0.0014)+line(gap,0.039,0.0007)+line(gap,0.080,0.0013);
+  float ribs = 0.5+0.5*sin(252.0*a + 119.0*gap);
+  float pattern = ribs * smoothstep(0.74,0.87,abs(sin(a))) * line(gap,0.059,0.013);
+  float label = tyre_letters(r,gap,a,pixel);
+  float raised = (0.32*band + 0.17*pattern)*fine+label;
+  // Small-scale changes to the normal across the lips of the grooves
+  // and the embossed characters stay aligned with the spinning carcass.
+  float emboss = raised*0.00063 - recess*0.0026;
+  vec3 dx = dFdx(at), dy = dFdy(at);
+  vec3 tx = cross(dy,s.n), ty = cross(s.n,dx);
+  float det = dot(dx,tx);
+  vec3 grad = dFdx(emboss)*tx + dFdy(emboss)*ty;
+  s.n = normalize(s.n - sign(det)*fine*grad/max(abs(det),1.0e-8));
+  vec3 soil = texture(grain, local.zy*1.73+local.x*vec2(3.21,1.96)).bga;
+  float clay = casing.z;
+  float film = casing.w;
+  float packed_in = smoothstep(0.52,1.15,soil.z*0.66 + clay*(0.62+0.31*recess)
+                    + (condition.y+condition.z)*0.103);
+  float mud = packed_in * (0.34 + 0.66*smoothstep(0.0,0.39,clay));
+  s.open = 1.0-(0.64-0.35*mud)*recess;
+  s.tint = vec3(0.021+0.008*tread+0.018*raised) * (0.88+0.24*soil.g)
+         * (1.0-0.54*recess) * (1.0-0.34*film);
+  s.tint = mix(s.tint,vec3(0.116,0.073,0.041)*(0.57+soil.r),mud);
+  s.rough = mix(0.57,0.235,film) + (0.168-0.08*film)*mud - 0.066*raised;
 }
 #endif
 
@@ -439,13 +676,39 @@ void main() {
     s.n = bend(s.n, vec3(s.n.z,0.001,-s.n.x), bands.xy-0.5);
     s.rough = 0.59;
     s.open = (0.42+0.46*lighter) * (0.57+0.57*bands.b);
+  } else if (kind == 6u) {
+    s.tint = vec3(0.24,0.12,0.051)*(0.55+extra*0.61);
+    s.rough = 0.84;
+    s.open = 0.72;
   } else {
+    #ifndef CUT_ONLY
+    // Offset the grain from tree to tree. Wrap the same strips down
+    // each fluted root, then collect damp lichen on the upper surface.
+    float seed = colour.a;
     vec2 bark = vec2(skin.x, w.y * 0.49);
-    vec3 relief = material(bark, 5.0);
-    s.tint = albedo(bark, 4.0) * vec3(0.64, 0.77, 0.68);
+    if (kind == 4u) bark.y -= length(local.xz)*9.4;
+    if (kind == 5u) bark = skin+vec2(extra, w.y*0.81);
+    bark += vec2(seed,fract(7.5*seed));
+    vec3 relief = material(bark,5.0);
+    vec3 wood = albedo(bark,4.0);
+    s.tint = wood * mix(vec3(0.53,0.57,0.49), vec3(0.91,0.90,0.78), seed);
+    s.open = relief.b * (0.54 + 0.32 * smoothstep(0.0, 0.15, local.y));
+    s.rough = 0.54 - 0.09*weather.x;
+    float high = local.y;
+    if (kind == 4u || (kind == 0u && high < 0.20)) {
+      vec2 uv = (w.xz + w.y*vec2(0.36,-0.83))*1.12;
+      vec3 moss = albedo(uv,6.0);
+      vec3 bank = material(uv,7.0);
+      float stain = 0.70*bank.b + 0.49*relief.b + 0.35*s.n.y
+                   + 0.23*seed - 7.8*max(0.0,high-0.017);
+      float lichen = smoothstep(0.60,1.195,stain);
+      s.tint = mix(s.tint, moss*vec3(0.41,0.73,0.28),lichen);
+      s.open = mix(s.open,0.71*bank.b,lichen);
+      s.rough = mix(s.rough,0.72,lichen);
+      relief.xy = mix(relief.xy,bank.xy,lichen);
+    }
     s.n = bend(s.n, vec3(s.n.z, 0.001, -s.n.x), relief.xy - 0.5);
-    s.open = relief.b * (0.50 + 0.35 * smoothstep(0.0, 0.15, local.y));
-    s.rough = 0.59;
+    #endif
   }
 #elif defined(FAR)
   vec2 flip = vec2(colour.a > 0.5 ? 1.0 - skin.x : skin.x, skin.y);
@@ -535,7 +798,8 @@ void main() {
   }
 #else
   #ifdef BONNET
-  if (local.z < 1.016) discard;
+  // Keep the actual front arms, blades and joints in the cockpit.
+  if (local.z < 1.016 && (kind != 25u || made.w == 128u)) discard;
   #endif
   #ifndef CUT_ONLY
   float far = length(at);
@@ -566,6 +830,7 @@ void main() {
     float energy = (0.25 + core + lip * 0.86) * (1.0 + 0.42 * rib + 0.13 * band);
     energy *= (1.0 - 0.98 * smoothstep(0.83,0.99,rim)) * mix(1.0,cut,0.51);
     s.glow = mix(vec3(1.0,0.64,0.25),vec3(1.0,0.87,0.61),exp(-3.1*r2)) * energy;
+    if (extra > 0.15 && extra < 0.45) s.glow = vec3(1.0,0.52,0.045) * energy * 0.63;
     s.stuff = 4.0;
   }
   else if (kind == 30u) {
@@ -573,7 +838,7 @@ void main() {
     // catches other cars' headlights. Only the sidelight has a filament.
     vec2 q = 2.0 * skin - 1.0;
     float rim = 1.0 - smoothstep(0.72,1.0,max(abs(q.x),abs(q.y)));
-    vec2 p = local.xy * vec2(117,134);
+    vec2 p = vec2(mix(local.x,local.z,abs(face_local.x)),local.y) * vec2(117,134);
     vec2 waves = cos(6.2832 * p) * (1.0 - smoothstep(vec2(0.15),vec2(0.62),fwidth(p)));
     float facets = (0.63 + 0.21 * waves.x) * (1.0 + 0.26 * waves.y);
     float centre = exp(-2.7 * dot(q,q));
@@ -605,6 +870,10 @@ void main() {
       float boost = stacked && extra > 0.9 ? 0.0 : min(1.0,coat.w);
       float running = extra > 0.9 ? 0.31 + 0.96 * filament : 0.083;
       float red = (running + boost * (0.85 + 2.91 * filament)) * rim * grid;
+      if (badge.w == 23.0) {
+        float seam = max(line(abs(local.x),0.532,0.0018), line(local.y,0.604,0.0014));
+        red *= 1.0 - 0.71 * seam * (1.0-smoothstep(3.0,12.0,length(at)));
+      }
       red *= mix(1.0,0.65,abs(face_local.x));
       s.glow = vec3(red, 0.007 + red * 0.002, 0.012 + red * 0.005);
       s.stuff = 4.0;
@@ -613,6 +882,40 @@ void main() {
       s.rough = 0.18;
       s.stuff = 0.22;
     }
+  }
+  else if (kind == 12u && badge.w == 6.0) {
+    // Fictional three-letter district registration, black on white.
+    vec2 p = (skin-0.5)*vec2(1.088,1.08)+0.5;
+    float ink = wordmark(p,10)*step(0.0,p.x)*step(p.x,1.0);
+    ink += 1.0-inside(skin,vec2(0.5),vec2(0.492,0.469),0.016);
+    ink += 1.0-smoothstep(0.025,0.042,length(vec2((abs(skin.x-0.5)-0.467)*4.0,skin.y-0.5)));
+    s.tint = mix(vec3(0.82,0.83,0.77),vec3(0.008,0.010,0.011),min(1.0,ink));
+    s.rough = 0.39;
+  }
+  else if (kind == 12u && (badge.w == 9.0 || badge.w == 18.0 || badge.w == 23.0)) {
+    // Black DIN numerals on a pale plate. The two circular inspection
+    // and district seals sit in the space after the local prefix.
+    vec2 p = (skin-0.5)*vec2(1.09,1.12)+0.5;
+    bool wolfsburg = badge.w == 9.0;
+    float ink = wordmark(p,wolfsburg ? 16 : badge.w == 18.0 ? 17 : 19)*step(abs(p.x-0.5),0.5)*step(abs(p.y-0.5),0.5);
+    float edge = box(skin,vec2(0.5),vec2(0.481,0.434),0.018);
+    ink += line(edge,0.0,0.008);
+    s.tint = mix(vec3(0.81,0.808,0.746),vec3(0.0085),min(ink,1.0));
+    vec2 label = (p-vec2((wolfsburg ? 3.5 : 1.5)/9.0,0.50))*vec2(4.85,1.0);
+    float d = length(vec2(label.x,abs(label.y)-0.165));
+    float stamp = 1.0-smoothstep(0.117,0.152,d);
+    vec3 dye = label.y > 0.0 ? vec3(0.27,0.39,0.60) : vec3(0.63,0.24,0.15);
+    s.tint = mix(s.tint,dye*(1.0-0.83*line(d,0.101,0.02)),stamp);
+    s.rough = 0.34;
+  }
+  else if (kind == 12u && badge.w == 21.0) {
+    // French-market pressed aluminium number plate, black ground.
+    vec2 p = (skin-0.5)*vec2(1.1,1.15)+0.5;
+    float ink = wordmark(p,15)*step(abs(p.x-0.5),0.5)*step(abs(p.y-0.5),0.5);
+    ink += 1.0-inside(skin,vec2(0.5),vec2(0.492,0.469),0.016);
+    ink += 1.0-smoothstep(0.025,0.042,length(vec2((abs(skin.x-0.5)-0.467)*4.0,skin.y-0.5)));
+    s.tint = mix(vec3(0.0068),vec3(0.75),min(1.0,ink));
+    s.rough = 0.38;
   }
   else if (kind == 12u) {
     float tens = floor(badge.w / 10.0);
@@ -629,81 +932,111 @@ void main() {
     s.stuff = 4.0;
   }
   else if (kind == 13u) {
-    float label = wordmark(skin, min(7, int(extra*10.0+0.5)));
-    s.tint = mix(vec3(0.008),vec3(0.74),label);
+    int row = int(extra*10.0+0.5);
+    bool side = row == 8 || row == 9;
+    vec2 p = skin;
+    if (side) p.x = (p.x-0.5)*(row == 8 ? 1.24 : 2.3)+0.5;
+    float label = wordmark(p,row == 10 ? 14 : row == 8 ? 4 : min(row,8)) * step(0.0,p.x) * step(p.x,1.0);
+    float ribs = row == 9 ? line(abs(skin.y-0.5),0.19,0.038)*step(0.26,abs(skin.x-0.5)) : 0.0;
+    s.tint = mix(vec3(0.008+ribs*0.017),side ? colour.rgb : vec3(0.74),label);
     s.stuff = 0.3;
   }
   else if (kind == 8u) {
-    // Tread on top, ribs on the wall.
-    float r = length(local.yz);
-    float tread = smoothstep(0.261, 0.274, r);
-    float cut = max(line(abs(local.x), 0.035, 0.006), line(abs(local.x), 0.085, 0.005));
-    float theta = atan(local.y,local.z);
-    float pitch = theta * 10.8225 + 6.8*abs(local.x) - 0.19*sign(local.x);
-    float sipe = abs(fract(pitch) - 0.5);
-    float block = 1.0 - smoothstep(0.084,0.084 + max(0.001,fwidth(pitch)*0.63),sipe);
-    cut = max(cut, block * (1.0-smoothstep(0.25,1.0,fwidth(pitch))));
-    s.open = 1.0 - 0.7 * cut * tread;
-    s.tint = mix(vec3(0.020), vec3(0.028), tread) * (1.0 - 0.6 * cut * tread);
-    float ring = line(r, 0.196, 0.0025) + line(r, 0.252, 0.002);
-    s.tint += 0.02 * ring;
-    float mark = inside(vec2(atan(local.y, local.z) * 0.29, r), vec2(0.0, 0.226), vec2(0.13, 0.009), 0.002)
-      + inside(vec2(atan(-local.y, -local.z) * 0.29, r), vec2(0.0, 0.226), vec2(0.13, 0.009), 0.002);
-    s.tint = mix(s.tint, vec3(0.076, 0.067, 0.049), mark * 0.8 * (1.0 - tread));
-    vec3 soil = texture(grain,local.zy*1.73).bga;
-    float mud = smoothstep(0.16,0.94,soil.z * 0.85 + (condition.y+condition.z)*0.43);
-    s.tint = mix(s.tint,vec3(0.104,0.068,0.044)*(0.55+soil.r),mud*0.68*(1.0-0.44*cut));
-    s.rough = 0.57 + mud * 0.16;
+    if (extra > 0.5) tyre(s);
+    else {
+      s.tint = vec3(0.020);
+      s.rough = 0.52;
+    }
   }
   else if (kind == 9u) {
     // A stamped mesh in front of the radiator, behind the grille
     // slats. Integrate the openings as the wires become subpixel.
-    bool silver = badge.w == 6.0;
-    vec2 cell = local.xy * (silver ? vec2(75,54) : vec2(68,95));
-    if (!silver) cell = mat2(0.707,0.707,-0.707,0.707) * cell;
+    vec2 cell = mat2(0.707,0.707,-0.707,0.707) * (local.xy * vec2(68,95));
     vec2 spread = max(fwidth(cell),0.012);
     vec2 dist = abs(fract(cell)-0.5);
     vec2 coverage = smoothstep(vec2(0.38)-0.5*spread,vec2(0.38)+0.5*spread,dist);
     coverage = mix(coverage,vec2(0.24),smoothstep(vec2(0.48),vec2(1.0),spread));
     float wire = 1.0 - (1.0 - coverage.x) * (1.0 - coverage.y);
-    s.tint = vec3(0.005) + (silver ? vec3(0.47,0.48,0.46) : vec3(0.037)) * wire;
+    s.tint = vec3(0.005) + vec3(0.037) * wire;
     s.open = 0.52 + 0.48 * wire;
     s.rough = 0.52 - 0.19 * wire;
-    s.stuff = silver ? 0.56 : 0.24;
+    s.stuff = 0.24;
   }
-  else if (kind == 17u || kind == 20u || kind == 23u) {
+  else if (kind == 17u || kind == 23u || kind >= 40u) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
+    if (kind >= 40u) st = skin * vec2(0.25,0.22);
     vec2 weave = sin(st * 2130.0);
-    s.tint *= 0.89 + 0.12 * weave.x * weave.y;
-    if (kind == 20u && skin.y > 0.0) {
-      float piping = max(line(skin.y,0.83,0.012),line(skin.y,0.76,0.007));
-      float sleeve = max(line(skin.x,0.5,0.032),line(abs(skin.x-0.50),0.42,0.012));
-      s.tint = mix(s.tint,vec3(0.82,0.76,0.69),max(sleeve, piping));
+    vec2 pitch = fwidth(st) * 2130.0;
+    s.tint *= 0.93 + 0.11 * weave.x * weave.y * (1.0-smoothstep(0.7,3.8,max(pitch.x,pitch.y)));
+    float seam = abs(skin.x-0.5);
+    vec3 ivory = vec3(0.69,0.61,0.49);
+    vec3 red = vec3(0.53,0.046,0.016);
+    if (kind == 41u || kind == 46u) {
+      float sleeve = line(skin.x,0.5,0.067);
+      float welt = line(seam,0.073,0.009);
+      if (kind == 41u) {
+        sleeve = max(sleeve,line(skin.y,0.195,0.035));
+        welt = max(welt,line(skin.y,0.149,0.010));
+      }
+      s.tint = mix(mix(s.tint,red,sleeve),ivory,welt);
+    } else if (kind == 40u) {
+      float inset = inside(skin,vec2(0.5,0.58),vec2(0.123,0.158),0.042);
+      s.tint = mix(s.tint,red,smoothstep(0.15,0.19,seam+0.04*sin(8.0*skin.y)));
+      s.tint = mix(s.tint,vec3(0.018),inset);
+      float trim = abs(skin.x-0.48-0.31*(skin.y-0.57));
+      s.tint = mix(s.tint,trim<0.028 ? red : ivory,line(trim,0.04,0.035)*line(skin.y,0.56,0.096)*inset);
+    } else if (kind == 42u) {
+      float edge = skin.y-0.35+0.095*cos(skin.x*6.283);
+      s.tint = mix(red*0.68,s.tint,smoothstep(-0.02,0.02,edge));
+      s.tint *= 0.45+0.47*(1.0-smoothstep(0.12,0.34,seam));
     }
-    s.open = kind == 20u ? 0.83 : extra;
+    s.open = kind >= 40u ? 0.83 : extra;
   }
   else if (kind == 18u) {
-    float crest = abs(skin.y - 0.312 - 0.059 * cos(12.566*skin.x));
-    float cheek = abs(skin.y - 0.672 - cos(12.566*skin.x)*0.042);
-    float red = 1.0 - smoothstep(0.027,0.038, min(crest,cheek));
-    float border = 1.0 - smoothstep(0.003,0.010,abs(crest-0.073));
-    vec3 ink = mix(vec3(0.61,0.028,0.009),vec3(0.025,0.093,0.17),step(0.5,skin.y));
-    s.tint = mix(s.tint, ink, red);
-    s.tint *= 1.0 - 0.89 * max(border,smoothstep(0.78,0.799,skin.y));
-    vec2 st = vec2(abs(skin.x-0.5),skin.y);
-    float ring = inside(st,vec2(0.285,0.555),vec2(0.035,0.022),0.007);
-    s.tint = mix(s.tint,vec3(0.032,0.021,0.012),ring*0.68);
-    s.rough = 0.227;
+    // The paint runs across the curved crown and returns below the
+    // hinges. Match the pair of numbers to the field, including replays.
+    float turn = abs(skin.x-0.5);
+    float h = skin.y;
+    float wave = cos(12.56637*turn);
+    vec3 ivory = vec3(0.82,0.78,0.66);
+    vec3 navy = vec3(0.009,0.024,0.048);
+    vec3 accent = vec3(0.57,0.023,0.008);
+    if (badge.w == 6.0) accent = vec3(0.024,0.26,0.23);
+    if (badge.w == 23.0) accent = vec3(0.056,0.16,0.57);
+    if (badge.w == 18.0) accent = vec3(0.73,0.12,0.006);
+    if (badge.w == 21.0) navy = vec3(0.014,0.085,0.29);
+    if (badge.w == 9.0) ivory *= vec3(0.58,0.54,0.45);
+    float crest = h-0.083-0.020*wave+0.006*sin(6.283*turn);
+    float jaw = h+0.074+0.019*wave-0.031*smoothstep(0.22,0.46,turn);
+    s.tint = mix(ivory,navy,max(line(crest,0.003,0.019),line(jaw,0.0,0.014)));
+    s.tint = mix(s.tint,accent,max(line(crest,0.006,0.0105),line(jaw,-0.021,0.0042)));
+    s.tint = mix(s.tint,ivory,line(crest,-0.0068,0.0014));
+    s.tint = mix(s.tint,navy,max(line(crest,0.028,0.002),line(jaw,0.020,0.0018)));
+    float zone = skin.x-0.5;
+    vec2 num = vec2((zone-sign(zone)*0.341)*29.0,h*22.0+0.416);
+    s.tint = mix(s.tint,navy,race_number(num+vec2(1.0,0.0)));
+    float rim = min(abs(h-(0.025+0.042*wave)),0.26-turn);
+    s.open = 0.94 - 0.18*(1.0-smoothstep(0.0,0.018,rim))*(1.0-step(0.25,turn));
+    s.rough = 0.197;
     s.stuff = 3.0;
   }
   else if (kind == 19u) {
     float edge = min(min(skin.x,skin.y),min(1.0-skin.x,1.0-skin.y));
-    float glass = smoothstep(0.035,0.079,edge);
-    s.tint = mix(vec3(0.007), mix(vec3(0.020,0.049,0.075),vec3(0.09,0.057,0.032),skin.y),glass);
-    s.rough = 0.39-0.33*glass;
-    float glint = exp(-62.0*pow(abs(skin.y-0.76+0.12*cos(skin.x*6.28)),2.0));
-    s.tint += vec3(0.068,0.126,0.165)*glint*glass;
-    s.stuff = 0.53*glass;
+    float lens = smoothstep(0.009,0.038,edge);
+    float angle = clamp(dot(s.n,normalize(-at)),0.0,1.0);
+    float tint = smoothstep(0.02,0.95,angle);
+    vec3 smoke = mix(vec3(0.18,0.064,0.018),vec3(0.026,0.074,0.12),tint);
+    smoke = mix(smoke,vec3(0.018,0.029,0.041),smoothstep(0.52,0.93,skin.y));
+    float sunstrip = smoothstep(0.806,0.812,skin.y);
+    s.tint = mix(vec3(0.006),smoke,lens);
+    s.tint = mix(s.tint,vec3(0.011,0.019,0.029),sunstrip);
+    s.tint = mix(s.tint,vec3(0.71,0.030,0.016),line(skin.y,0.825,0.010));
+    vec2 label = (skin-vec2(0.5,0.910))*vec2(7.0,7.56)+0.5;
+    float ink = wordmark(label,20)*step(abs(label.x-0.5),0.5)*step(abs(label.y-0.5),0.5);
+    s.tint = mix(s.tint,vec3(0.75,0.77,0.68),ink);
+    s.open = 0.76;
+    s.rough = mix(0.32,0.056,lens*(1.0-sunstrip));
+    s.stuff = mix(0.93,0.17,sunstrip)*lens;
   }
   #else
   else if (kind == 1u) ground(s, w, far);
@@ -718,7 +1051,7 @@ void main() {
     vec2 wave = vec2(sin(dot(w.xz,vec2(0.8,2.1)) + eye.w * 1.4),
                      cos(dot(w.xz,vec2(-1.6,0.5)) - eye.w));
     s.n = normalize(s.n + vec3(wave.x,0.0,wave.y) * 0.034);
-    float bed = texture(chart, (w.xz + 1536.0) / 3072.0).r;
+    float bed = texture(chart, terrain_uv(w.xz)).r;
     float shallow = 1.0 - smoothstep(0.0, 3.8, w.y - bed);
     s.tint = mix(vec3(0.009,0.047,0.058), vec3(0.045,0.155,0.142), shallow);
     s.rough = 0.08 + 0.09 * shallow;
@@ -801,8 +1134,12 @@ void main() {
 
 // Complementary coverage through the overlap keeps both detail
 // levels from drawing a hard edge on a moving frame.
-#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+#if (!defined(OUTSIDE) && (defined(LEAF) || defined(FAR))) || (defined(SHADOW) && defined(LEAF))
+  #ifdef SHADOW
+  float choice = hash12(gl_FragCoord.xy);
+  #else
   float choice = hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0);
+  #endif
   #ifdef LEAF
   if (choice < crown) discard;
   #else
@@ -818,12 +1155,12 @@ void main() {
 #else
   #ifdef MIRROR
   // What the paint reflects needs less care.
-  vec2 key = (w.xz + 1536.0) / 3072.0;
+  vec2 key = terrain_uv(w.xz);
   vec2 ground_at = texture(chart, key).rg;
   float lit = smoothstep(-5.0, 0.4, w.y - ground_at.g);
   float d = max(dot(s.n, sun.xyz), 0.0);
   if (s.stuff > 1.5 && s.stuff < 2.5) d = d * 0.6 + 0.25;
-  vec3 c = s.tint * (SUN * d * lit * mix(0.6, 1.0, s.open) + from_above(s.n) * s.open) + s.glow;
+  vec3 c = s.tint * (direct_at(at + eye.xyz) * d * lit * mix(0.6, 1.0, s.open) + from_above(s.n) * s.open) + s.glow;
   #if !defined(FAR) && !defined(CAR)
   // Contact patches and dipped light on the gravel are visible in
   // both mirrors. The tiny reflected road uses one lobe per lamp pair.
@@ -851,7 +1188,7 @@ void main() {
   #endif
   float far_off = length(at);
   float through = haze(normalize(at), far_off);
-  c = mix(textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8, c, through);
+  c = mix(diffuse_sky() * textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8, c, through);
   light = vec4(min(c, vec3(60.0)), 1.0);
   #else
   // Glittering normals make noise, so what the eye cannot resolve becomes roughness.

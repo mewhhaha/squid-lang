@@ -938,47 +938,6 @@ fn tagCode(value: Tag) -> u32 {
         instance_version => { return 27; },
     }
 }
-fn tagFromCode(code: u32) -> Tag, Error {
-    match code {
-        28 => { return Tag.unsigned8, Error.none; },
-        29 => { return Tag.signed32, Error.none; },
-        30 => { return Tag.unsigned64, Error.none; },
-        31 => { return Tag.signed64, Error.none; },
-        32 => { return Tag.floating64, Error.none; },
-        33 => { return Tag.signed8, Error.none; },
-        34 => { return Tag.unsigned16, Error.none; },
-        35 => { return Tag.signed16, Error.none; },
-        0 => { return Tag.absent, Error.none; },
-        1 => { return Tag.unit, Error.none; },
-        2 => { return Tag.boolean, Error.none; },
-        3 => { return Tag.unsigned32, Error.none; },
-        4 => { return Tag.floating32, Error.none; },
-        5 => { return Tag.never, Error.none; },
-        6 => { return Tag.variable, Error.none; },
-        7 => { return Tag.function, Error.none; },
-        8 => { return Tag.product, Error.none; },
-        9 => { return Tag.record, Error.none; },
-        10 => { return Tag.nominal, Error.none; },
-        11 => { return Tag.array, Error.none; },
-        12 => { return Tag.list, Error.none; },
-        13 => { return Tag.cursor, Error.none; },
-        14 => { return Tag.type_constructor, Error.none; },
-        15 => { return Tag.resolver, Error.none; },
-        16 => { return Tag.provider, Error.none; },
-        17 => { return Tag.state_provider, Error.none; },
-        18 => { return Tag.projection, Error.none; },
-        19 => { return Tag.scoped, Error.none; },
-        20 => { return Tag.instance_selection, Error.none; },
-        21 => { return Tag.erased_proof, Error.none; },
-        22 => { return Tag.forall, Error.none; },
-        23 => { return Tag.existential, Error.none; },
-        24 => { return Tag.bound, Error.none; },
-        25 => { return Tag.rigid, Error.none; },
-        26 => { return Tag.usage, Error.none; },
-        27 => { return Tag.instance_version, Error.none; },
-        _ => { return Tag.absent, Error.type_mismatch; },
-    }
-}
 
 fn operatorCode(value: Operator) -> u32 {
     match value {
@@ -3845,8 +3804,6 @@ fn initPooled(options:Options=Options{..})->Store,Error {if next_owner_generatio
 fn init()->Store,Error {return initPooled();}
 fn initWithOptions(options:Options)->Store,Error {return initPooled(options);}
 fn deinit(self_:Store&) {if self_.lease==0 {return;}assert(valid(self_));self_.nodes.deinit();self_.extra.deinit();self_.variables.deinit();self_.versions.deinit();self_.operations.deinit();self_.operation_links.deinit();self_.occurs_seen.deinit();self_.closed_row_index.deinit();self_.closed_operation_index.deinit();self_.variable_views.deinit();self_.associated_equations.deinit();self_.projection_resolutions.deinit();self_.operation_chains.deinit();self_.effects.deinit();self_.resolved.deinit();self_.composites.deinit();let index=self_.lease-1;owner_states[index].live=false;owner_states.free(index);self_=Store{..};}
-fn withStore<C,F>(context:C&)->Error {let initialized,error=initPooled();if error!=Error.none {return error;}var store=initialized;let result=F(context,store);store.deinit();return result;}
-fn withStoreValue<C,R,F>(context:C&)->R,Error {let initialized,error=initPooled();if error!=Error.none {return default<R>(),error;}var store=initialized;let result,failure=F(context,store);store.deinit();return result,failure;}
 
 fn obligationKindName(kind:ObligationKind)->const u8[:] {match kind {
 arithmetic=>{return "arithmetic";},

@@ -1652,6 +1652,71 @@ recursive fn flushLazyUseBatch(self_:Builder&,pending:const u32[:],depth:i64)->u
  if rerr!=Error.none {return 0,rerr;}
  return self_.make(pending[0],core::Node{tag:core::Tag.use_batch,ty:types::unit,a:range.start,b:range.len, ..});
 }
+// A scalar expression may be crossed only if it cannot trap, call user
+// code or read the producer we want to delay. Charge the whole search to
+// one small budget, including constants and both sides of each operation.
+recursive fn independentScalar(self_:const Builder&,id:u32,producer:u32,budget:i64&)->bool {
+ if id==0 || budget==0 {return false;}
+ budget-=1;
+ let n=self_.tables.nodes[id];
+ if !types::isNumericId(n.ty) && n.ty!=types::boolean {return false;}
+ match n.tag {
+  constant=>{return true;},
+  reference=>{
+   let ref=self_.tables.references[n.a];
+   if ref.unit!=0 || ref.binding==0 || ref.binding==producer {return false;}
+   let kind=self_.tables.bindings[ref.binding].kind;
+   return kind==iface::Kind.local || kind==iface::Kind.parameter;
+  },
+  scalar=>{
+   return core::isSafeNonTrappingOp(n.op) && independentScalar(self_,n.a,producer,budget)
+       && (n.b==0 || independentScalar(self_,n.b,producer,budget));
+  },
+  _=>{return false;},
+ }
+}
+
+// Place a scalar let just before a consumer's left operand. The Wasm
+// emitter can then leave a single-use result on the stack. Work backwards
+// so chains move together. Only rotate let IDs within the same suite:
+// strict use lowers to bind too, so its source tag matters here.
+fn scheduleLets(self_:const Builder&,syntax:const u32[:],ids:u32[:]) {
+ var at=ids.len;
+ while at>2 {
+  at-=1;
+  let consumer=self_.tables.nodes[ids[at]];
+  var rhs:u32=0;
+  if consumer.tag==core::Tag.return_ {rhs=consumer.a;}
+  else if consumer.tag==core::Tag.bind && self_.source.tree.node(syntax[at]).tag==ast::tag_let_stmt {rhs=consumer.b;}
+  else {continue;}
+  var budget:i64=24;
+  var left=self_.tables.nodes[rhs];
+  if left.tag!=core::Tag.scalar {continue;}
+  while left.tag==core::Tag.scalar && budget>0 {
+   left=self_.tables.nodes[left.a];
+   budget-=1;
+  }
+  if left.tag!=core::Tag.reference {continue;}
+  let ref=self_.tables.references[left.a];
+  if ref.unit!=0 || ref.binding==0 {continue;}
+  let producer=self_.tables.bindings[ref.binding];
+  if producer.kind!=iface::Kind.local || producer.initializer==0 ||
+     self_.tables.nodes[producer.initializer].tag!=core::Tag.scalar {continue;}
+  var pos=at;
+  while pos>0 {
+   pos-=1;
+   let id=ids[pos];
+   let candidate=self_.tables.nodes[id];
+   if candidate.tag!=core::Tag.bind || self_.source.tree.node(syntax[pos]).tag!=ast::tag_let_stmt {break;}
+   if candidate.a==ref.binding && pos+1==at {break;}
+   if !independentScalar(self_,candidate.b,ref.binding,budget) {break;}
+   if candidate.a!=ref.binding {continue;}
+   for j in pos..at-1 {ids[j]=ids[j+1];}
+   ids[at-1]=id;
+   break;
+  }
+ }
+}
 recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool=false)->List,Error {
  let syntax_children=if include_adapter {self_.source.tree.blockChildren(source,true)} else {self_.source.tree.children(source)};
  let ast_walk_14_count=syntax_children.len;
@@ -1659,6 +1724,8 @@ recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool
  for idx in 0..ast_walk_14_count {
   if self_.source.tree.node(syntax_children[idx]).tag==ast::tag_lazy_use_stmt { has_lazy=true; break; }
  }
+ // Deferred batches have their own placement rules and no longer have
+ // a one-to-one syntax-to-statement mapping. Keep their order intact.
  if !has_lazy {
   if ast_walk_14_count<=16 {
    var small_kids:u32[16]=[0;16];
@@ -1667,10 +1734,12 @@ recursive fn statements(self_:Builder&,source:u32,depth:i64,include_adapter:bool
     let value,error=self_.statement(child,depth+1);if error!=Error.none {return List{..},error;}
     small_kids[idx]=value;
    }
+   scheduleLets(self_,syntax_children,small_kids[..ast_walk_14_count]);
    return self_.save(small_kids[..ast_walk_14_count]);
   }
   var children=WordBuffer{..};
   for ast_walk_14_index in 0..ast_walk_14_count {let child=syntax_children[ast_walk_14_index];let value,error=self_.statement(child,depth+1);if error!=Error.none {builder::deinit(children);return List{..},error;}let error=builder::append(children,value);if error!=Error.none {builder::deinit(children);return List{..},error;}}
+  scheduleLets(self_,syntax_children,children.items);
   let result,error=self_.save(children.items);builder::deinit(children);return result,error;
  }
  var children=WordBuffer{..};
@@ -2944,6 +3013,21 @@ fn findRecordFieldSlot(self_:const Builder&,rec:types::Node,sym:u32)->u32 {
  }
  return 0xffffffff;
 }
+fn resolveLoweredInvariantTerm(self_: const Builder&, rec: types::Node, term: ast::InvariantTerm) -> bool, u32, u32, bool {
+ if term.field == 0 { return true, 0xffffffff, term.const_val, false; }
+ let slot = self_.findRecordFieldSlot(rec, term.field);
+ if slot != 0xffffffff { return true, slot, 0, term.is_len; }
+ if term.node_id != 0 && (term.node_id as i64) < self_.source.checked.expr_types.len {
+  let ety = self_.source.checked.expr_types[term.node_id];
+  if ety != 0 {
+   let single = storage::intDomainSingleton(self_.source.checked.types, self_.source.checked.types.head(ety, 0));
+   if single.present && single.value <= 0xffffffff {
+    return true, 0xffffffff, single.value as u32, false;
+   }
+  }
+ }
+ return false, 0xffffffff, 0, false;
+}
 fn lowerInvariantAttr(self_:Builder&,nominal_ordinal:i64,ctor_tag:u32,attr_id:ast::Id) {
  let nom=self_.tables.nominals[nominal_ordinal];
  if ctor_tag>=nom.constructors.len { return; }
@@ -2960,36 +3044,35 @@ fn lowerInvariantAttr(self_:Builder&,nominal_ordinal:i64,ctor_tag:u32,attr_id:as
  if !ast::collectInvariantAtoms(self_.source.tree,self_.source.names,arg_expr,atoms[..],atom_len,0) { return; }
  for i in 0..atom_len {
   let atom=atoms[i];
-  var lhs_slot:u32=0xffffffff;
-  if atom.lhs.field!=0 {
-   lhs_slot=self_.findRecordFieldSlot(rec,atom.lhs.field);
-   if lhs_slot==0xffffffff { continue; }
-  }
-  var r1_slot:u32=0xffffffff;
-  if atom.rhs1.field!=0 {
-   r1_slot=self_.findRecordFieldSlot(rec,atom.rhs1.field);
-   if r1_slot==0xffffffff { continue; }
-  }
-  var r2_slot:u32=0xffffffff;
-  if atom.rhs2.field!=0 {
-   r2_slot=self_.findRecordFieldSlot(rec,atom.rhs2.field);
-   if r2_slot==0xffffffff { continue; }
+  let lok, lhs_slot, lhs_const, lhs_is_len = self_.resolveLoweredInvariantTerm(rec, atom.lhs);
+  if !lok { continue; }
+  let r1ok, r1_slot, r1_const, r1_is_len = self_.resolveLoweredInvariantTerm(rec, atom.rhs1);
+  if !r1ok { continue; }
+  var r2_slot: u32 = 0xffffffff;
+  var r2_const: u32 = 0;
+  var r2_is_len = false;
+  if atom.rhs_op != 0 {
+   let r2ok, s2, c2, l2 = self_.resolveLoweredInvariantTerm(rec, atom.rhs2);
+   if !r2ok { continue; }
+   r2_slot = s2;
+   r2_const = c2;
+   r2_is_len = l2;
   }
   self_.tables.invariants.push(core::Invariant{
    nominal_index:nominal_ordinal as u32,
    ctor_tag:ctor_tag,
    lhs_slot:lhs_slot,
-   lhs_const:atom.lhs.const_val,
+   lhs_const:lhs_const,
    rhs1_slot:r1_slot,
-   rhs1_const:atom.rhs1.const_val,
+   rhs1_const:r1_const,
    rhs2_slot:r2_slot,
-   rhs2_const:atom.rhs2.const_val,
+   rhs2_const:r2_const,
    rhs2_shift:atom.rhs2_shift,
    cmp_op:atom.cmp_op,
    rhs_op:atom.rhs_op,
-   lhs_is_len:atom.lhs.is_len,
-   rhs1_is_len:atom.rhs1.is_len,
-   rhs2_is_len:atom.rhs2.is_len,
+   lhs_is_len:lhs_is_len,
+   rhs1_is_len:r1_is_len,
+   rhs2_is_len:r2_is_len,
   });
  }
 }

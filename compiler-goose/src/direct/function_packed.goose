@@ -1066,7 +1066,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         if mayFork(g, f) { recordBeforeWrite(g, f, w(g, container, 0), address, 0, step); }
         let werr = writeElement(g, f, address, 0, value, id);
         if werr != Error.none { return neverVal(), werr; }
-        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
         return container, Error.none;
     }
     if plan.mode == PACKED_SOA && f.append_slot != 0xffffffff && f.append_limit == 0xffffffff &&
@@ -1129,7 +1129,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         i32Const(g, 1);
         op(g, OP_i32_add);
         storeI32(g, rt::entry_length);
-        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
         return container, Error.none;
     }
     if plan.mode == PACKED_SOA {
@@ -1213,7 +1213,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
             lget(g, h_entry);
             lget(g, next_len);
             storeI32(g, rt::entry_length);
-            if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+            if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
             return container, Error.none;
         }
         for fi in 0..plan.soa_field_count {
@@ -1248,7 +1248,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         i32Const(g, 1);
         op(g, OP_i32_add);
         storeI32(g, rt::entry_length);
-        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
         return container, Error.none;
     }
     // PACKED_SPLIT_SUM
@@ -1312,7 +1312,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
         i32Const(g, 1);
         op(g, OP_i32_add);
         storeI32(g, rt::entry_length);
-        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
         return container, Error.none;
     }
     let tag_loc = local32(g, f);
@@ -1355,7 +1355,7 @@ fn emitPackedPushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32,
     i32Const(g, 1);
     op(g, OP_i32_add);
     storeI32(g, rt::entry_length);
-    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
     return container, Error.none;
 }
 
@@ -1418,7 +1418,7 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
         i32Const(g, step);
         callf(g, rt.pop);
         lset(g, address);
-        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
         return loadElement(g, f, address, 0, ty, id);
     }
     let h_entry, h_base, h_len = emitCheckPackedHeaderMutable(g, f, container);
@@ -1446,7 +1446,7 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
         lget(g, h_entry);
         lget(g, new_len);
         storeI32(g, rt::entry_length);
-        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
         return res, Error.none;
     }
     if plan.mode == PACKED_SOA {
@@ -1491,7 +1491,7 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
         lget(g, h_entry);
         lget(g, new_len);
         storeI32(g, rt::entry_length);
-        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
         return assembleSoaVal(g, f, plan, field_vals, id);
     }
     // PACKED_SPLIT_SUM
@@ -1559,7 +1559,7 @@ fn emitPackedPopVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32, sele
     }
     op(g, OP_unreachable_);
     close(g, f);
-    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
     return result, Error.none;
 }
 
@@ -1587,7 +1587,7 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
         lget(g, need);
         i32Const(g, step);
         callf(g, rt.reserve);
-        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
         return container, Error.none;
     }
     let _, h_base, h_len = emitCheckPackedHeaderMutable(g, f, container);
@@ -1609,7 +1609,7 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
         if !mayFork(g, f) {
             emitPackedBitpackedRefreshCache(g, f, h_base, false);
         }
-        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+        if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
         return container, Error.none;
     }
     if plan.mode == PACKED_SOA && !mayFork(g, f) {
@@ -1655,7 +1655,7 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
             callf(g, rt.reserve);
         }
     }
-    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedContainers(f); }
+    if selective { invalidateCheckedOwner(g, f, container); } else { invalidateCheckedArrayState(f); }
     return container, Error.none;
 }
 
@@ -1832,7 +1832,7 @@ fn emitFlatBulkExtend(g: Generator&, f: Fn&, dst: Val, src: Val, elem_ty: Ty, id
     lget(g, next_len);
     storeI32(g, rt::entry_length);
     close(g, f);
-    if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedContainers(f); }
+    if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedArrayState(f); }
     return dst, Error.none;
 }
 
@@ -1936,7 +1936,7 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
         lget(g, next_h_len);
         storeI32(g, rt::entry_length);
         close(g, f);
-        if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedContainers(f); }
+        if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedArrayState(f); }
         return dst, Error.none;
     }
 
@@ -2028,7 +2028,7 @@ fn emitPackedExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId,
         close(g, f);
         close(g, f);
     }
-    if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedContainers(f); }
+    if selective { invalidateCheckedOwner(g, f, dst); } else { invalidateCheckedArrayState(f); }
     return dst, Error.none;
 }
 

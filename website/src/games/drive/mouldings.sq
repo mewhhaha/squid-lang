@@ -1,0 +1,240 @@
+// Flexible bumpers, polished metal blades and body-side rubbing strips.
+// Form the return over a quarter circle with a slight bow across the
+// middle. Use the same path for the insert so it stays seated in a turn.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as coach from "./coach"
+import * as fleet from "./fleet"
+import * as shape from "./shape"
+import { Chassis } from "./fleet"
+import { Shape, Stuff, corner, stuff, triangle, weave } from "./shape"
+
+const rubber = stuff 0x141519 0.39 0.0 shape.plain 0.74
+const black = stuff 0x090b0e 0.46 0.0 shape.plain 0.62
+const chrome = stuff 0xd4d8df 0.19 0.94 shape.plain 0.91
+const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
+const red = stuff 0xc42219 0.31 0.08 shape.plain 0.82
+const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+
+type Bar is data = $Bar {
+  tips: Bool, half: F32, nose: F32, turn: F32, height: F32, sweep: F32, corner: F32,
+}
+
+func bend (car: Chassis) -> (sign: F32): Bar =>
+  let end = car.length * 0.5
+  let half = car.width * 0.5
+  let inset = if car.id == fleet.escort or car.id == fleet.trabant then 0.008 else 0.021
+  let classic = car.id == fleet.trabant or car.id == fleet.escort
+  let coupe = car.id == fleet.trueno
+  let tips = car.id == fleet.trabant
+  let height = case car.id of
+    0 => if sign > 0.0 then 0.439 else 0.457
+    2 => if sign > 0.0 then 0.431 else 0.398
+    4 => if sign > 0.0 then 0.419 else 0.457
+    5 => 0.407
+    3 => 0.363
+    _ => if sign > 0.0 then 0.443 else 0.388
+  let gap = end - car.wheelbase * 0.5 - car.radius - 0.091
+  let until = if classic then min gap 0.32 else if coupe then gap else min gap 0.427
+  return $Bar {
+    tips, half: half - inset, nose: end, height, turn: until,
+    sweep: if classic then 0.037 else 0.019,
+    corner: if classic then 0.106 else if coupe then 0.136 else 0.119,
+  }
+
+const centre = 24u32
+
+func path (bar: Bar) -> (n: U32) -> (sign: F32): (Vec3,Vec3) =>
+  let i = if n < centre then centre - n else n - centre
+  let side = if n < centre then -1.0 else 1.0
+  let distance = bar.half - bar.corner
+  if i < 8:
+    let k = U32.to_f32 i * 0.125
+    let x = k * side
+    let point = vec (x * distance) bar.height (sign * (bar.nose - bar.sweep * k * k))
+    return (point, (vec (bar.sweep * 2.0 * x / distance) 0.0 sign).normalized)
+  let r = bar.corner
+  let (s,c) = sin_cos (U32.to_f32 (min 12 (i - 8)) * 0.13089969)
+  let z = bar.nose - bar.sweep - r
+  let back = max 0.0 (U32.to_f32 i - 20.0) * 0.25
+  let tuck = back * back * 0.008
+  let normal = vec (side * s) 0.0 (sign * c)
+  let point = vec (side * (distance + s * r - tuck)) bar.height (sign * (z + c * r + back * (bar.nose - bar.turn - z)))
+  return (point,normal)
+
+// From the underside of the return round the strike face to the top
+// flange. Cap both ends. The same section at a smaller scale makes a
+// separate rubber insert or polished belt.
+func sweep (out: own Shape) -> (bar: Bar) -> (sign: F32) -> (lift: F32) -> (front: F32) -> (tall: F32) -> (depth: F32) -> (rad: F32) -> (coat: Stuff): Shape =>
+  let begin = out.count
+  let last = centre * 2
+  for i in 0..last + 1:
+    let (a,n) = path bar i sign
+    let at = a + up * lift + n * front
+    let h = up * tall
+    let tight = (up + n) * rad
+    let broad = (up - n) * rad
+    let made = if bar.tips and (i < 16 or i > last - 16) then rubber else coat
+    out := corner self (at - h - n * depth) (up * (-1.0)) 0.0 0.0 made
+    out := corner self (at - h - n * rad) (n * 0.17 - up) 0.0 0.0 made
+    out := corner self (at - h + (broad - n * rad * 0.05) * 0.28) (n - up) 0.0 0.0 made
+    out := corner self (at - h + up * rad) (n - up * 0.09) 0.0 0.0 made
+    out := corner self (at + h - up * rad) (n + up * 0.09) 0.0 0.0 made
+    out := corner self (at + h - tight * 0.28) (n + up) 0.0 0.0 made
+    out := corner self (at + h - n * rad) (n * 0.17 + up) 0.0 0.0 made
+    out := corner self (at + h - n * depth) up 0.0 0.0 made
+    if i == 0 or i == last:
+      let k = begin + i * 8
+      let reverse = (i == last) == (sign > 0.0)
+      for j in 1u32..7u32:
+        out := if reverse then triangle self k (k+j+1) (k+j) else triangle self k (k+j) (k+j+1)
+  return weave out begin (last + 1) 8 (sign > 0.0)
+
+pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32): Shape =>
+  let bar = bend car sign
+  let classic = car.id == fleet.escort or car.id == fleet.trabant
+  let coupe = car.id == fleet.trueno
+  if bar.tips:
+    return sweep out bar sign 0.0 0.0 0.048 0.083 0.016 enamel
+  if classic:
+    out := sweep self bar sign 0.0 0.0 0.040 0.071 0.016 chrome
+    for side in #[-1.0,1.0]:
+      let at = vec (side * (bar.half - 0.193)) bar.height (sign * (bar.nose - 0.026))
+      out := shape.rounded self at 0.037 0.078 0.051 0.023 chrome
+      out := shape.rounded self (at + vec 0.0 0.0 (sign * 0.041)) 0.023 0.069 0.018 0.013 black
+    return out
+  if coupe:
+    out := sweep self bar sign 0.0 0.0 0.096 0.084 0.021 rubber
+    out := sweep self bar sign 0.064 0.009 0.019 0.031 0.010 black
+    out := sweep self bar sign 0.018 0.002 0.028 0.013 0.005 enamel
+    return sweep out bar sign (-0.065) 0.002 0.007 0.012 0.005 black
+  if car.id == fleet.golf:
+    out := sweep self bar sign 0.0 0.0 0.073 0.079 0.013 rubber
+    out := sweep self bar sign (-0.011) 0.004 0.046 0.014 0.007 black
+    return sweep out bar sign 0.045 0.003 0.005 0.012 0.003 red
+  if car.id == fleet.peugeot:
+    out := sweep self bar sign 0.0 0.0 0.062 0.078 0.015 rubber
+    out := sweep self bar sign 0.0 0.004 0.013 0.021 0.004 black
+    return sweep out bar sign 0.0 0.008 0.0065 0.011 0.003 red
+  // A steel blade behind an inset rubber strip on the early E30.
+  out := sweep self bar sign 0.0 0.0 0.063 0.081 0.012 chrome
+  out := sweep self bar sign (-0.008) 0.003 0.045 0.023 0.007 black
+  return sweep out bar sign (-0.008) 0.006 0.031 0.017 0.005 rubber
+
+// Follow the pressings in both directions. Each door has its own rail
+// with rounded ends short of the shut lines. The GTIs carry a second,
+// narrower strip of coloured vinyl let into the black guard.
+func rail (out: own Shape) -> (car: Chassis) -> (way: F32) -> (a: F32) -> (b: F32) -> (tall: F32) -> (depth: F32) -> (centre: F32) -> (lean: F32) -> (made: Stuff): Shape =>
+  let begin = out.count
+  let side = vec way 0.0 0.0
+  let steps = 18u32
+  for i in 0..steps + 1:
+    let k = clamp 0.0 1.0 ((U32.to_f32 i - 1.0) / 16.0)
+    let at = i == 0 or i == steps
+    let z = if i == 0 then a else if i == steps then b else lerp (a + 0.009) (b - 0.009) k
+    let y = centre + z * lean
+    let edge = (func (t: F32) -> (amount: F32): Vec3 =>
+      let h = y + t * tall * (if at then 0.82 else 1.0)
+      let raised = if at then -0.003 else depth * amount
+      return vec (way * (coach.across car h z + raised)) h z)
+    let n = if at then side + vec 0.0 0.0 (if i == 0 then -1.0 else 1.0) else side
+    out := corner self (edge (-1.0) (-0.38)) (n - up * 2.1) 0.0 0.0 made
+    out := corner self (edge (-0.84) 0.76) (n - up * 0.62) 0.0 0.0 made
+    out := corner self (edge (-0.67) 1.0) (n - up * 0.07) 0.0 0.0 made
+    out := corner self (edge 0.67 1.0) (n + up * 0.07) 0.0 0.0 made
+    out := corner self (edge 0.84 0.76) (n + up * 0.62) 0.0 0.0 made
+    out := corner self (edge 1.0 (-0.38)) (n + up * 2.1) 0.0 0.0 made
+  return weave out begin (steps + 1) 6 (way < 0.0)
+
+pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -> (hinge: F32): Shape =>
+  if car.id == fleet.escort or car.id == fleet.trabant: return out
+  let coupe = car.id == fleet.trueno
+  let gti = car.id == fleet.peugeot or car.id == fleet.golf
+  let saloon = car.id == fleet.bmw
+  let inside = car.wheelbase * 0.5 - car.radius - 0.057
+  let centre = if coupe then 0.509 else if car.id == fleet.peugeot then 0.438 else 0.456
+  let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.012 else if saloon then -0.006 else 0.014
+  let left = 0.0 - inside
+  let right = inside
+  let h = hinge - 0.046
+  let foot = shut + 0.007
+  for i in 0u32..3u32:
+    let a = if i == 0 then left else if i == 1 then foot + 0.004 else h + 0.004
+    let b = if i == 0 then foot - 0.004 else if i == 1 then h - 0.004 else right
+    if a + 0.018 < b:
+      let r = if gti then 0.037 else if coupe then 0.019 else 0.027
+      out := rail self car way a b r 0.012 centre lean rubber
+      if gti:
+        out := rail self car way a b 0.008 0.014 centre lean red
+      if saloon:
+        out := rail self car way a b 0.006 0.015 (centre + 0.012) lean chrome
+      if coupe:
+        out := rail self car way a b 0.013 0.007 (centre - 0.037) lean enamel
+  return out
+
+// Local frame of the lamp. The amber corners at the front of the
+// 205 lean with the main beam and narrow towards the bonnet.
+pub type Turn is data = $Turn {
+  pivot: Vec3, outwards: Vec3, rise: Vec3, front: Vec3, radius: F32, flare: F32,
+}
+
+pub func rear_corner (pivot: Vec3) -> (way: F32) -> (radius: F32): Turn =>
+  return $Turn { pivot, outwards: vec way 0.0 0.0, rise: up, front: vec 0.0 0.0 (-1.0), radius, flare: 0.0 }
+
+// The red and amber prisms continue around the corner as one moulding.
+// Each horizontal section has its own rolled edge and dark separator.
+pub func lens (out: own Shape) -> (bend: Turn) -> (over: F32) -> (dark: Bool) -> (half: F32) -> (depth: F32) -> (made: Stuff): Shape =>
+  let first = out.count
+  let y = bend.rise
+  let reverse = (bend.outwards.cross y).dot bend.front > 0.0
+  let bevel = if dark then 0.009 else 0.003
+  let recess = if dark then min 0.064 (bend.radius * 0.77) else 0.012
+  for i in 0u32..18u32:
+    let k = U32.to_f32 (min 16 i)
+    let (a,b) = sin_cos (k * 0.09817477)
+    let radial = bend.outwards * a + bend.front * b
+    let tilt = if i == 17 then bend.flare else if i == 16 then 0.5 * bend.flare else 0.0
+    let facing = radial + bend.front * tilt
+    let n = facing - y * ((facing.dot y) / (y.dot y))
+    let reach = bend.outwards * bend.flare - bend.front
+    let point = bend.pivot + reach * (if i == 17 then over else 0.0) + radial * (bend.radius + depth)
+    let u = U32.to_f32 i / 17.0
+    out := corner self (point - n * recess - y * half) (y * (-1.0)) u 0.0 made
+    out := corner self (point - n * bevel - y * half) (n - y) u 0.0 made
+    out := corner self (point - y * (half - bevel)) (n - y * 0.11) u 0.07 made
+    out := corner self (point + y * (half - bevel)) (n + y * 0.11) u 0.93 made
+    out := corner self (point - n * bevel + y * half) (n + y) u 1.0 made
+    out := corner self (point - n * recess + y * half) y u 1.0 made
+  out := weave self first 18 6 reverse
+  let a = first + 17 * 6
+  for i in 1u32..5u32:
+    out := if not reverse then shape.triangle self a (a + i + 1) (a + i) else shape.triangle self a (a + i) (a + i + 1)
+  return out
+
+// A doubled recovery strap loops below a steel clevis. Its anchor
+// follows the bumper on the higher saloons and on the low hatches.
+pub func tow (out: own Shape) -> (car: Chassis): Shape =>
+  let bar = bend car (-1.0)
+  let level = bar.height - (if car.id == fleet.trueno then 0.121 else 0.075)
+  let p = vec (if car.id == fleet.peugeot then -0.544 else -0.363) level (0.014 - bar.nose)
+  let x = vec 1.0 0.0 0.0
+  let z = vec 0.0 0.0 1.0
+  let grip = stuff 0x585956 0.45 0.71 shape.plain 0.77
+  let red = stuff 0xc92214 0.66 0.0 shape.plain 0.72
+  out := shape.rounded self (p + up * 0.031) 0.033 0.049 0.027 0.008 grip
+  out := shape.rod self (p - z * 0.039) (p + z * 0.031) 0.012 0.012 10 chrome
+  out := shape.rod self (p - z * 0.039) (p - z * 0.041) 0.012 0.0 6 grip
+  let start = out.count
+  let mid = p - up * 0.134 - z * 0.033
+  for i in 0u32..15u32:
+    let whole = i == 0 or i == 14
+    let a = (U32.to_f32 i - 7.0) * 0.261799388
+    let (s,c) = sin_cos a
+    let n = if whole then z * (if i == 0 then -1.0 else 1.0) else z * s - up * c
+    let at = if whole then p + n * 0.008 - z * 0.024 else mid + n * 0.023
+    for j in 0u32..5u32:
+      let side = if j == 0 or j >= 3 then -1.0 else 1.0
+      let inside = if j >= 2 and j <= 3 then -1.0 else 1.0
+      let normal = n * inside + x * (side * 0.35)
+      out := corner self (at + n * (inside * 0.002) + x * (side * 0.023)) normal side inside red
+  return weave out start 15 5 false

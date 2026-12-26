@@ -56,8 +56,64 @@ func gantry (out: own shape.Shape) -> (road: circuit.Circuit) -> (hills: land.La
     out := rod self (at - f.ahead * 0.14) (at - f.ahead * 0.18) 0.202 0.0 24 lens
   return out
 
+// The two tripod work lights by scrutineering. Place both the
+// physical reflectors and the shadow viewpoints from the same poles.
+func pole (road: circuit.Circuit) -> (hills: land.Land) -> (key: Bool): Vec3 =>
+  let along = if key then 110.2 else 98.72
+  let offset = if key then -6.68 else 6.78
+  return land.ground road hills along offset
+
+func head (foot: Vec3) -> (key: Bool): Vec3 =>
+  return foot + up * (if key then 3.39 else 3.02)
+
+func aiming (road: circuit.Circuit) -> (hills: land.Land): Vec3 =>
+  return land.ground road hills 104.0 0.0 + up * 0.52
+
+pub func work_lights (road: circuit.Circuit) -> (hills: land.Land): #[F32] =>
+  let a = head (pole road hills true) true
+  let b = head (pole road hills false) false
+  let p = aiming road hills
+  return #[a.x, a.y, a.z, 143.0, b.x, b.y, b.z, 91.0, p.x, p.y, p.z, 1.0]
+
+func flood (out: own shape.Shape) -> (road: circuit.Circuit) -> (hills: land.Land) -> (key: Bool): shape.Shape =>
+  let foot = pole road hills key
+  let origin = head foot key
+  let forward = (aiming road hills - origin).normalized
+  let across = (up.cross forward).normalized
+  let vertical = forward.cross across
+  let lower = across.cross up
+  let trim = stuff 0x151719 0.35 0.5 shape.plain 0.8
+  let paint = stuff 0xe9a31d 0.24 0.2 shape.plain 0.9
+  let zinc = stuff 0xb4b5ac 0.26 0.85 shape.plain 0.9
+  for i in 0u32..3u32:
+    let phase = U32.to_f32 i * 2.0944
+    let to = foot + (lower * (cos phase) + across * (sin phase)) * 0.69 - up * 0.11
+    let top = foot + up * 0.93
+    out := rod self to top 0.025 0.024 8 paint
+    out := rod self (foot + up * 0.28) (to * 0.68 + top * 0.32) 0.010 0.010 6 trim
+  out := rod self (foot + up * 0.16) (foot + up * 1.69) 0.044 0.038 12 trim
+  out := rod self (foot + up * 1.69) (origin - up * 0.25) 0.027 0.027 10 zinc
+  for height in #[0.9, 1.59]:
+    out := rod self (foot + up * height) (foot + up * (height + 0.12)) 0.060 0.060 10 paint
+  out := box self (origin - up * 0.26) (across * 0.62) (up * 0.026) (lower * 0.026) trim
+  let tint = if key then 0xffe6bc else 0xd2ebff
+  let light = stuff tint 0.10 0.0 shape.lamp 1.0
+  for sign in #[-1.0, 1.0]:
+    let middle = origin + across * (sign * 0.332)
+    for way in #[-1.0, 1.0]:
+      out := box self (middle + across * (way * 0.274) - up * 0.104) (across * 0.009) (up * 0.15) (lower * 0.026) trim
+    out := shape.oriented self middle across vertical 0.264 0.164 0.084 0.032 0.0 3 paint
+    out := shape.oriented self (middle + forward * 0.085) across vertical 0.25 0.15 0.025 0.028 0.0 3 trim
+    out := box self (middle + forward * 0.106) (across * 0.224) (vertical * 0.128) (forward * 0.011) light
+    for v in #[-0.09, -0.03, 0.03, 0.09]:
+      let at = middle + vertical * v
+      out := box self (at + forward * 0.133) (across * 0.242) (vertical * 0.003) (forward * 0.004) zinc
+      out := box self (at - forward * 0.094) (across * 0.214) (vertical * 0.013) (forward * 0.014) trim
+  return out
 pub func all (road: circuit.Circuit) -> (hills: land.Land): shape.Shape =>
   let out = gantry (shape.blank ()) road hills
+  out := flood self road hills true
+  out := flood self road hills false
   let backing = stuff 0x101213 0.61 0.18 shape.plain 0.75
   let yellow = stuff 0xffb92d 0.35 0.0 shape.lamp 0.045
   for i in 0..road.count / 5:

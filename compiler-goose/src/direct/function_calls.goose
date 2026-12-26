@@ -1173,6 +1173,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.inline_operation_frame = saved_frame;
     f.lexical_len = saved_lexical;
     var final_err = b_err;
+    let no_early_exit = s.slots[slot].deliver_count == 0;
     if final_err == Error.none && stream && body_val.ty == after_ty && !s.slots[slot].present {
         forwardFactoryResult(g, f, slot, exit, first_closure, body_val);
     } else if final_err == Error.none {
@@ -1186,6 +1187,9 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
             knownMutable(g, f, s.slots[slot].last_src) {
             recordMutable(g, f, s.slots[slot].value);
         }
+    }
+    if final_err == Error.none && no_early_exit && body_val.ty != wasmty::never {
+        promoteCheckedFacts(f, exit);
     }
     close(g, f);
     if final_err == Error.none {
@@ -1478,6 +1482,7 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
             forwarded = true;
         }
     }
+    let no_early_exit_n = s.slots[slot].deliver_count == 0;
     if final_err == Error.none && !forwarded {
         let derr = deliver(g, f, body_val, slot, body_root);
         if derr == Error.unsupported { g.recordFailure(g.units[target.unit - 1], body_root); }
@@ -1489,6 +1494,9 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
             knownMutable(g, f, s.slots[slot].last_src) {
             recordMutable(g, f, s.slots[slot].value);
         }
+    }
+    if final_err == Error.none && no_early_exit_n && body_val.ty != wasmty::never {
+        promoteCheckedFacts(f, exit);
     }
     close(g, f);
     if final_err == Error.none {
@@ -1552,6 +1560,13 @@ fn primitiveFunction(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 // A global array constant: one persistent owner per instance, initialized on
 // first use.
 fn pool(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, id: u32) -> Val, Error {
+    if tagOf(g, ty) == wasmty::Tag.array {
+        let cached = findCheckedPool(f, target.unit, target.binding, ty);
+        if cached >= 0 {
+            let cp = f.checked_pools[cached];
+            return valOf2(g, ty, cp.slot, cp.generation), Error.none;
+        }
+    }
     let key = InstanceKey { emit::InstanceKind.pool, target.unit, target.binding, ty, 0, 0 };
     var instance, present = g.find(key);
     if !present {
@@ -1573,7 +1588,11 @@ fn pool(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, id: u32) -> Val, Erro
         }
     }
     callf(g, g.s.instances[instance].function);
-    return pop(g, f, ty, id);
+    let popped, perr = pop(g, f, ty, id);
+    if perr == Error.none && tagOf(g, ty) == wasmty::Tag.array && popped.len == 2 {
+        recordCheckedPool(f, target.unit, target.binding, ty, w(g, popped, 0), w(g, popped, 1));
+    }
+    return popped, perr;
 }
 // Emit a memoized helper `persist_rec(old_ptr: i32) -> new_ptr: i32` that copies a
 // recursive nominal node into the persistent bump region and recursively persists
@@ -4026,6 +4045,26 @@ recursive fn startsWithViewRead(g: Generator&, m: const Module&, id: u32, param:
     }
 }
 
+// A saturated three-argument visitor avoids two intermediate closures.
+// Reserve extra contexts only for small consumers and forwarding helpers
+// with one known function. This never changes the dynamic dispatch limit.
+fn smallVisitorContext(g: Generator&, m: const Module&, body: const core::Body&, direct: Vals, spec: const emit::CallSpec&) -> bool {
+    if spec.len != 1 || spec.constants_len != 0 || spec.handlers_len != 0 ||
+        spec.effect_vars_len != 0 || spec.host_ro_mask != 0 || spec.guest_view_mask != 0 ||
+        body.scheme.variables.len != 0 || body.scheme.obligations.len != 0 { return false; }
+    let slot = spec.slots[0];
+    if slot.kind != 1 || slot.cap_count != 0 || slot.word_off != 0 || !g.hasUnit(slot.unit) { return false; }
+    let arg = g.s.vals[direct.start + (slot.param_idx as i64)];
+    if arg.len != 2 || arg.ty != slot.full_ty || tagOf(g, arg.ty) != wasmty::Tag.function { return false; }
+    let vm .= g.units[slot.unit - 1];
+    let visitor .= vm.body(slot.id);
+    if !visitor || !visitor.is_function || vm.bodyParameters(visitor).len < 3 ||
+        (vm.binding(slot.id).capability_parameters.own & 1) == 0 { return false; }
+    var nodes: i64 = 0;
+    countAstNodesBounded(m, body.root, nodes, 257);
+    return nodes <= 256;
+}
+
 recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, callee: Ty, result: Ty, id: u32, elide_nan: bool = false, elide_narrow: bool = false) -> Val, Error {
     let tm .= g.units[target.unit - 1];
     let body .= tm.body(target.binding);
@@ -4232,8 +4271,8 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 for at in 0..(direct.len as i64) {
                     let arg_v = g.s.vals[direct.start + at];
                     if tagOf(g, arg_v.ty) == wasmty::Tag.array &&
-                        (findWorkerR(f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0 ||
-                         findWorkerM(f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0) {
+                        (findWorkerR(g, f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0 ||
+                         findWorkerM(g, f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0) {
                         has_worker_arr_arg = true;
                         break;
                     }
@@ -4346,6 +4385,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         (call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0);
                     if call_spec.constants_len > 0 { limit = 4; }
                     else if !view_only && body_nodes > 1024 { limit = 2; }
+                    else if !reused_inst && smallVisitorContext(g, tm, body, direct, call_spec) { limit = 24; }
                 }
                 if !reused_inst && g.s.parallel_readonly {
                     for ci in 0..(call_spec.constants_len as i64) { useConstU32(constants[ci]); }
@@ -5684,6 +5724,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.pending_dest_used = false;
     f.defer_f32_nan = saved_defer_nan;
     var final_err = b_err;
+    let no_early_exit_c = !use_flat_sum && s.slots[slot].deliver_count == 0;
     if final_err == Error.none {
         if factory != 0 && body_val.ty == after {
             forwardFactoryResult(g, f, slot, exit, first_closure, body_val);
@@ -5716,6 +5757,9 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             knownMutable(g, f, s.slots[slot].last_src) {
             recordMutable(g, f, s.slots[slot].value);
         }
+    }
+    if final_err == Error.none && no_early_exit_c && body_val.ty != wasmty::never {
+        promoteCheckedFacts(f, exit);
     }
     close(g, f);
     var final_flat_sum = f.active_flat_sum;
@@ -5945,13 +5989,13 @@ fn propagateArrayFacts(g: const Generator&, f: Fn&, src: Val, dst: Val) {
     if cg >= 0 {
         recordCheckedGrow(f, d0, d1, f.checked_grows[cg].entry);
     }
-    let wr = findWorkerR(f, s0, s1);
+    let wr = findWorkerR(g, f, s0, s1);
     if wr >= 0 {
-        recordWorkerR(f, d0, d1, f.worker_r[wr].base, f.worker_r[wr].length);
+        recordWorkerR(g, f, d0, d1, g.s.worker_facts[wr].base, g.s.worker_facts[wr].length);
     }
-    let wm = findWorkerM(f, s0, s1);
+    let wm = findWorkerM(g, f, s0, s1);
     if wm >= 0 {
-        recordWorkerM(f, d0, d1, f.worker_m[wm].entry);
+        recordWorkerM(g, f, d0, d1, g.s.worker_facts[wm].entry);
     }
 }
 
@@ -6269,7 +6313,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 let holds, herr = g.contentsHoldMemory(pushed.ty);
                 if herr != Error.none { return neverVal(), false, herr; }
                 if holds { return neverVal(), false, Error.none; }
-                let value, error = emitStoragePushVal(g, f, g.s.vals[forwarded.start], pushed, id);
+                let value, error = emitStoragePushVal(g, f, g.s.vals[forwarded.start], pushed, id, false);
                 return value, true, error;
             },
             truncate => {
@@ -6281,7 +6325,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 lget(g, w(g, container, 1));
                 lget(g, count);
                 callf(g, g.runtime_().truncate);
-                invalidateCheckedContainers(f);
+                invalidateCheckedArrayState(f);
                 return container, true, Error.none;
             },
             copy => {

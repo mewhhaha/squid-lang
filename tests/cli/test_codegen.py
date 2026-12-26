@@ -46,6 +46,51 @@ class Codegen(unittest.TestCase):
         self.assertEqual(cli("run", module, "stored", "0"), "3")
         self.assertEqual(cli("run", module, "stored", "7"), "5")
 
+    def test_let_order(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/let_order", "--no-cache")
+        # A separated producer now feeds its consumer on the operand stack.
+        chain = named_body(wat, "chain")
+        self.assertEqual(chain, named_body(wat, "adjacent"))
+        self.assertEqual(chain.count("local.set"), 1)
+        self.assertRegex(named_body(wat, "nested"), r"i32\.add\s+local\.get \d+\s+i32\.add")
+        for name in ("ordered", "strict_first", "versions"):
+            body = named_body(wat, name)
+            self.assertLess(body.index("i32.add"), body.index("i32.mul"))
+            self.assertEqual(cli("run", module, name, "1"), "2")
+        for name, first, second in [("divide", "i32.add", "i32.div_u"),
+                                    ("trap_first", "i32.div_u", "i32.add")]:
+            body = named_body(wat, name)
+            self.assertLess(body.index(first), body.index(second))
+            cli("run", module, name, "0", status=3)
+            self.assertEqual(cli("run", module, name, "3"), "14")
+        for n in (0, 1, 7, 99):
+            for name, result in [("chain", (n + 4) * 11 - n * 3),
+                                 ("nested", (n + 4 + n * 3) * n * 7),
+                                 ("shared", n + 4 + n * (n + 7))]:
+                self.assertEqual(cli("run", module, name, str(n)), str(result))
+
+    def test_let_order_in_long_suites(self):
+        # Exercise the pooled statement buffer. The distant input must
+        # survive a search that runs out of budget before reaching it.
+        source = self.work / "wide.sq"
+        rows = ["io run (n: U32): U32 =>", "  let first = n + 4"]
+        previous = "n"
+        for i in range(32):
+            rows.extend([f"  let a{i} = {previous} + 4", f"  let b{i} = n * 3",
+                         f"  let c{i} = a{i} * 11", f"  let next{i} = c{i} - b{i}"])
+            previous = f"next{i}"
+        rows.append(f"  return first + {previous}")
+        source.write_text("\n".join(rows) + "\n")
+        module, wat = self.build(str(source.with_suffix("")), "--no-cache")
+        body = named_body(wat, "run")
+        # Forward at least half the pairs without pinning the search budget.
+        self.assertGreaterEqual(len(re.findall(r"i32\.add\s+i32\.const 11\s+i32\.mul", body)), 16)
+        for n in (0, 3, 37):
+            value = n
+            for _ in range(32):
+                value = ((value + 4) * 11 - n * 3) & 0xffffffff
+            self.assertEqual(cli("run", module, "run", str(n)), str((n + 4 + value) & 0xffffffff))
+
     def test_owner_with_result_snapshots(self):
         module, _ = self.build("../../compiler-goose/tests/fixtures/result_snapshot", "--no-cache")
         # Mutating the returned owner changes neither the scalar observations
@@ -456,6 +501,59 @@ io run (n: U32): U32 =>
             with self.subTest(program=name):
                 _, wat = self.build("guest/" + name, "--no-cache")
                 self.assertNotRegex(wat, r"\b(?:return_)?call_indirect\b")
+
+    def test_named_visitors_through_helpers(self):
+        # The ninth pass used to fall back to three curried table calls.
+        # Both helpers need the visitor identity, including at the boundary.
+        for count, captured in ((24, False), (25, False), (9, True)):
+            with self.subTest(count=count, captured=captured):
+                # A partially applied function keeps its runtime environment
+                # and the ordinary eight-context budget.
+                prefix = "(k: U32) -> " if captured else ""
+                extra = " + k" if captured else ""
+                passes = "".join(f"""
+func pass{i} {prefix}(w: own Work) -> (base: U32) -> (x: U32): Work =>
+  w.log := self.push (base + x + {i}{extra})
+  return w
+""" for i in range(count))
+                arms = []
+                for i in range(count):
+                    pattern = i if i < count - 1 else "_"
+                    callback = f"(pass{i} n)" if captured else f"pass{i}"
+                    arms.append(f"      {pattern} => walk self {callback} n")
+                source = self.work / f"visitors{count}"
+                source.with_suffix(".sq").write_text("""type Work is data = $Work { log: #[U32] }
+
+@[noinline]
+func each (w: own Work) -> (visit: own Work -> U32 -> U32 -> Work) -> (base: U32): Work =>
+  for x in #[1u32, 2]:
+    w := visit self base x
+  return w
+
+@[noinline]
+func walk (w: own Work) -> (visit: own Work -> U32 -> U32 -> Work) -> (base: U32): Work =>
+  return each w visit base
+""" + passes + """
+io run (n: U32): #[U32] =>
+  let w = $Work { log: #[] }
+  w := (
+    case n of
+""" + "\n".join(arms) + ")\n  return w.log\n")
+                module, wat = self.build(str(source), "--no-cache")
+                serial, _ = self.build(str(source), "--no-cache", "--frontend-workers", "1")
+                self.assertEqual(module.read_bytes(), serial.read_bytes())
+                indirect = r"\b(?:return_)?call_indirect\b"
+                if count == 24:
+                    self.assertNotRegex(wat, indirect)
+                else:
+                    self.assertRegex(wat, indirect)
+                for n in (0, 7, 8, 15, 16, 23, 24, 42):
+                    start = n + min(n, count - 1) + (n if captured else 0)
+                    self.assertEqual(cli("run", module, "run", str(n)), f"#[{start + 1}, {start + 2}]")
+
+    def test_array_reads_go_into_their_callers(self):
+        _, wat = self.build("guest/array_reads_go_into_their_callers", "--no-cache")
+        self.assertNotRegex(wat, r"\$named\.(?:Array\.get|Maybe\.unwrap_or)\b")
 
     def test_locals_share_a_slot(self):
         _, wat = self.build("guest/locals_share_a_slot_when_their_uses_do_not_overlap", "--no-cache")
@@ -1601,6 +1699,21 @@ io run (n: U32): U32 =>
                                   "--single-shot")
         for depth in (0, 1, 2, 10, 100):
             self.assertEqual(cli("run", recursive, "rec_sum", str(depth)), str((depth + 1) * (2 * depth + 11)))
+
+    def test_parallel_workers_capture_local_views(self):
+        module, wat = self.build("compiler/parallel_local_views", "--no-cache")
+        # Require actual worker dispatch, and keep the direct-array optimization
+        # for the same read in an ordinary spark.
+        dispatch, = re.findall(r'\(import "squid:par" "dispatch" \(func \(;(\d+);\)', wat)
+        for name, count in (("single", 1), ("compose", 2), ("sum_slice", 1), ("sequential", 0)):
+            self.assertEqual(len(re.findall(rf"\bcall {dispatch}\b", named_body(wat, name))), count, name)
+        self.assertNotIn("call $runtime.check", named_body(wat, "sequential"))
+        for flags in ((), ("--aot",)):
+            with self.subTest(flags=flags):
+                self.assertEqual(cli("run", *flags, module, "single"), "#[1]")
+                self.assertEqual(cli("run", *flags, module, "compose"), "56")
+                self.assertEqual(cli("run", *flags, module, "sum_slice", "18"), "42")
+                self.assertEqual(cli("run", *flags, module, "sequential"), "#[2, 4, 6]")
 
     def test_memory64_matches_memory32(self):
         name = "compiler/memory64_limits_and_fast_and_peak_aot_match_memory32"

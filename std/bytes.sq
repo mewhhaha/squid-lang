@@ -1993,11 +1993,10 @@ pub func ascii_lut (entries: #[(U8, U8)]) -> (default: U8): AsciiLut =>
         c_min := min3
         c_max := max3
         found_out := true
-    if found_out:
-      let ex_val = table.at drop_k
+    if found_out and drop_k < 256:
+      let ex_val = table[drop_k]
       let c_tbl = @copy table
-      if drop_k < c_tbl.length:
-        c_tbl[drop_k] := 0u8
+      c_tbl[drop_k] := 0u8
       if c_max - c_min < 16:
         return $AsciiLut {
           base_lo: c_min.to_u8,
@@ -2060,8 +2059,8 @@ pub func translate_u8x16 (lut: AsciiLut) -> (chunk: simd.U8x16): simd.U8x16 =>
     let shift = (i << 3).to_u64
     let b0 = ((lo >> shift) & 0xffu64).to_u32
     let b1 = ((hi >> shift) & 0xffu64).to_u32
-    out_lo := self | ((lut.table.at b0).to_u64 << shift)
-    out_hi := self | ((lut.table.at b1).to_u64 << shift)
+    out_lo := self | (lut.table[b0].to_u64 << shift)
+    out_hi := self | (lut.table[b1].to_u64 << shift)
   return (out_lo, out_hi)
 
 /// Translate every byte in `buf` through `lut` into a new `Bytes` buffer.
@@ -2074,10 +2073,10 @@ pub func translate_view (lut: AsciiLut) -> (buf: &[U8]): Bytes =>
       let off = b << 4
       out := simd.store_u8x16 off (translate_u8x16 lut (simd.load_u8x16 off buf)) self
     for i in (blocks << 4)..n:
-      out[i] := lut.table.at buf[i].to_u32
+      out[i] := lut.table[buf[i].to_u32]
     return out
   for i in 0..n:
-    out[i] := lut.table.at buf[i].to_u32
+    out[i] := lut.table[buf[i].to_u32]
   return out
 
 /// Translate every byte in `buf` through `lut` and compact all nonzero results in one SIMD pass.
@@ -2487,14 +2486,13 @@ pub func try_read_u32_le_view (offset: U32) -> (buf: &[U8]): Maybe U32 =>
     return $Nothing
   return $Just (@bytes.load_u32_le buf offset)
 
+func bswap32 (v: U32): U32 =>
+  return ((v & 0xffu32) << 24) | ((v & 0xff00u32) << 8) | ((v >> 8) & 0xff00u32) | (v >> 24)
+
 pub func try_read_u32_be_view (offset: U32) -> (buf: &[U8]): Maybe U32 =>
   if offset > buf.length or buf.length - offset < 4:
     return $Nothing
-  let v = (buf[offset].to_u32 << 24)
-    | (buf[offset + 1].to_u32 << 16)
-    | (buf[offset + 2].to_u32 << 8)
-    | buf[offset + 3].to_u32
-  return $Just v
+  return $Just (bswap32 (@bytes.load_u32_le buf offset))
 
 pub func try_read_i32_le_view (offset: U32) -> (buf: &[U8]): Maybe I32 =>
   case try_read_u32_le_view offset buf of
@@ -2514,14 +2512,8 @@ pub func try_read_u64_le_view (offset: U32) -> (buf: &[U8]): Maybe U64 =>
 pub func try_read_u64_be_view (offset: U32) -> (buf: &[U8]): Maybe U64 =>
   if offset > buf.length or buf.length - offset < 8:
     return $Nothing
-  let hi = (buf[offset].to_u32 << 24)
-    | (buf[offset + 1].to_u32 << 16)
-    | (buf[offset + 2].to_u32 << 8)
-    | buf[offset + 3].to_u32
-  let lo = (buf[offset + 4].to_u32 << 24)
-    | (buf[offset + 5].to_u32 << 16)
-    | (buf[offset + 6].to_u32 << 8)
-    | buf[offset + 7].to_u32
+  let hi = bswap32 (@bytes.load_u32_le buf offset)
+  let lo = bswap32 (@bytes.load_u32_le buf (offset + 4))
   return $Just (lo.to_u64 | (hi.to_u64 << 32u64))
 
 pub func try_read_i64_le_view (offset: U32) -> (buf: &[U8]): Maybe I64 =>

@@ -16,7 +16,6 @@ const fabric = stuff 0x292928 0.81 0.0 1 0.0
 const carbon = stuff 0x343538 0.26 0.3 2 0.0
 const grip = stuff 0x2b2b30 0.72 0.0 3 0.0
 const orange = stuff 0xff5d10 0.41 0.0 0 0.0
-const cage = stuff 0x353942 0.24 0.38 0 0.0
 const dark = stuff 0x07080a 0.95 0.0 0 0.0
 
 // Rounded instrument housings. Sweep the rounded rectangle from back
@@ -97,19 +96,11 @@ pub func fascia (_: Unit): Shape =>
   out := vent self 419.0
   out := vent self (-602.0)
   out := vent self (-763.0)
-  // Roll cage, padded A pillars and windscreen seals.
-  for side in #[-1.0, 1.0]:
-    let centre = if side > 0.0 then -296.0 else -195.0
-    let base = vec (centre + side * 926.0) (-485.0) 842.0
-    let roof = vec (centre + side * 647.0) 475.0 786.0
-    out := rod self base roof 67.0 46.0 24 rubber
-    let offset = vec (side * (-12.0)) 0.0 (-89.0)
-    out := rod self (base + offset) (roof + offset) 32.0 32.0 28 cage
-    for height in #[0.38, 0.75]:
-      let at = base + offset + (roof - base) * height
-      let length = (roof - base).normalized * 13.0
-      out := rod self (at - length) (at + length) 35.0 35.0 24 alloy
-      out := screw self (at - vec 0.0 0.0 35.0) 5.0
+  // The door sill sits below the side glass. Keep the cage outside
+  // the driver's field of view, including on narrow screens.
+  out := block self (vec 0.0 (-1080.0) 857.0) 1490.0 554.0 32.0 dark
+  out := casing self (vec 892.0 (-234.0) 786.0) 353.0 38.0 27.0 27.0 carbon
+  out := casing self (vec 894.0 (-201.0) 786.0) 334.0 5.0 4.5 13.0 rubber
   return out
 
 // Screen pixels locate each centre and outer radius. The shader reverses

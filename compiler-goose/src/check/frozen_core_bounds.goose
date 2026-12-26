@@ -247,7 +247,7 @@ fn executableCatalogs(self_: Bounds) -> Error {
         { let propagated_error = index(nominal.constructors.len,value.ctor_tag); if propagated_error != Error.none { return propagated_error; } }
         let ctor=m.constructors[m.extra[nominal.constructors.start+value.ctor_tag]];
         let rec=m.types.nodes[ctor.payload];
-        { let propagated_error = require(rec.tag == types::Tag.record && value.cmp_op >= 1 && value.cmp_op <= 6 && value.rhs_op <= 4 && value.rhs2_shift <= 31); if propagated_error != Error.none { return propagated_error; } }
+        { let propagated_error = require(rec.tag == types::Tag.record && value.cmp_op >= 1 && value.cmp_op <= 9 && value.rhs_op <= 4 && value.rhs2_shift <= 31); if propagated_error != Error.none { return propagated_error; } }
         if value.lhs_slot != 0xffffffff { { let propagated_error = require(value.lhs_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }
         if value.rhs1_slot != 0xffffffff { { let propagated_error = require(value.rhs1_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }
         if value.rhs2_slot != 0xffffffff { { let propagated_error = require(value.rhs2_slot < rec.b); if propagated_error != Error.none { return propagated_error; } } }
@@ -371,7 +371,7 @@ let loan_states: u32 = 0x20000;
 fn borrowMark(self_: Bounds, value: core::Node) -> Error {
     let m .= self_.m;
     let receiver = value.tag == core::Tag.project;
-    if value.borrow < core::conditional_borrow { return require((receiver && value.borrow < core::fresh_result) || (value.tag == core::Tag.reference && (value.borrow == core::is_borrowed || value.borrow == core::read_again || value.borrow == core::read_repeatedly || value.borrow == core::read_lent))); }
+    if value.borrow < core::conditional_borrow { return require((receiver && value.borrow < core::fresh_result) || (value.tag == core::Tag.reference && (value.borrow == core::is_borrowed || value.borrow == core::read_again || value.borrow == core::read_repeatedly || value.borrow == core::read_lent || value.borrow == core::read_plain))); }
     if !receiver && value.tag != core::Tag.call && value.tag != core::Tag.apply && value.tag != core::Tag.update && value.tag != core::Tag.closure && value.tag != core::Tag.associated && value.tag != core::Tag.result_associated {
         return Error.invalid_artifact;
     }

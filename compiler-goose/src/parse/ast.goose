@@ -743,10 +743,11 @@ struct InvariantTerm {
  field: u32 = 0, // symbol id, or 0 for pure constant
  is_len: bool = false,
  const_val: u32 = 0,
+ node_id: Id = 0,
  valid: bool = false,
 }
 struct ParsedInvariant {
- cmp_op: u8 = 0, // 1==, 2!=, 3<, 4<=, 5>, 6>=
+ cmp_op: u8 = 0, // 1==, 2!=, 3<, 4<=, 5>, 6>=, 7=pow2, 8=all_lt, 9=all_le
  rhs_op: u8 = 0, // 0=none, 1=add, 2=sub, 3=mul, 4=shr_add
  lhs: InvariantTerm = InvariantTerm {},
  rhs1: InvariantTerm = InvariantTerm {},
@@ -756,10 +757,22 @@ struct ParsedInvariant {
 fn invariantUnwrap(tree: const Tree&, raw: Id) -> Id {
  var cur = raw;
  for _ in 0..16 {
-  if cur == 0 || node(tree, cur).tag != tag_group { break; }
-  cur = node(tree, cur).a;
+  if cur == 0 { break; }
+  let n = node(tree, cur);
+  if n.tag == tag_group {
+   cur = n.a;
+  } else if n.tag == tag_block && children(tree, cur).len == 1 {
+   cur = children(tree, cur)[0];
+  } else if n.tag == tag_return_stmt || n.tag == tag_function_return_stmt {
+   cur = n.a;
+  } else {
+   break;
+  }
  }
  return cur;
+}
+fn invariantTermsSame(a: InvariantTerm, b: InvariantTerm) -> bool {
+ return a.valid && b.valid && a.field == b.field && a.is_len == b.is_len && a.const_val == b.const_val;
 }
 fn invariantParseSimple(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id) -> InvariantTerm {
  let id = invariantUnwrap(tree, raw);
@@ -767,31 +780,71 @@ fn invariantParseSimple(tree: const Tree&, pool: const squid_parse_symbols::Pool
  let n = node(tree, id);
  if n.tag == tag_integer {
   let mag = integerMagnitude(n);
-  if mag <= 0xffffffff { return InvariantTerm { field: 0, is_len: false, const_val: mag as u32, valid: true }; }
+  if mag <= 0xffffffff { return InvariantTerm { field: 0, is_len: false, const_val: mag as u32, node_id: id, valid: true }; }
   return InvariantTerm {};
  }
  if n.tag == tag_name {
   let sp = pool.get(n.a);
   if sp.len > 7 && sp[sp.len - 7..] == ".length" {
    let prefix = sp[..sp.len - 7];
-   var has_dot = false;
-   for ch in prefix { if ch == '.' { has_dot = true; break; } }
-   if !has_dot {
-    let base_sym, found = pool.lookup(prefix);
-    if found { return InvariantTerm { field: base_sym, is_len: true, const_val: 0, valid: true }; }
-   }
-   return InvariantTerm {};
+   let base_sym, found = pool.lookup(prefix);
+   if found { return InvariantTerm { field: base_sym, is_len: true, const_val: 0, node_id: id, valid: true }; }
+   // Qualified const array `.length` (e.g. `mod.ITEMS.length`) where `mod.ITEMS` isn't a standalone symbol.
+   return InvariantTerm { field: n.a, is_len: true, const_val: 0, node_id: id, valid: true };
   }
-  for ch in sp { if ch == '.' { return InvariantTerm {}; } }
-  return InvariantTerm { field: n.a, is_len: false, const_val: 0, valid: true };
+  return InvariantTerm { field: n.a, is_len: false, const_val: 0, node_id: id, valid: true };
  }
  if n.tag == tag_field_access && pool.get(n.b) == "length" {
   let base = invariantUnwrap(tree, n.a);
   if base != 0 && node(tree, base).tag == tag_name {
-   return InvariantTerm { field: node(tree, base).a, is_len: true, const_val: 0, valid: true };
+   return InvariantTerm { field: node(tree, base).a, is_len: true, const_val: 0, node_id: id, valid: true };
   }
  }
  return InvariantTerm {};
+}
+// Matches `(t & (t - 1))` (mode 0) or `(t & (t + 1))` (mode 1) in either operand order.
+fn invariantParsePow2(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id) -> bool, InvariantTerm, u32 {
+ let id = invariantUnwrap(tree, raw);
+ if id == 0 { return false, InvariantTerm {}, 0; }
+ let n = node(tree, id);
+ if n.tag != tag_binary || pool.get(n.a) != "&" { return false, InvariantTerm {}, 0; }
+ let la = invariantParseSimple(tree, pool, n.b);
+ let rb = invariantUnwrap(tree, n.c);
+ if la.valid && la.field != 0 && rb != 0 && node(tree, rb).tag == tag_binary {
+  let rbn = node(tree, rb);
+  let rop = pool.get(rbn.a);
+  if rop == "-" || rop == "+" {
+   let rt = invariantParseSimple(tree, pool, rbn.b);
+   let rc = invariantParseSimple(tree, pool, rbn.c);
+   if invariantTermsSame(la, rt) && rc.valid && rc.field == 0 && rc.const_val == 1 {
+    return true, la, if rop == "-" { 0 } else { 1 };
+   }
+   if rop == "+" {
+    if invariantTermsSame(la, rc) && rt.valid && rt.field == 0 && rt.const_val == 1 {
+     return true, la, 1;
+    }
+   }
+  }
+ }
+ let ra = invariantParseSimple(tree, pool, n.c);
+ let lb = invariantUnwrap(tree, n.b);
+ if ra.valid && ra.field != 0 && lb != 0 && node(tree, lb).tag == tag_binary {
+  let lbn = node(tree, lb);
+  let lop = pool.get(lbn.a);
+  if lop == "-" || lop == "+" {
+   let lt = invariantParseSimple(tree, pool, lbn.b);
+   let lc = invariantParseSimple(tree, pool, lbn.c);
+   if invariantTermsSame(ra, lt) && lc.valid && lc.field == 0 && lc.const_val == 1 {
+    return true, ra, if lop == "-" { 0 } else { 1 };
+   }
+   if lop == "+" {
+    if invariantTermsSame(ra, lc) && lt.valid && lt.field == 0 && lt.const_val == 1 {
+     return true, ra, 1;
+    }
+   }
+  }
+ }
+ return false, InvariantTerm {}, 0;
 }
 fn invariantParseRhs(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id) -> bool, u8, InvariantTerm, InvariantTerm, u32 {
  let simple = invariantParseSimple(tree, pool, raw);
@@ -848,6 +901,64 @@ fn invariantFlipCmp(code: u8) -> u8 {
  if code == 6 { return 4; }
  return code;
 }
+// Matches `col.all (\x => x < rhs)`, `col.all (< rhs)`, `all (\x => x < rhs) col`, `all (< rhs) col`.
+fn invariantParseAll(tree: const Tree&, pool: const squid_parse_symbols::Pool&, id: Id) -> bool, ParsedInvariant {
+ let n = node(tree, id);
+ if n.tag != tag_apply { return false, ParsedInvariant {}; }
+ var col = InvariantTerm {};
+ var lam_id: Id = 0;
+ let head_id = invariantUnwrap(tree, n.a);
+ if head_id != 0 {
+  let hn = node(tree, head_id);
+  if hn.tag == tag_field_access && pool.get(hn.b) == "all" {
+   col = invariantParseSimple(tree, pool, hn.a);
+   lam_id = invariantUnwrap(tree, n.b);
+  } else if hn.tag == tag_name {
+   let sp = pool.get(hn.a);
+   if sp.len > 4 && sp[sp.len - 4..] == ".all" {
+    let base_sym, found = pool.lookup(sp[..sp.len - 4]);
+    if found {
+     col = InvariantTerm { field: base_sym, is_len: false, const_val: 0, node_id: head_id, valid: true };
+     lam_id = invariantUnwrap(tree, n.b);
+    }
+   }
+  } else if hn.tag == tag_apply {
+   let hfn = invariantUnwrap(tree, hn.a);
+   if hfn != 0 && node(tree, hfn).tag == tag_name && pool.get(node(tree, hfn).a) == "all" {
+    lam_id = invariantUnwrap(tree, hn.b);
+    col = invariantParseSimple(tree, pool, n.b);
+   }
+  }
+ }
+ if !col.valid || col.field == 0 || col.is_len || lam_id == 0 { return false, ParsedInvariant {}; }
+ let lam = node(tree, lam_id);
+ if lam.tag != tag_lambda || lam.a == 0 || node(tree, lam.a).tag != tag_parameter { return false, ParsedInvariant {}; }
+ let param_sym = parameter(tree, lam.a).name;
+ let body_id = invariantUnwrap(tree, lam.b);
+ if body_id == 0 { return false, ParsedInvariant {}; }
+ let bn = node(tree, body_id);
+ if bn.tag != tag_binary { return false, ParsedInvariant {}; }
+ let op_s = pool.get(bn.a);
+ let cmp = invariantCmpCode(op_s);
+ if cmp < 3 || cmp > 6 { return false, ParsedInvariant {}; }
+ let lb = invariantUnwrap(tree, bn.b);
+ let rb = invariantUnwrap(tree, bn.c);
+ var all_cmp: u8 = 0;
+ var rhs_raw: Id = 0;
+ if lb != 0 && node(tree, lb).tag == tag_name && node(tree, lb).a == param_sym {
+  if cmp == 3 { all_cmp = 8; rhs_raw = bn.c; }
+  else if cmp == 4 { all_cmp = 9; rhs_raw = bn.c; }
+ } else if rb != 0 && node(tree, rb).tag == tag_name && node(tree, rb).a == param_sym {
+  if cmp == 5 { all_cmp = 8; rhs_raw = bn.b; }
+  else if cmp == 6 { all_cmp = 9; rhs_raw = bn.b; }
+ }
+ if all_cmp == 0 || rhs_raw == 0 { return false, ParsedInvariant {}; }
+ let rok, rop, r1, r2, rsh = invariantParseRhs(tree, pool, rhs_raw);
+ if !rok { return false, ParsedInvariant {}; }
+ // Reject if RHS references the bound loop variable itself.
+ if (r1.field == param_sym && r1.field != 0) || (r2.field == param_sym && r2.field != 0) { return false, ParsedInvariant {}; }
+ return true, ParsedInvariant { cmp_op: all_cmp, rhs_op: rop, lhs: col, rhs1: r1, rhs2: r2, rhs2_shift: rsh };
+}
 recursive fn collectInvariantAtoms(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id, out: ParsedInvariant[:], out_len: i64&, depth: i64 = 0) -> bool {
  if depth >= 16 { return false; }
  let id = invariantUnwrap(tree, raw);
@@ -859,6 +970,16 @@ recursive fn collectInvariantAtoms(tree: const Tree&, pool: const squid_parse_sy
   }
   return children(tree, id).len != 0;
  }
+ if n.tag == tag_apply {
+  if out_len >= out.len { return false; }
+  let ok_all, atom_all = invariantParseAll(tree, pool, id);
+  if ok_all {
+   out[out_len] = atom_all;
+   out_len += 1;
+   return true;
+  }
+  return false;
+ }
  if n.tag != tag_binary { return false; }
  let op_s = pool.get(n.a);
  if op_s == "and" {
@@ -867,6 +988,26 @@ recursive fn collectInvariantAtoms(tree: const Tree&, pool: const squid_parse_sy
  }
  let cmp = invariantCmpCode(op_s);
  if cmp == 0 || out_len >= out.len { return false; }
+ if cmp == 1 {
+  let lb_s = invariantParseSimple(tree, pool, n.b);
+  let rb_s = invariantParseSimple(tree, pool, n.c);
+  if rb_s.valid && rb_s.field == 0 && rb_s.const_val == 0 {
+   let ok_p, pt, pmode = invariantParsePow2(tree, pool, n.b);
+   if ok_p {
+    out[out_len] = ParsedInvariant { cmp_op: 7, rhs_op: 0, lhs: pt, rhs1: InvariantTerm { const_val: pmode, valid: true }, .. };
+    out_len += 1;
+    return true;
+   }
+  }
+  if lb_s.valid && lb_s.field == 0 && lb_s.const_val == 0 {
+   let ok_p, pt, pmode = invariantParsePow2(tree, pool, n.c);
+   if ok_p {
+    out[out_len] = ParsedInvariant { cmp_op: 7, rhs_op: 0, lhs: pt, rhs1: InvariantTerm { const_val: pmode, valid: true }, .. };
+    out_len += 1;
+    return true;
+   }
+  }
+ }
  let ls = invariantParseSimple(tree, pool, n.b);
  if ls.valid {
   let rok, rop, r1, r2, rsh = invariantParseRhs(tree, pool, n.c);

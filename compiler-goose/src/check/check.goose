@@ -4499,7 +4499,40 @@ fn validatePackedNominal(self_:Engine&,nominal:Nominal)->Error {
  }
  return Error.none;
 }
-fn validateInvariantTerm(self_: Engine&, rec: types::Node, term: ast::InvariantTerm, attr_id: u32) -> Error {
+fn resolveInvariantConst(self_: Engine&, term: ast::InvariantTerm) -> bool, u32 {
+ if term.field == 0 { return true, term.const_val; }
+ let sp = self_.pool.get(term.field);
+ if term.is_len {
+  // Either `field` is `"mod.ITEMS.length"` (with `.length` suffix) or `"ITEMS"` (stripped).
+  let prefix = if sp.len > 7 && sp[sp.len - 7..] == ".length" { sp[..sp.len - 7] } else { sp };
+  let len_opt = self_.resolveConstArrayLenByName(prefix);
+  if len_opt.present { return true, len_opt.value; }
+  return false, 0;
+ }
+ let gb_opt, gberr = self_.catalogBinding(term.field);
+ if gberr == Error.none && gb_opt.present {
+  let ok_c, cval = self_.constBindingUnsignedValue(gb_opt.value);
+  if ok_c && cval <= 0xffffffff { return true, cval as u32; }
+ }
+ let nfound .= self_.catalogs.nominal_names.get(self_.catalogKey(term.field));
+ if nfound {
+  let ni: u32 = nfound;
+  let nom = self_.nominals[ni];
+  if nom.alias != 0 && nom.parameters.len == 0 {
+   let s = storage::intDomainSingleton(self_.types, self_.types.head(nom.alias, 0));
+   if s.present && s.value <= 0xffffffff { return true, s.value as u32; }
+  }
+ }
+ return false, 0;
+}
+fn recordInvariantConst(self_: Engine&, node_id: u32, val: u32) -> Error {
+ if node_id == 0 || (node_id as i64) >= self_.expr_types.len { return Error.none; }
+ let dom, derr = storage::makeIntDomain(self_.types, types::u32_type, [storage::IntSeg { val as u64, val as u64 }]);
+ if derr != Error.none { return derr; }
+ self_.expr_types[node_id] = dom;
+ return Error.none;
+}
+fn validateInvariantTerm(self_: Engine&, rec: types::Node, term: ast::InvariantTerm, attr_id: u32, require_all_elem: bool = false) -> Error {
  if term.field == 0 { return Error.none; }
  var found = false;
  var field_ty: u32 = 0;
@@ -4512,14 +4545,44 @@ fn validateInvariantTerm(self_: Engine&, rec: types::Node, term: ast::InvariantT
   }
  }
  if !found {
+  if !require_all_elem {
+   let ok_c, cval = resolveInvariantConst(self_, term);
+   if ok_c { return recordInvariantConst(self_, term.node_id, cval); }
+  }
   let derr = self_.diagnostic(Code.unsupported_attribute, attr_id);
   if derr != Error.none { return derr; }
-  self_.diagnostics[self_.diagnostics.len - 1].detail = opt::some<const u8[:]>(ownDiagnosticText("Unknown field in @[invariant(...)]"));
+  self_.diagnostics[self_.diagnostics.len - 1].detail = opt::some<const u8[:]>(ownDiagnosticText("Unknown field or constant in @[invariant(...)]"));
   return Error.none;
  }
  let fty = storage::unwrapShared(self_.types, self_.types.head(field_ty, 0));
+ let ftag = self_.types.node(fty).tag;
+ let is_generic = ftag == types::Tag.rigid || ftag == types::Tag.bound || ftag == types::Tag.variable;
+ if require_all_elem {
+  let elem_opt = storage::loopElement(self_.types, fty);
+  if !elem_opt.present && !is_generic {
+   let derr = self_.diagnostic(Code.unsupported_attribute, attr_id);
+   if derr != Error.none { return derr; }
+   self_.diagnostics[self_.diagnostics.len - 1].detail = opt::some<const u8[:]>(ownDiagnosticText("@[invariant(...)] .all requires a collection field"));
+   return Error.none;
+  }
+  if elem_opt.present {
+   let ety = storage::unwrapShared(self_.types, self_.types.head(elem_opt.value, 0));
+   let etag = self_.types.node(ety).tag;
+   let e_generic = etag == types::Tag.rigid || etag == types::Tag.bound || etag == types::Tag.variable;
+   let dom_carrier = storage::intDomainCarrier(self_.types, ety);
+   let valid_elem = e_generic || ety == types::u32_type || ety == types::u16_type || ety == types::u8_type ||
+    storage::indexLength(self_.types, ety).present ||
+    dom_carrier == types::u32_type || dom_carrier == types::u16_type || dom_carrier == types::u8_type;
+   if !valid_elem {
+    let derr = self_.diagnostic(Code.unsupported_attribute, attr_id);
+    if derr != Error.none { return derr; }
+    self_.diagnostics[self_.diagnostics.len - 1].detail = opt::some<const u8[:]>(ownDiagnosticText("@[invariant(...)] .all collection element must be an unsigned integer or Index"));
+   }
+  }
+  return Error.none;
+ }
  if term.is_len {
-  if !storage::loopElement(self_.types, fty).present {
+  if !storage::loopElement(self_.types, fty).present && !is_generic {
    let derr = self_.diagnostic(Code.unsupported_attribute, attr_id);
    if derr != Error.none { return derr; }
    self_.diagnostics[self_.diagnostics.len - 1].detail = opt::some<const u8[:]>(ownDiagnosticText("@[invariant(...)] .length requires a collection field"));
@@ -4568,11 +4631,12 @@ fn validateInvariantAttr(self_: Engine&, nominal: Nominal, ctor_tag: i64, attr_i
    return Error.none;
   }
   for i in 0..atom_len {
-   let e1 = validateInvariantTerm(self_, rec, atoms[i].lhs, attr_id);
+   let is_all = atoms[i].cmp_op == 8 || atoms[i].cmp_op == 9;
+   let e1 = validateInvariantTerm(self_, rec, atoms[i].lhs, attr_id, is_all);
    if e1 != Error.none { return e1; }
-   let e2 = validateInvariantTerm(self_, rec, atoms[i].rhs1, attr_id);
+   let e2 = validateInvariantTerm(self_, rec, atoms[i].rhs1, attr_id, false);
    if e2 != Error.none { return e2; }
-   let e3 = validateInvariantTerm(self_, rec, atoms[i].rhs2, attr_id);
+   let e3 = validateInvariantTerm(self_, rec, atoms[i].rhs2, attr_id, false);
    if e3 != Error.none { return e3; }
   }
  }
@@ -6245,6 +6309,124 @@ recursive fn handleRunApplication(self_:Engine&,id:u32,leaf:u32)->opt::Option<u3
  let ord_res,ord_err=self_.finishOrdinaryCalleeApplication(id,leaf,callee_ty);
  return opt::some(ord_res),ord_err;
 }
+fn sizedTypeExactLen(store: const types::Store&, ty: u32) -> opt::Option<u32> {
+ let len_opt = storage::lengthOf(store, ty);
+ if !len_opt.present { return opt::none<u32>(); }
+ let lnode = store.node(store.head(len_opt.value, 0));
+ if lnode.tag == types::Tag.nominal && lnode.a == 0xffffffff && lnode.b >= storage::length_literal_base && lnode.b < storage::length_literal_limit {
+  return opt::some(storage::lengthLiteralValue(lnode.b));
+ }
+ return opt::none<u32>();
+}
+recursive fn evalConstArrayLen(self_: const Engine&, raw_id: u32, depth: i64 = 0) -> opt::Option<u32> {
+ if raw_id == 0 || depth >= 16 { return opt::none<u32>(); }
+ let cid = unwrapGroupNode(self_.tree, raw_id);
+ if cid == 0 { return opt::none<u32>(); }
+ if (cid as i64) < self_.expr_types.len && self_.expr_types[cid] != 0 {
+  let el = sizedTypeExactLen(self_.types, self_.types.head(self_.expr_types[cid], 0));
+  if el.present { return el; }
+ }
+ let cn = self_.tree.node(cid);
+ if cn.tag == ast::tag_array && cn.c == 0 {
+  let cnt = self_.tree.children(cid).len;
+  if cnt < 0xffffffff { return opt::some(cnt as u32); }
+  return opt::none<u32>();
+ }
+ if cn.tag == ast::tag_apply {
+  let p = unwrapGroupNode(self_.tree, cn.a);
+  if p != 0 && self_.tree.node(p).tag == ast::tag_apply {
+   let pn = self_.tree.node(p);
+   let leaf = unwrapGroupNode(self_.tree, pn.a);
+   if leaf != 0 {
+    let ln = self_.tree.node(leaf);
+    var is_sized_gen = false;
+    if ln.tag == ast::tag_intrinsic {
+     let sp = self_.pool.get(ln.a);
+     if sp == "@array.fill" || sp == "@array.generate" { is_sized_gen = true; }
+    } else if ln.tag == ast::tag_name && (leaf as i64) < self_.resolved.len && self_.resolved[leaf] != 0 {
+     let dop = self_.bindings[self_.resolved[leaf]].capability_parameters.direct_op;
+     if dop == squid_check_capability_flow::direct_fill || dop == squid_check_capability_flow::direct_generate { is_sized_gen = true; }
+    }
+    if is_sized_gen {
+     let ok_c, cval = evalConstUnsignedExpr(self_, pn.b, depth + 1);
+     if ok_c && cval < 0xffffffff { return opt::some(cval as u32); }
+    }
+   }
+  }
+ }
+ if cn.tag == ast::tag_name {
+  var gb: u32 = 0;
+  if (cid as i64) < self_.resolved.len && self_.resolved[cid] != 0 {
+   gb = self_.resolved[cid];
+  } else {
+   let gfound .= self_.catalogs.globals.get(cn.a);
+   if gfound { gb = gfound; }
+   else {
+    let qfound .= self_.catalogs.qualified_symbols.get(cn.a);
+    if qfound { gb = qfound.binding; }
+   }
+  }
+  if gb != 0 { return constBindingArrayLen(self_, gb, depth + 1); }
+ }
+ return opt::none<u32>();
+}
+recursive fn constBindingArrayLen(self_: const Engine&, gb: u32, depth: i64 = 0) -> opt::Option<u32> {
+ if gb == 0 || (gb as i64) >= self_.bindings.len || depth >= 16 { return opt::none<u32>(); }
+ let cp_len = self_.bindings[gb].capability_parameters.const_arr_len;
+ if cp_len != 0xffffffff { return opt::some(cp_len); }
+ let bty = self_.bindings[gb].ty;
+ if bty != 0 {
+  let el = sizedTypeExactLen(self_.types, self_.types.head(bty, 0));
+  if el.present { return el; }
+ }
+ if self_.bindings[gb].kind == iface::Kind.global && self_.bindings[gb].declaration != 0 &&
+    self_.tree.node(self_.bindings[gb].declaration).tag == ast::tag_value_decl {
+  let gdecl = self_.tree.value_decl(self_.bindings[gb].declaration);
+  if !gdecl.function_declaration && !gdecl.runtime {
+   return evalConstArrayLen(self_, gdecl.body, depth + 1);
+  }
+ }
+ return opt::none<u32>();
+}
+fn constBindingUnsignedValue(self_: const Engine&, gb: u32, depth: i64 = 0) -> bool, u64 {
+ if gb == 0 || (gb as i64) >= self_.bindings.len || depth >= 16 { return false, 0; }
+ if self_.bindings[gb].capability_parameters.const_u64_valid {
+  return true, self_.bindings[gb].capability_parameters.const_u64_value;
+ }
+ let bty = self_.bindings[gb].ty;
+ if bty != 0 {
+  let single = storage::intDomainSingleton(self_.types, self_.types.head(bty, 0));
+  if single.present { return true, single.value; }
+ }
+ if self_.bindings[gb].kind == iface::Kind.global && self_.bindings[gb].declaration != 0 &&
+    self_.tree.node(self_.bindings[gb].declaration).tag == ast::tag_value_decl {
+  let gdecl = self_.tree.value_decl(self_.bindings[gb].declaration);
+  if !gdecl.function_declaration && !gdecl.runtime {
+   return evalConstUnsignedExpr(self_, gdecl.body, depth + 1);
+  }
+ }
+ return false, 0;
+}
+fn resolveConstArrayLenByName(self_: Engine&, prefix: const u8[:]) -> opt::Option<u32> {
+ let dot = firstDot(prefix);
+ var gb: u32 = 0;
+ if dot.present {
+  let ns, ok_ns = self_.pool.lookup(prefix[..dot.value]);
+  let mem, ok_mem = self_.pool.lookup(prefix[dot.value + 1..]);
+  if ok_ns && ok_mem {
+   let qb, qerr = self_.qualifiedImportBinding(Qualified { ns, mem, .. });
+   if qerr == Error.none && qb.present { gb = qb.value; }
+  }
+ } else {
+  let sym, ok_sym = self_.pool.lookup(prefix);
+  if ok_sym {
+   let cb, cerr = self_.catalogBinding(sym);
+   if cerr == Error.none && cb.present { gb = cb.value; }
+  }
+ }
+ if gb != 0 { return constBindingArrayLen(self_, gb, 0); }
+ return opt::none<u32>();
+}
 recursive fn evalConstUnsignedExpr(self_:const Engine&,raw_id:u32,depth:i64)->bool,u64 {
  if raw_id==0 || depth>=32 {return false,0;}
  let cid=unwrapGroupNode(self_.tree,raw_id);
@@ -6278,27 +6460,43 @@ recursive fn evalConstUnsignedExpr(self_:const Engine&,raw_id:u32,depth:i64)->bo
    return true,lv/rv;
   }
  }
+ if cn.tag==ast::tag_field_access && self_.pool.get(cn.b)=="length" {
+  let alen=evalConstArrayLen(self_,cn.a,depth+1);
+  if alen.present {return true,alen.value as u64;}
+ }
  if cn.tag==ast::tag_name {
+  let sp=self_.pool.get(cn.a);
+  if sp.len>7 && sp[sp.len-7..]==".length" {
+   let prefix=sp[..sp.len-7];
+   let psym,pf=self_.pool.lookup(prefix);
+   if pf {
+    var gb:u32=0;
+    let gfound .= self_.catalogs.globals.get(psym);
+    if gfound {gb=gfound;}
+    else {
+     let qfound .= self_.catalogs.qualified_symbols.get(psym);
+     if qfound {gb=qfound.binding;}
+    }
+    if gb!=0 {
+     let alen=constBindingArrayLen(self_,gb,depth+1);
+     if alen.present {return true,alen.value as u64;}
+    }
+   }
+  }
   var gb:u32=0;
   if (cid as i64)<self_.resolved.len && self_.resolved[cid]!=0 {
    gb=self_.resolved[cid];
   } else {
    let gfound .= self_.catalogs.globals.get(cn.a);
    if gfound {gb=gfound;}
+   else {
+    let qfound .= self_.catalogs.qualified_symbols.get(cn.a);
+    if qfound {gb=qfound.binding;}
+   }
   }
   if gb!=0 {
-   let bty=self_.bindings[gb].ty;
-   if bty!=0 {
-    let single=storage::intDomainSingleton(self_.types,self_.types.head(bty,0));
-    if single.present {return true,single.value;}
-   }
-   if self_.bindings[gb].kind==iface::Kind.global && self_.bindings[gb].declaration!=0 &&
-      self_.tree.node(self_.bindings[gb].declaration).tag==ast::tag_value_decl {
-    let gdecl=self_.tree.value_decl(self_.bindings[gb].declaration);
-    if !gdecl.function_declaration && !gdecl.runtime {
-     return evalConstUnsignedExpr(self_,gdecl.body,depth+1);
-    }
-   }
+   let ok_v,cval=constBindingUnsignedValue(self_,gb,depth+1);
+   if ok_v {return true,cval;}
   }
  }
  return false,0;
@@ -6317,29 +6515,13 @@ recursive fn evalTypeLengthExpr(self_:Engine&,id:u32,depth:i64=0)->opt::Option<u
   var in_tenv=false;
   for te in self_.type_env.items {if te.name==lsym {in_tenv=true;break;}}
   if !in_tenv && lname!="_" && !starts_with(lname,storage::shape_binder_prefix) {
-   var gb:u32=0;
-   let gfound .= self_.catalogs.globals.get(lsym);
-   if gfound {
-    gb=gfound;
-   } else if firstDot(lname).present {
-    let qb,qerr=self_.qualifiedBinding(lsym);
-    if qerr==Error.none && qb.present {gb=qb.value;}
+   if lname.len>7 && lname[lname.len-7..]==".length" {
+    let alen=self_.resolveConstArrayLenByName(lname[..lname.len-7]);
+    if alen.present && (alen.value as u64)<max_len {return alen;}
    }
-   if gb!=0 {
-    var cmag_ok=false;
-    var cmag:u64=0;
-    let bty=self_.bindings[gb].ty;
-    if bty!=0 {
-     let s=storage::intDomainSingleton(self_.types,self_.types.head(bty,0));
-     if s.present {cmag=s.value;cmag_ok=true;}
-    }
-    if !cmag_ok && self_.bindings[gb].kind==iface::Kind.global && self_.bindings[gb].declaration!=0 && self_.tree.node(self_.bindings[gb].declaration).tag==ast::tag_value_decl {
-     let gdecl=self_.tree.value_decl(self_.bindings[gb].declaration);
-     if !gdecl.function_declaration && !gdecl.runtime {
-      let ok_c,cval=evalConstUnsignedExpr(self_,gdecl.body,0);
-      if ok_c {cmag=cval;cmag_ok=true;}
-     }
-    }
+   let cb,cerr=self_.catalogBinding(lsym);
+   if cerr==Error.none && cb.present {
+    let cmag_ok,cmag=constBindingUnsignedValue(self_,cb.value,0);
     if cmag_ok && cmag<max_len {return opt::some(cmag as u32);}
    }
    let nfound .= self_.catalogs.nominal_names.get(self_.catalogKey(lsym));
@@ -7209,7 +7391,7 @@ fn tryDomainWiden(self_:Engine&,expr_id:u32,actual_ty:u32,expected_ty:u32)->bool
   }
   let scalar, _, _, signed = storage::scalarRange(carrier);
   if !scalar { return false; }
-  if signed || a != storage::intDomainCarrier(self_.types,e) {
+  if a != storage::intDomainCarrier(self_.types,e) {
    if id == 0 || self_.tree.node(id).tag != ast::tag_name { return false; }
    let binding = self_.resolved[id];
    var linked = false;
@@ -8374,6 +8556,26 @@ recursive fn finishGlobal(self_:Engine&,frame:const GlobalFrame&,value:u32)->Err
   if tg_ctor != 0xffffffff {
    self_.bindings[binding].capability_parameters.tag_guard_ctor = tg_ctor;
    self_.bindings[binding].capability_parameters.tag_guard_truth = tg_truth;
+  }
+  if !definition.function_declaration && !definition.runtime {
+   let ok_c, cval = evalConstUnsignedExpr(self_, definition.body, 0);
+   if ok_c {
+    self_.bindings[binding].capability_parameters.const_u64_valid = true;
+    self_.bindings[binding].capability_parameters.const_u64_value = cval;
+   } else {
+    let s = storage::intDomainSingleton(self_.types, self_.types.head(self_.bindings[binding].ty, 0));
+    if s.present {
+     self_.bindings[binding].capability_parameters.const_u64_valid = true;
+     self_.bindings[binding].capability_parameters.const_u64_value = s.value;
+    }
+   }
+   let alen = evalConstArrayLen(self_, definition.body, 0);
+   if alen.present {
+    self_.bindings[binding].capability_parameters.const_arr_len = alen.value;
+   } else {
+    let el = sizedTypeExactLen(self_.types, self_.types.head(self_.bindings[binding].ty, 0));
+    if el.present { self_.bindings[binding].capability_parameters.const_arr_len = el.value; }
+   }
   }
   summarizeStores(self_, binding, definition.body);
  }
@@ -11049,8 +11251,78 @@ fn selectorComparison(self_: const Engine&, leaf: u32, carrier: u32) -> types::O
     return self_.bindings[method.binding].capability_parameters.scalar_op;
 }
 
+fn invariantTermConst(self_: const Engine&, term: ast::InvariantTerm) -> bool, u64 {
+    if !term.valid { return false, 0; }
+    if term.field == 0 { return true, term.const_val as u64; }
+    if term.node_id != 0 && (term.node_id as i64) < self_.expr_types.len && self_.expr_types[term.node_id] != 0 {
+        let s = storage::intDomainSingleton(self_.types, self_.types.head(self_.expr_types[term.node_id], 0));
+        if s.present { return true, s.value; }
+    }
+    return false, 0;
+}
+
+fn evalNominalInvariantField(self_: const Engine&, raw_ty: u32, field_name: const u8[:], is_len: bool, t_hi: u64) -> bool, u64, u64 {
+    if raw_ty == 0 { return false, 0, 0; }
+    let ty = storage::unwrapShared(self_.types, self_.types.head(raw_ty, 0));
+    let tn = self_.types.node(ty);
+    if tn.tag != types::Tag.nominal { return false, 0, 0; }
+    let idx_opt = self_.nominalIndex(Identity { tn.a, tn.b });
+    if !idx_opt.present { return false, 0, 0; }
+    let nominal = self_.nominals[idx_opt.value];
+    if nominal.identity.unit != self_.unit || nominal.declaration == 0 { return false, 0, 0; }
+    let dnode = self_.tree.node(nominal.declaration);
+    if dnode.tag != ast::tag_data_decl { return false, 0, 0; }
+    let field_sym, has_sym = self_.pool.lookup(field_name);
+    if !has_sym { return false, 0, 0; }
+    let meta = checkedAstRange(self_.tree, dnode.c, dnode.c + 4);
+    let attr_list = ast::List { self_.tree.list(meta)[2], self_.tree.list(meta)[3], .. };
+    var lo: u64 = 0;
+    var hi: u64 = t_hi;
+    var tightened = false;
+    let attr_count = self_.tree.list(attr_list).len;
+    for ai in 0..attr_count {
+        let attr_id = self_.tree.list(attr_list)[ai];
+        if !ast::isInvariantAttr(self_.tree, self_.pool, attr_id) { continue; }
+        let payload_expr = self_.tree.node(attr_id).a;
+        if payload_expr == 0 || self_.tree.node(payload_expr).tag != ast::tag_apply { continue; }
+        var atoms: ast::ParsedInvariant[32] = [ast::ParsedInvariant {}; 32];
+        var atom_len: i64 = 0;
+        if !ast::collectInvariantAtoms(self_.tree, self_.pool, self_.tree.node(payload_expr).b, atoms[..], atom_len, 0) { continue; }
+        for k in 0..atom_len {
+            let atom = atoms[k];
+            if atom.rhs_op != 0 || atom.cmp_op < 1 || atom.cmp_op > 6 { continue; }
+            var cmp: u8 = 0;
+            var ok_c = false;
+            var cv: u64 = 0;
+            if atom.lhs.valid && atom.lhs.field == field_sym && atom.lhs.is_len == is_len {
+                ok_c, cv = invariantTermConst(self_, atom.rhs1);
+                cmp = atom.cmp_op;
+            } else if atom.rhs1.valid && atom.rhs1.field == field_sym && atom.rhs1.is_len == is_len {
+                ok_c, cv = invariantTermConst(self_, atom.lhs);
+                cmp = ast::invariantFlipCmp(atom.cmp_op);
+            }
+            if !ok_c { continue; }
+            // ast::invariantCmpCode: 1:==, 2:!=, 3:<, 4:<=, 5:>, 6:>=
+            if cmp == 1 {
+                if cv > lo { lo = cv; tightened = true; }
+                if cv < hi { hi = cv; tightened = true; }
+            } else if cmp == 3 && cv > 0 {
+                if cv - 1 < hi { hi = cv - 1; tightened = true; }
+            } else if cmp == 4 {
+                if cv < hi { hi = cv; tightened = true; }
+            } else if cmp == 5 && cv < t_hi {
+                if cv + 1 > lo { lo = cv + 1; tightened = true; }
+            } else if cmp == 6 {
+                if cv > lo { lo = cv; tightened = true; }
+            }
+        }
+    }
+    if tightened && lo <= hi { return true, lo, hi; }
+    return false, 0, 0;
+}
+
 // Evaluates conservative unsigned/signed interval bounds for an expression using
-// literals, flow narrowings, IntDomains, arithmetic ops, and min/max.
+// literals, flow narrowings, IntDomains, invariants, arithmetic ops, and min/max.
 recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, depth: i64 = 0) -> bool, u64, u64 {
     if raw_id == 0 || depth >= 16 { return false, 0, 0; }
     let ok_s, t_lo, t_hi, signed = storage::scalarRange(carrier);
@@ -11075,9 +11347,22 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
                     var sign_bit: u64 = 0;
                     if signed { sign_bit = 0x8000000000000000; }
                     var budget: i64 = 8;
-                    let lo = orderedBound(self_, b, false, t_lo ^ sign_bit, sign_bit, budget) ^ sign_bit;
+                    var lo = orderedBound(self_, b, false, t_lo ^ sign_bit, sign_bit, budget) ^ sign_bit;
                     budget = 8;
-                    let hi = orderedBound(self_, b, true, t_hi ^ sign_bit, sign_bit, budget) ^ sign_bit;
+                    var hi = orderedBound(self_, b, true, t_hi ^ sign_bit, sign_bit, budget) ^ sign_bit;
+                    // Follow single-assignment local `let` initializers (immutable SSA binding).
+                    let bd = self_.bindings[b];
+                    if depth < 12 && bd.kind == iface::Kind.local && bd.declaration != 0 &&
+                        !isWithLocked(b) && self_.tree.node(bd.declaration).tag == ast::tag_let_stmt {
+                        let lbind = self_.tree.binding(bd.declaration);
+                        if lbind.value != 0 && self_.tree.node(lbind.pattern).tag == ast::tag_pattern_name {
+                            let ok_init, ilo, ihi = evalExprInterval(self_, lbind.value, carrier, depth + 1);
+                            if ok_init {
+                                if storage::valLeMixed(lo, signed, ilo, signed) { lo = ilo; }
+                                if storage::valLeMixed(ihi, signed, hi, signed) { hi = ihi; }
+                            }
+                        }
+                    }
                     if storage::valLeMixed(lo, signed, hi, signed) { return true, lo, hi; }
                     return false, 0, 0;
                 }
@@ -11129,13 +11414,60 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
                     }
                 }
             }
+            if !signed {
+                let d2 = firstDot(rest1);
+                if !d2.present {
+                    let ok_inv, ilo, ihi = evalNominalInvariantField(self_, self_.bindings[b].ty, rest1, false, t_hi);
+                    if ok_inv { return true, ilo, ihi; }
+                } else {
+                    let fname = rest1[..d2.value];
+                    let tail = rest1[d2.value + 1..];
+                    if tail == "length" {
+                        let ok_inv, ilo, ihi = evalNominalInvariantField(self_, self_.bindings[b].ty, fname, true, t_hi);
+                        if ok_inv { return true, ilo, ihi; }
+                    }
+                }
+            }
         }
         return false, 0, 0;
     }
     let op, left, right = flowOperation(self_, cid);
-    if op != types::Operator.none && !signed {
+    if op != types::Operator.none {
         let ok_l, llo, lhi = evalExprInterval(self_, left, carrier, depth + 1);
         let ok_r, rlo, rhi = evalExprInterval(self_, right, carrier, depth + 1);
+        if signed {
+            if !ok_l || !ok_r || carrier == types::i64_type { return false, 0, 0; }
+            let ll = llo as! i64;
+            let lh = lhi as! i64;
+            let rl = rlo as! i64;
+            let rh = rhi as! i64;
+            let tl = t_lo as! i64;
+            let th = t_hi as! i64;
+            if op == types::Operator.add {
+                let sl = ll + rl;
+                let sh = lh + rh;
+                if sl >= tl && sh <= th { return true, sl as! u64, sh as! u64; }
+            } else if op == types::Operator.sub {
+                let sl = ll - rh;
+                let sh = lh - rl;
+                if sl >= tl && sh <= th { return true, sl as! u64, sh as! u64; }
+            } else if op == types::Operator.mul {
+                let p1 = ll * rl;
+                let p2 = ll * rh;
+                let p3 = lh * rl;
+                let p4 = lh * rh;
+                var ml = p1;
+                if p2 < ml { ml = p2; }
+                if p3 < ml { ml = p3; }
+                if p4 < ml { ml = p4; }
+                var mh = p1;
+                if p2 > mh { mh = p2; }
+                if p3 > mh { mh = p3; }
+                if p4 > mh { mh = p4; }
+                if ml >= tl && mh <= th { return true, ml as! u64, mh as! u64; }
+            }
+            return false, 0, 0;
+        }
         if op == types::Operator.bit_and {
             if ok_l && ok_r { return true, 0, if lhi < rhi { lhi } else { rhi }; }
             if ok_r { return true, 0, rhi; }
@@ -11199,15 +11531,43 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
                 return true, 0, t_hi;
             }
         }
+        if field == "length" {
+            let base = unwrapGroupNode(self_.tree, cn.a);
+            if base != 0 {
+                let bn = self_.tree.node(base);
+                if bn.tag == ast::tag_field_access && (bn.a as i64) < self_.expr_types.len {
+                    let ok_inv, ilo, ihi = evalNominalInvariantField(self_, self_.expr_types[bn.a], self_.pool.get(bn.b), true, t_hi);
+                    if ok_inv { return true, ilo, ihi; }
+                } else if bn.tag == ast::tag_name && (base as i64) < self_.resolved.len && self_.resolved[base] != 0 {
+                    let bsp = self_.pool.get(bn.a);
+                    let bd = firstDot(bsp);
+                    if bd.present {
+                        let fname = bsp[bd.value + 1..];
+                        if !firstDot(fname).present {
+                            let ok_inv, ilo, ihi = evalNominalInvariantField(self_, self_.bindings[self_.resolved[base]].ty, fname, true, t_hi);
+                            if ok_inv { return true, ilo, ihi; }
+                        }
+                    }
+                }
+            }
+        } else if (cn.a as i64) < self_.expr_types.len {
+            let ok_inv, ilo, ihi = evalNominalInvariantField(self_, self_.expr_types[cn.a], field, false, t_hi);
+            if ok_inv { return true, ilo, ihi; }
+        }
     }
-    if cn.tag == ast::tag_if_expr && !signed {
+    if cn.tag == ast::tag_if_expr {
         let ok_a, alo, ahi = evalExprInterval(self_, cn.b, carrier, depth + 1);
         let ok_b, blo, bhi = evalExprInterval(self_, cn.c, carrier, depth + 1);
         if ok_a && ok_b {
+            if signed {
+                let lo = if (alo as! i64) < (blo as! i64) { alo } else { blo };
+                let hi = if (ahi as! i64) > (bhi as! i64) { ahi } else { bhi };
+                return true, lo, hi;
+            }
             return true, if alo < blo { alo } else { blo }, if ahi > bhi { ahi } else { bhi };
         }
     }
-    if cn.tag == ast::tag_apply && !signed {
+    if cn.tag == ast::tag_apply {
         let p = unwrapGroupNode(self_.tree, cn.a);
         if p != 0 && self_.tree.node(p).tag == ast::tag_apply {
             let pn = self_.tree.node(p);
@@ -11218,6 +11578,16 @@ recursive fn evalExprInterval(self_: const Engine&, raw_id: u32, carrier: u32, d
                     let ok_l, llo, lhi = evalExprInterval(self_, pn.b, carrier, depth + 1);
                     let ok_r, rlo, rhi = evalExprInterval(self_, cn.b, carrier, depth + 1);
                     if ok_l && ok_r {
+                        if signed {
+                            if comparison == types::Operator.less {
+                                let lo = if (llo as! i64) < (rlo as! i64) { llo } else { rlo };
+                                let hi = if (lhi as! i64) < (rhi as! i64) { lhi } else { rhi };
+                                return true, lo, hi;
+                            }
+                            let lo = if (llo as! i64) > (rlo as! i64) { llo } else { rlo };
+                            let hi = if (lhi as! i64) > (rhi as! i64) { lhi } else { rhi };
+                            return true, lo, hi;
+                        }
                         if comparison == types::Operator.less {
                             return true, if llo < rlo { llo } else { rlo }, if lhi < rhi { lhi } else { rhi };
                         }
@@ -13616,7 +13986,6 @@ fn functionValue(self_:const Engine&,id:u32)->bool {var source=id;while self_.tr
 recursive fn templateValue(self_:const Engine&,id:u32)->bool {let node=self_.tree.node(id);match node.tag {ast::tag_lambda,ast::tag_constructor_ref=>{return true;},ast::tag_group=>{return self_.templateValue(node.a);},ast::tag_name,ast::tag_field_access=>{let binding=self_.resolved[id];if binding==0 {return self_.operation_refs[id]!=0;}let kind=self_.bindings[binding].kind;return kind==iface::Kind.global || kind==iface::Kind.external;},_=>{return self_.operation_refs[id]!=0;},}}
 fn blockComputedRequirements(self_:Engine&,start:i64,qualified:bool)->Error {var explicit=false;for pending in self_.pending[start..] {if pending.owner==self_.current && pending.scope==self_.qualification_scope && !pending.solved && !pending.covered && self_.explicitRequirement(pending.value) {explicit=true;break;}}if !explicit {return Error.none;}var parts=IdBuffer{..};let error=blockComputedWork(self_,start,qualified,parts);parts.deinit(equation_type_ids);return error;}
 fn blockComputedWork(self_:Engine&,start:i64,qualified:bool,parts:IdBuffer&)->Error {for pending in self_.pending[start..] {if pending.owner!=self_.current || pending.scope!=self_.qualification_scope || pending.solved || pending.covered || (qualified && !pending.declared) {continue;}parts.clear();let err=self_.requirementParts(pending.value,parts);if err!=Error.none {return err;}for part in parts.items {let values,err=self_.types.freeVariables(part);if err!=Error.none {return err;}for variable in values {if !inList(self_.computed_variables,variable) {self_.computed_variables.push(variable);}}let rows,err=self_.types.freeRowVariables(part);if err!=Error.none {return err;}for row in rows {if !inList(self_.computed_rows,row) {self_.computed_rows.push(row);}}}}return Error.none;}
-recursive fn definitelyPanic(self_:const Engine&,id:u32,depth:i64)->bool {if id==0 || depth>=1024 {return false;}let node=self_.tree.node(id);match node.tag {ast::tag_group=>{return self_.definitelyPanic(node.a,depth+1);},ast::tag_apply=>{return self_.tree.node(node.a).tag==ast::tag_intrinsic && self_.pool.get(self_.tree.node(node.a).a)=="@panic";},ast::tag_if_expr=>{return self_.definitelyPanic(node.a,depth+1) || (self_.definitelyPanic(node.b,depth+1) && self_.definitelyPanic(node.c,depth+1));},ast::tag_case_expr=>{let inputs=checkedAstRange(self_.tree,node.a,node.a+2);let ast_walk_29_source=ast::List{self_.tree.list(inputs)[0],self_.tree.list(inputs)[1], ..};let ast_walk_29_count=self_.tree.list(ast_walk_29_source).len;for ast_walk_29_index in 0..ast_walk_29_count {let input=self_.tree.list(ast_walk_29_source)[ast_walk_29_index];if self_.definitelyPanic(input,depth+1) {return true;}}let ast_walk_30_source=ast::List{node.b,node.c, ..};let ast_walk_30_count=self_.tree.list(ast_walk_30_source).len;for ast_walk_30_index in 0..ast_walk_30_count {let arm=self_.tree.list(ast_walk_30_source)[ast_walk_30_index];let metadata=checkedAstRange(self_.tree,self_.tree.node(arm).c,self_.tree.node(arm).c+2);if !self_.definitelyPanic(self_.tree.list(metadata)[1],depth+1) {return false;}}return true;},_=>{return false;},}}
 recursive fn letStatement(self_:Engine&,id:u32)->Flow,Error {let type_scope=self_.type_env.items.len;let row_scope=self_.row_env.items.len;let annotation_binding=self_.annotation_binding;let inherited_types=self_.inherited_types;let inherited_rows=self_.inherited_rows;let qualification=self_.qualification_scope;let computed_values=self_.computed_variables.len;let computed_rows=self_.computed_rows.len;let local_qualification=self_.local_qualification_scope;let local_requirements=self_.local_requirements_start;let result,error=letStatementBody(self_,id);self_.type_env.resize(type_scope);self_.row_env.resize(row_scope);self_.annotation_binding=annotation_binding;self_.inherited_types=inherited_types;self_.inherited_rows=inherited_rows;self_.qualification_scope=qualification;self_.computed_variables.resize(computed_values);self_.computed_rows.resize(computed_rows);self_.local_qualification_scope=local_qualification;self_.local_requirements_start=local_requirements;return result,error;}
 recursive fn letStatementBody(self_:Engine&,id:u32)->Flow,Error {let written=self_.tree.binding(id);let computation_scope=self_.computation_annotations.len;if written.where_node!=0 {self_.qualification_scope=id;}self_.annotation_binding=id;self_.inherited_types=self_.type_env.items.len;self_.inherited_rows=self_.row_env.items.len;for source in [written.annotation,written.where_node,written.value,written.fallback] {let err=self_.collectAnnotationNames(source,0);if err!=Error.none {return Flow{..},err;}}var required:u32=0;if written.annotation!=0 {let root,err=self_.annotation(written.annotation);if err!=Error.none {return Flow{..},err;}required=root;}let qualification_index=self_.qualifications.len;let requirement_start=self_.pending.len;let err=self_.beginQualification(id,written.where_node,written.annotation,written.value);if err!=Error.none {return Flow{..},err;}var contextual:u32=0;if required!=0 {let req_head=self_.types.head(required,0);if self_.contextualData(required) || self_.effectFamilyNominal(required).present || self_.contextualLiteral(written.value,required) || ((req_head==types::u32_type || req_head==types::f32_type) && self_.numericLiteralSyntax(written.value)) {contextual=required;}}
 let comp_kind,comp_left,comp_right,comp_dotted=self_.isSyntacticCompositeExpr(written.value);
@@ -14916,10 +15285,11 @@ recursive fn loopStatementBody(self_:Engine&,id:u32,node:ast::Node,pattern:u32,b
  if node.tag == ast::tag_for_stmt && self_.tree.node(pattern).tag == ast::tag_pattern_name {
   let end = self_.tree.extra.items[node.c];
   if end != 0 {
-   let known_lo, lo, neg_lo = constExprSignedInt(self_, node.b);
-   let known_hi, hi, neg_hi = constExprSignedInt(self_, end);
-   if known_lo && known_hi && !neg_lo && !neg_hi && lo < hi && hi <= 0xffffffff {
-    pushFlowNarrowings(self_, [FlowNarrow {binding: self_.resolved[pattern], has_iv: true, iv_lo: lo, iv_hi: hi - 1, ..}]);
+   let ok_lo, lo_min, _ = evalExprInterval(self_, node.b, types::u32_type, 0);
+   let ok_hi, _, hi_max = evalExprInterval(self_, end, types::u32_type, 0);
+   let eff_lo: u64 = if ok_lo { lo_min } else { 0 };
+   if ok_hi && hi_max > 0 && eff_lo < hi_max && hi_max <= 0xffffffff && (eff_lo > 0 || hi_max < 0xffffffff) {
+    pushFlowNarrowings(self_, [FlowNarrow {binding: self_.resolved[pattern], has_iv: true, iv_lo: eff_lo, iv_hi: hi_max - 1, ..}]);
    }
   }
  }
@@ -15028,7 +15398,7 @@ self_.expr_types[access]=ty;self_.projection_resolved[access]=projection;let err
 // Whether a value of `ty` is or directly holds storage, through records and
 // tuples. Unresolved and other types count as not holding it. Storage has one
 // identity, so a local holding it keeps one type: its stores and reads must
-// agree (tasks/MEMORY_MODEL.md rule 8).
+// agree.
 recursive fn holdsStorage(self_:Engine&,ty:u32,depth:i64)->bool,Error {
  if depth>8 {return false,Error.none;}let resolved,err=self_.types.resolve(ty,0);if err!=Error.none {return false,err;}
  if storage::loopElement(self_.types,resolved).present {return true,Error.none;}let node=self_.types.node(resolved);
@@ -15649,7 +16019,6 @@ fn captureEditor(self_:Engine&,id:u32,receiver:u32,namespace_:u32)->u32,Error {i
 fn holeScope(self_:Engine&)->types::List,Error {var scope:u32[33]=[0;33];var count:i64=0;var index=self_.env.len;while index!=0 && count!=scope.len {index-=1;let entry=self_.env[index];if entry.name==0 {continue;}let ename=self_.pool.get(entry.name);if ename.len>0 && ename[0]=='$' as u8 {continue;}var shadowed=false;for binding in scope[..count] {if self_.bindings[binding].name==entry.name {shadowed=true;break;}}if !shadowed {scope[count]=entry.binding;count+=1;}}return self_.types.saveList(scope[..count]);}
 fn prepareCompletionImports(self_:Engine&,capture:const EditorCapture&)->Error {if capture.kind==squid_reuse_completion_probe::Kind.type_ || capture.kind==squid_reuse_completion_probe::Kind.constructor || capture.kind==squid_reuse_completion_probe::Kind.intrinsic {return Error.none;}let prefix=self_.editor_marker.value.prefix;if capture.namespace_==0 {if capture.receiver!=0 {return Error.none;}for position in 0..(self_.imported_global_order.capacity as i64) {if !intmap::used(self_.source_orders,self_.imported_global_order,position as u32) {continue;}let key=intmap::keyAt(self_.source_orders,self_.imported_global_order,position as u32);if !startsBytes(self_.pool.get(key),prefix) {continue;}let found .= self_.imported_globals.get(key);assert(found!=null);let target:ExternalTarget=found;let binding,err=self_.importedBinding(target);if err!=Error.none {return err;}if binding.present {self_.catalogs.globals.insert(key,binding.value);intmap::put(self_.source_orders,self_.global_order,key,0);}}}else {for slot in self_.imported_qualified.slots {if slot.tag==0 || slot.key.namespace_!=capture.namespace_ || !startsBytes(self_.pool.get(slot.key.member),prefix) {continue;}let binding,err=self_.importedBinding(slot.val);if err!=Error.none {return err;}if binding.present {self_.catalogs.qualified.insert(slot.key,binding.value);}}}return Error.none;}
 fn finishHoles(self_:Engine&)->Error {for hole in self_.holes {if self_.editor_capture.present && self_.editor_capture.value.node==hole.node {let capture .= self_.editor_capture.value;if capture.context.present {continue;}let err=self_.prepareCompletionImports(capture);if err!=Error.none {return err;}let names,err=squid_reuse_completion_names::capture(self_,capture,self_.identityOf(capture.receiver));if err!=Error.none {return err;}capture.names=names;let context,err=squid_reuse_hole_diagnostics::buildNamed(self_,hole.node,hole.scope,hole.owner,self_.types.list(capture.scope_names));if err!=Error.none {return err;}capture.context=opt::Option<squid_reuse_hole_diagnostics::Snapshot>{true,squid_reuse_hole_diagnostics::canonicalOwned(context)};continue;}var bytes:u8[>..<]=[];let err=squid_reuse_type_display::text(self_,bytes,"Unfilled expression; expected: ");if err!=Error.none {return err;}let err=squid_reuse_type_display::append(self_,bytes,self_.expr_types[hole.node]);if err!=Error.none {return err;}if hole.scope.len!=0 {let err=squid_reuse_type_display::text(self_,bytes,"; in scope: ");if err!=Error.none {return err;}}for index in 0..hole.scope.len {let binding=self_.types.list(hole.scope)[index];if index==32 {let err=squid_reuse_type_display::text(self_,bytes,", ...");if err!=Error.none {return err;}break;}if index!=0 {let err=squid_reuse_type_display::text(self_,bytes,", ");if err!=Error.none {return err;}}let err=squid_reuse_type_display::text(self_,bytes,self_.pool.get(self_.bindings[binding].name));if err!=Error.none {return err;}let err=squid_reuse_type_display::text(self_,bytes,": ");if err!=Error.none {return err;}let err=squid_reuse_type_display::append(self_,bytes,self_.bindings[binding].ty);if err!=Error.none {return err;}}let err=self_.diagnostic(Code.typed_hole,hole.node);if err!=Error.none {return err;}self_.diagnostics[self_.diagnostics.len-1].detail=opt::some<const u8[:]>(ownDiagnosticText(bytes));let snapshot,err=squid_reuse_hole_diagnostics::build(self_,hole.node,hole.scope,hole.owner);if err!=Error.none {return err;}self_.diagnostics[self_.diagnostics.len-1].hole=opt::Option<squid_reuse_hole_diagnostics::Snapshot>{true,squid_reuse_hole_diagnostics::canonicalOwned(snapshot)};}return Error.none;}
-fn normalizeList(self_:Engine&,list:types::List)->Error {for index in 0..list.len {let old=self_.types.list(list)[index];let resolved,err=self_.types.resolve(old,0);if err!=Error.none {return err;}self_.types.replaceListItem(list,index,resolved);}return Error.none;}
 fn finishDeferredLiterals(self_:Engine&)->Error {
  if self_.pending_literals.len==0 {return Error.none;}
  var pass:i64=0;

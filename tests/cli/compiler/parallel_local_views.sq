@@ -1,0 +1,21 @@
+io single (): #[U32] =>
+  let xs = #[1u32]
+  let view = &xs[..]
+  return @par_spark #[view[i] | i <- 0u32..view.length]
+
+io compose (): U32 =>
+  let xs = #[1u32, 2, 3]
+  let view = &xs[..]
+  let ys = @par_spark #[view[i] * 2 | i <- 0u32..view.length]
+  let doubled = &ys[..]
+  return @par_reduce 0u32 (+) #[y * y | y <- doubled]
+
+io sum_slice (x: U32): U32 =>
+  let xs = #[0u32, x, 11, 13, 0]
+  let view = &xs[1u32..4u32]
+  return @par_reduce 0u32 (+) #[view[i] | i <- 0u32..view.length]
+
+io sequential (): #[U32] =>
+  let xs = #[1u32, 2, 3]
+  let view = &xs[..]
+  return @spark #[view[i] * 2 | i <- 0u32..view.length]

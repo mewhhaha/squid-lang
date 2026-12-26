@@ -28,7 +28,7 @@ test "number lines report one result per row and strict folds stop on errors":
   ] parsed
 
   let invalid = b"123\n234\n345\n456\n5\r\n\n999"
-  let guarded = func (state: own #[U32]) -> value =>
+  let guarded = func (own state) -> value =>
     use test.holds "no callbacks past the invalid row" (value < 999u32)
     return state.push value
   use result <- bytes.fold_u32_lines invalid #[] guarded

@@ -1,0 +1,109 @@
+import * as test from "std/test"
+
+type RowsState is data = $RowsState {
+  rows: #[#[U32]],
+  out: #[U32],
+}
+
+type PairState is data = $PairState {
+  a: #[U32],
+  b: #[U32],
+}
+
+type SliceCfg is data = $SliceCfg {
+  limit: U32,
+  notes: #[U32],
+}
+
+@[invariant(count < 16)]
+type SmallCounter is data = $SmallCounter {
+  count: U32,
+}
+
+func first_half (xs: #[U32]): &[U32] =>
+  let n = xs.length / 2
+  return &xs[..n]
+
+func append_sum (v: &[U32]) -> (dst: own #[U32]): #[U32] =>
+  let acc: U32 = 0
+  for x in v:
+    acc := self + x
+  return dst.push acc
+
+func pick_prefix (cfg: SliceCfg) -> (counts: #[U32]) -> (src: #[U32]): &[U32] =>
+  let c0 = if counts.length > 0 then counts[0] else 0
+  let want = min (cfg.limit + c0) src.length
+  return &src[..want]
+
+func mask16 (x: U32) => x & 15
+func mod4 (x: U32) => x % 4
+func clamp7 (x: U32) => min x 7
+func counter_slot (c: SmallCounter) => c.count
+
+func guarded_body_pair (arr: #[F32])
+  -> (n: U32)
+  -> (has_a: Bool)
+  -> (ia: U32)
+  -> (has_b: Bool)
+  -> (ib: U32): F32 =>
+    if n > 0x2aaa_aaaa or arr.length < n * 3:
+      return 0.0
+    if (has_a and ia >= n) or (has_b and ib >= n):
+      return 0.0
+    let ax = if has_a then arr[ia * 3] + arr[ia * 3 + 1] + arr[ia * 3 + 2] else 0.0
+    let bx = if has_b then arr[ib * 3] + arr[ib * 3 + 1] + arr[ib * 3 + 2] else 0.0
+    return ax + bx
+
+@[test.suite]
+test "disjoint field borrow in aliasing array loop allows sibling mutation and restores source":
+  let s = $RowsState { rows: #[#[1u32, 2], #[3u32, 4, 5]], out: #[] }
+  for row in s.rows:
+    s.out := self.push row.length
+  s.rows := self.push #[6u32]
+  use test.eq "out len" 2u32 s.out.length
+  use test.eq "out 0" 2u32 (s.out.at 0)
+  use test.eq "out 1" 3u32 (s.out.at 1)
+  use test.eq "rows len" 3u32 s.rows.length
+
+@[test.suite]
+test "disjoint field borrow in brief call argument allows own sibling and restores field":
+  let p = $PairState { a: #[10u32, 20, 30, 40], b: #[1u32] }
+  p.b := append_sum (first_half p.a) self
+  p.a := self.push 50
+  use test.eq "b len" 2u32 p.b.length
+  use test.eq "b 1" 30u32 (p.b.at 1)
+  use test.eq "a len" 5u32 p.a.length
+
+@[test.suite]
+test "non-escaping scalar field and element reads do not pin arguments behind returned view":
+  let cfg = $SliceCfg { limit: 2, notes: #[7u32] }
+  let counts = #[1u32, 9]
+  let src = #[10u32, 20, 30, 40]
+  let v = pick_prefix cfg counts src
+  cfg.notes := self.push 8
+  counts := self.push 10
+  let sum: U32 = 0
+  for x in v:
+    sum := self + x
+  use test.eq "sum" 60u32 sum
+  use test.eq "notes len" 2u32 cfg.notes.length
+  use test.eq "counts len" 3u32 counts.length
+
+@[test.suite]
+test "inferred return domains and nominal invariants prove fixed-array indexing":
+  let lut: #[16; U32] = #[0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+  let small: #[4; U32] = #[100u32, 200, 300, 400]
+  let eight: #[8; U32] = #[1u32, 2, 3, 4, 5, 6, 7, 8]
+  let c = $SmallCounter { count: 11 }
+  use test.eq "mask16" 11u32 lut[mask16 123]
+  use test.eq "mod4" 400u32 small[mod4 19]
+  use test.eq "clamp7" 8u32 eight[clamp7 99]
+  use test.eq "invariant" 11u32 lut[counter_slot c]
+
+@[test.suite]
+test "conditional guard implication proves guarded branch indexing":
+  let arr: #[F32] = #[1.0, 2.0, 3.0, 10.0, 20.0, 30.0]
+  use test.eq "both" 66.0f32 (guarded_body_pair arr 2 true 0 true 1)
+  use test.eq "only a" 60.0f32 (guarded_body_pair arr 2 true 1 false 99)
+  use test.eq "only b" 6.0f32 (guarded_body_pair arr 2 false 99 true 0)
+  use test.eq "oob" 0.0f32 (guarded_body_pair arr 2 true 2 false 0)

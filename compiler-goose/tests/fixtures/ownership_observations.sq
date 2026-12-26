@@ -1,0 +1,49 @@
+pub type Store a is data = $Store { rows: #[a], saved: a }
+
+pub func Store.append (store: own (Store a)) -> (value: a) =>
+  store.rows := self.push value
+  return store
+
+pub func Store.read (store: Store a) -> (index: U32) =>
+  return @copy (store.rows.at index)
+
+func repeat_first (own x) => x.append (x.read 0)
+
+func through_local (own x) =>
+  let value = x.read 0
+  return x.append value
+
+func through_field (own x) =>
+  let value = x.saved
+  return x.append (@copy value)
+
+func grow (own x) => x.push (x.at 0)
+
+func update (initial: own a) -> (step: own a -> (U32 -> a)): a =>
+  return step initial 3
+
+func observe (store: own (Store #[U32])): U32 =>
+  if store.rows.length < 2: return 0
+  if store.rows[0].length == 0 or store.saved.length == 0: return 0
+  store.rows[0][0] := 12
+  store.saved[0] := 11
+  return (store.rows.at 1).at 0
+
+io run (n: U32): U32 =>
+  let store = $Store { rows: #[#[n]], saved: #[n] }
+  return observe (repeat_first store)
+
+io local (n: U32): U32 =>
+  let store = $Store { rows: #[#[n]], saved: #[n] }
+  return observe (through_local store)
+
+io field (n: U32): U32 =>
+  let store = $Store { rows: #[#[n]], saved: #[n] }
+  return observe (through_field store)
+
+io scalar (n: U32): U32 => (grow #[n]).at 1
+
+io callback (n: U32): U32 =>
+  let step = func (own x) -> y => x.push y
+  let result = update #[n] step
+  return result.at 0 + result.length

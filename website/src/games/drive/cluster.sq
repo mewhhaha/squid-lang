@@ -123,7 +123,8 @@ func trabi (out: own #[F32]) -> (car: motion.Car) -> (s: gauges.Readings) -> (ge
   let edge = $Ink { r: 0.32, g: 0.33, b: 0.29, a: 1.0 }
   out := panel self 2.0 0.0 508.0 256.0 1.0 edge
   out := panel self (x - 110.0) (y - 110.0) 220.0 220.0 110.0 dial
-  // The six divisions cover 120 km/h, with 60 at twelve o'clock.
+  // The original dial covers 120 km/h. The competition insert has
+  // a 180 km/h scale on the same six divisions, 90 straight up.
   for i in 0u32..25u32:
     let (a,b) = sin_cos (-2.3561945 + U32.to_f32 i * 0.19634954)
     let mark = i % 4 == 0
@@ -134,7 +135,7 @@ func trabi (out: own #[F32]) -> (car: motion.Car) -> (s: gauges.Readings) -> (ge
       let end = i == 0 or i == 24
       let place = if end then 75.0 else 63.0
       let size = if end then 16.0 else 18.0
-      out := dash.scale_label self (i * 5) (x + a * place) (y - b * 63.0) size linen
+      out := dash.scale_label self (i / 4 * (if car.chassis.cup then 30 else 20)) (x + a * place) (y - b * 63.0) size linen
   out := centred self (&b"KM/H"[..]) x (y - 38.0) 15.0 light
   out := dash.trip self (x - 3.0) (y + 40.0) car.gone
   for i in 0u32..3u32:
@@ -143,7 +144,7 @@ func trabi (out: own #[F32]) -> (car: motion.Car) -> (s: gauges.Readings) -> (ge
     let high = if i == 1 then 88.0 else 82.0
     out := panel self (at - 9.0) (y + high - 9.0) 18.0 18.0 9.0 frame
     out := panel self (at - 7.0) (y + high - 7.0) 14.0 14.0 7.0 colour
-  let (a,b) = sin_cos (lerp (-2.3561945) 2.3561945 (clamp 0.0 1.0 (car.speed * 0.03)))
+  let (a,b) = sin_cos (lerp (-2.3561945) 2.3561945 (clamp 0.0 1.0 (car.speed * (if car.chassis.cup then 0.02 else 0.03))))
   out := line self (x - a * 23.0 + 1.0) (y + b * 23.0 + 3.0) (x + a * 96.0 + 1.0) (y - b * 96.0 + 3.0) 6.5 recess
   out := line self (x - a * 23.0) (y + b * 23.0) (x + a * 95.0) (y - b * 95.0) 4.0 linen
   out := panel self (x - 14.0) (y - 14.0) 28.0 28.0 14.0 edge

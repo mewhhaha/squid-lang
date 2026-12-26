@@ -106,7 +106,7 @@ pub func lz4_compress (input: &[U8]): #[U8] =>
       out := lz4_push_ext_len (n - 15) self
     return Array.extend_view out input
 
-  let table: #[U32] = @array.fill LZ4_HASH_SIZE 0xffff_ffffu32
+  let table: #[4096; U32] = @array.fill 4096 0xffff_ffffu32
   let ip: U32 = 0
   let anchor: U32 = 0
   let match_limit = n - LZ4_LAST_LITERALS
@@ -119,12 +119,13 @@ pub func lz4_compress (input: &[U8]): #[U8] =>
   for ever:
     if ip > mflimit:
       break
-    let h = lz4_hash4 (bytes.read_u32_le_view ip input)
+    let cur4 = bytes.read_u32_le_view ip input
+    let h = lz4_hash4 cur4
     let cand = table[h]
     table[h] := ip
     let found = false
     if cand != 0xffff_ffffu32 and ip > cand and ip - cand <= LZ4_MAX_DIST:
-      if bytes.read_u32_le_view cand input == bytes.read_u32_le_view ip input:
+      if bytes.read_u32_le_view cand input == cur4:
         found := true
     if not found:
       ip := self + 1

@@ -1,6 +1,9 @@
 // Time the race from the first driving step on green. Accumulate in
 // double precision so waiting in the garage and the duration of a lap
 // cannot change the resolution of a split.
+import * as motion from "./motion"
+import * as circuit from "./circuit"
+import * as drift from "./drift"
 import { Car } from "./motion"
 
 pub type Watch is data = $Watch {
@@ -36,4 +39,55 @@ pub func place (before: #[Car]) -> (after: #[Car]) -> (gate: F32) -> (part: F32)
       let distance = lerp (before[i].gone - gate) (after[i].gone - gate) part
       if distance > 0.0:
         rank := self + 1
+  return rank
+
+// Freeze each transponder at its own crossing. Only credit already
+// earned with a clean exit counts when the car goes through the beam.
+pub func scored (road: circuit.Circuit) -> (before: #[Car]) -> (cars: own #[Car]) -> (gate: F32) -> (elapsed: F64) -> (dt: F32): #[Car] =>
+  for i in 0..cars.length:
+    if i < before.length and cars[i].run.finish == 0.0f64:
+      let start = before[i].gone
+      let end = cars[i].gone
+      let crossed = start < gate and end >= gate
+      let part = if crossed then clamp 0.0 1.0 ((gate - start) / (end - start)) else 1.0
+      let sample = motion.measured road cars[i]
+      let run = drift.score cars[i].run sample (dt * part)
+      if crossed:
+        run.finish := elapsed + dt.to_f64 * part.to_f64
+        run.pending := 0.0
+      cars[i].run := run
+  return cars
+
+// A car still on the road could have enough credit to win. Earned
+// time, even including the current slide, increases more slowly than
+// the clock. Once a rival's best possible time is worse, it stays worse.
+pub func outstanding (cars: #[Car]) -> (clock: F64) -> (target: F64): Bool =>
+  for i in 1..cars.length:
+    let run = cars[i].run
+    if run.finish == 0.0f64 and clock - run.bank.to_f64 - run.pending.to_f64 < target:
+      return true
+  return false
+
+pub func classification (road: circuit.Circuit) -> (field: #[Car]) -> (gate: F32) -> (clock: F64): U32 =>
+  if field.length == 0:
+    return 1
+  let target = drift.net field[0].run
+  let elapsed = clock
+  let cars = @copy field
+  // Continue just the vehicle simulation from the photo finish. The
+  // finish shot and replay keep their original poses and timestamps.
+  while outstanding cars elapsed target:
+    let dt = 0.05
+    let next = @copy cars
+    for i in 0..cars.length:
+      if i < next.length:
+        next[i] := motion.follow road cars i cars[i] dt
+    next := motion.contacts road self
+    cars := scored road cars next gate elapsed dt
+    elapsed := self + dt.to_f64
+  let rank = 1u32
+  for i in 1..cars.length:
+    let run = cars[i].run
+    if run.finish > 0.0f64 and drift.net run < target:
+      rank := self + 1
   return rank

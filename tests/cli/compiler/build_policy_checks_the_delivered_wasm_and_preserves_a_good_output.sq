@@ -1,4 +1,0 @@
-io run (xs: #[U32]): U32 =>
-  if xs.length > 0:
-    return xs[0]
-  return 0

@@ -84,7 +84,7 @@ pub func min_pop (h: own MinHeap a): (MinHeap a, Maybe a) where { Ord a } =>
   if n == 1:
     let (next, top) = items.pop
     return ($MinHeap { items: next }, $Just top)
-  items := Array.swap self 0 (n - 1)
+  items := @storage.swap self 0 (n - 1)
   let (next, top) = items.pop
   let fixed = min_sift_down next 0
   return ($MinHeap { items: fixed }, $Just top)
@@ -110,7 +110,9 @@ pub func min_into_sorted_array (h: own MinHeap a): #[a] where { Ord a } =>
         return out
 
 /// Clear all elements from a min-heap.
-pub func min_clear (_: own MinHeap a): MinHeap a => $MinHeap { items: #[] }
+pub func min_clear (h: own MinHeap a): MinHeap a =>
+  let $MinHeap { items } = h
+  return $MinHeap { items: items.truncate 0 }
 
 /// Push `value` then pop and return the minimum element in a single sift.
 pub func min_push_pop (value: a) -> (h: own MinHeap a): (MinHeap a, a) where { Ord a } =>
@@ -244,7 +246,7 @@ pub func max_pop (h: own MaxHeap a): (MaxHeap a, Maybe a) where { Ord a } =>
   if n == 1:
     let (next, top) = items.pop
     return ($MaxHeap { items: next }, $Just top)
-  items := Array.swap self 0 (n - 1)
+  items := @storage.swap self 0 (n - 1)
   let (next, top) = items.pop
   let fixed = max_sift_down next 0
   return ($MaxHeap { items: fixed }, $Just top)
@@ -270,7 +272,9 @@ pub func max_into_sorted_array (h: own MaxHeap a): #[a] where { Ord a } =>
         return out
 
 /// Clear all elements from a max-heap.
-pub func max_clear (_: own MaxHeap a): MaxHeap a => $MaxHeap { items: #[] }
+pub func max_clear (h: own MaxHeap a): MaxHeap a =>
+  let $MaxHeap { items } = h
+  return $MaxHeap { items: items.truncate 0 }
 
 /// Push `value` then pop and return the maximum element in a single sift.
 pub func max_push_pop (value: a) -> (h: own MaxHeap a): (MaxHeap a, a) where { Ord a } =>
@@ -406,13 +410,15 @@ pub func pq_pop (q: own PriorityQueue [p, v]): (PriorityQueue [p, v], Maybe (p, 
   if n == 1:
     let (next, $PQEntry { priority, value }) = items.pop
     return ($PriorityQueue { items: next }, $Just (priority, value))
-  items := Array.swap self 0 (n - 1)
+  items := @storage.swap self 0 (n - 1)
   let (next, $PQEntry { priority, value }) = items.pop
   let fixed = pq_sift_down next 0
   return ($PriorityQueue { items: fixed }, $Just (priority, value))
 
 /// Clear all entries from a priority queue.
-pub func pq_clear (_: own PriorityQueue [p, v]): PriorityQueue [p, v] => $PriorityQueue { items: #[] }
+pub func pq_clear (q: own PriorityQueue [p, v]): PriorityQueue [p, v] =>
+  let $PriorityQueue { items } = q
+  return $PriorityQueue { items: items.truncate 0 }
 
 /// Build a min-priority queue from `(priority, value)` pairs in O(n) time.
 pub func pq_from_array (entries: &[(p, v)]): PriorityQueue [p, v] where { Ord p } =>
@@ -559,12 +565,14 @@ pub func max_pq_pop (q: own MaxPriorityQueue [p, v]): (MaxPriorityQueue [p, v], 
   if n == 1:
     let (next, $PQEntry { priority, value }) = items.pop
     return ($MaxPriorityQueue { items: next }, $Just (priority, value))
-  items := Array.swap self 0 (n - 1)
+  items := @storage.swap self 0 (n - 1)
   let (next, $PQEntry { priority, value }) = items.pop
   let fixed = max_pq_sift_down next 0
   return ($MaxPriorityQueue { items: fixed }, $Just (priority, value))
 
-pub func max_pq_clear (_: own MaxPriorityQueue [p, v]): MaxPriorityQueue [p, v] => $MaxPriorityQueue { items: #[] }
+pub func max_pq_clear (q: own MaxPriorityQueue [p, v]): MaxPriorityQueue [p, v] =>
+  let $MaxPriorityQueue { items } = q
+  return $MaxPriorityQueue { items: items.truncate 0 }
 
 pub func max_pq_from_array (entries: &[(p, v)]): MaxPriorityQueue [p, v] where { Ord p } =>
   let items: #[PQEntry [p, v]] = Array.with_capacity entries.length

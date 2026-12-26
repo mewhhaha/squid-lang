@@ -1,0 +1,35 @@
+type Rows = #[1; #[U32]]
+
+@[noinline]
+func replace (rows: own Rows) -> (x: U32): Rows =>
+  rows[0] := #[x]
+  return rows
+
+// The helper must keep its fresh row alive until the fork reads it. After
+// undo, more iterations than there are owner slots must still fit.
+io repeated (n: U32): U32 =>
+  let rows: Rows = #[#[42]]
+  let sum = 0u32
+  for i in 0..n:
+    let sample = fork rows:
+      rows := replace self (i & 1)
+      return rows[0].at 0
+    sum := self + sample
+  return sum + (rows[0].at 0)
+
+// The first row must outlive this helper. The inner rollback must restore
+// its escape marker, even when the helper itself runs in another fork.
+@[noinline]
+func keep (rows: own Rows) -> (x: U32): (Rows, U32) =>
+  rows[0] := #[x]
+  let sample = fork rows:
+    rows := replace self (x + 1)
+    return rows[0].at 0
+  return (rows, sample)
+
+io nested (x: U32): U32 =>
+  let rows: Rows = #[#[42]]
+  let outer = fork rows:
+    let (next, sample) = keep rows x
+    return sample * 100 + (next[0].at 0)
+  return outer * 100 + (rows[0].at 0)

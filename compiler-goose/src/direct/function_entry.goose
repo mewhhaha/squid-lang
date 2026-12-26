@@ -25,9 +25,30 @@ fn scopeFork(g: const Generator&, f: Fn&, key: const InstanceKey&) {
     else if key.kind == emit::InstanceKind.lambda { f.may_fork = !squid_direct_map::contains(g.s.fork_free, squid_direct_fork_reach::closureKey(key.unit, key.id)); }
 }
 
+// `Fn {..}` clears its fact tables one temporary at a time. A copy is far cheaper.
+var blank_fn: Fn[>..] = [];
+
+fn unitFn(unit: u32) -> Fn {
+    if blank_fn.len == 0 { blank_fn.push(Fn { unit: 0, .. }); }
+    var f = blank_fn[0];
+    f.unit = unit;
+    return f;
+}
+
 fn newFn(g: Generator&, unit: u32, instance_id: u32) -> Fn {
     g.s.serial += 1;
-    return Fn { sites_base:reloc::mark(), unit: unit, instance_id: instance_id, serial: g.s.serial, handles_base: g.s.handles.len, handle_cells_base: g.s.handle_cells_len, code_base: g.s.code.len, locals_base: g.s.locals.len, shadows_base: g.s.v128_shadows.len, labels_base: g.s.labels.len, physical_labels_base: g.s.labels.len };
+    var f = unitFn(unit);
+    f.sites_base = reloc::mark();
+    f.instance_id = instance_id;
+    f.serial = g.s.serial;
+    f.handles_base = g.s.handles.len;
+    f.handle_cells_base = g.s.handle_cells_len;
+    f.code_base = g.s.code.len;
+    f.locals_base = g.s.locals.len;
+    f.shadows_base = g.s.v128_shadows.len;
+    f.labels_base = g.s.labels.len;
+    f.physical_labels_base = g.s.labels.len;
+    return f;
 }
 
 // ----- host boundary -----------------------------------------------------
@@ -1426,7 +1447,7 @@ recursive fn bodyNoScopeAlloc(
                                 tm.bodyParameters(tbody).len == 1 {
                                 visited[visited_len] = target;
                                 visited_len += 1;
-                                var nf_env = Fn { unit: target.unit, .. };
+                                var nf_env = unitFn(target.unit);
                                 if bodyNoScopeAlloc(g, nf_env, tm, tbody.root, visited, visited_len, left, tbody.root) {
                                     return bodyNoScopeAlloc(g, f, m, n.a, visited, visited_len, left, body_root);
                                 }
@@ -1546,7 +1567,7 @@ recursive fn bodyNoScopeAlloc(
             }
             visited[visited_len] = target;
             visited_len += 1;
-            var nf_env = Fn { unit: target.unit, .. };
+            var nf_env = unitFn(target.unit);
             return bodyNoScopeAlloc(g, nf_env, tm, tbody.root, visited, visited_len, left, tbody.root);
         },
         _ => { return false; },
@@ -2674,6 +2695,18 @@ fn analyzeWorkerSCC(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
         }
     }
     if !has_arr_param { return spec, false; }
+    return recursiveWorker(g, id);
+}
+
+// Most instances stop above. This part has a whole `Fn` in its frame.
+fn recursiveWorker(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
+    var spec = emit::WorkerSpec {};
+    let inst = g.s.instances[id];
+    let key = inst.key;
+    let m .= g.units[key.unit - 1];
+    let body .= m.body(key.id);
+    if !body { return spec, false; }
+    let param_count = inst.parameters.len as i64;
 
     // Build same-unit candidate graph of functions with matching lowered signature.
     // Skip the call-graph scan when lambda_sets already proved this global is non-recursive.
@@ -2844,7 +2877,7 @@ fn analyzeWorkerSCC(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
     for si in 0..(spec.scc_len as i64) {
         let sb_body .= m.body(spec.scc_bindings[si]);
         if !sb_body { nsa = false; break; }
-        var nf_chk = Fn { unit: key.unit, .. };
+        var nf_chk = unitFn(key.unit);
         var nbud: i64 = 1024;
         if !bodyNoScopeAlloc(g, nf_chk, m, sb_body.root, visited, visited_len, nbud, sb_body.root) {
             nsa = false;
@@ -3770,7 +3803,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             let entry_loc = local(g, f, VT_i32);
             let pval = valOf2(g, pty, entry_loc, entry_loc);
             g.s.vals[inputs.start + at] = pval;
-            recordWorkerM(f, entry_loc, entry_loc, entry_loc);
+            recordWorkerM(g, f, entry_loc, entry_loc, entry_loc);
             recordCheckedGrow(f, entry_loc, entry_loc, entry_loc);
             recordMutable(g, f, pval);
         } else if pmode == 1 || pmode == 2 {
@@ -3778,7 +3811,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             let len_loc = local(g, f, VT_i32);
             let pval = valOf2(g, pty, base_loc, len_loc);
             g.s.vals[inputs.start + at] = pval;
-            recordWorkerR(f, base_loc, len_loc, base_loc, len_loc);
+            recordWorkerR(g, f, base_loc, len_loc, base_loc, len_loc);
             recordCheckedArray(f, base_loc, len_loc, base_loc, len_loc);
             if pmode == 2 { recordMutable(g, f, pval); }
             if at < 8 { arr_mask |= ((1 as u32) << (at as u32)); }
@@ -3834,12 +3867,18 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     let owner_mark = local(g, f, VT_i32);
     let stack_mark = local(g, f, VT_i32);
     let saved_esc = local(g, f, VT_i32);
+    f.exported = body.exported;
     for parameter, at in body_parameters {
         let pval = g.s.vals[inputs.start + at];
         bindPut(g, f, parameter.binding, pval);
+        recordDomainMask(g, f, pval);
         if at < 32 && ((own_mask >> (at as u32)) & 1) != 0 {
             intmap::put(g.s.map_pool, f.unique_owned, parameter.binding, 1);
-            if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, m.binding(parameter.binding).ty, pval.ty) {
+            let param_core_ty = m.binding(parameter.binding).ty;
+            if !body.exported && !storage::isShared(m.types, param_core_ty) {
+                recordMutable(g, f, pval);
+            }
+            if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
                 intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
             }
         }
@@ -4334,6 +4373,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         let body .= m.body(key.id);
         if !body { return g.fail(m, 0, "instance without a body"); }
         is_exported_body = body.exported;
+        f.exported = body.exported;
         let body_parameters = m.bodyParameters(body);
         let own_mask = m.binding(body.binding).capability_parameters.own;
         for parameter, at in body_parameters {

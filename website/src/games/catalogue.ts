@@ -88,14 +88,15 @@ export const games: GameInfo[] = [
     name: "Apex Ink",
     after: "1980s mountain rallying",
     pitch:
-      "Take the 1985 Sprinter Trueno, a Trabant or one of four other classics from sixth to first on two wet laps through the pines. Listen to your co-driver or follow the arrow above the dash. One is tight, six is fast, and the distance counts down to the apex.",
-    alt: "Gloved hands on the Trueno’s wheel, illuminated analogue gauges and five rivals on a rain-soaked forest road.",
+      "Pick the 1985 Sprinter Trueno, a Trabant or one of four other classics. In Drift Cup, tap the handbrake as you turn, steer into the slide and straighten up to cut time off two wet laps. Switch to Factory to race the original engines and gearing.",
+    alt: "Gloved hands on the Trueno’s wheel, a glowing digital speedometer and five rivals on a rain-soaked forest road.",
     url: drive,
     poster: drivePoster,
     kind: "road",
     source: "website/src/games/drive",
     keys: [
       ["← → or 1–6", "choose a car"],
+      ["B in the garage", "switch between Drift Cup and Factory"],
       ["← → in replay", "jump between highlights or tap the timeline to seek"],
       ["Arrows or WASD", "steer, throttle and brake"],
       ["Enter or Space", "start the race"],
@@ -112,7 +113,7 @@ export const games: GameInfo[] = [
       ["R", "recover the car or restart the replay"],
       [
         "Game controller",
-        "stick to steer, triggers for pedals, bumpers to shift, X for gearbox, right stick click for assists and left stick click for replay",
+        "stick to steer, triggers for pedals, bumpers to shift, X for gearbox, Back for class in the garage, right stick click for assists and left stick click for replay",
       ],
     ],
     move: [

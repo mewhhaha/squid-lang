@@ -4,6 +4,9 @@ import binary;
 import source;
 import version;
 import project;
+import runtime;
+import aot_trace;
+import wasm_build;
 
 struct Aot {
     enabled: bool = false, backend: Text = "", output: Text = "", pages: bool = false,
@@ -96,33 +99,50 @@ fn save_native(a: Aot, entry: Text, wasm: Text) -> i32 {
     return 0;
 }
 
-fn run_native(a: Aot, wasm: Text, tmp: Text, name: Text, param: Text, result: Text, data: Text, count: i64) -> i32 {
+fn run_native(a: Aot, wasm: Text, f: Export, data: Text) -> i32 {
+    let param = type_name(f.param);
+    let result = type_name(f.result);
     let runner = tool("SQUID_AOT_RUNNER","squid-aot-runner");
     if !file_exists(runner) { return fail("squid run --aot requires squid-aot-runner",2); }
-    var kind = str(result);
-    if result == "#[U8]" { kind = str("u8_arr"); }
-    else if result == "#[U32]" { kind = str("u32_arr"); }
-    else if !one_of(result,"Unit Bool U8 U32 I32 U64 I64 F32 F64") { return fail(str("Unsupported AOT result ",result),2); }
-    to_lower(kind);
-    // Compile the same bytes whose ABI was checked, even if the source changes.
-    if !write_file_atomic(tmp,wasm) { return fail("Cannot stage Wasm module"); }
+    // Return the same bytes as the interpreter so both paths use display_result.
+    var kind: Text = "";
+    if one_of(result,"Unit Bool U8 U32 I32") { kind = "raw_i32"; }
+    else if one_of(result,"U64 I64") { kind = "raw_i64"; }
+    else if result == "F32" { kind = "raw_f32"; }
+    else if result == "F64" { kind = "raw_f64"; }
+    else if !f.constant && result == "#[U8]" { kind = "raw_u8_arr"; }
+    else if !f.constant && result == "#[U32]" { kind = "raw_u32_arr"; }
+    else { return fail(str("Unsupported AOT result ",result),2); }
+    // Validate before adapting the import. Leave public Wasm and saved
+    // libraries alone: only this runner understands the packed callback.
+    var adapted: u8[>..] = [];
+    if section(wasm,"squid:debug") == "\x01" {
+        if !valid_module(wasm) || !link_aot_trace(wasm,adapted) { return fail("Invalid AOT trace module",2); }
+    }
+    let tmp = temporary_path();
+    if !write_file_atomic(tmp,if adapted.len == 0 { wasm } else { adapted[..] }) {
+        return fail("Cannot stage Wasm module");
+    }
     var lib: u8[>..] = [];
     let status = build_native(a,tmp,lib);
     let _ = delete_file(tmp);
     if status != 0 { return status; }
-    var cmd = str(runner,"\0",lib,"\0",name,"\0");
-    if ends_with(param,"]") {
+    var cmd = str(runner,"\0",lib,"\0",f.name,"\0");
+    if f.constant {
+        format(cmd,"global\0",kind,"\0","0\0");
+    } else if ends_with(param,"]") {
         if starts_with(param,"&") { cmd.append("view_hex\0"); }
         else { cmd.append("arr_hex\0"); }
         format(cmd,kind,"\0");
+        let count = data.len/width_of(param[2..param.len-1]);
         let digits = "0123456789abcdef";
         for b in data { cmd.push(digits[b >> 4]); cmd.push(digits[b & 15]); }
         format(cmd,"\0",count,"\0");
     } else {
         format(cmd,"u64\0",kind,"\0",binary::u64le(data,0),"\0");
     }
-    var output: u8[>..] = [];
-    let code = command(cmd,output);
-    write_stdout(output);
-    return code;
+    var raw: u8[>..] = [];
+    let code = command(cmd,raw);
+    if code != 0 { return code; }
+    return display_result(f.result,raw);
 }

@@ -70,6 +70,3 @@ fn field(self_: Patterns, value: squid_check_parameter_patterns::Node, index: i6
 }
 
 fn rowLabels(self_: Source, id: effects::Id) -> const effects::Label[:] { return self_.rowLabels(self_.row(id).labels); }
-
-fn sameStorage(left:Graph,right:Graph)->bool {if left.nodes.len==0 || right.nodes.len==0 {return false;}return opt::same_slice_identity(left.nodes,right.nodes) && opt::same_slice_identity(left.extra,right.extra) && opt::same_slice_identity(left.rows,right.rows) && opt::same_slice_identity(left.labels,right.labels) && opt::same_slice_identity(left.operations,right.operations) && left.row_variable_count==right.row_variable_count;}
-fn sameStorage(left:PatternGraph,right:PatternGraph)->bool {if left.nodes.len==0 || right.nodes.len==0 {return false;}return opt::same_slice_identity(left.nodes,right.nodes) && opt::same_slice_identity(left.extra,right.extra);}

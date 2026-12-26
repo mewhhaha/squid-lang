@@ -17,8 +17,8 @@ func parse_quoted_field (raw: &[U8]) -> (start: U32): Result [(String, U32), Tex
         i := self + 2
       else:
         i := self + 1
-        let s = case String.from_bytes field_bytes of
-          $Just str => str.copy
+        let s = case String.from_bytes_own field_bytes of
+          $Just str => str
           $Nothing => ""
         return $Ok (s, i)
     else:
@@ -72,7 +72,7 @@ pub func parse_with (delim: U8) -> (input: String): Result [#[#[String]], Text] 
             return $Err "unexpected quote inside unquoted CSV field"
           i := self + 1
         let s = case String.from_bytes_view (raw.slice_clamped start i) of
-          $Just str => str.copy
+          $Just str => str
           $Nothing => ""
         row := @storage.push self s
         if i >= n:

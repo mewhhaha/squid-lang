@@ -5,11 +5,15 @@ namespace squid_check_check;
 namespace ast = squid_parse_ast;
 namespace iface = squid_reuse_principal_interface;
 namespace types = squid_check_types;
+namespace effects = squid_check_effects;
 namespace flow = squid_check_capability_flow;
 namespace ops = squid_check_storage_ops;
+namespace storage = squid_check_storage_types;
 import .check;
 import .copied_result;
 import check.capability_flow;
+import check.effects;
+import check.storage_types;
 import check.types;
 import check.storage_ops;
 import parse.ast;
@@ -29,6 +33,7 @@ struct StoreInputs {
     arity: i64 = 0,
     assuming: u32 = 0,
     recurred: bool = false,
+    non_escaping: bool = false,
     budget: i64 = 512,
 }
 
@@ -212,9 +217,16 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
         }
         // A whole-binding assignment only stores the right-hand side.
         // Any use of the old value is explicit there (including self).
+        // A field/index rebind copies the remaining fields of its root into
+        // the new SSA binding, so mark the root as unknown even when the
+        // updated field itself has a read-only scalar type.
         var flow = Stores {};
         let whole = self_.tree.node(n.a).tag == ast::tag_name && self_.rebindings[id].path.len == 0;
-        if !whole { flow = visit(n.a, UseSite.unknown); }
+        if !whole {
+            let root_mask = storeSources(self_, inputs, self_.rebindings[id].root, depth);
+            if root_mask != 0 { appendStores(flow, storeAt(root_mask, UseSite.unknown)); }
+            appendStores(flow, visit(n.a, UseSite.unknown));
+        }
         var site = UseSite.unknown;
         let rhs = self_.tree.node(n.b);
         if whole || variableItem(self_, n.b) || self_.tree.node(n.a).tag == ast::tag_index_access || rhs.tag == ast::tag_apply ||
@@ -246,7 +258,10 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
     if n.tag == ast::tag_case_expr {
         let indices = self_.tree.extra.items[..];
         var first = Stores {};
-        for input in self_.tree.list(ast::List {indices[n.a], indices[n.a+1], ..}) { appendStores(first, visit(input, UseSite.unknown)); }
+        for input in self_.tree.list(ast::List {indices[n.a], indices[n.a+1], ..}) {
+            let isite = if readOnlyExpression(self_, input) { UseSite.read } else { UseSite.unknown };
+            appendStores(first, visit(input, isite));
+        }
         var cases = Stores { exits: true, .. };
         for arm in self_.tree.list(ast::List {n.b, n.c, ..}) {
             let at = self_.tree.node(arm).c;
@@ -262,7 +277,12 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
         var loop_body = n.a;
         var repeats = true;
         if n.tag == ast::tag_for_stmt {
-            first = visit(n.b, UseSite.unknown);
+            var src_site = UseSite.unknown;
+            if inputs.non_escaping && n.b < self_.expr_types.len && self_.expr_types[n.b] != 0 {
+                let elem = storage::loopElement(self_.types, self_.types.head(self_.expr_types[n.b], 0));
+                if elem.present && readOnlyType(self_, elem.value) { src_site = UseSite.read; }
+            }
+            first = visit(n.b, src_site);
             let end = self_.tree.extra.items[n.c];
             appendStores(first, visit(end, UseSite.read));
             if end != 0 && self_.tree.node(n.b).tag == ast::tag_integer && self_.tree.node(end).tag == ast::tag_integer {
@@ -328,7 +348,7 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
     var site = use;
     if readOnlyExpression(self_, id) { site = UseSite.read; }
     if n.tag == ast::tag_index_access {
-        var first = visit(n.a, UseSite.unknown);
+        var first = visit(n.a, if site == UseSite.read { UseSite.read } else { UseSite.unknown });
         appendStores(first, visit(n.b, UseSite.read));
         return first;
     }
@@ -363,7 +383,7 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
     var prefix: i64 = 0;
     if self_.access_paths[head].len > 1 { prefix = self_.access_paths[head].len - 1; }
     let binding = operationBinding(self_, head, prefix);
-    var flow = visit(head, UseSite.unknown);
+    let has_recv = self_.access_paths[head].len != 0 || op.tag == ast::tag_field_access;
     var one: u32 = 0;
     var read: u32 = 0;
     if op.tag == ast::tag_intrinsic {
@@ -378,7 +398,15 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
                 push, push_front, push_sized, concat => { one = 3; },
                 insert, replace_at => { one = 5; },
                 swap, truncate, reserve => { one = 1; },
-                extend => { one = 1; read = 2; },
+                extend => {
+                    one = 1;
+                    if !inputs.non_escaping {
+                        read = 2;
+                    } else if arity >= 2 && args[0] < self_.expr_types.len && self_.expr_types[args[0]] != 0 {
+                        let elem = storage::loopElement(self_.types, self_.types.head(self_.expr_types[args[0]], 0));
+                        if elem.present && readOnlyType(self_, elem.value) { read = 2; }
+                    }
+                },
                 copy => { read = 1; },
                 _ => {},
             }
@@ -388,26 +416,40 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
     } else if binding != 0 {
         let fields = self_.bindings[binding].capability_parameters;
         one = fields.stores_once;
-        read = fields.unstored_inputs;
-        if binding == inputs.function_id {
-            if arity != inputs.arity { return unknownStores(); }
-            one = inputs.assuming;
-            inputs.recurred = true;
-        }
-        if self_.bindings[binding].kind == iface::Kind.parameter {
-            var ty = self_.types.head(self_.expr_types[head], 0);
-            for pos in 0..arity {
-                let arrow = self_.types.node(ty);
-                if arrow.tag != types::Tag.function { return unknownStores(); }
-                let param = self_.types.node(self_.types.head(arrow.a, 0));
-                if param.tag != types::Tag.usage { read |= (1 as u32) << (pos as! u32); }
-                ty = self_.types.head(arrow.b, 0);
+        if inputs.non_escaping {
+            let total_args = arity + (if has_recv { 1 } else { 0 });
+            if fields.non_escaping_arity != 0 && total_args >= (fields.non_escaping_arity as i64) {
+                read = fields.non_escaping_inputs;
             }
-            if self_.types.node(ty).tag == types::Tag.function { return unknownStores(); }
+            if binding == inputs.function_id {
+                if total_args != inputs.arity { return unknownStores(); }
+                read = inputs.assuming;
+                inputs.recurred = true;
+            }
+        } else {
+            read = fields.unstored_inputs;
+            if binding == inputs.function_id {
+                if arity != inputs.arity { return unknownStores(); }
+                one = inputs.assuming;
+                inputs.recurred = true;
+            }
+            if self_.bindings[binding].kind == iface::Kind.parameter {
+                var ty = self_.types.head(self_.expr_types[head], 0);
+                for pos in 0..arity {
+                    let arrow = self_.types.node(ty);
+                    if arrow.tag != types::Tag.function { return unknownStores(); }
+                    let param = self_.types.node(self_.types.head(arrow.a, 0));
+                    if param.tag != types::Tag.usage { read |= (1 as u32) << (pos as! u32); }
+                    ty = self_.types.head(arrow.b, 0);
+                }
+                if self_.types.node(ty).tag == types::Tag.function { return unknownStores(); }
+            }
         }
         if fields.direct_op == flow::direct_copy { read |= 1; }
-        if self_.access_paths[head].len != 0 || op.tag == ast::tag_field_access { one >>= 1; read >>= 1; }
     }
+    let head_site = if inputs.non_escaping && (site == UseSite.read || (has_recv && (read & 1) != 0)) { UseSite.read } else { UseSite.unknown };
+    var flow = visit(head, head_site);
+    if op.tag != ast::tag_intrinsic && binding != 0 && has_recv { one >>= 1; read >>= 1; }
     for i in 0..arity {
         let bit = (1 as u32) << (i as! u32);
         var input_site = UseSite.unknown;
@@ -418,8 +460,67 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
     return flow;
 }
 
-fn storedInputs(self_: const Engine&, root: u32, function_id: u32, owner: u32) -> u32, u32 {
-    var inputs = StoreInputs { owner: owner, .. };
+recursive fn typeHasFunction(self_: const Engine&, raw_ty: u32, depth: i64 = 0) -> bool {
+    if raw_ty == 0 || depth > 16 { return true; }
+    let ty = self_.types.head(raw_ty, 0);
+    let tn = self_.types.node(ty);
+    if tn.tag == types::Tag.function || tn.tag == types::Tag.provider || tn.tag == types::Tag.state_provider ||
+        tn.tag == types::Tag.variable || tn.tag == types::Tag.rigid || tn.tag == types::Tag.bound { return true; }
+    if tn.tag == types::Tag.usage || tn.tag == types::Tag.array || tn.tag == types::Tag.list || tn.tag == types::Tag.cursor {
+        return typeHasFunction(self_, tn.a, depth + 1);
+    }
+    if tn.tag == types::Tag.product {
+        for item in self_.types.list(types::List { tn.a, tn.b, .. }) {
+            if typeHasFunction(self_, item, depth + 1) { return true; }
+        }
+        return false;
+    }
+    if tn.tag == types::Tag.record {
+        for fi in 0..tn.b {
+            if typeHasFunction(self_, self_.types.recordField(tn, fi).ty, depth + 1) { return true; }
+        }
+        return false;
+    }
+    if tn.tag == types::Tag.nominal {
+        for arg in self_.types.nominalArguments(tn) {
+            if typeHasFunction(self_, arg, depth + 1) { return true; }
+        }
+        return false;
+    }
+    return false;
+}
+
+fn pureArrows(self_: Engine&, raw_ty: u32, arity: i64) -> bool {
+    var cur = self_.types.head(raw_ty, 0);
+    var any_fn_param = false;
+    var any_open_tail = false;
+    for _ in 0..arity {
+        var steps: i64 = 0;
+        while steps < 8 && cur != 0 {
+            let tn = self_.types.node(cur);
+            if tn.tag == types::Tag.forall { cur = self_.types.head(tn.b, 0); steps += 1; continue; }
+            if tn.tag == types::Tag.usage { cur = self_.types.head(tn.a, 0); steps += 1; continue; }
+            break;
+        }
+        if cur == 0 { return false; }
+        let arrow = self_.types.node(cur);
+        if arrow.tag != types::Tag.function { return false; }
+        if !any_fn_param && typeHasFunction(self_, arrow.a, 0) { any_fn_param = true; }
+        if arrow.c != 0 {
+            let resolved, rerr = self_.types.resolveEffects(arrow.c, 0);
+            if rerr != Error.none { return false; }
+            let row = self_.types.row(resolved);
+            if row.labels.len != 0 { return false; }
+            if row.tail != effects::Tail.closed { any_open_tail = true; }
+        }
+        cur = self_.types.head(arrow.b, 0);
+    }
+    if any_open_tail && any_fn_param { return false; }
+    return true;
+}
+
+fn storedInputs(self_: const Engine&, root: u32, function_id: u32, owner: u32, non_escaping: bool = false) -> u32, u32, u8 {
+    var inputs = StoreInputs { owner: owner, non_escaping: non_escaping, .. };
     var count: i64 = 0;
     var at = root;
     var all: u32 = 0;
@@ -430,7 +531,7 @@ fn storedInputs(self_: const Engine&, root: u32, function_id: u32, owner: u32) -
         count += 1;
         at = lambda.b;
     }
-    if all == 0 { return 0, 0; }
+    if all == 0 { return 0, 0, 0; }
     inputs.count = count;
     inputs.arity = count;
     inputs.function_id = function_id;
@@ -442,21 +543,29 @@ fn storedInputs(self_: const Engine&, root: u32, function_id: u32, owner: u32) -
     for _ in 0..4 {
         var pass = inputs;
         let uses = inputStores(self_, pass, at, UseSite.store, 0);
-        if pass.budget <= 0 || (pass.installed & ~all & uses.shared) != 0 { return 0, 0; }
+        if pass.budget <= 0 || (!non_escaping && (pass.installed & ~all & uses.shared) != 0) { return 0, 0, 0; }
         let known = all & ~uses.shared;
         let retained = uses.returned | uses.live;
-        if !pass.recurred || (inputs.assuming & ~known) == 0 {
-            return known & retained, known & ~retained;
+        let next_mask = if non_escaping { known & ~retained } else { known };
+        if !pass.recurred || (inputs.assuming & ~next_mask) == 0 {
+            return known & retained, known & ~retained, count as! u8;
         }
-        inputs.assuming &= known;
+        inputs.assuming &= next_mask;
     }
-    return 0, 0;
+    return 0, 0, 0;
 }
 
 fn summarizeStores(self_: Engine&, binding: u32, body: u32) {
     if !self_.bindings[binding].named_function { return; }
     let owner = self_.bindings[binding].capability_parameters.own;
-    let single, read = storedInputs(self_, body, binding, owner);
+    let single, read, arity = storedInputs(self_, body, binding, owner, false);
     self_.bindings[binding].capability_parameters.stores_once = single;
     self_.bindings[binding].capability_parameters.unstored_inputs = read;
+    if arity != 0 && pureArrows(self_, self_.bindings[binding].ty, arity as i64) {
+        let _, non_esc, ne_arity = storedInputs(self_, body, binding, owner, true);
+        if ne_arity != 0 && non_esc != 0 {
+            self_.bindings[binding].capability_parameters.non_escaping_inputs = non_esc;
+            self_.bindings[binding].capability_parameters.non_escaping_arity = ne_arity;
+        }
+    }
 }
