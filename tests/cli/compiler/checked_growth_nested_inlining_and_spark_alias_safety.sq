@@ -22,7 +22,7 @@ io nested_grow_ops (n: U32): U32 =>
     if i < arr.length:
       arr[i] := arr[i] + 1
   if arr.length >= 2:
-    let last = @storage.pop arr
+    use last <- @storage.pop arr
     acc := self + last
     arr := @storage.truncate self (arr.length - 1)
   for i in 0 .. arr.length:

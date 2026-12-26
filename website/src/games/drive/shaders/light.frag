@@ -5,6 +5,10 @@ uniform sampler2D faces;
 uniform sampler2D opens;
 uniform sampler2D chart;
 uniform sampler2D clouds;
+uniform sampler2D drift;
+uniform sampler2D car_image;
+uniform highp sampler2D car_depth;
+uniform mat4 road_views[6];
 uniform sampler2D past;      // the last picture, for reflections of what is on the screen
 uniform samplerCube heaven;
 uniform samplerCube mirror;
@@ -124,9 +128,9 @@ vec4 on_screen(vec3 p, vec3 d, float turn, float rough) {
           vec2 v = e.xy / e.w * 0.5 + 0.5;
           if (length(p + d * m) > length(place(v, textureLod(depths, v, 0.0).r))) { b = m; u = v; } else a = m;
         }
-        // It was there a frame ago too, just a little to the side.
-        vec4 old = lens_before * vec4(p + d * b, 1.0);
-        vec2 w = old.xy / old.w * 0.5 + 0.5;
+        // A reflection can hit a moving car. Its motion vector includes
+        // both chassis motion and the change in viewpoint.
+        vec2 w = u - textureLod(drift,u,0.).xy;
         vec2 rim_by = smoothstep(vec2(0.0), vec2(0.08), w) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), w));
         return vec4(textureLod(past, w, 0.0).rgb, rim_by.x * rim_by.y * away);
       }
@@ -233,6 +237,62 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
   return lit;
 }
 
+// Sample the image from the reflected eye for each vehicle. In calm
+// water a ray and the virtual eye line up exactly. On a bank or a wave,
+// first look at the plane through the car's centre, then move the hit
+// along the ray to the actual depth of the visible panel or tyre.
+vec3 in_pool(vec3 p, vec3 ray, float rough, vec3 background) {
+  // Keep the next vehicle behind a partly covered reflection. A
+  // single nearest-hit test would erase it across the whole filter.
+  float nearest = 28.0, second = 28.0;
+  vec4 front = vec4(0.0), back = vec4(0.0);
+  for (int i=0; i<6; i++) {
+    vec3 to = cars[i].xyz-eye.xyz-p + vec3(0,0.66,0);
+    float along = dot(to,ray);
+    if (along < -2.72 || along > second + 2.72 || dot(to,to)-along*along > 7.4) continue;
+    mat4 view = road_views[i];
+    vec4 step_ray = view * vec4(ray,0);
+    if (step_ray.w <= 0.1) continue;
+    vec4 start = view * vec4(p,1);
+    float centre = (view * vec4(to,0)).w / step_ray.w;
+    // The first sample aims at the near side of the car. A ray
+    // through the rear window travels farther than one at the door.
+    float extent = 0.62 + 0.47 * (heading[i].w-0.8)*abs(dot(ray,heading[i].xyz));
+    float t = max(0.0,centre-extent);
+    vec4 aim = start + step_ray*t;
+    vec2 local = aim.xy/max(aim.w,0.01);
+    if (max(abs(local.x),abs(local.y)) > 1.0) continue;
+    vec2 tile = vec2(i%3,i/3)+0.5;
+    vec2 st = (tile+0.5*local)/vec2(3.0,2.0);
+    float d = textureLod(car_depth,st,0.).x;
+    float depth = 6.4/(64.0-d*63.9);
+    float hit = d<1.0 ? (depth-start.w)/step_ray.w : t;
+    if (hit < -0.10 || hit > second) continue;
+    // Depth samples cover whole texels. Keep the filtered colour
+    // and coverage at the rim even if the nearest depth missed it.
+    vec4 point = start + step_ray*max(hit,0.0);
+    vec2 aimed = point.xy/max(point.w,0.01);
+    if (max(abs(aimed.x),abs(aimed.y)) > 0.99) continue;
+    float blur = min(3.5,log2(2.0 + 146.0 * rough*rough * clamp(hit,0.0,6.0)));
+    vec4 sample_car = textureLod(car_image,st,blur);
+    vec2 at_depth = (tile+0.5*aimed)/vec2(3.0,2.0);
+    vec4 adjusted = textureLod(car_image,at_depth,blur);
+    sample_car = mix(sample_car,adjusted,smoothstep(0.27,0.99,sample_car.a));
+    float fade = 1.0 - smoothstep(25.0,36.0,distance(eye.xyz,cars[i].xyz));
+    fade *= (1.0 - smoothstep(0.13,0.29,rough)) * smoothstep(-0.10,0.0,hit);
+    if (sample_car.a * fade < 0.003) continue;
+    if (hit < nearest) {
+      back = front;
+      second = nearest;
+      front = sample_car * fade;
+      nearest = hit;
+    } else {
+      back = sample_car * fade;
+      second = hit;
+    }
+  }
+  return front.rgb + (1.0-front.a)*(back.rgb + (1.0-back.a)*background);
+}
 void main() {
   float depth = textureLod(depths, uv, 0.0).r;
   vec3 p = place(uv, depth);
@@ -315,6 +375,7 @@ void main() {
       vec4 near = on_screen(p + n * 0.02 * (1.0 + far * 0.05), normalize(r + (vec3(hash12(gl_FragCoord.xy + turn), turn, hash12(gl_FragCoord.yx - turn)) - 0.5) * rough * 0.35), turn, rough);
       seen = mix(seen, near.rgb, near.a * (1.0 - smoothstep(0.30, 0.42, rough)));
     }
+    if (wet && rough < 0.29 && far < 45.0) seen = in_pool(p,r,rough,seen);
     c += seen * (f0 * ab.x + ab.y) * shut;
     if (lacquer) {
       // Clear lacquer over the colour: a second, sharper mirror.

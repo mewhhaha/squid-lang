@@ -33,10 +33,10 @@ func precise_body (x: U32): U32 =>
   let scratch: #[U32] = #[1, 2, 0, 0]
   let _ = read_only #[scratch, pool]
   let scratch_own: #[U32] = #[1, 2, 0, 0]
-  let _ = @simd.store scratch_own 0 (99, 0, 0, 0)
+  use _ <- @simd.store scratch_own 0 (99, 0, 0, 0)
 
   let r = { a: scratch_own, b: pool }
-  let _ = @simd.store r.a 0 (98, 0, 0, 0)
+  use _ <- @simd.store r.a 0 (98, 0, 0, 0)
   r.a := @storage.push self 97
 
   let a0: #[U32] = #[1]

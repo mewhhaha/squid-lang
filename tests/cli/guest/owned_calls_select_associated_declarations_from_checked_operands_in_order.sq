@@ -8,7 +8,7 @@ type Ask is effect = { ask: U32 -> F32 }
 const counted: Ask = handler:
   let calls = 0u32
   func ask input =>
-    let point = combine (do:
+    use point <- combine (do:
       calls := self * 10 + 1
       return $Pair { x: convert input, y: 2.0 }
     ) (do:

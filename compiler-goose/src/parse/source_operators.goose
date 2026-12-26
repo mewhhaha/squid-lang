@@ -43,6 +43,8 @@ struct Validator {
  new_pattern: bool=false,
  // Where the locals of the innermost function start.
  function_start: i64=0,
+ // Locals below this position were visible on entry to the innermost let RHS.
+ let_start: i64=0,
  // The body of the last lambda entered. A second parameter of the same
  // function is a lambda there that starts at its parameter.
  lambda_body: Id=0,
@@ -55,14 +57,26 @@ fn fail<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,loc
  if !stopped(self_,tree,pool,context,locals) { self_.issue=Issue {code:code,node:id,point:point,symbol:symbol}; self_.has_issue=true; }
 }
 fn numeric_failure<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,id: Id) { if stopped(self_,tree,pool,context,locals) { return; } self_.issue=numeric_issue(tree,id,context.source_literal_point(id)); self_.has_issue=true; }
-fn local<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,symbol: Symbol) -> bool {
- var end=locals.len; if self_.pattern_scope>=0 { end=self_.pattern_scope; }
- if end==0 { return false; }
+// A dotted access may still be one symbol at source validation.
+fn local_index(pool: const Pool&,locals: ScratchIdBuffer&,symbol: Symbol,end: i64) -> i64 {
+ if end==0 { return -1; }
  var i=end;
- while i!=0 { i--; if locals.items[i]==symbol { return true; } }
+ while i!=0 { i--; if locals.items[i]==symbol { return i; } }
  let text=pool.get(symbol);
- for index in 0..text.len {if text[index]=='.' { let root,found=pool.lookup(text[..index]); if found { var j=end; while j!=0 { j--; if locals.items[j]==root { return true; } } } break; } }
- return false;
+ for index in 0..text.len {
+  if text[index]!='.' { continue; }
+  let root,found=pool.lookup(text[..index]);
+  if found {
+   var j=end;
+   while j!=0 { j--; if locals.items[j]==root { return j; } }
+  }
+  break;
+ }
+ return -1;
+}
+fn local<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,symbol: Symbol) -> bool {
+ let end=if self_.pattern_scope>=0 {self_.pattern_scope} else {locals.len};
+ return local_index(pool,locals,symbol,end)>=0;
 }
 fn name<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,symbol: Symbol,id: Id,point: u32) {
  if stopped(self_,tree,pool,context,locals)||context.source_editor_probe(id) { return; }
@@ -128,6 +142,30 @@ recursive fn pattern_result<C>(self_: Validator&,tree: const Tree&,pool: const P
   while index!=0 { index--; unique_pattern(self_,tree,pool,context,locals,starts.items[index],starts.items[index+1],starts.items[index+1],locals.len,tree.children(ast_children_source)[index]); if stopped(self_,tree,pool,context,locals) { starts.deinit(); return; } }
   starts.deinit(); } else if n.tag==a_pattern_value { name(self_,tree,pool,context,locals,n.a,id,tree.span(id).start+1); }
 }
+// Check the source target before iteration or tuple lowering can give it
+// another name. A fork or a local parameter introduces a new binding.
+fn write_target<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,target: Id) {
+ if self_.let_start==0 { return; }
+ var root=target;
+ loop {
+  let n=tree.node(root);
+  if n.tag==a_field_access||n.tag==a_index_access||n.tag==a_group||n.tag==ast::tag_comptime_project { root=n.a; continue; }
+  if n.tag==a_apply {
+   let first=tree.node(n.a);
+   if first.tag!=a_apply { return; }
+   let op=tree.node(first.a);
+   if op.tag!=a_intrinsic { return; }
+   let name=pool.get(op.a);
+   if name!="@storage.read"&&name!="@array.get" { return; }
+   root=first.b;
+   continue;
+  }
+  if n.tag!=a_name&&n.tag!=a_pattern_name { return; }
+  let i=local_index(pool,locals,n.a,locals.len);
+  if i>=0&&i<self_.let_start { fail(self_,tree,pool,context,locals,c_let_capture,root,tree.span(root).start,n.a); }
+  return;
+ }
+}
 struct Deferred { node: Id, locals: i64 }
 recursive fn suite<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,context: C&,locals: ScratchIdBuffer&,source:Id,depth: i64) {
  var deferred=ScratchDeferredBuffer {};
@@ -139,6 +177,7 @@ recursive fn suite<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,cont
   else if n.tag==a_continue_stmt { terminator=terminator_continue; }
   if terminator!=terminator_none&&index+1<count { let following=tree.children(source)[index+1]; fail(self_,tree,pool,context,locals,c_unreachable_statement,following,tree.span(following).start,0); if self_.has_issue { self_.issue.terminator=terminator; } deferred.deinit(); return; }
   if n.tag==a_for_stmt {
+   if ast::for_is_in_place(tree,child) { write_target(self_,tree,pool,context,locals,n.b); }
    let body=tree.extra.items[n.c+1]; loop_scope(self_,tree,pool,context,locals,n.a,body,depth+1); deferred.push(Deferred {child,locals.len});
   } else if n.tag==a_range_stmt { loop_scope(self_,tree,pool,context,locals,0,n.c,depth+1); deferred.push(Deferred {child,locals.len}); }
   else { walk(self_,tree,pool,context,locals,child,depth+1); }
@@ -166,6 +205,9 @@ recursive fn primitive<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,
  if argument_count!=arity||argument_count>4 { fail(self_,tree,pool,context,locals,c_call_arity,head,tree.span(head).start,0); return; }
  var arguments: Id[4]=[0,0,0,0]; var current=id; var index=argument_count;
  while tree.node(current).tag==a_apply { index--; arguments[index]=tree.node(current).b; current=tree.node(current).a; }
+ if self_.let_start!=0 && context.source_in_place_write(symbol) {
+  write_target(self_,tree,pool,context,locals,arguments[0]);
+ }
  var maybe_special=false;
  var descriptor=false;
  var selectors=0;
@@ -241,6 +283,7 @@ let c_nesting_limit: Code=34;
 let c_own_name: Code=35;
 let c_return_do_scope: Code=36;
 let c_reused_name: Code=37;
+let c_let_capture: Code=38;
 let a_invalid=ast::tag_invalid;
 let a_value_decl=ast::tag_value_decl;
 let a_import_decl=ast::tag_import_decl;
@@ -419,11 +462,16 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
   ast::tag_product, ast::tag_array => { let ast_visit_11_source=id;let ast_visit_11_count=tree.children(ast_visit_11_source).len;for ast_visit_11_index in 0..ast_visit_11_count {let child=tree.children(ast_visit_11_source)[ast_visit_11_index]; walk(self_,tree,pool,context,locals,child,depth+1); } },
   ast::tag_lambda => {
    self_.failure=context.source_expression_annotations(id); if annotations_stopped(self_,tree,pool,context,locals) { return; }
+   // Making a closure does not run its body. Its own lets establish
+   // their own boundaries, and capture ownership is checked separately.
+   let saved_let=self_.let_start;
+   self_.let_start=0;
    let saved_loops=self_.loops; self_.loops=0;
    if pool.get(tree.parameter(n.a).name)=="own" { fail(self_,tree,pool,context,locals,c_own_name,id,tree.span(id).start,0); return; }
    let saved_entry=self_.entry_body; self_.entry_body=self_.entry_header; self_.entry_header=self_.entry_header&&tree.node(n.b).tag==ast::tag_lambda;
    let saved=locals.len; let saved_start=self_.function_start; if id!=self_.lambda_body||tree.span(id).start!=tree.span(n.a).start { self_.function_start=saved; }
    self_.lambda_body=n.b; bind(self_,tree,pool,context,locals,tree.parameter(n.a).name); walk(self_,tree,pool,context,locals,n.b,depth+1);
+   self_.let_start=saved_let;
    locals.resize(saved); self_.loops=saved_loops; self_.entry_body=saved_entry; self_.function_start=saved_start;
   },
   ast::tag_block => {
@@ -486,7 +534,11 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
 
    pattern_names(self_,tree,pool,context,locals,binding.pattern,depth+1); if stopped(self_,tree,pool,context,locals) { { context.source_binding_end(scope); } return; }
    self_.failure=context.source_binding_annotation(id); if annotations_stopped(self_,tree,pool,context,locals) { { context.source_binding_end(scope); } return; }
-   walk(self_,tree,pool,context,locals,binding.value,depth+1); if stopped(self_,tree,pool,context,locals) { { context.source_binding_end(scope); } return; }
+   let saved_start=self_.let_start;
+   self_.let_start=locals.len;
+   walk(self_,tree,pool,context,locals,binding.value,depth+1);
+   self_.let_start=saved_start;
+   if stopped(self_,tree,pool,context,locals) { { context.source_binding_end(scope); } return; }
    self_.failure=context.source_binding_finish(id); if annotations_stopped(self_,tree,pool,context,locals) { { context.source_binding_end(scope); } return; }
    walk(self_,tree,pool,context,locals,binding.fallback,depth+1);
    let start=locals.len; pattern(self_,tree,pool,context,locals,binding.pattern,depth+1);
@@ -510,6 +562,7 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
       pattern_names(self_,tree,pool,context,locals,cn.a,depth+1);
       if stopped(self_,tree,pool,context,locals) { return; }
      } else if cn.tag==ast::tag_pattern_name&&pool.get(cn.a)!="_" {
+      write_target(self_,tree,pool,context,locals,child);
       if !local(self_,tree,pool,context,locals,cn.a) {
        fail(self_,tree,pool,context,locals,c_unknown_rebinding,id,tree.span(child).start,cn.a);
        return;
@@ -551,6 +604,7 @@ recursive fn walk<C>(self_: Validator&,tree: const Tree&,pool: const Pool&,conte
      }
     }
    } else {
+    write_target(self_,tree,pool,context,locals,n.a);
     var root=n.a; while tree.node(root).tag==a_field_access||tree.node(root).tag==a_index_access { root=tree.node(root).a; } let target=tree.node(root);
     if target.tag==a_name&&!local(self_,tree,pool,context,locals,target.a) { fail(self_,tree,pool,context,locals,c_unknown_rebinding,id,tree.span(root).start,target.a); return; }
     let saved=locals.len; let symbol,found=pool.lookup("self"); bind(self_,tree,pool,context,locals,symbol); walk(self_,tree,pool,context,locals,n.a,depth+1); walk(self_,tree,pool,context,locals,n.b,depth+1); locals.resize(saved);

@@ -119,7 +119,7 @@ pub func all (sinks: own t): Consumer [item, states, results] =>
     return continue_with initial
   let step = func (state: own states) -> (x: item) =>
     let more = false
-    let value = #for field in #fields t into tuple:
+    use value <- #for field in #fields t into tuple:
       let updated = advance_branch state.(field) steps.(field) x
       more := self or updated.more
       return updated

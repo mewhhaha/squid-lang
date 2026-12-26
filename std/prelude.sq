@@ -524,7 +524,7 @@ pub func Array.push (values: own #[a]) -> (value: a): #[a] =>
 pub func Array.truncate (values: own #[a]) -> (count: U32): #[a] =>
   return @storage.truncate values count
 pub func Array.pop (values: own #[a]): (#[a], a) =>
-  let value = @storage.pop values
+  use value <- @storage.pop values
   return (values, value)
 // Copy owned elements recursively. Views still borrow their original storage.
 pub func Array.copy (values: #[a]): #[a] => @copy values
@@ -638,7 +638,7 @@ pub func Packed.reserve (values: own %[a]) -> (additional: U32): %[a] =>
 pub func Packed.push (values: own %[a]) -> (value: a): %[a] =>
   return @storage.push values value
 pub func Packed.pop (values: own %[a]): (%[a], a) =>
-  let value = @storage.pop values
+  use value <- @storage.pop values
   return (values, value)
 pub func Packed.extend (values: own %[a]) -> (more: %[a]): %[a] =>
   return @storage.extend values more
@@ -680,17 +680,17 @@ pub func Seq.reserve (values: own ~[a]) -> (additional: U32): ~[a] =>
 pub func Seq.push (values: own ~[a]) -> (value: a): ~[a] =>
   return @storage.push values value
 pub func Seq.pop (values: own ~[a]): (~[a], a) =>
-  let value = @storage.pop values
+  use value <- @storage.pop values
   return (values, value)
 pub func Seq.push_front (values: own ~[a]) -> (value: a): ~[a] =>
   return @storage.push_front values value
 pub func Seq.pop_front (values: own ~[a]): (~[a], a) =>
-  let value = @storage.pop_front values
+  use value <- @storage.pop_front values
   return (values, value)
 pub func Seq.insert (values: own ~[a]) -> (index: U32) -> (value: a): ~[a] =>
   return @storage.insert values index value
 pub func Seq.remove (values: own ~[a]) -> (index: U32): (~[a], a) =>
-  let value = @storage.remove values index
+  use value <- @storage.remove values index
   return (values, value)
 pub func Seq.reverse (values: ~[a]): ~[a] => @storage.reverse values
 pub func Seq.split (values: ~[a]) -> (index: U32): (~[a], ~[a]) =>

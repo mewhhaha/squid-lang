@@ -6,7 +6,7 @@ io const read = func (): Array F32 => return do:
   let first = positions.at 0
   let $Position (z, x) = first
   let boxes: Array (Box U32) = #[$Box 40]
-  let pushed = @storage.push positions ($Position {x: 2.5, z: 9})
+  use pushed <- @storage.push positions ($Position {x: 2.5, z: 9})
   boxes[0] := $Box 42
   let $Box number = boxes[0]
   return #[first.x, x, U32.to_f32 z, (positions.at 1).x, U32.to_f32 boxes[0].value, U32.to_f32 number]

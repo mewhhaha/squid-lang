@@ -76,7 +76,7 @@ export class Frustum {
   // The plants shrink to zero in solid.vert. Keep the whole fade and
   // enough room for the widest rotated branch at any phase of the wind.
   cover(layer: number, patch: Float32Array, out: Float32Array, economy: boolean): number {
-    const reach = layer === 3 || layer === 5 ? 20 : layer === 2 || layer === 4 ? 60 : 42;
+    const reach = layer === 3 || layer === 5 ? 20 : layer === 2 ? 148 : layer === 4 ? 96 : 42;
     // The patches are scattered in random order so this prefix still
     // covers the whole bank on constrained devices.
     const stop = economy ? Math.ceil(patch.length * 0.25 * 0.58) * 4 : patch.length;

@@ -3,6 +3,11 @@ in vec4 puff;
 in vec3 at;
 flat in vec3 shape;
 flat in vec3 lighting;
+in vec2 bead;
+flat in float exposed_to_sun;
+uniform vec3 right;
+uniform vec3 up;
+uniform samplerCube mirror;
 uniform sampler2D clouds;
 uniform sampler2DArray materials;
 uniform highp sampler2D depths;
@@ -49,9 +54,27 @@ void main() {
     alpha *= visible*shape.y/sqrt(shape.x);
     vec3 c;
     if(drop) {
-      float glint = pow(max(0.0,1.0-length(spot-vec2(-0.2,0.24))),4.0);
-      c = sky*(0.30+glint*3.4) + lighting*(0.9+glint*5.0) + SUN*glint*0.42;
-      alpha *= 0.41+0.51*glint;
+      // Bend the view through both surfaces of the drop. Taking
+      // the second normal at the end of the chord turns the reflected
+      // canopy upright on the rim and upside down in the centre.
+      vec3 ray = normalize(at);
+      vec3 radial = right*bead.x + up*bead.y;
+      radial -= ray * dot(ray,radial);
+      float side = min(0.998,r/edge);
+      float facing = sqrt(1.0-side*side);
+      vec3 normal = radial*(side/max(length(radial),0.0001))-ray*facing;
+      vec3 inside = refract(ray,normal,0.7502);
+      vec3 exit_normal = normal-2.0*dot(normal,inside)*inside;
+      vec3 through = refract(inside,-exit_normal,1.333);
+      vec3 reflected = reflect(ray,normal);
+      float fresnel = 0.0204 + 0.9796*pow(1.0-facing,5.0);
+      float mip = 2.4 + (1.0-shape.y)*2.1;
+      vec3 wet = textureLod(mirror,through,mip).rgb;
+      vec3 shine = textureLod(mirror,reflected,mip).rgb;
+      float sunspot = pow(max(0.0,dot(reflected,sun.xyz)),64.0) * exposed_to_sun;
+      c = mix(wet,shine,fresnel) + lighting*(0.29+1.24*fresnel);
+      c += SUN * sunspot * (0.27+2.55*fresnel);
+      alpha *= 0.54 + 0.36*fresnel;
     } else {
       vec3 albedo = puff.x < 3.5 ? vec3(0.084,0.048,0.025) : vec3(0.19,0.17,0.15);
       float facet = 0.44+0.42*sin(floor(angle*1.6)*2.1+puff.z);

@@ -40,7 +40,7 @@ io test_box_simd_and_fork (x: U32): #[U32] =>
   let (b0, b1, b2, b3) = @simd.load arr 0
   // Roll back a 4-lane @simd.store of 5-word boxed structs inside fork!
   let _ = fork arr:
-    let _ = @simd.store arr 0 (mk 90, mk 91, mk 92, mk 93)
+    use _ <- @simd.store arr 0 (mk 90, mk 91, mk 92, mk 93)
     return 1
   // Roll back a growing #[U32] realloc inside nested fork!
   let g: #[U32] = #[1, 2]

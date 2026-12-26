@@ -1,0 +1,84 @@
+export type V3 = [number, number, number];
+export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const cross = (a: V3, b: V3): V3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+export const unitLong = (a: V3): V3 => {
+  const long = Math.hypot(...a) || 1;
+  return [a[0] / long, a[1] / long, a[2] / long];
+};
+
+// The road around each vehicle has its own pitch and camber. Reflect the
+// eye across the four contact patches to capture the sides and underside.
+// The input poses are body, four wheels and two calipers, 24 floats each.
+export function reflectedView(
+  view: Float32Array,
+  poses: Float32Array,
+  car: number,
+  eye: V3,
+  nose: number,
+): boolean {
+  const index = car * 168;
+  const point = (k: number): V3 => [
+    poses[index + k]!,
+    poses[index + k + 1]!,
+    poses[index + k + 2]!,
+  ];
+  const left = point(0);
+  const up = point(3);
+  const ahead = point(6);
+  const origin = point(9);
+  const from: V3 = [eye[0] - origin[0], eye[1] - origin[1], eye[2] - origin[2]];
+  const distance = dot(from, from);
+  view.fill(0);
+  if (distance < 1.85 * 1.85 || distance > 36 * 36) return false;
+
+  // Equal tyre radii cancel when taking differences of hub positions.
+  // The wheel centres in the pose array are at offsets 33 (front left),
+  // 57 (front right), 81 (rear left) and 105 (rear right).
+  const diagonal = (near: number, far: number): V3 => {
+    const difference = (d: number) => poses[index + near + d]! - poses[index + far + d]!;
+    return [difference(0), difference(1), difference(2)];
+  };
+  const normal = unitLong(cross(diagonal(57, 81), diagonal(33, 105)));
+  const altitude = dot(normal, from);
+  const down = altitude + Math.max(0.18, altitude);
+  const delta: V3 = [normal[0] * down, normal[1] * down, normal[2] * down];
+  const offset: V3 = [delta[0] - from[0], delta[1] - from[1], delta[2] - from[2]];
+  const axis = unitLong([offset[0], offset[1] + 0.66, offset[2]]);
+  const right = unitLong(cross(axis, Math.abs(dot(axis, normal)) > 0.97 ? ahead : normal));
+  const top = cross(right, axis);
+
+  // Fit the chassis, mirrors and roof to this car's rectangle. The
+  // gutter keeps mip filtering away from the adjacent vehicle.
+  let wide = 0.001,
+    high = 0.001;
+  for (let corner = 0; corner < 8; corner++) {
+    const x = corner & 1 ? 1.025 : -1.025;
+    const y = corner & 2 ? 1.56 : -0.12;
+    const z = (corner & 4 ? 1 : -1) * (nose + 0.12);
+    const at = (i: 0 | 1 | 2) => offset[i] + left[i] * x + up[i] * y + ahead[i] * z;
+    const p: V3 = [at(0), at(1), at(2)];
+    const depth = Math.max(0.25, dot(axis, p));
+    wide = Math.max(wide, Math.abs(dot(right, p)) / depth);
+    high = Math.max(high, Math.abs(dot(top, p)) / depth);
+  }
+  // Eye-relative perspective, facing forward. light.frag also uses
+  // these near/far planes when reconstructing depth along a wet ray.
+  const near = 0.1,
+    far = 64;
+  const row = (k: number, along: V3, scale: number) => {
+    view[k] = along[0] * scale;
+    view[k + 4] = along[1] * scale;
+    view[k + 8] = along[2] * scale;
+    view[k + 12] = dot(along, delta) * scale;
+  };
+  row(0, right, 0.91 / wide);
+  row(1, top, 0.91 / high);
+  row(2, axis, (far + near) / (far - near));
+  view[14]! -= (2 * far * near) / (far - near);
+  row(3, axis, 1);
+  return true;
+}

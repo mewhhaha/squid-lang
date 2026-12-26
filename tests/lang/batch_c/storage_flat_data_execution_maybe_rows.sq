@@ -16,7 +16,7 @@ const counted: Ask = handler:
     let rows: Array {label: U32, item: Maybe (U32, F32)} = #[
       {label: 7, item: if present then $Just (40, 2.0) else $Nothing}
     ]
-    let amount = case rows[0].item of
+    use amount <- case rows[0].item of
       $Just (value, scale) if (do:
         calls := self + 1
         return value > 0) => value + @f32.to_u32 scale

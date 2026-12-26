@@ -2,7 +2,7 @@ io const answer = func (flag: Bool) => return do:
   let left: Array U32 = #[40]
   let right: Array U32 = #[42]
   let selected = if flag then right else left
-  let pushed = @storage.push selected 1
+  use pushed <- @storage.push selected 1
   if 0 < selected.length:
     let reference = &selected[0]
     return @storage.load reference
