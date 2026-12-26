@@ -1717,6 +1717,86 @@ io literal (): U32 =>
             self.assertEqual(outputs(), expected)
             self.assertEqual(fix_all(path, fixed), (fixed, 0))
 
+    def test_grouped_conditions_and_complete_branch_diagnostics(self):
+        src = """io outer (n: U32): U32 =>
+  if n > 3 or n == 1:
+    if n < 3:
+      return 1
+  return 0
+io inner (n: U32): U32 =>
+  if n != 0:
+    if 8 / n == 2 or n < 2:
+      return 1
+  return 0
+io guarded (n: U32): U32 =>
+  if n > 1:
+    if n < 9:
+      return 3
+// The else belongs to the outer if.
+  else:
+    return 4
+  return 5
+func inc (n: U32): U32 => n + 4
+io continued (n: U32): U32 =>
+  let flag = n < 2
+  return (if flag then n else n
+    // Still in the second branch.
+    + 3)
+io piped (n: U32): U32 =>
+  let flag = n < 2
+  return if flag then n else n
+    |> inc
+io duplicate (n: U32): U32 =>
+  let flag = n < 2
+  return if flag then inc n else inc n
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            reports = json.loads(cli("lint", path, "--json"))
+            self.assertEqual([(r["line"], r["code"]) for r in reports],
+                             [(2, "COLLAPSIBLE_IF"), (7, "COLLAPSIBLE_IF"), (31, "DUPLICATE_BRANCH")])
+            self.assertEqual(fix_all(path, src), (src, 0))
+
+            def run():
+                return [cli("run", path, name, n).strip()
+                        for name in ("outer", "inner", "continued", "piped") for n in ("0", "1", "4")]
+
+            expected = ["0", "1", "0", "0", "1", "1", "0", "1", "7", "0", "1", "8"]
+            self.assertEqual(run(), expected)
+            # Apply exactly the two conditions offered for manual review.
+            merged = src
+            for report in reversed(reports[:2]):
+                condition = report["message"].split("`")[-2]
+                merged = merged[:report["start"]] + condition + merged[report["end"]:]
+            path.write_text(merged.replace("      return 1", "    return 1"))
+            self.assertEqual(run(), expected)
+
+    def test_self_comparison_needs_a_reflexive_primitive(self):
+        src = """type Flag is data = $Flag Bool
+func Flag.eq (_: Flag) -> (_: Flag): Bool => false
+io overloaded (): Bool =>
+  let x = $Flag true
+  return x == x
+io invalid (n: F32): Bool =>
+  let a = (n - n) / n
+  return a != a
+io ordinary (n: U32): Bool => n == n
+io boolean (flag: Bool): Bool => flag != flag
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            reports = json.loads(cli("lint", path, "--json"))
+            self.assertEqual([(r["line"], r["code"]) for r in reports],
+                             [(9, "SELF_COMPARISON"), (10, "SELF_COMPARISON")])
+            self.assertEqual(cli("run", path, "invalid", "0").strip(), "true")
+            self.assertEqual(cli("run", path, "invalid", "1").strip(), "false")
+            self.assertEqual(cli("run", path, "overloaded").strip(), "false")
+            for name in ("compiler-goose/tests/fixtures/consumer_extrema.sq",
+                         "tests/cli/fixtures/ink/math.sq"):
+                self.assertNotIn("SELF_COMPARISON", cli("lint", ROOT / name, "--json"))
+
     def test_fix_all_preserves_branch_boundaries_and_lazy_arithmetic(self):
         src = """io fallback (n: U32): U32 =>
   let option = if n == 0 then $Just 7u32 else $Nothing

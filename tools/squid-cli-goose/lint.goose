@@ -120,30 +120,37 @@ fn fixed_operand(before: const Word[:], arg: const Word[:], ns: Text) -> bool {
         to_lower(suffix);
         return ends_with(arg[0].text,suffix);
     }
-    if arg[0].tag != tok::identifier { return false; }
+    return known_binding(before,arg[0],ns);
+}
+
+// A floating-point comparison with itself can be a NaN check, even
+// when the initializer is a call or arithmetic with no float literal.
+// An overloaded comparison need not be reflexive either.
+fn known_binding(before: const Word[:], name: Word, types: Text) -> bool {
+    if name.tag != tok::identifier { return false; }
     var typed = false;
     var scope = 0;
     var in_header = true;
     for t,i in before {
         if t.tag == tok::fat_arrow { in_header = false; }
         if typed && t.indent < scope && t.tag != tok::comment { return false; }
-        if t.text != arg[0].text || at(before,i-1) == "." { continue; }
+        if t.text != name.text || at(before,i-1) == "." { continue; }
         if typed && one_of(at(before,i-1),"if while + - * / % == != < > <= >=") { continue; }
         if typed { return false; }
         // An annotation on a nested lambda's parameter says nothing
         // about a later occurrence in its enclosing function.
         let param = in_header && at(before,i-1) == "(" && at(before,i+3) == ")";
         let local = at(before,i-1) == "let" && (i == 1 || before[i-2].line != t.line);
-        let explicit = at(before,i+1) == ":" && at(before,i+2) == ns &&
+        let explicit = at(before,i+1) == ":" && one_of(at(before,i+2),types) &&
                        (param || (local && at(before,i+3) == "="));
-        let literal = local && ns == "Bool" && at(before,i+1) == "=" &&
+        let literal = local && one_of("Bool",types) && at(before,i+1) == "=" &&
                       one_of(at(before,i+2),"true false") && row_end(before,i) == i+3 &&
                       expression_end(before,i+3);
         if !explicit && !literal { return false; }
         typed = true;
         scope = t.indent;
     }
-    return typed && arg[0].indent >= scope;
+    return typed && name.indent >= scope;
 }
 
 fn alias_for(before: const Word[:], row: const Word[:], i: i64) -> bool {
@@ -185,9 +192,8 @@ fn collection_name(w: const Word[:], name: Text) -> bool {
     return false;
 }
 
-fn array_or_float(w: const Word[:], before: const Word[:], name: Text) -> bool,bool {
+fn is_collection(w: const Word[:], before: const Word[:], name: Text) -> bool {
     var array = false;
-    var floating = false;
     for t,i in before {
         if t.text != name { continue; }
         if at(before,i+1) == ":" && at(before,i-1) != "in" && i+2 < before.len && before[i+2].line == t.line {
@@ -195,7 +201,6 @@ fn array_or_float(w: const Word[:], before: const Word[:], name: Text) -> bool,b
             if at(before,j) == "own" { j++; }
             let ty = at(before,j);
             array = collection_type(before,j) || collection_name(w,ty);
-            floating = one_of(ty,"F32 F64");
         }
         if at(before,i+1) == "=" && i+2 < before.len {
             let init = at(before,i+2);
@@ -205,10 +210,9 @@ fn array_or_float(w: const Word[:], before: const Word[:], name: Text) -> bool,b
                     if prev.text == init && one_of(at(before,j+1),": =") { array = collection_type(before,j+2); }
                 }
             }
-            floating = one_of(init,"F32 F64") || before[i+2].tag == tok::float;
         }
     }
-    return array,floating;
+    return array;
 }
 
 // A case can transfer an owned payload where the prelude helper only
@@ -304,12 +308,6 @@ fn updates_element(rest: const Word[:], name: Text, indent: i64, line: i64) -> b
     return false;
 }
 
-fn same(a: const Word[:], b: const Word[:]) -> bool {
-    if a.len == 0 || a.len != b.len { return false; }
-    for t,i in a { if t.text != b[i].text { return false; } }
-    return true;
-}
-
 // Only top-level arrows bind names. A witness such as "use value :U32"
 // reads a name, and a comprehension may have arrows of its own.
 fn use_pattern(row: const Word[:]) -> const Word[:] {
@@ -326,7 +324,10 @@ fn nested_if(w: const Word[:], indent: i64) -> bool {
     if at(w,0) != "if" || at(w,1) == "let" || w[0].indent <= indent { return false; }
     var i = row_end(w,0);
     if at(w,i-1) != ":" || i >= w.len || w[i].indent <= w[0].indent { return false; }
-    while i < w.len && w[i].indent > w[0].indent { i = row_end(w,i); }
+    // A dedented comment can precede either clause's else.
+    while i < w.len && (w[i].tag == tok::comment || w[i].indent > w[0].indent) {
+        i = row_end(w,i);
+    }
     return i == w.len || w[i].indent < indent || (w[i].indent == indent && w[i].text != "else");
 }
 
@@ -364,7 +365,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
     }
     fn emit(start: i64, end: i64, code: Text, msg: Text, hint: bool = false, fix: Text = "") {
         // Resolve project roots lazily, once per file with prelude advice.
-        if one_of(code,"PREFER_PRELUDE WHOLE_VIEW RAW_INTRINSIC PREFER_IS_EMPTY REDUNDANT_BOOL") {
+        if one_of(code,"PREFER_PRELUDE WHOLE_VIEW RAW_INTRINSIC PREFER_IS_EMPTY REDUNDANT_BOOL SELF_COMPARISON") {
             if shipped < 0 { shipped = shipped_library(path,w,roots) as i64; }
             if shipped == 0 { return; }
         }
@@ -417,8 +418,10 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
             if row.len >= 3 && inner.len >= 3 {
                 let outer_test = s[row[1].start..row[row.len-2].end];
                 let inner_test = s[inner[1].start..inner[inner.len-2].end];
+                // Preserve lower-precedence expressions (or, pipelines,
+                // applications) on both sides of short-circuiting and.
                 emit(first.start,inner[inner.len-1].end,"COLLAPSIBLE_IF",
-                     str("Nested `if` can be collapsed into `if ",outer_test," and ",inner_test,":`"),true);
+                     str("Nested `if` can be collapsed into `if (",outer_test,") and (",inner_test,"):`"),true);
             }
         }
         if suite_body && first.text == "else" && row.len == 2 && at(row,1) == ":" && stopped == first.indent+2 &&
@@ -585,10 +588,13 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
             if a == "if" && b != "let" {
                 if c == "then" {
                     var middle = i+3;
-                    while middle < row.len && row[middle].text != "else" { middle++; }
-                    var stop = middle+1;
-                    while stop < row.len && !one_of(row[stop].text,") ] , }") { stop++; }
-                    if middle < row.len && same(row[i+3..middle],row[middle+1..stop]) {
+                    while middle < row.len && !one_of(row[middle].text,"if else") { middle++; }
+                    // Compare complete branches. Token equality alone loses
+                    // the distinction between indexing and application.
+                    let stop = middle+1+(middle-i-3);
+                    if middle > i+3 && at(row,middle) == "else" && stop <= row.len &&
+                       expression_end(w,end-row.len+stop) &&
+                       s[row[i+3].start..row[middle-1].end] == s[row[middle+1].start..row[stop-1].end] {
                         emit(t.start,row[stop-1].end,"DUPLICATE_BRANCH","`if` and `else` branches are identical");
                     }
                 }
@@ -653,14 +659,13 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 let start_operand = i > 0 || t.starts_statement;
                 if start_operand && c == a && one_of(b,"== != <= >= < >") && boundary(prev) && boundary(at(row,i+3)) &&
                    (i+3 < row.len || expression_end(w,end)) {
-                    let _,floating = array_or_float(w,w[decl..end-row.len+i],a);
-                    if !floating {
+                    if known_binding(w[decl..end-row.len+i],t,"Bool I8 I16 I32 I64 U8 U16 U32 U64") {
                         emit(t.start,row[i+2].end,"SELF_COMPARISON",str("Suspicious self-comparison `",a," ",b," ",a,"`"));
                     }
                 }
                 if start_operand && b == "." && c == "length" && one_of(at(row,i+3),"== != >") && at(row,i+4) == "0" &&
                    boundary(prev) && boundary(at(row,i+5)) && (i+5 < row.len || expression_end(w,end)) {
-                    let array,_ = array_or_float(w,w[decl..end-row.len+i],a);
+                    let array = is_collection(w,w[decl..end-row.len+i],a);
                     if array && !referenced(w[decl..end-row.len+i],"is_empty",0) {
                         let op = row[i+3].text;
                         let repl = if op == "==" { str(a,".is_empty") } else { str("not ",a,".is_empty") };

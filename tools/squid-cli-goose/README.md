@@ -440,6 +440,17 @@ Only the complete identity function can become `identity`. This check
 also keeps a continued operand such as `n == n` followed by `+ 1` from
 triggering a self-comparison diagnostic.
 
+Self-comparison warnings require known Boolean or integer bindings.
+For example, `let a = (x - x) / x` may produce a NaN and `a != a`
+can detect it. Comparing a custom type can invoke its own equality
+function. The linter leaves both cases alone.
+
+A nested `if` suggestion keeps the original conditions grouped. For
+example, `if (n != 0) and (8 / n == 2 or n < 2):` still skips the division
+and the entire second condition when `n` is zero. This stays a manual
+suggestion. Duplicate-branch warnings require the whole second branch,
+including continuations after comments and inside parentheses.
+
 Comparing a value with `true` does not prove that the value is a Boolean.
 A type can implement `Flag.eq` with a `Bool` argument. Simplifying this
 comparison requires a Boolean annotation or a binding to a Boolean literal.
