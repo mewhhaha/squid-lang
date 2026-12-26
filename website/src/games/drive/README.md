@@ -216,23 +216,35 @@ visual estimates within the published dimensions.
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
 panel. The top of the glass is 72 mm below the crown on the two-tone 601,
 42 mm below on the other cars. The upper rubber seal follows the slope
-of each windscreen and back window.
+of each windscreen and back window. At the base of each pane the
+bonnet or boot curves down to meet the rubber. The host test slices
+each of these panels through the seal to check the clearance.
 
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle
 use the foot of the same centre post. The early Golf has a separate front
 quarter light. The E30 reverses the rake of the rear window at the sill.
+
 The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,
 raised lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
 follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
 See the side view of the three-door on pages 6–7, the raised lamps on
 8–9 and the hatch on 15. The lights stay raised throughout the stage.
+
+[bmw.sq](bmw.sq) uses the slim steel bumpers, smaller paired lights
+and shallow rear clusters in [325i A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i-0).
+The two rows of indicators turn around each rear wing. The boot
+carries a raised metal badge.
+
 The pinched grille, two chrome quarter bumpers and side stripe in
 [escort.sq](escort.sq) follow [the Mk I RS2000](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg).
 The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
-shows the boot vents and inset tail lamps. The short bumpers, two main beams, narrow pillars and sloped rear lamps
+shows the boot vents and inset tail lamps.
+
+The short bumpers, two main beams, narrow pillars and sloped rear lamps
 in [golf.sq](golf.sq) follow [Golf II GTI A-5212, photos A and B](https://historicdb.fia.com/car/volkswagen-19-golf-gti).
+
 The short roof, rounded quarter glass and two side inserts of the 205
 follow the white car on the first spread of the 1985 brochure.
 [peugeot.sq](peugeot.sq) builds the sloped main lamps, painted grille

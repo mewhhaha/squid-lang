@@ -251,6 +251,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool trabi = badge.w == 6.0;
   bool french = badge.w == 21.0;
   bool golf = badge.w == 9.0;
+  bool munich = badge.w == 23.0;
   bool escort = badge.w == 18.0;
   float flank = abs(m.x);
   float side = abs(q.x);
@@ -286,6 +287,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
         gap = line(seam,0.0,0.003);
       }
+      if (munich) {
+        float key = q.y + 0.008*q.z;
+        strip = line(key,0.706,0.0025) * smoothstep(0.52,0.81,flank);
+        if (q.x < 0.0 && q.z < -1.43) {
+          float cover = box(q.zy,vec2(-1.728,0.610),vec2(0.087,0.066),0.012);
+          gap = max(gap,line(cover,0.0,0.0025));
+        }
+      }
       if (golf) {
         float key = q.y - 0.008*q.z;
         float belt = line(key,0.706,0.006);
@@ -305,7 +314,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         strip = mark * smoothstep(0.375,0.380,arch) * smoothstep(0.34,0.63,flank);
       }
       if (!panda && !trabi && !escort) {
-        float belt = french ? 0.438-0.012*q.z : 0.456+0.014*q.z;
+        float belt = french ? 0.438-0.012*q.z : munich ? 0.456-0.006*q.z : 0.456+0.014*q.z;
         strip = max(strip,line(q.y,belt,0.026));
       }
     }
@@ -322,6 +331,11 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float lid = box(vec2(q.x,q.z),vec2(0,-1.805),vec2(0.584,0.301),0.041);
       gap = max(gap,line(lid,0.0,0.0026));
       gap = max(gap,line(q.y,0.639,0.003)*step(q.z,-1.889)*step(side,0.583));
+    }
+    if (munich && q.z < -1.54 && q.y > 0.688) {
+      float lid = box(vec2(q.x,q.z),vec2(0,-1.908),vec2(0.673,0.345),0.039);
+      gap = max(gap,line(lid,0.0,0.003));
+      gap = max(gap,line(q.y,0.697,0.003)*step(q.z,-2.047)*step(side,0.674));
     }
     if (golf && q.z < -1.89) {
       // The glass sits above a continuous dark vinyl surround.
@@ -354,6 +368,10 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
           float outline = max(line(panel,0.0,0.006),line(insert,0.0,0.004));
           strip = max(outline,step(panel,-0.016)*step(0.014,insert));
         }
+      } else if (munich) {
+        float seam = 0.712 - 0.019*smoothstep(0.912,2.117,q.z);
+        gap = max(gap,line(side,seam,0.0025)*step(0.865,q.z)*step(q.z,2.112));
+        gap = max(gap,line(q.z,2.121-0.043*q.x*q.x,0.003)*step(side,0.694));
       } else if (golf) {
         float seam = 0.683 - 0.013*smoothstep(0.97,1.87,q.z);
         gap = max(gap,line(side,seam,0.003)*step(0.948,q.z)*step(q.z,1.933));
@@ -504,8 +522,29 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[124] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70, 49,46,54, 65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54, 84,77,82,32,48,54,45,48,49, 84,82,65,66,65,78,84, 54,48,49,32,83, 68,68,82, 80,69,85,71,69,79,84, 50,48,53,32,82,65,32,50,53, 87,79,66,32,71,32,49,56,52, 75,32,82,83,32,50,48,48,48, 70,32,79,32,82,32,68);
-  const int offset[20] = int[](0,6,12,20,24,27,33,36,40,43,59,68,75,80,83,90,99,108,117,124);
+  const int text[133] = int[](
+    84,82,85,69,78,79,                                   //  0 TRUENO
+    84,79,89,79,84,65,                                   //  1 TOYOTA
+    84,87,73,78,32,67,65,77,                             //  2 TWIN CAM
+    51,50,53,73,                                         //  3 325I
+    71,84,73,                                            //  4 GTI
+    82,83,50,48,48,48,                                   //  5 RS2000
+    50,48,53,                                            //  6 205
+    71,79,76,70,                                         //  7 GOLF
+    49,46,54,                                            //  8 1.6
+    65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54,     //  9 APEX TWIN CAM 16
+    84,77,82,32,48,54,45,48,49,                          // 10 TMR 06-01
+    84,82,65,66,65,78,84,                                // 11 TRABANT
+    54,48,49,32,83,                                      // 12 601 S
+    68,68,82,                                            // 13 DDR
+    80,69,85,71,69,79,84,                                // 14 PEUGEOT
+    50,48,53,32,82,65,32,50,53,                          // 15 205 RA 25
+    87,79,66,32,71,32,49,56,52,                          // 16 WOB G 184
+    75,32,82,83,32,50,48,48,48,                          // 17 K RS 2000
+    70,32,79,32,82,32,68,                                // 18 F O R D
+    77,32,88,65,32,49,57,56,53                           // 19 M XA 1985
+  );
+  const int offset[21] = int[](0,6,12,20,24,27,33,36,40,43,59,68,75,80,83,90,99,108,117,124,133);
   int start = offset[which];
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
@@ -830,6 +869,10 @@ void main() {
       float boost = stacked && extra > 0.9 ? 0.0 : min(1.0,coat.w);
       float running = extra > 0.9 ? 0.31 + 0.96 * filament : 0.083;
       float red = (running + boost * (0.85 + 2.91 * filament)) * rim * grid;
+      if (badge.w == 23.0) {
+        float seam = max(line(abs(local.x),0.532,0.0018), line(local.y,0.604,0.0014));
+        red *= 1.0 - 0.71 * seam * (1.0-smoothstep(3.0,12.0,length(at)));
+      }
       red *= mix(1.0,0.65,abs(face_local.x));
       s.glow = vec3(red, 0.007 + red * 0.002, 0.012 + red * 0.005);
       s.stuff = 4.0;
@@ -848,16 +891,16 @@ void main() {
     s.tint = mix(vec3(0.82,0.83,0.77),vec3(0.008,0.010,0.011),min(1.0,ink));
     s.rough = 0.39;
   }
-  else if (kind == 12u && (badge.w == 9.0 || badge.w == 18.0)) {
+  else if (kind == 12u && (badge.w == 9.0 || badge.w == 18.0 || badge.w == 23.0)) {
     // Black DIN numerals on a pale plate. The two circular inspection
     // and district seals sit in the space after the local prefix.
     vec2 p = (skin-0.5)*vec2(1.09,1.12)+0.5;
-    bool ford = badge.w == 18.0;
-    float ink = wordmark(p,ford ? 17 : 16)*step(abs(p.x-0.5),0.5)*step(abs(p.y-0.5),0.5);
+    bool wolfsburg = badge.w == 9.0;
+    float ink = wordmark(p,wolfsburg ? 16 : badge.w == 18.0 ? 17 : 19)*step(abs(p.x-0.5),0.5)*step(abs(p.y-0.5),0.5);
     float edge = box(skin,vec2(0.5),vec2(0.481,0.434),0.018);
     ink += line(edge,0.0,0.008);
     s.tint = mix(vec3(0.81,0.808,0.746),vec3(0.0085),min(ink,1.0));
-    vec2 label = (p-vec2((ford ? 1.5 : 3.5)/9.0,0.50))*vec2(4.85,1.0);
+    vec2 label = (p-vec2((wolfsburg ? 3.5 : 1.5)/9.0,0.50))*vec2(4.85,1.0);
     float d = length(vec2(label.x,abs(label.y)-0.165));
     float stamp = 1.0-smoothstep(0.117,0.152,d);
     vec3 dye = label.y > 0.0 ? vec3(0.27,0.39,0.60) : vec3(0.63,0.24,0.15);

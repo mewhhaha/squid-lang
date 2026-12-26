@@ -126,7 +126,7 @@ pub func soft (_: Unit): Picture =>
   return $Picture { wide: side, high: side, words }
 
 // The font is built out of strokes.
-func strokes (letter: U32): &[U8] => case letter of
+pub func strokes (letter: U32): &[U8] => case letter of
   43 => &b"1333 2224"[..]
   45 => &b"1333"[..]
   46 => &b"2626"[..]
@@ -170,7 +170,7 @@ func strokes (letter: U32): &[U8] => case letter of
   90 => &b"00400646"[..]
   _ => &b""[..]
 
-@[inline] func code (ink: &[U8]) -> (i: U32): U32 => if i < ink.length then U8.to_u32 ink[i] else 32
+@[inline] pub func code (ink: &[U8]) -> (i: U32): U32 => if i < ink.length then U8.to_u32 ink[i] else 32
 
 func off_line (x: F32) -> (y: F32) -> (ax: F32) -> (ay: F32) -> (bx: F32) -> (by: F32): F32 =>
   let dx = bx - ax
