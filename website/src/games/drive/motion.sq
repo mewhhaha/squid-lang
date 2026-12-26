@@ -613,10 +613,27 @@ pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: C
         let bias = car.lane - other.lane
         let side = if abs bias > 0.3 then bias else if abs beside > 0.55 then beside else if i < j then -1.0 else 1.0
         wish := if side > 0.0 then 1.2 else -1.2
-      // Allow time to move across before we reach their bumper.
-      if gap > 0.0 and gap < 5.2 + max 0.0 closing * 0.78 and abs beside < 1.95 and closing > -0.25:
-        hands.gas := 0.0
-        hands.brake := max self (clamp 0.05 1.0 (0.18 * closing + (4.8 - gap) * 0.4))
+      // Match the car ahead progressively. A fixed on/off threshold
+      // makes two cars at almost the same speed jab at both pedals.
+      // Leave space for the bumpers, the closing speed and a fraction
+      // of the extra braking distance on a fast approach.
+      if gap > 0.0 and gap < 34.0 and abs beside < 2.08:
+        let clear = 0.5 * (car.chassis.length + other.chassis.length) + 1.2
+        let fast = max 0.0 (closing - 2.0)
+        let margin = gap - clear - 0.09 * fast * fast
+        let follow = clamp (-1.0) 1.0 (0.36 + margin * 0.48 - closing * 0.58 - other.brake * 0.58)
+        let free = smoothstep 1.68 2.08 (abs beside)
+        let pedal = hands.gas - hands.brake
+        let allowed = lerp (min pedal follow) pedal free
+        hands.gas := max 0.0 allowed
+        hands.brake := max 0.0 (0.0 - allowed)
+  // Open the throttle smoothly after a pass. A driver can get off
+  // the gas and onto the brakes more quickly when traffic slows.
+  let pedal = if car.gas > 0.0 then car.gas else 0.0 - car.brake
+  let change = hands.gas - hands.brake - pedal
+  let next = pedal + clamp (-13.25 * dt) (8.0 * dt) change
+  hands.gas := max 0.0 next
+  hands.brake := max 0.0 (0.0 - next)
   let lane = car.lane + clamp (-1.75 * dt) (1.75 * dt) (wish - car.lane)
   let now = drive road car hands dt
   now.lane := lane

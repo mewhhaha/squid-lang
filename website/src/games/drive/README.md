@@ -146,8 +146,10 @@ Starting a new race restores the finish.
 
 The opponents steer, brake and accelerate through the same tyre model.
 They choose a passing side, hold it while the cars overlap, and reduce
-their corner speed to leave a lane free. Driver pace targets differ. The
-race has no catch-up boost or scripted finish.
+their corner speed to leave a lane free. In line, they balance the gap
+between the bumpers, closing speed and the other driver's braking.
+They ease back onto the throttle as a passing lane opens. Driver pace
+targets differ. The race has no catch-up boost or scripted finish.
 
 The centre and driver-side mirrors use different parts of a single
 rear-facing HDR view. This view turns with the body even while the driver

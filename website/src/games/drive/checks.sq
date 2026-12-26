@@ -541,3 +541,35 @@ func check_pass (): Unit ! { test.Test } =>
   return ()
 
 io test_pass (): test.Report => test.run check_pass
+
+// Two nearly identical gaps used to flip a following driver between a
+// braking jab and full throttle. Keep the response continuous at 5.2 m.
+func check_follow (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let make = (func (gap: F32) -> (side: F32): motion.Car =>
+    let other = motion.put road (32.0 + gap) side 1.0 (fleet.spec fleet.golf)
+    other.vz := 16.0
+    return other)
+  let car = motion.put road 32.0 (-1.20) 1.0 (fleet.spec fleet.trueno)
+  car.vz := 16.0
+  car.gas := 0.32
+  let next = (func (front: own motion.Car): motion.Car =>
+    let cars = #[(@copy car), front]
+    return motion.follow road cars 0 car 0.05)
+  let close = next (make 5.18 (-1.20))
+  let far = next (make 5.22 (-1.20))
+  use test.holds "steady pressure" (far.gas > close.gas and close.gas > 0.12 and far.gas < 0.60 and far.gas - close.gas < 0.03)
+  use test.eq "no brake chatter" 0.0 (far.brake + close.brake)
+  let ahead = make 5.18 (-1.20)
+  ahead.brake := 0.44
+  let lift = next ahead
+  use test.holds "watch the brake lamps" (lift.gas < close.gas)
+  let open = next (make 5.18 1.20)
+  use test.holds "room to overtake" (open.gas > close.gas and open.gas <= car.gas + 0.4001)
+  let slow = make 7.0 (-1.20)
+  slow.vz := 6.0
+  let stop = next slow
+  use test.holds "slow car ahead" (stop.brake > 0.2 and stop.gas == 0.0)
+  return ()
+
+io test_follow (): test.Report => test.run check_follow
