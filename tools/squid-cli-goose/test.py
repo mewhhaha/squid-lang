@@ -864,6 +864,50 @@ def editor_session(docs, requests, root=None):
     return replies
 
 
+class StructuredFormat(unittest.TestCase):
+    def test_examples(self):
+        params = ["(very_long_parameter_name_" + str(i) + ": U32)" for i in range(3)]
+        fields = ["very_long_field_name_" + str(i) + ": 100" for i in range(4)]
+        cases = [
+            ("func f " + " -> ".join(params) + ": U32 =>\n    return 42",
+             "func f " + "\n  -> ".join(params) + ": U32 =>\n    return 42\n"),
+            ("func f () =>\n  return $Just { " + ", ".join(fields) + " }",
+             "func f () =>\n  return $Just {\n    " + ",\n    ".join(fields) + "\n  }\n"),
+            ("func f x =>\n    let r = { a: 1, b: 2, // note\n         c: x }\n    return (r) |> first |> second",
+             "func f x =>\n  let r = {\n    a: 1,\n    b: 2,  // note\n    c: x\n  }\n"
+             "  return (r)\n    |> first\n    |> second\n"),
+            ('func f x =>\n    return $"🐙  // {x}" // α', 'func f x =>\n  return $"🐙  // {x}"  // α\n'),
+            ('func f xs =>\n    return size &xs[..]', 'func f xs =>\n  return size &xs[..]\n'),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(cli("fmt", "--structured", "-", source=source), expected)
+                cli("fmt", "--structured", "--stdin", "--check", source=expected)
+        for bad in ['func f x => "unclosed', "func f x =>\n    return (", "func f x =>\nreturn 1"]:
+            self.assertEqual(cli("fmt", "--structured", "-", source=bad), bad)
+
+    def test_check_write_and_unsaved_document(self):
+        src = "io answer ():U32 =>\n    return (42)"
+        expected = "io answer (): U32 =>\n  return (42)\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            cli("fmt", "--structured", "--check", tmp, status=1)
+            self.assertEqual(path.read_text(), src)
+            self.assertEqual(cli("fmt", "--structured", "--stdout", path), expected)
+            cli("fmt", "--structured", tmp)
+            self.assertEqual(path.read_text(), expected)
+            cli("fmt", "--structured", "--check", path)
+            cli("check", path)
+            self.assertEqual(cli("run", path, "answer").strip(), "42")
+            response = editor_session({path.as_uri(): src}, {
+                "style": ("formatting", 0, 0, {"options": {"squidStyle": "structured"}}),
+                "default": ("formatting", 0, 0, {"options": {}}),
+            })
+            self.assertEqual(response["style"][0]["newText"], expected)
+            self.assertEqual(response["default"][0]["newText"], cli("fmt", "-", source=src))
+
+
 class LanguageServer(unittest.TestCase):
     def test_editor_reference(self):
         with tempfile.TemporaryDirectory() as tmp:

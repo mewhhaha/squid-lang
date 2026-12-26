@@ -17,7 +17,7 @@ import lint;
 import project;
 
 struct Options {
-    fmt: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
+    fmt: bool = false, structured: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
     json: bool = false, deny: bool = false, simplify: bool = false,
 }
 struct Stats { files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0 }
@@ -86,7 +86,7 @@ fn visit(opts: Options, stats: Stats&, path: Text, out: u8[>..]&) -> bool {
     stats.files++;
     if opts.simplify && !rewrite(path,s) { return false; }
     if !opts.fmt { return lint_file(opts,stats,path,s,out); }
-    let result = format_source(s);
+    let result = format_source(s,opts.structured);
     if opts.stdout || (opts.stdin && !opts.check) { write_stdout(result); }
     else if s[..] != result[..] {
         stats.changed++;
@@ -103,11 +103,12 @@ fn editor(argv: u8[:][:]) -> i32 {
     var paths: Text[>..] = [];
     for a in argv[2..] {
         if one_of(a,"--help -h") {
-            if opts.fmt { print("Usage: squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>"); }
+            if opts.fmt { print("Usage: squid fmt [--structured] [--check] [--stdout] [--stdin] <FILE.sq|DIR...>"); }
             else { print("Usage: squid lint [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
             return 0;
         }
         if opts.fmt && one_of(a,"--stdin -") { opts.stdin = true; }
+        else if opts.fmt && a == "--structured" { opts.structured = true; }
         else if opts.fmt && a == "--check" { opts.check = true; }
         else if opts.fmt && a == "--stdout" { opts.stdout = true; }
         else if !opts.fmt && a == "--json" { opts.json = true; }

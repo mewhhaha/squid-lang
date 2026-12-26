@@ -1,3 +1,4 @@
+import structured;
 import parentheses;
 import reflow;
 import std;
@@ -156,7 +157,8 @@ fn separate_constructors(words: Word[>..]&) {
     }
 }
 
-fn format_source(s: Text) -> u8[>..] {
+fn format_source(s: Text, structured: bool) -> u8[>..] {
+    if structured { return structured_source(s); }
     var words: Word[>..] = [];
     var layout: u32[>..] = [];
     if !scan(s,words,layout) { return str(s); }

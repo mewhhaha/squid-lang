@@ -119,8 +119,12 @@ fn compact(server: Session) {
         let p = server.pulls[i];
         server.pulls[i] = Pull {save(fresh,get(server,p.id)),save(fresh,get(server,p.uri))};
     }
-    server.data.resize(0);
-    server.data.append(fresh);
+    replace_data(server.data,fresh);
+}
+
+fn replace_data(data: u8[>..]&, fresh: Text) {
+    data.resize(0);
+    data.append(fresh);
 }
 
 fn publish(server: Session, d: Doc) {
