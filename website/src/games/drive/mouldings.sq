@@ -17,7 +17,7 @@ const red = stuff 0xc42219 0.31 0.08 shape.plain 0.82
 const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
 type Bar is data = $Bar {
-  half: F32, nose: F32, turn: F32, height: F32, sweep: F32, corner: F32,
+  tips: Bool, half: F32, nose: F32, turn: F32, height: F32, sweep: F32, corner: F32,
 }
 
 func bend (car: Chassis) -> (sign: F32): Bar =>
@@ -26,11 +26,12 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   let inset = if car.id == fleet.escort or car.id == fleet.trabant then 0.008 else 0.021
   let classic = car.id == fleet.trabant or car.id == fleet.escort
   let coupe = car.id == fleet.trueno
-  let height = if coupe then (if sign > 0.0 then 0.439 else 0.457) else if classic then 0.389 else 0.355
+  let tips = car.id == fleet.trabant
+  let height = if coupe then (if sign > 0.0 then 0.439 else 0.457) else if tips then 0.407 else if classic then 0.389 else 0.355
   let gap = end - car.wheelbase * 0.5 - car.radius - 0.091
   let until = if classic then min gap 0.32 else if coupe then gap else min gap 0.427
   return $Bar {
-    half: half - inset, nose: end, height, turn: until,
+    tips, half: half - inset, nose: end, height, turn: until,
     sweep: if classic then 0.037 else 0.019,
     corner: if classic then 0.106 else if coupe then 0.136 else 0.119,
   }
@@ -67,14 +68,15 @@ func sweep (out: own Shape) -> (bar: Bar) -> (sign: F32) -> (lift: F32) -> (fron
     let h = up * tall
     let tight = (up + n) * rad
     let broad = (up - n) * rad
-    out := corner self (at - h - n * depth) (up * (-1.0)) 0.0 0.0 coat
-    out := corner self (at - h - n * rad) (n * 0.17 - up) 0.0 0.0 coat
-    out := corner self (at - h + (broad - n * rad * 0.05) * 0.28) (n - up) 0.0 0.0 coat
-    out := corner self (at - h + up * rad) (n - up * 0.09) 0.0 0.0 coat
-    out := corner self (at + h - up * rad) (n + up * 0.09) 0.0 0.0 coat
-    out := corner self (at + h - tight * 0.28) (n + up) 0.0 0.0 coat
-    out := corner self (at + h - n * rad) (n * 0.17 + up) 0.0 0.0 coat
-    out := corner self (at + h - n * depth) up 0.0 0.0 coat
+    let made = if bar.tips and (i < 16 or i > last - 16) then rubber else coat
+    out := corner self (at - h - n * depth) (up * (-1.0)) 0.0 0.0 made
+    out := corner self (at - h - n * rad) (n * 0.17 - up) 0.0 0.0 made
+    out := corner self (at - h + (broad - n * rad * 0.05) * 0.28) (n - up) 0.0 0.0 made
+    out := corner self (at - h + up * rad) (n - up * 0.09) 0.0 0.0 made
+    out := corner self (at + h - up * rad) (n + up * 0.09) 0.0 0.0 made
+    out := corner self (at + h - tight * 0.28) (n + up) 0.0 0.0 made
+    out := corner self (at + h - n * rad) (n * 0.17 + up) 0.0 0.0 made
+    out := corner self (at + h - n * depth) up 0.0 0.0 made
     if i == 0 or i == last:
       let k = begin + i * 8
       let reverse = (i == last) == (sign > 0.0)
@@ -86,6 +88,8 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32): Shape =>
   let bar = bend car sign
   let classic = car.id == fleet.escort or car.id == fleet.trabant
   let coupe = car.id == fleet.trueno
+  if bar.tips:
+    return sweep out bar sign 0.0 0.0 0.048 0.083 0.016 enamel
   if classic:
     out := sweep self bar sign 0.0 0.0 0.040 0.071 0.016 chrome
     out := sweep self bar sign 0.0 0.008 0.012 0.014 0.005 black
@@ -130,29 +134,52 @@ func rail (out: own Shape) -> (car: Chassis) -> (way: F32) -> (a: F32) -> (b: F3
   return weave out begin (steps + 1) 6 (way < 0.0)
 
 pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -> (hinge: F32): Shape =>
-  if car.id == fleet.escort: return out
-  let end = car.length * 0.5
+  if car.id == fleet.escort or car.id == fleet.trabant: return out
   let coupe = car.id == fleet.trueno
   let gti = car.id == fleet.peugeot or car.id == fleet.golf
-  let high = car.id == fleet.trabant
   let inside = car.wheelbase * 0.5 - car.radius - 0.057
-  let centre = if high then 0.728 else if coupe then 0.509 else 0.456
+  let centre = if coupe then 0.509 else 0.456
   let lean = if coupe then -0.011 else 0.014
-  let left = if high then 0.178 - end else 0.0 - inside
-  let right = if high then end - 0.171 else inside
-  let h = hinge - (if high then 0.001 else 0.046)
-  let foot = shut + (if high then 0.0 else 0.007)
+  let left = 0.0 - inside
+  let right = inside
+  let h = hinge - 0.046
+  let foot = shut + 0.007
   for i in 0u32..3u32:
     let a = if i == 0 then left else if i == 1 then foot + 0.004 else h + 0.004
     let b = if i == 0 then foot - 0.004 else if i == 1 then h - 0.004 else right
     if a + 0.018 < b:
-      if high:
-        out := rail self car way a b 0.010 0.006 centre lean chrome
-      else:
-        let r = if gti then 0.037 else if coupe then 0.019 else 0.027
-        out := rail self car way a b r 0.012 centre lean rubber
-        if gti:
-          out := rail self car way a b 0.008 0.014 centre lean red
-        if coupe:
-          out := rail self car way a b 0.013 0.007 (centre - 0.037) lean enamel
+      let r = if gti then 0.037 else if coupe then 0.019 else 0.027
+      out := rail self car way a b r 0.012 centre lean rubber
+      if gti:
+        out := rail self car way a b 0.008 0.014 centre lean red
+      if coupe:
+        out := rail self car way a b 0.013 0.007 (centre - 0.037) lean enamel
   return out
+
+// A doubled recovery strap loops below a steel clevis. Its anchor
+// follows the bumper on the higher saloons and on the low hatches.
+pub func tow (out: own Shape) -> (car: Chassis): Shape =>
+  let bar = bend car (-1.0)
+  let level = bar.height - (if car.id == fleet.trueno then 0.121 else 0.075)
+  let p = vec (-0.363) level (0.014 - bar.nose)
+  let x = vec 1.0 0.0 0.0
+  let z = vec 0.0 0.0 1.0
+  let grip = stuff 0x585956 0.45 0.71 shape.plain 0.77
+  let red = stuff 0xc92214 0.66 0.0 shape.plain 0.72
+  out := shape.rounded self (p + up * 0.031) 0.033 0.049 0.027 0.008 grip
+  out := shape.rod self (p - z * 0.039) (p + z * 0.031) 0.012 0.012 10 chrome
+  out := shape.rod self (p - z * 0.039) (p - z * 0.041) 0.012 0.0 6 grip
+  let start = out.count
+  let mid = p - up * 0.134 - z * 0.033
+  for i in 0u32..15u32:
+    let whole = i == 0 or i == 14
+    let a = (U32.to_f32 i - 7.0) * 0.261799388
+    let (s,c) = sin_cos a
+    let n = if whole then z * (if i == 0 then -1.0 else 1.0) else z * s - up * c
+    let at = if whole then p + n * 0.008 - z * 0.024 else mid + n * 0.023
+    for j in 0u32..5u32:
+      let side = if j == 0 or j >= 3 then -1.0 else 1.0
+      let inside = if j >= 2 and j <= 3 then -1.0 else 1.0
+      let normal = n * inside + x * (side * 0.35)
+      out := corner self (at + n * (inside * 0.002) + x * (side * 0.023)) normal side inside red
+  return weave out start 15 5 false

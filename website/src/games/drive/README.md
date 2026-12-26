@@ -168,7 +168,12 @@ the Japanese gross output of the 4A-GEU.
   The cover shows the tapered grille and rectangular indicators.
   [Figure 60 on page 51](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=52)
   shows the three rear bulbs. Braking lights the lowest bulb and moves
-  the red glare and reflection down with it.
+  the red glare and reflection down with it. [trabant.sq](trabant.sq)
+  models the raised wings, domed bonnet badge, bright seams, boot catch
+  and sloping rear units. The paint and trim draw on both the
+  [601 S](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_I.jpg)
+  and [the saloon with a contrasting roof](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg).
+  The East German registration is fictional.
 
 [fleet.sq](fleet.sq) uses the **standard manual** column of the following
 FIA homologation forms. The pairs are driven teeth over driving teeth.

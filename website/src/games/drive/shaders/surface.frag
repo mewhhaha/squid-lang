@@ -256,6 +256,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   s.stuff = 3.0;
   s.rough = 0.265;
   s.tint = coat.rgb;
+  if (trabi && panel && m.y < -0.93 && q.y < 0.34) {
+    // Bituminous coating under the raised valances.
+    s.tint = vec3(0.013,0.011,0.010);
+    s.rough = 0.75;
+    s.stuff = 0.02;
+    s.open *= 0.37;
+    return;
+  }
   if (panel) {
     float gap = 0.0;
     float strip = 0.0;
@@ -276,17 +284,17 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
         gap = line(seam,0.0,0.003);
       }
-      if (!panda) {
-        strip = line(q.y - 0.014*q.z, trabi ? 0.728 : 0.456, trabi ? 0.007 : 0.026);
+      if (!panda && !trabi) {
+        strip = line(q.y - 0.014*q.z,0.456,0.026);
         if (escort) strip = max(strip, line(q.y, 0.36, 0.051));
       }
     }
     if (trabi && q.z < -1.25) {
       // The boot shut line follows the rolled panel all the way
       // around the back of the fin.
-      float lip = line(q.y, 0.812, 0.003) * (1.0 - smoothstep(0.52,0.59,side));
-      float sideCut = line(side,0.57 + 0.008*smoothstep(0.812,0.88,q.y),0.0025);
-      gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.806,0.817,q.y)));
+      float lip = line(q.y, 0.777, 0.003) * (1.0 - smoothstep(0.52,0.59,side));
+      float sideCut = line(side,0.574 + 0.012*smoothstep(0.779,0.88,q.y),0.0025);
+      gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.770,0.780,q.y)));
     }
     if (m.y > 0.40) {
       if (panda) {
@@ -295,6 +303,9 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float bezel = box(vec2(side,q.z),vec2(0.5515,1.784),vec2(0.152,0.199),0.016);
         gap = max(gap,line(bezel,0.0,0.0023));
         gap = max(gap,line(q.z,1.985-0.017*q.x*q.x,0.0025)*step(side,0.418));
+      } else if (trabi) {
+        float seam = 0.614 - 0.036*smoothstep(0.848,1.62,q.z);
+        gap = max(gap,line(side,seam,0.003) * step(0.677,q.z));
       } else {
         gap = max(gap, line(side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003) * step(0.84,q.z));
         gap = max(gap, line(q.z,1.98 - 0.11*q.x*q.x,0.004) * step(side,0.61));
@@ -302,6 +313,24 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       if (escort) strip = max(strip, line(side, 0.18, 0.11));
     }
     s.tint = mix(s.tint, panda || escort || trabi ? badge.rgb : vec3(0.012),strip);
+    if (trabi && q.z < -1.686 && q.y < 0.767 && q.y > 0.521) {
+      // District plate, oval country mark and two angled transfers.
+      vec2 label = vec2(-q.x - 0.416,q.y - 0.634);
+      if (q.x > 0.232) {
+        vec2 st = vec2(0.433-q.x,q.y-0.616);
+        float oval = length(st/vec2(0.090,0.055));
+        float aa = max(fwidth(oval),0.015);
+        float ink = wordmark(st/vec2(0.126,0.056)+0.5,13)*step(abs(st.y),0.028)*step(abs(st.x),0.063);
+        vec3 mark = vec3(0.71,0.73,0.69)*(1.0-0.95*max(ink,line(oval,0.91,0.03)));
+        s.tint = mix(s.tint,mark,1.0-smoothstep(1.0-aa,1.0+aa,oval));
+      } else {
+        label.y -= label.x*0.145;
+        bool title = label.y > 0.0;
+        vec2 st = (label-vec2(title ? 0.015 : 0.0,title ? 0.035 : -0.018)) / vec2(title ? 0.188 : 0.209,0.042)+0.5;
+        float print_ink = wordmark(st,title ? 11 : 12)*step(abs(st.x-0.5),0.5)*step(abs(st.y-0.5),0.5);
+        s.tint = mix(s.tint,vec3(0.009),print_ink);
+      }
+    }
     if (panda && q.z < -1.89 && q.y >= 0.766) {
       // Black transfers follow the paint on the rolled tailgate.
       bool left = q.x > 0.0;
@@ -410,8 +439,8 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[59] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70, 49,46,54, 65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54);
-  const int offset[11] = int[](0,6,12,20,24,27,33,36,40,43,59);
+  const int text[83] = int[](84,82,85,69,78,79, 84,79,89,79,84,65, 84,87,73,78,32,67,65,77, 51,50,53,73, 71,84,73, 82,83,50,48,48,48, 50,48,53, 71,79,76,70, 49,46,54, 65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54, 84,77,82,32,48,54,45,48,49, 84,82,65,66,65,78,84, 54,48,49,32,83, 68,68,82);
+  const int offset[15] = int[](0,6,12,20,24,27,33,36,40,43,59,68,75,80,83);
   int start = offset[which];
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
@@ -744,6 +773,15 @@ void main() {
       s.stuff = 0.22;
     }
   }
+  else if (kind == 12u && badge.w == 6.0) {
+    // Fictional three-letter district registration, black on white.
+    vec2 p = (skin-0.5)*vec2(1.088,1.08)+0.5;
+    float ink = wordmark(p,10)*step(0.0,p.x)*step(p.x,1.0);
+    ink += 1.0-inside(skin,vec2(0.5),vec2(0.492,0.469),0.016);
+    ink += 1.0-smoothstep(0.025,0.042,length(vec2((abs(skin.x-0.5)-0.467)*4.0,skin.y-0.5)));
+    s.tint = mix(vec3(0.82,0.83,0.77),vec3(0.008,0.010,0.011),min(1.0,ink));
+    s.rough = 0.39;
+  }
   else if (kind == 12u) {
     float tens = floor(badge.w / 10.0);
     float ink = race_number((skin - vec2(0.04,0.038)) * vec2(4.4,1.53));
@@ -778,18 +816,16 @@ void main() {
   else if (kind == 9u) {
     // A stamped mesh in front of the radiator, behind the grille
     // slats. Integrate the openings as the wires become subpixel.
-    bool silver = badge.w == 6.0;
-    vec2 cell = local.xy * (silver ? vec2(75,54) : vec2(68,95));
-    if (!silver) cell = mat2(0.707,0.707,-0.707,0.707) * cell;
+    vec2 cell = mat2(0.707,0.707,-0.707,0.707) * (local.xy * vec2(68,95));
     vec2 spread = max(fwidth(cell),0.012);
     vec2 dist = abs(fract(cell)-0.5);
     vec2 coverage = smoothstep(vec2(0.38)-0.5*spread,vec2(0.38)+0.5*spread,dist);
     coverage = mix(coverage,vec2(0.24),smoothstep(vec2(0.48),vec2(1.0),spread));
     float wire = 1.0 - (1.0 - coverage.x) * (1.0 - coverage.y);
-    s.tint = vec3(0.005) + (silver ? vec3(0.47,0.48,0.46) : vec3(0.037)) * wire;
+    s.tint = vec3(0.005) + vec3(0.037) * wire;
     s.open = 0.52 + 0.48 * wire;
     s.rough = 0.52 - 0.19 * wire;
-    s.stuff = silver ? 0.56 : 0.24;
+    s.stuff = 0.24;
   }
   else if (kind == 17u || kind == 20u || kind == 23u) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
