@@ -6440,6 +6440,23 @@ recursive fn isIrrefutableSubpat(m: const Module&, pat_id: u32, depth: i64 = 0) 
     }
 }
 
+// Whether a match of all constructors gives each its tag as a `U32`, plus the same number for all.
+fn numbersFollowTags(g: Generator&, f: const Fn&, m: const Module&, id: u32) -> bool, u32 {
+    let ty, known = lowerInEnv(g, m, m.typeOf(id), f.env);
+    if !known || ty != wasmty::u32_ { return false, 0; }
+    var shift: i64 = 0;
+    for arm, ai in m.matchArms(id) {
+        // An arm for several constructors gives them one number.
+        if m.armRows(arm).len != 1 { return false, 0; }
+        let pat = m.pattern(m.rowPatterns(m.armRows(arm)[0])[0]);
+        let body = unwrapSingleBody(m, arm.body);
+        if pat.tag != core::PatternTag.constructor || body == 0 || m.node(body).tag != core::Tag.constant { return false, 0; }
+        let difference = (m.node(body).a as i64) - (m.constructor(pat.a).tag as i64);
+        if ai == 0 { shift = difference; } else if difference != shift { return false, 0; }
+    }
+    return true, (shift as! i32) as! u32;
+}
+
 fn isNoopMatchBody(m: const Module&, body_id: u32) -> bool {
     if body_id == 0 { return true; }
     let bn = m.node(body_id);
@@ -7667,6 +7684,28 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                                 }
                             }
                         }
+                    }
+                }
+                // Numbers in the order of the constructors are the tag itself, moved by the
+                // first number. A derived `Ord` and codes of an enumeration have this form.
+                if is_nom_switch && !info.statement && sw_wild < 0 {
+                    let is_shifted, shift = numbersFollowTags(g, f, m, id);
+                    if is_shifted {
+                        for arm in arms { reloc::unpatchableOperand(m.unit, unwrapSingleBody(m, arm.body)); }
+                        let terr = emitValueTag(g, f, in_val, id);
+                        if terr != Error.none { return neverVal(), terr; }
+                        if shift != 0 {
+                            i32Const(g, shift);
+                            op(g, OP_i32_add);
+                        }
+                        let number = local32(g, f);
+                        lset(g, number);
+                        let derr = deliver(g, f, valOf1(g, wasmty::u32_, number), result, id);
+                        if derr != Error.none { return neverVal(), derr; }
+                        armFalls(g, f);
+                        close(g, f);
+                        if g.s.slots[result].present { return g.s.slots[result].value, Error.none; }
+                        return neverVal(), Error.none;
                     }
                 }
                 if need_trap { let _ = open(g, f, OP_block); }
