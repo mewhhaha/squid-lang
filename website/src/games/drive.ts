@@ -1699,7 +1699,7 @@ export const startDrive: Start = async (
     throw error;
   });
 
-  const panels = ["garage", "race", "demo", "results"] as const;
+  const panels = ["garage", "race", "demo", "results", "replay", "finish"] as const;
   let panel = -1;
   let selection = -1;
   let manual = false;
@@ -1840,6 +1840,7 @@ export const startDrive: Start = async (
     if (pressed(0) || pressed(1)) bits |= 16;
     if (pressed(3)) bits |= 32;
     if (pressed(2)) bits |= MANUAL;
+    if (pressed(10)) bits |= 2048;
     if (pressed(11)) bits |= ASSISTS;
     if (pressed(4)) bits |= LOWER;
     if (pressed(5)) bits |= RAISE;

@@ -12,6 +12,21 @@ overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip compute
 start lamps stay on. The orange line on the route shows the next 180 m.
 The red and green bars under the rev counter show braking and throttle.
 
+At the finish, click Replay, press V or click the left stick to watch
+your race. Press C to switch between the trackside broadcast, the
+driver's seat and two chase cameras. H hides the strip, R restarts the
+replay and V returns to the results. The touch pad has the same controls.
+You can still pause the game while watching.
+
+[Replay](replay.sq) stores the inputs and the duration of each driving
+step in memory. All six cars run the physics again with that timing.
+The display can draw several steps together or repeat a picture while
+waiting for the next one. You can move the camera and listen to the
+co-driver without changing the saved result or setting a new best lap.
+Starting another race, returning to the garage or closing the page
+clears the recording. The 262,144-step limit fits just over 18 minutes
+at 240 Hz. A longer run still counts, with the replay button omitted.
+
 The garage has two independent switches. Tap either one or press the
 indicated key in the garage or during a race.
 
@@ -295,7 +310,8 @@ Zero means no new call, −1 silences the intercom.
 
 From `website/`, run `pnpm build:games squid drive` after Squid changes.
 Run `squid test src/games/drive/checks.sq` for the six engine curves,
-ratios, acceleration, braking, weight transfer, assists and freewheel. Run
+ratios, acceleration, braking, weight transfer, assists, freewheel,
+contacts, passing, spray, sound and replay timing. Run
 `node scripts/test-drive.mjs` to exercise the compiled process and
 `pnpm check` to check the site. Run `pnpm dev`, open the examples page
 at `#drive` and press Play to test the renderer. The game uses WebGL 2 with

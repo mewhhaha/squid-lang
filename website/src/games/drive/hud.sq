@@ -290,7 +290,50 @@ pub func title (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   out := strip self (start - 152.0 * s) bottom (304.0 * s) (56.0 * s) amber
   return centre out (&b"ENTER  /  SPACE TO RACE"[..]) start (bottom + 19.0 * s) (18.0 * s) black
 
-pub func results (place: U32) -> (total: F32) -> (best: F32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+// The race-again and replay keys also work as hit areas on the card.
+pub func finish_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
+  let s = max 0.001 (min (w / 1050.0) (h / 720.0))
+  let u = (x - 0.5 * w) / s
+  let v = (y - 0.5 * h) / s
+  if v < 95.0 or v > 150.0:
+    return 0
+  if u >= -236.0 and u < 18.0:
+    return 1
+  if u >= 23.0 and u < 235.0:
+    return 2
+  return 0
+
+pub func playback (camera: U32) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (speed: F32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+  let out: #[F32] = #[]
+  let start = 32.0 * s
+  let end = w - start
+  let view = case camera of
+    0 => &b"CHASE"[..]
+    1 => &b"COCKPIT"[..]
+    2 => &b"WIDE"[..]
+    _ => &b"TRACKSIDE"[..]
+  out := darken self start (20.0 * s) (316.0 * s) (124.0 * s) 0.73
+  out := racing_stripe self start (29.0 * s) (26.0 * s)
+  out := text self (&b"REPLAY"[..]) (49.0 * s) (30.0 * s) (24.0 * s) ice
+  let after = 49.0 * s + width (&b"REPLAY"[..]) (24.0 * s)
+  out := text self view (after + 16.0 * s) (37.0 * s) (15.0 * s) amber
+  out := darken self end (27.0 * s) (290.0 * s) (116.0 * s) 0.71
+  out := digits self place 1 (end - 159.0 * s) (29.0 * s) (26.0 * s) ice
+  out := text self (&b"/ 6"[..]) (end - 154.0 * s) (37.0 * s) (17.0 * s) soft
+  out := strip self (end - 112.0 * s) (30.0 * s) (1.3 * s) (25.0 * s) rule
+  out := digits self (F32.to_u32 (speed * 3.6 + 0.5)) 1 (end - 44.0 * s) (29.0 * s) (26.0 * s) ice
+  out := right self (&b"KM/H"[..]) end (40.0 * s) (13.0 * s) soft
+  let y = h - 61.0 * s
+  let x = w * 0.5
+  let play = clamp 0.0 1.0 (elapsed / max 0.01 duration)
+  out := darken self x h (w * 1.13) (133.0 * s) 0.82
+  out := timer self elapsed (x - 217.0 * s) y (17.0 * s) ice
+  out := timer self duration (x + 299.0 * s) y (17.0 * s) soft
+  out := panel self (x - 195.0 * s) (y + 6.0 * s) (390.0 * s) (3.5 * s) 0.0 rule
+  out := panel self (x - 195.0 * s) (y + 6.0 * s) (390.0 * s * play) (3.5 * s) 0.0 amber
+  out := strip self (x + (-197.0 + 390.0 * play) * s) (y + 2.0 * s) (4.0 * s) (11.0 * s) ice
+  return centre out (&b"C  CAMERA         H  HIDE         R  RESTART         V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
+pub func results (can_replay: Bool) -> (place: U32) -> (total: F32) -> (best: F32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let x = w * 0.5
   let y = h * 0.5 - 152.0 * s
   let out: #[F32] = #[]
@@ -307,7 +350,12 @@ pub func results (place: U32) -> (total: F32) -> (best: F32) -> (w: F32) -> (h: 
   out := timer self total (x + 174.0 * s) (y + 145.0 * s) (21.0 * s) ice
   out := text self (&b"BEST LAP"[..]) (x - 192.0 * s) (y + 189.0 * s) (16.0 * s) soft
   out := timer self best (x + 169.0 * s) (y + 184.0 * s) (21.0 * s) ice
-  return centre out (&b"ENTER  /  SPACE TO RACE AGAIN"[..]) x (y + 270.0 * s) (18.0 * s) ice
+  if not can_replay:
+    return centre out (&b"ENTER  /  SPACE TO RACE AGAIN"[..]) x (y + 270.0 * s) (18.0 * s) ice
+  out := strip self (x - 232.0 * s) (y + 249.0 * s) (248.0 * s) (51.0 * s) amber
+  out := strip self (x + 25.0 * s) (y + 249.0 * s) (207.0 * s) (51.0 * s) shade
+  out := centre self (&b"ENTER    RACE AGAIN"[..]) (x - 108.0 * s) (y + 265.0 * s) (17.0 * s) black
+  return centre out (&b"V    REPLAY"[..]) (x + 129.0 * s) (y + 265.0 * s) (17.0 * s) ice
 
 pub func recover (out: own #[F32]) -> (wrong: Bool) -> (x: F32) -> (y: F32) -> (s: F32): #[F32] =>
   let label = if wrong then &b"WRONG WAY"[..] else &b"OFF COURSE"[..]
