@@ -48,7 +48,10 @@ The two passenger cameras are bolted to the car and switch sides
 with the driver. DRIVER shows the steering and gear changes. SHOULDER
 looks past the helmet and out onto the road. Both use the interior mix
 and see the same splashes through the windscreen. A depth test keeps
-the water behind the controls and the driver.
+the water behind the controls and the driver. The live instrument
+texture, clock covers, shift lights and switches are shared between the
+cockpit and the passenger views. The interior cameras leave the centre
+of the garage view clear. H hides the remaining controls.
 
 The replay wheel shows the actual steering wheel angle after assists.
 It turns green during opposite lock. The number in the hub is the gear.

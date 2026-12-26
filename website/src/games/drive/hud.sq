@@ -565,42 +565,57 @@ func switch (out: own #[F32]) -> (x: F32) -> (y: F32) -> (s: F32) -> (key: U32) 
   out := glyph self key (x - 62.0 * s) (y + 1.0 * s) (14.0 * s) black
   return centre out label (x + 15.0 * s) y (15.0 * s) ink
 
-pub func garage (car: fleet.Chassis) -> (manual: Bool) -> (assisted: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func garage (car: fleet.Chassis) -> (angle: U32) -> (manual: Bool) -> (assisted: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let out: #[F32] = #[]
   let x = 43.0 * s
   let id = car.id
-  let y = h * 0.5 - 140.0 * s
-  out := darken self 0.0 y (580.0 * s) (630.0 * s) 0.81
   out := darken self (w * 0.5) h (w * 1.24) (241.0 * s) 0.83
-  out := darken self w 0.0 (453.0 * s) (210.0 * s) 0.68
-  out := racing_stripe self (x + 3.0 * s) (36.0 * s) (35.0 * s)
-  out := text self (&b"APEX INK"[..]) (x + 25.0 * s) (36.0 * s) (35.0 * s) ice
-  let badge = if car.cup then &b"DRIFT CUP   /   TUNED"[..] else &b"FACTORY   /   ROAD CARS"[..]
-  out := text self badge x (83.0 * s) (14.0 * s) amber
-  out := right self (&b"WET GRAVEL"[..]) (w - x) (38.0 * s) (22.0 * s) ice
-  out := right self (&b"2 LAPS    /    4.08 KM"[..]) (w - x) (74.0 * s) (14.0 * s) soft
+  if angle >= 3:
+    // Preserve the view of the clocks, the driver's hands and the road.
+    let camera = if angle == 3 then &b"DRIVER"[..] else &b"SHOULDER"[..]
+    out := darken self 0.0 0.0 (560.0*s) (192.0*s) 0.83
+    out := racing_stripe self (x+3.0*s) (33.0*s) (28.0*s)
+    out := text self camera (x+24.0*s) (33.0*s) (28.0*s) ice
+    let letter = 16.0*s
+    let at = 74.0*s
+    let start = x + width (make id) letter + 9.0*s
+    let tail = start + width (model id) letter + 9.0*s
+    out := text self (make id) x at letter amber
+    out := text self (model id) start at letter amber
+    out := text self (variant id) tail at letter amber
+    out := right self (&b"H   HIDE CONTROLS"[..]) (w-x) (40.0*s) (15.0*s) ice
+  else:
+    let y = h * 0.5 - 140.0 * s
+    out := darken self 0.0 y (580.0 * s) (630.0 * s) 0.81
+    out := darken self w 0.0 (453.0 * s) (210.0 * s) 0.68
+    out := racing_stripe self (x + 3.0 * s) (36.0 * s) (35.0 * s)
+    out := text self (&b"APEX INK"[..]) (x + 25.0 * s) (36.0 * s) (35.0 * s) ice
+    let badge = if car.cup then &b"DRIFT CUP   /   TUNED"[..] else &b"FACTORY   /   ROAD CARS"[..]
+    out := text self badge x (83.0 * s) (14.0 * s) amber
+    out := right self (&b"WET GRAVEL"[..]) (w - x) (38.0 * s) (22.0 * s) ice
+    out := right self (&b"2 LAPS    /    4.08 KM"[..]) (w - x) (74.0 * s) (14.0 * s) soft
 
-  if car.cup:
-    out := right self (&b"CATCH SLIDES TO CUT YOUR TIME"[..]) (w - x) (102.0 * s) (14.0 * s) amber
+    if car.cup:
+      out := right self (&b"CATCH SLIDES TO CUT YOUR TIME"[..]) (w - x) (102.0 * s) (14.0 * s) amber
 
-  out := text self (make id) (x + 6.0 * s) y (19.0 * s) amber
-  out := text self (model id) x (y + 36.0 * s) (46.0 * s) ice
-  out := text self (variant id) (x - 7.0 * s) (y + 95.0 * s) (58.0 * s) ice
-  out := text self (engine id) (x - 3.0 * s) (y + 174.0 * s) (16.0 * s) soft
-  let spec = y + 224.0 * s
-  let ps = if id == fleet.golf and not car.cup then 112 else F32.to_u32 (car.kw / 0.735499 + 0.5)
-  out := strip self x (spec - 17.0 * s) (308.0 * s) (1.3 * s) rule
-  let values = #[ps, F32.to_u32 (car.torque + 0.5), F32.to_u32 car.mass]
-  for i in 0..values.length:
-    let xx = x + s * (28.0 + 74.0 * U32.to_f32 i)
-    let label = if i == 0 then &b"PS"[..] else if i == 1 then &b"NM"[..] else &b"KG"[..]
-    let n = if values[i] > 999 then 4.0 else if values[i] > 99 then 3.0 else 2.0
-    out := digits self values[i] 1 (xx + s * n * 7.8) spec (22.0 * s) ice
-    out := centre self label (xx - 3.0 * s) (spec + 33.0 * s) (12.0 * s) soft
-  let drive = if car.front_drive then &b"FWD"[..] else &b"RWD"[..]
-  out := centre self drive (x + 271.0 * s) spec (22.0 * s) ice
-  out := digits self car.gears 1 (x + 258.0 * s) (spec + 33.0 * s) (12.0 * s) soft
-  out := text self (&b"SPEED"[..]) (x + 263.0 * s) (spec + 33.0 * s) (12.0 * s) soft
+    out := text self (make id) (x + 6.0 * s) y (19.0 * s) amber
+    out := text self (model id) x (y + 36.0 * s) (46.0 * s) ice
+    out := text self (variant id) (x - 7.0 * s) (y + 95.0 * s) (58.0 * s) ice
+    out := text self (engine id) (x - 3.0 * s) (y + 174.0 * s) (16.0 * s) soft
+    let spec = y + 224.0 * s
+    let ps = if id == fleet.golf and not car.cup then 112 else F32.to_u32 (car.kw / 0.735499 + 0.5)
+    out := strip self x (spec - 17.0 * s) (308.0 * s) (1.3 * s) rule
+    let values = #[ps, F32.to_u32 (car.torque + 0.5), F32.to_u32 car.mass]
+    for i in 0..values.length:
+      let xx = x + s * (28.0 + 74.0 * U32.to_f32 i)
+      let label = if i == 0 then &b"PS"[..] else if i == 1 then &b"NM"[..] else &b"KG"[..]
+      let n = if values[i] > 999 then 4.0 else if values[i] > 99 then 3.0 else 2.0
+      out := digits self values[i] 1 (xx + s * n * 7.8) spec (22.0 * s) ice
+      out := centre self label (xx - 3.0 * s) (spec + 33.0 * s) (12.0 * s) soft
+    let drive = if car.front_drive then &b"FWD"[..] else &b"RWD"[..]
+    out := centre self drive (x + 271.0 * s) spec (22.0 * s) ice
+    out := digits self car.gears 1 (x + 258.0 * s) (spec + 33.0 * s) (12.0 * s) soft
+    out := text self (&b"SPEED"[..]) (x + 263.0 * s) (spec + 33.0 * s) (12.0 * s) soft
 
   let bottom = h - 99.0 * s
   let slot = track_width w s

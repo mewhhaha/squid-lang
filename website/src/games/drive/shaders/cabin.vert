@@ -70,20 +70,9 @@ void main() {
     n.yz = rotation(0.26) * n.yz;
     p += vec3(68.0 * cluster.x, -265.0, 532.0);
   }
-  // Tip the top of the instrument faces away from the driver. The
-  // co-driver unit also turns inward on its mounting bracket.
-  if (inPanel) {
-    if (columnShift && p.x < -120.0 && p.x > -196.0) {
-      // The switch bank makes way for the shifter on a 601.
-      gl_Position = vec4(2.0,2.0,2.0,1.0);
-      return;
-    }
-    if (p.x < -202.0) {
-      p.xz = vec2(-358.0,656.0) + rotation(0.22) * (p.xz - vec2(-358.0,656.0));
-      n.xz = rotation(0.22) * n.xz;
-    }
-    p.yz = vec2(-248.0,670.0) + rotation(0.13) * (p.yz - vec2(-248.0,670.0));
-    n.yz = rotation(0.13) * n.yz;
+  if (inPanel && !mount_panel(p,n,columnShift)) {
+    gl_Position = vec4(2.0,2.0,2.0,1.0);
+    return;
   }
   // Mirror the dashboard shell for left-hand drive. The controls
   // themselves keep their handedness, as do the printed dial faces.

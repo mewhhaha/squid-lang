@@ -810,6 +810,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   const skins = new Map();
   const timber = new Map();
   const mirrored = new Set();
+  const closePanels = new Set();
   let head, models, audio, instruments, lights, water, cues, condition, overlay, pressure, sheets;
   const compare = matched < 450;
   const samples = compare ? 256 : 533;
@@ -885,6 +886,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               crown = true;
             }
             if (mesh >= 272 && mesh < 284) assert.equal(passes, 1);
+            if (mesh === 270 || (mesh >= 540 && mesh < 546)) {
+              assert.equal(passes, 1);
+              assert.equal(reply[i + 5 + j], 0);
+              closePanels.add(mesh);
+            }
             if (mesh === 577 || mesh === 578 || (mesh >= 546 && mesh < 552)) {
               const slot = reply[i + 5 + j] / FRAMES_PER_CAR;
               assert.equal(passes, 1);
@@ -1154,7 +1160,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       runningWater ||= water[i + 5] > 4;
     }
   }
-  assert.equal(Boolean(instruments), head[28] === 1);
+  assert.equal(Boolean(instruments), head[28] !== 0);
   if (instruments) {
     assert.equal(instruments.length % 16, 0);
     assert(instruments.every(Number.isFinite));
@@ -1166,6 +1172,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   assert.equal(lights.length, 96);
   assert(lights.every(Number.isFinite));
   const choice = cues[10];
+  assert.deepEqual(closePanels, new Set(head[28] === -1 ? [270, 540 + choice] : []));
   let economyLights = "";
   if (instruments && choice === 5) {
     for (let p = 0; p < instruments.length; p += 16) {

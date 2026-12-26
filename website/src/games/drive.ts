@@ -378,6 +378,7 @@ class Painter {
   #roadUp = new Float32Array(6 * 6);
   #seat = 1;
   #limiter = 7600;
+  #rpm = 0;
   #chassis = 0;
   #draws: Draw[] = [];
   #empty: WebGLVertexArrayObject;
@@ -1396,6 +1397,9 @@ class Painter {
         const car = Math.floor(draw.model / FRAMES_PER_CAR);
         gl.uniform4fv(program.at("condition"), this.#condition, 4 * car, 4);
         gl.uniform1i(program.at("wheelCentre"), Number(draw.mesh >= HUB && draw.mesh < HUB + 6));
+        const panel = draw.mesh === PANEL || (draw.mesh >= CLUSTER && draw.mesh < HUB);
+        gl.uniform1i(program.at("inPanel"), Number(panel));
+        if (panel) gl.uniform2f(program.at("tach"), this.#rpm, this.#limiter);
         const part = draw.model % FRAMES_PER_CAR;
         if (part > 0 && part <= 4) {
           const index = TREADS + (car * 4 + part - 1) * TYRE_FLOATS;
@@ -1455,9 +1459,9 @@ class Painter {
     else gl.drawArrays(shape, 0, kept.count);
   }
 
-  // Render the live instruments into a shared LCD texture. Draw the cabin
-  // at native resolution after the rain pass so only the road gets wet.
-  #cabin(head: Float32Array, width: number, height: number): void {
+  // Render both instruments once. The shoulder lens needs them for
+  // the depth-tested interior, the driver for the native-size cabin.
+  #drawDisplays(): void {
     const gl = this.#gl;
     const target = this.#displays;
     const flat = this.#program("flat", flatVertex, flatFragment);
@@ -1472,7 +1476,11 @@ class Painter {
     this.#drawLoose("instruments", flat, gl.TRIANGLE_STRIP, true);
     gl.disable(gl.BLEND);
     this.#bind("instruments", target.textures[0] as WebGLTexture);
+  }
 
+  #cabin(head: Float32Array, width: number, height: number): void {
+    const gl = this.#gl;
+    this.#drawDisplays();
     // Pack the driver's depth view and the sun's view side by side.
     // These are in millimetres. Neither needs the road's kilometre range.
     const { frame, height: tile } = this.#cabinDepth;
@@ -1800,6 +1808,12 @@ class Painter {
     this.#pools(eye, time);
     this.#roadMirrors(eye);
 
+    if (head[28] === -1) {
+      this.#rpm = head[30]!;
+      gl.disable(gl.DEPTH_TEST);
+      this.#drawDisplays();
+      gl.enable(gl.DEPTH_TEST);
+    }
     // What every pixel is made of.
     gl.bindFramebuffer(gl.FRAMEBUFFER, gbuffer.frame);
     gl.viewport(0, 0, this.#width, this.#height);

@@ -12,6 +12,7 @@ uniform float captureAngle;
 uniform vec4 condition;
 uniform vec4 gaze;
 uniform bool wheelCentre;
+uniform bool inPanel;
 uniform vec4 grips;
 uniform vec4 gears;
 uniform vec4 sweep; // current and previous blade angle, phase, distance
@@ -227,6 +228,17 @@ void main() {
   if (trait.z == 1u && spot.x < 0.0)
     p.y -= 90.0 * (1.0 - smoothstep(92.0,170.0,distance(eye.xz,p.xz)));
   #ifdef CAR
+  if (inPanel) {
+    if (!mount_panel(p,n,badge.w == 6.0)) {
+      gl_Position = vec4(2.0,2.0,2.0,1.0);
+      return;
+    }
+    float side = badge.w == 86.0 ? -1.0 : 1.0;
+    // The cockpit hub is 68 mm off the eye, at (-265,532) in yz.
+    // Register the whole unit to the same point on the column.
+    p = vec3(side*(p.x+249.0),1107.0+p.y,p.z-182.0)*0.001;
+    n.x *= side;
+  }
   if (trait.z >= 35u && trait.z <= 38u) footwell(p,n,trait.zw);
   if (trait.z >= 31u && trait.z < 40u)
     p.x += badge.w == 86.0 ? -0.317 : 0.317;
@@ -336,6 +348,10 @@ void main() {
   colour = vec4(tint.rgb * tint.rgb, seed);
   made = trait;
   #ifdef CAR
+  if (inPanel) {
+    made.z = 50u + trait.z;
+    if (badge.w != 86.0) skin.x = 1.0-skin.x;
+  }
   if (wheelCentre) {
     made.zw = uvec2(23u,230u);
     local *= 0.001;

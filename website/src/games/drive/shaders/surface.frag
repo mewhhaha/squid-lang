@@ -24,6 +24,10 @@ vec3 albedo(vec2 uv, float layer) {
   vec3 c = material(uv, layer);
   return c * c;
 }
+#ifdef CAR
+uniform sampler2D instruments;
+uniform vec2 tach;
+#endif
 uniform sampler2D letters;
 uniform sampler2D signs;
 uniform sampler2D tree_tint;
@@ -962,6 +966,24 @@ void main() {
     s.rough = 0.52 - 0.19 * wire;
     s.stuff = 0.24;
   }
+  else if (kind == 54u || kind == 55u) {
+    // At this distance several strokes of a dial can share a pixel.
+    // Integrate the luminous surface before it goes through the lens.
+    vec2 uv = vec2((skin.x + float(kind - 54u))*0.5,skin.y);
+    vec2 dx = dFdx(uv)*0.28, dy = dFdy(uv)*0.28;
+    vec3 lcd = texture(instruments,uv+dx+dy).rgb + texture(instruments,uv+dx-dy).rgb
+             + texture(instruments,uv-dx+dy).rgb + texture(instruments,uv-dx-dy).rgb;
+    float rim = min(min(skin.x,1.0-skin.x)*2.0,min(skin.y,1.0-skin.y));
+    float glow = (kind==54u ? 3.2 : 2.8)*smoothstep(0.0,0.04,rim);
+    s.glow = lcd*lcd*(glow/16.0)+vec3(0.003,0.009,0.014);
+    s.stuff = 4.0;
+  }
+  else if (kind == 56u) {
+    vec3 lamp = shift_light(extra,tach.x,tach.y);
+    s.glow = lamp*lamp*6.8;
+    s.stuff = 4.0;
+  }
+  else if (kind >= 50u) s.open = 0.74;
   else if (kind == 49u) s.open = 0.82;
   else if (kind == 38u) s.open = 0.75;
   else if (kind == 17u || kind == 23u || (kind >= 31u && kind != 34u)) {

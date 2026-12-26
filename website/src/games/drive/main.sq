@@ -87,6 +87,8 @@ const stub_shade: U32 = 593
 const fir: U32 = 260
 const fir_card: U32 = 261
 const tuft: U32 = 262
+const trip: U32 = 270
+const clocks: U32 = 540
 const hub: U32 = 546
 const occupant: U32 = 577
 const headgear: U32 = 578
@@ -277,11 +279,11 @@ func load (state: own State): (State, #[U32]) =>
     // Camera-space mesh IDs shared with drive.ts.
     out := send_shape self 268 (cabin.fascia ())
     out := send_shape self 269 (cabin.wheel ())
-    out := send_shape self 270 (cabin.panel ())
+    out := send_shape self trip (cabin.panel ())
     out := send_shape self occupant (footwell.build (bucket.pair (suit.dress (driver.figure ()))))
     out := send_shape self headgear (helmet.build ())
     for i in 0..fleet.count:
-      out := send_shape self (540 + i) (cabin.cluster i)
+      out := send_shape self (clocks + i) (cabin.cluster i)
       out := send_shape self (hub + i) (cabin.centre i)
       out := send_shape self (571 + i) (mirrors.cabin i)
   else if n == 7:
@@ -953,7 +955,7 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
   let car = state.cars[0]
   if state.mode == $Garage:
     if state.overlay:
-      return hud.garage car.chassis state.manual state.assisted w h s
+      return hud.garage car.chassis state.angle state.manual state.assisted w h s
     return out
   if state.mode == $Title:
     return hud.title w h s
@@ -1069,6 +1071,11 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     if not inside_it and not distant:
       // Share the horn pad and spokes with the driver's view.
       out := draw self solid (hub + car.chassis.id) no_herd first shows coat badge brake
+      if i == 0 and passenger state:
+        // At arm's length the display, bezels, toggles and LEDs are
+        // the very same geometry used in the driver's view.
+        out := draw self solid trip no_herd first shows coat badge brake
+        out := draw self solid (clocks + car.chassis.id) no_herd first shows coat badge brake
       out := draw self solid occupant no_herd first shows coat badge brake
       out := draw self solid headgear no_herd first shows coat badge brake
       out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
@@ -1612,7 +1619,6 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     out := parcel self the_film (numbers (rain.streaks state.screen))
     out := parcel self the_streams (numbers (rain.streams state.screen))
     out := parcel self the_impacts (numbers (rain.impacts state.screen))
-  if onboard state:
     out := parcel self the_instruments (numbers (instruments state))
 
   let here = vec me.x me.y me.z - view.place

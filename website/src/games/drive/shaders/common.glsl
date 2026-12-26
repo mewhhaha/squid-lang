@@ -235,6 +235,22 @@ vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
   return light;
 }
 
+// One LED strip for the cockpit and both cameras in the car.
+vec3 shift_light(float stepAt, float rpm, float limiter) {
+  vec3 lamp = mix(vec3(0.23,1.0,0.54),vec3(1.0,0.57,0.03),step(0.55,stepAt));
+  if (stepAt > 0.80) lamp = vec3(1.0,0.16,0.02);
+  float lit = step(mix(limiter * 0.47, limiter - 450.0, stepAt), rpm);
+  if (start_lights > 0.0) {
+    lamp = vec3(1.0,0.10,0.04);
+    lit = step(stepAt * 4.0 + 0.5, start_lights);
+  }
+  if (start_lights < 0.0) {
+    lamp = vec3(0.23,1.0,0.54);
+    lit = 1.0;
+  }
+  return lamp * (0.18 + 0.82 * lit);
+}
+
 // Quick rally rack. Read the driver's two independent grip angles
 // and finger releases from the same physics step as the steering.
 float rack(float steer) { return 9.4*steer; }

@@ -72,8 +72,6 @@ pub func build (out: own Shape) -> (car: Chassis): Shape =>
   let top = vec 0.548 high (-0.542)
   let anchor = vec 0.548 0.907 (-0.965)
   out := rod self anchor (vec (-0.548) anchor.y anchor.z) 0.014 0.014 12 rim
-  let cowl = vec 0.0 0.787 0.629
-  out := block self cowl (car.width * 0.385) 0.052 0.135 rubber
   // End the carpet before the wheel wells. It must not cross the
   // steering envelope of the front rim, or cover the rear brakes.
   out := bulkhead self car

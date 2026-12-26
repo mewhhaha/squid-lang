@@ -1,0 +1,132 @@
+// The upholstered dash is fitted to the bottom seal of each windscreen.
+// x within a cross section is positive towards the driver's door.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import * as fleet from "./fleet"
+import { Chassis } from "./fleet"
+import { Shape, Stuff, block, corner, oriented, rod, stuff, weave } from "./shape"
+
+const up = vec 0.0 1.0 0.0
+const back = vec 0.0 0.0 (-1.0)
+const right = vec 1.0 0.0 0.0
+const vinyl = stuff 0x27272c 0.72 0.0 shape.cloth 0.79
+const shadow = stuff 0x09090c 0.74 0.0 shape.plain 0.45
+const graphite = stuff 0x242429 0.47 0.0 shape.plain 0.74
+const satin = stuff 0x878888 0.34 0.88 shape.plain 0.76
+const pad = stuff 0x1b1b1d 0.76 0.0 shape.cloth 0.78
+
+// Scuttle, brow, rolled lip, clock panel, belt and knee pad. The brow
+// projects towards the wheel to shade the clock glass and the shift LEDs.
+const section = 19u32
+func profile (x: F32) -> (low: Vec3) -> (i: U32): Vec3 =>
+  let raise = 1.0 - smoothstep 0.140 0.209 (abs (x - 0.337))
+  let h = 0.836 + 0.151 * raise
+  let z = 0.493 - 0.046 * raise
+  let sill = low.y - 0.012
+  let nose = low.z - 0.017
+  let (height,depth) = case i of
+    0 => (sill-0.037,low.z+0.006)
+    1 => (sill,nose)
+    2 => (lerp sill h 0.30,lerp nose 0.549 0.38)
+    3 => (lerp sill h 0.66,lerp nose 0.549 0.76)
+    4 => (h-0.008,0.559)
+    5 => (h,0.535)
+    6 => (h,z+0.018)
+    7 => (h-0.003,z+0.007)
+    8 => (h-0.011,z)
+    9 => (h-0.019,z+0.003)
+    10 => (h-0.025,z+0.013)
+    11 => (h-0.028,0.544)
+    12 => (0.759,0.544)
+    13 => (0.746,0.538)
+    14 => (0.728,0.545)
+    15 => (0.610,0.553)
+    16 => (0.584,0.560)
+    17 => (0.565,0.581)
+    _ => (0.547,max 0.735 nose)
+  return vec x height depth
+
+func shell (out: own Shape) -> (low: Vec3) -> (half: F32) -> (side: F32): Shape =>
+  let first = out.count
+  let count = 97u32
+  for i in 0..count:
+    let x = half * (U32.to_f32 i / 48.0 - 1.0)
+    for k in 0..section:
+      let p = profile x low k
+      let tx = profile (x+0.001) low k - profile (x-0.001) low k
+      let ty = profile x low (min (section-1) (k+1)) - profile x low (max 1 k - 1)
+      let n = tx.cross ty
+      let finish = if k < 10 then vinyl else if k < 13 then shadow else pad
+      out := corner self (vec (side*p.x) p.y p.z) (vec (side*n.x) n.y n.z) x p.y finish
+  out := weave self first count section (side > 0.0)
+  return out
+
+func panel (out: own Shape) -> (p: Vec3) -> (w: F32) -> (h: F32) -> (d: F32) -> (r: F32) -> (made: Stuff): Shape =>
+  return oriented out p right up w h d r 0.0 3 made
+
+// Louvres have a rolled frame, dark return, adjustable vanes and tab.
+func vent (out: own Shape) -> (x: F32) -> (w: F32): Shape =>
+  let centre = vec x 0.773 0.527
+  out := panel self centre w 0.040 0.020 0.007 graphite
+  out := panel self (centre+back*0.020) (w-0.005) 0.035 0.002 0.005 shadow
+  for i in 0u32..6u32:
+    let p = centre + up*(U32.to_f32 i*0.011-0.0275) + back*0.023
+    out := shape.box self p (right*(w-0.008)) (vec 0.0 0.001 (-0.0005)) (vec 0.0 0.0015 0.003) graphite
+  out := panel self (centre+back*0.029) 0.013 0.004 0.005 0.002 graphite
+  return block out (centre+back*0.034) 0.009 0.0008 0.0006 satin
+
+// Centre stack between the seats. The two metal braces pick up the
+// outboard edges of the angled trip unit. Move them with the driver.
+func console (out: own Shape) -> (side: F32): Shape =>
+  let frame = stuff 0x333237 0.43 0.10 shape.plain 0.72
+  let orange = stuff 0xdc4b1b 0.32 0.0 shape.plain 0.88
+  let key = stuff 0x121417 0.55 0.0 shape.plain 0.52
+  let centre = vec (-0.012*side) 0.572 0.553
+  out := panel self centre 0.146 0.191 0.055 0.017 pad
+  out := panel self (centre+back*0.054) 0.138 0.180 0.006 0.009 graphite
+  for k in #[-1.0,1.0]:
+    let post = vec ((0.0-0.11+0.106*k)*side) 0.788 (0.532+0.022*k)
+    out := block self post 0.013 0.082 0.027 frame
+    out := rod self (post+back*0.026) (post+back*0.029) 0.006 0.005 6 satin
+  let bank = centre + up*0.117 + back*0.061
+  out := panel self bank 0.117 0.039 0.008 0.004 key
+  // Heater sliders, detents and the two ribbed knobs.
+  for i in 0u32..3u32:
+    let f = U32.to_f32 i - 1.0
+    let row = bank + up*(0.017*f) + back*0.008
+    out := block self row 0.063 0.002 0.001 frame
+    out := block self (row+right*(0.036*f)+back*0.005) 0.008 0.005 0.005 satin
+  for sign in #[-1.0,1.0]:
+    let a = bank + right*(0.09*sign) + back*0.008
+    out := rod self a (a+back*0.005) 0.024 0.024 16 satin
+    out := rod self (a+back*0.005) (a+back*0.019) 0.024 0.021 16 frame
+    out := rod self (a+back*0.019) (a+back*0.020) 0.021 0.0 16 key
+    out := block self (a+up*0.014+back*0.020) 0.001 0.004 0.001 orange
+  let switches = centre + up*0.044 + back*0.062
+  out := panel self switches 0.116 0.023 0.005 0.006 shadow
+  for i in 0u32..5u32:
+    let at = switches + right*((U32.to_f32 i-2.0)*0.043) + back*0.010
+    out := panel self at 0.018 0.018 0.009 0.003 (if i==2 then orange else frame)
+    out := block self (at+up*0.010+back*0.009) 0.006 0.001 0.001 satin
+  let cubby = centre + up*(-0.059) + back*0.061
+  out := panel self cubby 0.122 0.056 0.005 0.007 shadow
+  return panel out (cubby-up*0.052+back*0.014) 0.124 0.009 0.019 0.006 frame
+
+pub func fascia (out: own Shape) -> (car: Chassis) -> (low: Vec3): Shape =>
+  let half = car.width*0.5 - 0.107
+  let side = 0.0 - fleet.seat car.id
+  out := shell self low half side
+  let centre = vec 0.0 0.732 0.536
+  out := block self centre half 0.006 0.010 graphite
+  out := block self (centre+back*0.011) half 0.0015 0.001 satin
+  let pocket = vec (side*(-0.445)) 0.655 0.545
+  out := panel self pocket 0.188 0.063 0.011 0.009 shadow
+  out := panel self (pocket+back*0.005) 0.184 0.060 0.013 0.007 vinyl
+  let lock = pocket+back*0.021+up*0.036
+  out := panel self lock 0.034 0.012 0.006 0.004 graphite
+  out := block self (lock+back*0.006) 0.026 0.003 0.002 satin
+  out := vent self (side*0.583) 0.052
+  out := vent self (side*(-0.548)) 0.072
+  out := vent self (side*(-0.396)) 0.072
+  return console out side

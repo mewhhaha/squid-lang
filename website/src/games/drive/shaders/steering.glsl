@@ -2,6 +2,22 @@
 // the steering shaft. +x points right, +z forward, distances are in mm.
 mat2 rotation(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
 
+// Tip the top of the instrument faces away from the driver. The
+// co-driver unit also turns inward on its mounting bracket.
+bool mount_panel(inout vec3 p, inout vec3 n, bool columnShift) {
+  if (columnShift && p.x < -120.0 && p.x > -196.0) {
+    // The switch bank makes way for the shifter on a 601.
+    return false;
+  }
+  if (p.x < -202.0) {
+    p.xz = vec2(-358.0,656.0) + rotation(0.22) * (p.xz - vec2(-358.0,656.0));
+    n.xz = rotation(0.22) * n.xz;
+  }
+  p.yz = vec2(-248.0,670.0) + rotation(0.13) * (p.yz - vec2(-248.0,670.0));
+  n.yz = rotation(0.13) * n.yz;
+  return true;
+}
+
 void bend_joint(inout vec3 p, inout vec3 n, vec2 pivot, float amount) {
   mat2 r = rotation(-amount);
   p.xz = pivot + r*(p.xz-pivot);

@@ -19,6 +19,7 @@ import * as mouldings from "./mouldings"
 import { Profile, profile, shoulder, tunnel } from "./coach"
 import * as sideglass from "./sideglass"
 import * as crew from "./crew"
+import * as interior from "./interior"
 import * as rain from "./rain"
 import { Shape, Stuff, beading, block, box, corner, quad, rod, rounded, stuff, weave } from "./shape"
 
@@ -488,7 +489,8 @@ pub func car (car: Chassis): Shape =>
   out := flank self car p (-1.0)
   out := cabin self car false
   let half = car.width * 0.5 - 0.088
-  out := block self (vec 0.0 (p.waist - 0.063) (p.sill_z - 0.11)) half 0.065 0.134 trim
+  let (sill,_) = front_glass car
+  out := interior.fascia self car sill
   out := block self (vec 0.0 (p.tail - 0.103) (p.hatch_z + 0.164)) half 0.079 0.203 trim
   out := rear self car p
   out := front self car p
