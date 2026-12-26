@@ -166,6 +166,15 @@ pub func front_glass (car: Chassis): (Vec3, Vec3) =>
   let high = vec p.narrow (car.height - 0.042) p.screen_z
   return (low, high)
 
+pub func rear_wiper (car: Chassis): Bool =>
+  return car.id == fleet.trueno or car.id == fleet.golf or car.id == fleet.peugeot
+
+pub func rear_glass (car: Chassis): (Vec3, Vec3) =>
+  let p = profile car.id
+  let low = vec (car.width * 0.5 - 0.084) p.tail p.hatch_z
+  let high = vec p.narrow (car.height - 0.042) p.roof_z
+  return (low, high)
+
 func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
   let p = profile car.id
   let w = car.width * 0.5
@@ -174,8 +183,9 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
   let roof = high.y
   let a = (func (way: F32): Vec3 => vec (way * lower) low.y low.z)
   let b = (func (way: F32): Vec3 => vec (way * high.x) roof high.z)
-  let c = (func (way: F32): Vec3 => vec (way * p.narrow) roof p.roof_z)
-  let d = (func (way: F32): Vec3 => vec (way * (lower - 0.015)) p.tail p.hatch_z)
+  let (sill, lintel) = rear_glass car
+  let c = (func (way: F32): Vec3 => vec (way * lintel.x) lintel.y lintel.z)
+  let d = (func (way: F32): Vec3 => vec (way * sill.x) sill.y sill.z)
   if glass:
     let pane = stuff 0x12161a 0.06 0.0 shape.glass 0.0
     out := quad self (a (-1.0)) (a 1.0) (b 1.0) (b (-1.0)) pane
@@ -250,14 +260,17 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     out := weave self hem 17 4 (sign > 0.0)
   out := rod self (d (-1.0)) (d 1.0) 0.030 0.030 10 trim
   out := rod self (a (-1.0)) (a 1.0) 0.023 0.023 10 seal
-  // Coordinates relative to the pivots. solid.vert tips the two
+  // Coordinates relative to the pivots. solid.vert tips the
   // assemblies onto this car's pane at the current sweep angle.
   let normal = vec 0.0 0.0 1.0
-  for slot in #[0.0,1.0]:
-    let rail = stuff 0x303338 0.38 0.46 shape.wiper slot
+  // Slot 0.5 identifies the intermittent motor on a hatch.
+  let slots = if rear_wiper car then #[0.0,1.0,0.5] else #[0.0,1.0]
+  for slot in slots:
+    let rail = stuff 0x41464a 0.27 0.49 shape.wiper slot
     let edge = stuff 0x0d1113 0.70 0.0 shape.wiper slot
     let bolt = stuff 0x797771 0.35 0.68 shape.wiper slot
-    let mid = 0.297 + 0.011 * slot
+    let rear = if car.id == fleet.trueno then 0.322 else 0.286
+    let mid = if slot == 0.5 then rear else 0.297 + 0.011 * slot
     let end = vec 0.0 mid 0.019
     let elbow = vec 0.014 (mid - 0.069) 0.032
     out := rod self (normal * 0.007) (normal * 0.031) 0.019 0.013 10 rail
@@ -269,12 +282,6 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     out := block self (vec 0.0 mid 0.006) 0.005 (mid - 0.079) 0.006 edge
     for way in #[-1.0,1.0]:
       out := rod self end (vec 0.0 (mid + way * 0.136) 0.011) 0.005 0.003 6 rail
-  if car.id == fleet.trueno or car.id == fleet.golf or car.id == fleet.peugeot:
-    // Rear wiper and spindle sit proud of the sloping glass.
-    let pivot = vec (-0.08) (p.tail + 0.026) (p.hatch_z - 0.019)
-    let tip = pivot + vec 0.43 0.069 ((p.roof_z - p.hatch_z) * 0.14)
-    out := rod self pivot tip 0.014 0.009 8 trim
-    out := rod self (tip - vec 0.227 0.013 0.039) (tip + vec 0.227 0.013 0.039) 0.009 0.009 6 seal
   return out
 
 pub func windows (car: Chassis): Shape => cabin (shape.blank ()) car true

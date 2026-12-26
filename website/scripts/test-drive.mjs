@@ -135,8 +135,16 @@ for (let batch = 0; batch < 64; batch++) {
         // Steering geometry includes gloves, curled fingers, sleeves and the column shifter.
         if (words[i + 2] === 269) assert([8, 9, 10, 11].every((kind) => kinds.has(kind)));
         // A helmet, visor and moving controls in every exterior cabin.
-        if (words[i + 2] >= 272 && words[i + 2] < 278)
+        if (words[i + 2] >= 272 && words[i + 2] < 278) {
           assert([11, 12, 18, 19, 20, 21, 23, 24, 25].every((kind) => kinds.has(kind)));
+          const motors = new Set();
+          for (let j = 0; j < points.length; j += 8) {
+            const trait = words[i + 4 + j + 7];
+            if (((trait >>> 16) & 255) === 25) motors.add(trait >>> 24);
+          }
+          const rear = [272, 274, 276].includes(words[i + 2]);
+          assert.deepEqual(motors, new Set(rear ? [0, 255, 128] : [0, 255]));
+        }
         // Each spectator area has a ribbon and raincoats, the first
         // also has a waving arm with a world-space elbow height.
         if (words[i + 2] >= 500 && words[i + 2] < 511) {
@@ -307,7 +315,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   );
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, 96);
+  assert.equal(condition.length, 120);
   assert(condition.every(Number.isFinite));
   assert.equal(condition[0], head[29]);
   for (let i = 0; i < 24; i += 4) {
@@ -370,6 +378,16 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(base - [0.773, 0.826, 0.849, 0.805, 0.787, 0.863][id]) < 0.0001);
     assert(forward > 0.65 && forward < 1.02);
     assert(rise > 0.47 && run < 0 && Math.abs(Math.hypot(rise, run) - 1) < 0.0001);
+    const hatch = condition.subarray(96 + 4 * car, 100 + 4 * car);
+    if ([0, 2, 4].includes(id)) {
+      const [sill, back, up, slope] = hatch;
+      assert(Math.abs(sill - [0.889, 0, 0.865, 0, 0.864][id]) < 0.0001);
+      assert(Math.abs(back + [1.966, 0, 1.89, 0, 1.762][id]) < 0.0001);
+      assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
+      // The tip must fit below the roof even in mid sweep.
+      const tip = id === 0 ? 0.565 : 0.493;
+      assert(sill + (0.038 + tip) * up < [1.335, 0, 1.395, 0, 1.355][id] - 0.042);
+    } else assert(hatch.every((v) => v === 0));
     const start = car * 7 * 24;
     const loc = (wheel) => models.subarray(start + wheel * 24 + 9, start + wheel * 24 + 12);
     const dir = models.subarray(start + 6, start + 9);

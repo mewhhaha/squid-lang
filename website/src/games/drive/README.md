@@ -186,8 +186,9 @@ The mountain mesh runs under the near tiles to close the valley in long
 downhill views. Twelve sectors share vertices at their boundaries and
 each camera culls them independently. A thin cloud layer crosses the
 high ridges. Fog attenuation uses the depth of each pixel and the range
-of each airborne particle. Light shafts use a lower resolution. Four breaks in the tree cover mark the shore, two ridges
-and the logging cut. The three sun shadow maps blend by distance as well
+of each airborne particle. Light shafts use a lower resolution.
+Four breaks in the tree cover mark the shore, two ridges and the logging
+cut. The three sun shadow maps blend by distance as well
 as coverage. A narrow strip of taller trees farther uphill can cast long
 shadows into the closest map even when their trunks are out of frame.
 
@@ -199,8 +200,9 @@ tape use the same poses in the shadows, the mirrors and the main view.
 The local light origins come from the same measurements in
 [body.sq](body.sq) as the headlamps and tail lenses. [light.frag](shaders/light.frag)
 uses the distance from a wet surface's reflection ray to each bulb to
-spread its reflection across rough gravel. The same lamp positions light
-airborne water and mist. Five depth samples across a lens control how
+spread its reflection across rough gravel. Each brake lamp lights the
+road and nearby panels according to their orientation and its emission
+angle. The same lamp positions light airborne water and mist. Five depth samples across a lens control how
 much of its halo is visible around an obstruction.
 
 The cockpit has a separate depth atlas in millimetres. One square
@@ -219,7 +221,9 @@ can leave a short, thinning trail of water and dirt along the blade's
 path until the return stroke wipes it away. The renderer sums the heights
 of beads, rivulets and deposits. Their gradient bends the view and picks
 up the colours of bright lamps on the rims of the drops. The exterior
-blades share this timing. They rotate in the plane of each windscreen.
+front blades share this timing. They rotate in the plane of each
+windscreen. The Toyota, Golf and 205 have a separate rear arm that
+clears a fan across the hatch every four seconds.
 A separate exterior shader estimates the wetness from the time since a
 blade last passed. On the bonnet, streaks move with distance travelled.
 
