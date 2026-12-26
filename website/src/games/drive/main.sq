@@ -62,6 +62,7 @@ const the_sheets: U32 = 18   // water thrown sideways by the tread
 const the_impacts: U32 = 19  // spreading rims of raindrops and wheel spray
 const the_streams: U32 = 20  // rivulets left by mobile beads
 const the_work_lights: U32 = 21
+const the_gravel: U32 = 23   // size, material and two tumbling poses
 const the_times: U32 = 22    // finish sheet for accessible standings
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
 
@@ -1770,7 +1771,11 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)
-  out := parcel self the_puffs (numbers (wake.describe state.wake))
+  let grain = if told.economy then 2.15 else 1.20
+  let reach = told.high / max 0.1 (2.0 * view.high * grain)
+  (state.wake,let air,let stones) := wake.describe self view.place reach
+  out := parcel self the_puffs (numbers air)
+  out := parcel self the_gravel (numbers stones)
   out := parcel self the_pressure (numbers state.pressure)
   out := parcel self the_sheets (numbers (wake.curtains state.wake))
   if moved:

@@ -717,6 +717,15 @@ linear drag. The upper rim breaks up over 190 ms. Tyre width, wheel load,
 speed, slip and water coverage control the shape. These empirical jets
 approximate spray and do not feed a fluid pressure back into the chassis.
 
+Large [clods and stones](shaders/gravel.vert) tumble next to the wheels.
+Each piece deforms an icosahedron, carries its own local texture and writes
+depth, material and motion into the same buffers as the car. Motion uses the
+previous displayed pose even when several physics steps fit into a frame.
+Small projected pieces fade into the filtered spray. [On impact](spray.sq),
+two slopes sampled across an 8 cm patch give the surface normal. The normal
+restitution factors are 0.20 for earth and 0.41 for flint. Friction limits
+the loss of tangential speed on a glancing strike.
+
 Smaller waves come from raindrops. The impact point changes with every
 drop. The crests fade when the projected width of a pixel is too large
 to resolve them. In flight, [larger drops](shaders/puff.frag) reflect and

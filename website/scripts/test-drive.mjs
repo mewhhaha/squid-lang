@@ -992,6 +992,7 @@ assert.equal(workLights, 1);
 assert.deepEqual(species, new Set([-1, 1]));
 
 const debris = new Set();
+const tumbling = new Set();
 const instructions = [];
 let longestArc = 0;
 let widestSplash = 0;
@@ -1256,6 +1257,18 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           for (let j = 0; j < parcel.length; j += 12) {
             debris.add(parcel[j + 4]);
             assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
+          }
+        }
+        if (reply[i] === 23) {
+          assert.equal(parcel.length % 12, 0);
+          assert(parcel.length <= 1856 * 12 && parcel.every(Number.isFinite));
+          for (let j = 0; j < parcel.length; j += 12) {
+            const type = parcel[j + 4];
+            debris.add(type);
+            tumbling.add(type);
+            assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
+            assert(parcel[j + 6] >= parcel[j + 11]);
+            assert(parcel[j + 7] >= 0 && parcel[j + 7] <= 1);
           }
         }
         if (reply[i] === 7) {
@@ -1818,6 +1831,7 @@ assert(widestSplash > 10);
 assert(longestStream > 14);
 assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]));
+assert.deepEqual(tumbling, new Set([3, 5]));
 assert(tracks > 100);
 assert.equal(frame(0, 512).intercom, -1);
 assert.equal(frame().intercom, -1);

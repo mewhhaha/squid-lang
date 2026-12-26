@@ -55,6 +55,8 @@ import sheetFragment from "./drive/shaders/sheet.frag?raw";
 import sheetVertex from "./drive/shaders/sheet.vert?raw";
 import puffFragment from "./drive/shaders/puff.frag?raw";
 import puffVertex from "./drive/shaders/puff.vert?raw";
+import gravelVertex from "./drive/shaders/gravel.vert?raw";
+import gravelFragment from "./drive/shaders/gravel.frag?raw";
 import pressureVertex from "./drive/shaders/pressure.vert?raw";
 import pressureFragment from "./drive/shaders/pressure.frag?raw";
 import ripples from "./drive/shaders/ripples.frag?raw";
@@ -105,6 +107,7 @@ const IMPACTS = 19;
 const STREAMS = 20;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
+const GRAVEL = 23;
 const TUFT = 262;
 const PATCHES = 700;
 const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
@@ -116,6 +119,12 @@ const HUB = 546;
 const MIRRORS = 571;
 
 const HEADER = 40;
+// Icosahedron topology. Each instance has its own shape and tumble,
+// but transforms just twelve shared corners in gravel.vert.
+const STONE = new Uint8Array([
+  0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
+  3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
+]);
 const NONE = 0xffffffff;
 const SEEN = 1;
 const SHADOW = [2, 4, 8];
@@ -519,6 +528,7 @@ class Painter {
     this.#bind("metered", this.#meter.textures[0] as WebGLTexture);
     for (const [name, strides] of [
       ["puffs", 1],
+      ["gravel", 1],
       ["drops", 1],
       ["film", 1],
       ["impacts", 1],
@@ -533,12 +543,16 @@ class Painter {
       const buffer = gl.createBuffer();
       gl.bindVertexArray(array);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      let pieces = name === "puffs" ? 3 : 2;
+      let pieces = name === "puffs" || name === "gravel" ? 3 : 2;
       if (name === "flat" || name === "instruments" || name === "sheets") pieces = 4;
       for (let i = 0; i < pieces; i++) {
         gl.enableVertexAttribArray(i);
         gl.vertexAttribPointer(i, 4, gl.FLOAT, false, pieces * 16, i * 16);
         gl.vertexAttribDivisor(i, strides);
+      }
+      if (name === "gravel") {
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, STONE, gl.STATIC_DRAW);
       }
       this.#loose.set(name, { array, buffer, count: 0 });
     }
@@ -925,6 +939,7 @@ class Painter {
       | "impacts"
       | "streams"
       | "puffs"
+      | "gravel"
       | "skids"
       | "flat"
       | "instruments",
@@ -933,7 +948,7 @@ class Painter {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
     if (!kept) return;
-    kept.count = words.length / (name === "puffs" ? 12 : 8);
+    kept.count = words.length / (name === "puffs" || name === "gravel" ? 12 : 8);
     if (name === "flat" || name === "instruments" || name === "sheets") kept.count /= 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
@@ -1170,6 +1185,7 @@ class Painter {
         () => [0, 1, 2].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
         () => [0, 2, 4].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
+        () => this.#program("gravel", gravelVertex, gravelFragment),
         () => this.#program("fall", fallVertex, fallFragment),
         () => this.#program("beams", beamVertex, beamFragment),
         () => this.#program("light", screen, light),
@@ -1574,7 +1590,9 @@ class Painter {
     if (!kept?.count) return;
     gl.useProgram(program.program);
     gl.bindVertexArray(kept.array);
-    if (copies)
+    if (name === "gravel")
+      gl.drawElementsInstanced(shape, STONE.length, gl.UNSIGNED_BYTE, 0, kept.count);
+    else if (copies)
       gl.drawArraysInstanced(
         shape,
         0,
@@ -1950,6 +1968,12 @@ class Painter {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     this.#drawAll(SEEN, "", undefined, eye);
+    this.#drawLoose(
+      "gravel",
+      this.#program("gravel", gravelVertex, gravelFragment),
+      gl.TRIANGLES,
+      true,
+    );
 
     // Rubber on the road.
     gl.bindFramebuffer(gl.FRAMEBUFFER, paint.frame);
@@ -2239,6 +2263,7 @@ export const startDrive: Start = async (
       else if (kind === WORK_LIGHTS) painter.workLights(body);
       else if (kind === CONDITION) painter.condition(body);
       else if (kind === PUFFS) painter.loose("puffs", body);
+      else if (kind === GRAVEL) painter.loose("gravel", body);
       else if (kind === SKIDS) painter.loose("skids", body);
       else if (kind === INSTRUMENTS) painter.loose("instruments", body);
       else if (kind === FLAT) painter.loose("flat", body);
