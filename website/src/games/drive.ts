@@ -13,6 +13,8 @@ import {
   reflectedView,
   beamTile,
   beamView,
+  workTile,
+  workView,
   roadNormal,
   glassView,
   TREADS,
@@ -89,6 +91,7 @@ const PRESSURE = 17;
 const SHEETS = 18;
 const IMPACTS = 19;
 const STREAMS = 20;
+const WORK_LIGHTS = 21;
 const TUFT = 262;
 const PATCHES = 700;
 const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
@@ -362,7 +365,7 @@ class Painter {
   #coverPatches = new Map<number, Float32Array>();
   #plants = new Float32Array(0);
   #block: WebGLBuffer;
-  #blockData = new Float32Array(368);
+  #blockData = new Float32Array(412);
   #models = new Float32Array();
   #condition = new Float32Array(GRIPS + 24);
   #roadUp = new Float32Array(6 * 6);
@@ -922,6 +925,10 @@ class Painter {
   rain(words: Uint32Array): void {
     this.#glass.set(new Float32Array(words.buffer, words.byteOffset, 3));
     this.loose("drops", words.subarray(3));
+  }
+
+  workLights(words: Uint32Array): void {
+    this.#blockData.set(new Float32Array(words.buffer, words.byteOffset, words.length), 368);
   }
 
   lights(words: Uint32Array): void {
@@ -1688,6 +1695,17 @@ class Painter {
       this.#blockData.set(matrix, i === 0 ? 268 : 288 + 16 * (i - 1));
       return matrix;
     });
+    const lights = this.#blockData.subarray(368, 380);
+    const nearPark =
+      Math.hypot(lights[8]! - eye[0], lights[9]! - eye[1], lights[10]! - eye[2]) < 72;
+    lights[11] = nearPark ? 1 : 0;
+    const floods = nearPark
+      ? [0, 1].map((i) => {
+          const matrix = workView(lights, i, eye);
+          this.#blockData.set(matrix, 380 + i * 16);
+          return matrix;
+        })
+      : [];
     const mood = [head[19] ?? 1, 6, head[23] ?? 0.5, head[27] ?? 0.1];
     const about = {
       lens,
@@ -1745,6 +1763,10 @@ class Painter {
         gl.viewport(...beamTile(i, this.#shadowSize));
         this.#drawAll(HEADLIGHT, "OUTSIDE SHADOW", beam, car, i);
       });
+      floods.forEach((flood, i) => {
+        gl.viewport(...workTile(i, this.#shadowSize));
+        this.#drawAll(HEADLIGHT, "OUTSIDE SHADOW", flood, car);
+      });
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
@@ -1800,7 +1822,7 @@ class Painter {
     gl.blendFunc(gl.ONE, gl.ONE);
     const cones = this.#program("beams", beamVertex, beamFragment);
     gl.useProgram(cones.program);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 12);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nearPark ? 14 : 12);
     gl.disable(gl.BLEND);
     this.#bind("sharp", first(air));
     const lighting = this.#pass(lit, "light", light);
@@ -1989,6 +2011,7 @@ export const startDrive: Start = async (
       else if (kind === DRAWS) painter.draws(body);
       else if (kind === MODELS) painter.models(body);
       else if (kind === LIGHTS) painter.lights(body);
+      else if (kind === WORK_LIGHTS) painter.workLights(body);
       else if (kind === CONDITION) painter.condition(body);
       else if (kind === PUFFS) painter.loose("puffs", body);
       else if (kind === SKIDS) painter.loose("skids", body);
