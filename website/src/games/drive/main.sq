@@ -469,6 +469,8 @@ func mess (state: own State) -> (dt: F32): State =>
     let t = turn_of car
     let nearby = (vec car.x car.y car.z - state.eye.place).length < 82.0
     if nearby:
+      if car.rub.work > 0.0:
+        state.wake := wake.grind self car i dt
       let count = body.pipes car.chassis
       for n in 0..count:
         let tip = body.outlet car.chassis n

@@ -495,6 +495,31 @@ func check_edge (): Unit ! { test.Test } =>
   let both = motion.fenced steel second
   use test.holds "rear corner" (both.paint_left.tail.wear > 0.0 and both.paint_left.tail.high < -0.76)
   use test.holds "two corner hits spare the door" (both.paint_left.nose.wear > 0.0 and both.paint_left.door.wear == 0.0)
+  use test.holds "work dissipates on steel" (rail.rub.work > 4.0 and bank.rub.work == 0.0)
+  use test.near "rail tangent" 0.001 18.0 (abs rail.rub.slide)
+  use test.near "source at rail" 0.001 wall (rail.rub.x - slide.x + slide.spot.left)
+  let sparks = spray.grind (spray.clear 24) rail 0 0.016
+  let flying = spray.describe sparks
+  use test.holds "few fragments on heavy contact" (sparks.particles.length >= 1 and sparks.particles.length <= 17)
+  use test.eq "gravel stream unchanged" 24u32 sparks.serial
+  for k in 0..flying.length / 12:
+    let i = k * 12
+    if i + 10 < flying.length:
+      use test.eq "chip stream" 9.0 flying[i+4]
+      use test.holds "free of beam" (flying[i] < rail.rub.x and flying[i+8] < 0.0)
+      use test.holds "along the rail" (flying[i+10] > 0.0 and flying[i+10] < 18.0)
+  let cold = spray.advance sparks steel 0.25
+  use test.eq "cooled" 0u32 cold.particles.length
+  let composite = @copy rail
+  composite.chassis := fleet.spec fleet.trabant
+  let quiet = spray.grind (spray.clear 24) composite 1 0.016
+  use test.eq "no sparks on composite" 0u32 quiet.particles.length
+  let slow = @copy slide
+  slow.vz := 5.0
+  if steel.bend.length > 12:
+    steel.bend[12] := -0.02
+  let crawl = motion.fenced steel slow
+  use test.holds "low-speed ding" (crawl.rub.grind > 0.0 and crawl.rub.work == 0.0)
   return ()
 
 io test_edge (): test.Report => test.run check_edge

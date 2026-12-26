@@ -31,12 +31,17 @@ pub type Hands is data = $Hands { steer: F32, gas: F32, brake: F32, lock: Bool, 
 pub type Rub is data = $Rub {
   pan: F32, steel: Bool,
   grind: F32, cross: F32, along: F32, height: F32, pace: F32,
+  // Fresh high-speed work per kg, and the hottest contact on the rail.
+  work: F32, peak: F32, x: F32, y: F32, z: F32, nx: F32, nz: F32, slide: F32,
 }
 pub type Scuff is data = $Scuff {
   low: F32, high: F32, height: F32, wear: F32,
 }
 pub type Paint is data = $Paint { door: Scuff, nose: Scuff, tail: Scuff }
-const free: Rub = $Rub {pan: 0.0, steel: false, grind: 0.0, cross: 0.0, along: 0.0, height: 0.0, pace: 0.0}
+const free: Rub = $Rub {
+  pan: 0.0, steel: false, grind: 0.0, cross: 0.0, along: 0.0, height: 0.0, pace: 0.0,
+  work: 0.0, peak: 0.0, x: 0.0, y: 0.0, z: 0.0, nx: 0.0, nz: 0.0, slide: 0.0,
+}
 const clean: Scuff = $Scuff {low: 0.0, high: 0.0, height: 0.0, wear: 0.0}
 
 const fresh: Paint = $Paint {door: clean, nose: clean, tail: clean}
@@ -422,8 +427,23 @@ pub func fenced (road: circuit.Circuit) -> (car: own Car): Car =>
       let lost = max 0.0 (0.5 * (along + after) * drag * h.inverse)
       if hit.steel and lost > 0.0001 and abs along > 1.0:
         let z = hit.ax * h.s + hit.az * h.c
-        let line = circuit.locate_near road car.spot.index (car.x + hit.ax - nx * hit.depth) (car.z + hit.az - nz * hit.depth)
-        let height = circuit.height road line + 0.59 - car.y - x * car.lean - z * car.pitch
+        let sx = car.x + hit.ax - nx * hit.depth
+        let sz = car.z + hit.az - nz * hit.depth
+        let line = circuit.locate_near road car.spot.index sx sz
+        let sy = circuit.height road line + 0.59
+        let height = sy - car.y - x * car.lean - z * car.pitch
+        // At speed a few chips can glow briefly. Use the actual point
+        // on the beam before the cars move apart during the next step.
+        let heat = lost * smoothstep 7.5 18.0 (abs along)
+        car.rub.work := self + heat
+        if heat > car.rub.peak:
+          car.rub.peak := heat
+          car.rub.x := sx
+          car.rub.y := sy
+          car.rub.z := sz
+          car.rub.nx := nx
+          car.rub.nz := nz
+          car.rub.slide := along
         car.rub.height := clamp 0.29 0.73 height
         car.rub.cross := x
         car.rub.along := z - (0.5 - car.chassis.front) * car.chassis.wheelbase
@@ -492,6 +512,8 @@ pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (secon
   let now = @copy car
   now.knock := self * fade 14.0 seconds
   now.rub.grind := self * fade 11.0 seconds
+  now.rub.work := 0.0
+  now.rub.peak := 0.0
   now.gas := hands.gas
   now.brake := if hands.lock then max hands.brake 0.6 else hands.brake
   for _ in 0..steps:

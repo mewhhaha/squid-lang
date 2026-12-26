@@ -139,8 +139,10 @@ Individual trees, posts, people and logs are scenery.
 Impacts pan towards the contact point. Frictional work against steel
 drives a sustained scraping sound and two cosmetic streaks at the
 height of the rail. Each side keeps separate marks on the door and
-the two corners, even after recovery. The Trabant shows brown composite under the
-paint. Starting a new race restores the finish.
+the two corners, even after recovery. A fast scrape can throw a few
+briefly glowing fragments from the point of contact. The Trabant's outer
+panels show brown composite under the paint and produce no sparks.
+Starting a new race restores the finish.
 
 The opponents steer, brake and accelerate through the same tyre model.
 They choose a passing side, hold it while the cars overlap, and reduce
