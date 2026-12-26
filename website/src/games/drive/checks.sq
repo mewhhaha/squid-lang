@@ -91,6 +91,7 @@ func check_patch (): Unit ! { test.Test } =>
       _ => 0.0
     let torque = if (i & 4) == 0 then 0.0 else 972.0
     let w = $motion.Wheel {
+      rubber: motion.new_tread,
       water: 0.0, turf: 0.0, load, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0,
       spin: speed / radius + (if (i & 8) == 0 then 0.0 else 57.0),
     }
@@ -144,11 +145,23 @@ func check_motion (): Unit ! { test.Test } =>
     use test.holds "coupled on overrun in a low gear" (released.revs > 1500.0)
     if id == fleet.trabant:
       // The 601 needs the downhill straight to reach fourth.
-      for _ in 0..750:
+      for _ in 0..680:
         car := motion.drive road self (motion.judge road car) (1.0 / 30.0)
       use test.eq "601 has reached top gear" 4u32 car.gear
+      let before = car.revs
       for _ in 0..15:
-        car := motion.drive road self coast (1.0 / 30.0)
+        let input = @copy coast
+        input.steer := (motion.judge road car).steer
+        car := motion.drive road self input (1.0 / 30.0)
+      let shaft = (car.a.spin + car.b.spin) * 0.5 * fleet.ratio car.chassis 4 * 9.549297
+      use test.holds "engine spins down independently" (car.revs < before - 300.0 and car.revs < shaft - 140.0)
+      use test.holds "crank still has momentum" (car.revs > 800.0)
+      use test.eq "fourth on lift" 4u32 car.gear
+      for _ in 0..84:
+        let input = @copy coast
+        input.steer := (motion.judge road car).steer
+        car := motion.drive road self input (1.0 / 30.0)
+      use test.holds "still rolling" (car.speed > 13.0 and abs car.spot.left < circuit.half)
       use test.eq "fourth still engaged" 4u32 car.gear
       use test.near "601 freewheels on overrun" 1.0 650.0 car.revs
   return ()
@@ -267,7 +280,7 @@ func check_glass (): Unit ! { test.Test } =>
   use test.near "outside tapered pane" 0.001 0.0 miss
   let (_, graze) = spray.contact before now edge edge 0.08
   use test.holds "edge inside plume" (graze > 0.0 and graze < 1.0)
-  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 0.0 0.0
+  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 0.0 0.0 1.0 0.0
   glass := rain.splash self 0.0 73.0 428.0 1.0 true
   let dirt = 0u32
   for d in glass.beads:
@@ -277,7 +290,7 @@ func check_glass (): Unit ! { test.Test } =>
   let dragged = false
   let cleared = false
   for i in 1u32..45u32:
-    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 0.0 0.0
+    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 0.0 0.0 1.0 (U32.to_f32 i * 0.04)
     let dirty = false
     for trace in glass.film:
       if trace.silt > 0.05 and trace.right and trace.way > 0.0:
@@ -336,6 +349,59 @@ func check_change (): Unit ! { test.Test } =>
 
 io test_change (): test.Report => test.run check_change
 
+func shaft (car: motion.Car): F32 =>
+  let front = car.chassis.front_drive
+  let sum = if front then car.a.spin + car.b.spin else car.c.spin + car.d.spin
+  return sum * 0.5 * fleet.ratio car.chassis car.gear * 60.0 / tau
+
+func check_clutch (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let hands = $motion.Hands { steer: 0.0, gas: 1.0, brake: 0.0, lock: false, assisted: false, change: $motion.Hold }
+  for id in 0..fleet.count:
+    let spec = fleet.spec id
+    let car = motion.put road 150.0 0.0 1.0 spec
+    let speed = if id == fleet.trabant then 10.0 else 16.0
+    car.vx := speed * sin car.yaw
+    car.vz := speed * cos car.yaw
+    car.a.spin := speed / spec.radius
+    car.b.spin := speed / spec.radius
+    car.c.spin := speed / spec.radius
+    car.d.spin := speed / spec.radius
+    car.gear := 3
+    car.revs := shaft car
+    let dt = 1.0 / 240.0
+    let live = motion.drive road car hands dt
+    use test.near "in gear, shafts agree" 0.9 (shaft live) live.revs
+    // Starting from matching speeds, an open clutch lets the crank
+    // lose revs on an upshift even with the accelerator held down.
+    let up = @copy hands
+    up.change := $motion.Raise
+    let higher = motion.drive road (motion.gearbox (@copy car) up dt) hands dt
+    let loss = spec.torque * (0.095 + 0.147 * car.revs / spec.limit)
+    let change = dt * 60.0 / (motion.flywheel spec * tau)
+    use test.eq "fourth engaged" 4u32 higher.gear
+    use test.near "upshift throttle cut" 0.0001 0.0 higher.throttle
+    use test.near "free crank deceleration" 0.01 (car.revs - change * loss) higher.revs
+    use test.holds "still matching fourth" (higher.revs > shaft higher + 150.0)
+    // The automatic blip also operates during hand-selected changes.
+    let down = @copy hands
+    down.gas := 0.0
+    down.change := $motion.Lower
+    let lower = motion.drive road (motion.gearbox (@copy car) down dt) down dt
+    use test.eq "second engaged" 2u32 lower.gear
+    use test.holds "throttle blip" (lower.gas == 0.0 and lower.throttle > 0.5)
+    let net = fleet.torque spec car.revs * lower.throttle - loss * (1.0 - lower.throttle)
+    use test.near "free crank acceleration" 0.01 (car.revs + change * net) lower.revs
+    use test.holds "matching second" (lower.revs > car.revs and lower.revs < shaft lower)
+    // A disconnected low-rev engine cannot make an unsafe shift legal.
+    let coast = @copy down
+    coast.change := $motion.Automatic
+    car.revs := fleet.idle spec
+    car.vz := 50.0
+    use test.eq "automatic downshift guard" 3u32 (motion.gearbox car coast dt).gear
+  return ()
+
+io test_clutch (): test.Report => test.run check_clutch
 func check_assists (): Unit ! { test.Test } =>
   let road = circuit.survey ()
   let pedal = $motion.Hands { steer: 0.0, gas: 0.0, brake: 1.0, lock: false, assisted: true, change: $motion.Hold }
@@ -371,6 +437,8 @@ func check_assists (): Unit ! { test.Test } =>
       aid.assisted := true
       at_speed.c.spin := 29.0 / spec.radius
       at_speed.d.spin := 29.0 / spec.radius
+      // Start with the crank and axle turning together.
+      at_speed.revs := at_speed.c.spin * fleet.ratio spec 3 * 9.549297
       at_speed.yawing := 0.55
       let catch = motion.drive road at_speed aid (1.0 / 120.0)
       let loose = motion.drive road at_speed direct (1.0 / 120.0)
@@ -643,6 +711,7 @@ func check_furrows (): Unit ! { test.Test } =>
   let begin = vec 3.0 0.0 0.0
   let press = (func (load: F32) -> (water: F32) -> (speed: F32) -> (distance: F32): #[F32] =>
     let tyre = $motion.Wheel {
+      rubber: motion.new_tread,
       load, water, turf: 0.0, spin: 0.0, turn: 0.0, press: 0.0, slip: 0.0, slide: 0.0,
     }
     return spray.furrow #[] tyre speed 0.185 begin (vec 3.0 0.0 distance) 0.02 0.03)
@@ -825,7 +894,7 @@ func check_gauges (): Unit ! { test.Test } =>
     let car = motion.put road 0.0 0.0 1.0 engine
     let tick = gauges.sample gauges.ready car 0.05
     use test.holds "idle uses fuel" (tick.flow > 0.0 and tick.litres > 0.0)
-    car.gas := 1.0
+    car.throttle := 1.0
     car.revs := engine.rated
     car.vz := 24.0
     let fast = @copy gauges.ready
@@ -850,7 +919,7 @@ func check_gauges (): Unit ! { test.Test } =>
     let over = gauges.sample fast car 0.05
     use test.eq "limiter cuts fuel" fast.litres over.litres
     car.revs := engine.rated
-    car.gas := 0.0
+    car.throttle := 0.0
     let coast = gauges.sample fast car 0.05
     use test.holds "fuel flow eases off" (coast.flow < fast.flow)
     use test.eq "injection overrun" (id != fleet.escort and id != fleet.trabant) (coast.litres == fast.litres)
@@ -949,3 +1018,97 @@ func check_seek (): Unit ! { test.Test } =>
   return ()
 
 io test_seek (): test.Report => test.run check_seek
+
+func check_showers (): Unit ! { test.Test } =>
+  // The host wraps its clock at 1000 seconds. A shower crosses both laps.
+  for i in 0u32..9u32:
+    let x = U32.to_f32 i * 120.0 - 480.0
+    use test.near "cloud seam" 0.00002 (rain.cover x 30.0 0.0) (rain.cover x 30.0 1000.0)
+    use test.near "same shower" 0.006 (rain.cover x 30.0 9.0) (rain.cover (x + 0.5) 30.0 9.0)
+  use test.holds "rain reaches the same road later" (abs (rain.cover 0.0 30.0 0.0 - rain.cover 0.0 30.0 168.0) > 0.1)
+  for cloud in #[0.0, 0.44, 0.6, 1.0]:
+    let rate = rain.intensity cloud
+    let tempo = rain.tempo 22.0 rate
+    let a = 0.0
+    let b = 0.0
+    let c = 0.0
+    let reversals = 0u32
+    let rests = 0u32
+    for i in 0u32..120u32:
+      let was = rain.blade_at a
+      let old = a
+      a := rain.advance self 0.05 22.0 rate
+      if (old >= rain.period) != (a >= rain.period):
+        reversals := self + 1
+      for j in 0u32..3u32:
+        b := rain.advance self (1.0 / 60.0) 22.0 rate
+      for k in 0u32..6u32:
+        c := rain.advance self (1.0 / 120.0) 22.0 rate
+      let blade = rain.blade_at a
+      use test.near "motor 60 Hz" 0.001 blade (rain.blade_at b)
+      use test.near "motor 120 Hz" 0.001 blade (rain.blade_at c)
+      use test.holds "no skips" (abs (blade - was) <= 3.56 * tempo * 0.05)
+      if blade < -1.509999:
+        rests := self + 1
+        use test.near "silent at park" 0.003 0.0 (rain.swish a tempo)
+    if cloud == 0.0:
+      use test.holds "intermittent" (reversals == 1 and rests > 45)
+    if cloud == 1.0:
+      use test.holds "continuous" (reversals == 5 and rests < 15)
+  let drizzle = rain.step (rain.empty 818) 0.0 0.05 16.0 0.0 0.0 (rain.intensity 0.0) 0.0
+  let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 0.0 0.0 (rain.intensity 1.0) 0.0
+  use test.holds "bead density" (heavy.beads.length > drizzle.beads.length * 2)
+  for n in 0u32..9u32:
+    heavy := rain.splash self 0.0 21.0 192.0 1.0 false
+  use test.eq "full screen" 2304u32 heavy.beads.length
+  heavy := rain.splash self 0.0 12.0 340.0 1.0 true
+  let stained = 0u32
+  for bead in heavy.beads:
+    if bead.silt > 0.0:
+      stained := self + 1
+  use test.eq "clod in a downpour" 55u32 stained
+  use test.eq "bounded after impact" 2304u32 heavy.beads.length
+  return ()
+
+io test_showers (): test.Report => test.run check_showers
+
+func check_rubber (): Unit ! { test.Test } =>
+  let push = $motion.Shove {
+    wheel: $motion.Wheel {
+      rubber: motion.new_tread,
+      water: 0.0, turf: 1.0, load: 1998.0, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, spin: 36.0,
+    },
+    lateral: -1165.5, ahead: 0.0, left: -1165.5, response: 0.0,
+  }
+  for _ in 0..240:
+    push.wheel := motion.flex push 0.185 (1.0 / 240.0)
+  use test.near "ten millimetres under load" 0.00001 0.010 push.wheel.rubber.dent
+  use test.near "lateral movement follows force" 0.00001 (-0.005) push.wheel.rubber.shear
+  push.wheel.load := 25000.0
+  push.lateral := 15000.0
+  for _ in 0..120:
+    push.wheel := motion.flex push 0.145 (1.0 / 240.0)
+  use test.near "vertical travel limit" 0.00001 0.033 push.wheel.rubber.dent
+  use test.near "lateral travel limit" 0.00001 0.016 push.wheel.rubber.shear
+  let w = @copy push.wheel
+  push.wheel.load := 0.0
+  push.lateral := 0.0
+  for _ in 0..72:
+    push.wheel := motion.flex push 0.145 (1.0 / 240.0)
+  use test.near "wheel unloaded" 0.00001 0.0 push.wheel.rubber.dent
+  use test.near "lateral recovery" 0.00001 0.0 push.wheel.rubber.shear
+  w.load := 1998.0
+  for _ in 0..60:
+    w := motion.tread self 0.282 0.0 (1.0 / 30.0)
+  use test.holds "soft shoulder packs the channels" (w.rubber.clay > 0.87 and w.rubber.film == 0.0)
+  w.water := 1.0
+  for _ in 0..30:
+    w := motion.tread self 0.282 0.0 (1.0 / 30.0)
+  use test.holds "flooded rut rinses tyre" (w.rubber.clay < 0.002 and w.rubber.film > 0.93)
+  w.load := 0.0
+  for _ in 0..60:
+    w := motion.tread self 0.282 0.0 (1.0 / 30.0)
+  use test.holds "no more pickup in flight" (w.rubber.clay < 0.002 and w.rubber.film < 0.3)
+  return ()
+
+io test_rubber (): test.Report => test.run check_rubber

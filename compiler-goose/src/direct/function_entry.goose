@@ -3770,7 +3770,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             let entry_loc = local(g, f, VT_i32);
             let pval = valOf2(g, pty, entry_loc, entry_loc);
             g.s.vals[inputs.start + at] = pval;
-            recordWorkerM(f, entry_loc, entry_loc, entry_loc);
+            recordWorkerM(g, f, entry_loc, entry_loc, entry_loc);
             recordCheckedGrow(f, entry_loc, entry_loc, entry_loc);
             recordMutable(g, f, pval);
         } else if pmode == 1 || pmode == 2 {
@@ -3778,7 +3778,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             let len_loc = local(g, f, VT_i32);
             let pval = valOf2(g, pty, base_loc, len_loc);
             g.s.vals[inputs.start + at] = pval;
-            recordWorkerR(f, base_loc, len_loc, base_loc, len_loc);
+            recordWorkerR(g, f, base_loc, len_loc, base_loc, len_loc);
             recordCheckedArray(f, base_loc, len_loc, base_loc, len_loc);
             if pmode == 2 { recordMutable(g, f, pval); }
             if at < 8 { arr_mask |= ((1 as u32) << (at as u32)); }

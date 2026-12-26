@@ -496,6 +496,16 @@ struct DirectArray {
     // Non-zero constant byte base for single-shot static .bss arrays (survives loop const_u32 resets).
     static_addr: u32 = 0,
 }
+// An array that a worker got in another form than a slot and a generation: as a
+// base and a length to read, or as an entry to change. `next` is an older fact.
+struct WorkerFact {
+    slot: u32 = 0xffffffff,
+    generation: u32 = 0,
+    base: u32 = 0,
+    length: u32 = 0,
+    entry: u32 = 0,
+    next: i64 = -1,
+}
 root struct State {
     instances: Instance[>..] = [],
     // Hash of a key to its newest index node (id + 1).
@@ -577,6 +587,7 @@ root struct State {
     zip_columns: ZipColumn[>..] = [],
     tys: Ty[>..] = [],
     slots: Slot[>..] = [],
+    worker_facts: WorkerFact[>..] = [],
 
     // The function emitter's state. Bodies nest (an instance emitted to
     // infer its result), so each owns the top of these stacks from its mark.

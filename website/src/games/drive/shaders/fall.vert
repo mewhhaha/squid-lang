@@ -27,7 +27,15 @@ void main() {
     gl_Position = vec4(2.0,2.0,2.0,1.0);
     return;
   }
+  // Extend the same population as the shower intensifies. A short
+  // fade band avoids switching a whole curtain on at once.
+#ifdef LOW_COST
+  float layer = id / 3840.0;
+#else
+  float layer = id / 9600.0;
+#endif
   float fade = 1.0 - smoothstep(span*0.36,span*0.5,far);
+  fade *= 1.0 - smoothstep(weather.x,weather.x+0.06,layer);
   fade *= close ? smoothstep(0.96,1.85,far) : smoothstep(4.0,7.7,far);
 
   // The lens matrices include camera motion. Project both ends of a
@@ -52,7 +60,7 @@ void main() {
   float forward = max(0.0,dot(at/far,sun.xyz));
   vec3 colour = from_above(vec3(0,1,0))*0.46;
   colour += SUN*sunlight(shadows,at,far)*(0.12+1.6*pow(forward,27.0));
-  colour += 8.5*spray_light(eye.xyz+at);
+  colour += 8.5*spray_light(shadows,eye.xyz+at);
   // A fast or unresolved streak spreads the same light over more
   // pixels. Fade the widest near-camera drops out of focus.
   float coverage = min(1.0,width/spread)*inversesqrt(1.0+pixels/(1.2+width));

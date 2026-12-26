@@ -3,6 +3,7 @@ uniform highp sampler2D depths;
 uniform sampler2D tints;
 uniform sampler2D faces;
 uniform sampler2D opens;
+uniform sampler2D volume;
 uniform sampler2D chart;
 uniform sampler2D clouds;
 uniform sampler2D drift;
@@ -197,6 +198,9 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
                  * smoothstep(-0.49, -0.17, y / (z + 1.2)) * exp(-extent * extent);
       vec3 bulb = left * (sign(side) * lamps[i].x - side) - axis * z - up * y;
       float forward = smoothstep(0.0,0.22,z);
+      float clear = beam_clear(shadows,p+n*0.025,i);
+      if (clear <= 0.001) continue;
+      forward *= clear;
       if (height < 0.36 && z < 22.0 && ray.y > -0.02) {
         float spot = reflected_lamp(bulb,ray,rough,0.119);
         lit += vec3(1.0,0.74,0.43) * spot * (1.12 + 5.2 * cone) * forward;
@@ -205,8 +209,7 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
       if (cone < 0.002) continue;
       float hot = exp(-12.0 * extent * extent - 110.0 * pow(abs((y + z * 0.042) / (z + 0.6)), 2.0));
       float power = (67.0 + 165.0 * hot) / (12.0 + z*z);
-      if (i == 0) cone *= beam_clear(shadows, p + n * 0.025);
-      else cone *= 0.59 * (1.0 - smoothstep(20.0, 34.0, z));
+      if (i != 0) cone *= 0.59 * (1.0 - smoothstep(20.0, 34.0, z));
       vec3 l = normalize(bulb);
       vec3 h = normalize(l+v);
       float nl = max(0.0, dot(n,l));
@@ -293,15 +296,49 @@ vec3 in_pool(vec3 p, vec3 ray, float rough, vec3 background) {
   }
   return front.rgb + (1.0-front.a)*(back.rgb + (1.0-back.a)*background);
 }
+// The air and sky visibility passes use the same half-resolution
+// sample positions. Reuse the range in the visibility buffer to keep
+// light from behind a trunk or an arch off its nearer side.
+vec4 atmosphere(float far, out float open) {
+  ivec2 span = textureSize(opens,0);
+  vec2 at = uv*vec2(span)-0.5;
+  ivec2 centre = ivec2(floor(at+0.5));
+  float sum = 0.0, total = 0.0, vis = 0.0;
+  vec4 v = vec4(0.0);
+  for (int i = 0; i < 9; i++) {
+    ivec2 cell = clamp(centre + ivec2(i%3-1,i/3-1),ivec2(0),span-1);
+    vec2 sample_at = texelFetch(opens,cell,0).rg;
+    float dist = sample_at.g * 60000.0;
+    float error = abs(dist-far) / far;
+    float weight = 1.0 / (0.002 + error);
+    vis += sample_at.r * weight;
+    sum += weight;
+    vec2 offset = at - vec2(cell);
+    float difference = abs(min(dist,190.0)-min(far,190.0))/min(far,190.0);
+    float g = 1.0/((0.42+dot(offset,offset)) * (0.003+difference*difference));
+    vec4 air = texelFetch(volume,cell,0);
+    // If even the closest sample lies far behind a narrow foreground
+    // object, apply only the fraction along the shorter view ray.
+    float section = clamp(far/clamp(dist,0.01,190.0),0.0,1.0);
+    v += mix(vec4(0,0,0,1),air,section)*g;
+    total += g;
+  }
+  open = vis / sum;
+  return v / total;
+}
+
 void main() {
   float depth = textureLod(depths, uv, 0.0).r;
   vec3 p = place(uv, depth);
   vec3 d = normalize(p);
+  float far = depth >= 1.0 ? 60000.0 : length(p);
+  float open;
+  vec4 air = atmosphere(far,open);
   if (depth >= 1.0) {
-    vec3 c = textureLod(heaven, d, 0.0).rgb;
+    vec3 c = under_clouds(textureLod(heaven, d, 0.0).rgb, d);
     float s = dot(d, sun.xyz);
     c += SUN * 1.7 * smoothstep(0.999955, 0.99997, s) * smoothstep(0.0, 1.0, 3.0 / (1.0 + dot(c, vec3(0.33))));
-    light = vec4(c, 1.0);
+    light = vec4(c*air.a + air.rgb, 1.0);
     return;
   }
   vec4 a = textureLod(tints, uv, 0.0);
@@ -311,21 +348,10 @@ void main() {
   float rough = clamp(b.z, 0.02, 1.0);
   float stuff = b.w;
   vec3 w = p + eye.xyz;
+  vec3 sunshine = direct_at(w);
   vec3 v = -d;
-  float far = length(p);
   float turn = scatter(gl_FragCoord.xy, sun.w);
-
-  // Pick the best of four neighbours, so that light does not bleed over edges.
-  vec2 half_texel = size.zw * 2.0;
-  float open = 0.0, weights = 0.0;
-  for (int i = 0; i < 9; i++) {
-    vec2 o = vec2(float(i % 3) - 1.0, float(i / 3) - 1.0) * half_texel;
-    vec2 t = textureLod(opens, uv + o, 0.0).rg;
-    float g = 1.0 / (0.002 + abs(t.g * 60000.0 - far) / far);
-    open += t.r * g;
-    weights += g;
-  }
-  open = open / weights * a.a;
+  open *= a.a;
 
   if (stuff > 3.5 && stuff < 4.5) {
     float peak = min(b.z, 0.98 * 40.0);
@@ -345,7 +371,7 @@ void main() {
     float nh = clamp(dot(n, h), 0.0, 1.0), vh = clamp(dot(v, h), 0.0, 1.0);
 
     // Is the sun behind a hill, and is anything nearer in its way?
-    vec2 key = (w.xz + 1536.0) / 3072.0;
+    vec2 key = terrain_uv(w.xz);
     float hill = 1.0;
     if (all(lessThan(abs(key - 0.5), vec2(0.49)))) hill = smoothstep(-5.0, 0.4, w.y - textureLod(chart, key, 0.0).g);
     float lit = hill;
@@ -358,9 +384,9 @@ void main() {
       // Leaves are lit from behind as well as from the front.
       float wrap = clamp((nl + 0.45) / 1.45, 0.0, 1.0);
       float glow_through = pow(clamp(dot(d, sun.xyz), 0.0, 1.0), 3.0) * 1.5 + 0.22;
-      c += SUN * lit * (base / PI * wrap * 2.6 + base * vec3(1.25, 1.2, 0.45) * glow_through * 0.62 * a.a + shine * max(nl, 0.0) * 0.4);
+      c += sunshine * lit * (base / PI * wrap * 2.6 + base * vec3(1.25, 1.2, 0.45) * glow_through * 0.62 * a.a + shine * max(nl, 0.0) * 0.4);
     } else {
-      c += SUN * lit * max(nl, 0.0) * (base * 0.46 + min(shine, vec3(60.0)));
+      c += sunshine * lit * max(nl, 0.0) * (base * 0.46 + min(shine, vec3(60.0)));
     }
 
     // Everything else that shines on it.
@@ -385,7 +411,7 @@ void main() {
       vec4 near = far < 40.0 && sun.w > 1.0 ? on_screen(p + n * 0.03, r, turn, 0.0) : vec4(0.0);
       top = mix(top, near.rgb, near.a);
       c += top * edge * mix(open, 1.0, 0.35);
-      c += SUN * lit * max(nl, 0.0) * min(edge * beads(nh, 0.004) * 0.25 / max(vh * vh, 0.05), 400.0);
+      c += sunshine * lit * max(nl, 0.0) * min(edge * beads(nh, 0.004) * 0.25 / max(vh * vh, 0.05), 400.0);
     }
     if (far < 100.0) {
       float contact = 1.0;
@@ -403,17 +429,20 @@ void main() {
   // cloud height, so a nearby slope can stand in front of the veil.
   if (p.y > 160.0 && far > 530.0) {
     vec2 q = eye.xz + d.xz * (325.0-eye.y) / d.y;
-    vec2 vapour = textureLod(clouds,q/2400.0,0.6).rg;
-    float wisps = textureLod(clouds,q/510.0+0.24*vapour,0.3).g;
+    // Keep the 2400 m and 510 m texture repeats continuous at rollover.
+    vec2 drift = eye.w * vec2(-0.001,0.001);
+    vec2 vapour = textureLod(clouds,q/2400.0+drift,0.6).rg;
+    float wisps = textureLod(clouds,q/510.0+5.0*drift+0.24*vapour,0.3).g;
     float veil = smoothstep(0.41,0.81,dot(vapour,vec2(0.61,0.26))+0.21*wisps);
-    through *= 1.0-0.87*veil*smoothstep(160.0,510.0,p.y);
+    through *= 1.0-(0.60+0.34*weather.y)*veil*smoothstep(160.0,510.0,p.y);
   }
   // Haze takes the colour of the sky just above the hills, without its clouds.
-  vec3 sky = textureLod(heaven, normalize(vec3(d.x, 0.07 * length(d.xz), d.z)), 5.0).rgb;
+  vec3 sky = diffuse_sky() * textureLod(heaven, normalize(vec3(d.x, 0.07 * length(d.xz), d.z)), 5.0).rgb;
   // Away from a low sun that part of the sky is mauve, not green.
   float grey = dot(sky, vec3(0.2126, 0.7152, 0.0722));
   sky = mix(grey * mix(vec3(0.92, 0.94, 1.20), vec3(1.16, 0.97, 0.76), smoothstep(-0.2, 0.7, mu)), sky, smoothstep(0.5, 0.95, mu));
   light.rgb = light.rgb * through + sky * mix(vec3(0.19,0.24,0.28), vec3(0.66), smoothstep(65.0, 370.0, far)) * (1.0 - through);
+  light.rgb = light.rgb*air.a + air.rgb;
   if (any(isnan(light.rgb))) light.rgb = vec3(0.0);
   light.rgb = min(light.rgb, vec3(900.0));
 }

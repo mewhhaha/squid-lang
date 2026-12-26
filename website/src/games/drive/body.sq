@@ -7,7 +7,7 @@ import * as fleet from "./fleet"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
 import * as crew from "./crew"
-import { Shape, Stuff, beading, block, box, corner, quad, rod, rounded, stuff, tapered, turned, weave } from "./shape"
+import { Shape, Stuff, beading, block, box, corner, quad, rod, rounded, stuff, tapered, weave } from "./shape"
 
 const skin = stuff 0xffffff 0.30 0.0 shape.paint 1.0
 const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
@@ -102,6 +102,11 @@ func section (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32) ->
   out := corner self (spot inset (y + (if inside then 0.0 else crown * 0.60)) 0.0) (vec (way * 0.037) 1.0 slope) 0.0 0.0 skin
   return corner out (spot inner (y + (if inside then -0.015 else crown)) 0.0) (vec 0.0 1.0 slope) 0.0 0.0 skin
 
+// Allow the full tyre section to turn inside the wing. At maximum
+// steering lock the inside wheel turns about 35 degrees with Ackermann.
+func tunnel (car: Chassis): F32 =>
+  return car.track - (car.radius + 0.012) * 0.59 - car.tyre * 0.42 - 0.018
+
 func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Shape =>
   let w = car.width * 0.5
   let end = car.length * 0.5
@@ -139,8 +144,24 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
         let at = d + 8 * j
         out := link self (a + j / 4) (at + 8) at
   let inner = (w - 0.098) * way
-  out := quad self (vec inner 0.213 p.hatch_z) (vec inner p.tail p.hatch_z) (vec inner p.waist p.sill_z) (vec inner 0.213 p.sill_z) trim
+  let brow = car.radius + arch + 0.018
+  let span = axle - arch
+  out := quad self (vec inner brow p.hatch_z) (vec inner p.tail p.hatch_z) (vec inner p.waist p.sill_z) (vec inner brow p.sill_z) trim
+  out := quad self (vec inner 0.213 (0.0 - span)) (vec inner brow (0.0 - span)) (vec inner brow span) (vec inner 0.213 span) trim
   for centre in #[0.0 - axle, axle]:
+    // The arch returns into the inner wing. Close its back above the
+    // floor pan so a low view cannot see daylight through both wells.
+    let inset = (tunnel car + 0.004) * way
+    let panel = out.count
+    let side = vec way 0.0 0.0
+    out := corner self (vec inset 0.18 centre) side 0.0 0.0 dark
+    for i in 0u32..37u32:
+      let (s,c) = sin_cos (-0.34 + 3.82 * U32.to_f32 i / 36.0)
+      let seam_point = vec inset (car.radius + s * arch) (centre + c * arch)
+      out := corner self seam_point side 0.0 0.0 dark
+      if i > 0:
+        let a = panel + i
+        out := if way > 0.0 then shape.triangle self panel (a + 1) a else shape.triangle self panel a (a + 1)
     let liner = out.count
     for i in 0u32..37u32:
       let (s,c) = sin_cos (-0.34 + 3.82 * U32.to_f32 i / 36.0)
@@ -148,7 +169,7 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
         vec (way * x) (car.radius + s * r) (centre + c * r))
       let into = vec 0.0 (0.0 - s) (0.0 - c)
       let n = vec way 0.0 0.0
-      out := corner self (at (w - 0.27) arch) into 0.0 0.0 dark
+      out := corner self (at (tunnel car) arch) into 0.0 0.0 dark
       out := corner self (at (w + 0.006) (arch - 0.005)) into 0.0 0.0 seal
       out := corner self (at (w + 0.012) (arch + 0.001)) (n + into * 0.54) 0.0 0.0 trim
       out := corner self (at (w + 0.010) (arch + 0.018)) n 0.0 0.0 trim
@@ -706,11 +727,12 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let reach = axle - car.radius - 0.066
   let pan = stuff 0x222020 0.69 0.37 shape.plain 0.53
   let plate = stuff 0x484441 0.53 0.71 shape.plain 0.59
-  out := block self (vec 0.0 0.344 0.0) (half - 0.27) 0.174 (end - 0.092) dark
+  let belly = tunnel car
+  out := block self (vec 0.0 0.344 0.0) belly 0.174 (end - 0.092) dark
   out := block self (vec 0.0 0.192 0.0) (half - 0.058) 0.023 reach pan
-  out := block self (vec 0.0 0.169 axle) (half * 0.52) 0.028 0.334 plate
+  out := block self (vec 0.0 0.169 axle) (belly - 0.016) 0.028 0.334 plate
   for way in #[-1.0,1.0]:
-    let middle = vec (way * (half - 0.336)) 0.172 0.0
+    let middle = vec (way * (belly - 0.048)) 0.172 0.0
     out := block self middle 0.043 0.023 (end - 0.16) pan
     let x = way * 0.44
     for z in #[0.0 - axle, axle]:
@@ -756,46 +778,6 @@ pub func car (car: Chassis): Shape =>
   out := rear self car p
   out := front self car p
   return crew.build out car
-
-// The hub is at the origin and the outside face looks along +x.
-pub func wheel (car: Chassis): Shape =>
-  let w = car.tyre * 0.5
-  let r = car.radius
-  let edge = if car.id == fleet.escort or car.id == fleet.trabant then 0.165 else 0.178
-  let out = turned (shape.blank ()) #[
-    0.02 - w, edge, 0.0 - w, edge + 0.024, -0.003 - w, r - 0.046, 0.011 - w, r - 0.009,
-    0.025 - w, r - 0.002, 0.0, r, w - 0.025, r - 0.002, w - 0.011, r - 0.009,
-    w + 0.003, r - 0.046, w, edge + 0.024, w - 0.01, edge,
-  ] 40 tyre
-  let hub = w - 0.016
-  out := turned self #[hub, edge + 0.008, w, edge, w - 0.003, edge - 0.006, 0.04 - w, edge - 0.018] 40 steel
-  out := turned self #[0.04 - w, edge - 0.018, 0.04 - w, 0.0] 32 dark
-  out := turned self #[-0.014, 0.0, -0.013, 0.127, 0.0, 0.129, 0.0, 0.078] 32 gun
-  if car.id == fleet.trabant:
-    return turned out #[hub, edge, w, 0.111, w + 0.014, 0.100, w + 0.031, 0.072, w + 0.038, 0.0] 28 steel
-  let finish = if car.id == fleet.trueno then gun else if car.id == fleet.escort then trim else steel
-  let rim = if car.id == fleet.bmw then 14u32 else if car.id == fleet.peugeot then 6u32 else 8u32
-  out := turned self #[0.0, 0.059, hub, 0.057, hub + 0.004, 0.029, hub, 0.0] 20 finish
-  for i in 0..rim:
-    let (s,c) = sin_cos (U32.to_f32 i * 6.2831853 / U32.to_f32 rim)
-    let n = vec 0.0 c s
-    let spoke = n * (edge * 0.60) + vec (hub - 0.014) 0.0 0.0
-    out := box self spoke (vec 0.012 0.0 0.0) (n * (edge * 0.38)) (vec 0.0 (0.0 - s) c * (if rim > 10 then 0.009 else 0.016)) finish
-  for i in 0u32..4u32:
-    let (s,c) = sin_cos (U32.to_f32 i * 1.5707963)
-    let lug = vec hub (0.041 * c) (0.041 * s)
-    out := rod self lug (lug + vec 0.011 0.0 0.0) 0.008 0.006 6 steel
-  return out
-
-pub func caliper (_: Unit): Shape =>
-  let out = shape.blank ()
-  let made = stuff 0xb5481c 0.35 0.0 shape.plain 0.7
-  for n in 0u32..5u32:
-    let (s,c) = sin_cos (U32.to_f32 n * 0.17 - 0.34)
-    let away = vec 0.0 c s
-    let along = vec 0.0 (0.0 - s) c
-    out := box self (away * 0.115) (vec 0.024 0.0 0.0) (away * 0.027) (along * 0.013) made
-  return out
 
 // Low-cost closed shell for distant cars, depth and reflections. Keep
 // its exact profile, lights and tyre placement. The viewer never sees

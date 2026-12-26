@@ -202,7 +202,7 @@ pub func exhaust (wake: own Wake) -> (car: Car) -> (tip: Vec3) -> (ahead: Vec3) 
       let b = chance salt 20
       let c = chance salt 21
       let age = (amount - U32.to_f32 j - 1.0) / rate
-      let jet = (1.12 + 3.8 * flow + 0.82 * car.gas) * (0.87 + b * 0.31)
+      let jet = (1.12 + 3.8 * flow + 0.82 * car.throttle) * (0.87 + b * 0.31)
       let drift = left * (0.38 * (a - 0.5)) + vec 0.0 (0.018 + 0.14 * c) 0.0 - ahead * jet
       let p = tip + drift * age
       let grow = 0.235 + 0.33 * b + 0.24 * flow

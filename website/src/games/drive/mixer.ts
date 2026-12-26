@@ -230,7 +230,7 @@ export class RallyMix {
     const cabin = head[28] === 1;
     const rpm = Math.max(600, head[30] ?? 950);
     const speed = head[31] ?? 0;
-    const gas = shift > 0 ? 0 : (head[34] ?? 0);
+    const gas = head[34] ?? 0;
     const torque = 0.36 + 0.64 * gas;
     const move = ramp(0.2, 14, speed);
 
@@ -281,7 +281,7 @@ export class RallyMix {
     this.#stands?.pan.setTargetAtTime((cues[18] ?? 0) * 0.82, when, 0.032);
     this.#air?.frequency.setTargetAtTime(cabin ? 1650 : 6500, when, 0.055);
     this.#loop("crowd", (cues[17] ?? 0) * (cabin ? 0.38 : 0.65), cues[19] ?? 1, when);
-    this.#loop("rain", cabin ? 0.29 : 0.15, 1, when);
+    this.#loop("rain", (cabin ? 0.29 : 0.15) * Math.sqrt(cues[27] ?? 1), 1, when);
     this.#loop(
       "gravel",
       move * gain * (0.3 + 0.32 * dirt + 0.17 * water),
@@ -298,7 +298,7 @@ export class RallyMix {
           when,
         );
       if (cabin && sweep !== this.#sweep && this.#sweep >= 0) {
-        this.#play(sweep % 2 ? "wiper" : "return", 0.22, -0.08, 1.04, when);
+        this.#play(sweep % 2 ? "wiper" : "return", 0.22, -0.08, 1.04 * (cues[28] ?? 1), when);
       }
       if (hit > (steel ? 0.68 : 1.3) && !this.#collision && time > this.#strike) {
         const pan = (cues[21] ?? 0) * 0.74;

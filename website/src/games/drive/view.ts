@@ -1,3 +1,6 @@
+export const FRAMES_PER_CAR = 9;
+export const POSE_STRIDE = FRAMES_PER_CAR * 24;
+
 export type V3 = [number, number, number];
 export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const cross = (a: V3, b: V3): V3 => [
@@ -10,17 +13,43 @@ export const unitLong = (a: V3): V3 => {
   return [a[0] / long, a[1] / long, a[2] / long];
 };
 
+// The four loaded hubs do not sit at equal heights above the road.
+// Restore the different compression at each corner along the body's
+// up axis before fitting a plane to the two contact diagonals.
+export const TREADS = 264;
+export const TYRE_FLOATS = 8;
+export function roadNormal(
+  poses: Float32Array,
+  car: number,
+  condition?: Float32Array,
+  previous = 0,
+): V3 {
+  const base = car * POSE_STRIDE + previous * 12;
+  const restored = (wheel: number) =>
+    condition?.[TREADS + (car * 4 + wheel) * TYRE_FLOATS + 4 + previous] ?? 0;
+  const diagonal = (near: number, far: number): V3 => {
+    const bend = restored(near) - restored(far);
+    const difference = (d: number) =>
+      poses[base + 33 + near * 24 + d]! -
+      poses[base + 33 + far * 24 + d]! +
+      poses[base + 3 + d]! * bend;
+    return [difference(0), difference(1), difference(2)];
+  };
+  return unitLong(cross(diagonal(1, 2), diagonal(0, 3)));
+}
+
 // The road around each vehicle has its own pitch and camber. Reflect the
 // eye across the four contact patches to capture the sides and underside.
-// The input poses are body, four wheels and two calipers, 24 floats each.
+// The input poses are body, four wheels and four brake assemblies, 24 floats each.
 export function reflectedView(
   view: Float32Array,
   poses: Float32Array,
   car: number,
   eye: V3,
   nose: number,
+  condition?: Float32Array,
 ): boolean {
-  const index = car * 168;
+  const index = car * POSE_STRIDE;
   const point = (k: number): V3 => [
     poses[index + k]!,
     poses[index + k + 1]!,
@@ -35,14 +64,7 @@ export function reflectedView(
   view.fill(0);
   if (distance < 1.85 * 1.85 || distance > 36 * 36) return false;
 
-  // Equal tyre radii cancel when taking differences of hub positions.
-  // The wheel centres in the pose array are at offsets 33 (front left),
-  // 57 (front right), 81 (rear left) and 105 (rear right).
-  const diagonal = (near: number, far: number): V3 => {
-    const difference = (d: number) => poses[index + near + d]! - poses[index + far + d]!;
-    return [difference(0), difference(1), difference(2)];
-  };
-  const normal = unitLong(cross(diagonal(57, 81), diagonal(33, 105)));
+  const normal = roadNormal(poses, car, condition);
   const altitude = dot(normal, from);
   const down = altitude + Math.max(0.18, altitude);
   const delta: V3 = [normal[0] * down, normal[1] * down, normal[2] * down];
@@ -81,4 +103,50 @@ export function reflectedView(
   view[14]! -= (2 * far * near) / (far - near);
   row(3, axis, 1);
   return true;
+}
+
+// The fourth depth layer holds one wide view from the player and
+// five smaller ones, two per row. Keep the viewport edges integral.
+export function beamTile(car: number, side: number): [number, number, number, number] {
+  const half = side >> 1;
+  if (!car) return [0, 0, side, half];
+  const row = Math.floor(side / 6);
+  return [((car - 1) & 1) * half, half + ((car - 1) >> 1) * row, half, row];
+}
+
+// Project from a point slightly inside the nose to include both lamps.
+// One matrix is shared by the depth pass, wet road and suspended spray.
+// In light space +w is forward and the origin is relative to the viewer.
+export function beamView(lights: Float32Array, car: number, eye: V3): Float64Array {
+  const k = car * 4;
+  const forward: V3 = [lights[k + 24]!, lights[k + 25]!, lights[k + 26]!];
+  const right = unitLong([-forward[2], 0, forward[0]]);
+  const up = cross(right, forward);
+  const height = lights[k + 49]!,
+    length = lights[k + 27]! - 0.72;
+  const delta = eye.map(
+    (v, i) => v - lights[k + i]! - length * forward[i]! - height * up[i]!,
+  ) as V3;
+  const near = 0.28,
+    far = car === 0 ? 74 : 38;
+  const a = (far + near) / (far - near),
+    b = (-2 * far * near) / (far - near);
+  return new Float64Array([
+    right[0] / 1.22,
+    up[0] / 0.49,
+    forward[0] * a,
+    forward[0],
+    right[1] / 1.22,
+    up[1] / 0.49,
+    forward[1] * a,
+    forward[1],
+    right[2] / 1.22,
+    up[2] / 0.49,
+    forward[2] * a,
+    forward[2],
+    dot(delta, right) / 1.22,
+    dot(delta, up) / 0.49,
+    a * dot(delta, forward) + b,
+    dot(delta, forward),
+  ]);
 }

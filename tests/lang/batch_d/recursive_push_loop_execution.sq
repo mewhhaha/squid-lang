@@ -1,0 +1,153 @@
+import * as test from "std/test"
+
+// A recursive function that takes an array over and grows it in a loop.
+func at_the_end (k: U32) -> (own out: #[U32]): #[U32] =>
+  if k <= 1:
+    for i in 0..10:
+      out := self.push (i + k)
+    return out
+  return at_the_end (k - 1) out
+
+func each_level (k: U32) -> (own out: #[U32]): #[U32] =>
+  if k == 0: return out
+  for i in 0..k:
+    out := self.push i
+  return each_level (k - 1) out
+
+func not_in_tail (k: U32) -> (own out: #[U32]): #[U32] =>
+  if k <= 1:
+    for i in 0..3:
+      out := self.push i
+    return out
+  let grown = not_in_tail (k - 1) out
+  return grown.push k
+
+func bytes (k: U32) -> (own out: #[U8]): #[U8] =>
+  if k <= 1:
+    for i in 0..25:
+      out := self.push 7
+    return out
+  return bytes (k - 1) out
+
+// More than 16 branches that each grow it.
+func many_branches (k: U32) -> (own out: #[U32]): #[U32] =>
+  if k == 0:
+    if k < 1: out := self.push 0
+    if k < 2: out := self.push 1
+    if k < 3: out := self.push 2
+    if k < 4: out := self.push 3
+    if k < 5: out := self.push 4
+    if k < 6: out := self.push 5
+    if k < 7: out := self.push 6
+    if k < 8: out := self.push 7
+    if k < 9: out := self.push 8
+    if k < 10: out := self.push 9
+    if k < 11: out := self.push 10
+    if k < 12: out := self.push 11
+    if k < 13: out := self.push 12
+    if k < 14: out := self.push 13
+    if k < 15: out := self.push 14
+    if k < 16: out := self.push 15
+    if k < 17: out := self.push 16
+    if k < 18: out := self.push 17
+    for i in 0..2:
+      out := self.push i
+    return out
+  return many_branches (k - 1) out
+
+// An `if` that changes many other names too.
+func many_names (k: U32) -> (own out: #[U32]) -> (z: U32): #[U32] =>
+  if k == 0:
+    let v0 = z
+    let v1 = z
+    let v2 = z
+    let v3 = z
+    let v4 = z
+    let v5 = z
+    let v6 = z
+    let v7 = z
+    let v8 = z
+    let v9 = z
+    let v10 = z
+    let v11 = z
+    let v12 = z
+    let v13 = z
+    let v14 = z
+    let v15 = z
+    let last = out
+    if z == 0:
+      v0 := self + 1
+      v1 := self + 1
+      v2 := self + 1
+      v3 := self + 1
+      v4 := self + 1
+      v5 := self + 1
+      v6 := self + 1
+      v7 := self + 1
+      v8 := self + 1
+      v9 := self + 1
+      v10 := self + 1
+      v11 := self + 1
+      v12 := self + 1
+      v13 := self + 1
+      v14 := self + 1
+      v15 := self + 1
+      last := self.push 1
+    let sum = 0u32
+    sum := self + v0
+    sum := self + v1
+    sum := self + v2
+    sum := self + v3
+    sum := self + v4
+    sum := self + v5
+    sum := self + v6
+    sum := self + v7
+    sum := self + v8
+    sum := self + v9
+    sum := self + v10
+    sum := self + v11
+    sum := self + v12
+    sum := self + v13
+    sum := self + v14
+    sum := self + v15
+    return last.push sum
+  return many_names (k - 1) out z
+
+type Step is data =
+  | $Add U32
+  | $Stop
+  | $Move (U32, U32, U32)
+
+// A `case` on an element of another array.
+func on_an_element (k: U32) -> (own out: #[U32]) -> (at: U32): #[U32] =>
+  if k == 0:
+    let steps = #[$Add 3, $Stop, $Move (1, 2, 3)]
+    if at < steps.length:
+      case steps[at] of
+        $Add x => out := self.push x
+        _ => out := self.push 9
+    return out.push 1
+  return on_an_element (k - 1) out at
+
+// The value of an `if`.
+func if_value (k: U32) -> (own out: #[U32]) -> (z: U32): #[U32] =>
+  if k == 0:
+    let next = if z == 0 then out.push 1 else out.push 2
+    next := self.push 5
+    return next
+  return if_value (k - 1) out z
+
+@[test.suite]
+test "a recursive function grows its array in a loop":
+  use test.eq "length at the end" 12u32 (at_the_end 7 #[2, 3]).length
+  use test.eq "values at the end" #[2u32, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] (at_the_end 7 #[2, 3])
+  use test.eq "length for each level" 30u32 (each_level 7 #[2, 3]).length
+  use test.eq "the same values" #[2u32, 3, 0, 1, 2, 0, 1, 0] (each_level 3 #[2, 3])
+  use test.eq "not in the tail" #[9u32, 0, 1, 2, 2, 3] (not_in_tail 3 #[9])
+  use test.eq "bytes" 26u32 (bytes 7 #[2]).length
+  use test.eq "many branches" 21u32 (many_branches 7 #[2]).length
+  use test.eq "many names" #[2u32, 1, 16] (many_names 7 #[2] 0)
+  use test.eq "one element" #[2u32, 3, 1] (on_an_element 7 #[2] 0)
+  use test.eq "another element" #[2u32, 9, 1] (on_an_element 7 #[2] 2)
+  use test.eq "the value of an if" #[2u32, 1, 5] (if_value 7 #[2] 0)
+  use test.eq "the value of its other arm" #[2u32, 2, 5] (if_value 7 #[2] 3)

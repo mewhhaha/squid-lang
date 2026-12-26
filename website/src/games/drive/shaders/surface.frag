@@ -5,7 +5,7 @@ in vec3 face_local;
 in vec2 skin;
 in vec4 colour;
 flat in uvec4 made;
-#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+#if (!defined(OUTSIDE) && (defined(LEAF) || defined(FAR))) || (defined(SHADOW) && defined(LEAF))
 flat in float crown;
 #endif
 in vec4 now;
@@ -33,6 +33,7 @@ uniform vec4 coat;   // the car's colour; w: how hard it brakes
 uniform mat4 model;
 uniform vec4 sweep; // two blade angles, sweep fraction, course progress
 uniform vec4 scuffs[6]; // start, end, height, paint removed
+uniform vec4 casing;  // outer radius, section, clay and water
 uniform vec4 condition; // wheel angle, mud on each side, lateral acceleration
 uniform vec4 badge;  // the car's second colour; w: its number
 
@@ -144,6 +145,9 @@ vec2 rings(vec2 cell, mat2 footprint, float rate) {
   vec2 span = dir * footprint * frequency;
   float fade = exp(-dot(span,span)/16.0 - 379.0*front*front);
   float pulse = sin(front*frequency) * fade * (1.0 - age) * (0.045 + 0.039*size);
+  // Thin whole impacts in drizzle. Keep radius and propagation speed
+  // independent of rain rate when a car moves between two showers.
+  pulse *= smoothstep(size-0.09,size+0.09,weather.x) * sqrt(max(weather.x,1.0));
   return dir * pulse * smoothstep(0.0,0.07,age) * (1.0-smoothstep(0.23,0.28,r));
 }
 // A crown, two wheel paths and the ragged, stony shoulders of a logging
@@ -384,6 +388,73 @@ float wordmark(vec2 st, int which) {
   float d = textureLod(letters, (atlas + vec2(fract(p.x),p.y)) / vec2(16.0,6.0), 0.0).r;
   return smoothstep(0.38,0.59,d);
 }
+
+// Raised lettering on the outboard wall. Char codes and the signed
+// distance field are shared with the hatch badges. Size follows section.
+float tyre_letters(float radius, float gap, float angle, float pixel) {
+  if (local.x < 0.0 || gap < 0.036 || gap > 0.083 || pixel > 0.004) return 0.0;
+  bool size = local.y > 0.0;
+  float a = size ? angle : atan(local.z, -local.y);
+  vec2 p = vec2(a * radius / 0.014 + (size ? 5.0 : 3.0),
+                (size ? 1.0 : -1.0) * (gap - 0.059) / 0.028 + 0.5);
+  if (p.y < 0.0 || p.y > 1.0 || p.x < 0.0 || p.x >= (size ? 10.0 : 6.0)) return 0.0;
+  int width = int(casing.y * 1000.0 + 0.5);
+  int aspect = width < 170 ? 80 : width == 195 ? 65 : 60;
+  int inch = width < 170 ? 13 : 14;
+  int digits[10] = int[](49,48+width/10%10,53,47,48+aspect/10,48+aspect%10,32,82,49,48+inch%10);
+  const int typeface[6] = int[](82,65,68,73,65,76);
+  int slot = int(p.x);
+  float cell = float((size ? digits[slot] : typeface[min(5,slot)])-32);
+  vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
+  float d = textureLod(letters, (atlas + vec2(fract(p.x),p.y))/vec2(16.0,6.0), 0.0).r;
+  return smoothstep(0.39,0.57,d) * (1.0 - smoothstep(0.0016,0.004,pixel));
+}
+
+void tyre(inout Skin s) {
+  float r = length(local.yz);
+  float gap = casing.x-r;
+  float tread = 1.0-smoothstep(0.009,0.035,gap);
+  float across = 2.0 * abs(local.x) / casing.y;
+  float a = atan(-local.z,local.y);
+  float pixel = length(fwidth(local))*0.66;
+  float fine = 1.0 - smoothstep(0.002,0.012,pixel);
+  // Two channels on each half, staggered diagonal blocks and fine
+  // cross cuts. Keep the number of blocks around the belt integral.
+  float pitch = a * (68.0/6.2831853) + 0.84 * across - 0.17 * sign(local.x);
+  float block = fract(pitch)-0.5;
+  float slit = 0.5-abs(block);
+  float soft = clamp(pixel*20.0,0.012,0.32);
+  float cut = 1.0-smoothstep(0.071-soft,0.071+soft,abs(block));
+  cut = max(cut, (1.0-smoothstep(0.021-soft,0.021+soft,slit))*fine);
+  float groove = min(abs(across-0.296),abs(across-0.684));
+  float blur = clamp(pixel*5.7,0.007,0.25);
+  float channel = 1.0-smoothstep(0.041-blur,0.041+blur,groove);
+  float recess = max(cut,channel)*tread;
+  float band = line(gap,0.033,0.0014)+line(gap,0.039,0.0007)+line(gap,0.080,0.0013);
+  float ribs = 0.5+0.5*sin(252.0*a + 119.0*gap);
+  float pattern = ribs * smoothstep(0.74,0.87,abs(sin(a))) * line(gap,0.059,0.013);
+  float label = tyre_letters(r,gap,a,pixel);
+  float raised = (0.32*band + 0.17*pattern)*fine+label;
+  // Small-scale changes to the normal across the lips of the grooves
+  // and the embossed characters stay aligned with the spinning carcass.
+  float emboss = raised*0.00063 - recess*0.0026;
+  vec3 dx = dFdx(at), dy = dFdy(at);
+  vec3 tx = cross(dy,s.n), ty = cross(s.n,dx);
+  float det = dot(dx,tx);
+  vec3 grad = dFdx(emboss)*tx + dFdy(emboss)*ty;
+  s.n = normalize(s.n - sign(det)*fine*grad/max(abs(det),1.0e-8));
+  vec3 soil = texture(grain, local.zy*1.73+local.x*vec2(3.21,1.96)).bga;
+  float clay = casing.z;
+  float film = casing.w;
+  float packed_in = smoothstep(0.52,1.15,soil.z*0.66 + clay*(0.62+0.31*recess)
+                    + (condition.y+condition.z)*0.103);
+  float mud = packed_in * (0.34 + 0.66*smoothstep(0.0,0.39,clay));
+  s.open = 1.0-(0.64-0.35*mud)*recess;
+  s.tint = vec3(0.021+0.008*tread+0.018*raised) * (0.88+0.24*soil.g)
+         * (1.0-0.54*recess) * (1.0-0.34*film);
+  s.tint = mix(s.tint,vec3(0.116,0.073,0.041)*(0.57+soil.r),mud);
+  s.rough = mix(0.57,0.235,film) + (0.168-0.08*film)*mud - 0.066*raised;
+}
 #endif
 
 // A few cool green crowns among trees turning gold and copper.
@@ -439,13 +510,39 @@ void main() {
     s.n = bend(s.n, vec3(s.n.z,0.001,-s.n.x), bands.xy-0.5);
     s.rough = 0.59;
     s.open = (0.42+0.46*lighter) * (0.57+0.57*bands.b);
+  } else if (kind == 6u) {
+    s.tint = vec3(0.24,0.12,0.051)*(0.55+extra*0.61);
+    s.rough = 0.84;
+    s.open = 0.72;
   } else {
+    #ifndef CUT_ONLY
+    // Offset the grain from tree to tree. Wrap the same strips down
+    // each fluted root, then collect damp lichen on the upper surface.
+    float seed = colour.a;
     vec2 bark = vec2(skin.x, w.y * 0.49);
-    vec3 relief = material(bark, 5.0);
-    s.tint = albedo(bark, 4.0) * vec3(0.64, 0.77, 0.68);
+    if (kind == 4u) bark.y -= length(local.xz)*9.4;
+    if (kind == 5u) bark = skin+vec2(extra, w.y*0.81);
+    bark += vec2(seed,fract(7.5*seed));
+    vec3 relief = material(bark,5.0);
+    vec3 wood = albedo(bark,4.0);
+    s.tint = wood * mix(vec3(0.53,0.57,0.49), vec3(0.91,0.90,0.78), seed);
+    s.open = relief.b * (0.54 + 0.32 * smoothstep(0.0, 0.15, local.y));
+    s.rough = 0.54 - 0.09*weather.x;
+    float high = local.y;
+    if (kind == 4u || (kind == 0u && high < 0.20)) {
+      vec2 uv = (w.xz + w.y*vec2(0.36,-0.83))*1.12;
+      vec3 moss = albedo(uv,6.0);
+      vec3 bank = material(uv,7.0);
+      float stain = 0.70*bank.b + 0.49*relief.b + 0.35*s.n.y
+                   + 0.23*seed - 7.8*max(0.0,high-0.017);
+      float lichen = smoothstep(0.60,1.195,stain);
+      s.tint = mix(s.tint, moss*vec3(0.41,0.73,0.28),lichen);
+      s.open = mix(s.open,0.71*bank.b,lichen);
+      s.rough = mix(s.rough,0.72,lichen);
+      relief.xy = mix(relief.xy,bank.xy,lichen);
+    }
     s.n = bend(s.n, vec3(s.n.z, 0.001, -s.n.x), relief.xy - 0.5);
-    s.open = relief.b * (0.50 + 0.35 * smoothstep(0.0, 0.15, local.y));
-    s.rough = 0.59;
+    #endif
   }
 #elif defined(FAR)
   vec2 flip = vec2(colour.a > 0.5 ? 1.0 - skin.x : skin.x, skin.y);
@@ -634,26 +731,11 @@ void main() {
     s.stuff = 0.3;
   }
   else if (kind == 8u) {
-    // Tread on top, ribs on the wall.
-    float r = length(local.yz);
-    float tread = smoothstep(0.261, 0.274, r);
-    float cut = max(line(abs(local.x), 0.035, 0.006), line(abs(local.x), 0.085, 0.005));
-    float theta = atan(local.y,local.z);
-    float pitch = theta * 10.8225 + 6.8*abs(local.x) - 0.19*sign(local.x);
-    float sipe = abs(fract(pitch) - 0.5);
-    float block = 1.0 - smoothstep(0.084,0.084 + max(0.001,fwidth(pitch)*0.63),sipe);
-    cut = max(cut, block * (1.0-smoothstep(0.25,1.0,fwidth(pitch))));
-    s.open = 1.0 - 0.7 * cut * tread;
-    s.tint = mix(vec3(0.020), vec3(0.028), tread) * (1.0 - 0.6 * cut * tread);
-    float ring = line(r, 0.196, 0.0025) + line(r, 0.252, 0.002);
-    s.tint += 0.02 * ring;
-    float mark = inside(vec2(atan(local.y, local.z) * 0.29, r), vec2(0.0, 0.226), vec2(0.13, 0.009), 0.002)
-      + inside(vec2(atan(-local.y, -local.z) * 0.29, r), vec2(0.0, 0.226), vec2(0.13, 0.009), 0.002);
-    s.tint = mix(s.tint, vec3(0.076, 0.067, 0.049), mark * 0.8 * (1.0 - tread));
-    vec3 soil = texture(grain,local.zy*1.73).bga;
-    float mud = smoothstep(0.16,0.94,soil.z * 0.85 + (condition.y+condition.z)*0.43);
-    s.tint = mix(s.tint,vec3(0.104,0.068,0.044)*(0.55+soil.r),mud*0.68*(1.0-0.44*cut));
-    s.rough = 0.57 + mud * 0.16;
+    if (extra > 0.5) tyre(s);
+    else {
+      s.tint = vec3(0.020);
+      s.rough = 0.52;
+    }
   }
   else if (kind == 9u) {
     // A stamped mesh in front of the radiator, behind the grille
@@ -718,7 +800,7 @@ void main() {
     vec2 wave = vec2(sin(dot(w.xz,vec2(0.8,2.1)) + eye.w * 1.4),
                      cos(dot(w.xz,vec2(-1.6,0.5)) - eye.w));
     s.n = normalize(s.n + vec3(wave.x,0.0,wave.y) * 0.034);
-    float bed = texture(chart, (w.xz + 1536.0) / 3072.0).r;
+    float bed = texture(chart, terrain_uv(w.xz)).r;
     float shallow = 1.0 - smoothstep(0.0, 3.8, w.y - bed);
     s.tint = mix(vec3(0.009,0.047,0.058), vec3(0.045,0.155,0.142), shallow);
     s.rough = 0.08 + 0.09 * shallow;
@@ -801,8 +883,12 @@ void main() {
 
 // Complementary coverage through the overlap keeps both detail
 // levels from drawing a hard edge on a moving frame.
-#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+#if (!defined(OUTSIDE) && (defined(LEAF) || defined(FAR))) || (defined(SHADOW) && defined(LEAF))
+  #ifdef SHADOW
+  float choice = hash12(gl_FragCoord.xy);
+  #else
   float choice = hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0);
+  #endif
   #ifdef LEAF
   if (choice < crown) discard;
   #else
@@ -818,12 +904,12 @@ void main() {
 #else
   #ifdef MIRROR
   // What the paint reflects needs less care.
-  vec2 key = (w.xz + 1536.0) / 3072.0;
+  vec2 key = terrain_uv(w.xz);
   vec2 ground_at = texture(chart, key).rg;
   float lit = smoothstep(-5.0, 0.4, w.y - ground_at.g);
   float d = max(dot(s.n, sun.xyz), 0.0);
   if (s.stuff > 1.5 && s.stuff < 2.5) d = d * 0.6 + 0.25;
-  vec3 c = s.tint * (SUN * d * lit * mix(0.6, 1.0, s.open) + from_above(s.n) * s.open) + s.glow;
+  vec3 c = s.tint * (direct_at(at + eye.xyz) * d * lit * mix(0.6, 1.0, s.open) + from_above(s.n) * s.open) + s.glow;
   #if !defined(FAR) && !defined(CAR)
   // Contact patches and dipped light on the gravel are visible in
   // both mirrors. The tiny reflected road uses one lobe per lamp pair.
@@ -851,7 +937,7 @@ void main() {
   #endif
   float far_off = length(at);
   float through = haze(normalize(at), far_off);
-  c = mix(textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8, c, through);
+  c = mix(diffuse_sky() * textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8, c, through);
   light = vec4(min(c, vec3(60.0)), 1.0);
   #else
   // Glittering normals make noise, so what the eye cannot resolve becomes roughness.

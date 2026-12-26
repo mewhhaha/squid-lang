@@ -25,10 +25,53 @@ layout(std140) uniform Frame {
   vec4 lamps[6];    // half spacing and height for the head and tail lamps
   vec4 axles[6];    // half wheelbase, half front/rear track, tyre width
   mat4 beam_lens;
+  vec4 weather;     // rainfall, cloud cover, skylight and mist
+  mat4 other_beams[5];
 };
 
 const float PI = 3.14159265;
-const vec3 SUN = vec3(1.0, 0.82, 0.59) * 2.9;
+const vec3 CLEAR_SUN = vec3(1.0, 0.82, 0.59) * 2.9;
+float sun_strength(float cover) {
+  return 1.12 - 0.96 * smoothstep(0.23,0.93,cover);
+}
+#define SUN (CLEAR_SUN * sun_strength(weather.y))
+
+// Sample the same travelling wave trains as rain.cover in the guest.
+// The floor of the valley may still be in deep shade while the next
+// corner is catching the sun. Near the player use the exact reading.
+float cloud_at(vec2 world) {
+  float t = eye.w * (2.0 * PI / 1000.0);
+  vec3 phase = vec3(dot(world,vec2(0.0105,0.0085)),
+                    dot(world,vec2(-0.0071,0.0178)),
+                    dot(world,vec2(0.014,-0.023)));
+  phase += vec3(-3.0,7.0,-11.0) * t + vec3(1.47262,0.19635,1.76715);
+  return clamp(0.50 + dot(vec3(0.264,0.184,0.120),sin(phase)),0.0,1.0);
+}
+vec3 direct_at(vec3 world) {
+#ifdef LOW_COST
+  return SUN;
+#else
+  float dist = length(world.xz - cars[0].xz);
+  float veil = mix(weather.y,cloud_at(world.xz),smoothstep(3.0,36.0,dist));
+  return CLEAR_SUN * sun_strength(veil);
+#endif
+}
+vec3 diffuse_sky() {
+  return weather.z * mix(vec3(1.0),vec3(0.92,0.99,1.07),weather.y*weather.y);
+}
+
+// Project the moving veil over the panorama. The patch in the line
+// of the sun casts the shadow directly below the viewer. Compress
+// distant rays towards the horizon and preserve the high cloud detail.
+vec3 under_clouds(vec3 clear, vec3 ray) {
+  vec2 slope = ray.xz/max(0.13,ray.y) - sun.xz/max(0.13,sun.y);
+  vec2 q = eye.xz + slope * (138.0 / (1.0 + 0.15*length(slope)));
+  float mask = smoothstep(0.17,0.94,cloud_at(q));
+  float over = mix(weather.y * weather.y,mask,smoothstep(0.04,0.20,ray.y));
+  vec3 sky = clear * diffuse_sky();
+  vec3 dark = sky * vec3(0.34,0.40,0.49) + vec3(0.074,0.086,0.10);
+  return mix(sky, dark, over * 0.92);
+}
 
 // Front wiper pivots in metres from the lower middle of the glass.
 // The horizontal coordinate is positive towards the driver.
@@ -70,16 +113,19 @@ vec3 unfold(vec2 e) {
   return normalize(n);
 }
 vec3 from_above(vec3 n) {
-  return max(vec3(0.0),
+  return diffuse_sky() * max(vec3(0.0),
     glow[0].rgb + glow[1].rgb * n.y + glow[2].rgb * n.z + glow[3].rgb * n.x + glow[4].rgb * (n.x * n.y)
     + glow[5].rgb * (n.y * n.z) + glow[6].rgb * (3.0 * n.z * n.z - 1.0) + glow[7].rgb * (n.x * n.z)
     + glow[8].rgb * (n.x * n.x - n.y * n.y));
 }
+// land.chart stores height and the upper boundary of terrain shadow
+// at grid corners six metres apart. The first corner is texel centre 0.5.
+vec2 terrain_uv(vec2 world) { return (world+1536.0+3.0)/3072.0; }
 // The haze: thick in the valley, thin above it. x: how much light gets through.
 float haze(vec3 to, float far) {
   float drop = 1.0 / 45.0;
   float slope = to.y * drop;
-  float mist = 0.011 * exp(-max(eye.y - 14.0, 0.0) * 0.009);
+  float mist = 0.011 * weather.w * exp(-max(eye.y - 14.0, 0.0) * 0.009);
   float run = abs(slope * far) > 1.0e-4 ? (1.0 - exp(-slope * far)) / slope : far;
   // A low wet layer fills the valley. High rays break out of it
   // into much clearer air. Low rays still vanish in the trees.
@@ -95,12 +141,24 @@ vec3 film(vec3 c) {
   return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
 }
 
-// Project the lamp cut-off and ask the fourth depth layer who is in it.
-float beam_clear(sampler2DArrayShadow maps, vec3 point) {
-  vec4 q = beam_lens * vec4(point, 1.0);
+// Keep comparison filtering inside each car's part of depth layer
+// three. Tile extents match beamTile in view.ts, even with a 512 map.
+float beam_clear(sampler2DArrayShadow maps, vec3 point, int car) {
+  vec4 q = car == 0 ? beam_lens * vec4(point, 1.0) : other_beams[max(0,car-1)] * vec4(point,1.0);
   vec3 u = q.xyz / max(q.w, 0.01) * 0.5 + 0.5;
-  if (q.w < 0.1 || any(greaterThan(abs(u.xy - 0.5), vec2(0.5)))) return 0.0;
-  return texture(maps, vec4(u.xy, 3.0, u.z - 0.00017));
+  if (q.w < 0.28 || any(greaterThan(abs(u.xy - 0.5), vec2(0.5)))) return 0.0;
+  float side = float(textureSize(maps,0).x);
+  vec2 size = vec2(side,side*0.5);
+  vec2 base = vec2(0.0);
+  if (car>0) {
+    size=vec2(side*0.5,floor(side/6.0));
+    base=vec2(0.0,side*0.5)+size*vec2((car-1)%2,(car-1)/2);
+  }
+  vec2 st = (base + clamp(u.xy*size,vec2(0.51),size-0.51))/side;
+  float bias = car==0 ? 0.00026 : 0.00044;
+  float clear = texture(maps, vec4(st,3.0,u.z-bias));
+  if (car==0) return clear;
+  return mix(clear,1.0,smoothstep(56.0,73.0,distance(eye.xyz,cars[car].xyz)));
 }
 
 // Looking toward a low sun, distant receivers can project into the
@@ -122,7 +180,7 @@ float sunlight(sampler2DArrayShadow maps, vec3 center, float distance_to_eye) {
   return 1.0;
 }
 
-vec3 spray_light(vec3 point) {
+vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
   // Light the suspended water from either side. Brake filaments put a
   // faint red pool into the wake immediately behind the rear wheels.
   vec3 light = vec3(0);
@@ -136,7 +194,11 @@ vec3 spray_light(vec3 point) {
     float back = max(0.0,-z-heading[i].w);
     if (z>heading[i].w) {
       vec2 extent = vec2((length(off.xz)-lamps[i].x)/(0.52+z*0.32),(off.y-lamps[i].y+z*0.034)/(0.21+z*0.112));
-      light += vec3(1.0,0.74,0.45)*exp(-dot(extent,extent)) * 12.0/(13.0+d2);
+      float load = dot(extent,extent);
+      if (load < 6.0) {
+        float clear=beam_clear(maps,point-eye.xyz,i);
+        light += vec3(1.0,0.74,0.45)*exp(-load)*clear*12.0/(13.0+d2);
+      }
     } else if (z < -heading[i].w+0.48) {
       light += vec3(1.0,0.039,0.018) * (0.058+0.32*cars[i].w)/(0.37 + back*back + dot(off,off));
     }
