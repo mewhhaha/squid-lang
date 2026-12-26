@@ -1606,6 +1606,21 @@ io run (n: U32): U32 =>
         for depth in (0, 1, 2, 10, 100):
             self.assertEqual(cli("run", recursive, "rec_sum", str(depth)), str((depth + 1) * (2 * depth + 11)))
 
+    def test_parallel_workers_capture_local_views(self):
+        module, wat = self.build("compiler/parallel_local_views", "--no-cache")
+        # Require actual worker dispatch, and keep the direct-array optimization
+        # for the same read in an ordinary spark.
+        dispatch, = re.findall(r'\(import "squid:par" "dispatch" \(func \(;(\d+);\)', wat)
+        for name, count in (("single", 1), ("compose", 2), ("sum_slice", 1), ("sequential", 0)):
+            self.assertEqual(len(re.findall(rf"\bcall {dispatch}\b", named_body(wat, name))), count, name)
+        self.assertNotIn("call $runtime.check", named_body(wat, "sequential"))
+        for flags in ((), ("--aot",)):
+            with self.subTest(flags=flags):
+                self.assertEqual(cli("run", *flags, module, "single"), "#[1]")
+                self.assertEqual(cli("run", *flags, module, "compose"), "56")
+                self.assertEqual(cli("run", *flags, module, "sum_slice", "18"), "42")
+                self.assertEqual(cli("run", *flags, module, "sequential"), "#[2, 4, 6]")
+
     def test_memory64_matches_memory32(self):
         name = "compiler/memory64_limits_and_fast_and_peak_aot_match_memory32"
         narrow, original = self.build(name)
