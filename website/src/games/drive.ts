@@ -112,6 +112,7 @@ const UNITS = [
   "metered",
   "instruments",
   "droplets",
+  "rearview",
 ] as const;
 type Unit = (typeof UNITS)[number];
 const unit = (name: Unit) => UNITS.indexOf(name);
@@ -342,6 +343,7 @@ class Painter {
   #meter: Target;
   #displays: Target;
   #droplets: Target;
+  #rearview: Target;
   #angle = 0;
   #bloom: Target[] = [];
   #width = 0;
@@ -388,6 +390,15 @@ class Painter {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.#mirrorFrame);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
     this.#makeShadows();
+    const mirrorHeight = this.#weak ? 96 : 192;
+    this.#rearview = this.#target(
+      5 * mirrorHeight,
+      mirrorHeight,
+      [gl.RGBA16F, gl.DEPTH_COMPONENT24],
+      true,
+      6,
+    );
+    this.#bind("rearview", this.#rearview.textures[0] as WebGLTexture);
     this.#droplets = this.#target(1920, 896, [gl.RG8]);
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
     this.#displays = this.#target(1024, 256, [gl.RGBA8]);
@@ -483,16 +494,21 @@ class Painter {
     return texture;
   }
 
-  #target(width: number, height: number, formats: number[], smooth = true): Target {
+  #target(width: number, height: number, formats: number[], smooth = true, levels = 1): Target {
     const gl = this.#gl;
     const frame = gl.createFramebuffer();
     gl.activeTexture(gl.TEXTURE31);
     const textures = formats.map((format) => {
       const texture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height);
+      const mips = format === gl.DEPTH_COMPONENT24 ? 1 : levels;
+      gl.texStorage2D(gl.TEXTURE_2D, mips, format, width, height);
       const filter = smooth && format !== gl.DEPTH_COMPONENT24 ? gl.LINEAR : gl.NEAREST;
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_MIN_FILTER,
+        mips > 1 ? gl.LINEAR_MIPMAP_LINEAR : filter,
+      );
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -1142,6 +1158,46 @@ class Painter {
     gl.disable(gl.DEPTH_TEST);
   }
 
+  #reflection(at: V3, right: V3, top: V3, back: V3, wide: number, high: number): void {
+    const gl = this.#gl;
+    // The sky first, then everything that stands before it.
+    gl.disable(gl.DEPTH_TEST);
+    const backdrop = this.#program(
+      "backdrop",
+      screen,
+      `in vec2 uv; uniform mat3 face_turn; uniform samplerCube heaven;
+        layout(location = 0) out vec4 light;
+        void main() { light = vec4(textureLod(heaven, face_turn * vec3(uv * 2.0 - 1.0, 1.0), 1.0).rgb, 1.0); }`,
+    );
+    gl.useProgram(backdrop.program);
+    gl.uniformMatrix3fv(backdrop.at("face_turn"), false, [
+      ...right.map((value) => value * wide),
+      ...top.map((value) => value * high),
+      ...back.map((value) => -value),
+    ]);
+    this.#cover();
+    gl.enable(gl.DEPTH_TEST);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    this.#drawAll(MIRRORED, "OUTSIDE MIRROR", lensOf(right, top, back, wide, high), at);
+  }
+
+  // A single rear-facing view for the driving mirrors. Keep the driver's
+  // right on the right, with a slight downward tilt to see the road. Use
+  // the car's pose so looking into a corner leaves the mirror pointing aft.
+  #drawRearview(at: V3): void {
+    const gl = this.#gl;
+    const target = this.#rearview;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.frame);
+    gl.viewport(0, 0, target.width, target.height);
+    const m = this.#models;
+    const right: V3 = [-m[0]!, -m[1]!, -m[2]!];
+    const back = unitLong([m[6]! + 0.044 * m[3]!, m[7]! + 0.044 * m[4]!, m[8]! + 0.044 * m[5]!]);
+    this.#reflection(at, right, cross(right, back), back, 1.15, 0.23);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.#bind("rearview", target.textures[0] as WebGLTexture);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  }
+
   #drawMirror(at: V3, sides: number): void {
     const gl = this.#gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.#mirrorFrame);
@@ -1158,21 +1214,7 @@ class Painter {
         this.#mirror,
         0,
       );
-      // The sky first, then everything that stands before it.
-      gl.disable(gl.DEPTH_TEST);
-      const backdrop = this.#program(
-        "backdrop",
-        screen,
-        `in vec2 uv; uniform mat3 face_turn; uniform samplerCube heaven;
-        layout(location = 0) out vec4 light;
-        void main() { light = vec4(textureLod(heaven, face_turn * vec3(uv * 2.0 - 1.0, 1.0), 1.0).rgb, 1.0); }`,
-      );
-      gl.useProgram(backdrop.program);
-      gl.uniformMatrix3fv(backdrop.at("face_turn"), false, [right, top, middle].flat());
-      this.#cover();
-      gl.enable(gl.DEPTH_TEST);
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-      this.#drawAll(MIRRORED, "OUTSIDE MIRROR", lensOf(right, top, back, 1, 1), at);
+      this.#reflection(at, right, top, back, 1, 1);
       this.#mirrorDone++;
     }
     // Smaller copies are blurrier, which is what rough paint reflects.
@@ -1304,7 +1346,13 @@ class Painter {
     if (refresh) {
       this.#mirrorAt = car;
       this.#sendFrame({ ...about, eye: car });
-      this.#drawMirror(car, cut || this.#mirrorDone < 6 ? 6 : this.#weak ? 1 : 2);
+      const inSeat = head[28] === 1;
+      if (inSeat) this.#drawRearview(car);
+      // The cockpit needs a sharp view behind it every moving frame.
+      // Let the rougher reflections on the dash and bonnet refresh in turn.
+      if (cut || this.#mirrorDone < 6) this.#drawMirror(car, 6);
+      else if (!inSeat) this.#drawMirror(car, this.#weak ? 1 : 2);
+      else if (!this.#weak || this.#frame % 2 === 0) this.#drawMirror(car, 1);
     }
     this.#sendFrame(about);
 
@@ -1448,9 +1496,8 @@ class Painter {
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     gl.uniform1f(at("seat"), this.#seat);
     gl.uniform1f(at("wiper"), this.#angle);
+    gl.uniform3fv(at("motion"), head.subarray(36, 39));
     gl.uniform2f(at("out_size"), screenWidth, screenHeight);
-    gl.uniform3fv(at("rear"), head.subarray(16, 19));
-    gl.uniform3fv(at("across"), head.subarray(8, 11));
     gl.uniform1f(at("shade"), 1);
     this.#cover();
 

@@ -658,12 +658,16 @@ pub func silhouette (car: Chassis): Shape =>
   let trabi = car.id == fleet.trabant
   let chrome = trabi or car.id == fleet.escort
   let red = stuff 0xff2411 0.12 0.0 shape.tail 1.0
-  let warm = stuff 0xffe6b8 0.09 0.0 shape.lamp 0.52
+  let warm = stuff 0xffd69a 0.09 0.0 shape.lamp 0.50
   out := block self (vec 0.0 (p.nose * 0.5 + 0.105) (end - 0.054)) (w - 0.042) (p.nose * 0.5 - 0.102) 0.043 skin
   out := block self (vec 0.0 (p.tail * 0.5 + 0.092) (0.043 - end)) (w - 0.044) (p.tail * 0.5 - 0.092) 0.042 skin
   for sign in #[-1.0,1.0]:
     let y = if chrome then 0.389 else 0.355
     out := block self (vec 0.0 y (sign * (end - 0.047))) (w - 0.015) (if chrome then 0.042 else 0.072) 0.061 (if chrome then steel else trim)
+  let up = head_up p car.id
+  let face = vec 0.0 (if trabi then up - 0.133 else p.nose - 0.115) end
+  out := block self face (if trabi then 0.415 else w - 0.094) 0.101 0.009 (if trabi then gun else grille)
+  out := block self (vec 0.0 (if trabi then 0.302 else 0.359) (end + 0.024)) 0.165 0.060 0.012 plate
   out := block self (aft - vertical * 0.208) 0.174 0.074 0.009 plate
   if not trabi:
     out := block self aft (w - 0.046) 0.089 0.004 trim
@@ -673,8 +677,16 @@ pub func silhouette (car: Chassis): Shape =>
     let side = vec 0.0 0.0 0.194
     out := quad self rear edge (edge + side) (rear + side * 1.55) (if car.id == fleet.trueno then trim else enamel)
     out := rod self (vec (way * (w - 0.066)) p.waist p.sill_z) (vec (way * p.narrow) roof p.screen_z) 0.046 0.034 5 enamel
-    let y = if car.id == fleet.trueno then p.nose + 0.11 else p.nose - 0.115
-    out := block self (vec (way * (w - 0.22)) y (end - 0.067)) 0.134 0.073 0.070 warm
+    let lamp = vec (way * head_out car) up end
+    if car.id == fleet.trueno or car.id == fleet.peugeot:
+      out := block self (lamp - vec 0.0 0.0 0.066) 0.143 0.093 0.080 trim
+      out := block self (lamp + vec 0.0 0.0 0.012) 0.124 0.066 0.009 warm
+    else:
+      let count = if car.id == fleet.bmw or car.id == fleet.golf then 2u32 else 1u32
+      for i in 0..count:
+        let at = lamp - vec (way * 0.201 * U32.to_f32 i) 0.0 0.0
+        out := rod self (at - vec 0.0 0.0 0.095) (at + vec 0.0 0.0 0.013) 0.112 0.107 10 (if trabi then enamel else trim)
+        out := rod self (at + vec 0.0 0.0 0.014) (at + vec 0.0 0.0 0.027) 0.085 0.0 10 warm
     if trabi:
       out := block self (aft + vec (way * (w - 0.087)) (-0.08) 0.0) 0.050 0.080 0.022 red
     else:

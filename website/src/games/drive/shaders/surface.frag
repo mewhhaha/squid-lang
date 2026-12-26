@@ -558,6 +558,31 @@ void main() {
   float d = max(dot(s.n, sun.xyz), 0.0);
   if (s.stuff > 1.5 && s.stuff < 2.5) d = d * 0.6 + 0.25;
   vec3 c = s.tint * (SUN * d * lit * mix(0.6, 1.0, s.open) + from_above(s.n) * s.open) + s.glow;
+  #if !defined(FAR) && !defined(CAR)
+  // Contact patches and dipped light on the gravel are visible in
+  // both mirrors. The tiny reflected road uses one lobe per lamp pair.
+  if (kind == 2u) {
+    for (int i = 0; i < 6; ++i) {
+      vec3 delta = w - cars[i].xyz;
+      if (dot(delta,delta) > 400.0) continue;
+      vec3 axis = heading[i].xyz;
+      vec3 left = normalize(vec3(axis.z,0.0,-axis.x));
+      float side = abs(dot(delta,left));
+      float along = dot(delta,axis);
+      float z = along - heading[i].w;
+      float under = min(heading[i].w + 0.26 - abs(along), axles[i].y + 0.40 - side);
+      c *= 1.0 - 0.87 * smoothstep(0.0,0.49,under);
+      if (z > 0.0) {
+        float spread = (side - lamps[i].x) / (0.50 + z*0.34);
+        float beam = exp(-spread*spread) * smoothstep(0.0,1.8,z) * (1.0-smoothstep(12.0,19.5,z));
+        c += vec3(1.0,0.71,0.39) * (2.7 * s.tint + 0.12) * beam * (42.0 / (28.0+z*z));
+      } else if (i == 0) {
+        vec2 to = vec2(side-lamps[0].z,along+heading[0].w);
+        c += vec3(1.0,0.016,0.004) * (0.044+0.22*cars[0].w) / (0.36+dot(to,to));
+      }
+    }
+  }
+  #endif
   float far_off = length(at);
   float through = haze(normalize(at), far_off);
   c = mix(textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8, c, through);

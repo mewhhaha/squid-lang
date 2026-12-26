@@ -94,6 +94,11 @@ They choose a passing side, hold it while the cars overlap, and reduce
 their corner speed to leave a lane free. Driver pace targets differ. The
 race has no catch-up boost or scripted finish.
 
+The centre and driver-side mirrors use different parts of a single
+rear-facing HDR view. This view turns with the body even while the driver
+looks into a corner. It uses simplified cars and trees, and omits the
+particle spray. Lamp glow spreads across the mirror before tone mapping.
+
 ## Materials
 
 [plants.sq](plants.sq) builds firs, grass clumps, arching ferns and

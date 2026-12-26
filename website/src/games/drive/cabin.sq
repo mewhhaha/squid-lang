@@ -97,8 +97,9 @@ pub func fascia (_: Unit): Shape =>
   out := vent self (-763.0)
   // Roll cage, padded A pillars and windscreen seals.
   for side in #[-1.0, 1.0]:
-    let base = vec (-195.0 + side * 926.0) (-485.0) 842.0
-    let roof = vec (-195.0 + side * 647.0) 475.0 786.0
+    let centre = if side > 0.0 then -296.0 else -195.0
+    let base = vec (centre + side * 926.0) (-485.0) 842.0
+    let roof = vec (centre + side * 647.0) 475.0 786.0
     out := rod self base roof 67.0 46.0 24 rubber
     let offset = vec (side * (-12.0)) 0.0 (-89.0)
     out := rod self (base + offset) (roof + offset) 32.0 32.0 28 cage

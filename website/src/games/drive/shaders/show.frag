@@ -61,16 +61,10 @@ void main() {
     c += max(filmLeft,filmRight) * (vec3(0.019,0.022,0.025)+min(halo,vec3(1.0))*0.038);
     c = sweep(c,pane-vec2(-185.0,154.0),551.0);
     c = sweep(c,pane-vec2(318.0,164.0),573.0);
+    float exposure = mood.w * mix(1.34,lens_open,0.64);
     vec2 m = vec2(p.x + 242.0 * seat, (uv.y - 1.0) * out_size.y / scale + 66.0);
-    m.y -= 0.044 * m.x * seat;
-    m.x *= 1.0 + m.y * 0.00078;
-    float frame = inset(m, vec2(137.0, 37.0), 10.0);
-    if (abs(m.x) < 14.0 && m.y > 30.0) c = vec3(0.05);
-    if (frame < 8.0) {
-      vec3 back = textureLod(mirror, rear + across * m.x * 0.004 + vec3(0.0,m.y * 0.004,0.0), 0.0).rgb;
-      vec3 reflection = pow(film(back * mood.w * 1.6), vec3(0.455));
-      c = mix(vec3(0.046 + (0.08 + 0.06 * m.y / 44.0) * edge(abs(frame - 5.0) - 1.4)), reflection * vec3(0.86,0.95,1.0), edge(frame));
-    }
+    c = inside_mirror(c,m,exposure);
+    if (pane.x>448.0) c = wing_mirror(c,pane,exposure);
   }
   c += (hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0) - 0.5) * 0.016;
   colour = vec4(c * shade, 1.0);
