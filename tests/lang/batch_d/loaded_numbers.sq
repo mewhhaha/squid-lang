@@ -1,0 +1,59 @@
+import * as bytes from "std/bytes"
+import * as test from "std/test"
+
+@[noinline]
+func between (pack: &[U8]) -> (from: U32) -> (to: U32): #[U32] => #[@bytes.load_u32_le pack (i * 4) | i <- from .. to]
+
+@[noinline]
+func by_name (pack: &[U8]): #[U32] => #[bytes.read_u32_le_view (i * 4) pack | i <- 0 .. pack.length / 4]
+
+@[noinline]
+func large (pack: &[U8]) -> (out: own #[U64]): #[U64] =>
+  for i in 0 .. pack.length / 8:
+    out := self.push (@bytes.load_u64_le pack (8 * i))
+  return out
+
+// Not the bytes as they are.
+@[noinline]
+func each_second (pack: &[U8]) -> (count: U32): #[U32] => #[@bytes.load_u32_le pack (i * 8) | i <- 0 .. count]
+
+@[noinline]
+func signed (pack: &[U8]) -> (count: U32): #[F64] => #[(@bytes.load_u32_le pack (i * 4)).to_f64 | i <- 0 .. count]
+
+func one_by_one (pack: &[U8]) -> (at: U32): U32 =>
+  let value = 0u32
+  for i in 0 .. 4:
+    let byte = pack.get (at + i) |> Maybe.unwrap_or 0
+    value := self | byte.to_u32 << i * 8
+  return value
+
+// The array has its last size from the start, and can still grow after that.
+@[noinline]
+func squares (count: U32) -> (more: U32): #[U32] =>
+  let made = #[i * i | i <- 0 .. count]
+  for i in 0 .. more:
+    made := self.push i
+  return made
+
+func at_large (all: #[U64]) -> (at: U32): U64 => all.get at |> Maybe.unwrap_or 0
+
+@[test.suite]
+test "numbers that a loop reads from bytes":
+  let pack = #[(i * 37 & 255).to_u8 | i <- 0 .. 4099]
+  let shifted = pack.slice_clamped 1 4099
+  use test.eq "all" #[one_by_one shifted (i * 4) | i <- 0 .. 1024] (between shifted 0 1024)
+  use test.eq "a part" #[one_by_one shifted (i * 4) | i <- 3 .. 9] (between shifted 3 9)
+  use test.eq "nothing" 0u32 (between shifted 9 3).length
+  use test.eq "an empty view" 0u32 (by_name (pack.slice_clamped 7 7)).length
+  use test.eq "through a function" (between shifted 0 1024) (by_name shifted)
+  let wide = large (pack.slice_clamped 3 4099) #[7u64]
+  use test.eq "after what is there" 7u64 (at_large wide 0)
+  use test.eq "how many" 513u32 wide.length
+  use test.eq "large ones" (one_by_one (pack.slice_clamped 3 4099) 4088) ((at_large wide 512)).to_u32
+  use test.eq "their upper half" (one_by_one (pack.slice_clamped 3 4099) 4092) ((at_large wide 512) >> 32u64).to_u32
+  use test.eq "with gaps" #[one_by_one shifted (i * 8) | i <- 0 .. 100] (each_second shifted 100)
+  use test.eq "changed" #[(one_by_one shifted (i * 4)).to_f64 | i <- 0 .. 100] (signed shifted 100)
+  let some = squares 1000 1000
+  use test.eq "a longer array" 2000u32 some.length
+  use test.eq "its end" 999u32 (some.get 1999 |> Maybe.unwrap_or 0)
+  use test.eq "its middle" 998001u32 (some.get 999 |> Maybe.unwrap_or 0)

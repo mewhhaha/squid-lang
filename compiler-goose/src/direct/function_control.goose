@@ -12729,6 +12729,96 @@ fn singleAppendBody(g: Generator&, m: const Module&, id: u32, ty: Ty, owner: u32
     }
     return found && inBindingSet(same, count, backedge);
 }
+// An array that a loop fills gets at most this many bytes before the loop runs.
+let max_reserved_bytes: i64 = 1 << 24;
+
+// The value of a body that only pushes to the carried array.
+fn onlyPush(g: Generator&, m: const Module&, body: u32, ty: Ty, owner: u32, backedge: u32) -> u32 {
+    let stmt = unwrapSingleBody(m, body);
+    if stmt == 0 { return 0; }
+    let bind = m.node(stmt);
+    if bind.tag != core::Tag.bind || bind.c >= 2 || bind.a != backedge { return 0; }
+    var same: u32[64] = [0; 64];
+    same[0] = owner;
+    let ok, value = matchPushOnSet(g, m, ty, bind.b, same, 1);
+    if !ok { return 0; }
+    return value;
+}
+
+// The bytes and the offset of a number that is loaded, there or by a function
+// that does nothing else, like `bytes.read_u32_le_view`.
+fn loadedNumber(g: Generator&, m: const Module&, id: u32) -> collections::Op, u32, u32 {
+    let n = m.node(id);
+    if n.tag == core::Tag.array_op {
+        let args = m.children(id);
+        if args.len != 2 { return collections::Op.length, 0, 0; }
+        return m.arrayOperation(id), args[0], args[1];
+    }
+    if n.tag != core::Tag.call { return collections::Op.length, 0, 0; }
+    let call = m.call(id);
+    let target = g.resolve(m, call.target);
+    if call.arguments.len != 2 || !g.hasUnit(target.unit) { return collections::Op.length, 0, 0; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function { return collections::Op.length, 0, 0; }
+    let params = tm.bodyParameters(body);
+    let outer = unwrapSingleBody(tm, body.root);
+    let root = if outer == 0 { 0 } else { scratchReturned(tm, outer) };
+    if params.len != 2 || root == 0 || tm.node(root).tag != core::Tag.array_op { return collections::Op.length, 0, 0; }
+    let args = tm.children(root);
+    if args.len != 2 { return collections::Op.length, 0, 0; }
+    let first = localRef(tm, args[0]);
+    let second = localRef(tm, args[1]);
+    let swapped = first == params[1].binding && second == params[0].binding;
+    if !swapped && (first != params[0].binding || second != params[1].binding) { return collections::Op.length, 0, 0; }
+    g.recordInlined(target.unit, target.binding);
+    if swapped { return tm.arrayOperation(root), call.arguments[1], call.arguments[0]; }
+    return tm.arrayOperation(root), call.arguments[0], call.arguments[1];
+}
+
+// `#[load_u32_le bytes (i * 4) | i <- a .. b]` has the bytes as they are. This
+// copies all that are in the view, and moves the index to the end. Otherwise
+// the loop runs as usual, and stops at the first number that is not there.
+fn copyLoadedNumbers(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, pushed: u32, ty: Ty, step: u32, index: u32, end: u32, trip: u32, entry: u32, base: u32, length: u32) {
+    if info.pattern == 0 { return; }
+    let m .= g.units[f.unit - 1];
+    let pat = m.pattern(info.pattern);
+    if pat.tag != core::PatternTag.bind || pat.a == 0 { return; }
+    let operation, bytes, at = loadedNumber(g, m, pushed);
+    let element = tagOf(g, g.types.node(ty).a);
+    let is_u32 = operation == collections::Op.load_u32_le && element == wasmty::Tag.u32_ && step == 4;
+    let is_u64 = operation == collections::Op.load_u64_le && element == wasmty::Tag.u64_ && step == 8;
+    if !is_u32 && !is_u64 { return; }
+    let offset = m.node(at);
+    if offset.tag != core::Tag.scalar || offset.op != core::Op.mul { return; }
+    let factor = if localRef(m, offset.a) == pat.a { offset.b } else if localRef(m, offset.b) == pat.a { offset.a } else { 0 };
+    if factor == 0 || !isConstIntVal(m, factor, step) { return; }
+    let source = localRef(m, bytes);
+    if source == 0 { return; }
+    let view, found = bindGet(g, f, source);
+    if !found || tagOf(g, view.ty) != wasmty::Tag.view || viewMemKind(g, f, view) != 0 { return; }
+    let from = tryHoistViewBase(g, f, w(g, view, 0), w(g, view, 1), w(g, view, 2), w(g, view, 3), 1, false);
+    lget(g, from); i32Const(g, 0); op(g, OP_i32_ne);
+    lget(g, trip); i32Const(g, 0); op(g, OP_i32_ne);
+    op(g, OP_i32_and);
+    lget(g, end);
+    lget(g, w(g, view, 3)); i32Const(g, if is_u64 { 3 } else { 2 }); op(g, OP_i32_shr_u);
+    op(g, OP_i32_le_u);
+    op(g, OP_i32_and);
+    let all = open(g, f, OP_if_);
+    lget(g, emitOffsetAddress(g, f, base, length, step));
+    lget(g, emitOffsetAddress(g, f, from, index, step));
+    lget(g, trip); i32Const(g, step); op(g, OP_i32_mul);
+    memoryCopyOp(g);
+    lget(g, entry);
+    lget(g, length); lget(g, trip); op(g, OP_i32_add); ltee(g, length);
+    storeI32(g, rt::entry_length);
+    lget(g, end); lset(g, index);
+    popCheckedArraysAt(f, all);
+    close(g, f);
+    reportDecision(g, f, id, "loop", "proven", "copy_numbers");
+}
+
 recursive fn tryEmitSingleAppendLoop(
     g: Generator&,
     f: Fn&,
@@ -12819,6 +12909,32 @@ recursive fn tryEmitSingleAppendLoop(
         line.append(" pushes_per_iteration=1 fast_growth_bytes=0 fallback=checked\n");
         wasm::emitAllocReport(line[..]);
     }
+    let pushed = if columns.mode != PACKED_SOA && !filtered { onlyPush(g, m, info.body, target_val.ty, carries[target_ci].iteration, carries[target_ci].backedge) } else { 0 };
+    // A body that is a push and nothing else runs to the end of the range, so
+    // the array can get its last size at once instead of growing step by step.
+    if pushed != 0 && findWorkerM(g, f, w(g, target_val, 0), w(g, target_val, 1)) < 0 && !mayFork(g, f) {
+        let need = local(g, f, VT_i64);
+        lget(g, orig_len); op(g, wasm::OP_i64_extend_i32_u);
+        lget(g, trip); op(g, wasm::OP_i64_extend_i32_u);
+        op(g, OP_i64_add);
+        i64Const(g, target_step as i64); op(g, OP_i64_mul);
+        ltee(g, need);
+        lget(g, capacity); op(g, wasm::OP_i64_extend_i32_u);
+        op(g, OP_i64_gt_u);
+        lget(g, need); i64Const(g, max_reserved_bytes); op(g, wasm::OP_i64_le_u);
+        op(g, OP_i32_and);
+        let grow_if = open(g, f, OP_if_);
+        lget(g, w(g, target_val, 0)); lget(g, entry);
+        lget(g, need); op(g, OP_i32_wrap_i64);
+        lget(g, orig_len); i32Const(g, target_step);
+        lget(g, entry); loadI32(g, rt::entry_capacity);
+        callf(g, g.runtime_().push_grow);
+        lget(g, entry); loadI32(g, rt::entry_capacity);
+        i32Const(g, rt::capacity_mask); op(g, OP_i32_and);
+        lset(g, capacity);
+        popCheckedArraysAt(f, grow_if);
+        close(g, f);
+    }
     // Widened u64 capacity guard: (orig_len + trip) * step <= capacity
     lget(g, orig_len);
     op(g, wasm::OP_i64_extend_i32_u);
@@ -12891,6 +13007,7 @@ recursive fn tryEmitSingleAppendLoop(
     }
     lget(g, orig_len);
     lset(g, cur_len);
+    if pushed != 0 { copyLoadedNumbers(g, f, id, info, pushed, target_val.ty, target_step, index, end_loc, trip, entry, base_loc, cur_len); }
     f.append_slot = w(g, target_val, 0);
     f.append_generation = w(g, target_val, 1);
     f.append_entry = entry;
