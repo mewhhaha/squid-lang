@@ -1144,7 +1144,7 @@
     "lint": "0cbf239b00e91dd66dc772678a1d494273848c25762c53920a0b0fbd959ffbac"
   },
   "tests/lang/batch_d/frontend_invariants_and_domains.sq": {
-    "fmt": "f1e97e5045ccfc887057c72dcc7af867bdcbfe4b0b69fc3db590dd70be0c6ff5",
+    "fmt": "3a9fabd942d787b267872d85ef4a3e38a09449162d8454f078576ca278e35f7a",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/function_aliases_ownership.sq": {
