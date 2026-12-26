@@ -355,6 +355,15 @@ refract the local environment map through two spherical interfaces using
 a water refractive index of 1.333. The sunlight on each drop depends on
 the shadow at its centre.
 
+[Falling rain](shaders/fall.vert) travels through two overlapping volumes
+in world space. Estimated terminal speed varies with diameter, from
+roughly 3.6 to 8.1 m/s. The renderer projects each drop through six
+milliseconds of camera and wind motion, lights it with the sky, shadows
+and nearby cars, then checks the scene depth along the streak. This
+happens after temporal filtering so a drop cannot leave a ghost on the
+car behind it. The streaks, pool rings and water deposited on glass are
+separate samples of the shower.
+
 ## Wet glass and sound
 
 [rain.sq](rain.sq) moves droplets on the windscreen. Small beads stay pinned,
