@@ -112,6 +112,15 @@ and rpm set the pulse rate. Close pulses merge at higher rpm. The
 Trabant burns premixed oil and leaves a longer blue-grey trail in the
 cold air. Plume density and pipe dimensions are visual estimates.
 
+[Car contacts](motion.sq) use a horizontal eight-sided outline for each
+body. Its centre sits between the axles, offset from the mass centre.
+The solver finds the shallowest penetration and applies impulses at the
+overlap of the facing panels. The impact depends on closing speed, yaw,
+mass including the driver, and the distance from each centre of mass.
+Sliding friction, the 14 cm corner cuts and restitution are estimates.
+The body stays rigid. Mirrors, deformation and vertical separation do
+not enter this test.
+
 The opponents steer, brake and accelerate through the same tyre model.
 They choose a passing side, hold it while the cars overlap, and reduce
 their corner speed to leave a lane free. Driver pace targets differ. The

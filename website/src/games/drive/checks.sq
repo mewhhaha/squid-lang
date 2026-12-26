@@ -89,6 +89,72 @@ func check_motion (): Unit ! { test.Test } =>
 
 io test_motion (): test.Report => test.run check_motion
 
+func energy (car: motion.Car): F32 =>
+  let mass = car.chassis.mass + 75.0
+  let base = car.chassis.wheelbase
+  let w = car.yawing
+  return 0.5 * mass * (car.vx * car.vx + car.vz * car.vz + 0.221 * base * base * w * w)
+
+// Put both cars in a flat lane with the body centred at (x,z).
+func parked (road: circuit.Circuit) -> (id: U32) -> (x: F32) -> (z: F32): motion.Car =>
+  let c = fleet.spec id
+  let car = motion.put road 0.0 0.0 1.0 c
+  car.x := x
+  car.z := z + (c.front - 0.5) * c.wheelbase
+  car.yaw := 0.0
+  return car
+
+func check_contact (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  for i in 0..fleet.count:
+    for j in 0..fleet.count:
+      let one = fleet.spec i
+      let two = fleet.spec j
+      let m = one.mass + 75.0
+      let n = two.mass + 75.0
+      let gap = (one.length + two.length) * 0.5
+      let width = (one.width + two.width) * 0.5
+      let a = parked road i 0.0 0.0
+      let b = parked road j 0.0 (gap - 0.16)
+      a.vz := 15.0
+      b.vz := 9.0
+      let (rear, nose) = motion.bump (@copy a) (@copy b)
+      use test.near "resolve penetration" 0.0001 0.16 (nose.z - b.z + a.z - rear.z)
+      use test.near "include drivers in linear momentum" 0.02 (m * a.vz + n * b.vz) (m * rear.vz + n * nose.vz)
+      use test.near "bumper restitution" 0.0001 1.02 (nose.vz - rear.vz)
+      use test.near "no turn on a square hit" 0.0001 0.0 (abs rear.yawing + abs nose.yawing)
+      use test.holds "lighter car gets the larger kick" (if m < n then rear.knock > nose.knock else if m > n then rear.knock < nose.knock else abs (rear.knock - nose.knock) < 0.001)
+      let (apart, clear) = motion.bump (@copy b) (@copy a)
+      use test.near "symmetric impact" 0.0001 rear.vz clear.vz
+      use test.near "symmetric displacement" 0.0001 nose.z apart.z
+      // Moving away but still overlapping. No second kick.
+      b.vz := 18.0
+      let (slower, faster) = motion.bump (@copy a) (@copy b)
+      use test.holds "no catch from behind" (slower.vz == a.vz and faster.vz == b.vz and slower.knock == 0.0)
+      b.vz := 9.0
+      // Both bumper corners are clear at this offset. The adjacent
+      // flat panels contact just a few centimetres farther in.
+      b.x := width - 0.05
+      let (miss, _) = motion.bump (@copy a) (@copy b)
+      use test.holds "angled corners clear" (miss.vz == a.vz and miss.z == a.z)
+      b.x := width - 0.34
+      let (tap, other) = motion.bump (@copy a) (@copy b)
+      use test.holds "offset strike has a lever arm" (tap.knock > 0.1 and abs tap.yawing > 0.01 and abs other.yawing > 0.01)
+      use test.near "sliding momentum" 0.005 0.0 (m * tap.vx + n * other.vx)
+      use test.holds "impact dissipates energy" (energy tap + energy other < energy a + energy b)
+      let (twice, again) = motion.bump (@copy tap) (@copy other)
+      use test.holds "no second impulse after separation" (twice.vz == tap.vz and again.yawing == other.yawing)
+  // A swinging nose can hit a door even when neither centre moves.
+  let swing = parked road fleet.trueno 0.0 0.0
+  let side = parked road fleet.trabant 1.53 1.64
+  swing.yawing := 1.5
+  let (spun, pushed) = motion.bump (@copy swing) (@copy side)
+  use test.holds "rotating nose makes contact" (spun.yawing < swing.yawing and pushed.vx > 0.1)
+  use test.holds "rotation pays for translation" (energy spun + energy pushed < energy swing)
+  return ()
+
+io test_contact (): test.Report => test.run check_contact
+
 func check_calls (): Unit ! { test.Test } =>
   let road = circuit.survey ()
   let finish = 2.0 * road.length

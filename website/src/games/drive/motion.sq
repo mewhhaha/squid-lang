@@ -450,40 +450,130 @@ pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: C
   now.lane := lane
   return now
 
-// A shove at one end of a car, `lever` ahead of its middle.
-func shoved (car: own Car) -> (dx: F32) -> (dz: F32) -> (kick: F32) -> (over: F32) -> (lever: F32): Car =>
-  let (s, c) = sin_cos car.yaw
-  car.x := self + dx * over
-  car.z := self + dz * over
-  car.vx := self + dx * kick
-  car.vz := self + dz * kick
-  car.yawing := self + (dx * c - dz * s) * lever * kick * 0.22
-  car.knock := max self kick
-  return car
+// The bumpers sit at the ends of the body, while the centre of mass
+// is nearer the more heavily loaded axle. Trim 14 cm off each corner
+// to let the noses brush past one another without catching mirrors.
+const bevel: F32 = 0.14
+type Hull is data = $Hull {
+  x: F32, z: F32, s: F32, c: F32, half: F32, long: F32,
+  inverse: F32, spin: F32,
+}
 
-// Two cars that touch push each other apart. Each is two discs, one behind the other.
+func hull (car: Car): Hull =>
+  let (s,c) = sin_cos car.yaw
+  let body = car.chassis
+  let middle = (0.5 - body.front) * body.wheelbase
+  let inverse = 1.0 / (body.mass + 75.0)
+  return $Hull {
+    x: car.x + middle * s, z: car.z + middle * c, s, c,
+    half: body.width * 0.5, long: body.length * 0.5,
+    inverse, spin: inverse / (body.wheelbase * body.wheelbase * 0.221),
+  }
+
+// Project a chamfered rectangle onto a separating axis.
+func reach (h: Hull) -> (nx: F32) -> (nz: F32): F32 =>
+  let x = abs (nx * h.c - nz * h.s)
+  let z = abs (nx * h.s + nz * h.c)
+  return h.half * x + h.long * z - bevel * min x z
+
+// The part of the panel facing the other car, measured along the
+// tangent (nz,-nx). Two parallel bumpers meet in the middle of their
+// overlap. A glancing impact starts at the particular corner that hit.
+func panel (h: Hull) -> (nx: F32) -> (nz: F32) -> (way: F32): (F32, F32) =>
+  let x = nx * h.c - nz * h.s
+  let z = nx * h.s + nz * h.c
+  let side = if x < 0.0 then 0.0 - way else way
+  let end = if z < 0.0 then 0.0 - way else way
+  if abs x < 0.003:
+    let at = 0.0 - end * x * h.long
+    let span = (h.half - bevel) * abs z
+    return (at - span, at + span)
+  if abs z < 0.003:
+    let at = side * z * h.half
+    let span = (h.long - bevel) * abs x
+    return (at - span, at + span)
+  if abs (abs x - abs z) < 0.003:
+    let at = side * z * (h.half - bevel * 0.5) - end * x * (h.long - bevel * 0.5)
+    return (at - 0.707107 * bevel, at + 0.707107 * bevel)
+  let left = if abs x < abs z then h.half - bevel else h.half
+  let ahead = if abs z < abs x then h.long - bevel else h.long
+  let at = side * z * left - end * x * ahead
+  return (at, at)
+
+// Apply equal and opposite impulses at one point. Rotation changes
+// both the closing speed and the effective mass at that point. The
+// second impulse opposes sliding and cannot exceed Coulomb friction.
+func collide (a: own Car) -> (b: own Car) -> (one: Hull) -> (two: Hull) -> (nx: F32) -> (nz: F32) -> (depth: F32): (Car, Car) =>
+  let (lo_a, hi_a) = panel one nx nz 1.0
+  let (lo_b, hi_b) = panel two nx nz (-1.0)
+  let shift = (two.x - one.x) * nz - (two.z - one.z) * nx
+  let along = (max lo_a (lo_b + shift) + min hi_a (hi_b + shift)) * 0.5
+  let across = reach one nx nz - 0.5 * depth
+  // Keep the moment arms local. Adding a centimetre-scale offset to
+  // a world coordinate first loses precision on the far ridge.
+  let ax = (one.x - a.x) + nx * across + nz * along
+  let az = (one.z - a.z) + nz * across - nx * along
+  let bx = (a.x - b.x) + ax
+  let bz = (a.z - b.z) + az
+  let inertia = one.inverse + two.inverse
+  let magnitude = 0.0
+  for i in 0u32..2u32:
+    let dx = if i == 0 then nx else nz
+    let dz = if i == 0 then nz else 0.0 - nx
+    let ra = az * dx - ax * dz
+    let rb = bz * dx - bx * dz
+    let speed = (a.vx - b.vx) * dx + (a.vz - b.vz) * dz + a.yawing * ra - b.yawing * rb
+    let weight = inertia + one.spin * ra * ra + two.spin * rb * rb
+    let bounce = 0.17 * smoothstep 0.2 2.8 speed
+    let friction = magnitude * 0.31
+    let kick = if i == 0 then max 0.0 speed * (1.0 + bounce) / weight else clamp (0.0 - friction) friction (speed / weight)
+    if i == 0:
+      magnitude := kick
+    a.vx := self - dx * kick * one.inverse
+    a.vz := self - dz * kick * one.inverse
+    a.yawing := self - ra * kick * one.spin
+    b.vx := self + dx * kick * two.inverse
+    b.vz := self + dz * kick * two.inverse
+    b.yawing := self + rb * kick * two.spin
+  a.knock := max self (magnitude * one.inverse)
+  b.knock := max self (magnitude * two.inverse)
+  // Remove overlap independently of velocity so that two stationary
+  // cars can separate without gaining any kinetic energy.
+  let distance = depth / inertia
+  a.x := self - nx * distance * one.inverse
+  a.z := self - nz * distance * one.inverse
+  b.x := self + nx * distance * two.inverse
+  b.z := self + nz * distance * two.inverse
+  return (a, b)
+
 pub func bump (a: own Car) -> (b: own Car): (Car, Car) =>
   let far_x = b.x - a.x
   let far_z = b.z - a.z
   if far_x * far_x + far_z * far_z > 25.0:
     return (a, b)
-  let ra = a.chassis.width * 0.5
-  let rb = b.chassis.width * 0.5
-  let la = a.chassis.length * 0.5 - ra
-  let lb = b.chassis.length * 0.5 - rb
-  for oa in #[la, 0.0, -la]:
-    for ob in #[lb, 0.0, -lb]:
-      let (sa, ca) = sin_cos a.yaw
-      let (sb, cb) = sin_cos b.yaw
-      let dx = b.x + sb * ob - a.x - sa * oa
-      let dz = b.z + cb * ob - a.z - ca * oa
-      let d = sqrt (dx * dx + dz * dz)
-      if d < ra + rb and d > 0.01:
-        let nx = dx / d
-        let nz = dz / d
-        let over = ra + rb - d
-        let share = b.chassis.mass / (a.chassis.mass + b.chassis.mass)
-        let kick = max 0.0 ((a.vx - b.vx) * nx + (a.vz - b.vz) * nz) * 1.24
-        a := shoved self (0.0 - nx) (0.0 - nz) (kick * share) (over * share) oa
-        b := shoved self nx nz (kick * (1.0 - share)) (over * (1.0 - share)) ob
-  return (a, b)
+  let one = hull a
+  let two = hull b
+  let x = two.x - one.x
+  let z = two.z - one.z
+  let depth = 10.0
+  let nx = 0.0
+  let nz = 0.0
+  // Four distinct panel normals on each car. Any gap rules out a
+  // contact. Otherwise the shallowest penetration gives the normal.
+  for i in 0u32..8u32:
+    let s = if i < 4 then one.s else two.s
+    let c = if i < 4 then one.c else two.c
+    let k = i % 4
+    let dx = if k == 0 then c else if k == 1 then s else (c + (if k == 2 then s else 0.0 - s)) * 0.70710678
+    let dz = if k == 0 then 0.0 - s else if k == 1 then c else ((if k == 2 then c else 0.0 - c) - s) * 0.70710678
+    let apart = x * dx + z * dz
+    let overlap = reach one dx dz + reach two dx dz - abs apart
+    // A tenth of a millimetre allows for rounding the two corrected
+    // positions back into world coordinates. Do not hit twice.
+    if overlap <= 0.0001:
+      return (a, b)
+    if overlap < depth:
+      depth := overlap
+      nx := if apart > 0.0 then dx else 0.0 - dx
+      nz := if apart > 0.0 then dz else 0.0 - dz
+  return collide a b one two nx nz depth
