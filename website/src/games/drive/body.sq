@@ -7,6 +7,7 @@ import * as fleet from "./fleet"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
 import * as crew from "./crew"
+import * as rain from "./rain"
 import { Shape, Stuff, beading, block, box, corner, quad, rod, rounded, stuff, tapered, weave } from "./shape"
 
 const skin = stuff 0xffffff 0.30 0.0 shape.paint 1.0
@@ -321,6 +322,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
   // Coordinates relative to the pivots. solid.vert tips the
   // assemblies onto this car's pane at the current sweep angle.
   let normal = vec 0.0 0.0 1.0
+  let front = rain.dimensions low high
   // Slot 0.5 identifies the intermittent motor on a hatch.
   let slots = if rear_wiper car then #[0.0,1.0,0.5] else #[0.0,1.0]
   for slot in slots:
@@ -328,7 +330,9 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     let edge = stuff 0x0d1113 0.70 0.0 shape.wiper slot
     let bolt = stuff 0x797771 0.35 0.68 shape.wiper slot
     let rear = if car.id == fleet.trueno then 0.322 else 0.286
-    let mid = if slot == 0.5 then rear else 0.297 + 0.011 * slot
+    let rubber = rain.linkage front (slot > 0.5)
+    let mid = if slot == 0.5 then rear else (rubber.tip + rubber.heel) * 0.0005
+    let blade_half = if slot == 0.5 then mid - 0.079 else (rubber.tip - rubber.heel) * 0.0005
     let end = vec 0.0 mid 0.019
     let elbow = vec 0.014 (mid - 0.069) 0.032
     out := rod self (normal * 0.007) (normal * 0.031) 0.019 0.013 10 rail
@@ -337,9 +341,9 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     out := rod self elbow end 0.006 0.006 7 rail
     out := block self end 0.010 0.026 0.009 rail
     out := rod self end (end + normal * 0.011) 0.006 0.0 7 bolt
-    out := block self (vec 0.0 mid 0.006) 0.005 (mid - 0.079) 0.006 edge
+    out := block self (vec 0.0 mid 0.006) 0.005 blade_half 0.006 edge
     for way in #[-1.0,1.0]:
-      out := rod self end (vec 0.0 (mid + way * 0.136) 0.011) 0.005 0.003 6 rail
+      out := rod self end (vec 0.0 (mid + way * blade_half * 0.61) 0.011) 0.005 0.003 6 rail
   return out
 
 pub func windows (car: Chassis): Shape => cabin (shape.blank ()) car true

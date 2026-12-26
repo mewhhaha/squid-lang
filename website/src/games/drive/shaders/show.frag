@@ -12,8 +12,7 @@ void main() {
   float scale = min(out_size.y / 720.0, out_size.x / 1050.0);
   vec2 p = (uv - vec2(0.5, 0.0)) * out_size / scale;
   vec2 pane = vec2(p.x * seat, p.y);
-  vec4 bead = driver.x > 0.5 ? water_lens(pane) : vec4(0);
-  bead.x *= seat;
+  vec4 bead = driver.x > 0.5 ? water_lens(uv) : vec4(0);
   vec2 glass = clamp(uv - bead.xy * vec2(0.042,0.068),0.0,1.0);
   vec2 px = size.zw;
   vec2 mid = uv - 0.5;
@@ -56,8 +55,6 @@ void main() {
     }
     vec3 clay = vec3(0.178,0.108,0.066) * (0.73 + 0.42*sky + 0.54*rim);
     c = mix(c,clay,bead.w * (0.89 - 0.35*glint));
-    c = sweep(c,pane-vec2(-185.0,154.0),551.0);
-    c = sweep(c,pane-vec2(318.0,164.0),573.0);
     float exposure = mood.w * mix(1.34,lens_open,0.64);
     vec2 m = vec2(p.x + 242.0 * seat, (uv.y - 1.0) * out_size.y / scale + 66.0);
     c = inside_mirror(c,m,exposure);

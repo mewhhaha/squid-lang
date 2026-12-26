@@ -11,6 +11,7 @@ uniform sampler2D clouds;
 uniform vec4 badge;
 uniform vec4 sweep;
 uniform vec4 windscreen;
+uniform vec4 blades;
 uniform vec4 hatch;
 layout(location = 0) out vec4 light;
 
@@ -19,13 +20,13 @@ layout(location = 0) out vec4 light;
 float wiped(vec2 pane, float slot) {
   vec2 p = pane-wiper_pin(slot);
   float r = length(p);
-  float tip = 0.515 + 0.022*slot;
-  if (r <= 0.075 || r > tip + 0.004) return 0.0;
+  vec2 ends = mix(blades.xy,blades.zw,slot);
+  if (r <= ends.x-0.004 || r > ends.y+0.004) return 0.0;
   float angle = atan(p.x,p.y);
   if (angle < -1.51 || angle > 0.258) return 0.0;
   float start = 0.045 + 0.91*acos(clamp(-(angle+0.626)/0.884,-1.0,1.0))/(2.0*PI);
   float age = min(fract(sweep.z-start),fract(sweep.z+start));
-  float swath = smoothstep(0.075,0.083,r) * (1.0-smoothstep(tip-0.004,tip+0.004,r));
+  float swath = smoothstep(ends.x-0.004,ends.x+0.004,r) * (1.0-smoothstep(ends.y-0.004,ends.y+0.004,r));
   return swath * (0.97-0.47*smoothstep(0.0,0.98,age * (0.50+0.50*weather.x)));
 }
 

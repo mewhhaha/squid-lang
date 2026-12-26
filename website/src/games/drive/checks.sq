@@ -263,6 +263,30 @@ func check_calls (): Unit ! { test.Test } =>
 io test_calls (): test.Report => test.run check_calls
 
 func check_glass (): Unit ! { test.Test } =>
+  // The blade and heel must clear the scuttle, roof and tapered sides.
+  // The parallel linkages pass close to one another at the park stop.
+  for id in 0..fleet.count:
+    let (a,b) = body.front_glass (fleet.spec id)
+    let sheet = rain.dimensions a b
+    let clearance = 1000.0
+    for right in #[false,true]:
+      let rubber = rain.linkage sheet right
+      for i in 0u32..65u32:
+        let (s,c) = sin_cos (lerp (-1.51) 0.258 (U32.to_f32 i / 64.0))
+        for r in #[rubber.heel,rubber.tip]:
+          let x = rain.pivot_x right + r * s
+          let y = rain.pivot_y right + r * c
+          let width = lerp sheet.base sheet.top (y / sheet.span)
+          clearance := min self (min (width - abs x) (min y (sheet.span - y)))
+    use test.holds "blade clearance" (clearance > 25.0)
+    let near = rain.linkage sheet true
+    let v = (1.116 - a.y) / (b.y - a.y) * sheet.span - rain.pivot_y true
+    let u = 317.0 - rain.pivot_x true
+    let r = sqrt (u*u + v*v)
+    use test.holds "driver can see straight ahead" (r > near.heel and r < near.tip)
+  let (parked, raised) = sin_cos (-1.51)
+  let distance = (rain.pivot_x true - rain.pivot_x false) * raised - (rain.pivot_y true - rain.pivot_y false) * parked
+  use test.holds "blades miss the other arm at park" (distance > 35.0)
   let low = vec 0.8 0.8 0.9
   let high = vec 0.6 1.3 0.3
   let before = spray.pane #[1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0, 0.0,0.0,0.0] low high
@@ -280,7 +304,13 @@ func check_glass (): Unit ! { test.Test } =>
   use test.near "outside tapered pane" 0.001 0.0 miss
   let (_, graze) = spray.contact before now edge edge 0.08
   use test.holds "edge inside plume" (graze > 0.0 and graze < 1.0)
-  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 0.0 0.0 1.0 0.0
+  let panel = rain.dimensions low high
+  let (x,y) = spray.deposit now hit 1.0
+  let (reflected,_) = spray.deposit now hit (-1.0)
+  use test.near "glass axis towards driver" 0.001 (-420.0) x
+  use test.near "opposite seat" 0.001 420.0 reflected
+  use test.near "half way along the rake" 0.001 (0.5 * panel.span) y
+  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 0.0 0.0 1.0 0.0 panel
   glass := rain.splash self 0.0 73.0 428.0 1.0 true
   let dirt = 0u32
   for d in glass.beads:
@@ -290,7 +320,7 @@ func check_glass (): Unit ! { test.Test } =>
   let dragged = false
   let cleared = false
   for i in 1u32..45u32:
-    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 0.0 0.0 1.0 (U32.to_f32 i * 0.04)
+    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 0.0 0.0 1.0 (U32.to_f32 i * 0.04) panel
     let dirty = false
     for trace in glass.film:
       if trace.silt > 0.05 and trace.right and trace.way > 0.0:
@@ -1055,10 +1085,12 @@ func check_showers (): Unit ! { test.Test } =>
       use test.holds "intermittent" (reversals == 1 and rests > 45)
     if cloud == 1.0:
       use test.holds "continuous" (reversals == 5 and rests < 15)
-  let drizzle = rain.step (rain.empty 818) 0.0 0.05 16.0 0.0 0.0 (rain.intensity 0.0) 0.0
-  let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 0.0 0.0 (rain.intensity 1.0) 0.0
+  let (low, high) = body.front_glass (fleet.spec fleet.trueno)
+  let panel = rain.dimensions low high
+  let drizzle = rain.step (rain.empty 818) 0.0 0.05 16.0 0.0 0.0 (rain.intensity 0.0) 0.0 panel
+  let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 0.0 0.0 (rain.intensity 1.0) 0.0 panel
   use test.holds "bead density" (heavy.beads.length > drizzle.beads.length * 2)
-  for n in 0u32..9u32:
+  for n in 0u32..24u32:
     heavy := rain.splash self 0.0 21.0 192.0 1.0 false
   use test.eq "full screen" 2304u32 heavy.beads.length
   heavy := rain.splash self 0.0 12.0 340.0 1.0 true

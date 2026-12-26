@@ -76,7 +76,7 @@ vec3 under_clouds(vec3 clear, vec3 ray) {
 // Front wiper pivots in metres from the lower middle of the glass.
 // The horizontal coordinate is positive towards the driver.
 vec2 wiper_pin(float slot) {
-  return vec2(mix(-0.114,0.363,slot),0.032);
+  return mix(vec2(-0.050,0.022),vec2(0.385,0.038),slot);
 }
 
 // The three hatchbacks park between sweeps. Use the same clock for

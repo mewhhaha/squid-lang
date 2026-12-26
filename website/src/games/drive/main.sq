@@ -1288,28 +1288,22 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
     let steady = before.length == state.poses.length and not state.eye.cut
     let seat = fleet.seat me.chassis.id
     let fall = rain.intensity (rain.cover me.x me.z state.time)
-    state.screen := rain.step self state.time told.dt me.speed (me.push_side * seat) spray fall me.wiper
+    let (low, high) = body.front_glass me.chassis
+    state.screen := rain.step self state.time told.dt me.speed (me.push_side * seat) spray fall me.wiper (rain.dimensions low high)
     if steady and (told.pressed & key_reset) == 0:
-      let (low, high) = body.front_glass me.chassis
       let then_pane = wake.pane before low high
       let now_pane = wake.pane state.poses low high
       let view = driver_view state told
-      let scale = max 0.001 (min (told.high / 720.0) (told.wide / 1050.0))
       for hit in wake.strikes state.wake then_pane now_pane:
-        let offset = hit.place - view.place
-        let z = 0.0 - offset.dot view.back
-        if z > 0.10:
-          let across = offset.dot view.right / (z * view.wide)
-          let above = offset.dot view.up / (z * view.high)
-          let x = across * told.wide * 0.5 / scale
-          let y = (1.0 + above) * told.high * 0.5 / scale
-          if not hit.stone and abs x < 992.0 and y > 114.0 and y < 912.0:
-            state.screen := rain.splash self state.time (seat * x) y hit.amount hit.dirt
-          // The louder strike wins a simultaneous pair. A stone or a
-          // clod has a sharper note than a fan of spray.
-          if hit.amount > abs strike:
-            strike := if hit.stone or hit.dirt then 0.0 - hit.amount else hit.amount
-            side := clamp (-1.0) 1.0 across
+        if not hit.stone:
+          let (x,y) = wake.deposit now_pane hit.place seat
+          state.screen := rain.splash self state.time x y hit.amount hit.dirt
+        // Pan the loudest strike across the driver's field of view.
+        if hit.amount > abs strike:
+          let offset = hit.place - view.place
+          let z = max 0.10 (0.0 - offset.dot view.back)
+          strike := if hit.stone or hit.dirt then 0.0 - hit.amount else hit.amount
+          side := clamp (-1.0) 1.0 (offset.dot view.right / (z * view.wide))
   return (state, strike, side)
 
 func frame (state: own State) -> (told: Told): (State, #[U32]) =>
@@ -1462,7 +1456,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let chassis = car.chassis
     lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 456
+  let condition: #[F32] = Array.with_capacity 480
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   // One identical lever motion for the outside and cockpit views.
@@ -1500,6 +1494,13 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       let then_shear = if steady then at previous_flex (j + 1) else r.shear
       condition := self.extend #[outside, car.chassis.tyre, r.clay, r.film, r.dent, then_dent, r.shear * rim_side, then_shear * rim_side]
       j := self + 2
+  // The exterior window shader needs the same two radii as the rubber.
+  for car in state.cars:
+    let (low, high) = body.front_glass car.chassis
+    let glass = rain.dimensions low high
+    for right in #[false,true]:
+      let blade = rain.linkage glass right
+      condition := self.extend #[blade.heel * 0.001, blade.tip * 0.001]
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs view told.economy
   out := parcel self the_draws (draws state view told.economy)
@@ -1510,7 +1511,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))
   if onboard state:
-    out := parcel self the_water (numbers (rain.patches state.screen))
+    let (low, high) = body.front_glass me.chassis
+    out := parcel self the_water (numbers (rain.patches state.screen (rain.dimensions low high)))
     out := parcel self the_film (numbers (rain.streaks state.screen))
     out := parcel self the_instruments (numbers (instruments state))
 

@@ -1,14 +1,38 @@
-// The glass is 1920 by 896 design pixels, measured from the scuttle.
-// Beads stay pinned by surface tension until they grow or the car turns.
-// The blade angles are sent with the beads, so even a skipped video frame
-// clears the entire arc the rubber travelled through.
+// Water sticks to the outside of the car. Distances are millimetres
+// from the centre of the scuttle, positive toward the driver and up
+// the sloping glass. The view and its aspect ratio never enter the
+// simulation. The rotor sweeps a whole arc between samples.
+import { Vec3 } from "std/vector"
 import * as math from "std/math"
 import { chance, word } from "./bits"
 
 pub const period: F32 = 1.72
 const limit: U32 = 2304
 const width: U32 = 160
-const height: U32 = 75
+const height: U32 = 86
+
+pub type Glass is data = $Glass { base: F32, top: F32, span: F32 }
+pub func dimensions (low: Vec3) -> (high: Vec3): Glass =>
+  let rise = high.y - low.y
+  let run = low.z - high.z
+  return $Glass { base: low.x * 1000.0, top: high.x * 1000.0, span: sqrt (rise*rise + run*run) * 1000.0 }
+
+// The linkage matches body.sq and wiper_pin in common.glsl.
+pub func pivot_x (right: Bool): F32 => if right then 385.0 else -50.0
+pub func pivot_y (right: Bool): F32 => if right then 38.0 else 22.0
+
+// Choose rally blades in 25 mm steps. Leave room next to the roof
+// at the top of the stroke and the far A pillar when returning to park.
+pub type Blade is data = $Blade { heel: F32, tip: F32 }
+pub func linkage (glass: Glass) -> (right: Bool): Blade =>
+  let length = 25.0 * floor (glass.span * 0.55 / 25.0 + 0.5) - (if right then 0.0 else 25.0)
+  let high = glass.span * (if right then 0.856 else 0.822) - pivot_y right
+  let limit = glass.base - 47.0 + pivot_x right
+  let tip = 5.0 * floor (min high limit / 5.0)
+  return $Blade { heel: tip - length, tip }
+
+func edge (surface: Glass) -> (y: F32): F32 =>
+  return lerp surface.base surface.top (y / surface.span)
 
 type Drop is data = $Drop {
   x: F32, y: F32, r: F32, vx: F32, vy: F32,
@@ -70,11 +94,12 @@ pub func blade_at (motor: F32): F32 =>
 pub func swish (motor: F32) -> (rate: F32): F32 =>
   return rate * sin (angle motor)
 
-func splat (i: U32) -> (time: F32) -> (first: Bool): Drop =>
+func splat (i: U32) -> (time: F32) -> (first: Bool) -> (surface: Glass): Drop =>
+  let y = chance i 5 * surface.span
   let size = chance i 11
   let r = 0.82 + 1.70 * size * size + 2.92 * size * size * size * size * size * size * size * size
   return $Drop {
-    x: chance i 4 * 1920.0 - 960.0, y: 145.0 + chance i 5 * 751.0,
+    x: (chance i 4 * 2.0 - 1.0) * edge surface y, y,
     r, vx: 0.0, vy: 0.0, tx: 0.0, ty: 0.0, silt: 0.0,
     birth: time - (if first then chance i 12 * 1.9 else 0.0),
     life: 3.2 + chance i 2 * 6.0, seed: chance i 1, carried: false,
@@ -116,11 +141,11 @@ pub func splash (glass: own Screen) -> (time: F32) -> (x: F32) -> (y: F32) -> (a
   glass.next := self + count
   return glass
 
-func swept (x: F32) -> (y: F32) -> (old_s: F32) -> (old_c: F32) -> (s: F32) -> (c: F32) -> (tip: F32): Bool =>
+func swept (x: F32) -> (y: F32) -> (old_s: F32) -> (old_c: F32) -> (s: F32) -> (c: F32) -> (arm: Blade): Bool =>
   let radius = x * x + y * y
   let before = x * old_c - y * old_s
   let after = x * c - y * s
-  return radius > 7744.0 and radius < tip * tip and x * s + y * c > 0.0 and (before * after <= 0.0 or abs after < 4.3)
+  return radius > arm.heel * arm.heel and radius < arm.tip * arm.tip and x * s + y * c > 0.0 and (before * after <= 0.0 or abs after < 4.3)
 
 // At road speeds air runs up the sloping screen. A little side
 // acceleration can unpin the larger drops even before the car moves fast.
@@ -185,8 +210,8 @@ func thinning (glass: Screen) -> (blade: F32) -> (dt: F32): #[Streak] =>
   return out
 
 func streak (d: Drop) -> (right: Bool) -> (blade: F32) -> (previous: F32): Streak =>
-  let x = d.x - (if right then 318.0 else -185.0)
-  let y = d.y - (if right then 164.0 else 154.0)
+  let x = d.x - pivot_x right
+  let y = d.y - pivot_y right
   let radius = sqrt (x * x + y * y)
   let way = if blade > previous then 1.0 else -1.0
   let start = clamp (min previous blade) (max previous blade) (math.atan2_f32 x y)
@@ -205,23 +230,26 @@ pub func streaks (glass: Screen): #[F32] =>
     if arc * patch.radius > 1.4:
       let wet = 1.0 - smoothstep 0.0 patch.life patch.age
       out := self.extend #[
-        if patch.right then 318.0 else -185.0, if patch.right then 164.0 else 154.0,
+        pivot_x patch.right, pivot_y patch.right,
         patch.radius, patch.width, patch.from, patch.to, wet, patch.silt,
       ]
   return out
 
-pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (lateral: F32) -> (spray: F32) -> (fall: F32) -> (motor: F32): Screen =>
+pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (lateral: F32) -> (spray: F32) -> (fall: F32) -> (motor: F32) -> (surface: Glass): Screen =>
   let first = glass.last < 0.0 or time - glass.last > 0.25
   let dt = min 0.05 seconds
   let wind = min 3.2 (speed * speed * 0.00189)
+  let near_arm = linkage surface true
+  let far_arm = linkage surface false
   let blade = blade_at motor
   glass.film := if first then #[] else thinning glass blade dt
   let moving = abs (blade - glass.blade) > 0.0001
   let (s,c) = sin_cos blade
   let (old_s,old_c) = sin_cos glass.blade
-  let rate = (395.0 + 11.6 * speed) * fall + 580.0 * spray * smoothstep 4.0 22.0 speed
+  let area = (surface.base + surface.top) * surface.span / 1440000.0
+  let rate = area * ((395.0 + 11.6 * speed) * fall + 580.0 * spray * smoothstep 4.0 22.0 speed)
   glass.carry := self + dt * rate
-  let add = F32.to_u32 glass.carry + (if first then F32.to_u32 (1520.0 * (0.42 + 0.58 * fall)) else 0)
+  let add = F32.to_u32 glass.carry + (if first then F32.to_u32 (1520.0 * area * (0.42 + 0.58 * fall)) else 0)
   glass.carry := self - floor self
   let out: #[Drop] = Array.with_capacity limit
   // One representative per 12-pixel bin. A moving drop checks the four
@@ -229,10 +257,10 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
   let bins = Array.create (width * height) 0u32
   let already = if first then 0u32 else glass.beads.length
   for i in 0..already + add:
-    let drop = if i < already and i < glass.beads.length then @copy glass.beads[i] else splat (glass.next + i - already) time first
+    let drop = if i < already and i < glass.beads.length then @copy glass.beads[i] else splat (glass.next + i - already) time first surface
     let d = slide drop dt time wind lateral
-    let right = swept (d.x - 318.0) (d.y - 164.0) old_s old_c s c 573.0
-    let hit = right or swept (d.x + 185.0) (d.y - 154.0) old_s old_c s c 551.0
+    let right = swept (d.x - pivot_x true) (d.y - pivot_y true) old_s old_c s c near_arm
+    let hit = right or swept (d.x - pivot_x false) (d.y - pivot_y false) old_s old_c s c far_arm
     // Part of the water rides the leading edge and spills back onto
     // the glass at the end of the stroke. The remainder drains away.
     let carry = hit and d.seed > 0.62 and moving
@@ -240,8 +268,8 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
       glass.film := self.push (streak d right blade glass.blade)
     d.carried := carry
     if carry:
-      let px = if right then 318.0 else -185.0
-      let py = if right then 164.0 else 154.0
+      let px = pivot_x right
+      let py = pivot_y right
       let move = if blade > glass.blade then 1.0 else -1.0
       let x = d.x - px
       let y = d.y - py
@@ -255,13 +283,13 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
       d.ty := 0.0
       d.vx := move * 36.0 * c
       d.vy := 0.0 - move * 36.0 * s
-    if (not hit or carry) and d.r > 0.56 and abs d.x < 956.0 and d.y > 136.0 and d.y < 893.0 and time < d.birth + d.life:
+    if (not hit or carry) and d.r > 0.56 and d.y > 0.0 and d.y < surface.span and abs d.x < edge surface d.y and time < d.birth + d.life:
       let gx = (d.x + 960.0) / 12.0
       let gy = d.y / 12.0
       let ix = F32.to_u32 gx
       let iy = F32.to_u32 gy
       let key = iy * width + ix
-      let near = F32.to_u32 (gy - 0.5) * width + F32.to_u32 (max 0.0 (gx - 0.5))
+      let near = F32.to_u32 (max 0.0 (gy - 0.5)) * width + F32.to_u32 (max 0.0 (gx - 0.5))
       let merged = false
       let tries = if d.r > 1.95 then 4u32 else 1u32
       for j in 0..tries:
@@ -285,10 +313,10 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
   glass.last := time
   return glass
 
-// Current sweep angle and eight floats per patch of water.
-pub func patches (glass: Screen): #[F32] =>
-  let out: #[F32] = Array.with_capacity (1 + glass.beads.length * 8)
-  out := self.push glass.blade
+// Tapered outline followed by eight floats per patch of water.
+pub func patches (glass: Screen) -> (surface: Glass): #[F32] =>
+  let out: #[F32] = Array.with_capacity (3 + glass.beads.length * 8)
+  out := self.extend #[surface.base, surface.top, surface.span]
   for d in glass.beads:
     let age = glass.last - d.birth
     let wet = smoothstep (-0.014) 0.052 age * smoothstep 0.0 0.35 (d.life - age)

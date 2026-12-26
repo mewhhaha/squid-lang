@@ -479,15 +479,18 @@ already saturated road stays in the same hollows.
 
 ## Wet glass and sound
 
-[rain.sq](rain.sq) moves droplets on the windscreen. Small beads stay pinned,
-larger ones run under gravity, lateral load and airflow. The blades clear two
-arcs, gathering some of the water on their leading edges. Each contact
+[rain.sq](rain.sq) measures droplets in millimetres on each tapered
+windscreen. The area controls the amount of rain caught. Small beads stay
+pinned while larger ones run under gravity, lateral load and airflow.
+The rubber sweeps two arcs, gathering water on the leading edges. Each contact
 can leave a short, thinning trail of water and dirt along the blade's
 path until the return stroke wipes it away. The renderer sums the heights
 of beads, rivulets and deposits. Their gradient bends the view and picks
-up the colours of bright lamps on the rims of the drops. The exterior
-front blades share this timing. They rotate in the plane of each
-windscreen. Each driver speeds up the motor in heavy rain and lets it
+up the colours of bright lamps on the rims of the drops. [view.ts](view.ts)
+maps each viewing ray back onto the pane so the water stays attached as the
+driver moves. Both views show the same three-dimensional arms and blades.
+Their lengths are chosen for the rally cars in 25 mm steps to clear the
+roof and pillars, with the linkage mirrored on the right-hand-drive Toyota. Each driver speeds up the motor in heavy rain and lets it
 park between strokes in drizzle. The swish follows the signed speed of
 the blade. The Toyota, Golf and 205 have a separate rear arm that
 clears a fan across the hatch every four seconds.

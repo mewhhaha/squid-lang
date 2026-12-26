@@ -632,7 +632,8 @@ void main() {
   }
 #else
   #ifdef BONNET
-  if (local.z < 1.016) discard;
+  // Keep the actual front arms, blades and joints in the cockpit.
+  if (local.z < 1.016 && (kind != 25u || made.w == 128u)) discard;
   #endif
   #ifndef CUT_ONLY
   float far = length(at);

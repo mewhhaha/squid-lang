@@ -13,11 +13,53 @@ export const unitLong = (a: V3): V3 => {
   return [a[0] / long, a[1] / long, a[2] / long];
 };
 
+// A ray from the driver's eye meets the sheet at
+// P = eye - ray * dot(eye, normal) / dot(ray, normal).
+// Work relative to the scuttle. Fold the camera and both panel axes into
+// a single projective transform from screen coordinates to millimetres.
+export function glassView(
+  head: Float32Array,
+  poses: Float32Array,
+  condition: Float32Array,
+  seat: number,
+  out: Float32Array,
+) {
+  const offset = (axis: number) =>
+    head[4 + axis]! -
+    poses[9 + axis]! -
+    poses[3 + axis]! * condition[72]! -
+    poses[6 + axis]! * condition[73]!;
+  const eye: V3 = [offset(0), offset(1), offset(2)];
+  const across: V3 = [-seat * poses[0]!, -seat * poses[1]!, -seat * poses[2]!];
+  const component = (axis: number, rise: number, run: number) =>
+    poses[3 + axis]! * rise + poses[6 + axis]! * run;
+  const axis = (rise: number, run: number): V3 => [
+    component(0, rise, run),
+    component(1, rise, run),
+    component(2, rise, run),
+  ];
+  const along = axis(condition[74]!, condition[75]!);
+  const normal = axis(-condition[75]!, condition[74]!);
+  const x = dot(eye, across),
+    y = dot(eye, along),
+    z = dot(eye, normal);
+  for (let i = 0; i < 3; i++) {
+    const j = 8 + 4 * i;
+    const ray: V3 = [head[j]!, head[j + 1]!, head[j + 2]!];
+    const scale = i === 0 ? head[11]! : i === 1 ? head[7]! : -1;
+    const w = dot(ray, normal);
+    out[3 * i] = scale * 1000 * (x * w - z * dot(ray, across));
+    out[3 * i + 1] = scale * 1000 * (y * w - z * dot(ray, along));
+    out[3 * i + 2] = scale * w;
+  }
+}
+
 // The four loaded hubs do not sit at equal heights above the road.
 // Restore the different compression at each corner along the body's
 // up axis before fitting a plane to the two contact diagonals.
 export const TREADS = 264;
 export const TYRE_FLOATS = 8;
+export const BLADES = TREADS + 6 * 4 * TYRE_FLOATS;
 export function roadNormal(
   poses: Float32Array,
   car: number,

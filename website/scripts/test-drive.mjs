@@ -7,8 +7,10 @@ import {
   beamView,
   reflectedView,
   roadNormal,
+  glassView,
   TREADS,
   TYRE_FLOATS,
+  BLADES,
   FRAMES_PER_CAR,
   POSE_STRIDE,
 } from "../src/games/drive/view.ts";
@@ -237,6 +239,7 @@ const meshes = new Set([
 ]);
 const vegetation = new Set();
 const species = new Set();
+const bladeTips = new Float32Array(12);
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
 
@@ -397,7 +400,14 @@ for (let batch = 0; batch < 64; batch++) {
           const motors = new Set();
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
-            if (((trait >>> 16) & 255) === 25) motors.add(trait >>> 24);
+            if (((trait >>> 16) & 255) === 25) {
+              const slot = trait >>> 24;
+              motors.add(slot);
+              if (slot !== 128) {
+                const arm = (name - 272) * 2 + (slot === 255 ? 1 : 0);
+                bladeTips[arm] = Math.max(bladeTips[arm], points[j + 1]);
+              }
+            }
             // The low carpet must stop between the two wheel wells.
             // At full lock even the inner edge of the rim is visible.
             if (((trait >>> 16) & 255) === 17 && points[j + 1] < 0.3) {
@@ -615,8 +625,13 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           assert(parcel.length <= 360 * 8 && parcel.every(Number.isFinite));
           for (let j = 0; j < parcel.length; j += 8) {
             const [pivotX, pivotY, r, width, start, end, wet, dirt] = parcel.subarray(j, j + 8);
-            assert((pivotX === 318 && pivotY === 164) || (pivotX === -185 && pivotY === 154));
-            assert(r > 88 && r <= 573 && width > 0);
+            assert((pivotX === 385 && pivotY === 38) || (pivotX === -50 && pivotY === 22));
+            const offset = BLADES + (pivotX > 0 ? 2 : 0);
+            assert(
+              r > condition[offset] * 1000 - 0.01 &&
+                r <= condition[offset + 1] * 1000 + 0.01 &&
+                width > 0,
+            );
             const arc = Math.abs(start - end);
             assert(arc <= 0.621 && wet >= 0 && wet <= 1 && dirt >= 0 && dirt <= 1);
             longestArc = Math.max(longestArc, arc);
@@ -648,7 +663,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, TREADS + 24 * TYRE_FLOATS);
+  assert.equal(condition.length, BLADES + 24);
   assert(condition.every(Number.isFinite));
   assert.equal(condition[0], head[29]);
   for (let i = 0; i < 24; i += 4) {
@@ -684,12 +699,39 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   shifted ||= cues[0] > 1 && cues[1] > 0;
   assert.equal(Boolean(water), head[28] === 1);
   if (water) {
-    assert.equal(condition[48], water[0]);
-    assert.equal((water.length - 1) % 8, 0);
-    assert(water.length > 1 && water.length <= 1 + 8 * 2304 && water.every(Number.isFinite));
-    parked ||= water[0] < -1.5;
-    extended ||= water[0] > 0.25;
-    for (let i = 1; i < water.length; i += 8) {
+    const [base, top, span] = water;
+    assert(top < base && base < 850 && top > 550 && span > 550 && span < 1024);
+    assert.equal((water.length - 3) % 8, 0);
+    assert(water.length > 3 && water.length <= 3 + 8 * 2304 && water.every(Number.isFinite));
+    parked ||= condition[48] < -1.5;
+    extended ||= condition[48] > 0.25;
+    // Project the tips of the actual blades into the camera, then
+    // recover their positions on the panel as the water pass does.
+    const map = new Float32Array(9);
+    glassView(head, models, condition, cues[12], map);
+    const [lowY, lowZ, rise, run] = condition.subarray(72, 76);
+    for (const [pin, height, length] of [
+      [-50, 22, condition[BLADES + 1] * 1000],
+      [385, 38, condition[BLADES + 3] * 1000],
+    ]) {
+      const tipX = pin + Math.sin(condition[48]) * length;
+      const tipY = height + Math.cos(condition[48]) * length;
+      const point = [0, 1, 2].map(
+        (axis) =>
+          models[9 + axis] -
+          head[4 + axis] -
+          models[axis] * cues[12] * tipX * 0.001 +
+          models[3 + axis] * (lowY + tipY * 0.001 * rise) +
+          models[6 + axis] * (lowZ + tipY * 0.001 * run),
+      );
+      const project = (j) => point.reduce((sum, value, k) => sum + value * head[j + k], 0);
+      const u = -project(8) / (head[11] * project(16)),
+        v = -project(12) / (head[7] * project(16));
+      const plane = (j) => u * map[j] + v * map[j + 3] + map[j + 6];
+      assert(Math.abs(plane(0) / plane(2) - tipX) < 0.02);
+      assert(Math.abs(plane(1) / plane(2) - tipY) < 0.02);
+    }
+    for (let i = 3; i < water.length; i += 8) {
       assert(water[i + 2] > 0 && water[i + 2] < 7.21);
       assert(water[i + 3] >= 0 && water[i + 3] <= 1);
       assert(Math.abs(water[i + 6]) <= 1);
@@ -756,6 +798,17 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(base - [0.773, 0.826, 0.849, 0.805, 0.787, 0.863][id]) < 0.0001);
     assert(forward > 0.65 && forward < 1.02);
     assert(rise > 0.47 && run < 0 && Math.abs(Math.hypot(rise, run) - 1) < 0.0001);
+    for (let arm = 0; arm < 2; arm++) {
+      const offset = BLADES + 4 * car + 2 * arm;
+      const tip = condition[offset + 1];
+      assert(Math.abs(bladeTips[id * 2 + arm] - tip) < 0.00001);
+      const length = (tip - condition[offset]) * 1000;
+      assert(
+        length >= 299 && length <= 526 && Math.abs(length / 25 - Math.round(length / 25)) < 0.0001,
+      );
+      const top = base + (tip + (arm === 0 ? 0.022 : 0.038)) * rise;
+      assert(top > 1.1 && top < [1.335, 1.38, 1.395, 1.391, 1.355, 1.44][id] - 0.042);
+    }
     const hatch = condition.subarray(96 + 4 * car, 100 + 4 * car);
     if ([0, 2, 4].includes(id)) {
       const [sill, back, up, slope] = hatch;

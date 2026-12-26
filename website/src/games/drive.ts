@@ -10,8 +10,10 @@ import {
   beamTile,
   beamView,
   roadNormal,
+  glassView,
   TREADS,
   TYRE_FLOATS,
+  BLADES,
   FRAMES_PER_CAR,
   POSE_STRIDE,
   type V3,
@@ -352,7 +354,7 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(368);
   #models = new Float32Array();
-  #condition = new Float32Array(TREADS + 6 * 4 * TYRE_FLOATS);
+  #condition = new Float32Array(BLADES + 24);
   #roadUp = new Float32Array(6 * 6);
   #seat = 1;
   #limiter = 7600;
@@ -393,7 +395,8 @@ class Painter {
   #wetFor = 0;
   #rearview: Target;
   #cabinDepth: Target;
-  #angle = 0;
+  #glass = new Float32Array(3);
+  #glassMap = new Float32Array(9);
   #bloom: Target[] = [];
   #width = 0;
   #height = 0;
@@ -462,7 +465,7 @@ class Painter {
       5,
     );
     this.#waves = [this.#target(tile, tile, [gl.RGBA16F]), this.#target(tile, tile, [gl.RGBA16F])];
-    this.#droplets = this.#target(1920, 896, [gl.RG8]);
+    this.#droplets = this.#target(1920, 1024, [gl.RG8]);
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
     this.#displays = this.#target(1024, 256, [gl.RGBA8]);
     this.#meter = this.#target(1, 1, [gl.RGBA16F]);
@@ -894,8 +897,8 @@ class Painter {
   }
 
   rain(words: Uint32Array): void {
-    this.#angle = new Float32Array(words.buffer, words.byteOffset, 1)[0] ?? 0;
-    this.loose("drops", words.subarray(1));
+    this.#glass.set(new Float32Array(words.buffer, words.byteOffset, 3));
+    this.loose("drops", words.subarray(3));
   }
 
   lights(words: Uint32Array): void {
@@ -1353,6 +1356,8 @@ class Painter {
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
           gl.uniform4fv(program.at("hatch"), this.#condition, 96 + 4 * car, 4);
+          if (bit === GLAZING)
+            gl.uniform4fv(program.at("blades"), this.#condition, BLADES + 4 * car, 4);
           gl.uniform4fv(program.at("scuffs[0]"), this.#condition, 120 + 24 * car, 24);
         }
       }
@@ -1867,7 +1872,11 @@ class Painter {
     const { at } = this.#pass(null, "show", cockpit + "\n" + show);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     gl.uniform1f(at("seat"), this.#seat);
-    gl.uniform1f(at("wiper"), this.#angle);
+    if (head[28] === 1) {
+      glassView(head, this.#models, this.#condition, this.#seat, this.#glassMap);
+      gl.uniformMatrix3fv(at("panel_view"), false, this.#glassMap);
+      gl.uniform3fv(at("outline"), this.#glass);
+    }
     gl.uniform3fv(at("motion"), head.subarray(36, 39));
     gl.uniform2f(at("out_size"), screenWidth, screenHeight);
     gl.uniform1f(at("shade"), 1);

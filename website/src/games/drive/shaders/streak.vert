@@ -11,6 +11,6 @@ void main(){
   vec2 p=band.xy+vec2(sin(angle),cos(angle))*(band.z+band.w*side);
   mark=vec2(t,side);
   liquid=vec4(band.z,band.w,swipe.zw);
-  vec2 uv=p/vec2(1920,896)+vec2(0.5,0);
+  vec2 uv=p/vec2(1920,1024)+vec2(0.5,0);
   gl_Position=vec4(uv*2.0-1.0,0.0,1.0);
 }

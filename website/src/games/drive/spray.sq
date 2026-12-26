@@ -385,6 +385,14 @@ pub func pane (pose: #[F32]) -> (low: Vec3) -> (high: Vec3): Pane =>
   let bottom = middle + up * low.y + ahead * low.z
   return $Pane { bottom, left, up, ahead, rise, rake: (low.z - high.z) / rise, wide: low.x, narrow: high.x }
 
+// A hit sticks to the panel, independently of the driver's eye or the
+// size of the viewport. The pane slopes towards the cabin as y increases.
+pub func deposit (glass: Pane) -> (point: Vec3) -> (seat: F32): (F32, F32) =>
+  let offset = point - glass.bottom
+  let height = offset.dot glass.up
+  let along = height * sqrt (1.0 + glass.rake * glass.rake)
+  return (offset.dot glass.left * (-1000.0 * seat), along * 1000.0)
+
 // A cloud can graze an edge. Deposit only the fraction inside the glass.
 pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -> (radius: F32): (Vec3, F32) =>
   let a = start - before.bottom
