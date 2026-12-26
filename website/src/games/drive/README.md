@@ -520,6 +520,12 @@ glass. The [broken rim](shaders/impact.frag) distorts the scene until the
 water retracts or the wiper reaches it. The smaller drops thrown off a
 raindrop come from its volume. The transient sheet is a visual approximation.
 
+A moving bead leaves a [rivulet](shaders/stream.frag). Its older sections
+stay where the bead travelled, with separate timestamps at both ends.
+A receding film pinches into stationary pearls before it disappears.
+Near the scuttle the local air pressure is lower. At the same road speed
+a large drop can run down the bottom half and be blown up near the roof.
+
 The rubber sweeps two arcs, gathering water on the leading edges. Each contact
 can leave a short, thinning trail of water and dirt along the blade's
 path until the return stroke wipes it away. The renderer sums the heights
