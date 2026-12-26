@@ -250,6 +250,21 @@ struct PackedF32x4 {
     vloc: u32 = 0,
     depth: u32 = 0,
 }
+struct CheckedPool {
+    unit: u32 = 0,
+    binding: u32 = 0,
+    ty: Ty = 0,
+    slot: u32 = 0,
+    generation: u32 = 0,
+    depth: u32 = 0,
+}
+struct ProvenView {
+    slot: u32 = 0,
+    generation: u32 = 0,
+    start: u32 = 0,
+    length: u32 = 0,
+    depth: u32 = 0,
+}
 let known_closure_host_view: u8 = 4;
 
 // Statically known closure value within the current Wasm function (surviving
@@ -392,6 +407,11 @@ struct Fn {
     checked_grows_len: i64 = 0,
     checked_views: CheckedView[max_checked_views] = [CheckedView {}; max_checked_views],
     checked_views_len: i64 = 0,
+    proven_views: ProvenView[64] = [ProvenView {}; 64],
+    proven_views_len: i64 = 0,
+    checked_pools: CheckedPool[32] = [CheckedPool {}; 32],
+    checked_pools_len: i64 = 0,
+    exported: bool = false,
     // Statically known backing memory of Tag.view locals (by word-0 slot local):
     // 0 = guest memory 0, 1 = host read-only memory 1, 2 = dynamic (check slot == host_ro_view_slot).
     view_mem_locals: u32[64] = [0; 64],
@@ -1232,6 +1252,12 @@ fn popCheckedArrays(f: Fn&, max_depth: u32) {
     while f.checked_sub1_len > 0 && f.checked_sub1[f.checked_sub1_len - 1].depth > max_depth {
         f.checked_sub1_len -= 1;
     }
+    while f.proven_views_len > 0 && f.proven_views[f.proven_views_len - 1].depth > max_depth {
+        f.proven_views_len -= 1;
+    }
+    while f.checked_pools_len > 0 && f.checked_pools[f.checked_pools_len - 1].depth > max_depth {
+        f.checked_pools_len -= 1;
+    }
     while f.packed_f32x4_len > 0 && f.packed_f32x4[f.packed_f32x4_len - 1].depth > max_depth {
         f.packed_f32x4_len -= 1;
     }
@@ -1262,6 +1288,12 @@ fn popCheckedArraysAt(f: Fn&, depth: u32) {
     }
     while f.checked_views_len > 0 && f.checked_views[f.checked_views_len - 1].depth >= depth {
         f.checked_views_len -= 1;
+    }
+    while f.proven_views_len > 0 && f.proven_views[f.proven_views_len - 1].depth >= depth {
+        f.proven_views_len -= 1;
+    }
+    while f.checked_pools_len > 0 && f.checked_pools[f.checked_pools_len - 1].depth >= depth {
+        f.checked_pools_len -= 1;
     }
     while f.checked_elems_len > 0 && f.checked_elems[f.checked_elems_len - 1].depth >= depth {
         f.checked_elems_len -= 1;
@@ -1316,6 +1348,55 @@ fn popCheckedArraysAt(f: Fn&, depth: u32) {
         }
         f.known_mutable_len = mout;
     }
+}
+fn findCheckedPool(f: const Fn&, unit: u32, binding: u32, ty: Ty) -> i64 {
+    var i = f.checked_pools_len;
+    while i > 0 {
+        i -= 1;
+        let e = f.checked_pools[i];
+        if e.unit == unit && e.binding == binding && e.ty == ty { return i; }
+    }
+    return -1;
+}
+fn recordCheckedPool(f: Fn&, unit: u32, binding: u32, ty: Ty, slot: u32, generation: u32) {
+    if findCheckedPool(f, unit, binding, ty) >= 0 || f.checked_pools_len >= 32 { return; }
+    f.checked_pools[f.checked_pools_len] = CheckedPool { unit: unit, binding: binding, ty: ty, slot: slot, generation: generation, depth: f.depth };
+    f.checked_pools_len += 1;
+}
+fn findProvenView(f: const Fn&, slot: u32, generation: u32, start: u32, length: u32) -> i64 {
+    var i = f.proven_views_len;
+    while i > 0 {
+        i -= 1;
+        let e = f.proven_views[i];
+        if e.slot == slot && e.generation == generation && e.start == start && e.length == length { return i; }
+    }
+    return -1;
+}
+fn recordProvenView(f: Fn&, slot: u32, generation: u32, start: u32, length: u32) {
+    if findProvenView(f, slot, generation, start, length) >= 0 || f.proven_views_len >= 64 { return; }
+    f.proven_views[f.proven_views_len] = ProvenView { slot: slot, generation: generation, start: start, length: length, depth: f.depth };
+    f.proven_views_len += 1;
+}
+// Straight-line inlined calls with no early return execute every depth==exit
+// check unconditionally before returning, so those facts dominate the caller.
+fn promoteCheckedFacts(f: Fn&, from_depth: u32) {
+    if from_depth == 0 { return; }
+    let to_depth = from_depth - 1;
+    for i in 0..f.checked_arrays_len { if f.checked_arrays[i].depth == from_depth { f.checked_arrays[i].depth = to_depth; } }
+    for i in 0..f.checked_grows_len { if f.checked_grows[i].depth == from_depth { f.checked_grows[i].depth = to_depth; } }
+    for i in 0..f.checked_views_len { if f.checked_views[i].depth == from_depth { f.checked_views[i].depth = to_depth; } }
+    for i in 0..f.proven_views_len { if f.proven_views[i].depth == from_depth { f.proven_views[i].depth = to_depth; } }
+    for i in 0..f.checked_pools_len { if f.checked_pools[i].depth == from_depth { f.checked_pools[i].depth = to_depth; } }
+    for i in 0..f.checked_field_vals_len { if f.checked_field_vals[i].depth == from_depth { f.checked_field_vals[i].depth = to_depth; } }
+    for i in 0..f.checked_bounds_len { if f.checked_bounds[i].depth == from_depth { f.checked_bounds[i].depth = to_depth; } }
+    for i in 0..f.checked_le_len { if f.checked_le[i].depth == from_depth { f.checked_le[i].depth = to_depth; } }
+    for i in 0..f.checked_ge_const_len { if f.checked_ge_const[i].depth == from_depth { f.checked_ge_const[i].depth = to_depth; } }
+    for i in 0..f.checked_masks_len { if f.checked_masks[i].depth == from_depth { f.checked_masks[i].depth = to_depth; } }
+    for i in 0..f.checked_adds_len { if f.checked_adds[i].depth == from_depth { f.checked_adds[i].depth = to_depth; } }
+    for i in 0..f.checked_simd_len { if f.checked_simd[i].depth == from_depth { f.checked_simd[i].depth = to_depth; } }
+    for i in 0..f.checked_affines_len { if f.checked_affines[i].depth == from_depth { f.checked_affines[i].depth = to_depth; } }
+    for i in 0..f.checked_sub1_len { if f.checked_sub1[i].depth == from_depth { f.checked_sub1[i].depth = to_depth; } }
+    for i in 0..f.known_mutable_len { if f.known_mutable[i].depth == from_depth { f.known_mutable[i].depth = to_depth; } }
 }
 fn findKnownClosure(f: const Fn&, fn_local: u32, env_local: u32) -> i64 {
     var i = f.known_closures_len;
@@ -1846,6 +1927,17 @@ fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val) {
         }
         f.checked_views_len = vout;
     }
+    if f.proven_views_len != 0 {
+        var pout: i64 = 0;
+        for i in 0..f.proven_views_len {
+            let entry = f.proven_views[i];
+            if !(entry.slot == slot && entry.generation == gen) {
+                f.proven_views[pout] = entry;
+                pout += 1;
+            }
+        }
+        f.proven_views_len = pout;
+    }
     if f.checked_elems_len != 0 {
         var eout: i64 = 0;
         for i in 0..f.checked_elems_len {
@@ -1968,6 +2060,7 @@ fn recordCheckedBound(f: Fn&, index: u32, bound: u32) {
 fn invalidateCheckedArrayState(f: Fn&) {
     f.checked_arrays_len = 0;
     f.checked_views_len = 0;
+    f.proven_views_len = 0;
     f.checked_elems_len = 0;
     f.checked_bounds_len = 0;
     f.checked_le_len = 0;

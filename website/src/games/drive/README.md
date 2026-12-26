@@ -5,6 +5,23 @@ a tap on its name. C changes the garage view. Start with Enter, Space, the
 accelerator or the Race button. V lets you watch a demonstration. G or D-pad
 down returns to the garage and ends the current race.
 
+**Drift Cup** starts with six competition builds tuned for close racing.
+Press **B** in the garage, tap the class switch, or press Back on a
+controller to choose **Factory**. Factory keeps the original engine
+outputs and gearing. The first car across the line wins in Factory.
+In Drift Cup the lowest race time after drift credit wins. The position
+shown while driving is your place on the road. Each class keeps separate
+best laps for each car during the session.
+
+For a first slide, turn into a medium bend, tap Space for about a third of a
+second and release. As the rear steps out, point the front wheels back
+towards the direction of travel. Aim for the green band and unwind as the
+car straightens. A shorter tap is often enough with the assists off.
+Try feeding the throttle back in earlier in a front-drive car to pull
+the nose towards the exit. In a rear-drive car, ease off if the tail
+keeps coming round. The steering keys have extra opposite lock during
+unaided slides. H hides the angle scale along with the rest of the overlay.
+
 You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
 the touch pads or a controller. Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
@@ -74,6 +91,8 @@ beat the more powerful BMW through the bends.
 
 ### Drift Cup preparation
 
+The tuned 601 has a replacement 180 km/h dial. Factory keeps the original 120 km/h dial.
+
 The competition builds in [fleet.sq](fleet.sq) are fictional. Each has
 a limited-slip differential, a new final drive and a scaled torque curve.
 Mass, wheelbase, driven axle, individual gear pairs and engine speeds
@@ -94,6 +113,21 @@ The tuning targets roughly nine seconds from idle to 100 km/h on a level,
 dry gravel straight and about 185 km/h in top gear under the same conditions.
 Each car runs the same contact and drivetrain simulation throughout a race.
 Standings have no effect on engine output or tyre grip.
+
+[drift.sq](drift.sq) measures the angle between the nose and the velocity
+of the car. A slide can earn time from 7 to 40 degrees, with the strongest
+reward between 17 and 30. The car must move forward along the bend at
+10 m/s or more. Countersteer, release the handbrake and settle the car
+below 5.5 degrees for 0.23 s to bank it. Turning directly into an opposite
+slide also counts as a catch. Alternating bends within five seconds link
+up to five slides. A spin, impact, excursion off the road or recovery
+loses pending time. Repeating a stretch never earns credit twice.
+
+[timing.sq](timing.sq) records each individual crossing, subtracts banked
+time and ranks the field on corrected time. An unfinished rival can still
+win. Even including pending credit, each second of play adds at most
+0.88 s to the award. The simulation only has to keep running until the
+last threat finishes or its minimum possible time exceeds the player's.
 
 ### Factory
 

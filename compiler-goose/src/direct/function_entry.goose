@@ -3834,12 +3834,18 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     let owner_mark = local(g, f, VT_i32);
     let stack_mark = local(g, f, VT_i32);
     let saved_esc = local(g, f, VT_i32);
+    f.exported = body.exported;
     for parameter, at in body_parameters {
         let pval = g.s.vals[inputs.start + at];
         bindPut(g, f, parameter.binding, pval);
+        recordDomainMask(g, f, pval);
         if at < 32 && ((own_mask >> (at as u32)) & 1) != 0 {
             intmap::put(g.s.map_pool, f.unique_owned, parameter.binding, 1);
-            if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, m.binding(parameter.binding).ty, pval.ty) {
+            let param_core_ty = m.binding(parameter.binding).ty;
+            if !body.exported && !storage::isShared(m.types, param_core_ty) {
+                recordMutable(g, f, pval);
+            }
+            if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
                 intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
             }
         }
@@ -4334,6 +4340,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         let body .= m.body(key.id);
         if !body { return g.fail(m, 0, "instance without a body"); }
         is_exported_body = body.exported;
+        f.exported = body.exported;
         let body_parameters = m.bodyParameters(body);
         let own_mask = m.binding(body.binding).capability_parameters.own;
         for parameter, at in body_parameters {

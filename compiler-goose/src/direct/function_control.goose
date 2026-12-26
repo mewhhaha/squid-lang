@@ -22410,11 +22410,53 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                             range.trusted_view = true;
                             range.view_start = vstart;
                         } else {
-                            var budget: i64 = 256;
-                            let safe = noStorageResizeInFn(g, f, m, info.body, budget, cursor_push);
-                            source_base = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, step, !safe);
-                            if safe && cursor_push != 0 {
-                                source_base = guardStreamView(g, f, id, vslot, source_base, cursor_state);
+                            var src_owner_resized = !selective_resize;
+                            if selective_resize && !body_no_resize {
+                                for ri in 0..resized_len {
+                                    let rv, rok = bindGet(g, f, resized_bindings[ri]);
+                                    if rok && isMutableOwnerTag(tagOf(g, rv.ty)) && w(g, rv, 0) == vslot && w(g, rv, 1) == vgen {
+                                        src_owner_resized = true;
+                                        break;
+                                    }
+                                }
+                                if !src_owner_resized {
+                                    for carry, ci in carries {
+                                        if bindingResizedInLoop(m, id, carry.iteration, resized_bindings, resized_len) {
+                                            let iv = g.s.vals[iteration.start + ci];
+                                            if isMutableOwnerTag(tagOf(g, iv.ty)) && w(g, iv, 0) == vslot && w(g, iv, 1) == vgen {
+                                                src_owner_resized = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if !src_owner_resized && cursor_push == 0 {
+                                let view_base = constLocal(g, f, 0);
+                                lget(g, vlen);
+                                let filled = open(g, f, OP_if_);
+                                let arr_base, arr_len = ensureCheckedArray(g, f, source);
+                                if findProvenView(f, vslot, vgen, vstart, vlen) < 0 {
+                                    checkViewExtent(g, f, vstart, vlen, arr_len, id);
+                                }
+                                lget(g, emitOffsetAddress(g, f, arr_base, vstart, step));
+                                lset(g, view_base);
+                                close(g, f);
+                                recordCheckedView(f, vslot, vgen, vstart, vlen, view_base);
+                                range.slot = vslot;
+                                range.generation = vgen;
+                                range.base = view_base;
+                                range.end_local = vlen;
+                                range.is_view = true;
+                                range.trusted_view = true;
+                                range.view_start = vstart;
+                            } else {
+                                var budget: i64 = 256;
+                                let safe = noStorageResizeInFn(g, f, m, info.body, budget, cursor_push);
+                                source_base = tryHoistViewBase(g, f, vslot, vgen, vstart, vlen, step, !safe);
+                                if safe && cursor_push != 0 {
+                                    source_base = guardStreamView(g, f, id, vslot, source_base, cursor_state);
+                                }
                             }
                         }
                     } else {
@@ -22502,7 +22544,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                                 lget(g, vlen);
                                 let filled = open(g, f, OP_if_);
                                 let arr_base, arr_len = ensureCheckedArray(g, f, val);
-                                checkViewExtent(g, f, vstart, vlen, arr_len, id);
+                                if findProvenView(f, vslot, vgen, vstart, vlen) < 0 {
+                                    checkViewExtent(g, f, vstart, vlen, arr_len, id);
+                                }
                                 lget(g, emitOffsetAddress(g, f, arr_base, vstart, step));
                                 lset(g, view_base);
                                 close(g, f);
