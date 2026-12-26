@@ -134,7 +134,7 @@ fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, 
     if id == 0 { return false; }
     var session = OverlaySession {id,..};
     let ok = open_overlay(session,entry,args) &&
-             check_probes(session,entry,s,probes,issues,messages);
+             check_probes(session,entry,s,w,probes,issues,messages);
     let _ = wait_process(id,2);
     close_process(id);
     return ok;
@@ -247,38 +247,81 @@ fn evidence(p: Probe, before: const BodyCost&, after: const BodyCost&,
     return "BORROWED_ARRAY_COPY";
 }
 
-fn check_probes(session: OverlaySession&, entry: Text, s: Text, probes: const Probe[:],
+// Only combine alternatives in different entries with no other references
+// to their names. An entry called from another body or mentioned in a
+// template gets its own comparison. Each measured body changes at one site.
+fn independent(w: const Word[:], name: Text) -> bool {
+    var count = 0;
+    for t in w {
+        if t.text == name {
+            count++;
+            if count > 1 { return false; }
+        }
+        if (t.tag == tok::template_string || t.tag == tok::string) && find(t.text,name) >= 0 { return false; }
+    }
+    return count == 1;
+}
+
+fn check_probes(session: OverlaySession&, entry: Text, s: Text, w: const Word[:], probes: const Probe[:],
                 issues: Issue[>..]&, messages: u8[>..]&) -> bool {
     var original: u8[>..] = [];
     if !compile_probe(session,entry,s,original) { return false; }
     if original.len == 0 { return true; }
-    for p in probes {
+    var group: Probe[>..] = [];
+    for p,i in probes {
         var before = BodyCost {..};
         if !cost_of(original,p,before) { continue; }
-        // Every comparison changes exactly one site, including functions
-        // with several copies. Require agreement in the loop counters too.
-        let replacement = alternative(p);
-        var alt: u8[>..] = [];
         if p.kind == Pattern.Duplicate {
             if before.loads == 0 { continue; }
-            alt = str(s[..p.hoist],"\n  let squid_lint_cached_value = ",s[p.start..p.end],
-                      "\n  return squid_lint_cached_value ",p.argument," squid_lint_cached_value",s[p.end..]);
         } else if p.kind == Pattern.Scan {
             if before.nested_loads == 0 { continue; }
+        } else if p.kind == Pattern.Count {
+            if before.loops == 0 { continue; }
+        } else if before.allocations == 0 { continue; }
+        let name = p.owner.name;
+        if (i == 0 || probes[i-1].owner.name != name) &&
+           (i+1 == probes.len || probes[i+1].owner.name != name) && independent(w,name) {
+            group.push(p);
+        } else if !compare_entries(session,entry,s,original,probes[i..i+1],issues,messages) { return false; }
+    }
+    if group.len == 0 { return true; }
+    if !compare_entries(session,entry,s,original,group,issues,messages) { return false; }
+    // A type, borrowing or bounds rejection must not mask other sites.
+    if !session.success && group.len > 1 {
+        for i in group.len {
+            if !compare_entries(session,entry,s,original,group[i..i+1],issues,messages) { return false; }
+        }
+    }
+    return true;
+}
+
+fn compare_entries(session: OverlaySession&, entry: Text, s: Text, original: Text, probes: const Probe[:],
+                   issues: Issue[>..]&, messages: u8[>..]&) -> bool {
+    var alt: u8[>..] = [];
+    var from = 0;
+    for p in probes {
+        let start = if p.hoist >= 0 { p.hoist } else { p.start };
+        alt.append(s[from..start]);
+        if p.kind == Pattern.Duplicate {
+            format(alt,"\n  let squid_lint_cached_value = ",s[p.start..p.end],
+                   "\n  return squid_lint_cached_value ",p.argument," squid_lint_cached_value");
+        } else if p.kind == Pattern.Scan {
             var line = p.hoist;
             while line > 0 && s[line-1] != '\n' { line--; }
-            alt = str(s[..p.hoist],"let squid_lint_cached_value = ",s[p.start..p.end],"\n",
-                      s[line..p.start],"squid_lint_cached_value",s[p.end..]);
-        } else {
-            if p.kind == Pattern.Count {
-                if before.loops == 0 { continue; }
-            } else if before.allocations == 0 { continue; }
-            alt = str(s[..p.start],replacement,s[p.end..]);
-        }
-        var changed: u8[>..] = [];
-        if !compile_probe(session,entry,alt,changed) { return false; }
+            format(alt,"let squid_lint_cached_value = ",s[p.start..p.end],"\n",
+                   s[line..p.start],"squid_lint_cached_value");
+        } else { alt.append(alternative(p)); }
+        from = p.end;
+    }
+    alt.append(s[from..]);
+    var changed: u8[>..] = [];
+    if !compile_probe(session,entry,alt,changed) { return false; }
+    if changed.len == 0 { return true; }
+    for p in probes {
+        var before = BodyCost {..};
         var after = BodyCost {..};
-        if !cost_of(changed,p,after) { continue; }
+        if !cost_of(original,p,before) || !cost_of(changed,p,after) { continue; }
+        let replacement = alternative(p);
         var msg: u8[>..] = [];
         let code = evidence(p,before,after,s[p.start..p.end],replacement,msg);
         if code.len == 0 { continue; }

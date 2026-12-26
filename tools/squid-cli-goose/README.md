@@ -454,8 +454,11 @@ An unavailable compiler yields a warning on stderr and leaves ordinary
 diagnostics available.
 
 - Both builds must have a matching typed ABI and a unique named Wasm body.
-  Each experiment changes one site. Several sites in one function can
-  produce independent diagnostics in source order.
+  Each measured body changes at one site. A single overlay may include
+  several entries when each has just one candidate and no references
+  elsewhere in the source. Referenced entries and multiple sites in the
+  same body get separate comparisons. If a grouped alternative fails to
+  compile, the linter retries each site independently.
 - A copy hint requires exactly one fewer `runtime.open_array` or
   `runtime.create` call and one fewer decoded `memory.copy`. The two
   deltas must agree inside loops too. For out-of-line `Array.slice`,

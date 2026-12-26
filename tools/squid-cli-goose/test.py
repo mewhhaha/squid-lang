@@ -925,19 +925,54 @@ io traverse (xs: #[U32]): U32 =>
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             counter = root / "launches"
+            requests = root / "requests"
             proxy = root / "compiler"
-            proxy.write_text('#!/bin/sh\necho "$1" >> "$LAUNCHES"\nexec "$REAL_SQUIDC" "$@"\n')
+            proxy.write_text('#!/bin/sh\necho "$1" >> "$LAUNCHES"\n'
+                             'tee "$REQUESTS" | "$REAL_SQUIDC" "$@"\n')
             proxy.chmod(0o755)
             app = root / "main.sq"
-            app.write_text("io x (xs: #[U32]): U32 => (@copy xs).length + xs.copy.length\n")
+            app.write_text("io x (xs: #[U32]): U32 => (@copy xs).length + xs.copy.length\n"
+                           "io first (xs: #[U32]): U32 => xs.clone.length\n"
+                           "io second (n: U32): U32 => (Array.create n 7u32).length\n")
             clean = root / "clean.sq"
             clean.write_text("io y (xs: #[U32]): U32 => xs.length\n")
             with patch.dict(os.environ, SQUIDC_BIN=str(proxy), REAL_SQUIDC=compiler,
-                            LAUNCHES=str(counter)):
+                            LAUNCHES=str(counter), REQUESTS=str(requests)):
                 self.assertEqual(self.findings(root, "--no-performance"), [])
                 self.assertFalse(counter.exists())
-                self.assertEqual(len(self.findings(root)), 2)
+                self.assertEqual(len(self.findings(root)), 4)
                 self.assertEqual(counter.read_text().splitlines(), ["serve-project"])
+            builds = []
+            with requests.open("rb") as stream:
+                while header := stream.read(8):
+                    meta = json.loads(stream.read(int.from_bytes(header[:4], "little")))
+                    payload = stream.read(int.from_bytes(header[4:], "little"))
+                    if meta["kind"] == "build":
+                        self.assertEqual(meta["revision"], len(builds))
+                        builds.append(payload.decode())
+            src = app.read_text()
+            self.assertEqual(builds, [
+                src, src.replace("@copy xs", "xs"), src.replace("xs.copy", "xs"),
+                src.replace("xs.clone", "xs").replace("(Array.create n 7u32).length", "n"),
+            ])
+
+    def test_group_rejection_retries_each_original_site(self):
+        src = """io before (xs: #[U32]): U32 => xs.clone.length
+io needs_owner (xs: &[U32]): U32 =>
+  let ys: #[U32] = xs.to_array
+  return ys.length
+io after (n: U32): U32 => (Array.create n 7u32).length
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            cli("check", path)
+            results = self.findings(path)
+            self.assertEqual([(d["line"], d["code"]) for d in results],
+                             [(1, "BORROWED_ARRAY_COPY"), (5, "ARRAY_FILL_SIZE")])
+            # Replacing the middle expression really does fail to type-check.
+            path.write_text(src.replace("xs.to_array", "xs"))
+            cli("check", path, status=1)
 
     def test_simplify_keeps_allocations_and_rechecks_scalars(self):
         src = """io value (xs: #[U32]): U32 =>
