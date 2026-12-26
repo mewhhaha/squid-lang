@@ -111,6 +111,7 @@ type State is data = $State {
   lap_began: F32,
   race_time: F32,
   overlay: Bool,
+  turn_key: F32,
   best: F32,
   last: F32,
   result: U32,
@@ -136,7 +137,7 @@ func begin (seed: U32): State =>
     sound: sound.tune (), screen: rain.empty seed,
     mode: $Title,
     since: 0.0, time: 0.0, frame: 0,
-    lap: 0, lap_began: 0.0, race_time: 0.0, overlay: true, best: 0.0, last: 0.0, result: 0,
+    lap: 0, lap_began: 0.0, race_time: 0.0, overlay: true, turn_key: 0.0, best: 0.0, last: 0.0, result: 0,
     camera: 1,
     eye: $Eye { place: vec 0.0 20.0 0.0, to: vec 0.0 20.0 1.0, lens: 0.5, cut: true },
     arm: vec 0.0 0.0 1.0,
@@ -284,6 +285,7 @@ func line_up (state: own State): State =>
   state.lap := 0
   state.lap_began := 0.0
   state.race_time := 0.0
+  state.turn_key := 0.0
   state.last := 0.0
   state.since := 0.0
   return state
@@ -486,16 +488,26 @@ const key_start: U32 = 64
 const key_reset: U32 = 128
 const key_overlay: U32 = 256
 
-func hands_of (told: Told) -> (car: motion.Car): motion.Hands =>
-  let speed = car.speed
+// Keys and touch buttons are on/off. A tap should allow a small
+// correction before the rack reaches its limit. Release or reverse
+// a little faster. Controller sticks already supply continuous travel.
+func key_turn (told: Told) -> (previous: F32): F32 =>
   let key = (if (told.held & key_left) != 0 then 1.0 else 0.0) - (if (told.held & key_right) != 0 then 1.0 else 0.0)
-  let way = clamp (-1.0) 1.0 (key + told.steer)
-  // At speed a small turn of the wheel is all the tyres can use.
-  let most = min 0.52 (car.chassis.wheelbase * 11.5 / max 60.0 (speed * speed) + 0.105)
+  let rate = if key * previous > 0.0 then 14.0 else 16.0
+  let next = lerp key previous (fade rate told.dt)
+  return if abs next < 0.001 then 0.0 else next
+
+func hands_of (told: Told) -> (key: F32) -> (car: motion.Car): motion.Hands =>
+  let speed = car.speed
+  let angle = car.chassis.wheelbase * 11.5 / max 55.0 (speed * speed)
+  let stick = told.steer * min 0.52 (angle + 0.105)
+  let manual = key * min 0.52 (angle + 0.07)
+  let most = min 0.52 (angle + 0.105)
+  let request = clamp (-most) most (manual + stick)
   let (sy, cy) = sin_cos car.yaw
   let slide = if speed > 6.0 then (car.vx * cy - car.vz * sy) / speed else 0.0
   // A good driver steers into a slide without thinking about it, and so does this.
-  let steer = clamp (-0.56) 0.56 (way * most + clamp (-0.35) 0.35 (slide * 0.75) - car.yawing * 0.02)
+  let steer = clamp (-0.56) 0.56 (request + clamp (-0.35) 0.35 (slide * 0.75) - car.yawing * 0.02)
   return $motion.Hands {
     steer,
     gas: clamp 0.0 1.0 ((if (told.held & key_gas) != 0 then 1.0 else 0.0) + told.gas),
@@ -535,13 +547,14 @@ func race (state: own State) -> (told: Told): State =>
     state.lap_began := state.time
   let waiting = state.mode == $Lights
   let mine = state.mode == $Racing
+  state.turn_key := if mine then key_turn told self else 0.0
   let cars = @copy state.cars
   for i in 0..cars.length:
     let car = cars[i]
     if waiting:
       cars[i] := motion.drive state.road car idle dt
     else if i == 0 and mine:
-      cars[i] := motion.drive state.road car (hands_of told car) dt
+      cars[i] := motion.drive state.road car (hands_of told state.turn_key car) dt
     else:
       cars[i] := motion.follow state.road state.cars i car dt
   for i in 0..cars.length:
@@ -559,6 +572,7 @@ func race (state: own State) -> (told: Told): State =>
     set.soil_left := cars[0].soil_left
     set.soil_right := cars[0].soil_right
     cars[0] := set
+    state.turn_key := 0.0
     for j in 0u32..4u32:
       if j < state.tracks.length:
         state.tracks[j] := 0xffffffff

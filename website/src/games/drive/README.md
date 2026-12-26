@@ -35,6 +35,9 @@ a driver to the kerb mass. Final drives, rolling radii and weights represent
 one setup per car. Centre of gravity, axle split, suspension, grip, drag,
 clutch and differential behaviour are estimates. The rally equipment, tyre
 choice, shift scheduling, brake and steering assists are game settings.
+Keyboard and touch steering build up over a short press. They recentre
+on release and use a smaller maximum steering angle at speed. The stick
+accepts a continuous position. Neither control reads the racing line.
 The steering animation compresses the travel near full lock.
 [crew.sq](crew.sq) builds a helmeted driver and animated steering assembly
 for each exterior. [driver.sq](driver.sq) makes the cockpit sleeves, palms

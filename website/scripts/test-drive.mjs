@@ -178,7 +178,15 @@ function frame(held = 0, pressed = 0, economy = false) {
   assert(audio.every((v) => Math.abs(v) < 1));
   stereo ||= audio[0] !== audio[1];
   rumble = Math.max(rumble, head[32], head[33]);
-  return { cockpit: head[28], speed: head[31], lights: head[39], models, condition, overlay };
+  return {
+    turn: head[29],
+    cockpit: head[28],
+    speed: head[31],
+    lights: head[39],
+    models,
+    condition,
+    overlay,
+  };
 }
 
 assert.equal(frame(0, 64).cockpit, 1);
@@ -227,6 +235,16 @@ const visible = frame(0, 256);
 for (const kind of [2, 3, 4, 5, 6]) {
   assert(visible.overlay.some((v, i) => i % 16 === 12 && v === kind));
 }
+// With the car at rest a key should build up to full lock, then
+// return to centre without overshooting or needing an opposite tap.
+const tapped = frame(1).turn;
+const held = Array.from({ length: 16 }, () => frame(1).turn);
+assert(tapped > 0 && tapped < 0.1);
+assert(held[15] > 0.46 && held[15] <= 0.52);
+assert(held.every((v, i) => i === 0 || v >= held[i - 1]));
+const released = Array.from({ length: 25 }, () => frame().turn);
+assert(Math.abs(released[24]) < 0.003);
+assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5]));
 assert(tracks > 100);
 console.log(
