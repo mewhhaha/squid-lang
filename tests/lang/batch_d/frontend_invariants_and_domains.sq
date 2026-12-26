@@ -164,6 +164,35 @@ func update_boxed_sized_field (own box) -> (v: U32) =>
   (box.slot, let next) := write_first_owner box.slot v
   return (box, next)
 
+const POOL_WORDS: #[U32] = #[10u32, 20u32, 30u32, 40u32, 50u32, 60u32]
+
+type NestedPools is data = $NestedPools {
+  inner: { a: #[U32], b: #[U32] },
+}
+
+func reset_nested_pools (p: own NestedPools): NestedPools =>
+  p.inner.a := @storage.truncate self 0
+  p.inner.b := @storage.truncate self 0
+  return p
+
+func sum_proven_pool_views (): U32 =>
+  let v1 = &POOL_WORDS[0..3]
+  let v2 = &POOL_WORDS[2..6]
+  let out: #[U32] = #[]
+  for x in v1:
+    out := @storage.push self x
+  for y in v2:
+    out := @storage.push self y
+  let total = 0u32
+  for z in out:
+    total := self + z
+  return total
+
+func bad_truncate_oob (): U32 =>
+  let xs: #[U32] = #[1u32, 2u32]
+  xs := @storage.truncate self 5
+  return xs.length
+
 func test_boxed_sized_helper (v: U32): U32 =>
   let b = $BigBoxedNominal { slot: #[1u32], a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0, i: 0, j: 0, k: 0, l: 0 }
   let f: own BigBoxedNominal -> U32 -> (BigBoxedNominal, U32) = func (own x) -> (n: U32) => update_boxed_sized_field x n
@@ -208,8 +237,12 @@ test "frontend invariants, const lengths, uniqueness fixes, and domain narrowing
   use test.holds "invariant wildcard pattern 1" (match_invariant_wildcard ($Just bc) == 1u32)
   use test.holds "invariant wildcard pattern 2" (match_invariant_pow2_wildcard ($Just p2) == 1u32)
   use test.holds "boxed sized field update" (test_boxed_sized_helper 10u32 == 23u32)
+  let np = reset_nested_pools ($NestedPools { inner: { a: #[1u32, 2u32], b: #[3u32] } })
+  use test.holds "nested own truncate 0" (np.inner.a.length == 0u32 and np.inner.b.length == 0u32)
+  use test.holds "proven pool views and view loop" (sum_proven_pool_views () == 240u32)
 
 test expect_trap "pow2 invariant traps on non-pow2" => bad_pow2 6u32
 test expect_trap "indexed .all invariant traps on OOB ctor" => bad_indexed_ctor 5u32
 test expect_trap "indexed .all invariant traps on OOB element write" => bad_indexed_element_write 99u32
 test expect_trap "const-bounded invariant traps when too short" => bad_bounded_const 2u32
+test expect_trap "truncate past length still traps" => bad_truncate_oob ()

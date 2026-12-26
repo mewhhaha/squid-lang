@@ -6,7 +6,9 @@ namespace ops = squid_check_storage_ops;
 namespace storage = squid_check_storage_types;
 namespace types = squid_check_types;
 namespace err = squid_error;
+namespace iface = squid_reuse_principal_interface;
 import .index_ranges;
+import reuse.principal_interface;
 import .index_histograms;
 import .index_scans;
 import check.core;
@@ -1305,6 +1307,36 @@ fn sameConstU32(m: const Module&, definitions: const u32[:], id: u32) -> u32, bo
     return 0, false;
 }
 
+fn sameConstU32InUnits(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32) -> u32, bool {
+    let v, ok = sameConstU32(m, definitions, id);
+    if ok { return v, true; }
+    let src = origin(m, definitions, id);
+    if src == 0 { return 0, false; }
+    let n = m.node(src);
+    if n.tag == core::Tag.reference && n.ty == types::u32_type {
+        let target = referenceTarget(units, m, m.reference(src));
+        if target.binding != 0 {
+            let defining .= units[target.unit - 1];
+            let symbol = defining.binding(target.binding);
+            if symbol.kind == iface::Kind.global && symbol.capability_parameters.const_u64_valid &&
+                symbol.capability_parameters.const_u64_value <= 0xffffffff {
+                return symbol.capability_parameters.const_u64_value as u32, true;
+            }
+            let body .= defining.body(target.binding);
+            if symbol.kind == iface::Kind.global && body && !body.runtime && !body.is_function {
+                let root = squid_direct_function::scratchReturned(defining, body.root);
+                if root != 0 {
+                    let rn = defining.node(root);
+                    if rn.tag == core::Tag.constant && rn.ty == types::u32_type {
+                        return rn.a, true;
+                    }
+                }
+            }
+        }
+    }
+    return 0, false;
+}
+
 // A write to another top-level field preserves the entire projected
 // value. Do not follow writes into the selected field, even when they
 // preserve its length.
@@ -1959,13 +1991,13 @@ recursive fn matchSmallMultiple(units: const Module[:], m: const Module&, defini
     if n.ty == types::u32_type && (n.tag == core::Tag.scalar || n.tag == core::Tag.associated) {
         let op = scalarOperator(units, m, n);
         if op == core::Op.mul {
-            let cb, kb = sameConstU32(m, definitions, n.b);
+            let cb, kb = sameConstU32InUnits(units, m, definitions, n.b);
             if kb && cb >= 1 && cb <= 64 { return n.a, cb, true; }
-            let ca, ka = sameConstU32(m, definitions, n.a);
+            let ca, ka = sameConstU32InUnits(units, m, definitions, n.a);
             if ka && ca >= 1 && ca <= 64 { return n.b, ca, true; }
         }
         if op == core::Op.shift_left {
-            let k, kk = sameConstU32(m, definitions, n.b);
+            let k, kk = sameConstU32InUnits(units, m, definitions, n.b);
             if kk && k <= 6 { return n.a, (1 as u32) << k, true; }
         }
         if op == core::Op.add {
@@ -2008,10 +2040,10 @@ fn baseDivBoundedBy(units: const Module[:], m: const Module&, definitions: const
         let rop = scalarOperator(units, m, rn);
         var div_val: u32 = 0;
         if rop == core::Op.div {
-            let d, kd = sameConstU32(m, definitions, rn.b);
+            let d, kd = sameConstU32InUnits(units, m, definitions, rn.b);
             if kd && d >= mult { div_val = d; }
         } else if rop == core::Op.shift_right {
-            let k, kk = sameConstU32(m, definitions, rn.b);
+            let k, kk = sameConstU32InUnits(units, m, definitions, rn.b);
             if kk && k < 31 && ((1 as u32) << k) >= mult { div_val = (1 as u32) << k; }
         }
         if div_val == 0 { continue; }
@@ -4245,7 +4277,7 @@ fn sliceAccess(units: const Module[:], m: const Module&, definitions: const u32[
         return Failure {..};
     }
     // Constant count: `count == 0` needs `start <= owner.length`; `count > 0` uses `[start .. start + count)`.
-    let kc, known_c = sameConstU32(m, definitions, count);
+    let kc, known_c = sameConstU32InUnits(units, m, definitions, count);
     if known_c {
         if kc == 0 {
             if isLeOwnerLenTerm(units, m, definitions, owner, owner_binding, start, active) ||
@@ -4625,7 +4657,7 @@ fn wholeBlocks(units: const Module[:], m: const Module&, definitions: const u32[
     if n.ty != types::u32_type || (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) { return false; }
     let op = scalarOperator(units, m, n);
     if op != core::Op.div && op != core::Op.shift_right { return false; }
-    let k, known = sameConstU32(m, definitions, n.b);
+    let k, known = sameConstU32InUnits(units, m, definitions, n.b);
     if !known || (op == core::Op.shift_right && k >= 31) { return false; }
     let divisor = if op == core::Op.div { k } else { (1 as u32) << k };
     return divisor >= width && hasLeOwnerLen(units, m, definitions, owner, n.a, facts);

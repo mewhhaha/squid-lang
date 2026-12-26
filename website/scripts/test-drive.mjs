@@ -767,7 +767,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 30 && cues.every(Number.isFinite));
+  assert(cues.length === 36 && cues.every(Number.isFinite));
+  assert(cues[30] === 0 || cues[30] === 1);
+  assert(Number.isInteger(cues[31]) && cues[31] >= 0);
+  assert(cues[32] >= 0 && cues[33] >= 0);
+  if (!cues[30]) assert.equal(cues[31] + cues[32] + cues[33], 0);
   assert(cues[26] >= 0.85 && cues[26] <= 1.22);
   if (cues[13] === 1 || cues[13] === 0) assert.equal(cues[26], 1);
   assert(Math.abs(cues[21]) <= 1 && (cues[22] === 0 || cues[22] === 1));
@@ -1000,6 +1004,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     elapsed: head[3],
     time: head[15],
     panel: cues[13],
+    cup: cues[30] === 1,
+    bank: cues[32],
+    slides: cues[31],
     manual: cues[16] === 1,
     assisted: cues[20] === 1,
     gear: cues[0],
@@ -1025,7 +1032,19 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
 
 // Six garage buttons. A swap must keep the original livery and
 // dimensions on both cars. Resume and recovery retain the choice.
-assert.equal(frame().choice, 0);
+const initial = frame();
+assert.equal(initial.choice, 0);
+assert(initial.cup);
+const swapClass = 4194304;
+const tuned = frame(0, 131072);
+assert(tuned.cup && tuned.choice === 5);
+assert.equal(frame(0, 64).panel, 1);
+assert(frame(0, swapClass).cup, "class is fixed on the grid");
+assert.equal(frame(0, 1024).panel, 0);
+assert(!frame(0, 0, false, 1126, 581).cup, "tap for Factory");
+assert(!frame(0, 4096).cup, "keep Factory on car change");
+assert(frame(0, swapClass).cup, "B for Drift Cup");
+assert(!frame(0, swapClass).cup, "B for Factory");
 // Picks share the garage coordinates with the game. Driving assists and
 // the shift mode are independent and survive a change of car.
 const assists = 2097152;
