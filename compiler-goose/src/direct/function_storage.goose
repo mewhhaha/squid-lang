@@ -2175,7 +2175,7 @@ fn constLocal(g: Generator&, f: const Fn&, value: u32) -> u32 {
     return made;
 }
 
-fn emitDirectArrayBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u32, proven: bool = false) {
+fn emitDirectArrayBoundsCheck(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, id: u32, proven: bool = false) {
     var skip_bounds = proven || isProvenAccess(f, id);
     let cf, known = constU32(f, index);
     if known && cf.value < da.length {
@@ -2209,7 +2209,7 @@ fn emitDirectArrayBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index: u32
     }
 }
 
-fn directArrayAddrOffset(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u32, proven: bool = false) -> u32, u32 {
+fn directArrayAddrOffset(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, id: u32, proven: bool = false) -> u32, u32 {
     emitDirectArrayBoundsCheck(g, f, da, index, id, proven);
     if !wasm::memory64Enabled() && da.length <= 65536 && da.length * da.step <= 65536 {
         var const_base: u32 = 0;
@@ -2270,7 +2270,7 @@ fn hasConstantBound(f: const Fn&, index: u32, limit: u32) -> bool {
     return false;
 }
 
-fn emitDirectArraySimdBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index: u32, lane_count: u32, id: u32) {
+fn emitDirectArraySimdBoundsCheck(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, lane_count: u32, id: u32) {
     var skip_bounds = isProvenAccess(f, id);
     if !skip_bounds && da.length >= lane_count {
         let max_idx = da.length - lane_count;
@@ -2334,7 +2334,7 @@ fn emitDirectArraySimdBoundsCheck(g: Generator&, f: Fn&, da: DirectArray, index:
     }
 }
 
-fn directArraySimdAddrOffset(g: Generator&, f: Fn&, da: DirectArray, index: u32, lane_count: u32, id: u32) -> u32, u32 {
+fn directArraySimdAddrOffset(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, lane_count: u32, id: u32) -> u32, u32 {
     emitDirectArraySimdBoundsCheck(g, f, da, index, lane_count, id);
     if !wasm::memory64Enabled() && da.length <= 65536 && da.length * da.step <= 65536 {
         var const_base: u32 = 0;
@@ -2366,7 +2366,7 @@ fn directArraySimdAddrOffset(g: Generator&, f: Fn&, da: DirectArray, index: u32,
 fn emitDirectArraySimdLoad(
     g: Generator&,
     f: Fn&,
-    da: DirectArray,
+    da: emit::DirectArray,
     operation: collections::Op,
     index: u32,
     lane_count: u32,
@@ -2386,7 +2386,7 @@ fn emitDirectArraySimdLoad(
 fn emitDirectArraySimdStore(
     g: Generator&,
     f: Fn&,
-    da: DirectArray,
+    da: emit::DirectArray,
     container: Val,
     operation: collections::Op,
     index: u32,
@@ -2430,7 +2430,7 @@ fn emitDirectArraySimdStore(
     return container, Error.none;
 }
 
-fn emitDirectArrayRead(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u32, proven: bool = false) -> Val, Error {
+fn emitDirectArrayRead(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, id: u32, proven: bool = false) -> Val, Error {
     if !da.scalar_packed {
         let addr, off = directArrayAddrOffset(g, f, da, index, id, proven);
         return readElementAt(g, f, addr, off, da.elem_ty, id);
@@ -2485,7 +2485,7 @@ fn emitDirectArrayRead(g: Generator&, f: Fn&, da: DirectArray, index: u32, id: u
     return rv, Error.none;
 }
 
-fn emitDirectArrayWrite(g: Generator&, f: Fn&, da: DirectArray, index: u32, replacement: Val, id: u32) -> Error {
+fn emitDirectArrayWrite(g: Generator&, f: Fn&, da: emit::DirectArray, index: u32, replacement: Val, id: u32) -> Error {
     if !da.scalar_packed {
         let addr, off = directArrayAddrOffset(g, f, da, index, id);
         return writeElement(g, f, addr, off, replacement, id);

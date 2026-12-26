@@ -12,6 +12,8 @@ import common from "./drive/shaders/common.glsl?raw";
 import down from "./drive/shaders/down.frag?raw";
 import flatFragment from "./drive/shaders/flat.frag?raw";
 import flatVertex from "./drive/shaders/flat.vert?raw";
+import fallVertex from "./drive/shaders/fall.vert?raw";
+import fallFragment from "./drive/shaders/fall.frag?raw";
 import lampVertex from "./drive/shaders/lamp.vert?raw";
 import lampFragment from "./drive/shaders/lamp.frag?raw";
 import light from "./drive/shaders/light.frag?raw";
@@ -1016,6 +1018,7 @@ class Painter {
         () => [0, 1, 2].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
         () => [0, 2, 4].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
+        () => this.#program("fall", fallVertex, fallFragment),
         () => this.#program("light", screen, light),
       );
       this.#skySteps.reverse();
@@ -1738,6 +1741,15 @@ class Painter {
     this.#bind("sharp", first(newer));
     this.#pass(sharp, "blur", blur);
     this.#cover();
+
+    // Each raindrop spans a single exposure. Resolve the world first
+    // so ghosts of the last shower cannot stick to the road in TAA.
+    const fall = this.#program("fall", fallVertex, fallFragment);
+    gl.useProgram(fall.program);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.#weak ? 3840 : 9600);
+    gl.disable(gl.BLEND);
 
     // Bright things glow: halve the picture a few times, and add it up again.
     let from = sharp;
