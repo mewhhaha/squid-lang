@@ -79,7 +79,7 @@ fn disables_prelude(w: const Word[:]) -> bool {
 // helper even when method syntax still resolves to the shipped version.
 fn overrides_builtins(w: const Word[:]) -> bool {
     for t,i in w {
-        if !one_of(t.text,"func const io type") { continue; }
+        if t.tag != tok::kw_func && t.tag != tok::kw_const && t.tag != tok::kw_type && t.text != "io" { continue; }
         let name = at(w,i+1);
         if name == "(" && at(w,i+3) == ")" &&
            one_of(at(w,i+2),"+ - * / % & ^ | << >> == != < > <= >= |>") { return true; }

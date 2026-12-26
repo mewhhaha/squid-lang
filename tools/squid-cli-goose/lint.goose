@@ -36,14 +36,7 @@ fn view_range(row: const Word[:]) -> i64,i64 {
     return row[2].end,row[8].start;
 }
 
-// A bare replacement could bind to a declaration, import, parameter or
-// pattern in the file. Qualified uses such as F64.abs do not bind abs.
-fn can_introduce(w: const Word[:], name: Text) -> bool {
-    for t,i in w {
-        if t.text == name && at(w,i-1) != "." { return false; }
-    }
-    return true;
-}
+struct PreludeName { name: Text, available: bool }
 
 fn referenced(w: const Word[:], name: Text, indent: i64, writes: bool = true) -> bool {
     for t,i in w {
@@ -337,15 +330,31 @@ fn follows_if(w: const Word[:], indent: i64) -> bool {
     return false;
 }
 
-fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = "", standard: bool = true) {
+fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path: Text = "",
+        standard: bool = true, roots: LibraryRoots? = null) {
     let library = library_path(path);
     let prelude = ends_with(path,"/prelude.sq") && library;
     var shipped = if standard { -1 } else { 0 };
     var indexed = -1;
+    // A replacement may bind to a declaration, import, parameter or pattern
+    // anywhere in the file. Check once per helper, even on generated code
+    // with thousands of identical qualified calls.
+    var names: PreludeName[>..] = [];
+    fn can_introduce(name: Text) -> bool {
+        for entry in names { if entry.name == name { return entry.available; } }
+        for t,i in w {
+            if t.text == name && at(w,i-1) != "." {
+                names.push(PreludeName {name,false});
+                return false;
+            }
+        }
+        names.push(PreludeName {name,true});
+        return true;
+    }
     fn emit(start: i64, end: i64, code: Text, msg: Text, hint: bool = false, fix: Text = "") {
         // Resolve project roots lazily, once per file with prelude advice.
         if one_of(code,"PREFER_PRELUDE WHOLE_VIEW RAW_INTRINSIC PREFER_IS_EMPTY REDUNDANT_BOOL") {
-            if shipped < 0 { shipped = shipped_library(path,w) as i64; }
+            if shipped < 0 { shipped = shipped_library(path,w,roots) as i64; }
             if shipped == 0 { return; }
         }
         issues.push(Issue {start,end,code,messages.len,msg.len,hint,fix.len});
@@ -507,14 +516,14 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                     emit(t.start,row[i+2].end,"RAW_INTRINSIC",str("Avoid raw intrinsic `",a,"` in non-library code; use `",b,".at ",c,"`"),false,intrinsic_fix(row,i,i+3,str(b,".at ",c)));
                 }
             }
-            if !prelude && b == "." && !one_of(prev,"func const io .") &&
-               alias_for(w[decl..end-row.len+i],row,i) && can_introduce(w,c) {
+            if !prelude && t.tag == tok::type_identifier && b == "." && !one_of(prev,"func const io .") &&
+               alias_for(w[decl..end-row.len+i],row,i) && can_introduce(c) {
                 emit(t.start,row[i+2].end,"PREFER_PRELUDE",str("Prefer prelude `",c,"` over `",a,".",c,"`"),true,c);
             }
             if !prelude && a == "func" && c == "=>" && i+3 < row.len && (i+4 == row.len || one_of(at(row,i+4),") ] , }")) {
-                if row[i+3].text == b && b != "_" && row[i+1].tag == tok::identifier && can_introduce(w,"identity") {
+                if row[i+3].text == b && b != "_" && row[i+1].tag == tok::identifier && can_introduce("identity") {
                     emit(t.start,row[i+3].end,"PREFER_PRELUDE",str("Prefer prelude `identity` over `func ",b," => ",b,"`"),true,"identity");
-                } else if b == "_" && scalar(row[i+3]) && can_introduce(w,"always") {
+                } else if b == "_" && scalar(row[i+3]) && can_introduce("always") {
                     emit(t.start,row[i+3].end,"PREFER_PRELUDE",str("Prefer prelude `always ",row[i+3].text,"` over `func _ => ",row[i+3].text,"`"),true,str("always ",row[i+3].text));
                 }
             }
@@ -542,7 +551,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                           w[end+3].tag == tok::identifier && w[end+3].text != b &&
                           w[end].indent == t.indent && w[end+5].indent > t.indent &&
                           row_end(w,end+5) == end+11 && (end+11 == w.len || w[end+11].indent <= t.indent) &&
-                          can_introduce(w,"collect") {
+                          can_introduce("collect") {
                     let repl = str(s[t.start..row[row.len-4].end]," collect ",w[end+3].text);
                     emit(t.start,w[end+10].end,"PREFER_PRELUDE",str("Consider prelude `collect` (`",repl,
                          "`) after checking effects and allocation traps"),true);
@@ -573,7 +582,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                    i+7 < row.len && simple(row[i+1]) && simple(row[i+3]) && row[i+5].text == b &&
                    row[i+7].text == row[i+3].text && complete_branch(w,end-row.len+i+8) && !prelude {
                     let helper = if c == "<" { "min" } else { "max" };
-                    if can_introduce(w,helper) {
+                    if can_introduce(helper) {
                         let repl = str(helper," ",b," ",row[i+3].text);
                         emit(t.start,row[i+7].end,"PREFER_PRELUDE",str("Prefer prelude `",helper,"` (`",repl,"`) over manual comparison conditional"),true,repl);
                     }

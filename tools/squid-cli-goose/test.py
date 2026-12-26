@@ -1388,6 +1388,23 @@ io size (xs: #[U32]): U32 => (Array.slice xs 1 5).length
             candidate.write_text(fixed)
             cli("check", candidate)
 
+    def test_repeated_prelude_names_stay_file_local(self):
+        src = "".join(f"func f{i} (n: F32): F32 => F32.sqrt n\n" for i in range(120))
+        late = "func sqrt (n: F32): F32 => n\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested = root / "nested"
+            nested.mkdir()
+            (nested / "squid.json").write_text('{"prelude":"none"}')
+            paths = [root / "a.sq", root / "b.sq", root / "c.sq", nested / "d.sq", root / "e.sq"]
+            for path, text in zip(paths, [src, src + late, "// prelude: none\n" + src, src, src]):
+                path.write_text(text)
+            issues = json.loads(cli("lint", "--json", *paths))
+            self.assertEqual([(Path(d["file"]), d["line"], d["code"]) for d in issues],
+                             [(p, i, "PREFER_PRELUDE") for p in (paths[0], paths[-1]) for i in range(1,121)])
+            self.assertEqual(fix_all(paths[1], src + late), (src + late, 0))
+            self.assertEqual(fix_all(paths[0], src), (src.replace("F32.sqrt", "sqrt"), 120))
+
     def test_explicit_prelude_overrides(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "main.sq"

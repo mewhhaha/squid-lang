@@ -175,9 +175,24 @@ fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:], action: Text 
     }
 }
 
-fn shipped_library(entry: Text, w: const Word[:]) -> bool {
+// One CLI invocation can check many siblings. Keep the last directory's
+// project defaults only, never per-file declarations or editor state.
+struct LibraryRoots { directory: Text = "", standard: bool = false }
+
+fn shipped_library(entry: Text, w: const Word[:], roots: LibraryRoots? = null) -> bool {
     if disables_prelude(w) || overrides_builtins(w) { return false; }
     if entry.len == 0 { return true; }
+    if !roots { return default_library(entry); }
+    let dir = parent(entry);
+    if roots.directory != dir {
+        // The CLI's discovered paths live for the entire visit.
+        roots.directory = dir;
+        roots.standard = default_library(entry);
+    }
+    return roots.standard;
+}
+
+fn default_library(entry: Text) -> bool {
     var args: u8[:][>..] = [];
     // A project may replace the prelude or the entire standard library.
     // Built-in-looking names in such a project need not have their usual meaning.

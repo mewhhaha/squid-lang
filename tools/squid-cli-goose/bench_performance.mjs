@@ -2,6 +2,7 @@
 import { loadGuest } from "../../tests/cli/instance.mjs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 
 const cli = "build/squid";
@@ -136,6 +137,20 @@ for (const [left, right, expected] of [
 const lint = (bin, paths, flags=[]) => () => execFileSync(bin, ["lint", "--json", ...flags, ...paths]);
 const corpus = ["examples","std","tests/lang","tests/std"];
 if (process.argv[2]) {
+  const dir = mkdtempSync("build/lint-alias-");
+  const file = dir + "/calls.sq";
+  try {
+    writeFileSync(file, Array.from({length: 3000}, (_, i) =>
+      `func f${i} (n: F32): F32 => F32.sqrt n\n`).join(""));
+    const before = lint(process.argv[2], [file]), after = lint(cli, [file]);
+    const issues = JSON.parse(after());
+    assert.equal(issues.length, 3000);
+    assert.deepEqual(JSON.parse(before()), issues);
+    compare("baseline / default 3000 qualified calls, ms", before, after, 1, 1);
+  } finally {
+    unlinkSync(file);
+    rmdirSync(dir);
+  }
   for (const paths of [corpus, [fixture], [more], [consumers]]) {
     const baseline = lint(process.argv[2], paths), current = lint(cli, paths);
     const before = JSON.parse(baseline()), after = JSON.parse(current());
