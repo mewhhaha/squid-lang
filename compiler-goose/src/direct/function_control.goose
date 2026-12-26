@@ -3319,6 +3319,14 @@ recursive fn checkDirectArrayUses(
         spark => {
             needs_addr = true;
             let sinfo = m.sparkInfo(id);
+            // A direct array's base lives in the current function. Workers
+            // receive only the captured words and need a real owner handle
+            // to resolve a view, including aliases of the original array.
+            if sinfo.is_parallel {
+                for cap in m.sparkCaptures(id) {
+                    if inDirectSet(b_set, b_len, cap) || findDirectRec(rset, cap) >= 0 { return false; }
+                }
+            }
             if !(checkDirectArrayUses(g, f, m, sinfo.source, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
                 checkDirectArrayUses(g, f, m, sinfo.end, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff) &&
                 checkDirectArrayUses(g, f, m, sinfo.body, b_set, b_len, rset, budget, saw_decl, needs_addr, allow_inline_helpers, inline_depth, seen_targets, seen_len, -2, 0xffffffff)) { return false; }

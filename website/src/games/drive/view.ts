@@ -23,6 +23,7 @@ export function glassView(
   condition: Float32Array,
   seat: number,
   out: Float32Array,
+  basis: Float32Array,
 ) {
   const offset = (axis: number) =>
     head[4 + axis]! -
@@ -40,6 +41,11 @@ export function glassView(
   ];
   const along = axis(condition[74]!, condition[75]!);
   const normal = axis(-condition[75]!, condition[74]!);
+  // Columns rotate the local slope of each water surface into the
+  // world for optical rays. The normal points from the seat to the road.
+  basis.set(across);
+  basis.set(along, 3);
+  basis.set(normal, 6);
   const x = dot(eye, across),
     y = dot(eye, along),
     z = dot(eye, normal);

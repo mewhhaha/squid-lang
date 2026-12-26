@@ -230,7 +230,7 @@ and `--report-alloc` reports a `callback-context` decline.
 
 ### Named visitors
 
-A helper can retain up to 16 contexts when its only specialization is
+A helper can retain up to 24 contexts when its only specialization is
 a known, capture-free named function passed as a whole argument. The
 function must take at least three parameters and own the first. A full
 application can then pass the updated state directly and avoid two or

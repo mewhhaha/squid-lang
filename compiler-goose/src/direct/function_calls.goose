@@ -4366,7 +4366,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         (call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0);
                     if call_spec.constants_len > 0 { limit = 4; }
                     else if !view_only && body_nodes > 1024 { limit = 2; }
-                    else if !reused_inst && smallVisitorContext(g, tm, body, direct, call_spec) { limit = 16; }
+                    else if !reused_inst && smallVisitorContext(g, tm, body, direct, call_spec) { limit = 24; }
                 }
                 if !reused_inst && g.s.parallel_readonly {
                     for ci in 0..(call_spec.constants_len as i64) { useConstU32(constants[ci]); }

@@ -397,6 +397,7 @@ class Painter {
   #cabinDepth: Target;
   #glass = new Float32Array(3);
   #glassMap = new Float32Array(9);
+  #glassBasis = new Float32Array(9);
   #bloom: Target[] = [];
   #width = 0;
   #height = 0;
@@ -1852,8 +1853,8 @@ class Painter {
     gl.disable(gl.BLEND);
 
     if (head[28] === 1) {
-      // The overlapping domes add up before refraction. There's one
-      // continuous surface normal across a pair of merging droplets.
+      // Add the depths of the spherical caps and their wakes to the
+      // film left by the blades before tracing through the water.
       const sheet = this.#droplets;
       gl.bindFramebuffer(gl.FRAMEBUFFER, sheet.frame);
       gl.viewport(0, 0, sheet.width, sheet.height);
@@ -1873,7 +1874,8 @@ class Painter {
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     gl.uniform1f(at("seat"), this.#seat);
     if (head[28] === 1) {
-      glassView(head, this.#models, this.#condition, this.#seat, this.#glassMap);
+      glassView(head, this.#models, this.#condition, this.#seat, this.#glassMap, this.#glassBasis);
+      gl.uniformMatrix3fv(at("panel_basis"), false, this.#glassBasis);
       gl.uniformMatrix3fv(at("panel_view"), false, this.#glassMap);
       gl.uniform3fv(at("outline"), this.#glass);
     }

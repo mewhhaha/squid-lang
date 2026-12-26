@@ -138,8 +138,10 @@ the body and combiner pure. Capture scalars, frozen handles or borrowed
 views. Capturing a mutable array can cause `parallel_mutable_capture`.
 
 ```squid
-io main (): #[U32] =>  // #[0, 1, 4, 9]
-  return @par_spark #[i * i | i <- 0u32..4u32]
+io main (): #[U32] =>  // #[2, 4, 6]
+  let xs = #[1u32, 2, 3]
+  let view = &xs[..]
+  return @par_spark #[x * 2 | x <- view]
 ```
 
 ```squid
@@ -154,9 +156,11 @@ an array of squares. Parallel workers keep partial sums for their chunks.
 
 The execution host decides how to schedule the chunks. On Linux x64,
 `squid run --aot main.sq` also runs these examples with the native runner.
-Test composed operations on your target. Reducing a local view of a
-parallel map result can pass `squid check` and still trap at runtime.
-This also affects v0.25.0.
+
+When you need the index, use
+`@par_spark #[view[i] * 2 | i <- 0u32..view.length]`. In v0.25.0,
+indexing a captured view of a small local array can trap. On that
+release, iterate over the view directly as above.
 
 ## Batches — group independent calls
 

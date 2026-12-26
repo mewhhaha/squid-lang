@@ -496,10 +496,20 @@ neighbouring cells until it stops touching other drops.
 The rubber sweeps two arcs, gathering water on the leading edges. Each contact
 can leave a short, thinning trail of water and dirt along the blade's
 path until the return stroke wipes it away. The renderer sums the heights
-of beads, rivulets and deposits. Their gradient bends the view and picks
-up the colours of bright lamps on the rims of the drops. [view.ts](view.ts)
-maps each viewing ray back onto the pane so the water stays attached as the
-driver moves. Both views show the same three-dimensional arms and blades.
+of beads, rivulets and deposits. [view.ts](view.ts) maps each viewing ray
+onto the pane so the water stays attached as the driver moves.
+
+[The lens](shaders/show.frag) traces light through the flat pane and the
+curved surface of the water using Snell’s law and a refractive index of
+1.333. The parallel faces of the glass cancel out of the angular calculation.
+It blends refraction and internal reflection using the two Fresnel
+coefficients. The forward view supplies the colours of passing lamps.
+The car’s environment map approximates rays leaving the screen and
+reflections back into the cabin. The brighter lower rim includes a spread
+of skylight. Four extra samples around each wet point approximate focusing
+on the road. The lower-cost renderer uses the centre ray alone.
+
+Both views show the same three-dimensional arms and blades.
 Their lengths are chosen for the rally cars in 25 mm steps to clear the
 roof and pillars, with the linkage mirrored on the right-hand-drive Toyota. Each driver speeds up the motor in heavy rain and lets it
 park between strokes in drizzle. The swish follows the signed speed of

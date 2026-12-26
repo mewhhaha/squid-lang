@@ -296,12 +296,7 @@ fn runtime_command(argv: u8[:][:], aot: Aot) -> i32 {
         let value = if positional.len == 2 { positional[1] } else { "" };
         var data: u8[>..] = [];
         if !argument(data,f.param,value) { return fail(str("Expected ",type_name(f.param)," argument"),2); }
-        if aot.enabled {
-            let param = type_name(f.param);
-            var count = 0;
-            if ends_with(param,"]") { count = data.len/width_of(param[2..param.len-1]); }
-            return run_native(aot,wasm,temporary_path(),f.name,param,type_name(f.result),data,count);
-        }
+        if aot.enabled { return run_native(aot,wasm,f,data); }
         call(input,f.name,data);
         result = f.result;
     }
