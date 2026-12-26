@@ -235,6 +235,52 @@ pub func rear_glass (car: Chassis): (Vec3, Vec3) =>
   let high = vec p.narrow (car.height - 0.042) p.roof_z
   return (low, high)
 
+// The steel support splits the spring load across four claw clips.
+// Each clip pinches the thin backing strip, leaving a gap beneath
+// the yokes. Only the rubber lip at z = 0 touches the glass.
+func blade (out: own Shape) -> (slot: F32) -> (mid: F32) -> (half: F32): Shape =>
+  let rail = stuff 0x383c41 0.30 0.42 shape.wiper slot
+  let edge = stuff 0x11151a 0.61 0.0 shape.wiper slot
+  let bolt = stuff 0x8e8984 0.27 0.79 shape.wiper slot
+  let strip = stuff 0x67696b 0.23 0.68 shape.wiper slot
+  let axis = vec 1.0 0.0 0.0
+  let n = vec 0.0 0.0 1.0
+
+  // Spindle, shoulder and nut. The stamped arm is a shallow channel.
+  out := rod self (n * 0.006) (n * 0.024) 0.018 0.013 12 rail
+  out := rod self (n * 0.024) (n * 0.029) 0.013 0.008 12 rail
+  out := rod self (n * 0.029) (n * 0.033) 0.007 0.007 6 bolt
+  out := rod self (n * 0.033) (n * 0.034) 0.007 0.0 6 bolt
+  let start = n * 0.021
+  let hinge = vec 0.004 0.074 0.031
+  let elbow = vec 0.016 (mid - 0.058) 0.035
+  let end = vec 0.0 mid 0.028
+  out := box self ((start + hinge) * 0.5) (axis * 0.0105) ((hinge - start) * 0.5) (n * 0.0058) rail
+  out := beading self (hinge - axis * 0.011) (hinge + axis * 0.011) 0.004 0.004 8 bolt
+  let run = (elbow - hinge) * 0.5
+  for side in #[-1.0,1.0]:
+    let middle = hinge + run + axis * (side * 0.005)
+    out := box self middle (axis * 0.001) run (n * 0.004) rail
+  out := box self (hinge + run + n * 0.0025) (axis * 0.005) run (n * 0.0015) rail
+  out := rod self elbow end 0.0055 0.005 8 rail
+  out := block self end 0.009 0.021 0.006 rail
+  out := beading self (end - axis * 0.009) (end + axis * 0.009) 0.0032 0.0032 8 bolt
+
+  // A thin wiping edge, the profiled rubber above and exposed steel.
+  out := block self (vec 0.0 mid 0.0018) 0.0007 half 0.0018 edge
+  out := block self (vec 0.0 mid 0.0054) 0.0036 half 0.0018 edge
+  out := block self (vec 0.0 mid 0.0080) 0.0050 (half - 0.003) 0.0008 strip
+  out := block self (vec 0.0 mid 0.0103) 0.0034 half 0.0015 edge
+  for way in #[-1.0,1.0]:
+    let joint = vec 0.0 (mid + way * half * 0.49) 0.021
+    out := beading self end joint 0.0045 0.0035 7 rail
+    out := beading self (joint - axis * 0.005) (joint + axis * 0.005) 0.003 0.003 7 strip
+    for toward in #[-1.0,1.0]:
+      let pin = vec 0.0 (joint.y + toward * half * 0.334) 0.012
+      out := rod self joint pin 0.0032 0.0027 6 rail
+      out := block self pin 0.006 0.006 0.005 rail
+    out := block self (vec 0.0 (mid + way * (half - 0.003)) 0.007) 0.005 0.003 0.005 edge
+  return out
 func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
   let p = profile car.id
   let w = car.width * 0.5
@@ -321,29 +367,15 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
   out := beading self (a (-1.0)) (a 1.0) 0.023 0.023 10 seal
   // Coordinates relative to the pivots. solid.vert tips the
   // assemblies onto this car's pane at the current sweep angle.
-  let normal = vec 0.0 0.0 1.0
-  let front = rain.dimensions low high
-  // Slot 0.5 identifies the intermittent motor on a hatch.
-  let slots = if rear_wiper car then #[0.0,1.0,0.5] else #[0.0,1.0]
-  for slot in slots:
-    let rail = stuff 0x41464a 0.27 0.49 shape.wiper slot
-    let edge = stuff 0x0d1113 0.70 0.0 shape.wiper slot
-    let bolt = stuff 0x797771 0.35 0.68 shape.wiper slot
+  let surface = rain.dimensions low high
+  for right in #[false,true]:
+    let rubber = rain.linkage surface right
+    let mid = (rubber.tip + rubber.heel) * 0.0005
+    let blade_half = (rubber.tip - rubber.heel) * 0.0005
+    out := blade self (if right then 1.0 else 0.0) mid blade_half
+  if rear_wiper car:
     let rear = if car.id == fleet.trueno then 0.322 else 0.286
-    let rubber = rain.linkage front (slot > 0.5)
-    let mid = if slot == 0.5 then rear else (rubber.tip + rubber.heel) * 0.0005
-    let blade_half = if slot == 0.5 then mid - 0.079 else (rubber.tip - rubber.heel) * 0.0005
-    let end = vec 0.0 mid 0.019
-    let elbow = vec 0.014 (mid - 0.069) 0.032
-    out := rod self (normal * 0.007) (normal * 0.031) 0.019 0.013 10 rail
-    out := rod self (normal * 0.031) (normal * 0.034) 0.013 0.0 10 bolt
-    out := rod self (normal * 0.024) elbow 0.009 0.006 7 rail
-    out := rod self elbow end 0.006 0.006 7 rail
-    out := block self end 0.010 0.026 0.009 rail
-    out := rod self end (end + normal * 0.011) 0.006 0.0 7 bolt
-    out := block self (vec 0.0 mid 0.006) 0.005 blade_half 0.006 edge
-    for way in #[-1.0,1.0]:
-      out := rod self end (vec 0.0 (mid + way * blade_half * 0.61) 0.011) 0.005 0.003 6 rail
+    out := blade self 0.5 rear (rear - 0.079)
   return out
 
 pub func windows (car: Chassis): Shape => cabin (shape.blank ()) car true
