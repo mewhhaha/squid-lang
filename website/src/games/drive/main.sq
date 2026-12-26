@@ -343,6 +343,15 @@ func poses (cars: #[motion.Car]): #[F32] =>
 
 // --- The eye ---
 
+// An outside camera can swing through the guardrail on a hairpin.
+// Move it in over the verge before a bank fills the frame.
+func clear_rail (road: circuit.Circuit) -> (car: motion.Car) -> (p: Vec3): Vec3 =>
+  let spot = circuit.locate road car.spot.index p.x p.z
+  if abs spot.left <= 4.82:
+    return vec p.x (max p.y (circuit.height road spot + 0.55)) p.z
+  let edge = circuit.place road spot.along (clamp (-4.82) 4.82 spot.left)
+  return vec edge.x (max p.y (edge.y + 1.17)) edge.z
+
 func chase (state: State) -> (dt: F32): (Vec3, Eye) =>
   if state.cars.length < 1:
     return (state.arm, state.eye)
@@ -358,14 +367,15 @@ func chase (state: State) -> (dt: F32): (Vec3, Eye) =>
     return (state.arm, $Eye { place: eye, to: eye + look, lens: 0.55 + speed * 0.0007, cut: state.eye.cut })
   // The arm swings after the way the car goes, not after the way it points.
   let heading = if speed > 4.0 then (vec (car.vx / speed) 0.0 (car.vz / speed)) * 0.62 + (vec t.ahead.x 0.0 t.ahead.z) * 0.38 else vec t.ahead.x 0.0 t.ahead.z
-  let k = 1.0 - fade 5.5 dt
+  // A cut can follow an entire lap in the cockpit, or a recovery.
+  // Never spring from an old direction through the bonnet.
+  let k = if state.eye.cut then 1.0 else 1.0 - fade 5.5 dt
   let arm = (state.arm + (heading - state.arm) * k).normalized
   let far = (if state.camera == 2 then 8.6 else 5.95) + 0.012 * speed + clamp (-0.6) 0.7 (car.push_long * 0.035)
   let high = if state.camera == 2 then 3.06 else 2.03
   let foot = vec car.x car.y car.z
   let place = foot - arm * far + up_by high
-  let floor_y = circuit.height state.road (circuit.locate state.road car.spot.index place.x place.z)
-  let raised = vec place.x (max place.y (floor_y + 0.55)) place.z
+  let raised = clear_rail state.road car place
   let aim = foot + up_by 1.08 + arm * 2.6
   return (arm, $Eye { place: raised, to: aim, lens: 0.50 + 0.0016 * speed, cut: state.eye.cut })
 
@@ -413,7 +423,7 @@ func watch (state: own State): State =>
     let drift = clamp (-1.0) 1.0 (ahead / 60.0)
     let side = if kind == 2 then 1.0 else -1.0
     let eye = foot + t.left * (side * (3.1 + 0.5 * drift)) + t.ahead * (if kind == 2 then 3.6 - 2.2 * drift else -4.2 - drift) + up_by 0.72
-    state.eye.place := eye
+    state.eye.place := clear_rail state.road car eye
     state.eye.to := foot + up_by 0.60 + t.ahead * (if kind == 2 then 0.3 else 0.9)
     state.eye.lens := 0.44
     return state

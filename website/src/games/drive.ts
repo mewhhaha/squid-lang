@@ -1170,9 +1170,11 @@ class Painter {
       this.#sharp,
     ];
     if (!gbuffer || !paint || !open || !lit || !air || !sharp) return;
-    this.#frame++;
     const three = (i: number): V3 => [head[i] ?? 0, head[i + 1] ?? 0, head[i + 2] ?? 0];
     const cut = head[2] === 1 || !this.#before;
+    // Reflections sample the previous colour buffer from frame two
+    // onward. Forget it on lens changes as well as a fresh start.
+    this.#frame = cut ? 1 : this.#frame + 1;
     const eye = three(4);
     const [right, upward, back] = [three(8), three(12), three(16)];
     const high = head[7] ?? 0.5;

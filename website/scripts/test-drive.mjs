@@ -197,6 +197,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
     panel: cues[13],
     intercom: cues[9],
     choice,
+    eye: head.subarray(4, 7),
     turn: head[29],
     cockpit: head[28],
     speed: head[31],
@@ -257,7 +258,18 @@ const pose = (i) => models.subarray(i * 24, i * 24 + 12);
 const alignment = (i) => pose(i)[0] * pose(0)[0] + pose(i)[2] * pose(0)[2];
 assert(Math.abs(alignment(1)) < Math.abs(alignment(2)));
 for (const wheel of [1, 2]) assert.deepEqual(pose(wheel).slice(9), pose(wheel + 4).slice(9));
-for (const mode of [0, 0, 1]) assert.equal(frame(0, 32).cockpit, mode);
+// Switch after turning in the cockpit. The camera must already be
+// looking along the new line of travel on the very first frame.
+let prior = models;
+for (let i = 0; i < 19; i++) prior = frame(1).models;
+const chase = frame(1, 32);
+assert.equal(chase.cockpit, 0);
+const dx = chase.models[9] - chase.eye[0],
+  dz = chase.models[11] - chase.eye[2];
+const vx = chase.models[9] - prior[9],
+  vz = chase.models[11] - prior[11];
+assert((dx * vx + dz * vz) / (Math.hypot(dx, dz) * Math.hypot(vx, vz)) > 0.99);
+for (const mode of [0, 1]) assert.equal(frame(0, 32).cockpit, mode);
 const muddy = frame().condition;
 assert(muddy[1] > 0.025 && muddy[2] > 0.025);
 assert(Math.abs(muddy[1] - muddy[2]) > 0.002);
