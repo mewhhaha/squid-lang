@@ -79,6 +79,7 @@ const wheel_mesh: U32 = 278
 const glass: U32 = 284
 const relief: U32 = 290
 const brake_mesh: U32 = 552
+const small_rim: U32 = 564
 const frames_per_car: U32 = 9
 const cherry: U32 = 271
 const twigs: U32 = 296
@@ -243,7 +244,8 @@ func load (state: own State): (State, #[U32]) =>
     for i in 0..fleet.count:
       let type_of_car = fleet.spec i
       out := send_shape self (shell + i) (body.car type_of_car)
-      out := send_shape self (wheel_mesh + i) (body.wheel type_of_car)
+      out := send_shape self (wheel_mesh + i) (wheels.wheel type_of_car)
+      out := send_shape self (small_rim + i) (wheels.rolling type_of_car)
       out := send_shape self (glass + i) (body.windows type_of_car)
       out := send_shape self (relief + i) (body.silhouette type_of_car)
       out := send_shape self (brake_mesh + 2 * i) (wheels.hardware i true)
@@ -985,11 +987,17 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
       out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
     if not inside_it and not distant:
       out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
+      // Projected size in a 720-line view. A long lens on a trackside
+      // camera keeps the close detail for longer than a wide chase view.
+      let radius = 360.0 * car.chassis.radius / max 0.01 (far * view.high)
+      let close = radius >= (if economy then 23.0 else 14.0)
+      let rim = if close then wheel_mesh else small_rim
       for n in 0u32..4u32:
-        out := draw self solid (wheel_mesh + car.chassis.id) no_herd (first + 1 + n) shows 0 0 0.0
-      for n in 0u32..4u32:
-        let brake_id = brake_mesh + 2 * car.chassis.id + n / 2
-        out := draw self solid brake_id no_herd (first + 5 + n) shows 0 0 0.0
+        out := draw self solid (rim + car.chassis.id) no_herd (first + 1 + n) shows 0 0 0.0
+      if close:
+        for n in 0u32..4u32:
+          let brake_id = brake_mesh + 2 * car.chassis.id + n / 2
+          out := draw self solid brake_id no_herd (first + 5 + n) shows 0 0 0.0
   out := draw self solid stands no_herd no_model (seen | mid_shadow | far_shadow | mirrored | headlight) 0 0 0.0
   let cover: #[U32] = #[]
   for i in 0..state.road.count / stretch:

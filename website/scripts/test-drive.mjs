@@ -99,12 +99,52 @@ const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.ur
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);
 const fleet = Array.from({ length: 24 }, (_, i) => 272 + i);
 const summits = Array.from({ length: 12 }, (_, i) => 520 + i);
+// Trace the face at the centre radius of its vents. A second check in
+// each sector catches extra openings away from the nominal centreline,
+// including gaps where two neighbouring sectors should meet.
+function rimVents(id, points, indices) {
+  const count = [8, 14, 16, 4, 12, 4][id];
+  const radius = [0.114, 0.122, 0.13, 0.104, 0.113, 0.122][id];
+  const clear = (angle) => {
+    const y = Math.cos(angle) * radius,
+      z = Math.sin(angle) * radius;
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = 8 * indices[i],
+        b = 8 * indices[i + 1],
+        c = 8 * indices[i + 2];
+      const ay = points[a + 1],
+        az = points[a + 2];
+      const by = points[b + 1] - ay,
+        bz = points[b + 2] - az;
+      const cy = points[c + 1] - ay,
+        cz = points[c + 2] - az;
+      const d = by * cz - bz * cy;
+      if (Math.abs(d) < 1e-12) continue;
+      const u = ((y - ay) * cz - (z - az) * cy) / d;
+      const v = ((z - az) * by - (y - ay) * bz) / d;
+      if (u < -1e-5 || v < -1e-5 || u + v > 1 + 1e-5) continue;
+      if (points[a] * (1 - u - v) + points[b] * u + points[c] * v > 0.025) return false;
+    }
+    return true;
+  };
+  let air = clear(0),
+    openings = 0;
+  assert(air);
+  for (let n = 1; n <= count * 24; n++) {
+    const gap = clear((2 * Math.PI * n) / (count * 24));
+    if (gap && !air) openings++;
+    if (n % 12 === 0) assert.equal(gap, n % 24 === 0);
+    air = gap;
+  }
+  assert.equal(openings, count);
+}
+
 const ridge = new Map();
 const meshes = new Set([
   ...summits,
   ...Array.from({ length: 12 }, (_, i) => 540 + i),
   256,
-  ...Array.from({ length: 12 }, (_, i) => 552 + i),
+  ...Array.from({ length: 18 }, (_, i) => 552 + i),
   260,
   261,
   262,
@@ -217,6 +257,12 @@ for (let batch = 0; batch < 64; batch++) {
         if (words[i + 2] >= 546 && words[i + 2] <= 551) {
           assert(kinds.has(7));
           assert([...kinds].every((kind) => kind < 8));
+        }
+        const name = words[i + 2];
+        if ((name >= 278 && name < 284) || (name >= 564 && name < 570)) {
+          const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
+          rimVents(name - (name < 284 ? 278 : 564), points, indices);
+          if (name >= 564) assert(indices.length / 3 < 800);
         }
         if (words[i + 2] >= 552 && words[i + 2] < 564) {
           // Axles listed front, rear in fleet order. Check actual geometry
@@ -365,6 +411,12 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               crown = true;
             }
             if (mesh >= 272 && mesh < 284) assert.equal(passes, 1);
+            if (mesh >= 564 && mesh < 570) {
+              const model = reply[i + 5 + j];
+              const wheel = model % FRAMES_PER_CAR;
+              assert(wheel >= 1 && wheel <= 4);
+              assert.equal(mesh - 564, skins.get(Math.floor(model / FRAMES_PER_CAR)));
+            }
             if (mesh >= 552 && mesh < 564) {
               const model = reply[i + 5 + j];
               const wheel = (model % FRAMES_PER_CAR) - 5;

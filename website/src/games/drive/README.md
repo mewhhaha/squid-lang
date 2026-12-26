@@ -157,6 +157,15 @@ these disc diameters and drum bores, in millimetres.
 | [205 A-5213 pp. 8–9](https://historicdb.fia.com/car/peugeot-205-gti-0)                      |   247 disc |   180 drum |
 | 601, VEB Sachsenring _Reparaturhandbuch Trabant 601_, 12th edition p. 10                    |   200 drum |   200 drum |
 
+Every car has a different wheel face. The models interpret the optional
+14-inch alloy in the [GT Apex equipment list](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=30),
+the BMW's recessed alloy, pressed steel on the Golf and Escort, the
+[205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
+and the 601's raised hubcap. The Escort and Trabant use 13-inch rims.
+Each vent opens through the metal. Below a projected radius of 14 pixels
+in a 720-line view (23 on the cheaper path), a second rotating mesh
+keeps those holes but leaves out the valve, nuts and separate brakes.
+
 The caliper shapes and clearance around the hub are estimates. Braking
 uses the tyre solver and a shared nominal brake bias.
 

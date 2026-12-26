@@ -7,7 +7,7 @@ import * as fleet from "./fleet"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
 import * as crew from "./crew"
-import { Shape, Stuff, beading, block, box, corner, quad, rod, rounded, stuff, tapered, turned, weave } from "./shape"
+import { Shape, Stuff, beading, block, box, corner, quad, rod, rounded, stuff, tapered, weave } from "./shape"
 
 const skin = stuff 0xffffff 0.30 0.0 shape.paint 1.0
 const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
@@ -778,35 +778,6 @@ pub func car (car: Chassis): Shape =>
   out := rear self car p
   out := front self car p
   return crew.build out car
-
-// The hub is at the origin and the outside face looks along +x.
-pub func wheel (car: Chassis): Shape =>
-  let w = car.tyre * 0.5
-  let r = car.radius
-  let edge = if car.id == fleet.escort or car.id == fleet.trabant then 0.165 else 0.178
-  let out = turned (shape.blank ()) #[
-    0.02 - w, edge, 0.0 - w, edge + 0.024, -0.003 - w, r - 0.046, 0.011 - w, r - 0.009,
-    0.025 - w, r - 0.002, 0.0, r, w - 0.025, r - 0.002, w - 0.011, r - 0.009,
-    w + 0.003, r - 0.046, w, edge + 0.024, w - 0.01, edge,
-  ] 40 tyre
-  let hub = w - 0.016
-  out := turned self #[hub, edge + 0.008, w, edge, w - 0.003, edge - 0.006, 0.04 - w, edge - 0.018] 40 steel
-  out := turned self #[0.04 - w, edge - 0.018, 0.04 - w, 0.0] 32 dark
-  if car.id == fleet.trabant:
-    return turned out #[hub, edge, w, 0.111, w + 0.014, 0.100, w + 0.031, 0.072, w + 0.038, 0.0] 28 steel
-  let finish = if car.id == fleet.trueno then gun else if car.id == fleet.escort then trim else steel
-  let rim = if car.id == fleet.bmw then 14u32 else if car.id == fleet.peugeot then 6u32 else 8u32
-  out := turned self #[0.0, 0.059, hub, 0.057, hub + 0.004, 0.029, hub, 0.0] 20 finish
-  for i in 0..rim:
-    let (s,c) = sin_cos (U32.to_f32 i * 6.2831853 / U32.to_f32 rim)
-    let n = vec 0.0 c s
-    let spoke = n * (edge * 0.60) + vec (hub - 0.014) 0.0 0.0
-    out := box self spoke (vec 0.012 0.0 0.0) (n * (edge * 0.38)) (vec 0.0 (0.0 - s) c * (if rim > 10 then 0.009 else 0.016)) finish
-  for i in 0u32..4u32:
-    let (s,c) = sin_cos (U32.to_f32 i * 1.5707963)
-    let lug = vec hub (0.041 * c) (0.041 * s)
-    out := rod self lug (lug + vec 0.011 0.0 0.0) 0.008 0.006 6 steel
-  return out
 
 // Low-cost closed shell for distant cars, depth and reflections. Keep
 // its exact profile, lights and tyre placement. The viewer never sees

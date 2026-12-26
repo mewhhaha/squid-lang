@@ -1,10 +1,12 @@
 // Wheel coordinates in metres. The hub is at the origin and +x
 // faces outwards. A second frame follows the steering knuckle without
 // the rim's rotation, so the caliper stays fixed behind the spokes.
+import { Vec3 } from "std/vector"
 import * as fleet from "./fleet"
+import { Chassis } from "./fleet"
 import { vec } from "./bits"
 import * as shape from "./shape"
-import { Shape, box, rod, stuff, turned } from "./shape"
+import { Shape, Stuff, box, rod, stuff, turned, corner, weave } from "./shape"
 
 const iron = stuff 0x45423b 0.53 0.73 shape.plain 0.66
 const dark = stuff 0x18181a 0.76 0.18 shape.plain 0.33
@@ -84,4 +86,246 @@ pub func hardware (id: U32) -> (front: Bool): Shape =>
       let bolt = middle + axial * (face + 0.016)
       out := rod self bolt (bolt + axial * 0.004) 0.006 0.005 6 clip
       out := rod self (bolt + axial * 0.004) (bolt + axial * 0.0044) 0.005 0.0 6 clip
+  return out
+
+const full: F32 = 6.2831853
+const tyre = stuff 0x101112 0.75 0.0 shape.rubber 0.0
+const satin = stuff 0xcacbc6 0.30 0.57 shape.plain 0.94
+const cut = stuff 0xd7d4ca 0.19 0.90 shape.plain 0.97
+const recess = stuff 0x3e4041 0.42 0.57 shape.plain 0.62
+const gun = stuff 0x55595b 0.34 0.54 shape.plain 0.91
+const pearl = stuff 0xe2dfd1 0.27 0.21 shape.plain 0.96
+const carbon = stuff 0x1c1c1b 0.50 0.12 shape.plain 0.88
+const axle: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+
+// One vent in each sector of the wheel dish. The profile runs from
+// inner at the boss to outer on the barrel. Flare widens the mouth
+// towards the tyre and square flattens the four sides of the opening.
+type Face is data = $Face {
+  count: U32, inner: F32, outer: F32, boss: F32, lip: F32,
+  centre: F32, high: F32, wide: F32, flare: F32, square: F32,
+  crown: F32, paint: Stuff, wall: Stuff,
+}
+
+func profile (id: U32): Face => case id of
+  // E30. Short recessed slots around a wide central dish.
+  1 => $Face {
+    count: 14, inner: 0.078, outer: 0.152, boss: 0.056, lip: 0.063,
+    centre: 0.122, high: 0.019, wide: 0.012, flare: 0.07, square: 0.42,
+    crown: 0.009, paint: satin, wall: recess,
+  }
+  // Golf. Pressed steel, deep outer channel and a black centre cover.
+  2 => $Face {
+    count: 16, inner: 0.084, outer: 0.153, boss: 0.059, lip: 0.045,
+    centre: 0.130, high: 0.0105, wide: 0.015, flare: 0.0, square: 0.16,
+    crown: 0.012, paint: gun, wall: dark,
+  }
+  // Escort. The dark quadrants lie under the four bright pressings.
+  3 => $Face {
+    count: 4, inner: 0.070, outer: 0.140, boss: 0.059, lip: 0.046,
+    centre: 0.104, high: 0.018, wide: 0.044, flare: 0.19, square: 0.41,
+    crown: 0.001, paint: carbon, wall: dark,
+  }
+  // The twelve round holes of the 1.6 GTI's 14 inch pepperpot.
+  4 => $Face {
+    count: 12, inner: 0.075, outer: 0.151, boss: 0.052, lip: 0.064,
+    centre: 0.113, high: 0.0188, wide: 0.0188, flare: 0.0, square: 0.0,
+    crown: 0.003, paint: satin, wall: gun,
+  }
+  // 601. Four deep vents around a raised, spun hubcap.
+  5 => $Face {
+    count: 4, inner: 0.106, outer: 0.138, boss: 0.047, lip: 0.036,
+    centre: 0.122, high: 0.007, wide: 0.041, flare: 0.0, square: 0.31,
+    crown: 0.005, paint: pearl, wall: recess,
+  }
+  // Early GT Apex, optional polished 5.5 JJ × 14 alloy.
+  _ => $Face {
+    count: 8, inner: 0.077, outer: 0.151, boss: 0.052, lip: 0.068,
+    centre: 0.114, high: 0.026, wide: 0.026, flare: 0.14, square: 0.54,
+    crown: 0.003, paint: satin, wall: gun,
+  }
+
+func dish (p: Face) -> (r: F32): (F32, F32) =>
+  let t = (r - p.inner) / (p.outer - p.inner)
+  let depth = lerp p.boss p.lip t + 4.0 * p.crown * t * (1.0 - t)
+  let slope = (p.lip - p.boss + 4.0 * p.crown * (1.0 - 2.0 * t)) / (p.outer - p.inner)
+  return (depth, slope)
+
+// Join a hole to the boundary of its sector, then roll the cut edge
+// into the deep, darker bore. Adjacent sectors share the same seam.
+// Circular holes are constructed in a Cartesian plane, so their two
+// ends are equally wide even on quite steeply dished wheels.
+func centre_web (out: own Shape) -> (p: Face) -> (simple: Bool): Shape =>
+  let steps = if simple then 8u32 else 16u32
+  let arc = 0.5 * full / U32.to_f32 p.count
+  for k in 0..p.count:
+    let angle = 2.0 * arc * U32.to_f32 k
+    let (s,c) = sin_cos angle
+    let radial = vec 0.0 c s
+    let along = vec 0.0 (0.0 - s) c
+    let start = out.count
+    for i in 0..steps + 1:
+      let t = U32.to_f32 i * (if simple then 2.0 else 1.0)
+      let x = if t < 2.0 or t >= 14.0 then 1.0 else if t <= 6.0 then (4.0 - t) * 0.5 else if t <= 10.0 then -1.0 else (t - 12.0) * 0.5
+      let y = if t < 2.0 then t * 0.5 else if t <= 6.0 then 1.0 else if t <= 10.0 then (8.0 - t) * 0.5 else if t <= 14.0 then -1.0 else (t - 16.0) * 0.5
+      let (sn,cn) = sin_cos (angle + y * arc)
+      let direction = vec 0.0 cn sn
+      let r = lerp p.inner p.outer (0.5 + 0.5 * x)
+      let (height, gradient) = dish p r
+      out := corner self (direction * r + axle * height) (axle - direction * gradient) x y p.paint
+
+      let (si,co) = sin_cos (t * full / 16.0)
+      let amount = lerp 1.0 (1.0 / max (abs si) (abs co)) p.square
+      let stretch = p.wide * (1.0 + p.flare * co)
+      let curve = radial * (co * p.high) + along * (si * stretch)
+      let plane = radial * p.centre + curve * amount
+      let radius = sqrt (plane.dot plane)
+      let (face, slope) = dish p radius
+      let rim = plane + axle * face
+      let normal = axle - plane * (slope / radius)
+      let toward = (radial * (0.0 - co * stretch) - along * (si * p.high)).normalized
+      let edge = rim - toward * 0.0031
+      let lip = rim - axle * 0.0038
+      if simple:
+        out := corner self rim normal co si p.paint
+      else:
+        out := corner self edge normal co si p.paint
+        out := corner self edge (normal + toward * 0.27) co si p.paint
+        out := corner self lip (normal * 0.26 + toward) co si p.paint
+        out := corner self lip toward co si p.wall
+        out := corner self (lip - axle * 0.012) toward co si p.wall
+    if simple:
+      out := weave self start (steps + 1) 2 true
+    else:
+      // Each strip keeps its own normals on either side of the rolled lip.
+      for i in 0u32..16u32:
+        for j in 0u32..3u32:
+          let a = start + i * 6 + j * 2
+          out := shape.triangle self a (a + 6) (a + 1)
+          out := shape.triangle self (a + 1) (a + 6) (a + 7)
+  return out
+
+// A deep socket, the washer and the six flats of the nut. A short
+// turned boss covers the bearing in the centre of the hub.
+func fasteners (out: own Shape) -> (p: Face) -> (car: Chassis): Shape =>
+  let pitch = if car.id == fleet.trueno then 0.1143 else if car.id == fleet.peugeot or car.id == fleet.escort then 0.108 else 0.100
+  let base = p.boss + 0.002
+  let small = car.id == fleet.golf
+  let cover = if small then carbon else p.paint
+  let offset = if car.id == fleet.escort then 0.0 else 0.78539816
+  out := turned self #[
+    0.026, 0.0, 0.026, p.inner - 0.004, p.boss, p.inner,
+    base, p.inner - 0.004, base, 0.0,
+  ] 32 cover
+  for i in 0u32..4u32:
+    let (s,c) = sin_cos (offset + U32.to_f32 i * 1.57079633)
+    let bolt = vec (base + 0.001) (0.5 * pitch * c) (0.5 * pitch * s)
+    let flat = bolt + axle * 0.0065
+    out := rod self (bolt - axle * 0.001) (bolt + axle * 0.001) 0.017 0.0135 12 gun
+    out := rod self (bolt + axle * 0.001) bolt 0.0135 0.009 12 dark
+    out := rod self bolt flat 0.0105 0.0105 6 clip
+    out := rod self flat (flat + axle * 0.0026) 0.0105 0.008 6 cut
+    out := rod self (flat + axle * 0.0026) (flat + axle * 0.0029) 0.008 0.0 6 gun
+  let cap = if car.id == fleet.peugeot then pearl else carbon
+  out := turned self #[base,0.034,base + 0.007,0.033,base + 0.009,0.030] 20 clip
+  out := turned self #[base + 0.009,0.030,base + 0.012,0.028,base + 0.013,0.0] 20 cap
+  if car.id == fleet.trueno:
+    for side in #[-1.0,1.0]:
+      out := box self (vec (base + 0.0131) (side * 0.003) 0.0) (axle * 0.0007) (vec 0.0 0.0013 0.0) (vec 0.0 0.0 0.018) satin
+  return out
+
+// Pressed bright arms over the Escort's recessed black quarters.
+func rostyle (out: own Shape): Shape =>
+  for k in 0u32..4u32:
+    let (s,c) = sin_cos (U32.to_f32 k * 1.57079633 + 0.78539816)
+    let n = vec 0.0 c s
+    let across = vec 0.0 (0.0 - s) c
+    let start = out.count
+    for j in 0u32..5u32:
+      let t = U32.to_f32 j * 0.25
+      let width = lerp 0.023 0.031 t
+      let rise = 0.011 * sin (3.14159265 * t)
+      let seat = vec (lerp 0.060 0.051 t) 0.0 0.0 + n * lerp 0.053 0.145 t
+      let face = seat + axle * (0.005 + rise)
+      let bevel = across * (width - 0.008)
+      out := corner self (seat - across * width - axle * 0.008) (axle - across * 2.0) t 0.0 gun
+      out := corner self (face - bevel) (axle - across * 0.35) t 0.3 satin
+      out := corner self (face + bevel) (axle + across * 0.35) t 0.7 satin
+      out := corner self (seat + across * width - axle * 0.008) (axle + across * 2.0) t 1.0 gun
+    out := weave self start 5 4 true
+  return out
+
+pub func rim_radius (id: U32): F32 =>
+  return 0.0127 * (if id == fleet.escort or id == fleet.trabant then 13.0 else 14.0)
+
+pub func wheel (car: Chassis): Shape =>
+  let w = car.tyre * 0.5
+  let r = car.radius
+  let edge = rim_radius car.id
+  let p = profile car.id
+  let out = turned (shape.blank ()) #[
+    0.02 - w, edge, 0.0 - w, edge + 0.024, -0.003 - w, r - 0.046, 0.011 - w, r - 0.009,
+    0.025 - w, r - 0.002, 0.0, r, w - 0.025, r - 0.002, w - 0.011, r - 0.009,
+    w + 0.003, r - 0.046, w, edge + 0.024, w - 0.01, edge,
+  ] 48 tyre
+  // The barrel and rolled bead seat meet both tyre sidewalls.
+  let land = w - 0.016
+  let back = 0.024 - w
+  let barrel = edge - 0.012
+  let finish = if car.id == fleet.trabant then pearl else if car.id == fleet.golf then satin else cut
+  out := turned self #[back,edge,back,barrel,0.006 - w,barrel,0.006 - w,edge + 0.014] 40 gun
+  out := turned self #[p.lip + 0.001,barrel,back,barrel,back,0.0] 40 dark
+  out := turned self #[
+    land - 0.003, edge + 0.012, w - 0.007, edge + 0.013, w - 0.003, edge + 0.010,
+    w - 0.004, edge + 0.004, land, barrel + 0.004, p.lip, barrel,
+  ] 48 finish
+  out := turned self #[p.lip,barrel,p.lip - 0.003,p.outer + 0.004,p.lip,p.outer,p.lip - 0.002,p.outer - 0.004] 48 finish
+  out := centre_web self p false
+  // A black stem with a short cap on the outer land.
+  let stem = vec (p.lip - 0.001) 0.0 (edge - 0.017)
+  let end = stem + axle * 0.024
+  out := rod self stem end 0.0051 0.0035 8 carbon
+  out := rod self end (end + axle * 0.005) 0.0043 0.0043 8 dark
+  out := rod self (end + axle * 0.005) (end + axle * 0.0053) 0.0043 0.0 8 dark
+  if car.id == fleet.trabant:
+    out := turned self #[p.boss,p.inner,0.054,0.102,0.056,0.089,0.058,0.0] 32 pearl
+    out := turned self #[0.054,0.097,0.066,0.097,0.067,0.093] 32 dark
+    out := turned self #[
+      0.064,0.095,0.077,0.092,0.080,0.089,0.080,0.084,0.084,0.081,
+      0.095,0.074,0.101,0.046,0.102,0.038,0.099,0.033,0.103,0.0,
+    ] 36 cut
+    return out
+  out := fasteners self p car
+  if car.id == fleet.escort:
+    out := rostyle self
+  return out
+
+// Keep the silhouette, bright rim and actual holes as the car recedes.
+// The brake assembly, valve and nuts are then smaller than a pixel.
+pub func rolling (car: Chassis): Shape =>
+  let p = profile car.id
+  let w = car.tyre * 0.5
+  let r = car.radius
+  let edge = rim_radius car.id
+  let out = turned (shape.blank ()) #[
+    0.0 - w,0.0, 0.0 - w,r - 0.033, 0.022 - w,r, w - 0.022,r,
+    w,r - 0.033, w - 0.009,edge,
+  ] 24 tyre
+  let finish = if car.id == fleet.trabant then pearl else satin
+  out := turned self #[w - 0.016,edge + 0.012, w - 0.005,edge + 0.006, p.lip,p.outer - 0.006] 24 finish
+  out := turned self #[0.008,edge,0.008,0.0] 20 recess
+  out := centre_web self p true
+  if car.id == fleet.trabant:
+    return turned out #[p.boss,0.108,0.08,0.092,0.10,0.061,0.10,0.0] 16 cut
+  let cap = if car.id == fleet.golf or car.id == fleet.escort then carbon else satin
+  out := turned self #[p.boss,p.inner + 0.004,p.boss + 0.003,0.026] 20 cap
+  out := turned self #[p.boss + 0.003,0.026,p.boss + 0.003,0.0] 20 carbon
+  if car.id == fleet.escort:
+    for k in 0u32..4u32:
+      let (s,c) = sin_cos (U32.to_f32 k * 1.57079633 + 0.78539816)
+      let n = vec 0.0 c s
+      let cross = vec 0.0 (0.0 - s) c * 0.021
+      let root = n * 0.061 + axle * 0.068
+      let tip = n * 0.145 + axle * 0.053
+      out := shape.quad self (root - cross) (tip - cross) (tip + cross) (root + cross) satin
   return out
