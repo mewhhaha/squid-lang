@@ -22,11 +22,33 @@ layout(std140) uniform Frame {
   vec4 glow[9];     // light from the whole sky, as nine harmonics
   vec4 cars[6];     // centre between axles, braking
   vec4 heading[6];  // direction, distance to nose
+  vec4 lamps[6];    // half spacing and height for the head and tail lamps
+  vec4 axles[6];    // half wheelbase, half front/rear track, tyre width
   mat4 beam_lens;
 };
 
 const float PI = 3.14159265;
 const vec3 SUN = vec3(1.0, 0.82, 0.59) * 2.9;
+
+// Front wiper pivots in metres from the lower middle of the glass.
+// The horizontal coordinate is positive towards the driver.
+vec2 wiper_pin(float slot) {
+  return vec2(mix(-0.114,0.363,slot),0.032);
+}
+
+// The three hatchbacks park between sweeps. Use the same clock for
+// the rubber, its motion vector and the water left on the glass.
+// eye.w wraps every 1000 seconds, a whole number of these cycles.
+const float HATCH_SPAN = 1.39;
+const float HATCH_STROKE = 0.39;
+const vec2 HATCH_PIN = vec2(0.052,0.038);
+float hatch_phase(float time, float number) {
+  return fract(time * 0.25 + number * 0.317);
+}
+float hatch_angle(float time, float number) {
+  float phase = min(1.0, hatch_phase(time,number)/HATCH_STROKE);
+  return -HATCH_SPAN * cos(2.0 * PI * phase);
+}
 
 float hash12(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -59,7 +81,11 @@ float haze(vec3 to, float far) {
   float slope = to.y * drop;
   float mist = 0.011 * exp(-max(eye.y - 14.0, 0.0) * 0.009);
   float run = abs(slope * far) > 1.0e-4 ? (1.0 - exp(-slope * far)) / slope : far;
-  return exp(-mist * max(run, 0.0) - 0.0011 * far);
+  // A low wet layer fills the valley. High rays break out of it
+  // into much clearer air. Low rays still vanish in the trees.
+  float high = smoothstep(25.0,210.0,to.y * far) * smoothstep(210.0,1650.0,far);
+  float dry = 0.0011 * min(far,210.0) + 0.000115 * max(0.0,far - 210.0);
+  return exp(-mist * max(run,0.0) * (1.0 - 0.42*high) - mix(0.0011*far,dry,high));
 }
 
 vec3 film(vec3 c) {
@@ -75,4 +101,27 @@ float beam_clear(sampler2DArrayShadow maps, vec3 point) {
   vec3 u = q.xyz / max(q.w, 0.01) * 0.5 + 0.5;
   if (q.w < 0.1 || any(greaterThan(abs(u.xy - 0.5), vec2(0.5)))) return 0.0;
   return texture(maps, vec4(u.xy, 3.0, u.z - 0.00017));
+}
+
+// Looking toward a low sun, distant receivers can project into the
+// innermost map. Crossfade over both view distance and map borders.
+float sun_coverage(int ring, vec3 coordinate, float distance_to_eye) {
+  vec2 edge = abs(coordinate.xy - 0.5);
+  float inset = 1.0 - smoothstep(0.387,0.473,max(edge.x,edge.y));
+  float range = 1.0 - smoothstep(1.02,1.73,distance_to_eye / reach[ring]);
+  return inset * range * step(0.0, coordinate.z) * step(coordinate.z,1.0);
+}
+
+// First and third are down on the 601. The outer pair draws the
+// selector out of the dash. Cross the gate with the grip in neutral.
+vec2 gate(float g, bool columnShift) {
+  if (columnShift) return vec2((g > 2.5 ? 41.0 : 91.0), mod(g,2.0) > 0.5 ? 0.09 : 1.33);
+  return vec2((floor((g-1.0)*0.5)-1.0)*39.0,mod(g,2.0) > 0.5 ? 42.0 : -38.0);
+}
+vec2 travel(vec3 gears, bool columnShift) {
+  vec2 a = gate(gears.x,columnShift), b = gate(gears.y,columnShift);
+  float t = smoothstep(0.074,0.15,gears.z);
+  float middle = columnShift ? 0.71 : 0.0;
+  float y = mix(a.y, middle, smoothstep(0.0,0.48,t));
+  return vec2(mix(a.x,b.x,smoothstep(0.25,0.75,t)),mix(y,b.y,smoothstep(0.52,1.0,t)));
 }

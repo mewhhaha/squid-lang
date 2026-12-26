@@ -1,0 +1,196 @@
+// The seated driver as seen from outside. The wheel, both gloves and
+// the last section of each sleeve move together in solid.vert. The arms
+// inside the cabin have their own close-up mesh in driver.sq.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, Stuff, block, box, corner, quad, rod, stuff, weave } from "./shape"
+import { Chassis } from "./fleet"
+import * as fleet from "./fleet"
+
+const up = vec 0.0 1.0 0.0
+const seat = stuff 0x20232b 0.88 0.0 shape.cloth 0.71
+const rubber = stuff 0x090b0e 0.41 0.0 shape.plain 0.82
+const steel = stuff 0xb5b9ba 0.27 0.90 shape.plain 0.76
+const tape = stuff 0xd52b18 0.65 0.0 shape.cloth 0.98
+const hub = stuff 0x202127 0.51 0.21 shape.steering 1.0
+const suede = stuff 0x2f2c2d 0.78 0.0 shape.moving 1.0
+const red = stuff 0xa62214 0.69 0.0 shape.moving 1.0
+const stitching = stuff 0xe7dcbf 0.71 0.0 shape.moving 1.0
+
+func pad (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (made: Stuff): Shape =>
+  let first = out.count
+  for i in 0u32..7u32:
+    let (a,b) = sin_cos (U32.to_f32 i * 0.52359878)
+    for j in 0u32..11u32:
+      let (s,c) = sin_cos (U32.to_f32 j * 0.62831853)
+      let n = vec (s * a / x) (b / y) (c * a / z)
+      out := corner self (p + vec (s * a * x) (b * y) (c * a * z)) n 0.0 0.0 made
+  return weave out first 7 11 false
+
+// A full-face shell with a projecting chin guard, rubber eye seal,
+// separate smoked visor and two pivots. Dimensions in metres.
+func headgear (out: own Shape) -> (p: Vec3): Shape =>
+  let seal = stuff 0x090b0e 0.41 0.0 shape.fitting 0.82
+  let bolt = stuff 0xb5b9ba 0.27 0.90 shape.fitting 0.76
+  let shell = stuff 0xedece0 0.26 0.0 shape.helmet 0.0
+  let shield = stuff 0x171f27 0.07 0.48 shape.visor 0.0
+  let first = out.count
+  for i in 0u32..15u32:
+    let latitude = U32.to_f32 i * 0.182
+    let (a,b) = sin_cos latitude
+    let r = min 1.0 (a + smoothstep 1.73 2.62 latitude * 0.21)
+    for j in 0u32..25u32:
+      let t = U32.to_f32 j / 24.0
+      let (s,c) = sin_cos (t * 6.2831853)
+      let chin = smoothstep 0.28 0.98 c * smoothstep 1.76 2.46 latitude
+      let n = vec (s * a) b (c * a)
+      let point = p + vec (s * r * 0.133) (b * 0.151 - chin * 0.006) (c * r * 0.153 + chin * 0.039)
+      out := corner self point n t (latitude / 3.14159265) shell
+  out := weave self first 15 25 false
+  let edge = out.count
+  for i in 0u32..6u32:
+    let t = U32.to_f32 i * 0.2
+    for j in 0u32..25u32:
+      let a = U32.to_f32 j / 12.0 - 1.0
+      let (s,c) = sin_cos (1.51 * a)
+      let width = 1.0 - 0.51 * abs (a * a * a)
+      let y = (t - 0.5) * 0.099 * width + 0.014
+      let curve = 1.0 - y * y * 18.0
+      let point = p + vec (s * 0.141 * curve) y (c * 0.165 * curve)
+      out := corner self point (vec s (y * 5.2) c) (a * 0.5 + 0.5) t shield
+  out := weave self edge 6 25 true
+  for side in #[-1.0,1.0]:
+    let pivot = p + vec (0.127 * side) 0.009 0.006
+    let axis = vec side 0.0 0.0
+    out := rod self pivot (pivot + axis * 0.016) 0.023 0.022 11 seal
+    out := rod self (pivot + axis * 0.016) (pivot + axis * 0.019) 0.019 0.0 11 bolt
+    out := rod self (pivot + axis * 0.019) (pivot + axis * 0.022) 0.008 0.0 7 seal
+    for j in 0u32..3u32:
+      let z = 0.151 + U32.to_f32 j * 0.004
+      let x = 0.054 - U32.to_f32 j * 0.009
+      let inlet = p + vec (x * side) (-0.085) z
+      out := rod self inlet (inlet + vec (-0.003 * side) 0.019 0.0) 0.0042 0.0031 4 seal
+  let chin = p + vec 0.0 (-0.078) 0.166
+  out := pad self chin 0.044 0.022 0.009 seal
+  for i in 0u32..3u32:
+    let y = U32.to_f32 i * 0.008 - 0.008
+    let at = chin + vec 0.0 y 0.009
+    out := rod self (at - vec 0.031 0.0 0.0) (at + vec 0.031 0.0 0.0) 0.0016 0.0016 5 bolt
+  return out
+
+func controls (out: own Shape) -> (x: F32): Shape =>
+  let grip = stuff 0x2f2c2d 0.78 0.0 shape.steering 1.0
+  let p = vec x 0.842 0.313
+  let over = vec 0.0 0.976 0.218
+  let across = vec 1.0 0.0 0.0
+  let axis = vec 0.0 0.218 (-0.976)
+  out := rod self (p - axis * 0.282) p 0.052 0.044 10 rubber
+  out := rod self p (p + axis * 0.024) 0.047 0.0 16 hub
+  let first = out.count
+  for i in 0u32..33u32:
+    let (s,c) = sin_cos (U32.to_f32 i * 0.19634954)
+    let n = across * s + over * c
+    let centre = p + n * 0.175
+    for j in 0u32..7u32:
+      let (a,b) = sin_cos (U32.to_f32 j * 1.04719755)
+      let normal = n * b + axis * a
+      out := corner self (centre + normal * 0.016) normal 0.0 0.0 grip
+  out := weave self first 33 7 false
+  for side in #[-1.0,1.0]:
+    out := rod self p (p + across * (side * 0.164)) 0.021 0.017 6 hub
+  return rod out p (p - over * 0.164) 0.021 0.018 6 hub
+
+// Soft skinning. The material's final byte weights the turn of the
+// steering wheel, from zero at the shoulder to one at the wrist.
+func arm (out: own Shape) -> (x: F32) -> (side: F32) -> (high: F32): Shape =>
+  let shoulder = vec (x + side * 0.174) (high - 0.284) (-0.126)
+  let elbow = vec (x + side * 0.244) 0.647 0.043
+  let wrist = vec (x + side * 0.173) 0.871 0.271
+  out := pad self (shoulder + vec 0.0 (-0.014) 0.0) 0.081 0.059 0.079 (stuff 0x96281f 0.76 0.0 shape.cloth 0.77)
+  let first = out.count
+  for i in 0u32..13u32:
+    let t = U32.to_f32 i / 12.0
+    let v = t * t
+    let centre = shoulder * ((1.0 - t) * (1.0 - t)) + elbow * (2.0 * t * (1.0 - t)) + wrist * v - up * (0.065 * sin (t * 3.14159))
+    let tang = ((elbow - shoulder) * (1.0 - t) + (wrist - elbow) * t - up * (0.104 * cos (t * 3.14159))).normalized
+    let z = (tang.cross (vec 1.0 0.0 0.0)).normalized
+    let y = tang.cross z
+    let r = 0.079 - t * 0.036 + (if i == 5 or i == 7 or i == 10 then 0.007 else 0.0)
+    for j in 0u32..11u32:
+      let (s,c) = sin_cos (U32.to_f32 j * 0.62831853)
+      let n = z * s + y * c
+      let band = if i > 7 or c > 0.18 then 0x9a1d15 else 0x262633
+      let made = stuff band 0.73 0.0 shape.moving (smoothstep 0.36 0.98 t)
+      out := corner self (centre + n * r) n (U32.to_f32 j / 10.0) t made
+  out := weave self first 13 11 false
+  let palm = vec (x + side * 0.17) 0.893 0.305
+  out := pad self palm 0.045 0.056 0.039 red
+  out := pad self (palm + vec (-0.027 * side) (-0.012) 0.017) 0.018 0.033 0.020 suede
+  for k in 0u32..4u32:
+    let base = palm + vec (0.024 * side) (0.027 - 0.017 * U32.to_f32 k) 0.01
+    let tip = base + vec (-0.025 * side) 0.0 0.024
+    out := rod self base tip 0.0105 0.009 6 suede
+    out := rod self tip (tip + vec (-0.022 * side) 0.0 (-0.012)) 0.0085 0.007 6 stitching
+  return out
+
+// Selector geometry relative to its pivot. The whole cabin uses metres.
+func lever (out: own Shape) -> (car: Chassis): Shape =>
+  let chrome = stuff 0x8e8d86 0.32 0.73 shape.selector 0.0
+  let knob = stuff 0x211e21 0.46 0.0 shape.selector 0.0
+  let base = vec 0.0 0.0 0.0
+  if car.id == fleet.trabant:
+    let grip = vec (-0.091) 0.0 0.0
+    out := rod self base (vec 0.0 0.0 0.17) 0.008 0.012 8 chrome
+    out := rod self base grip 0.008 0.006 8 chrome
+    return pad out grip 0.031 0.019 0.019 knob
+  let grip = up * 0.247
+  out := pad self (vec 0.0 0.398 0.285) 0.083 0.063 0.105 rubber
+  out := rod self base grip 0.011 0.008 8 chrome
+  return pad out grip 0.029 0.037 0.029 knob
+
+pub func build (out: own Shape) -> (car: Chassis): Shape =>
+  let high = car.height - 0.091
+  let rim = if car.id == fleet.trueno then stuff 0xbd9557 0.46 0.55 shape.plain 0.72 else steel
+  let driver = 0.0 - fleet.seat car.id
+  let coat = stuff 0x263244 0.76 0.0 shape.cloth 0.83
+  let top = vec 0.548 high (-0.542)
+  let cowl = vec 0.0 0.787 0.629
+  out := block self cowl (car.width * 0.385) 0.052 0.135 rubber
+  out := block self (vec 0.0 0.211 0.0) (car.width * 0.411) 0.053 (car.length * 0.385) seat
+  for way in #[-1.0,1.0]:
+    let x = way * 0.317
+    let brace = vec (top.x * way) top.y top.z
+    let end = vec (top.x * way) 0.647 (-1.432)
+    out := rod self (vec (way * 0.61) 0.263 (-0.512)) brace 0.022 0.022 8 rim
+    out := rod self brace end 0.019 0.019 8 rim
+    out := rod self brace (vec (0.0 - end.x) end.y end.z) 0.017 0.017 8 rim
+    out := rod self brace (vec (top.x * way) high 0.17) 0.021 0.021 8 rim
+    out := rod self (vec (top.x * way) high 0.17) (vec (0.632 * way) 0.664 0.78) 0.019 0.022 8 rim
+    // High back, head cushion and side bolsters of the bucket seat.
+    out := box self (vec x 0.704 (-0.35)) (vec 0.198 0.0 0.0) (vec 0.0 0.265 (-0.069)) (vec 0.0 0.0 0.045) seat
+    out := pad self (vec x (high - 0.228) (-0.399)) 0.143 0.129 0.058 seat
+    out := pad self (vec x 0.426 0.008) 0.205 0.083 0.27 seat
+    for side in #[-1.0,1.0]:
+      out := pad self (vec (x + 0.188 * side) 0.756 (-0.248)) 0.042 0.203 0.10 seat
+    if way == driver:
+      let neck = vec x (high - 0.284) (-0.109)
+      out := pad self (vec x (high - 0.473) (-0.153)) 0.196 0.292 0.136 coat
+      out := rod self neck (neck + up * 0.112) 0.083 0.073 10 rubber
+      out := controls self x
+      out := lever self car
+      for sign in #[-1.0,1.0]:
+        out := arm self x sign high
+        let shoulder = neck + vec (sign * 0.115) 0.019 0.074
+        let strap = vec (sign * 0.027) 0.0 0.0
+        let belt = vec (x + sign * 0.066) 0.605 0.012
+        let tail = vec (x + sign * 0.114) (high - 0.327) (-0.932)
+        out := quad self (shoulder - strap) (shoulder + strap) (belt + strap) (belt - strap) tape
+        out := quad self (tail - strap) (tail + strap) (shoulder + strap) (shoulder - strap) tape
+        out := block self (shoulder + vec 0.0 (-0.084) 0.019) 0.032 0.016 0.005 steel
+        let knee = vec (x + sign * 0.10) 0.521 0.285
+        out := rod self (vec (x + sign * 0.092) 0.462 (-0.143)) knee 0.094 0.063 10 coat
+        out := rod self knee (knee + vec 0.0 (-0.218) 0.327) 0.064 0.044 9 coat
+      out := pad self (neck + vec 0.0 0.006 0.0) 0.147 0.032 0.119 rubber
+      out := headgear self (neck + vec 0.0 0.132 0.013)
+  return rod out top (vec (0.0 - top.x) top.y top.z) 0.022 0.022 8 rim

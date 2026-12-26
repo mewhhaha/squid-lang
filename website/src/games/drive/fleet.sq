@@ -15,7 +15,7 @@ pub type Chassis is data = $Chassis {
   // Front and rear half track, rolling radius and tyre section.
   track: F32, rear: F32, radius: F32, tyre: F32,
   spring: F32, damper: F32, drag: F32,
-  front_drive: Bool, gears: U32, final: F32,
+  front_drive: Bool, gears: U32, final: F32, reverse: F32,
   first: F32, second: F32, third: F32, fourth: F32, fifth: F32,
   torque: F32, peak: F32, kw: F32, rated: F32, limit: F32,
 }
@@ -27,49 +27,49 @@ pub func spec (id: U32): Chassis => case id of
     length: 4.325, width: 1.645, height: 1.380, wheelbase: 2.570,
     track: 0.7035, rear: 0.7075, radius: 0.297, tyre: 0.195,
     spring: 33800.0, damper: 3160.0, drag: 0.407,
-    front_drive: false, gears: 5, final: 3.64,
+    front_drive: false, gears: 5, final: 3.64, reverse: 3.46,
     first: 3.83, second: 2.20, third: 1.40, fourth: 1.00, fifth: 0.81,
     torque: 226.0, peak: 4000.0, kw: 126.0, rated: 5800.0, limit: 6500.0,
   }
-  // Golf II GTI 8V, EV.
+  // Golf II GTI 8V, 112 PS.
   2 => $Chassis {
     id, mass: 920.0, centre: 0.50, front: 0.61,
-    length: 3.985, width: 1.665, height: 1.415, wheelbase: 2.475,
-    track: 0.709, rear: 0.711, radius: 0.288, tyre: 0.185,
+    length: 3.985, width: 1.665, height: 1.395, wheelbase: 2.475,
+    track: 0.7135, rear: 0.711, radius: 0.288, tyre: 0.185,
     spring: 29200.0, damper: 2670.0, drag: 0.415,
-    front_drive: true, gears: 5, final: 3.667,
+    front_drive: true, gears: 5, final: 3.667, reverse: 3.167,
     first: 3.455, second: 2.118, third: 1.444, fourth: 1.129, fifth: 0.912,
-    torque: 155.0, peak: 3100.0, kw: 82.0, rated: 5500.0, limit: 6400.0,
+    torque: 150.0, peak: 3500.0, kw: 82.0, rated: 5500.0, limit: 6400.0,
   }
   // Escort Mk I RS2000, Pinto.
   3 => $Chassis {
     id, mass: 900.0, centre: 0.485, front: 0.54,
-    length: 3.978, width: 1.572, height: 1.384, wheelbase: 2.400,
-    track: 0.655, rear: 0.656, radius: 0.285, tyre: 0.175,
+    length: 3.978, width: 1.572, height: 1.391, wheelbase: 2.400,
+    track: 0.655, rear: 0.656, radius: 0.285, tyre: 0.165,
     spring: 27900.0, damper: 2460.0, drag: 0.445,
-    front_drive: false, gears: 4, final: 3.54,
+    front_drive: false, gears: 4, final: 3.54, reverse: 3.66,
     first: 3.65, second: 1.97, third: 1.37, fourth: 1.0, fifth: 0.0,
-    torque: 146.0, peak: 3750.0, kw: 73.55, rated: 5500.0, limit: 6200.0,
+    torque: 145.1, peak: 3750.0, kw: 73.55, rated: 5750.0, limit: 6200.0,
   }
   // 205 GTI 1.6, XU5J.
   4 => $Chassis {
-    id, mass: 855.0, centre: 0.47, front: 0.63,
+    id, mass: 850.0, centre: 0.47, front: 0.63,
     length: 3.705, width: 1.572, height: 1.355, wheelbase: 2.420,
     track: 0.6965, rear: 0.664, radius: 0.289, tyre: 0.185,
     spring: 26300.0, damper: 2390.0, drag: 0.399,
-    front_drive: true, gears: 5, final: 4.063,
+    front_drive: true, gears: 5, final: 4.063, reverse: 3.333,
     first: 3.251, second: 1.850, third: 1.280, fourth: 0.969, fifth: 0.757,
-    torque: 134.0, peak: 4000.0, kw: 77.2, rated: 6250.0, limit: 6800.0,
+    torque: 134.4, peak: 4000.0, kw: 77.3, rated: 6250.0, limit: 6800.0,
   }
   // P 601 saloon, P65/66 two-stroke twin. Freewheel in fourth.
   5 => $Chassis {
-    id, mass: 620.0, centre: 0.52, front: 0.61,
-    length: 3.555, width: 1.504, height: 1.437, wheelbase: 2.020,
-    track: 0.603, rear: 0.6275, radius: 0.278, tyre: 0.145,
+    id, mass: 615.0, centre: 0.52, front: 363.0 / 615.0,
+    length: 3.510, width: 1.505, height: 1.440, wheelbase: 2.020,
+    track: 0.603, rear: 0.6275, radius: 0.275, tyre: 0.145,
     spring: 16300.0, damper: 1580.0, drag: 0.464,
-    front_drive: true, gears: 4, final: 4.33,
-    first: 3.75, second: 2.176, third: 1.48, fourth: 1.029, fifth: 0.0,
-    torque: 53.9, peak: 3000.0, kw: 19.1, rated: 4200.0, limit: 4800.0,
+    front_drive: true, gears: 4, final: 3.95, reverse: 3.83,
+    first: 4.08, second: 2.32, third: 1.52, fourth: 1.103, fifth: 0.0,
+    torque: 53.95, peak: 3000.0, kw: 19.1, rated: 4200.0, limit: 4800.0,
   }
   // Early Japanese three-door Sprinter Trueno GT Apex. 4A-GEU, T50.
   _ => $Chassis {
@@ -77,10 +77,13 @@ pub func spec (id: U32): Chassis => case id of
     length: 4.205, width: 1.625, height: 1.335, wheelbase: 2.400,
     track: 0.6775, rear: 0.6725, radius: 0.282, tyre: 0.185,
     spring: 31400.0, damper: 2890.0, drag: 0.378,
-    front_drive: false, gears: 5, final: 4.30,
+    front_drive: false, gears: 5, final: 4.30, reverse: 3.484,
     first: 3.587, second: 2.022, third: 1.384, fourth: 1.000, fifth: 0.861,
     torque: 149.0, peak: 5200.0, kw: 95.6, rated: 6600.0, limit: 7600.0,
   }
+
+// The two-stroke idles at 600–700 rpm and overruns freely in top gear.
+@[inline] pub func idle (car: Chassis): F32 => if car.id == trabant then 650.0 else 950.0
 
 @[inline] pub func ratio (car: Chassis) -> (gear: U32): F32 =>
   let pair = case gear of
@@ -105,3 +108,22 @@ pub func torque (car: Chassis) -> (rpm: F32): F32 =>
     return min (car.kw * 9549.297 / rpm) (lerp car.torque rated ((rpm - car.peak) / (car.rated - car.peak)))
   let high = (rpm - car.rated) / (car.limit - car.rated)
   return rated * car.rated / rpm * (1.0 - 0.16 * high * high)
+
+// Short inscriptions in the cluster and the service park.
+pub func badge (id: U32): &[U8] => case id of
+  1 => &b"E30"[..]
+  2 => &b"GTI"[..]
+  3 => &b"RS"[..]
+  4 => &b"205"[..]
+  5 => &b"601"[..]
+  _ => &b"AE86"[..]
+
+pub func cylinders (id: U32): F32 => if id == bmw then 6.0 else if id == trabant then 2.0 else 4.0
+pub func seat (id: U32): F32 => if id == trueno then 1.0 else -1.0
+pub func thousands (id: U32): U32 => if id == trueno then 9 else if id == trabant then 6 else 8
+pub func speed_scale (id: U32): U32 => case id of
+  0 => 180
+  1 => 240
+  2 => 220
+  5 => 120
+  _ => 200

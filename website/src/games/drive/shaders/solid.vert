@@ -6,6 +6,15 @@ layout(location = 4) in uvec4 trait;
 // Trees and grass stand here in their thousands.
 layout(location = 5) in vec4 stand;
 
+#ifdef CAPTURE
+uniform float captureAngle;
+#endif
+uniform vec4 condition;
+uniform vec4 gears;
+uniform vec4 sweep; // current and previous blade angle, phase, distance
+uniform vec4 hatch;
+uniform vec4 windscreen; // scuttle yz, uphill unit vector yz
+uniform vec4 badge;
 uniform mat4 model;
 uniform mat4 model_before;
 uniform mat4 view; // the shadow's or the mirror's own lens
@@ -18,6 +27,9 @@ out vec3 face_local;
 out vec2 skin;
 out vec4 colour;
 flat out uvec4 made;
+#if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+flat out float crown;
+#endif
 out vec4 now;
 out vec4 before;
 
@@ -27,44 +39,89 @@ vec3 sway(vec3 p, float high, float seed, float when) {
   return vec3(0.8, 0.0, 0.6) * (a * 0.6 + gust) * high;
 }
 
+#ifdef CAR
+mat3 blade_frame(vec3 x, vec3 y, vec3 z, float angle) {
+  float c = cos(angle), s = sin(angle);
+  return mat3(c*x-s*y,s*x+c*y,z);
+}
+#endif
+
+// The hand swings about the elbow. The ribbon is anchored at the
+// stakes, so only its centre flutters. Include the preceding pose for
+// motion blur and use this pose for depth, reflections and shadows.
+vec3 gust(vec3 p, uint kind, vec2 joint, float t) {
+  if (kind == 26u) {
+    float a = 0.63 * sin(7.5*t + joint.x * 2.45 + joint.y);
+    float h = max(0.0,p.y - joint.x);
+    return h * vec3(sin(joint.y)*sin(a),cos(a)-1.0,cos(joint.y)*sin(a));
+  }
+  float loose = 4.0 * joint.x * (1.0-joint.x);
+  float wave = 0.039 * loose * sin(6.7*t + p.x*1.53 - p.z*2.88);
+  return vec3(1.0,0.58,0.29) * wave;
+}
+
 void main() {
   vec3 p = place;
   vec3 n = face.xyz;
   vec3 old;
   float seed = 0.0;
 #ifdef STAND
-  seed = fract(stand.w) / 0.99;
+  seed = fract(abs(stand.w)) / 0.99;
+  #ifdef CAPTURE
+  float turn = captureAngle;
+  #else
   float turn = seed * 97.0;
+  #endif
   mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
   #ifdef LOW_COST
-  const float switch_at = 21.0;
+  const float switch_at = 17.0;
   #else
   const float switch_at = 36.0;
   #endif
   float distance_xz = distance(stand.xz, eye.xz);
+  #if !defined(OUTSIDE) && (defined(LEAF) || defined(FAR))
+  crown = smoothstep(0.78*switch_at,switch_at,distance_xz)
+        * (1.0-smoothstep(164.0,190.0,distance_xz));
+  #endif
   #ifdef FAR
-  float high = floor(stand.w) / 16.0;
+  float high = floor(abs(stand.w)) / 16.0;
   vec3 to = stand.xyz - viewer;
   vec2 side = normalize(vec2(-to.z, to.x) + 1.0e-5);
   #ifndef OUTSIDE
   // The ones close by stand here in full.
-  if (distance_xz < switch_at || distance_xz > 190.0) high = 0.0;
+  if (distance_xz < 0.78*switch_at || distance_xz > 190.0) high = 0.0;
   #endif
-  float width = 0.75 + seed * 0.56;
-  p = stand.xyz + vec3(side.x * place.x * width, place.y, side.y * place.x * width) * high;
-  p.xz += place.y * high * vec2(fract(seed * 37.0) - 0.5, fract(seed * 103.0) - 0.5) * 0.058;
+  float span = stand.w < 0.0 ? 1.02 : 0.55;
+  float width = (0.75 + seed * 0.56)*2.0*span;
+  float y = (place.y + 0.02)*(1.12/1.02) - 0.055;
+  p = stand.xyz + vec3(side.x * place.x * width, y, side.y * place.x * width) * high;
+  p.xz += spin * (vec2(fract(seed * 37.0) - 0.5, fract(seed * 103.0) - 0.5) * (0.058*y*high));
   n = normalize(vec3(-to.x, 0.0, -to.z));
   #elif defined(GRASS)
-  float high = floor(stand.w) / 256.0;
-  // The tufts shrink into the ground before they are too small to see.
-  float gone = 1.0 - smoothstep(23.0, 43.0, distance_xz);
-  bool fern = seed < 0.32;
-  p.xz = spin * p.xz * high * (fern ? 1.05 : 0.52);
-  p.y *= high * gone;
-  p += stand.xyz;
-  n = normalize(vec3(0.0, 1.0, 0.0) + vec3(spin * n.xz, 0.0).xzy * 0.35);
+  float high = floor(stand.w) / 1024.0;
+  bool stone = trait.z == 14u;
+  bool litter = trait.z == 3u;
+  bool shrub = trait.z == 2u;
+  bool chip = stone && high < 0.13;
+  float end = litter || chip ? 20.0 : (shrub || stone ? 60.0 : 42.0);
+  float gone = 1.0 - smoothstep(end * 0.62, end, distance_xz);
+  if (stone) {
+    vec3 scale = vec3(0.66 + seed * 0.79, 0.39 + fract(seed * 78.9) * 0.68,
+                      0.61 + fract(seed * 81.1) * 0.59);
+    p.xz += p.y * vec2(fract(seed*12.7), fract(seed*31.4)) * 0.37;
+    p.y += place.z * (fract(seed*18.31)-0.5) * 0.31;
+    p *= scale;
+    n = normalize(n / scale);
+  } else if (!litter) {
+    p.xz *= 0.81 + fract(seed * 27.1) * 0.54;
+    p.y *= 0.82 + fract(seed * 53.0) * 0.38;
+    p.xz += p.y * vec2(fract(seed * 9.91) - 0.5, fract(seed * 29.8) - 0.5) * 0.28;
+  }
+  p.xz = spin * p.xz;
+  p = stand.xyz + p * (high * gone);
+  n.xz = spin * n.xz;
   #else
-  float high = floor(stand.w) / 16.0;
+  float high = floor(abs(stand.w)) / 16.0;
   #ifndef CAPTURE
   if (distance_xz > switch_at) high = 0.0;
   // Some firs have lost their lowest whorls to shade. Let the crown
@@ -79,14 +136,94 @@ void main() {
   #endif
   old = p;
   #ifdef GRASS
-  float bend = place.y * place.y * high * 0.22 * gone;
+  float bend = stone || litter ? 0.0 : place.y * place.y * high * 0.085 * gone;
   #else
   float bend = place.y * place.y * min(1.0, high) * 0.10;
   #endif
+  #ifndef CAPTURE
   p += sway(stand.xyz, bend, seed, eye.w);
   old += sway(stand.xyz, bend, seed, eye.w - reach.w);
+  #endif
 #else
+  // The coarse inner hills stay buried under the gravel and the
+  // finely sampled valley floor within the camera's immediate reach.
+  if (trait.z == 1u && spot.x < 0.0)
+    p.y -= 90.0 * (1.0 - smoothstep(92.0,170.0,distance(eye.xz,p.xz)));
+  #ifdef CAR
+  // Look into the bend. The neck yields slightly to cornering loads.
+  if (trait.z == 18u || trait.z == 19u || trait.z == 22u) {
+    vec2 pivot = vec2(badge.w == 86.0 ? -0.317 : 0.317, -0.096);
+    float glance = -clamp(condition.x * 0.92, -0.28, 0.28);
+    mat2 turn = mat2(cos(glance),sin(glance),-sin(glance),cos(glance));
+    p.xz = pivot + turn * (p.xz - pivot);
+    p.x -= clamp(condition.w * 0.0025, -0.021, 0.021);
+    n.xz = turn * n.xz;
+  }
+  // The exterior rig looks forward along +z. The selector and the
+  // reaching hand share the same gate as the close-up in cabin.vert.
+  if (trait.z == 20u || trait.z == 23u || trait.z == 24u) {
+    vec3 hub = vec3(badge.w == 86.0 ? -0.317 : 0.317, 0.842, 0.313);
+    bool columnShift = badge.w == 6.0;
+    vec2 lever = travel(gears.xyz,columnShift);
+    float side = -sign(hub.x);
+    vec3 joint = vec3(0.0,0.398,0.285);
+    vec3 knob = joint + vec3(-lever.x*0.001,0.247,lever.y*0.001);
+    if (columnShift) {
+      joint = hub + vec3(-0.236,-0.012,lever.x*0.001);
+      knob = joint + vec3(-cos(lever.y),sin(lever.y),0.0)*0.091;
+    }
+    if (trait.z == 24u) {
+      if (columnShift) {
+        float c = cos(lever.y), s = sin(lever.y);
+        mat2 tilt = mat2(c,-s,s,c);
+        p.xy = tilt*p.xy;
+        n.xy = tilt*n.xy;
+      } else {
+        p.xz += (knob.xz-joint.xz)*(p.y/0.247);
+      }
+      p += joint;
+    } else {
+      vec3 q = p-hub;
+      float take = trait.z == 20u && q.x*side > 0.0 ? gears.w : 0.0;
+      float weight = float(trait.w)/255.0;
+      float angle = -1.37 * atan(condition.x * 8.3) * weight * (1.0-take);
+      mat2 turn = mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+      vec3 slope = vec3(0,0.976,0.218);
+      vec2 delta = vec2(q.x,dot(slope,q));
+      vec2 shift = turn * delta - delta;
+      p += vec3(shift.x,0,0) + slope*shift.y;
+      n.xy = turn*n.xy;
+      vec3 palm = hub + vec3(0.17*side,0.051,-0.008);
+      vec3 release = vec3(side*0.043,0.017,-0.065)*(4.0*take*(1.0-take));
+      p += weight*(take*(knob-palm)+release);
+    }
+  }
+  if (trait.z == 25u) {
+    bool rear = trait.w == 128u;
+    vec4 pane = rear ? hatch : windscreen;
+    vec3 x = vec3(rear || badge.w==86.0 ? -1.0 : 1.0,0,0);
+    vec3 y = vec3(0,pane.zw);
+    vec3 z = vec3(0,-y.z,y.y) * (rear ? -1.0 : 1.0);
+    vec2 pin = rear ? HATCH_PIN : wiper_pin(float(trait.w)/255.0);
+    vec3 base = vec3(0,pane.xy) + x*pin.x + y*pin.y;
+    vec2 angle = rear ? vec2(hatch_angle(eye.w,badge.w),hatch_angle(eye.w-reach.w,badge.w)) : sweep.xy;
+    mat3 swung = blade_frame(x,y,z,angle.x);
+    vec3 arm = place;
+    // Keep the triangle winding when mirroring the right hand drive linkage.
+    if (!rear && x.x < 0.0) { arm.x = -arm.x; n.x = -n.x; }
+    p = base + swung*arm;
+    n = swung*n;
+    vec3 last = base + blade_frame(x,y,z,angle.y)*arm;
+    old = (model_before * vec4(last,1.0)).xyz;
+  } else
+  #endif
   old = (model_before * vec4(p, 1.0)).xyz;
+  #ifndef CAR
+  if (trait.z == 26u || trait.z == 27u) {
+    old += gust(place,trait.z,spot,eye.w-reach.w);
+    p += gust(place,trait.z,spot,eye.w);
+  }
+  #endif
   p = (model * vec4(p, 1.0)).xyz;
   n = mat3(model) * n;
 #endif
@@ -97,6 +234,9 @@ void main() {
   skin = spot;
   colour = vec4(tint.rgb * tint.rgb, seed);
   made = trait;
+  #ifdef FAR
+  made.w = (stand.w < 0.0 ? 1u : 0u) + (fract(seed*5.53) < 0.5 ? 2u : 0u);
+  #endif
 #ifdef OUTSIDE
   gl_Position = view * vec4(p - eye.xyz, 1.0);
 #else

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { GameInfo, PadButton } from "../games/catalogue";
-import type { Session } from "../games/guest";
+import type { RoadPanel, Session } from "../games/guest";
 
 type Status = "idle" | "loading" | "ready" | "failed";
 
@@ -17,6 +17,13 @@ export function Game({ game }: { game: GameInfo }) {
   const abortRef = useRef<AbortController | undefined>(undefined);
   const mutedRef = useRef(false);
   const [status, setStatus] = useState<Status>("idle");
+  const [progress, setProgress] = useState(0);
+  const [road, setRoad] = useState<{
+    panel: RoadPanel;
+    car: number;
+    manual: boolean;
+    assisted: boolean;
+  }>();
   const [begun, setBegun] = useState(false);
   const [resting, setResting] = useState(true);
   const [seen, setSeen] = useState(false);
@@ -42,7 +49,14 @@ export function Game({ game }: { game: GameInfo }) {
       const { signal } = abortRef.current;
       const seed = Math.floor(Math.random() * 1_000_000);
       const starting = host.then((start) =>
-        start(canvas, url, { seed, onRest: setResting, onFail: () => setStatus("failed"), signal }),
+        start(canvas, url, {
+          seed,
+          onRest: setResting,
+          onFail: () => setStatus("failed"),
+          onRoad: (panel, car, manual, assisted) => setRoad({ panel, car, manual, assisted }),
+          onProgress: setProgress,
+          signal,
+        }),
       );
       sessionRef.current = starting;
       starting.then(
@@ -100,8 +114,16 @@ export function Game({ game }: { game: GameInfo }) {
   };
 
   const waiting = !begun || resting;
+  const panel = kind === "road" && begun ? (road?.panel ?? "garage") : undefined;
+  const selection = road ? roadCars[road.car] : undefined;
   return (
-    <div className="game" ref={gameRef} data-status={status} data-playing={!waiting || undefined}>
+    <div
+      className="game"
+      ref={gameRef}
+      data-road={panel}
+      data-status={status}
+      data-playing={!waiting || undefined}
+    >
       <div
         className="game-stage"
         ref={stageRef}
@@ -113,16 +135,29 @@ export function Game({ game }: { game: GameInfo }) {
           tabIndex={begun ? 0 : -1}
           // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a canvas is the picture here; there is no img to prefer
           role={begun ? "application" : "img"}
-          aria-label={game.alt}
+          aria-label={selection ? `Apex Ink, ${selection}, ${panel}` : game.alt}
         />
         {waiting && status !== "failed" && (
           <button type="button" className="game-play" onClick={play}>
             <span>{begun ? "Keep playing" : `Play ${game.name}`}</span>
           </button>
         )}
-        {begun && status === "loading" && (
-          <output className="game-wait">{game.name} is getting ready</output>
-        )}
+        {begun &&
+          status === "loading" &&
+          (panel ? (
+            <div className="road-loading">
+              <strong>
+                {progress < 0.2
+                  ? "Loading materials"
+                  : progress < 0.67
+                    ? "Building the forest"
+                    : "Lighting the stage"}
+              </strong>
+              <progress max={1} value={progress} aria-label="Preparing the rally" />
+            </div>
+          ) : (
+            <output className="game-wait">{game.name} is getting ready</output>
+          ))}
         {status === "failed" && (
           <p className="game-dry">
             {game.name} could not start here.
@@ -130,11 +165,37 @@ export function Game({ game }: { game: GameInfo }) {
           </p>
         )}
       </div>
-      {begun && <Pad canvas={canvasRef} move={game.move} act={game.act} />}
-      <div className="game-bar">
+      {begun && (!panel || (!waiting && status === "ready")) && (
+        <Pad
+          canvas={canvasRef}
+          move={game.move}
+          act={game.act}
+          panel={panel}
+          manual={panel === "race" && road?.manual === true}
+        />
+      )}
+      {selection && (
+        <output className="road-sr">
+          {selection}, {panel}, {road?.manual ? "manual" : "automatic"}, assists{" "}
+          {road?.assisted ? "on" : "off"}
+        </output>
+      )}
+      <div
+        className="game-bar"
+        onPointerDown={(event) => {
+          // A pointer should be able to mute or enlarge a rally without
+          // leaving the wheel. Keyboard users can still tab out to pause.
+          if (panel && !waiting) event.preventDefault();
+        }}
+      >
         <button type="button" aria-pressed={muted} onClick={() => mute(!muted)}>
           {muted ? "Sound is off" : "Sound is on"}
         </button>
+        {panel && !waiting && status === "ready" && (
+          <button type="button" onClick={() => canvasRef.current?.blur()}>
+            Pause
+          </button>
+        )}
         {document.fullscreenEnabled && (
           <button
             type="button"
@@ -170,20 +231,48 @@ export function Game({ game }: { game: GameInfo }) {
   );
 }
 
+const roadCars = [
+  "Toyota Sprinter Trueno",
+  "BMW 325i",
+  "Volkswagen Golf GTI",
+  "Ford Escort RS2000",
+  "Peugeot 205 GTI",
+  "Trabant 601",
+];
+const browse: PadButton[] = [
+  { label: "←", name: "Previous car", button: 1 },
+  { label: "→", name: "Next car", button: 2 },
+];
+function options(panel: RoadPanel): PadButton[] {
+  return [
+    ...(panel === "garage"
+      ? [
+          { label: "View", name: "Change camera", button: 32 },
+          { label: "Watch", name: "Watch a race", button: 2048 },
+        ]
+      : [{ label: "Cars", name: "Return to garage", button: 1024 }]),
+    { label: panel === "results" ? "Retry" : "Race", name: "Start race", button: 64 },
+  ];
+}
+
 type PadProps = {
+  panel?: RoadPanel | undefined;
+  manual: boolean;
   canvas: React.RefObject<HTMLCanvasElement | null>;
   move: PadButton[];
   act: PadButton[];
 };
 
 /** Buttons for thumbs. Only shown where the pointer is a finger. */
-function Pad({ canvas, move, act }: PadProps) {
+function Pad({ canvas, move, act, panel, manual }: PadProps) {
+  const menu = panel && panel !== "race";
   const press = (button: number, held: boolean) =>
     canvas.current?.dispatchEvent(new CustomEvent("pad", { detail: { button, held } }));
   const key = ({ label, name, button }: PadButton) => (
     <button
       type="button"
       key={name}
+      data-button={button}
       aria-label={name}
       onPointerDown={(event) => {
         // Leave the focus on the game, or it would stop to wait.
@@ -193,15 +282,20 @@ function Pad({ canvas, move, act }: PadProps) {
       }}
       onPointerUp={() => press(button, false)}
       onPointerCancel={() => press(button, false)}
+      onLostPointerCapture={() => press(button, false)}
       onContextMenu={(event) => event.preventDefault()}
     >
       {label}
     </button>
   );
   return (
-    <div className="pad">
-      <div className="pad-move">{move.map(key)}</div>
-      <div className="pad-act">{act.map(key)}</div>
+    <div className="pad" data-shift={manual ? "manual" : undefined}>
+      <div className="pad-move">{(menu ? browse : move).map(key)}</div>
+      <div className="pad-act">
+        {(menu ? options(panel) : act).map(key)}
+        {manual && key({ label: "−", name: "Shift down", button: 262144 })}
+        {manual && key({ label: "+", name: "Shift up", button: 524288 })}
+      </div>
     </div>
   );
 }

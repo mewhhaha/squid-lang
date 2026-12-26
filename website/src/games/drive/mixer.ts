@@ -1,7 +1,10 @@
 // The engine's individual firing pulses and road noise arrive as stereo
 // PCM from sound.sq. These longer recordings play continuously between
 // frames. All offsets are in seconds in one gapless, 48 kHz source.
+// oxlint-disable-next-line import/default -- Vite exports the worker bundle URL as the default.
+import motorURL from "./motor.ts?worker&url";
 import effects from "./forest.mp3?url";
+import calls from "./calls.mp3?url";
 
 const rate = 32000;
 const clips = {
@@ -18,9 +21,15 @@ const clips = {
   grit0: [40.08, 0.65],
   grit1: [40.81, 0.65],
   grit2: [41.54, 0.65],
+  twinIdle: [42.43, 4],
+  twin: [46.83, 4],
+  sixIdle: [51.23, 4],
+  six: [55.63, 4],
+  crowd: [60.03, 11.5],
 } as const;
 type Clip = keyof typeof clips;
-const continuous = ["idle", "intake", "exhaust", "rain", "gravel"] as const;
+const engines = ["idle", "intake", "exhaust", "twinIdle", "twin", "sixIdle", "six"] as const;
+const continuous = [...engines, "rain", "gravel", "crowd"] as const;
 type Loop = (typeof continuous)[number];
 type Layer = { source: AudioBufferSourceNode; gain: GainNode };
 
@@ -36,12 +45,20 @@ export class RallyMix {
   readonly #main: GainNode;
   readonly #motor: BiquadFilterNode;
   readonly #synth: GainNode;
+  readonly #packets: GainNode;
   readonly #room: GainNode;
   readonly #layers = new Map<Loop, Layer>();
+  #stands?: StereoPannerNode;
+  #air?: BiquadFilterNode;
   #audio?: AudioBuffer;
+  #calls?: AudioBuffer;
+  #intercom?: GainNode;
+  readonly #duck: GainNode;
+  #car = -1;
   #gear = 1;
   #strike = -1;
   #splash = -1;
+  #glass = -1;
   #grit = -1;
   #last = -1;
   #sweep = -1;
@@ -62,10 +79,13 @@ export class RallyMix {
     this.#motor.type = "lowpass";
     this.#motor.frequency.value = 4000;
     this.#motor.Q.value = -3;
-    this.#motor.connect(this.#main);
+    this.#duck = context.createGain();
+    this.#motor.connect(this.#duck).connect(this.#main);
     this.#synth = context.createGain();
     this.#synth.gain.value = 0.56;
     this.#synth.connect(this.#motor);
+    this.#packets = context.createGain();
+    this.#packets.connect(this.#synth);
     // Short, unequal returns from the banks on either side of the road.
     this.#room = context.createGain();
     this.#room.gain.value = 0.1;
@@ -102,10 +122,49 @@ export class RallyMix {
       source.loopStart = start;
       source.loopEnd = start + length;
       const engine = key !== "rain" && key !== "gravel";
-      source.connect(gain).connect(engine ? this.#motor : this.#main);
+      if (key === "crowd") {
+        this.#stands = this.#ctx.createStereoPanner();
+        this.#air = this.#ctx.createBiquadFilter();
+        this.#air.type = "lowpass";
+        this.#air.Q.value = -4;
+        source.connect(gain).connect(this.#air).connect(this.#stands).connect(this.#duck);
+      } else source.connect(gain).connect(engine ? this.#motor : this.#main);
       source.start(when, start);
       this.#layers.set(key, { source, gain });
     }
+  }
+
+  navigator(samples: AudioBuffer): void {
+    this.#calls = samples;
+  }
+
+  #call(id: number, when: number): void {
+    if (!this.#calls || id === 0) return;
+    if (this.#intercom) {
+      this.#intercom.gain.setTargetAtTime(0, when, 0.006);
+      this.#intercom = undefined;
+    }
+    const duck = this.#duck.gain;
+    duck.cancelScheduledValues(when);
+    if (id < 0 || id > 18) {
+      duck.setTargetAtTime(1, when, 0.04);
+      return;
+    }
+    // Left 1–6, right 1–6, countdown, final lap and finish.
+    const start =
+      id <= 12 ? (id - 1) * 1.2 : id <= 16 ? 14.4 + (id - 13) * 0.7 : 17.2 + (id - 17) * 1.2;
+    const length = id === 18 ? 1.4 : id >= 13 && id <= 16 ? 0.7 : 1.2;
+    const voice = this.#ctx.createBufferSource();
+    const gain = this.#ctx.createGain();
+    this.#intercom = gain;
+    voice.buffer = this.#calls;
+    gain.gain.value = 0.74;
+    // The helmet feed bypasses the echo. Ease back the engine only as
+    // the mic opens so we can hear syllables over a downshift.
+    duck.setTargetAtTime(0.65, when, 0.018);
+    duck.setTargetAtTime(1, when + length - 0.18, 0.073);
+    voice.connect(gain).connect(this.#main);
+    voice.start(when, start, length);
   }
 
   #loop(key: Loop, level: number, pitch: number, when: number): void {
@@ -140,24 +199,58 @@ export class RallyMix {
       side = 0,
       gain = 1,
       sweep = 0,
+      call = 0,
+      car = 0,
     ] = cues;
+    if (car !== this.#car) {
+      // Car changes only happen in the service park. Crossfade between
+      // the engines and leave the rain bed running.
+      for (const key of engines) this.#loop(key, 0, 1, when);
+      this.#car = car;
+    }
+    if (call > 0 || (call < 0 && this.#intercom)) this.#call(call, when);
     const cabin = head[28] === 1;
     const time = head[15] ?? 0;
-    const rpm = Math.max(850, head[30] ?? 950);
+    const rpm = Math.max(600, head[30] ?? 950);
     const speed = head[31] ?? 0;
     const gas = shift > 0 ? 0 : (head[34] ?? 0);
     const torque = 0.36 + 0.64 * gas;
     const move = ramp(0.2, 14, speed);
-    const lift = ramp(1250, 2650, rpm);
-    const band = ramp(3300, 5400, rpm);
+
     const engine = gain * (cabin ? 1 : 1.24);
     this.#motor.frequency.setTargetAtTime(cabin ? 3100 + gas * 1250 : 11000, when, 0.05);
     this.#room.gain.setTargetAtTime(cabin ? 0.058 : 0.154, when, 0.05);
-    // The sample roots were measured from their firing frequencies.
-    // Two firings per revolution gives rpm = pulse frequency * 30.
-    this.#loop("idle", 0.66 * engine * Math.sqrt(1 - lift), rpm / 1395, when);
-    this.#loop("intake", engine * torque * Math.sqrt(lift) * (0.94 - 0.6 * band), rpm / 2865, when);
-    this.#loop("exhaust", engine * torque * Math.sqrt(band) * 1.03, rpm / 5250, when);
+    // Tune to the strongest firing orders in each loop. The guest
+    // synthesizes the individual pulses, including the car alongside.
+    if (car === 5) {
+      // Air-cooled twin. A rough 21 Hz idle, a 63 Hz chattering exhaust.
+      const lift = ramp(870, 1710, rpm);
+      this.#loop("twinIdle", 0.76 * engine * Math.sqrt(1 - lift), rpm / 630, when);
+      this.#loop("twin", 1.16 * engine * torque * Math.sqrt(lift), rpm / 1890, when);
+    } else if (car === 1) {
+      // Three firings per revolution in the M20 six.
+      const lift = ramp(1210, 2640, rpm);
+      this.#loop("sixIdle", 0.88 * engine * Math.sqrt(1 - lift), rpm / 850, when);
+      this.#loop("six", 1.09 * engine * torque * Math.sqrt(lift), rpm / 4760, when);
+    } else {
+      const lift = ramp(1250, 2650, rpm);
+      const band = ramp(3300, 5400, rpm);
+      const induction = car === 3 ? 0.73 : car === 4 ? 1.18 : 1;
+      const tailpipe = car === 3 ? 1.12 : car === 2 ? 0.91 : 1;
+      this.#loop("idle", 0.66 * engine * Math.sqrt(1 - lift), rpm / 1395, when);
+      this.#loop(
+        "intake",
+        engine * induction * torque * Math.sqrt(lift) * (0.94 - 0.6 * band),
+        rpm / 2865,
+        when,
+      );
+      this.#loop("exhaust", engine * tailpipe * torque * Math.sqrt(band) * 1.03, rpm / 5250, when);
+    }
+    // The closed cabin rolls off the edge of nearby cheers. The
+    // intercom ducks this channel along with the engine.
+    this.#stands?.pan.setTargetAtTime((cues[18] ?? 0) * 0.82, when, 0.032);
+    this.#air?.frequency.setTargetAtTime(cabin ? 1650 : 6500, when, 0.055);
+    this.#loop("crowd", (cues[17] ?? 0) * (cabin ? 0.38 : 0.65), cues[19] ?? 1, when);
     this.#loop("rain", cabin ? 0.29 : 0.15, 1, when);
     this.#loop(
       "gravel",
@@ -170,7 +263,7 @@ export class RallyMix {
         this.#play(
           "shift",
           gain * (cabin ? 0.33 : 0.14),
-          -0.34,
+          (cues[12] ?? 1) * -0.34,
           gear > this.#gear ? 1.09 : 0.95,
           when,
         );
@@ -186,6 +279,17 @@ export class RallyMix {
           when,
         );
         this.#strike = time + 0.48;
+      }
+      const pane = cues[14] ?? 0;
+      if (cabin && Math.abs(pane) > 0.22 && time > this.#glass) {
+        this.#play(
+          pane < 0 ? (time % 1 < 0.5 ? "grit0" : "grit2") : "water",
+          (pane < 0 ? 0.39 : 0.21) * Math.abs(pane),
+          (cues[15] ?? 0) * 0.87,
+          (pane < 0 ? 1.12 : 1.56) + 0.3 * move,
+          when,
+        );
+        this.#glass = time + (pane < 0 ? 0.2 : 0.41);
       }
       if (water > 0.32 && !this.#wet && time > this.#splash && speed > 4) {
         this.#play(
@@ -217,6 +321,18 @@ export class RallyMix {
     this.#last = time;
   }
 
+  // Fade out any queued PCM as the live audio thread takes the load.
+  clock(source?: AudioNode): void {
+    const now = this.#ctx.currentTime;
+    this.#packets.gain.setTargetAtTime(source ? 0 : 1, now, 0.008);
+    if (source) {
+      const feed = this.#ctx.createGain();
+      feed.gain.value = 0;
+      source.connect(feed).connect(this.#synth);
+      feed.gain.setTargetAtTime(1, now, 0.008);
+    }
+  }
+
   wave(samples: Float32Array, when: number): void {
     const count = samples.length / 2;
     const buffer = this.#ctx.createBuffer(2, count, rate);
@@ -226,17 +342,21 @@ export class RallyMix {
     }
     const source = this.#ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(this.#synth);
+    source.connect(this.#packets);
     source.start(when);
   }
 }
 
-// Short look-ahead for Squid's PCM. The recording loops remain continuous
-// if a frame arrives late. Pause the audio clock while the game is hidden.
+// The worklet runs its own instance of the same compiled Squid module.
+// Until it is ready, or where worklets are unavailable, queue PCM directly
+// from the game. Pause the audio clock while the game is hidden.
 export class Speaker {
   #context?: AudioContext;
   #mix?: RallyMix;
   #next = 0;
+  #worker?: AudioWorkletNode;
+  #ready = false;
+  #connected = false;
   #muted = false;
   #running = false;
   readonly #signal: AbortSignal;
@@ -245,22 +365,83 @@ export class Speaker {
     this.#signal = signal;
   }
 
-  wake(): void {
+  async #startMotor(context: AudioContext, module: WebAssembly.Module): Promise<void> {
+    if (!context.audioWorklet || typeof AudioWorkletNode === "undefined") return;
+    try {
+      await context.audioWorklet.addModule(motorURL);
+      if (this.#signal.aborted || this.#context !== context) return;
+      const worker = new AudioWorkletNode(context, "squid-motor", {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        processorOptions: { module },
+      });
+      this.#worker = worker;
+      worker.port.addEventListener("message", ({ data }) => {
+        if (this.#worker === worker && data === "ready") this.#ready = true;
+      });
+      worker.port.start();
+      const fallback = () => {
+        if (this.#worker !== worker) return;
+        this.#stopMotor();
+        this.#mix?.clock();
+      };
+      // Chromium exposes an ErrorEvent named "error" to onprocessorerror.
+      // Also handle the standard event name used by other engines.
+      worker.onprocessorerror = fallback;
+      worker.addEventListener("processorerror", fallback);
+    } catch {
+      // The browser may block worklets or reject compiled module transfers.
+      this.#stopMotor();
+    }
+  }
+
+  #stopMotor(): void {
+    const worker = this.#worker;
+    this.#ready = this.#connected = false;
+    this.#worker = undefined;
+    if (!worker) return;
+    worker.port.postMessage(null, []);
+    worker.disconnect();
+    worker.port.close();
+  }
+
+  get clocked(): boolean {
+    return this.#ready && this.#context?.state === "running" && !this.#muted;
+  }
+
+  controls(words: Uint32Array): void {
+    const worker = this.#worker;
+    if (!worker || !this.#ready || !this.#mix) return;
+    const packet = new Float32Array(words.slice().buffer);
+    worker.port.postMessage(packet, [packet.buffer]);
+    if (!this.#connected) {
+      this.#mix.clock(worker);
+      this.#connected = true;
+    }
+  }
+
+  wake(module: WebAssembly.Module): void {
     if (this.#signal.aborted || typeof AudioContext === "undefined") return;
     if (!this.#context) {
       const context = new AudioContext();
       this.#context = context;
       this.#mix = new RallyMix(context);
       this.#mix.muted = this.#muted;
-      void fetch(effects, { signal: this.#signal })
-        .then((response) => response.arrayBuffer())
-        .then((bytes) => context.decodeAudioData(bytes))
-        .then((buffer) => {
-          if (!this.#signal.aborted) this.#mix?.attach(buffer, context.currentTime);
-        })
-        .catch(() => {
-          // A missing recording leaves the in-game synthesizer playable.
-        });
+      void this.#startMotor(context, module);
+      const load = (url: string, attach: (mix: RallyMix, buffer: AudioBuffer) => void) => {
+        void fetch(url, { signal: this.#signal })
+          .then((response) => response.arrayBuffer())
+          .then((bytes) => context.decodeAudioData(bytes))
+          .then((buffer) => {
+            if (!this.#signal.aborted && this.#mix) attach(this.#mix, buffer);
+          })
+          .catch(() => {
+            // The Squid synthesizer can play without either recording.
+          });
+      };
+      load(calls, (mix, buffer) => mix.navigator(buffer));
+      load(effects, (mix, buffer) => mix.attach(buffer, context.currentTime));
     }
     if (this.#running && this.#context.state === "suspended") void this.#context.resume();
   }
@@ -278,7 +459,7 @@ export class Speaker {
 
   get wanted(): number {
     const context = this.#context;
-    if (!context || context.state !== "running" || this.#muted) return 0;
+    if (!context || context.state !== "running" || this.#muted || this.#connected) return 0;
     if (this.#next < context.currentTime) this.#next = context.currentTime + 0.016;
     return Math.max(
       0,
@@ -286,13 +467,9 @@ export class Speaker {
     );
   }
 
-  update(head: Float32Array, words: Uint32Array): void {
+  update(head: Float32Array, cues: Float32Array): void {
     if (!this.#context || !this.#mix) return;
-    this.#mix.update(
-      head,
-      new Float32Array(words.buffer, words.byteOffset, words.length),
-      this.#context.currentTime,
-    );
+    this.#mix.update(head, cues, this.#context.currentTime);
   }
 
   play(words: Uint32Array): void {
@@ -302,6 +479,7 @@ export class Speaker {
   }
 
   dispose(): void {
+    this.#stopMotor();
     void this.#context?.close();
     this.#mix = undefined;
     this.#context = undefined;

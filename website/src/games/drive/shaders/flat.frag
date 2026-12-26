@@ -4,9 +4,32 @@ in vec4 ink;
 flat in vec4 how;
 flat in vec2 wide;
 uniform sampler2D letters;
+uniform sampler2DArray materials;
 layout(location = 0) out vec4 colour;
 void main() {
   float a = ink.a;
+  if (how.x == 4.0) {
+    // The 8 by 8 atlas has 88-pixel caps and a 20-pixel distance range.
+    // Always use level zero. Area filtering a signed field blurs the
+    // counters in a small lap time.
+    float d = textureLod(materials, vec3(cell,13.0), 0.0).r;
+    float soft = clamp(3.2 / wide.y, 0.007, 0.44);
+    float body = smoothstep(how.z - soft, how.z + soft, d);
+    float shadow = smoothstep(0.13,0.5,d) * how.w;
+    float coverage = max(body,shadow);
+    colour = vec4(ink.rgb * (body / max(0.001,coverage)), a * coverage);
+    return;
+  }
+  if (how.x == 5.0) {
+    float fade = 1.0 - smoothstep(how.y,0.5,length(spot-0.5));
+    colour = vec4(ink.rgb, a * fade);
+    return;
+  }
+  if (how.x == 6.0) {
+    vec2 d = min(spot,1.0-spot)*wide;
+    colour = vec4(ink.rgb,a*min(1.0,min(d.x,d.y)));
+    return;
+  }
   if (how.x < 0.5) {
     float d = texture(letters, cell).r;
     float soft = max(fwidth(d) * 0.75, 0.01);

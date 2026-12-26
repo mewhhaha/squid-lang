@@ -1,0 +1,52 @@
+// The damp air softens a visible filament. Sample across the lens so
+// the glow goes out gradually when another car passes in front of it.
+uniform highp sampler2D depths;
+out vec2 spot;
+flat out vec3 power;
+flat out float headlamp;
+
+float visibility(vec2 uv, float target) {
+  float depth = textureLod(depths,uv,0.0).r;
+  float z = 1.0 / max(0.00001, unlens[2].w * (depth * 2.0 - 1.0) + unlens[3].w);
+  return smoothstep(target - 0.26, target - 0.09, z);
+}
+void main() {
+  int i = gl_InstanceID / 4;
+  bool front = (gl_InstanceID & 2) == 0;
+  float sign_x = (gl_InstanceID & 1) == 0 ? 1.0 : -1.0;
+  float sign_z = front ? 1.0 : -1.0;
+  vec3 axis = heading[i].xyz;
+  vec3 left = normalize(vec3(axis.z,0.0,-axis.x));
+  vec3 up = cross(axis,left);
+  vec2 lamp = front ? lamps[i].xy : lamps[i].zw;
+  vec3 at = cars[i].xyz - eye.xyz + sign_z * axis * heading[i].w
+          + left * lamp.x * sign_x + up * lamp.y;
+  vec4 q = lens * vec4(at,1.0);
+  float facing = -dot(normalize(at), axis) * sign_z;
+  spot = vec2(gl_VertexID % 2,gl_VertexID / 2) * 2.0 - 1.0;
+  headlamp = front ? 1.0 : 0.0;
+  if (facing < 0.12 || q.w < 0.8 || q.w > 105.0 || any(greaterThan(abs(q.xy), vec2(q.w)))) {
+    gl_Position = vec4(3,3,3,1);
+    power = vec3(0);
+    return;
+  }
+  vec2 uv = q.xy / q.w * 0.5 + 0.5;
+  float focal = length(vec3(lens[0].y,lens[1].y,lens[2].y)) * size.y * 0.5;
+  float pixels = focal / q.w;
+  vec2 stepBy = max(vec2(0.8),pixels * vec2(0.074,0.038)) * size.zw;
+  float visible = 2.0 * visibility(uv,q.w);
+  visible += visibility(uv + vec2(stepBy.x,0.0),q.w);
+  visible += visibility(uv - vec2(stepBy.x,0.0),q.w);
+  visible += visibility(uv + vec2(0.0,stepBy.y),q.w);
+  visible += visibility(uv - vec2(0.0,stepBy.y),q.w);
+  float near = smoothstep(0.12,0.61,facing);
+  float beam = smoothstep(0.68,0.996,facing);
+  float stop = cars[i].w;
+  float intensity = front ? 0.45 + 1.07 * beam * beam : 0.17 + 0.65 * stop;
+  float falloff = 1.0 / (1.0 + q.w * q.w * 0.0015);
+  power = (front ? vec3(1.0,0.70,0.34) : vec3(1.0,0.013,0.006)) *
+    (visible / 6.0 * near * intensity * falloff * (1.0 - smoothstep(64.0,105.0,q.w)));
+  power *= haze(normalize(at),length(at));
+  float radius = min(size.y * 0.23, pixels * (front ? 0.61 : 0.48) + size.y * 0.027);
+  gl_Position = vec4(q.xy / q.w + spot * radius * size.zw * 2.0,0,1);
+}
