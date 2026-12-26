@@ -18,6 +18,13 @@ driver's seat and two chase cameras. H hides the strip, R restarts the
 replay and V returns to the results. The touch pad has the same controls.
 You can still pause the game while watching.
 
+[Race timing](timing.sq) starts on green. During the countdown the replay
+shows GRID. The clocks accumulate the simulated driving steps in double
+precision. The finish order and lap splits use the instant each car's
+centre crosses the line, interpolated between successive positions.
+Any time left in the step continues into the next lap. The replay bar
+and result card share the same finishing time.
+
 [Replay](replay.sq) stores the inputs and the duration of each driving
 step in memory. All six cars run the physics again with that timing.
 The display can draw several steps together or repeat a picture while

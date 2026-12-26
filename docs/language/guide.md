@@ -3148,9 +3148,15 @@ Use `&values[..]` for a view spanning the whole collection.
 
 Run `squid lint src` to preview suggestions. `squid lint --simplify src`
 edits files in place. It shortens whole views on matching names or field
-paths and removes redundant copies of scalar literals, simple scalar array
-literals and already copied locals. A `COPY_FOR_VIEW` hint requires individual
-review. Keep the copy if later writes must remain invisible to the view.
+paths and removes redundant copies of scalar literals. Array literals
+and nested copies retain their allocation and ownership behavior.
+
+By default, the CLI also checks selected copies, temporary slices and
+repeated scans against two compiled versions of the function.
+[Performance hints](../../tools/squid-cli-goose/README.md#checking-array-traffic)
+require individual review. Keep snapshots when later writes must remain
+invisible, and check bounds, effects and trap order before changing a loop.
+Use `--no-performance` for a quick pass without compiler probes.
 
 When iterating a field of an owned record, a loop over scalar items can
 update sibling fields and then pass the record to an `own` parameter after
@@ -4231,10 +4237,12 @@ io answer value => return case $Second value of
 Indented expression continuations extend the preceding expression; `:` and `of`
 open statement and case suites. Leading `|` can align with the first alternative
 in a case arm. Parentheses also allow continuation across lines.
-`squid fmt path.sq` normalizes spacing and blank lines, separates long data
-alternatives, and removes parentheses that do not affect expression grouping.
-`--check` checks without writing. The formatter verifies that the parsed
-structure is unchanged before writing.
+`squid fmt path.sq` and editor formatting share one style. They use two
+spaces per level and wrap long signatures, lists and data alternatives
+at a soft limit of 100 UTF-8 bytes. They preserve parentheses, commas,
+comments and literal spelling. `--check` checks without writing. An edit
+must preserve compiler tokens, layout and parsed structure and produce
+the same output on a second pass. See the [examples](../../tools/squid-cli-goose/README.md#formatting).
 
 ## Sparks, parallel comprehensions, regions, kernels and isolated processes
 

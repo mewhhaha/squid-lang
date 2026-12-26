@@ -1,0 +1,39 @@
+// Time the race from the first driving step on green. Accumulate in
+// double precision so waiting in the garage and the duration of a lap
+// cannot change the resolution of a split.
+import { Car } from "./motion"
+
+pub type Watch is data = $Watch {
+  lap: U32, running: F64, line: F64, last: F32,
+}
+
+pub const zero: Watch = $Watch { lap: 0, running: 0.0f64, line: 0.0f64, last: 0.0 }
+
+pub func current (watch: Watch): F32 => F64.to_f32 (watch.running - watch.line)
+
+// Interpolate the instant the centre of the car crosses the line.
+// Carry the rest of the same step into the next lap. Backing up over
+// the line cannot score a second crossing.
+pub func tick (watch: own Watch) -> (length: F32) -> (before: F32) -> (after: F32) -> (dt: F32): (Watch,F32) =>
+  let start = watch.running
+  watch.running := self + dt.to_f64
+  let gate = U32.to_f32 (watch.lap + 1) * length
+  if before >= gate or after < gate:
+    return (watch,-1.0)
+  let part = clamp 0.0 1.0 ((gate - before) / (after - before))
+  let stamp = start + dt.to_f64 * part.to_f64
+  watch.last := F64.to_f32 (stamp - watch.line)
+  watch.line := stamp
+  watch.lap := self + 1
+  return (watch,part)
+
+// Compare all six transponders at the same instant, even if a faster
+// rival has drawn ahead by the time the frame is shown.
+pub func place (before: #[Car]) -> (after: #[Car]) -> (gate: F32) -> (part: F32): U32 =>
+  let rank = 1u32
+  for i in 1..min before.length after.length:
+    if i < before.length and i < after.length:
+      let distance = lerp (before[i].gone - gate) (after[i].gone - gate) part
+      if distance > 0.0:
+        rank := self + 1
+  return rank

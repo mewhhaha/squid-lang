@@ -1,3 +1,4 @@
+import performance;
 import generators;
 import wasm_build;
 import aot;
@@ -18,17 +19,20 @@ import project;
 
 struct Options {
     fmt: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
-    json: bool = false, deny: bool = false, simplify: bool = false,
+    json: bool = false, deny: bool = false, performance: bool = true, simplify: bool = false,
 }
 struct Stats { files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0 }
 
 fn lint_file(opts: Options, stats: Stats&, path: Text, s: Text, out: u8[>..]&) -> bool {
     var w: Word[>..] = [];
     var layout: u32[>..] = [];
-    let _ = scan(s,w,layout);
+    let valid = scan(s,w,layout);
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
     lint(s,w,issues,messages,path);
+    if opts.performance && valid && !performance_lint(path,s,w,issues,messages) {
+        write_stderr(str("Could not complete compiler performance checks for ",path,"\n"));
+    }
     var line = 1;
     var col = 1;
     var pos = 0;
@@ -67,18 +71,6 @@ fn rewrite(path: Text, src: u8[>..]&) -> bool {
     return true;
 }
 
-fn parses(formatted: Text) -> bool {
-    let compiler = tool("SQUIDC_BIN","squidc");
-    if !file_exists(compiler) { return true; }
-    let path = temporary_path(".sq");
-    if !write_file_atomic(path,formatted) { return false; }
-    var report: u8[>..] = [];
-    let status = command(str(compiler,"\0parse\0",path,"\0"),report);
-    let _ = delete_file(path);
-    if status != 0 { write_stderr("Formatted output failed to parse. File left unchanged.\n"); }
-    return status == 0;
-}
-
 fn visit(opts: Options, stats: Stats&, path: Text, out: u8[>..]&) -> bool {
     var s: u8[>..] = [];
     if opts.stdin { read_stdin(s); }
@@ -92,7 +84,10 @@ fn visit(opts: Options, stats: Stats&, path: Text, out: u8[>..]&) -> bool {
         stats.changed++;
         if opts.check {
             if !opts.stdin { write_stderr(str("needs formatting: ",path,"\n")); }
-        } else if !parses(result) || !write_file_atomic(path,result) { return false; }
+        } else if !write_file_atomic(path,result) { return false; }
+    } else if !opts.check && !valid_syntax(s) {
+        write_stderr(str("Invalid syntax. File left unchanged: ",path,"\n"));
+        return false;
     }
     return true;
 }
@@ -104,12 +99,13 @@ fn editor(argv: u8[:][:]) -> i32 {
     for a in argv[2..] {
         if one_of(a,"--help -h") {
             if opts.fmt { print("Usage: squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>"); }
-            else { print("Usage: squid lint [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
+            else { print("Usage: squid lint [--no-performance] [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
             return 0;
         }
         if opts.fmt && one_of(a,"--stdin -") { opts.stdin = true; }
         else if opts.fmt && a == "--check" { opts.check = true; }
         else if opts.fmt && a == "--stdout" { opts.stdout = true; }
+        else if !opts.fmt && a == "--no-performance" { opts.performance = false; }
         else if !opts.fmt && a == "--json" { opts.json = true; }
         else if !opts.fmt && a == "--deny-warnings" { opts.deny = true; }
         else if !opts.fmt && a == "--simplify" { opts.simplify = true; }

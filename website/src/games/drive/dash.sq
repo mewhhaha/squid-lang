@@ -71,7 +71,7 @@ pub func number (out: own #[F32]) -> (value: U32) -> (least: U32) -> (x: F32) ->
 
 // Minutes, seconds and thousandths, ending at `x`.
 pub func clock (out: own #[F32]) -> (seconds: F32) -> (x: F32) -> (y: F32) -> (size: F32) -> (ink: Ink): #[F32] =>
-  let all = F32.to_u32 (max 0.0 seconds * 1000.0)
+  let all = F32.to_u32 (max 0.0 seconds * 1000.0 + 0.5)
   out := number self (all % 1000) 3 x y size ink
   out := letter self 46 (x - 4.0 * pitch * size) y size ink
   out := number self (all / 1000 % 60) 2 (x - 4.0 * pitch * size) y size ink
