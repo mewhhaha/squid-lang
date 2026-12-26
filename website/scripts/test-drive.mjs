@@ -160,6 +160,7 @@ assert.deepEqual(species, new Set([-1, 1]));
 
 const debris = new Set();
 const instructions = [];
+let longestArc = 0;
 let tracks = 0;
 let rumble = 0;
 let stereo = false;
@@ -285,6 +286,18 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
         if (reply[i] === 13) water = parcel;
         if (reply[i] === 14) condition = parcel;
         if (reply[i] === 15) controls = parcel;
+        if (reply[i] === 16) {
+          assert.equal(parcel.length % 8, 0);
+          assert(parcel.length <= 360 * 8 && parcel.every(Number.isFinite));
+          for (let j = 0; j < parcel.length; j += 8) {
+            const [pivotX, pivotY, r, width, start, end, wet, dirt] = parcel.subarray(j, j + 8);
+            assert((pivotX === 318 && pivotY === 164) || (pivotX === -185 && pivotY === 154));
+            assert(r > 88 && r <= 573 && width > 0);
+            const arc = Math.abs(start - end);
+            assert(arc <= 0.621 && wet >= 0 && wet <= 1 && dirt >= 0 && dirt <= 1);
+            longestArc = Math.max(longestArc, arc);
+          }
+        }
       }
     },
   );
@@ -504,6 +517,7 @@ assert(held.every((v, i) => i === 0 || v >= held[i - 1]));
 const released = Array.from({ length: 25 }, () => frame().turn);
 assert(Math.abs(released[24]) < 0.003);
 assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
+assert(longestArc > 0.15);
 assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7]));
 assert(tracks > 100);

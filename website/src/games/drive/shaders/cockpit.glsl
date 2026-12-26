@@ -30,17 +30,6 @@ vec4 water_lens(vec2 p) {
   return vec4(normalize(vec3(2.84 * slope,1.0)).xy * cover,cover,smoothstep(0.018,0.41,layer.y));
 }
 
-// The rubber leaves fine concentric streaks that catch stray light.
-float residue(vec2 p,float tip) {
-  float r = length(p);
-  float sweep = smoothstep(88.0,94.0,r) * (1.0 - smoothstep(tip-4.0,tip+3.0,r));
-  vec2 q = rotateBy(wiper)*p;
-  float spot = 1.0-smoothstep(12.0,255.0,abs(q.x));
-  float reach = step(0.0,q.y)*step(0.0,p.y)*step(p.x,0.27*p.y);
-  float line = 0.5 + 0.5*sin(r*4.4+sin(r*0.94));
-  return sweep*spot*reach*line;
-}
-
 float segment(vec2 p, vec2 a, vec2 b) {
   vec2 d = b - a;
   return length(p-a-d*clamp(dot(p-a,d)/dot(d,d),0.0,1.0));

@@ -53,12 +53,17 @@ void main() {
     float sky = smoothstep(0.18,0.72,-n.y+0.30*n.x);
     c *= 1.0 - 0.22*bead.z - 0.35*rim - max(n.y,0.0)*0.28;
     c += vec3(0.75,0.86,1.0) * (0.44*sky+0.52*glint*glint+0.045*bead.z);
-    c += 0.24*min(vec3(1.0),halo)*rim;
+    if (bead.z > 0.0) {
+      // The opposite rim of a drop gathers a wide inverted view of
+      // the sky, brake lamps and nearby headlights. Keep the light's
+      // colour as the meniscus passes across it.
+      vec2 spread = vec2(0.18 * out_size.y / out_size.x, 0.18);
+      vec3 source = textureLod(glow_map, clamp(uv - n * spread,0.0,1.0), 0.0).rgb;
+      vec3 light = source * lens_open * mood.w;
+      c += (0.18*min(vec3(1.0),halo) + 0.58*light/(light+0.38)) * rim;
+    }
     vec3 clay = vec3(0.178,0.108,0.066) * (0.73 + 0.42*sky + 0.54*rim);
     c = mix(c,clay,bead.w * (0.89 - 0.35*glint));
-    float filmLeft = residue(pane-vec2(-185.0,154.0),551.0);
-    float filmRight = residue(pane-vec2(318.0,164.0),573.0);
-    c += max(filmLeft,filmRight) * (vec3(0.019,0.022,0.025)+min(halo,vec3(1.0))*0.038);
     c = sweep(c,pane-vec2(-185.0,154.0),551.0);
     c = sweep(c,pane-vec2(318.0,164.0),573.0);
     float exposure = mood.w * mix(1.34,lens_open,0.64);

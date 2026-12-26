@@ -11,6 +11,11 @@ void main() {
   // A thread of water behind a heavier head, with a ragged meniscus.
   float wet = 1.0 - t;
   float wave = variation.x * 23.0;
+  // A rivulet bends around pinned spots. Keep both ends attached
+  // when drops merge, and taper the bend to zero on short trails.
+  float span = length(trail);
+  vec2 normal = vec2(-trail.y, trail.x) / max(0.001, span);
+  v -= normal * min(0.42*r, 0.079*span) * sin(wave + 2.2*t) * 4.0*t*wet;
   float width = mix(0.08,0.37,wet) * (1.0+0.12*sin(40.0*t+wave));
   float film = clamp(1.0 - length(v) / (r * width + 0.28),0.0,1.0) * wet;
   vec2 q = offset / r;

@@ -1,3 +1,5 @@
+import streakVertex from "./drive/shaders/streak.vert?raw";
+import streakFragment from "./drive/shaders/streak.frag?raw";
 import beadVertex from "./drive/shaders/bead.vert?raw";
 import beadFragment from "./drive/shaders/bead.frag?raw";
 import { bounds, type Bounds, Frustum } from "./drive/frustum";
@@ -52,6 +54,7 @@ const CUES = 12;
 const DROPS = 13;
 const CONDITION = 14;
 const MOTOR = 15;
+const FILM = 16;
 const TUFT = 262;
 const PATCHES = 700;
 const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
@@ -427,6 +430,7 @@ class Painter {
     for (const [name, strides] of [
       ["puffs", 1],
       ["drops", 1],
+      ["film", 1],
       ["skids", 0],
       ["flat", 1],
       ["instruments", 1],
@@ -763,7 +767,10 @@ class Painter {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
   }
 
-  loose(name: "drops" | "puffs" | "skids" | "flat" | "instruments", words: Uint32Array): void {
+  loose(
+    name: "drops" | "film" | "puffs" | "skids" | "flat" | "instruments",
+    words: Uint32Array,
+  ): void {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
     if (!kept) return;
@@ -1198,7 +1205,7 @@ class Painter {
     if (!kept?.count) return;
     gl.useProgram(program.program);
     gl.bindVertexArray(kept.array);
-    if (copies) gl.drawArraysInstanced(shape, 0, 4, kept.count);
+    if (copies) gl.drawArraysInstanced(shape, 0, name === "film" ? 26 : 4, kept.count);
     else gl.drawArrays(shape, 0, kept.count);
   }
 
@@ -1605,6 +1612,8 @@ class Painter {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE);
+      const film = this.#program("film", streakVertex, streakFragment);
+      this.#drawLoose("film", film, gl.TRIANGLE_STRIP, true);
       const beads = this.#program("beads", beadVertex, beadFragment);
       this.#drawLoose("drops", beads, gl.TRIANGLE_STRIP, true);
       gl.disable(gl.BLEND);
@@ -1697,6 +1706,7 @@ export const startDrive: Start = async (
       else if (kind === INSTRUMENTS) painter.loose("instruments", body);
       else if (kind === FLAT) painter.loose("flat", body);
       else if (kind === DROPS) painter.rain(body);
+      else if (kind === FILM) painter.loose("film", body);
       else if (kind === CUES) {
         const cues = new Float32Array(body.buffer, body.byteOffset, body.length);
         painter.dashboard(cues);

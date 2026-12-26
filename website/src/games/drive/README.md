@@ -193,8 +193,11 @@ drums showing tenths and hundredths.
 
 [rain.sq](rain.sq) moves droplets on the windscreen. Small beads stay pinned,
 larger ones run under gravity, lateral load and airflow. The blades clear two
-arcs, gathering some of the water on their leading edges. The renderer sums
-the water heights, then uses their gradient for refraction. The exterior
+arcs, gathering some of the water on their leading edges. Each contact
+can leave a short, thinning trail of water and dirt along the blade's
+path until the return stroke wipes it away. The renderer sums the heights
+of beads, rivulets and deposits. Their gradient bends the view and picks
+up the colours of bright lamps on the rims of the drops. The exterior
 blades share this timing. They rotate in the plane of each windscreen.
 A separate exterior shader estimates the wetness from the time since a
 blade last passed. On the bonnet, streaks move with distance travelled.

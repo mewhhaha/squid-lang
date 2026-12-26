@@ -142,8 +142,20 @@ func check_glass (): Unit ! { test.Test } =>
     if d.silt > 0.0:
       dirt := self + 1
   use test.holds "clod deposits a cluster" (dirt > 10)
+  let dragged = false
+  let cleared = false
   for i in 1u32..45u32:
     glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 0.0 0.0
+    let dirty = false
+    for trace in glass.film:
+      if trace.silt > 0.05 and trace.right and trace.way > 0.0:
+        dirty := true
+        if trace.to - trace.from > 0.06:
+          dragged := true
+    if not dirty and dragged:
+      cleared := true
+  use test.holds "blade spreads silt along a stroke" dragged
+  use test.holds "return stroke clears its trace" cleared
   let left = 0u32
   for d in glass.beads:
     if d.silt > 0.03 and abs (d.x - 73.0) < 90.0 and abs (d.y - 428.0) < 90.0:
