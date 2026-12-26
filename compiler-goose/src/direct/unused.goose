@@ -575,6 +575,14 @@ fn tableLength(p: const Pass&, step: Step) -> i64 {
     return (count as i64) + 1;
 }
 
+// Tools count calls of the runtime by its names, for example to show that a function makes no arrays.
+fn isRuntime(module: const wasm::Module&, function: u32) -> bool {
+    if function >= module.names.len || !module.names[function].present { return false; }
+    let name = wasm::text(module, module.names[function].text);
+    let start = "runtime.";
+    return name.len > start.len && name[..start.len] == start;
+}
+
 // The function that returns at least these results, and which ones it returns.
 fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64) -> u32, u64 {
     let index = called - module.imports.len;
@@ -598,7 +606,7 @@ fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64) -> u32, u6
         if copy.needed == needed { return copy.index, needed; }
         next = copy.next;
     }
-    if size == 0 || p.copied + size > p.may_copy { return called, all; }
+    if size == 0 || p.copied + size > p.may_copy || isRuntime(module, called) { return called, all; }
     p.copied += size;
     var params: u8[>..<] = [];
     params.append(wasm::types(module, signature.params));
