@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { reduceBody } from "../src/games/drive/distance.ts";
-import { elements } from "../src/games/drive/elements.ts";
+import { elements, lensRadii } from "../src/games/drive/elements.ts";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
   beamTile,
@@ -864,6 +864,19 @@ for (let batch = 0; batch < 64; batch++) {
           assert(bonnet > indices.length && bonnet < indices.length * 1.5);
           checkPanelRims(points, indices, car);
           lenses.set(car, lensFaces(points, indices));
+          // Physical half-extents in mm, including the pair of BMW
+          // headlights on one side and excluding Peugeot's fog lamps.
+          const radii = lensRadii(new Uint32Array(points.buffer, points.byteOffset, points.length));
+          const widths = [
+            [97, 65, 191, 74],
+            [162, 71, 146, 84],
+            [89, 89, 165, 53],
+            [90, 90, 57, 48],
+            [142, 78, 62, 49],
+            [92, 92, 51, 39],
+          ];
+          for (let k = 0; k < 4; k++)
+            assert(Math.abs(1000 * radii[k] - widths[car][k]) < 1.1, "lamp size " + car + "/" + k);
           windowFrames.set(car, frameEdges(points, indices));
         }
         if ((name >= 272 && name < 278) || name === 578)

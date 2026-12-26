@@ -1,5 +1,5 @@
 import type { Reduced } from "./drive/distance";
-import { elements } from "./drive/elements";
+import { elements, lensRadii } from "./drive/elements";
 import streamVertex from "./drive/shaders/stream.vert?raw";
 import streamFragment from "./drive/shaders/stream.frag?raw";
 import impactVertex from "./drive/shaders/impact.vert?raw";
@@ -394,6 +394,8 @@ class Painter {
   #rpm = 0;
   #chassis = 0;
   #draws: Draw[] = [];
+  #lenses = new Map<number, Float32Array>();
+  #lightSize = new Float32Array(4 * 6);
   #empty: WebGLVertexArrayObject;
   #panorama: WebGLTexture | null = null;
   #heaven: WebGLTexture;
@@ -783,6 +785,10 @@ class Painter {
     const points = body.subarray(2, 2 + words);
     const corners = body.subarray(2 + words);
     const indices = elements(name, points, corners);
+    if (name >= 272 && name < 278) {
+      // The lighting and shadow passes use the closed shell (290–295).
+      this.#lenses.set(290 + name - 272, lensRadii(points));
+    }
     const mesh: Mesh = {
       bounds: bounds(points),
       buffer: gl.createBuffer(),
@@ -1033,6 +1039,8 @@ class Painter {
     const numbers = new Float32Array(words.buffer, words.byteOffset, words.length);
     this.#draws = [];
     for (let i = 0; i + 7 < words.length; i += 8) {
+      const radii = this.#lenses.get(words[i + 1]!);
+      if (radii) this.#lightSize.set(radii, 4 * (words[i + 3]! / FRAMES_PER_CAR));
       this.#draws.push({
         program: words[i] ?? 0,
         mesh: words[i + 1] ?? 0,
@@ -1962,6 +1970,7 @@ class Painter {
     this.#bind("sharp", first(air));
     const lighting = this.#pass(lit, "light", light);
     gl.uniform1i(lighting.at("volume"), unit("sharp"));
+    gl.uniform4fv(lighting.at("light_size[0]"), this.#lightSize);
     gl.uniform1i(lighting.at("car_image"), unit("fresh"));
     gl.uniform1i(lighting.at("car_depth"), unit("mist"));
     gl.uniformMatrix4fv(lighting.at("road_views[0]"), false, this.#roadViews);

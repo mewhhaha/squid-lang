@@ -651,6 +651,14 @@ or tyre to correct the projection through a wave. It blends the two nearest
 reflections where their edges overlap. Screen-space reflections on the rest
 of the scene use the motion of the object at the hit point.
 
+[The renderer](elements.ts) measures the luminous width and height in
+each car's own headlight and tail light meshes. A reflected beam spreads
+with surface slope. At a grazing angle the same slope change moves the
+ray much less across the road than along it. Two ranges of slopes model
+the lens in smoother water and the longer streak from wet stones and the
+edges of a rut. These lobes approximate a distribution of water normals.
+The waves and tyre wakes also bend the central ray itself.
+
 ## Tyre wakes
 
 Each loaded tyre traces a segment between successive road contacts. Width,
