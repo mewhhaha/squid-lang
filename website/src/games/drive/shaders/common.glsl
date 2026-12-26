@@ -25,11 +25,52 @@ layout(std140) uniform Frame {
   vec4 lamps[6];    // half spacing and height for the head and tail lamps
   vec4 axles[6];    // half wheelbase, half front/rear track, tyre width
   mat4 beam_lens;
-  vec4 weather;     // rainfall, sun, skylight and mist
+  vec4 weather;     // rainfall, cloud cover, skylight and mist
 };
 
 const float PI = 3.14159265;
-const vec3 SUN = vec3(1.0, 0.82, 0.59) * 2.9;
+const vec3 CLEAR_SUN = vec3(1.0, 0.82, 0.59) * 2.9;
+float sun_strength(float cover) {
+  return 1.12 - 0.96 * smoothstep(0.23,0.93,cover);
+}
+#define SUN (CLEAR_SUN * sun_strength(weather.y))
+
+// Sample the same travelling wave trains as rain.cover in the guest.
+// The floor of the valley may still be in deep shade while the next
+// corner is catching the sun. Near the player use the exact reading.
+float cloud_at(vec2 world) {
+  float t = eye.w * (2.0 * PI / 1000.0);
+  vec3 phase = vec3(dot(world,vec2(0.0105,0.0085)),
+                    dot(world,vec2(-0.0071,0.0178)),
+                    dot(world,vec2(0.014,-0.023)));
+  phase += vec3(-3.0,7.0,-11.0) * t + vec3(1.47262,0.19635,1.76715);
+  return clamp(0.50 + dot(vec3(0.264,0.184,0.120),sin(phase)),0.0,1.0);
+}
+vec3 direct_at(vec3 world) {
+#ifdef LOW_COST
+  return SUN;
+#else
+  float dist = length(world.xz - cars[0].xz);
+  float veil = mix(weather.y,cloud_at(world.xz),smoothstep(3.0,36.0,dist));
+  return CLEAR_SUN * sun_strength(veil);
+#endif
+}
+vec3 diffuse_sky() {
+  return weather.z * mix(vec3(1.0),vec3(0.92,0.99,1.07),weather.y*weather.y);
+}
+
+// Project the moving veil over the panorama. The patch in the line
+// of the sun casts the shadow directly below the viewer. Compress
+// distant rays towards the horizon and preserve the high cloud detail.
+vec3 under_clouds(vec3 clear, vec3 ray) {
+  vec2 slope = ray.xz/max(0.13,ray.y) - sun.xz/max(0.13,sun.y);
+  vec2 q = eye.xz + slope * (138.0 / (1.0 + 0.15*length(slope)));
+  float mask = smoothstep(0.17,0.94,cloud_at(q));
+  float over = mix(weather.y * weather.y,mask,smoothstep(0.04,0.20,ray.y));
+  vec3 sky = clear * diffuse_sky();
+  vec3 dark = sky * vec3(0.34,0.40,0.49) + vec3(0.074,0.086,0.10);
+  return mix(sky, dark, over * 0.92);
+}
 
 // Front wiper pivots in metres from the lower middle of the glass.
 // The horizontal coordinate is positive towards the driver.
@@ -71,7 +112,7 @@ vec3 unfold(vec2 e) {
   return normalize(n);
 }
 vec3 from_above(vec3 n) {
-  return max(vec3(0.0),
+  return diffuse_sky() * max(vec3(0.0),
     glow[0].rgb + glow[1].rgb * n.y + glow[2].rgb * n.z + glow[3].rgb * n.x + glow[4].rgb * (n.x * n.y)
     + glow[5].rgb * (n.y * n.z) + glow[6].rgb * (3.0 * n.z * n.z - 1.0) + glow[7].rgb * (n.x * n.z)
     + glow[8].rgb * (n.x * n.x - n.y * n.y));
@@ -80,7 +121,7 @@ vec3 from_above(vec3 n) {
 float haze(vec3 to, float far) {
   float drop = 1.0 / 45.0;
   float slope = to.y * drop;
-  float mist = 0.011 * exp(-max(eye.y - 14.0, 0.0) * 0.009);
+  float mist = 0.011 * weather.w * exp(-max(eye.y - 14.0, 0.0) * 0.009);
   float run = abs(slope * far) > 1.0e-4 ? (1.0 - exp(-slope * far)) / slope : far;
   // A low wet layer fills the valley. High rays break out of it
   // into much clearer air. Low rays still vanish in the trees.

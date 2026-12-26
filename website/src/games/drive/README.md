@@ -281,6 +281,12 @@ The sky map stores the top half of a 4K HDR panorama, reduced to
 2048 × 512 pixels. The RGB channels encode `log2(1 + radiance) / 4`
 relative to median luminance. The shader lines the break in the clouds
 up with the sun. The same cube map feeds the lighting, fog and reflections.
+The moving showers also filter this light. Cloud cover colours the sky,
+attenuates the direct sun and thickens the valley mist. On the full
+renderer each patch of ground samples cover at its world position, so
+a sunny corner can be visible beyond a dark straight. The cheaper path
+uses the current car's reading throughout. Headlamps and signals have
+their own light sources.
 
 The mountain mesh runs under the near tiles to close the valley in long
 downhill views. Twelve sectors share vertices at their boundaries and
