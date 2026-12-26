@@ -1,7 +1,14 @@
-io const answer = func () => return do:
-  let calls: Array U32 = #[0]
-  let values: Array U32 = #[40]
-  values[(do:
-    calls[0] := self + 1
-    return 0) % 1] := self + calls[0] + 1
-  return values[0]
+// Handler state counts how often the index is evaluated.
+type Ask is effect = { ask: U32 -> U32 }
+const counted: Ask = handler:
+  let calls = 0u32
+  func ask start =>
+    let values: Array U32 = #[start]
+    values[(do:
+      calls := self + 1
+      return 0) % 1] := self + calls + 1
+    return values[0] * 10 + calls
+func asked (start: U32): U32 ! { Ask } =>
+  use r <- Ask.ask start
+  return r
+io answer (): U32 => return (asked.handle counted).run 40

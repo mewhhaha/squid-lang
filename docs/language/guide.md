@@ -517,8 +517,11 @@ that is never read inside that block is rejected with `dead_rebinding`. Rebind
 with `if`/`else` or a statement `case`, or assign the value of a `case`
 expression.
 
-A loop inside such a block cannot change an array from outside it either. The
-compiler reports `outer_update`. Build the array in the block and return it:
+Such a block cannot change an array from outside it either, while the outer
+name is still read after the block. The compiler reports `outer_update`. This
+holds for every change when something uses the value of the block, as in
+`let x = do:` or `f (do: ...)`, and for a loop in any such block. Build the
+array in the block and return it:
 
 ```squid
 func evens (limit: U32): #[U32] =>
@@ -531,9 +534,14 @@ func evens (limit: U32): #[U32] =>
 ```
 
 To add to an array that exists already, start with `@copy` of it inside the
-block, or leave out the `do:`.
+block, or leave out the `do:`. Single writes such as `out[0] := 9` stay
+allowed in a block that is a statement of its own, and in a `#for` builder. A
+loop around that block, inside another one, counts as a loop in the outer
+block. After such a write the outer name still shows the array, so in the rest
+of the block a loop, a call or another name cannot change it.
 
-The same holds for `region:`. Loops over a producer such as `xs.iter` or
+The same holds for `region:`. The state of a handler is shared by its
+operations, so a block in one still changes it. Loops over a producer such as `xs.iter` or
 `(0..6).step 2` are not checked yet, and still change the outer value.
 
 `return value` exits the enclosing result scope (function body, `do:`, `fork`,

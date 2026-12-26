@@ -4110,7 +4110,7 @@
      "kind": "compilation",
      "row_versions": 121,
      "shared_modules": 0,
-     "source_bytes": 74790,
+     "source_bytes": 74788,
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 803,
@@ -4120,7 +4120,7 @@
     }
    ],
    "wasm_bytes": 11898,
-   "wasm_sha256": "503ee8608ef79b790c52a92e00be5dd862cf2dd5e11eca10ada395820f8194ee"
+   "wasm_sha256": "3aa1e5f1156b4e58e1a0c2b9e2d7e509b1509f2714c7c16bf2a6844f4406dd68"
   },
   "flow_limits.sq": {
    "exit": 0,
@@ -8146,7 +8146,7 @@
      "kind": "compilation",
      "row_versions": 90,
      "shared_modules": 0,
-     "source_bytes": 74277,
+     "source_bytes": 74275,
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 650,
@@ -8156,7 +8156,7 @@
     }
    ],
    "wasm_bytes": 11047,
-   "wasm_sha256": "65d9039d1a28ced10e9fd7297597f10fb8cb5ee4d234dc4c8b5a40af6a5dfaf1"
+   "wasm_sha256": "3e44e58a2bf973483e6792ab17a3878ab9f12d2c8d801279b5cf2f45882826ed"
   },
   "scoped-loop-refinement.sq": {
    "exit": 0,
