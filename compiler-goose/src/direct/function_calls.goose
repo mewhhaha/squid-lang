@@ -4026,6 +4026,26 @@ recursive fn startsWithViewRead(g: Generator&, m: const Module&, id: u32, param:
     }
 }
 
+// A saturated three-argument visitor avoids two intermediate closures.
+// Reserve extra contexts only for small consumers and forwarding helpers
+// with one known function. This never changes the dynamic dispatch limit.
+fn smallVisitorContext(g: Generator&, m: const Module&, body: const core::Body&, direct: Vals, spec: const emit::CallSpec&) -> bool {
+    if spec.len != 1 || spec.constants_len != 0 || spec.handlers_len != 0 ||
+        spec.effect_vars_len != 0 || spec.host_ro_mask != 0 || spec.guest_view_mask != 0 ||
+        body.scheme.variables.len != 0 || body.scheme.obligations.len != 0 { return false; }
+    let slot = spec.slots[0];
+    if slot.kind != 1 || slot.cap_count != 0 || slot.word_off != 0 || !g.hasUnit(slot.unit) { return false; }
+    let arg = g.s.vals[direct.start + (slot.param_idx as i64)];
+    if arg.len != 2 || arg.ty != slot.full_ty || tagOf(g, arg.ty) != wasmty::Tag.function { return false; }
+    let vm .= g.units[slot.unit - 1];
+    let visitor .= vm.body(slot.id);
+    if !visitor || !visitor.is_function || vm.bodyParameters(visitor).len < 3 ||
+        (vm.binding(slot.id).capability_parameters.own & 1) == 0 { return false; }
+    var nodes: i64 = 0;
+    countAstNodesBounded(m, body.root, nodes, 257);
+    return nodes <= 256;
+}
+
 recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, callee: Ty, result: Ty, id: u32, elide_nan: bool = false, elide_narrow: bool = false) -> Val, Error {
     let tm .= g.units[target.unit - 1];
     let body .= tm.body(target.binding);
@@ -4346,6 +4366,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         (call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0);
                     if call_spec.constants_len > 0 { limit = 4; }
                     else if !view_only && body_nodes > 1024 { limit = 2; }
+                    else if !reused_inst && smallVisitorContext(g, tm, body, direct, call_spec) { limit = 24; }
                 }
                 if !reused_inst && g.s.parallel_readonly {
                     for ci in 0..(call_spec.constants_len as i64) { useConstU32(constants[ci]); }

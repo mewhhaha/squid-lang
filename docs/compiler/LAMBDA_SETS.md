@@ -228,6 +228,21 @@ time. The existing per-callee context budget and depth limit apply.
 When a further context exceeds the budget, the shared body handles it
 and `--report-alloc` reports a `callback-context` decline.
 
+### Named visitors
+
+A helper can retain up to 24 contexts when its only specialization is
+a known, capture-free named function passed as a whole argument. The
+function must take at least three parameters and own the first. A full
+application can then pass the updated state directly and avoid two or
+more intermediate closures. This also applies to a helper that only
+forwards the visitor.
+
+The extra contexts are available to monomorphic helpers with no
+obligations and a body cost of at most 256 syntax nodes. They share the
+existing per-callee count. Other calls keep their existing limits, and
+the compiler still stops propagating callback identities at depth three.
+A dynamic set of nine targets still exceeds the eight-arm dispatch limit.
+
 ## Lexically available handlers
 
 During emission of a handler body the compiler tracks up to 16 live
