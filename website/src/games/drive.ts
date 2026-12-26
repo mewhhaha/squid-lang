@@ -17,6 +17,8 @@ import lampFragment from "./drive/shaders/lamp.frag?raw";
 import light from "./drive/shaders/light.frag?raw";
 import meter from "./drive/shaders/meter.frag?raw";
 import mist from "./drive/shaders/mist.frag?raw";
+import sheetFragment from "./drive/shaders/sheet.frag?raw";
+import sheetVertex from "./drive/shaders/sheet.vert?raw";
 import puffFragment from "./drive/shaders/puff.frag?raw";
 import puffVertex from "./drive/shaders/puff.vert?raw";
 import pressureVertex from "./drive/shaders/pressure.vert?raw";
@@ -60,6 +62,7 @@ const CONDITION = 14;
 const MOTOR = 15;
 const FILM = 16;
 const PRESSURE = 17;
+const SHEETS = 18;
 const TUFT = 262;
 const PATCHES = 700;
 const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
@@ -447,6 +450,7 @@ class Painter {
       ["drops", 1],
       ["film", 1],
       ["pressure", 1],
+      ["sheets", 1],
       ["skids", 0],
       ["flat", 1],
       ["instruments", 1],
@@ -456,7 +460,7 @@ class Painter {
       gl.bindVertexArray(array);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       let pieces = name === "puffs" ? 3 : 2;
-      if (name === "flat" || name === "instruments") pieces = 4;
+      if (name === "flat" || name === "instruments" || name === "sheets") pieces = 4;
       for (let i = 0; i < pieces; i++) {
         gl.enableVertexAttribArray(i);
         gl.vertexAttribPointer(i, 4, gl.FLOAT, false, pieces * 16, i * 16);
@@ -784,14 +788,14 @@ class Painter {
   }
 
   loose(
-    name: "pressure" | "drops" | "film" | "puffs" | "skids" | "flat" | "instruments",
+    name: "sheets" | "pressure" | "drops" | "film" | "puffs" | "skids" | "flat" | "instruments",
     words: Uint32Array,
   ): void {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
     if (!kept) return;
     kept.count = words.length / (name === "puffs" ? 12 : 8);
-    if (name === "flat" || name === "instruments") kept.count /= 2;
+    if (name === "flat" || name === "instruments" || name === "sheets") kept.count /= 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
   }
@@ -1009,6 +1013,7 @@ class Painter {
         () => KINDS.forEach((_, kind) => this.#surface(kind, "")),
         () => [0, 1, 2].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
         () => [0, 2, 4].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
+        () => this.#program("sheets", sheetVertex, sheetFragment),
         () => this.#program("light", screen, light),
       );
       this.#skySteps.reverse();
@@ -1324,7 +1329,13 @@ class Painter {
     if (!kept?.count) return;
     gl.useProgram(program.program);
     gl.bindVertexArray(kept.array);
-    if (copies) gl.drawArraysInstanced(shape, 0, name === "film" ? 26 : 4, kept.count);
+    if (copies)
+      gl.drawArraysInstanced(
+        shape,
+        0,
+        name === "film" ? 26 : name === "sheets" ? 18 : 4,
+        kept.count,
+      );
     else gl.drawArrays(shape, 0, kept.count);
   }
 
@@ -1694,6 +1705,12 @@ class Painter {
     gl.enable(gl.CULL_FACE);
     this.#drawAll(GLAZING, "", undefined, eye);
     gl.disable(gl.CULL_FACE);
+    this.#drawLoose(
+      "sheets",
+      this.#program("sheets", sheetVertex, sheetFragment),
+      gl.TRIANGLE_STRIP,
+      true,
+    );
     const puffs = this.#program("puff", puffVertex, puffFragment);
     gl.useProgram(puffs.program);
     gl.uniform3fv(puffs.at("right"), right);
@@ -1853,6 +1870,7 @@ export const startDrive: Start = async (
       else if (kind === FLAT) painter.loose("flat", body);
       else if (kind === DROPS) painter.rain(body);
       else if (kind === PRESSURE) painter.pressure(body);
+      else if (kind === SHEETS) painter.loose("sheets", body);
       else if (kind === FILM) painter.loose("film", body);
       else if (kind === CUES) {
         const cues = new Float32Array(body.buffer, body.byteOffset, body.length);

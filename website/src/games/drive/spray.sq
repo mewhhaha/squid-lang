@@ -24,15 +24,93 @@ type Particle is data = $Particle {
   index: U32, bounced: Bool,
 }
 
+// The continuous sheet thrown sideways by a loaded tyre lives for
+// about a fifth of a second. Follow its lip between successive contact
+// patches. Each edge stores the water's initial velocity in world space.
+type Jet is data = $Jet {
+  at: Vec3, speed: Vec3, amount: F32, tick: U32,
+}
+type Sheet is data = $Sheet {
+  first: Jet, last: Jet, age: F32, span: F32,
+}
+const empty_jet: Jet = $Jet {
+  at: $Vec3 { x: 0.0, y: 0.0, z: 0.0 }, speed: $Vec3 { x: 0.0, y: 0.0, z: 0.0 }, amount: 0.0, tick: 0,
+}
+const life: F32 = 0.19
+// At most 24 tyres at 500 Hz for the lifetime of a sheet. At low
+// frame rates extra samples instead follow the distance travelled.
+const sheet_limit: U32 = 2400
+
+func sample_jet (a: Jet) -> (b: Jet) -> (t: F32): Jet =>
+  return $Jet {
+    at: a.at + (b.at - a.at) * t,
+    speed: a.speed + (b.speed - a.speed) * t,
+    amount: a.amount + (b.amount - a.amount) * t,
+    tick: b.tick,
+  }
+
+func fan (wake: own Wake) -> (car: Car) -> (tyre: Wheel) -> (k: U32) -> (foot: Vec3) -> (ahead: Vec3) -> (outside: Vec3) -> (dt: F32): Wake =>
+  if k >= wake.jets.length:
+    return wake
+  let before = wake.jets[k]
+  let speed = car.speed
+  let load = smoothstep 120.0 1560.0 tyre.load
+  let amount = smoothstep 0.14 0.96 tyre.water * smoothstep 2.8 15.0 speed * load
+  let velocity = vec car.vx 0.0 car.vz
+  let forward = if velocity.dot ahead < 0.0 then -1.0 else 1.0
+  let root = foot + outside * (car.chassis.tyre * 0.43) + ahead * (forward * 0.112)
+  let across = min 10.1 (speed * (0.25 + 0.29 * car.chassis.tyre)) * (0.48 + 0.52 * amount)
+  let rise = min 3.64 (speed * 0.12 + min 0.5 (tyre.slide * 0.062)) * (0.59 + 0.41 * amount)
+  let v = velocity * 0.16 + outside * across
+  let now = $Jet { at: root, speed: vec v.x rise v.z, amount, tick: wake.tick }
+  // Keep the dry sample too. A tyre can cover over a metre on the
+  // first wet step, and the leading edge starts partway along it.
+  wake.jets[k] := now
+  if amount < 0.001 and before.amount < 0.001:
+    return wake
+  let distance = (root - before.at).length
+  if before.tick == 0 or before.tick + 1 != wake.tick or distance < 0.0005 or distance > (speed + 5.0) * dt + 0.15:
+    return wake
+  let steps = min 12u32 (1u32 + F32.to_u32 (distance / 0.23))
+  let span = dt / U32.to_f32 steps
+  let a = before
+  for i in 1..steps + 1:
+    let t = U32.to_f32 i / U32.to_f32 steps
+    let b = if i == steps then now else sample_jet before now t
+    if wake.sheets.length < sheet_limit:
+      wake.sheets := self.push ($Sheet { first: a, last: b, age: dt * (1.0 - t), span })
+    a := b
+  return wake
+
+pub func curtains (wake: Wake): #[F32] =>
+  let out: #[F32] = Array.with_capacity (wake.sheets.length * 16)
+  for s in wake.sheets:
+    let a = s.first
+    let b = s.last
+    out := self.extend #[
+      a.at.x,a.at.y,a.at.z,a.amount,a.speed.x,a.speed.y,a.speed.z,s.age + s.span,
+      b.at.x,b.at.y,b.at.z,b.amount,b.speed.x,b.speed.y,b.speed.z,s.age,
+    ]
+  return out
 pub type Wake is data = $Wake {
+  jets: #[Jet], sheets: #[Sheet], tick: U32,
   particles: #[Particle], serial: U32, pulse: U32, wind: U32, chips: U32, fraction: #[F32],
 }
 
 pub func clear (seed: U32): Wake => $Wake {
+  jets: Array.create 24 empty_jet, sheets: #[], tick: 0,
   particles: #[], serial: seed, pulse: seed, wind: seed, chips: seed, fraction: Array.create 78 0.0,
 }
 
 pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake =>
+  wake.tick := self + 1
+  let sheets: #[Sheet] = Array.with_capacity (wake.sheets.length + 12)
+  for strip in wake.sheets:
+    if strip.age + dt < life:
+      let q = @copy strip
+      q.age := self + dt
+      sheets := self.push q
+  wake.sheets := sheets
   let kept: #[Particle] = Array.with_capacity limit
   for p in wake.particles:
     if p.age + dt < p.life:
@@ -172,6 +250,7 @@ pub func wheel (wake: own Wake) -> (car: Car) -> (tyre: Wheel) -> (k: U32) -> (f
   let energy = load * speed_factor * (if front then 0.72 else 1.0)
   let way = if (k & 1) == 0 then 1.0 else -1.0
   let forward = if velocity.dot ahead < -0.5 then -1.0 else 1.0
+  wake := fan self car tyre k foot ahead (left * way) dt
   let strip = max 0.0 (rim * forward - speed)
   for stream in 0u32..2u32:
     let cloud = stream == 0

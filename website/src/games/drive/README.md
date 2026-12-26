@@ -295,6 +295,13 @@ the car moves and advances in steps no longer than 50 ms. This keeps
 the waves fixed to the road as the view changes. The smaller graphics
 preset uses 256 cells per side in place of 512.
 
+As a tyre enters a flooded rut, the [outside edge](spray.sq) also throws
+a thin fan of water. Samples at most 23 cm apart follow the tread. Each
+[strip](shaders/sheet.vert) rises and curls outwards under gravity and
+linear drag. The upper rim breaks up over 190 ms. Tyre width, wheel load,
+speed, slip and water coverage control the shape. These empirical jets
+approximate spray and do not feed a fluid pressure back into the chassis.
+
 Smaller waves come from raindrops. The impact point changes with every
 drop. The crests fade when the projected width of a pixel is too large
 to resolve them. In flight, [larger drops](shaders/puff.frag) reflect and

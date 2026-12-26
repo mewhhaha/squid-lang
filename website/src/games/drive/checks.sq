@@ -613,6 +613,82 @@ func check_furrows (): Unit ! { test.Test } =>
 
 io test_furrows (): test.Report => test.run check_furrows
 
+func check_sheets (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let car = motion.put road 0.0 0.0 1.0 (fleet.spec fleet.trueno)
+  let tyre = @copy car.a
+  tyre.load := 2100.0
+  tyre.water := 1.0
+  let forward = vec 0.0 0.0 1.0
+  let left = vec 1.0 0.0 0.0
+  let pass = (func (wake: own spray.Wake) -> (car: motion.Car) -> (tyre: motion.Wheel) -> (k: U32) -> (distance: F32) -> (dt: F32): spray.Wake =>
+    let step = spray.advance wake road dt
+    return spray.wheel step car tyre k (vec 0.0 0.0 distance) forward left dt)
+  let initial = pass (spray.clear 20) car tyre 0 0.0 0.016
+  use test.eq "still water" 0u32 (spray.curtains initial).length
+  car.vz := 24.0
+  for hz in #[20u32,30u32,60u32,120u32]:
+    let dt = 1.0 / U32.to_f32 hz
+    for side in #[0u32,1u32]:
+      let wake = spray.clear 20
+      for i in 0..hz / 2 + 1:
+        wake := pass self car tyre side (24.0 * dt * U32.to_f32 i) dt
+      let spans = spray.curtains wake
+      use test.holds "active sheet" (spans.length > 16)
+      let total = 0.0
+      let error = 0.0
+      let furthest = 0.0
+      let rise = 0.0
+      for n in 0..spans.length / 16:
+        let k = n * 16
+        if k + 15 < spans.length:
+          let step = spans[k + 10] - spans[k + 2]
+          let time = spans[k + 7] - spans[k + 15]
+          total := self + step
+          furthest := max self step
+          error := max self (abs (step - 24.0 * time))
+          rise := max self spans[k + 5]
+          if n > 0:
+            error := max self (abs (spans[k + 2] - spans[k - 6]))
+            error := max self (abs (spans[k + 7] - spans[k - 1]))
+      use test.near "wet length" 0.24 4.56 total
+      use test.holds "a continuous strip" (error < 0.00001)
+      use test.holds "bounded sample spacing" (furthest <= 0.231)
+      use test.near "launch speed up" 0.001 2.88 rise
+      if spans.length > 6:
+        use test.eq "travel outwards" (side == 0) (spans[4] > 0.0)
+        use test.near "forward carry" 0.001 3.84 spans[6]
+      let dry = spray.advance wake road 0.2
+      use test.eq "sheet lifetime" 0u32 (spray.curtains dry).length
+  let rolling = pass (spray.clear 20) car tyre 0 0.0 0.04
+  let jumped = pass rolling car tyre 0 8.0 0.04
+  use test.eq "no jet from the recovery" 0u32 (spray.curtains jumped).length
+  tyre.load := 0.0
+  let lifted = pass jumped car tyre 0 9.0 0.04
+  use test.eq "no jet off the ground" 0u32 (spray.curtains lifted).length
+  tyre.load := 2100.0
+  tyre.water := 0.0
+  let bare = pass lifted car tyre 0 10.0 0.04
+  use test.eq "dry road" 0u32 (spray.curtains bare).length
+  tyre.water := 1.0
+  let enter = pass bare car tyre 0 11.0 0.04
+  let spans = spray.curtains enter
+  use test.eq "bridge the first wet metre" 80u32 spans.length
+  if spans.length == 80:
+    use test.eq "first edge starts dry" 0.0 spans[3]
+    use test.near "progressive lift" 0.00001 0.6 spans[43]
+    use test.eq "last edge takes full load" 1.0 spans[75]
+  tyre.water := 0.0
+  let exit = pass enter car tyre 0 12.0 0.04
+  let emptied = pass exit car tyre 0 13.0 0.04
+  let trail = spray.curtains emptied
+  use test.eq "only bridge the last wet metre" 160u32 trail.length
+  if trail.length == 160:
+    use test.eq "the tail tapers away" 0.0 trail[155]
+  return ()
+
+io test_sheets (): test.Report => test.run check_sheets
+
 func check_clock (): Unit ! { test.Test } =>
   let (lap,part) = timing.tick timing.zero 500.0 499.75 500.75 0.04
   use test.eq "split within a step" 0.25 part

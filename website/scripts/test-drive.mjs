@@ -264,6 +264,7 @@ const debris = new Set();
 const instructions = [];
 let longestArc = 0;
 let furrows = 0;
+let spraySheets = 0;
 let tracks = 0;
 let rumble = 0;
 let stereo = false;
@@ -279,7 +280,7 @@ let matched = 0;
 function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60) {
   const skins = new Map();
   const mirrored = new Set();
-  let head, models, audio, instruments, lights, water, cues, condition, overlay, pressure;
+  let head, models, audio, instruments, lights, water, cues, condition, overlay, pressure, sheets;
   const compare = matched < 450;
   const samples = compare ? 256 : 533;
   let controls;
@@ -378,6 +379,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         if (reply[i] === 14) condition = parcel;
         if (reply[i] === 15) controls = parcel;
         if (reply[i] === 17) pressure = parcel;
+        if (reply[i] === 18) sheets = parcel;
         if (reply[i] === 16) {
           assert.equal(parcel.length % 8, 0);
           assert(parcel.length <= 360 * 8 && parcel.every(Number.isFinite));
@@ -393,6 +395,16 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       }
     },
   );
+  assert.equal(sheets.length % 16, 0);
+  assert(sheets.length <= 2400 * 16 && sheets.every(Number.isFinite));
+  for (let k = 0; k < sheets.length; k += 16) {
+    const [xa, ya, za, a, , upA, , ageA, xb, yb, zb, b, , upB, , ageB] = sheets.subarray(k, k + 16);
+    assert(ageA > ageB && ageB >= 0 && ageB < 0.19 && ageA < 0.24001);
+    assert(Math.hypot(xb - xa, yb - ya, zb - za) < 0.3);
+    assert(a >= 0 && a <= 1 && b >= 0 && b <= 1);
+    assert(upA >= 0 && upA <= 3.65 && upB >= 0 && upB <= 3.65);
+    spraySheets++;
+  }
   assert.equal((pressure.length - 1) % 8, 0);
   assert(pressure.every(Number.isFinite));
   assert(Math.abs(pressure[0] - head[3]) < 0.00001);
@@ -716,7 +728,7 @@ for (let i = 0; i < 40; i++) late();
 assert(Math.abs(late().tailHeight - 0.706) < 0.0001);
 assert(Math.abs(frame(8).tailHeight - 0.632) < 0.0001);
 assert(Math.abs(frame(4).tailHeight - 0.706) < 0.0001);
-assert(furrows > 0);
+assert(furrows > 0 && spraySheets > 0);
 console.log(
   "ok    slow frames, frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, independent audio process, rumble, cameras and recovery",
 );
