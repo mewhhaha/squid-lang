@@ -1,5 +1,4 @@
-// Uniqueness of `:=` paths through storage (tasks/MEMORY_MODEL.md, rules 4
-// and 5). A path update that reaches
+// Uniqueness of `:=` paths through storage. A path update that reaches
 // storage writes in place, which is only the successor semantics of `:=` when
 // nothing else can observe the old root. This pass proves that inside one
 // body and rejects the rest with `aliased_update`. One fact crosses a call:
@@ -11294,15 +11293,11 @@ recursive fn sparkNode(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     if body_owned { fact = deep; }
     return Value { fact: fact, exits: exits, .. };
 }
-// Which types hold an array that can be written, or can hold one at some
-// caller: 1 for no, 2 for yes.
-fn sharingTypes(m: const Module&, kinds: u8[>..<]&) {
+// Whether a type holds an array that can be written, or can hold one at some
+// caller.
+fn sharesArray(m: const Module&, ty: u32) -> bool {
+    var memo = WalkMemo {};
+    if openTypeMemo(m, ty, 0, memo) { return true; }
     var analyzer = Analyzer { .. };
-    kinds.clear();
-    for node, index in m.types.nodes {
-        let ty = index as! u32;
-        var memo = WalkMemo {};
-        let shares = openTypeMemo(m, ty, 0, memo) || partsIn(analyzer, m, ty, Part.writable, [], [], 0) || partsIn(analyzer, m, ty, Part.callable, [], [], 0);
-        kinds.push(if shares { 2 } else { 1 });
-    }
+    return partsIn(analyzer, m, ty, Part.writable, [], [], 0) || partsIn(analyzer, m, ty, Part.callable, [], [], 0);
 }

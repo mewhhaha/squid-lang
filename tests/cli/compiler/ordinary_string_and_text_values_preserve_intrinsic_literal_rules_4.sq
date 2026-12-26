@@ -1,2 +1,0 @@
-const name: Text = "from"
-io const answer = func () => return name

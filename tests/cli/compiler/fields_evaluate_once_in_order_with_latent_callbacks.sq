@@ -1,6 +1,0 @@
-const invoke = func record => return use record.callback ()
-io const answer = func (send: U32 -> U32 ! {Foreign}) => return do:
-  use record <- do:
-    return { z: send 1, a: send 2, callback: func () => return use send 3 }
-  use last <- invoke record
-  return @u32.add record.z (@u32.add record.a last)

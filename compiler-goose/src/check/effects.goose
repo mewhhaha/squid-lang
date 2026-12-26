@@ -575,5 +575,3 @@ fn initPooled(options:Options=Options{..})->Store,Error {if next_owner_generatio
 fn init()->Store,Error {return initPooled();}
 fn initWithOptions(options:Options)->Store,Error {return initPooled(options);}
 fn deinit(self_:Store&) {if self_.lease==0 {return;}assert(valid(self_));self_.rows.deinit();self_.labels.deinit();self_.variables.deinit();self_.versions.deinit();self_.resolved.deinit();let index=self_.lease-1;owner_states[index].live=false;owner_states.free(index);self_=Store{..};}
-fn withStore<C,F>(context:C&)->Error {let initialized,error=initPooled();if error!=Error.none {return error;}var store=initialized;let result=F(context,store);store.deinit();return result;}
-fn withStoreValue<C,R,F>(context:C&)->R,Error {let initialized,error=initPooled();if error!=Error.none {return default<R>(),error;}var store=initialized;let result,failure=F(context,store);store.deinit();return result,failure;}

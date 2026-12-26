@@ -4,9 +4,9 @@
 and user-defined groups can share one loop. Each child may stop independently.
 The [direct backend](../../compiler-goose/src/direct/function_spark.goose)
 recognizes the callback body at each level, so flat and nested groups can
-mix without changing the state or result type. See the [API comparison](../evidence/measurements/2026-12-22-consume-all/README.md),
-[original x64 group comparison](../evidence/measurements/2026-12-22-groups/README.md)
-and [original nested measurements](../evidence/measurements/2026-12-22-paired-steps/README.md).
+mix without changing the state or result type. See the [API comparison](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-22-consume-all/README.md),
+[original x64 group comparison](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-22-groups/README.md)
+and [original nested measurements](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-22-paired-steps/README.md).
 
 ## Compiler boundaries
 
@@ -59,7 +59,7 @@ the callback bodies, so it also works for user-defined consumers.
 One such leaf keeps its ancestors live through the last item. Their
 flags stay true and the source can skip its cancellation check. Other
 leaves still check their own flags. On empty input the untouched seed
-goes to the original finalizers. The [paired measurements](../evidence/measurements/2026-12-22-always-continue/README.md)
+goes to the original finalizers. The [paired measurements](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-22-always-continue/README.md)
 show what this second optimization saves.
 
 ## When an accumulator can update in place
@@ -96,7 +96,7 @@ also checks captured values, other arithmetic, a trapping operand and
 custom finalizers. The [code generation tests](../../tests/cli/test_codegen.py)
 check wrapping for all eight integer types and inspect the actual updates.
 The nested stats loop emits the same Wasm as the two direct updates in the
-[stack store experiment](../evidence/measurements/2026-12-22-sum-count/README.md).
+[stack store experiment](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-22-sum-count/README.md).
 
 ## When an optional integer becomes a scalar
 
@@ -115,7 +115,7 @@ An empty input skips initialization entirely. The optional tag remains
 available to the original finalizer and the nested result is unchanged.
 
 See the [executed cases](../../compiler-goose/tests/fixtures/consumer_extrema.sq)
-and [separate measurements](../evidence/measurements/2026-12-22-extrema/README.md)
+and [separate measurements](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-22-extrema/README.md)
 for moving these checks and inlining the comparisons.
 
 ## Why the rule holds

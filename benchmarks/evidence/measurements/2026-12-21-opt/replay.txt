@@ -1,7 +1,0 @@
-ok  /tmp/tmpt4t3h_90/catalog.sq
-ok  /tmp/tmpt4t3h_90/trie.sq
-catalog passed 15 path lookups
-trie passed 15 path lookups
-spark_routes reproduced 587 route values
-gdev-seeds matched 118 saved positions
-{'Pen sessions': 7, 'direct builds': 344, 'expected rejections': 4, 'contextual builds': 4} total 359

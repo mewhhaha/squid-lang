@@ -21,7 +21,7 @@ export const links = {
   idioms: file("IDIOMS.md"),
   guide: file("docs/language/guide.md"),
   spec: file("docs/language/spec.md"),
-  benchmarks: file("benchmarks/evidence/measurements/2026-12-18-squid-0.17/README.md"),
+  benchmarks: file("BENCHMARK.md"),
   planets: file("website/src/planets/planets.sq"),
   samples: `${REPO}/tree/main/website/samples/tour`,
   license: file("LICENSE"),

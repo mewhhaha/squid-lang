@@ -256,9 +256,6 @@ fn unitNodeCount(self_:const Project&,id:UnitId)->i64 {
     if u.tree.lease!=0 {return u.tree.nodes.len;}
     return u.deferred_node_count;
 }
-fn checkingIds(self_:const Project&)->const u32[:] {
-    return projects[self_.lease-1].checking_ids;
-}
 inline fn checkingSymbol(self_:const Project&,sym:u32,override_map:const u32[:]=default<const u32[:]>())->u32 {
     if sym==0 {return 0;}
     if override_map.len!=0 {return override_map[sym];}

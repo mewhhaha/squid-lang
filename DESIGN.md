@@ -7,10 +7,7 @@ WebAssembly through a single handwritten compiler in Goose
 
 The authoritative target language is [docs/language/spec.md](docs/language/spec.md).
 [docs/language/guide.md](docs/language/guide.md) documents what the current
-compiler executes during migration, [CONTINUE.md](CONTINUE.md) records the
-latest qualified runtime checkpoints, and
-[docs/compiler/VNEXT_ROADMAP.md](docs/compiler/VNEXT_ROADMAP.md) tracks the
-compiler pruning and vNext implementation plan.
+compiler executes.
 
 ## Core Philosophy
 
@@ -61,16 +58,7 @@ Compilation and edit-to-running-game latency are primary product requirements:
 
 - **Sub-second fresh builds**, **<100ms retained edits**, and **1–2 MB** Gdev
   Wasm, scaling toward **50k–1M LOC/s**.
-- **Delete complexity before optimizing.** Pruning retired academic features
-  (packages, numeric proofs, usage contracts, capability lifetimes, typed
-  staging, row polymorphism, escaping closure environments, `List`, `=`, `lent`,
-  and the legacy counted backend) shrinks `compiler-goose/` from ~71k LOC toward
-  ~22–28k LOC and makes module interfaces parse-only.
+- **Delete complexity before optimizing.**
 - **One meaning per program.** Every optimization must preserve wrapping integer
   arithmetic, IEEE 754 float bits, trap order, effect order, and real
   application budgets.
-
-Historical proposals remain pinned in Git history (`541ff890`). Active compiler
-pruning and rollout phases live in
-[docs/compiler/VNEXT_ROADMAP.md](docs/compiler/VNEXT_ROADMAP.md) and
-[PLAN.md](PLAN.md).

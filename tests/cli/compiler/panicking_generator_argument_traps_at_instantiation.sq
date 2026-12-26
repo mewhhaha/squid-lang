@@ -1,1 +1,0 @@
-io const value: U32 = @array.length (@array.generate 0 (@panic "generator argument"))

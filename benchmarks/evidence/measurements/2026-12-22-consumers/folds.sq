@@ -1,4 +1,0 @@
-import * as fold from "std/fold"
-io stats (xs: #[U32]): U32 =>
-  let (total, size, lo, hi) = folds (fold.sum (), fold.count (), fold.min (), fold.max ()) xs
-  return total + size + (Maybe.unwrap_or 0 lo) + (Maybe.unwrap_or 0 hi)

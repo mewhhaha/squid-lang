@@ -1,8 +1,0 @@
-type Signal a is effect = { ping: U32 -> U32 }
-const first = @effect.provider (Signal.ping U32) (func value => return @u32.add value 1)
-const second = @effect.provider (Signal.ping F32) (func value => return @u32.add value 100)
-io const run = func (value: U32) => return do first:
-  return do second:
-    use a <- Signal.ping U32 value
-    use b <- Signal.ping F32 a
-    return @u32.add a b

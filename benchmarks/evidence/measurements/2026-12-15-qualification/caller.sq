@@ -1,7 +1,0 @@
-@[noinline]
-func read (xs: #[U32]): U32 => return xs[1]
-io run (n: U32): U32 =>
-  let xs = @array.generate (n & 3) (func (i: U32) => return i + n)
-  if xs.length >= 2:
-    return read xs + xs[n >> 2]
-  return 0

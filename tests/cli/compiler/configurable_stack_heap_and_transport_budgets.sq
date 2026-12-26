@@ -1,1 +1,0 @@
-io byte_len (xs: #[U8]): U32 => return xs.length

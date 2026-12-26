@@ -1,2 +1,0 @@
-const moved: Array U32 = #[7, 8]
-io const early = func (i: U32) => return if @u32.lt i (@array.length moved) then moved[i] else 0
