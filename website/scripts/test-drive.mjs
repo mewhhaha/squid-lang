@@ -425,7 +425,7 @@ assert(held.every((v, i) => i === 0 || v >= held[i - 1]));
 const released = Array.from({ length: 25 }, () => frame().turn);
 assert(Math.abs(released[24]) < 0.003);
 assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
-assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5]));
+assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7]));
 assert(tracks > 100);
 assert.equal(frame(0, 512).intercom, -1);
 assert.equal(frame().intercom, -1);
@@ -449,5 +449,5 @@ assert.equal(frame(0, assists).assisted, false);
 assert.equal(frame(0, 128).assisted, false);
 assert.equal(frame(0, assists).assisted, true);
 console.log(
-  "ok    forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
+  "ok    forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
 );

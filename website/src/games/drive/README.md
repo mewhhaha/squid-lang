@@ -103,7 +103,11 @@ the main puddles. [land.sq](land.sq) builds a road mesh from that profile.
 Surface grip and the wheel wake change through the ruts, puddles and turf.
 [spray.sq](spray.sq) throws stones, soil and water from each loaded wheel.
 They land on the road profile, while dust and mist slow in the air. Fine
-gravel, ripples and the individual stones are visual details.
+gravel, ripples and the individual stones are visual details. Exhaust
+starts at the moving tailpipes. At idle the cylinder count, firing cycle
+and rpm set the pulse rate. Close pulses merge at higher rpm. The
+Trabant burns premixed oil and leaves a longer blue-grey trail in the
+cold air. Plume density and pipe dimensions are visual estimates.
 
 The opponents steer, brake and accelerate through the same tyre model.
 They choose a passing side, hold it while the cars overlap, and reduce

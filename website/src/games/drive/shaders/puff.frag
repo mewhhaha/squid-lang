@@ -16,7 +16,7 @@ void main() {
   vec3 sky = from_above(vec3(0.0,1.0,0.0));
   float mu = dot(normalize(at),sun.xyz);
   float visible = smoothstep(0.38,1.38,length(at));
-  if (puff.x > 2.5) {
+  if (puff.x > 2.5 && puff.x < 5.5) {
     float angle = atan(spot.y,spot.x)+puff.z;
     float broken = sin(angle*5.0)*0.084+cos(angle*3.0)*0.09;
     bool drop = abs(puff.x-4.0)<0.5;
@@ -34,6 +34,21 @@ void main() {
       c = albedo*(0.31+shape.z)*(sky*0.52+SUN*facet*0.34+lighting*2.7);
     }
     light = vec4(c,alpha);
+    return;
+  }
+  if (puff.x > 5.5) {
+    // Sample a drifting field in world space so the fine eddies
+    // connect across successive pulses instead of rotating with them.
+    vec3 pos = eye.xyz + at - vec3(0.31,0.42,0.0)*eye.w;
+    vec2 flow = vec2(pos.x - pos.z*0.65, pos.y + pos.z*0.34);
+    vec2 eddy = texture(clouds,flow*0.63).rg - 0.5;
+    float curl = texture(clouds,flow * 1.53 + eddy * 0.31 + puff.w*0.09).b;
+    float edge = r + eddy.x * 0.56 + (curl - 0.5) * 0.55;
+    float alpha = (1.0 - smoothstep(0.04,1.0,edge)) * puff.y;
+    alpha *= 0.38 + 1.1 * smoothstep(0.15,0.82,curl);
+    alpha *= visible * smoothstep(0.0,0.07 + 0.35*puff.w,separation);
+    vec3 tint = puff.x > 6.5 ? vec3(0.50,0.67,0.87) : vec3(0.87,0.89,0.91);
+    light = vec4(tint*(sky*0.68 + SUN*(0.075+0.18*max(mu,0.0)) + lighting),alpha);
     return;
   }
   float body = texture(clouds,spot * 0.21 + shape.z*0.37).r * 0.7 + texture(clouds,spot*0.55+shape.z).g * 0.5;

@@ -323,6 +323,9 @@ func turn_of (car: motion.Car): Turn =>
   let up = (ahead.cross left).normalized
   return $Turn { left: up.cross ahead, up, ahead }
 
+func body_origin (car: motion.Car) -> (t: Turn): Vec3 =>
+  return vec car.x car.y car.z + t.ahead * ((0.5 - car.chassis.front) * car.chassis.wheelbase)
+
 func pose (out: own #[F32]) -> (x: Vec3) -> (y: Vec3) -> (z: Vec3) -> (p: Vec3): #[F32] =>
   for part in #[x, y, z, p]:
     out := self.push part.x
@@ -335,7 +338,7 @@ func poses (cars: #[motion.Car]): #[F32] =>
   let out: #[F32] = Array.with_capacity 520
   for car in cars:
     let t = turn_of car
-    let middle = vec car.x car.y car.z + t.ahead * ((0.5 - car.chassis.front) * car.chassis.wheelbase)
+    let middle = body_origin car t
     out := pose self t.left t.up t.ahead middle
     for n in 0u32..6u32:
       let k = n % 4
@@ -462,6 +465,11 @@ func mess (state: own State) -> (dt: F32): State =>
     let t = turn_of car
     let nearby = (vec car.x car.y car.z - state.eye.place).length < 82.0
     if nearby:
+      let count = body.pipes car.chassis
+      for n in 0..count:
+        let tip = body.outlet car.chassis n
+        let place = body_origin car t + t.left * tip.x + t.up * tip.y + t.ahead * tip.z
+        state.wake := wake.exhaust self car place t.ahead t.left n count dt
       for n in 0u32..4u32:
         let tyre = if n == 0 then car.a else if n == 1 then car.b else if n == 2 then car.c else car.d
         let key = i * 4 + n

@@ -22,7 +22,7 @@ void main() {
   float stretch = 1.0;
   float area = 1.0;
   float radius = a.w;
-  if (b.x > 2.5) {
+  if (b.x > 2.5 && b.x < 5.5) {
     vec4 here = lens_still * vec4(center,1);
     vec4 last = lens_before * vec4(center-velocity.xyz*reach.w,1);
     vec2 shift = here.xy/max(here.w,0.1) - last.xy/max(last.w,0.1);

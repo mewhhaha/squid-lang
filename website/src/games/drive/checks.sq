@@ -260,3 +260,33 @@ func check_grid (): Unit ! { test.Test } =>
   return ()
 
 io test_grid (): test.Report => test.run check_grid
+
+func check_exhaust (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let tip = vec 0.53 0.19 (-2.15)
+  let ahead = vec 0.0 0.0 1.0
+  let left = vec 1.0 0.0 0.0
+  for id in #[fleet.trueno, fleet.bmw, fleet.trabant]:
+    let car = motion.put road 0.0 0.0 1.0 (fleet.spec id)
+    let count = if id == fleet.bmw then 2u32 else 1u32
+    let expected = if id == fleet.bmw then 46u32 else if id == fleet.trabant then 21u32 else 31u32
+    for hz in #[20u32, 60u32, 120u32]:
+      let gas = spray.clear 75
+      let dt = 1.0 / U32.to_f32 hz
+      for _ in 0..hz:
+        for n in 0..count:
+          gas := spray.exhaust self car tip ahead left n count dt
+      use test.eq "idle pulses per second" expected gas.particles.length
+      use test.eq "separate wheel seed" 75u32 gas.serial
+      let first = spray.describe gas
+      for k in 0..first.length / 12:
+        let at = k * 12
+        if at + 10 < first.length:
+          use test.holds "rearward jet" (first[at+2] <= tip.z and first[at+10] < 0.0)
+          use test.eq "two-stroke burns oil" (id == fleet.trabant) (first[at+4] == 7.0)
+      for _ in 0u32..40u32:
+        gas := spray.advance self road 0.05
+      use test.eq "gas dissipates" 0u32 gas.particles.length
+  return ()
+
+io test_exhaust (): test.Report => test.run check_exhaust

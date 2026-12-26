@@ -341,6 +341,14 @@ pub func lamps (car: Chassis): #[F32] =>
   let y = p.tail - 0.134 - (if car.id == fleet.trabant then 0.084 else 0.0)
   return #[head_out car, head_up p car.id, tail_out car, y]
 
+// Keep exhaust emitters in the same model space as the steel tips.
+pub func pipes (car: Chassis): U32 => if car.id == fleet.bmw then 2 else 1
+
+pub func outlet (car: Chassis) -> (n: U32): Vec3 =>
+  let pair = if car.id == fleet.bmw then (if n == 0 then -0.037 else 0.037) else 0.0
+  let side = car.width * 0.5 - (if car.id == fleet.trabant then 0.342 else 0.294)
+  return vec (side + pair) (if car.id == fleet.trabant then 0.168 else 0.187) (car.length * (-0.5) - 0.052)
+
 func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   let end = car.length * (-0.5)
   let w = car.width * 0.5
@@ -431,7 +439,7 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
     out := rod self at (at - vec 0.0 0.0 0.018) 0.048 0.044 20 steel
     out := rod self (at - vec 0.0 0.0 0.018) (at - vec 0.0 0.0 0.022) 0.040 0.0 20 trim
     out := rod self (at - vec 0.0 0.0 0.022) (at - vec 0.0 0.0 0.026) 0.026 0.0 20 enamel
-  // Recessed plate, number lamps, towing eye and the rolled tailpipe.
+  // Recessed plate, number lamps, towing eye and rolled steel tips.
   let plate = vec 0.0 (y - 0.208) (end + 0.018)
   out := rounded self plate 0.218 0.097 0.016 0.018 seal
   out := rounded self (plate - vec 0.0 0.0 0.014) 0.174 0.083 0.005 0.008 gun
@@ -439,9 +447,21 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   for way in #[-1.0,1.0]:
     out := block self (plate + vec (way * 0.118) 0.088 (-0.022)) 0.032 0.007 0.007 (stuff 0xffdeb4 0.12 0.0 shape.lamp 0.033)
     out := rounded self (vec (way * (w - 0.227)) 0.347 (end - 0.011)) 0.058 0.017 0.007 0.007 (stuff 0xa11508 0.31 0.0 shape.plain 0.95)
-  let pipe = vec (w - 0.294) 0.187 (end - 0.052)
-  out := rod self (pipe + vec 0.0 0.0 0.29) pipe 0.044 0.044 20 steel
-  out := rod self pipe (pipe - vec 0.0 0.0 0.001) 0.037 0.0 20 dark
+  let radius = if car.id == fleet.trabant then 0.019 else if car.id == fleet.trueno then 0.038 else 0.028
+  for n in 0..pipes car:
+    let pipe = outlet car n
+    let bore = radius - 0.003
+    out := rod self (pipe + vec 0.0 0.0 0.29) (pipe + vec 0.0 0.0 0.002) radius radius 18 steel
+    out := rod self (pipe + vec 0.0 0.0 0.002) pipe radius bore 18 steel
+    let inside = out.count
+    for ring in 0u32..19u32:
+      let (s,c) = sin_cos (U32.to_f32 ring * 0.34906585)
+      let inward = vec c s 0.0
+      let wall = pipe - inward * bore
+      out := corner self wall inward 0.0 0.0 gun
+      out := corner self (wall + vec 0.0 0.0 0.023) inward 0.0 0.0 dark
+      out := corner self (pipe + vec 0.0 0.0 0.037) (vec 0.0 0.0 (-1.0)) 0.0 0.0 dark
+    out := weave self inside 19 3 false
   out := block self (vec (-0.363) 0.205 (end - 0.012)) 0.023 0.067 0.021 flap
   return bumper out car (-1.0)
 

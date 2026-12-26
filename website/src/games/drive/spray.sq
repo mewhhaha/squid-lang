@@ -2,6 +2,7 @@
 // and drops leave the contact patch with momentum, then hit the road.
 import { Vec3 } from "std/vector"
 import { at, chance, fade, vec } from "./bits"
+import * as fleet from "./fleet"
 import * as circuit from "./circuit"
 import { Car, Wheel } from "./motion"
 
@@ -11,6 +12,8 @@ const mud: F32 = 2.0
 const clod: F32 = 3.0
 const water: F32 = 4.0
 const flint: F32 = 5.0
+const vapour: F32 = 6.0
+const oil: F32 = 7.0
 const limit: U32 = 1856
 
 type Particle is data = $Particle {
@@ -20,11 +23,11 @@ type Particle is data = $Particle {
 }
 
 pub type Wake is data = $Wake {
-  particles: #[Particle], serial: U32, fraction: #[F32],
+  particles: #[Particle], serial: U32, pulse: U32, fraction: #[F32],
 }
 
 pub func clear (seed: U32): Wake => $Wake {
-  particles: #[], serial: seed, fraction: Array.create 48 0.0,
+  particles: #[], serial: seed, pulse: seed, fraction: Array.create 60 0.0,
 }
 
 pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake =>
@@ -35,7 +38,14 @@ pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake 
       q.was := p.p
       q.age := self + dt
       q.size := self + p.grow * dt
-      if p.kind < clod:
+      if p.kind >= vapour:
+        // Buoyant gas rapidly loses momentum to the surrounding air.
+        let curl = sin (p.angle + p.age * 4.1)
+        let rise = vec (0.33 + 0.25 * curl) (0.40 + 0.14 * p.seed) (0.13 * curl)
+        q.v := rise + (p.v - rise) * fade 2.45 dt
+        q.p := self + (p.v + q.v) * (dt * 0.5)
+        q.angle := self + (p.seed - 0.5) * 2.8 * dt
+      else if p.kind < clod:
         // Turbulent air in the wake slows and spreads the plume.
         q.p := self + p.v * dt
         q.v := self * fade 2.8 dt + vec 0.27 0.18 0.0 * dt
@@ -61,6 +71,45 @@ pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake 
       if q.age < q.life:
         kept := self.push q
   wake.particles := kept
+  return wake
+
+// The Trabant fires every revolution and burns premixed oil. Four-strokes
+// fire every other revolution and leave a brief, paler condensation plume.
+// Group closely spaced pulses at high rpm. Keep their generator separate so
+// exhaust density never changes the next stone thrown by a wheel.
+pub func exhaust (wake: own Wake) -> (car: Car) -> (tip: Vec3) -> (ahead: Vec3) -> (left: Vec3) -> (n: U32) -> (pipes: U32) -> (dt: F32): Wake =>
+  let setup = car.chassis
+  let oily = setup.id == fleet.trabant
+  let air = 1.0 - smoothstep 4.0 (if oily then 24.0 else 13.0) car.speed
+  if air <= 0.0 or car.revs <= 0.0:
+    return wake
+  let firing = car.revs * fleet.cylinders setup.id / (if oily then 60.0 else 120.0)
+  let rate = min 38.0 (firing / U32.to_f32 pipes)
+  let slot = 48 + setup.id * 2 + n
+  let amount = at wake.fraction slot + dt * rate
+  if slot < wake.fraction.length:
+    wake.fraction[slot] := amount - floor amount
+  let velocity = vec car.vx car.vy car.vz
+  let flow = car.revs / setup.limit
+  for j in 0..F32.to_u32 amount:
+    if wake.particles.length < limit - 160:
+      let salt = wake.pulse
+      wake.pulse := self + 1
+      let a = chance salt 19
+      let b = chance salt 20
+      let c = chance salt 21
+      let age = (amount - U32.to_f32 j - 1.0) / rate
+      let jet = (1.12 + 3.8 * flow + 0.82 * car.gas) * (0.87 + b * 0.31)
+      let drift = left * (0.38 * (a - 0.5)) + vec 0.0 (0.018 + 0.14 * c) 0.0 - ahead * jet
+      let p = tip + drift * age
+      let grow = 0.235 + 0.33 * b + 0.24 * flow
+      let size = (if oily then 0.031 else 0.050) + grow * age
+      let opacity = air * (if oily then 0.092 else 0.045) * (1.0 + flow * 0.37) / U32.to_f32 pipes
+      wake.particles := self.push ($Particle {
+        p, was: p, v: velocity + drift, size, grow, opacity, age,
+        kind: if oily then oil else vapour, angle: a * 6.2831853, seed: c,
+        life: (if oily then 1.25 else 0.81) + a * 0.52, index: car.spot.index, bounced: false,
+      })
   return wake
 
 // Accumulate a fraction for every emitter. Both steady spray and
@@ -127,7 +176,7 @@ pub func describe (wake: Wake): #[F32] =>
   let out: #[F32] = Array.with_capacity (wake.particles.length * 12)
   for p in wake.particles:
     let t = p.age / p.life
-    let alpha = if p.kind < clod then min 1.0 (t * 15.0) * (1.0 - t) * (1.0 - t) else 1.0 - smoothstep 0.72 1.0 t
+    let alpha = if p.kind >= vapour then (1.0 - t) * (1.0 - t) else if p.kind < clod then min 1.0 (t * 15.0) * (1.0 - t) * (1.0 - t) else 1.0 - smoothstep 0.72 1.0 t
     out := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,t, p.v.x,p.v.y,p.v.z,p.seed]
   return out
 
@@ -172,7 +221,7 @@ pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -
 pub func strikes (wake: Wake) -> (before: Pane) -> (now: Pane): #[Hit] =>
   let out: #[Hit] = #[]
   for q in wake.particles:
-    if q.kind != dust and abs (q.p.x - now.bottom.x) < 4.0 and abs (q.p.z - now.bottom.z) < 4.0:
+    if q.kind < vapour and q.kind != dust and abs (q.p.x - now.bottom.x) < 4.0 and abs (q.p.z - now.bottom.z) < 4.0:
       let cloud = q.kind < clod
       let radius = if cloud then q.size * 0.72 else q.size
       let (place, fraction) = contact before now q.was q.p radius
