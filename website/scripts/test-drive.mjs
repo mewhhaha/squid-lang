@@ -1,7 +1,32 @@
 // Exercise the committed race through the browser's real guest adapter.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import { loadGuest } from "../src/games/guest.ts";
+
+// A shadow box and mirrored lenses looking both ways from an offset eye.
+// A car which straddles the edge must still cast a shadow or reflection.
+const clip = new Frustum();
+const frameBlock = new Float32Array(284);
+frameBlock.set([210, 14, -371], 112);
+for (const sign of [-1, 1]) {
+  clip.set(new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), frameBlock);
+  for (const axis of [0, 1, 2]) {
+    const centre = [210, 14, -371];
+    centre[axis] += sign * 2;
+    assert(clip.outside(...centre, 0.5, 0.5, 0.5));
+    assert(!clip.outside(...centre, 1, 1, 1));
+  }
+  clip.set(
+    new Float64Array([1, 0, 0, 0, 0, 2, 0, 0, 0, 0, sign * 1.1, sign, 0, 0, -2.1, 0]),
+    frameBlock,
+  );
+  assert(!clip.outside(210, 14, -371 + sign * 10, 0, 0, 0));
+  assert(clip.outside(210, 14, -371 - sign * 10, 0, 0, 0));
+  assert(clip.outside(210, 14, -371 + sign * 23, 1, 1, 1));
+  assert(clip.outside(210, 20, -371 + sign * 10, 0, 0, 0));
+  assert(!clip.outside(210, 20, -371 + sign * 10, 0, 1, 0));
+}
 
 const wasm = readFileSync(new URL("../src/games/wasm/drive.wasm", import.meta.url));
 const game = await loadGuest("data:application/wasm;base64," + wasm.toString("base64"), 1);
@@ -65,9 +90,15 @@ for (let batch = 0; batch < 64; batch++) {
         const vertices = words[i + 3] / 8;
         assert(vertices > 0 && Number.isInteger(vertices));
         const points = new Float32Array(words.buffer, words.byteOffset + 4 * (i + 4), vertices * 8);
+        const box = bounds(words.subarray(i + 4, i + 4 + vertices * 8));
         const kinds = new Set();
         for (let j = 0; j < points.length; j += 8) {
           assert(Number.isFinite(points[j] + points[j + 1] + points[j + 2]));
+          assert(
+            Math.abs(points[j] - box.x) <= box.dx &&
+              Math.abs(points[j + 1] - box.y) <= box.dy &&
+              Math.abs(points[j + 2] - box.z) <= box.dz,
+          );
           kinds.add((words[i + 4 + j + 7] >>> 16) & 255);
         }
         // The mountains need continuous land between the small near
@@ -449,5 +480,5 @@ assert.equal(frame(0, assists).assisted, false);
 assert.equal(frame(0, 128).assisted, false);
 assert.equal(frame(0, assists).assisted, true);
 console.log(
-  "ok    forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
+  "ok    frustum bounds, forest, crowds, garage, fleet, wheelbases, lights, driver, accumulating mud, wet glass, wheel spray, exhaust, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel poses, stereo, rumble, cameras and recovery",
 );

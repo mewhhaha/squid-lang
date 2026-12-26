@@ -1,5 +1,6 @@
 import beadVertex from "./drive/shaders/bead.vert?raw";
 import beadFragment from "./drive/shaders/bead.frag?raw";
+import { bounds, type Bounds, Frustum } from "./drive/frustum";
 import { Speaker } from "./drive/mixer";
 import { loadGuest, type Start } from "./guest";
 import ao from "./drive/shaders/ao.frag?raw";
@@ -288,6 +289,7 @@ const channel = (word: number, shift: number) => (((word >>> shift) & 255) / 255
 
 type Program = { program: WebGLProgram; at: (name: string) => WebGLUniformLocation | null };
 type Mesh = {
+  bounds: Bounds;
   buffer: WebGLBuffer;
   corners: WebGLBuffer;
   count: number;
@@ -313,6 +315,7 @@ const KINDS = ["", "STAND LEAF", "STAND FAR", "STAND GRASS", "CAR", "CAR BONNET"
 /** Everything that talks to the graphics card. */
 class Painter {
   #gl: WebGL2RenderingContext;
+  #frustum = new Frustum();
   #weak: boolean;
   #shadowSize: number;
   #mirrorSize: number;
@@ -645,6 +648,7 @@ class Painter {
     const points = body.subarray(2, 2 + words);
     const corners = body.subarray(2 + words);
     const mesh: Mesh = {
+      bounds: bounds(points),
       buffer: gl.createBuffer(),
       corners: gl.createBuffer(),
       count: corners.length,
@@ -1106,12 +1110,23 @@ class Painter {
 
   #drawAll(bit: number, pass: string, view: Matrix | undefined, viewer: V3): void {
     const gl = this.#gl;
+    const clip = this.#frustum;
+    clip.set(view ?? this.#blockData, this.#blockData);
     let last: Program | undefined;
     for (const draw of this.#draws) {
       if (!(draw.passes & bit)) continue;
       const mesh = this.#meshes.get(draw.mesh);
       const herd = draw.herd === NONE ? undefined : this.#herds.get(draw.herd);
       if (!mesh || (draw.herd !== NONE && !herd?.count)) continue;
+      if (draw.model !== NONE) {
+        // Test a rotating car as a whole, including wheels and occupants.
+        const pose = Math.floor(draw.model / 7) * 168 + 9;
+        const m = this.#models;
+        if (clip.outside(m[pose]!, m[pose + 1]!, m[pose + 2]!, 2.9, 2.1, 2.9)) continue;
+      } else if (!herd) {
+        const { x, y, z, dx, dy, dz } = mesh.bounds;
+        if (clip.outside(x, y, z, dx, dy, dz)) continue;
+      }
       const moving = draw.model !== NONE && (bit === SEEN || bit === MIRRORED);
       const kind = moving ? (draw.brake > 1.5 ? 5 : 4) : draw.program;
       const program =
