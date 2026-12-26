@@ -149,6 +149,28 @@ func match_invariant_pow2_wildcard (m: Maybe Pow2Table): U32 =>
     $Just ($Pow2Table _) => 1u32
     $Nothing => 0u32
 
+type BigBoxedNominal is data = $BigBoxedNominal {
+  slot: #[1; U32],
+  a: U32, b: U32, c: U32, d: U32,
+  e: U32, f: U32, g: U32, h: U32,
+  i: U32, j: U32, k: U32, l: U32,
+}
+
+func write_first_owner (own owner) -> (value: U32) =>
+  owner[0] := value
+  return (owner, value + 1u32)
+
+func update_boxed_sized_field (own box) -> (v: U32) =>
+  (box.slot, let next) := write_first_owner box.slot v
+  return (box, next)
+
+func test_boxed_sized_helper (v: U32): U32 =>
+  let b = $BigBoxedNominal { slot: #[1u32], a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0, i: 0, j: 0, k: 0, l: 0 }
+  let f: own BigBoxedNominal -> U32 -> (BigBoxedNominal, U32) = func (own x) -> (n: U32) => update_boxed_sized_field x n
+  (b, let n1) := f b v
+  (b, let n2) := update_boxed_sized_field b n1
+  return b.slot[0] + n2
+
 @[test.suite]
 test "frontend invariants, const lengths, uniqueness fixes, and domain narrowing":
   use test.holds "min const arrays" (min_const_array #[1, 2, 3, 4, 5, 6, 7, 8, 9] #[10, 20, 30, 40] == 59u32)
@@ -185,6 +207,7 @@ test "frontend invariants, const lengths, uniqueness fixes, and domain narrowing
   use test.holds "narrowed let + signed false" (narrowed_let_and_signed 2u32 false == 1i32)
   use test.holds "invariant wildcard pattern 1" (match_invariant_wildcard ($Just bc) == 1u32)
   use test.holds "invariant wildcard pattern 2" (match_invariant_pow2_wildcard ($Just p2) == 1u32)
+  use test.holds "boxed sized field update" (test_boxed_sized_helper 10u32 == 23u32)
 
 test expect_trap "pow2 invariant traps on non-pow2" => bad_pow2 6u32
 test expect_trap "indexed .all invariant traps on OOB ctor" => bad_indexed_ctor 5u32

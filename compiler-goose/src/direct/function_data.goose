@@ -829,12 +829,26 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
     }
     return container, Error.none;
 }
+// Container length/frozen metadata does not alter flat memory layout.
+// Nominal fields are statically checked by the frontend; structural records
+// only accept replacements that preserve or strengthen length metadata.
+fn compatibleBoxedField(g: const Generator&, nominal_owner: bool, repl_ty: Ty, field_ty: Ty) -> bool {
+    if repl_ty == field_ty { return true; }
+    let ra = g.types.node(repl_ty);
+    let fb = g.types.node(field_ty);
+    if ra.tag != fb.tag || (ra.tag != wasmty::Tag.array && ra.tag != wasmty::Tag.view) { return false; }
+    if ra.a != fb.a { return false; }
+    if nominal_owner { return true; }
+    return g.types.containerMinLen(repl_ty) >= g.types.containerMinLen(field_ty) &&
+        g.types.arrayFrozen(repl_ty) == g.types.arrayFrozen(field_ty);
+}
 // A boxed record (or one-constructor wrapper of one) with field `name`
 // replaced: a fresh copy of the block, then the field written.
 recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, at: i64) -> Val, Error {
     let m .= g.units[f.unit - 1];
+    let nominal_owner = tagOf(g, value.ty) == wasmty::Tag.nominal;
     var record_ty = value.ty;
-    if tagOf(g, value.ty) == wasmty::Tag.nominal {
+    if nominal_owner {
         let cases, error = g.types.variants(value.ty);
         if error != Error.none { return neverVal(), g.typeFailure(m, id); }
         if cases.len != 1 { return updateBoxedShared(g, f, id, value, cases, name, at); }
@@ -855,11 +869,12 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
     let old, error = readFlat(g, f, w(g, value, 0), offset, field_ty, id);
     if error != Error.none { return neverVal(), error; }
     let prev_nested_noop = f.boxed_noop_alias;
-    let replacement, error = updateAt(g, f, id, old, at + 1);
+    var replacement, error = updateAt(g, f, id, old, at + 1);
     f.boxed_noop_alias = prev_nested_noop;
     if error != Error.none { return replacement, error; }
     if replacement.ty == wasmty::never { return replacement, Error.none; }
-    if replacement.ty != field_ty { return neverVal(), g.fail(m, id, "an update that changes a boxed field's type"); }
+    if !compatibleBoxedField(g, nominal_owner, replacement.ty, field_ty) { return neverVal(), g.fail(m, id, "an update that changes a boxed field's type"); }
+    replacement.ty = field_ty;
     // A write through an owner inside the field leaves the field's words
     // as they were: the record is the same block.
     if replacement.len == old.len {
@@ -959,10 +974,11 @@ recursive fn updateBoxedShared(g: Generator&, f: Fn&, id: u32, value: Val, cases
     lset(g, old_address);
     let old, error = readFlat(g, f, old_address, 0, ty, id);
     if error != Error.none { return neverVal(), error; }
-    let replacement, error = updateAt(g, f, id, old, at + 1);
+    var replacement, error = updateAt(g, f, id, old, at + 1);
     if error != Error.none { return replacement, error; }
     if replacement.ty == wasmty::never { return replacement, Error.none; }
-    if replacement.ty != ty { return neverVal(), g.fail(m, id, "an update that changes a boxed field's type"); }
+    if !compatibleBoxedField(g, true, replacement.ty, ty) { return neverVal(), g.fail(m, id, "an update that changes a boxed field's type"); }
+    replacement.ty = ty;
     let direct_reuse = f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id);
     if direct_reuse || canDeferredReuseBoxed(g, f, m, id, value, at) {
         let preexisting = if direct_reuse {
