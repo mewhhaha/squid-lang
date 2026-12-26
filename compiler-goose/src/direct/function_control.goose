@@ -21138,7 +21138,7 @@ recursive fn emitLoopCore(
     let stores = f.memory_stores;
     let unused = g.newSlot();
     let labels_mark = s.labels.len;
-    s.labels.push(emit::Label { target: id, depth: exit, result: unused, kind: emit::LabelKind.loop_, top: top, iteration: iteration, outgoing: outgoing, unchanged: unchanged, has_release: release, release_owner: owner_mark, release_stack: stack_mark, allocations: allocations, slots: slots, saved_esc: saved_esc, guards: guards, compaction: compaction, trace: trace, keeps_passes: !per_pass });
+    s.labels.push(emit::Label { target: id, depth: exit, result: unused, kind: emit::LabelKind.loop_, top: top, iteration: iteration, outgoing: outgoing, unchanged: unchanged, has_release: release, release_owner: owner_mark, release_stack: stack_mark, allocations: allocations, slots: slots, saved_esc: saved_esc, guards: guards, compaction: compaction, trace: trace, keeps_passes: !per_pass, steady: true });
     let previous_range = f.checked_range;
     f.checked_range = range;
     if has_index && !has_source && range.index != 0xffffffff {
@@ -21298,13 +21298,14 @@ recursive fn emitLoopCore(
                 if f.allocations != allocations && f.memory_stores == stores {
                     releaseIteration(g, f, label, iter_esc);
                 }
+                if label.steady { keepIterationEscape(g, f, labels_mark, iter_esc); }
                 if replaced && f.allocations != allocations { compactCarries(g, f, labels_mark, iter_esc); }
                 else { noteIterationEscape(g, f, labels_mark, iter_esc); }
                 if f.allocations != allocations {
                     let error = traceCarries(g, f, labels_mark, id);
                     if error != Error.none { f.loop_depth -= 1; s.labels.resize(labels_mark); f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return error; }
                 }
-                emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
+                if !label.steady { emitMergeEscapeMin(g, f, iter_esc, label.saved_esc); }
             }
             if bottom_inc {
                 advanceLoopIndex(g, index, inc_step, range_step);
@@ -21328,6 +21329,8 @@ recursive fn emitLoopCore(
     } else if release && f.allocations != allocations {
         var prefix: u8[>..<] = [];
         markInto(g, prefix, owner_mark, stack_mark);
+        insertLoopPrefix(g, f, mark_at, prefix[..]);
+        prefix.resize(0);
         let esc_global = g.runtime_().escape_min_slot;
         prefix.push(OP_global_get);
         wasm::uleb(prefix, esc_global);
@@ -21337,7 +21340,7 @@ recursive fn emitLoopCore(
         wasm::sleb(prefix, -1);
         prefix.push(OP_global_set);
         wasm::uleb(prefix, esc_global);
-        insertLoopPrefix(g, f, mark_at, prefix[..]);
+        insertLoopPrefix(g, f, loop_start, prefix[..]);
         if label_final.compaction.used {
             prefix.resize(0);
             markInto(g, prefix, label_final.compaction.owner, label_final.compaction.stack);
@@ -21355,6 +21358,7 @@ recursive fn emitLoopCore(
     }
     close(g, f);
     close(g, f);
+    if release && (f.allocations != allocations || label_final.used) { emitMergeEscapeMinCurrent(g, f, saved_esc); }
     if cell.address != 0xffffffff {
         insertLoopPrefix(g, f, loop_start, cell.prefix[..cell.len]);
         flushLoopCell(g, f, cell);
@@ -23888,6 +23892,30 @@ fn replacesCarry(g: const Generator&, values: Vals, targets: Vals, slots: Words)
 // Folds one iteration's escapes into the loop's own mark.
 fn noteIterationEscape(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
     let label = g.s.labels[at];
+    if label.steady { return; }
+    noteEscape(g, label, iter_esc);
+}
+// A pass in which nothing escaped leaves the mark at the unsigned maximum. Any
+// other one adds its mark to those that the loop and its exits test.
+fn keepIterationEscape(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
+    let label = g.s.labels[at];
+    lget(g, iter_esc);
+    i32Const(g, 0xffffffff);
+    op(g, OP_i32_ne);
+    let _ = open(g, f, OP_if_);
+    noteEscape(g, label, iter_esc);
+    lget(g, iter_esc);
+    lget(g, label.saved_esc);
+    lget(g, iter_esc);
+    lget(g, label.saved_esc);
+    op(g, OP_i32_lt_u);
+    op(g, OP_select);
+    lset(g, label.saved_esc);
+    i32Const(g, 0xffffffff);
+    gset(g, g.runtime_().escape_min_slot);
+    close(g, f);
+}
+fn noteEscape(g: Generator&, label: emit::Label, iter_esc: u32) {
     for low in [if label.compaction.possible { label.compaction.low } else { 0xffffffff as u32 }, if label.trace.possible { label.trace.low } else { 0xffffffff as u32 }] {
         if low == 0xffffffff { continue; }
         lget(g, iter_esc);
@@ -24405,13 +24433,14 @@ recursive fn breakNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if f.allocations != label.allocations {
                     releaseIteration(g, f, label, iter_esc);
                 }
+                if label.steady { keepIterationEscape(g, f, at, iter_esc); }
                 if replaced && f.allocations != label.allocations { compactCarries(g, f, at, iter_esc); }
                 else { noteIterationEscape(g, f, at, iter_esc); }
                 if f.allocations != label.allocations {
                     let error = traceCarries(g, f, at, id);
                     if error != Error.none { return neverVal(), error; }
                 }
-                emitMergeEscapeMin(g, f, iter_esc, label.saved_esc);
+                if !label.steady { emitMergeEscapeMin(g, f, iter_esc, label.saved_esc); }
             }
             br(g, f, OP_br, if label.update_iter_end != 0 { label.update_iter_end } else { label.top });
         } else {

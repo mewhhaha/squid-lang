@@ -1389,6 +1389,14 @@ fn traceCarries(g: Generator&, f: Fn&, at: i64, id: u32) -> Error {
         for word in 0..(value.len as i64) { lget(g, w(g, loaded, word)); lset(g, w(g, value, word)); }
     }
     close(g, f);
+    if plan.fence == 0xffffffff {
+        // What older storage points to stays for good. The loop starts anew
+        // after it, so that later passes can still be released.
+        op(g, OP_else_);
+        gget(g, g.runtime_().owner_top); lset(g, plan.owner);
+        gget(g, g.runtime_().stack_pointer); lset(g, plan.stack);
+        i32Const(g, 0xffffffff); lset(g, plan.low);
+    }
     close(g, f);
     traceInUse(g); lset(g, plan.base);
     close(g, f);

@@ -1,0 +1,76 @@
+import * as test from "std/test"
+
+type Tray is data = $Tray { rows: #[1; #[#[U32]]] }
+
+@[noinline]
+func add (tray: own Tray) -> (row: own #[U32]): Tray =>
+  tray.rows[0] := self.push row
+  return tray
+
+@[noinline]
+func filled (count: U32) -> (value: U32): #[U32] => @array.fill count value
+
+func total (tray: Tray): U32 =>
+  let sum = 0u32
+  for row in tray.rows[0]:
+    for one in row:
+      sum := self + one
+  return sum
+
+// Few turns store what they made. The others give their storage back.
+func some_turns (tray: own Tray) -> (count: U32): (Tray, U32) =>
+  let sum = 0u32
+  for i in 0 .. count:
+    let row = filled 1000 i
+    sum := self + row[999]
+    if i % 5000 == 7: tray := add self (filled 2 i)
+  return (tray, sum)
+
+// A turn that ends early leaves its mark as well.
+func early_ends (tray: own Tray) -> (count: U32): (Tray, U32) =>
+  let sum = 0u32
+  for i in 0 .. count:
+    let row = filled 1000 i
+    if i % 3 == 0:
+      if i % 6000 == 0: tray := add self (filled 1 i)
+      continue
+    if i == count - 2:
+      tray := add self (filled 3 i)
+      break
+    sum := self + row[0]
+  return (tray, sum)
+
+func found (tray: own Tray) -> (wanted: U32): (Tray, U32) =>
+  for i in 0 .. 100000:
+    let row = filled 1000 i
+    for j in 0 .. 3:
+      if row[j] == wanted:
+        tray := add self (filled 4 i)
+        return (tray, i + j)
+      if row[j] == 5: tray := add self (filled 1 j)
+  return (tray, 0)
+
+func nested (tray: own Tray) -> (count: U32): Tray =>
+  for i in 0 .. count:
+    let row = filled 1000 i
+    for j in 0 .. 3:
+      let part = filled 1000 j
+      if row[0] % 10000 == 9999 and part[1] == 1: tray := add self (filled 5 1)
+  return tray
+
+func empty (): Tray => $Tray { rows: #[#[]] }
+
+@[test.suite]
+test "marks of what a loop stored":
+  let (stored, last) = some_turns (empty ()) 60000
+  use test.eq "stored by some turns" 12u32 stored.rows[0].length
+  use test.eq "their numbers" 660168u32 (total stored)
+  use test.eq "made by all turns" 1799970000u32 last
+  let (early, sum) = early_ends (empty ()) 60000
+  use test.eq "stored by turns that end early" 11u32 early.rows[0].length
+  use test.eq "their numbers too" 449994u32 (total early)
+  use test.eq "made until the break" 1199880003u32 sum
+  let (kept, at) = found (empty ()) 70000
+  use test.eq "a return from a nested loop" 70000u32 at
+  use test.eq "what it stored" 280003u32 (total kept)
+  use test.eq "nested loops" 30u32 (total (nested (empty ()) 60000))
