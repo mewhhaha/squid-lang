@@ -14,6 +14,7 @@ import * as spray from "./spray"
 import * as sound from "./sound"
 import * as replay from "./replay"
 import * as timing from "./timing"
+import * as grove from "./grove"
 import * as hud from "./hud"
 import { vec } from "./bits"
 
@@ -1904,3 +1905,48 @@ func check_broadcast (): Unit ! { test.Test } =>
   return ()
 
 io test_broadcast (): test.Report => test.run check_broadcast
+
+// The far mesh and the per-frame list are two different partitions.
+// Cross both internal and outer grid boundaries in planting order.
+func check_grove (): Unit ! { test.Test } =>
+  let firs: #[F32] = #[
+    -670.0, 0.0, -670.0, 0.0, -640.0, 0.0, -620.0, 1.0,
+    -479.5, 0.0, -540.0, 2.0, -480.5, 0.0, -540.0, 3.0,
+    640.0, 0.0, 647.0, 4.0, 590.0, 0.0, 571.0, 5.0,
+    0.0, 0.0, 0.0, 6.0,
+  ]
+  let tiles = grove.divide firs
+  use test.eq "eight squares across" 64u32 tiles.length
+  if 63 < tiles.length:
+    use test.eq "outer and inner edges" 12u32 tiles[0].length
+    use test.eq "internal boundary" 4u32 tiles[1].length
+    use test.eq "the origin" 4u32 tiles[36].length
+    use test.eq "top corner" 8u32 tiles[63].length
+    if 11 < tiles[0].length:
+      use test.near "stable order" 0.001 3.0 tiles[0][11]
+  let boxes = grove.group firs
+  let next = 0u32
+  for box in boxes:
+    use test.eq "contiguous runs" next box.start
+    use test.holds "no empty stand" (box.end > box.start)
+    for i in box.start..box.end:
+      let j = 4*i
+      if j < firs.length and j + 2 < firs.length:
+        let x = firs[j]
+        let z = firs[j+2]
+        let dx = x - box.x
+        let dz = z - box.z
+        use test.holds "circle covers every trunk" (dx*dx + dz*dz <= box.radius*box.radius)
+        for k in 0u32..18u32:
+          let a = U32.to_f32 k * 0.35
+          let across = vec (cos a) 0.0 (sin a)
+          let near = vec (x+35.999*across.x) 3.0 (z+35.999*across.z)
+          let far = vec (x+157.0*across.z-29.999*across.x) 1.2 (z-157.0*across.x-29.999*across.z)
+          use test.holds "keep nearby trunks" (grove.nearby box near across)
+          use test.holds "keep uphill shadows" (grove.nearby box far across)
+          use test.holds "skip remote woods" (not (grove.nearby box (vec (x+480.0) 0.0 z) across))
+    next := box.end
+  use test.eq "all firs" (firs.length/4) next
+  return ()
+
+io test_grove (): test.Report => test.run check_grove

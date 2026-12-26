@@ -614,6 +614,9 @@ Four breaks in the tree cover mark the shore, two ridges and the logging
 cut. The three sun shadow maps blend by distance as well
 as coverage. A narrow strip of taller trees farther uphill can cast long
 shadows into the closest map even when their trunks are out of frame.
+[grove.sq](grove.sq) assigns the distant trees to 160 m squares once.
+For the close views it bounds small groups in planting order so the
+camera can skip a whole stand without missing an uphill shadow.
 
 Near the road each fir grows fluted roots, forked dead branches and
 snapped limbs. The lower bole takes on damp lichen. [plants.sq](plants.sq)

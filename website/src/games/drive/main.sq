@@ -20,6 +20,7 @@ import * as school from "./school"
 import * as driver from "./driver"
 import * as cluster from "./cluster"
 import * as helmet from "./helmet"
+import * as grove from "./grove"
 import * as hud from "./hud"
 import * as fleet from "./fleet"
 import * as mirrors from "./mirrors"
@@ -137,6 +138,7 @@ type State is data = $State {
   road: circuit.Circuit,
   hills: land.Land,
   firs: #[F32],
+  tree_bounds: #[grove.Stand],
   // How many trees each square of land has, and how many come before them.
   flock: #[U32],
   cars: #[motion.Car],
@@ -181,7 +183,7 @@ func begin (seed: U32): State =>
     loaded: 0,
     road,
     hills: $land.Land { heights: #[], shade: #[], far: #[] },
-    firs: #[], flock: #[], cars: #[], poses: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
+    firs: #[], tree_bounds: #[], flock: #[], cars: #[], poses: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
     skid_next: 0, skids_moved: false,
     sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (),
     trial: school.off, medals: Array.create (fleet.count * school.count) school.blank,
@@ -235,12 +237,6 @@ func send_herd (out: own #[U32]) -> (name: U32) -> (stand: #[F32]): #[U32] =>
   return out
 
 const steps_to_load: U32 = 36
-
-// Trees are counted by squares of 160 metres, so that whole woods can be left out.
-func wood_of (x: F32) -> (z: F32): U32 =>
-  let i = F32.to_u32 (clamp 0.0 7.0 ((x + 640.0) / 160.0))
-  let j = F32.to_u32 (clamp 0.0 7.0 ((z + 640.0) / 160.0))
-  return j * 8 + i
 
 func load (state: own State): (State, #[U32]) =>
   let out: #[U32] = #[]
@@ -302,16 +298,10 @@ func load (state: own State): (State, #[U32]) =>
       out := send_shape self (571 + i) (mirrors.cabin i)
   else if n == 7:
     state.firs := land.trees state.road state.hills
-    for wood in 0u32..64u32:
-      let here: #[F32] = #[]
-      for i in 0..state.firs.length / 4:
-        let x = at state.firs (i * 4)
-        let z = at state.firs (i * 4 + 2)
-        if wood_of x z == wood:
-          here := self.push x
-          here := self.push (at state.firs (i * 4 + 1))
-          here := self.push z
-          here := self.push (at state.firs (i * 4 + 3))
+    state.tree_bounds := grove.group state.firs
+    let tiles = grove.divide state.firs
+    for wood in 0..tiles.length:
+      let here = tiles[wood]
       state.flock := self.push (here.length / 4)
       if here.length > 0:
         out := send_herd self (woods + wood) here
@@ -1277,7 +1267,7 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
 // Send just the crowns in the view and those that could cast a
 // shadow in the innermost 11 m sun cascade. A tree behind the camera
 // may shade the road, and a tree in front can miss it entirely.
-func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy: Bool): #[U32] =>
+func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (bounds: #[grove.Stand]) -> (view: View) -> (economy: Bool): #[U32] =>
   let visible: #[F32] = #[]
   let knots: #[F32] = #[]
   let casts: #[F32] = #[]
@@ -1288,38 +1278,40 @@ func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy
   let across = (vec land.sun_z 0.0 (0.0 - land.sun_x)).normalized
   let above = (vec land.sun_x land.sun_y land.sun_z).cross across
   let centre = view.place - view.back * (11.0 * 0.78)
-  for i in 0..firs.length / 4:
-    let dx = at firs (i * 4) - view.place.x
-    let dz = at firs (i * 4 + 2) - view.place.z
-    // A tall fir uphill can block the sun long before its trunk
-    // enters the close group. Keep just a strip facing the sun.
-    let distance2 = dx * dx + dz * dz
-    let close = distance2 < 1296.0
-    if close or (distance2 < 25600.0 and abs (dx * across.x + dz * across.z) < 30.0 and dx * land.sun_x + dz * land.sun_z > 0.0):
-      let foot = vec (at firs (i * 4)) (at firs (i * 4 + 1)) (at firs (i * 4 + 2))
-      let word = at firs (i * 4 + 3)
-      let h = floor (abs word) / 16.0
-      let broad = word < 0.0
-      let detail = not broad and h >= 4.0 and distance2 < (if economy then 121.0 else 289.0)
-      let r = h * (if broad then 0.51 else 0.31)
-      let ball = foot + up_by (h * 0.48)
-      if close and (not economy or distance2 < 289.0) and sees view ball (h * (if broad then 0.72 else 0.59)):
-        if broad:
-          cherries := self.extend #[foot.x, foot.y, foot.z, word]
-        else:
-          visible := self.extend #[foot.x, foot.y, foot.z, word]
-          if detail:
-            knots := self.extend #[foot.x, foot.y, foot.z, word]
-      let offset = ball - centre
-      if abs (across.dot offset) < 11.1 + r and abs (above.dot offset) < 11.1 + h * 0.56:
-        if close and broad and not economy:
-          leaves := self.extend #[foot.x, foot.y, foot.z, word]
-        else if close:
-          shade := self.extend #[foot.x, foot.y, foot.z, word]
-          if detail and not economy:
-            casts := self.extend #[foot.x, foot.y, foot.z, word]
-        else:
-          high := self.extend #[foot.x, foot.y, foot.z, word]
+  for box in bounds:
+    if grove.nearby box view.place across:
+      for i in box.start..box.end:
+        let dx = at firs (i * 4) - view.place.x
+        let dz = at firs (i * 4 + 2) - view.place.z
+        // A tall fir uphill can block the sun long before its trunk
+        // enters the close group. Keep just a strip facing the sun.
+        let distance2 = dx * dx + dz * dz
+        let close = distance2 < grove.close * grove.close
+        if close or (distance2 < grove.reach * grove.reach and abs (dx * across.x + dz * across.z) < grove.strip and dx * land.sun_x + dz * land.sun_z > 0.0):
+          let foot = vec (at firs (i * 4)) (at firs (i * 4 + 1)) (at firs (i * 4 + 2))
+          let word = at firs (i * 4 + 3)
+          let h = floor (abs word) / 16.0
+          let broad = word < 0.0
+          let detail = not broad and h >= 4.0 and distance2 < (if economy then 121.0 else 289.0)
+          let r = h * (if broad then 0.51 else 0.31)
+          let ball = foot + up_by (h * 0.48)
+          if close and (not economy or distance2 < 289.0) and sees view ball (h * (if broad then 0.72 else 0.59)):
+            if broad:
+              cherries := self.extend #[foot.x, foot.y, foot.z, word]
+            else:
+              visible := self.extend #[foot.x, foot.y, foot.z, word]
+              if detail:
+                knots := self.extend #[foot.x, foot.y, foot.z, word]
+          let offset = ball - centre
+          if abs (across.dot offset) < 11.1 + r and abs (above.dot offset) < 11.1 + h * 0.56:
+            if close and broad and not economy:
+              leaves := self.extend #[foot.x, foot.y, foot.z, word]
+            else if close:
+              shade := self.extend #[foot.x, foot.y, foot.z, word]
+              if detail and not economy:
+                casts := self.extend #[foot.x, foot.y, foot.z, word]
+            else:
+              high := self.extend #[foot.x, foot.y, foot.z, word]
   out := send_herd self stubs knots
   out := send_herd self stub_shade casts
   out := send_herd self near_cherries cherries
@@ -1776,7 +1768,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     condition := self.extend #[car.a.rubber.bend, car.b.rubber.bend, car.c.rubber.bend, car.d.rubber.bend]
   condition := complete_row self size 4
   out := parcel self the_condition (numbers condition)
-  out := close_trees self state.firs view told.economy
+  out := close_trees self state.firs state.tree_bounds view told.economy
   out := parcel self the_draws (draws state view told.economy)
   let grain = if told.economy then 2.15 else 1.20
   let reach = told.high / max 0.1 (2.0 * view.high * grain)
