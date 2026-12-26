@@ -7,6 +7,8 @@ import * as fleet from "./fleet"
 import * as mirrors from "./mirrors"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
+import * as coach from "./coach"
+import { Profile, profile, shoulder, tunnel } from "./coach"
 import * as sideglass from "./sideglass"
 import * as crew from "./crew"
 import * as rain from "./rain"
@@ -25,168 +27,25 @@ const tyre = stuff 0x101112 0.75 0.0 shape.rubber 0.0
 const flap = stuff 0x8c1f11 0.66 0.0 shape.plain 0.56
 const vertical: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
-// Where the glass meets the roof and the belt line. The four corners
-// describe a fastback, a short hatch or a three-box saloon.
-type Profile is data = $Profile {
-  nose: F32, waist: F32, tail: F32,
-  sill_z: F32, screen_z: F32, roof_z: F32, hatch_z: F32, narrow: F32,
-}
-
-func profile (id: U32): Profile => case id of
-  1 => $Profile { nose: 0.742, waist: 0.826, tail: 0.859, sill_z: 0.87, screen_z: 0.22, roof_z: -0.97, hatch_z: -1.53, narrow: 0.641 }
-  2 => $Profile { nose: 0.745, waist: 0.849, tail: 0.865, sill_z: 0.94, screen_z: 0.32, roof_z: -1.52, hatch_z: -1.89, narrow: 0.667 }
-  3 => $Profile { nose: 0.756, waist: 0.805, tail: 0.813, sill_z: 0.83, screen_z: 0.23, roof_z: -0.86, hatch_z: -1.39, narrow: 0.618 }
-  4 => $Profile { nose: 0.689, waist: 0.787, tail: 0.864, sill_z: 1.01, screen_z: 0.19, roof_z: -1.021, hatch_z: -1.762, narrow: 0.638 }
-  5 => $Profile { nose: 0.821, waist: 0.863, tail: 0.885, sill_z: 0.66, screen_z: 0.34, roof_z: -0.96, hatch_z: -1.30, narrow: 0.641 }
-  _ => $Profile { nose: 0.671, waist: 0.773, tail: 0.889, sill_z: 0.97, screen_z: 0.192, roof_z: -0.833, hatch_z: -1.966, narrow: 0.621 }
-
-func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
-  // The door skin terminates at the lower edge of the side glass.
-  let t = clamp 0.0 1.0 ((p.sill_z - z) / (p.sill_z - p.hatch_z))
-  let belt = lerp p.waist p.tail t
-  return lerp belt p.nose (smoothstep p.sill_z end z)
-
-// The same eight points describe the wing, its return into the front
-// apron or tail panel, and the rolled sill below. At either end we
-// sweep this section inwards from t = 1 to t = 0 at the centreline.
-// Keep the top rim on the last row of the deck, including its crown.
-func section (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32) -> (z: F32) -> (cap: Bool) -> (i: U32): Shape =>
-  let w = car.width * 0.5
-  let end = car.length * 0.5
-  let classic = car.id == fleet.trabant
-  let arch = car.radius + 0.071
-  let dist = abs (abs z - car.wheelbase * 0.5)
-  let edge = smoothstep (end - 0.35) end (abs z)
-  let wing = 1.0 - smoothstep arch (arch + 0.135) dist
-  let x = w - edge * (if classic then 0.074 else 0.044) - (1.0 - wing) * (if classic then 0.013 else 0.020)
-  let h = sqrt (max 0.0 (arch * arch - dist * dist))
-  let floor = lerp 0.164 (car.radius + h) (1.0 - smoothstep arch (arch + 0.034) dist)
-  let crown = if classic then 0.031 else 0.019
-  let face = vec way 0.0 (edge * z * (if classic then 0.27 else 0.17))
-  let y = shoulder p end z
-  let t = 1.0
-  let bow = 0.0
-  let slope = (shoulder p end (z - 0.01) - shoulder p end (z + 0.01)) * 50.0
-  if cap and i > 0:
-    let sign = if z < 0.0 then -1.0 else 1.0
-    // Close spacing at the curved corner. Row 8 is the intermediate
-    // crease on the bonnet. The last eight rows fill its broad centre.
-    let crease = x * 0.69 / (x - 0.072)
-    if i < 8:
-      t := 1.0 - 0.145 * (1.0 - cos (U32.to_f32 i * 0.22439948))
-    else:
-      t := crease * (U32.to_f32 (16 - i) * 0.125)
-    let ridge = max 0.0 (1.0 - (1.0 - t) / 0.145)
-    let reach = sqrt (max 0.0 (1.0 - ridge * ridge))
-    bow := sign * (0.014 * reach + 0.010 * (1.0 - t * t))
-    let bulge = (0.014 / 0.145 * ridge / max 0.01 reach + 0.020 * t) / x
-    face := (vec (way * bulge) 0.0 sign).normalized
-    let rise = if i < 8 then (1.0 - t) * 0.60 / (1.0 - crease) else 1.0 - 0.40 * t / crease
-    y := self + crown * rise
-  let sill = min (floor + 0.039) (y - 0.044)
-  let roll = min (y - 0.046) (sill + 0.049)
-  let spot = (func (a: F32) -> (b: F32) -> (amount: F32): Vec3 => vec (way * a * t) b (z + amount * bow))
-  let n = (func (rise: F32): Vec3 => face + vertical * rise)
-  // Send the door limits with the skin. The handle sits forward of
-  // this same post, even on the short door of the 601.
-  let hinge = p.sill_z - 0.116
-  let shut = (sideglass.cut car.id).foot
-  out := corner self (spot (x - 0.048) floor 0.0) (n (-1.6)) hinge shut skin
-  out := corner self (spot (x - 0.005) (floor + 0.015) 0.71) (n (-0.52)) hinge shut skin
-  out := corner self (spot x sill 0.95) face hinge shut skin
-  out := corner self (spot (x - 0.009 * wing) roll 1.0) (n 0.14) hinge shut skin
-  out := corner self (spot (x - 0.003) (y - 0.066) 1.0) (n 0.12) hinge shut skin
-  out := corner self (spot (x - 0.014) (y - 0.034) 0.94) (n 0.62) hinge shut skin
-  out := corner self (spot (x - 0.033) (y - 0.010) 0.64) (n 1.75) hinge shut skin
-  let deck = if cap and i >= 8 then vec (way * 0.037 * t) 1.0 slope else n 8.6
-  out := corner self (spot (x - 0.072) y 0.0) deck hinge shut skin
-  if cap:
-    return out
-  // The deck stops at the window seals so it clears the driver's arms.
-  let inside = z > p.hatch_z and z < p.sill_z
-  let inset = if inside then min (w - 0.092) (x - 0.079) else x * 0.69
-  let inner = if inside then inset - 0.021 else 0.0
-  out := corner self (spot inset (y + (if inside then 0.0 else crown * 0.60)) 0.0) (vec (way * 0.037) 1.0 slope) hinge shut skin
-  return corner out (spot inner (y + (if inside then -0.015 else crown)) 0.0) (vec 0.0 1.0 slope) hinge shut skin
-
-// Allow the full tyre section to turn inside the wing. At maximum
-// steering lock the inside wheel turns about 35 degrees with Ackermann.
-func tunnel (car: Chassis): F32 =>
-  return car.track - (car.radius + 0.012) * 0.59 - car.tyre * 0.42 - 0.018
-
 func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Shape =>
   let w = car.width * 0.5
   let end = car.length * 0.5
   let axle = car.wheelbase * 0.5
   let arch = car.radius + 0.071
-  let first = out.count
   let classic = car.id == fleet.trabant
-  let steps = 164u32
-  for i in 1..steps:
-    let z = (U32.to_f32 i / U32.to_f32 steps * 2.0 - 1.0) * (end - 0.047)
-    out := section self car p way z false 0
-  out := weave self first (steps - 1) 10 (way < 0.0)
-  for sign in #[-1.0,1.0]:
-    let first_lip = out.count
-    let z = sign * (end - 0.047)
-    for i in 0u32..17u32:
-      out := section self car p way z true i
-    let flip = way * sign < 0.0
-    out := weave self first_lip 17 8 flip
-    // Share all the rim vertices. The ends have eight times the
-    // resolution of the deck, so join each half with a triangle fan.
-    let seam = if sign < 0.0 then first else first + (steps - 2) * 10
-    let link = (func (mesh: own Shape) -> (a: U32) -> (b: U32) -> (c: U32): Shape =>
-      if flip then shape.triangle mesh a c b else shape.triangle mesh a b c)
-    for i in 0u32..7u32:
-      let a = seam + i
-      let d = first_lip + i
-      out := link self a (a + 1) d
-      out := link self (a + 1) (d + 1) d
-    for i in 0u32..2u32:
-      let a = seam + 7 + i
-      let d = first_lip + 7 + i * 64
-      out := link self a (a + 1) (d + 32)
-      for j in 0u32..8u32:
-        let at = d + 8 * j
-        out := link self (a + j / 4) (at + 8) at
+  out := coach.side self car p way
   let inner = (w - 0.098) * way
   let brow = car.radius + arch + 0.018
   let span = axle - arch
   out := quad self (vec inner brow p.hatch_z) (vec inner p.tail p.hatch_z) (vec inner p.waist p.sill_z) (vec inner brow p.sill_z) trim
   out := quad self (vec inner 0.213 (0.0 - span)) (vec inner brow (0.0 - span)) (vec inner brow span) (vec inner 0.213 span) trim
   for centre in #[0.0 - axle, axle]:
-    // The arch returns into the inner wing. Close its back above the
-    // floor pan so a low view cannot see daylight through both wells.
-    let inset = (tunnel car + 0.004) * way
-    let panel = out.count
-    let side = vec way 0.0 0.0
-    out := corner self (vec inset 0.18 centre) side 0.0 0.0 dark
-    for i in 0u32..37u32:
-      let (s,c) = sin_cos (-0.34 + 3.82 * U32.to_f32 i / 36.0)
-      let seam_point = vec inset (car.radius + s * arch) (centre + c * arch)
-      out := corner self seam_point side 0.0 0.0 dark
-      if i > 0:
-        let a = panel + i
-        out := if way > 0.0 then shape.triangle self panel (a + 1) a else shape.triangle self panel a (a + 1)
-    let liner = out.count
-    for i in 0u32..37u32:
-      let (s,c) = sin_cos (-0.34 + 3.82 * U32.to_f32 i / 36.0)
-      let at = (func (x: F32) -> (r: F32): Vec3 =>
-        vec (way * x) (car.radius + s * r) (centre + c * r))
-      let into = vec 0.0 (0.0 - s) (0.0 - c)
-      let n = vec way 0.0 0.0
-      out := corner self (at (tunnel car) arch) into 0.0 0.0 dark
-      out := corner self (at (w + 0.006) (arch - 0.005)) into 0.0 0.0 seal
-      out := corner self (at (w + 0.012) (arch + 0.001)) (n + into * 0.54) 0.0 0.0 trim
-      out := corner self (at (w + 0.010) (arch + 0.018)) n 0.0 0.0 trim
-      out := corner self (at (w - 0.009) (arch + 0.029)) (n - into) 0.0 0.0 trim
-    out := weave self liner 37 5 (way < 0.0)
     let pad = vec ((w - 0.119) * way) 0.196 (centre - arch - 0.023)
     out := box self pad (vec 0.106 0.0 0.0) (vec 0.0 0.114 0.024) (vec 0.0 0.0 0.006) (if centre < 0.0 then flap else trim)
-  out := rounded self (vec (way * (w - 0.034)) 0.186 0.0) 0.029 0.032 (axle - arch) 0.014 trim
+  out := rounded self (vec (way * (w - 0.092)) 0.173 0.0) 0.024 0.018 (axle - arch - 0.025) 0.011 trim
   let door = (sideglass.cut car.id).foot + 0.161
-  let handle = vec (way * (w - 0.023)) (shoulder p end door - 0.095) door
+  let y = shoulder p end door - 0.095
+  let handle = vec (way * coach.across car y door) y door
   out := rounded self handle 0.011 0.024 0.089 0.009 seal
   out := rounded self (handle + vertical * 0.011) 0.019 0.011 0.073 0.006 (if car.id == fleet.escort then steel else trim)
   let pin = handle + vec (0.0 - 0.009 * way) (-0.047) (-0.035)
@@ -611,13 +470,8 @@ func round_lamp (out: own Shape) -> (p: Vec3) -> (r: F32) -> (trim: Stuff): Shap
 func pin (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Shape =>
   let end = car.length * 0.5
   let z = end - 0.470
-  let crown = if car.id == fleet.trabant then 0.031 else 0.019
-  let x = car.width * 0.208
-  let fall = crown * 0.40 / (car.width * 0.5 * 0.69)
-  let slope = (shoulder p end (z - 0.01) - shoulder p end (z + 0.01)) * 50.0
-  let mid = vec (way * x) (shoulder p end z + crown - x * fall) z
-  let up = (vec (way * fall) 1.0 slope).normalized
-  let r = vec way (0.0 - fall) 0.0
+  let (mid,up) = coach.bonnet car z (way * car.width * 0.208)
+  let r = vec way (0.0 - abs (up.x / up.y)) 0.0
   let f = up.cross r * (0.0 - way)
   let washer = mid + up * 0.004
   let stud = mid + up * 0.023

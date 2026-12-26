@@ -252,12 +252,38 @@ function checkPanelRims(points, indices, length) {
   const edges = new Map();
   const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const position = (i) => [points[i], points[i + 1], points[i + 2]].join(",");
+  const component = (i, shift) => (traits[i + 3] << (22 - shift)) >> 22;
+  // When pressing the wing into the nose, the first few degrees of
+  // the turn can fold triangles back on themselves. Compare the face
+  // direction with the three packed normals through the whole skin.
+  function checkFacing(a, b, c) {
+    const bx = points[b] - points[a],
+      by = points[b + 1] - points[a + 1],
+      bz = points[b + 2] - points[a + 2];
+    const cx = points[c] - points[a],
+      cy = points[c + 1] - points[a + 1],
+      cz = points[c + 2] - points[a + 2];
+    const average = (shift) =>
+      (component(a, shift) + component(b, shift) + component(c, shift)) / (511 * 3);
+    const x = by * cz - bz * cy,
+      y = bz * cx - bx * cz,
+      z = bx * cy - by * cx;
+    assert(
+      x * average(0) + y * average(10) + z * average(20) > 0.15 * Math.hypot(x, y, z),
+      "folded body panel at " + position(a),
+    );
+  }
   for (let k = 0; k < indices.length; k += 3) {
     if (traits[8 * indices[k] + 7] >>> 16 !== 0xff03) continue; // body panel
+    if (
+      traits[8 * indices[k + 1] + 7] >>> 16 === 0xff03 &&
+      traits[8 * indices[k + 2] + 7] >>> 16 === 0xff03
+    )
+      checkFacing(8 * indices[k], 8 * indices[k + 1], 8 * indices[k + 2]);
     for (let j = 0; j < 3; j++) {
       const a = 8 * indices[k + j];
       const b = 8 * indices[k + ((j + 1) % 3)];
-      if (Math.min(Math.abs(points[a + 2]), Math.abs(points[b + 2])) < length / 2 - 0.0471)
+      if (Math.min(Math.abs(points[a + 2]), Math.abs(points[b + 2])) < length / 2 - 0.0771)
         continue;
       if (Math.max(points[a + 1], points[b + 1]) < 0.165) continue;
       const start = position(a);

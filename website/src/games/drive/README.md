@@ -201,6 +201,13 @@ The rear and door mirrors use one live rear camera. The two curved
 glasses reflect different parts of its field as the driver's head moves.
 The camera is shared, so the two mirrors approximate close parallax.
 
+[coach.sq](coach.sq) shapes the steel and Duroplast panels in metres.
+Each body has its own plan taper, shoulder, rocker, wheel flare and
+bonnet crown. The lip, opening and wheelhouse all follow the same arch.
+The shader uses surface normals sampled across the curved sheet so
+reflections follow the wings as the car moves. The panel profiles are
+visual estimates within the published dimensions.
+
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle
