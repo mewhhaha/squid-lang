@@ -48,20 +48,22 @@ func closure (n: U32): U32 =>
   let xs = grow #[1, 2]
   return xs.length
 
-test "an array grown before an early return keeps its new length" =>
-  use test.equal (grown 7 #[1, 2]).length 3
-  use test.equal (grown 1 #[1, 2]).length 2
-  use test.equal (grown 7 (grown 7 #[1, 2])).length 4
-  use test.equal (in_case 7 #[1, 2]).length 3
-  use test.equal (nested #[1, 2] 7).length 3
-  use test.equal (third 7) 5
-  use test.equal (third 1) 0
-  use test.equal (total 7) 8
-  use test.equal (total 1) 3
-  use test.equal (both 7) 32
-  use test.equal (both 1) 21
-  use test.equal (closure 7) 3
+@[test.suite]
+test "an array grown before an early return keeps its new length":
+  use test.eq "grown 7 #[1, 2]" 3u32 ((grown 7 #[1, 2]).length)
+  use test.eq "grown 1 #[1, 2]" 2u32 ((grown 1 #[1, 2]).length)
+  use test.eq "grown 7 (grown 7 #[1, 2])" 4u32 ((grown 7 (grown 7 #[1, 2])).length)
+  use test.eq "in_case 7 #[1, 2]" 3u32 ((in_case 7 #[1, 2]).length)
+  use test.eq "nested #[1, 2] 7" 3u32 ((nested #[1, 2] 7).length)
+  use test.eq "third 7" 5u32 (third 7)
+  use test.eq "third 1" 0u32 (third 1)
+  use test.eq "total 7" 8u32 (total 7)
+  use test.eq "total 1" 3u32 (total 1)
+  use test.eq "both 7" 32u32 (both 7)
+  use test.eq "both 1" 21u32 (both 1)
+  use test.eq "closure 7" 3u32 (closure 7)
 
-test "an array shrunk before an early return keeps its new length" =>
-  use test.equal (shrunk 7 #[1, 2]).length 1
-  use test.equal (shrunk 1 #[1, 2]).length 2
+@[test.suite]
+test "an array shrunk before an early return keeps its new length":
+  use test.eq "shrunk 7 #[1, 2]" 1u32 ((shrunk 7 #[1, 2]).length)
+  use test.eq "shrunk 1 #[1, 2]" 2u32 ((shrunk 1 #[1, 2]).length)
