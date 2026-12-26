@@ -232,13 +232,47 @@ func points samples =>
   ]
 ```
 
+For a long sum, keep products and negative literals together, and break
+after the binary sign. Balance two lines when possible. This example
+comes from `std/datetime.sq`.
+
+Before
+
+```squid
+  return days * SECS_PER_DAY + dt.hour.to_i64 * SECS_PER_HOUR + dt.minute.to_i64 * SECS_PER_MIN + dt.second.to_i64
+```
+
+After
+
+```squid
+  return days * SECS_PER_DAY + dt.hour.to_i64 * SECS_PER_HOUR +
+    dt.minute.to_i64 * SECS_PER_MIN + dt.second.to_i64
+```
+
+When the final parenthesized arguments of a long call fit individually,
+give each a line. Keep adjacent calls such as `measure(x)` attached.
+
+Before
+
+```squid
+  return assemble (transform left_hand_coordinate power_factor) (transform right_hand_coordinate power_factor)
+```
+
+After
+
+```squid
+  return assemble
+    (transform left_hand_coordinate power_factor)
+    (transform right_hand_coordinate power_factor)
+```
+
 Long literals, trailing comments and expressions without a safe break
-may exceed the limit. The embedded
-compiler lexer checks every token, comment and layout marker. The parser
-checks syntax nodes, roots, extra words and symbol identities, ignoring
-diagnostic offsets for imports, exports and entry names. On invalid input, disagreement or an unstable
-second pass the original bytes win. A clean format check therefore does
-not imply a successful `squid check`.
+may exceed the limit. The embedded compiler lexer checks every token,
+comment and layout marker. The parser checks syntax nodes, roots, extra
+words and symbol identities, ignoring diagnostic offsets for imports,
+exports and entry names. On invalid input, disagreement or an unstable
+second pass the original bytes win. Run `squid check` separately to
+verify the program.
 
 Run `python3 tools/squid-cli-goose/check_format.py --tools ../squid-tools`
 after building. Pass `--compiler compiler-goose/build/squidc-goose-dev`

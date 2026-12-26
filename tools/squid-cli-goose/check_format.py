@@ -27,8 +27,10 @@ def main():
     if args.all_tracked:
         guests.extend(ROOT / "tests/cli/guest" / name for name in (
             "array_and_composite_mutation_witnesses_2.sq",
+            "captured_iteration.sq",
             "indirect_mutation_and_process_ownership.sq",
             "lanes_in_elements_keep_their_values.sq",
+            "sum_narrowing_eliminates_redundant_arms_and_else_guards.sq",
         ))
     if args.tools:
         tools = sorted((args.tools.resolve() / "src").glob("*.sq"))
@@ -43,7 +45,7 @@ def main():
         assert record["kind"] == "compilation"
         return record["success"], [record["stats"][k] for k in ("tokens", "syntax_nodes", "syntax_extra_words")]
 
-    changed = different = rejected = 0
+    changed = different = rejected = wide_before = wide_after = 0
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "after.sq"
         for path in paths:
@@ -51,8 +53,10 @@ def main():
             out = run("fmt", "--stdin", data=src)
             assert run("fmt", "--stdin", data=out) == out, path
             if args.baseline:
-                different += out != subprocess.check_output(
-                    [args.baseline, "fmt", "--stdin"], input=src)
+                previous = subprocess.check_output([args.baseline, "fmt", "--stdin"], input=src)
+                different += out != previous
+                wide_before += sum(len(line) > 100 for line in previous.splitlines())
+                wide_after += sum(len(line) > 100 for line in out.splitlines())
             changed += src != out
             target.write_bytes(out)
             original = parse(path)
@@ -79,7 +83,7 @@ def main():
                 assert builds[0] == builds[1] == builds[2], path
                 print(path.name, len(builds[0]), "identical Wasm bytes")
     if args.baseline:
-        print(f"{different} differ from baseline")
+        print(f"{different} differ from baseline, lines over 100 bytes {wide_before} -> {wide_after}")
     print(f"{len(paths)} files, {changed} changed, "
           f"{rejected} rejected inputs left intact")
 

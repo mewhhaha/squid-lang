@@ -45,6 +45,38 @@ fn sections(rows: Rows&, row: const Word[:], cuts: const i64[:]) {
     piece(rows,row[start..],2);
 }
 
+// Pack short terms together up to the width limit. Never split inside
+// a product or a parenthesized operand just to fill a line.
+fn wrap_sum(rows: Rows&, row: const Word[:], cuts: const i64[:]) {
+    // Prefer a balanced pair of lines when the terms fit. This search is
+    // bounded by two lines of tokens, even for generated sums.
+    if rows.base*2+row_width(row)+1 <= max_width*2 {
+        var best = 0;
+        var width = max_width+1;
+        for cut in cuts {
+            let longest = rows.base+max(row_width(row[..cut]),2+row_width(row[cut..]));
+            if longest < width { best = cut; width = longest; }
+        }
+        if best > 0 {
+            piece(rows,row[..best],0);
+            piece(rows,row[best..],2);
+            return;
+        }
+    }
+    var start = 0;
+    var last = 0;
+    for i in cuts.len+1 {
+        let end = if i == cuts.len { row.len } else { cuts[i] };
+        let indent = if start == 0 { 0 } else { 2 };
+        if last > start && rows.base+indent+row_width(row[start..end]) > max_width {
+            piece(rows,row[start..last],indent);
+            start = last;
+        }
+        last = end;
+    }
+    piece(rows,row[start..],2);
+}
+
 // Pick a single kind of continuation at the outermost level. Never
 // introduce a newline after a suite marker or before a receiver dot.
 fn wrap_chain(rows: Rows&, row: const Word[:], long: bool) -> bool {
@@ -54,6 +86,7 @@ fn wrap_chain(rows: Rows&, row: const Word[:], long: bool) -> bool {
     var arrows: i64[>..] = [];
     var branches: i64[>..] = [];
     var logic: i64[>..] = [];
+    var sums: i64[>..] = [];
     var depth = 0;
     var signature = false;
     var conditions = 0;
@@ -72,6 +105,9 @@ fn wrap_chain(rows: Rows&, row: const Word[:], long: bool) -> bool {
         if t.text == "if" { conditions++; }
         if one_of(t.text,"then else") { branches.push(i); }
         if one_of(t.text,"and or") { logic.push(i); }
+        // Keep products and negative literals with their operands. A trailing
+        // sign cannot turn into a prefix operator on the continuation line.
+        if long && one_of(t.text,"+ -") && i+1 < row.len && !prefix(row,i) { sums.push(i+1); }
     }
     if pipes.len >= 2 || (long && pipes.len > 0) { sections(rows,row,pipes); return true; }
     if !long { return false; }
@@ -80,7 +116,38 @@ fn wrap_chain(rows: Rows&, row: const Word[:], long: bool) -> bool {
     if arrows.len > 0 { sections(rows,row,arrows); return true; }
     if conditions > 0 && branches.len == conditions*2 { sections(rows,row,branches); return true; }
     if logic.len > 0 { sections(rows,row,logic); return true; }
+    if sums.len >= 2 { wrap_sum(rows,row,sums); return true; }
     return false;
+}
+
+// Keep each final parenthesized argument intact when the call is long.
+// A tight call f(x) has different syntax from application to (x).
+fn wrap_arguments(rows: Rows&, row: const Word[:]) -> bool {
+    if !one_of(at(row,0),"use return let") && at(row,1) != ":=" { return false; }
+    var end = row.len;
+    var starts: i64[>..] = [];
+    while end > 0 && at(row,end-1) == ")" {
+        var depth = 1;
+        var i = end-1;
+        while depth > 0 && i > 0 {
+            i--;
+            if row[i].text == ")" { depth++; }
+            if row[i].text == "(" { depth--; }
+        }
+        if depth != 0 || i < 2 || row[i-1].end == row[i].start || prefix(row,i) ||
+           one_of(at(row,i-1),"func | -> then else where") { break; }
+        if rows.base+2+row_width(row[i..end]) > max_width { return false; }
+        starts.push(i);
+        end = i;
+    }
+    if starts.len == 0 || rows.base+row_width(row[..end]) > max_width { return false; }
+    piece(rows,row[..end],0);
+    for j in starts.len {
+        let i = starts.len-1-j;
+        let stop = if i == 0 { row.len } else { starts[i-1] };
+        piece(rows,row[starts[i]..stop],2);
+    }
+    return true;
 }
 
 struct Group {

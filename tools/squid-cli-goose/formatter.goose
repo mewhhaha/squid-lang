@@ -218,7 +218,7 @@ fn shape(s: Text) -> u8[>..] {
                 // A suite must begin deeper than the line with its marker.
                 if one_of(row[row.len-1].text,": => of return") { shifted.push(indent); }
                 changed = true;
-            } else if plain && long && wrap_list(rows,row) {
+            } else if plain && long && (wrap_arguments(rows,row) || wrap_list(rows,row)) {
                 changed = true;
             } else { piece(rows,row,0); }
             start = end;

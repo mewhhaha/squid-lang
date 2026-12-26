@@ -1324,6 +1324,21 @@ class Formatting(unittest.TestCase):
         for bad in ['func f x => "unclosed', "func f x =>\n    return (", "func f x =>\nreturn 1"]:
             self.assertEqual(cli("fmt", "-", source=bad), bad)
 
+    def test_long_sum_and_calls_in_unsaved_document(self):
+        terms = [f"field_{i} * {i}" for i in range(1, 38)]
+        src = ("func checksum values =>\n    let total = " + " + ".join(terms) + "\n"
+               "    return assemble (transform left_hand_coordinate power_factor) "
+               "(transform right_hand_coordinate power_factor)\n")
+        expected = cli("fmt", "-", source=src)
+        self.assertIn("return assemble\n    (transform left_hand", expected)
+        self.assertLess(len(expected.splitlines()), 14)
+        self.assertTrue(all(len(line.encode()) <= 100 for line in expected.splitlines()))
+        self.assertEqual(cli("fmt", "-", source=expected), expected)
+        reply = editor_session({"untitled:checksum": src}, {
+            "fmt": ("formatting", 0, 0, {"options": {"tabSize": 4}}),
+        })
+        self.assertEqual(reply["fmt"][0]["newText"], expected)
+
     def test_check_write_and_unsaved_document(self):
         src = "io answer ():U32 =>\n    return (42)"
         expected = "io answer (): U32 =>\n  return (42)\n"

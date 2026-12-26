@@ -170,5 +170,17 @@
   "wraps_comprehension_before_its_short_inner_tuple": [
     "func points samples =>\n  return #[(sample.position_x, sample.position_y) | sample <- samples, sample.visible, sample.count > 0]\n",
     "func points samples =>\n  return #[\n    (sample.position_x, sample.position_y)\n    | sample <- samples,\n      sample.visible,\n      sample.count > 0\n  ]\n"
+  ],
+  "balances_products_and_negative_terms": [
+    "func calculate x =>\n    let combined = first_argument_value + second_argument_value * -123 + third_argument_value / 13 - fourth_argument_value\n    return combined\n",
+    "func calculate x =>\n  let combined = first_argument_value + second_argument_value * -123 +\n    third_argument_value / 13 - fourth_argument_value\n  return combined\n"
+  ],
+  "wraps_complete_arguments_instead_of_their_contents": [
+    "func assemble_points left_hand_coordinate -> right_hand_coordinate =>\n    return assemble (transform left_hand_coordinate power_factor) (transform right_hand_coordinate power_factor)\n",
+    "func assemble_points left_hand_coordinate -> right_hand_coordinate =>\n  return assemble\n    (transform left_hand_coordinate power_factor)\n    (transform right_hand_coordinate power_factor)\n"
+  ],
+  "keeps_tight_calls_and_commented_arguments_attached": [
+    "func calculate source =>\n    let total = measure(current_level.left_argument + current_level.right_argument + current_level.third_argument)\n    return sum (transform left_hand_coordinate power_factor) (transform right_hand_coordinate power_factor) // keep\n",
+    "func calculate source =>\n  let total = measure(current_level.left_argument + current_level.right_argument + current_level.third_argument)\n  return sum (transform left_hand_coordinate power_factor) (transform right_hand_coordinate power_factor)  // keep\n"
   ]
 }
