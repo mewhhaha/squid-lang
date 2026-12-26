@@ -2929,6 +2929,11 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             "do:\n    out[1] := 5\n    for x := in out: x := 9\n  return out[0]",
             "do:\n    if n > 1: out[1] := 5\n    let d = do:\n      out[0] := 9\n      return 3u32\n  return out[0]",
             "let g = #[#[1u32], #[2]]\n  do:\n    if g[1].length > 0: g[1][0] := 4\n    for x := in g[0]: x := 9\n  return g[0].at 0",
+            # So does a new record around it, a loop's result or an `if`.
+            "do:\n    out[1] := 5\n    out := self.push 3\n    if out.length > 0: out[0] := 9\n  return out[0]",
+            "do:\n    for i in 0..3:\n      do:\n        out[0] := self + 9\n  return out[0]",
+            "do:\n    out[1] := 5\n    for i in 0..3:\n      do:\n        if n > i:\n          out[0] := self + 9\n          break\n  return out[0]",
+            "let g = #[#[1u32], #[2]]\n  do:\n    if g[1].length > 0: g[1][0] := 4\n    let d = do:\n      if g[0].length > 0: g[0][0] := 9\n      return 3u32\n    let e = d + 1\n  return g[0].at 0",
             # Another path goes on after the block.
             "let d = do:\n    out[0] := 9\n    if n == 3: return[run] 5\n    return 3u32\n  return d + out[0]",
             "let d = do:\n    out[0] := 9\n    for i in 0..3:\n      if i == n: return[run] 5\n    return 3u32\n  return d + out[0]",
@@ -2944,7 +2949,29 @@ io run (n: U32): U32 => (step ($Log { lines: #[n], n: 2 }) #[1u32, 5, 6]).lines.
             "let t = 0\n  for i in 0..2:\n    t := self + out[0]\n    let d = do:\n      out[0] := 9\n      return 1u32\n    t := self + d\n  return t",
         ]:
             with self.subTest(body=body): self.compile(source.replace("BODY", body), "outer_update")
+        # Another name for the array cannot change it after that either.
+        for body in [
+            "do:\n    out[1] := 5\n    let q = out\n    let d = do:\n      q[0] := 9\n      return q[0]\n    let e = d + q[0]\n  return out[0]",
+            "do:\n    out[1] := 5\n    let q = out\n    for x := in q: x := 9\n    let e = q[0]\n  return out[0]",
+            "do:\n    out[1] := 5\n    let q = { a: out, b: 1u32 }\n    for x := in q.a: x := 9\n    let e = q.a.at 0\n  return out[0]",
+            "do:\n    out[1] := 5\n    let q = if n > 1 then out else #[3, 4]\n    for x := in q: x := 9\n    let e = q.at 0\n  return out[0]",
+            "do:\n    r.b := 5\n    let q = r.a\n    for x := in q: x := 9\n    let e = q.at 0\n  return r.a.at 0",
+            "do:\n    out[1] := 5\n    r.a := out\n    for x := in r.a: x := 9\n    let e = r.a.at 0\n  return out[0]",
+            "let g = #[#[1u32], #[2]]\n  do:\n    g[1] := #[5]\n    let q = g[0]\n    for x := in q: x := 9\n    let e = q.at 0\n  return g[0].at 0",
+        ]:
+            with self.subTest(body=body): self.compile(source.replace("BODY", body), "aliased_update")
         for body, answer in [
+            # A new array in a field may change until the block ends.
+            ("let d = do:\n    r.a := #[]\n    for i in 0..3:\n      r.a := self.push i\n    return r.a.length\n  return d * 10 + r.a.length", "31"),
+            ("let d = do:\n    r.a := @copy self\n    for i in 0..3:\n      r.a := self.push i\n    return r.a.length\n  return d * 10 + r.a.length", "41"),
+            ("let d = do:\n    r.a := #[7, 8]\n    if r.a.length > 0: r.a[0] := 9\n    return r.a.at 0\n  return d * 10 + r.a.at 0", "91"),
+            ("do:\n    r.a := #[7, 8]\n    for x := in r.a: x := 9\n    let e = r.a.at 0\n  return r.a.at 0", "1"),
+            ("do:\n    for x := in r.a: x := self + 1\n    for x := in r.a: x := self + 1\n    let e = r.a.at 0\n  return n", "7"),
+            # Single writes in a statement, one after the other.
+            ("do:\n    out[1] := 5\n    out[0] := out[1] + self\n    if n > 2: out[0] := self + 1\n    out[1] := 3\n  return out[0] * 10 + out[1]", "73"),
+            # `continue` and `break` pass the changed array on to the loop.
+            ("for i in 0..3:\n    do:\n      if n > i + 5:\n        out[0] := self + 9\n        continue\n    out[1] := self + 1\n  return out[0] * 100 + out[1]", "1903"),
+            ("for i in 0..3:\n    do:\n      if n > i:\n        out[0] := self + 9\n        break\n    out[1] := self + 1\n  for x := in out: x := self + 1\n  return out[0] * 100 + out[1]", "1103"),
             # The path that writes leaves the function.
             ("let d = do:\n    if n > 1:\n      out[0] := 9\n      let k = out[0] + 1\n      return[run] k\n    return 3u32\n  return d + out[0]", "10"),
             ("let t = 0u32\n  for i in 0..3:\n    let d = do:\n      if i == 1:\n        out[0] := 9\n        return[run] out[0] + t\n      return out[0]\n    t := self + d\n  return t", "10"),
