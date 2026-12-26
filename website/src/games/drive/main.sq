@@ -13,6 +13,7 @@ import * as body from "./body"
 import * as cabin from "./cabin"
 import * as circuit from "./circuit"
 import * as dash from "./dash"
+import * as hud from "./hud"
 import * as fleet from "./fleet"
 import * as land from "./land"
 import * as motion from "./motion"
@@ -108,6 +109,8 @@ type State is data = $State {
   frame: U32,
   lap: U32,
   lap_began: F32,
+  race_time: F32,
+  overlay: Bool,
   best: F32,
   last: F32,
   result: U32,
@@ -133,7 +136,7 @@ func begin (seed: U32): State =>
     sound: sound.tune (), screen: rain.empty seed,
     mode: $Title,
     since: 0.0, time: 0.0, frame: 0,
-    lap: 0, lap_began: 0.0, best: 0.0, last: 0.0, result: 0,
+    lap: 0, lap_began: 0.0, race_time: 0.0, overlay: true, best: 0.0, last: 0.0, result: 0,
     camera: 1,
     eye: $Eye { place: vec 0.0 20.0 0.0, to: vec 0.0 20.0 1.0, lens: 0.5, cut: true },
     arm: vec 0.0 0.0 1.0,
@@ -280,6 +283,7 @@ func line_up (state: own State): State =>
   state.skid_next := 0
   state.lap := 0
   state.lap_began := 0.0
+  state.race_time := 0.0
   state.last := 0.0
   state.since := 0.0
   return state
@@ -480,6 +484,7 @@ const key_hand: U32 = 16
 const key_eye: U32 = 32
 const key_start: U32 = 64
 const key_reset: U32 = 128
+const key_overlay: U32 = 256
 
 func hands_of (told: Told) -> (car: motion.Car): motion.Hands =>
   let speed = car.speed
@@ -564,6 +569,7 @@ func race (state: own State) -> (told: Told): State =>
     let lap = F32.to_u32 (max 0.0 (gone / state.road.length))
     if lap > state.lap:
       state.last := state.time - state.lap_began
+      state.race_time := self + state.last
       if state.best == 0.0 or state.last < state.best:
         state.best := state.last
       state.lap := lap
@@ -622,85 +628,30 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
   let h = told.high
   let s = min (h / 720.0) (w / 1050.0)
   let middle = w * 0.5
-  let pulse = 0.72 + 0.28 * sin (state.time * 3.5)
-  case state.mode of
-    $Title =>
-      out := dash.centred self (&b"APEX INK"[..]) middle (h * 0.10) (92.0 * s) dash.white
-      out := dash.centred self (&b"SPRINTER TRUENO - FOREST RALLY"[..]) middle (h * 0.10 + 98.0 * s) (19.0 * s) dash.grey
-      out := dash.centred self (&b"SPACE OR ENTER TO RACE"[..]) middle (h * 0.80) (22.0 * s) ($dash.Ink { r: 1.0, g: 1.0, b: 1.0, a: pulse })
-    $Lights => ()
-    $Racing => ()
-    $Home =>
-      let titles = state.result
-      let head = if titles == 1 then &b"YOU WON"[..] else &b"FINISHED"[..]
-      out := dash.panel self (middle - 250.0 * s) (h * 0.24) (500.0 * s) (250.0 * s) (16.0 * s) ($dash.Ink { r: 0.02, g: 0.025, b: 0.04, a: 0.66 })
-      out := dash.centred self head middle (h * 0.24 + 26.0 * s) (56.0 * s) (if titles == 1 then dash.gold else dash.white)
-      out := dash.write self (&b"PLACE"[..]) (middle - 190.0 * s) (h * 0.24 + 110.0 * s) (22.0 * s) dash.grey
-      out := dash.number self titles 1 (middle + 190.0 * s) (h * 0.24 + 110.0 * s) (22.0 * s) dash.white
-      out := dash.write self (&b"BEST LAP"[..]) (middle - 190.0 * s) (h * 0.24 + 146.0 * s) (22.0 * s) dash.grey
-      out := dash.clock self state.best (middle + 190.0 * s) (h * 0.24 + 146.0 * s) (22.0 * s) dash.white
-      out := dash.centred self (&b"SPACE TO RACE AGAIN"[..]) middle (h * 0.24 + 205.0 * s) (19.0 * s) ($dash.Ink { r: 1.0, g: 1.0, b: 1.0, a: pulse })
-  if state.mode == $Title or state.mode == $Home or state.cars.length < 1:
+  if state.mode == $Title:
+    return hud.title w h s
+  if state.mode == $Home:
+    return hud.results state.result state.race_time state.best w h s
+  if state.cars.length == 0:
     return out
   let car = state.cars[0]
-
-  if state.camera != 1:
-    let kmh = F32.to_u32 (car.speed * 3.6 + 0.5)
-    let digits = if kmh > 99 then 3.0 else if kmh > 9 then 2.0 else 1.0
-    let gear = gear_letter car
-    // Revs as a ring, with the gear and the speed inside.
-    let cx = w - 128.0 * s
-    let cy = h - 122.0 * s
-    let r = 96.0 * s
-    let from = -2.25
-    let to = 2.25
-    let part = clamp 0.0 1.0 (car.revs / 9000.0)
-    out := dash.panel self (cx - 112.0 * s) (cy - 112.0 * s) (224.0 * s) (224.0 * s) (112.0 * s) dash.night
-    out := dash.arc self cx cy r from to (7.0 * s) ($dash.Ink { r: 1.0, g: 1.0, b: 1.0, a: 0.16 })
-    out := dash.arc self cx cy r (lerp from to 0.844) to (7.0 * s) ($dash.Ink { r: 1.0, g: 0.25, b: 0.18, a: 0.55 })
-    out := dash.arc self cx cy r from (lerp from to part) (7.0 * s) (if part > 0.78 then dash.coral else dash.white)
-    for n in 0u32..10u32:
-      let a = lerp from to (U32.to_f32 n / 9.0)
-      let (sa, ca) = sin_cos a
-      out := dash.number self n 1 (cx + sa * 76.0 * s + 4.5 * s) (cy - ca * 76.0 * s - 6.0 * s) (13.0 * s) dash.grey
-    out := dash.number self kmh 1 (cx + digits * 0.33 * 46.0 * s) (cy - 26.0 * s) (46.0 * s) dash.white
-    out := dash.centred self (&b"KM/H"[..]) cx (cy + 22.0 * s) (13.0 * s) dash.grey
-    out := dash.letter self gear (cx - 9.0 * s) (cy + 46.0 * s) (28.0 * s) dash.gold
-
-    // Place and lap to the left, times to the right.
-    let place = place_of state.cars
-    out := dash.panel self (24.0 * s) (22.0 * s) (212.0 * s) (92.0 * s) (12.0 * s) dash.night
-    out := dash.number self place 1 (82.0 * s) (36.0 * s) (62.0 * s) dash.white
-    out := dash.write self (&b"/6"[..]) (88.0 * s) (66.0 * s) (24.0 * s) dash.grey
-    out := dash.write self (&b"LAP"[..]) (146.0 * s) (38.0 * s) (15.0 * s) dash.grey
-    out := dash.number self (min laps (state.lap + 1)) 1 (172.0 * s) (62.0 * s) (32.0 * s) dash.white
-    out := dash.write self (&b"/2"[..]) (176.0 * s) (72.0 * s) (20.0 * s) dash.grey
-    let right = w - 28.0 * s
-    out := dash.panel self (right - 196.0 * s) (22.0 * s) (200.0 * s) (92.0 * s) (12.0 * s) dash.night
-    out := dash.clock self (if state.mode == $Racing then state.time - state.lap_began else 0.0) (right - 12.0 * s) (36.0 * s) (27.0 * s) dash.white
-    out := dash.write self (&b"BEST"[..]) (right - 182.0 * s) (80.0 * s) (15.0 * s) dash.grey
-    out := dash.clock self state.best (right - 12.0 * s) (80.0 * s) (15.0 * s) dash.grey
-
-    // The valley from above, the way you came in at the foot of it.
-    let size = 168.0 * s
-    let mx = 116.0 * s
-    let my = h - 108.0 * s
-    out := dash.map self state.road mx my size
-    for i in 1..state.cars.length:
-      let other = state.cars[i]
-      out := dash.dot self mx my size other.x other.z (8.0 * s) dash.white
-    out := dash.dot self mx my size car.x car.z (12.0 * s) dash.coral
-
-  if state.mode == $Racing and state.since > 0.92:
-    out := dash.next_bend self state.road car.spot.along middle (23.0 * s) s
-
-  // Somebody is stuck, or going the wrong way.
-  if state.mode == $Racing and state.since > 4.0 and max car.gas car.brake > 0.5 and car.speed < 1.5:
-    out := dash.centred self (&b"R PUTS YOU BACK ON THE ROAD"[..]) middle (h * 0.30) (24.0 * s) dash.coral
+  if state.overlay and state.camera != 1:
+    let elapsed = if state.mode == $Racing then state.time - state.lap_began else 0.0
+    let progress = clamp 0.0 1.0 (car.gone / state.road.length - U32.to_f32 state.lap)
+    out := hud.score self (place_of state.cars) (min laps (state.lap + 1)) elapsed state.best progress w s
+    out := hud.tachometer self car (gear_letter car) w h s
+    out := hud.route self state.road state.cars h s
+  if state.mode == $Lights or state.since < 0.92:
+    return hud.lights out (start_bulbs state) (state.mode == $Racing) state.since middle s
+  if not state.overlay:
+    return out
   let wrong = car.vx * circuit.between state.road state.road.ahead_x car.spot + car.vz * circuit.between state.road state.road.ahead_z car.spot
-  if state.mode == $Racing and wrong < -3.0:
-    out := dash.centred self (&b"TURN AROUND - R PUTS YOU BACK"[..]) middle (h * 0.30) (26.0 * s) dash.coral
-  return out
+  let stuck = state.since > 4.0 and car.gas > 0.5 and car.speed < 1.5 and abs car.spot.left > circuit.half
+  if stuck or wrong < -3.0:
+    return hud.recover out (wrong < -3.0) middle (h * 0.30) s
+  return hud.next_bend out state.road car.spot.along middle (27.0 * s) s
+
+func start_bulbs (state: State): U32 => min 5 (F32.to_u32 (state.since / 0.6))
 
 // --- One frame ---
 
@@ -848,6 +799,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   if (told.pressed & key_eye) != 0:
     state.camera := (self + 1) % 3
     state.eye.cut := true
+  if (told.pressed & key_overlay) != 0:
+    state.overlay := not self
   let before = state.poses.copy
   state := race self told
   state.time := self + told.dt
@@ -895,7 +848,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if state.mode == $Racing then impact else 0.0, if state.mode == $Racing then buzz else 0.0, me.gas, if state.mode == $Lights then 0.0 else me.brake,
     me.push_side, me.push_long, me.lean,
     // Number of lit red lamps on the gantry. A negative value means go.
-    if state.mode == $Lights then min 5.0 (floor (state.since / 0.6)) else if state.mode == $Racing and state.since < 1.2 then -1.0 else 0.0,
+    if state.mode == $Lights then U32.to_f32 (start_bulbs state) else if state.mode == $Racing and state.since < 1.2 then -1.0 else 0.0,
   ]
   for i in 0..header:
     out := self.push (F32.to_bits (at head i))

@@ -4,6 +4,9 @@ Press Enter or Space to join the grid. You start last, in the right-hand-drive
 Trueno. There are two laps of a 4.076 km forest road. Use WASD, arrows, the
 touch pads or a controller. Space locks the rear wheels while driving. C cycles
 between the cockpit and both chase distances. R recovers you on the road.
+H hides the pace notes and chase display. The clocks, trip computer and
+start lamps stay on. The orange line on the route shows the next 180 m.
+The red and green bars under the rev counter show braking and throttle.
 
 Follow the arrow above the dash. The number grades the corner from 1 (tight)
 to 6 (fast). The distance counts down to its apex. Brake early in a straight
@@ -74,6 +77,15 @@ were made for this example.
 - [Mossy Rock](https://polyhaven.com/a/mossy_rock), Rob Tuytel
 - [Fir Tree 01](https://polyhaven.com/a/fir_tree_01), [Fern 02](https://polyhaven.com/a/fern_02) and [Grass Medium 01](https://polyhaven.com/a/grass_medium_01), Rob Tuytel and Rico Cilliers
 - [Small Tree 02](https://polyhaven.com/a/tree_small_02) and [Shrub 01](https://polyhaven.com/a/shrub_01), Rico Cilliers
+
+[hud.sq](hud.sq) lays out timing, pace calls and the chase display.
+The display and dial numerals use a signed distance field generated from
+[Barlow Condensed Bold](https://github.com/google/fonts/tree/main/ofl/barlowcondensed)
+by the Barlow Project authors under the [SIL Open Font License](Barlow-OFL.txt).
+The atlas uses 8 by 8 cells for ASCII 32–95, each 128 pixels square, with
+a cap height of 88 and a distance range of 10 pixels on either side.
+[pictures.sq](pictures.sq) draws the segmented lettering for the trip computer
+and the car badges.
 
 ## Wet glass and sound
 

@@ -99,6 +99,7 @@ export const games: GameInfo[] = [
       ["Enter or Space", "start the race"],
       ["Space", "handbrake"],
       ["C", "cockpit or chase cameras"],
+      ["H", "show or hide the race display"],
       ["R", "back on the road"],
       ["Game controller", "stick, triggers and supported rumble"],
     ],

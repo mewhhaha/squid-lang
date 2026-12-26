@@ -76,6 +76,7 @@ const MATERIALS = [
   "grass",
   "sprig",
   "birch",
+  "numerals",
 ].map((name) => new URL(`./drive/materials/${name}.webp`, import.meta.url).href);
 
 // Every sampler has a place of its own, so textures are bound once.
@@ -126,6 +127,7 @@ const KEYS: Record<string, number> = {
   KeyC: 32,
   Enter: 64,
   KeyR: 128,
+  KeyH: 256,
 };
 
 // --- Four by four matrices, column after column ---

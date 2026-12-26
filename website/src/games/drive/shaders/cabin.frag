@@ -114,7 +114,7 @@ void main() {
     vec2 uv = vec2((skin.x + float(kind - 4u)) * 0.5, skin.y);
     vec3 lcd = texture(instruments, uv).rgb;
     float bezel = min(min(skin.x,1.0-skin.x)*2.0,min(skin.y,1.0-skin.y));
-    float brightness = 0.84 + 0.07 * sin(skin.y * 690.0);
+    float brightness = 0.91 + 0.035 * sin(skin.y * 690.0);
     vec3 glass = env * fresnel * exposure * 0.76 + vec3(0.004,0.007,0.010);
     glass += vec3(0.024,0.029,0.036) * smoothstep(0.60, 1.35, skin.y + skin.x * 0.32);
     result = vec4(sqrt(glass + lcd * lcd * brightness * smoothstep(0.0,0.05,bezel)),1.0);
@@ -155,7 +155,7 @@ void main() {
   occlusion *= 0.28 + 0.72 * open;
   // Contact shade below the hood and around the two display mounts.
   float panel = min(length((local.xy-vec2(88,-225))/vec2(151,88)),
-                    length((local.xy-vec2(-290,-250))/vec2(165,105)));
+                    length((local.xy-vec2(-358,-236))/vec2(165,105)));
   if (local.z > 700.0) occlusion *= mix(0.24,1.0,smoothstep(0.97,1.37,panel));
   vec3 diffuse = base * (1.0-metal);
   vec3 c = from_above(normal) * diffuse * occlusion;

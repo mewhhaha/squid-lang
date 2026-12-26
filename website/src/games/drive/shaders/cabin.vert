@@ -54,9 +54,9 @@ void main() {
   // Tip the top of the instrument faces away from the driver. The
   // co-driver unit also turns inward on its mounting bracket.
   if (inPanel) {
-    if (p.x < -138.0) {
-      p.xz = vec2(-290.0,656.0) + rotation(0.18) * (p.xz - vec2(-290.0,656.0));
-      n.xz = rotation(0.18) * n.xz;
+    if (p.x < -202.0) {
+      p.xz = vec2(-358.0,656.0) + rotation(0.22) * (p.xz - vec2(-358.0,656.0));
+      n.xz = rotation(0.22) * n.xz;
     }
     p.yz = vec2(-248.0,670.0) + rotation(0.13) * (p.yz - vec2(-248.0,670.0));
     n.yz = rotation(0.13) * n.yz;

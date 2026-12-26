@@ -20,7 +20,7 @@ const read = (name) => readFileSync(path(name));
 const pixels = "pixels.sq";
 const land = ["kinds", "world", "pictures", "mesh", "life", "rules", "show"];
 const road =
-  "bits shape fleet circuit land body crew cabin driver plants pictures trackside motion sound rain spray dash".split(
+  "bits shape fleet circuit land body crew cabin driver plants pictures trackside motion sound rain spray dash hud".split(
     " ",
   );
 

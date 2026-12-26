@@ -17,6 +17,9 @@ void main() {
   how = more;
   wide = box.zw;
   vec2 pixel = box.xy + box.zw * c;
+  if (more.x == 4.0 || more.x == 6.0) {
+    pixel.x += more.y * box.w * (0.5 - c.y);
+  }
   if (more.x == 3.0) {
     vec2 d = box.zw * c - box.w * 0.5;
     pixel = box.xy + mat2(more.y,more.z,-more.z,more.y) * d;
