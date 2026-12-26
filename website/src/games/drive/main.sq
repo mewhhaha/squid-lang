@@ -610,7 +610,10 @@ func hands_of (told: Told) -> (key: F32) -> (car: motion.Car) -> (manual_gears: 
   let speed = car.speed
   let angle = car.chassis.wheelbase * 11.5 / max 55.0 (speed * speed)
   let stick = told.steer * min 0.52 (angle + 0.105)
-  let manual = key * min 0.52 (angle + 0.07)
+  // The first part of a tap stays gentle. A held key needs a
+  // little more travel to reach peak tyre slip on a fast bend.
+  let extra = 0.028 * smoothstep 0.45 0.96 (abs key)
+  let manual = key * min 0.52 (angle + 0.07 + extra)
   let most = min 0.52 (angle + 0.105)
   let request = clamp (-most) most (manual + stick)
   let (sy, cy) = sin_cos car.yaw
