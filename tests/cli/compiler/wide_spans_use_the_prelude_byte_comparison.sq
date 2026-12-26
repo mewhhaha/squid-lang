@@ -1,9 +1,0 @@
-func compare (buf: #[U8]) -> (a: U32) -> (b: U32) -> (n: U32): U32 =>
-  if a > buf.length or n > buf.length - a or b > buf.length or n > buf.length - b:
-    return 0
-  for i in 0 .. n:
-    if @type.call "ne" buf[a + i] buf[b + i]:
-      return 0
-  return 1
-
-io same (buf: #[U8]): U32 => return compare buf 0 0 buf.length

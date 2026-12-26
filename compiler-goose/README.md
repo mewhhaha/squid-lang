@@ -29,7 +29,8 @@ the entire set matches, it links the embedded names and module numbers
 to the current project and charges the saved work against the inference
 budget. Editing a standard module or changing its import targets sends
 the set through ordinary checking. Application modules, including the
-entry, always go through checking.
+entry, always go through checking. Each module is stored as one LZ4 block
+and unpacked when a program imports it.
 
 A build with one remaining module skips checker workers. Larger parallel
 builds share verified modules with the workers and prioritize ready

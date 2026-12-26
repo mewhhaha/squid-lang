@@ -1,8 +1,0 @@
-const invoke = func (host: U32 -> U32 ! {Foreign}) -> (value: {x: U32}): U32 ! {Foreign} => return do:
-  value.x := @u32.add self 1
-  use reply <- host value.x
-  return @u32.add reply value.x
-io const answer = func (host: U32 -> U32 ! {Foreign}): U32 ! {Foreign} => return do:
-  let marker: Array U32 = #[7]
-  use reply <- invoke host {x: marker[0]}
-  return reply

@@ -1,2 +1,0 @@
-const calculate = func (args: { a: U32, b: U32, c: U32, d: U32 }) => return @u32.add (@u32.mul args.a args.b) (@u32.mul args.c args.d)
-io const answer = func (input: U32) => return calculate { d: 4, c: 3, b: 2, a: input }

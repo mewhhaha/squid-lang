@@ -5,8 +5,8 @@ specific check from the repository root after building, use the commands below.
 
 | Command | What it checks |
 | --- | --- |
-| `build/squid test tests/cli/rejected` | Each of 418 invalid programs must produce the diagnostic named in its first line. |
-| `python3 tests/cli/test_guests.py` | Check 1380 calls, including 100 expected traps. Compare retained and fresh Wasm from 341 programs with different worker counts. |
+| `build/squid test tests/cli/rejected` | Each invalid program must produce the diagnostic named in its first line. |
+| `python3 tests/cli/test_guests.py` | Check the results and expected traps in `calls.json`. Compare retained and fresh Wasm from each program in `compiler/` and `runtime/` with different worker counts. |
 | `python3 -m unittest discover -s tests/cli -p test_codegen.py` | Inspect instructions with WABT and exercise callbacks, memory, SIMD and trap recovery on live Node.js 24 Wasm instances. |
 | `python3 -m unittest discover -s tests/cli -p test_assets.py` | Check native asset readers, overlays, manifest contents, diagnostics and rollback. |
 | `python3 -m unittest discover -s tests/cli -p test_projects.py` | Check retained edits, specialization, cache recovery, compiler work budgets and Ink render streams. |
@@ -23,6 +23,8 @@ arguments and the expected printed result. The marker `!trap` requires
 exit status 3. Programs in `runtime/` use runtime index checks. The key is the source filename
 without its extension. Every source in `compiler/` is compiled and validated.
 Selected programs also have instruction or runtime checks in the other suites.
+Add a program there only when it reaches compiler code that no other test does;
+a behavior belongs in `guest/` or `tests/lang`, where its result is checked.
 
 The [Ink driver](fixtures/render.sq) uses runtime bounds checks to run the
 archived modules unchanged. A [separate implementation](render.mjs) computes

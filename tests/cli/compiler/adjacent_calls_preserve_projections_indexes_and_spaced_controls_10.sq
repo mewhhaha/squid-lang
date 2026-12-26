@@ -1,1 +1,0 @@
-io const answer = @u32.add(20)(22)

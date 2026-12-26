@@ -178,28 +178,6 @@ parameters. It excludes dynamic adapter selection, multiple exits, and
 calls needing contract evidence. It leaves the global lambda-set rules for
 reconstructing an environment from a function type unchanged.
 
-## Verified evidence
-
-- **Language tests (`tests/lang/batch_d/lambda_set_specialization.sq`):**
-  20/20 assertions passing across module-const returned closures, partial
-  constants, `Codec`-style records + UFCS methods, named/closure/mixed
-  control-flow joins, literal and `@storage.push` function arrays, `@freeze`
-  closures, type-filtered polymorphic HOFs, multi-arg curried joins, `with`
-  handler cells, and loop-carried function rebindings.
-- **Executed-Wasm & disassembly laws
-  ([archived test suite](https://github.com/mewhhaha/squid-lang/blob/41f92b9846d882ed71e0759b1171fcbd88778f3b/tools/squid-cli/tests/lambda_set_specialization.rs)):** 3/3 passing,
-  verifying exact results, **zero `call_indirect`** in `wasm2wat` output,
-  and sound Track 5 incremental session replay after editing closure bodies.
-- **Full `just test` release gate (`squidc-goose` release SHA-256 `d8abc5251daa227e38606855b4b8f173d10f026c11467366633bc1df04466db9`):**
-  - `harness`, `release-build`, `verify_{goosehash_constants,lexer_pow10,bytes_pow10}`: all exit 0.
-  - `test_direct.py`: `runtime` 9,231 B, `writer` 354 B.
-  - `test_uniqueness.py`: 206/206.
-  - `test_fixtures.py`: 114/114 (recording 12 reviewed improvements: 4 unit-param closure inlinings dropping 1 function each; 10 fixtures strictly reducing `call_indirect` `28 → 17`, 4 down to 0, with 19/19 export runtime parity checks passing).
-  - `cli-test` + `cli-build` (`tools/squid-cli`, Rust 1.99.1): all unit and integration suites passing.
-  - `guests-std`: 53/53 modules, 126/126 tests, 2,021/2,021 assertions.
-  - `guests-lang`: 207/207 modules, 274/274 tests, 8,326/8,326 assertions.
-  - Note: sibling `../gdev` currently has an unrelated WIP frontend error in `src/world/colony_paths.sq` (`unknown value: Some`) from another session; Gdev full-frame re-qualification awaits that session landing.
-
 ## Borrowed callback arrays across inline calls
 
 An inlined loop over a borrowed array parameter can use the singleton
