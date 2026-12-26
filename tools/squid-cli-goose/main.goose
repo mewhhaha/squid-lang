@@ -21,7 +21,10 @@ struct Options {
     fmt: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
     json: bool = false, deny: bool = false, performance: bool = true, simplify: bool = false,
 }
-struct Stats { files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0 }
+struct Stats {
+    files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0,
+    roots: LibraryRoots = LibraryRoots {..},
+}
 
 fn lint_file(opts: Options, stats: Stats&, path: Text, s: Text, out: u8[>..]&) -> bool {
     var w: Word[>..] = [];
@@ -29,7 +32,7 @@ fn lint_file(opts: Options, stats: Stats&, path: Text, s: Text, out: u8[>..]&) -
     let valid = scan(s,w,layout);
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    lint(s,w,issues,messages,path);
+    lint(s,w,issues,messages,path,true,stats.roots);
     if opts.performance && valid && !performance_lint(path,s,w,issues,messages) {
         write_stderr(str("Could not complete compiler performance checks for ",path,"\n"));
     }
@@ -56,13 +59,13 @@ fn lint_file(opts: Options, stats: Stats&, path: Text, s: Text, out: u8[>..]&) -
     return true;
 }
 
-fn rewrite(path: Text, src: u8[>..]&) -> bool {
+fn rewrite(path: Text, src: u8[>..]&, roots: LibraryRoots&) -> bool {
     var w: Word[>..] = [];
     var layout: u32[>..] = [];
     if !scan(src,w,layout) { return true; }
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    lint(src,w,issues,messages,path);
+    lint(src,w,issues,messages,path,true,roots);
     let next = simplify(src,issues);
     if next[..] == src[..] { return true; }
     if !write_file_atomic(path,next) { return false; }
@@ -76,7 +79,7 @@ fn visit(opts: Options, stats: Stats&, path: Text, out: u8[>..]&) -> bool {
     if opts.stdin { read_stdin(s); }
     else if !read_file(path,s) { return false; }
     stats.files++;
-    if opts.simplify && !rewrite(path,s) { return false; }
+    if opts.simplify && !rewrite(path,s,stats.roots) { return false; }
     if !opts.fmt { return lint_file(opts,stats,path,s,out); }
     let result = format_source(s);
     if opts.stdout || (opts.stdin && !opts.check) { write_stdout(result); }

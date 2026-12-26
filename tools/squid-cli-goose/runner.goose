@@ -213,14 +213,12 @@ fn directives(s: Text, extra: u8[>..]&, codes: Text[>..]&, messages: Text[>..]&)
         let text = trim(line);
         if text.len == 0 { continue; }
         if !starts_with(text,"//") { break; }
-        let key,value,ok = split_once(text[2..],':');
-        if !ok { continue; }
-        let name = trim(key);
+        let name,value = test_directive(text);
         if name == "prelude" {
-            if trim(value) != "none" { return false; }
+            if value != "none" { return false; }
             extra.append("--prelude\0none\0");
         } else if name == "flags" {
-            for flag in split(trim(value),' ') {
+            for flag in split(value,' ') {
                 if flag.len == 0 { continue; }
                 if !one_of(flag,"--runtime-index-checks --wasm3 --relaxed-simd --tail-calls --memory64 --single-shot --require-index-proofs") { return false; }
                 format(extra,flag,"\0");
@@ -228,8 +226,8 @@ fn directives(s: Text, extra: u8[>..]&, codes: Text[>..]&, messages: Text[>..]&)
         } else if name == "rejects" {
             for code in split(value,'|') { codes.push(trim(code)); }
         } else if name == "rejects-message" {
-            if trim(value).len == 0 { return false; }
-            messages.push(trim(value));
+            if value.len == 0 { return false; }
+            messages.push(value);
         }
     }
     return true;

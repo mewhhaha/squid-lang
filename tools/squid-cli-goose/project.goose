@@ -175,6 +175,39 @@ fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:], action: Text 
     }
 }
 
+// One CLI invocation can check many siblings. Keep the last directory's
+// project defaults only, never per-file declarations or editor state.
+struct LibraryRoots { directory: Text = "", standard: bool = false }
+
+fn shipped_library(entry: Text, w: const Word[:], roots: LibraryRoots? = null) -> bool {
+    if disables_prelude(w) || overrides_builtins(w) { return false; }
+    if entry.len == 0 { return true; }
+    if !roots { return default_library(entry); }
+    let dir = parent(entry);
+    if roots.directory != dir {
+        // The CLI's discovered paths live for the entire visit.
+        roots.directory = dir;
+        roots.standard = default_library(entry);
+    }
+    return roots.standard;
+}
+
+fn default_library(entry: Text) -> bool {
+    var args: u8[:][>..] = [];
+    // A project may replace the prelude or the entire standard library.
+    // Built-in-looking names in such a project need not have their usual meaning.
+    var defaults: u8[>..] = [];
+    project_defaults(defaults,entry,args);
+    let flags = split(defaults,0 as u8);
+    let root = str(home(),"/std");
+    for flag,i in flags {
+        if i+1 == flags.len { break; }
+        if flag == "--std-root" && flags[i+1] != root[..] { return false; }
+        if flag == "--prelude" && flags[i+1] != str(root,"/prelude.sq")[..] { return false; }
+    }
+    return true;
+}
+
 fn compile_project(action: Text, entry: Text, dest: Text, options: u8[:][:], extra: Text = "", capture: i64 = 0) -> i64 {
     var cmd = str(tool("SQUIDC_BIN","squidc"),"\0",action,"\0",entry,"\0");
     if dest.len > 0 { format(cmd,dest,"\0"); }

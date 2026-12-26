@@ -209,19 +209,80 @@ pub func group (combine: s -> s -> s)
   -> values =>
 ```
 
-The body starts four spaces in. Long literals, trailing comments and
-expressions without a safe break may exceed the limit. The embedded
-compiler lexer checks every token, comment and layout marker. The parser
-checks syntax nodes, roots, extra words and symbol identities, ignoring
-source spans for imports. On invalid input, disagreement or an unstable
-second pass the original bytes win. A clean format check therefore does
-not imply a successful `squid check`.
+The body starts four spaces in. When a comprehension needs multiple
+lines, keep a short element intact. Break before the generator bar and
+align further qualifiers with the first pattern.
+
+Before
+
+```squid
+func points samples =>
+  return #[(sample.position_x, sample.position_y) | sample <- samples, sample.visible, sample.count > 0]
+```
+
+After
+
+```squid
+func points samples =>
+  return #[
+    (sample.position_x, sample.position_y)
+    | sample <- samples,
+      sample.visible,
+      sample.count > 0
+  ]
+```
+
+For a long sum, keep products and negative literals together, and break
+after the binary sign. Balance two lines when possible. This example
+comes from `std/datetime.sq`.
+
+Before
+
+```squid
+  return days * SECS_PER_DAY + dt.hour.to_i64 * SECS_PER_HOUR + dt.minute.to_i64 * SECS_PER_MIN + dt.second.to_i64
+```
+
+After
+
+```squid
+  return days * SECS_PER_DAY + dt.hour.to_i64 * SECS_PER_HOUR +
+    dt.minute.to_i64 * SECS_PER_MIN + dt.second.to_i64
+```
+
+When the final parenthesized arguments of a long call fit individually,
+give each a line. Keep adjacent calls such as `measure(x)` attached.
+
+Before
+
+```squid
+  return assemble (transform left_hand_coordinate power_factor) (transform right_hand_coordinate power_factor)
+```
+
+After
+
+```squid
+  return assemble
+    (transform left_hand_coordinate power_factor)
+    (transform right_hand_coordinate power_factor)
+```
+
+Long literals, trailing comments and expressions without a safe break
+may exceed the limit. The embedded compiler lexer checks every token,
+comment and layout marker. The parser checks syntax nodes, roots, extra
+words and symbol identities, ignoring diagnostic offsets for imports,
+exports and entry names. On invalid input, disagreement or an unstable
+second pass the original bytes win. Run `squid check` separately to
+verify the program.
 
 Run `python3 tools/squid-cli-goose/check_format.py --tools ../squid-tools`
 after building. Pass `--compiler compiler-goose/build/squidc-goose-dev`
 for development and `--baseline build/squid-base` to compare against a
 saved pre-change binary. The check uses scratch copies for indentation
 perturbations, parses both versions and compares emitted guest bytes.
+Add `--all-tracked` for every tracked Squid source, including benchmarks,
+compiler fixtures and website programs. It also checks that appending
+blank lines to valid files yields the same formatted result. This catches
+guard failures that return the original text on every pass.
 
 ### Editor behavior
 
@@ -361,6 +422,63 @@ types and specialized refactorings such as handler generation have incomplete
 coverage. Organize imports skips commented or split import blocks to keep
 comments and intervening declarations intact.
 
+## Reviewing idiom suggestions
+
+Only plain names qualify for shortening `&xs[0..xs.length]` to `&xs[..]`.
+An expression like `box.values` may run a method twice. The short form
+would drop an evaluation. Before offering a bare prelude helper such as
+`identity` or `abs`, the linter skips files with another unqualified use
+of that name, including possible local bindings. It skips prelude advice
+in projects with a custom prelude or standard library. Converting a manual
+push loop to `collect` requires review of iteration and allocation traps.
+It stays out of quick fixes and Fix All. Storage intrinsics can carry
+bounds proofs that a method call loses, so those updates also stay manual.
+
+The lexer tells the linter where statements end. A line ending in
+`func x => x` may continue with `+ 3` or `|> inc`, even after a comment.
+Only the complete identity function can become `identity`. This check
+also keeps a continued operand such as `n == n` followed by `+ 1` from
+triggering a self-comparison diagnostic.
+
+Self-comparison warnings require known Boolean or integer bindings.
+For example, `let a = (x - x) / x` may produce a NaN and `a != a`
+can detect it. Comparing a custom type can invoke its own equality
+function. The linter leaves both cases alone.
+
+A nested `if` suggestion keeps the original conditions grouped. For
+example, `if (n != 0) and (8 / n == 2 or n < 2):` still skips the division
+and the entire second condition when `n` is zero. This stays a manual
+suggestion. Duplicate-branch warnings require the whole second branch,
+including continuations after comments and inside parentheses.
+
+Comparing a value with `true` does not prove that the value is a Boolean.
+A type can implement `Flag.eq` with a `Bool` argument. Simplifying this
+comparison requires a Boolean annotation or a binding to a Boolean literal.
+Likewise, a local data type or a named import can provide its own `$Just`
+and `$Nothing` constructors. Such cases keep their original branches.
+
+A `case` can transfer an owned payload where `Maybe.unwrap_or` borrows it.
+Unwrap suggestions require a scalar fallback. Keep arithmetic such as
+`9u32 / n` lazy with `Maybe.unwrap_or_else` so it cannot trap on `$Just`.
+Named type imports can supply implicit operator implementations, including
+`Mul` for `quaternion * vector`. Import cleanup retains possible trait
+providers. Test files with `// prelude: none` keep their raw intrinsics.
+
+Numeric intrinsic edits use the exact prelude alias, leaving arguments
+and type constraints intact. For example, `@u8.add 220 70` becomes
+`U8.add 220 70`, which still wraps to `34`. The unannotated expression
+`220 + 70` would produce `290` when inferred as `U32`. Generic helpers
+such as `abs` require an argument with a known width. The linter skips
+builtin-dependent advice in the presence of local overrides. It keeps
+`U32` intrinsics when indexed operations may rely on a bounds proof.
+
+Run `python3 tools/squid-cli-goose/check_fixes.py --suites` to apply the
+server's Fix All actions in a temporary copy. It checks each edited file
+against the original dependencies, then runs the standard library and
+language suites with all edits together. It omits deliberately rejected
+inputs from the edits. Pass `--cli PATH` to audit another language server
+with the same compiler and checks.
+
 ## Checking array traffic
 
 Run `squid lint --json main.sq` for the standard checks, including
@@ -369,7 +487,9 @@ compiler probes. Live editing stays lightweight. To inspect an unsaved
 buffer, explicitly pull `textDocument/diagnostic` with
 `"identifier": "squid-performance"`. This synchronous request returns only
 the performance hints. It overlays the current file, skipping imports when
-other documents are open. Use it on demand, outside the typing loop.
+other documents are open. It uses the project defaults and skips servers
+started with explicit compiler overrides. Use it on demand, outside the
+typing loop.
 
 | Hint | What to investigate |
 | --- | --- |
@@ -378,6 +498,19 @@ other documents are open. Use it on demand, outside the typing loop.
 | `FULL_SLICE_READ` | A read or traversal uses `@array.slice xs 0 xs.length`. |
 | `SLICE_TRAVERSAL` | A traversal materializes a fixed window or a packet tail. Compare `&xs[1..4]` or `&xs[1..]`. |
 | `REPEATED_ARRAY_SCAN` | Moving an invariant call such as `sum xs` out of a traversal removes a nested loop containing loads. Check whether evaluating the call once is valid, including on empty input. |
+| `VIEW_MATERIALIZATION` | `to_array` allocates and copies a numeric view before a read. Compare reading the view itself, keeping its bounds. |
+| `IDENTITY_ARRAY_BUILD` | An identity comprehension, `Array.collect` or `iter.collect_array` copies an existing input. |
+| `RANGE_MATERIALIZATION` | A traversal constructs `#[i \| i <- 0..n]`. A direct range saves storage and loop sites. Measure both if vectorization changes. |
+| `GENERATED_RANGE` | One traversal or typed stream reader consumes an identity array from `@array.generate`. Compare binding a range. |
+| `ARRAY_FILL_SIZE` | `(Array.create n 7u32).length` emits an allocation and a fill. Compare using the count directly. For `.is_empty`, compare `n == 0`. |
+| `CONCAT_LENGTH` | `(xs.concat xs).length` emits an allocation and two copies. Adding lengths can change overflow and allocation traps. |
+| `LOOP_CONCAT_APPEND` | Repeated single-element concat copies a growing accumulator. Compare `buf := self.push x`. |
+| `ITER_COUNT_LENGTH` | `iter.count` emits a loop for a concrete array, view or `0..n`. Compare the length or range bound. |
+| `DUPLICATE_ARRAY_SCAN` | Two identical standard reductions in a scalar expression emit twice as many loop and in-loop load sites as a single binding. |
+| `PIPELINE_MATERIALIZATION` | A reduction reads an intermediate `iter.collect_array`. Removing it saves an allocation and either a full copy or loop sites. |
+| `FILTER_SIZE` | An array of matches exists only for `.length` or `.is_empty`. Compare `array.count` or `not (array.any ...)`. The latter short-circuits. |
+| `TRANSFORM_LENGTH` | `array.map` or `@array.generate` builds an array just to query its length. Compare the original input length or count. |
+| `SLICE_LENGTH` | A fixed slice or packet tail is allocated and copied to read its length. Only use the count directly if the bounds checks can be dropped. |
 
 For example, consider the cost of indexing a copy on every iteration.
 
@@ -394,43 +527,125 @@ allocation, and a view can change bounds checks, vectorization or the
 lifetime of a borrow. Keep these decisions manual. The hints never participate
 in `--simplify`, quick fixes or `--deny-warnings`.
 
-The CLI prefilters direct `io` functions with one explicit borrowed numeric
-array parameter. It builds the original using the project protocol and
-compiles each alternative separately in memory. A file without candidates
-needs no builds. An unavailable compiler yields a warning on stderr and
-leaves ordinary diagnostics available.
+Another example is building a result by concatenating one element at a time.
+
+```squid
+io append (xs: #[U32]): #[U32] =>
+  let buf: #[U32] = #[]
+  for x in xs:
+    buf := self.concat #[x]
+  return buf
+```
+
+Try `buf := self.push x` in the same loop. The check requires a decrease
+of at least one array allocation and two bulk copies inside the emitted
+loop. It only considers a fresh empty buffer, a single append of the
+unchanged element and an immediate return. Keep other uses of the old
+buffer, allocation limits and trap order in mind.
+
+For a pipeline such as the following, try deleting the collect stage.
+
+```squid
+import * as it from "std/iter"
+
+io selected (xs: #[U32]): U32 =>
+  return xs
+    |> it.filter (func x => x > 10)
+    |> it.collect_array
+    |> it.sum
+```
+
+This changes the order of filtering and adding. The pattern checks only
+closed scalar predicates and arithmetic on the element and a literal,
+with a direct standard consumer. A captured threshold, effectful callback,
+division or unrecognized iterator adapter does not qualify.
+
+Several iterator benchmarks first build an array of indices.
+
+```squid
+io total (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let result = 0u32
+  for x in xs:
+    result := self + x
+  return result
+```
+
+Try `let xs = (0..n)`. The linter checks this exact substitution for an
+initial binding with a single use in a loop, a comprehension or a local
+function taking and returning a `[U32]` stream. It also recognizes the
+prelude's `identity` function after Fix All, even if another generator uses
+a length such as `(n + 2)`. A local or imported `identity` suppresses this
+shorthand. It skips mutations, escapes, slicing, repeated uses and generic
+readers. The range must remove one allocation and at
+least one loop site without adding bulk transfers or fills. A range can
+introduce more load sites inside the remaining loop. The hint calls out
+that tradeoff when the measured count increases.
+
+The CLI screens explicit `io` functions, including `io const` lambdas, for
+a borrowed numeric array or view, a `U32` count or a unit input. It opens
+one compiler session per matching file. It sends full source overlays,
+verifies the reply identity and revision and always starts comparisons
+from the original source. A file without candidates needs no builds.
+An unavailable compiler yields a warning on stderr and leaves ordinary
+diagnostics available.
 
 - Both builds must have a matching typed ABI and a unique named Wasm body.
-  Each experiment changes one site. Several sites in one function can
-  produce independent diagnostics in source order.
-- A copy hint requires exactly one fewer `runtime.open_array` call and
-  one fewer decoded `memory.copy`, with matching changes in loop counts.
-  For an out-of-line `Array.slice`, count a direct call only after checking
-  that the helper contains one allocation and one transfer. This covers
-  intrinsic and method syntax, simple snapshots, direct reads, traversals
-  and calls to local helpers with explicit borrowed parameters.
-- The scan check looks for a call on the same input in the first
-  statement of a traversal. The local helper must traverse that input.
-  Hoisting the call in the experiment must remove all loop nesting while
-  preserving the total number of loops, allocations and bulk copies.
-  Cached calls and constant-time reads such as `xs.length` stay quiet.
+  Each measured body changes at one site. A single overlay may include
+  several entries when each has just one candidate and no references
+  elsewhere in the source. Referenced entries and multiple sites in the
+  same body get separate comparisons. If a grouped alternative fails to
+  compile, the linter retries each site independently.
+- A copy hint requires exactly one fewer `runtime.open_array` or
+  `runtime.create` call and one fewer decoded `memory.copy`. The two
+  deltas must agree inside loops too. For out-of-line `Array.slice`,
+  `View.to_array` and `Array.concat`, follow the actual direct call index
+  and check the specialized helper body. Allocation sites can use the
+  stack. These counts make no assumption about heap traffic.
+- For `std/array` map and filter, inspect the actual specialized helper
+  when it remains out of line. It must contain one allocation, one loop
+  with loads and no bulk transfers or fills. A map or generate length
+  comparison must remove the allocation and all loops. A filter
+  comparison must remove the allocation and still read the input.
+- The fill check requires one allocation and one `memory.fill` to
+  disappear. It keeps the count expression intact and accepts only a
+  literal fill value. For `iter.count`, one loop must disappear with
+  unchanged allocation, copy and fill counts. Filters, adapters and
+  arbitrary sequences are outside the check.
+- The nested scan check accepts local readers with an explicit borrowed
+  parameter and a traversal of that input, plus direct standard
+  reductions. Hoisting must remove all loop nesting while preserving
+  total loop, allocation, copy and fill counts. A duplicate scan must
+  be the same standard reduction on both sides of one arithmetic
+  operator. Both checks inspect decoded scalar and SIMD loads.
+- The pass skips owned inputs, ambiguous bindings, parallel bodies,
+  replaced project preludes or standard libraries, modules with Wasm
+  imports and unsupported instructions. Failed type or bounds checks
+  yield no hint. The pass never invokes project generators.
 
-These counts describe emitted sites in ordinary Squid Wasm before optional
-Binaryen or AOT optimizations. They do not predict how often a path runs
-or guarantee a speedup. The pass skips owned inputs (see `moveCopied`),
-sequences, packed or nested types, ambiguous bindings, parallel bodies,
-modules with Wasm imports and unsupported instructions. Failed type or
-bounds checks yield no hint. The pass never invokes project generators.
+These counts describe emitted sites in ordinary Squid Wasm before
+optional Binaryen or AOT optimizations. They do not predict branch
+frequency or guarantee a speedup. In particular a direct traversal can
+lose SIMD and run **slower** despite avoiding an allocation. The diagnostic
+notes when all in-loop SIMD instructions disappear and loops remain.
+Measure the actual inputs on the intended engine before changing code.
 
 Squid can reserve once for unconditional push loops, so starting with
-`#[]` alone no longer triggers a capacity recommendation. `PREFER_IS_EMPTY`
+`#[]` alone does not trigger a capacity recommendation. `PREFER_IS_EMPTY`
 is an idiom hint with no automatic edit or speed claim. The prelude
 implements `Array.is_empty` as a length comparison.
 
 Run `python3 tools/squid-cli-goose/test.py Performance` and
-`node tools/squid-cli-goose/bench_performance.mjs` with Node 24. Optionally
-pass a saved pre-change CLI path to check unaffected diagnostics in order
-and measure default overhead. Each pair uses the same guest, argument packet, invocation cleanup
-and output assertions. The harness warms both paths, alternates order and
-prints all eleven rounds and medians. Benchmark on the intended engine
-before adopting a change, especially for views.
+`node tools/squid-cli-goose/bench_performance.mjs` with Node 24.
+Pass the release CLI from before this change as the optional first
+argument to compare lint overhead on the ordinary corpus, 3,000 repeated
+qualified calls and all three positive fixtures. Each of the 39 guest
+pairs uses the same module, input, invocation cleanup and result checks.
+Host views use memory 1, array arguments use packets and the append and
+prefix comparisons copy both results back. The harness warms both paths, alternates order and prints all
+eleven rounds and medians.
+
+With Binaryen and wtime-aot installed, add `--verify-backends` to the Node
+command. For each pair it compares four more inputs through `squid run`,
+`squid run --aot --opt=peak` and an O3 build from
+`squid build --no-cache --wasm-opt=O3`. These checks run after timing.
