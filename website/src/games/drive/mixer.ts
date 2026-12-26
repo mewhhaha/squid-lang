@@ -52,6 +52,7 @@ export class RallyMix {
   #gear = 1;
   #strike = -1;
   #splash = -1;
+  #glass = -1;
   #grit = -1;
   #last = -1;
   #sweep = -1;
@@ -259,6 +260,17 @@ export class RallyMix {
           when,
         );
         this.#strike = time + 0.48;
+      }
+      const pane = cues[14] ?? 0;
+      if (cabin && Math.abs(pane) > 0.22 && time > this.#glass) {
+        this.#play(
+          pane < 0 ? (time % 1 < 0.5 ? "grit0" : "grit2") : "water",
+          (pane < 0 ? 0.39 : 0.21) * Math.abs(pane),
+          (cues[15] ?? 0) * 0.87,
+          (pane < 0 ? 1.12 : 1.56) + 0.3 * move,
+          when,
+        );
+        this.#glass = time + (pane < 0 ? 0.2 : 0.41);
       }
       if (water > 0.32 && !this.#wet && time > this.#splash && speed > 4) {
         this.#play(

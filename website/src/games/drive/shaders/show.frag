@@ -12,7 +12,7 @@ void main() {
   float scale = min(out_size.y / 720.0, out_size.x / 1050.0);
   vec2 p = (uv - vec2(0.5, 0.0)) * out_size / scale;
   vec2 pane = vec2(p.x * seat, p.y);
-  vec3 bead = driver.x > 0.5 ? water_lens(pane) : vec3(0);
+  vec4 bead = driver.x > 0.5 ? water_lens(pane) : vec4(0);
   bead.x *= seat;
   vec2 glass = clamp(uv - bead.xy * vec2(0.042,0.068),0.0,1.0);
   vec2 px = size.zw;
@@ -54,6 +54,8 @@ void main() {
     c *= 1.0 - 0.22*bead.z - 0.35*rim - max(n.y,0.0)*0.28;
     c += vec3(0.75,0.86,1.0) * (0.44*sky+0.52*glint*glint+0.045*bead.z);
     c += 0.24*min(vec3(1.0),halo)*rim;
+    vec3 clay = vec3(0.178,0.108,0.066) * (0.73 + 0.42*sky + 0.54*rim);
+    c = mix(c,clay,bead.w * (0.89 - 0.35*glint));
     float filmLeft = residue(pane-vec2(-185.0,154.0),551.0);
     float filmRight = residue(pane-vec2(318.0,164.0),573.0);
     c += max(filmLeft,filmRight) * (vec3(0.019,0.022,0.025)+min(halo,vec3(1.0))*0.038);

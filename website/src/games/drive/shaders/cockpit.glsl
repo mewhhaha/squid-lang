@@ -19,16 +19,16 @@ uniform float wiper; // angle from rain.sq
 
 // The central difference of the summed water heights gives one smooth
 // optical surface. The trail is much shallower than the bead pulling it.
-vec3 water_lens(vec2 p) {
+vec4 water_lens(vec2 p) {
   vec2 stepBy = 1.0 / vec2(textureSize(droplets,0));
   vec2 st = p * stepBy + vec2(0.5,0.0);
-  if (any(greaterThan(abs(st-0.5),vec2(0.499)))) return vec3(0);
-  float thick = textureLod(droplets,st,0.0).r;
+  if (any(greaterThan(abs(st-0.5),vec2(0.499)))) return vec4(0);
+  vec2 layer = textureLod(droplets,st,0.0).rg;
   vec2 slope = vec2(
     textureLodOffset(droplets,st,0.0,ivec2(-1,0)).r - textureLodOffset(droplets,st,0.0,ivec2(1,0)).r,
     textureLodOffset(droplets,st,0.0,ivec2(0,-1)).r - textureLodOffset(droplets,st,0.0,ivec2(0,1)).r);
-  float cover = smoothstep(0.008,0.104,thick);
-  return vec3(normalize(vec3(2.84 * slope,1.0)).xy * cover,cover);
+  float cover = smoothstep(0.008,0.104,layer.x);
+  return vec4(normalize(vec3(2.84 * slope,1.0)).xy * cover,cover,smoothstep(0.018,0.41,layer.y));
 }
 
 // The rubber leaves fine concentric streaks that catch stray light.

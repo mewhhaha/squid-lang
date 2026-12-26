@@ -14,7 +14,7 @@ const flint: F32 = 5.0
 const limit: U32 = 1856
 
 type Particle is data = $Particle {
-  p: Vec3, v: Vec3, size: F32, grow: F32, kind: F32, opacity: F32,
+  p: Vec3, was: Vec3, v: Vec3, size: F32, grow: F32, kind: F32, opacity: F32,
   angle: F32, age: F32, life: F32, seed: F32,
   index: U32, bounced: Bool,
 }
@@ -32,6 +32,7 @@ pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake 
   for p in wake.particles:
     if p.age + dt < p.life:
       let q = @copy p
+      q.was := p.p
       q.age := self + dt
       q.size := self + p.grow * dt
       if p.kind < clod:
@@ -115,7 +116,7 @@ pub func wheel (wake: own Wake) -> (car: Car) -> (tyre: Wheel) -> (k: U32) -> (f
         let size = if cloud then 0.115 + 0.18 * b else if wet_hit then 0.005 + 0.014 * salt else 0.008 + 0.032 * salt * salt
         let opacity = if kind == mist then 0.11 + 0.22 * wet else if kind == mud then 0.11 + 0.16 * loose else if kind == dust then 0.048 + slip * 0.064 else 0.95
         wake.particles := self.push ($Particle {
-          p, v, size, kind, opacity, angle: b * 6.2831853, seed: salt, age,
+          p, was: p, v, size, kind, opacity, angle: b * 6.2831853, seed: salt, age,
           grow: if cloud then 0.86 + 0.44 * c + 0.39 * wet else 0.0,
           life: if cloud then 0.54 + 0.61 * a else 0.66 + 0.82 * a,
           index: car.spot.index, bounced: false,
@@ -128,4 +129,56 @@ pub func describe (wake: Wake): #[F32] =>
     let t = p.age / p.life
     let alpha = if p.kind < clod then min 1.0 (t * 15.0) * (1.0 - t) * (1.0 - t) else 1.0 - smoothstep 0.72 1.0 t
     out := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,t, p.v.x,p.v.y,p.v.z,p.seed]
+  return out
+
+// Keep the crossing in car space. The screen turns and pitches between
+// frames, and at 120 km/h the car travels over a metre in a 30 Hz frame.
+pub type Pane is data = $Pane {
+  bottom: Vec3, left: Vec3, up: Vec3, ahead: Vec3,
+  rise: F32, rake: F32, wide: F32, narrow: F32,
+}
+pub type Hit is data = $Hit { place: Vec3, amount: F32, dirt: Bool, stone: Bool }
+
+pub func pane (pose: #[F32]) -> (low: Vec3) -> (high: Vec3): Pane =>
+  let left = vec (at pose 0) (at pose 1) (at pose 2)
+  let up = vec (at pose 3) (at pose 4) (at pose 5)
+  let ahead = vec (at pose 6) (at pose 7) (at pose 8)
+  let middle = vec (at pose 9) (at pose 10) (at pose 11)
+  let rise = high.y - low.y
+  let bottom = middle + up * low.y + ahead * low.z
+  return $Pane { bottom, left, up, ahead, rise, rake: (low.z - high.z) / rise, wide: low.x, narrow: high.x }
+
+// A cloud can graze an edge. Deposit only the fraction inside the glass.
+pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -> (radius: F32): (Vec3, F32) =>
+  let a = start - before.bottom
+  let b = end - now.bottom
+  let h0 = a.dot before.up
+  let h1 = b.dot now.up
+  let d0 = a.dot before.ahead + h0 * before.rake
+  let d1 = b.dot now.ahead + h1 * now.rake
+  if d0 <= 0.0 or d1 > 0.0:
+    return (end, 0.0)
+  let t = d0 / (d0 - d1)
+  let x = lerp (a.dot before.left) (b.dot now.left) t
+  let y = lerp h0 h1 t
+  let v = clamp 0.0 now.rise y
+  let width = lerp now.wide now.narrow (v / now.rise)
+  let u = clamp (0.0 - width) width x
+  let dz = (v - y) * now.rake
+  let square = (u - x) * (u - x) + (v - y) * (v - y) + dz * dz
+  let fraction = 1.0 - smoothstep 0.0 (radius * radius) square
+  return (now.bottom + now.left * u + now.up * v - now.ahead * (v * now.rake), fraction)
+
+pub func strikes (wake: Wake) -> (before: Pane) -> (now: Pane): #[Hit] =>
+  let out: #[Hit] = #[]
+  for q in wake.particles:
+    if q.kind != dust and abs (q.p.x - now.bottom.x) < 4.0 and abs (q.p.z - now.bottom.z) < 4.0:
+      let cloud = q.kind < clod
+      let radius = if cloud then q.size * 0.72 else q.size
+      let (place, fraction) = contact before now q.was q.p radius
+      let dirt = q.kind == clod or q.kind == mud
+      let energy = if cloud then 0.37 * (1.0 - q.age / q.life) else min 1.0 (q.size * (if dirt then 26.0 else 56.0))
+      let amount = fraction * energy
+      if amount > 0.065:
+        out := self.push ($Hit { place, amount, dirt, stone: q.kind == flint })
   return out

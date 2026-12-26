@@ -1,7 +1,7 @@
-// The volume and the trailing film are drawn into a single-channel
+// The water height and the amount of silt are drawn into one
 // displacement map at the simulation resolution, independent of the canvas.
 layout(location = 0) in vec4 drop;  // centre.xy, radius, wetness
-layout(location = 1) in vec4 wake;  // trail.xy, seed, age
+layout(location = 1) in vec4 wake;  // trail.xy, seed or negative silt, age
 out vec2 offset;
 flat out vec4 shape;
 flat out vec2 variation;

@@ -158,13 +158,22 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
   return rod out (low - z * wide) (high - z * thin) 0.019 0.021 8 trim
 // The windows are a separate mesh. They are lit after the interior so
 // the driver's helmet and cage remain visible behind the reflections.
+// Left two corners in body space. The pane narrows towards the roof.
+// Use these same corners for collisions with spray behind another car.
+pub func front_glass (car: Chassis): (Vec3, Vec3) =>
+  let p = profile car.id
+  let low = vec (car.width * 0.5 - 0.069) p.waist p.sill_z
+  let high = vec p.narrow (car.height - 0.042) p.screen_z
+  return (low, high)
+
 func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
   let p = profile car.id
   let w = car.width * 0.5
-  let lower = w - 0.069
-  let roof = car.height - 0.042
-  let a = (func (way: F32): Vec3 => vec (way * lower) p.waist p.sill_z)
-  let b = (func (way: F32): Vec3 => vec (way * p.narrow) roof p.screen_z)
+  let (low, high) = front_glass car
+  let lower = low.x
+  let roof = high.y
+  let a = (func (way: F32): Vec3 => vec (way * lower) low.y low.z)
+  let b = (func (way: F32): Vec3 => vec (way * high.x) roof high.z)
   let c = (func (way: F32): Vec3 => vec (way * p.narrow) roof p.roof_z)
   let d = (func (way: F32): Vec3 => vec (way * (lower - 0.015)) p.tail p.hatch_z)
   if glass:

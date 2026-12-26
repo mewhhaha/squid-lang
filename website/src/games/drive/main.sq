@@ -1019,8 +1019,31 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   if state.skids_moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))
+  let strike = 0.0
+  let side = 0.0
   if onboard state:
-    state.screen := rain.step self state.time told.dt me.speed (me.push_side * fleet.seat me.chassis.id) spray
+    let seat = fleet.seat me.chassis.id
+    state.screen := rain.step self state.time told.dt me.speed (me.push_side * seat) spray
+    if steady and (told.pressed & key_reset) == 0:
+      let (low, high) = body.front_glass me.chassis
+      let then_pane = wake.pane before low high
+      let now_pane = wake.pane state.poses low high
+      let scale = max 0.001 (min (told.high / 720.0) (told.wide / 1050.0))
+      for hit in wake.strikes state.wake then_pane now_pane:
+        let offset = hit.place - view.place
+        let z = 0.0 - offset.dot view.back
+        if z > 0.10:
+          let across = offset.dot view.right / (z * view.wide)
+          let above = offset.dot view.up / (z * view.high)
+          let x = across * told.wide * 0.5 / scale
+          let y = (1.0 + above) * told.high * 0.5 / scale
+          if not hit.stone and abs x < 992.0 and y > 114.0 and y < 912.0:
+            state.screen := rain.splash self state.time (seat * x) y hit.amount hit.dirt
+          // The louder strike wins a simultaneous pair. A stone or a
+          // clod has a sharper note than a fan of spray.
+          if hit.amount > abs strike:
+            strike := if hit.stone or hit.dirt then 0.0 - hit.amount else hit.amount
+            side := clamp (-1.0) 1.0 across
     out := parcel self the_water (numbers (rain.patches state.screen))
     out := parcel self the_instruments (numbers (instruments state))
 
@@ -1033,6 +1056,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     U32.to_f32 me.chassis.id, me.chassis.limit, fleet.seat me.chassis.id,
     // The host can offer thumb controls that fit this part of the race.
     if state.mode == $Garage then 0.0 else if state.mode == $Title then 2.0 else if state.mode == $Home then 3.0 else 1.0,
+    strike, side,
   ])
 
   if told.samples > 0 and state.cars.length > 0:

@@ -128,6 +128,11 @@ larger ones run under gravity, lateral load and airflow. The blades clear two
 arcs, gathering some of the water on their leading edges. The renderer sums
 the water heights, then uses their gradient for refraction.
 
+[spray.sq](spray.sq) intersects the paths of airborne clods, stones and water
+with the moving, tilted windscreen of the selected car. Impacts scatter
+beads from that point and pan the sound across the cabin. Dirt slows the
+beads until fresh rain dilutes them or the blades carry them away.
+
 [sound.sq](sound.sq) synthesises the engine firing pulses, transmission, road
 noise and the nearest rival in stereo. [mixer.ts](mixer.ts) blends this with
 original sound effects generated with OpenAI Sound. The local `forest.mp3`

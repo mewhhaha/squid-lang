@@ -380,7 +380,7 @@ class Painter {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.#mirrorFrame);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
     this.#makeShadows();
-    this.#droplets = this.#target(1920, 896, [gl.R8]);
+    this.#droplets = this.#target(1920, 896, [gl.RG8]);
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
     this.#displays = this.#target(1024, 256, [gl.RGBA8]);
     this.#meter = this.#target(1, 1, [gl.RGBA16F]);

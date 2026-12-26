@@ -3,6 +3,9 @@ import * as test from "std/test"
 import * as fleet from "./fleet"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
+import * as rain from "./rain"
+import * as spray from "./spray"
+import { vec } from "./bits"
 
 func check_fleet (): Unit ! { test.Test } =>
   let nm: #[F32] = #[149.0, 226.0, 150.0, 145.1, 134.4, 53.95]
@@ -113,3 +116,39 @@ func check_calls (): Unit ! { test.Test } =>
   return ()
 
 io test_calls (): test.Report => test.run check_calls
+
+func check_glass (): Unit ! { test.Test } =>
+  let low = vec 0.8 0.8 0.9
+  let high = vec 0.6 1.3 0.3
+  let before = spray.pane #[1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0, 0.0,0.0,0.0] low high
+  let now = spray.pane #[1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0, 0.0,0.0,1.0] low high
+  // The pane crosses a stationary bead half way through this frame.
+  let p = vec 0.42 1.05 1.1
+  let (hit, amount) = spray.contact before now p p 0.01
+  use test.near "glass moved over bead" 0.001 1.0 amount
+  use test.near "lateral position" 0.001 0.42 hit.x
+  use test.near "follows glass after hitting" 0.001 1.6 hit.z
+  let (_, departing) = spray.contact now before p p 0.01
+  use test.near "only front face collects" 0.001 0.0 departing
+  let edge = vec 0.74 1.05 1.1
+  let (_, miss) = spray.contact before now edge edge 0.01
+  use test.near "outside tapered pane" 0.001 0.0 miss
+  let (_, graze) = spray.contact before now edge edge 0.08
+  use test.holds "edge inside plume" (graze > 0.0 and graze < 1.0)
+  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 0.0 0.0
+  glass := rain.splash self 0.0 73.0 428.0 1.0 true
+  let dirt = 0u32
+  for d in glass.beads:
+    if d.silt > 0.0:
+      dirt := self + 1
+  use test.holds "clod deposits a cluster" (dirt > 10)
+  for i in 1u32..45u32:
+    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 0.0 0.0
+  let left = 0u32
+  for d in glass.beads:
+    if d.silt > 0.03 and abs (d.x - 73.0) < 90.0 and abs (d.y - 428.0) < 90.0:
+      left := self + 1
+  use test.holds "wipers clear impact site" (left * 10 < dirt)
+  return ()
+
+io test_glass (): test.Report => test.run check_glass

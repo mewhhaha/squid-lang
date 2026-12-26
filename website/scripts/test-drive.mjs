@@ -155,7 +155,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length >= 14 && cues.every(Number.isFinite));
+  assert(cues.length >= 16 && cues.every(Number.isFinite));
+  assert(Math.abs(cues[14]) <= 1 && Math.abs(cues[15]) <= 1);
+  if (!water) assert.equal(cues[14], 0);
   assert(Number.isInteger(cues[9]) && cues[9] >= -1 && cues[9] <= 18);
   if (cues[9] > 0) instructions.push(cues[9]);
   assert(cues[0] >= 1 && cues[0] <= 5);
@@ -169,6 +171,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0) {
     for (let i = 1; i < water.length; i += 8) {
       assert(water[i + 2] > 0 && water[i + 2] < 7.21);
       assert(water[i + 3] >= 0 && water[i + 3] <= 1);
+      assert(Math.abs(water[i + 6]) <= 1);
       runningWater ||= water[i + 5] > 4;
     }
   }

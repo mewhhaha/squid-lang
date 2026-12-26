@@ -1,7 +1,7 @@
 in vec2 offset;
 flat in vec4 shape;
 flat in vec2 variation;
-layout(location = 0) out float height;
+layout(location = 0) out vec2 layer;
 
 void main() {
   vec2 trail = shape.xy;
@@ -18,5 +18,6 @@ void main() {
   q.y *= 0.96 + 0.08*cos(wave + q.x*2.0);
   float bead = sqrt(max(0.0, 1.0-dot(q,q)));
   float settling = 1.0 + 0.12 * exp(-variation.y*13.0) * sin(variation.y*85.0);
-  height = max(0.43*film,bead*settling) * min(0.82,r*0.154) * shape.w;
+  float height = max(0.43*film,bead*settling) * min(0.82,r*0.154) * shape.w;
+  layer = vec2(height, height * max(0.0, -variation.x));
 }
