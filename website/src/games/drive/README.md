@@ -490,6 +490,8 @@ using 72 mN/m surface tension. Contact angle, air speed at the surface
 and drag are approximations. The middle of each step is sampled before
 integrating velocity, position and the fading trail. Merging weights the
 motion and mud by volume, with a 7.2 mm limit on footprint radius.
+Each 16 mm cell indexes every bead inside it. A growing drop checks
+neighbouring cells until it stops touching other drops.
 
 The rubber sweeps two arcs, gathering water on the leading edges. Each contact
 can leave a short, thinning trail of water and dirt along the blade's

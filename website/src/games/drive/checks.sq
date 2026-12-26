@@ -322,6 +322,23 @@ func check_rivulets (): Unit ! { test.Test } =>
     use test.near "silt dilution" 0.00001 (0.75*p/(p+q)) next.silt
     use test.near "merged momentum" 0.0001 ((7.0*p-2.0*q)/(p+q)) next.vx
     use test.near "wet centre" 0.0001 ((p+5.0*q)/(p+q)) next.x
+  // The drop at 17 bridges two others across a bin edge. A fourth,
+  // unrelated drop in the same bin must not hide either neighbour.
+  for order in #[#[15.0,19.0,26.0,17.0],#[26.0,19.0,15.0,17.0]]:
+    let glass = rain.empty 341
+    glass.last := 0.1
+    for x in order:
+      let spot = bead 1.8
+      spot.x := x
+      glass.beads := self.push spot
+    glass := rain.step self 0.1 0.0 0.0 calm 0.0 1.0 0.0 sheet
+    use test.eq "chain of contacts" 2u32 glass.beads.length
+    for spot in glass.beads:
+      if spot.x < 22.0:
+        use test.near "three-way volume" 0.0001 (3.0 * rain.volume 1.8) (rain.volume spot.r)
+        use test.near "three-way centre" 0.0001 17.0 spot.x
+      else:
+        use test.near "separate drop" 0.0001 26.0 spot.x
   return ()
 
 io test_rivulets (): test.Report => test.run check_rivulets

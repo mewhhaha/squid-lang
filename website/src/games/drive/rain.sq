@@ -8,8 +8,8 @@ import { chance, fade, word } from "./bits"
 
 pub const period: F32 = 1.72
 const limit: U32 = 2304
-const width: U32 = 160
-const height: U32 = 86
+const width: U32 = 120
+const height: U32 = 64
 
 pub type Glass is data = $Glass { base: F32, top: F32, span: F32, rise: F32, run: F32 }
 pub func dimensions (low: Vec3) -> (high: Vec3): Glass =>
@@ -44,11 +44,11 @@ pub type Drop is data = $Drop {
   tx: F32, ty: F32, silt: F32, birth: F32, life: F32, seed: F32, carried: Bool,
 }
 pub type Screen is data = $Screen {
-  beads: #[Drop], film: #[Streak], blade: F32, last: F32, carry: F32, next: U32,
+  beads: #[Drop], film: #[Streak], blade: F32, last: F32, carry: F32, next: U32, settled: Bool,
 }
 
 pub func empty (seed: U32): Screen => $Screen {
-  beads: #[], film: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed,
+  beads: #[], film: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed, settled: false,
 }
 
 // Successive showers, blown across the whole valley. Use world metres
@@ -113,6 +113,7 @@ func splat (i: U32) -> (time: F32) -> (first: Bool) -> (surface: Glass): Drop =>
 // centre and smaller beads racing away from it. All enter the same
 // bins and wiper sweep as rain hitting the glass.
 pub func splash (glass: own Screen) -> (time: F32) -> (x: F32) -> (y: F32) -> (amount: F32) -> (dirt: Bool): Screen =>
+  glass.settled := false
   let count = F32.to_u32 (4.0 + 51.0 * amount * amount)
   let pin = 0u32
   for j in 0..count:
@@ -318,6 +319,32 @@ pub func streaks (glass: Screen): #[F32] =>
       ]
   return out
 
+func cell (d: Drop): U32 =>
+  return F32.to_u32 (d.y / 16.0) * width + F32.to_u32 ((d.x + 960.0) / 16.0)
+
+// Each cell is a chain of drops, addressed from 1. Scan only those
+// cells that can touch the candidate, including a full-size neighbour.
+// Empty links and drops already taken into a larger bead cost no test.
+func neighbour (out: #[Drop]) -> (bins: #[U32]) -> (links: #[U32]) -> (d: Drop): U32 =>
+  let halo = (d.r + 7.2) * 0.86
+  let x = d.x + 960.0
+  let low = F32.to_u32 ((x - halo) / 16.0)
+  let high = F32.to_u32 ((x + halo) / 16.0)
+  let first = F32.to_u32 (max 0.0 (d.y - halo) / 16.0)
+  let last = F32.to_u32 ((d.y + halo) / 16.0)
+  for y in first..last+1:
+    for column in low..high+1:
+      let n = word bins (y * width + column)
+      while n > 0 and n - 1 < out.length:
+        let other = out[n - 1]
+        if other.r > 0.0:
+          let dx = other.x - d.x
+          let dy = other.y - d.y
+          let close = 0.86 * (other.r + d.r)
+          if dx * dx + dy * dy < close * close:
+            return n
+        n := word links (n - 1)
+  return 0
 pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (forces: Flow) -> (spray: F32) -> (fall: F32) -> (motor: F32) -> (surface: Glass): Screen =>
   let first = glass.last < 0.0 or time - glass.last > 0.25
   let dt = min 0.05 seconds
@@ -333,13 +360,15 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
   glass.carry := self + dt * rate
   let add = F32.to_u32 glass.carry + (if first then F32.to_u32 (1520.0 * area * (0.42 + 0.58 * fall)) else 0)
   glass.carry := self - floor self
-  let out: #[Drop] = Array.with_capacity limit
-  // One representative per 12-pixel bin. A moving drop checks the four
-  // bins nearest its centre, keeping the cost linear in the rain rate.
-  let bins = Array.create (width * height) 0u32
   let already = if first then 0u32 else glass.beads.length
+  let out: #[Drop] = Array.with_capacity (already + add)
+  let links: #[U32] = Array.with_capacity (already + add)
+  let bins = Array.create (width * height) 0u32
+  let fresh: #[Drop] = Array.with_capacity (add + 384)
   for i in 0..already + add:
     let drop = if i < already and i < glass.beads.length then @copy glass.beads[i] else splat (glass.next + i - already) time first surface
+    let x0 = drop.x
+    let y0 = drop.y
     let d = slide drop dt forces
     let right = swept (d.x - pivot_x true) (d.y - pivot_y true) old_s old_c s c near_arm
     let hit = right or swept (d.x - pivot_x false) (d.y - pivot_y false) old_s old_c s c far_arm
@@ -366,29 +395,45 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
       d.vx := move * 36.0 * c
       d.vy := 0.0 - move * 36.0 * s
     if (not hit or carry) and d.r > 0.56 and d.y > 0.0 and d.y < surface.span and abs d.x < edge surface d.y and time < d.birth + d.life:
-      let gx = (d.x + 960.0) / 12.0
-      let gy = d.y / 12.0
-      let ix = F32.to_u32 gx
-      let iy = F32.to_u32 gy
-      let key = iy * width + ix
-      let near = F32.to_u32 (max 0.0 (gy - 0.5)) * width + F32.to_u32 (max 0.0 (gx - 0.5))
-      let merged = false
-      let tries = if d.r > 1.95 then 4u32 else 1u32
-      for j in 0..tries:
-        let at = if tries == 1 then key else near + j % 2 + j / 2 * width
-        let n = word bins at
-        if not merged and n > 0 and n - 1 < out.length:
-          let other = out[n - 1]
-          let dx = other.x - d.x
-          let dy = other.y - d.y
-          let close = 0.86 * (other.r + d.r)
-          if dx * dx + dy * dy < close * close:
-            out[n - 1] := joined (@copy other) d
-            merged := true
-      if not merged and out.length < limit:
+      // Two drops that stayed pinned were already separated last time.
+      // Index those first. A splash invalidates this shortcut for one step.
+      if glass.settled and i < already and x0 == d.x and y0 == d.y:
+        let key = cell d
         out := self.push d
+        links := self.push (word bins key)
         if key < bins.length:
           bins[key] := out.length
+      else:
+        fresh := self.push d
+  let holes: #[U32] = #[]
+  for drop in fresh:
+    let d = @copy drop
+    // A merge changes both the centre and the footprint. Gather any
+    // new contacts before indexing the combined drop at its new centre.
+    let n = neighbour out bins links d
+    while n > 0 and n - 1 < out.length:
+      d := joined (@copy out[n - 1]) self
+      out[n - 1].r := 0.0
+      holes := self.push (n - 1)
+      n := neighbour out bins links d
+    if out.length - holes.length < limit:
+      let key = cell d
+      out := self.push d
+      links := self.push (word bins key)
+      if key < bins.length:
+        bins[key] := out.length
+  // Only after the last lookup can we fill gaps from the live tail.
+  let live = out.length - holes.length
+  let tail = out.length
+  for index in holes:
+    if index < live:
+      while tail > live and tail - 1 < out.length and out[tail - 1].r == 0.0:
+        tail := self - 1
+      if tail > live and tail - 1 < out.length and index < out.length:
+        tail := self - 1
+        out[index] := @copy out[tail]
+  out := self.truncate live
+  glass.settled := true
   glass.beads := out
   glass.next := self + add
   glass.blade := blade
