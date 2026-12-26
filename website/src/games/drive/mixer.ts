@@ -47,6 +47,8 @@ export class RallyMix {
   readonly #main: GainNode;
   readonly #motor: BiquadFilterNode;
   readonly #synth: GainNode;
+  readonly #carBody: StereoPannerNode;
+  readonly #wheels: StereoPannerNode;
   readonly #packets: GainNode;
   readonly #room: GainNode;
   readonly #layers = new Map<Loop, Layer>();
@@ -85,6 +87,10 @@ export class RallyMix {
     this.#motor.Q.value = -3;
     this.#duck = context.createGain();
     this.#motor.connect(this.#duck).connect(this.#main);
+    this.#carBody = context.createStereoPanner();
+    this.#carBody.connect(this.#motor);
+    this.#wheels = context.createStereoPanner();
+    this.#wheels.connect(this.#main);
     this.#synth = context.createGain();
     this.#synth.gain.value = 0.56;
     this.#synth.connect(this.#motor);
@@ -125,7 +131,6 @@ export class RallyMix {
       source.loop = true;
       source.loopStart = start;
       source.loopEnd = start + length;
-      const engine = key !== "rain" && key !== "gravel";
       if (key === "crowd") {
         this.#stands = this.#ctx.createStereoPanner();
         this.#air = this.#ctx.createBiquadFilter();
@@ -135,7 +140,11 @@ export class RallyMix {
       } else if (key === "scrape") {
         this.#rail = this.#ctx.createStereoPanner();
         source.connect(gain).connect(this.#rail).connect(this.#motor);
-      } else source.connect(gain).connect(engine ? this.#motor : this.#main);
+      } else {
+        const channel =
+          key === "gravel" ? this.#wheels : key === "rain" ? this.#main : this.#carBody;
+        source.connect(gain).connect(channel);
+      }
       source.start(when, start);
       this.#layers.set(key, { source, gain });
     }
@@ -234,12 +243,18 @@ export class RallyMix {
     const torque = 0.36 + 0.64 * gas;
     const move = ramp(0.2, 14, speed);
 
+    // The engine stays centred on board. From the bank both the
+    // tailpipe and the individual tyre contacts move with the car.
+    const gravel = cues[42] ?? 0;
+    const body = cues[43] ?? 0;
+    this.#carBody.pan.setTargetAtTime(body, when, 0.015);
+    this.#wheels.pan.setTargetAtTime(gravel, when, 0.024);
     const steel = cues[22] === 1;
     const strength = cues[23] ?? 0;
     const pace = cues[25] ?? 0;
     // The impact has a direction of its own. The continuous rasp
     // follows the most recent sliding contact and dies out separately.
-    this.#rail?.pan.setTargetAtTime((cues[24] ?? 0) * 0.81, when, 0.016);
+    this.#rail?.pan.setTargetAtTime(cabin ? (cues[24] ?? 0) * 0.81 : body, when, 0.016);
     this.#loop(
       "scrape",
       gain * 0.88 * Math.sqrt(strength),
@@ -293,7 +308,7 @@ export class RallyMix {
         this.#play(
           "shift",
           gain * (cabin ? 0.33 : 0.14),
-          (cues[12] ?? 1) * -0.34,
+          cabin ? (cues[12] ?? 1) * -0.34 : body,
           gear > this.#gear ? 1.09 : 0.95,
           when,
         );
@@ -301,7 +316,7 @@ export class RallyMix {
         this.#play(sweep % 2 ? "wiper" : "return", 0.22, -0.08, 1.04 * (cues[28] ?? 1), when);
       }
       if (hit > (steel ? 0.68 : 1.3) && !this.#collision && time > this.#strike) {
-        const pan = (cues[21] ?? 0) * 0.74;
+        const pan = cabin ? (cues[21] ?? 0) * 0.74 : body;
         const level = ramp(1.0, 9.0, hit);
         if (steel) this.#play("guard", gain * (0.25 + 0.58 * level), pan, 0.84 + 0.2 * move, when);
         this.#play(
@@ -340,7 +355,7 @@ export class RallyMix {
         this.#play(
           grit,
           gain * loose * 0.43,
-          Math.sin(time * 8) * 0.73,
+          gravel,
           0.88 + 0.5 * move + 0.16 * Math.sin(time * 17),
           when,
         );

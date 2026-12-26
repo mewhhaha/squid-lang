@@ -914,7 +914,47 @@ let parked = false,
   shifted = false;
 // The worklet gets only a control packet. Compare its independent Squid
 // process with the in-frame PCM throughout car changes and a race start.
-const motor = connectProcess(new WebAssembly.Instance(game.module, {}), "motor", 0);
+const microphone = () => connectProcess(new WebAssembly.Instance(game.module, {}), "motor", 0);
+const motor = microphone();
+function archChannels() {
+  const centre = microphone();
+  const left = microphone();
+  const right = microphone();
+  // Identical engine and noise histories. Move one point of tyre
+  // contact at a time across the stereo field and leave the rest quiet.
+  for (let wheel = 0; wheel < 4; wheel++) {
+    let near = 0;
+    let far = 0;
+    const packet = new Float32Array(48);
+    packet[0] = 1100;
+    packet[8] = 1;
+    const k = 20 + wheel * 7;
+    const read = (guest) => {
+      let pcm;
+      guest.step(packet, (words) => {
+        pcm = new Float32Array(words.slice().buffer);
+      });
+      return pcm;
+    };
+    for (let i = 0; i < 30; i++) {
+      packet.fill(0, 20);
+      const base = read(centre);
+      packet.set([0, 1, 0.6, 0.25, 0, 872, -0.75], k);
+      const a = read(left);
+      packet[k + 6] = 0.75;
+      const b = read(right);
+      if (i < 10) continue;
+      for (let j = 0; j < 512; j += 2) {
+        assert.equal(a[j], b[j + 1]);
+        assert.equal(a[j + 1], b[j]);
+        near += (a[j] - base[j]) ** 2;
+        far += (a[j + 1] - base[j + 1]) ** 2;
+      }
+    }
+    assert(near > 1 && near > 16 * far && far > 0, "directional tyre " + wheel);
+  }
+}
+archChannels();
 let matched = 0;
 function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60) {
   const skins = new Map();
@@ -1173,7 +1213,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 42 && cues.every(Number.isFinite));
+  assert(cues.length === 44 && cues.every(Number.isFinite));
   assert(cues[30] === 0 || cues[30] === 1);
   assert(Number.isInteger(cues[31]) && cues[31] >= 0);
   assert(cues[32] >= 0 && cues[33] >= 0);
@@ -1411,7 +1451,16 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
   }
   if (compare) {
-    assert.equal(controls.length, 18);
+    assert.equal(controls.length, 48);
+    assert.equal(controls[19], cues[43]);
+    assert(controls[18] >= 0 && controls[18] <= 3800);
+    for (let i = 20; i < 48; i += 7) {
+      const [roll, rub, stones, wetHiss, pitch, frequency, pan] = controls.subarray(i, i + 7);
+      assert(roll >= 0 && rub >= 0 && stones >= 0 && wetHiss >= 0);
+      assert(pitch >= 0 && pitch <= 3200);
+      assert(frequency >= 270 && frequency < 2400);
+      assert(Math.abs(pan) <= 0.901);
+    }
     assert.equal(controls[17], cues[27]);
     assert(Math.abs(controls[10]) <= cues[28] + 0.0001);
     assert.equal(controls[16], choice);
@@ -1702,7 +1751,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0) {
         if (words[i] === 14) material = part;
       }
       const lesson = cues[36];
-      assert.equal(cues.length, 42);
+      assert.equal(cues.length, 44);
       assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : 6));
       assert.equal(bulbs.length, 96);
       assert.equal(material.length, SHOES + 12);

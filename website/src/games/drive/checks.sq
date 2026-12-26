@@ -897,6 +897,48 @@ func check_pass (): Unit ! { test.Test } =>
 
 io test_pass (): test.Report => test.run check_pass
 
+// Rolling tones follow wheel speed. The scuff and the stone strikes
+// require a patch on the ground, including when a brake is locked.
+func check_arch (): Unit ! { test.Test } =>
+  let spin = 6.2831853 * 10.0
+  for i in 0..fleet.count:
+    let chassis = fleet.spec i
+    let w = $motion.Wheel {
+      rubber: motion.new_tread, water: 0.0, turf: 0.0, spin, turn: 0.0,
+      press: 0.0, load: 2400.0, slip: 0.04, slide: 0.10,
+    }
+    let dry = sound.patch w chassis 1.0 (-0.72)
+    use test.near "tread passes" 0.0001 680.0 dry.blocks
+    use test.eq "straight rolling" 0.0 dry.scrub
+    use test.eq "left" (-0.72) dry.pan
+    use test.holds "dry" (dry.water == 0.0 and dry.grit > 0.0 and dry.roll > 0.0)
+    w.spin := -spin
+    let reverse = sound.patch w chassis 0.9 0.72
+    use test.near "receding in reverse" 0.0001 612.0 reverse.blocks
+    w.spin := 0.0
+    w.slide := 18.0
+    w.slip := 5.0
+    let lock = sound.patch w chassis 1.0 0.72
+    use test.holds "rolling tone gone" (lock.roll == 0.0 and lock.blocks == 0.0)
+    use test.holds "scuff at contact" (lock.scrub > 0.0 and lock.grit > dry.grit)
+    w.water := 1.0
+    let pool = sound.patch w chassis 1.0 0.72
+    use test.holds "standing water" (pool.water > 0.0 and pool.scrub < lock.scrub and pool.grit < lock.grit)
+    w.load := 0.0
+    w.spin := spin
+    let air = sound.patch w chassis 1.0 0.72
+    use test.eq "unloaded" 0.0 (air.roll + air.grit + air.scrub + air.water)
+    let mesh = sound.mesh chassis spin spin spin spin 1.0
+    let hand = sound.mesh chassis spin spin 0.0 0.0 1.0
+    use test.eq "brake locks rear" (if chassis.front_drive then mesh else 0.0) hand
+    use test.near "differential" 0.0001 (mesh * 0.5) (sound.mesh chassis spin 0.0 spin 0.0 1.0)
+    use test.near "same pitch in reverse" 0.0001 mesh (sound.mesh chassis (-spin) (-spin) (-spin) (-spin) 1.0)
+    if i == fleet.trueno:
+      use test.near "ten turns of the ring gear" 0.0001 430.0 mesh
+  return ()
+
+io test_arch (): test.Report => test.run check_arch
+
 // Two nearly identical gaps used to flip a following driver between a
 // braking jab and full throttle. Keep the response continuous at 5.2 m.
 func check_follow (): Unit ! { test.Test } =>

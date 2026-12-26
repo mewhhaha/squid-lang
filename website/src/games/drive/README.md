@@ -763,7 +763,22 @@ two engines to shift their pitches. Stationary cameras hear each car
 approach and recede. The tracking and cockpit cameras travel with the
 driver. The player's tachometer always reads crankshaft speed.
 
-When AudioWorklet is available, [motor.ts](motor.ts) receives 17 control
+Each wheel excites its own set of filters. Wheel speed sets the 68-block
+tread frequency. Load and slip control a rubber resonance and the strike
+rate of gravel in the wheel well. Water softens the scuff and adds hiss.
+A locked wheel loses the tread tone and continues to scrape. A wheel
+in the air stops exciting all four filters. The ring-down continues across
+audio packets. The front and rear arches have different resonances.
+Their stereo positions follow the camera, so the two front tyres move to
+the same side of the image when looking across the cabin. The position
+of a splash or a stone comes from the tyres throwing it.
+
+The final-drive pitch uses the mean speed of the two driven wheels and
+the final ratio, so locking both rear wheels interrupts the whine on
+a rear-drive car. Pinion counts are nominal for the Ford and BMW and
+stay fixed when changing to Cup gearing.
+
+When AudioWorklet is available, [motor.ts](motor.ts) receives 48 control
 values per update and runs the Squid `motor` process on the audio thread.
 The browser shares the compiled code and gives the synthesizer its own
 memory. Each call generates 256 stereo samples at 32 kHz. Cubic

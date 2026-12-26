@@ -1752,7 +1752,32 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   let ear = microphone state speed_of_car
   let pitch_of_car = sound.doppler here ear speed_of_car
   let mine = 1.0 / (1.0 + max 0.0 (far - 6.0) * 0.045)
-  let right_water = (me.b.water + me.d.water - me.a.water - me.c.water) * 0.5
+  // The wheel centres in the pose stream already account for
+  // steering, suspension and lean. In the cabin the arches are
+  // just to either side of the listener. Outside, pan them in
+  // camera space, including lateral passes from the bank.
+  let in_cabin = in_car state
+  let body_pan = if in_cabin then 0.0 else 0.78 * (here.dot view.right / max 1.0 far)
+  let axes = turn_of me
+  let across = 0.0 - axes.left.dot view.right
+  let along = axes.ahead.dot view.right
+  let ear_for = (func (i: U32) -> (tyre: motion.Wheel): sound.Patch =>
+    let k = (1 + i) * 12 + 9
+    let hub = vec (at state.poses k) (at state.poses (k+1)) (at state.poses (k+2))
+    let to = hub - view.place
+    let left_right = across * (if (i & 1) == 0 then -0.72 else 0.72)
+    let front_rear = along * (if i < 2 then 0.64 else -0.64)
+    let pan = if in_cabin then left_right + front_rear
+      else 1.45 * (to.dot view.right / max 1.0 to.length)
+    return sound.patch tyre me.chassis pitch_of_car pan)
+  let lf = ear_for 0 me.a
+  let rf = ear_for 1 me.b
+  let lr = ear_for 2 me.c
+  let rr = ear_for 3 me.d
+  let water_sum = lf.water + rf.water + lr.water + rr.water
+  let grit_sum = lf.grit + rf.grit + lr.grit + rr.grit
+  let right_water = (lf.water * lf.pan + rf.water * rf.pan + lr.water * lr.pan + rr.water * rr.pan) / max 0.01 water_sum
+  let right_grit = (lf.grit * lf.pan + rf.grit * rf.pan + lr.grit * lr.pan + rr.grit * rr.pan) / max 0.01 grit_sum
   let (crowd, position, pitch) = bank.listen state.road view.place view.right ear
   let best = drill_best state
   out := parcel self the_cues (numbers #[
@@ -1776,6 +1801,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     U32.to_f32 state.result, if state.mode == $Home then F64.to_f32 state.watch.line - me.run.bank else 0.0,
     U32.to_f32 state.trial.id, U32.to_f32 state.trial.caught, U32.to_f32 state.trial.mark.grade,
     U32.to_f32 best.grade, best.credit, if state.trial.record then 1.0 else 0.0,
+    right_grit, body_pan,
   ])
 
   if (told.clocked or told.samples > 0) and state.cars.length > 0:
@@ -1801,7 +1827,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       other_gain: level, other_pan: pan * 0.82,
       other_cylinders: fleet.cylinders other.chassis.id,
       other_twin: other.chassis.id == fleet.trabant,
-      engine: me.chassis.id,
+      engine: me.chassis.id, pan: body_pan,
+      gears: sound.mesh me.chassis me.a.spin me.b.spin me.c.spin me.d.spin pitch_of_car,
+      a: lf, b: rf, c: lr, d: rr,
     }
     if told.clocked:
       out := parcel self the_motor (numbers (sound.controls noise))
