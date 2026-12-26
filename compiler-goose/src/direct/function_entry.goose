@@ -465,7 +465,7 @@ fn hostBody(g: Generator&, f: Fn&, instance_id: u32, captures: Vals, argument: V
         let vm = viewMemKind(g, f, argument);
         if vm == 0 {
             let base, arr_len = ensureCheckedArray(g, f, argument);
-            checkViewExtent(g, f, vstart, vlen, arr_len, 0);
+            ensureViewExtent(g, f, w(g, argument, 0), w(g, argument, 1), vstart, vlen, arr_len, 0);
             let p = emitOffsetAddress(g, f, base, vstart, step);
             lget(g, p);
             lset(g, ptr_loc);
@@ -492,7 +492,7 @@ fn hostBody(g: Generator&, f: Fn&, instance_id: u32, captures: Vals, argument: V
             popCheckedArraysAt(f, branch);
             op(g, OP_else_);
             let base, arr_len = ensureCheckedArray(g, f, argument);
-            checkViewExtent(g, f, vstart, vlen, arr_len, 0);
+            ensureViewExtent(g, f, w(g, argument, 0), w(g, argument, 1), vstart, vlen, arr_len, 0);
             let p = emitOffsetAddress(g, f, base, vstart, step);
             lget(g, p);
             lset(g, ptr_loc);

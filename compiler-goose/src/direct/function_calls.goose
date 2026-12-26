@@ -1168,7 +1168,17 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         }
     }
     let first_closure = f.known_closures_len;
+    let saved_promote_ret = f.promote_tail_return_depth;
+    {
+        var rleft: i64 = 1024;
+        if !returnsEarlyOrRegion(g.units[kc.unit - 1], delivery, true, rleft) {
+            f.promote_tail_return_depth = exit;
+        } else {
+            f.promote_tail_return_depth = 0;
+        }
+    }
     let body_val, b_err = inlineLambdaBody(g, f, delivery, kc, eval_args, after_ty);
+    f.promote_tail_return_depth = saved_promote_ret;
     if threaded { f.loop_cell = saved_cell; }
     f.inline_operation_frame = saved_frame;
     f.lexical_len = saved_lexical;
@@ -1183,10 +1193,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     }
     if final_err == Error.none && s.slots[slot].deliver_count == 1 {
         propagateKnownClosures(g, f, s.slots[slot].last_src, s.slots[slot].value, exit - 1);
-        if s.slots[slot].last_src.len == 2 && s.slots[slot].value.len == 2 &&
-            knownMutable(g, f, s.slots[slot].last_src) {
-            recordMutable(g, f, s.slots[slot].value);
-        }
+        propagateValOwnerFacts(g, f, s.slots[slot].last_src, s.slots[slot].value);
     }
     if final_err == Error.none && no_early_exit && body_val.ty != wasmty::never {
         promoteCheckedFacts(f, exit);
@@ -1466,7 +1473,17 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.direct_returns = false;
     f.inline_depth += 1;
 
+    let saved_promote_ret_n = f.promote_tail_return_depth;
+    {
+        var rleft_n: i64 = 1024;
+        if !returnsEarlyOrRegion(g.units[f.unit - 1], body_root, true, rleft_n) {
+            f.promote_tail_return_depth = exit;
+        } else {
+            f.promote_tail_return_depth = 0;
+        }
+    }
     let body_val, b_err = stmt(g, f, body_root);
+    f.promote_tail_return_depth = saved_promote_ret_n;
     var final_err = b_err;
     // A bare installation lambda has no captures or competing returns.
     // Forward its deferred pair across the block instead of materializing
@@ -1490,10 +1507,7 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     }
     if final_err == Error.none && s.slots[slot].deliver_count == 1 {
         propagateKnownClosures(g, f, s.slots[slot].last_src, s.slots[slot].value, exit - 1);
-        if s.slots[slot].last_src.len == 2 && s.slots[slot].value.len == 2 &&
-            knownMutable(g, f, s.slots[slot].last_src) {
-            recordMutable(g, f, s.slots[slot].value);
-        }
+        propagateValOwnerFacts(g, f, s.slots[slot].last_src, s.slots[slot].value);
     }
     if final_err == Error.none && no_early_exit_n && body_val.ty != wasmty::never {
         promoteCheckedFacts(f, exit);
@@ -3550,16 +3564,71 @@ recursive fn bodyContainsLoop(m: const Module&, id: u32, left: i64&, range_end: 
     }
 }
 
+// Selectively invalidate only the array/seq/packed handles contained inside a
+// flat `own` argument (e.g. `#[T]`, single-ctor flat wrapper like `Writer`, or
+// flat tuple/record of arrays and scalars). Returns `false` if the argument may
+// reach boxed heap fields or nested containers, falling back to full invalidation.
+recursive fn invalidateOwnedFlatVal(g: Generator&, f: Fn&, val: Val, depth: i64 = 0) -> bool {
+    if depth > 4 { return false; }
+    let t = tagOf(g, val.ty);
+    if val.ty <= wasmty::never || t == wasmty::Tag.view {
+        return true;
+    }
+    if isMutableOwnerTag(t) && val.len == 2 {
+        let elem = g.types.node(val.ty).a;
+        let elem_holds, herr = g.contentsHoldMemory(elem);
+        if herr != Error.none || elem_holds { return false; }
+        invalidateCheckedOwner(g, f, val);
+        return true;
+    }
+    let boxed, berr = g.types.boxed(val.ty);
+    if berr != Error.none || boxed { return false; }
+    var inner_ty = val.ty;
+    if t == wasmty::Tag.nominal {
+        let cases, cerr = g.types.variants(val.ty);
+        if cerr != Error.none || cases.len != 1 { return false; }
+        inner_ty = g.types.variant_payloads[cases.payloads];
+        return invalidateOwnedFlatVal(g, f, Val { inner_ty, val.start, val.len }, depth + 1);
+    }
+    if t == wasmty::Tag.record {
+        let rn = g.types.node(inner_ty);
+        var woff: u32 = 0;
+        for fi in 0..(rn.b as i64) {
+            let fty = g.types.recordField(inner_ty, fi).ty;
+            let flay, ferr = g.types.layout(fty);
+            if ferr != Error.none { return false; }
+            let flen = flay.len as u32;
+            if woff + flen > val.len { return false; }
+            if !invalidateOwnedFlatVal(g, f, Val { fty, val.start + woff, flen }, depth + 1) { return false; }
+            woff += flen;
+        }
+        return true;
+    }
+    if t == wasmty::Tag.tuple {
+        let tn = g.types.node(inner_ty);
+        var woff: u32 = 0;
+        for ei in 0..(tn.b as i64) {
+            let ety = g.types.words[tn.a + ei];
+            let elay, eerr = g.types.layout(ety);
+            if eerr != Error.none { return false; }
+            let elen = elay.len as u32;
+            if woff + elen > val.len { return false; }
+            if !invalidateOwnedFlatVal(g, f, Val { ety, val.start + woff, elen }, depth + 1) { return false; }
+            woff += elen;
+        }
+        return true;
+    }
+    return false;
+}
+
 // Invalidate cached array base/length facts for any `own` argument passed to a
 // non-inlined callee, since the callee may push, truncate or reallocate it.
-fn invalidateOwnCallArgs(g: const Generator&, f: Fn&, own_mask: u32, direct: Vals) {
+fn invalidateOwnCallArgs(g: Generator&, f: Fn&, own_mask: u32, direct: Vals) {
     if own_mask == 0 { return; }
     for at in 0..(direct.len as i64) {
         if at >= 32 || ((own_mask >> (at as u32)) & 1) != 0 {
             let arg_v = g.s.vals[direct.start + at];
-            if tagOf(g, arg_v.ty) == wasmty::Tag.array {
-                invalidateCheckedOwner(g, f, arg_v);
-            } else {
+            if !invalidateOwnedFlatVal(g, f, arg_v) {
                 invalidateCheckedContainers(f);
                 return;
             }
@@ -4209,7 +4278,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 let step, serr = stride(g, f, elem, id);
                 if serr != Error.none { return neverVal(), serr; }
                 let base, length = ensureCheckedArray(g, f, v);
-                checkViewExtent(g, f, w(g, v, 2), w(g, v, 3), length, id);
+                ensureViewExtent(g, f, w(g, v, 0), w(g, v, 1), w(g, v, 2), w(g, v, 3), length, id);
                 let addr = emitOffsetAddress(g, f, base, w(g, v, 2), step);
                 recordCheckedView(f, w(g, v, 0), w(g, v, 1), w(g, v, 2), w(g, v, 3), addr);
             }
@@ -4617,19 +4686,21 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         }
                     }
                     callf(g, spec.scc_fns[call_peer_idx]);
-                    f.checked_field_vals_len = 0;
                     f.checked_elems_len = 0;
                     // Invalidate CheckedArray ONLY for potentially resized `own` args (Mode 3 or
                     // non-worker own params); keep Mode-2 non-resizing arrays and Mode-3 CheckedGrow entries!
                     let own_mask = tm.binding(body.binding).capability_parameters.own;
+                    if own_mask != 0 || f.evidence_context != 0 {
+                        f.checked_field_vals_len = 0;
+                    }
                     for at in 0..(direct.len as i64) {
                         let pmode = if at < 8 { spec.param_modes[at] } else { 0 };
                         if pmode == 1 || pmode == 2 { continue; }
                         if pmode == 3 || (own_mask != 0 && (at >= 32 || ((own_mask >> (at as u32)) & 1) != 0)) {
                             let arg_v = g.s.vals[direct.start + at];
-                            if tagOf(g, arg_v.ty) == wasmty::Tag.array {
+                            if pmode == 3 && tagOf(g, arg_v.ty) == wasmty::Tag.array {
                                 invalidateCheckedOwner(g, f, arg_v);
-                            } else {
+                            } else if !invalidateOwnedFlatVal(g, f, arg_v) {
                                 invalidateCheckedContainers(f);
                                 break;
                             }
@@ -5657,11 +5728,15 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         }
         if at < 32 && ((own_param_mask >> (at as u32)) & 1) != 0 {
             intmap::put(g.s.map_pool, f.unique_owned, param_bindings[at], 1);
+            let tm_own .= g.units[target.unit - 1];
+            let own_body .= tm_own.body(target.binding);
+            let param_core_ty = tm_own.binding(param_bindings[at]).ty;
+            if !f.exported && own_body && !own_body.exported && !squid_check_storage_types::isShared(tm_own.types, param_core_ty) && !g.types.arrayFrozen(aval.ty) {
+                recordMutableScoped(g, f, aval);
+            }
             if !from_unique_boxed {
-                let tm_own .= g.units[target.unit - 1];
-                let own_body .= tm_own.body(target.binding);
                 if own_body && !own_body.exported &&
-                    ownBoxedParamSafe(g, f, tm_own, own_body.scheme.obligations, tm_own.binding(param_bindings[at]).ty, aval.ty) {
+                    ownBoxedParamSafe(g, f, tm_own, own_body.scheme.obligations, param_core_ty, aval.ty) {
                     intmap::put(g.s.map_pool, f.unique_boxed, param_bindings[at], 1 | UNIQUE_BOXED_PREEXISTING);
                 }
             }
@@ -5711,11 +5786,19 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
     var body_val = neverVal();
     var b_err = setup_err;
+    let saved_promote_ret_c = f.promote_tail_return_depth;
     if setup_err == Error.none {
+        var rleft_c: i64 = 1024;
+        if !use_flat_sum && !returnsEarlyOrRegion(g.units[target.unit - 1], delivered, true, rleft_c) {
+            f.promote_tail_return_depth = exit;
+        } else {
+            f.promote_tail_return_depth = 0;
+        }
         let v, err = stmt(g, f, delivered);
         body_val = v;
         b_err = err;
     }
+    f.promote_tail_return_depth = saved_promote_ret_c;
     let fallthrough_flat_used = f.pending_flat_sum_used;
     let fallthrough_flat_sum = f.pending_flat_sum;
     f.pending_flat_sum_node = 0;
@@ -5753,10 +5836,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
     if final_err == Error.none && !use_flat_sum && s.slots[slot].deliver_count == 1 {
         propagateKnownClosures(g, f, s.slots[slot].last_src, s.slots[slot].value, exit - 1);
-        if s.slots[slot].last_src.len == 2 && s.slots[slot].value.len == 2 &&
-            knownMutable(g, f, s.slots[slot].last_src) {
-            recordMutable(g, f, s.slots[slot].value);
-        }
+        propagateValOwnerFacts(g, f, s.slots[slot].last_src, s.slots[slot].value);
     }
     if final_err == Error.none && no_early_exit_c && body_val.ty != wasmty::never {
         promoteCheckedFacts(f, exit);
@@ -5925,6 +6005,25 @@ fn lengthFollowsBody(g: Generator&, m: const Module&, body_root: u32) -> bool {
     left = 1024;
     return noStorageResize(g, m, body_root, left);
 }
+// Whether `id` always traps (`@panic`) without branching to any return label.
+recursive fn exprAlwaysTraps(m: const Module&, id: u32, depth: i64 = 0) -> bool {
+    if id == 0 || depth > 8 { return false; }
+    let n = m.node(id);
+    match n.tag {
+        panic => { return true; },
+        suite, block_ => {
+            if n.tag == core::Tag.block_ && n.c != 0 { return false; }
+            let ch = m.children(id);
+            if ch.len == 0 { return false; }
+            return exprAlwaysTraps(m, ch[ch.len - 1], depth + 1);
+        },
+        if_stmt, if_value => {
+            return n.c != 0 && exprAlwaysTraps(m, n.b, depth + 1) && exprAlwaysTraps(m, n.c, depth + 1);
+        },
+        _ => { return false; },
+    }
+}
+
 // Whether `id` may return from another place than its end. `tail`: `id` is there.
 recursive fn returnsEarly(m: const Module&, id: u32, tail: bool, left: i64&) -> bool {
     if id == 0 { return false; }
@@ -5933,7 +6032,7 @@ recursive fn returnsEarly(m: const Module&, id: u32, tail: bool, left: i64&) -> 
     let n = m.node(id);
     match n.tag {
         constant, reference, panic, closure => { return false; },
-        return_ => { return !tail || returnsEarly(m, n.a, true, left); },
+        return_ => { if exprAlwaysTraps(m, n.a) { return false; } return !tail || returnsEarly(m, n.a, true, left); },
         suite, block_ => {
             let children = m.children(id);
             for child, at in children { if returnsEarly(m, child, tail && at + 1 == children.len, left) { return true; } }
@@ -5974,6 +6073,61 @@ recursive fn returnsEarly(m: const Module&, id: u32, tail: bool, left: i64&) -> 
     }
 }
 
+// Whether `id` may return early or cross a region/handler barrier along its tail path.
+recursive fn returnsEarlyOrRegion(m: const Module&, id: u32, tail: bool, left: i64&) -> bool {
+    if id == 0 { return false; }
+    if left <= 0 { return true; }
+    left -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, reference, panic, closure => { return false; },
+        return_ => { if exprAlwaysTraps(m, n.a) { return false; } return !tail || n.c != 0 || returnsEarlyOrRegion(m, n.a, true, left); },
+        suite => {
+            let children = m.children(id);
+            for child, at in children { if returnsEarlyOrRegion(m, child, tail && at + 1 == children.len, left) { return true; } }
+            return false;
+        },
+        block_ => {
+            if n.c != 0 { return true; }
+            let children = m.children(id);
+            for child, at in children { if returnsEarlyOrRegion(m, child, tail && at + 1 == children.len, left) { return true; } }
+            return false;
+        },
+        product, record, array, array_op, storage => {
+            for child in m.children(id) { if returnsEarlyOrRegion(m, child, false, left) { return true; } }
+            return false;
+        },
+        bind, construct => { return returnsEarlyOrRegion(m, n.b, false, left); },
+        project => { return returnsEarlyOrRegion(m, n.a, false, left); },
+        scalar, logical, apply, associated => { return returnsEarlyOrRegion(m, n.a, false, left) || returnsEarlyOrRegion(m, n.b, false, left); },
+        if_stmt, if_value => {
+            return returnsEarlyOrRegion(m, n.a, false, left) || returnsEarlyOrRegion(m, n.b, false, left) || returnsEarlyOrRegion(m, n.c, false, left);
+        },
+        call => {
+            for argument in m.call(id).arguments { if returnsEarlyOrRegion(m, argument, false, left) { return true; } }
+            return false;
+        },
+        loop_ => {
+            let info = m.loopInfo(id);
+            return returnsEarlyOrRegion(m, info.first, false, left) || returnsEarlyOrRegion(m, info.end, false, left) || returnsEarlyOrRegion(m, info.body, false, left);
+        },
+        match_ => {
+            for input in m.matchInputs(id) { if returnsEarlyOrRegion(m, input, false, left) { return true; } }
+            for arm in m.matchArms(id) {
+                if returnsEarlyOrRegion(m, arm.guard_, false, left) || returnsEarlyOrRegion(m, arm.body, false, left) { return true; }
+            }
+            return false;
+        },
+        update => {
+            for selector in m.updateSelectors(id) {
+                if selector.kind == core::UpdateKind.index && returnsEarlyOrRegion(m, selector.index, false, left) { return true; }
+            }
+            return returnsEarlyOrRegion(m, m.updateInfo(id).value, false, left);
+        },
+        _ => { return true; },
+    }
+}
+
 fn propagateArrayFacts(g: const Generator&, f: Fn&, src: Val, dst: Val) {
     if src.len < 2 || dst.len < 2 { return; }
     if knownMutable(g, f, src) { recordMutable(g, f, dst); }
@@ -5996,6 +6150,101 @@ fn propagateArrayFacts(g: const Generator&, f: Fn&, src: Val, dst: Val) {
     let wm = findWorkerM(g, f, s0, s1);
     if wm >= 0 {
         recordWorkerM(g, f, d0, d1, g.s.worker_facts[wm].entry);
+    }
+}
+fn propagateViewFacts(g: const Generator&, f: Fn&, src: Val, dst: Val) {
+    if src.len != 4 || dst.len != 4 { return; }
+    let s0 = w(g, src, 0); let s1 = w(g, src, 1); let s2 = w(g, src, 2); let s3 = w(g, src, 3);
+    let d0 = w(g, dst, 0); let d1 = w(g, dst, 1); let d2 = w(g, dst, 2); let d3 = w(g, dst, 3);
+    let ca = findCheckedArray(f, s0, s1);
+    if ca >= 0 { recordCheckedArray(f, d0, d1, f.checked_arrays[ca].base, f.checked_arrays[ca].length); }
+    let cg = findCheckedGrow(f, s0, s1);
+    if cg >= 0 { recordCheckedGrow(f, d0, d1, f.checked_grows[cg].entry); }
+    let cv = findCheckedView(f, s0, s1, s2, s3);
+    if cv >= 0 { recordCheckedView(f, d0, d1, d2, d3, f.checked_views[cv].base); }
+    if findProvenView(f, s0, s1, s2, s3) >= 0 { recordProvenView(f, d0, d1, d2, d3); }
+}
+fn propagateValOwnerFacts(g: Generator&, f: Fn&, src: Val, dst: Val) {
+    if src.ty != dst.ty || src.len != dst.len { return; }
+    if src.len == 1 {
+        let sp = w(g, src, 0);
+        let dp = w(g, dst, 0);
+        if sp != dp && f.checked_field_vals_len != 0 {
+            let boxed, berr = g.types.boxed(src.ty);
+            if berr == Error.none && boxed {
+                let n = f.checked_field_vals_len;
+                for fi in 0..n {
+                    let entry = f.checked_field_vals[fi];
+                    if entry.ptr == sp {
+                        recordCheckedFieldVal(f, dp, entry.offset, entry.val);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if src.len < 2 { return; }
+    let t = tagOf(g, src.ty);
+    if isMutableOwnerTag(t) && src.len == 2 {
+        propagateArrayFacts(g, f, src, dst);
+        return;
+    }
+    if t == wasmty::Tag.view && src.len == 4 {
+        propagateViewFacts(g, f, src, dst);
+        return;
+    }
+    // Single-constructor flat nominal/record/tuple wrappers (e.g. Writer wrapping #[U8]).
+    let boxed, berr = g.types.boxed(src.ty);
+    if berr != Error.none || boxed { return; }
+    var inner_ty = src.ty;
+    if t == wasmty::Tag.nominal {
+        let cases, cerr = g.types.variants(src.ty);
+        if cerr != Error.none || cases.len != 1 { return; }
+        inner_ty = g.types.variant_payloads[cases.payloads];
+    }
+    let it = tagOf(g, inner_ty);
+    if isMutableOwnerTag(it) && src.len == 2 {
+        propagateArrayFacts(g, f, Val { inner_ty, src.start, 2 }, Val { inner_ty, dst.start, 2 });
+        return;
+    }
+    if it == wasmty::Tag.view && src.len == 4 {
+        propagateViewFacts(g, f, Val { inner_ty, src.start, 4 }, Val { inner_ty, dst.start, 4 });
+        return;
+    }
+    if it == wasmty::Tag.record {
+        let rn = g.types.node(inner_ty);
+        var woff: u32 = 0;
+        for fi in 0..(rn.b as i64) {
+            let fty = g.types.recordField(inner_ty, fi).ty;
+            let flay, ferr = g.types.layout(fty);
+            if ferr != Error.none { return; }
+            let flen = flay.len as u32;
+            if woff + flen > src.len { return; }
+            let ft = tagOf(g, fty);
+            if isMutableOwnerTag(ft) && flen == 2 {
+                propagateArrayFacts(g, f, Val { fty, src.start + woff, 2 }, Val { fty, dst.start + woff, 2 });
+            } else if ft == wasmty::Tag.view && flen == 4 {
+                propagateViewFacts(g, f, Val { fty, src.start + woff, 4 }, Val { fty, dst.start + woff, 4 });
+            }
+            woff += flen;
+        }
+    } else if it == wasmty::Tag.tuple {
+        let tn = g.types.node(inner_ty);
+        var woff: u32 = 0;
+        for ei in 0..(tn.b as i64) {
+            let ety = g.types.words[tn.a + ei];
+            let elay, eerr = g.types.layout(ety);
+            if eerr != Error.none { return; }
+            let elen = elay.len as u32;
+            if woff + elen > src.len { return; }
+            let et = tagOf(g, ety);
+            if isMutableOwnerTag(et) && elen == 2 {
+                propagateArrayFacts(g, f, Val { ety, src.start + woff, 2 }, Val { ety, dst.start + woff, 2 });
+            } else if et == wasmty::Tag.view && elen == 4 {
+                propagateViewFacts(g, f, Val { ety, src.start + woff, 4 }, Val { ety, dst.start + woff, 4 });
+            }
+            woff += elen;
+        }
     }
 }
 
@@ -6321,12 +6570,15 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 let container = g.s.vals[forwarded.start];
                 let count, error = scalarLocal(g, f, g.s.vals[forwarded.start + 1], id);
                 if error != Error.none { return neverVal(), false, error; }
-                lget(g, w(g, container, 0));
-                lget(g, w(g, container, 1));
-                lget(g, count);
-                callf(g, g.runtime_().truncate);
-                invalidateCheckedArrayState(f);
-                return container, true, Error.none;
+                let caller .= g.units[f.unit - 1];
+                let site = caller.node(id);
+                var is_direct = false;
+                if site.tag == core::Tag.call && caller.call(id).arguments.len >= 1 {
+                    is_direct = localRef(caller, caller.call(id).arguments[0]) != 0;
+                } else if site.tag == core::Tag.apply && caller.node(site.a).tag == core::Tag.project {
+                    is_direct = localRef(caller, caller.node(site.a).a) != 0;
+                }
+                return emitStorageTruncateVal(g, f, container, count, is_direct), true, Error.none;
             },
             copy => {
                 if operand_count != 1 || tagOf(g, result) == wasmty::Tag.never { return neverVal(), false, Error.none; }

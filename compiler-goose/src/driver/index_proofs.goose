@@ -275,12 +275,30 @@ fn lengthTargetNode(units: const Module[:], m: const Module&, id: u32, array_arg
         receiver_unit = 0xffffffff;
     } else if m.types.node(ty).tag == types::Tag.variable && !array_argument {
         // A field named length on an arbitrary record proves nothing.
-        // The same type variable must also require built-in indexing.
+        // The same type variable (or another projection of the same field on
+        // the same receiver type) must also require built-in indexing.
         let spelling = m.fieldSpelling(m.projection(n.b).field);
         if !spelling.present || spelling.value != "length" { return 0; }
         for ob in m.obligations {
             if ob.kind == types::ObligationKind.collection && ob.ty == ty &&
-                (ob.signature == storage::indexed_write || ob.signature == storage::indexed_read) { return n.a; }
+                (ob.signature == storage::indexed_write || ob.signature == storage::indexed_read ||
+                 ob.signature == storage::contiguous_read) { return n.a; }
+        }
+        let inner = m.node(n.a);
+        if inner.tag == core::Tag.project {
+            let rty = m.typeOf(inner.a);
+            let ffield = m.projection(inner.b).field;
+            if rty > types::never && ffield != 0 {
+                for ob1 in m.obligations {
+                    if (ob1.kind != types::ObligationKind.field && ob1.kind != types::ObligationKind.writable_field) ||
+                        ob1.ty != rty || !sameFieldSymbol(m, ob1.name, ffield) || ob1.result <= types::never { continue; }
+                    for ob2 in m.obligations {
+                        if ob2.kind == types::ObligationKind.collection && ob2.ty == ob1.result &&
+                            (ob2.signature == storage::indexed_write || ob2.signature == storage::indexed_read ||
+                             ob2.signature == storage::contiguous_read) { return n.a; }
+                    }
+                }
+            }
         }
         return 0;
     } else if m.types.node(ty).tag != types::Tag.variable && !storage::arrayElement(m.types, ty).present {
@@ -856,13 +874,106 @@ fn keepsLength(m: const Module&, definitions: const u32[:], current: u32, old: u
 }
 
 // Proves `current.length >= old.length` by following length-preserving and
-// strictly non-shrinking (push/extend/insert) transformations.
-fn growsOrKeepsLength(m: const Module&, definitions: const u32[:], current: u32, old: u32) -> bool {
+// strictly non-shrinking (push/extend/insert) transformations, including calls
+// whose callee body only grows or preserves that parameter.
+fn growsOrKeepsLength(units: const Module[:], m: const Module&, definitions: const u32[:], current: u32, old: u32) -> bool {
     var proof = LengthProof { remaining: 4096, check_shrinks: true, allow_grow: true, .. };
-    return keepsLengthWithin(m, definitions, current, old, proof);
+    return keepsLengthWithin(m, definitions, current, old, proof, [], units);
 }
 
-recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&, shortened: const bool[:] = []) -> bool {
+recursive fn hasEarlyReturnStmt(m: const Module&, id: u32, budget: i64&, depth: u32 = 0) -> bool {
+    if id == 0 { return false; }
+    if budget <= 0 || depth > 16 { return true; }
+    budget--;
+    let n = m.node(id);
+    match n.tag {
+        constant, reference, panic, closure, constructor_function, primitive_function, operation_value => { return false; },
+        return_ => { return m.node(n.a).tag != core::Tag.panic; },
+        suite, use_batch, block_, product, record, array, array_op, storage => {
+            for ch in m.children(id) { if hasEarlyReturnStmt(m, ch, budget, depth + 1) { return true; } }
+            return false;
+        },
+        bind, construct => { return hasEarlyReturnStmt(m, n.b, budget, depth + 1); },
+        pattern_bind => { return hasEarlyReturnStmt(m, n.b, budget, depth + 1) || hasEarlyReturnStmt(m, n.c, budget, depth + 1); },
+        project, result_associated => { return hasEarlyReturnStmt(m, n.a, budget, depth + 1); },
+        scalar, logical, apply, associated => { return hasEarlyReturnStmt(m, n.a, budget, depth + 1) || hasEarlyReturnStmt(m, n.b, budget, depth + 1); },
+        if_stmt, if_value => { return hasEarlyReturnStmt(m, n.a, budget, depth + 1) || hasEarlyReturnStmt(m, n.b, budget, depth + 1) || hasEarlyReturnStmt(m, n.c, budget, depth + 1); },
+        call => {
+            for arg in m.call(id).arguments { if hasEarlyReturnStmt(m, arg, budget, depth + 1) { return true; } }
+            return false;
+        },
+        loop_ => {
+            let info = m.loopInfo(id);
+            return hasEarlyReturnStmt(m, info.first, budget, depth + 1) || hasEarlyReturnStmt(m, info.end, budget, depth + 1) || hasEarlyReturnStmt(m, info.body, budget, depth + 1);
+        },
+        break_ => {
+            for bv in m.breakValues(id) { if hasEarlyReturnStmt(m, bv, budget, depth + 1) { return true; } }
+            return false;
+        },
+        update => {
+            let uinfo = m.updateInfo(id);
+            if hasEarlyReturnStmt(m, uinfo.root, budget, depth + 1) { return true; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == core::UpdateKind.index && hasEarlyReturnStmt(m, sel.index, budget, depth + 1) { return true; }
+            }
+            return hasEarlyReturnStmt(m, uinfo.value, budget, depth + 1);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { if hasEarlyReturnStmt(m, inp, budget, depth + 1) { return true; } }
+            for arm in m.matchArms(id) {
+                if hasEarlyReturnStmt(m, arm.guard_, budget, depth + 1) || hasEarlyReturnStmt(m, arm.body, budget, depth + 1) { return true; }
+            }
+            return false;
+        },
+        _ => { return true; },
+    }
+}
+
+fn calleeGrowsOrKeepsParam(units: const Module[:], m: const Module&, body: const core::Body&, param_binding: u32) -> bool {
+    if param_binding == 0 || body.root == 0 { return false; }
+    var cur = body.root;
+    var rbud: i64 = 256;
+    for _ in 0..8 {
+        let cn = m.node(cur);
+        if cn.tag == core::Tag.suite || cn.tag == core::Tag.block_ {
+            let ch = m.children(cur);
+            if ch.len == 0 { return false; }
+            for st in ch[..ch.len - 1] {
+                if hasEarlyReturnStmt(m, st, rbud) { return false; }
+            }
+            cur = ch[ch.len - 1];
+            continue;
+        }
+        if cn.tag == core::Tag.return_ && cn.c == 0 {
+            cur = cn.a;
+            continue;
+        }
+        break;
+    }
+    if cur == 0 { return false; }
+    var ret_b = local(m, cur);
+    if ret_b == 0 {
+        let rn = m.node(cur);
+        if rn.tag == core::Tag.storage &&
+            (rn.c == ops::opCode(ops::Op.push) || rn.c == ops::opCode(ops::Op.push_sized) ||
+             rn.c == ops::opCode(ops::Op.push_front) || rn.c == ops::opCode(ops::Op.extend) ||
+             rn.c == ops::opCode(ops::Op.insert) || rn.c == ops::opCode(ops::Op.reserve) ||
+             rn.c == ops::opCode(ops::Op.swap) || rn.c == ops::opCode(ops::Op.reverse)) {
+            let ch = m.children(cur);
+            if ch.len != 0 { ret_b = local(m, ch[0]); }
+        } else if rn.tag == core::Tag.update {
+            let sels = m.updateSelectors(cur);
+            if sels.len != 0 && sels[0].kind == core::UpdateKind.index {
+                ret_b = local(m, m.updateInfo(cur).root);
+            }
+        }
+    }
+    if ret_b == 0 { return false; }
+    var proof = LengthProof { remaining: 512, check_shrinks: true, allow_grow: true, .. };
+    return keepsLengthWithin(m, [], ret_b, param_binding, proof, [], []);
+}
+
+recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&, shortened: const bool[:] = [], units: const Module[:] = []) -> bool {
     if current == 0 || old == 0 { return false; }
     if proof.check_shrinks && shortenedInPlace(m, current, shortened) { return false; }
     if current == old { return true; }
@@ -877,7 +988,7 @@ recursive fn keepsLengthWithin(m: const Module&, definitions: const u32[:], curr
     }
     if proof.remaining <= 0 { return false; }
     proof.remaining--;
-    if !proveLength(m, definitions, current, old, proof, shortened) { return false; }
+    if !proveLength(m, definitions, current, old, proof, shortened, units) { return false; }
     proof.proven[slot] = ProvenLength { current, old };
     return true;
 }
@@ -889,30 +1000,83 @@ fn lengthType(m: const Module&, definitions: const u32[:], binding: u32) -> u32 
     return squid_direct_function::collectionProofLength(m, m.binding(binding).ty);
 }
 
-recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&, shortened: const bool[:] = []) -> bool {
+recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u32, old: u32, proof: LengthProof&, shortened: const bool[:] = [], units: const Module[:] = []) -> bool {
     let projected = proof.path.binding != 0;
     if !projected {
         let cur_len = lengthType(m, definitions, current);
         let old_len = if cur_len == 0 { 0 } else { lengthType(m, definitions, old) };
         if cur_len != 0 && old_len != 0 && squid_direct_function::sameSizedLength(m, cur_len, old_len) { return true; }
     }
-    let value = if (current as i64) < definitions.len { definitions[current] } else { 0 };
+    let value = if (current as i64) < definitions.len { definitions[current] } else if definitions.len == 0 { m.binding(current).initializer } else { 0 };
     if value != 0 {
         let vn = m.node(value);
         if !projected && vn.tag == core::Tag.reference {
-            return keepsLengthWithin(m, definitions, local(m, value), old, proof, shortened);
+            return keepsLengthWithin(m, definitions, local(m, value), old, proof, shortened, units);
         }
         if vn.tag == core::Tag.update {
             let path = m.updateSelectors(value);
             if (!projected && path.len != 0 && path[0].kind == core::UpdateKind.index) ||
                 (projected && updatePreservesPath(m, value, proof.path, true)) {
-                return keepsLengthWithin(m, definitions, local(m, m.updateInfo(value).root), old, proof, shortened);
+                return keepsLengthWithin(m, definitions, local(m, m.updateInfo(value).root), old, proof, shortened, units);
+            }
+            if !projected && path.len == 0 {
+                let uinfo = m.updateInfo(value);
+                let uv = uinfo.value;
+                if uv != 0 {
+                    let uvn = m.node(uv);
+                    let root_b = local(m, uinfo.root);
+                    if uvn.tag == core::Tag.reference {
+                        let rb = local(m, uv);
+                        let mapped = if rb != 0 && rb == uinfo.self_binding { root_b } else { rb };
+                        if mapped != 0 {
+                            return keepsLengthWithin(m, definitions, mapped, old, proof, shortened, units);
+                        }
+                    } else if uvn.tag == core::Tag.storage &&
+                        (uvn.c == ops::opCode(ops::Op.swap) || uvn.c == ops::opCode(ops::Op.reserve) ||
+                         uvn.c == ops::opCode(ops::Op.copy) || uvn.c == ops::opCode(ops::Op.reverse) ||
+                         uvn.c == ops::opCode(ops::Op.from_frozen) ||
+                         (proof.allow_grow && (uvn.c == ops::opCode(ops::Op.push) ||
+                          uvn.c == ops::opCode(ops::Op.push_sized) || uvn.c == ops::opCode(ops::Op.push_front) ||
+                          uvn.c == ops::opCode(ops::Op.extend) || uvn.c == ops::opCode(ops::Op.insert)))) {
+                        let uch = m.children(uv);
+                        if uch.len != 0 {
+                            let rb = local(m, uch[0]);
+                            let mapped = if rb != 0 && rb == uinfo.self_binding { root_b } else { rb };
+                            if mapped != 0 {
+                                return keepsLengthWithin(m, definitions, mapped, old, proof, shortened, units);
+                            }
+                        }
+                    } else if proof.allow_grow && units.len != 0 && (uvn.tag == core::Tag.call || uvn.tag == core::Tag.apply) {
+                        var uargs: u32[8] = [0; 8];
+                        var uargc: i64 = 0;
+                        let target, _ = unwrapCallTarget(units, m, uv, uargs[..], uargc);
+                        if target.binding != 0 && target.unit != 0 && (target.unit as i64) <= units.len {
+                            let def_m .= units[target.unit - 1];
+                            let tbody .= def_m.body(target.binding);
+                            if tbody && tbody.is_function {
+                                let tparams = def_m.bodyParameters(tbody);
+                                if tparams.len == uargc {
+                                    for tp, ti in tparams {
+                                        let rb = local(m, uargs[ti]);
+                                        let arg_b = if rb != 0 && rb == uinfo.self_binding { root_b } else { rb };
+                                        if arg_b == 0 { continue; }
+                                        if !storage::arrayElement(m.types, m.binding(arg_b).ty).present { continue; }
+                                        if calleeGrowsOrKeepsParam(units, def_m, tbody, tp.binding) &&
+                                            keepsLengthWithin(m, definitions, arg_b, old, proof, shortened, units) {
+                                            return true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         if !projected && vn.tag == core::Tag.array_op && isLengthPreservingArrayOp(m.arrayOperation(value)) {
             let ch = m.children(value);
             if ch.len >= 3 {
-                return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof, shortened);
+                return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof, shortened, units);
             }
         }
         if !projected && vn.tag == core::Tag.storage &&
@@ -924,7 +1088,7 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
               vn.c == ops::opCode(ops::Op.extend) || vn.c == ops::opCode(ops::Op.insert)))) {
             let ch = m.children(value);
             if ch.len != 0 {
-                return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof, shortened);
+                return keepsLengthWithin(m, definitions, local(m, ch[0]), old, proof, shortened, units);
             }
         }
         if !projected && vn.tag == core::Tag.apply {
@@ -932,13 +1096,36 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
             var recv: u32 = 0;
             var idx: u32 = 0;
             if matchMethodSimdApply(m, value, is_st, recv, idx) != 0 && is_st {
-                return keepsLengthWithin(m, definitions, local(m, recv), old, proof, shortened);
+                return keepsLengthWithin(m, definitions, local(m, recv), old, proof, shortened, units);
+            }
+        }
+        if !projected && proof.allow_grow && units.len != 0 && (vn.tag == core::Tag.call || vn.tag == core::Tag.apply) {
+            var cargs: u32[8] = [0; 8];
+            var cargc: i64 = 0;
+            let target, _ = unwrapCallTarget(units, m, value, cargs[..], cargc);
+            if target.binding != 0 && target.unit != 0 && (target.unit as i64) <= units.len {
+                let def_m .= units[target.unit - 1];
+                let tbody .= def_m.body(target.binding);
+                if tbody && tbody.is_function {
+                    let tparams = def_m.bodyParameters(tbody);
+                    if tparams.len == cargc {
+                        for tp, ti in tparams {
+                            let arg_b = local(m, cargs[ti]);
+                            if arg_b == 0 { continue; }
+                            if !storage::arrayElement(m.types, m.binding(arg_b).ty).present { continue; }
+                            if calleeGrowsOrKeepsParam(units, def_m, tbody, tp.binding) &&
+                                keepsLengthWithin(m, definitions, arg_b, old, proof, shortened, units) {
+                                return true;
+                            }
+                        }
+                    }
+                }
             }
         }
         if vn.tag == core::Tag.project {
             let sp = m.fieldSpelling(m.projection(vn.b).field);
             if sp.present && ((sp.value == "copy" && storage::arrayElement(m.types, m.typeOf(vn.a)).present) || viewMaterialization(m, vn.a, sp.value)) {
-                return keepsLengthWithin(m, definitions, local(m, vn.a), old, proof, shortened);
+                return keepsLengthWithin(m, definitions, local(m, vn.a), old, proof, shortened, units);
             }
         }
     }
@@ -950,8 +1137,8 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
         else { definitions[bindings + current] as i64 - 1 };
     for merge in m.merges[merge_from..] {
         if merge.result == current {
-            return keepsLengthWithin(m, definitions, merge.then_binding, old, proof, shortened) &&
-                keepsLengthWithin(m, definitions, merge.else_binding, old, proof, shortened);
+            return keepsLengthWithin(m, definitions, merge.then_binding, old, proof, shortened, units) &&
+                keepsLengthWithin(m, definitions, merge.else_binding, old, proof, shortened, units);
         }
     }
     let node_from: i64 = if !indexed { 0 } else if definitions[2 * bindings + current] == 0 { m.nodes.len }
@@ -968,7 +1155,7 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
                     if pch.len >= 1 && m.pattern(pch[0]).tag == core::PatternTag.bind && m.pattern(pch[0]).a == current {
                         let rch = m.children(node.b);
                         if rch.len >= 1 {
-                            return keepsLengthWithin(m, definitions, local(m, rch[0]), old, proof, shortened);
+                            return keepsLengthWithin(m, definitions, local(m, rch[0]), old, proof, shortened, units);
                         }
                     }
                 }
@@ -977,13 +1164,70 @@ recursive fn proveLength(m: const Module&, definitions: const u32[:], current: u
         // A #for introduces its own iteration and exit bindings. As with
         // runtime loops, follow them only when every backedge keeps length.
         if node.tag != core::Tag.loop_ && node.tag != core::Tag.comptime_for { continue; }
-        for carry, ordinal in lengthCarries(m, id as u32) {
+        let carries = lengthCarries(m, id as u32);
+        for carry, ordinal in carries {
             if current != carry.iteration && current != carry.outgoing { continue; }
-            if !keepsLengthWithin(m, definitions, carry.incoming, old, proof, shortened) { return false; }
+            if !keepsLengthWithin(m, definitions, carry.incoming, old, proof, shortened, units) { return false; }
             var back = LengthProof { remaining: proof.remaining, path: proof.path, check_shrinks: true, allow_grow: proof.allow_grow, .. };
-            let kept = loopKeepsLengthWithin(m, definitions, id as u32, carry, ordinal, current == carry.outgoing, back, shortened);
+            let kept = loopKeepsLengthWithin(m, definitions, id as u32, carry, ordinal, current == carry.outgoing, back, shortened, units);
             proof.remaining = back.remaining;
-            return kept;
+            if kept { return true; }
+            // Multi-carry swap/ping-pong loop (e.g. `ids := next; next := tmp` where
+            // every carry in the cycle enters with the same exact length).
+            if !projected && !proof.allow_grow && carries.len > 1 && carries.len <= 16 {
+                let inc_len = if units.len != 0 { simpleInitLenExpr(units, m, m.binding(carry.incoming).initializer) } else { 0 as u32 };
+                var group: bool[16] = [false; 16];
+                var group_n: i64 = 0;
+                for c2, ci2 in carries {
+                    if ci2 == ordinal {
+                        group[ci2] = true; group_n++;
+                    } else if keepsLengthWithin(m, definitions, c2.incoming, old, proof, shortened, units) {
+                        group[ci2] = true; group_n++;
+                    } else if inc_len != 0 {
+                        let l2 = simpleInitLenExpr(units, m, m.binding(c2.incoming).initializer);
+                        if l2 != 0 && (local(m, inc_len) != 0 && local(m, inc_len) == local(m, l2)) {
+                            group[ci2] = true; group_n++;
+                        }
+                    }
+                }
+                if group_n > 1 {
+                    var swap_ok = true;
+                    for c2, ci2 in carries {
+                        if !group[ci2] { continue; }
+                        var b_ok = false;
+                        for c3, ci3 in carries {
+                            if !group[ci3] { continue; }
+                            var sb = LengthProof { remaining: proof.remaining, path: proof.path, check_shrinks: true, allow_grow: false, .. };
+                            if keepsLengthWithin(m, definitions, c2.backedge, c3.iteration, sb, shortened, units) {
+                                proof.remaining = sb.remaining;
+                                b_ok = true; break;
+                            }
+                            proof.remaining = sb.remaining;
+                        }
+                        if !b_ok { swap_ok = false; break; }
+                        for bnd, bidx in m.nodes {
+                            if bnd.tag != core::Tag.break_ || bnd.a != (id as u32) || (current != carry.outgoing && bnd.op != core::Op.continue_) { continue; }
+                            let bvals = m.breakValues(bidx as u32);
+                            if ci2 >= bvals.len { swap_ok = false; break; }
+                            let bb = local(m, bvals[ci2]);
+                            var br_ok = false;
+                            for c3, ci3 in carries {
+                                if !group[ci3] { continue; }
+                                var sb2 = LengthProof { remaining: proof.remaining, path: proof.path, check_shrinks: true, allow_grow: false, .. };
+                                if keepsLengthWithin(m, definitions, bb, c3.iteration, sb2, shortened, units) {
+                                    proof.remaining = sb2.remaining;
+                                    br_ok = true; break;
+                                }
+                                proof.remaining = sb2.remaining;
+                            }
+                            if !br_ok { swap_ok = false; break; }
+                        }
+                        if !swap_ok { break; }
+                    }
+                    if swap_ok { return true; }
+                }
+            }
+            return false;
         }
     }
     return false;
@@ -1001,17 +1245,49 @@ fn shortenedInPlace(m: const Module&, binding: u32, shortened: const bool[:]) ->
     return false;
 }
 
+fn simpleInitLenExpr(units: const Module[:], m: const Module&, init: u32) -> u32 {
+    if init == 0 { return 0; }
+    let sz, _ = arrayConstructor(units, m, init, collections::Op.fill);
+    if sz != 0 { return sz; }
+    let cnt, cb = generator(units, m, init);
+    if cb != 0 && cnt != 0 { return cnt; }
+    let pc = positionCount(units, m, init);
+    if pc != 0 { return pc; }
+    if m.node(init).tag == core::Tag.call {
+        let ci = m.call(init);
+        if ci.arguments.len == 1 && m.typeOf(ci.arguments[0]) == types::u32_type {
+            let target = referenceTarget(units, m, ci.target);
+            if target.binding != 0 && target.unit != 0 && (target.unit as i64) <= units.len {
+                let dm .= units[target.unit - 1];
+                let dbody .= dm.body(target.binding);
+                if dbody && dbody.is_function && dm.bodyParameters(dbody).len == 1 {
+                    let pb = dm.bodyParameters(dbody)[0].binding;
+                    let ch = dm.children(dbody.root);
+                    if ch.len >= 1 {
+                        let first_n = dm.node(ch[0]);
+                        if first_n.tag == core::Tag.bind {
+                            let dsz, _ = arrayConstructor(units, dm, first_n.b, collections::Op.fill);
+                            if dsz != 0 && local(dm, dsz) == pb { return ci.arguments[0]; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 fn loopKeepsLength(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool, shortened: const bool[:] = [], check_shrinks: bool = true) -> bool {
     var proof = LengthProof { remaining: 256, check_shrinks: check_shrinks, .. };
     return loopKeepsLengthWithin(m, definitions, id, carry, ordinal, include_breaks, proof, shortened);
 }
 
-recursive fn loopKeepsLengthWithin(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool, proof: LengthProof&, shortened: const bool[:] = []) -> bool {
-    if !keepsLengthWithin(m, definitions, carry.backedge, carry.iteration, proof, shortened) { return false; }
+recursive fn loopKeepsLengthWithin(m: const Module&, definitions: const u32[:], id: u32, carry: core::LoopCarry, ordinal: i64, include_breaks: bool, proof: LengthProof&, shortened: const bool[:] = [], units: const Module[:] = []) -> bool {
+    if !keepsLengthWithin(m, definitions, carry.backedge, carry.iteration, proof, shortened, units) { return false; }
     for node, index in m.nodes {
         if node.tag != core::Tag.break_ || node.a != id || (!include_breaks && node.op != core::Op.continue_) { continue; }
         let values = m.breakValues(index as u32);
-        if ordinal >= values.len || !keepsLengthWithin(m, definitions, local(m, values[ordinal]), carry.iteration, proof, shortened) {
+        if ordinal >= values.len || !keepsLengthWithin(m, definitions, local(m, values[ordinal]), carry.iteration, proof, shortened, units) {
             return false;
         }
     }
@@ -1149,18 +1425,45 @@ fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const
     }
     let operator = scalarOperator(units, m, node);
     if operator == core::Op.sub && binding != 0 {
-        // All three associations of length - 1 - i are safe for i < length.
+        // All three associations of length - 1 - i are safe for i < length,
+        // including when `length` is an exact-length variable (e.g. `Array.create n 0`).
         let left = m.node(origin(m, definitions, node.a));
-        if left.ty == types::u32_type && scalarOperator(units, m, left) == core::Op.sub &&
-            lengthOwner(units, m, origin(m, definitions, left.a)) == binding {
-            let c, known = sameConstU32(m, definitions, left.b);
-            if known && c == 1 && proven(m, definitions, binding, local(m, node.b), facts) { return true; }
-            let d, fixed = sameConstU32(m, definitions, node.b);
-            if fixed && d == 1 && proven(m, definitions, binding, local(m, left.b), facts) { return true; }
+        if left.ty == types::u32_type && scalarOperator(units, m, left) == core::Op.sub {
+            var left_is_len = lengthOwner(units, m, origin(m, definitions, left.a)) == binding;
+            if !left_is_len {
+                for &fact in facts {
+                    if fact.exact_len_owner != 0 && fact.exact_len_start == 0 && fact.exact_len_node != 0 &&
+                        keepsLength(m, definitions, binding, fact.exact_len_owner) &&
+                        sameTerm(units, m, definitions, fact.exact_len_node, left.a) {
+                        left_is_len = true;
+                        break;
+                    }
+                }
+            }
+            if left_is_len {
+                let c, known = sameConstU32(m, definitions, left.b);
+                if known && c == 1 && (proven(m, definitions, binding, local(m, node.b), facts) ||
+                    isStrictlyLessThanNode(units, m, definitions, node.b, left.a, facts)) { return true; }
+                let d, fixed = sameConstU32(m, definitions, node.b);
+                if fixed && d == 1 && (proven(m, definitions, binding, local(m, left.b), facts) ||
+                    isStrictlyLessThanNode(units, m, definitions, left.b, left.a, facts)) { return true; }
+            }
         }
-        if lengthOwner(units, m, origin(m, definitions, node.a)) == binding {
+        var node_a_is_len = lengthOwner(units, m, origin(m, definitions, node.a)) == binding;
+        if !node_a_is_len {
+            for &fact in facts {
+                if fact.exact_len_owner != 0 && fact.exact_len_start == 0 && fact.exact_len_node != 0 &&
+                    keepsLength(m, definitions, binding, fact.exact_len_owner) &&
+                    sameTerm(units, m, definitions, fact.exact_len_node, node.a) {
+                    node_a_is_len = true;
+                    break;
+                }
+            }
+        }
+        if node_a_is_len {
             let i, c, added = matchAddConst(units, m, definitions, node.b);
-            if added && c == 1 && proven(m, definitions, binding, local(m, i), facts) { return true; }
+            if added && c == 1 && (proven(m, definitions, binding, local(m, i), facts) ||
+                isStrictlyLessThanNode(units, m, definitions, i, node.a, facts)) { return true; }
         }
     }
     if operator == core::Op.rem {
@@ -1781,15 +2084,191 @@ fn implicationOwnerInvalidated(units: const Module[:], m: const Module&, definit
     return true;
 }
 
-fn collectImpliedFacts(units: const Module[:], m: const Module&, definitions: const u32[:],
-                       cond_id: u32, truth: bool, facts: const Fact[:], out: Fact[:], count: i64&) {
-    if cond_id == 0 || count >= out.len { return; }
+// Evaluates `c op k` for two compile-time scalar constants of the same type `ty`.
+// Returns `(result, valid)` with NaN-safe IEEE-754 semantics for F32/F64.
+fn evalScalarConstCmp(m: const Module&, ty: types::Id, op: core::Op, ca: u32, cb: u32, ka: u32, kb: u32) -> bool, bool {
+    let tag = m.types.node(ty).tag;
+    match tag {
+        unsigned8, unsigned16, unsigned32, boolean => {
+            match op {
+                equal => { return ca == ka, true; },
+                not_equal => { return ca != ka, true; },
+                less => { return ca < ka, true; },
+                less_equal => { return ca <= ka, true; },
+                greater => { return ca > ka, true; },
+                greater_equal => { return ca >= ka, true; },
+                _ => { return false, false; },
+            }
+        },
+        unsigned64 => {
+            let cv = ((cb as u64) << 32) | (ca as u64);
+            let kv = ((kb as u64) << 32) | (ka as u64);
+            match op {
+                equal => { return cv == kv, true; },
+                not_equal => { return cv != kv, true; },
+                less => { return cv < kv, true; },
+                less_equal => { return cv <= kv, true; },
+                greater => { return cv > kv, true; },
+                greater_equal => { return cv >= kv, true; },
+                _ => { return false, false; },
+            }
+        },
+        signed8, signed16, signed32 => {
+            let cv = ca as i32;
+            let kv = ka as i32;
+            match op {
+                equal => { return cv == kv, true; },
+                not_equal => { return cv != kv, true; },
+                less => { return cv < kv, true; },
+                less_equal => { return cv <= kv, true; },
+                greater => { return cv > kv, true; },
+                greater_equal => { return cv >= kv, true; },
+                _ => { return false, false; },
+            }
+        },
+        signed64 => {
+            let cv = (((cb as u64) << 32) | (ca as u64)) as i64;
+            let kv = (((kb as u64) << 32) | (ka as u64)) as i64;
+            match op {
+                equal => { return cv == kv, true; },
+                not_equal => { return cv != kv, true; },
+                less => { return cv < kv, true; },
+                less_equal => { return cv <= kv, true; },
+                greater => { return cv > kv, true; },
+                greater_equal => { return cv >= kv, true; },
+                _ => { return false, false; },
+            }
+        },
+        floating32 => {
+            let c_nan = (ca & 0x7fffffff) > 0x7f800000;
+            let k_nan = (ka & 0x7fffffff) > 0x7f800000;
+            if c_nan || k_nan { return op == core::Op.not_equal, true; }
+            let cn = if (ca & 0x7fffffff) == 0 { 0 as u32 } else { ca };
+            let kn = if (ka & 0x7fffffff) == 0 { 0 as u32 } else { ka };
+            let co = if (cn & 0x80000000) != 0 { ~cn } else { cn ^ 0x80000000 };
+            let ko = if (kn & 0x80000000) != 0 { ~kn } else { kn ^ 0x80000000 };
+            match op {
+                equal => { return cn == kn, true; },
+                not_equal => { return cn != kn, true; },
+                less => { return co < ko, true; },
+                less_equal => { return co <= ko, true; },
+                greater => { return co > ko, true; },
+                greater_equal => { return co >= ko, true; },
+                _ => { return false, false; },
+            }
+        },
+        floating64 => {
+            let cv = ((cb as u64) << 32) | (ca as u64);
+            let kv = ((kb as u64) << 32) | (ka as u64);
+            let c_nan = (cv & 0x7fffffffffffffff) > 0x7ff0000000000000;
+            let k_nan = (kv & 0x7fffffffffffffff) > 0x7ff0000000000000;
+            if c_nan || k_nan { return op == core::Op.not_equal, true; }
+            let cn = if (cv & 0x7fffffffffffffff) == 0 { 0 as u64 } else { cv };
+            let kn = if (kv & 0x7fffffffffffffff) == 0 { 0 as u64 } else { kv };
+            let co = if (cn & 0x8000000000000000) != 0 { ~cn } else { cn ^ 0x8000000000000000 };
+            let ko = if (kn & 0x8000000000000000) != 0 { ~kn } else { kn ^ 0x8000000000000000 };
+            match op {
+                equal => { return cn == kn, true; },
+                not_equal => { return cn != kn, true; },
+                less => { return co < ko, true; },
+                less_equal => { return co <= ko, true; },
+                greater => { return co > ko, true; },
+                greater_equal => { return co >= ko, true; },
+                _ => { return false, false; },
+            }
+        },
+        _ => { return false, false; },
+    }
+}
+
+fn swapCmpOp(op: core::Op) -> core::Op {
+    match op {
+        less => { return core::Op.greater; },
+        less_equal => { return core::Op.greater_equal; },
+        greater => { return core::Op.less; },
+        greater_equal => { return core::Op.less_equal; },
+        equal => { return core::Op.equal; },
+        not_equal => { return core::Op.not_equal; },
+        _ => { return core::Op.none; },
+    }
+}
+
+fn unwrapSingleExpr(m: const Module&, id: u32) -> u32 {
+    var cur = id;
+    for _ in 0..4 {
+        if cur == 0 { return 0; }
+        let n = m.node(cur);
+        if (n.tag == core::Tag.block_ || n.tag == core::Tag.suite) && m.children(cur).len == 1 {
+            cur = m.children(cur)[0];
+            continue;
+        }
+        break;
+    }
+    return cur;
+}
+
+// If `cond_id` compares `x` against a constant `k` with outcome `truth`, and `x`
+// is defined as `if c then t else e` where one arm is a constant that cannot
+// satisfy the comparison with outcome `truth`, returns `(c, implied_truth)`.
+fn sentinelImpliedBranch(units: const Module[:], m: const Module&, definitions: const u32[:], cond_id: u32, truth: bool) -> u32, bool {
+    if cond_id == 0 { return 0, false; }
+    let n = m.node(cond_id);
+    if n.tag != core::Tag.scalar && n.tag != core::Tag.associated { return 0, false; }
+    let ty = m.typeOf(n.a);
+    if ty == 0 || ty == types::never || m.typeOf(n.b) != ty { return 0, false; }
+    var op = core::Op.none;
+    if n.tag == core::Tag.scalar {
+        op = n.op;
+    } else if n.op != core::Op.none {
+        op = n.op;
+    } else if n.c != 0 {
+        op = scalarMethod(units, m, ty, n.c);
+    }
+    if swapCmpOp(op) == core::Op.none { return 0, false; }
+    let a_src = unwrapSingleExpr(m, origin(m, definitions, n.a));
+    let b_src = unwrapSingleExpr(m, origin(m, definitions, n.b));
+    if a_src == 0 || b_src == 0 { return 0, false; }
+    let an = m.node(a_src);
+    let bn = m.node(b_src);
+    var expr_n = an;
+    var k_n = bn;
+    var cmp_op = op;
+    if an.tag == core::Tag.if_value && bn.tag == core::Tag.constant {
+        expr_n = an; k_n = bn; cmp_op = op;
+    } else if bn.tag == core::Tag.if_value && an.tag == core::Tag.constant {
+        expr_n = bn; k_n = an; cmp_op = swapCmpOp(op);
+    } else {
+        return 0, false;
+    }
+    let e_src = origin(m, definitions, unwrapSingleExpr(m, expr_n.c));
+    if e_src != 0 && m.node(e_src).tag == core::Tag.constant {
+        let en = m.node(e_src);
+        let res, ok = evalScalarConstCmp(m, ty, cmp_op, en.a, en.b, k_n.a, k_n.b);
+        if ok && res != truth { return expr_n.a, true; }
+    }
+    let t_src = origin(m, definitions, unwrapSingleExpr(m, expr_n.b));
+    if t_src != 0 && m.node(t_src).tag == core::Tag.constant {
+        let tn = m.node(t_src);
+        let res, ok = evalScalarConstCmp(m, ty, cmp_op, tn.a, tn.b, k_n.a, k_n.b);
+        if ok && res != truth { return expr_n.a, false; }
+    }
+    return 0, false;
+}
+
+recursive fn collectImpliedFacts(units: const Module[:], m: const Module&, definitions: const u32[:],
+                       cond_id: u32, truth: bool, facts: const Fact[:], out: Fact[:], count: i64&, depth: i64 = 0) {
+    if cond_id == 0 || count >= out.len || depth > 4 { return; }
     var cur = cond_id;
     var want = truth;
     for _ in 0..4 {
         let inner, is_not = isBoolNotCall(units, m, cur);
         if is_not { cur = inner; want = !want; continue; }
         break;
+    }
+    let sc, struth = sentinelImpliedBranch(units, m, definitions, cur, want);
+    if sc != 0 {
+        collectGuardFacts(units, m, definitions, sc, struth, out, count, 1);
+        collectImpliedFacts(units, m, definitions, sc, struth, facts, out, count, depth + 1);
     }
     for fi in 0..facts.len {
         if count >= out.len { break; }
@@ -2397,6 +2876,29 @@ recursive fn hasLeOwnerLen(units: const Module[:], m: const Module&, definitions
                 return true;
             }
         }
+        // `a + min(k, bound - a)` with `a <= bound <= owner.length` guarantees non-wrapping `<= owner.length`.
+        if vn.ty == types::u32_type && (vn.tag == core::Tag.scalar || vn.tag == core::Tag.associated) &&
+            scalarOperator(units, m, vn) == core::Op.add {
+            for pair in [[vn.a, vn.b], [vn.b, vn.a]] {
+                let start_n = pair[0];
+                let add_n = pair[1];
+                let ma, mb, is_min2 = matchMinExpr(units, m, definitions, add_n);
+                if !is_min2 { continue; }
+                for part in [ma, mb] {
+                    let pn = m.node(origin(m, definitions, part));
+                    if (pn.tag == core::Tag.scalar || pn.tag == core::Tag.associated) &&
+                        scalarOperator(units, m, pn) == core::Op.sub &&
+                        sameTerm(units, m, definitions, start_n, pn.b) &&
+                        hasLeOwnerLen(units, m, definitions, owner_binding, pn.a, facts, depth + 1) {
+                        let bound_owner = lengthOwner(units, m, origin(m, definitions, pn.a));
+                        if hasLeFact(units, m, definitions, start_n, pn.a, facts, depth + 1) ||
+                            (bound_owner != 0 && hasLeOwnerLen(units, m, definitions, bound_owner, start_n, facts, depth + 1)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
         if vn.tag == core::Tag.if_value && depth < 2 && facts.len <= 64 {
             var tfacts: Fact[80] = [Fact {0, 0, ..}; 80];
             var tlen: i64 = 0;
@@ -2854,7 +3356,7 @@ fn provenSpan(units: const Module[:], m: const Module&, definitions: const u32[:
     while fi > 0 {
         fi--;
         let current = facts[fi];
-        if current.span_owner != 0 && growsOrKeepsLength(m, definitions, owner_binding, current.span_owner) {
+        if current.span_owner != 0 && growsOrKeepsLength(units, m, definitions, owner_binding, current.span_owner) {
             // A literal index need not be written as start + offset.
             let index, known_index = sameConstU32(m, definitions, index_node);
             let start, known_start = sameConstU32(m, definitions, current.span_start);
@@ -2879,7 +3381,7 @@ fn provenSpan(units: const Module[:], m: const Module&, definitions: const u32[:
             }
         }
         if current.grow_owner != 0 && current.grow_min > 0 &&
-            growsOrKeepsLength(m, definitions, owner_binding, current.grow_owner) {
+            growsOrKeepsLength(units, m, definitions, owner_binding, current.grow_owner) {
             let idx_clean = stripAddZero(units, m, definitions, index_node);
             let add_base, add_k, is_add = matchAddConst(units, m, definitions, idx_clean);
             let base_expr = if is_add { add_base } else { idx_clean };
@@ -3138,7 +3640,8 @@ fn findParamIndex(params: const u32[:], binding: u32) -> i64 {
     return -1;
 }
 
-fn paramLengthExpr(units: const Module[:], m: const Module&, params: const u32[:], len_arg: u32) -> i64 {
+recursive fn paramLengthExpr(units: const Module[:], m: const Module&, params: const u32[:], len_arg: u32, depth: i64 = 0) -> i64 {
+    if len_arg == 0 || depth > 4 { return -1; }
     let lo = lengthOwner(units, m, len_arg);
     let opi = findParamIndex(params, lo);
     if opi >= 0 { return opi; }
@@ -3153,6 +3656,13 @@ fn paramLengthExpr(units: const Module[:], m: const Module&, params: const u32[:
         let sp = m.fieldSpelling(ln.b);
         if sp.present && sp.value == "length" {
             return findParamIndex(params, local(m, ln.a));
+        }
+    }
+    let lb = local(m, len_arg);
+    if lb != 0 {
+        let init = m.binding(lb).initializer;
+        if init != 0 && init != len_arg {
+            return paramLengthExpr(units, m, params, init, depth + 1);
         }
     }
     return -1;
@@ -3280,29 +3790,75 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
         if suite_id != 0 && (m.node(suite_id).tag == core::Tag.suite || m.node(suite_id).tag == core::Tag.block_) {
             for stmt in m.children(suite_id) {
                 if m.node(stmt).tag != core::Tag.loop_ { continue; }
-                if m.loopInfo(stmt).can_exit { continue; }
-                for carry in m.loopCarries(stmt) {
-                    if carry.outgoing == b {
-                        // One unconditional append per input, starting empty.
-                        let init = m.binding(carry.incoming).initializer;
-                        if init != 0 && m.node(init).tag == core::Tag.array && m.node(init).b == 0 {
-                            let input = appendCount(units, m, stmt);
-                            let pi = findParamIndex(params, local(m, input));
-                            if pi >= 0 { return ReturnLenSummary {kind: 1, param_idx: pi, ..}; }
-                        }
-                        let back_def = m.binding(carry.backedge).initializer;
-                        if back_def != 0 && m.node(back_def).tag == core::Tag.update {
-                            let up = m.updateSelectors(back_def);
-                            if up.len != 0 && up[0].kind == core::UpdateKind.index &&
-                                local(m, m.updateInfo(back_def).root) == carry.iteration {
-                                let inc_pi = findParamIndex(params, carry.incoming);
-                                if inc_pi >= 0 { return ReturnLenSummary {kind: 1, param_idx: inc_pi, ..}; }
-                                let inc_def = m.binding(carry.incoming).initializer;
-                                if inc_def != 0 {
-                                    return summarizeExprLen(units, m, params, suite_id, inc_def, depth + 1);
-                                }
+                let carries = m.loopCarries(stmt);
+                var found_c: i64 = -1;
+                for carry, ci in carries {
+                    if carry.outgoing == b { found_c = ci; break; }
+                }
+                if found_c < 0 { continue; }
+                let carry = carries[found_c];
+                if !m.loopInfo(stmt).can_exit {
+                    // One unconditional append per input, starting empty.
+                    let init = m.binding(carry.incoming).initializer;
+                    if init != 0 && m.node(init).tag == core::Tag.array && m.node(init).b == 0 {
+                        let input = appendCount(units, m, stmt);
+                        let pi = findParamIndex(params, local(m, input));
+                        if pi >= 0 { return ReturnLenSummary {kind: 1, param_idx: pi, ..}; }
+                    }
+                    let back_def = m.binding(carry.backedge).initializer;
+                    if back_def != 0 && m.node(back_def).tag == core::Tag.update {
+                        let up = m.updateSelectors(back_def);
+                        if up.len != 0 && up[0].kind == core::UpdateKind.index &&
+                            local(m, m.updateInfo(back_def).root) == carry.iteration {
+                            let inc_pi = findParamIndex(params, carry.incoming);
+                            if inc_pi >= 0 { return ReturnLenSummary {kind: 1, param_idx: inc_pi, ..}; }
+                            let inc_def = m.binding(carry.incoming).initializer;
+                            if inc_def != 0 {
+                                return summarizeExprLen(units, m, params, suite_id, inc_def, depth + 1);
                             }
                         }
+                    }
+                }
+                // Multi-carry length-preserving / ping-pong swap cycle (including loops with `break`).
+                let base_sum = bindingLengthSummary(units, m, params, suite_id, carry.incoming, depth + 1, LengthSelection {});
+                if base_sum.kind != 0 {
+                    var in_group: bool[16] = [false; 16];
+                    if carries.len <= 16 {
+                        for c2, ci2 in carries {
+                            if ci2 == found_c { in_group[ci2] = true; continue; }
+                            let s2 = bindingLengthSummary(units, m, params, suite_id, c2.incoming, depth + 1, LengthSelection {});
+                            if sameSummary(base_sum, s2) { in_group[ci2] = true; }
+                        }
+                        var all_ok = true;
+                        for c2, ci2 in carries {
+                            if !in_group[ci2] { continue; }
+                            var back_ok = false;
+                            for c3, ci3 in carries {
+                                if in_group[ci3] && keepsLength(m, [], c2.backedge, c3.iteration) {
+                                    back_ok = true;
+                                    break;
+                                }
+                            }
+                            if !back_ok { all_ok = false; break; }
+                            if m.loopInfo(stmt).can_exit {
+                                for nd, nid in m.nodes {
+                                    if nd.tag != core::Tag.break_ || nd.a != stmt { continue; }
+                                    let bvals = m.breakValues(nid as u32);
+                                    if ci2 >= bvals.len { all_ok = false; break; }
+                                    let bb = local(m, bvals[ci2]);
+                                    var brk_ok = false;
+                                    for c3, ci3 in carries {
+                                        if in_group[ci3] && keepsLength(m, [], bb, c3.iteration) {
+                                            brk_ok = true;
+                                            break;
+                                        }
+                                    }
+                                    if !brk_ok { all_ok = false; break; }
+                                }
+                            }
+                            if !all_ok { break; }
+                        }
+                        if all_ok { return base_sum; }
                     }
                 }
             }
@@ -3551,14 +4107,49 @@ fn callLengthExpr(units: const Module[:], m: const Module&, id: u32) -> u32, u32
     return 0, 0, 0;
 }
 
+fn matchConstScaledFactor(units: const Module[:], m: const Module&, definitions: const u32[:], expr: u32) -> u32, u64, bool {
+    let src = origin(m, definitions, expr);
+    if src == 0 { return 0, 1, false; }
+    let n = m.node(src);
+    if n.ty != types::u32_type || (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) { return 0, 1, false; }
+    if scalarOperator(units, m, n) != core::Op.mul { return 0, 1, false; }
+    let ca, ka = sameConstU32InUnits(units, m, definitions, n.a);
+    if ka { return n.b, ca as u64, true; }
+    let cb, kb = sameConstU32InUnits(units, m, definitions, n.b);
+    if kb { return n.a, cb as u64, true; }
+    return 0, 1, false;
+}
+
 fn sameMulTerms(units: const Module[:], m: const Module&, definitions: const u32[:], expr: u32, a: u32, b: u32) -> bool {
     let src = origin(m, definitions, expr);
     if src == 0 { return false; }
     let n = m.node(src);
     if n.ty != types::u32_type || (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) { return false; }
     if scalarOperator(units, m, n) != core::Op.mul { return false; }
-    return (sameTerm(units, m, definitions, n.a, a) && sameTerm(units, m, definitions, n.b, b)) ||
-        (sameTerm(units, m, definitions, n.a, b) && sameTerm(units, m, definitions, n.b, a));
+    if (sameTerm(units, m, definitions, n.a, a) && sameTerm(units, m, definitions, n.b, b)) ||
+        (sameTerm(units, m, definitions, n.a, b) && sameTerm(units, m, definitions, n.b, a)) {
+        return true;
+    }
+    // Constant-factor associativity: `(x * c1) * c2 == x * (c1 * c2)` when `c1 * c2 <= 0xffffffff`.
+    let ex, ec, eok = matchConstScaledFactor(units, m, definitions, src);
+    if !eok { return false; }
+    let cb, kb = sameConstU32InUnits(units, m, definitions, b);
+    if kb {
+        let ax, ac, aok = matchConstScaledFactor(units, m, definitions, a);
+        if aok && ac <= 0xffffffff && (cb as u64) <= 0xffffffff && ac * (cb as u64) == ec &&
+            sameTerm(units, m, definitions, ex, ax) {
+            return true;
+        }
+    }
+    let ca, ka = sameConstU32InUnits(units, m, definitions, a);
+    if ka {
+        let bx, bc, bok = matchConstScaledFactor(units, m, definitions, b);
+        if bok && bc <= 0xffffffff && (ca as u64) <= 0xffffffff && bc * (ca as u64) == ec &&
+            sameTerm(units, m, definitions, ex, bx) {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn ownerExactLengthNode(units: const Module[:], m: const Module&, definitions: const u32[:], owner_node: u32) -> u32 {
@@ -3692,7 +4283,16 @@ fn elementSource(m: const Module&, definitions: const u32[:], value: u32, facts:
 // without a length expression in the caller's Core.
 fn indexBoundOwner(units: const Module[:], m: const Module&, definitions: const u32[:], bound: u32) -> u32 {
     if bound == 0 { return 0; }
-    if isCollectionType(m, m.typeOf(bound)) { return local(m, bound); }
+    if isCollectionType(m, m.typeOf(bound)) {
+        let lb = local(m, bound);
+        if lb != 0 { return lb; }
+        let bn = m.node(bound);
+        if bn.tag == core::Tag.storage && bn.c == ops::opCode(ops::Op.full_view) {
+            let ch = m.children(bound);
+            if ch.len >= 1 { return local(m, ch[0]); }
+        }
+        return 0;
+    }
     return lengthOwner(units, m, origin(m, definitions, bound));
 }
 
@@ -4313,8 +4913,8 @@ fn matchesOwnerLength(units: const Module[:], m: const Module&, definitions: con
     return target != 0 && sameOwnerPath(m, definitions, path, extractOwnerPath(m, definitions, target));
 }
 
-fn boundedByLength(units: const Module[:], m: const Module&, definitions: const u32[:], path: OwnerPath, value: u32, facts: const Fact[:]) -> bool {
-    if path.binding == 0 { return false; }
+recursive fn boundedByLengthDepth(units: const Module[:], m: const Module&, definitions: const u32[:], path: OwnerPath, value: u32, facts: const Fact[:], depth: i64) -> bool {
+    if path.binding == 0 || depth > 4 { return false; }
     if path.field1 == 0 && !path.has_idx_const && path.idx_binding == 0 &&
         hasLeOwnerLen(units, m, definitions, path.binding, value, facts) { return true; }
     for f in facts {
@@ -4323,7 +4923,35 @@ fn boundedByLength(units: const Module[:], m: const Module&, definitions: const 
         if (f.comparison == core::Op.greater || f.comparison == core::Op.greater_equal || f.comparison == core::Op.equal) &&
             matchesOwnerLength(units, m, definitions, path, f.left) && hasLeFact(units, m, definitions, value, f.right, facts) { return true; }
     }
+    // `value = a + min(k, owner.length - a)` with `a <= owner.length` guarantees `value <= owner.length` without overflow.
+    let vsrc = origin(m, definitions, value);
+    if vsrc != 0 {
+        let vn = m.node(vsrc);
+        if (vn.tag == core::Tag.scalar || vn.tag == core::Tag.associated) &&
+            scalarOperator(units, m, vn) == core::Op.add {
+            for pair in [[vn.a, vn.b], [vn.b, vn.a]] {
+                let start_n = pair[0];
+                let add_n = pair[1];
+                let ma, mb, is_min = matchMinExpr(units, m, definitions, add_n);
+                if !is_min { continue; }
+                for part in [ma, mb] {
+                    let pn = m.node(origin(m, definitions, part));
+                    if (pn.tag == core::Tag.scalar || pn.tag == core::Tag.associated) &&
+                        scalarOperator(units, m, pn) == core::Op.sub &&
+                        sameTerm(units, m, definitions, start_n, pn.b) &&
+                        matchesOwnerLength(units, m, definitions, path, pn.a) &&
+                        boundedByLengthDepth(units, m, definitions, path, start_n, facts, depth + 1) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
     return false;
+}
+
+fn boundedByLength(units: const Module[:], m: const Module&, definitions: const u32[:], path: OwnerPath, value: u32, facts: const Fact[:]) -> bool {
+    return boundedByLengthDepth(units, m, definitions, path, value, facts, 0);
 }
 
 // Static bounds proof for `@array.slice owner start count`:
@@ -4771,13 +5399,13 @@ recursive fn provenSimdChunk(units: const Module[:], m: const Module&, definitio
             gfi--;
             let gf = active[gfi];
             if gf.grow_owner != 0 && gf.grow_min >= lane_count &&
-                growsOrKeepsLength(m, definitions, owner_binding, gf.grow_owner) {
+                growsOrKeepsLength(units, m, definitions, owner_binding, gf.grow_owner) {
                 let idx_lo = lengthOwner(units, m, origin(m, definitions, index));
                 if idx_lo != 0 && keepsLength(m, definitions, gf.grow_prev, idx_lo) {
                     return true;
                 }
             }
-            if gf.span_owner != 0 && growsOrKeepsLength(m, definitions, owner_binding, gf.span_owner) &&
+            if gf.span_owner != 0 && growsOrKeepsLength(units, m, definitions, owner_binding, gf.span_owner) &&
                 sameTerm(units, m, definitions, index, gf.span_start) {
                 var bs: i64 = 64;
                 if numberRange(units, m, definitions, gf.span_len, active, [], bs).lo >= (lane_count as u64) {
@@ -4984,6 +5612,7 @@ struct InlineAccessReq {
     owner_param: i64 = -1,
     idx_a: i64 = -1,
     idx_b: i64 = -1,
+    scale: u32 = 1,
     delta: i32 = 0,
     lane_count: u32 = 0,
 }
@@ -5034,43 +5663,62 @@ recursive fn resolveCalleeIndexExpr(
     local_len: i64,
     id: u32,
     depth: i64 = 0,
-) -> i64, i64, i32, bool {
-    if id == 0 || depth > 8 { return -1, -1, 0, false; }
+) -> i64, i64, u32, i32, bool {
+    if id == 0 || depth > 8 { return -1, -1, 1, 0, false; }
     let n = m.node(id);
     if n.tag == core::Tag.constant && n.ty == types::u32_type && n.a <= 0x3fffffff {
-        return -1, -1, n.a as i32, true;
+        return -1, -1, 1, n.a as i32, true;
     }
     if n.tag == core::Tag.reference {
         let b = local(m, id);
-        if b == 0 { return -1, -1, 0, false; }
+        if b == 0 { return -1, -1, 1, 0, false; }
         let po = findParamOrdinal(params, b);
-        if po >= 0 { return po, -1, 0, true; }
+        if po >= 0 { return po, -1, 1, 0, true; }
         let def = lookupInlineLocal(local_bs, local_vals, local_len, b);
         if def != 0 { return resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, def, depth + 1); }
-        return -1, -1, 0, false;
+        return -1, -1, 1, 0, false;
     }
     if n.ty == types::u32_type && (n.tag == core::Tag.scalar || n.tag == core::Tag.associated) {
         let sop = scalarOperator(units, m, n);
+        if sop == core::Op.mul {
+            let la, lb, ls, ld, lok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, n.a, depth + 1);
+            let ra, rb, rs, rd, rok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, n.b, depth + 1);
+            if !lok || !rok { return -1, -1, 1, 0, false; }
+            if ra < 0 && rb < 0 && rd > 0 && rd <= 65536 && lb < 0 {
+                let nscale: u64 = (ls as u64) * (rd as u64);
+                let nd: i64 = (ld as i64) * (rd as i64);
+                if nscale <= 65536 && nd >= -0x3fffffff && nd <= 0x3fffffff {
+                    return la, -1, nscale as u32, nd as i32, true;
+                }
+            }
+            if la < 0 && lb < 0 && ld > 0 && ld <= 65536 && rb < 0 {
+                let nscale: u64 = (rs as u64) * (ld as u64);
+                let nd: i64 = (rd as i64) * (ld as i64);
+                if nscale <= 65536 && nd >= -0x3fffffff && nd <= 0x3fffffff {
+                    return ra, -1, nscale as u32, nd as i32, true;
+                }
+            }
+        }
         if sop == core::Op.add || sop == core::Op.sub {
-            let la, lb, ld, lok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, n.a, depth + 1);
-            let ra, rb, rd, rok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, n.b, depth + 1);
-            if !lok || !rok { return -1, -1, 0, false; }
+            let la, lb, ls, ld, lok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, n.a, depth + 1);
+            let ra, rb, rs, rd, rok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, n.b, depth + 1);
+            if !lok || !rok { return -1, -1, 1, 0, false; }
             if sop == core::Op.sub {
-                if ra >= 0 || rb >= 0 || rd < 0 || rd > 0x3fffffff { return -1, -1, 0, false; }
+                if ra >= 0 || rb >= 0 || rd < 0 || rd > 0x3fffffff { return -1, -1, 1, 0, false; }
                 let nd: i64 = (ld as i64) - (rd as i64);
-                if nd < -0x3fffffff || nd > 0x3fffffff { return -1, -1, 0, false; }
-                return la, lb, nd as i32, true;
+                if nd < -0x3fffffff || nd > 0x3fffffff { return -1, -1, 1, 0, false; }
+                return la, lb, ls, nd as i32, true;
             }
             let nd: i64 = (ld as i64) + (rd as i64);
-            if nd < -0x3fffffff || nd > 0x3fffffff { return -1, -1, 0, false; }
-            if ra < 0 && rb < 0 { return la, lb, nd as i32, true; }
-            if la < 0 && lb < 0 { return ra, rb, nd as i32, true; }
-            if la >= 0 && lb < 0 && ra >= 0 && rb < 0 && ld == 0 && rd == 0 {
-                return la, ra, 0, true;
+            if nd < -0x3fffffff || nd > 0x3fffffff { return -1, -1, 1, 0, false; }
+            if ra < 0 && rb < 0 { return la, lb, ls, nd as i32, true; }
+            if la < 0 && lb < 0 { return ra, rb, rs, nd as i32, true; }
+            if la >= 0 && lb < 0 && ra >= 0 && rb < 0 && ls == 1 && rs == 1 && ld == 0 && rd == 0 {
+                return la, ra, 1, 0, true;
             }
         }
     }
-    return -1, -1, 0, false;
+    return -1, -1, 1, 0, false;
 }
 
 recursive fn collectInlineAccessReqs(
@@ -5140,9 +5788,9 @@ recursive fn collectInlineAccessReqs(
             if squid_direct_proven::isProven(m.unit, id) { return true; }
             if ch.len < 2 || req_len >= 16 { return false; }
             let oparam = resolveCalleeOwnerParam(m, params, local_bs, local_vals, local_len, ch[0]);
-            let ia, ib, delta, ok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ch[1]);
+            let ia, ib, sc, delta, ok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ch[1]);
             if oparam < 0 || !ok { return false; }
-            reqs[req_len] = InlineAccessReq { oparam, ia, ib, delta, lc };
+            reqs[req_len] = InlineAccessReq { oparam, ia, ib, sc, delta, lc };
             req_len++;
             return true;
         },
@@ -5157,9 +5805,9 @@ recursive fn collectInlineAccessReqs(
                 if squid_direct_proven::isProven(m.unit, id) { return true; }
                 if ch.len < 2 || req_len >= 16 { return false; }
                 let oparam = resolveCalleeOwnerParam(m, params, local_bs, local_vals, local_len, ch[0]);
-                let ia, ib, delta, ok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ch[1]);
+                let ia, ib, sc, delta, ok = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ch[1]);
                 if oparam < 0 || !ok { return false; }
-                reqs[req_len] = InlineAccessReq { oparam, ia, ib, delta, 1 };
+                reqs[req_len] = InlineAccessReq { oparam, ia, ib, sc, delta, 1 };
                 req_len++;
                 return true;
             }
@@ -5197,17 +5845,21 @@ recursive fn collectInlineAccessReqs(
                 if oparam < 0 { return false; }
                 var ia: i64 = -1;
                 var ib: i64 = -1;
+                var sc_out: u32 = sr.scale;
                 var dsum: i64 = sr.delta as i64;
                 if sr.idx_a >= 0 {
                     if sr.idx_a >= ci.arguments.len { return false; }
-                    let a1, b1, d1, ok1 = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ci.arguments[sr.idx_a]);
+                    let a1, b1, s1, d1, ok1 = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ci.arguments[sr.idx_a]);
                     if !ok1 { return false; }
-                    ia = a1; ib = b1; dsum += d1 as i64;
+                    if sr.scale > 1 && b1 >= 0 { return false; }
+                    let ns: u64 = (s1 as u64) * (sr.scale as u64);
+                    if ns > 65536 { return false; }
+                    ia = a1; ib = b1; sc_out = ns as u32; dsum += (d1 as i64) * (sr.scale as i64);
                 }
                 if sr.idx_b >= 0 {
-                    if sr.idx_b >= ci.arguments.len { return false; }
-                    let a2, b2, d2, ok2 = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ci.arguments[sr.idx_b]);
-                    if !ok2 || b2 >= 0 { return false; }
+                    if sr.scale > 1 || sr.idx_b >= ci.arguments.len { return false; }
+                    let a2, b2, s2, d2, ok2 = resolveCalleeIndexExpr(units, m, params, local_bs, local_vals, local_len, ci.arguments[sr.idx_b]);
+                    if !ok2 || b2 >= 0 || s2 != 1 { return false; }
                     if a2 >= 0 {
                         if ia < 0 { ia = a2; }
                         else if ib < 0 { ib = a2; }
@@ -5216,7 +5868,7 @@ recursive fn collectInlineAccessReqs(
                     dsum += d2 as i64;
                 }
                 if dsum < -0x3fffffff || dsum > 0x3fffffff { return false; }
-                reqs[req_len] = InlineAccessReq { oparam, ia, ib, dsum as i32, sr.lane_count };
+                reqs[req_len] = InlineAccessReq { oparam, ia, ib, sc_out, dsum as i32, sr.lane_count };
                 req_len++;
             }
             return true;
@@ -5242,6 +5894,39 @@ fn verifyInlineAccessReq(units: const Module[:], m: const Module&, definitions: 
     if req.idx_a >= 0 && req.idx_b < 0 {
         if req.idx_a >= ci.arguments.len { return false; }
         let idx_arg = ci.arguments[req.idx_a];
+        if req.scale > 1 {
+            if req.delta < 0 { return false; }
+            let need = (req.delta as u64) + (req.lane_count as u64);
+            if need > (req.scale as u64) { return false; }
+            if provenScaledByInvariant(units, m, definitions, owner_arg, idx_arg, req.scale, need as u32, active) {
+                return true;
+            }
+            var bud_s: i64 = 64;
+            let ridx = numberRange(units, m, definitions, idx_arg, active, [], bud_s);
+            let len_r = lengthRange(units, m, definitions, owner_arg, facts, bud_s);
+            if ridx.hi <= (0xffffffff as u64) / (req.scale as u64) {
+                let top = ridx.hi * (req.scale as u64) + need;
+                if top <= len_r.lo { return true; }
+            }
+            if owner_binding != 0 {
+                var fi: i64 = active.len;
+                while fi > 0 {
+                    fi--;
+                    let f = active[fi];
+                    var lim: u32 = 0;
+                    if f.comparison == core::Op.less && sameTerm(units, m, definitions, f.left, idx_arg) {
+                        lim = f.right;
+                    } else if f.comparison == core::Op.greater && sameTerm(units, m, definitions, f.right, idx_arg) {
+                        lim = f.left;
+                    } else if f.loop_end != 0 && f.index != 0 && !f.upper_only && local(m, idx_arg) == f.index {
+                        lim = f.loop_end;
+                    }
+                    if lim == 0 { continue; }
+                    if wholeBlocks(units, m, definitions, owner_binding, lim, req.scale, active) { return true; }
+                }
+            }
+            return false;
+        }
         if req.delta >= 0 {
             let need = (req.delta as u64) + (req.lane_count as u64);
             if need > 0x3fffffff { return false; }
@@ -7214,6 +7899,57 @@ recursive fn ltInvSlotScaled(units: const Module[:], m: const Module&, definitio
             return true;
         }
     }
+    // Constant index `c < factor` when `slot >= 1` (either directly or via an
+    // equality invariant `other.length == slot` with `other.length >= 1`).
+    let ck, k_ok = sameConstU32(m, definitions, expr);
+    if k_ok && ck < factor {
+        var slot_ge_1 = false;
+        for f in facts {
+            if f.comparison == core::Op.not_equal {
+                let cl, kl = sameConstU32(m, definitions, f.left);
+                let cr, kr = sameConstU32(m, definitions, f.right);
+                if (kl && cl == 0 && matchesInvSlotNode(units, m, definitions, f.right, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, is_len)) ||
+                    (kr && cr == 0 && matchesInvSlotNode(units, m, definitions, f.left, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, is_len)) {
+                    slot_ge_1 = true;
+                    break;
+                }
+            } else if (f.comparison == core::Op.greater && matchesInvSlotNode(units, m, definitions, f.left, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, is_len)) ||
+                (f.comparison == core::Op.less && matchesInvSlotNode(units, m, definitions, f.right, binding_opt, base_node_opt, du, def_nom, ctor_tag, slot, is_len)) {
+                slot_ge_1 = true;
+                break;
+            }
+        }
+        if !slot_ge_1 && !is_len && base_node_opt != 0 {
+            for finv in du.invariants {
+                if finv.nominal_index != def_nom || finv.ctor_tag != ctor_tag || finv.rhs_op != 0 { continue; }
+                var other_slot: u32 = 0xffffffff;
+                var other_is_len = false;
+                if finv.cmp_op == 1 && !finv.rhs1_is_len && finv.rhs1_slot == slot && finv.lhs_slot != 0xffffffff {
+                    other_slot = finv.lhs_slot; other_is_len = finv.lhs_is_len;
+                } else if finv.cmp_op == 1 && !finv.lhs_is_len && finv.lhs_slot == slot && finv.rhs1_slot != 0xffffffff {
+                    other_slot = finv.rhs1_slot; other_is_len = finv.rhs1_is_len;
+                }
+                if other_slot == 0xffffffff { continue; }
+                for f in facts {
+                    if f.comparison == core::Op.not_equal {
+                        let cl, kl = sameConstU32(m, definitions, f.left);
+                        let cr, kr = sameConstU32(m, definitions, f.right);
+                        if (kl && cl == 0 && matchesInvSlotNode(units, m, definitions, f.right, 0, base_node_opt, du, def_nom, ctor_tag, other_slot, other_is_len)) ||
+                            (kr && cr == 0 && matchesInvSlotNode(units, m, definitions, f.left, 0, base_node_opt, du, def_nom, ctor_tag, other_slot, other_is_len)) {
+                            slot_ge_1 = true;
+                            break;
+                        }
+                    } else if f.minimum_field != 0 && f.minimum >= 1 && other_is_len &&
+                        matchesInvSlotNode(units, m, definitions, f.minimum_field, 0, base_node_opt, du, def_nom, ctor_tag, other_slot, false) {
+                        slot_ge_1 = true;
+                        break;
+                    }
+                }
+                if slot_ge_1 { break; }
+            }
+        }
+        if slot_ge_1 { return true; }
+    }
     return false;
 }
 
@@ -7516,6 +8252,78 @@ fn checkInvProvesSimd(units: const Module[:], m: const Module&, definitions: con
                 let factor = stride_k / mult_s;
                 if ltInvSlotScaled(units, m, definitions, row_expr, factor, count_b, base_node, du, def_nom, ctor_tag, count_slot, facts, count_is_len) {
                     return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn checkInvProvesScaled(units: const Module[:], m: const Module&, definitions: const u32[:], inv: core::Invariant, du: const Module&, def_nom: u32, ctor_tag: u32, base_node: u32, b_r1: u32, b_r2: u32, idx_arg: u32, scale: u32, need: u32, facts: const Fact[:]) -> bool {
+    if scale == 0 || need > scale { return false; }
+    if inv.rhs_op == 3 && inv.lhs_is_len && (inv.cmp_op == 1 || inv.cmp_op == 5 || inv.cmp_op == 6) {
+        var count_slot: u32 = 0xffffffff;
+        var count_b: u32 = 0;
+        var count_is_len = false;
+        var stride_k: u32 = 0;
+        if inv.rhs1_slot != 0xffffffff && inv.rhs2_slot == 0xffffffff && inv.rhs2_const >= scale {
+            count_slot = inv.rhs1_slot; count_b = b_r1; count_is_len = inv.rhs1_is_len; stride_k = inv.rhs2_const;
+        } else if inv.rhs2_slot != 0xffffffff && inv.rhs1_slot == 0xffffffff && inv.rhs1_const >= scale {
+            count_slot = inv.rhs2_slot; count_b = b_r2; count_is_len = inv.rhs2_is_len; stride_k = inv.rhs1_const;
+        }
+        if count_slot != 0xffffffff && (stride_k % scale) == 0 {
+            let factor = stride_k / scale;
+            if ltInvSlotScaled(units, m, definitions, idx_arg, factor, count_b, base_node, du, def_nom, ctor_tag, count_slot, facts, count_is_len) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn provenScaledByInvariant(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, idx_arg: u32, scale: u32, need: u32, facts: const Fact[:]) -> bool {
+    let owner_b = local(m, owner);
+    if owner_b != 0 {
+        var fi: i64 = facts.len;
+        while fi > 0 {
+            fi--;
+            let f = facts[fi];
+            if f.inv_unit == 0 || (f.inv_unit as i64) > units.len { continue; }
+            let du .= units[f.inv_unit - 1];
+            if (f.inv_index as i64) >= du.invariants.len { continue; }
+            let inv = du.invariants[f.inv_index];
+            if inv.lhs_is_len && f.inv_lhs_b != 0 && keepsLength(m, definitions, owner_b, f.inv_lhs_b) {
+                if checkInvProvesScaled(units, m, definitions, inv, du, inv.nominal_index, inv.ctor_tag, 0, f.inv_rhs1_b, f.inv_rhs2_b, idx_arg, scale, need, facts) {
+                    return true;
+                }
+            }
+        }
+    }
+    let o_src = origin(m, definitions, owner);
+    let on = m.node(o_src);
+    if on.tag == core::Tag.project {
+        let proj = m.projection(on.b);
+        let sp = m.fieldSpelling(proj.field);
+        let def_u, def_nom = findNominalDefByType(units, m, m.typeOf(on.a));
+        if def_u != 0 && sp.present {
+            let du .= units[def_u - 1];
+            let ctors = du.nominalConstructors(def_nom);
+            var ctor_tag: u32 = 0;
+            var have_tag = ctors.len == 1;
+            if !have_tag && proj.variants.len == 1 {
+                ctor_tag = m.projection_variants[proj.variants.start].tag;
+                have_tag = true;
+            }
+            if have_tag {
+                let o_slot = defSlotFromSpelling(du, def_nom, ctor_tag, sp.value);
+                if o_slot != 0xffffffff {
+                    for inv in du.invariants {
+                        if inv.nominal_index != def_nom || inv.ctor_tag != ctor_tag { continue; }
+                        if inv.lhs_is_len && inv.lhs_slot == o_slot &&
+                            checkInvProvesScaled(units, m, definitions, inv, du, def_nom, ctor_tag, on.a, 0, 0, idx_arg, scale, need, facts) {
+                            return true;
+                        }
+                    }
                 }
             }
         }
@@ -8858,19 +9666,33 @@ recursive fn onlyPushesLoopIndex(units: const Module[:], m: const Module&, iter_
         if vn.tag == core::Tag.reference {
             return onlyPushesLoopIndex(units, m, iter_b, local(m, init), idx_b, depth + 1);
         }
-        if vn.tag == core::Tag.storage &&
-            (vn.c == ops::opCode(ops::Op.push) || vn.c == ops::opCode(ops::Op.push_sized) || vn.c == ops::opCode(ops::Op.push_front)) {
-            let ch = m.children(init);
+        var expr_id = init;
+        var self_b: u32 = 0;
+        var root_b: u32 = 0;
+        if vn.tag == core::Tag.update && m.updateSelectors(init).len == 0 && m.updatePath(init).len == 0 {
+            let uinfo = m.updateInfo(init);
+            expr_id = uinfo.value;
+            self_b = uinfo.self_binding;
+            root_b = local(m, uinfo.root);
+        }
+        let en = m.node(expr_id);
+        if en.tag == core::Tag.storage &&
+            (en.c == ops::opCode(ops::Op.push) || en.c == ops::opCode(ops::Op.push_sized) || en.c == ops::opCode(ops::Op.push_front)) {
+            let ch = m.children(expr_id);
             if ch.len >= 2 && local(m, ch[1]) == idx_b {
-                return onlyPushesLoopIndex(units, m, iter_b, local(m, ch[0]), idx_b, depth + 1);
+                let recv = local(m, ch[0]);
+                let next_b = if self_b != 0 && recv == self_b { root_b } else { recv };
+                return onlyPushesLoopIndex(units, m, iter_b, next_b, idx_b, depth + 1);
             }
         }
-        if vn.tag == core::Tag.call || vn.tag == core::Tag.apply {
+        if en.tag == core::Tag.call || en.tag == core::Tag.apply {
             var cargs: u32[8] = [0; 8];
             var cargc: i64 = 0;
-            let target = collectionCallTarget(units, m, init, cargs[..], cargc);
+            let target = collectionCallTarget(units, m, expr_id, cargs[..], cargc);
             if target.binding != 0 && cargc == 2 && fixedAppend(units, m, target, cargs[..cargc]) == 1 && local(m, cargs[1]) == idx_b {
-                return onlyPushesLoopIndex(units, m, iter_b, local(m, cargs[0]), idx_b, depth + 1);
+                let recv = local(m, cargs[0]);
+                let next_b = if self_b != 0 && recv == self_b { root_b } else { recv };
+                return onlyPushesLoopIndex(units, m, iter_b, next_b, idx_b, depth + 1);
             }
         }
         return false;
@@ -8964,8 +9786,302 @@ fn limitParameter(units: const Module[:], m: const Module&, body: const core::Bo
     let source = validationSource(m, limit);
     var binding = local(m, source);
     if binding == 0 { binding = lengthOwner(units, m, source); }
-    if binding == 0 { return -1; }
-    return findParamOrdinal(m.bodyParameters(body), binding);
+    let body_params = m.bodyParameters(body);
+    if binding != 0 {
+        let ord = findParamOrdinal(body_params, binding);
+        if ord >= 0 { return ord; }
+    }
+    var pbs: u32[16] = [0; 16];
+    var pbs_len: i64 = 0;
+    for p in body_params {
+        if pbs_len < 16 { pbs[pbs_len] = p.binding; pbs_len++; }
+    }
+    let pord = paramLengthExpr(units, m, pbs[..pbs_len], limit);
+    if pord >= 0 { return pord; }
+    let lsum = summarizeExprLen(units, m, pbs[..pbs_len], body.root, limit, 0);
+    if (lsum.kind == 1 || lsum.kind == 2) && lsum.add_const == 0 {
+        return lsum.param_idx;
+    }
+    return -1;
+}
+
+// Check whether every `return_` inside `node_id` yields the same index bound
+// parameter (`required`). Returns `(ok, required)`.
+recursive fn checkSubtreeReturnsParam(units: const Module[:], m: const Module&, body: const core::Body&,
+    node_id: u32, required: i64, budget: i64&, call_depth: u32, ast_depth: u32 = 0) -> bool, i64 {
+    if node_id == 0 { return true, required; }
+    if budget <= 0 || ast_depth > 48 { return false, -1; }
+    budget--;
+    let n = m.node(node_id);
+    match n.tag {
+        constant, reference, panic, closure, constructor_function, primitive_function, operation_value => { return true, required; },
+        return_ => {
+            if n.c != 0 || n.b != body.root { return false, -1; }
+            if m.node(n.a).tag == core::Tag.panic { return true, required; }
+            let p = indexResultParameter(units, m, body, n.a, budget, call_depth + 1);
+            if p < 0 || (required >= 0 && required != p) { return false, -1; }
+            return true, p;
+        },
+        suite, use_batch, block_, product, record, array, array_op, storage => {
+            var req = required;
+            for ch in m.children(node_id) {
+                let ok, r2 = checkSubtreeReturnsParam(units, m, body, ch, req, budget, call_depth, ast_depth + 1);
+                if !ok { return false, -1; }
+                req = r2;
+            }
+            return true, req;
+        },
+        bind, construct => { return checkSubtreeReturnsParam(units, m, body, n.b, required, budget, call_depth, ast_depth + 1); },
+        pattern_bind => {
+            let ok1, r1 = checkSubtreeReturnsParam(units, m, body, n.b, required, budget, call_depth, ast_depth + 1);
+            if !ok1 { return false, -1; }
+            return checkSubtreeReturnsParam(units, m, body, n.c, r1, budget, call_depth, ast_depth + 1);
+        },
+        project, result_associated => { return checkSubtreeReturnsParam(units, m, body, n.a, required, budget, call_depth, ast_depth + 1); },
+        scalar, logical, apply, associated => {
+            let ok1, r1 = checkSubtreeReturnsParam(units, m, body, n.a, required, budget, call_depth, ast_depth + 1);
+            if !ok1 { return false, -1; }
+            return checkSubtreeReturnsParam(units, m, body, n.b, r1, budget, call_depth, ast_depth + 1);
+        },
+        if_stmt, if_value => {
+            let ok1, r1 = checkSubtreeReturnsParam(units, m, body, n.a, required, budget, call_depth, ast_depth + 1);
+            if !ok1 { return false, -1; }
+            let ok2, r2 = checkSubtreeReturnsParam(units, m, body, n.b, r1, budget, call_depth, ast_depth + 1);
+            if !ok2 { return false, -1; }
+            return checkSubtreeReturnsParam(units, m, body, n.c, r2, budget, call_depth, ast_depth + 1);
+        },
+        call => {
+            var req = required;
+            for arg in m.call(node_id).arguments {
+                let ok, r2 = checkSubtreeReturnsParam(units, m, body, arg, req, budget, call_depth, ast_depth + 1);
+                if !ok { return false, -1; }
+                req = r2;
+            }
+            return true, req;
+        },
+        loop_ => {
+            let info = m.loopInfo(node_id);
+            let ok1, r1 = checkSubtreeReturnsParam(units, m, body, info.first, required, budget, call_depth, ast_depth + 1);
+            if !ok1 { return false, -1; }
+            let ok2, r2 = checkSubtreeReturnsParam(units, m, body, info.end, r1, budget, call_depth, ast_depth + 1);
+            if !ok2 { return false, -1; }
+            return checkSubtreeReturnsParam(units, m, body, info.body, r2, budget, call_depth, ast_depth + 1);
+        },
+        break_ => {
+            var req = required;
+            for bv in m.breakValues(node_id) {
+                let ok, r2 = checkSubtreeReturnsParam(units, m, body, bv, req, budget, call_depth, ast_depth + 1);
+                if !ok { return false, -1; }
+                req = r2;
+            }
+            return true, req;
+        },
+        update => {
+            var req = required;
+            let uinfo = m.updateInfo(node_id);
+            let ok0, r0 = checkSubtreeReturnsParam(units, m, body, uinfo.root, req, budget, call_depth, ast_depth + 1);
+            if !ok0 { return false, -1; }
+            req = r0;
+            for sel in m.updateSelectors(node_id) {
+                if sel.kind == core::UpdateKind.index {
+                    let ok, r2 = checkSubtreeReturnsParam(units, m, body, sel.index, req, budget, call_depth, ast_depth + 1);
+                    if !ok { return false, -1; }
+                    req = r2;
+                }
+            }
+            return checkSubtreeReturnsParam(units, m, body, uinfo.value, req, budget, call_depth, ast_depth + 1);
+        },
+        match_ => {
+            var req = required;
+            for inp in m.matchInputs(node_id) {
+                let ok, r2 = checkSubtreeReturnsParam(units, m, body, inp, req, budget, call_depth, ast_depth + 1);
+                if !ok { return false, -1; }
+                req = r2;
+            }
+            for arm in m.matchArms(node_id) {
+                let ok1, r1 = checkSubtreeReturnsParam(units, m, body, arm.guard_, req, budget, call_depth, ast_depth + 1);
+                if !ok1 { return false, -1; }
+                let ok2, r2 = checkSubtreeReturnsParam(units, m, body, arm.body, r1, budget, call_depth, ast_depth + 1);
+                if !ok2 { return false, -1; }
+                req = r2;
+            }
+            return true, req;
+        },
+        _ => { return false, -1; },
+    }
+}
+
+fn initOrigin(m: const Module&, id: u32) -> u32 {
+    let b = local(m, id);
+    if b != 0 {
+        let init = m.binding(b).initializer;
+        if init != 0 { return init; }
+    }
+    return id;
+}
+
+fn bindingInGroup(m: const Module&, b: u32, group_iters: const u32[:], group_len: i64) -> bool {
+    if b == 0 { return false; }
+    for gi in 0..group_len {
+        if keepsLength(m, [], b, group_iters[gi]) { return true; }
+    }
+    return false;
+}
+
+fn rangeEndBoundedByParam(units: const Module[:], m: const Module&, body: const core::Body&, end_node: u32, target_param: i64) -> bool {
+    if end_node == 0 || target_param < 0 { return false; }
+    if limitParameter(units, m, body, end_node) == target_param { return true; }
+    let a, b, is_min = matchMinExpr(units, m, [], initOrigin(m, end_node));
+    if is_min {
+        return limitParameter(units, m, body, a) == target_param || limitParameter(units, m, body, b) == target_param;
+    }
+    return false;
+}
+
+// Verify every indexed write into any array derived from `group_iters` inside
+// `node_id` writes only an element read from an array in `group_iters` or a
+// range-loop index bounded by `target_param`.
+recursive fn checkBoundedGroupWrites(
+    units: const Module[:], m: const Module&, body: const core::Body&,
+    node_id: u32, group_iters: const u32[:], group_len: i64, read_srcs: const u32[:], read_src_len: i64, target_param: i64,
+    bounded_idxs: u32[8]&, bounded_idx_len: i64&, budget: i64&, depth: u32,
+) -> bool {
+    if node_id == 0 { return true; }
+    if budget <= 0 || depth > 24 { return false; }
+    budget--;
+    let n = m.node(node_id);
+    match n.tag {
+        constant, reference, panic, closure, constructor_function, primitive_function, operation_value => { return true; },
+        suite, use_batch, block_, product, record, array => {
+            for ch in m.children(node_id) {
+                if !checkBoundedGroupWrites(units, m, body, ch, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+            }
+            return true;
+        },
+        bind, construct => {
+            return checkBoundedGroupWrites(units, m, body, n.b, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1);
+        },
+        pattern_bind => {
+            return checkBoundedGroupWrites(units, m, body, n.b, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) &&
+                checkBoundedGroupWrites(units, m, body, n.c, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1);
+        },
+        return_, project, result_associated => {
+            return checkBoundedGroupWrites(units, m, body, n.a, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1);
+        },
+        scalar, logical, apply, associated => {
+            return checkBoundedGroupWrites(units, m, body, n.a, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) &&
+                checkBoundedGroupWrites(units, m, body, n.b, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1);
+        },
+        if_stmt, if_value => {
+            return checkBoundedGroupWrites(units, m, body, n.a, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) &&
+                checkBoundedGroupWrites(units, m, body, n.b, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) &&
+                checkBoundedGroupWrites(units, m, body, n.c, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1);
+        },
+        call => {
+            for arg in m.call(node_id).arguments {
+                if !checkBoundedGroupWrites(units, m, body, arg, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+            }
+            return true;
+        },
+        array_op => {
+            let ch = m.children(node_id);
+            for arg in ch {
+                if !checkBoundedGroupWrites(units, m, body, arg, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+            }
+            if m.arrayOperation(node_id) == collections::Op.set && ch.len >= 3 {
+                if bindingInGroup(m, local(m, ch[0]), group_iters, group_len) {
+                    let rhs_src = initOrigin(m, ch[2]);
+                    let rsrc, _ = readOperands(m, rhs_src);
+                    var ok_val = rsrc != 0 && bindingInGroup(m, local(m, rsrc), read_srcs, read_src_len);
+                    if !ok_val {
+                        let rb = local(m, rhs_src);
+                        if rb != 0 {
+                            for bi in 0..bounded_idx_len {
+                                if bounded_idxs[bi] == rb { ok_val = true; break; }
+                            }
+                        }
+                    }
+                    if !ok_val { return false; }
+                }
+            }
+            return true;
+        },
+        storage => {
+            let ch = m.children(node_id);
+            for arg in ch {
+                if !checkBoundedGroupWrites(units, m, body, arg, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+            }
+            let sop, serr = ops::opFromCode(n.c);
+            if serr == err::Error.none && ch.len >= 1 && bindingInGroup(m, local(m, ch[0]), group_iters, group_len) {
+                match sop {
+                    read, length, at, index, link, view, suffix_view, full_view, swap, reverse, reserve, copy => {},
+                    _ => { return false; },
+                }
+            }
+            return true;
+        },
+        update => {
+            let uinfo = m.updateInfo(node_id);
+            if !checkBoundedGroupWrites(units, m, body, uinfo.root, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+            let sels = m.updateSelectors(node_id);
+            for sel in sels {
+                if sel.kind == core::UpdateKind.index {
+                    if !checkBoundedGroupWrites(units, m, body, sel.index, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+                }
+            }
+            if !checkBoundedGroupWrites(units, m, body, uinfo.value, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+            if sels.len == 1 && sels[0].kind == core::UpdateKind.index &&
+                bindingInGroup(m, local(m, uinfo.root), group_iters, group_len) {
+                let rhs_src = initOrigin(m, uinfo.value);
+                let rsrc, _ = readOperands(m, rhs_src);
+                var ok_val = rsrc != 0 && bindingInGroup(m, local(m, rsrc), read_srcs, read_src_len);
+                if !ok_val {
+                    let rb = local(m, rhs_src);
+                    if rb != 0 {
+                        for bi in 0..bounded_idx_len {
+                            if bounded_idxs[bi] == rb { ok_val = true; break; }
+                        }
+                    }
+                }
+                if !ok_val { return false; }
+            }
+            return true;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(node_id);
+            if !checkBoundedGroupWrites(units, m, body, linfo.first, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+            if !checkBoundedGroupWrites(units, m, body, linfo.end, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+            let saved_bi = bounded_idx_len;
+            if linfo.kind == core::LoopKind.range && linfo.pattern != 0 &&
+                rangeEndBoundedByParam(units, m, body, linfo.end, target_param) {
+                let pat = m.pattern(linfo.pattern);
+                if pat.tag == core::PatternTag.bind && pat.a != 0 && bounded_idx_len < 8 {
+                    bounded_idxs[bounded_idx_len] = pat.a;
+                    bounded_idx_len++;
+                }
+            }
+            let ok = checkBoundedGroupWrites(units, m, body, linfo.body, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1);
+            bounded_idx_len = saved_bi;
+            return ok;
+        },
+        break_ => {
+            for bv in m.breakValues(node_id) {
+                if !checkBoundedGroupWrites(units, m, body, bv, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+            }
+            return true;
+        },
+        match_ => {
+            for inp in m.matchInputs(node_id) {
+                if !checkBoundedGroupWrites(units, m, body, inp, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+            }
+            for arm in m.matchArms(node_id) {
+                if !checkBoundedGroupWrites(units, m, body, arm.guard_, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+                if !checkBoundedGroupWrites(units, m, body, arm.body, group_iters, group_len, read_srcs, read_src_len, target_param, bounded_idxs, bounded_idx_len, budget, depth + 1) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
 }
 
 // Only summarize paths whose normal returns all have the same bound.
@@ -8992,28 +10108,160 @@ recursive fn indexResultParameter(units: const Module[:], m: const Module&, body
         var required: i64 = -1;
         var filled: u32 = 0;
         var end: u32 = 0;
+        var bounded_b: u32[16] = [0; 16];
+        var bounded_p: i64[16] = [-1; 16];
+        var bounded_len: i64 = 0;
         for stmt in statements[..statements.len - 1] {
             if budget <= 0 { return -1; }
             budget--;
             let child = m.node(stmt);
             if child.tag == core::Tag.bind {
+                var bp: i64 = -1;
                 let bound = positionCount(units, m, child.b);
-                if !simpleOperand(m, if bound != 0 { bound } else { child.b }, budget) { return -1; }
+                if bound != 0 {
+                    bp = limitParameter(units, m, body, bound);
+                } else {
+                    let elem = storage::readableElement(m.types, m.typeOf(child.b));
+                    if elem.present && elem.value == types::u32_type {
+                        let ref_b = local(m, child.b);
+                        if ref_b != 0 {
+                            for bi in 0..bounded_len {
+                                if bounded_b[bi] == ref_b { bp = bounded_p[bi]; break; }
+                            }
+                        }
+                        if bp < 0 && m.node(child.b).tag == core::Tag.call {
+                            let plim = returnedPermutationLimit(units, m, child.b, budget, depth + 1);
+                            if plim != 0 { bp = limitParameter(units, m, body, plim); }
+                        }
+                        if bp < 0 {
+                            let sz, seed = arrayConstructor(units, m, child.b, collections::Op.fill);
+                            if sz != 0 && m.typeOf(seed) == types::u32_type {
+                                let sv, sk = sameConstU32(m, [], seed);
+                                if sk && sv == 0 { bp = limitParameter(units, m, body, sz); }
+                            }
+                        }
+                    }
+                }
+                if bp >= 0 && bounded_len < 16 {
+                    bounded_b[bounded_len] = child.a;
+                    bounded_p[bounded_len] = bp;
+                    bounded_len++;
+                }
+                let ok_ret, req2 = checkSubtreeReturnsParam(units, m, body, child.b, required, budget, depth + 1);
+                if !ok_ret { return -1; }
+                required = req2;
             } else if child.tag == core::Tag.loop_ {
                 let result, count = filledIndices(units, m, stmt);
-                if result == 0 || !simpleOperand(m, count, budget) { return -1; }
-                filled = result;
-                end = count;
+                if result != 0 && simpleOperand(m, count, budget) {
+                    filled = result;
+                    end = count;
+                    let fp = limitParameter(units, m, body, count);
+                    if fp >= 0 && bounded_len < 16 {
+                        bounded_b[bounded_len] = result;
+                        bounded_p[bounded_len] = fp;
+                        bounded_len++;
+                    }
+                    continue;
+                }
+                let ok_ret, req2 = checkSubtreeReturnsParam(units, m, body, stmt, required, budget, depth + 1);
+                if !ok_ret { return -1; }
+                required = req2;
+                let carries = m.loopCarries(stmt);
+                if carries.len > 0 && carries.len <= 16 && bounded_len > 0 {
+                    var group_param: i64 = -1;
+                    var group_mask: bool[16] = [false; 16];
+                    var group_iters: u32[16] = [0; 16];
+                    var group_len: i64 = 0;
+                    for carry, ci in carries {
+                        var cp: i64 = -1;
+                        for bi in 0..bounded_len {
+                            if bounded_b[bi] == carry.incoming { cp = bounded_p[bi]; break; }
+                        }
+                        if cp >= 0 && (group_param < 0 || group_param == cp) {
+                            group_param = cp;
+                            group_mask[ci] = true;
+                            group_iters[group_len] = carry.iteration;
+                            group_len++;
+                        }
+                    }
+                    if group_len > 0 && group_param >= 0 {
+                        var group_ok = true;
+                        for carry, ci in carries {
+                            if !group_mask[ci] { continue; }
+                            if !bindingInGroup(m, carry.backedge, group_iters[..], group_len) {
+                                group_ok = false; break;
+                            }
+                            if m.loopInfo(stmt).can_exit {
+                                for nd, nid in m.nodes {
+                                    if nd.tag != core::Tag.break_ || nd.a != stmt { continue; }
+                                    let bvals = m.breakValues(nid as u32);
+                                    if ci >= bvals.len || !bindingInGroup(m, local(m, bvals[ci]), group_iters[..], group_len) {
+                                        group_ok = false; break;
+                                    }
+                                }
+                            }
+                            if !group_ok { break; }
+                        }
+                        if group_ok {
+                            var read_srcs: u32[32] = [0; 32];
+                            var read_src_len: i64 = 0;
+                            for gi in 0..group_len { read_srcs[read_src_len] = group_iters[gi]; read_src_len++; }
+                            for bi in 0..bounded_len {
+                                if bounded_p[bi] == group_param && read_src_len < 32 {
+                                    read_srcs[read_src_len] = bounded_b[bi];
+                                    read_src_len++;
+                                }
+                            }
+                            var bidxs: u32[8] = [0; 8];
+                            var bidx_len: i64 = 0;
+                            var wbud: i64 = 512;
+                            if checkBoundedGroupWrites(units, m, body, m.loopInfo(stmt).body, group_iters[..], group_len, read_srcs[..], read_src_len, group_param, bidxs, bidx_len, wbud, 0) {
+                                for carry, ci in carries {
+                                    if group_mask[ci] && bounded_len < 16 {
+                                        bounded_b[bounded_len] = carry.outgoing;
+                                        bounded_p[bounded_len] = group_param;
+                                        bounded_len++;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             } else if child.tag == core::Tag.if_stmt && child.c == 0 && simpleOperand(m, child.a, budget) {
-                let early = indexResultParameter(units, m, body, child.b, budget, depth + 1);
+                // Early return inside `if cond: return expr` may reference a local tracked in `bounded_b`.
+                var early: i64 = -1;
+                let single = singleStatement(m, child.b);
+                if single != 0 && m.node(single).tag == core::Tag.return_ && m.node(single).b == body.root && m.node(single).c == 0 {
+                    let rb = local(m, m.node(single).a);
+                    if rb != 0 {
+                        for bi in 0..bounded_len {
+                            if bounded_b[bi] == rb { early = bounded_p[bi]; break; }
+                        }
+                    }
+                }
+                if early < 0 {
+                    early = indexResultParameter(units, m, body, child.b, budget, depth + 1);
+                }
                 if early < 0 || (required >= 0 && required != early) { return -1; }
                 required = early;
             } else { return -1; }
         }
         let tail = m.node(last);
         let value = if tail.tag == core::Tag.return_ && tail.b == body.root && tail.c == 0 { tail.a } else { last };
-        let result = if filled != 0 && local(m, value) == filled { limitParameter(units, m, body, end) }
-            else { indexResultParameter(units, m, body, last, budget, depth + 1) };
+        var result: i64 = -1;
+        if filled != 0 && local(m, value) == filled {
+            result = limitParameter(units, m, body, end);
+        } else {
+            let vb = local(m, value);
+            if vb != 0 {
+                for bi in 0..bounded_len {
+                    if bounded_b[bi] == vb { result = bounded_p[bi]; break; }
+                }
+            }
+            if result < 0 {
+                result = indexResultParameter(units, m, body, last, budget, depth + 1);
+            }
+        }
         if required >= 0 && required != result { return -1; }
         return result;
     }
@@ -9270,7 +10518,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
             var length = count;
             var limit = generatedLimit(units, m, definitions, count, callback, facts[..]);
             if callback == 0 && bn.tag == core::Tag.call {
-                var budget: i64 = 128;
+                var budget: i64 = 1024;
                 if storage::arrayElement(m.types, m.typeOf(n.b)).present {
                     let source = appendArgument(units, m, n.b);
                     if source != 0 { recordAppend(units, m, definitions, source, n.a, facts); }
@@ -9346,6 +10594,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
         var count: i64 = 0;
         if then_leaves != else_leaves {
             collectGuardFacts(units, m, definitions, n.a, else_leaves, added[..], count);
+            collectImpliedFacts(units, m, definitions, n.a, else_leaves, facts[..], added[..], count);
         } else if !then_leaves && n.c != 0 {
             let a, yes_a = survivingGuard(m, n.b);
             let b, yes_b = survivingGuard(m, n.c);

@@ -63,7 +63,8 @@ class RasterLoops(unittest.TestCase):
             ("short", "0", "true"),
         ]:
             self.assertEqual(cli("run", module, fn, data), result)
-        self.assertIn("if (result i32)", body(wat, "short"))
+        # `short` short-circuits the `or` directly via `br_if` before `i32.div_u`.
+        self.assertRegex(body(wat, "short"), r"i32\.eq\s+br_if[\s\S]*i32\.div_u")
         self.assertIn("if (result i32)", body(wat, "scan"))
 
     def test_runtime_checked_offsets(self):

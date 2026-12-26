@@ -1485,3 +1485,143 @@ io run (n: U32): U32 =>
 """
         self.compile(rebound, rejection="own_argument")
 
+    def test_wave5_polymorphic_field_collection_and_monotonic_call_growth(self):
+        source = """func grow_one (dst: own #[U32]) -> (x: U32): #[U32] =>
+  dst := @storage.push self x
+  return dst
+
+func encode_poly collections -> (dst: own #[U32]): #[U32] =>
+  let start = dst.length
+  let n: U32 = collections.items.length
+  dst := @storage.extend self #[0u32, 0, 0, 0]
+  for i in 0..n:
+    let v = collections.items[i]
+    dst := grow_one self v
+  dst[start + 2] := n
+  return dst
+
+io run (n: U32): U32 =>
+  let out = encode_poly { items: #[10u32, 20, n] } #[99u32]
+  if out.length < 4: return 0
+  return out[3] + out[out.length - 1]
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        self.assertEqual(cli("run", self.module, "run", "7"), "10")
+
+    def test_wave5_scaled_inline_helper_and_invariant_constant_index(self):
+        source = """@[invariant(bounds.length == base * 12, order.length == base)]
+type Tree is data = $Tree { base: U32, bounds: #[U32], order: #[U32] }
+
+@[inline]
+func node_span (bounds: &[U32]) -> (node: U32): U32 =>
+  let off = node * 6
+  return bounds[off] + bounds[off + 2] + bounds[off + 5]
+
+func query (tree: Tree): U32 =>
+  if tree.order.length == 0 or tree.base > 0x1555_5555:
+    return 0
+  let acc = node_span &tree.bounds[..] 1
+  let limit = tree.base * 2
+  for node in 0..limit:
+    acc := self + node_span &tree.bounds[..] node
+    if node < tree.base:
+      let a = node * 2
+      let b = a + 1
+      acc := self + node_span &tree.bounds[..] a + node_span &tree.bounds[..] b
+  return acc
+
+io run (n: U32): U32 =>
+  let bounds = @array.generate 24 (func i => i + n)
+  let order = #[0u32, 1]
+  return query ($Tree { base: 2, bounds, order })
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source, runtime=True))
+        self.assertEqual(cli("run", self.module, "run", "1"), "324")
+
+    def test_wave5_sentinel_if_implication_f32_and_u32(self):
+        source = """func solve (inv_mass: &[F32]) -> (vel: &[F32]) -> (flag: F32) -> (idx: U32): F32 =>
+  let n = inv_mass.length
+  if n > 0x2aaa_aaaa or vel.length < n * 6:
+    return 0.0
+  let has_a = flag >= 0.0
+  if has_a and idx >= n:
+    return 0.0
+  let ma = if has_a then inv_mass[idx] else 0.0
+  if ma > 0.0:
+    return vel[idx * 6 + 5] * ma
+  return 0.0
+
+io run (n: U32): U32 =>
+  let inv = #[2.0, 3.0]
+  let vel = @array.generate 12 (func i => U32.to_f32 i)
+  return F32.to_u32 (solve &inv[..] &vel[..] 1.0 (n & 1))
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        self.assertEqual(cli("run", self.module, "run", "1"), "33")
+        # Negative: when the else sentinel (1.0) itself satisfies `> 0.0`, `has_a` is NOT implied.
+        self.compile(source.replace("else 0.0", "else 1.0"), rejection="index_proof_required")
+
+    def test_wave5_swap_carry_sort_length_and_element_bounds(self):
+        source = """func id_arr (n: U32): #[U32] =>
+  let out = Array.create n 0u32
+  for i in 0..n:
+    out[i] := i
+  return out
+
+func ping_pong (keys: &[U32]): #[U32] =>
+  let n = keys.length
+  let ids = id_arr n
+  let next = Array.create n 0u32
+  for pass in 0..4:
+    if pass >= 2:
+      break
+    for i in 0..n:
+      let id = ids[i]
+      next[n - 1 - i] := id
+    let tmp = ids
+    ids := next
+    next := tmp
+  return ids
+
+func order_like (keys: &[U32]): #[U32] =>
+  let n = keys.length
+  for i in 1..n:
+    if keys[i - 1] > keys[i]:
+      return ping_pong keys
+  return id_arr n
+
+io run (n: U32): U32 =>
+  let keys = #[30u32, 10, n]
+  let ord = order_like &keys[..]
+  let sum: U32 = 0
+  for i in 0..ord.length:
+    sum := self + keys[ord[i]]
+  return sum
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        self.assertEqual(cli("run", self.module, "run", "5"), "45")
+
+    def test_wave5_min_step_and_push_loop_index_update(self):
+        source = """io run (n: U32): U32 =>
+  let xs = @array.generate 8 (func i => i + n)
+  let total: U32 = 0
+  let left: U32 = 0
+  for 0..xs.length:
+    if left >= xs.length:
+      break
+    let right = left + min 3 (xs.length - left)
+    for k in left..right:
+      total := self + xs[k]
+    left := right
+  let picked: #[U32] = #[]
+  for i in 0..xs.length:
+    if (i & 1) == 0:
+      picked := self.push i
+  for j in 0..picked.length:
+    total := self + xs[picked[j]]
+  return total
+"""
+        self.assertIn("index_dynamic=0 ", self.compile(source))
+        self.assertEqual(cli("run", self.module, "run", "1"), "52")
+
+

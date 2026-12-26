@@ -7948,7 +7948,7 @@ fn streamSource(g: Generator&, f: Fn&, value: Val, loop_id: u32) -> u32, u32 {
     if tagOf(g, value.ty) == wasmty::Tag.array { return base, length; }
     let start = w(g, value, 2);
     let len = w(g, value, 3);
-    checkViewExtent(g, f, start, len, length, loop_id);
+    ensureViewExtent(g, f, w(g, value, 0), w(g, value, 1), start, len, length, loop_id);
     return emitOffsetAddress(g, f, base, start, 4), len;
 }
 
