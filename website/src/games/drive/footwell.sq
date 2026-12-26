@@ -1,0 +1,178 @@
+// Seated legs and driving shoes. Coordinates are relative to the centre
+// of the bucket seat. The transmission cover stays on the car centreline.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, corner, oriented, rod, stuff, weave } from "./shape"
+
+const axis = vec 1.0 0.0 0.0
+const up = vec 0.0 1.0 0.0
+const forward = vec 0.0 0.0 1.0
+const cloth = stuff 0x263244 0.78 0.0 shape.trousers 0.79
+const trim = stuff 0x1b1e27 0.69 0.0 shape.trousers 0.78
+const carpet = stuff 0x1a1b1e 0.88 0.0 shape.cloth 0.70
+const bolt = stuff 0x878787 0.31 0.80 shape.plain 0.72
+
+// Height, distance forward, section width and depth radii and the
+// rotation of the section as it turns over the knee. One continuous
+// surface from the lap to the cuff, including folds at the instep.
+const leg: #[(F32,F32,F32,F32,F32)] = #[
+  (0.482,-0.161,0.071,0.061,-0.05), (0.486,-0.115,0.081,0.078,-0.08),
+  (0.499,-0.049,0.085,0.083,-0.10), (0.507,0.019,0.084,0.081,-0.09),
+  (0.511,0.071,0.082,0.078,-0.09), (0.514,0.106,0.077,0.075,-0.09),
+  (0.518,0.133,0.078,0.076,-0.08), (0.521,0.168,0.072,0.073,-0.06),
+  (0.524,0.202,0.071,0.073,-0.05), (0.525,0.222,0.068,0.070,-0.02),
+  (0.525,0.233,0.071,0.070,0.03), (0.524,0.253,0.071,0.073,0.12),
+  (0.520,0.273,0.067,0.075,0.26), (0.514,0.291,0.065,0.073,0.41),
+  (0.504,0.309,0.063,0.069,0.54), (0.489,0.330,0.060,0.063,0.61),
+  (0.478,0.348,0.065,0.064,0.63), (0.462,0.370,0.064,0.066,0.64),
+  (0.441,0.399,0.063,0.067,0.64), (0.417,0.431,0.057,0.060,0.63),
+  (0.402,0.451,0.054,0.053,0.61), (0.391,0.467,0.054,0.052,0.61),
+  (0.386,0.475,0.048,0.048,0.59), (0.379,0.484,0.051,0.050,0.58),
+  (0.373,0.492,0.047,0.047,0.58), (0.368,0.499,0.044,0.045,0.58),
+  (0.357,0.515,0.041,0.042,0.59), (0.352,0.522,0.037,0.038,0.59),
+]
+
+func cut (i: U32) -> (angle: F32) -> (side: F32): Vec3 =>
+  let (h,z,w,d,rake) = leg[min (leg.length-1) i]
+  let (s,c) = sin_cos angle
+  let (sn,cs) = sin_cos rake
+  let wrinkle = 0.0014*cos (5.0*angle+z*70.0) + 0.0012*sin (3.0*angle+z*36.0)
+  let x = 0.088 + 0.009*smoothstep 0.0 0.27 z
+  let lift = c*(d+wrinkle)
+  return vec (side*(x+s*(w+wrinkle))) (h+lift*cs) (z+lift*sn)
+
+func trousers (out: own Shape) -> (side: F32): Shape =>
+  let first = out.count
+  let count = 21u32
+  for i in 0..leg.length:
+    let j = min (leg.length-1) (i+1)
+    for k in 0..count:
+      let a = U32.to_f32 k * 0.31415926 - 3.14159265
+      let p = cut i a side
+      let width = cut i (a+0.01) side - cut i (a-0.01) side
+      let along = cut j a side - cut (max 1 i - 1) a side
+      let n = (along.cross width)*side
+      let made = if i >= 25 then trim else cloth
+      out := corner self p n (a*0.159155+0.5) (U32.to_f32 i) made
+  return weave out first leg.length count (side > 0.0)
+
+// From heel to rolled toe. The lower edge follows the sole and the
+// upper wraps the ankle. solid.vert rocks each shoe about its heel.
+const shoe: #[(F32,F32,F32,F32)] = #[
+  (0.001,0.022,0.087,0.019), (0.005,0.011,0.106,0.030),
+  (0.012,0.004,0.123,0.037), (0.024,0.001,0.131,0.041),
+  (0.040,0.000,0.137,0.044), (0.063,0.000,0.136,0.047),
+  (0.084,0.001,0.134,0.048), (0.093,0.003,0.128,0.048),
+  (0.107,0.006,0.112,0.047), (0.126,0.005,0.093,0.046),
+  (0.150,0.002,0.080,0.048), (0.179,0.000,0.070,0.052),
+  (0.205,0.000,0.064,0.053), (0.222,0.001,0.060,0.051),
+  (0.239,0.003,0.055,0.045), (0.249,0.007,0.051,0.037),
+  (0.257,0.012,0.043,0.024), (0.261,0.019,0.036,0.011),
+]
+
+func last (i: U32) -> (a: F32) -> (side: F32): Vec3 =>
+  let (z,base,top,w) = shoe[min (shoe.length-1) i]
+  let (s,c) = sin_cos a
+  let height = 0.5 + 0.5 * c * (1.0 + 0.42*s*s)
+  let x = s*w*(1.0+0.32*c*c) - 0.013*side*smoothstep 0.167 0.26 z
+  return vec x (lerp base top height) z
+
+func boot (out: own Shape) -> (side: F32): Shape =>
+  let kind = if side < 0.0 then shape.right_boot else shape.left_boot
+  let leather = stuff 0x14141c 0.60 0.0 kind 0.75
+  let sole = stuff 0x0b0c11 0.88 0.0 kind 0.64
+  let panel = stuff 0xa22516 0.61 0.0 kind 0.85
+  let lace = stuff 0xe7d9be 0.78 0.0 kind 0.92
+  let first = out.count
+  for i in 0..shoe.length:
+    let j = min (shoe.length-1) (i+1)
+    for k in 0u32..17u32:
+      let a = U32.to_f32 k * 0.39269908
+      let p = last i a side
+      let width = last i (a+0.01) side - last i (a-0.01) side
+      let along = last j a side - last (max i 1 - 1) a side
+      let line = (k >= 3 and k <= 5) or (k >= 11 and k <= 13)
+      let made = if k >= 6 and k <= 10 then sole else if line and i >= 4 and i <= 11 then panel else leather
+      out := corner self p (along.cross width) (a*0.159155) (U32.to_f32 i) made
+  out := weave self first shoe.length 17 true
+  for i in #[0u32,shoe.length-1]:
+    let (z,base,top,_) = shoe[min (shoe.length-1) i]
+    let o = vec (if i == 0 then 0.0 else -0.013*side) ((base+top)*0.5) z
+    let pivot = out.count
+    out := corner self o (if i == 0 then forward*(-1.0) else forward) 0.0 0.0 leather
+    let start = first + i*17
+    for j in 0u32..16u32:
+      let k = start + j
+      out := if i == 0 then shape.triangle self pivot k (k+1) else shape.triangle self pivot (k+1) k
+  // The laces rise over the tongue. Sink both ends in a dark eyelet.
+  let metal = stuff 0x4b4441 0.36 0.72 kind 0.81
+  for i in 7u32..13u32:
+    for edge in #[-1.0,1.0]:
+      let a = last i (0.50*edge) side
+      let face = vec (0.57*edge) 0.64 0.52
+      out := rod self (a-face*0.003) (a+face*0.002) 0.005 0.0046 7 metal
+      if i < 12:
+        let b = last (i+1) (-0.50*edge) side
+        let lift = if edge > 0.0 then 0.007 else 0.003
+        let middle = ((last i 0.0 side + last (i+1) 0.0 side)*0.5)+up*lift
+        out := rod self a middle 0.0019 0.0021 6 lace
+        out := rod self middle b 0.0021 0.0019 6 lace
+  return out
+
+// A matching set of floor-hinged pedals. Local +y points towards
+// the shoe. Each pad and its pivoting lever turn as one piece.
+func pedal (out: own Shape) -> (id: F32) -> (x: F32): Shape =>
+  let face = stuff 0x4a4b4d 0.53 0.63 shape.pedal id
+  let anti_slip = stuff 0x111215 0.89 0.0 shape.pedal id
+  let throttle = id == 0.0
+  let w = if throttle then 0.024 else 0.036
+  let h = if throttle then 0.072 else 0.043
+  let centre = vec x (-0.007) 0.185
+  out := oriented self centre axis forward w h 0.005 0.009 0.0 3 face
+  out := rod self (vec x (-0.018) 0.0) (centre-up*0.012) 0.010 0.012 9 face
+  for k in 0u32..5u32:
+    let offset = h*(U32.to_f32 k - 2.0)*0.37
+    let a = centre + forward*offset + up*0.005
+    out := shape.block self a (w-0.005) 0.002 0.003 anti_slip
+  return out
+
+// A narrow carpeted tunnel between the inboard seat rails. The flat
+// under the handbrake rises into the front part of the console.
+const cover: #[(F32,F32,F32)] = #[
+  (-0.300,0.264,0.084), (-0.247,0.299,0.088), (-0.200,0.315,0.093),
+  (-0.161,0.322,0.099), (0.079,0.322,0.099), (0.120,0.336,0.096),
+  (0.158,0.369,0.090), (0.185,0.378,0.088), (0.400,0.378,0.088),
+  (0.453,0.366,0.083), (0.522,0.342,0.077), (0.622,0.321,0.074),
+  (0.637,0.260,0.070),
+]
+
+func tunnel (out: own Shape): Shape =>
+  let first = out.count
+  for i in 0..cover.length:
+    let (z,h,w) = cover[i]
+    let (za,ha,_) = cover[max 1 i - 1]
+    let (zb,hb,_) = cover[min (cover.length-1) (i+1)]
+    for j in 0u32..10u32:
+      let sign = if j < 5 then -1.0 else 1.0
+      let k = min j (9-j)
+      let (s,c) = sin_cos (U32.to_f32 (max k 1 - 1)*0.52359878)
+      let x = w - 0.016*(1.0-c)
+      let y = if k == 0 then 0.240 else h - 0.016*(1.0-s)
+      let n = vec (sign*c*(zb-za)) (s*(zb-za)) (s*(ha-hb))
+      out := corner self (vec (sign*x) y z) n x z carpet
+  out := weave self first cover.length 10 true
+  for sign in #[-1.0,1.0]:
+    let tap = vec (sign*0.063) 0.322 (-0.127)
+    out := rod self tap (tap+up*0.005) 0.008 0.008 6 bolt
+    out := rod self (tap+up*0.005) (tap+up*0.0055) 0.008 0.0 6 bolt
+  return out
+
+pub func build (out: own Shape): Shape =>
+  out := tunnel self
+  for side in #[-1.0,1.0]:
+    out := trousers self side
+    out := boot self side
+  out := pedal self 0.0 (-0.097)
+  out := pedal self 0.5 0.0
+  return pedal out 1.0 0.106

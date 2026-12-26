@@ -58,6 +58,7 @@ export function glassView(
     out[3 * i + 1] = scale * 1000 * (y * w - z * dot(ray, along));
     out[3 * i + 2] = scale * w;
   }
+  return -z;
 }
 
 // The four loaded hubs do not sit at equal heights above the road.
@@ -67,6 +68,9 @@ export const TREADS = 264;
 export const TYRE_FLOATS = 8;
 export const BLADES = TREADS + 6 * 4 * TYRE_FLOATS;
 export const GRIPS = BLADES + 6 * 4;
+export const GAZE = GRIPS + 6 * 4;
+export const PEDALS = GAZE + 6 * 4;
+export const SHOES = PEDALS + 6 * 4;
 export function roadNormal(
   poses: Float32Array,
   car: number,

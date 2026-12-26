@@ -1176,14 +1176,7 @@
    "An `own` parameter takes a value that nothing else holds: a fresh value, or a local that alone holds it and, inside a loop, was bound in the same iteration; pass values.copy of it otherwise"
   ]
  ],
- "n15_name_read_on_both_sides_of_an_early_return": [
-  [
-   "result_not_owned",
-   439,
-   444,
-   "Return a fresh value or a local that owns its contents. Take the input with `own` or copy the shared part. For an array of rows, `rows.copy` copies each row too."
-  ]
- ],
+ "n15_name_read_on_both_sides_of_an_early_return": [],
  "o01_push_lent_param": [
   [
    "aliased_update",

@@ -33,7 +33,7 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
     4 => if sign > 0.0 then 0.419 else 0.457
     5 => 0.407
     3 => 0.363
-    _ => 0.355
+    _ => if sign > 0.0 then 0.443 else 0.388
   let gap = end - car.wheelbase * 0.5 - car.radius - 0.091
   let until = if classic then min gap 0.32 else if coupe then gap else min gap 0.427
   return $Bar {
@@ -116,9 +116,10 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32): Shape =>
     out := sweep self bar sign 0.0 0.0 0.062 0.078 0.015 rubber
     out := sweep self bar sign 0.0 0.004 0.013 0.021 0.004 black
     return sweep out bar sign 0.0 0.008 0.0065 0.011 0.003 red
-  out := sweep self bar sign 0.0 0.0 0.064 0.079 0.018 rubber
-  out := sweep self bar sign 0.003 0.006 0.025 0.022 0.008 black
-  return sweep out bar sign 0.006 0.009 0.005 0.011 0.003 chrome
+  // A steel blade behind an inset rubber strip on the early E30.
+  out := sweep self bar sign 0.0 0.0 0.063 0.081 0.012 chrome
+  out := sweep self bar sign (-0.008) 0.003 0.045 0.023 0.007 black
+  return sweep out bar sign (-0.008) 0.006 0.031 0.017 0.005 rubber
 
 // Follow the pressings in both directions. Each door has its own rail
 // with rounded ends short of the shut lines. The GTIs carry a second,
@@ -149,9 +150,10 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
   if car.id == fleet.escort or car.id == fleet.trabant: return out
   let coupe = car.id == fleet.trueno
   let gti = car.id == fleet.peugeot or car.id == fleet.golf
+  let saloon = car.id == fleet.bmw
   let inside = car.wheelbase * 0.5 - car.radius - 0.057
   let centre = if coupe then 0.509 else if car.id == fleet.peugeot then 0.438 else 0.456
-  let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.012 else 0.014
+  let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.012 else if saloon then -0.006 else 0.014
   let left = 0.0 - inside
   let right = inside
   let h = hinge - 0.046
@@ -164,6 +166,8 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
       out := rail self car way a b r 0.012 centre lean rubber
       if gti:
         out := rail self car way a b 0.008 0.014 centre lean red
+      if saloon:
+        out := rail self car way a b 0.006 0.015 (centre + 0.012) lean chrome
       if coupe:
         out := rail self car way a b 0.013 0.007 (centre - 0.037) lean enamel
   return out

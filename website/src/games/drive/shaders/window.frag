@@ -57,6 +57,8 @@ void main() {
   vec3 horizontal = normalize(cross(up,facing));
   vec3 vertical = normalize(cross(facing,horizontal));
   bool side = abs(face_local.x) > 0.7;
+  bool inward = !gl_FrontFacing;
+  bool traced = inward && !side && face_local.z > 0.0;
   vec2 pane = vec2(side ? local.z : local.x, local.y / max(0.35,vertical.y));
   // A slight bow across the windows keeps the reflected crowns from
   // all moving at once as the car pitches and rolls.
@@ -74,7 +76,7 @@ void main() {
   }
   float bead = 0.0;
   float sparkle = near * 0.215 * rim;
-  if (near > 0.0) {
+  if (near > 0.0 && !traced) {
     // Surface tension pins small beads to the glass. The larger drops
     // creep down separate runs and leave a thin trailing edge.
     vec2 grid = pane * vec2(37.0,26.0);
@@ -94,11 +96,11 @@ void main() {
     n = normalize(n + bead * (horizontal * slope.x + vertical * slope.y));
     sparkle += bead * smoothstep(0.0,0.77,-slope.y) * 0.67;
   }
-  float nv = clamp(dot(n, -d), 0.0, 1.0);
+  float nv = clamp(abs(dot(n,d)), 0.0, 1.0);
   float fresnel = 0.062 + 0.938 * pow(1.0 - nv, 5.0);
   float drops = texture(clouds, skin * vec2(5.2, 1.3)).r * (1.0-0.74*clear) * (0.57+0.43*weather.x);
   vec3 reflection = textureLod(mirror, reflect(d,n), 0.28 + drops * 0.84 + bead * 0.65).rgb;
-  if (work_target.w > 0.5) {
+  if (!inward && work_target.w > 0.5) {
     vec3 ray = reflect(d,n);
     for(int i=0;i<2;i++) {
       vec3 to = work_lights[i].xyz-eye.xyz-at;
@@ -122,6 +124,12 @@ void main() {
        * min(1.0,0.059/px) * (1.0 - smoothstep(4.0, 9.0, far));
   }
   float alpha = mix(clamp(0.29 + fresnel + drops * 0.11 + bead * 0.48,0.18,0.94),1.0,seal);
+  if (inward) {
+    // Interior reflections are limited by the dark cabin. The front
+    // screen uses the actual wiped rain film in the final lens pass.
+    reflection *= traced ? 0.025 : 0.086;
+    alpha = mix(clamp(0.055+0.38*fresnel+bead*0.49+drops*0.037,0.0,0.77),1.0,seal);
+  }
   vec3 c = reflection * (fresnel / alpha) + vec3(0.004,0.011,0.016) + heater * vec3(0.058,0.032,0.016);
   c += sparkle * vec3(0.33,0.41,0.54);
   light = vec4(mix(c,vec3(0.006),seal), alpha * haze(d,far));

@@ -54,6 +54,13 @@ const clean: Scuff = $Scuff {low: 0.0, high: 0.0, height: 0.0, wear: 0.0}
 
 const fresh: Paint = $Paint {door: clean, nose: clean, tail: clean}
 
+// The driver turns ahead of a bend and lags behind a sudden movement
+// of the car. These three damped axes are visual, never steering inputs.
+pub type Axis is data = $Axis { angle: F32, velocity: F32 }
+pub type Gaze is data = $Gaze { yaw: Axis, pitch: Axis, roll: Axis }
+const centred: Axis = $Axis {angle: 0.0, velocity: 0.0}
+pub const forward: Gaze = $Gaze {yaw: centred, pitch: centred, roll: centred}
+
 pub type Car is data = $Car {
   chassis: Chassis,
   run: drift.Run, locked: F32, cooldown: F32, hit: Bool,
@@ -63,13 +70,13 @@ pub type Car is data = $Car {
   vx: F32, vy: F32, vz: F32,
   yawing: F32, pitching: F32, leaning: F32,
   a: Wheel, b: Wheel, c: Wheel, d: Wheel,
-  steer: F32, grip: rack.Grip, wiper: F32,
+  steer: F32, grip: rack.Grip, gaze: Gaze, wiper: F32,
   gas: F32,       // requested by the driver
   throttle: F32,  // actual opening after shifts, limiter and traction control
   brake: F32,
   gear: U32, previous: U32,
   // Seconds disconnected, and elapsed time for the hand on the lever.
-  shift: F32, changing: F32, hand: F32,
+  shift: F32, changing: F32, hand: rack.Linkage, feet: rack.Feet,
   revs: F32,
   spot: circuit.Spot,
   // How far it has gone since the start line, and how hard it last hit something.
@@ -99,8 +106,8 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     vx: 0.0, vy: 0.0, vz: 0.0,
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
     a: still, b: still, c: still, d: still,
-    steer: 0.0, grip: rack.resting, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0,
-    gear: 1, previous: 1, shift: 0.0, changing: 1.0, hand: 0.0, revs: fleet.idle chassis,
+    steer: 0.0, grip: rack.resting, gaze: forward, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0,
+    gear: 1, previous: 1, shift: 0.0, changing: 1.0, hand: rack.idle, feet: rack.waiting, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
     soil_left: 0.02, soil_right: 0.02, rub: free, paint_left: fresh, paint_right: fresh,
     lane: left, nerve,
@@ -113,6 +120,40 @@ pub func angle (car: Car): F32 =>
   let (sy, cy) = sin_cos car.yaw
   let along = car.vx * sy + car.vz * cy
   return math.atan2_f32 (car.vz * sy - car.vx * cy) along
+
+func track (axis: Axis) -> (target: F32) -> (rate: F32) -> (dt: F32): Axis =>
+  // Critically damped response over the complete physics step. Carry
+  // angular velocity through quick changes of direction on the gravel.
+  let distance = axis.angle - target
+  let change = (axis.velocity + rate*distance)*dt
+  let decay = fade rate dt
+  return $Axis {
+    angle: target + (distance+change)*decay,
+    velocity: (axis.velocity-rate*change)*decay,
+  }
+
+// Follow the road about a second ahead. The car can face well inside
+// the turn during a slide. Blend the sightline with travel over ground,
+// so catching a slide doesn't snap the driver's head to the other side.
+pub func watch (road: circuit.Circuit) -> (car: Car) -> (dt: F32): Gaze =>
+  let speed = car.speed
+  let range = clamp 7.0 34.0 (speed*1.03)
+  let point = circuit.place road (car.spot.along+range) (car.spot.left*0.68)
+  let (s,c) = sin_cos car.yaw
+  let x = point.x - car.x
+  let z = point.z - car.z
+  let bend = math.atan2_f32 (x*c-z*s) (max 1.0 (x*s+z*c))
+  let travel = math.atan2_f32 (car.vx*c-car.vz*s) (max 2.0 (car.vx*s+car.vz*c))
+  let moving = smoothstep 1.8 7.0 speed
+  let turn = lerp (car.steer*0.45) (lerp bend travel 0.38) moving
+  let rise = ((point.y-car.y)/range - car.pitch)*moving
+  let pitch = clamp (-0.12) 0.12 (rise*0.47+car.push_long*0.0062)
+  let roll = clamp (-0.11) 0.11 (car.push_side*0.0045-car.lean*0.5)
+  return $Gaze {
+    yaw: track car.gaze.yaw (clamp (-0.54) 0.54 turn) 16.0 dt,
+    pitch: track car.gaze.pitch pitch 21.0 dt,
+    roll: track car.gaze.roll roll 17.0 dt,
+  }
 
 pub func measured (road: circuit.Circuit) -> (car: Car): drift.Sample =>
   let forward = car.vx * circuit.between road road.ahead_x car.spot + car.vz * circuit.between road road.ahead_z car.spot
@@ -373,6 +414,10 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   let blip = if car.gear < car.previous then 0.92 * smoothstep 25.0 365.0 (synced - car.revs) else 0.0
   let gas = if car.revs >= setup.limit then 0.0 else if car.shift > 0.0 then blip else pedal * calm * bite
   let stop = if backwards then 0.0 else hands.brake * mass * gravity * radius * 1.20
+  if not neutral:
+    let open = car.shift > 0.0 or (hands.lock and not fwd)
+    let press = if car.shift > 0.0 then gas else pedal
+    car.feet := rack.press self press (if backwards then 0.0 else hands.brake) open dt
   let nose = $Axle {
     a, b, radius, u, delta: car.yawing * track, side: s + car.yawing * front,
     inner: steering car.steer track setup.wheelbase,
@@ -686,17 +731,19 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
   now.rub.work := 0.0
   now.rub.peak := 0.0
   now.gas := hands.gas
-  now.brake := if hands.lock then max hands.brake 0.6 else hands.brake
+  now.brake := hands.brake
   for _ in 0..steps:
     now.steer := self + clamp (-3.2 * dt) (3.2 * dt) (hands.steer - self)
     now.grip := rack.turn self now.steer dt
     now := moment road self hands dt neutral
     now.spot := circuit.locate_near road self.index now.x now.z
     now := fenced road self
+  now.gaze := watch road now seconds
   now := gearbox self hands seconds
   // Meet the linkage after 102 ms (see travel in common.glsl).
   // Leave the hand on the lever across consecutive downshifts.
-  now.hand := clamp 0.0 1.0 (self + seconds * (if now.changing < 0.217 then 9.81 else -4.15))
+  for _ in 0..steps:
+    now.hand := rack.operate self (now.changing < 0.217) (now.locked > 0.0) dt
   now.gone := self + travelled road before now.spot.along
   let metres = now.speed * seconds
   now.soil_left := coat car.soil_left now.a now.c metres
@@ -731,6 +778,7 @@ pub func stage (road: circuit.Circuit) -> (car: Car) -> (pedal: F32) -> (assiste
   ready.revs := rpm
   ready.gas := gas
   ready.throttle := gas
+  ready.feet := rack.press self pedal 0.0 true seconds
   return ready
 
 // --- Drivers ---
@@ -793,6 +841,11 @@ pub func pace (setup: Chassis): F32 =>
     return if id == fleet.trueno then 0.936 else 0.926 - 0.002 * U32.to_f32 (id - 1)
   return if id == fleet.trueno then 0.975 else 0.891 - 0.014 * U32.to_f32 (id - 1)
 
+// Opponents anticipate deceleration when the car in front is
+// sliding under the handbrake. Keep that estimate separate from
+// service brake travel, which drives the pedal and the stop lamps.
+func slowing (car: Car): F32 => if car.locked > 0.0 then max car.brake 0.6 else car.brake
+
 // Make every decision from the same snapshot of the field.
 pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: Car) -> (dt: F32): Car =>
   let hands = judge road car
@@ -829,7 +882,7 @@ pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: C
         let clear = 0.5 * (car.chassis.length + other.chassis.length) + 1.2
         let fast = max 0.0 (closing - 2.0)
         let margin = gap - clear - 0.09 * fast * fast
-        let follow = clamp (-1.0) 1.0 (0.36 + margin * 0.48 - closing * 0.58 - other.brake * 0.58)
+        let follow = clamp (-1.0) 1.0 (0.36 + margin * 0.48 - closing * 0.58 - slowing other * 0.58)
         let free = smoothstep 1.68 2.08 (abs beside)
         let pedal = hands.gas - hands.brake
         let allowed = lerp (min pedal follow) pedal free
@@ -837,7 +890,7 @@ pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: C
         hands.brake := max 0.0 (0.0 - allowed)
   // Open the throttle smoothly after a pass. A driver can get off
   // the gas and onto the brakes more quickly when traffic slows.
-  let pedal = if car.gas > 0.0 then car.gas else 0.0 - car.brake
+  let pedal = if car.gas > 0.0 then car.gas else 0.0 - slowing car
   let change = hands.gas - hands.brake - pedal
   let next = pedal + clamp (-13.25 * dt) (8.0 * dt) change
   hands.gas := max 0.0 next

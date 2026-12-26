@@ -10,6 +10,9 @@ layout(location = 5) in vec4 stand;
 uniform float captureAngle;
 #endif
 uniform vec4 condition;
+uniform vec4 gaze;
+uniform bool wheelCentre;
+uniform bool inPanel;
 uniform vec4 grips;
 uniform vec4 gears;
 uniform vec4 sweep; // current and previous blade angle, phase, distance
@@ -62,6 +65,37 @@ vec3 gust(vec3 p, uint kind, vec2 joint, float t) {
 }
 
 #ifdef CAR
+uniform vec2 shoes; // left clutch travel and movement across to the brake
+
+// Work in the hinged pedal frame, with the driving shoe resting flat
+// against the pad. Lift the toe clear while crossing between pedals.
+void footwell(inout vec3 p, inout vec3 n, uvec2 part) {
+  float across = shoes.y;
+  // The 601 has a shallow pedal box behind its front wheelhouses.
+  float setback = badge.w == 6.0 ? 0.061 : 0.0;
+  if (part.x == 35u) {
+    // Let the lower trouser leg follow the ankle from the knee down.
+    float ankle = smoothstep(0.255,0.493,p.z);
+    if (p.x < 0.0) p.x += 0.097 * across * ankle;
+    p.z -= setback * ankle;
+    return;
+  }
+  bool lever = part.x == 38u;
+  bool left = lever ? part.y == 255u : part.x == 36u;
+  bool brake = lever ? part.y == 128u : across > 0.5;
+  float press = left ? shoes.x : (brake ? pedals.w : pedals.z);
+  float sweep = left ? 0.38 : lever ? (brake ? 0.22 : 0.30) : mix(0.30,0.22,across);
+  float pitch = 1.075 - sweep * press;
+  if (!lever) {
+    p.x += left ? 0.106 : mix(-0.097,0.0,across);
+    if (!left) pitch += 0.50 * across * (1.0-across);
+  }
+  mat2 hinge = rotation(-pitch);
+  p.yz = hinge * p.yz + vec2(0.2544,0.545-setback);
+  if (part.x == 37u) p.y += 0.004*across*(1.0-across);
+  n.yz = hinge * n.yz;
+}
+
 uniform vec4 casing;      // free radius, tyre section, mud and surface water
 uniform vec4 flex;        // now and previous: vertical sag, lateral shear
 uniform vec3 pavement[2]; // normals to the contact plane, in world space
@@ -193,65 +227,83 @@ void main() {
   // finely sampled valley floor within the camera's immediate reach.
   if (trait.z == 1u && spot.x < 0.0)
     p.y -= 90.0 * (1.0 - smoothstep(92.0,170.0,distance(eye.xz,p.xz)));
-  #ifdef CAR
+  #if defined(CAR) && !defined(BONNET)
+  if (inPanel) {
+    if (!mount_panel(p,n,badge.w == 6.0)) {
+      gl_Position = vec4(2.0,2.0,2.0,1.0);
+      return;
+    }
+    float side = badge.w == 86.0 ? -1.0 : 1.0;
+    // The cockpit hub is 68 mm off the eye, at (-265,532) in yz.
+    // Register the whole unit to the same point on the column.
+    p = vec3(side*(p.x+249.0),1107.0+p.y,p.z-182.0)*0.001;
+    n.x *= side;
+  }
+  if (trait.z >= 35u && trait.z <= 38u) footwell(p,n,trait.zw);
+  if (trait.z >= 31u && trait.z < 40u)
+    p.x += badge.w == 86.0 ? -0.317 : 0.317;
   // Look into the bend. The neck yields slightly to cornering loads.
   if (trait.z == 18u || trait.z == 19u || trait.z == 22u) {
-    vec2 pivot = vec2(badge.w == 86.0 ? -0.317 : 0.317, -0.096);
-    float glance = -clamp(condition.x * 0.92, -0.28, 0.28);
-    mat2 turn = mat2(cos(glance),sin(glance),-sin(glance),cos(glance));
-    p.xz = pivot + turn * (p.xz - pivot);
-    p.x -= clamp(condition.w * 0.0025, -0.021, 0.021);
-    n.xz = turn * n.xz;
+    vec3 centre = vec3(badge.w == 86.0 ? -0.317 : 0.317,1.114,-0.096);
+    mat2 glance = rotation(-gaze.x);
+    mat2 lean = rotation(gaze.z);
+    mat2 pitch = rotation(-gaze.y);
+    p.yz = pitch*(p.yz+vec2(0.112,0))-vec2(0.112,0);
+    n.yz = pitch*n.yz;
+    p.xz = glance*p.xz;
+    n.xz = glance*n.xz;
+    p.xy = lean*(p.xy+vec2(0,0.112))-vec2(0,0.112);
+    n.xy = lean*n.xy;
+    p += centre;
+    p.x -= clamp(condition.w * 0.0014,-0.015,0.015);
+    p.z -= clamp(gaze.w * 0.002,-0.024,0.024);
   }
-  // The exterior rig looks forward along +z. The selector and the
-  // reaching hand share the same gate as the close-up in cabin.vert.
-  if (trait.z == 20u || trait.z == 23u || trait.z == 24u) {
-    vec3 hub = vec3(badge.w == 86.0 ? -0.317 : 0.317, 0.842, 0.313);
+  // The cabin frame looks along +z with +x to the driver's right.
+  // Reflect x once at the wheel, including the selector on the 601.
+  if (wheelCentre || trait.z >= 40u || trait.z == 23u || trait.z == 24u) {
+    float seat = badge.w == 86.0 ? 1.0 : -1.0;
+    vec3 hub = vec3(-0.317*seat,0.842,0.350);
     bool columnShift = badge.w == 6.0;
+    mat2 rake = rotation(0.26);
+    mat2 turn = rotation(rack(condition.x));
     vec2 lever = travel(gears.xyz,columnShift);
-    float side = -sign(hub.x);
-    vec3 joint = vec3(0.0,0.398,0.285);
-    vec3 knob = joint + vec3(-lever.x*0.001,0.247,lever.y*0.001);
-    if (columnShift) {
-      joint = hub + vec3(-0.236,-0.012,lever.x*0.001);
-      knob = joint + vec3(-cos(lever.y),sin(lever.y),0.0)*0.091;
-    }
-    if (trait.z == 24u) {
-      if (columnShift) {
-        float c = cos(lever.y), s = sin(lever.y);
-        mat2 tilt = mat2(c,-s,s,c);
-        p.xy = tilt*p.xy;
-        n.xy = tilt*n.xy;
-      } else {
-        p.xz += (knob.xz-joint.xz)*(p.y/0.247);
-      }
+    if (trait.z == 24u && !columnShift) {
+      vec3 joint = vec3(0.0,0.398,0.285);
+      vec3 handle = floor_knob(-seat,lever);
+      vec3 knob = hub + vec3(-handle.x,rake*handle.yz)*0.001;
+      move_stick(p,n,knob-joint,0.247,trait.w);
       p += joint;
     } else {
-      vec3 q = p-hub;
-      Reach reach = reach_for(trait.z == 20u && q.x*side > 0.0 ? gears.w : 0.0,columnShift);
-      float take = reach.across;
-      float weight = float(trait.w)/255.0;
-      float wheel = rack(condition.x);
-      Hold hold = hand_angle(grips,-sign(q.x));
-      float angle = -(trait.z == 20u ? hold.angle : wheel) * weight * (1.0-take);
-      if (trait.z == 20u)
-        p.z -= 0.007*hold.feed*weight*(1.0-reach.spread)*(1.0-take);
-      mat2 turn = mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
-      vec3 slope = vec3(0,0.976,0.218);
-      vec2 delta = vec2(q.x,dot(slope,q));
-      vec2 shift = turn * delta - delta;
-      p += vec3(shift.x,0,0) + slope*shift.y;
-      n.xy = turn*n.xy;
-      if (weight > 0.0 && (reach.spread > 0.0 || take > 0.0)) {
-        vec3 palm = vec3(0.17*side,0.051,-0.008);
-        vec2 at = vec2(palm.x,dot(slope,palm));
-        vec2 rot = turn*at - at;
-        vec3 from = palm + vec3(rot.x,0,0) + slope*rot.y;
-        vec3 offset = (knob-hub-from) * vec3(take,take,reach.forward);
-        vec2 lift = turn*vec2(side*0.008,0.00291)*reach.spread*reach.spread*(1.0-take);
-        offset += vec3(side*0.288*take*(1.0-take)+lift.x,lift.y,-reach.lift*0.001);
-        p += weight*offset;
+      if (trait.z >= 40u) {
+        if (trait.z == 49u) parking_lever(p,n,seat,trait.w == 255u);
+        else steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever);
+        p *= 0.001;
+        p.x = -p.x;
+        n.x = -n.x;
+      } else if (trait.z == 24u) {
+        p.x = -p.x;
+        n.x = -n.x;
+        mat2 tilt = rotation(-lever.y);
+        p.xy = tilt*p.xy;
+        n.xy = tilt*n.xy;
+        p += vec3(-0.236,-0.012,lever.x*0.001);
+      } else {
+        if (wheelCentre) {
+          // Reuse the cockpit spokes and horn boss, omitting only
+          // the small SDF letters facing away from the glass.
+          if (trait.z == 7u) {
+            gl_Position = vec4(2.0,2.0,2.0,1.0);
+            return;
+          }
+          p *= vec3(-0.001,0.001,0.001);
+          n.x = -n.x;
+        }
+        p.xy = transpose(turn)*p.xy;
+        n.xy = transpose(turn)*n.xy;
       }
+      p.yz = rake*p.yz;
+      n.yz = rake*n.yz;
+      p += hub;
     }
   }
   if (trait.z == 8u && trait.w == 255u) {
@@ -259,7 +311,10 @@ void main() {
     vec3 last = loaded_tyre(p, transpose(mat3(model_before))*pavement[1], flex.yw, last_n);
     old = (model_before * vec4(last,1.0)).xyz;
     p = loaded_tyre(p, transpose(mat3(model))*pavement[0], flex.xz, n);
-  } else if (trait.z == 25u) {
+  } else
+  #endif
+  #ifdef CAR
+  if (trait.z == 25u) {
     bool rear = trait.w == 128u;
     vec4 pane = rear ? hatch : windscreen;
     vec3 x = vec3(rear || badge.w==86.0 ? -1.0 : 1.0,0,0);
@@ -295,6 +350,16 @@ void main() {
   skin = spot;
   colour = vec4(tint.rgb * tint.rgb, seed);
   made = trait;
+  #if defined(CAR) && !defined(BONNET)
+  if (inPanel) {
+    made.z = 50u + trait.z;
+    if (badge.w != 86.0) skin.x = 1.0-skin.x;
+  }
+  if (wheelCentre) {
+    made.zw = uvec2(23u,230u);
+    local *= 0.001;
+  }
+  #endif
   #ifdef FAR
   made.w = (stand.w < 0.0 ? 1u : 0u) + (fract(seed*5.53) < 0.5 ? 2u : 0u);
   #endif

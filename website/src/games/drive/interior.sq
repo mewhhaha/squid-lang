@@ -1,0 +1,218 @@
+// The upholstered dash is fitted to the bottom seal of each windscreen.
+// x within a cross section is positive towards the driver's door.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as coach from "./coach"
+import * as sideglass from "./sideglass"
+import * as shape from "./shape"
+import * as fleet from "./fleet"
+import { Chassis } from "./fleet"
+import { Shape, Stuff, block, corner, oriented, rod, stuff, weave } from "./shape"
+
+const up = vec 0.0 1.0 0.0
+const back = vec 0.0 0.0 (-1.0)
+const right = vec 1.0 0.0 0.0
+const vinyl = stuff 0x27272c 0.72 0.0 shape.cloth 0.79
+const shadow = stuff 0x09090c 0.74 0.0 shape.plain 0.45
+const graphite = stuff 0x242429 0.47 0.0 shape.plain 0.74
+const satin = stuff 0x878888 0.34 0.88 shape.plain 0.76
+const pad = stuff 0x1b1b1d 0.76 0.0 shape.cloth 0.78
+
+// Scuttle, brow, rolled lip, clock panel, belt and knee pad. The brow
+// projects towards the wheel to shade the clock glass and the shift LEDs.
+const section = 19u32
+func profile (x: F32) -> (low: Vec3) -> (i: U32): Vec3 =>
+  let raise = 1.0 - smoothstep 0.140 0.209 (abs (x - 0.337))
+  let h = 0.836 + 0.151 * raise
+  let z = 0.493 - 0.046 * raise
+  let sill = low.y - 0.012
+  let nose = low.z - 0.017
+  let (height,depth) = case i of
+    0 => (sill-0.037,low.z+0.006)
+    1 => (sill,nose)
+    2 => (lerp sill h 0.30,lerp nose 0.549 0.38)
+    3 => (lerp sill h 0.66,lerp nose 0.549 0.76)
+    4 => (h-0.008,0.559)
+    5 => (h,0.535)
+    6 => (h,z+0.018)
+    7 => (h-0.003,z+0.007)
+    8 => (h-0.011,z)
+    9 => (h-0.019,z+0.003)
+    10 => (h-0.025,z+0.013)
+    11 => (h-0.028,0.544)
+    12 => (0.759,0.544)
+    13 => (0.746,0.538)
+    14 => (0.728,0.545)
+    15 => (0.610,0.553)
+    16 => (0.584,0.560)
+    17 => (0.565,0.581)
+    _ => (0.547,max 0.735 nose)
+  return vec x height depth
+
+func shell (out: own Shape) -> (low: Vec3) -> (half: F32) -> (side: F32): Shape =>
+  let first = out.count
+  let count = 97u32
+  for i in 0..count:
+    let x = half * (U32.to_f32 i / 48.0 - 1.0)
+    for k in 0..section:
+      let p = profile x low k
+      let tx = profile (x+0.001) low k - profile (x-0.001) low k
+      let ty = profile x low (min (section-1) (k+1)) - profile x low (max 1 k - 1)
+      let n = tx.cross ty
+      let finish = if k < 10 then vinyl else if k < 13 then shadow else pad
+      out := corner self (vec (side*p.x) p.y p.z) (vec (side*n.x) n.y n.z) x p.y finish
+  out := weave self first count section (side > 0.0)
+  return out
+
+func panel (out: own Shape) -> (p: Vec3) -> (w: F32) -> (h: F32) -> (d: F32) -> (r: F32) -> (made: Stuff): Shape =>
+  return oriented out p right up w h d r 0.0 3 made
+
+// Louvres have a rolled frame, dark return, adjustable vanes and tab.
+func vent (out: own Shape) -> (x: F32) -> (w: F32): Shape =>
+  let centre = vec x 0.773 0.527
+  out := panel self centre w 0.040 0.020 0.007 graphite
+  out := panel self (centre+back*0.020) (w-0.005) 0.035 0.002 0.005 shadow
+  for i in 0u32..6u32:
+    let p = centre + up*(U32.to_f32 i*0.011-0.0275) + back*0.023
+    out := shape.box self p (right*(w-0.008)) (vec 0.0 0.001 (-0.0005)) (vec 0.0 0.0015 0.003) graphite
+  out := panel self (centre+back*0.029) 0.013 0.004 0.005 0.002 graphite
+  return block out (centre+back*0.034) 0.009 0.0008 0.0006 satin
+
+// Centre stack between the seats. The two metal braces pick up the
+// outboard edges of the angled trip unit. Move them with the driver.
+func console (out: own Shape) -> (side: F32): Shape =>
+  let frame = stuff 0x333237 0.43 0.10 shape.plain 0.72
+  let orange = stuff 0xdc4b1b 0.32 0.0 shape.plain 0.88
+  let key = stuff 0x121417 0.55 0.0 shape.plain 0.52
+  let centre = vec (-0.012*side) 0.572 0.553
+  out := panel self centre 0.146 0.191 0.055 0.017 pad
+  out := panel self (centre+back*0.054) 0.138 0.180 0.006 0.009 graphite
+  for k in #[-1.0,1.0]:
+    let post = vec ((0.0-0.11+0.106*k)*side) 0.788 (0.532+0.022*k)
+    out := block self post 0.013 0.082 0.027 frame
+    out := rod self (post+back*0.026) (post+back*0.029) 0.006 0.005 6 satin
+  let bank = centre + up*0.117 + back*0.061
+  out := panel self bank 0.117 0.039 0.008 0.004 key
+  // Heater sliders, detents and the two ribbed knobs.
+  for i in 0u32..3u32:
+    let f = U32.to_f32 i - 1.0
+    let row = bank + up*(0.017*f) + back*0.008
+    out := block self row 0.063 0.002 0.001 frame
+    out := block self (row+right*(0.036*f)+back*0.005) 0.008 0.005 0.005 satin
+  for sign in #[-1.0,1.0]:
+    let a = bank + right*(0.09*sign) + back*0.008
+    out := rod self a (a+back*0.005) 0.024 0.024 16 satin
+    out := rod self (a+back*0.005) (a+back*0.019) 0.024 0.021 16 frame
+    out := rod self (a+back*0.019) (a+back*0.020) 0.021 0.0 16 key
+    out := block self (a+up*0.014+back*0.020) 0.001 0.004 0.001 orange
+  let switches = centre + up*0.044 + back*0.062
+  out := panel self switches 0.116 0.023 0.005 0.006 shadow
+  for i in 0u32..5u32:
+    let at = switches + right*((U32.to_f32 i-2.0)*0.043) + back*0.010
+    out := panel self at 0.018 0.018 0.009 0.003 (if i==2 then orange else frame)
+    out := block self (at+up*0.010+back*0.009) 0.006 0.001 0.001 satin
+  let cubby = centre + up*(-0.059) + back*0.061
+  out := panel self cubby 0.122 0.056 0.005 0.007 shadow
+  return panel out (cubby-up*0.052+back*0.014) 0.124 0.009 0.019 0.006 frame
+
+pub func side_wall (car: Chassis): F32 =>
+  return car.width*0.5 - (if car.id == fleet.trabant then 0.072 else 0.088)
+
+pub func fascia (out: own Shape) -> (car: Chassis) -> (low: Vec3): Shape =>
+  let half = side_wall car + 0.001
+  let side = 0.0 - fleet.seat car.id
+  out := shell self low half side
+  let centre = vec 0.0 0.732 0.536
+  out := block self centre half 0.006 0.010 graphite
+  out := block self (centre+back*0.011) half 0.0015 0.001 satin
+  let pocket = vec (side*(-0.445)) 0.655 0.545
+  out := panel self pocket 0.188 0.063 0.011 0.009 shadow
+  out := panel self (pocket+back*0.005) 0.184 0.060 0.013 0.007 vinyl
+  let lock = pocket+back*0.021+up*0.036
+  out := panel self lock 0.034 0.012 0.006 0.004 graphite
+  out := block self (lock+back*0.006) 0.026 0.003 0.002 satin
+  out := vent self (side*0.583) 0.052
+  out := vent self (side*(-0.548)) 0.072
+  out := vent self (side*(-0.396)) 0.072
+  return console out side
+
+// From the arch liners to the rubber under the side glass. The top rolls
+// over into the seal and rises slightly towards the back of the door.
+func lining (out: own Shape) -> (p: coach.Profile) -> (way: F32) -> (inner: F32) -> (brow: F32) -> (span: F32): Shape =>
+  let roll = #[
+    (0.000,0.066), (0.000,0.058), (-0.008,0.052),
+    (-0.011,0.043), (-0.011,0.022), (-0.008,0.015),
+    (-0.002,0.011), (0.006,0.008), (0.010,0.008),
+  ]
+  let first = out.count
+  let rise = (p.tail-p.waist)/(p.sill_z-p.hatch_z)
+  for z in #[p.hatch_z,p.sill_z]:
+    let belt = p.waist + (p.sill_z-z)*rise
+    out := corner self (vec (way*inner) brow z) (vec (0.0-way) 0.0 0.0) z brow pad
+    for i in 0..roll.length:
+      let (x,d) = roll[i]
+      let (a,b) = roll[max 1 i - 1]
+      let (c,e) = roll[min (roll.length-1) (i+1)]
+      let n = vec (way*(e-b)) (c-a) ((c-a)*rise)
+      out := corner self (vec (way*(inner+x)) (belt-d) z) n z (belt-d) (if i==0 then pad else vinyl)
+  out := weave self first 2 (roll.length+1) (way > 0.0)
+  let a = vec (way*inner) 0.213 (0.0 - span * way)
+  let b = vec a.x a.y (span * way)
+  out := shape.quad self a b (vec b.x brow b.z) (vec a.x brow a.z) pad
+  return out
+
+func winder (out: own Shape) -> (p: Vec3) -> (axis: Vec3): Shape =>
+  let end = p+axis*0.022
+  let tip = end+back*0.069-up*0.055
+  out := rod self p (end-axis*0.009) 0.033 0.030 12 shadow
+  out := rod self (end-axis*0.009) (end-axis*0.006) 0.030 0.016 12 graphite
+  out := rod self (end-axis*0.006) end 0.015 0.013 12 satin
+  let grip = (tip-end).normalized
+  out := oriented self ((end+tip)*0.5) grip (axis.cross grip) 0.055 0.011 0.005 0.010 0.0 4 satin
+  out := rod self end (end+axis*0.007) 0.012 0.010 10 graphite
+  out := rod self (end+axis*0.007) (end+axis*0.008) 0.010 0.0 10 graphite
+  out := rod self (tip+axis*0.004) (tip+axis*0.017) 0.009 0.011 12 shadow
+  out := rod self (tip+axis*0.017) (tip+axis*0.038) 0.015 0.016 12 graphite
+  return rod out (tip+axis*0.038) (tip+axis*0.040) 0.016 0.0 12 graphite
+
+// Keep the shallow cloth insert behind the arm at full steering lock.
+// The pull is an open bridge with room to wrap four fingers around it.
+pub func door (out: own Shape) -> (car: Chassis) -> (p: coach.Profile) -> (way: F32) -> (brow: F32) -> (span: F32): Shape =>
+  let tiny = car.id == fleet.trabant
+  let inner = side_wall car
+  out := lining self p way inner brow span
+  let from = (sideglass.cut car.id).foot + 0.043
+  let to = min (p.sill_z-0.158) 0.551
+  let mid = 0.5*(to+from)
+  let width = 0.5*(to-from)
+  let centre = vec (way*inner) 0.487 mid
+  let x = vec (0.0-way) 0.0 0.0
+  let z = vec 0.0 0.0 way
+  let checked = stuff (if tiny then 0x494740 else 0x35373c) 0.87 0.0 shape.cloth 0.88
+  out := oriented self centre z up width 0.202 0.002 0.029 0.0 4 shadow
+  out := oriented self (centre+x*0.001) z up (width-0.006) 0.196 0.003 0.027 0.0 4 vinyl
+  out := oriented self (centre+x*0.001+up*0.073) z up (width-0.017) 0.108 0.005 0.016 0.0 4 checked
+  let rim = centre+up*0.191+x*0.005
+  out := block self rim 0.001 0.0014 (width-0.028) (if tiny or car.id == fleet.escort then satin else graphite)
+  let latch = vec (way*inner) 0.612 0.316
+  out := oriented self (latch+x*0.009) z up 0.098 0.033 0.009 0.012 0.0 4 graphite
+  out := oriented self (latch+x*0.014) z up 0.088 0.025 0.006 0.008 0.0 3 shadow
+  out := oriented self (latch+x*0.023-back*0.020) z up 0.052 0.011 0.006 0.006 0.0 3 satin
+  out := block self (latch+x*0.023+back*0.061) 0.004 0.015 0.008 graphite
+  out := block self (latch+x*0.028+back*0.061) 0.001 0.009 0.002 (stuff 0xd94417 0.55 0.0 shape.plain 0.8)
+  let pull = vec (way*inner) 0.509 0.009
+  for k in #[-1.0,1.0]:
+    let post = pull + back*(k*0.164)
+    out := oriented self (post+x*0.029) z up 0.041 0.036 0.029 0.022 0.0 4 graphite
+    out := rod self (post+x*0.057) (post+x*0.059) 0.005 0.0 8 satin
+  out := oriented self (pull+x*0.061) z up 0.189 0.020 0.016 0.017 0.0 4 pad
+  out := oriented self (pull+x*0.061+up*0.016) z up 0.188 0.008 0.017 0.008 0.0 4 vinyl
+  let regulator = vec (way*inner) 0.492 0.384
+  if tiny or car.id == fleet.escort or car.id == fleet.golf:
+    return winder out (regulator+x*0.006) x
+  out := oriented self (regulator+x*0.012) z up 0.064 0.024 0.012 0.008 0.0 3 shadow
+  for k in #[-1.0,1.0]:
+    let key = regulator+back*(k*0.026)+x*0.025
+    out := oriented self key z up 0.023 0.018 0.007 0.004 0.0 3 graphite
+    out := block self (key+x*0.008) 0.001 0.008 0.001 satin
+  return out

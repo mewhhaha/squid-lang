@@ -256,6 +256,8 @@ struct CheckedPool {
     ty: Ty = 0,
     slot: u32 = 0,
     generation: u32 = 0,
+    base: u32 = 0xffffffff,
+    length: u32 = 0xffffffff,
     depth: u32 = 0,
 }
 struct ProvenView {
@@ -456,6 +458,7 @@ struct Fn {
     // Uniquely-owned local/own-param array/container bindings eligible for in-place spark reuse.
     unique_owned: intmap::Map = intmap::Map {},
     loop_depth: u32 = 0,
+    promote_tail_return_depth: u32 = 0,
     indirect_bound_binding: u32 = 0,
     indirect_bound_len: u32 = 0,
     owned_uses_computed: bool = false,
@@ -1358,6 +1361,15 @@ fn findCheckedPool(f: const Fn&, unit: u32, binding: u32, ty: Ty) -> i64 {
     }
     return -1;
 }
+fn findCheckedPoolByHandle(f: const Fn&, slot: u32, generation: u32) -> i64 {
+    var i = f.checked_pools_len;
+    while i > 0 {
+        i -= 1;
+        let e = f.checked_pools[i];
+        if e.slot == slot && e.generation == generation { return i; }
+    }
+    return -1;
+}
 fn recordCheckedPool(f: Fn&, unit: u32, binding: u32, ty: Ty, slot: u32, generation: u32) {
     if findCheckedPool(f, unit, binding, ty) >= 0 || f.checked_pools_len >= 32 { return; }
     f.checked_pools[f.checked_pools_len] = CheckedPool { unit: unit, binding: binding, ty: ty, slot: slot, generation: generation, depth: f.depth };
@@ -1377,26 +1389,29 @@ fn recordProvenView(f: Fn&, slot: u32, generation: u32, start: u32, length: u32)
     f.proven_views[f.proven_views_len] = ProvenView { slot: slot, generation: generation, start: start, length: length, depth: f.depth };
     f.proven_views_len += 1;
 }
+fn promoteCheckedFactsTo(f: Fn&, min_depth: u32, to_depth: u32) {
+    if min_depth == 0 { return; }
+    for i in 0..f.checked_arrays_len { if f.checked_arrays[i].depth >= min_depth { f.checked_arrays[i].depth = to_depth; } }
+    for i in 0..f.checked_grows_len { if f.checked_grows[i].depth >= min_depth { f.checked_grows[i].depth = to_depth; } }
+    for i in 0..f.checked_views_len { if f.checked_views[i].depth >= min_depth { f.checked_views[i].depth = to_depth; } }
+    for i in 0..f.proven_views_len { if f.proven_views[i].depth >= min_depth { f.proven_views[i].depth = to_depth; } }
+    for i in 0..f.checked_pools_len { if f.checked_pools[i].depth >= min_depth { f.checked_pools[i].depth = to_depth; } }
+    for i in 0..f.checked_field_vals_len { if f.checked_field_vals[i].depth >= min_depth { f.checked_field_vals[i].depth = to_depth; } }
+    for i in 0..f.checked_bounds_len { if f.checked_bounds[i].depth >= min_depth { f.checked_bounds[i].depth = to_depth; } }
+    for i in 0..f.checked_le_len { if f.checked_le[i].depth >= min_depth { f.checked_le[i].depth = to_depth; } }
+    for i in 0..f.checked_ge_const_len { if f.checked_ge_const[i].depth >= min_depth { f.checked_ge_const[i].depth = to_depth; } }
+    for i in 0..f.checked_masks_len { if f.checked_masks[i].depth >= min_depth { f.checked_masks[i].depth = to_depth; } }
+    for i in 0..f.checked_adds_len { if f.checked_adds[i].depth >= min_depth { f.checked_adds[i].depth = to_depth; } }
+    for i in 0..f.checked_simd_len { if f.checked_simd[i].depth >= min_depth { f.checked_simd[i].depth = to_depth; } }
+    for i in 0..f.checked_affines_len { if f.checked_affines[i].depth >= min_depth { f.checked_affines[i].depth = to_depth; } }
+    for i in 0..f.checked_sub1_len { if f.checked_sub1[i].depth >= min_depth { f.checked_sub1[i].depth = to_depth; } }
+    for i in 0..f.known_mutable_len { if f.known_mutable[i].depth >= min_depth { f.known_mutable[i].depth = to_depth; } }
+}
 // Straight-line inlined calls with no early return execute every depth==exit
 // check unconditionally before returning, so those facts dominate the caller.
 fn promoteCheckedFacts(f: Fn&, from_depth: u32) {
     if from_depth == 0 { return; }
-    let to_depth = from_depth - 1;
-    for i in 0..f.checked_arrays_len { if f.checked_arrays[i].depth == from_depth { f.checked_arrays[i].depth = to_depth; } }
-    for i in 0..f.checked_grows_len { if f.checked_grows[i].depth == from_depth { f.checked_grows[i].depth = to_depth; } }
-    for i in 0..f.checked_views_len { if f.checked_views[i].depth == from_depth { f.checked_views[i].depth = to_depth; } }
-    for i in 0..f.proven_views_len { if f.proven_views[i].depth == from_depth { f.proven_views[i].depth = to_depth; } }
-    for i in 0..f.checked_pools_len { if f.checked_pools[i].depth == from_depth { f.checked_pools[i].depth = to_depth; } }
-    for i in 0..f.checked_field_vals_len { if f.checked_field_vals[i].depth == from_depth { f.checked_field_vals[i].depth = to_depth; } }
-    for i in 0..f.checked_bounds_len { if f.checked_bounds[i].depth == from_depth { f.checked_bounds[i].depth = to_depth; } }
-    for i in 0..f.checked_le_len { if f.checked_le[i].depth == from_depth { f.checked_le[i].depth = to_depth; } }
-    for i in 0..f.checked_ge_const_len { if f.checked_ge_const[i].depth == from_depth { f.checked_ge_const[i].depth = to_depth; } }
-    for i in 0..f.checked_masks_len { if f.checked_masks[i].depth == from_depth { f.checked_masks[i].depth = to_depth; } }
-    for i in 0..f.checked_adds_len { if f.checked_adds[i].depth == from_depth { f.checked_adds[i].depth = to_depth; } }
-    for i in 0..f.checked_simd_len { if f.checked_simd[i].depth == from_depth { f.checked_simd[i].depth = to_depth; } }
-    for i in 0..f.checked_affines_len { if f.checked_affines[i].depth == from_depth { f.checked_affines[i].depth = to_depth; } }
-    for i in 0..f.checked_sub1_len { if f.checked_sub1[i].depth == from_depth { f.checked_sub1[i].depth = to_depth; } }
-    for i in 0..f.known_mutable_len { if f.known_mutable[i].depth == from_depth { f.known_mutable[i].depth = to_depth; } }
+    promoteCheckedFactsTo(f, from_depth, from_depth - 1);
 }
 fn findKnownClosure(f: const Fn&, fn_local: u32, env_local: u32) -> i64 {
     var i = f.known_closures_len;
@@ -2722,7 +2737,11 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, "");
         }
     }
-    if n.tag == core::Tag.reference {
+    if n.tag == core::Tag.update && n.borrow == core::read_plain {
+        if leadsToArray(g, f, m, m.updateInfo(id).value) {
+            return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.aliased_update, "");
+        }
+    } else if n.tag == core::Tag.reference {
         if n.borrow == core::read_plain && leadsToArray(g, f, m, id) {
             return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, "");
         }
@@ -3005,6 +3024,9 @@ fn tryWriteUpdateWb(g: Generator&, f: Fn&, binding: u32, value: Val, id: u32) ->
 recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
+    if n.borrow == core::read_plain && leadsToArray(g, f, m, n.b) {
+        return neverVal(), g.failCode(m, id, squid_check_diagnostic_code::Code.own_argument, "");
+    }
     // A generalized local closure is built at each use, at that use's types;
     // its captures are already immutable values.
     let rhs_tag = m.node(n.b).tag;
@@ -3129,6 +3151,13 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
             if isFreshOwnedArrayRhs(g, f, m, n.b, value.ty) {
                 intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
+            } else if m.node(n.b).tag == core::Tag.update {
+                let uinfo = m.updateInfo(n.b);
+                let urb = localRef(m, uinfo.root);
+                if urb != 0 && isUniqueOwned(g, f, urb) && !bindingCaptured(g, f, urb) &&
+                    (ownedTotalUses(g, f, urb) == 1 || lastOwnedRead(g, f, urb, uinfo.root)) {
+                    intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
+                }
             }
         } else if n.c == 0 && value.ty == wasmty::f32_ && isBoundedFiniteF32(g, f, m, n.b) {
             recordFiniteF32(f, n.a);
@@ -3356,6 +3385,7 @@ recursive fn plainOperand(m: const Module&, id: u32, budget: i64&) -> bool {
     match n.tag {
         constant, reference => { return true; },
         scalar => { return plainOperand(m, n.a, budget) && plainOperand(m, n.b, budget); },
+        project => { return m.dispatchSignature(id) == 0 && plainOperand(m, n.a, budget); },
         _ => { return false; },
     }
 }
@@ -3542,7 +3572,7 @@ fn ensureOwnedUses(g: Generator&, f: Fn&) -> bool {
             return false;
         }
         var overflow = false;
-        var budget: i64 = 2048;
+        var budget: i64 = 8192;
         scanOwnedUses(g, f, m, root, false, overflow, budget);
         if overflow {
             intmap::put(g.s.map_pool, f.owned_flows, 0xffffffff, 1);
@@ -3603,8 +3633,21 @@ recursive fn isFreshOwnedArrayRhs(g: Generator&, f: Fn&, m: const Module&, id: u
         array_op => {
             match m.arrayOperation(id) {
                 fill, generate, slice, append, prepend, concat, flatten => { return true; },
+                set, simd_store, simd_store_u8x16, simd_store_f64x2, simd_store_u16x8, simd_store_u64x2, store_u32_le, store_u64_le => {
+                    let ch = m.children(id);
+                    return ch.len >= 1 && isFreshOwnedArrayRhs(g, f, m, ch[0], ty);
+                },
                 _ => { return false; },
             }
+        },
+        update => {
+            let uinfo = m.updateInfo(id);
+            let urb = localRef(m, uinfo.root);
+            if urb != 0 && isUniqueOwned(g, f, urb) && !bindingCaptured(g, f, urb) &&
+                (ownedTotalUses(g, f, urb) == 1 || lastOwnedRead(g, f, urb, uinfo.root)) {
+                return true;
+            }
+            return isFreshOwnedArrayRhs(g, f, m, uinfo.root, ty);
         },
         storage => {
             let op_kind, ok = ops::opFromCode(n.c);
@@ -3614,9 +3657,13 @@ recursive fn isFreshOwnedArrayRhs(g: Generator&, f: Fn&, m: const Module&, id: u
                 let ch = m.children(id);
                 return ch.len == 1 && isFreshOwnedArrayRhs(g, f, m, ch[0], ty);
             }
-            if op_kind == ops::Op.push || op_kind == ops::Op.reserve || op_kind == ops::Op.extend {
+            if op_kind == ops::Op.push || op_kind == ops::Op.push_sized || op_kind == ops::Op.push_front ||
+                op_kind == ops::Op.pop || op_kind == ops::Op.pop_sized || op_kind == ops::Op.pop_front ||
+                op_kind == ops::Op.truncate || op_kind == ops::Op.reserve || op_kind == ops::Op.extend ||
+                op_kind == ops::Op.insert || op_kind == ops::Op.remove || op_kind == ops::Op.reverse ||
+                op_kind == ops::Op.swap || op_kind == ops::Op.replace_at {
                 let ch = m.children(id);
-                return ch.len == 2 && isFreshOwnedArrayRhs(g, f, m, ch[0], ty);
+                return ch.len >= 1 && isFreshOwnedArrayRhs(g, f, m, ch[0], ty);
             }
             return false;
         },
