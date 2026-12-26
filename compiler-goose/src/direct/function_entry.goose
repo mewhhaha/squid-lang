@@ -1621,7 +1621,7 @@ recursive fn collectSameSigCalls(
     out_len: i64&,
     budget: i64&,
 ) {
-    if id == 0 || budget <= 0 { return; }
+    if id == 0 || (id as i64) >= m.nodes.len || budget <= 0 { return; }
     budget -= 1;
     let n = m.node(id);
     match n.tag {
@@ -3785,6 +3785,288 @@ fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped
     if kept.len != 0 { close(g, f); }
 }
 
+// Bounded AST scan to detect non-exported array/view parameters that are
+// element-accessed across multiple branches, inside a loop, or passed to
+// multiple inlined helper calls, so their handle/view checks hoist once to entry.
+fn inlineCalleeTarget(g: Generator&, m: const Module&, head: u32) -> bool {
+    var cur = head;
+    for _ in 0..8 {
+        if cur == 0 { return false; }
+        let cn = m.node(cur);
+        if cn.tag == core::Tag.apply { cur = cn.a; continue; }
+        if cn.tag == core::Tag.reference {
+            let r = m.reference(cur);
+            let u = if r.unit == 0 { m.unit } else { r.unit };
+            let target = BindingRef { u, r.binding };
+            return g.hasUnit(u) && canInlineTarget(g, target, 0);
+        }
+        return false;
+    }
+    return false;
+}
+recursive fn scanParamContainerUses(
+    g: Generator&,
+    m: const Module&,
+    id: u32,
+    param_bindings: const u32[:],
+    in_branch: bool,
+    in_loop: bool,
+    branched_uses: u16[32]&,
+    loop_uses: u16[32]&,
+    call_uses: u16[32]&,
+    budget: i64&,
+) {
+    if id == 0 || (id as i64) >= m.nodes.len || budget <= 0 { return; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        closure => { return; },
+        if_stmt, if_value, comptime_if => {
+            scanParamContainerUses(g, m, n.a, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            scanParamContainerUses(g, m, n.b, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
+            scanParamContainerUses(g, m, n.c, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
+            return;
+        },
+        logical => {
+            scanParamContainerUses(g, m, n.a, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            scanParamContainerUses(g, m, n.b, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
+            return;
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                scanParamContainerUses(g, m, inp, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            }
+            for arm in m.matchArms(id) {
+                scanParamContainerUses(g, m, arm.guard_, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
+                scanParamContainerUses(g, m, arm.body, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
+            }
+            return;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            scanParamContainerUses(g, m, linfo.first, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            scanParamContainerUses(g, m, linfo.end, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            scanParamContainerUses(g, m, linfo.body, param_bindings, true, true, branched_uses, loop_uses, call_uses, budget);
+            return;
+        },
+        comptime_for => {
+            scanParamContainerUses(g, m, n.b, param_bindings, true, true, branched_uses, loop_uses, call_uses, budget);
+            return;
+        },
+        storage => {
+            let children = m.children(id);
+            let sop, serr = ops::opFromCode(n.c);
+            if serr == err::Error.none && children.len != 0 &&
+                (sop == ops::Op.read || sop == ops::Op.index || sop == ops::Op.index_value || sop == ops::Op.view || sop == ops::Op.suffix_view) {
+                let rb = localRef(m, children[0]);
+                if rb != 0 && (in_branch || in_loop) {
+                    for pi in 0..param_bindings.len {
+                        if pi >= 32 { break; }
+                        if param_bindings[pi] == rb {
+                            branched_uses[pi] += 1;
+                            if in_loop { loop_uses[pi] += 1; }
+                            break;
+                        }
+                    }
+                }
+            }
+            for ch in children {
+                scanParamContainerUses(g, m, ch, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            }
+            return;
+        },
+        array_op => {
+            let children = m.children(id);
+            let aop = m.arrayOperation(id);
+            if children.len != 0 && aop != collections::Op.length {
+                let rb = localRef(m, children[0]);
+                if rb != 0 && (in_branch || in_loop) {
+                    for pi in 0..param_bindings.len {
+                        if pi >= 32 { break; }
+                        if param_bindings[pi] == rb {
+                            branched_uses[pi] += 1;
+                            if in_loop { loop_uses[pi] += 1; }
+                            break;
+                        }
+                    }
+                }
+            }
+            for ch in children {
+                scanParamContainerUses(g, m, ch, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            }
+            return;
+        },
+        update => {
+            let uinfo = m.updateInfo(id);
+            let sels = m.updateSelectors(id);
+            var has_idx = false;
+            for step in sels {
+                if step.kind == core::UpdateKind.index {
+                    has_idx = true;
+                    scanParamContainerUses(g, m, step.index, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+                }
+            }
+            if has_idx && (in_branch || in_loop) {
+                let rb = localRef(m, uinfo.root);
+                if rb != 0 {
+                    for pi in 0..param_bindings.len {
+                        if pi >= 32 { break; }
+                        if param_bindings[pi] == rb {
+                            branched_uses[pi] += 1;
+                            if in_loop { loop_uses[pi] += 1; }
+                            break;
+                        }
+                    }
+                }
+            }
+            scanParamContainerUses(g, m, uinfo.root, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            scanParamContainerUses(g, m, uinfo.value, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            return;
+        },
+        bind, pattern_bind => {
+            scanParamContainerUses(g, m, n.b, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            if n.tag == core::Tag.pattern_bind {
+                scanParamContainerUses(g, m, n.c, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
+            }
+            return;
+        },
+        return_, project => {
+            scanParamContainerUses(g, m, n.a, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            return;
+        },
+        construct => {
+            scanParamContainerUses(g, m, n.b, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            return;
+        },
+        scalar, associated => {
+            scanParamContainerUses(g, m, n.a, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            scanParamContainerUses(g, m, n.b, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            return;
+        },
+        apply => {
+            let rb = localRef(m, n.b);
+            if rb != 0 && inlineCalleeTarget(g, m, n.a) {
+                for pi in 0..param_bindings.len {
+                    if pi >= 32 { break; }
+                    if param_bindings[pi] == rb {
+                        call_uses[pi] += 1;
+                        if in_loop { loop_uses[pi] += 1; }
+                        break;
+                    }
+                }
+            }
+            scanParamContainerUses(g, m, n.a, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            scanParamContainerUses(g, m, n.b, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            return;
+        },
+        call => {
+            let ci = m.call(id);
+            let cu = if ci.target.unit == 0 { m.unit } else { ci.target.unit };
+            let inlined = ci.target.binding != 0 && g.hasUnit(cu) && canInlineTarget(g, BindingRef { cu, ci.target.binding }, 0);
+            for arg in ci.arguments {
+                if inlined {
+                    let rb = localRef(m, arg);
+                    if rb != 0 {
+                        for pi in 0..param_bindings.len {
+                            if pi >= 32 { break; }
+                            if param_bindings[pi] == rb {
+                                call_uses[pi] += 1;
+                                if in_loop { loop_uses[pi] += 1; }
+                                break;
+                            }
+                        }
+                    }
+                }
+                scanParamContainerUses(g, m, arg, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            }
+            return;
+        },
+        contract_method => {
+            for ch in m.children(id) {
+                scanParamContainerUses(g, m, ch, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            }
+            return;
+        },
+        suite, block_, use_batch, product, record, array, break_ => {
+            if n.tag == core::Tag.break_ {
+                for ch in m.breakValues(id) {
+                    scanParamContainerUses(g, m, ch, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+                }
+            } else {
+                for ch in m.children(id) {
+                    scanParamContainerUses(g, m, ch, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+                }
+            }
+            return;
+        },
+        _ => {},
+    }
+}
+
+fn precheckContainerParams(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    root: u32,
+    body_parameters: const core::Parameter[:],
+    inputs: Vals,
+    has_spec_modes: bool,
+    spec_modes: const u8[8]&,
+) {
+    if root == 0 || body_parameters.len == 0 { return; }
+    var p_bindings: u32[32] = [0; 32];
+    var p_ok: bool[32] = [false; 32];
+    var n_params: i64 = body_parameters.len;
+    if n_params > 32 { n_params = 32; }
+    var has_cand = false;
+    for at in 0..n_params {
+        if has_spec_modes && at < 8 && spec_modes[at] != 0 { continue; }
+        let pval = g.s.vals[inputs.start + at];
+        let ptag = tagOf(g, pval.ty);
+        if ptag == wasmty::Tag.array || (ptag == wasmty::Tag.view && viewMemKind(g, f, pval) == 0) {
+            p_bindings[at] = body_parameters[at].binding;
+            p_ok[at] = true;
+            has_cand = true;
+        }
+    }
+    if !has_cand { return; }
+    var branched_uses: u16[32] = [0; 32];
+    var loop_uses: u16[32] = [0; 32];
+    var call_uses: u16[32] = [0; 32];
+    var budget: i64 = 512;
+    scanParamContainerUses(g, m, root, p_bindings[..n_params], false, false, branched_uses, loop_uses, call_uses, budget);
+    for at in 0..n_params {
+        if !p_ok[at] || (branched_uses[at] < 2 && loop_uses[at] == 0 && call_uses[at] < 2) { continue; }
+        let pval = g.s.vals[inputs.start + at];
+        let ptag = tagOf(g, pval.ty);
+        if ptag == wasmty::Tag.array {
+            if findDirectArrayBySlot(f, w(g, pval, 0)) < 0 {
+                let _, _ = ensureCheckedArray(g, f, pval);
+            }
+        } else if ptag == wasmty::Tag.view {
+            let vslot = w(g, pval, 0);
+            let vgen = w(g, pval, 1);
+            let vstart = w(g, pval, 2);
+            let vlen = w(g, pval, 3);
+            if findCheckedView(f, vslot, vgen, vstart, vlen) >= 0 { continue; }
+            let elem_ty, eerr = elementOf(g, f, pval.ty, 0);
+            if eerr != Error.none { continue; }
+            let step, serr = stride(g, f, elem_ty, 0);
+            if serr != Error.none { continue; }
+            // An empty view need not have a live owner; guard the entry check by `vlen != 0`.
+            let view_base = constLocal(g, f, 0);
+            lget(g, vlen);
+            let filled = open(g, f, OP_if_);
+            let arr_base, arr_len = ensureCheckedArray(g, f, pval);
+            ensureViewExtent(g, f, vslot, vgen, vstart, vlen, arr_len, 0);
+            lget(g, emitOffsetAddress(g, f, arr_base, vstart, step));
+            lset(g, view_base);
+            close(g, f);
+            recordCheckedView(f, vslot, vgen, vstart, vlen, view_base);
+        }
+    }
+}
+
 recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: i64) -> Error {
     let s .= g.s;
     let code_mark = s.code.len;
@@ -4039,6 +4321,9 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
         } else {
             let _ = tryDetectTagLeafPeel(g, f, m, root, target, spec, param_bindings, param_tys, parameters.len as i64);
         }
+    }
+    if !body.exported && !has_tco_loop && !f.peel_active {
+        precheckContainerParams(g, f, m, root, body_parameters, inputs, true, spec.param_modes);
     }
     f.scratch_body = scratchBody(m, root);
     let value, err = stmt(g, f, root);
@@ -4579,6 +4864,13 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     var value = neverVal();
     match key.kind {
         named, lambda => {
+            if key.kind == emit::InstanceKind.named && !is_exported_body && !has_tco_loop && !g.s.instances[id].inferring {
+                let nb .= m.body(key.id);
+                if nb {
+                    let zero_modes: u8[8] = [0; 8];
+                    precheckContainerParams(g, f, m, root, m.bodyParameters(nb), inputs, false, zero_modes);
+                }
+            }
             f.scratch_body = scratchBody(m, root);
             let made, error = stmt(g, f, root);
             if error != Error.none { return error; }

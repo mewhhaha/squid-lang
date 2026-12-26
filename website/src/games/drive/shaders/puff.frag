@@ -46,8 +46,8 @@ void main() {
     return;
   }
   if (puff.x > 2.5 && puff.x < 5.5) {
-    float angle = atan(spot.y,spot.x)+puff.z;
-    float broken = sin(angle*5.0)*0.084+cos(angle*3.0)*0.09;
+    // Individual facets are subpixel here. Integrate their area instead.
+    float broken = 0.13*(shape.z-0.5);
     bool drop = abs(puff.x-4.0)<0.5;
     float edge = drop ? 0.9 : 0.76+broken;
     float alpha = (1.0-smoothstep(edge-0.21,edge+0.095,r))*puff.y;
@@ -77,7 +77,7 @@ void main() {
       alpha *= 0.54 + 0.36*fresnel;
     } else {
       vec3 albedo = puff.x < 3.5 ? vec3(0.084,0.048,0.025) : vec3(0.19,0.17,0.15);
-      float facet = 0.44+0.42*sin(floor(angle*1.6)*2.1+puff.z);
+      float facet = 0.46+0.24*sin(puff.z+shape.z*19.0);
       c = albedo*(0.31+shape.z)*(sky*0.52+SUN*facet*0.34+lighting*2.7);
     }
     light = vec4(c,alpha);

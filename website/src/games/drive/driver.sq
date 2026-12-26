@@ -26,23 +26,33 @@ func contact (p: Vec3): Vec3 =>
 
 // Each finger hooks over the rim. The shallow grooves sit at the joints.
 func fingers (out: own Shape) -> (side: F32) -> (outside: Bool): Shape =>
-  let rows = if outside then 12u32 else 23u32
-  let columns = if outside then 7u32 else 13u32
+  // Continue the finger with a spherical cap. Include the pole
+  // normal so grazing light rolls around the tip as the grip opens.
+  let shaft = if outside then 17u32 else 21u32
+  let tip = if outside then 4u32 else 6u32
+  let rows = shaft + tip + 1
+  let columns = if outside then 11u32 else 13u32
   for k in 0u32..4u32:
     let j = U32.to_f32 k
     // steering.glsl uses the finger index to place three separate joints.
     let finger = stuff 0x342f32 0.56 0.0 10 (j / 255.0)
     let r = 11.6 - j * 0.69
     let y = 33.5 - j * 21.3
+    // A shorter curl on the last two fingers clears the column stalk.
+    let sweep = 4.72 - j * 0.11 - (if k == 3 then 0.113 else if k == 2 then 0.087 else 0.0)
+    let length = sweep * (29.0 - j * 0.4)
     let start = out.count
     for i in 0..rows:
-      let t = U32.to_f32 i / U32.to_f32 (rows - 1)
-      let angle = -1.60 + t * (4.72 - j * 0.11)
+      let cap = U32.to_f32 (max shaft i - shaft) / U32.to_f32 tip
+      let (rise,around) = sin_cos (cap * 1.57079633)
+      let t = 0.91 * U32.to_f32 (min shaft i) / U32.to_f32 shaft + 0.09 * rise
+      let angle = -1.60 + t * sweep
       let (s,c) = sin_cos angle
       let knuckle = smoothstep 0.06 0.21 t * (1.0 - smoothstep 0.25 0.40 t)
       let crease = abs (sin (t * 13.0 + 1.6))
-      let radius = smoothstep 0.0 0.167 t * r * (0.90 + 0.08 * crease + 0.12 * knuckle) * (1.0 - smoothstep 0.91 1.0 t)
+      let radius = smoothstep 0.0 0.167 t * r * (0.90 + 0.08 * crease + 0.12 * knuckle) * max 0.0 around
       let axis = vec c 0.0 s
+      let tangent = (vec (-s * length - 4.0) (0.11 * y) (c * length)).normalized
       // Taper the base inside the back of the hand. A blunt open
       // cylinder would protrude through the index knuckle.
       let root = vec (13.0 + 1.54*j) (y * 0.75) (-28.0 - 3.45*j)
@@ -52,8 +62,9 @@ func fingers (out: own Shape) -> (side: F32) -> (outside: Bool): Shape =>
       for q in 0..columns:
         let u = U32.to_f32 q / U32.to_f32 (columns - 1)
         let (a,b) = sin_cos (u * 6.2831853)
-        let n = axis * a + vec 0.0 b 0.0
-        let p = contact (grip side (centre + n * radius))
+        let radial = axis * a + vec 0.0 b 0.0
+        let n = radial * around + tangent * rise
+        let p = contact (grip side (centre + radial * radius))
         out := corner self p (grip side n - grip side (vec 0.0 0.0 0.0)) u t finger
     out := weave self start rows columns (side < 0.0)
   return out
@@ -69,19 +80,21 @@ func thumb (out: own Shape) -> (side: F32) -> (outside: Bool): Shape =>
     vec (-31.0) 28.0 (-17.0), vec (-31.0) 34.0 (-10.0), vec (-30.0) 37.0 (-6.0),
     vec (-29.0) 40.0 (-3.0), vec (-29.0) 41.0 (-2.0),
   ]
-  let columns = if outside then 9u32 else 17u32
+  let columns = if outside then 13u32 else 17u32
   for i in 0..path.length:
     let t = U32.to_f32 i / U32.to_f32 (path.length - 1)
     let axis = (path[min (path.length - 1) (i + 1)] - path[max 1 i - 1]).normalized
     let up = (axis.cross (vec 1.0 0.0 0.0)).normalized
     let across = up.cross axis
     let pad = 12.7 + 7.6 * (1.0 - smoothstep 0.18 0.65 t) + 1.78 * sin (t * 18.0)
-    let r = pad * smoothstep 0.0 0.23 t * (1.0 - smoothstep 0.77 1.0 t)
+    let end = smoothstep 0.77 1.0 t
+    let r = pad * smoothstep 0.0 0.23 t * (1.0 - end)
     for k in 0..columns:
       let u = U32.to_f32 k / U32.to_f32 (columns - 1)
       let (s,c) = sin_cos (u * 6.2831853)
-      let n = across * c + up * s
-      let p = contact (grip side (path[i] + n * r + vec (2.54 * smoothstep 0.39 0.79 t) 0.0 0.0))
+      let radial = across * c + up * s
+      let n = (radial * (1.0-end) + axis * end).normalized
+      let p = contact (grip side (path[i] + radial * r + vec (2.54 * smoothstep 0.39 0.79 t) 0.0 0.0))
       out := corner self p (grip side n - grip side (vec 0.0 0.0 0.0)) u t patch
   return weave out start path.length columns (side < 0.0)
 
@@ -106,7 +119,7 @@ func palm (out: own Shape) -> (side: F32) -> (outside: Bool): Shape =>
     let band = layer == 1
     let flap = layer == 2
     let rows = if band then (if outside then 6u32 else 15u32) else if flap then (if outside then 5u32 else 13u32) else 16u32
-    let columns = if outside then (if flap then 9u32 else 13u32) else if band then 49u32 else if flap then 29u32 else 33u32
+    let columns = if outside then (if flap then 11u32 else 21u32) else if band then 49u32 else if flap then 29u32 else 33u32
     let fabric = if band then strap else if flap then tab else leather
     for i in 0..rows:
       let v = U32.to_f32 i / U32.to_f32 (rows - 1)
@@ -156,8 +169,8 @@ func sleeve (out: own Shape) -> (side: F32) -> (outside: Bool): Shape =>
     let hem = 2.7 * (1.0 - smoothstep 0.0 0.025 (abs (t - 0.103)))
     let swell = 1.28 * sin (a * 4.0) * (1.0 - join)
     return 40.0 + swell - 5.0 * join + hem + 17.0 * smoothstep 0.044 0.20 t + 16.0 * t + crease
-  let rows = if outside then 17u32 else 39u32
-  let columns = if outside then 13u32 else 33u32
+  let rows = if outside then 26u32 else 39u32
+  let columns = if outside then 21u32 else 33u32
   for i in 0..rows:
     let phase = U32.to_f32 i / U32.to_f32 (rows - 1)
     let t = phase * (0.32 + 0.68 * phase)

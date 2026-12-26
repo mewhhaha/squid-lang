@@ -286,9 +286,9 @@ vec2 gate(float g, bool columnShift) {
 }
 vec2 travel(vec3 gears, bool columnShift) {
   vec2 a = gate(gears.x,columnShift), b = gate(gears.y,columnShift);
-  // motion_step takes 102 ms to reach the lever. End each throw before
-  // the clutch closes, including the 140 ms change into a lower gear.
-  float t = smoothstep(0.102,gears.y < gears.x ? 0.14 : 0.186,gears.z);
+  // The hand arrives first (rack.operate). Each leg of the H gate
+  // eases at both ends. Use a linear clock across the whole throw.
+  float t = gears.y < gears.x ? (gears.z-0.107)/0.033 : (gears.z-0.134)/0.056;
   float middle = columnShift ? 0.71 : 0.0;
   float y = mix(a.y, middle, smoothstep(0.0,0.48,t));
   return vec2(mix(a.x,b.x,smoothstep(0.25,0.75,t)),mix(y,b.y,smoothstep(0.52,1.0,t)));

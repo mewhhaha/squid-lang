@@ -566,6 +566,7 @@ function checkSideGlass(car, points, indices) {
   windowFrames.delete(car);
 }
 
+let badgeAtlas = 0;
 let workLights = 0;
 // Preserve the actual triangles behind the animated parts, lettering
 // and lenses. A fan can have two identical corners at the axis.
@@ -602,6 +603,29 @@ for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
     ready = words[0] !== 0;
     for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
+      if (words[i] === 2 && words[i + 2] === 5) {
+        badgeAtlas++;
+        const width = words[i + 3],
+          height = words[i + 4];
+        assert.equal(width, 16 * 48);
+        assert.equal(height, 6 * 48);
+        assert.equal(words[i + 1], 3 + width * height);
+        // Keep opaque strokes and partial coverage at letter edges.
+        // Red also drives the original full-size dashboard glyphs.
+        let solid = 0,
+          edges = 0;
+        for (const word of words.subarray(i + 5, i + 5 + width * height)) {
+          const distance = word & 255,
+            coverage = (word >>> 8) & 255;
+          if (distance < 110) assert.equal(coverage, 0);
+          if (distance > 145) {
+            assert.equal(coverage, 255);
+            solid++;
+          }
+          if (coverage > 0 && coverage < 255) edges++;
+        }
+        assert(solid > 8000 && edges > 1000);
+      }
       if (words[i] === 21) {
         const park = new Float32Array(words.buffer, words.byteOffset + 4 * (i + 2), words[i + 1]);
         assert.equal(park.length, 12);
@@ -790,6 +814,7 @@ for (let batch = 0; batch < 64; batch++) {
           if (base) assert([35, 36, 37, 38].every((kind) => kinds.has(kind)));
           else assert(kinds.has(18));
           assert([8, 9, 10, 12, 13, 17, base ? 14 : 11].every((kind) => kinds.has(base + kind)));
+          const tips = new Map();
           const grips = new Set();
           const forearm = [],
             upperArm = [];
@@ -810,6 +835,14 @@ for (let batch = 0; batch < 64; batch++) {
             const x = points[j],
               y = points[j + 1],
               z = points[j + 2];
+            // The final ring of each fingertip collapses to a single
+            // pole. The normal must also meet there for a rounded highlight.
+            if (kind === 10 && points[j + 5] === 1) {
+              const digit = [Math.sign(x), trait >>> 24].join("/");
+              const pole = [x, y, z, words[i + 4 + j + 3]];
+              if (tips.has(digit)) assert.deepEqual(tips.get(digit), pole);
+              else tips.set(digit, pole);
+            }
             const r = Math.hypot(x, y);
             const t = Math.max(0, Math.min(1, (Math.abs(y / r - 0.3) - 0.04) / 0.22));
             const pad = 1 - t * t * (3 - 2 * t);
@@ -822,6 +855,7 @@ for (let batch = 0; batch < 64; batch++) {
             assert(forearm.length >= 24);
             assert.deepEqual(forearm, upperArm);
           }
+          assert.equal(tips.size, 10);
           assert.equal(grips.size, 12); // Palm, thumb and all four fingers on each side.
         }
         // The shield turns back into the gasket around all four edges.
@@ -979,9 +1013,11 @@ for (const [part, id] of summits.entries()) {
 ridge.clear();
 assert.equal(vegetation.size, 6);
 assert.equal(workLights, 1);
+assert.equal(badgeAtlas, 1);
 assert.deepEqual(species, new Set([-1, 1]));
 
 const debris = new Set();
+const tumbling = new Set();
 const instructions = [];
 let longestArc = 0;
 let widestSplash = 0;
@@ -1009,10 +1045,10 @@ function archChannels() {
   for (let wheel = 0; wheel < 4; wheel++) {
     let near = 0;
     let far = 0;
-    const packet = new Float32Array(48);
+    const packet = new Float32Array(73);
     packet[0] = 1100;
     packet[8] = 1;
-    const k = 20 + wheel * 7;
+    const k = 15 + wheel * 7;
     const read = (guest) => {
       let pcm;
       guest.step(packet, (words) => {
@@ -1020,15 +1056,15 @@ function archChannels() {
       });
       return pcm;
     };
-    for (let i = 0; i < 30; i++) {
-      packet.fill(0, 20);
+    for (let i = 0; i < 60; i++) {
+      packet.fill(0, 15);
       const base = read(centre);
       packet.set([0, 1, 0.6, 0.25, 0, 872, -0.75], k);
       const a = read(left);
       packet[k + 6] = 0.75;
       const b = read(right);
-      if (i < 10) continue;
-      for (let j = 0; j < 512; j += 2) {
+      if (i < 20) continue;
+      for (let j = 0; j < a.length; j += 2) {
         assert.equal(a[j], b[j + 1]);
         assert.equal(a[j + 1], b[j]);
         near += (a[j] - base[j]) ** 2;
@@ -1039,6 +1075,72 @@ function archChannels() {
   }
 }
 archChannels();
+
+const invert = (v) => v / (1 - Math.abs(v));
+
+// Recover the signal before the final soft limiter. All five rivals
+// playing together must equal the sum of the same engines heard alone.
+function packChannels() {
+  const slots = Array.from({ length: 6 }, microphone);
+  const energy = new Float64Array(10);
+  for (let i = 0; i < 50; i++) {
+    const packet = new Float32Array(73);
+    const mix = new Float64Array(256);
+    for (let k = 0; k < 5; k++) {
+      const track = new Float32Array(73);
+      const offset = 43 + 6 * k;
+      track.set([3000 + 145 * k + i * 9, (k - 2) * 0.4, 0.23, 0.69, 0.22, k + 1], offset);
+      packet.set(track.subarray(offset, offset + 6), offset);
+      slots[k].step(track, (words) => {
+        const pcm = new Float32Array(words.buffer, words.byteOffset, words.length);
+        assert.equal(pcm.length, mix.length);
+        for (let j = 0; j < pcm.length; j++) {
+          mix[j] += invert(pcm[j]);
+          energy[2 * k + (j & 1)] += pcm[j] * pcm[j];
+        }
+      });
+    }
+    slots[5].step(packet, (words) => {
+      const pcm = new Float32Array(words.buffer, words.byteOffset, words.length);
+      for (let j = 0; j < pcm.length; j++) assert(Math.abs(invert(pcm[j]) - mix[j]) < 0.000002);
+    });
+  }
+  assert(energy.every((v) => v > 0));
+  assert(energy[0] > 25 * energy[1] && energy[9] > 25 * energy[8]);
+  assert.equal(energy[4], energy[5]);
+}
+packChannels();
+// Compare two drives through the launch spray. Watching the car from
+// outside must not freeze the film or discard an impact on a camera cut.
+function glassAfterChase(changeView) {
+  const race = connectProcess(new WebAssembly.Instance(game.module, {}), "game", 1);
+  let live = false;
+  for (let i = 0; i < 64; i++) {
+    race.step(new Float32Array(9), (words) => {
+      live = words[0] !== 0;
+    });
+    if (live) break;
+  }
+  assert(live);
+  const wet = [];
+  for (let i = 0; i < 192; i++) {
+    const cut = changeView && [3, 153, 183].includes(i);
+    const key = i === 0 ? 64 : cut ? 32 : 0;
+    race.step(new Float32Array([1 / 20, 4, key, 1280, 720]), (words) => {
+      if (i < 183) return;
+      const frameData = new Float32Array(words.buffer, words.byteOffset, 40);
+      assert.equal(frameData[28], 1);
+      const film = [];
+      for (let j = 40; j < words.length; j += 2 + words[j + 1])
+        if ([13, 16, 19, 20].includes(words[j])) film.push(words.slice(j, j + 2 + words[j + 1]));
+      assert.equal(film.length, 4);
+      wet.push(film);
+    });
+  }
+  return wet;
+}
+assert.deepEqual(glassAfterChase(true), glassAfterChase(false));
+
 let matched = 0;
 function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60) {
   const skins = new Map();
@@ -1047,7 +1149,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   const closePanels = new Set();
   let head, models, audio, instruments, lights, water, cues, condition, overlay, pressure, sheets;
   const compare = matched < 450;
-  const samples = compare ? 256 : 533;
+  const samples = compare ? 128 : 533;
   let controls;
   game.step(
     new Float32Array([dt, held, pressed, 1280, 720, samples, 0, 0, 0, +economy, x, y, +compare]),
@@ -1180,6 +1282,18 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           for (let j = 0; j < parcel.length; j += 12) {
             debris.add(parcel[j + 4]);
             assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
+          }
+        }
+        if (reply[i] === 23) {
+          assert.equal(parcel.length % 12, 0);
+          assert(parcel.length <= 1856 * 12 && parcel.every(Number.isFinite));
+          for (let j = 0; j < parcel.length; j += 12) {
+            const type = parcel[j + 4];
+            debris.add(type);
+            tumbling.add(type);
+            assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
+            assert(parcel[j + 6] >= parcel[j + 11]);
+            assert(parcel[j + 7] >= 0 && parcel[j + 7] <= 1);
           }
         }
         if (reply[i] === 7) {
@@ -1324,68 +1438,78 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert(cues[16] === 0 || cues[16] === 1);
   assert(Math.abs(cues[14]) <= 1 && Math.abs(cues[15]) <= 1);
-  if (!water) assert.equal(cues[14], 0);
+  if (head[28] === 0) assert.equal(cues[14], 0);
   assert(Number.isInteger(cues[9]) && cues[9] >= -1 && cues[9] <= 18);
   if (cues[9] > 0) instructions.push(cues[9]);
   assert(cues[0] >= 1 && cues[0] <= 5);
   shifted ||= cues[0] > 1 && cues[1] > 0;
-  assert.equal(Boolean(water), head[28] !== 0);
+  if (head[28] !== 0) assert(water);
+  if (head[28] === 0 && water) {
+    // Exterior film updates are only useful on the wet side of the glass.
+    const [sillY, sillZ, rise, run] = condition.subarray(72, 76);
+    const offset = (axis) =>
+      [0, 1, 2].reduce((v, k) => v + models[axis + k] * (head[4 + k] - models[9 + k]), 0);
+    assert(!economy && rise * (offset(6) - sillZ) - run * (offset(3) - sillY) > 0);
+    assert(Math.hypot(offset(0), offset(3), offset(6)) < 12);
+  }
   if (water) {
     const [base, top, span] = water;
     assert(top < base && base < 850 && top > 550 && span > 550 && span < 1024);
     assert.equal((water.length - 3) % 8, 0);
     assert(water.length > 3 && water.length <= 3 + 8 * 2304 && water.every(Number.isFinite));
-    parked ||= condition[48] < -1.5;
-    extended ||= condition[48] > 0.25;
-    // Project the tips of the actual blades into the camera, then
-    // recover their positions on the panel as the water pass does.
-    const map = new Float32Array(9);
-    const basis = new Float32Array(9);
-    const glassDistance = glassView(head, models, condition, cues[12], map, basis);
-    if (head[28] < 0) {
-      // The passenger mounts sit on the other side of the tunnel.
-      // Compare in the car frame, independent of the slope of the grid.
-      const offset = (axis) =>
-        [0, 1, 2].reduce((v, k) => v + models[axis + k] * (head[4 + k] - models[9 + k]), 0);
-      assert(Math.abs(offset(3) - 1.146) < 0.012);
-      assert(offset(0) * cues[12] > 0.05);
-      assert(glassDistance > 0.06 && glassDistance < 1.5);
-    }
-    for (const a of [0, 3, 6]) {
-      for (const b of [0, 3, 6]) {
-        const d = [0, 1, 2].reduce((sum, i) => sum + basis[a + i] * basis[b + i], 0);
-        assert(Math.abs(d - Number(a === b)) < 0.00001);
+    if (head[28] !== 0) {
+      parked ||= condition[48] < -1.5;
+      extended ||= condition[48] > 0.25;
+      // Project the tips of the actual blades into the camera, then
+      // recover their positions on the panel as the water pass does.
+      const map = new Float32Array(9);
+      const basis = new Float32Array(9);
+      const glassDistance = glassView(head, models, condition, cues[12], map, basis);
+      if (head[28] < 0) {
+        // The passenger mounts sit on the other side of the tunnel.
+        // Compare in the car frame, independent of the slope of the grid.
+        const offset = (axis) =>
+          [0, 1, 2].reduce((v, k) => v + models[axis + k] * (head[4 + k] - models[9 + k]), 0);
+        assert(Math.abs(offset(3) - 1.146) < 0.012);
+        assert(offset(0) * cues[12] > 0.05);
+        assert(glassDistance > 0.06 && glassDistance < 1.5);
       }
-    }
-    const [lowY, lowZ, rise, run] = condition.subarray(72, 76);
-    for (const [pin, height, length] of [
-      [-50, 22, condition[BLADES + 1] * 1000],
-      [385, 38, condition[BLADES + 3] * 1000],
-    ]) {
-      const tipX = pin + Math.sin(condition[48]) * length;
-      const tipY = height + Math.cos(condition[48]) * length;
-      const point = [0, 1, 2].map(
-        (axis) =>
-          models[9 + axis] -
-          head[4 + axis] -
-          models[axis] * cues[12] * tipX * 0.001 +
-          models[3 + axis] * (lowY + tipY * 0.001 * rise) +
-          models[6 + axis] * (lowZ + tipY * 0.001 * run),
-      );
-      const facing = point.reduce((sum, value, k) => sum + value * basis[k + 6], 0);
-      assert(facing > 0);
-      assert(Math.abs(facing - glassDistance) < 0.00001);
-      for (let k = 0; k < 3; k++) {
-        const scuttle = models[9 + k] + models[3 + k] * lowY + models[6 + k] * lowZ;
-        const tip = scuttle + (basis[k] * tipX + basis[k + 3] * tipY) * 0.001;
-        assert(Math.abs(tip - head[k + 4] - point[k]) < 0.000001);
+      for (const a of [0, 3, 6]) {
+        for (const b of [0, 3, 6]) {
+          const d = [0, 1, 2].reduce((sum, i) => sum + basis[a + i] * basis[b + i], 0);
+          assert(Math.abs(d - Number(a === b)) < 0.00001);
+        }
       }
-      const project = (j) => point.reduce((sum, value, k) => sum + value * head[j + k], 0);
-      const u = -project(8) / (head[11] * project(16)),
-        v = -project(12) / (head[7] * project(16));
-      const plane = (j) => u * map[j] + v * map[j + 3] + map[j + 6];
-      assert(Math.abs(plane(0) / plane(2) - tipX) < 0.02);
-      assert(Math.abs(plane(1) / plane(2) - tipY) < 0.02);
+      const [lowY, lowZ, rise, run] = condition.subarray(72, 76);
+      for (const [pin, height, length] of [
+        [-50, 22, condition[BLADES + 1] * 1000],
+        [385, 38, condition[BLADES + 3] * 1000],
+      ]) {
+        const tipX = pin + Math.sin(condition[48]) * length;
+        const tipY = height + Math.cos(condition[48]) * length;
+        const point = [0, 1, 2].map(
+          (axis) =>
+            models[9 + axis] -
+            head[4 + axis] -
+            models[axis] * cues[12] * tipX * 0.001 +
+            models[3 + axis] * (lowY + tipY * 0.001 * rise) +
+            models[6 + axis] * (lowZ + tipY * 0.001 * run),
+        );
+        const facing = point.reduce((sum, value, k) => sum + value * basis[k + 6], 0);
+        assert(facing > 0);
+        assert(Math.abs(facing - glassDistance) < 0.00001);
+        for (let k = 0; k < 3; k++) {
+          const scuttle = models[9 + k] + models[3 + k] * lowY + models[6 + k] * lowZ;
+          const tip = scuttle + (basis[k] * tipX + basis[k + 3] * tipY) * 0.001;
+          assert(Math.abs(tip - head[k + 4] - point[k]) < 0.000001);
+        }
+        const project = (j) => point.reduce((sum, value, k) => sum + value * head[j + k], 0);
+        const u = -project(8) / (head[11] * project(16)),
+          v = -project(12) / (head[7] * project(16));
+        const plane = (j) => u * map[j] + v * map[j + 3] + map[j + 6];
+        assert(Math.abs(plane(0) / plane(2) - tipX) < 0.02);
+        assert(Math.abs(plane(1) / plane(2) - tipY) < 0.02);
+      }
     }
     for (let i = 3; i < water.length; i += 8) {
       assert(water[i + 2] > 0 && water[i + 2] < 7.21);
@@ -1535,19 +1659,27 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
   }
   if (compare) {
-    assert.equal(controls.length, 48);
-    assert.equal(controls[19], cues[43]);
-    assert(controls[18] >= 0 && controls[18] <= 3800);
-    for (let i = 20; i < 48; i += 7) {
+    assert.equal(controls.length, 73);
+    assert.equal(controls[14], cues[43]);
+    assert(controls[13] >= 0 && controls[13] <= 3800);
+    for (let i = 15; i < 43; i += 7) {
       const [roll, rub, stones, wetHiss, pitch, frequency, pan] = controls.subarray(i, i + 7);
       assert(roll >= 0 && rub >= 0 && stones >= 0 && wetHiss >= 0);
       assert(pitch >= 0 && pitch <= 3200);
       assert(frequency >= 270 && frequency < 2400);
       assert(Math.abs(pan) <= 0.901);
     }
-    assert.equal(controls[17], cues[27]);
+    for (let car = 1; car < 6; car++) {
+      const first = 43 + 6 * (car - 1);
+      const [revs, pan, level, gas, wash, id] = controls.subarray(first, first + 6);
+      assert.equal(id, car === choice ? 0 : car);
+      assert(revs > 0 && revs < 12000 && Math.abs(pan) < 0.82);
+      assert(level > 0 && level <= 0.33 && gas >= 0 && gas <= 1);
+      assert(wash >= 0 && wash < 1.76);
+    }
+    assert.equal(controls[12], cues[27]);
     assert(Math.abs(controls[10]) <= cues[28] + 0.0001);
-    assert.equal(controls[16], choice);
+    assert.equal(controls[11], choice);
     assert.equal(controls[0], Math.fround(head[30] * cues[26]));
     motor.step(controls, (words) => {
       assert.deepEqual(new Float32Array(words.buffer, words.byteOffset, words.length), audio);
@@ -1582,6 +1714,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     eye: head.subarray(4, 7),
     turn: head[29],
     cockpit: head[28],
+    wetFront: Boolean(water),
     rpm: head[30],
     speed: head[31],
     lights: head[39],
@@ -1598,6 +1731,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
 const initial = frame();
 assert.equal(initial.choice, 0);
 assert(initial.cup);
+assert(initial.wetFront);
 const swapClass = 4194304;
 const tuned = frame(0, 131072);
 assert(tuned.cup && tuned.choice === 5);
@@ -1722,6 +1856,7 @@ assert(widestSplash > 10);
 assert(longestStream > 14);
 assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]));
+assert.deepEqual(tumbling, new Set([3, 5]));
 assert(tracks > 100);
 assert.equal(frame(0, 512).intercom, -1);
 assert.equal(frame().intercom, -1);

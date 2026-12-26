@@ -62,7 +62,13 @@ The red and green bars under the rev counter show brake and throttle
 travel. An amber (!) shows a handbrake application. The foot brake
 operates the rear stop lamps independently.
 
-At the finish, click Replay, press V or click the left stick to watch
+At the finish, press **C**, tap **Times** or use the upper face button
+to see all six cars. The amber row is yours. Drift Cup shows road
+position and time alongside the number of drifts, credit and final time.
+Factory shows the gap to the winner. Cars still driving have no time
+until they reach the line. Press C again to see your result.
+
+Click Replay, press V or click the left stick to watch
 your race. Press C to switch between the trackside broadcast, the
 driver's seat, two chase distances, DRIVER and SHOULDER. H hides the strip, R restarts the
 replay and V returns to the results. The touch pad has the same controls.
@@ -73,6 +79,14 @@ new positions held for at least a second. White ticks mark lap endings.
 Green flags mark the drift that saved the most time in each quarter of
 each lap. Tap a flag to watch the entry through the exit, or tap anywhere
 on the bar to seek. Unbanked slides leave no flag.
+
+The [trackside cameras](broadcast.sq) check the approach, racing line
+and exit against trees, banks and railings before choosing a verge. Each
+camera pans from a fixed point. The lens opens to fit the car as it
+slides past, including on a phone in portrait orientation. The two
+moving shots pick a side at the cut, rise above a passing rival and
+stay inside the guardrails. Another car can still pass in front of a
+stationary camera.
 
 The two passenger cameras are bolted to the car and switch sides
 with the driver. DRIVER shows the steering and gear changes. SHOULDER
@@ -174,8 +188,11 @@ loses pending time. Repeating a stretch never earns credit twice.
 [timing.sq](timing.sq) records each individual crossing, subtracts banked
 time and ranks the field on corrected time. An unfinished rival can still
 win. Even including pending credit, each second of play adds at most
-0.88 s to the award. The simulation only has to keep running until the
-last threat finishes or its minimum possible time exceeds the player's.
+0.88 s to the award. Your position is certain once the last challenger
+finishes or its minimum possible time exceeds yours. A separate copy of
+the field then advances in short batches to time the remaining arrivals.
+The order uses the unrounded times. The finish camera and replay keep
+their own clocks.
 
 ### Factory
 
@@ -267,11 +284,17 @@ through temporal filtering and motion blur. A camera cut clears that history.
 All six rally builds have an upright handbrake. The inboard hand lets go
 of the wheel, wraps the grip and pivots the lever. If a change follows,
 the driver opens the fingers and reaches straight for the selector.
+The elbow guides the open hand over the tunnel. A downshift gives
+the hand 107 ms to reach the shifter, an upshift 134 ms and a pull of
+the handbrake 179 ms. The fingers open and close near the ends of the
+stroke, leaving most of the time for the trip between the controls.
 Gear changes take priority when the controls overlap. Even a short tap
 can play a complete pull. The tyres respond immediately to the actual
 press and release, independently of the animation. The floor shifter
 has a 42 mm ball, with the centres of the rubber bellows following the
-shaft at each fold. The base stays on the tunnel as the driver changes gear.
+shaft at each fold. The driver cups the ball from above and rolls the
+forearm as it crosses the gate. The 601 driver tucks the elbow in
+to reach the lower positions on the steering column.
 
 [footwell.sq](footwell.sq) fits the suit legs, driving shoes and three
 floor-hinged pedals to the bucket seat. The left foot operates the
@@ -346,7 +369,10 @@ can switch driving sides.
 
 [helmet.sq](helmet.sq) forms the shell, gasket, smoked visor and catches.
 Each driver wears their car number on the helmet. [driver.sq](driver.sq) makes the sleeves, palms and
-individual fingers at two resolutions. Both views use [steering.glsl](shaders/steering.glsl)
+individual fingers at two resolutions. The fingertips carry rounded caps
+with a shared normal at each pole. Both views sample the same leather,
+perforations, stitching and cuff embroidery in [textile.glsl](shaders/textile.glsl).
+They use [steering.glsl](shaders/steering.glsl)
 to solve the 317 mm upper arm and 307 mm forearm from the hand positions.
 The sleeve wraps around their shared elbow. Each grip follows the oval cross-section of the
 rim, including the thicker pads behind the spokes. The cuff, woven strap
@@ -533,7 +559,9 @@ by the Barlow Project authors under the [SIL Open Font License](Barlow-OFL.txt).
 The atlas uses 8 by 8 cells for ASCII 32–95, each 128 pixels square, with
 a cap height of 88 and a distance range of 10 pixels on either side.
 [pictures.sq](pictures.sq) draws the segmented lettering for the trip computer
-and the car badges.
+and the car badges. The badge atlas stores both stroke distance and
+ink coverage. The paint shader uses distance for close shots, then filters
+coverage across the pixel footprint for oblique or distant lettering.
 
 ## Light in the valley
 
@@ -691,6 +719,15 @@ linear drag. The upper rim breaks up over 190 ms. Tyre width, wheel load,
 speed, slip and water coverage control the shape. These empirical jets
 approximate spray and do not feed a fluid pressure back into the chassis.
 
+Large [clods and stones](shaders/gravel.vert) tumble next to the wheels.
+Each piece deforms an icosahedron, carries its own local texture and writes
+depth, material and motion into the same buffers as the car. Motion uses the
+previous displayed pose even when several physics steps fit into a frame.
+Small projected pieces fade into the filtered spray. [On impact](spray.sq),
+two slopes sampled across an 8 cm patch give the surface normal. The normal
+restitution factors are 0.20 for earth and 0.41 for flint. Friction limits
+the loss of tangential speed on a glancing strike.
+
 Smaller waves come from raindrops. The impact point changes with every
 drop. The crests fade when the projected width of a pixel is too large
 to resolve them. In flight, [larger drops](shaders/puff.frag) reflect and
@@ -746,6 +783,11 @@ can leave a short, thinning trail of water and dirt along the blade's
 path until the return stroke wipes it away. The renderer sums the heights
 of beads, rivulets and deposits. [view.ts](view.ts) maps each viewing ray
 onto the pane so the water stays attached as the driver moves.
+Spray emitters follow the player car. Switching to chase or trackside
+view keeps the same drops running, colliding and being swept away.
+In close exterior views on the higher setting, the outside surface of
+the player’s windscreen reads that same [height field](shaders/sheet.glsl).
+Its horizontal slope follows the handedness of the car.
 
 [The lens](shaders/show.frag) traces light through the flat pane and the
 curved surface of the water using Snell’s law and a refractive index of
@@ -763,8 +805,8 @@ roof and pillars, with the linkage mirrored on the right-hand-drive Toyota. Each
 park between strokes in drizzle. The swish follows the signed speed of
 the blade. The Toyota, Golf and 205 have a separate rear arm that
 clears a fan across the hatch every four seconds.
-A separate [exterior pass](shaders/window.frag) estimates the wetness
-from the time since a blade last passed. [Smaller beads](shaders/pane.glsl)
+An [exterior pass](shaders/window.frag) estimates wetness on the other
+screens from the time since a blade last passed. [Smaller beads](shaders/pane.glsl)
 cling to the window. Heavier drops follow winding paths down the pane,
 leaving narrow trails. Speed and distance pull streaks back along the
 side windows. The exposed wing mirror bends its live rear view under
@@ -783,7 +825,7 @@ beads from that point and pan the sound across the cabin. Dirt slows the
 beads until fresh rain dilutes them or the blades carry them away.
 
 [sound.sq](sound.sq) synthesises the engine firing pulses, transmission, road
-noise and the nearest rival in stereo. [mixer.ts](mixer.ts) blends this with
+noise and all five rival engines in stereo. [mixer.ts](mixer.ts) blends this with
 original sound effects generated with OpenAI Sound. The local `forest.mp3`
 contains looped idle, intake, exhaust, rain, gravel, crowd and steel
 scrape sounds, plus individual wiper, gear, water, impact and stone sounds. The recordings were filtered,
@@ -791,9 +833,16 @@ pitch-stabilised and crossfaded for playback. They approximate the sound
 of the specified vehicles.
 
 Roadside cameras use the radial velocities of the microphone and the
-two engines to shift their pitches. Stationary cameras hear each car
+six engines to shift their pitches. Stationary cameras hear each car
 approach and recede. The tracking and cockpit cameras travel with the
 driver. The player's tachometer always reads crankshaft speed.
+
+Each rival keeps a crank phase, intake resonance, exhaust resonance
+and stereo position even when another car passes between it and the
+listener. Cycle-to-cycle variation is greatest on the two-stroke at
+small throttle openings. Distance softens high frequencies, with the
+exhaust louder behind the car. Speed, slip and water at the four wheels
+set the strength of the tyre hiss travelling with each engine.
 
 Each wheel excites its own set of filters. Wheel speed sets the 68-block
 tread frequency. Load and slip control a rubber resonance and the strike
@@ -810,10 +859,10 @@ the final ratio, so locking both rear wheels interrupts the whine on
 a rear-drive car. Pinion counts are nominal for the Ford and BMW and
 stay fixed when changing to Cup gearing.
 
-When AudioWorklet is available, [motor.ts](motor.ts) receives 48 control
+When AudioWorklet is available, [motor.ts](motor.ts) receives 73 control
 values per update and runs the Squid `motor` process on the audio thread.
 The browser shares the compiled code and gives the synthesizer its own
-memory. Each call generates 256 stereo samples at 32 kHz. Cubic
+memory. Each call generates 128 stereo samples at 32 kHz. Cubic
 interpolation adapts that stream to the output device. On a slow
 graphics frame the engine keeps firing at its last rpm. The game also
 generates PCM directly while the worklet starts, if it fails or if the

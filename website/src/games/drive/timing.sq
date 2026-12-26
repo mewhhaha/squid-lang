@@ -50,8 +50,9 @@ pub func scored (road: circuit.Circuit) -> (before: #[Car]) -> (cars: own #[Car]
       let end = cars[i].gone
       let crossed = start < gate and end >= gate
       let part = if crossed then clamp 0.0 1.0 ((gate - start) / (end - start)) else 1.0
-      let sample = motion.measured road cars[i]
-      let run = drift.score cars[i].run sample (dt * part)
+      let run = @copy cars[i].run
+      if cars[i].chassis.cup:
+        run := drift.score self (motion.measured road cars[i]) (dt * part)
       if crossed:
         run.finish := elapsed + dt.to_f64 * part.to_f64
         run.pending := 0.0
@@ -68,26 +69,83 @@ pub func outstanding (cars: #[Car]) -> (clock: F64) -> (target: F64): Bool =>
       return true
   return false
 
-pub func classification (road: circuit.Circuit) -> (field: #[Car]) -> (gate: F32) -> (clock: F64): U32 =>
-  if field.length == 0:
-    return 1
-  let target = drift.net field[0].run
-  let elapsed = clock
-  let cars = @copy field
-  // Continue just the vehicle simulation from the photo finish. The
-  // finish shot and replay keep their original poses and timestamps.
-  while outstanding cars elapsed target:
-    let dt = 0.05
-    let next = @copy cars
-    for i in 0..cars.length:
-      if i < next.length:
-        next[i] := motion.follow road cars i cars[i] dt
-    next := motion.contacts road self
-    cars := scored road cars next gate elapsed dt
-    elapsed := self + dt.to_f64
-  let rank = 1u32
-  for i in 1..cars.length:
-    let run = cars[i].run
-    if run.finish > 0.0f64 and drift.net run < target:
-      rank := self + 1
-  return rank
+// A separate finish sheet keeps timing independent of the TV shot and
+// replay. The transponders above freeze as each car crosses the line.
+pub type Board is data = $Board { cars: #[Car], clock: F64, gate: F32 }
+pub func blank (_: Unit): Board => $Board { cars: #[], clock: 0.0f64, gate: 0.0 }
+
+func step (road: circuit.Circuit) -> (board: own Board): Board =>
+  let dt = 0.05
+  let next = @copy board.cars
+  for i in 0..board.cars.length:
+    if i < next.length:
+      next[i] := motion.follow road board.cars i board.cars[i] dt
+  next := motion.contacts road self
+  board.cars := scored road self next board.gate board.clock dt
+  board.clock := self + dt.to_f64
+  return board
+
+// Resolve the player's place immediately. Finish the rest in small
+// batches, so a car several corners behind never stalls the game.
+pub func classify (road: circuit.Circuit) -> (field: #[Car]) -> (gate: F32) -> (clock: F64): Board =>
+  let board = $Board { cars: @copy field, gate, clock }
+  if field.length > 0:
+    let target = drift.net field[0].run
+    while outstanding board.cars board.clock target:
+      board := step road self
+  return board
+
+pub func complete (board: Board): Bool =>
+  for car in board.cars:
+    if car.run.finish == 0.0f64:
+      return false
+  return true
+
+pub func progress (road: circuit.Circuit) -> (board: own Board) -> (steps: U32): Board =>
+  for _ in 0..steps:
+    if complete board:
+      return board
+    board := step road self
+  return board
+
+// The two columns use unrounded crossing times. An exact tie keeps
+// slot order, consistent with counting only cars strictly ahead of us.
+pub func rank (board: Board) -> (index: U32) -> (adjust: Bool): U32 =>
+  if index >= board.cars.length or board.cars[index].run.finish == 0.0f64:
+    return 0
+  let run = board.cars[index].run
+  let target = if adjust then drift.net run else run.finish
+  let position = 1u32
+  for i in 0..board.cars.length:
+    let other = board.cars[i].run
+    let time = if adjust then drift.net other else other.finish
+    if other.finish > 0.0f64 and (time < target or (time == target and i < index)):
+      position := self + 1
+  return position
+
+pub type Row is data = $Row {
+  id: U32, player: Bool, place: U32, road: U32,
+  time: F32, slides: U32, credit: F32, final: F32,
+}
+
+pub func rows (board: Board): #[Row] =>
+  let lines: #[Row] = #[]
+  for i in 0..board.cars.length:
+    let car = board.cars[i]
+    let line = $Row {
+      id: car.chassis.id, player: i == 0, place: rank board i true, road: rank board i false,
+      time: F64.to_f32 car.run.finish, slides: car.run.count, credit: car.run.bank,
+      final: if car.run.finish > 0.0f64 then F64.to_f32 (drift.net car.run) else 0.0,
+    }
+    lines := self.push line
+  // Insert the arrivals into official order ahead of cars still on stage.
+  for i in 1..lines.length:
+    if i < lines.length and lines[i].place > 0:
+      let row = @copy lines[i]
+      let j = i
+      while j > 0 and j < lines.length and (lines[j-1].place == 0 or lines[j-1].place > row.place):
+        lines[j] := @copy lines[j-1]
+        j := self - 1
+      if j < lines.length:
+        lines[j] := row
+  return lines

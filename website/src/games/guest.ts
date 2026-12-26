@@ -84,6 +84,15 @@ export type RoadPanel =
   | "review"
   | "summary";
 
+export type Arrival = {
+  car: number;
+  road: number;
+  time: number;
+  slides: number;
+  credit: number;
+  final: number;
+};
+
 export type RoadStatus = {
   panel: RoadPanel;
   car: number;
@@ -91,7 +100,14 @@ export type RoadStatus = {
   assisted: boolean;
   cup: boolean;
   school?: { lesson: number; grade: number; best: number; credit: number };
-  result?: { place: number; time: number; slides: number; credit: number };
+  result?: {
+    place: number;
+    road: number;
+    time: number;
+    slides: number;
+    credit: number;
+    times?: Arrival[];
+  };
 };
 
 export type Start = (

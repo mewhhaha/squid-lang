@@ -15,8 +15,6 @@ uniform sampler2D grain;  // tarmac: slant, tone, height
 uniform sampler2D soil;   // earth and grass, the same way
 uniform sampler2D ripples;
 uniform sampler2D clouds; // four soft noises
-// Interleaved colour / tangent normal + ambient occlusion, then cutouts.
-uniform sampler2DArray materials;
 vec3 material(vec2 uv, float layer) {
   return texture(materials, vec3(uv, layer)).rgb;
 }
@@ -225,14 +223,28 @@ void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float fa
 }
 #endif
 
+// The text has two representations. Resolve the distance field for
+// large glyphs and average true ink coverage below one texel. Estimate
+// the gradient before wrapping between letter cells. Keep even the
+// coarsest sample inside the glyph's own six by six mip tile.
+float transfer(float cell, vec2 st, vec2 dx, vec2 dy) {
+  const vec2 grid = vec2(16.0,6.0);
+  vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
+  float width = max(length(dx),length(dy));
+  float factor = min(0.84,(8.0/48.0)/max(width,0.0001));
+  vec2 pad = vec2(0.5/48.0)*max(1.0,48.0*width*factor);
+  vec2 uv = (atlas + clamp(st,pad,1.0-pad))/grid;
+  vec2 ink = textureGrad(letters,uv,dx*factor/grid,dy*factor/grid).rg;
+  float soft = clamp(width * 3.4,0.015,0.16);
+  float nearInk = smoothstep(0.5-soft,0.5+soft,ink.r);
+  float cover = mix(nearInk,ink.g,smoothstep(0.016,0.047,width));
+  return cover * (1.0-smoothstep(0.56,1.5,width));
+}
+
 float digit_ink(vec2 p, float n) {
-  // Digits sit in the first row of the letters, one cell each.
-  float cell = 16.0 + n;
-  vec2 cell_at = vec2(mod(cell, 16.0), floor(cell / 16.0));
-  float d = texture(letters, (cell_at + clamp(vec2(p.x, 1.0 - p.y), 0.0, 1.0)) / vec2(16.0, 6.0)).r;
-  float soft = max(fwidth(d), 0.01);
-  vec2 out_by = abs(p - 0.5);
-  return max(out_by.x, out_by.y) > 0.5 ? 0.0 : smoothstep(0.5 - soft, 0.5 + soft, d);
+  vec2 q = vec2(p.x,1.0-p.y);
+  float ink = transfer(16.0+n, q, dFdx(q), dFdy(q));
+  return max(abs(q.x-0.5),abs(q.y-0.5))>0.5 ? 0.0 : ink;
 }
 
 float race_number(vec2 p) {
@@ -554,9 +566,7 @@ float wordmark(vec2 st, int which) {
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
   float cell = float(text[start + int(clamp(floor(p.x),0.0,cells-1.0))] - 32);
-  vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
-  float d = textureLod(letters, (atlas + vec2(fract(p.x),p.y)) / vec2(16.0,6.0), 0.0).r;
-  return smoothstep(0.38,0.59,d);
+  return transfer(cell,vec2(fract(p.x),p.y), dFdx(p), dFdy(p));
 }
 
 // Raised lettering on the outboard wall. Char codes and the signed
@@ -575,9 +585,8 @@ float tyre_letters(float radius, float gap, float angle, float pixel) {
   const int typeface[6] = int[](82,65,68,73,65,76);
   int slot = int(p.x);
   float cell = float((size ? digits[slot] : typeface[min(5,slot)])-32);
-  vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
-  float d = textureLod(letters, (atlas + vec2(fract(p.x),p.y))/vec2(16.0,6.0), 0.0).r;
-  return smoothstep(0.39,0.57,d) * (1.0 - smoothstep(0.0016,0.004,pixel));
+  return transfer(cell,vec2(fract(p.x),p.y),dFdx(p),dFdy(p))
+         * (1.0-smoothstep(0.0016,0.004,pixel));
 }
 
 void tyre(inout Skin s) {
@@ -995,6 +1004,13 @@ void main() {
   else if (kind >= 50u) s.open = 0.74;
   else if (kind == 49u) s.open = 0.82;
   else if (kind == 38u) s.open = 0.75;
+  else if ((kind >= 40u && kind <= 42u) || kind == 44u || kind == 45u) {
+    vec2 st = local.xy + local.z * vec2(0.43,0.89);
+    float grit = texture(grain,st/148.0).r - 0.5;
+    float relief = tailoring(kind-32u,made.w,skin,grit,s.tint);
+    s.n = nap(at*1000.0,s.n,relief);
+    s.open = 0.83;
+  }
   else if (kind == 17u || kind == 23u || (kind >= 31u && kind != 34u)) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
     if (kind >= 40u) st = skin * vec2(0.25,0.22);
@@ -1071,25 +1087,11 @@ void main() {
       float field = line(seam,0.240,0.062);
       float dash = line(skin.y+16.0*seam,11.9,0.38);
       s.tint = mix(s.tint,ivory*0.84,field*dash);
-    } else if (kind == 41u || kind == 46u) {
+    } else if (kind == 46u) {
       float sleeve = line(skin.x,0.5,0.067);
       float welt = line(seam,0.073,0.009);
-      if (kind == 41u) {
-        sleeve = max(sleeve,line(skin.y,0.195,0.035));
-        welt = max(welt,line(skin.y,0.149,0.010));
-      }
-      float fade = kind == 46u ? 1.0-smoothstep(0.80,0.99,skin.y) : 1.0;
+      float fade = 1.0-smoothstep(0.80,0.99,skin.y);
       s.tint = mix(mix(s.tint,red,sleeve*fade),ivory,welt*fade);
-    } else if (kind == 40u) {
-      float inset = inside(skin,vec2(0.5,0.58),vec2(0.123,0.158),0.042);
-      s.tint = mix(s.tint,red,smoothstep(0.15,0.19,seam+0.04*sin(8.0*skin.y)));
-      s.tint = mix(s.tint,vec3(0.018),inset);
-      float trim = abs(skin.x-0.48-0.31*(skin.y-0.57));
-      s.tint = mix(s.tint,trim<0.028 ? red : ivory,line(trim,0.04,0.035)*line(skin.y,0.56,0.096)*inset);
-    } else if (kind == 42u) {
-      float edge = skin.y-0.35+0.095*cos(skin.x*6.283);
-      s.tint = mix(red*0.68,s.tint,smoothstep(-0.02,0.02,edge));
-      s.tint *= 0.45+0.47*(1.0-smoothstep(0.12,0.34,seam));
     }
     if (kind != 31u && kind != 32u) s.open = kind >= 40u ? 0.83 : extra;
   }

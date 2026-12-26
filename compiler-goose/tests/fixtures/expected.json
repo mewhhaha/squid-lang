@@ -1780,11 +1780,11 @@
      "syntax_nodes": 34288,
      "type_nodes": 2470,
      "type_versions": 169,
-     "wasm_bytes": 10396
+     "wasm_bytes": 10470
     }
    ],
-   "wasm_bytes": 10396,
-   "wasm_sha256": "b43bfbf4f82e4a10a2c4dd98a121517ce3f1f822ae3f5f80808e94bcde001cb7"
+   "wasm_bytes": 10470,
+   "wasm_sha256": "84b822adbd977379294e08c44c351604e69cc3d415c07ca5c9ab773cdb56db91"
   },
   "copy_rows.sq": {
    "exit": 0,
@@ -4332,7 +4332,7 @@
     }
    ],
    "wasm_bytes": 7216,
-   "wasm_sha256": "660c6a9c5778fa2d8004b53e7617ef3420e1f06e288264cdac72d9f635f484af"
+   "wasm_sha256": "34567390ba549ba385946f37e79d0aa45620560f0fa77d1c92fe74471bb724c5"
   },
   "generic_iteration.sq": {
    "exit": 0,
@@ -6693,7 +6693,7 @@
     }
    ],
    "wasm_bytes": 7876,
-   "wasm_sha256": "47751afb9ca5e550d480c7cab497c113945d7a4d8d951883626fffc54ab53f96"
+   "wasm_sha256": "f781ba3973c4c7b3d4557b71070cbd32143e157bcf5a7f234a64b33750986d55"
   },
   "owned_callbacks/main.sq": {
    "exit": 0,
@@ -10273,11 +10273,11 @@
      "syntax_nodes": 453,
      "type_nodes": 924,
      "type_versions": 128,
-     "wasm_bytes": 8931
+     "wasm_bytes": 8567
     }
    ],
-   "wasm_bytes": 8931,
-   "wasm_sha256": "d6a876e7612071d4ffd495292b6870d180a9a0c83a29df8c46c5f5217041e4db"
+   "wasm_bytes": 8567,
+   "wasm_sha256": "82ef2dd46b351b17b941c08bb8d5518946309ea81aaac06ca103b32d6c6c4e51"
   },
   "validated_indices.sq": {
    "exit": 0,

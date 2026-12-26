@@ -100,12 +100,28 @@ pub func turn (hands: Grip) -> (steer: F32) -> (support: F32) -> (dt: F32): Grip
 pub type Linkage is data = $Linkage { reach: F32, across: F32, stroke: F32, tap: F32 }
 pub const idle: Linkage = $Linkage { reach: 0.0, across: 0.0, stroke: 0.0, tap: 0.0 }
 
+// Opening and closing the fingers cover little distance. The middle
+// part of the arc clears the wheel, then crosses the tunnel. Allocate
+// more of the stroke to that travel. The renderer eases each joint.
+pub func progress (phase: F32): F32 =>
+  let x = 2.0*phase - 1.0
+  let xx = x*x
+  return clamp 0.0 1.0 (0.5 + x*(0.325+0.175*xx*xx) + 0.025*(1.0-xx))
+
+// A short shift down has only 140 ms of clutch travel. A shift up
+// has 190 ms. Match the grip to the start of the throw in travel().
+pub func selector (previous: U32) -> (gear: U32) -> (elapsed: F32): F32 =>
+  if elapsed >= 0.217:
+    return 0.0
+  return if previous > gear then 0.107 else 0.134
+
 // A tap can be shorter than the trip from rim to lever. Play one
 // complete pull for that gesture. The tyre solver still receives the
 // actual button duration. A shift in progress has use of the hand.
-pub func operate (r: own Linkage) -> (shift: Bool) -> (pull: Bool) -> (dt: F32): Linkage =>
+pub func operate (r: own Linkage) -> (shift_time: F32) -> (pull: Bool) -> (dt: F32): Linkage =>
+  let shift = shift_time > 0.0
   if pull and r.tap <= 0.0 and r.stroke == 0.0:
-    r.tap := 0.218
+    r.tap := 0.263
   let brake = not shift and (pull or r.tap > 0.0)
   if shift:
     if not pull:
@@ -114,7 +130,7 @@ pub func operate (r: own Linkage) -> (shift: Bool) -> (pull: Bool) -> (dt: F32):
     r.tap := max 0.0 (self - dt)
   if shift or brake:
     let to = if brake then 1.0 else 0.0
-    let step = dt * (if brake then 7.2 else 9.81)
+    let step = dt / (if brake then 0.179 else shift_time)
     r.across := if r.reach == 0.0 then to else self + clamp (0.0-step) step (to-self)
     r.reach := min 1.0 (self+step)
   else if r.stroke <= 0.0:

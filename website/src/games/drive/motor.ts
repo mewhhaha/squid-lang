@@ -9,7 +9,7 @@ declare class AudioWorkletProcessor {
 }
 declare function registerProcessor(name: string, processor: typeof Motor): void;
 
-const frames = 256;
+const frames = 128;
 const rate = 32000;
 const stride = rate / sampleRate;
 

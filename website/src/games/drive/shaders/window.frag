@@ -12,6 +12,7 @@ uniform sampler2D clouds;
 uniform vec4 badge;
 uniform vec4 sweep;
 uniform vec4 windscreen;
+uniform bool wet_front;
 uniform vec4 blades;
 uniform vec4 hatch;
 uniform mat4 model;
@@ -105,16 +106,33 @@ void main() {
   float far = length(at);
   float near = 1.0 - smoothstep(2.0,10.0,far);
   float clear = 0.0, rim = 0.0;
+  bool mapped = false;
+  vec4 water = vec4(0);
+  float silt = 0.0;
   if (!side && face_local.z > 0.0 && near > 0.0) {
     float x = badge.w==86.0 ? -local.x : local.x;
     vec2 st = vec2(x,dot(local.yz-windscreen.xy,windscreen.zw));
     clear = max(wiped(st,0.0),wiped(st,1.0));
+    if (wet_front && !inward) {
+      // The grid is in millimetres. Positive u runs towards the
+      // driver. Recover the slope in the rotating chassis frame.
+      vec2 uv = st*1000.0/vec2(textureSize(droplets,0)) + vec2(0.5,0);
+      water = film_sample(uv);
+      if (badge.w==86.0) water.x = -water.x;
+      water.zw *= near;
+      // A film with parallel faces bends the light only at its edges.
+      // Let the base reflection show through the flat middle of a trail.
+      silt = water.w;
+      water.z *= 0.22+0.78*smoothstep(0.022,0.41,length(water.xy));
+      horizontal = model[0].xyz;
+      vertical = mat3(model)*vec3(0,windscreen.zw);
+      mapped = true;
+    }
   } else if (!side && face_local.z < 0.0 && hatch.x > 0.0 && near > 0.0) {
     clear = rear_clear(vec2(-local.x,dot(local.yz-hatch.xy,hatch.zw)),rim);
   }
-  vec4 water = vec4(0);
   float sparkle = near * 0.215 * rim;
-  if (near > 0.0 && !traced) {
+  if (near > 0.0 && !traced && !mapped) {
     water = wet_pane(sample_at,footprint);
     if (side) {
       // Airflow pulls long runs towards the rear. Integrate the
@@ -183,5 +201,15 @@ void main() {
   }
   #endif
   c += sparkle * vec3(0.33,0.41,0.54);
+  if (mapped && bead > 0.01) {
+    // At the rolled edge a pixel covers a range of surface normals.
+    // Include the skylight reflected by the upper part of that lobe.
+    vec3 bounced = reflect(d,cap);
+    vec3 sky = normalize(up+0.29*sun.xyz);
+    float upward = smoothstep(0.45,0.995,dot(bounced,sky));
+    float lip = smoothstep(0.012,0.38,dot(water.xy,water.xy));
+    c += from_above(up)*(bead*lip*(0.050+0.34*upward*upward));
+    c = mix(c,vec3(0.041,0.026,0.014),silt*0.68);
+  }
   light = vec4(mix(c,vec3(0.006),seal), alpha * haze(d,far));
 }

@@ -197,6 +197,7 @@ export function Game({ game }: { game: GameInfo }) {
               : game.act
           }
           panel={panel}
+          times={!!road?.result?.times}
           manual={panel === "race" && road?.manual === true}
         />
       )}
@@ -219,6 +220,26 @@ export function Game({ game }: { game: GameInfo }) {
               . Place {road.result.place} of 6 in {road.result.time.toFixed(3)} seconds.
               {road.cup &&
                 ` ${road.result.slides} drifts saved ${road.result.credit.toFixed(2)} seconds.`}
+              {road.cup && ` Position on the road ${road.result.road}.`}
+              {road.result.times ? (
+                <>
+                  {" "}
+                  Standings.
+                  {road.result.times.map((row, i) => (
+                    <span key={row.car}>
+                      {row.road === 0
+                        ? ` ${roadCars[row.car]} still on stage.`
+                        : ` ${i + 1}. ${roadCars[row.car]}, ${row.final.toFixed(3)} seconds.` +
+                          (road.cup
+                            ? ` Crossed in position ${row.road} at ${row.time.toFixed(3)} seconds. ${row.slides} drifts saved ${row.credit.toFixed(2)} seconds.`
+                            : "")}
+                    </span>
+                  ))}{" "}
+                  C returns to your result.
+                </>
+              ) : (
+                " C shows the standings."
+              )}
             </>
           )}
         </output>
@@ -302,7 +323,7 @@ const replayView: PadButton[] = [
   { label: "View", name: "Change replay camera", button: 32 },
   { label: "HUD", name: "Toggle replay display", button: 256 },
 ];
-function options(panel: RoadPanel): PadButton[] {
+function options(panel: RoadPanel, times: boolean): PadButton[] {
   if (panel === "school" || panel === "review" || panel === "summary")
     return [
       { label: "Cars", name: "Return to garage", button: 1024 },
@@ -328,16 +349,26 @@ function options(panel: RoadPanel): PadButton[] {
           { label: "Drill", name: "Drift School", button: 8388608 },
         ]
       : [{ label: "Cars", name: "Return to garage", button: 1024 }]),
+    ...(panel === "results" || panel === "finish"
+      ? [
+          {
+            label: times ? "Back" : "Times",
+            name: times ? "Show your result" : "Show all race times",
+            button: 32,
+          },
+        ]
+      : []),
     ...(panel === "results" ? [{ label: "Replay", name: "Replay your race", button: 2048 }] : []),
     {
       label: panel === "results" || panel === "finish" ? "Retry" : "Race",
-      name: "Start race",
+      name: panel === "results" || panel === "finish" ? "Retry race" : "Start race",
       button: 64,
     },
   ];
 }
 
 type PadProps = {
+  times: boolean;
   panel?: RoadPanel | undefined;
   manual: boolean;
   canvas: React.RefObject<HTMLCanvasElement | null>;
@@ -346,7 +377,7 @@ type PadProps = {
 };
 
 /** Buttons for thumbs. Only shown where the pointer is a finger. */
-function Pad({ canvas, move, act, panel, manual }: PadProps) {
+function Pad({ canvas, move, act, panel, manual, times }: PadProps) {
   const menu = panel && panel !== "race";
   const school = panel === "school" || panel === "review" || panel === "summary";
   const press = (button: number, held: boolean) =>
@@ -377,7 +408,7 @@ function Pad({ canvas, move, act, panel, manual }: PadProps) {
         {(panel === "replay" ? replayView : school ? drills : menu ? browse : move).map(key)}
       </div>
       <div className="pad-act">
-        {(menu ? options(panel) : act).map(key)}
+        {(menu ? options(panel, times) : act).map(key)}
         {manual && key({ label: "−", name: "Shift down", button: 262144 })}
         {manual && key({ label: "+", name: "Shift up", button: 524288 })}
       </div>

@@ -3554,4 +3554,114 @@ io run (n: U32): U32 =>
         self.assertEqual(cli("run", self.module, "run", "1"), "11")
         self.assertEqual(cli("run", self.module, "run", "2"), "23")
 
+    def test_wave6_disjoint_nested_and_polymorphic_writes(self):
+        source = """func write_nested (rows: own #[#[U32]]) -> (v: U32): U32 =>
+  if rows.length < 2:
+    return 0
+  let head = &rows[0..1]
+  rows[1] := #[v, v + 1]
+  let total = head[0].length + rows[1].length
+  rows[0] := #[total]
+  if rows[0].length == 0 or rows[1].length < 2:
+    return 0
+  return rows[0][0] + rows[1][1]
+
+func write_poly (xs: own #[a]) -> (fresh: own a): #[a] =>
+  if xs.length < 2:
+    return xs
+  let head = &xs[0..1]
+  xs[1] := fresh
+  if head.length == 0:
+    return xs
+  return xs
+
+io run (v: U32): U32 =>
+  let a = write_nested #[#[1u32, 2], #[3u32]] v
+  let b = write_poly #[#[10u32], #[20u32]] #[v]
+  if b.length < 2 or b[1].length == 0:
+    return 0
+  return a + b[1][0]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "15")
+        # Writing an aliased row or overlapping the borrowed slice must still be rejected.
+        self.compile(source.replace("rows[1] := #[v, v + 1]", "rows[0] := #[v, v + 1]"), "aliased_update")
+        self.compile(
+            source.replace("rows[1] := #[v, v + 1]", "let alias = rows[0]\n  rows[1] := alias"),
+            "aliased_update",
+        )
+
+    def test_wave6_move_outer_local_before_break(self):
+        source = """func consume_push (xs: own #[U32]) -> (v: U32): #[U32] =>
+  return xs.push v
+
+func pick_once (xs: own #[U32]) -> (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    if i == 2:
+      out := consume_push xs i
+      break
+  return out
+
+io run (n: U32): U32 =>
+  let res = pick_once #[10u32] n
+  return res.length * 10 + (if res.length >= 2 then res[1] else 0)
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1"), "0")
+        self.assertEqual(cli("run", self.module, "run", "5"), "22")
+        # Reading `xs` after the loop where a break may have consumed it must fail with spent_value.
+        self.compile(
+            source.replace("return out", "return out.push xs.length"),
+            "spent_value",
+        )
+        # Consuming without breaking (or with continue) must still be rejected.
+        self.compile(source.replace("break", "continue"), "own_argument")
+        # Breaking only an inner loop must not allow consuming a local born outside the outer loop.
+        nested = """func consume_push (xs: own #[U32]) -> (v: U32): #[U32] => xs.push v
+io run (n: U32): U32 =>
+  let xs = #[1u32]
+  let out: #[U32] = #[]
+  for i in 0..n:
+    for j in 0..n:
+      if j == 1:
+        out := consume_push xs i
+        break
+  return out.length
+"""
+        self.compile(nested, "own_argument")
+
+    def test_wave6_partial_field_move_in_let_and_record(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32] }
+
+func grow_first (p: own Pair) -> (v: U32): Pair =>
+  let a = p.a
+  a := self.push v
+  return $Pair { a, b: p.b }
+
+func rebuild_local (p: own Pair) -> (v: U32): U32 =>
+  let q = $Pair { a: p.a, b: p.b }
+  q.a := self.push v
+  q.b := self.push (v + 1)
+  return q.a.length + q.b.length
+
+func borrow_still_works (p: own Pair): U32 =>
+  let a = p.a
+  return a.length + p.a.length + p.b.length
+
+io run (v: U32): U32 =>
+  let p1 = grow_first ($Pair { a: #[1u32], b: #[2u32, 3] }) v
+  let n1 = rebuild_local p1 v
+  let n2 = borrow_still_works ($Pair { a: #[1u32], b: #[2u32] })
+  return n1 * 10 + n2
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "9"), "63")
+        # Re-reading a field moved into a local prevents the partial move, so `self.push` fails with own_argument.
+        self.compile(
+            source.replace("return $Pair { a, b: p.b }", "return $Pair { a: p.a, b: a }"),
+            "own_argument",
+        )
+
+
 

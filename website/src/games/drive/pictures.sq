@@ -213,7 +213,11 @@ pub func letters (_: Unit): #[F32] =>
 pub func lettering (ink: #[F32]): Picture =>
   let words: #[U32] = Array.with_capacity ink.length
   for value in ink:
-    words := self.push (rgba value value value 1.0)
+    // Red is a distance for large lettering. Green is the fraction
+    // of a texel covered by ink, so a minified transfer keeps its
+    // weight across mip levels. Six texels per grid step.
+    let coverage = clamp 0.0 1.0 (0.5 + (value - 0.5) * (6.0 / 0.62))
+    words := self.push (rgba value coverage value 1.0)
   return $Picture { wide: cell * 16, high: cell * 6, words }
 
 const boards: #[U32] = #[

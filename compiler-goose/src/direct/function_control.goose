@@ -1259,6 +1259,15 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if if_carry_active { f.inplace_carry_bind = if_carry_saved_bind; f.inplace_carry_val = if_carry_saved_val; }
         return condition, error;
     }
+    var has_then_snap = false;
+    var has_else_snap = false;
+    var cond_snap = CondSnap {};
+    if f.cond_snap.valid && f.cond_snap.unit == f.unit && f.cond_snap.node == n.a && f.cond_snap.depth == f.depth {
+        cond_snap = f.cond_snap;
+        has_then_snap = cond_snap.for_true;
+        has_else_snap = !cond_snap.for_true;
+        f.cond_snap.valid = false;
+    }
     let incoming_arrays = f.checked_arrays;
     let incoming_arrays_len = f.checked_arrays_len;
     let incoming_grows = f.checked_grows;
@@ -1298,6 +1307,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var m_e_da_ok: bool[64] = [false; 64];
     let if_locals_mark = localCount(g, f);
     let opened = open(g, f, OP_if_);
+    if has_then_snap { applyCondSnap(f, cond_snap); }
     recordCondBounds(g, f, g.units[f.unit - 1], n.a, false);
     let then, error = stmt(g, f, n.b);
     if if_carry_active {
@@ -1399,6 +1409,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     } else {
         op(g, OP_else_);
         if n.c != 0 {
+            if has_else_snap { applyCondSnap(f, cond_snap); }
             recordCondBounds(g, f, g.units[f.unit - 1], n.a, true);
             let otherwise, error = stmt(g, f, n.c);
             if error != Error.none { return otherwise, error; }
@@ -1463,6 +1474,9 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
     }
     close(g, f);
+    if then_diverges && else_falls && n.c == 0 && has_else_snap {
+        applyCondSnap(f, cond_snap);
+    }
     if !else_falls {
         f.checked_arrays = then_arrays;
         f.checked_arrays_len = then_arrays_len;
@@ -25295,6 +25309,13 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {
             if collectOwnedPatternBindings(pm, n.a, bound_ids, bound_len) {
                 for bi in 0..bound_len {
                     intmap::put(g.s.map_pool, f.unique_owned, bound_ids[bi], f.loop_depth + 1);
+                    if !f.exported {
+                        let bv, bok = bindGet(g, f, bound_ids[bi]);
+                        if bok && isMutableOwnerTag(tagOf(g, bv.ty)) && !g.types.arrayFrozen(bv.ty) &&
+                            !storage::isShared(pm.types, pm.binding(bound_ids[bi]).ty) {
+                            recordMutableScoped(g, f, bv);
+                        }
+                    }
                 }
             }
         }
