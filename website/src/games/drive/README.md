@@ -328,7 +328,13 @@ The mountain mesh runs under the near tiles to close the valley in long
 downhill views. Twelve sectors share vertices at their boundaries and
 each camera culls them independently. A thin cloud layer crosses the
 high ridges. Fog attenuation uses the depth of each pixel and the range
-of each airborne particle. Light shafts use a lower resolution.
+of each airborne particle. At half resolution, rays sample the height
+and the shadow cast by the hills at the same six-metre grid corners.
+A shallow layer of mist follows the valleys and drifts with the rain.
+Each step adds scattered light and attenuates what lies behind it.
+The lighting pass uses distances from the sky visibility buffer to
+combine nine neighbouring rays at the full resolution of the scene.
+This keeps a shaft in the woods from shining through a nearby car.
 Four breaks in the tree cover mark the shore, two ridges and the logging
 cut. The three sun shadow maps blend by distance as well
 as coverage. A narrow strip of taller trees farther uphill can cast long

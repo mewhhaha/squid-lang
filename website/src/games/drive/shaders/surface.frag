@@ -800,7 +800,7 @@ void main() {
     vec2 wave = vec2(sin(dot(w.xz,vec2(0.8,2.1)) + eye.w * 1.4),
                      cos(dot(w.xz,vec2(-1.6,0.5)) - eye.w));
     s.n = normalize(s.n + vec3(wave.x,0.0,wave.y) * 0.034);
-    float bed = texture(chart, (w.xz + 1536.0) / 3072.0).r;
+    float bed = texture(chart, terrain_uv(w.xz)).r;
     float shallow = 1.0 - smoothstep(0.0, 3.8, w.y - bed);
     s.tint = mix(vec3(0.009,0.047,0.058), vec3(0.045,0.155,0.142), shallow);
     s.rough = 0.08 + 0.09 * shallow;
@@ -904,7 +904,7 @@ void main() {
 #else
   #ifdef MIRROR
   // What the paint reflects needs less care.
-  vec2 key = (w.xz + 1536.0) / 3072.0;
+  vec2 key = terrain_uv(w.xz);
   vec2 ground_at = texture(chart, key).rg;
   float lit = smoothstep(-5.0, 0.4, w.y - ground_at.g);
   float d = max(dot(s.n, sun.xyz), 0.0);

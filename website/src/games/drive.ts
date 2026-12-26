@@ -1740,7 +1740,13 @@ class Painter {
     this.#pass(open, "ao", ao);
     this.#cover();
     this.#bind("opens", first(open));
+    // Match each half-size air sample with the depth already stored
+    // by the visibility pass. The sharp image is only needed after TAA.
+    this.#pass(air, "mist", mist);
+    this.#cover();
+    this.#bind("sharp", first(air));
     const lighting = this.#pass(lit, "light", light);
+    gl.uniform1i(lighting.at("volume"), unit("sharp"));
     gl.uniform1i(lighting.at("car_image"), unit("fresh"));
     gl.uniform1i(lighting.at("car_depth"), unit("mist"));
     gl.uniformMatrix4fv(lighting.at("road_views[0]"), false, this.#roadViews);
@@ -1770,9 +1776,6 @@ class Painter {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 6 * 4);
     gl.disable(gl.BLEND);
 
-    this.#pass(air, "mist", mist);
-    this.#cover();
-    this.#bind("mist", first(air));
     this.#bind("fresh", first(lit));
 
     const join = this.#pass(newer, "taa", taa);

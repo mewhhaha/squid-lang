@@ -117,6 +117,9 @@ vec3 from_above(vec3 n) {
     + glow[5].rgb * (n.y * n.z) + glow[6].rgb * (3.0 * n.z * n.z - 1.0) + glow[7].rgb * (n.x * n.z)
     + glow[8].rgb * (n.x * n.x - n.y * n.y));
 }
+// land.chart stores height and the upper boundary of terrain shadow
+// at grid corners six metres apart. The first corner is texel centre 0.5.
+vec2 terrain_uv(vec2 world) { return (world+1536.0+3.0)/3072.0; }
 // The haze: thick in the valley, thin above it. x: how much light gets through.
 float haze(vec3 to, float far) {
   float drop = 1.0 / 45.0;
