@@ -1140,6 +1140,13 @@ fn patternTagCode(value: PatternTag) -> u32 {
     }
 }
 
+fn primitiveKindCode(value: PrimitiveKind) -> u32 {
+    match value {
+        scalar => { return 0; },
+        array => { return 1; },
+    }
+}
+
 fn updateKindCode(value: UpdateKind) -> u32 {
     match value {
         field => { return 0; },
@@ -1154,6 +1161,28 @@ fn loopKindCode(value: LoopKind) -> u32 {
         range => { return 1; },
         array => { return 2; },
         update_ => { return 3; },
+    }
+}
+
+fn codeCode(value: Code) -> u32 {
+    match value {
+        unchecked => { return 0; },
+        unsupported => { return 1; },
+        unresolved_binding => { return 2; },
+        invalid_call => { return 3; },
+        complexity => { return 4; },
+        aliased_update => { return 5; },
+        spent_value => { return 6; },
+        own_argument => { return 7; },
+        own_function_value => { return 8; },
+        result_not_owned => { return 9; },
+        lent_result_value => { return 10; },
+        kept_value => { return 11; },
+        parallel_mutable_capture => { return 12; },
+        stream_escape => { return 13; },
+        stream_state => { return 14; },
+        loop_ownership => { return 15; },
+        outer_update => { return 16; },
     }
 }
 
@@ -1212,6 +1241,7 @@ fn deinit(self_: Module&) {
     self_.types.operations = default<const types::Operation[:]>();
     self_.owner_id = 0; self_.types.owner_id = 0;
 }
+
 
 fn squid_structural::equal(left: core::Tag, right: core::Tag) -> bool { return left == right; }
 fn squid_check_core::squidStructuralHash<S>(value: core::Tag,sink: S&) { squid_structural::hash(sink, core::tagCode(value) as! u8); }

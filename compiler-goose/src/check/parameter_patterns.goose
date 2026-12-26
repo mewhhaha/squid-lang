@@ -17,6 +17,7 @@ struct Node { kind: Kind, a: u32, b: u32 = 0 }
 struct Field { name: u32, pattern: Id }
 struct Store {lease:u32=0,generation:u64=0}
 
+
 inline fn node(self_: Store, id: Id) -> Node { return self_.nodes().items[id]; }
 inline fn list(self_: Store, span: List) -> const Id[:] { return self_.extra().items[span.start..span.start + span.len]; }
 fn saveList(self_: Store&, values: const Id[:]) -> List, err::Error {
@@ -82,6 +83,7 @@ fn pop(self_:Nodes&)->Node {assert(self_.len!=0);let value=self_.items[self_.len
 fn pop_n(self_:Nodes&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Nodes&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
 fn deinit(self_:Nodes&) {buffers::deinit(self_,pool_Nodes);self_.len=0;self_.failure=Error.none;}
+fn index_of(self_:const Nodes&,value:const Node&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Nodes&,values:const Node[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
 struct Words {storage:u32[:]=default<u32[:]>(),items:u32[:]=default<u32[:]>(),len:i64=0,failure:Error=Error.none}
@@ -95,6 +97,7 @@ fn pop(self_:Words&)->u32 {assert(self_.len!=0);let value=self_.items[self_.len-
 fn pop_n(self_:Words&,count:i64) {assert(count>=0 && count<=self_.len);self_.resize(self_.len-count);}
 fn clear(self_:Words&) {self_.items=self_.storage[..0];self_.len=0;self_.failure=Error.none;}
 fn deinit(self_:Words&) {buffers::deinit(self_,pool_Words);self_.len=0;self_.failure=Error.none;}
+fn index_of(self_:const Words&,value:const u32&)->i64 {return self_.items.index_of(value);}
 fn restore(self_:Words&,values:const u32[:])->Error {self_.clear();self_.append(values);return self_.failure;}
 
 struct OwnerState {nodes:Nodes=Nodes{..},extra:Words=Words{..},generation:u64=0,live:bool=false}

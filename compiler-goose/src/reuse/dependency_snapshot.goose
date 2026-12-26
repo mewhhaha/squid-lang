@@ -38,36 +38,42 @@ struct Words { storage: u32[:]=default<u32[:]>(),items: u32[:]=default<u32[:]>()
 reusable[] var pool_Words: u32[>..]=[];
 fn push(self_: Words&,value: u32) -> Error { let error=buffers::push(self_,value,pool_Words); self_.len=self_.items.len; return error; }
 fn append(self_: Words&,values: const u32[:]) -> Error { let error=buffers::append(self_,values,pool_Words); self_.len=self_.items.len; return error; }
+fn fill(self_: Words&,count: i64,value: u32) -> Error { for index in count { let error=self_.push(value); if error!=Error.none { return error; } } return Error.none; }
 fn clear(self_: Words&) { buffers::clear(self_); self_.len=0; }
 fn deinit(self_: Words&) { buffers::deinit(self_,pool_Words); self_.len=0; }
 struct Nodes { storage: Node[:]=default<Node[:]>(),items: Node[:]=default<Node[:]>(),len: i64=0 }
 reusable[] var pool_Nodes: Node[>..]=[];
 fn push(self_: Nodes&,value: Node) -> Error { let error=buffers::push(self_,value,pool_Nodes); self_.len=self_.items.len; return error; }
 fn append(self_: Nodes&,values: const Node[:]) -> Error { let error=buffers::append(self_,values,pool_Nodes); self_.len=self_.items.len; return error; }
+fn fill(self_: Nodes&,count: i64,value: Node) -> Error { for index in count { let error=self_.push(value); if error!=Error.none { return error; } } return Error.none; }
 fn clear(self_: Nodes&) { buffers::clear(self_); self_.len=0; }
 fn deinit(self_: Nodes&) { buffers::deinit(self_,pool_Nodes); self_.len=0; }
 struct Obligations { storage: types::Obligation[:]=default<types::Obligation[:]>(),items: types::Obligation[:]=default<types::Obligation[:]>(),len: i64=0 }
 reusable[] var pool_Obligations: types::Obligation[>..]=[];
 fn push(self_: Obligations&,value: types::Obligation) -> Error { let error=buffers::push(self_,value,pool_Obligations); self_.len=self_.items.len; return error; }
 fn append(self_: Obligations&,values: const types::Obligation[:]) -> Error { let error=buffers::append(self_,values,pool_Obligations); self_.len=self_.items.len; return error; }
+fn fill(self_: Obligations&,count: i64,value: types::Obligation) -> Error { for index in count { let error=self_.push(value); if error!=Error.none { return error; } } return Error.none; }
 fn clear(self_: Obligations&) { buffers::clear(self_); self_.len=0; }
 fn deinit(self_: Obligations&) { buffers::deinit(self_,pool_Obligations); self_.len=0; }
 struct Rows { storage: effects::Row[:]=default<effects::Row[:]>(),items: effects::Row[:]=default<effects::Row[:]>(),len: i64=0 }
 reusable[] var pool_Rows: effects::Row[>..]=[];
 fn push(self_: Rows&,value: effects::Row) -> Error { let error=buffers::push(self_,value,pool_Rows); self_.len=self_.items.len; return error; }
 fn append(self_: Rows&,values: const effects::Row[:]) -> Error { let error=buffers::append(self_,values,pool_Rows); self_.len=self_.items.len; return error; }
+fn fill(self_: Rows&,count: i64,value: effects::Row) -> Error { for index in count { let error=self_.push(value); if error!=Error.none { return error; } } return Error.none; }
 fn clear(self_: Rows&) { buffers::clear(self_); self_.len=0; }
 fn deinit(self_: Rows&) { buffers::deinit(self_,pool_Rows); self_.len=0; }
 struct Operations { storage: types::Operation[:]=default<types::Operation[:]>(),items: types::Operation[:]=default<types::Operation[:]>(),len: i64=0 }
 reusable[] var pool_Operations: types::Operation[>..]=[];
 fn push(self_: Operations&,value: types::Operation) -> Error { let error=buffers::push(self_,value,pool_Operations); self_.len=self_.items.len; return error; }
 fn append(self_: Operations&,values: const types::Operation[:]) -> Error { let error=buffers::append(self_,values,pool_Operations); self_.len=self_.items.len; return error; }
+fn fill(self_: Operations&,count: i64,value: types::Operation) -> Error { for index in count { let error=self_.push(value); if error!=Error.none { return error; } } return Error.none; }
 fn clear(self_: Operations&) { buffers::clear(self_); self_.len=0; }
 fn deinit(self_: Operations&) { buffers::deinit(self_,pool_Operations); self_.len=0; }
 struct Patterns { storage: squid_check_parameter_patterns::Node[:]=default<squid_check_parameter_patterns::Node[:]>(),items: squid_check_parameter_patterns::Node[:]=default<squid_check_parameter_patterns::Node[:]>(),len: i64=0 }
 reusable[] var pool_Patterns: squid_check_parameter_patterns::Node[>..]=[];
 fn push(self_: Patterns&,value: squid_check_parameter_patterns::Node) -> Error { let error=buffers::push(self_,value,pool_Patterns); self_.len=self_.items.len; return error; }
 fn append(self_: Patterns&,values: const squid_check_parameter_patterns::Node[:]) -> Error { let error=buffers::append(self_,values,pool_Patterns); self_.len=self_.items.len; return error; }
+fn fill(self_: Patterns&,count: i64,value: squid_check_parameter_patterns::Node) -> Error { for index in count { let error=self_.push(value); if error!=Error.none { return error; } } return Error.none; }
 fn clear(self_: Patterns&) { buffers::clear(self_); self_.len=0; }
 fn deinit(self_: Patterns&) { buffers::deinit(self_,pool_Patterns); self_.len=0; }
 type PatternMap=maps::Map<u32,u32>;

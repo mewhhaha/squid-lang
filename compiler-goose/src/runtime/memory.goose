@@ -65,3 +65,10 @@ fn runtimeObservations(writer:squid_json::Writer&,coverage:u64)->Error {
 }
 enum Sharing {single,shared}
 struct TrackedAllocator {counts:Counts=Counts{..},sharing:Sharing=Sharing.single}
+fn added(receiver:TrackedAllocator&,bytes:u64) {var live:u64=0;if receiver.sharing==Sharing.single {receiver.counts.live_bytes+=bytes;receiver.counts.allocated_bytes+=bytes;live=receiver.counts.live_bytes;receiver.counts.peak_bytes=max(receiver.counts.peak_bytes,live);}else {live=squid_native::atomic_add(receiver.counts.live_bytes,bytes)+bytes;squid_native::atomic_add(receiver.counts.allocated_bytes,bytes);squid_native::atomic_max(receiver.counts.peak_bytes,live);}}
+fn allocated(receiver:TrackedAllocator&,bytes:u64) {receiver.added(bytes);if receiver.sharing==Sharing.single {receiver.counts.allocations++;}else {squid_native::atomic_add(receiver.counts.allocations,1);}}
+fn freed(receiver:TrackedAllocator&,bytes:u64) {if receiver.sharing==Sharing.single {assert(receiver.counts.live_bytes>=bytes);receiver.counts.live_bytes-=bytes;}else {let before=squid_native::atomic_sub(receiver.counts.live_bytes,bytes);assert(before>=bytes);}}
+fn changed(receiver:TrackedAllocator&,old:u64,new:u64) {if new>=old {receiver.added(new-old);}else {receiver.freed(old-new);}}
+// Shared typed pools are coordinated by their concrete owning process. This
+// reports only the meter's mode, not unsupplied runtime allocator guarantees.
+fn shareable(receiver:const TrackedAllocator&)->bool {return receiver.sharing==Sharing.shared;}

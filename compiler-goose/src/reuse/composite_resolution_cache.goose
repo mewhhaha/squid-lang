@@ -98,6 +98,18 @@ fn get(cache: const Cache&, root: u32, at: u32) -> squid_support::Option<Record>
     }
     return squid_support::none<Record>();
 }
+fn occupied(cache: const Cache&, root: u32, at: u32) -> bool {
+    assert(valid(cache));
+    let state:const State& =states[cache.lease-1];
+    if state.count == 0 || state.entries.len == 0 { return false; }
+    let gen = state.generation;
+    let base = setBase(root, at, (state.entries.len >> 2) - 1);
+    for w in 0..4 {
+        let entry .= state.entries.items[base + w];
+        if entry.stamp != gen || entry.root == 0 { return false; }
+    }
+    return true;
+}
 fn hasEntries(cache: const Cache&, physical: u16, effects_physical: u64) -> bool {
     if cache.lease == 0 || cache.entries.len == 0 { return false; }
     let state:const State& =states[cache.lease-1];

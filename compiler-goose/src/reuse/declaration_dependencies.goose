@@ -236,9 +236,14 @@ struct Selection { body: core::Body, output: Member[>..<]& }
 fn select(scan: Capture&, context: Selection) -> Error { let recipe, error = scan.scan(context.body); if error != Error.none { return error; } context.output.append(scan.members[..]); return Error.none; }
 reusable[] var owned_references: BindingRef[>..] = [];
 reusable[] var owned_locations: u32[>..] = [];
+fn copyReferences(source: const BindingRef[:]) -> BindingRef[:] { if source.len == 0 { return default<BindingRef[:]>(); } let out = owned_references.alloc_slice(source.len); for value, index in source { out[index] = value; } return out; }
+fn copyLocations(source: const u32[:]) -> u32[:] { if source.len == 0 { return default<u32[:]>(); } let out = owned_locations.alloc_slice(source.len); for value, index in source { out[index] = value; } return out; }
+fn releaseReferences(source: const BindingRef[:]) { if source.len != 0 { owned_references.free_slice(source); } }
+fn releaseLocations(source: const u32[:]) { if source.len != 0 { owned_locations.free_slice(source); } }
 struct Expression { references: BindingRef[:] = default<BindingRef[:]>(), locations: u32[:] = default<u32[:]>(), runtime_metadata: u32 = 0 }
 fn deinit(self_: Expression&) { releaseReferences(self_.references); releaseLocations(self_.locations); self_ = Expression {..}; }
 fn expression(module: const Module&, root: u32) -> Expression, Error { return withCapture(module, root, false, 0, captureExpression); }
+fn captureExpression(scan: Capture&, root: u32) -> Expression, Error { let recipe, error = scan.scan(core::Body { root: root , ..}); if error != Error.none { return Expression {..}, error; } return Expression { copyReferences(scan.references[..]), copyLocations(scan.locations[..]), recipe.runtime_metadata , ..}, Error.none; }
 
 // A successful check with frozen principals is insufficient when the old
 // or new body participates in recursion with another global. Cold checking

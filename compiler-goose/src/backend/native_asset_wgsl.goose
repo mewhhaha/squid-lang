@@ -381,6 +381,7 @@ recursive fn prefix(self_:Reader&,depth:i64)->Value {
     return value;
 }
 
+
 fn scalarKind(text:const u8[:])->Kind {if text=="f32" {return Kind.f32_value;}if text=="u32" {return Kind.u32_value;}if text=="i32" {return Kind.i32_value;}if text=="bool" {return Kind.boolean;}if text=="f16" {return Kind.f16_value;}return Kind.unknown;}
 fn bits(n:f64)->u32 {if !squid_backend_native_asset_numbers::finite(n) {return 0;}var wrapped=trunc(n)%4294967296.0;if wrapped<0.0 {wrapped+=4294967296.0;}return wrapped as u32;}
 fn signed(n:u32)->f64 {if n>=2147483648 {return n as f64-4294967296.0;}return n as f64;}
@@ -425,6 +426,7 @@ recursive fn callInner(self_:Reader&,name:const u8[:],element_type:const u8[:],a
  for arg in args {if arg.kind==Kind.unknown {return Value{..};}}if args.len==0 || args.len>4 {return Value{..};}return builtin(name,args);
 }
 fn vector(self_:Reader&,name:const u8[:],element_type:const u8[:],args:const Value[:])->Value {var values=Values{..};var lane_kind=scalarKind(element_type);if ends(name,"f") {lane_kind=Kind.f32_value;}if ends(name,"u") {lane_kind=Kind.u32_value;}if ends(name,"i") {lane_kind=Kind.i32_value;}if ends(name,"h") {lane_kind=Kind.f16_value;}for arg in args {if arg.elements.len!=0 {for element in arg.elements {if !self_.budget(0) {break;}self_.record(values.push(castLane(lane_kind,element)));}}else {self_.record(values.push(castLane(lane_kind,arg)));}if self_.failure!=Error.none {values.deinit();return Value{..};}}if starts(name,"vec") && name.len>=4 && digit(name[3]) {let lanes=(name[3]-'0') as i64;if values.len==0 {for index in 0..lanes {self_.record(values.push(scalar(lane_kind,0.0)));}}else if values.len==1 {let first=values.items[0];for index in 1..lanes {self_.record(values.push(first));}}}let result=Value{elements:self_.ownElements(values.items),..};values.deinit();return result;}
+fn popcount(value:u32)->u32 {var count:u32=0;var rest=value;while rest!=0 {rest&=rest-1;count+=1;}return count;}
 fn leadingZeros(value:u32)->u32 {var count:u32=0;var bit:u32=0x80000000;while bit!=0 && value&bit==0 {count+=1;bit>>=1;}return count;}
 fn trailingZeros(value:u32)->u32 {var count:u32=0;var bit:u32=1;while bit!=0 && value&bit==0 {count+=1;bit<<=1;}return count;}
 fn reverse(value:u32)->u32 {var rest=value;var result:u32=0;for index in 0..32 {result=(result<<1)|(rest&1);rest>>=1;}return result;}

@@ -68,3 +68,4 @@ fn clone<M,K,V>(map:const M&,pool:dictionary_slot<K,V>[>..]&)->M {
     }
     return copy;
 }
+fn each<M,F>(map: M&) { for &slot in map.slots { if slot.tag != 0 { F(slot.key,&slot.val); } } }
