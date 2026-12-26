@@ -14,6 +14,8 @@ uniform vec4 sweep;
 uniform vec4 windscreen;
 uniform vec4 blades;
 uniform vec4 hatch;
+uniform mat4 model;
+uniform mat4 model_before;
 layout(location = 0) out vec4 light;
 
 // Invert the crank motion from rain.sq to find when the rubber
@@ -49,6 +51,36 @@ float rear_clear(vec2 pane, inout float rim) {
   return band * (0.97-0.88*smoothstep(0.0,0.76,age * (0.42+0.58*weather.x)));
 }
 
+#ifndef LOW_COST
+uniform highp sampler2D sharp;
+
+// Trace between the curved water surface and the parallel faces of
+// the pane. Viewed from inside, the flat interface comes first.
+vec3 through_pane(vec3 d, vec3 plate, vec3 cap, bool inward, float depth, vec3 reflected) {
+  vec3 entry = inward ? -plate : cap;
+  vec3 exit_face = inward ? -cap : plate;
+  vec3 wet = refract(d,entry,1.0/1.333);
+  vec3 ray = refract(wet,exit_face,1.333);
+  if (dot(d,entry)>=0.0 || dot(wet,exit_face)>=0.0 || dot(ray,ray)<0.1) return reflected;
+  // Meet the opaque scene at the depth behind the glass. Keep the
+  // ray local and reject anything in front, such as a wiper arm.
+  vec2 pixels = vec2(textureSize(sharp,0));
+  vec2 ndc = 2.0*gl_FragCoord.xy/pixels-1.0;
+  vec4 back = unlens*vec4(ndc,2.0*depth-1.0,1.0);
+  float gap = clamp(length(back.xyz)/max(0.00001,back.w)-length(at),0.0,0.65);
+  vec4 projected = lens*vec4(at+ray*gap,1.0);
+  vec2 shift = (projected.xy/max(0.01,projected.w)-ndc)*0.5*pixels;
+  shift *= min(1.0,0.030*pixels.y/max(0.01,length(shift)));
+  vec2 sample_uv = (gl_FragCoord.xy+shift)/pixels;
+  if (textureLod(depths,sample_uv,0.0).r < gl_FragCoord.z)
+    sample_uv = gl_FragCoord.xy/pixels;
+  vec3 scene = textureLod(sharp,sample_uv,0.0).rgb;
+  float incidence = clamp(-dot(d,entry),0.0,1.0);
+  float fresnel = 0.035 + 0.965*pow(1.0-incidence,5.0);
+  return mix(scene*(inward?0.94:0.66),reflected,fresnel);
+}
+#endif
+
 void main() {
   float depth = texelFetch(depths, ivec2(gl_FragCoord.xy), 0).r;
   if (gl_FragCoord.z > depth + 0.000001) discard;
@@ -59,7 +91,13 @@ void main() {
   bool side = abs(face_local.x) > 0.7;
   bool inward = !gl_FrontFacing;
   bool traced = inward && !side && face_local.z > 0.0;
-  vec2 pane = vec2(side ? local.z : local.x, local.y / max(0.35,vertical.y));
+  // Pitch and roll must not make water swim over the windows.
+  vec3 plane = normalize(face_local);
+  vec3 across = normalize(cross(up,plane));
+  vec3 high = cross(plane,across);
+  vec2 pane = vec2(dot(local,across),dot(local,high));
+  vec2 sample_at = pane + vec2(badge.w*0.119,plane.z*1.35);
+  float footprint = max(0.000075,0.42*length(fwidth(pane)));
   // A slight bow across the windows keeps the reflected crowns from
   // all moving at once as the car pitches and rolls.
   vec3 n = normalize(facing + up * (local.y - 1.07) * 0.36
@@ -74,32 +112,37 @@ void main() {
   } else if (!side && face_local.z < 0.0 && hatch.x > 0.0 && near > 0.0) {
     clear = rear_clear(vec2(-local.x,dot(local.yz-hatch.xy,hatch.zw)),rim);
   }
-  float bead = 0.0;
+  vec4 water = vec4(0);
   float sparkle = near * 0.215 * rim;
   if (near > 0.0 && !traced) {
-    // Surface tension pins small beads to the glass. The larger drops
-    // creep down separate runs and leave a thin trailing edge.
-    vec2 grid = pane * vec2(37.0,26.0);
-    float lane = hash12(vec2(floor(grid.x),4.3));
-    grid.y += eye.w * (0.32 + lane * 0.71) * step(0.81,lane);
-    vec2 index = floor(grid);
-    float amount = hash12(index + 0.35);
-    vec2 st = fract(grid) - 0.22 - 0.56 * vec2(hash12(index),hash12(index+2.17));
-    float fresh = smoothstep(0.0,1.0,weather.x * 0.69 + amount - 0.51);
-    float dropRadius = 0.034 + 0.097 * amount * amount;
-    vec2 q = st * vec2(1.0, 1.31 - 0.49 * smoothstep(0.79,1.0,amount));
-    q.x += q.y * q.y * 0.38;
-    float px = max(0.02, length(fwidth(pane)) * 11.0);
-    float footprint = 1.0 - smoothstep(dropRadius-px,dropRadius+px,length(q));
-    bead = near * (0.19+0.81*fresh) * (1.0-clear) * footprint * smoothstep(0.1,0.84,amount) * min(1.0,dropRadius/px);
-    vec2 slope = q / dropRadius;
-    n = normalize(n + bead * (horizontal * slope.x + vertical * slope.y));
-    sparkle += bead * smoothstep(0.0,0.77,-slope.y) * 0.67;
+    water = wet_pane(sample_at,footprint);
+    if (side) {
+      // Airflow pulls long runs towards the rear. Integrate the
+      // forward travel so braking cannot jump a streak backwards.
+      float way = -sign(plane.x);
+      vec2 track = vec2(0.987*way,0.16);
+      vec2 normal = vec2(-track.y,track.x);
+      vec2 path = vec2(dot(sample_at,normal),dot(sample_at,track));
+      float forward = dot(model[3].xyz-model_before[3].xyz,model[2].xyz);
+      float speed = forward/max(reach.w,0.002);
+      vec4 run = runnel(path,footprint,0.0043*sweep.w);
+      run.zw *= smoothstep(2.0,13.0,speed);
+      run.xy = normal*run.x+track*run.y;
+      water = water_layer(water,run);
+    }
+    water.zw *= near * (1.0-clear);
+    water.xy = clamp(water.xy,vec2(-1),vec2(1));
   }
+  float bead = water.z;
+  vec3 bulge = horizontal*water.x + vertical*water.y;
+  vec3 plate = n;
+  vec3 cap = normalize(n+bulge*1.24);
+  n = normalize(mix(n,cap,bead));
+  sparkle += bead*smoothstep(0.19,0.82,-water.y)*(0.12+0.27*weather.z);
   float nv = clamp(abs(dot(n,d)), 0.0, 1.0);
   float fresnel = 0.062 + 0.938 * pow(1.0 - nv, 5.0);
   float drops = texture(clouds, skin * vec2(5.2, 1.3)).r * (1.0-0.74*clear) * (0.57+0.43*weather.x);
-  vec3 reflection = textureLod(mirror, reflect(d,n), 0.28 + drops * 0.84 + bead * 0.65).rgb;
+  vec3 reflection = textureLod(mirror, reflect(d,n), 0.28 + drops * 0.84 + bead * 0.83 + water.w*0.74).rgb;
   if (!inward && work_target.w > 0.5) {
     vec3 ray = reflect(d,n);
     for(int i=0;i<2;i++) {
@@ -131,6 +174,14 @@ void main() {
     alpha = mix(clamp(0.055+0.38*fresnel+bead*0.49+drops*0.037,0.0,0.77),1.0,seal);
   }
   vec3 c = reflection * (fresnel / alpha) + vec3(0.004,0.011,0.016) + heater * vec3(0.058,0.032,0.016);
+  #ifndef LOW_COST
+  if (bead > 0.01) {
+    vec3 refracted = through_pane(d,plate,cap,inward,depth,reflection);
+    float cover = mix(alpha,1.0,bead);
+    c = mix(c*alpha,refracted,bead)/cover;
+    alpha = cover;
+  }
+  #endif
   c += sparkle * vec3(0.33,0.41,0.54);
   light = vec4(mix(c,vec3(0.006),seal), alpha * haze(d,far));
 }

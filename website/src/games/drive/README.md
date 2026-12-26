@@ -763,8 +763,19 @@ roof and pillars, with the linkage mirrored on the right-hand-drive Toyota. Each
 park between strokes in drizzle. The swish follows the signed speed of
 the blade. The Toyota, Golf and 205 have a separate rear arm that
 clears a fan across the hatch every four seconds.
-A separate exterior shader estimates the wetness from the time since a
-blade last passed. On the bonnet, streaks move with distance travelled.
+A separate [exterior pass](shaders/window.frag) estimates the wetness
+from the time since a blade last passed. [Smaller beads](shaders/pane.glsl)
+cling to the window. Heavier drops follow winding paths down the pane,
+leaving narrow trails. Speed and distance pull streaks back along the
+side windows. The exposed wing mirror bends its live rear view under
+the same pattern of water. The interior mirror stays dry.
+
+On the higher setting, the renderer traces the view through both
+interfaces of a drop into the lit cabin or scenery behind the window.
+The blur buffer holds a temporary copy of just the regions behind the
+nearby panes. Refraction reaches up to 3% of the image height and a
+depth test keeps the rays from picking up foreground objects. On the
+bonnet, streaks move with distance travelled.
 
 [spray.sq](spray.sq) intersects the paths of airborne clods, stones and water
 with the moving, tilted windscreen of the selected car. Impacts scatter

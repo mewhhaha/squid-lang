@@ -3,7 +3,7 @@
 // six planes of each pass before submitting its geometry to WebGL.
 export type Bounds = { x: number; y: number; z: number; dx: number; dy: number; dz: number };
 
-export function bounds(points: Uint32Array): Bounds {
+export function bounds(points: Uint32Array, margin = 0.6): Bounds {
   const values = new Float32Array(points.buffer, points.byteOffset, points.length);
   let minX = Infinity,
     minY = Infinity,
@@ -27,9 +27,9 @@ export function bounds(points: Uint32Array): Bounds {
     x: (minX + maxX) * 0.5,
     y: (minY + maxY) * 0.5,
     z: (minZ + maxZ) * 0.5,
-    dx: (maxX - minX) * 0.5 + 0.6,
-    dy: (maxY - minY) * 0.5 + 0.6,
-    dz: (maxZ - minZ) * 0.5 + 0.6,
+    dx: (maxX - minX) * 0.5 + margin,
+    dy: (maxY - minY) * 0.5 + margin,
+    dz: (maxZ - minZ) * 0.5 + margin,
   };
 }
 

@@ -12,6 +12,7 @@ import {
   reflectedView,
   roadNormal,
   glassView,
+  paneArea,
   TREADS,
   TYRE_FLOATS,
   BLADES,
@@ -512,7 +513,37 @@ function checkHarness(points, indices) {
   }
 }
 
+// Trace every glass vertex through the projection at different angles.
+// Even the most deflected ray (3% of image height) must land inside
+// the region copied before the forward pass.
+function checkWetArea(car, points) {
+  const box = bounds(new Uint32Array(points.buffer, points.byteOffset, points.length), 0);
+  const models = new Float32Array(6 * POSE_STRIDE);
+  const lens = new Float32Array(16);
+  lens[0] = 1.2;
+  lens[5] = 2;
+  lens[11] = -1;
+  for (let i = 0; i < 16; i++) {
+    const c = Math.cos((i * Math.PI) / 8),
+      s = Math.sin((i * Math.PI) / 8);
+    models.set([c, 0, s, 0, 1, 0, -s, 0, c, 15, 2, -3], car * POSE_STRIDE);
+    const cover = (eye) => paneArea(box, lens, models, car, eye, 1280, 720);
+    assert.deepEqual(cover([15, 3, -3]), [0, 0, 1280, 720]);
+    assert.equal(cover([15, 3, -8]), undefined);
+    assert.equal(cover([15, 3, 11]), undefined);
+    const [x, y, w, h] = cover([15, 3, 1]);
+    assert(w * h < 1280 * 720 * 0.6);
+    for (let j = 0; j < points.length; j += 8) {
+      const depth = 4 - s * points[j] - c * points[j + 2];
+      const px = 640 * (1 + (1.2 * (c * points[j] - s * points[j + 2])) / depth);
+      const py = 360 * (1 + (2 * (points[j + 1] - 1)) / depth);
+      assert(px >= x + 22 && px <= x + w - 22 && py >= y + 22 && py <= y + h - 22);
+    }
+  }
+}
+
 function checkSideGlass(car, points, indices) {
+  checkWetArea(car, points);
   checkHatchWiper(car, points);
   const { edges: rimEdges, deck } = windowFrames.get(car);
   checkGlassSills(points, deck);

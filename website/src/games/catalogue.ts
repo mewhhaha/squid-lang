@@ -89,7 +89,7 @@ export const games: GameInfo[] = [
     after: "1980s mountain rallying",
     pitch:
       "Pick the 1985 Sprinter Trueno, a Trabant or one of four other classics. In Drift Cup, tap the handbrake as you turn, steer into the slide and straighten up to cut time off two wet laps. Switch to Factory to race the original engines and gearing.",
-    alt: "Gloved hands on the Trueno’s wheel, a glowing digital speedometer and five rivals on a rain-soaked forest road.",
+    alt: "Gloved hands on the Trueno’s wheel, a glowing digital speedometer and rivals on a rain-soaked forest road.",
     url: drive,
     poster: drivePoster,
     kind: "road",

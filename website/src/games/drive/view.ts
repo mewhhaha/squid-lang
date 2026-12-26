@@ -1,3 +1,5 @@
+import type { Bounds } from "./frustum";
+
 export const FRAMES_PER_CAR = 9;
 export const POSE_STRIDE = FRAMES_PER_CAR * 24;
 
@@ -12,6 +14,68 @@ export const unitLong = (a: V3): V3 => {
   const long = Math.hypot(...a) || 1;
   return [a[0] / long, a[1] / long, a[2] / long];
 };
+
+// The opaque colour behind a wet pane is needed only near the camera.
+// Project the car's window mesh before copying that part of the HDR
+// image. With positive clip w, each edge stays between its projected
+// ends. A box crossing the eye plane needs the full image.
+export function paneArea(
+  box: Bounds,
+  lens: Float32Array,
+  poses: Float32Array,
+  car: number,
+  eye: V3,
+  width: number,
+  height: number,
+): [number, number, number, number] | undefined {
+  const i = car * POSE_STRIDE;
+  const dx = poses[i + 9]! - eye[0];
+  const dy = poses[i + 10]! - eye[1];
+  const dz = poses[i + 11]! - eye[2];
+  const radius = Math.hypot(
+    box.dx + Math.abs(box.x),
+    box.dy + Math.abs(box.y),
+    box.dz + Math.abs(box.z),
+  );
+  if (dx * dx + dy * dy + dz * dz > (10 + radius) ** 2) return;
+  let left = width,
+    bottom = height,
+    right = 0,
+    top = 0,
+    behind = 0;
+  for (let k = 0; k < 8; k++) {
+    const u = box.x + (k & 1 ? box.dx : -box.dx);
+    const v = box.y + (k & 2 ? box.dy : -box.dy);
+    const w = box.z + (k & 4 ? box.dz : -box.dz);
+    const x = dx + u * poses[i]! + v * poses[i + 3]! + w * poses[i + 6]!;
+    const y = dy + u * poses[i + 1]! + v * poses[i + 4]! + w * poses[i + 7]!;
+    const z = dz + u * poses[i + 2]! + v * poses[i + 5]! + w * poses[i + 8]!;
+    const depth = x * lens[3]! + y * lens[7]! + z * lens[11]!;
+    if (depth <= 0.001) {
+      behind++;
+      continue;
+    }
+    const a = (1 + (x * lens[0]! + y * lens[4]! + z * lens[8]!) / depth) * 0.5 * width;
+    const b = (1 + (x * lens[1]! + y * lens[5]! + z * lens[9]!) / depth) * 0.5 * height;
+    left = Math.min(left, a);
+    bottom = Math.min(bottom, b);
+    right = Math.max(right, a);
+    top = Math.max(top, b);
+  }
+  if (behind === 8) return;
+  if (behind) return [0, 0, width, height];
+  if (right <= left || top <= bottom) return;
+  // window.frag limits the bent ray to 3% of the image height.
+  const pad = Math.ceil(0.03 * height) + 2;
+  const x = Math.max(0, Math.floor(left) - pad);
+  const y = Math.max(0, Math.floor(bottom) - pad);
+  return [
+    x,
+    y,
+    Math.min(width, Math.ceil(right) + pad) - x,
+    Math.min(height, Math.ceil(top) + pad) - y,
+  ];
+}
 
 // A ray from the driver's eye meets the sheet at
 // P = eye - ray * dot(eye, normal) / dot(ray, normal).

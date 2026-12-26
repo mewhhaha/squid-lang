@@ -136,7 +136,21 @@ void main() {
   float metal = float(made.y) / 255.0;
   uint kind = made.z;
   if (kind == 14u || kind == 15u) {
-    result = vec4(in_mirror(reflect(-v,n),kind==15u),1.0);
+    vec3 ray = reflect(-v,n);
+    vec3 glass = in_mirror(ray,kind==15u);
+    if (kind == 14u) {
+      // A bead on the wing glass bends a small patch of the real
+      // rear view. The mirror under the headlining remains dry.
+      vec2 pane = skin*vec2(0.164,0.094)+vec2(0.232,0.751);
+      vec4 water = wet_pane(pane,max(0.00012,0.43*length(fwidth(pane))));
+      if (water.z>0.015) {
+        vec3 carried = normalize(ray+vec3(clamp(water.xy,vec2(-1),vec2(1))*vec2(-0.15,0.14),0));
+        vec3 lens = in_mirror(carried,false);
+        lens += vec3(0.23,0.27,0.31)*smoothstep(0.12,0.89,-water.y);
+        glass = mix(glass,lens,water.z);
+      }
+    }
+    result = vec4(glass,1.0);
     return;
   }
   vec2 st = local.xy + local.z * vec2(0.43,0.89);

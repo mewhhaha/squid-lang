@@ -19,6 +19,7 @@ import {
   workView,
   roadNormal,
   glassView,
+  paneArea,
   TREADS,
   TYRE_FLOATS,
   BLADES,
@@ -60,7 +61,8 @@ import ripples from "./drive/shaders/ripples.frag?raw";
 import screen from "./drive/shaders/screen.vert?raw";
 import steering from "./drive/shaders/steering.glsl?raw";
 import cabinMesh from "./drive/shaders/cabin.vert?raw";
-import cabinFragment from "./drive/shaders/cabin.frag?raw";
+import wetPane from "./drive/shaders/pane.glsl?raw";
+import cabinSurface from "./drive/shaders/cabin.frag?raw";
 import cockpit from "./drive/shaders/cockpit.glsl?raw";
 import show from "./drive/shaders/show.frag?raw";
 import skidFragment from "./drive/shaders/skid.frag?raw";
@@ -71,7 +73,7 @@ import twigVertex from "./drive/shaders/twig.vert?raw";
 import twigFragment from "./drive/shaders/twig.frag?raw";
 import surface from "./drive/shaders/surface.frag?raw";
 import taa from "./drive/shaders/taa.frag?raw";
-import windowFragment from "./drive/shaders/window.frag?raw";
+import windowSurface from "./drive/shaders/window.frag?raw";
 import up from "./drive/shaders/up.frag?raw";
 
 // The page's half of Apex Ink. The Squid program says what there is and where;
@@ -362,6 +364,8 @@ type Draw = {
 type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number; height: number };
 
 const cabinVertex = steering + cabinMesh;
+const cabinFragment = wetPane + cabinSurface;
+const windowFragment = wetPane + windowSurface;
 const carVertex = steering + solid;
 
 // Isolate the bonnet cutout. The undisturbed opaque surfaces can then
@@ -790,7 +794,8 @@ class Painter {
       this.#lenses.set(290 + name - 272, lensRadii(points));
     }
     const mesh: Mesh = {
-      bounds: bounds(points),
+      // Rigid panes need no margin for wind or arm movement.
+      bounds: bounds(points, name >= 284 && name < 290 ? 0 : undefined),
       buffer: gl.createBuffer(),
       corners: gl.createBuffer(),
       count: corners.length,
@@ -1988,6 +1993,31 @@ class Painter {
     gl.uniform1i(lighting.at("car_depth"), unit("mist"));
     gl.uniformMatrix4fv(lighting.at("road_views[0]"), false, this.#roadViews);
     this.#cover();
+
+    // Reuse the motion blur target until the glass pass is complete.
+    // Copy before drawing any of the panes so distant cars, door
+    // frames and the driver can all appear inside a refracted drop.
+    if (!this.#weak) {
+      this.#bind("sharp", first(sharp));
+      for (const draw of this.#draws) {
+        if (!(draw.passes & GLAZING)) continue;
+        const mesh = this.#meshes.get(draw.mesh);
+        if (!mesh) continue;
+        const area = paneArea(
+          mesh.bounds,
+          this.#blockData,
+          this.#models,
+          draw.model / FRAMES_PER_CAR,
+          eye,
+          this.#width,
+          this.#height,
+        );
+        if (area) {
+          const [x, y, w, h] = area;
+          gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, y, x, y, w, h);
+        }
+      }
+    }
 
     // Smoke and spray hang in front of what is lit.
     gl.enable(gl.BLEND);
