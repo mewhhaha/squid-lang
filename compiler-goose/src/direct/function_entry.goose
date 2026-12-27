@@ -5019,7 +5019,9 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
     var moves = ArrayMoves {};
-    if f.allocations != f.handed_on && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() {
+    var nothing_budget: i64 = 512;
+    if f.allocations != f.handed_on && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() &&
+        !spec.no_scope_alloc && !bodyNoAlloc(g, f, m, root, nothing_budget) {
         let res_ty = g.s.instances[id].result;
         if spec.drop_param != 0xff && spec.drop_ret_pos == -1 {
             // Worker returns void (the sole array owner lives in the wrapper's frame).
@@ -5497,6 +5499,8 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         active_label.named_result=g.s.instances[id].result;
     }
     g.s.labels.push(active_label);
+    // Then there is nothing to release at the end either.
+    var makes_nothing = false;
     var has_tco_loop = false;
     if key.kind == emit::InstanceKind.named && !closure {
         if root != 0 && m.node(root).tag == core::Tag.block_ && m.node(root).c == 0 {
@@ -5508,7 +5512,8 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         if !g.s.instances[id].inferring && threaded.unit == 0 {
             let target = BindingRef { unit, key.id };
             var budget: i64 = 512;
-            f.direct_returns = bodyNoAlloc(g, f, m, root, budget);
+            makes_nothing = bodyNoAlloc(g, f, m, root, budget);
+            f.direct_returns = makes_nothing;
             let res_ty = g.s.instances[id].result;
             var scalar_parameters = res_ty == wasmty::u32_ || res_ty == wasmty::i32_ ||
                 res_ty == wasmty::u64_ || res_ty == wasmty::i64_;
@@ -5631,7 +5636,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
     var moves = ArrayMoves {};
-    if f.allocations != f.handed_on && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() {
+    if !makes_nothing && f.allocations != f.handed_on && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() {
         let res_ty = g.s.instances[id].result;
         let holds, error = g.holdsMemory(res_ty);
         if error != Error.none { return error; }

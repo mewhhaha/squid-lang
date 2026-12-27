@@ -14131,7 +14131,8 @@ recursive fn allocationFree(
             let op_kind, ok = ops::opFromCode(n.c);
             if ok != err::Error.none { return false; }
             match op_kind {
-                length, index, index_value => {
+                // A view is only another handle.
+                length, index, index_value, view, full_view, suffix_view => {
                     for child in m.children(id) {
                         if !check(child) { return false; }
                     }
