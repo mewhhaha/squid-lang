@@ -24,6 +24,7 @@ import * as helmet from "./helmet"
 import * as fallen from "./fallen"
 import * as grove from "./grove"
 import * as hud from "./hud"
+import * as filament from "./filament"
 import * as fleet from "./fleet"
 import * as mirrors from "./mirrors"
 import * as gauges from "./gauges"
@@ -81,7 +82,7 @@ const the_ghost: U32 = 30    // reference visibility and recorded car poses
 const the_leaves: U32 = 31   // moving leaves and their previous poses
 const the_duel: U32 = 26     // rival and split for the accessible race display
 const the_times: U32 = 22    // finish sheet for accessible standings
-const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, up/half width
+const the_lights: U32 = 11   // centres/braking, headings, lamps, up/half width, reversing lights
 
 // Programs, and the passes something is drawn in.
 const solid: U32 = 0
@@ -1111,7 +1112,7 @@ func race (state: own State) -> (told: Told): State =>
 // --- The dashboard ---
 
 func gear_letter (car: motion.Car): U32 =>
-  if car.vx * sin car.yaw + car.vz * cos car.yaw < -0.5:
+  if car.reversing:
     return 82
   return 48 + car.gear
 
@@ -1125,7 +1126,7 @@ func instruments (state: State): #[F32] =>
   let cyan = $dash.Ink { r: 0.94, g: 0.77, b: 0.52, a: 1.0 }
   let dim = $dash.Ink { r: 0.29, g: 0.23, b: 0.15, a: 0.78 }
   let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
-  out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and (car.brake > 0.05 or car.locked > 0.0)) elapsed
+  out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and ((car.brake > 0.05 and not car.reversing) or car.locked > 0.0)) elapsed
 
   if state.trial.id != 0:
     return hud.lesson_meter out state.trial.id car elapsed cyan dim
@@ -1298,8 +1299,7 @@ const stripes: #[U32] = #[0x561b1b1b, 0x17f7f5ea, 0x09d52f1c, 0x1240404a, 0x15c0
 
 func onboard (state: State): Bool => state.camera == 1 and (state.mode == $Lights or state.mode == $Racing)
 
-func stopping (car: motion.Car) -> (mode: Mode): Bool =>
-  car.brake > 0.05 and mode != $Lights and mode != $Garage
+func stop_lamp (car: motion.Car): F32 => filament.red car.bulbs
 
 func draws (state: State) -> (view: View) -> (economy: Bool) -> (seat: F32): #[U32] =>
   let out: #[U32] = Array.with_capacity 2400
@@ -1322,7 +1322,7 @@ func draws (state: State) -> (view: View) -> (economy: Bool) -> (seat: F32): #[U
     let coat = word coats car.chassis.id
     let badge = word stripes car.chassis.id
     let inside_it = i == 0 and seat > 0.0
-    let brake = if inside_it then 2.0 else if stopping car state.mode then 1.0 else 0.0
+    let brake = if inside_it then 2.0 else stop_lamp car
     // The light shell omits the crew but keeps the four moving
     // contact patches, windows, plate and working brake lights.
     let distant = i > 0 and far > (if economy then 23.0 else 47.0)
@@ -2059,7 +2059,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     shutter.seat, me.steer, me.revs, me.speed,
     if state.mode == $Racing and shutter.vibrate then impact else 0.0,
     if state.mode == $Racing and shutter.vibrate then buzz else 0.0,
-    me.throttle, if state.mode == $Racing then me.brake else 0.0,
+    me.throttle, if state.mode == $Racing and not me.reversing then me.brake else 0.0,
     me.push_side, me.push_long, me.lean,
     // Number of lit red lamps on the gantry. A negative value means go.
     if state.mode == $Lights then U32.to_f32 (start_bulbs state) else if state.mode == $Racing and state.trial.id == 0 and state.since < 1.2 then -1.0 else 0.0,
@@ -2078,10 +2078,10 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
   out := parcel self the_models models
   // Local lights use the same positions and axes as the car meshes.
   let size = state.cars.length
-  let lamps: #[F32] = Array.with_capacity 96
+  let lamps: #[F32] = Array.with_capacity 120
   for i in 0..state.cars.length:
     let k = i * frames_per_car * 12 + 9
-    let brake = if stopping state.cars[i] state.mode then 1.0 else 0.0
+    let brake = stop_lamp state.cars[i]
     lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), brake]
   // Keep empty slots outside the local light volume and give their
   // matrices valid axes even though no beam is drawn.
@@ -2093,13 +2093,17 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
   for i in size..fleet.count:
     lamps := self.extend #[0.0, 0.0, 1.0, 0.0]
   for car in state.cars:
-    lamps := self.extend (body.lamps car.chassis (stopping car state.mode))
+    lamps := self.extend (body.lamps car.chassis (stop_lamp car > 0.14))
   lamps := complete_row self size 4
   for i in 0..size:
     let k = i * frames_per_car * 12 + 3
     lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), state.cars[i].chassis.width * 0.5]
   for i in size..fleet.count:
     lamps := self.extend #[0.0, 1.0, 0.0, 0.0]
+  for car in state.cars:
+    let at = body.reversing car.chassis
+    lamps := self.extend #[at.x, at.y, 0.0-at.z, filament.white car.bulbs]
+  lamps := complete_row self size 4
   out := parcel self the_lights (numbers lamps)
   let condition: #[F32] = Array.with_capacity 810
   for car in state.cars:
@@ -2295,7 +2299,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
         info := self.extend #[
           U32.to_f32 ((if close then shell else relief) + id),
           U32.to_f32 ((if detail then wheel_mesh else small_rim) + id),
-          if stopping prior state.mode then 1.0 else 0.0, now, finish,
+          stop_lamp prior, now, finish,
           if close then U32.to_f32 (glass+id) else 0.0,
           if detail then U32.to_f32 (brake_mesh+2*id) else 0.0,
           if detail then U32.to_f32 (brake_mesh+2*id+1) else 0.0,

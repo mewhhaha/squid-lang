@@ -74,6 +74,14 @@ void competing_lamps(vec3 p,vec3 world_point,mat3 local_frame) {
         vec3 d = local_frame*normalize(bulb);
         float value = transmission(p,d,0.052)*falloff*filament;
         add_ray(d,vec3(1.0,0.025,0.004)*value/(0.6+dot(bulb,bulb)));
+        float flux = reversing[i].w;
+        if (flux > 0.0001 && (j==1 || reversing[i].x>0.0)) {
+          vec3 delta = clear_source(i,j)-vec3(x,y,z);
+          vec3 src = left*delta.x + up*delta.y + forward*delta.z;
+          vec3 ray = local_frame*normalize(src);
+          float lamp = transmission(p,ray,0.045)*falloff*flux*smoothstep(0.0,0.26,delta.z);
+          add_ray(ray,reverse_colour(flux)*lamp*3.15/(0.6+dot(src,src)));
+        }
       }
     }
   }

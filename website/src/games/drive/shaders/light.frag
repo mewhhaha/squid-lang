@@ -411,6 +411,24 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float film, fl
         float roadFacing = smoothstep(0.25,0.58,n.y) * (1.0 - smoothstep(0.30,0.42,height));
         lit += vec3(1.0,0.018,0.004) * (1.65 + 6.40 * stop) * (cut * roadFacing * spot);
       }
+      // A broad white pool immediately behind the car. Image the
+      // separate lenses on wet ground at their actual projected size.
+      float flux = reversing[i].w;
+      if (flux > 0.0001) {
+        float spill = 0.0;
+        float returnLight = 0.0;
+        for (int j=0;j<2;j++) {
+          if (j==0 && reversing[i].x<0.0) continue;
+          vec3 delta = clear_source(i,j)-vec3(side,height,along);
+          vec3 src = left*delta.x + up*delta.y + axis*delta.z;
+          float beam = smoothstep(0.0,0.26,delta.z);
+          spill += beam*rear_light(src,n,max(0.0,delta.z));
+          if (height < 0.42 && n.y > 0.25 && rough < 0.57)
+            returnLight += beam*reflected_lamp(src,ray,n,rough,clear_lens[i].zw);
+        }
+        float road = smoothstep(0.25,0.58,n.y) * (1.0 - smoothstep(0.30,0.42,height));
+        lit += reverse_colour(flux) * (flux * cut) * (3.15*(base+0.017)*spill+11.5*road*returnLight);
+      }
     }
   }
   return lit;

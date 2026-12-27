@@ -404,7 +404,21 @@ for (const grade of [-0.28, 0.12]) {
     const panels = new Float32Array(CONDITION_WORDS);
     panels.set([0.8, 2.1, 1.2, 0.28, 0.08, 0.02, 0, 0.064], FOLDS + i * PANEL_WORDS);
     lighting.set([0.5, 0.64], 50 + 4 * i);
-    placeLamps(mounts, i, { front: 2.1, rear: 2.1 }, lighting, panels);
+    const reverse = new Float32Array(24);
+    const clear = new Float32Array(24);
+    const radius = new Float32Array([0.048, 0.031]);
+    reverse.set([-0.5, 0.64, 2.1, 1], 4 * i);
+    placeLamps(
+      mounts,
+      i,
+      { front: 2.1, rear: 2.1, clear: radius },
+      lighting,
+      panels,
+      reverse,
+      clear,
+    );
+    const backup = [2.094, 2.074, ...radius];
+    for (let k = 0; k < 4; k++) assert(Math.abs(clear[4 * i + k] - backup[k]) < 1e-6);
     const expected = [2.0275, 2.0725, 2.094, 2.074];
     for (let k = 0; k < 4; k++) assert(Math.abs(mounts[4 * i + k] - expected[k]) < 1e-6);
     lens = beamView(lighting, i, eye, mounts);
@@ -585,9 +599,15 @@ function lensFaces(points, indices) {
   for (let i = 0; i < indices.length; i += 3) {
     const type = traits[8 * indices[i] + 7] >>> 16,
       kind = type & 255;
-    if (kind !== 21 && !(kind === 11 && type >>> 8 > 178)) continue;
+    const clear = kind === 11 && type >>> 8 === 0;
+    if (!clear && kind !== 21 && !(kind === 11 && type >>> 8 > 178)) continue;
     const project = (n) => [points[8 * n], points[8 * n + 1]];
-    lit.push([kind, project(indices[i]), project(indices[i + 1]), project(indices[i + 2])]);
+    lit.push([
+      clear ? -11 : kind,
+      project(indices[i]),
+      project(indices[i + 1]),
+      project(indices[i + 2]),
+    ]);
   }
   return (lamp, x, y) => {
     const side = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
@@ -1687,9 +1707,22 @@ for (let batch = 0; batch < 64; batch++) {
           lenses.set(car, lensFaces(points, indices));
           // Physical half-extents in mm, including the pair of BMW
           // headlights on one side and excluding Peugeot's fog lamps.
-          const { radii, front, rear } = lensBounds(
+          const { radii, clear, front, rear } = lensBounds(
             new Uint32Array(points.buffer, points.byteOffset, points.length),
           );
+          const spans = [
+            [55, 17],
+            [36, 84],
+            [54, 52],
+            [57, 30],
+            [29, 31],
+            [64, 33],
+          ];
+          for (let axis = 0; axis < 2; axis++)
+            assert(
+              Math.abs(clear[axis] * 1000 - spans[car][axis]) < 1.1,
+              "reverse lens extent " + car,
+            );
           const surfaces = [
             [1971, 2128],
             [2201, 2179],
@@ -2505,7 +2538,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(models.length, 6 * POSE_STRIDE);
   assert(models.every(Number.isFinite));
-  assert.equal(lights.length, 96);
+  assert.equal(lights.length, 120);
   assert(lights.every(Number.isFinite));
   const choice = cues[10];
   assert.deepEqual(closePanels, new Set(head[28] === -1 ? [270, 540 + choice] : []));
@@ -2671,15 +2704,27 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
     assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.616, 0.574, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
-    assert(braking === 1 || braking === 0);
-    const lampHeights = [0.665, 0.604, 0.621, 0.557, 0.612, braking ? 0.632 : 0.706];
+    assert(braking >= 0 && braking <= 1);
+    const [backup, height, reach, flux] = lights.subarray(96 + 4 * car, 100 + 4 * car);
+    assert.equal(backup < 0, id === 3 || id === 5);
+    assert(Math.abs(height - [0.661, 0.604, 0.734, 0.264, 0.563, 0.518][id]) < 1e-4);
+    assert(
+      Math.abs(reach - 0.5 * lengths[id] - [0.03, 0.018, 0.021, 0.045, 0.007, 0.064][id]) < 1e-4,
+    );
+    assert(flux >= 0 && flux <= 1);
+    const lampHeights = [0.665, 0.604, 0.621, 0.557, 0.612, braking > 0.14 ? 0.632 : 0.706];
     assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
-    const key = 2 * id + braking;
+    const key = 2 * id + Number(braking > 0.14);
     if (!checkedLamps.has(key)) {
       const covers = lenses.get(id);
       for (const side of [-1, 1]) {
         assert(covers(21, side * lampsOut, lampsUp), "headlight outside lens " + id);
         assert(covers(11, side * tailOut, tailUp), "tail light outside lens " + id);
+        assert.equal(
+          covers(-11, side * Math.abs(backup), height),
+          side < 0 || backup > 0,
+          "back-up lens " + id,
+        );
       }
       checkedLamps.add(key);
     }
@@ -3040,7 +3085,13 @@ for (let i = 0; i < 40; i++) late();
 assert(Math.abs(late().tailHeight - 0.706) < 0.0001);
 // The mechanical handbrake does not trip the pedal switch.
 assert(Math.abs(frame(16).tailHeight - 0.706) < 0.0001);
+// Cold tungsten takes several displayed frames to outshine the
+// running lamp. The lower bulb stays bright briefly after release.
+assert(Math.abs(frame(8).tailHeight - 0.706) < 0.0001);
+for (let i = 0; i < 5; i++) frame(8);
 assert(Math.abs(frame(8).tailHeight - 0.632) < 0.0001);
+assert(Math.abs(frame(4).tailHeight - 0.632) < 0.0001);
+for (let i = 0; i < 4; i++) frame(4);
 assert(Math.abs(frame(4).tailHeight - 0.706) < 0.0001);
 // Work through the column gate, then coast in fourth. The freewheel
 // lets the crank and the flow indicator drop back to idle together.
@@ -3138,7 +3189,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       const lesson = cues[36];
       assert.equal(cues.length, 63);
       assert.equal(poses.length, POSE_STRIDE * (lesson || descent ? 1 : duel ? 2 : 6));
-      assert.equal(bulbs.length, 96);
+      assert.equal(bulbs.length, 120);
       assert.equal(material.length, CONDITION_WORDS);
       assert.deepEqual(boards, lesson ? [578 + lesson] : descent && cues[13] !== 0 ? [582] : []);
       assert.equal(bulbs[2], poses[11]);
@@ -3162,6 +3213,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       if (lesson || duel || descent) {
         for (let i = duel ? 2 : 1; i < 6; i++) {
           assert(bulbs[4 * i + 1] < -8000);
+          assert.deepEqual([...bulbs.subarray(96 + i * 4, 100 + i * 4)], [0, 0, 0, 0]);
           assert.equal(material[SIGHT + 4 * i + 3], 0);
           assert.deepEqual([...bulbs.subarray(72 + i * 4, 76 + i * 4)], [0, 1, 0, 0]);
         }
@@ -3194,6 +3246,9 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         pedals: titles.includes("THROTTLEBRAKEHANDBRAKECLUTCH"),
         clutch: material[SHOES],
         rpm: f[30],
+        brakeLight: bulbs[3],
+        reversingLight: bulbs[99],
+        brakePedal: f[35],
         cup: cues[30],
         car: cues[10],
         duel,
@@ -3413,6 +3468,25 @@ function checkSchool() {
   }
   assert(schoolFrame(4).clutch > 0);
   assert.equal(schoolFrame(4).clutch, 0);
+  // One continuous press stops the car, then selects reverse. The
+  // red and white filaments follow the two switches independently.
+  for (let tick = 0; tick < 114; tick++) {
+    const stop = schoolFrame(8, tick ? 0 : 128);
+    if (tick === 2) {
+      assert(stop.brakeLight > 0.4 && stop.brakeLight < 0.6);
+      assert.equal(stop.reversingLight, 0);
+      assert.equal(stop.brakePedal, 1);
+    }
+    if (tick === 113) {
+      assert(stop.reversingLight > 0.99);
+      assert.equal(stop.brakeLight, 0);
+      assert.equal(stop.brakePedal, 0);
+    }
+  }
+  const warm = schoolFrame();
+  assert(warm.reversingLight > 0 && warm.reversingLight < 1);
+  for (let i = 0; i < 11; i++) schoolFrame();
+  assert.equal(schoolFrame().reversingLight, 0);
   // Slide across the gap without releasing the other thumb. Check the
   // neutral zone and both limits at the same rolling start.
   let previous = -1;

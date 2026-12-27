@@ -5,6 +5,7 @@
 import * as math from "std/math"
 import { at, fade, chance } from "./bits"
 import * as circuit from "./circuit"
+import * as filament from "./filament"
 import * as fleet from "./fleet"
 import * as thermal from "./thermal"
 import * as brakes from "./brakes"
@@ -82,7 +83,7 @@ pub type Car is data = $Car {
   gas: F32,       // requested by the driver
   throttle: F32,  // actual opening after shifts, limiter and traction control
   // Signed input torque in Nm from the converged clutch solution.
-  transmitted: F32, reversing: Bool,
+  transmitted: F32, reversing: Bool, bulbs: filament.Pair,
   brake: F32,
   gear: U32, previous: U32,
   // Seconds disconnected, and elapsed time for the hand on the lever.
@@ -120,7 +121,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     vx: 0.0, vy: 0.0, vz: 0.0,
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
     a: nose, b: nose, c: tail, d: tail,
-    steer: 0.0, rack_speed: 0.0, grip: rack.resting, gaze: forward, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0, transmitted: 0.0, reversing: false,
+    steer: 0.0, rack_speed: 0.0, grip: rack.resting, gaze: forward, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0, transmitted: 0.0, reversing: false, bulbs: filament.cold,
     gear: 1, previous: 1, shift: 0.0, kick: 0.0, hand: rack.seated 1, feet: rack.waiting, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
     soil_left: 0.02, soil_right: 0.02, rub: free, paint_left: fresh, paint_right: fresh, damage: dents.fresh,
@@ -914,6 +915,11 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
     rim := self.push (angle*box.gain)
     now.rack_speed := rate
     now := moment road self hands dt neutral
+    // Below walking pace the brake key can engage reverse. Read the
+    // gearbox and brake switch after each substep, including a change
+    // halfway through a frame. A handbrake pull never lights the stops.
+    let stop = not neutral and not now.reversing and hands.brake > 0.05
+    now.bulbs := filament.advance self stop now.reversing dt
     now.spot := circuit.locate_near road self.index now.x now.z
     now := fenced road self
   now.gaze := watch road now seconds

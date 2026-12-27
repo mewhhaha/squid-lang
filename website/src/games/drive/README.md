@@ -164,7 +164,9 @@ start lamps stay on. In the full race the orange line shows the next 180 m.
 The red and green bars under the rev counter show brake and throttle
 travel. A blue bar follows your clutch pedal. An amber (!) shows a
 handbrake application. The foot brake
-operates the rear stop lamps independently.
+operates the rear stop lamps independently. Keep braking to a stop
+and hold to select reverse. The white lamp comes on as **R** engages.
+Rolling downhill backwards in a forward gear leaves it off.
 
 At the finish, press **C**, tap **Times** or use the upper face button
 to compare the drivers. The amber row is yours. Drift Cup shows road
@@ -1165,6 +1167,25 @@ road and nearby panels according to their orientation and its emission
 angle. The same lamp positions light airborne water and mist. Five
 depth samples across a lens control how much of its halo is visible
 around an obstruction.
+
+Each driver carries the temperature of the stop and reversing filaments
+through the tyre steps. The brake switch and reverse gear heat them
+independently. Resistance increases as the filament warms, with heat lost
+through the leads, gas and radiation. A Wien approximation at 635 and
+555 nm gives red and white output. The 2700 K working temperature,
+0.145 s heat capacity divided by rated power per unit temperature rise,
+and loss split are estimates. From cold the stop lamp reaches roughly
+half output after 100 ms. A second tap can light it faster.
+
+The clear reversing lenses use their own positions, dimensions and
+distance to the dented panels. The two-door Escort carries a single
+rally accessory below the bumper. The 601 has separate white and red
+housings above it, following this
+[rear view of a 601 S](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_back_view.jpg).
+Its [handbook lists a 12 V, 21 W reversing lamp](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=65).
+The red fog lamp stays off. The other four cars have paired white lenses
+in the rear clusters. Their spill, reflections, spray and halos follow
+the actual lamps.
 
 The fourth layer of the shadow texture holds the six headlamp views.
 Each projects from 72 cm behind its own bumper at the height of its

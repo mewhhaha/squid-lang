@@ -1,5 +1,6 @@
 // Run with squid test src/games/drive/checks.sq from website/.
 import * as test from "std/test"
+import * as filament from "./filament"
 import * as fleet from "./fleet"
 import * as thermal from "./thermal"
 import * as brakes from "./brakes"
@@ -33,6 +34,48 @@ import * as grove from "./grove"
 import * as hud from "./hud"
 import { vec, real } from "./bits"
 
+func check_filaments (): Unit ! { test.Test } =>
+  let dt = 1.0 / 240.0
+  let warm = filament.cold
+  for i in 0..144:
+    let before = filament.red warm
+    warm := filament.advance self true false dt
+    let level = filament.red warm
+    use test.holds "steady warm-up" (level >= before and level <= 1.0 and filament.white warm == 0.0)
+    if i == 23:
+      use test.holds "about half brightness at 100 ms" (level > 0.42 and level < 0.62)
+  use test.eq "rated light" 1.0 (filament.red warm)
+  for i in 0..144:
+    let before = @copy warm
+    warm := filament.advance self false true dt
+    use test.holds "independent filaments" (filament.red warm <= filament.red before and filament.white warm >= filament.white before)
+    if i == 7:
+      use test.holds "cooling lamp still visible" (filament.red warm > 0.1 and filament.white warm < 0.02)
+  use test.eq "cool stop lamp" 0.0 (filament.red warm)
+  use test.eq "rated reversing light" 1.0 (filament.white warm)
+
+  let road = circuit.survey ()
+  let pedal = $motion.Hands { clutch: 0.0, steer: 0.0, gas: 0.0, brake: 1.0, lock: false, assisted: true, change: $motion.Automatic }
+  let lever = @copy pedal
+  lever.brake := 0.0
+  lever.lock := true
+  for i in 0..fleet.count:
+    let setup = fleet.cup i
+    let car = school.rolling road (school.course 1) setup
+    let pull = motion.drive road car lever (1.0/20.0)
+    use test.holds "handbrake has no stop switch" (pull.bulbs.stop == 0.0 and pull.bulbs.reverse == 0.0)
+    let rest = motion.put road 150.0 0.0 1.0 setup
+    for rate in #[20.0,24.0,30.0,60.0]:
+      let moving = @copy car
+      let backing = @copy rest
+      for _ in 0..(F32.to_u32 (rate*0.5)):
+        moving := motion.drive road self pedal (1.0 / rate)
+        backing := motion.drive road self pedal (1.0 / rate)
+      use test.holds "foot brake at speed" (not moving.reversing and filament.red moving.bulbs == 1.0 and backing.bulbs.stop == 0.0)
+      use test.holds "reverse switch at rest" (backing.reversing and filament.white backing.bulbs == 1.0 and moving.bulbs.reverse == 0.0)
+  return ()
+
+io test_filaments (): test.Report => test.run check_filaments
 func check_fleet (): Unit ! { test.Test } =>
   let nm: #[F32] = #[149.0, 226.0, 150.0, 145.1, 134.4, 53.95]
   let peak: #[F32] = #[5200.0, 4000.0, 3500.0, 3750.0, 4000.0, 3000.0]
