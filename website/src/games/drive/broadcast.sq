@@ -85,7 +85,9 @@ func bank (road: circuit.Circuit) -> (eye: Vec3) -> (along: F32) -> (ray: Vec3) 
       loss := max self (smoothstep 0.0 0.73 (need-clear) + 0.65*wall + 0.4*verge)
   return loss
 
-pub func perch (road: circuit.Circuit) -> (firs: #[F32]) -> (along: F32) -> (start: F32) -> (way: F32) -> (high: F32): Vec3 =>
+pub type Stand is data = $Stand { eye: Vec3, right: Vec3 }
+
+pub func perch (road: circuit.Circuit) -> (firs: #[F32]) -> (along: F32) -> (start: F32) -> (way: F32) -> (high: F32): Stand =>
   let line: #[Mark] = #[]
   // Moving the camera is most likely to cost a view at one end.
   // Check both ends first so most alternatives are discarded early.
@@ -100,7 +102,7 @@ pub func perch (road: circuit.Circuit) -> (firs: #[F32]) -> (along: F32) -> (sta
   // Prefer the planned station and height when sight lines are equal.
   // Lower cameras need extra clearance for a car passing broadside.
   let best = 1000.0
-  let point = vec 0.0 0.0 0.0
+  let point = $Stand { eye: vec 0.0 0.0 0.0, right: vec 1.0 0.0 0.0 }
   for shift in #[0.0, -7.0, -14.0, -21.0, -28.0, -35.0]:
     for sign in #[1.0, -1.0]:
       let verge = circuit.place road (along + shift) ((if high < 2.0 then 4.73 else 4.0)*way*sign)
@@ -118,8 +120,11 @@ pub func perch (road: circuit.Circuit) -> (firs: #[F32]) -> (along: F32) -> (sta
               score := self + 2.7 * mark.weight * shade trees eye (mark.p-eye)
           if score < best:
             best := score
-            point := eye
-            if best == 0.0: return eye
+            // The camera pans. The stereo pair on the stand faces
+            // the middle of the road throughout the pass.
+            let back = eye - circuit.place road (along + shift) 0.0
+            point := $Stand { eye, right: (vec back.z 0.0 (0.0 - back.x)).normalized }
+            if best == 0.0: return point
   return point
 
 // Minimum half-height at unit depth for the eight corners of the body.

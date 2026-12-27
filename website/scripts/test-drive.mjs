@@ -1884,6 +1884,7 @@ let parked = false,
 // process with the in-frame PCM throughout car changes and a race start.
 const microphone = () => connectProcess(new WebAssembly.Instance(game.module, {}), "motor", 0);
 const motor = microphone();
+const invert = (v) => v / (1 - Math.abs(v));
 function archChannels() {
   const centre = microphone();
   const left = microphone();
@@ -1893,6 +1894,8 @@ function archChannels() {
   for (let wheel = 0; wheel < 4; wheel++) {
     let near = 0;
     let far = 0;
+    let nearHiss = 0,
+      farHiss = 0;
     const packet = new Float32Array(79);
     packet[0] = 1100;
     packet[8] = 1;
@@ -1912,19 +1915,25 @@ function archChannels() {
       packet[k + 6] = 0.75;
       const b = read(right);
       if (i < 20) continue;
+      const residual = (j) => invert(a[j]) - invert(base[j]);
+      // A second difference suppresses the engine and low rumble.
+      const hiss = (j) => residual(j) - 2 * residual(j - 2) + residual(j - 4);
       for (let j = 0; j < a.length; j += 2) {
         assert.equal(a[j], b[j + 1]);
         assert.equal(a[j + 1], b[j]);
-        near += (a[j] - base[j]) ** 2;
-        far += (a[j + 1] - base[j + 1]) ** 2;
+        near += residual(j) ** 2;
+        far += residual(j + 1) ** 2;
+        if (j >= 4) {
+          nearHiss += hiss(j) ** 2;
+          farHiss += hiss(j + 1) ** 2;
+        }
       }
     }
-    assert(near > 1 && near > 16 * far && far > 0, "directional tyre " + wheel);
+    assert(near > 1 && near > 2.5 * far && near < 4 * far, "directional tyre " + wheel);
+    assert(nearHiss > 14 * farHiss && farHiss > 0, "spray " + wheel);
   }
 }
 archChannels();
-
-const invert = (v) => v / (1 - Math.abs(v));
 
 // Listen for the three meshing frequencies without the engine and road
 // bed. At 32 output turns/s the T50 in second has a 31-tooth driven
@@ -2009,10 +2018,68 @@ function packChannels() {
     });
   }
   assert(energy.every((v) => v > 0));
-  assert(energy[0] > 25 * energy[1] && energy[9] > 25 * energy[8]);
+  assert(energy[0] > energy[1] && energy[9] > energy[8]);
   assert.equal(energy[4], energy[5]);
 }
 packChannels();
+
+// The difference between the two ears depends on frequency. At 6000
+// rpm the four-cylinder 4A-GE fires at 200 Hz. Look for its time of
+// arrival independently of the shadow on the high-frequency tyre hiss.
+function listenAcross(side, driver) {
+  const synth = microphone();
+  const packet = new Float32Array(79);
+  if (driver) {
+    packet[0] = 6000;
+    packet[1] = 0.86;
+    packet[8] = 1;
+    packet[14] = side;
+  } else packet.set([6000, side, 0.19, 0.86, 0.91, 0], 43);
+  const frames = 8000;
+  const pcm = new Float32Array(2 * frames);
+  for (let k = 0; k < 96; k++) {
+    synth.step(packet, (words) => {
+      const v = new Float32Array(words.buffer, words.byteOffset, words.length);
+      const begin = (k - 32) * v.length;
+      if (begin < 0) return;
+      for (let j = 0; j < v.length && j + begin < pcm.length; j++) pcm[j + begin] = invert(v[j]);
+    });
+  }
+  const note = (ear) => {
+    let a = 0,
+      b = 0,
+      high = 0;
+    for (let i = 0; i < frames; i++) {
+      const j = 2 * i + ear;
+      const phi = (2 * Math.PI * 200 * i) / 32000;
+      a += pcm[j] * Math.cos(phi);
+      b += pcm[j] * Math.sin(phi);
+      if (i >= 2) high += (pcm[j] - 2 * pcm[j - 2] + pcm[j - 4]) ** 2;
+    }
+    return { level: Math.hypot(a, b), angle: Math.atan2(b, a), high };
+  };
+  const l = note(0),
+    r = note(1);
+  const phase = l.angle - r.angle;
+  const seconds = Math.atan2(Math.sin(phase), Math.cos(phase)) / (2 * Math.PI * 200);
+  return { pcm, seconds, bass: l.level / r.level, hiss: l.high / r.high };
+}
+
+for (const driver of [true, false]) {
+  const earSweep = [-1, -0.5, 0, 0.5, 1].map((side) => listenAcross(side, driver));
+  for (const [i, passage] of earSweep.entries()) {
+    // Low frequencies wrap round the head. It is the treble that
+    // should differ by more than 25:1 in energy at the extreme sides.
+    assert(Math.abs(20 * Math.log10(passage.bass)) < 0.5);
+    assert(Math.abs(passage.seconds - (0.00075 * (i - 2)) / 2) < 0.000027);
+    if (i) assert(passage.hiss < earSweep[i - 1].hiss);
+    const mirror = earSweep[earSweep.length - 1 - i];
+    assert(passage.pcm.every((x, j) => x === mirror.pcm[j ^ 1]));
+  }
+  assert(earSweep[0].hiss > 25 && earSweep.at(-1).hiss < 1 / 25);
+  assert.equal(earSweep[2].seconds, 0);
+}
+
 // Compare two drives through the launch spray. Watching the car from
 // outside must not freeze the film or discard an impact on a camera cut.
 function glassAfterChase(changeView) {
@@ -2422,7 +2489,22 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 63 && cues.every(Number.isFinite));
+  assert(cues.length === 77 && cues.every(Number.isFinite));
+  // Engine and gravel recordings get the same ear model as the
+  // individual firing pulses and wheel wells in the Squid worklet.
+  for (const [position, offset] of [
+    [43, 63],
+    [42, 70],
+  ]) {
+    const projection = cues[position];
+    const [lag, left, , , right] = cues.subarray(offset, offset + 7);
+    assert(Math.abs(projection) <= 1.00001);
+    const u = projection * Math.cos(Math.PI / 12);
+    const path = (0.0875 / 343) * (Math.asin(u) + u);
+    assert(Math.abs(lag - path) < 0.00001);
+    if (projection === 0) assert(cues.subarray(offset, offset + 7).every((v) => v === 0));
+    else assert(Math.sign(right - left) === Math.sign(projection));
+  }
   for (let k = 44; k < 62; k += 3) {
     const [delay, pan, gain] = cues.subarray(k, k + 3);
     assert(delay >= 0 && delay < 0.181);
@@ -2777,13 +2859,28 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       assert(roll >= 0 && rub >= 0 && stones >= 0 && wetHiss >= 0);
       assert(pitch >= 0 && pitch <= 3200);
       assert(frequency >= 270 && frequency < 2400);
-      assert(Math.abs(pan) <= 0.901);
+      assert(Math.abs(pan) <= 1);
+      if (head[28] === 0) {
+        const axle = 24 * (1 + (i - 15) / 7);
+        const delta = [0, 1, 2].map((j) => models[axle + 9 + j] - head[4 + j]);
+        const dot = dot3(delta, head.subarray(8, 11));
+        assert(Math.abs(pan - dot / Math.max(1, Math.hypot(...delta))) < 0.00008);
+      }
     }
     for (let car = 1; car < 6; car++) {
       const first = 43 + 6 * (car - 1);
       const [revs, pan, level, gas, wash, id] = controls.subarray(first, first + 6);
       assert.equal(id, car === choice ? 0 : car);
-      assert(revs > 0 && revs < 12000 && Math.abs(pan) < 0.82);
+      assert(revs > 0 && revs < 12000 && Math.abs(pan) <= 1);
+      const base = POSE_STRIDE * car;
+      const to = [0, 1, 2].map(
+        (i) =>
+          models[base + 9 + i] -
+          head[4 + i] +
+          0.29 * (models[base + 3 + i] - lengths[id] * models[base + 6 + i]),
+      );
+      const side = dot3(to, head.subarray(8, 11)) / Math.max(1, Math.hypot(...to));
+      assert(Math.abs(side - pan) < 0.00008);
       assert(level > 0 && level <= 0.33 && gas >= 0 && gas <= 1);
       assert(wash >= 0 && wash < 1.76);
     }
@@ -3234,7 +3331,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         assert.notEqual(words[i], 30);
       }
       const lesson = cues[36];
-      assert.equal(cues.length, 63);
+      assert.equal(cues.length, 77);
       const tandem = cues[62] === 3 && cues[13] !== 6;
       const count = tandem || duel ? 2 : lesson || descent ? 1 : 6;
       assert.equal(poses.length, POSE_STRIDE * count);

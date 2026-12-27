@@ -2613,9 +2613,18 @@ func check_broadcast (): Unit ! { test.Test } =>
       use test.holds "verge does not kick the lens up" ((old-eye).length < 0.12)
       old := eye
     let fixed = broadcast.perch road #[] along (-65.0) sign 1.71
-    let trunk = #[fixed.x, fixed.y-0.8, fixed.z, 368.2]
+    let trunk = #[fixed.eye.x, fixed.eye.y-0.8, fixed.eye.z, 368.2]
     let clear = broadcast.perch road trunk along (-65.0) sign 1.71
-    use test.holds "reject a mount inside a tree" ((clear - fixed).length > 2.0)
+    use test.holds "reject a mount inside a tree" ((clear.eye - fixed.eye).length > 2.0)
+    for stand in #[fixed, clear]:
+      let verge = circuit.find road stand.eye.x stand.eye.z
+      let approach = circuit.place road (verge.along - 13.0) 0.0 - stand.eye
+      let middle = circuit.place road verge.along 0.0 - stand.eye
+      let away = circuit.place road (verge.along + 13.0) 0.0 - stand.eye
+      use test.near "level stereo axis" 0.00001 0.0 stand.right.y
+      use test.near "unit stereo axis" 0.00001 1.0 stand.right.length
+      use test.holds "the car crosses in front of the microphones" (abs (middle.dot stand.right) < 0.16)
+      use test.holds "approach and departure on opposite sides" ((approach.dot stand.right) * (away.dot stand.right) < -120.0)
   return ()
 
 io test_broadcast (): test.Report => test.run check_broadcast

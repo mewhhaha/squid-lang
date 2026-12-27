@@ -1644,9 +1644,12 @@ towards the transmission tunnel. A replay jump resets the contacts
 without sounding any movements skipped by the jump.
 
 Roadside cameras use the radial velocities of the microphone and the
-six engines to shift their pitches. Stationary cameras hear each car
-approach and recede. The tracking and cockpit cameras travel with the
-driver. The player's tachometer always reads crankshaft speed.
+six engines to shift their pitches. On the bank, the stereo microphones
+face the middle of the road while the lens follows the car. A car can go
+from left to right in the headphones while staying in the middle of the
+shot. Impacts, reflections and spectators share that axis. In moving
+shots the microphones turn and travel with the camera. The player's
+tachometer always reads crankshaft speed.
 
 Each rival keeps a crank phase, intake resonance, exhaust resonance
 and stereo position even when another car passes between it and the
@@ -1654,6 +1657,31 @@ listener. Cycle-to-cycle variation is greatest on the two-stroke at
 small throttle openings. Distance softens high frequencies, with the
 exhaust louder behind the car. Speed, slip and water at the four wheels
 set the strength of the tyre hiss travelling with each engine.
+
+Try the roadside cameras on headphones. The six engines and the four
+nearby wheel wells each have a pair of ear filters and 32 samples of
+history in [sound.sq](sound.sq). Low engine notes wrap around the head.
+The nearer ear hears the sharper hiss of the tyres more clearly and
+gets the sound first. At a side-on pass the 200 Hz firing note of a
+four-cylinder engine at 6,000 rpm arrives about 0.75 ms earlier there.
+
+The target is the acoustic pressure on a rigid sphere of radius 87.5 mm
+in a plane wave. For a signed projection `p` on the ear axis, take
+`x = p cos(15°)`. Evaluate the spherical wave expansion with zero normal
+velocity on the surface at `x` and `−x`, relative to the response at zero.
+Fit the relative phase and levels at 25 lateral positions across 76 frequencies
+from 65 Hz to 14.5 kHz. A four-point Lagrange delay supplies the main
+path difference `R (asin(x) + x) / c` with a small correction for filter
+phase. Smooth the distance between the two read positions and the
+direction at 32 kHz. The poles stay fixed as the source moves. This
+symmetric model cannot distinguish a car ahead from one directly behind
+by ear shape alone.
+
+The [engine and gravel loops](mixer.ts) share these timing and gain
+targets. [ears.ts](ears.ts) rebuilds the two filters and high shelf
+at the audio device's sample rate. Each recording feeds both ears
+through a pair of variable delays. The rain bed retains its recorded
+stereo field.
 
 Each wheel excites its own set of filters. Wheel speed sets the 68-block
 tread frequency. Load and slip control a rubber resonance and the strike

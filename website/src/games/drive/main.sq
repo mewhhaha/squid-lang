@@ -198,7 +198,7 @@ type State is data = $State {
   arm: Vec3,
   shake: F32,
   spot_from: F32,
-  tv_side: F32,
+  tv_side: F32, tv_right: Vec3,
   shot: U32,
   dice: U32,
 }
@@ -225,7 +225,7 @@ func begin (seed: U32): State =>
     eye: $Eye { place: vec 0.0 20.0 0.0, to: vec 0.0 20.0 1.0, lens: 0.5, cut: true },
     arm: vec 0.0 0.0 1.0,
     shake: 0.0,
-    spot_from: -1000.0, tv_side: 1.0,
+    spot_from: -1000.0, tv_side: 1.0, tv_right: vec 1.0 0.0 0.0,
     shot: seed % 5,
     dice: seed,
   }
@@ -610,9 +610,11 @@ func television (state: State): Bool =>
 
 // A roadside camera pans and zooms from a fixed point. Only the two
 // tracking shots move at the speed of the driver, as in chase view.
-func microphone (state: State) -> (velocity: Vec3): Vec3 =>
+func microphone (state: State) -> (velocity: Vec3) -> (right: Vec3): (Vec3, Vec3) =>
   let kind = state.shot % 5
-  return if television state and kind != 2 and kind != 4 then vec 0.0 0.0 0.0 else velocity
+  if television state and kind != 2 and kind != 4:
+    return (vec 0.0 0.0 0.0, state.tv_right)
+  return (velocity, right)
 
 // A tracking lens stays on the chosen side until the next cut. It
 // can rise over an overtaking car without jumping across the road.
@@ -666,7 +668,9 @@ func watch (state: own State) -> (aspect: F32): State =>
     if done:
       let way = if chance state.shot 9 > 0.5 then 1.0 else -1.0
       let high = if kind == 0 then 0.92 else if kind == 1 then 1.71 else 3.55
-      state.eye.place := broadcast.perch state.road state.firs along (car.gone - state.spot_from) way high
+      let stand = broadcast.perch state.road state.firs along (car.gone - state.spot_from) way high
+      state.eye.place := stand.eye
+      state.tv_right := stand.right
     state.eye.to := body_origin car t + up_by 0.62
     let far = (state.eye.to - state.eye.place).length
     let reach = max 3.0 (4.0 / max 0.38 aspect)
@@ -2260,16 +2264,16 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     return (state, out)
 
   let speed_of_car = vec me.vx me.vy me.vz
-  let ear = microphone state speed_of_car
+  let (ear, right) = microphone state speed_of_car view.right
   let pitch_of_car = sound.doppler here ear speed_of_car
   let mine = 1.0 / (1.0 + max 0.0 (far - 6.0) * 0.045)
   // The wheel centres in the pose stream already account for
   // steering, suspension and lean. In the cabin the arches are
   // just to either side of the listener. Outside, pan them in
-  // camera space, including lateral passes from the bank.
-  let body_pan = if in_cabin then 0.0 else 0.78 * (here.dot view.right / max 1.0 far)
-  let across = 0.0 - axes.left.dot view.right
-  let along = axes.ahead.dot view.right
+  // the stereo field of the camera or the stationary roadside pair.
+  let body_pan = if in_cabin then 0.0 else clamp (-1.0) 1.0 (here.dot right / max 1.0 far)
+  let across = 0.0 - axes.left.dot right
+  let along = axes.ahead.dot right
   let ear_for = (func (i: U32) -> (tyre: motion.Wheel): sound.Patch =>
     let k = (1 + i) * 12 + 9
     let hub = vec (at state.poses k) (at state.poses (k+1)) (at state.poses (k+2))
@@ -2277,7 +2281,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     let left_right = across * (if (i & 1) == 0 then -0.72 else 0.72)
     let front_rear = along * (if i < 2 then 0.64 else -0.64)
     let pan = if in_cabin then left_right + front_rear
-      else 1.45 * (to.dot view.right / max 1.0 to.length)
+      else to.dot right / max 1.0 to.length
     return sound.patch tyre me.chassis pitch_of_car pan)
   let lf = ear_for 0 me.a
   let rf = ear_for 1 me.b
@@ -2287,7 +2291,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
   let grit_sum = lf.grit + rf.grit + lr.grit + rr.grit
   let right_water = (lf.water * lf.pan + rf.water * rf.pan + lr.water * lr.pan + rr.water * rr.pan) / max 0.01 water_sum
   let right_grit = (lf.grit * lf.pan + rf.grit * rf.pan + lr.grit * lr.pan + rr.grit * rr.pan) / max 0.01 grit_sum
-  let (crowd, position, pitch) = bank.listen state.road view.place view.right ear
+  let (crowd, position, pitch) = bank.listen state.road view.place right ear
   let best = drill_best state
   if state.mode == $Home and state.trial.id == 0:
     let sheet = #[U32.to_f32 (timing.rank state.board 0 false)]
@@ -2364,12 +2368,14 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     right_grit, body_pan,
   ]
   let source = vec me.x (me.y + 0.47) me.z - axes.ahead * 0.38
-  cues := acoustics.returns self state.road state.hills state.timber me.spot source view.place view.right
+  cues := acoustics.returns self state.road state.hills state.timber me.spot source view.place right
   if shutter.strikes.length > 0:
-    let taps = impacts.listen shutter.strikes (at state.pressure 0) told.dt view.place view.right ear in_cabin
+    let taps = impacts.listen shutter.strikes (at state.pressure 0) told.dt view.place right ear in_cabin
     if taps.length > 0:
       out := parcel self the_strikes (numbers taps)
   cues := self.push (if state.trial.kind == $school.Tandem then 3.0 else if state.trial.kind == $school.Open then 0.0 else if me.chassis.front_drive then 2.0 else 1.0)
+  cues := sound.recording self body_pan
+  cues := sound.recording self right_grit
   out := parcel self the_cues (numbers cues)
 
   if (told.clocked or told.samples > 0) and state.cars.length > 0:
@@ -2382,7 +2388,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
       let centre = body_origin other t
       let to = centre - t.ahead * (other.chassis.length * 0.29) + t.up * 0.29 - view.place
       let metres = max 1.0 to.length
-      let pan = clamp (-0.9) 0.9 (to.dot view.right / metres)
+      let pan = clamp (-1.0) 1.0 (to.dot right / metres)
       let pitch = sound.doppler to ear (vec other.vx other.vy other.vz)
       let behind = to.dot t.ahead / metres
       let spread = 1.0 / sqrt (1.0 + metres * metres * 0.034)
@@ -2391,7 +2397,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
       let scrub = min 1.5 ((other.a.slip + other.b.slip + other.c.slip + other.d.slip) * 0.25)
       let wash = min 1.0 (other.speed / 28.0) * (0.32 + 0.71 * water + 0.48 * scrub)
       return $sound.Source {
-        revs: other.revs * pitch, pan: pan * 0.9, level,
+        revs: other.revs * pitch, pan, level,
         gas: other.throttle, road: wash, engine: other.chassis.id,
       })
     let noise = $sound.Noise {
