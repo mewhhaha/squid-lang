@@ -1,9 +1,11 @@
 layout(location = 0) in vec4 a;
 layout(location = 1) in vec4 b;
-out vec2 spot;
+out vec4 tread;
+out vec3 position;
 out float dark;
 void main() {
-  spot = b.xy;
+  tread = b;
   dark = a.w;
-  gl_Position = lens * vec4(a.xyz - eye.xyz, 1.0);
+  position = a.xyz - eye.xyz;
+  gl_Position = lens * vec4(position, 1.0);
 }

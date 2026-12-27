@@ -15,10 +15,30 @@ export const unitLong = (a: V3): V3 => {
   return [a[0] / long, a[1] / long, a[2] / long];
 };
 
-// The opaque colour behind a wet pane is needed only near the camera.
-// Project the car's window mesh before copying that part of the HDR
-// image. With positive clip w, each edge stays between its projected
-// ends. A box crossing the eye plane needs the full image.
+// A ghost starts with visibility, mesh IDs, brake state, the two road
+// times and physical dimensions. Only current poses follow this header.
+export const GHOST_DATA = 12;
+export function ghostOpacity(record: Float32Array, player: Float32Array, eye: V3): number {
+  const models = record.subarray(GHOST_DATA);
+  const dx = models[9]! - player[9]!;
+  const dz = models[11]! - player[11]!;
+  const ahead = Math.abs(dx * player[6]! + dz * player[8]!);
+  const side = Math.abs(dx * player[0]! + dz * player[2]!);
+  const range = Math.hypot(models[9]! - eye[0], models[10]! - eye[1], models[11]! - eye[2]);
+  // Stay transparent when the two cars coincide or the camera
+  // passes through the reference at a trackside cut.
+  const away = Math.max(ahead / record[11]!, side / record[10]!);
+  return (
+    smooth((away - 0.38) / 0.82) *
+    smooth((range - 2.95) / 2.05) *
+    smooth((110 - range) / 35) *
+    smooth((record[5]! + 0.65 - record[4]!) / 0.65)
+  );
+}
+
+// Project a wet pane or a best-run car before compositing only its
+// portion of the image. With positive clip w, each edge stays between
+// its projected ends. A box crossing the eye plane needs the full image.
 export function paneArea(
   box: Bounds,
   lens: Float32Array,
@@ -27,6 +47,7 @@ export function paneArea(
   eye: V3,
   width: number,
   height: number,
+  range = 10,
 ): [number, number, number, number] | undefined {
   const i = car * POSE_STRIDE;
   const dx = poses[i + 9]! - eye[0];
@@ -37,7 +58,7 @@ export function paneArea(
     box.dy + Math.abs(box.y),
     box.dz + Math.abs(box.z),
   );
-  if (dx * dx + dy * dy + dz * dz > (10 + radius) ** 2) return;
+  if (dx * dx + dy * dy + dz * dz > (range + radius) ** 2) return;
   let left = width,
     bottom = height,
     right = 0,
@@ -139,7 +160,8 @@ export const FLAPS = SHOES + 6 * 2;
 export const FOLDS = FLAPS + 6 * 4;
 export const PANEL_WORDS = 32;
 export const SIGHT = FOLDS + 6 * PANEL_WORDS;
-export const CONDITION_WORDS = SIGHT + 6 * 4;
+export const AIRFLOW = SIGHT + 6 * 4;
+export const CONDITION_WORDS = AIRFLOW + 6;
 
 // Millimetres of movement at the collar come from a quiet breath.
 // Use stage time so pausing, half speed and seeking preserve the pose.

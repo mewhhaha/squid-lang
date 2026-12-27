@@ -50,6 +50,7 @@ pub const left_boot: U32 = 36
 pub const right_boot: U32 = 37
 pub const pedal: U32 = 38
 pub const trim: U32 = 39
+pub const reflector: U32 = 40
 
 pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
 

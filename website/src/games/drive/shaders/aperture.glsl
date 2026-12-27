@@ -2,20 +2,6 @@
 uniform vec3 screens[4]; // half width, height, station at sill and top
 uniform vec2 rake;       // side glazing half width at height y
 uniform sampler2D reveal;
-#ifdef LOW_COST
-const ivec3 lattice = ivec3(12,8,8);
-#else
-const ivec3 lattice = ivec3(24,16,16);
-#endif
-const vec3 floor_corner = vec3(-0.94,0.34,-0.38);
-const vec3 roof_corner = vec3(0.94,1.52,1.15);
-
-mat3 chassis_frame() {
-  vec3 up = upright[0].xyz;
-  vec3 axis = heading[0].xyz;
-  return mat3(cross(up,axis),up,axis);
-}
-
 vec3 rake_normal(vec3 sill,vec3 top,float side) {
   return normalize(vec3(0.0,sill.z-top.z,top.y-sill.y))*side;
 }

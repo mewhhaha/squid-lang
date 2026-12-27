@@ -136,7 +136,7 @@ float handle_pitch(float pull, bool columnShift) {
   return mix(0.67,0.43,pull)-0.26+(columnShift ? 0.08 : 0.0);
 }
 vec3 handle_pivot(float side) {
-  return vec3(250.0*side,rotation(-0.26)*vec2(-451.0,-350.0));
+  return vec3(246.0*side,rotation(-0.26)*vec2(-451.0,-350.0));
 }
 
 void parking_lever(inout vec3 p, inout vec3 n, float seat, bool moves, float pull, bool columnShift) {
@@ -245,10 +245,15 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
   vec3 original = contact + palm * vec3(vec2(side*234.35,-9.41)-grip.xy, -103.0);
   vec3 outward = normalize(palm*vec3(side*0.40994,-0.51026,-0.75603));
   vec3 joint = original - outward*63.0;
-  // The column lever turns through a different arc. Pull the
-  // elbow inwards a little more to reach first and third.
-  float tuck = 0.27*follow;
-  if (columnShift) tuck += 0.39*smoothstep(0.30,0.60,extension)*(1.0-brake);
+  // The inboard elbow can follow the wrist higher, above the tunnel.
+  // Leave the other elbow low as the hand rises alongside the door.
+  float tuck = (outsideArm ? mix(0.52,0.27,raisedHand) : 0.49)*follow;
+  if (columnShift) {
+    // Fold the elbow in toward the ribs to reach first and third.
+    // The stalk lifts the palm away from the stem for second and fourth.
+    float toward = mix(0.72,0.45,smoothstep(0.15,1.22,lever.y));
+    tuck += toward*smoothstep(0.30,0.60,extension)*(1.0-brake);
+  }
   vec3 shoulder = shoulder_at(side,load,glance);
   vec3 elbow = elbow_at(joint,shoulder,side,outward,tuck,outsideArm ? room : 0.52);
   vec3 axis = normalize(elbow-joint);

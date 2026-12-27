@@ -6,6 +6,7 @@ import { Chassis } from "./fleet"
 import * as pictures from "./pictures"
 import * as coach from "./coach"
 import * as mouldings from "./mouldings"
+import * as fleet from "./fleet"
 import * as shape from "./shape"
 import { Shape, beading, block, corner, oriented, rod, rounded, stuff, tapered, triangle } from "./shape"
 
@@ -15,7 +16,6 @@ const black = stuff 0x060708 0.79 0.0 shape.plain 0.31
 const trim = stuff 0x222326 0.37 0.0 shape.plain 0.74
 const gun = stuff 0x575958 0.29 0.74 shape.plain 0.87
 const chrome = stuff 0xe7ebe6 0.18 0.92 shape.plain 0.99
-const plate = stuff 0xf0efe3 0.37 0.0 shape.plate 0.0
 const x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
 const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
@@ -109,7 +109,7 @@ pub func nose (out: own Shape) -> (car: Chassis) -> (height: F32): Shape =>
     out := apron self end way
   let at = vec 0.0 0.404 (end + 0.022)
   out := rounded self at 0.278 0.069 0.023 0.011 seal
-  out := rounded self (at + z * 0.026) 0.260 0.055 0.004 0.005 plate
+  out := mouldings.number self fleet.bmw (at + z * 0.026) 0.004 true
   let (point,up) = coach.bonnet car (end - 0.143) 0.0
   return roundel out (point + up * 0.006) up x
 
@@ -181,14 +181,11 @@ pub func rear (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
   let at = vec 0.0 (height - 0.021) (end + 0.011)
   out := tapered self at 0.304 0.094 0.016 0.009 (-0.046) paint
   out := rounded self (at - z * 0.013) 0.268 0.061 0.009 0.006 seal
-  out := rounded self (at - z * 0.023) 0.260 0.055 0.004 0.005 plate
+  out := mouldings.number self fleet.bmw (at - z * 0.023) 0.004 true
   let catch = vec 0.0 (height + 0.063) (end - 0.007)
   out := rounded self catch 0.139 0.022 0.024 0.011 seal
   out := rod self (catch - z * 0.022) (catch - z * 0.027) 0.016 0.0 16 chrome
   out := block self (catch - z * 0.028) 0.002 0.007 0.001 black
-  for way in #[-1.0,1.0]:
-    let light = catch + vec (way * 0.081) (-0.021) (-0.013)
-    out := rounded self light 0.042 0.004 0.011 0.003 (stuff 0xffdfa2 0.10 0.0 shape.lamp 0.032)
   let middle = vec 0.0 0.762 (end + 0.004)
   out := roundel self middle (z * (-1.0)) (x * (-1.0))
   return emblem out end

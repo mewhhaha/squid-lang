@@ -1,0 +1,80 @@
+// A strip of tread and the slower casing underneath it. Temperatures
+// in °C, inflation pressure above atmospheric in kPa. Each tyre keeps
+// its own history even when it leaves the road or stops turning.
+import * as fleet from "./fleet"
+
+pub const air: F32 = 12.0
+pub type State is data = $State { skin: F32, core: F32, cold: F32 }
+pub type Work is data = $Work { slip: F32, rolling: F32, speed: F32 }
+pub const idle: Work = $Work { slip: 0.0, rolling: 0.0, speed: 0.0 }
+
+func light (id: U32) -> (front: Bool): F32 => case id of
+  1 => if front then 200.0 else 220.0
+  2 => if front then 200.0 else 180.0
+  3 => 165.0
+  4 => if front then 193.0 else 200.0
+  5 => 140.0
+  _ => 190.0
+
+// Light load, with estimates where a matching label wasn't available.
+// The Cup runs its own gravel setup. All arrive warm from the approach.
+pub func fitted (car: fleet.Chassis) -> (front: Bool): State =>
+  let cold = if car.cup then 180.0 else light car.id front
+  return $State { skin: 24.0, core: 21.0, cold }
+
+// Fixed air mass and mean volume. Apply the ideal gas law to absolute
+// pressure and temperature. Air inside follows the lining, not the skin.
+@[inline] pub func pressure (state: State): F32 =>
+  return state.cold + (state.cold + 101.325) * ((state.core - air) / (273.15 + air))
+
+// Part of the vertical spring comes from the carcass itself. The rest
+// follows inflation. Lateral stiffness is less sensitive to pressure.
+@[inline] pub func stiffness (state: State): (F32, F32) =>
+  let extra = (pressure state - 190.0) / 190.0
+  return (1.0 + 0.65 * extra, 1.0 + 0.38 * extra)
+
+// Water penetration depends on dynamic pressure relative to inflation.
+// A wet gravel compound has a broad working range between 20 and 44 °C.
+pub func hold (state: State) -> (speed: F32) -> (water: F32) -> (loose: F32): F32 =>
+  let wet = water * smoothstep 6.0 48.0 (speed * sqrt (190.0 / pressure state))
+  let cold = 1.0 - smoothstep (-2.0) 20.0 state.skin
+  let hot = smoothstep 44.0 95.0 state.skin
+  return lerp (0.95 - 0.39 * wet) 0.52 loose * (1.0 - 0.09*cold - 0.18*hot)
+
+// Compute work rates from the converged contact forces and relative
+// velocities. Rolling loss is a share of the existing resistance force.
+// A locked tyre can scrub hot while its sidewalls stop flexing.
+@[inline] pub func work (load: F32) -> (along: F32) -> (across: F32) -> (belt: F32) -> (fx: F32) -> (fy: F32): Work =>
+  return $Work {
+    slip: max 0.0 (fx * (belt - along) - fy * across),
+    rolling: 0.0065 * load * min (abs belt) (abs along),
+    speed: max (abs belt) (sqrt (along*along + across*across)),
+  }
+
+// Capacities in J/K and conductances in W/K at 185 mm section.
+// Solve both balances implicitly. The same conductive flux leaves one
+// node and enters the other. Write increments to preserve small changes.
+pub func advance (state: State) -> (source: Work) -> (width: F32) -> (load: F32) -> (water: F32) -> (loose: F32) -> (dt: F32): State =>
+  let size = width / 0.185
+  let touch = smoothstep 0.0 540.0 load
+  let bath = water * touch
+  let wind = sqrt source.speed
+  let skin = state.skin
+  let core = state.core
+  let share = 0.21 * (1.0 - 0.56 * loose) * (1.0 - 0.44 * bath)
+  let dry = 4.5 + 2.8 * wind + (4.0 + 2.3 * wind) * touch
+  let cooling = dry + (31.0 + 21.0 * wind) * bath
+  let casing = 5.0 + 1.35 * wind
+  let transfer = 26.0
+  let through = transfer * (skin - core)
+  let surface = share * source.slip / size - cooling * (skin - air) - through
+  let inside = source.rolling / size - casing * (core - air) + through
+  let a = 1250.0 + dt * (cooling + transfer)
+  let b = 8200.0 + dt * (casing + transfer)
+  let link = dt * transfer
+  let scale = dt / (a * b - link * link)
+  return $State {
+    skin: skin + scale * (surface * b + inside * link),
+    core: core + scale * (inside * a + surface * link),
+    cold: state.cold,
+  }

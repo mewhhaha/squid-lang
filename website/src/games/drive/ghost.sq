@@ -1,0 +1,147 @@
+// A North Pass record has two clocks. Timing beams decide who won.
+// A second, uncorrected clock locates the actual car on the road.
+import { Car, Wheel } from "./motion"
+import { Reading } from "./timing"
+
+pub type Hub is data = $Hub { travel: F32, dent: F32, turns: F32, angle: F32 }
+pub type Point is data = $Point {
+  seconds: F32, segment: U32,
+  x: F32, y: F32, z: F32, yaw: F32, pitch: F32, lean: F32,
+  vx: F32, vy: F32, vz: F32, yawing: F32,
+  steer: F32, brake: F32,
+  a: Hub, b: Hub, c: Hub, d: Hub,
+}
+pub type Line is data = $Line { step: F32, segment: U32, samples: #[Point] }
+pub type Record is data = $Record { splits: #[Reading], samples: #[Point] }
+pub type Marker is data = $Marker { seen: Bool, x: F32, z: F32, yaw: F32 }
+pub const absent: Marker = $Marker { seen: false, x: 0.0, z: 0.0, yaw: 0.0 }
+
+pub func clear (_: Unit): Line => $Line { step: 1.0/30.0, segment: 0, samples: #[] }
+
+pub func blank (slots: U32): #[Record] =>
+  let out: #[Record] = #[]
+  for i in 0..slots:
+    out := self.push ($Record { splits: #[], samples: #[] })
+  return out
+
+func hub (w: Wheel): Hub =>
+  return $Hub { travel: w.press, dent: w.rubber.dent, turns: w.turns, angle: w.turn }
+
+func capture (car: Car) -> (time: F32) -> (segment: U32): Point =>
+  return $Point {
+    seconds: time, segment,
+    x: car.x, y: car.y, z: car.z, yaw: car.yaw, pitch: car.pitch, lean: car.lean,
+    vx: car.vx, vy: car.vy, vz: car.vz, yawing: car.yawing,
+    steer: car.steer, brake: car.brake,
+    a: hub car.a, b: hub car.b, c: hub car.c, d: hub car.d,
+  }
+
+// A spinning tyre can turn by more than half a revolution between
+// samples. Its winding count distinguishes a fast run from reverse.
+func between (a: Hub) -> (b: Hub) -> (t: F32): Hub =>
+  let angle = a.angle + ((b.turns-a.turns)*tau + (b.angle-a.angle))*t
+  return $Hub {
+    travel: lerp a.travel b.travel t, dent: lerp a.dent b.dent t,
+    angle: wrap tau angle, turns: a.turns + floor (angle/tau),
+  }
+
+// Cubic Hermite with world velocities in metres/second. Interpolate
+// yaw in the same unwrapped space as the physics integrator.
+func path (x: F32) -> (v: F32) -> (y: F32) -> (w: F32) -> (dt: F32) -> (t: F32): F32 =>
+  let d = y-x
+  return x + t*(dt*v + t*(3.0*d-dt*(2.0*v+w) + t*(dt*(v+w)-2.0*d)))
+
+func blend (a: Point) -> (b: Point) -> (seconds: F32): Point =>
+  if seconds >= b.seconds: return @copy b
+  // Recovery is a cut. Never draw a car sliding across the road
+  // between the position of a spin and its new start.
+  if seconds <= a.seconds or a.segment != b.segment: return @copy a
+  let dt = b.seconds-a.seconds
+  let t = (seconds-a.seconds)/dt
+  return $Point {
+    seconds, segment: a.segment,
+    x: path a.x a.vx b.x b.vx dt t,
+    y: path a.y a.vy b.y b.vy dt t,
+    z: path a.z a.vz b.z b.vz dt t,
+    yaw: path a.yaw a.yawing b.yaw b.yawing dt t,
+    pitch: lerp a.pitch b.pitch t, lean: lerp a.lean b.lean t,
+    vx: lerp a.vx b.vx t, vy: lerp a.vy b.vy t, vz: lerp a.vz b.vz t,
+    yawing: lerp a.yawing b.yawing t,
+    steer: lerp a.steer b.steer t, brake: lerp a.brake b.brake t,
+    a: between a.a b.a t, b: between a.b b.b t, c: between a.c b.c t, d: between a.d b.d t,
+  }
+
+// Limit memory even if the driver stops for a long time. Keep the
+// start and widen the sampling interval instead of losing the finish.
+pub const capacity: U32 = 3072
+func append (line: own Line) -> (p: own Point): Line =>
+  if line.samples.length >= capacity:
+    let kept: #[Point] = Array.with_capacity capacity
+    for i in 0..line.samples.length/2:
+      let j = i*2
+      if j < line.samples.length:
+        kept := self.push (@copy line.samples[j])
+    line.samples := kept
+    line.step := self*2.0
+  line.samples := self.push p
+  return line
+
+pub func drive (line: own Line) -> (before: Car) -> (after: Car) -> (start: F64) -> (dt: F32) -> (finish: F32) -> (reset: Bool): Line =>
+  let end = F64.to_f32 (start + dt.to_f64)
+  if line.samples.length == 0:
+    line := append self (capture before start.to_f32 0)
+  let n = line.samples.length
+  if reset:
+    line.segment := self+1
+  if finish < 0.0 and not reset and n > 0 and end+0.00005 < line.samples[n-1].seconds + line.step:
+    return line
+  let p = capture after end line.segment
+  if finish >= 0.0 and not reset:
+    let when = F64.to_f32 (start + dt.to_f64*finish.to_f64)
+    p := blend (capture before start.to_f32 line.segment) self when
+  return append line p
+
+pub func at_time (line: #[Point]) -> (seconds: F32): Point =>
+  let low = 0u32
+  let high = line.length
+  while low < high:
+    let mid = low + (high-low)/2
+    if mid < line.length and line[mid].seconds <= seconds:
+      low := mid+1
+    else:
+      high := mid
+  if low > 0 and low < line.length:
+    return blend line[low-1] line[low] seconds
+  if low == 0 and line.length > 0:
+    return @copy line[0]
+  if line.length > 0:
+    return @copy line[line.length-1]
+  let still = $Hub { travel: 0.0, dent: 0.0, turns: 0.0, angle: 0.0 }
+  return $Point {
+    seconds: -1.0, segment: 0, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, lean: 0.0,
+    vx: 0.0, vy: 0.0, vz: 0.0, yawing: 0.0, steer: 0.0, brake: 0.0, a: still, b: still, c: still, d: still,
+  }
+
+func apply (w: own Wheel) -> (h: Hub): Wheel =>
+  w.press := h.travel
+  w.rubber.dent := h.dent
+  w.turns := h.turns
+  w.turn := h.angle
+  return w
+
+// Use the very same body origin, steering knuckles, camber and live
+// axle as the player. This copy never enters the physics or timing.
+pub func place (car: own Car) -> (p: Point): Car =>
+  car.x := p.x
+  car.y := p.y
+  car.z := p.z
+  car.yaw := p.yaw
+  car.pitch := p.pitch
+  car.lean := p.lean
+  car.steer := p.steer
+  car.brake := p.brake
+  car.a := apply self p.a
+  car.b := apply self p.b
+  car.c := apply self p.c
+  car.d := apply self p.d
+  return car

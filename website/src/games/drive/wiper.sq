@@ -80,6 +80,25 @@ pub func flow (line: own #[Pool]) -> (blade: Blade) -> (gravity: F32) -> (wind: 
         line[i].dirt := 0.5 * (self + next[i].dirt)
   return line
 
+// A drop is carried only after reaching the rubber. Split its mass
+// between adjacent time samples so both volume and the mean arrival
+// time are retained. The final sample cannot flow until the next step.
+pub type Deposit is data = $Deposit { radius: F32, part: F32, water: F32, dirt: F32 }
+
+pub func fill (line: own #[Pool]) -> (blade: Blade) -> (hits: #[Deposit]) -> (gravity: F32) -> (wind: F32) -> (omega: F32) -> (dt: F32): #[Pool] =>
+  if hits.length == 0:
+    return flow line blade gravity wind omega dt
+  let steps = max 1u32 (F32.to_u32 (120.0*dt+0.99999))
+  let interval = dt / steps.to_f32
+  for i in 0..steps+1:
+    for hit in hits:
+      let weight = 1.0 - abs (hit.part*steps.to_f32 - i.to_f32)
+      if weight > 0.0:
+        line := catch self blade hit.radius (weight*hit.water) hit.dirt
+    if i < steps:
+      line := flow self blade gravity wind omega interval
+  return line
+
 // The film left at the reversal is independent of the returning
 // rubber. Retain its initial cross sections while the ridge breaks up.
 pub type Spill is data = $Spill {

@@ -11,7 +11,7 @@ uniform bool fromSun;
 #else
 out vec3 sunshine;
 #endif
-uniform vec4 driver;
+uniform float handwheel;
 uniform vec4 gaze;
 uniform vec3 motion;
 uniform float breath;
@@ -33,8 +33,7 @@ void main() {
   vec3 p = place;
   vec3 n = face.xyz;
   if (steering) {
-    float angle = rack(driver.y);
-    mat2 turn = rotation(angle);
+    mat2 turn = rotation(handwheel);
     vec2 lever = travel(gears.xyz,columnShift);
     vec3 hub = vec3(236.0,-12.0,lever.x);
     if (trait.z == 18u) {

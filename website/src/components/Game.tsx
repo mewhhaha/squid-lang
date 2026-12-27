@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { GameInfo, PadButton } from "../games/catalogue";
 import type { RoadPanel, RoadStatus, Session } from "../games/guest";
+import { PhotoControls } from "./PhotoControls";
+import type { PhotoAction, PhotoStatus } from "../games/drive/photograph";
 import { TouchPad, type PadSignal } from "../games/drive/thumb";
 
 type Status = "idle" | "loading" | "ready" | "failed";
@@ -20,6 +22,10 @@ export function Game({ game }: { game: GameInfo }) {
   const [status, setStatus] = useState<Status>("idle");
   const [progress, setProgress] = useState(0);
   const [road, setRoad] = useState<RoadStatus>();
+  const [photo, setPhoto] = useState<PhotoStatus>();
+  const capture = (action: PhotoAction) => {
+    sessionRef.current?.then((session) => session.photo?.(action)).catch(() => {});
+  };
   const [begun, setBegun] = useState(false);
   const [resting, setResting] = useState(true);
   const [seen, setSeen] = useState(false);
@@ -50,6 +56,7 @@ export function Game({ game }: { game: GameInfo }) {
           onRest: setResting,
           onFail: () => setStatus("failed"),
           onRoad: setRoad,
+          onPhoto: setPhoto,
           onProgress: setProgress,
           signal,
         }),
@@ -134,12 +141,14 @@ export function Game({ game }: { game: GameInfo }) {
   const panel = kind === "road" && begun ? (road?.panel ?? "garage") : undefined;
   const selection = road ? roadCars[road.car] : undefined;
   const practice = road?.school;
+  const descent = road?.descent;
   const review = panel === "review" || panel === "summary";
   return (
     <div
       className="game"
       ref={gameRef}
       data-road={panel}
+      data-photo={photo ? true : undefined}
       data-status={status}
       data-playing={!waiting || undefined}
     >
@@ -156,6 +165,9 @@ export function Game({ game }: { game: GameInfo }) {
           role={begun ? "application" : "img"}
           aria-label={selection ? `Apex Ink, ${selection}, ${panel}` : game.alt}
         />
+        {photo && !photo.hidden && !waiting && status === "ready" && (
+          <PhotoControls state={photo} act={capture} />
+        )}
         {waiting && status !== "failed" && (
           <button type="button" className="game-play" onClick={play}>
             <span>{begun ? "Keep playing" : `Play ${game.name}`}</span>
@@ -184,7 +196,7 @@ export function Game({ game }: { game: GameInfo }) {
           </p>
         )}
       </div>
-      {begun && (!panel || (!waiting && status === "ready")) && (
+      {begun && !photo && (!panel || (!waiting && status === "ready")) && (
         <Pad
           canvas={canvasRef}
           move={game.move}
@@ -198,23 +210,52 @@ export function Game({ game }: { game: GameInfo }) {
               : game.act
           }
           panel={panel}
-          times={!!road?.result?.times}
-          duel={!!road?.duel}
+          times={!!(road?.result?.times || descent?.splits)}
+          event={descent ? "descent" : road?.duel ? "duel" : "laps"}
           manual={panel === "race" && road?.manual === true}
         />
       )}
-      {selection && (
+      {photo && (
+        <output className="road-sr">
+          {selection}, photo mode. C changes view. The arrows orbit, plus and minus move the camera.
+          Brackets change the lens, Q and E the aperture, comma and period the focus, Z and X the
+          exposure. H hides or shows the controls. Enter saves a PNG. O resumes.
+        </output>
+      )}
+      {!photo && selection && (
         <output className="road-sr">
           {selection}, {road?.cup ? "Drift Cup" : "Factory"}, {isReplay(panel) ? "replay" : panel},{" "}
           {road?.manual ? "manual" : "automatic"}, assists {road?.assisted ? "on" : "off"}.
           {panel === "garage" &&
-            (road?.duel ? " X switches to two laps." : " Two laps. X switches to a duel.")}
+            (descent
+              ? " X switches to two laps."
+              : road?.duel
+                ? " X switches to a solo descent."
+                : " Two laps. X switches to a duel.")}
           {road?.duel && (
             <>
               {` Duel against the ${roadCars[road.duel.rival]} over 1.30 kilometres.`}
               {panel === "race" &&
                 road.duel.metres >= 100 &&
                 ` At ${road.duel.metres} metres, ${Math.abs(road.duel.gap) < 0.005 ? "level" : Math.abs(road.duel.gap).toFixed(2) + " seconds " + (road.duel.gap < 0 ? "ahead" : "behind")}.`}
+            </>
+          )}
+          {descent && (
+            <>
+              {" "}
+              North Pass. One kilometre downhill.
+              {panel === "garage" &&
+                (descent.previous > 0
+                  ? " Best time in this car " + descent.previous.toFixed(3) + " seconds."
+                  : " Set your first time in this car.")}
+              {descent.ghost !== undefined &&
+                ` Best-run ghost ${descent.ghost ? "on" : "off"}. B toggles the ghost.`}
+              {panel === "race" &&
+                descent.metres >= 250 &&
+                ` At ${descent.metres} metres` +
+                  (descent.previous > 0
+                    ? ", " + difference(descent.gap) + " against your best time."
+                    : ".")}
             </>
           )}
           {practice && (
@@ -231,15 +272,41 @@ export function Game({ game }: { game: GameInfo }) {
             </>
           )}
           {isReplay(panel) &&
-            ` Watching your run at ${panel === "replay-half" ? "half" : "full"} speed. Space changes speed. Use the arrow keys to jump between highlights.`}
+            ` Watching your run at ${panel === "replay-half" ? "half" : "full"} speed. Space changes speed. T shows tyre and brake temperatures, pressure and slip. Use the arrow keys to jump between highlights.`}
           {road?.result && (
             <>
               {" "}
-              Place {road.result.place} of {road.duel ? 2 : 6} in {road.result.time.toFixed(3)}{" "}
-              seconds.
+              {descent ? (
+                <>
+                  {road.result.time.toFixed(3)} seconds.
+                  {descent.previous > 0
+                    ? " " + difference(descent.gap) + " against your previous best."
+                    : " First time recorded."}
+                  {descent.splits ? (
+                    <>
+                      {descent.splits.map((split, i) => (
+                        <span key={split.raw}>
+                          {` ${250 * (i + 1)} metres in ${split.time.toFixed(3)} seconds.`}
+                          {road.cup && ` Road time ${split.raw.toFixed(3)} seconds.`}
+                          {split.previous > 0 &&
+                            " " + difference(split.time - split.previous) + "."}
+                        </span>
+                      ))}{" "}
+                      C returns to your result.
+                    </>
+                  ) : (
+                    " C shows your split times."
+                  )}
+                </>
+              ) : (
+                <>
+                  Place {road.result.place} of {road.duel ? 2 : 6} in {road.result.time.toFixed(3)}{" "}
+                  seconds.
+                </>
+              )}
               {road.cup &&
                 ` ${road.result.slides} drifts saved ${road.result.credit.toFixed(2)} seconds.`}
-              {road.cup && ` Position on the road ${road.result.road}.`}
+              {road.cup && !descent && ` Position on the road ${road.result.road}.`}
               {road.result.times ? (
                 <>
                   {" "}
@@ -257,7 +324,7 @@ export function Game({ game }: { game: GameInfo }) {
                   C returns to your result.
                 </>
               ) : (
-                " C shows the standings."
+                !descent && " C shows the standings."
               )}
             </>
           )}
@@ -274,6 +341,16 @@ export function Game({ game }: { game: GameInfo }) {
         <button type="button" aria-pressed={muted} onClick={() => mute(!muted)}>
           {muted ? "Sound is off" : "Sound is on"}
         </button>
+        {panel && !waiting && status === "ready" && (
+          <button
+            type="button"
+            className={photo ? undefined : "photo-launch"}
+            title={photo ? "Reset the shot" : "O to take a photograph"}
+            onClick={() => capture(photo ? (photo.hidden ? "hide" : "reset") : "toggle")}
+          >
+            {photo ? (photo.hidden ? "Controls" : "Reset photo") : "Photo"}
+          </button>
+        )}
         {panel && !waiting && status === "ready" && (
           <button type="button" onClick={() => canvasRef.current?.blur()}>
             Pause
@@ -344,12 +421,24 @@ const replayView: PadButton[] = [
   { label: "←", name: "Previous race highlight", button: 1 },
   { label: "→", name: "Next race highlight", button: 2 },
   { label: "View", name: "Change replay camera", button: 32 },
+  {
+    label: "Tyres",
+    name: "Toggle tyre and brake temperatures, pressures and slip",
+    button: 2097152,
+  },
   { label: "HUD", name: "Toggle replay display", button: 256 },
 ];
 function isReplay(panel: RoadPanel | undefined) {
   return panel === "replay" || panel === "replay-half";
 }
-function options(panel: RoadPanel, times: boolean, duel: boolean): PadButton[] {
+type RoadEvent = "laps" | "duel" | "descent";
+function difference(gap: number) {
+  return Math.abs(gap) < 0.0005
+    ? "level"
+    : Math.abs(gap).toFixed(3) + " seconds " + (gap < 0 ? "ahead" : "behind");
+}
+
+function options(panel: RoadPanel, times: boolean, event: RoadEvent): PadButton[] {
   if (panel === "school" || panel === "review" || panel === "summary")
     return [
       { label: "Cars", name: "Return to garage", button: 1024 },
@@ -394,20 +483,33 @@ function options(panel: RoadPanel, times: boolean, duel: boolean): PadButton[] {
       ? [
           {
             label: times ? "Back" : "Times",
-            name: times ? "Show your result" : "Show all race times",
+            name: times
+              ? "Show your result"
+              : event === "descent"
+                ? "Show downhill split times"
+                : "Show all race times",
             button: 32,
           },
         ]
       : []),
     ...(panel === "results" ? [{ label: "Replay", name: "Replay your race", button: 2048 }] : []),
     {
-      label: panel === "results" || panel === "finish" ? "Retry" : duel ? "Duel" : "Race",
+      label:
+        panel === "results" || panel === "finish"
+          ? "Retry"
+          : event === "descent"
+            ? "Run"
+            : event === "duel"
+              ? "Duel"
+              : "Race",
       name:
         panel === "results" || panel === "finish"
           ? "Retry race"
-          : duel
-            ? "Start duel"
-            : "Start race",
+          : event === "descent"
+            ? "Start descent"
+            : event === "duel"
+              ? "Start duel"
+              : "Start race",
       button: 64,
     },
   ];
@@ -415,7 +517,7 @@ function options(panel: RoadPanel, times: boolean, duel: boolean): PadButton[] {
 
 type PadProps = {
   times: boolean;
-  duel: boolean;
+  event: RoadEvent;
   panel?: RoadPanel | undefined;
   manual: boolean;
   canvas: React.RefObject<HTMLCanvasElement | null>;
@@ -424,7 +526,7 @@ type PadProps = {
 };
 
 /** Buttons for thumbs. Only shown where the pointer is a finger. */
-function Pad({ canvas, move, act, panel, manual, times, duel }: PadProps) {
+function Pad({ canvas, move, act, panel, manual, times, event: course }: PadProps) {
   const menu = panel && panel !== "race";
   const example = panel === "example" || panel === "slow";
   const school = panel === "school" || panel === "review" || panel === "summary";
@@ -486,7 +588,7 @@ function Pad({ canvas, move, act, panel, manual, times, duel }: PadProps) {
         ).map(key)}
       </div>
       <div className="pad-act">
-        {(menu ? options(panel, times, duel) : act).map(key)}
+        {(menu ? options(panel, times, course) : act).map(key)}
         {manual && key({ label: "−", name: "Shift down", button: 262144 })}
         {manual && key({ label: "+", name: "Shift up", button: 524288 })}
       </div>

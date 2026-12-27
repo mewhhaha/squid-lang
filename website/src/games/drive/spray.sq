@@ -2,6 +2,8 @@
 // and drops leave the contact patch with momentum, then hit the road.
 import { Vec3 } from "std/vector"
 import { at, chance, fade, vec } from "./bits"
+import * as deflect from "./deflect"
+import * as splatter from "./splatter"
 import * as fleet from "./fleet"
 import * as circuit from "./circuit"
 import { Car, Wheel } from "./motion"
@@ -16,12 +18,14 @@ const vapour: F32 = 6.0
 const oil: F32 = 7.0
 const leaf: F32 = 8.0
 const spark: F32 = 9.0
+const steam: F32 = 10.0
 const limit: U32 = 1856
 
 type Particle is data = $Particle {
   p: Vec3, was: Vec3, v: Vec3, size: F32, grow: F32, kind: F32, opacity: F32,
   angle: F32, age: F32, life: F32, seed: F32,
-  // Previous displayed pose, independent of the last collision sweep.
+  // Previous displayed pose for tumbling solids. Steam uses the
+  // same slots for the emitter velocity and interval at birth.
   last: Vec3, roll: F32,
   index: U32, bounced: Bool,
 }
@@ -96,14 +100,101 @@ pub func curtains (wake: Wake): #[F32] =>
   return out
 pub type Wake is data = $Wake {
   jets: #[Jet], sheets: #[Sheet], tick: U32,
-  particles: #[Particle], serial: U32, pulse: U32, wind: U32, chips: U32, fraction: #[F32],
+  marks: #[splatter.Mark], blows: #[Blow], particles: #[Particle], serial: U32, pulse: U32, wind: U32, chips: U32, steam: U32, fraction: #[F32],
 }
 
 pub func clear (seed: U32): Wake => $Wake {
   jets: Array.create 24 empty_jet, sheets: #[], tick: 0,
-  particles: #[], serial: seed, pulse: seed, wind: seed, chips: seed, fraction: Array.create 78 0.0,
+  marks: #[], blows: #[], particles: #[], serial: seed, pulse: seed, wind: seed, chips: seed, steam: seed, fraction: Array.create 102 0.0,
 }
 
+// Fine mist follows the air. Water drops, clods and pieces of flint
+// sweep against moving panels and glass, then land or bounce. Do this
+// after emission so a new chip only travels for its fraction of a step.
+pub type Blow is data = $Blow {
+  panel: deflect.Contact, size: F32, speed: F32, energy: F32, remaining: F32,
+  stone: Bool, dirt: Bool, seed: F32,
+}
+
+func fall (p: Vec3) -> (v: Vec3) -> (air: F32) -> (dt: F32): (Vec3,Vec3) =>
+  let drag = fade air dt
+  let next = v*drag - vec 0.0 (9.81*(1.0-drag)/air) 0.0
+  return (p+(v+next)*(0.5*dt),next)
+
+pub func flight (wake: own Wake) -> (road: circuit.Circuit) -> (hulls: #[deflect.Hull]) -> (cars: #[deflect.Moving]) -> (rain: F32) -> (dt: F32): Wake =>
+  wake.blows := #[]
+  wake.marks := splatter.drain self rain dt
+  let kept = 0u32
+  for i in 0..wake.particles.length:
+    let p = @copy wake.particles[i]
+    if p.kind < clod or p.kind > flint:
+      if kept != i and kept < wake.particles.length:
+        wake.particles[kept] := p
+      kept := self+1
+      continue
+    let stone = p.kind == flint
+    let dirt = p.kind == clod
+    let solid = stone or dirt
+    let r = p.size * (if solid then 0.76 else 0.64)
+    let air = if solid then 0.42 else 1.72
+    let q = @copy p
+    let seconds = min dt p.age
+    let born = p.age <= dt
+    let start = p.was
+    for tries in 0u32..4u32:
+      let (arrive,velocity) = fall start q.v air seconds
+      let hit = deflect.sweep hulls cars start arrive r seconds dt
+      if hit.step > 1.0:
+        q.p := arrive
+        q.v := velocity
+        break
+      let relative = q.v + (velocity-q.v)*hit.step - hit.velocity
+      let speed = max 0.0 (0.0 - relative.dot hit.outward)
+      if speed > 0.0:
+        if not stone:
+          wake.marks := splatter.deposit self hit p.size speed dirt p.seed (seconds*(1.0-hit.step))
+        let density = if stone then 2600.0 else if dirt then 1460.0 else 1000.0
+        let mass = 4.18879 * r*r*r * density
+        wake.blows := self.push ($Blow {
+          panel: hit, size: p.size, speed, energy: 0.5*mass*speed*speed,
+          remaining: seconds*(1.0-hit.step),
+          stone, dirt, seed: p.seed,
+        })
+      // A grain wedged in a narrow seam can touch multiple faces at
+      // once. Retire a trapped grain rather than leaving it at a past
+      // pose while the rest of the car moves on.
+      if not stone or tries == 3:
+        q.life := 0.0
+        break
+      // Return from the translating and rotating surface to world
+      // velocity. Spend the rest of the step on the reflected path.
+      q.bounced := true
+      let thrown = rebound relative hit.outward true
+      // Below the energy to rise by one radius the piece settles.
+      if thrown.dot thrown < 19.62*r:
+        q.life := 0.0
+        break
+      q.v := hit.velocity + thrown
+      seconds := self*(1.0-hit.step)
+      q.p := hit.here - hit.velocity*seconds + hit.outward*(r+0.0004)
+      start := q.p
+    if q.life <= 0.0: continue
+    if solid or q.v.y < 0.0:
+      let spot = circuit.locate_near road p.index q.p.x q.p.z
+      q.index := spot.index
+      let floor_y = circuit.height road spot + q.size * (if solid then 0.69 else 0.48)
+      if q.p.y < floor_y:
+        if not solid or p.bounced: continue
+        let normal = surface road spot
+        q.bounced := self or q.v.dot normal < 0.0
+        q.p.y := floor_y
+        q.v := rebound self normal stone
+    if born: q.last := q.p
+    if kept < wake.particles.length:
+      wake.particles[kept] := q
+      kept := self+1
+  wake.particles := self.truncate kept
+  return wake
 // A rut can change the normal appreciably across one large clod.
 // Sample both slopes only at a bounce, including the crown and ditch.
 func surface (road: circuit.Circuit) -> (spot: circuit.Spot): Vec3 =>
@@ -166,7 +257,7 @@ pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake 
             q.life := min self (q.age + 0.43)
         else:
           q.angle := self * fade 29.0 dt
-      else if p.kind == vapour or p.kind == oil:
+      else if p.kind == vapour or p.kind == oil or p.kind == steam:
         // Buoyant gas rapidly loses momentum to the surrounding air.
         let curl = sin (p.angle + p.age * 4.1)
         let rise = vec (0.33 + 0.25 * curl) (0.40 + 0.14 * p.seed) (0.13 * curl)
@@ -179,25 +270,17 @@ pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake 
         q.v := self * fade 2.8 dt + vec 0.27 0.18 0.0 * dt
         q.angle := self + (0.25 + 0.4 * p.seed) * dt
       else:
-        let drag = fade (if p.kind == water then 1.72 else if p.kind == spark then 2.92 else 0.42) dt
-        q.v := self * drag - vec 0.0 9.81 0.0 * dt
-        q.p := self + (p.v + q.v) * (dt * 0.5)
         let spin = if p.kind == water or p.kind == spark then 5.0 + p.seed * 24.0
           else (13.0 + 26.0 * (1.0-p.seed)) * (if p.bounced then 0.54 else 1.0)
         q.angle := self + spin * dt
-        let hit = circuit.locate_near road p.index q.p.x q.p.z
-        q.index := hit.index
-        let solid = p.kind == clod or p.kind == flint
-        if solid or q.v.y < 0.0:
-          let floor_y = circuit.height road hit + q.size * (if solid then 0.69 else 0.48)
-          if q.p.y < floor_y:
-            if not solid or p.bounced:
+        if p.kind == spark:
+          q.v := self * fade 2.92 dt - vec 0.0 9.81 0.0 * dt
+          q.p := self + (p.v + q.v) * (dt * 0.5)
+          if q.v.y < 0.0:
+            let spot = circuit.locate_near road p.index q.p.x q.p.z
+            q.index := spot.index
+            if q.p.y < circuit.height road spot + q.size*0.48:
               q.life := 0.0
-            else:
-              let normal = surface road hit
-              q.bounced := q.v.dot normal < 0.0
-              q.p.y := floor_y
-              q.v := rebound self normal (p.kind == flint)
       if q.age < q.life:
         kept := self.push q
   wake.particles := kept
@@ -259,9 +342,44 @@ pub func furrow (out: own #[F32]) -> (tyre: Wheel) -> (speed: F32) -> (width: F3
     return out
   return out.extend #[before.x,before.z,foot.x,foot.z,width,force,start,start + dt]
 
+// A little of the boiling spray condenses as it mixes with cool air
+// outside the spokes. Use independent counters so wet brakes never
+// change the next flint or the firing pattern at the tailpipe.
+func condense (wake: own Wake) -> (car: Car) -> (mist: F32) -> (k: U32) -> (foot: Vec3) -> (ahead: Vec3) -> (left: Vec3) -> (dt: F32): Wake =>
+  let slot = 78 + k
+  if mist < 0.035 or slot >= wake.fraction.length:
+    return wake
+  let strength = sqrt (min 1.0 (mist / 17.0))
+  let rate = 49.5 * strength
+  let amount = wake.fraction[slot] + dt * rate
+  wake.fraction[slot] := amount - floor amount
+  let out = left * (if k % 2 == 0 then 1.0 else -1.0)
+  let hub = foot + vec 0.0 car.chassis.radius 0.0 + out * (0.45 * car.chassis.tyre)
+  let velocity = vec car.vx car.vy car.vz
+  for j in 0..F32.to_u32 amount:
+    if wake.particles.length < limit - 224:
+      let salt = wake.steam
+      wake.steam := self + 1
+      let a = chance salt 37
+      let b = chance salt 38
+      let c = chance salt 39
+      let age = (amount - U32.to_f32 j - 1.0) / rate
+      let curl = out * (1.14 + 0.91 * a) + vec 0.0 (0.46 + 0.92 * b) 0.0 - ahead * (0.28 + c)
+      let p = hub + curl * age + ahead * ((a - 0.5) * 0.074)
+      let grow = 0.32 + 0.46 * b
+      wake.particles := self.push ($Particle {
+        p, was: p, last: velocity, roll: 1.0/rate, v: velocity + curl,
+        size: 0.052 + grow * age, grow, opacity: 0.27 * strength, age,
+        kind: steam, angle: c * 6.2831853, seed: a,
+        life: 0.39 + 0.21 * c, index: car.spot.index, bounced: false,
+      })
+  return wake
+
 // Accumulate a fraction for every emitter. Both steady spray and
 // individual gravel grains are emitted per second of simulation time.
 pub func wheel (wake: own Wake) -> (car: Car) -> (tyre: Wheel) -> (k: U32) -> (foot: Vec3) -> (ahead: Vec3) -> (left: Vec3) -> (dt: F32): Wake =>
+  if tyre.brake.mist > 0.0:
+    wake := condense self car tyre.brake.mist k foot ahead left dt
   let speed = car.speed
   let rim = tyre.spin * car.chassis.radius
   let thrown = min 42.0 (max speed (abs rim))
@@ -313,7 +431,7 @@ pub func wheel (wake: own Wake) -> (car: Car) -> (tyre: Wheel) -> (k: U32) -> (f
         let size = if cloud then 0.115 + 0.18 * b else if wet_hit then 0.005 + 0.014 * salt else 0.008 + 0.032 * salt * salt
         let opacity = if kind == mist then 0.11 + 0.22 * wet else if kind == mud then 0.11 + 0.16 * loose else if kind == dust then 0.048 + slip * 0.064 else 0.95
         wake.particles := self.push ($Particle {
-          p, was: p, last: p, roll: b * 6.2831853, v, size, kind, opacity, angle: b * 6.2831853, seed: salt, age,
+          p, was: if cloud then p else p-v*age, last: p, roll: b * 6.2831853, v, size, kind, opacity, angle: b * 6.2831853, seed: salt, age,
           grow: if cloud then 0.86 + 0.44 * c + 0.39 * wet else 0.0,
           life: if cloud then 0.54 + 0.61 * a else 0.66 + 0.82 * a,
           index: car.spot.index, bounced: false,
@@ -389,21 +507,24 @@ pub func grind (wake: own Wake) -> (car: Car) -> (i: U32) -> (dt: F32): Wake =>
 
 // Split the wake by apparent radius. Keep both lists disjoint. A tiny
 // flint uses a filtered speck, a close one carries its full 3D motion.
-pub func describe (wake: own Wake) -> (eye: Vec3) -> (reach: F32): (Wake,#[F32],#[F32]) =>
+pub func describe (wake: own Wake) -> (eye: Vec3) -> (reach: F32) -> (remember: Bool): (Wake,#[F32],#[F32]) =>
   let out: #[F32] = Array.with_capacity (wake.particles.length * 12)
   let stones: #[F32] = #[]
   for i in 0..wake.particles.length:
     let p = wake.particles[i]
     let t = p.age / p.life
-    let alpha = if p.kind == leaf then smoothstep 0.0 0.40 (p.life - p.age) else if p.kind == vapour or p.kind == oil then (1.0 - t) * (1.0 - t) else if p.kind < clod then min 1.0 (t * 15.0) * (1.0 - t) * (1.0 - t) else 1.0 - smoothstep 0.72 1.0 t
+    let alpha = if p.kind == leaf then smoothstep 0.0 0.40 (p.life - p.age) else if p.kind == vapour or p.kind == oil or p.kind == steam then (1.0 - t) * (1.0 - t) else if p.kind < clod then min 1.0 (t * 15.0) * (1.0 - t) * (1.0 - t) else 1.0 - smoothstep 0.72 1.0 t
     let solid = p.kind == clod or p.kind == flint
     let delta = p.p - eye
     let far = p.size * reach
     if solid and delta.dot delta < far * far:
       stones := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,p.seed, p.last.x,p.last.y,p.last.z,p.roll]
     else:
-      out := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,if p.kind == leaf then p.age else t, p.v.x,p.v.y,p.v.z,p.seed]
-    if solid:
+      // A hub travels farther between emissions than the slowing
+      // cloud. Send that separation to the shader in metres.
+      let drift = if p.kind == steam then (p.last-p.v)*p.roll else p.v
+      out := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,if p.kind == leaf then p.age else t, drift.x,drift.y,drift.z,p.seed]
+    if solid and remember:
       wake.particles[i].last := p.p
       wake.particles[i].roll := p.angle
   return (wake,out,stones)
@@ -414,7 +535,7 @@ pub type Pane is data = $Pane {
   bottom: Vec3, left: Vec3, up: Vec3, ahead: Vec3,
   rise: F32, rake: F32, wide: F32, narrow: F32,
 }
-pub type Hit is data = $Hit { place: Vec3, amount: F32, dirt: Bool, stone: Bool }
+pub type Hit is data = $Hit { place: Vec3, amount: F32, remaining: F32, dirt: Bool, stone: Bool, cloud: Bool }
 
 pub func pane (pose: #[F32]) -> (low: Vec3) -> (high: Vec3): Pane =>
   let left = vec (at pose 0) (at pose 1) (at pose 2)
@@ -434,17 +555,21 @@ pub func deposit (glass: Pane) -> (point: Vec3) -> (seat: F32): (F32, F32) =>
   return (offset.dot glass.left * (-1000.0 * seat), along * 1000.0)
 
 // A cloud can graze an edge. Deposit only the fraction inside the glass.
-pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -> (radius: F32): (Vec3, F32) =>
+pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -> (radius: F32) -> (portion: F32): (Vec3, F32, F32) =>
   let a = start - before.bottom
+  let at_start = start - now.bottom
   let b = end - now.bottom
-  let h0 = a.dot before.up
+  // A new cloud travels for just part of the frame. Interpolate
+  // the glass at emission, just as for solid fragments.
+  let h0 = lerp (at_start.dot now.up) (a.dot before.up) portion
   let h1 = b.dot now.up
-  let d0 = a.dot before.ahead + h0 * before.rake
+  let d0 = lerp (at_start.dot now.ahead) (a.dot before.ahead) portion + h0 * before.rake
   let d1 = b.dot now.ahead + h1 * now.rake
   if d0 <= 0.0 or d1 > 0.0:
-    return (end, 0.0)
+    return (end, 0.0, 0.0)
   let t = d0 / (d0 - d1)
-  let x = lerp (a.dot before.left) (b.dot now.left) t
+  let left = lerp (at_start.dot now.left) (a.dot before.left) portion
+  let x = lerp left (b.dot now.left) t
   let y = lerp h0 h1 t
   let v = clamp 0.0 now.rise y
   let width = lerp now.wide now.narrow (v / now.rise)
@@ -452,18 +577,19 @@ pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -
   let dz = (v - y) * now.rake
   let square = (u - x) * (u - x) + (v - y) * (v - y) + dz * dz
   let fraction = 1.0 - smoothstep 0.0 (radius * radius) square
-  return (now.bottom + now.left * u + now.up * v - now.ahead * (v * now.rake), fraction)
+  return (now.bottom + now.left * u + now.up * v - now.ahead * (v * now.rake), fraction, portion*(1.0-t))
 
-pub func strikes (wake: Wake) -> (before: Pane) -> (now: Pane): #[Hit] =>
+pub func strikes (wake: Wake) -> (before: Pane) -> (now: Pane) -> (dt: F32): #[Hit] =>
   let out: #[Hit] = #[]
+  for hit in wake.blows:
+    if hit.panel.index == 0 and hit.panel.material == deflect.screen and hit.panel.normal.z > 0.0:
+      let amount = min 1.0 (hit.size * (if hit.dirt then 26.0 else 56.0))
+      out := self.push ($Hit { place: hit.panel.here, amount, remaining: hit.remaining, dirt: hit.dirt, stone: hit.stone, cloud: false })
   for q in wake.particles:
-    if q.kind < vapour and q.kind != dust and abs (q.p.x - now.bottom.x) < 4.0 and abs (q.p.z - now.bottom.z) < 4.0:
-      let cloud = q.kind < clod
-      let radius = if cloud then q.size * 0.72 else q.size
-      let (place, fraction) = contact before now q.was q.p radius
-      let dirt = q.kind == clod or q.kind == mud
-      let energy = if cloud then 0.37 * (1.0 - q.age / q.life) else min 1.0 (q.size * (if dirt then 26.0 else 56.0))
-      let amount = fraction * energy
+    if q.kind < clod and q.kind != dust and abs (q.p.x - now.bottom.x) < 4.0 and abs (q.p.z - now.bottom.z) < 4.0:
+      let portion = min 1.0 (q.age / max 0.000001 dt)
+      let (place, fraction, left) = contact before now q.was q.p (q.size * 0.72) portion
+      let amount = fraction * 0.37 * (1.0 - q.age / q.life)
       if amount > 0.065:
-        out := self.push ($Hit { place, amount, dirt, stone: q.kind == flint })
+        out := self.push ($Hit { place, amount, remaining: dt*left, dirt: q.kind == mud, stone: false, cloud: true })
   return out

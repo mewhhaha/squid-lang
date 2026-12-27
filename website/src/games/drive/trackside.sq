@@ -5,6 +5,7 @@ import { Vec3 } from "std/vector"
 import { at, vec } from "./bits"
 import * as circuit from "./circuit"
 import * as land from "./land"
+import * as timing from "./timing"
 import * as school from "./school"
 import * as shape from "./shape"
 import { block, box, corner, quad, rod, stuff } from "./shape"
@@ -116,7 +117,7 @@ pub func all (road: circuit.Circuit) -> (hills: land.Land): shape.Shape =>
   out := flood self road hills true
   out := flood self road hills false
   let backing = stuff 0x101213 0.61 0.18 shape.plain 0.75
-  let yellow = stuff 0xffb92d 0.35 0.0 shape.lamp 0.045
+  let yellow = stuff 0xffb92d 0.35 0.0 shape.reflector 0.78
   for i in 0..road.count / 5:
     let k = i * 5
     let bend = at road.bend k
@@ -126,14 +127,22 @@ pub func all (road: circuit.Circuit) -> (hills: land.Land): shape.Shape =>
       let inward = f.left * (0.0 - way)
       let to = (inward * 0.68 - f.ahead).normalized
       let side = (inward + f.ahead * 0.68).normalized
-      let centre = f.foot + up * 1.23
+      // Mount the whole face ahead of its post. Both halves of
+      // the chevron share a horizontal seam and face the road.
+      let mount = f.foot + up * 1.23
+      let centre = mount + to * 0.091
+      let right = side * way
       out := box self (f.foot + up * 0.65) (f.left * 0.035) (up * 0.82) (f.ahead * 0.04) steel
-      out := box self centre (side * 0.34) (up * 0.37) (to * 0.022) backing
+      out := box self centre (right * 0.34) (up * 0.37) (to * 0.022) backing
+      let tip = centre + to * 0.027 + side * 0.137
+      let dx = right * 0.104
       for sign in #[-1.0, 1.0]:
-        let mid = centre + to * 0.027 + up * (0.151 * sign)
-        let cross = up * (0.055 * sign) + side * 0.070
-        let long = side * (-0.136) + up * (0.165 * sign)
-        out := quad self (mid - cross - long) (mid + cross - long) (mid + cross + long) (mid - cross + long) yellow
+        let rear = tip - side * 0.284 + up * (0.305*sign)
+        let low = if sign > 0.0 then tip else rear
+        let high = if sign > 0.0 then rear else tip
+        out := quad self (low-dx) (low+dx) (high+dx) (high-dx) yellow
+        let bolt = centre + to * 0.024 + up * (0.315*sign)
+        out := rod self bolt (bolt+to*0.006) 0.012 0.0 6 steel
   return out
 
 // Paired boards outside the barrier line up with the training map.
@@ -141,9 +150,9 @@ pub func all (road: circuit.Circuit) -> (hills: land.Land): shape.Shape =>
 func marshal (out: own shape.Shape) -> (f: Frame) -> (side: F32) -> (bend: U32) -> (finish: Bool): shape.Shape =>
   let pole = stuff 0x9ca5a7 0.48 0.73 shape.plain 0.95
   let backing = stuff 0x1b1c21 0.33 0.25 shape.plain 0.65
-  let white = stuff 0xfff9df 0.33 0.0 shape.lamp 0.024
-  let amber = stuff 0xffaa15 0.34 0.0 shape.lamp 0.049
-  let red = stuff 0xed3518 0.32 0.0 shape.lamp 0.037
+  let white = stuff 0xfff9df 0.33 0.0 shape.reflector 0.64
+  let amber = stuff 0xffaa15 0.34 0.0 shape.reflector 0.86
+  let red = stuff 0xed3518 0.32 0.0 shape.reflector 0.85
   let front = (f.ahead * (-1.0) - f.left * (side * 0.20)).normalized
   let right = up.cross front
   let high = f.foot + up * 1.65
@@ -182,3 +191,101 @@ pub func markers (road: circuit.Circuit) -> (hills: land.Land) -> (id: U32): sha
       let f = stand road hills along (side * (circuit.fence + 0.27))
       out := marshal self f side i (i == id)
   return out
+
+// Reflective split markers sit outside the armco. The number of
+// diagonal bands identifies the beam even in the automotive mirrors.
+func split_post (out: own shape.Shape) -> (f: Frame) -> (side: F32) -> (number: U32): shape.Shape =>
+  let shell = stuff 0x15191e 0.41 0.20 shape.plain 0.65
+  let enamel = stuff 0xf2eee3 0.38 0.0 shape.reflector 0.63
+  let amber = stuff 0xf89b11 0.40 0.0 shape.reflector 0.82
+  let front = (f.ahead * (-1.0) - f.left * (side * 0.26)).normalized
+  let right = up.cross front
+  let middle = f.foot + up*1.95
+  out := rod self (f.foot-up*0.25) (middle+up*0.89) 0.045 0.036 8 steel
+  out := box self middle (right*0.358) (up*0.85) (front*0.042) shell
+  let face = middle + front*0.046
+  let dial = face + up*0.38
+  // The face is a stack of thin, closed discs. A straight rod has
+  // open ends and would leave only a ring at headlight height.
+  out := rod self (dial+front*0.002) (dial+front*0.005) 0.30 0.0 24 amber
+  out := rod self (dial+front*0.009) (dial+front*0.012) 0.224 0.0 24 shell
+  out := rod self (dial+front*0.016) (dial+front*0.019) 0.187 0.0 24 enamel
+  out := box self (dial+up*0.083+front*0.029) (right*0.023) (up*0.098) (front*0.004) shell
+  out := rod self (dial+front*0.033) (dial+front*0.033+right*0.118-up*0.048) 0.027 0.020 6 shell
+  for i in 0..number:
+    let at = face - up*(0.092+U32.to_f32 i*0.212)
+    let vx = right*0.281 + up*0.037
+    let vy = up*0.066
+    out := quad self (at-vx-vy) (at+vx-vy) (at+vx+vy) (at-vx+vy) amber
+  return out
+
+// A fabric strip laced between two portable lattice towers. Place the
+// lights far enough ahead of the start to see them through the screen.
+func portal (out: own shape.Shape) -> (road: circuit.Circuit) -> (hills: land.Land) -> (along: F32) -> (finish: Bool): shape.Shape =>
+  let spot = circuit.offset road along 0.0
+  let forward = (vec (circuit.between road road.ahead_x spot) 0.0 (circuit.between road road.ahead_z spot)).normalized
+  let left = up.cross forward
+  let right = left * (-1.0)
+  let near = forward * (-1.0)
+  let centre = circuit.place road along 0.0 + up*4.68
+  let iron = stuff 0x69757c 0.34 0.74 shape.plain 0.82
+  let rubber = stuff 0x181917 0.65 0.0 shape.plain 0.8
+  let red = stuff 0xe8390f 0.32 0.0 shape.reflector 0.81
+  let light = stuff 0xfbf7de 0.47 0.0 shape.reflector 0.62
+  let black = stuff 0x151923 0.62 0.0 shape.plain 0.71
+  let canvas = if finish then black else stuff 0x18181b 0.73 0.0 shape.plain 0.7
+  for side in #[-1.0,1.0]:
+    let offset = side * (circuit.fence+0.38)
+    let bottom = land.ground road hills along offset - up*0.32
+    let cap = centre + left*offset + up*0.64
+    for z in #[-0.22,0.22]:
+      out := rod self (bottom+forward*z) (cap+forward*z) 0.062 0.058 10 iron
+    for i in 0u32..9u32:
+      let step = (cap-bottom)*(1.0/9.0)
+      let joint = bottom + step * U32.to_f32 i
+      let leg = forward*(if (i & 1) == 0 then 0.22 else -0.22)
+      out := rod self (joint+leg) (joint+step-leg) 0.021 0.021 6 iron
+      out := rod self (joint+leg) (joint-leg) 0.024 0.024 6 iron
+    let base = bottom + up*0.78
+    out := box self base (left*0.16) (up*0.72) (forward*0.35) rubber
+    for i in 0u32..3u32:
+      out := box self (base+up*(0.39*U32.to_f32 i-0.39)) (left*0.169) (up*0.072) (forward*0.358) (if finish then red else light)
+    let here = centre + left*(side*4.31)
+    out := board self (here+near*0.064) (right*1.49) (up*0.305) (if finish then 3 else 5) 0.0 0.5
+    for i in 0u32..5u32:
+      let peak = centre + left*(side*5.89) + up*(U32.to_f32 i*0.227-0.454)
+      out := rod self peak (peak+left*(side*0.14)+near*0.22) 0.014 0.014 5 iron
+    if finish:
+      let f = stand road hills along offset
+      out := marshal self f side 0 true
+  for sign in #[-1.0,1.0]:
+    let pole = centre + up*(sign*0.51)
+    out := rod self (pole-left*6.03) (pole+left*6.03) 0.045 0.045 8 iron
+  out := box self centre (left*5.90) (up*0.468) (forward*0.046) canvas
+  out := board self (centre+near*0.058) (right*2.83) (up*0.413) (if finish then 2 else 3) 0.0 0.5
+  out := board self (centre+forward*0.058) (left*5.7) (up*0.409) 0 0.0 1.0
+  if finish:
+    for side in #[-1.0,1.0]:
+      let edge = centre + up*(0.396*side) + near*0.068
+      for i in 0u32..17u32:
+        let at = edge + right*(side*(U32.to_f32 i*0.18 + 2.92))
+        let dx = right*0.09
+        let dy = up*0.064
+        out := quad self (at-dx-dy) (at+dx-dy) (at+dx+dy) (at-dx+dy) (if (i & 1) == 0 then light else black)
+  else:
+    for n in 0u32..5u32:
+      let x = (2.0-U32.to_f32 n)*0.46
+      let at = centre + left*x - up*0.715
+      out := box self at (left*0.217) (up*0.20) (forward*0.11) rubber
+      let lens = stuff 0x39130c 0.18 0.0 shape.signal (U32.to_f32 n/4.0)
+      out := rod self (at+near*0.112) (at+near*0.159) 0.147 0.0 18 lens
+  return out
+
+pub func descent (road: circuit.Circuit) -> (hills: land.Land): shape.Shape =>
+  let out = portal (shape.blank ()) road hills (timing.summit+14.0) false
+  for i in 1..timing.sectors:
+    let along = timing.summit + timing.descent * U32.to_f32 i / U32.to_f32 timing.sectors
+    for side in #[-1.0,1.0]:
+      let f = stand road hills along (side * (circuit.fence + 0.73))
+      out := split_post self f side i
+  return portal out road hills (timing.summit+timing.descent) true

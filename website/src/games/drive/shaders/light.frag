@@ -3,6 +3,7 @@ uniform highp sampler2D depths;
 uniform sampler2D tints;
 uniform sampler2D faces;
 uniform sampler2D opens;
+uniform float cabin_weight;
 uniform sampler2D volume;
 uniform sampler2D chart;
 uniform sampler2D clouds;
@@ -189,9 +190,48 @@ float rear_light(vec3 toLamp, vec3 n, float behind) {
   return (0.17 + 0.83 * facing) * (0.12 + incidence) / (0.53 + distance2);
 }
 
+// Unpolarised reflectance of a smooth finish, with and without a
+// film of water. Parallel interfaces transmit both polarisations
+// separately. ca is the cosine in air, k the index times the cosine.
+vec2 interface_power(float ca, float k, float eta) {
+  vec2 a = ca*vec2(1.0,eta*eta);
+  vec2 r = (a-k)/(a+k);
+  return r*r;
+}
+float polish(float ca, float film) {
+  const float resin = 1.51;
+  const float water = 1.333;
+  float s2 = 1.0-ca*ca;
+  float kr = sqrt(resin*resin-s2);
+  float kw = sqrt(water*water-s2);
+  vec2 dry = interface_power(ca,kr,resin);
+  vec2 front = interface_power(ca,kw,water);
+  vec2 back = interface_power(kw,kr,resin/water);
+  vec2 wet = front + (1.0-front)*(1.0-front)*back/(1.0-front*back);
+  return dot(mix(dry,wet,film),vec2(0.5));
+}
+// The last level of the reflection cube holds the mean radiance of
+// each face. Approximate their cosine-weighted projected areas. A face
+// straight ahead covers 2*sqrt(2)*atan(1/sqrt(2))/PI of the disc.
+// Opposite faces differ by this fraction times the normal component.
+vec3 forest_light(vec3 n) {
+  const float front = 0.554126;
+  const float side = 0.25*(1.0-front);
+  vec3 edge = max(vec3(0.0),1.0-(0.25*front/side)*abs(n));
+  vec3 both = side*edge*edge;
+  vec3 a = both + front*max(n,0.0), b = both + front*max(-n,0.0);
+  vec3 c = a.x*textureLod(mirror,vec3( 1,0,0),10.0).rgb
+         + b.x*textureLod(mirror,vec3(-1,0,0),10.0).rgb
+         + a.y*textureLod(mirror,vec3(0, 1,0),10.0).rgb
+         + b.y*textureLod(mirror,vec3(0,-1,0),10.0).rgb
+         + a.z*textureLod(mirror,vec3(0,0, 1),10.0).rgb
+         + b.z*textureLod(mirror,vec3(0,0,-1),10.0).rgb;
+  return c/dot(a+b,vec3(1));
+}
+
 // A pair of wide lamps at the line. Broaden the specular lobe by the
 // angular radius of a reflector, particularly on wet paint and chrome.
-vec3 service_light(vec3 p, vec3 n, vec3 v, vec3 base, vec3 f0, float al, bool lacquer) {
+vec3 service_light(vec3 p, vec3 n, vec3 v, vec3 base, vec3 f0, float al, float film) {
   vec3 c = vec3(0.0);
   float nv = max(dot(n,v),0.015);
   for (int i=0;i<2;i++) {
@@ -199,7 +239,7 @@ vec3 service_light(vec3 p, vec3 n, vec3 v, vec3 base, vec3 f0, float al, bool la
     float d2 = dot(reach,reach);
     if (d2 > 600.0) continue;
     vec3 l = reach * inversesqrt(max(d2,0.001));
-    float nl = dot(n,l);
+    float nl = min(1.0,dot(n,l));
     if (nl <= 0.0) continue;
     float gate = flood_light(shadows,p+n*0.026,i);
     if (gate < 0.001) continue;
@@ -207,13 +247,15 @@ vec3 service_light(vec3 p, vec3 n, vec3 v, vec3 base, vec3 f0, float al, bool la
     float nh = clamp(dot(n,h),0.0,1.0), vh = clamp(dot(v,h),0.0,1.0);
     float span = 0.17 * inversesqrt(1.0+d2);
     float a = min(1.0,al+span);
-    vec3 spec = rim(f0,vh) * beads(nh,a) * veil(nv,nl,a);
-    if (lacquer) {
-      float reflectance = 0.04+0.96*pow(1.0-vh,5.0);
-      spec = spec*(1.0-reflectance) + reflectance * beads(nh,span+0.005)*veil(nv,nl,span);
+    vec3 energy_out = rim(f0,vh);
+    vec3 colour = base;
+    if (film >= 0.0) {
+      energy_out = vec3(polish(vh,film));
+      colour *= 1.0-polish(nl,film);
     }
+    vec3 spec = energy_out * beads(nh,a) * veil(nv,nl,a);
     vec3 energy = work_colour(i) * (gate * work_lights[i].w / (1.0+d2));
-    c += nl * energy * (base/PI + min(spec,vec3(48.0)));
+    c += nl * energy * (colour/PI + min(spec,vec3(48.0)));
   }
   return c;
 }
@@ -242,9 +284,44 @@ float tyre_light(int car, vec3 point, float side, float along) {
   return 1.0 - fade * (0.945*sole + 0.73*shoulder*(1.0-sole));
 }
 
+// Resolve the incident direction at each lamp separately. A corrugated
+// wet surface can return the left highlight even on the right of centre.
+vec3 head_radiance(vec3 bulb, vec3 n, vec3 v, vec3 base, float alpha, float area, float film) {
+  vec3 l = bulb * inversesqrt(max(0.0001,dot(bulb,bulb)));
+  vec3 h = l + v;
+  float nl = max(0.0,dot(n,l));
+  float nh = clamp(dot(n,h)*inversesqrt(max(0.0001,dot(h,h))),0.0,1.0);
+  if (film >= 0.0) {
+    // At short range each headlamp fills an appreciable solid angle.
+    // The bisector moves through half the angle of the incoming ray.
+    float variance = 0.25*area/max(dot(bulb,bulb),0.001);
+    float a = clamp(sqrt(alpha*alpha+variance),0.012,1.0);
+    float vh = sqrt(clamp(dot(h,h)*0.25,0.0,1.0));
+    float nv = clamp(dot(n,v),0.01,1.0);
+    float spec = polish(vh,film)*beads(nh,a)*veil(nv,nl,a);
+    return nl*(base*((1.0-polish(min(nl,1.0),film))/PI) + min(12.0,spec));
+  }
+  float spec = min(0.65, beads(nh,alpha)*0.018);
+  return (0.12+nl)*base + nl*spec;
+}
+// Roadside glass beads return more light towards the source than
+// towards an off-axis eye. Use the actual angle to each lamp. The
+// chord length is stable even when both directions are nearly equal.
+float return_gain(vec3 lamp, vec3 n, vec3 eyeRay) {
+  vec3 incoming = lamp*inversesqrt(max(dot(lamp,lamp),1.e-6));
+  float entry = max(dot(n,incoming),0.0);
+  vec3 delta = incoming-eyeRay;
+  float separation = dot(delta,delta);
+  // A small hot core inside a softer return. Finite lamp area
+  // broadens the core near a post. The normalised peak falls too.
+  float radius2 = 0.0064/max(dot(lamp,lamp),0.001);
+  float core = 1.0/(1.0 + 7600.0*(separation+radius2));
+  float skirt = 1.0/(1.0 + 480.0*(separation+radius2));
+  return entry*smoothstep(0.08,0.83,entry)*(107.0*core*core + 34.0*skirt*skirt);
+}
 // Two dipped halogen beams, the warm kick off the tail lenses and
 // the penumbra underneath each car. p is relative to the camera.
-vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float contact) {
+vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float film, float foil, inout float contact) {
   vec3 lit = vec3(0.0);
   vec3 ray = reflect(-v,n);
   for (int i = 0; i < 6; i++) {
@@ -266,34 +343,42 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
     float z = beam.y;
     if (z > 0.0) {
       float y = height - lamps[i].y;
+      float skirt = beam_clear(shadows,p+n*0.025,i) * smoothstep(0.0,0.22,z);
+      if (skirt <= 0.0001) continue;
+      float reach = lens_offset(i);
       float spread = z * 0.38 + 0.48;
-      float extent = (abs(beam.x) - lamps[i].x) / spread;
       float cone = (1.0 - smoothstep(0.06, 0.18, (y + 0.01 * z) / (z + 0.9)))
-                 * smoothstep(-0.49, -0.17, y / (z + 1.2)) * exp(-extent * extent);
-      float lens = side < 0.0 ? -lamps[i].x : lamps[i].x;
-      vec2 reach = side < 0.0 ? mounts[i].yx : mounts[i].xy;
-      vec3 bulb = left * (lens - side) + axis * (reach.x-along) - up * y;
-      float forward = smoothstep(0.0,0.22,z);
-      float clear = beam_clear(shadows,p+n*0.025,i);
-      if (clear <= 0.001) continue;
-      forward *= clear;
-      if (height < 0.36 && z < 22.0 && rough < 0.57 && ray.y > -0.02) {
-        vec3 other = bulb - left * (2.0 * lens) + axis * (reach.y-reach.x);
-        float spot = reflected_lamp(bulb,ray,n,rough,light_size[i].xy)
-                   + reflected_lamp(other,ray,n,rough,light_size[i].xy);
-        lit += vec3(1.0,0.74,0.43) * spot * (1.12 + 5.2 * cone) * forward;
+                 * smoothstep(-0.49, -0.17, y / (z + 1.2));
+      vec2 lobes = beam_lobes(beam.x,reach,spread);
+      vec3 centre = axis*(0.5*(mounts[i].x+mounts[i].y)-along) - left*side - up*y;
+      vec3 split = left*lamps[i].x + axis*(0.5*(mounts[i].x-mounts[i].y));
+      vec3 a = centre + split, b = centre - split;
+      if (film < 0.0 && height < 0.36 && z < 22.0 && rough < 0.57 && ray.y > -0.02) {
+        vec2 spot = vec2(reflected_lamp(a,ray,n,rough,light_size[i].xy),
+                         reflected_lamp(b,ray,n,rough,light_size[i].xy));
+        float closeRange = (1.0-smoothstep(18.0,22.0,z)) * (1.0-smoothstep(0.25,0.36,height));
+        float glow = dot(spot,vec2(1.12)+5.2*cone*lobes) * closeRange * smoothstep(-0.02,0.02,ray.y);
+        lit += vec3(1.0,0.74,0.43) * (glow * skirt);
       }
-      cone *= forward;
-      if (cone < 0.002) continue;
-      float hot = exp(-12.0 * extent * extent - 110.0 * pow(abs((y + z * 0.042) / (z + 0.6)), 2.0));
-      float power = (67.0 + 165.0 * hot) / (12.0 + z*z);
+      cone *= skirt;
+      if (cone < 0.0001) continue;
+      vec2 wide = lobes*beam_blend(reach,spread);
+      float high = (y + z * 0.042) / (z + 0.6);
+      vec2 focus = paired_beams(beam.x,reach,spread * 0.27735);
+      vec2 power = (67.0*wide + 165.0*exp(-110.0*high*high)*focus) / (12.0+z*z);
       if (i != 0) cone *= 0.59 * (1.0 - smoothstep(20.0, 34.0, z));
-      vec3 l = normalize(bulb);
-      vec3 h = normalize(l+v);
-      float nl = max(0.0, dot(n,l));
-      float nh = clamp(dot(n,h),0.0,1.0);
-      float spec = min(0.65, beads(nh,max(0.22,rough * rough)) * 0.018);
-      lit += vec3(1.0,0.78,0.49) * power * cone * ((0.12 + nl) * base + nl * spec);
+      float alpha = max(film >= 0.0 ? 0.012 : 0.22,rough * rough);
+      float area = light_size[i].x*light_size[i].y;
+      vec3 radiance = power.x * head_radiance(a,n,v,base,alpha,area,film)
+                 + power.y * head_radiance(b,n,v,base,alpha,area,film);
+      if (foil > 0.0) {
+        vec2 gain = vec2(return_gain(a,n,v),return_gain(b,n,v));
+        // The return remains bright at distance. Ease it away
+        // before the headlight pass stops at seventy metres.
+        float reachFade = 1.0-smoothstep(2500.0,4900.0,d2);
+        radiance += base*(foil*reachFade*dot(power,gain));
+      }
+      lit += vec3(1.0,0.78,0.49) * cone * radiance;
     } else if (along < -tail_reach(i) && height < 1.65 && d2 < 75.0) {
       // The near field resolves into two patches. A lamp emits much
       // less at grazing angles, even just behind the bumper. The
@@ -426,7 +511,8 @@ void main() {
   vec3 tint = a.rgb * a.rgb;
   vec3 n = unfold(b.xy);
   float rough = clamp(b.z, 0.02, 1.0);
-  float stuff = b.w;
+  bool crew = b.w < -1.0;
+  float stuff = crew ? -2.0-b.w : b.w;
   vec3 w = p + eye.xyz;
   vec3 sunshine = direct_at(w);
   vec3 v = -d;
@@ -435,17 +521,41 @@ void main() {
 
   if (stuff > 3.5 && stuff < 4.5) {
     float peak = min(b.z, 0.98 * 40.0);
-    light = vec4(tint * (1.0 + peak) + vec3(0.02), 1.0);
+    vec3 emitted = tint * (1.0 + peak);
+    if (stuff > 4.1) {
+      // The glass reflects the forest and the lamps in the service
+      // park. Light that escapes the lens loses the same fraction.
+      float film = clamp((stuff-4.125)*4.0,0.0,1.0);
+      float surface = polish(clamp(dot(n,v),0.02,1.0),film);
+      float frost = mix(0.09,0.063,film);
+      emitted = mix(emitted,around(p,reflect(d,n),frost),surface);
+      if (work_target.w > 0.5 && far < 50.0)
+        emitted += service_light(p,n,v,vec3(0.0),vec3(0.041),frost*frost,film);
+    }
+    light = vec4(emitted + vec3(0.02), 1.0);
   } else {
     bool leaf = stuff > 1.5 && stuff < 2.5;
     bool lacquer = stuff > 2.5 && stuff < 3.5;
-    bool wet = stuff > 4.5;
+    bool wet = stuff > 4.5 && stuff < 5.5;
     float metal = stuff <= 1.01 ? stuff : 0.0;
     vec3 f0 = mix(vec3(0.04), tint, metal);
     if (wet) f0 = vec3(0.02);
     vec3 base = tint * (1.0 - metal);
-    if (lacquer) { f0 = mix(vec3(0.05), tint, 0.55); base = tint * 0.62; }
+    float film = -1.0;
     float nv = clamp(dot(n, v), 0.02, 1.0);
+    float transmission = 1.0;
+    // The swatch is the dry diffuse return under an even sky,
+    // before outgoing Fresnel loss. Summing successive trips
+    // through the resin gives rho / (n²*(1-rho) + T*rho) for pigment
+    // albedo rho. Solve for rho using the dry swatch and substitute
+    // back with the new, cosine-weighted mean transmission T.
+    if (lacquer) {
+      film = clamp((stuff-3.0)/0.375,0.0,1.0);
+      const float dry = 0.906755;
+      transmission = mix(dry,0.929818,film);
+      vec3 escape = dry*(1.0-tint)+transmission*tint;
+      base = tint*(1.0-polish(nv,film))/escape;
+    }
     float nl = dot(n, sun.xyz);
     vec3 h = normalize(v + sun.xyz);
     float nh = clamp(dot(n, h), 0.0, 1.0), vh = clamp(dot(v, h), 0.0, 1.0);
@@ -460,10 +570,16 @@ void main() {
     vec3 c = vec3(0.0);
     float al = max(rough * rough, 0.002);
     vec3 shine = rim(f0, vh) * beads(nh, max(al, 0.012)) * veil(nv, max(nl, 0.01), al);
-    if (leaf) {
+    if (lacquer) {
+      float a = max(al,0.007);
+      float gloss = polish(vh,film)*beads(nh,a)*veil(nv,max(nl,0.01),a);
+      float pass = 1.0-polish(clamp(nl,0.0,1.0),film);
+      c += sunshine*lit*max(nl,0.0)*(base*(pass/PI) + min(gloss,160.0));
+    } else if (leaf) {
       // Leaves are lit from behind as well as from the front.
       float wrap = clamp((nl + 0.45) / 1.45, 0.0, 1.0);
-      float glow_through = pow(clamp(dot(d, sun.xyz), 0.0, 1.0), 3.0) * 1.5 + 0.22;
+      float thin = 1.0 + 1.9 * (stuff-2.0);
+      float glow_through = thin*(pow(clamp(dot(d, sun.xyz), 0.0, 1.0), 3.0)*1.5+0.22);
       c += sunshine * lit * (base / PI * wrap * 2.6 + base * vec3(1.25, 1.2, 0.45) * glow_through * 0.62 * a.a + shine * max(nl, 0.0) * 0.4);
     } else {
       c += sunshine * lit * max(nl, 0.0) * (base * 0.46 + min(shine, vec3(60.0)));
@@ -471,8 +587,29 @@ void main() {
 
     // Everything else that shines on it.
     vec3 sky = from_above(n) * 0.92;
-    vec3 bounced = base * sky * open;
-    c += bounced;
+    if (lacquer && !crew) {
+      // Only the nearby car shares the probe's canopy.
+      float woods = 1.0-smoothstep(2.4,15.0,distance(w,probe_at.xyz));
+      sky = mix(sky,forest_light(n),0.53*woods);
+    }
+    float cabin = crew ? cabin_weight : 0.0;
+    if (crew) {
+      mat3 to_car = transpose(chassis_frame());
+      vec3 point = to_car*(w-cars[0].xyz);
+      vec3 arriving = admitted(point,to_car*n);
+      // Lift the cabin midtones as in the driver's view. From
+      // outside a second sheet of tinted glass covers the subject.
+      vec3 direct = 1.75*cabin_light(n,arriving);
+      // The body and roof have already masked the transmitted
+      // light. Reduce their contribution to screen-space occlusion.
+      sky = mix(sky,direct,cabin);
+      open = mix(open,mix(open,a.a,0.65),cabin);
+      if (rough > 0.32) {
+        float nap = (1.0-nv)*(1.0-nv);
+        c += cabin*nap*arriving*(0.092+0.29*base);
+      }
+    }
+    c += base * sky * (open*transmission);
     vec3 r = reflect(d, n);
     float shut = clamp(pow(nv + open, exp2(-16.0 * rough - 1.0)) - 1.0 + open, 0.0, 1.0);
     vec2 ab = split(rough, nv);
@@ -482,23 +619,19 @@ void main() {
       seen = mix(seen, near.rgb, near.a * (1.0 - smoothstep(0.30, 0.42, rough)));
     }
     if (wet && rough < 0.29 && far < 45.0) seen = in_pool(p,r,rough,seen);
-    c += seen * (f0 * ab.x + ab.y) * shut;
-    if (lacquer) {
-      // Clear lacquer over the colour: a second, sharper mirror.
-      float edge = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
-      c *= 1.0 - edge;
-      vec3 top = around(p, r, 0.0);
-      vec4 near = far < 40.0 && sun.w > 1.0 ? on_screen(p + n * 0.03, r, turn, 0.0) : vec4(0.0);
-      top = mix(top, near.rgb, near.a);
-      c += top * edge * mix(open, 1.0, 0.35);
-      c += sunshine * lit * max(nl, 0.0) * min(edge * beads(nh, 0.004) * 0.25 / max(vh * vh, 0.05), 400.0);
-    }
+    vec3 reflection = f0 * ab.x + ab.y;
+    if (lacquer) reflection = vec3(polish(nv,film)*(ab.x+ab.y));
+    c += seen * reflection * shut;
     if (far < 100.0) {
       float contact = 1.0;
-      vec3 beams = rally_lights(p, n, v, base, rough, contact);
-      if (work_target.w > 0.5) beams += service_light(p,n,v,base,f0,al,lacquer) * (1.0-smoothstep(52.0,71.0,distance(eye.xyz,work_target.xyz)));
-      c = c * contact + beams * mix(0.6, 1.0, open);
+      // The window field includes diffuse lamp light. Retain the
+      // narrow specular glints on the visor and harness buckles.
+      vec3 diffuse = base*(1.0-cabin);
+      vec3 beams = rally_lights(p, n, v, diffuse, rough, film, stuff < 8.0 ? max(0.0,stuff-6.0) : 0.0, contact);
+      if (work_target.w > 0.5) beams += service_light(p,n,v,diffuse,f0,al,film) * (1.0-smoothstep(52.0,71.0,distance(eye.xyz,work_target.xyz)));
+      c = c * mix(contact,1.0,cabin) + beams * mix(0.6, 1.0, open) * (1.0-0.24*cabin);
     }
+    if (stuff >= 8.0) c += base * plate_light(stuff);
     light = vec4(c, 1.0);
   }
   // Apply extinction at the depth of this pixel. Interpolating it

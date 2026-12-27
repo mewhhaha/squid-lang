@@ -5,12 +5,26 @@ import * as fleet from "./fleet"
 import * as motion from "./motion"
 
 pub type Readings is data = $Readings {
-  litres: F32, flow: F32, coolant: F32, oil: F32, pressure: F32,
+  trip: F64, litres: F32, flow: F32, coolant: F32, oil: F32, pressure: F32,
 }
 
 pub const ready: Readings = $Readings {
-  litres: 0.0, flow: 0.0, coolant: 80.0, oil: 75.0, pressure: 1.8,
+  trip: 0.0f64, litres: 0.0, flow: 0.0, coolant: 80.0, oil: 75.0, pressure: 1.8,
 }
+
+// A gearbox or differential speed pickup measures the average
+// turn of the driven wheels. The counter follows wheelspin and lock,
+// including when the tyres make several turns in one display frame.
+func sweep (before: motion.Wheel) -> (after: motion.Wheel): F32 =>
+  return (after.turns-before.turns)*6.2831853 + (after.turn-before.turn)
+
+pub func count_turns (s: own Readings) -> (before: motion.Car) -> (after: motion.Car): Readings =>
+  let front = after.chassis.front_drive
+  let left = if front then sweep before.a after.a else sweep before.c after.c
+  let right = if front then sweep before.b after.b else sweep before.d after.d
+  let metres = 0.5*after.chassis.radius * abs (left+right)
+  s.trip := self + metres.to_f64
+  return s
 
 pub func tank (id: U32): F32 => case id of
   1 => 55.0

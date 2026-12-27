@@ -4,6 +4,8 @@ import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as coach from "./coach"
 import { Chassis } from "./fleet"
+import * as mouldings from "./mouldings"
+import * as fleet from "./fleet"
 import * as shape from "./shape"
 import { Shape, beading, block, box, corner, rod, rounded, stuff, tapered, weave } from "./shape"
 
@@ -18,9 +20,8 @@ const left: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
 const front: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
 
 pub func registration (out: own Shape) -> (p: Vec3) -> (sign: F32): Shape =>
-  let plate = stuff 0xfbf9ed 0.41 0.0 shape.plate 0.0
   out := rounded self p 0.235 0.061 0.014 0.009 black
-  return rounded out (p + front * (sign * 0.015)) 0.229 0.056 0.003 0.006 plate
+  return mouldings.number out fleet.trabant (p + front * (sign * 0.015)) 0.003 true
 
 pub func nose (out: own Shape) -> (car: Chassis): Shape =>
   let end = car.length * 0.5

@@ -12,11 +12,11 @@ pub type Input is data = $Input {
 }
 
 pub type Start is data = $Start {
-  time: F32, frame: U32, manual: Bool, assisted: Bool, best: F32,
+  time: F64, frame: U32, manual: Bool, assisted: Bool, best: F32,
 }
 
 pub type Result is data = $Result {
-  time: F32, manual: Bool, assisted: Bool, camera: U32, overlay: Bool,
+  time: F64, manual: Bool, assisted: Bool, camera: U32, overlay: Bool,
   place: U32, watch: timing.Watch, splits: timing.Splits, best: F32, cars: #[Car],
 }
 
@@ -24,7 +24,7 @@ pub type Result is data = $Result {
 // interpolated render transforms. After a jump the same input drives
 // suspension, steering, fuel use, pace calls and timing as before.
 pub type Point is data = $Point {
-  next: U32, frame: U32, time: F32, since: F32,
+  next: U32, frame: U32, time: F64, since: F32,
   watch: timing.Watch, splits: timing.Splits, meters: gauges.Readings, cars: #[Car],
   turn: F32, manual: Bool, assisted: Bool, best: F32, spoken: F32, quiet: F32,
 }
@@ -36,7 +36,7 @@ pub type Mark is data = $Mark { seconds: F32, until: F32, event: Event }
 
 pub type Tape is data = $Tape {
   inputs: #[Input], start: Start, finish: Result, playing: Bool,
-  full: Bool, slow: Bool, next: U32, credit: F32, guide: school.Instructor,
+  full: Bool, slow: Bool, tyres: Bool, next: U32, credit: F32, guide: school.Instructor,
   points: #[Point], interval: F32, save_at: F32, marks: #[Mark],
   best_place: U32, pending: U32, when: F32, slides: U32, entry: F32,
 }
@@ -51,7 +51,7 @@ pub func empty (_: Unit): Tape => $Tape {
     time: 0.0, manual: false, assisted: true, camera: 1, overlay: true,
     place: 0, watch: timing.zero, splits: timing.clear (), best: 0.0, cars: #[],
   },
-  playing: false, full: false, slow: false, next: 0, credit: 0.0, guide: school.idle,
+  playing: false, full: false, slow: false, tyres: false, next: 0, credit: 0.0, guide: school.idle,
   points: #[], interval: 2.0, save_at: 0.0, marks: #[],
   best_place: 6, pending: 6, when: 0.0, slides: 0, entry: -1.0,
 }

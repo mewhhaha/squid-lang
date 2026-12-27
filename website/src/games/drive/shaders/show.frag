@@ -14,9 +14,8 @@ vec3 look(vec2 u) { return textureLod(bright, u, 0.0).rgb; }
 // Trace from air through the parallel faces of the glass into a film
 // of water. Its index relative to air alone sets the final direction.
 // The curved outer face can send light back into the water.
-vec3 through_water(vec3 dry, vec2 at, vec4 bead) {
+vec3 through_water(vec3 dry, vec2 at, vec4 bead, vec3 incoming) {
   const float water = 1.333;
-  vec3 incoming = normalize((unlens*vec4(at*2.0-1.0,0.0,1.0)).xyz);
   vec3 normal = panel_basis[2];
   vec3 meniscus = normalize(panel_basis * vec3(bead.xy,1.0));
   vec3 inside = refract(incoming,-normal,1.0/water);
@@ -75,8 +74,7 @@ float inside_glass(float ca) {
 // The laminated screen reflects a second, slightly displaced image
 // at its outer surface. Water has an index closer to that of glass
 // than air, so the second return is weaker under a drop.
-vec3 dashboard(vec3 transmitted, vec2 centre, float wet) {
-  vec3 ray = normalize((unlens*vec4(uv*2.0-1.0,0.0,1.0)).xyz);
+vec3 dashboard(vec3 transmitted, vec2 centre, float wet, vec3 ray) {
   float ca = clamp(dot(ray,panel_basis[2]),0.0,1.0);
   float cg = inside_glass(ca);
   float inner = reflectivity(ca,cg);
@@ -109,7 +107,7 @@ vec3 dashboard(vec3 transmitted, vec2 centre, float wet) {
 }
 
 void main() {
-  vec2 centre;
+  vec2 centre = vec2(0);
   vec4 bead = driver.x != 0.0 ? water_lens(uv,centre) : vec4(0);
   vec2 px = size.zw;
   vec2 mid = uv - 0.5;
@@ -123,23 +121,62 @@ void main() {
   float line = max(contrast.x,max(contrast.y,contrast.z));
   vec3 crisp = c + (c - soft) * (0.41*(1.0-smoothstep(0.065,0.39,line)));
   c = clamp(crisp, min(c, soft) * 0.6, max(c, soft) * 1.35);
-  if (bead.z > 0.0) {
-    vec3 drop = through_water(c,uv,bead);
-#ifndef LOW_COST
-    // Focus stays on the road. Approximate a small aperture by
-    // sampling the surrounding cap as well as the centre ray.
-    vec2 spread = vec2(0.51) / vec2(textureSize(droplets,0));
-    vec3 rim = vec3(0);
-    for (int i=0; i<4; i++) {
-      vec2 around = vec2((i&1)==0 ? -1.0 : 1.0,(i&2)==0 ? -1.0 : 1.0);
-      vec4 spot = film_sample(centre+around*spread);
-      rim += spot.z>0.0 ? through_water(c,uv,spot) : c;
+  if (driver.x != 0.0 && centre.y > 0.0) {
+    vec3 incoming = normalize((unlens*vec4(uv*2.0-1.0,0.0,1.0)).xyz);
+    float wet = bead.z;
+#ifdef LOW_COST
+    if (wet > 0.0) c = through_water(c,uv,bead,incoming);
+#else
+    // Focus stays on the road. A point on the windscreen covers
+    // a fraction of the pupil, even next to a dry centre ray.
+    vec3 n = panel_basis[2];
+    float tilt = max(dot(n,incoming),0.10);
+    vec3 right = normalize(unlens[0].xyz);
+    vec3 up = normalize(unlens[1].xyz);
+    // Project the pupil onto the raked glass along the centre ray.
+    // Rays converge at the focus distance, so the footprint contracts
+    // slightly with distance to the pane. Coordinates are millimetres.
+    float depth = to_glass/tilt * dot(incoming,normalize(cross(right,up)));
+    float focus = 9.0 + 0.42*abs(driver.w);
+    float radius = 1.65 * clamp(1.0-abs(depth)/focus,0.0,1.0);
+    vec3 axis = incoming/tilt;
+    mat3 surface = transpose(panel_basis);
+    vec2 spread = radius / vec2(textureSize(droplets,0));
+    vec2 x = (surface*(right-axis*dot(n,right))).xy*spread;
+    vec2 y = (surface*(up-axis*dot(n,up))).xy*spread;
+    // Accumulate the change from the dry view. A ray that misses
+    // every drop can skip refraction, reflection and sky lookups.
+    vec3 total = vec3(0);
+    if (wet > 0.0) total = through_water(c,uv,bead,incoming) - c;
+    // With the centre, two staggered hexagons of squared radii
+    // (13 +/- sqrt(39))/24 integrate a uniform disc through degree five.
+    const vec2 disk[12] = vec2[12](
+      vec2( 0.5305265,  0.0000000),
+      vec2( 0.2652633,  0.4594495),
+      vec2(-0.2652633,  0.4594495),
+      vec2(-0.5305265,  0.0000000),
+      vec2(-0.2652633, -0.4594495),
+      vec2( 0.2652633, -0.4594495),
+      vec2( 0.7755038,  0.4477373),
+      vec2( 0.0000000,  0.8954747),
+      vec2(-0.7755038,  0.4477373),
+      vec2(-0.7755038, -0.4477373),
+      vec2( 0.0000000, -0.8954747),
+      vec2( 0.7755038, -0.4477373)
+    );
+    for (int i=0; i<12; ++i) {
+      vec4 spot = film_sample(centre+x*disk[i].x+y*disk[i].y);
+      if (spot.z <= 0.0) continue;
+      total += through_water(c,uv,spot,incoming) - c;
+      wet += spot.z;
     }
-    drop = mix(drop,rim*0.25,0.72);
+    c += total / 13.0;
+    wet /= 13.0;
 #endif
-    c = drop;
+    // The second reflection in the laminated pane sees the same
+    // fraction of water as the view through the glass.
+    c = dashboard(c,centre,wet,incoming);
   }
-  if (driver.x != 0.0 && centre.y > 0.0) c = dashboard(c,centre,bead.z);
   vec3 halo = textureLod(glow_map, uv, 0.0).rgb;
   c = mix(c, halo, 0.055);
   // The lens opens in the woods and closes against the sun, but not all the way.

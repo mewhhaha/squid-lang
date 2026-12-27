@@ -145,13 +145,18 @@ pub func fit (eye: Vec3) -> (aim: Vec3) -> (aspect: F32) -> (origin: Vec3) -> (l
 // Ease an outside camera over the verge before a bank fills the frame.
 // Stop 83 cm inside the guardrail without a step in the lens height.
 pub func protect (road: circuit.Circuit) -> (index: U32) -> (p: Vec3): Vec3 =>
+  return rails road index p 0.55
+
+// Low photographs can skim the road. Keep the same clearance above
+// the barrier, even with the lens only a boot's height off the gravel.
+pub func rails (road: circuit.Circuit) -> (index: U32) -> (p: Vec3) -> (low: F32): Vec3 =>
   let spot = circuit.locate road index p.x p.z
   if abs spot.left <= 4.18:
-    return vec p.x (max p.y (circuit.height road spot + 0.55)) p.z
+    return vec p.x (max p.y (circuit.height road spot + low)) p.z
   let d = min 1.28 (abs spot.left - 4.18)
   let width = 4.18 + d * (1.0 - d / 2.56)
   let edge = circuit.place road spot.along (if spot.left < 0.0 then 0.0-width else width)
-  let rise = 0.55 + 0.62*smoothstep 0.0 1.28 d
+  let rise = low + (1.17-low)*smoothstep 0.0 1.28 d
   return vec edge.x (max p.y (edge.y + rise)) edge.z
 
 // Minimum height of a travelling camera as a rival passes under it.

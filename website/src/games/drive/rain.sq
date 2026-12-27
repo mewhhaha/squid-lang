@@ -5,7 +5,6 @@
 import { Vec3 } from "std/vector"
 import * as wiper from "./wiper"
 import { Blade } from "./wiper"
-import * as math from "std/math"
 import { chance, fade, word } from "./bits"
 
 pub const period: F32 = 1.72
@@ -84,12 +83,12 @@ pub func strike (drop: Drop) -> (speed: F32) -> (sheet: Glass) -> (drift: F32): 
 
 pub type Screen is data = $Screen {
   spill: wiper.Spill, near: #[wiper.Pool], far: #[wiper.Pool], motor: F32, way: F32,
-  runs: #[Run], beads: #[Drop], crowns: #[Crown], film: #[Streak], blade: F32, last: F32, carry: F32, next: U32, settled: Bool,
+  runs: #[Run], beads: #[Drop], crowns: #[Crown], film: #[Streak], blade: F32, last: F32, carry: F32, next: U32, burst: U32, settled: Bool,
 }
 
 pub func empty (seed: U32): Screen => $Screen {
   spill: wiper.clear (), near: wiper.empty (), far: wiper.empty (), motor: 0.0, way: 0.0,
-  runs: #[], beads: #[], crowns: #[], film: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed, settled: false,
+  runs: #[], beads: #[], crowns: #[], film: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed, burst: seed + 37891, settled: false,
 }
 
 // Successive showers, blown across the whole valley. Use world metres
@@ -158,16 +157,16 @@ pub func splash (glass: own Screen) -> (time: F32) -> (x: F32) -> (y: F32) -> (a
   glass.settled := false
   let count = F32.to_u32 (4.0 + 51.0 * amount * amount)
   if glass.crowns.length < crown_limit:
-    let seed = chance glass.next 12
+    let seed = chance glass.burst 12
     glass.crowns := self.push ($Crown {
       x, y, radius: 11.0+62.0*amount, height: 0.53+1.24*amount,
       u: (seed-0.5)*0.32, v: 0.23*amount,
-      mark: if dirt then -0.75-0.25*seed else seed, born: time-0.008,
+      mark: if dirt then -0.75-0.25*seed else seed, born: time,
       life: 0.082+0.13*amount,
     })
   let pin = 0u32
   for j in 0..count:
-    let i = glass.next + j
+    let i = glass.burst + j
     let seed = chance i 1
     let far = chance i 7
     let (s,c) = sin_cos (6.2831853 * chance i 4)
@@ -179,7 +178,7 @@ pub func splash (glass: own Screen) -> (time: F32) -> (x: F32) -> (y: F32) -> (a
       x: x + c * reach, y: y + s * reach * 0.74,
       vx: c * fling, vy: s * fling * 0.74 + 80.0 * amount,
       tx: 0.0 - c * reach * 0.34, ty: 0.0 - s * reach * 0.26,
-      r: size, birth: time - 0.018, life: 1.6 + chance i 2 * 4.0 + weight * 5.0,
+      r: size, birth: time, life: 1.6 + chance i 2 * 4.0 + weight * 5.0,
       anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
       silt: weight, seed,
     }
@@ -194,7 +193,7 @@ pub func splash (glass: own Screen) -> (time: F32) -> (x: F32) -> (y: F32) -> (a
       if pin < glass.beads.length:
         glass.beads[pin] := drop
         pin := self + 1
-  glass.next := self + count
+  glass.burst := self + count
   return glass
 
 func swept (x: F32) -> (y: F32) -> (old_s: F32) -> (old_c: F32) -> (s: F32) -> (c: F32) -> (arm: Blade): Bool =>
@@ -203,6 +202,83 @@ func swept (x: F32) -> (y: F32) -> (old_s: F32) -> (old_c: F32) -> (s: F32) -> (
   let after = x * c - y * s
   return radius > arm.heel * arm.heel and radius < arm.tip * arm.tip and x * s + y * c > 0.0 and (before * after <= 0.0 or abs after < 4.3)
 
+// The same rotation clears pinned water, a fresh rim and a moving
+// drop. A stroke never straddles a reversal. Store the two directions
+// once for the many stationary beads that predate the exposure.
+type Stroke is data = $Stroke {
+  start: F32, delta: F32, since: F32, inverse: F32,
+  a: F32, b: F32, s: F32, c: F32,
+}
+
+func direction (arc: Stroke) -> (fraction: F32): (F32,F32) =>
+  if fraction <= 0.0: return (arc.a,arc.b)
+  if fraction >= 1.0: return (arc.s,arc.c)
+  return sin_cos (blade_at (arc.start+fraction*arc.delta))
+
+// Clip one chord of the water's path in blade coordinates against
+// the rubber. Return the first covered fraction along that chord.
+func clip (arm: Blade) -> (x: F32) -> (y: F32) -> (u: F32) -> (v: F32): F32 =>
+  if min x u > 4.3 or max x u < -4.3 or min y v > arm.tip or max y v < arm.heel:
+    return -1.0
+  let enter = 0.0
+  let leave = 1.0
+  if x != u:
+    let a = (-4.3-x)/(u-x)
+    let b = (4.3-x)/(u-x)
+    enter := max self (min a b)
+    leave := min self (max a b)
+  if y != v:
+    let a = (arm.heel-y)/(v-y)
+    let b = (arm.tip-y)/(v-y)
+    enter := max self (min a b)
+    leave := min self (max a b)
+  return if enter <= leave then enter else -1.0
+
+type Touch is data = $Touch { radius: F32, part: F32 }
+const missed: Touch = $Touch { radius: -1.0, part: 2.0 }
+
+func pickup (arm: Blade) -> (arc: Stroke) -> (birth: F32) -> (x: F32) -> (y: F32) -> (dx: F32) -> (dy: F32): Touch =>
+  // Reject the whole swept sector, enlarged by an upper bound on
+  // how far the drop can have moved during this exposure.
+  let travel = abs dx + abs dy
+  let radius = x*x+y*y
+  let heel = max 0.0 (arm.heel-travel)
+  let tip = arm.tip+travel
+  if radius < heel*heel or radius > tip*tip+18.49: return missed
+  let before = x*arc.b-y*arc.a
+  let after = x*arc.c-y*arc.s
+  if before*after > 0.0 and min (abs before) (abs after) > 4.3+travel:
+    return missed
+  let from = clamp 0.0 1.0 ((birth-arc.since)*arc.inverse)
+  let (s,c) = direction arc from
+  let wide = x*c-y*s
+  let along = x*s+y*c
+  // For a linear path in the glass frame, bound the second derivative
+  // in the rotating frame by 0.884*p*(p*r+2*v), where p is crank travel.
+  // Choose subdivisions for <0.006 mm chord error at the blade tip.
+  let p = (1.0-from)*arc.delta*(6.2831853/(period*0.91))
+  let count = min 64u32 (1u32 + F32.to_u32 (sqrt (20.0*p*(p*(tip+travel)+2.0*travel))))
+  for i in 1..count+1:
+    let t = U32.to_f32 i / U32.to_f32 count
+    let (a,b) = direction arc (lerp from 1.0 t)
+    let u = x+t*dx
+    let v = y+t*dy
+    let across = u*b-v*a
+    let station = u*a+v*b
+    let entry = clip arm wide along across station
+    if entry >= 0.0:
+      let when = (U32.to_f32 (i-1)+entry)/count.to_f32
+      return $Touch {
+        radius: clamp arm.heel arm.tip (lerp along station entry),
+        part: lerp from 1.0 when,
+      }
+    wide := across
+    along := station
+  return missed
+
+func clears (arm: Blade) -> (right: Bool) -> (arc: Stroke) -> (ring: Crown): Bool =>
+  let touch = pickup arm arc ring.born (ring.x-pivot_x right) (ring.y-pivot_y right) 0.0 0.0
+  return touch.radius >= 0.0
 // Effective acceleration along the two glass axes (m/s²) and estimated
 // pressure of the air running along the windscreen (Pa). At rest only
 // the component of gravity parallel to the raked sheet pulls the water.
@@ -351,17 +427,17 @@ func thinning (glass: Screen) -> (blade: F32) -> (dt: F32): #[Streak] =>
       out := self.push next
   return out
 
-func streak (d: Drop) -> (right: Bool) -> (blade: F32) -> (previous: F32): Streak =>
-  let x = d.x - pivot_x right
-  let y = d.y - pivot_y right
-  let radius = sqrt (x * x + y * y)
+func streak (d: Drop) -> (right: Bool) -> (arc: Stroke) -> (touch: Touch) -> (blade: F32) -> (previous: F32) -> (dt: F32): Streak =>
+  // The head may already have travelled beyond the tip by the
+  // time the frame is drawn. The smear stays on the pickup arc.
+  let radius = touch.radius
   let way = if blade > previous then 1.0 else -1.0
-  let start = clamp (min previous blade) (max previous blade) (math.atan2_f32 x y)
+  let start = clamp (min previous blade) (max previous blade) (blade_at (arc.start+arc.delta*touch.part))
   let reach = min 0.62 ((9.0 + d.r * (13.0 + 26.0 * d.seed + d.silt * 16.0)) / radius)
   let distance = min reach (way * (blade - start))
   return $Streak {
     right, radius, width: d.r * (1.33 + 0.65 * d.seed), way, reach,
-    from: start, to: start + distance * way, silt: d.silt, age: 0.0,
+    from: start, to: start + distance * way, silt: d.silt, age: dt*(1.0-touch.part),
     life: 0.30 + d.seed * 0.41 + 0.65 * d.silt,
   }
 
@@ -512,14 +588,14 @@ func drain (fresh: own #[Drop]) -> (arm: Blade) -> (right: Bool) -> (spill: wipe
 // The ridge runs along the rubber. Water escaping either end carries
 // its dirt with it. When the motor reverses, the old leading edge
 // becomes the trailing edge and the rest of the ridge breaks up.
-func push_water (line: own #[wiper.Pool]) -> (fresh: own #[Drop]) -> (right: Bool) -> (arm: Blade) -> (sheet: Glass) -> (time: F32) -> (dt: F32) -> (forces: Flow) -> (blade: F32) -> (previous: F32) -> (turn: Bool) -> (key: U32): (#[wiper.Pool],#[Drop]) =>
+func push_water (line: own #[wiper.Pool]) -> (deposits: #[wiper.Deposit]) -> (fresh: own #[Drop]) -> (right: Bool) -> (arm: Blade) -> (sheet: Glass) -> (time: F32) -> (dt: F32) -> (forces: Flow) -> (blade: F32) -> (previous: F32) -> (turn: Bool) -> (key: U32): (#[wiper.Pool],#[Drop]) =>
   let (s,c) = sin_cos blade
   let (a,b) = sin_cos (0.5*(blade+previous))
   let omega = clamp (-6.0) 6.0 ((blade-previous) / max 0.00001 dt)
   let way = if blade > previous then 1.0 else -1.0
   let gravity = a*forces.x + b*forces.y
   let wind = a*forces.air_x + b*forces.air_y
-  line := wiper.flow self arm gravity wind omega dt
+  line := wiper.fill self arm deposits gravity wind omega dt
   for i in 0..line.length:
     let at_end = i == 0 or i == wiper.sections+1
     let water = line[i].water
@@ -550,21 +626,37 @@ func push_water (line: own #[wiper.Pool]) -> (fresh: own #[Drop]) -> (right: Boo
       line[i] := wiper.dry
   return (line,fresh)
 
-// A sample can straddle the top of a stroke. Resolve the last few
-// millimetres on the way out before the rubber changes direction.
-// Otherwise a slower display never visits the end of the arc.
-pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (forces: Flow) -> (spray: F32) -> (fall: F32) -> (motor: F32) -> (surface: Glass): Screen =>
+pub type Splash is data = $Splash { x: F32, y: F32, amount: F32, dirt: Bool, age: F32 }
+
+func collect (glass: own Screen) -> (hits: #[Splash]) -> (time: F32) -> (after: F32) -> (before: Bool): Screen =>
+  for hit in hits:
+    if (hit.age >= after) == before:
+      glass := splash self (time-hit.age) hit.x hit.y hit.amount hit.dirt
+  return glass
+
+func due (k: U32): F32 => 0.075+0.85*chance k 12
+
+// Visit the exact end of each stroke. A splash during the return
+// must stay out of both the outgoing sweep and the pool it sheds.
+pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (forces: Flow) -> (spray: F32) -> (fall: F32) -> (motor: F32) -> (surface: Glass) -> (hits: #[Splash]): Screen =>
   let start = wrap period glass.motor
   let end = wrap period motor
   let top = 0.5*period
   let park = 0.955*period
   let live = glass.last >= 0.0 and time - glass.last <= 0.25
-  if live and start < top and end > top:
-    let after = seconds*(end-top)/(end-start)
-    glass := sweep self (time-after) (seconds-after) speed forces spray fall top surface true
+  let outward = start < top and end >= top
+  let home = start < park and (end >= park or end < start)
+  let after = if not live then 0.0
+    else if outward then seconds*(end-top)/(end-start)
+    else if home then clamp 0.0 seconds (seconds-(park-start)/tempo speed fall)
+    else 0.0
+  glass := collect self hits time after true
+  if after > 0.0:
+    let at = (if glass.motor >= period then period else 0.0) + (if outward then top else park)
+    glass := sweep self (time-after) (seconds-after) speed forces spray fall at surface true
+    glass := collect self hits time after false
     return sweep glass time after speed forces spray fall motor surface false
-  let turn = start < top and end == top or start < park and (end >= park or end < start)
-  return sweep glass time seconds speed forces spray fall motor surface turn
+  return sweep glass time seconds speed forces spray fall motor surface (outward or home)
 func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (forces: Flow) -> (spray: F32) -> (fall: F32) -> (motor: F32) -> (surface: Glass) -> (turn: Bool): Screen =>
   let first = glass.last < 0.0 or time - glass.last > 0.25
   let dt = min 0.05 seconds
@@ -580,11 +672,21 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
     glass.spill := wiper.clear ()
   let (s,c) = sin_cos blade
   let (old_s,old_c) = sin_cos glass.blade
+  let arc = $Stroke {
+    start: glass.motor, delta: wrap (2.0*period) (motor-glass.motor),
+    since: time-dt, inverse: 1.0 / max 0.000001 dt,
+    a: old_s, b: old_c, s, c,
+  }
   let area = (surface.base + surface.top) * surface.span / 1440000.0
   let rate = area * ((395.0 + 11.6 * speed) * fall + 580.0 * spray * smoothstep 4.0 22.0 speed)
+  // One jittered arrival per unit of integrated rainfall. Carry
+  // progress relative to the next unit, including an early sample
+  // in the current one. Splitting a frame preserves each impact time.
   glass.carry := self + dt * rate
-  let add = F32.to_u32 glass.carry + (if first then F32.to_u32 (1520.0 * area * (0.42 + 0.58 * fall)) else 0)
-  glass.carry := self - floor self
+  let add = if first then F32.to_u32 (1520.0 * area * (0.42 + 0.58 * fall)) else 0u32
+  while glass.carry >= due (glass.next + add):
+    glass.carry := self - 1.0
+    add := self + 1
   let keep = 0u32
   if not first:
     for j in 0..glass.runs.length:
@@ -600,9 +702,7 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
   if not first:
     for ring in glass.crowns:
       if time < ring.born + ring.life and time >= ring.born:
-        let one = swept (ring.x - pivot_x true) (ring.y - pivot_y true) old_s old_c s c near_arm
-        let two = swept (ring.x - pivot_x false) (ring.y - pivot_y false) old_s old_c s c far_arm
-        if not one and not two:
+        if not clears near_arm true arc ring and not clears far_arm false arc ring:
           strikes := self.push ring
   let already = if first then 0u32 else glass.beads.length
   if first:
@@ -615,12 +715,11 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
     let k = glass.next + j
     let d = splat k time first surface
     if not first:
-      d.birth := time - chance k 12 * dt
+      let elapsed = glass.carry + U32.to_f32 (add - j) - due k
+      d.birth := time - clamp 0.0 dt (elapsed / max 0.000001 rate)
       if d.r > 2.18 and strikes.length < crown_limit:
         let ring = strike d speed surface drift
-        let one = swept (d.x - pivot_x true) (d.y - pivot_y true) old_s old_c s c near_arm
-        let two = swept (d.x - pivot_x false) (d.y - pivot_y false) old_s old_c s c far_arm
-        if not one and not two:
+        if not clears near_arm true arc ring and not clears far_arm false arc ring:
           strikes := self.push ring
           // The torus sheds small drops. Subtract their volume from
           // the central bead before handing everything to the solver.
@@ -655,29 +754,32 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
   let links: #[U32] = Array.with_capacity size
   let bins = Array.create (width * height) 0u32
   let fresh: #[Drop] = Array.with_capacity (size-already + 384)
+  let inner: #[wiper.Deposit] = #[]
+  let outer: #[wiper.Deposit] = #[]
   for i in 0..glass.beads.length:
     let drop = @copy glass.beads[i]
     let x0 = drop.x
     let y0 = drop.y
     let age = time - drop.birth
-    let d = slide drop (min dt (max 0.0 age)) forces
-    let right = swept (d.x - pivot_x true) (d.y - pivot_y true) old_s old_c s c near_arm
-    let hit = right or swept (d.x - pivot_x false) (d.y - pivot_y false) old_s old_c s c far_arm
-    if hit and moving and not first:
+    let elapsed = min dt (max 0.0 age)
+    let d = slide drop elapsed forces
+    let near = pickup near_arm arc d.birth (x0-pivot_x true) (y0-pivot_y true) (d.x-x0) (d.y-y0)
+    let right = near.radius >= 0.0
+    let touch = if right then near else pickup far_arm arc d.birth (x0-pivot_x false) (y0-pivot_y false) (d.x-x0) (d.y-y0)
+    let hit = touch.radius >= 0.0
+    if hit and not first:
       let dirt = d.r > 2.45 or d.silt > 0.07
-      let smear = dirt and glass.film.length < streak_limit
+      let smear = moving and dirt and glass.film.length < streak_limit
       if smear:
-        glass.film := self.push (streak d right blade glass.blade)
-      let x = d.x - pivot_x right
-      let y = d.y - pivot_y right
-      let radius = sqrt (x*x+y*y)
+        glass.film := self.push (streak d right arc touch blade glass.blade dt)
       // Account for the wetting film and the thicker traces behind
       // large or dirty drops before loading the leading edge.
       let amount = volume d.r * (if smear then 0.78 else 0.94)
+      let deposit = $wiper.Deposit { radius: touch.radius, part: touch.part, water: amount, dirt: d.silt }
       if right:
-        glass.near := wiper.catch self near_arm radius amount d.silt
+        inner := self.push deposit
       else:
-        glass.far := wiper.catch self far_arm radius amount d.silt
+        outer := self.push deposit
     if hit or d.r < 1.99:
       d.segment := 0.0
     else:
@@ -688,7 +790,7 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
       let dy = d.y - d.anchor_y
       let length2 = dx*dx + dy*dy
       if length2 > 0.001:
-        d.segment := self + dt
+        d.segment := self + elapsed
       let resting = d.vx*d.vx+d.vy*d.vy < 400.0
       if length2 >= 196.0 or resting or d.segment > 0.175:
         if length2 >= 1.0 and glass.runs.length < run_limit:
@@ -708,10 +810,10 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
           bins[key] := out.length
       else:
         fresh := self.push d
-  if not first and (moving or turn):
-    (glass.near,fresh) := push_water glass.near fresh true near_arm surface time dt forces blade glass.blade turn glass.next
-    (glass.far,fresh) := push_water glass.far fresh false far_arm surface time dt forces blade glass.blade turn glass.next
-    glass.way := if turn then 0.0 else if blade > glass.blade then 1.0 else -1.0
+  if not first and (moving or turn or inner.length > 0 or outer.length > 0):
+    (glass.near,fresh) := push_water glass.near inner fresh true near_arm surface time dt forces blade glass.blade turn glass.next
+    (glass.far,fresh) := push_water glass.far outer fresh false far_arm surface time dt forces blade glass.blade turn glass.next
+    glass.way := if turn or not moving then 0.0 else if blade > glass.blade then 1.0 else -1.0
   if glass.spill.way != 0.0:
     fresh := drain self near_arm true glass.spill surface forces glass.last time
     fresh := drain self far_arm false glass.spill surface forces glass.last time

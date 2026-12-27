@@ -89,7 +89,7 @@ func apex (out: own #[F32]) -> (car: motion.Car) -> (s: gauges.Readings) -> (gea
     out := centred self (&b"ASSISTS OFF"[..]) 59.0 55.0 13.0 dash.amber
   out := centred self (&b"AE86"[..]) 136.0 218.0 20.0 dash.grey
   out := centred self (&b"TRIP"[..]) 355.0 218.0 14.0 frame
-  return dash.trip out 424.0 225.0 car.gone
+  return dash.trip out 424.0 225.0 s.trip.to_f32
 
 const bronze = $Ink { r: 0.26, g: 0.21, b: 0.13, a: 1.0 }
 const green = $Ink { r: 0.27, g: 1.0, b: 0.36, a: 1.0 }
@@ -137,7 +137,7 @@ func trabi (out: own #[F32]) -> (car: motion.Car) -> (s: gauges.Readings) -> (ge
       let size = if end then 16.0 else 18.0
       out := dash.scale_label self (i / 4 * (if car.chassis.cup then 30 else 20)) (x + a * place) (y - b * 63.0) size linen
   out := centred self (&b"KM/H"[..]) x (y - 38.0) 15.0 light
-  out := dash.trip self (x - 3.0) (y + 40.0) car.gone
+  out := dash.trip self (x - 3.0) (y + 40.0) s.trip.to_f32
   for i in 0u32..3u32:
     let colour = if i == 0 then off else if i == 1 then dim_red else $Ink { r: 0.09, g: 0.22, b: 0.48, a: 1.0 }
     let at = x + (U32.to_f32 i - 1.0) * 28.0
@@ -257,7 +257,7 @@ func big (out: own #[F32]) -> (car: motion.Car) -> (s: gauges.Readings) -> (face
   let unit = if not tach then &b"KM/H"[..] else if gti then &b"X100"[..] else &b"X1000"[..]
   out := centred self unit x (y - 27.0) 12.0 shades
   if not tach:
-    out := dash.drums self (x - 3.0) (y + 0.62 * r) car.gone (if vw then 0.94 else 0.80)
+    out := dash.drums self (x - 3.0) (y + 0.62 * r) s.trip.to_f32 (if vw then 0.94 else 0.80)
   else if orange:
     out := economy_needle self x y (gauges.per_hundred s car.speed)
   else:

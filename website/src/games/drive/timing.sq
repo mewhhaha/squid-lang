@@ -1,6 +1,7 @@
 // Time the race from the first driving step on green. Accumulate in
 // double precision so waiting in the garage and the duration of a lap
 // cannot change the resolution of a split.
+import { Eq } from "std/equality"
 import * as motion from "./motion"
 import * as circuit from "./circuit"
 import * as drift from "./drift"
@@ -150,12 +151,28 @@ pub func rows (board: Board): #[Row] =>
         lines[j] := row
   return lines
 
+@[derive(Eq)]
+pub type Event is data = $Laps | $Duel | $Descent
+
+pub func next (event: Event): Event => case event of
+  $Laps => $Duel
+  $Duel => $Descent
+  $Descent => $Laps
+
+// The descent starts on the crest and finishes next to the lake.
+// Distance along the spline starts 150 m before the normal timing line.
+pub const summit: F32 = 1800.0
+pub const descent: F32 = 1000.0
+pub const valley: F32 = summit + descent - 150.0
+pub const sectors: U32 = 4
+
 // The duel uses the last 1.30 km to the gantry. Two independent
 // transponders store the first forward crossing of each 10 m split.
 // A pass or a recovery cannot change an earlier comparison.
 pub const distance: F32 = 1300.0
 pub const interval: F32 = 10.0
-pub type Splits is data = $Splits { driver: #[F32], rival: #[F32] }
+pub type Reading is data = $Reading { raw: F32, net: F32 }
+pub type Splits is data = $Splits { driver: #[Reading], rival: #[Reading] }
 pub func clear (_: Unit): Splits => $Splits { driver: #[], rival: #[] }
 
 pub func shared (times: Splits): U32 => min times.driver.length times.rival.length
@@ -164,15 +181,15 @@ pub func shared (times: Splits): U32 => min times.driver.length times.rival.leng
 pub func gap (times: Splits): F32 =>
   let n = shared times
   if n > 0 and n <= times.driver.length and n <= times.rival.length:
-    return times.driver[n-1] - times.rival[n-1]
+    return times.driver[n-1].net - times.rival[n-1].net
   return 0.0
 
-func trace (marks: own #[F32]) -> (road: circuit.Circuit) -> (before: Car) -> (after: Car) -> (start: F64) -> (dt: F32): #[F32] =>
+func trace (marks: own #[Reading]) -> (road: circuit.Circuit) -> (gate: F32) -> (length: F32) -> (before: Car) -> (after: Car) -> (start: F64) -> (dt: F32): #[Reading] =>
   if after.gone <= before.gone:
     return marks
-  let beams = F32.to_u32 (distance / interval)
+  let beams = F32.to_u32 (length / interval)
   for n in marks.length..beams:
-    let at = road.length - U32.to_f32 (beams - n - 1) * interval
+    let at = gate - U32.to_f32 (beams - n - 1) * interval
     if after.gone < at:
       return marks
     let part = clamp 0.0 1.0 ((at - before.gone) / (after.gone - before.gone))
@@ -183,11 +200,35 @@ func trace (marks: own #[F32]) -> (road: circuit.Circuit) -> (before: Car) -> (a
     if after.chassis.cup:
       let run = drift.score (@copy before.run) (motion.measured road after) (dt * part)
       saved := run.bank
-    marks := self.push (F64.to_f32 (reading - saved.to_f64))
+    marks := self.push ($Reading { raw: reading.to_f32, net: F64.to_f32 (reading - saved.to_f64) })
   return marks
 
 pub func compare (times: own Splits) -> (road: circuit.Circuit) -> (before: #[Car]) -> (after: #[Car]) -> (start: F64) -> (dt: F32): Splits =>
   if before.length == 2 and after.length == 2:
-    times.driver := trace self road before[0] after[0] start dt
-    times.rival := trace self road before[1] after[1] start dt
+    times.driver := trace self road road.length distance before[0] after[0] start dt
+    times.rival := trace self road road.length distance before[1] after[1] start dt
+  return times
+
+// Partial replay frames have a different substep boundary from the
+// original drive. Show the recorded readings on their own clock.
+func reveal (shown: own #[Reading]) -> (recorded: #[Reading]) -> (seconds: F32): #[Reading] =>
+  for i in shown.length..recorded.length:
+    if recorded[i].raw > seconds: break
+    shown := self.push (@copy recorded[i])
+  return shown
+
+pub func recall (shown: own Splits) -> (recorded: Splits) -> (seconds: F32): Splits =>
+  shown.driver := reveal self recorded.driver seconds
+  shown.rival := reveal self recorded.rival seconds
+  return shown
+
+pub func sector (times: Splits): U32 =>
+  let slot = F32.to_u32 (descent / interval) / sectors
+  return min sectors (1 + times.driver.length / slot)
+
+// A descent compares against a copy of the previous best run.
+// Each entry holds both transponder readings. A time credit can
+// change the score without teleporting the other car on the map.
+pub func solo (times: own Splits) -> (road: circuit.Circuit) -> (before: Car) -> (after: Car) -> (start: F64) -> (dt: F32): Splits =>
+  times.driver := trace self road valley descent before after start dt
   return times

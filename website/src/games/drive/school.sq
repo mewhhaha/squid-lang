@@ -4,6 +4,7 @@
 import * as circuit from "./circuit"
 import * as fleet from "./fleet"
 import * as motion from "./motion"
+import * as rack from "./rack"
 
 pub const count: U32 = 3
 
@@ -38,6 +39,7 @@ pub func rolling (road: circuit.Circuit) -> (c: Course) -> (setup: fleet.Chassis
       gear := i + 1
   car.gear := gear
   car.previous := gear
+  car.hand := rack.seated gear
   car.revs := spin * fleet.ratio setup gear * 9.549297
   car.run.farthest := car.gone
   car.lane := 0.0
@@ -127,16 +129,20 @@ pub func teach (guide: own Instructor) -> (road: circuit.Circuit) -> (id: U32) -
   let slip = motion.angle car
   // Leave room to open the steering as the car rotates. Anticipate
   // the catch with the yaw rate and account for the rack assistance.
-  let travel = motion.travel (motion.corner car)
+  let (_,travel,_) = motion.travel car
   let unwind = (0.11*slip + 0.047*car.yawing) * smoothstep 0.045 0.19 (abs slip)
   let wish = aim.steer + clamp (-0.35) 0.35 (sin slip * 0.75) + car.yawing*0.02 - unwind
   let steer = clamp (-1.0) 1.0 (wish / travel)
   // Carry a little more speed into the linked bends in the BMW.
   // Wait for the deeper apex there and pull just once per turn.
   let offset = if car.chassis.id == fleet.bmw and id == 2 then 4.0 else 0.0
-  guide.hold := if abs (slip+car.yawing*0.14) > 0.26 then 0.0 else max 0.0 (self - interval)
+  // One open sweeper leaves more room for the catch than a
+  // combination. Let the rear swing a little further in lesson one.
+  let peak = if id == 1 then 0.29 else 0.26
+  let pull = if guide.bend == 2 then 0.41 else if id == 1 then 0.39 else 0.36
+  guide.hold := if abs (slip+car.yawing*0.14) > peak then 0.0 else max 0.0 (self - interval)
   if guide.bend < id and car.gone + 150.0 >= turn_in id guide.bend + offset:
-    guide.hold := (if guide.bend == 2 then 0.41 else 0.36) - 0.061 * smoothstep 22.0 28.0 car.speed
+    guide.hold := pull - 0.061 * smoothstep 22.0 28.0 car.speed
     guide.bend := self + 1
   let gas = if guide.hold > 0.0 then 0.0 else aim.gas
   let brake = if guide.hold > 0.0 then 0.0 else aim.brake

@@ -141,7 +141,8 @@ void crumple(inout vec3 p, inout vec3 n, vec4 data[8]) {
       vec2 rim = vec2(along-box.z,max(0.0,p.y-box.w));
       float dist = length(rim);
       vec3 outwards = (end*rim.x + up*rim.y)/max(0.001,dist);
-      vec4 arch = taper((dist-box.w-0.068)/0.148,outwards/0.148);
+      // Include the tallest high-profile liner and its rolled edge.
+      vec4 arch = taper((dist-box.w-0.085)/0.148,outwards/0.148);
       vec4 tip = taper((box.y-along-0.052)/0.16,-end/0.16);
       vec4 side = times(times(skin,arch),times(top,times(sill,tip)));
       press(p,n,-flank,times(side,dent));
@@ -284,7 +285,7 @@ void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
     vec3 hub = vec3(-0.317*seat,0.842,0.350);
     bool columnShift = badge.w == 6.0;
     mat2 rake = rotation(0.26);
-    mat2 turn = rotation(rack(condition.x));
+    mat2 turn = rotation(condition.x);
     vec2 lever = travel(gears.xyz,columnShift);
     if (trait.z == 24u && !columnShift) {
       vec3 joint = vec3(0.0,0.398,0.285);
@@ -321,7 +322,13 @@ void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
   }
 }
 
+#ifdef AXLES
+uniform vec3 axlePose[32]; // four pairs of current and previous poses
+uniform vec4 axleLoad[8];  // casing and flex for each wheel
+flat out vec4 casing;
+#else
 uniform vec4 casing;      // free radius, tyre section, mud and surface water
+#endif
 uniform vec4 flex;        // now and previous: vertical sag, lateral shear
 uniform vec3 pavement[2]; // normals to the contact plane, in world space
 
@@ -347,7 +354,23 @@ void main() {
   vec3 n = face.xyz;
   vec3 old;
   float seed = 0.0;
-#ifdef STAND
+#ifdef AXLES
+  int slot = gl_InstanceID;
+  int i = 8*slot;
+  mat3 axes = mat3(axlePose[i],axlePose[i+1],axlePose[i+2]);
+  mat3 prior = mat3(axlePose[i+4],axlePose[i+5],axlePose[i+6]);
+  casing = axleLoad[2*slot];
+  vec4 shift = axleLoad[2*slot+1];
+  vec3 last = p;
+  if (trait.z == 8u && trait.w == 255u) {
+    vec3 last_n = n;
+    last = loaded_tyre(p,transpose(prior)*pavement[1],shift.yw,last_n);
+    p = loaded_tyre(p,transpose(axes)*pavement[0],shift.xz,n);
+  }
+  old = prior * last + axlePose[i+7];
+  p = axes * p + axlePose[i+3];
+  n = axes * n;
+#elif defined(STAND)
   seed = fract(abs(stand.w)) / 0.99;
   #ifdef CAPTURE
   float turn = captureAngle;
@@ -610,7 +633,7 @@ void main() {
   skin = spot;
   colour = vec4(tint.rgb * tint.rgb, seed);
   made = trait;
-  #if defined(CAR) && !defined(BONNET)
+  #if defined(CAR) && !defined(BONNET) && !defined(AXLES)
   if (trait.z == 19u) {
     // Undo the roll, glance and pitch in reverse order. Interpolate the
     // unnormalised viewing ray, so perspective holds across the shield.

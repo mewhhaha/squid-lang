@@ -1,27 +1,36 @@
 // Run with squid test src/games/drive/checks.sq from website/.
 import * as test from "std/test"
 import * as fleet from "./fleet"
+import * as thermal from "./thermal"
+import * as brakes from "./brakes"
 import * as wheels from "./wheels"
 import * as gauges from "./gauges"
 import * as body from "./body"
+import * as coach from "./coach"
 import * as broadcast from "./broadcast"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
+import * as imprint from "./imprint"
 import * as dents from "./dents"
 import * as drift from "./drift"
 import * as school from "./school"
 import * as rack from "./rack"
 import * as wiper from "./wiper"
 import * as rain from "./rain"
+import * as deflect from "./deflect"
+import * as shape from "./shape"
 import * as spray from "./spray"
+import * as splatter from "./splatter"
 import * as sound from "./sound"
+import * as impacts from "./impacts"
 import * as replay from "./replay"
 import * as timing from "./timing"
+import * as ghost from "./ghost"
 import * as acoustics from "./acoustics"
 import * as land from "./land"
 import * as grove from "./grove"
 import * as hud from "./hud"
-import { vec } from "./bits"
+import { vec, real } from "./bits"
 
 func check_fleet (): Unit ! { test.Test } =>
   let nm: #[F32] = #[149.0, 226.0, 150.0, 145.1, 134.4, 53.95]
@@ -63,7 +72,17 @@ func check_fleet (): Unit ! { test.Test } =>
   for i in 0..t50.length:
     // The catalogue rounds the actual tooth ratios to three decimals.
     use test.near "T50 with 4.30 final" 0.00051 t50[i] (fleet.ratio toyota (i + 1) / 4.30)
-  use test.near "T50 reverse" 0.00051 3.484 toyota.reverse
+  let ford = fleet.spec fleet.escort
+  let six = fleet.spec fleet.bmw
+  let rs = #[3.66,3.65,1.97,1.37,1.00]
+  let e30 = #[3.456,3.830,2.199,1.401,1.0,0.810]
+  for gear in 0..rs.length:
+    use test.near "5566 p11" 0.005 rs[gear] (fleet.reduction ford gear)
+  for gear in 0..e30.length:
+    use test.near "5292 p6" 0.001 e30[gear] (fleet.reduction six gear)
+  use test.near "Escort final" 0.00001 (39.0/11.0) ford.final
+  use test.near "E30 final" 0.00001 (40.0/11.0) six.final
+  use test.near "T50 reverse" 0.00051 3.484 (fleet.reduction toyota 0)
   // The number of revolutions per kilometre depends on both the gears
   // and tyre size. Check the road speeds at 1000 rpm without slip.
   let golf = fleet.spec fleet.golf
@@ -74,8 +93,8 @@ func check_fleet (): Unit ! { test.Test } =>
     use test.near "Golf II 8V gearing" 0.001 vw[i] (60.0 * tau * golf.radius / fleet.ratio golf (i + 1))
   for i in 0..be1.length:
     use test.near "205 GTI 105 gearing" 0.001 be1[i] (60.0 * tau * peugeot.radius / fleet.ratio peugeot (i + 1))
-  use test.near "Golf reverse" 0.0001 3.16667 golf.reverse
-  use test.near "BE1 reverse" 0.0001 3.33333 peugeot.reverse
+  use test.near "Golf reverse" 0.0001 3.16667 (fleet.reduction golf 0)
+  use test.near "BE1 reverse" 0.0001 3.33333 (fleet.reduction peugeot 0)
   let trabant = fleet.spec fleet.trabant
   use test.near "601 front axle" 0.1 363.0 (trabant.mass * trabant.front)
   // Handbook, p. 62. Nominal road speeds at 4,200 rpm on 13-inch wheels.
@@ -203,10 +222,12 @@ func check_patch (): Unit ! { test.Test } =>
       _ => 0.0
     let torque = if (i & 4) == 0 then 0.0 else 972.0
     let w = $motion.Wheel {
-      rubber: motion.new_tread,
-      water: 0.0, turf: 0.0, load, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0,
+      rubber: motion.new_tread, brake: brakes.cold,
+      water: 0.0, turf: 0.0, load, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, turns: 0.0,
       spin: speed / radius + (if (i & 8) == 0 then 0.0 else 57.0),
     }
+    // Isolate the nominal tyre curve at operating temperature.
+    w.rubber.heat.skin := 24.0
     let push = motion.roll w radius speed across 0.0 torque 0.0 false false dt
     let spin = push.wheel.spin
     let fx = push.ahead
@@ -215,6 +236,7 @@ func check_patch (): Unit ! { test.Test } =>
     use test.near "reaction torque" 0.00006 ((torque - fx * radius) * dt) momentum
     let road = (speed - radius * spin) * fx + across * fy
     use test.holds "friction dissipates work" (road < 0.01)
+    use test.near "only the dissipated slip work" 0.02 (max 0.0 (0.0 - road)) push.work.slip
     let grip = load * 0.95 * (1.04 - min 0.28 (load * 0.000028))
     let x = (speed - radius * spin) / (max 3.0 (abs speed) * 0.155)
     let y = across / (max 2.2 (abs speed) * 0.155)
@@ -225,8 +247,12 @@ func check_patch (): Unit ! { test.Test } =>
     use test.holds "shared grip circle" (force <= grip + 0.005)
     let stopped = motion.roll w radius speed across 0.0 0.0 50000.0 false false dt
     use test.near "brake holds in either direction" 0.0001 0.0 stopped.wheel.spin
+    use test.near "engine torque bypasses pads" 0.0 0.0 push.braked
+    let skid = motion.roll stopped.wheel radius speed across 0.0 0.0 50000.0 false false dt
+    use test.near "pads do no work during a locked skid" 0.0 0.0 skid.braked
     if load == 0.0:
       use test.near "no airborne shove" 0.0001 0.0 force
+      use test.near "flying wheel sheds only its rotation" 0.002 (0.5 * inertia * w.spin * w.spin) stopped.braked
       use test.near "free spin" 0.0001 (w.spin + torque * dt / inertia) spin
   return ()
 
@@ -253,6 +279,8 @@ func check_motion (): Unit ! { test.Test } =>
     use test.eq "foot pressure is independent" 0.15 together.brake
     use test.near "handbrake duration" 0.00001 0.075 together.locked
     use test.holds "handbrake locks rear" (held.c.spin == 0.0 and held.d.spin == 0.0)
+    let off = motion.drive road car coast 0.05
+    use test.holds "handbrake heats the rear pair" (held.c.brake.face > off.c.brake.face and held.d.brake.face > off.d.brake.face)
     use test.holds "front still rolling" (held.a.spin > 0.0 and held.b.spin > 0.0)
     let released = @copy car
     let slowed = @copy car
@@ -260,6 +288,16 @@ func check_motion (): Unit ! { test.Test } =>
       released := motion.drive road self coast (1.0 / 30.0)
       slowed := motion.drive road self brake (1.0 / 30.0)
     use test.holds "brake slows faster than lifting" (slowed.speed + 1.0 < released.speed)
+    use test.holds "pedal heats both axles" (slowed.a.brake.face > released.a.brake.face and slowed.c.brake.face > released.c.brake.face)
+    let glazed = @copy car
+    let hot = $brakes.State { face: 690.0, core: 595.0, mist: 0.0 }
+    glazed.a.brake := hot
+    glazed.b.brake := hot
+    glazed.c.brake := hot
+    glazed.d.brake := hot
+    for _ in 0..15:
+      glazed := motion.drive road self brake (1.0 / 30.0)
+    use test.holds "hot brake fade extends the stop" (glazed.speed > slowed.speed + 0.4)
     use test.holds "weight transfer" (slowed.a.load + slowed.b.load > released.a.load + released.b.load)
     use test.holds "coupled on overrun in a low gear" (released.revs > 1500.0)
     if id == fleet.trabant:
@@ -282,6 +320,7 @@ func check_motion (): Unit ! { test.Test } =>
         car := motion.drive road self input (1.0 / 30.0)
       use test.holds "still rolling" (car.speed > 13.0 and abs car.spot.left < circuit.half)
       use test.eq "fourth still engaged" 4u32 car.gear
+      use test.eq "overrunning clutch unloads the gears" 0.0 (sound.transmission car 1.0).load
       use test.near "601 freewheels on overrun" 1.0 650.0 car.revs
   return ()
 
@@ -497,7 +536,7 @@ func check_rivulets (): Unit ! { test.Test } =>
       let spot = bead 1.8
       spot.x := x
       glass.beads := self.push spot
-    glass := rain.step self 0.1 0.0 0.0 calm 0.0 1.0 0.0 sheet
+    glass := rain.step self 0.1 0.0 0.0 calm 0.0 1.0 0.0 sheet #[]
     use test.eq "chain of contacts" 2u32 glass.beads.length
     for spot in glass.beads:
       if spot.x < 22.0:
@@ -539,16 +578,22 @@ func check_glass (): Unit ! { test.Test } =>
   let now = spray.pane #[1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0, 0.0,0.0,1.0] low high
   // The pane crosses a stationary bead half way through this frame.
   let p = vec 0.42 1.05 1.1
-  let (hit, amount) = spray.contact before now p p 0.01
+  let (hit, amount, remaining) = spray.contact before now p p 0.01 1.0
+  use test.near "crossed halfway through frame" 0.001 0.5 remaining
+  let (_, too_late, _) = spray.contact before now p p 0.01 0.4
+  use test.near "spray born after crossing" 0.001 0.0 too_late
+  let (_, early, half) = spray.contact before now p p 0.01 0.6
+  use test.near "spray born before crossing" 0.001 1.0 early
+  use test.near "age measured in whole frames" 0.001 0.5 half
   use test.near "glass moved over bead" 0.001 1.0 amount
   use test.near "lateral position" 0.001 0.42 hit.x
   use test.near "follows glass after hitting" 0.001 1.6 hit.z
-  let (_, departing) = spray.contact now before p p 0.01
+  let (_, departing, _) = spray.contact now before p p 0.01 1.0
   use test.near "only front face collects" 0.001 0.0 departing
   let edge = vec 0.74 1.05 1.1
-  let (_, miss) = spray.contact before now edge edge 0.01
+  let (_, miss, _) = spray.contact before now edge edge 0.01 1.0
   use test.near "outside tapered pane" 0.001 0.0 miss
-  let (_, graze) = spray.contact before now edge edge 0.08
+  let (_, graze, _) = spray.contact before now edge edge 0.08 1.0
   use test.holds "edge inside plume" (graze > 0.0 and graze < 1.0)
   let panel = rain.dimensions low high
   let (x,y) = spray.deposit now hit 1.0
@@ -556,7 +601,7 @@ func check_glass (): Unit ! { test.Test } =>
   use test.near "glass axis towards driver" 0.001 (-420.0) x
   use test.near "opposite seat" 0.001 420.0 reflected
   use test.near "half way along the rake" 0.001 (0.5 * panel.span) y
-  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 (still_air panel 0.0) 0.0 1.0 0.0 panel
+  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 (still_air panel 0.0) 0.0 1.0 0.0 panel #[]
   glass := rain.splash self 0.0 73.0 428.0 1.0 true
   let dirt = 0u32
   for d in glass.beads:
@@ -566,7 +611,7 @@ func check_glass (): Unit ! { test.Test } =>
   let dragged = false
   let cleared = false
   for i in 1u32..45u32:
-    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 (still_air panel 16.0) 0.0 1.0 (U32.to_f32 i * 0.04) panel
+    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 (still_air panel 16.0) 0.0 1.0 (U32.to_f32 i * 0.04) panel #[]
     let dirty = false
     for trace in glass.film:
       if trace.silt > 0.05 and trace.right and trace.way > 0.0:
@@ -647,6 +692,13 @@ func check_clutch (): Unit ! { test.Test } =>
     car.revs := shaft car
     let dt = 1.0 / 240.0
     let live = motion.drive road car hands dt
+    let driven = sound.transmission live 1.0
+    let lift = @copy hands
+    lift.gas := 0.0
+    let coasting = sound.transmission (motion.drive road car lift dt) 1.0
+    use test.holds "torque reverses on overrun" (driven.load > 0.0 and coasting.load < 0.0)
+    let passing = sound.transmission live 1.2
+    use test.near "gearbox Doppler" 0.001 (1.2*driven.pair) passing.pair
     use test.near "in gear, shafts agree" 0.9 (shaft live) live.revs
     // Starting from matching speeds, an open clutch lets the crank
     // lose revs on an upshift even with the accelerator held down.
@@ -656,6 +708,7 @@ func check_clutch (): Unit ! { test.Test } =>
     let loss = spec.torque * (0.095 + 0.147 * car.revs / spec.limit)
     let change = dt * 60.0 / (motion.flywheel spec * tau)
     use test.eq "fourth engaged" 4u32 higher.gear
+    use test.eq "no load during upshift" 0.0 (sound.transmission higher 1.0).load
     use test.near "upshift throttle cut" 0.0001 0.0 higher.throttle
     use test.near "free crank deceleration" 0.01 (car.revs - change * loss) higher.revs
     use test.holds "still matching fourth" (higher.revs > shaft higher + 150.0)
@@ -665,6 +718,7 @@ func check_clutch (): Unit ! { test.Test } =>
     down.change := $motion.Lower
     let lower = motion.drive road (motion.gearbox (@copy car) down dt) down dt
     use test.eq "second engaged" 2u32 lower.gear
+    use test.eq "no gear whine from throttle blip" 0.0 lower.transmitted
     use test.holds "throttle blip" (lower.gas == 0.0 and lower.throttle > 0.5)
     let net = fleet.torque spec car.revs * lower.throttle - loss * (1.0 - lower.throttle)
     use test.near "free crank acceleration" 0.01 (car.revs + change * net) lower.revs
@@ -674,6 +728,11 @@ func check_clutch (): Unit ! { test.Test } =>
     coast.change := $motion.Automatic
     car.revs := fleet.idle spec
     car.vz := 50.0
+    let pedal = @copy lift
+    pedal.brake := 1.0
+    let back = motion.drive road (motion.put road 150.0 0.0 1.0 spec) pedal 0.14
+    let reverse = sound.transmission back 1.0
+    use test.holds "reverse engages a separate pair" (reverse.reverse and reverse.load > 0.0 and reverse.pair > 0.0)
     use test.eq "automatic downshift guard" 3u32 (motion.gearbox car coast dt).gear
   return ()
 
@@ -769,7 +828,7 @@ func check_exhaust (): Unit ! { test.Test } =>
           gas := spray.exhaust self car tip ahead left n count dt
       use test.eq "idle pulses per second" expected gas.particles.length
       use test.eq "separate wheel seed" 75u32 gas.serial
-      (gas,let first,_) := spray.describe self tip 0.0
+      (gas,let first,_) := spray.describe self tip 0.0 true
       for k in 0..first.length / 12:
         let at = k * 12
         if at + 10 < first.length:
@@ -814,7 +873,7 @@ func check_leaves (): Unit ! { test.Test } =>
     use test.eq "independent exhaust" 75u32 wake.pulse
     for _ in 0..hz / 5:
       wake := spray.advance self road dt
-    (wake,let flying,_) := spray.describe self foot 0.0
+    (wake,let flying,_) := spray.describe self foot 0.0 true
     use test.eq "leaves airborne" 48u32 flying.length
     for k in 0..flying.length / 12:
       let i = k * 12
@@ -915,7 +974,7 @@ func check_edge (): Unit ! { test.Test } =>
   use test.near "rail tangent" 0.001 18.0 (abs rail.rub.slide)
   use test.near "source at rail" 0.001 wall (rail.rub.x - slide.x + slide.spot.left)
   let sparks = spray.grind (spray.clear 24) rail 0 0.016
-  (sparks,let flying,_) := spray.describe self (vec 0.0 0.0 0.0) 0.0
+  (sparks,let flying,_) := spray.describe self (vec 0.0 0.0 0.0) 0.0 true
   use test.holds "few fragments on heavy contact" (sparks.particles.length >= 1 and sparks.particles.length <= 17)
   use test.eq "gravel stream unchanged" 24u32 sparks.serial
   for k in 0..flying.length / 12:
@@ -964,7 +1023,7 @@ func check_arch (): Unit ! { test.Test } =>
   for i in 0..fleet.count:
     let chassis = fleet.spec i
     let w = $motion.Wheel {
-      rubber: motion.new_tread, water: 0.0, turf: 0.0, spin, turn: 0.0,
+      rubber: motion.new_tread, brake: brakes.cold, water: 0.0, turf: 0.0, spin, turn: 0.0, turns: 0.0,
       press: 0.0, load: 2400.0, slip: 0.04, slide: 0.10,
     }
     let dry = sound.patch w chassis 1.0 (-0.72)
@@ -988,13 +1047,27 @@ func check_arch (): Unit ! { test.Test } =>
     w.spin := spin
     let air = sound.patch w chassis 1.0 0.72
     use test.eq "unloaded" 0.0 (air.roll + air.grit + air.scrub + air.water)
-    let mesh = sound.mesh chassis spin spin spin spin 1.0
-    let hand = sound.mesh chassis spin spin 0.0 0.0 1.0
-    use test.eq "brake locks rear" (if chassis.front_drive then mesh else 0.0) hand
-    use test.near "differential" 0.0001 (mesh * 0.5) (sound.mesh chassis spin 0.0 spin 0.0 1.0)
-    use test.near "same pitch in reverse" 0.0001 mesh (sound.mesh chassis (-spin) (-spin) (-spin) (-spin) 1.0)
+    let hz = sound.shaft chassis spin spin spin spin 1.0
+    let hand = sound.shaft chassis spin spin 0.0 0.0 1.0
+    use test.eq "brake locks rear" (if chassis.front_drive then hz else 0.0) hand
+    use test.near "differential" 0.0001 (hz * 0.5) (sound.shaft chassis spin 0.0 spin 0.0 1.0)
+    use test.near "same pitch in reverse" 0.0001 hz (sound.shaft chassis (-spin) (-spin) (-spin) (-spin) 1.0)
+    let crown = fleet.crown i
+    for gear in 0..chassis.gears + 1:
+      let box = sound.mesh chassis gear chassis.torque hz
+      let teeth = fleet.selected chassis gear
+      let drive = hz * fleet.reduction chassis gear
+      let lay = if chassis.front_drive then drive else drive * chassis.primary.pinion / chassis.primary.wheel
+      use test.near "ten turns of the ring gear" 0.0002 (10.0*crown.wheel) box.final
+      use test.near "both sides of the mesh" 0.001 (lay*teeth.pinion) box.pair
+      use test.near "both sides of the constant pair" 0.001 (lay*chassis.primary.wheel) box.input
+      use test.eq "reverse idler" (gear == 0) box.reverse
+      use test.eq "direct drive bypasses selection" (not chassis.front_drive and gear == 4) (box.pair == 0.0)
+      use test.eq "one peak torque" 1.0 box.load
     if i == fleet.trueno:
-      use test.near "ten turns of the ring gear" 0.0001 430.0 mesh
+      use test.near "T50 second" 0.0002 1333.0 (sound.mesh chassis 2 0.0 hz).pair
+    if i == fleet.escort:
+      use test.near "39 tooth final" 0.0002 390.0 (sound.mesh chassis 1 0.0 hz).final
   return ()
 
 io test_arch (): test.Report => test.run check_arch
@@ -1035,8 +1108,8 @@ func check_furrows (): Unit ! { test.Test } =>
   let begin = vec 3.0 0.0 0.0
   let press = (func (load: F32) -> (water: F32) -> (speed: F32) -> (distance: F32): #[F32] =>
     let tyre = $motion.Wheel {
-      rubber: motion.new_tread,
-      load, water, turf: 0.0, spin: 0.0, turn: 0.0, press: 0.0, slip: 0.0, slide: 0.0,
+      rubber: motion.new_tread, brake: brakes.cold,
+      load, water, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0, press: 0.0, slip: 0.0, slide: 0.0,
     }
     return spray.furrow #[] tyre speed 0.185 begin (vec 3.0 0.0 distance) 0.02 0.03)
   let full = press 2200.0 1.0 20.0 0.6
@@ -1091,12 +1164,14 @@ func check_gravel (): Unit ! { test.Test } =>
       use test.near "clearing the bank" 0.00001 0.0 (clear - reflected).length
   let wake = spray.wheel (spray.clear 20) car tyre 2 foot ahead left 0.1
   let total = wake.particles.length * 12
-  (wake,let air,let close) := spray.describe self foot 600.0
+  (wake,let air,let close) := spray.describe self foot 600.0 true
   use test.holds "solid chips" (close.length >= 24 and air.length > 0)
   use test.eq "draw each grain once" total (air.length + close.length)
   wake := spray.advance self road 0.003
+  wake := spray.flight self road #[] #[] 0.0 0.003
   wake := spray.advance self road 0.004
-  (wake,_,let moved) := spray.describe self foot 600.0
+  wake := spray.flight self road #[] #[] 0.0 0.004
+  (wake,_,let moved) := spray.describe self foot 600.0 true
   use test.eq "same set in motion" close.length moved.length
   for k in 0..moved.length / 12:
     let i = k * 12
@@ -1108,7 +1183,7 @@ func check_gravel (): Unit ! { test.Test } =>
       for j in 0u32..3u32:
         if i+8+j < moved.length and i+j < close.length:
           use test.eq "prior displayed pose spans both steps" close[i+j] moved[i+8+j]
-  (wake,let distant,let far) := spray.describe self (foot + left * 100.0) 600.0
+  (wake,let distant,let far) := spray.describe self (foot + left * 100.0) 600.0 true
   use test.eq "tiny grains filtered" 0u32 far.length
   use test.eq "no missing grains" total distant.length
   return ()
@@ -1319,7 +1394,7 @@ func check_clock (): Unit ! { test.Test } =>
       let base = hud.fit w h 1.0
       use test.holds "same controls across display densities" (abs (layout.size - base.size*density) < 0.0001)
       let mark = $replay.Mark { seconds: 75.0, until: 76.0, event: $replay.Slide (1,0.8) }
-      let film = hud.playback false #[mark] true 3 false 125.0 500.0 1 line 50 width height layout
+      let film = hud.playback false $hud.Solo #[mark] true 3 false 125.0 500.0 1 line 50 width height layout
       let sites = 0u32
       for i in 0..film.length/16:
         let k = i*16
@@ -1498,7 +1573,7 @@ func check_seek (): Unit ! { test.Test } =>
     let watch = @copy timing.zero
     watch.running := F32.to_f64 (2.0 * U32.to_f32 i)
     tape := replay.save self ($replay.Point {
-      next: i * 120, frame: i * 120 + 1, time: 4.2 + F64.to_f32 watch.running, since: F64.to_f32 watch.running,
+      next: i * 120, frame: i * 120 + 1, time: 4.2 + watch.running, since: F64.to_f32 watch.running,
       watch, splits: timing.clear (), meters: gauges.ready, cars: #[], turn: 0.0, manual: false, assisted: true, best: 0.0, spoken: -50.0, quiet: 0.0,
     })
   use test.eq "first lead-in" 2u32 (replay.jump tape (-1.0) true)
@@ -1611,8 +1686,8 @@ func check_showers (): Unit ! { test.Test } =>
       use test.holds "continuous" (reversals == 5 and rests < 15)
   let (low, high) = body.front_glass (fleet.spec fleet.trueno)
   let panel = rain.dimensions low high
-  let drizzle = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 0.0) 0.0 panel
-  let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 1.0) 0.0 panel
+  let drizzle = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 0.0) 0.0 panel #[]
+  let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 1.0) 0.0 panel #[]
   use test.holds "bead density" (heavy.beads.length > drizzle.beads.length * 2)
   for n in 0u32..24u32:
     heavy := rain.splash self 0.0 21.0 192.0 1.0 false
@@ -1628,13 +1703,96 @@ func check_showers (): Unit ! { test.Test } =>
 
 io test_showers (): test.Report => test.run check_showers
 
+func check_brakes (): Unit ! { test.Test } =>
+  // Mechanical energy at a hub with no other torque applied.
+  for way in #[-1.0,1.0]:
+    let q = brakes.work 1.0 (25.0*way) (19.0*way) 0.0 120.0 false 0.05
+    use test.near "wheel kinetic energy" 0.0001 132.0 q
+    let stopped = brakes.work 1.0 (2.0*way) 0.0 0.0 400.0 false 0.05
+    use test.near "stop partway through step" 0.0001 2.0 stopped
+    let resisted = brakes.work 1.0 (2.0*way) 0.0 (200.0*way) 400.0 false 0.05
+    use test.near "tyre keeps pushing" 0.0001 4.0 resisted
+    let flip = brakes.work 1.0 way (0.0-way) 20.0 50.0 false 0.04
+    use test.near "two triangles" 0.0001 1.0 flip
+  use test.near "coasting" 0.0 0.0 (brakes.work 0.94 93.0 89.0 0.0 0.0 false 0.01)
+  use test.near "handbrake on" 0.0001 752.0 (brakes.work 0.94 40.0 0.0 0.0 0.0 true 0.01)
+  use test.near "held lock" 0.0 0.0 (brakes.work 0.94 0.0 0.0 370.0 0.0 true 0.01)
+  use test.near "held pedal" 0.0 0.0 (brakes.work 0.94 0.0 0.0 370.0 530.0 false 0.01)
+  for id in 0..fleet.count:
+    for nose in #[false,true]:
+      let b = brakes.casting id nose
+      use test.holds "friction ring and casting" (b.face > 80.0 and b.core > b.face)
+      let idle = brakes.advance brakes.cold b 0.0 0.0 1.0 0.05
+      use test.holds "stationary" (idle.face == thermal.air and idle.core == thermal.air and idle.mist == 0.0)
+      let hit = brakes.advance brakes.cold b 500.0 15.0 0.0 (1.0/240.0)
+      let stored = (hit.face-thermal.air)*b.face + (hit.core-thermal.air)*b.core
+      use test.near "conduction conserves energy after losses" 0.06 450.0 stored
+      use test.holds "face heats first" (hit.face > hit.core and hit.core > thermal.air)
+      let hot = $brakes.State { face: 225.0, core: 225.0, mist: 0.0 }
+      let still = brakes.advance hot b 0.0 0.0 1.0 0.05
+      let moving = brakes.advance hot b 0.0 27.0 0.0 0.05
+      let wet = brakes.advance hot b 0.0 27.0 1.0 0.05
+      use test.holds "air cooling" (moving.core < still.core and still.core < hot.core)
+      use test.holds "spray reaches the exposed side" (wet.core < moving.core and wet.face < moving.face)
+      let supply = 27.0 * (if b.drum then 0.21 else 0.65)
+      use test.near "limited by water supply" 0.0001 supply (wet.mist*0.132/0.05)
+      let warm = $brakes.State { face: 100.05, core: 100.05, mist: 0.0 }
+      let damp = brakes.advance warm b 0.0 27.0 1.0 0.05
+      use test.holds "limited by available heat" (damp.mist < wet.mist and damp.face > 95.0 and damp.core > 95.0)
+      use test.eq "no vapour below boiling" 0.0 (brakes.advance hit b 0.0 30.0 1.0 0.05).mist
+      let fast = hot
+      let faster = hot
+      for _ in 0..480:
+        fast := brakes.advance fast b 125.0 22.0 0.1 (1.0/240.0)
+        for _ in 0..2:
+          faster := brakes.advance faster b 62.5 22.0 0.1 (1.0/480.0)
+      use test.near "surface converges" 0.14 fast.face faster.face
+      use test.near "bulk converges" 0.04 fast.core faster.core
+  let road = $brakes.State { face: 440.0, core: 225.0, mist: 0.0 }
+  let race = $brakes.State { face: 720.0, core: 330.0, mist: 0.0 }
+  use test.holds "street lining fades first" (brakes.bite road false < 0.8 and brakes.bite road true == 1.0)
+  use test.holds "both lose torque with abuse" (brakes.bite race false < 0.5 and brakes.bite race true < 0.5)
+  return ()
+
+io test_brakes (): test.Report => test.run check_brakes
+
+func check_steam (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let car = motion.put road 0.0 0.0 1.0 (fleet.cup fleet.trueno)
+  let foot = vec 0.0 0.0 0.0
+  let ahead = vec 0.0 0.0 1.0
+  let left = vec 1.0 0.0 0.0
+  let start = spray.wheel (spray.clear 7) car car.a 0 foot ahead left 0.05
+  use test.eq "none from cold wheels" 0u32 start.particles.length
+  for i in #[0u32,1u32,22u32,23u32]:
+    for hz in #[20u32,60u32,120u32]:
+      let gas = spray.clear 7
+      let dt = 1.0 / U32.to_f32 hz
+      let tyre = @copy car.a
+      tyre.brake.mist := 17.0
+      for _ in 0..hz:
+        gas := spray.wheel self car tyre i foot ahead left dt
+      use test.eq "consistent emission" 49u32 gas.particles.length
+      use test.eq "no change to gravel" 7u32 gas.serial
+      use test.eq "no change to exhaust" 7u32 gas.pulse
+      (gas,let band,_) := spray.describe self foot 0.0 true
+      let way = if i % 2 == 0 then 1.0 else -1.0
+      for j in 0..band.length / 12:
+        let k = j * 12
+        if k+10 < band.length:
+          use test.holds "from hub outwards" (band[k]*way > 0.0 and band[k+1] >= car.chassis.radius and band[k+8]*way < 0.0 and band[k+9] < 0.0)
+          use test.eq "clean vapour" 10.0 band[k+4]
+  return ()
+
+io test_steam (): test.Report => test.run check_steam
+
 func check_rubber (): Unit ! { test.Test } =>
   let push = $motion.Shove {
     wheel: $motion.Wheel {
-      rubber: motion.new_tread,
-      water: 0.0, turf: 1.0, load: 1998.0, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, spin: 36.0,
+      rubber: motion.new_tread, brake: brakes.cold,
+      water: 0.0, turf: 1.0, load: 1998.0, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, turns: 0.0, spin: 36.0,
     },
-    lateral: -1165.5, ahead: 0.0, left: -1165.5, response: 0.0,
+    work: thermal.idle, braked: 0.0, lateral: -1165.5, ahead: 0.0, left: -1165.5, response: 0.0,
   }
   for _ in 0..240:
     push.wheel := motion.flex push 0.185 (1.0 / 240.0)
@@ -1707,8 +1865,8 @@ func check_grips (): Unit ! { test.Test } =>
     for k in 0u32..110u32:
       let last = pose.right
       let steer = aim * smoothstep 0.0 43.0 (U32.to_f32 k)
-      pose := rack.turn pose steer 0.0 dt
-      mirror := rack.turn mirror (0.0 - steer) 0.0 dt
+      pose := rack.turn pose (steer*rack.ratio) 0.0 dt
+      mirror := rack.turn mirror (0.0 - steer*rack.ratio) 0.0 dt
       high := max high pose.right.angle
       low := min low pose.right.angle
       feel := max feel pose.right.open
@@ -1730,8 +1888,8 @@ func check_grips (): Unit ! { test.Test } =>
     let wheel = min 1.12 (U32.to_f32 i * 0.008)
     let support = if i < 114 then 1.0 else 0.0
     let before = pose.right
-    pose := rack.turn pose (wheel / rack.ratio) support dt
-    mirror := rack.turn mirror (0.0 - wheel / rack.ratio) (0.0 - support) dt
+    pose := rack.turn pose wheel support dt
+    mirror := rack.turn mirror (0.0 - wheel) (0.0 - support) dt
     use test.near "outside palm mirrors" 0.00001 pose.right.angle (0.0 - mirror.left.angle)
     use test.holds "hand-off has support" (pose.left.open + pose.right.open <= 1.0001)
     if i < 141:
@@ -1756,28 +1914,66 @@ func check_grips (): Unit ! { test.Test } =>
     stroke := at
   use test.holds "clear wheel early" (rack.progress 0.25 > 0.3)
   use test.holds "time to cross" (rack.progress 0.75 - rack.progress 0.25 < 0.4)
-  for from in #[1u32, 3u32]:
-    let meet = rack.selector from 2 0.0
-    use test.eq "time to grip" (if from == 1 then 0.134 else 0.107) meet
-    let changing = rack.idle
-    for i in 0u32..120u32:
-      let t = U32.to_f32 i * dt
-      changing := rack.operate self (rack.selector from 2 t) false dt
-      if t >= meet and t <= 0.19:
-        use test.eq "hand follows the throw" 1.0 changing.reach
-      use test.eq "no brake during change" 0.0 changing.stroke
-    use test.eq "return after selecting" 0.0 changing.reach
-  let hand = rack.idle
-  let peak = 0.0
-  for i in 0u32..151u32:
-    let before = hand.stroke
-    hand := rack.operate self 0.0 (i<5) dt
-    if hand.stroke > before:
-      use test.holds "grip before pull" (hand.reach >= 0.985 and hand.across >= 0.985)
-    peak := max peak hand.stroke
-  use test.near "tap pulls lever" 0.0001 1.0 peak
-  use test.near "let go before returning" 0.0001 0.0 hand.stroke
-  use test.near "find the rim" 0.0001 0.0 hand.reach
+  for column in #[false,true]:
+    let amount = 0.0
+    for i in 1u32..241u32:
+      let link = rack.seated 2
+      link.reach := U32.to_f32 i / 240.0
+      let x = rack.extension link column
+      use test.holds "hand advances without reversing" (x > amount and x <= 1.0)
+      amount := x
+    for from in #[1u32,3u32]:
+      let changing = rack.seated from
+      let count = 0u32
+      for _ in 0u32..170u32:
+        let last = changing
+        changing := rack.operate self 2 false column dt
+        if changing.phase > 0.0 and changing.phase < 1.0:
+          use test.eq "hand follows the throw" 1.0 changing.reach
+          use test.eq "correct gate" from changing.previous
+          count := self + 1
+        use test.holds "hand does not snap across the cabin" (abs (last.reach-changing.reach) <= 5.13*dt)
+        use test.eq "no brake during change" 0.0 changing.stroke
+      use test.holds "distinct reach and throw" (count >= (if column then 27u32 else 19u32))
+      use test.eq "second selected" 2u32 changing.gear
+      use test.eq "lever engaged" 1.0 changing.phase
+      use test.eq "return after selecting" 0.0 changing.reach
+    // A very short pull, then a downshift before returning to the
+    // rim. Repeat through opposite lock, with both seating positions.
+    for sign in #[-1.0,1.0]:
+      let hand = rack.seated 2
+      let grip = rack.resting
+      let peak = 0.0
+      let moved = 0u32
+      for i in 0u32..285u32:
+        let before = hand
+        let last = grip
+        let to = if i < 80 then 2u32 else 1u32
+        hand := rack.operate self to (i < 5) column dt
+        let angle = 3.8 * sin (U32.to_f32 i * dt * 2.7)
+        grip := rack.steering_hands last angle sign hand dt
+        if hand.stroke > before.stroke:
+          use test.holds "grip before pull" (hand.reach == 1.0 and hand.across == 1.0)
+        if hand.across < before.across:
+          moved := self + 1
+          use test.holds "one arc at a time" (hand.reach == 1.0 and before.reach == 1.0 and hand.stroke == 0.0)
+        if hand.phase > 0.0 and hand.phase < 1.0:
+          use test.holds "finish transfer before throw" (hand.across == 0.0 and hand.reach == 1.0)
+        use test.holds "no wrist jumps" (abs (grip.left.velocity-last.left.velocity) < 0.801 and abs (grip.right.velocity-last.right.velocity) < 0.801)
+        peak := max peak hand.stroke
+      use test.holds "tap pulls lever" (peak == 1.0 and moved >= 44)
+      use test.eq "let go before returning" 0.0 hand.stroke
+      use test.eq "find the rim" 0.0 hand.reach
+      use test.eq "downshift complete" 1u32 hand.gear
+    let shift = rack.seated 1
+    let through = false
+    for i in 0u32..288u32:
+      shift := rack.operate self (if i < 65 then 2 else 3) false column dt
+      if shift.gear == 2 and shift.phase >= 0.95:
+        through := true
+      if shift.gear == 3:
+        use test.holds "complete the first throw first" (through and shift.previous == 2)
+    use test.holds "back at the wheel in third" (shift.gear == 3 and shift.reach == 0.0)
   use test.near "grip restored" 0.001 0.0 pose.right.open
   let feet = rack.waiting
   for i in 0u32..256u32:
@@ -1812,15 +2008,15 @@ func check_impacts (): Unit ! { test.Test } =>
   glass.last := 0.1
   glass := rain.splash self 0.1 95.0 415.0 0.9 false
   use test.eq "one spreading rim" 1u32 glass.crowns.length
-  glass := rain.step self 0.14 0.04 0.0 calm 0.0 0.0 0.0 sheet
+  glass := rain.step self 0.14 0.04 0.0 calm 0.0 0.0 0.0 sheet #[]
   use test.eq "rim lasts more than one frame" 8u32 (rain.impacts glass).length
-  glass := rain.step self 0.34 0.04 0.0 calm 0.0 0.0 0.0 sheet
+  glass := rain.step self 0.34 0.04 0.0 calm 0.0 0.0 0.0 sheet #[]
   use test.eq "sheet collapsed" 0u32 glass.crowns.length
   use test.holds "water remains after breakup" (glass.beads.length > 4)
   // Place a fresh impact in the swept sector, then move the blades.
   glass.blade := -0.5
   glass := rain.splash self 0.34 345.0 359.0 0.8 true
-  glass := rain.step self 0.38 0.04 0.0 calm 0.0 0.0 0.855 sheet
+  glass := rain.step self 0.38 0.04 0.0 calm 0.0 0.0 0.855 sheet #[]
   use test.eq "wiper removes splash" 0u32 glass.crowns.length
   return ()
 
@@ -1837,7 +2033,7 @@ func check_streams (): Unit ! { test.Test } =>
   glass.beads := self.push large
   let dt = 1.0/60.0
   for i in 1u32..31u32:
-    glass := rain.step self (0.1 + U32.to_f32 i * dt) dt 0.0 calm 0.0 0.0 0.0 sheet
+    glass := rain.step self (0.1 + U32.to_f32 i * dt) dt 0.0 calm 0.0 0.0 0.0 sheet #[]
   let x = large.x
   let y = large.y
   let time = 0.1
@@ -1856,10 +2052,10 @@ func check_streams (): Unit ! { test.Test } =>
   // Once the head leaves, the trace fades or is cut by the wiper.
   let dry = @copy glass
   for i in 1u32..31u32:
-    dry := rain.step self (0.6+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet
+    dry := rain.step self (0.6+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet #[]
   use test.eq "evaporation" 0u32 dry.runs.length
   glass.blade := -0.5
-  glass := rain.step self 0.64 0.04 0.0 calm 0.0 0.0 0.855 sheet
+  glass := rain.step self 0.64 0.04 0.0 calm 0.0 0.0 0.855 sheet #[]
   use test.eq "cleared path" 0u32 glass.runs.length
   large.y := 230.0
   let wind = still_air sheet 25.0
@@ -2193,14 +2389,14 @@ func check_wipers (): Unit ! { test.Test } =>
         glass.near := wiper.catch self arm centre 52.0 0.6
       else:
         glass.far := wiper.catch self arm centre 52.0 0.6
-      glass := rain.step self 1.04 0.04 0.0 calm 0.0 0.0 (top+0.008) sheet
+      glass := rain.step self 1.04 0.04 0.0 calm 0.0 0.0 (top+0.008) sheet #[]
       use test.near "sweep reaches the top between frames" 0.00001 (rain.blade_at top) glass.spill.blade
       use test.near "reversal belongs to the correct time" 0.00001 1.032 glass.spill.born
       use test.holds "two independent leading edges" (glass.spill.way > 0.0 and glass.way < 0.0)
       use test.holds "the ridge clings before releasing" ((rain.ridges glass sheet).length > 0 and glass.beads.length == 0)
       for j in 1..10:
         let t = U32.to_f32 j*0.04
-        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet
+        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet #[]
       let total = 0.0
       for d in glass.beads:
         total := self + rain.volume d.r
@@ -2210,7 +2406,7 @@ func check_wipers (): Unit ! { test.Test } =>
       // driver's blade on the way back. Follow the same deposit.
       for j in 10..13:
         let t = U32.to_f32 j*0.04
-        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet
+        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet #[]
       use test.holds "old ridge cleared" (glass.spill.way == 0.0)
       let caught = 0.0
       let silt = 0.0
@@ -2237,7 +2433,7 @@ func check_wipers (): Unit ! { test.Test } =>
   let line = wiper.catch (wiper.empty ()) arm ((arm.heel+arm.tip)*0.5) 62.0 0.75
   full.spill := wiper.stop line (wiper.empty ()) 1.0 (rain.blade_at top) 77
   for i in 1..13:
-    full := rain.step self (1.0+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet
+    full := rain.step self (1.0+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet #[]
     use test.holds "limited height field" (full.beads.length <= 2304)
   let dirty = false
   for d in full.beads:
@@ -2291,9 +2487,10 @@ func check_duel (): Unit ! { test.Test } =>
       let box = hud.slots size h density
       let s = box.pad
       let y = if box.small then 35.0*s else 50.0*s
-      use test.eq "event switch" 12u32 (hud.pick box size (box.edge - 244.0*s) y)
-      use test.eq "two laps tab" 13u32 (hud.pick box size (box.edge - 164.0*s) y)
-      use test.eq "duel tab" 14u32 (hud.pick box size (box.edge - 52.0*s) y)
+      use test.eq "event switch" 12u32 (hud.pick box size (box.edge - 348.0*s) y)
+      use test.eq "two laps tab" 13u32 (hud.pick box size (box.edge - 275.0*s) y)
+      use test.eq "duel tab" 14u32 (hud.pick box size (box.edge - 175.0*s) y)
+      use test.eq "descent tab" 15u32 (hud.pick box size (box.edge - 65.0*s) y)
       for i in 0u32..4u32:
         let x = if box.small then box.left + box.tab * (0.5 + U32.to_f32 i) else if i == 0 then 129.0*s else if i == 1 then size*0.5-91.0*s else if i == 2 then size*0.5+91.0*s else size-154.0*s
         use test.eq "class and controls" (if i == 0 then 11u32 else i+7) (hud.pick box size x (box.bottom-30.0*s))
@@ -2313,7 +2510,7 @@ func check_alignment (): Unit ! { test.Test } =>
       for press in #[-0.06,0.0,0.026,0.055]:
         let (initial,level) = wheels.front_plane car 1.0 press 0.0 1.0
         for turn in #[-0.52,-0.23,0.0,0.23,0.52]:
-          let (s,c) = sin_cos (motion.steering turn car.track car.wheelbase)
+          let (s,c) = sin_cos (rack.knuckle car turn car.track)
           let (a,b) = wheels.front_plane car 1.0 press s c
           let (m,n) = wheels.front_plane car (-1.0) press (0.0-s) c
           use test.near "same lock in the other direction" 0.000002 a m
@@ -2349,6 +2546,91 @@ func check_alignment (): Unit ! { test.Test } =>
 
 io test_alignment (): test.Report => test.run check_alignment
 
+// Resolve the independent figures from the service manuals at the
+// knuckles. The two lock angles and the ratio at centre are distinct.
+func check_linkages (): Unit ! { test.Test } =>
+  let rad = 0.017453293
+  for (id,gain,turns) in #[(0u32,18.6,3.70447),(1,21.4,4.0),(2,20.8,3.83),(3,16.63063,3.5),(4,22.1,3.8),(5,17.8,2.5)]:
+    let car = fleet.spec id
+    let box = rack.steering car
+    let last = 0.0
+    let palm = rack.resting
+    let overlap = 0.0
+    for i in 0u32..65u32:
+      let angle = box.limit*U32.to_f32 i/64.0
+      let column = rack.column box angle
+      use test.holds "continuous travel to the stop" (i == 0 or column > last)
+      use test.near "wheel to axle" 0.000002 angle (rack.axle box column)
+      let inner = rack.knuckle car angle car.track
+      let mirror = rack.knuckle car (0.0-angle) (0.0-car.track)
+      use test.near "left and right stop" 0.000002 inner (0.0-mirror)
+      last := column
+    use test.near "turns lock to lock" 0.00005 turns (last*box.gain/3.14159265)
+    use test.near "steering at centre" 0.0001 gain (1000.0*rack.column box 0.001*box.gain)
+    let dt = 1.0/240.0
+    let at = 0.0
+    let speed = 0.0
+    let worst = 0.0
+    for i in 0u32..3840u32:
+      let goal = if i < 960 then box.stop else if i < 2880 then 0.0-box.stop else 0.0
+      (at,speed) := rack.push box at speed goal 0.0 dt
+      palm := rack.turn self (at*box.gain) 0.0 dt
+      overlap := max overlap (palm.left.open+palm.right.open)
+      let peak = max (abs palm.right.velocity) (abs palm.left.velocity)
+      worst := max worst peak
+      if i == 959 or i == 2879 or i == 3839:
+        use test.near "settle at the requested lock" 0.00001 goal at
+        use test.near "both hands close" 0.001 0.0 (palm.left.open+palm.right.open)
+    use test.holds "one glove stays planted" (overlap < 1.0001)
+    use test.holds "hand speed at both locks" (worst <= rack.rate+0.001)
+  for (id,centre,inside,outside) in #[
+    (0u32,0.35758880,21.0,20.0),(0,0.62569477,38.5,33.5),
+    (1,0.33391275,20.0,18.0+20.0/60.0),(1,0.65081363,41.3,33.9),
+    (2,0.33704441,20.0,18.0+40.0/60.0),(2,0.62754410,39.0,33.3),
+    (5,0.32352500,20.0,17.0+16.0/60.0),(5,0.52494891,35.0,26.27942),
+  ]:
+    let car = fleet.spec id
+    use test.near "inside wheel" 0.00001 (inside*rad) (rack.knuckle car centre car.track)
+    use test.near "outside wheel" 0.00001 (outside*rad) (rack.knuckle car centre (0.0-car.track))
+  for (id,radius) in #[(fleet.escort,29.7*0.3048*0.5),(fleet.peugeot,5.40)]:
+    let car = fleet.spec id
+    let outside = rack.knuckle car (rack.steering car).limit (0.0-car.track)
+    use test.near "front tyre sweep" 0.01 radius (car.wheelbase/sin outside + car.tyre*0.5)
+  return ()
+
+io test_linkages (): test.Report => test.run check_linkages
+
+func check_clearance (): Unit ! { test.Test } =>
+  for id in 0..fleet.count:
+    let car = fleet.spec id
+    let housing = coach.arch car
+    let centre = wheels.outer car + wheels.bump - car.radius
+    // Use the narrowest point on the chords between successive
+    // vertices of the liner. A sphere covers any steering angle.
+    let room = housing * cos (3.14159265/64.0) - centre
+    for low in #[false,true]:
+      let mesh = if low then wheels.rolling car else wheels.wheel car
+      let peak = 0.0
+      for i in 0..mesh.count:
+        let x = real mesh.points (i*8)
+        let y = real mesh.points (i*8+1)
+        let z = real mesh.points (i*8+2)
+        peak := max peak (x*x+y*y+z*z)
+      use test.holds "rotating tyre clears wheelhouse" (room > sqrt peak + 0.003)
+  let wheel = $motion.Wheel {
+    rubber: motion.new_tread, brake: brakes.cold, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0,
+    press: 0.084, load: 0.0, slip: 0.0, slide: 0.0,
+  }
+  for sag in #[0.033,0.008,0.0]:
+    wheel.rubber.dent := sag
+    use test.near "upper stop holds during rebound" 0.00001 wheels.bump (motion.upright wheel)
+    wheel.press := 0.025
+    use test.near "travel below the stop" 0.00001 (0.025-sag) (motion.upright wheel)
+    wheel.press := 0.084
+  return ()
+
+io test_clearance (): test.Report => test.run check_clearance
+
 func check_scrub (): Unit ! { test.Test } =>
   let dt = 1.0/240.0
   let speed = 0.0
@@ -2358,12 +2640,12 @@ func check_scrub (): Unit ! { test.Test } =>
   let rolled = 0.0
   for i in 0u32..720u32:
     let aim = if i < 360 then 0.52 else 0.0
-    let (a,v) = rack.push angle speed aim 0.0 dt
-    let (opposite,w) = rack.push (0.0-angle) (0.0-speed) (0.0-aim) 0.0 dt
+    let (a,v) = rack.push rack.quick angle speed aim 0.0 dt
+    let (opposite,w) = rack.push rack.quick (0.0-angle) (0.0-speed) (0.0-aim) 0.0 dt
     use test.holds "mirrored steering" (abs (opposite+a) < 0.00001 and abs (v+w) < 0.00001)
     use test.holds "stationary steering rate and inertia" (abs v * rack.ratio <= 3.451 and abs (v-speed) * rack.ratio <= 48.01*dt)
     let before = @copy pose
-    pose := rack.turn self a 0.0 dt
+    pose := rack.turn self (a*rack.ratio) 0.0 dt
     let left = abs (pose.left.angle - before.left.angle - v*rack.ratio*dt)
     let right = abs (pose.right.angle - before.right.angle - v*rack.ratio*dt)
     unsupported := self + min left right
@@ -2380,7 +2662,7 @@ func check_scrub (): Unit ! { test.Test } =>
   for ground in #[0.0,0.5,2.4,3.8,5.9,6.0,25.0]:
     for i in 0u32..240u32:
       let aim = if i < 65 then 0.52 else if i < 118 then -0.56 else if i < 182 then 0.56 else 0.0
-      let (a,v) = rack.push angle speed aim ground dt
+      let (a,v) = rack.push rack.quick angle speed aim ground dt
       let maximum = 3.2*dt
       use test.holds "mechanical stops" (abs a <= 0.56 and abs (a-angle) <= maximum+0.00001)
       if ground >= 6.0:
@@ -2392,3 +2674,630 @@ func check_scrub (): Unit ! { test.Test } =>
   return ()
 
 io test_scrub (): test.Report => test.run check_scrub
+
+func check_camber (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let dt = 1.0/240.0
+  for way in #[-1.0,1.0]:
+    let lean = 0.045*way
+    let a = motion.camber lean 24.0 24.0
+    use test.near "stationary patch" 0.000001 0.0 (motion.camber lean 0.0 0.0)
+    use test.near "locked tyre" 0.000001 0.0 (motion.camber lean 24.0 0.0)
+    use test.near "reverse sign" 0.000001 (0.0-a) (motion.camber lean (-24.0) (-24.0))
+    let small = motion.camber lean 1.0 1.0
+    use test.holds "builds with speed" (small*way > 0.0 and abs small < abs a)
+    for speed in #[24.0,-24.0]:
+      let angle = motion.camber lean speed speed
+      let tyre = $motion.Wheel {
+        rubber: motion.new_tread, brake: brakes.cold, water: 0.0, turf: 0.0, load: 3500.0,
+        press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, turns: 0.0, spin: speed/0.28,
+      }
+      for torque in #[0.0,600.0,2200.0]:
+        let force = motion.roll tyre 0.28 speed 0.0 angle torque 0.0 false false dt
+        let x = force.ahead
+        let y = force.left
+        let grip = tyre.load * 0.95 * (1.04 - tyre.load*0.000028)
+        use test.holds "camber shares the contact limit" (x*x+y*y <= grip*grip+1.0)
+        use test.holds "no energy from lean" (x*speed - (x*cos angle+y*sin angle)*force.wheel.spin*0.28 < 0.01)
+        if torque == 0.0:
+          use test.near "rolls towards lean in both directions" 0.001 (0.8*lean) (y/grip)
+  for id in 0u32..fleet.count:
+    for cup in #[true,false]:
+      let setup = if cup then fleet.cup id else fleet.spec id
+      let car = motion.put road 150.0 0.0 1.0 setup
+      let tyre = @copy car.a
+      tyre.spin := 26.0/setup.radius
+      tyre.press := 0.034
+      let low = @copy tyre
+      low.press := -0.024
+      let bank = (tyre.press - low.press)/(2.0*setup.rear)
+      if id == fleet.trueno or id == fleet.escort:
+        let left = motion.back_contact setup tyre low 1.0 bank 0.04 26.0
+        let right = motion.back_contact setup low tyre (-1.0) bank 0.04 26.0
+        use test.near "live axle follows bank" 0.000001 0.0 left
+        use test.near "both hubs square to road" 0.000001 0.0 right
+      for turn in #[0.0,0.22,0.52]:
+        let left = motion.front_contact setup tyre 1.0 bank 0.06 26.0 3.0 turn
+        let right = motion.front_contact setup tyre (-1.0) (0.0-bank) 0.06 26.0 (-3.0) (0.0-turn)
+        use test.near "equal opposite bends" 0.000001 left (0.0-right)
+      // Opposite throttle corrections for the same steering angle and
+      // direction of motion. Only the driven axle needs room to roll.
+      car.nerve := 3.0
+      car.steer := 0.20
+      let (s,c) = sin_cos car.yaw
+      car.vx := 31.0*s
+      car.vz := 31.0*c
+      let straight = motion.judge road car
+      car.vx := 31.0*(s*0.98+c*0.2)
+      car.vz := 31.0*(c*0.98-s*0.2)
+      let slide = motion.judge road car
+      use test.near "scrub on drive axle" 0.001 0.25 (if setup.front_drive then straight.gas else slide.gas)
+      use test.near "free to accelerate" 0.001 1.0 (if setup.front_drive then slide.gas else straight.gas)
+  return ()
+
+io test_camber (): test.Report => test.run check_camber
+
+func check_deflection (): Unit ! { test.Test } =>
+  let bare = shape.blank ()
+  let metal = shape.stuff 0x92908f 0.3 0.87 shape.paint 1.0
+  let panel = (func (mesh: own shape.Shape) -> (z: F32): shape.Shape =>
+    return shape.quad mesh (vec (-0.7) 0.3 z) (vec 0.7 0.3 z) (vec 0.7 1.2 z) (vec (-0.7) 1.2 z) metal)
+  let shell = panel (shape.blank ()) 0.0
+  // Put the first surface last in the hierarchy. Miss several
+  // subtrees, then return the nearest intersection.
+  for i in 0u32..9u32:
+    shell := panel self (0.0 - 0.1*U32.to_f32 i)
+  shell := panel self 0.5
+  let hull = deflect.index shell 0 0 shell.corners.length bare
+  let front = vec 0.0 0.75 1.5
+  let rear = vec 0.0 0.75 (-1.5)
+  let r = 0.05
+  let square = deflect.trace hull front rear r
+  use test.eq "paint" shape.paint square.material
+  use test.near "sphere centre stops short" 0.000002 (0.95/3.0) square.time
+  use test.near "front face" 0.000002 1.0 square.normal.z
+  let behind = deflect.trace hull rear front r
+  use test.near "other side" 0.000002 (0.65/3.0) behind.time
+  use test.near "two sided" 0.000002 (-1.0) behind.normal.z
+  let edge = deflect.trace hull (vec 0.73 0.65 1.5) (vec 0.73 0.65 (-1.5)) r
+  use test.near "edge capsule" 0.000002 (0.96/3.0) edge.time
+  use test.near "grazing normal" 0.00002 0.6 edge.normal.x
+  let corner = deflect.trace hull (vec 0.72 1.22 1.5) (vec 0.72 1.22 (-1.5)) r
+  use test.near "corner sphere" 0.000002 ((1.0-sqrt 0.0017)/3.0) corner.time
+  use test.near "corner x" 0.00002 0.4 corner.normal.x
+  use test.near "corner y" 0.00002 0.4 corner.normal.y
+  let miss = deflect.trace hull (vec 0.74 1.24 1.5) (vec 0.74 1.24 (-1.5)) r
+  use test.holds "miss despite box overlap" (miss.time > 1.0)
+  let away = deflect.trace hull (vec 0.3 0.65 0.55) front r
+  use test.holds "separating chip" (away.time > 1.0)
+  let side = deflect.trace hull (vec (-1.3) 0.65 0.53) (vec 0.0 0.65 0.53) r
+  use test.near "parallel graze" 0.00001 (0.56/1.3) side.time
+  // Seven metres of travel, but less than one millimetre of overlap.
+  let small = deflect.trace hull (vec 0.702 0.65 7.0) (vec 0.702 0.65 0.0) 0.00236
+  use test.near "tiny stone on a long throw" 0.000002 ((6.5-sqrt (0.00236*0.00236-0.002*0.002))/7.0) small.time
+  let origin = #[1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0, 0.0,0.0,0.0]
+  let pose = (func (z: F32): #[F32] => #[1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0, 0.0,0.0,z])
+  let hulls = #[hull]
+  // A stationary stone in front of an advancing panel. The duration
+  // may span only the end of the original motion, as at emission.
+  let actors = #[deflect.moving 4 0 0 origin (pose 1.0)]
+  let place = vec 0.3 0.64 1.3
+  for portion in #[1.0,0.5]:
+    let impact = deflect.sweep hulls actors place place r (0.04*portion) 0.04
+    use test.eq "right car" 4u32 impact.index
+    use test.near "time of contact" 0.00001 (1.0-0.25/portion) impact.step
+    use test.near "carrying surface" 0.00001 25.0 impact.velocity.z
+    use test.near "chip imprint" 0.00001 0.5 impact.point.z
+    use test.near "convection to current pose" 0.00001 1.5 impact.here.z
+  let across = deflect.sweep hulls actors (place-vec 0.15 0.0 0.0) place r 0.02 0.04
+  use test.near "shear within a partial step" 0.00001 7.5 across.tangent.x
+  use test.near "projected onto panel" 0.00001 0.0 (across.tangent.dot across.normal)
+  let reset = #[deflect.moving 0 0 0 origin (pose 8.0)]
+  let warp = deflect.sweep hulls reset place place r 0.04 0.04
+  use test.holds "recovery skips sweep" (warp.step > 1.0)
+  let (s,c) = sin_cos 0.11
+  let yaw = #[c,0.0,0.0-s, 0.0,1.0,0.0, s,0.0,c, 0.0,0.0,0.0]
+  let turning = #[deflect.moving 0 0 0 origin yaw]
+  let probe = vec (-0.44) 0.64 0.575
+  let twist = deflect.sweep hulls turning probe probe r 0.04 0.04
+  use test.holds "moving edge intercepts" (twist.step > 0.1 and twist.step < 0.9 and twist.velocity.z > 0.8)
+  use test.near "turned panel" 0.00001 0.5 twist.point.z
+  use test.near "normal at impact" 0.00001 1.0 twist.outward.length
+  // Shoot a stone through the centre of each actual windscreen.
+  for id in 0u32..fleet.count:
+    let car = fleet.spec id
+    let (a,b) = body.front_glass car
+    let (mesh,panel_start,count,last) = body.car car
+    let glazing = body.windows car
+    let actual = deflect.index mesh panel_start count last glazing
+    let n = (vec 0.0 (a.z-b.z) (b.y-a.y)).normalized
+    let centre = vec 0.0 ((a.y+b.y)*0.5) ((a.z+b.z)*0.5)
+    let hit = deflect.trace actual (centre+n*0.35) (centre-n*0.35) 0.014
+    use test.eq "front pane" deflect.screen hit.material
+    use test.near "raked glass" 0.00001 1.0 (n.dot hit.normal)
+    use test.near "front surface" 0.00001 0.48 hit.time
+  return ()
+
+io test_deflection (): test.Report => test.run check_deflection
+
+func check_strikes (): Unit ! { test.Test } =>
+  let still = vec 0.0 0.0 0.0
+  let right = vec 1.0 0.0 0.0
+  // A stone hitting a panel two-thirds through the last substep,
+  // alongside a microphone travelling at the same speed.
+  let panel = $deflect.Contact {
+    index: 0, step: 0.666667, material: shape.paint,
+    point: vec 0.4 0.6 0.0, normal: right, here: vec 11.0 0.0 0.0,
+    outward: right, velocity: right*23.0, tangent: still,
+  }
+  use test.eq "steel" 0u32 (impacts.panel 0 panel)
+  use test.eq "Duroplast" 2u32 (impacts.panel 5 panel)
+  panel.point.y := 0.1
+  use test.eq "underbody" 3u32 (impacts.panel 5 panel)
+  panel.material := shape.trim
+  use test.eq "trim" 5u32 (impacts.panel 5 panel)
+  panel.material := shape.headlamp
+  use test.eq "lens" 4u32 (impacts.panel 5 panel)
+  panel.material := deflect.screen
+  let blow = $spray.Blow {
+    panel, speed: 10.0, energy: 0.4, remaining: 0.01,
+    size: 0.012, seed: 0.43, stone: true, dirt: false,
+  }
+  let strike = $impacts.Strike { at: 0.08, id: 5, hit: blow }
+  let take = impacts.listen #[strike] 0.09 0.18 (right*10.0) right panel.velocity true
+  use test.eq "one sound" 12u32 take.length
+  if take.length == 12:
+    use test.near "at half speed" 0.00001 0.16 take[0]
+    use test.eq "glass" 1.0 take[6]
+    use test.near "pan right" 0.00001 0.94 take[8]
+    use test.near "no pitch shift" 0.00001 1.0 take[10]
+    use test.near "listener approaches" 0.000001 (1.0/366.0) take[11]
+  let distant = impacts.listen #[strike] 0.09 0.09 (right*50.0) right still false
+  use test.eq "out of range" 0u32 distant.length
+  use test.near "leaving" 0.000001 (1.0/320.0) (impacts.travel (right*(-1.0)) panel.velocity)
+  use test.near "same position" 0.000001 0.0 (impacts.travel still panel.velocity)
+  let across = impacts.travel (vec 0.1 1.5 9.0) panel.velocity
+  use test.near "intercept" 0.000001 (across*343.0) (vec (0.1-23.0*across) 1.5 9.0).length
+  return ()
+
+io test_strikes (): test.Report => test.run check_strikes
+
+func check_deposits (): Unit ! { test.Test } =>
+  let still = vec 0.0 0.0 0.0
+  let outward = vec 0.0 0.0 1.0
+  let panel = $deflect.Contact {
+    index: 0, step: 0.4, material: shape.paint,
+    point: vec 0.4 0.8 1.5, normal: outward, here: vec 11.0 0.0 0.0,
+    outward, velocity: outward*23.0, tangent: vec 10.0 0.0 0.0,
+  }
+  let water = splatter.deposit #[] panel 0.016 10.0 false 0.3 0.01
+  let clay = splatter.deposit #[] panel 0.016 10.0 true 0.3 0.01
+  let applied = splatter.describe water
+  use test.eq "one wet spot" 18u32 applied.length
+  if water.length == 1 and clay.length == 1 and applied.length == 18:
+    use test.near "wet radius" 0.00001 (0.0-water[0].radius) applied[9]
+    use test.near "local x" 0.00001 panel.point.x applied[6]
+    use test.near "seed" 0.00001 0.3 applied[13]
+    use test.near "age" 0.00001 0.01 applied[17]
+    use test.near "flow along face" 0.00001 0.5 applied[14]
+    use test.near "no motion across face" 0.00001 0.0 applied[16]
+    use test.holds "water spreads further" (water[0].radius > clay[0].radius)
+  use test.eq "drop drains" 0u32 (splatter.drain water 0.0 3.0).length
+  let stained = splatter.drain clay 1.0 2.0
+  use test.eq "soil remains" 1u32 stained.length
+  use test.eq "slower in dry air" 1u32 (splatter.drain stained.copy 0.0 10.0).length
+  use test.eq "rain erodes clump" 0u32 (splatter.drain stained 1.0 10.0).length
+  let dots: #[splatter.Mark] = #[]
+  for k in #[deflect.screen, shape.glass, shape.cloth, shape.rubber]:
+    panel.material := k
+    dots := splatter.deposit self panel 0.03 20.0 true 0.3 0.0
+  panel.material := shape.headlamp
+  panel.normal.y := -0.5
+  dots := splatter.deposit self panel 0.03 20.0 true 0.3 0.0
+  use test.eq "screen has separate film and underside stays clear" 0u32 dots.length
+  panel.normal := outward
+  panel.tangent := still
+  for i in 0u32..(splatter.limit+4):
+    panel.index := 0
+    dots := splatter.deposit self panel 0.012 20.0 false 0.4 0.0
+    panel.index := 5
+    dots := splatter.deposit self panel 0.022 20.0 true 0.8 0.0
+  let many = splatter.describe dots
+  use test.eq "caps apply per car" (6+24*splatter.limit) many.length
+  if many.length == 6+24*splatter.limit:
+    use test.near "first shell count" 0.0 (U32.to_f32 splatter.limit) many[0]
+    use test.near "empty shell count" 0.0 0.0 many[2]
+    use test.near "last shell count" 0.0 (U32.to_f32 splatter.limit) many[5]
+    use test.holds "grouped by shell" (many[9] < 0.0 and many[9+12*splatter.limit] > 0.0)
+  return ()
+
+io test_deposits (): test.Report => test.run check_deposits
+
+func check_heat (): Unit ! { test.Test } =>
+  let cold = $thermal.State { skin: thermal.air, core: thermal.air, cold: 190.0 }
+  let warm = thermal.fitted (fleet.spec fleet.trueno) false
+  let golf = fleet.spec fleet.golf
+  let front = thermal.fitted golf true
+  let rear = thermal.fitted golf false
+  use test.eq "front label" 200.0 front.cold
+  use test.eq "rear label" 180.0 rear.cold
+  use test.eq "saloon light load" 140.0 (thermal.fitted (fleet.spec fleet.trabant) false).cold
+  for i in 0..fleet.count:
+    for nose in #[false,true]:
+      use test.eq "gravel preparation" 180.0 (thermal.fitted (fleet.cup i) nose).cold
+  use test.near "ambient pressure" 0.0001 190.0 (thermal.pressure cold)
+  let heated = cold
+  heated.core := self + 28.515
+  use test.near "ten percent rise in absolute pressure" 0.001 219.1325 (thermal.pressure heated)
+  let (spring, side) = thermal.stiffness heated
+  use test.holds "vertical spring more sensitive" (spring > side and side > 1.0)
+  use test.holds "water lifts softer tyre earlier" (thermal.hold front 30.0 1.0 0.0 > thermal.hold rear 30.0 1.0 0.0)
+  let (support, _) = thermal.stiffness front
+  let (soft, _) = thermal.stiffness rear
+  use test.holds "pressure changes deflection" (support > soft)
+
+  let locked = thermal.work 3000.0 20.0 0.0 0.0 (-2400.0) 0.0
+  use test.eq "locked tyre has no rolling heat" 0.0 locked.rolling
+  use test.eq "locked tyre rubs on road" 48000.0 locked.slip
+  let reverse = thermal.work 3000.0 (-20.0) 0.0 (-20.0) 0.0 0.0
+  use test.eq "no slip at synchronous speed" 0.0 reverse.slip
+  use test.near "casing flexes in reverse" 0.001 390.0 reverse.rolling
+  let spin = thermal.work 3000.0 0.0 0.0 20.0 2400.0 0.0
+  use test.eq "same relative speed in a burnout" locked.slip spin.slip
+  let sideways = thermal.work 3000.0 20.0 5.0 20.0 0.0 (-2100.0)
+  use test.eq "lateral work" 10500.0 sideways.slip
+  let idle = thermal.advance cold thermal.idle 0.145 3200.0 1.0 0.0 0.1
+  use test.holds "no source at rest" (idle.skin == cold.skin and idle.core == cold.core)
+
+  // Both balances summed must cancel the internal heat transfer.
+  // For 25 m/s of airflow the surface loses 34 W/K and the core 11.75.
+  let slide = thermal.work 3000.0 25.0 0.0 23.0 (-2000.0) 0.0
+  let next = thermal.advance warm slide 0.185 3000.0 0.0 0.0 0.1
+  let rise = 1250.0 * (next.skin - warm.skin) + 8200.0 * (next.core - warm.core)
+  let lost = 34.0 * (next.skin - thermal.air) + 11.75 * (next.core - thermal.air)
+  use test.near "storage and cooling match work" 0.02 (0.1 * (0.21 * slide.slip + slide.rolling)) (rise + 0.1 * lost)
+  let hot = warm
+  let fine = warm
+  for _ in 0..120:
+    hot := thermal.advance hot locked 0.185 3000.0 0.0 0.0 0.05
+    for _ in 0..12:
+      fine := thermal.advance fine locked 0.185 3000.0 0.0 0.0 (1.0/240.0)
+  use test.near "skin converges" 0.07 hot.skin fine.skin
+  use test.near "core converges" 0.01 hot.core fine.core
+  use test.holds "carcass lags tread" (hot.skin > warm.skin + 30.0 and hot.core < warm.core + 2.0)
+  let grip = thermal.hold warm 25.0 0.0 0.0
+  use test.holds "cold and overheated rubber give up grip" (grip > thermal.hold cold 25.0 0.0 0.0 and grip > thermal.hold hot 25.0 0.0 0.0)
+  let damp = hot
+  let dry = hot
+  for _ in 0..100:
+    damp := thermal.advance damp reverse 0.185 3000.0 1.0 0.0 0.05
+    dry := thermal.advance dry reverse 0.185 3000.0 0.0 0.0 0.05
+  use test.holds "water cools tread" (damp.skin + 10.0 < dry.skin and dry.skin < hot.skin)
+  let above = thermal.advance hot thermal.idle 0.185 0.0 1.0 0.0 0.1
+  let clear = thermal.advance hot thermal.idle 0.185 0.0 0.0 0.0 0.1
+  use test.eq "airborne over a puddle" above.skin clear.skin
+  return ()
+
+io test_heat (): test.Report => test.run check_heat
+
+func check_print (): Unit ! { test.Test } =>
+  let foot = vec 1.0 0.1 24.0
+  let axis = vec 1.0 0.0 0.0
+  let w = $motion.Wheel {
+    rubber: motion.new_tread, brake: brakes.cold, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0,
+    press: 0.0, load: 3200.0, slip: 0.0, slide: 0.0,
+  }
+  let light = imprint.contact w 0.185 0.28 22.0 1.0 foot axis 0xffffffff
+  use test.eq "rolling tyre leaves the block pattern" 0.0 light.smear
+  w.slide := 22.0
+  w.slip := 1.45
+  let lock = imprint.contact w 0.185 0.28 22.0 1.0 foot axis 0
+  use test.eq "dragging the tyre smears the blocks" 1.0 lock.smear
+  use test.holds "deep skid darkens gravel" (lock.dark > light.dark*3.0)
+  w.load := 0.0
+  let air = imprint.contact w 0.185 0.28 22.0 1.0 foot axis 0
+  use test.eq "lifted tyre makes no print" 0.0 air.dark
+  w.load := 3200.0
+  w.slide := 2.0
+  let soft = imprint.contact w 0.185 0.28 22.0 1.0 foot axis 0
+  w.rubber.heat.cold := 290.0
+  let hard = imprint.contact w 0.185 0.28 22.0 1.0 foot axis 0
+  use test.holds "pressure shortens the contact patch" (soft.smear > hard.smear)
+  for sign in #[-1.0,1.0]:
+    w.spin := sign*120.0
+    w.turn := if sign < 0.0 then 0.05 else 6.26
+    w.turns := 10000.0
+    let speed = w.spin * 0.28
+    let start = imprint.contact w 0.185 0.28 (abs speed) sign foot axis 0xffffffff
+    let sum = 0.0
+    for _ in 0u32..40u32:
+      let step = motion.roll w 0.28 speed 0.0 0.0 0.0 0.0 false false (1.0/240.0)
+      w := step.wheel
+      sum := self + w.spin/240.0
+      let trace = imprint.contact w 0.185 0.28 (abs speed) sign foot axis 0
+      use test.near "unwrapped tread phase" 0.001 (sum*sign*(68.0/6.2831853)) (imprint.end_phase start trace - start.phase)
+    let trace = imprint.contact w 0.185 0.28 (abs speed) sign foot axis 0
+    let strip = imprint.words #[start,trace] 2
+    use test.eq "a pair of triangles" 48u32 strip.length
+    use test.eq "cannot join to overwritten data" 0u32 (imprint.words #[start,trace] (imprint.capacity+1)).length
+  return ()
+
+io test_print (): test.Report => test.run check_print
+
+func check_descent (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let summit = circuit.place road timing.summit 0.0
+  let bottom = circuit.place road (timing.summit + timing.descent) 0.0
+  use test.near "height of the pass" 0.45 42.0 (summit.y-bottom.y)
+  use test.holds "three garage events" (timing.next (timing.next (timing.next $timing.Laps)) == $timing.Laps)
+  let a = motion.put road timing.summit 0.0 1.0 (fleet.cup fleet.trueno)
+  let b = @copy a
+  b.gone := timing.valley
+  let first = timing.clear ()
+  first := timing.solo self road a b 0.0f64 40.0
+  use test.eq "one arrival per ten metres" 100u32 first.driver.length
+  use test.eq "first run has no rival" 0u32 (timing.shared first)
+  let next = timing.clear ()
+  next.rival := @copy first.driver
+  // The second car goes a second slower but catches a slide at
+  // the top. That changes its gap without moving the map marker.
+  a.run.bank := 1.5
+  next := timing.solo self road a b 0.0f64 41.0
+  use test.near "compare corrected time" 0.0001 (-0.5) (timing.gap next)
+  let shown = timing.clear ()
+  shown.rival := @copy next.rival
+  let start = @copy a
+  start.x := 0.0
+  start.vx := timing.descent/41.0
+  let end = @copy start
+  end.x := timing.descent
+  let line = ghost.drive (ghost.clear ()) start end 0.0f64 41.0 1.0 false
+  for i in 0u32..101u32:
+    let distance = U32.to_f32 i * timing.interval
+    let when = 41.0 * distance / timing.descent
+    use test.near "raw ghost travel" 0.001 distance (ghost.at_time line.samples when).x
+    if i > 0:
+      shown := timing.recall self next (when-0.0002)
+      use test.eq "do not reveal a future reading" (i-1) (timing.shared shown)
+    shown := timing.recall self next (when+0.0002)
+    use test.eq "reveal one crossing" i (timing.shared shown)
+    use test.eq "next sector" (min 4 (1+i/25)) (timing.sector shown)
+  use test.near "finish fixes the marker" 0.001 1000.0 (ghost.at_time line.samples 58.0).x
+  next := timing.solo self road b a 42.0f64 41.0
+  next := timing.solo self road a b 83.0f64 40.0
+  use test.near "backtracking cannot improve a result" 0.0001 (-0.5) (timing.gap next)
+  use test.near "review uses recorded gap" 0.0001 (timing.gap next) (timing.gap shown)
+  b.run.finish := 41.0f64
+  b.run.bank := 1.5
+  for (w,h) in #[(1280.0,720.0),(844.0,390.0),(390.0,844.0),(657.0,280.0),(322.0,181.0)]:
+    for detail in #[true,false]:
+      let art = hud.descent true b 39.5 next detail w h
+      let targets = 0u32
+      let fits = true
+      for i in 0..art.length / 16:
+        let k = i*16
+        if k+12 < art.length and art[k+12] == 6.0:
+          let x0 = art[k]
+          let y0 = art[k+1]
+          let wide = art[k+2]
+          let high = art[k+3]
+          fits := self and x0 >= 0.0 and y0 >= 0.0 and x0+wide <= w and y0+high <= h
+          if abs (high-51.0*1.32*min (w/950.0) (h/460.0)) < 0.01:
+            let pick = hud.finish_pick w h (x0 + wide*0.5) (y0 + high*0.5)
+            targets := self | (1 << pick)
+      use test.holds "descent fits" fits
+      use test.eq "retry, replay and sector times" 14u32 targets
+  return ()
+
+io test_descent (): test.Report => test.run check_descent
+
+func check_ghost (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let a = motion.put road timing.summit 0.0 1.0 (fleet.cup fleet.trueno)
+  a.x := 0.0
+  a.vx := 0.0
+  a.yaw := 6.2
+  a.yawing := 0.4
+  a.a.turn := 6.0
+  a.a.turns := 10000.0
+  a.b.turn := 0.3
+  a.b.turns := -2.0
+  let b = @copy a
+  b.x := 1.0
+  b.vx := 2.0
+  b.yaw := 6.6
+  b.a.turn := 0.4
+  b.a.turns := 10002.0
+  b.b.turn := 6.1
+  b.b.turns := -4.0
+  b.c.press := a.c.press+0.02
+  b.d.rubber.dent := a.d.rubber.dent+0.008
+  for inside in #[false,true]:
+    for rhs in #[false,true]:
+      for review in #[false,true]:
+        let w = 1280.0
+        let cx = if review then (if inside then (if rhs then w-174.0 else 179.0) else w-188.0) else if inside then (if rhs then w-102.0 else 102.0) else w-105.5
+        let cy = if review then 42.0 else if inside then 43.0 else 157.0
+        use test.holds "ghost switch" (hud.ghost_pick inside rhs review w 720.0 1.0 cx cy)
+        use test.holds "leave timeline free" (not (hud.ghost_pick inside rhs review w 720.0 1.0 cx 670.0))
+        use test.holds "nothing on first run" ((hud.reference #[] $hud.Solo inside rhs review w 1.0).length == 0)
+  let record = ghost.clear ()
+  use test.holds "empty record" ((ghost.at_time record.samples 0.0).seconds < 0.0)
+  record := ghost.drive self a b 0.0f64 1.0 (-1.0) false
+  let half = ghost.at_time record.samples 0.5
+  let car = ghost.place (@copy a) half
+  use test.near "constant acceleration" 0.00001 0.25 car.x
+  use test.near "turn past one revolution" 0.00001 6.4 car.yaw
+  use test.near "forward wheel" 0.00001 3.2 car.a.turn
+  use test.eq "forward revolutions" 10001.0 car.a.turns
+  use test.near "reverse wheel" 0.00001 3.2 car.b.turn
+  use test.eq "reverse revolutions" (-3.0) car.b.turns
+  use test.near "suspension travel" 0.00001 (a.c.press+0.01) car.c.press
+  use test.near "tyre deflection" 0.00001 (a.d.rubber.dent+0.004) car.d.rubber.dent
+  record := ghost.drive self b a 1.0f64 0.01 (-1.0) true
+  use test.near "hold before recovery" 0.00001 1.0 (ghost.at_time record.samples 1.009).x
+  use test.near "cut at recovery" 0.00001 0.0 (ghost.at_time record.samples 1.01).x
+  record := ghost.drive self a b 1.01f64 1.0 0.25 false
+  let end = ghost.at_time record.samples 100.0
+  use test.near "finish at the beam" 0.00001 1.26 end.seconds
+  use test.near "clip last frame" 0.00001 0.0625 end.x
+  record := ghost.clear ()
+  for i in 0u32..ghost.capacity+5:
+    record := ghost.drive self a b (i.to_f64*0.05f64) 0.05 (-1.0) false
+  use test.holds "bounded archive" (record.samples.length < ghost.capacity and record.step > 0.06)
+  use test.near "kept the start" 0.00001 0.0 (ghost.at_time record.samples (-1.0)).seconds
+  use test.holds "kept the end" ((ghost.at_time record.samples 2000.0).seconds > 153.6)
+  return ()
+
+io test_ghost (): test.Report => test.run check_ghost
+
+func check_trip (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  for id in 0..fleet.count:
+    let spec = fleet.spec id
+    let before = motion.put road timing.summit 0.0 1.0 spec
+    let after = @copy before
+    let ready = @copy gauges.ready
+    use test.eq "trip starts at zero" 0.0f64 ready.trip
+    // A turn boundary on the front and two complete revolutions
+    // between observations at the rear.
+    before.a.turn := 3.1
+    after.a.turn := -3.1
+    after.a.turns := 1.0
+    after.b.turn := 0.2
+    after.c.turns := 2.0
+    after.d.turns := 2.0
+    let angle = if spec.front_drive then (6.2831853 - 6.2 + 0.2)*0.5 else 12.5663706
+    let expected = spec.radius*angle
+    let up = gauges.count_turns ready before after
+    use test.near "average driven axle" 0.00001 expected up.trip.to_f32
+    let stopped = gauges.count_turns up after after
+    use test.near "locked wheels" 0.00001 expected stopped.trip.to_f32
+    let back = gauges.count_turns stopped after before
+    use test.near "reverse" 0.00001 (2.0*expected) back.trip.to_f32
+  return ()
+
+io test_trip (): test.Report => test.run check_trip
+
+func check_arrivals (): Unit ! { test.Test } =>
+  // The blade arrives a third of the way through an exposure. A
+  // drop landing there later in the same frame has to survive.
+  for id in 0u32..fleet.count:
+    let (a,b) = body.front_glass (fleet.spec id)
+    let sheet = rain.dimensions a b
+    let calm = still_air sheet 0.0
+    for right in #[false,true]:
+      let rubber = rain.linkage sheet right
+      let length = lerp rubber.heel rubber.tip 0.84
+      for start in #[0.437,1.235]:
+        for hz in #[20.0,24.0,30.0,60.0,120.0]:
+          let dt = 1.0 / hz
+          let (s,c) = sin_cos (rain.blade_at (start+0.33*dt))
+          for late in #[true,false]:
+            let glass = rain.empty 191
+            glass.last := 1.0
+            glass.motor := start
+            glass.blade := rain.blade_at start
+            let d = bead 0.88
+            d.x := rain.pivot_x right + length*s
+            d.y := rain.pivot_y right + length*c
+            d.birth := 1.0 + (if late then 0.93 else 0.13)*dt
+            glass.beads := self.push d
+            glass := rain.step self (1.0+dt) dt 0.0 calm 0.0 0.0 (start+dt) sheet #[]
+            if late:
+              use test.eq "fresh bead behind blade" 1u32 glass.beads.length
+            else:
+              use test.eq "bead ahead of blade" 0u32 glass.beads.length
+  let (low,high) = body.front_glass (fleet.spec fleet.trueno)
+  let sheet = rain.dimensions low high
+  let calm = still_air sheet 0.0
+  let rubber = rain.linkage sheet true
+  let range = lerp rubber.heel rubber.tip 0.79
+  // The drop passes completely through the parked strip between
+  // samples. Looking only at its final position would miss the hit.
+  let slide = rain.empty 153
+  slide.last := 1.0
+  slide.motor := 0.442
+  slide.blade := rain.blade_at slide.motor
+  let (s,c) = sin_cos slide.blade
+  let drop = bead 0.88
+  drop.x := rain.pivot_x true + range*s + 10.0*c
+  drop.y := rain.pivot_y true + range*c - 10.0*s
+  drop.vx := -670.0*c
+  drop.vy := 670.0*s
+  slide.beads := self.push drop
+  slide := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 slide.motor sheet #[]
+  use test.eq "moving drop meets blade" 0u32 slide.beads.length
+  // Spray on either side of a reversal. The sweep passed the
+  // impact site on its way up but has yet to reach it coming down.
+  let top = rain.period*0.5
+  let (sx,cy) = sin_cos (rain.blade_at (top-0.048))
+  for late in #[true,false]:
+    let glass = rain.empty 99
+    glass.last := 1.0
+    glass.motor := top - 0.056
+    glass.blade := rain.blade_at glass.motor
+    let splash = $rain.Splash {
+      x: rain.pivot_x true + range*sx, y: rain.pivot_y true + range*cy,
+      age: if late then 0.003 else 0.048, amount: 0.6, dirt: true,
+    }
+    glass := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 (top+0.009) sheet #[splash]
+    use test.eq "spray across reversal" (if late then 1u32 else 0u32) glass.crowns.length
+    if late and glass.crowns.length > 0:
+      use test.near "retains contact time" 0.000002 1.047 glass.crowns[0].born
+  // With the same flux, ordinary drops arrive at the same times
+  // even when a replay splits one input into many short exposures.
+  let coarse = rain.empty 117
+  coarse.last := 0.0
+  let fine = @copy coarse
+  coarse := rain.step self 0.05 0.05 26.0 (still_air sheet 26.0) 0.85 1.48 0.0 sheet #[]
+  for i in 1u32..11u32:
+    let time = U32.to_f32 i * 0.005
+    fine := rain.step self time 0.005 26.0 (still_air sheet 26.0) 0.85 1.48 0.0 sheet #[]
+  use test.eq "same drops" coarse.next fine.next
+  use test.holds "splash sample" (coarse.crowns.length >= 2)
+  use test.eq "same crowns" coarse.crowns.length fine.crowns.length
+  for i in 0..coarse.crowns.length:
+    if i < fine.crowns.length:
+      use test.near "same drop position" 0.0001 coarse.crowns[i].x fine.crowns[i].x
+      use test.near "same splash time" 0.000002 coarse.crowns[i].born fine.crowns[i].born
+  // A fast outward-moving drop crosses the edge of the wiped
+  // area in one frame. Its smear begins at the point of contact.
+  let edge = rain.empty 156
+  edge.last := 1.0
+  edge.motor := 0.416
+  edge.blade := rain.blade_at edge.motor
+  let (ex,ey) = sin_cos (rain.blade_at 0.422)
+  let runner = bead 3.4
+  runner.silt := 0.12
+  runner.x := rain.pivot_x true + (rubber.tip-7.0)*ex
+  runner.y := rain.pivot_y true + (rubber.tip-7.0)*ey
+  runner.vx := 700.0*ex
+  runner.vy := 700.0*ey
+  let free = rain.slide (@copy runner) 0.05 calm
+  let reach = (free.x-rain.pivot_x true)*ex + (free.y-rain.pivot_y true)*ey
+  use test.holds "would travel beyond tip" (reach > rubber.tip)
+  edge.beads := self.push runner
+  edge := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 0.466 sheet #[]
+  use test.eq "one visible smear" 1u32 edge.film.length
+  for mark in edge.film:
+    use test.holds "smear starts inside blade" (mark.radius < rubber.tip and mark.radius > rubber.tip-7.1)
+  // Incoming liquid must only flow during the time left in the frame.
+  for part in #[0.0,0.41,1.0]:
+    let bath = $wiper.Deposit { radius: wiper.centre rubber 9, part, water: 12.0, dirt: 0.6 }
+    let pools = wiper.fill (wiper.empty ()) rubber #[bath] 8.5 0.0 3.0 0.05
+    let water = 0.0
+    let dirt = 0.0
+    for cell in pools:
+      water := self + cell.water
+      dirt := self + cell.dirt
+    use test.near "deposit volume" 0.00005 12.0 water
+    use test.near "suspended dirt" 0.00005 7.2 dirt
+    if 9 < pools.length:
+      if part == 1.0:
+        use test.near "last drop has no time to flow" 0.00005 12.0 pools[9].water
+      else:
+        use test.holds "earlier drops have flowed" (pools[9].water < 11.99)
+  return ()
+
+io test_arrivals (): test.Report => test.run check_arrivals

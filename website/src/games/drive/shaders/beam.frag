@@ -59,10 +59,10 @@ void main() {
       continue;
     }
     vec2 spread = front ? vec2(0.224+0.27*z,0.162+0.098*z) : vec2(0.26+0.32*z,0.19+0.31*z);
-    vec2 at = vec2(abs(local.x)-limits.x,local.y + (front ? 0.046*z : 0.0))/spread;
-    float falloff = dot(at,at);
-    if (falloff > 5.3) continue;
-    float power = exp(-falloff) * (1.0-smoothstep(0.68,1.0,z/limits.y));
+    float y = (local.y + (front ? 0.046*z : 0.0))/spread.y;
+    if (abs(y) > 2.45 || abs(local.x) > limits.x + 2.45*spread.x) continue;
+    vec2 pair = paired_beams(local.x,limits.x,spread.x);
+    float power = (pair.x+pair.y)*exp(-y*y)*(1.0-smoothstep(0.68,1.0,z/limits.y));
     if (front) power *= beam_clear(shadows,ray*place,vehicle)/(1.0+0.039*z*z);
     else power /= 1.0+1.2*z*z;
     amount += power * (0.47+1.06*t) / (1.0+0.014*weather.w*place);
