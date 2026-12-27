@@ -303,17 +303,22 @@ fn checkLeaving(g: Generator&, f: Fn&, callee: Val, id: u32, set_off: u32, set_l
     return Error.none;
 }
 
+fn guestCallCanKeepBorrows(g: const Generator&, f: const Fn&) -> bool {
+    return !(g.s.has_rt && mayFork(g, f)) && g.s.handle_cells_len == f.handle_cells_base &&
+        f.handler_state.len == 0 && f.evidence_context == 0;
+}
+
 // Trait evidence and an open effect row do not give a guest callee
 // ownership of the caller's other arrays. Its release mark is newer
 // than those owners, and ABI callbacks cannot reenter the invocation.
-// Drop cached contents across effects. A fork or a handler with mutable
-// caller cells can also reach storage outside the explicit arguments.
+// A fork or a handler with mutable caller cells can still reach storage
+// outside the explicit arguments; otherwise only passed `own`/provider
+// arguments can mutate cached fields.
 fn invalidateGuestEffects(g: Generator&, f: Fn&) {
     if (g.s.has_rt && mayFork(g, f)) || g.s.handle_cells_len > f.handle_cells_base || f.handler_state.len != 0 {
         invalidateOwnerLifetime(f);
         return;
     }
-    dropCachedFieldVals(f, !f.exported);
     f.cond_snap.valid = false;
 }
 
@@ -327,7 +332,7 @@ fn invalidateClosureCall(g: Generator&, f: Fn&, parameter: Ty, argument: Val) {
     if err != Error.none {
         invalidateOwnerLifetime(f);
     } else if holds && !invalidateOwnedFlatVal(g, f, argument) {
-        invalidateCheckedContainers(f, false, !f.exported);
+        invalidateCheckedContainers(f, guestCallCanKeepBorrows(g, f), !f.exported);
         if argument.len == 1 { dropBoxFieldVals(f, w(g, argument, 0)); }
     }
 }
@@ -5622,7 +5627,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                                 invalidateCheckedOwner(g, f, arg_v);
                             } else if !invalidateOwnedFlatVal(g, f, arg_v) {
                                 invalidate_fields = true;
-                                invalidateCheckedContainers(f, false, !f.exported);
+                                invalidateCheckedContainers(f, guestCallCanKeepBorrows(g, f), !f.exported);
                                 if arg_v.len == 1 { dropBoxFieldVals(f, w(g, arg_v, 0)); }
                                 break;
                             }
@@ -5693,8 +5698,17 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 if body.runtime {
                     invalidateOwnerLifetime(f);
                 } else {
-                    if !pure_call { invalidateGuestEffects(g, f); }
-                    invalidateOwnCallArgs(g, f, tm.binding(body.binding).capability_parameters.own, direct, pure_call);
+                    if !pure_call {
+                        invalidateGuestEffects(g, f);
+                        for at in 0..(direct.len as i64) {
+                            let atag = tagOf(g, g.s.vals[direct.start + at].ty);
+                            if atag == wasmty::Tag.provider || atag == wasmty::Tag.state_provider || atag == wasmty::Tag.cell {
+                                dropCachedFieldVals(f, !f.exported);
+                                break;
+                            }
+                        }
+                    }
+                    invalidateOwnCallArgs(g, f, tm.binding(body.binding).capability_parameters.own, direct, guestCallCanKeepBorrows(g, f));
                 }
                 let w_idx, has_w = g.s.worker_map.get(instance as u64);
                 let skip_alloc_note = has_w && w_idx != 0 && ((w_idx - 1) as i64) < g.s.worker_specs.len && g.s.worker_specs[(w_idx - 1) as i64].no_scope_alloc;

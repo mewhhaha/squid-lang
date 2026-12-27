@@ -4072,3 +4072,196 @@ io run_dynamic (x: U32): U32 =>
         self.assertEqual(cli("run", module, "run", "5"), "1723")
         self.assertEqual(cli("run", module, "run_dynamic", "5"), "15")
         self.assertEqual(cli("run", module, "run_dynamic", "0"), "20")
+
+    def test_wave13_borrowed_views_survive_guest_calls_and_nonselective_loops(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w13_views", f"""type Sink is data = $Sink {{ out: #[U32], {pad} }}
+
+@[noinline]
+func record_val (own s: Sink) -> (v: U32): Sink =>
+  s.out := @storage.push self v
+  return s
+
+@[noinline]
+func scan_local_views (a: #[U32]) -> (b: #[U32]) -> (own s: Sink): Sink =>
+  let va = &a[..]
+  let vb = &b[..]
+  for i in 0..va.length:
+    if i < vb.length:
+      let x = va[i]
+      s := record_val self (x + vb[i])
+      let y = va[i] + vb[i]
+      s := record_val self (y + 1u32)
+  return s
+
+io run (n: U32): #[U32] =>
+  let a = @array.generate n (func i => i + 1u32)
+  let b = @array.generate n (func i => i * 10u32)
+  let s = $Sink {{ out: #[], {pad_init} }}
+  s := scan_local_views a b self
+  return s.out
+""")
+        body = loop_body(wat, "scan_local_views")
+        _, after_loop = body.split("loop ", 1)
+        self.assertEqual(generation_checks(after_loop), 0, body)
+        self.assertNotIn("i32.gt_u", after_loop, body)
+        self.assertEqual(cli("run", module, "run", "0"), "#[]")
+        self.assertEqual(cli("run", module, "run", "3"), "#[1, 2, 12, 13, 23, 24]")
+
+    def test_wave13_unboxed_aggregate_view_hoisting_and_inlinable_methods(self):
+        module, wat = self.wave7("w13_unboxed_agg", """type TableView is data = $TableView { meta: &[U32], values: &[U32] }
+
+func TableView.read_at (tv: TableView) -> (i: U32): U32 =>
+  if i < tv.meta.length and tv.meta[i] != 0 and i < tv.values.length:
+    return tv.values[i]
+  return 0u32
+
+func read_pair (a: TableView) -> (b: TableView) -> (i: U32): U32 =>
+  return a.read_at i + b.read_at i
+
+@[noinline]
+func opaque_mix (x: U32): U32 => return x * 3u32 + 1u32
+
+@[noinline]
+func opaque_table (tv: TableView) -> (i: U32): U32 =>
+  return tv.read_at i
+
+@[noinline]
+func scan_tables (a: TableView) -> (b: TableView) -> (n: U32): U32 =>
+  let total: U32 = 0
+  for i in 0..n:
+    let base = a.read_at i
+    let pair = read_pair a b i
+    total := self + opaque_mix (base + pair)
+  return total
+
+@[noinline]
+func scan_opaque_only (tv: TableView) -> (n: U32): U32 =>
+  let total: U32 = 0
+  for i in 0..n:
+    total := self + opaque_table tv i
+  return total
+
+io run_scan (n: U32): U32 =>
+  let m = @array.generate n (func i => 1u32)
+  let v1 = @array.generate n (func i => i + 2u32)
+  let v2 = @array.generate n (func i => i + 5u32)
+  let t1 = $TableView { meta: &m[..], values: &v1[..] }
+  let t2 = $TableView { meta: &m[..], values: &v2[..] }
+  return scan_tables t1 t2 n
+
+io run_opaque (n: U32): U32 =>
+  let m = @array.generate n (func i => 1u32)
+  let v = @array.generate n (func i => i + 2u32)
+  let tv = $TableView { meta: &m[..], values: &v[..] }
+  return scan_opaque_only tv n
+""")
+        scan_fn = loop_body(wat, "scan_tables")
+        _, after_loop = scan_fn.split("loop ", 1)
+        self.assertEqual(generation_checks(after_loop), 0, scan_fn)
+        self.assertNotIn("i32.gt_u", after_loop, scan_fn)
+        # Non-inlined callees must not trigger speculative pre-loop view checks in the caller.
+        # `opaque_table` is a part of its only caller at the end, so that its own checks are in the loop.
+        opaque_fn = loop_body(wat, "scan_opaque_only")
+        before_loop, _ = opaque_fn.split("loop ", 1)
+        self.assertNotIn("i32.gt_u", before_loop, opaque_fn)
+        self.assertEqual(cli("run", module, "run_scan", "0"), "0")
+        self.assertEqual(cli("run", module, "run_scan", "3"), "111")
+        self.assertEqual(cli("run", module, "run_opaque", "0"), "0")
+        self.assertEqual(cli("run", module, "run_opaque", "3"), "9")
+
+    def test_wave13_boxed_carry_invariant_handle_field_hoisting(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w13_box_carry", f"""type Frame is data = $Frame {{ draws: #[U32], lights: #[U32], {pad} }}
+
+@[noinline]
+func make_draw (x: U32): U32 => return x * 5u32 + 1u32
+
+func push_light (own f: Frame) -> (v: U32): Frame =>
+  if f.lights.length < 16:
+    f.lights := @storage.push self v
+  return f
+
+func push_bonus_light (own f: Frame) -> (v: U32): Frame =>
+  if f.lights.length < 16:
+    f.lights := @storage.push self (v + 100u32)
+  return f
+
+@[noinline]
+func render_loop (xs: &[U32]) -> (own frame: Frame): Frame =>
+  for x in xs:
+    if x == 1:
+      frame.draws := self.push (make_draw x)
+      frame.draws := self.push (make_draw (x + 1))
+      frame := push_light self x
+      frame := push_bonus_light self x
+    else if x == 2:
+      frame.draws := self.push (make_draw (x + 2))
+      frame := push_light self (x + 10)
+    else:
+      frame := push_bonus_light self x
+  return frame
+
+@[noinline]
+func replace_field_loop (xs: &[U32]) -> (own frame: Frame): Frame =>
+  for x in xs:
+    if x == 2:
+      frame.draws := #[99u32, x]
+    else:
+      frame.draws := self.push (make_draw x)
+  return frame
+
+io run_render (n: U32): U32 =>
+  let xs = #[1u32, 2u32, 3u32, n]
+  let f = $Frame {{ draws: #[], lights: #[], {pad_init} }}
+  f := render_loop (&xs[..]) self
+  let total: U32 = 0
+  for d in f.draws:
+    total := self + d
+  for l in f.lights:
+    total := self + l
+  return total
+
+io run_replace (x: U32): #[U32] =>
+  let xs = #[1u32, 2u32, x]
+  let f = $Frame {{ draws: #[], lights: #[], {pad_init} }}
+  f := replace_field_loop (&xs[..]) self
+  return f.draws
+""")
+        ren = loop_body(wat, "render_loop")
+        _, after_loop = ren.split("loop ", 1)
+        self.assertEqual(generation_checks(after_loop), 0, ren)
+        # Replacing a field handle inside the loop must not hoist stale pre-loop handles.
+        rep = loop_body(wat, "replace_field_loop")
+        _, rep_after = rep.split("loop ", 1)
+        self.assertGreater(generation_checks(rep_after), 0, rep)
+        self.assertEqual(cli("run", module, "run_render", "1"), "374")
+        self.assertEqual(cli("run", module, "run_replace", "3"), "#[99, 2, 16]")
+
+    def test_wave13_fork_rollback_keeps_view_and_field_barriers(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w13_fork_barrier", f"""type Box is data = $Box {{ xs: #[U32], {pad} }}
+
+@[noinline]
+func mutate_box (own b: Box) -> (v: U32): Box =>
+  b.xs := @storage.push self v
+  return b
+
+@[noinline]
+func fork_body (own b: Box) -> (v: &[U32]): U32 =>
+  for i in 0..v.length:
+    b := mutate_box self (v[i] + 1u32)
+  return b.xs[b.xs.length - 1] + b.xs.length
+
+io run (n: U32): #[U32] =>
+  let xs = #[n, n + 1u32]
+  let b = $Box {{ xs: #[10u32], {pad_init} }}
+  let inside = fork b:
+    return fork_body b (&xs[..])
+  return #[inside, b.xs[0], b.xs.length]
+""")
+        self.assertIn("call $runtime.undo_rewind", named_body(wat, "run"))
+        self.assertEqual(cli("run", module, "run", "5"), "#[10, 10, 1]")

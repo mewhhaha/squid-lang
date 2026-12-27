@@ -2423,16 +2423,11 @@ fn recordCheckedBound(f: Fn&, index: u32, bound: u32) {
 }
 fn invalidateCheckedArrayState(f: Fn&, no_shrink: bool = false, keep_borrows: bool = false) {
     f.checked_arrays_len = 0;
-    f.checked_views_len = 0;
-    if !no_shrink {
-        var kept: i64 = 0;
-        if keep_borrows {
-            for i in 0..f.proven_views_len {
-                let proof = f.proven_views[i];
-                if proof.borrowed_param { f.proven_views[kept] = proof; kept += 1; }
-            }
+    if !keep_borrows {
+        f.checked_views_len = 0;
+        if !no_shrink {
+            f.proven_views_len = 0;
         }
-        f.proven_views_len = kept;
     }
     f.checked_elems_len = 0;
     f.checked_bounds_len = 0;
