@@ -99,12 +99,6 @@ fn goBack(c: Checker&, log: i64) {
     }
 }
 
-// The offset of a load follows its alignment.
-fn offsetOf(p: const unused::Pass&, step: unused::Step) -> u32 {
-    var place = step.at + 2;
-    let offset, _ = wasm::codeU32(p.code[..], place);
-    return offset;
-}
 // Whether the value that these steps make can be left out together with them.
 fn isPlain(p: const unused::Pass&, first: i64, last: i64) -> bool {
     for step in p.steps[first..last + 1] {
@@ -125,7 +119,8 @@ fn comparisonAt(p: const unused::Pass&, c: const Checker&, at: i64) -> Compariso
     if p.steps[last].opcode == wasm::OP_i32_load { first = p.steps[last].first; } else if p.steps[last].opcode != wasm::OP_local_get { return nothing; }
     let load = first - 1;
     if load < 1 || p.steps[load].opcode != wasm::OP_i32_load || !isPlain(p, first, last) { return nothing; }
-    let offset = offsetOf(p, p.steps[load]);
+    if unused::isOtherMemory(p, p.steps[load]) { return nothing; }
+    let offset = unused::offsetOf(p, p.steps[load]);
     var slot = load - 1;
     var entry = none;
     if offset == rt::entry_generation {

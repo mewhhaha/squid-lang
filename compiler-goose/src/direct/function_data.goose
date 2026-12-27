@@ -204,6 +204,24 @@ fn findArrayParameters(g: Generator&) {
         if word as i64 > g.module.signatures[g.module.functions[function].signature].params.len { continue; }
         g.module.functions[function].arrays = arrays;
     }
+    // A worker takes the parameters that its mode leaves as they are, and one or two words for each of the others.
+    for at in 0..g.s.worker_specs.len {
+        let spec = g.s.worker_specs[at];
+        let parameters = g.s.instances[spec.scc_insts[0]].parameters;
+        var arrays: u64 = 0;
+        var word: u32 = 0;
+        for index in 0..(parameters.len as i64) {
+            let ty = g.s.tys[parameters.start + index];
+            let mode = spec.param_modes[index];
+            let width, width_error = ownerWordWidth(g, ty);
+            let error = if mode == 0 { addArrayWords(g, ty, word, arrays) } else { Error.none };
+            if error != Error.none || width_error != Error.none { arrays = 0; break; }
+            word += if mode == 0 { width } else if mode == 3 { 1 } else if mode == 4 { width / 4 } else { 2 };
+        }
+        for index in 0..(spec.scc_len as i64) {
+            g.module.functions[spec.scc_fns[index] as i64 - g.module.imports.len].arrays = arrays;
+        }
+    }
 }
 
 // Plain and persistent collectors never allocate a temporary buffer.

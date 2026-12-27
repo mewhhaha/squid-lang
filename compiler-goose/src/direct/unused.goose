@@ -223,6 +223,14 @@ fn hasOpcodes(p: const Pass&, opcodes: const u8[:]) -> bool {
     for opcode, i in opcodes { if p.steps[first + i].opcode != opcode { return false; } }
     return true;
 }
+// Whether a load or a store names another memory than the first one. Its number then comes before the offset.
+fn isOtherMemory(p: const Pass&, step: Step) -> bool { return (p.code[step.at + 1] & 64) != 0; }
+// The offset of a load or a store in the first memory follows its alignment.
+fn offsetOf(p: const Pass&, step: Step) -> u32 {
+    var at = step.at + 2;
+    let offset, _ = wasm::codeU32(p.code[..], at);
+    return offset;
+}
 // The checks that an array still exists and that an index is inside of it never fail in a checked program, so that they go
 // away together with the access. All other failures stay.
 fn isCheck(p: const Pass&) -> bool {
@@ -233,10 +241,9 @@ fn endsWithConstant(p: const Pass&, before: i64, value: u32) -> bool { return co
 // The table entry of an owner is found by its slot, and its last word has to be the generation.
 fn isOwnerCheck(p: const Pass&) -> bool {
     if !hasOpcodes(p, [wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) { return false; }
-    // The offset of a load follows its alignment.
     let load = p.steps[p.steps.len - 4];
-    var place = load.at + 2;
-    let offset, _ = wasm::codeU32(p.code[..], place);
+    if isOtherMemory(p, load) { return false; }
+    let offset = offsetOf(p, load);
     // Where the start of the owner blocks is part of the load, the slot is all there is before it.
     if offset == rt::flat_owner_base + rt::entry_generation { return true; }
     if offset != rt::entry_generation { return false; }

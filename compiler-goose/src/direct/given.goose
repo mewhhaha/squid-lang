@@ -180,12 +180,6 @@ fn leaveClosure(module: const wasm::Module&, f: Finder&, index: i64) {
     }
 }
 
-fn offsetOf(p: const unused::Pass&, step: unused::Step) -> u32 {
-    var at = step.at + 1;
-    let _, _ = wasm::codeU32(p.code[..], at);
-    let offset, _ = wasm::codeU32(p.code[..], at);
-    return offset;
-}
 fn clearBlock(f: Finder&) {
     if !f.has_block { return; }
     f.has_block = false;
@@ -214,7 +208,8 @@ fn store(p: const unused::Pass&, f: Finder&, at: i64) {
     let step = p.steps[at];
     if p.steps[step.first].opcode != wasm::OP_local_get || p.steps[at - 1].first != step.first + 1 { clearMemory(f); return; }
     let base = p.steps[step.first].operand;
-    let offset = offsetOf(p, step) as i64;
+    if unused::isOtherMemory(p, step) { return; }
+    let offset = unused::offsetOf(p, step) as i64;
     // Bytes and halves count as whole words.
     let size: i64 = if step.opcode == wasm::OP_i64_store || step.opcode == wasm::OP_f64_store { 8 } else { 4 };
     storeWord(f, base, offset, size, if step.opcode == wasm::OP_i32_store { f.stack[f.stack.len - 1] } else { anything });
@@ -232,8 +227,8 @@ fn store(p: const unused::Pass&, f: Finder&, at: i64) {
 }
 fn load(p: const unused::Pass&, f: Finder&, at: i64) -> u32 {
     let before = p.steps[at - 1];
-    if before.opcode != wasm::OP_local_get { return anything; }
-    let offset = offsetOf(p, p.steps[at]);
+    if before.opcode != wasm::OP_local_get || unused::isOtherMemory(p, p.steps[at]) { return anything; }
+    let offset = unused::offsetOf(p, p.steps[at]);
     for cell in f.cells { if cell.base == before.operand && cell.offset == offset { return cell.value; } }
     if f.is_first && f.locals[before.operand] == 1 && offset % 4 == 0 && offset as i64 < block_words * 4 { return captured + offset / 4; }
     return anything;
