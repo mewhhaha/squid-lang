@@ -2328,6 +2328,21 @@ class Editor(unittest.TestCase):
             cli("fmt", src, status=1)
             self.assertEqual(src.read_text(), "let x= + ")
 
+    def test_lint_knows_what_uses_a_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "main.sq"
+            view = 'import { Eq } from "std/equality"\n\nio main (): U32 =>\n  let xs = #[1u32, 2]\n'
+            for operator in ("==", "!="):
+                src.write_text(view + f"  return if &xs[..] {operator} &xs[0..2] then 1 else 0\n")
+                self.assertEqual(json.loads(cli("lint", src, "--json")), [])
+            src.write_text(view + "  return xs[0]\n")
+            self.assertEqual([x["code"] for x in json.loads(cli("lint", src, "--json"))], ["UNUSED_IMPORT"])
+            pair = "func both (x: U32): (\n  U32,\n  U32\n) => %s\n\nio main (): U32 => 1\n"
+            src.write_text(pair % "(x, x)")
+            self.assertEqual(json.loads(cli("lint", src, "--json")), [])
+            src.write_text(pair % "(1, 2)")
+            self.assertEqual([x["code"] for x in json.loads(cli("lint", src, "--json"))], ["UNUSED_PARAMETER"])
+
     def test_lints(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "main.sq"
@@ -2418,7 +2433,7 @@ class Editor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "app.sq"
             src.write_text(
-                'import { Eq } from "std/equality"\n'
+                'import { Ord } from "std/ord"\n'
                 'func f (flag: Bool) -> (xs: #[U32]) =>\n'
                 '  if flag:\n'
                 '    return xs.length == 0\n'
