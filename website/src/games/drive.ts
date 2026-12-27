@@ -1,6 +1,9 @@
 import type { PadSignal } from "./drive/thumb";
 import type { Reduced } from "./drive/distance";
 import { elements, lensBounds } from "./drive/elements";
+import { apertures, SIDE_HEIGHT, SIDE_WIDTH } from "./drive/aperture";
+import aperture from "./drive/shaders/aperture.glsl?raw";
+import bounce from "./drive/shaders/bounce.frag?raw";
 import ridgeVertex from "./drive/shaders/ridge.vert?raw";
 import ridgeFragment from "./drive/shaders/ridge.frag?raw";
 import streamVertex from "./drive/shaders/stream.vert?raw";
@@ -397,7 +400,8 @@ type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number
 
 const cabinVertex = steering + cabinMesh;
 const surface = textile + visor + bodySurface;
-const cabinFragment = wetPane + textile + cabinSurface;
+const cabinFragment = aperture + wetPane + textile + cabinSurface;
+const cabinLight = aperture + bounce;
 const windowFragment = waterSurface + wetPane + windowSurface;
 const viewFragment = waterSurface + cockpit + "\n" + show;
 const carVertex = steering + solid;
@@ -475,6 +479,10 @@ class Painter {
   #wetFor = 0;
   #rearview: Target;
   #cabinDepth: Target;
+  #windows = new Map<number, ReturnType<typeof apertures>>();
+  #volume: Target;
+  #reveal: WebGLTexture;
+  #litCar = -1;
   #glass = new Float32Array(3);
   #glassMap = new Float32Array(9);
   #glassBasis = new Float32Array(9);
@@ -534,6 +542,12 @@ class Painter {
     );
     this.#bind("rearview", this.#rearview.textures[0] as WebGLTexture);
     const tile = this.#weak ? 256 : 512;
+    const channels = [gl.RGBA16F, gl.RGBA16F, gl.RGBA16F];
+    // Match aperture.glsl. Pack the depth slices side by side.
+    this.#volume = this.#weak
+      ? this.#target(12 * 8, 8, channels)
+      : this.#target(24 * 16, 16, channels);
+    this.#reveal = gl.createTexture();
     this.#cabinDepth = this.#target(3 * tile, tile, [gl.DEPTH_COMPONENT24]);
     this.#bind("cabin_depth", this.#cabinDepth.textures[0] as WebGLTexture);
     this.#pressure = this.#target(tile, tile, [gl.RG8], false);
@@ -839,6 +853,7 @@ class Painter {
     const points = body.subarray(2, 2 + words);
     const corners = body.subarray(2 + words);
     const indices = elements(name, points, corners);
+    if (name >= 284 && name < 290) this.#windows.set(name - 284, apertures(points, corners));
     if (name >= 272 && name < 278) {
       // The lighting and shadow passes use the closed shell (290–295).
       this.#lenses.set(290 + name - 272, lensBounds(points));
@@ -1731,9 +1746,58 @@ class Painter {
     this.#bind("sharp", target.textures[0] as WebGLTexture);
     this.#bind("mist", target.textures[1] as WebGLTexture);
   }
+  // The main view is finished. Borrow its texture units until the next
+  // frame for the side aperture and three channels of incoming light.
+  #cabinLight(): void {
+    const gl = this.#gl;
+    const windows = this.#windows.get(this.#chassis);
+    if (!windows) return;
+    this.#bind("tints", this.#reveal);
+    if (this.#litCar !== this.#chassis) {
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.R8,
+        SIDE_WIDTH,
+        SIDE_HEIGHT,
+        0,
+        gl.RED,
+        gl.UNSIGNED_BYTE,
+        windows.side,
+      );
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      // The pane geometry and all sampler assignments survive program
+      // switches. Update them only when we change cars.
+      const cabin = this.#program("cabin", cabinVertex, cabinFragment);
+      gl.useProgram(cabin.program);
+      gl.uniform1i(cabin.at("reveal"), unit("tints"));
+      gl.uniform3fv(cabin.at("screens[0]"), windows.screens);
+      gl.uniform2fv(cabin.at("rake"), windows.rake);
+      gl.uniform1i(cabin.at("cabin_red"), unit("faces"));
+      gl.uniform1i(cabin.at("cabin_green"), unit("drift"));
+      gl.uniform1i(cabin.at("cabin_blue"), unit("opens"));
+    }
+    const { at } = this.#pass(this.#volume, "cabin light", cabinLight);
+    if (this.#litCar !== this.#chassis) {
+      gl.uniform4fv(at("panes[0]"), windows.samples);
+      gl.uniform1i(at("reveal"), unit("tints"));
+      gl.uniform3fv(at("screens[0]"), windows.screens);
+      gl.uniform2fv(at("rake"), windows.rake);
+      this.#litCar = this.#chassis;
+    }
+    gl.uniform3f(at("wheel"), this.#seat, this.#rpm, this.#limiter);
+    this.#cover();
+    this.#bind("faces", this.#volume.textures[0]!);
+    this.#bind("drift", this.#volume.textures[1]!);
+    this.#bind("opens", this.#volume.textures[2]!);
+  }
   #cabin(head: Float32Array, width: number, height: number): void {
     const gl = this.#gl;
     this.#drawDisplays();
+    this.#cabinLight();
     // Pack the driver's depth view and the sun's view side by side.
     // These are in millimetres. Neither needs the road's kilometre range.
     const { frame, height: tile } = this.#cabinDepth;

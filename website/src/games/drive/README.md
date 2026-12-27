@@ -792,6 +792,21 @@ densely near the source, integrates the two cones through the mist, then
 adds that light to the sun shafts without changing the amount of visible
 background. Rainfall, viewing angle and brake effort affect the glow.
 
+In the cockpit, [aperture.ts](aperture.ts) splits each car's window mesh
+into patches, preserving the total area and centre of each pane. The
+[cabin lighting pass](shaders/bounce.frag) samples the current surroundings
+through those patches. A wider patch or a nearer pane receives a larger
+share of the light. The sun, work lights and other cars' lamps shine
+through the [window openings](shaders/aperture.glsl), including the small
+quarter lights on the Golf. Fourteen LEDs on the dash contribute the same
+colours that the driver sees on the countdown and at each shift point.
+
+The pass stores the total light and its first directional moment for
+each colour on a 24 × 16 × 16 grid inside the car, or 12 × 8 × 8 at
+reduced detail. [The cockpit shader](shaders/cabin.frag) interpolates
+between eight neighbouring points and uses the surface normal to shade
+the gloves, wheel and trim as they move through that light.
+
 The cockpit has a separate depth atlas in millimetres. One square
 maps the sun through the cabin, while the other two squares form
 the driver's view for short-range contact shadows. The analogue dials have

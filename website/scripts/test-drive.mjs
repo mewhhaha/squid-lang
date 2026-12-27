@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { reduceBody } from "../src/games/drive/distance.ts";
 import { elements, lensBounds } from "../src/games/drive/elements.ts";
+import { apertures, SIDE_WIDTH, SIDE_HEIGHT } from "../src/games/drive/aperture.ts";
 import { thumbAxis } from "../src/games/drive/thumb.ts";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
@@ -601,11 +602,60 @@ function checkWetArea(car, points) {
   }
 }
 
+// The glass samples must preserve both area and the centre of illumination.
+// Compare to exact triangle integrals and to the side elevation seen by rays.
+function checkApertures(car, points, indices, raw) {
+  const { samples, screens, side, rake } = apertures(raw, indices);
+  assert([...samples, ...screens, ...rake].every(Number.isFinite));
+  const measured = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
+  const source = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
+  let sideArea = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = indices.subarray(i, i + 3);
+    const delta = (j) => [0, 1, 2].map((d) => points[8 * j + d] - points[8 * a + d]);
+    const n = cross3(delta(b), delta(c));
+    const area = Math.hypot(...n) * 0.5;
+    const k = a < 4 ? 0 : a < 8 ? 1 : points[a * 8] < 0 ? 2 : 3;
+    if (k === 3) sideArea += 0.5 * Math.abs(n[0]);
+    for (let d = 0; d < 3; d++)
+      source[k][d] += (area * (points[8 * a + d] + points[8 * b + d] + points[8 * c + d])) / 3;
+    source[k][3] += area;
+  }
+  for (let i = 0; i < 68; i++) {
+    const k = i < 18 ? 0 : i < 36 ? 1 : i < 52 ? 2 : 3;
+    const area = samples[4 * i + 3];
+    assert(area >= 0);
+    for (let d = 0; d < 3; d++) measured[k][d] += samples[4 * i + d] * area;
+    measured[k][3] += area;
+  }
+  for (let k = 0; k < 4; k++) {
+    assert(source[k][3] > 0.46);
+    for (let d = 0; d < 4; d++) assert(Math.abs(measured[k][d] - source[k][d]) < 1e-6);
+  }
+  assert(Math.abs(measured[2][3] - measured[3][3]) < 1e-6);
+  const projected =
+    (side.reduce((n, value) => n + value, 0) * 3.2) / (255 * SIDE_HEIGHT * SIDE_WIDTH);
+  assert(Math.abs(projected - sideArea) < 0.005);
+  const row = Math.floor(0.5 * SIDE_HEIGHT);
+  let panes = 0;
+  for (let x = 1; x < SIDE_WIDTH; x++) {
+    const i = row * SIDE_WIDTH + x;
+    if (side[i] > 0 && !side[i - 1]) panes++;
+  }
+  assert.equal(panes, car === 2 ? 3 : 2);
+}
+
 function checkSideGlass(car, points, indices) {
   checkWetArea(car, points);
   checkHatchWiper(car, points);
   const { edges: rimEdges, deck } = windowFrames.get(car);
   checkGlassSills(points, deck);
+  checkApertures(
+    car,
+    points,
+    indices,
+    new Uint32Array(points.buffer, points.byteOffset, points.length),
+  );
   const lights = [new Set(), new Set()];
   const normals = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (let k = 0; k < indices.length; k += 3) {
