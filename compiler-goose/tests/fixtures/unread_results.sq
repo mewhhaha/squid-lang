@@ -66,3 +66,28 @@ io steps (n: U32): U32 =>
 io divided (by: U32): U32 =>
   let (value, _) = both 4 by
   return value
+
+/// Gives on all results of another function in two places.
+@[noinline]
+func shape_at (words: #[U32]) -> (at: U32): Shape =>
+  let tag = word words at
+  if tag > 9: return shape words 0 0
+  return shape words tag (at + 1)
+
+@[noinline]
+func pairs (words: #[U32]): U32 =>
+  let found = 0u32
+  for at in 0 .. words.length:
+    if let $Pair _ = shape_at words at: found := self * 10 + at + 1
+  return found
+
+@[noinline]
+func lasts (words: #[U32]): U32 =>
+  let sum = 0u32
+  for at in 0 .. words.length:
+    if let $Triple { c } = shape_at words at: sum := self * 100 + c
+  return sum
+
+io passed_on (n: U32): U32 =>
+  let words = #[n, 2, 3, 40, 50, 60, 2]
+  return pairs words * 100000 + lasts words

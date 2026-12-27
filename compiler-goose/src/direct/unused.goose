@@ -55,6 +55,8 @@ struct Loop { at: i64, set: i64 }
 struct Copy { function: i64, needed: u64, index: u32, next: u32 = 0 }
 struct Unneeded { first: i64, last: i64 }
 
+struct Callee { index: u32 = 0, given: u64 = 0, first: i64 = no_step }
+
 struct Known {
     // It only makes values from what it is given and what it reads.
     is_pure: bool = false,
@@ -88,6 +90,10 @@ root struct Pass {
     needed: u64[>..<] = [],
     narrowed: bool[>..<] = [],
     passed_on: bool[>..<] = [],
+    // For a narrowed call: the function to call now, the results it gives, and the first of `added` locals if some of those
+    // have to go away under others.
+    callees: Callee[>..<] = [],
+    added: i64 = 0,
     unneeded: Unneeded[>..<] = [],
     // The new numbers of the locals.
     places: u32[>..<] = [],
@@ -449,6 +455,11 @@ fn leaveUnneeded(p: Pass&, at: i64, results: i64, needed: u64) {
     }
 }
 
+// Whether this step only takes a result of a call before it.
+inline fn isTaken(p: const Pass&, at: i64) -> bool {
+    return at < p.steps.len && !p.removed[at] && (p.steps[at].opcode == wasm::OP_local_set || p.steps[at].opcode == wasm::OP_drop);
+}
+
 // Goes backwards over the body once. Returns whether a loop reads more than was known.
 fn mark(module: const wasm::Module&, p: Pass&, results: i64, needed: u64) -> bool {
     let count = p.steps.len;
@@ -563,18 +574,16 @@ fn mark(module: const wasm::Module&, p: Pass&, results: i64, needed: u64) -> boo
                     continue;
                 }
             } else if step.pushes <= 64 && (step.pushes > 1 || p.passed_on[at]) {
+                // The last results can go to locals while the first ones leave the function.
                 let all = allOf(step.pushes);
-                var read_ = p.needed[at];
-                if !p.passed_on[at] {
-                    read_ = all;
-                    for i in 0..(step.pushes as i64) {
-                        let user = at + 1 + i;
-                        if user >= count || p.removed[user] || (p.steps[user].opcode != wasm::OP_local_set && p.steps[user].opcode != wasm::OP_drop) { break; }
-                        if p.dropped[user] { read_ &= ~((1 as u64) << (((step.pushes as i64) - 1 - i) as u32)); }
-                    }
+                var read_ = if p.passed_on[at] { p.needed[at] } else { all };
+                var users: i64 = 0;
+                while users < step.pushes && isTaken(p, at + 1 + users) {
+                    if p.dropped[at + 1 + users] { read_ &= ~((1 as u64) << (((step.pushes as i64) - 1 - users) as u32)); }
+                    users += 1;
                 }
                 if read_ == 0 && isUnseen(p, step.first, at) {
-                    if !p.passed_on[at] { remove(p, at + 1, at + step.pushes); }
+                    remove(p, at + 1, at + users);
                     remove(p, step.first, at);
                     at = step.first - 1;
                     continue;
@@ -647,6 +656,29 @@ fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64) -> u32, u6
     return made, needed;
 }
 
+// Finds what the narrowed calls call. Results that nobody needs can be under others that leave the function. New locals take
+// them all then.
+fn chooseCallees(module: wasm::Module&, p: Pass&) {
+    let before = p.kinds.len;
+    p.callees.clear();
+    p.callees.resize(p.steps.len, Callee {});
+    for i in 0..p.steps.len {
+        if p.removed[i] || !p.narrowed[i] { continue; }
+        let step = p.steps[i];
+        let index, given = copyFor(module, p, step.operand, p.needed[i]);
+        var callee = Callee { index: index, given: given, .. };
+        if p.passed_on[i] && given != p.needed[i] {
+            callee.first = p.kinds.len;
+            let results = calledSignature(module, step.operand).results;
+            for part in 0..(step.pushes as i64) {
+                if (given >> (part as u32) & 1) != 0 { p.kinds.push(module.types[results.start + part]); }
+            }
+        }
+        p.callees[i] = callee;
+    }
+    p.added = p.kinds.len - before;
+}
+
 // Writes the types of the locals that are still in use, and finds their new numbers.
 fn placeLocals(p: Pass&) {
     p.places.clear();
@@ -656,6 +688,7 @@ fn placeLocals(p: Pass&) {
         if p.removed[i] || p.dropped[i] { continue; }
         if step.opcode == wasm::OP_local_get || step.opcode == wasm::OP_local_set || step.opcode == wasm::OP_local_tee { p.places[step.operand] = 1; }
     }
+    for i in p.kinds.len - p.added..p.kinds.len { p.places[i] = 1; }
     var kept: u8[>..<] = [];
     for i in 0..p.kinds.len {
         if i >= p.params {
@@ -675,6 +708,19 @@ fn placeLocals(p: Pass&) {
             wasm::byte(p.out, kind);
             run = 0;
         }
+    }
+}
+
+// Takes all results of a call into the new locals, and puts back the ones in `kept`.
+fn writeSelected(p: Pass&, callee: Callee, kept: u64) {
+    var count: i64 = 0;
+    for part in 0..64 { if (callee.given >> (part as u32) & 1) != 0 { count += 1; } }
+    for i in 0..count { wasm::localOp(p.out, wasm::OP_local_set, p.places[callee.first + count - 1 - i]); }
+    var place = callee.first;
+    for part in 0..64 {
+        if (callee.given >> (part as u32) & 1) == 0 { continue; }
+        if (kept >> (part as u32) & 1) != 0 { wasm::localOp(p.out, wasm::OP_local_get, p.places[place]); }
+        place += 1;
     }
 }
 
@@ -705,23 +751,30 @@ fn narrow(module: wasm::Module&, p: Pass&, index: i64, needed: u64) -> bool {
         if rounds == round_limit { return false; }
     }
     p.out.clear();
+    chooseCallees(module, p);
     placeLocals(p);
     var changed = needed != allOf(results);
     for i in 0..p.steps.len {
         if p.removed[i] { changed = true; continue; }
         let step = p.steps[i];
         if p.narrowed[i] {
-            let called, given = copyFor(module, p, step.operand, p.needed[i]);
+            let callee = p.callees[i];
             wasm::byte(p.out, wasm::OP_call);
-            wasm::uleb(p.out, called);
-            if called != step.operand { changed = true; }
-            if !p.passed_on[i] {
-                for part in 0..(step.pushes as i64) {
-                    if (given >> (part as u32) & 1) == 0 { p.removed[i + step.pushes - part] = true; }
-                }
-            } else if given != p.needed[i] {
-                // Results that leave the function have to be the ones that are needed.
-                return false;
+            wasm::uleb(p.out, callee.index);
+            if callee.index != step.operand { changed = true; }
+            var kept = callee.given;
+            if callee.first != no_step {
+                kept = p.needed[i];
+                writeSelected(p, callee, kept);
+                changed = true;
+            }
+            var part = step.pushes as i64;
+            var user = i;
+            while part > 0 {
+                part -= 1;
+                user += 1;
+                if !isTaken(p, user) { break; }
+                if (kept >> (part as u32) & 1) == 0 { p.removed[user] = true; }
             }
         } else if p.dropped[i] {
             wasm::byte(p.out, wasm::OP_drop);
