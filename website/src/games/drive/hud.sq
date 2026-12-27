@@ -18,6 +18,7 @@ const soft: Ink = $Ink { r: 0.83, g: 0.88, b: 0.88, a: 0.91 }
 const ember: Ink = $Ink { r: 1.0, g: 0.34, b: 0.136, a: 1.0 }
 const amber: Ink = $Ink { r: 1.0, g: 0.738, b: 0.21, a: 1.0 }
 const green: Ink = $Ink { r: 0.59, g: 1.0, b: 0.59, a: 1.0 }
+const blue: Ink = $Ink { r: 0.32, g: 0.89, b: 0.985, a: 1.0 }
 const black: Ink = $Ink { r: 0.029, g: 0.038, b: 0.043, a: 1.0 }
 const shade: Ink = $Ink { r: 0.022, g: 0.029, b: 0.035, a: 0.80 }
 const rule: Ink = $Ink { r: 0.81, g: 0.84, b: 0.87, a: 0.29 }
@@ -233,7 +234,7 @@ pub func tachometer (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (manual: B
   if car.locked > 0.0:
     out := arc self (cx-43.0*s) (cy+37.0*s) (10.0*s) (-3.5) 3.5 (2.1*s) amber
     out := glyph self 33 (cx-43.0*s) (cy+31.0*s) (11.0*s) amber
-  // Brake and throttle travel.
+  // Brake and throttle travel. The blue strip follows a clutch kick.
   let left = cx - 59.0 * s
   let y = cy + 59.0 * s
   out := strip self left y (60.0 * s) (4.0 * s) rule
@@ -242,6 +243,9 @@ pub func tachometer (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (manual: B
     out := strip self (left + 60.0 * (1.0 - car.brake) * s) y (60.0 * car.brake * s) (4.0 * s) ember
   if car.gas > 0.01:
     out := strip self (left + 64.0 * s) y (93.0 * car.gas * s) (4.0 * s) green
+  if car.kick > 0.0 and car.feet.clutch > 0.0:
+    out := strip self left (y + 7.0 * s) (157.0 * s) (4.0 * s) rule
+    out := strip self left (y + 7.0 * s) (157.0 * car.feet.clutch * s) (4.0 * s) blue
   return out
 
 // The duel crosses the circuit's sample seam shortly before the gantry.
@@ -537,11 +541,11 @@ func controls (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (grid: Bool) -> 
   let travel = (if layout.compact then 64.0 else 80.0)*s
   let pedal = end - travel
   out := darken self (end-23.0*s) y (215.0*s) (88.0*s) 0.76
-  for i in 0u32..3u32:
-    let at = y + (U32.to_f32 i-1.0)*19.5*s
-    let name = if i == 0 then &b"THROTTLE"[..] else if i == 1 then &b"BRAKE"[..] else &b"HANDBRAKE"[..]
-    let level = if i == 0 then car.gas else if i == 1 then car.brake else if grid or car.locked > 0.0 then 1.0 else 0.0
-    let ink = if i == 0 then green else if i == 1 then ember else amber
+  for i in 0u32..4u32:
+    let at = y + (U32.to_f32 i-1.5)*17.0*s
+    let name = if i == 0 then &b"THROTTLE"[..] else if i == 1 then &b"BRAKE"[..] else if i == 2 then &b"HANDBRAKE"[..] else &b"CLUTCH"[..]
+    let level = if i == 0 then car.gas else if i == 1 then car.brake else if i == 3 then car.feet.clutch else if grid or car.locked > 0.0 then 1.0 else 0.0
+    let ink = if i == 0 then green else if i == 1 then ember else if i == 2 then amber else blue
     out := right self name (pedal-10.0*s) (at-0.5*caption) caption (if level > 0.0 then ice else soft)
     out := strip self pedal (at-3.0*s) travel (6.0*s) rule
     if level > 0.0:
@@ -1087,6 +1091,33 @@ func drill (id: U32): &[U8] => case id of
   2 => &b"SWITCHBACK"[..]
   _ => &b"HAIRPIN"[..]
 
+// The navigator's unit becomes a pedal and slip display on the short
+// drills. The same readings stay visible on board during the replay.
+pub func lesson_meter (out: own #[F32]) -> (id: U32) -> (car: Car) -> (elapsed: F32) -> (ochre: Ink) -> (dim: Ink): #[F32] =>
+  let slip = car.run.angle
+  let angle = F32.to_u32 (abs slip + 0.5)
+  let tint = if angle > 40 then ember else if angle >= 17 and angle <= 30 then green else dash.white
+  out := dash.write self (&b"SLIP"[..]) 530.0 18.0 22.0 ochre
+  out := dash.number self angle 1 682.0 10.0 37.0 tint
+  if angle > 0:
+    out := dash.letter self (if slip > 0.0 then 76 else 82) 694.0 17.0 25.0 tint
+  out := dash.write self (drill id) 744.0 15.0 28.0 ochre
+  out := dash.panel self 526.0 52.0 462.0 2.0 1.0 dim
+  out := dash.panel self 727.0 62.0 2.0 169.0 1.0 dim
+  for i in 0u32..4u32:
+    let y = 69.0 + U32.to_f32 i * 44.0
+    let label = if i == 0 then &b"GAS"[..] else if i == 1 then &b"BRK"[..] else if i == 2 then &b"H/B"[..] else &b"CL"[..]
+    let level = if i == 0 then car.gas else if i == 1 then car.brake else if i == 2 then (if car.locked > 0.0 then 1.0 else 0.0) else car.feet.clutch
+    let light = if i == 0 then green else if i == 1 then ember else if i == 2 then amber else blue
+    out := dash.write self label 530.0 y 23.0 (if level > 0.0 then light else dash.grey)
+    out := dash.panel self 592.0 y 116.0 18.0 2.0 dim
+    if level > 0.0:
+      out := dash.panel self 592.0 y (116.0 * level) 18.0 1.0 light
+  out := dash.write self (&b"RUN TIME"[..]) 744.0 69.0 20.0 ochre
+  out := dash.clock self elapsed 973.0 97.0 38.0 dash.white
+  let earning = car.run.pending > 0.0
+  out := dash.write self (if earning then &b"PENDING"[..] else &b"BANKED"[..]) 744.0 154.0 20.0 ochre
+  return dash.clock out (if earning then car.run.pending else car.run.bank) 973.0 183.0 38.0 (if earning then amber else if car.run.bank > 0.0 then green else dash.grey)
 func medal (grade: U32): &[U8] => case grade of
   3 => &b"GOLD"[..]
   2 => &b"SILVER"[..]
@@ -1319,6 +1350,10 @@ pub func coach (out: own #[F32]) -> (run: school.Attempt) -> (car: Car) -> (x: F
     return centre out (&b"BACK TO THE GRAVEL"[..]) x py h ember
   if car.locked >= 0.16 or (car.locked > 0.0 and abs slip > 10.0):
     return centre out (&b"RELEASE HANDBRAKE"[..]) x py h amber
+  if car.kick > 0.0 and car.feet.clutch > 0.5 and car.shift == 0.0 and (soon or sliding):
+    if not car.chassis.front_drive and car.revs < 0.84 * car.chassis.limit:
+      return centre out (&b"BUILD REVS"[..]) x py h blue
+    return centre out (&b"RELEASE CLUTCH"[..]) x py h blue
   if sliding:
     if abs slip < 6.5:
       return centre out (&b"STRAIGHTEN"[..]) x py h ice
@@ -1327,6 +1362,8 @@ pub func coach (out: own #[F32]) -> (run: school.Attempt) -> (car: Car) -> (x: F
     return centre out (if slip < 0.0 then &b"STEER BACK LEFT"[..] else &b"STEER BACK RIGHT"[..]) x py h amber
   if next == run.id:
     return centre out (if school.complete run then &b"CAUGHT    /    FINISH"[..] else &b"DRIVE TO THE FINISH"[..]) x py h (if school.complete run then green else ice)
+  if soon and car.kick > 0.0:
+    return centre out (&b"LOOK TO THE EXIT"[..]) x py h ice
   if soon and car.locked <= 0.0 and gap > -12.0:
     return centre out (if turns_right then &b"RIGHT   /   TAP HANDBRAKE"[..] else &b"LEFT   /   TAP HANDBRAKE"[..]) x py h amber
   if car.speed > (if next == 2 then 21.0 else 26.0) and gap > 8.0 and gap < 45.0 and run.id != 1:

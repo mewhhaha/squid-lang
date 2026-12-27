@@ -260,9 +260,9 @@ func check_patch (): Unit ! { test.Test } =>
 io test_patch (): test.Report => test.run check_patch
 func check_motion (): Unit ! { test.Test } =>
   let road = circuit.survey ()
-  let coast = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: false, assisted: true, change: $motion.Automatic }
-  let brake = $motion.Hands { steer: 0.0, gas: 0.0, brake: 1.0, lock: false, assisted: true, change: $motion.Automatic }
-  let lock = $motion.Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true, assisted: true, change: $motion.Automatic }
+  let coast = $motion.Hands { clutch: 0.0, steer: 0.0, gas: 0.0, brake: 0.0, lock: false, assisted: true, change: $motion.Automatic }
+  let brake = $motion.Hands { clutch: 0.0, steer: 0.0, gas: 0.0, brake: 1.0, lock: false, assisted: true, change: $motion.Automatic }
+  let lock = $motion.Hands { clutch: 0.0, steer: 0.0, gas: 0.0, brake: 0.0, lock: true, assisted: true, change: $motion.Automatic }
   for id in 0..fleet.count:
     let car = motion.put road 150.0 0.0 1.0 (fleet.spec id)
     // Let each virtual driver pull away and run the first few bends alone.
@@ -634,7 +634,7 @@ io test_glass (): test.Report => test.run check_glass
 
 func check_change (): Unit ! { test.Test } =>
   let road = circuit.survey ()
-  let hands = $motion.Hands { steer: 0.0, gas: 1.0, brake: 0.0, lock: false, assisted: true, change: $motion.Hold }
+  let hands = $motion.Hands { clutch: 0.0, steer: 0.0, gas: 1.0, brake: 0.0, lock: false, assisted: true, change: $motion.Hold }
   for id in 0..fleet.count:
     let spec = fleet.spec id
     let car = motion.put road 150.0 0.0 1.0 spec
@@ -676,9 +676,74 @@ func shaft (car: motion.Car): F32 =>
   let sum = if front then car.a.spin + car.b.spin else car.c.spin + car.d.spin
   return sum * 0.5 * fleet.ratio car.chassis car.gear * 60.0 / tau
 
+// A pedal changes clamp load, never steering or the drift judge.
+// Drive the real tyre and crank solver with all twelve drivetrains.
+func check_kick (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let dt = 1.0 / 240.0
+  let foot = $motion.Hands { clutch: 1.0, steer: 0.0, gas: 1.0, brake: 0.0, lock: false, assisted: true, change: $motion.Automatic }
+  for mode in 0..2:
+    for id in 0..fleet.count:
+      let spec = if mode == 0 then fleet.spec id else fleet.cup id
+      let car = motion.put road 150.0 0.0 1.0 spec
+      car.gear := 3
+      car.previous := 3
+      car.hand := rack.seated 3
+      let spin = 0.56 * spec.limit / (fleet.ratio spec 3 * 9.549297)
+      car.vx := spin * spec.radius * sin car.yaw
+      car.vz := spin * spec.radius * cos car.yaw
+      car.a.spin := spin
+      car.b.spin := spin
+      car.c.spin := spin
+      car.d.spin := spin
+      car.revs := shaft car
+      car.feet.clutch := 0.0
+      let start = car.revs
+      let t = motion.drive road car foot dt
+      use test.near "pedal has free play" 0.001 (dt*16.0) t.feet.clutch
+      use test.near "shafts together before lift" 0.9 t.revs (shaft t)
+      for _ in 0..11:
+        car := motion.drive road self foot (1.0/30.0)
+      use test.eq "gear held" 3u32 car.gear
+      use test.eq "fully down" 1.0 car.feet.clutch
+      use test.eq "no torque with clutch down" 0.0 car.transmitted
+      use test.holds "crank runs ahead" (car.revs > start+250.0 and car.revs > shaft car+240.0 and car.revs < spec.limit+100.1)
+      // At the midpoint of the release curve there is half the
+      // static capacity. Check the actual torque in the slip phase.
+      let bite = @copy foot
+      bite.clutch := 0.44
+      let half = motion.drive road car bite (1.0/15.0)
+      use test.near "progressive take-up" 0.0001 0.44 half.feet.clutch
+      use test.near "half clamp load" 0.01 (0.675*spec.torque) half.transmitted
+      let up = @copy foot
+      up.clutch := 0.0
+      let gained = false
+      let fast = false
+      for _ in 0..38:
+        car := motion.drive road self up dt
+        use test.eq "no flare upshift" 3u32 car.gear
+        use test.holds "bounded by clamp load" (abs car.transmitted <= spec.torque*1.35+0.001)
+        gained := self or car.transmitted > spec.torque
+        fast := self or shaft car > start+25.0
+      use test.holds "flywheel contributes" (gained and fast)
+      use test.eq "foot clear" 0.0 car.feet.clutch
+      // A low engine speed cannot authorise an unsafe downshift.
+      let lower = @copy foot
+      lower.change := $motion.Lower
+      car.vz := 60.0
+      car.revs := fleet.idle spec
+      use test.eq "pedal cannot bypass lower gear limit" 3u32 (motion.gearbox car lower dt).gear
+      let still = motion.put road 150.0 0.0 1.0 spec
+      let stop = @copy foot
+      stop.gas := 0.0
+      stop.brake := 1.0
+      use test.holds "clutch plus brake holds at rest" (not (motion.drive road still stop (1.0/30.0)).reversing)
+  return ()
+
+io test_kick (): test.Report => test.run check_kick
 func check_clutch (): Unit ! { test.Test } =>
   let road = circuit.survey ()
-  let hands = $motion.Hands { steer: 0.0, gas: 1.0, brake: 0.0, lock: false, assisted: false, change: $motion.Hold }
+  let hands = $motion.Hands { clutch: 0.0, steer: 0.0, gas: 1.0, brake: 0.0, lock: false, assisted: false, change: $motion.Hold }
   for id in 0..fleet.count:
     let spec = fleet.spec id
     let car = motion.put road 150.0 0.0 1.0 spec
@@ -740,7 +805,7 @@ func check_clutch (): Unit ! { test.Test } =>
 io test_clutch (): test.Report => test.run check_clutch
 func check_assists (): Unit ! { test.Test } =>
   let road = circuit.survey ()
-  let pedal = $motion.Hands { steer: 0.0, gas: 0.0, brake: 1.0, lock: false, assisted: true, change: $motion.Hold }
+  let pedal = $motion.Hands { clutch: 0.0, steer: 0.0, gas: 0.0, brake: 1.0, lock: false, assisted: true, change: $motion.Hold }
   for id in 0..fleet.count:
     let spec = fleet.spec id
     let at_speed = motion.put road 44.0 0.0 1.0 spec
@@ -1469,7 +1534,7 @@ io test_clock (): test.Report => test.run check_clock
 
 func check_replay (): Unit ! { test.Test } =>
   let tape = replay.empty ()
-  let step = $replay.Input { dt: 0.02, held: 4, pressed: 128, steer: 0.375, gas: 0.8, brake: 0.0, thumb: -0.5 }
+  let step = $replay.Input { dt: 0.02, held: 4, pressed: 128, steer: 0.375, gas: 0.8, brake: 0.0, thumb: -0.5, clutch: 0.64 }
   for _ in 0u32..40u32:
     tape := replay.record self (@copy step)
   use test.holds "unfinished race" (not (replay.ready tape))
@@ -1478,6 +1543,7 @@ func check_replay (): Unit ! { test.Test } =>
   use test.eq "playback controls are separate" 40u32 tape.inputs.length
   if tape.inputs.length > 0:
     use test.eq "saved thumb travel" (-0.5f32) tape.inputs[0].thumb
+    use test.eq "saved clutch travel" 0.64f32 tape.inputs[0].clutch
   for i in 0u32..40u32:
     tape := replay.due self 0.01
     use test.eq "fast viewer" ((i+1)/2) tape.next
@@ -1504,7 +1570,7 @@ func check_replay (): Unit ! { test.Test } =>
   tape.slow := false
   let delayed = replay.empty ()
   for _ in 0u32..40u32:
-    delayed := replay.record self ($replay.Input { dt: 0.004, held: 0, pressed: 0, steer: 0.0, gas: 0.0, brake: 0.0, thumb: 0.0 })
+    delayed := replay.record self ($replay.Input { dt: 0.004, held: 0, pressed: 0, steer: 0.0, gas: 0.0, brake: 0.0, thumb: 0.0, clutch: 0.0 })
   delayed := replay.rewind self
   delayed := replay.due self 0.15
   use test.eq "bounded catch up" 16u32 delayed.next
@@ -2028,7 +2094,7 @@ func check_grips (): Unit ! { test.Test } =>
   for i in 0u32..256u32:
     let brake = i >= 80 and i < 144
     let before = feet.across
-    feet := rack.press self 1.0 (if brake then 0.82 else 0.0) (i>=90 and i<132) (1.0/240.0)
+    feet := rack.press self 1.0 (if brake then 0.82 else 0.0) (if i>=90 and i<132 then 1.0 else 0.0) (1.0/240.0)
     use test.holds "one pedal per foot" (feet.gas * feet.brake == 0.0)
     use test.holds "lift gas before crossing" (feet.across == 0.0 or feet.gas == 0.0)
     use test.holds "lift brake before crossing" (feet.across == 1.0 or feet.brake == 0.0)
@@ -2214,7 +2280,7 @@ func check_school (): Unit ! { test.Test } =>
       for _ in 0..3600:
         (driver, let axis, let gas, let brake, let lock) := school.teach self road id car
         let hands = $motion.Hands {
-          steer: motion.request car 0.0 axis true, gas, brake, lock, assisted: true, change: $motion.Automatic,
+          steer: motion.request car 0.0 axis true, gas, brake, clutch: 0.0, lock, assisted: true, change: $motion.Automatic,
         }
         let driven = motion.drive road car hands school.interval
         let after = timing.scored road #[car] #[driven] gate elapsed school.interval

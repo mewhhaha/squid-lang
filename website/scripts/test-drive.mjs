@@ -2945,7 +2945,7 @@ assert.equal(coast.economyLights, "G------");
 assert(furrows > 0 && spraySheets > 0);
 
 let lastExposure;
-function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 / 30) {
+function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 / 30, clutch = 0) {
   let report;
   game.step(
     new Float32Array([
@@ -2965,12 +2965,21 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       thumb,
       1,
       pressed >>> 24,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      clutch,
     ]),
     (words) => {
       const f = new Float32Array(words.buffer, words.byteOffset, words.length);
       const boards = [];
       let cues, poses, bulbs, material, duel, descent;
-      let titles = "";
+      let titles = "",
+        trip = "";
       for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
         const part = f.subarray(i + 2, i + 2 + words[i + 1]);
         if (words[i] === 4) {
@@ -2988,6 +2997,16 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
               titles += String.fromCharCode(32 + part[j + 4] * 8 + part[j + 5] * 64);
           }
         }
+        if (words[i] === 10) {
+          // The co-driver's half of the two-display atlas should
+          // identify the drill and the credit the driver can bank.
+          for (let j = 0; j < part.length; j += 16) {
+            if (part[j] > 512 && part[j + 12] === 0)
+              trip += String.fromCharCode(
+                32 + Math.round(part[j + 4] * 16) + Math.round(part[j + 5] * 6) * 16,
+              );
+          }
+        }
         if (words[i] === 11) bulbs = part;
         if (words[i] === 12) cues = part;
         if (words[i] === 14) material = part;
@@ -3003,7 +3022,13 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       assert.equal(material.length, CONDITION_WORDS);
       assert.deepEqual(boards, lesson ? [578 + lesson] : descent && cues[13] !== 0 ? [582] : []);
       assert.equal(bulbs[2], poses[11]);
-      if (lesson) assert.equal(cues[30], 1);
+      if (lesson) {
+        assert.equal(cues[30], 1);
+        if (f[28]) {
+          assert(trip.includes(["", "SWEEPER", "SWITCHBACK", "HAIRPIN"][lesson]), trip);
+          assert(trip.includes("GASBRKH/BCL") && /BANKED|PENDING/.test(trip), trip);
+        }
+      }
       if (duel) {
         assert(!lesson);
         assert.equal(duel.length, 3);
@@ -3046,6 +3071,9 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       report = {
         panel: cues[13],
         tyres: titles.includes("TYRESCKPABRAKECSLIPFL"),
+        pedals: titles.includes("THROTTLEBRAKEHANDBRAKECLUTCH"),
+        clutch: material[SHOES],
+        rpm: f[30],
         cup: cues[30],
         car: cues[10],
         duel,
@@ -3143,6 +3171,19 @@ function checkSchool() {
   let first = schoolFrame(4, 64);
   assert.equal(first.panel, 1);
   assert.equal(schoolFrame(4, 128).gone, first.gone);
+  // Dip the clutch on the move and hold the accelerator. Check
+  // free revs, the intermediate pedal position and release travel.
+  for (let i = 0; i < 7; i++) {
+    const open = schoolFrame(4, i ? 0 : 128, 0, 0, 0, 1 / 30, 1.2);
+    assert.equal(open.clutch, 1);
+    if (i === 6) assert(open.rpm > first.rpm + 500);
+  }
+  for (let i = 0; i < 3; i++) {
+    const half = schoolFrame(4, 0, 0, 0, 0, 1 / 30, 0.5);
+    if (i === 2) assert.equal(half.clutch, 0.5);
+  }
+  assert(schoolFrame(4).clutch > 0);
+  assert.equal(schoolFrame(4).clutch, 0);
   // Slide across the gap without releasing the other thumb. Check the
   // neutral zone and both limits at the same rolling start.
   let previous = -1;
@@ -3178,10 +3219,12 @@ function checkSchool() {
   assert.equal(replay.panel, 4);
   assert.equal(replay.gone, first.gone);
   assert(!replay.tyres);
+  assert(replay.pedals);
   for (let i = 1; i < steps; i++) {
     // T and the right stick should only change the display on a replay.
     const toggle = i === 1 || i === 7;
-    replay = schoolFrame(0, (i <= 7 ? 32 : 0) | (toggle ? assists : 0));
+    // A live pedal must not take over a recorded attempt.
+    replay = schoolFrame(0, (i <= 7 ? 32 : 0) | (toggle ? assists : 0), 0, 0, 0, 1 / 30, 1);
     assert.equal(replay.tyres, i < 7);
     assert.equal(replay.assisted, result.assisted);
     if (i >= 4 && i <= 6) assert.equal(replay.camera, -1);

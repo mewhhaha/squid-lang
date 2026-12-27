@@ -741,7 +741,7 @@ func mess (state: own State) -> (dt: F32): State =>
 
 // --- The race ---
 
-type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, clocked: Bool, steer: F32, gas: F32, brake: F32, thumb: F32, density: F32, economy: Bool, touch_x: F32, touch_y: F32 }
+type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, clocked: Bool, steer: F32, gas: F32, brake: F32, thumb: F32, clutch: F32, density: F32, economy: Bool, touch_x: F32, touch_y: F32 }
 
 const key_left: U32 = 1
 const key_right: U32 = 2
@@ -783,6 +783,7 @@ func hands_of (told: Told) -> (key: F32) -> (car: motion.Car) -> (manual_gears: 
     steer, change, assisted,
     gas: clamp 0.0 1.0 ((if (told.held & key_gas) != 0 then 1.0 else 0.0) + told.gas),
     brake: clamp 0.0 1.0 ((if (told.held & key_brake) != 0 then 1.0 else 0.0) + told.brake),
+    clutch: told.clutch,
     lock: (told.held & key_hand) != 0,
   }
 
@@ -929,7 +930,7 @@ func race (state: own State) -> (told: Told): State =>
     if picked == 9:
       commands := self | key_assists
     state.tape := replay.record self ($replay.Input {
-      dt, held: told.held, pressed: commands, steer: told.steer, gas: told.gas, brake: told.brake, thumb: told.thumb,
+      dt, held: told.held, pressed: commands, steer: told.steer, gas: told.gas, brake: told.brake, thumb: told.thumb, clutch: told.clutch,
     })
   // Positive clip numbers are one-frame events for the intercom.
   let was = state.since
@@ -1124,6 +1125,8 @@ func instruments (state: State): #[F32] =>
   let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
   out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and (car.brake > 0.05 or car.locked > 0.0)) elapsed
 
+  if state.trial.id != 0:
+    return hud.lesson_meter out state.trial.id car elapsed cyan dim
   let duel = match state
   let descent = downhill state
   out := dash.write self (if descent then &b"SEC"[..] else if duel then &b"ROAD"[..] else &b"POS"[..]) 742.0 18.0 20.0 cyan
@@ -1879,6 +1882,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       sub.pressed := 0
       sub.steer := steer
       sub.thumb := 0.0
+      sub.clutch := 0.0
       sub.gas := gas
       sub.brake := brake
       sub.touch_x := 0.0
@@ -1890,6 +1894,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       sub.pressed := step.pressed
       sub.steer := step.steer
       sub.thumb := step.thumb
+      sub.clutch := step.clutch
       sub.gas := step.gas
       sub.brake := step.brake
       sub.touch_x := 0.0
@@ -2338,6 +2343,7 @@ func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
     gas: clamp 0.0 1.0 (at input 7),
     brake: clamp 0.0 1.0 (at input 8),
     thumb: clamp (-1.0) 1.0 (at input 13),
+    clutch: clamp 0.0 1.0 (at input 23),
     density: if at input 14 > 0.0 then at input 14 else 1.0,
     economy: at input 9 > 0.5, touch_x: at input 10, touch_y: at input 11,
   }

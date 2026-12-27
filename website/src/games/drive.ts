@@ -263,6 +263,7 @@ const ASSISTS = 2097152;
 const CLASS = 4194304;
 const SCHOOL = 8388608;
 const EVENT = 16777216;
+const CLUTCH = 33554432;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -294,6 +295,9 @@ const KEYS: Record<string, number> = {
   KeyB: CLASS,
   KeyF: SCHOOL,
   KeyX: EVENT,
+  ShiftLeft: CLUTCH,
+  ShiftRight: CLUTCH,
+  KeyZ: CLUTCH,
 };
 
 // --- Four by four matrices, column after column ---
@@ -3081,7 +3085,7 @@ export const startDrive: Start = async (
       } else {
         speaker.wake(guest.module);
         tapped |= button;
-        if (panel === 1 && button < 32) contacts.set(pointer, contact);
+        if (panel === 1 && (button < 32 || button === CLUTCH)) contacts.set(pointer, contact);
       }
     },
     { signal },
@@ -3215,6 +3219,9 @@ export const startDrive: Start = async (
       return;
     }
     const pad = controller(device);
+    // Down on the right stick is a separate, progressive pedal.
+    // Re-centre after leaving the photo controls before taking it up.
+    const clutch = armed ? Math.min(1, Math.max(0, ((device?.axes[3] ?? 0) - 0.2) / 0.72)) : 0;
     let gas = pad.gas,
       brake = pad.brake,
       thumb = 0;
@@ -3247,7 +3254,16 @@ export const startDrive: Start = async (
       speaker.clocked ? 1 : 0,
       thumb,
       pixelRatio,
-      tapped >>> 24,
+      (tapped & EVENT) >>> 24,
+      // Words 16 through 22 are reserved for a photo exposure.
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      held & CLUTCH ? 1 : clutch,
     ]);
     touchX = touchY = 0;
     tapped = 0;

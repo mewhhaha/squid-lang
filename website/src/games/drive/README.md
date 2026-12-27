@@ -100,6 +100,13 @@ right, this means steering left. Aim for 17–30 degrees in the green
 band and unwind as the car straightens. Get straight before the
 chequered boards to bank the last slide.
 
+For a clutch entry in the Trueno, try the Sweeper in third. Brake on
+the approach to about 75 km/h. As you turn in, apply the gas, hold
+Shift for about a third of a second and release. Watch the blue bar
+fall as the clutch takes the load. In the cockpit the trip computer
+shows slip angle, the four controls and the time you stand to earn.
+Pending time becomes banked time when you catch the slide.
+
 A shorter tap is often enough with the assists off. Try feeding the
 throttle back in earlier in a front-drive car to pull the nose towards
 the exit. In a rear-drive car, ease off if the tail keeps coming round.
@@ -130,14 +137,15 @@ In **2 Laps** you start sixth on a 4.076 km forest road.
 Drive with WASD, arrows, the touch pads or a controller. Tap or hold an arrow on a touch screen.
 Slide across to the other arrow to unwind and countersteer in one movement.
 The gap is straight ahead. Slide between Brake and Gas to feather the pedals
-or coast in the middle. Both thumbs work independently with Slide held.
+or coast in the middle. Both thumbs work independently with Slide or Clutch held.
 You can set the steering on the grid while the clutch is open.
 Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
 overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
 start lamps stay on. In the full race the orange line shows the next 180 m.
 The red and green bars under the rev counter show brake and throttle
-travel. An amber (!) shows a handbrake application. The foot brake
+travel. A blue bar follows your clutch pedal. An amber (!) shows a
+handbrake application. The foot brake
 operates the rear stop lamps independently.
 
 At the finish, press **C**, tap **Times** or use the upper face button
@@ -187,7 +195,8 @@ of the garage view clear. H hides the remaining controls.
 
 The replay wheel shows the actual steering wheel angle after assists.
 It turns green during opposite lock. The number in the hub is the gear.
-The three bars on the right separate the gas, foot brake and handbrake.
+The four bars on the right show throttle, foot brake, handbrake and
+clutch travel, including automatic launches and shifts.
 
 During a replay press **T**, click the right stick or tap **Tyres** to
 inspect each wheel. FL and FR are front left and front right, RL and RR
@@ -231,9 +240,18 @@ in the garage or use the keys there and during a race.
 - **M** selects manual or automatic shifts. In a race Q and E take manual
   control and shift down and up. On a controller use the west face button
   (X on Xbox) to switch and the bumpers to shift. Manual mode adds minus
-  and plus buttons to the touch pad. The driver operates the clutch and
-  rejects downshifts that would over-rev the engine. Hold the brake at
-  walking pace to reverse.
+  and plus buttons to the touch pad. The driver operates the clutch during
+  gear changes and rejects downshifts that would over-rev the engine.
+  Hold the brake at walking pace to reverse.
+- **Shift**, **Z** or **Clutch** holds the clutch down in either mode.
+  Pull the right stick down to depress the pedal gradually. On the Trueno, BMW
+  or Escort, enter a bend with revs to spare. Turn in, keep the throttle
+  open, dip the clutch briefly and let it back up. Catch the tail as
+  the driven wheels take the load. A kick on a front-drive car puts
+  that torque through the steering wheels and can push the nose wide.
+  A short pause in automatic changes gives the tyres time to catch.
+  The pedal changes the friction limit in the crank and axle solver.
+  Only the resulting slide, catch and exit can earn drift credit.
 - **T** or a click of the right stick toggles countersteer, yaw damping,
   throttle modulation and anti-lock braking. They help by default.
   With assists off, feed in the throttle, catch a slide with opposite
