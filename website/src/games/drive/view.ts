@@ -213,9 +213,14 @@ export function tyreFootprints(
     const tread = TREADS + (car * 4 + k) * TYRE_FLOATS;
     const radius = condition[tread]!;
     const dent = condition[tread + 4]!;
-    const shift = condition[tread + 6]!;
+    const shear = condition[tread + 6]!;
     const tilt =
       poses[hub]! * normal[0] + poses[hub + 1]! * normal[1] + poses[hub + 2]! * normal[2];
+    // The bottom of a tilted belt is where its radius points along
+    // the road normal projected into the wheel plane. Flatten that
+    // point along the normal, just as loaded_tyre does in solid.vert.
+    const tangent = Math.sqrt(Math.max(1e-8, 1 - tilt * tilt));
+    const shift = shear + (radius * tilt) / tangent;
     const distance = radius - dent + tilt * shift;
     const dest = start + 4 + 8 * k;
     for (let i = 0; i < 3; i++) {
@@ -228,7 +233,7 @@ export function tyreFootprints(
     }
     // The shoulder of the tread is inset 11 mm in wheels.sq. Match
     // loaded_tyre's bulge and the chord flattened by the suspension.
-    footprints[dest + 3] = condition[tread + 1]! * 0.5 - 0.011 + 0.49 * dent;
+    footprints[dest + 3] = (condition[tread + 1]! * 0.5 - 0.011 + 0.49 * dent) * tangent;
     footprints[dest + 7] = Math.sqrt(dent * (2 * radius - dent));
   }
 }

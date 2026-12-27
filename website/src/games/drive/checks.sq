@@ -1,6 +1,7 @@
 // Run with squid test src/games/drive/checks.sq from website/.
 import * as test from "std/test"
 import * as fleet from "./fleet"
+import * as wheels from "./wheels"
 import * as gauges from "./gauges"
 import * as body from "./body"
 import * as broadcast from "./broadcast"
@@ -732,17 +733,20 @@ func check_grid (): Unit ! { test.Test } =>
     let peak = 0.0
     let cut = false
     for _ in 0u32..70u32:
-      staged := motion.stage road self 1.0 true 0.05
-      direct := motion.stage road self 1.0 false 0.05
+      staged := motion.stage road self 1.0 0.52 true 0.05
+      direct := motion.stage road self 1.0 (-0.52) false 0.05
       peak := max self direct.revs
       cut := cut or direct.gas == 0.0
     use test.holds "decoupled on grid" (staged.speed < 0.01 and direct.speed < 0.01)
+    use test.near "preselect left lock" 0.00001 0.52 staged.steer
+    use test.near "preselect right lock" 0.00001 (-0.52) direct.steer
     use test.near "start position" 0.03 staged.gone direct.gone
     let top = min spec.peak (0.60 * spec.limit)
     use test.holds "assisted launch rpm" (staged.revs <= top and staged.revs > top - 210.0)
     use test.holds "free revs and limiter" (cut and peak > spec.limit * 0.97 and peak < spec.limit + 50.0)
     for _ in 0u32..120u32:
-      direct := motion.stage road self 0.0 false 0.05
+      direct := motion.stage road self 0.0 0.0 false 0.05
+    use test.near "centre while parked" 0.00001 0.0 direct.steer
     use test.near "idle on release" 0.1 (fleet.idle spec) direct.revs
   return ()
 
@@ -2300,3 +2304,47 @@ func check_duel (): Unit ! { test.Test } =>
   return ()
 
 io test_duel (): test.Report => test.run check_duel
+
+func check_alignment (): Unit ! { test.Test } =>
+  let rad = 0.017453293
+  for i in 0u32..fleet.count:
+    for cup in #[true,false]:
+      let car = if cup then fleet.cup i else fleet.spec i
+      for press in #[-0.06,0.0,0.026,0.055]:
+        let (initial,level) = wheels.front_plane car 1.0 press 0.0 1.0
+        for turn in #[-0.52,-0.23,0.0,0.23,0.52]:
+          let (s,c) = sin_cos (motion.steering turn car.track car.wheelbase)
+          let (a,b) = wheels.front_plane car 1.0 press s c
+          let (m,n) = wheels.front_plane car (-1.0) press (0.0-s) c
+          use test.near "same lock in the other direction" 0.000002 a m
+          use test.near "mirrored spindle" 0.000002 b n
+          use test.near "unit tilt" 0.000002 1.0 (a*a+b*b)
+          if i == fleet.trueno:
+            let inclination = 8.75*rad
+            let caster = (3.0+40.0/60.0)*rad
+            let lean = sin inclination / cos inclination
+            let back = sin caster / cos caster
+            use test.near "spindle stays on the steering cone" 0.000002 (initial+level*lean) (a+b*(c*lean-s*back))
+            if press == 0.0 and turn == 0.0:
+              let expected = if cup then -1.25 else 20.0/60.0
+              use test.near "Toyota straight ahead" 0.000002 (sin (expected*rad)) a
+        let lift = 0.037
+        let (u,v) = wheels.rear_plane car press press lift
+        use test.near "unit rear" 0.000002 1.0 (u*u+v*v)
+        if i == fleet.trueno or i == fleet.escort:
+          let (left,right) = wheels.rear_plane car lift lift press
+          use test.near "live axle joins hubs" 0.000002 (2.0*car.rear*u) ((lift-press)*v)
+          use test.near "parallel rear wheels" 0.000002 (0.0-u) left
+          use test.near "matching rear hub" 0.000002 v right
+  let trabant = fleet.spec fleet.trabant
+  let (a,_) = wheels.front_plane trabant 1.0 (-0.014) 0.0 1.0
+  let (b,_) = wheels.front_plane trabant 1.0 0.015 0.0 1.0
+  let (c,_) = wheels.rear_plane trabant (-0.010) 0.0 0.0
+  let (d,_) = wheels.rear_plane trabant 0.058 0.0 0.0
+  use test.near "601 front empty" 0.000002 (sin (2.5*rad)) a
+  use test.near "601 front laden" 0.000002 (sin (2.75*rad)) b
+  use test.near "601 rear empty" 0.000002 (sin (4.5*rad)) c
+  use test.near "601 rear laden" 0.000002 (sin (-2.0*rad)) d
+  return ()
+
+io test_alignment (): test.Report => test.run check_alignment

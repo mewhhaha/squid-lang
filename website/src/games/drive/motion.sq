@@ -855,7 +855,7 @@ const parked: Hands = $Hands { steer: 0.0, gas: 0.0, brake: 0.0, lock: true, cha
 // Estimate their combined inertia in kg m². An assisted start holds the
 // engine at the lower of peak torque and 60% of the rev limit. Unassisted
 // starts can reach the fuel cut. Fuel resumes after a small drop in rpm.
-pub func stage (road: circuit.Circuit) -> (car: Car) -> (pedal: F32) -> (assisted: Bool) -> (seconds: F32): Car =>
+pub func stage (road: circuit.Circuit) -> (car: Car) -> (pedal: F32) -> (steer: F32) -> (assisted: Bool) -> (seconds: F32): Car =>
   let setup = car.chassis
   let idle = fleet.idle setup
   let inertia = flywheel setup
@@ -873,7 +873,9 @@ pub func stage (road: circuit.Circuit) -> (car: Car) -> (pedal: F32) -> (assiste
     rpm := clamp idle (setup.limit + 100.0) (self + torque * dt * 9.549297 / inertia)
   // Let the suspension settle and keep the handbrake on. The engine is
   // coupled to the driven axle again by the first normal driving step.
-  let ready = motion_step road car parked seconds true
+  let hands = parked
+  hands.steer := steer
+  let ready = motion_step road car hands seconds true
   ready.revs := rpm
   ready.gas := gas
   ready.throttle := gas

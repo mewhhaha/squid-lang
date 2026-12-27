@@ -87,6 +87,7 @@ Drive with WASD, arrows, the touch pads or a controller. Tap or hold an arrow on
 Slide across to the other arrow to unwind and countersteer in one movement.
 The gap is straight ahead. Slide between Brake and Gas to feather the pedals
 or coast in the middle. Both thumbs work independently with Slide held.
+You can set the steering on the grid while the clutch is open.
 Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
 overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
@@ -482,6 +483,23 @@ through both chase views.
 The caliper shapes and clearance around the hub are estimates. Braking
 uses the tyre solver and a shared nominal brake bias.
 
+The front knuckles follow the Ackermann angle of each tyre. Turning
+about a steering axis with caster and inward inclination changes the
+camber through a turn. In Factory class the 4A-GE Trueno uses the
+[Toyota FR repair manual, FA-4](https://files.aeu86.org/manuals/AE86Manual.pdf#page=51)
+figures of +20′ static camber, 3°40′ caster and 8°45′ inclination. The
+Trabant starts from the unladen angles in _Reparaturanleitung Trabant 601_,
+p. 10. Its leaf springs carry each wheel towards the loaded angles in the
+[P601 handbook, p. 64](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=65)
+as the suspension compresses. The driver adds 75 kg at rest.
+
+The Toyota and Escort share a rigid axle between their rear hubs.
+The BMW and Trabant rear arms move independently. The Golf and Peugeot
+have almost constant rear camber. The remaining alignment values, camber
+gains and the Cup setting of −1.25° at the front are estimates.
+These angles move the wheels, brakes and shadows. The force model
+uses slip angle without a separate camber thrust term.
+
 The moulded markings and tread follow the chosen tyre size. The Trueno,
 Golf and 205 run 185/60 R14, the BMW 195/65 R14, the Escort 165/80 R13 and
 the Trabant 145/80 R13. The older high-profile sizes assume an 80% section.
@@ -493,8 +511,8 @@ doesn't simulate pressure or temperature. Clay packs into the grooves on
 the verge and washes out in standing water. Spin speeds up drainage.
 
 Each tyre casts a contact shadow along its own steering direction. Its
-footprint follows the loaded radius, tread width and sideways flex of the
-belt. The shadow widens and softens when the suspension lifts a wheel.
+footprint follows the bottom of the tilted tread, the loaded radius and
+the sideways flex of the belt. The shadow widens and softens when the suspension lifts a wheel.
 The floor pan uses the same approximation of how much sky a rectangle
 blocks at a given height above the gravel.
 

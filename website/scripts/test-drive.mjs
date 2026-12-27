@@ -14,6 +14,7 @@ import {
   reflectedView,
   roadNormal,
   cross as cross3,
+  dot as dot3,
   tyreFootprints,
   FOOTPRINT_WORDS,
   glassView,
@@ -1852,22 +1853,47 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       const axle = start + k * 24;
       const brake = axle + 4 * 24;
       // The centre of the shadow sits one loaded radius below the hub,
-      // and lateral flex moves it along the road plane.
+      // and both tilt and lateral flex move it along the road plane.
       const foot = patches + 4 + 8 * (k - 1);
       const delta = Array.from(loc(k), (v, j) => v - loc(0)[j] - feet[foot + j]);
       assert(Math.abs(delta.reduce((v, d, j) => v + d * normal[j], 0) - (radius - dent)) < 1e-6);
-      const restored = delta.map((d, j) => d + models[axle + j] * shear);
+      // Undo the shear, then check against the bottom radial point
+      // before normal compression. Derive it from perpendiculars.
+      const outward = models.subarray(axle, axle + 3);
+      const path = cross3(outward, normal);
+      const vertical = cross3(path, outward);
+      const length = Math.hypot(...vertical);
+      const restored = delta.map(
+        (d, j) => d + outward[j] * shear - (vertical[j] * radius) / length,
+      );
       assert(Math.hypot(...cross3(restored, normal)) < 1e-6);
       assert.deepEqual(feet.subarray(foot + 4, foot + 7), models.subarray(brake + 6, brake + 9));
       assert(Math.abs(Math.hypot(feet[foot + 7], radius - dent) - radius) < 1e-6);
-      assert(Math.abs(feet[foot + 3] - (width * 0.5 - 0.011 + 0.49 * dent)) < 1e-6);
+      assert(
+        Math.abs(feet[foot + 3] - (width * 0.5 - 0.011 + 0.49 * dent) * Math.hypot(...path)) < 1e-6,
+      );
       for (const n of [0, 12]) {
         // Both follow the same hub and steering axis, but only the
         // tyre turns about that axis. Test current and previous poses.
         const axis = (i, offset) => models.subarray(i + n + offset, i + n + offset + 3);
         assert.deepEqual(axis(axle, 9), axis(brake, 9));
         assert.deepEqual(axis(axle, 0), axis(brake, 0));
-        assert.deepEqual(axis(start, 3), axis(brake, 3));
+        // A tilted knuckle remains perpendicular to its spindle and
+        // changes neither the direction nor the plane of steering.
+        const spindle = axis(brake, 0),
+          upright = axis(brake, 3),
+          aim = axis(brake, 6);
+        assert(Math.abs(dot3(spindle, upright)) < 0.000002);
+        assert(Math.abs(dot3(aim, upright)) < 0.000002);
+        assert(Math.abs(dot3(aim, axis(start, 3))) < 0.000002);
+        assert(Math.abs(dot3(upright, upright) - 1) < 0.000002);
+        assert(dot3(upright, axis(start, 3)) > 0.98);
+        if (k === 3 && (id === 0 || id === 3)) {
+          const other = axis(brake + 24, 0);
+          const ends = axis(brake, 9).map((v, d) => v - axis(brake + 24, 9)[d]);
+          assert(Math.abs(dot3(spindle, other) + 1) < 0.000002);
+          assert(Math.hypot(...cross3(ends, spindle)) < 0.00015);
+        }
       }
     }
     const separation = dir.reduce((sum, v, i) => sum + v * (loc(1)[i] - loc(3)[i]), 0);
@@ -2020,6 +2046,21 @@ for (let id = 0; id < 6; id++) {
   assert.equal(grid.cockpit, 1);
   assert.equal(grid.panel, 1);
   assert.equal(grid.choice, id);
+  // On the grid, a held arrow turns the rack and both front wheels
+  // with the clutch open. The inside wheel takes the tighter arc.
+  for (const key of [1, 2]) {
+    const sign = key === 1 ? 1 : -1;
+    let locked;
+    for (let t = 0; t < 11; t++) locked = frame(key, 0, false, 0, 0, 0.05);
+    assert(locked.turn * sign > 0.519 && locked.speed < 0.1);
+    const m = locked.models;
+    const lock = (side) => {
+      const along = (side + 4) * 24 + 6;
+      const aim = m.subarray(along, along + 3);
+      return sign * dot3(aim, m);
+    };
+    assert(lock(key) > lock(3 - key) && lock(3 - key) > 0.4);
+  }
   assert.equal(frame(0, 1024).choice, id);
 }
 assert.equal(frame(0, 2048).panel, 2);
