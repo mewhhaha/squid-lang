@@ -93,23 +93,38 @@ on a controller restarts the exercise immediately.
 | Switchback | 72 km/h |    245 m | Right, left              |      0.75 s |
 | Hairpin    | 90 km/h |    415 m | Right, left, tight right |      1.25 s |
 
-Turn in as you approach the paired amber boards. Tap Space or Slide
-for about a third of a second and release. As the rear steps out, point
+Press **B** on a lesson card, use **D-pad up** or tap **Entry** to
+switch between **Open** and **Footwork**. The two sets share the same
+route, drift scoring and medal targets. In Footwork, qualify the first
+entry with the technique for your car and keep the handbrake off for
+the whole run. V shows how to do it with that car on that course.
+
+In **Open**, try a handbrake entry. Turn in as you approach the paired
+amber boards. Tap Space or Slide for about a third of a second and
+release. As the rear steps out, point
 the front wheels back towards the direction of travel. On the first
 right, this means steering left. Aim for 17–30 degrees in the green
 band and unwind as the car straightens. Get straight before the
 chequered boards to bank the last slide.
 
-For a clutch entry in the Trueno, try the Sweeper in third. Brake on
-the approach to about 75 km/h. As you turn in, apply the gas, hold
-Shift for about a third of a second and release. Watch the blue bar
-fall as the clutch takes the load. In the cockpit the trip computer
+**Footwork, rear drive** (Trueno, BMW, Escort) requires a clutch kick.
+The engine must spin up above the driven wheels under power and
+deliver torque as the clutch takes up. For the Trueno, try the Sweeper
+in third. Brake on the approach to about 75 km/h. As you turn in,
+apply the gas, hold Shift for about a third of a second and release.
+Watch the blue bar fall as the clutch takes the load. The trip computer
 shows slip angle, the four controls and the time you stand to earn.
 Pending time becomes banked time when you catch the slide.
 
-A shorter tap is often enough with the assists off. Try feeding the
-throttle back in earlier in a front-drive car to pull the nose towards
-the exit. In a rear-drive car, ease off if the tail keeps coming round.
+**Footwork, front drive** (Golf, 205, Trabant) requires a pendulum turn.
+Steer briefly to the left as you approach the first right. Turn back
+to the right as you lift or trail the brakes. The judge checks your
+steering input, the front wheels and the car’s rotation in both
+directions. Catch the slide and feed in the throttle to pull the car
+out of the corner.
+
+With the assists off a shorter handbrake tap is often enough in Open.
+In a rear-drive car, ease off if the tail keeps coming round.
 The steering keys have extra opposite lock during unaided slides.
 H hides the angle scale and coach along with the rest of the overlay.
 
@@ -122,13 +137,16 @@ tap My turn to retry from the same start with your own shift and assist
 settings. The example runs the ordinary driving physics with a stick,
 automatic gears and assists. It cannot change a medal or set a record.
 
-The [school](school.sq) uses the race's drift judge and timing beam.
-There are no rivals. Bronze requires a catch on each marked bend.
+The [instructor](entries.sq) has individual braking, steering and pedal
+targets for each car and bend. The [school](school.sq) uses the race's
+drift judge and timing beam. There are no rivals. Bronze requires a
+catch on each marked bend and, in Footwork, the specified entry.
 For silver, stay on the gravel without hitting anything and save at
 least 0.25 s on the Sweeper, or link a pair of opposite turns on the
 other two runs. Gold adds the total credit target in the table.
-Each car keeps its best medal per run during the session. More credit
-breaks a tie, then the quicker finish. V replays a run from the results,
+Each car keeps separate Open and Footwork medals per run for the
+session. More credit breaks a tie, then the quicker finish. Press V
+on the results card to replay the run
 with the same cameras, controls and steering display as a race.
 
 ## Racing and replays

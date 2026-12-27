@@ -1484,7 +1484,19 @@
       grid-column: span 2;
     }
 
-    .game:is([data-road="garage"], [data-road="results"]) .pad [data-button="64"] {
+    .game:is([data-road="school"], [data-road="review"], [data-road="summary"]) .pad {
+      grid-template-columns: repeat(2, 0.85fr) repeat(4, 1.1fr);
+    }
+
+    .game:is(
+        [data-road="garage"],
+        [data-road="results"],
+        [data-road="school"],
+        [data-road="review"],
+        [data-road="summary"]
+      )
+      .pad
+      [data-button="64"] {
       grid-column: auto;
     }
 

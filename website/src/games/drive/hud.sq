@@ -10,6 +10,7 @@ import * as timing from "./timing"
 import * as ghost from "./ghost"
 import * as thermal from "./thermal"
 import * as brakes from "./brakes"
+import * as entries from "./entries"
 import * as school from "./school"
 import { Car } from "./motion"
 
@@ -1180,6 +1181,8 @@ pub func school_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
   let v = (y - 0.5*h)/s + 257.0
   if u < 29.0 or u > 791.0:
     return 0
+  if v >= 10.0 and v <= 68.0 and u >= 590.0:
+    return 7
   if v >= 75.0 and v <= 223.0:
     return min 3 (1 + F32.to_u32 ((u-29.0)/254.0))
   if v >= 418.0 and v <= 489.0:
@@ -1188,9 +1191,11 @@ pub func school_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
     if u <= 235.0: return 6
   return 0
 
-func tip (run: school.Attempt): &[U8] =>
+func tip (run: school.Attempt) -> (front: Bool): &[U8] =>
   if run.mark.grade == 3:
     return if run.record then &b"NEW BEST FOR THIS CAR"[..] else &b"ALL TARGETS MET"[..]
+  if run.footwork and run.locked > 0.0:
+    return &b"FOOTWORK   /   NO HANDBRAKE"[..]
   if not run.clean:
     return &b"KEEP THE CAR ON THE GRAVEL"[..]
   if run.mark.grade == 2:
@@ -1201,6 +1206,13 @@ func tip (run: school.Attempt): &[U8] =>
     return &b"RELEASE THE HANDBRAKE SOONER"[..]
   if run.peak > 40.0:
     return &b"CATCH IT BEFORE THE CAR SPINS"[..]
+  if run.footwork:
+    if not run.entered:
+      if front:
+        return if run.armed then &b"LIFT AS YOU SWING BACK RIGHT"[..] else &b"TURN LEFT BEFORE THE FIRST RIGHT"[..]
+      return &b"REV UP AND RELEASE THE CLUTCH"[..]
+    if run.peak < 9.0:
+      return &b"LET THE REAR STEP OUT FURTHER"[..]
   if run.peak < 9.0:
     return &b"TAP THE HANDBRAKE AS YOU TURN"[..]
   if not run.caught_lock:
@@ -1224,13 +1236,18 @@ pub func school_card (road: circuit.Circuit) -> (car: Car) -> (run: school.Attem
   out := strip self (x+32.0*s) y (756.0*s) (3.3*s) amber
   out := racing_stripe self lo (y+26.0*s) (30.0*s)
   out := text self (&b"DRIFT SCHOOL"[..]) (lo+23.0*s) (y+26.0*s) (30.0*s) ice
-  out := right self (&b"DRIFT CUP"[..]) hi (y+34.0*s) (17.0*s) amber
-  out := right self (make car.chassis.id) (hi-124.0*s) (y+34.0*s) (17.0*s) ice
+  out := right self (make car.chassis.id) (x+565.0*s) (y+34.0*s) (17.0*s) ice
+  let tone = if run.footwork then blue else amber
+  out := panel self (x+594.0*s) (y+18.0*s) (192.0*s) (44.0*s) (2.0*s) (alpha tone 0.15)
+  out := panel self (x+604.0*s) (y+26.0*s) (28.0*s) (28.0*s) (2.0*s) tone
+  out := glyph self 66 (x+618.0*s) (y+32.0*s) (16.0*s) black
+  out := centre self (if run.footwork then &b"FOOTWORK"[..] else &b"OPEN"[..]) (x+705.0*s) (y+32.0*s) (17.0*s) tone
+  out := glyph self 62 (x+767.0*s) (y+33.0*s) (15.0*s) tone
   for i in 0..school.count:
     let id = i+1
     let selected = id == run.id
     let at = lo + U32.to_f32 i * 254.0*s
-    let slot = school.index id car.chassis.id
+    let slot = school.index id car.chassis.id run.footwork
     let mark = if slot < marks.length then marks[slot] else school.blank
     if selected:
       best := mark
@@ -1250,11 +1267,20 @@ pub func school_card (road: circuit.Circuit) -> (car: Car) -> (run: school.Attem
   if done:
     out := text self (medal grade) lo (y+250.0*s) (35.0*s) (if grade == 0 then ember else metal grade)
     out := seconds self run.mark.credit (x+424.0*s) (y+253.0*s) (32.0*s) ice
-    out := text self (tip run) lo (y+309.0*s) (17.0*s) (if run.record then green else ice)
+    out := text self (tip run car.chassis.front_drive) lo (y+309.0*s) (17.0*s) (if run.record then green else ice)
     out := timer self run.mark.seconds (lo+94.0*s) (y+351.0*s) (21.0*s) soft
     out := text self (&b"PEAK"[..]) (lo+128.0*s) (y+356.0*s) (14.0*s) soft
     out := digits self (F32.to_u32 (run.peak+0.5)) 1 (lo+209.0*s) (y+351.0*s) (21.0*s) ice
     out := arc self (lo+216.0*s) (y+354.0*s) (3.4*s) (-3.5) 3.5 (1.7*s) ice
+  else if run.footwork:
+    let front = car.chassis.front_drive
+    let name = if front then &b"PENDULUM TURN"[..] else &b"CLUTCH KICK"[..]
+    let entry = if front then &b"FEINT LEFT. TURN RIGHT AND LIFT."[..] else &b"RIGHT WITH GAS. DIP THE CLUTCH."[..]
+    let exit = if front then &b"TRAIL THE BRAKE. CATCH THE SLIDE."[..] else &b"RELEASE IT AND CATCH THE SLIDE."[..]
+    out := text self name lo (y+250.0*s) (34.0*s) ice
+    out := text self entry lo (y+305.0*s) (17.0*s) ice
+    out := text self exit lo (y+335.0*s) (17.0*s) soft
+    out := text self (&b"NO HANDBRAKE"[..]) lo (y+375.0*s) (14.0*s) blue
   else:
     out := text self title lo (y+250.0*s) (34.0*s) ice
     let goal = case run.id of
@@ -1278,7 +1304,7 @@ pub func school_card (road: circuit.Circuit) -> (car: Car) -> (run: school.Attem
     let ink = metal i
     out := text self (medal i) right_col py (15.0*s) ink
     if i == 1:
-      out := right self (&b"CATCH EACH TURN"[..]) hi py (15.0*s) ice
+      out := right self (if run.footwork then &b"ENTRY + CATCH ALL"[..] else &b"CATCH EACH TURN"[..]) hi py (15.0*s) ice
     if i == 2:
       out := right self silver hi py (15.0*s) ice
     if i == 3:
@@ -1321,7 +1347,8 @@ pub func coach (out: own #[F32]) -> (run: school.Attempt) -> (car: Car) -> (x: F
     out := digits self (F32.to_u32 (car.speed*3.6+0.5)) 1 (x+110.0*s) (16.0*s) (20.0*s) ice
     out := right self (&b"KM/H"[..]) (x+153.0*s) (23.0*s) (13.0*s) soft
   else:
-    out := text self (drill run.id) left (21.0*s) (14.0*s) ice
+    let name = if not run.footwork then drill run.id else if car.chassis.front_drive then &b"FLICK"[..] else &b"KICK"[..]
+    out := text self name left (21.0*s) (14.0*s) (if run.footwork then blue else ice)
     out := right self (&b"R    RETRY"[..]) (x+153.0*s) (21.0*s) (13.0*s) soft
     out := digits self (F32.to_u32 (max 0.0 (c.to-along) + 0.5)) 1 (x+12.0*s) (20.0*s) (15.0*s) ice
     out := glyph self 77 (x+22.0*s) (23.0*s) (12.0*s) soft
@@ -1348,12 +1375,16 @@ pub func coach (out: own #[F32]) -> (run: school.Attempt) -> (car: Car) -> (x: F
   let h = 20.0*s
   if abs car.spot.left > circuit.half:
     return centre out (&b"BACK TO THE GRAVEL"[..]) x py h ember
+  if run.footwork and run.locked > 0.0:
+    return centre out (&b"RETRY   /   NO HANDBRAKE"[..]) x py h ember
   if car.locked >= 0.16 or (car.locked > 0.0 and abs slip > 10.0):
     return centre out (&b"RELEASE HANDBRAKE"[..]) x py h amber
-  if car.kick > 0.0 and car.feet.clutch > 0.5 and car.shift == 0.0 and (soon or sliding):
+  if car.kick > 0.0 and car.feet.clutch > 0.5 and car.shift == 0.0 and (soon or sliding or run.footwork):
     if not car.chassis.front_drive and car.revs < 0.84 * car.chassis.limit:
       return centre out (&b"BUILD REVS"[..]) x py h blue
     return centre out (&b"RELEASE CLUTCH"[..]) x py h blue
+  if run.footwork and next == 0 and not run.entered and gap < -19.0:
+    return centre out (&b"RETRY   /   MISSED ENTRY"[..]) x py h ember
   if sliding:
     if abs slip < 6.5:
       return centre out (&b"STRAIGHTEN"[..]) x py h ice
@@ -1362,9 +1393,23 @@ pub func coach (out: own #[F32]) -> (run: school.Attempt) -> (car: Car) -> (x: F
     return centre out (if slip < 0.0 then &b"STEER BACK LEFT"[..] else &b"STEER BACK RIGHT"[..]) x py h amber
   if next == run.id:
     return centre out (if school.complete run then &b"CAUGHT    /    FINISH"[..] else &b"DRIVE TO THE FINISH"[..]) x py h (if school.complete run then green else ice)
+  if run.footwork and gap > -15.0:
+    let at = entries.line car.chassis run.id next
+    let until = gap - at.lead
+    let reaction = car.speed * (if rate > 0.0 then 0.0 else 0.18)
+    if until <= reaction:
+      if car.kick > 0.0 or until < 0.0-car.speed*at.pedal:
+        return centre out (&b"LOOK TO THE EXIT"[..]) x py h ice
+      if car.chassis.front_drive:
+        return centre out (if turns_right then &b"RIGHT   /   LIFT"[..] else &b"LEFT   /   LIFT"[..]) x py h amber
+      return centre out (if turns_right then &b"RIGHT   /   GAS + CLUTCH"[..] else &b"LEFT   /   GAS + CLUTCH"[..]) x py h blue
+    if until <= at.feint + reaction:
+      return centre out (if turns_right then &b"FEINT LEFT"[..] else &b"FEINT RIGHT"[..]) x py h blue
+    if until <= at.brake_start + reaction:
+      return centre out (if at.brake > 0.2 then &b"FOOT BRAKE"[..] else &b"EASE OFF"[..]) x py h amber
   if soon and car.kick > 0.0:
     return centre out (&b"LOOK TO THE EXIT"[..]) x py h ice
-  if soon and car.locked <= 0.0 and gap > -12.0:
+  if not run.footwork and soon and car.locked <= 0.0 and gap > -12.0:
     return centre out (if turns_right then &b"RIGHT   /   TAP HANDBRAKE"[..] else &b"LEFT   /   TAP HANDBRAKE"[..]) x py h amber
   if car.speed > (if next == 2 then 21.0 else 26.0) and gap > 8.0 and gap < 45.0 and run.id != 1:
     return centre out (if next == 2 then &b"BRAKE FOR TIGHT RIGHT"[..] else &b"EASE OFF"[..]) x py h amber

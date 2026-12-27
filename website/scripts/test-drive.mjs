@@ -2369,8 +2369,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 62 && cues.every(Number.isFinite));
-  for (let k = 44; k < cues.length; k += 3) {
+  assert(cues.length === 63 && cues.every(Number.isFinite));
+  for (let k = 44; k < 62; k += 3) {
     const [delay, pan, gain] = cues.subarray(k, k + 3);
     assert(delay >= 0 && delay < 0.181);
     assert(Math.abs(pan) < 0.971);
@@ -3136,7 +3136,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         assert.notEqual(words[i], 30);
       }
       const lesson = cues[36];
-      assert.equal(cues.length, 62);
+      assert.equal(cues.length, 63);
       assert.equal(poses.length, POSE_STRIDE * (lesson || descent ? 1 : duel ? 2 : 6));
       assert.equal(bulbs.length, 96);
       assert.equal(material.length, CONDITION_WORDS);
@@ -3199,6 +3199,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         duel,
         descent,
         lesson,
+        entry: cues[62],
         credit: cues[32],
         mask: cues[37],
         manual: cues[16],
@@ -3232,6 +3233,114 @@ function checkSchool() {
   assert.equal(schoolFrame(0, 2).lesson, 2);
   assert.equal(schoolFrame(0, 0, 879, 213).lesson, 3);
   assert.equal(schoolFrame(0, 0, 364, 214).lesson, 1);
+  // The card, key and guest all refer to the same entry mode.
+  assert.equal(schoolFrame(0, 0, 928, 142).entry, 1);
+  // Every row holds real keys for a number of frames at 30 Hz.
+  // Position three, when present, is clutch travel. No analogue axis.
+  function sweeper(plan, entry, grade, retry = false) {
+    const run = [];
+    for (const [buttonsDown, frames, clutch = 0] of plan) {
+      for (let i = 0; i < frames && run.at(-1)?.panel !== 7; i++) {
+        const point = schoolFrame(
+          buttonsDown,
+          run.length ? 0 : retry ? 128 : 64,
+          0,
+          0,
+          0,
+          1 / 30,
+          clutch,
+        );
+        assert.equal(point.entry, entry);
+        run.push(point);
+      }
+    }
+    const last = run.at(-1);
+    assert.equal(last.panel, 7);
+    assert.equal(last.mask, 1);
+    assert(last.credit > 0.55);
+    assert.equal(last.grade, grade);
+    assert.equal(last.best, grade);
+    assert.equal(last.record, grade ? 1 : 0);
+    return run;
+  }
+  // Release the clutch under power in the Toyota. A live clutch
+  // must not take over a replay, even across the recorded kick.
+  const kick = sweeper(
+    [
+      [4, 22],
+      [6, 30],
+      [10, 14],
+      [0, 9],
+      [1, 7],
+      [6, 9, 1],
+      [6, 34],
+      [4, 24],
+      [5, 14],
+      [0, 32],
+      [4, 60],
+    ],
+    1,
+    3,
+  );
+  assert.equal(kick[89].clutch, 1);
+  for (let i = 0; i < kick.length; i++) {
+    const play = schoolFrame(17, i ? 0 : 2048, 0, 0, 0, 1 / 30, 1);
+    assert.equal(play.entry, 1);
+    assert.equal(play.clutch, kick[i].clutch);
+    assert.equal(play.steer, kick[i].steer);
+    assert.equal(play.rpm, kick[i].rpm);
+  }
+  assert.equal(schoolFrame().panel, 7);
+  const openCard = schoolFrame(0, 4194304);
+  assert.equal(openCard.entry, 0);
+  assert.equal(openCard.best, 0);
+  assert.equal(schoolFrame(0, 4194304).best, 3);
+  // A fast right-only run in the Trabant earns enough slide
+  // credit for gold. It must not pass as a pendulum turn.
+  schoolFrame(0, 1024);
+  schoolFrame(0, 131072);
+  assert.equal(schoolFrame(0, 8388608).entry, 0);
+  assert.equal(schoolFrame(0, 4194304).entry, 2);
+  sweeper(
+    [
+      [4, 19],
+      [6, 14],
+      [4, 10],
+      [6, 23],
+      [4, 9],
+      [2, 11],
+      [10, 4],
+      [2, 32],
+      [10, 14],
+      [0, 11],
+      [4, 60],
+    ],
+    2,
+    0,
+  );
+  sweeper(
+    [
+      [4, 17],
+      [6, 20],
+      [4, 5],
+      [6, 13],
+      [4, 7],
+      [5, 6],
+      [2, 11],
+      [10, 17],
+      [2, 29],
+      [6, 16],
+      [2, 11],
+      [5, 23],
+      [4, 60],
+    ],
+    2,
+    3,
+    true,
+  );
+  schoolFrame(0, 1024);
+  schoolFrame(0, 4096);
+  assert.equal(schoolFrame(0, 8388608).entry, 0);
   // The instructor drives the selected car, taking no input from a
   // held steering key. Restarting at half speed should put us in the
   // same pose after two frames as one at normal speed.

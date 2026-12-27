@@ -212,7 +212,7 @@ func begin (seed: U32): State =>
     firs: #[], rows: #[], autumn: fallen.clear seed, tree_bounds: #[], timber: #[], flock: #[], cars: #[], poses: #[], hulls: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
     skid_next: 0, skids_moved: false,
     sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (), exposure: $Whole,
-    trial: school.off, medals: Array.create (fleet.count * school.count) school.blank,
+    trial: school.off, medals: Array.create (fleet.count * school.count * 2) school.blank,
     mode: $Garage, choice: fleet.trueno, cup: true, event: $timing.Laps, splits: timing.clear (), angle: 0,
     since: 0.0, time: 0.0, frame: 0,
     watch: timing.zero, meters: gauges.ready, overlay: true, turn_key: 0.0, records: Array.create (4 * fleet.count) 0.0, best_runs: ghost.blank (2 * fleet.count),
@@ -826,7 +826,7 @@ func forward (road: circuit.Circuit) -> (car: motion.Car): F32 =>
 func drill_best (state: State): school.Mark =>
   if state.trial.id == 0:
     return school.blank
-  let slot = school.index state.trial.id state.choice
+  let slot = school.index state.trial.id state.choice state.trial.footwork
   return if slot < state.medals.length then state.medals[slot] else school.blank
 
 // A retry puts the same tyres back on the same spot at the same
@@ -836,7 +836,9 @@ func practice (state: own State) -> (told: Told) -> (enter: Bool): State =>
   let menu = state.mode == $School
   let done = state.mode == $Home
   let id = max 1 state.trial.id
-  let pick = enter or (tap & key_school) != 0
+  let change = (menu or done) and (tap & key_class) != 0
+  let footwork = if change then not state.trial.footwork else state.trial.footwork
+  let pick = enter or change or (tap & key_school) != 0
   if menu or (done and state.since > 0.5):
     if (tap & key_left) != 0:
       id := if self == 1 then school.count else self - 1
@@ -855,7 +857,7 @@ func practice (state: own State) -> (told: Told) -> (enter: Bool): State =>
     or ((menu or (done and state.since > 1.0)) and (tap & (key_gas | key_hand)) != 0)
   if not pick and not go:
     return state
-  state.trial := school.ready id
+  state.trial := school.ready id footwork
   state.mode := if go and not enter then $Racing else $School
   state := line_up self
   state.spot_from := -1000.0
@@ -1031,11 +1033,11 @@ func race (state: own State) -> (told: Told): State =>
       // Replaying is observational. Keep the driver's report and best
       // run intact even if the viewer seeks or leaves mid-corner.
       if (not state.tape.playing or state.tape.guide.active) and cars.length > 0:
-        state.trial := school.update self state.cars[0] cars[0]
+        state.trial := school.update self state.cars[0] cars[0] (state.turn_key + told.steer)
         if crossed and not state.tape.playing:
           let best = drill_best state
           state.trial := school.finish self cars[0].run.bank state.watch.last best
-          let slot = school.index state.trial.id state.choice
+          let slot = school.index state.trial.id state.choice state.trial.footwork
           if state.trial.record and slot < state.medals.length:
             state.medals[slot] := @copy state.trial.mark
     else if crossed and state.watch.lap >= finish_lap state and not state.tape.playing:
@@ -1531,7 +1533,7 @@ func rewind (state: own State): State =>
   let overlay = if state.tape.playing then state.overlay else true
   state.tape := replay.rewind self
   if state.tape.guide.active:
-    state.trial := school.ready state.trial.id
+    state.trial := school.ready state.trial.id state.trial.footwork
   state.mode := if state.trial.id > 0 then $Racing else $Lights
   state := line_up self
   state.time := state.tape.start.time
@@ -1623,7 +1625,7 @@ func leave_replay (state: own State): State =>
   state.camera := state.tape.finish.camera
   state.overlay := state.tape.finish.overlay
   if state.tape.guide.active:
-    state.trial := school.ready state.trial.id
+    state.trial := school.ready state.trial.id state.trial.footwork
     state.mode := $School
     state.frame := state.tape.start.frame
     state.tape.guide := school.idle
@@ -1791,7 +1793,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       state.show_best := not self
   if state.trial.id > 0 and (state.mode == $School or state.mode == $Home):
     let picked = hud.school_pick told.wide told.high told.touch_x told.touch_y
-    if picked >= 1 and picked <= school.count:
+    if picked == 7:
+      sub.pressed := self | key_class
+    else if picked >= 1 and picked <= school.count:
       sub.pressed := self | (first_car << (picked - 1))
     else if picked == 4:
       sub.pressed := self | key_start
@@ -1876,13 +1880,13 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for i in 0..count:
     let k = first + i
     if state.tape.guide.active and state.cars.length > 0:
-      (state.tape.guide, let steer, let gas, let brake, let hand) := school.teach self state.road state.trial.id state.cars[0]
+      (state.tape.guide, let steer, let gas, let brake, let clutch, let hand) := school.teach self state.road state.trial state.cars[0]
       sub.dt := school.interval
       sub.held := if hand then key_hand else 0
       sub.pressed := 0
       sub.steer := steer
       sub.thumb := 0.0
-      sub.clutch := 0.0
+      sub.clutch := clutch
       sub.gas := gas
       sub.brake := brake
       sub.touch_x := 0.0
@@ -2330,6 +2334,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     let taps = impacts.listen shutter.strikes (at state.pressure 0) told.dt view.place view.right ear in_cabin
     if taps.length > 0:
       out := parcel self the_strikes (numbers taps)
+  cues := self.push (if not state.trial.footwork then 0.0 else if me.chassis.front_drive then 2.0 else 1.0)
   out := parcel self the_cues (numbers cues)
 
   if (told.clocked or told.samples > 0) and state.cars.length > 0:

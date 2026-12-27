@@ -4,6 +4,7 @@
 import * as circuit from "./circuit"
 import * as fleet from "./fleet"
 import * as motion from "./motion"
+import * as entries from "./entries"
 import * as rack from "./rack"
 
 pub const count: U32 = 3
@@ -51,21 +52,23 @@ pub const blank: Mark = $Mark { grade: 0, credit: 0.0, seconds: 0.0 }
 // One, two and three bends respectively. The third exercise repeats
 // the opening arc, then asks for a switch and a much tighter right.
 pub type Attempt is data = $Attempt {
-  id: U32, caught: U32, chain: U32, entry: F32, peak: F32,
+  id: U32, footwork: Bool, armed: Bool, entered: Bool, caught: U32, chain: U32, entry: F32, peak: F32,
   locked: F32, clean: Bool, caught_lock: Bool, mark: Mark, record: Bool,
 }
 
 pub const off: Attempt = $Attempt {
-  id: 0, caught: 0, chain: 0, entry: 0.0, peak: 0.0,
+  id: 0, footwork: false, armed: false, entered: false, caught: 0, chain: 0, entry: 0.0, peak: 0.0,
   locked: 0.0, clean: true, caught_lock: false, mark: blank, record: false,
 }
 
-pub func ready (id: U32): Attempt =>
+pub func ready (id: U32) -> (footwork: Bool): Attempt =>
   let run = off
   run.id := id
+  run.footwork := footwork
   return run
 
-pub func index (id: U32) -> (car: U32): U32 => (id - 1) * fleet.count + car
+pub func index (id: U32) -> (car: U32) -> (footwork: Bool): U32 =>
+  return (id - 1 + (if footwork then count else 0)) * fleet.count + car
 
 pub func credit (id: U32): F32 => if id == 1 then 0.55 else if id == 2 then 0.75 else 1.25
 
@@ -73,6 +76,42 @@ pub func turn_in (id: U32) -> (bend: U32): F32 =>
   if id == 2:
     return if bend == 0 then 803.0 else 907.0
   return if bend == 0 then 3133.0 else if bend == 1 then 3227.0 else 3367.0
+
+// The advanced set keeps the race's slide judge. Qualify the entry
+// separately, from what the driver and tyres actually did on the
+// approach to the first right-hander. A late pedal tap on the exit
+// cannot turn a handbrake run into a clutch kick.
+func approach (run: own Attempt) -> (car: motion.Car) -> (input: F32): Attempt =>
+  if run.entered or (run.caught & 1) != 0:
+    return run
+  let gap = turn_in run.id 0 - (car.gone + 150.0)
+  if gap > 32.0 or gap < -19.0 or car.speed < 10.0:
+    run.armed := false
+    return run
+  if car.chassis.front_drive:
+    // The car has to turn left under its own steering before it
+    // turns back in under lift or braking. Check the driver's input
+    // as well as the rack so the steering aid cannot supply the feint.
+    if input > 0.07 and car.steer > 0.02 and car.yawing > 0.09:
+      run.armed := true
+    if run.armed and input < -0.07 and car.steer < -0.02 and car.yawing < -0.09 and car.gas < 0.5:
+      run.entered := true
+  else if car.gear > 0 and car.kick > 0.0 and car.shift == 0.0:
+    // Compare crank speed with the rear axle referred through the
+    // selected gear. Check for drive on release, even if a slow
+    // frame missed the peak in transmitted torque.
+    let axle = 0.5 * (car.c.spin + car.d.spin)
+    let coupled = axle * fleet.ratio car.chassis car.gear * 9.549297
+    if car.feet.clutch > 0.45 and car.gas > 0.35 and car.revs > coupled + 180.0:
+      run.armed := true
+    if run.armed and car.feet.clutch < 0.45 and car.transmitted > 0.28 * car.chassis.torque:
+      run.entered := true
+  else:
+    run.armed := false
+  return run
+
+pub func technique (run: Attempt): Bool =>
+  return not run.footwork or (run.entered and run.locked == 0.0)
 
 pub func complete (run: Attempt): Bool => run.caught == (1 << run.id) - 1
 
@@ -88,9 +127,11 @@ pub func better (score: Mark) -> (best: Mark): Bool =>
 // Associate the award with its entry, even if the car has crossed
 // the inflection at the exit. In a direct switch the new slide has
 // already replaced the old direction by the time the judge returns.
-pub func update (run: own Attempt) -> (before: motion.Car) -> (car: motion.Car): Attempt =>
+pub func update (run: own Attempt) -> (before: motion.Car) -> (car: motion.Car) -> (input: F32): Attempt =>
   let old = before.run
   let now = car.run
+  if run.footwork:
+    run := approach self car input
   run.clean := self and not car.hit and abs car.spot.left <= circuit.half
   run.locked := max self car.locked
   run.peak := max self (abs now.angle)
@@ -107,7 +148,7 @@ pub func update (run: own Attempt) -> (before: motion.Car) -> (car: motion.Car):
 
 pub func finish (run: own Attempt) -> (bank: F32) -> (seconds: F32) -> (best: Mark): Attempt =>
   let silver = run.clean and (if run.id == 1 then bank >= 0.25 else run.chain >= 2)
-  let grade = if not complete run then 0u32 else if not silver then 1u32 else if bank < credit run.id then 2u32 else 3u32
+  let grade = if not complete run or not technique run then 0u32 else if not silver then 1u32 else if bank < credit run.id then 2u32 else 3u32
   run.mark := $Mark { grade, credit: bank, seconds }
   run.record := better run.mark best
   return run
@@ -117,14 +158,56 @@ pub func finish (run: own Attempt) -> (bank: F32) -> (seconds: F32) -> (best: Ma
 // steering trace. Keep the driver's commands out of the medal table.
 pub const interval: F32 = 1.0 / 120.0
 pub type Instructor is data = $Instructor {
-  active: Bool, bend: U32, hold: F32,
+  active: Bool, bend: U32, hold: F32, unwinding: Bool,
 }
-pub const idle: Instructor = $Instructor { active: false, bend: 0, hold: 0.0 }
+pub const idle: Instructor = $Instructor { active: false, bend: 0, hold: 0.0, unwinding: false }
 
 pub func pace (car: U32) -> (id: U32): F32 =>
   return if car == fleet.bmw and id > 1 then 1.02 else 0.98
 
-pub func teach (guide: own Instructor) -> (road: circuit.Circuit) -> (id: U32) -> (car: motion.Car): (Instructor,F32,F32,F32,Bool) =>
+// The instructor works from the same amber boards as the player.
+// Wind the wheel back as soon as the tail starts to come round.
+// In front-drive, keep weight on the front tyres with the foot brake.
+// In rear-drive the throttle stays open through the dip and release.
+func footwork (guide: own Instructor) -> (id: U32) -> (car: motion.Car) -> (axis: F32) -> (aim: motion.Hands) -> (slip: F32): (Instructor,F32,F32,F32,F32,Bool) =>
+  if guide.bend >= id:
+    return (guide,axis,aim.gas,aim.brake,0.0,false)
+  let d = if guide.bend == 1 then 1.0 else -1.0
+  let front = car.chassis.front_drive
+  let at = entries.line car.chassis id guide.bend
+  let gap = turn_in id guide.bend - car.gone - 150.0
+  let reached = at.lead - gap
+  let steer = axis
+  let gas = aim.gas
+  let brake = aim.brake
+  let clutch = 0.0
+  if reached < 0.0:
+    if reached >= 0.0-at.brake_start:
+      gas := 0.0
+      brake := at.brake
+    if reached >= 0.0-at.feint:
+      steer := (0.0-d)*at.outside
+  else:
+    guide.hold := self + interval
+    let yaw = d*(slip+0.15*car.yawing)
+    if not guide.unwinding and guide.hold < at.rotation and (yaw < at.release or guide.hold < 0.16):
+      steer := d*at.steer
+    else:
+      guide.unwinding := true
+    if guide.hold <= at.pedal:
+      gas := if front then 0.0 else 1.0
+      brake := if front then at.pressure else 0.0
+      clutch := if front then 0.0 else 1.0
+    else if guide.hold < at.pedal + at.throttle_time:
+      gas := at.throttle
+      brake := 0.0
+    if guide.unwinding and guide.hold >= at.pedal + at.throttle_time:
+      guide.bend := self + 1
+      guide.hold := 0.0
+      guide.unwinding := false
+  return (guide,steer,gas,brake,clutch,false)
+pub func teach (guide: own Instructor) -> (road: circuit.Circuit) -> (run: Attempt) -> (car: motion.Car): (Instructor,F32,F32,F32,F32,Bool) =>
+  let id = run.id
   let aim = motion.judge road car
   let slip = motion.angle car
   // Leave room to open the steering as the car rotates. Anticipate
@@ -133,6 +216,8 @@ pub func teach (guide: own Instructor) -> (road: circuit.Circuit) -> (id: U32) -
   let unwind = (0.11*slip + 0.047*car.yawing) * smoothstep 0.045 0.19 (abs slip)
   let wish = aim.steer + clamp (-0.35) 0.35 (sin slip * 0.75) + car.yawing*0.02 - unwind
   let steer = clamp (-1.0) 1.0 (wish / travel)
+  if run.footwork:
+    return footwork guide id car steer aim slip
   // Carry a little more speed into the linked bends in the BMW.
   // Wait for the deeper apex there and pull just once per turn.
   let offset = if car.chassis.id == fleet.bmw and id == 2 then 4.0 else 0.0
@@ -147,4 +232,4 @@ pub func teach (guide: own Instructor) -> (road: circuit.Circuit) -> (id: U32) -
   let gas = if guide.hold > 0.0 then 0.0 else aim.gas
   let brake = if guide.hold > 0.0 then 0.0 else aim.brake
   let hand = guide.hold > interval * 0.5
-  return (guide,steer,gas,brake,hand)
+  return (guide,steer,gas,brake,0.0,hand)

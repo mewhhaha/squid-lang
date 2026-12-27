@@ -210,6 +210,7 @@ export function Game({ game }: { game: GameInfo }) {
               : game.act
           }
           panel={panel}
+          footwork={!!practice && practice.entry !== "open"}
           times={!!(road?.result?.times || descent?.splits)}
           event={descent ? "descent" : road?.duel ? "duel" : "laps"}
           manual={panel === "race" && road?.manual === true}
@@ -262,8 +263,13 @@ export function Game({ game }: { game: GameInfo }) {
             <>
               {" "}
               Drift School, {lessons[practice.lesson - 1]}.
+              {practice.entry === "open"
+                ? " Open entry."
+                : practice.entry === "kick"
+                  ? " Footwork. Hold the gas and dip the clutch with Shift, then release it. Leave the handbrake alone."
+                  : " Footwork. Steer left, turn right and lift off the gas. Leave the handbrake alone."}
               {panel === "school" &&
-                " Choose an exercise with left and right. V shows a gold run. Enter starts a rolling run."}
+                " Choose an exercise with left and right. B switches between Open and Footwork. V shows a gold run. Enter starts a rolling run."}
               {(panel === "example" || panel === "slow") &&
                 ` Watching a gold run at ${panel === "slow" ? "half" : "full"} speed. Space changes speed. Enter starts your attempt. V returns to the lessons.`}
               {review &&
@@ -516,6 +522,7 @@ function options(panel: RoadPanel, times: boolean, event: RoadEvent): PadButton[
 }
 
 type PadProps = {
+  footwork: boolean;
   times: boolean;
   event: RoadEvent;
   panel?: RoadPanel | undefined;
@@ -526,7 +533,7 @@ type PadProps = {
 };
 
 /** Buttons for thumbs. Only shown where the pointer is a finger. */
-function Pad({ canvas, move, act, panel, manual, times, event: course }: PadProps) {
+function Pad({ canvas, move, act, panel, manual, times, footwork, event: course }: PadProps) {
   const menu = panel && panel !== "race";
   const example = panel === "example" || panel === "slow";
   const school = panel === "school" || panel === "review" || panel === "summary";
@@ -581,7 +588,14 @@ function Pad({ canvas, move, act, panel, manual, times, event: course }: PadProp
           : example
             ? exampleView
             : school
-              ? drills
+              ? [
+                  ...drills,
+                  {
+                    label: "Entry",
+                    name: footwork ? "Switch to Open entry" : "Switch to Footwork",
+                    button: 4194304,
+                  },
+                ]
               : menu
                 ? browse
                 : move

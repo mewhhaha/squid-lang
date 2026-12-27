@@ -75,6 +75,7 @@ pub func rewind (tape: own Tape): Tape =>
   tape.playing := true
   tape.guide.bend := 0
   tape.guide.hold := 0.0
+  tape.guide.unwinding := false
   tape.next := 0
   tape.credit := 0.0
   return tape

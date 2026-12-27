@@ -2827,6 +2827,7 @@ export const startDrive: Start = async (
   let panel = -1;
   let arrivals = -1;
   let drill = 0;
+  let entry = 0;
   let announced = -1;
   let lastCourse = "laps";
   let ghost: boolean | undefined;
@@ -2933,6 +2934,7 @@ export const startDrive: Start = async (
           arrivals !== count ||
           panel !== cues[13] ||
           drill !== cues[36] ||
+          entry !== cues[62] ||
           selection !== cues[10] ||
           manual !== (cues[16] === 1) ||
           assisted !== (cues[20] === 1) ||
@@ -2945,6 +2947,7 @@ export const startDrive: Start = async (
           panel = cues[13] ?? 0;
           if (panel !== 1) contacts.clear();
           drill = cues[36] ?? 0;
+          entry = cues[62] ?? 0;
           selection = cues[10] ?? 0;
           manual = cues[16] === 1;
           assisted = cues[20] === 1;
@@ -2962,6 +2965,7 @@ export const startDrive: Start = async (
               ? {
                   school: {
                     lesson: drill,
+                    entry: entry === 2 ? "flick" : entry === 1 ? "kick" : "open",
                     grade: cues[38] ?? 0,
                     best: cues[39] ?? 0,
                     credit: cues[32] ?? 0,
@@ -3184,7 +3188,7 @@ export const startDrive: Start = async (
     if (pressed(15)) bits |= ghost !== undefined && panel === 1 ? CLASS : 2;
     if (pressed(13)) bits |= 1024;
     if (pressed(8)) bits |= panel === 0 ? CLASS : 128;
-    if (pressed(12)) bits |= panel === 0 ? EVENT : 512;
+    if (pressed(12)) bits |= panel === 0 ? EVENT : panel >= 6 && panel <= 8 ? CLASS : 512;
     tapped |= bits & ~padBefore;
     padBefore = bits;
     if (bits & 16) holding.set("controller", 16);
