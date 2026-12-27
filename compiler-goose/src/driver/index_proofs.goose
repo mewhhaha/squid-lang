@@ -10383,8 +10383,10 @@ fn indexCandidates(m: const Module&) -> u32 {
 
 // Large projects keep a bounded set of independent local proofs. Never
 // infer caller requirements without the complete use inventory.
-fn opportunistic(units: const Module[:], skip: const bool[:], workers: i64) -> bool {
+fn opportunistic(units: const Module[:], skip: const bool[:], workers: i64, prior: const PriorProofs = PriorProofs {..}) -> bool {
     squid_direct_proven::reset();
+    unit_kinds.clear();
+    reused_units = 0;
     var work: i64 = 0;
     var total: i64 = 0;
     var candidates: u32 = 0;
@@ -10412,7 +10414,7 @@ fn opportunistic(units: const Module[:], skip: const bool[:], workers: i64) -> b
     } else {
         // Large projects run local per-unit proofs (`caller_facts = false`) across
         // each unit independently, keeping total traversal bounded without a 512-node cliff.
-        let found, processes = proveUnits(units, skip, workers);
+        let found, processes = proveUnits(units, skip, workers, prior);
         candidates = found;
         lanes = processes;
     }

@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from support import COMPILER, HERE, ROOT, cli
+from scripts.integration.project_client import ProjectClient
 
 FIXTURES = ROOT / "compiler-goose/tests/fixtures"
 PRELUDE = ROOT / "std/prelude.sq"
@@ -83,6 +84,63 @@ class IndexProofs(unittest.TestCase):
             self.assertEqual(proofs.pop("workers"), str(workers) if platform.system() == "Linux" else "1")
             self.assertEqual(proofs, serial)
             self.assertEqual(wasm, expected)
+
+    def test_an_edit_keeps_proofs_of_modules_that_do_not_read_it(self):
+        # `caller` has a proof from `middle`, which has one from `limit`.
+        # An edit of `limit` changes neither module, but both proofs.
+        padding = "".join(
+            f"pub func work{j} (xs: #[U32]) -> (k: U32): U32 =>\n  let sum = 0u32\n"
+            f"  for i in 0..xs.length:\n    sum := sum + xs[i] * {j + 1}\n"
+            "  return if k < xs.length then sum + xs[k] else sum\n" for j in range(300))
+        sources = {
+            "apart.sq": padding,
+            "limit.sq": "pub func limit (k: U32): U32 => return k & 3\n",
+            "middle.sq": 'import { limit } from "./limit"\nconst table = #[1u32, 2, 3, 4]\n'
+                         "pub func pick (k: U32): U32 => return table[limit k]\n",
+            "caller.sq": 'import { pick } from "./middle"\nconst pair = #[5u32, 6]\n'
+                         "pub func twice (k: U32): U32 => return pick k + pick (k + 1) + pair[k & 1]\n",
+            # A caller reads proofs of the modules that load before it.
+            "entry.sq": 'import * as apart from "./apart"\nimport * as middle from "./middle"\n'
+                        'import { twice } from "./caller"\n'
+                        "io answer (n: U32): U32 =>\n  let xs = #[3u32, 4, 5]\n  return "
+                        + " + ".join(f"apart.work{j} xs n" for j in range(300)) + " + twice n\n"}
+        for name, text in sources.items():
+            (self.work / name).write_text(text)
+
+        def session():
+            return ProjectClient(executable=COMPILER, entry=self.work / "entry.sq", std_root=ROOT / "std",
+                                 prelude=PRELUDE, runtime_index_checks=True, cache_dir=None)
+
+        def proofs(result):
+            self.assertTrue(result.success, result.diagnostics)
+            return result.stats["analysis"]["proofSites"], result.stats["analysis"]["proofUnitsReused"]
+
+        with session() as server:
+            sites, reused = proofs(server.build())
+            self.assertEqual(reused, 0)
+            # Each step names the edited module, how many proofs it costs, and
+            # whether the big module can keep its own.
+            for name, old, new, lost in (
+                    ("entry.sq", "twice n", "twice (n + 1)", 0),
+                    ("limit.sq", "k & 3", "k & 7", 3),
+                    ("middle.sq", "4]", "4, 5, 6, 7, 8]", 0),
+                    ("limit.sq", "k & 7", "k & 15", 3),
+                    ("limit.sq", "k & 15", "k & 1", 0),
+                    ("apart.sq", "then sum + xs[k]", "then sum + xs[k + 1]", 300)):
+                with self.subTest(name=name, new=new):
+                    sources[name] = sources[name].replace(old, new)
+                    (self.work / name).write_text(sources[name])
+                    result = server.build()
+                    found, reused = proofs(result)
+                    with session() as fresh:
+                        expected = fresh.build()
+                    self.assertEqual(found, proofs(expected)[0])
+                    self.assertEqual(sites - found, lost)
+                    self.assertEqual(result.wasm, expected.wasm)
+                    if name == "apart.sq":
+                        self.assertEqual(reused, 2)
+                    else:
+                        self.assertGreater(reused, 0)
 
     def test_helpers_inherit_element_bounds_at_the_call(self):
         source = """func get (xs: #[U32]) -> (i: U32) => xs[i]
