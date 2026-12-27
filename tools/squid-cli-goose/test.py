@@ -10,6 +10,8 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
+from bench_lint import loop_project
+
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "build/squid"
 
@@ -1467,45 +1469,142 @@ io traverse (xs: #[U32]): U32 =>
             cli("check", path)
             self.assertEqual(self.findings(path), [])
 
-    @unittest.skipUnless(os.name == "posix", "uses a compiler launch counter")
-    def test_one_session_per_matching_file(self):
+    @staticmethod
+    def trace_compiler(root):
         compiler = os.getenv("SQUIDC_BIN")
         if not compiler:
             path = ROOT / "compiler-goose/build/squidc-goose"
             compiler = str(path if path.is_file() else path.with_name("squidc-goose-dev"))
+        counter = root / "launches"
+        requests = root / "requests"
+        proxy = root / "compiler"
+        proxy.write_text('#!/bin/sh\necho "$1" >> "$LAUNCHES"\n'
+                         'tee "$REQUESTS" | "$REAL_SQUIDC" "$@"\n')
+        proxy.chmod(0o755)
+        return counter, requests, dict(SQUIDC_BIN=str(proxy), REAL_SQUIDC=compiler,
+                                       LAUNCHES=str(counter), REQUESTS=str(requests))
+
+    def build_sources(self, requests):
+        builds = []
+        with requests.open("rb") as stream:
+            while header := stream.read(8):
+                meta = json.loads(stream.read(int.from_bytes(header[:4], "little")))
+                payload = stream.read(int.from_bytes(header[4:], "little"))
+                if meta["kind"] == "build":
+                    self.assertEqual(meta["revision"], len(builds))
+                    docs = {f["path"]: payload[f["start"]:f["start"]+f["length"]].decode()
+                            for f in meta["sources"]}
+                    self.assertEqual(len(docs), len(meta["sources"]))
+                    builds.append(docs)
+        return builds
+
+    @unittest.skipUnless(os.name == "posix", "uses a compiler launch counter")
+    def test_project_shares_baseline_and_isolates_each_loop(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            counter = root / "launches"
-            requests = root / "requests"
-            proxy = root / "compiler"
-            proxy.write_text('#!/bin/sh\necho "$1" >> "$LAUNCHES"\n'
-                             'tee "$REQUESTS" | "$REAL_SQUIDC" "$@"\n')
-            proxy.chmod(0o755)
+            entry, files = loop_project(root)
+            opts = ("--entry", entry)
+            expected = [d for path in files for d in self.findings(path, *opts)]
+            self.assertEqual([(d["code"], d["line"]) for d in expected],
+                             [("LITERAL_LOOP_ARRAY", line) for line in (4, 6)] * 4)
+            self.assertEqual(self.findings(files[0], *opts, files[0]), expected[:2] * 2)
+            alias = str(files[0].parent) + "/./" + files[0].name
+            repeated = self.findings(alias, *opts, files[0], files[1])
+            self.assertEqual([(d["file"], d["line"]) for d in repeated],
+                             [(name, line) for name in sorted([alias, str(files[0]), str(files[1])])
+                              for line in (4, 6)])
+            counter, requests, env = self.trace_compiler(root)
+            with patch.dict(os.environ, **env):
+                self.assertEqual(self.findings(files[0], *opts, *reversed(files[1:])), expected)
+            self.assertEqual(counter.read_text().splitlines(), ["serve-project"])
+            builds = self.build_sources(requests)
+            self.assertEqual(len(builds), 3)  # Original, then one edit per helper per round.
+            self.assertEqual(builds[0], {str(f): f.read_text() for f in files})
+            for path, original in builds[0].items():
+                versions = [b[path] for b in builds[1:]]
+                self.assertCountEqual([v.count("#[") for v in versions], [1, 1])
+                self.assertEqual(sum("squid_lint_pair_step" in v for v in versions), 1)
+                self.assertEqual(sum("3..6" in v for v in versions), 1)
+                self.assertEqual(Path(path).read_text(), original)
+            # Changing reachability between invocations must invalidate all evidence.
+            entry.write_text("io mix (n: U32): U32 => n\n")
+            self.assertEqual(self.findings(root, *opts), [])
+
+    def test_unstable_group_keeps_other_modules_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, files = loop_project(root, small=True)
+            small = files[2].read_text()
+            entry, files = loop_project(root)
+            files[2].write_text(small)
+            opts = ("--entry", entry)
+            expected = [d for path in files for d in self.findings(path, *opts)]
+            self.assertEqual(len(expected), 6)
+            self.assertFalse(any(d["file"] == str(files[2]) for d in expected))
+            self.assertEqual(self.findings(files[0], *opts, *files[1:]), expected)
+
+    def test_replayed_helper_cannot_mask_changed_inlining(self):
+        # The shorter helper disappears from a fresh build. Replaying only
+        # its edited body can retain it and suggest a spurious isolated win.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry, files = loop_project(root, small=True)
+            opts = ("--entry", entry)
+            self.assertEqual(self.findings(files[0], *opts, *files[1:]), [])
+            for path in files:
+                with self.subTest(path=path):
+                    self.assertEqual(self.findings(path, *opts), [])
+                    pull = editor_session({path.as_uri(): path.read_text()}, {
+                        "perf": ("diagnostic", 0, 0, {"identifier": "squid-performance",
+                                                      "squidEntryUri": entry.as_uri()}),
+                    })["perf"]
+                    self.assertEqual(pull["items"], [])
+
+    @unittest.skipUnless(os.name == "posix", "uses a compiler launch counter")
+    def test_one_session_per_matching_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            counter, requests, env = self.trace_compiler(root)
             app = root / "main.sq"
             app.write_text("io x (xs: #[U32]): U32 => (@copy xs).length + xs.copy.length\n"
                            "io first (xs: #[U32]): U32 => xs.clone.length\n"
                            "io second (n: U32): U32 => (Array.create n 7u32).length\n")
             clean = root / "clean.sq"
             clean.write_text("io y (xs: #[U32]): U32 => xs.length\n")
-            with patch.dict(os.environ, SQUIDC_BIN=str(proxy), REAL_SQUIDC=compiler,
-                            LAUNCHES=str(counter), REQUESTS=str(requests)):
+            with patch.dict(os.environ, **env):
                 self.assertEqual(self.findings(root, "--no-performance"), [])
                 self.assertFalse(counter.exists())
                 self.assertEqual(len(self.findings(root)), 4)
                 self.assertEqual(counter.read_text().splitlines(), ["serve-project"])
-            builds = []
-            with requests.open("rb") as stream:
-                while header := stream.read(8):
-                    meta = json.loads(stream.read(int.from_bytes(header[:4], "little")))
-                    payload = stream.read(int.from_bytes(header[4:], "little"))
-                    if meta["kind"] == "build":
-                        self.assertEqual(meta["revision"], len(builds))
-                        builds.append(payload.decode())
+            builds = [b[str(app)] for b in self.build_sources(requests)]
             src = app.read_text()
             self.assertEqual(builds, [
                 src, src.replace("@copy xs", "xs"), src.replace("xs.copy", "xs"),
                 src.replace("xs.clone", "xs").replace("(Array.create n 7u32).length", "n"),
             ])
+
+    @unittest.skipUnless(os.name == "posix", "uses a compiler launch counter")
+    def test_batch_forwards_only_single_use_helpers(self):
+        src = """func first (xs: #[U32]): U32 => (@copy xs).length
+func second (n: U32): U32 => (Array.create n 7u32).length
+func shared (xs: #[U32]): U32 => xs.clone.length
+io a (xs: #[U32]): U32 => first xs
+io b (n: U32): U32 => second n
+io c (xs: #[U32]): U32 => shared xs
+io d (xs: #[U32]): U32 => shared xs + 1
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "main.sq"
+            path.write_text(src)
+            counter, requests, env = self.trace_compiler(root)
+            with patch.dict(os.environ, **env):
+                findings = self.findings(path)
+            self.assertEqual([d["line"] for d in findings], [1, 2, 3])
+            self.assertEqual(counter.read_text().splitlines(), ["serve-project"])
+            builds = [b[str(path)] for b in self.build_sources(requests)]
+            self.assertEqual(builds, [src, src.replace("xs.clone", "xs"),
+                                      src.replace("(@copy xs)", "(xs)").replace("(Array.create n 7u32).length", "n")])
 
     def test_group_rejection_retries_each_original_site(self):
         src = """io before (xs: #[U32]): U32 => xs.clone.length

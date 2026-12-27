@@ -199,31 +199,20 @@ if (reference) {
   for (const paths of [corpus, [fixture], [more], [consumers], [queries]]) {
     const baseline = lint(reference, paths), current = lint(cli, paths);
     const before = JSON.parse(baseline()), after = JSON.parse(current());
-    // A reference with the previous 18 hints must agree on every earlier
-    // fixture. Older references can lack materialization and consumer checks.
-    const existing = (paths[0] === more || paths[0] === consumers) && before.length === after.length;
-    if (paths[0] === fixture || existing) {
+    const fast = JSON.parse(lint(cli, paths, ["--no-performance"])());
+    // The full reference must agree exactly. Main may lack the additional
+    // cost checks on the three newer fixtures, but its ordinary rows agree.
+    if (paths === corpus || paths[0] === fixture || before.length === after.length) {
       assert.deepEqual(before, after);
     } else {
-      const fast = JSON.parse(lint(cli, paths, ["--no-performance"])());
-      if (paths[0] === consumers || paths[0] === queries) {
-        assert.deepEqual(before, []);
-        assert.deepEqual(fast, []);
-        const expected = paths[0] === queries ? queryCases.filter(([name]) => !controls.has(name)) : consumerCases;
-        assert.equal(after.length, expected.length);
-      } else if (paths[0] === more) {
-        // Only the manual push message changed in the ordinary lint pass.
-        const sites = ds => ds.map(({message, ...site}) => site);
-        assert.deepEqual(sites(before), sites(fast));
-        assert.equal(after.length - fast.length, materialCases.length);
-        assert.deepEqual(after.filter(d => d.code === "PREFER_PRELUDE"), fast);
-      } else {
-        // The safety fixes intentionally change the ordinary corpus.
-        // Check the reviewed outputs, keeping this work outside timings.
-        execFileSync("python3", ["tools/squid-cli-goose/compare.py"]);
-        assert.deepEqual(after, fast);
-      }
+      assert.deepEqual(before, fast);
     }
+    const expected = paths === corpus ? 0
+      : paths[0] === fixture ? initialCases.length
+      : paths[0] === more ? materialCases.length
+      : paths[0] === consumers ? consumerCases.length
+      : queryCases.filter(([name]) => !controls.has(name)).length;
+    assert.equal(after.length - fast.length, expected);
     compare("baseline / default " + paths.join(" ") + ", ms", baseline, current, 1, 1);
   }
 }

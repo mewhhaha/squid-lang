@@ -103,11 +103,12 @@ fn pull_performance(server: Session, uri: Text, s: Text, entry: Text) -> u8[>..]
         if entry.len > 0 { return str("[]"); }
         for t in w { if one_of(t.text,"import export") { return str("[]"); } }
     }
-    var issues: Issue[>..] = [];
-    var messages: u8[>..] = [];
-    if !performance_lint(path,s,w,issues,messages,entry) { return str(""); }
+    var batch = LintBatch {..};
+    batch.files.push(LintFile {path,s,..});
+    collect_probes(batch,w,entry);
+    if !performance_lint(batch,entry) { return str(""); }
     var out = str("[");
-    append_issues(out,s,issues,messages);
+    append_issues(out,s,batch.issues[..batch.files[0].end],batch.messages);
     out.push(']');
     return out;
 }

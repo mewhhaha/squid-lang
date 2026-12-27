@@ -178,13 +178,13 @@ fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:], action: Text 
 // Accept another spelling of the same SDK when checking performance.
 extern fn same_location(a: Text, b: Text) -> bool = "squid_same_location";
 
-fn matching_paths(actual: Text, expected: Text, resolve: bool) -> bool {
+fn matching_paths(actual: Text, expected: Text) -> bool {
     if actual == expected { return true; }
-    return resolve && find(actual,"\0") < 0 && find(expected,"\0") < 0 &&
+    return find(actual,"\0") < 0 && find(expected,"\0") < 0 &&
            same_location(str(actual,"\0"),str(expected,"\0"));
 }
 
-fn default_library(entry: Text, resolve: bool = false) -> bool {
+fn default_library(entry: Text) -> bool {
     var args: u8[:][>..] = [];
     // A project may replace the prelude or the entire standard library.
     // Built-in-looking names in such a project need not have their usual meaning.
@@ -194,8 +194,8 @@ fn default_library(entry: Text, resolve: bool = false) -> bool {
     let root = str(home(),"/std");
     for flag,i in flags {
         if i+1 == flags.len { break; }
-        if flag == "--std-root" && !matching_paths(flags[i+1],root,resolve) { return false; }
-        if flag == "--prelude" && !matching_paths(flags[i+1],str(root,"/prelude.sq"),resolve) { return false; }
+        if flag == "--std-root" && !matching_paths(flags[i+1],root) { return false; }
+        if flag == "--prelude" && !matching_paths(flags[i+1],str(root,"/prelude.sq")) { return false; }
     }
     return true;
 }

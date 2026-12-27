@@ -199,7 +199,8 @@ fn source_diagnostic(issue: json::Node&, files: const Generated[:], payload: Tex
 // A build commits one revision only on success. A check or failed
 // alternative leaves the previous revision live for the next overlay.
 struct OverlaySession {
-    id: i64, seq: i64 = 1, revision: i64 = 0, success: bool = false, epoch: u8[>..] = [],
+    id: i64, seq: i64 = 1, revision: i64 = 0, success: bool = false, replayed: bool = false,
+    epoch: u8[>..] = [],
 }
 
 fn open_overlay(session: OverlaySession&, entry: Text, args: u8[:][:], prepared: Text = "") -> bool {
@@ -218,6 +219,7 @@ fn open_overlay(session: OverlaySession&, entry: Text, args: u8[:][:], prepared:
     let opened,_ = json::parse(answer,tree,strings);
     if string_field(opened,"kind") != "open" || int_field(opened,"id") != 1 { return false; }
     let rev,valid = json::as_i64(json::member(opened,"revision"));
+    session.epoch.resize(0);
     session.epoch.append(string_field(opened,"epoch"));
     return valid && rev == 0 && session.epoch.len > 0;
 }
@@ -252,6 +254,8 @@ fn project_exchange(session: OverlaySession&, build: bool, files: const Generate
         }
         session.revision++;
     }
+    let analysis = json::member(json::member(res,"stats"),"analysis");
+    session.replayed = success && string_field(analysis,"path") == "replay";
     session.success = success;
     return rev == session.revision;
 }

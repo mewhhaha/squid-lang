@@ -20,6 +20,7 @@ struct Probe {
     argument: Text = "", limit: i64 = -1, hoist: i64 = -1, empty: bool = false,
     traversal: bool = false, alias: Text = "", operation: Text = "",
     binder: Text = "", second: Text = "", indent: i64 = 0, caller: Text = "",
+    doc: i64 = 0, target: i64 = -1, independent: bool = false,
 }
 
 let numeric_elements = "U8 U16 U32 U64 I8 I16 I32 I64 F32 F64";

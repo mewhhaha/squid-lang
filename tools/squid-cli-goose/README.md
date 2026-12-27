@@ -397,10 +397,12 @@ squid lint --entry src/main.sq --json src/scenes.sq
 squid lint --entry tests/checks.sq --json src/
 ```
 
-The compiler builds the selected consumer, with just the inspected file
-overlaid. Unused modules get no performance hints. Using an entry can
-require a full application build per candidate file and one additional
-build per helper site. Scope an interactive check to the file of interest.
+For a whole project, pass the directory once. The CLI shares a checked
+baseline across candidate files under the same entry. Invoking the CLI
+once per file would repeat that work. Use a single path when you only
+want to inspect that buffer. Unreachable modules get no performance
+hints. Each invocation starts from the current sources and settings.
+
 A Squid manifest has priority. For a Pen project without one, an explicit
 entry accepts the Squid plugin’s data settings for imports, the standard
 library, runtime index checks, inference budget, storage and text assets.
@@ -584,10 +586,17 @@ that tradeoff when the measured count increases.
 The CLI screens `io` functions, `io const` lambdas and ordinary functions
 for a borrowed numeric array or view, a `U32` count or a unit input.
 Closed literal loops inside ordinary functions can also be measured
-without inferring anything about their parameters. The CLI opens
-one compiler session per matching file. It sends full source overlays,
-verifies the reply identity and revision and always starts comparisons
-from the original source. A file without candidates needs no builds.
+without inferring anything about their parameters. A project pass
+groups up to 1,024 inputs or 16 MiB of source at a time. A larger file
+gets its own pass within the compiler's frame limit. Repeated paths start
+a separate batch. Without an explicit entry each file is its own consumer.
+`--simplify` visits files sequentially because it can change them.
+
+Each trial uses the original source buffers, even after a rejected edit.
+The CLI checks the compiler reply identity and revision. If the compiler
+replays a previous body, the CLI checks that alternative in a fresh
+session so that old inlining decisions cannot establish a saving.
+A batch with no candidates needs no builds.
 An unavailable compiler yields a warning on stderr and leaves ordinary
 diagnostics available.
 
@@ -600,12 +609,17 @@ diagnostics available.
   operations, lost loop SIMD and changes in other code bodies. A removed
   helper can be folded into its sole forwarding export only when all other
   code matches after adjusting function indices. Module growth is flagged.
-- Helpers and literal loops are compared individually.
-  Each measured body changes at one site. A single overlay may include
-  several entries when each has just one candidate and no references
-  elsewhere in the source. Referenced entries and multiple sites in the
-  same body get separate comparisons. If a grouped alternative fails to
-  compile, the linter retries each site independently.
+- A build may include one edit per independent export, including a
+  helper whose only use is a direct forwarding export. A reference from
+  another body or template rules out this shortcut.
+- Literal loop trials group up to eight distinct lowered functions.
+  Callers and their direct callees stay separate. All non-code sections
+  and every unselected body must match byte for byte. Only the allocator
+  call and its optional release sequence can disappear from a selected
+  body's call list. Each site must still pass its own cost checks. If
+  the group fails, suspicious sites get individual builds and the CLI
+  rebuilds any remaining group. Changes to program size are attributed
+  to the individual body.
 - A copy hint requires exactly one fewer `runtime.open_array` or
   `runtime.create` call and one fewer decoded `memory.copy`. The two
   deltas must agree inside loops too. For out-of-line `Array.slice`,
@@ -652,12 +666,26 @@ Squid can reserve once for unconditional push loops, so starting with
 is an idiom hint with no automatic edit or speed claim. The prelude
 implements `Array.is_empty` as a length comparison.
 
-Run `python3 tools/squid-cli-goose/test.py Performance` and
-`node tools/squid-cli-goose/bench_performance.mjs` with Node 24.
-Pass the release CLI from before this change as the optional first
-argument to compare lint overhead on the ordinary corpus, 3,000 repeated
-qualified calls and all four positive fixtures. The 18-hint CLI works as
-a baseline for just the one-shot query changes. Each of the 56 guest
+### Reproducing the lint timings
+
+Run `python3 tools/squid-cli-goose/test.py Performance` for correctness and
+compiler build counts. Use release builds of both the pre-batching CLI
+and the candidate, with the same compiler, SDK and project. The reference
+CLI must support the same checks and `--entry`. The timing script alternates
+the two executables, checks complete JSON output for equality, then prints
+all samples and medians. With no paths it generates 16 modules with two
+reachable loops each.
+
+```sh
+python3 tools/squid-cli-goose/bench_lint.py --baseline /path/to/previous/squid
+python3 tools/squid-cli-goose/bench_lint.py --baseline /path/to/previous/squid \
+  --entry /path/to/app/src/main.sq /path/to/app/src
+```
+
+For guest measurements, run `node tools/squid-cli-goose/bench_performance.mjs`
+with Node 24. Its optional first argument is a release CLI for comparing
+ordinary lint overhead, 3,000 qualified calls and the four fixtures.
+Each of the 56 guest
 pairs uses the same module, input, invocation cleanup and result checks.
 Host views use memory 1, array arguments use packets and the append and
 prefix comparisons copy both results back. The harness warms both paths, alternates order and prints all

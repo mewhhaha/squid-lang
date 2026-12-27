@@ -111,7 +111,7 @@ fn pen_settings(cmd: u8[>..]&, entry: Text, root: Text, settings: json::Node&, r
     if sdk {
         let path,_ = json::as_string(sdk);
         let configured = setting_path(root,path);
-        if !matching_paths(configured,stdroot,true) { return false; }
+        if !matching_paths(configured,stdroot) { return false; }
     }
     let index_checks = json::member(settings,"runtimeIndexChecks");
     let runtime,is_bool = json::as_bool(index_checks);
@@ -164,7 +164,7 @@ fn pen_settings(cmd: u8[>..]&, entry: Text, root: Text, settings: json::Node&, r
 }
 
 fn lint_project(cmd: u8[>..]&, entry: Text, explicit: bool, request: u8[>..]&) -> bool {
-    if !default_library(entry,true) { return false; }
+    if !default_library(entry) { return false; }
     if explicit {
         var manifest: u8[>..] = [];
         let _ = find_manifest(entry,manifest);

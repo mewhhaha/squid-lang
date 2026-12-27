@@ -13,13 +13,35 @@ import performance_project;
 import parse.token;
 namespace tok = squid_parse_token;
 
-// Send the complete source on each request. Earlier alternatives never
-// become the source for a subsequent comparison, even after a rejection.
-fn compile_probe(session: OverlaySession&, path: Text, source: Text, wasm: u8[>..]&) -> bool {
-    var meta: u8[>..] = [];
-    let overlay = [Generated {path,"","","",0,source.len}];
-    if !project_exchange(session,true,overlay,source,meta,wasm) { return false; }
-    return session.success == (wasm.len > 0);
+// A file borrows its immutable source for one lint pass. Each file has
+// space for its ordinary diagnostics plus at most one hint per probe.
+struct LintFile {
+    path: Text, source: Text, first: i64 = 0, end: i64 = 0,
+    path_start: i64 = 0, path_end: i64 = 0, local: bool = false, test_mode: bool = false,
+}
+root struct LintBatch {
+    files: LintFile[>..] = [], paths: u8[>..] = [], probes: Probe[>..] = [],
+    issues: Issue[>..] = [], messages: u8[>..] = [],
+}
+
+struct LintCompiler {
+    cmd: Text, entry: Text, request: Text, session: OverlaySession,
+}
+
+fn start_compiler(c: LintCompiler&) -> bool {
+    c.session.id = open_channel(c.cmd,1);
+    if c.session.id == 0 { return false; }
+    c.session.seq = 1;
+    c.session.revision = 0;
+    var args: u8[:][>..] = [];
+    return open_overlay(c.session,c.entry,args,c.request);
+}
+
+fn stop_compiler(c: LintCompiler&) {
+    if c.session.id == 0 { return; }
+    let _ = wait_process(c.session.id,2);
+    close_process(c.session.id);
+    c.session.id = 0;
 }
 
 struct Helper { index: i64, copies: i64 }
@@ -58,7 +80,6 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&, caller: Text = "") -> bool {
     }
     let target = named_index(wasm,if actual.len > 0 { actual } else { p.owner.name });
     if target < 0 { return false; }
-    var open_array = -1;
     var create = -1;
     var helpers: Helper[>..] = [];
     let check_filter = p.kind == Pattern.FilterSize || p.kind == Pattern.FilterEndpoint ||
@@ -72,7 +93,9 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&, caller: Text = "") -> bool {
         for i in n {
             let idx = leb(map);
             let name = string(map);
-            if name == "runtime.open_array" { open_array = idx; }
+            if name == "runtime.open_array" { cost.open_array = idx; }
+            if name == "runtime.release" { cost.release = idx; }
+            if name == "runtime.rewind_stack_slow" { cost.rewind = idx; }
             if name == "runtime.create" { create = idx; }
             if starts_with(name,"named.Array.slice#") || starts_with(name,"named.View.to_array#") {
                 helpers.push(Helper {idx,1});
@@ -88,8 +111,8 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&, caller: Text = "") -> bool {
     // A module can contain several specializations. Resolve the actual
     // direct call, then verify its allocation and bulk transfer counts.
     for call in cost.calls {
-        if call.index == open_array || call.index == create {
-            if call.index == open_array { cost.array_sites++; }
+        if call.index == cost.open_array || call.index == create {
+            if call.index == cost.open_array { cost.array_sites++; }
             cost.allocations++;
             if call.in_loop { cost.loop_allocations++; }
             continue;
@@ -106,7 +129,7 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&, caller: Text = "") -> bool {
                 cost.loop_simd = cost.loop_simd || body.loop_simd;
             } else if body.loops != 0 { return false; }
             for inner in body.calls {
-                if inner.index == open_array || inner.index == create { body.allocations++; }
+                if inner.index == cost.open_array || inner.index == create { body.allocations++; }
             }
             if body.allocations != 1 { return false; }
             cost.helper_calls++;
@@ -206,22 +229,22 @@ fn same_body(body: Text, changed: Text, drop: i64) -> bool {
     return r.ok && changed[r.pos..] == body[from..];
 }
 
-// A literal loop can cross the inlining threshold and move unrelated
-// work into another helper. Only one body may change. The exception for
-// a verified forwarding export allows its one callee to disappear.
-fn isolated_body(original: Text, changed: Text, target: i64, drop: i64) -> bool {
+// Only the measured bodies may change. In a group, compare every other
+// byte, including all custom sections. A single verified forwarding
+// export can also lose its one helper, with the corresponding renumbering.
+fn isolated_bodies(original: Text, changed: Text, group: const Probe[:], target: i64, drop: i64) -> bool {
     if drop < 0 && section(original,"name") != section(changed,"name") { return false; }
     if section(original,"squid:abi") != section(changed,"squid:abi") { return false; }
     var a = Cursor {data:original,pos:8,..};
     var b = Cursor {data:changed,pos:8,..};
     var offset = 0;
-    var found = false;
+    var found = 0;
     while a.ok && b.ok && a.pos < original.len && b.pos < changed.len {
         let kind = byte(a);
         if kind != byte(b) { return false; }
         var x = Cursor {data:string(a),..};
         var y = Cursor {data:string(b),..};
-        if kind == 0 { continue; }
+        if kind == 0 && group.len == 1 { continue; }
         if drop >= 0 && (kind == 2 || kind == 8 || kind == 9) { return false; }
         if kind == 2 { offset = count(x); }
         if drop >= 0 && kind == 7 {
@@ -247,9 +270,18 @@ fn isolated_body(original: Text, changed: Text, target: i64, drop: i64) -> bool 
                 let body = string(x);
                 if i == drop { continue; }
                 let other = string(y);
-                if i+offset-((drop >= 0 && i > drop) as i64) == target {
+                let index = i+offset-((drop >= 0 && i > drop) as i64);
+                var edited = index == target;
+                if group.len > 1 {
+                    for p in group {
+                        if p.target != index { continue; }
+                        if edited || body == other { return false; }
+                        edited = true;
+                    }
+                }
+                if edited {
                     if drop >= 0 && !forwards(body,drop) { return false; }
-                    found = true;
+                    found++;
                 } else if !same_body(body,other,drop) { return false; }
             }
         } else {
@@ -258,7 +290,7 @@ fn isolated_body(original: Text, changed: Text, target: i64, drop: i64) -> bool 
         }
         if !done(x) || !done(y) { return false; }
     }
-    return done(a) && done(b) && found;
+    return done(a) && done(b) && found == group.len;
 }
 
 // A missing function is not evidence that its work vanished. A trivial
@@ -320,57 +352,85 @@ fn inlined_cost(original: Text, changed: Text, p: Probe, before: const BodyCost&
     return caller >= 0 && cost_of(changed,p,after,abi[caller].name);
 }
 
-fn performance_lint(path: Text, s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, consumer: Text) -> bool {
+fn collect_probes(batch: LintBatch&, w: const Word[:], consumer: Text) {
+    let doc = batch.files.len-1;
+    var file = batch.files[doc];
     // Reject library-only files before the more expensive pattern walk.
     // An explicit consumer can still make their helpers reachable.
-    var test_mode = false;
-    if consumer.len == 0 && !select_entry(w,test_mode) { return true; }
+    if consumer.len == 0 && !select_entry(w,file.test_mode) { return; }
     var probes: Probe[>..] = [];
-    var identity = -1;  // Resolve unqualified generator callbacks once per file.
+    var identity = -1;
     var start = 0;
     for t,i in w {
         if i > 0 && t.indent == 0 && t.starts_statement && t.tag != tok::comment {
-            candidate(s,w,w[start..i],probes,identity);
+            candidate(file.source,w,w[start..i],probes,identity);
             start = i;
         }
     }
-    candidate(s,w,w[start..],probes,identity);
-    if probes.len == 0 { return true; }
-    // A project may define a different iterator for Range. Check only
-    // cost probes here so unrelated numeric fixes remain available.
+    candidate(file.source,w,w[start..],probes,identity);
+    if probes.len == 0 { return; }
     for t,i in w {
-        if t.text == "Range" && one_of(at(w,i-1),"type func io const as { ,") { return true; }
+        if t.text == "Range" && one_of(at(w,i-1),"type func io const as { ,") { return; }
     }
-    if disables_prelude(w) || overrides_builtins(w) { return true; }
-    let file = absolute(path);
-    let entry = if consumer.len == 0 { str(file) } else { absolute(consumer) };
-    var cmd = str(tool("SQUIDC_BIN","squidc"),"\0serve-project\0");
-    let local = matching_paths(file,entry,true);
-    if local {
-        if consumer.len > 0 && !select_entry(w,test_mode) { return true; }
-    } else {
+    if disables_prelude(w) || overrides_builtins(w) { return; }
+    let path = absolute(file.path);
+    file.local = consumer.len == 0 || matching_paths(path,absolute(consumer));
+    if file.local && consumer.len > 0 && !select_entry(w,file.test_mode) { return; }
+    let first = batch.probes.len;
+    for p,i in probes {
+        // Only the consumer's exports have ABI entries.
+        if !file.local && !p.owner.helper { continue; }
+        var site = p;
+        if file.local && p.owner.helper {
+            let caller = forwarding_export(w,p.owner);
+            if caller >= 0 { site.caller = w[caller].text; }
+        }
+        let name = p.owner.name;
+        let unique = (i == 0 || probes[i-1].owner.name != name) &&
+                     (i+1 == probes.len || probes[i+1].owner.name != name);
+        if unique && !literal_loop(p) {
+            if !p.owner.helper { site.independent = references(w,name,1); }
+            else if site.caller.len > 0 {
+                site.independent = references(w,name,2) && references(w,site.caller,1);
+            }
+        }
+        site.doc = doc;
+        batch.probes.push(site);
+    }
+    if batch.probes.len == first { return; }
+    file.path_start = batch.paths.len;
+    if file.local && consumer.len > 0 { batch.paths.append(absolute(consumer)); }
+    else { batch.paths.append(path); }
+    file.path_end = batch.paths.len;
+    batch.files[doc] = file;
+    batch.issues.resize(file.end+batch.probes.len-first,Issue {0,0,"",0,0,true,0});
+}
+
+// Use the same baseline for a batch of files with one consumer. A single
+// editor pull follows this path too, including its unsaved buffer.
+fn performance_lint(batch: LintBatch&, consumer: Text) -> bool {
+    if batch.probes.len == 0 { return true; }
+    var local = -1;
+    for f,i in batch.files {
+        if f.local { local = i; }
+    }
+    let entry = absolute(if consumer.len > 0 { consumer } else { batch.files[0].path });
+    var test_mode = false;
+    if local >= 0 { test_mode = batch.files[local].test_mode; }
+    else {
         var src: u8[>..] = [];
         var words: Word[>..] = [];
         var layout: u32[>..] = [];
         if !read_file(entry,src) || !scan(src,words,layout) || disables_prelude(words) ||
            overrides_builtins(words) || !select_entry(words,test_mode) { return true; }
-        // The ABI describes the selected consumer, not exports of its imports.
-        var n = 0;
-        for p in probes { if p.owner.helper { probes[n] = p; n++; } }
-        probes.resize(n);
-        if n == 0 { return true; }
     }
-    var args: u8[:][>..] = [];
+    var cmd = str(tool("SQUIDC_BIN","squidc"),"\0serve-project\0");
     if test_mode { cmd.append("--test\0"); }
     var prepared: u8[>..] = [];
     if !lint_project(cmd,entry,consumer.len > 0,prepared) { return true; }
-    let id = open_channel(cmd,1);
-    if id == 0 { return false; }
-    var session = OverlaySession {id,..};
-    let ok = open_overlay(session,entry,args,prepared) &&
-             check_probes(session,if local { entry[..] } else { file[..] },s,w,probes,issues,messages,local);
-    let _ = wait_process(id,2);
-    close_process(id);
+    var compiler = LintCompiler {cmd[..],entry[..],prepared[..],OverlaySession {0,..}};
+    let ok = start_compiler(compiler) && check_probes(compiler,batch);
+    stop_compiler(compiler);
     return ok;
 }
 
@@ -616,37 +676,34 @@ fn evidence(p: Probe, before: const BodyCost&, after: const BodyCost&,
     return "BORROWED_ARRAY_COPY";
 }
 
-// Only combine alternatives in different entries with no other references
-// to their names. An entry called from another body or mentioned in a
-// template gets its own comparison. Each measured body changes at one site.
-fn independent(w: const Word[:], name: Text) -> bool {
+// An independent export occurs only in its declaration. A private helper
+// may also occur once in its sole, checked forwarding export. Strings
+// (including template expressions) conservatively disqualify either name.
+fn references(w: const Word[:], name: Text, expected: i64) -> bool {
     var count = 0;
     for t in w {
         if t.text == name {
             count++;
-            if count > 1 { return false; }
+            if count > expected { return false; }
         }
         if (t.tag == tok::template_string || t.tag == tok::string) && find(t.text,name) >= 0 { return false; }
     }
-    return count == 1;
+    return count == expected;
 }
 
-fn check_probes(session: OverlaySession&, entry: Text, s: Text, w: const Word[:], probes: Probe[>..]&,
-                issues: Issue[>..]&, messages: u8[>..]&, local: bool) -> bool {
+fn check_probes(compiler: LintCompiler&, batch: LintBatch&) -> bool {
     var original: u8[>..] = [];
-    if !compile_probe(session,entry,s,original) { return false; }
+    var none: Probe[>..] = [];
+    if !compile_probes(compiler,batch,none,original) { return false; }
     if original.len == 0 { return true; }
-    if local {
-        for p,i in probes {
-            if !p.owner.helper || named_index(original,p.owner.name) != -1 { continue; }
-            let caller = forwarding_export(w,p.owner);
-            if caller >= 0 { probes[i].caller = w[caller].text; }
-        }
-    }
-    var group: Probe[>..] = [];
-    for p,i in probes {
+    var exports: Probe[>..] = [];
+    var loops: LoopProbe[>..] = [];
+    var calls: i64[>..] = [];
+    for p in batch.probes {
+        var site = p;
+        if site.caller.len > 0 && named_index(original,site.owner.name) != -1 { site.caller = ""; }
         var before = BodyCost {..};
-        if !cost_of(original,p,before) { continue; }
+        if !cost_of(original,site,before) { continue; }
         if p.kind == Pattern.Duplicate {
             if before.loads == 0 { continue; }
         } else if p.kind == Pattern.Scan {
@@ -654,27 +711,84 @@ fn check_probes(session: OverlaySession&, entry: Text, s: Text, w: const Word[:]
         } else if p.kind == Pattern.Count || p.kind == Pattern.Indexed || p.kind == Pattern.SkipCount {
             if before.loops == 0 { continue; }
         } else if before.allocations == 0 { continue; }
-        let name = p.owner.name;
-        if !p.owner.helper && !literal_loop(p) &&
-           (i == 0 || probes[i-1].owner.name != name) &&
-           (i+1 == probes.len || probes[i+1].owner.name != name) && independent(w,name) {
-            group.push(p);
-        } else if !compare_entries(session,entry,s,original,probes[i..i+1],issues,messages) { return false; }
+        site.target = before.index;
+        if site.independent { exports.push(site); }
+        else if literal_loop(site) && site.caller.len == 0 {
+            let start = calls.len;
+            for call in before.calls { calls.push(call.index); }
+            loops.push(LoopProbe {site,start,calls.len,..});
+        } else if !compare_entries(compiler,batch,original,[site]) { return false; }
     }
-    if group.len == 0 { return true; }
-    if !compare_entries(session,entry,s,original,group,issues,messages) { return false; }
-    // A type, borrowing or bounds rejection must not mask other sites.
-    if !session.success && group.len > 1 {
-        for i in group.len {
-            if !compare_entries(session,entry,s,original,group[i..i+1],issues,messages) { return false; }
+    if exports.len > 0 && !compare_entries(compiler,batch,original,exports) { return false; }
+    // Fill each trial from the end of the pending list. Keep the affected
+    // functions disjoint, including direct callers and their callees.
+    while loops.len > 0 {
+        var selected: i64[>..] = [];
+        for k in loops.len {
+            let i = loops.len-k-1;
+            if loops[i].done { continue; }
+            var conflict = false;
+            for j in selected {
+                let a = loops[i];
+                let b = loops[j];
+                if a.site.target == b.site.target || calls_target(calls,a,b.site.target) ||
+                   calls_target(calls,b,a.site.target) { conflict = true; break; }
+            }
+            if conflict { continue; }
+            selected.push(i);
+            loops[i].done = true;
+            if selected.len == 8 { break; }
         }
+        // Apply replacements in source order. Remove the completed suffix
+        // so the next round starts at the last remaining candidate.
+        var group: Probe[>..] = [];
+        for i in selected.len { group.push(loops[selected[selected.len-1-i]].site); }
+        while loops.len > 0 && loops[loops.len-1].done { loops.resize(loops.len-1); }
+        if !compare_entries(compiler,batch,original,group) { return false; }
     }
     return true;
 }
 
-fn compare_entries(session: OverlaySession&, entry: Text, s: Text, original: Text, probes: const Probe[:],
-                   issues: Issue[>..]&, messages: u8[>..]&) -> bool {
-    var alt: u8[>..] = [];
+struct LoopProbe { site: Probe, first: i64, end: i64, done: bool = false }
+
+fn calls_target(calls: const i64[:], source: LoopProbe, target: i64) -> bool {
+    for index in calls[source.first..source.end] {
+        if index == target { return true; }
+    }
+    return false;
+}
+
+// Rebuild every overlay from its original buffer. A previously rejected
+// candidate must never survive into another comparison.
+fn compile_probes(compiler: LintCompiler&, batch: const LintBatch&, probes: const Probe[:],
+                  wasm: u8[>..]&) -> bool {
+    var overlay: Generated[>..] = [];
+    var payload: u8[>..] = [];
+    var next = 0;
+    for file,i in batch.files {
+        if file.path_start == file.path_end { continue; }
+        let start = payload.len;
+        let first = next;
+        while next < probes.len && probes[next].doc == i { next++; }
+        append_revision(payload,file.source,probes[first..next]);
+        overlay.push(Generated {batch.paths[file.path_start..file.path_end],"","","",start,payload.len});
+    }
+    var meta: u8[>..] = [];
+    if !project_exchange(compiler.session,true,overlay,payload,meta,wasm) { return false; }
+    // A structural replay can keep an earlier inlining decision. Such a
+    // body can have different costs from a fresh build of the same edit.
+    if compiler.session.replayed {
+        stop_compiler(compiler);
+        meta.resize(0);
+        wasm.resize(0);
+        if !start_compiler(compiler) ||
+           !project_exchange(compiler.session,true,overlay,payload,meta,wasm) ||
+           compiler.session.replayed { return false; }
+    }
+    return compiler.session.success == (wasm.len > 0);
+}
+
+fn append_revision(alt: u8[>..]&, s: Text, probes: const Probe[:]) {
     for p in probes {
         if needs_array_import(p) {
             alt.append("import * as array from \"std/array\"\n");
@@ -698,9 +812,79 @@ fn compare_entries(session: OverlaySession&, entry: Text, s: Text, original: Tex
         from = p.end + ((p.kind == Pattern.LiteralPair) as i64);
     }
     alt.append(s[from..]);
-    var changed: u8[>..] = [];
-    if !compile_probe(session,entry,alt,changed) { return false; }
-    if changed.len == 0 { return true; }
+}
+
+fn same_call(a: CallSite, b: CallSite) -> bool {
+    return a.index == b.index && a.in_loop == b.in_loop;
+}
+
+// Only the array allocation and its optional release sequence can vanish.
+// Keep the identities, order and loop placement of all other direct calls.
+fn independent_calls(before: const BodyCost&, after: const BodyCost&) -> bool {
+    let removed = before.calls.len-after.calls.len;
+    if removed != 1 && removed != 3 { return false; }
+    var i = 0;
+    while i < after.calls.len && same_call(before.calls[i],after.calls[i]) { i++; }
+    if before.calls[i].index != before.open_array { return false; }
+    if removed == 3 && (before.calls[i+1].index != before.release ||
+                        before.calls[i+2].index != before.rewind) { return false; }
+    for j in i..after.calls.len {
+        if !same_call(before.calls[j+removed],after.calls[j]) { return false; }
+    }
+    return true;
+}
+
+// If a trial fails, retry each suspect separately. A changed call count
+// can help isolate the reason for an inlining or layout change, but it
+// cannot establish a finding. Rebuild the remaining group from scratch.
+fn compare_entries(compiler: LintCompiler&, batch: LintBatch&, original: Text,
+                   probes: const Probe[:]) -> bool {
+    var pending: Probe[>..] = [];
+    pending.append(probes);
+    while pending.len > 0 {
+        var changed: u8[>..] = [];
+        if !compile_probes(compiler,batch,pending,changed) { return false; }
+        if pending.len == 1 {
+            if changed.len > 0 { measure_entries(batch,original,changed,pending); }
+            return true;
+        }
+        let literal = literal_loop(pending[0]);
+        let isolated = changed.len > 0 && (!literal || isolated_bodies(original,changed,pending,-1,-1));
+        var retry: Probe[>..] = [];
+        var rest: Probe[>..] = [];
+        if literal && changed.len > 0 {
+            for p in pending {
+                var old = BodyCost {..};
+                var new = BodyCost {..};
+                if !cost_of(original,p,old) || !cost_of(changed,p,new) ||
+                   old.array_sites != new.array_sites+1 || (!isolated && old.calls.len != new.calls.len+1) ||
+                   (isolated && (new.index != p.target || !independent_calls(old,new))) {
+                    retry.push(p);
+                } else { rest.push(p); }
+            }
+        }
+        if retry.len == 0 {
+            if isolated {
+                measure_entries(batch,original,changed,pending);
+                return true;
+            }
+            retry.append(pending);
+            rest.resize(0);
+        }
+        for p in retry {
+            var single: u8[>..] = [];
+            if !compile_probes(compiler,batch,[p],single) { return false; }
+            if single.len > 0 { measure_entries(batch,original,single,[p]); }
+        }
+        pending.resize(0);
+        pending.append(rest);
+    }
+    return true;
+}
+
+fn measure_entries(batch: LintBatch&, original: Text, changed: Text, probes: const Probe[:]) {
+    let literal = literal_loop(probes[0]);
+    let grouped = literal && probes.len > 1;
     for p in probes {
         var before = BodyCost {..};
         var after = BodyCost {..};
@@ -709,28 +893,40 @@ fn compare_entries(session: OverlaySession&, entry: Text, s: Text, original: Tex
         if inlined && (!p.owner.helper || !inlined_cost(original,changed,p,before,after)) { continue; }
         if p.owner.helper && (before.signature != after.signature ||
            section(original,"squid:abi") != section(changed,"squid:abi")) { continue; }
-        let literal = literal_loop(p);
-        if literal && !isolated_body(original,changed,after.index,if inlined { before.index } else { -1 }) { continue; }
-        let replacement = alternative(p);
-        var msg: u8[>..] = [];
-        if p.owner.helper { format(msg,"In ",p.owner.name,", "); }
-        let code = evidence(p,before,after,s[p.start..p.end],replacement,msg);
-        if code.len == 0 { continue; }
-        if literal && changed.len > original.len { msg.append(". The checked Wasm module also grows in size"); }
-        let extra_loads = p.kind == Pattern.GeneratedRange && after.loads > before.loads;
-        let lost_simd = before.loop_simd && !after.loop_simd && after.loops > 0;
-        if extra_loads { msg.append(". The range version has more in-loop load sites"); }
-        if lost_simd { msg.append(". The alternative also loses SIMD instructions in the loop"); }
-        if extra_loads || lost_simd { msg.append(". Benchmark both versions"); }
-        let hint = Issue {p.start,p.end,code,messages.len,msg.len,true,0};
-        var i = issues.len;
-        issues.push(hint);
-        while i > 0 && issues[i-1].start > p.start {
-            issues[i] = issues[i-1];
-            i--;
+        if literal && !grouped && !isolated_bodies(original,changed,probes,after.index,
+                                                   if inlined { before.index } else { -1 }) { continue; }
+        var grows = changed.len > original.len;
+        if grouped {
+            // With identical non-code sections the sign of a single edit's
+            // module size delta is the sign of its body's size delta.
+            let old_body,_ = lowered_body(original,p.target);
+            let new_body,_ = lowered_body(changed,p.target);
+            grows = new_body.len > old_body.len;
         }
-        issues[i] = hint;
-        messages.append(msg);
+        report_probe(batch,p,before,after,grows);
     }
-    return true;
+}
+
+fn report_probe(batch: LintBatch&, p: Probe, before: const BodyCost&, after: const BodyCost&, grows: bool) {
+    let file = batch.files[p.doc];
+    let replacement = alternative(p);
+    var msg: u8[>..] = [];
+    if p.owner.helper { format(msg,"In ",p.owner.name,", "); }
+    let code = evidence(p,before,after,file.source[p.start..p.end],replacement,msg);
+    if code.len == 0 { return; }
+    if literal_loop(p) && grows { msg.append(". The checked Wasm module also grows in size"); }
+    let extra_loads = p.kind == Pattern.GeneratedRange && after.loads > before.loads;
+    let lost_simd = before.loop_simd && !after.loop_simd && after.loops > 0;
+    if extra_loads { msg.append(". The range version has more in-loop load sites"); }
+    if lost_simd { msg.append(". The alternative also loses SIMD instructions in the loop"); }
+    if extra_loads || lost_simd { msg.append(". Benchmark both versions"); }
+    let hint = Issue {p.start,p.end,code,batch.messages.len,msg.len,true,0};
+    var i = file.end;
+    batch.files[p.doc].end++;
+    while i > file.first && batch.issues[i-1].start > p.start {
+        batch.issues[i] = batch.issues[i-1];
+        i--;
+    }
+    batch.issues[i] = hint;
+    batch.messages.append(msg);
 }
