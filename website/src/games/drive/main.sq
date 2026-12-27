@@ -1773,16 +1773,18 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
       let then_pane = wake.pane before low high
       let now_pane = wake.pane state.poses low high
       for hit in wake.strikes state.wake then_pane now_pane visible.dt:
-        if not hit.stone:
-          let (x,y) = wake.deposit now_pane hit.place seat
-          hits := self.push ($rain.Splash { x, y, amount: hit.amount, dirt: hit.dirt, age: hit.remaining })
+        let (x,y) = wake.deposit now_pane hit.place seat
+        let (u,v) = rain.along sheet seat hit.velocity
+        hits := self.push ($rain.Splash {
+          x, y, u, v, radius: hit.radius, normal: hit.speed, dirt: hit.dirt, age: hit.remaining,
+        })
         // Only clouds use the broad spray sound. Individual
         // drops, clods and stones have their own impact times.
-        if hit.cloud and in_car state and hit.amount > abs strike:
+        if hit.cloud > abs strike and in_car state:
           let view = driver_view state told
           let offset = hit.place - view.place
           let z = max 0.10 (0.0 - offset.dot view.back)
-          strike := if hit.dirt then 0.0 - hit.amount else hit.amount
+          strike := if hit.dirt then 0.0 - hit.cloud else hit.cloud
           side := clamp (-1.0) 1.0 (offset.dot view.right / (z * view.wide))
     // Merge fresh impacts with rain on the glass before drawing it.
     state.screen := rain.step self state.time.to_f32 visible.dt me.speed flow spray fall me.wiper sheet hits state.autumn.brushes

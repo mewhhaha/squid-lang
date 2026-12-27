@@ -115,6 +115,9 @@ pub type Blow is data = $Blow {
   stone: Bool, dirt: Bool, seed: F32,
 }
 
+// Radius used for swept contacts and the volume of the incoming parcel.
+func radius (size: F32) -> (solid: Bool): F32 => size * (if solid then 0.76 else 0.64)
+
 func fall (p: Vec3) -> (v: Vec3) -> (air: F32) -> (dt: F32): (Vec3,Vec3) =>
   let drag = fade air dt
   let next = v*drag - vec 0.0 (9.81*(1.0-drag)/air) 0.0
@@ -134,7 +137,7 @@ pub func flight (wake: own Wake) -> (road: circuit.Circuit) -> (hulls: #[deflect
     let stone = p.kind == flint
     let dirt = p.kind == clod
     let solid = stone or dirt
-    let r = p.size * (if solid then 0.76 else 0.64)
+    let r = radius p.size solid
     let air = if solid then 0.42 else 1.72
     let q = @copy p
     let seconds = min dt p.age
@@ -475,7 +478,9 @@ pub type Pane is data = $Pane {
   bottom: Vec3, left: Vec3, up: Vec3, ahead: Vec3,
   rise: F32, rake: F32, wide: F32, narrow: F32,
 }
-pub type Hit is data = $Hit { place: Vec3, amount: F32, remaining: F32, dirt: Bool, stone: Bool, cloud: Bool }
+pub type Hit is data = $Hit {
+  place: Vec3, velocity: Vec3, speed: F32, radius: F32, remaining: F32, dirt: Bool, cloud: F32,
+}
 
 pub func pane (pose: #[F32]) -> (low: Vec3) -> (high: Vec3): Pane =>
   let left = vec (at pose 0) (at pose 1) (at pose 2)
@@ -495,7 +500,7 @@ pub func deposit (glass: Pane) -> (point: Vec3) -> (seat: F32): (F32, F32) =>
   return (offset.dot glass.left * (-1000.0 * seat), along * 1000.0)
 
 // A cloud can graze an edge. Deposit only the fraction inside the glass.
-pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -> (radius: F32) -> (portion: F32): (Vec3, F32, F32) =>
+pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -> (radius: F32) -> (portion: F32): (Vec3, F32, F32, Vec3) =>
   let a = start - before.bottom
   let at_start = start - now.bottom
   let b = end - now.bottom
@@ -506,7 +511,7 @@ pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -
   let d0 = lerp (at_start.dot now.ahead) (a.dot before.ahead) portion + h0 * before.rake
   let d1 = b.dot now.ahead + h1 * now.rake
   if d0 <= 0.0 or d1 > 0.0:
-    return (end, 0.0, 0.0)
+    return (end, 0.0, 0.0, vec 0.0 0.0 0.0)
   let t = d0 / (d0 - d1)
   let left = lerp (at_start.dot now.left) (a.dot before.left) portion
   let x = lerp left (b.dot now.left) t
@@ -517,19 +522,30 @@ pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -
   let dz = (v - y) * now.rake
   let square = (u - x) * (u - x) + (v - y) * (v - y) + dz * dz
   let fraction = 1.0 - smoothstep 0.0 (radius * radius) square
-  return (now.bottom + now.left * u + now.up * v - now.ahead * (v * now.rake), fraction, portion*(1.0-t))
+  // Relative displacement over just this cloud's lifetime in the
+  // step. Use the unclipped cloud centre even for a glancing strike.
+  let travel = vec (b.dot now.left - left) (h1-h0) (d1-d0-(h1-h0)*now.rake)
+  return (now.bottom + now.left * u + now.up * v - now.ahead * (v * now.rake), fraction, portion*(1.0-t), travel)
 
 pub func strikes (wake: Wake) -> (before: Pane) -> (now: Pane) -> (dt: F32): #[Hit] =>
   let out: #[Hit] = #[]
   for hit in wake.blows:
-    if hit.panel.index == 0 and hit.panel.material == deflect.screen and hit.panel.normal.z > 0.0:
-      let amount = min 1.0 (hit.size * (if hit.dirt then 26.0 else 56.0))
-      out := self.push ($Hit { place: hit.panel.here, amount, remaining: hit.remaining, dirt: hit.dirt, stone: hit.stone, cloud: false })
+    if not hit.stone and hit.panel.index == 0 and hit.panel.material == deflect.screen and hit.panel.normal.z > 0.0:
+      out := self.push ($Hit {
+        place: hit.panel.here, velocity: hit.panel.tangent, speed: hit.speed,
+        radius: 1000.0*radius hit.size hit.dirt, remaining: hit.remaining, dirt: hit.dirt, cloud: 0.0,
+      })
   for q in wake.particles:
     if q.kind < clod and q.kind != dust and abs (q.p.x - now.bottom.x) < 4.0 and abs (q.p.z - now.bottom.z) < 4.0:
       let portion = min 1.0 (q.age / max 0.000001 dt)
-      let (place, fraction, left) = contact before now q.was q.p (q.size * 0.72) portion
+      let (place, fraction, left, travel) = contact before now q.was q.p (q.size * 0.72) portion
       let amount = fraction * 0.37 * (1.0 - q.age / q.life)
       if amount > 0.065:
-        out := self.push ($Hit { place, amount, remaining: dt*left, dirt: q.kind == mud, stone: false, cloud: true })
+        let velocity = travel * (1.0/max 0.000001 (portion*dt))
+        let speed = (0.0-velocity.z-velocity.y*now.rake)/sqrt (1.0+now.rake*now.rake)
+        // The small volume carried by a diffuse cloud is estimated
+        // from the fraction intercepted, not its visible diameter.
+        out := self.push ($Hit {
+          place, velocity, speed, radius: 1.2+8.7*amount, remaining: dt*left, dirt: q.kind == mud, cloud: amount,
+        })
   return out

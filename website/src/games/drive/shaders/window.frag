@@ -122,7 +122,8 @@ void main() {
       water.zw *= near;
       // A film with parallel faces bends the light only at its edges.
       // Let the base reflection show through the flat middle of a trail.
-      silt = water.w;
+      silt = 1.0-exp2(-6.8*water.w);
+      water.w = silt;
       water.z *= 0.22+0.78*smoothstep(0.022,0.41,length(water.xy));
       horizontal = model[0].xyz;
       vertical = mat3(model)*vec3(0,windscreen.zw);

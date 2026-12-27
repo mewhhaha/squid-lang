@@ -53,10 +53,18 @@ vec3 through_water(vec3 dry, vec2 at, vec4 bead, vec3 incoming) {
     float t = (incidence-water*cosine)/(incidence+water*cosine);
     c = mix(light,back,0.5*(s*s+t*t));
   }
-  float sky = smoothstep(-0.66,0.51,meniscus.y);
-  vec3 clay = vec3(0.024,0.009,0.004) * (0.65+0.58*sky);
-  c = mix(c,clay,bead.w*0.91);
-  return mix(dry,c,bead.z*0.81);
+  c = mix(dry,c,bead.z*0.81);
+  if (bead.w > 0.0) {
+    // Suspended clay extinguishes blue first. Use the path inside
+    // the water, which lengthens towards the edge of the glass.
+    float depth = bead.w/max(0.55,dot(normal,inside));
+    vec3 clear = exp2(-depth*vec3(3.5,5.6,8.9));
+    float high = smoothstep(-0.42,0.89,meniscus.y);
+    vec3 sky = from_above(vec3(0,1,0));
+    vec3 clay = (vec3(0.029,0.012,0.005)+sky*vec3(0.13,0.051,0.018))*(0.39+0.74*high);
+    c = mix(clay,c,clear);
+  }
+  return c;
 }
 
 const float glass = 1.52;
