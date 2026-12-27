@@ -196,10 +196,19 @@ vec3 ridge_light(vec3 c, vec3 fog, float through, vec3 ray, float dist, samplerC
   return stratus(mix(aerial,c,through),sky,ray,dist,cloud);
 }
 
+// The meter stores the adapted lens setting in stops. Apply
+// manual compensation separately, after the eye has adjusted.
+float lens_gain(highp sampler2D meter) {
+  return exp2(texelFetch(meter,ivec2(0),0).r);
+}
+
+// Retain Stephen Hill's ACES colour transforms. Between them use
+// a curve through black with extra contrast in the lower midtones.
+// Its slope falls smoothly to zero as the exposure approaches white.
 vec3 film(vec3 c) {
-  // Stephen Hill's fit of the ACES curve.
+  c = max(c,0.0);
   c = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * c;
-  c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081);
+  c = c*c/(c*(c+0.356)+0.085);
   return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
 }
 

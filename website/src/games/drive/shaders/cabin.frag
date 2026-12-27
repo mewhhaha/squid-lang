@@ -15,7 +15,7 @@ uniform sampler2D instruments;
 uniform sampler2D grain;
 uniform samplerCube mirror;
 uniform sampler2D rearview;
-uniform sampler2D metered;
+uniform highp sampler2D metered;
 uniform sampler2DArrayShadow shadows;
 layout(location = 0) out vec4 result;
 
@@ -92,8 +92,8 @@ vec3 silver(vec2 ray, float exposure) {
 // The same glass still works when the driver leans towards the door.
 vec3 in_mirror(vec3 d, bool centre) {
   vec2 ray = vec2(d.x*1.0009675,d.y-0.044*d.z)/max(0.001,-d.z-0.044*d.y);
-  float meter = clamp(exp2((-0.55 - texelFetch(metered,ivec2(0),0).r)*0.62),0.5,3.0);
-  vec3 c = silver(ray, mood.w*mix(1.34,meter,0.64));
+  float meter = lens_gain(metered);
+  vec3 c = silver(ray, mood.w*mix(1.0,meter,0.48));
   if (centre) {
     float brace = abs(abs(ray.x) - (0.50-0.40*ray.y));
     float edge = 1.0-smoothstep(0.008,0.016,brace);
@@ -192,7 +192,7 @@ void main() {
   vec3 normal = world(n);
   vec3 reflected = reflect(-world(v), normal);
   float nv = clamp(dot(n, v), 0.0, 1.0);
-  float exposure = mood.w * clamp(exp2((-0.55 - texelFetch(metered, ivec2(0), 0).r) * 0.62), 0.5, 3.0);
+  float exposure = mood.w * lens_gain(metered);
   vec3 env = textureLod(mirror, reflected, rough * 6.0).rgb;
   float fresnel = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
   if (kind == 4u || kind == 5u) {
@@ -286,7 +286,7 @@ void main() {
   }
   c += base * 0.23 * (1.0 - nv);
   c *= shade;
-  vec3 srgb = pow(film(c * exposure * 1.42), vec3(0.455));
+  vec3 srgb = pow(film(c * exposure * 1.05), vec3(0.455));
   float dust = hash12(floor(st * 1.5)) - 0.5;
   result = vec4(srgb + dust * 0.027 + vec3(0.014,0.016,0.022),1.0);
 }

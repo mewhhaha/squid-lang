@@ -1143,6 +1143,21 @@ a sunny corner can be visible beyond a dark straight. The cheaper path
 uses the current car's reading throughout. Headlamps and signals have
 their own light sources.
 
+The camera meters 96 patches of the scene before the glow spreads
+back over the picture. The average is in stops. Patches near the road
+carry more weight, with a limit on how far a lamp or a bright reflection
+can move the reading. The exposure can rise 2.52 stops under the canopy.
+A two-stop change takes about 0.74 seconds to settle 90 percent of the
+way towards bright light and 1.44 seconds towards shade. These are game
+settings. [The meter](shaders/meter.frag) integrates the response over
+each frame and stores the result at full precision. A cut or a still
+photograph uses the new reading immediately. Photo compensation applies
+on top of this setting.
+
+The scene, mirrors and dashboard share the same meter. A custom curve
+between the colour transforms from Stephen Hill’s ACES fit keeps the
+deepest shadows black and softens highlights on the wet road.
+
 The glossy panels and glass also reflect a local view of the road,
 trees and rivals. Each face of the cube records where the car and its
 competitors were when that face was drawn. The spare channel holds

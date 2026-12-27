@@ -4,7 +4,7 @@ uniform sampler2D bright;
 uniform sampler2D sharp;
 uniform highp sampler2D pad_depth;
 uniform sampler2D glow_map;
-uniform sampler2D metered;
+uniform highp sampler2D metered;
 uniform samplerCube mirror;
 uniform float shade;
 
@@ -187,14 +187,13 @@ void main() {
   }
   vec3 halo = textureLod(glow_map, uv, 0.0).rgb;
   c = mix(c, halo, 0.055);
-  // The lens opens in the woods and closes against the sun, but not all the way.
-  float lens_open = clamp(exp2((-0.55 - texelFetch(metered, ivec2(0), 0).r) * 0.62), 0.5, 3.0);
-  c *= mood.w * lens_open * (1.0 - 0.55 * dot(mid, mid) * 1.5);
+  float gain = lens_gain(metered);
+  c *= mood.w * gain * (1.0 - 0.825 * dot(mid, mid));
   // Shadows lean to blue and lights to gold.
   float bright_by = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c *= mix(vec3(0.93, 0.99, 1.10), vec3(1.035, 1.0, 0.95), smoothstep(0.0, 0.5, bright_by));
-  c = film(c * 1.35);
-  c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.07);
+  c *= mix(vec3(0.962, 1.015, 1.05), vec3(1.076, 1.0, 0.926), smoothstep(0.0, 0.35, bright_by));
+  c = film(c);
+  c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.022);
   c = pow(max(c, 0.0), vec3(1.0 / 2.2));
   c += (hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0) - 0.5) * 0.016;
   colour = vec4(c * shade, 1.0);

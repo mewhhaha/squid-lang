@@ -535,7 +535,7 @@ class Painter {
   #air: Target | undefined;
   #pasts: Target[] = [];
   #sharp: Target | undefined;
-  #meter: Target;
+  #meters: [Target, Target];
   #autofocus: Target;
   #displays: Target;
   #droplets: Target;
@@ -635,9 +635,10 @@ class Painter {
     this.#droplets = this.#target(1920, 1024, [gl.RG8]);
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
     this.#displays = this.#target(1024, 256, [gl.RGBA8], true, 6);
-    this.#meter = this.#target(1, 1, [gl.RGBA16F]);
+    // A half-float average can stop changing while a small exposure
+    // adjustment still has many frames to run.
+    this.#meters = [this.#target(1, 1, [gl.R32F], false), this.#target(1, 1, [gl.R32F], false)];
     this.#autofocus = this.#target(128, 80, [gl.RG16F], false);
-    this.#bind("metered", this.#meter.textures[0] as WebGLTexture);
     for (const [name, strides] of [
       ["puffs", 1],
       ["gravel", 1],
@@ -2741,13 +2742,18 @@ class Painter {
       this.#cover();
       from = target;
     });
-    // An eye takes a moment to get used to the light.
+    // The meter sees the widest bloom level before the upward pass.
+    // Read a fresh exposure at a camera cut or for a still photograph.
+    const [previous, reading] = this.#meters;
     this.#bind("from", first(from));
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
-    gl.blendColor(0, 0, 0, cut || photo ? 1 : 1 - Math.exp(-(head[3] ?? 0) * 1.6));
-    this.#pass(this.#meter, "meter", meter);
+    this.#bind("metered", first(previous));
+    const iris = this.#pass(reading, "meter", meter);
+    gl.uniform1f(iris.at("retention"), cut || photo ? 0 : Math.exp(-(head[3] ?? 0) * 1.6));
     this.#cover();
+    this.#meters[0] = reading;
+    this.#meters[1] = previous;
+    this.#bind("metered", first(reading));
+    gl.enable(gl.BLEND);
     gl.blendColor(0, 0, 0, 0.62);
     gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
     for (let i = this.#bloom.length - 2; i >= 0; i--) {
