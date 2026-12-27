@@ -41,6 +41,7 @@ import * as footwell from "./footwell"
 import * as timing from "./timing"
 import * as deflect from "./deflect"
 import * as wake from "./spray"
+import * as splatter from "./splatter"
 import * as sound from "./sound"
 import * as impacts from "./impacts"
 import * as trackside from "./trackside"
@@ -70,6 +71,7 @@ const the_work_lights: U32 = 21
 const the_ridges: U32 = 24   // water on both leading edges
 const the_dash: U32 = 25     // shell mesh and range reflected by the windscreen
 const the_gravel: U32 = 23   // size, material and two tumbling poses
+const the_marks: U32 = 28    // mud and wet footprints on each shell
 const the_strikes: U32 = 27  // timed panel, glass and underbody impacts
 const the_duel: U32 = 26     // rival and split for the accessible race display
 const the_times: U32 = 22    // finish sheet for accessible standings
@@ -1614,9 +1616,9 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
       for i in 0..state.cars.length:
         let id = state.cars[i].chassis.id
         panels := self.push (deflect.moving i id (i * frames_per_car * 12) before state.poses)
-    state.wake := wake.flight self state.road state.hulls panels visible.dt
     let seat = fleet.seat me.chassis.id
     let fall = rain.intensity (rain.cover me.x me.z state.time)
+    state.wake := wake.flight self state.road state.hulls panels fall visible.dt
     let (low, high) = body.front_glass me.chassis
     let sheet = rain.dimensions low high
     let axes = turn_of me
@@ -1972,6 +1974,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   out := parcel self the_puffs (numbers air)
   out := parcel self the_gravel (numbers stones)
   out := parcel self the_pressure (numbers state.pressure)
+  out := parcel self the_marks (numbers (splatter.describe state.wake.marks))
   out := parcel self the_sheets (numbers (wake.curtains state.wake))
   if moved:
     out := parcel self the_skids (skid_words state.skids state.skid_next)

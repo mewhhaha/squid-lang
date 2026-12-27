@@ -201,11 +201,11 @@ pub func moving (index: U32) -> (model: U32) -> (base: U32) -> (before: #[F32]) 
 // The velocity of the panel includes its rotation around the car.
 pub type Contact is data = $Contact {
   step: F32, index: U32, material: U32, normal: Vec3,
-  point: Vec3, here: Vec3, outward: Vec3, velocity: Vec3,
+  point: Vec3, here: Vec3, outward: Vec3, velocity: Vec3, tangent: Vec3,
 }
 const miss: Contact = $Contact {
   step: 2.0, index: 0, material: 0, normal: zero,
-  point: zero, here: zero, outward: zero, velocity: zero,
+  point: zero, here: zero, outward: zero, velocity: zero, tangent: zero,
 }
 
 pub func sweep (hulls: #[Hull]) -> (cars: #[Moving]) -> (start: Vec3) -> (end: Vec3) -> (r: F32) -> (seconds: F32) -> (dt: F32): Contact =>
@@ -238,8 +238,11 @@ pub func sweep (hulls: #[Hull]) -> (cars: #[Moving]) -> (start: Vec3) -> (end: V
       let speed = (shift + place - vector car.a point)*(1.0/dt)
       let old = portion*(1.0-hit.time)
       let n = vector car.a hit.normal * old + vector car.b hit.normal * (1.0-old)
+      // A streak follows relative sliding in the panel's own frame.
+      let slide = (b-a)*(1.0/max 0.000001 seconds)
       best := $Contact {
         step: hit.time, index: car.index, material: hit.material, normal: hit.normal, point,
         here: car.b.middle+place, outward: n.normalized, velocity: speed,
+        tangent: slide - hit.normal*(hit.normal.dot slide),
       }
   return best

@@ -16,6 +16,7 @@ import * as rain from "./rain"
 import * as deflect from "./deflect"
 import * as shape from "./shape"
 import * as spray from "./spray"
+import * as splatter from "./splatter"
 import * as sound from "./sound"
 import * as impacts from "./impacts"
 import * as replay from "./replay"
@@ -1098,9 +1099,9 @@ func check_gravel (): Unit ! { test.Test } =>
   use test.holds "solid chips" (close.length >= 24 and air.length > 0)
   use test.eq "draw each grain once" total (air.length + close.length)
   wake := spray.advance self road 0.003
-  wake := spray.flight self road #[] #[] 0.003
+  wake := spray.flight self road #[] #[] 0.0 0.003
   wake := spray.advance self road 0.004
-  wake := spray.flight self road #[] #[] 0.004
+  wake := spray.flight self road #[] #[] 0.0 0.004
   (wake,_,let moved) := spray.describe self foot 600.0
   use test.eq "same set in motion" close.length moved.length
   for k in 0..moved.length / 12:
@@ -2512,6 +2513,9 @@ func check_deflection (): Unit ! { test.Test } =>
     use test.near "carrying surface" 0.00001 25.0 impact.velocity.z
     use test.near "chip imprint" 0.00001 0.5 impact.point.z
     use test.near "convection to current pose" 0.00001 1.5 impact.here.z
+  let across = deflect.sweep hulls actors (place-vec 0.15 0.0 0.0) place r 0.02 0.04
+  use test.near "shear within a partial step" 0.00001 7.5 across.tangent.x
+  use test.near "projected onto panel" 0.00001 0.0 (across.tangent.dot across.normal)
   let reset = #[deflect.moving 0 0 0 origin (pose 8.0)]
   let warp = deflect.sweep hulls reset place place r 0.04 0.04
   use test.holds "recovery skips sweep" (warp.step > 1.0)
@@ -2548,7 +2552,7 @@ func check_strikes (): Unit ! { test.Test } =>
   let panel = $deflect.Contact {
     index: 0, step: 0.666667, material: shape.paint,
     point: vec 0.4 0.6 0.0, normal: right, here: vec 11.0 0.0 0.0,
-    outward: right, velocity: right*23.0,
+    outward: right, velocity: right*23.0, tangent: still,
   }
   use test.eq "steel" 0u32 (impacts.panel 0 panel)
   use test.eq "Duroplast" 2u32 (impacts.panel 5 panel)
@@ -2581,3 +2585,54 @@ func check_strikes (): Unit ! { test.Test } =>
   return ()
 
 io test_strikes (): test.Report => test.run check_strikes
+
+func check_deposits (): Unit ! { test.Test } =>
+  let still = vec 0.0 0.0 0.0
+  let outward = vec 0.0 0.0 1.0
+  let panel = $deflect.Contact {
+    index: 0, step: 0.4, material: shape.paint,
+    point: vec 0.4 0.8 1.5, normal: outward, here: vec 11.0 0.0 0.0,
+    outward, velocity: outward*23.0, tangent: vec 10.0 0.0 0.0,
+  }
+  let water = splatter.deposit #[] panel 0.016 10.0 false 0.3 0.01
+  let clay = splatter.deposit #[] panel 0.016 10.0 true 0.3 0.01
+  let applied = splatter.describe water
+  use test.eq "one wet spot" 18u32 applied.length
+  if water.length == 1 and clay.length == 1 and applied.length == 18:
+    use test.near "wet radius" 0.00001 (0.0-water[0].radius) applied[9]
+    use test.near "local x" 0.00001 panel.point.x applied[6]
+    use test.near "seed" 0.00001 0.3 applied[13]
+    use test.near "age" 0.00001 0.01 applied[17]
+    use test.near "flow along face" 0.00001 0.5 applied[14]
+    use test.near "no motion across face" 0.00001 0.0 applied[16]
+    use test.holds "water spreads further" (water[0].radius > clay[0].radius)
+  use test.eq "drop drains" 0u32 (splatter.drain water 0.0 3.0).length
+  let stained = splatter.drain clay 1.0 2.0
+  use test.eq "soil remains" 1u32 stained.length
+  use test.eq "slower in dry air" 1u32 (splatter.drain stained.copy 0.0 10.0).length
+  use test.eq "rain erodes clump" 0u32 (splatter.drain stained 1.0 10.0).length
+  let dots: #[splatter.Mark] = #[]
+  for k in #[deflect.screen, shape.glass, shape.cloth, shape.rubber]:
+    panel.material := k
+    dots := splatter.deposit self panel 0.03 20.0 true 0.3 0.0
+  panel.material := shape.headlamp
+  panel.normal.y := -0.5
+  dots := splatter.deposit self panel 0.03 20.0 true 0.3 0.0
+  use test.eq "screen has separate film and underside stays clear" 0u32 dots.length
+  panel.normal := outward
+  panel.tangent := still
+  for i in 0u32..(splatter.limit+4):
+    panel.index := 0
+    dots := splatter.deposit self panel 0.012 20.0 false 0.4 0.0
+    panel.index := 5
+    dots := splatter.deposit self panel 0.022 20.0 true 0.8 0.0
+  let many = splatter.describe dots
+  use test.eq "caps apply per car" (6+24*splatter.limit) many.length
+  if many.length == 6+24*splatter.limit:
+    use test.near "first shell count" 0.0 (U32.to_f32 splatter.limit) many[0]
+    use test.near "empty shell count" 0.0 0.0 many[2]
+    use test.near "last shell count" 0.0 (U32.to_f32 splatter.limit) many[5]
+    use test.holds "grouped by shell" (many[9] < 0.0 and many[9+12*splatter.limit] > 0.0)
+  return ()
+
+io test_deposits (): test.Report => test.run check_deposits

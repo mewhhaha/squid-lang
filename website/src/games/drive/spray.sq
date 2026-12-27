@@ -3,6 +3,7 @@
 import { Vec3 } from "std/vector"
 import { at, chance, fade, vec } from "./bits"
 import * as deflect from "./deflect"
+import * as splatter from "./splatter"
 import * as fleet from "./fleet"
 import * as circuit from "./circuit"
 import { Car, Wheel } from "./motion"
@@ -97,12 +98,12 @@ pub func curtains (wake: Wake): #[F32] =>
   return out
 pub type Wake is data = $Wake {
   jets: #[Jet], sheets: #[Sheet], tick: U32,
-  blows: #[Blow], particles: #[Particle], serial: U32, pulse: U32, wind: U32, chips: U32, fraction: #[F32],
+  marks: #[splatter.Mark], blows: #[Blow], particles: #[Particle], serial: U32, pulse: U32, wind: U32, chips: U32, fraction: #[F32],
 }
 
 pub func clear (seed: U32): Wake => $Wake {
   jets: Array.create 24 empty_jet, sheets: #[], tick: 0,
-  blows: #[], particles: #[], serial: seed, pulse: seed, wind: seed, chips: seed, fraction: Array.create 78 0.0,
+  marks: #[], blows: #[], particles: #[], serial: seed, pulse: seed, wind: seed, chips: seed, fraction: Array.create 78 0.0,
 }
 
 // Fine mist follows the air. Water drops, clods and pieces of flint
@@ -118,8 +119,9 @@ func fall (p: Vec3) -> (v: Vec3) -> (air: F32) -> (dt: F32): (Vec3,Vec3) =>
   let next = v*drag - vec 0.0 (9.81*(1.0-drag)/air) 0.0
   return (p+(v+next)*(0.5*dt),next)
 
-pub func flight (wake: own Wake) -> (road: circuit.Circuit) -> (hulls: #[deflect.Hull]) -> (cars: #[deflect.Moving]) -> (dt: F32): Wake =>
+pub func flight (wake: own Wake) -> (road: circuit.Circuit) -> (hulls: #[deflect.Hull]) -> (cars: #[deflect.Moving]) -> (rain: F32) -> (dt: F32): Wake =>
   wake.blows := #[]
+  wake.marks := splatter.drain self rain dt
   let kept = 0u32
   for i in 0..wake.particles.length:
     let p = @copy wake.particles[i]
@@ -147,6 +149,8 @@ pub func flight (wake: own Wake) -> (road: circuit.Circuit) -> (hulls: #[deflect
       let relative = q.v + (velocity-q.v)*hit.step - hit.velocity
       let speed = max 0.0 (0.0 - relative.dot hit.outward)
       if speed > 0.0:
+        if not stone:
+          wake.marks := splatter.deposit self hit p.size speed dirt p.seed (seconds*(1.0-hit.step))
         let density = if stone then 2600.0 else if dirt then 1460.0 else 1000.0
         let mass = 4.18879 * r*r*r * density
         wake.blows := self.push ($Blow {

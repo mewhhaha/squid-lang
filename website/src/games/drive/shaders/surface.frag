@@ -694,6 +694,40 @@ void main() {
   s.glow = vec3(0.0);
   uint kind = made.z;
   float extra = float(made.w) / 255.0;
+  vec3 lens_at = local;
+  vec2 pattern = skin;
+  #if defined(CAR) && !defined(OUTSIDE)
+  bool lens = kind == 11u || kind == 30u || kind == 21u;
+  bool shell = lens || kind == 12u || kind == 39u || kind == 3u || kind == 9u;
+  vec4 mark = vec4(0.0);
+  float grit = 0.0;
+  float px = max(0.00007,0.55*length(fwidth(local)));
+  if (shell && mark_count > 0) {
+    vec2 uv = local.xz+local.y*vec2(0.61,0.83);
+    vec2 soil = texture(grain,uv*3.6).ba;
+    vec2 cloud = texture(clouds,uv*5.4).gr;
+    grit = 0.66*(soil.r-0.44)+0.51*(soil.g-0.38)+0.76*(cloud.x-0.5)+0.28*(cloud.y-0.5);
+    mark = splashes(local,normalize(face_local),px,grit);
+  }
+  float lens_light = 1.0;
+  if (lens && dot(at,at) < 121.0) {
+    vec3 n = normalize(face_local);
+    vec4 wet = panel_water(local,n,badge.w,sweep.w,0.55*px);
+    wet *= 1.0-smoothstep(5.0,11.0,length(at));
+    vec3 moist = nap(at*1000.0,s.n,mark.b);
+    moist = normalize(moist + mat3(model)*wet.xyz);
+    float path = kind == 21u ? 0.017 : 0.007;
+    vec3 shift = lens_shift(s.n,moist,normalize(at),mark.b,path)*mat3(model);
+    lens_at += shift;
+    pattern = lens_uv(local,n,skin,shift);
+    // Very oblique faces send light back into the water.
+    float slope = dot(s.n,moist);
+    lens_light = mix(0.42,1.0,smoothstep(0.58,1.0,slope));
+    s.n = moist;
+    s.rough = mix(s.rough,0.078,wet.w);
+  }
+  #endif
+
 
 #ifdef LEAF
   if (kind == 1u) {
@@ -893,13 +927,13 @@ void main() {
   else if (kind == 21u) {
     // Moulded lenses. Individual flutes dissolve into their mean
     // brightness before they become narrower than a pixel.
-    vec2 q = 2.0 * skin - 1.0;
+    vec2 q = 2.0 * pattern - 1.0;
     float rim = extra > 0.5 ? length(q) : max(abs(q.x),abs(q.y));
     // The top and bottom prisms throw a broad fan onto the verge
     // while the centre of the reflector throws a tighter beam.
     float split = smoothstep(0.30,0.36,abs(q.y+0.07));
     float sweep = mix(0.11,0.28,split);
-    float flute = local.x * 126.0 + sweep * floor(q.y * 3.2);
+    float flute = lens_at.x * 126.0 + sweep * floor(q.y * 3.2);
     float rib = cos(6.2832 * flute) * (1.0 - smoothstep(0.10,0.65,fwidth(flute)));
     float band = cos(20.106 * q.y) * (1.0 - smoothstep(0.052,0.25,fwidth(q.y)));
     vec2 bulb = q + vec2(0.0,0.052);
@@ -916,9 +950,9 @@ void main() {
   else if (kind == 30u) {
     // Facets under a rolled edge. The amber reflector is passive and
     // catches other cars' headlights. Only the sidelight has a filament.
-    vec2 q = 2.0 * skin - 1.0;
+    vec2 q = 2.0 * pattern - 1.0;
     float rim = 1.0 - smoothstep(0.72,1.0,max(abs(q.x),abs(q.y)));
-    vec2 p = vec2(mix(local.x,local.z,abs(face_local.x)),local.y) * vec2(117,134);
+    vec2 p = vec2(mix(lens_at.x,lens_at.z,abs(face_local.x)),lens_at.y) * vec2(117,134);
     vec2 waves = cos(6.2832 * p) * (1.0 - smoothstep(vec2(0.15),vec2(0.62),fwidth(p)));
     float facets = (0.63 + 0.21 * waves.x) * (1.0 + 0.26 * waves.y);
     float centre = exp(-2.7 * dot(q,q));
@@ -935,8 +969,8 @@ void main() {
   else if (kind == 11u) {
     // Twin filament bulbs behind a prismatic reflector. Keep a deep
     // ruby border even when braking instead of lighting the entire lid.
-    vec2 q = skin * 2.0 - 1.0;
-    vec2 r = vec2(fract(local.x*90.0), fract(local.y*108.0))-0.5;
+    vec2 q = pattern * 2.0 - 1.0;
+    vec2 r = vec2(fract(lens_at.x*90.0), fract(lens_at.y*108.0))-0.5;
     float ribs = 0.69 + 0.31 * (1.0 - dot(r,r) * 1.93);
     float rim = mix(0.30,1.0,1.0 - smoothstep(0.8,1.0,max(abs(q.x),abs(q.y))));
     float v = dot(q,q);
@@ -951,7 +985,7 @@ void main() {
       float running = extra > 0.9 ? 0.31 + 0.96 * filament : 0.083;
       float red = (running + boost * (0.85 + 2.91 * filament)) * rim * grid;
       if (badge.w == 23.0) {
-        float seam = max(line(abs(local.x),0.532,0.0018), line(local.y,0.604,0.0014));
+        float seam = max(line(abs(lens_at.x),0.532,0.0018), line(lens_at.y,0.604,0.0014));
         red *= 1.0 - 0.71 * seam * (1.0-smoothstep(3.0,12.0,length(at)));
       }
       red *= mix(1.0,0.65,abs(face_local.x));
@@ -1320,10 +1354,25 @@ void main() {
   // byte. The paint, wheels and driver use it to identify parts.
   else if (extra > 0.0) s.open = extra;
   #ifdef CAR
+  #ifdef OUTSIDE
   bool lens = kind == 11u || kind == 30u || kind == 21u;
+  #endif
   if (lens || kind == 12u || kind == 39u || (kind == 3u && local.y < 1.13)) {
     deposits(s, local, abs(normalize(face_local).x), lens, kind == 3u && extra > 0.5);
   }
+  #ifndef OUTSIDE
+  if (lens) s.glow *= lens_light;
+  if (shell && mark_count > 0) {
+    float mud = mark.r;
+    float wet = mark.a;
+    vec3 clay = mix(vec3(0.018,0.010,0.006),vec3(0.210,0.116,0.054),mark.g/max(0.001,mud));
+    s.tint = mix(s.tint,clay,mud)*(1.0-0.14*wet);
+    s.rough = mix(mix(s.rough,0.57-0.15*grit,mud),0.072,wet);
+    if (!lens) s.n = nap(at*1000.0,s.n,min(4.0,mark.b));
+    s.glow = s.glow*(1.0-0.99*mud) + 0.14*clay*mud;
+    if (mud > 0.94) s.stuff = 0.0;
+  }
+  #endif
   #endif
   #endif
 #endif

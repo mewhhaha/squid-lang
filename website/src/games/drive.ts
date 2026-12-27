@@ -84,6 +84,7 @@ import steering from "./drive/shaders/steering.glsl?raw";
 import scuttleVertex from "./drive/shaders/scuttle.vert?raw";
 import scuttleFragment from "./drive/shaders/scuttle.frag?raw";
 import cabinMesh from "./drive/shaders/cabin.vert?raw";
+import splashes from "./drive/shaders/splatter.glsl?raw";
 import wetPaint from "./drive/shaders/coat.glsl?raw";
 import wetPane from "./drive/shaders/pane.glsl?raw";
 import cabinSurface from "./drive/shaders/cabin.frag?raw";
@@ -121,6 +122,8 @@ const INSTRUMENTS = 10;
 const LIGHTS = 11;
 const CUES = 12;
 const STRIKES = 27;
+const MARKS = 28;
+const MARK_LIMIT = 40;
 const DROPS = 13;
 const CONDITION = 14;
 const MOTOR = 15;
@@ -406,7 +409,7 @@ type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number
 
 const cabinVertex = steering + cabinMesh;
 const surface = textile + visor + bodySurface;
-const carSurface = wetPane + arrival + wetPaint + surface;
+const carSurface = wetPane + arrival + wetPaint + splashes + surface;
 const fall = rainfall + fallVertex;
 const rebound = rainfall + arrival + reboundVertex;
 const cabinFragment = aperture + wetPane + textile + cabinSurface;
@@ -439,6 +442,8 @@ class Painter {
   #mounts = this.#blockData.subarray(412, 436);
   #models = new Float32Array();
   #condition = new Float32Array(CONDITION_WORDS);
+  #marks = new Float32Array(6 + 6 * 12 * MARK_LIMIT);
+  #markStart = new Uint32Array(6);
   #lastPanels = new Float32Array(6 * PANEL_WORDS);
   #breaths = new Float32Array(6);
   #lastDrivers = new Float32Array(DRIVER_WORDS * 6);
@@ -1126,6 +1131,15 @@ class Painter {
     this.#blockData[287] = 0.9 + 0.46 * cover * cover;
   }
 
+  marks(words: Uint32Array): void {
+    this.#marks.set(new Float32Array(words.buffer, words.byteOffset, words.length));
+    let offset = 6;
+    for (let car = 0; car < 6; car++) {
+      this.#markStart[car] = offset;
+      offset += 12 * this.#marks[car]!;
+    }
+  }
+
   condition(words: Uint32Array): void {
     this.#condition.set(new Float32Array(words.buffer, words.byteOffset, words.length));
     for (let car = 0; car < this.#models.length / POSE_STRIDE; car++) {
@@ -1631,6 +1645,12 @@ class Painter {
           // Wheels, glazing, interior displays and occupants are independent.
           const shell =
             (draw.mesh >= 272 && draw.mesh < 278) || (draw.mesh >= 290 && draw.mesh < 296);
+          if (bit === SEEN) {
+            const count = shell ? this.#marks[car]! : 0;
+            gl.uniform1i(program.at("mark_count"), count);
+            if (count)
+              gl.uniform4fv(program.at("marks[0]"), this.#marks, this.#markStart[car]!, 12 * count);
+          }
           const past = PANEL_WORDS * car;
           const start = FOLDS + past;
           if (shell && this.#condition[start]) {
@@ -2546,6 +2566,8 @@ export const startDrive: Start = async (
               final: sheet[i + 5] ?? 0,
             });
         }
+      } else if (kind === MARKS) {
+        painter.marks(body);
       } else if (kind === STRIKES) {
         impacts = new Float32Array(body.buffer, body.byteOffset, body.length);
       } else if (kind === CUES) {

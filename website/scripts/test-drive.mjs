@@ -1286,6 +1286,7 @@ let widestSplash = 0;
 let longestStream = 0;
 let mostWetSections = 0;
 let mostStrikes = 0;
+let marksOnCar = 0;
 let furrows = 0;
 let spraySheets = 0;
 let tracks = 0;
@@ -1629,6 +1630,28 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         if (reply[i] === 9) audio = parcel;
         if (reply[i] === 10) instruments = parcel;
         if (reply[i] === 11) lights = parcel;
+        if (reply[i] === 28) {
+          const counts = parcel.subarray(0, 6);
+          assert(
+            counts.length === 6 && counts.every((n) => Number.isInteger(n) && n >= 0 && n <= 40),
+          );
+          marksOnCar = Math.max(marksOnCar, ...counts);
+          assert.equal(parcel.length, 6 + 12 * counts.reduce((sum, n) => sum + n, 0));
+          assert(parcel.every(Number.isFinite));
+          for (let k = 6; k < parcel.length; k += 12) {
+            const [, height, , r, nx, ny, nz, seed, flowX, flowY, flowZ, age] = parcel.subarray(
+              k,
+              k + 12,
+            );
+            assert(height >= 0.2699 && Math.abs(r) >= 0.00599 && Math.abs(r) <= 0.09501);
+            assert(ny > -0.461 && Math.abs(Math.hypot(nx, ny, nz) - 1) < 0.0001);
+            assert(
+              Math.hypot(flowX, flowY, flowZ) < 1.001 &&
+                Math.abs(nx * flowX + ny * flowY + nz * flowZ) < 0.0001,
+            );
+            assert(age >= 0 && seed >= 0 && seed <= 1);
+          }
+        }
         if (reply[i] === 27) {
           // The mixer consumes these as it reads the cues. No references
           // to the current guest memory survive the end of the frame.
@@ -2309,6 +2332,7 @@ assert(widestSplash > 10);
 assert(longestStream > 14);
 assert(mostWetSections > 66);
 assert(mostStrikes > 1);
+assert(marksOnCar > 1);
 assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]));
 assert.deepEqual(tumbling, new Set([3, 5]));

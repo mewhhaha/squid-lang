@@ -932,6 +932,21 @@ of the step on the reflected trajectory and tests again. A stone with
 too little energy to climb one radius, or with four contacts in the
 same step, settles out of the active spray.
 
+On the bodywork, [splatter.sq](splatter.sq) keeps up to 40 recent
+marks per car. They follow the panel through turns and dents. The
+speed towards the panel sets the footprint size. The component along
+it sets the streak direction. Water spreads further than mud and
+drains quickly. A patch of soil can last for tens of seconds, with
+rain accelerating its loss. An intense burst can displace an older
+or smaller spot.
+
+The [surface shader](shaders/splatter.glsl) limits a mark to a shallow
+region around the contact plane, facing the same way. On steep surfaces
+the leading bead draws a trail downhill. The wet film bends the view
+of the prisms inside the headlamps, indicators and tail lamps. This
+uses an estimated depth and the difference between rays through the
+flat and wet surfaces at a water refractive index of 1.333.
+
 Smaller waves come from raindrops. The impact point changes with every
 drop. The crests fade when the projected width of a pixel is too large
 to resolve them. In flight, [larger drops](shaders/puff.frag) reflect and
