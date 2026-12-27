@@ -145,6 +145,16 @@ The replay wheel shows the actual steering wheel angle after assists.
 It turns green during opposite lock. The number in the hub is the gear.
 The three bars on the right separate the gas, foot brake and handbrake.
 
+During a replay press **T**, click the right stick or tap **Tyres** to
+inspect each wheel. FL and FR are front left and front right, RL and RR
+are behind them. The readings are tread temperature in °C and inflation
+pressure in kPa. The white mark on a slip bar indicates peak force for
+the current load and surface. The bar turns amber past that peak.
+LOCK means the wheel has stopped turning while the contact is sliding.
+AIR means the wheel has no load. Look for the rear wheels locking on
+entry, then for the bars to shrink as the driver catches the slide.
+T changes only the display during replay. It controls assists when driving.
+
 [Race timing](timing.sq) starts on green. During the countdown the replay
 shows GRID. The clocks accumulate the simulated driving steps in double
 precision. The finish order and lap splits use the instant each car's
@@ -605,9 +615,36 @@ the Trabant 145/80 R13. The older high-profile sizes assume an 80% section.
 Unloaded diameter comes from the rim and sidewall. The effective rolling
 radius used for speed and gearing is separate. Contact load and lateral
 force deform each visible tyre with a 14 ms response time. At 185 mm
-section the estimated vertical stiffness is about 200 N/mm. The model
-doesn't simulate pressure or temperature. Clay packs into the grooves on
-the verge and washes out in standing water. Spin speeds up drainage.
+section and 190 kPa the estimated vertical stiffness is about 200 N/mm.
+Clay packs into the grooves on the verge and washes out in standing
+water. Spin speeds up drainage.
+
+[Tyre heat](thermal.sq) is calculated from longitudinal and lateral
+forces acting at the relative velocity of the tread and the road. A
+locked tyre still generates heat. A share of the existing rolling loss
+goes into the casing. Two coupled heat balances account for conduction,
+airflow, contact with gravel and cooling in standing water. The model
+uses one average for the tread and one for the casing. It does not
+track individual hot spots, wear or punctures.
+
+At the start the skin is at 24 °C, the lining at 21 °C and the road
+and air at 12 °C. With a fixed mass of gas at constant volume, absolute
+pressure follows the lining temperature in kelvin. Pressure changes
+deflection and how quickly grip drops on standing water. The estimated
+wet gravel compound works best from 20 to 44 °C. All four tyres retain
+their temperatures through a recovery and replay jumps.
+
+The game uses the following cold pressures for a lightly loaded car.
+These are simulation inputs. The Cup uses 180 kPa all round.
+
+| Factory car | Front kPa | Rear kPa | Reference                                                                                                                                                                             |
+| ----------- | --------: | -------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Trueno      |       190 |      190 | Estimate                                                                                                                                                                              |
+| 325i        |       200 |      220 | Estimate                                                                                                                                                                              |
+| Golf        |       200 |      180 | [Golf II GTI 8V label, 185/60 R14](https://www.longstonetyres.co.uk/media/wysiwyg/longstone/english-website/volkswagen/golf/1986-mk2-golf-gti-8v-tyre-pressures-and-fitment.webp)     |
+| Escort      |       165 |      165 | Estimate from [Dunlop's 24 psi Mk I Mexico entry](https://www.longstonetyres.co.uk/media/wysiwyg/longstone/english-website/ford/escort/fitment/1965-78-dunlop-ford-escort-tyres.webp) |
+| 205         |       193 |      200 | [1.6 GTI listing, 28 and 29 psi](https://www.longstonetyres.co.uk/classic-car-tyres/peugeot/205.html)                                                                                 |
+| 601         |       140 |      140 | [1987 handbook, page 64](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=65)                                                                         |
 
 The hub has 47 mm of upward travel. The tyre can compress another
 33 mm. The bump stop limits hub travel even when the tread springs

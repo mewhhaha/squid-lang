@@ -2482,6 +2482,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       const f = new Float32Array(words.buffer, words.byteOffset, words.length);
       const boards = [];
       let cues, poses, bulbs, material, duel;
+      let titles = "";
       for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
         const part = f.subarray(i + 2, i + 2 + words[i + 1]);
         if (words[i] === 4) {
@@ -2491,6 +2492,14 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
           }
         }
         if (words[i] === 5) poses = part;
+        if (words[i] === 8) {
+          // Reassemble the overlay lettering from the Barlow atlas.
+          // All four rows of the tyre display travel with the replay.
+          for (let j = 0; j < part.length; j += 16) {
+            if (part[j + 12] === 4)
+              titles += String.fromCharCode(32 + part[j + 4] * 8 + part[j + 5] * 64);
+          }
+        }
         if (words[i] === 11) bulbs = part;
         if (words[i] === 12) cues = part;
         if (words[i] === 14) material = part;
@@ -2540,6 +2549,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       } else lastExposure = undefined;
       report = {
         panel: cues[13],
+        tyres: titles.includes("TYRESCKPASLIPFL"),
         cup: cues[30],
         car: cues[10],
         duel,
@@ -2670,8 +2680,13 @@ function checkSchool() {
   let replay = schoolFrame(0, 0, 601, 553);
   assert.equal(replay.panel, 4);
   assert.equal(replay.gone, first.gone);
+  assert(!replay.tyres);
   for (let i = 1; i < steps; i++) {
-    replay = schoolFrame(0, i <= 7 ? 32 : 0);
+    // T and the right stick should only change the display on a replay.
+    const toggle = i === 1 || i === 7;
+    replay = schoolFrame(0, (i <= 7 ? 32 : 0) | (toggle ? assists : 0));
+    assert.equal(replay.tyres, i < 7);
+    assert.equal(replay.assisted, result.assisted);
     if (i >= 4 && i <= 6) assert.equal(replay.camera, -1);
     if (i === 7) assert.equal(replay.camera, 0);
   }

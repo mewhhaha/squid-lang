@@ -7,6 +7,7 @@ import * as fleet from "./fleet"
 import * as circuit from "./circuit"
 import * as replay from "./replay"
 import * as timing from "./timing"
+import * as thermal from "./thermal"
 import * as school from "./school"
 import { Car } from "./motion"
 
@@ -590,7 +591,7 @@ pub func playback (duel: Bool) -> (marks: #[replay.Mark]) -> (slow: Bool) -> (ca
         return strip tab (along-0.8*s) (y+13.5*s) (span*s) (3.2*s) tint
   out := strip self (left + length * play - 2.0 * s) (y + 2.0 * s) (4.0 * s) (11.0 * s) ice
   if layout.compact: return out
-  return centre out (&b"<  >  HIGHLIGHTS     SPACE  SPEED     C  CAMERA     H  HIDE     R  RESTART     V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
+  return centre out (&b"<  >  HIGHLIGHTS    SPACE  SPEED    C  CAMERA    T  TYRES    H  HIDE    R  RESTART    V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
 
 func summary (duel: Bool) -> (place: U32) -> (road: U32) -> (total: F32) -> (best: F32) -> (car: Car) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let x = w * 0.5
@@ -1240,3 +1241,48 @@ pub func example (run: school.Attempt) -> (car: Car) -> (gear: U32) -> (inside: 
   out := centre self (if slow then &b"SPACE   1X"[..] else &b"SPACE   0.5X"[..]) (x-20.0*s) (y-8.0*s) (16.0*s) ice
   out := strip self (x+72.0*s) (y-23.0*s) (181.0*s) (46.0*s) amber
   return centre out (&b"ENTER   MY TURN"[..]) (x+162.0*s) (y-8.0*s) (17.0*s) black
+
+// Read-only replay overlay. The white mark on every bar corresponds
+// to the actual peak of the combined slip curve. Past it the bar turns
+// amber and the contact force falls, even if the tyre is still rolling.
+pub func tyres (out: own #[F32]) -> (car: Car) -> (w: F32) -> (h: F32) -> (layout: Layout): #[F32] =>
+  let s = layout.size
+  let x = w - (if layout.compact then 232.0 else 246.0) * s
+  let y = h - (if layout.compact then 222.0 else 238.0) * s
+  out := strip self x y (218.0*s) (140.0*s) shade
+  out := strip self x y (218.0*s) (2.5*s) amber
+  let title = y + 10.0*s
+  out := text self (&b"TYRES"[..]) (x+10.0*s) title (13.0*s) amber
+  out := arc self (x+65.0*s) (title+2.6*s) (2.2*s) (-3.5) 3.5 (1.3*s) soft
+  out := text self (&b"C"[..]) (x+70.0*s) title (13.0*s) soft
+  out := right self (&b"KPA"[..]) (x+122.0*s) title (13.0*s) soft
+  out := centre self (&b"SLIP"[..]) (x+173.0*s) title (13.0*s) soft
+  out := strip self (x+10.0*s) (y+30.0*s) (198.0*s) (1.0*s) rule
+  let n = 0u32
+  for wheel in #[car.a, car.b, car.c, car.d]:
+    let row = y + (38.0 + U32.to_f32 n*25.0)*s
+    let at = x + 138.0*s
+    if n == 2:
+      out := strip self (x+10.0*s) (row-5.0*s) (198.0*s) (1.0*s) rule
+    let label = case n of
+      0 => &b"FL"[..]
+      1 => &b"FR"[..]
+      2 => &b"RL"[..]
+      _ => &b"RR"[..]
+    out := text self label (x+11.0*s) (row+1.0*s) (14.0*s) soft
+    let tyre = wheel.rubber.heat
+    let colour = if tyre.skin < 20.0 then $Ink {r: 0.39, g: 0.80, b: 1.0, a: 1.0} else if tyre.skin > 44.0 then ember else ice
+    out := digits self (F32.to_u32 (tyre.skin+0.5)) 1 (x+77.0*s) row (16.0*s) colour
+    out := digits self (F32.to_u32 (thermal.pressure tyre+0.5)) 1 (x+122.0*s) row (16.0*s) ice
+    if wheel.load <= 0.0:
+      out := centre self (&b"AIR"[..]) (x+173.0*s) (row+1.0*s) (14.0*s) soft
+    else if abs wheel.spin < 0.1 and wheel.slide > 2.0:
+      out := centre self (&b"LOCK"[..]) (x+173.0*s) (row+1.0*s) (14.0*s) ember
+    else:
+      out := strip self at (row+4.0*s) (70.0*s) (8.0*s) rule
+      let level = min 2.0 wheel.slip * 35.0
+      if level > 0.05:
+        out := strip self at (row+4.0*s) (level*s) (8.0*s) (if wheel.slip > 1.0 then amber else green)
+      out := strip self (at+34.0*s) (row+1.0*s) (2.0*s) (14.0*s) ice
+    n := self + 1
+  return out

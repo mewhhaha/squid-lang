@@ -1,6 +1,7 @@
 // Run with squid test src/games/drive/checks.sq from website/.
 import * as test from "std/test"
 import * as fleet from "./fleet"
+import * as thermal from "./thermal"
 import * as wheels from "./wheels"
 import * as gauges from "./gauges"
 import * as body from "./body"
@@ -212,6 +213,8 @@ func check_patch (): Unit ! { test.Test } =>
       water: 0.0, turf: 0.0, load, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0,
       spin: speed / radius + (if (i & 8) == 0 then 0.0 else 57.0),
     }
+    // Isolate the nominal tyre curve at operating temperature.
+    w.rubber.heat.skin := 24.0
     let push = motion.roll w radius speed across 0.0 torque 0.0 false false dt
     let spin = push.wheel.spin
     let fx = push.ahead
@@ -220,6 +223,7 @@ func check_patch (): Unit ! { test.Test } =>
     use test.near "reaction torque" 0.00006 ((torque - fx * radius) * dt) momentum
     let road = (speed - radius * spin) * fx + across * fy
     use test.holds "friction dissipates work" (road < 0.01)
+    use test.near "only the dissipated slip work" 0.02 (max 0.0 (0.0 - road)) push.work.slip
     let grip = load * 0.95 * (1.04 - min 0.28 (load * 0.000028))
     let x = (speed - radius * spin) / (max 3.0 (abs speed) * 0.155)
     let y = across / (max 2.2 (abs speed) * 0.155)
@@ -1641,7 +1645,7 @@ func check_rubber (): Unit ! { test.Test } =>
       rubber: motion.new_tread,
       water: 0.0, turf: 1.0, load: 1998.0, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, spin: 36.0,
     },
-    lateral: -1165.5, ahead: 0.0, left: -1165.5, response: 0.0,
+    work: thermal.idle, lateral: -1165.5, ahead: 0.0, left: -1165.5, response: 0.0,
   }
   for _ in 0..240:
     push.wheel := motion.flex push 0.185 (1.0 / 240.0)
@@ -2722,3 +2726,70 @@ func check_deposits (): Unit ! { test.Test } =>
   return ()
 
 io test_deposits (): test.Report => test.run check_deposits
+
+func check_heat (): Unit ! { test.Test } =>
+  let cold = $thermal.State { skin: thermal.air, core: thermal.air, cold: 190.0 }
+  let warm = thermal.fitted (fleet.spec fleet.trueno) false
+  let golf = fleet.spec fleet.golf
+  let front = thermal.fitted golf true
+  let rear = thermal.fitted golf false
+  use test.eq "front label" 200.0 front.cold
+  use test.eq "rear label" 180.0 rear.cold
+  use test.eq "saloon light load" 140.0 (thermal.fitted (fleet.spec fleet.trabant) false).cold
+  for i in 0..fleet.count:
+    for nose in #[false,true]:
+      use test.eq "gravel preparation" 180.0 (thermal.fitted (fleet.cup i) nose).cold
+  use test.near "ambient pressure" 0.0001 190.0 (thermal.pressure cold)
+  let heated = cold
+  heated.core := self + 28.515
+  use test.near "ten percent rise in absolute pressure" 0.001 219.1325 (thermal.pressure heated)
+  let (spring, side) = thermal.stiffness heated
+  use test.holds "vertical spring more sensitive" (spring > side and side > 1.0)
+  use test.holds "water lifts softer tyre earlier" (thermal.hold front 30.0 1.0 0.0 > thermal.hold rear 30.0 1.0 0.0)
+  let (support, _) = thermal.stiffness front
+  let (soft, _) = thermal.stiffness rear
+  use test.holds "pressure changes deflection" (support > soft)
+
+  let locked = thermal.work 3000.0 20.0 0.0 0.0 (-2400.0) 0.0
+  use test.eq "locked tyre has no rolling heat" 0.0 locked.rolling
+  use test.eq "locked tyre rubs on road" 48000.0 locked.slip
+  let reverse = thermal.work 3000.0 (-20.0) 0.0 (-20.0) 0.0 0.0
+  use test.eq "no slip at synchronous speed" 0.0 reverse.slip
+  use test.near "casing flexes in reverse" 0.001 390.0 reverse.rolling
+  let spin = thermal.work 3000.0 0.0 0.0 20.0 2400.0 0.0
+  use test.eq "same relative speed in a burnout" locked.slip spin.slip
+  let sideways = thermal.work 3000.0 20.0 5.0 20.0 0.0 (-2100.0)
+  use test.eq "lateral work" 10500.0 sideways.slip
+  let idle = thermal.advance cold thermal.idle 0.145 3200.0 1.0 0.0 0.1
+  use test.holds "no source at rest" (idle.skin == cold.skin and idle.core == cold.core)
+
+  // Both balances summed must cancel the internal heat transfer.
+  // For 25 m/s of airflow the surface loses 34 W/K and the core 11.75.
+  let slide = thermal.work 3000.0 25.0 0.0 23.0 (-2000.0) 0.0
+  let next = thermal.advance warm slide 0.185 3000.0 0.0 0.0 0.1
+  let rise = 1250.0 * (next.skin - warm.skin) + 8200.0 * (next.core - warm.core)
+  let lost = 34.0 * (next.skin - thermal.air) + 11.75 * (next.core - thermal.air)
+  use test.near "storage and cooling match work" 0.02 (0.1 * (0.21 * slide.slip + slide.rolling)) (rise + 0.1 * lost)
+  let hot = warm
+  let fine = warm
+  for _ in 0..120:
+    hot := thermal.advance hot locked 0.185 3000.0 0.0 0.0 0.05
+    for _ in 0..12:
+      fine := thermal.advance fine locked 0.185 3000.0 0.0 0.0 (1.0/240.0)
+  use test.near "skin converges" 0.07 hot.skin fine.skin
+  use test.near "core converges" 0.01 hot.core fine.core
+  use test.holds "carcass lags tread" (hot.skin > warm.skin + 30.0 and hot.core < warm.core + 2.0)
+  let grip = thermal.hold warm 25.0 0.0 0.0
+  use test.holds "cold and overheated rubber give up grip" (grip > thermal.hold cold 25.0 0.0 0.0 and grip > thermal.hold hot 25.0 0.0 0.0)
+  let damp = hot
+  let dry = hot
+  for _ in 0..100:
+    damp := thermal.advance damp reverse 0.185 3000.0 1.0 0.0 0.05
+    dry := thermal.advance dry reverse 0.185 3000.0 0.0 0.0 0.05
+  use test.holds "water cools tread" (damp.skin + 10.0 < dry.skin and dry.skin < hot.skin)
+  let above = thermal.advance hot thermal.idle 0.185 0.0 1.0 0.0 0.1
+  let clear = thermal.advance hot thermal.idle 0.185 0.0 0.0 0.0 0.1
+  use test.eq "airborne over a puddle" above.skin clear.skin
+  return ()
+
+io test_heat (): test.Report => test.run check_heat

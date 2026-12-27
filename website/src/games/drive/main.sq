@@ -1143,6 +1143,8 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
       if state.tape.guide.active:
         return hud.example state.trial car (gear_letter car) (state.camera == 1) state.tape.slow w h layout
       out := hud.playback (match state) state.tape.marks state.tape.slow state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (if state.trial.id > 0 then 0 else place_of state.cars) car (gear_letter car) w h layout
+      if state.tape.tyres:
+        out := hud.tyres self car w h layout
       if car.chassis.cup and state.mode == $Racing:
         out := hud.slide self car (state.camera == 1) 80.0 w layout.size
       if state.notify > 0.0 and state.notice == $hud.Intercom:
@@ -1714,6 +1716,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     sub.pressed := if play then key_start else tap & key_garage
     sub.held := 0
   else if state.tape.playing:
+    if not state.tape.guide.active and (tap & key_assists) != 0:
+      state.tape.tyres := not state.overlay or not self
+      state.overlay := true
     let (pick,radius) = if state.overlay then hud.playback_pick told.wide told.high told.density told.touch_x told.touch_y else (-1.0,0.0)
     if (tap & key_reset) != 0:
       state := rewind self

@@ -231,7 +231,7 @@ export function Game({ game }: { game: GameInfo }) {
             </>
           )}
           {isReplay(panel) &&
-            ` Watching your run at ${panel === "replay-half" ? "half" : "full"} speed. Space changes speed. Use the arrow keys to jump between highlights.`}
+            ` Watching your run at ${panel === "replay-half" ? "half" : "full"} speed. Space changes speed. T shows tyre temperatures, pressure and slip. Use the arrow keys to jump between highlights.`}
           {road?.result && (
             <>
               {" "}
@@ -344,6 +344,7 @@ const replayView: PadButton[] = [
   { label: "←", name: "Previous race highlight", button: 1 },
   { label: "→", name: "Next race highlight", button: 2 },
   { label: "View", name: "Change replay camera", button: 32 },
+  { label: "Tyres", name: "Toggle tyre temperatures, pressures and slip", button: 2097152 },
   { label: "HUD", name: "Toggle replay display", button: 256 },
 ];
 function isReplay(panel: RoadPanel | undefined) {

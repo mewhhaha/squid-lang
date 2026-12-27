@@ -6,6 +6,7 @@ import * as math from "std/math"
 import { at, fade, chance } from "./bits"
 import * as circuit from "./circuit"
 import * as fleet from "./fleet"
+import * as thermal from "./thermal"
 import * as drift from "./drift"
 import * as dents from "./dents"
 import * as wheels from "./wheels"
@@ -19,8 +20,8 @@ const wheel_inertia: F32 = 0.94
 // Deformation in metres, then the proportion of clay and water retained
 // by this tyre, then the deflection and angular velocity of the rubber
 // flap behind it. These have no effect on the rolling radius in the gears.
-pub type Rubber is data = $Rubber { dent: F32, shear: F32, clay: F32, film: F32, bend: F32, rate: F32 }
-pub const new_tread: Rubber = $Rubber { dent: 0.0, shear: 0.0, clay: 0.0, film: 0.0, bend: 0.0, rate: 0.0 }
+pub type Rubber is data = $Rubber { heat: thermal.State, dent: F32, shear: F32, clay: F32, film: F32, bend: F32, rate: F32 }
+pub const new_tread: Rubber = $Rubber { heat: $thermal.State { skin: thermal.air, core: thermal.air, cold: 190.0 }, dent: 0.0, shear: 0.0, clay: 0.0, film: 0.0, bend: 0.0, rate: 0.0 }
 
 pub type Wheel is data = $Wheel {
   rubber: Rubber,
@@ -104,6 +105,10 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
   let spot = circuit.find road p.x p.z
   let ahead_x = circuit.between road road.ahead_x spot
   let ahead_z = circuit.between road road.ahead_z spot
+  let nose = still
+  let tail = still
+  nose.rubber.heat := thermal.fitted chassis true
+  tail.rubber.heat := thermal.fitted chassis false
   return $Car {
     chassis: @copy chassis,
     run: drift.empty, locked: 0.0, cooldown: 0.0, hit: false,
@@ -111,7 +116,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     yaw: math.atan2_f32 ahead_x ahead_z, pitch: circuit.between road road.slope spot, lean: circuit.between road road.bank spot,
     vx: 0.0, vy: 0.0, vz: 0.0,
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
-    a: still, b: still, c: still, d: still,
+    a: nose, b: nose, c: tail, d: tail,
     steer: 0.0, rack_speed: 0.0, grip: rack.resting, gaze: forward, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0,
     gear: 1, previous: 1, shift: 0.0, changing: 1.0, hand: rack.idle, feet: rack.waiting, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
@@ -266,7 +271,7 @@ func settled (free: F32) -> (side2: F32) -> (response: F32): F32 =>
     x := if guess < low or guess > high then (low + high) * 0.5 else guess
   return if free < 0.0 then 0.0 - x else x
 
-pub type Shove is data = $Shove { wheel: Wheel, lateral: F32, ahead: F32, left: F32, response: F32 }
+pub type Shove is data = $Shove { wheel: Wheel, work: thermal.Work, lateral: F32, ahead: F32, left: F32, response: F32 }
 // One wheel for one moment. `u` and `s` are how its hub moves, ahead and to the left.
 pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32) -> (drive: F32) -> (brake: F32) -> (lock: Bool) -> (assisted: Bool) -> (dt: F32): Shove =>
   let (sa, ca) = sin_cos angle
@@ -275,8 +280,7 @@ pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32
   let pace = max 3.0 (abs along)
   let scale = pace * peak_long
   let side = across / max 2.2 (abs along) / peak_side
-  let film = w.water * smoothstep 6.0 48.0 (abs along)
-  let hold = lerp (0.95 - 0.39 * film) 0.52 w.turf
+  let hold = thermal.hold w.rubber.heat (abs along) w.water w.turf
   // A tyre with twice the load does not hold twice as well.
   let grip = w.load * hold * (1.04 - min 0.28 (w.load * 0.000028))
   let step = dt / wheel_inertia
@@ -311,7 +315,8 @@ pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32
   // Change of wheel speed per extra Nm. The clutch uses this when
   // matching the input and output shafts.
   let sensitivity = if locked then 0.0 else step / (1.0 + response * slope)
-  return $Shove { wheel, lateral: fy, response: sensitivity, ahead: fx * ca - fy * sa, left: fx * sa + fy * ca }
+  let work = thermal.work w.load along across (spin * radius) fx fy
+  return $Shove { wheel, work, lateral: fy, response: sensitivity, ahead: fx * ca - fy * sa, left: fx * sa + fy * ca }
 
 // Travel is measured from the loaded ride height. The rubber stop stiffens
 // the last two centimetres. At full droop the wheel leaves the ground.
@@ -404,8 +409,10 @@ func couple (car: Car) -> (x: Axle) -> (reverse: Bool) -> (gas: F32) -> (dt: F32
 // width. A short relaxation damps changes in load between bumps.
 pub func flex (push: Shove) -> (section: F32) -> (dt: F32): Wheel =>
   let w = @copy push.wheel
-  let sag = clamp 0.0 0.033 (w.load / (section * 1080000.0))
-  let shear = clamp (-0.016) 0.016 (push.lateral / (section * 1260000.0))
+  w.rubber.heat := thermal.advance self push.work section w.load w.water w.turf dt
+  let (vertical, lateral) = thermal.stiffness w.rubber.heat
+  let sag = clamp 0.0 0.033 (w.load / (section * 1080000.0 * vertical))
+  let shear = clamp (-0.016) 0.016 (push.lateral / (section * 1260000.0 * lateral))
   let response = dt / (0.014 + dt)
   w.rubber.dent := lerp self sag response
   w.rubber.shear := lerp self shear response
