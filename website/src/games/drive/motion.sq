@@ -373,7 +373,7 @@ pub func flywheel (setup: Chassis): F32 =>
 func couple (car: Car) -> (x: Axle) -> (reverse: Bool) -> (gas: F32) -> (dt: F32): (Pair, F32) =>
   let setup = car.chassis
   let idle = fleet.idle setup
-  let gear = if reverse then 0.0 - setup.reverse * setup.final else fleet.ratio setup car.gear
+  let gear = if reverse then 0.0 - fleet.ratio setup 0 else fleet.ratio setup car.gear
   let freewheel = setup.id == fleet.trabant and car.gear == 4 and not reverse
   let road = (x.a.spin + x.b.spin) * gear * 0.5
   let step = dt / flywheel setup

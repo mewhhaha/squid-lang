@@ -377,12 +377,16 @@ the Japanese gross output of the 4A-GEU.
 
 [fleet.sq](fleet.sq) uses the **standard manual** column of the following
 FIA homologation forms. The pairs are driven teeth over driving teeth.
-Gearing uses the fractions, including the T50's constant mesh on every
-gear except direct fourth. Nominal ratios above are rounded.
+The rear-drive cars run through a constant pair unless fourth gear
+locks the input and output shafts together. The reverse idler changes
+direction and cancels in the ratio. Ford offered two final drives.
+The 39/11 pair is the one listed as 3.54 on the standard car.
 
 | Model and source                                                                              | Constant mesh | First | Second | Third | Fourth | Fifth | Reverse | Axle  |
 | --------------------------------------------------------------------------------------------- | ------------- | ----- | ------ | ----- | ------ | ----- | ------- | ----- |
 | [Trueno A-5275 p. 6–7](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86) | 33/23         | 35/14 | 31/22  | 27/28 | Direct | 21/35 | 34/14   | 43/10 |
+| [E30 A-5292 p. 6–7](https://historicdb.fia.com/car/bmw-325-i-0)                               | 34/26         | 41/14 | 37/22  | 30/28 | Direct | 26/42 | 37/14   | 40/11 |
+| [Escort Group 1 No. 5566 p. 11](https://historicdb.fia.com/car/ford-escort-rs-2000)           | 34/18         | 29/15 | 25/24  | 21/29 | Direct | —     | 31/16   | 39/11 |
 | [Golf A-5212 p. 6–7](https://historicdb.fia.com/car/volkswagen-19-golf-gti)                   | —             | 38/11 | 36/17  | 39/27 | 35/31  | 42/47 | 38/12   | 66/18 |
 | [205 A-5213 p. 6–7](https://historicdb.fia.com/car/peugeot-205-gti-0)                         | —             | 43/13 | 32/17  | 34/25 | 31/29  | 32/37 | 40/12   | 65/16 |
 | [601 Group 1 No. 5630 p. 10](https://historicdb.fia.com/car/veb-trabant-601-0)                | —             | 49/12 | 44/19  | 38/25 | 32/29  | —     | 46/12   | 75/19 |
@@ -1456,8 +1460,9 @@ cabin filtering and forest reflections. Seeking fades the old tails.
 
 The final-drive pitch uses the mean speed of the two driven wheels and
 the final ratio, so locking both rear wheels interrupts the whine on
-a rear-drive car. Pinion counts are nominal for the Ford and BMW and
-stay fixed when changing to Cup gearing.
+a rear-drive car. The pinion counts come from the same FIA forms as
+the gear pairs. The fictional Cup final drives keep the original
+pinion and vary the effective ratio continuously.
 
 When AudioWorklet is available, [motor.ts](motor.ts) receives 73 control
 values per update and runs the Squid `motor` process on the audio thread.

@@ -74,13 +74,7 @@ pub func patch (w: Wheel) -> (car: fleet.Chassis) -> (pitch: F32) -> (pan: F32):
 // so they use the same nominal pinion as the corresponding road car.
 pub func mesh (car: fleet.Chassis) -> (a: F32) -> (b: F32) -> (c: F32) -> (d: F32) -> (pitch: F32): F32 =>
   let spin = if car.front_drive then a + b else c + d
-  let teeth = case car.id of
-    1 => 11.0
-    2 => 18.0
-    3 => 13.0
-    4 => 16.0
-    5 => 19.0
-    _ => 10.0
+  let teeth = (fleet.crown car.id).pinion
   return min 3800.0 (abs spin * (0.5/tau) * car.final * teeth * pitch)
 
 // Each wheel arch has persistent resonances, even as the tyre locks
