@@ -28,3 +28,16 @@ def with_calls(wat):
         r"local\.tee (\d+)", "i32.load offset=12", r"local\.get (\d+)", "i32.ne",
         r"if[^\n]*", "unreachable", "end", r"local\.get \2"])
     return re.sub(copy, r"local.get \1 local.get \3 call $runtime.check", wat)
+
+
+# A check is short enough to go into its callers. The flat owner table folds its base into the generation load.
+GENERATION_CHECK = (r"i32\.load offset=(?:12|20492)\s+(?:local\.get \d+\s+(?:i32\.load[^\n]*\s+)?)?i32\.ne\s+"
+                    r"if\b[^\n]*\s+unreachable\s+end\b")
+
+
+def generation_checks(body):
+    return body.count("call $runtime.check") + len(re.findall(GENERATION_CHECK, body))
+
+
+def without_generation_checks(body):
+    return re.sub(GENERATION_CHECK, "", body)

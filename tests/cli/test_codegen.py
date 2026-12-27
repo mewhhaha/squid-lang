@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import CLI, COMPILER, HERE, ROOT, cli, with_calls
+from support import CLI, COMPILER, HERE, ROOT, cli, generation_checks, with_calls
 
 
 def stack_requests(wat):
@@ -36,11 +36,6 @@ def called_workers(wat, body):
     for target in re.findall(r"\bcall (\$(?:part\.)?worker[^\s)]*)", body):
         worker, = re.findall(rf"^  \(func {re.escape(target)} (?s:.*?)(?=^  \()", wat, re.M)
         yield worker
-
-
-def generation_checks(body):
-    # The flat owner table folds its base into the generation load.
-    return body.count("call $runtime.check") + len(re.findall(r"i32\.load offset=(?:12|20492)\b", body))
 
 
 def signal_calls(wat, body):
@@ -79,7 +74,7 @@ class Codegen(unittest.TestCase):
         callbacks = re.findall(r"^  \(func \$lambda\.lambda#.*?(?=^  \()", wat, re.M | re.S)
         self.assertTrue(callbacks)
         for body in callbacks:
-            self.assertNotIn("call $runtime.check", body)
+            self.assertEqual(generation_checks(body), 0)
             self.assertEqual(body.count("i32.load offset=1024"), 1, body)
             self.assertNotRegex(body, r"i32\.add\s+local\.tee \d+\s+drop")
         self.assertEqual(cli("run", module, "invoke", "0"), "#[2, 3, 4, 5, 1, 2]")
@@ -166,7 +161,7 @@ class Codegen(unittest.TestCase):
             self.assertNotIn("call $runtime.stack", body)
             if name == "flatten":
                 # The repeated row is an array literal with a known base and length.
-                self.assertNotIn("call $runtime.check", body.split("loop", 1)[1])
+                self.assertEqual(generation_checks(body.split("loop", 1)[1]), 0)
         for n in (0, 1, 17, 127):
             xs = [(i * 73 + 19) & 255 for i in range(n)]
             numbered = sum(i * x for i, x in enumerate(xs))
@@ -247,12 +242,12 @@ class Codegen(unittest.TestCase):
         module, wat = self.build("../../compiler-goose/tests/fixtures/unread_results", "--no-cache")
         functions = dict(re.findall(r"^  \(func \$(\S+) (.*?)(?=^  \()", wat, re.M | re.S))
         # All six calls through word share one check across the match arms.
-        self.assertEqual(named_body(wat, "shape").count("call $runtime.check"), 1)
+        self.assertEqual(generation_checks(named_body(wat, "shape")), 1)
         # A copy that only gives the constructor reads nothing but the tag.
         parts = [body for name, body in functions.items() if name.startswith("part.named.shape#")]
         self.assertTrue(any(re.match(r"[^\n]*\(result i32\)", body) and "load" not in body for body in parts), parts)
         for body in parts:
-            self.assertLessEqual(body.count("call $runtime.check"), 1, body)
+            self.assertLessEqual(generation_checks(body), 1, body)
         for name in functions:
             if name.startswith(("named.is_pair#", "named.kinds#")):
                 self.assertNotRegex(functions[name], r"call \$named\.shape#")
@@ -300,16 +295,15 @@ class Codegen(unittest.TestCase):
         functions = dict(re.findall(r"^  \(func \$(\S+) (.*?)(?=^  \()", wat, re.M | re.S))
         copies = {name: body for name, body in functions.items() if name.startswith("part.named.shape#")}
         # A copy for a caller that asks about a constructor or two compares the number, and gives any other one without fields.
-        for name, calls in [("member", 1), ("innermost", 2), ("is_nothing", 1), ("wide", 1)]:
-            called = re.findall(r"call \$((?:part\.)?named\.shape#\S+)", named_body(wat, name))
-            self.assertEqual(len(called), calls)
-            for copy in called:
+        # A copy that is short enough goes into its caller.
+        for name in ("member", "innermost", "is_nothing", "wide"):
+            body = named_body(wat, name)
+            self.assertNotIn("call $named.shape#", body)
+            for copy in re.findall(r"call \$(part\.named\.shape#\S+)", body):
                 self.assertNotIn("br_table", copies[copy])
                 self.assertRegex(copies[copy], r"i32\.const \d+\s+(?:i(?:32|64)\.const 0\s+)+return")
         # The question goes through functions that only give the value on.
-        for name in ("inside", "checked"):
-            body, = [body for each, body in functions.items() if each.startswith(f"part.named.{name}#")]
-            self.assertNotRegex(body, r"call \$named\.shape#")
+        self.assertNotIn("call $named.shape#", named_body(wat, "called"))
         # An array keeps the whole value.
         self.assertEqual(named_body(wat, "kept").count("call $named.shape#"), 2)
         for name, argument, expected in [
@@ -368,6 +362,29 @@ class Codegen(unittest.TestCase):
                 kept[::3] = [[i * 2 + k for k in range(9)] for i in range(0, count, 3)]
                 expected = sum(map(sum, kept)) + sum(i * 2 + 1 for i in range(count))
                 self.assertEqual(cli("run", module, "rows", str(count)), str(expected % 2**32))
+
+    def test_given_arrays(self):
+        # With one table for all owners, a caller compares the generation, and an array is one word of a call.
+        expected = [("table", "0", "3"), ("table", "5", "1266"), ("change", "0", "49"), ("change", "1", "94"),
+                    ("change", "2", "49"), ("hold", "3", "335"), ("made", "4", "413"), ("push", "9", "9046")]
+        for heap, words, checks in [("128", 3, 1), ("512", 2, 0)]:
+            module, wat = self.build("../../compiler-goose/tests/fixtures/given_arrays", "--no-cache", "--heap-mb", heap)
+            header, = re.findall(r"^  \(func \$named\.at#(.*)", wat, re.M)
+            self.assertIn("(param " + " ".join(["i32"] * words) + ")", header)
+            self.assertEqual(generation_checks(named_body(wat, "at")), checks)
+            if checks == 0:
+                for name in ("at", "both"):
+                    self.assertEqual(generation_checks(named_body(wat, name)), 0, name)
+            for name, argument, result in expected:
+                self.assertEqual(cli("run", module, name, argument), result)
+
+    def test_no_frame(self):
+        # Views are no new memory, so that a loop with nothing else gives nothing back.
+        module, wat = self.build("../../compiler-goose/tests/fixtures/no_frame", "--no-cache")
+        for name in ("one", "text", "two", "three"):
+            self.assertNotIn("call $runtime.release", named_body(wat, name))
+        for argument, result in [("0", "0"), ("3", "25"), ("9", "25")]:
+            self.assertEqual(cli("run", module, "handed", argument), result)
 
     def test_state_call_exits(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/handler_state_call", "--no-cache")
@@ -520,9 +537,9 @@ class Codegen(unittest.TestCase):
                 self.assertEqual(cli("run", module, "run", "4"), aborted)
 
     def test_handler_dispatch(self):
-        for name, success, failure, reservations, calls in [
-            ("checked", "47", "97", [], 0),
-            ("nested", "47", "1097", [48, 64], 2),
+        for name, holder, success, failure, reservations, calls in [
+            ("checked", "shop", "47", "97", [], 0),
+            ("nested", "visit", "47", "1097", [48, 64], 2),
         ]:
             with self.subTest(program=name):
                 module, wat = self.build("../../benchmarks/typed-abort/" + name, "--no-cache")
@@ -530,7 +547,8 @@ class Codegen(unittest.TestCase):
                 self.assertEqual(stack_requests(wat), reservations)
                 # Only the abort receiver may still require an indirect call.
                 self.assertLessEqual(len(re.findall(r"\b(?:return_)?call_indirect\b", wat)), 1)
-                shop, = re.findall(r"^  \(func \$named\.shop#.*?(?=^  \()", wat, re.M | re.S)
+                # The function that only another one calls becomes a part of it.
+                shop, = re.findall(rf"^  \(func \$named\.{holder}#.*?(?=^  \()", wat, re.M | re.S)
                 self.assertNotIn("call_indirect", shop)
                 self.assertEqual(shop.count("call $lambda."), calls)
                 self.assertEqual(cli("run", module, "run", "2"), success)
@@ -1203,7 +1221,7 @@ io run (n: U32): U32 =>
         # A worker has a checked table entry in place of the array handle.
         # Exercise two one-element appends and an empty view across growth.
         module, wat = self.build("guest/own_call_invalidates_array_checks", "--no-cache")
-        worker, = re.findall(r"^  \(func \$worker\.push_pair .*?(?=^  \()", wat, re.M | re.S)
+        worker = named_body(wat, "push_pair")
         self.assertEqual(worker.count("memory.copy"), 3)
         self.assertEqual(cli("run", module, "test_own_call_invalidation", "0"), "#[90, 150, 10, 5]")
 
@@ -1998,7 +2016,7 @@ io run (n: U32): U32 =>
         dispatch, = re.findall(r'\(import "squid:par" "dispatch" \(func \(;(\d+);\)', wat)
         for name, count in (("single", 1), ("compose", 2), ("sum_slice", 1), ("sequential", 0)):
             self.assertEqual(len(re.findall(rf"\bcall {dispatch}\b", named_body(wat, name))), count, name)
-        self.assertNotIn("call $runtime.check", named_body(wat, "sequential"))
+        self.assertEqual(generation_checks(named_body(wat, "sequential")), 0)
         for flags in ((), ("--aot",)):
             with self.subTest(flags=flags):
                 self.assertEqual(cli("run", *flags, module, "single"), "#[1]")
@@ -2118,7 +2136,7 @@ io run (v: U32): U32 =>
         run = named_body(wat, "run")
         calls = list(called_workers(wat, run))
         self.assertEqual(len(calls), 5, run)
-        self.assertIn("call $worker.destruct_mut", run)
+        self.assertRegex(run, r"call \$(?:part\.)?worker\.destruct_mut")
         # Four original owner words, the scalar, then both checked entries.
         self.assertIn("(param i32 i32 i32 i32 i32 i32 i32)", calls[-1])
         for worker in calls:
@@ -2142,7 +2160,7 @@ io run (v: U32): U32 =>
             with self.subTest(fixture=fixture):
                 module, wat = self.build(fixtures + fixture, "--no-cache")
                 body = named_body(wat, entry)
-                self.assertLessEqual(body.count("call $runtime.check"), checks, body)
+                self.assertLessEqual(generation_checks(body), checks, body)
                 self.assertEqual(cli("run", module, entry, arg), expected)
 
         # Both callback results require validation. The retained array was
@@ -2150,13 +2168,13 @@ io run (v: U32): U32 =>
         _, wat = self.build(fixtures + "direct/host", "--no-cache")
         main = named_body(wat, "main")
         with self.subTest(fixture="direct/host"):
-            self.assertEqual(main.count("call $runtime.check"), 2, main)
+            self.assertEqual(generation_checks(main), 2, main)
 
         module, wat = self.build(fixtures + "effect_members", "--no-cache")
         sends = re.findall(r"^  \(func \$named\.send#.*?(?=^  \()", wat, re.M | re.S)
         self.assertTrue(sends)
         for body in sends:
-            self.assertLessEqual(body.count("call $runtime.check"), 2, body)
+            self.assertLessEqual(generation_checks(body), 2, body)
         self.assertEqual(cli("run", module, "run", "7"), "7")
 
     def test_wave7_stream_calls_keep_checked_views(self):
@@ -2164,13 +2182,13 @@ io run (v: U32): U32 =>
         # The collector reassigns its destination from the callback on the
         # backedge. Its first-use check is separate from the input check.
         skipped = named_body(wat, "skipped")
-        self.assertEqual(skipped.count("call $runtime.check"), 2, skipped)
-        self.assertEqual(len(re.findall(r"local\.get 0\s+local\.get 1\s+call \$runtime\.check", skipped)), 1, skipped)
+        self.assertEqual(generation_checks(skipped), 2, skipped)
+        self.assertEqual(len(re.findall(r"i32\.load offset=12\s+local\.get 1\s+i32\.ne", skipped)), 1, skipped)
         self.assertEqual(cli("run", module, "skipped", "#[2, 3, 4]"), "#[9, 16]")
         for name in ("combined", "squares", "cutoff", "wider", "zip_product",
                      "zip_forward", "zip_stop", "zip_with", "zip_separate", "zip_filtered"):
             body = named_body(wat, name)
-            self.assertEqual(body.count("call $runtime.check"), 1, name)
+            self.assertEqual(generation_checks(body), 1, name)
             if name in ("combined", "zip_product"):
                 self.assertNotIn("i32.gt_u", body)
         self.assertEqual(cli("run", module, "combined", "#[2, 3, 4]"), "18")
@@ -2248,11 +2266,8 @@ io retained (n: U32): #[U32] =>
         module, wat = self.wave7("flat_dispatch", source)
         wrapper = named_body(wat, "build_pair")
         self.assertEqual(generation_checks(wrapper), 2, wrapper)
-        self.assertRegex(wrapper, r"call \$(?:part\.worker\.build_pair\b|worker\.build_pair\s+drop)")
-        wrapped, = called_workers(wat, wrapper)
-        self.assertEqual(generation_checks(wrapped), 0, wrapped)
-        if "call $part.worker." in wrapper:
-            self.assertIn("(result i32 i32)", wrapped)
+        # Only the wrapper calls its copy of the worker, so that it is a part of the wrapper.
+        self.assertEqual(list(called_workers(wat, wrapper)), [])
         for name in ("left", "right"):
             body = named_body(wat, name)
             self.assertIn("call $named.build_pair#", body)
@@ -2406,13 +2421,12 @@ io direct (xs: own #[U32]): #[U32] => return single xs
 """
         module, wat = self.wave7("mutable_entries", source)
         guard = r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz"
-        # Mode 2 takes base and length. Mode 3 takes just the entry.
-        for name, caller, params in (("overwrite", "write_a", 3), ("grow", "grow_a", 2)):
+        for name, caller in (("overwrite", "write_a"), ("grow", "grow_a")):
             wrapper = named_body(wat, name)
             self.assertEqual(generation_checks(wrapper), 1, wrapper)
             self.assertNotRegex(wrapper, guard)
-            worker, = called_workers(wat, wrapper)
-            self.assertIn("(param " + " ".join(["i32"] * params) + ")", worker)
+            # Nothing else calls the worker, so that it is a part of the wrapper.
+            self.assertEqual(list(called_workers(wat, wrapper)), [])
             body = named_body(wat, caller)
             self.assertIn(f"call $named.{name}#", body)
             self.assertRegex(body, guard)
@@ -2690,7 +2704,7 @@ io run (n: U32): #[U32] =>
         module, wat = self.wave7("fork_boxed", source)
         edit = named_body(wat, "edit")
         self.assertNotRegex(edit, r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz")
-        self.assertIn("call $runtime.check", edit)
+        self.assertGreater(generation_checks(edit), 0)
         self.assertIn("call $runtime.undo_record", edit)
         self.assertIn("call $runtime.undo_rewind", named_body(wat, "run"))
         self.assertEqual(cli("run", module, "run", "0"), "#[10, 3, 0]")
@@ -2817,7 +2831,7 @@ io run (n: U32): U32 => return mixed #[n, n] n
 """)
         for name, checks in [("fresh", 0), ("mixed", 1)]:
             body = named_body(wat, name)
-            self.assertEqual(body.count("call $runtime.check") + body.count("i32.load offset=12"), checks, body)
+            self.assertEqual(generation_checks(body), checks, body)
         for n in ("0", "4"):
             self.assertEqual(cli("run", module, "fresh", n), n)
         self.assertEqual(cli("run", module, "run", "0"), "1")
@@ -2893,9 +2907,9 @@ io run (n: U32): U32 =>
   return read_pair n {args} xs + skip n {args} xs
 """)
         pair = named_body(wat, "read_pair")
-        self.assertEqual(pair.count("call $runtime.check") + pair.count("i32.load offset=12"), 1, pair)
+        self.assertEqual(generation_checks(pair), 1, pair)
         skip = named_body(wat, "skip")
-        self.assertLess(skip.index("return"), skip.index("call $runtime.check"))
+        self.assertLess(skip.index("return"), skip.index("i32.load offset=12"))
         self.assertEqual(cli("run", module, "run", "0"), "20")
         self.assertEqual(cli("run", module, "run", "4"), "10")
 
@@ -2912,7 +2926,7 @@ func read (p: (#[U32], {fields})): U32 =>
 io run (n: U32): U32 => return read (#[n, 7u32], {values})
 """)
         body = named_body(wat, "read")
-        self.assertEqual(body.count("call $runtime.check") + body.count("i32.load offset=12"), 1, body)
+        self.assertEqual(generation_checks(body), 1, body)
         self.assertEqual(cli("run", module, "run", "4"), "11")
 
     def test_wave8_nested_owner_entry_reuse(self):
@@ -2925,7 +2939,7 @@ io run (n: U32): U32 => return read (#[n, 7u32], {values})
                 body = named_body(wat, "run")
                 # with_calls normalizes generation checks, leaving unchecked
                 # directory loads visible. Count both forms of lookup.
-                lookups = body.count("call $runtime.check") + body.count("i32.load offset=1024")
+                lookups = generation_checks(body) + body.count("i32.load offset=1024")
                 self.assertLessEqual(lookups, limit, body)
                 self.assertEqual(cli("run", module, "run", "2"), expected)
 
@@ -2993,11 +3007,8 @@ func forwarded_twice (xs: #[U32]) -> (n: U32): U32 =>
 io forwarded (n: U32): U32 => return forwarded_twice #[7u32] n
 """)
         forward = named_body(wat, "forward")
-        # A guarded scalar result can still use the checked leaf ABI.
-        read_pair, = called_workers(wat, forward)
-        self.assertIn("(param " + " ".join(["i32"] * 11) + ")", read_pair)
-        self.assertEqual(generation_checks(read_pair), 0, read_pair)
-        self.assertNotIn("i32.gt_u", read_pair)
+        # Nothing else calls the function with the checked leaves, so that it is a part of this one and checks nothing again.
+        self.assertEqual(list(called_workers(wat, forward)), [])
         self.assertEqual(generation_checks(forward), 2, forward)
         self.assertEqual(forward.count("i32.gt_u"), 2, forward)
         loop_pair, = called_workers(wat, named_body(wat, "folded"))
@@ -3043,7 +3054,7 @@ io barrier (n: U32): U32 =>
 """)
         for name, checks in [("empty", 0), ("fresh", 0), ("incoming", 1), ("barrier", 1)]:
             body = named_body(wat, name)
-            self.assertEqual(body.count("call $runtime.check") + body.count("i32.load offset=12"), checks, body)
+            self.assertEqual(generation_checks(body), checks, body)
         for n in ("0", "7"):
             self.assertEqual(cli("run", module, "empty", n), "0")
             self.assertEqual(cli("run", module, "fresh", n), "9")
@@ -3417,8 +3428,9 @@ io shrunk (x: U32): U32 =>
   return before + xs[2]
 """)
         change = named_body(wat, "change")
-        make = next(called_workers(wat, change))
-        self.assertIn("(result i32 i32 i32)", make)
+        # The array comes from a function that is a part of this one now, and only the one that lets it grow is called.
+        grow, = called_workers(wat, change)
+        self.assertIn("worker.grow", grow)
         self.assertEqual(generation_checks(change), 0, change)
         self.assertNotIn("i32.const -2147483648", change)
         self.assertEqual(cli("run", module, "run", "7"), "237")
@@ -3438,9 +3450,9 @@ io shrunk (x: U32): U32 =>
   return @storage.swap xs 0u32 1u32
 """)
         body = named_body(wat, "swap_pair")
-        self.assertEqual(body.count("call $runtime.check"), 1, body)
+        self.assertEqual(generation_checks(body), 1, body)
         self.assertIn("i32.load offset=8", body)
-        self.assertLess(body.index("call $runtime.check"), body.index("i32.load offset=8"))
+        self.assertLess(body.index("i32.load offset=12"), body.index("i32.load offset=8"))
         self.assertEqual(cli("run", module, "swap_pair", "#[3, 5]"), "#[5, 3]")
         cli("run", module, "swap_pair", "#[3]", status=3)
 
@@ -3543,7 +3555,7 @@ io run (x: U32): U32 =>
         edit, = called_workers(wat, named_body(wat, "run"))
         self.assertNotIn("i32.const -2147483648", edit)
         inspect = named_body(wat, "inspect")
-        self.assertEqual(inspect.count("call $runtime.check"), 1, inspect)
+        self.assertEqual(generation_checks(inspect), 1, inspect)
         self.assertEqual(cli("run", module, "run", "7"), "227")
         self.assertEqual(cli("run", module, "run", "0"), "212")
 

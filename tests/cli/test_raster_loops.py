@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import COMPILER, HERE, ROOT, cli, with_calls
+from support import COMPILER, HERE, ROOT, cli, with_calls, without_generation_checks
 
 FIXTURES = ROOT / "compiler-goose/tests/fixtures"
 
@@ -50,7 +50,7 @@ class RasterLoops(unittest.TestCase):
 
         self.assertIn("i64.lt_u", body(wat, "adjacent"))
         for fn in ("adjacent", "offset", "guarded", "scan"):
-            self.assertNotIn("unreachable", body(wat, fn))
+            self.assertNotIn("unreachable", without_generation_checks(body(wat, fn)))
         for fn, data, result in [
             ("adjacent", "#[1, 3, 5]", "8"),
             ("adjacent", "#[4294967295]", "0"),
@@ -75,7 +75,7 @@ class RasterLoops(unittest.TestCase):
 
         module, wat = self.build("kernel_ranges", "checked", checked)
         for fn in ("adjacent", "offset"):
-            self.assertNotIn("unreachable", body(wat, fn))
+            self.assertNotIn("unreachable", without_generation_checks(body(wat, fn)))
         self.assertEqual(cli("run", module, "adjacent", "#[1, 3, 5]"), "8")
         self.assertEqual(cli("run", module, "offset", "#[1, 2, 3, 4, 5]"), "7")
 
@@ -83,7 +83,7 @@ class RasterLoops(unittest.TestCase):
         # is safe without the matching guard.
         short, short_wat = self.build("kernel_ranges", "underflow", lambda source: checked(source).replace(
             "a.length >= 3 and ", ""))
-        self.assertIn("unreachable", body(short_wat, "offset"))
+        self.assertIn("unreachable", without_generation_checks(body(short_wat, "offset")))
         cli("run", short, "offset", "#[1]", status=3)
 
         def remaining(source):
@@ -91,7 +91,7 @@ class RasterLoops(unittest.TestCase):
                 "a.length >= 3 and i < a.length - 3", "i <= a.length and a.length - i >= 4")
 
         rest, rest_wat = self.build("kernel_ranges", "remaining", remaining)
-        self.assertNotIn("unreachable", body(rest_wat, "offset"))
+        self.assertNotIn("unreachable", without_generation_checks(body(rest_wat, "offset")))
         self.assertEqual(cli("run", rest, "offset", "#[1, 2, 3, 4, 5]"), "7")
         self.assertEqual(cli("run", rest, "offset", "#[4294967295]"), "0")
 
