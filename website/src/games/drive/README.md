@@ -1289,6 +1289,17 @@ The blur buffer holds a temporary copy of just the regions behind the
 nearby panes. Refraction reaches up to 3% of the image height and a
 depth test keeps the rays from picking up foreground objects.
 
+The [paint finish](shaders/light.frag) treats the body colour as diffuse
+light returned by dry enamel under an even sky. The clear resin and
+water have refractive indices of 1.51 and 1.333. The shader follows
+both polarisations through the two interfaces, including light that
+bounces back and forth. It also accounts for light scattered back to
+the pigment inside the resin. At normal incidence the surface returns
+about 4.13% of the light when dry and 2.41% if covered by water.
+Beads and splashes change that mixture pixel by pixel. The local
+reflection cube supplies the colours of the canopy and the ground on
+the nearest panels. Each headlamp has its own direction and angular
+size, which broadens the highlight as another car closes in.
 [Water on the paint](shaders/coat.glsl) uses a three-dimensional grid
 fixed to the body. Projecting each bead onto the local tangent plane
 keeps the highlights continuous over a rolled wing or a panel joint.

@@ -56,7 +56,7 @@ layout(location = 2) out vec2 out_drift;
 #endif
 
 struct Skin { vec3 tint; float open; vec3 n; float rough; float stuff; vec3 glow; };
-// stuff: 0 to 1 metal, 2 leaf, 3 lacquer over paint, 4 light, 5 water, 6+ foil
+// stuff: 0 to 1 metal, 2 leaf, 3 + 0.375 x water on lacquer, 4 light, 5 water, 6+ foil
 
 float line(float x, float at_x, float half_wide) {
   float soft = max(fwidth(x), 1.0e-4);
@@ -278,7 +278,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   float side = abs(q.x);
   float along = q.z * sign(q.x);
   s.stuff = 3.0;
-  s.rough = 0.265;
+  s.rough = 0.158;
   // The ivory Trabant roof carries its own enamel colour.
   s.tint = !panel && made.w != 0u ? colour.rgb : coat.rgb;
   if (trabi && panel && m.y < -0.93 && q.y < 0.34) {
@@ -474,7 +474,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     wet *= 1.0-smoothstep(4.0,10.0,distance_to_eye);
     s.n = normalize(s.n + mat3(model)*wet.xyz*0.81);
     s.rough = mix(s.rough,0.084,wet.w);
-    s.tint *= 1.0-0.115*wet.w;
+    s.stuff += 0.375*clamp(wet.w,0.0,1.0);
   }
 #endif
 }
@@ -1370,6 +1370,10 @@ void main() {
     s.rough = mix(mix(s.rough,0.57-0.15*grit,mud),0.072,wet);
     if (!lens) s.n = nap(at*1000.0,s.n,min(4.0,mark.b));
     s.glow = s.glow*(1.0-0.99*mud) + 0.14*clay*mud;
+    if (s.stuff >= 3.0 && s.stuff < 3.5) {
+      // Union of the water already on the panel and this splash.
+      s.stuff = mix(s.stuff,3.375,clamp(wet,0.0,1.0));
+    }
     if (mud > 0.94) s.stuff = 0.0;
   }
   #endif
