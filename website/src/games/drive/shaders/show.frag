@@ -149,28 +149,37 @@ void main() {
     float radius = 1.65 * clamp(1.0-abs(depth)/focus,0.0,1.0);
     vec3 axis = incoming/tilt;
     mat3 surface = transpose(panel_basis);
+    vec2 u = (surface*(right-axis*dot(n,right))).xy;
+    vec2 v = (surface*(up-axis*dot(n,up))).xy;
     vec2 spread = radius / vec2(textureSize(droplets,0));
-    vec2 x = (surface*(right-axis*dot(n,right))).xy*spread;
-    vec2 y = (surface*(up-axis*dot(n,up))).xy*spread;
+    // Turn the sample pattern with the long axis of the ellipse
+    // on the glass. The two components give its double angle.
+    // Ease back to the camera axes for a nearly round footprint.
+    float yy = dot(v,v)-dot(u,u);
+    float xy = 2.0*dot(u,v);
+    vec2 ab = normalize(vec2(yy+sqrt(yy*yy+xy*xy+0.04),xy));
+    vec2 x = (ab.x*u-ab.y*v)*spread;
+    vec2 y = (ab.y*u+ab.x*v)*spread;
     // Accumulate the change from the dry view. A ray that misses
     // every drop can skip refraction, reflection and sky lookups.
     vec3 total = vec3(0);
     if (wet > 0.0) total = through_water(c,uv,bead,incoming) - c;
-    // With the centre, two staggered hexagons of squared radii
-    // (13 +/- sqrt(39))/24 integrate a uniform disc through degree five.
+    // Six opposite pairs and the centre integrate a uniform disk
+    // through degree five. Stagger the offsets along the long axis
+    // so a thin expanding rim does not line up with a row of rays.
     const vec2 disk[12] = vec2[12](
-      vec2( 0.5305265,  0.0000000),
-      vec2( 0.2652633,  0.4594495),
-      vec2(-0.2652633,  0.4594495),
-      vec2(-0.5305265,  0.0000000),
-      vec2(-0.2652633, -0.4594495),
-      vec2( 0.2652633, -0.4594495),
-      vec2( 0.7755038,  0.4477373),
-      vec2( 0.0000000,  0.8954747),
-      vec2(-0.7755038,  0.4477373),
-      vec2(-0.7755038, -0.4477373),
-      vec2( 0.0000000, -0.8954747),
-      vec2( 0.7755038, -0.4477373)
+      vec2( 0.422023873,  0.144993433),
+      vec2(-0.071904322,  0.381082259),
+      vec2(-0.826211279,  0.203255743),
+      vec2( 0.139465834,  0.847339174),
+      vec2(-0.476338629,  0.685883841),
+      vec2(-0.716066570, -0.478560341),
+      vec2(-0.422023873, -0.144993433),
+      vec2( 0.071904322, -0.381082259),
+      vec2( 0.826211279, -0.203255743),
+      vec2(-0.139465834, -0.847339174),
+      vec2( 0.476338629, -0.685883841),
+      vec2( 0.716066570,  0.478560341)
     );
     for (int i=0; i<12; ++i) {
       vec4 spot = film_sample(centre+x*disk[i].x+y*disk[i].y);

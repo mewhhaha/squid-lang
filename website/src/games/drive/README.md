@@ -1626,9 +1626,12 @@ The car’s environment map approximates rays leaving the screen and
 reflections back into the cabin. The brighter lower rim includes a spread
 of skylight. The view stays focused on the road, from 9 metres at rest
 to about 21 metres at 100 km/h. The lens projects a 3.3 mm pupil onto
-the tilted glass and samples it at the centre and on two rings. This
-softens the whole outline of a drop, including rays that just miss
-the water. The same coverage controls how much of the second dashboard
+the tilted glass. Six opposing pairs of rays turn with the long axis
+of the resulting ellipse. Their offsets along that axis are staggered
+to avoid visible rows in the rim of a splash. Together with the centre
+ray, the pattern integrates any polynomial of degree five or less over
+the pupil. This softens the whole outline of a drop, including rays
+that just miss the water. The same coverage controls how much of the second dashboard
 reflection remains. The lower-cost renderer uses the centre ray alone.
 
 The [dashboard reflection](shaders/scuttle.vert) uses the fascia and
