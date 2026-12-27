@@ -1,5 +1,6 @@
 // Run with squid test src/games/drive/checks.sq from website/.
 import * as test from "std/test"
+import * as filament from "./filament"
 import * as fleet from "./fleet"
 import * as thermal from "./thermal"
 import * as brakes from "./brakes"
@@ -32,6 +33,122 @@ import * as land from "./land"
 import * as grove from "./grove"
 import * as hud from "./hud"
 import { vec, real } from "./bits"
+
+func check_filaments (): Unit ! { test.Test } =>
+  let dt = 1.0 / 240.0
+  let warm = filament.cold
+  for i in 0..144:
+    let before = filament.red warm
+    warm := filament.advance self true false dt
+    let level = filament.red warm
+    use test.holds "steady warm-up" (level >= before and level <= 1.0 and filament.white warm == 0.0)
+    if i == 23:
+      use test.holds "about half brightness at 100 ms" (level > 0.42 and level < 0.62)
+  use test.eq "rated light" 1.0 (filament.red warm)
+  for i in 0..144:
+    let before = @copy warm
+    warm := filament.advance self false true dt
+    use test.holds "independent filaments" (filament.red warm <= filament.red before and filament.white warm >= filament.white before)
+    if i == 7:
+      use test.holds "cooling lamp still visible" (filament.red warm > 0.1 and filament.white warm < 0.02)
+  use test.eq "cool stop lamp" 0.0 (filament.red warm)
+  use test.eq "rated reversing light" 1.0 (filament.white warm)
+
+  let road = circuit.survey ()
+  let pedal = $motion.Hands { clutch: 0.0, steer: 0.0, gas: 0.0, brake: 1.0, lock: false, assisted: true, change: $motion.Automatic }
+  let lever = @copy pedal
+  lever.brake := 0.0
+  lever.lock := true
+  for i in 0..fleet.count:
+    let setup = fleet.cup i
+    let car = school.rolling road (school.course 1) setup
+    let pull = motion.drive road car lever (1.0/20.0)
+    use test.holds "handbrake has no stop switch" (pull.bulbs.stop == 0.0 and pull.bulbs.reverse == 0.0)
+    let rest = motion.put road 150.0 0.0 1.0 setup
+    for rate in #[20.0,24.0,30.0,60.0]:
+      let moving = @copy car
+      let backing = @copy rest
+      for _ in 0..(F32.to_u32 (rate*1.1)):
+        moving := motion.drive road self pedal (1.0 / rate)
+        backing := motion.drive road self pedal (1.0 / rate)
+      use test.holds "foot brake at speed" (not moving.reversing and filament.red moving.bulbs == 1.0 and filament.red backing.bulbs == 0.0)
+      use test.holds "reverse switch at rest" (backing.reversing and filament.white backing.bulbs == 1.0 and moving.bulbs.reverse == 0.0)
+  return ()
+
+io test_filaments (): test.Report => test.run check_filaments
+
+// The reversing lamps, linkage and closed clutch all depend on the actual
+// selector. Exercise both directions with a rolling start and a
+// separate stop, across all body and driving-side combinations.
+func check_selector (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let pedal = $motion.Hands { clutch: 0.0, steer: 0.0, gas: 0.0, brake: 1.0, lock: false, assisted: true, change: $motion.Automatic }
+  let lift = @copy pedal
+  lift.brake := 0.0
+  let gas = @copy lift
+  gas.gas := 1.0
+  let hold = @copy pedal
+  hold.clutch := 1.0
+  for i in 0..fleet.count:
+    for spec in #[fleet.spec i,fleet.cup i]:
+      let rest = motion.put road 150.0 0.0 1.0 spec
+      let slide = @copy rest
+      slide.vx := 12.0
+      slide := motion.drive road self pedal 0.05
+      use test.eq "sliding on locked wheels keeps first" 1u32 slide.hand.gear
+      let spin = @copy rest
+      spin.a.spin := 140.0
+      spin.c.spin := 140.0
+      spin := motion.drive road self pedal 0.02
+      use test.eq "driven wheel must slow" 1u32 spin.hand.gear
+      for rate in #[20.0,24.0,30.0,60.0]:
+        let dt = 1.0/rate
+        let n = F32.to_u32 rate
+        let car = @copy rest
+        for _ in 0..n:
+          car := motion.drive road self hold dt
+        use test.holds "clutch and brake hold" (not car.reversing and car.hand.gear == 1 and car.feet.clutch == 1.0)
+        let tap = motion.drive road rest pedal dt
+        tap := motion.drive road self lift dt
+        use test.holds "abort before the neutral gate" (not tap.reversing and tap.hand.gear == 1 and tap.transmitted == 0.0)
+        car := @copy rest
+        let passed = false
+        let early = 0u32
+        let catches = 0u32
+        for tick in 0..(n+n/2):
+          let prior = car.reversing
+          car := motion.drive road self pedal dt
+          if rack.changing_direction car.hand:
+            use test.eq "disconnect during selection" 0.0 car.transmitted
+            if car.hand.phase > 0.0:
+              passed := true
+              use test.holds "seated grip and open clutch" (car.hand.reach == 1.0 and car.feet.clutch == 1.0)
+          if car.reversing != prior:
+            catches := self + 1
+            early := tick
+        use test.holds "one throw into reverse" (passed and catches == 1 and car.reversing)
+        use test.holds "allow time to reach and engage" (early >= n/3 and early < n*3/5)
+        use test.holds "floor or column lever in R" (car.hand.gear == 0 and car.hand.reach == 0.0 and car.hand.phase == 1.0)
+        use test.holds "accelerate in reverse" (car.gas == 1.0 and car.brake == 0.0 and car.feet.gas == 1.0 and car.feet.brake == 0.0 and car.feet.clutch == 0.0 and car.speed > 0.65)
+        for _ in 0..(n/5):
+          car := motion.drive road self lift dt
+        use test.holds "coast in R" (car.reversing and car.gas == 0.0 and car.brake == 0.0 and car.hand.gear == 0)
+        car := motion.drive road self gas dt
+        use test.holds "brake before first" (car.reversing and car.gas == 0.0 and car.brake == 1.0)
+        let both = false
+        for _ in 0..(2*n):
+          let prior = car.reversing
+          car := motion.drive road self gas dt
+          if car.reversing and filament.red car.bulbs > 0.5 and filament.white car.bulbs > 0.5:
+            both := true
+          if car.reversing != prior:
+            catches := self + 1
+            use test.holds "leave R at rest" (car.speed < 0.65 and car.transmitted == 0.0)
+        use test.holds "brake and reverse switches can overlap" both
+        use test.holds "drive away in first" (catches == 2 and not car.reversing and car.hand.gear > 0 and car.gas == 1.0 and car.brake == 0.0)
+  return ()
+
+io test_selector (): test.Report => test.run check_selector
 
 func check_fleet (): Unit ! { test.Test } =>
   let nm: #[F32] = #[149.0, 226.0, 150.0, 145.1, 134.4, 53.95]
@@ -796,7 +913,9 @@ func check_clutch (): Unit ! { test.Test } =>
     car.vz := 50.0
     let pedal = @copy lift
     pedal.brake := 1.0
-    let back = motion.drive road (motion.put road 150.0 0.0 1.0 spec) pedal 0.14
+    let back = motion.put road 150.0 0.0 1.0 spec
+    for _ in 0..24:
+      back := motion.drive road self pedal (1.0/30.0)
     let reverse = sound.transmission back 1.0
     use test.holds "reverse engages a separate pair" (reverse.reverse and reverse.load > 0.0 and reverse.pair > 0.0)
     use test.eq "automatic downshift guard" 3u32 (motion.gearbox car coast dt).gear

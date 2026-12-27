@@ -56,7 +56,7 @@ vec3 on_shift_bar(vec3 p,vec3 d,float spread,vec2 rpm) {
   return power;
 }
 
-bool dial_ray(vec3 p,vec3 d,float side,float spread,vec2 rpm,out vec4 pick) {
+bool dial_ray(vec3 p,vec3 d,float side,float spread,vec2 rpm,bool columnShift,out vec4 pick) {
   p.x *= side;
   d.x *= side;
   p = p*1000.0-panel_offset;
@@ -68,8 +68,12 @@ bool dial_ray(vec3 p,vec3 d,float side,float spread,vec2 rpm,out vec4 pick) {
     pick = vec4(leds,-1.0);
     return true;
   }
-  p.xz = trip_pivot+rotation(-trip_tilt)*(p.xz-trip_pivot);
-  d.xz = rotation(-trip_tilt)*d.xz;
+  // Transform the eye back into the original display dimensions.
+  // The trip computer on the column-shift car has its own bracket.
+  if (columnShift) p = trip_centre + (p-small_trip)/small_scale;
+  mat2 aim = rotation(-trip_tilt(columnShift));
+  p.xz = trip_pivot+aim*(p.xz-trip_pivot);
+  d.xz = aim*d.xz;
   return on_dial(p,d,side,spread,1.0,pick);
 }
 

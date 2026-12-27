@@ -1795,10 +1795,24 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
         while fi > min_fi && budget > 0 {
             fi--;
             let current = facts[fi];
-            if current.minimum_owner != 0 && keepsLength(m, definitions, binding, current.minimum_owner) {
-                length = constrainInterval(length, Interval {current.minimum as u64, current.length_hi as u64}, core::Op.equal);
-                if current.minimum_node != 0 {
-                    let bound = numberRangeImpl(units, m, definitions, current.minimum_node, facts[..fi], ArgumentRanges {}, budget);
+            if current.minimum_owner != 0 {
+                let preserved = keepsLength(m, definitions, binding, current.minimum_owner);
+                if preserved {
+                    length = constrainInterval(length, Interval {current.minimum, current.length_hi}, core::Op.equal);
+                }
+                if current.minimum_node != 0 && (preserved ||
+                    (inv_pos < 0 && lastOwnerInvalidation(m, definitions, current.minimum_owner, facts) < 0 &&
+                     growsOrKeepsLength(units, m, definitions, binding, current.minimum_owner))) {
+                    var bound = numberRangeImpl(units, m, definitions, current.minimum_node, facts[..fi], ArgumentRanges {}, budget);
+                    // The loop captured this scalar version. Later tests on
+                    // it refine the minimum without re-evaluating the loop
+                    // expression against a possibly different collection.
+                    let rows = local(m, current.minimum_node);
+                    if rows != 0 && fi + 1 < facts.len && budget > 0 {
+                        var captured = ArgumentRanges {len: 1, ..};
+                        captured.items[0] = ArgumentRange {rows, bound};
+                        bound = bindingRangeImpl(units, m, definitions, rows, types::u32_type, facts, captured, budget);
+                    }
                     length = constrainInterval(length, bound, core::Op.greater_equal);
                 }
             }

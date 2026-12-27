@@ -321,6 +321,113 @@ fn boundedCursorCarry(units: const Module[:], m: const Module&, definitions: con
     return stride;
 }
 
+// Check the endpoints together. Independently accepting both updates
+// would allow [mid + 1, mid), which reverses the search interval.
+recursive fn searchStep(units: const Module[:], m: const Module&, definitions: const u32[:],
+    lo: u32, hi: u32, mid: u32, left: u32, right: u32, budget: i64&) -> bool {
+    if left == 0 || right == 0 || budget <= 0 { return false; }
+    budget--;
+    if left == lo && right == hi { return true; }
+    let l = definitions[m.bindings.len + left];
+    let r = definitions[m.bindings.len + right];
+    if l != 0 || r != 0 {
+        // An unchanged endpoint may not need a merge at all.
+        var then_lo = left;
+        var else_lo = left;
+        var then_hi = right;
+        var else_hi = right;
+        if l != 0 {
+            let a = m.merges[l - 1];
+            if m.node(a.node).tag != core::Tag.if_stmt { return false; }
+            then_lo = a.then_binding;
+            else_lo = a.else_binding;
+        }
+        if r != 0 {
+            let b = m.merges[r - 1];
+            if m.node(b.node).tag != core::Tag.if_stmt || (l != 0 && m.merges[l - 1].node != b.node) { return false; }
+            then_hi = b.then_binding;
+            else_hi = b.else_binding;
+        }
+        return searchStep(units, m, definitions, lo, hi, mid, then_lo, then_hi, budget) &&
+            searchStep(units, m, definitions, lo, hi, mid, else_lo, else_hi, budget);
+    }
+    if left == lo {
+        var value = definitions[right];
+        if m.node(value).tag == core::Tag.update && m.updateSelectors(value).len == 0 && m.updatePath(value).len == 0 {
+            value = m.updateInfo(value).value;
+        }
+        return right == mid || local(m, value) == mid;
+    }
+    if right != hi { return false; }
+    let base, step, added = matchAddConst(units, m, definitions, definitions[left]);
+    return added && step == 1 && local(m, base) == mid;
+}
+
+// Initially lo <= hi <= length. After the equality exit, lo < hi,
+// so the difference and the midpoint sum both fit and lo <= mid < hi.
+// Publish only the mid binding, which exists after the exit test.
+fn searchMidpoint(units: const Module[:], m: const Module&, definitions: const u32[:],
+    id: u32, facts: Fact[>..<]&) {
+    let carries = m.loopCarries(id);
+    if carries.len < 2 || definitions.len != tables * m.bindings.len { return; }
+    let body = m.loopInfo(id).body;
+    if m.node(body).tag != core::Tag.suite && m.node(body).tag != core::Tag.block_ { return; }
+    let statements = m.children(body);
+    if statements.len < 3 { return; }
+    let stop = m.node(statements[0]);
+    let mid = m.node(statements[1]);
+    if stop.tag != core::Tag.if_stmt || stop.c != 0 || mid.tag != core::Tag.bind ||
+        definitions[mid.a] != mid.b || m.typeOf(mid.b) != types::u32_type { return; }
+    let exit = m.node(singleStatement(m, stop.b));
+    if exit.tag != core::Tag.break_ || exit.a != id || exit.op == core::Op.continue_ { return; }
+    let test = guardFact(units, m, definitions, stop.a, true);
+    let sum = m.node(mid.b);
+    if test.comparison != core::Op.equal || scalarOperator(units, m, sum) != core::Op.add { return; }
+    let half = m.node(sum.b);
+    let op = scalarOperator(units, m, half);
+    if op != core::Op.div && op != core::Op.shift_right { return; }
+    let d, fixed = sameConstU32(m, definitions, half.b);
+    if !fixed || (op == core::Op.div && d != 2) || (op == core::Op.shift_right && d != 1) { return; }
+    let diff = m.node(half.a);
+    if scalarOperator(units, m, diff) != core::Op.sub { return; }
+    let lo = local(m, sum.a);
+    let hi = local(m, diff.a);
+    if lo == 0 || hi == 0 || lo == hi || local(m, diff.b) != lo { return; }
+    let a = local(m, test.left);
+    let b = local(m, test.right);
+    if !(a == lo && b == hi) && !(b == lo && a == hi) { return; }
+    var low = carries.len;
+    var high = carries.len;
+    for carry, ordinal in carries {
+        if carry.iteration == lo { low = ordinal; }
+        if carry.iteration == hi { high = ordinal; }
+    }
+    if low == carries.len || high == carries.len { return; }
+    let first = carries[low].incoming;
+    let last = carries[high].incoming;
+    let zero, known = sameConstU32(m, definitions, definitions[first]);
+    var ordered = known && zero == 0;
+    var owner = lengthOwner(units, m, origin(m, definitions, definitions[last]));
+    for &f in facts[..] {
+        if owner == 0 && f.index == last && f.owner != 0 { owner = f.owner; }
+        if f.comparison == core::Op.none { continue; }
+        let lhs = local(m, f.left);
+        let rhs = local(m, f.right);
+        if lhs == first && rhs == last && (f.comparison == core::Op.less_equal || f.comparison == core::Op.less) { ordered = true; }
+        if rhs == first && lhs == last && (f.comparison == core::Op.greater_equal || f.comparison == core::Op.greater) { ordered = true; }
+    }
+    if !ordered || owner == 0 || lastOwnerInvalidation(m, definitions, owner, facts[..]) >= 0 { return; }
+    var budget: i64 = 24;
+    if !searchStep(units, m, definitions, lo, hi, mid.a, carries[low].backedge, carries[high].backedge, budget) { return; }
+    for node, idx in m.nodes {
+        if node.tag != core::Tag.break_ || node.a != id || node.op != core::Op.continue_ { continue; }
+        let values = m.breakValues(idx as u32);
+        if low >= values.len || high >= values.len || !searchStep(units, m, definitions, lo, hi, mid.a,
+            local(m, values[low]), local(m, values[high]), budget) { return; }
+    }
+    facts.push(Fact {owner: owner, index: mid.a, ..});
+}
+
 // A search can leave the sentinel unchanged or exit with the current
 // range index. Inspect every exit, including continue, before recording it.
 fn searchResult(units: const Module[:], m: const Module&, definitions: const u32[:],

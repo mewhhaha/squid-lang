@@ -626,13 +626,8 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
             return container, Error.none;
         }
     }
-    if at > 0 && !f.exported && !(g.s.has_rt && mayFork(g, f)) &&
-        isMutableOwnerTag(tagOf(g, container.ty)) && !g.types.arrayFrozen(container.ty) &&
-        !squid_check_storage_types::isShared(m.types, container_core_ty) {
-        let rb = localRef(m, info.root);
-        if rb != 0 && isUniqueOwned(g, f, rb) {
-            recordMutableScoped(g, f, container);
-        }
+    if at > 0 && !squid_check_storage_types::isShared(m.types, container_core_ty) {
+        recordOwnedField(g, f, m, info.root, container);
     }
     let address, error = elementAddress(g, f, container, index, id, container_core_ty, true, proven);
     if error != Error.none { return neverVal(), error; }
@@ -859,7 +854,7 @@ fn recordWritableField(g: const Generator&, f: Fn&, ptr: u32, offset: u32, ty: T
         recordCheckedFieldVal(f, ptr, offset, Val { ty: ty });
     }
 }
-fn boxedWritableFields(g: Generator&, f: Fn&, value: Val, restore: bool, mask: u32) -> u32 {
+fn boxedWritableFields(g: Generator&, f: Fn&, value: Val, restore: bool, mask: u64) -> u64 {
     if !restore && f.checked_field_vals_len == 0 { return 0; }
     var ty = value.ty;
     if tagOf(g, ty) == wasmty::Tag.nominal {
@@ -874,13 +869,13 @@ fn boxedWritableFields(g: Generator&, f: Fn&, value: Val, restore: bool, mask: u
     let boxed, err = g.types.boxed(ty);
     if err != Error.none || !boxed { return 0; }
     let ptr = w(g, value, 0);
-    var result: u32 = 0;
+    var result: u64 = 0;
     var ordinal: u32 = 0;
     for i in 0..(shape.b as i64) {
-        if ordinal >= 32 { break; }
+        if ordinal >= 64 { break; }
         let field = if shape.tag == wasmty::Tag.record { g.types.recordField(ty, i).ty } else { g.types.words[shape.a + i] };
         if tagOf(g, field) != wasmty::Tag.array { continue; }
-        let bit = (1 as u32) << ordinal;
+        let bit = (1 as u64) << ordinal;
         ordinal += 1;
         if (restore && (mask & bit) == 0) || g.types.arrayFrozen(field) { continue; }
         var offset: u32 = 0;
@@ -906,7 +901,7 @@ fn boxedWritableFields(g: Generator&, f: Fn&, value: Val, restore: bool, mask: u
 fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32) -> Val, Error {
     let tag = tagOf(g, ty);
     var cache = isMutableOwnerTag(tag) || tag == wasmty::Tag.view;
-    if tag == wasmty::Tag.nominal || tag == wasmty::Tag.record {
+    if tag == wasmty::Tag.nominal || tag == wasmty::Tag.record || tag == wasmty::Tag.tuple {
         let boxed, err = isBoxed(g, f, ty, id);
         if err != Error.none { return neverVal(), err; }
         cache = boxed;
@@ -920,6 +915,14 @@ fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32
         recordCheckedFieldVal(f, ptr, offset, value);
     }
     return value, err;
+}
+fn cachedTupleItem(g: Generator&, f: Fn&, value: Val, position: i64, id: u32) -> Val, Error {
+    let boxed, err = isBoxed(g, f, value.ty, id);
+    if err != Error.none { return neverVal(), err; }
+    if !boxed { return tupleItem(g, f, value, position, id); }
+    let off, oerr = itemOffset(g, f, value.ty, position, id);
+    if oerr != Error.none { return neverVal(), oerr; }
+    return cachedFlatField(g, f, w(g, value, 0), off, g.types.tupleItems(value.ty)[position], id);
 }
 fn cachedRecordField(g: Generator&, f: Fn&, record: Val, position: i64, id: u32) -> Val, Error {
     let boxed, err = isBoxed(g, f, record.ty, id);
@@ -1189,14 +1192,12 @@ recursive fn updateStep(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> 
                 recordDirectArray(f, info.self_binding, da.slot_local, da.base, da.len_local, da.length, da.elem_ty, da.step, da.scalar_packed, da.pack_lo, da.pack_hi, da.static_addr);
             }
         }
-        let rb = localRef(m, info.root);
-        if info.self_binding != 0 && !(g.s.has_rt && mayFork(g, f)) && !bindingCaptured(g, f, info.self_binding) {
-            if !f.exported && rb != 0 && isUniqueOwned(g, f, rb) &&
-                !squid_check_storage_types::isShared(m.types, m.binding(info.self_binding).ty) &&
-                isMutableOwnerTag(tagOf(g, value.ty)) && !g.types.arrayFrozen(value.ty) {
-                recordMutableScoped(g, f, value);
+        if info.self_binding != 0 && !bindingCaptured(g, f, info.self_binding) {
+            if !squid_check_storage_types::isShared(m.types, m.binding(info.self_binding).ty) {
+                recordOwnedField(g, f, m, info.root, value);
             }
-            if at == 0 {
+            if at == 0 && !(g.s.has_rt && mayFork(g, f)) {
+                let rb = localRef(m, info.root);
                 if f.reuse_block != 0 && value.len == 1 && f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id) {
                     let pre_flag: u32 = if f.reuse_preexisting { UNIQUE_BOXED_PREEXISTING } else { 0 };
                     f.reuse_block = 0;
@@ -2801,6 +2802,20 @@ fn cacheProjectionFieldName(g: Generator&, m: const Module&, proj_idx: u32, name
     let base = g.s.proj_field_base[(m.unit - 1) as i64];
     g.s.proj_field_vals[(base as i64) + (proj_idx as i64)] = name;
 }
+// A fork journals writes independently of the owner's mutable bit.
+// This proof grants no permission to reuse a box, entry or payload address.
+fn recordOwnedField(g: Generator&, f: Fn&, m: const Module&, id: u32, field: Val) {
+    if f.exported || !isMutableOwnerTag(tagOf(g, field.ty)) || g.types.arrayFrozen(field.ty) { return; }
+    var root = id;
+    while m.node(root).tag == core::Tag.project {
+        if squid_check_storage_types::isShared(m.types, m.typeOf(root)) { return; }
+        root = m.node(root).a;
+    }
+    let b = localRef(m, root);
+    if b != 0 && hasWritableFieldsAt(g, f, b, f.loop_depth) && !squid_check_storage_types::isShared(m.types, m.binding(b).ty) {
+        recordMutableScoped(g, f, field);
+    }
+}
 recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) -> Val, BindingRef, bool, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
@@ -2809,16 +2824,10 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
     var name_symbol = projection.field;
     if variants.len == 1 && projection.nominal.decl == 0 && g.types.node(value.ty).tag == wasmty::Tag.tuple {
         if variants[0].field >= g.types.tupleItems(value.ty).len { return neverVal(), BindingRef { 0, 0 }, false, g.fail(m, id, "tuple projection out of range"); }
-        let field_val, error = tupleItem(g, f, value, variants[0].field, id);
+        let field_val, error = cachedTupleItem(g, f, value, variants[0].field, id);
         if error == Error.none {
             let ref_b = localRef(m, n.a);
-            var root_cur = n.a;
-            while m.node(root_cur).tag == core::Tag.project { root_cur = m.node(root_cur).a; }
-            let root_b = localRef(m, root_cur);
-            if !f.exported && root_b != 0 && isUniqueOwned(g, f, root_b) && !squid_check_storage_types::isShared(m.types, m.typeOf(id)) &&
-                isMutableOwnerTag(tagOf(g, field_val.ty)) && !g.types.arrayFrozen(field_val.ty) {
-                recordMutable(g, f, field_val);
-            }
+            recordOwnedField(g, f, m, id, field_val);
             if g.types.isDomain(field_val.ty) {
                 recordDomainMask(g, f, field_val);
             }
@@ -2926,13 +2935,7 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
         let field_val, error = cachedRecordField(g, f, record, position, id);
         if error == Error.none {
             let ref_b = localRef(m, n.a);
-            var root_cur = n.a;
-            while m.node(root_cur).tag == core::Tag.project { root_cur = m.node(root_cur).a; }
-            let root_b = localRef(m, root_cur);
-            if !f.exported && root_b != 0 && isUniqueOwned(g, f, root_b) && !squid_check_storage_types::isShared(m.types, m.typeOf(id)) &&
-                isMutableOwnerTag(tagOf(g, field_val.ty)) && !g.types.arrayFrozen(field_val.ty) {
-                recordMutable(g, f, field_val);
-            }
+            recordOwnedField(g, f, m, id, field_val);
             if g.types.isDomain(field_val.ty) {
                 recordDomainMask(g, f, field_val);
             }

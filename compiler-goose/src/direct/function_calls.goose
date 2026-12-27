@@ -4298,7 +4298,7 @@ fn summarizeOwnerReturn(g: Generator&, target: BindingRef, arity: i64) -> i64 {
 // or the array ordinal in a boxed product. For a selected
 // constructor, other constructors contribute no incoming path.
 recursive fn freshResultWords(g: Generator&, m: const Module&, params: const core::Parameter[:],
-    id: u32, ty: Ty, selected: u32, seen: bool&, scope: u32, budget: i64&, depth: i64) -> u32 {
+    id: u32, ty: Ty, selected: u32, seen: bool&, scope: u32, budget: i64&, depth: i64) -> u64 {
     if id == 0 || depth > 16 || budget <= 0 { return 0; }
     budget -= 1;
     let n = m.node(id);
@@ -4325,7 +4325,7 @@ recursive fn freshResultWords(g: Generator&, m: const Module&, params: const cor
         },
         match_ => {
             for inp in m.matchInputs(id) { if returnsEarlyOrRegion(m, inp, false, budget) { return 0; } }
-            var bits: u32 = 0xffffffff;
+            var bits: u64 = 0xffffffffffffffff;
             for arm in m.matchArms(id) {
                 if arm.guard_ != 0 { return 0; }
                 bits = bits & freshResultWords(g, m, params, arm.body, ty, selected, seen, scope, budget, depth + 1);
@@ -4349,7 +4349,7 @@ recursive fn freshResultWords(g: Generator&, m: const Module&, params: const cor
     if returnsEarlyOrRegion(m, id, false, budget) || squid_check_storage_types::isShared(m.types, m.typeOf(id)) { return 0; }
     if selected != 0xffffffff {
         if n.tag != core::Tag.construct { return 0; }
-        if m.constructor(n.a).tag != selected { return 0xffffffff; }
+        if m.constructor(n.a).tag != selected { return 0xffffffffffffffff; }
         seen = true;
         return freshResultWords(g, m, params, n.b, ty, 0xffffffff, seen, scope, budget, depth + 1);
     }
@@ -4370,7 +4370,7 @@ recursive fn freshResultWords(g: Generator&, m: const Module&, params: const cor
     let boxed, err = g.types.boxed(ty);
     if err != Error.none || ch.len != shape.b { return 0; }
     var off: u32 = 0;
-    var result: u32 = 0;
+    var result: u64 = 0;
     for child, i in ch {
         var pos = i;
         var field_ty: Ty = 0;
@@ -4403,7 +4403,7 @@ recursive fn freshResultWords(g: Generator&, m: const Module&, params: const cor
                 if tagOf(g, prior) == wasmty::Tag.array { off += 1; }
             }
         }
-        if off < 32 && layout.len >= 2 {
+        if off < 64 && layout.len >= 2 {
             let bits = freshResultWords(g, m, params, child, field_ty, 0xffffffff, seen, scope, budget, depth + 1);
             result |= bits << off;
         }
@@ -4414,7 +4414,7 @@ recursive fn freshResultWords(g: Generator&, m: const Module&, params: const cor
 fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, result: Val, selected: u32 = 0xffffffff) {
     if !g.hasUnit(target.unit) || target.binding == 0 || f.exported || f.evidence_context != 0 { return; }
     let holds, herr = g.holdsMemory(result.ty);
-    if herr != Error.none || !holds || mayFork(g, f) { return; }
+    if herr != Error.none || !holds { return; }
     let tm .= g.units[target.unit - 1];
     let body .= tm.body(target.binding);
     if !body || !body.is_function || body.runtime || body.exported || body.lent_result != core::not_borrowed { return; }
@@ -4425,7 +4425,7 @@ fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, r
     let bits = freshResultWords(g, tm, params, body.root, result.ty, selected, seen, 0, budget, 0);
     if bits == 0 || !seen { return; }
     g.recordInlined(target.unit, target.binding);
-    let _ = writableWords(g, f, result, true, bits);
+    let _ = ownerWords(g, f, result, OwnerFact.writable, true, bits);
 }
 fn applyMatchedReturn(g: Generator&, f: Fn&, id: u32, pat: u32, payload: Val) {
     let m .= g.units[f.unit - 1];
@@ -4460,11 +4460,14 @@ fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, res
         return;
     }
     if result.len != 2 || tag != wasmty::Tag.array || g.types.arrayFrozen(result.ty) ||
-        f.exported || mayFork(g, f) || f.evidence_context != 0 { return; }
+        f.exported || f.evidence_context != 0 { return; }
     let which = summarizeOwnerReturn(g, target, direct.len as i64);
     if which == owner_unknown { return; }
     let tm .= g.units[target.unit - 1];
     if which == owner_fresh { recordMutableScoped(g, f, result); return; }
+    // Only the fresh result's writable bit is independent of the
+    // caller's pre-call generation and entry facts.
+    if mayFork(g, f) { return; }
     let arg = g.s.vals[direct.start + which];
     if arg.len != 2 || tagOf(g, arg.ty) != wasmty::Tag.array || g.types.arrayFrozen(arg.ty) { return; }
     let slot = w(g, arg, 0);
@@ -6108,7 +6111,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             let param_core_ty = tm_own.binding(param_bindings[at]).ty;
             if !f.exported && own_body && !own_body.exported && !squid_check_storage_types::isShared(tm_own.types, param_core_ty) && !g.types.arrayFrozen(aval.ty) {
                 if isMutableOwnerTag(tagOf(g, aval.ty)) { recordMutableScoped(g, f, aval); }
-                else if !(g.s.has_rt && mayFork(g, f)) { seedWritableLeaves(g, f, tm_own, param_core_ty, aval); }
+                else { seedWritableLeaves(g, f, tm_own, param_core_ty, aval); }
             }
             if !from_unique_boxed {
                 if own_body && !own_body.exported &&

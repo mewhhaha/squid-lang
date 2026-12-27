@@ -805,6 +805,7 @@ fn emitPackedCreateUninit(g: Generator&, f: Fn&, ty: Ty, count_local: u32, id: u
     let handle, werr = emitPackedWithCapacity(g, f, ty, count_local, true, id);
     if werr != Error.none { return neverVal(), 0, werr; }
     let h_entry = emitPackedSubEntryAddr(g, f, w(g, handle, 0));
+    recordCheckedGrow(f, w(g, handle, 0), w(g, handle, 1), h_entry);
     lget(g, h_entry);
     lget(g, count_local);
     storeI32(g, rt::entry_length);
@@ -1559,14 +1560,7 @@ fn emitPackedReserve(g: Generator&, f: Fn&, container: Val, additional: u32, id:
         if serr != Error.none { return neverVal(), serr; }
         let cur_len, lerr = lengthOf(g, f, container, id);
         if lerr != Error.none { return neverVal(), lerr; }
-        let need = local32(g, f);
-        lget(g, cur_len);
-        lget(g, additional);
-        op(g, OP_i32_add);
-        ltee(g, need);
-        lget(g, cur_len);
-        op(g, OP_i32_lt_u);
-        trap(g, f);
+        let need = checkedLengthSum(g, f, cur_len, additional, peekScalarUpper(f, cur_len), peekScalarUpper(f, additional));
         lget(g, w(g, container, 0));
         lget(g, w(g, container, 1));
         lget(g, need);
@@ -1769,14 +1763,9 @@ fn emitFlatBulkExtend(g: Generator&, f: Fn&, dst: Val, src: Val, elem_ty: Ty, id
     if slerr != Error.none { return neverVal(), slerr; }
     let dst_len, dlerr = lengthOf(g, f, dst, id);
     if dlerr != Error.none { return neverVal(), dlerr; }
-    let next_len = local32(g, f);
-    lget(g, dst_len);
-    lget(g, src_len);
-    op(g, OP_i32_add);
-    ltee(g, next_len);
-    lget(g, dst_len);
-    op(g, OP_i32_lt_u);
-    trap(g, f);
+    let dst_max = storageLengthUpper(g, f, dst, dst_len, step);
+    let src_max = storageLengthUpper(g, f, src, src_len, step);
+    let next_len = checkedLengthSum(g, f, dst_len, src_len, dst_max, src_max);
     let rt = g.runtime_();
     lget(g, w(g, dst, 0));
     lget(g, w(g, dst, 1));
@@ -1787,11 +1776,7 @@ fn emitFlatBulkExtend(g: Generator&, f: Fn&, dst: Val, src: Val, elem_ty: Ty, id
     lget(g, src_len);
     op(g, OP_i32_eqz);
     opIndex(g, OP_br_if, 0);
-    let dst_entry = local32(g, f);
-    lget(g, w(g, dst, 0));
-    lget(g, w(g, dst, 1));
-    callf(g, rt.check);
-    lset(g, dst_entry);
+    let dst_entry = ensureCheckedGrow(g, f, dst);
     let dst_base = local32(g, f);
     lget(g, dst_entry);
     loadI32(g, rt::entry_base);

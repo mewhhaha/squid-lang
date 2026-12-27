@@ -340,6 +340,67 @@ pub func lamps (car: Chassis) -> (stop: Bool): #[F32] =>
   let p = profile car.id
   return #[head_out car, head_up p car.id, tail_out car, rear_height p car.id stop]
 
+// Position of the clear lens face relative to the body. Positive
+// x gives the half-spacing of a pair. A negative x is a single
+// lamp on the right, as on the 601 and the Escort's rally bracket.
+pub func reversing (car: Chassis): Vec3 =>
+  let end = car.length * (-0.5)
+  return case car.id of
+    0 => vec 0.359 0.661 (end - 0.030)
+    1 => vec 0.346 0.604 (end - 0.018)
+    2 => vec 0.521 0.734 (end - 0.021)
+    3 => vec (-0.211) 0.264 (end - 0.045)
+    4 => vec 0.554 0.563 (end - 0.007)
+    _ => vec (-0.425) 0.518 (end - 0.064)
+
+func lens_size (id: U32): (F32, F32) => case id of
+  0 => (0.055,0.017)
+  1 => (0.036,0.084)
+  2 => (0.042,0.052)
+  3 => (0.057,0.030)
+  4 => (0.029,0.031)
+  _ => (0.064,0.033)
+
+// The 601 carries a fog lamp on the other end of the blade. Keep
+// its red plastic dark. Only the clear lens is on the gearbox switch.
+func back_up (out: own Shape) -> (car: Chassis) -> (detail: Bool): Shape =>
+  let origin = reversing car
+  let (w,h) = lens_size car.id
+  let east = car.id == fleet.trabant
+  let ford = car.id == fleet.escort
+  let bracket = east or ford
+  if detail and not bracket:
+    return out
+  let z = vec 0.0 0.0 1.0
+  let clear = stuff 0xbab9af 0.12 0.08 shape.tail 0.0
+  let fog = stuff 0x9c0a04 0.15 0.0 shape.tail 0.54
+  for side in #[-1.0,1.0]:
+    if ford and side > 0.0: continue
+    let at = vec (abs origin.x * side) origin.y origin.z
+    let lens = if east and side > 0.0 then fog else clear
+    if detail:
+      let down = if east then -1.0 else 1.0
+      let foot = at + z * 0.039 + vertical * (down * (if east then 0.053 else 0.048))
+      out := block self foot 0.019 0.019 0.012 gun
+      out := block self (foot + vertical * (down * 0.012)) 0.031 0.005 0.019 steel
+      let lip = at + z * 0.017
+      out := rounded self (lip + z * 0.019) (w+0.011) (h+0.012) 0.027 0.019 trim
+      out := rounded self lip (w+0.010) (h+0.011) 0.009 0.016 (if east then gun else steel)
+      out := rounded self (at + z * 0.010) (w+0.003) (h+0.003) 0.004 0.011 seal
+      out := rounded self (at + z * 0.006) w h 0.006 0.010 lens
+      for sign in #[-1.0,1.0]:
+        let pin = at + vec (sign*(w-0.007)) 0.0 0.0
+        out := rod self pin (pin - z*0.0016) 0.0035 0.0030 10 steel
+        out := rod self (pin - z*0.0016) (pin - z*0.0021) 0.0030 0.0 10 steel
+        out := block self (pin - z*0.0022) 0.0021 0.0004 0.0002 trim
+    else:
+      // In a reflection the rear face is a flat approximation.
+      // Let the clear lens just clear the simpler red lamp.
+      let face = vec at.x at.y (min at.z (car.length * (-0.5) - 0.023))
+      if bracket:
+        out := block self (face + z*0.032) (w+0.011) (h+0.011) 0.024 trim
+      out := block self (face + z*0.004) w h 0.005 lens
+  return out
 // Keep exhaust emitters in the same model space as the steel tips.
 pub func pipes (car: Chassis): U32 => if car.id == fleet.bmw then 2 else 1
 
@@ -388,6 +449,7 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
       out := corner self (wall + vec 0.0 0.0 0.023) inward 0.0 0.0 dark
       out := corner self (pipe + vec 0.0 0.0 0.037) (vec 0.0 0.0 (-1.0)) 0.0 0.0 dark
     out := weave self inside 19 3 false
+  out := back_up self car true
   out := mouldings.tow self car
   return mouldings.bumper out car (-1.0)
 
@@ -575,6 +637,7 @@ pub func silhouette (car: Chassis): Shape =>
   let hatch = car.id == fleet.peugeot
   let mk2 = car.id == fleet.golf
   let aft = vec 0.0 (if trabi then p.tail - 0.134 else rear_height p car.id false) (0.0 - end)
+  out := back_up self car false
   let chrome = car.id == fleet.escort
   let red = stuff 0xff2411 0.12 0.0 shape.tail 1.0
   let warm = stuff 0xffd69a 0.09 0.0 shape.lamp 0.50

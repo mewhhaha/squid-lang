@@ -5,13 +5,15 @@ export const POSE_STRIDE = FRAMES_PER_CAR * 24;
 
 export type V3 = [number, number, number];
 
-// The per-frame uniform block ends with six reflection origins, a
-// fitted plane and three rows of five rival poses for each face.
+// Six reflection origins, a fitted plane and three rows of five rival
+// poses for each face. Two more rows hold the clear reversing lenses.
 const CAPTURED = 436;
 const PLANE = CAPTURED + 6 * 4;
 const AT_CAPTURE = PLANE + 4;
 const RECORD = 3 * 5 * 4;
-export const FRAME_FLOATS = AT_CAPTURE + 6 * RECORD;
+export const REVERSE = AT_CAPTURE + 6 * RECORD;
+export const CLEAR_LENS = REVERSE + 24;
+export const FRAME_FLOATS = CLEAR_LENS + 24;
 
 /** Retain the poses which are actually present in this face of the cube. */
 export function captureFace(frame: Float32Array, side: number, at: V3): void {
@@ -380,35 +382,45 @@ export function beamTile(car: number, side: number): [number, number, number, nu
 export function placeLamps(
   mounts: Float32Array,
   car: number,
-  lens: { front: number; rear: number },
+  lens: { front: number; rear: number; clear: Float32Array },
   lights: Float32Array,
   condition: Float32Array,
+  reverse: Float32Array,
+  clear: Float32Array,
 ): void {
   const k = car * 4,
     row = FOLDS + car * PANEL_WORDS;
   const half = condition[row]!;
   mounts[k] = mounts[k + 1] = lens.front;
   mounts[k + 2] = mounts[k + 3] = lens.rear;
+  clear[k] = clear[k + 1] = reverse[k + 2]!;
+  clear.set(lens.clear, k + 2);
   if (!half) return;
   const support = condition[row + 2]! + condition[row + 3]! + 0.08;
   const span = condition[row + 1]! - support - 0.067;
-  for (let end = 0; end < 4; end += 2) {
+  // The clear lenses follow the same tail deformation as the red
+  // ones. Their spacing, height and reach are independent.
+  for (let pair = 0; pair < 3; pair++) {
+    const end = pair === 0 ? 0 : 2;
     const left = condition[row + 4 + end]!,
       right = condition[row + 5 + end]!;
     if (left + right === 0) continue;
-    const i = k + end;
-    const reach = mounts[i]!;
-    const height = lights[49 + i]!;
+    const at = pair === 2 ? clear : mounts;
+    const lamps = pair === 2 ? reverse : lights;
+    const i = pair === 2 ? k : k + end;
+    const j = pair === 2 ? k : 48 + i;
+    const reach = at[i]!;
+    const height = lamps[j + 1]!;
     const zone = smooth((reach - support) / span);
     const top =
       end === 0
         ? smooth((1.02 - height) / 0.245)
         : Math.max(0, Math.min(1, (0.856 - height) / 0.432));
     const mid = (left + right) * 0.5;
-    const tilt = ((left - right) * 0.5 * lights[48 + i]!) / half;
-    mounts[i] = reach - (mid + tilt) * zone * top;
-    mounts[i + 1] = reach - (mid - tilt) * zone * top;
-    lights[49 + i] = height + 1.24 * mid * zone * top * (1 - zone) * smooth((height - 0.5) / 0.19);
+    const tilt = ((left - right) * 0.5 * Math.abs(lamps[j]!)) / half;
+    at[i] = reach - (mid + tilt) * zone * top;
+    at[i + 1] = reach - (mid - tilt) * zone * top;
+    lamps[j + 1] = height + 1.24 * mid * zone * top * (1 - zone) * smooth((height - 0.5) / 0.19);
   }
 }
 

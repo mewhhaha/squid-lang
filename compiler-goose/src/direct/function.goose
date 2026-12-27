@@ -84,6 +84,8 @@ struct CheckedGrow {
     depth: u32 = 0
 }
 let max_checked_views = 64;
+let max_owner_facts = 128;
+let max_scalar_masks = 128;
 struct CheckedView {
     slot: u32 = 0xffffffff,
     generation: u32 = 0,
@@ -426,7 +428,7 @@ struct Fn {
     const_u64_len: i64 = 0,
     ext_u32_u64: ExtU32U64[16] = [ExtU32U64 {}; 16],
     ext_u32_u64_len: i64 = 0,
-    known_mutable: MutableOwner[64] = [MutableOwner {}; 64],
+    known_mutable: MutableOwner[max_owner_facts] = [MutableOwner {}; max_owner_facts],
     known_mutable_len: i64 = 0,
     invariants: LoopInvariant[8] = [LoopInvariant {}; 8],
     invariants_len: i64 = 0,
@@ -440,7 +442,7 @@ struct Fn {
     checked_range: CheckedRange = CheckedRange {},
     checked_arrays: CheckedArray[64] = [CheckedArray {}; 64],
     checked_arrays_len: i64 = 0,
-    checked_grows: CheckedGrow[64] = [CheckedGrow {}; 64],
+    checked_grows: CheckedGrow[max_owner_facts] = [CheckedGrow {}; max_owner_facts],
     checked_grows_len: i64 = 0,
     checked_views: CheckedView[max_checked_views] = [CheckedView {}; max_checked_views],
     checked_views_len: i64 = 0,
@@ -456,7 +458,7 @@ struct Fn {
     view_mem_len: i64 = 0,
     checked_elems: CheckedElem[8] = [CheckedElem {}; 8],
     checked_elems_len: i64 = 0,
-    checked_field_vals: CheckedFieldVal[64] = [CheckedFieldVal {}; 64],
+    checked_field_vals: CheckedFieldVal[max_owner_facts] = [CheckedFieldVal {}; max_owner_facts],
     checked_field_vals_len: i64 = 0,
     cond_snap: CondSnap = CondSnap {},
     checked_bounds: CheckedBound[64] = [CheckedBound {}; 64],
@@ -465,7 +467,7 @@ struct Fn {
     checked_le_len: i64 = 0,
     checked_ge_const: CheckedGeConst[16] = [CheckedGeConst {}; 16],
     checked_ge_const_len: i64 = 0,
-    checked_masks: CheckedMask[32] = [CheckedMask {}; 32],
+    checked_masks: CheckedMask[max_scalar_masks] = [CheckedMask {}; max_scalar_masks],
     checked_masks_len: i64 = 0,
     checked_adds: CheckedAdd[32] = [CheckedAdd {}; 32],
     checked_adds_len: i64 = 0,
@@ -491,7 +493,7 @@ struct Fn {
     inlined_uncaptured_len: i64 = 0,
     // Transitive depth of cross-function KnownClosure specialization for this body.
     call_spec_depth: u8 = 0,
-    // Uniquely-owned local/own-param array/container bindings eligible for in-place spark reuse.
+    // Binding depth, optionally tagged WRITABLE_ONLY to exclude in-place reuse.
     unique_owned: intmap::Map = intmap::Map {},
     loop_depth: u32 = 0,
     promote_tail_return_depth: u32 = 0,
@@ -970,7 +972,7 @@ fn findExtU32U64(f: const Fn&, u64_local: u32) -> u32, bool {
     return 0, false;
 }
 fn recordCheckedMask(f: Fn&, index: u32, max_local: u32, max_const: u32, has_const: bool) {
-    if f.checked_masks_len >= 32 { return; }
+    if f.checked_masks_len >= max_scalar_masks { return; }
     f.checked_masks[f.checked_masks_len] = CheckedMask { index, max_local, max_const, has_const, f.depth };
     f.checked_masks_len += 1;
 }
@@ -1117,7 +1119,7 @@ fn knownMutable(g: const Generator&, f: const Fn&, owner: Val) -> bool {
     return false;
 }
 fn recordMutableAtDepth(g: const Generator&, f: Fn&, owner: Val, depth: u32) {
-    if !isMutableOwnerTag(tagOf(g, owner.ty)) || g.types.arrayFrozen(owner.ty) || f.known_mutable_len >= 64 || knownMutable(g, f, owner) { return; }
+    if !isMutableOwnerTag(tagOf(g, owner.ty)) || g.types.arrayFrozen(owner.ty) || f.known_mutable_len >= max_owner_facts || knownMutable(g, f, owner) { return; }
     f.known_mutable[f.known_mutable_len] = MutableOwner { w(g, owner, 0), w(g, owner, 1), depth };
     f.known_mutable_len += 1;
 }
@@ -1645,7 +1647,7 @@ fn applyCondSnap(f: Fn&, snap: const CondSnap&) {
             let cur = f.known_mutable[j];
             if cur.slot == e.slot && cur.generation == e.generation { exists = true; break; }
         }
-        if !exists && f.known_mutable_len < 64 {
+        if !exists && f.known_mutable_len < max_owner_facts {
             f.known_mutable[f.known_mutable_len] = MutableOwner { e.slot, e.generation, f.depth };
             f.known_mutable_len += 1;
         }
@@ -1762,7 +1764,7 @@ fn recordCheckedGrow(f: Fn&, slot: u32, generation: u32, entry: u32) {
         // Shadow the outer generation proof only where the new local dominates.
         // Popping the scope restores the lazy proof for sibling paths.
     }
-    if f.checked_grows_len >= 64 { return; }
+    if f.checked_grows_len >= max_owner_facts { return; }
     f.checked_grows[f.checked_grows_len] = CheckedGrow { slot: slot, generation: generation, entry: entry, depth: f.depth };
     f.checked_grows_len += 1;
 }
@@ -2102,7 +2104,7 @@ fn recordCheckedFieldVal(f: Fn&, ptr: u32, offset: u32, val: Val) {
     // A materialized load can shadow a writable-only fact, never overwrite
     // it in place. The load may be in a conditional scope.
     if prior >= 0 && (val.len == 0 || f.checked_field_vals[prior].val.len != 0) { return; }
-    if f.checked_field_vals_len >= 64 { return; }
+    if f.checked_field_vals_len >= max_owner_facts { return; }
     f.checked_field_vals[f.checked_field_vals_len] = CheckedFieldVal { ptr: ptr, offset: offset, val: val, depth: f.depth };
     f.checked_field_vals_len += 1;
 }
@@ -3437,14 +3439,24 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let pre_flag: u32 = if rhsBoxedPreexisting(g, f, m, n.b) { UNIQUE_BOXED_PREEXISTING } else { 0 };
                 intmap::put(g.s.map_pool, f.unique_boxed, n.a, (f.loop_depth + 1) | pre_flag);
             }
-            if isFreshOwnedArrayRhs(g, f, m, n.b, value.ty) {
+            let boxed = ownedBoxCandidate(g, f, value);
+            if isFreshOwnedArrayRhs(g, f, m, n.b, value.ty) || (boxed && freshOwnedBox(g, f, m, n.b)) {
                 intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
-            } else if m.node(n.b).tag == core::Tag.update {
-                let uinfo = m.updateInfo(n.b);
-                let urb = localRef(m, uinfo.root);
-                if urb != 0 && isUniqueOwned(g, f, urb) && !bindingCaptured(g, f, urb) &&
-                    (ownedTotalUses(g, f, urb) == 1 || lastOwnedRead(g, f, urb, uinfo.root)) {
-                    intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
+            } else if boxed || m.node(n.b).tag == core::Tag.update {
+                let read = if m.node(n.b).tag == core::Tag.update { m.updateInfo(n.b).root } else { n.b };
+                // Replacing an array field with a pool handle weakens
+                // ownership even when the record is passed in locals.
+                let tag = tagOf(g, value.ty);
+                let aggregate = tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal;
+                let source = if aggregate { ownedBoxSource(g, f, m, n.b) } else { localRef(m, read) };
+                if source != 0 && hasWritableFieldsAt(g, f, source, f.loop_depth) && !bindingCaptured(g, f, source) {
+                    if isUniqueOwned(g, f, source) && (ownedTotalUses(g, f, source) == 1 || lastOwnedRead(g, f, source, read)) {
+                        intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
+                    } else if boxed {
+                        intmap::put(g.s.map_pool, f.unique_owned, n.a, WRITABLE_ONLY | (f.loop_depth + 1));
+                    }
+                } else if boxed && writableBoxResult(g, f, m, n.b) {
+                    intmap::put(g.s.map_pool, f.unique_owned, n.a, WRITABLE_ONLY | (f.loop_depth + 1));
                 }
             }
         } else if n.c == 0 && value.ty == wasmty::f32_ && isBoundedFiniteF32(g, f, m, n.b) {
@@ -3633,6 +3645,14 @@ fn emitPanicTrap(g: Generator&, f: Fn&, id: u32) {
     i32Const(g, rt::trap_site_offset);
     i32Const(g, trap_id);
     storeI32(g);
+}
+// A prior read can rule out destructive reuse without changing any
+// owner's mutable bit. Only field projections may accept this weaker
+// fact. Uniqueness still requires an exact, unflagged depth match.
+let WRITABLE_ONLY: u32 = 0x80000000;
+fn hasWritableFieldsAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: u32) -> bool {
+    let val, present = intmap::get(g.s.map_pool, f.unique_owned, binding);
+    return present && (val & ~WRITABLE_ONLY) == loop_depth + 1;
 }
 fn isUniqueOwnedAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: u32) -> bool {
     let val, present = intmap::get(g.s.map_pool, f.unique_owned, binding);

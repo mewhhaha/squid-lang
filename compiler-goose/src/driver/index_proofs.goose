@@ -4771,6 +4771,87 @@ fn validatedIndices(units: const Module[:], m: const Module&, definitions: const
     return false;
 }
 
+// A count can be the loop endpoint itself or the size of its allocation.
+// Only correlate the same Boolean binding, never two similar predicates.
+fn selectedCount(units: const Module[:], m: const Module&, definitions: const u32[:],
+    count: u32, selector: u32, yes: bool, facts: const Fact[:]) -> u32 {
+    let node = m.node(origin(m, definitions, count));
+    if node.tag != core::Tag.if_value || node.ty != types::u32_type || local(m, node.a) != selector { return 0; }
+    let part = if yes { node.b } else { node.c };
+    let source = origin(m, definitions, part);
+    if m.node(source).tag == core::Tag.constant { return part; }
+    let measured = lengthTargetNode(units, m, source);
+    if measured == 0 { return if local(m, part) != 0 { part } else { 0 }; }
+    if local(m, measured) == 0 || lastOwnerInvalidation(m, definitions, local(m, measured), facts) >= 0 { return 0; }
+    return part;
+}
+
+fn selectedEnd(units: const Module[:], m: const Module&, definitions: const u32[:],
+    end: u32, selector: u32, yes: bool, facts: const Fact[:]) -> u32 {
+    let bound = origin(m, definitions, end);
+    let owner = lengthOwner(units, m, bound);
+    if owner == 0 { return selectedCount(units, m, definitions, end, selector, yes, facts); }
+    if lastOwnerInvalidation(m, definitions, owner, facts) >= 0 { return 0; }
+    for &f in facts {
+        if f.exact_len_owner == owner && f.exact_len_start == 0 {
+            let size = selectedCount(units, m, definitions, f.exact_len_node, selector, yes, facts);
+            if size != 0 { return size; }
+        }
+    }
+    return 0;
+}
+
+fn selectBranchBounds(units: const Module[:], m: const Module&, definitions: const u32[:],
+    condition: u32, yes: bool, facts: Fact[>..<]&) {
+    let selector = local(m, condition);
+    if selector == 0 { return; }
+    let saved = facts.len;
+    for i in 0..saved {
+        let f = facts[i];
+        if f.loop_end != 0 && f.index != 0 && !f.upper_only {
+            let end = selectedEnd(units, m, definitions, f.loop_end, selector, yes, facts[..saved]);
+            if end != 0 {
+                facts.push(Fact {owner: lengthOwner(units, m, origin(m, definitions, end)),
+                    index: f.index, range_end: local(m, end), loop_end: end, ..});
+            }
+        }
+        if f.exact_len_owner != 0 && f.exact_len_start == 0 {
+            let size = selectedCount(units, m, definitions, f.exact_len_node, selector, yes, facts[..saved]);
+            if size != 0 && lastOwnerInvalidation(m, definitions, f.exact_len_owner, facts[..saved]) < 0 {
+                facts.push(Fact {owner: 0, index: 0, exact_len_owner: f.exact_len_owner, exact_len_node: size, ..});
+            }
+        }
+    }
+}
+
+// Each arm independently proves membership. A gathered ID needs a
+// verified element bound, even if the gather itself is in range.
+fn selectedIndex(units: const Module[:], m: const Module&, definitions: const u32[:],
+    owner: u32, choice: core::Node, facts: const Fact[:]) -> bool {
+    let selector = local(m, choice.a);
+    let binding = local(m, owner);
+    if selector == 0 || binding == 0 { return false; }
+    for side in 0..2 {
+        let value = if side == 0 { choice.b } else { choice.c };
+        let source = elementSource(m, definitions, value, facts);
+        if source != 0 && lastOwnerInvalidation(m, definitions, source, facts) < 0 &&
+            validatedIndices(units, m, definitions, owner, source, 1, facts) { continue; }
+        let slot = local(m, value);
+        if slot == 0 { return false; }
+        var bounded = false;
+        for &f in facts {
+            if f.index != slot || f.loop_end == 0 || f.upper_only { continue; }
+            let end = selectedEnd(units, m, definitions, f.loop_end, selector, side == 0, facts);
+            if end != 0 && hasLeOwnerLen(units, m, definitions, binding, end, facts) {
+                bounded = true;
+                break;
+            }
+        }
+        if !bounded { return false; }
+    }
+    return true;
+}
+
 // Proves non-overflowing `rows * (row_mult * stride) <= cap_expr` when `cap_expr`
 // is a product `ca * cb` with `rows <= ca` and `row_mult * stride <= cb` (or swapped).
 fn mulFitsCapExpr(
@@ -5413,6 +5494,32 @@ fn access(units: const Module[:], m: const Module&, definitions: const u32[:], n
     return elementAccess(units, m, definitions, node, owner, index, facts);
 }
 
+// A guard on a later lane covers earlier lanes only if the addition
+// cannot wrap. Compare the same U32 row binding on both sides.
+fn guardedProductLane(units: const Module[:], m: const Module&, definitions: const u32[:],
+    owner: u32, index: u32, facts: const Fact[:]) -> bool {
+    let base, lane, added = matchAddConst(units, m, definitions, index);
+    let product = if added { base } else { index };
+    let row, stride, known = matchSmallMultiple(units, m, definitions, product);
+    if !known || local(m, row) == 0 { return false; }
+    for &f in facts {
+        if f.owner == 0 || f.upper_only { continue; }
+        let bound = if f.comparison == core::Op.less { f.left }
+            else if f.comparison == core::Op.greater { f.right } else { 0 };
+        if bound == 0 || !keepsLength(m, definitions, owner, f.owner) ||
+            lastOwnerInvalidation(m, definitions, f.owner, facts) >= 0 { continue; }
+        let prefix, last, offset = matchAddConst(units, m, definitions, bound);
+        if !offset || last < lane { continue; }
+        let other, width, ok = matchSmallMultiple(units, m, definitions, prefix);
+        if !ok || stride != width || local(m, other) != local(m, row) { continue; }
+        if last == lane { return true; }
+        var budget: i64 = 64;
+        let range = numberRange(units, m, definitions, row, facts, [], budget);
+        if range.hi <= (0xffffffff - last) / stride { return true; }
+    }
+    return false;
+}
+
 // Learn from a completed, direct element operation only. Its index must
 // have a stable value. A replacement has a new binding even on a store.
 fn completedAccess(units: const Module[:], m: const Module&, definitions: const u32[:],
@@ -5425,14 +5532,55 @@ fn completedAccess(units: const Module[:], m: const Module&, definitions: const 
         index = path[0].index;
     }
     if array == 0 || index == 0 || m.typeOf(index) != types::u32_type { return; }
-    let lane, known = sameConstU32(m, definitions, index);
-    if known && lane < 0xffffffff {
-        facts.push(Fact {owner: 0, index: 0, minimum_owner: array, minimum: lane + 1, ..});
-        return;
+    var budget: i64 = 48;
+    let lane = numberRange(units, m, definitions, index, facts[..], [], budget);
+    if lane.lo == lane.hi && lane.lo < 0xffffffff {
+        facts.push(Fact {owner: 0, index: 0, minimum_owner: array, minimum: (lane.lo as u32) + 1, ..});
+        if local(m, index) == 0 { return; }
     }
     let base, _, added = matchAddConst(units, m, definitions, index);
     if local(m, index) == 0 && (!added || local(m, base) == 0) { return; }
     facts.push(Fact {owner: 0, index: 0, access_owner: array, access_index: index, ..});
+}
+
+// Only descend into eager operands. A known true conjunction or false
+// disjunction also guarantees execution of the right operand. Never
+// follow a reference to its initializer or enter a callback here.
+recursive fn completedReads(units: const Module[:], m: const Module&, definitions: const u32[:],
+    id: u32, facts: Fact[>..<]&, budget: i64&, known: bool = false, truth: bool = false) {
+    if id == 0 || budget <= 0 { return; }
+    budget--;
+    let n = m.node(id);
+    match n.tag {
+        logical => {
+            let both = known && truth == (n.op == core::Op.and_);
+            completedReads(units, m, definitions, n.a, facts, budget, both, truth);
+            if both { completedReads(units, m, definitions, n.b, facts, budget, true, truth); }
+        },
+        scalar, associated, apply => {
+            completedReads(units, m, definitions, n.a, facts, budget);
+            completedReads(units, m, definitions, n.b, facts, budget);
+        },
+        project, if_value => { completedReads(units, m, definitions, n.a, facts, budget); },
+        construct => { completedReads(units, m, definitions, n.b, facts, budget); },
+        call, product, record, array, array_op, storage => {
+            for arg in m.children(id) {
+                if budget <= 0 { break; }
+                completedReads(units, m, definitions, arg, facts, budget);
+            }
+            if (n.tag == core::Tag.array_op || n.tag == core::Tag.storage) && !squid_direct_proven::isProven(m.unit, id) {
+                completedAccess(units, m, definitions, 0, id, facts);
+            }
+        },
+        _ => {},
+    }
+}
+
+fn learnReads(pass: const ProofPass&, m: const Module&, definitions: const u32[:],
+    id: u32, facts: Fact[>..<]&, epoch: u32, known: bool = false, truth: bool = false) {
+    if !pass.opportunistic || pass.end != 0 || pass.epoch != epoch { return; }
+    var budget: i64 = 32;
+    completedReads(pass.units, m, definitions, id, facts, budget, known, truth);
 }
 
 // If x+a < x+b as U32 and a < b, the ordinary gap is exactly b-a.
@@ -5448,6 +5596,28 @@ fn afterAccess(units: const Module[:], m: const Module&, definitions: const u32[
     let length = ownerExactLengthNode(units, m, definitions, owner);
     let last, end, bounded = matchAddConst(units, m, definitions, length);
     return bounded && local(m, last) == local(m, base) && offset < end;
+}
+
+// Two independent allocations can share an immutable size without
+// sharing any contents. Only compare scalar snapshots, not recomputed
+// length expressions that could now refer to a different extent.
+fn accessExtent(units: const Module[:], m: const Module&, definitions: const u32[:],
+    prior: u32, owner: u32, facts: const Fact[:]) -> bool {
+    if lastOwnerInvalidation(m, definitions, prior, facts) >= 0 { return false; }
+    if ownerLenLeFact(units, m, definitions, prior, owner, facts) ||
+        growsOrKeepsLength(units, m, definitions, owner, prior) { return true; }
+    var left: u32 = 0;
+    var right: u32 = 0;
+    for &f in facts {
+        if f.exact_len_start != 0 || f.exact_len_node == 0 ||
+            (f.exact_len_owner != prior && f.exact_len_owner != owner) ||
+            m.typeOf(f.exact_len_node) != types::u32_type { continue; }
+        let size = local(m, f.exact_len_node);
+        if size == 0 { continue; }
+        if f.exact_len_owner == prior { left = size; } else { right = size; }
+        if left == right { return true; }
+    }
+    return false;
 }
 
 fn elementAccess(units: const Module[:], m: const Module&, definitions: const u32[:], node: u32, owner: u32, index: u32, facts: const Fact[:]) -> Failure {
@@ -5466,6 +5636,12 @@ fn elementAccess(units: const Module[:], m: const Module&, definitions: const u3
             provenSpan(units, m, definitions, owner, index, facts[start_fi..]) ||
             (inv_pos < 0 && provenProduct(units, m, definitions, owner, owner_binding, index, facts[start_fi..])) { return Failure {..}; }
         if inv_pos < 0 {
+            let choice = m.node(origin(m, definitions, index));
+            if choice.tag == core::Tag.if_value && choice.ty == types::u32_type &&
+                selectedIndex(units, m, definitions, owner, choice, facts) { return Failure {..}; }
+            if owner_binding != 0 && guardedProductLane(units, m, definitions, owner_binding, index, facts) {
+                return Failure {..};
+            }
             let indices = elementSource(m, definitions, index, facts);
             if validatedIndices(units, m, definitions, owner, indices, 1, facts) { return Failure {..}; }
             if provenViewSpan(units, m, definitions, owner, index, facts[start_fi..]) { return Failure {..}; }
@@ -5476,8 +5652,7 @@ fn elementAccess(units: const Module[:], m: const Module&, definitions: const u3
             if owner_binding != 0 {
                 for &f in facts {
                     if f.access_owner != 0 && afterAccess(units, m, definitions, owner, index, f.access_index) &&
-                        (keepsLength(m, definitions, owner_binding, f.access_owner) ||
-                         growsOrKeepsLength(units, m, definitions, owner_binding, f.access_owner)) { return Failure {..}; }
+                        accessExtent(units, m, definitions, f.access_owner, owner_binding, facts) { return Failure {..}; }
                     if f.comparison != core::Op.equal { continue; }
                     // (x+1) mod 2^32 == length excludes wrap iff length > 0.
                     var sum: u32 = 0;
@@ -11536,12 +11711,15 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
     let m .= graph.m;
     let entry_saved = facts.len;
     for id in statements {
+        let epoch = pass.epoch;
         let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, id), facts, depth+1);
         if failure.node != 0 { facts.resize(entry_saved, Fact {0, 0, ..}); return failure; }
         let n = m.node(id);
         if ordered && n.tag == core::Tag.bind && definitions[n.a] == n.b {
             let bn = m.node(n.b);
-            if pass.opportunistic && pass.end == 0 && !squid_direct_proven::isProven(m.unit, n.b) {
+            if bn.tag != core::Tag.update {
+                learnReads(pass, m, definitions, n.b, facts, epoch);
+            } else if pass.opportunistic && pass.end == 0 && pass.epoch == epoch && !squid_direct_proven::isProven(m.unit, n.b) {
                 completedAccess(units, m, definitions, n.a, n.b, facts);
             }
             let additional = reservedCount(units, m, n.b);
@@ -11643,6 +11821,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
         // Independent batch items may execute in parallel. Only subsequent
         // statements in a sequential suite can rely on normal return.
         if ordered && n.tag == core::Tag.call {
+            learnReads(pass, m, definitions, id, facts, epoch);
             var added: Fact[16] = [Fact {0, 0, ..}; 16];
             var count: i64 = 0;
             collectValidationFacts(units, m, definitions, id, Outcome.normal, added[..], count, 0);
@@ -11689,6 +11868,7 @@ recursive fn visitSuite(pass: ProofPass&, units: const Module[:], graph: const G
         if n.tag != core::Tag.if_stmt { continue; }
         let then_leaves = leavesSuite(m, n.b);
         let else_leaves = leavesSuite(m, n.c);
+        if ordered { learnReads(pass, m, definitions, n.a, facts, epoch, then_leaves != else_leaves, else_leaves); }
         var added: Fact[16] = [Fact {0, 0, ..}; 16];
         var count: i64 = 0;
         if then_leaves != else_leaves {
@@ -11764,6 +11944,7 @@ fn inlineAccessesProven(units: const Module[:], m: const Module&, definitions: c
 recursive fn visitLogical(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], id: u32, facts: Fact[>..<]&, depth: u32) -> Failure {
     let m .= graph.m;
     let n = m.node(id);
+    let epoch = pass.epoch;
     let lhs_fail = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.a), facts, depth + 1);
     if lhs_fail.node != 0 { return lhs_fail; }
     var added: Fact[16] = [Fact {0, 0, ..}; 16];
@@ -11771,6 +11952,7 @@ recursive fn visitLogical(pass: ProofPass&, units: const Module[:], graph: const
     collectGuardFacts(units, m, definitions, n.a, n.op == core::Op.and_, added[..], count);
     collectImpliedFacts(units, m, definitions, n.a, n.op == core::Op.and_, facts[..], added[..], count);
     let saved = facts.len;
+    learnReads(pass, m, definitions, n.a, facts, epoch, true, n.op == core::Op.and_);
     addEvidence(pass, m, definitions, facts, added[..count]);
     let res = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.b), facts, depth + 1);
     keepInvalidations(facts, saved);
@@ -11829,6 +12011,7 @@ fn joinCollectionLengths(pass: const ProofPass&, units: const Module[:], m: cons
 recursive fn visitBranches(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], id: u32, facts: Fact[>..<]&, depth: u32) -> Failure {
     let m .= graph.m;
     let n = m.node(id);
+    let epoch = pass.epoch;
     let condition = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, n.a), facts, depth + 1);
     if condition.node != 0 { return condition; }
     let mark = pass.changes.len;
@@ -11848,6 +12031,8 @@ recursive fn visitBranches(pass: ProofPass&, units: const Module[:], graph: cons
             }
         }
         let saved = facts.len;
+        learnReads(pass, m, definitions, n.a, facts, epoch, true, branch == 0);
+        selectBranchBounds(units, m, definitions, n.a, branch == 0, facts);
         addEvidence(pass, m, definitions, facts, added[..count]);
         let failure = visit(pass, units, graph, definitions, graph.vertex(squid_check_frozen_core_validation::Kind.node, target), facts, depth + 1);
         finishBranch(facts, saved, pass.changes);
@@ -11871,6 +12056,25 @@ recursive fn visitMatch(pass: ProofPass&, units: const Module[:], graph: const G
         var added: Fact[16] = [Fact {0, 0, ..}; 16];
         var count: i64 = 0;
         let rows = m.armRows(arm);
+        // All alternatives share the guard and body. A wildcard or a
+        // nonliteral alternative contributes no minimum for this input.
+        for inp, pi in inputs {
+            if rows.len == 0 || count == added.len || m.typeOf(inp) != types::u32_type { continue; }
+            let owner = lengthTargetNode(units, m, inp);
+            if owner == 0 { continue; }
+            var minimum: u32 = 0xffffffff;
+            for row in rows {
+                let patterns = m.rowPatterns(row);
+                if pi >= patterns.len { minimum = 0; break; }
+                let pat = m.pattern(patterns[pi]);
+                if pat.tag != core::PatternTag.constant || pat.ty != types::u32_type || pat.c != 0 {
+                    minimum = 0;
+                    break;
+                }
+                minimum = min(minimum, pat.a);
+            }
+            addMinimum(m, definitions, owner, minimum, added[..], count);
+        }
         if rows.len == 1 {
             let pats = m.rowPatterns(rows[0]);
             if pats.len == inputs.len {
@@ -11919,6 +12123,7 @@ recursive fn visitLoop(pass: ProofPass&, units: const Module[:], graph: const Gr
     if loop_.kind == core::LoopKind.range && !staleLength(pass, m, definitions, facts[..], loop_.end) {
         pushRangeLoopFacts(units, m, definitions, id, facts);
         pairedCursorGuard(units, m, definitions, id, facts);
+        searchMidpoint(units, m, definitions, id, facts);
     } else if loop_.kind == core::LoopKind.array && loop_.pattern != 0 {
         let pattern = m.pattern(loop_.pattern);
         let source = local(m, loop_.first);
@@ -12294,14 +12499,32 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
 }
 
 recursive fn visitEdges(pass: ProofPass&, units: const Module[:], graph: const Graph&, definitions: const u32[:], vertex: i64, facts: Fact[>..<]&, depth: u32) -> Failure {
+    // Arguments are eager, left to right. Keep their evidence local to
+    // this expression. The enclosing statement handles fallthrough.
+    let saved = facts.len;
+    var eager: i64 = 0;
+    if pass.opportunistic && pass.end == 0 {
+        let parent = graph.item(vertex);
+        if parent.kind == Kind.node {
+            let n = graph.m.node(parent.id as u32);
+            match n.tag {
+                scalar, associated, apply => { if n.b != 0 { eager = 2; } },
+                call, product, record, array, array_op, storage => { eager = graph.m.children(parent.id as u32).len; },
+                _ => {},
+            }
+        }
+    }
     var slot: i64 = 0;
     while true {
         let child = graph.edge(vertex, slot);
         if !child.present { break; }
+        let epoch = pass.epoch;
         let failure = visit(pass, units, graph, definitions, child.value, facts, depth + 1);
         if failure.node != 0 { return failure; }
         slot++;
+        if slot < eager { learnReads(pass, graph.m, definitions, graph.item(child.value).id as u32, facts, epoch); }
     }
+    if eager > 1 { keepInvalidations(facts, saved); }
     return Failure {..};
 }
 

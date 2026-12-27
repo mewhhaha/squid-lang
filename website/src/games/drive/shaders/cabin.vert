@@ -16,7 +16,7 @@ uniform vec4 gaze;
 uniform vec3 motion;
 uniform float breath;
 uniform vec4 grips;
-uniform vec4 gears; // previous gear, next gear, seconds since change, reach
+uniform vec4 gears; // previous and next gate (R is zero), throw fraction, reach
 uniform bool columnShift;
 uniform vec2 cluster; // seat side, limiter rpm
 uniform bool steering;
@@ -34,7 +34,7 @@ void main() {
   vec3 n = face.xyz;
   if (steering) {
     mat2 turn = rotation(handwheel);
-    vec2 lever = travel(gears.xyz,columnShift);
+    vec2 lever = travel(gears.xyz,columnShift,cluster.x);
     vec3 hub = vec3(236.0,-12.0,lever.x);
     if (trait.z == 18u) {
       if (columnShift) {

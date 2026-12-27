@@ -34,6 +34,8 @@ layout(std140) uniform Frame {
   vec4 captured[6]; // world origin when each reflection face was drawn
   vec4 probe_plane; // road normal, height of the probe above the road
   vec4 capture_cars[90]; // per face, five rival centres, headings and up vectors
+  vec4 reversing[6];  // signed spacing, height, original reach, reversing filament output
+  vec4 clear_lens[6]; // current L/R reach and the lens half-width and height
 };
 
 const float PI = 3.14159265;
@@ -354,6 +356,17 @@ float tail_reach(int i) {
   return 0.5*(mounts[i].z+mounts[i].w);
 }
 
+// Position of a reversing bulb in car space. A lone lamp sits
+// on the right, with a negative signed spacing in the frame.
+vec3 clear_source(int i, int j) {
+  float side = abs(reversing[i].x);
+  return vec3(j == 0 ? side : -side, reversing[i].y, -clear_lens[i][j]);
+}
+vec3 reverse_colour(float flux) {
+  // A dimming tungsten filament loses blue light faster than red.
+  return mix(vec3(1.0,0.31,0.078),vec3(1.0,0.66,0.37),sqrt(sqrt(flux)));
+}
+
 vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
   // Light the suspended water from either side. Brake filaments put a
   // faint red pool into the wake immediately behind the rear wheels.
@@ -381,6 +394,16 @@ vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
     } else if (along < -tail_reach(i)+0.48) {
       float back = max(0.0,-along-tail_reach(i));
       light += vec3(1.0,0.039,0.018) * (0.058+0.32*cars[i].w)/(0.37 + back*back + side*side + high*high);
+      float flux = reversing[i].w;
+      if (flux > 0.0001 && d2 < 64.0) {
+        float white = 0.0;
+        for (int j=0;j<2;j++) {
+          if (j==0 && reversing[i].x<0.0) continue;
+          vec3 to = clear_source(i,j)-vec3(side,high,along);
+          white += smoothstep(0.0,0.25,to.z)/(0.4+dot(to,to));
+        }
+        light += reverse_colour(flux) * (0.32*flux*white);
+      }
     }
   }
   return light;
@@ -444,12 +467,18 @@ Reach reach_for(float t, bool columnShift) {
 
 // First and third are down on the 601. The outer pair draws the
 // selector out of the dash. Cross the gate with the grip in neutral.
-vec2 gate(float g, bool columnShift) {
-  if (columnShift) return vec2((g > 2.5 ? 41.0 : 91.0), mod(g,2.0) > 0.5 ? 0.09 : 1.33);
+// R sits beyond first on the column. The T50 uses the rear slot
+// across from fifth. Our other floor boxes use a left-hand lockout.
+vec2 gate(float g, bool columnShift, float seat) {
+  if (g < 0.5) {
+    if (columnShift) return vec2(96.0,0.09);
+    return seat > 0.0 ? vec2(39.0,-38.0) : vec2(-64.0,42.0);
+  }
+  if (columnShift) return vec2((g > 2.5 ? 41.0 : 72.0), mod(g,2.0) > 0.5 ? 0.09 : 1.33);
   return vec2((floor((g-1.0)*0.5)-1.0)*39.0,mod(g,2.0) > 0.5 ? 42.0 : -38.0);
 }
-vec2 travel(vec3 gears, bool columnShift) {
-  vec2 a = gate(gears.x,columnShift), b = gate(gears.y,columnShift);
+vec2 travel(vec3 gears, bool columnShift, float seat) {
+  vec2 a = gate(gears.x,columnShift,seat), b = gate(gears.y,columnShift,seat);
   // rack.operate advances only after the hand closes on the selector.
   // An in-line shift crosses neutral in one stroke. For a lane
   // change, round off the two corners as the grip passes neutral.

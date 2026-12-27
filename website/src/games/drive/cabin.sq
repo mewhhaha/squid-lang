@@ -175,10 +175,12 @@ pub func panel (_: Unit): Shape =>
     let tip = p + vec 0.0 (if i == 1 then -11.0 else 11.0) (-33.0)
     out := rod self p tip 4.8 4.1 12 metal
     out := rod self tip (tip - vec 0.0 0.0 1.0) 4.1 0.0 12 metal
+  // Keep the switch row below the casing (its bottom is -319).
+  // mount_panel folds this row in two on the column-shift car.
   for i in 0u32..6u32:
     let x = -468.0 + 44.0 * U32.to_f32 i
-    out := casing self (vec x (-332.0) 644.0) 18.0 20.0 4.0 40.0 plastic
-    out := block self (vec x (-322.0) 643.0) 7.0 1.4 1.0 (if i == 0 then orange else alloy)
+    out := casing self (vec x (-341.0) 644.0) 18.0 20.0 4.0 40.0 plastic
+    out := block self (vec x (-331.0) 643.0) 7.0 1.4 1.0 (if i == 0 then orange else alloy)
   return out
 
 pub func wheel (_: Unit): Shape =>

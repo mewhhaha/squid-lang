@@ -404,7 +404,21 @@ for (const grade of [-0.28, 0.12]) {
     const panels = new Float32Array(CONDITION_WORDS);
     panels.set([0.8, 2.1, 1.2, 0.28, 0.08, 0.02, 0, 0.064], FOLDS + i * PANEL_WORDS);
     lighting.set([0.5, 0.64], 50 + 4 * i);
-    placeLamps(mounts, i, { front: 2.1, rear: 2.1 }, lighting, panels);
+    const reverse = new Float32Array(24);
+    const clear = new Float32Array(24);
+    const radius = new Float32Array([0.048, 0.031]);
+    reverse.set([-0.5, 0.64, 2.1, 1], 4 * i);
+    placeLamps(
+      mounts,
+      i,
+      { front: 2.1, rear: 2.1, clear: radius },
+      lighting,
+      panels,
+      reverse,
+      clear,
+    );
+    const backup = [2.094, 2.074, ...radius];
+    for (let k = 0; k < 4; k++) assert(Math.abs(clear[4 * i + k] - backup[k]) < 1e-6);
     const expected = [2.0275, 2.0725, 2.094, 2.074];
     for (let k = 0; k < 4; k++) assert(Math.abs(mounts[4 * i + k] - expected[k]) < 1e-6);
     lens = beamView(lighting, i, eye, mounts);
@@ -585,9 +599,15 @@ function lensFaces(points, indices) {
   for (let i = 0; i < indices.length; i += 3) {
     const type = traits[8 * indices[i] + 7] >>> 16,
       kind = type & 255;
-    if (kind !== 21 && !(kind === 11 && type >>> 8 > 178)) continue;
+    const clear = kind === 11 && type >>> 8 === 0;
+    if (!clear && kind !== 21 && !(kind === 11 && type >>> 8 > 178)) continue;
     const project = (n) => [points[8 * n], points[8 * n + 1]];
-    lit.push([kind, project(indices[i]), project(indices[i + 1]), project(indices[i + 2])]);
+    lit.push([
+      clear ? -11 : kind,
+      project(indices[i]),
+      project(indices[i + 1]),
+      project(indices[i + 2]),
+    ]);
   }
   return (lamp, x, y) => {
     const side = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
@@ -1639,6 +1659,26 @@ for (let batch = 0; batch < 64; batch++) {
         const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
+        if (name === 270) {
+          // The 601 folds the switch row into two banks. A triangle
+          // crossing that break would stretch across the new bracket.
+          const switchAt = (index) => {
+            const x = points[index * 8],
+              y = points[index * 8 + 1];
+            if (x >= -202 || y >= -320) return -1;
+            const key = Math.floor(0.5 + (x + 468) / 44);
+            assert(key >= 0 && key < 6 && Math.abs(x + 468 - key * 44) <= 18.001);
+            return key;
+          };
+          const switches = new Set();
+          for (let t = 0; t < indices.length; t += 3) {
+            const key = switchAt(indices[t]);
+            assert.equal(switchAt(indices[t + 1]), key);
+            assert.equal(switchAt(indices[t + 2]), key);
+            if (key >= 0) switches.add(key);
+          }
+          assert.equal(switches.size, 6);
+        }
         const car = words[i + 2] - 272;
         const raw = words.subarray(i + 4, i + 4 + vertices * 8);
         const packed = elements(name, raw, indices);
@@ -1687,9 +1727,22 @@ for (let batch = 0; batch < 64; batch++) {
           lenses.set(car, lensFaces(points, indices));
           // Physical half-extents in mm, including the pair of BMW
           // headlights on one side and excluding Peugeot's fog lamps.
-          const { radii, front, rear } = lensBounds(
+          const { radii, clear, front, rear } = lensBounds(
             new Uint32Array(points.buffer, points.byteOffset, points.length),
           );
+          const spans = [
+            [55, 17],
+            [36, 84],
+            [54, 52],
+            [57, 30],
+            [29, 31],
+            [64, 33],
+          ];
+          for (let axis = 0; axis < 2; axis++)
+            assert(
+              Math.abs(clear[axis] * 1000 - spans[car][axis]) < 1.1,
+              "reverse lens extent " + car,
+            );
           const surfaces = [
             [1971, 2128],
             [2201, 2179],
@@ -2395,13 +2448,18 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   if (cues[13] === 0) assert.equal(cues[17], 0);
   if (cues[13] === 1 && cues[17] > 0.35 && Math.abs(cues[18]) > 0.25)
     cheering.add(Math.sign(cues[18]));
-  // The drivetrain can accept the next command as the hand completes
-  // a throw. The only possible lag is a grip on the moving selector.
-  if (condition[25] !== cues[0]) {
+  // Reverse is selected mechanically. The target gate changes before
+  // the switch closes. Forward shifts can queue during a throw.
+  if (condition[25] === 0 || (condition[24] === 0 && condition[26] < 1)) {
+    const reverse =
+      (condition[25] === 0 && condition[26] >= Math.fround(0.91)) ||
+      (condition[24] === 0 && condition[26] < Math.fround(0.17));
+    assert.equal(cues[0] === 0, reverse);
+  } else if (condition[25] !== cues[0]) {
     assert(condition[26] > 0 && condition[27] === 1 && condition[PEDALS] === 0);
   }
   for (let k = 24; k < 48; k += 4) {
-    for (let j = 0; j < 2; j++) assert(condition[k + j] >= 1 && condition[k + j] <= 5);
+    for (let j = 0; j < 2; j++) assert(condition[k + j] >= 0 && condition[k + j] <= 5);
     for (let j = 2; j < 4; j++) assert(condition[k + j] >= 0 && condition[k + j] <= 1);
   }
   assert(cues[16] === 0 || cues[16] === 1);
@@ -2409,7 +2467,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   if (head[28] === 0) assert.equal(cues[14], 0);
   assert(Number.isInteger(cues[9]) && cues[9] >= -1 && cues[9] <= 18);
   if (cues[9] > 0) instructions.push(cues[9]);
-  assert(cues[0] >= 1 && cues[0] <= 5);
+  assert(Number.isInteger(cues[0]) && cues[0] >= 0 && cues[0] <= 5);
   shifted ||= cues[0] > 1 && cues[1] > 0;
   if (head[28] !== 0) assert(water);
   if (head[28] === 0 && water) {
@@ -2505,7 +2563,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(models.length, 6 * POSE_STRIDE);
   assert(models.every(Number.isFinite));
-  assert.equal(lights.length, 96);
+  assert.equal(lights.length, 120);
   assert(lights.every(Number.isFinite));
   const choice = cues[10];
   assert.deepEqual(closePanels, new Set(head[28] === -1 ? [270, 540 + choice] : []));
@@ -2671,15 +2729,27 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
     assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.616, 0.574, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
-    assert(braking === 1 || braking === 0);
-    const lampHeights = [0.665, 0.604, 0.621, 0.557, 0.612, braking ? 0.632 : 0.706];
+    assert(braking >= 0 && braking <= 1);
+    const [backup, height, reach, flux] = lights.subarray(96 + 4 * car, 100 + 4 * car);
+    assert.equal(backup < 0, id === 3 || id === 5);
+    assert(Math.abs(height - [0.661, 0.604, 0.734, 0.264, 0.563, 0.518][id]) < 1e-4);
+    assert(
+      Math.abs(reach - 0.5 * lengths[id] - [0.03, 0.018, 0.021, 0.045, 0.007, 0.064][id]) < 1e-4,
+    );
+    assert(flux >= 0 && flux <= 1);
+    const lampHeights = [0.665, 0.604, 0.621, 0.557, 0.612, braking > 0.14 ? 0.632 : 0.706];
     assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
-    const key = 2 * id + braking;
+    const key = 2 * id + Number(braking > 0.14);
     if (!checkedLamps.has(key)) {
       const covers = lenses.get(id);
       for (const side of [-1, 1]) {
         assert(covers(21, side * lampsOut, lampsUp), "headlight outside lens " + id);
         assert(covers(11, side * tailOut, tailUp), "tail light outside lens " + id);
+        assert.equal(
+          covers(-11, side * Math.abs(backup), height),
+          side < 0 || backup > 0,
+          "back-up lens " + id,
+        );
       }
       checkedLamps.add(key);
     }
@@ -2694,7 +2764,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [shaft, pair, input, torque, reverse, cup] = controls.subarray(73);
     assert(shaft >= 0 && pair >= 0 && pair <= 7800 && input >= 0 && input <= 7800);
     assert(Math.abs(torque) < 1.3501);
-    assert(reverse === 0 || reverse === 1);
+    assert.equal(reverse, Number(cues[0] === 0));
     assert.equal(cup, cues[30]);
     const front = choice === 2 || choice === 4 || choice === 5;
     if (front) assert.equal(input, 0);
@@ -2991,13 +3061,35 @@ assert.deepEqual([...pullBrake, ...transfer].map((v) => v.cable).filter(Boolean)
 {
   const follower = new Levers();
   const link = new Float32Array(CONDITION_WORDS);
-  for (const gear of [3, 5, 2, 1]) {
+  for (const gear of [3, 5, 2, 1, 0]) {
     link.set([gear - (gear > 1 ? 1 : -1), gear, 1, 1], 24);
     link.set([1, gear % 2], PEDALS);
     for (const jump of [true, false, false]) {
       follower.read(link, PEDALS, jump);
       assert(!follower.lift && !follower.gate && !follower.brake);
     }
+  }
+  // A shift out of R starts at gate zero. That slot is a live
+  // sample for the selector click and the cable, even at rest.
+  for (const [from, to] of [
+    [0, 1],
+    [1, 0],
+  ]) {
+    link.fill(0);
+    link.set([from, from, 1, 1], 24);
+    follower.read(link, PEDALS, true);
+    link.set([from, to, 0.3, 1], 24);
+    follower.read(link, PEDALS, false);
+    assert(follower.lift && !follower.gate);
+    follower.read(link, PEDALS, false);
+    assert(!follower.lift && !follower.gate);
+    link[26] = 0.94;
+    follower.read(link, PEDALS, false);
+    assert.equal(follower.gate, Math.sign(to - from));
+    link[PEDALS + 1] = 1;
+    follower.read(link, PEDALS, false);
+    assert.equal(follower.brake, 1);
+    assert(!follower.lift && !follower.gate);
   }
 }
 assert(frame(0, 128).manual);
@@ -3040,7 +3132,13 @@ for (let i = 0; i < 40; i++) late();
 assert(Math.abs(late().tailHeight - 0.706) < 0.0001);
 // The mechanical handbrake does not trip the pedal switch.
 assert(Math.abs(frame(16).tailHeight - 0.706) < 0.0001);
+// Cold tungsten takes several displayed frames to outshine the
+// running lamp. The lower bulb stays bright briefly after release.
+assert(Math.abs(frame(8).tailHeight - 0.706) < 0.0001);
+for (let i = 0; i < 5; i++) frame(8);
 assert(Math.abs(frame(8).tailHeight - 0.632) < 0.0001);
+assert(Math.abs(frame(4).tailHeight - 0.632) < 0.0001);
+for (let i = 0; i < 4; i++) frame(4);
 assert(Math.abs(frame(4).tailHeight - 0.706) < 0.0001);
 // Work through the column gate, then coast in fourth. The freewheel
 // lets the crank and the flow indicator drop back to idle together.
@@ -3138,7 +3236,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       const lesson = cues[36];
       assert.equal(cues.length, 63);
       assert.equal(poses.length, POSE_STRIDE * (lesson || descent ? 1 : duel ? 2 : 6));
-      assert.equal(bulbs.length, 96);
+      assert.equal(bulbs.length, 120);
       assert.equal(material.length, CONDITION_WORDS);
       assert.deepEqual(boards, lesson ? [578 + lesson] : descent && cues[13] !== 0 ? [582] : []);
       assert.equal(bulbs[2], poses[11]);
@@ -3162,6 +3260,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       if (lesson || duel || descent) {
         for (let i = duel ? 2 : 1; i < 6; i++) {
           assert(bulbs[4 * i + 1] < -8000);
+          assert.deepEqual([...bulbs.subarray(96 + i * 4, 100 + i * 4)], [0, 0, 0, 0]);
           assert.equal(material[SIGHT + 4 * i + 3], 0);
           assert.deepEqual([...bulbs.subarray(72 + i * 4, 76 + i * 4)], [0, 1, 0, 0]);
         }
@@ -3194,6 +3293,14 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         pedals: titles.includes("THROTTLEBRAKEHANDBRAKECLUTCH"),
         clutch: material[SHOES],
         rpm: f[30],
+        brakeLight: bulbs[3],
+        reversingLight: bulbs[99],
+        brakePedal: f[35],
+        selected: cues[0],
+        gateFrom: material[24],
+        gateTo: material[25],
+        gateTravel: material[26],
+        handExtension: material[27],
         cup: cues[30],
         car: cues[10],
         duel,
@@ -3413,6 +3520,51 @@ function checkSchool() {
   }
   assert(schoolFrame(4).clutch > 0);
   assert.equal(schoolFrame(4).clutch, 0);
+  // One continuous press stops the car, then selects reverse. The
+  // red and white filaments follow the two switches independently.
+  for (let tick = 0; tick < 114; tick++) {
+    const stop = schoolFrame(8, tick ? 0 : 128);
+    if (tick === 2) {
+      assert(stop.brakeLight > 0.4 && stop.brakeLight < 0.6);
+      assert.equal(stop.reversingLight, 0);
+      assert.equal(stop.brakePedal, 1);
+    }
+    if (tick === 113) {
+      assert(stop.reversingLight > 0.99);
+      assert.equal(stop.brakeLight, 0);
+      assert.equal(stop.brakePedal, 0);
+    }
+  }
+  // Lifting in reverse leaves the lever seated and the white lamps
+  // on. The gas key brakes, then takes the lever back to first.
+  for (let i = 0; i < 6; i++) {
+    const coastingBack = schoolFrame();
+    assert.equal(coastingBack.gateTo, 0);
+    assert.equal(coastingBack.gateTravel, 1);
+    assert.equal(coastingBack.selected, 0);
+    assert.equal(coastingBack.reversingLight, 1);
+    assert.equal(coastingBack.brakeLight, 0);
+  }
+  let overlap = false,
+    movingGate = false,
+    decay = false;
+  for (let i = 0; i < 56; i++) {
+    const restart = schoolFrame(4);
+    if (restart.brakeLight > 0.5 && restart.reversingLight > 0.9) overlap = true;
+    if (restart.gateFrom === 0 && restart.gateTravel > 0 && restart.gateTravel < 1) {
+      assert.equal(restart.handExtension, 1);
+      assert.equal(restart.clutch, 1);
+      movingGate = true;
+    }
+    if (restart.selected === 1 && restart.reversingLight > 0 && restart.reversingLight < 1)
+      decay = true;
+  }
+  assert(overlap && movingGate && decay);
+  const ahead = schoolFrame(4);
+  assert.equal(ahead.reversingLight, 0);
+  assert.equal(ahead.selected, 1);
+  assert.equal(ahead.gateTo, 1);
+  assert.equal(ahead.gateTravel, 1);
   // Slide across the gap without releasing the other thumb. Check the
   // neutral zone and both limits at the same rolling start.
   let previous = -1;

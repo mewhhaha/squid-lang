@@ -33,7 +33,8 @@ uniform sampler2D signs;
 uniform sampler2D tree_tint;
 uniform sampler2D tree_face;
 uniform sampler2D chart;
-uniform vec4 coat;   // the car's colour; w: how hard it brakes
+uniform vec4 coat;   // the car's colour and stop filament output
+uniform float reverse_flux;
 uniform mat4 model;
 uniform vec4 sweep; // two blade angles, sweep fraction, course progress
 uniform vec4 scuffs[6]; // start, end, height, paint removed
@@ -85,7 +86,7 @@ void helmet_light(inout Skin s,bool visor) {
   float spread = max(s.rough*s.rough,0.44*length(fwidth(d)));
   float side = badge.w == 86.0 ? -1.0 : 1.0;
   vec4 pick;
-  if (visor && driver >= 2 && dial_ray(p,d,side,spread,tach,pick)) {
+  if (visor && driver >= 2 && dial_ray(p,d,side,spread,tach,badge.w==6.0,pick)) {
     // The shift lights are brighter than the displays. Give them
     // the full range and scale the LCDs by their emitted power.
     vec3 lcd = pick.w < 0.0 ? sqrt(pick.rgb)
@@ -1238,6 +1239,11 @@ void main() {
       s.tint *= (0.51-0.18*min(1.0,v)) * ribs * rim;
       s.rough = 0.18;
       s.stuff = 0.22;
+      if (extra < 0.05 && reverse_flux > 0.0001) {
+        float lamp = (1.43+4.4*exp(-2.39*v)+6.65*exp(-17.0*v))*rim*ribs;
+        s.glow = s.tint*from_above(s.n) + reverse_colour(reverse_flux)*(reverse_flux*lamp);
+        s.stuff = 4.0;
+      }
     }
   }
   else if (kind == 12u) registration(s);

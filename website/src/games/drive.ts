@@ -30,6 +30,8 @@ import {
   probePlane,
   captureFace,
   FRAME_FLOATS,
+  REVERSE,
+  CLEAR_LENS,
   FOOTPRINT_WORDS,
   glassView,
   paneArea,
@@ -487,6 +489,8 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(FRAME_FLOATS);
   #mounts = this.#blockData.subarray(412, 436);
+  #reverse = this.#blockData.subarray(REVERSE, CLEAR_LENS);
+  #clearLens = this.#blockData.subarray(CLEAR_LENS, FRAME_FLOATS);
   #models = new Float32Array();
   #best = new Float32Array(GHOST_DATA + FRAMES_PER_CAR * 12);
   #reference?: Target;
@@ -517,7 +521,7 @@ class Painter {
   #mirrorDone = 0;
   #shadowFrames: WebGLFramebuffer[] = [];
   #shadowCentres: V3[] = [];
-  #lastLighting = new Float32Array(48);
+  #lastLighting = new Float32Array(72);
   #lastSkyTime = -1;
   #glow = new Float32Array(36);
   #gbuffer: Target | undefined;
@@ -1201,7 +1205,9 @@ class Painter {
   }
 
   lights(words: Uint32Array): void {
-    this.#blockData.set(new Float32Array(words.buffer, words.byteOffset, words.length), 172);
+    const lamps = new Float32Array(words.buffer, words.byteOffset, words.length);
+    this.#blockData.set(lamps.subarray(0, 96), 172);
+    this.#reverse.set(lamps.subarray(96, 120));
   }
 
   dashboard(cues: Float32Array): void {
@@ -1245,12 +1251,13 @@ class Painter {
     this.#draws = [];
     const fleet = this.#blockData.subarray(172, 268);
     this.#mounts.fill(0);
+    this.#clearLens.fill(0);
     for (let i = 0; i + 7 < words.length; i += 8) {
       const lens = this.#lenses.get(words[i + 1]!);
       if (lens) {
         const car = words[i + 3]! / FRAMES_PER_CAR;
         this.#lightSize.set(lens.radii, 4 * car);
-        placeLamps(this.#mounts, car, lens, fleet, this.#condition);
+        placeLamps(this.#mounts, car, lens, fleet, this.#condition, this.#reverse, this.#clearLens);
       }
       this.#draws.push({
         program: words[i] ?? 0,
@@ -1753,6 +1760,8 @@ class Painter {
           // Wheels, glazing, interior displays and occupants are independent.
           const shell =
             (draw.mesh >= 272 && draw.mesh < 278) || (draw.mesh >= 290 && draw.mesh < 296);
+          if (shell && moving)
+            gl.uniform1f(program.at("reverse_flux"), this.#reverse[car * 4 + 3]!);
           if (bit === SEEN) {
             const count = shell ? this.#marks[car]! : 0;
             gl.uniform1i(program.at("mark_count"), count);
@@ -2371,10 +2380,14 @@ class Painter {
     const lamps = this.#blockData.subarray(172, 220);
     const breeze = time - this.#lastSkyTime >= 0.12;
     const refresh =
-      cut || breeze || lamps.some((x, i) => Math.abs(x - (this.#lastLighting[i] ?? 0)) > 0.001);
+      cut ||
+      breeze ||
+      lamps.some((x, i) => Math.abs(x - this.#lastLighting[i]!) > 0.001) ||
+      this.#reverse.some((x, i) => Math.abs(x - this.#lastLighting[48 + i]!) > 0.001);
     if (refresh) {
       this.#lastSkyTime = time;
       this.#lastLighting.set(lamps);
+      this.#lastLighting.set(this.#reverse, 48);
     }
     const redraw: boolean[] = [];
     const suns = RINGS.map((radius, ring) => {
@@ -2661,7 +2674,7 @@ class Painter {
     gl.useProgram(bulbs.program);
     gl.bindVertexArray(this.#empty);
     gl.blendFunc(gl.ONE, gl.ONE);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, (this.#models.length / POSE_STRIDE) * 4);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, (this.#models.length / POSE_STRIDE) * 6);
     gl.disable(gl.BLEND);
 
     if (photo) {

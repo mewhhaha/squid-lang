@@ -9,8 +9,18 @@ bool mount_panel(inout vec3 p, inout vec3 n, bool columnShift) {
     return false;
   }
   if (p.x < -202.0) {
-    p.xz = trip_pivot + rotation(trip_tilt) * (p.xz - trip_pivot);
-    n.xz = rotation(trip_tilt) * n.xz;
+    // The column shift needs room through neutral and past first.
+    // The 601 mounts a compact trip computer higher on its bracket
+    // and puts the six switches in two rows on the passenger side.
+    if (columnShift && p.y < -320.0) {
+      float key = round((p.x+468.0)/44.0);
+      p.x += 6.0-132.0*floor(key/3.0);
+      p.y -= 44.0*floor(key/3.0);
+    }
+    mat2 aim = rotation(trip_tilt(columnShift));
+    p.xz = trip_pivot + aim * (p.xz - trip_pivot);
+    n.xz = aim * n.xz;
+    if (columnShift) p = small_trip + (p-trip_centre)*small_scale;
   }
   p.yz = panel_pivot + rotation(panel_tilt) * (p.yz - panel_pivot);
   n.yz = rotation(panel_tilt) * n.yz;
@@ -186,6 +196,12 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
   reach.spread = max(reach.spread,0.41*feed);
   vec2 raised = grip.xy + vec2(side*8.0,2.91)*reach.spread*reach.spread;
   vec3 contact = vec3(mix(wind*raised,target.xy,take),target.z*reach.forward-reach.lift-6.0*feed);
+  // A low steering grip brings the little finger behind the rim as
+  // the palm comes free. Leave space before reaching for the column.
+  if (columnShift) {
+    float low = smoothstep(0.70,0.90,-side*hold.angle);
+    contact.z -= 10.0*low*smoothstep(0.14,0.30,extension)*(1.0-smoothstep(0.31,0.55,extension));
+  }
   // Come round the back of the upright post. A downshift on release
   // goes directly to the other lever, clearing the tops of both grips.
   contact.z += handle.z*brake*smoothstep(0.10,0.46,extension)*(1.0-reach.forward);
@@ -198,6 +214,9 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
   if (take > 0.0) {
     // Give the thumb room past the upright brake on the way down.
     float clearPost = columnShift ? 0.0 : 90.0*smoothstep(0.52,0.87,take)*(1.0-brake);
+    // The left-hand lockout brings the returning thumb closer to
+    // the brake handle. Swing a little wider as it passes the top.
+    clearPost += 4.7*max(0.0,-39.0-lever.x)*(1.0-brake);
     contact.x += side*(288.0+clearPost)*take*(1.0-take);
     // From a low hold, arc over the knob on the way to second or fourth.
     contact.yz += vec2(210.0,-96.0)*take*(1.0-take)*(columnShift ? brake : 1.0);
