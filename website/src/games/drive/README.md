@@ -917,6 +917,21 @@ two slopes sampled across an 8 cm patch give the surface normal. The normal
 restitution factors are 0.20 for earth and 0.41 for flint. Friction limits
 the loss of tangential speed on a glancing strike.
 
+The cars load one per batch. [deflect.sq](deflect.sq) builds a bounding
+volume hierarchy over that car's full shell and glazing triangles.
+The dashboard, occupants, rolling wheels, moving flaps and wipers stay
+out of this rigid mesh. It uses the undeformed panels. The damage to
+the rendered body does not alter this collision surface.
+
+Each airborne chip, lump of soil and large water drop sweeps a sphere
+along a short segment in the moving car's frame. The first face, edge
+or corner it reaches supplies the contact normal. Drops and clods
+break up on contact. A stone can bounce, using the velocity of the
+hit point including rotation of the car. The solver spends the rest
+of the step on the reflected trajectory and tests again. A stone with
+too little energy to climb one radius, or with four contacts in the
+same step, settles out of the active spray.
+
 Smaller waves come from raindrops. The impact point changes with every
 drop. The crests fade when the projected width of a pixel is too large
 to resolve them. In flight, [larger drops](shaders/puff.frag) reflect and
@@ -1053,10 +1068,11 @@ it before sampling the forest. The angle to the light and shadows from
 the trees determine the glint. Both falling and rebounding drops spread
 their light across the [camera exposure](shaders/rainfall.glsl).
 
-[spray.sq](spray.sq) intersects the paths of airborne clods, stones and water
-with the moving, tilted windscreen of the selected car. Impacts scatter
-beads from that point and pan the sound across the cabin. Dirt slows the
-beads until fresh rain dilutes them or the blades carry them away.
+[spray.sq](spray.sq) places the impact at its current position on the
+tilted windscreen. Only a hit from outside can throw rain or soil onto
+the glass. Wider mist clouds can overlap just part of the window. The
+sound pans across the cabin. Dirt slows the beads until fresh rain
+dilutes them or the blades carry them away.
 
 [sound.sq](sound.sq) synthesises the engine firing pulses, transmission, road
 noise and all five rival engines in stereo. [mixer.ts](mixer.ts) blends this with

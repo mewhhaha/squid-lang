@@ -13,6 +13,8 @@ import * as school from "./school"
 import * as rack from "./rack"
 import * as wiper from "./wiper"
 import * as rain from "./rain"
+import * as deflect from "./deflect"
+import * as shape from "./shape"
 import * as spray from "./spray"
 import * as sound from "./sound"
 import * as replay from "./replay"
@@ -1095,7 +1097,9 @@ func check_gravel (): Unit ! { test.Test } =>
   use test.holds "solid chips" (close.length >= 24 and air.length > 0)
   use test.eq "draw each grain once" total (air.length + close.length)
   wake := spray.advance self road 0.003
+  wake := spray.flight self road #[] #[] 0.003
   wake := spray.advance self road 0.004
+  wake := spray.flight self road #[] #[] 0.004
   (wake,_,let moved) := spray.describe self foot 600.0
   use test.eq "same set in motion" close.length moved.length
   for k in 0..moved.length / 12:
@@ -2454,3 +2458,83 @@ func check_camber (): Unit ! { test.Test } =>
   return ()
 
 io test_camber (): test.Report => test.run check_camber
+
+func check_deflection (): Unit ! { test.Test } =>
+  let bare = shape.blank ()
+  let metal = shape.stuff 0x92908f 0.3 0.87 shape.paint 1.0
+  let panel = (func (mesh: own shape.Shape) -> (z: F32): shape.Shape =>
+    return shape.quad mesh (vec (-0.7) 0.3 z) (vec 0.7 0.3 z) (vec 0.7 1.2 z) (vec (-0.7) 1.2 z) metal)
+  let shell = panel (shape.blank ()) 0.0
+  // Put the first surface last in the hierarchy. Miss several
+  // subtrees, then return the nearest intersection.
+  for i in 0u32..9u32:
+    shell := panel self (0.0 - 0.1*U32.to_f32 i)
+  shell := panel self 0.5
+  let hull = deflect.index shell 0 0 shell.corners.length bare
+  let front = vec 0.0 0.75 1.5
+  let rear = vec 0.0 0.75 (-1.5)
+  let r = 0.05
+  let square = deflect.trace hull front rear r
+  use test.eq "paint" shape.paint square.material
+  use test.near "sphere centre stops short" 0.000002 (0.95/3.0) square.time
+  use test.near "front face" 0.000002 1.0 square.normal.z
+  let behind = deflect.trace hull rear front r
+  use test.near "other side" 0.000002 (0.65/3.0) behind.time
+  use test.near "two sided" 0.000002 (-1.0) behind.normal.z
+  let edge = deflect.trace hull (vec 0.73 0.65 1.5) (vec 0.73 0.65 (-1.5)) r
+  use test.near "edge capsule" 0.000002 (0.96/3.0) edge.time
+  use test.near "grazing normal" 0.00002 0.6 edge.normal.x
+  let corner = deflect.trace hull (vec 0.72 1.22 1.5) (vec 0.72 1.22 (-1.5)) r
+  use test.near "corner sphere" 0.000002 ((1.0-sqrt 0.0017)/3.0) corner.time
+  use test.near "corner x" 0.00002 0.4 corner.normal.x
+  use test.near "corner y" 0.00002 0.4 corner.normal.y
+  let miss = deflect.trace hull (vec 0.74 1.24 1.5) (vec 0.74 1.24 (-1.5)) r
+  use test.holds "miss despite box overlap" (miss.time > 1.0)
+  let away = deflect.trace hull (vec 0.3 0.65 0.55) front r
+  use test.holds "separating chip" (away.time > 1.0)
+  let side = deflect.trace hull (vec (-1.3) 0.65 0.53) (vec 0.0 0.65 0.53) r
+  use test.near "parallel graze" 0.00001 (0.56/1.3) side.time
+  // Seven metres of travel, but less than one millimetre of overlap.
+  let small = deflect.trace hull (vec 0.702 0.65 7.0) (vec 0.702 0.65 0.0) 0.00236
+  use test.near "tiny stone on a long throw" 0.000002 ((6.5-sqrt (0.00236*0.00236-0.002*0.002))/7.0) small.time
+  let origin = #[1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0, 0.0,0.0,0.0]
+  let pose = (func (z: F32): #[F32] => #[1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0, 0.0,0.0,z])
+  let hulls = #[hull]
+  // A stationary stone in front of an advancing panel. The duration
+  // may span only the end of the original motion, as at emission.
+  let actors = #[deflect.moving 4 0 0 origin (pose 1.0)]
+  let place = vec 0.3 0.64 1.3
+  for portion in #[1.0,0.5]:
+    let impact = deflect.sweep hulls actors place place r (0.04*portion) 0.04
+    use test.eq "right car" 4u32 impact.index
+    use test.near "time of contact" 0.00001 (1.0-0.25/portion) impact.step
+    use test.near "carrying surface" 0.00001 25.0 impact.velocity.z
+    use test.near "chip imprint" 0.00001 0.5 impact.point.z
+    use test.near "convection to current pose" 0.00001 1.5 impact.here.z
+  let reset = #[deflect.moving 0 0 0 origin (pose 8.0)]
+  let warp = deflect.sweep hulls reset place place r 0.04 0.04
+  use test.holds "recovery skips sweep" (warp.step > 1.0)
+  let (s,c) = sin_cos 0.11
+  let yaw = #[c,0.0,0.0-s, 0.0,1.0,0.0, s,0.0,c, 0.0,0.0,0.0]
+  let turning = #[deflect.moving 0 0 0 origin yaw]
+  let probe = vec (-0.44) 0.64 0.575
+  let twist = deflect.sweep hulls turning probe probe r 0.04 0.04
+  use test.holds "moving edge intercepts" (twist.step > 0.1 and twist.step < 0.9 and twist.velocity.z > 0.8)
+  use test.near "turned panel" 0.00001 0.5 twist.point.z
+  use test.near "normal at impact" 0.00001 1.0 twist.outward.length
+  // Shoot a stone through the centre of each actual windscreen.
+  for id in 0u32..fleet.count:
+    let car = fleet.spec id
+    let (a,b) = body.front_glass car
+    let (mesh,panel_start,count,last) = body.car car
+    let glazing = body.windows car
+    let actual = deflect.index mesh panel_start count last glazing
+    let n = (vec 0.0 (a.z-b.z) (b.y-a.y)).normalized
+    let centre = vec 0.0 ((a.y+b.y)*0.5) ((a.z+b.z)*0.5)
+    let hit = deflect.trace actual (centre+n*0.35) (centre-n*0.35) 0.014
+    use test.eq "front pane" deflect.screen hit.material
+    use test.near "raked glass" 0.00001 1.0 (n.dot hit.normal)
+    use test.near "front surface" 0.00001 0.48 hit.time
+  return ()
+
+io test_deflection (): test.Report => test.run check_deflection

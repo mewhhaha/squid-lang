@@ -530,7 +530,10 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
     out := rod self over bend 0.024 0.024 9 gun
     out := rod self bend (vec 0.139 0.163 axle) 0.024 0.024 9 gun
   return out
-pub func car (car: Chassis): (Shape, U32, U32) =>
+
+// Return the dashboard range and the first crew index as well.
+// The collision mesh leaves out these two interior sections.
+pub func car (car: Chassis): (Shape, U32, U32, U32) =>
   let p = profile car.id
   let out = shape.blank ()
   out := floor_pan self car false
@@ -547,7 +550,8 @@ pub func car (car: Chassis): (Shape, U32, U32) =>
   out := block self (vec 0.0 (p.tail - 0.103) (p.hatch_z + 0.164)) half 0.079 0.203 trim
   out := rear self car p
   out := front self car p
-  return (crew.build out car, start, count)
+  let last = out.corners.length
+  return (crew.build out car, start, count, last)
 
 // Low-cost closed shell for distant cars, depth and reflections. Keep
 // its exact profile, lights and tyre placement. The viewer never sees

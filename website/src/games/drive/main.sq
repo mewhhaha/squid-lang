@@ -39,6 +39,7 @@ import * as suit from "./suit"
 import * as bucket from "./bucket"
 import * as footwell from "./footwell"
 import * as timing from "./timing"
+import * as deflect from "./deflect"
 import * as wake from "./spray"
 import * as sound from "./sound"
 import * as trackside from "./trackside"
@@ -153,7 +154,7 @@ type State is data = $State {
   flock: #[U32],
   cars: #[motion.Car],
   poses: #[F32],
-  wake: wake.Wake,
+  hulls: #[deflect.Hull], wake: wake.Wake,
   pressure: #[F32],
   skids: #[Skid],
   skid_next: U32,
@@ -193,7 +194,7 @@ func begin (seed: U32): State =>
     loaded: 0,
     road,
     hills: $land.Land { heights: #[], shade: #[], far: #[] },
-    firs: #[], tree_bounds: #[], timber: #[], flock: #[], cars: #[], poses: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
+    firs: #[], tree_bounds: #[], timber: #[], flock: #[], cars: #[], poses: #[], hulls: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
     skid_next: 0, skids_moved: false,
     sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (), exposure: $Whole,
     trial: school.off, medals: Array.create (fleet.count * school.count) school.blank,
@@ -246,7 +247,8 @@ func send_herd (out: own #[U32]) -> (name: U32) -> (stand: #[F32]): #[U32] =>
     out := self.push (F32.to_bits value)
   return out
 
-const steps_to_load: U32 = 36
+const scenery_steps: U32 = 36
+const steps_to_load: U32 = scenery_steps + fleet.count
 
 func load (state: own State): (State, #[U32]) =>
   let out: #[U32] = #[]
@@ -278,17 +280,6 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self (tuft + 3) (plants.litter ())
     out := send_shape self (tuft + 4) (land.rock ())
     out := send_shape self (tuft + 5) (land.chip ())
-    for i in 0..fleet.count:
-      let type_of_car = fleet.spec i
-      let (built, start, count) = body.car type_of_car
-      out := send_shape self (shell + i) built
-      out := parcel self the_dash #[shell + i, start, count]
-      out := send_shape self (wheel_mesh + i) (wheels.wheel type_of_car)
-      out := send_shape self (small_rim + i) (wheels.rolling type_of_car)
-      out := send_shape self (glass + i) (body.windows type_of_car)
-      out := send_shape self (relief + i) (body.silhouette type_of_car)
-      out := send_shape self (brake_mesh + 2 * i) (wheels.hardware i true)
-      out := send_shape self (brake_mesh + 2 * i + 1) (wheels.hardware i false)
     out := send_shape self lake (land.pond ())
     out := send_shape self stands (trackside.all state.road state.hills)
     out := parcel self the_work_lights (numbers (trackside.work_lights state.road state.hills))
@@ -308,6 +299,22 @@ func load (state: own State): (State, #[U32]) =>
       out := send_shape self (clocks + i) (cabin.cluster i)
       out := send_shape self (hub + i) (cabin.centre i)
       out := send_shape self (571 + i) (mirrors.cabin i)
+  else if n >= scenery_steps:
+    // Give each car and its collision hierarchy a separate loading
+    // frame to keep the largest geometry transfers off the same tick.
+    let i = n - scenery_steps
+    let type_of_car = fleet.spec i
+    let (built, start, count, last) = body.car type_of_car
+    let windows = body.windows type_of_car
+    state.hulls := self.push (deflect.index built start count last windows)
+    out := send_shape self (shell + i) built
+    out := parcel self the_dash #[shell + i, start, count]
+    out := send_shape self (wheel_mesh + i) (wheels.wheel type_of_car)
+    out := send_shape self (small_rim + i) (wheels.rolling type_of_car)
+    out := send_shape self (glass + i) windows
+    out := send_shape self (relief + i) (body.silhouette type_of_car)
+    out := send_shape self (brake_mesh + 2 * i) (wheels.hardware i true)
+    out := send_shape self (brake_mesh + 2 * i + 1) (wheels.hardware i false)
   else if n == 7:
     state.firs := land.trees state.road state.hills
     state.tree_bounds := grove.group state.firs
@@ -1600,6 +1607,12 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
     let me = state.cars[0]
     let spray = (me.a.water + me.b.water + me.c.water + me.d.water) * 0.25
     let steady = before.length == state.poses.length and state.since > visible.dt
+    let panels: #[deflect.Moving] = #[]
+    if steady and visible.dt >= 0.0001 and (told.pressed & key_reset) == 0:
+      for i in 0..state.cars.length:
+        let id = state.cars[i].chassis.id
+        panels := self.push (deflect.moving i id (i * frames_per_car * 12) before state.poses)
+    state.wake := wake.flight self state.road state.hulls panels visible.dt
     let seat = fleet.seat me.chassis.id
     let fall = rain.intensity (rain.cover me.x me.z state.time)
     let (low, high) = body.front_glass me.chassis
