@@ -6219,6 +6219,7 @@ fn poolInits(g: Generator&, m: const Module&, pools: const u32[:]) -> u32, Error
     releaseEntry(g);
     op(g, OP_end);
     finish(g, function, f);
+    g.module.functions[function - g.module.imports.len].prepares = true;
     return function, Error.none;
 }
 
@@ -6229,6 +6230,8 @@ fn startFunction(g: Generator&, m: const Module&, inits: const u32[:]) -> u32 {
     for init_function in inits { callf(g, init_function); }
     op(g, OP_end);
     finish(g, function, f);
+    // The function that makes the array constants can end up in this one.
+    g.module.functions[function - g.module.imports.len].prepares = true;
     return function;
 }
 

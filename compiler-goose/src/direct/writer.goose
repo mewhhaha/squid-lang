@@ -299,8 +299,9 @@ let EXPORT_global: ExportKind = 3;
 struct Export { name: Range, kind: ExportKind = 0, index: u32 = 0 }
 // A defined function: its signature and complete encoded body (locals + code).
 // A `separate` function is never put into its callers (`@[noinline]`, `@[cold]`).
-// One that `is_constant` returns a constant, and only makes it at the first call.
-struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_constant: bool = false }
+// One that `is_constant` returns a constant, and only makes it at the first call. One that `prepares` makes such constants
+// before the program runs, in memory that stays. All its calls matter.
+struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_constant: bool = false, prepares: bool = false }
 struct Custom { name: Range, payload: Range }
 struct DataSegment { mem_offset: u32 = 0, start: u32 = 0, len: u32 = 0 }
 // A function's name for the standard `name` section.

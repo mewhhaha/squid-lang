@@ -348,7 +348,7 @@ fn findPure(module: const wasm::Module&, p: Pass&) {
         var known = Known {};
         // To prepare a constant only matters to those who read it.
         if module.functions[index].is_constant { known.is_pure = true; known.acts = false; }
-        else if module.functions[index].body.len != 0 && read(module, p, index) {
+        else if module.functions[index].body.len != 0 && !module.functions[index].prepares && read(module, p, index) {
             known.acts = false;
             known.first_called = p.called.len;
             for step in p.steps {
@@ -691,7 +691,7 @@ fn narrow(module: wasm::Module&, p: Pass&, index: i64, needed: u64) -> bool {
     for i in 0..p.steps.len {
         let step = p.steps[i];
         var acts = step.acts;
-        if step.opcode == wasm::OP_call { acts = step.operand < module.imports.len || !p.known[step.operand - module.imports.len].is_pure; }
+        if step.opcode == wasm::OP_call { acts = module.functions[index].prepares || step.operand < module.imports.len || !p.known[step.operand - module.imports.len].is_pure; }
         p.acting.push(p.acting[i] + (if acts { 1 } else { 0 }));
         if step.opcode == wasm::OP_loop { p.loops.push(Loop { at: i, set: p.loops.len * p.words }); }
         if step.depth > deepest { deepest = step.depth; }
