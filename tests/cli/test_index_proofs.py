@@ -2952,3 +2952,133 @@ io run (k: U32): U32 => row #[3,4,5] k
         wrapped = source.replace("0x5555_5554", "0x5555_5555")
         self.compile(wrapped, runtime=True)
         cli("run", self.module, "run", "1431655765", status=3)
+
+    def test_wave14_field_projection_alias_and_self_decrement(self):
+        source = """type Grid is data = $Grid { costs: #[U32] }
+
+func probe (g: Grid) -> (start: U32): U32 =>
+  let n = g.costs.length
+  let weights = g.costs
+  let acc: U32 = 0
+  if start < n and weights[start] > 0:
+    acc := weights[start]
+  let count = start
+  for 0..n:
+    if count == 0 or count > n:
+      break
+    count := self - 1
+    acc := self + weights[count]
+  return acc
+
+io run (s: U32): U32 => probe ($Grid { costs: #[3u32, 5, 7] }) s
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1"), "8")
+        self.assertEqual(cli("run", self.module, "run", "9"), "0")
+        for old, new in [
+            ("start < n", "start <= n"),
+            ("count == 0 or count > n", "count > n"),
+            ("count == 0 or count > n", "count == 0"),
+            ("let weights = g.costs", "let weights = #[1u32]"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave14_wildcard_range_min_and_neq_upper_carry(self):
+        source = """func merge_two_runs (keys: #[U32]) -> (limit: U32): U32 =>
+  let n = keys.length
+  let split = n
+  for i in 1..n:
+    if keys[i - 1] > keys[i]:
+      if split != n:
+        return 0
+      split := i
+  let acc: U32 = 0
+  for 0..(min n limit):
+    acc := self + keys[0]
+  if split == n:
+    return acc
+  let left = 0
+  let right = split
+  for i in 0..n:
+    if right == n or (left < split and keys[left] <= keys[right]):
+      acc := self + keys[left]
+      left := self + 1
+    else:
+      acc := self + keys[right]
+      right := self + 1
+  return acc
+
+io run (lim: U32): U32 =>
+  let xs = if lim == 2 then #[4u32, 9, 2, 5] else Array.create lim 3u32
+  return merge_two_runs xs lim
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "2"), "28")
+        self.assertEqual(cli("run", self.module, "run", "0"), "0")
+        for old, new in [
+            ("min n limit", "max n limit"),
+            ("keys[0]", "keys[1]"),
+            ("right == n or", "false or"),
+            ("right := self + 1", "right := self + 2"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave14_bitmask_append_resize_and_replace_into(self):
+        source = """const zero_16: #[16; U32] = #[0u32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+const zero_8: #[8; U32] = #[0u32, 0, 0, 0, 0, 0, 0, 0]
+
+func extend_zero (count: U32) -> (dst: own #[U32]): #[U32] =>
+  for 0..(count >> 4):
+    dst := @storage.extend self zero_16
+  let rem = count & 15
+  if (rem & 8) != 0:
+    dst := @storage.extend self zero_8
+  for 0..(rem & 7):
+    dst := self.push 0u32
+  return dst
+
+func resize_zero (target: U32) -> (dst: own #[U32]): #[U32] =>
+  let cur = dst.length
+  if cur < target:
+    let extra = target - cur
+    dst := self.reserve extra
+    dst := extend_zero extra self
+  if cur > target:
+    dst := self.truncate target
+  return dst
+
+func replace_into (dst: own #[U32]) -> (src: &[U32]): #[U32] =>
+  dst := self.truncate 0
+  dst := self.extend_view src
+  return dst
+
+func work (n: U32) -> (src: &[U32]): U32 =>
+  let a: #[U32] = #[1u32, 2, 3]
+  a := resize_zero n self
+  let total: U32 = 0
+  for i in 0..n:
+    a[i] := i + 1u32
+    total := self + a[i]
+  let b: #[U32] = #[9u32]
+  b := replace_into self src
+  for i in 0..src.length:
+    total := self + b[i]
+  return total
+
+io run (n: U32): U32 =>
+  let s = #[4u32, 6, 8]
+  return work n (&s[..])
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "0"), "18")
+        self.assertEqual(cli("run", self.module, "run", "25"), "343")
+        for old, new in [
+            ("rem & 7", "rem & 6"),
+            ("count >> 4", "count >> 3"),
+            ("  if cur > target:\n    dst := self.truncate target\n", ""),
+            ("  dst := self.truncate 0\n", ""),
+        ]:
+            with self.subTest(change=old.strip()):
+                self.compile(source.replace(old, new), rejection="index_proof_required")

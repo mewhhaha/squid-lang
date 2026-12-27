@@ -7588,16 +7588,24 @@ fn prepareCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: V
 
 // Make room for `trip` more elements, which are then all pushed.
 fn collectInto(g: Generator&, f: Fn&, slot: u32, gen: u32, trip: u32, size: u32, fresh: bool = false) {
+    let cg = findCheckedGrow(f, slot, gen);
     lget(g, trip);
     let nonempty = open(g, f, OP_if_);
     let entry = local32(g, f);
     let length = local32(g, f);
     let base = local32(g, f);
-    lget(g, slot); lget(g, gen); callf(g, g.runtime_().check); ltee(g, entry);
-    loadI32(g, rt::entry_length); lset(g, length);
+    if cg >= 0 {
+        lget(g, checkedEntry(g, f, cg));
+        ltee(g, entry);
+    } else {
+        lget(g, slot); lget(g, gen); callf(g, g.runtime_().check); ltee(g, entry);
+    }
     if fresh {
+        op(g, OP_drop);
+        i32Const(g, 0); lset(g, length);
         fillFreshArray(g, f, entry, trip, size);
     } else {
+        loadI32(g, rt::entry_length); lset(g, length);
         // Include previous yields. Reject wraparound before reserve checks the
         // element and byte limits and establishes mutability.
         lget(g, trip); i32Const(g, rt::max_elements); op(g, OP_i32_gt_u); trap(g, f);
@@ -7608,7 +7616,25 @@ fn collectInto(g: Generator&, f: Fn&, slot: u32, gen: u32, trip: u32, size: u32,
     lget(g, entry); loadI32(g, rt::entry_base); lset(g, base);
     popCheckedArraysAt(f, nonempty);
     close(g, f);
-    invalidateCheckedContainers(f);
+    if fresh {
+        // A freshly allocated collection cannot alias any live array, view, or boxed field.
+        invalidateCheckedSlot(f, slot, gen, true);
+    } else {
+        let keep_borrows = !f.exported && !(g.s.has_rt && mayFork(g, f)) && g.s.handle_cells_len == f.handle_cells_base &&
+            f.handler_state.len == 0 && f.evidence_context == 0;
+        invalidateCheckedArrayState(f, true, keep_borrows);
+        if keep_borrows && f.checked_views_len != 0 {
+            var vout: i64 = 0;
+            for vi in 0..f.checked_views_len {
+                let ve = f.checked_views[vi];
+                if !(ve.slot == slot && ve.generation == gen) {
+                    f.checked_views[vout] = ve;
+                    vout += 1;
+                }
+            }
+            f.checked_views_len = vout;
+        }
+    }
     f.append_slot = slot;
     f.append_generation = gen;
     f.append_entry = entry;

@@ -4096,3 +4096,65 @@ io run (n: U32): U32 =>
         self.compile(source.replace("let text = (page xs).line.text", "let saved = page xs\n  let text = saved.line.text")
                      .replace("text.length * 10", "saved.line.history.length * 10"), "own_argument")
         self.compile(source.replace("text: @copy xs", "text: xs"), "result_not_owned")
+
+    def test_wave14_open_record_borrowed_field_and_shell_own_soundness(self):
+        # Writing a borrowed array into an open `own` record field must fail
+        # `result_not_owned` just like the concrete record version.
+        borrowed_field = """type Box is data = $Box { x: U32, xs: #[4; U32] }
+const pool: #[4; U32] = #[10u32, 20u32, 30u32, 40u32]
+
+@[noinline]
+func sneaky (own b) -> (p: #[4; U32]) =>
+  b.xs := p
+  return b
+
+io run (x: U32): U32 =>
+  let b = $Box { x: 0u32, xs: #[1u32, 2u32, 3u32, 4u32] }
+  let c = sneaky b pool
+  return c.xs[0] + x
+"""
+        self.compile(borrowed_field, "result_not_owned")
+
+        # Replacing an open `own` field with an `own` array or plain scalar stays accepted.
+        owned_field = """type Box is data = $Box { x: U32, xs: #[4; U32] }
+
+@[noinline]
+func replace_owned (own b) -> (own p: #[4; U32]) =>
+  b.xs := p
+  return b
+
+@[noinline]
+func set_scalar (own b) -> (v: U32) =>
+  b.x := v
+  return b
+
+io run (n: U32): U32 =>
+  let b = $Box { x: 1u32, xs: #[1u32, 2u32, 3u32, 4u32] }
+  b := replace_owned self #[n, 2u32, 3u32, 4u32]
+  b := set_scalar self (n + 5u32)
+  return b.xs[0] + b.x
+"""
+        self.compile(owned_field)
+        self.assertEqual(cli("run", self.module, "run", "7"), "19")
+
+        # An open-record `own` function must not receive `shell_own_mask` and
+        # accept a borrowed record returned from a polymorphic reader.
+        shell_bypass = """type Box is data = $Box { xs: #[4; U32] }
+const pool: #[4; U32] = #[10u32, 20u32, 30u32, 40u32]
+
+@[noinline]
+func pick_second (own b) -> p => return p
+
+@[noinline]
+func mutator (own r) -> (v: U32) =>
+  r.xs[0] := v
+  return r
+
+io run (x: U32): U32 =>
+  let b = $Box { xs: #[1u32, 2u32, 3u32, 4u32] }
+  let bad = $Box { xs: pool }
+  let c = pick_second b bad
+  let d = mutator c x
+  return d.xs[0] + bad.xs[0]
+"""
+        self.compile(shell_bypass, "own_argument")

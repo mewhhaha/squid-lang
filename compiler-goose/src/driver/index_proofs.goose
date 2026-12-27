@@ -553,6 +553,8 @@ fn priorLengthPath(units: const Module[:], m: const Module&, definitions: const 
                 }
             }
             return prior;
+        } else if tag == core::Tag.project && m.projectionVariants(m.node(src).b).len != 0 {
+            return extractOwnerPath(m, definitions, src);
         } else {
             return unknown;
         }
@@ -1406,6 +1408,18 @@ fn proven(m: const Module&, definitions: const u32[:], owner: u32, index: u32, f
                     bi--;
                     let bound = facts[bi];
                     if bound.index == current.range_end && keepsLength(m, definitions, owner, bound.owner) { return true; }
+                }
+            }
+        }
+        if current.index == index && current.upper_only && keepsLength(m, definitions, owner, current.owner) &&
+            current.loop_end != 0 {
+            let end_b = local(m, current.loop_end);
+            if end_b != 0 {
+                for test in facts {
+                    if test.comparison != core::Op.not_equal { continue; }
+                    let lb = local(m, test.left);
+                    let rb = local(m, test.right);
+                    if (lb == index && rb == end_b) || (rb == index && lb == end_b) { return true; }
                 }
             }
         }
@@ -3187,12 +3201,22 @@ recursive fn isStrictlyLessThanNode(units: const Module[:], m: const Module&, de
             }
         }
     }
-    // 1. Direct fact `expr < limit`
+    // 1. Direct fact `expr < limit`, or `expr <= limit` combined with `expr != limit`
     var fi: i64 = facts.len;
     while fi > 0 {
         fi--;
         if factProvesLt(units, m, definitions, facts[fi], expr, limit) { return true; }
     }
+    var has_neq = false;
+    for &f in facts {
+        if f.comparison == core::Op.not_equal &&
+            ((sameTerm(units, m, definitions, f.left, expr) && sameTerm(units, m, definitions, f.right, limit)) ||
+             (sameTerm(units, m, definitions, f.right, expr) && sameTerm(units, m, definitions, f.left, limit))) {
+            has_neq = true;
+            break;
+        }
+    }
+    if has_neq && hasLeFact(units, m, definitions, expr, limit, facts) { return true; }
 
     // 2. One-hop transitivity: `expr < mid` and `mid <= limit` (or `mid = limit - c` non-wrapping)
     fi = facts.len;
@@ -3889,7 +3913,11 @@ fn fixedAppend(units: const Module[:], m: const Module&, target: BindingRef, arg
 fn storageAppend(m: const Module&, code: u32, more: u32) -> u32 {
     if code == ops::opCode(ops::Op.push) || code == ops::opCode(ops::Op.push_front) ||
         code == ops::opCode(ops::Op.push_sized) { return 1; }
-    if code == ops::opCode(ops::Op.extend) && m.node(more).tag == core::Tag.array { return m.node(more).b; }
+    if code == ops::opCode(ops::Op.extend) {
+        if m.node(more).tag == core::Tag.array { return m.node(more).b; }
+        let lit, ok = literalLengthFromType(m, m.typeOf(more));
+        if ok { return lit; }
+    }
     return 0;
 }
 
@@ -4166,13 +4194,71 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
         if up.len == 0 && m.updatePath(cur).len == 0 && calls < 3 {
             let info = m.updateInfo(cur);
             let value = info.value;
-            if value != 0 && (m.node(value).tag == core::Tag.call || m.node(value).tag == core::Tag.apply) {
-                let target, arity = lengthCallTarget(units, m, value);
-                let nested = summarizeCalleeReturnLength(units, m, value, target, arity, calls + 1);
-                if nested.kind == 1 && nested.add_const == 0 {
-                    let arg = applicationArgument(m, value, arity, nested.param_idx);
-                    if info.self_binding != 0 && local(m, arg) == info.self_binding {
-                        return summarizeExprLen(units, m, params, body_root, info.root, depth + 1, LengthSelection {}, calls);
+            if value != 0 && info.self_binding != 0 {
+                let vn = m.node(value);
+                if vn.tag == core::Tag.storage {
+                    let sargs = m.children(value);
+                    if sargs.len == 2 && local(m, sargs[0]) == info.self_binding {
+                        if vn.c == ops::opCode(ops::Op.truncate) {
+                            let z, kz = sameConstU32(m, [], sargs[1]);
+                            if kz && z == 0 { return ReturnLenSummary {kind: 3, const_len: 0, ..}; }
+                        } else if vn.c == ops::opCode(ops::Op.reserve) {
+                            return summarizeExprLen(units, m, params, body_root, info.root, depth + 1, LengthSelection {}, calls);
+                        } else if vn.c == ops::opCode(ops::Op.extend) {
+                            let base_sum = summarizeExprLen(units, m, params, body_root, info.root, depth + 1, LengthSelection {}, calls);
+                            if base_sum.kind == 3 && base_sum.const_len == 0 {
+                                return summarizeExprLen(units, m, params, body_root, sargs[1], depth + 1, LengthSelection {}, calls);
+                            }
+                        }
+                        let cnt = storageAppend(m, vn.c, sargs[1]);
+                        if cnt > 0 {
+                            return growSummary(summarizeExprLen(units, m, params, body_root, info.root, depth + 1, LengthSelection {}, calls), cnt);
+                        }
+                    }
+                } else if vn.tag == core::Tag.call || vn.tag == core::Tag.apply {
+                    let target, arity = lengthCallTarget(units, m, value);
+                    if arity == 2 && target.binding != 0 && target.unit != 0 && target.unit <= units.len {
+                        let a0 = applicationArgument(m, value, 2, 0);
+                        let a1 = applicationArgument(m, value, 2, 1);
+                        if local(m, a0) == info.self_binding {
+                            let tdef .= units[target.unit - 1];
+                            let tbody .= tdef.body(target.binding);
+                            if tbody && tbody.is_function && !tbody.runtime {
+                                if squid_direct_function::forwardsStorageOp(tdef, tbody, ops::Op.truncate, 2) {
+                                    let z, kz = sameConstU32(m, [], a1);
+                                    if kz && z == 0 { return ReturnLenSummary {kind: 3, const_len: 0, ..}; }
+                                } else if squid_direct_function::forwardsStorageOp(tdef, tbody, ops::Op.reserve, 2) {
+                                    return summarizeExprLen(units, m, params, body_root, info.root, depth + 1, LengthSelection {}, calls);
+                                } else if squid_direct_function::forwardsStorageOp(tdef, tbody, ops::Op.extend, 2) {
+                                    let base_sum = summarizeExprLen(units, m, params, body_root, info.root, depth + 1, LengthSelection {}, calls);
+                                    if base_sum.kind == 3 && base_sum.const_len == 0 {
+                                        return summarizeExprLen(units, m, params, body_root, a1, depth + 1, LengthSelection {}, calls);
+                                    }
+                                }
+                            }
+                            let cnt = fixedAppend(units, m, target, [a0, a1]);
+                            if cnt > 0 {
+                                return growSummary(summarizeExprLen(units, m, params, body_root, info.root, depth + 1, LengthSelection {}, calls), cnt);
+                            }
+                        }
+                    }
+                    let nested = summarizeCalleeReturnLength(units, m, value, target, arity, calls + 1);
+                    if nested.kind == 1 && nested.param_idx < arity {
+                        let arg = applicationArgument(m, value, arity, nested.param_idx);
+                        if local(m, arg) == info.self_binding {
+                            return growSummary(summarizeExprLen(units, m, params, body_root, info.root, depth + 1, LengthSelection {}, calls), nested.add_const);
+                        }
+                    } else if nested.kind == 2 && nested.param_idx < arity {
+                        let len_arg = applicationArgument(m, value, arity, nested.param_idx);
+                        return countLengthSummary(units, m, params, len_arg);
+                    } else if nested.kind == 6 && nested.param_idx < arity && (nested.const_len as i64) < arity {
+                        let arg = applicationArgument(m, value, arity, nested.param_idx);
+                        if local(m, arg) == info.self_binding {
+                            let base_sum = summarizeExprLen(units, m, params, body_root, info.root, depth + 1, LengthSelection {}, calls);
+                            if base_sum.kind == 3 && base_sum.const_len == 0 {
+                                return countLengthSummary(units, m, params, applicationArgument(m, value, arity, nested.const_len as i64));
+                            }
+                        }
                     }
                 }
             }
@@ -4215,7 +4301,17 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
             n.c == ops::opCode(ops::Op.from_frozen)) && args.len != 0 {
             return summarizeExprLen(units, m, params, body_root, args[0], depth + 1, LengthSelection {}, calls);
         }
+        if n.c == ops::opCode(ops::Op.truncate) && args.len == 2 {
+            let z, kz = sameConstU32(m, [], args[1]);
+            if kz && z == 0 { return ReturnLenSummary {kind: 3, const_len: 0, ..}; }
+        }
         if args.len == 2 {
+            if n.c == ops::opCode(ops::Op.extend) {
+                let base_sum = summarizeExprLen(units, m, params, body_root, args[0], depth + 1, LengthSelection {}, calls);
+                if base_sum.kind == 3 && base_sum.const_len == 0 {
+                    return summarizeExprLen(units, m, params, body_root, args[1], depth + 1, LengthSelection {}, calls);
+                }
+            }
             let count = storageAppend(m, n.c, args[1]);
             if count > 0 { return growSummary(summarizeExprLen(units, m, params, body_root, args[0], depth + 1, LengthSelection {}, calls), count); }
         }
@@ -4253,6 +4349,25 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
             }
             let count = if cargc == 2 { fixedAppend(units, m, target, [applicationArgument(m, cur, cargc, 0), applicationArgument(m, cur, cargc, 1)]) } else { 0 };
             if count > 0 { return growSummary(summarizeExprLen(units, m, params, body_root, applicationArgument(m, cur, cargc, 0), depth + 1, LengthSelection {}, calls), count); }
+            if cargc == 2 && target.binding != 0 && target.unit != 0 && target.unit <= units.len {
+                let tdef .= units[target.unit - 1];
+                let tbody .= tdef.body(target.binding);
+                if tbody && tbody.is_function && !tbody.runtime {
+                    let a0 = applicationArgument(m, cur, cargc, 0);
+                    let a1 = applicationArgument(m, cur, cargc, 1);
+                    if squid_direct_function::forwardsStorageOp(tdef, tbody, ops::Op.truncate, 2) {
+                        let z, kz = sameConstU32(m, [], a1);
+                        if kz && z == 0 { return ReturnLenSummary {kind: 3, const_len: 0, ..}; }
+                    } else if squid_direct_function::forwardsStorageOp(tdef, tbody, ops::Op.reserve, 2) {
+                        return summarizeExprLen(units, m, params, body_root, a0, depth + 1, LengthSelection {}, calls);
+                    } else if squid_direct_function::forwardsStorageOp(tdef, tbody, ops::Op.extend, 2) {
+                        let base_sum = summarizeExprLen(units, m, params, body_root, a0, depth + 1, LengthSelection {}, calls);
+                        if base_sum.kind == 3 && base_sum.const_len == 0 {
+                            return summarizeExprLen(units, m, params, body_root, a1, depth + 1, LengthSelection {}, calls);
+                        }
+                    }
+                }
+            }
         }
         if target.binding != 0 && calls < 3 {
             let csum = summarizeCalleeReturnLength(units, m, cur, target, cargc, calls + 1, selection);
@@ -4267,6 +4382,12 @@ recursive fn summarizeExprLen(units: const Module[:], m: const Module&, params: 
             if csum.kind == 2 && csum.param_idx < cargc {
                 let len_arg = applicationArgument(m, cur, cargc, csum.param_idx);
                 return countLengthSummary(units, m, params, len_arg);
+            }
+            if csum.kind == 6 && csum.param_idx < cargc && (csum.const_len as i64) < cargc {
+                let base_sum = summarizeExprLen(units, m, params, body_root, applicationArgument(m, cur, cargc, csum.param_idx), depth + 1, LengthSelection {}, calls);
+                if base_sum.kind == 3 && base_sum.const_len == 0 {
+                    return countLengthSummary(units, m, params, applicationArgument(m, cur, cargc, csum.const_len as i64));
+                }
             }
         }
     }
@@ -4366,6 +4487,12 @@ recursive fn summarizeCalleeReturnLength(units: const Module[:], caller: const M
             let result_body = squid_direct_function::scratchReturned(defining, root);
             let param = rejoinedParameter(defining, result_body, all_params[..all_params_len]);
             if param >= 0 { return ReturnLenSummary {kind: 1, param_idx: param, ..}; }
+            let bit_sum = bitmaskAppendSummary(units, defining, all_params[..all_params_len], result_body);
+            if bit_sum.kind != 0 { return bit_sum; }
+            if depth < 3 {
+                let res_sum = resizeToParamSummary(units, defining, all_params[..all_params_len], result_body, depth);
+                if res_sum.kind != 0 { return res_sum; }
+            }
         }
         return ReturnLenSummary {..};
     }
@@ -4465,6 +4592,313 @@ fn rejoinedParameter(m: const Module&, root: u32, params: const u32[:]) -> i64 {
     if !consumeParts(m, result, parts[..stmts.len]) { return -1; }
     for b in parts { if b != 0 { return -1; } }
     return param;
+}
+
+fn exactPow2Shift(v: u32) -> u32, bool {
+    if v == 0 || (v & (v - 1)) != 0 { return 0, false; }
+    var t = v;
+    var k: u32 = 0;
+    while (t & 1) == 0 {
+        t >>= 1;
+        k += 1;
+    }
+    return k, true;
+}
+
+fn unwrapSelfUpdate(m: const Module&, expr: u32, in_b: u32) -> u32, u32 {
+    if expr != 0 && m.node(expr).tag == core::Tag.update &&
+        m.updateSelectors(expr).len == 0 && m.updatePath(expr).len == 0 {
+        let uinfo = m.updateInfo(expr);
+        if local(m, uinfo.root) == in_b {
+            let sb = if uinfo.self_binding != 0 { uinfo.self_binding } else { in_b };
+            return uinfo.value, sb;
+        }
+        return 0, 0;
+    }
+    return expr, in_b;
+}
+
+fn singleFixedAppendOn(units: const Module[:], m: const Module&, body_id: u32, in_b: u32, out_b: u32) -> u32 {
+    let stmt = singleStatement(m, body_id);
+    if stmt == 0 || m.node(stmt).tag != core::Tag.bind || m.node(stmt).a != out_b { return 0; }
+    let val, recv_b = unwrapSelfUpdate(m, m.node(stmt).b, in_b);
+    if val == 0 { return 0; }
+    let vn = m.node(val);
+    if vn.tag == core::Tag.storage {
+        let args = m.children(val);
+        if args.len == 2 && local(m, args[0]) == recv_b { return storageAppend(m, vn.c, args[1]); }
+        return 0;
+    }
+    if vn.tag == core::Tag.call || vn.tag == core::Tag.apply {
+        let target, cargc = lengthCallTarget(units, m, val);
+        if cargc == 2 && target.binding != 0 {
+            let a0 = applicationArgument(m, val, 2, 0);
+            let a1 = applicationArgument(m, val, 2, 1);
+            if local(m, a0) == recv_b { return fixedAppend(units, m, target, [a0, a1]); }
+        }
+    }
+    return 0;
+}
+
+fn isEmptySuite(m: const Module&, id: u32) -> bool {
+    if id == 0 { return true; }
+    let n = m.node(id);
+    return (n.tag == core::Tag.suite || n.tag == core::Tag.block_) && m.children(id).len == 0;
+}
+
+fn bitmaskAppendSummary(units: const Module[:], m: const Module&, params: const u32[:], root: u32) -> ReturnLenSummary {
+    let n = m.node(root);
+    if n.tag != core::Tag.suite && n.tag != core::Tag.block_ { return ReturnLenSummary {..}; }
+    let stmts = m.children(root);
+    if stmts.len < 2 || stmts.len > 24 { return ReturnLenSummary {..}; }
+    var dst_p: i64 = -1;
+    var cur_dst: u32 = 0;
+    var count_p: i64 = -1;
+    var covered: u32 = 0;
+    var mask_keys: u32[16] = [0; 16];
+    var mask_vals: u32[16] = [0; 16];
+    var mask_len: i64 = 0;
+    fn lookupMask(b: u32) -> u32, bool {
+        if b == 0 { return 0, false; }
+        for i in 0..mask_len { if mask_keys[i] == b { return mask_vals[i], true; } }
+        let pi = findParamIndex(params, b);
+        if pi >= 0 && m.binding(b).ty == types::u32_type {
+            if count_p < 0 { count_p = pi; }
+            if count_p == pi { return 0xffffffff, true; }
+        }
+        return 0, false;
+    }
+    fn recordMask(b: u32, mask: u32) {
+        if b == 0 { return; }
+        for i in 0..mask_len { if mask_keys[i] == b { mask_vals[i] = mask; return; } }
+        if mask_len < 16 { mask_keys[mask_len] = b; mask_vals[mask_len] = mask; mask_len++; }
+    }
+    fn matchMaskedU32(node_id: u32, self_b: u32, self_root: u32) -> u32, bool {
+        if node_id == 0 { return 0, false; }
+        let en = m.node(node_id);
+        let op = scalarOperator(units, m, en);
+        if op == core::Op.bit_and {
+            var lb = local(m, en.a);
+            if lb != 0 && lb == self_b { lb = self_root; }
+            var rb = local(m, en.b);
+            if rb != 0 && rb == self_b { rb = self_root; }
+            let lm, lok = lookupMask(lb);
+            let rc, rk = sameConstU32(m, [], en.b);
+            if lok && rk { return lm & rc, true; }
+            let rm, rok = lookupMask(rb);
+            let lc, lk = sameConstU32(m, [], en.a);
+            if rok && lk { return rm & lc, true; }
+            return 0, false;
+        }
+        var b = local(m, node_id);
+        if b != 0 && b == self_b { b = self_root; }
+        return lookupMask(b);
+    }
+    for stmt in stmts[..stmts.len - 1] {
+        let sn = m.node(stmt);
+        if sn.tag == core::Tag.bind {
+            if sn.b != 0 && m.node(sn.b).tag == core::Tag.update &&
+                m.updateSelectors(sn.b).len == 0 && m.updatePath(sn.b).len == 0 {
+                let uinfo = m.updateInfo(sn.b);
+                let rb = local(m, uinfo.root);
+                let mask, ok = matchMaskedU32(uinfo.value, uinfo.self_binding, rb);
+                if ok { recordMask(sn.a, mask); continue; }
+                return ReturnLenSummary {..};
+            }
+            let mask, ok = matchMaskedU32(sn.b, 0, 0);
+            if ok { recordMask(sn.a, mask); continue; }
+            return ReturnLenSummary {..};
+        }
+        if sn.tag == core::Tag.loop_ {
+            let linfo = m.loopInfo(stmt);
+            if linfo.kind != core::LoopKind.range || linfo.can_exit { return ReturnLenSummary {..}; }
+            let f0, kf0 = sameConstU32(m, [], linfo.first);
+            if !kf0 || f0 != 0 { return ReturnLenSummary {..}; }
+            let carries = m.loopCarries(stmt);
+            if carries.len != 1 { return ReturnLenSummary {..}; }
+            let carry = carries[0];
+            if dst_p < 0 {
+                let pi = findParamIndex(params, carry.incoming);
+                if pi < 0 || !isCollectionType(m, m.binding(carry.incoming).ty) { return ReturnLenSummary {..}; }
+                dst_p = pi;
+                cur_dst = carry.incoming;
+            } else if carry.incoming != cur_dst {
+                return ReturnLenSummary {..};
+            }
+            let chunk = singleFixedAppendOn(units, m, linfo.body, carry.iteration, carry.backedge);
+            let k, is_p2 = exactPow2Shift(chunk);
+            if !is_p2 || k >= 32 { return ReturnLenSummary {..}; }
+            let en = m.node(linfo.end);
+            let eop = scalarOperator(units, m, en);
+            var bits: u32 = 0;
+            if eop == core::Op.shift_right {
+                let sh, ksh = sameConstU32(m, [], en.b);
+                if !ksh || sh != k { return ReturnLenSummary {..}; }
+                let em, eok = matchMaskedU32(en.a, 0, 0);
+                if !eok { return ReturnLenSummary {..}; }
+                bits = em & (if k == 0 { 0xffffffff } else { 0xffffffff << k });
+            } else if k == 0 {
+                let em, eok = matchMaskedU32(linfo.end, 0, 0);
+                if !eok { return ReturnLenSummary {..}; }
+                bits = em;
+            } else {
+                return ReturnLenSummary {..};
+            }
+            if bits == 0 || (covered & bits) != 0 { return ReturnLenSummary {..}; }
+            covered |= bits;
+            cur_dst = carry.outgoing;
+            continue;
+        }
+        if sn.tag == core::Tag.if_stmt {
+            if !isEmptySuite(m, sn.c) { return ReturnLenSummary {..}; }
+            let merges = m.branchMerges(stmt);
+            if merges.len != 1 { return ReturnLenSummary {..}; }
+            let mg = merges[0];
+            if dst_p < 0 {
+                let pi = findParamIndex(params, mg.else_binding);
+                if pi < 0 || !isCollectionType(m, m.binding(mg.else_binding).ty) { return ReturnLenSummary {..}; }
+                dst_p = pi;
+                cur_dst = mg.else_binding;
+            } else if mg.else_binding != cur_dst {
+                return ReturnLenSummary {..};
+            }
+            let chunk = singleFixedAppendOn(units, m, sn.b, cur_dst, mg.then_binding);
+            let k, is_p2 = exactPow2Shift(chunk);
+            if !is_p2 || k >= 32 { return ReturnLenSummary {..}; }
+            let cn = m.node(sn.a);
+            if scalarOperator(units, m, cn) != core::Op.not_equal { return ReturnLenSummary {..}; }
+            var test_expr: u32 = 0;
+            let rc, rk = sameConstU32(m, [], cn.b);
+            let lc, lk = sameConstU32(m, [], cn.a);
+            if rk && rc == 0 { test_expr = cn.a; }
+            else if lk && lc == 0 { test_expr = cn.b; }
+            else { return ReturnLenSummary {..}; }
+            let bits, ok = matchMaskedU32(test_expr, 0, 0);
+            let want_bit: u32 = (1 as u32) << k;
+            if !ok || bits != want_bit || (covered & want_bit) != 0 { return ReturnLenSummary {..}; }
+            covered |= want_bit;
+            cur_dst = mg.result;
+            continue;
+        }
+        return ReturnLenSummary {..};
+    }
+    let ret = squid_direct_function::scratchReturned(m, stmts[stmts.len - 1]);
+    if dst_p < 0 || count_p < 0 || covered != 0xffffffff || local(m, ret) != cur_dst {
+        return ReturnLenSummary {..};
+    }
+    return ReturnLenSummary {kind: 6, param_idx: dst_p, const_len: count_p as u32, ..};
+}
+
+fn matchStorageForwardCall(units: const Module[:], m: const Module&, val: u32, op: ops::Op) -> u32, u32, bool {
+    if val == 0 { return 0, 0, false; }
+    let vn = m.node(val);
+    if vn.tag == core::Tag.storage && vn.c == ops::opCode(op) {
+        let args = m.children(val);
+        if args.len == 2 { return args[0], args[1], true; }
+        return 0, 0, false;
+    }
+    if vn.tag == core::Tag.call || vn.tag == core::Tag.apply {
+        let target, cargc = lengthCallTarget(units, m, val);
+        if cargc == 2 && target.binding != 0 && target.unit != 0 && target.unit <= units.len {
+            let tdef .= units[target.unit - 1];
+            let tbody .= tdef.body(target.binding);
+            if tbody && tbody.is_function && !tbody.runtime &&
+                squid_direct_function::forwardsStorageOp(tdef, tbody, op, 2) {
+                return applicationArgument(m, val, 2, 0), applicationArgument(m, val, 2, 1), true;
+            }
+        }
+    }
+    return 0, 0, false;
+}
+
+fn resizeToParamSummary(units: const Module[:], m: const Module&, params: const u32[:], root: u32, calls: u32) -> ReturnLenSummary {
+    let n = m.node(root);
+    if n.tag != core::Tag.suite && n.tag != core::Tag.block_ { return ReturnLenSummary {..}; }
+    let stmts = m.children(root);
+    if stmts.len != 4 { return ReturnLenSummary {..}; }
+    // stmt 0: `let cur = dst.length`
+    let s0 = m.node(stmts[0]);
+    if s0.tag != core::Tag.bind || s0.a == 0 || s0.b == 0 { return ReturnLenSummary {..}; }
+    let cur_b = s0.a;
+    let dst_b = lengthOwner(units, m, s0.b);
+    let dst_p = findParamIndex(params, dst_b);
+    if dst_p < 0 { return ReturnLenSummary {..}; }
+    // stmt 1: `if cur < target:` (grow branch, empty else)
+    let s1 = m.node(stmts[1]);
+    if s1.tag != core::Tag.if_stmt || !isEmptySuite(m, s1.c) { return ReturnLenSummary {..}; }
+    let c1 = m.node(s1.a);
+    let op1 = scalarOperator(units, m, c1);
+    var target_b: u32 = 0;
+    if op1 == core::Op.less && local(m, c1.a) == cur_b { target_b = local(m, c1.b); }
+    else if op1 == core::Op.greater && local(m, c1.b) == cur_b { target_b = local(m, c1.a); }
+    else { return ReturnLenSummary {..}; }
+    let target_p = findParamIndex(params, target_b);
+    if target_p < 0 || m.binding(target_b).ty != types::u32_type { return ReturnLenSummary {..}; }
+    let mg1 = m.branchMerges(stmts[1]);
+    if mg1.len != 1 || mg1[0].else_binding != dst_b { return ReturnLenSummary {..}; }
+    let then1 = m.node(s1.b);
+    if then1.tag != core::Tag.suite && then1.tag != core::Tag.block_ { return ReturnLenSummary {..}; }
+    var extra_b: u32 = 0;
+    var grow_dst = dst_b;
+    var grew_exact = false;
+    for ts in m.children(s1.b) {
+        let tn = m.node(ts);
+        if tn.tag != core::Tag.bind || tn.a == 0 || tn.b == 0 { return ReturnLenSummary {..}; }
+        let bn = m.node(tn.b);
+        if scalarOperator(units, m, bn) == core::Op.sub &&
+            local(m, bn.a) == target_b && local(m, bn.b) == cur_b {
+            extra_b = tn.a;
+            continue;
+        }
+        let val, recv_b = unwrapSelfUpdate(m, tn.b, grow_dst);
+        if val == 0 { return ReturnLenSummary {..}; }
+        let ra0, _, is_res = matchStorageForwardCall(units, m, val, ops::Op.reserve);
+        if is_res && local(m, ra0) == recv_b {
+            grow_dst = tn.a;
+            continue;
+        }
+        if m.node(val).tag == core::Tag.call || m.node(val).tag == core::Tag.apply {
+            let ct, cc = lengthCallTarget(units, m, val);
+            let csum = summarizeCalleeReturnLength(units, m, val, ct, cc, calls + 1);
+            if csum.kind == 6 && csum.param_idx < cc && (csum.const_len as i64) < cc && !grew_exact {
+                let d_arg = applicationArgument(m, val, cc, csum.param_idx);
+                let c_arg = applicationArgument(m, val, cc, csum.const_len as i64);
+                let c_ok = (extra_b != 0 && local(m, c_arg) == extra_b) ||
+                    (scalarOperator(units, m, m.node(c_arg)) == core::Op.sub &&
+                     local(m, m.node(c_arg).a) == target_b && local(m, m.node(c_arg).b) == cur_b);
+                if local(m, d_arg) == recv_b && c_ok {
+                    grow_dst = tn.a;
+                    grew_exact = true;
+                    continue;
+                }
+            }
+        }
+        return ReturnLenSummary {..};
+    }
+    if !grew_exact || grow_dst != mg1[0].then_binding { return ReturnLenSummary {..}; }
+    let after_grow = mg1[0].result;
+    // stmt 2: `if cur > target:` (truncate branch, empty else)
+    let s2 = m.node(stmts[2]);
+    if s2.tag != core::Tag.if_stmt || !isEmptySuite(m, s2.c) { return ReturnLenSummary {..}; }
+    let c2 = m.node(s2.a);
+    let op2 = scalarOperator(units, m, c2);
+    if !((op2 == core::Op.greater && local(m, c2.a) == cur_b && local(m, c2.b) == target_b) ||
+         (op2 == core::Op.less && local(m, c2.b) == cur_b && local(m, c2.a) == target_b)) {
+        return ReturnLenSummary {..};
+    }
+    let mg2 = m.branchMerges(stmts[2]);
+    if mg2.len != 1 || mg2[0].else_binding != after_grow { return ReturnLenSummary {..}; }
+    let t2_stmt = singleStatement(m, s2.b);
+    if t2_stmt == 0 || m.node(t2_stmt).tag != core::Tag.bind || m.node(t2_stmt).a != mg2[0].then_binding {
+        return ReturnLenSummary {..};
+    }
+    let t2_val, t2_recv = unwrapSelfUpdate(m, m.node(t2_stmt).b, after_grow);
+    let ta0, ta1, is_tr = matchStorageForwardCall(units, m, t2_val, ops::Op.truncate);
+    if !is_tr || local(m, ta0) != t2_recv || local(m, ta1) != target_b { return ReturnLenSummary {..}; }
+    // stmt 3: `return dst`
+    let ret = squid_direct_function::scratchReturned(m, stmts[3]);
+    if local(m, ret) != mg2[0].result { return ReturnLenSummary {..}; }
+    return ReturnLenSummary {kind: 2, param_idx: target_p, ..};
 }
 
 recursive fn callLengthExpr(units: const Module[:], m: const Module&, id: u32) -> u32, u32, u32 {
@@ -6854,6 +7288,14 @@ recursive fn leavesSuite(m: const Module&, id: u32, depth: u32 = 0) -> bool {
 fn bindingAtLeastConst(m: const Module&, definitions: const u32[:], binding: u32, c: u32, facts: const Fact[:]) -> bool {
     if binding == 0 { return false; }
     if c == 0 { return true; }
+    var target_b = binding;
+    for _ in 0..4 {
+        if (target_b as i64) < definitions.len && definitions[target_b] != 0 {
+            let nxt = local(m, definitions[target_b]);
+            if nxt != 0 && nxt != target_b { target_b = nxt; continue; }
+        }
+        break;
+    }
     var fi: i64 = facts.len;
     while fi > 0 {
         fi--;
@@ -6862,27 +7304,29 @@ fn bindingAtLeastConst(m: const Module&, definitions: const u32[:], binding: u32
             let op = current.comparison;
             let ll = local(m, current.left);
             let rl = local(m, current.right);
+            let match_l = ll == binding || ll == target_b;
+            let match_r = rl == binding || rl == target_b;
             if op == core::Op.not_equal && c == 1 {
                 let cr, kr = sameConstU32(m, definitions, current.right);
-                if ll == binding && kr && cr == 0 { return true; }
+                if match_l && kr && cr == 0 { return true; }
                 let cl, kl = sameConstU32(m, definitions, current.left);
-                if rl == binding && kl && cl == 0 { return true; }
+                if match_r && kl && cl == 0 { return true; }
             }
-            if op == core::Op.greater && ll == binding {
+            if op == core::Op.greater && match_l {
                 if c == 1 { return true; }
                 let cr, kr = sameConstU32(m, definitions, current.right);
                 if kr && (cr as u64) + 1 >= (c as u64) { return true; }
             }
-            if op == core::Op.less && rl == binding {
+            if op == core::Op.less && match_r {
                 if c == 1 { return true; }
                 let cl, kl = sameConstU32(m, definitions, current.left);
                 if kl && (cl as u64) + 1 >= (c as u64) { return true; }
             }
-            if op == core::Op.greater_equal && ll == binding {
+            if op == core::Op.greater_equal && match_l {
                 let cr, kr = sameConstU32(m, definitions, current.right);
                 if kr && cr >= c { return true; }
             }
-            if op == core::Op.less_equal && rl == binding {
+            if op == core::Op.less_equal && match_r {
                 let cl, kl = sameConstU32(m, definitions, current.left);
                 if kl && cl >= c { return true; }
             }
@@ -6967,7 +7411,36 @@ recursive fn bindingPreservesCarryBound(
         let dn = m.node(expr_id);
         if dn.ty == types::u32_type && (dn.tag == core::Tag.scalar || dn.tag == core::Tag.associated) {
             let dop = scalarOperator(units, m, dn);
-            if dop == core::Op.sub {
+            if dop == core::Op.add && !is_strict && limit_node != 0 {
+                let la = local(m, dn.a);
+                let lb = local(m, dn.b);
+                let ca, ka = sameConstU32(m, definitions, dn.a);
+                let cb, kb = sameConstU32(m, definitions, dn.b);
+                let step_one = (kb && cb == 1 && (la == iter_binding || (self_b != 0 && la == self_b))) ||
+                    (ka && ca == 1 && (lb == iter_binding || (self_b != 0 && lb == self_b)));
+                if step_one {
+                    var lt_lim = false;
+                    for &f in facts[..] {
+                        if f.comparison == core::Op.not_equal &&
+                            ((local(m, f.left) == iter_binding && sameTerm(units, m, definitions, f.right, limit_node)) ||
+                             (local(m, f.right) == iter_binding && sameTerm(units, m, definitions, f.left, limit_node))) {
+                            lt_lim = true;
+                            break;
+                        }
+                        if f.comparison == core::Op.less && local(m, f.left) == iter_binding &&
+                            sameTerm(units, m, definitions, f.right, limit_node) {
+                            lt_lim = true;
+                            break;
+                        }
+                        if f.comparison == core::Op.greater && local(m, f.right) == iter_binding &&
+                            sameTerm(units, m, definitions, f.left, limit_node) {
+                            lt_lim = true;
+                            break;
+                        }
+                    }
+                    if lt_lim { return true; }
+                }
+            } else if dop == core::Op.sub {
                 let c, kc = sameConstU32(m, definitions, dn.b);
                 let la = local(m, dn.a);
                 if kc && c > 0 && (la == iter_binding || (self_b != 0 && la == self_b)) &&
@@ -7349,14 +7822,20 @@ fn findLoopCarryOutgoing(m: const Module&, result_binding: u32) -> u32, i64, boo
 
 fn pushRangeLoopFacts(units: const Module[:], m: const Module&, definitions: const u32[:], loop_id: u32, facts: Fact[>..<]&) {
     let loop_ = m.loopInfo(loop_id);
-    if loop_.kind != core::LoopKind.range || loop_.pattern == 0 { return; }
-    let pattern = m.pattern(loop_.pattern);
-    if pattern.tag != core::PatternTag.bind { return; }
+    if loop_.kind != core::LoopKind.range { return; }
     let receiver = lengthOwner(units, m, origin(m, definitions, loop_.end));
     let owner = if receiver == 0 { 0 } else { loopOwner(m, definitions, loop_id, receiver) };
     let end = local(m, loop_.end);
-    facts.push(Fact {owner: owner, index: pattern.a, range_end: end, loop_first: loop_.first, loop_end: loop_.end, ..});
-    // Entering a range loop body implies `first < end` (and therefore `owner.length >= 1`).
+    var idx_binding: u32 = 0;
+    if loop_.pattern != 0 {
+        let pattern = m.pattern(loop_.pattern);
+        if pattern.tag == core::PatternTag.bind {
+            idx_binding = pattern.a;
+            facts.push(Fact {owner: owner, index: idx_binding, range_end: end, loop_first: loop_.first, loop_end: loop_.end, ..});
+        }
+    }
+    // Entering any range loop body implies `first < end` (and therefore `owner.length >= 1`),
+    // even when the loop pattern is omitted or wildcard (`for 0..(min n limit):`).
     if loop_.first != 0 && loop_.end != 0 {
         facts.push(Fact {owner: 0, index: 0, comparison: core::Op.less, left: loop_.first, right: loop_.end, ..});
     }
@@ -7364,7 +7843,7 @@ fn pushRangeLoopFacts(units: const Module[:], m: const Module&, definitions: con
         facts.push(Fact {owner: 0, index: 0, minimum_owner: owner, minimum: 1, ..});
     }
     var budget: i64 = 12;
-    pushMinBounds(units, m, definitions, loop_id, pattern.a, loop_.end, facts, budget);
+    pushMinBounds(units, m, definitions, loop_id, idx_binding, loop_.end, facts, budget);
 }
 
 recursive fn pushMinBounds(units: const Module[:], m: const Module&, definitions: const u32[:],
@@ -7373,7 +7852,11 @@ recursive fn pushMinBounds(units: const Module[:], m: const Module&, definitions
     budget--;
     let x, y, capped = matchMinExpr(units, m, definitions, bound);
     if !capped { return; }
+    let first = m.loopInfo(loop_id).first;
     for arm in [x, y] {
+        if first != 0 && arm != 0 {
+            facts.push(Fact {owner: 0, index: 0, comparison: core::Op.less, left: first, right: arm, ..});
+        }
         let receiver = lengthOwner(units, m, origin(m, definitions, arm));
         if receiver == 0 {
             pushMinBounds(units, m, definitions, loop_id, index, arm, facts, budget);
@@ -7381,8 +7864,11 @@ recursive fn pushMinBounds(units: const Module[:], m: const Module&, definitions
         }
         let owner = loopOwner(m, definitions, loop_id, receiver);
         if owner != 0 {
-            facts.push(Fact {owner: owner, index: index, range_end: local(m, arm),
-                loop_first: m.loopInfo(loop_id).first, loop_end: arm, ..});
+            if index != 0 {
+                facts.push(Fact {owner: owner, index: index, range_end: local(m, arm),
+                    loop_first: first, loop_end: arm, ..});
+            }
+            facts.push(Fact {owner: 0, index: 0, minimum_owner: owner, minimum: 1, ..});
         }
     }
 }
@@ -8057,48 +8543,55 @@ fn collectLoopCarryFacts(
             if effective_owner != 0 {
                 effective_owner = loopOwner(m, definitions, loop_id, effective_owner);
             }
-            let saved = facts.len;
-            facts.push(Fact {
-                owner: effective_owner,
-                index: carry.iteration,
-                upper_only: !is_strict,
-                loop_end: limit_node,
-                ..
-            });
-            let saved_with_hyp = facts.len;
-            for di in 0..dom_count { facts.push(dom_buf[di]); }
-            let back_ok = bindingPreservesCarryBound(units, m, definitions, carry.backedge, carry.iteration, is_strict, limit_node, effective_owner, facts, 0);
-            facts.resize(saved_with_hyp, Fact {0, 0, ..});
-            if back_ok {
-                var breaks_ok = true;
-                for node, idx in m.nodes {
-                    if node.tag != core::Tag.break_ || node.a != loop_id { continue; }
-                    let is_cont = node.op == core::Op.continue_;
-                    if !is_cont && !for_outgoing { continue; }
-                    let vals = m.breakValues(idx as u32);
-                    if ordinal >= vals.len { breaks_ok = false; break; }
-                    let vb = local(m, vals[ordinal]);
-                    if !bindingPreservesCarryBound(units, m, definitions, vb, carry.iteration, is_strict, limit_node, effective_owner, facts, 0) {
-                        breaks_ok = false;
+            var try_strict = is_strict;
+            for _attempt in 0..2 {
+                let saved = facts.len;
+                facts.push(Fact {
+                    owner: effective_owner,
+                    index: carry.iteration,
+                    upper_only: !try_strict,
+                    loop_end: limit_node,
+                    ..
+                });
+                let saved_with_hyp = facts.len;
+                for di in 0..dom_count { facts.push(dom_buf[di]); }
+                let back_ok = bindingPreservesCarryBound(units, m, definitions, carry.backedge, carry.iteration, try_strict, limit_node, effective_owner, facts, 0);
+                facts.resize(saved_with_hyp, Fact {0, 0, ..});
+                if back_ok {
+                    var breaks_ok = true;
+                    for node, idx in m.nodes {
+                        if node.tag != core::Tag.break_ || node.a != loop_id { continue; }
+                        let is_cont = node.op == core::Op.continue_;
+                        if !is_cont && !for_outgoing { continue; }
+                        let vals = m.breakValues(idx as u32);
+                        if ordinal >= vals.len { breaks_ok = false; break; }
+                        let vb = local(m, vals[ordinal]);
+                        if !bindingPreservesCarryBound(units, m, definitions, vb, carry.iteration, try_strict, limit_node, effective_owner, facts, 0) {
+                            breaks_ok = false;
+                            break;
+                        }
+                    }
+                    if breaks_ok {
+                        let target_binding = if for_outgoing { carry.outgoing } else { carry.iteration };
+                        let fact_owner = if for_outgoing { limit_owner } else { effective_owner };
+                        out[count] = Fact {
+                            owner: fact_owner,
+                            index: target_binding,
+                            upper_only: !try_strict,
+                            loop_end: limit_node,
+                            ..
+                        };
+                        count++;
+                        emitted_sym = true;
+                        emitted_strict = try_strict;
+                        facts.resize(saved, Fact {0, 0, ..});
                         break;
                     }
                 }
-                if breaks_ok {
-                    let target_binding = if for_outgoing { carry.outgoing } else { carry.iteration };
-                    let fact_owner = if for_outgoing { limit_owner } else { effective_owner };
-                    out[count] = Fact {
-                        owner: fact_owner,
-                        index: target_binding,
-                        upper_only: !is_strict,
-                        loop_end: limit_node,
-                        ..
-                    };
-                    count++;
-                    emitted_sym = true;
-                    emitted_strict = is_strict;
-                }
+                facts.resize(saved, Fact {0, 0, ..});
+                if !try_strict { break; }
+                try_strict = false;
             }
-            facts.resize(saved, Fact {0, 0, ..});
         }
         // Inductive constant upper-bound inference for mutable u32 loop carries
         // across all loop kinds, branch merges, and nested loops
