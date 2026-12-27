@@ -99,8 +99,10 @@ vec3 around(vec3 p, vec3 d, float rough) {
   float h = sqrt(max(b * b - dot(to, to) + ball * ball, 0.0));
   float near = 1.0 - smoothstep(12.0, 60.0, length(to));
   vec3 leaned = normalize(mix(d, normalize(to + d * max(h - b, 0.0)), near));
-  vec3 c = textureLod(mirror, leaned, rough * mood.y).rgb;
-  return c;
+  float level = rough*mood.y;
+  vec3 look = leaned;
+  if (level<3.0 && dot(to,to)<10.0) look = on_car(mirror,p,d,level,leaned);
+  return textureLod(mirror,look,level).rgb;
 }
 vec4 on_screen(vec3 p, vec3 d, float turn, float rough) {
   #ifdef LOW_COST

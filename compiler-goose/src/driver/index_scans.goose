@@ -58,20 +58,77 @@ fn appendedRows(units: const Module[:], m: const Module&, definitions: const u32
 
 fn pushStep(units: const Module[:], m: const Module&, carry: core::LoopCarry, value: u32) -> bool {
     if value == 0 || !storage::arrayElement(m.types, m.binding(carry.iteration).ty).present { return false; }
-    let n = m.node(value);
+    var receiver = carry.iteration;
+    var operation = value;
+    if m.node(value).tag == core::Tag.update && m.updateSelectors(value).len == 0 && m.updatePath(value).len == 0 {
+        let info = m.updateInfo(value);
+        if local(m, info.root) != receiver || info.self_binding == 0 { return false; }
+        receiver = info.self_binding;
+        operation = info.value;
+    }
+    let n = m.node(operation);
     if n.tag == core::Tag.storage && n.c == ops::opCode(ops::Op.push) {
-        if local(m, m.children(value)[0]) != carry.iteration { return false; }
+        if local(m, m.children(operation)[0]) != receiver { return false; }
     } else {
         var args: u32[3] = [0; 3];
         var argc: i64 = 0;
-        let target = collectionCallTarget(units, m, value, args[..], argc);
-        if argc != 2 || local(m, args[0]) != carry.iteration { return false; }
+        let target = collectionCallTarget(units, m, operation, args[..], argc);
+        if argc != 2 || local(m, args[0]) != receiver { return false; }
         if target.unit == 0 || target.unit > units.len || target.binding == 0 { return false; }
         let defining .= units[target.unit - 1];
         let body .= defining.body(target.binding);
         if !body || !squid_direct_function::forwardsStorageOp(defining, body, ops::Op.push, 2) { return false; }
     }
     return true;
+}
+
+// A zero-based range can establish a symbolic lower length even when
+// the array was not empty. Reject all control transfers and in-place
+// shortening, including operations nested in the value being appended.
+recursive fn appendOperand(m: const Module&, id: u32, budget: i64&, depth: u32 = 0) -> bool {
+    if id == 0 || budget <= 0 || depth > 16 { return false; }
+    budget--;
+    let n = m.node(id);
+    if shrinksInPlace(n) { return false; }
+    match n.tag {
+        reference, constant => { return true; },
+        project => { return appendOperand(m, n.a, budget, depth + 1); },
+        construct => { return appendOperand(m, n.b, budget, depth + 1); },
+        scalar, associated, apply => {
+            return appendOperand(m, n.a, budget, depth + 1) &&
+                (n.b == 0 || appendOperand(m, n.b, budget, depth + 1));
+        },
+        storage, array_op, product, record, array, call => {
+            for arg in m.children(id) {
+                if !appendOperand(m, arg, budget, depth + 1) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+fn appendedRange(units: const Module[:], m: const Module&, id: u32) -> u32, u32 {
+    let loop_ = m.loopInfo(id);
+    if loop_.kind != core::LoopKind.range || loop_.can_exit || m.loopCarries(id).len != 1 { return 0, 0; }
+    let carry = m.loopCarries(id)[0];
+    let start, known = sameConstU32(m, [], loop_.first);
+    if !known || start != 0 || loop_.end == 0 || m.typeOf(loop_.end) != types::u32_type { return 0, 0; }
+    let body = m.node(loop_.body);
+    if body.tag != core::Tag.suite && body.tag != core::Tag.block_ { return 0, 0; }
+    let statements = m.children(loop_.body);
+    if statements.len == 0 { return 0, 0; }
+    let last = m.node(statements[statements.len - 1]);
+    if last.tag != core::Tag.bind || last.a != carry.backedge || !pushStep(units, m, carry, last.b) { return 0, 0; }
+    var budget: i64 = 128;
+    for stmt in statements[..statements.len - 1] {
+        let n = m.node(stmt);
+        if n.tag != core::Tag.bind || !appendOperand(m, n.b, budget) { return 0, 0; }
+    }
+    var value = last.b;
+    if m.node(value).tag == core::Tag.update { value = m.updateInfo(value).value; }
+    if !appendOperand(m, value, budget) { return 0, 0; }
+    return carry.outgoing, loop_.end;
 }
 
 // The entire body must append once. This excludes skipped iterations,
@@ -219,32 +276,49 @@ fn proveFieldScans(units: const Module[:], m: const Module&, definitions: const 
     }
 }
 
-// On entry to iteration t of an array traversal, a cursor starting at
-// zero and advanced at most once per backedge is at most t.
-fn cursorStep(units: const Module[:], m: const Module&, definitions: const u32[:],
-              binding: u32, cursor: u32) -> bool {
+// On entry to iteration t a zero-based cursor is at most t * stride.
+// A merge must preserve the cursor or add the same constant on both paths.
+// Check continue separately, since it can bypass the syntactic backedge.
+recursive fn cursorStep(units: const Module[:], m: const Module&, definitions: const u32[:],
+    binding: u32, cursor: u32, stride: u32&, budget: i64&) -> bool {
+    if binding == 0 || budget <= 0 { return false; }
+    budget--;
     if binding == cursor { return true; }
-    let base, amount, added = matchAddConst(units, m, definitions, directDefinition(m, definitions, binding));
-    return added && amount == 1 && local(m, base) == cursor;
+    let value = directDefinition(m, definitions, binding);
+    if value == 0 {
+        if definitions.len != tables * m.bindings.len { return false; }
+        let slot = definitions[m.bindings.len + binding];
+        if slot == 0 { return false; }
+        let merge = m.merges[slot - 1];
+        return cursorStep(units, m, definitions, merge.then_binding, cursor, stride, budget) &&
+            cursorStep(units, m, definitions, merge.else_binding, cursor, stride, budget);
+    }
+    if local(m, value) == cursor { return true; }
+    let base, amount, added = matchAddConst(units, m, definitions, value);
+    if !added || amount == 0 || (stride != 0 && amount != stride) { return false; }
+    if local(m, base) != cursor {
+        if m.node(value).tag != core::Tag.update { return false; }
+        let info = m.updateInfo(value);
+        if info.self_binding == 0 || local(m, base) != info.self_binding || local(m, info.root) != cursor { return false; }
+    }
+    stride = amount;
+    return true;
 }
 
 fn boundedCursorCarry(units: const Module[:], m: const Module&, definitions: const u32[:],
-                      id: u32, carry: core::LoopCarry, ordinal: i64) -> bool {
+    id: u32, carry: core::LoopCarry, ordinal: i64, outgoing: bool) -> u32 {
     let zero, known = sameConstU32(m, definitions, directDefinition(m, definitions, carry.incoming));
-    if !known || zero != 0 { return false; }
+    if !known || zero != 0 { return 0; }
+    var stride: u32 = 0;
+    var budget: i64 = 32;
+    if !cursorStep(units, m, definitions, carry.backedge, carry.iteration, stride, budget) { return 0; }
     for node, idx in m.nodes {
-        if node.tag != core::Tag.break_ || node.a != id || node.op != core::Op.continue_ { continue; }
+        if node.tag != core::Tag.break_ || node.a != id || (!outgoing && node.op != core::Op.continue_) { continue; }
         let args = m.breakValues(idx as u32);
-        if ordinal >= args.len || !cursorStep(units, m, definitions, local(m, args[ordinal]), carry.iteration) { return false; }
+        if ordinal >= args.len || !cursorStep(units, m, definitions, local(m, args[ordinal]), carry.iteration, stride, budget) { return 0; }
     }
-    if cursorStep(units, m, definitions, carry.backedge, carry.iteration) { return true; }
-    for merge in m.merges {
-        if merge.result == carry.backedge {
-            return cursorStep(units, m, definitions, merge.then_binding, carry.iteration) &&
-                cursorStep(units, m, definitions, merge.else_binding, carry.iteration);
-        }
-    }
-    return false;
+    if stride == 0 { return 1; }
+    return stride;
 }
 
 // A search can leave the sentinel unchanged or exit with the current

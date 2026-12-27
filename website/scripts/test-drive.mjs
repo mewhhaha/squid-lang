@@ -20,6 +20,9 @@ import {
   cross as cross3,
   dot as dot3,
   tyreFootprints,
+  probePlane,
+  captureFace,
+  FRAME_FLOATS,
   FOOTPRINT_WORDS,
   glassView,
   paneArea,
@@ -117,6 +120,37 @@ for (let posePass = 0; posePass < 2; posePass++) {
 signals.fill(0);
 assert(history[0] > 0);
 
+// Each face keeps its own capture pose during rolling updates.
+{
+  const state = new Float32Array(FRAME_FLOATS);
+  assert(state.byteLength <= 16384);
+  for (const face of [2, 3, 4, 5, 0, 1]) {
+    for (let i = 172; i < 268; i++) state[i] = face * 1000 + i;
+    captureFace(state, face, [22 + face, -1, 50 - face]);
+  }
+  state.fill(0, 0, 436);
+  for (let face = 0; face < 6; face++) {
+    const k = 436 + face * 4;
+    assert.deepEqual(state.slice(k, k + 3), new Float32Array([22 + face, -1, 50 - face]));
+    const start = 464 + face * 60;
+    for (const [row, first] of [176, 200, 248].entries()) {
+      for (let i = 0; i < 20; i++) {
+        assert.equal(state[start + 20 * row + i], face * 1000 + first + i);
+      }
+    }
+  }
+  const road = new Float32Array(FOOTPRINT_WORDS);
+  road.set([0, 0.8, 0.6]);
+  const poses = new Float32Array(POSE_STRIDE);
+  poses.set([1004, -303, -391], 9);
+  for (let wheel = 0; wheel < 4; wheel++) {
+    road.set([2 - wheel, wheel * 0.02, -0.5], 4 + 8 * wheel);
+  }
+  probePlane(state, road, poses, [1004, -302, -391]);
+  assert.deepEqual(state.slice(460, 463), road.slice(0, 3));
+  assert(Math.abs(state[463] - (0.8 * 0.97 + 0.6 * 0.5)) < 1e-6);
+}
+
 // A shadow box and mirrored lenses looking both ways from an offset eye.
 // A car which straddles the edge must still cast a shadow or reflection.
 const clip = new Frustum();
@@ -148,7 +182,7 @@ const clip = new Frustum();
   assert.equal(visibility(0, 10), 0);
 }
 
-const frameBlock = new Float32Array(436);
+const frameBlock = new Float32Array(FRAME_FLOATS);
 frameBlock.set([210, 14, -371], 112);
 for (const sign of [-1, 1]) {
   clip.set(new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), frameBlock);

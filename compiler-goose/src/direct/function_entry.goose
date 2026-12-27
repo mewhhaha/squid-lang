@@ -3653,6 +3653,53 @@ recursive fn fnResultOwnerSlots(g: Generator&, f: Fn&, ty: Ty, words: u32, out: 
     }
 }
 
+// Follow the declared ownership boundary as well as the concrete flattened
+// layout. Shared wrappers around records are erased during type lowering.
+recursive fn seedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TId, value: Val, depth: i64 = 0) {
+    if depth > 12 || tid == 0 || value.len < 2 || storage::isShared(m.types, tid) { return; }
+    let n = m.types.node(tid);
+    if n.tag == types::Tag.usage || n.tag == types::Tag.forall {
+        seedWritableLeaves(g, f, m, n.a, value, depth + 1);
+        return;
+    }
+    let tag = tagOf(g, value.ty);
+    if isMutableOwnerTag(tag) {
+        if value.len == 2 && !g.types.arrayFrozen(value.ty) && (n.tag == types::Tag.array ||
+            (n.tag == types::Tag.nominal && coreTypeHoldsOwnedUnshared(g, m, tid, 0))) {
+            recordMutableScoped(g, f, value);
+        }
+        return;
+    }
+    let boxed, err = g.types.boxed(value.ty);
+    if err != Error.none || boxed { return; }
+    if tag == wasmty::Tag.nominal && n.tag == types::Tag.nominal && g.hasUnit(n.a) {
+        let cases, cerr = g.types.variants(value.ty);
+        if cerr != Error.none || cases.len != 1 { return; }
+        let owner .= g.units[n.a - 1];
+        let ordinal, oerr = g.types.nominalOrdinal(owner, types::NominalIdentity { n.a, n.b });
+        if oerr != Error.none || owner.nominal(ordinal).is_opaque { return; }
+        let ctors = owner.nominalConstructors(ordinal);
+        if ctors.len != 1 { return; }
+        let inner = Val { g.types.variant_payloads[cases.payloads], value.start, value.len };
+        seedWritableLeaves(g, f, owner, owner.constructor(ctors[0]).payload, inner, depth + 1);
+    } else if tag == wasmty::Tag.record && n.tag == types::Tag.record {
+        for i in 0..(n.b as i64) {
+            let field = m.types.recordField(n, i);
+            let name, ok = g.types.fieldNameOf(m, field.name, false);
+            if !ok { continue; }
+            let pos = g.types.findField(value.ty, name);
+            if pos < 0 { continue; }
+            let part, perr = recordField(g, f, value, pos, 0);
+            if perr == Error.none { seedWritableLeaves(g, f, m, field.ty, part, depth + 1); }
+        }
+    } else if tag == wasmty::Tag.tuple && n.tag == types::Tag.product && n.b == g.types.node(value.ty).b {
+        for ty, i in m.types.list(types::List { n.a, n.b }) {
+            let part, perr = tupleItem(g, f, value, i, 0);
+            if perr == Error.none { seedWritableLeaves(g, f, m, ty, part, depth + 1); }
+        }
+    }
+}
+
 // Whether Core type `tid` in `m` provably holds an unshared owned storage container
 // (`#[T]`, `#[n; T]`, `%[T]`, or `~[T]`), matching `uniqueness.holds` without
 // letting `*T` (`shared`, erased in Direct) masquerade as owned storage.
@@ -4134,16 +4181,7 @@ fn precheckContainerParams(
             if eerr != Error.none { continue; }
             let step, serr = stride(g, f, elem_ty, 0);
             if serr != Error.none { continue; }
-            // An empty view need not have a live owner; guard the entry check by `vlen != 0`.
-            let view_base = constLocal(g, f, 0);
-            lget(g, vlen);
-            let filled = open(g, f, OP_if_);
-            let arr_base, arr_len = ensureCheckedArray(g, f, pval);
-            ensureViewExtent(g, f, vslot, vgen, vstart, vlen, arr_len, 0);
-            lget(g, emitOffsetAddress(g, f, arr_base, vstart, step));
-            lset(g, view_base);
-            close(g, f);
-            recordCheckedView(f, vslot, vgen, vstart, vlen, view_base);
+            let _ = precheckGuestView(g, f, pval, step, 0, !f.exported && !mayFork(g, f));
         }
     }
 }
@@ -4267,7 +4305,8 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             intmap::put(g.s.map_pool, f.unique_owned, parameter.binding, 1);
             let param_core_ty = m.binding(parameter.binding).ty;
             if !body.exported && !storage::isShared(m.types, param_core_ty) {
-                recordMutable(g, f, pval);
+                if isMutableOwnerTag(tagOf(g, pval.ty)) { recordMutable(g, f, pval); }
+                else if !(g.s.has_rt && mayFork(g, f)) { seedWritableLeaves(g, f, m, param_core_ty, pval); }
             }
             if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
                 intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
@@ -4770,7 +4809,8 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                 intmap::put(g.s.map_pool, f.unique_owned, parameter.binding, 1);
                 let param_core_ty = m.binding(parameter.binding).ty;
                 if !body.exported && !storage::isShared(m.types, param_core_ty) {
-                    recordMutable(g, f, pval);
+                    if isMutableOwnerTag(tagOf(g, pval.ty)) { recordMutable(g, f, pval); }
+                    else if !(g.s.has_rt && mayFork(g, f)) { seedWritableLeaves(g, f, m, param_core_ty, pval); }
                 }
                 if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
                     intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);

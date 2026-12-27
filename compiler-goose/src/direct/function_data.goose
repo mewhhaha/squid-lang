@@ -850,6 +850,59 @@ fn compatibleBoxedField(g: const Generator&, nominal_owner: bool, repl_ty: Ty, f
     return g.types.containerMinLen(repl_ty) >= g.types.containerMinLen(field_ty) &&
         g.types.arrayFrozen(repl_ty) == g.types.arrayFrozen(field_ty);
 }
+// Only cache fields whose words identify further storage. In particular a
+// copied box is an interior pointer, not a second independently owned block.
+fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32) -> Val, Error {
+    let tag = tagOf(g, ty);
+    var cache = isMutableOwnerTag(tag) || tag == wasmty::Tag.view;
+    if tag == wasmty::Tag.nominal || tag == wasmty::Tag.record {
+        let boxed, err = isBoxed(g, f, ty, id);
+        if err != Error.none { return neverVal(), err; }
+        cache = boxed;
+    }
+    if !cache { return readFlat(g, f, ptr, offset, ty, id); }
+    let at = findCheckedFieldVal(f, ptr, offset, ty);
+    if at >= 0 { return f.checked_field_vals[at].val, Error.none; }
+    let value, err = readFlat(g, f, ptr, offset, ty, id);
+    if err == Error.none { recordCheckedFieldVal(f, ptr, offset, value); }
+    return value, err;
+}
+fn cachedRecordField(g: Generator&, f: Fn&, record: Val, position: i64, id: u32) -> Val, Error {
+    let boxed, err = isBoxed(g, f, record.ty, id);
+    if err != Error.none { return neverVal(), err; }
+    if !boxed { return recordField(g, f, record, position, id); }
+    let off, oerr = fieldOffset(g, f, record.ty, position, id);
+    if oerr != Error.none { return neverVal(), oerr; }
+    return cachedFlatField(g, f, w(g, record, 0), off, g.types.recordField(record.ty, position).ty, id);
+}
+// [lo, hi] covers every possible start of the write. A different pointer
+// local may be an alias, even at a different offset into the same box.
+// Only a fresh block created for memory.copy is known disjoint.
+fn updateFieldCache(g: Generator&, f: Fn&, src: u32, dst: u32, lo: u32, hi: u32, replacement: Val, copied: bool) {
+    let width, err = g.types.flatBytes(replacement.ty);
+    if err != Error.none { f.checked_field_vals_len = 0; return; }
+    var kept: i64 = 0;
+    let count = f.checked_field_vals_len;
+    for i in 0..count {
+        let e = f.checked_field_vals[i];
+        if e.ptr != src { continue; }
+        let bytes, berr = g.types.flatBytes(e.val.ty);
+        if berr != Error.none || (e.offset < hi + width && lo < e.offset + bytes) { continue; }
+        if copied {
+            // Inline sub-box addresses still point into the source block.
+            let boxed, boxerr = g.types.boxed(e.val.ty);
+            if boxerr == Error.none && !boxed { recordCheckedFieldVal(f, dst, e.offset, e.val); }
+        } else {
+            f.checked_field_vals[kept] = e;
+            kept += 1;
+        }
+    }
+    if !copied { f.checked_field_vals_len = kept; }
+    let tag = tagOf(g, replacement.ty);
+    if lo == hi && (isMutableOwnerTag(tag) || tag == wasmty::Tag.view) {
+        recordCheckedFieldVal(f, dst, lo, replacement);
+    }
+}
 // A boxed record (or one-constructor wrapper of one) with field `name`
 // replaced: a fresh copy of the block, then the field written.
 recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, at: i64) -> Val, Error {
@@ -874,16 +927,8 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
     let offset, error = fieldOffset(g, f, record_ty, position, id);
     if error != Error.none { return neverVal(), error; }
     let field_ty = g.types.recordField(record_ty, position).ty;
-    let cached_fv = findCheckedFieldVal(f, w(g, value, 0), offset, field_ty);
-    var old = Val {};
-    if cached_fv >= 0 {
-        old = f.checked_field_vals[cached_fv].val;
-    } else {
-        let read_v, rerr = readFlat(g, f, w(g, value, 0), offset, field_ty, id);
-        if rerr != Error.none { return neverVal(), rerr; }
-        old = read_v;
-        recordCheckedFieldVal(f, w(g, value, 0), offset, old);
-    }
+    let old, read_err = cachedFlatField(g, f, w(g, value, 0), offset, field_ty, id);
+    if read_err != Error.none { return neverVal(), read_err; }
     let prev_nested_noop = f.boxed_noop_alias;
     var replacement, error = updateAt(g, f, id, old, at + 1);
     f.boxed_noop_alias = prev_nested_noop;
@@ -922,19 +967,8 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
             if nerr != Error.none { return neverVal(), nerr; }
         }
         let written = writeFlat(g, f, w(g, value, 0), offset, replacement, id);
-        if f.checked_field_vals_len != 0 {
-            var fout: i64 = 0;
-            for fi in 0..f.checked_field_vals_len {
-                let entry = f.checked_field_vals[fi];
-                if entry.offset != offset {
-                    f.checked_field_vals[fout] = entry;
-                    fout += 1;
-                }
-            }
-            f.checked_field_vals_len = fout;
-        }
-        recordCheckedFieldVal(f, w(g, value, 0), offset, replacement);
         if written != Error.none { return neverVal(), written; }
+        updateFieldCache(g, f, w(g, value, 0), w(g, value, 0), offset, offset, replacement, false);
         return value, Error.none;
     }
     let memory_block, error = newBlock(g, f, value.ty, id);
@@ -944,6 +978,7 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
     memoryCopy(g, memory_block, 0, w(g, value, 0), bytes);
     let written = writeFlat(g, f, memory_block, offset, replacement, id);
     if written != Error.none { return neverVal(), written; }
+    updateFieldCache(g, f, w(g, value, 0), memory_block, offset, offset, replacement, true);
     return valOf1(g, value.ty, memory_block), Error.none;
 }
 // A boxed sum with field `name`, which its constructors share, replaced. The
@@ -963,6 +998,8 @@ recursive fn updateBoxedShared(g: Generator&, f: Fn&, id: u32, value: Val, cases
     lset(g, offset);
     let _, sum_payload_off, spoff_err = g.types.sumTagInfo(value.ty);
     if spoff_err != Error.none { return neverVal(), g.typeFailure(m, id); }
+    var min_off: u32 = 0xffffffff;
+    var max_off: u32 = 0;
     let tag = local32(g, f);
     lget(g, w(g, value, 0));
     let tlerr = emitTagLoad(g, value.ty, 0);
@@ -984,7 +1021,10 @@ recursive fn updateBoxedShared(g: Generator&, f: Fn&, id: u32, value: Val, cases
         let opened = open(g, f, OP_if_);
         let field_offset, error = fieldOffset(g, f, payload, position, id);
         if error != Error.none { return neverVal(), error; }
-        i32Const(g, sum_payload_off + field_offset);
+        let off = sum_payload_off + field_offset;
+        if off < min_off { min_off = off; }
+        if off > max_off { max_off = off; }
+        i32Const(g, off);
         lset(g, offset);
         close(g, f);
     }
@@ -1023,7 +1063,7 @@ recursive fn updateBoxedShared(g: Generator&, f: Fn&, id: u32, value: Val, cases
             if nerr != Error.none { return neverVal(), nerr; }
         }
         let written = writeFlat(g, f, old_address, 0, replacement, id);
-        f.checked_field_vals_len = 0;
+        updateFieldCache(g, f, w(g, value, 0), w(g, value, 0), min_off, max_off, replacement, false);
         if written != Error.none { return neverVal(), written; }
         return value, Error.none;
     }
@@ -1039,6 +1079,7 @@ recursive fn updateBoxedShared(g: Generator&, f: Fn&, id: u32, value: Val, cases
     lset(g, new_address);
     let written = writeFlat(g, f, new_address, 0, replacement, id);
     if written != Error.none { return neverVal(), written; }
+    updateFieldCache(g, f, w(g, value, 0), memory_block, min_off, max_off, replacement, true);
     return valOf1(g, value.ty, memory_block), Error.none;
 }
 fn reflectiveUpdate(selectors: const core::UpdateStep[:]) -> bool {
@@ -1476,28 +1517,25 @@ fn hasConstructorInvariants(g: Generator&, m: const Module&, core_ty: u32, ctor_
     return false;
 }
 
+fn invariantLocal(g: Generator&, f: Fn&, du: const Module&, core_rec: types::Node, payload: Val, slot: u32, is_len: bool, id: u32) -> u32, Error {
+    let sym = du.types.recordField(core_rec, slot).name;
+    let fname, has_fn = g.types.fieldNameOf(du, sym, true);
+    if !has_fn { return 0, g.fail(g.units[f.unit - 1], id, "invariant field spelling missing"); }
+    let pos = g.types.findField(payload.ty, fname);
+    if pos < 0 { return 0, g.fail(g.units[f.unit - 1], id, "invariant field missing on payload"); }
+    let fval, ferr = cachedRecordField(g, f, payload, pos, id);
+    if ferr != Error.none { return 0, ferr; }
+    if is_len { return lengthOf(g, f, fval, id); }
+    return scalarLocal(g, f, fval, id);
+}
 fn emitInvariantTermI64(g: Generator&, f: Fn&, du: const Module&, core_rec: types::Node, payload: Val, slot: u32, is_len: bool, const_val: u32, id: u32) -> Error {
     if slot == 0xffffffff {
         i64Const(g, const_val as i64);
         return Error.none;
     }
-    let sym = du.types.recordField(core_rec, slot).name;
-    let fname, has_fn = g.types.fieldNameOf(du, sym, true);
-    if !has_fn { return g.fail(g.units[f.unit - 1], id, "invariant field spelling missing"); }
-    let pos = g.types.findField(payload.ty, fname);
-    if pos < 0 { return g.fail(g.units[f.unit - 1], id, "invariant field missing on payload"); }
-    let fval, ferr = recordField(g, f, payload, pos, id);
-    if ferr != Error.none { return ferr; }
-    if is_len {
-        let len_loc, lerr = lengthOf(g, f, fval, id);
-        if lerr != Error.none { return lerr; }
-        lget(g, len_loc);
-        op(g, OP_i64_extend_i32_u);
-        return Error.none;
-    }
-    let sloc, serr = scalarLocal(g, f, fval, id);
-    if serr != Error.none { return serr; }
-    lget(g, sloc);
+    let loc, err = invariantLocal(g, f, du, core_rec, payload, slot, is_len, id);
+    if err != Error.none { return err; }
+    lget(g, loc);
     op(g, OP_i64_extend_i32_u);
     return Error.none;
 }
@@ -1593,6 +1631,21 @@ fn checkInvariants(
             i64Const(g, 0);
             op(g, OP_i64_ne);
             rejectValue(g, f, id, failed);
+            continue;
+        }
+        // Equality of two zero-extended U32s is just equality of their
+        // original words. Resolve both first, including owner checks.
+        if inv.cmp_op == 1 && inv.rhs_op == 0 && inv.lhs_slot != 0xffffffff && inv.rhs1_slot != 0xffffffff {
+            let rhs, re = invariantLocal(g, f, du, core_rec, fields, inv.rhs1_slot, inv.rhs1_is_len, id);
+            if re != Error.none { return re; }
+            let lhs, le = invariantLocal(g, f, du, core_rec, fields, inv.lhs_slot, inv.lhs_is_len, id);
+            if le != Error.none { return le; }
+            if lhs != rhs {
+                lget(g, lhs);
+                lget(g, rhs);
+                op(g, OP_i32_ne);
+                rejectValue(g, f, id, failed);
+            }
             continue;
         }
         let e_r1 = emitInvariantTermI64(g, f, du, core_rec, fields, inv.rhs1_slot, inv.rhs1_is_len, inv.rhs1_const, id);
@@ -2438,6 +2491,7 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
         var reused_preexisting = false;
         if f.reuse_block != 0 && f.reuse_ty == ty && consumeReuseNode(f, id) {
             memory_block = f.reuse_block;
+            f.checked_field_vals_len = 0;
             reused_preexisting = f.reuse_preexisting;
         } else {
             let made, error = newBlock(g, f, ty, id);
@@ -2819,41 +2873,7 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
     }
     let position = g.types.findField(record.ty, name);
     if position >= 0 {
-        let fty = g.types.recordField(record.ty, position).ty;
-        let ftag = tagOf(g, fty);
-        var cached_hit = false;
-        var cache_ptr: u32 = 0xffffffff;
-        var cache_off: u32 = 0;
-        var field_val = neverVal();
-        var error = Error.none;
-        var cacheable_field = ftag == wasmty::Tag.array || ftag == wasmty::Tag.view || ftag == wasmty::Tag.packed || ftag == wasmty::Tag.seq;
-        if !cacheable_field && (ftag == wasmty::Tag.nominal || ftag == wasmty::Tag.record) {
-            let f_boxed, fberr = isBoxed(g, f, fty, id);
-            if fberr == Error.none && f_boxed { cacheable_field = true; }
-        }
-        if record.len == 1 && cacheable_field {
-            let rec_boxed, rberr = isBoxed(g, f, record.ty, id);
-            if rberr == Error.none && rec_boxed {
-                let foff, foerr = fieldOffset(g, f, record.ty, position, id);
-                if foerr == Error.none {
-                    cache_ptr = w(g, record, 0);
-                    cache_off = foff;
-                    let cf = findCheckedFieldVal(f, cache_ptr, cache_off, fty);
-                    if cf >= 0 {
-                        field_val = f.checked_field_vals[cf].val;
-                        cached_hit = true;
-                    }
-                }
-            }
-        }
-        if !cached_hit {
-            let loaded_val, lerr = recordField(g, f, record, position, id);
-            field_val = loaded_val;
-            error = lerr;
-            if error == Error.none && cache_ptr != 0xffffffff {
-                recordCheckedFieldVal(f, cache_ptr, cache_off, field_val);
-            }
-        }
+        let field_val, error = cachedRecordField(g, f, record, position, id);
         if error == Error.none {
             let ref_b = localRef(m, n.a);
             var root_cur = n.a;

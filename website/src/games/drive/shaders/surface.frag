@@ -1528,7 +1528,14 @@ void main() {
   float through = haze(normalize(at), far_off);
   vec3 fog = diffuse_sky() * textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8;
   c = ridge_light(c, fog, through, normalize(at), far_off, heaven, clouds);
-  light = vec4(min(c, vec3(60.0)), 1.0);
+  // The linear inverse range of the first surface survives filtering.
+  // Reserve zero for the sky, negative values for moving vehicles.
+  #ifdef CAR
+  const float motion = -1.0;
+  #else
+  const float motion = 1.0;
+  #endif
+  light = vec4(min(c, vec3(60.0)), motion / max(far_off,0.1));
   #else
   // Glittering normals make noise, so what the eye cannot resolve becomes roughness.
   vec3 dx = dFdx(s.n), dy = dFdy(s.n);

@@ -158,7 +158,10 @@ void main() {
   float nv = clamp(abs(dot(n,d)), 0.0, 1.0);
   float fresnel = 0.062 + 0.938 * pow(1.0 - nv, 5.0);
   float drops = texture(clouds, skin * vec2(5.2, 1.3)).r * (1.0-0.74*clear) * (0.57+0.43*weather.x);
-  vec3 reflection = textureLod(mirror, reflect(d,n), 0.28 + drops * 0.84 + bead * 0.83 + water.w*0.74).rgb;
+  vec3 outgoing = reflect(d,n);
+  float level = 0.28 + drops*0.84 + bead*0.83 + water.w*0.74;
+  vec3 direction = on_car(mirror,at,outgoing,level,outgoing);
+  vec3 reflection = textureLod(mirror,direction,level).rgb;
   if (!inward && work_target.w > 0.5) {
     vec3 ray = reflect(d,n);
     for(int i=0;i<2;i++) {

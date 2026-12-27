@@ -990,6 +990,22 @@ a sunny corner can be visible beyond a dark straight. The cheaper path
 uses the current car's reading throughout. Headlamps and signals have
 their own light sources.
 
+The glossy panels and glass also reflect a local view of the road,
+trees and rivals. Each face of the cube records where the car and its
+competitors were when that face was drawn. The spare channel holds
+inverse distance, positive for scenery, negative for vehicles and zero
+for sky. [The shader](shaders/probe.glsl) starts each reflection at
+the point on the bonnet, paint or glass. The four tyre contacts give
+it a local plane for nearby gravel. For the forest it refines the
+direction twice using the distance to the trees.
+
+When the ray meets the approximate shape of a rival, it takes that
+point back to the rival's pose at capture and checks the distance to
+the rendered body. This keeps the door, lamps and windows moving
+together during a pass even as the renderer updates one or two faces
+at a time. A camera cut refreshes all six faces. Hidden surfaces and
+the changing silhouette of the rival still limit the approximation.
+
 The mountain mesh runs under the near tiles to close the valley in long
 downhill views. The valley floor uses 128 rays. A fan of triangles
 joins it to 768 rays around the skyline. The rings stay close together
