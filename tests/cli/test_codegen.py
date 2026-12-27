@@ -14,15 +14,49 @@ def stack_requests(wat):
 
 
 def named_body(wat, name):
-    pattern = rf"^  \(func \$named\.{re.escape(name)}#[^\n]*(.*?)(?=^  \()"
-    body, = re.findall(pattern, wat, re.M | re.S)
+    # A fully checked call graph can leave only the private entry.
+    for prefix in (rf"named\.{re.escape(name)}#\S*", rf"worker\.{re.escape(name)}"):
+        bodies = re.findall(rf"^  \(func [$]{prefix} [^\n]*(.*?)(?=^  \()", wat, re.M | re.S)
+        if bodies:
+            body, = bodies
+            return body
+    raise AssertionError(f"Missing function {name}")
+
+
+def loop_body(wat, name):
+    """The ordinary entry may just validate inputs for the loop worker."""
+    body = named_body(wat, name)
+    if "loop " not in body:
+        body, = called_workers(wat, body)
     return body
 
 
+def called_workers(wat, body):
+    """Follow direct edges even if the ordinary entry was pruned."""
+    for target in re.findall(r"\bcall (\$(?:part\.)?worker[^\s)]*)", body):
+        worker, = re.findall(rf"^  \(func {re.escape(target)} (?s:.*?)(?=^  \()", wat, re.M)
+        yield worker
+
+
+def generation_checks(body):
+    # The flat owner table folds its base into the generation load.
+    return body.count("call $runtime.check") + len(re.findall(r"i32\.load offset=(?:12|20492)\b", body))
+
+
 def signal_calls(wat, body):
-    """How often a body signals. `Abort.signal` only passes its argument on, so that it goes into its callers."""
-    target, = re.findall(r"call (\S+)", named_body(wat, "Abort.signal"))
-    return re.findall(r"call (\S+)", body).count(target)
+    # In these loops only Abort.raise is dynamically dispatched. Its
+    # unnamed trampoline takes an environment and the error, follows the
+    # parent links in the handler stack, then calls the installed handler.
+    targets = set()
+    for index, header, code in re.findall(
+            r"^  \(func \(;(\d+);\) ([^\n]*)(.*?)(?=^  \()", wat, re.M | re.S):
+        if "(param i32 i32)" not in header or "(result " in header:
+            continue
+        if "loop" in code and "i32.load offset=12" in code and "global.set" in code:
+            targets.add(index)
+    if not targets:
+        raise AssertionError("Missing signal operation trampoline")
+    return sum(target in targets for target in re.findall(r"\bcall (\d+)\b", body))
 
 
 class Codegen(unittest.TestCase):
@@ -307,10 +341,11 @@ class Codegen(unittest.TestCase):
     def test_text_in_a_record(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/text_in_a_record", "--no-cache")
         for name in ("skip_letters", "skip_page"):
-            before, loop = re.split(r"\bloop\b", named_body(wat, name))
-            # One check in front of the loop holds for every byte.
-            self.assertIn("unreachable", before)
+            before, loop = re.split(r"\bloop\b", loop_body(wat, name))
+            # The caller or the loop preheader validates the whole view.
+            self.assertLessEqual(generation_checks(before), 1)
             self.assertNotIn("unreachable", loop)
+            self.assertEqual(generation_checks(loop), 0)
         for name, argument, expected in [
             ("letters", "#[97, 98, 10, 99]", "2"), ("letters", "#[97, 98]", "2"), ("letters", "#[]", "0"),
             ("line", "#[97, 98, 10, 99]", "102"), ("line", "#[]", "100"),
@@ -336,7 +371,7 @@ class Codegen(unittest.TestCase):
 
     def test_state_call_exits(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/handler_state_call", "--no-cache")
-        counts = re.findall(r"^  \(func \$named\.count#.*?(?=^  \()", wat, re.M | re.S)
+        counts = re.findall(r"^  \(func \$(?:part\.)?named\.count#.*?(?=^  \()", wat, re.M | re.S)
         self.assertEqual(len(counts), 2)
         self.assertIn("(param i32 i32) (result i32 i32 i32)", wat)
         self.assertIn("(param i32 i64) (result i32 i64)", wat)
@@ -624,7 +659,7 @@ io run (n: U32): U32 =>
     def test_small_functions_go_into_their_callers(self):
         _, wat = self.build("guest/small_functions_go_into_their_callers", "--no-cache")
         for name in ("leaf", "pick", "swap", "half"):
-            self.assertIn(f"(func $named.{name}#", wat)
+            self.assertNotIn(f"(func $named.{name}#", wat)
             self.assertNotIn(f"call $named.{name}#", wat)
         self.assertIn("call $named.apart#", wat)
 
@@ -1168,7 +1203,7 @@ io run (n: U32): U32 =>
         # A worker has a checked table entry in place of the array handle.
         # Exercise two one-element appends and an empty view across growth.
         module, wat = self.build("guest/own_call_invalidates_array_checks", "--no-cache")
-        worker, = re.findall(r"^  \(func \$worker .*?(?=^  \()", wat, re.M | re.S)
+        worker, = re.findall(r"^  \(func \$worker\.push_pair .*?(?=^  \()", wat, re.M | re.S)
         self.assertEqual(worker.count("memory.copy"), 3)
         self.assertEqual(cli("run", module, "test_own_call_invalidation", "0"), "#[90, 150, 10, 5]")
 
@@ -1713,7 +1748,7 @@ io window_{n} (xs: {kind}): U32 =>
     def check_view_reductions(self, fixture, load):
         module, wat = self.build(fixture, "--no-cache")
         for name in ("total", "mapped", "scanned", "shifted", "fold_view", "separate", "limited"):
-            body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
+            body = named_body(wat, name)
             if name == "limited":
                 self.assertNotIn("v128.load", body)
             else:
@@ -1993,11 +2028,9 @@ io run (n: U32): U32 =>
 
     def test_loops_check_the_owner_of_a_view_once(self):
         _, wat = self.build("guest/views_read_in_loops", "--no-cache")
-        before, loop = re.split(r"\bloop\b", named_body(wat, "sum"), maxsplit=1)
-        # The owner's generation is checked by a call or in line.
-        check = r"call \$runtime\.check|i32\.load offset=12"
-        self.assertRegex(before, check)
-        self.assertNotRegex(loop, check)
+        before, loop = re.split(r"\bloop\b", loop_body(wat, "sum"), maxsplit=1)
+        self.assertLessEqual(generation_checks(before), 1, before)
+        self.assertEqual(generation_checks(loop), 0, loop)
 
     def test_lanes_in_elements_move_as_vectors(self):
         _, text = self.build("guest/lanes_in_elements_keep_their_values")
@@ -2081,20 +2114,17 @@ io run (v: U32): U32 =>
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         wat = with_calls(subprocess.check_output(["wasm2wat", "--enable-all", wasm], text=True, timeout=30))
-        # `decode8` and `from_text_multi` hoist the view parameter's handle + extent check once to entry.
-        decode8 = named_body(wat, "decode8")
-        self.assertEqual(decode8.count("call $runtime.check"), 1, decode8)
-        multi = named_body(wat, "from_text_multi")
-        self.assertEqual(multi.count("call $runtime.check"), 1, multi)
-        # `guarded_and` reuses the RHS view/handle check inside the `then` branch.
-        g_and = named_body(wat, "guarded_and")
-        self.assertEqual(g_and.count("call $runtime.check"), 1, g_and)
-        # `two_level` caches the boxed sub-record pointer and array field across `if` and body.
-        two = named_body(wat, "two_level")
-        self.assertEqual(two.count("call $runtime.check"), 1, two)
-        # `destruct_mut` marks destructured owned record fields mutable (no static-pool trap).
-        destruct = named_body(wat, "destruct_mut")
-        self.assertNotIn("i32.const 16777216", destruct)
+        # These noinline calls can now enter checked workers directly.
+        run = named_body(wat, "run")
+        calls = list(called_workers(wat, run))
+        self.assertEqual(len(calls), 5, run)
+        self.assertIn("call $worker.destruct_mut", run)
+        # Four original owner words, the scalar, then both checked entries.
+        self.assertIn("(param i32 i32 i32 i32 i32 i32 i32)", calls[-1])
+        for worker in calls:
+            self.assertEqual(generation_checks(worker), 0, worker)
+        self.assertNotIn("i32.const 16777216", calls[-1])
+        self.assertNotIn("i32.const -2147483648", calls[-1])
         # Execute witness.
         self.assertEqual(cli("run", wasm, "run", "7"), "78")
 
@@ -2155,6 +2185,436 @@ io run (v: U32): U32 =>
         path.write_text(source)
         return self.build(str(path.with_suffix("")), "--runtime-index-checks", "--no-cache")
 
+    def test_wave10_checked_view_and_escape(self):
+        module, wat = self.wave7("view_worker", """@[noinline]
+func first (v: &[U32]): U32 =>
+  if v.length == 0: return 19
+  let a = v[0]
+  if v.length == 1: return a
+  let b = v[1]
+  if v.length == 2: return a + b
+  return a + 2 * b + 3 * v[2]
+
+@[noinline]
+func tail (v: &[U32]): U32 =>
+  if v.length == 0: return 23
+  let part = &v[1..v.length]
+  return first part
+
+@[noinline]
+func keep (v: &[U32]): &[U32] => return v
+
+io run (xs: #[U32]): U32 => return tail (&xs[..])
+
+io escaped (xs: #[U32]): U32 =>
+  let v = keep (&xs[..])
+  return v.length
+""")
+        outer, = called_workers(wat, named_body(wat, "run"))
+        inner, = called_workers(wat, outer)
+        for worker in (outer, inner):
+            self.assertIn("(param i32 i32) (result i32)", worker)
+            self.assertEqual(generation_checks(worker), 0, worker)
+        self.assertNotIn("i32.gt_u", inner)
+        self.assertRegex(wat, r"\(func \$(?:part\.)?named\.keep#[^\n]*\(param i32 i32 i32 i32\)")
+        for xs, result in [("#[]", "23"), ("#[2]", "19"), ("#[2, 7]", "7"), ("#[2, 7, 3, 5]", "28")]:
+            self.assertEqual(cli("run", module, "run", xs), result)
+        self.assertEqual(cli("run", module, "escaped", "#[3, 5]"), "2")
+
+    def test_wave10_flat_leaves_and_wrapper_fallback(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32], unused: #[U32] }
+const pool: #[U32] = #[41]
+
+@[noinline]
+func build_pair (p: Pair): #[U32] => return #[p.a[0], p.b[0]]
+
+io left (xs: #[U32]): #[U32] =>
+  return build_pair ($Pair { a: xs, b: xs, unused: pool })
+
+io right (xs: #[U32]): #[U32] =>
+  return build_pair ($Pair { a: xs, b: xs, unused: pool })
+
+io cached (n: U32): U32 =>
+  let out = build_pair ($Pair { a: #[n], b: #[n + 1], unused: pool })
+  return out.length + out[1]
+
+io retained (n: U32): #[U32] =>
+  let out = build_pair ($Pair { a: #[n], b: #[n + 1], unused: pool })
+  let sum = out.length + out[1]
+  out[0] := sum
+  return out
+"""
+        module, wat = self.wave7("flat_dispatch", source)
+        wrapper = named_body(wat, "build_pair")
+        self.assertEqual(generation_checks(wrapper), 2, wrapper)
+        self.assertRegex(wrapper, r"call \$(?:part\.worker\.build_pair\b|worker\.build_pair\s+drop)")
+        wrapped, = called_workers(wat, wrapper)
+        self.assertEqual(generation_checks(wrapped), 0, wrapped)
+        if "call $part.worker." in wrapper:
+            self.assertIn("(result i32 i32)", wrapped)
+        for name in ("left", "right"):
+            body = named_body(wat, name)
+            self.assertIn("call $named.build_pair#", body)
+            self.assertEqual(generation_checks(body), 0, body)
+            self.assertEqual(cli("run", module, name, "#[7]"), "#[7, 7]")
+        # A local read needs only the entry. Exporting the owner also
+        # keeps its slot and generation in the worker's result.
+        for name, results, expected in (("cached", "i32", "7"), ("retained", "i32 i32 i32", "#[7, 5]")):
+            caller = named_body(wat, name)
+            worker, = called_workers(wat, caller)
+            self.assertIn("(param " + " ".join(["i32"] * 8) + f") (result {results})", worker)
+            self.assertEqual(generation_checks(worker), 0, worker)
+            self.assertEqual(generation_checks(caller), 0, caller)
+            self.assertEqual(cli("run", module, name, "4"), expected)
+        self.assert_ownership_error(source + """
+io bad (n: U32): U32 =>
+  let p = $Pair { a: #[n], b: #[n], unused: pool }
+  p.unused[0] := n
+  return p.unused[0]
+""")
+
+    def test_wave10_hoist_forwarded_leaves(self):
+        module, wat = self.wave7("forward_checks", """type Inputs is data = $Inputs { xs: #[U32], ys: &[U32] }
+
+@[noinline]
+func read_at (xs: #[U32]) -> (ys: &[U32]) -> (i: U32): U32 =>
+  let a = xs[i]
+  let b = ys[i]
+  if a == b: return a
+  if b == 0: return a + 1
+  return a + 2 * b
+
+@[noinline]
+func folded (p: Inputs) -> (n: U32): U32 =>
+  let total = 0u32
+  for i in 0..n:
+    total := self + read_at p.xs p.ys i
+  return total
+
+@[noinline]
+func twice (p: Inputs): U32 =>
+  return read_at p.xs p.ys 0 + read_at p.xs p.ys 1
+
+io run (n: U32): U32 =>
+  let ys = #[5u32, 7]
+  let p = $Inputs { xs: #[2u32, 3], ys: &ys[..] }
+  return folded p n + twice p
+""")
+        for name, calls in (("folded", 1), ("twice", 2)):
+            body = named_body(wat, name)
+            self.assertEqual(body.count("call $worker.read_at"), calls, body)
+            before, after = body.split("call $worker.read_at", 1)
+            if name == "folded":
+                before, after = body.split("loop ", 1)
+            self.assertEqual(generation_checks(before), 2, body)
+            self.assertEqual(generation_checks(after), 0, body)
+            self.assertNotIn("i32.gt_u", after)
+        self.assertEqual(cli("run", module, "run", "2"), "58")
+
+    def test_wave10_imported_and_method_calls_share_checks(self):
+        (self.work / "readers.sq").write_text("""@[noinline]
+pub func fetch (xs: #[U32]) -> (i: U32): U32 => return xs[i]
+""")
+        module, wat = self.wave7("dispatch_sites", """import * as readers from "./readers"
+
+type Shelf is data = $Shelf { xs: #[U32] }
+
+@[noinline]
+func Shelf.pick (s: Shelf) -> (i: U32): U32 => return s.xs[i]
+
+io left (xs: #[U32]): U32 => return readers.fetch xs 0
+io right (xs: #[U32]): U32 => return readers.fetch xs 1
+
+io direct (xs: #[U32]): U32 => return Shelf.pick ($Shelf { xs }) 0
+io projected (xs: #[U32]): U32 =>
+  let shelf = $Shelf { xs }
+  return shelf.pick 1
+
+io cached (n: U32): U32 => return readers.fetch #[n, n + 1] 1
+""")
+        # A projected call must invalidate the apparent single direct use.
+        # Each pair of cold callers shares one ordinary entry check.
+        for target, names in (("fetch", ("left", "right")), ("Shelf.pick", ("direct", "projected"))):
+            wrapper = named_body(wat, target)
+            self.assertEqual(generation_checks(wrapper), 1, wrapper)
+            for name, result in zip(names, ("7", "11")):
+                body = named_body(wat, name)
+                self.assertIn(f"call $named.{target}#", body)
+                self.assertEqual(generation_checks(body), 0, body)
+                self.assertEqual(cli("run", module, name, "#[7, 11]"), result)
+        cached = named_body(wat, "cached")
+        self.assertNotIn("call $named.fetch#", cached)
+        self.assertEqual(generation_checks(cached), 0, cached)
+        self.assertEqual(cli("run", module, "cached", "7"), "8")
+
+    def test_wave10_tiny_checked_wrapper_stays_shared(self):
+        # Exceed the source inliner's budget without @[noinline], which would
+        # itself prevent the Wasm writer from copying the tiny wrapper.
+        steps = "  total := self + p.xs[0]\n" * 48
+        module, wat = self.wave7("shared_entry", """type Packet is data = $Packet { xs: #[U32], seed: U32 }
+
+func score (p: Packet): U32 =>
+  let total = p.seed
+""" + steps + """  return total
+
+io left (xs: #[U32]): U32 => return score ($Packet { xs, seed: 1 })
+io middle (xs: #[U32]): U32 => return score ($Packet { xs, seed: 2 })
+io right (xs: #[U32]): U32 => return score ($Packet { xs, seed: 3 })
+io cached (n: U32): U32 => return score ($Packet { xs: #[n], seed: 4 })
+""")
+        wrapper = named_body(wat, "score")
+        self.assertEqual(generation_checks(wrapper), 1, wrapper)
+        worker, = called_workers(wat, wrapper)
+        self.assertIn("(param i32 i32 i32 i32)", worker)
+        self.assertEqual(generation_checks(worker), 0, worker)
+        for seed, name in enumerate(("left", "middle", "right"), 1):
+            body = named_body(wat, name)
+            self.assertIn("call $named.score#", body)
+            self.assertEqual(generation_checks(body), 0, body)
+            self.assertEqual(cli("run", module, name, "#[7]"), str(48 * 7 + seed))
+        cached = named_body(wat, "cached")
+        self.assertIn("call $worker.score", cached)
+        self.assertEqual(generation_checks(cached), 0, cached)
+        self.assertEqual(cli("run", module, "cached", "7"), "340")
+
+    def test_wave10_mutable_workers_guard_exported_callers(self):
+        source = """@[noinline]
+func overwrite (xs: own #[U32]) -> (x: U32): #[U32] =>
+  xs[0] := x
+  xs[1] := x + 1
+  xs[2] := x + 2
+  return xs
+
+@[noinline]
+func grow (xs: own #[U32]) -> (x: U32): #[U32] =>
+  xs := @storage.push self x
+  xs := @storage.push self (x + 1)
+  return xs
+
+@[noinline]
+func single (xs: own #[U32]): #[U32] =>
+  xs := @storage.push self 17
+  xs := @storage.push self 19
+  return xs
+
+io write_a (xs: own #[U32]): #[U32] => return overwrite xs 7
+io write_b (xs: own #[U32]): #[U32] => return overwrite xs 9
+io grow_a (xs: own #[U32]): #[U32] => return grow xs 11
+io grow_b (xs: own #[U32]): #[U32] => return grow xs 13
+io direct (xs: own #[U32]): #[U32] => return single xs
+"""
+        module, wat = self.wave7("mutable_entries", source)
+        guard = r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz"
+        # Mode 2 takes base and length. Mode 3 takes just the entry.
+        for name, caller, params in (("overwrite", "write_a", 3), ("grow", "grow_a", 2)):
+            wrapper = named_body(wat, name)
+            self.assertEqual(generation_checks(wrapper), 1, wrapper)
+            self.assertNotRegex(wrapper, guard)
+            worker, = called_workers(wat, wrapper)
+            self.assertIn("(param " + " ".join(["i32"] * params) + ")", worker)
+            body = named_body(wat, caller)
+            self.assertIn(f"call $named.{name}#", body)
+            self.assertRegex(body, guard)
+        direct = named_body(wat, "direct")
+        self.assertIn("call $worker.single", direct)
+        self.assertRegex(direct, guard)
+        self.assertEqual(cli("run", module, "write_a", "#[1, 2, 3]"), "#[7, 8, 9]")
+        self.assertEqual(cli("run", module, "grow_a", "#[1]"), "#[1, 11, 12]")
+        self.assertEqual(cli("run", module, "direct", "#[1]"), "#[1, 17, 19]")
+        self.assert_ownership_error(source + """
+const pool: #[U32] = #[1, 2, 3]
+func pass_pool (x: U32): #[U32] => return grow pool x
+io bad (x: U32): #[U32] => return pass_pool x
+""", "own_argument")
+
+    def test_wave10_single_generic_site_shares_checks(self):
+        module, wat = self.wave7("generic_dispatch", """type Input is data = $Input { xs: #[U32], index: U32 }
+
+@[noinline]
+func lookup (xs: #[U32]) -> (i: U32): U32 => return xs[i]
+
+@[noinline]
+func relay (p: Input) -> (x: t): (U32, t) =>
+  return (lookup p.xs p.index, x)
+
+io run (n: U32): U32 =>
+  let p = $Input { xs: #[n], index: 0 }
+  let (a, b) = relay p n
+  let (c, flag) = relay p true
+  if flag: return a + b + c
+  return 0
+""")
+        # A single source call becomes two calls with different type arguments.
+        self.assertEqual(wat.count("call $named.lookup#"), 2, wat)
+        self.assertEqual(generation_checks(named_body(wat, "lookup")), 1)
+        self.assertEqual(cli("run", module, "run", "7"), "21")
+
+    def test_wave10_shared_leaf_is_read_only(self):
+        module, wat = self.wave7("mixed_ownership", """type Mixed is data = $Mixed { saved: *#[U32], live: #[U32] }
+
+@[noinline]
+func update (p: own Mixed): U32 =>
+  let before = p.live.length
+  p.live[0] := p.saved[0] + 1
+  return before + p.live[0] + p.saved[0]
+
+io run (n: U32): U32 =>
+  let saved = @freeze #[n]
+  return update ($Mixed { saved, live: #[0u32] })
+""")
+        worker, = called_workers(wat, named_body(wat, "run"))
+        self.assertIn("(param i32 i32 i32 i32 i32 i32)", worker)
+        self.assertEqual(generation_checks(worker), 0, worker)
+        # Requiring write access on the frozen sibling would trap here.
+        self.assertEqual(cli("run", module, "run", "7"), "16")
+
+    def test_wave10_recent_checks_survive_saturation(self):
+        # Exceed both caches. Each newly allocated handle should still
+        # supply its own generation proof to two consecutive length reads.
+        steps = "".join(
+            f"  let a{i}: #[U32] = Array.with_capacity n\n"
+            f"  total := self + a{i}.length + a{i}.length\n"
+            for i in range(140)
+        )
+        module, wat = self.wave7("many_owners_live", f"""io run (n: U32): U32 =>
+  let total = n
+{steps}  return total
+""")
+        body = named_body(wat, "run")
+        self.assertEqual(generation_checks(body), 0, body)
+        self.assertLessEqual(body.count("i32.load offset=4"), 140, body)
+        self.assertEqual(cli("run", module, "run", "3"), "3")
+
+    def test_wave10_polymorphic_multi_owner(self):
+        params = " -> ".join(f"(p{i}: U32)" for i in range(13))
+        args = " ".join(["n"] * 13)
+        module, wat = self.wave7("many_owners", f"""@[noinline]
+func grow (a: own #[t]) -> (b: own #[t]) -> (v: t) -> {params}: (#[t], #[t]) =>
+  a := @storage.push self v
+  b := @storage.push self v
+  return (a, b)
+
+io run (n: U32): U32 =>
+  let (a, b) = grow #[n] #[n, n] n {args}
+  return 100 * a.length + 10 * b.length + b[2]
+""")
+        worker, = called_workers(wat, named_body(wat, "run"))
+        # The first owner is passed by entry. The second keeps its two
+        # original words and receives its own checked entry at the end.
+        self.assertIn("(param " + " ".join(["i32"] * 18) + ") (result i32 i32)", worker)
+        self.assertEqual(generation_checks(worker), 0, worker)
+        self.assertEqual(cli("run", module, "run", "5"), "235")
+
+    def test_wave10_loop_and_sequential_view_prechecks(self):
+        # Exceed the private calling convention so these exercise the
+        # intra-function scan independently of checked arguments.
+        params = " -> ".join(f"(p{i}: U32)" for i in range(15))
+        args = " ".join(["n"] * 15)
+        module, wat = self.wave7("view_prechecks", f"""type Input is data = $Input {{ v: &[U32] }}
+
+@[noinline]
+func loop_read (p: Input) -> (n: U32) -> {params}: U32 =>
+  let total = 0u32
+  for i in 0..n:
+    total := self + p.v[i]
+  return total
+
+@[noinline]
+func blocks (v: &[U32]) -> (n: U32) -> {params}: U32 =>
+  let a = do:
+    if n == 0: return 0u32
+    return v[0]
+  let b = do:
+    if n < 2: return 0u32
+    return v[1]
+  return a + b
+
+io run (n: U32): U32 =>
+  let xs = #[3u32, 7]
+  let v = &xs[0..n]
+  return loop_read ($Input {{ v }}) n {args} + blocks v n {args}
+""")
+        for name in ("loop_read", "blocks"):
+            body = named_body(wat, name)
+            self.assertEqual(generation_checks(body), 1, body)
+            self.assertEqual(body.count("i32.gt_u"), 2, body)
+        loop = named_body(wat, "loop_read")
+        self.assertEqual(generation_checks(loop[:loop.index("loop ")]), 1, loop)
+        for n, result in enumerate((0, 6, 20)):
+            self.assertEqual(cli("run", module, "run", str(n)), str(result))
+
+    def test_wave10_carry_identity_and_empty_length(self):
+        module, wat = self.wave7("carry_identity", """io edit (xs: own #[U32]): U32 =>
+  for i in 0..xs.length:
+    if i == 3:
+      xs := #[11u32]
+      break
+    xs[i] := xs[i] + 1
+  return xs[0]
+
+io replaced (xs: own #[U32]): U32 =>
+  let sum = 0u32
+  for i in 0..xs.length:
+    if i == 0:
+      xs := #[23u32]
+      continue
+    sum := self + xs[0] + xs.length
+  return sum
+
+io empty (n: U32): U32 =>
+  let xs: #[U32] = #[]
+  return xs.length + n
+
+io push (n: U32): U32 =>
+  let xs: #[U32] = #[]
+  let before = xs.length
+  xs := @storage.push self n
+  return before * 100 + xs.length * 10 + xs[0]
+""")
+        edit = named_body(wat, "edit")
+        self.assertEqual(generation_checks(edit.split("loop ", 1)[0]), 1, edit)
+        self.assertNotRegex(edit, r"(?s)\bloop .*?i32\.load offset=12.*?br 0\b")
+        self.assertEqual(cli("run", module, "edit", "#[2, 4]"), "3")
+        self.assertEqual(cli("run", module, "edit", "#[2, 4, 6, 8]"), "11")
+        self.assertEqual(cli("run", module, "replaced", "#[3, 4, 5]"), "48")
+        self.assertNotRegex(named_body(wat, "empty"), r"runtime\.check|i32\.load")
+        self.assertEqual(cli("run", module, "empty", "7"), "7")
+        self.assertEqual(cli("run", module, "push", "7"), "17")
+
+    def test_wave10_fork_keeps_undo_and_independent_workers(self):
+        module, wat = self.wave7("worker_fork", """@[noinline]
+func overwrite (xs: own #[U32]) -> (n: U32): U32 =>
+  xs[0] := n
+  return xs[0]
+
+@[noinline]
+func peek (v: &[U32]): U32 =>
+  let total = 0u32
+  for i in 0..v.length:
+    let x = v[i]
+    if x == 0: break
+    if x == total:
+      total := self + i
+    else:
+      total := self * 31 + x
+  return total
+
+io rollback (n: U32): U32 =>
+  let xs = #[3u32]
+  let changed = fork xs:
+    return overwrite xs n
+  return changed * 10 + xs[0]
+
+io independent (n: U32): U32 =>
+  let xs = #[n]
+  return peek (&xs[..])
+""")
+        self.assertIn("call $runtime.undo_record", named_body(wat, "overwrite"))
+        self.assertIn("call $runtime.undo_rewind", named_body(wat, "rollback"))
+        self.assertIn("call $worker.peek", named_body(wat, "independent"))
+        self.assertEqual(cli("run", module, "rollback", "8"), "83")
+        self.assertEqual(cli("run", module, "independent", "8"), "8")
+
     def test_wave9_boxed_carry_and_pool_field(self):
         fields = ", ".join(f"v{i}: U32" for i in range(32))
         values = ", ".join(f"v{i}: n" for i in range(32))
@@ -2192,9 +2652,9 @@ io check (n: U32): U32 => return guarded n
         self.assertEqual(cli("run", module, "check", "0"), "14")
         # A fresh box can contain a static owner. Writing that field
         # directly must be rejected before the backend even runs.
-        self.assert_aliased_update(source.replace("b.xs[0] := 7", "b.saved[0] := 7"))
+        self.assert_ownership_error(source.replace("b.xs[0] := 7", "b.saved[0] := 7"))
 
-    def assert_aliased_update(self, source):
+    def assert_ownership_error(self, source, code="aliased_update"):
         bad = self.work / "pool.sq"
         bad.write_text(source)
         result = subprocess.run(
@@ -2202,7 +2662,7 @@ io check (n: U32): U32 => return guarded n
              "--prelude", ROOT / "std/prelude.sq", "--runtime-index-checks"],
             capture_output=True, text=True, timeout=60)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("aliased_update", result.stdout + result.stderr)
+        self.assertIn(code, result.stdout + result.stderr)
 
     def test_wave9_fork_boxed_owner_rollback(self):
         fields = ", ".join(f"v{i}: U32" for i in range(32))
@@ -2234,7 +2694,7 @@ io run (n: U32): #[U32] =>
         self.assertEqual(cli("run", module, "run", "0"), "#[10, 3, 0]")
         self.assertEqual(cli("run", module, "run", "4"), "#[23, 3, 4]")
         # Replacing a field with a pool handle is legal. Writing through it is not.
-        self.assert_aliased_update(source.replace("b.xs := pool", "b.xs := pool\n  b.xs[0] := 1"))
+        self.assert_ownership_error(source.replace("b.xs := pool", "b.xs := pool\n  b.xs[0] := 1"))
 
     def test_wave9_open_row_writable_fields(self):
         fields = ", ".join(f"v{i}: U32" for i in range(32))
@@ -2289,8 +2749,10 @@ io check (n: U32): U32 =>
   return replace ($Big {{ {values}, seen: #[empty], counts: #[n], order: #[n] }}) n
 """)
         guard = r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz"
-        for name in ("reset", "notices"):
-            self.assertNotRegex(named_body(wat, name), guard)
+        self.assertNotRegex(named_body(wat, "reset"), guard)
+        notices, again = called_workers(wat, named_body(wat, "run"))
+        self.assertEqual(notices, again)
+        self.assertNotRegex(notices, guard)
         # Replacing one owner with a pool handle loses the whole-box proof.
         self.assertRegex(named_body(wat, "replace"), guard)
         # The first call appends to the truncated array, the second overwrites.
@@ -2467,13 +2929,10 @@ io run (n: U32): U32 => return read (#[n, 7u32], {values})
 
     def test_wave8_nested_inline_view_precheck(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/coordinate_stream", "--no-cache")
-        body = named_body(wat, "decode")
-        # Both coordinate producers read the same view. Validate it once
-        # under the nonempty guard, before allocating the flags array.
-        check = r"local\.get 0\s+local\.get 1\s+call \$runtime\.check"
-        self.assertEqual(len(re.findall(check, body)), 1, body)
-        self.assertRegex(body.split("call $runtime.open_array")[0],
-                         r"local\.get 3\s+if[^\n]*\s+" + check)
+        body, = called_workers(wat, named_body(wat, "main"))
+        # Both inline producers reuse the caller's validated view.
+        self.assertNotRegex(body, r"local\.get 0\s+local\.get 1\s+call \$runtime\.check")
+        self.assertIn("call $runtime.open_array", body)
         self.assertEqual(cli("run", module, "main", "#[1, 2, 3]"), "12.0")
 
     def test_wave8_flat_parameter_checks(self):
@@ -2531,16 +2990,23 @@ func forwarded_twice (xs: #[U32]) -> (n: U32): U32 =>
 
 io forwarded (n: U32): U32 => return forwarded_twice #[7u32] n
 """)
-        for name in ("read_pair", "loop_pair"):
-            body = named_body(wat, name)
-            self.assertEqual(body.count("call $runtime.check") + body.count("i32.load offset=12"), 2, body)
-            self.assertEqual(body.count("i32.gt_u"), 2, body)
         forward = named_body(wat, "forward")
-        self.assertNotIn("unreachable", forward)
-        self.assertNotIn("unreachable", named_body(wat, "forwarded_twice"))
+        # A guarded scalar result can still use the checked leaf ABI.
+        read_pair, = called_workers(wat, forward)
+        self.assertIn("(param " + " ".join(["i32"] * 11) + ")", read_pair)
+        self.assertEqual(generation_checks(read_pair), 0, read_pair)
+        self.assertNotIn("i32.gt_u", read_pair)
+        self.assertEqual(generation_checks(forward), 2, forward)
+        self.assertEqual(forward.count("i32.gt_u"), 2, forward)
+        loop_pair, = called_workers(wat, named_body(wat, "folded"))
+        self.assertIn("(param " + " ".join(["i32"] * 9) + ")", loop_pair)
+        self.assertEqual(generation_checks(loop_pair), 0, loop_pair)
+        self.assertNotIn("i32.gt_u", loop_pair)
+        twice = named_body(wat, "forwarded_twice")
+        self.assertLessEqual(generation_checks(twice), 1, twice)
         self.assertEqual(cli("run", module, "forwarded", "2"), "3")
-        one = named_body(wat, "one")
-        self.assertEqual(one.count("call $runtime.check") + one.count("i32.load offset=12"), 1)
+        one, = called_workers(wat, named_body(wat, "single"))
+        self.assertEqual(generation_checks(one), 0, one)
         self.assertLess(one.index("return"), one.index("unreachable"))
         for name, n, expected in [("run", 0, 17), ("run", 1, 14), ("run", 2, 20),
                                   ("single", 0, 3), ("folded", 0, 0), ("folded", 2, 20)]:
@@ -2840,7 +3306,7 @@ io run (n: U32): U32 =>
   let dst = reserve_more #[9u32] (&src[0..n]) n
   return dst.length
 """)
-        body = named_body(wat, "reserve_more")
+        body, = called_workers(wat, named_body(wat, "run"))
         self.assertNotRegex(body, r"i32\.add\s+local\.tee \d+\s+local\.get \d+\s+i32\.lt_u")
         self.assertRegex(body, r"i32\.const 268435455\s+i32\.gt_u")
         self.assertEqual(cli("run", module, "run", "0"), "1")
@@ -2864,10 +3330,10 @@ io run (n: U32): U32 =>
   let out = write_lanes dst callbacks[n % 10] ctx
   return out[0] + out[3]
 """)
-        body = named_body(wat, "write_lanes")
+        body, = called_workers(wat, named_body(wat, "run"))
         self.assertEqual(body.count("call_indirect"), 2, body)
         self.assertNotIn("i32.const -2147483648", body)
-        self.assertEqual(body.count("call $runtime.check") + body.count("i32.load offset=12"), 1, body)
+        self.assertEqual(generation_checks(body), 0, body)
         self.assertEqual(cli("run", module, "run", "13"), "26")
         cli("run", module, "run", "0", status=3)
 
@@ -2916,6 +3382,12 @@ func change (x: U32): U32 =>
 
 io run (x: U32): U32 => change x
 
+io continued (xs: own #[U32]): U32 =>
+  let before = xs.length
+  xs := grow self 23
+  xs := grow self 29
+  return before * 100 + xs.length
+
 @[noinline]
 func choose (xs: own #[U32]) -> (keep: Bool): #[U32] =>
   return if keep then xs else #[37u32]
@@ -2943,10 +3415,16 @@ io shrunk (x: U32): U32 =>
   return before + xs[2]
 """)
         change = named_body(wat, "change")
-        self.assertIn("call $named.make", change)
-        self.assertEqual(change.count("call $runtime.check"), 1, change)
+        make = next(called_workers(wat, change))
+        self.assertIn("(result i32 i32 i32)", make)
+        self.assertEqual(generation_checks(change), 0, change)
         self.assertNotIn("i32.const -2147483648", change)
         self.assertEqual(cli("run", module, "run", "7"), "237")
+        # A returned owner keeps the first generation proof, but its
+        # cached length must be refreshed after both appends.
+        continued = named_body(wat, "continued")
+        self.assertEqual(generation_checks(continued), 1, continued)
+        self.assertEqual(cli("run", module, "continued", "#[5, 6]"), "204")
         self.assertEqual(cli("run", module, "branch", "0"), "22")
         self.assertEqual(cli("run", module, "branch", "1"), "21")
         self.assertEqual(cli("run", module, "joined", "0"), "10")
@@ -2993,8 +3471,8 @@ io outside (n: U32): U32 =>
   let part = @array.slice xs 2 n
   return part.length
 """)
-        reads = named_body(wat, "read_twice")
-        self.assertEqual(reads.count("call $runtime.check"), 1, reads)
+        reads, = called_workers(wat, named_body(wat, "run"))
+        self.assertEqual(generation_checks(reads), 0, reads)
         self.assertLessEqual(reads.count("i32.gt_u"), 2, reads)
         self.assertNotRegex(named_body(wat, "slice"), r"i32\.sub\s+i32\.gt_u\s+i32\.or")
         for n, expected in [(0, 0), (1, 9), (4, 18)]:
@@ -3031,8 +3509,9 @@ io unbounded (n: U32): U32 =>
         cli("run", module, "twice", "268435456", status=3)
 
     def test_wave7_boxed_fields_and_owned_patterns(self):
+        # Eight two-word handles and a scalar exceed the 16-word flat limit.
         module, wat = self.wave7("fields", """type Pair is data = $Pair { a: #[U32], b: #[U32] }
-type Box is data = $Box { a: #[U32], b: #[U32], c: #[U32], d: #[U32], e: #[U32], stamp: U32 }
+type Box is data = $Box { a: #[U32], b: #[U32], c: #[U32], d: #[U32], e: #[U32], f: #[U32], g: #[U32], h: #[U32], stamp: U32 }
 
 @[noinline]
 func edit (p: own Pair) -> (x: U32): Pair =>
@@ -3045,21 +3524,26 @@ func edit (p: own Pair) -> (x: U32): Pair =>
 func inspect (box: Box): U32 =>
   let before = box.a.length
   let $Box { a } = box
-  return before + a.length
+  let after = a.length
+  if before == 0: return after
+  if a[0] == 0: return before + a[after - 1]
+  return before + after
 
 io run (x: U32): U32 =>
   let pair = edit ($Pair { a: #[0u32], b: #[0u32] }) x
-  let box = $Box { a: #[x], b: #[2u32], c: #[3u32], d: #[4u32], e: #[5u32], stamp: 0 }
+  let box = $Box { a: #[x], b: #[2u32], c: #[3u32], d: #[4u32], e: #[5u32], f: #[6u32], g: #[7u32], h: #[8u32], stamp: 0 }
   let original = box
   let before = inspect box
   box.stamp := x
   box.a := #[x, x + 1]
   return before + original.a.length * 10 + box.a.length * 100 + pair.a[0] + pair.b[0]
 """)
-        self.assertNotIn("i32.const -2147483648", named_body(wat, "edit"))
+        edit, = called_workers(wat, named_body(wat, "run"))
+        self.assertNotIn("i32.const -2147483648", edit)
         inspect = named_body(wat, "inspect")
         self.assertEqual(inspect.count("call $runtime.check"), 1, inspect)
         self.assertEqual(cli("run", module, "run", "7"), "227")
+        self.assertEqual(cli("run", module, "run", "0"), "212")
 
     def test_wave7_scalar_folds_keep_traps(self):
         module, wat = self.wave7("scalars", """@[invariant(buf.length == count)]

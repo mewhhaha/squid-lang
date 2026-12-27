@@ -1,0 +1,288 @@
+// Water draining from the ends of the planted trees. Build the short
+// list of tips within reach of the road once. Release times belong to
+// each branch in world time, independent of the driver and camera.
+import { Vec3 } from "std/vector"
+import * as math from "std/math"
+import { at, word, real, chance, vec } from "./bits"
+import * as shape from "./shape"
+import * as circuit from "./circuit"
+import * as deflect from "./deflect"
+import * as spray from "./spray"
+import * as rain from "./rain"
+
+type Tip is data = $Tip { p: Vec3, branch: F32 }
+type Site is data = $Site {
+  p: Vec3, tree: U32, bend: F32, transit: F32, phase: F32,
+}
+pub type Grove is data = $Grove {
+  fir: #[Tip], cherry: #[Tip], rows: #[U32], sites: #[Site],
+}
+
+pub func empty (_: Unit): Grove => $Grove { fir: #[], cherry: #[], rows: #[], sites: #[] }
+
+const sectors: U32 = 16
+const period: F64 = 1.8
+const gravity: F32 = 9.81
+
+// Each fan has a vertex at the end of its centre vein. Retain the
+// longest shoot in each sector. One such tip drains several sprays.
+func tips (tree: shape.Shape) -> (kind: U32): #[Tip] =>
+  let out = Array.create sectors ($Tip { p: vec 0.0 0.0 0.0, branch: 0.0 })
+  let far = Array.create sectors 0.0
+  for i in 0..tree.count:
+    let j = i*8
+    let trait = word tree.points (j+7)
+    if ((trait >> 16) & 255) != kind: continue
+    if real tree.points (j+4) != 0.5 or real tree.points (j+5) != 1.0: continue
+    let x = real tree.points j
+    let z = real tree.points (j+2)
+    let angle = math.atan2_f32 z x
+    let k = F32.to_u32 ((angle*0.15915494+0.5)*sectors.to_f32) % sectors
+    let d = x*x+z*z
+    if k < out.length and k < far.length and d > far[k]:
+      out[k] := $Tip { p: vec x (real tree.points (j+1)) z, branch: (trait >> 24).to_f32 }
+      far[k] := d
+  return out
+
+pub func sample (fir: shape.Shape) -> (cherry: shape.Shape): Grove =>
+  let roof = empty ()
+  roof.fir := tips fir 1
+  roof.cherry := tips cherry 2
+  return roof
+
+func fraction (x: F32): F32 => x-floor x
+
+// Match the close tree in solid.vert. The same growth code controls
+// all the leaves of a bough. A cherry bends as a single crown.
+func grow (tip: Tip) -> (seed: F32) -> (height: F32) -> (cherry: Bool): (Vec3,F32) =>
+  let p = tip.p
+  let bend = p.y*p.y*0.10
+  if cherry:
+    let form = floor (fraction (seed*5.53)*3.0)-1.0
+    let (s,c) = sin_cos (form*p.y*0.43)
+    let x = p.x*(0.963-0.070*form)
+    let z = p.z*(0.976+0.054*form)
+    let lean = form*p.y*p.y
+    p := vec (c*x-s*z-0.080*lean) (p.y*(1.035-abs form*0.041)) (s*x+c*z+0.039*lean)
+  else:
+    let shade = fraction (seed*8.67)*smoothstep 5.5 15.0 height
+    let broad = if fraction (seed*13.31) < 0.5 then 0.0 else 1.0
+    let form = floor (shade*3.0)*2.0+broad
+    let id = tip.branch
+    let a = fraction (0.0731*id+(form+0.71)*0.728)-0.5 + (fraction (0.113*id+7.7*seed)-0.5)*0.42
+    let b = fraction (0.0417*id+(form+0.71)*0.37)-0.5 + (fraction (0.076*id+23.2*seed)-0.5)*0.42
+    let c = fraction (0.1319*id+(form+0.71)*0.618)-0.5 + (fraction (0.121*id+45.1*seed)-0.5)*0.42
+    let lift = 0.046+form*0.050+(fraction (seed*27.3)-0.5)*0.036
+    let x = p.x-sin (p.y*6.0)*0.005
+    let z = p.z-p.y*p.y*0.016
+    let y = p.y+(1.0-p.y)*lift+(b*0.41-0.24*(1.0-broad))*sqrt (x*x+z*z)
+    let gain = lerp 0.86 1.03 broad + (0.12+0.41*broad)*smoothstep 0.50 0.94 p.y + a*0.41
+    bend := self+sqrt (p.x*p.x+p.z*p.z)*0.186
+    p := vec (sin (y*6.0)*0.005+gain*x-c*0.46*z) y (y*y*0.016+gain*z+c*0.46*x)
+  let width = 0.75+seed*0.56
+  let x = p.x*width+p.y*(fraction (seed*37.0)-0.5)*0.058
+  let z = p.z*width+p.y*(fraction (seed*103.0)-0.5)*0.058
+  let (s,c) = sin_cos (seed*97.0)
+  return (vec (c*x-s*z) p.y (s*x+c*z)*height, bend)
+
+// The terminal speed law also used in fall.vert. Diameter in metres.
+pub func terminal (radius: F32): F32 => 9.65-10.3*math.exp_f32 (-1200.0*radius)
+
+// Solve vertical fall under quadratic drag and the horizontal drag
+// due to that vertical speed. The horizontal velocity relative to
+// the air decays as sech(g*t/v). Its integral is atan(sinh(g*t/v)).
+pub func flight (at: Vec3) -> (initial: Vec3) -> (wind: Vec3) -> (speed: F32) -> (age: F32): (Vec3,Vec3) =>
+  let tau = speed/gravity
+  let e = math.exp_f32 (0.0-age/tau)
+  let c = 1.0/(1.0+e*e)
+  let sech = 2.0*e*c
+  let rise = speed*tau*math.ln_f32 sech
+  let distance = tau*(1.57079633-2.0*math.atan_f32 e)
+  let drift = initial-wind
+  let p = at + wind*age + drift*distance + vec 0.0 rise 0.0
+  let v = wind + drift*sech - vec 0.0 (speed*(1.0-e*e)*c) 0.0
+  return (p,v)
+
+pub func duration (height: F32) -> (speed: F32): F32 =>
+  let tau = speed/gravity
+  return tau*math.acosh_f32 (math.exp_f32 (height/(tau*speed)))
+
+func drain (grove: own Grove) -> (road: circuit.Circuit) -> (k: U32) -> (j: U32) -> (tip: Tip) -> (base: Vec3) -> (code: F32): Grove =>
+  let height = floor (abs code)/16.0
+  let seed = fraction (abs code)/0.99
+  let (offset,bend) = grow tip seed height (code < 0.0)
+  let p = base+offset
+  // Use a representative drop to discard tips draining beyond
+  // the shoulders. The final path includes the wind at release.
+  let rise = p.y-at road.y k
+  if rise < 1.85: return grove
+  let speed = terminal 0.00225
+  let guess = duration (rise-1.05) speed
+  let (target,_) = flight p (vec 0.0 0.0 0.0) (vec 1.67 0.0 (-0.85)) speed guess
+  let spot = circuit.locate_near road k target.x target.z
+  if abs spot.left > 5.35: return grove
+  let high = p.y-circuit.height road spot
+  if high < 2.4: return grove
+  let transit = duration (high-1.05) speed
+  let phase = period.to_f32*chance grove.sites.length (j+23)
+  grove.sites := self.push ($Site { p, tree: j, bend, transit, phase })
+  return grove
+
+pub func plant (grove: own Grove) -> (road: circuit.Circuit) -> (rows: #[U32]) -> (firs: #[F32]): Grove =>
+  let cherry = grove.cherry.copy
+  let pine = grove.fir.copy
+  grove.rows := Array.with_capacity (road.count+1)
+  for k in 0..road.count:
+    grove.rows := self.push grove.sites.length
+    for j in word rows k..word rows (k+1):
+      let code = at firs (4*j+3)
+      if abs code < 64.0: continue
+      let base = vec (at firs (4*j)) (at firs (4*j+1)) (at firs (4*j+2))
+      if code < 0.0:
+        for tip in cherry:
+          grove := drain self road k j tip base code
+      else:
+        for tip in pine:
+          grove := drain self road k j tip base code
+  grove.rows := self.push grove.sites.length
+  grove.cherry := #[]
+  grove.fir := #[]
+  return grove
+
+// The flexible tips inherit the speed of the bough at release. The
+// two oscillations match sway() in solid.vert, including the phase
+// of the gust moving through the valley.
+func release (site: Site) -> (firs: #[F32]) -> (time: F32): (Vec3,Vec3) =>
+  let j = 4*site.tree
+  let x = at firs j
+  let z = at firs (j+2)
+  let seed = fraction (abs (at firs (j+3))) / 0.99
+  let (g,dg) = sin_cos (time*1.3+x*0.05+z*0.04)
+  let speed = 2.1+seed
+  let (a,da) = sin_cos (time*speed+x*0.7+seed*40.0)
+  let direction = vec 0.8 0.0 0.6
+  let p = site.p + direction*((a*0.6+(g*0.5+0.5))*site.bend)
+  let v = direction*((da*speed*0.6+dg*0.65)*site.bend)
+  return (p,v)
+
+type Drop is data = $Drop { p: Vec3, v: Vec3, radius: F32, alpha: F32 }
+pub type Shower is data = $Shower { spent: #[U32], beads: #[Drop] }
+
+pub func clear (_: Unit): Shower => $Shower { spent: #[], beads: #[] }
+
+// Use the same time and wind as the open shower, with a little
+// spread where adjacent wet tips release their water together.
+func wind (time: F32) -> (salt: U32): Vec3 =>
+  let gust = cos (0.98646*time)
+  let x = 1.67+0.38*gust+0.28*(chance salt 19-0.5)
+  let z = -0.85-0.24*gust+0.28*(chance salt 21-0.5)
+  return vec x 0.0 z
+
+// A drop moves at most a few centimetres across the road in an
+// ordinary frame. Bound the car's whole motion once so we only have
+// to reconstruct the start of the arc near an actual body.
+type Reach is data = $Reach { low: Vec3, high: Vec3 }
+
+func reaches (cars: #[deflect.Moving]) -> (hulls: #[deflect.Hull]) -> (dt: F32): #[Reach] =>
+  let out: #[Reach] = Array.with_capacity cars.length
+  for car in cars:
+    let j = car.model
+    if j >= hulls.length: continue
+    let a = car.a.middle
+    let b = car.b.middle
+    let r = hulls[j].extent+0.003
+    // Convex combinations of bough and air speed never exceed
+    // 3 m/s horizontally. Vertically the drop falls at most 10.
+    let margin = vec (r+3.0*dt) (r+10.0*dt) (r+3.0*dt)
+    let low = vec (min a.x b.x) (min a.y b.y) (min a.z b.z) - margin
+    let high = vec (max a.x b.x) (max a.y b.y) (max a.z b.z) + margin
+    out := self.push ($Reach { low, high })
+  return out
+
+func nearby (p: Vec3) -> (boxes: #[Reach]): Bool =>
+  for box in boxes:
+    if p.x < box.low.x or p.x > box.high.x: continue
+    if p.z < box.low.z or p.z > box.high.z: continue
+    if p.y >= box.low.y and p.y <= box.high.y: return true
+  return false
+
+// Only resolve individual drops during the last part of their flight.
+// Their position at either end of the frame comes from the same
+// release, even when the branch was well outside the visible forest.
+pub func shower (field: own Shower) -> (wake: own spray.Wake) -> (grove: Grove) -> (firs: #[F32]) -> (road: circuit.Circuit) -> (near: U32) -> (hulls: #[deflect.Hull]) -> (cars: #[deflect.Moving]) -> (time: F64) -> (dt: F32): (Shower,spray.Wake) =>
+  field.beads := self.truncate 0
+  if field.spent.length != grove.sites.length:
+    field.spent := Array.create grove.sites.length 0u32
+  let boxes = reaches cars hulls dt
+  let start = near + road.count - F32.to_u32 (24.0/road.step)
+  for n in 0..F32.to_u32 (60.0/road.step):
+    let k = (start+n)%road.count
+    for i in word grove.rows k..word grove.rows (k+1):
+      if i >= grove.sites.length: continue
+      let site = grove.sites[i]
+      let now = time + site.phase.to_f64
+      let cycle = F64.to_u32 (now/period)
+      let phase = (now-cycle.to_f64*period).to_f32
+      let salt = cycle*137057+i
+      // The leading drop is followed by a few smaller ones. Rain
+      // over the crown at the time of release governs both amounts.
+      // Choose one release time from the cycle. Reconstructing it
+      // by subtracting a rounded age would move the branch slightly
+      // between successive evaluations of the same drop.
+      let released = cycle.to_f64*period-site.phase.to_f64-(site.transit-0.72-0.16*chance salt 8).to_f64
+      let age = (time-released).to_f32
+      if age <= 0.0: continue
+      let event = released.to_f32
+      let load = rain.intensity (rain.cover site.p.x site.p.z event)
+      if chance salt 22 > 0.34+load*0.52: continue
+      let count = 2 + F32.to_u32 (1.95*load+1.85*chance salt 9)
+      let mask = cycle << 8
+      let history = word field.spent i
+      if history >> 8 == cycle: mask := history
+      for j in 0u32..count:
+        let bit = 1u32 << j
+        if (mask & bit) != 0: continue
+        let key = salt*17+j
+        let delay = j.to_f32*(0.024+0.033*chance key 21)
+        let elapsed = age-delay
+        if elapsed <= 0.0: continue
+        let size = chance key 33
+        let r = if j == 0 then 0.00195+0.00072*size else 0.00132+0.00083*size
+        let speed = terminal r
+        let when = event+delay
+        let (p,v) = release site firs when
+        let gust = wind when key
+        let (here,velocity) = flight p v gust speed elapsed
+        let seconds = min elapsed dt
+        if seconds > 0.0 and nearby here boxes:
+          let (was,incoming) = flight p v gust speed (elapsed-seconds)
+          let hit = deflect.sweep hulls cars was here r seconds dt
+          if hit.step <= 1.0:
+            let relative = incoming + (velocity-incoming)*hit.step - hit.velocity
+            let normal = max 0.0 (0.0-relative.dot hit.outward)
+            if normal > 0.0:
+              wake := spray.strike self hit (r/spray.drop_radius) normal false false (chance key 15) (seconds*(1.0-hit.step))
+            mask := self | bit
+            continue
+        let spot = circuit.locate_near road k here.x here.z
+        if here.y < circuit.height road spot + r:
+          mask := self | bit
+          continue
+        let alpha = 0.97*smoothstep 0.0 0.18 phase
+        field.beads := self.push ($Drop { p: here, v: velocity, radius: r, alpha })
+      // A drop that has touched a car cannot travel on through the
+      // glass next frame. The upper bits identify its release cycle.
+      if i < field.spent.length: field.spent[i] := mask
+  return (field,wake)
+
+pub func describe (out: own #[F32]) -> (field: Shower) -> (eye: Vec3): #[F32] =>
+  for drop in field.beads:
+    if out.length >= spray.limit*12: break
+    let d = drop.p-eye
+    if d.dot d > 400.0: continue
+    let v = drop.v
+    let alpha = drop.alpha*(1.0-smoothstep 169.0 400.0 (d.dot d))
+    // The projected radius in puff.vert includes a size multiplier.
+    // 0.39 + 0.29 * (25/29) recovers the swept sphere's 0.64.
+    out := self.extend #[drop.p.x,drop.p.y,drop.p.z,drop.radius/spray.drop_radius,spray.water,alpha,0.0,0.5,v.x,v.y,v.z,25.0/29.0]
+  return out

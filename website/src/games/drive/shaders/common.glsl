@@ -36,6 +36,8 @@ layout(std140) uniform Frame {
   vec4 capture_cars[90]; // per face, five rival centres, headings and up vectors
   vec4 reversing[6];  // signed spacing, height, original reach, reversing filament output
   vec4 clear_lens[6]; // current L/R reach and the lens half-width and height
+  vec4 buckets;   // sine and cosine of remaining travel, now and before
+  vec4 pod_axis;     // height, reach, dipped light output, motor clock
 };
 
 const float PI = 3.14159265;
@@ -276,7 +278,7 @@ float beam_clear(sampler2DArrayShadow maps, vec3 point, int car) {
   float bias = car==0 ? 0.00026 : 0.00044;
   float clear = texture(maps, vec4(st,3.0,u.z-bias));
   if (car>0) clear = mix(clear,1.0,smoothstep(56.0,73.0,distance(eye.xyz,cars[car].xyz)));
-  return clear * beam_skirt(q.xy / q.w);
+  return clear * beam_skirt(q.xy / q.w) * (car == 0 ? pod_axis.z : 1.0);
 }
 
 // The last half-row of the headlamp map holds the two tripod views.

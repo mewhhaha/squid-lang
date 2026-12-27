@@ -315,10 +315,16 @@ struct RodataFieldEntry {
     field_name: u32 = 0,
     entry_idx: u32 = 0,
 }
+struct CheckedLeaf {
+    param_idx: u8 = 0,
+    word_off: u16 = 0,
+    kind: u8 = 0, // 1 array entry, 3 guest view base
+    step: u32 = 0,
+}
 // Specialized recursive worker descriptor for a 1..4 function SCC.
 // param_modes[i]: 0 = normal, 1 = Mode R read-only (base, len),
 // 2 = Mode R mutable own non-resizing (base, len), 3 = Mode M own resizing (entry),
-// 4 = wide all-F32 aggregate packed into v128 lanes (N/4 x v128).
+// 4 = wide all-F32 aggregate packed into v128 lanes (N/4 x v128), 5 = borrowed guest view (base, len).
 struct WorkerSpec {
     unit: u32 = 0,
     scc_len: u32 = 0,
@@ -326,7 +332,12 @@ struct WorkerSpec {
     scc_insts: u32[4] = [0; 4],
     scc_fns: u32[4] = [0; 4],
     param_count: u32 = 0,
-    param_modes: u8[8] = [0; 8],
+    param_modes: u8[16] = [0; 16],
+    leaves: CheckedLeaf[24] = [CheckedLeaf {}; 24],
+    leaf_tys: Ty[24] = [0; 24],
+    leaves_len: u8 = 0,
+    checked_return: bool = false,
+    is_recursive: bool = false,
     drop_param: u8 = 0xff,
     drop_ret_pos: i8 = -2,
     drop_word_start: u32 = 0,
@@ -693,7 +704,9 @@ root struct State {
     seq_release_fn: u32 = 0,
     seq_simd_find_fn: u32 = 0,
     seq_helpers: U64Map = U64Map {},
-    // Specialized recursive worker specs: instance_id -> 1-based index into worker_specs.
+    // Resolved function uses, capped at two before parallel emission.
+    direct_call_sites: U64Map = U64Map {},
+    // Specialized worker specs: instance_id -> 1-based index into worker_specs.
     worker_map: U64Map = U64Map {},
     worker_specs: WorkerSpec[>..] = [],
     // Cross-function argument specializations (1-based index stored in InstanceKey.parent).
@@ -4201,7 +4214,17 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, out: u8[>..<]&) {
             packU32(out, ws.scc_insts[si]);
             packU32(out, ws.scc_fns[si]);
         }
-        for pi in 0..8 { out.push(ws.param_modes[pi]); }
+        for mode in ws.param_modes { out.push(mode); }
+        out.push(if ws.checked_return { 1 } else { 0 });
+        out.push(if ws.is_recursive { 1 } else { 0 });
+        out.push(ws.leaves_len);
+        for leaf, i in ws.leaves[..ws.leaves_len] {
+            out.push(leaf.param_idx);
+            out.push(leaf.kind);
+            packU32(out, leaf.word_off);
+            packU32(out, leaf.step);
+            packU32(out, ws.leaf_tys[i]);
+        }
     }
     pool.synced_worker_specs = g.s.worker_specs.len;
 }
@@ -4670,16 +4693,29 @@ fn applySyncDelta(
             no_scope_alloc: ws_no_scope,
         };
         pos += 19;
-        if ws.scc_len > 4 || pos + (ws.scc_len as i64) * 12 + 8 > sync.len { return false; }
+        if ws.scc_len > 4 || ws.param_count > 16 || pos + (ws.scc_len as i64) * 12 + 19 > sync.len { return false; }
         for si in 0..(ws.scc_len as i64) {
             ws.scc_bindings[si] = squid_bytes::get_u32(sync, pos);
             ws.scc_insts[si] = parentToWorkerInst(squid_bytes::get_u32(sync, pos + 4));
             ws.scc_fns[si] = squid_bytes::get_u32(sync, pos + 8);
             pos += 12;
         }
-        for pi in 0..8 {
+        for pi in 0..16 {
             ws.param_modes[pi] = sync[pos];
             pos += 1;
+        }
+        ws.checked_return = sync[pos] != 0;
+        ws.is_recursive = sync[pos + 1] != 0;
+        ws.leaves_len = sync[pos + 2];
+        pos += 3;
+        if ws.leaves_len > 24 || pos + (ws.leaves_len as i64) * 14 > sync.len { return false; }
+        for i in 0..(ws.leaves_len as i64) {
+            let off = squid_bytes::get_u32(sync, pos + 2);
+            if sync[pos] >= ws.param_count || (sync[pos + 1] != 1 && sync[pos + 1] != 3) || off > 65535 { return false; }
+            ws.leaves[i] = CheckedLeaf { sync[pos], off as u16, sync[pos + 1], squid_bytes::get_u32(sync, pos + 6) };
+            pos += 10;
+            ws.leaf_tys[i] = readSyncTy(sync, pos, ok);
+            if !ok { return false; }
         }
         let spec_idx = g.s.worker_specs.len;
         g.s.worker_specs.push(ws);
@@ -5428,7 +5464,48 @@ fn applyStreamJob(
     return true, Error.none;
 }
 
+fn recordFunctionUse(g: Generator&, m: const Module&, ref: BindingRef, dispatched: bool = false) {
+    if ref.binding == 0 { return; }
+    if ref.unit == 0 {
+        let kind = m.bindings[ref.binding].kind;
+        if kind == iface::Kind.local || kind == iface::Kind.parameter { return; }
+    }
+    let target = g.resolve(m, ref);
+    if target.binding == 0 || !g.hasUnit(target.unit) { return; }
+    let owner .= g.units[target.unit - 1];
+    let body .= owner.body(target.binding);
+    if !body || !body.is_function || body.root == 0 { return; }
+    let k = key64(target.unit, target.binding);
+    let count, _ = g.s.direct_call_sites.get(k);
+    if count >= 2 { return; }
+    if dispatched || owner.node(body.root).tag == core::Tag.contract_method {
+        g.s.direct_call_sites.put(k, 2);
+    } else {
+        g.s.direct_call_sites.put(k, count + 1);
+    }
+}
+
 fn emitAll(g: Generator&) -> Error {
+    // Frozen before openEmitPool forks. Count a curried apply chain once
+    // at its head, including imported references and function values.
+    g.s.direct_call_sites.clear();
+    for m in g.units {
+        for node, nid in m.nodes {
+            if node.tag == core::Tag.call {
+                recordFunctionUse(g, m, m.calls[node.a].target);
+            } else if node.tag == core::Tag.reference {
+                recordFunctionUse(g, m, m.reference(nid as u32));
+            }
+        }
+        // Associated operators and projections select their target from
+        // the concrete receiver. No syntactic count proves a unique use.
+        for method in m.associated { recordFunctionUse(g, m, method.target, true); }
+        for member in m.implementation_members {
+            if member.kind == iface::ImplementationMemberKind.value {
+                recordFunctionUse(g, m, BindingRef { member.target.unit, member.target.binding }, true);
+            }
+        }
+    }
     var next: i64 = 0;
     var dispatched: i64 = 0;
     var pool_draining = false;

@@ -13,7 +13,8 @@ const AT_CAPTURE = PLANE + 4;
 const RECORD = 3 * 5 * 4;
 export const REVERSE = AT_CAPTURE + 6 * RECORD;
 export const CLEAR_LENS = REVERSE + 24;
-export const FRAME_FLOATS = CLEAR_LENS + 24;
+export const LIFT = CLEAR_LENS + 24;
+export const FRAME_FLOATS = LIFT + 8;
 
 /** Retain the poses which are actually present in this face of the cube. */
 export function captureFace(frame: Float32Array, side: number, at: V3): void {
@@ -149,9 +150,10 @@ export function glassView(
   seat: number,
   out: Float32Array,
   basis: Float32Array,
+  sample?: { eye: V3; shift: [number, number] },
 ) {
   const offset = (axis: number) =>
-    head[4 + axis]! -
+    (sample?.eye[axis] ?? head[4 + axis]!) -
     poses[9 + axis]! -
     poses[3 + axis]! * condition[72]! -
     poses[6 + axis]! * condition[73]!;
@@ -183,7 +185,35 @@ export function glassView(
     out[3 * i + 1] = scale * 1000 * (y * w - z * dot(ray, along));
     out[3 * i + 2] = scale * w;
   }
+  // An off-axis lens shifts the ray through each pixel. This term
+  // cancels the eye displacement at the selected focal plane.
+  if (sample) {
+    for (let i = 0; i < 3; i++) {
+      out[6 + i] = out[6 + i]! + sample.shift[0] * out[i]! + sample.shift[1] * out[i + 3]!;
+    }
+  }
   return -z;
+}
+
+// A tap and the shader must strike the same point on the windscreen.
+// x and y are in millimetres. Focus uses depth along the optical axis.
+export function onGlass(
+  map: Float32Array,
+  distance: number,
+  outline: Float32Array,
+  u: number,
+  v: number,
+) {
+  const row = (i: number) => map[i]! * (2 * u - 1) + map[3 + i]! * (1 - 2 * v) + map[6 + i]!;
+  const w = row(2);
+  if (!(w > 0 && distance > 0)) return undefined;
+  const x = row(0) / w;
+  const y = row(1) / w;
+  const height = outline[2]!;
+  if (y <= 0 || y >= height) return undefined;
+  const side = outline[0]! + ((outline[1]! - outline[0]!) * y) / height;
+  if (Math.abs(x) >= side) return undefined;
+  return { x, y, depth: distance / w };
 }
 
 // The four loaded hubs do not sit at equal heights above the road.
@@ -201,7 +231,8 @@ export const FOLDS = FLAPS + 6 * 4;
 export const PANEL_WORDS = 32;
 export const SIGHT = FOLDS + 6 * PANEL_WORDS;
 export const AIRFLOW = SIGHT + 6 * 4;
-export const CONDITION_WORDS = AIRFLOW + 6;
+export const RETRACTORS = AIRFLOW + 6;
+export const CONDITION_WORDS = RETRACTORS + 8;
 
 // Millimetres of movement at the collar come from a quiet breath.
 // Use stage time so pausing, half speed and seeking preserve the pose.

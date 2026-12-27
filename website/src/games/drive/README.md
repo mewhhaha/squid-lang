@@ -327,7 +327,7 @@ beat the more powerful BMW through the bends.
 Press **O** or choose **Photo** in the game bar. This stops time in the
 garage, on the road and in replays, including halfway through a recorded
 step. **C** cycles through Current, Orbit, Passenger, Shoulder, Dash,
-Helmet and Hands. **R** restores the starting view and settings.
+Helmet, Hands and Glass. **R** restores the starting view and settings.
 **H** hides the controls. Press it again or tap the picture to show them.
 
 Drag to orbit. Shift-drag or use two fingers to move the subject in the
@@ -335,7 +335,7 @@ frame. Pinch or scroll to move closer. With a keyboard, use the arrows,
 WASD and the plus and minus keys respectively. Moving the camera or
 changing the lens from Current switches to Orbit.
 
-From Passenger through Hands the camera stays on its mount. Drag or
+From Passenger through Glass the camera stays on its mount. Drag or
 use the arrows to aim. Pinch or scroll to zoom. Try Helmet for the
 driver's line of sight and reflections, or Hands during an upshift.
 The camera crosses the cabin with the wheel when you change cars.
@@ -345,6 +345,14 @@ behind the wheel, the other hand takes priority. Aim away from the
 default Hands composition to put autofocus back at the centre.
 Helmet focuses through the visor on the nearer visible eye. To focus
 on the reflected instruments or the shield itself, tap the visor.
+
+Glass looks forward from just to the passenger side of the centreline.
+It starts with a 42 mm lens focused on the windscreen. Aim at a splash
+and zoom in to see the rim break up. On any cabin mount, tap a bead to
+focus on the pane at that point. Tap through a clear patch to focus on
+the car or road beyond. A wiper or hand closer to the lens still takes
+priority. Switch focus back to Auto in Glass to follow the middle of
+the pane as you reframe.
 
 - The brackets change the lens from 16 to 135 mm in Orbit and 10 to
   112 mm on a mount. A longer lens narrows the view.
@@ -370,8 +378,13 @@ every sample. An offset projection keeps the chosen plane sharp as
 the eye moves. The renderer averages the light before tone mapping,
 with up to 65 samples for a long lens. Each ray sees the same simulation
 time, including airborne stones, water on the glass and the driver's
-grip. The airflow over a side window comes from the velocity along that
-car's own centreline, so a cut or a freeze preserves the streaks.
+grip. On a cabin mount, each sample intersects the raked windscreen
+from its own position in the aperture. The renderer bends the light
+through the water and adds the dashboard reflections before accumulating
+the exposure. This lets a bead stay sharp against a blurred road or
+spread out over a sharply focused tail lamp. The airflow over a side
+window comes from the velocity along that car's own centreline, so
+a cut or a freeze preserves the streaks.
 
 ## Cars
 
@@ -670,10 +683,30 @@ of the opening actually falls inside it, including diagonal cuts. The early Golf
 quarter light. The E30 reverses the rake of the rear window at the sill.
 
 The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,
-raised lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
+lifting lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
 follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
 See the side view of the three-door on pages 6–7, the raised lamps on
-8–9 and the hatch on 15. The lights stay raised throughout the stage.
+8–9 and the hatch on 15.
+
+Select the Trueno in the garage to watch its lamps rise. The driver
+waits for the lift before blipping the throttle. Changing class or
+event keeps the position of the lamps. They stay up on the stage.
+Photo mode freezes the mechanism and bulb temperature with the car.
+
+[The light wells](recess.sq) cut through the triangles of the bonnet.
+The vertical returns start at the cut edges. The moving assembly
+includes the folded cover, housing, reflector, lens and screws. The
+fourth component of the packed normal identifies those vertices in
+both detailed and reflection meshes. Both ends of a shutter interval
+rotate about the same two journals. The crank takes about 0.58 s
+for a half turn. That timing, the motor speed and the 4 to 1 ratio of
+rod length to crank radius are estimates.
+
+The open stop closes the relay. The dipped beams, mist, road reflections,
+lamp scatter and the lenses all follow the warming [filament](filament.sq).
+[Two small motors](retractors.ts) sound through the same stereo path as
+the car. Their brushes and commutators run at slightly different speeds.
+The stop excites the mounting plate again as the switch closes.
 
 [bmw.sq](bmw.sq) uses the slim steel bumpers, smaller paired lights
 and shallow rear clusters in [325i A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i-0).
@@ -1517,6 +1550,25 @@ downpour there are more streaks, rings and beads, the roof resonates
 more often and the steady patter gets louder. Standing water on this
 already saturated road stays in the same hollows.
 
+[Throughfall](throughfall.sq) is the larger water that collects on
+branches. At planting, the game samples the ends of the longest shoots in
+16 directions around each fir and cherry. The positions use the same
+growth, lean and wind equations as the close tree mesh. It keeps tips
+that can drip onto the road and shoulders. The moving shower controls
+the chance and size of each group. This is a separate estimate of water
+draining from saturated foliage. It does not model storage on each leaf
+or subtract intercepted water from the background shower.
+
+Each group has a release time on the stage clock. Drops inherit the
+tip's motion. The vertical path solves quadratic drag with a terminal
+speed set by diameter. Horizontal drag uses the vertical speed as an
+approximation to airspeed. The game reconstructs both ends of each arc
+near the player, even if the tree was out of view at release. A sweep
+against the moving bodywork finds the first struck panel. That drop
+then leaves the air. On the windscreen it makes the same crown, beads
+and trails as tyre spray. The following drops can still hit further
+along the car or fall behind it onto the road.
+
 ## Wet glass and sound
 
 [rain.sq](rain.sq) measures droplets in millimetres on each tapered
@@ -1607,9 +1659,12 @@ The car’s environment map approximates rays leaving the screen and
 reflections back into the cabin. The brighter lower rim includes a spread
 of skylight. The view stays focused on the road, from 9 metres at rest
 to about 21 metres at 100 km/h. The lens projects a 3.3 mm pupil onto
-the tilted glass and samples it at the centre and on two rings. This
-softens the whole outline of a drop, including rays that just miss
-the water. The same coverage controls how much of the second dashboard
+the tilted glass. Six opposing pairs of rays turn with the long axis
+of the resulting ellipse. Their offsets along that axis are staggered
+to avoid visible rows in the rim of a splash. Together with the centre
+ray, the pattern integrates any polynomial of degree five or less over
+the pupil. This softens the whole outline of a drop, including rays
+that just miss the water. The same coverage controls how much of the second dashboard
 reflection remains. The lower-cost renderer uses the centre ray alone.
 
 The [dashboard reflection](shaders/scuttle.vert) uses the fascia and
@@ -1767,7 +1822,11 @@ resonances. It uses six approximate responses for body steel, glazing,
 the Trabant’s Duroplast skin, the floor, lamp lenses and trim. Each
 response has four strike regions. A hard blow adds one of 16 short
 attacks from the gravel recording. Dirt has a softer onset and a parcel
-of water has a longer noise tail. These are sound design estimates.
+of water has a longer noise tail. For individual water drops up to
+5.4 mm across, a short force pulse also excites the struck plate.
+Normal momentum sets the level. The ratio of diameter to closing speed
+sets the attack while the panel keeps its natural frequencies. These
+are sound design estimates.
 The mixer sums all audible hits into one stereo buffer per frame before
 cabin filtering and forest reflections. Seeking fades the old tails.
 

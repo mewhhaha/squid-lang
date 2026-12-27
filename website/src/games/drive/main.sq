@@ -22,6 +22,7 @@ import * as school from "./school"
 import * as driver from "./driver"
 import * as cluster from "./cluster"
 import * as helmet from "./helmet"
+import * as throughfall from "./throughfall"
 import * as fallen from "./fallen"
 import * as grove from "./grove"
 import * as hud from "./hud"
@@ -161,7 +162,7 @@ type State is data = $State {
   loaded: U32,
   road: circuit.Circuit,
   hills: land.Land,
-  firs: #[F32], rows: #[U32], autumn: fallen.Field,
+  firs: #[F32], rows: #[U32], roof: throughfall.Grove, shower: throughfall.Shower, autumn: fallen.Field,
   tree_bounds: #[grove.Stand], timber: #[F32],
   // How many trees each square of land has, and how many come before them.
   flock: #[U32],
@@ -176,7 +177,7 @@ type State is data = $State {
   sound: sound.Sound,
   screen: rain.Screen, tape: replay.Tape, exposure: Exposure,
   mode: Mode, choice: U32, cup: Bool, event: timing.Event, splits: timing.Splits, angle: U32,
-  since: F32,
+  since: F32, park: F32,
   // The world clock also runs in the garage, on the grid and between
   // races. Accumulate substeps in double precision like the stage timer.
   time: F64,
@@ -211,12 +212,12 @@ func begin (seed: U32): State =>
     loaded: 0,
     road,
     hills: $land.Land { heights: #[], shade: #[], far: #[] },
-    firs: #[], rows: #[], autumn: fallen.clear seed, tree_bounds: #[], timber: #[], flock: #[], cars: #[], poses: #[], hulls: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
+    firs: #[], rows: #[], roof: throughfall.empty (), shower: throughfall.clear (), autumn: fallen.clear seed, tree_bounds: #[], timber: #[], flock: #[], cars: #[], poses: #[], hulls: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
     skid_next: 0, skids_moved: false,
     sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (), exposure: $Whole,
     trial: school.off, leader: school.idle, trail: #[], medals: Array.create (fleet.count * school.count * 3) school.blank,
     mode: $Garage, choice: fleet.trueno, cup: true, event: $timing.Laps, splits: timing.clear (), angle: 0,
-    since: 0.0, time: 0.0, frame: 0,
+    since: 0.0, park: 0.0, time: 0.0, frame: 0,
     watch: timing.zero, meters: gauges.ready, overlay: true, turn_key: 0.0, records: Array.create (4 * fleet.count) 0.0, best_runs: ghost.blank (2 * fleet.count),
     line: ghost.clear (), reference: #[], show_best: true, best: 0.0, result: 0,
     board: timing.blank (), standings: false,
@@ -286,11 +287,14 @@ func load (state: own State): (State, #[U32]) =>
     out := send_picture self 5 (pictures.lettering ink)
     out := send_picture self 6 (pictures.signs ink)
   else if n == 5:
-    out := send_shape self fir (plants.fir ())
+    let pine = plants.fir ()
+    let blossom = plants.cherry ()
+    state.roof := throughfall.sample pine blossom
+    out := send_shape self fir pine
     out := send_shape self snags (plants.snags ())
     out := send_shape self twigs (plants.spray ())
     out := send_shape self needles (plants.needles ())
-    out := send_shape self cherry (plants.cherry ())
+    out := send_shape self cherry blossom
     out := send_shape self fir_card (plants.card ())
     out := send_shape self tuft (plants.tuft ())
     out := send_shape self (tuft + 1) (plants.bush true)
@@ -336,6 +340,7 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self (brake_mesh + 2 * i + 1) (wheels.hardware i false)
   else if n == 7:
     (state.firs,state.rows) := land.trees state.road state.hills
+    state.roof := throughfall.plant self state.road state.rows state.firs
     state.tree_bounds := grove.group state.firs
     state.timber := acoustics.timber state.firs
     let tiles = grove.divide state.firs
@@ -429,6 +434,7 @@ func line_up (state: own State): State =>
     state.standings := false
   state.screen := rain.empty state.dice
   state.wake := wake.clear state.dice
+  state.shower := throughfall.clear ()
   state.autumn := fallen.clear state.dice
   state.skids := #[]
   state.skids_moved := true
@@ -916,6 +922,9 @@ func race (state: own State) -> (told: Told): State =>
     state.choice := choice
     state := practice self told true
   else if (tap & key_garage) != 0 or choice != state.choice or swap or event:
+    // Keep the motor in phase across a change of class or event.
+    if not showroom or choice != state.choice:
+      state.park := 0.0
     state.choice := choice
     state.trial := school.off
     state.mode := $Garage
@@ -957,6 +966,8 @@ func race (state: own State) -> (told: Told): State =>
       dt, held: told.held, pressed: commands, steer: told.steer, gas: told.gas, brake: told.brake, thumb: told.thumb, clutch: told.clutch,
     })
   // Positive clip numbers are one-frame events for the intercom.
+  if state.mode == $Garage:
+    state.park := min 2.0 (self + dt)
   let was = state.since
   state.since := self + dt
   state.clip := 0
@@ -990,7 +1001,10 @@ func race (state: own State) -> (told: Told): State =>
   for i in 0..cars.length:
     let car = cars[i]
     if waiting:
-      let gas = if state.mode == $School then 0.0 else staged_gas told (state.mode == $Garage) state.since i
+      // On the liftback the driver waits for the headlamp switch
+      // before blipping the throttle. The starting grid is unchanged.
+      let arrival = if state.mode == $Garage and state.choice == fleet.trueno then state.park - 1.0 else state.since
+      let gas = if state.mode == $School then 0.0 else staged_gas told (state.mode == $Garage) arrival i
       // Hands can turn the rack on the grid with the clutch open.
       // No yaw correction is needed until the car starts moving.
       let steer = if i == 0 and state.mode == $Lights then motion.request car state.turn_key told.steer false else 0.0
@@ -1636,6 +1650,7 @@ func seek (state: own State) -> (index: U32): State =>
   state.clip := 0
   state.screen := rain.empty state.dice
   state.wake := wake.clear state.dice
+  state.shower := throughfall.clear ()
   state.autumn := fallen.clear state.dice
   state.skids := #[]
   state.skid_next := 0
@@ -1677,6 +1692,7 @@ func leave_replay (state: own State): State =>
     state.cars := @copy state.tape.finish.cars
     state.poses := poses state.cars
     state.wake := wake.clear state.dice
+    state.shower := throughfall.clear ()
     state.autumn := fallen.clear state.dice
     state.skids := #[]
     state.skid_next := 0
@@ -1764,6 +1780,9 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
     let fall = rain.intensity (rain.cover me.x me.z state.time.to_f32)
     state.autumn := fallen.advance self state.road state.hulls panels state.cars state.time.to_f32 visible.dt
     state.wake := wake.flight self state.road state.hulls panels fall visible.dt
+    (state.shower,state.wake) := throughfall.shower
+      state.shower state.wake state.roof state.firs state.road me.spot.index
+      state.hulls panels state.time visible.dt
     let (low, high) = body.front_glass me.chassis
     let sheet = rain.dimensions low high
     let axes = turn_of me
@@ -2032,10 +2051,23 @@ func close_view (car: motion.Car) -> (aspect: F32) -> (helmet: Bool): Eye =>
   let lens = max high (wide / max 0.54 aspect)
   return $Eye { place, to, lens, cut: true }
 
+// A short lens between the seats, just to the passenger side. Each
+// car's rake puts the middle of the pane at a different height. Keep
+// a 450 mm working distance and look slightly down towards the road.
+func glass_camera (car: motion.Car): Eye =>
+  let t = turn_of car
+  let base = body_origin car t
+  let across = t.left * fleet.seat car.chassis.id
+  let (sill, roof) = body.front_glass car.chassis
+  let at = base + across*0.163 + t.up*(lerp sill.y roof.y 0.59) + t.ahead*(lerp sill.z roof.z 0.59)
+  let place = at - t.ahead*0.45 + t.up*0.021
+  return $Eye { place, to: at, lens: 12.0/42.0, cut: true }
+
 // Reframe from the same mount. Limit the tilt to keep the horizon
 // stable even when looking across the column or down at the pedals.
 func photo_mount (car: motion.Car) -> (kind: U32) -> (input: #[F32]) -> (aspect: F32): View =>
-  let eye = if kind >= 6 then close_view car aspect (kind == 6)
+  let eye = if kind == 8 then glass_camera car
+    else if kind >= 6 then close_view car aspect (kind == 6)
     else interior car aspect (kind == 3) (kind == 5) true
   let axes = aligned eye aspect (turn_of car).up
   let x = clamp (-1.6) 1.6 (at input 17)
@@ -2140,7 +2172,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     lamps := self.extend #[at.x, at.y, 0.0-at.z, filament.white car.bulbs]
   lamps := complete_row self size 4
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 810
+  let condition: #[F32] = Array.with_capacity 818
   for car in state.cars:
     condition := self.extend #[car.grip.wheel, car.soil_left, car.soil_right, car.push_side]
   condition := complete_row self size 4
@@ -2225,13 +2257,14 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     let along = rider.vx * at state.poses k + rider.vy * at state.poses (k + 1) + rider.vz * at state.poses (k + 2)
     condition := self.push along
   condition := complete_row self size 1
+  condition := self.extend (body.lift me.chassis (state.mode == $Garage) state.park (if steady then told.dt else 0.0))
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs state.tree_bounds view told.economy
   out := parcel self the_draws (draws state view told.economy shutter.seat)
   let grain = if told.economy then 2.15 else 1.20
   let reach = told.high / max 0.1 (2.0 * view.high * grain)
   (state.wake,let air,let stones) := wake.describe self view.place reach (not shutter.photo)
-  out := parcel self the_puffs (numbers air)
+  out := parcel self the_puffs (numbers (throughfall.describe air state.shower view.place))
   (state.autumn,let torn) := fallen.describe self view.place (not shutter.photo)
   out := parcel self the_leaves (numbers torn)
   out := parcel self the_gravel (numbers stones)

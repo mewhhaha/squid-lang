@@ -6,6 +6,7 @@ import * as fleet from "./fleet"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
 import * as wheels from "./wheels"
+import * as recess from "./recess"
 import * as sideglass from "./sideglass"
 import { Shape, Stuff, corner, stuff, triangle, weave } from "./shape"
 
@@ -82,7 +83,10 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
   let a = (depth - d.seam) / (top - d.seam - base)
   let below = max 0.0 a
   let curved = min 1.0 (max 0.0 (1.0 - depth / d.seam))
-  let rolled = d.roll * (1.0 - sqrt (max 0.0 (1.0 - curved * curved)))
+  // The Trueno's wing flattens outboard of the lamp well. Carry
+  // the top edge past the outer lip before turning down the wing.
+  let sweep = if car.id == fleet.trueno then smoothstep 1.78 2.035 z else 0.0
+  let rolled = (d.roll - 0.044*sweep) * (1.0 - sqrt (max 0.0 (1.0 - curved * curved)))
   let rocker = smoothstep 0.86 1.0 below
   let tuck = d.tuck * (below * below * 0.58 + rocker * 0.42)
   let recess = 0.0040 * smoothstep (-0.002) 0.025 (depth - d.seam)
@@ -511,16 +515,23 @@ pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): 
 
   for sign in #[-1.0,1.0]:
     let first_top = out.count
+    let wells = car.id == fleet.trueno and sign > 0.0
+    let sheet: #[recess.Node] = #[]
     let rows = 0u32
     let limit = if sign < 0.0 then 0.0 - p.hatch_z else p.sill_z
     for j in 0..count + 1:
       let (z,_) = station car (if sign < 0.0 then j else count - j)
       for k in 0..width:
         let (place,n) = deck car p d way z k
+        if wells:
+          sheet := self.push ($recess.Node { index: out.count, p: place, n })
         out := corner self place n 0.0 0.0 skin
       rows := self + 1
       if sign * z <= limit: break
-    out := weave self first_top rows width (way * sign > 0.0)
+    if wells:
+      out := recess.hood self sheet rows width way skin
+    else:
+      out := weave self first_top rows width (way * sign > 0.0)
     out := end_panel self car p d way sign
     if car.id == fleet.trabant:
       out := underside self car p d way sign

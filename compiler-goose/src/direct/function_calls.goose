@@ -326,6 +326,13 @@ fn invalidateClosureCall(g: Generator&, f: Fn&, parameter: Ty, argument: Val) {
     }
 }
 
+// Wasm return_call must match all results of the enclosing function.
+fn ordinaryReturnABI(g: const Generator&, f: const Fn&) -> bool {
+    if f.worker_spec < 0 { return true; }
+    let spec = g.s.worker_specs[f.worker_spec];
+    return !spec.checked_return && spec.drop_param == 0xff;
+}
+
 // Calls the closure `callee` with one argument.
 fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_tail: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
@@ -370,7 +377,7 @@ fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_t
     lget(g, w(g, callee, 0));
     let signature, error = g.closureSignature(arrow.a, arrow.b);
     if error != Error.none { return neverVal(), g.typeFailure(m, id); }
-    if is_tail && f.assoc_tco_local == 0xffffffff && squid_direct_writer::tailCallsEnabled() && !g.s.instances[f.instance_id].inferring &&
+    if is_tail && f.assoc_tco_local == 0xffffffff && ordinaryReturnABI(g, f) && squid_direct_writer::tailCallsEnabled() && !g.s.instances[f.instance_id].inferring &&
         arrow.b == g.s.instances[f.instance_id].result &&
         g.s.instances[f.instance_id].result != wasmty::never {
         reportDecision(g, f, id, "dispatch", "declined", "indirect");
@@ -4460,25 +4467,67 @@ fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, res
         return;
     }
     if result.len != 2 || tag != wasmty::Tag.array || g.types.arrayFrozen(result.ty) ||
-        f.exported || f.evidence_context != 0 { return; }
+        f.evidence_context != 0 { return; }
     let which = summarizeOwnerReturn(g, target, direct.len as i64);
-    if which == owner_unknown { return; }
-    let tm .= g.units[target.unit - 1];
-    if which == owner_fresh { recordMutableScoped(g, f, result); return; }
-    // Only the fresh result's writable bit is independent of the
-    // caller's pre-call generation and entry facts.
-    if mayFork(g, f) { return; }
+    if which == owner_fresh {
+        if !f.exported { recordMutableScoped(g, f, result); }
+        return;
+    }
+    if which < 0 || which >= direct.len || mayFork(g, f) { return; }
     let arg = g.s.vals[direct.start + which];
     if arg.len != 2 || tagOf(g, arg.ty) != wasmty::Tag.array || g.types.arrayFrozen(arg.ty) { return; }
     let slot = w(g, arg, 0);
     let gen = w(g, arg, 1);
     if findDirectArrayBySlot(f, slot) >= 0 || findWorkerR(g, f, slot, gen) >= 0 || findWorkerM(g, f, slot, gen) >= 0 { return; }
+    // An exported caller can reuse its own first-use check. Carry only
+    // the entry (including a lazy proof), since the callee may resize.
     let cg = findCheckedGrow(f, slot, gen);
     if cg >= 0 { recordCheckedGrow(f, w(g, result, 0), w(g, result, 1), f.checked_grows[cg].entry); }
+    if f.exported { return; }
+    let tm .= g.units[target.unit - 1];
     let own = tm.binding(target.binding).capability_parameters.own;
     if which < 32 && ((own >> (which as u32)) & 1) != 0 && knownMutable(g, f, arg) {
         recordMutableScoped(g, f, result);
     }
+}
+
+// A generic or inlined body can copy a single site into many callers.
+// Recursive peer calls already enter the worker before this decision.
+fn preferCheckedWorker(g: const Generator&, f: const Fn&, spec: const emit::WorkerSpec&, direct: Vals,
+    target: BindingRef) -> bool {
+    let count, found = g.s.direct_call_sites.get(emit::key64(target.unit, target.binding));
+    let caller = g.s.instances[f.instance_id];
+    let key = caller.key;
+    if found && count == 1 && f.inline_depth == 0 && key.kind == emit::InstanceKind.named && !caller.closure && key.parent == 0 {
+        let body .= g.units[key.unit - 1].body(key.id);
+        if body && body.scheme.variables.len == 0 { return true; }
+    }
+    var missing = false;
+    var private_arg = false;
+    fn check(v: Val, mode: u8) {
+        let slot = w(g, v, 0);
+        let gen = w(g, v, 1);
+        if tagOf(g, v.ty) == wasmty::Tag.view {
+            if findWorkerV(g, f, slot, gen) >= 0 { private_arg = true; return; }
+            let start = w(g, v, 2);
+            let len = w(g, v, 3);
+            if findCheckedView(f, slot, gen, start, len) >= 0 { return; }
+            if findCheckedArray(f, slot, gen) >= 0 && findProvenView(f, slot, gen, start, len, true) >= 0 { return; }
+            missing = true;
+            return;
+        }
+        if findWorkerR(g, f, slot, gen) >= 0 || findWorkerM(g, f, slot, gen) >= 0 ||
+            findDirectArrayBySlot(f, slot) >= 0 { private_arg = true; return; }
+        if f.exported && (mode == 2 || mode == 3) && !knownMutable(g, f, v) { missing = true; return; }
+        if (mode == 1 || mode == 2) && findCheckedArray(f, slot, gen) >= 0 { return; }
+        if findCheckedGrow(f, slot, gen) < 0 && findCheckedPoolByHandle(f, slot, gen) < 0 { missing = true; }
+    }
+    for i in 0..(direct.len as i64) {
+        let mode = spec.param_modes[i];
+        if mode != 0 && mode != 4 { check(g.s.vals[direct.start + i], mode); }
+    }
+    for i in 0..(spec.leaves_len as i64) { check(workerLeaf(g, direct, spec, i), 0); }
+    return private_arg || !missing;
 }
 
 recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, callee: Ty, result: Ty, id: u32, elide_nan: bool = false, elide_narrow: bool = false) -> Val, Error {
@@ -4683,6 +4732,11 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             if f.worker_spec >= 0 {
                 for at in 0..(direct.len as i64) {
                     let arg_v = g.s.vals[direct.start + at];
+                    if tagOf(g, arg_v.ty) == wasmty::Tag.view &&
+                        findWorkerV(g, f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0 {
+                        has_worker_arr_arg = true;
+                        break;
+                    }
                     if tagOf(g, arg_v.ty) == wasmty::Tag.array &&
                         (findWorkerR(g, f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0 ||
                          findWorkerM(g, f, w(g, arg_v, 0), w(g, arg_v, 1)) >= 0) {
@@ -4964,14 +5018,15 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
             let par_spec_blocked = resolved_parallel_spec &&
                 (call_spec.len != 0 || call_spec.constants_len != 0 || call_spec.effect_vars_len != 0 || call_spec.handlers_len != 0 ||
                  (call_spec.host_ro_mask == 0 && call_spec.guest_view_mask == 0));
-            if call_peer_idx < 0 && instance != f.instance_id && !par_spec_blocked && !(g.s.has_rt && mayFork(g, f)) && !g.s.instances[f.instance_id].inferring {
+            let fork_caller = g.s.has_rt && mayFork(g, f);
+            if call_peer_idx < 0 && instance != f.instance_id && !par_spec_blocked && (!fork_caller || f.exported) && !g.s.instances[f.instance_id].inferring {
                 let ext_spec, ext_peer = resolveWorkerSpec(g, instance, true);
                 if g.s.parallel_aborted { return neverVal(), Error.unsupported; }
                 if ext_spec >= 0 && ext_peer >= 0 {
                     let sp = g.s.worker_specs[ext_spec];
-                    var ext_ok = true;
+                    var ext_ok = !fork_caller;
                     for at in 0..(direct.len as i64) {
-                        let pmode = if at < 8 { sp.param_modes[at] } else { 0 };
+                        let pmode = sp.param_modes[at];
                         if pmode == 1 || pmode == 2 || pmode == 3 {
                             let av = g.s.vals[direct.start + at];
                             let da_i = findDirectArrayBySlot(f, w(g, av, 0));
@@ -4981,10 +5036,25 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                             }
                         }
                     }
-                    if ext_ok {
+                    if ext_ok && preferCheckedWorker(g, f, sp, direct, target) {
                         call_spec_idx = ext_spec;
                         call_peer_idx = ext_peer;
                         external_worker_call = true;
+                    } else if f.exported && sp.drop_param != 0xff {
+                        // The shared wrapper validates generation only. Guard the
+                        // exported owner here even when taking the ordinary entry.
+                        checkMutableForAddress(g, f, g.s.vals[direct.start + sp.drop_param]);
+                    }
+                }
+            }
+            // Never put private view words on an ordinary ABI call, even
+            // when a specialization budget or parallel replay intervenes.
+            if f.worker_v >= 0 {
+                for at in 0..(direct.len as i64) {
+                    let v = g.s.vals[direct.start + at];
+                    if tagOf(g, v.ty) != wasmty::Tag.view || findWorkerV(g, f, w(g, v, 0), w(g, v, 1)) < 0 { continue; }
+                    if call_spec_idx < 0 || g.s.worker_specs[call_spec_idx].param_modes[at] != 5 {
+                        return neverVal(), g.fail(m, id, "private view requires a checked consumer");
                     }
                 }
             }
@@ -5011,14 +5081,17 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     }
                     for at in 0..(direct.len as i64) {
                         let arg_v = g.s.vals[direct.start + at];
-                        let pmode = if at < 8 { spec.param_modes[at] } else { 0 };
-                        if pmode == 3 {
+                        let pmode = spec.param_modes[at];
+                        if pmode == 5 {
+                            let e = pushWorkerView(g, f, arg_v, id);
+                            if e != Error.none { return neverVal(), e; }
+                        } else if pmode == 3 {
                             let entry_loc = ensureCheckedGrow(g, f, arg_v);
-                            if external_worker_call { checkMutableOwner(g, f, arg_v, entry_loc); }
+                            if external_worker_call && f.exported { checkMutableOwner(g, f, arg_v, entry_loc); }
                             lget(g, entry_loc);
                         } else if pmode == 1 || pmode == 2 {
                             let base_loc, len_loc = ensureCheckedArray(g, f, arg_v);
-                            if external_worker_call && pmode == 2 { checkMutableOwner(g, f, arg_v); }
+                            if external_worker_call && f.exported && pmode == 2 { checkMutableOwner(g, f, arg_v); }
                             lget(g, base_loc);
                             lget(g, len_loc);
                         } else if pmode == 4 {
@@ -5030,7 +5103,13 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                             push(g, arg_v);
                         }
                     }
+                    pushCheckedLeaves(g, f, direct, spec, id);
                     callf(g, spec.scc_fns[call_peer_idx]);
+                    var returned_entry: u32 = 0xffffffff;
+                    if spec.checked_return {
+                        returned_entry = local32(g, f);
+                        lset(g, returned_entry);
+                    }
                     f.checked_elems_len = 0;
                     // Invalidate CheckedArray ONLY for potentially resized `own` args (Mode 3 or
                     // non-worker own params); keep Mode-2 non-resizing arrays and Mode-3 CheckedGrow entries!
@@ -5042,7 +5121,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         if atag == wasmty::Tag.provider || atag == wasmty::Tag.state_provider || atag == wasmty::Tag.cell {
                             invalidate_fields = true;
                         }
-                        let pmode = if at < 8 { spec.param_modes[at] } else { 0 };
+                        let pmode = spec.param_modes[at];
                         if pmode == 1 { continue; }
                         if pmode == 2 {
                             if isMutableOwnerTag(atag) {
@@ -5093,6 +5172,11 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     } else if leaf_exit == 0 && evidence_context == 0 {
                         applyOwnerReturn(g, f, target, direct, value);
                     }
+                    if spec.checked_return {
+                        // applyOwnerReturn grants writability only for fresh
+                        // results or a writable owner passed by the caller.
+                        recordCheckedGrow(f, w(g, value, 0), w(g, value, 1), returned_entry);
+                    }
                     if leaf_exit != 0 {
                         lget(g, w(g, value, 0)); lset(g, w(g, leaf_value, 0));
                         close(g, f);
@@ -5101,7 +5185,9 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 }
                 has_value = true;
             }
-            if !has_value && is_tail && f.assoc_tco_local == 0xffffffff && squid_direct_writer::tailCallsEnabled() && !g.s.instances[f.instance_id].inferring &&
+            if !has_value && is_tail && f.assoc_tco_local == 0xffffffff &&
+                ordinaryReturnABI(g, f) &&
+                squid_direct_writer::tailCallsEnabled() && !g.s.instances[f.instance_id].inferring &&
                 g.s.instances[instance].result == g.s.instances[f.instance_id].result &&
                 g.s.instances[f.instance_id].result != wasmty::never {
                 // Opt-in Wasm 3.0 `return_call` (0x12) for non-self / mutual tail calls.

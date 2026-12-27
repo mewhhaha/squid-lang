@@ -35,8 +35,14 @@ vec3 through_water(vec3 dry, vec2 at, vec4 bead, vec3 incoming) {
     vec2 p = at + shift;
     vec2 edge = min(p,1.0-p);
     float field = smoothstep(0.0,0.055,min(edge.x,edge.y))*smoothstep(0.01,0.1,clip.w);
+#ifdef GLASS_SAMPLE
+    // Each exposure carries one real lens ray. The bloom pass comes
+    // after combining the rays, including displaced highlights.
+    vec3 light = look(p);
+#else
     float blur = smoothstep(0.0,0.13,length(shift));
     vec3 light = mix(look(p),textureLod(glow_map,p,0.0).rgb,blur*0.68);
+#endif
     vec3 offscreen = textureLod(mirror,ray,mood.y*0.34).rgb;
     light = mix(offscreen,light,field);
     float lip = smoothstep(0.065,0.7,dot(bead.xy,bead.xy));
@@ -114,6 +120,22 @@ vec3 dashboard(vec3 transmitted, vec2 centre, float wet, vec3 ray) {
   return mix(transmitted,transmitted*tint+light*gain,smoothstep(0.0,55.0,margin));
 }
 
+#ifdef GLASS_SAMPLE
+// A mounted photograph passes through the water before the camera
+// accumulates light. A glove between the lens and glass still wins
+// the depth test, even when it only covers one edge of the aperture.
+void main() {
+  vec3 c = look(uv);
+  vec2 centre;
+  vec4 bead = water_lens(uv,centre);
+  if (centre.y > 0.0) {
+    vec3 incoming = normalize((unlens*vec4(uv*2.0-1.0,0.0,1.0)).xyz);
+    if (bead.z > 0.0) c = through_water(c,uv,bead,incoming);
+    c = dashboard(c,centre,bead.z,incoming);
+  }
+  colour = vec4(c,1.0);
+}
+#else
 void main() {
   vec2 centre = vec2(0);
   vec4 bead = driver.x != 0.0 ? water_lens(uv,centre) : vec4(0);
@@ -149,28 +171,37 @@ void main() {
     float radius = 1.65 * clamp(1.0-abs(depth)/focus,0.0,1.0);
     vec3 axis = incoming/tilt;
     mat3 surface = transpose(panel_basis);
+    vec2 u = (surface*(right-axis*dot(n,right))).xy;
+    vec2 v = (surface*(up-axis*dot(n,up))).xy;
     vec2 spread = radius / vec2(textureSize(droplets,0));
-    vec2 x = (surface*(right-axis*dot(n,right))).xy*spread;
-    vec2 y = (surface*(up-axis*dot(n,up))).xy*spread;
+    // Turn the sample pattern with the long axis of the ellipse
+    // on the glass. The two components give its double angle.
+    // Ease back to the camera axes for a nearly round footprint.
+    float yy = dot(v,v)-dot(u,u);
+    float xy = 2.0*dot(u,v);
+    vec2 ab = normalize(vec2(yy+sqrt(yy*yy+xy*xy+0.04),xy));
+    vec2 x = (ab.x*u-ab.y*v)*spread;
+    vec2 y = (ab.y*u+ab.x*v)*spread;
     // Accumulate the change from the dry view. A ray that misses
     // every drop can skip refraction, reflection and sky lookups.
     vec3 total = vec3(0);
     if (wet > 0.0) total = through_water(c,uv,bead,incoming) - c;
-    // With the centre, two staggered hexagons of squared radii
-    // (13 +/- sqrt(39))/24 integrate a uniform disc through degree five.
+    // Six opposite pairs and the centre integrate a uniform disk
+    // through degree five. Stagger the offsets along the long axis
+    // so a thin expanding rim does not line up with a row of rays.
     const vec2 disk[12] = vec2[12](
-      vec2( 0.5305265,  0.0000000),
-      vec2( 0.2652633,  0.4594495),
-      vec2(-0.2652633,  0.4594495),
-      vec2(-0.5305265,  0.0000000),
-      vec2(-0.2652633, -0.4594495),
-      vec2( 0.2652633, -0.4594495),
-      vec2( 0.7755038,  0.4477373),
-      vec2( 0.0000000,  0.8954747),
-      vec2(-0.7755038,  0.4477373),
-      vec2(-0.7755038, -0.4477373),
-      vec2( 0.0000000, -0.8954747),
-      vec2( 0.7755038, -0.4477373)
+      vec2( 0.422023873,  0.144993433),
+      vec2(-0.071904322,  0.381082259),
+      vec2(-0.826211279,  0.203255743),
+      vec2( 0.139465834,  0.847339174),
+      vec2(-0.476338629,  0.685883841),
+      vec2(-0.716066570, -0.478560341),
+      vec2(-0.422023873, -0.144993433),
+      vec2( 0.071904322, -0.381082259),
+      vec2( 0.826211279, -0.203255743),
+      vec2(-0.139465834, -0.847339174),
+      vec2( 0.476338629, -0.685883841),
+      vec2( 0.716066570,  0.478560341)
     );
     for (int i=0; i<12; ++i) {
       vec4 spot = film_sample(centre+x*disk[i].x+y*disk[i].y);
@@ -198,3 +229,4 @@ void main() {
   c += (hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0) - 0.5) * 0.016;
   colour = vec4(c * shade, 1.0);
 }
+#endif

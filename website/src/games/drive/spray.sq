@@ -12,13 +12,14 @@ const dust: F32 = 0.0
 const mist: F32 = 1.0
 const mud: F32 = 2.0
 const clod: F32 = 3.0
-const water: F32 = 4.0
+pub const water: F32 = 4.0
+pub const drop_radius: F32 = 0.64
 const flint: F32 = 5.0
 const vapour: F32 = 6.0
 const oil: F32 = 7.0
 const spark: F32 = 9.0
 const steam: F32 = 10.0
-const limit: U32 = 1856
+pub const limit: U32 = 1856
 
 type Particle is data = $Particle {
   p: Vec3, was: Vec3, v: Vec3, size: F32, grow: F32, kind: F32, opacity: F32,
@@ -116,18 +117,30 @@ pub type Blow is data = $Blow {
 }
 
 // Radius used for swept contacts and the volume of the incoming parcel.
-func radius (size: F32) -> (solid: Bool): F32 => size * (if solid then 0.76 else 0.64)
+func radius (size: F32) -> (solid: Bool): F32 => size * (if solid then 0.76 else drop_radius)
 
 func fall (p: Vec3) -> (v: Vec3) -> (air: F32) -> (dt: F32): (Vec3,Vec3) =>
   let drag = fade air dt
   let next = v*drag - vec 0.0 (9.81*(1.0-drag)/air) 0.0
   return (p+(v+next)*(0.5*dt),next)
 
+// A drop from a branch leaves the same film and carries the same
+// kinetic energy as a drop of the same size thrown up by a tyre.
+pub func strike (wake: own Wake) -> (hit: deflect.Contact) -> (size: F32) -> (speed: F32) -> (stone: Bool) -> (dirt: Bool) -> (seed: F32) -> (remaining: F32): Wake =>
+  if not stone:
+    wake.marks := splatter.deposit self hit size speed dirt seed remaining
+  let density = if stone then 2600.0 else if dirt then 1460.0 else 1000.0
+  let r = radius size (stone or dirt)
+  let mass = 4.18879 * r*r*r * density
+  wake.blows := self.push ($Blow { panel: hit, size, speed, energy: 0.5*mass*speed*speed, remaining, stone, dirt, seed })
+  return wake
+
 pub func flight (wake: own Wake) -> (road: circuit.Circuit) -> (hulls: #[deflect.Hull]) -> (cars: #[deflect.Moving]) -> (rain: F32) -> (dt: F32): Wake =>
   wake.blows := #[]
   wake.marks := splatter.drain self rain dt
   let kept = 0u32
   for i in 0..wake.particles.length:
+    if i >= wake.particles.length: break
     let p = @copy wake.particles[i]
     if p.kind < clod or p.kind > flint:
       if kept != i and kept < wake.particles.length:
@@ -153,15 +166,7 @@ pub func flight (wake: own Wake) -> (road: circuit.Circuit) -> (hulls: #[deflect
       let relative = q.v + (velocity-q.v)*hit.step - hit.velocity
       let speed = max 0.0 (0.0 - relative.dot hit.outward)
       if speed > 0.0:
-        if not stone:
-          wake.marks := splatter.deposit self hit p.size speed dirt p.seed (seconds*(1.0-hit.step))
-        let density = if stone then 2600.0 else if dirt then 1460.0 else 1000.0
-        let mass = 4.18879 * r*r*r * density
-        wake.blows := self.push ($Blow {
-          panel: hit, size: p.size, speed, energy: 0.5*mass*speed*speed,
-          remaining: seconds*(1.0-hit.step),
-          stone, dirt, seed: p.seed,
-        })
+        wake := strike self hit p.size speed stone dirt p.seed (seconds*(1.0-hit.step))
       // A grain wedged in a narrow seam can touch multiple faces at
       // once. Retire a trapped grain rather than leaving it at a past
       // pose while the rest of the car moves on.

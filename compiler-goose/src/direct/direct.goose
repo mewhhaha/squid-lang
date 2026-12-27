@@ -23,6 +23,7 @@ import direct.writer;
 import direct.unused;
 import direct.given;
 import direct.known_cases;
+import direct.prune;
 import direct.relocations;
 import direct.types;
 import direct.emit;
@@ -453,6 +454,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         squid_direct_given::run(g.module, reader);
         squid_direct_unused::run(g.module, reader);
         squid_direct_known_cases::run(g.module);
+        squid_direct_prune::run(g.module);
         r_unused.exitWithItems(g.module.functions.len, g.module.text.len);
     }
     let r_asm = squid_phase_profile::region("direct.assemble", entry, 0, 0);

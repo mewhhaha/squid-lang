@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { PhotoCamera, subjectDepth } from "../src/games/drive/photograph.ts";
 import { through as sampleLens } from "../src/games/drive/pupil.ts";
 import { Impacts } from "../src/games/drive/impacts.ts";
+import { Retractors } from "../src/games/drive/retractors.ts";
 import { reduceBody } from "../src/games/drive/distance.ts";
 import { elements, lensBounds, tyreRanges } from "../src/games/drive/elements.ts";
 import { catchment, LENGTH, WIDTH } from "../src/games/drive/projection.ts";
@@ -26,6 +27,7 @@ import {
   FRAME_FLOATS,
   FOOTPRINT_WORDS,
   glassView,
+  onGlass,
   paneArea,
   ghostOpacity,
   GHOST_DATA,
@@ -40,6 +42,7 @@ import {
   FOLDS,
   SIGHT,
   AIRFLOW,
+  RETRACTORS,
   PANEL_WORDS,
   CONDITION_WORDS,
   DRIVER_WORDS,
@@ -125,7 +128,8 @@ const readSubject = (subject, samples) =>
     });
   assert.equal(next().stop, Infinity);
   camera.exposed();
-  for (let view = 2; view <= 7; view++) {
+  for (let view = 2; view <= 8; view++) {
+    const before = depthReads;
     camera.act("cycle");
     const centre = next();
     camera.exposed();
@@ -134,8 +138,11 @@ const readSubject = (subject, samples) =>
     if (view < 3) continue;
     assert.equal(last[20], 0);
     assert.equal(next().distance, 0.25);
-    assert.equal(depthReads, 2 * (view - 3) + 1);
-    assert.equal(subject, view === 7 ? "gloves" : view === 6 ? "eyes" : undefined);
+    assert.equal(depthReads, before + 1);
+    assert.equal(
+      subject,
+      view === 8 ? "glass" : view === 7 ? "gloves" : view === 6 ? "eyes" : undefined,
+    );
     camera.exposed();
     camera.key("BracketRight", false);
     next();
@@ -145,13 +152,13 @@ const readSubject = (subject, samples) =>
     const tap = { pointerId: 1, clientX: 230, clientY: 325, type: "pointerup" };
     camera.start(tap);
     camera.end(tap);
-    assert.equal(subject, undefined);
+    assert.equal(subject, "drop");
     assert.equal(next().distance, 0.2);
     camera.exposed();
     camera.start(tap);
     camera.drag({ ...tap, clientX: 310, clientY: 260 });
     camera.end(tap);
-    assert.equal(subject, undefined);
+    assert.equal(subject, "drop");
     assert.equal(next().distance, 0.2);
     assert.equal(last[16], view);
     assert(last[17] < 0 && last[18] < 0);
@@ -1553,6 +1560,28 @@ for (let batch = 0; batch < 64; batch++) {
           const simple = name >= 290;
           const id = name - (simple ? 290 : 272);
           checkPlates(points, words.subarray(i + 4, i + 4 + points.length), simple);
+          // Only the two retractable buckets use the fourth component
+          // of the packed normal. No triangle can span the hinge.
+          const moving = (j) => words[i + 4 + 8 * j + 3] >>> 30;
+          let tagged = 0;
+          for (let j = 0; j < vertices; j++) {
+            if (moving(j)) {
+              assert.equal(id, 0);
+              assert.equal(moving(j), 1);
+              assert(points[j * 8 + 2] > 1.47 && Math.abs(points[j * 8]) > 0.36);
+              tagged++;
+            }
+            if (id === 0 && ((words[i + 4 + 8 * j + 7] >>> 16) & 255) === 21) assert(moving(j));
+          }
+          if (id === 0) {
+            assert(tagged >= (simple ? 40 : 1500));
+            const tris = words.subarray(i + 4 + points.length, i + 2 + words[i + 1]);
+            for (let j = 0; j < tris.length; j += 3) {
+              const tags = moving(tris[j]) + moving(tris[j + 1]) + moving(tris[j + 2]);
+              assert(tags === 0 || tags === 3);
+            }
+          }
+
           const radius = outerRadii[id],
             reach = wheelbases[id] * 0.5;
           const flaps = Array.from({ length: 4 }, () => new Map());
@@ -1850,6 +1879,7 @@ let widestSplash = 0;
 let longestStream = 0;
 let mostWetSections = 0;
 let mostStrikes = 0;
+let throughfall = 0;
 let marksOnCar = 0;
 let furrows = 0;
 let spraySheets = 0;
@@ -1870,7 +1900,13 @@ let parked = false,
   const context = {
     createBuffer(channels, size, rate) {
       const ears = Array.from({ length: channels }, () => new Float32Array(size));
-      return { getChannelData: (k) => ears[k], duration: size / rate, rate, ears };
+      return {
+        getChannelData: (k) => ears[k],
+        copyToChannel: (x, k) => ears[k].set(x),
+        duration: size / rate,
+        rate,
+        ears,
+      };
     },
     createBufferSource() {
       return {
@@ -1908,6 +1944,54 @@ let parked = false,
   assert(a.every((sample, i) => Math.abs(sample - b[i]) < 1e-6));
   sounds.update(undefined, 6.003, true);
   assert.equal(stopped, 1);
+  // A pair of drops from a close branch. Check that the quieter
+  // second tap makes it through the gate and retains its own delay.
+  const rain = (at, energy, speed, size, delay) => {
+    const before = starts.length;
+    const event = new Float32Array([
+      at,
+      energy,
+      speed,
+      size,
+      0,
+      0.4,
+      1,
+      0.72,
+      0.15,
+      0.935,
+      1,
+      delay,
+    ]);
+    sounds.update(event, 10, false);
+    assert.equal(starts.length, before + 1);
+    const { when, rate, ears } = starts.at(-1);
+    assert(Math.abs(when - 10 - at - delay) < 1 / rate);
+    const [left, right] = ears.map((ear) => Math.max(...ear.map(Math.abs)));
+    assert(right > left && left > 0.005 && right < 0.2);
+    return right;
+  };
+  const large = rain(0.0298, 0.00434, 15.66, 0.00318, 0.0029);
+  const small = rain(0.0447, 0.00225, 15.24, 0.0026, 0.00292);
+  assert(large > small);
+
+  // The headlamp switch follows the stop on the crank. A pause must
+  // not restart it. Leaving the garage early cancels the last clunk.
+  const motor = new Retractors({ context });
+  const base = starts.length;
+  const phases = [-1, -0.5, 0, 0.2, 0.2, 0.7, 1, 1, -1, 0.01, 0.12, -1];
+  phases.forEach((v, i) => motor.update(v, 10 + 0.1 * i));
+  const taps = starts.slice(base);
+  assert.deepEqual(
+    taps.map((v) => v.when),
+    [10.2, 10.6, 10.9],
+  );
+  assert.equal(taps[0].ears, taps[2].ears);
+  for (const tap of taps.slice(0, 2)) {
+    const signal = tap.ears[0];
+    const peak = Math.max(...signal.map(Math.abs));
+    assert(peak > 0.05 && peak < 0.4);
+    assert(Math.abs(signal.at(-1)) < 0.002);
+  }
 }
 
 // The worklet gets only a control packet. Compare its independent Squid
@@ -2295,6 +2379,14 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           for (let j = 0; j < parcel.length; j += 12) {
             assert.notEqual(parcel[j + 4], 8);
             debris.add(parcel[j + 4]);
+            // Branch drops are smaller than the coarsest tyre spray.
+            if (parcel[j + 4] === 4 && parcel[j + 3] < 0.005) {
+              throughfall++;
+              const diameter = 1.28 * parcel[j + 3];
+              assert(diameter >= 0.00263 && diameter <= 0.00535);
+              const vy = parcel[j + 9];
+              assert(vy <= 0 && vy > -(9.65 - 10.3 * Math.exp(-600 * diameter)) - 1e-5);
+            }
             assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
           }
         }
@@ -2498,7 +2590,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(yaw) < 0.545 && Math.abs(pitch) < 0.123 && Math.abs(roll) < 0.113);
   }
   assert.equal(condition[GAZE + 3], head[37]);
-  for (const flow of condition.subarray(AIRFLOW)) assert(Math.abs(flow) < 70);
+  for (const flow of condition.subarray(AIRFLOW, RETRACTORS)) assert(Math.abs(flow) < 70);
   for (let k = SIGHT; k < AIRFLOW; k += 4) {
     const [side, high, closed, radius] = condition.subarray(k, k + 4);
     if (k > SIGHT && radius === 0) {
@@ -2961,6 +3053,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     speed: head[31],
     lights: head[39],
     tailHeight: lights[51],
+    buckets: condition.subarray(RETRACTORS),
     economyLights,
     models,
     condition,
@@ -3057,7 +3150,48 @@ assert.equal(frame(0, 2048).panel, 2);
 assert.equal(frame(0, 1024).panel, 0);
 assert.equal(frame(0, 2).choice, 0);
 assert.equal(frame(0, 1).choice, 5);
-for (let id = 5; id >= 0; id--) assert.equal(frame(0, 4096 << id).choice, id);
+for (let id = 5; id >= 0; id--) {
+  assert.equal(frame(0, 4096 << id).choice, id);
+  // All aperture samples should converge on the selected bead. Undo
+  // just the subpixel jitter to test the same point on the sensor.
+  const input = new Float32Array(23);
+  input.set([1 / 60, 0, 0, 1104, 632]);
+  input[16] = 8;
+  game.step(input, (words) => {
+    const f = new Float32Array(words.buffer, words.byteOffset, words.length);
+    assert.equal(f[28], -1);
+    assert(Math.abs(12 / f[7] - 42) < 0.001);
+    const packets = {};
+    for (let i = 40; i < words.length; i += words[i + 1] + 2)
+      packets[words[i]] = f.subarray(i + 2, i + 2 + words[i + 1]);
+    const map = new Float32Array(9),
+      basis = new Float32Array(9);
+    const cast = (sample) => glassView(f, packets[5], packets[14], id ? -1 : 1, map, basis, sample);
+    const pane = packets[13];
+    const centre = onGlass(map, cast(), pane, 0.5, 0.5);
+    assert(Math.abs(centre.x + 163) < 0.2);
+    assert(Math.abs(centre.y - 0.59 * pane[2]) < 0.2);
+    assert(Math.abs(centre.depth - Math.hypot(0.45, 0.021)) < 0.0002);
+    assert.equal(onGlass(map, cast(), pane, 6, 0.5), undefined);
+    const eye = f.subarray(4, 7),
+      right = f.subarray(8, 11),
+      up = f.subarray(12, 15);
+    let far = 0;
+    for (let i = 0; i < 65; i++) {
+      const beam = (distance, stop) =>
+        sampleLens(i, { distance, stop, ev: 0 }, eye, right, up, f[11], f[7], 1104, 632);
+      const { shift } = beam(centre.depth, Infinity);
+      const point = (distance) => {
+        const d = cast(beam(distance, 1.4));
+        const hit = onGlass(map, d, pane, 0.5 - shift[0] / 2, 0.5 + shift[1] / 2);
+        return Math.hypot(hit.x - centre.x, hit.y - centre.y);
+      };
+      assert(point(centre.depth) < 0.001);
+      far = Math.max(far, point(8));
+    }
+    assert(far > 10);
+  });
+}
 const countIn = instructions.length;
 assert.equal(frame(0, 64).cockpit, 1);
 const lights = new Set();
@@ -3141,6 +3275,7 @@ assert(widestSplash > 10);
 assert(longestStream > 14);
 assert(mostWetSections > 66);
 assert(mostStrikes > 1);
+assert(throughfall > 0);
 assert(marksOnCar > 1);
 assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]));
@@ -3826,7 +3961,7 @@ function checkSchool() {
       // A photograph must preserve even the partial step we just
       // displayed. The next frame below still has to match the tape.
       if (i === 17) {
-        for (const kind of [1, 2, 3, 4, 5, 6, 7, 1]) {
+        for (const kind of [1, 2, 3, 4, 5, 6, 7, 8, 1]) {
           const input = new Float32Array([
             0.11,
             4,
@@ -3990,6 +4125,39 @@ for (let step = 0; step <= 305; step++) dent = schoolFrame(step < 244 ? 4 : 5, s
 assert(dent[4] > dent[5] && dent[5] > 0 && dent[15] > 0);
 assert.deepEqual(schoolFrame(0, 128).folds, dent);
 assert(schoolFrame(0, 1024).folds.every((v) => v === 0));
+
+// Observe the garage linkage through the same stream as the renderer.
+// The two ends of the shutter agree across display-rate changes.
+// An unlit recess must stay dark all the way to the open stop.
+for (const fps of [20, 60]) {
+  assert.equal(frame(0, 8192).buckets[6], 1);
+  let previous;
+  let travel = 0,
+    warming = 0;
+  for (let i = 0; i < 2 * fps; i++) {
+    const { cut, buckets: lift } = frame(0, i === 0 ? 4096 : 0, false, 0, 0, 1 / fps);
+    const [a, b, c, d, h, z, power, phase] = lift;
+    assert(Math.abs(a * a + b * b - 1) < 1e-6 && a >= 0 && a < 0.52);
+    if (i === 0) assert(cut && a > 0.35 && h > 0.66 && h < 0.73 && z > 1.5 && z < 1.6);
+    const [last, cosine] = cut ? lift : previous;
+    assert(Math.hypot(last - c, cosine - d) < 1e-6);
+    if (previous) assert(a <= previous[0] + 1e-6 && power >= previous[6]);
+    if (a > 0) {
+      assert.equal(power, 0);
+      assert(phase < 1);
+    }
+    if (phase === 1) assert.equal(a, 0);
+    if (a < c && a > 0) travel++;
+    if (power > 0 && power < 1) warming++;
+    previous = lift;
+  }
+  assert(travel > fps * 0.45 && warming > fps * 0.1);
+  assert.equal(previous[0], 0);
+  assert.equal(previous[6], 1);
+  // Changing preparation keeps the already raised lamps in place.
+  assert.equal(frame(0, 4194304).buckets[6], 1);
+}
+assert.equal(frame(0, 64).buckets[6], 1);
 
 assert.equal(dashboards.size, 0);
 console.log(

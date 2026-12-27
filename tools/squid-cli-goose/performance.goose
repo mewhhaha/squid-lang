@@ -58,6 +58,52 @@ fn input_matches(entry: Export, owner: Subject) -> bool {
     return param == str(owner.storage,"[",owner.element,"]")[..];
 }
 
+fn matches_helper(name: Text, base: Text) -> bool {
+    return starts_with(name,str("named.",base,"#")) ||
+           name == str("worker.",base) ||
+           starts_with(name,str("worker.",base,"."));
+}
+
+fn worker_index(wasm: Text, requested: Text) -> i64 {
+    var r = Cursor {data:section(wasm,"name"),..};
+    let exact = str("worker.",requested);
+    let prefix = str("worker.",requested,".");
+    var found = -1;
+    while r.ok && r.pos < r.data.len {
+        let kind = byte(r);
+        var map = Cursor {data:string(r),..};
+        if kind != 1 { continue; }
+        for i in count(map) {
+            let index = leb(map);
+            let name = string(map);
+            if name == exact || starts_with(name,prefix) {
+                if found >= 0 { return -2; }
+                found = index;
+            }
+        }
+        if !done(map) { return -2; }
+    }
+    if !done(r) || r.data.len == 0 { return -2; }
+    return found;
+}
+
+fn emitted_index(wasm: Text, requested: Text) -> i64 {
+    let named = named_index(wasm,requested);
+    if named == -2 { return -2; }
+    let worker = worker_index(wasm,requested);
+    if worker == -2 { return -2; }
+    if worker >= 0 { return worker; }
+    return named;
+}
+
+fn sig_results(sig: Text) -> Text {
+    var r = Cursor {data:sig,..};
+    if byte(r) != 0x60 { return ""; }
+    let _ = string(r);
+    if !r.ok { return ""; }
+    return sig[r.pos..];
+}
+
 // Keep the checked export contract for io. Ordinary functions have no ABI
 // entry. Require a concrete source pattern, a unique emitted instance and
 // matching lowered signatures in the two builds of the real caller.
@@ -74,12 +120,21 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&, caller: Text = "") -> bool {
     var names = Cursor {data:section(wasm,"name"),..};
     let actual = if caller.len > 0 { caller } else { p.caller };
     if actual.len > 0 {
-        if named_index(wasm,p.owner.name) != -1 { return false; }
+        if emitted_index(wasm,p.owner.name) != -1 { return false; }
         let wrapper = select_function(abi,actual);
         if wrapper < 0 || abi[wrapper].stream || abi[wrapper].constant { return false; }
         if p.owner.element.len > 0 && !input_matches(abi[wrapper],p.owner) { return false; }
     }
-    let target = named_index(wasm,if actual.len > 0 { actual } else { p.owner.name });
+    let req = if actual.len > 0 { actual } else { p.owner.name };
+    let named_target = named_index(wasm,req);
+    if named_target == -2 { return false; }
+    var target = named_target;
+    var is_worker = false;
+    if actual.len == 0 && p.owner.helper {
+        let worker = worker_index(wasm,p.owner.name);
+        if worker == -2 { return false; }
+        if worker >= 0 { target = worker; is_worker = true; }
+    }
     if target < 0 { return false; }
     var create = -1;
     var create_empty = -1;
@@ -102,17 +157,28 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&, caller: Text = "") -> bool {
             // create_empty allocates a temporary array slot and generation.
             // Element storage is acquired only when the array grows.
             if name == "runtime.create_empty" { create_empty = idx; }
-            if starts_with(name,"named.Array.slice#") || starts_with(name,"named.View.to_array#") {
+            if matches_helper(name,"Array.slice") || matches_helper(name,"View.to_array") {
                 helpers.push(Helper {idx,1});
-            } else if starts_with(name,"named.Array.concat#") { helpers.push(Helper {idx,2}); }
-            else if ((check_filter && starts_with(name,"named.filter#")) ||
-                     (check_map && starts_with(name,"named.map#"))) {
+            } else if matches_helper(name,"Array.concat") { helpers.push(Helper {idx,2}); }
+            else if ((check_filter && matches_helper(name,"filter")) ||
+                     (check_map && matches_helper(name,"map"))) {
                 helpers.push(Helper {idx,0});
             }
         }
         if !done(map) { return false; }
     }
     if !done(names) || !body_cost(wasm,target,cost,p.owner.helper || literal_loop(p)) { return false; }
+    // Keep the stable named wrapper signature when it survives pruning;
+    // otherwise mark the worker ABI so signature checks compare results.
+    if is_worker {
+        if named_target >= 0 {
+            let _,wrapper_sig = lowered_body(wasm,named_target);
+            if wrapper_sig.len == 0 { return false; }
+            cost.signature = wrapper_sig;
+        } else {
+            cost.worker = true;
+        }
+    }
     // A module can contain several specializations. Resolve the actual
     // direct call, then verify its allocation and bulk transfer counts.
     for call in cost.calls {
@@ -125,8 +191,22 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&, caller: Text = "") -> bool {
         for helper in helpers {
             if call.index != helper.index { continue; }
             var body = BodyCost {..};
-            if !body_cost(wasm,call.index,body) || body.copies != helper.copies ||
-               body.fills != 0 { return false; }
+            if !body_cost(wasm,call.index,body) { return false; }
+            // Unwrap a checked-worker wrapper calling its matching worker once.
+            if body.copies == 0 && body.loops == 0 && body.fills == 0 && body.calls.len == 1 {
+                let inner_idx = body.calls[0].index;
+                var unwrapped = false;
+                for other in helpers {
+                    if other.index == inner_idx && other.copies == helper.copies {
+                        body = BodyCost {..};
+                        if !body_cost(wasm,inner_idx,body) { return false; }
+                        unwrapped = true;
+                        break;
+                    }
+                }
+                if unwrapped && body.copies == 0 && body.loops == 0 && body.fills == 0 { return false; }
+            }
+            if body.copies != helper.copies || body.fills != 0 { return false; }
             if helper.copies == 0 {
                 if call.in_loop || body.loops != 1 || body.loads == 0 { return false; }
                 cost.loops += body.loops;
@@ -343,16 +423,29 @@ fn named_index(wasm: Text, requested: Text) -> i64 {
 }
 
 fn inlined_cost(original: Text, changed: Text, p: Probe, before: const BodyCost&, after: BodyCost&) -> bool {
-    if p.caller.len > 0 || named_index(changed,p.owner.name) != -1 { return false; }
+    if p.caller.len > 0 || emitted_index(changed,p.owner.name) != -1 { return false; }
     var abi: Export[>..] = [];
     if !exports(original,abi) { return false; }
     var caller = -1;
+    let orig_named = named_index(original,p.owner.name);
+    let orig_worker = worker_index(original,p.owner.name);
     for entry,i in abi {
         if entry.constant || entry.stream { continue; }
         let index = named_index(original,entry.name);
         if index < 0 { continue; }
         let body,sig = lowered_body(original,index);
-        if sig != before.signature || !forwards(body,before.index) { continue; }
+        let sig_ok = if before.worker { sig_results(sig) == sig_results(before.signature) } else { sig == before.signature };
+        if !sig_ok { continue; }
+        var matched = forwards(body,before.index) || (orig_named >= 0 && forwards(body,orig_named));
+        if !matched && orig_worker >= 0 {
+            var wrap_cost = BodyCost {..};
+            if body_cost(original,index,wrap_cost) && wrap_cost.loops == 0 &&
+               wrap_cost.copies == 0 && wrap_cost.fills == 0 &&
+               wrap_cost.calls.len == 1 && wrap_cost.calls[0].index == orig_worker {
+                matched = true;
+            }
+        }
+        if !matched { continue; }
         if caller >= 0 { return false; }
         caller = i;
     }
@@ -727,7 +820,7 @@ fn check_probes(compiler: LintCompiler&, batch: LintBatch&) -> bool {
     var calls: i64[>..] = [];
     for p in batch.probes {
         var site = p;
-        if site.caller.len > 0 && named_index(original,site.owner.name) != -1 { site.caller = ""; }
+        if site.caller.len > 0 && emitted_index(original,site.owner.name) != -1 { site.caller = ""; }
         var before = BodyCost {..};
         if !cost_of(original,site,before) { continue; }
         if p.kind == Pattern.Duplicate {
@@ -918,7 +1011,10 @@ fn measure_entries(batch: LintBatch&, original: Text, changed: Text, probes: con
         if !cost_of(original,p,before) { continue; }
         let inlined = !cost_of(changed,p,after);
         if inlined && (!p.owner.helper || !inlined_cost(original,changed,p,before,after)) { continue; }
-        if p.owner.helper && (before.signature != after.signature ||
+        let sig_mismatch = if before.worker || after.worker {
+            sig_results(before.signature) != sig_results(after.signature)
+        } else { before.signature != after.signature };
+        if p.owner.helper && (sig_mismatch ||
            section(original,"squid:abi") != section(changed,"squid:abi")) { continue; }
         if literal && !grouped && !isolated_bodies(original,changed,probes,after.index,
                                                    if inlined { before.index } else { -1 }) { continue; }
