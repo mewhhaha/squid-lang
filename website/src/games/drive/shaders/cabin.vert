@@ -5,6 +5,7 @@ layout(location = 3) in vec4 tint;
 layout(location = 4) in uvec4 trait;
 
 uniform vec2 viewport;
+uniform float cabinFocal;
 uniform mat3 basis;
 #ifdef CABIN_DEPTH
 uniform bool fromSun;
@@ -21,6 +22,7 @@ uniform bool columnShift;
 uniform vec2 cluster; // seat side, limiter rpm
 uniform bool steering;
 uniform bool inPanel;
+uniform bool interior;
 
 out vec3 position;
 out vec3 facing;
@@ -43,11 +45,11 @@ void main() {
       }
       vec3 joint = vec3(-317.0*cluster.x,-444.0,-65.0);
       vec3 knob = floor_knob(-cluster.x,lever);
-      knob.yz = rotation(0.26)*knob.yz;
+      knob.yz = rotation(column_rake)*knob.yz;
       move_stick(p,n,knob-joint,247.0,trait.w);
       p += joint;
-      p.yz = rotation(-0.26)*p.yz;
-      n.yz = rotation(-0.26)*n.yz;
+      p.yz = rotation(-column_rake)*p.yz;
+      n.yz = rotation(-column_rake)*n.yz;
     } else if (trait.z == 17u) {
       parking_lever(p,n,cluster.x,trait.w == 255u,pedals.y,columnShift);
     } else if (trait.z == 11u) {
@@ -67,34 +69,41 @@ void main() {
       p.xy = turn * p.xy;
       n.xy = turn * n.xy;
     }
-    p.yz = rotation(0.26) * p.yz;
-    n.yz = rotation(0.26) * n.yz;
+    p.yz = rotation(column_rake) * p.yz;
+    n.yz = rotation(column_rake) * n.yz;
     p += vec3(68.0 * cluster.x, -265.0, 532.0);
   }
   if (inPanel && !mount_panel(p,n,columnShift)) {
     gl_Position = vec4(2.0,2.0,2.0,1.0);
     return;
   }
-  // Mirror the dashboard shell for left-hand drive. The controls
-  // themselves keep their handedness, as do the printed dial faces.
-  if (!steering) {
-    p.x *= cluster.x;
-    n.x *= cluster.x;
+  // The door linings, dash and carpet share the shell's coordinates
+  // in metres. Only the legs and pedals move with the driving seat.
+  if (interior) {
+    if (trait.z >= 35u && trait.z <= 38u) {
+      footwell(p,n,trait.zw,shoes,pedals,columnShift);
+      p.x -= 0.317*cluster.x;
+    }
+    p *= 1000.0;
+  } else {
+    // The instruments and column are in mm, +x to the driver's right.
+    // Reflect the mount for a left-hand drive car, keeping the lettering.
+    if (!steering) {
+      p.x *= cluster.x;
+      n.x *= cluster.x;
+    }
+    p += panel_offset * vec3(cluster.x,1.0,1.0);
+    p.x = -p.x;
+    n.x = -n.x;
   }
-  // The head moves relative to the column under braking and lateral load.
-  p.xz -= clamp(motion.xy, -15.0, 15.0) * vec2(1.65, -1.5);
-  p.y += motion.y * 0.75 + 3.0;
-  p.xy = rotation(-motion.z * 0.55) * p.xy;
-  n.xy = rotation(-motion.z * 0.55) * n.xy;
-  // The head turns towards the exit. Pan the dashboard in the same
-  // camera frame as the projected rain and the blades on the glass.
-  mat2 glance = rotation(-atan(gaze.x*0.20));
-  mat2 nod = rotation(atan(gaze.y*0.15));
-  p.xz = glance*p.xz;
-  n.xz = glance*n.xz;
-  p.yz = nod*p.yz;
-  n.yz = nod*n.yz;
-  local = place;
+  // Project everything from the same moving eye as the road and rain.
+  mat3 body = chassis_frame();
+  vec3 fromEye = transpose(body) * (cars[0].xyz-eye.xyz) * 1000.0;
+  mat3 toView = transpose(basis) * body;
+  vec3 forward = vec3(1.0,1.0,-1.0);
+  p = (toView * (fromEye + p)) * forward;
+  n = (toView * n) * forward;
+  local = interior ? place*1000.0 : place;
   // Curved acrylic covers are spherical caps of the same curvature
   // in dial space. Keep the centre fixed when mirroring the binnacle.
   if (trait.z == 4u && trait.w == 255u) local.xy = face.xy * vec2(cluster.x,1.0) / 0.15;
@@ -102,6 +111,7 @@ void main() {
   skin = spot;
   if (cluster.x < 0.0 && (trait.z == 4u || trait.z == 5u)) skin.x = 1.0 - skin.x;
   made = trait;
+  if (interior && trait.z == 17u) made.z = 1u;
   position = p;
   facing = n;
   // Orthographic lens into the cockpit. Build it in the local frame
@@ -119,12 +129,15 @@ void main() {
   #else
   sunshine = 0.5 + 0.5*q;
   #endif
-  float scale = min(viewport.y / 720.0, viewport.x / 1050.0);
-  vec2 projected = p.xy * 668.0 * scale;
-  projected.y += (358.0 * scale - 0.5 * viewport.y) * p.z;
-  // Extra height on a portrait screen belongs above and below
-  // the dash. Anchor the rear-view mirror to the headlining.
-  bool overhead = !steering && trait.z >= 14u && place.y > 140.0;
-  projected.y += (overhead ? 1.0 : 0.35)*max(0.0,viewport.y - 720.0*scale)*p.z;
+  vec2 projected = p.xy * cabinFocal;
+  // Keep the high rear-view mirror up at the headlining and clear of
+  // the centre of a tall screen. The door mirrors follow the chassis.
+  if (!interior && !steering && trait.z >= 14u && place.y > 140.0) {
+    float scale = min(viewport.y / 720.0, viewport.x / 1050.0);
+    float extra = max(0.0,viewport.y - 720.0*scale);
+    float narrow = 1.0 - smoothstep(0.46,1.11,viewport.x/viewport.y);
+    projected = p.xy * min(cabinFocal,scale*590.0);
+    projected.y += (0.5*extra + narrow*scale*70.0)*p.z;
+  }
   gl_Position = vec4(projected * 2.0 / viewport, p.z - 400.0, p.z);
 }

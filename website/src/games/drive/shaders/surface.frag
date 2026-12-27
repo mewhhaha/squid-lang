@@ -36,6 +36,9 @@ uniform sampler2D chart;
 uniform vec4 coat;   // the car's colour and stop filament output
 uniform float reverse_flux;
 uniform mat4 model;
+#ifdef BONNET
+uniform vec4 windscreen;
+#endif
 uniform vec4 sweep; // two blade angles, sweep fraction, course progress
 uniform vec4 scuffs[6]; // start, end, height, paint removed
 #ifdef AXLES
@@ -60,10 +63,6 @@ layout(location = 2) out vec2 out_drift;
 struct Skin { vec3 tint; float open; vec3 n; float rough; float stuff; vec3 glow; };
 // stuff: 0 to 1 metal, 2 +/- 0.4 leaf transmission, 3 + 0.375 x water on lacquer, 4 light (+ glass cover), 5 water, 6+ foil, 8+ plate
 
-float line(float x, float at_x, float half_wide) {
-  float soft = max(fwidth(x), 1.0e-4);
-  return 1.0 - smoothstep(half_wide - soft * 0.5, half_wide + soft, abs(x - at_x));
-}
 float box(vec2 p, vec2 middle, vec2 half_size, float round_by) {
   vec2 q = abs(p - middle) - half_size + round_by;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - round_by;
@@ -1134,7 +1133,7 @@ void main() {
 #else
   #ifdef BONNET
   // Keep the actual front arms, blades and joints in the cockpit.
-  if (local.z < 1.016 && (kind != 25u || made.w == 128u)) discard;
+  if (local.z < windscreen.y - 0.006 && (kind != 25u || made.w == 128u)) discard;
   #endif
   #ifndef CUT_ONLY
   float far = length(at);
@@ -1354,19 +1353,7 @@ void main() {
     vec3 ivory = vec3(0.69,0.61,0.49);
     vec3 red = vec3(0.53,0.046,0.016);
     if (kind == 17u && made.w == 224u) {
-      // The GTI has thin red threads over a tartan insert. The 601
-      // and Escort use closely spaced pleats in the vinyl instead.
-      float rib = badge.w == 6.0 || badge.w == 18.0 ? 0.036 : 0.062;
-      vec2 cell = local.zy / rib;
-      vec2 fade = 1.0-smoothstep(vec2(0.20),vec2(0.71),fwidth(cell));
-      vec2 pitch = fract(cell)-0.5;
-      float groove = line(pitch.x,0.0,0.025)*fade.x;
-      s.tint *= 1.0-0.44*groove+0.12*line(pitch.x,0.055,0.028)*fade.x;
-      if (badge.w == 9.0) {
-        float check = line(pitch.y,0.0,0.14)*fade.y+line(pitch.x,0.0,0.14)*fade.x;
-        float stripe = max(line(pitch.y,0.35,0.023)*fade.y,line(pitch.x,0.35,0.023)*fade.x);
-        s.tint = mix(s.tint*(1.0+0.62*check),red*0.49,stripe);
-      }
+      s.tint = door_card(s.tint,local,badge.w == 6.0 || badge.w == 18.0,badge.w == 9.0);
     } else if (kind == 17u && made.w == 237u) {
       // The centre pad has a sewn perimeter and an embroidered crest.
       float edge = inside(skin,vec2(0.5),vec2(0.423,0.40),0.112);
@@ -1401,25 +1388,8 @@ void main() {
       vec3 printColour = mix(vec3(0.015,0.019,0.027),ivory,max(ink,seamLine*0.52));
       s.tint = mix(s.tint,printColour,cloth);
       s.open = 0.94-0.32*line(skin.y,0.857,0.024);
-    } else if (kind == 35u) {
-      // The seam curves over the knee and ends just before the cuff.
-      float centre = 0.688-0.017*smoothstep(8.0,13.0,skin.y);
-      float stripe = abs(skin.x-centre);
-      float leg = 1.0-smoothstep(24.1,24.3,skin.y);
-      s.tint = mix(s.tint,red*0.79,line(stripe,0.0,0.027)*leg);
-      s.tint = mix(s.tint,ivory,line(stripe,0.031,0.0045)*leg);
-      float border = line(skin.y,24.23,0.07);
-      float knee = line(abs(skin.y-11.9),3.7,0.07)*line(seam,0.0,0.21);
-      s.tint *= 1.0-0.49*max(border,knee);
-    } else if ((kind == 36u || kind == 37u) && skin.y > 0.0) {
-      // Raised toe cap, piping and the small contrasting speed stripe.
-      float toe = smoothstep(11.9,12.12,skin.y);
-      float rim = line(seam,0.158,0.010);
-      s.tint *= 1.0-0.18*toe-0.33*line(skin.y,12.2,0.066);
-      s.tint = mix(s.tint,ivory*0.80,rim);
-      float field = line(seam,0.240,0.062);
-      float dash = line(skin.y+16.0*seam,11.9,0.38);
-      s.tint = mix(s.tint,ivory*0.84,field*dash);
+    } else if (kind >= 35u && kind <= 37u) {
+      s.tint = leg_trim(s.tint,skin,kind);
     }
     if (kind != 31u && kind != 32u) s.open = kind >= 40u ? 0.83 : extra;
   }

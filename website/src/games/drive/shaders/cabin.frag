@@ -1,6 +1,7 @@
 in vec3 position;
 in vec3 sunshine;
 uniform vec2 viewport;
+uniform float cabinFocal;
 uniform highp sampler2D cabin_depth;
 in vec3 facing;
 in vec3 local;
@@ -24,8 +25,7 @@ vec3 world(vec3 v) { return basis * vec3(v.xy, -v.z); }
 // A finger, the rim and the stitching are only a few millimetres
 // apart. Measure separation in the driver's frame, not in pixels.
 float proximity(vec3 n) {
-  float scale = min(viewport.y / 720.0, viewport.x / 1050.0);
-  vec2 stepBy = vec2(668.0 * scale) / viewport;
+  vec2 stepBy = vec2(cabinFocal) / viewport;
   vec2 start = gl_FragCoord.xy / viewport;
   float tile = float(textureSize(cabin_depth,0).y);
   vec2 grid = vec2(2.0,1.0)*tile;
@@ -117,7 +117,9 @@ void main() {
   float metal = float(made.y) / 255.0;
   uint kind = made.z;
   if (kind == 14u || kind == 15u) {
-    vec3 ray = reflect(-v,n);
+    // The rear camera is bolted to the car. Undo the driver's head
+    // turn before looking up the reflection in its image.
+    vec3 ray = (transpose(chassis_frame()) * world(reflect(-v,n))) * vec3(-1.0,1.0,1.0);
     vec3 glass = in_mirror(ray,kind==15u);
     if (kind == 14u) {
       // A bead on the wing glass bends a small patch of the real
@@ -144,15 +146,8 @@ void main() {
     float height = textile(fabric,vec2(0,0));
     base *= 1.0 + height * 0.57 + grit.b * 0.24;
     n = nap(position,n, height*0.27);
-    if (kind == 1u) {
-      // Burgundy upper trim on the early GT Apex.
-      if (chassis == 0) base *= vec3(1.43,0.64,0.61);
-      if (chassis == 5) base *= vec3(1.38,1.31,1.07);
-      // Stitched seam along the leading edge of the dash.
-      float edge = skin.y - 10.0;
-      base *= 0.39 + 0.61 * smoothstep(0.0,0.52,abs(edge));
-      float stitch = abs(fract((local.x + edge) / 5.4) - 0.5);
-      if (abs(abs(edge)-0.58) < 0.11 && stitch < 0.31) base = vec3(0.14,0.12,0.105);
+    if (kind == 1u && made.w == 224u) {
+      base = door_card(base,local*0.001,chassis == 3 || chassis == 5,chassis == 2);
     }
     if (kind == 3u) {
       float seam = abs(skin.y - 3.78);
@@ -175,6 +170,10 @@ void main() {
     n = nap(position,n,relief);
   }
 
+  if (kind >= 35u && kind <= 37u) {
+    base = leg_trim(base,skin,kind);
+    n = nap(position,n,textile(skin*vec2(0.7,0.055),vec2(0))*0.16);
+  }
   if (kind == 7u) {
     // Moulded lettering on the steering pad uses the same signed
     // distance field as the dials. Leave the leather visible around it.

@@ -154,3 +154,55 @@ float tailoring(uint kind, uint piece, vec2 skin, float grit, inout vec3 base) {
 
   return 0.0;
 }
+
+float line(float x, float at_x, float half_wide) {
+  float soft = max(fwidth(x), 1.0e-4);
+  return 1.0 - smoothstep(half_wide - soft * 0.5, half_wide + soft, abs(x - at_x));
+}
+
+// The same pleats and stitching seen through the side windows and
+// from the driving seat. Positions on the door are in body metres.
+vec3 door_card(vec3 tint, vec3 local, bool pleated, bool golf) {
+  vec3 red = vec3(0.53,0.046,0.016);
+  // The GTI has thin red threads over a tartan insert. The 601
+  // and Escort use closely spaced pleats in the vinyl instead.
+  float rib = pleated ? 0.036 : 0.062;
+  vec2 cell = local.zy / rib;
+  vec2 fade = 1.0-smoothstep(vec2(0.20),vec2(0.71),fwidth(cell));
+  vec2 pitch = fract(cell)-0.5;
+  float groove = line(pitch.x,0.0,0.025)*fade.x;
+  tint *= 1.0-0.44*groove+0.12*line(pitch.x,0.055,0.028)*fade.x;
+  if (golf) {
+    float check = line(pitch.y,0.0,0.14)*fade.y+line(pitch.x,0.0,0.14)*fade.x;
+    float stripe = max(line(pitch.y,0.35,0.023)*fade.y,line(pitch.x,0.35,0.023)*fade.x);
+    tint = mix(tint*(1.0+0.62*check),red*0.49,stripe);
+  }
+  return tint;
+}
+
+vec3 leg_trim(vec3 tint, vec2 skin, uint kind) {
+  float seam = abs(skin.x-0.5);
+  vec3 ivory = vec3(0.69,0.61,0.49);
+  vec3 red = vec3(0.53,0.046,0.016);
+  if (kind == 35u) {
+    // The seam curves over the knee and ends just before the cuff.
+    float centre = 0.688-0.017*smoothstep(8.0,13.0,skin.y);
+    float stripe = abs(skin.x-centre);
+    float leg = 1.0-smoothstep(24.1,24.3,skin.y);
+    tint = mix(tint,red*0.79,line(stripe,0.0,0.027)*leg);
+    tint = mix(tint,ivory,line(stripe,0.031,0.0045)*leg);
+    float border = line(skin.y,24.23,0.07);
+    float knee = line(abs(skin.y-11.9),3.7,0.07)*line(seam,0.0,0.21);
+    tint *= 1.0-0.49*max(border,knee);
+  } else if (skin.y > 0.0) {
+    // Raised toe cap, piping and the small contrasting speed stripe.
+    float toe = smoothstep(11.9,12.12,skin.y);
+    float rim = line(seam,0.158,0.010);
+    tint *= 1.0-0.18*toe-0.33*line(skin.y,12.2,0.066);
+    tint = mix(tint,ivory*0.80,rim);
+    float field = line(seam,0.240,0.062);
+    float dash = line(skin.y+16.0*seam,11.9,0.38);
+    tint = mix(tint,ivory*0.84,field*dash);
+  }
+  return tint;
+}

@@ -3314,7 +3314,9 @@ func check_deflection (): Unit ! { test.Test } =>
   for id in 0u32..fleet.count:
     let car = fleet.spec id
     let (a,b) = body.front_glass car
-    let (mesh,panel_start,count,last) = body.car car
+    let (mesh,panel_start,count,last,finish) = body.car car
+    use test.holds "door linings after the dash" (panel_start + count < last)
+    use test.holds "footwell before the roll cage" (last < finish and finish < mesh.corners.length)
     let glazing = body.windows car
     let actual = deflect.index mesh panel_start count last glazing
     let n = (vec 0.0 (a.z-b.z) (b.y-a.y)).normalized

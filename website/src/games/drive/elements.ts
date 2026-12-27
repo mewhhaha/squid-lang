@@ -1,8 +1,12 @@
 // The last 16-bit index is reserved for primitive restart in WebGL 2.
 // A large landscape patch can still use the full 32-bit stream.
-export function elements(name: number, points: Uint32Array, corners: Uint32Array) {
+export function elements(
+  points: Uint32Array,
+  corners: Uint32Array,
+  section?: { start: number; end: number; sill: number },
+) {
   const Index = points.length / 8 < 65536 ? Uint16Array : Uint32Array;
-  if (name < 272 || name >= 278) return Index === Uint16Array ? new Uint16Array(corners) : corners;
+  if (!section?.sill) return Index === Uint16Array ? new Uint16Array(corners) : corners;
 
   // Keep the full body in submission order. Append just the triangles
   // which can survive the cut in surface.frag. Front blades live in
@@ -10,14 +14,17 @@ export function elements(name: number, points: Uint32Array, corners: Uint32Array
   const xyz = new Float32Array(points.buffer, points.byteOffset, points.length);
   const indices = new Index(corners.length * 2);
   indices.set(corners);
+  // Overlap the base of this car's windscreen by a few millimetres.
+  const behind = section.sill - 0.0061;
   let count = corners.length;
   for (let i = 0; i < corners.length; i += 3) {
+    if (i >= section.start && i < section.end) continue;
     const a = corners[i]!,
       b = corners[i + 1]!,
       c = corners[i + 2]!;
     const trait = points[c * 8 + 7]!;
     const blade = ((trait >>> 16) & 255) === 25 && trait >>> 24 !== 128;
-    if (!blade && Math.max(xyz[a * 8 + 2]!, xyz[b * 8 + 2]!, xyz[c * 8 + 2]!) < 1.0159) continue;
+    if (!blade && Math.max(xyz[a * 8 + 2]!, xyz[b * 8 + 2]!, xyz[c * 8 + 2]!) < behind) continue;
     indices[count++] = a;
     indices[count++] = b;
     indices[count++] = c;

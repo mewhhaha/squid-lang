@@ -93,9 +93,6 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
   let axle = car.wheelbase * 0.5
   let arch = coach.arch car + 0.003
   out := coach.side self car p way
-  let brow = car.radius + arch + 0.018
-  let span = axle - arch
-  out := interior.door self car p way brow span
   for centre in #[0.0 - axle, axle]:
     out := mudguard self car way centre false
   out := rounded self (vec (way * (w - 0.092)) 0.173 0.0) 0.024 0.018 (axle - arch - 0.025) 0.011 trim
@@ -595,9 +592,9 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
     out := rod self bend (vec 0.139 0.163 axle) 0.024 0.024 9 gun
   return out
 
-// Return the dashboard range and the first crew index as well.
-// The collision mesh leaves out these two interior sections.
-pub func car (car: Chassis): (Shape, U32, U32, U32) =>
+// Return the dashboard range, end of the exterior and end of the
+// driving view. The collision mesh skips the dashboard and crew.
+pub func car (car: Chassis): (Shape, U32, U32, U32, U32) =>
   let p = profile car.id
   let out = shape.blank ()
   out := floor_pan self car false
@@ -605,17 +602,25 @@ pub func car (car: Chassis): (Shape, U32, U32, U32) =>
   out := flank self car p (-1.0)
   out := cabin self car false
   let half = car.width * 0.5 - 0.088
-  let (sill,_) = front_glass car
-  // Keep the dashboard in the same vertex and index buffers as
-  // the rest of the car. The inner face of the glass sees this range.
-  let start = out.corners.length
-  out := interior.fascia self car sill
-  let count = out.corners.length - start
   out := block self (vec 0.0 (p.tail - 0.103) (p.hatch_z + 0.164)) half 0.079 0.203 trim
   out := rear self car p
   out := front self car p
+  // Keep the dashboard, door cards and footwell contiguous. The
+  // reflection in the windscreen sees only the dashboard. The driving
+  // view draws the entire section, stopping before the cage and seat.
+  let start = out.corners.length
+  let (sill,_) = front_glass car
+  out := interior.fascia self car sill
+  let count = out.corners.length - start
+  let arch = coach.arch car + 0.003
+  let brow = car.radius + arch + 0.018
+  let span = car.wheelbase * 0.5 - arch
+  for way in #[1.0, -1.0]:
+    out := interior.door self car p way brow span
   let last = out.corners.length
-  return (crew.build out car, start, count, last)
+  out := crew.floor self car
+  let finish = out.corners.length
+  return (crew.build out car, start, count, last, finish)
 
 // Secondary views keep the profile, lamps and open wheel arches.
 // The separate wheel set uses the same poses as the detailed car.

@@ -10,12 +10,6 @@ const ivec3 lattice = ivec3(24,16,16);
 const vec3 floor_corner = vec3(-0.94,0.34,-0.38);
 const vec3 roof_corner = vec3(0.94,1.52,1.15);
 
-mat3 chassis_frame() {
-  vec3 up = upright[0].xyz;
-  vec3 axis = heading[0].xyz;
-  return mat3(cross(up,axis),up,axis);
-}
-
 vec3 admitted(vec3 p,vec3 n) {
   // A pair of bilinear taps per colour, one per depth slice.
   vec3 coord = clamp((p-floor_corner)/(roof_corner-floor_corner),0.0,1.0)*vec3(lattice-1);

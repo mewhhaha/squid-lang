@@ -3,6 +3,8 @@
 // metre frame. The close cockpit has its own eye and a shorter mount.
 import { Vec3 } from "std/vector"
 import * as fleet from "./fleet"
+import * as coach from "./coach"
+import * as interior from "./interior"
 import { vec } from "./bits"
 import * as shape from "./shape"
 import { Shape, Stuff, corner, rod, stuff, triangle, weave } from "./shape"
@@ -116,19 +118,35 @@ pub func outside (out: own Shape) -> (id: U32) -> (base: Vec3) -> (way: F32) -> 
 
 pub func cabin (id: U32): Shape =>
   let out = shape.blank ()
-  let eye = vec 0.0 0.0 0.0
+  // Position of the driver's eye relative to the panel origin.
+  // The trim and mirrors are reflected as a unit for left-hand drive.
+  let eye = vec 68.0 9.0 30.0
   let cap = stuff 0x1d1d1f 0.45 0.03 16 0.1
   let arm = if id == fleet.escort then stuff 0xbdc1c1 0.20 0.95 16 0.82 else cap
-  let pivot = vec (-214.0) 257.0 594.0
-  let root = pivot + vec (-12.0) 34.0 46.0
+  let pivot = vec (-183.0) 216.0 594.0
+  let root = pivot + vec (-12.0) 75.0 46.0
   out := shape.beading self root (root + vec 0.0 113.0 42.0) 8.5 12.0 16 cap
   out := shape.beading self root (pivot + vec 0.0 8.0 14.0) 10.5 13.0 16 cap
   out := shape.rounded self (pivot + vec 0.0 (-39.5) 10.0) 13.0 6.0 9.0 5.0 cap
   out := head self inside pivot eye (vec 0.0 (-0.044) (-1.0)) true
-  let wing = vec 633.0 (-77.0) 754.0
+  // Mount the wing arm on the rising belt of the actual door. The
+  // near mirror sits forward of the long stem on the exterior shell
+  // so its entire face is visible when countersteering.
+  let car = fleet.spec id
+  let panel = coach.profile id
+  let z = min 0.545 (panel.sill_z - 0.125)
+  let rise = (panel.tail-panel.waist)/(panel.sill_z-panel.hatch_z)
+  let belt = (panel.waist + (panel.sill_z-z)*rise)*1000.0 - 1107.0
+  let edge = (interior.side_wall car)*1000.0 - 249.0
+  let wing = vec 641.0 (belt+151.0) 754.0
   let socket = wing + vec (-25.0) (-36.0) 38.0
-  let stem = vec 586.0 (-156.0) 803.0
+  let stem = vec (edge+7.0) (belt-21.0) (z*1000.0+182.0)
   let r = if id == fleet.escort then 12.0 else if id == fleet.trabant then 16.0 else 24.0
-  out := shape.beading self stem socket r (r * 0.73) 18 arm
-  out := shape.beading self (stem - vec 5.0 88.0 0.0) stem (r + 9.0) r 18 arm
+  let right = vec 0.0 0.0 (-1.0)
+  let normal = vec 1.0 0.0 0.0
+  out := shape.oriented self stem right up 84.0 46.0 18.0 14.0 0.29 6 cap
+  out := shape.oriented self (stem-normal*16.0) right up 71.0 37.0 5.0 11.0 0.29 6 arm
+  let elbow = stem + vec 52.0 49.0 12.0
+  out := shape.beading self stem elbow (r+10.0) r 18 arm
+  out := shape.beading self elbow socket r (r*0.73) 18 arm
   return head out id wing eye (vec 0.47 (-0.044) (-1.0)) true

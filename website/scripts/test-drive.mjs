@@ -561,7 +561,6 @@ const meshes = new Set([
   265,
   266,
   267,
-  268,
   269,
   270,
   271,
@@ -1450,10 +1449,14 @@ for (let batch = 0; batch < 64; batch++) {
             if (surface === 16) continue;
             const face = words[i + 4 + j + 3];
             const n = [0, 10, 20].map((b) => ((face << (22 - b)) >> 22) / 511);
+            // The cabin vertices are relative to the panel mount. Move
+            // the incident ray to the driver before reflecting it.
+            const eye = [68, 9, 30];
+            const incident = eye.map((v, k) => points[j + k] - v);
             const reach =
-              (-2 * n.reduce((sum, d, k) => sum + d * points[j + k], 0)) /
+              (-2 * n.reduce((sum, d, k) => sum + d * incident[k], 0)) /
               n.reduce((sum, d) => sum + d * d, 0);
-            const [x, y, z] = n.map((d, k) => points[j + k] + d * reach);
+            const [x, y, z] = n.map((d, k) => incident[k] + d * reach);
             assert(z < 0 && Math.abs(x / z) < 1.13 && Math.abs((y - 0.044 * z) / z) < 0.23);
             if (points[j + 4] !== 0.5 || points[j + 5] !== 0.5) continue;
             assert(Math.abs(x / -z - (surface === 14 ? 0.47 : 0)) < 0.004);
@@ -1710,7 +1713,31 @@ for (let batch = 0; batch < 64; batch++) {
         }
         const car = words[i + 2] - 272;
         const raw = words.subarray(i + 4, i + 4 + vertices * 8);
-        const packed = elements(name, raw, indices);
+        let section;
+        if ((car >= 0 && car < lengths.length) || name === 577) {
+          const header = i - 8;
+          assert.deepEqual([...words.subarray(header, header + 3)], [25, 6, name]);
+          const [start, count, exterior, end] = words.subarray(header + 3, header + 7);
+          const sill = new Float32Array(words.buffer, words.byteOffset + 4 * (header + 7), 1)[0];
+          assert([start, count, exterior, end].every((v) => v % 3 === 0 && v <= indices.length));
+          assert(start > 0 && end > start);
+          section = { start, count, exterior, end, sill };
+          const materials = new Set();
+          for (const j of indices.subarray(start, end))
+            materials.add((raw[8 * j + 7] >>> 16) & 255);
+          if (name === 577) {
+            // The tunnel and pedal box, clear of the seat and upper body.
+            assert.equal(end, indices.length);
+            assert.equal(sill, 0);
+            assert.deepEqual(materials, new Set([0, 17, 35, 36, 37, 38]));
+          } else {
+            // Door linings, carpet and the scuttle, with no glass or cage.
+            assert.deepEqual(materials, new Set([0, 17]));
+            assert(start + count < exterior && exterior < end && end < indices.length);
+            assert(sill > 0.65 && sill < 1.02);
+          }
+        }
+        const packed = elements(raw, indices, section);
         const tyre = tyreRanges(name, raw, indices);
         if (name >= 278 && name < 284) {
           const { start, end, count } = tyre;
@@ -1749,39 +1776,36 @@ for (let batch = 0; batch < 64; batch++) {
           ),
         );
         if (car >= 0 && car < lengths.length) {
+          const { start, count, end, sill } = section;
           let bonnet = indices.length;
+          let join = false;
           for (let n = 0; n < indices.length; n += 3) {
             const a = indices[n],
               b = indices[n + 1],
               c = indices[n + 2];
             const trait = raw[c * 8 + 7];
             const front = ((trait >>> 16) & 255) === 25 && trait >>> 24 !== 128;
-            if (front || [a, b, c].some((v) => points[v * 8 + 2] >= 1.0159)) {
+            if (n >= start && n < end) continue;
+            const far = Math.max(...[a, b, c].map((v) => points[v * 8 + 2]));
+            if (front || far >= sill - 0.0061) {
+              if (((trait >>> 16) & 255) === 3 && far >= sill && far < sill + 0.12) join = true;
               assert(packed[bonnet++] === a && packed[bonnet++] === b && packed[bonnet++] === c);
             }
           }
           assert.equal(bonnet, packed.length);
           assert(bonnet > indices.length && bonnet < indices.length * 1.5);
-          // The reflection pass draws a contiguous range in the
-          // high-detail body. The bonnet indices follow that body.
-          const header = i + 2 + words[i + 1];
-          assert.deepEqual([...words.subarray(header, header + 3)], [25, 4, name]);
-          const start = words[header + 3];
-          const count = words[header + 4];
-          const exterior = words[header + 5];
-          // The ghost draws the complete shell up to the crew.
-          assert(exterior % 3 === 0 && start + count < exterior && exterior < indices.length);
-          assert(start % 3 === 0 && count % 3 === 0 && start + count <= indices.length);
+          assert(join, "paint reaches the base of the windscreen");
+          // Only the first section appears in the windscreen reflection.
           const pad = new Set(full.subarray(start, start + count));
           assert(pad.size > 0);
-          const section = [];
+          const profile = [];
           for (const index of pad) {
             const y = points[index * 8 + 1],
               z = points[index * 8 + 2];
             assert(y > 0.35 && y < 1.0 && z > 0.4 && z < 1.03);
-            section.push(y, z);
+            profile.push(y, z);
           }
-          dashboards.set(car, section);
+          dashboards.set(car, profile);
           checkPanelRims(points, indices, car);
           lenses.set(car, lensFaces(points, indices));
           // Physical half-extents in mm, including the pair of BMW

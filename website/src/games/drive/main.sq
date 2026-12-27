@@ -75,7 +75,7 @@ const the_impacts: U32 = 19  // spreading rims of raindrops and wheel spray
 const the_streams: U32 = 20  // rivulets left by mobile beads
 const the_work_lights: U32 = 21
 const the_ridges: U32 = 24   // water on both leading edges
-const the_dash: U32 = 25     // shell mesh, dashboard range, end of exterior
+const the_sections: U32 = 25 // mesh, cockpit start, dashboard count, exterior end, cockpit end, sill z
 const the_gravel: U32 = 23   // size, material and two tumbling poses
 const the_marks: U32 = 28    // mud and wet footprints on each shell
 const the_strikes: U32 = 27  // timed panel, glass and underbody impacts
@@ -313,10 +313,13 @@ func load (state: own State): (State, #[U32]) =>
     for i in 0..ridges.length:
       out := send_shape self (if i == 0 then valley else peaks + i - 1) ridges[i]
     // Camera-space mesh IDs shared with drive.ts.
-    out := send_shape self 268 (cabin.fascia ())
     out := send_shape self 269 (cabin.wheel ())
     out := send_shape self trip (cabin.panel ())
-    out := send_shape self occupant (footwell.build (bucket.pair (suit.dress (driver.figure ()))))
+    let actor = bucket.pair (suit.dress (driver.figure ()))
+    let lower = actor.corners.length
+    actor := footwell.build self
+    out := parcel self the_sections #[occupant, lower, 0, 0, actor.corners.length, 0]
+    out := send_shape self occupant actor
     out := send_shape self headgear (helmet.build ())
     for i in 0..fleet.count:
       out := send_shape self (clocks + i) (cabin.cluster i)
@@ -327,11 +330,12 @@ func load (state: own State): (State, #[U32]) =>
     // frame to keep the largest geometry transfers off the same tick.
     let i = n - scenery_steps
     let type_of_car = fleet.spec i
-    let (built, start, count, last) = body.car type_of_car
+    let (built, start, count, last, finish) = body.car type_of_car
     let windows = body.windows type_of_car
     state.hulls := self.push (deflect.index built start count last windows)
+    let (low,_) = body.front_glass type_of_car
+    out := parcel self the_sections #[shell + i, start, count, last, finish, F32.to_bits low.z]
     out := send_shape self (shell + i) built
-    out := parcel self the_dash #[shell + i, start, count, last]
     out := send_shape self (wheel_mesh + i) (wheels.wheel type_of_car)
     out := send_shape self (small_rim + i) (wheels.rolling type_of_car)
     out := send_shape self (glass + i) windows
@@ -571,7 +575,7 @@ func chase (state: State) -> (dt: F32): (Vec3, Eye) =>
     // Stabilise the first-person view. Only part of a head turn
     // moves the whole picture. The rest is the driver's eye movement.
     let look = t.ahead + t.left * (car.gaze.yaw.angle * 0.20) - t.up * (0.064 - nod * 0.32 - car.gaze.pitch.angle*0.15)
-    return (state.arm, $Eye { place: eye, to: eye + look, lens: 0.55 + speed * 0.0007, cut: state.eye.cut })
+    return (state.arm, $Eye { place: eye, to: eye + look, lens: 0.61 + speed * 0.0007, cut: state.eye.cut })
   // The arm swings after the way the car goes, not after the way it points.
   let heading = if speed > 4.0 then (vec (car.vx / speed) 0.0 (car.vz / speed)) * 0.62 + (vec t.ahead.x 0.0 t.ahead.z) * 0.38 else vec t.ahead.x 0.0 t.ahead.z
   // A cut can follow an entire lap in the cockpit, or a recovery.
@@ -1555,6 +1559,12 @@ func orbit (state: State) -> (input: #[F32]) -> (aspect: F32): View =>
 func driver_view (state: State) -> (told: Told): View =>
   let shape = told.wide / max 1.0 told.high
   let eye = @copy state.eye
+  if onboard state:
+    // Preserve the driver's horizontal field on narrow screens. Both
+    // the glass and the column use this lens, including when paused.
+    let narrow = 1.0 - smoothstep 0.46 1.11 shape
+    eye.lens := self * max 1.0 (0.84 / max shape 0.36)
+    eye.to := self + up_by (0.099 * narrow)
   if passenger state and state.cars.length > 0:
     // The mount pitches and rolls with the car. Airborne and on a
     // banked turn, the interior stays fixed relative to the lens.

@@ -165,7 +165,7 @@ const SHEETS = 18;
 const IMPACTS = 19;
 const STREAMS = 20;
 const RIDGES = 24;
-const SCUTTLE = 25;
+const SECTIONS = 25;
 const SPLIT = 26;
 const DESCENT = 29;
 const REFERENCE = 30;
@@ -176,7 +176,7 @@ const GRAVEL = 23;
 const TUFT = 262;
 const PATCHES = 700;
 const TREE_CAPTURE = -1; // outside the unsigned IDs sent by the race
-const FASCIA = 268;
+const SHELL = 272;
 const STEERING = 269;
 const PANEL = 270;
 const CLUSTER = 540;
@@ -516,7 +516,10 @@ class Painter {
   #rpm = 0;
   #chassis = 0;
   #draws: Draw[] = [];
-  #scuttles = new Map<number, { start: number; count: number; exterior: number }>();
+  #sections = new Map<
+    number,
+    { start: number; count: number; exterior: number; end: number; sill: number }
+  >();
   #lenses = new Map<number, ReturnType<typeof lensBounds>>();
   #lightSize = new Float32Array(4 * 6);
   #empty: WebGLVertexArrayObject;
@@ -956,8 +959,16 @@ class Painter {
     );
   }
 
-  scuttle(body: Uint32Array): void {
-    this.#scuttles.set(body[0]!, { start: body[1]!, count: body[2]!, exterior: body[3]! });
+  // Index offsets in the next mesh. Only a shell has a windscreen sill
+  // and a dashboard to reflect. The occupant contributes the pedal box.
+  sections(body: Uint32Array): void {
+    this.#sections.set(body[0]!, {
+      start: body[1]!,
+      count: body[2]!,
+      exterior: body[3]!,
+      end: body[4]!,
+      sill: new Float32Array(body.buffer, body.byteOffset, body.length)[5]!,
+    });
   }
 
   mesh(body: Uint32Array): void {
@@ -965,12 +976,12 @@ class Painter {
     const [name = 0, words = 0] = body;
     const points = body.subarray(2, 2 + words);
     const corners = body.subarray(2 + words);
-    const indices = elements(name, points, corners);
+    const indices = elements(points, corners, this.#sections.get(name));
     const tread = tyreRanges(name, points, corners);
     if (name >= 284 && name < 290) this.#windows.set(name - 284, apertures(points, corners));
-    if (name >= 272 && name < 278) {
+    if (name >= SHELL && name < SHELL + 6) {
       // The lighting and shadow passes use the closed shell (290–295).
-      this.#lenses.set(290 + name - 272, lensBounds(points));
+      this.#lenses.set(290 + name - SHELL, lensBounds(points));
       if (!this.#weak) {
         const panel = gl.createTexture();
         this.#bind("opens", panel);
@@ -1774,7 +1785,7 @@ class Painter {
           // Both versions of the shell share the same damage field.
           // Wheels, glazing, interior displays and occupants are independent.
           const shell =
-            (draw.mesh >= 272 && draw.mesh < 278) || (draw.mesh >= 290 && draw.mesh < 296);
+            (draw.mesh >= SHELL && draw.mesh < SHELL + 6) || (draw.mesh >= 290 && draw.mesh < 296);
           if (shell && moving)
             gl.uniform1f(program.at("reverse_flux"), this.#reverse[car * 4 + 3]!);
           if (bit === SEEN) {
@@ -1946,8 +1957,8 @@ class Painter {
     gl.depthMask(true);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    const id = 272 + this.#chassis;
-    const range = this.#scuttles.get(id);
+    const id = SHELL + this.#chassis;
+    const range = this.#sections.get(id);
     const mesh = this.#meshes.get(id);
     if (range && mesh) {
       gl.viewport(0, 0, target.width / 2, target.height / 2);
@@ -2086,6 +2097,8 @@ class Painter {
     const gl = this.#gl;
     gl.useProgram(program);
     gl.uniform1i(at("fromSun"), Number(fromSun));
+    // Use the road camera's lens at the display resolution.
+    gl.uniform1f(at("cabinFocal"), (height * 0.5) / (head[7] ?? 0.61));
     gl.uniform2f(at("viewport"), width, height);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     gl.uniform2f(at("cluster"), this.#seat, this.#limiter);
@@ -2093,6 +2106,7 @@ class Painter {
     gl.uniform4fv(at("grips"), this.#condition, GRIPS, 4);
     gl.uniform4fv(at("gaze"), this.#condition, GAZE, 4);
     gl.uniform4fv(at("pedals"), this.#condition, PEDALS, 4);
+    gl.uniform2fv(at("shoes"), this.#condition, SHOES, 2);
     gl.uniform4fv(at("gears"), this.#condition, 24, 4);
     gl.uniform1i(at("columnShift"), Number(this.#chassis === 5));
     gl.uniform1i(at("chassis"), this.#chassis);
@@ -2104,7 +2118,8 @@ class Painter {
       ...head.subarray(16, 19),
     ]);
     for (const id of [
-      FASCIA,
+      SHELL + this.#chassis,
+      OCCUPANT,
       PANEL,
       CLUSTER + this.#chassis,
       STEERING,
@@ -2113,10 +2128,22 @@ class Painter {
     ]) {
       const mesh = this.#meshes.get(id);
       if (!mesh) continue;
+      const range = this.#sections.get(id);
+      // The shell and occupant reuse their existing index buffers.
+      // Keep the windows, pillars, cage and driver's head out of view.
+      if ((id === OCCUPANT || id === SHELL + this.#chassis) && !range) continue;
+      gl.uniform1i(at("interior"), Number(range !== undefined));
       gl.uniform1i(at("inPanel"), Number(id === PANEL || id === CLUSTER + this.#chassis));
       gl.uniform1i(at("steering"), Number(id === STEERING || id === HUB + this.#chassis));
       gl.bindVertexArray(this.#array(mesh, NONE));
-      gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
+      const first = range?.start ?? 0;
+      const bytes = mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4;
+      gl.drawElements(
+        gl.TRIANGLES,
+        (range?.end ?? mesh.count) - first,
+        mesh.indexType,
+        first * bytes,
+      );
     }
   }
 
@@ -2273,7 +2300,7 @@ class Painter {
     };
     // Omit the crew and all driver-local rigging. The glass closes
     // the cabin. It only contributes one translucent layer.
-    part(body, 0, 1, this.#scuttles.get(record[1]!)?.exterior);
+    part(body, 0, 1, this.#sections.get(record[1]!)?.exterior);
     if (record[6]) part(this.#meshes.get(record[6]), 0);
     part(wheels, 1, 4);
     if (record[7] && record[8]) {
@@ -2965,7 +2992,7 @@ export const startDrive: Start = async (
       const length = reply[at + 1] ?? 0;
       const body = reply.subarray(at + 2, at + 2 + length);
       if (kind === MESH) painter.mesh(body);
-      else if (kind === SCUTTLE) painter.scuttle(body);
+      else if (kind === SECTIONS) painter.sections(body);
       else if (kind === PICTURE) painter.picture(body);
       else if (kind === HERD) painter.herd(body);
       else if (kind === DRAWS) painter.draws(body);

@@ -40,6 +40,12 @@ layout(std140) uniform Frame {
   vec4 pod_axis;     // height, reach, dipped light output, motor clock
 };
 
+mat3 chassis_frame() {
+  vec3 up = upright[0].xyz;
+  vec3 axis = heading[0].xyz;
+  return mat3(cross(up,axis),up,axis);
+}
+
 const float PI = 3.14159265;
 const vec3 CLEAR_SUN = vec3(1.0, 0.82, 0.59) * 2.9;
 float sun_strength(float cover) {

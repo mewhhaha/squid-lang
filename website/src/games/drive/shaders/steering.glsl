@@ -373,3 +373,34 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
     p = on_rim(p,turn,part.x==10u,thumb,smoothstep(0.0,0.65,take));
   }
 }
+
+uniform vec2 shoes; // left clutch travel and movement across to the brake
+
+// Work in the hinged pedal frame, with the driving shoe resting flat
+// against the pad. Lift the toe clear while crossing between pedals.
+void footwell(inout vec3 p, inout vec3 n, uvec2 part, vec2 shoes, vec4 pedals, bool columnShift) {
+  float across = shoes.y;
+  // The 601 has a shallow pedal box behind its front wheelhouses.
+  float setback = columnShift ? 0.061 : 0.0;
+  if (part.x == 35u) {
+    // Let the lower trouser leg follow the ankle from the knee down.
+    float ankle = smoothstep(0.255,0.493,p.z);
+    if (p.x < 0.0) p.x += 0.097 * across * ankle;
+    p.z -= setback * ankle;
+    return;
+  }
+  bool lever = part.x == 38u;
+  bool left = lever ? part.y == 255u : part.x == 36u;
+  bool brake = lever ? part.y == 128u : across > 0.5;
+  float press = left ? shoes.x : (brake ? pedals.w : pedals.z);
+  float sweep = left ? 0.38 : lever ? (brake ? 0.22 : 0.30) : mix(0.30,0.22,across);
+  float pitch = 1.075 - sweep * press;
+  if (!lever) {
+    p.x += left ? 0.106 : mix(-0.097,0.0,across);
+    if (!left) pitch += 0.50 * across * (1.0-across);
+  }
+  mat2 hinge = rotation(-pitch);
+  p.yz = hinge * p.yz + vec2(0.2544,0.545-setback);
+  if (part.x == 37u) p.y += 0.004*across*(1.0-across);
+  n.yz = hinge * n.yz;
+}

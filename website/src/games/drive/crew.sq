@@ -85,6 +85,13 @@ func bulkhead (out: own Shape) -> (car: Chassis): Shape =>
     out := weave self start path.length 2 (way > 0.0)
   return out
 
+pub func floor (out: own Shape) -> (car: Chassis): Shape =>
+  // End the carpet before the wheel wells. It must not cross the
+  // steering envelope of the front rim, or cover the rear brakes.
+  out := bulkhead self car
+  let footwell = 0.5 * car.wheelbase - car.radius - 0.078
+  return block out (vec 0.0 0.211 0.0) (interior.side_wall car) 0.053 footwell seat
+
 pub func build (out: own Shape) -> (car: Chassis): Shape =>
   let high = car.height - 0.091
   let rim = if car.id == fleet.trueno then stuff 0xbd9557 0.46 0.55 shape.plain 0.72 else steel
@@ -92,11 +99,6 @@ pub func build (out: own Shape) -> (car: Chassis): Shape =>
   let top = vec 0.548 high (-0.542)
   let anchor = vec 0.548 0.907 (-0.965)
   out := rod self anchor (vec (-0.548) anchor.y anchor.z) 0.014 0.014 12 rim
-  // End the carpet before the wheel wells. It must not cross the
-  // steering envelope of the front rim, or cover the rear brakes.
-  out := bulkhead self car
-  let footwell = 0.5 * car.wheelbase - car.radius - 0.078
-  out := block self (vec 0.0 0.211 0.0) (interior.side_wall car) 0.053 footwell seat
   for way in #[-1.0,1.0]:
     let x = way * 0.317
     let brace = vec (top.x * way) top.y top.z

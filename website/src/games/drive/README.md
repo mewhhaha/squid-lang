@@ -644,9 +644,20 @@ first-person camera follows one fifth of the turn, with the wheel,
 dashboard and mirrors moving in the same frame. The gaze is purely
 visual and does not affect the steering, pace or drift score.
 
-The rear and door mirrors use one live rear camera. The two curved
-glasses reflect different parts of its field as the driver's head moves.
-The camera is shared, so the two mirrors approximate close parallax.
+The driving view draws the selected car's actual fascia, door linings,
+bulkhead and carpet from the same index buffer as the exterior. It also
+uses the tunnel, legs, boots and hinged pedals from the driver mesh.
+The two views share the steering column, panel mount and gear linkage.
+The driver's view omits the roll cage, pillars and upper body. The bonnet
+meets the foot of each windscreen, with 6 mm of overlap at the join.
+
+The road, windscreen and controls share a lens. It opens from about
+63 degrees vertically at rest to keep the driver's hands in view at speed.
+On tall screens it preserves horizontal coverage down to an aspect
+ratio of 0.36. The rear-view mirror stays near the upper edge. Its curved
+glass and the driver's door mirror sample one rear camera in body space,
+so a head turn changes the reflected rays without steering the camera.
+The two mirrors approximate close parallax.
 
 [coach.sq](coach.sq) shapes the steel and Duroplast panels in metres.
 Each body has its own plan taper, shoulder, rocker, wheel flare and
