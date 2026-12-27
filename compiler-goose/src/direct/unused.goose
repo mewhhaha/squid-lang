@@ -1147,6 +1147,14 @@ fn askedOf(module: const wasm::Module&, p: Pass&, at: i64, needed: u64) -> Asked
     return if first.call == at && first.part == 0 { p.asked } else { asked };
 }
 
+// The results of a call through the table or of a construct with more than one.
+fn resultsOf(module: const wasm::Module&, p: const Pass&, step: Step) -> wasm::Range {
+    if step.opcode == wasm::OP_call_indirect { return module.signatures[step.operand].results; }
+    var at = p.steps[step.begin].at + 1;
+    let signature, _ = wasm::codeU32(p.code[..], at);
+    return module.signatures[signature].results;
+}
+
 // Finds what the narrowed calls call. Results that nobody needs can be under others that leave the function. New locals take
 // them all then.
 fn chooseCallees(module: wasm::Module&, p: Pass&) {
@@ -1170,6 +1178,14 @@ fn chooseCallees(module: wasm::Module&, p: Pass&) {
             }
         }
         p.callees[i] = callee;
+    }
+    // A construct and a call through the table give all results, so that those which nobody needs go away after it.
+    for i in 0..p.steps.len {
+        let step = p.steps[i];
+        if p.removed[i] || !p.passed_on[i] || step.opcode == wasm::OP_call || step.pushes > 64 || p.needed[i] == allOf(step.pushes) { continue; }
+        if p.has_shorts && !p.reached[i] { continue; }
+        p.callees[i] = Callee { given: allOf(step.pushes), first: p.kinds.len, .. };
+        p.kinds.append(wasm::types(module, resultsOf(module, p, step)));
     }
     if p.has_shorts {
         p.number = p.kinds.len;
@@ -1448,6 +1464,10 @@ fn narrow(module: wasm::Module&, p: Pass&, index: i64, needed: u64) -> bool {
             wasm::localOp(p.out, step.opcode, p.places[step.operand]);
         } else {
             p.out.append(p.code[step.at..step.end]);
+        }
+        if step.opcode != wasm::OP_call && p.callees[i].first != no_step {
+            writeSelected(p, p.callees[i], p.needed[i]);
+            changed = true;
         }
         if p.drop_after[i] { wasm::byte(p.out, wasm::OP_drop); changed = true; }
     }
