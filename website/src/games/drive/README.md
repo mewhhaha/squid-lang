@@ -3,8 +3,10 @@
 Pick any of six cars with the arrows, A and D, keys 1 to 6, the D-pad or
 a tap on its name. C cycles through three exterior views, a camera facing
 the driver, a view over the shoulder and a dash camera looking back.
-Start with Enter, Space, the accelerator or the Race or Duel button. V lets you watch a demonstration. G or D-pad
-down returns to the garage and ends the current race.
+Press **X** or D-pad up to cycle through 2 Laps, Duel and Descent.
+You can also tap the event name. Start with Enter, Space, the accelerator
+or the yellow button. V lets you watch a demonstration. G or D-pad down
+returns to the garage and ends the current race.
 
 **Drift Cup** starts with six competition builds tuned for close racing.
 Press **B** in the garage, tap the class switch, or press Back on a
@@ -16,8 +18,8 @@ best laps for each car during the session.
 
 ## One-on-one duel
 
-Press **X** in the garage, press D-pad up or tap **Duel** in the upper
-right. You start 5.2 metres behind the Trueno on the last 1.30 km of
+Choose **Duel** in the upper right of the garage. You start 5.2 metres
+behind the Trueno on the last 1.30 km of
 the circuit. Pick the Trueno to chase the BMW 325i instead. Both classes
 are available. The orange section on the map shows the next 120 metres
 and a chequered flag marks the finish.
@@ -33,6 +35,34 @@ G returns to the garage with the same event selected. Drift School
 temporarily sets the duel aside. Choose **2 Laps** to race the full field.
 Your fastest duel times are kept separately from best laps for each
 class and car during the session.
+
+## North Pass descent
+
+Select **Descent** or press **X** twice from 2 Laps. A standing start
+on the crest leads into five bends and a 42 metre drop over one kilometre.
+Three pairs of yellow clock boards divide the road into four equal sectors.
+The number of diagonal stripes identifies each sector boundary.
+
+Your first complete run sets a target for this car and class. On a
+retry the green dot shows where that run was on the road at the same
+elapsed time. It follows the centre line between recorded 10 metre
+crossings. The split compares times at your most recent beam. You
+can be behind the dot and ahead on Cup time if you have banked enough
+drift credit. A spin costs the unbanked part of your current slide.
+In Factory the clock shows elapsed time.
+
+Press **C** at the finish or choose **Times** to see your splits and
+compare them with your previous best. Cup shows cumulative road time,
+credit and Cup time. Factory shows individual sector times and total
+elapsed time. **V** replays the original comparison even if you just
+beat it. **Enter** goes back to the start. Best runs stay in memory
+for the current session, separately for all six cars and both classes.
+
+The [trip counter](gauges.sq) starts at zero on every grid, including
+the shorter events and rolling starts. It measures the average rotation
+of the driven wheels at the nominal rolling radius. Wheelspin advances
+the counter. Locking both driven wheels stops it. A recovery keeps the
+reading. Timing beams always use distance along the course.
 
 ## Drift School
 

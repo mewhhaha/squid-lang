@@ -2524,14 +2524,14 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
     (words) => {
       const f = new Float32Array(words.buffer, words.byteOffset, words.length);
       const boards = [];
-      let cues, poses, bulbs, material, duel;
+      let cues, poses, bulbs, material, duel, descent;
       let titles = "";
       for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
         const part = f.subarray(i + 2, i + 2 + words[i + 1]);
         if (words[i] === 4) {
           for (let j = 0; j < part.length; j += 8) {
             const mesh = words[i + j + 3];
-            if (mesh >= 579 && mesh <= 581) boards.push(mesh);
+            if (mesh >= 579 && mesh <= 582) boards.push(mesh);
           }
         }
         if (words[i] === 5) poses = part;
@@ -2547,13 +2547,14 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         if (words[i] === 12) cues = part;
         if (words[i] === 14) material = part;
         if (words[i] === 26) duel = [...part];
+        if (words[i] === 29) descent = [...part];
       }
       const lesson = cues[36];
       assert.equal(cues.length, 62);
-      assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : duel ? 2 : 6));
+      assert.equal(poses.length, POSE_STRIDE * (lesson || descent ? 1 : duel ? 2 : 6));
       assert.equal(bulbs.length, 96);
       assert.equal(material.length, CONDITION_WORDS);
-      assert.deepEqual(boards, lesson ? [578 + lesson] : []);
+      assert.deepEqual(boards, lesson ? [578 + lesson] : descent && cues[13] !== 0 ? [582] : []);
       assert.equal(bulbs[2], poses[11]);
       if (lesson) assert.equal(cues[30], 1);
       if (duel) {
@@ -2561,7 +2562,12 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         assert.equal(duel.length, 3);
         assert(duel.every(Number.isFinite));
       }
-      if (lesson || duel) {
+      if (descent) {
+        assert(!duel && !lesson);
+        assert(descent.length === 3 || descent.length === 15);
+        assert(descent.every(Number.isFinite));
+      }
+      if (lesson || duel || descent) {
         for (let i = duel ? 2 : 1; i < 6; i++) {
           assert(bulbs[4 * i + 1] < -8000);
           assert.equal(material[SIGHT + 4 * i + 3], 0);
@@ -2596,6 +2602,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         cup: cues[30],
         car: cues[10],
         duel,
+        descent,
         lesson,
         credit: cues[32],
         mask: cues[37],
@@ -2809,10 +2816,10 @@ function checkDuel() {
   const selected = schoolFrame(0, x | 1);
   assert.equal(selected.car, 5);
   assert.deepEqual(selected.duel, [0, 0, 0]);
-  assert.deepEqual(schoolFrame(0, 0, 1183, 42).duel, [0, 0, 0]);
-  assert(!schoolFrame(0, 0, 1071, 42).duel);
-  assert(!schoolFrame(0, 0, 1071, 42).duel);
-  assert.deepEqual(schoolFrame(0, 0, 1183, 42).duel, [0, 0, 0]);
+  assert.deepEqual(schoolFrame(0, 0, 1060, 42).duel, [0, 0, 0]);
+  assert(!schoolFrame(0, 0, 960, 42).duel);
+  assert(!schoolFrame(0, 0, 960, 42).duel);
+  assert.deepEqual(schoolFrame(0, 0, 1060, 42).duel, [0, 0, 0]);
   const toyota = schoolFrame(0, 4096);
   assert.deepEqual(toyota.duel, [1, 0, 0]);
   const school = schoolFrame(0, 8388608);
@@ -2839,6 +2846,27 @@ function checkDuel() {
   assert.equal(back.cup, showroom.cup);
   assert.equal(back.manual, showroom.manual);
   assert(!back.duel);
+  assert.deepEqual(back.descent, [0, 0, 0]);
+  assert(!schoolFrame(0, x).descent);
+  assert.deepEqual(schoolFrame(0, 0, 1170, 42).descent, [0, 0, 0]);
+  assert.deepEqual(schoolFrame(0, 0, 1170, 42).descent, [0, 0, 0]);
+  assert(!schoolFrame(0, 8388608).descent);
+  assert.deepEqual(schoolFrame(0, 1024).descent, [0, 0, 0]);
+  const top = schoolFrame(0, 64);
+  assert.deepEqual(top.descent, [0, 0, 0]);
+  let distance = 0;
+  for (let i = 0; i < 150; i++) {
+    const row = schoolFrame(4, i === 50 ? x : 0, 0, 0, 0, 1 / 20);
+    const [metres, previous, gap] = row.descent;
+    assert(metres >= distance && metres % 10 === 0);
+    assert.equal(previous, 0);
+    assert.equal(gap, 0);
+    distance = metres;
+  }
+  assert(distance >= 10);
+  assert.deepEqual(schoolFrame(0, 1024).descent, [0, 0, 0]);
+  const reset = schoolFrame(0, x);
+  assert(!reset.duel && !reset.descent);
 }
 checkDuel();
 
@@ -2862,5 +2890,5 @@ assert(schoolFrame(0, 1024).folds.every((v) => v === 0));
 
 assert.equal(dashboards.size, 0);
 console.log(
-  "ok    slow frames, frustum bounds, forest, crowds, garage, duel, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
+  "ok    slow frames, frustum bounds, forest, crowds, garage, duel, descent, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
 );

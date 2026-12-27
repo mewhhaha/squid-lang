@@ -2341,9 +2341,10 @@ func check_duel (): Unit ! { test.Test } =>
       let box = hud.slots size h density
       let s = box.pad
       let y = if box.small then 35.0*s else 50.0*s
-      use test.eq "event switch" 12u32 (hud.pick box size (box.edge - 244.0*s) y)
-      use test.eq "two laps tab" 13u32 (hud.pick box size (box.edge - 164.0*s) y)
-      use test.eq "duel tab" 14u32 (hud.pick box size (box.edge - 52.0*s) y)
+      use test.eq "event switch" 12u32 (hud.pick box size (box.edge - 348.0*s) y)
+      use test.eq "two laps tab" 13u32 (hud.pick box size (box.edge - 275.0*s) y)
+      use test.eq "duel tab" 14u32 (hud.pick box size (box.edge - 175.0*s) y)
+      use test.eq "descent tab" 15u32 (hud.pick box size (box.edge - 65.0*s) y)
       for i in 0u32..4u32:
         let x = if box.small then box.left + box.tab * (0.5 + U32.to_f32 i) else if i == 0 then 129.0*s else if i == 1 then size*0.5-91.0*s else if i == 2 then size*0.5+91.0*s else size-154.0*s
         use test.eq "class and controls" (if i == 0 then 11u32 else i+7) (hud.pick box size x (box.bottom-30.0*s))
@@ -2876,3 +2877,92 @@ func check_print (): Unit ! { test.Test } =>
   return ()
 
 io test_print (): test.Report => test.run check_print
+
+func check_descent (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let summit = circuit.place road timing.summit 0.0
+  let bottom = circuit.place road (timing.summit + timing.descent) 0.0
+  use test.near "height of the pass" 0.45 42.0 (summit.y-bottom.y)
+  use test.holds "three garage events" (timing.next (timing.next (timing.next $timing.Laps)) == $timing.Laps)
+  let a = motion.put road timing.summit 0.0 1.0 (fleet.cup fleet.trueno)
+  let b = @copy a
+  b.gone := timing.valley
+  let first = timing.clear ()
+  first := timing.solo self road a b 0.0f64 40.0
+  use test.eq "one arrival per ten metres" 100u32 first.driver.length
+  use test.eq "first run has no rival" 0u32 (timing.shared first)
+  let next = timing.clear ()
+  next.rival := @copy first.driver
+  // The second car goes a second slower but catches a slide at
+  // the top. That changes its gap without moving the map marker.
+  a.run.bank := 1.5
+  next := timing.solo self road a b 0.0f64 41.0
+  use test.near "compare corrected time" 0.0001 (-0.5) (timing.gap next)
+  let shown = timing.clear ()
+  shown.rival := @copy next.rival
+  for i in 0u32..101u32:
+    let distance = U32.to_f32 i * timing.interval
+    let when = 41.0 * distance / timing.descent
+    use test.near "raw ghost travel" 0.001 distance (timing.pace next.driver when)
+    if i > 0:
+      shown := timing.recall self next (when-0.0002)
+      use test.eq "do not reveal a future reading" (i-1) (timing.shared shown)
+    shown := timing.recall self next (when+0.0002)
+    use test.eq "reveal one crossing" i (timing.shared shown)
+    use test.eq "next sector" (min 4 (1+i/25)) (timing.sector shown)
+  use test.near "finish fixes the marker" 0.001 1000.0 (timing.pace next.driver 58.0)
+  next := timing.solo self road b a 42.0f64 41.0
+  next := timing.solo self road a b 83.0f64 40.0
+  use test.near "backtracking cannot improve a result" 0.0001 (-0.5) (timing.gap next)
+  use test.near "review uses recorded gap" 0.0001 (timing.gap next) (timing.gap shown)
+  b.run.finish := 41.0f64
+  b.run.bank := 1.5
+  for (w,h) in #[(1280.0,720.0),(844.0,390.0),(390.0,844.0),(657.0,280.0),(322.0,181.0)]:
+    for detail in #[true,false]:
+      let art = hud.descent true b 39.5 next detail w h
+      let targets = 0u32
+      let fits = true
+      for i in 0..art.length / 16:
+        let k = i*16
+        if k+12 < art.length and art[k+12] == 6.0:
+          let x0 = art[k]
+          let y0 = art[k+1]
+          let wide = art[k+2]
+          let high = art[k+3]
+          fits := self and x0 >= 0.0 and y0 >= 0.0 and x0+wide <= w and y0+high <= h
+          if abs (high-51.0*1.32*min (w/950.0) (h/460.0)) < 0.01:
+            let pick = hud.finish_pick w h (x0 + wide*0.5) (y0 + high*0.5)
+            targets := self | (1 << pick)
+      use test.holds "descent fits" fits
+      use test.eq "retry, replay and sector times" 14u32 targets
+  return ()
+
+io test_descent (): test.Report => test.run check_descent
+
+func check_trip (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  for id in 0..fleet.count:
+    let spec = fleet.spec id
+    let before = motion.put road timing.summit 0.0 1.0 spec
+    let after = @copy before
+    let ready = @copy gauges.ready
+    use test.eq "trip starts at zero" 0.0f64 ready.trip
+    // A turn boundary on the front and two complete revolutions
+    // between observations at the rear.
+    before.a.turn := 3.1
+    after.a.turn := -3.1
+    after.a.turns := 1.0
+    after.b.turn := 0.2
+    after.c.turns := 2.0
+    after.d.turns := 2.0
+    let angle = if spec.front_drive then (6.2831853 - 6.2 + 0.2)*0.5 else 12.5663706
+    let expected = spec.radius*angle
+    let up = gauges.count_turns ready before after
+    use test.near "average driven axle" 0.00001 expected up.trip.to_f32
+    let stopped = gauges.count_turns up after after
+    use test.near "locked wheels" 0.00001 expected stopped.trip.to_f32
+    let back = gauges.count_turns stopped after before
+    use test.near "reverse" 0.00001 (2.0*expected) back.trip.to_f32
+  return ()
+
+io test_trip (): test.Report => test.run check_trip

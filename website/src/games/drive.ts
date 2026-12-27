@@ -135,6 +135,7 @@ const STREAMS = 20;
 const RIDGES = 24;
 const SCUTTLE = 25;
 const SPLIT = 26;
+const DESCENT = 29;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -231,7 +232,7 @@ const MANUAL = 1048576;
 const ASSISTS = 2097152;
 const CLASS = 4194304;
 const SCHOOL = 8388608;
-const DUEL = 16777216;
+const EVENT = 16777216;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -262,7 +263,7 @@ const KEYS: Record<string, number> = {
   KeyT: ASSISTS,
   KeyB: CLASS,
   KeyF: SCHOOL,
-  KeyX: DUEL,
+  KeyX: EVENT,
 };
 
 // --- Four by four matrices, column after column ---
@@ -2535,6 +2536,7 @@ export const startDrive: Start = async (
   let arrivals = -1;
   let drill = 0;
   let announced = -1;
+  let lastCourse = "laps";
   let selection = -1;
   let manual = false;
   let assisted = true;
@@ -2548,6 +2550,7 @@ export const startDrive: Start = async (
     let impacts: Float32Array | undefined;
     let linkage: Float32Array | undefined;
     let duel: RoadStatus["duel"];
+    let descent: RoadStatus["descent"];
     ready = reply[0] !== 0;
     head = new Float32Array(reply.slice(0, HEADER).buffer);
     if (!ready) onProgress?.(0.2 + 0.47 * (head[1] ?? 0));
@@ -2581,6 +2584,14 @@ export const startDrive: Start = async (
       else if (kind === SPLIT) {
         const words = new Float32Array(body.buffer, body.byteOffset, body.length);
         duel = { rival: words[0]!, metres: words[1]!, gap: words[2]! };
+      } else if (kind === DESCENT) {
+        const words = new Float32Array(body.buffer, body.byteOffset, body.length);
+        descent = { metres: words[0]!, previous: words[1]!, gap: words[2]! };
+        if (words.length > 3) {
+          descent.splits = [];
+          for (let i = 3; i + 2 < words.length; i += 3)
+            descent.splits.push({ raw: words[i]!, time: words[i + 1]!, previous: words[i + 2]! });
+        }
       } else if (kind === TIMES) {
         const sheet = new Float32Array(body.buffer, body.byteOffset, body.length);
         road = sheet[0] ?? 0;
@@ -2605,11 +2616,21 @@ export const startDrive: Start = async (
         painter.dashboard(cues);
         // Announce a new arrival once, without reading the whole sheet
         // every frame while competitors are still on the road.
-        const count = standings?.filter((row) => row.road > 0).length ?? -1;
+        const count =
+          descent?.splits?.length ?? standings?.filter((row) => row.road > 0).length ?? -1;
         // The clocks sample every ten metres. Announce only the longer
         // splits so the driver has time to hear each call.
-        const split = !duel ? -1 : cues[13] === 1 ? Math.floor(duel.metres / 100) : 0;
+        const course = descent ? "descent" : duel ? "duel" : "laps";
+        const split =
+          cues[13] !== 1
+            ? 0
+            : descent
+              ? Math.floor(descent.metres / 250)
+              : duel
+                ? Math.floor(duel.metres / 100)
+                : 0;
         if (
+          lastCourse !== course ||
           announced !== split ||
           arrivals !== count ||
           panel !== cues[13] ||
@@ -2620,6 +2641,7 @@ export const startDrive: Start = async (
           cup !== (cues[30] === 1)
         ) {
           arrivals = count;
+          lastCourse = course;
           announced = split;
           panel = cues[13] ?? 0;
           if (panel !== 1) contacts.clear();
@@ -2636,6 +2658,7 @@ export const startDrive: Start = async (
             assisted,
             cup,
             ...(duel ? { duel } : {}),
+            ...(descent ? { descent } : {}),
             ...(drill > 0
               ? {
                   school: {
@@ -2651,7 +2674,7 @@ export const startDrive: Start = async (
                   result: {
                     place: cues[34] ?? 0,
                     road,
-                    ...(standings ? { times: standings } : {}),
+                    ...(standings && !descent ? { times: standings } : {}),
                     time: cues[35] ?? 0,
                     slides: cues[31] ?? 0,
                     credit: cues[32] ?? 0,
@@ -2778,7 +2801,7 @@ export const startDrive: Start = async (
     if (pressed(15)) bits |= 2;
     if (pressed(13)) bits |= 1024;
     if (pressed(8)) bits |= panel === 0 ? CLASS : 128;
-    if (pressed(12)) bits |= panel === 0 ? DUEL : 512;
+    if (pressed(12)) bits |= panel === 0 ? EVENT : 512;
     tapped |= bits & ~padBefore;
     padBefore = bits;
     if (bits & 16) holding.set("controller", 16);

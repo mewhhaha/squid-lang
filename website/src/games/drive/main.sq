@@ -74,6 +74,7 @@ const the_dash: U32 = 25     // shell mesh and range reflected by the windscreen
 const the_gravel: U32 = 23   // size, material and two tumbling poses
 const the_marks: U32 = 28    // mud and wet footprints on each shell
 const the_strikes: U32 = 27  // timed panel, glass and underbody impacts
+const the_descent: U32 = 29  // distance, previous best, gap and sector times
 const the_duel: U32 = 26     // rival and split for the accessible race display
 const the_times: U32 = 22    // finish sheet for accessible standings
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, up/half width
@@ -111,6 +112,7 @@ const hub: U32 = 546
 const occupant: U32 = 577
 const headgear: U32 = 578
 const markers: U32 = 579
+const portals: U32 = 582
 const shell: U32 = 272
 const wheel_mesh: U32 = 278
 const glass: U32 = 284
@@ -167,7 +169,7 @@ type State is data = $State {
   skids_moved: Bool,
   sound: sound.Sound,
   screen: rain.Screen, tape: replay.Tape, exposure: Exposure,
-  mode: Mode, choice: U32, cup: Bool, duel: Bool, splits: timing.Splits, angle: U32,
+  mode: Mode, choice: U32, cup: Bool, event: timing.Event, splits: timing.Splits, angle: U32,
   since: F32,
   // The world clock also runs in the garage, on the grid and between
   // races. Accumulate substeps in double precision like the stage timer.
@@ -179,7 +181,7 @@ type State is data = $State {
   radio: Bool, manual: Bool, assisted: Bool, notice: hud.Notice, notify: F32,
   spoken: F32, quiet: F32, clip: U32,
   turn_key: F32,
-  records: #[F32],
+  records: #[F32], best_runs: #[#[timing.Reading]],
   trial: school.Attempt, medals: #[school.Mark],
   best: F32,
   result: U32, board: timing.Board, standings: Bool,
@@ -205,9 +207,9 @@ func begin (seed: U32): State =>
     skid_next: 0, skids_moved: false,
     sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (), exposure: $Whole,
     trial: school.off, medals: Array.create (fleet.count * school.count) school.blank,
-    mode: $Garage, choice: fleet.trueno, cup: true, duel: false, splits: timing.clear (), angle: 0,
+    mode: $Garage, choice: fleet.trueno, cup: true, event: $timing.Laps, splits: timing.clear (), angle: 0,
     since: 0.0, time: 0.0, frame: 0,
-    watch: timing.zero, meters: gauges.ready, overlay: true, turn_key: 0.0, records: Array.create (4 * fleet.count) 0.0, best: 0.0, result: 0,
+    watch: timing.zero, meters: gauges.ready, overlay: true, turn_key: 0.0, records: Array.create (4 * fleet.count) 0.0, best_runs: timing.fresh (2 * fleet.count), best: 0.0, result: 0,
     board: timing.blank (), standings: false,
     radio: true, manual: false, assisted: true, notice: $hud.Intercom, notify: 0.0, spoken: -50.0, quiet: 0.0, clip: 0,
     camera: 1,
@@ -293,6 +295,7 @@ func load (state: own State): (State, #[U32]) =>
   else if n == 6:
     for i in 0..school.count:
       out := send_shape self (markers+i) (trackside.markers state.road state.hills (i+1))
+    out := send_shape self portals (trackside.descent state.road state.hills)
     let ridges = land.mountains state.hills
     for i in 0..ridges.length:
       out := send_shape self (if i == 0 then valley else peaks + i - 1) ridges[i]
@@ -355,10 +358,19 @@ func load (state: own State): (State, #[U32]) =>
 
 // Preserve the two-lap records when switching to the shorter course.
 // A school exercise temporarily sets aside the garage event.
-func match (state: State): Bool => state.duel and state.trial.id == 0
-func finish_lap (state: State): U32 => if match state then 1 else laps
+func match (state: State): Bool => state.event == $timing.Duel and state.trial.id == 0
+func downhill (state: State): Bool => state.event == $timing.Descent and state.trial.id == 0
+func finish_lap (state: State): U32 => if match state or downhill state then 1 else laps
+func run_slot (state: State): U32 =>
+  return state.choice + (if state.cup then fleet.count else 0)
+
+func last_split (marks: #[timing.Reading]): F32 =>
+  if marks.length > 0:
+    return marks[marks.length-1].net
+  return 0.0
+
 func record_slot (state: State): U32 =>
-  let event = if state.duel then 2u32 else 0u32
+  let event = if (state.event == $timing.Duel) then 2u32 else 0u32
   let bracket = if state.cup then event + 1 else event
   return bracket * fleet.count + state.choice
 
@@ -369,16 +381,19 @@ func opponent (choice: U32): U32 =>
 func line_up (state: own State): State =>
   let cars: #[motion.Car] = #[]
   let solo = state.trial.id != 0
-  let size = if solo then 1u32 else if state.duel then 2u32 else fleet.count
+  let size = if solo or downhill state then 1u32 else if (state.event == $timing.Duel) then 2u32 else fleet.count
   for n in 0u32..size:
     // Slot zero in the array belongs to the player.
     let slot = if n == 0 then 5u32 else n - 1
     let left = if (slot & 1) == 0 then 1.45 else -1.45
-    let id = if n == 0 then state.choice else if state.duel then opponent state.choice else if n == state.choice then fleet.trueno else n
+    let id = if n == 0 then state.choice else if (state.event == $timing.Duel) then opponent state.choice else if n == state.choice then fleet.trueno else n
     let setup = if state.cup or solo then fleet.cup id else fleet.spec id
     let along = if state.mode == $Garage then (if n == 0 then 104.0 else 248.0 + 8.0 * U32.to_f32 n) else 143.0 - 5.2 * U32.to_f32 slot
     if match state and state.mode != $Garage:
       along := state.road.length + 150.0 - timing.distance + 5.2 * U32.to_f32 n
+    if downhill state and state.mode != $Garage:
+      along := timing.summit
+      left := 0.0
     let car = motion.put state.road along (if state.mode == $Garage then 0.0 else left) (motion.pace setup) setup
     if solo:
       let course = school.course state.trial.id
@@ -405,6 +420,15 @@ func line_up (state: own State): State =>
   state.splits := timing.clear ()
   state.meters := gauges.ready
   state.best := if solo then 0.0 else at state.records (record_slot state)
+  if downhill state:
+    // Replaying the run that just set a record still has the original
+    // opponent. Leave this attempt out of its own comparison.
+    let slot = run_slot state
+    if state.tape.playing:
+      state.splits.rival := @copy state.tape.finish.splits.rival
+    else if slot < state.best_runs.length:
+      state.splits.rival := @copy state.best_runs[slot]
+    state.best := last_split state.splits.rival
   state.result := 0
   state.spoken := -50.0
   state.quiet := 0.0
@@ -720,7 +744,7 @@ const key_manual: U32 = 1048576
 const key_assists: U32 = 2097152
 const key_class: U32 = 4194304
 const key_school: U32 = 8388608
-const key_duel: U32 = 16777216
+const key_event: U32 = 16777216
 const lights_out: F32 = 4.2
 
 // A thumb sliding between arrows requests a fraction of the same
@@ -768,8 +792,13 @@ func place_of (cars: #[motion.Car]): U32 =>
       place := self + 1
   return place
 
+func ghost (state: State): F32 =>
+  if not (downhill state) or state.splits.rival.length == 0: return -1.0
+  return timing.pace state.splits.rival (F64.to_f32 state.watch.running)
+
 func next_call (state: State) -> (car: motion.Car): circuit.Call =>
-  return circuit.upcoming state.road car.spot.along (state.road.length * U32.to_f32 (finish_lap state) - car.gone)
+  let gate = if downhill state then timing.valley else state.road.length * U32.to_f32 (finish_lap state)
+  return circuit.upcoming state.road car.spot.along (gate - car.gone)
 
 func forward (road: circuit.Circuit) -> (car: motion.Car): F32 =>
   return car.vx * circuit.between road road.ahead_x car.spot + car.vz * circuit.between road road.ahead_z car.spot
@@ -832,11 +861,14 @@ func race (state: own State) -> (told: Told): State =>
       if (tap & (first_car << i)) != 0 or picked == i + 1:
         choice := i
   let swap = showroom and ((tap & key_class) != 0 or picked == 10)
-  let toggle = (tap & key_duel) != 0 or picked == 12
-  let select = (picked == 13 and state.duel) or (picked == 14 and not state.duel)
-  let event = showroom and (toggle or select)
+  let selected = if (tap & key_event) != 0 or picked == 12 then timing.next state.event
+    else if picked == 13 then $timing.Laps
+    else if picked == 14 then $timing.Duel
+    else if picked == 15 then $timing.Descent
+    else state.event
+  let event = showroom and selected != state.event
   if event:
-    state.duel := not self
+    state.event := selected
   if swap:
     state.cup := not self
   if (tap & key_garage) != 0 or choice != state.choice or swap or event:
@@ -953,15 +985,21 @@ func race (state: own State) -> (told: Told): State =>
         state.tracks[j] := 0xffffffff
     state.eye.cut := true
   if cars.length > 0:
+    if not waiting and state.cars.length > 0 and not (mine and not solo and (told.pressed & key_reset) != 0):
+      state.meters := gauges.count_turns self state.cars[0] cars[0]
     state.meters := gauges.sample self cars[0] dt
   let crossed = false
   if mine and cars.length > 0 and state.cars.length > 0:
-    let length = if solo then school.gate (school.course state.trial.id) else state.road.length
+    let length = if solo then school.gate (school.course state.trial.id) else if downhill state then timing.valley else state.road.length
     let gate = if solo then length else length * U32.to_f32 (finish_lap state)
     let (watch,part) = timing.tick state.watch length state.cars[0].gone cars[0].gone dt
     cars := timing.scored state.road state.cars self gate state.watch.running dt
-    if match state:
+    if state.tape.playing and (match state or downhill state):
+      state.splits := timing.recall self state.tape.finish.splits watch.running.to_f32
+    else if match state:
       state.splits := timing.compare self state.road state.cars cars state.watch.running dt
+    else if downhill state and cars.length > 0:
+      state.splits := timing.solo self state.road state.cars[0] cars[0] state.watch.running dt
     state.watch := watch
     crossed := part >= 0.0
     if solo:
@@ -1000,14 +1038,22 @@ func race (state: own State) -> (told: Told): State =>
         state.tape := replay.note self seconds (place_of state.cars) crossed
       if state.cup and not solo:
         let fraction = max 0.0 state.cars[0].gone / state.road.length
-        if state.duel:
+        if (state.event == $timing.Duel):
           fraction := clamp 0.0 1.0 (1.0-(state.road.length-state.cars[0].gone) / timing.distance)
+        if downhill state:
+          fraction := clamp 0.0 1.0 (1.0-(timing.valley-state.cars[0].gone) / timing.descent)
         let sector = min (4*(finish_lap state)-1) (F32.to_u32 (4.0*fraction))
         state.tape := replay.slide self seconds sector state.cars[0].run
     let gone = state.cars[0].gone
     if crossed:
       let last = state.watch.last
-      if not solo and (state.best == 0.0 or last < state.best):
+      if downhill state and not state.tape.playing:
+        let net = F64.to_f32 (drift.net state.cars[0].run)
+        let slot = run_slot state
+        if slot < state.best_runs.length and (state.best == 0.0 or net < state.best):
+          state.best := net
+          state.best_runs[slot] := @copy state.splits.driver
+      else if not solo and not (downhill state) and (state.best == 0.0 or last < state.best):
         state.best := last
         let id = record_slot state
         if not state.tape.playing and id < state.records.length:
@@ -1053,9 +1099,13 @@ func instruments (state: State): #[F32] =>
   out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and (car.brake > 0.05 or car.locked > 0.0)) elapsed
 
   let duel = match state
-  out := dash.write self (if duel then &b"ROAD"[..] else &b"POS"[..]) 742.0 18.0 20.0 cyan
-  out := dash.number self (place_of state.cars) 1 816.0 12.0 32.0 dash.white
-  if duel:
+  let descent = downhill state
+  out := dash.write self (if descent then &b"SEC"[..] else if duel then &b"ROAD"[..] else &b"POS"[..]) 742.0 18.0 20.0 cyan
+  out := dash.number self (if descent then timing.sector state.splits else place_of state.cars) 1 816.0 12.0 32.0 dash.white
+  if descent:
+    out := dash.write self (&b"/4"[..]) 823.0 17.0 22.0 cyan
+    out := dash.write self (&b"DESCENT"[..]) 878.0 18.0 20.0 cyan
+  else if duel:
     out := dash.write self (&b"/2"[..]) 823.0 17.0 22.0 cyan
     out := dash.write self (&b"DUEL"[..]) 901.0 18.0 20.0 cyan
   else:
@@ -1063,9 +1113,10 @@ func instruments (state: State): #[F32] =>
     out := dash.number self (min laps (state.watch.lap + 1)) 1 943.0 12.0 32.0 dash.white
     out := dash.write self (&b"/2"[..]) 950.0 17.0 22.0 cyan
   out := dash.panel self 742.0 52.0 246.0 2.0 1.0 dim
-  out := dash.write self (if duel then &b"RUN TIME"[..] else &b"LAP TIME"[..]) 742.0 69.0 20.0 cyan
-  out := dash.clock self elapsed 973.0 97.0 38.0 dash.white
-  if duel and timing.shared state.splits > 0:
+  let net = if descent and state.cup then max 0.0 (elapsed - car.run.bank) else elapsed
+  out := dash.write self (if descent and state.cup then &b"CUP TIME"[..] else if descent or duel then &b"RUN TIME"[..] else &b"LAP TIME"[..]) 742.0 69.0 20.0 cyan
+  out := dash.clock self net 973.0 97.0 38.0 dash.white
+  if (duel or descent) and timing.shared state.splits > 0:
     let gap = timing.gap state.splits
     let label = if gap < -0.0005 then &b"AHEAD"[..] else if gap > 0.0005 then &b"BEHIND"[..] else &b"EVEN"[..]
     if state.cup:
@@ -1079,8 +1130,8 @@ func instruments (state: State): #[F32] =>
     let x = U32.to_f32 i * 27.0
     out := dash.panel self (526.0 + x) 19.0 1.0 212.0 0.0 dim
     out := dash.panel self 526.0 (25.0 + x) 195.0 1.0 0.0 dim
-  if duel and state.mode != $Garage:
-    return hud.stage out state.road state.cars 623.0 129.0 176.0
+  if (duel or descent) and state.mode != $Garage:
+    return hud.stage out state.road state.cars (ghost state) 623.0 129.0 176.0
   out := dash.map self state.road 623.0 129.0 217.0
   for i in 1..state.cars.length:
     let other = state.cars[i]
@@ -1098,20 +1149,22 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
   let car = state.cars[0]
   if state.mode == $Garage:
     if state.overlay:
-      return hud.garage state.duel car.chassis state.angle state.manual state.assisted w h (hud.slots w h told.density)
+      return hud.garage state.event car.chassis state.angle state.manual state.assisted w h (hud.slots w h told.density)
     return out
   if state.trial.id > 0 and (state.mode == $School or state.mode == $Home):
     return hud.school_card state.road car state.trial state.medals (state.mode == $Home) (replay.ready state.tape) w h s
   if state.mode == $Title:
-    return hud.title state.duel w h s
+    return hud.title state.event w h s
   if state.mode == $Home:
+    if downhill state:
+      return hud.descent (replay.ready state.tape) car state.best state.splits state.standings w h
     return hud.results (replay.ready state.tape) state.result (F64.to_f32 state.watch.line) state.best car state.board state.standings w h
   let layout = hud.fit w h told.density
   if state.tape.playing:
     if state.overlay:
       if state.tape.guide.active:
         return hud.example state.trial car (gear_letter car) (state.camera == 1) state.tape.slow w h layout
-      out := hud.playback (match state) state.tape.marks state.tape.slow state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (if state.trial.id > 0 then 0 else place_of state.cars) car (gear_letter car) w h layout
+      out := hud.playback (match state) state.tape.marks state.tape.slow state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (if state.trial.id > 0 or downhill state then 0 else place_of state.cars) car (gear_letter car) w h layout
       if state.tape.tyres:
         out := hud.tyres self car w h layout
       if car.chassis.cup and state.mode == $Racing:
@@ -1126,15 +1179,23 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
     let progress = clamp 0.0 1.0 (car.gone / state.road.length - U32.to_f32 state.watch.lap)
     if state.trial.id == 0:
-      if state.duel:
+      if (state.event == $timing.Duel):
         progress := clamp 0.0 1.0 (1.0 - (state.road.length-car.gone) / timing.distance)
-      out := hud.score self state.duel state.cup state.splits (place_of state.cars) (min laps (state.watch.lap + 1)) elapsed state.best progress w s
+      if downhill state:
+        progress := clamp 0.0 1.0 (1.0 - (timing.valley-car.gone) / timing.descent)
+        elapsed := max 0.0 (self - car.run.bank)
+      out := hud.score self state.event state.cup state.splits (place_of state.cars) (min laps (state.watch.lap + 1)) elapsed state.best progress w s
     out := hud.tachometer self car (gear_letter car) state.manual state.assisted w h s
-    out := hud.route self state.road state.cars h s
+    out := hud.route self state.road state.cars (downhill state) (ghost state) h s
   if state.notify > 0.0:
     out := hud.message self state.notice state.radio state.manual state.assisted middle (126.0 * s) s
   let nudge = if state.camera == 1 and layout.compact then 48.0*s*fleet.seat car.chassis.id else 0.0
   if state.mode == $Lights or (state.trial.id == 0 and state.since < 0.92):
+    // From the driver's seat the overhead lamps are already visible.
+    // Keep an audible and numeric countdown without a duplicate row.
+    if downhill state and state.camera == 1:
+      if not state.overlay: return out
+      return hud.countdown out (state.mode == $Racing) state.since (middle+nudge) (39.0*s) s
     return hud.lights out (start_bulbs state) (state.mode == $Racing) state.since (middle+nudge) s
   if not state.overlay:
     return out
@@ -1258,6 +1319,8 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
           out := draw self solid brake_id no_herd (first + 5 + n) shows 0 0 0.0
   if state.trial.id > 0:
     out := draw self solid (markers+state.trial.id-1) no_herd no_model (seen | near_shadow | mid_shadow | far_shadow | mirrored | headlight) 0 0 0.0
+  if downhill state and state.mode != $Garage:
+    out := draw self solid portals no_herd no_model (seen | near_shadow | mid_shadow | far_shadow | mirrored | headlight) 0 0 0.0
   out := draw self solid stands no_herd no_model (seen | mid_shadow | far_shadow | mirrored | headlight) 0 0 0.0
   let cover: #[U32] = #[]
   for i in 0..state.road.count / stretch:
@@ -2019,6 +2082,19 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let split = U32.to_f32 (timing.shared state.splits) * timing.interval
     let rival = U32.to_f32 (opponent state.choice)
     out := parcel self the_duel (numbers #[rival, split, timing.gap state.splits])
+  if downhill state:
+    let distance = U32.to_f32 state.splits.driver.length * timing.interval
+    let previous = last_split state.splits.rival
+    let results = #[distance, previous, timing.gap state.splits]
+    if state.mode == $Home and state.standings:
+      let spacing = F32.to_u32 (timing.descent/timing.interval) / timing.sectors
+      for i in 1..timing.sectors+1:
+        let k = i*spacing-1
+        if k < state.splits.driver.length:
+          let now = state.splits.driver[k]
+          let prior = if k < state.splits.rival.length then state.splits.rival[k].net else 0.0
+          results := self.extend #[now.raw, now.net, prior]
+    out := parcel self the_descent (numbers results)
   let cues = #[
     U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (me.wiper / rain.period),
     if state.radio then U32.to_f32 state.clip else -1.0,

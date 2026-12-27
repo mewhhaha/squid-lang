@@ -3,6 +3,7 @@
 
 import { Vec3 } from "std/vector"
 import { at, chance, hash, vec } from "./bits"
+import * as timing from "./timing"
 import * as circuit from "./circuit"
 import * as shape from "./shape"
 import { corner, stuff } from "./shape"
@@ -443,6 +444,12 @@ func tree (high: F32) -> (chance_of_cherry: F32) -> (id: U32): F32 =>
 // and its cordon, retaining the taller trees behind it.
 pub const viewpoints: #[F32] = #[126.0, -156.0, -325.0, 833.0, -946.0, -1565.0, -2014.0, 2478.0, -2678.0, -3380.0, -3751.0]
 func reserved (along: F32) -> (way: F32): Bool =>
+  // Keep the banners and timing posts clear of branches.
+  if abs (along - (timing.summit+14.0)) < 5.0 or abs (along - (timing.summit+timing.descent)) < 5.0:
+    return true
+  for i in 1..timing.sectors:
+    let at = timing.summit + timing.descent * U32.to_f32 i / U32.to_f32 timing.sectors
+    if abs (along-at) < 3.3: return true
   for site in viewpoints:
     if abs (site - way * along) < 10.4:
       return true
