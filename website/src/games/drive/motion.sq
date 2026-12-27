@@ -123,18 +123,22 @@ pub func Car.speed (self: Car): F32 => sqrt (self.vx * self.vx + self.vz * self.
 
 // Reduce the stick's reach at speed. The instructor must work with
 // the same steering range and the same catch as a player on a pad.
-pub func corner (car: Car): F32 => car.chassis.wheelbase * 11.5 / max 55.0 (car.speed * car.speed)
-pub func travel (angle: F32): F32 => min 0.52 (angle + 0.105)
+func corner (car: Car): F32 => car.chassis.wheelbase * 11.5 / max 55.0 (car.speed * car.speed)
+pub func travel (car: Car): (F32,F32,F32) =>
+  // Feed in the whole rack at walking pace. At speed the same
+  // steering request still asks for the same turn radius.
+  let limit = (rack.steering car.chassis).limit
+  let angle = corner car + (limit-rack.quick.limit)*(1.0-smoothstep 2.4 8.0 car.speed)
+  return (angle, min limit (angle+0.105), limit)
 
 pub func request (car: Car) -> (key: F32) -> (axis: F32) -> (assisted: Bool): F32 =>
   let speed = car.speed
-  let angle = corner car
-  let most = travel angle
+  let (angle,most,limit) = travel car
   let stick = axis * most
   // The first part of a tap stays gentle. A held key needs a
   // little more travel to reach peak tyre slip on a fast bend.
   let extra = 0.028 * smoothstep 0.45 0.96 (abs key)
-  let manual = key * min 0.52 (angle + 0.07 + extra)
+  let manual = key * min limit (angle + 0.07 + extra)
   let request = clamp (-most) most (manual + stick)
   let (sy, cy) = sin_cos car.yaw
   let slide = if speed > 6.0 then (car.vx * cy - car.vz * sy) / speed else 0.0
@@ -145,9 +149,9 @@ pub func request (car: Car) -> (key: F32) -> (axis: F32) -> (assisted: Bool): F3
   let room = if car.chassis.cup and key * slide > 0.0 then 1.12 * max 0.0 (abs slide - 0.09) else 0.0
   // The extra travel is for a catch. A little yaw on a cambered
   // road must not wind the wheel beyond normal lock at walking pace.
-  let stop = if speed > 6.0 then 0.56 else 0.52
+  let stop = if car.chassis.cup and speed > 6.0 then rack.quick.stop else limit
   return if assisted then clamp (0.0-stop) stop (request + clamp (-0.35) 0.35 (slide * 0.75) - car.yawing * 0.02)
-    else clamp (-0.52) 0.52 (manual + room * key + axis * 0.52)
+    else clamp (0.0-limit) limit (manual + room * key + axis * limit)
 
 // Positive when the car points to the left of its direction of travel.
 pub func angle (car: Car): F32 =>
@@ -308,11 +312,6 @@ pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32
   // matching the input and output shafts.
   let sensitivity = if locked then 0.0 else step / (1.0 + response * slope)
   return $Shove { wheel, lateral: fy, response: sensitivity, ahead: fx * ca - fy * sa, left: fx * sa + fy * ca }
-
-// Inside and outside fronts follow different radii around one turn centre.
-pub func steering (angle: F32) -> (offset: F32) -> (base: F32): F32 =>
-  let (s, c) = sin_cos angle
-  return math.atan2_f32 s (c - offset * s / base)
 
 // Travel is measured from the loaded ride height. The rubber stop stiffens
 // the last two centimetres. At full droop the wheel leaves the ground.
@@ -531,8 +530,8 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   let across_back = (hc-hd)/(2.0*back)
   let grade = (ha+hb-hc-hd)/(2.0*setup.wheelbase)
   let front_side = s + car.yawing * front
-  let inner = steering car.steer track setup.wheelbase
-  let outer = steering car.steer (-track) setup.wheelbase
+  let inner = rack.knuckle setup car.steer track
+  let outer = rack.knuckle setup car.steer (-track)
   let nose = $Axle {
     a, b, radius, u, delta: car.yawing * track, side: front_side,
     inner: front_contact setup a 1.0 across_front grade (u-car.yawing*track) front_side inner,
@@ -866,9 +865,15 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
   now.rub.peak := 0.0
   now.gas := hands.gas
   now.brake := hands.brake
+  let box = rack.steering now.chassis
+  let goal = rack.column box hands.steer
+  let column = rack.column box now.steer
+  let rim: #[F32] = Array.with_capacity steps
   for _ in 0..steps:
-    let (angle,rate) = rack.push now.steer now.rack_speed hands.steer now.speed dt
-    now.steer := angle
+    let (angle,rate) = rack.push box column now.rack_speed goal now.speed dt
+    column := angle
+    now.steer := rack.axle box angle
+    rim := self.push (angle*box.gain)
     now.rack_speed := rate
     now := moment road self hands dt neutral
     now.spot := circuit.locate_near road self.index now.x now.z
@@ -876,15 +881,14 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
   now.gaze := watch road now seconds
   now := gearbox self hands seconds
   // Leave the hand on the lever across consecutive downshifts.
-  // The shift decision is known now. Use the same time within the
-  // displayed stroke for both the column and the lever hand.
+  // Once the shift is known, trace the actual substeps. A rack can
+  // slow down, reverse or hit the end stop inside a single frame.
   let outside = fleet.seat now.chassis.id
   let selection = rack.selector now.previous now.gear now.changing
-  for i in 0..steps:
+  for angle in rim:
     now.hand := rack.operate self selection (now.locked > 0.0) dt
-    let at = lerp car.steer now.steer (U32.to_f32 (i+1) / U32.to_f32 steps)
     let support = if now.hand.reach > 0.04 then outside else 0.0
-    now.grip := rack.turn self at support dt
+    now.grip := rack.turn self angle support dt
   now.gone := self + travelled road before now.spot.along
   let metres = now.speed * seconds
   now.soil_left := coat car.soil_left now.a now.c metres

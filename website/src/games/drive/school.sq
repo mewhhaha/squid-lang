@@ -127,7 +127,7 @@ pub func teach (guide: own Instructor) -> (road: circuit.Circuit) -> (id: U32) -
   let slip = motion.angle car
   // Leave room to open the steering as the car rotates. Anticipate
   // the catch with the yaw rate and account for the rack assistance.
-  let travel = motion.travel (motion.corner car)
+  let (_,travel,_) = motion.travel car
   let unwind = (0.11*slip + 0.047*car.yawing) * smoothstep 0.045 0.19 (abs slip)
   let wish = aim.steer + clamp (-0.35) 0.35 (sin slip * 0.75) + car.yawing*0.02 - unwind
   let steer = clamp (-1.0) 1.0 (wish / travel)

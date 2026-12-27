@@ -12,11 +12,11 @@ pub type Input is data = $Input {
 }
 
 pub type Start is data = $Start {
-  time: F32, frame: U32, manual: Bool, assisted: Bool, best: F32,
+  time: F64, frame: U32, manual: Bool, assisted: Bool, best: F32,
 }
 
 pub type Result is data = $Result {
-  time: F32, manual: Bool, assisted: Bool, camera: U32, overlay: Bool,
+  time: F64, manual: Bool, assisted: Bool, camera: U32, overlay: Bool,
   place: U32, watch: timing.Watch, splits: timing.Splits, best: F32, cars: #[Car],
 }
 
@@ -24,7 +24,7 @@ pub type Result is data = $Result {
 // interpolated render transforms. After a jump the same input drives
 // suspension, steering, fuel use, pace calls and timing as before.
 pub type Point is data = $Point {
-  next: U32, frame: U32, time: F32, since: F32,
+  next: U32, frame: U32, time: F64, since: F32,
   watch: timing.Watch, splits: timing.Splits, meters: gauges.Readings, cars: #[Car],
   turn: F32, manual: Bool, assisted: Bool, best: F32, spoken: F32, quiet: F32,
 }

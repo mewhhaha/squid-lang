@@ -1915,6 +1915,7 @@ class Painter {
     gl.uniform2f(at("viewport"), width, height);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
     gl.uniform2f(at("cluster"), this.#seat, this.#limiter);
+    gl.uniform1f(at("handwheel"), this.#condition[0]!);
     gl.uniform4fv(at("grips"), this.#condition, GRIPS, 4);
     gl.uniform4fv(at("gaze"), this.#condition, GAZE, 4);
     gl.uniform4fv(at("pedals"), this.#condition, PEDALS, 4);

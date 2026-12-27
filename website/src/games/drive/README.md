@@ -315,13 +315,67 @@ Keyboard and touch steering build up over a short press. Holding a turn
 adds up to 1.6° of wheel angle through fast bends. Both recentre on release
 and use a smaller maximum steering angle at speed. The stick
 accepts a continuous position. Neither control reads the racing line.
-The rally rack has a 9.4 to 1 ratio. With the tyres scrubbing in
-place, the driver accelerates the rim at up to 48 rad/s², feeds it at
-3.45 rad/s and slows it down to stop on the intended angle. This gives
-roughly 1.48 seconds from centre to full lock on the grid. The rate
+
+### Steering
+
+Drift Cup keeps the 9.4 to 1 rally rack for quick countersteering.
+Factory uses a separate rack for each car. You can try either on the
+grid with the clutch open. Turn in one direction through the countdown
+to watch the driver pass the rim between hands.
+
+| Factory car                                                                            | Centre ratio | Turns lock to lock | Inside wheel | Outside wheel |
+| -------------------------------------------------------------------------------------- | -----------: | -----------------: | -----------: | ------------: |
+| [Trueno A-5275](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86) |         18.6 |              ≈3.70 |        38.5° |         33.5° |
+| [325i A-5292](https://historicdb.fia.com/car/bmw-325-i-0)                              |         21.4 |                  4 |       ≈41.3° |        ≈33.9° |
+| [Golf A-5212](https://historicdb.fia.com/car/volkswagen-19-golf-gti)                   |         20.8 |               3.83 |          39° |         33.3° |
+| [Escort No. 5566](https://historicdb.fia.com/car/ford-escort-rs-2000)                  |       ≈16.63 |                3.5 |       ≈44.6° |        ≈32.7° |
+| [205 A-5213](https://historicdb.fia.com/car/peugeot-205-gti-0)                         |         22.1 |                3.8 |       ≈35.9° |        ≈27.1° |
+| 601                                                                                    |         17.8 |                2.5 |          35° |        ≈26.3° |
+
+[rack.sq](rack.sq) uses the Group A ratios from item 804 as the
+on-centre values. The angles in the last two columns are at full lock.
+The figures marked ≈ are estimates or rounded factory references.
+
+- The Toyota uses the manual steering column of the
+  [FA-3 alignment table](https://files.aeu86.org/manuals/AE86Manual.pdf#page=50).
+  At an outside angle of 20°, the other wheel turns 21°.
+- The BMW uses the [standard power rack](https://www.e30zone.net/e30wiki/index.php/Steering_Rack_Conversions)
+  and the rear-wheel-drive saloon column of
+  [BMW 32-1 and 32-2](https://charm.li/BMW/1987/325i%20%28E30%29%20L6-2494cc%202.5L%20SOHC%20%28M20%29/Repair%20and%20Diagnosis/Steering%20and%20Suspension/Alignment/Specifications/).
+  At 20° inside, the difference is 1°40′.
+- The Golf uses the [mechanical steering box](https://workshop-manuals.com/volkswagen/golf-mk2/running_gear/technical_data/steering/),
+  [front wheel stops](https://workshop-manuals.com/volkswagen/golf-mk2/running_gear/technical_data/running_gear/)
+  and [alignment table](https://workshop-manuals.com/volkswagen/golf-mk2/running_gear/wheels_tyres._axle_align/wheel_alignment/wheel_alignment_specifications/).
+  The model treats the 1°20′ difference as measured at 20° inside.
+- The Escort uses No. 5566, p. 6, item 62 and the
+  [RS Owners Club](https://www.rsownersclub.co.uk/rs-marques/escorts/escort-mk1/mk1-rs2000/)
+  kerb diameter of 29.7 ft. The estimate puts the outer tyre edge on
+  that circle and assumes pure rolling.
+- The 205 uses the turns in the [1985 brochure, p. 8](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8).
+  Its outside tyre sweeps a calculated radius of 5.41 m. The brochure
+  quotes 5.40 m overall.
+- The 601 uses VEB Sachsenring's _Reparaturhandbuch für Personenkraftwagen
+  Trabant 601_, 12th edition, pp. 9–10. At 20° inside the other wheel
+  trails by 2°44′. The model assumes ideal Ackermann geometry at the
+  published maximum inside angle.
+
+Between these data points the geometry is an approximation. The
+centre angle uses the mean cotangent of the two wheel angles.
+Half their cotangent difference varies with the square of that centre
+angle to match the two measured pairs. The Escort, 205 and Cup cars
+use ideal Ackermann geometry throughout. Where both the wheel stops and
+the turns are known, a smooth curve joins the centre ratio to the stops.
+The same knuckle angles steer the tyre forces, visible hubs, brakes and spray.
+
+With the tyres scrubbing in place, the driver accelerates the rim at up
+to 48 rad/s², feeds it at 3.45 rad/s (4.5 on the power-assisted BMW in
+Factory) and slows it down to stop on the intended angle. This gives
+roughly 1.48 seconds from centre to full lock on the Cup grid. The rate
 increases as the tyres start rolling. Above 6 m/s the driver can let
 the wheel run back quickly through the gloves when catching a slide.
-The rates are tuning choices for the rally controls.
+These speeds and the interpolation between the service measurements
+are game settings. Both cameras and the steering gauge read the rim
+rotation from the same physics sample.
 
 [rack.sq](rack.sq) moves the hands
 independently. During a long turn, one hand guides the leather while the
@@ -504,12 +558,16 @@ through both chase views.
 The caliper shapes and clearance around the hub are estimates. Braking
 uses the tyre solver and a shared nominal brake bias.
 
-The front knuckles follow the Ackermann angle of each tyre. Turning
+The front knuckles follow the [steering linkage](#steering) for each car. Turning
 about a steering axis with caster and inward inclination changes the
 camber through a turn. In Factory class the 4A-GE Trueno uses the
 [Toyota FR repair manual, FA-4](https://files.aeu86.org/manuals/AE86Manual.pdf#page=51)
-figures of +20′ static camber, 3°40′ caster and 8°45′ inclination. The
-Trabant starts from the unladen angles in _Reparaturanleitung Trabant 601_,
+figures of +20′ static camber, 3°40′ caster and 8°45′ inclination.
+The BMW uses −40′ front and −2° rear camber, with the 10° inspection
+values of 8°30′ caster and 13°52′ inclination. The early Golf uses
+−35′ at the front, −1°40′ at the rear and 1°35′ caster, from the
+79 kW and up column. The Trabant starts from the unladen angles in
+_Reparaturhandbuch Trabant 601_,
 p. 10. Its leaf springs carry each wheel towards the loaded angles in the
 [P601 handbook, p. 64](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=65)
 as the suspension compresses. The driver adds 75 kg at rest.

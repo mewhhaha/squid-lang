@@ -7,7 +7,6 @@ import * as fleet from "./fleet"
 import * as circuit from "./circuit"
 import * as replay from "./replay"
 import * as timing from "./timing"
-import * as rack from "./rack"
 import * as school from "./school"
 import { Car } from "./motion"
 
@@ -486,7 +485,7 @@ func controls (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (grid: Bool) -> 
   let x = (if layout.compact then 41.0 else 56.0)*s
   let y = h - (if layout.compact then 38.0 else 46.0)*s
   let caption = (if layout.compact then 14.0 else 12.0)*s
-  let angle = car.steer * rack.ratio
+  let angle = car.grip.wheel
   let counter = abs car.run.angle > 7.0 and car.run.angle*car.steer < 0.0 and abs car.steer > 0.012 and car.locked <= 0.0
   let tint = if counter then green else ice
   out := darken self x y (218.0*s) (87.0*s) 0.74

@@ -325,9 +325,7 @@ vec3 shift_light(float stepAt, float rpm, float limiter) {
   return lamp * (0.18 + 0.82 * lit);
 }
 
-// Quick rally rack. Read the driver's two independent grip angles
-// and finger releases from the same physics step as the steering.
-float rack(float steer) { return 9.4*steer; }
+// The rack sends two independent grip angles and finger releases.
 struct Hold { float angle; float feed; };
 Hold hand_angle(vec4 grips, float side) {
   if (side < 0.0) return Hold(grips.x,grips.z);

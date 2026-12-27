@@ -1,10 +1,77 @@
 // Push-pull steering. Angles are measured from each hand's normal
 // contact with the rim. Positive rotation is a left turn at the wheel.
+import * as math from "std/math"
+import * as fleet from "./fleet"
 import { fade } from "./bits"
 
 pub const ratio: F32 = 9.4
 pub const rate: F32 = 10.8
 pub const acceleration: F32 = 192.0
+
+// The central steering angle is measured at the middle of the axle.
+// Column travel is rim radians divided by the on-centre ratio. It is
+// the central angle on a linear rack. Keep the two separate on cars
+// with both a measured lock and a different ratio near the centre.
+pub type Box is data = $Box {
+  gain: F32, limit: F32, stop: F32, curve: F32, power: Bool,
+}
+const pi: F32 = 3.14159265
+pub const quick: Box = $Box { gain: ratio, limit: 0.52, stop: 0.56, curve: 0.0, power: false }
+
+// The two end stops fix the curvature. Solve the odd function
+// c = a/sqrt(1+k*a²) once in each direction without an iteration.
+func measured (gain: F32) -> (limit: F32) -> (turns: F32) -> (power: Bool): Box =>
+  let stop = pi*turns/gain
+  let curve = 1.0/(stop*stop) - 1.0/(limit*limit)
+  return $Box { gain, limit, stop, curve, power }
+
+func linear (gain: F32) -> (limit: F32): Box =>
+  return $Box { gain, limit, stop: limit, curve: 0.0, power: false }
+
+// At the kerb the outer tyre sweeps a circle of diameter 29.7 ft.
+// Subtract half its section and resolve back to the rear axle.
+func escort (car: fleet.Chassis): Box =>
+  let circle = 29.7*0.3048*0.5 - car.tyre*0.5
+  let base = car.wheelbase
+  let limit = math.atan2_f32 base (sqrt (circle*circle-base*base)-car.track)
+  return linear (pi*3.5/limit) limit
+
+pub func steering (car: fleet.Chassis): Box =>
+  if car.cup:
+    return quick
+  // FIA 804b and the alignment tables linked in README.md.
+  return case car.id of
+    0 => linear 18.6 0.62569477
+    1 => measured 21.4 0.65081363 4.0 true
+    2 => measured 20.8 0.62754410 3.83 false
+    3 => escort car
+    4 => linear 22.1 (pi*3.8/22.1)
+    _ => measured 17.8 0.52494891 2.5 false
+
+pub func column (box: Box) -> (angle: F32): F32 =>
+  let a = if box.curve == 0.0 then angle else angle/sqrt (1.0+box.curve*angle*angle)
+  return clamp (0.0-box.stop) box.stop a
+
+pub func axle (box: Box) -> (column: F32): F32 =>
+  if box.curve == 0.0:
+    return column
+  return column/sqrt (1.0-box.curve*column*column)
+
+// For a measured pair, cot(centre) = (cot(inside)+cot(outside))/2.
+// Half their difference is the linkage offset. Fit an even quadratic
+// through the alignment check and the stop on each side. The 601 has
+// only an inner stop, so use geometric Ackermann there, as on Cup cars.
+pub func knuckle (car: fleet.Chassis) -> (angle: F32) -> (offset: F32): F32 =>
+  let (s,c) = sin_cos angle
+  if car.cup or car.id == fleet.escort or car.id == fleet.peugeot:
+    return math.atan2_f32 s (c - offset*s/car.wheelbase)
+  let split = case car.id of
+    0 => 0.044207565 + 0.21104766*angle*angle
+    1 => 0.12096885 + 0.12742421*angle*angle
+    2 => 0.091101561 + 0.13363526*angle*angle
+    _ => 0.19589439 + 0.37239161*angle*angle
+  return math.atan2_f32 s (c - (offset/car.track)*split*s)
+
 pub type Hand is data = $Hand { angle: F32, velocity: F32, open: F32 }
 // During a one-handed stroke, support is the side still steering.
 // Aim follows its point of contact even when the arm lags behind.
@@ -46,24 +113,26 @@ func arrive (delta: F32) -> (velocity: F32) -> (limit: F32) -> (force: F32) -> (
 // At rest the rubber scrubs in place. Allow enough time for one
 // glove to take over from the other. As the tyres roll, the hands
 // can move the rim faster and let caster spin it back on a catch.
-// Both outputs are at the road wheels, in radians and radians/s.
-pub func push (angle: F32) -> (velocity: F32) -> (goal: F32) -> (speed: F32) -> (dt: F32): (F32,F32) =>
+// Both outputs use column travel, in radians and radians/s.
+pub func push (box: Box) -> (angle: F32) -> (velocity: F32) -> (goal: F32) -> (speed: F32) -> (dt: F32): (F32,F32) =>
   if dt <= 0.0:
     return (angle,velocity)
   let delta = goal-angle
+  let maximum = if box.gain == ratio then 3.2 else 3.2*ratio/box.gain
   if speed >= 6.0:
-    let step = clamp (-3.2 * dt) (3.2 * dt) delta
+    let step = clamp (0.0-maximum*dt) (maximum*dt) delta
     return (angle + step, step/dt)
   let roll = smoothstep 0.0 2.4 speed
   let catch = smoothstep 2.4 6.0 speed
-  let limit = lerp (lerp 3.45 rate roll) (3.2*ratio) catch / ratio
+  let parked = if box.power then 4.5 else 3.45
+  let limit = lerp (lerp parked rate roll) (3.2*ratio) catch / box.gain
   // At running speed a catch can reverse the full steering rate
   // within a single physics step. The hands may glide on the rim.
   let free = 2.0 * 3.2 * ratio * 240.0
-  let force = lerp (lerp 48.0 acceleration roll) free catch / ratio
+  let force = lerp (lerp 48.0 acceleration roll) free catch / box.gain
   let v = arrive delta velocity limit force dt
-  let next = clamp (-0.56) 0.56 (angle + v*dt)
-  return (next, if abs next >= 0.56 then 0.0 else v)
+  let next = clamp (0.0-box.stop) box.stop (angle + v*dt)
+  return (next, if abs next >= box.stop then 0.0 else v)
 
 func move (hand: Hand) -> (target: F32) -> (feed: F32) -> (dt: F32): Hand =>
   let v = arrive (target-hand.angle) hand.velocity rate acceleration dt
@@ -74,8 +143,7 @@ func move (hand: Hand) -> (target: F32) -> (feed: F32) -> (dt: F32): Hand =>
 // the palm on the same patch of leather until the arm runs out of
 // travel. Let the wheel slip through a cupped hand on a fast catch.
 // Never sweep back to find a fresh grip on an unsupported wheel.
-pub func turn (hands: Grip) -> (steer: F32) -> (support: F32) -> (dt: F32): Grip =>
-  let wheel = steer * ratio
+pub func turn (hands: Grip) -> (wheel: F32) -> (support: F32) -> (dt: F32): Grip =>
   let (l,a) = contact wheel (-1.0)
   let (r,b) = contact wheel 1.0
   let ld = smoothstep 0.006 0.052 (abs (l-hands.left.angle))

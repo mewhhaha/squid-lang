@@ -284,7 +284,7 @@ void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
     vec3 hub = vec3(-0.317*seat,0.842,0.350);
     bool columnShift = badge.w == 6.0;
     mat2 rake = rotation(0.26);
-    mat2 turn = rotation(rack(condition.x));
+    mat2 turn = rotation(condition.x);
     vec2 lever = travel(gears.xyz,columnShift);
     if (trait.z == 24u && !columnShift) {
       vec3 joint = vec3(0.0,0.398,0.285);

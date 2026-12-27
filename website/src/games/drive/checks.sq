@@ -1504,7 +1504,7 @@ func check_seek (): Unit ! { test.Test } =>
     let watch = @copy timing.zero
     watch.running := F32.to_f64 (2.0 * U32.to_f32 i)
     tape := replay.save self ($replay.Point {
-      next: i * 120, frame: i * 120 + 1, time: 4.2 + F64.to_f32 watch.running, since: F64.to_f32 watch.running,
+      next: i * 120, frame: i * 120 + 1, time: 4.2 + watch.running, since: F64.to_f32 watch.running,
       watch, splits: timing.clear (), meters: gauges.ready, cars: #[], turn: 0.0, manual: false, assisted: true, best: 0.0, spoken: -50.0, quiet: 0.0,
     })
   use test.eq "first lead-in" 2u32 (replay.jump tape (-1.0) true)
@@ -1713,8 +1713,8 @@ func check_grips (): Unit ! { test.Test } =>
     for k in 0u32..110u32:
       let last = pose.right
       let steer = aim * smoothstep 0.0 43.0 (U32.to_f32 k)
-      pose := rack.turn pose steer 0.0 dt
-      mirror := rack.turn mirror (0.0 - steer) 0.0 dt
+      pose := rack.turn pose (steer*rack.ratio) 0.0 dt
+      mirror := rack.turn mirror (0.0 - steer*rack.ratio) 0.0 dt
       high := max high pose.right.angle
       low := min low pose.right.angle
       feel := max feel pose.right.open
@@ -1736,8 +1736,8 @@ func check_grips (): Unit ! { test.Test } =>
     let wheel = min 1.12 (U32.to_f32 i * 0.008)
     let support = if i < 114 then 1.0 else 0.0
     let before = pose.right
-    pose := rack.turn pose (wheel / rack.ratio) support dt
-    mirror := rack.turn mirror (0.0 - wheel / rack.ratio) (0.0 - support) dt
+    pose := rack.turn pose wheel support dt
+    mirror := rack.turn mirror (0.0 - wheel) (0.0 - support) dt
     use test.near "outside palm mirrors" 0.00001 pose.right.angle (0.0 - mirror.left.angle)
     use test.holds "hand-off has support" (pose.left.open + pose.right.open <= 1.0001)
     if i < 141:
@@ -2319,7 +2319,7 @@ func check_alignment (): Unit ! { test.Test } =>
       for press in #[-0.06,0.0,0.026,0.055]:
         let (initial,level) = wheels.front_plane car 1.0 press 0.0 1.0
         for turn in #[-0.52,-0.23,0.0,0.23,0.52]:
-          let (s,c) = sin_cos (motion.steering turn car.track car.wheelbase)
+          let (s,c) = sin_cos (rack.knuckle car turn car.track)
           let (a,b) = wheels.front_plane car 1.0 press s c
           let (m,n) = wheels.front_plane car (-1.0) press (0.0-s) c
           use test.near "same lock in the other direction" 0.000002 a m
@@ -2355,6 +2355,60 @@ func check_alignment (): Unit ! { test.Test } =>
 
 io test_alignment (): test.Report => test.run check_alignment
 
+// Resolve the independent figures from the service manuals at the
+// knuckles. The two lock angles and the ratio at centre are distinct.
+func check_linkages (): Unit ! { test.Test } =>
+  let rad = 0.017453293
+  for (id,gain,turns) in #[(0u32,18.6,3.70447),(1,21.4,4.0),(2,20.8,3.83),(3,16.63063,3.5),(4,22.1,3.8),(5,17.8,2.5)]:
+    let car = fleet.spec id
+    let box = rack.steering car
+    let last = 0.0
+    let palm = rack.resting
+    let overlap = 0.0
+    for i in 0u32..65u32:
+      let angle = box.limit*U32.to_f32 i/64.0
+      let column = rack.column box angle
+      use test.holds "continuous travel to the stop" (i == 0 or column > last)
+      use test.near "wheel to axle" 0.000002 angle (rack.axle box column)
+      let inner = rack.knuckle car angle car.track
+      let mirror = rack.knuckle car (0.0-angle) (0.0-car.track)
+      use test.near "left and right stop" 0.000002 inner (0.0-mirror)
+      last := column
+    use test.near "turns lock to lock" 0.00005 turns (last*box.gain/3.14159265)
+    use test.near "steering at centre" 0.0001 gain (1000.0*rack.column box 0.001*box.gain)
+    let dt = 1.0/240.0
+    let at = 0.0
+    let speed = 0.0
+    let worst = 0.0
+    for i in 0u32..3840u32:
+      let goal = if i < 960 then box.stop else if i < 2880 then 0.0-box.stop else 0.0
+      (at,speed) := rack.push box at speed goal 0.0 dt
+      palm := rack.turn self (at*box.gain) 0.0 dt
+      overlap := max overlap (palm.left.open+palm.right.open)
+      let peak = max (abs palm.right.velocity) (abs palm.left.velocity)
+      worst := max worst peak
+      if i == 959 or i == 2879 or i == 3839:
+        use test.near "settle at the requested lock" 0.00001 goal at
+        use test.near "both hands close" 0.001 0.0 (palm.left.open+palm.right.open)
+    use test.holds "one glove stays planted" (overlap < 1.0001)
+    use test.holds "hand speed at both locks" (worst <= rack.rate+0.001)
+  for (id,centre,inside,outside) in #[
+    (0u32,0.35758880,21.0,20.0),(0,0.62569477,38.5,33.5),
+    (1,0.33391275,20.0,18.0+20.0/60.0),(1,0.65081363,41.3,33.9),
+    (2,0.33704441,20.0,18.0+40.0/60.0),(2,0.62754410,39.0,33.3),
+    (5,0.32352500,20.0,17.0+16.0/60.0),(5,0.52494891,35.0,26.27942),
+  ]:
+    let car = fleet.spec id
+    use test.near "inside wheel" 0.00001 (inside*rad) (rack.knuckle car centre car.track)
+    use test.near "outside wheel" 0.00001 (outside*rad) (rack.knuckle car centre (0.0-car.track))
+  for (id,radius) in #[(fleet.escort,29.7*0.3048*0.5),(fleet.peugeot,5.40)]:
+    let car = fleet.spec id
+    let outside = rack.knuckle car (rack.steering car).limit (0.0-car.track)
+    use test.near "front tyre sweep" 0.01 radius (car.wheelbase/sin outside + car.tyre*0.5)
+  return ()
+
+io test_linkages (): test.Report => test.run check_linkages
+
 func check_scrub (): Unit ! { test.Test } =>
   let dt = 1.0/240.0
   let speed = 0.0
@@ -2364,12 +2418,12 @@ func check_scrub (): Unit ! { test.Test } =>
   let rolled = 0.0
   for i in 0u32..720u32:
     let aim = if i < 360 then 0.52 else 0.0
-    let (a,v) = rack.push angle speed aim 0.0 dt
-    let (opposite,w) = rack.push (0.0-angle) (0.0-speed) (0.0-aim) 0.0 dt
+    let (a,v) = rack.push rack.quick angle speed aim 0.0 dt
+    let (opposite,w) = rack.push rack.quick (0.0-angle) (0.0-speed) (0.0-aim) 0.0 dt
     use test.holds "mirrored steering" (abs (opposite+a) < 0.00001 and abs (v+w) < 0.00001)
     use test.holds "stationary steering rate and inertia" (abs v * rack.ratio <= 3.451 and abs (v-speed) * rack.ratio <= 48.01*dt)
     let before = @copy pose
-    pose := rack.turn self a 0.0 dt
+    pose := rack.turn self (a*rack.ratio) 0.0 dt
     let left = abs (pose.left.angle - before.left.angle - v*rack.ratio*dt)
     let right = abs (pose.right.angle - before.right.angle - v*rack.ratio*dt)
     unsupported := self + min left right
@@ -2386,7 +2440,7 @@ func check_scrub (): Unit ! { test.Test } =>
   for ground in #[0.0,0.5,2.4,3.8,5.9,6.0,25.0]:
     for i in 0u32..240u32:
       let aim = if i < 65 then 0.52 else if i < 118 then -0.56 else if i < 182 then 0.56 else 0.0
-      let (a,v) = rack.push angle speed aim ground dt
+      let (a,v) = rack.push rack.quick angle speed aim ground dt
       let maximum = 3.2*dt
       use test.holds "mechanical stops" (abs a <= 0.56 and abs (a-angle) <= maximum+0.00001)
       if ground >= 6.0:

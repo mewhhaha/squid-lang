@@ -1786,7 +1786,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(openLeft >= 0 && openRight >= 0 && openLeft + openRight < 1.001);
   }
   assert(condition.every(Number.isFinite));
-  assert.equal(condition[0], head[29]);
+  if (cues[30] === 1) assert.equal(condition[0], Math.fround(head[29] * Math.fround(9.4)));
+  else assert(Math.abs(condition[0]) <= 4 * Math.PI + 1e-5);
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
@@ -2161,6 +2162,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     choice,
     eye: head.subarray(4, 7),
     turn: head[29],
+    handwheel: condition[0],
     cockpit: head[28],
     wetFront: Boolean(water),
     rpm: head[30],
@@ -2201,6 +2203,16 @@ const swapped = frame(0, 8192);
 assert(!swapped.assisted && swapped.manual && swapped.choice === 1);
 const normal = frame(0, 1048576 | assists | 4096);
 assert(normal.assisted && !normal.manual && normal.choice === 0);
+// Stock handwheel turns and individual road wheel stops in degrees.
+// These are measured from the actual steering knuckle poses below.
+const factoryLock = [
+  [3.70447, 38.5, 33.5],
+  [4, 41.3, 33.9],
+  [3.83, 39, 33.3],
+  [3.5, 44.645, 32.689],
+  [3.8, 35.933, 27.086],
+  [2.5, 35, 26.279],
+];
 for (let id = 0; id < 6; id++) {
   const selected = frame(0, 0, false, 43 + (id + 0.5) * ((1280 - 336) / 6), 650);
   assert.equal(selected.choice, id);
@@ -2229,20 +2241,23 @@ for (let id = 0; id < 6; id++) {
       frame(0, 64);
     }
     const startOfTurn = instructions.length;
-    for (let t = 0; t < 32; t++) {
+    for (let t = 0; t < 76; t++) {
       locked = frame(key, 0, false, 0, 0, 0.05);
-      if (t === 9) assert(locked.turn * sign > 0.14 && locked.turn * sign < 0.2);
+      if (t === 9) assert(locked.turn * sign > 0.07 && locked.turn * sign < 0.1);
+      // At 1.6 s only the first countdown call has played.
+      if (t === 31) assert.deepEqual(instructions.slice(startOfTurn), [13]);
     }
-    // At 1.6 s only the first countdown call has played.
-    assert.deepEqual(instructions.slice(startOfTurn), [13]);
-    assert(locked.turn * sign > 0.519 && locked.speed < 0.1);
+    assert(!locked.cup && locked.turn * sign > 0.52 && locked.speed < 0.1);
+    const [turns, inner, outer] = factoryLock[id];
+    assert(Math.abs((locked.handwheel * sign) / Math.PI - turns) < 0.0001);
     const m = locked.models;
     const lock = (side) => {
       const along = (side + 4) * 24 + 6;
       const aim = m.subarray(along, along + 3);
-      return sign * dot3(aim, m);
+      return (sign * Math.atan2(dot3(aim, m), dot3(aim, m.subarray(6))) * 180) / Math.PI;
     };
-    assert(lock(key) > lock(3 - key) && lock(3 - key) > 0.4);
+    assert(Math.abs(lock(key) - inner) < 0.01);
+    assert(Math.abs(lock(3 - key) - outer) < 0.01);
   }
   assert.equal(frame(0, 1024).choice, id);
 }
@@ -2315,17 +2330,19 @@ const visible = frame(0, 256);
 for (const kind of [2, 3, 4, 5, 6]) {
   assert(visible.overlay.some((v, i) => i % 16 === 12 && v === kind));
 }
-// With the car at rest a key should build up to full lock, then
-// return to centre without overshooting or needing an opposite tap.
+// Allow time for the 18.6 to 1 steering box in the stock Trueno.
+// The rim should settle at the stop and return cleanly on release.
+assert.equal(visible.choice, 0);
+assert(!visible.cup);
 const tapped = frame(1).turn;
-const held = Array.from({ length: 96 }, () => frame(1).turn);
-assert(tapped > 0 && tapped < 0.1);
-assert(held[15] > 0.07 && held[15] < 0.13);
-assert(held[95] > 0.519 && held[95] <= 0.52);
+const held = Array.from({ length: 76 }, () => frame(1, 0, false, 0, 0, 0.05).turn);
+assert(tapped > 0 && tapped < 0.01);
+assert(held[9] > 0.08 && held[9] < 0.1);
+assert(Math.abs(held.at(-1) - 0.625695) < 0.00001);
 assert(held.every((v, i) => i === 0 || v >= held[i - 1]));
-const released = Array.from({ length: 96 }, () => frame().turn);
-assert(released[24] > 0.34 && released[24] < 0.44);
-assert(Math.abs(released[95]) < 0.003);
+const released = Array.from({ length: 76 }, () => frame(0, 0, false, 0, 0, 0.05).turn);
+assert(released[19] > 0.43 && released[19] < 0.48);
+assert(Math.abs(released.at(-1)) < 0.003);
 assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
 assert(longestArc > 0.15);
 assert(widestSplash > 10);
@@ -2387,7 +2404,8 @@ const beforeMotion = late();
 const moving = late();
 assert.equal(moving.cut, 0);
 assert(moving.speed > 0.1);
-assert(Math.abs(moving.time - grid.time - 40 / 8) < 0.0002);
+// The world clock has already run through two full-lock holds per car.
+assert(Math.abs(moving.time - grid.time - 40 / 8) < 0.00002);
 for (let i = 0; i < moving.models.length; i += 24) {
   assert.deepEqual(moving.models.slice(i + 12, i + 24), beforeMotion.models.slice(i, i + 12));
 }
