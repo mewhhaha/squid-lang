@@ -14,8 +14,8 @@ def stack_requests(wat):
 
 
 def named_body(wat, name):
-    # A fully checked call graph can leave only the private entry.
-    for prefix in (rf"named\.{re.escape(name)}#\S*", rf"worker\.{re.escape(name)}"):
+    # A fully checked call graph can leave only the private entry, or a copy without the results that nobody reads.
+    for prefix in (rf"named\.{re.escape(name)}#\S*", rf"worker\.{re.escape(name)}", rf"part\.named\.{re.escape(name)}#\S*"):
         bodies = re.findall(rf"^  \(func [$]{prefix} [^\n]*(.*?)(?=^  \()", wat, re.M | re.S)
         if bodies:
             body, = bodies
@@ -265,6 +265,35 @@ class Codegen(unittest.TestCase):
         # What fails still fails, also when nobody reads the result.
         self.assertEqual(cli("run", module, "divided", "4"), "7")
         cli("run", module, "divided", "0", status=3)
+
+    def test_handed_back(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/handed_back", "--no-cache")
+        functions = dict(re.findall(r"^  \(func \$(\S+) (.*?)(?=^  \()", wat, re.M | re.S))
+        def results(name):
+            return [len(found[1].split()) if (found := re.search(r"\(result ([^)]*)\)", body.split("\n")[0])) else 0
+                    for each, body in functions.items() if re.match(rf"named\.{name}#", each)]
+        # Callers have the array already, also after a function that calls itself.
+        self.assertEqual(results("note"), [1])
+        self.assertEqual(results("walk"), [1])
+        # The total of the state changes, and nothing else of it.
+        self.assertEqual(results("count"), [2])
+        # The array goes through functions that take one argument at a time.
+        self.assertEqual(results("each"), [1, 1])
+        # Another array can come back from these.
+        self.assertEqual(results("replace"), [3])
+        self.assertEqual(sorted(results("each_or_other")), [1, 3])
+        # Large results are plain ones as well.
+        self.assertEqual(results("find"), [17])
+        # The end of a function has no arrays to keep that it only was given.
+        self.assertNotIn("call $runtime.take_array", named_body(wat, "find"))
+        for name, argument, expected in [
+            ("walked", "2", "#[3, 3, 6, 9, 9, 8, 11, 1572]"), ("walked", "5", "#[7, 7, 10, 10, 10, 11, 14, 1223]"),
+            ("replaced", "9", "#[7, 1, 2, 3, 4, 5, 6, 89451]"), ("applied", "1", "#[1, 3, 10, 4, 5, 8, 7, 375]"),
+            ("kept", "2", "#[8, 12, 15, 17, 21, 9, 8, 2686]"), ("others", "2", "#[6, 5, 8, 7, 1967]"),
+            ("looped_items", "20", "#[7, 8, 9, 10, 9, 10, 11, 150, 0]"), ("looped_marks", "20", "#[26]"),
+            ("looped_score", "20", "12.066899299621582"),
+        ]:
+            self.assertEqual(cli("run", module, name, argument), expected)
 
     def test_asked_constructors(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/asked_constructors", "--no-cache")
@@ -548,8 +577,9 @@ io run (n: U32): U32 =>
     def test_abort_dispatch(self):
         module, wat = self.build("compiler/abort_dispatch", "--no-cache")
         # Only one callback can abort. The caller must skip +100 in that arm.
-        self.assertIn("call $named.keep#", wat)
+        # The other one returns its argument, so that nobody needs to call it.
         self.assertIn("call $named.reject#", wat)
+        self.assertNotRegex(wat, r"call \$\S*named\.keep#")
         for n, expected in [(2, 102), (8, 8)]:
             self.assertEqual(cli("run", module, "run", str(n)), str(expected))
 
@@ -2186,7 +2216,8 @@ io escaped (xs: #[U32]): U32 =>
             self.assertIn("(param i32 i32) (result i32)", worker)
             self.assertEqual(generation_checks(worker), 0, worker)
         self.assertNotIn("i32.gt_u", inner)
-        self.assertRegex(wat, r"\(func \$(?:part\.)?named\.keep#[^\n]*\(param i32 i32 i32 i32\)")
+        # It returns the view that it is given, so that the caller goes on with its own.
+        self.assertNotRegex(wat, r"named\.keep#")
         for xs, result in [("#[]", "23"), ("#[2]", "19"), ("#[2, 7]", "7"), ("#[2, 7, 3, 5]", "28")]:
             self.assertEqual(cli("run", module, "run", xs), result)
         self.assertEqual(cli("run", module, "escaped", "#[3, 5]"), "2")
@@ -2471,7 +2502,8 @@ io run (n: U32): U32 =>
         worker, = called_workers(wat, named_body(wat, "run"))
         # The first owner is passed by entry. The second keeps its two
         # original words and receives its own checked entry at the end.
-        self.assertIn("(param " + " ".join(["i32"] * 18) + ") (result i32 i32)", worker)
+        # Both come back, which the caller knows.
+        self.assertRegex(worker, r"\(param" + " i32" * 18 + r"\)\n")
         self.assertEqual(generation_checks(worker), 0, worker)
         self.assertEqual(cli("run", module, "run", "5"), "235")
 
