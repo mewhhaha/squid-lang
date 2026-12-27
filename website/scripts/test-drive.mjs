@@ -5,7 +5,7 @@ import { PhotoCamera, subjectDepth } from "../src/games/drive/photograph.ts";
 import { through as sampleLens } from "../src/games/drive/pupil.ts";
 import { Impacts } from "../src/games/drive/impacts.ts";
 import { reduceBody } from "../src/games/drive/distance.ts";
-import { elements, lensBounds } from "../src/games/drive/elements.ts";
+import { elements, lensBounds, tyreRanges } from "../src/games/drive/elements.ts";
 import { catchment, LENGTH, WIDTH } from "../src/games/drive/projection.ts";
 import { apertures, SIDE_WIDTH, SIDE_HEIGHT } from "../src/games/drive/aperture.ts";
 import { thumbAxis } from "../src/games/drive/thumb.ts";
@@ -1682,6 +1682,36 @@ for (let batch = 0; batch < 64; batch++) {
         const car = words[i + 2] - 272;
         const raw = words.subarray(i + 4, i + 4 + vertices * 8);
         const packed = elements(name, raw, indices);
+        const tyre = tyreRanges(name, raw, indices);
+        if (name >= 278 && name < 284) {
+          const { start, end, count } = tyre;
+          assert(start > 0 && start < end && end < indices.length);
+          assert.equal(start + count, indices.length);
+          // Both draw ranges must include only one tyre and the complete rim.
+          for (let k = 0; k < indices.length; k++) {
+            const j = indices[k] * 8;
+            assert.equal(raw[j + 7] >>> 16 === 0xff08, k < start || k >= end);
+            if (k < start || k >= end) assert.equal(points[j + 5] < 0, k >= end);
+          }
+          // Reconstruct the phase used in tread_pattern. No point on a
+          // block face can sit over a channel of the wet print.
+          const wheel = name - 278;
+          const rows = new Set();
+          for (let j = 0; j < points.length; j += 8) {
+            if (points[j + 5] >= 0 || points[j + 4] !== 0 || raw[j + 7] >>> 16 !== 0xff08) continue;
+            const y = points[j + 1],
+              z = points[j + 2];
+            if (Math.hypot(y, z) < outerRadii[wheel] - 0.01) continue;
+            const x = (2 * points[j]) / sections[wheel];
+            const d = Math.abs(x);
+            const phase = (Math.atan2(-z, y) * 34) / Math.PI + 0.84 * d - 0.17 * Math.sign(x);
+            assert(Math.abs(phase - Math.round(phase)) < 0.429);
+            assert(d > 0.009 && Math.min(Math.abs(d - 0.296), Math.abs(d - 0.684)) > 0.041);
+            const row = (d < 0.296 ? 0 : d < 0.684 ? 1 : 2) + (x < 0 ? 3 : 0);
+            rows.add(6 * ((Math.round(phase) + 68) % 68) + row);
+          }
+          assert.equal(rows.size, 6 * 68);
+        } else assert.equal(tyre, undefined);
         const full = packed.subarray(0, indices.length);
         assert(
           full.every(

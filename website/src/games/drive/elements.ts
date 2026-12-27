@@ -25,6 +25,19 @@ export function elements(name: number, points: Uint32Array, corners: Uint32Array
   return indices.subarray(0, count);
 }
 
+// Each close wheel contains a smooth casing, one shared rim and
+// the cut tread in that order. Draw either tyre with the same rim
+// in a single indexed call. Reflections and the ghost keep the first.
+export function tyreRanges(name: number, points: Uint32Array, corners: Uint32Array) {
+  if (name < 278 || name >= 284) return;
+  const rubber = (index: number) => points[corners[index]! * 8 + 7]! >>> 16 === 0xff08;
+  let start = 0;
+  let end = corners.length;
+  while (start < end && rubber(start)) start += 3;
+  while (end > start && rubber(end - 3)) end -= 3;
+  return { start, end, count: corners.length - start };
+}
+
 // Lens half-extents and outer surfaces in body coordinates. The two
 // halves of the car have mirror geometry. The auxiliary fog lamps on
 // the 205 and passive red reflectors stay out of the main light source.

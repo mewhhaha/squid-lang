@@ -336,14 +336,18 @@ vec3 loaded_tyre(vec3 p, vec3 up, vec2 shift, inout vec3 normal) {
   // The belt follows the road plane. Let the tyre bulge under load
   // but leave the bead at the rim and the wheel itself untouched.
   float r = casing.x;
-  float d = r + dot(up,p);
+  // The cut tread carries physical depth below the running face.
+  // Flatten the belt under load without filling the drainage channels.
+  float depth = spot.y < -0.5 ? spot.x : 0.0;
+  float d = r + dot(up,p) - depth;
   float tread = smoothstep(r-0.09,r-0.04,length(p.yz));
   float close = 1.0-smoothstep(0.0,0.126,d);
   float side = smoothstep(0.21,0.50,abs(p.x)/casing.y);
   p.x += tread*close*(shift.y + sign(p.x)*shift.x*0.49*side);
-  float sink = shift.x-r-dot(up,p);
+  float sink = shift.x-r-dot(up,p)+depth;
   p += up*max(0.0,sink);
   float contact_mix = smoothstep(-0.002,0.003,sink);
+  if (spot.y < -0.5) contact_mix *= smoothstep(0.13,0.82,-dot(normal,up));
   normal = normalize(mix(normal,-up,contact_mix*0.97));
   return p;
 }

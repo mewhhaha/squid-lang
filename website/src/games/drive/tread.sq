@@ -1,0 +1,112 @@
+// The close tyre shares the 68 pitches per revolution of tread_pattern
+// in common.glsl. Wheel x points outwards. Positive pitch advances from
+// +y towards -z. Lengths are metres, including depth below the tread.
+import { vec } from "./bits"
+import { Shape, Stuff, corner, triangle, weave } from "./shape"
+
+const blocks: U32 = 68
+const slices: U32 = blocks*2
+const pitch: F32 = 6.2831853/68.0
+const groove: F32 = 0.0072
+
+type Belt is data = $Belt { half: F32, limit: F32, radius: F32, rubber: Stuff }
+
+// Height and slope across the running surface. Roll off the last
+// few millimetres more steeply to meet the shoulder.
+func crown (belt: Belt) -> (x: F32): (F32,F32) =>
+  let t = x/belt.limit
+  let q = t*t
+  let r = q*q*q
+  return (belt.radius-q*(0.0025+0.0065*r), (0.0-t)*(0.005+0.052*r)/belt.limit)
+
+// A negative second coordinate distinguishes these vertices from the
+// cheaper casing. The first is the depth the grooves keep under load.
+func ring (out: own Shape) -> (rubber: Stuff) -> (x: F32) -> (r: F32) -> (nx: F32) -> (ny: F32) -> (depth: F32): Shape =>
+  for k in 0..slices+1:
+    let (s,c) = sin_cos ((k%slices).to_f32*pitch*0.5)
+    out := corner self (vec x (r*c) (r*s)) (vec nx (ny*c) (ny*s)) depth (-1.0) rubber
+  return out
+
+func side (out: own Shape) -> (belt: Belt) -> (edge: F32) -> (way: F32): Shape =>
+  let r = belt.radius
+  let w = belt.half
+  let tyre = belt.rubber
+  // Keep the casing clear of the ground outside the blocks. Leave
+  // half a millimetre of rise per millimetre outboard, even at full
+  // compression, so the shoulder cannot fold under the belt.
+  let first = out.count
+  out := ring self tyre (way*(w-(if way < 0.0 then 0.020 else 0.010))) edge way (-0.62) 0.0
+  out := ring self tyre (way*w) (edge+0.024) way (-0.23) 0.0
+  out := ring self tyre (way*(w+0.003)) (r-0.046) way 0.05 (groove+0.0070)
+  out := ring self tyre (way*(w-0.0008)) (r-0.029) way 0.34 (groove+0.0051)
+  out := ring self tyre (way*(w-0.0056)) (r-0.020) way 0.84 (groove+0.0027)
+  let (high,slope) = crown belt (way*belt.limit)
+  out := ring self tyre (way*belt.limit) (high-groove) (0.0-slope) 1.0 groove
+  return weave out first 6 (slices+1) (way > 0.0)
+
+// Local x and pitch, followed by the outward gradient. Ease the
+// corners of each block in plan as well as around its top edge.
+func outline (k: U32) -> (a: F32) -> (b: F32) -> (inset: F32): (F32,F32,F32,F32) =>
+  let lo = a+inset
+  let hi = b-inset
+  let start = 0.571+inset*38.0
+  let stop = 1.429-inset*38.0
+  return case k of
+    0 => (lo+0.0014,start,-0.36,-1.0)
+    1 => (hi-0.0014,start, 0.36,-1.0)
+    2 => (hi,start+0.052, 1.0,-0.36)
+    3 => (hi,stop-0.052, 1.0,0.36)
+    4 => (hi-0.0014,stop, 0.36,1.0)
+    5 => (lo+0.0014,stop,-0.36,1.0)
+    6 => (lo,stop-0.052,-1.0,0.36)
+    _ => (lo,start+0.052,-1.0,-0.36)
+
+// Offset a chevron along the circumference. Each side of the wheel
+// has a different starting phase, just like its wet print on the road.
+func lug (out: own Shape) -> (belt: Belt) -> (a: F32) -> (b: F32) -> (block: F32) -> (way: F32): Shape =>
+  let shear = 0.84*way/belt.half
+  let phase = block+0.17*way
+  let first = out.count
+  for i in 0u32..25u32:
+    let row = i/8
+    let inset = if row == 0 then 0.00062 else if row == 1 then 0.0 else -0.00054
+    let depth = if row == 2 then groove+0.001 else if row == 1 then 0.00057 else 0.0
+    let (x,t,u,v) = if i == 24 then ((a+b)*0.5,1.0,0.0,0.0) else outline (i%8) a b inset
+    let (top,slope) = crown belt x
+    let (s,c) = sin_cos ((phase+t-shear*x)*pitch)
+    let r = top-depth
+    let p = vec x (r*c) (0.0-r*s)
+    let n = vec (0.0-slope) c (0.0-s)
+    if i != 24:
+      let wall = (vec (u+shear*pitch*r*v) (0.0-v*s) (0.0-v*c)).normalized
+      n := self.normalized*(if row == 0 then 1.0 else if row == 1 then 0.48 else 0.09)
+        + wall*(if row == 0 then 0.21 else 1.0)
+    out := corner self p n depth (-1.0) belt.rubber
+  for i in 0u32..8u32:
+    let j = (i+1)%8
+    out := triangle self (first+24) (first+i) (first+j)
+    for k in 0u32..2u32:
+      let e = first+8*k
+      out := triangle self (e+i) (e+i+8) (e+j+8)
+      out := triangle self (e+i) (e+j+8) (e+j)
+  return out
+
+pub func build (out: own Shape) -> (half: F32) -> (r: F32) -> (rim: F32) -> (rubber: Stuff): Shape =>
+  let belt = $Belt { half, limit: half-0.011, radius: r, rubber }
+  for way in #[-1.0,1.0]:
+    out := side self belt rim way
+  // The walls enter the continuous belt by one millimetre. They
+  // stay joined as the casing shears away from the contact patch.
+  let start = out.count
+  for i in 0u32..17u32:
+    let x = belt.limit*(0.125*i.to_f32-1.0)
+    let (high,slope) = crown belt x
+    out := ring self rubber x (high-groove) (0.0-slope) 1.0 groove
+  out := weave self start 17 (slices+1) false
+  for k in 0..blocks:
+    for way in #[-1.0,1.0]:
+      for row in 0u32..3u32:
+        let a = way*half*(if row == 0 then 0.009 else if row == 1 then 0.337 else 0.725)
+        let b = way*(if row == 0 then half*0.255 else if row == 1 then half*0.643 else belt.limit)
+        out := lug self belt (min a b) (max a b) k.to_f32 way
+  return out

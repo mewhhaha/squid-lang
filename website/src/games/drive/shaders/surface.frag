@@ -788,9 +788,22 @@ void tyre(inout Skin s) {
   float a = atan(-local.z,local.y);
   float pixel = length(fwidth(local))*0.66;
   float fine = 1.0 - smoothstep(0.002,0.012,pixel);
-  vec2 gaps = tread_pattern(2.0*local.x/casing.y,a*(68.0/6.2831853),
-                           clamp(pixel*20.0,0.012,0.32),clamp(pixel*5.7,0.007,0.25),fine);
+  float x = 2.0*local.x/casing.y;
+  float turns = a*(68.0/6.2831853);
+  float aa = clamp(pixel*20.0,0.012,0.32);
+  vec2 gaps = tread_pattern(x,turns,aa,clamp(pixel*5.7,0.007,0.25),fine);
   float recess = max(gaps.x,gaps.y)*tread;
+  float relief = recess*0.0026;
+  if (skin.y < -0.5) {
+    // At close range the channels have walls. Only the narrow
+    // transverse sipe still needs a change to the shading normal.
+    float pitch = turns+0.84*abs(x)-0.17*sign(x);
+    float slit = 0.5-abs(fract(pitch)-0.5);
+    float cut = (1.0-smoothstep(0.021-aa,0.021+aa,slit))*fine*tread;
+    float bed = smoothstep(0.00015,0.0068,skin.x)*(1.0-smoothstep(0.0162,0.026,gap));
+    recess = max(bed,cut);
+    relief = cut*(1.0-bed)*0.00088;
+  }
   float band = line(gap,0.033,0.0014)+line(gap,0.039,0.0007)+line(gap,0.080,0.0013);
   float ribs = 0.5+0.5*sin(252.0*a + 119.0*gap);
   float pattern = ribs * smoothstep(0.74,0.87,abs(sin(a))) * line(gap,0.059,0.013);
@@ -798,7 +811,7 @@ void tyre(inout Skin s) {
   float raised = (0.32*band + 0.17*pattern)*fine+label;
   // Small-scale changes to the normal across the lips of the grooves
   // and the embossed characters stay aligned with the spinning carcass.
-  float emboss = raised*0.00063 - recess*0.0026;
+  float emboss = raised*0.00063 - relief;
   vec3 dx = dFdx(at), dy = dFdy(at);
   vec3 tx = cross(dy,s.n), ty = cross(s.n,dx);
   float det = dot(dx,tx);

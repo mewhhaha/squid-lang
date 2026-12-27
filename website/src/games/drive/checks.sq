@@ -3029,11 +3029,29 @@ func check_clearance (): Unit ! { test.Test } =>
     for low in #[false,true]:
       let mesh = if low then wheels.rolling car else wheels.wheel car
       let peak = 0.0
+      let crests = 0u32
+      let bed = 0u32
+      let error = 0.0
       for i in 0..mesh.count:
         let x = real mesh.points (i*8)
         let y = real mesh.points (i*8+1)
         let z = real mesh.points (i*8+2)
         peak := max peak (x*x+y*y+z*z)
+        if (word mesh.points (i*8+7) >> 16) == 0xff08 and real mesh.points (i*8+5) < 0.0:
+          let depth = real mesh.points (i*8+4)
+          let radius = sqrt (y*y+z*z)
+          if radius > wheels.outer car - 0.019:
+            let q = x / (0.5*car.tyre-0.011)
+            let t = q*q
+            let expected = wheels.outer car - t*(0.0025+0.0065*t*t*t)
+            error := max error (abs (radius+depth-expected))
+            if depth == 0.0:
+              crests := self + 1
+            if abs (depth-0.0072) < 0.00001:
+              bed := self + 1
+      use test.holds "loaded tyre preserves groove depth" (error < 0.00001)
+      use test.eq "six rows of bevelled blocks" (if low then 0u32 else 6u32*68*9) crests
+      use test.eq "belt matches both shoulders" (if low then 0u32 else 19u32*137) bed
       use test.holds "rotating tyre clears wheelhouse" (room > sqrt peak + 0.003)
   let wheel = $motion.Wheel {
     rubber: motion.new_tread, brake: brakes.cold, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0,

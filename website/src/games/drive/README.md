@@ -809,6 +809,18 @@ out the valve, nuts and separate brakes. In the lower-cost renderer
 opponents switch at 23 pixels. The player's wheels keep the full detail
 through both chase views.
 
+At close range each tyre has six rows of 68 tread blocks. The sides of
+each block run into a continuous belt 7.2 mm below the running surface.
+As the tyre flattens against the road, the open channels retain that
+depth. Their position, chevron angle and pitch follow the same wheel
+rotation as the wet tracks. These dimensions describe a game tyre.
+The nominal width and unloaded radius still come from each car.
+
+A wheel gains the cut tread when that depth projects to 1.65 pixels
+(2.8 at lower cost). It keeps the same rim as the camera moves away.
+A small difference between the thresholds for approaching and receding
+keeps the detail steady over bumps.
+
 Mirrors, puddles, headlamp shadows, sun shadows and distant cars use
 that second wheel mesh as a group of four instances. Each instance
 reads its own current and previous hub positions, rotation, camber and

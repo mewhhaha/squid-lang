@@ -1,6 +1,6 @@
 import type { PadSignal } from "./drive/thumb";
 import type { Reduced } from "./drive/distance";
-import { elements, lensBounds } from "./drive/elements";
+import { elements, lensBounds, tyreRanges } from "./drive/elements";
 import { catchment, LENGTH, WIDTH } from "./drive/projection";
 import { apertures, SIDE_HEIGHT, SIDE_WIDTH } from "./drive/aperture";
 import aperture from "./drive/shaders/aperture.glsl?raw";
@@ -436,6 +436,7 @@ type Mesh = {
   corners: WebGLBuffer;
   indexType: number;
   bonnet: number;
+  tread?: ReturnType<typeof tyreRanges>;
   distant?: { error: number; mesh: Mesh };
   count: number;
   arrays: Map<number, WebGLVertexArrayObject>;
@@ -485,6 +486,7 @@ class Painter {
   #focal = 1;
   // The same car can need a fine suit and a coarser helmet.
   #reduced = new Uint8Array(6 * 3);
+  #tread = new Uint8Array(6 * 4);
   #herds = new Map<number, Herd>();
   #coverPatches = new Map<number, Float32Array>();
   #plants = new Float32Array(0);
@@ -956,6 +958,7 @@ class Painter {
     const points = body.subarray(2, 2 + words);
     const corners = body.subarray(2 + words);
     const indices = elements(name, points, corners);
+    const tread = tyreRanges(name, points, corners);
     if (name >= 284 && name < 290) this.#windows.set(name - 284, apertures(points, corners));
     if (name >= 272 && name < 278) {
       // The lighting and shadow passes use the closed shell (290–295).
@@ -986,7 +989,8 @@ class Painter {
       bounds: bounds(points, name >= 284 && name < 290 ? 0 : undefined),
       buffer: gl.createBuffer(),
       corners: gl.createBuffer(),
-      count: corners.length,
+      tread,
+      count: tread?.end ?? corners.length,
       indexType: indices.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT,
       bonnet: indices.length - corners.length,
       arrays: new Map(),
@@ -1845,6 +1849,28 @@ class Painter {
       gl.bindVertexArray(this.#array(mesh, draw.herd));
       if (herd) {
         gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, herd.count);
+      } else if (mesh.tread && bit === SEEN) {
+        // Keep 3D grooves while their depth is resolvable. Measure
+        // per wheel so a long lens can isolate the closest tread.
+        const j = draw.model * 24 + 9;
+        const x = this.#models[j]! - viewer[0];
+        const y = this.#models[j + 1]! - viewer[1];
+        const z = this.#models[j + 2]! - viewer[2];
+        const slot =
+          4 * Math.floor(draw.model / FRAMES_PER_CAR) + (draw.model % FRAMES_PER_CAR) - 1;
+        const limit = (this.#weak ? 2.8 : 1.65) * (this.#tread[slot] ? 0.79 : 1);
+        const range = 0.28 + (0.0072 * this.#focal) / limit;
+        const close = x * x + y * y + z * z < range * range;
+        this.#tread[slot] = Number(close);
+        const offset = close
+          ? mesh.tread.start * (mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4)
+          : 0;
+        gl.drawElements(
+          gl.TRIANGLES,
+          close ? mesh.tread.count : mesh.count,
+          mesh.indexType,
+          offset,
+        );
       } else if (kind === 5 && mesh.bonnet > 0) {
         const offset = mesh.count * (mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4);
         gl.drawElements(gl.TRIANGLES, mesh.bonnet, mesh.indexType, offset);

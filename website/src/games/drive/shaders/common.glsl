@@ -436,6 +436,7 @@ vec2 tread_pattern(float x, float blocks, float soft, float blur, float fine) {
   float cut = 1.0-smoothstep(0.071-soft,0.071+soft,abs(block));
   cut = max(cut, (1.0-smoothstep(0.021-soft,0.021+soft,slit))*fine);
   float groove = min(abs(across-0.296),abs(across-0.684));
+  groove = min(groove,across+0.032);
   float channel = 1.0-smoothstep(0.041-blur,0.041+blur,groove);
   return vec2(cut,channel);
 }
