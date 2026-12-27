@@ -25292,6 +25292,10 @@ recursive fn tryFuseBinding(g: Generator&, f: Fn&, bind_id: u32, pat_bind_id: u3
     let bn = m.node(bind_id);
     let pn = m.node(pat_bind_id);
     if bn.tag == core::Tag.bind && bn.c == 0 && pn.tag == core::Tag.loop_ {
+        let carries = m.loopCarries(pat_bind_id);
+        if m.node(bn.b).tag == core::Tag.array && m.children(bn.b).len == 0 && carries.len == 1 && carries[0].incoming == bn.a {
+            f.fresh_loop = squid_direct_emit::key64(f.unit, pat_bind_id);
+        }
         return tryEmptySparkLoop(g, f, m, bn, pat_bind_id);
     }
     if bn.tag != core::Tag.bind || bn.c != 0 || pn.tag != core::Tag.pattern_bind {

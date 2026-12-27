@@ -405,6 +405,8 @@ struct Fn {
     response_allocation: u32 = 0,
     // Scoped to an append loop. A proven reservation needs no limit
     // local. Open-ended streams refill through runtime.push instead.
+    // The last loop that starts with an array that was just made, and is empty.
+    fresh_loop: u64 = 0,
     append_slot: u32 = 0xffffffff,
     append_generation: u32 = 0xffffffff,
     append_entry: u32 = 0,

@@ -3282,6 +3282,29 @@ fn reserveArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_l
     }
 }
 
+// Room for `length` elements, not zero, in an array that never had any.
+fn fillFreshArray(g: Generator&, f: Fn&, entry: u32, length: u32, step: u32) {
+    lget(g, length);
+    i32Const(g, if rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements });
+    op(g, OP_i32_gt_u);
+    trap(g, f);
+    let need = emitScaledBytes(g, f, length, step);
+    let size = local32(g, f);
+    let base = local32(g, f);
+    lget(g, need);
+    callf(g, g.runtime_().heap_alloc);
+    lset(g, size);
+    lset(g, base);
+    lget(g, entry);
+    lget(g, base);
+    storeI32(g, rt::entry_base);
+    lget(g, entry);
+    lget(g, size);
+    i32Const(g, rt::state_heap);
+    op(g, OP_i32_or);
+    storeI32(g, rt::entry_capacity);
+}
+
 fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: emit::RodataEntry, id: u32) -> Val, Error {
     let element, eerr = elementOf(g, f, dst.ty, id);
     if eerr != Error.none { return neverVal(), eerr; }
@@ -5252,7 +5275,7 @@ fn emitAppendCopy(g: Generator&, f: Fn&, dst: u32, src: u32, mem: u32, len: u32,
 // checks for empty input before touching the destination. Nested owners
 // in an explicit extend still need element-wise copies.
 fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u32,
-    is_direct: bool, src_len: u32, nonempty: bool) -> Val, Error {
+    is_direct: bool, src_len: u32, nonempty: bool, fresh: bool = false) -> Val, Error {
     let element, eerr = elementOf(g, f, dst.ty, id);
     if eerr != Error.none { return neverVal(), eerr; }
     let step, sterr = stride(g, f, element, id);
@@ -5284,7 +5307,7 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
         op(g, OP_i32_lt_u);
         trap(g, f);
     }
-    reserveArray(g, f, dst, dst_entry, dst_len, next_len, step);
+    if fresh && fast_eligible { fillFreshArray(g, f, dst_entry, next_len, step); } else { reserveArray(g, f, dst, dst_entry, dst_len, next_len, step); }
     if !holdsContainer(g, element, 0) {
         if !nonempty {
             let _ = open(g, f, OP_block);
