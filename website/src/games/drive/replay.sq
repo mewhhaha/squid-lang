@@ -4,10 +4,11 @@
 import { Car } from "./motion"
 import * as timing from "./timing"
 import { Run } from "./drift"
+import * as school from "./school"
 import * as gauges from "./gauges"
 
 pub type Input is data = $Input {
-  dt: F32, held: U32, pressed: U32, steer: F32, gas: F32, brake: F32,
+  dt: F32, held: U32, pressed: U32, steer: F32, gas: F32, brake: F32, thumb: F32,
 }
 
 pub type Start is data = $Start {
@@ -35,7 +36,7 @@ pub type Mark is data = $Mark { seconds: F32, until: F32, event: Event }
 
 pub type Tape is data = $Tape {
   inputs: #[Input], start: Start, finish: Result, playing: Bool,
-  full: Bool, next: U32, credit: F32,
+  full: Bool, next: U32, credit: F32, guide: school.Instructor,
   points: #[Point], interval: F32, save_at: F32, marks: #[Mark],
   best_place: U32, pending: U32, when: F32, slides: U32, entry: F32,
 }
@@ -50,7 +51,7 @@ pub func empty (_: Unit): Tape => $Tape {
     time: 0.0, manual: false, assisted: true, camera: 1, overlay: true,
     place: 0, watch: timing.zero, best: 0.0, cars: #[],
   },
-  playing: false, full: false, next: 0, credit: 0.0,
+  playing: false, full: false, next: 0, credit: 0.0, guide: school.idle,
   points: #[], interval: 2.0, save_at: 0.0, marks: #[],
   best_place: 6, pending: 6, when: 0.0, slides: 0, entry: -1.0,
 }
@@ -72,6 +73,8 @@ pub func ready (tape: Tape): Bool =>
 
 pub func rewind (tape: own Tape): Tape =>
   tape.playing := true
+  tape.guide.bend := 0
+  tape.guide.hold := 0.0
   tape.next := 0
   tape.credit := 0.0
   return tape
@@ -81,6 +84,14 @@ pub func rewind (tape: own Tape): Tape =>
 // Bound catch-up work after long stalls without dropping any commands.
 pub func due (tape: own Tape) -> (dt: F32): Tape =>
   let budget = min 0.20 (tape.credit + dt)
+  if tape.guide.active:
+    // The instructor supplies the next action on demand. Only the
+    // replay clock advances here, including on a slow-motion run.
+    let steps = F32.to_u32 (max 0.0 ((budget + 0.000001) / school.interval))
+    if tape.next == 0: steps := max 1 self
+    tape.next := self + steps
+    tape.credit := budget - U32.to_f32 steps * school.interval
+    return tape
   let last = min (tape.next + 16) tape.inputs.length
   for i in tape.next..last:
     if i < tape.inputs.length:

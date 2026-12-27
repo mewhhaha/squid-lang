@@ -1,5 +1,8 @@
+import type { PadSignal } from "./drive/thumb";
 import type { Reduced } from "./drive/distance";
 import { elements, lensRadii } from "./drive/elements";
+import ridgeVertex from "./drive/shaders/ridge.vert?raw";
+import ridgeFragment from "./drive/shaders/ridge.frag?raw";
 import streamVertex from "./drive/shaders/stream.vert?raw";
 import streamFragment from "./drive/shaders/stream.frag?raw";
 import impactVertex from "./drive/shaders/impact.vert?raw";
@@ -18,6 +21,8 @@ import {
   workTile,
   workView,
   roadNormal,
+  tyreFootprints,
+  FOOTPRINT_WORDS,
   glassView,
   paneArea,
   TREADS,
@@ -27,6 +32,7 @@ import {
   GAZE,
   PEDALS,
   SHOES,
+  FLAPS,
   DRIVER_WORDS,
   rememberDrivers,
   FRAMES_PER_CAR,
@@ -62,6 +68,8 @@ import pressureFragment from "./drive/shaders/pressure.frag?raw";
 import ripples from "./drive/shaders/ripples.frag?raw";
 import screen from "./drive/shaders/screen.vert?raw";
 import steering from "./drive/shaders/steering.glsl?raw";
+import scuttleVertex from "./drive/shaders/scuttle.vert?raw";
+import scuttleFragment from "./drive/shaders/scuttle.frag?raw";
 import cabinMesh from "./drive/shaders/cabin.vert?raw";
 import wetPane from "./drive/shaders/pane.glsl?raw";
 import cabinSurface from "./drive/shaders/cabin.frag?raw";
@@ -105,6 +113,8 @@ const PRESSURE = 17;
 const SHEETS = 18;
 const IMPACTS = 19;
 const STREAMS = 20;
+const RIDGES = 24;
+const SCUTTLE = 25;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -160,7 +170,7 @@ const MATERIALS = [
 // Every sampler has a place of its own, so textures are bound once.
 const UNITS = [
   "grain",
-  "soil",
+  "spatter",
   "clouds",
   "materials",
   "panorama",
@@ -404,14 +414,16 @@ class Painter {
   #block: WebGLBuffer;
   #blockData = new Float32Array(412);
   #models = new Float32Array();
-  #condition = new Float32Array(SHOES + 12);
+  #condition = new Float32Array(FLAPS + 24);
   #lastDrivers = new Float32Array(DRIVER_WORDS * 6);
+  #footprints = new Float32Array(FOOTPRINT_WORDS * 6);
   #roadUp = new Float32Array(6 * 6);
   #seat = 1;
   #limiter = 7600;
   #rpm = 0;
   #chassis = 0;
   #draws: Draw[] = [];
+  #scuttles = new Map<number, { start: number; count: number }>();
   #lenses = new Map<number, Float32Array>();
   #lightSize = new Float32Array(4 * 6);
   #empty: WebGLVertexArrayObject;
@@ -533,6 +545,7 @@ class Painter {
       ["film", 1],
       ["impacts", 1],
       ["streams", 1],
+      ["ridges", 1],
       ["pressure", 1],
       ["sheets", 1],
       ["skids", 0],
@@ -803,6 +816,10 @@ class Painter {
     );
   }
 
+  scuttle(body: Uint32Array): void {
+    this.#scuttles.set(body[0]!, { start: body[1]!, count: body[2]! });
+  }
+
   mesh(body: Uint32Array): void {
     const gl = this.#gl;
     const [name = 0, words = 0] = body;
@@ -893,7 +910,7 @@ class Painter {
     const [index = 0, width = 1, height = 1] = body;
     const names: (Unit | undefined)[] = [
       "grain",
-      "soil",
+      "spatter",
       "clouds",
       undefined,
       undefined,
@@ -938,6 +955,7 @@ class Painter {
       | "film"
       | "impacts"
       | "streams"
+      | "ridges"
       | "puffs"
       | "gravel"
       | "skids"
@@ -1053,7 +1071,9 @@ class Painter {
   condition(words: Uint32Array): void {
     this.#condition.set(new Float32Array(words.buffer, words.byteOffset, words.length));
     for (let car = 0; car < this.#models.length / POSE_STRIDE; car++) {
-      this.#roadUp.set(roadNormal(this.#models, car, this.#condition), car * 6);
+      const normal = roadNormal(this.#models, car, this.#condition);
+      this.#roadUp.set(normal, car * 6);
+      tyreFootprints(this.#footprints, this.#models, car, this.#condition, normal);
       this.#roadUp.set(roadNormal(this.#models, car, this.#condition, 1), car * 6 + 3);
     }
   }
@@ -1188,6 +1208,7 @@ class Painter {
         () => this.#program("gravel", gravelVertex, gravelFragment),
         () => this.#program("fall", fallVertex, fallFragment),
         () => this.#program("beams", beamVertex, beamFragment),
+        () => this.#program("scuttle", scuttleVertex, scuttleFragment),
         () => this.#program("light", screen, light),
       );
       this.#skySteps.reverse();
@@ -1548,6 +1569,7 @@ class Painter {
           gl.uniform4fv(program.at("gaze"), this.#condition, GAZE + 4 * car, 4);
           gl.uniform4fv(program.at("pedals"), this.#condition, PEDALS + 4 * car, 4);
           gl.uniform2fv(program.at("shoes"), this.#condition, SHOES + 2 * car, 2);
+          gl.uniform4fv(program.at("flaps"), this.#condition, FLAPS + 4 * car, 4);
           gl.uniform4fv(program.at("gears"), this.#condition, 24 + 4 * car, 4);
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
@@ -1621,6 +1643,44 @@ class Painter {
     this.#bind("instruments", target.textures[0] as WebGLTexture);
   }
 
+  // By the time the lens sees the dashboard, all six puddle views
+  // have been sampled. Reuse their colour and depth at half the atlas
+  // dimensions. The eye is focused on the road, well beyond the glass.
+  #scuttle(depth: number): void {
+    const gl = this.#gl;
+    const target = this.#reflections;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.frame);
+    gl.depthMask(true);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const id = 272 + this.#chassis;
+    const range = this.#scuttles.get(id);
+    const mesh = this.#meshes.get(id);
+    if (range && mesh) {
+      gl.viewport(0, 0, target.width / 2, target.height / 2);
+      gl.enable(gl.DEPTH_TEST);
+      const { program, at } = this.#program("scuttle", scuttleVertex, scuttleFragment);
+      gl.useProgram(program);
+      this.#sendModel(at("model"), 0, false);
+      const normal = this.#glassBasis;
+      gl.uniform4f(at("glass_plane"), normal[6]!, normal[7]!, normal[8]!, depth);
+      gl.uniform3fv(at("uphill"), this.#glassBasis, 3, 3);
+      gl.uniform3f(
+        at("outline"),
+        this.#glass[0]! * 0.001,
+        this.#glass[1]! * 0.001,
+        this.#glass[2]! * 0.001,
+      );
+      gl.uniform2fv(at("foot"), this.#condition, 72, 2);
+      gl.bindVertexArray(this.#array(mesh, NONE));
+      const bytes = mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4;
+      gl.drawElements(gl.TRIANGLES, range.count, mesh.indexType, range.start * bytes);
+      gl.disable(gl.DEPTH_TEST);
+    }
+    gl.depthMask(false);
+    this.#bind("sharp", target.textures[0] as WebGLTexture);
+    this.#bind("mist", target.textures[1] as WebGLTexture);
+  }
   #cabin(head: Float32Array, width: number, height: number): void {
     const gl = this.#gl;
     this.#drawDisplays();
@@ -1700,10 +1760,12 @@ class Painter {
       "backdrop",
       screen,
       `in vec2 uv; uniform mat3 face_turn; uniform samplerCube heaven;
+        uniform sampler2D clouds;
         layout(location = 0) out vec4 light;
         void main() {
           vec3 d = normalize(face_turn * vec3(uv * 2.0 - 1.0, 1.0));
-          light = vec4(under_clouds(textureLod(heaven, d, 1.0).rgb, d), 1.0);
+          vec3 sky = under_clouds(textureLod(heaven, d, 1.0).rgb, d);
+          light = vec4(stratus(sky, sky, d, 60000.0, clouds), 1.0);
         }`,
     );
     gl.useProgram(backdrop.program);
@@ -2018,6 +2080,8 @@ class Painter {
       this.#drawLoose("film", film, gl.TRIANGLE_STRIP, true);
       const streams = this.#program("streams", streamVertex, streamFragment);
       this.#drawLoose("streams", streams, gl.TRIANGLE_STRIP, true);
+      const ridges = this.#program("ridges", ridgeVertex, ridgeFragment);
+      this.#drawLoose("ridges", ridges, gl.TRIANGLE_STRIP, true);
       const impacts = this.#program("impacts", impactVertex, impactFragment);
       this.#drawLoose("impacts", impacts, gl.TRIANGLE_STRIP, true);
       const beads = this.#program("beads", beadVertex, beadFragment);
@@ -2044,6 +2108,7 @@ class Painter {
     const lighting = this.#pass(lit, "light", light);
     gl.uniform1i(lighting.at("volume"), unit("sharp"));
     gl.uniform4fv(lighting.at("light_size[0]"), this.#lightSize);
+    gl.uniform4fv(lighting.at("footprints[0]"), this.#footprints);
     gl.uniform1i(lighting.at("car_image"), unit("fresh"));
     gl.uniform1i(lighting.at("car_depth"), unit("mist"));
     gl.uniformMatrix4fv(lighting.at("road_views[0]"), false, this.#roadViews);
@@ -2150,12 +2215,9 @@ class Painter {
     }
     gl.disable(gl.BLEND);
 
-    this.#bind("bright", first(sharp));
-    this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
-    const { at } = this.#pass(null, "show", viewFragment);
-    gl.uniform4fv(at("driver"), head.subarray(28, 32));
+    let depth = 0;
     if (head[28] !== 0) {
-      const depth = glassView(
+      depth = glassView(
         head,
         this.#models,
         this.#condition,
@@ -2163,12 +2225,19 @@ class Painter {
         this.#glassMap,
         this.#glassBasis,
       );
+      this.#scuttle(depth);
+    }
+    this.#bind("bright", first(sharp));
+    this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
+    const { at } = this.#pass(null, "show", viewFragment);
+    gl.uniform4fv(at("driver"), head.subarray(28, 32));
+    if (head[28] !== 0) {
       gl.uniform1f(at("to_glass"), depth);
       gl.uniformMatrix3fv(at("panel_basis"), false, this.#glassBasis);
       gl.uniformMatrix3fv(at("panel_view"), false, this.#glassMap);
       gl.uniform3fv(at("outline"), this.#glass);
     }
-    gl.uniform2f(at("out_size"), screenWidth, screenHeight);
+    gl.uniform1i(at("pad_depth"), unit("mist"));
     gl.uniform1f(at("shade"), 1);
     this.#cover();
 
@@ -2233,7 +2302,10 @@ export const startDrive: Start = async (
     "school",
     "review",
     "summary",
+    "example",
+    "slow",
   ] as const;
+  const contacts = new Map<number, PadSignal>();
   let panel = -1;
   let arrivals = -1;
   let drill = 0;
@@ -2255,6 +2327,7 @@ export const startDrive: Start = async (
       const length = reply[at + 1] ?? 0;
       const body = reply.subarray(at + 2, at + 2 + length);
       if (kind === MESH) painter.mesh(body);
+      else if (kind === SCUTTLE) painter.scuttle(body);
       else if (kind === PICTURE) painter.picture(body);
       else if (kind === HERD) painter.herd(body);
       else if (kind === DRAWS) painter.draws(body);
@@ -2270,6 +2343,7 @@ export const startDrive: Start = async (
       else if (kind === DROPS) painter.rain(body);
       else if (kind === PRESSURE) painter.pressure(body);
       else if (kind === SHEETS) painter.loose("sheets", body);
+      else if (kind === RIDGES) painter.loose("ridges", body);
       else if (kind === STREAMS) painter.loose("streams", body);
       else if (kind === IMPACTS) painter.loose("impacts", body);
       else if (kind === FILM) painter.loose("film", body);
@@ -2305,6 +2379,7 @@ export const startDrive: Start = async (
         ) {
           arrivals = count;
           panel = cues[13] ?? 0;
+          if (panel !== 1) contacts.clear();
           drill = cues[36] ?? 0;
           selection = cues[10] ?? 0;
           manual = cues[16] === 1;
@@ -2395,6 +2470,7 @@ export const startDrive: Start = async (
   on("blur", () => {
     focused = false;
     holding.clear();
+    contacts.clear();
     tapped = 0;
     touchX = touchY = 0;
     if (running) onRest?.((resting = true));
@@ -2411,12 +2487,22 @@ export const startDrive: Start = async (
   canvas.addEventListener(
     "pad",
     (event) => {
-      const { button, held } = (event as CustomEvent<{ button: number; held: boolean }>).detail;
-      speaker.wake(guest.module);
-      if (held) {
+      const contact = (event as CustomEvent<PadSignal>).detail;
+      const { button, held, pointer, axis } = contact;
+      if (!held) {
+        contacts.delete(pointer);
+      } else if (axis !== undefined) {
+        // Captured pointer motion must not repeat a tap, resume a
+        // paused race or revive a contact released on a menu change.
+        if (contacts.has(pointer)) {
+          tapped &= ~button;
+          contacts.set(pointer, contact);
+        }
+      } else {
+        speaker.wake(guest.module);
         tapped |= button;
-        if (panel === 1 && button < 32) holding.set(`pad${button}`, button);
-      } else holding.delete(`pad${button}`);
+        if (panel === 1 && button < 32) contacts.set(pointer, contact);
+      }
     },
     { signal },
   );
@@ -2517,9 +2603,21 @@ export const startDrive: Start = async (
 
   function step(seconds: number): void {
     if (!layout()) return;
-    const { steer, gas, brake } = controller();
+    const pad = controller();
+    let gas = pad.gas,
+      brake = pad.brake,
+      thumb = 0;
     let held = tapped;
     for (const key of holding.values()) held |= key;
+    for (const { button, axis } of contacts.values()) {
+      if (axis === undefined) held |= button;
+      else if (button <= 2) thumb += axis;
+      else {
+        // Brake is left of Gas. A thumb can coast in the gap.
+        brake = Math.max(brake, axis);
+        gas = Math.max(gas, -axis);
+      }
+    }
     const input = new Float32Array([
       seconds,
       held,
@@ -2527,13 +2625,14 @@ export const startDrive: Start = async (
       canvas.width,
       canvas.height,
       speaker.wanted,
-      steer,
+      pad.steer,
       gas,
       brake,
       painter.economy ? 1 : 0,
       touchX * canvas.width,
       touchY * canvas.height,
       speaker.clocked ? 1 : 0,
+      thumb,
     ]);
     touchX = touchY = 0;
     tapped = 0;

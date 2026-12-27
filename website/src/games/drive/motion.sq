@@ -15,9 +15,10 @@ const gravity: F32 = 9.81
 const wheel_inertia: F32 = 0.94
 
 // Deformation in metres, then the proportion of clay and water retained
-// by this tyre. Neither changes the effective rolling radius in the gears.
-pub type Rubber is data = $Rubber { dent: F32, shear: F32, clay: F32, film: F32 }
-pub const new_tread: Rubber = $Rubber { dent: 0.0, shear: 0.0, clay: 0.0, film: 0.0 }
+// by this tyre, then the deflection and angular velocity of the rubber
+// flap behind it. These have no effect on the rolling radius in the gears.
+pub type Rubber is data = $Rubber { dent: F32, shear: F32, clay: F32, film: F32, bend: F32, rate: F32 }
+pub const new_tread: Rubber = $Rubber { dent: 0.0, shear: 0.0, clay: 0.0, film: 0.0, bend: 0.0, rate: 0.0 }
 
 pub type Wheel is data = $Wheel {
   rubber: Rubber,
@@ -114,6 +115,31 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
   }
 
 pub func Car.speed (self: Car): F32 => sqrt (self.vx * self.vx + self.vz * self.vz)
+
+// Reduce the stick's reach at speed. The instructor must work with
+// the same steering range and the same catch as a player on a pad.
+pub func corner (car: Car): F32 => car.chassis.wheelbase * 11.5 / max 55.0 (car.speed * car.speed)
+pub func travel (angle: F32): F32 => min 0.52 (angle + 0.105)
+
+pub func request (car: Car) -> (key: F32) -> (axis: F32) -> (assisted: Bool): F32 =>
+  let speed = car.speed
+  let angle = corner car
+  let most = travel angle
+  let stick = axis * most
+  // The first part of a tap stays gentle. A held key needs a
+  // little more travel to reach peak tyre slip on a fast bend.
+  let extra = 0.028 * smoothstep 0.45 0.96 (abs key)
+  let manual = key * min 0.52 (angle + 0.07 + extra)
+  let request = clamp (-most) most (manual + stick)
+  let (sy, cy) = sin_cos car.yaw
+  let slide = if speed > 6.0 then (car.vx * cy - car.vz * sy) / speed else 0.0
+  // With the aids off, the player catches a slide. Give the stick
+  // enough travel for opposite lock and keep keys speed-sensitive.
+  // A held opposite key must be able to reach racing lock. This
+  // expands available travel only in the player's chosen direction.
+  let room = if car.chassis.cup and key * slide > 0.0 then 1.12 * max 0.0 (abs slide - 0.09) else 0.0
+  return if assisted then clamp (-0.56) 0.56 (request + clamp (-0.35) 0.35 (slide * 0.75) - car.yawing * 0.02)
+    else clamp (-0.52) 0.52 (manual + room * key + axis * 0.52)
 
 // Positive when the car points to the left of its direction of travel.
 pub func angle (car: Car): F32 =>
@@ -352,6 +378,27 @@ pub func flex (push: Shove) -> (section: F32) -> (dt: F32): Wheel =>
   w.rubber.shear := lerp self shear response
   return w
 
+// The strip behind the wheel is a short rubber cantilever. Track the
+// tangent angle at its lower edge relative to the moulded curve. A
+// 215 x 145 mm flap sees reduced air speed in the tyre's wake. Dynamic
+// pressure times its area and half its length gives the bending moment.
+// The impulse of spray depends on tread speed and only acts in contact.
+pub func deflect (w: own Wheel) -> (ahead: F32) -> (radius: F32) -> (acceleration: F32) -> (dt: F32): Wheel =>
+  let bend = w.rubber.bend
+  let speed = max 0.0 (w.spin * radius)
+  let spray = 0.045 + 0.47 * w.water + 0.19 * w.turf + 0.08 * min 1.0 w.slip
+  let stream = smoothstep 0.0 860.0 w.load * speed * speed * 0.00072 * spray
+  let wind = 0.00054 * ahead * abs ahead
+  let travel = clamp 0.0 1.1 ((w.press - 0.055) * 28.0)
+  let brush = max 0.0 (travel - max 0.0 bend) * 2.8
+  let torque = (stream + wind) / (1.0 + 0.77 * bend * bend) + 0.009 * acceleration + brush
+  // Effective inertia 0.00054 kg m², spring 0.91 Nm/rad. The damper
+  // works on the new velocity so a road strike cannot sustain flutter.
+  let rate = (w.rubber.rate + dt * (torque - 0.91 * bend) / 0.00054) / (1.0 + dt * 25.0)
+  let angle = bend + dt * rate
+  w.rubber.bend := clamp (-0.16) 1.21 angle
+  w.rubber.rate := if w.rubber.bend == angle then rate else 0.0
+  return w
 // Mud packs into grooves on the soft shoulder. Crossing standing water
 // washes them out. Water persists between puddles and drains faster at
 // high wheel speed. No contact means no more pickup from the surface.
@@ -485,10 +532,10 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   car.yawing := yawing
   car.pitching := pitching
   car.leaning := leaning
-  car.a := flex fa setup.tyre dt
-  car.b := flex fb setup.tyre dt
-  car.c := flex fc setup.tyre dt
-  car.d := flex fd setup.tyre dt
+  car.a := deflect (flex fa setup.tyre dt) (u - car.yawing * track) radius al dt
+  car.b := deflect (flex fb setup.tyre dt) (u + car.yawing * track) radius al dt
+  car.c := deflect (flex fc setup.tyre dt) (u - car.yawing * back) radius al dt
+  car.d := deflect (flex fd setup.tyre dt) (u + car.yawing * back) radius al dt
   car.revs := revs
   car.throttle := gas
   car.push_long := self + (al - self) * dt * 9.0

@@ -97,12 +97,17 @@ export const games: GameInfo[] = [
     keys: [
       ["← → or 1–6", "choose a car"],
       ["F in the garage", "practise a drift, a transition or the hairpin from a rolling start"],
+      ["V in Drift School", "watch a gold run. Space changes speed and Enter starts your attempt"],
       ["B in the garage", "switch between Drift Cup and Factory"],
       [
         "← → in replay",
         "jump between passes, drift entries and lap endings, or tap a green flag to review a drift",
       ],
       ["Arrows or WASD", "steer, throttle and brake"],
+      [
+        "Touch",
+        "tap or slide between arrows to steer. Slide between Brake and Gas to adjust the pedals",
+      ],
       ["Enter or Space", "start the race"],
       ["Space", "handbrake"],
       ["Q / E", "take control and shift down / up"],

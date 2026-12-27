@@ -9,6 +9,7 @@
 import { Eq } from "std/equality"
 import { Vec3 } from "std/vector"
 import { at, chance, fade, vec, word } from "./bits"
+import * as acoustics from "./acoustics"
 import * as bank from "./bank"
 import * as body from "./body"
 import * as broadcast from "./broadcast"
@@ -20,6 +21,7 @@ import * as school from "./school"
 import * as driver from "./driver"
 import * as cluster from "./cluster"
 import * as helmet from "./helmet"
+import * as grove from "./grove"
 import * as hud from "./hud"
 import * as fleet from "./fleet"
 import * as mirrors from "./mirrors"
@@ -62,9 +64,11 @@ const the_sheets: U32 = 18   // water thrown sideways by the tread
 const the_impacts: U32 = 19  // spreading rims of raindrops and wheel spray
 const the_streams: U32 = 20  // rivulets left by mobile beads
 const the_work_lights: U32 = 21
+const the_ridges: U32 = 24   // water on both leading edges
+const the_dash: U32 = 25     // shell mesh and range reflected by the windscreen
 const the_gravel: U32 = 23   // size, material and two tumbling poses
 const the_times: U32 = 22    // finish sheet for accessible standings
-const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, axle dimensions
+const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, up/half width
 
 // Programs, and the passes something is drawn in.
 const solid: U32 = 0
@@ -137,6 +141,7 @@ type State is data = $State {
   road: circuit.Circuit,
   hills: land.Land,
   firs: #[F32],
+  tree_bounds: #[grove.Stand], timber: #[F32],
   // How many trees each square of land has, and how many come before them.
   flock: #[U32],
   cars: #[motion.Car],
@@ -181,7 +186,7 @@ func begin (seed: U32): State =>
     loaded: 0,
     road,
     hills: $land.Land { heights: #[], shade: #[], far: #[] },
-    firs: #[], flock: #[], cars: #[], poses: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
+    firs: #[], tree_bounds: #[], timber: #[], flock: #[], cars: #[], poses: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
     skid_next: 0, skids_moved: false,
     sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (),
     trial: school.off, medals: Array.create (fleet.count * school.count) school.blank,
@@ -236,12 +241,6 @@ func send_herd (out: own #[U32]) -> (name: U32) -> (stand: #[F32]): #[U32] =>
 
 const steps_to_load: U32 = 36
 
-// Trees are counted by squares of 160 metres, so that whole woods can be left out.
-func wood_of (x: F32) -> (z: F32): U32 =>
-  let i = F32.to_u32 (clamp 0.0 7.0 ((x + 640.0) / 160.0))
-  let j = F32.to_u32 (clamp 0.0 7.0 ((z + 640.0) / 160.0))
-  return j * 8 + i
-
 func load (state: own State): (State, #[U32]) =>
   let out: #[U32] = #[]
   let n = state.loaded
@@ -253,7 +252,7 @@ func load (state: own State): (State, #[U32]) =>
   else if n == 2:
     out := send_picture self 0 (pictures.tarmac ())
   else if n == 3:
-    out := send_picture self 1 (pictures.soil ())
+    out := send_picture self 1 (pictures.spatter ())
   else if n == 4:
     out := send_picture self 2 (pictures.soft ())
     let ink = pictures.letters ()
@@ -274,7 +273,9 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self (tuft + 5) (land.chip ())
     for i in 0..fleet.count:
       let type_of_car = fleet.spec i
-      out := send_shape self (shell + i) (body.car type_of_car)
+      let (built, start, count) = body.car type_of_car
+      out := send_shape self (shell + i) built
+      out := parcel self the_dash #[shell + i, start, count]
       out := send_shape self (wheel_mesh + i) (wheels.wheel type_of_car)
       out := send_shape self (small_rim + i) (wheels.rolling type_of_car)
       out := send_shape self (glass + i) (body.windows type_of_car)
@@ -302,16 +303,11 @@ func load (state: own State): (State, #[U32]) =>
       out := send_shape self (571 + i) (mirrors.cabin i)
   else if n == 7:
     state.firs := land.trees state.road state.hills
-    for wood in 0u32..64u32:
-      let here: #[F32] = #[]
-      for i in 0..state.firs.length / 4:
-        let x = at state.firs (i * 4)
-        let z = at state.firs (i * 4 + 2)
-        if wood_of x z == wood:
-          here := self.push x
-          here := self.push (at state.firs (i * 4 + 1))
-          here := self.push z
-          here := self.push (at state.firs (i * 4 + 3))
+    state.tree_bounds := grove.group state.firs
+    state.timber := acoustics.timber state.firs
+    let tiles = grove.divide state.firs
+    for wood in 0..tiles.length:
+      let here = tiles[wood]
       state.flock := self.push (here.length / 4)
       if here.length > 0:
         out := send_herd self (woods + wood) here
@@ -356,6 +352,8 @@ func line_up (state: own State): State =>
     if solo:
       let course = school.course state.trial.id
       car := if state.mode == $School then motion.put state.road course.from course.side 1.0 setup else school.rolling state.road course setup
+    if state.tape.guide.active:
+      car.nerve := school.pace id state.trial.id
     car.wiper := U32.to_f32 n * 0.419
     cars := self.push car
   state.cars := cars
@@ -679,7 +677,7 @@ func skid_words (skids: #[Skid]) -> (next: U32): #[U32] =>
 
 // --- The race ---
 
-type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, clocked: Bool, steer: F32, gas: F32, brake: F32, economy: Bool, touch_x: F32, touch_y: F32 }
+type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, clocked: Bool, steer: F32, gas: F32, brake: F32, thumb: F32, economy: Bool, touch_x: F32, touch_y: F32 }
 
 const key_left: U32 = 1
 const key_right: U32 = 2
@@ -702,34 +700,18 @@ const key_class: U32 = 4194304
 const key_school: U32 = 8388608
 const lights_out: F32 = 4.2
 
-// Keys and touch buttons are on/off. A tap should allow a small
-// correction before the rack reaches its limit. Release or reverse
-// a little faster. Controller sticks already supply continuous travel.
+// A thumb sliding between arrows requests a fraction of the same
+// travel as a held key. Use one rack filter across the middle so
+// countersteering has no jump. Sticks have their own continuous input.
 func key_turn (told: Told) -> (previous: F32): F32 =>
-  let key = (if (told.held & key_left) != 0 then 1.0 else 0.0) - (if (told.held & key_right) != 0 then 1.0 else 0.0)
+  let buttons = (if (told.held & key_left) != 0 then 1.0 else 0.0) - (if (told.held & key_right) != 0 then 1.0 else 0.0)
+  let key = clamp (-1.0) 1.0 (buttons + told.thumb)
   let rate = if key * previous > 0.0 then 14.0 else 16.0
   let next = lerp key previous (fade rate told.dt)
   return if abs next < 0.001 then 0.0 else next
 
 func hands_of (told: Told) -> (key: F32) -> (car: motion.Car) -> (manual_gears: Bool) -> (assisted: Bool): motion.Hands =>
-  let speed = car.speed
-  let angle = car.chassis.wheelbase * 11.5 / max 55.0 (speed * speed)
-  let stick = told.steer * min 0.52 (angle + 0.105)
-  // The first part of a tap stays gentle. A held key needs a
-  // little more travel to reach peak tyre slip on a fast bend.
-  let extra = 0.028 * smoothstep 0.45 0.96 (abs key)
-  let manual = key * min 0.52 (angle + 0.07 + extra)
-  let most = min 0.52 (angle + 0.105)
-  let request = clamp (-most) most (manual + stick)
-  let (sy, cy) = sin_cos car.yaw
-  let slide = if speed > 6.0 then (car.vx * cy - car.vz * sy) / speed else 0.0
-  // With the aids off, the player catches a slide. Give the stick
-  // enough travel for opposite lock and keep keys speed-sensitive.
-  // A held opposite key must be able to reach racing lock. This
-  // expands available travel only in the player's chosen direction.
-  let room = if car.chassis.cup and key * slide > 0.0 then 1.12 * max 0.0 (abs slide - 0.09) else 0.0
-  let steer = if assisted then clamp (-0.56) 0.56 (request + clamp (-0.35) 0.35 (slide * 0.75) - car.yawing * 0.02)
-    else clamp (-0.52) 0.52 (manual + room * key + told.steer * 0.52)
+  let steer = motion.request car key told.steer assisted
   let tap = told.pressed & (key_downshift | key_upshift)
   let change = if not manual_gears then $motion.Automatic else if tap == key_upshift then $motion.Raise else if tap == key_downshift then $motion.Lower else $motion.Hold
   return $motion.Hands {
@@ -868,7 +850,7 @@ func race (state: own State) -> (told: Told): State =>
     if picked == 9:
       commands := self | key_assists
     state.tape := replay.record self ($replay.Input {
-      dt, held: told.held, pressed: commands, steer: told.steer, gas: told.gas, brake: told.brake,
+      dt, held: told.held, pressed: commands, steer: told.steer, gas: told.gas, brake: told.brake, thumb: told.thumb,
     })
   // Positive clip numbers are one-frame events for the intercom.
   let was = state.since
@@ -951,9 +933,9 @@ func race (state: own State) -> (told: Told): State =>
     if solo:
       // Replaying is observational. Keep the driver's report and best
       // run intact even if the viewer seeks or leaves mid-corner.
-      if not state.tape.playing and cars.length > 0:
+      if (not state.tape.playing or state.tape.guide.active) and cars.length > 0:
         state.trial := school.update self state.cars[0] cars[0]
-        if crossed:
+        if crossed and not state.tape.playing:
           let best = drill_best state
           state.trial := school.finish self cars[0].run.bank state.watch.last best
           let slot = school.index state.trial.id state.choice
@@ -1074,6 +1056,8 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     return hud.results (replay.ready state.tape) state.result (F64.to_f32 state.watch.line) state.best car state.board state.standings w h
   if state.tape.playing:
     if state.overlay:
+      if state.tape.guide.active:
+        return hud.example state.trial car (gear_letter car) (state.camera == 1) state.tape.guide.slow w h s
       out := hud.playback state.tape.marks state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (if state.trial.id > 0 then 0 else place_of state.cars) car (gear_letter car) w h s
       if car.chassis.cup and state.mode == $Racing:
         out := hud.slide self car false true w s
@@ -1198,7 +1182,9 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
       // Projected size in a 720-line view. A long lens on a trackside
       // camera keeps the close detail for longer than a wide chase view.
       let radius = 360.0 * car.chassis.radius / max 0.01 (far * view.high)
-      let close = radius >= (if economy then 23.0 else 14.0)
+      // Retain the player's hub and brakes through the speed-dependent
+      // chase pullback. Only rivals switch earlier on smaller devices.
+      let close = radius >= (if economy and i > 0 then 23.0 else 14.0)
       let rim = if close then wheel_mesh else small_rim
       for n in 0u32..4u32:
         out := draw self solid (rim + car.chassis.id) no_herd (first + 1 + n) shows 0 0 0.0
@@ -1274,7 +1260,7 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
 // Send just the crowns in the view and those that could cast a
 // shadow in the innermost 11 m sun cascade. A tree behind the camera
 // may shade the road, and a tree in front can miss it entirely.
-func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy: Bool): #[U32] =>
+func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (bounds: #[grove.Stand]) -> (view: View) -> (economy: Bool): #[U32] =>
   let visible: #[F32] = #[]
   let knots: #[F32] = #[]
   let casts: #[F32] = #[]
@@ -1285,38 +1271,40 @@ func close_trees (out: own #[U32]) -> (firs: #[F32]) -> (view: View) -> (economy
   let across = (vec land.sun_z 0.0 (0.0 - land.sun_x)).normalized
   let above = (vec land.sun_x land.sun_y land.sun_z).cross across
   let centre = view.place - view.back * (11.0 * 0.78)
-  for i in 0..firs.length / 4:
-    let dx = at firs (i * 4) - view.place.x
-    let dz = at firs (i * 4 + 2) - view.place.z
-    // A tall fir uphill can block the sun long before its trunk
-    // enters the close group. Keep just a strip facing the sun.
-    let distance2 = dx * dx + dz * dz
-    let close = distance2 < 1296.0
-    if close or (distance2 < 25600.0 and abs (dx * across.x + dz * across.z) < 30.0 and dx * land.sun_x + dz * land.sun_z > 0.0):
-      let foot = vec (at firs (i * 4)) (at firs (i * 4 + 1)) (at firs (i * 4 + 2))
-      let word = at firs (i * 4 + 3)
-      let h = floor (abs word) / 16.0
-      let broad = word < 0.0
-      let detail = not broad and h >= 4.0 and distance2 < (if economy then 121.0 else 289.0)
-      let r = h * (if broad then 0.51 else 0.31)
-      let ball = foot + up_by (h * 0.48)
-      if close and (not economy or distance2 < 289.0) and sees view ball (h * (if broad then 0.72 else 0.59)):
-        if broad:
-          cherries := self.extend #[foot.x, foot.y, foot.z, word]
-        else:
-          visible := self.extend #[foot.x, foot.y, foot.z, word]
-          if detail:
-            knots := self.extend #[foot.x, foot.y, foot.z, word]
-      let offset = ball - centre
-      if abs (across.dot offset) < 11.1 + r and abs (above.dot offset) < 11.1 + h * 0.56:
-        if close and broad and not economy:
-          leaves := self.extend #[foot.x, foot.y, foot.z, word]
-        else if close:
-          shade := self.extend #[foot.x, foot.y, foot.z, word]
-          if detail and not economy:
-            casts := self.extend #[foot.x, foot.y, foot.z, word]
-        else:
-          high := self.extend #[foot.x, foot.y, foot.z, word]
+  for box in bounds:
+    if grove.nearby box view.place across:
+      for i in box.start..box.end:
+        let dx = at firs (i * 4) - view.place.x
+        let dz = at firs (i * 4 + 2) - view.place.z
+        // A tall fir uphill can block the sun long before its trunk
+        // enters the close group. Keep just a strip facing the sun.
+        let distance2 = dx * dx + dz * dz
+        let close = distance2 < grove.close * grove.close
+        if close or (distance2 < grove.reach * grove.reach and abs (dx * across.x + dz * across.z) < grove.strip and dx * land.sun_x + dz * land.sun_z > 0.0):
+          let foot = vec (at firs (i * 4)) (at firs (i * 4 + 1)) (at firs (i * 4 + 2))
+          let word = at firs (i * 4 + 3)
+          let h = floor (abs word) / 16.0
+          let broad = word < 0.0
+          let detail = not broad and h >= 4.0 and distance2 < (if economy then 121.0 else 289.0)
+          let r = h * (if broad then 0.51 else 0.31)
+          let ball = foot + up_by (h * 0.48)
+          if close and (not economy or distance2 < 289.0) and sees view ball (h * (if broad then 0.72 else 0.59)):
+            if broad:
+              cherries := self.extend #[foot.x, foot.y, foot.z, word]
+            else:
+              visible := self.extend #[foot.x, foot.y, foot.z, word]
+              if detail:
+                knots := self.extend #[foot.x, foot.y, foot.z, word]
+          let offset = ball - centre
+          if abs (across.dot offset) < 11.1 + r and abs (above.dot offset) < 11.1 + h * 0.56:
+            if close and broad and not economy:
+              leaves := self.extend #[foot.x, foot.y, foot.z, word]
+            else if close:
+              shade := self.extend #[foot.x, foot.y, foot.z, word]
+              if detail and not economy:
+                casts := self.extend #[foot.x, foot.y, foot.z, word]
+            else:
+              high := self.extend #[foot.x, foot.y, foot.z, word]
   out := send_herd self stubs knots
   out := send_herd self stub_shade casts
   out := send_herd self near_cherries cherries
@@ -1349,6 +1337,8 @@ func rewind (state: own State): State =>
   let camera = if state.tape.playing then state.camera else 3u32
   let overlay = if state.tape.playing then state.overlay else true
   state.tape := replay.rewind self
+  if state.tape.guide.active:
+    state.trial := school.ready state.trial.id
   state.mode := if state.trial.id > 0 then $Racing else $Lights
   state := line_up self
   state.time := state.tape.start.time
@@ -1361,6 +1351,23 @@ func rewind (state: own State): State =>
   state.spot_from := -1000.0
   state.shot := 1
   state.eye.cut := true
+  return state
+
+// Reuse the replay clock and the normal controller input path. Keep
+// the player's transmission, assists and racing camera for their turn.
+func illustrate (state: own State): State =>
+  let tape = replay.empty ()
+  tape.guide.active := true
+  tape.start.time := state.time
+  tape.start.frame := state.frame
+  tape.finish.time := state.time
+  tape.finish.manual := state.manual
+  tape.finish.assisted := state.assisted
+  tape.finish.camera := state.camera
+  tape.finish.overlay := state.overlay
+  state.tape := tape
+  state := rewind self
+  state.camera := 0
   return state
 
 // Seek at a step boundary. Keep the viewer's camera, overlay and audio
@@ -1407,6 +1414,17 @@ func leave_replay (state: own State): State =>
   state.assisted := state.tape.finish.assisted
   state.camera := state.tape.finish.camera
   state.overlay := state.tape.finish.overlay
+  if state.tape.guide.active:
+    state.trial := school.ready state.trial.id
+    state.mode := $School
+    state.frame := state.tape.start.frame
+    state.tape.guide := school.idle
+    state := line_up self
+    state.poses := poses state.cars
+    state.spot_from := -1000.0
+    state.shot := 1
+    state.eye.cut := true
+    return state
   state.watch := @copy state.tape.finish.watch
   state.result := state.tape.finish.place
   state.best := state.tape.finish.best
@@ -1536,7 +1554,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       sub.pressed := self | (first_car << (picked - 1))
     else if picked == 4:
       sub.pressed := self | key_start
-    else if picked == 5 and state.mode == $Home and replay.ready state.tape:
+    else if picked == 5 and (state.mode == $School or replay.ready state.tape):
       tap := self | key_demo
     else if picked == 6:
       sub.pressed := self | key_garage
@@ -1551,17 +1569,25 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     if picked == 3 or (tap & key_eye) != 0:
       state.standings := not self
       sub.pressed := self & (0xffffffff - key_eye)
+  if state.tape.guide.active and state.overlay:
+    let button = hud.example_pick told.wide told.high told.touch_x told.touch_y
+    if button == 1: tap := self | key_demo
+    if button == 2: tap := self | key_hand
+    if button == 3: tap := self | key_start
   let jumped = false
   let leaving = state.tape.playing and (tap & (key_garage | key_start | key_demo)) != 0
   if leaving:
+    let play = state.tape.guide.active and (tap & key_start) != 0 and (tap & key_garage) == 0
     state := leave_replay self
-    sub.pressed := tap & key_garage
+    sub.pressed := if play then key_start else tap & key_garage
     sub.held := 0
   else if state.tape.playing:
     let (pick,lower) = if state.overlay then hud.playback_pick told.wide told.high told.touch_x told.touch_y else (-1.0,false)
     if (tap & key_reset) != 0:
       state := rewind self
       jumped := true
+    else if state.tape.guide.active:
+      if (tap & key_hand) != 0: state.tape.guide.slow := not self
     else if state.tape.points.length > 0:
       if pick >= 0.0:
         let end = F64.to_f32 state.tape.finish.watch.line
@@ -1574,6 +1600,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
         let at = replay.jump state.tape position ((tap & key_right) != 0)
         state := seek self at
         jumped := true
+  else if state.mode == $School and (tap & key_demo) != 0 and (tap & (key_garage | key_start)) == 0:
+    state := illustrate self
   else if state.mode == $Home and (tap & key_demo) != 0 and replay.ready state.tape:
     state := rewind self
   let playing = state.tape.playing
@@ -1581,7 +1609,8 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   let count = if told.dt > 0.10 then 3u32 else if told.dt > 0.05 then 2u32 else 1u32
   if playing:
     state := camera_controls self told
-    state.tape := replay.due self told.dt
+    let elapsed = if state.tape.guide.slow then told.dt*0.5 else told.dt
+    state.tape := replay.due self elapsed
     count := state.tape.next - first
   else:
     sub.dt := self / U32.to_f32 count
@@ -1602,12 +1631,24 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     state.eye.cut := false
   for i in 0..count:
     let k = first + i
-    if playing and k < state.tape.inputs.length:
+    if state.tape.guide.active and state.cars.length > 0:
+      (state.tape.guide, let steer, let gas, let brake, let hand) := school.teach self state.road state.trial.id state.cars[0]
+      sub.dt := school.interval
+      sub.held := if hand then key_hand else 0
+      sub.pressed := 0
+      sub.steer := steer
+      sub.thumb := 0.0
+      sub.gas := gas
+      sub.brake := brake
+      sub.touch_x := 0.0
+      sub.touch_y := 0.0
+    else if playing and k < state.tape.inputs.length:
       let step = state.tape.inputs[k]
       sub.dt := step.dt
       sub.held := step.held
       sub.pressed := step.pressed
       sub.steer := step.steer
+      sub.thumb := step.thumb
       sub.gas := step.gas
       sub.brake := step.brake
       sub.touch_x := 0.0
@@ -1625,8 +1666,15 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     cut := self or state.eye.cut
     moved := self or state.skids_moved
     state.eye.cut := false
-  if playing and state.tape.next == state.tape.inputs.length:
+    if state.tape.guide.active and state.mode == $Home: break
+  let example_done = state.tape.guide.active and state.mode == $Home
+  if playing and (example_done or (not state.tape.guide.active and state.tape.next == state.tape.inputs.length)):
     state := leave_replay self
+    if example_done:
+      moved := true
+      state := frame_camera self told
+      state.eye.cut := false
+      clip := 0
     cut := true
   state.clip := clip
   if state.mode == $Home and state.trial.id == 0 and not (timing.complete state.board):
@@ -1685,7 +1733,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     let brake = if stopping state.cars[i] state.mode then 1.0 else 0.0
     lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), brake]
   // Keep empty slots outside the local light volume and give their
-  // matrices a valid forward axis even though no beam is drawn.
+  // matrices valid axes even though no beam is drawn.
   for i in size..fleet.count:
     lamps := self.extend #[0.0, -8192.0, 0.0, 0.0]
   for i in 0..state.cars.length:
@@ -1696,12 +1744,13 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for car in state.cars:
     lamps := self.extend (body.lamps car.chassis (stopping car state.mode))
   lamps := complete_row self size 4
-  for car in state.cars:
-    let chassis = car.chassis
-    lamps := self.extend #[chassis.wheelbase * 0.5, chassis.track, chassis.rear, chassis.tyre]
-  lamps := complete_row self size 4
+  for i in 0..size:
+    let k = i * frames_per_car * 12 + 3
+    lamps := self.extend #[at state.poses k, at state.poses (k + 1), at state.poses (k + 2), state.cars[i].chassis.width * 0.5]
+  for i in size..fleet.count:
+    lamps := self.extend #[0.0, 1.0, 0.0, 0.0]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 564
+  let condition: #[F32] = Array.with_capacity 588
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   condition := complete_row self size 4
@@ -1768,8 +1817,11 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for car in state.cars:
     condition := self.extend #[car.feet.clutch, smoothstep 0.0 1.0 car.feet.across]
   condition := complete_row self size 2
+  for car in state.cars:
+    condition := self.extend #[car.a.rubber.bend, car.b.rubber.bend, car.c.rubber.bend, car.d.rubber.bend]
+  condition := complete_row self size 4
   out := parcel self the_condition (numbers condition)
-  out := close_trees self state.firs view told.economy
+  out := close_trees self state.firs state.tree_bounds view told.economy
   out := parcel self the_draws (draws state view told.economy)
   let grain = if told.economy then 2.15 else 1.20
   let reach = told.high / max 0.1 (2.0 * view.high * grain)
@@ -1791,7 +1843,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   let sill = body_origin me axes + axes.up * low.y + axes.ahead * low.z
   let normal = axes.ahead * (high.y - low.y) + axes.up * (low.z - high.z)
   if in_cabin or (not told.economy and far < 11.6 and (view.place - sill).dot normal > 0.0):
-    out := parcel self the_water (numbers (rain.patches state.screen (rain.dimensions low high)))
+    let pane = rain.dimensions low high
+    out := parcel self the_water (numbers (rain.patches state.screen pane))
+    out := parcel self the_ridges (numbers (rain.ridges state.screen pane))
     out := parcel self the_film (numbers (rain.streaks state.screen))
     out := parcel self the_streams (numbers (rain.streams state.screen))
     out := parcel self the_impacts (numbers (rain.impacts state.screen))
@@ -1834,12 +1888,13 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       for row in timing.rows state.board:
         sheet := self.extend #[U32.to_f32 row.id, U32.to_f32 row.road, row.time, U32.to_f32 row.slides, row.credit, row.final]
     out := parcel self the_times (numbers sheet)
-  out := parcel self the_cues (numbers #[
+  let cues = #[
     U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (me.wiper / rain.period),
     if state.radio then U32.to_f32 state.clip else -1.0,
     U32.to_f32 me.chassis.id, me.chassis.limit, fleet.seat me.chassis.id,
     // The host can offer thumb controls that fit this part of the race.
-    if state.tape.playing then 4.0 else if state.mode == $Garage then 0.0 else if state.mode == $Title then 2.0
+    if state.tape.guide.active then (if state.tape.guide.slow then 10.0 else 9.0)
+    else if state.tape.playing then 4.0 else if state.mode == $Garage then 0.0 else if state.mode == $Title then 2.0
       else if state.mode == $School then 6.0
       else if state.mode == $Home and state.trial.id > 0 then (if replay.ready state.tape then 7.0 else 8.0)
       else if state.mode == $Home then (if replay.ready state.tape then 3.0 else 5.0) else 1.0,
@@ -1856,7 +1911,10 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     U32.to_f32 state.trial.id, U32.to_f32 state.trial.caught, U32.to_f32 state.trial.mark.grade,
     U32.to_f32 best.grade, best.credit, if state.trial.record then 1.0 else 0.0,
     right_grit, body_pan,
-  ])
+  ]
+  let source = vec me.x (me.y + 0.47) me.z - axes.ahead * 0.38
+  cues := acoustics.returns self state.road state.hills state.timber me.spot source view.place view.right
+  out := parcel self the_cues (numbers cues)
 
   if (told.clocked or told.samples > 0) and state.cars.length > 0:
     // A stable slot for every rival keeps the engines distinct as
@@ -1918,6 +1976,7 @@ func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
     steer: clamp (-1.0) 1.0 (at input 6),
     gas: clamp 0.0 1.0 (at input 7),
     brake: clamp 0.0 1.0 (at input 8),
+    thumb: clamp (-1.0) 1.0 (at input 13),
     economy: at input 9 > 0.5, touch_x: at input 10, touch_y: at input 11,
   }
   return frame state told

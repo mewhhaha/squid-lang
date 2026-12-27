@@ -246,12 +246,16 @@ pub func mountains (land: Land): #[shape.Shape] =>
   let out = shape.blank ()
   let inner = 36u32
   let rings = inner + 32
-  let spokes = 384u32
+  let spokes = 768u32
   let reach = (func (r: U32): F32 =>
     if r < inner:
       return 1380.0 * U32.to_f32 r / U32.to_f32 inner
     let t = U32.to_f32 (r - inner) / U32.to_f32 (rings - inner - 1)
-    return 1380.0 + 1700.0 * t + 12500.0 * t * t * t)
+    // Most visible cliffs are between 1.4 and 5 km. Stretch
+    // the last rings out where they recede behind the skyline.
+    let t2 = t * t
+    let t4 = t2 * t2
+    return 1380.0 + 2015.0 * t + 1730.0 * t2 + 10455.0 * t4 * t4 * t2 * t)
   let peak = (func (r: U32) -> (s: U32): Vec3 =>
     let (sy, cy) = sin_cos (U32.to_f32 (s % spokes) / U32.to_f32 spokes * 6.2831853)
     let far = reach r
@@ -262,42 +266,57 @@ pub func mountains (land: Land): #[shape.Shape] =>
     if r < inner:
       return vec x (level land x z - 8.0) z
     let tuck = if r < inner + 3 then 14.0 - 5.0 * U32.to_f32 (r - inner) else 0.0
-    return vec x (natural x z 10 - tuck) z)
-  // The ridge needs many more angular samples than the unseen foot
-  // of the mountains. Reuse heights for neighbouring normals so each
-  // layer of erosion is evaluated only once per point.
-  let samples: #[Vec3] = Array.with_capacity ((rings + 1) * spokes)
+    // Soften the highest crests, then break the outline with finer
+    // rock outcrops. Keep both changes outside the detailed valley.
+    let original = natural x z 10
+    let rise = max 0.0 (original - 14.0)
+    let folded = rise / sqrt (1.0 + rise * rise / 2560000.0)
+    let rough = worn (x / 171.0 + 26.3) (z / 171.0 + 12.1) 4
+    let crag = worn (x / 407.0 + 1.9) (z / 407.0 + 33.2) 5
+    let detail = ((crag - 0.265) * 214.0 + (rough - 0.29) * 155.0) * smoothstep 200.0 720.0 rise
+    let height = 14.0 + folded + detail
+    return vec x (lerp original height (smoothstep 1620.0 2550.0 far) - tuck) z)
+  // One extra full-width ring on either side supplies the gradients
+  // for the peaks. The valley floor can skip five of every six rays.
+  let pitch = 6u32
+  let coarse = spokes / pitch
+  let foot = (inner - 1) * coarse
+  let offset = (func (r: U32) -> (s: U32): U32 =>
+    if r < inner - 1:
+      return r * coarse + (s % spokes) / pitch
+    return foot + (r - (inner - 1)) * spokes + s % spokes)
+  let samples: #[Vec3] = Array.with_capacity (offset (rings + 1) 0)
   for r in 0..rings + 1:
-    for s in 0..spokes:
-      samples := self.push (peak r s)
+    let step = if r < inner - 1 then pitch else 1
+    for s in 0..spokes / step:
+      samples := self.push (peak r (s * step))
   let add = (func (piece: own shape.Shape) -> (r: U32) -> (s: U32): shape.Shape =>
-    let k = r * spokes + s % spokes
-    let l = r * spokes + (s + spokes - 1) % spokes
-    let h = r * spokes + (s + 1) % spokes
-    let f = k + spokes
-    let b = max k spokes - spokes
+    let step = if r < inner then pitch else 1
+    let k = offset r s
+    let l = offset r (s + spokes - step)
+    let h = offset r (s + step)
+    let f = offset (r + 1) s
+    let b = offset (max r 1 - 1) s
     if k < samples.length and l < samples.length and h < samples.length and f < samples.length and b < samples.length:
       let n = if r == 0 then vec 0.0 1.0 0.0 else (samples[h] - samples[l]).cross (samples[f] - samples[b])
       return corner piece samples[k] n (if r < inner then -1.0 else 100.0) 0.0 earth
     return piece)
 
-  // A coarser floor below the near tiles. Fan out into the full
-  // resolution boundary so there are no T junctions along the seam.
-  let coarse = spokes / 3
+  // Fan out from both ends of each coarse edge to share the same
+  // boundary with the peaks. No T junctions, even at the wrap.
   for r in 0..inner:
     for s in 0..coarse + 1:
-      out := add self r (s * 3)
+      out := add self r (s * pitch)
   out := shape.weave self 0 inner (coarse + 1) true
   for s in 0..spokes + 1:
     out := add self inner s
   for s in 0..coarse:
     let a = (inner - 1) * (coarse + 1) + s
-    let c = inner * (coarse + 1) + s * 3
-    out := shape.triangle self a c (c + 1)
-    out := shape.triangle self a (c + 1) (a + 1)
-    out := shape.triangle self (a + 1) (c + 1) (c + 2)
-    out := shape.triangle self (a + 1) (c + 2) (c + 3)
-
+    let c = inner * (coarse + 1) + s * pitch
+    out := shape.triangle self a (c + pitch / 2) (a + 1)
+    for i in 0..pitch:
+      let tip = if i < pitch / 2 then a else a + 1
+      out := shape.triangle self tip (c + i) (c + i + 1)
   // Each camera, including a face of the reflection cube, can skip
   // mountain sectors entirely behind it. Share the border normals.
   let arc = spokes / sectors

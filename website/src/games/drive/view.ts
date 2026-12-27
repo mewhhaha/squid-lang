@@ -135,9 +135,10 @@ export const GRIPS = BLADES + 6 * 4;
 export const GAZE = GRIPS + 6 * 4;
 export const PEDALS = GAZE + 6 * 4;
 export const SHOES = PEDALS + 6 * 4;
+export const FLAPS = SHOES + 6 * 2;
 // Save one pose per car per presented picture. A replay may simulate
 // several inputs between draws, or show the same state twice.
-export const DRIVER_WORDS = 24;
+export const DRIVER_WORDS = 28;
 const PARTS = [0, GAZE, 24, GRIPS, PEDALS];
 export function rememberDrivers(previous: Float32Array, condition: Float32Array) {
   for (let car = 0; car < 6; car++) {
@@ -148,7 +149,9 @@ export function rememberDrivers(previous: Float32Array, condition: Float32Array)
     }
     previous[dst++] = condition[SHOES + car * 2]!;
     previous[dst++] = condition[SHOES + car * 2 + 1]!;
-    previous[dst] = 1;
+    previous[dst++] = 1;
+    previous[dst++] = 0;
+    for (let i = 0; i < 4; i++) previous[dst++] = condition[FLAPS + car * 4 + i]!;
   }
 }
 
@@ -170,6 +173,45 @@ export function roadNormal(
     return [difference(0), difference(1), difference(2)];
   };
   return unitLong(cross(diagonal(1, 2), diagonal(0, 3)));
+}
+
+// A tangent plane and four pairs of vec4s per car. Work relative to the
+// body origin so that a few mm of sidewall movement survive the upload.
+export const FOOTPRINT_WORDS = 4 + 8 * 4;
+export function tyreFootprints(
+  footprints: Float32Array,
+  poses: Float32Array,
+  car: number,
+  condition: Float32Array,
+  normal: V3,
+): void {
+  const base = car * POSE_STRIDE;
+  const start = car * FOOTPRINT_WORDS;
+  footprints.set(normal, start);
+  for (let k = 0; k < 4; k++) {
+    // The knuckle steers with the wheel without spinning with the rim.
+    const hub = base + (5 + k) * 24;
+    const tread = TREADS + (car * 4 + k) * TYRE_FLOATS;
+    const radius = condition[tread]!;
+    const dent = condition[tread + 4]!;
+    const shift = condition[tread + 6]!;
+    const tilt =
+      poses[hub]! * normal[0] + poses[hub + 1]! * normal[1] + poses[hub + 2]! * normal[2];
+    const distance = radius - dent + tilt * shift;
+    const dest = start + 4 + 8 * k;
+    for (let i = 0; i < 3; i++) {
+      footprints[dest + i] =
+        poses[hub + 9 + i]! -
+        poses[base + 9 + i]! +
+        poses[hub + i]! * shift -
+        normal[i]! * distance;
+      footprints[dest + 4 + i] = poses[hub + 6 + i]!;
+    }
+    // The shoulder of the tread is inset 11 mm in wheels.sq. Match
+    // loaded_tyre's bulge and the chord flattened by the suspension.
+    footprints[dest + 3] = condition[tread + 1]! * 0.5 - 0.011 + 0.49 * dent;
+    footprints[dest + 7] = Math.sqrt(dent * (2 * radius - dent));
+  }
 }
 
 // The road around each vehicle has its own pitch and camber. Reflect the
@@ -254,8 +296,8 @@ export function beamTile(car: number, side: number): [number, number, number, nu
 export function beamView(lights: Float32Array, car: number, eye: V3): Float64Array {
   const k = car * 4;
   const forward: V3 = [lights[k + 24]!, lights[k + 25]!, lights[k + 26]!];
-  const right = unitLong([-forward[2], 0, forward[0]]);
-  const up = cross(right, forward);
+  const up: V3 = [lights[k + 72]!, lights[k + 73]!, lights[k + 74]!];
+  const right = cross(forward, up);
   const height = lights[k + 49]!,
     length = lights[k + 27]! - 0.72;
   const delta = eye.map(

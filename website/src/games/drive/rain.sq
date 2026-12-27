@@ -3,6 +3,8 @@
 // the sloping glass. The view and its aspect ratio never enter the
 // simulation. The rotor sweeps a whole arc between samples.
 import { Vec3 } from "std/vector"
+import * as wiper from "./wiper"
+import { Blade } from "./wiper"
 import * as math from "std/math"
 import { chance, fade, word } from "./bits"
 
@@ -27,13 +29,12 @@ pub func pivot_y (right: Bool): F32 => if right then 38.0 else 22.0
 
 // Choose rally blades in 25 mm steps. Leave room next to the roof
 // at the top of the stroke and the far A pillar when returning to park.
-pub type Blade is data = $Blade { heel: F32, tip: F32 }
 pub func linkage (glass: Glass) -> (right: Bool): Blade =>
   let length = 25.0 * floor (glass.span * 0.55 / 25.0 + 0.5) - (if right then 0.0 else 25.0)
   let high = glass.span * (if right then 0.856 else 0.822) - pivot_y right
   let limit = glass.base - 47.0 + pivot_x right
   let tip = 5.0 * floor (min high limit / 5.0)
-  return $Blade { heel: tip - length, tip }
+  return $wiper.Blade { heel: tip - length, tip }
 
 func edge (surface: Glass) -> (y: F32): F32 =>
   return lerp surface.base surface.top (y / surface.span)
@@ -42,7 +43,7 @@ pub type Drop is data = $Drop {
   x: F32, y: F32, r: F32, vx: F32, vy: F32,
   anchor_x: F32, anchor_y: F32, segment: F32,
   // Vector back up the trail left by the moving bead.
-  tx: F32, ty: F32, silt: F32, birth: F32, life: F32, seed: F32, carried: Bool,
+  tx: F32, ty: F32, silt: F32, birth: F32, life: F32, seed: F32,
 }
 // The first few milliseconds of a strike are almost flat. A jagged
 // rim propagates through the wet film, retracts and breaks apart.
@@ -82,10 +83,12 @@ pub func strike (drop: Drop) -> (speed: F32) -> (sheet: Glass) -> (drift: F32): 
   }
 
 pub type Screen is data = $Screen {
+  spill: wiper.Spill, near: #[wiper.Pool], far: #[wiper.Pool], motor: F32, way: F32,
   runs: #[Run], beads: #[Drop], crowns: #[Crown], film: #[Streak], blade: F32, last: F32, carry: F32, next: U32, settled: Bool,
 }
 
 pub func empty (seed: U32): Screen => $Screen {
+  spill: wiper.clear (), near: wiper.empty (), far: wiper.empty (), motor: 0.0, way: 0.0,
   runs: #[], beads: #[], crowns: #[], film: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed, settled: false,
 }
 
@@ -145,7 +148,7 @@ func splat (i: U32) -> (time: F32) -> (first: Bool) -> (surface: Glass): Drop =>
     r, vx: 0.0, vy: 0.0, tx: 0.0, ty: 0.0, silt: 0.0,
     anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
     birth: time - (if first then chance i 12 * 1.9 else 0.0),
-    life: 3.2 + chance i 2 * 6.0, seed: chance i 1, carried: false,
+    life: 3.2 + chance i 2 * 6.0, seed: chance i 1,
   }
 
 // A large impact fans out, leaving slow, dirty deposits near its
@@ -178,15 +181,15 @@ pub func splash (glass: own Screen) -> (time: F32) -> (x: F32) -> (y: F32) -> (a
       tx: 0.0 - c * reach * 0.34, ty: 0.0 - s * reach * 0.26,
       r: size, birth: time - 0.018, life: 1.6 + chance i 2 * 4.0 + weight * 5.0,
       anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
-      silt: weight, seed, carried: false,
+      silt: weight, seed,
     }
     if glass.beads.length < limit:
       glass.beads := self.push drop
     else:
       // A wall of spray can arrive while every slot is in use. Retire
       // tiny clear beads in age order before dropping an impact. Leave
-      // the moving edge of the wiper and previous dirt deposits intact.
-      while pin < glass.beads.length and (glass.beads[pin].silt > 0.0 or glass.beads[pin].carried or glass.beads[pin].r > 1.65):
+      // the larger drops and previous dirt deposits intact.
+      while pin < glass.beads.length and (glass.beads[pin].silt > 0.0 or glass.beads[pin].r > 1.65):
         pin := self + 1
       if pin < glass.beads.length:
         glass.beads[pin] := drop
@@ -324,7 +327,6 @@ pub func joined (a: own Drop) -> (b: Drop): Drop =>
   else:
     a.tx := self + old_x - a.x
     a.ty := self + old_y - a.y
-  a.carried := a.carried or b.carried
   a.silt := lerp self b.silt k
   a.r := combined water (max self b.r)
   return a
@@ -402,6 +404,40 @@ pub func streams (glass: Screen): #[F32] =>
     out := self.extend #[run.x,run.y,run.u,run.v,run.r,run.silt,a,b]
   return out
 
+// Count a new splash, a dirt deposit or a running bead ahead of an
+// old, clear speck. Use the same fade-out as the height texture.
+func priority (d: Drop) -> (time: F32): U32 =>
+  let age = time - d.birth
+  let moving = d.vx*d.vx+d.vy*d.vy > 400.0
+  let fresh = if age < 0.18 then 1.65 else 0.0
+  let area = d.r + min 2.4 (d.silt*7.0) + (if moving then 0.75 else 0.0)
+  return F32.to_u32 (min 63.0 (8.0*(area+fresh)*smoothstep 0.0 0.35 (d.life-age)))
+
+// Let every contact finish before enforcing the screen budget. A line
+// of water shed at the end of the frame used to be the first to vanish
+// under heavy spray. Find the cutoff in linear time without sorting.
+func thin (drops: own #[Drop]) -> (time: F32): #[Drop] =>
+  if drops.length <= limit: return drops
+  let bins = Array.create 64 0u32
+  for d in drops:
+    let k = priority d time
+    if k < bins.length: bins[k] := self+1
+  let cutoff = 0u32
+  let skip = drops.length-limit
+  for i in 0..bins.length:
+    if skip <= bins[i]:
+      cutoff := i
+      break
+    skip := self-bins[i]
+  let keep = 0u32
+  for i in 0..drops.length:
+    let level = priority drops[i] time
+    if level == cutoff and skip > 0:
+      skip := self-1
+    else if level >= cutoff and keep < drops.length:
+      if keep < i: drops[keep] := @copy drops[i]
+      keep := self+1
+  return drops.truncate keep
 func cell (d: Drop): U32 =>
   return F32.to_u32 (d.y / 16.0) * width + F32.to_u32 ((d.x + 960.0) / 16.0)
 
@@ -429,14 +465,119 @@ func neighbour (out: #[Drop]) -> (bins: #[U32]) -> (links: #[U32]) -> (d: Drop):
         n := word links (n - 1)
   return 0
 
+func delay (p: wiper.Pool) -> (arm: Blade) -> (i: U32) -> (key: U32): F32 =>
+  return wiper.delay p (wiper.pitch arm) (chance (key+i*83) 3)
+
+// Let the water spring free in patches. A small bead can stay pinned
+// to the old contact line as the larger mass runs down the screen.
+func drain (fresh: own #[Drop]) -> (arm: Blade) -> (right: Bool) -> (spill: wiper.Spill) -> (sheet: Glass) -> (forces: Flow) -> (last: F32) -> (time: F32): #[Drop] =>
+  let line = if right then spill.near else spill.far
+  let key = spill.seed + (if right then 331 else 0)
+  let (s,c) = sin_cos spill.blade
+  let pitch = wiper.pitch arm
+  for i in 1..wiper.sections+1:
+    if i < line.length and line[i].water > 0.32:
+      let p = line[i]
+      let release = spill.born + delay p arm i key
+      if last < release and release <= time:
+        let dirt = min 1.0 (p.dirt/p.water)
+        let split = chance (key+i*29) 16
+        let tiny = min (p.water*0.19) (volume (0.82 + 1.34*split))
+        let count = min 8u32 (1u32 + F32.to_u32 ((p.water-tiny)/(52.0+53.0*split)))
+        let radius = wiper.centre arm i
+        let height = sqrt (p.water/pitch)
+        for j in 0..count+1:
+          let small = j == count
+          let water = if small then tiny else (p.water-tiny)/U32.to_f32 count
+          if water > 0.32:
+            let k = key+i*47+j
+            let seed = chance k 7
+            let mass = combined water (max 0.68 (sqrt (water*0.68)))
+            let shift = if small then 0.83*seed-0.42 else (U32.to_f32 j+seed)/U32.to_f32 count-0.5
+            let at = radius + pitch*shift
+            let lip = spill.way * (if small then 0.7+seed else 2.2 + height*(0.66+1.8*chance k 9))
+            let x = pivot_x right + s*at + c*lip
+            let y = pivot_y right + c*at - s*lip
+            let snap = if small then 0.0 else spill.way * (22.0+116.0*chance k 15)
+            let pull = if small then 0.0 else (chance k 10-0.5)*144.0
+            let d = slide ($Drop {
+              x, y, r: mass, seed, silt: dirt,
+              vx: c*snap + s*pull, vy: c*pull - s*snap, tx: 0.0, ty: 0.0,
+              anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
+              birth: release, life: 3.2+seed*4.8,
+            }) (time-release) forces
+            if d.y > 0.0 and d.y < sheet.span and abs d.x < edge sheet d.y:
+              fresh := self.push d
+  return fresh
+// The ridge runs along the rubber. Water escaping either end carries
+// its dirt with it. When the motor reverses, the old leading edge
+// becomes the trailing edge and the rest of the ridge breaks up.
+func push_water (line: own #[wiper.Pool]) -> (fresh: own #[Drop]) -> (right: Bool) -> (arm: Blade) -> (sheet: Glass) -> (time: F32) -> (dt: F32) -> (forces: Flow) -> (blade: F32) -> (previous: F32) -> (turn: Bool) -> (key: U32): (#[wiper.Pool],#[Drop]) =>
+  let (s,c) = sin_cos blade
+  let (a,b) = sin_cos (0.5*(blade+previous))
+  let omega = clamp (-6.0) 6.0 ((blade-previous) / max 0.00001 dt)
+  let way = if blade > previous then 1.0 else -1.0
+  let gravity = a*forces.x + b*forces.y
+  let wind = a*forces.air_x + b*forces.air_y
+  line := wiper.flow self arm gravity wind omega dt
+  for i in 0..line.length:
+    let at_end = i == 0 or i == wiper.sections+1
+    let water = line[i].water
+    if at_end and (turn or water >= 4.0):
+      if water > 0.32:
+        let dirt = min 1.0 (line[i].dirt/water)
+        let count = min 8u32 (1u32 + F32.to_u32 (water/62.0))
+        let part = water / U32.to_f32 count
+        let r = combined part (max 0.68 (sqrt (part*0.68)))
+        let centre = wiper.centre arm i
+        let launch = if i == 0 then -1.0 else if at_end then 1.0 else 0.0
+        for j in 0..count:
+          let seed = chance (key+i*47+j) (if right then 5 else 6)
+          let shift = (U32.to_f32 j + 0.12 + seed*0.76)/U32.to_f32 count - 0.5
+          let radius = centre + wiper.pitch arm * shift
+          let lip = way * (4.8 + r*(0.6+seed))
+          let x = pivot_x right + s*radius + c*lip
+          let y = pivot_y right + c*radius - s*lip
+          if y > 0.0 and y < sheet.span and abs x < edge sheet y:
+            let across = if turn then way*(43.0+seed*79.0) else radius*omega*0.33
+            let along = launch*(155.0+seed*146.0)
+            fresh := self.push ($Drop {
+              x, y, r, seed, silt: dirt,
+              vx: across*c + along*s, vy: along*c - across*s, tx: 0.0, ty: 0.0,
+              anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
+              birth: time-0.058, life: 3.2+seed*4.8,
+            })
+      line[i] := wiper.dry
+  return (line,fresh)
+
+// A sample can straddle the top of a stroke. Resolve the last few
+// millimetres on the way out before the rubber changes direction.
+// Otherwise a slower display never visits the end of the arc.
 pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (forces: Flow) -> (spray: F32) -> (fall: F32) -> (motor: F32) -> (surface: Glass): Screen =>
+  let start = wrap period glass.motor
+  let end = wrap period motor
+  let top = 0.5*period
+  let park = 0.955*period
+  let live = glass.last >= 0.0 and time - glass.last <= 0.25
+  if live and start < top and end > top:
+    let after = seconds*(end-top)/(end-start)
+    glass := sweep self (time-after) (seconds-after) speed forces spray fall top surface true
+    return sweep glass time after speed forces spray fall motor surface false
+  let turn = start < top and end == top or start < park and (end >= park or end < start)
+  return sweep glass time seconds speed forces spray fall motor surface turn
+func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) -> (forces: Flow) -> (spray: F32) -> (fall: F32) -> (motor: F32) -> (surface: Glass) -> (turn: Bool): Screen =>
   let first = glass.last < 0.0 or time - glass.last > 0.25
   let dt = min 0.05 seconds
   let near_arm = linkage surface true
   let far_arm = linkage surface false
   let blade = blade_at motor
   glass.film := if first then #[] else thinning glass blade dt
-  let moving = abs (blade - glass.blade) > 0.0001
+  let moving = blade != glass.blade
+  if first:
+    glass.near := wiper.empty ()
+    glass.far := wiper.empty ()
+    glass.way := 0.0
+    glass.spill := wiper.clear ()
   let (s,c) = sin_cos blade
   let (old_s,old_c) = sin_cos glass.blade
   let area = (surface.base + surface.top) * surface.span / 1440000.0
@@ -501,7 +642,7 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
                 x: d.x+x*reach, y: d.y+y*reach, r, seed, silt: 0.0,
                 anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
                 vx: x*fling, vy: y*fling, tx: 0.0, ty: 0.0,
-                birth: d.birth, life: 0.34+seed*1.41, carried: false,
+                birth: d.birth, life: 0.34+seed*1.41,
               }
               glass.beads := self.push small
           d.r := combined water self
@@ -522,12 +663,22 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
     let d = slide drop (min dt (max 0.0 age)) forces
     let right = swept (d.x - pivot_x true) (d.y - pivot_y true) old_s old_c s c near_arm
     let hit = right or swept (d.x - pivot_x false) (d.y - pivot_y false) old_s old_c s c far_arm
-    // Part of the water rides the leading edge and spills back onto
-    // the glass at the end of the stroke. The remainder drains away.
-    let carry = hit and d.seed > 0.62 and moving
-    if hit and moving and not first and not d.carried and (d.r > 2.45 or d.silt > 0.07) and glass.film.length < streak_limit:
-      glass.film := self.push (streak d right blade glass.blade)
-    if hit or d.carried or d.r < 1.99:
+    if hit and moving and not first:
+      let dirt = d.r > 2.45 or d.silt > 0.07
+      let smear = dirt and glass.film.length < streak_limit
+      if smear:
+        glass.film := self.push (streak d right blade glass.blade)
+      let x = d.x - pivot_x right
+      let y = d.y - pivot_y right
+      let radius = sqrt (x*x+y*y)
+      // Account for the wetting film and the thicker traces behind
+      // large or dirty drops before loading the leading edge.
+      let amount = volume d.r * (if smear then 0.78 else 0.94)
+      if right:
+        glass.near := wiper.catch self near_arm radius amount d.silt
+      else:
+        glass.far := wiper.catch self far_arm radius amount d.silt
+    if hit or d.r < 1.99:
       d.segment := 0.0
     else:
       if d.segment <= 0.0:
@@ -546,24 +697,7 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
             from: time - d.segment, to: time, silt: d.silt,
           })
         d.segment := 0.0
-    d.carried := carry
-    if carry:
-      let px = pivot_x right
-      let py = pivot_y right
-      let move = if blade > glass.blade then 1.0 else -1.0
-      let x = d.x - px
-      let y = d.y - py
-      let r = sqrt (x * x + y * y) + 10.0 * dt
-      let lip = move * (4.4 + d.r * 0.6)
-      d.x := px + r * s + lip * c
-      d.y := py + r * c - lip * s
-      d.r := self / (1.0 + dt * 1.42)
-      d.silt := self / (1.0 + dt * 6.0)
-      d.tx := 0.0
-      d.ty := 0.0
-      d.vx := move * 36.0 * c
-      d.vy := 0.0 - move * 36.0 * s
-    if (not hit or carry) and d.r > 0.56 and d.y > 0.0 and d.y < surface.span and abs d.x < edge surface d.y and time < d.birth + d.life:
+    if not hit and d.r > 0.56 and d.y > 0.0 and d.y < surface.span and abs d.x < edge surface d.y and time < d.birth + d.life:
       // Two drops that stayed pinned were already separated last time.
       // Index those first. A splash invalidates this shortcut for one step.
       if glass.settled and i < already and x0 == d.x and y0 == d.y:
@@ -574,6 +708,20 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
           bins[key] := out.length
       else:
         fresh := self.push d
+  if not first and (moving or turn):
+    (glass.near,fresh) := push_water glass.near fresh true near_arm surface time dt forces blade glass.blade turn glass.next
+    (glass.far,fresh) := push_water glass.far fresh false far_arm surface time dt forces blade glass.blade turn glass.next
+    glass.way := if turn then 0.0 else if blade > glass.blade then 1.0 else -1.0
+  if glass.spill.way != 0.0:
+    fresh := drain self near_arm true glass.spill surface forces glass.last time
+    fresh := drain self far_arm false glass.spill surface forces glass.last time
+    if time >= glass.spill.born + wiper.lifetime:
+      glass.spill := wiper.clear ()
+  if turn and not first:
+    glass.spill := wiper.stop glass.near glass.far time blade glass.next
+    glass.near := wiper.empty ()
+    glass.far := wiper.empty ()
+  glass.motor := motor
   let holes: #[U32] = #[]
   for drop in fresh:
     let d = @copy drop
@@ -585,12 +733,11 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
       out[n - 1].r := 0.0
       holes := self.push (n - 1)
       n := neighbour out bins links d
-    if out.length - holes.length < limit:
-      let key = cell d
-      out := self.push d
-      links := self.push (word bins key)
-      if key < bins.length:
-        bins[key] := out.length
+    let key = cell d
+    out := self.push d
+    links := self.push (word bins key)
+    if key < bins.length:
+      bins[key] := out.length
   // Only after the last lookup can we fill gaps from the live tail.
   let live = out.length - holes.length
   let tail = out.length
@@ -603,7 +750,7 @@ pub func step (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F3
         out[index] := @copy out[tail]
   out := self.truncate live
   glass.settled := true
-  glass.beads := out
+  glass.beads := thin out time
   glass.next := self + add
   glass.blade := blade
   glass.last := time
@@ -619,4 +766,47 @@ pub func patches (glass: Screen) -> (surface: Glass): #[F32] =>
     // Negative variation carries silt concentration in the same word.
     let mark = if d.silt > 0.03 then 0.0 - d.silt else d.seed
     out := self.extend #[d.x, d.y, d.r, wet, d.tx, d.ty, mark, age]
+  return out
+
+func residual (p: wiper.Pool) -> (arm: Blade) -> (i: U32) -> (key: U32) -> (age: F32): wiper.Pool =>
+  if age < 0.0 or p.water <= 0.0: return @copy p
+  let remain = 1.0 - smoothstep (-0.014) 0.052 (age - delay p arm i key)
+  return $wiper.Pool { water: p.water*remain, dirt: p.dirt*remain }
+
+// Join adjacent cell centres. Traversing the returning blade backwards
+// keeps the water on the same side of each strip in the shader. Extend
+// the two end cells by half a pitch to cover the full rubber length.
+func ridge (out: own #[F32]) -> (line: #[wiper.Pool]) -> (blade: Blade) -> (right: Bool) -> (a: F32) -> (b: F32) -> (way: F32) -> (age: F32) -> (key: U32): #[F32] =>
+  let pitch = wiper.pitch blade
+  let x = pivot_x right
+  let y = pivot_y right
+  for i in 0..wiper.sections+1:
+    let j = max 1u32 i
+    let k = min wiper.sections (i+1)
+    if j < line.length and k < line.length:
+      let left = residual line[j] blade j key age
+      let next = residual line[k] blade k key age
+      if max left.water next.water > 0.012:
+        let r = if i == 0 then blade.heel else wiper.centre blade j
+        let u = if i == wiper.sections then blade.tip else wiper.centre blade k
+        if way > 0.0:
+          out := self.extend #[x+a*r,y+b*r,x+a*u,y+b*u,left.water/pitch,next.water/pitch,left.dirt/pitch,next.dirt/pitch]
+        else:
+          out := self.extend #[x+a*u,y+b*u,x+a*r,y+b*r,next.water/pitch,left.water/pitch,next.dirt/pitch,left.dirt/pitch]
+  return out
+
+pub func ridges (glass: Screen) -> (surface: Glass): #[F32] =>
+  let out: #[F32] = #[]
+  if glass.way != 0.0 or glass.spill.way != 0.0:
+    out := Array.with_capacity (16*(wiper.sections+1))
+  if glass.way != 0.0:
+    let (s,c) = sin_cos glass.blade
+    out := ridge self glass.near (linkage surface true) true s c glass.way (-1.0) 0
+    out := ridge self glass.far (linkage surface false) false s c glass.way (-1.0) 0
+  let left = glass.spill
+  if left.way != 0.0:
+    let (s,c) = sin_cos left.blade
+    let age = glass.last-left.born
+    out := ridge self left.near (linkage surface true) true s c left.way age (left.seed+331)
+    out := ridge self left.far (linkage surface false) false s c left.way age left.seed
   return out

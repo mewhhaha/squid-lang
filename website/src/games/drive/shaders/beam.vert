@@ -24,8 +24,8 @@ void main() {
     int car = vehicle;
     bool front = (gl_InstanceID & 1) == 0;
     vec3 axis = heading[car].xyz;
-    vec3 left = normalize(vec3(axis.z,0,-axis.x));
-    vec3 up = cross(axis,left);
+    vec3 up = upright[car].xyz;
+    vec3 left = cross(up,axis);
     vec2 lamp = front ? lamps[car].xy : lamps[car].zw;
     axis *= front ? 1.0 : -1.0;
     source = cars[car].xyz - eye.xyz + axis * heading[car].w + up * lamp.y;

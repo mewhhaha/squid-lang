@@ -16,8 +16,8 @@ void main() {
   float sign_x = (gl_InstanceID & 1) == 0 ? 1.0 : -1.0;
   float sign_z = front ? 1.0 : -1.0;
   vec3 axis = heading[i].xyz;
-  vec3 left = normalize(vec3(axis.z,0.0,-axis.x));
-  vec3 up = cross(axis,left);
+  vec3 up = upright[i].xyz;
+  vec3 left = cross(up,axis);
   vec2 lamp = front ? lamps[i].xy : lamps[i].zw;
   vec3 at = cars[i].xyz - eye.xyz + sign_z * axis * heading[i].w
           + left * lamp.x * sign_x + up * lamp.y;

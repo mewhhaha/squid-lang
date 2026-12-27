@@ -1,0 +1,77 @@
+// The first rows follow the road. Further out, rows run across
+// the valley. Keep short runs of adjacent trunks together without
+// changing the order of trees, the colour pass or any shadow pass.
+import { Vec3 } from "std/vector"
+import { at } from "./bits"
+
+pub const close: F32 = 36.0
+pub const reach: F32 = 160.0
+pub const strip: F32 = 30.0
+
+pub type Stand is data = $Stand {
+  start: U32, end: U32,
+  x: F32, z: F32, radius: F32,
+}
+
+func stand (start: U32) -> (end: U32) -> (west: F32) -> (east: F32) -> (south: F32) -> (north: F32): Stand =>
+  let wide = east - west
+  let deep = north - south
+  let radius = 0.01 + 0.5 * sqrt (wide * wide + deep * deep)
+  return $Stand { start, end, x: (west + east)*0.5, z: (south + north)*0.5, radius }
+
+pub func group (firs: #[F32]): #[Stand] =>
+  let all: #[Stand] = #[]
+  let start = 0u32
+  let west = 0.0
+  let east = 0.0
+  let south = 0.0
+  let north = 0.0
+  for i in 0..firs.length / 4:
+    let x = at firs (4*i)
+    let z = at firs (4*i+2)
+    if i != start and (i - start >= 16 or max east x - min west x > 62.0 or max north z - min south z > 48.0):
+      all := self.push (stand start i west east south north)
+      start := i
+    if i == start:
+      west := x
+      east := x
+      south := z
+      north := z
+    else:
+      west := min west x
+      east := max east x
+      south := min south z
+      north := max north z
+  if start < firs.length / 4:
+    all := self.push (stand start (firs.length / 4) west east south north)
+  return all
+
+// Uphill trees can cast into the nearest shadow map from well beyond
+// 36 m. Keep every stand touching the 60 m wide strip facing the sun.
+@[inline] pub func nearby (box: Stand) -> (eye: Vec3) -> (across: Vec3): Bool =>
+  let dx = box.x - eye.x
+  let dz = box.z - eye.z
+  let wide = dx * dx + dz * dz
+  let short = close + box.radius
+  let long = reach + box.radius
+  if wide > long * long: return false
+  if wide < short * short: return true
+  return abs (dx * across.x + dz * across.z) < strip + box.radius and dx * (0.0-across.z) + dz * across.x > 0.0-box.radius
+
+// The distant tree cards live in a fixed grid of 160 m squares.
+// Distribute them once in planting order so neighbouring squares
+// can be hidden individually behind the camera or beyond the fog.
+pub func divide (firs: #[F32]): #[#[F32]] =>
+  let tiles: #[#[F32]] = @array.generate 64 (func i => Array.with_capacity 128)
+  for i in 0..firs.length / 4:
+    let x = at firs (i * 4)
+    let z = at firs (i * 4 + 2)
+    let a = F32.to_u32 (clamp 0.0 7.0 ((x + 640.0) / 160.0))
+    let b = F32.to_u32 (clamp 0.0 7.0 ((z + 640.0) / 160.0))
+    let id = b * 8 + a
+    if id < tiles.length:
+      tiles[id] := self.push x
+      tiles[id] := self.push (at firs (i * 4 + 1))
+      tiles[id] := self.push z
+      tiles[id] := self.push (at firs (i * 4 + 3))
+  return tiles

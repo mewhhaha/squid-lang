@@ -40,6 +40,62 @@ function ramp(low: number, high: number, value: number): number {
   return x * x * (3 - 2 * x);
 }
 
+// A mono return can arrive on the opposite side to the dry stereo
+// signal. Each surface has a different high-frequency roll-off.
+class RoadEcho {
+  readonly #delay: DelayNode;
+  readonly #pan: StereoPannerNode;
+  readonly #level: GainNode;
+  #open = 0;
+  #previous = -1;
+
+  constructor(input: AudioNode, output: AudioNode, frequency: number) {
+    const context = input.context;
+    this.#delay = context.createDelay(0.2);
+    const filter = context.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = frequency;
+    filter.Q.value = -3;
+    this.#pan = context.createStereoPanner();
+    this.#level = context.createGain();
+    this.#level.gain.value = 0;
+    input
+      .connect(this.#delay)
+      .connect(filter)
+      .connect(this.#pan)
+      .connect(this.#level)
+      .connect(output);
+  }
+
+  move(cues: Float32Array, start: number, when: number, cut: boolean, seek: boolean): void {
+    const delay = cues[start] ?? 0;
+    const pan = cues[start + 1] ?? 0;
+    const gain = cues[start + 2] ?? 0;
+    const lapse = this.#delay.delayTime;
+    const angle = this.#pan.pan;
+    const level = this.#level.gain;
+    // A hard change in delay bends the pitch of every firing pulse.
+    // On a camera cut switch paths in a brief dip. On a seek also
+    // let the delay line refill before bringing the return back up.
+    if (this.#previous < 0) {
+      lapse.setValueAtTime(delay, when);
+      angle.setValueAtTime(pan, when);
+    } else if (cut || seek || Math.abs(delay - this.#previous) > 0.011) {
+      level.cancelScheduledValues(when);
+      level.setTargetAtTime(0, when, 0.0014);
+      const change = when + 0.007;
+      lapse.setValueAtTime(delay, change);
+      angle.setValueAtTime(pan, change);
+      this.#open = change + (seek ? delay : 0);
+    } else {
+      lapse.setTargetAtTime(delay, when, 0.041);
+      angle.setTargetAtTime(pan, when, 0.022);
+    }
+    level.setTargetAtTime(gain, Math.max(this.#open, when), 0.026);
+    this.#previous = delay;
+  }
+}
+
 /** The graph takes explicit event times so offline playback uses the same
  * crossfades, filtering and mechanical cues as the browser. */
 export class RallyMix {
@@ -51,6 +107,7 @@ export class RallyMix {
   readonly #wheels: StereoPannerNode;
   readonly #packets: GainNode;
   readonly #room: GainNode;
+  readonly #echoes: RoadEcho[];
   readonly #layers = new Map<Loop, Layer>();
   #stands?: StereoPannerNode;
   #rail?: StereoPannerNode;
@@ -96,22 +153,18 @@ export class RallyMix {
     this.#synth.connect(this.#motor);
     this.#packets = context.createGain();
     this.#packets.connect(this.#synth);
-    // Short, unequal returns from the banks on either side of the road.
+    // Reflect the car and road. Keep calls, rain and the spectator
+    // recording out of the return path.
     this.#room = context.createGain();
-    this.#room.gain.value = 0.1;
+    this.#room.channelCount = 1;
+    this.#room.channelCountMode = "explicit";
+    this.#room.gain.value = 0.06;
     this.#motor.connect(this.#room);
-    for (const [seconds, pan] of [
-      [0.048, -0.75],
-      [0.091, 0.63],
-    ] as const) {
-      const wall = context.createDelay(0.15);
-      const side = context.createStereoPanner();
-      const treble = context.createBiquadFilter();
-      treble.frequency.value = 2050;
-      wall.delayTime.value = seconds;
-      side.pan.value = pan;
-      this.#room.connect(wall).connect(treble).connect(side).connect(this.#main);
-    }
+    this.#wheels.connect(this.#room);
+    // Steel, earth and timber on the left, then on the right.
+    this.#echoes = [4260, 1830, 1010, 4260, 1830, 1010].map(
+      (frequency) => new RoadEcho(this.#room, this.#main, frequency),
+    );
   }
 
   set muted(muted: boolean) {
@@ -231,7 +284,8 @@ export class RallyMix {
     const time = head[15] ?? 0;
     // A replay can jump either way. Stop the old pace note and let the
     // sounds at the new location start immediately, in either direction.
-    if (time < this.#last || time > this.#last + 0.3) {
+    const seek = time < this.#last || time > this.#last + 0.3;
+    if (seek) {
       this.#strike = this.#splash = this.#glass = this.#grit = -1;
       if (this.#intercom) this.#call(-1, when);
     }
@@ -264,7 +318,10 @@ export class RallyMix {
 
     const engine = gain * (cabin ? 1 : 1.24);
     this.#motor.frequency.setTargetAtTime(cabin ? 3100 + gas * 1250 : 11000, when, 0.05);
-    this.#room.gain.setTargetAtTime(cabin ? 0.058 : 0.154, when, 0.05);
+    this.#room.gain.setTargetAtTime(cabin ? 0.082 : 0.215, when, 0.05);
+    for (const [i, echo] of this.#echoes.entries()) {
+      echo.move(cues, 44 + i * 3, when, head[2] === 1, seek);
+    }
     // Tune to the strongest firing orders in each loop. The guest
     // synthesizes the individual pulses, including the car alongside.
     if (car === 5) {

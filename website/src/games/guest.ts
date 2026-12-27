@@ -82,7 +82,9 @@ export type RoadPanel =
   | "finish"
   | "school"
   | "review"
-  | "summary";
+  | "summary"
+  | "example"
+  | "slow";
 
 export type Arrival = {
   car: number;

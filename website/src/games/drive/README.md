@@ -42,6 +42,15 @@ the exit. In a rear-drive car, ease off if the tail keeps coming round.
 The steering keys have extra opposite lock during unaided slides.
 H hides the angle scale and coach along with the rest of the overlay.
 
+Press V, tap Watch or click the left stick on the lesson card to watch
+a gold run in the selected car. Space, the lower face button or ½×
+switches between half and full speed. Watch the wheel and pedals at the
+bottom of the picture and the cues above the road. C changes camera,
+R restarts the example and V takes you back to the card. Press Enter or
+tap My turn to retry from the same start with your own shift and assist
+settings. The example runs the ordinary driving physics with a stick,
+automatic gears and assists. It cannot change a medal or set a record.
+
 The [school](school.sq) uses the race's drift judge and timing beam.
 There are no rivals. Bronze requires a catch on each marked bend.
 For silver, stay on the gravel without hitting anything and save at
@@ -54,7 +63,11 @@ with the same cameras, controls and steering display as a race.
 ## Racing and replays
 
 You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
-the touch pads or a controller. Space locks the rear wheels. C cycles between
+the touch pads or a controller. Tap or hold an arrow on a touch screen.
+Slide across to the other arrow to unwind and countersteer in one movement.
+The gap is straight ahead. Slide between Brake and Gas to feather the pedals
+or coast in the middle. Both thumbs work independently with Slide held.
+Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
 overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
 start lamps stay on. The orange line on the route shows the next 180 m.
@@ -406,8 +419,10 @@ the BMW's recessed alloy, pressed steel on the Golf and Escort, the
 [205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
 and the 601's raised hubcap. The Escort and Trabant use 13-inch rims.
 Each vent opens through the metal. Below a projected radius of 14 pixels
-in a 720-line view (23 on the cheaper path), a second rotating mesh
-keeps those holes but leaves out the valve, nuts and separate brakes.
+in a 720-line view, a second rotating mesh keeps those holes but leaves
+out the valve, nuts and separate brakes. In the lower-cost renderer
+opponents switch at 23 pixels. The player's wheels keep the full detail
+through both chase views.
 
 The caliper shapes and clearance around the hub are estimates. Braking
 uses the tyre solver and a shared nominal brake bias.
@@ -422,8 +437,31 @@ section the estimated vertical stiffness is about 200 N/mm. The model
 doesn't simulate pressure or temperature. Clay packs into the grooves on
 the verge and washes out in standing water. Spin speeds up drainage.
 
-Each side picks up mud according to the slip and
-surface under its two tyres. Recovery retains that dirt. The models are
+Each tyre casts a contact shadow along its own steering direction. Its
+footprint follows the loaded radius, tread width and sideways flex of the
+belt. The shadow widens and softens when the suspension lifts a wheel.
+The floor pan uses the same approximation of how much sky a rectangle
+blocks at a given height above the gravel.
+
+The four rubber mud flaps bend under the local air speed, fore-and-aft
+acceleration and the spray thrown off each loaded tyre. The lower 145 mm
+of each strip curls on a circular arc below a bolted clamp. Hard suspension
+compression can push the lip back. A damped spring returns it towards the
+moulded curve. Shadows and wet-road reflections follow the same bend.
+Stiffness, inertia, drag and spray forces are estimates.
+The flaps have no effect on grip or lap times.
+
+Each side picks up mud according to the slip and surface under its two
+tyres. Recovery retains that dirt. [pictures.sq](pictures.sq) builds a
+tile of grazing impacts and smaller droplets torn from each clump.
+As the film builds up, each group appears together. Its colour, relief
+and arrival threshold are filtered with its coverage. The pattern wraps
+from the doors around the boot and across the bumper inserts, lights and
+plates. Deposits attenuate both the tail and brake filaments. This
+approximates spray exposure without tracking every particle after it
+has landed.
+
+The models are
 built from dimensions and profiles in Squid. No manufacturer CAD, telemetry,
 dyno curves or factory handling validation was available.
 
@@ -577,9 +615,16 @@ uses the current car's reading throughout. Headlamps and signals have
 their own light sources.
 
 The mountain mesh runs under the near tiles to close the valley in long
-downhill views. Twelve sectors share vertices at their boundaries and
-each camera culls them independently. A thin cloud layer crosses the
-high ridges. Fog attenuation uses the depth of each pixel and the range
+downhill views. The valley floor uses 128 rays. A fan of triangles
+joins it to 768 rays around the skyline. The rings stay close together
+where most of the cliffs rise, between 1.4 and 5 km from the centre.
+Twelve sectors share positions and normals along their edges. Each
+camera culls them independently.
+
+Two wind-driven layers of cloud cross the high ridges. The view and
+reflections pick up the sky colour in the direction of each ray.
+The longer its path through the cloud, the less rock shows through.
+Fog attenuation uses the depth of each pixel and the range
 of each airborne particle. At half resolution, rays sample the height
 and the shadow cast by the hills at the same six-metre grid corners.
 A shallow layer of mist follows the valleys and drifts with the rain.
@@ -591,6 +636,9 @@ Four breaks in the tree cover mark the shore, two ridges and the logging
 cut. The three sun shadow maps blend by distance as well
 as coverage. A narrow strip of taller trees farther uphill can cast long
 shadows into the closest map even when their trunks are out of frame.
+[grove.sq](grove.sq) assigns the distant trees to 160 m squares once.
+For the close views it bounds small groups in planting order so the
+camera can skip a whole stand without missing an uphill shadow.
 
 Near the road each fir grows fluted roots, forked dead branches and
 snapped limbs. The lower bole takes on damp lichen. [plants.sq](plants.sq)
@@ -615,11 +663,13 @@ around an obstruction.
 
 The fourth layer of the shadow texture holds the six headlamp views.
 Each projects from 72 cm behind its own bumper at the height of its
-lamps. The player's beam uses the lower half. Five smaller tiles above
-it cover the opponents. A car casts into the other beams. It never
-obstructs its own. Wet reflections, spray and falling raindrops all
-test this layer. In the lighter renderer only cars cast into an
-opponent's tile. Distant shadows fade between 56 and 73 metres.
+lamps. The light cones, shadow views, glints on the bulbs and lighting
+of the spray roll with the body on its suspension. The player's beam
+uses the lower half. Five smaller tiles above it cover the opponents.
+A car casts into the other beams. It never obstructs its own. Wet
+reflections, spray and falling raindrops all test this layer. In the
+lighter renderer only cars cast into an opponent's tile. Distant shadows
+fade between 56 and 73 metres.
 
 Two tripod lights share the last half-row. [trackside.sq](trackside.sq)
 supplies the centres of their reflector bars and the spot on the road
@@ -778,10 +828,19 @@ A receding film pinches into stationary pearls before it disappears.
 Near the scuttle the local air pressure is lower. At the same road speed
 a large drop can run down the bottom half and be blown up near the roof.
 
-The rubber sweeps two arcs, gathering water on the leading edges. Each contact
-can leave a short, thinning trail of water and dirt along the blade's
-path until the return stroke wipes it away. The renderer sums the heights
-of beads, rivulets and deposits. [view.ts](view.ts) maps each viewing ray
+[Each wiper](wiper.sq) collects water and dirt in 32 sections along
+the rubber. Gravity, wind and centrifugal acceleration move the water.
+A conservative one-dimensional flow calculation transfers suspended
+dirt with it and feeds droplets at the heel and tip. At each reversal
+the [ridge of water](shaders/ridge.frag) clings to the old contact line,
+then breaks into beads at intervals based on the local capillary time.
+The other blade can collect them on the return stroke. This is a thin
+film approximation. A fixed wetting fraction accounts for the residue
+left on the pane. In heavy spray, new splashes and moving beads take
+priority over old clear specks after the contact and merge pass.
+
+The renderer adds the heights of the beads, ridges, rivulets and deposits.
+[view.ts](view.ts) maps each viewing ray
 onto the pane so the water stays attached as the driver moves.
 Spray emitters follow the player car. Switching to chase or trackside
 view keeps the same drops running, colliding and being swept away.
@@ -798,6 +857,17 @@ The car’s environment map approximates rays leaving the screen and
 reflections back into the cabin. The brighter lower rim includes a spread
 of skylight. Four extra samples around each wet point approximate focusing
 on the road. The lower-cost renderer uses the centre ray alone.
+
+The [dashboard reflection](shaders/scuttle.vert) uses the fascia and
+recessed demister vents of the selected car. After the wet road has sampled
+the six car reflections, their buffer holds a view of that part of the
+body reflected in the windscreen. The [lighting pass](shaders/scuttle.frag)
+checks where sunlight crosses the edges of the pane and tests the trees
+outside for shade. A second, fainter image comes from the outer face of
+the glass. Its offset depends on the angle of incidence and the depth
+of the virtual image. A wet patch weakens this second return. All six
+cars use an estimated 4.8 mm laminated screen with an effective refractive
+index of 1.52. The exposure compensates for light lost straight ahead.
 
 Both views show the same three-dimensional arms and blades.
 Their lengths are chosen for the rally cars in 25 mm steps to clear the
@@ -867,6 +937,17 @@ interpolation adapts that stream to the output device. On a slow
 graphics frame the engine keeps firing at its last rpm. The game also
 generates PCM directly while the worklet starts, if it fails or if the
 browser lacks the API.
+
+[acoustics.sq](acoustics.sq) estimates six early reflections of the car
+and road sounds. On each side the steel rail, earth bank and trees have
+different delays, directions and high-frequency roll-offs. Delay is the
+extra distance to a mirrored source divided by 343 m/s. Rail coverage
+comes from the collision map. The height of the shoulder and the density
+of the planted trees affect the other four paths. Each face is a local
+vertical plane. The car and nearby traffic share one source for this
+approximation. The direct engines retain their individual positions.
+[mixer.ts](mixer.ts) fades the returns during a camera cut and lets
+the delays refill after seeking through a replay.
 
 Each viewing area contributes to the level, stereo position and Doppler
 shift of the crowd. The cockpit filters the cheers and the co-driver

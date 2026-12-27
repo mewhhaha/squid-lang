@@ -914,9 +914,9 @@ pub func school_card (road: circuit.Circuit) -> (car: Car) -> (run: school.Attem
   let bar = y+423.0*s
   out := strip self lo bar (198.0*s) (58.0*s) (alpha ice 0.09)
   out := centre self (&b"G   GARAGE"[..]) (lo+99.0*s) (bar+20.0*s) (18.0*s) ice
-  if done and replay:
+  if not done or replay:
     out := strip self (x+279.0*s) bar (197.0*s) (58.0*s) (alpha ice 0.12)
-    out := centre self (&b"V   REPLAY"[..]) (x+377.0*s) (bar+20.0*s) (18.0*s) ice
+    out := centre self (if done then &b"V   REPLAY"[..] else &b"V   WATCH GOLD"[..]) (x+377.0*s) (bar+20.0*s) (18.0*s) ice
   else:
     out := centre self (&b"A  D   SELECT"[..]) (x+374.0*s) (bar+21.0*s) (15.0*s) soft
   out := strip self (x+515.0*s) bar (271.0*s) (58.0*s) amber
@@ -981,3 +981,39 @@ pub func coach (out: own #[F32]) -> (run: school.Attempt) -> (car: Car) -> (x: F
   out := right self turn (x+8.0*s) py h ice
   out := digits self (F32.to_u32 (gap+0.5)) 1 (x+61.0*s) py h amber
   return glyph out 77 (x+72.0*s) (py+4.0*s) (16.0*s) amber
+
+// Watch a clean run with live controls. The trial's own calls and
+// turn-in marks stay in the same position as on the player's attempt.
+pub func example_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
+  let s = max 0.001 (min (w/1050.0) (h/720.0))
+  let u = (x - 0.5*w)/s
+  let v = (h-y)/s
+  if v < 16.0 or v > 76.0 or u < -254.0 or u > 254.0: return 0
+  if u < -105.0: return 1
+  if u < 66.0: return 2
+  return 3
+
+pub func example (run: school.Attempt) -> (car: Car) -> (gear: U32) -> (inside: Bool) -> (slow: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+  let x = w*0.5
+  let y = h-46.0*s
+  let out: #[F32] = #[]
+  let off = if inside then 91.0 * fleet.seat car.chassis.id * s else 0.0
+  out := coach self run car (x+off) s
+  out := darken self (54.0*s) (23.0*s) (310.0*s) (124.0*s) 0.74
+  out := racing_stripe self (32.0*s) (29.0*s) (26.0*s)
+  out := text self (&b"GOLD RUN"[..]) (49.0*s) (31.0*s) (20.0*s) ice
+  out := right self (if slow then &b"0.5X"[..] else &b"1X"[..]) (223.0*s) (32.0*s) (18.0*s) amber
+  out := slide self car false true w s
+  let end = w-32.0*s
+  out := darken self end (27.0*s) (293.0*s) (118.0*s) 0.73
+  out := right self (&b"C   VIEW"[..]) (end-124.0*s) (34.0*s) (17.0*s) ice
+  out := digits self (F32.to_u32 (car.speed*3.6+0.5)) 1 (end-44.0*s) (29.0*s) (26.0*s) ice
+  out := right self (&b"KM/H"[..]) end (40.0*s) (13.0*s) soft
+  out := darken self x h (w*1.13) (133.0*s) 0.82
+  out := controls self car gear false w h s
+  out := strip self (x-253.0*s) (y-23.0*s) (142.0*s) (46.0*s) (alpha ice 0.12)
+  out := centre self (&b"V   LESSONS"[..]) (x-182.0*s) (y-8.0*s) (16.0*s) ice
+  out := strip self (x-99.0*s) (y-23.0*s) (159.0*s) (46.0*s) (alpha ice 0.12)
+  out := centre self (if slow then &b"SPACE   1X"[..] else &b"SPACE   0.5X"[..]) (x-20.0*s) (y-8.0*s) (16.0*s) ice
+  out := strip self (x+72.0*s) (y-23.0*s) (181.0*s) (46.0*s) amber
+  return centre out (&b"ENTER   MY TURN"[..]) (x+162.0*s) (y-8.0*s) (17.0*s) black

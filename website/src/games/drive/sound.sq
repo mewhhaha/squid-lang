@@ -2,6 +2,7 @@
 // envelopes between packets, even when the browser asks for uneven blocks.
 import { Vec3 } from "std/vector"
 import { at } from "./bits"
+import * as acoustics from "./acoustics"
 import * as fleet from "./fleet"
 import { Wheel } from "./motion"
 
@@ -13,7 +14,7 @@ const tau: F32 = 6.2831853
 // hears exactly its own RPM. Take 343 m/s for the speed of sound.
 pub func doppler (to: Vec3) -> (ear: Vec3) -> (source: Vec3): F32 =>
   let dir = to * (1.0 / max 1.0 to.length)
-  return (343.0 + clamp (-60.0) 60.0 (dir.dot ear)) / (343.0 + clamp (-60.0) 60.0 (dir.dot source))
+  return (acoustics.speed + clamp (-60.0) 60.0 (dir.dot ear)) / (acoustics.speed + clamp (-60.0) 60.0 (dir.dot source))
 
 // A slot follows the same entrant even as the running order changes.
 // Revs are already Doppler shifted. The envelope includes range, load

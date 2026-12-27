@@ -1,6 +1,5 @@
-// Every picture the game uses, worked out from nothing: tarmac, earth, soft
-// noise, a fir twig, the letters and the boards along the track.
-// Pictures repeat without a seam, so their noise lives on a ring.
+// Generated textures for road grit, mud spray, soft noise, letters
+// and trackside boards. Noise and droplets wrap around their tiles.
 
 import { at, chance, hash, word } from "./bits"
 
@@ -96,22 +95,55 @@ pub func tarmac (_: Unit): Picture =>
       tones := self.push (clamp 0.0 1.0 (max a b * (0.25 + 0.75 * shade) * 0.8 + 0.25 * soft))
   return relief side heights tones 0.42
 
-// Earth, roots and short grass.
-pub func soil (_: Unit): Picture =>
-  let side = 256u32
-  let heights: #[F32] = Array.with_capacity (side * side)
-  let tones: #[F32] = Array.with_capacity (side * side)
-  for y in 0..side:
-    for x in 0..side:
-      let u = U32.to_f32 x / U32.to_f32 side
-      let v = U32.to_f32 y / U32.to_f32 side
-      let warp = layers (u * 8.0) (v * 8.0) 8 3 31
-      let rough = layers (u * 9.0 + warp * 0.7) (v * 9.0 + warp * 0.7) 9 6 40
-      let clump = stone (u * 38.0) (v * 38.0) 38 5
-      let h = clamp 0.0 1.0 ((rough - 0.5) * 1.7 + 0.5 + (0.45 - clump.near) * 0.42)
-      heights := self.push h
-      tones := self.push (clamp 0.0 1.0 ((layers (u * 24.0) (v * 24.0) 24 4 60 - 0.5) * 1.8 + 0.5 + (h - 0.5) * 0.5))
-  return relief side heights tones 0.85
+// A tile of mud striking a panel at a grazing angle. The head spreads
+// sideways and the wake tapers along the paint. Keep the coverage in
+// red, then the order of arrival, relief and shade times that coverage
+// so a distant fleck retains its colour as the mip levels blend.
+func dab (words: own #[U32]) -> (u: F32) -> (v: F32) -> (r: F32) -> (slope: F32) -> (tail: F32) -> (arrival: F32) -> (shade: F32): #[U32] =>
+  let end = F32.to_u32 (u + r * (1.0 + tail) + 2.0)
+  for x in F32.to_u32 (u - r - 1.0)..end:
+    let dx = U32.to_f32 x + 0.5 - u
+    let rise = v + dx * slope
+    let stretch = if dx > 0.0 then 1.0 + tail else 1.0
+    let a = dx / (stretch * r)
+    let pinch = 1.0 / (1.0 - 0.48 * clamp 0.0 1.0 a)
+    let stop = F32.to_u32 (rise + r + 2.0)
+    for y in F32.to_u32 (rise - r - 1.0)..stop:
+      let b = (U32.to_f32 y + 0.5 - rise) * pinch / r
+      let d = a * a + b * b
+      if d < 3.6:
+        let k = (y & 511) * 512 + (x & 511)
+        let grit = chance (x >> 1) (y >> 1)
+        let coverage = clamp 0.0 1.0 (0.5 + r * (0.89 + 0.22 * grit - sqrt d))
+        if k < words.length and tone coverage > (words[k] & 255):
+          let thick = (0.35 + 0.65 * min 1.0 (r / 3.0)) * (1.0 - min 0.91 (d * 0.84))
+          words[k] := rgba coverage (coverage * arrival) (coverage * thick) (coverage * shade)
+  return words
+
+pub func spatter (_: Unit): Picture =>
+  let words: #[U32] = Array.create (512 * 512) 0u32
+  for i in 0u32..6600u32:
+    let x = 512.0 + 512.0 * chance i 80
+    let y = 512.0 + 512.0 * chance i 81
+    let t = chance i 82
+    let u = t * t * t
+    let radius = 0.54 + 4.03 * u * u
+    let slope = 0.57 * (chance i 83 - 0.5)
+    let stretch = chance i 84
+    let tail = 0.21 + 2.15 * stretch * stretch
+    let arrival = chance i 85
+    let shade = 0.21 + 0.76 * chance i 86
+    words := dab self x y radius slope tail arrival shade
+    // A clump breaks up into smaller droplets. They land in a
+    // loose fan but join the parent in the very same splash.
+    if radius > 1.25:
+      for j in 0u32..5u32:
+        let k = i * 5 + j
+        let dx = (chance k 87 - 0.23) * radius * (4.0 + 4.5 * tail)
+        let dy = slope * dx + radius * (chance k 88 - 0.5) * 6.0
+        let size = 0.45 + radius * chance k 89 * 0.29
+        words := dab self (x + dx) (y + dy) size slope (0.69 * tail) arrival shade
+  return $Picture { wide: 512, high: 512, words }
 
 // Four soft noises in one picture.
 pub func soft (_: Unit): Picture =>

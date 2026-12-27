@@ -30,6 +30,7 @@ pub const end_grain: U32 = 16
 pub const cloth: U32 = 17
 pub const helmet: U32 = 18
 pub const visor: U32 = 19
+pub const mudguard: U32 = 20
 pub const headlamp: U32 = 21
 pub const fitting: U32 = 22
 pub const steering: U32 = 23
@@ -48,6 +49,7 @@ pub const trousers: U32 = 35
 pub const left_boot: U32 = 36
 pub const right_boot: U32 = 37
 pub const pedal: U32 = 38
+pub const trim: U32 = 39
 
 pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
 

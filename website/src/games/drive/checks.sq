@@ -9,11 +9,15 @@ import * as motion from "./motion"
 import * as drift from "./drift"
 import * as school from "./school"
 import * as rack from "./rack"
+import * as wiper from "./wiper"
 import * as rain from "./rain"
 import * as spray from "./spray"
 import * as sound from "./sound"
 import * as replay from "./replay"
 import * as timing from "./timing"
+import * as acoustics from "./acoustics"
+import * as land from "./land"
+import * as grove from "./grove"
 import * as hud from "./hud"
 import { vec } from "./bits"
 
@@ -380,7 +384,7 @@ func still_air (glass: rain.Glass) -> (speed: F32): rain.Flow =>
 
 func bead (r: F32): rain.Drop => $rain.Drop {
   x: 0.0, y: 460.0, r, seed: 0.5, silt: 0.0, vx: 0.0, vy: 0.0,
-  tx: 0.0, ty: 0.0, birth: 0.0, life: 9.0, carried: false,
+  tx: 0.0, ty: 0.0, birth: 0.0, life: 9.0,
   anchor_x: 0.0, anchor_y: 0.0, segment: 0.0,
 }
 
@@ -1259,13 +1263,15 @@ io test_clock (): test.Report => test.run check_clock
 
 func check_replay (): Unit ! { test.Test } =>
   let tape = replay.empty ()
-  let step = $replay.Input { dt: 0.02, held: 4, pressed: 128, steer: 0.375, gas: 0.8, brake: 0.0 }
+  let step = $replay.Input { dt: 0.02, held: 4, pressed: 128, steer: 0.375, gas: 0.8, brake: 0.0, thumb: -0.5 }
   for _ in 0u32..40u32:
     tape := replay.record self (@copy step)
   use test.holds "unfinished race" (not (replay.ready tape))
   tape := replay.rewind self
   tape := replay.record self step
   use test.eq "playback controls are separate" 40u32 tape.inputs.length
+  if tape.inputs.length > 0:
+    use test.eq "saved thumb travel" (-0.5f32) tape.inputs[0].thumb
   for i in 0u32..40u32:
     tape := replay.due self 0.01
     use test.eq "fast viewer" (max 1 ((i+1)/2)) tape.next
@@ -1557,6 +1563,33 @@ func check_rubber (): Unit ! { test.Test } =>
   for _ in 0..60:
     w := motion.tread self 0.282 0.0 (1.0 / 30.0)
   use test.holds "no more pickup in flight" (w.rubber.clay < 0.002 and w.rubber.film < 0.3)
+  // The wheel can turn freely in flight. Its mudguard still bends in
+  // the slipstream, but water is only thrown while the tyre is loaded.
+  let dt = 1.0 / 240.0
+  w.spin := 92.0
+  w.turf := 0.0
+  let spray = @copy w
+  spray.load := 2500.0
+  for _ in 0..240:
+    w := motion.deflect self 26.0 0.282 0.0 dt
+    spray := motion.deflect self 26.0 0.282 0.0 dt
+  let angle = w.rubber.bend
+  use test.near "air load balances the spring" 0.0001 (26.0 * 26.0 * 0.00054) (0.91 * angle * (1.0 + 0.77 * angle * angle))
+  use test.holds "water thrown onto the strip" (spray.rubber.bend > angle + 0.12)
+  let peak = 0.0
+  let low = 0.0
+  for _ in 0..240:
+    w := motion.deflect self 0.0 0.282 0.0 dt
+    low := min low w.rubber.bend
+  use test.holds "rebounds then settles" (low < -0.02 and abs w.rubber.bend < 0.0001 and abs w.rubber.rate < 0.001)
+  for hit in 0u32..80u32:
+    w.press := if hit < 12 then 0.105 else 0.0
+    w := motion.deflect self 0.0 0.282 0.0 dt
+    peak := max peak w.rubber.bend
+  use test.holds "folds back on hard compression" (peak > 0.6)
+  for _ in 0..100:
+    spray := motion.deflect self 60.0 0.282 12.0 dt
+    use test.holds "flap held inside limits" (spray.rubber.bend >= -0.16 and spray.rubber.bend <= 1.21)
   return ()
 
 io test_rubber (): test.Report => test.run check_rubber
@@ -1798,6 +1831,30 @@ func check_school (): Unit ! { test.Test } =>
         use test.near "rolling tyre" 0.001 car.speed (wheel.spin * setup.radius)
       let mark = school.finish (school.ready id) 2.0 10.0 school.blank
       use test.holds "must catch every bend" (mark.mark.grade == 0 and not mark.record)
+      // Drive every advertised gold example from the rolling start.
+      // Route the stick through the same limits and aids as a human.
+      let driver = school.idle
+      driver.active := true
+      car.nerve := school.pace i id
+      let watch = school.ready id
+      let gate = school.gate course
+      let elapsed = 0.0f64
+      for _ in 0..3600:
+        (driver, let axis, let gas, let brake, let lock) := school.teach self road id car
+        let hands = $motion.Hands {
+          steer: motion.request car 0.0 axis true, gas, brake, lock, assisted: true, change: $motion.Automatic,
+        }
+        let driven = motion.drive road car hands school.interval
+        let after = timing.scored road #[car] #[driven] gate elapsed school.interval
+        if after.length == 0: break
+        watch := school.update self car after[0]
+        car := @copy after[0]
+        if car.gone >= gate: break
+        elapsed := self + school.interval.to_f64
+      watch := school.finish self car.run.bank (F64.to_f32 car.run.finish) school.blank
+      use test.holds "the instructor crossed the beam" (car.run.finish > 0.0f64)
+      use test.holds "one pull per bend" (driver.bend == id)
+      use test.holds "gold with no contact or excursions" (watch.mark.grade == 3 and watch.clean)
   // Two catches in the same right hander are only one of the targets.
   let run = school.ready 3
   let a = school.rolling road (school.course 3) (fleet.cup 0)
@@ -1875,3 +1932,191 @@ func check_broadcast (): Unit ! { test.Test } =>
   return ()
 
 io test_broadcast (): test.Report => test.run check_broadcast
+
+// The far mesh and the per-frame list are two different partitions.
+// Cross both internal and outer grid boundaries in planting order.
+func check_grove (): Unit ! { test.Test } =>
+  let firs: #[F32] = #[
+    -670.0, 0.0, -670.0, 0.0, -640.0, 0.0, -620.0, 1.0,
+    -479.5, 0.0, -540.0, 2.0, -480.5, 0.0, -540.0, 3.0,
+    640.0, 0.0, 647.0, 4.0, 590.0, 0.0, 571.0, 5.0,
+    0.0, 0.0, 0.0, 6.0,
+  ]
+  let tiles = grove.divide firs
+  use test.eq "eight squares across" 64u32 tiles.length
+  if 63 < tiles.length:
+    use test.eq "outer and inner edges" 12u32 tiles[0].length
+    use test.eq "internal boundary" 4u32 tiles[1].length
+    use test.eq "the origin" 4u32 tiles[36].length
+    use test.eq "top corner" 8u32 tiles[63].length
+    if 11 < tiles[0].length:
+      use test.near "stable order" 0.001 3.0 tiles[0][11]
+  let boxes = grove.group firs
+  let next = 0u32
+  for box in boxes:
+    use test.eq "contiguous runs" next box.start
+    use test.holds "no empty stand" (box.end > box.start)
+    for i in box.start..box.end:
+      let j = 4*i
+      if j < firs.length and j + 2 < firs.length:
+        let x = firs[j]
+        let z = firs[j+2]
+        let dx = x - box.x
+        let dz = z - box.z
+        use test.holds "circle covers every trunk" (dx*dx + dz*dz <= box.radius*box.radius)
+        for k in 0u32..18u32:
+          let a = U32.to_f32 k * 0.35
+          let across = vec (cos a) 0.0 (sin a)
+          let near = vec (x+35.999*across.x) 3.0 (z+35.999*across.z)
+          let far = vec (x+157.0*across.z-29.999*across.x) 1.2 (z-157.0*across.x-29.999*across.z)
+          use test.holds "keep nearby trunks" (grove.nearby box near across)
+          use test.holds "keep uphill shadows" (grove.nearby box far across)
+          use test.holds "skip remote woods" (not (grove.nearby box (vec (x+480.0) 0.0 z) across))
+    next := box.end
+  use test.eq "all firs" (firs.length/4) next
+  return ()
+
+io test_grove (): test.Report => test.run check_grove
+
+func check_echoes (): Unit ! { test.Test } =>
+  let centre = vec 0.0 0.6 0.0
+  let right = vec (-1.0) 0.0 0.0
+  let left = vec 1.0 0.0 0.0
+  let wall = vec 6.0 0.0 0.0
+  let path = acoustics.trace centre centre right wall left
+  use test.near "return trip to the wall" 0.000001 (12.0 / acoustics.speed) path.seconds
+  use test.near "left pan" 0.0001 (-0.97) path.pan
+  let reverse = acoustics.trace centre centre left wall left
+  use test.near "listener looking back" 0.0001 (0.0-path.pan) reverse.pan
+  let near = centre + left*3.0
+  let close = acoustics.trace near near right wall left
+  use test.holds "the closer wall is louder" (close.gain > path.gain)
+  use test.near "half the round trip" 0.000001 (0.5*path.seconds) close.seconds
+  let outside = centre + left*7.0
+  use test.near "opposite sides of the plane" 0.0001 0.0 (acoustics.trace centre outside right wall left).gain
+  let ear = vec 0.0 1.8 5.0
+  let diagonal = acoustics.trace centre ear right wall left
+  let expected = (sqrt (169.0 + 1.44) - sqrt (25.0 + 1.44)) / acoustics.speed
+  use test.near "only delay by the extra path" 0.000001 expected diagonal.seconds
+  use test.near "reflection height" 0.0001 1.2 diagonal.height
+  let fir = acoustics.timber #[0.0,0.0,0.0,384.0]
+  let cherry = acoustics.timber #[0.0,0.0,0.0,-384.0]
+  use test.near "equal stand heights" 0.0001 (acoustics.cover fir centre) (acoustics.cover cherry centre)
+  use test.near "clearing" 0.0001 0.0 (acoustics.cover fir (vec 26.0 0.0 0.0))
+  use test.holds "density varies continuously" (acoustics.cover fir centre > acoustics.cover fir near and acoustics.cover fir near > 0.0)
+  let road = circuit.survey ()
+  let hills = $land.Land { heights: #[], shade: #[], far: #[] }
+  let spot = circuit.offset road 32.0 0.0
+  let p = circuit.place road 32.0 0.0 + centre
+  if road.bend.length > 12:
+    for side in #[1.0,-1.0]:
+      road.bend[12] := side * (-0.03)
+      let mix = acoustics.returns #[] road hills #[] spot p p right
+      use test.eq "six paths, time pan and gain" 18u32 mix.length
+      if mix.length == 18:
+        use test.eq "left rail follows the guard" (side > 0.0) (mix[2] > 0.0)
+        use test.eq "right rail follows the guard" (side < 0.0) (mix[11] > 0.0)
+        use test.holds "rail, bank, forest by distance" (mix[0] < mix[3] and mix[3] < mix[6])
+        use test.holds "no timber in a clearing" (mix[8] == 0.0 and mix[17] == 0.0)
+  return ()
+
+io test_echoes (): test.Report => test.run check_echoes
+
+func check_wipers (): Unit ! { test.Test } =>
+  let calm = $rain.Flow { x: 0.0, y: 0.0, air_x: 0.0, air_y: 0.0 }
+  let top = rain.period*0.5
+  for id in 0..fleet.count:
+    let (a,b) = body.front_glass (fleet.spec id)
+    let sheet = rain.dimensions a b
+    for right in #[false,true]:
+      let arm = rain.linkage sheet right
+      let centre = (arm.heel+arm.tip)*0.5
+      let furthest = 0.0
+      for hz in #[20u32,60u32,120u32]:
+        let line = wiper.catch (wiper.empty ()) arm centre 58.0 0.35
+        let dt = 1.0 / U32.to_f32 hz
+        for _ in 0..hz/2:
+          line := wiper.flow self arm 0.0 0.0 (if right then 4.8 else -4.8) dt
+        let water = 0.0
+        let dirt = 0.0
+        let radius = 0.0
+        for i in 0..line.length:
+          let cell = line[i]
+          use test.holds "nonnegative water and mud" (cell.water >= cell.dirt and cell.dirt >= 0.0)
+          water := self + cell.water
+          dirt := self + cell.dirt
+          radius := self + cell.water*wiper.centre arm i
+        use test.near "water conserved along the rubber" 0.001 58.0 water
+        use test.near "silt follows the water" 0.001 20.3 dirt
+        let position = radius/water
+        use test.holds "rotation moves liquid towards the tip" (position > centre+9.0)
+        if hz == 20:
+          furthest := position
+        else:
+          use test.near "steady flow across refresh rates" 0.35 furthest position
+
+      // Neither displayed frame is at the maximum angle. The ridge
+      // still has to reach it, hold briefly and then feed real drops.
+      let glass = rain.empty (125+id)
+      glass.last := 1.0
+      glass.motor := top-0.032
+      glass.blade := rain.blade_at glass.motor
+      glass.way := 1.0
+      if right:
+        glass.near := wiper.catch self arm centre 52.0 0.6
+      else:
+        glass.far := wiper.catch self arm centre 52.0 0.6
+      glass := rain.step self 1.04 0.04 0.0 calm 0.0 0.0 (top+0.008) sheet
+      use test.near "sweep reaches the top between frames" 0.00001 (rain.blade_at top) glass.spill.blade
+      use test.near "reversal belongs to the correct time" 0.00001 1.032 glass.spill.born
+      use test.holds "two independent leading edges" (glass.spill.way > 0.0 and glass.way < 0.0)
+      use test.holds "the ridge clings before releasing" ((rain.ridges glass sheet).length > 0 and glass.beads.length == 0)
+      for j in 1..10:
+        let t = U32.to_f32 j*0.04
+        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet
+      let total = 0.0
+      for d in glass.beads:
+        total := self + rain.volume d.r
+        use test.near "suspended dirt in released water" 0.001 0.60 d.silt
+      use test.holds "water returns to the pane" (total >= 49.0 and total <= 52.01)
+      // The centre of the far blade's arc is also swept by the
+      // driver's blade on the way back. Follow the same deposit.
+      for j in 10..13:
+        let t = U32.to_f32 j*0.04
+        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet
+      use test.holds "old ridge cleared" (glass.spill.way == 0.0)
+      let caught = 0.0
+      let silt = 0.0
+      for p in glass.near:
+        caught := self+p.water
+        silt := self+p.dirt
+      if right:
+        use test.holds "outside edge stays wet" (glass.beads.length > 0 and caught == 0.0)
+      else:
+        use test.holds "the other blade recaptures the spill" (glass.beads.length == 0 and caught > 0.0)
+        use test.near "allow for film left by the second contact" 0.03 (total*0.78) caught
+        use test.near "mud transfers between blades" 0.001 (caught*0.6) silt
+  let (a,b) = body.front_glass (fleet.spec fleet.trueno)
+  let sheet = rain.dimensions a b
+  let full = rain.empty 433
+  full.last := 1.0
+  full.settled := true
+  for i in 0..2304:
+    let spot = bead 0.85
+    spot.x := U32.to_f32 (i%64)*15.0 - 480.0
+    spot.y := U32.to_f32 (i/64)*9.0 + 181.0
+    full.beads := self.push spot
+  let arm = rain.linkage sheet true
+  let line = wiper.catch (wiper.empty ()) arm ((arm.heel+arm.tip)*0.5) 62.0 0.75
+  full.spill := wiper.stop line (wiper.empty ()) 1.0 (rain.blade_at top) 77
+  for i in 1..13:
+    full := rain.step self (1.0+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet
+    use test.holds "limited height field" (full.beads.length <= 2304)
+  let dirty = false
+  for d in full.beads:
+    if d.r > 2.0 and d.silt > 0.7:
+      dirty := true
+  use test.holds "old pinned specks make room for an incoming splash" dirty
+  return ()
+
+io test_wiper_water (): test.Report => test.run check_wipers

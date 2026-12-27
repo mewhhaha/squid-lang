@@ -109,3 +109,36 @@ pub func finish (run: own Attempt) -> (bank: F32) -> (seconds: F32) -> (best: Ma
   run.mark := $Mark { grade, credit: bank, seconds }
   run.record := better run.mark best
   return run
+
+// The example driver uses the same stick, pedals and handbrake that
+// the player gets. Sample at 120 Hz so half speed still gives a 60 Hz
+// steering trace. Keep the driver's commands out of the medal table.
+pub const interval: F32 = 1.0 / 120.0
+pub type Instructor is data = $Instructor {
+  active: Bool, slow: Bool, bend: U32, hold: F32,
+}
+pub const idle: Instructor = $Instructor { active: false, slow: false, bend: 0, hold: 0.0 }
+
+pub func pace (car: U32) -> (id: U32): F32 =>
+  return if car == fleet.bmw and id > 1 then 1.02 else 0.98
+
+pub func teach (guide: own Instructor) -> (road: circuit.Circuit) -> (id: U32) -> (car: motion.Car): (Instructor,F32,F32,F32,Bool) =>
+  let aim = motion.judge road car
+  let slip = motion.angle car
+  // Leave room to open the steering as the car rotates. Anticipate
+  // the catch with the yaw rate and account for the rack assistance.
+  let travel = motion.travel (motion.corner car)
+  let unwind = (0.11*slip + 0.047*car.yawing) * smoothstep 0.045 0.19 (abs slip)
+  let wish = aim.steer + clamp (-0.35) 0.35 (sin slip * 0.75) + car.yawing*0.02 - unwind
+  let steer = clamp (-1.0) 1.0 (wish / travel)
+  // Carry a little more speed into the linked bends in the BMW.
+  // Wait for the deeper apex there and pull just once per turn.
+  let offset = if car.chassis.id == fleet.bmw and id == 2 then 4.0 else 0.0
+  guide.hold := if abs (slip+car.yawing*0.14) > 0.26 then 0.0 else max 0.0 (self - interval)
+  if guide.bend < id and car.gone + 150.0 >= turn_in id guide.bend + offset:
+    guide.hold := (if guide.bend == 2 then 0.41 else 0.36) - 0.061 * smoothstep 22.0 28.0 car.speed
+    guide.bend := self + 1
+  let gas = if guide.hold > 0.0 then 0.0 else aim.gas
+  let brake = if guide.hold > 0.0 then 0.0 else aim.brake
+  let hand = guide.hold > interval * 0.5
+  return (guide,steer,gas,brake,hand)

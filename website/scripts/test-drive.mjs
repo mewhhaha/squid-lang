@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { reduceBody } from "../src/games/drive/distance.ts";
 import { elements, lensRadii } from "../src/games/drive/elements.ts";
+import { thumbAxis } from "../src/games/drive/thumb.ts";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
   beamTile,
@@ -11,6 +12,9 @@ import {
   workView,
   reflectedView,
   roadNormal,
+  cross as cross3,
+  tyreFootprints,
+  FOOTPRINT_WORDS,
   glassView,
   paneArea,
   TREADS,
@@ -20,6 +24,7 @@ import {
   GAZE,
   PEDALS,
   SHOES,
+  FLAPS,
   DRIVER_WORDS,
   rememberDrivers,
   FRAMES_PER_CAR,
@@ -28,9 +33,9 @@ import {
 import { connectProcess, loadGuest } from "../src/games/guest.ts";
 
 // A rendered pose survives skipped or repeated simulation steps. The
-// previous-transform shader expects six vec4s per driver, in this order.
+// previous-transform shader expects seven vec4s per car, in this order.
 const history = new Float32Array(6 * DRIVER_WORDS);
-const signals = Float32Array.from({ length: SHOES + 12 }, (_, i) => i + 0.5);
+const signals = Float32Array.from({ length: FLAPS + 24 }, (_, i) => i + 0.5);
 for (let posePass = 0; posePass < 2; posePass++) {
   for (let i = 0; i < signals.length; i++) signals[i] += posePass;
   rememberDrivers(history, signals);
@@ -39,6 +44,7 @@ for (let posePass = 0; posePass < 2; posePass++) {
       Array.from(signals.subarray(start + 4 * car, start + 4 * car + 4)),
     );
     expected.push(...signals.subarray(SHOES + 2 * car, SHOES + 2 * car + 2), 1, 0);
+    expected.push(...signals.subarray(FLAPS + 4 * car, FLAPS + 4 * car + 4));
     assert.deepEqual(
       Array.from(history.subarray(car * DRIVER_WORDS, (car + 1) * DRIVER_WORDS)),
       expected,
@@ -111,8 +117,8 @@ for (const side of [512, 2048]) {
     tiles.push([x, y, w, h]);
   }
 }
-// Aim each light up and down a grade. Its two bulb centres should be
-// symmetric and level from its own view, regardless of the driver's eye.
+// Aim up and down a grade as the body rolls. The two bulb centres
+// should stay level in their own shadow map from any driver's eye.
 for (const grade of [-0.28, 0.12]) {
   const lighting = new Float32Array(96);
   const origin = [85, 12, 13],
@@ -122,11 +128,15 @@ for (const grade of [-0.28, 0.12]) {
   for (let i = 0; i < 6; i++) {
     const facing = 1.073 * i;
     const axis = [Math.sin(facing) * c, s, Math.cos(facing) * c];
-    const up = [-Math.sin(facing) * s, c, -Math.cos(facing) * s];
-    const right = [-Math.cos(facing), 0, Math.sin(facing)];
+    const vertical = [-Math.sin(facing) * s, c, -Math.cos(facing) * s];
+    const lateral = [-Math.cos(facing), 0, Math.sin(facing)];
+    const roll = 0.06 * (i - 2);
+    const up = vertical.map((v, j) => v * Math.cos(roll) + lateral[j] * Math.sin(roll));
+    const right = lateral.map((v, j) => v * Math.cos(roll) - vertical[j] * Math.sin(roll));
     lighting.set(origin, 4 * i);
     lighting.set([...axis, 2.1], 24 + 4 * i);
     lighting.set([0.6, 0.71], 48 + 4 * i);
+    lighting.set(up, 72 + 4 * i);
     const lens = beamView(lighting, i, eye);
     const project = (offset, reach) => {
       const p = origin.map(
@@ -247,6 +257,7 @@ function rimVents(id, points, indices) {
 }
 
 const ridge = new Map();
+const dashboards = new Map();
 const meshes = new Set([
   ...summits,
   ...Array.from({ length: 12 }, (_, i) => 540 + i),
@@ -333,6 +344,7 @@ const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const outerRadii = [0.2888, 0.30455, 0.2888, 0.2971, 0.2888, 0.2811];
 const sections = [0.185, 0.195, 0.185, 0.165, 0.185, 0.145];
 const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
+const bodyWidths = [1.625, 1.645, 1.665, 1.572, 1.572, 1.505];
 const heights = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44];
 const glassTop = (car) => heights[car] - (car === 5 ? 0.072 : 0.042);
 
@@ -566,7 +578,8 @@ function checkSideGlass(car, points, indices) {
   windowFrames.delete(car);
 }
 
-let badgeAtlas = 0;
+let badgeAtlas = 0,
+  spatterSheets = 0;
 let workLights = 0;
 // Preserve the actual triangles behind the animated parts, lettering
 // and lenses. A fan can have two identical corners at the axis.
@@ -578,7 +591,7 @@ async function checkReduction(packet) {
   assert(indices.length > 0 && indices.length < 0.45 * corners.length);
   assert(indices.every((i) => i < packet[1] / 8));
   assert(error > 0 && error <= 0.00501);
-  const moving = new Set([5, 11, 12, 13, 21, 23, 24, 25, 30]);
+  const moving = new Set([5, 11, 12, 13, 20, 21, 23, 24, 25, 30]);
   const same = (a, b) =>
     points[a * 8] === points[b * 8] &&
     points[a * 8 + 1] === points[b * 8 + 1] &&
@@ -603,6 +616,27 @@ for (let batch = 0; batch < 64; batch++) {
   game.step(new Float32Array(9), (words) => {
     ready = words[0] !== 0;
     for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
+      if (words[i] === 2 && words[i + 2] === 1) {
+        spatterSheets++;
+        const width = words[i + 3],
+          height = words[i + 4];
+        assert.equal(width, 512);
+        assert.equal(height, 512);
+        assert.equal(words[i + 1], 3 + width * height);
+        // All three attributes are premultiplied by coverage, even
+        // on the feathered edges where the mips sample bare paint.
+        let coverage = 0;
+        const stages = [0, 0, 0, 0];
+        for (const v of words.subarray(i + 5, i + 5 + width * height)) {
+          const area = v & 255,
+            when = (v >>> 8) & 255;
+          assert(when <= area && ((v >>> 16) & 255) <= area && v >>> 24 <= area);
+          coverage += area;
+          if (area > 127) stages[Math.min(3, Math.floor((4 * when) / area))]++;
+        }
+        const share = coverage / (255 * width * height);
+        assert(share > 0.2 && share < 0.37 && stages.every((n) => n > 8000));
+      }
       if (words[i] === 2 && words[i + 2] === 5) {
         badgeAtlas++;
         const width = words[i + 3],
@@ -702,8 +736,21 @@ for (let batch = 0; batch < 64; batch++) {
         }
         // The mountains need continuous land between the small near
         // tiles and the outer ridge, even where trees hide it.
-        if (words[i + 2] === 256 || summits.includes(words[i + 2]))
+        if (words[i + 2] === 256 || summits.includes(words[i + 2])) {
           ridge.set(words[i + 2], words.slice(i + 4, i + 4 + vertices * 8));
+          // The stitched fan must face the same way as the regular
+          // rings. Only the innermost ring may collapse to one point.
+          const faces = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
+          for (let j = 0; j < faces.length; j += 3) {
+            const a = faces[j] * 8;
+            const b = faces[j + 1] * 8;
+            const c = faces[j + 2] * 8;
+            const turn =
+              (points[b] - points[a]) * (points[c + 2] - points[a + 2]) -
+              (points[c] - points[a]) * (points[b + 2] - points[a + 2]);
+            assert(turn > 0 || (turn === 0 && points[a] === 0 && points[a + 2] === 0));
+          }
+        }
         if (words[i + 2] === 256) {
           const rings = new Set();
           for (let j = 0; j < points.length; j += 8)
@@ -876,9 +923,42 @@ for (let batch = 0; batch < 64; batch++) {
           assert(edge.size >= 80);
           for (const ends of edge.values()) assert.equal(ends.size, 2);
         }
+        if ((name >= 272 && name < 278) || (name >= 290 && name < 296)) {
+          const simple = name >= 290;
+          const id = name - (simple ? 290 : 272);
+          const radius = outerRadii[id],
+            reach = wheelbases[id] * 0.5;
+          const flaps = Array.from({ length: 4 }, () => new Map());
+          for (let j = 0; j < points.length; j += 8) {
+            if (((words[i + 4 + j + 7] >>> 16) & 255) !== 20) continue;
+            const x = points[j],
+              y = points[j + 1],
+              z = points[j + 2];
+            const index = (x > 0 ? 0 : 1) + (z > 0 ? 0 : 2);
+            const strip = flaps[index];
+            if (!strip.has(y)) strip.set(y, []);
+            strip.get(y).push(z - points[j + 5]);
+            // Sweep a cylinder through full lock with a further 24 mm
+            // of allowance for sidewall bulge and shear. The strip
+            // slopes away from the wheel even on rebound.
+            const envelope = Math.hypot(radius + 0.004, sections[id] * 0.5 + 0.024);
+            assert(Math.sign(z) * reach - z > envelope + 0.018);
+          }
+          for (const strip of flaps) {
+            // The skin offset restores one neutral plane through both faces.
+            const plane = Array.from(strip.values()).flat();
+            assert(
+              strip.size >= (simple ? 4 : 8) &&
+                Math.max(...strip.keys()) > 0.21 &&
+                Math.min(...strip.keys()) < 0.07,
+            );
+            assert(Math.max(...plane) - Math.min(...plane) < 0.000001);
+          }
+        }
         // Every exterior cabin carries its own moving controls.
         if (words[i + 2] >= 272 && words[i + 2] < 278) {
-          assert([11, 12, 21, 23, 24, 25, 30].every((kind) => kinds.has(kind)));
+          assert([11, 12, 20, 21, 23, 24, 25, 30, 39].every((kind) => kinds.has(kind)));
+          const inserts = new Set();
           const motors = new Set();
           const id = name - 272;
           const floorEdges = new Map(),
@@ -889,6 +969,14 @@ for (let batch = 0; batch < 64; batch++) {
           const reach = 0.5 * wheelbases[id];
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
+            // Both bumper returns pick up spray, including the 601's
+            // rubber end caps and the Escort's chrome blades.
+            if (
+              ((trait >>> 16) & 255) === 39 &&
+              Math.abs(points[j]) > 0.6 &&
+              Math.abs(points[j + 2]) > reach + 0.18
+            )
+              inserts.add((points[j] < 0 ? 1 : 0) + (points[j + 2] < 0 ? 2 : 0));
             if (((trait >>> 16) & 255) === 25) {
               const slot = trait >>> 24;
               motors.add(slot);
@@ -924,6 +1012,7 @@ for (let batch = 0; batch < 64; batch++) {
           assert.equal(floorEdges.size, 2);
           assert.deepEqual(kickEdges, floorEdges);
           const rear = [272, 274, 276].includes(words[i + 2]);
+          assert.equal(inserts.size, 4);
           assert.deepEqual(motors, new Set(rear ? [0, 255, 128] : [0, 255]));
           assert.equal(rearEdges[name - 272].length >= 4, rear);
         }
@@ -967,6 +1056,23 @@ for (let batch = 0; batch < 64; batch++) {
           }
           assert.equal(bonnet, packed.length);
           assert(bonnet > indices.length && bonnet < indices.length * 1.5);
+          // The reflection pass draws a contiguous range in the
+          // high-detail body. The bonnet indices follow that body.
+          const header = i + 2 + words[i + 1];
+          assert.deepEqual([...words.subarray(header, header + 3)], [25, 3, name]);
+          const start = words[header + 3];
+          const count = words[header + 4];
+          assert(start % 3 === 0 && count % 3 === 0 && start + count <= indices.length);
+          const pad = new Set(full.subarray(start, start + count));
+          assert(pad.size > 0);
+          const section = [];
+          for (const index of pad) {
+            const y = points[index * 8 + 1],
+              z = points[index * 8 + 2];
+            assert(y > 0.35 && y < 1.0 && z > 0.4 && z < 1.03);
+            section.push(y, z);
+          }
+          dashboards.set(car, section);
           checkPanelRims(points, indices, car);
           lenses.set(car, lensFaces(points, indices));
           // Physical half-extents in mm, including the pair of BMW
@@ -1000,20 +1106,27 @@ await Promise.all(reductions);
 assert.equal(windowFrames.size, 0);
 // Closing the loop must reproduce the exact position and normal at
 // each boundary, including the change of detail from floor to peaks.
-const valleyEdge = ridge.get(256).slice(-385 * 8);
+const peakSegments = 64;
+const rowWords = (peakSegments + 1) * 8;
+const valleyEdge = ridge.get(256).slice(-(peakSegments * summits.length + 1) * 8);
 for (const [part, id] of summits.entries()) {
   const section = ridge.get(id);
   const next = ridge.get(summits[(part + 1) % summits.length]);
-  assert.equal(section.length, 32 * 33 * 8);
-  const start = part * 32 * 8;
-  assert.deepEqual(section.subarray(0, 33 * 8), valleyEdge.subarray(start, start + 33 * 8));
-  for (let row = 0; row < section.length; row += 33 * 8)
-    assert.deepEqual(section.subarray(row + 32 * 8, row + 33 * 8), next.subarray(row, row + 8));
+  assert.equal(section.length, 32 * rowWords);
+  const start = part * peakSegments * 8;
+  assert.deepEqual(section.subarray(0, rowWords), valleyEdge.subarray(start, start + rowWords));
+  for (let row = 0; row < section.length; row += rowWords)
+    assert.deepEqual(
+      section.subarray(row + peakSegments * 8, row + rowWords),
+      next.subarray(row, row + 8),
+    );
 }
 ridge.clear();
 assert.equal(vegetation.size, 6);
 assert.equal(workLights, 1);
+assert.equal(dashboards.size, 6);
 assert.equal(badgeAtlas, 1);
+assert.equal(spatterSheets, 1);
 assert.deepEqual(species, new Set([-1, 1]));
 
 const debris = new Set();
@@ -1022,6 +1135,7 @@ const instructions = [];
 let longestArc = 0;
 let widestSplash = 0;
 let longestStream = 0;
+let mostWetSections = 0;
 let furrows = 0;
 let spraySheets = 0;
 let tracks = 0;
@@ -1132,8 +1246,9 @@ function glassAfterChase(changeView) {
       assert.equal(frameData[28], 1);
       const film = [];
       for (let j = 40; j < words.length; j += 2 + words[j + 1])
-        if ([13, 16, 19, 20].includes(words[j])) film.push(words.slice(j, j + 2 + words[j + 1]));
-      assert.equal(film.length, 4);
+        if ([13, 16, 19, 20, 24].includes(words[j]))
+          film.push(words.slice(j, j + 2 + words[j + 1]));
+      assert.equal(film.length, 5);
       wet.push(film);
     });
   }
@@ -1321,6 +1436,20 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         if (reply[i] === 15) controls = parcel;
         if (reply[i] === 17) pressure = parcel;
         if (reply[i] === 18) sheets = parcel;
+        if (reply[i] === 24) {
+          // A moving edge and the last reversal can coexist on both
+          // blades. Each has 32 cell centres and two half-length ends.
+          assert.equal(parcel.length % 8, 0);
+          assert(parcel.length <= 4 * 33 * 8 && parcel.every(Number.isFinite));
+          mostWetSections = Math.max(mostWetSections, parcel.length / 8);
+          for (let j = 0; j < parcel.length; j += 8) {
+            const [x0, y0, x1, y1, water0, water1, dirt0, dirt1] = parcel.subarray(j, j + 8);
+            const length = Math.hypot(x1 - x0, y1 - y0);
+            assert(length > 3 && length < 20);
+            assert(dirt0 >= 0 && dirt0 <= water0 && dirt1 >= 0 && dirt1 <= water1);
+            assert(water0 + water1 > 0);
+          }
+        }
         if (reply[i] === 20) {
           assert.equal(parcel.length % 8, 0);
           assert(parcel.length <= 3072 * 8 && parcel.every(Number.isFinite));
@@ -1386,8 +1515,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, SHOES + 12);
-  for (let k = PEDALS; k < condition.length; k++) {
+  assert.equal(condition.length, FLAPS + 24);
+  assert(condition.subarray(FLAPS).every((a) => a >= -0.161 && a <= 1.211));
+  for (let k = PEDALS; k < FLAPS; k++) {
     assert(condition[k] >= 0 && condition[k] <= 1);
   }
   for (let i = 0; i < 6; i++) {
@@ -1411,7 +1541,13 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   for (let i = 0; i < 24; i += 4) {
     for (let k = 1; k <= 2; k++) assert(condition[i + k] >= 0 && condition[i + k] <= 1);
   }
-  assert(cues.length === 44 && cues.every(Number.isFinite));
+  assert(cues.length === 62 && cues.every(Number.isFinite));
+  for (let k = 44; k < cues.length; k += 3) {
+    const [delay, pan, gain] = cues.subarray(k, k + 3);
+    assert(delay >= 0 && delay < 0.181);
+    assert(Math.abs(pan) < 0.971);
+    assert(gain >= 0 && gain < 1.201);
+  }
   assert(cues[30] === 0 || cues[30] === 1);
   assert(Number.isInteger(cues[31]) && cues[31] >= 0);
   assert(cues[32] >= 0 && cues[33] >= 0);
@@ -1569,6 +1705,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   assert(cues[29] >= 0 && cues[29] <= 1);
   assert.equal(cues[11], [7600, 6500, 6400, 6200, 6800, 4800][choice]);
   assert.equal(cues[12], choice === 0 ? 1 : -1);
+  const feet = new Float32Array(FOOTPRINT_WORDS * 6);
   for (let car = 0; car < 6; car++) {
     const id = car === 0 ? choice : car === choice ? 0 : car;
     if (skins.has(car)) assert.equal(skins.get(car), id);
@@ -1578,6 +1715,15 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
     assert(Math.abs(base - [0.773, 0.826, 0.849, 0.805, 0.787, 0.863][id]) < 0.0001);
     assert(forward > 0.65 && forward < 1.02);
+    // Check once against the actual glass plane in each body.
+    const pad = dashboards.get(id);
+    if (pad) {
+      let nearest = Infinity;
+      for (let j = 0; j < pad.length; j += 2)
+        nearest = Math.min(nearest, (pad[j] - base) * run + (forward - pad[j + 1]) * rise);
+      assert(nearest > 0.015 && nearest < 0.025);
+      dashboards.delete(id);
+    }
     assert(rise > 0.47 && run < 0 && Math.abs(Math.hypot(rise, run) - 1) < 0.0001);
     for (let arm = 0; arm < 2; arm++) {
       const offset = BLADES + 4 * car + 2 * arm;
@@ -1603,6 +1749,10 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const start = car * POSE_STRIDE;
     const loc = (wheel) => models.subarray(start + wheel * 24 + 9, start + wheel * 24 + 12);
     const dir = models.subarray(start + 6, start + 9);
+    const normal = roadNormal(models, car, condition);
+    tyreFootprints(feet, models, car, condition, normal);
+    const patches = car * FOOTPRINT_WORDS;
+    assert.deepEqual(feet.subarray(patches, patches + 3), new Float32Array(normal));
     for (let k = 1; k <= 4; k++) {
       const wheel = TREADS + (car * 4 + k - 1) * TYRE_FLOATS;
       const [radius, width, mud, film, dent, oldDent, shear, oldShear] = condition.subarray(
@@ -1616,6 +1766,16 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       for (const movement of [shear, oldShear]) assert(Math.abs(movement) <= 0.016001);
       const axle = start + k * 24;
       const brake = axle + 4 * 24;
+      // The centre of the shadow sits one loaded radius below the hub,
+      // and lateral flex moves it along the road plane.
+      const foot = patches + 4 + 8 * (k - 1);
+      const delta = Array.from(loc(k), (v, j) => v - loc(0)[j] - feet[foot + j]);
+      assert(Math.abs(delta.reduce((v, d, j) => v + d * normal[j], 0) - (radius - dent)) < 1e-6);
+      const restored = delta.map((d, j) => d + models[axle + j] * shear);
+      assert(Math.hypot(...cross3(restored, normal)) < 1e-6);
+      assert.deepEqual(feet.subarray(foot + 4, foot + 7), models.subarray(brake + 6, brake + 9));
+      assert(Math.abs(Math.hypot(feet[foot + 7], radius - dent) - radius) < 1e-6);
+      assert(Math.abs(feet[foot + 3] - (width * 0.5 - 0.011 + 0.49 * dent)) < 1e-6);
       for (const n of [0, 12]) {
         // Both follow the same hub and steering axis, but only the
         // tyre turns about that axis. Test current and previous poses.
@@ -1656,7 +1816,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       }
       checkedLamps.add(key);
     }
-    assert(Math.abs(lights[72 + 4 * car] * 2 - separation) < 0.0002);
+    assert.deepEqual(
+      lights.subarray(72 + 4 * car, 75 + 4 * car),
+      models.subarray(start + 3, start + 6),
+    );
+    assert(Math.abs(lights[75 + 4 * car] * 2 - bodyWidths[id]) < 0.0002);
   }
   if (compare) {
     assert.equal(controls.length, 73);
@@ -1854,6 +2018,7 @@ assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
 assert(longestArc > 0.15);
 assert(widestSplash > 10);
 assert(longestStream > 14);
+assert(mostWetSections > 66);
 assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]));
 assert.deepEqual(tumbling, new Set([3, 5]));
@@ -1948,10 +2113,10 @@ assert(Math.abs(coast.rpm - 650) < 1);
 assert.equal(coast.economyLights, "G------");
 assert(furrows > 0 && spraySheets > 0);
 
-function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0) {
+function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
   let report;
   game.step(
-    new Float32Array([1 / 30, buttons, pressed, 1280, 720, 0, 0, 0, 0, 1, x, y]),
+    new Float32Array([1 / 30, buttons, pressed, 1280, 720, 0, 0, 0, 0, 1, x, y, 0, thumb]),
     (words) => {
       const f = new Float32Array(words.buffer, words.byteOffset, words.length);
       const boards = [];
@@ -1970,15 +2135,18 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0) {
         if (words[i] === 14) material = part;
       }
       const lesson = cues[36];
-      assert.equal(cues.length, 44);
+      assert.equal(cues.length, 62);
       assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : 6));
       assert.equal(bulbs.length, 96);
-      assert.equal(material.length, SHOES + 12);
+      assert.equal(material.length, FLAPS + 24);
       assert.deepEqual(boards, lesson ? [578 + lesson] : []);
       assert.equal(bulbs[2], poses[11]);
       if (lesson) {
         assert.equal(cues[30], 1);
-        for (let i = 1; i < 6; i++) assert(bulbs[4 * i + 1] < -8000);
+        for (let i = 1; i < 6; i++) {
+          assert(bulbs[4 * i + 1] < -8000);
+          assert.deepEqual([...bulbs.subarray(72 + i * 4, 76 + i * 4)], [0, 1, 0, 0]);
+        }
       }
       assert(
         cues.every(Number.isFinite) &&
@@ -1991,9 +2159,13 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0) {
         lesson,
         credit: cues[32],
         mask: cues[37],
+        manual: cues[16],
+        assisted: cues[20],
         grade: cues[38],
         best: cues[39],
         record: cues[41],
+        steer: f[29],
+        speed: f[31],
         gone: material[51],
         camera: f[28],
       };
@@ -2017,6 +2189,52 @@ function checkSchool() {
   assert.equal(schoolFrame(0, 2).lesson, 2);
   assert.equal(schoolFrame(0, 0, 879, 213).lesson, 3);
   assert.equal(schoolFrame(0, 0, 364, 214).lesson, 1);
+  // The instructor drives the selected car, taking no input from a
+  // held steering key. Restarting at half speed should put us in the
+  // same pose after two frames as one at normal speed.
+  const prefs = 1048576 | 2097152;
+  const settings = schoolFrame(0, prefs);
+  assert.equal(settings.assisted, 0);
+  assert.equal(settings.manual, 1);
+  const gold = schoolFrame(9, 0, 607, 555);
+  assert.equal(gold.panel, 9);
+  assert.equal(gold.manual, 0);
+  assert.equal(gold.assisted, 1);
+  assert.equal(schoolFrame(0, 0, 620, 674).panel, 10);
+  const slow = schoolFrame(0, 128);
+  assert.equal(slow.panel, 10);
+  assert(slow.gone < gold.gone);
+  const again = schoolFrame(6, 32);
+  assert.equal(again.gone, gold.gone);
+  assert.equal(again.steer, gold.steer);
+  assert.equal(again.speed, gold.speed);
+  assert.equal(schoolFrame(0, 0, 458, 674).panel, 6);
+  assert.equal(schoolFrame(0, 2048).panel, 9);
+  const mine = schoolFrame(0, 0, 802, 674);
+  assert.equal(mine.panel, 1);
+  assert.equal(mine.manual, 1);
+  assert.equal(mine.assisted, 0);
+  assert.equal(mine.credit, 0);
+  assert.equal(mine.mask, 0);
+  assert.equal(schoolFrame(0, 1024).cup, 0);
+  assert.equal(schoolFrame(0, prefs | 8388608).panel, 6);
+  let sample = schoolFrame(0, 2048);
+  let credit = 0;
+  let mask = 0;
+  for (let i = 0; i < 210 && sample.panel === 9; i++) {
+    credit = sample.credit;
+    mask = sample.mask;
+    assert.equal(sample.grade, 0);
+    assert.equal(sample.record, 0);
+    sample = schoolFrame(17, i % 21 === 0 ? 32 : 0);
+  }
+  assert.equal(sample.panel, 6);
+  assert.equal(mask, 1);
+  assert(credit >= 0.55);
+  assert.equal(sample.best, 0);
+  assert.equal(sample.manual, 0);
+  assert.equal(sample.assisted, 1);
+
   // Six periods of held keys. Enter on the gas, turn right, briefly
   // lock the rear, countersteer left and unwind before the finish.
   const plan = [
@@ -2030,6 +2248,24 @@ function checkSchool() {
   let first = schoolFrame(4, 64);
   assert.equal(first.panel, 1);
   assert.equal(schoolFrame(4, 128).gone, first.gone);
+  // Slide across the gap without releasing the other thumb. Check the
+  // neutral zone and both limits at the same rolling start.
+  let previous = -1;
+  for (let i = -120; i <= 120; i++) {
+    const axis = thumbAxis(i / 100);
+    assert(axis >= previous && axis <= 1);
+    assert(axis === -thumbAxis(-i / 100));
+    if (Math.abs(i) < 7) assert(axis === 0);
+    previous = axis;
+  }
+  const left = schoolFrame(1, 128).steer;
+  const right = schoolFrame(2, 128).steer;
+  assert(left > 0 && right === -left);
+  assert.equal(schoolFrame(0, 128, 0, 0, thumbAxis(1)).steer, left);
+  assert.equal(schoolFrame(0, 128, 0, 0, thumbAxis(-1)).steer, right);
+  assert.equal(schoolFrame(0, 128, 0, 0, 0.5).steer, left / 2);
+  assert.equal(schoolFrame(0, 128, 0, 0, -0.5).steer, right / 2);
+  assert.equal(schoolFrame(0, 128, 0, 0, 0).steer, 0);
   let result;
   let steps = 0;
   for (const [keys, duration] of plan) {
@@ -2064,12 +2300,30 @@ function checkSchool() {
   assert.equal(retry.record, 0);
   assert.equal(retry.credit, 0);
   assert.equal(retry.mask, 0);
+  // Record fractional steering throughout the exercise. Feed a
+  // different position during playback to detect any live input leak.
+  const trail = [];
+  for (const [keys, duration] of plan) {
+    for (let i = 0; i < duration && trail.at(-1)?.panel !== 7; i++) {
+      const thumb = keys & 1 ? 0.95 : keys & 2 ? -0.95 : 0;
+      trail.push(schoolFrame(keys & ~3, trail.length ? 0 : 128, 0, 0, thumb));
+    }
+  }
+  assert.equal(trail.at(-1).grade, 3);
+  for (const [i, row] of trail.entries()) {
+    const view = schoolFrame(0, i === 0 ? 2048 : 0, 0, 0, 0.37);
+    assert.equal(view.steer, row.steer);
+    assert.equal(view.speed, row.speed);
+    assert.equal(view.gone, row.gone);
+    assert.equal(view.credit, row.credit);
+  }
   assert.equal(schoolFrame(0, 1024).cup, 0);
   assert.equal(schoolFrame(0, 8388608).best, 3);
   assert.equal(schoolFrame(0, 0, 353, 551).panel, 0);
 }
 checkSchool();
 
+assert.equal(dashboards.size, 0);
 console.log(
   "ok    slow frames, frustum bounds, forest, crowds, garage, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
 );
