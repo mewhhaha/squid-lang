@@ -3,6 +3,10 @@
 // gets a copy here for each set of parts that callers read, and the code that
 // only led to the other parts goes away, in callers as well.
 //
+// The first result often tells which constructor a value has, and most callers
+// only ask about one or two of them. A copy for these gives any of the others as
+// soon as it knows that it is none of them, without the fields.
+//
 // This works on the bodies at the very end, after small functions went into their
 // callers. It only runs for a module that no later build changes in place.
 namespace squid_direct_unused;
@@ -20,6 +24,15 @@ let copied_bytes: i64 = 4096;
 // More rounds than this mean that a loop is in a loop that often. Then the body stays as it is.
 let round_limit: i64 = 64;
 let no_step: i64 = -1;
+// A copy is made for at most this many constructors that a caller asks about.
+let most_asked: i64 = 4;
+// A function that answers with fewer constants than this is not worth such a copy.
+let least_answers: i64 = 3;
+// How many steps after a call are looked at to find what is asked about its first result, and in how many locals it can be.
+let most_asked_steps: i64 = 4000;
+let most_places: i64 = 4;
+// Stands for the place of a first result that is in no local any more.
+let no_place: i64 = 4;
 
 struct Step {
     opcode: u8 = 0,
@@ -51,13 +64,21 @@ struct Open { at: i64, height: i64, results: i64, is_loop: bool }
 struct Entry { first: i64, call: i64, part: i64 }
 // The first of `loop_sets` for a loop.
 struct Loop { at: i64, set: i64 }
-// A copy of `function` that returns the results in `needed`.
-struct Copy { function: i64, needed: u64, index: u32, next: u32 = 0 }
+// The constants that a first result is compared with. Without any, all of it is needed.
+struct Asked { count: i64 = 0, values: u32[4] = [0; 4] }
+// A copy of `function` that returns the results in `needed`, for callers that only ask about `asked`.
+struct Copy { function: i64, needed: u64, asked: Asked, index: u32, next: u32 = 0 }
 struct Unneeded { first: i64, last: i64 }
 
 struct Callee { index: u32 = 0, given: u64 = 0, first: i64 = no_step }
 
+// Whether a function answers with one of several constants as its first result.
+enum Answers { unknown, no, yes }
+// What becomes of a step in a copy for some constructors: it gives another constructor and leaves, or it comes after that.
+enum Short { no, leaves, gone }
+
 struct Known {
+    answers: Answers = Answers.unknown,
     // It only makes values from what it is given and what it reads.
     is_pure: bool = false,
     acts: bool = true,
@@ -94,6 +115,28 @@ root struct Pass {
     // have to go away under others.
     callees: Callee[>..<] = [],
     added: i64 = 0,
+    // What the copy that is being made is for, a constructor that it is not for, and the local for numbers of jump tables.
+    asked: Asked = Asked {},
+    other: u32 = 0,
+    shorts: Short[>..<] = [],
+    has_shorts: bool = false,
+    number: i64 = 0,
+    // In such a copy: which steps can still be reached, which constructs a jump leaves, and the constructs around the code that
+    // is being written.
+    reached: bool[>..<] = [],
+    targeted: bool[>..<] = [],
+    is_short: bool[>..<] = [],
+    written: i64[>..<] = [],
+    // For a construct: its `else` and its `end`.
+    elses: i64[>..<] = [],
+    ends: i64[>..<] = [],
+    // Whether the step makes the first of the values that leave the function, on its own.
+    leads: bool[>..<] = [],
+    // For a step that makes any of these values on its own: the step that makes the first one, or `no_step`.
+    lead_of: i64[>..<] = [],
+    // For a walk over the steps: in which walk a step was seen, for each place of the value.
+    seen: u32[>..<] = [],
+    walk: u32 = 0,
     unneeded: Unneeded[>..<] = [],
     // The new numbers of the locals.
     places: u32[>..<] = [],
@@ -496,6 +539,11 @@ fn mark(module: const wasm::Module&, p: Pass&, results: i64, needed: u64) -> boo
             }
             if gone { continue; }
         }
+        if p.has_shorts && p.shorts[at] != Short.no {
+            if p.shorts[at] == Short.gone { p.removed[at] = true; } else { noneLive(p); }
+            at -= 1;
+            continue;
+        }
         let step = p.steps[at];
         let opcode = step.opcode;
         if opcode == wasm::OP_local_get {
@@ -613,7 +661,7 @@ fn isRuntime(module: const wasm::Module&, function: u32) -> bool {
 }
 
 // The function that returns at least these results, and which ones it returns.
-fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64) -> u32, u64 {
+recursive fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64, asked: Asked) -> u32, u64 {
     let index = called - module.imports.len;
     if index < 0 { return called, ~(0 as u64); }
     let signature = module.signatures[module.functions[index].signature];
@@ -621,22 +669,27 @@ fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64) -> u32, u6
     let all = allOf(count);
     let size = module.functions[index].body.len;
     var needed = wanted;
-    if size > exact_limit {
+    if size > exact_limit && asked.count == 0 {
         // The number of the first results with all that are needed, in a few steps.
         var first: i64 = 0;
         while (needed >> (first as u32)) != 0 { first += 1; if first == 64 { break; } }
         needed = allOf(if first <= 3 { first } else if first <= 5 { 5 } else if first <= 8 { 8 } else { count });
         if first > count || needed > all { needed = all; }
     }
-    if needed == all { return called, all; }
+    if needed == all && asked.count == 0 { return called, all; }
     var next = p.known[index].first_copy;
     while next != 0 {
         let copy = p.copies[next - 1];
-        if copy.needed == needed { return copy.index, needed; }
+        if copy.needed == needed && isSame(copy.asked, asked) { return copy.index, needed; }
         next = copy.next;
     }
-    if size == 0 || p.copied + size > p.may_copy || isRuntime(module, called) { return called, all; }
-    p.copied += size;
+    // Little is left of a copy for some constructors.
+    let expected = if asked.count == 0 { size } else { size / 8 };
+    if size == 0 || p.copied + expected > p.may_copy || isRuntime(module, called) {
+        if asked.count != 0 { return copyFor(module, p, called, wanted, Asked {}); }
+        return called, all;
+    }
+    p.copied += expected;
     var params: u8[>..<] = [];
     params.append(wasm::types(module, signature.params));
     var kept: u8[>..<] = [];
@@ -651,9 +704,391 @@ fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64) -> u32, u6
         name.append(wasm::text(module, module.names[called].text));
         wasm::setName(module, made, name[..]);
     }
-    p.copies.push(Copy { function: index, needed: needed, index: made, next: p.known[index].first_copy });
+    p.copies.push(Copy { function: index, needed: needed, asked: asked, index: made, next: p.known[index].first_copy });
     p.known[index].first_copy = p.copies.len as! u32;
     return made, needed;
+}
+
+fn isSame(left: Asked, right: Asked) -> bool {
+    if left.count != right.count { return false; }
+    for i in 0..left.count { if left.values[i] != right.values[i] { return false; } }
+    return true;
+}
+// Adds a constant in its place. Returns false if there is no room.
+fn addAsked(asked: Asked&, value: u32) -> bool {
+    var at: i64 = 0;
+    while at < asked.count && asked.values[at] < value { at += 1; }
+    if at < asked.count && asked.values[at] == value { return true; }
+    if asked.count == most_asked { return false; }
+    var from = asked.count;
+    while from > at { asked.values[from] = asked.values[from - 1]; from -= 1; }
+    asked.values[at] = value;
+    asked.count += 1;
+    return true;
+}
+fn isAsked(asked: Asked, value: u32) -> bool {
+    for i in 0..asked.count { if asked.values[i] == value { return true; } }
+    return false;
+}
+
+// The value of a constant of 32 bits.
+fn constantOf(p: const Pass&, at: i64) -> u32 {
+    var bits: u64 = 0;
+    var shift: u32 = 0;
+    for byte in p.code[p.steps[at].at + 1..p.steps[at].end] {
+        bits |= ((byte & 0x7f) as u64) << shift;
+        shift += 7;
+        if (byte & 0x80) == 0 && (byte & 0x40) != 0 && shift < 32 { bits |= (0xffffffff as u64) << shift; }
+    }
+    return (bits & 0xffffffff) as u32;
+}
+
+// Where constructs go on and end, and which steps make a first result.
+fn findEnds(p: Pass&, results: i64) {
+    let count = p.steps.len;
+    p.elses.clear();
+    p.elses.resize(count, no_step);
+    p.ends.clear();
+    p.ends.resize(count, no_step);
+    p.leads.clear();
+    p.leads.resize(count, false);
+    p.seen.clear();
+    p.seen.resize(count * (most_places + 1), 0);
+    p.lead_of.clear();
+    p.lead_of.resize(count, no_step);
+    p.walk = 0;
+    for step, at in p.steps {
+        if step.begin != no_step {
+            if step.opcode == wasm::OP_else_ { p.elses[step.begin] = at; } else { p.ends[step.begin] = at; }
+        }
+        if !step.leaves || results == 0 { continue; }
+        let value = p.leaving[step.leaving];
+        let next = if results > 1 { p.leaving[step.leaving + 1].first } else { at };
+        if value.call != no_step || next != value.first + 1 { continue; }
+        p.leads[value.first] = true;
+        for i in 1..results {
+            let other = p.leaving[step.leaving + i];
+            let end = if i + 1 < results { p.leaving[step.leaving + i + 1].first } else { at };
+            if other.call == no_step && end == other.first + 1 { p.lead_of[other.first] = value.first; }
+        }
+    }
+}
+// Where a jump out of a construct, or to the start of a loop, goes on.
+fn after(p: const Pass&, target: i64) -> i64 {
+    if p.steps[target].opcode == wasm::OP_loop { return target + 1; }
+    return p.ends[target] + 1;
+}
+
+// A walk over all steps that a value in a local can reach.
+struct Visit { at: i64, place: i64 }
+fn visit(p: Pass&, waiting: Visit[>..<]&, at: i64, place: i64) {
+    let i = at * (most_places + 1) + place;
+    if at >= p.steps.len || p.seen[i] == p.walk { return; }
+    p.seen[i] = p.walk;
+    waiting.push(Visit { at: at, place: place });
+}
+// Goes on with the steps that can come after this one.
+fn visitNext(p: Pass&, waiting: Visit[>..<]&, at: i64, place: i64) {
+    let step = p.steps[at];
+    let opcode = step.opcode;
+    if opcode == wasm::OP_br {
+        if step.target != no_step { visit(p, waiting, after(p, step.target), place); }
+    } else if opcode == wasm::OP_br_table {
+        for i in 0..tableLength(p, step) { visit(p, waiting, after(p, p.targets[(step.operand as i64) + i]), place); }
+    } else if opcode == wasm::OP_else_ {
+        visit(p, waiting, p.ends[step.begin] + 1, place);
+    } else if opcode != wasm::OP_return_ && opcode != wasm::OP_unreachable_ {
+        if opcode == wasm::OP_br_if && step.target != no_step { visit(p, waiting, after(p, step.target), place); }
+        if opcode == wasm::OP_if_ { visit(p, waiting, (if p.elses[at] != no_step { p.elses[at] } else { p.ends[at] }) + 1, place); }
+        visit(p, waiting, at + 1, place);
+    }
+}
+// The next step that stays, or the number of steps.
+fn staying(p: const Pass&, from: i64) -> i64 {
+    var at = from;
+    while at < p.steps.len && p.removed[at] { at += 1; }
+    return at;
+}
+
+// The locals that hold the first result of a call.
+struct Places { locals: u32[4] = [0; 4], used: i64 = 0 }
+// Finds the constants that the local is compared with after a step. Returns false if anything else is done with it.
+fn findAsked(p: Pass&, start: i64, local: u32, asked: Asked&, held: Places&) -> bool {
+    var places: u32[4] = [0; 4];
+    var used: i64 = 1;
+    places[0] = local;
+    var waiting: Visit[>..<] = [];
+    p.walk += 1;
+    visit(p, waiting, start, 0);
+    var steps: i64 = 0;
+    while waiting.len != 0 {
+        let now = waiting[waiting.len - 1];
+        waiting.pop();
+        steps += 1;
+        if steps > most_asked_steps { return false; }
+        let at = now.at;
+        let step = p.steps[at];
+        if p.removed[at] { visit(p, waiting, at + 1, now.place); continue; }
+        let opcode = step.opcode;
+        if opcode == wasm::OP_local_get && step.operand == places[now.place] {
+            var user = at + 1;
+            while user < p.steps.len && p.removed[user] { user += 1; }
+            if user + 1 >= p.steps.len { return false; }
+            let next = p.steps[user];
+            if p.leads[at] {
+                // It is the first result of this function as well.
+                if p.asked.count == 0 { return false; }
+                for i in 0..p.asked.count { if !addAsked(asked, p.asked.values[i]) { return false; } }
+            } else if next.opcode == wasm::OP_i32_eqz {
+                if !addAsked(asked, 0) { return false; }
+            } else if next.opcode == wasm::OP_local_set {
+                if !p.dropped[user] {
+                    var place: i64 = 0;
+                    while place < used && places[place] != next.operand { place += 1; }
+                    if place == most_places { return false; }
+                    if place == used { places[place] = next.operand; used += 1; }
+                    visit(p, waiting, user + 1, place);
+                    if places[now.place] == next.operand { continue; }
+                }
+                visit(p, waiting, user + 1, now.place);
+                continue;
+            } else if next.opcode == wasm::OP_br_table {
+                if !askTable(p, next, 0, asked) { return false; }
+            } else if next.opcode == wasm::OP_i32_const {
+                let value = constantOf(p, user);
+                let compared = p.steps[user + 1].opcode;
+                if compared == wasm::OP_i32_eq || compared == wasm::OP_i32_ne {
+                    if !addAsked(asked, value) { return false; }
+                } else if compared == wasm::OP_i32_sub && user + 2 < p.steps.len && p.steps[user + 2].opcode == wasm::OP_br_table {
+                    if !askTable(p, p.steps[user + 2], value, asked) { return false; }
+                } else { return false; }
+            } else { return false; }
+        } else if (opcode == wasm::OP_local_set || opcode == wasm::OP_local_tee) && step.operand == places[now.place] {
+            continue;
+        }
+        visitNext(p, waiting, at, now.place);
+    }
+    held.locals = places;
+    held.used = used;
+    return asked.count != 0;
+}
+// A jump table asks about the numbers that do not go where all others go.
+fn askTable(p: const Pass&, step: Step, base: u32, asked: Asked&) -> bool {
+    let first = step.operand as i64;
+    let last = tableLength(p, step) - 1;
+    for i in 0..last {
+        if p.targets[first + i] != p.targets[first + last] && !addAsked(asked, ((base as u64 + (i as u64)) & 0xffffffff) as u32) { return false; }
+    }
+    return true;
+}
+
+// Goes on after a comparison of the first result with a constant, only for the case that they differ. Returns false if the
+// steps after it do not decide right away where to go.
+fn visitUnequal(p: Pass&, waiting: Visit[>..<]&, compared: i64, place: i64) -> bool {
+    // Whether the condition is true if they are the same.
+    var is_equal = p.steps[compared].opcode != wasm::OP_i32_ne;
+    var at = staying(p, compared + 1);
+    while at < p.steps.len && p.steps[at].opcode == wasm::OP_i32_eqz { is_equal = !is_equal; at = staying(p, at + 1); }
+    if at == p.steps.len { return false; }
+    let step = p.steps[at];
+    if step.opcode == wasm::OP_br_if {
+        if is_equal { visit(p, waiting, at + 1, place); }
+        else if step.target != no_step { visit(p, waiting, after(p, step.target), place); }
+        return true;
+    }
+    if step.opcode != wasm::OP_if_ { return false; }
+    if !is_equal { visit(p, waiting, at + 1, place); }
+    else { visit(p, waiting, (if p.elses[at] != no_step { p.elses[at] } else { p.ends[at] }) + 1, place); }
+    return true;
+}
+// Whether another result in this local is only read where the first result is one of the constants. The last constructor
+// of a match is often not compared, and still its fields are read.
+fn isOnlyReadIfAsked(p: Pass&, start: i64, held: Places, field: u32) -> bool {
+    var waiting: Visit[>..<] = [];
+    p.walk += 1;
+    visit(p, waiting, start, 0);
+    var steps: i64 = 0;
+    while waiting.len != 0 {
+        let now = waiting[waiting.len - 1];
+        waiting.pop();
+        steps += 1;
+        if steps > most_asked_steps { return false; }
+        let at = now.at;
+        let step = p.steps[at];
+        if p.removed[at] { visit(p, waiting, at + 1, now.place); continue; }
+        let opcode = step.opcode;
+        if (opcode == wasm::OP_local_set || opcode == wasm::OP_local_tee) && step.operand == field { continue; }
+        if opcode == wasm::OP_local_get && step.operand == field {
+            // It can leave the function together with the first result.
+            let lead = p.lead_of[at];
+            if now.place == no_place || p.asked.count == 0 || lead == no_step || p.steps[lead].opcode != wasm::OP_local_get || p.steps[lead].operand != held.locals[now.place] { return false; }
+        }
+        if now.place != no_place && opcode == wasm::OP_local_get && step.operand == held.locals[now.place] {
+            let user = staying(p, at + 1);
+            if user < p.steps.len {
+                let next = p.steps[user];
+                if next.opcode == wasm::OP_i32_eqz {
+                    if visitUnequal(p, waiting, user, now.place) { continue; }
+                } else if next.opcode == wasm::OP_local_set && !p.dropped[user] {
+                    if next.operand == field { continue; }
+                    // One of the places is enough to follow.
+                    var place: i64 = 0;
+                    while place < held.used && held.locals[place] != next.operand { place += 1; }
+                    if place == held.used { return false; }
+                    visit(p, waiting, user + 1, place);
+                    continue;
+                } else if next.opcode == wasm::OP_br_table || (next.opcode == wasm::OP_i32_const && p.steps[user + 1].opcode == wasm::OP_i32_sub && p.steps[user + 2].opcode == wasm::OP_br_table) {
+                    let table = if next.opcode == wasm::OP_br_table { next } else { p.steps[user + 2] };
+                    visit(p, waiting, after(p, p.targets[(table.operand as i64) + tableLength(p, table) - 1]), now.place);
+                    continue;
+                } else if next.opcode == wasm::OP_i32_const && (p.steps[user + 1].opcode == wasm::OP_i32_eq || p.steps[user + 1].opcode == wasm::OP_i32_ne) {
+                    if visitUnequal(p, waiting, user + 1, now.place) { continue; }
+                }
+            }
+        }
+        let is_lost = now.place != no_place && (opcode == wasm::OP_local_set || opcode == wasm::OP_local_tee) && step.operand == held.locals[now.place];
+        visitNext(p, waiting, at, if is_lost { no_place } else { now.place });
+    }
+    return true;
+}
+
+// Whether the constant at this step becomes the first result while nothing else happens. `last` is the end of what only
+// comes after it.
+fn answersAt(p: const Pass&, start: i64) -> bool, i64 {
+    if p.steps[start].opcode != wasm::OP_i32_const { return false, 0; }
+    if p.leads[start] {
+        var end = start + 1;
+        while end < p.steps.len && !p.steps[end].leaves { end += 1; }
+        if end == p.steps.len || p.steps[end].depth != p.steps[start].depth || p.acting[end] != p.acting[start] { return false, 0; }
+        for step in p.steps[start..end] { if step.jumps { return false, 0; } }
+        // The end of the function stays.
+        return true, if p.steps[end].opcode == wasm::OP_end { end } else { end + 1 };
+    }
+    if start + 1 >= p.steps.len || p.steps[start + 1].opcode != wasm::OP_local_set { return false, 0; }
+    var place = p.steps[start + 1].operand;
+    var last: i64 = 0;
+    var at = start + 2;
+    for _ in 0..200 {
+        if at >= p.steps.len { return false, 0; }
+        let step = p.steps[at];
+        if step.opcode == wasm::OP_local_get {
+            if p.leads[at] { return step.operand == place && last != 0, last; }
+            if step.operand == place && at + 1 < p.steps.len && p.steps[at + 1].opcode == wasm::OP_local_set {
+                place = p.steps[at + 1].operand;
+                at += 2;
+                continue;
+            }
+        } else if step.opcode == wasm::OP_local_set {
+            if step.operand == place { return false, 0; }
+        } else if step.opcode == wasm::OP_br {
+            if step.target == no_step { return false, 0; }
+            if last == 0 { last = at + 1; }
+            let next = after(p, step.target);
+            if next <= at { return false, 0; }
+            at = next;
+            continue;
+        } else if step.opcode == wasm::OP_end || step.opcode == wasm::OP_else_ {
+            if step.pushes != 0 { return false, 0; }
+            if last == 0 { last = at; }
+            if step.opcode == wasm::OP_else_ { at = p.ends[step.begin] + 1; continue; }
+        } else if step.acts || step.jumps || step.opcode == wasm::OP_if_ || step.opcode == wasm::OP_call || step.opcode == wasm::OP_unreachable_ ||
+            (step.opcode == wasm::OP_local_tee && step.operand == place) { return false, 0; }
+        at += 1;
+    }
+    return false, 0;
+}
+
+fn countActing(module: const wasm::Module&, p: Pass&, index: i64) {
+    p.acting.clear();
+    p.acting.push(0);
+    for step, i in p.steps {
+        var acts = step.acts;
+        if step.opcode == wasm::OP_call { acts = module.functions[index].prepares || step.operand < module.imports.len || !p.known[step.operand - module.imports.len].is_pure; }
+        p.acting.push(p.acting[i] + (if acts { 1 } else { 0 }));
+    }
+}
+
+// Finds the functions with a constant as their first result in several places, and those that give on the results of one.
+fn findAnswers(module: const wasm::Module&, p: Pass&) {
+    var waiting: i64[>..<] = [];
+    for index in 0..module.functions.len {
+        let results = module.signatures[module.functions[index].signature].results;
+        if results.len < 2 || results.len > 64 || module.types[results.start] != wasm::VT_i32 || module.functions[index].body.len == 0 { continue; }
+        if !read(module, p, index) { continue; }
+        findEnds(p, results.len);
+        countActing(module, p, index);
+        var found: Asked = Asked {};
+        for at in 0..p.steps.len {
+            let answers, _ = answersAt(p, at);
+            if answers && !addAsked(found, constantOf(p, at)) { break; }
+            if found.count >= least_answers { break; }
+        }
+        if found.count >= least_answers { p.known[index].answers = Answers.yes; } else { waiting.push(index); }
+    }
+    for _ in 0..3 {
+        var grew = false;
+        for index in waiting {
+            if p.known[index].answers == Answers.yes || !read(module, p, index) { continue; }
+            let results = module.signatures[module.functions[index].signature].results.len;
+            for step in p.steps {
+                if step.opcode != wasm::OP_call || step.pushes != results || step.operand < module.imports.len || p.known[step.operand - module.imports.len].answers != Answers.yes { continue; }
+                p.known[index].answers = Answers.yes;
+                grew = true;
+                break;
+            }
+        }
+        if !grew { break; }
+    }
+}
+
+// Finds where a copy for some constructors can leave early.
+fn findShorts(p: Pass&) {
+    p.shorts.clear();
+    p.shorts.resize(p.steps.len, Short.no);
+    p.has_shorts = false;
+    for at in 0..p.steps.len {
+        if p.shorts[at] != Short.no { continue; }
+        let answers, last = answersAt(p, at);
+        if !answers { continue; }
+        let value = constantOf(p, at);
+        if isAsked(p.asked, value) { continue; }
+        if !p.has_shorts { p.other = value; p.has_shorts = true; }
+        p.shorts[at] = Short.leaves;
+        p.steps[at].jumps = true;
+        p.steps[at].target = no_step;
+        for i in at + 1..last { p.shorts[i] = Short.gone; }
+    }
+}
+
+// What the first result of a call is asked about, or nothing if all of it is needed.
+fn askedOf(module: const wasm::Module&, p: Pass&, at: i64, needed: u64) -> Asked {
+    let step = p.steps[at];
+    var asked = Asked {};
+    // A copy without any fields is short as it is.
+    if (needed & 1) == 0 || needed == 1 || step.pushes < 2 || step.operand < module.imports.len || p.known[step.operand - module.imports.len].answers != Answers.yes { return asked; }
+    var users: i64 = 0;
+    while users < step.pushes && isTaken(p, at + 1 + users) { users += 1; }
+    if users == step.pushes {
+        let taker = p.steps[at + users];
+        var held = Places {};
+        if taker.opcode != wasm::OP_local_set || p.dropped[at + users] || !findAsked(p, at + users + 1, taker.operand, asked, held) { return Asked {}; }
+        for user in at + 1..at + users {
+            if p.dropped[user] { continue; }
+            if p.steps[user].operand == taker.operand || !isOnlyReadIfAsked(p, at + users + 1, held, p.steps[user].operand) { return Asked {}; }
+        }
+        return asked;
+    }
+    if !p.passed_on[at] || p.asked.count == 0 { return asked; }
+    // The first result leaves right away, and the others only leave with it.
+    var end = at + users + 1;
+    while end < p.steps.len && !p.steps[end].leaves {
+        let opcode = p.steps[end].opcode;
+        if opcode != wasm::OP_local_get && opcode != wasm::OP_i32_const && opcode != wasm::OP_i64_const { return asked; }
+        end += 1;
+    }
+    if end == p.steps.len { return asked; }
+    let first = p.leaving[p.steps[end].leaving];
+    return if first.call == at && first.part == 0 { p.asked } else { asked };
 }
 
 // Finds what the narrowed calls call. Results that nobody needs can be under others that leave the function. New locals take
@@ -663,9 +1098,13 @@ fn chooseCallees(module: wasm::Module&, p: Pass&) {
     p.callees.clear();
     p.callees.resize(p.steps.len, Callee {});
     for i in 0..p.steps.len {
-        if p.removed[i] || !p.narrowed[i] { continue; }
+        if p.removed[i] || p.steps[i].opcode != wasm::OP_call { continue; }
         let step = p.steps[i];
-        let index, given = copyFor(module, p, step.operand, p.needed[i]);
+        if !p.narrowed[i] { p.needed[i] = allOf(step.pushes); }
+        let asked = if step.pushes > 64 { Asked {} } else { askedOf(module, p, i, p.needed[i]) };
+        if asked.count == 0 && !p.narrowed[i] { continue; }
+        p.narrowed[i] = true;
+        let index, given = copyFor(module, p, step.operand, p.needed[i], asked);
         var callee = Callee { index: index, given: given, .. };
         if p.passed_on[i] && given != p.needed[i] {
             callee.first = p.kinds.len;
@@ -675,6 +1114,10 @@ fn chooseCallees(module: wasm::Module&, p: Pass&) {
             }
         }
         p.callees[i] = callee;
+    }
+    if p.has_shorts {
+        p.number = p.kinds.len;
+        p.kinds.push(wasm::VT_i32);
     }
     p.added = p.kinds.len - before;
 }
@@ -724,21 +1167,173 @@ fn writeSelected(p: Pass&, callee: Callee, kept: u64) {
     }
 }
 
+// Gives a constructor that nobody asks about, with zeros for all else.
+fn writeShort(module: const wasm::Module&, p: Pass&, results: wasm::Range, needed: u64) {
+    wasm::byte(p.out, wasm::OP_i32_const);
+    wasm::sleb(p.out, p.other as! i32);
+    for i in 1..results.len {
+        if (needed >> (i as u32) & 1) == 0 { continue; }
+        let kind = module.types[results.start + i];
+        if kind == wasm::VT_i32 || kind == wasm::VT_i64 {
+            wasm::byte(p.out, if kind == wasm::VT_i32 { wasm::OP_i32_const } else { wasm::OP_i64_const });
+            wasm::byte(p.out, 0);
+            continue;
+        }
+        wasm::byte(p.out, if kind == wasm::VT_f32 { wasm::OP_f32_const } else { wasm::OP_f64_const });
+        for _ in 0..(if kind == wasm::VT_f32 { 4 } else { 8 }) { wasm::byte(p.out, 0); }
+    }
+    wasm::byte(p.out, wasm::OP_return_);
+}
+// Whether a jump out of a construct only leads to a constructor that nobody asks about.
+fn isShort(p: const Pass&, target: i64) -> bool { return p.is_short[target]; }
+fn findShortTargets(p: Pass&) {
+    p.is_short.clear();
+    p.is_short.resize(p.steps.len, false);
+    for step, target in p.steps {
+        if step.opcode != wasm::OP_block { continue; }
+        var at = p.ends[target] + 1;
+        while at < p.steps.len && p.removed[at] { at += 1; }
+        p.is_short[target] = at < p.steps.len && p.shorts[at] == Short.leaves;
+    }
+}
+
+// How a jump table is written now: `short` is one of the numbers that lead to a constructor that nobody asks about.
+struct Table { short: i64 = no_step, compares: bool = false }
+fn tableOf(p: const Pass&, step: Step) -> Table {
+    let first = step.operand as i64;
+    let last = tableLength(p, step) - 1;
+    var table = Table {};
+    var others: i64 = 0;
+    for i in 0..last + 1 { if isShort(p, p.targets[first + i]) { table.short = i; } else if i < last { others += 1; } }
+    table.compares = table.short != no_step && others <= most_asked;
+    return table;
+}
+// Finds what can still be reached once a jump table only leads to one of the constructors that nobody asks about.
+fn findReached(p: Pass&) {
+    p.reached.clear();
+    p.reached.resize(p.steps.len, false);
+    p.targeted.clear();
+    p.targeted.resize(p.steps.len, false);
+    var waiting: i64[>..<] = [0];
+    while waiting.len != 0 {
+        var at = waiting[waiting.len - 1];
+        waiting.pop();
+        while at < p.steps.len && !p.reached[at] {
+            p.reached[at] = true;
+            let step = p.steps[at];
+            if p.removed[at] { at += 1; continue; }
+            if p.shorts[at] == Short.leaves { break; }
+            let opcode = step.opcode;
+            if opcode == wasm::OP_return_ || opcode == wasm::OP_unreachable_ { break; }
+            if opcode == wasm::OP_br || opcode == wasm::OP_br_if {
+                if step.target != no_step {
+                    p.targeted[step.target] = true;
+                    waiting.push(after(p, step.target));
+                }
+                if opcode == wasm::OP_br { break; }
+            } else if opcode == wasm::OP_br_table {
+                let table = tableOf(p, step);
+                let first = step.operand as i64;
+                let last = tableLength(p, step) - 1;
+                for i in 0..last + 1 {
+                    if table.compares && i != table.short && isShort(p, p.targets[first + i]) { continue; }
+                    p.targeted[p.targets[first + i]] = true;
+                    waiting.push(after(p, p.targets[first + i]));
+                }
+                break;
+            } else if opcode == wasm::OP_else_ {
+                at = p.ends[step.begin];
+                // The end is reached from here, but not from the other part.
+                continue;
+            } else if opcode == wasm::OP_if_ {
+                waiting.push(if p.elses[at] != no_step { p.elses[at] + 1 } else { p.ends[at] });
+            }
+            at += 1;
+        }
+    }
+}
+// The label for a jump to a construct, or out of the function.
+fn labelOf(p: const Pass&, target: i64) -> u64 {
+    var label: u64 = 0;
+    var i = p.written.len;
+    while i > 0 && p.written[i - 1] != target { i -= 1; label += 1; }
+    return label;
+}
+fn writeTable(p: Pass&, step: Step) {
+    let table = tableOf(p, step);
+    let first = step.operand as i64;
+    let last = tableLength(p, step) - 1;
+    if !table.compares {
+        wasm::byte(p.out, wasm::OP_br_table);
+        wasm::uleb(p.out, last as! u64);
+        for i in 0..last + 1 { wasm::uleb(p.out, labelOf(p, p.targets[first + i])); }
+        return;
+    }
+    let number = p.places[p.number];
+    wasm::localOp(p.out, wasm::OP_local_set, number);
+    for i in 0..last {
+        if isShort(p, p.targets[first + i]) { continue; }
+        wasm::localOp(p.out, wasm::OP_local_get, number);
+        wasm::byte(p.out, wasm::OP_i32_const);
+        wasm::sleb(p.out, i);
+        wasm::byte(p.out, wasm::OP_i32_eq);
+        wasm::byte(p.out, wasm::OP_br_if);
+        wasm::uleb(p.out, labelOf(p, p.targets[first + i]));
+    }
+    if table.short != last {
+        wasm::localOp(p.out, wasm::OP_local_get, number);
+        wasm::byte(p.out, wasm::OP_i32_const);
+        wasm::sleb(p.out, last);
+        wasm::byte(p.out, wasm::OP_i32_lt_u);
+        wasm::byte(p.out, wasm::OP_br_if);
+        wasm::uleb(p.out, labelOf(p, p.targets[first + table.short]));
+    }
+    wasm::byte(p.out, wasm::OP_br);
+    wasm::uleb(p.out, labelOf(p, p.targets[first + last]));
+}
+// Writes the steps of such a copy that have to do with where it goes on. Returns false for all others.
+fn writeJump(module: const wasm::Module&, p: Pass&, at: i64, results: wasm::Range, needed: u64) -> bool {
+    let step = p.steps[at];
+    let opcode = step.opcode;
+    if opcode == wasm::OP_end || opcode == wasm::OP_else_ {
+        if step.begin == no_step { return false; }
+        if p.written.len == 0 || p.written[p.written.len - 1] != step.begin { return true; }
+        wasm::byte(p.out, opcode);
+        if opcode == wasm::OP_else_ { return true; }
+        p.written.pop();
+        // What follows is only left out if nothing leads to it.
+        if at + 1 < p.steps.len && !p.reached[at + 1] { wasm::byte(p.out, wasm::OP_unreachable_); }
+        return true;
+    }
+    if p.shorts[at] == Short.leaves { writeShort(module, p, results, needed); return true; }
+    if opcode == wasm::OP_block || opcode == wasm::OP_loop || opcode == wasm::OP_if_ {
+        if opcode == wasm::OP_block && !p.targeted[at] { return true; }
+        p.written.push(at);
+        return false;
+    }
+    if opcode == wasm::OP_br || opcode == wasm::OP_br_if {
+        wasm::byte(p.out, opcode);
+        wasm::uleb(p.out, labelOf(p, step.target));
+        return true;
+    }
+    if opcode == wasm::OP_br_table { writeTable(p, step); return true; }
+    return false;
+}
+
 // Writes a body without what nobody reads to `p.out`. Returns false if it stays as it is.
 fn narrow(module: wasm::Module&, p: Pass&, index: i64, needed: u64) -> bool {
     if !read(module, p, index) { return false; }
     let results = module.signatures[module.functions[index].signature].results.len;
+    findEnds(p, results);
     p.words = (p.kinds.len + 63) / 64;
     p.live.resize(p.words, 0);
-    p.acting.clear();
-    p.acting.push(0);
+    countActing(module, p, index);
+    p.has_shorts = false;
+    if p.asked.count != 0 { findShorts(p); }
     p.loops.clear();
     var deepest: i64 = 0;
     for i in 0..p.steps.len {
         let step = p.steps[i];
-        var acts = step.acts;
-        if step.opcode == wasm::OP_call { acts = module.functions[index].prepares || step.operand < module.imports.len || !p.known[step.operand - module.imports.len].is_pure; }
-        p.acting.push(p.acting[i] + (if acts { 1 } else { 0 }));
         if step.opcode == wasm::OP_loop { p.loops.push(Loop { at: i, set: p.loops.len * p.words }); }
         if step.depth > deepest { deepest = step.depth; }
     }
@@ -751,13 +1346,22 @@ fn narrow(module: wasm::Module&, p: Pass&, index: i64, needed: u64) -> bool {
         if rounds == round_limit { return false; }
     }
     p.out.clear();
+    if p.has_shorts {
+        findShortTargets(p);
+        findReached(p);
+        p.written.clear();
+        // The ends of constructs are still needed.
+        for step, i in p.steps { if !p.reached[i] && step.opcode != wasm::OP_end && step.opcode != wasm::OP_else_ { p.removed[i] = true; } }
+    }
     chooseCallees(module, p);
     placeLocals(p);
     var changed = needed != allOf(results);
     for i in 0..p.steps.len {
         if p.removed[i] { changed = true; continue; }
         let step = p.steps[i];
-        if p.narrowed[i] {
+        if p.has_shorts && writeJump(module, p, i, module.signatures[module.functions[index].signature].results, needed) {
+            changed = true;
+        } else if p.narrowed[i] {
             let callee = p.callees[i];
             wasm::byte(p.out, wasm::OP_call);
             wasm::uleb(p.out, callee.index);
@@ -819,6 +1423,7 @@ fn run(module: wasm::Module&) {
     for body, index in bodies { module.functions[index].body = body; }
     var p = Pass {};
     findPure(module, p);
+    findAnswers(module, p);
     for function in module.functions { p.may_copy += function.body.len; }
     p.may_copy = p.may_copy / copied_part + copied_bytes;
     // A copy starts from the whole body, so that all of these stay until the end.
@@ -831,6 +1436,7 @@ fn run(module: wasm::Module&) {
     while next < p.copies.len {
         let copy = p.copies[next];
         next += 1;
+        p.asked = copy.asked;
         if !narrow(module, p, copy.function, copy.needed) { callWhole(module, p, copy.function, copy.needed); }
         wasm::setBody(module, copy.index, p.out[..]);
     }
