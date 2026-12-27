@@ -385,6 +385,13 @@ from transverse bows and tucks above the rubber lip. At the base of each pane th
 bonnet or boot curves down to meet the rubber. The host test slices
 each of these panels through the seal to check the clearance.
 
+[shape.bands](shape.sq) joins each material separately along a seam.
+The wheel arch, roof gutter, window jamb, dashboard vents and Escort
+grille have matching positions on both sides of each material change.
+The rubber ends of the Trabant bumpers stand 3 mm proud of the blade
+and taper into the paint. The host checks both levels of body detail
+for triangles that cross material boundaries.
+
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle

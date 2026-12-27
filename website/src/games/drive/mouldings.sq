@@ -65,39 +65,48 @@ func path (bar: Bar) -> (n: U32) -> (sign: F32): (Vec3,Vec3) =>
 // From the underside of the return round the strike face to the top
 // flange. Cap both ends. The same section at a smaller scale makes a
 // separate rubber insert or polished belt.
-func sweep (out: own Shape) -> (bar: Bar) -> (sign: F32) -> (lift: F32) -> (front: F32) -> (tall: F32) -> (depth: F32) -> (rad: F32) -> (coat: Stuff): Shape =>
+func section (out: own Shape) -> (from: U32) -> (until: U32) -> (bar: Bar) -> (sign: F32) -> (lift: F32) -> (front: F32) -> (tall: F32) -> (depth: F32) -> (rad: F32) -> (coat: Stuff): Shape =>
   let begin = out.count
   let last = centre * 2
-  for i in 0..last + 1:
+  for i in from..until + 1:
     let (a,n) = path bar i sign
-    let at = a + up * lift + n * front
-    let h = up * tall
+    // The moulded rubber stands proud of the blade and tapers
+    // over the last segment to the shared edge of the painted steel.
+    let cap = if bar.tips and (i < centre-8 or i > centre+8) then 0.003 else 0.0
+    let at = a + up * lift + n * (front+cap)
+    let h = up * (tall+cap)
     let tight = (up + n) * rad
     let broad = (up - n) * rad
-    let made = if bar.tips and (i < 20 or i > last - 20) then rubber else coat
-    out := corner self (at - h - n * depth) (up * (-1.0)) 0.0 0.0 made
-    out := corner self (at - h - n * rad) (n * 0.17 - up) 0.0 0.0 made
-    out := corner self (at - h + (broad - n * rad * 0.05) * 0.28) (n - up) 0.0 0.0 made
-    out := corner self (at - h + up * rad) (n - up * 0.09) 0.0 0.0 made
+    out := corner self (at - h - n * depth) (up * (-1.0)) 0.0 0.0 coat
+    out := corner self (at - h - n * rad) (n * 0.17 - up) 0.0 0.0 coat
+    out := corner self (at - h + (broad - n * rad * 0.05) * 0.28) (n - up) 0.0 0.0 coat
+    out := corner self (at - h + up * rad) (n - up * 0.09) 0.0 0.0 coat
     for k in #[-0.33333333,0.33333333]:
-      out := corner self (at + up * ((tall-rad)*k)) (n + up*(0.09*k)) 0.0 0.0 made
-    out := corner self (at + h - up * rad) (n + up * 0.09) 0.0 0.0 made
-    out := corner self (at + h - tight * 0.28) (n + up) 0.0 0.0 made
-    out := corner self (at + h - n * rad) (n * 0.17 + up) 0.0 0.0 made
-    out := corner self (at + h - n * depth) up 0.0 0.0 made
+      out := corner self (at + up * ((tall-rad)*k)) (n + up*(0.09*k)) 0.0 0.0 coat
+    out := corner self (at + h - up * rad) (n + up * 0.09) 0.0 0.0 coat
+    out := corner self (at + h - tight * 0.28) (n + up) 0.0 0.0 coat
+    out := corner self (at + h - n * rad) (n * 0.17 + up) 0.0 0.0 coat
+    out := corner self (at + h - n * depth) up 0.0 0.0 coat
     if i == 0 or i == last:
-      let k = begin + i * 10
+      let k = begin + (i-from) * 10
       let reverse = (i == last) == (sign > 0.0)
       for j in 1u32..9u32:
         out := if reverse then triangle self k (k+j+1) (k+j) else triangle self k (k+j) (k+j+1)
-  return weave out begin (last + 1) 10 (sign > 0.0)
+  return weave out begin (until-from + 1) 10 (sign > 0.0)
+
+func sweep (out: own Shape) -> (bar: Bar) -> (sign: F32) -> (lift: F32) -> (front: F32) -> (tall: F32) -> (depth: F32) -> (rad: F32) -> (coat: Stuff): Shape =>
+  return section out 0 (centre*2) bar sign lift front tall depth rad coat
 
 pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32): Shape =>
   let bar = bend car sign
   let classic = car.id == fleet.escort or car.id == fleet.trabant
   let coupe = car.id == fleet.trueno
   if bar.tips:
-    return sweep out bar sign 0.0 0.0 0.048 0.083 0.016 enamel
+    let left = centre-8
+    let right = centre+8
+    out := section self 0 left bar sign 0.0 0.0 0.048 0.083 0.016 rubber
+    out := section self left right bar sign 0.0 0.0 0.048 0.083 0.016 enamel
+    return section out right (centre*2) bar sign 0.0 0.0 0.048 0.083 0.016 rubber
   if classic:
     out := sweep self bar sign 0.0 0.0 0.040 0.071 0.016 chrome
     for side in #[-1.0,1.0]:

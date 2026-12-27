@@ -49,14 +49,17 @@ func surround (out: own Shape) -> (p: Vec3) -> (way: F32) -> (sign: F32): Shape 
     out := corner self (at + n * 0.028 - z * 0.066) n u 0.00 paint
     out := corner self (at + n * 0.023 - z * 0.009) (n + front * 0.73) u 0.14 paint
     out := corner self (at + n * 0.016 + z * 0.001) (n * 0.34 + front) u 0.28 paint
+    out := corner self (at + n * 0.016 + z * 0.001) (n * 0.34 + front) u 0.28 seal
     out := corner self (at + n * 0.014 + z * 0.001) (n * 0.14 + front) u 0.36 seal
     out := corner self (at + n * 0.011 + z * 0.002) (n * 0.23 + front) u 0.41 seal
+    out := corner self (at + n * 0.011 + z * 0.002) (n * 0.23 + front) u 0.41 chrome
     out := corner self (at + n * 0.010 + z * 0.005) (n + front) u 0.49 chrome
     out := corner self (at + n * 0.004 + z * 0.006) (front - n * 0.36) u 0.56 chrome
     out := corner self (at + n * 0.001 + z * 0.003) (front - n) u 0.67 chrome
+    out := corner self (at + n * 0.001 + z * 0.003) (front - n) u 0.67 seal
     out := corner self (at - n * 0.003 + z * 0.001) (front - n) u 0.76 seal
     out := corner self (at - n * 0.006 - z * 0.011) (front * 0.27 - n) u 1.0 seal
-  out := weave self first 34 10 flip
+  out := shape.bands self first 34 #[3,3,4,3] flip
 
   // Fill the dark recess behind the louvres from a point at the
   // shoulder. A fan centred on the car would cross the lower lip.

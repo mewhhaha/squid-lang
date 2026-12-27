@@ -82,28 +82,40 @@ func profile (x: F32) -> (low: Vec3) -> (i: U32): Vec3 =>
     _ => (14.0,0.0)
   return (a + b) * 0.5 + along * (s * 0.001) + normal * (h * 0.001 * aperture x)
 
-func finish (x: F32) -> (k: U32): Stuff =>
-  if k < 2 or k >= slats + 2:
-    if k < slats + 10:
-      return vinyl
-    return if k < slats + 13 then shadow else pad
-  if aperture x < 0.12:
-    return vinyl
-  if k == 5 or k == 6 or k == 9 or k == 10:
-    return shadow
-  return graphite
-func shell (out: own Shape) -> (low: Vec3) -> (half: F32) -> (side: F32): Shape =>
-  let first = out.count
-  let count = 97u32
-  for i in 0..count:
-    let x = half * (U32.to_f32 i / 48.0 - 1.0)
-    for k in 0..section:
+// From the windscreen to the knee pad. The two dark slots have
+// their own edges, even where they meet the central vane. A new
+// strip starts exactly where the dashboard changes material.
+const widths = #[3u32,4,2,4,2,4,10,4,6]
+
+func cross_section (out: own Shape) -> (low: Vec3) -> (x: F32) -> (side: F32) -> (slot: Bool): Shape =>
+  let slat = if slot then graphite else vinyl
+  let recess = if slot then shadow else vinyl
+  let finishes = #[vinyl,slat,recess,slat,recess,slat,vinyl,shadow,pad]
+  let first = 0u32
+  for b in 0..widths.length:
+    let end = first + widths[b] - 1
+    for k in first..end + 1:
       let p = profile x low k
       let tx = profile (x+0.001) low k - profile (x-0.001) low k
       let ty = profile x low (min (section-1) (k+1)) - profile x low (max 1 k - 1)
       let n = tx.cross ty
-      out := corner self (vec (side*p.x) p.y p.z) (vec (side*n.x) n.y n.z) x p.y (finish x k)
-  out := weave self first count section (side > 0.0)
+      out := corner self (vec (side*p.x) p.y p.z) (vec (side*n.x) n.y n.z) x p.y finishes[b]
+    first := end
+  return out
+
+func shell (out: own Shape) -> (low: Vec3) -> (half: F32) -> (side: F32): Shape =>
+  let start = 0u32
+  let slot = false
+  for i in 1u32..97u32:
+    let next = aperture (half * ((U32.to_f32 i + 0.5) / 48.0 - 1.0)) >= 0.12
+    if next != slot or i == 96:
+      let first = out.count
+      for j in start..i + 1:
+        let x = half * (U32.to_f32 j / 48.0 - 1.0)
+        out := cross_section self low x side slot
+      out := shape.bands self first (i-start+1) widths (side > 0.0)
+      start := i
+      slot := next
   return out
 
 func panel (out: own Shape) -> (p: Vec3) -> (w: F32) -> (h: F32) -> (d: F32) -> (r: F32) -> (made: Stuff): Shape =>

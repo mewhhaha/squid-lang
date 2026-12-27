@@ -649,7 +649,15 @@ async function checkReduction(packet) {
       const a = stream[i],
         b = stream[i + 1],
         c = stream[i + 2];
-      if (!moving.has((packet[c * 8 + 9] >>> 16) & 255)) continue;
+      // A triangle takes a single material from its last vertex.
+      // Crossing finishes makes the two halves of a quad disagree.
+      // Check both the full and reduced shells, including the fascia.
+      const surface = (packet[c * 8 + 9] >>> 16) & 255;
+      if (packet[0] !== 578) {
+        assert.equal((packet[a * 8 + 9] >>> 16) & 255, surface);
+        assert.equal((packet[b * 8 + 9] >>> 16) & 255, surface);
+      }
+      if (!moving.has(surface)) continue;
       if (same(a, b) || same(b, c) || same(c, a)) continue;
       seen.add([a, b, c].join("/"));
     }
