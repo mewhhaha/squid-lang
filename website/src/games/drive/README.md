@@ -1012,6 +1012,19 @@ The waves and tyre wakes also bend the central ray itself.
 
 ## Tyre wakes
 
+All four wheels leave [prints](imprint.sq) in the gravel. They share the
+68-block pattern on the rubber, including the direction of each shoulder.
+Each wheel keeps a count of complete turns alongside its angle so that a
+fast wheel can roll through a whole revolution between samples. A locked
+wheel drags the same blocks. Load and pressure estimate the length of the
+contact patch. Slip over that distance smears the pattern into a skid.
+
+The [road shader](shaders/skid.frag) darkens the compacted soil and tilts
+its surface normals along the grooves and raised edges. This affects the
+headlight reflections. It leaves the collision surface unchanged. Wet
+tracks retain more of the ripples beneath them. A sliding window stores
+up to 768 contacts shared by the field.
+
 Each loaded tyre traces a segment between successive road contacts. Width,
 wheel load, speed and standing water determine the impulse. The GPU spreads
 it across the tread and banks displaced water on both sides. A damped

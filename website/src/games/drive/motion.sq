@@ -27,7 +27,7 @@ pub type Wheel is data = $Wheel {
   rubber: Rubber,
   water: F32, turf: F32,
   spin: F32,
-  turn: F32,
+  turn: F32, turns: F32,
   press: F32,
   load: F32,
   slip: F32,
@@ -98,7 +98,7 @@ pub type Car is data = $Car {
   nerve: F32,
 }
 
-const still: Wheel = $Wheel { rubber: new_tread, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, press: 0.0, load: 3200.0, slip: 0.0, slide: 0.0 }
+const still: Wheel = $Wheel { rubber: new_tread, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0, press: 0.0, load: 3200.0, slip: 0.0, slide: 0.0 }
 
 pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F32) -> (chassis: Chassis): Car =>
   let p = circuit.place road along left
@@ -303,10 +303,14 @@ pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32
   let fx = 0.0 - grip * ratio * long
   let fy = 0.0 - grip * ratio * side
   let spin = if locked then 0.0 else unloaded - fx * radius * step
+  // The wheel mesh needs only the wrapped angle. Keep the whole
+  // revolutions too, so a long skid cannot reverse the block print.
+  let phase = w.turn + spin * dt
+  let turn = wrap 6.2831853 phase
+  let turns = w.turns + floor (0.5 + (phase-turn)/6.2831853)
   let wheel = $Wheel {
     rubber: w.rubber, water: w.water, turf: w.turf,
-    spin,
-    turn: wrap 6.2831853 (w.turn + spin * dt),
+    spin, turn, turns,
     press: w.press,
     load: w.load,
     slip: if w.load > 0.0 then sqrt (long * long + side * side) else 0.0,

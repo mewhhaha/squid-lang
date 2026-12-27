@@ -780,9 +780,10 @@ class Painter {
       [gl.RGBA8, HDR, gl.RG16F, gl.DEPTH_COMPONENT24],
       false,
     );
-    // The same picture of colours alone, for marks that lie on the road.
+    // The same tint, normal and roughness targets for tyre prints.
+    // Preserve occlusion and material IDs in their alpha channels.
     const frame = gl.createFramebuffer();
-    const [tint, , , depth] = this.#gbuffer.textures;
+    const [tint, face, , depth] = this.#gbuffer.textures;
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
     gl.framebufferTexture2D(
       gl.FRAMEBUFFER,
@@ -791,6 +792,14 @@ class Painter {
       tint as WebGLTexture,
       0,
     );
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT1,
+      gl.TEXTURE_2D,
+      face as WebGLTexture,
+      0,
+    );
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     gl.framebufferTexture2D(
       gl.FRAMEBUFFER,
       gl.DEPTH_ATTACHMENT,

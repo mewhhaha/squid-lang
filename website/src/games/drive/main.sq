@@ -29,6 +29,7 @@ import * as gauges from "./gauges"
 import * as land from "./land"
 import * as rack from "./rack"
 import * as motion from "./motion"
+import * as imprint from "./imprint"
 import * as dents from "./dents"
 import * as pictures from "./pictures"
 import * as plants from "./plants"
@@ -140,7 +141,6 @@ const stretch: U32 = circuit.stretch
 @[derive(Eq)]
 type Mode is data = $Garage | $Title | $Lights | $Racing | $Home | $School
 
-type Skid is data = $Skid { foot: Vec3, across: Vec3, dark: F32, along: F32, previous: U32 }
 
 type Eye is data = $Eye { place: Vec3, to: Vec3, lens: F32, cut: Bool }
 
@@ -161,7 +161,7 @@ type State is data = $State {
   poses: #[F32],
   hulls: #[deflect.Hull], wake: wake.Wake,
   pressure: #[F32],
-  skids: #[Skid],
+  skids: #[imprint.Print],
   skid_next: U32,
   tracks: #[U32],
   skids_moved: Bool,
@@ -628,8 +628,6 @@ func watch (state: own State) -> (aspect: F32): State =>
 
 // --- Water, gravel and tyre tracks ---
 
-const track_capacity: U32 = 768
-
 func mess (state: own State) -> (dt: F32): State =>
   state.wake := wake.advance self state.road dt
   let start = at state.pressure 0
@@ -678,23 +676,18 @@ func mess (state: own State) -> (dt: F32): State =>
           state.wake := wake.stir self car tyre key foot ahead left patch dt
         // Every contact has its own chain of marks. A chain stops at
         // recovery or lift-off. An overwritten ring entry is never reused.
-        let slip = smoothstep 0.33 1.34 tyre.slip
-        let trace = if n >= 2 then 0.12 + 0.16 * tyre.water else 0.0
-        let mark = min 0.84 (trace + slip * 0.61) * (1.0 - tyre.turf * 0.85)
         if key < state.tracks.length:
           let end = state.tracks[key]
           let next = state.skid_next
-          let last = end % track_capacity
-          if tyre.load < 200.0 or car.speed < 1.0 or mark < 0.041:
+          let last = end % imprint.capacity
+          if tyre.load < 200.0 or car.speed < 1.0:
             state.tracks[key] := 0xffffffff
           else:
-            let distance = if end < next and next - end < track_capacity and last < state.skids.length then (foot - state.skids[last].foot).length else 99.0
+            let distance = if end < next and next - end < imprint.capacity and last < state.skids.length then (foot - state.skids[last].foot).length else 99.0
             if distance > 0.65:
-              let made = $Skid {
-                foot, across: left * (car.chassis.tyre * 0.64), dark: mark, along: car.gone,
-                previous: if distance < 3.9 then end else 0xffffffff,
-              }
-              let slot = next % track_capacity
+              let previous = if distance < 3.9 then end else 0xffffffff
+              let made = imprint.contact tyre car.chassis.tyre car.chassis.radius car.speed side foot left previous
+              let slot = next % imprint.capacity
               if slot < state.skids.length:
                 state.skids[slot] := made
               else:
@@ -703,30 +696,6 @@ func mess (state: own State) -> (dt: F32): State =>
               state.skid_next := next + 1
               state.skids_moved := true
   return state
-
-func skid_words (skids: #[Skid]) -> (next: U32): #[U32] =>
-  let out: #[U32] = Array.with_capacity (skids.length * 48)
-  for q in skids:
-    let last = q.previous % track_capacity
-    if q.previous < next and next - q.previous <= track_capacity and last < skids.length:
-      let p = skids[last]
-      let put_down = (func (v: own #[U32]) -> (s: Skid) -> (way: F32): #[U32] =>
-        let edge = s.foot + s.across * way
-        v := self.push (F32.to_bits edge.x)
-        v := self.push (F32.to_bits edge.y)
-        v := self.push (F32.to_bits edge.z)
-        v := self.push (F32.to_bits s.dark)
-        v := self.push (F32.to_bits way)
-        v := self.push (F32.to_bits s.along)
-        v := self.push 0
-        return v.push 0)
-      out := put_down self p 1.0
-      out := put_down self p (-1.0)
-      out := put_down self q 1.0
-      out := put_down self q 1.0
-      out := put_down self p (-1.0)
-      out := put_down self q (-1.0)
-  return out
 
 // --- The race ---
 
@@ -1989,7 +1958,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   out := parcel self the_marks (numbers (splatter.describe state.wake.marks))
   out := parcel self the_sheets (numbers (wake.curtains state.wake))
   if moved:
-    out := parcel self the_skids (skid_words state.skids state.skid_next)
+    out := parcel self the_skids (imprint.words state.skids state.skid_next)
   out := parcel self the_flat (numbers (dashboard state told))
   let here = vec me.x me.y me.z - view.place
   let far = here.length

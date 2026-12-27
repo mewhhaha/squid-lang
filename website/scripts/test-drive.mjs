@@ -1637,6 +1637,15 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               parcel[j + 2] - parcel[j + 18],
             );
             assert(distance > 0.3 && distance < 4.2);
+            // The two triangles share a tread edge. Check the orientation
+            // of both contacts and their slip and water fractions.
+            const side = parcel[j + 4];
+            assert(Math.abs(Math.abs(side) - 1.28) < 1e-5);
+            assert(side === -parcel[j + 12] && side === parcel[j + 20] && side === -parcel[j + 44]);
+            for (let k = j; k <= j + 16; k += 16) {
+              assert(parcel[k + 6] >= 0 && parcel[k + 6] <= 1);
+              assert(parcel[k + 7] >= 0 && parcel[k + 7] <= 1);
+            }
           }
         }
         if (reply[i] === 8) overlay = parcel;

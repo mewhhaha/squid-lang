@@ -634,22 +634,12 @@ void tyre(inout Skin s) {
   float r = length(local.yz);
   float gap = casing.x-r;
   float tread = 1.0-smoothstep(0.009,0.035,gap);
-  float across = 2.0 * abs(local.x) / casing.y;
   float a = atan(-local.z,local.y);
   float pixel = length(fwidth(local))*0.66;
   float fine = 1.0 - smoothstep(0.002,0.012,pixel);
-  // Two channels on each half, staggered diagonal blocks and fine
-  // cross cuts. Keep the number of blocks around the belt integral.
-  float pitch = a * (68.0/6.2831853) + 0.84 * across - 0.17 * sign(local.x);
-  float block = fract(pitch)-0.5;
-  float slit = 0.5-abs(block);
-  float soft = clamp(pixel*20.0,0.012,0.32);
-  float cut = 1.0-smoothstep(0.071-soft,0.071+soft,abs(block));
-  cut = max(cut, (1.0-smoothstep(0.021-soft,0.021+soft,slit))*fine);
-  float groove = min(abs(across-0.296),abs(across-0.684));
-  float blur = clamp(pixel*5.7,0.007,0.25);
-  float channel = 1.0-smoothstep(0.041-blur,0.041+blur,groove);
-  float recess = max(cut,channel)*tread;
+  vec2 gaps = tread_pattern(2.0*local.x/casing.y,a*(68.0/6.2831853),
+                           clamp(pixel*20.0,0.012,0.32),clamp(pixel*5.7,0.007,0.25),fine);
+  float recess = max(gaps.x,gaps.y)*tread;
   float band = line(gap,0.033,0.0014)+line(gap,0.039,0.0007)+line(gap,0.080,0.0013);
   float ribs = 0.5+0.5*sin(252.0*a + 119.0*gap);
   float pattern = ribs * smoothstep(0.74,0.87,abs(sin(a))) * line(gap,0.059,0.013);

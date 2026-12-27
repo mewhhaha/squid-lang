@@ -356,6 +356,21 @@ vec3 shift_light(float stepAt, float rpm, float limiter) {
   return lamp * (0.18 + 0.82 * lit);
 }
 
+// Both the casing and the mud it leaves behind are sampled in tyre
+// coordinates. x spans the width in half sections. A positive turn
+// advances 68 blocks on the left wheel and 68 in reverse on the right.
+vec2 tread_pattern(float x, float blocks, float soft, float blur, float fine) {
+  float across = abs(x);
+  float pitch = blocks + 0.84 * across - 0.17 * sign(x);
+  float block = fract(pitch)-0.5;
+  float slit = 0.5-abs(block);
+  float cut = 1.0-smoothstep(0.071-soft,0.071+soft,abs(block));
+  cut = max(cut, (1.0-smoothstep(0.021-soft,0.021+soft,slit))*fine);
+  float groove = min(abs(across-0.296),abs(across-0.684));
+  float channel = 1.0-smoothstep(0.041-blur,0.041+blur,groove);
+  return vec2(cut,channel);
+}
+
 // The rack sends two independent grip angles and finger releases.
 struct Hold { float angle; float feed; };
 Hold hand_angle(vec4 grips, float side) {

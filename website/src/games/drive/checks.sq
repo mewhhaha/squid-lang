@@ -9,6 +9,7 @@ import * as coach from "./coach"
 import * as broadcast from "./broadcast"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
+import * as imprint from "./imprint"
 import * as dents from "./dents"
 import * as drift from "./drift"
 import * as school from "./school"
@@ -210,7 +211,7 @@ func check_patch (): Unit ! { test.Test } =>
     let torque = if (i & 4) == 0 then 0.0 else 972.0
     let w = $motion.Wheel {
       rubber: motion.new_tread,
-      water: 0.0, turf: 0.0, load, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0,
+      water: 0.0, turf: 0.0, load, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, turns: 0.0,
       spin: speed / radius + (if (i & 8) == 0 then 0.0 else 57.0),
     }
     // Isolate the nominal tyre curve at operating temperature.
@@ -973,7 +974,7 @@ func check_arch (): Unit ! { test.Test } =>
   for i in 0..fleet.count:
     let chassis = fleet.spec i
     let w = $motion.Wheel {
-      rubber: motion.new_tread, water: 0.0, turf: 0.0, spin, turn: 0.0,
+      rubber: motion.new_tread, water: 0.0, turf: 0.0, spin, turn: 0.0, turns: 0.0,
       press: 0.0, load: 2400.0, slip: 0.04, slide: 0.10,
     }
     let dry = sound.patch w chassis 1.0 (-0.72)
@@ -1045,7 +1046,7 @@ func check_furrows (): Unit ! { test.Test } =>
   let press = (func (load: F32) -> (water: F32) -> (speed: F32) -> (distance: F32): #[F32] =>
     let tyre = $motion.Wheel {
       rubber: motion.new_tread,
-      load, water, turf: 0.0, spin: 0.0, turn: 0.0, press: 0.0, slip: 0.0, slide: 0.0,
+      load, water, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0, press: 0.0, slip: 0.0, slide: 0.0,
     }
     return spray.furrow #[] tyre speed 0.185 begin (vec 3.0 0.0 distance) 0.02 0.03)
   let full = press 2200.0 1.0 20.0 0.6
@@ -1643,7 +1644,7 @@ func check_rubber (): Unit ! { test.Test } =>
   let push = $motion.Shove {
     wheel: $motion.Wheel {
       rubber: motion.new_tread,
-      water: 0.0, turf: 1.0, load: 1998.0, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, spin: 36.0,
+      water: 0.0, turf: 1.0, load: 1998.0, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, turns: 0.0, spin: 36.0,
     },
     work: thermal.idle, lateral: -1165.5, ahead: 0.0, left: -1165.5, response: 0.0,
   }
@@ -2470,7 +2471,7 @@ func check_clearance (): Unit ! { test.Test } =>
         peak := max peak (x*x+y*y+z*z)
       use test.holds "rotating tyre clears wheelhouse" (room > sqrt peak + 0.003)
   let wheel = $motion.Wheel {
-    rubber: motion.new_tread, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0,
+    rubber: motion.new_tread, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0,
     press: 0.084, load: 0.0, slip: 0.0, slide: 0.0,
   }
   for sag in #[0.033,0.008,0.0]:
@@ -2542,7 +2543,7 @@ func check_camber (): Unit ! { test.Test } =>
       let angle = motion.camber lean speed speed
       let tyre = $motion.Wheel {
         rubber: motion.new_tread, water: 0.0, turf: 0.0, load: 3500.0,
-        press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, spin: speed/0.28,
+        press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, turns: 0.0, spin: speed/0.28,
       }
       for torque in #[0.0,600.0,2200.0]:
         let force = motion.roll tyre 0.28 speed 0.0 angle torque 0.0 false false dt
@@ -2831,3 +2832,47 @@ func check_heat (): Unit ! { test.Test } =>
   return ()
 
 io test_heat (): test.Report => test.run check_heat
+
+func check_print (): Unit ! { test.Test } =>
+  let foot = vec 1.0 0.1 24.0
+  let axis = vec 1.0 0.0 0.0
+  let w = $motion.Wheel {
+    rubber: motion.new_tread, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0,
+    press: 0.0, load: 3200.0, slip: 0.0, slide: 0.0,
+  }
+  let light = imprint.contact w 0.185 0.28 22.0 1.0 foot axis 0xffffffff
+  use test.eq "rolling tyre leaves the block pattern" 0.0 light.smear
+  w.slide := 22.0
+  w.slip := 1.45
+  let lock = imprint.contact w 0.185 0.28 22.0 1.0 foot axis 0
+  use test.eq "dragging the tyre smears the blocks" 1.0 lock.smear
+  use test.holds "deep skid darkens gravel" (lock.dark > light.dark*3.0)
+  w.load := 0.0
+  let air = imprint.contact w 0.185 0.28 22.0 1.0 foot axis 0
+  use test.eq "lifted tyre makes no print" 0.0 air.dark
+  w.load := 3200.0
+  w.slide := 2.0
+  let soft = imprint.contact w 0.185 0.28 22.0 1.0 foot axis 0
+  w.rubber.heat.cold := 290.0
+  let hard = imprint.contact w 0.185 0.28 22.0 1.0 foot axis 0
+  use test.holds "pressure shortens the contact patch" (soft.smear > hard.smear)
+  for sign in #[-1.0,1.0]:
+    w.spin := sign*120.0
+    w.turn := if sign < 0.0 then 0.05 else 6.26
+    w.turns := 10000.0
+    let speed = w.spin * 0.28
+    let start = imprint.contact w 0.185 0.28 (abs speed) sign foot axis 0xffffffff
+    let sum = 0.0
+    for _ in 0u32..40u32:
+      let step = motion.roll w 0.28 speed 0.0 0.0 0.0 0.0 false false (1.0/240.0)
+      w := step.wheel
+      sum := self + w.spin/240.0
+      let trace = imprint.contact w 0.185 0.28 (abs speed) sign foot axis 0
+      use test.near "unwrapped tread phase" 0.001 (sum*sign*(68.0/6.2831853)) (imprint.end_phase start trace - start.phase)
+    let trace = imprint.contact w 0.185 0.28 (abs speed) sign foot axis 0
+    let strip = imprint.words #[start,trace] 2
+    use test.eq "a pair of triangles" 48u32 strip.length
+    use test.eq "cannot join to overwritten data" 0u32 (imprint.words #[start,trace] (imprint.capacity+1)).length
+  return ()
+
+io test_print (): test.Report => test.run check_print
