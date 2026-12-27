@@ -1663,14 +1663,15 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
     let (low, high) = body.front_glass me.chassis
     let sheet = rain.dimensions low high
     let axes = turn_of me
+    let hits: #[rain.Splash] = #[]
     let flow = rain.flow sheet seat axes.left axes.up axes.ahead (vec me.vx me.vy me.vz) me.push_side me.push_long
     if steady and (told.pressed & key_reset) == 0:
       let then_pane = wake.pane before low high
       let now_pane = wake.pane state.poses low high
-      for hit in wake.strikes state.wake then_pane now_pane:
+      for hit in wake.strikes state.wake then_pane now_pane visible.dt:
         if not hit.stone:
           let (x,y) = wake.deposit now_pane hit.place seat
-          state.screen := rain.splash self state.time.to_f32 x y hit.amount hit.dirt
+          hits := self.push ($rain.Splash { x, y, amount: hit.amount, dirt: hit.dirt, age: hit.remaining })
         // Only clouds use the broad spray sound. Individual
         // drops, clods and stones have their own impact times.
         if hit.cloud and in_car state and hit.amount > abs strike:
@@ -1680,7 +1681,7 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
           strike := if hit.dirt then 0.0 - hit.amount else hit.amount
           side := clamp (-1.0) 1.0 (offset.dot view.right / (z * view.wide))
     // Merge fresh impacts with rain on the glass before drawing it.
-    state.screen := rain.step self state.time.to_f32 visible.dt me.speed flow spray fall me.wiper sheet
+    state.screen := rain.step self state.time.to_f32 visible.dt me.speed flow spray fall me.wiper sheet hits
   return (state, strike, side)
 
 // Uniform arrays have a fixed slot per car. No rival geometry,

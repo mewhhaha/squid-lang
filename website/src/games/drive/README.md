@@ -1157,6 +1157,13 @@ motion and mud by volume, with a 7.2 mm limit on footprint radius.
 Each 16 mm cell indexes every bead inside it. A growing drop checks
 neighbouring cells until it stops touching other drops.
 
+Rainfall accumulates continuously. Each drop has its own arrival
+threshold within that total. The solver interpolates the instant of
+impact within the step and only moves a new drop for the remaining
+time. Spray from the tyres uses the instant the water actually crossed
+the moving screen. A mist cloud emitted partway through a frame can
+only meet the glass after emission.
+
 On contact, impact speed normal to the screen determines how far the
 water spreads. The incoming diameter and Weber number give an estimated
 maximum radius, with tangential velocity displacing the crest along the
@@ -1169,6 +1176,15 @@ stay where the bead travelled, with separate timestamps at both ends.
 A receding film pinches into stationary pearls before it disappears.
 Near the scuttle the local air pressure is lower. At the same road speed
 a large drop can run down the bottom half and be blown up near the roof.
+
+The blades can pick up water from the instant it lands. A bead
+landing behind the blade survives until the next pass. For moving
+water, the solver maps the path between successive positions into
+the rotating blade frame, subdividing the arc to follow its curvature.
+The point of first contact with the 8.6 mm wide strip determines
+where the smear begins and where the water collects. Water arriving
+late in a frame has less time to flow along the rubber. The solver
+splits a frame at the top of the stroke and when the rubber parks.
 
 [Each wiper](wiper.sq) collects water and dirt in 32 sections along
 the rubber. Gravity, wind and centrifugal acceleration move the water.

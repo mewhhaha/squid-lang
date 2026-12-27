@@ -495,7 +495,7 @@ pub type Pane is data = $Pane {
   bottom: Vec3, left: Vec3, up: Vec3, ahead: Vec3,
   rise: F32, rake: F32, wide: F32, narrow: F32,
 }
-pub type Hit is data = $Hit { place: Vec3, amount: F32, dirt: Bool, stone: Bool, cloud: Bool }
+pub type Hit is data = $Hit { place: Vec3, amount: F32, remaining: F32, dirt: Bool, stone: Bool, cloud: Bool }
 
 pub func pane (pose: #[F32]) -> (low: Vec3) -> (high: Vec3): Pane =>
   let left = vec (at pose 0) (at pose 1) (at pose 2)
@@ -515,17 +515,21 @@ pub func deposit (glass: Pane) -> (point: Vec3) -> (seat: F32): (F32, F32) =>
   return (offset.dot glass.left * (-1000.0 * seat), along * 1000.0)
 
 // A cloud can graze an edge. Deposit only the fraction inside the glass.
-pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -> (radius: F32): (Vec3, F32) =>
+pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -> (radius: F32) -> (portion: F32): (Vec3, F32, F32) =>
   let a = start - before.bottom
+  let at_start = start - now.bottom
   let b = end - now.bottom
-  let h0 = a.dot before.up
+  // A new cloud travels for just part of the frame. Interpolate
+  // the glass at emission, just as for solid fragments.
+  let h0 = lerp (at_start.dot now.up) (a.dot before.up) portion
   let h1 = b.dot now.up
-  let d0 = a.dot before.ahead + h0 * before.rake
+  let d0 = lerp (at_start.dot now.ahead) (a.dot before.ahead) portion + h0 * before.rake
   let d1 = b.dot now.ahead + h1 * now.rake
   if d0 <= 0.0 or d1 > 0.0:
-    return (end, 0.0)
+    return (end, 0.0, 0.0)
   let t = d0 / (d0 - d1)
-  let x = lerp (a.dot before.left) (b.dot now.left) t
+  let left = lerp (at_start.dot now.left) (a.dot before.left) portion
+  let x = lerp left (b.dot now.left) t
   let y = lerp h0 h1 t
   let v = clamp 0.0 now.rise y
   let width = lerp now.wide now.narrow (v / now.rise)
@@ -533,18 +537,19 @@ pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -
   let dz = (v - y) * now.rake
   let square = (u - x) * (u - x) + (v - y) * (v - y) + dz * dz
   let fraction = 1.0 - smoothstep 0.0 (radius * radius) square
-  return (now.bottom + now.left * u + now.up * v - now.ahead * (v * now.rake), fraction)
+  return (now.bottom + now.left * u + now.up * v - now.ahead * (v * now.rake), fraction, portion*(1.0-t))
 
-pub func strikes (wake: Wake) -> (before: Pane) -> (now: Pane): #[Hit] =>
+pub func strikes (wake: Wake) -> (before: Pane) -> (now: Pane) -> (dt: F32): #[Hit] =>
   let out: #[Hit] = #[]
   for hit in wake.blows:
     if hit.panel.index == 0 and hit.panel.material == deflect.screen and hit.panel.normal.z > 0.0:
       let amount = min 1.0 (hit.size * (if hit.dirt then 26.0 else 56.0))
-      out := self.push ($Hit { place: hit.panel.here, amount, dirt: hit.dirt, stone: hit.stone, cloud: false })
+      out := self.push ($Hit { place: hit.panel.here, amount, remaining: hit.remaining, dirt: hit.dirt, stone: hit.stone, cloud: false })
   for q in wake.particles:
     if q.kind < clod and q.kind != dust and abs (q.p.x - now.bottom.x) < 4.0 and abs (q.p.z - now.bottom.z) < 4.0:
-      let (place, fraction) = contact before now q.was q.p (q.size * 0.72)
+      let portion = min 1.0 (q.age / max 0.000001 dt)
+      let (place, fraction, left) = contact before now q.was q.p (q.size * 0.72) portion
       let amount = fraction * 0.37 * (1.0 - q.age / q.life)
       if amount > 0.065:
-        out := self.push ($Hit { place, amount, dirt: q.kind == mud, stone: false, cloud: true })
+        out := self.push ($Hit { place, amount, remaining: dt*left, dirt: q.kind == mud, stone: false, cloud: true })
   return out
