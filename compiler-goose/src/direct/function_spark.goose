@@ -13066,8 +13066,14 @@ recursive fn emitFastPushFlatBackend(
     lget(g, end_local); lget(g, index); op(g, OP_i32_sub); lset(g, count);
     let entry = ensureCheckedGrow(g, f, dest);
     let cap = local32(g, f);
-    lget(g, entry); loadI32(g, rt::entry_capacity); ltee(g, cap);
-    i32Const(g, rt::mutable_flag); op(g, OP_i32_and); op(g, OP_i32_eqz); trap(g, f);
+    lget(g, entry); loadI32(g, rt::entry_capacity);
+    if knownMutable(g, f, dest) || findWorkerM(g, f, w(g, dest, 0), w(g, dest, 1)) >= 0 ||
+        findDirectArrayBySlot(f, w(g, dest, 0)) >= 0 {
+        lset(g, cap);
+    } else {
+        ltee(g, cap);
+        i32Const(g, rt::mutable_flag); op(g, OP_i32_and); op(g, OP_i32_eqz); trap(g, f);
+    }
     let old_len = local32(g, f);
     let new_len = local32(g, f);
     lget(g, entry); loadI32(g, rt::entry_length); ltee(g, old_len);

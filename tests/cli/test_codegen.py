@@ -381,8 +381,9 @@ class Codegen(unittest.TestCase):
     def test_no_frame(self):
         # Views are no new memory, so that a loop with nothing else gives nothing back.
         module, wat = self.build("../../compiler-goose/tests/fixtures/no_frame", "--no-cache")
-        for name in ("one", "text", "two", "three"):
-            self.assertNotIn("call $runtime.release", named_body(wat, name))
+        for name in ("worker.one", "part.worker.text", "named.two", "worker.three"):
+            body, = re.findall(rf"^  \(func \${re.escape(name)}(?:#\d+)? .*?(?=^  \()", wat, re.M | re.S)
+            self.assertNotIn("call $runtime.release", body)
         for argument, result in [("0", "0"), ("3", "25"), ("9", "25")]:
             self.assertEqual(cli("run", module, "handed", argument), result)
 
@@ -3159,7 +3160,7 @@ io carries (n: U32): U32 => return loop_path n
 io run (n: U32): U32 => return change n
 """)
         body = named_body(wat, "change")
-        self.assertIn("call $named.pair", body)
+        self.assertRegex(body, r"call \$(?:part\.)?named\.pair")
         self.assertNotRegex(body, r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz")
         self.assertEqual(cli("run", module, "run", "0"), "35")
         self.assertEqual(cli("run", module, "run", "3"), "36")
@@ -3608,3 +3609,218 @@ io run (x: U32): U32 =>
                      "--runtime-index-checks"], capture_output=True, text=True, timeout=60)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(code, result.stdout + result.stderr)
+
+    def test_wave11_loop_owner_return_and_fast_push_mutability(self):
+        module, wat = self.wave7("w11_loop_return", """@[noinline]
+func build_ramp (n: U32): #[U32] =>
+  if n == 0:
+    return #[]
+  let out: #[U32] = Array.with_capacity n
+  for i in 0..n:
+    out := @storage.push self (i + 1)
+  return out
+
+@[noinline]
+func consume (n: U32): U32 =>
+  let xs = build_ramp n
+  if xs.length == 0:
+    return 0
+  xs[0] := 99u32
+  return xs[0] + xs[xs.length - 1] + xs.length
+
+io run (n: U32): U32 => consume n
+""")
+        # Nothing else calls `build_ramp`, so it is a part of `consume`.
+        consume_fn = named_body(wat, "consume")
+        self.assertEqual(generation_checks(consume_fn), 0, consume_fn)
+        self.assertNotIn("i32.const -2147483648", consume_fn)
+        self.assertEqual(cli("run", module, "run", "0"), "0")
+        self.assertEqual(cli("run", module, "run", "4"), "107")
+
+    def test_wave11_flat_writer_pass_through_and_aggregate_returns(self):
+        module, wat = self.wave7("w11_writer", """type Writer is data = $Writer { sections: #[U32], payload: #[U32] }
+
+@[noinline]
+func append_vals (vals: &[U32]) -> (dst: own #[U32]): #[U32] =>
+  for i in 0..vals.length:
+    dst := @storage.push self vals[i]
+  return dst
+
+@[noinline]
+func append_section (tag: U32) -> (vals: &[U32]) -> (w: own Writer): Writer =>
+  w.payload := append_vals vals self
+  w.sections := @storage.push self tag
+  return w
+
+@[noinline]
+func write_entry (tag: U32) -> (vals: &[U32]) -> (w: own Writer): Writer =>
+  return append_section tag vals w
+
+@[noinline]
+func encode_all (a: &[U32]) -> (b: &[U32]): U32 =>
+  let w = $Writer { sections: #[], payload: #[] }
+  w := write_entry 10u32 a self
+  w := write_entry 20u32 b self
+  w := write_entry 30u32 a self
+  w.sections[0] := 77u32
+  return w.sections[0] + w.sections.length + w.payload.length
+
+io run (n: U32): U32 =>
+  let a = #[n, n + 1]
+  let b = #[n + 2]
+  return encode_all (&a[..]) (&b[..])
+""")
+        enc = named_body(wat, "encode_all")
+        _, after_writes = enc.split("call $named.write_entry", 1)
+        self.assertEqual(generation_checks(after_writes), 0, enc)
+        self.assertNotIn("i32.const -2147483648", enc)
+        self.assertEqual(cli("run", module, "run", "5"), "85")
+
+    def test_wave11_flat_aggregate_carries_early_return_and_nested_boxes(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_vals = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w11_agg_and_box", f"""type Note is data = $Note {{ id: U32, text: String }}
+type FlatAccess is data = $FlatAccess {{ state: #[1; U32], notes: #[Note] }}
+type SubBox is data = $SubBox {{ xs: #[1; U32], {pad} }}
+type OuterBox is data = $OuterBox {{ tag: U32, sub: SubBox, {pad} }}
+
+@[noinline]
+func put_note (owned: own FlatAccess) -> (note: Note): FlatAccess =>
+  let count = owned.state[0]
+  for i in 0..count:
+    if i < owned.notes.length and owned.notes[i].id == note.id:
+      owned.notes[i] := @copy note
+      return owned
+  if count < owned.notes.length:
+    owned.notes[count] := @copy note
+  else:
+    owned.notes := @storage.push self (@copy note)
+  owned.state[0] := count + 1
+  return owned
+
+@[noinline]
+func edit_nested (own outer: OuterBox) -> (v: U32): OuterBox =>
+  for i in 0..3:
+    outer.sub.xs[0] := outer.sub.xs[0] + v + i
+  return outer
+
+@[noinline]
+func write_nested_elem (own rows: #[#[U32]]) -> (v: U32): #[#[U32]] =>
+  if rows.length > 0 and rows[0].length > 0:
+    rows[0][0] := v
+  return rows
+
+io run_flat (n: U32): U32 =>
+  let acc = $FlatAccess {{ state: #[0u32], notes: #[] }}
+  acc := put_note self ($Note {{ id: 1u32, text: "a" }})
+  acc := put_note self ($Note {{ id: 2u32, text: "b" }})
+  acc := put_note self ($Note {{ id: 1u32, text: "c" }})
+  return acc.state[0] * 10 + acc.notes.length + n
+
+io run_nested (v: U32): U32 =>
+  let o = $OuterBox {{ tag: 1u32, sub: $SubBox {{ xs: #[10u32], {pad_vals} }}, {pad_vals} }}
+  o := edit_nested self v
+  return o.sub.xs[0]
+
+io run_nested_elem (v: U32): U32 =>
+  let rows = #[#[11u32, 22u32]]
+  rows := write_nested_elem self v
+  return rows[0][0]
+""")
+        put_fn = named_body(wat, "put_note")
+        if "loop " not in put_fn:
+            put_fn, = called_workers(wat, put_fn)
+        self.assertNotIn("i32.const -2147483648", put_fn)
+        # Owned FlatAccess stays in-place across the early-return loop; only `@copy note` checks note.text.
+        loop_hdr, _ = put_fn.split("loop ", 1)
+        self.assertEqual(generation_checks(loop_hdr), 0, put_fn)
+        edit_fn = named_body(wat, "edit_nested")
+        self.assertNotIn("i32.const -2147483648", edit_fn)
+        # Nested array inside array element must keep its mutability guard
+        # (`!has_prior_index`), never inheriting the outer container's writability.
+        nested_elem, = called_workers(wat, named_body(wat, "run_nested_elem"))
+        self.assertIn("i32.const -2147483648", nested_elem)
+        self.assertEqual(cli("run", module, "run_flat", "3"), "25")
+        self.assertEqual(cli("run", module, "run_nested", "4"), "25")
+        self.assertEqual(cli("run", module, "run_nested_elem", "9"), "9")
+
+    def test_wave11_generic_owned_tuple_return_and_inlined_loop_ownership(self):
+        pad = ", ".join(f"f{i}: U32" for i in range(18))
+        pad_vals = ", ".join(f"f{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w11_generic_box", f"""type World is data = $World {{ xs: #[1; U32], ys: #[1; U32], {pad} }}
+
+@[noinline]
+func step (f: own a -> a) -> (own x: a): (U32, a) =>
+  return (1u32, f (own x))
+
+@[noinline]
+func bump_xs (own w: World): World =>
+  w.xs[0] := self + 5u32
+  return w
+
+func bump_ys_inline (own w: World) -> (d: U32): World =>
+  w.ys[0] := self + d
+  return w
+
+@[noinline]
+func update_world (own w: World) -> (n: U32): World =>
+  (let tag, w) := step bump_xs w
+  w.ys[0] := self + tag
+  for i in 0..n:
+    w := bump_ys_inline w i
+  return w
+
+io run (n: U32): U32 =>
+  let w = $World {{ xs: #[2u32], ys: #[3u32], {pad_vals} }}
+  w := update_world self n
+  return w.xs[0] * 100 + w.ys[0]
+""")
+        upd = named_body(wat, "update_world")
+        self.assertNotIn("i32.const -2147483648", upd)
+        self.assertEqual(cli("run", module, "run", "4"), "710")
+
+    def test_wave11_lambda_precheck_and_own_parameter(self):
+        module, wat = self.wave7("w11_lambda", """@[noinline]
+func apply_u32 (f: U32 -> U32) -> (x: U32): U32 => f x
+
+@[noinline]
+func apply_own (f: own #[U32] -> #[U32]) -> (xs: own #[U32]): #[U32] => f (own xs)
+
+@[noinline]
+func dispatch_view (xs: &[U32]) -> (k: U32): U32 =>
+  let reader = func (i: U32): U32 =>
+    if k == 0:
+      return xs[i] + 1
+    else if k == 1:
+      return xs[i] + 2
+    else:
+      return xs[i] + 3
+  return apply_u32 reader 0 + apply_u32 reader 1
+
+@[noinline]
+func mutate_via_lambda (xs: own #[U32]) -> (v: U32): #[U32] =>
+  let writer = func (buf: own #[U32]): #[U32] =>
+    if buf.length > 0:
+      buf[0] := v
+    return buf
+  return apply_own writer xs
+
+io run_view (k: U32): U32 =>
+  let xs = #[10u32, 20u32]
+  return dispatch_view (&xs[..]) k
+
+io run_mut (v: U32): U32 =>
+  let xs = mutate_via_lambda #[1u32, 2u32] v
+  return xs[0] + xs[1]
+""")
+        lambdas = re.findall(r"^  \(func \$lambda\.lambda#\d+ .*?(?=^  \()", wat, re.M | re.S)
+        self.assertGreaterEqual(len(lambdas), 2, wat)
+        view_lambda = next(fn for fn in lambdas if "i32.gt_u" in fn)
+        self.assertEqual(generation_checks(view_lambda), 1, view_lambda)
+        self.assertEqual(view_lambda.count("i32.gt_u"), 2, view_lambda)
+        mut_lambda = next(fn for fn in lambdas if "i32.store" in fn)
+        self.assertNotIn("i32.const -2147483648", mut_lambda)
+        self.assertEqual(cli("run", module, "run_view", "0"), "32")
+        self.assertEqual(cli("run", module, "run_view", "1"), "34")
+        self.assertEqual(cli("run", module, "run_view", "2"), "36")
+        self.assertEqual(cli("run", module, "run_mut", "40"), "42")

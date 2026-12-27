@@ -2384,15 +2384,43 @@ fn invalidateCheckedArrayState(f: Fn&, no_shrink: bool = false, keep_borrows: bo
 }
 // A release, rollback or opaque call can invalidate the handle itself.
 // Immutable pool identities outlive ordinary invocation-local owners.
+fn dropCachedFieldVals(f: Fn&, keep_writable: bool) {
+    if !keep_writable {
+        f.checked_field_vals_len = 0;
+        return;
+    }
+    var out: i64 = 0;
+    for i in 0..f.checked_field_vals_len {
+        let entry = f.checked_field_vals[i];
+        if entry.val.len == 0 {
+            f.checked_field_vals[out] = entry;
+            out += 1;
+        }
+    }
+    f.checked_field_vals_len = out;
+}
+fn dropBoxFieldVals(f: Fn&, ptr: u32) {
+    if f.checked_field_vals_len == 0 { return; }
+    var out: i64 = 0;
+    for i in 0..f.checked_field_vals_len {
+        let entry = f.checked_field_vals[i];
+        if entry.ptr != ptr {
+            f.checked_field_vals[out] = entry;
+            out += 1;
+        }
+    }
+    f.checked_field_vals_len = out;
+}
 fn invalidateOwnerLifetime(f: Fn&) {
     invalidateCheckedContainers(f);
+    f.checked_field_vals_len = 0;
     f.checked_grows_len = 0;
     f.known_mutable_len = 0;
     f.cond_snap.valid = false;
 }
-fn invalidateCheckedContainers(f: Fn&, keep_borrows: bool = false) {
+fn invalidateCheckedContainers(f: Fn&, keep_borrows: bool = false, keep_writable: bool = false) {
     invalidateCheckedArrayState(f, false, keep_borrows);
-    f.checked_field_vals_len = 0;
+    dropCachedFieldVals(f, keep_writable);
 }
 fn invalidateCheckedArrayVal(g: const Generator&, f: Fn&, value: Val) {
     if value.len == 0 { return; }
@@ -3475,9 +3503,12 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 intmap::put(g.s.map_pool, f.unique_boxed, n.a, (f.loop_depth + 1) | pre_flag);
             }
             let boxed = ownedBoxCandidate(g, f, value);
-            if isFreshOwnedArrayRhs(g, f, m, n.b, value.ty) || (boxed && freshOwnedBox(g, f, m, n.b)) {
+            let agg_cand = ownedAggregateCandidate(g, f, value);
+            var mark_agg_writable = false;
+            if isFreshOwnedArrayRhs(g, f, m, n.b, value.ty) || (agg_cand && freshOwnedBox(g, f, m, n.b)) {
                 intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
-            } else if boxed || m.node(n.b).tag == core::Tag.update {
+                mark_agg_writable = agg_cand;
+            } else if agg_cand || m.node(n.b).tag == core::Tag.update {
                 let read = if m.node(n.b).tag == core::Tag.update { m.updateInfo(n.b).root } else { n.b };
                 // Replacing an array field with a pool handle weakens
                 // ownership even when the record is passed in locals.
@@ -3487,12 +3518,30 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if source != 0 && hasWritableFieldsAt(g, f, source, f.loop_depth) && !bindingCaptured(g, f, source) {
                     if isUniqueOwned(g, f, source) && (ownedTotalUses(g, f, source) == 1 || lastOwnedRead(g, f, source, read)) {
                         intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
-                    } else if boxed {
+                    } else if agg_cand {
                         intmap::put(g.s.map_pool, f.unique_owned, n.a, WRITABLE_ONLY | (f.loop_depth + 1));
                     }
-                } else if boxed && writableBoxResult(g, f, m, n.b) {
-                    intmap::put(g.s.map_pool, f.unique_owned, n.a, WRITABLE_ONLY | (f.loop_depth + 1));
+                    mark_agg_writable = agg_cand;
+                } else if agg_cand {
+                    var proot = n.b;
+                    var is_proj = false;
+                    var shared_step = false;
+                    while proot != 0 && m.node(proot).tag == core::Tag.project {
+                        if squid_check_storage_types::isShared(m.types, m.typeOf(proot)) { shared_step = true; break; }
+                        is_proj = true;
+                        proot = m.node(proot).a;
+                    }
+                    let psrc = if is_proj && !shared_step { localRef(m, proot) } else { 0 };
+                    if (psrc != 0 && hasWritableFieldsAt(g, f, psrc, f.loop_depth) && !bindingCaptured(g, f, psrc) &&
+                        !squid_check_storage_types::isShared(m.types, m.binding(psrc).ty)) ||
+                        writableBoxResult(g, f, m, n.b) {
+                        intmap::put(g.s.map_pool, f.unique_owned, n.a, WRITABLE_ONLY | (f.loop_depth + 1));
+                        mark_agg_writable = true;
+                    }
                 }
+            }
+            if mark_agg_writable && !f.exported && bty > types::never && !squid_check_storage_types::isShared(m.types, bty) {
+                seedWritableLeaves(g, f, m, bty, value);
             }
         } else if n.c == 0 && value.ty == wasmty::f32_ && isBoundedFiniteF32(g, f, m, n.b) {
             recordFiniteF32(f, n.a);
@@ -3687,7 +3736,8 @@ fn emitPanicTrap(g: Generator&, f: Fn&, id: u32) {
 let WRITABLE_ONLY: u32 = 0x80000000;
 fn hasWritableFieldsAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: u32) -> bool {
     let val, present = intmap::get(g.s.map_pool, f.unique_owned, binding);
-    return present && (val & ~WRITABLE_ONLY) == loop_depth + 1;
+    let depth = val & ~WRITABLE_ONLY;
+    return present && depth != 0 && depth <= loop_depth + 1;
 }
 fn isUniqueOwnedAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: u32) -> bool {
     let val, present = intmap::get(g.s.map_pool, f.unique_owned, binding);
