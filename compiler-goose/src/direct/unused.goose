@@ -621,7 +621,7 @@ fn mark(module: const wasm::Module&, p: Pass&, results: i64, needed: u64) -> boo
                     var can_go = true;
                     if p.steps[step.begin].opcode == wasm::OP_if_ && at == step.begin + 2 && p.steps[at - 1].opcode == wasm::OP_unreachable_ {
                         can_go = false;
-                        for i in step.first..step.begin { if p.steps[i].opcode == wasm::OP_local_tee { can_go = true; } }
+                        for i in step.first..step.begin { if p.steps[i].opcode == wasm::OP_i32_load { can_go = true; } }
                     }
                     if can_go && isUnseen(p, step.first, at) {
                         remove(p, step.first, at);

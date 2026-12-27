@@ -378,6 +378,14 @@ class Codegen(unittest.TestCase):
             for name, argument, result in expected:
                 self.assertEqual(cli("run", module, name, argument), result)
 
+    def test_tag_alone(self):
+        # The check of an array goes away with the reads, so that a jump table is not needed to give a number back.
+        for heap in ("128", "512"):
+            module, wat = self.build("../../compiler-goose/tests/fixtures/tag_alone", "--no-cache", "--heap-mb", heap)
+            self.assertNotRegex(named_body(wat, "rank"), r"br_table|call |unreachable")
+            for argument, result in [("0", "1001"), ("1", "1104"), ("2", "1208"), ("5", "1501"), ("9", "1501")]:
+                self.assertEqual(cli("run", module, "ranked", argument), result)
+
     def test_no_frame(self):
         # Views are no new memory, so that a loop with nothing else gives nothing back.
         module, wat = self.build("../../compiler-goose/tests/fixtures/no_frame", "--no-cache")

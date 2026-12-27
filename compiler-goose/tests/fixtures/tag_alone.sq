@@ -1,0 +1,31 @@
+/// A caller that only asks for the constructor gets the tag back, without the array that the fields are in.
+type Shape is data = $Point | $Line U32 | $Box { width: U32, height: U32 } | $Ring U32 | $Path U32 | $Text { at: U32, length: U32 }
+
+func word (words: #[U32]) -> (at: U32): U32 => words.get at |> Maybe.unwrap_or 0
+
+@[noinline]
+func read (words: #[U32]) -> (tag: U32) -> (at: U32): Shape =>
+  return case tag of
+    0 => $Point
+    1 => $Line (word words at)
+    2 => $Box { width: word words at, height: word words (at + 1) }
+    3 => $Ring (word words at)
+    4 => $Path (word words at)
+    _ => $Text { at: word words at, length: word words (at + 1) }
+
+@[noinline]
+func rank (words: #[U32]) -> (tag: U32): U32 =>
+  return case read words tag 0 of
+    $Point => 10
+    $Line _ => 11
+    $Box _ => 12
+    $Ring _ => 13
+    $Path _ => 14
+    $Text _ => 15
+
+io ranked (tag: U32): U32 =>
+  let words = #[3, 4, tag]
+  return rank words tag * 100 + (case read words tag 1 of
+    $Box { width, height } => width * height
+    $Line at => at
+    _ => 1)
