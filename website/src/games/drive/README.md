@@ -848,11 +848,20 @@ Surface grip and the wheel wake change through the ruts, puddles and turf.
 They land on the road profile, while dust and mist slow in the air.
 Fine gravel, ripples and the individual stones are visual details.
 
-Loose leaves lift behind the rear tyres, especially on the verge. The
-rate follows the same patches as the leaf litter, with fewer coming
-loose on wet ground. Each leaf turns in three dimensions. Its flutter
-changes the drag until it settles. A separate seed keeps the sequence
+[Leaves](fallen.sq) fall from the roadside cherry trees and lift behind
+the rear tyres. The rate follows the patches of leaf litter, with fewer
+coming loose on wet ground. Each [curled blade](shaders/fallen.vert) has
+its own drag, flutter and previous pose. A separate seed keeps the sequence
 of stones and water drops independent of the leaf motion.
+
+The leaves sweep against the moving car panels. One can glance off a
+bonnet, stick to the windscreen, then blow over the roof onto a following
+car. On glass, airflow, gravity and the driver's braking and cornering
+act against the wet contact line. Water soaking underneath weakens that
+hold. Each wiper can press the leaf along the glass until it lifts.
+A moving ellipse displaces beads along the edge, preserving their water
+and silt. As with other impacts, only the player's windscreen carries
+individual beads. The other cars still catch and shed leaves.
 
 Exhaust starts at the moving tailpipes. At idle the cylinder count, firing cycle
 and rpm set the pulse rate. Close pulses merge at higher rpm. The

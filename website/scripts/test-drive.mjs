@@ -1932,8 +1932,28 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           assert.equal(parcel.length % 12, 0);
           assert(parcel.length <= 1856 * 12 && parcel.every(Number.isFinite));
           for (let j = 0; j < parcel.length; j += 12) {
+            assert.notEqual(parcel[j + 4], 8);
             debris.add(parcel[j + 4]);
             assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
+          }
+        }
+        if (reply[i] === 31) {
+          assert.equal(parcel.length % 24, 0);
+          assert(parcel.length <= 160 * 24 && parcel.every(Number.isFinite));
+          if (parcel.length > 0) debris.add(8);
+          for (let j = 0; j < parcel.length; j += 12) {
+            // The fold across the blade and the midrib form a frame
+            // both now and at the start of the shutter interval.
+            const dot = (a, b) =>
+              parcel[j + a] * parcel[j + b] +
+              parcel[j + a + 1] * parcel[j + b + 1] +
+              parcel[j + a + 2] * parcel[j + b + 2];
+            assert(Math.abs(dot(4, 8)) < 0.0005);
+            assert(Math.abs(dot(4, 4) - 1) < 0.0005);
+            assert(Math.abs(dot(8, 8) - 1) < 0.0005);
+            assert(parcel[j + 3] > 0.03 && parcel[j + 3] < 0.08);
+            assert(parcel[j + 11] >= 0 && parcel[j + 11] <= 1);
+            if (j % 24 === 0) assert.equal(parcel[j + 3], parcel[j + 15]);
           }
         }
         if (reply[i] === 23) {

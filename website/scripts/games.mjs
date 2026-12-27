@@ -20,7 +20,7 @@ const read = (name) => readFileSync(path(name));
 const pixels = "pixels.sq";
 const land = ["kinds", "world", "pictures", "mesh", "life", "rules", "show"];
 const road =
-  "bits shape fleet circuit land grove broadcast body coach roof mouldings trueno trabant peugeot golf escort bmw sideglass mirrors wheels crew interior cabin driver helmet suit bucket footwell plants pictures trackside bank rack drift dents thermal brakes motion imprint school timing ghost replay acoustics sound rain wiper deflect splatter spray impacts gauges dash cluster hud".split(
+  "bits shape fleet circuit land grove broadcast body coach roof mouldings trueno trabant peugeot golf escort bmw sideglass mirrors wheels crew interior cabin driver helmet suit bucket footwell plants pictures trackside bank rack drift dents thermal brakes motion imprint school timing ghost replay acoustics sound rain wiper deflect splatter fallen spray impacts gauges dash cluster hud".split(
     " ",
   );
 

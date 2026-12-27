@@ -19,6 +19,7 @@ import * as wiper from "./wiper"
 import * as rain from "./rain"
 import * as deflect from "./deflect"
 import * as shape from "./shape"
+import * as fallen from "./fallen"
 import * as spray from "./spray"
 import * as splatter from "./splatter"
 import * as sound from "./sound"
@@ -536,7 +537,7 @@ func check_rivulets (): Unit ! { test.Test } =>
       let spot = bead 1.8
       spot.x := x
       glass.beads := self.push spot
-    glass := rain.step self 0.1 0.0 0.0 calm 0.0 1.0 0.0 sheet #[]
+    glass := rain.step self 0.1 0.0 0.0 calm 0.0 1.0 0.0 sheet #[] #[]
     use test.eq "chain of contacts" 2u32 glass.beads.length
     for spot in glass.beads:
       if spot.x < 22.0:
@@ -601,7 +602,7 @@ func check_glass (): Unit ! { test.Test } =>
   use test.near "glass axis towards driver" 0.001 (-420.0) x
   use test.near "opposite seat" 0.001 420.0 reflected
   use test.near "half way along the rake" 0.001 (0.5 * panel.span) y
-  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 (still_air panel 0.0) 0.0 1.0 0.0 panel #[]
+  let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 (still_air panel 0.0) 0.0 1.0 0.0 panel #[] #[]
   glass := rain.splash self 0.0 73.0 428.0 1.0 true
   let dirt = 0u32
   for d in glass.beads:
@@ -611,7 +612,7 @@ func check_glass (): Unit ! { test.Test } =>
   let dragged = false
   let cleared = false
   for i in 1u32..45u32:
-    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 (still_air panel 16.0) 0.0 1.0 (U32.to_f32 i * 0.04) panel #[]
+    glass := rain.step self (U32.to_f32 i * 0.04) 0.04 16.0 (still_air panel 16.0) 0.0 1.0 (U32.to_f32 i * 0.04) panel #[] #[]
     let dirty = false
     for trace in glass.film:
       if trace.silt > 0.05 and trace.right and trace.way > 0.0:
@@ -841,50 +842,98 @@ func check_exhaust (): Unit ! { test.Test } =>
 
 io test_exhaust (): test.Report => test.run check_exhaust
 
+func check_leaf_on_glass (): Unit ! { test.Test } =>
+  let calm = $rain.Flow { x: 0.0, y: 0.0, air_x: 0.0, air_y: 0.0 }
+  let (s,c) = sin_cos (-0.52)
+  for id in 0..fleet.count:
+    let (a,b) = body.front_glass (fleet.spec id)
+    let sheet = rain.dimensions a b
+    // Beyond the parked rubber, gravity wins once the edges soak.
+    let initial = $fallen.Patch {
+      car: id, x: 0.0, y: sheet.span*0.68, dx: 0.0, dy: 0.0,
+      angle: 0.1, age: 0.0, swept: 0.0, lift: 0.0,
+    }
+    let gravity = $rain.Flow { x: 0.0, y: 0.0-9.81*sheet.rise, air_x: 0.0, air_y: 0.0 }
+    let wet = @copy initial
+    for i in 0u32..120u32:
+      wet := fallen.slide self sheet 35.0 0.03 gravity 1.0 0.0 1.0 0.05
+      if i == 19: use test.near "pinned for the first second" 0.001 initial.y wet.y
+      if wet.lift >= 1.0: break
+    use test.holds "waterlogged edge slides down at rest" (wet.y < initial.y-100.0)
+    use test.eq "parked blade cannot eject" 0.0 wet.swept
+    for right in #[false,true]:
+      let rubber = rain.linkage sheet right
+      let mid = 0.5*(rubber.heel+rubber.tip)
+      let x = rain.pivot_x right + mid*s
+      let y = rain.pivot_y right + mid*c
+      let pressed = $fallen.Patch {
+        car: 0, x, y, dx: 0.0, dy: 0.0, angle: -0.8, age: 0.0, swept: 0.0, lift: 0.0,
+      }
+      let still = fallen.slide (@copy pressed) sheet 49.0 0.2 calm 0.9 0.0 1.0 0.05
+      use test.near "wet leaf stays put away from the parked blades" 0.001 x still.x
+      use test.near "unloaded rubber" 0.001 0.0 still.swept
+      for outward in #[false,true]:
+        let reference = 0.0
+        for hz in #[240u32,144u32,120u32,75u32,60u32,50u32,37u32,30u32,24u32,20u32]:
+          let dt = 1.0 / hz.to_f32
+          let start = if outward then 0.25 else 1.07
+          let leaf = @copy pressed
+          for i in 1..hz+1:
+            let now = start+i.to_f32*dt
+            leaf := fallen.slide self sheet 49.0 0.2 calm 0.9 now 1.0 dt
+            if leaf.lift >= 1.0: break
+          let across = (leaf.x-x)*c-(leaf.y-y)*s
+          let travel = if outward then across else 0.0-across
+          use test.holds "the blade carries the leaf in its direction" (travel > 42.0 and leaf.swept > 4.0)
+          use test.holds "the leaf breaks free" (leaf.lift >= 1.0)
+          if hz == 240: reference := leaf.age
+          use test.near "release timing across frame rates" 0.005 reference leaf.age
+  return ()
+
+io test_leaf_on_glass (): test.Report => test.run check_leaf_on_glass
+
 func check_leaves (): Unit ! { test.Test } =>
   let road = circuit.survey ()
   let car = motion.put road 0.0 0.0 1.0 (fleet.spec fleet.trueno)
   let foot = vec car.x car.y car.z
   let ahead = vec 0.0 0.0 1.0
   let left = vec 1.0 0.0 0.0
-  let stationary = spray.stir (spray.clear 75) car car.c 2 foot ahead left 0.1 1.0
-  use test.eq "no wake at rest" 0u32 stationary.particles.length
+  let stationary = fallen.stir (fallen.clear 75) car car.c 2 foot ahead left 0.1 1.0
+  use test.eq "no wake at rest" 0u32 stationary.leaves.length
   car.vz := 25.0
   let flooded = @copy car.c
   flooded.water := 1.0
   let verge = @copy car.c
   verge.turf := 1.0
   for hz in #[20u32, 60u32, 120u32]:
-    let wake = spray.clear 75
-    let bare = spray.clear 75
-    let wet = spray.clear 75
-    let grass = spray.clear 75
+    let wake = fallen.clear 75
+    let bare = fallen.clear 75
+    let wet = fallen.clear 75
+    let grass = fallen.clear 75
     let dt = 1.0 / U32.to_f32 hz
     for _ in 0..hz:
-      wake := spray.stir self car car.c 2 foot ahead left 0.1 dt
-      bare := spray.stir self car car.c 2 foot ahead left 0.9 dt
-      wet := spray.stir self car flooded 2 foot ahead left 0.1 dt
-      grass := spray.stir self car verge 2 foot ahead left 0.1 dt
-    use test.eq "loose leaf count" 4u32 wake.particles.length
-    use test.eq "bare patch" 0u32 bare.particles.length
-    use test.eq "water pins leaves down" 0u32 wet.particles.length
-    use test.eq "thicker verge" 13u32 grass.particles.length
-    use test.eq "independent gravel" 75u32 wake.serial
-    use test.eq "independent exhaust" 75u32 wake.pulse
+      wake := fallen.stir self car car.c 2 foot ahead left 0.1 dt
+      bare := fallen.stir self car car.c 2 foot ahead left 0.9 dt
+      wet := fallen.stir self car flooded 2 foot ahead left 0.1 dt
+      grass := fallen.stir self car verge 2 foot ahead left 0.1 dt
+    use test.eq "loose leaf count" 4u32 wake.leaves.length
+    use test.eq "bare patch" 0u32 bare.leaves.length
+    use test.eq "water pins leaves down" 0u32 wet.leaves.length
+    use test.eq "thicker verge" 13u32 grass.leaves.length
+    use test.eq "four independent releases" 79u32 wake.wind
     for _ in 0..hz / 5:
-      wake := spray.advance self road dt
-    (wake,let flying,_) := spray.describe self foot 0.0 true
-    use test.eq "leaves airborne" 48u32 flying.length
-    for k in 0..flying.length / 12:
-      let i = k * 12
-      if i + 10 < flying.length:
-        use test.eq "leaf stream" 8.0 flying[i+4]
-        use test.holds "lift" (flying[i+1] > foot.y + 0.17)
-        use test.holds "flutter" (abs flying[i+6] <= 1.54)
-        use test.holds "wind drag" (abs flying[i+10] < 9.0)
+      wake := fallen.advance self road #[] #[] #[] 0.0 dt
+    (wake,let flying) := fallen.describe self foot true
+    use test.eq "leaves airborne" 96u32 flying.length
+    for i in 0..wake.leaves.length:
+      let leaf = wake.leaves[i]
+      use test.holds "lift" (leaf.pose.centre.y > foot.y + 0.17)
+      use test.near "unit stem" 0.0001 1.0 leaf.pose.stem.length
+      use test.near "orthogonal fold" 0.0001 0.0 (leaf.pose.wide.dot leaf.pose.stem)
+      use test.holds "wind drag" (abs leaf.v.z < 9.0)
     for _ in 0..hz * 2:
-      wake := spray.advance self road dt
-    use test.eq "settled on road" 0u32 wake.particles.length
+      wake := fallen.advance self road #[] #[] #[] 0.0 dt
+    use test.eq "settled on road" 0u32 wake.leaves.length
   return ()
 
 io test_leaves (): test.Report => test.run check_leaves
@@ -1686,8 +1735,8 @@ func check_showers (): Unit ! { test.Test } =>
       use test.holds "continuous" (reversals == 5 and rests < 15)
   let (low, high) = body.front_glass (fleet.spec fleet.trueno)
   let panel = rain.dimensions low high
-  let drizzle = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 0.0) 0.0 panel #[]
-  let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 1.0) 0.0 panel #[]
+  let drizzle = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 0.0) 0.0 panel #[] #[]
+  let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 1.0) 0.0 panel #[] #[]
   use test.holds "bead density" (heavy.beads.length > drizzle.beads.length * 2)
   for n in 0u32..24u32:
     heavy := rain.splash self 0.0 21.0 192.0 1.0 false
@@ -2008,15 +2057,15 @@ func check_impacts (): Unit ! { test.Test } =>
   glass.last := 0.1
   glass := rain.splash self 0.1 95.0 415.0 0.9 false
   use test.eq "one spreading rim" 1u32 glass.crowns.length
-  glass := rain.step self 0.14 0.04 0.0 calm 0.0 0.0 0.0 sheet #[]
+  glass := rain.step self 0.14 0.04 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
   use test.eq "rim lasts more than one frame" 8u32 (rain.impacts glass).length
-  glass := rain.step self 0.34 0.04 0.0 calm 0.0 0.0 0.0 sheet #[]
+  glass := rain.step self 0.34 0.04 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
   use test.eq "sheet collapsed" 0u32 glass.crowns.length
   use test.holds "water remains after breakup" (glass.beads.length > 4)
   // Place a fresh impact in the swept sector, then move the blades.
   glass.blade := -0.5
   glass := rain.splash self 0.34 345.0 359.0 0.8 true
-  glass := rain.step self 0.38 0.04 0.0 calm 0.0 0.0 0.855 sheet #[]
+  glass := rain.step self 0.38 0.04 0.0 calm 0.0 0.0 0.855 sheet #[] #[]
   use test.eq "wiper removes splash" 0u32 glass.crowns.length
   return ()
 
@@ -2033,7 +2082,7 @@ func check_streams (): Unit ! { test.Test } =>
   glass.beads := self.push large
   let dt = 1.0/60.0
   for i in 1u32..31u32:
-    glass := rain.step self (0.1 + U32.to_f32 i * dt) dt 0.0 calm 0.0 0.0 0.0 sheet #[]
+    glass := rain.step self (0.1 + U32.to_f32 i * dt) dt 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
   let x = large.x
   let y = large.y
   let time = 0.1
@@ -2052,10 +2101,10 @@ func check_streams (): Unit ! { test.Test } =>
   // Once the head leaves, the trace fades or is cut by the wiper.
   let dry = @copy glass
   for i in 1u32..31u32:
-    dry := rain.step self (0.6+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet #[]
+    dry := rain.step self (0.6+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
   use test.eq "evaporation" 0u32 dry.runs.length
   glass.blade := -0.5
-  glass := rain.step self 0.64 0.04 0.0 calm 0.0 0.0 0.855 sheet #[]
+  glass := rain.step self 0.64 0.04 0.0 calm 0.0 0.0 0.855 sheet #[] #[]
   use test.eq "cleared path" 0u32 glass.runs.length
   large.y := 230.0
   let wind = still_air sheet 25.0
@@ -2389,14 +2438,14 @@ func check_wipers (): Unit ! { test.Test } =>
         glass.near := wiper.catch self arm centre 52.0 0.6
       else:
         glass.far := wiper.catch self arm centre 52.0 0.6
-      glass := rain.step self 1.04 0.04 0.0 calm 0.0 0.0 (top+0.008) sheet #[]
+      glass := rain.step self 1.04 0.04 0.0 calm 0.0 0.0 (top+0.008) sheet #[] #[]
       use test.near "sweep reaches the top between frames" 0.00001 (rain.blade_at top) glass.spill.blade
       use test.near "reversal belongs to the correct time" 0.00001 1.032 glass.spill.born
       use test.holds "two independent leading edges" (glass.spill.way > 0.0 and glass.way < 0.0)
       use test.holds "the ridge clings before releasing" ((rain.ridges glass sheet).length > 0 and glass.beads.length == 0)
       for j in 1..10:
         let t = U32.to_f32 j*0.04
-        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet #[]
+        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet #[] #[]
       let total = 0.0
       for d in glass.beads:
         total := self + rain.volume d.r
@@ -2406,7 +2455,7 @@ func check_wipers (): Unit ! { test.Test } =>
       // driver's blade on the way back. Follow the same deposit.
       for j in 10..13:
         let t = U32.to_f32 j*0.04
-        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet #[]
+        glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet #[] #[]
       use test.holds "old ridge cleared" (glass.spill.way == 0.0)
       let caught = 0.0
       let silt = 0.0
@@ -2433,7 +2482,7 @@ func check_wipers (): Unit ! { test.Test } =>
   let line = wiper.catch (wiper.empty ()) arm ((arm.heel+arm.tip)*0.5) 62.0 0.75
   full.spill := wiper.stop line (wiper.empty ()) 1.0 (rain.blade_at top) 77
   for i in 1..13:
-    full := rain.step self (1.0+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet #[]
+    full := rain.step self (1.0+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
     use test.holds "limited height field" (full.beads.length <= 2304)
   let dirty = false
   for d in full.beads:
@@ -3203,7 +3252,7 @@ func check_arrivals (): Unit ! { test.Test } =>
             d.y := rain.pivot_y right + length*c
             d.birth := 1.0 + (if late then 0.93 else 0.13)*dt
             glass.beads := self.push d
-            glass := rain.step self (1.0+dt) dt 0.0 calm 0.0 0.0 (start+dt) sheet #[]
+            glass := rain.step self (1.0+dt) dt 0.0 calm 0.0 0.0 (start+dt) sheet #[] #[]
             if late:
               use test.eq "fresh bead behind blade" 1u32 glass.beads.length
             else:
@@ -3226,7 +3275,7 @@ func check_arrivals (): Unit ! { test.Test } =>
   drop.vx := -670.0*c
   drop.vy := 670.0*s
   slide.beads := self.push drop
-  slide := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 slide.motor sheet #[]
+  slide := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 slide.motor sheet #[] #[]
   use test.eq "moving drop meets blade" 0u32 slide.beads.length
   // Spray on either side of a reversal. The sweep passed the
   // impact site on its way up but has yet to reach it coming down.
@@ -3241,7 +3290,7 @@ func check_arrivals (): Unit ! { test.Test } =>
       x: rain.pivot_x true + range*sx, y: rain.pivot_y true + range*cy,
       age: if late then 0.003 else 0.048, amount: 0.6, dirt: true,
     }
-    glass := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 (top+0.009) sheet #[splash]
+    glass := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 (top+0.009) sheet #[splash] #[]
     use test.eq "spray across reversal" (if late then 1u32 else 0u32) glass.crowns.length
     if late and glass.crowns.length > 0:
       use test.near "retains contact time" 0.000002 1.047 glass.crowns[0].born
@@ -3250,10 +3299,10 @@ func check_arrivals (): Unit ! { test.Test } =>
   let coarse = rain.empty 117
   coarse.last := 0.0
   let fine = @copy coarse
-  coarse := rain.step self 0.05 0.05 26.0 (still_air sheet 26.0) 0.85 1.48 0.0 sheet #[]
+  coarse := rain.step self 0.05 0.05 26.0 (still_air sheet 26.0) 0.85 1.48 0.0 sheet #[] #[]
   for i in 1u32..11u32:
     let time = U32.to_f32 i * 0.005
-    fine := rain.step self time 0.005 26.0 (still_air sheet 26.0) 0.85 1.48 0.0 sheet #[]
+    fine := rain.step self time 0.005 26.0 (still_air sheet 26.0) 0.85 1.48 0.0 sheet #[] #[]
   use test.eq "same drops" coarse.next fine.next
   use test.holds "splash sample" (coarse.crowns.length >= 2)
   use test.eq "same crowns" coarse.crowns.length fine.crowns.length
@@ -3278,7 +3327,7 @@ func check_arrivals (): Unit ! { test.Test } =>
   let reach = (free.x-rain.pivot_x true)*ex + (free.y-rain.pivot_y true)*ey
   use test.holds "would travel beyond tip" (reach > rubber.tip)
   edge.beads := self.push runner
-  edge := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 0.466 sheet #[]
+  edge := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 0.466 sheet #[] #[]
   use test.eq "one visible smear" 1u32 edge.film.length
   for mark in edge.film:
     use test.holds "smear starts inside blade" (mark.radius < rubber.tip and mark.radius > rubber.tip-7.1)
@@ -3301,3 +3350,50 @@ func check_arrivals (): Unit ! { test.Test } =>
   return ()
 
 io test_arrivals (): test.Report => test.run check_arrivals
+
+func check_leaf_water (): Unit ! { test.Test } =>
+  let path = $rain.Brush {
+    x: -110.0, y: 318.0, dx: 220.0, dy: 0.0, s: 0.0, c: 1.0,
+    stem: 36.0, wide: 22.0, ago: 0.04, duration: 0.04,
+  }
+  let drop = bead 2.3
+  drop.y := 318.0
+  drop.silt := 0.46
+  let before = rain.squeeze (@copy drop) 0.0 drop.y 0.02 path 0.04
+  use test.eq "contact has not started" 0.0 before.x
+  let late = rain.squeeze (@copy drop) 0.0 drop.y 0.01 path 0.0
+  use test.eq "born after leaf passed" 0.0 late.x
+  let fast = rain.squeeze (@copy drop) 0.0 drop.y 0.04 path 0.0
+  use test.near "a thin leaf cannot jump across a bead" 0.01 (110.12+22.0+drop.r) fast.x
+  use test.near "no transverse motion on centre line" 0.01 drop.y fast.y
+  let half = rain.squeeze (@copy drop) 0.0 drop.y 0.02 path 0.02
+  let all = rain.squeeze (@copy half) half.x half.y 0.02 path 0.0
+  use test.near "a reversal inside a frame gives the same displacement" 0.01 fast.x all.x
+  use test.holds "bead has outward momentum" (fast.vx > 0.0 and fast.vx <= 620.0)
+  for angle in #[-2.61,-1.13,0.0,0.51,1.8]:
+    let (s,c) = sin_cos angle
+    let stamp = @copy path
+    stamp.s := s
+    stamp.c := c
+    stamp.x := 40.0
+    stamp.dx := 0.0
+    for radius in #[0.9,1.3,3.8,7.2]:
+      for k in 0u32..9u32:
+        let bead = @copy drop
+        bead.r := radius
+        bead.x := 40.0+3.0*(k.to_f32-4.0)
+        bead.y := 318.0+4.0*(k.to_f32-4.0)
+        let d = rain.squeeze (@copy bead) bead.x bead.y 0.04 stamp 0.0
+        let dx = d.x-stamp.x
+        let dy = d.y-stamp.y
+        let u = (dx*c-dy*s)/(stamp.wide+d.r)
+        let v = (dx*s+dy*c)/(stamp.stem+d.r)
+        use test.holds "pressed film drains from beneath the blade" (u*u+v*v >= 1.0)
+        use test.eq "same bead volume" (rain.volume radius) (rain.volume d.r)
+        use test.eq "same silt" drop.silt d.silt
+        let later = rain.squeeze (@copy d) d.x d.y 0.04 stamp 0.0
+        use test.eq "no second push on a stationary bead" d.x later.x
+        use test.eq "no second lift on a stationary bead" d.y later.y
+  return ()
+
+io test_leaf_water (): test.Report => test.run check_leaf_water
