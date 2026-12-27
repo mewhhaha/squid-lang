@@ -496,6 +496,30 @@ function checkPanelRims(points, indices, car) {
   for (const [edge, balance] of edges) assert.equal(balance, 0, "open panel edge " + edge);
 }
 
+// Sample the longitudinal edges of the inboard weatherstrip, just
+// below the gutter. The window frame wraps around the outside of it.
+function upperSeals(points, indices, car) {
+  const hem = glassTop(car);
+  const words = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const rim = [0, 0];
+  for (let i = 0; i < indices.length; i += 3) {
+    const start = indices[i] * 8;
+    if (words[start + 6] !== 0xff0d0a09 || points[start + 1] < hem - 0.041) continue;
+    for (let k = 0; k < 3; k++) {
+      const a = indices[i + k] * 8,
+        b = indices[i + ((k + 1) % 3)] * 8;
+      if (
+        Math.abs(points[a + 2] - points[b + 2]) < 0.7 ||
+        Math.abs(points[a + 1] - points[b + 1]) > 1e-5
+      )
+        continue;
+      const side = Number(points[a] > 0);
+      rim[side] = Math.max(rim[side], Math.abs(points[a]));
+    }
+  }
+  return rim;
+}
+
 // The transparent side panes share an exact edge with the rubber
 // inserts in the opaque mesh. Check both the seal and the winding.
 const windowFrames = new Map();
@@ -711,7 +735,12 @@ function checkApertures(car, points, indices, raw) {
 function checkSideGlass(car, points, indices) {
   checkWetArea(car, points);
   checkHatchWiper(car, points);
-  const { edges: rimEdges, deck } = windowFrames.get(car);
+  const { edges: rimEdges, deck, seals } = windowFrames.get(car);
+  const halfWidth = Math.abs(points[16]);
+  for (const extent of seals) {
+    assert(extent <= halfWidth + 0.001, "upper seal showing through the door skin");
+    assert(extent > halfWidth - 0.01, "upper seal too far inside the window opening");
+  }
   checkGlassSills(points, deck);
   checkApertures(
     car,
@@ -1339,7 +1368,10 @@ for (let batch = 0; batch < 64; batch++) {
           for (let k = 0; k < 4; k++)
             assert(Math.abs(1000 * radii[k] - widths[car][k]) < 1.1, "lamp size " + car + "/" + k);
           checkRainContacts(car, points, indices);
-          windowFrames.set(car, frameEdges(points, indices));
+          windowFrames.set(car, {
+            ...frameEdges(points, indices),
+            seals: upperSeals(points, indices, car),
+          });
         }
         if ((name >= 272 && name < 278) || name === 577 || name === 578)
           reductions.push(checkReduction(words.slice(i + 2, i + 2 + words[i + 1])));

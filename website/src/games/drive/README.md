@@ -533,6 +533,8 @@ each of these panels through the seal to check the clearance.
 [shape.bands](shape.sq) joins each material separately along a seam.
 The wheel arch, roof gutter, window jamb, dashboard vents and Escort
 grille have matching positions on both sides of each material change.
+The upper weatherstrip runs inside the shoulder of each roof. The
+host test checks both strips against the actual window width.
 The rubber ends of the Trabant bumpers stand 3 mm proud of the blade
 and taper into the paint. The host checks both levels of body detail
 for triangles that cross material boundaries.
@@ -540,7 +542,11 @@ for triangles that cross material boundaries.
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle
-use the foot of the same centre post. The early Golf has a separate front
+use the foot of the same centre post. At the edges of each door, bonnet
+and boot lid the [paint](shaders/surface.frag) rolls down into the
+opening. A pixel can see part of both lips as a joint recedes. The
+shader integrates the slope across the pixel and calculates how much
+of the opening actually falls inside it, including diagonal cuts. The early Golf has a separate front
 quarter light. The E30 reverses the rake of the rear window at the sill.
 
 The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,

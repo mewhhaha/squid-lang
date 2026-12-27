@@ -266,6 +266,73 @@ float coverage_at(vec4 scar, float z) {
 
 float wordmark(vec2 st, int which);
 
+// Track the nearest joint in metres. Its sign keeps the two lips
+// distinct when a pixel straddles the opening. The second component
+// is half the width of the press, including the dark recess.
+void joint(inout vec2 edge, float sample_at, float centre, float width) {
+  float d = sample_at-centre;
+  if (width>0.0 && (edge.y==0.0 || abs(d)<abs(edge.x))) edge = vec2(d,width);
+}
+
+// Shallow outside radius followed by a steeper roll into the return.
+// The millimetre-scale relief changes the normal of the paint only.
+float rolled(float d, float width) {
+  float t = clamp(1.0-(abs(d)-width)/0.0052,0.0,1.0);
+  return -0.00121*t*t*t;
+}
+
+// Signed primitive of the roll from zero to d. Integrating a
+// derivative over two axes needs one primitive of the height.
+vec4 roll_area(vec4 d, float width) {
+  vec4 t = clamp(1.0-(abs(d)-width)/0.0052,0.0,1.0);
+  vec4 h = min(abs(d),vec4(width))+0.0013*(1.0-t*t*t*t);
+  return -0.00121*sign(d)*h;
+}
+
+void shut_line(inout Skin s, vec2 edge) {
+  // Switching to another joint can flip the sign at the midpoint.
+  // Limit each derivative to the footprint on the actual panel.
+  vec3 dx = dFdx(at), dy = dFdy(at);
+  vec2 bound = 1.53*vec2(length(dx),length(dy));
+  vec2 slope = clamp(vec2(dFdx(edge.x),dFdy(edge.x)),-bound,bound);
+  float d = edge.x;
+  float width = edge.y*0.68;
+  float a = max(max(abs(slope.x),abs(slope.y)),0.000018);
+  float b = min(abs(slope.x),abs(slope.y));
+  float span = 0.5*(a+b);
+  float centre = 0.5*(a-b);
+  // A diagonal joint cuts triangles off the pixel corners. Integrate
+  // the covered area at each edge, treating an axial cut as a strip.
+  vec2 x = width+vec2(-d,d);
+  vec2 z = max(vec2(0),span-abs(x));
+  vec2 tail = mix(0.5*z*z/max(1.0e-14,a*b),0.5-abs(x)/a,step(abs(x),vec2(centre)));
+  vec2 coverage = sign(x)*(0.5-tail);
+  float gap = clamp(coverage.x+coverage.y,0.0,1.0);
+#if defined(CAR) && !defined(OUTSIDE)
+  if (abs(d)<width+0.0052+span && span<0.014 && width>0.0) {
+    // Average the slope too. When one projected axis is tiny, use
+    // the one-dimensional limit to avoid subtracting near equals.
+    float fall;
+    if (b<0.000048) {
+      fall = (rolled(d+0.5*a,width)-rolled(d-0.5*a,width))/a;
+    } else {
+      vec4 h = roll_area(d+vec4(-span,-centre,centre,span),width);
+      fall = ((h.x-h.y)+(h.w-h.z))/(a*b);
+    }
+    vec3 u = cross(dy,s.n);
+    vec3 v = cross(s.n,dx);
+    float det = dot(dx,u);
+    vec3 grad = (u*slope.x+v*slope.y) * sign(det)/max(1.0e-10,abs(det));
+    float near = (1.0-smoothstep(0.004,0.014,span))*smoothstep(0.0,0.001,width);
+    s.n = normalize(s.n-grad*(fall*near));
+    s.open *= 1.0-0.18*near*(1.0-smoothstep(width,width+0.003,abs(d)));
+  }
+#endif
+  s.tint *= 1.0-0.93*gap;
+  s.open *= 1.0-0.73*gap;
+  s.rough = mix(s.rough,0.68,gap);
+}
+
 // Enamel, mouldings, panel joints and a simple period door number.
 void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool panda = badge.w == 86.0;
@@ -290,7 +357,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     return;
   }
   if (panel) {
-    float gap = 0.0;
+    vec2 edge = vec2(1.0,0.0);
     float strip = 0.0;
     if (panda) {
       // A black rocker, bright return and a dark pinstripe above the
@@ -307,14 +374,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float rear = skin.y + 0.013 * (1.0-smoothstep(0.23,0.66,q.y));
         vec2 corner = vec2(max(rear-q.z,q.z-front),0.224-q.y) + 0.036;
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
-        gap = line(seam,0.0,0.003);
+        joint(edge,seam,0.0,0.003);
       }
       if (munich) {
         float key = q.y + 0.008*q.z;
         strip = line(key,0.706,0.0025) * smoothstep(0.52,0.81,flank);
         if (q.x < 0.0 && q.z < -1.43) {
           float cover = box(q.zy,vec2(-1.728,0.610),vec2(0.087,0.066),0.012);
-          gap = max(gap,line(cover,0.0,0.0025));
+          joint(edge,cover,0.0,0.0025);
         }
       }
       if (golf) {
@@ -324,7 +391,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         strip = min(belt,1.0)*smoothstep(0.60,0.79,flank);
         if (q.x < 0.0 && q.z < -1.32) {
           float cover = box(q.zy,vec2(-1.681,0.605),vec2(0.076,0.064),0.011);
-          gap = max(gap,line(cover,0.0,0.0026));
+          joint(edge,cover,0.0,0.0026);
         }
       }
       if (escort) {
@@ -343,46 +410,43 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (trabi && q.z < -1.25) {
       // The boot shut line follows the rolled panel all the way
       // around the back of the fin.
-      float lip = line(q.y, 0.777, 0.003) * (1.0 - smoothstep(0.52,0.59,side));
-      float sideCut = line(side,0.574 + 0.012*smoothstep(0.779,0.88,q.y),0.0025);
-      gap = max(gap,max(lip * step(q.z,-1.69), sideCut * smoothstep(0.770,0.780,q.y)));
+      joint(edge,q.y,0.777,0.003*(1.0-smoothstep(0.52,0.59,side))*step(q.z,-1.69));
+      joint(edge,side,0.574 + 0.012*smoothstep(0.779,0.88,q.y),0.0025*smoothstep(0.770,0.780,q.y));
     }
     if (escort && q.z < -1.478 && q.y > 0.635) {
       // The boot opens across the rear face, then up both wings
       // and back across the scuttle just behind the ventilation slots.
       float lid = box(vec2(q.x,q.z),vec2(0,-1.805),vec2(0.584,0.301),0.041);
-      gap = max(gap,line(lid,0.0,0.0026));
-      gap = max(gap,line(q.y,0.639,0.003)*step(q.z,-1.889)*step(side,0.583));
+      joint(edge,lid,0.0,0.0026);
+      joint(edge,q.y,0.639,0.003*step(q.z,-1.889)*step(side,0.583));
     }
     if (munich && q.z < -1.54 && q.y > 0.688) {
       float lid = box(vec2(q.x,q.z),vec2(0,-1.908),vec2(0.673,0.345),0.039);
-      gap = max(gap,line(lid,0.0,0.003));
-      gap = max(gap,line(q.y,0.697,0.003)*step(q.z,-2.047)*step(side,0.674));
+      joint(edge,lid,0.0,0.003);
+      joint(edge,q.y,0.697,0.003*step(q.z,-2.047)*step(side,0.674));
     }
     if (golf && q.z < -1.89) {
       // The glass sits above a continuous dark vinyl surround.
       float surround = smoothstep(0.811,0.820,q.y) * (1.0-smoothstep(0.736,0.745,side));
       strip = max(strip,surround);
-      float shut = line(q.y,0.553,0.0035) * step(side,0.755);
-      float turn = line(side,0.500 + 0.087*smoothstep(0.774,0.852,q.y),0.003);
-      gap = max(gap,max(shut,turn*step(0.780,q.y)));
+      joint(edge,q.y,0.553,0.0035*step(side,0.755));
+      joint(edge,side,0.500 + 0.087*smoothstep(0.774,0.852,q.y),0.003*step(0.780,q.y));
     }
     if (french && q.z < -1.60 && q.y > 0.684) {
       // The tailgate wraps inward to meet the inner edges of the lamps.
       float shut = 0.517 + 0.152 * smoothstep(0.705,0.865,q.y);
-      gap = max(gap,line(side,shut,0.003));
+      joint(edge,side,shut,0.003);
     }
     if (m.y > 0.40) {
       if (panda) {
         float seam = 0.687 + 0.017 * smoothstep(0.97,1.58,q.z);
-        gap = max(gap,line(side,seam,0.0026)*step(0.964,q.z)*step(q.z,1.612));
+        joint(edge,side,seam,0.0026*step(0.964,q.z)*step(q.z,1.612));
         float bezel = box(vec2(side,q.z),vec2(0.5515,1.784),vec2(0.152,0.199),0.016);
-        gap = max(gap,line(bezel,0.0,0.0023));
-        gap = max(gap,line(q.z,1.985-0.017*q.x*q.x,0.0025)*step(side,0.418));
+        joint(edge,bezel,0.0,0.0023);
+        joint(edge,q.z,1.985-0.017*q.x*q.x,0.0025*step(side,0.418));
       } else if (escort) {
         float radius = 0.435+0.058*(1.0-smoothstep(0.83,1.92,q.z));
-        float shut = line(side,radius,0.0028)*step(0.846,q.z)*step(q.z,1.927);
-        gap = max(gap,shut);
+        joint(edge,side,radius,0.0028*step(0.846,q.z)*step(q.z,1.927));
         if (q.z > 0.896) {
           vec2 pos = vec2(q.x,q.z + 0.041*q.x*q.x);
           float panel = box(pos,vec2(0.0,1.34),vec2(radius-0.043,0.546),0.067);
@@ -392,22 +456,22 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         }
       } else if (munich) {
         float seam = 0.712 - 0.019*smoothstep(0.912,2.117,q.z);
-        gap = max(gap,line(side,seam,0.0025)*step(0.865,q.z)*step(q.z,2.112));
-        gap = max(gap,line(q.z,2.121-0.043*q.x*q.x,0.003)*step(side,0.694));
+        joint(edge,side,seam,0.0025*step(0.865,q.z)*step(q.z,2.112));
+        joint(edge,q.z,2.121-0.043*q.x*q.x,0.003*step(side,0.694));
       } else if (golf) {
         float seam = 0.683 - 0.013*smoothstep(0.97,1.87,q.z);
-        gap = max(gap,line(side,seam,0.003)*step(0.948,q.z)*step(q.z,1.933));
-        gap = max(gap,line(q.z,1.952-0.045*q.x*q.x,0.003)*step(side,0.674));
+        joint(edge,side,seam,0.003*step(0.948,q.z)*step(q.z,1.933));
+        joint(edge,q.z,1.952-0.045*q.x*q.x,0.003*step(side,0.674));
       } else if (french) {
         float seam = 0.634 + 0.040*smoothstep(1.01,1.72,q.z);
-        gap = max(gap,line(side,seam,0.0025)*step(1.01,q.z)*step(q.z,1.795));
-        gap = max(gap,line(q.z,1.812-0.083*side*side,0.0025)*step(side,0.673));
+        joint(edge,side,seam,0.0025*step(1.01,q.z)*step(q.z,1.795));
+        joint(edge,q.z,1.812-0.083*side*side,0.0025*step(side,0.673));
       } else if (trabi) {
         float seam = 0.614 - 0.036*smoothstep(0.848,1.62,q.z);
-        gap = max(gap,line(side,seam,0.003) * step(0.677,q.z));
+        joint(edge,side,seam,0.003 * step(0.677,q.z));
       } else {
-        gap = max(gap, line(side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003) * step(0.84,q.z));
-        gap = max(gap, line(q.z,1.98 - 0.11*q.x*q.x,0.004) * step(side,0.61));
+        joint(edge,side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003 * step(0.84,q.z));
+        joint(edge,q.z,1.98 - 0.11*q.x*q.x,0.004 * step(side,0.61));
       }
     }
     s.tint = mix(s.tint, panda || escort || trabi ? badge.rgb : vec3(0.012),strip);
@@ -444,8 +508,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float ink = wordmark(uv,left ? 9 : 0);
         s.tint = mix(s.tint,vec3(0.014),ink);
       }
-      float shut = line(side,0.688,0.0027)*smoothstep(0.764,0.796,q.y);
-      gap = max(gap,shut);
+      joint(edge,side,0.688,0.0027*smoothstep(0.764,0.796,q.y));
     }
     if (french || golf) {
       float belt = french ? 0.438-0.012*q.z : 0.458+0.014*q.z;
@@ -462,9 +525,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       vec3 paper = mix(vec3(0.054),vec3(0.81,0.79,0.70),keyline);
       s.tint = mix(s.tint,mix(paper,vec3(0.009),ink),disc);
     }
-    s.tint *= 1.0 - 0.91 * gap;
-    s.open *= 1.0 - 0.7 * gap;
-    s.rough = mix(s.rough, 0.7, gap);
+    shut_line(s,edge);
   }
 #if defined(CAR) && !defined(OUTSIDE)
   float distance_to_eye = length(at);

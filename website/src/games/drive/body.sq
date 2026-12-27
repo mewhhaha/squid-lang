@@ -272,8 +272,11 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
         let k = 0.341 + U32.to_f32 i * 0.044
         let here = back * (1.0 - k) + end * k + x * 0.027 + z * 0.031
         out := beading self here (here + z * 0.122) 0.0065 0.0065 6 trim
-    // Folded roof edge and black weatherstrip.
-    out := beading self (front - vertical * 0.024) (end - vertical * 0.024) 0.017 0.017 8 seal
+    // The top weatherstrip sits behind the pressed window frame.
+    // Keep its round section inside the jamb, where it meets the
+    // headliner instead of breaking through the painted return.
+    let inset = vertical * 0.022 + x * 0.017
+    out := beading self (front - inset) (end - inset) 0.017 0.017 8 seal
     let sill_end = if car.id == fleet.trueno then back + z * 0.034 - x * 0.006 else back
     out := beading self base sill_end 0.019 0.021 10 seal
     out := mirrors.outside self car.id base way w
