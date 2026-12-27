@@ -1498,24 +1498,137 @@ io traverse (xs: #[U32]): U32 =>
         requests = root / "requests"
         proxy = root / "compiler"
         proxy.write_text('#!/bin/sh\necho "$1" >> "$LAUNCHES"\n'
-                         'tee "$REQUESTS" | "$REAL_SQUIDC" "$@"\n')
+                         'tee "$REQUESTS" | "$REAL_SQUIDC" "$@" | tee -a "$REPLIES"\n')
         proxy.chmod(0o755)
         return counter, requests, dict(SQUIDC_BIN=str(proxy), REAL_SQUIDC=compiler,
-                                       LAUNCHES=str(counter), REQUESTS=str(requests))
+                                       LAUNCHES=str(counter), REQUESTS=str(requests),
+                                       REPLIES=str(root / 'replies'))
 
-    def build_sources(self, requests):
-        builds = []
-        with requests.open("rb") as stream:
+    @staticmethod
+    def compiler_frames(path):
+        with path.open("rb") as stream:
             while header := stream.read(8):
                 meta = json.loads(stream.read(int.from_bytes(header[:4], "little")))
                 payload = stream.read(int.from_bytes(header[4:], "little"))
-                if meta["kind"] == "build":
-                    self.assertEqual(meta["revision"], len(builds))
-                    docs = {f["path"]: payload[f["start"]:f["start"]+f["length"]].decode()
-                            for f in meta["sources"]}
-                    self.assertEqual(len(docs), len(meta["sources"]))
-                    builds.append(docs)
+                yield meta, payload
+
+    def build_sources(self, requests):
+        builds = []
+        for meta, payload in self.compiler_frames(requests):
+            if meta["kind"] == "build":
+                self.assertEqual(meta["revision"], len(builds))
+                docs = {f["path"]: payload[f["start"]:f["start"]+f["length"]].decode()
+                        for f in meta["sources"]}
+                self.assertEqual(len(docs), len(meta["sources"]))
+                builds.append(docs)
         return builds
+
+    @unittest.skipUnless(os.name == "posix", "uses a private artifact directory and a framing proxy")
+    def test_project_lint_revalidates_each_wasm_trial(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        entry, files = loop_project(root, modules=2)
+        # Exceed the small-project cutoff in a reachable file outside the overlays.
+        entry.write_text("// " + "x" * 270000 + "\n" + entry.read_text())
+        cache = root / "cache" / "squid-lint"
+        _, requests, env = self.trace_compiler(root)
+        self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(cache.parent), **env))
+
+        def run(*options, hits=(False, False, False), prefix=0):
+            (root / "replies").unlink(missing_ok=True)
+            output = cli("lint", "--json", "--entry", entry, *options, *files)
+            opening, _ = next(self.compiler_frames(requests))
+            mode = "refresh" if prefix else "reuse"
+            self.assertEqual(opening.get("lintCache"), None if "--no-cache" in options else mode)
+            frames = [(r, b) for r, b in self.compiler_frames(root / "replies") if r["kind"] == "build"]
+            if prefix:
+                self.assertTrue(all(r["stats"]["artifactHit"] for r, _ in frames[:prefix]))
+                self.assertEqual(frames[prefix][0]["diagnostics"][0]["code"], "lint_cache_miss")
+                frames = frames[prefix + 1:]
+            self.assertEqual(tuple(r["stats"].get("artifactHit", False) for r, _ in frames), hits)
+            return output, [wasm for _, wasm in frames]
+
+        expected = run("--no-cache")
+        self.assertFalse(cache.exists())
+        self.assertEqual(sum(d["code"] == "LITERAL_LOOP_ARRAY" for d in json.loads(expected[0])), 4)
+        warm = (True, True, True)
+        self.assertEqual(run(), expected)
+        self.assertEqual(run(hits=warm), expected)
+        self.assertEqual(cache.stat().st_mode & 0o077, 0)
+        self.assertEqual(len(list(cache.iterdir())), 3)
+        # A partial hit must replay the original sequence from scratch.
+        # Damage the second or third image, including a failure after
+        # publishing the first trial's hints into the in-memory batch.
+        for i in (1, 2):
+            image, = [p for p in cache.iterdir() if p.read_bytes().endswith(expected[1][i])]
+            damaged = bytearray(image.read_bytes())
+            damaged[-1] ^= 1
+            image.write_bytes(damaged)
+            self.assertEqual(run(prefix=i), expected)
+            self.assertEqual(run(hits=warm), expected)
+        self.assertEqual(run("--no-cache"), expected)
+
+        # Retarget the same request to an identical file. A path decision
+        # can affect subsequent relative imports even with identical bytes.
+        other = root / "consumer.sq"
+        entry.rename(other)
+        entry.symlink_to(other.name)
+        expected = run()
+        self.assertEqual(run(hits=warm), expected)
+        self.assertEqual(run("--no-cache"), expected)
+
+        # Neither timestamps nor lengths establish equality. The consumer
+        # and a trial document must each invalidate independently.
+        previous = entry.stat()
+        entry.write_text(entry.read_text().replace("n + 1", "n + 9"))
+        self.assertEqual(previous.st_size, entry.stat().st_size)
+        os.utime(entry, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        changed = run()
+        self.assertNotEqual(changed[1][0], expected[1][0])
+        self.assertEqual(run(hits=warm), changed)
+        files[0].write_text(files[0].read_text().replace("3, 4, 5", "3, 4, 7"))
+        altered = run()
+        self.assertEqual(run("--no-cache"), altered)
+        self.assertEqual(run(hits=warm), altered)
+        self.assertEqual(sum(d["code"] == "LITERAL_LOOP_ARRAY" for d in json.loads(altered[0])), 3)
+        for path in cache.iterdir():
+            path.write_bytes(b"partial manifest")
+        self.assertEqual(run(), altered)
+        cache.chmod(0o755)
+        self.assertEqual(run(), altered)
+        cache.chmod(0o700)
+        entry.write_text("io mix (n: U32): U32 => n\n")
+        self.assertEqual(self.findings(files[0], "--entry", entry, *files[1:]), [])
+
+    @unittest.skipUnless(os.name == "posix", "uses a private artifact directory")
+    def test_performance_cache_excludes_unsaved_text(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        entry, files = loop_project(root, modules=2)
+        entry.write_text("// " + "x" * 270000 + "\n" + entry.read_text())
+        cache = root / "cache" / "squid-lint"
+        self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(cache.parent)))
+        options = {"identifier": "squid-performance", "squidEntryUri": entry.as_uri()}
+        doc = files[0]
+
+        def pull(text):
+            response = editor_session({doc.as_uri(): text}, {"cost": ("diagnostic", 0, 0, options)})
+            return response["cost"]["items"]
+
+        saved = doc.read_text()
+        changed = "// unsaved\n" + saved
+        dirty = pull(changed)
+        self.assertFalse(cache.exists())
+        items = pull(saved)
+        self.assertEqual([d["code"] for d in items], ["LITERAL_LOOP_ARRAY"] * 2)
+        self.assertEqual([d["range"]["start"]["line"] for d in dirty],
+                         [d["range"]["start"]["line"] + 1 for d in items])
+        self.assertEqual(len(list(cache.iterdir())), 3)
+        project = cli("lint", "--json", "--entry", entry, *files)
+        self.assertEqual(len(list(cache.iterdir())), 6)
+        original = {p: p.read_bytes() for p in cache.iterdir()}
+        self.assertEqual(pull(saved), items)
+        self.assertEqual(cli("lint", "--json", "--entry", entry, *files), project)
+        self.assertEqual(pull(changed), dirty)
+        self.assertEqual({p: p.read_bytes() for p in cache.iterdir()}, original)
 
     @unittest.skipUnless(os.name == "posix", "uses a compiler launch counter")
     def test_project_shares_baseline_and_isolates_each_loop(self):

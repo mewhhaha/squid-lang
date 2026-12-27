@@ -106,7 +106,10 @@ fn pull_performance(server: Session, uri: Text, s: Text, entry: Text) -> u8[>..]
     var batch = LintBatch {..};
     batch.files.push(LintFile {path,s,..});
     collect_probes(batch,w,entry);
-    if !performance_lint(batch,entry) { return str(""); }
+    // Never persist an editor overlay that differs from its saved file.
+    var disk: u8[>..] = [];
+    let saved = entry.len > 0 && batch.probes.len > 0 && read_file(path,disk) && disk[..] == s;
+    if !performance_lint(batch,entry,saved) { return str(""); }
     var out = str("[");
     append_issues(out,s,batch.issues[..batch.files[0].end],batch.messages);
     out.push(']');

@@ -200,10 +200,11 @@ fn source_diagnostic(issue: json::Node&, files: const Generated[:], payload: Tex
 // alternative leaves the previous revision live for the next overlay.
 struct OverlaySession {
     id: i64, seq: i64 = 1, revision: i64 = 0, success: bool = false, replayed: bool = false,
+    cache_miss: bool = false,
     epoch: u8[>..] = [],
 }
 
-fn open_overlay(session: OverlaySession&, entry: Text, args: u8[:][:], prepared: Text = "") -> bool {
+fn open_overlay(session: OverlaySession&, entry: Text, args: u8[:][:], prepared: Text = "", lint_cache: Text = "") -> bool {
     let id = session.id;
     var frame: u8[>..] = [];
     if !read_frame(id,frame,5000) { return false; }
@@ -211,7 +212,22 @@ fn open_overlay(session: OverlaySession&, entry: Text, args: u8[:][:], prepared:
     var decoded: u8[>..] = [];
     let hello,_ = json::parse(frame,nodes,decoded);
     if string_field(hello,"protocol") != "squid-project" || int_field(hello,"version") != 1 { return false; }
-    let request = if prepared.len > 0 { str(prepared) } else { open_request(entry,args) };
+    var request = if prepared.len > 0 { str(prepared) } else { open_request(entry,args) };
+    if lint_cache.len > 0 && request.len > 0 {
+        let capabilities = json::member(hello,"capabilities");
+        if capabilities {
+            var item = capabilities.first;
+            while item {
+                let name,_ = json::as_string(item);
+                if name == "lint-cache-v1" {
+                    request.resize(request.len-1);
+                    format(request,",\"lintCache\":",quote(lint_cache),"}");
+                    break;
+                }
+                item .= item.next;
+            }
+        }
+    }
     var answer: u8[>..] = [];
     if request.len == 0 || !write_frame(id,request,"") || !read_frame(id,answer,10000) { return false; }
     var tree: json::Node[>..] = [];
@@ -256,6 +272,12 @@ fn project_exchange(session: OverlaySession&, build: bool, files: const Generate
     }
     let analysis = json::member(json::member(res,"stats"),"analysis");
     session.replayed = success && string_field(analysis,"path") == "replay";
+    if build && !success {
+        let errors = json::member(res,"diagnostics");
+        if errors && errors.first && string_field(errors.first,"code") == "lint_cache_miss" {
+            session.cache_miss = true;
+        }
+    }
     session.success = success;
     return rev == session.revision;
 }

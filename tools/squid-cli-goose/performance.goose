@@ -25,7 +25,7 @@ root struct LintBatch {
 }
 
 struct LintCompiler {
-    cmd: Text, entry: Text, request: Text, session: OverlaySession,
+    cmd: Text, entry: Text, request: Text, cache: Text, session: OverlaySession,
 }
 
 fn start_compiler(c: LintCompiler&) -> bool {
@@ -33,8 +33,9 @@ fn start_compiler(c: LintCompiler&) -> bool {
     if c.session.id == 0 { return false; }
     c.session.seq = 1;
     c.session.revision = 0;
+    c.session.cache_miss = false;
     var args: u8[:][>..] = [];
-    return open_overlay(c.session,c.entry,args,c.request);
+    return open_overlay(c.session,c.entry,args,c.request,c.cache);
 }
 
 fn stop_compiler(c: LintCompiler&) {
@@ -414,7 +415,7 @@ fn collect_probes(batch: LintBatch&, w: const Word[:], consumer: Text) {
 
 // Use the same baseline for a batch of files with one consumer. A single
 // editor pull follows this path too, including its unsaved buffer.
-fn performance_lint(batch: LintBatch&, consumer: Text) -> bool {
+fn performance_lint(batch: LintBatch&, consumer: Text, cache: bool) -> bool {
     if batch.probes.len == 0 { return true; }
     var local = -1;
     for f,i in batch.files {
@@ -434,9 +435,28 @@ fn performance_lint(batch: LintBatch&, consumer: Text) -> bool {
     if test_mode { cmd.append("--test\0"); }
     var prepared: u8[>..] = [];
     if !lint_project(cmd,entry,consumer.len > 0,prepared) { return true; }
-    var compiler = LintCompiler {cmd[..],entry[..],prepared[..],OverlaySession {0,..}};
-    let ok = start_compiler(compiler) && check_probes(compiler,batch);
+    let mode = if cache && !test_mode && consumer.len > 0 { "reuse" } else { "" };
+    var compiler = LintCompiler {cmd[..],entry[..],prepared[..],mode,OverlaySession {0,..}};
+    let ordinary = batch.messages.len;
+    var ok = start_compiler(compiler) && check_probes(compiler,batch);
     stop_compiler(compiler);
+    if compiler.session.cache_miss && mode.len > 0 {
+        // Keep ordinary issues, including ordinary hints. Performance
+        // messages are appended, but their issues are in source order.
+        for file,i in batch.files {
+            var end = file.first;
+            for issue in batch.issues[file.first..file.end] {
+                if issue.msg >= ordinary { continue; }
+                batch.issues[end] = issue;
+                end++;
+            }
+            batch.files[i].end = end;
+        }
+        batch.messages.resize(ordinary);
+        compiler.cache = "refresh";
+        ok = start_compiler(compiler) && check_probes(compiler,batch);
+        stop_compiler(compiler);
+    }
     return ok;
 }
 
@@ -780,7 +800,8 @@ fn compile_probes(compiler: LintCompiler&, batch: const LintBatch&, probes: cons
         overlay.push(Generated {batch.paths[file.path_start..file.path_end],"","","",start,payload.len});
     }
     var meta: u8[>..] = [];
-    if !project_exchange(compiler.session,true,overlay,payload,meta,wasm) { return false; }
+    if !project_exchange(compiler.session,true,overlay,payload,meta,wasm) ||
+       compiler.session.cache_miss { return false; }
     // A structural replay can keep an earlier inlining decision. Such a
     // body can have different costs from a fresh build of the same edit.
     if compiler.session.replayed {

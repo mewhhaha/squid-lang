@@ -19,7 +19,7 @@ import project;
 
 struct Options {
     fmt: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
-    json: bool = false, deny: bool = false, performance: bool = true, simplify: bool = false, entry: Text = "",
+    json: bool = false, deny: bool = false, performance: bool = true, cache: bool = true, simplify: bool = false, entry: Text = "",
 }
 struct Stats { files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0 }
 
@@ -76,7 +76,7 @@ fn lint_files(opts: Options, stats: Stats&, paths: const Text[:], out: u8[>..]&)
             scan_file(opts,batch,paths[start+i],data[from..end]);
             from = end;
         }
-        if opts.performance && !performance_lint(batch,opts.entry) {
+        if opts.performance && !performance_lint(batch,opts.entry,share && opts.cache) {
             let path = if share { opts.entry } else { paths[start] };
             write_stderr(str("Could not complete compiler performance checks for ",path,"\n"));
         }
@@ -160,7 +160,7 @@ fn editor(argv: u8[:][:]) -> i32 {
         }
         if one_of(a,"--help -h") {
             if opts.fmt { print("Usage: squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>"); }
-            else { print("Usage: squid lint [--entry FILE.sq] [--no-performance] [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
+            else { print("Usage: squid lint [--entry FILE.sq] [--no-cache] [--no-performance] [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
             return 0;
         }
         if opts.fmt && one_of(a,"--stdin -") { opts.stdin = true; }
@@ -170,6 +170,7 @@ fn editor(argv: u8[:][:]) -> i32 {
             if opts.entry.len > 0 { return fail("Expected one --entry",2); }
             need_entry = true;
         }
+        else if !opts.fmt && a == "--no-cache" { opts.cache = false; }
         else if !opts.fmt && a == "--no-performance" { opts.performance = false; }
         else if !opts.fmt && a == "--json" { opts.json = true; }
         else if !opts.fmt && a == "--deny-warnings" { opts.deny = true; }

@@ -403,6 +403,23 @@ once per file would repeat that work. Use a single path when you only
 want to inspect that buffer. Unreachable modules get no performance
 hints. Each invocation starts from the current sources and settings.
 
+On POSIX, explicit project lint and saved-file performance pulls can reuse
+compiled Wasm for the baseline and each trial. The linter always rediscovers
+candidates and checks the emitted instructions. It stores no diagnostics.
+The compiler checks its identity and settings, the entry, every overlay
+and the resolved paths and content of files read by that build. Each image
+also depends on its predecessors. A change, missing artifact or damaged
+image triggers a fresh pass from the original baseline. Unsaved editor
+text, implicit entries and simplification requests bypass this lint cache.
+
+Use `squid lint --no-cache --entry src/main.sq --json src/` to force a
+fresh pass. Artifacts live in a private `$XDG_CACHE_HOME/squid-lint`
+directory (default `~/.cache/squid-lint`). They may include program data
+and source paths. Removing that directory is safe. The compiler keeps up
+to 32 slots shared across projects, each with at most 8 MiB of Wasm and
+2 MiB of metadata. Projects below 256 KiB of source and unsupported cache
+locations fall back to ordinary compilation.
+
 A Squid manifest has priority. For a Pen project without one, an explicit
 entry accepts the Squid plugin’s data settings for imports, the standard
 library, runtime index checks, inference budget, storage and text assets.
@@ -671,16 +688,20 @@ implements `Array.is_empty` as a length comparison.
 ### Reproducing the lint timings
 
 Run `python3 tools/squid-cli-goose/test.py Performance` for correctness and
-compiler build counts. Use release builds of both the pre-batching CLI
-and the candidate, with the same compiler, SDK and project. The reference
-CLI must support the same checks and `--entry`. The timing script alternates
-the two executables, checks complete JSON output for equality, then prints
-all samples and medians. With no paths it generates 16 modules with two
-reachable loops each.
+compiler build counts. Use release builds with the same checks, SDK and
+project. The script alternates the executables and checks complete JSON
+output for equality, including priming runs. Each sample starts with a
+private empty cache. Pass `--warm` to prime it once before timing.
+Both CLIs use the same compiler unless you supply `--baseline-compiler`.
+With no paths it generates 16 modules with two reachable loops each. In
+warm mode a comment brings this example above the cache threshold.
 
 ```sh
 python3 tools/squid-cli-goose/bench_lint.py --baseline /path/to/previous/squid
 python3 tools/squid-cli-goose/bench_lint.py --baseline /path/to/previous/squid \
+  --entry /path/to/app/src/main.sq /path/to/app/src
+python3 tools/squid-cli-goose/bench_lint.py --baseline /path/to/previous/squid \
+  --baseline-compiler /path/to/previous/squidc --warm \
   --entry /path/to/app/src/main.sq /path/to/app/src
 ```
 

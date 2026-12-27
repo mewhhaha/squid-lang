@@ -12,6 +12,11 @@ import direct.writer;
 import support.bytes;
 import support.goosehash;
 
+// Lint overlays share the normal validation and publication path, but
+// have a separate, bounded namespace. Slots are hints, never evidence.
+struct Artifact {enabled:bool=false,lint:bool=false,key:Digest=[0;32],slot:u8=0}
+let lint_slots:u64 = 32;
+let lint_limit:i64 = 8388608;
 let artifact_limit:i64 = 33554432;
 let manifest_limit:i64 = 2097152;
 // Length + manifest checksum, compiler/settings key, Wasm checksum,
@@ -23,37 +28,62 @@ let counts_at:i64 = counters_at+4*4;
 let records_at:i64 = counts_at+2*4;
 
 fn artifactEligible(opened:const OpenProject&, assets:const squid_backend_native_assets::Candidate?) -> bool {
-    if opened.core.units.len!=0 || opened.seed.present || opened.profile_trace ||
+    if opened.seed.present || opened.profile_trace ||
        squid_direct_writer::testModeEnabled() || squid_direct_writer::reportAllocEnabled() ||
        (assets && assets.tracks_inputs) {return false;}
     let cache="SQUID_CACHE_DIR\0";
-    if squid_native::environment_size(cache[0])<=0 {return false;}
+    if opened.lint_cache {
+        if opened.revisions>=lint_slots {return false;}
+    } else if opened.core.units.len!=0 || squid_native::environment_size(cache[0])<=0 {return false;}
     for name in ["SQUID_NO_LSS\0","SQUID_LSS_TRACE\0","SQUID_EMIT_TRACE\0","SQUID_EXPLAIN_SHARING\0"] {
         if squid_native::environment_size(name[0])>=0 {return false;}
     }
     return true;
 }
 
-fn artifactKey(opened:const OpenProject&) -> Digest {
+fn artifactKey(opened:const OpenProject&, sources:const Source[:], overlays:i64) -> Artifact {
     var hash=hashes::init256();
     hash.update("squid-project-wasm-v1");
     hash.update(squid_config_state::configured_identity);
     hash.update(deps::settings(opened.options_owner.options()));
     deps::text(hash,opened.entry);
     hash.update([opened.policy.frontend_workers,opened.policy.semantic_workers]);
-    return hash.final();
+    let base=hash.final();
+    if !opened.lint_cache {return Artifact{true,false,base,base[0]&15};}
+    // Include every overlay, even if it wasn't reachable in a previous
+    // build. An added or deleted virtual file can change import resolution.
+    var probe=hashes::init256();
+    probe.update("squid-lint-wasm-v1");
+    probe.update(base);
+    // Retained compilation can make different inlining choices after
+    // different prior edits. Chain the preceding verified manifest,
+    // including its input digests and Wasm checksum, into this key.
+    deps::word(probe,opened.revisions);
+    probe.update(opened.lint_prefix);
+    deps::word(probe,sources.len as u64);
+    for source in sources {
+        deps::text(probe,source.path);
+        deps::word(probe,source.contents.present as u64);
+        if source.contents.present {deps::text(probe,source.contents.value);}
+    }
+    // Keep a saved file and a project-wide lint of the same entry from
+    // immediately evicting each other's baseline. Slots affect hits only.
+    let offset=if overlays==1 {lint_slots/2} else {0 as u64};
+    let slot=((base[0] as u64+offset+opened.revisions)%lint_slots) as u8;
+    return Artifact{true,true,probe.final(),slot};
 }
 
 // Direct mapped slots bound disk use across projects and compiler updates.
 // Collisions only replace entries. The entire key is checked on every read.
-fn artifactPath(key:Digest, create:bool, path:u8[>..<]&) -> bool {
+fn artifactPath(artifact:Artifact, create:bool, path:u8[>..<]&) -> bool {
     path.resize(4096,0);
-    let len=squid_native::project_cache_dir(path[0],4096,create);
+    let len=squid_native::project_cache_dir(path[0],4096,create,artifact.lint);
     if len<=0 {return false;}
     path.resize(len);
     path.append("/build-");
     let digits="0123456789abcdef";
-    path.push(digits[key[0]&15]);
+    if artifact.lint {path.push(digits[artifact.slot>>4]);}
+    path.push(digits[artifact.slot&15]);
     return true;
 }
 
@@ -61,17 +91,21 @@ fn artifactPath(key:Digest, create:bool, path:u8[>..<]&) -> bool {
 // counts. Raw paths record symlink decisions. Canonical files record content
 // digests, including generated modules supplied by the current asset session.
 // Import selection itself is a pure function of settings and source text.
-fn saveArtifact(key:Digest, snapshot:const inputs::Snapshot&, stats:BuildStats, wasm:const u8[:]) {
+fn saveArtifact(artifact:Artifact, prefix:Digest&, snapshot:const inputs::Snapshot&, stats:BuildStats, wasm:const u8[:]) {
     if stats.sourceBytes<262144 || wasm.len<8 || wasm.len>artifact_limit {return;}
+    // A structural replay can preserve the wrong inlining for a trial.
+    // Never persist it, relocated operands or a borrowed staged image.
+    if artifact.lint && (wasm.len>lint_limit || stats.analysis.path!="fresh" ||
+       stats.reusedStagedWasm || stats.relocatedOperands>=0) {return;}
     let view=snapshot.view();
-    if view.files.len!=stats.freshModules || view.paths.len==0 {return;}
+    if view.files.len!=stats.freshModules+stats.cachedModules || view.paths.len==0 {return;}
     var path:u8[>..<]=[];
-    if !artifactPath(key,true,path) {return;}
+    if !artifactPath(artifact,true,path) {return;}
     var data:u8[>..<]=[];
     let writer=bytes::Writer{data};
     // Length and checksum of the manifest let a miss skip reading the Wasm.
     data.resize(key_at,0);
-    data.append(key);
+    data.append(artifact.key);
     writer.write_u64(hashes::hash64(0,wasm));
     for count in [stats.sourceBytes,stats.emittedFunctions,stats.sparksVectorized,stats.sparksScalarFallback,view.paths.len,view.files.len] {
         writer.write_u32(count as u32);
@@ -88,6 +122,7 @@ fn saveArtifact(key:Digest, snapshot:const inputs::Snapshot&, stats:BuildStats, 
     }
     bytes::put_u32(data[..],0,data.len as u32);
     let checksum=hashes::hash256(data[key_at..]);
+    if artifact.lint {prefix=checksum;}
     data[4..key_at].move_from(checksum);
     data.append(wasm);
     let ignored=deps::publish(path[..],data[..]);
@@ -118,7 +153,7 @@ fn matchesArtifact(data:const u8[:], snapshot:inputs::Snapshot&) -> bool {
     return at==data.len;
 }
 
-fn readArtifact(reader:squid_io::Reader, size:i64, key:Digest, snapshot:inputs::Snapshot&, stats:BuildStats&, wasm:u8[>..]&) -> bool {
+fn readArtifact(reader:squid_io::Reader, size:i64, key:Digest, prefix:Digest&, snapshot:inputs::Snapshot&, stats:BuildStats&, wasm:u8[>..]&) -> bool {
     var header:u8[36]=[0;36];
     if squid_io::read_all(reader,header[..])!=Error.none {return false;}
     let length=bytes::get_u32(header,0) as i64;
@@ -137,20 +172,23 @@ fn readArtifact(reader:squid_io::Reader, size:i64, key:Digest, snapshot:inputs::
     };
     wasm.resize(size-length,0);
     if squid_io::read_all(reader,wasm[..])!=Error.none {return false;}
-    return hashes::hash64(0,wasm[..])==bytes::get_u64(data,wasm_checksum_at);
+    if hashes::hash64(0,wasm[..])!=bytes::get_u64(data,wasm_checksum_at) {return false;}
+    prefix=checksum;
+    return true;
 }
 
-fn loadArtifact(key:Digest, options:Options, sources:const Source[:], stats:BuildStats&, wasm:u8[>..]&) -> bool {
+fn loadArtifact(artifact:Artifact, prefix:Digest&, options:Options, sources:const Source[:], stats:BuildStats&, wasm:u8[>..]&) -> bool {
     var path:u8[>..<]=[];
-    if !artifactPath(key,false,path) {return false;}
+    if !artifactPath(artifact,false,path) {return false;}
     path.push(0);
     var size:i64=0;
-    let fd=squid_native::open_regular_nofollow_sized(path[0],(artifact_limit+manifest_limit) as u64,size);
+    let limit=if artifact.lint {lint_limit} else {artifact_limit};
+    let fd=squid_native::open_regular_nofollow_sized(path[0],(limit+manifest_limit) as u64,size);
     if fd<0 {return false;}
     var probe,error=inputs::initWithSources(options,sources);
     var hit=false;
     if error==Error.none {
-        hit=readArtifact(squid_io::Reader{fd},size,key,probe,stats,wasm);
+        hit=readArtifact(squid_io::Reader{fd},size,artifact.key,prefix,probe,stats,wasm);
         probe.deinit();
     }
     let closed=squid_native::close(fd);

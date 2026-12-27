@@ -2,9 +2,12 @@
 
 from io import BytesIO
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 import unittest
+
+from unittest.mock import patch
 
 from support import COMPILER, ROOT
 from scripts.integration.project_client import HEADER, encode_frame, read_frame
@@ -39,7 +42,7 @@ class Protocol(unittest.TestCase):
                                      maxFrameBytes=67108864, capabilities=[
                                          "project-build", "utf8_bytes", "abort-disposes-process",
                                          "source-overlays", "native-assets-v1",
-                                         "editor-completion-v1", "editor-check-v1"]))
+                                         "editor-completion-v1", "editor-check-v1", "lint-cache-v1"]))
         replies = []
         while stream.tell() < len(result.stdout):
             replies.append(read_frame(stream))
@@ -74,6 +77,8 @@ class Protocol(unittest.TestCase):
         self.assertEqual(len(self.exchange([frame(OPEN)])), 1)
 
     def test_request_order_and_overlay_partitions(self):
+        self.terminal("InvalidOpen", frame(dict(OPEN, lintCache="invalid")))
+        self.terminal("InvalidRequest", frame(dict(BUILD, lintCache="reuse")), OPEN)
         self.terminal("AlreadyOpen", frame(dict(OPEN, id=2)), OPEN)
         self.terminal("RequestOrder", frame(dict(BUILD, id=1)), OPEN)
         for metadata in [dict(BUILD, revision=1), dict(BUILD, epoch="2"),
@@ -118,6 +123,34 @@ class Protocol(unittest.TestCase):
                         dict(ref, mediaType="a" * 257), dict(ref, mediaType="x\ry"),
                         dict(ref, mediaType="x\0")]:
             self.terminal("InvalidNativeAssets", frame(dict(OPEN, nativeAssets=dict(imports=[mapping]))))
+
+    @unittest.skipUnless(os.name == "posix", "uses a private artifact directory")
+    def test_lint_cache_requires_the_same_preceding_edits(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(root)))
+        path = str(root / "main.sq")
+        padding = b"//" + b"x" * 262144 + b"\n"
+
+        def run(mode, values, committed):
+            packets = [frame(dict(OPEN, entry=path, lintCache=mode))]
+            for i, value in enumerate(values):
+                text = padding + b"io test (n: U32): U32 => return %du32\n" % value
+                overlay = dict(SOURCE, path=path, length=len(text))
+                packets.append(frame(dict(BUILD, id=i+2, revision=i, sources=[overlay]), text))
+            packets.append(close(len(values)+2, committed))
+            return self.exchange(packets)[1:-1]
+
+        original = run("reuse", [1, 2, 3], 3)
+        warm = run("reuse", [1, 2, 3], 3)
+        self.assertTrue(all(r["stats"]["artifactHit"] for r, _ in warm))
+        self.assertEqual([w for _, w in original], [w for _, w in warm])
+        # Replace just the prefix. Trial 3 itself is unchanged, but
+        # retained compilation would now reach it through trial 4.
+        run("refresh", [1, 4], 2)
+        first, second, (failure, body) = run("reuse", [1, 4, 3], 2)
+        self.assertTrue(first[0]["stats"]["artifactHit"] and second[0]["stats"]["artifactHit"])
+        self.assertEqual((failure["success"], failure["revision"], body), (False, 2, b""))
+        self.assertEqual(failure["diagnostics"][0]["code"], "lint_cache_miss")
 
     def test_completion_on_a_pair_loop_preserves_the_editor_session(self):
         # A type-annotation refactor asks for the first use of pairs. Its
