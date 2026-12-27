@@ -115,7 +115,7 @@ export type RoadStatus = {
   };
   school?: {
     lesson: number;
-    entry: "open" | "kick" | "flick";
+    entry: "open" | "kick" | "flick" | "tandem";
     grade: number;
     best: number;
     credit: number;
