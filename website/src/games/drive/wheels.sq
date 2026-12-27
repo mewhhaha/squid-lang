@@ -264,6 +264,18 @@ pub func outer (car: Chassis): F32 =>
   let ratio = if car.id == fleet.escort or car.id == fleet.trabant then 0.80 else if car.id == fleet.bmw then 0.65 else 0.60
   return rim_radius car.id + car.tyre * ratio
 
+// The stop acts on hub travel relative to the body. Under full load
+// the tread can deflect another 33 mm, giving 80 mm in all.
+pub const bump: F32 = 0.047
+const shoulder: F32 = 0.022
+
+// The coarse tyre has the broadest corners. Its shoulder radius
+// encloses the swept surface even with the strut at full lock.
+pub func envelope (car: Chassis): F32 =>
+  let x = car.tyre*0.5 - shoulder
+  let r = outer car
+  return sqrt (r*r+x*x)
+
 pub func wheel (car: Chassis): Shape =>
   let w = car.tyre * 0.5
   let r = outer car
@@ -314,7 +326,7 @@ pub func rolling (car: Chassis): Shape =>
   let r = outer car
   let edge = rim_radius car.id
   let out = turned (shape.blank ()) #[
-    0.0 - w,0.0, 0.0 - w,r - 0.033, 0.022 - w,r, w - 0.022,r,
+    0.0 - w,0.0, 0.0 - w,r - 0.033, shoulder - w,r, w - shoulder,r,
     w,r - 0.033, w - 0.009,edge,
   ] 24 tyre
   let finish = if car.id == fleet.trabant then pearl else satin

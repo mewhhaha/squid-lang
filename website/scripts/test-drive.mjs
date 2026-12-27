@@ -1511,6 +1511,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           let crown = false,
             uphill = false;
           const bodies = new Set();
+          const wheelSets = new Map();
           const hubs = new Set(),
             drivers = new Set();
           for (let j = 0; j < parcel.length; j += 8) {
@@ -1558,7 +1559,15 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             if (mesh >= 564 && mesh < 570) {
               const model = reply[i + 5 + j];
               const wheel = model % FRAMES_PER_CAR;
-              assert(wheel >= 1 && wheel <= 4);
+              if (reply[i + 2 + j] === 6) {
+                // A whole set shares the shell's visibility and tile.
+                assert.equal(wheel, 0);
+                assert.equal(wheelSets.get(model), passes);
+                wheelSets.delete(model);
+              } else {
+                assert(wheel >= 1 && wheel <= 4);
+                assert.equal(passes, 1);
+              }
               assert.equal(mesh - 564, skins.get(Math.floor(model / FRAMES_PER_CAR)));
             }
             if (mesh >= 552 && mesh < 564) {
@@ -1573,6 +1582,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               const number = reply[i + 8 + j] >>> 24;
               assert.equal(number, [86, 23, 9, 18, 21, 6][mesh - 290]);
               skins.set(slot, mesh - 290);
+              wheelSets.set(reply[i + 5 + j], passes);
               if (slot === 0 && head[28] === 1) assert(passes & 32);
               if (passes & 128) mirrored.add(slot);
             }
@@ -1588,6 +1598,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           }
           assert.equal(hubs.size, 0);
           assert.equal(drivers.size, 0);
+          assert.equal(wheelSets.size, 0);
           assert(crown && uphill);
         }
         if (reply[i] === 5) models = parcel;

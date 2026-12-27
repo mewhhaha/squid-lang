@@ -35,7 +35,11 @@ uniform vec4 coat;   // the car's colour; w: how hard it brakes
 uniform mat4 model;
 uniform vec4 sweep; // two blade angles, sweep fraction, course progress
 uniform vec4 scuffs[6]; // start, end, height, paint removed
+#ifdef AXLES
+flat in vec4 casing;
+#else
 uniform vec4 casing;  // outer radius, section, clay and water
+#endif
 uniform vec4 condition; // wheel angle, mud on each side, lateral acceleration
 uniform vec4 badge;  // the car's second colour; w: its number
 

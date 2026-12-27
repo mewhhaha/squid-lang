@@ -82,6 +82,7 @@ const solid: U32 = 0
 const tree: U32 = 1
 const far_tree: U32 = 2
 const understory: U32 = 3
+const axles: U32 = 6
 const seen: U32 = 1
 const near_shadow: U32 = 2
 const mid_shadow: U32 = 4
@@ -1247,14 +1248,17 @@ func draws (state: State) -> (view: View) -> (economy: Bool): #[U32] =>
     let badge = word stripes car.chassis.id
     let inside_it = i == 0 and onboard state
     let brake = if inside_it then 2.0 else if stopping car state.mode then 1.0 else 0.0
-    // The closed shell still has windows, plate, lamps and moving
-    // brake lights. Sub-pixel steering, tread and occupants drop out.
+    // The light shell omits the crew but keeps the four moving
+    // contact patches, windows, plate and working brake lights.
     let distant = i > 0 and far > (if economy then 23.0 else 47.0)
     // A wet road can see the underside of our own car and vehicles
-    // just outside the picture. Capture one closed shell per car.
+    // just outside the picture. Capture one tile per car.
     let pool = if not inside_it and far < 36.0 then reflected else 0
     let simple = shade | mirror | pool | occluder | (if distant then shows else 0)
     out := draw self solid (relief + car.chassis.id) no_herd first simple coat badge brake
+    // Share one four-instance wheel draw across all secondary views.
+    // Use the car index for reflection tiles and headlamp exclusions.
+    out := draw self axles (small_rim + car.chassis.id) no_herd first simple 0 0 0.0
     if not distant:
       out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
     if not inside_it and not distant:

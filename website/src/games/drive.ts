@@ -420,7 +420,8 @@ const carVertex = steering + solid;
 
 // Isolate the bonnet cutout. The undisturbed opaque surfaces can then
 // use early depth rejection before any of the material samples.
-const KINDS = ["", "STAND LEAF", "STAND FAR", "STAND GRASS", "CAR", "CAR BONNET"];
+const KINDS = ["", "STAND LEAF", "STAND FAR", "STAND GRASS", "CAR", "CAR BONNET", "CAR AXLES"];
+const AXLES = 6;
 
 /** Everything that talks to the graphics card. */
 class Painter {
@@ -1280,8 +1281,8 @@ class Painter {
         () => this.#takeTree(),
         // Building programs is slow the first time. Do it before anybody watches.
         () => KINDS.forEach((_, kind) => this.#surface(kind, "")),
-        () => [0, 1, 2].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
-        () => [0, 2, 4].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
+        () => [0, 1, 2, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
+        () => [0, 2, 4, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
         () => this.#program("gravel", gravelVertex, gravelFragment),
         () => this.#program("fall", fall, fallFragment),
@@ -1605,7 +1606,7 @@ class Painter {
         if (clip.outside(x, y, z, dx, dy, dz)) continue;
       }
       const moving = draw.model !== NONE && (bit === SEEN || bit === MIRRORED || bit === REFLECTED);
-      const kind = moving ? (draw.brake > 1.5 ? 5 : 4) : draw.program;
+      const kind = moving && draw.program !== AXLES ? (draw.brake > 1.5 ? 5 : 4) : draw.program;
       const program =
         bit === GLAZING
           ? this.#program("windows", solid, windowFragment)
@@ -1622,6 +1623,22 @@ class Painter {
         const h = this.#reflections.height / 2;
         gl.viewport(w * (i % 3), h * Math.floor(i / 3), w, h);
         gl.uniformMatrix4fv(program.at("view"), false, this.#roadViews, i * 16, 16);
+      }
+      if (kind === AXLES) {
+        // These four poses follow the body in the packet. One draw,
+        // with a separate spin, camber and loaded tread per instance.
+        const car = draw.model / FRAMES_PER_CAR;
+        gl.uniform3fv(program.at("axlePose[0]"), this.#models, car * POSE_STRIDE + 24, 4 * 24);
+        gl.uniform4fv(
+          program.at("axleLoad[0]"),
+          this.#condition,
+          TREADS + car * 4 * TYRE_FLOATS,
+          4 * TYRE_FLOATS,
+        );
+        gl.uniform3fv(program.at("pavement[0]"), this.#roadUp, car * 6, 6);
+        gl.bindVertexArray(this.#array(mesh, draw.herd));
+        gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, 4);
+        continue;
       }
       this.#sendModel(program.at("model"), draw.model, false);
       this.#sendModel(program.at("model_before"), draw.model, true);
@@ -1641,7 +1658,7 @@ class Painter {
           gl.uniform3fv(program.at("pavement[0]"), this.#roadUp, car * 6, 6);
         }
         if (part === 0) {
-          // The detailed and closed shells share the same damage field.
+          // Both versions of the shell share the same damage field.
           // Wheels, glazing, interior displays and occupants are independent.
           const shell =
             (draw.mesh >= 272 && draw.mesh < 278) || (draw.mesh >= 290 && draw.mesh < 296);

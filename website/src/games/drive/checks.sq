@@ -4,6 +4,7 @@ import * as fleet from "./fleet"
 import * as wheels from "./wheels"
 import * as gauges from "./gauges"
 import * as body from "./body"
+import * as coach from "./coach"
 import * as broadcast from "./broadcast"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
@@ -25,7 +26,7 @@ import * as acoustics from "./acoustics"
 import * as land from "./land"
 import * as grove from "./grove"
 import * as hud from "./hud"
-import { vec } from "./bits"
+import { vec, real } from "./bits"
 
 func check_fleet (): Unit ! { test.Test } =>
   let nm: #[F32] = #[149.0, 226.0, 150.0, 145.1, 134.4, 53.95]
@@ -2408,6 +2409,37 @@ func check_linkages (): Unit ! { test.Test } =>
   return ()
 
 io test_linkages (): test.Report => test.run check_linkages
+
+func check_clearance (): Unit ! { test.Test } =>
+  for id in 0..fleet.count:
+    let car = fleet.spec id
+    let housing = coach.arch car
+    let centre = wheels.outer car + wheels.bump - car.radius
+    // Use the narrowest point on the chords between successive
+    // vertices of the liner. A sphere covers any steering angle.
+    let room = housing * cos (3.14159265/64.0) - centre
+    for low in #[false,true]:
+      let mesh = if low then wheels.rolling car else wheels.wheel car
+      let peak = 0.0
+      for i in 0..mesh.count:
+        let x = real mesh.points (i*8)
+        let y = real mesh.points (i*8+1)
+        let z = real mesh.points (i*8+2)
+        peak := max peak (x*x+y*y+z*z)
+      use test.holds "rotating tyre clears wheelhouse" (room > sqrt peak + 0.003)
+  let wheel = $motion.Wheel {
+    rubber: motion.new_tread, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0,
+    press: 0.084, load: 0.0, slip: 0.0, slide: 0.0,
+  }
+  for sag in #[0.033,0.008,0.0]:
+    wheel.rubber.dent := sag
+    use test.near "upper stop holds during rebound" 0.00001 wheels.bump (motion.upright wheel)
+    wheel.press := 0.025
+    use test.near "travel below the stop" 0.00001 (0.025-sag) (motion.upright wheel)
+    wheel.press := 0.084
+  return ()
+
+io test_clearance (): test.Report => test.run check_clearance
 
 func check_scrub (): Unit ! { test.Test } =>
   let dt = 1.0/240.0

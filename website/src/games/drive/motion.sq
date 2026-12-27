@@ -449,7 +449,7 @@ pub func tread (w: own Wheel) -> (radius: F32) -> (fall: F32) -> (dt: F32): Whee
   return w
 
 // The renderer and the contact model use the same suspended hub centres.
-pub func upright (wheel: Wheel): F32 => min 0.08 wheel.press - wheel.rubber.dent
+pub func upright (wheel: Wheel): F32 => min wheels.bump (wheel.press - wheel.rubber.dent)
 
 // Camber thrust as an equivalent slip angle. The initial slope of the
 // tyre curve is 1.5 / peak_side. Assume a camber stiffness of 0.8 times

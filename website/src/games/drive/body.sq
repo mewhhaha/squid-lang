@@ -32,7 +32,6 @@ const grille = stuff 0x17191b 0.42 0.0 shape.mesh 0.0
 const scarlet = stuff 0xb1170d 0.32 0.2 shape.plain 0.82
 const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
 const gun = stuff 0x42454a 0.29 0.82 shape.plain 0.81
-const tyre = stuff 0x101112 0.75 0.0 shape.rubber 0.0
 const vertical: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
 // The last 145 mm of rubber can bend below its clamp. Leave the
@@ -45,7 +44,7 @@ func mudguard (out: own Shape) -> (car: Chassis) -> (way: F32) -> (axle: F32) ->
   let outer = car.width * 0.5 + 0.008
   let width = (outer - inner) * 0.5
   let x = way * ((outer + inner) * 0.5)
-  let z = axle - car.radius - 0.083
+  let z = axle - coach.arch car - 0.015
   let made = stuff (if front then 0x282728 else 0xc2341b) 0.59 0.0 shape.mudguard 0.83
   if simple:
     // The small shadow and reflection caster follows the same bend
@@ -92,7 +91,7 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
   let w = car.width * 0.5
   let end = car.length * 0.5
   let axle = car.wheelbase * 0.5
-  let arch = car.radius + 0.071
+  let arch = coach.arch car + 0.003
   out := coach.side self car p way
   let brow = car.radius + arch + 0.018
   let span = axle - arch
@@ -478,7 +477,7 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let end = car.length * 0.5
   let half = car.width * 0.5
   let axle = car.wheelbase * 0.5
-  let reach = axle - car.radius - 0.066
+  let reach = axle - coach.arch car + 0.002
   let pan = stuff 0x222020 0.69 0.37 shape.plain 0.53
   let plate = stuff 0x484441 0.53 0.71 shape.plain 0.59
   let belly = tunnel car
@@ -553,32 +552,15 @@ pub func car (car: Chassis): (Shape, U32, U32, U32) =>
   let last = out.corners.length
   return (crew.build out car, start, count, last)
 
-// Low-cost closed shell for distant cars, depth and reflections. Keep
-// its exact profile, lights and tyre placement. The viewer never sees
-// the backs of the lamps, suspension or cabin through these surfaces.
+// Secondary views keep the profile, lamps and open wheel arches.
+// The separate wheel set uses the same poses as the detailed car.
 pub func silhouette (car: Chassis): Shape =>
   let p = profile car.id
   let trabi = car.id == fleet.trabant
   let ivory = stuff 0xebe6d9 0.30 0.0 shape.plain 0.83
-  let out = shape.blank ()
   let w = car.width * 0.5
   let end = car.length * 0.5
-  for i in 0u32..9u32:
-    let z = (U32.to_f32 i * 0.25 - 1.0) * (end - 0.028)
-    let top = shoulder p end z
-    let x = w - 0.023 - 0.024 * smoothstep (end - 0.4) end (abs z)
-    for way in #[-1.0,1.0]:
-      let n = vec way 0.0 0.0
-      let rise = if trabi then 0.106 * smoothstep 1.382 1.67 (abs z) else 0.0
-      let low = vec (way * x) (0.18 + rise) z
-      let belt = vec (way * (x - 0.035)) top z
-      if way < 0.0:
-        out := corner self low n 0.0 0.0 skin
-        out := corner self belt (n + vertical) 0.0 0.0 skin
-      else:
-        out := corner self belt (n + vertical) 0.0 0.0 skin
-        out := corner self low n 0.0 0.0 skin
-  out := weave self 0 9 4 true
+  let out = coach.outline car p
   out := floor_pan self car true
   let roof = crown.datum car + 0.010
   let right = vec (0.0 - p.narrow) roof p.screen_z
@@ -682,11 +664,4 @@ pub func silhouette (car: Chassis): Shape =>
       if hatch:
         out := block self (vec (way * 0.558) 0.266 end) 0.091 0.05 0.009 (stuff 0xffc124 0.12 0.0 shape.lamp 0.37)
       out := block self (aft + vec (way * (w - 0.07 - span)) 0.0 0.0) span 0.067 0.018 red
-    for axle in #[-1.0,1.0]:
-      let track = if axle > 0.0 then car.track else car.rear
-      let centre = vec (way * track) car.radius (axle * car.wheelbase * 0.5)
-      let offset = vec (way * car.tyre * 0.5) 0.0 0.0
-      out := rod self (centre - offset) (centre + offset) car.radius car.radius 14 tyre
-      out := rod self (centre - offset) centre car.radius 0.0 14 tyre
-      out := rod self (centre + offset) centre car.radius 0.0 14 tyre
   return out

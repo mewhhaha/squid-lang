@@ -555,6 +555,14 @@ out the valve, nuts and separate brakes. In the lower-cost renderer
 opponents switch at 23 pixels. The player's wheels keep the full detail
 through both chase views.
 
+Mirrors, puddles, headlamp shadows, sun shadows and distant cars use
+that second wheel mesh as a group of four instances. Each instance
+reads its own current and previous hub positions, rotation, camber and
+tread deflection. The cheaper body follows alternate sections of the
+same open wings. At full steering lock the rim can show beyond the
+wing in the car's reflection, and a beam can shine through the gap
+between the tyre and the arch.
+
 The caliper shapes and clearance around the hub are estimates. Braking
 uses the tyre solver and a shared nominal brake bias.
 
@@ -600,6 +608,12 @@ force deform each visible tyre with a 14 ms response time. At 185 mm
 section the estimated vertical stiffness is about 200 N/mm. The model
 doesn't simulate pressure or temperature. Clay packs into the grooves on
 the verge and washes out in standing water. Spin speeds up drainage.
+
+The hub has 47 mm of upward travel. The tyre can compress another
+33 mm. The bump stop limits hub travel even when the tread springs
+back. Each opening allows for the swept shoulder of the wider of the
+two tyre meshes and the outside diameter at full extension. The door
+lining, floor and mudguard mount follow the same opening.
 
 Each tyre casts a contact shadow along its own steering direction. Its
 footprint follows the bottom of the tilted tread, the loaded radius and

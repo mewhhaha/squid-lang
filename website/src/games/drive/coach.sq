@@ -5,6 +5,7 @@ import { vec } from "./bits"
 import * as fleet from "./fleet"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
+import * as wheels from "./wheels"
 import * as sideglass from "./sideglass"
 import { Shape, Stuff, corner, stuff, triangle, weave } from "./shape"
 
@@ -65,7 +66,12 @@ func plan (d: Die) -> (end: F32) -> (z: F32): F32 =>
   let depth = if z < 0.0 then 0.46 else 1.0
   return d.taper * (0.27 * t * t * t * t + 0.73 * c * c * c) * depth
 
-func arch (car: Chassis): F32 => car.radius + 0.068
+// The opening is centred at the rolling height. Sweep the free
+// tread about the raised hub. Leave 4 mm for the liner and the
+// small loss of radius along the chords between vertices.
+pub func arch (car: Chassis): F32 =>
+  let rise = wheels.outer car - car.radius + wheels.bump
+  return max (car.radius+0.068) (rise + wheels.envelope car + 0.004)
 
 // The flare blends radially into the wing. At the ends of the arch
 // it continues down into the rocker instead of disappearing abruptly.
@@ -301,8 +307,8 @@ func end_panel (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
       out := corner self place n 0.0 0.0 skin
   return weave out first width ranks (sign * way < 0.0)
 
-// Allow a steered tyre to turn into the wheelhouse. At maximum lock
-// the inside wheel turns about 35 degrees with Ackermann.
+// Allow room on the engine side at full lock. The inside front of
+// the Escort can come around to almost 45 degrees on its stock rack.
 pub func tunnel (car: Chassis): F32 =>
   return car.track - (car.radius + 0.012) * 0.59 - car.tyre * 0.42 - 0.018
 
@@ -366,6 +372,44 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
     out := corner self (edge 0.91 (offset * 0.67)) (norm + radial * 0.66) 0.0 0.0 lip
     out := corner self (edge 1.0 (-0.005)) (norm + radial * 1.52) 0.0 0.0 lip
   return shape.bands out lining (corners + 1) #[3,5] (way < 0.0)
+
+// In reflections, mirrors and the shadow maps keep the cut-out for
+// each moving wheel. Use alternate sections of the same rolled arch,
+// wider spacing along the doors and a dark return to the floor pan.
+pub func outline (car: Chassis) -> (p: Profile): Shape =>
+  let d = die car.id
+  let inset = tunnel car
+  let out = shape.blank ()
+  let rows = 0u32
+  for j in 0..count+1:
+    let k = min j (count-j)
+    let housing = k >= apron and k <= apron+corners
+    let pick = if housing then (k-apron)%2 == 0 else k%5 == 0 or 2*j == count
+    if not pick:
+      continue
+    let (z,y) = station car j
+    let back = car.wheelbase * (if z < 0.0 then -0.5 else 0.5)
+    let inward = if housing then (vec 0.0 (min 0.0 (car.radius-y)) (back-z)).normalized else vec 0.0 (-1.0) 0.0
+    for way in #[-1.0,1.0]:
+      let floor = vec (way*inset) y z
+      let (lip,n) = jamb car p d way z y 0
+      if way < 0.0:
+        out := corner self floor inward 0.0 0.0 dark
+        out := corner self lip inward 0.0 0.0 dark
+        out := corner self lip n 0.0 0.0 skin
+      else:
+        let (centre,normal) = deck car p d way z (width-1)
+        out := corner self centre normal 0.0 0.0 skin
+      for (up,down) in #[(10u32,ranks-1),(middle+1,middle+1),(ranks-1,10)]:
+        let row = if way < 0.0 then up else down
+        let (a,b) = jamb car p d way z y row
+        out := corner self a b 0.0 0.0 skin
+      if way > 0.0:
+        out := corner self lip n 0.0 0.0 skin
+        out := corner self lip inward 0.0 0.0 dark
+        out := corner self floor inward 0.0 0.0 dark
+    rows := self+1
+  return shape.bands out 0 rows #[2,9,2] true
 
 pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Shape =>
   let d = die car.id
