@@ -3638,6 +3638,38 @@ fn takeRow(self_: Analyzer&, m: const Module&, id: u32, owner: u32, leaving: boo
     return true;
 }
 
+// The last read of a whole local can also reach a part through rows,
+// as in `code.files[0].tree`. A row is no path that could be tracked,
+// so the local is spent as a whole. The rest of the row may hold
+// views, because only the part itself is kept.
+fn takeThroughRow(self_: Analyzer&, m: const Module&, id: u32, owner: u32) -> bool {
+    if self_.dry || !local(self_, owner) || self_.facts[owner] != deep || self_.kept[owner] || self_.flows[owner] ||
+        isWithCell(self_, owner) || self_.leaving_loop != 0 { return false; }
+    let ty = m.typeOf(id);
+    if m.node(id).tag != core::Tag.project || !owns(self_, m, ty) || lends(self_, m, ty) { return false; }
+    var root = id;
+    var rows = false;
+    for _ in 0..8 {
+        let n = m.node(root);
+        if n.tag == core::Tag.reference {
+            if !rows || m.localBinding(root) != owner || !moves(self_, m, root, owner) { return false; }
+            kill(self_, owner);
+            return true;
+        }
+        if n.tag == core::Tag.project {
+            if !physicalProjection(m, root) && fieldType(m, root) == 0 { return false; }
+            root = n.a;
+        } else {
+            let base, _ = rowRead(self_, m, root);
+            if base == 0 || (!storage::isArray(m.types, m.typeOf(base)) && !storage::isOwnedSeq(m.types, m.typeOf(base))) { return false; }
+            rows = true;
+            root = base;
+        }
+        if isNonUniqueStorage(m, m.typeOf(root)) { return false; }
+    }
+    return false;
+}
+
 // A fresh temporary has no remaining reader. Its row can be used
 // exactly as if the temporary had been named and read for the last time.
 fn readRow(self_: Analyzer&, m: const Module&, base: u32, ty: u32, source: Value, exits: bool) -> Value {
@@ -4014,7 +4046,7 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
         if n.c < 2 && result.origin != 0 {
             let part = takeField(self_, m, n.b, result.origin, FieldUse.binding);
             if part != none { result = Value { fact: part, exits: result.exits, .. }; }
-            else if takeRow(self_, m, n.b, result.origin, false) {
+            else if takeRow(self_, m, n.b, result.origin, false) || takeThroughRow(self_, m, n.b, result.origin) {
                 result = Value { fact: deep, exits: result.exits, .. };
             }
         }

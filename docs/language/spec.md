@@ -1354,6 +1354,8 @@ for a container and the storage reachable through its elements.
      deeply owned local array or sequence can transfer that element.
      A fresh, deeply owned temporary also permits this transfer.
      Indexing and the corresponding `.at` accessor follow the same rule.
+     Binding a field below such an element (`let tree = code.files[0].tree`)
+     at the last read of the local spends the local as a whole.
      A live alias of the collection or a borrowed element blocks transfer.
      The bodies of `if` and `case` arms are mutually exclusive. A guard may
      run even when its arm is skipped. A move in that guard spends the owner

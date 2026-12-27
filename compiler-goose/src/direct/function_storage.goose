@@ -733,6 +733,29 @@ fn packVariantPayloadInto(g: Generator&, f: const Fn&, sum_ty: Ty, payload_ty: T
     }
     return Error.none;
 }
+// More words than this are read only for the constructor that has them.
+let max_common_words: i64 = 6;
+// How many words of 32 bits the payload of a constructor has, if it is nothing else, or -1.
+fn payloadWords(g: Generator&, f: const Fn&, ty: Ty, cases: wasmty::Variants, at: i64, id: u32) -> i64, Error {
+    let slots, error = g.types.layout(ty);
+    if error != Error.none { return -1, g.typeFailure(g.units[f.unit - 1], id); }
+    let is_out, error = g.types.variantOutlined(ty, at);
+    if error != Error.none { return -1, g.typeFailure(g.units[f.unit - 1], id); }
+    if is_out { return if slots[1] == VT_i32 { 1 } else { -1 }, Error.none; }
+    let payload = g.types.variant_payloads[cases.payloads + at];
+    let bytes, error = flatBytes(g, f, payload, id);
+    if error != Error.none { return -1, error; }
+    if bytes == 0 { return 0, Error.none; }
+    let boxed, error = isBoxed(g, f, payload, id);
+    if error != Error.none { return -1, error; }
+    let plain, error = g.types.isPlainMem(payload);
+    if error != Error.none { return -1, g.typeFailure(g.units[f.unit - 1], id); }
+    let words, error = g.types.layout(payload);
+    if error != Error.none { return -1, g.typeFailure(g.units[f.unit - 1], id); }
+    if boxed || !plain || words.len > max_common_words || (bytes as i64) != words.len * 4 { return -1, Error.none; }
+    for word, index in words { if word != VT_i32 || slots[index + 1] != VT_i32 { return -1, Error.none; } }
+    return words.len, Error.none;
+}
 recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: Ty, id: u32, mem_idx: u32 = 0) -> Val, Error {
     if ty == wasmty::unit || ty == wasmty::never {
         return fresh(g, f, ty, id);
@@ -962,12 +985,29 @@ recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: 
                 if perr2 != Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
                 return result, Error.none;
             }
+            // Payloads of nothing but whole words are at the same places for all constructors that have them, so that no
+            // test is needed. What a smaller payload does not have is never looked at.
+            var common: i64 = 0;
+            for ci in 0..(cases.len as i64) {
+                let words, error = payloadWords(g, f, ty, cases, ci, id);
+                if error != Error.none { return neverVal(), error; }
+                common = max(common, words);
+            }
+            for index in 0..common {
+                lget(g, address);
+                op(g, OP_i32_load);
+                emitMemArg(g, 2, offset + payload_off + (index as u32) * 4, mem_idx);
+                lset(g, w(g, result, index + 1));
+            }
             for ci in 0..(cases.len as i64) {
                 let pty = g.types.variant_payloads[cases.payloads + ci];
                 let is_out, oerr = g.types.variantOutlined(ty, ci);
                 let pb, pberr = flatBytes(g, f, pty, id);
                 if pberr != Error.none { return neverVal(), pberr; }
                 if !(oerr == Error.none && is_out) && pb == 0 { continue; }
+                let words, werr = payloadWords(g, f, ty, cases, ci, id);
+                if werr != Error.none { return neverVal(), werr; }
+                if words >= 0 { continue; }
                 let ctag = g.types.variant_tags[cases.tags + ci];
                 lget(g, tag_loc);
                 i32Const(g, ctag);
@@ -1097,6 +1137,30 @@ fn emitOwnerEntry(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32,
     trap(g, f);
     if keep { lget(g, entry); }
 }
+// Checks an array and reads where its elements are. The start of the first owner block is part of each load, so that no
+// address of the table entry has to be computed. checkedEntry does that for an array that changes.
+fn checkFlatArray(g: Generator&, f: Fn&, slot: u32, generation: u32) -> u32, u32 {
+    let first = g.runtime_().layout.flat_owners;
+    let place = local32(g, f);
+    let base = local32(g, f);
+    let length = local32(g, f);
+    lget(g, slot);
+    i32Const(g, 4);
+    op(g, OP_i32_shl);
+    ltee(g, place);
+    loadI32(g, first + rt::entry_generation);
+    lget(g, generation);
+    op(g, OP_i32_ne);
+    trap(g, f);
+    lget(g, place);
+    loadI32(g, first + rt::entry_base);
+    lset(g, base);
+    lget(g, place);
+    loadI32(g, first + rt::entry_length);
+    lset(g, length);
+    recordCheckedGrow(f, slot, generation, 0xffffffff);
+    return base, length;
+}
 // Different entry temporaries may meet at a join. Reconstruct the address
 // lazily, without re-reading a generation already validated on every path.
 fn checkedEntry(g: Generator&, f: Fn&, index: i64) -> u32 {
@@ -1162,6 +1226,14 @@ fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
     let wm = findWorkerM(g, f, slot, generation);
     let cg = if wm >= 0 { -1 } else { findCheckedGrow(f, slot, generation) };
     var entry: u32 = 0;
+    if wm < 0 && cg < 0 && cp_idx < 0 && g.runtime_().layout.flat_owners != 0 {
+        let base, length = checkFlatArray(g, f, slot, generation);
+        recordCheckedArray(f, slot, generation, base, length);
+        if tagOf(g, container.ty) == wasmty::Tag.array {
+            let _ = recordStorageLengthLimit(g, f, container, length);
+        }
+        return base, length;
+    }
     if wm >= 0 {
         entry = g.s.worker_facts[wm].entry;
         lget(g, entry);
@@ -1405,6 +1477,15 @@ fn create(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, Error {
     i32Const(g, step);
     i32Const(g, 0);
     callf(g, rt.create);
+    let handle, error = pop(g, f, ty, id);
+    if error != Error.none { return handle, error; }
+    recordAllocatedOwner(g, f, handle);
+    return handle, Error.none;
+}
+// A fresh owner of `ty` (a container) without elements. It gets its storage when it grows.
+fn createEmpty(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
+    noteAllocation(f);
+    callf(g, g.runtime_().create_empty);
     let handle, error = pop(g, f, ty, id);
     if error != Error.none { return handle, error; }
     recordAllocatedOwner(g, f, handle);
@@ -3291,6 +3372,29 @@ fn reserveArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_l
     }
 }
 
+// Room for `length` elements, not zero, in an array that never had any.
+fn fillFreshArray(g: Generator&, f: Fn&, entry: u32, length: u32, step: u32) {
+    lget(g, length);
+    i32Const(g, if rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements });
+    op(g, OP_i32_gt_u);
+    trap(g, f);
+    let need = emitScaledBytes(g, f, length, step);
+    let size = local32(g, f);
+    let base = local32(g, f);
+    lget(g, need);
+    callf(g, g.runtime_().heap_alloc);
+    lset(g, size);
+    lset(g, base);
+    lget(g, entry);
+    lget(g, base);
+    storeI32(g, rt::entry_base);
+    lget(g, entry);
+    lget(g, size);
+    i32Const(g, rt::state_heap);
+    op(g, OP_i32_or);
+    storeI32(g, rt::entry_capacity);
+}
+
 fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: emit::RodataEntry, id: u32) -> Val, Error {
     let element, eerr = elementOf(g, f, dst.ty, id);
     if eerr != Error.none { return neverVal(), eerr; }
@@ -4064,9 +4168,9 @@ recursive fn arrayFromValues(g: Generator&, f: Fn&, ty: Ty, values: Vals, id: u3
     if tagOf(g, ty) == wasmty::Tag.seq {
         return emitSeqFromValues(g, f, ty, values, id);
     }
+    if values.len == 0 { return createEmpty(g, f, ty, id); }
     let count = constLocal(g, f, values.len);
     recordConstU32(f, count, values.len);
-    if values.len == 0 { return create(g, f, ty, count, id); }
     let handle, base, error = createUninit(g, f, ty, count, id);
     if error != Error.none { return handle, error; }
     let element, error = elementOf(g, f, ty, id);
@@ -5262,7 +5366,7 @@ fn emitAppendCopy(g: Generator&, f: Fn&, dst: u32, src: u32, mem: u32, len: u32,
 // checks for empty input before touching the destination. Nested owners
 // in an explicit extend still need element-wise copies.
 fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u32,
-    is_direct: bool, src_len: u32, nonempty: bool) -> Val, Error {
+    is_direct: bool, src_len: u32, nonempty: bool, fresh: bool = false) -> Val, Error {
     let element, eerr = elementOf(g, f, dst.ty, id);
     if eerr != Error.none { return neverVal(), eerr; }
     let step, sterr = stride(g, f, element, id);
@@ -5296,7 +5400,7 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
         op(g, OP_i32_lt_u);
         trap(g, f);
     }
-    reserveArray(g, f, dst, dst_entry, dst_len, next_len, step);
+    if fresh && fast_eligible { fillFreshArray(g, f, dst_entry, next_len, step); } else { reserveArray(g, f, dst, dst_entry, dst_len, next_len, step); }
     if !holdsContainer(g, element, 0) {
         if !nonempty {
             let _ = open(g, f, OP_block);

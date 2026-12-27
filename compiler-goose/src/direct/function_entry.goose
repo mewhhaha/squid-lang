@@ -3592,7 +3592,8 @@ recursive fn emitTagPeelCall(
 // escaped past `owner_mark`, the function can safely reclaim its local scratch.
 // That goes for a container of containers too: a newer one can only be inside
 // after a store, and `rt.escape_min_slot` has seen that.
-recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&, out_len: i64&) -> bool, Error {
+// Arrays of plain elements go to `moves` instead: a release can move a newer one.
+recursive fn fnResultOwnerSlots(g: Generator&, f: Fn&, ty: Ty, words: u32, out: u32[8]&, out_len: i64&, moves: ArrayMoves&) -> bool, Error {
     let holds, error = g.holdsMemory(ty);
     if error != Error.none { return false, error; }
     if !holds { return true, Error.none; }
@@ -3602,7 +3603,18 @@ recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&,
     let n = g.types.node(ty);
     match n.tag {
         array, view, ref, link => {
-            if out_len >= 8 { return false, Error.none; }
+            if out_len + moves.len >= 8 { return false, Error.none; }
+            // A parameter is older, unless it got another value.
+            if n.tag == wasmty::Tag.array && g.s.words[words] >= f.parameter_words {
+                let nested, nerr = g.holdsMemory(n.a);
+                if nerr != Error.none { return false, nerr; }
+                if !nested {
+                    let step, serr = stride(g, f, n.a, 0);
+                    if serr != Error.none { return false, serr; }
+                    addMove(moves, g.s.words[words], g.s.words[words + 1], step);
+                    return true, Error.none;
+                }
+            }
             out[out_len] = g.s.words[words];
             out_len += 1;
             return true, Error.none;
@@ -3613,7 +3625,7 @@ recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&,
                 let item = g.types.tupleItems(ty)[index];
                 let layout, lerr = g.types.layout(item);
                 if lerr != Error.none { return false, lerr; }
-                let safe, serr = fnResultOwnerSlots(g, item, words + at, out, out_len);
+                let safe, serr = fnResultOwnerSlots(g, f, item, words + at, out, out_len, moves);
                 if serr != Error.none || !safe { return false, serr; }
                 at += layout.len as u32;
             }
@@ -3625,7 +3637,7 @@ recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&,
                 let field = g.types.recordField(ty, index).ty;
                 let layout, lerr = g.types.layout(field);
                 if lerr != Error.none { return false, lerr; }
-                let safe, serr = fnResultOwnerSlots(g, field, words + at, out, out_len);
+                let safe, serr = fnResultOwnerSlots(g, f, field, words + at, out, out_len, moves);
                 if serr != Error.none || !safe { return false, serr; }
                 at += layout.len as u32;
             }
@@ -3635,7 +3647,7 @@ recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&,
             let cases, cerr = g.types.variants(ty);
             if cerr != Error.none || cases.len != 1 { return false, cerr; }
             let payload = g.types.variant_payloads[cases.payloads];
-            return fnResultOwnerSlots(g, payload, words, out, out_len);
+            return fnResultOwnerSlots(g, f, payload, words, out, out_len, moves);
         },
         _ => { return false, Error.none; },
     }
@@ -3823,11 +3835,16 @@ fn ownBoxedParamSafe(g: Generator&, f: const Fn&, m: const Module&, obligations:
     return directSubfieldsOwnSafe(g, f, param_ty, false, 0);
 }
 
+// From how many opened owners on a function gives them back around a new array of its result.
+let frame_compaction_owners: u32 = 8;
+
 // Gives back what a function opened, unless something older or one of the `kept` owners of its result is part of it.
+// Newer arrays of the result, which are in `moves`, stay if there is enough else to give back.
 // Most calls open nothing, so that this is tested first.
-fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped: u32, kept: const u32[:]) {
+fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped: u32, kept: const u32[:], moves: ArrayMoves&) {
     let rt = g.runtime_();
-    if kept.len != 0 {
+    let has_owners = kept.len != 0 || moves.len != 0;
+    if has_owners {
         gget(g, rt.owner_top);
         lget(g, owner_mark);
         op(g, OP_i32_ne);
@@ -3846,9 +3863,73 @@ fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped
         op(g, OP_i32_and);
     }
     let _ = open(g, f, OP_if_);
+    if moves.len != 0 {
+        for index in 0..moves.len {
+            openedSince(g, owner_mark, moves.items[index].slot);
+            if index != 0 { op(g, OP_i32_or); }
+        }
+        let _ = open(g, f, OP_if_);
+        gget(g, rt.owner_top);
+        lget(g, owner_mark);
+        op(g, OP_i32_sub);
+        i32Const(g, frame_compaction_owners);
+        op(g, OP_i32_ge_u);
+        let _ = open(g, f, OP_if_);
+        for index in 0..moves.len {
+            let base = local32(g, f);
+            let length = local32(g, f);
+            let cap = local32(g, f);
+            moves.items[index].base = base;
+            moves.items[index].length = length;
+            moves.items[index].cap = cap;
+            if moves.len > 1 {
+                let before = local32(g, f);
+                moves.items[index].twin = before;
+                lget(g, moves.items[index].slot);
+                lset(g, before);
+            }
+            lget(g, moves.items[index].slot);
+            lget(g, owner_mark);
+            i32Const(g, moves.items[index].step);
+            callf(g, rt.take_array);
+            lset(g, cap);
+            lset(g, length);
+            lset(g, base);
+        }
+        releaseTo(g, owner_mark, stack_mark);
+        for index in 0..moves.len {
+            let moved = moves.items[index];
+            lget(g, moved.cap);
+            let _ = open(g, f, OP_if_);
+            lget(g, moved.base);
+            lget(g, moved.length);
+            lget(g, moved.cap);
+            callf(g, rt.open);
+            lset(g, moved.generation);
+            lset(g, moved.slot);
+            close(g, f);
+        }
+        // The same array can be in the result more than once. Only the first one has been taken out.
+        for index in 1..moves.len {
+            for earlier in 0..index {
+                lget(g, moves.items[index].twin);
+                lget(g, moves.items[earlier].twin);
+                op(g, OP_i32_eq);
+                let _ = open(g, f, OP_if_);
+                lget(g, moves.items[earlier].slot);
+                lset(g, moves.items[index].slot);
+                lget(g, moves.items[earlier].generation);
+                lset(g, moves.items[index].generation);
+                close(g, f);
+            }
+        }
+        close(g, f);
+        op(g, OP_else_);
+    }
     releaseTo(g, owner_mark, stack_mark);
+    if moves.len != 0 { close(g, f); }
     close(g, f);
-    if kept.len != 0 { close(g, f); }
+    if has_owners { close(g, f); }
 }
 
 // Resolve only actual projections, never the unused siblings of a record.
@@ -4512,6 +4593,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     var release = false;
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
+    var moves = ArrayMoves {};
     if f.allocations != f.handed_on && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() {
         let res_ty = g.s.instances[id].result;
         if spec.drop_param != 0xff && spec.drop_ret_pos == -1 {
@@ -4527,7 +4609,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             if !holds {
                 release = true;
             } else if result.ty != wasmty::never && result.ty == res_ty {
-                let safe, serr = fnResultOwnerSlots(g, res_ty, result.start, res_slots, res_slots_len);
+                let safe, serr = fnResultOwnerSlots(g, f, res_ty, result.start, res_slots, res_slots_len, moves);
                 if serr != Error.none {
                     reloc::rewind(sites_mark);
                     s.code.resize(code_mark); s.locals.resize(locals_mark); s.v128_shadows.resize(shadows_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
@@ -4542,6 +4624,12 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
                             if res_slots[si] != dslot { res_slots[out_sl] = res_slots[si]; out_sl += 1; }
                         }
                         res_slots_len = out_sl;
+                        var kept_moves: i64 = 0;
+                        for index in 0..moves.len {
+                            let moved = moves.items[index];
+                            if moved.slot != dslot { moves.items[kept_moves] = moved; kept_moves += 1; }
+                        }
+                        moves.len = kept_moves;
                     }
                     release = true;
                 }
@@ -4553,7 +4641,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
         let fn_esc = local32(g, f);
         gget(g, rt.escape_min_slot);
         lset(g, fn_esc);
-        releaseFrame(g, f, owner_mark, stack_mark, fn_esc, res_slots[..res_slots_len]);
+        releaseFrame(g, f, owner_mark, stack_mark, fn_esc, res_slots[..res_slots_len], moves);
         emitMergeEscapeMin(g, f, fn_esc, saved_esc);
     }
     if result.ty == wasmty::never { op(g, OP_unreachable_); }
@@ -5035,6 +5123,12 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                 }
             }
             f.scratch_body = scratchBody(m, root);
+            if key.kind == emit::InstanceKind.named && !closure && !g.s.instances[id].inferring && threaded.unit == 0 &&
+                !has_tco_loop && !f.direct_returns && !f.allocates && !wasm::singleShotEnabled() {
+                f.lead = Lead { is_on: true, at: g.s.code.len, saved_esc: saved_esc };
+                f.direct_returns = true;
+                leadInto(f, m, root);
+            }
             let made, error = stmt(g, f, root);
             if error != Error.none { return error; }
             value = made;
@@ -5105,6 +5199,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     var release = false;
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
+    var moves = ArrayMoves {};
     if f.allocations != f.handed_on && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() {
         let res_ty = g.s.instances[id].result;
         let holds, error = g.holdsMemory(res_ty);
@@ -5112,19 +5207,26 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         if !holds {
             release = true;
         } else if result.ty != wasmty::never && result.ty == res_ty {
-            let safe, serr = fnResultOwnerSlots(g, res_ty, result.start, res_slots, res_slots_len);
+            let safe, serr = fnResultOwnerSlots(g, f, res_ty, result.start, res_slots, res_slots_len, moves);
             if serr != Error.none { return serr; }
             if safe { release = true; }
-            else { res_slots_len = 0; }
+            else { res_slots_len = 0; moves.len = 0; }
         }
     }
+    finishLead(g, f, release);
     if release {
         let rt = g.runtime_();
         let fn_esc = local32(g, f);
         gget(g, rt.escape_min_slot);
         lset(g, fn_esc);
-        releaseFrame(g, f, owner_mark, stack_mark, fn_esc, res_slots[..res_slots_len]);
+        releaseFrame(g, f, owner_mark, stack_mark, fn_esc, res_slots[..res_slots_len], moves);
         emitMergeEscapeMin(g, f, fn_esc, saved_esc);
+        if f.lead.is_on {
+            var marks: u8[>..<] = [];
+            recordMarks(g, marks, owner_mark, stack_mark, saved_esc);
+            insertLoopPrefix(g, f, f.lead.at, marks[..]);
+            release = false;
+        }
     }
     if result.ty == wasmty::never { op(g, OP_unreachable_); } else { push(g, result); }
     if threaded.unit != 0 {
@@ -5909,6 +6011,20 @@ fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: 
     return true;
 }
 
+// What a body that releases its storage at the end does before it opens any.
+fn recordMarks(g: Generator&, out: u8[>..<]&, owner_mark: u32, stack_mark: u32, saved_esc: u32) {
+    markInto(g, out, owner_mark, stack_mark);
+    let esc_global = g.runtime_().escape_min_slot;
+    out.push(OP_global_get);
+    wasm::uleb(out, esc_global);
+    out.push(OP_local_set);
+    wasm::uleb(out, saved_esc);
+    out.push(OP_i32_const);
+    wasm::sleb(out, -1);
+    out.push(OP_global_set);
+    wasm::uleb(out, esc_global);
+}
+
 // Encodes the body: local declarations (in runs of one type), the marks a
 // releasing body records on entry, then code.
 fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_mark: u32, stack_mark: u32, saved_esc: u32) {
@@ -5938,17 +6054,8 @@ fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_m
         at = end;
     }
     if release {
-        markInto(g, finish_body_scratch, if compact { local_ids[owner_mark] } else { owner_mark },
-            if compact { local_ids[stack_mark] } else { stack_mark });
-        let esc_global = g.runtime_().escape_min_slot;
-        finish_body_scratch.push(OP_global_get);
-        wasm::uleb(finish_body_scratch, esc_global);
-        finish_body_scratch.push(OP_local_set);
-        wasm::uleb(finish_body_scratch, if compact { local_ids[saved_esc] } else { saved_esc });
-        finish_body_scratch.push(OP_i32_const);
-        wasm::sleb(finish_body_scratch, -1);
-        finish_body_scratch.push(OP_global_set);
-        wasm::uleb(finish_body_scratch, esc_global);
+        recordMarks(g, finish_body_scratch, if compact { local_ids[owner_mark] } else { owner_mark },
+            if compact { local_ids[stack_mark] } else { stack_mark }, if compact { local_ids[saved_esc] } else { saved_esc });
     }
     if g.s.parallel_readonly {
         let header_len = finish_body_scratch.len - mark;
@@ -6364,6 +6471,7 @@ fn poolInits(g: Generator&, m: const Module&, pools: const u32[:]) -> u32, Error
     releaseEntry(g);
     op(g, OP_end);
     finish(g, function, f);
+    g.module.functions[function - g.module.imports.len].prepares = true;
     return function, Error.none;
 }
 
@@ -6374,6 +6482,8 @@ fn startFunction(g: Generator&, m: const Module&, inits: const u32[:]) -> u32 {
     for init_function in inits { callf(g, init_function); }
     op(g, OP_end);
     finish(g, function, f);
+    // The function that makes the array constants can end up in this one.
+    g.module.functions[function - g.module.imports.len].prepares = true;
     return function;
 }
 

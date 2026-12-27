@@ -1,0 +1,78 @@
+//! What a function opens is given back when it returns. There is room for less than a million arrays at a time.
+
+import * as test from "std/test"
+
+@[noinline]
+func above (words: #[U32]) -> (at: U32): #[U32] => #[one | one <- words, one > at]
+
+// Only one of the ways through these opens storage, so the other one returns before the marks are recorded.
+@[noinline]
+func first_opens (words: #[U32])
+  -> (at: U32): U32 => if at % 1000 == 7
+    then (above words 3).length + (above words 5).length
+    else at
+
+@[noinline]
+func second_opens (words: #[U32])
+  -> (at: U32): U32 => if at % 1000 != 7
+    then at
+    else (above words 3).length + (above words 5).length
+
+@[noinline]
+func around (words: #[U32]) -> (at: U32): U32 =>
+  let found = above words (at % 4)
+  return found.length + first_opens words at + second_opens words at
+
+@[noinline]
+func sum (words: #[U32]) -> (count: U32): U32 =>
+  let total: U32 = 0
+  for i in 0..count:
+    total := (self + around words i) % 65536
+  return total
+
+type Pair is data = $Pair { first: #[U32], number: U32, second: #[U32] }
+
+// The new array that a function returns stays, and the others do not.
+@[noinline]
+func chain (words: #[U32]) -> (at: U32): #[U32] =>
+  let found = above words 0
+  for i in 0..12:
+    if above found i |> Array.is_empty: found := #[at]
+    else: found := (above found (i % 2)).push at
+  return found
+
+@[noinline]
+func several (words: #[U32]) -> (at: U32): Pair =>
+  let (first, second) = (chain words at, chain words (at + 1))
+  let texts: #[#[U32]] = #[above first i | i <- 0..8]
+  return if at % 2 == 0
+    then $Pair { first: first, number: texts.length, second: second }
+    else $Pair { first: second, number: 1, second: first }
+
+@[noinline]
+func or_given (words: #[U32]) -> (at: U32): #[U32] =>
+  let found = chain words at
+  return if at % 2 == 0 then words.copy else found
+
+func at (all: #[#[U32]]) -> (place: U32): #[U32] =>
+  if place < all.length: return all[place].copy
+  return #[]
+
+@[test.suite]
+test "arrays that only a function uses":
+  let words: #[U32] = #[1, 2, 3, 9, 12, 0]
+  use test.eq "many calls" true (sum words 1500000 < 65536)
+  let all = #[chain words i | i <- 0..60000]
+  use test.eq "chain" (chain words 5) (at all 5)
+  use test.eq "last" (chain words 59999) (at all 59999)
+  let pairs = #[several words i | i <- 0..30000]
+  let first = #[one.first.copy | one <- pairs]
+  let second = #[one.second.copy | one <- pairs]
+  use test.eq "pair" #[
+    chain words 6,
+    chain words 7,
+    chain words 8
+  ] #[at first 6, at second 6, at first 7]
+  use test.eq "other way" (chain words 7) (at second 7)
+  let given = #[or_given words i | i <- 0..60000]
+  use test.eq "given" #[words, chain words 59999] #[at given 4, at given 59999]

@@ -3923,6 +3923,41 @@ io run (n: U32): U32 =>
   return shared[0] + table.count
 """, "aliased_update")
 
+    def test_part_of_a_row_at_the_last_read(self):
+        source = """type Tree is data = $Tree { a: #[U32], b: #[U32] }
+type File is data = $File { source: &[U8], tree: Tree }
+type Code is data = $Code { file: #[1; File] }
+func tree_of (code: own Code): Tree =>
+  let tree = code.file[0].tree
+  return tree
+io run (n: U32): U32 =>
+  let tree = tree_of ($Code { file: #[$File { source: "ab", tree: $Tree { a: #[n], b: #[2] } }] })
+  tree.a := self.push 3
+  return tree.a.length * 10 + tree.b.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "21")
+        self.compile(source.replace("own Code", "Code"), "result_not_owned")
+        # The local is spent as a whole, so nothing of it can be read later,
+        # and a part that is read earlier leaves nothing behind.
+        self.compile(source.replace("(code: own Code): Tree", "(code: own Code): (Tree, U32)")
+                     .replace("return tree\n", "return (tree, code.file[0].tree.b.length)\n", 1)
+                     .replace("let tree = tree_of", "let (tree, _) = tree_of"), "result_not_owned")
+        self.compile(source.replace("  let tree = code", "  let first = code.file[0].tree\n  let tree = code")
+                     .replace("return tree\n", "return $Tree { a: tree.a, b: first.a }\n", 1), "result_not_owned")
+        for held in ("code.file", "code.file[0].tree", "&code.file[..]"):
+            with self.subTest(held=held):
+                self.compile(f"""type Tree is data = $Tree {{ a: #[1; U32] }}
+type File is data = $File {{ tree: Tree }}
+type Code is data = $Code {{ file: #[1; File] }}
+func bad (code: own Code): U32 =>
+  let held = {held}
+  let tree = code.file[0].tree
+  tree.a[0] := 9
+  return tree.a[0] + {"held.a[0]" if held.endswith("tree") else "held[0].tree.a[0]"}
+io run (n: U32): U32 => bad ($Code {{ file: #[$File {{ tree: $Tree {{ a: #[n] }} }}] }})
+""", "aliased_update")
+
     def test_wrapping_element_offsets(self):
         # Runtime bounds checks isolate ownership from the independent
         # strict index prover. Each executed write is in bounds.

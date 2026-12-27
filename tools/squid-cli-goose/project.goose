@@ -197,13 +197,19 @@ fn absolute(path: Text) -> u8[>..] {
     return str(buf[..len],"/",path);
 }
 
-fn command(cmd: Text, result: u8[>..]&, optional: bool = false) -> i32 {
-    let child = spawn_process(cmd,"",optional as i64);
+// A quiet command shows its error output only when it fails.
+fn command(cmd: Text, result: u8[>..]&, optional: bool = false, quiet: bool = false) -> i32 {
+    let child = spawn_process(cmd,"",(optional || quiet) as i64);
     if child == 0 {
         if optional { return 1; }
         return fail("Could not start external command");
     }
     let status = wait_process(child,1);
+    if quiet && !optional && status != 0 {
+        var errors: u8[>..] = [];
+        drain(child,errors,1);
+        write_stderr(errors);
+    }
     collect(child,result);
     return status as i32;
 }

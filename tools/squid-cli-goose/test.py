@@ -111,6 +111,25 @@ io main (n: U32): U32 =>
             self.assertEqual(wasm.read_bytes(), original)
 
     @requires_native
+    @unittest.skipUnless(shutil.which("clang"), "requires clang")
+    def test_native_compiler_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "quiet.sq"
+            src.write_text("io answer (x: I32): I32 => return x + 40\n")
+            clang = Path(tmp) / "clang"
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}",
+                   "XDG_CACHE_HOME": str(Path(tmp) / "cache")}
+            for status, stdout in ((0, "42\n"), (1, "")):
+                with self.subTest(status=status):
+                    end = f'exec "{shutil.which("clang")}" "$@"' if status == 0 else "exit 1"
+                    clang.write_text(f"#!/bin/sh\necho 'warning: odd machine' >&2\n{end}\n")
+                    clang.chmod(0o755)
+                    result = subprocess.run([CLI, "run", "--opt=peak", src, "answer", "2"], env=env,
+                                            text=True, capture_output=True, timeout=30)
+                    self.assertEqual((result.returncode, result.stdout), (status, stdout), result.stderr)
+                    self.assertEqual("odd machine" in result.stderr, status != 0, result.stderr)
+
+    @requires_native
     @unittest.skipUnless(shutil.which("wat2wasm"), "requires WABT")
     def test_native_trace_bounds(self):
         with tempfile.TemporaryDirectory() as tmp:

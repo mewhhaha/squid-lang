@@ -1,0 +1,77 @@
+// A constant that is the result of a call is computed once, at its first use.
+import * as test from "std/test"
+
+@[packed(U32)]
+type Flags is data = $Flags { first: Bool = false, second: Bool = false, third: Bool = false }
+
+type Size is data = $Size { width: U32, height: U32 }
+
+func from_bits (bits: U32): Flags =>
+  let bit = 1u32
+  return #for field in #fields Flags:
+    let is_set = bits & bit != 0
+    bit := self << 1
+    return is_set
+
+func divisor (a: U32) -> (b: U32): U32 =>
+  while b != 0:
+    let rest = a % b
+    a := b
+    b := rest
+  return a
+
+// Uses arrays on the way, which are gone afterwards.
+func sum_of_squares (count: U32): U32 =>
+  let squares: #[U32] = #[]
+  for i in 0 .. count:
+    squares := self.push (i * i)
+  let sum = 0u32
+  for square in squares:
+    sum := self + square
+  return sum
+
+func size_of (width: U32): Size =>
+  let height = divisor width 36
+  return $Size { width: width, height: height }
+
+const five: Flags = from_bits 5
+const common: U32 = divisor 48 36
+const total: U32 = sum_of_squares 10
+const size: Size = size_of common
+const nested: U32 = sum_of_squares size.height
+const share: F32 = share_of 3
+func share_of (n: U32): F32 => 1.5 * n.to_f32
+const least: I32 = least_of 7
+func least_of (n: I32): I32 =>
+  let least = 0
+  for i in 0 .. n.to_u32:
+    least := self - i.to_i32
+  return least
+
+// The first use is while the arrays of the caller grow.
+func grow (count: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0 .. count:
+    let part: #[U32] = #[i, i + 1]
+    if i == 3: part := self.push total
+    if i == 5: part := self.push nested
+    out := self.extend part
+  return out
+
+@[test.suite]
+test "constants from calls":
+  let count = 0u32
+  for i in 0 .. 5:
+    if five.first: count := self + 1
+    if five.second: count := self + 100
+    if five.third: count := self + common
+  use test.eq "count" 65u32 count
+  use test.eq "size" 24u32 (size.width + size.height)
+  use test.eq "share" 4.5 share
+  use test.eq "least" (0 - 21) least
+
+@[test.suite]
+test "first use within a loop that builds arrays":
+  let grown = grow 7
+  use test.eq "first" grown #[0, 1, 1, 2, 2, 3, 3, 4, 285, 4, 5, 5, 6, 506, 6, 7]
+  use test.eq "again" grown (grow 7)

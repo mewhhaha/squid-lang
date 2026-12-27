@@ -1,0 +1,54 @@
+//! Arrays in constants are made before the program runs, so that their first use can be in a function that stores
+//! something new in an older array.
+
+import * as test from "std/test"
+
+type Problem is data = $Problem { text: #[U32], start: U32 }
+type State is data = $State { problems: #[Problem], count: U32 }
+type Reader is data = $Reader { state: #[1; State] }
+
+func powers (): #[U32] =>
+  let out = #[]
+  let at = 1u32
+  while at < 100000:
+    out := self.push at
+    at := self * 10
+  return out
+
+const tens: #[U32] = powers ()
+
+@[noinline]
+func is_power (number: U32): Bool =>
+  for ten in tens:
+    if number == ten: return true
+  return false
+
+@[noinline]
+func report (r: own Reader) -> (text: own #[U32]) -> (start: U32): Reader =>
+  r.state[0].problems := self.push ($Problem { text: text, start: start })
+  return r
+
+@[noinline]
+func read (r: own Reader) -> (number: U32): Reader =>
+  let text = #[number + one | one <- 0u32 .. 4]
+  r := report self text number
+  if is_power number: r.state[0].count := self + 1
+  return r
+
+func new (): Reader =>
+  let problems: #[Problem] = #[]
+  return $Reader { state: #[$State { problems: problems, count: 0 }] }
+
+@[test.suite]
+test "what is stored stays when a constant is read for the first time":
+  let r = new ()
+  for number in #[1, 20, 300, 1000, 5]:
+    r := read self number
+  use test.eq "count" r.state[0].count 2
+  let sums = #[]
+  for problem in r.state[0].problems:
+    let sum = problem.start
+    for item in problem.text:
+      sum := self + item
+    sums := self.push sum
+  use test.eq "sums" sums #[11, 106, 1506, 5006, 31]

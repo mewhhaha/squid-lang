@@ -408,6 +408,8 @@ struct Fn {
     response_allocation: u32 = 0,
     // Scoped to an append loop. A proven reservation needs no limit
     // local. Open-ended streams refill through runtime.push instead.
+    // The last loop that starts with an array that was just made, and is empty.
+    fresh_loop: u64 = 0,
     append_slot: u32 = 0xffffffff,
     append_generation: u32 = 0xffffffff,
     append_entry: u32 = 0,
@@ -631,6 +633,9 @@ struct Fn {
     self_tco_inputs: Vals = Vals {},
     tail_call_node: u32 = 0,
     direct_returns: bool = false,
+    // Where the body of the function records its marks. The statements before it open no storage, so what they
+    // return leaves the function at once.
+    lead: Lead = Lead {},
     assoc_tco_local: u32 = 0xffffffff,
     assoc_tco_opcode: u8 = 0,
     assoc_tco_ty: Ty = 0,
@@ -3121,6 +3126,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             // Like a block, a suite ends when its previous statement
             // diverges. A never-returning initializer binds no value.
             while at < children.len && last.ty != wasmty::never {
+                if f.lead.body == id { leadStatement(g, f, m, id, at, NO_LEAD_BLOCK); }
                 if at >= guarded_until { guarded_until = at + guardAccessRun(g, f, m, children[at..]); }
                 let bval, bcount, berr = tryEmitBatchPush(g, f, children, at);
                 if berr != Error.none { f.skip_fill_len = saved_skip; return bval, berr; }
@@ -4591,6 +4597,15 @@ recursive fn referenceInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     return bindingValue(g, f, target, ty, unused, id);
 }
+// Whether a constant of this type fits into the two globals of a pool instance as it is.
+fn isKeptConstant(g: Generator&, ty: Ty) -> bool, Error {
+    let words, error = g.types.layout(ty);
+    if error != Error.none { return false, error; }
+    if words.len == 0 || words.len > 2 { return false, Error.none; }
+    for word in words { if word != VT_i32 { return false, Error.none; } }
+    let holds, error = g.contentsHoldMemory(ty);
+    return !holds, error;
+}
 // The value of named binding `target` at concrete type `ty`.
 recursive fn bindingValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, unused: bool, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
@@ -4661,6 +4676,12 @@ recursive fn bindingValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, unu
                     g.recordInlined(target.unit, target.binding);
                     return inlined, Error.none;
                 }
+            }
+            // The result of a call is kept, as all reads give the same.
+            if rn.tag == core::Tag.apply || rn.tag == core::Tag.call {
+                let is_kept, kerr = isKeptConstant(g, ty);
+                if kerr != Error.none { return neverVal(), kerr; }
+                if is_kept { return pool(g, f, target, ty, id); }
             }
         }
         // A constant: its instance computes the value.
@@ -4825,6 +4846,21 @@ fn allocate(g: Generator&, f: Fn&, bytes: u32) -> u32 {
     opIndex(g, OP_local_set, address);
     return address;
 }
+// The statements at the start of a function, as long as they open no storage. What they return leaves the function at
+// once, and the marks are recorded after them.
+struct Lead {
+    // Whether the function has such a start, and the block whose statements are looked at now.
+    is_on: bool = false,
+    body: u32 = 0,
+    // An `if` whose value the function returns.
+    choice: u32 = 0,
+    // Where the marks go in the code.
+    at: i64 = 0,
+    // The local that keeps the lowest escaped slot of the caller.
+    saved_esc: u32 = 0,
+}
+// Stands for statements that no search finds.
+const NO_LEAD_BLOCK: u32 = 0xffffffff;
 fn noteAllocation(f: Fn&) {
     f.allocates = true;
     f.allocations += 1;

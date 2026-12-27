@@ -1,0 +1,98 @@
+//! Arms that ask for many constructors at once.
+
+import * as test from "std/test"
+
+type Kind is data =
+  | $K0 | $K1 | $K2 | $K3 | $K4 | $K5 | $K6 | $K7 | $K8 | $K9
+  | $K10 | $K11 | $K12 | $K13 | $K14 | $K15 | $K16 | $K17 | $K18 | $K19
+  | $K20 | $K21 | $K22 | $K23 | $K24 | $K25 | $K26 | $K27 | $K28 | $K29
+  | $K30 | $K31 | $K32 | $K33 | $K34 | $K35 | $K36 | $K37 | $K38 | $K39
+  | $K40 | $K41 | $K42 | $K43 | $K44 | $K45 | $K46 | $K47 | $K48 | $K49
+  | $K50 | $K51 | $K52 | $K53 | $K54 | $K55 | $K56 | $K57 | $K58 | $K59
+  | $K60 | $K61 | $K62 | $K63 | $K64 | $K65 | $K66 | $K67 | $K68 | $K69
+  | $K70 | $K71 | $K72 | $K73 | $K74 | $K75 | $K76 | $K77 | $K78 | $K79
+  | $K80 U32 | $K81 { name: U32, more: #[U32] } | $K82 | $K83
+
+func all (): #[Kind] => #[
+  $K0, $K1, $K2, $K3, $K4, $K5, $K6, $K7, $K8, $K9,
+  $K10, $K11, $K12, $K13, $K14, $K15, $K16, $K17, $K18, $K19,
+  $K20, $K21, $K22, $K23, $K24, $K25, $K26, $K27, $K28, $K29,
+  $K30, $K31, $K32, $K33, $K34, $K35, $K36, $K37, $K38, $K39,
+  $K40, $K41, $K42, $K43, $K44, $K45, $K46, $K47, $K48, $K49,
+  $K50, $K51, $K52, $K53, $K54, $K55, $K56, $K57, $K58, $K59,
+  $K60, $K61, $K62, $K63, $K64, $K65, $K66, $K67, $K68, $K69,
+  $K70, $K71, $K72, $K73, $K74, $K75, $K76, $K77, $K78, $K79,
+  $K80 7, $K81 { name: 8, more: #[9] }, $K82, $K83]
+
+/// Two groups that are more than 64 apart, over several arms.
+func is_far (kind: Kind): Bool => return
+  case kind of
+    $K3 | $K5 | $K9 => true
+    $K40 => true
+    $K71 | $K80 _ | $K81 _ | $K83 => true
+    _ => false
+
+/// All of them are next to each other.
+func is_near (kind: Kind): Bool => return
+  case kind of
+    $K61 | $K62 | $K63 | $K64 | $K65 => true
+    _ => false
+
+/// Up to the last bit of a word.
+func is_wide (kind: Kind): Bool => return
+  case kind of
+    $K0 | $K31 | $K32 | $K63 => true
+    _ => false
+
+func is_late (kind: Kind): Bool => return
+  case kind of
+    $K10 | $K41 | $K73 | $K12 => true
+    _ => false
+
+/// Sets among other arms. The first arm that fits counts.
+func number_of (kind: Kind) -> (is_odd: Bool): U32 =>
+  let seen = 0u32
+  case kind of
+    $K81 { name, more } => seen := name + more.length
+    $K1 | $K2 | $K70 | $K80 _ if is_odd => seen := 100
+    $K2 | $K70 | $K80 _ | $K82 => seen := 200
+    $K80 value => seen := value
+    $K4 | $K5 | $K6 => seen := 300
+    $K7 | $K77 | $K78 => seen := 300
+    _ => ()
+  return seen
+
+func places (test: Kind -> Bool): #[U32] =>
+  let found: #[U32] = #[]
+  let kinds = all ()
+  for i in 0 .. kinds.length:
+    if test kinds[i]: found := self.push i
+  return found
+
+@[test.suite]
+test "constructors that are far apart":
+  use test.eq "far" #[3, 5, 9, 40, 71, 80, 81, 83] (places is_far)
+
+@[test.suite]
+test "constructors next to each other":
+  use test.eq "near" #[61, 62, 63, 64, 65] (places is_near)
+
+@[test.suite]
+test "the first and the last bit":
+  use test.eq "wide" #[0, 31, 32, 63] (places is_wide)
+  use test.eq "late" #[10, 12, 41, 73] (places is_late)
+
+@[test.suite]
+test "sets among other arms":
+  let kinds = all ()
+  let plain = #[number_of kind false | kind <- kinds]
+  let odd = #[number_of kind true | kind <- kinds]
+  for i in 0 .. plain.length:
+    let wanted = (
+      if i == 81 then 9
+      else if i == 2 or i == 70 or i == 80 or i == 82 then 200
+      else if i >= 4 and i <= 7 or i == 77 or i == 78 then 300
+      else 0)
+    use test.eq "plain" wanted (plain.get i |> Maybe.unwrap_or 1)
+    let other = if i == 1 or i == 2 or i == 70 or i == 80 then 100 else wanted
+    use test.eq "odd" other (odd.get i |> Maybe.unwrap_or 1)
