@@ -33,18 +33,6 @@ void main() {
     light = vec4(glow*(3.6+shape.z*3.1)*heat*heat,alpha);
     return;
   }
-  if (puff.x > 7.5 && puff.x < 8.5) {
-    // Same leaf atlas as the litter. Cover sub-pixel silhouettes
-    // smoothly when the leaf turns over or sails into the distance.
-    vec2 st = mix(vec2(0.703,0.774),vec2(0.938,0.390),spot*0.5+0.5);
-    vec4 leaf = texture(materials,vec3(st,12.0));
-    vec3 tint = mix(vec3(0.88,0.18,0.052),vec3(2.35,0.91,0.22),shape.z);
-    vec3 albedo = leaf.rgb * leaf.rgb * tint;
-    float edge = smoothstep(0.065,0.72,leaf.a);
-    vec3 radiance = sky * (0.50+0.39*shape.x) + SUN * shape.y * (0.26+0.57*max(0.0,mu));
-    light = vec4(albedo*(radiance+lighting*1.35),edge*puff.y*visible);
-    return;
-  }
   if (puff.x > 2.5 && puff.x < 5.5) {
     // Individual facets are subpixel here. Integrate their area instead.
     float broken = 0.13*(shape.z-0.5);

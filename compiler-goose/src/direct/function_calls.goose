@@ -3784,24 +3784,32 @@ recursive fn matchCoreEffectRows(g: Generator&, tm: const Module&, pat: u32, sit
     }
 }
 
+// A stream parameter can introduce a local forwarding closure before
+// the returned lambda. Share this shape with the parameter read scan.
+fn closureFactoryResult(tm: const Module&, outer: u32) -> u32, u32 {
+    let suite = tm.node(outer);
+    if (suite.tag == core::Tag.block_ || suite.tag == core::Tag.suite) && suite.b == 2 {
+        let children = tm.children(outer);
+        let local = tm.node(children[0]);
+        if local.tag != core::Tag.bind || local.c != 0 || tm.node(local.b).tag != core::Tag.closure { return 0, 0; }
+        return forwardingRoot(tm, children[1]), children[0];
+    }
+    return outer, 0;
+}
+
 // A single returned lambda, optionally passed to a partial adapter,
 // constructs closures without running either body. Their capture facts
 // dominate the caller after inlining. A saturated adapter could run effects
 // or choose a result.
 fn returnedClosureRoot(g: Generator&, tm: const Module&, body: const core::Body&, direct: Vals) -> u32 {
     let outer = forwardingRoot(tm, body.root);
-    let suite = tm.node(outer);
-    var root = outer;
+    let root, setup = closureFactoryResult(tm, outer);
+    if root == 0 { return 0; }
     var bound: u32 = 0;
-    // A local closure followed by a single returned closure has the
-    // same dominance guarantee. Keep both environments in the caller.
-    if (suite.tag == core::Tag.block_ || suite.tag == core::Tag.suite) && suite.b == 2 {
-        let children = tm.children(outer);
-        let local = tm.node(children[0]);
-        if local.tag != core::Tag.bind || local.c != 0 || tm.node(local.b).tag != core::Tag.closure { return 0; }
+    if setup != 0 {
+        let local = tm.node(setup);
         if !plainFactoryCaptures(g, tm, tm.bodyParameters(body), direct, local.b, []) { return 0; }
         bound = local.a;
-        root = forwardingRoot(tm, children[1]);
     }
     if bound != 0 && localRef(tm, root) == bound { return outer; }
     let n = tm.node(root);
@@ -4257,8 +4265,9 @@ recursive fn ownerReturn(g: Generator&, m: const Module&, params: const core::Pa
         call => {
             if returnsEarlyOrRegion(m, id, false, budget) { return owner_unknown; }
             let call = m.call(id);
+            if call.target.binding == 0 { return owner_unknown; }
             let target = g.resolve(m, call.target);
-            if !g.hasUnit(target.unit) { return owner_unknown; }
+            if !g.hasUnit(target.unit) || target.binding == 0 { return owner_unknown; }
             let tm .= g.units[target.unit - 1];
             let body .= tm.body(target.binding);
             if !body || !body.is_function || body.runtime || body.exported { return owner_unknown; }
@@ -4285,8 +4294,172 @@ fn summarizeOwnerReturn(g: Generator&, target: BindingRef, arity: i64) -> i64 {
     if which != owner_unknown { g.recordInlined(target.unit, target.binding); }
     return which;
 }
+// A bit names the start word of a fresh owner in an unboxed product,
+// or the array ordinal in a boxed product. For a selected
+// constructor, other constructors contribute no incoming path.
+recursive fn freshResultWords(g: Generator&, m: const Module&, params: const core::Parameter[:],
+    id: u32, ty: Ty, selected: u32, seen: bool&, scope: u32, budget: i64&, depth: i64) -> u32 {
+    if id == 0 || depth > 16 || budget <= 0 { return 0; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        return_ => {
+            if n.c != 0 { return 0; }
+            return freshResultWords(g, m, params, n.a, ty, selected, seen, scope, budget, depth + 1);
+        },
+        block_, suite => {
+            if n.tag == core::Tag.block_ && n.c != 0 { return 0; }
+            let ch = m.children(id);
+            if ch.len == 0 { return 0; }
+            for i in 0..(ch.len - 1) {
+                let b = m.node(ch[i]);
+                if b.tag != core::Tag.bind || b.c >= 2 || returnsEarlyOrRegion(m, b.b, false, budget) { return 0; }
+            }
+            return freshResultWords(g, m, params, ch[ch.len - 1], ty, selected, seen, id, budget, depth + 1);
+        },
+        if_value, if_stmt => {
+            if n.c == 0 || returnsEarlyOrRegion(m, n.a, false, budget) { return 0; }
+            let yes = freshResultWords(g, m, params, n.b, ty, selected, seen, scope, budget, depth + 1);
+            if yes == 0 { return 0; }
+            return yes & freshResultWords(g, m, params, n.c, ty, selected, seen, scope, budget, depth + 1);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) { if returnsEarlyOrRegion(m, inp, false, budget) { return 0; } }
+            var bits: u32 = 0xffffffff;
+            for arm in m.matchArms(id) {
+                if arm.guard_ != 0 { return 0; }
+                bits = bits & freshResultWords(g, m, params, arm.body, ty, selected, seen, scope, budget, depth + 1);
+                if bits == 0 { return 0; }
+            }
+            return bits;
+        },
+        reference => {
+            let b = localRef(m, id);
+            if b == 0 || scope == 0 || squid_check_storage_types::isShared(m.types, m.typeOf(id)) { return 0; }
+            for child in m.children(scope) {
+                let def = m.node(child);
+                if def.tag == core::Tag.bind && def.a == b && def.c < 2 {
+                    return freshResultWords(g, m, params, def.b, ty, selected, seen, scope, budget, depth + 1);
+                }
+            }
+            return 0;
+        },
+        _ => {},
+    }
+    if returnsEarlyOrRegion(m, id, false, budget) || squid_check_storage_types::isShared(m.types, m.typeOf(id)) { return 0; }
+    if selected != 0xffffffff {
+        if n.tag != core::Tag.construct { return 0; }
+        if m.constructor(n.a).tag != selected { return 0xffffffff; }
+        seen = true;
+        return freshResultWords(g, m, params, n.b, ty, 0xffffffff, seen, scope, budget, depth + 1);
+    }
+    let shape = g.types.node(ty);
+    if shape.tag == wasmty::Tag.array && !g.types.arrayFrozen(ty) {
+        if ownerReturn(g, m, params, id, budget, depth) == owner_fresh { return 1; }
+        return 0;
+    }
+    if shape.tag == wasmty::Tag.nominal && n.tag == core::Tag.construct {
+        let cases, err = g.types.variants(ty);
+        if err != Error.none || cases.len != 1 || g.types.variant_tags[cases.tags] != m.constructor(n.a).tag { return 0; }
+        return freshResultWords(g, m, params, n.b, g.types.variant_payloads[cases.payloads], 0xffffffff, seen, scope, budget, depth + 1);
+    }
+    if (shape.tag != wasmty::Tag.record && shape.tag != wasmty::Tag.tuple) ||
+        (n.tag != core::Tag.record && n.tag != core::Tag.product) { return 0; }
+    let ch = m.children(id);
+    let source = m.types.node(m.typeOf(id));
+    let boxed, err = g.types.boxed(ty);
+    if err != Error.none || ch.len != shape.b { return 0; }
+    var off: u32 = 0;
+    var result: u32 = 0;
+    for child, i in ch {
+        var pos = i;
+        var field_ty: Ty = 0;
+        if shape.tag == wasmty::Tag.record {
+            if source.tag != types::Tag.record { return 0; }
+            if n.tag == core::Tag.record { pos = m.recordDestinations(id)[i]; }
+            let field = m.types.recordField(source, pos);
+            if squid_check_storage_types::isShared(m.types, field.ty) { continue; }
+            let name, ok = g.types.fieldNameOf(m, field.name, false);
+            if !ok { return 0; }
+            pos = g.types.findField(ty, name);
+            if pos < 0 { return 0; }
+            field_ty = g.types.recordField(ty, pos).ty;
+            if !boxed {
+                let word, _, werr = g.types.recordFieldWordSlice(ty, pos);
+                if werr != Error.none { return 0; }
+                off = word;
+            }
+        } else {
+            if n.tag != core::Tag.product { return 0; }
+            field_ty = g.types.words[shape.a + i];
+        }
+        let layout, lerr = g.types.layout(field_ty);
+        if lerr != Error.none { return 0; }
+        if boxed {
+            if tagOf(g, field_ty) != wasmty::Tag.array { continue; }
+            off = 0;
+            for j in 0..pos {
+                let prior = if shape.tag == wasmty::Tag.record { g.types.recordField(ty, j).ty } else { g.types.words[shape.a + j] };
+                if tagOf(g, prior) == wasmty::Tag.array { off += 1; }
+            }
+        }
+        if off < 32 && layout.len >= 2 {
+            let bits = freshResultWords(g, m, params, child, field_ty, 0xffffffff, seen, scope, budget, depth + 1);
+            result |= bits << off;
+        }
+        off += layout.len as u32;
+    }
+    return result;
+}
+fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, result: Val, selected: u32 = 0xffffffff) {
+    if !g.hasUnit(target.unit) || target.binding == 0 || f.exported || f.evidence_context != 0 { return; }
+    let holds, herr = g.holdsMemory(result.ty);
+    if herr != Error.none || !holds || mayFork(g, f) { return; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.runtime || body.exported || body.lent_result != core::not_borrowed { return; }
+    let params = tm.bodyParameters(body);
+    if params.len != arity || !coreCallTypeIsPure(tm, body.scheme.root, arity) { return; }
+    var budget: i64 = 512;
+    var seen = selected == 0xffffffff;
+    let bits = freshResultWords(g, tm, params, body.root, result.ty, selected, seen, 0, budget, 0);
+    if bits == 0 || !seen { return; }
+    g.recordInlined(target.unit, target.binding);
+    let _ = writableWords(g, f, result, true, bits);
+}
+fn applyMatchedReturn(g: Generator&, f: Fn&, id: u32, pat: u32, payload: Val) {
+    let m .= g.units[f.unit - 1];
+    if id == 0 || payload.len == 0 { return; }
+    let node = m.node(id);
+    var input: u32 = 0;
+    if node.tag == core::Tag.pattern_bind && node.a == pat {
+        input = node.b;
+    } else if node.tag == core::Tag.match_ && m.matchInputs(id).len == 1 {
+        // Only a top-level test is evidence for the returned variant.
+        for arm in m.matchArms(id) {
+            let rows = m.armRows(arm);
+            if rows.len != 1 { continue; }
+            let pats = m.rowPatterns(rows[0]);
+            if pats.len == 1 && pats[0] == pat { input = m.matchInputs(id)[0]; break; }
+        }
+    }
+    applyReturnedPayload(g, f, input, pat, payload);
+}
+fn applyReturnedPayload(g: Generator&, f: Fn&, input: u32, pat: u32, payload: Val) {
+    let m .= g.units[f.unit - 1];
+    if input == 0 || m.node(input).tag != core::Tag.call || squid_check_storage_types::isShared(m.types, m.typeOf(input)) { return; }
+    let ci = m.call(input);
+    if ci.target.binding == 0 { return; }
+    let target = g.resolve(m, ci.target);
+    applyAggregateReturn(g, f, target, ci.arguments.len, payload, m.constructor(m.pattern(pat).a).tag);
+}
 fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, result: Val) {
-    if result.len != 2 || tagOf(g, result.ty) != wasmty::Tag.array || g.types.arrayFrozen(result.ty) ||
+    let tag = tagOf(g, result.ty);
+    if tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal {
+        applyAggregateReturn(g, f, target, direct.len as i64, result);
+        return;
+    }
+    if result.len != 2 || tag != wasmty::Tag.array || g.types.arrayFrozen(result.ty) ||
         f.exported || mayFork(g, f) || f.evidence_context != 0 { return; }
     let which = summarizeOwnerReturn(g, target, direct.len as i64);
     if which == owner_unknown { return; }
@@ -6315,7 +6488,8 @@ recursive fn returnsEarlyOrRegion(m: const Module&, id: u32, tail: bool, left: i
             for selector in m.updateSelectors(id) {
                 if selector.kind == core::UpdateKind.index && returnsEarlyOrRegion(m, selector.index, false, left) { return true; }
             }
-            return returnsEarlyOrRegion(m, m.updateInfo(id).value, false, left);
+            let info = m.updateInfo(id);
+            return returnsEarlyOrRegion(m, info.root, false, left) || returnsEarlyOrRegion(m, info.value, false, left);
         },
         _ => { return true; },
     }

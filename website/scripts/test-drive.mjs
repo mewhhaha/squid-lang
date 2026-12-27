@@ -831,6 +831,69 @@ function checkSideGlass(car, points, indices) {
   windowFrames.delete(car);
 }
 
+// Sample the original door surface at the pull and through the
+// cylinder. At the return into the recess every triangle should
+// still face outward. A projecting lock must clear that surface.
+function checkDoorPress(car, points, raw, indices) {
+  if (car !== 0 && car !== 4) return;
+  const [height, along, depth] = (car === 0 ? [730.5, -434, 15] : [720.9, -360, 22]).map(
+    (mm) => mm / 1000,
+  );
+  for (const sign of [-1, 1]) {
+    const faces = [],
+      slot = [];
+    for (let i = 0; i < points.length; i += 8) {
+      if (
+        points[i] * sign > 0.7 &&
+        raw[i + 6] === 0xff090707 &&
+        Math.abs(points[i + 2] - along) < 0.14
+      )
+        slot.push(i);
+    }
+    assert(slot.length > 0);
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i] * 8;
+      if (
+        ((raw[a + 7] >>> 16) & 255) !== 3 ||
+        points[a + 5] > -0.4 ||
+        points[a] * sign < 0.7 ||
+        Math.abs(points[a + 2] - along) > 0.21 ||
+        Math.abs(points[a + 1] - height) > 0.16
+      )
+        continue;
+      const b = indices[i + 1] * 8,
+        c = indices[i + 2] * 8;
+      const by = points[b + 1] - points[a + 1],
+        bz = points[b + 2] - points[a + 2],
+        cy = points[c + 1] - points[a + 1],
+        cz = points[c + 2] - points[a + 2];
+      const area = by * cz - bz * cy;
+      assert(sign * area > 0, "folded door skin");
+      faces.push((y, z) => {
+        const u = ((y - points[a + 1]) * cz - (z - points[a + 2]) * cy) / area;
+        const v = ((z - points[a + 2]) * by - (y - points[a + 1]) * bz) / area;
+        if (u < -1e-6 || v < -1e-6 || u + v > 1.000001) return -Infinity;
+        return sign * ((1 - u - v) * points[a] + u * points[b] + v * points[c]);
+      });
+    }
+    const skin = (y, z) => {
+      const x = Math.max(...faces.map((face) => face(y, z)));
+      assert(Number.isFinite(x), "open seam around the handle");
+      return x;
+    };
+    for (let j = -5; j <= 5; j++) {
+      const dz = j * 0.01;
+      const lip = skin(height + 0.001, along + Math.sign(j || 1) * 0.103);
+      const base = skin(height + 0.001, along + dz);
+      assert(Math.abs(lip - base - depth) < 0.001, "finger clearance");
+    }
+    for (const k of slot) {
+      const gap = points[k] * sign - skin(points[k + 1], points[k + 2]);
+      assert(gap > 0.003 && gap < 0.008, "door lock above paint");
+    }
+  }
+}
+
 // The rear lamps are line sources in plate coordinates. Decode their
 // positions as the material does, then locate the two physical lenses.
 function checkPlates(points, words, distant) {
@@ -1022,6 +1085,33 @@ for (let batch = 0; batch < 64; batch++) {
           }
           if (die < 25 && die !== 3 && die !== 7) assert(press > 12000);
           if (die === 31) assert.equal(press, 0);
+        }
+        // The blue and alpha channels contain ten race numerals,
+        // the APEX RALLY title and the ridge. Each must have room
+        // to filter along a slanted door without picking up a neighbour.
+        for (let tile = 0; tile < 12; tile++) {
+          const left = tile === 11 ? 480 : (tile % 8) * 96;
+          const across = tile < 10 ? 96 : 288;
+          const top = tile < 8 ? 0 : 144;
+          let printed = 0,
+            rim = 0;
+          for (let y = 0; y < 144; y++) {
+            for (let x = 0; x < across; x++) {
+              const pixel = words[i + 5 + (top + y) * width + left + x];
+              const d = (pixel >>> 16) & 255,
+                ink = pixel >>> 24;
+              if (x < 3 || y < 3 || x >= across - 3 || y >= 141) assert.equal(ink, 0);
+              if (d < 111) assert.equal(ink, 0);
+              if (d > 144) assert.equal(ink, 255);
+              if (ink === 255) printed++;
+              if (ink && ink < 255) rim++;
+              if (tile === 9) {
+                const six = words[i + 5 + (143 - y) * width + 6 * 96 + 95 - x];
+                assert.equal(pixel >>> 16, six >>> 16);
+              }
+            }
+          }
+          assert(printed > 4000 && rim > 60);
         }
       }
       if (words[i] === 21) {
@@ -1504,6 +1594,7 @@ for (let batch = 0; batch < 64; batch++) {
           for (let k = 0; k < 4; k++)
             assert(Math.abs(1000 * radii[k] - widths[car][k]) < 1.1, "lamp size " + car + "/" + k);
           checkRainContacts(car, points, indices);
+          checkDoorPress(car, points, raw, indices);
           windowFrames.set(car, {
             ...frameEdges(points, indices),
             seals: upperSeals(points, indices, car),
@@ -1932,8 +2023,28 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           assert.equal(parcel.length % 12, 0);
           assert(parcel.length <= 1856 * 12 && parcel.every(Number.isFinite));
           for (let j = 0; j < parcel.length; j += 12) {
+            assert.notEqual(parcel[j + 4], 8);
             debris.add(parcel[j + 4]);
             assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
+          }
+        }
+        if (reply[i] === 31) {
+          assert.equal(parcel.length % 24, 0);
+          assert(parcel.length <= 160 * 24 && parcel.every(Number.isFinite));
+          if (parcel.length > 0) debris.add(8);
+          for (let j = 0; j < parcel.length; j += 12) {
+            // The fold across the blade and the midrib form a frame
+            // both now and at the start of the shutter interval.
+            const dot = (a, b) =>
+              parcel[j + a] * parcel[j + b] +
+              parcel[j + a + 1] * parcel[j + b + 1] +
+              parcel[j + a + 2] * parcel[j + b + 2];
+            assert(Math.abs(dot(4, 8)) < 0.0005);
+            assert(Math.abs(dot(4, 4) - 1) < 0.0005);
+            assert(Math.abs(dot(8, 8) - 1) < 0.0005);
+            assert(parcel[j + 3] > 0.03 && parcel[j + 3] < 0.08);
+            assert(parcel[j + 11] >= 0 && parcel[j + 11] <= 1);
+            if (j % 24 === 0) assert.equal(parcel[j + 3], parcel[j + 15]);
           }
         }
         if (reply[i] === 23) {
@@ -2834,7 +2945,7 @@ assert.equal(coast.economyLights, "G------");
 assert(furrows > 0 && spraySheets > 0);
 
 let lastExposure;
-function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 / 30) {
+function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 / 30, clutch = 0) {
   let report;
   game.step(
     new Float32Array([
@@ -2854,12 +2965,21 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       thumb,
       1,
       pressed >>> 24,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      clutch,
     ]),
     (words) => {
       const f = new Float32Array(words.buffer, words.byteOffset, words.length);
       const boards = [];
       let cues, poses, bulbs, material, duel, descent;
-      let titles = "";
+      let titles = "",
+        trip = "";
       for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
         const part = f.subarray(i + 2, i + 2 + words[i + 1]);
         if (words[i] === 4) {
@@ -2877,6 +2997,16 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
               titles += String.fromCharCode(32 + part[j + 4] * 8 + part[j + 5] * 64);
           }
         }
+        if (words[i] === 10) {
+          // The co-driver's half of the two-display atlas should
+          // identify the drill and the credit the driver can bank.
+          for (let j = 0; j < part.length; j += 16) {
+            if (part[j] > 512 && part[j + 12] === 0)
+              trip += String.fromCharCode(
+                32 + Math.round(part[j + 4] * 16) + Math.round(part[j + 5] * 6) * 16,
+              );
+          }
+        }
         if (words[i] === 11) bulbs = part;
         if (words[i] === 12) cues = part;
         if (words[i] === 14) material = part;
@@ -2892,7 +3022,13 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       assert.equal(material.length, CONDITION_WORDS);
       assert.deepEqual(boards, lesson ? [578 + lesson] : descent && cues[13] !== 0 ? [582] : []);
       assert.equal(bulbs[2], poses[11]);
-      if (lesson) assert.equal(cues[30], 1);
+      if (lesson) {
+        assert.equal(cues[30], 1);
+        if (f[28]) {
+          assert(trip.includes(["", "SWEEPER", "SWITCHBACK", "HAIRPIN"][lesson]), trip);
+          assert(trip.includes("GASBRKH/BCL") && /BANKED|PENDING/.test(trip), trip);
+        }
+      }
       if (duel) {
         assert(!lesson);
         assert.equal(duel.length, 3);
@@ -2935,6 +3071,9 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       report = {
         panel: cues[13],
         tyres: titles.includes("TYRESCKPABRAKECSLIPFL"),
+        pedals: titles.includes("THROTTLEBRAKEHANDBRAKECLUTCH"),
+        clutch: material[SHOES],
+        rpm: f[30],
         cup: cues[30],
         car: cues[10],
         duel,
@@ -3032,6 +3171,19 @@ function checkSchool() {
   let first = schoolFrame(4, 64);
   assert.equal(first.panel, 1);
   assert.equal(schoolFrame(4, 128).gone, first.gone);
+  // Dip the clutch on the move and hold the accelerator. Check
+  // free revs, the intermediate pedal position and release travel.
+  for (let i = 0; i < 7; i++) {
+    const open = schoolFrame(4, i ? 0 : 128, 0, 0, 0, 1 / 30, 1.2);
+    assert.equal(open.clutch, 1);
+    if (i === 6) assert(open.rpm > first.rpm + 500);
+  }
+  for (let i = 0; i < 3; i++) {
+    const half = schoolFrame(4, 0, 0, 0, 0, 1 / 30, 0.5);
+    if (i === 2) assert.equal(half.clutch, 0.5);
+  }
+  assert(schoolFrame(4).clutch > 0);
+  assert.equal(schoolFrame(4).clutch, 0);
   // Slide across the gap without releasing the other thumb. Check the
   // neutral zone and both limits at the same rolling start.
   let previous = -1;
@@ -3067,10 +3219,12 @@ function checkSchool() {
   assert.equal(replay.panel, 4);
   assert.equal(replay.gone, first.gone);
   assert(!replay.tyres);
+  assert(replay.pedals);
   for (let i = 1; i < steps; i++) {
     // T and the right stick should only change the display on a replay.
     const toggle = i === 1 || i === 7;
-    replay = schoolFrame(0, (i <= 7 ? 32 : 0) | (toggle ? assists : 0));
+    // A live pedal must not take over a recorded attempt.
+    replay = schoolFrame(0, (i <= 7 ? 32 : 0) | (toggle ? assists : 0), 0, 0, 0, 1 / 30, 1);
     assert.equal(replay.tyres, i < 7);
     assert.equal(replay.assisted, result.assisted);
     if (i >= 4 && i <= 6) assert.equal(replay.camera, -1);

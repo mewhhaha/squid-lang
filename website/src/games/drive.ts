@@ -84,6 +84,8 @@ import sheetFragment from "./drive/shaders/sheet.frag?raw";
 import sheetVertex from "./drive/shaders/sheet.vert?raw";
 import puffFragment from "./drive/shaders/puff.frag?raw";
 import puffVertex from "./drive/shaders/puff.vert?raw";
+import fallenVertex from "./drive/shaders/fallen.vert?raw";
+import fallenFragment from "./drive/shaders/fallen.frag?raw";
 import gravelVertex from "./drive/shaders/gravel.vert?raw";
 import gravelFragment from "./drive/shaders/gravel.frag?raw";
 import pressureVertex from "./drive/shaders/pressure.vert?raw";
@@ -152,6 +154,7 @@ const SCUTTLE = 25;
 const SPLIT = 26;
 const DESCENT = 29;
 const REFERENCE = 30;
+const LEAVES = 31;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -174,6 +177,15 @@ const STONE = new Uint8Array([
   0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
   3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
 ]);
+// Fold each side of a leaf separately. Adjacent patches share the
+// vertices down the midrib, so the two halves always stay together.
+const BLADE = new Uint8Array(4 * 6 * 6);
+for (let row = 0; row < 6; row++) {
+  for (let col = 0; col < 4; col++) {
+    const i = row * 5 + col;
+    BLADE.set([i, i + 1, i + 5, i + 5, i + 1, i + 6], 6 * (4 * row + col));
+  }
+}
 const NONE = 0xffffffff;
 const SEEN = 1;
 const SHADOW = [2, 4, 8];
@@ -251,6 +263,7 @@ const ASSISTS = 2097152;
 const CLASS = 4194304;
 const SCHOOL = 8388608;
 const EVENT = 16777216;
+const CLUTCH = 33554432;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -282,6 +295,9 @@ const KEYS: Record<string, number> = {
   KeyB: CLASS,
   KeyF: SCHOOL,
   KeyX: EVENT,
+  ShiftLeft: CLUTCH,
+  ShiftRight: CLUTCH,
+  KeyZ: CLUTCH,
 };
 
 // --- Four by four matrices, column after column ---
@@ -604,6 +620,7 @@ class Painter {
     for (const [name, strides] of [
       ["puffs", 1],
       ["gravel", 1],
+      ["fallen", 1],
       ["drops", 1],
       ["film", 1],
       ["impacts", 1],
@@ -621,14 +638,15 @@ class Painter {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       let pieces = name === "puffs" || name === "gravel" ? 3 : 2;
       if (name === "flat" || name === "instruments" || name === "sheets") pieces = 4;
+      if (name === "fallen") pieces = 6;
       for (let i = 0; i < pieces; i++) {
         gl.enableVertexAttribArray(i);
         gl.vertexAttribPointer(i, 4, gl.FLOAT, false, pieces * 16, i * 16);
         gl.vertexAttribDivisor(i, strides);
       }
-      if (name === "gravel") {
+      if (name === "gravel" || name === "fallen") {
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, STONE, gl.STATIC_DRAW);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, name === "gravel" ? STONE : BLADE, gl.STATIC_DRAW);
       }
       this.#loose.set(name, { array, buffer, count: 0 });
     }
@@ -1072,6 +1090,7 @@ class Painter {
       | "ridges"
       | "puffs"
       | "gravel"
+      | "fallen"
       | "skids"
       | "flat"
       | "instruments",
@@ -1080,7 +1099,8 @@ class Painter {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
     if (!kept) return;
-    kept.count = words.length / (name === "puffs" || name === "gravel" ? 12 : 8);
+    kept.count =
+      words.length / (name === "fallen" ? 24 : name === "puffs" || name === "gravel" ? 12 : 8);
     if (name === "flat" || name === "instruments" || name === "sheets") kept.count /= 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
@@ -1336,6 +1356,7 @@ class Painter {
         () => [0, 2, 4, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
         () => this.#program("gravel", gravelVertex, gravelFragment),
+        () => this.#program("fallen", fallenVertex, fallenFragment),
         () => this.#program("fall", fall, fallFragment),
         () => !this.#weak && this.#program("rebound", rebound, fallFragment, "REBOUND"),
         () => this.#program("beams", beamVertex, beamFragment),
@@ -1810,8 +1831,14 @@ class Painter {
     if (!kept?.count) return;
     gl.useProgram(program.program);
     gl.bindVertexArray(kept.array);
-    if (name === "gravel")
-      gl.drawElementsInstanced(shape, STONE.length, gl.UNSIGNED_BYTE, 0, kept.count);
+    if (name === "gravel" || name === "fallen")
+      gl.drawElementsInstanced(
+        shape,
+        name === "gravel" ? STONE.length : BLADE.length,
+        gl.UNSIGNED_BYTE,
+        0,
+        kept.count,
+      );
     else if (copies)
       gl.drawArraysInstanced(
         shape,
@@ -2440,6 +2467,13 @@ class Painter {
       true,
     );
 
+    this.#drawLoose(
+      "fallen",
+      this.#program("fallen", fallenVertex, fallenFragment),
+      gl.TRIANGLES,
+      true,
+    );
+
     // Rubber on the road.
     gl.bindFramebuffer(gl.FRAMEBUFFER, paint.frame);
     gl.enable(gl.BLEND);
@@ -2769,6 +2803,7 @@ export const startDrive: Start = async (
         painter.condition(linkage);
       } else if (kind === PUFFS) painter.loose("puffs", body);
       else if (kind === GRAVEL) painter.loose("gravel", body);
+      else if (kind === LEAVES) painter.loose("fallen", body);
       else if (kind === SKIDS) painter.loose("skids", body);
       else if (kind === INSTRUMENTS) painter.loose("instruments", body);
       else if (kind === FLAT) painter.loose("flat", body);
@@ -3050,7 +3085,7 @@ export const startDrive: Start = async (
       } else {
         speaker.wake(guest.module);
         tapped |= button;
-        if (panel === 1 && button < 32) contacts.set(pointer, contact);
+        if (panel === 1 && (button < 32 || button === CLUTCH)) contacts.set(pointer, contact);
       }
     },
     { signal },
@@ -3184,6 +3219,9 @@ export const startDrive: Start = async (
       return;
     }
     const pad = controller(device);
+    // Down on the right stick is a separate, progressive pedal.
+    // Re-centre after leaving the photo controls before taking it up.
+    const clutch = armed ? Math.min(1, Math.max(0, ((device?.axes[3] ?? 0) - 0.2) / 0.72)) : 0;
     let gas = pad.gas,
       brake = pad.brake,
       thumb = 0;
@@ -3216,7 +3254,16 @@ export const startDrive: Start = async (
       speaker.clocked ? 1 : 0,
       thumb,
       pixelRatio,
-      tapped >>> 24,
+      (tapped & EVENT) >>> 24,
+      // Words 16 through 22 are reserved for a photo exposure.
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      held & CLUTCH ? 1 : clutch,
     ]);
     touchX = touchY = 0;
     tapped = 0;

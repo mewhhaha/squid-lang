@@ -245,8 +245,7 @@ func die (index: U32): #[(I32,I32)] => case index of
   _ => #[]
 
 // Flatten the curves once per glyph, before the distance transform.
-func outline (index: U32): #[(F32,F32,F32,F32)] =>
-  let path = die index
+func outline (path: #[(I32,I32)]): #[(F32,F32,F32,F32)] =>
   let segments: #[(F32,F32,F32,F32)] = #[]
   let ax = 0.0
   let ay = 0.0
@@ -281,7 +280,7 @@ func outline (index: U32): #[(F32,F32,F32,F32)] =>
 
 func impressed (out: own #[F32]): #[F32] =>
   for index in 0u32..25u32:
-    let list = outline index
+    let list = outline (die index)
     let weight = if index == 22 then 4.25 else if index == 23 then 4.9 else if index == 24 then 4.6 else 5.52
     let ox = (index & 15) * cell
     let oy = ((index >> 4) + 4) * cell
@@ -326,6 +325,133 @@ pub func letters (_: Unit): #[F32] =>
           out[p] := clamp 0.0 1.0 (0.5 + (0.46 - near) * 0.62)
   return impressed out
 
+// The race numbers have cut outlines. Each digit occupies 96 by 144
+// texels. The waist of the eight tapers, the two runs diagonally into
+// a flat foot and the one has an angled flag. The six turns into a nine.
+// As with the plate dies, a negative x introduces a quadratic curve.
+func competition (index: U32): #[(I32,I32)] => case index of
+  0 => #[
+    (48,6),(-90,6),(90,49),(90,95),(-90,138),(48,138),(-6,138),(6,95),(6,49),(-6,6),(48,6),
+    (0,0),(48,28),(-33,28),(33,46),(33,98),(-33,116),(48,116),(-63,116),(63,98),(63,46),(-63,28),(48,28),
+  ]
+  1 => #[
+    (13,33),(47,8),(70,8),(70,136),(42,136),(42,40),(13,60),(13,33),
+  ]
+  2 => #[
+    (6,48),(6,43),(-6,6),(48,6),(-90,6),(90,44),(-90,65),(69,84),
+    (36,114),(90,114),(90,136),(5,136),(5,113),(-7,104),(21,90),
+    (48,65),(-63,52),(63,42),(-63,27),(48,27),(-33,27),(33,43),(33,48),(6,48),
+  ]
+  3 => #[
+    (6,44),(-6,6),(48,6),(-88,6),(88,41),(-88,61),(70,68),
+    (-91,74),(91,98),(-91,138),(47,138),(-5,138),(5,98),(5,94),(32,94),
+    (32,99),(-32,116),(48,116),(-64,116),(64,97),(-64,79),(45,79),(35,79),
+    (35,59),(45,59),(-61,59),(61,42),(-61,27),(47,27),(-32,27),(32,44),(6,44),
+  ]
+  4 => #[
+    (5,83),(43,8),(78,8),(78,83),(92,83),(92,105),(78,105),(78,136),
+    (52,136),(52,105),(5,105),(5,83),(0,0),(27,83),(52,83),(52,30),(27,83),
+  ]
+  5 => #[
+    (12,8),(85,8),(85,31),(34,31),(32,57),
+    (-41,48),(56,48),(-91,48),(91,90),(-91,138),(47,138),(-6,138),(6,98),
+    (6,95),(32,95),(-32,116),(48,116),(-64,116),(64,92),(-64,69),(48,69),
+    (-36,69),(31,79),(7,78),(12,8),
+  ]
+  6 => #[
+    (89,41),(62,41),(-61,27),(48,27),(-33,27),(33,51),(33,62),
+    (-41,53),(56,53),(-91,53),(91,93),
+    (-91,138),(49,138),(-6,138),(6,91),(6,56),(-6,6),(49,6),(-88,6),(89,41),
+    (0,0),(48,74),(-33,74),(33,94),(-33,116),(49,116),(-64,116),(64,94),(-64,74),(48,74),
+  ]
+  7 => #[
+    (6,8),(90,8),(90,29),(-56,75),(46,136),(16,136),(-24,81),(60,31),(6,31),(6,8),
+  ]
+  8 => #[
+    (48,6),(-88,6),(88,42),(-88,59),(72,68),(-91,75),(91,100),(-91,138),(48,138),
+    (-5,138),(5,100),(-5,75),(24,68),(-8,59),(8,42),(-8,6),(48,6),
+    (0,0),(48,26),(-34,26),(34,43),(-34,60),(48,60),(-62,60),(62,43),(-62,26),(48,26),
+    (0,0),(48,79),(-32,79),(32,97),(-32,117),(48,117),(-64,117),(64,97),(-64,79),(48,79),
+  ]
+  _ => #[]
+
+// The remaining six tiles take the lettering and cut mountain for
+// the common event mark. Each fills a strip three digits across.
+func emblem (index: U32): #[(I32,I32)] => case index of
+  10 => #[
+    // A P E X
+    (5,78),(26,8),(56,8),(76,78),(53,78),(51,66),(29,66),(26,78),(5,78),
+    (0,0),(33,50),(47,50),(40,22),(33,50),
+    (0,0),(80,78),(80,8),(121,8),(-143,8),(143,33),(-143,58),(121,58),
+    (102,58),(102,78),(80,78),
+    (0,0),(102,25),(102,41),(115,41),(-121,41),(121,33),(-121,25),(115,25),(102,25),
+    (0,0),(150,8),(208,8),(208,25),(172,25),(172,35),(203,35),(203,50),
+    (172,50),(172,61),(208,61),(208,78),(150,78),(150,8),
+    (0,0),(212,78),(234,42),(214,8),(239,8),(247,27),(256,8),(281,8),
+    (260,42),(282,78),(257,78),(247,57),(237,78),(212,78),
+    // R A L L Y
+    (0,0),(10,136),(10,94),(35,94),(-48,94),(48,108),(-48,118),(40,120),
+    (50,136),(36,136),(27,122),(22,122),(22,136),(10,136),
+    (0,0),(22,103),(22,113),(32,113),(-36,113),(36,108),(-36,103),(32,103),(22,103),
+    (0,0),(66,136),(81,94),(96,94),(111,136),(98,136),(96,129),(80,129),(78,136),(66,136),
+    (0,0),(83,120),(93,120),(88,104),(83,120),
+    (0,0),(129,94),(141,94),(141,126),(163,126),(163,136),(129,136),(129,94),
+    (0,0),(186,94),(198,94),(198,126),(220,126),(220,136),(186,136),(186,94),
+    (0,0),(235,94),(249,94),(258,110),(267,94),(280,94),(264,121),(264,136),(252,136),(252,121),(235,94),
+  ]
+  _ => #[
+    // Two distant summits and the ridgeline below them. The sky
+    // and setting sun show through the cuts in the snow.
+    (7,132),(91,46),(110,60),(157,10),(209,77),(226,64),(281,132),(7,132),
+    (0,0),(28,121),(91,57),(81,80),(89,73),(75,96),(67,91),(28,121),
+    (0,0),(63,121),(157,23),(136,72),(152,63),(125,111),(122,88),(108,101),(111,87),(63,121),
+    (0,0),(166,54),(199,89),(210,79),(224,74),(259,118),(220,92),(209,109),(207,95),(190,110),(166,54),
+  ]
+
+// Write signed distance and covered area to the unused blue and alpha
+// channels. For each scan line, intersect the closed outlines and test
+// distances only within four texels of an edge. Count one endpoint
+// at a vertex so a ray through it changes parity just once.
+func transfers (out: own #[U32]): #[U32] =>
+  for id in 0u32..12u32:
+    let width = if id < 10 then 96u32 else 288u32
+    let x0 = if id == 11 then 480u32 else (id % 8) * 96
+    let y0 = (id / 8) * 144
+    let path = if id < 10 then competition (if id == 9 then 6 else id) else emblem id
+    let list = outline path
+    let near: #[F32] = Array.create width 4.0
+    let cuts: #[Bool] = Array.create width false
+    for py in 0u32..144u32:
+      let y = U32.to_f32 py + 0.5
+      for line in 0..list.length:
+        let (a,b,c,d) = list[line]
+        if y < min b d - 4.0 or y > max b d + 4.0: continue
+        if (b <= y) != (d <= y):
+          let x = a+(c-a)*(y-b)/(d-b)
+          let k = F32.to_u32 (x+0.5)
+          if k < cuts.length: cuts[k] := not self
+        let first = F32.to_u32 (max 0.0 (min a c - 4.0))
+        let end = F32.to_u32 (max a c + 5.0)
+        for k in first..min width end:
+          if k >= near.length: break
+          let x = U32.to_f32 k + 0.5
+          near[k] := min self (off_line x y a b c d)
+      let inside = false
+      for k in 0..width:
+        if k >= near.length or k >= cuts.length: break
+        if cuts[k]: inside := not self
+        let edge = if inside then near[k] else 0.0-near[k]
+        let x = if id == 9 then 95-k else k
+        let row = if id == 9 then 143-py else py
+        let p = (row+y0)*768+x0+x
+        if p < out.length:
+          let blue = tone (0.5 + edge*0.125)
+          let alpha = tone (0.5 + edge)
+          out[p] := self | (blue << 16) | (alpha << 24)
+        near[k] := 4.0
+        cuts[k] := false
+  return out
+
 pub func lettering (ink: #[F32]): Picture =>
   let words: #[U32] = Array.with_capacity ink.length
   for value in ink:
@@ -333,8 +459,8 @@ pub func lettering (ink: #[F32]): Picture =>
     // of a texel covered by ink, so a minified transfer keeps its
     // weight across mip levels. Six texels per grid step.
     let coverage = clamp 0.0 1.0 (0.5 + (value - 0.5) * (6.0 / 0.62))
-    words := self.push (rgba value coverage value 1.0)
-  return $Picture { wide: cell * 16, high: cell * 6, words }
+    words := self.push (rgba value coverage 0.0 0.0)
+  return $Picture { wide: cell * 16, high: cell * 6, words: transfers words }
 
 const boards: #[U32] = #[
   0x0b2a4a, 0xf4f1e6, 0xf0ede2, 0x151515, 0xc8321e, 0xfff6e8, 0x121214, 0xf0b428,

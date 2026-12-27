@@ -119,6 +119,7 @@ export const games: GameInfo[] = [
       ],
       ["Enter or Space", "start the race"],
       ["Space", "handbrake"],
+      ["Shift or Z", "hold the clutch in. Keep on the gas and release for a clutch kick"],
       ["Q / E", "take control and shift down / up"],
       ["M", "switch between manual and automatic shifts"],
       ["T", "toggle steering, throttle and brake assists"],
@@ -131,7 +132,7 @@ export const games: GameInfo[] = [
       ["R", "recover the car, retry an exercise or restart the replay"],
       [
         "Game controller",
-        "stick to steer, triggers for pedals, bumpers to shift, X for gearbox, Back for class and B for Drift School in the garage, right stick click for assists and left stick click for replay",
+        "left stick to steer, triggers for pedals, right stick down for clutch, bumpers to shift, X for gearbox, Back for class and B for Drift School in the garage, right stick click for assists and left stick click for replay",
       ],
     ],
     move: [
@@ -141,6 +142,7 @@ export const games: GameInfo[] = [
     act: [
       { label: "Gas", name: "Throttle", button: 4 },
       { label: "Brake", name: "Brake", button: 8 },
+      { label: "Clutch", name: "Clutch", button: 33554432 },
       { label: "Slide", name: "Handbrake", button: 16 },
       { label: "View", name: "Change camera", button: 32 },
       { label: "Reset", name: "Back on the road", button: 128 },

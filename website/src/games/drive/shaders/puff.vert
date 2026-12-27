@@ -71,19 +71,6 @@ void main() {
   }
   at = center + (right*q.x+up*q.y)*radius;
   shape = vec3(stretch,area,velocity.w);
-  if (b.x > 7.5 && b.x < 8.5) {
-    // The thin blade can turn edge on, even when the camera moves.
-    // Pitch comes from the same flutter that changes the drag force.
-    float yaw = velocity.w * 39.0 + (velocity.w-0.5) * 7.4 * (1.0-exp(-b.w*2.7));
-    vec3 wide = vec3(cos(yaw),0,sin(yaw));
-    vec3 stem = vec3(-wide.z*k,s,wide.x*k);
-    vec3 normal = cross(stem,wide);
-    at = center + (wide*(c.x*0.62) + stem*c.y) * radius;
-    float distance_to_eye = length(center);
-    float exposed = sunlight(shadows,center,distance_to_eye);
-    shape.xy = vec2(abs(normal.y),abs(dot(sun.xyz,normal))*exposed);
-    puff.y *= 1.0-smoothstep(21.0,40.0,distance_to_eye);
-  }
   lighting = spray_light(shadows,a.xyz);
   gl_Position = lens * vec4(at, 1.0);
 }

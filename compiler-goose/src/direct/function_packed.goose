@@ -673,16 +673,7 @@ fn emitPackedCreateSub(g: Generator&, f: Fn&, cap_local: u32, has_cap: bool, ste
         lset(g, sub_slot);
         return sub_slot, sub_gen;
     }
-    lget(g, cap_local);
-    i32Const(g, rt::max_elements);
-    op(g, OP_i32_gt_u);
-    trap(g, f);
-    if step != 0 {
-        lget(g, cap_local);
-        i32Const(g, rt::capacity_mask / step);
-        op(g, OP_i32_gt_u);
-        trap(g, f);
-    }
+    guardAllocationCount(g, f, cap_local, step);
     let bytes = emitScaledBytes(g, f, cap_local, step);
     lget(g, bytes);
     let nz = open(g, f, OP_if_);
@@ -736,7 +727,7 @@ fn emitPackedWithCapacity(g: Generator&, f: Fn&, ty: Ty, cap_local: u32, has_cap
         if serr != Error.none { return neverVal(), serr; }
         let slot, gen = emitPackedCreateSub(g, f, cap_local, has_cap, step);
         let handle = valOf2(g, ty, slot, gen);
-        recordMutable(g, f, handle);
+        recordAllocatedOwner(g, f, handle);
         return handle, Error.none;
     }
     if plan.mode == PACKED_BITPACKED {
@@ -756,7 +747,7 @@ fn emitPackedWithCapacity(g: Generator&, f: Fn&, ty: Ty, cap_local: u32, has_cap
         callf(g, rt.open);
         let handle, herr = pop(g, f, ty, id);
         if herr != Error.none { return handle, herr; }
-        recordMutable(g, f, handle);
+        recordAllocatedOwner(g, f, handle);
         return handle, Error.none;
     }
     let header_bytes = packedHeaderBytes(plan);
@@ -799,7 +790,7 @@ fn emitPackedWithCapacity(g: Generator&, f: Fn&, ty: Ty, cap_local: u32, has_cap
     callf(g, rt.open);
     let handle, herr = pop(g, f, ty, id);
     if herr != Error.none { return handle, herr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -1377,7 +1368,7 @@ fn emitPackedFromValues(g: Generator&, f: Fn&, ty: Ty, values: Vals, id: u32) ->
         callf(g, rt.open);
         let handle, herr = pop(g, f, ty, id);
         if herr != Error.none { return handle, herr; }
-        recordMutable(g, f, handle);
+        recordAllocatedOwner(g, f, handle);
         recordCheckedArray(f, w(g, handle, 0), w(g, handle, 1), base, cap);
         for idx in 0..(values.len as i64) {
             let v = g.s.vals[values.start + idx];
@@ -2046,7 +2037,7 @@ recursive fn emitPackedDeepCopy(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u
             callf(g, rt.copy);
             let handle, herr = pop(g, f, ty, id);
             if herr != Error.none { return handle, herr; }
-            recordMutable(g, f, handle);
+            recordAllocatedOwner(g, f, handle);
             return handle, Error.none;
         }
         let src_base, length = ensureCheckedArray(g, f, value);
@@ -2125,7 +2116,7 @@ recursive fn emitPackedDeepCopy(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u
         callf(g, rt.open);
         let handle, herr = pop(g, f, ty, id);
         if herr != Error.none { return handle, herr; }
-        recordMutable(g, f, handle);
+        recordAllocatedOwner(g, f, handle);
         return handle, Error.none;
     }
 

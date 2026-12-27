@@ -284,7 +284,7 @@ pub const waiting: Feet = $Feet { clutch: 1.0, gas: 0.0, brake: 0.0, across: 0.0
 func travel (at: F32) -> (to: F32) -> (step: F32): F32 =>
   return if to > at then min to (at+step) else max to (at-step)
 
-pub func press (feet: own Feet) -> (gas: F32) -> (brake: F32) -> (open: Bool) -> (dt: F32): Feet =>
+pub func press (feet: own Feet) -> (gas: F32) -> (brake: F32) -> (clutch: F32) -> (dt: F32): Feet =>
   let stop = brake > 0.01
   let across = if stop then 1.0 else 0.0
   let release = if stop then feet.gas else feet.brake
@@ -294,5 +294,5 @@ pub func press (feet: own Feet) -> (gas: F32) -> (brake: F32) -> (open: Bool) ->
   let ball = if stop and feet.across == 1.0 then brake else 0.0
   feet.gas := travel self toe (dt*(if stop then 23.0 else 15.0))
   feet.brake := travel self ball (dt*21.0)
-  feet.clutch := travel self (if open then 1.0 else 0.0) (dt*(if open then 16.0 else 9.0))
+  feet.clutch := travel self clutch (dt*(if clutch > self then 16.0 else 9.0))
   return feet

@@ -1097,17 +1097,9 @@ fn emitScaledBytes(g: Generator&, f: const Fn&, count: u32, step: u32) -> u32 {
     lset(g, bytes);
     return bytes;
 }
-// Leaves the table entry of an owner on the stack and in `entry`, like a call
-// of `runtime.check`. Inside a loop the few instructions of the check go inline.
-fn emitOwnerEntry(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32) {
+// A live slot has a stable entry address even when its backing store moves.
+fn emitOwnerEntryUnchecked(g: Generator&, slot: u32) {
     let rt = g.runtime_();
-    if f.loop_depth == 0 {
-        lget(g, slot);
-        lget(g, generation);
-        callf(g, rt.check);
-        ltee(g, entry);
-        return;
-    }
     if rt.layout.flat_owners != 0 {
         lget(g, slot);
         i32Const(g, 4);
@@ -1127,39 +1119,23 @@ fn emitOwnerEntry(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32)
         op(g, OP_i32_shl);
     }
     op(g, OP_i32_add);
+}
+// Save the validated entry and optionally leave it on the stack for a load.
+fn emitOwnerEntry(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32, keep: bool = true) {
+    if f.loop_depth == 0 {
+        lget(g, slot);
+        lget(g, generation);
+        callf(g, g.runtime_().check);
+        if keep { ltee(g, entry); } else { lset(g, entry); }
+        return;
+    }
+    emitOwnerEntryUnchecked(g, slot);
     ltee(g, entry);
     loadI32(g, rt::entry_generation);
     lget(g, generation);
     op(g, OP_i32_ne);
     trap(g, f);
-    lget(g, entry);
-}
-// Computes the owner table entry address for a slot known to be permanently live
-// (such as a static `const` pool) without emitting a generation trap.
-fn emitOwnerEntryUnchecked(g: Generator&, f: Fn&, slot: u32, entry: u32) {
-    let rt = g.runtime_();
-    if rt.layout.flat_owners != 0 {
-        lget(g, slot);
-        i32Const(g, 4);
-        op(g, OP_i32_shl);
-        i32Const(g, rt.layout.flat_owners);
-        op(g, OP_i32_add);
-        ltee(g, entry);
-        return;
-    }
-    lget(g, slot);
-    i32Const(g, 6);
-    op(g, OP_i32_shr_u);
-    i32Const(g, rt::owner_directory_mask);
-    op(g, OP_i32_and);
-    loadI32(g, rt.layout.owner_table);
-    lget(g, slot);
-    i32Const(g, 255);
-    op(g, OP_i32_and);
-    i32Const(g, 4);
-    op(g, OP_i32_shl);
-    op(g, OP_i32_add);
-    ltee(g, entry);
+    if keep { lget(g, entry); }
 }
 // Checks an array and reads where its elements are. The start of the first owner block is part of each load, so that no
 // address of the table entry has to be computed. checkedEntry does that for an array that changes.
@@ -1191,9 +1167,9 @@ fn checkedEntry(g: Generator&, f: Fn&, index: i64) -> u32 {
     let fact = f.checked_grows[index];
     if fact.entry != 0xffffffff { return fact.entry; }
     let entry = local32(g, f);
-    emitOwnerEntryUnchecked(g, f, fact.slot, entry);
-    op(g, OP_drop);
-    if fact.depth == f.depth { f.checked_grows[index].entry = entry; }
+    emitOwnerEntryUnchecked(g, fact.slot);
+    lset(g, entry);
+    recordCheckedGrow(f, fact.slot, fact.generation, entry);
     return entry;
 }
 // An ordinary entry has at most capacity_mask bytes, even after pushes
@@ -1266,7 +1242,8 @@ fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
         lget(g, entry);
     } else if cp_idx >= 0 {
         entry = local32(g, f);
-        emitOwnerEntryUnchecked(g, f, slot, entry);
+        emitOwnerEntryUnchecked(g, slot);
+        ltee(g, entry);
         recordCheckedGrow(f, slot, generation, entry);
     } else {
         entry = local32(g, f);
@@ -1408,6 +1385,17 @@ fn emitResponseArrayBase(g: Generator&, bytes: u32, base: u32) {
     callf(g, g.runtime_().response_allocate);
     lset(g, base);
 }
+fn guardAllocationCount(g: Generator&, f: Fn&, length: u32, step: u32) {
+    let max_count = if step > 0 && rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
+    if scalarUpper(f, length) > max_count {
+        lget(g, length);
+        i32Const(g, max_count);
+        op(g, OP_i32_gt_u);
+        trap(g, f);
+        recordTighterConstMask(f, length, max_count);
+    }
+}
+
 // A fresh fixed array without zero-filling: caller overwrites all `length` elements.
 fn createUninit(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32, proven_len: bool = false) -> Val, u32, Error {
     if tagOf(g, ty) != wasmty::Tag.array {
@@ -1422,28 +1410,7 @@ fn createUninit(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32, proven_len:
     if error != Error.none { return neverVal(), 0, error; }
     let step, error = stride(g, f, element, id);
     if error != Error.none { return neverVal(), 0, error; }
-    let max_count = if step > 0 && rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
-    var len_ok = proven_len;
-    if !len_ok {
-        let clen, klen = constU32(f, length, true);
-        if klen && clen.value <= max_count {
-            useConstU32(clen);
-            len_ok = true;
-        }
-    }
-    if !len_ok {
-        let cm = findCheckedMask(f, length);
-        if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= max_count {
-            len_ok = true;
-        }
-    }
-    if !len_ok {
-        lget(g, length);
-        i32Const(g, max_count);
-        op(g, OP_i32_gt_u);
-        trap(g, f);
-        recordTighterConstMask(f, length, max_count);
-    }
+    if !proven_len { guardAllocationCount(g, f, length, step); }
     let bytes = emitScaledBytes(g, f, length, step);
     let base = local32(g, f);
     var handle = neverVal();
@@ -1465,9 +1432,15 @@ fn createUninit(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32, proven_len:
         if perr != Error.none { return h, 0, perr; }
         handle = h;
     }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     recordCheckedArray(f, w(g, handle, 0), w(g, handle, 1), base, length);
     return handle, base, Error.none;
+}
+// open_array, open_heap and create_empty all install the returned
+// generation, even for zero elements. Materialize the entry only on use.
+fn recordAllocatedOwner(g: const Generator&, f: Fn&, handle: Val) {
+    recordMutable(g, f, handle);
+    recordCheckedGrow(f, w(g, handle, 0), w(g, handle, 1), 0xffffffff);
 }
 fn ensureCheckedGrow(g: Generator&, f: Fn&, container: Val) -> u32 {
     let slot = w(g, container, 0);
@@ -1478,18 +1451,24 @@ fn ensureCheckedGrow(g: Generator&, f: Fn&, container: Val) -> u32 {
     if cached >= 0 { return checkedEntry(g, f, cached); }
     let entry = local32(g, f);
     if findCheckedPoolByHandle(f, slot, generation) >= 0 {
-        emitOwnerEntryUnchecked(g, f, slot, entry);
+        emitOwnerEntryUnchecked(g, slot);
+        lset(g, entry);
     } else {
-        emitOwnerEntry(g, f, slot, generation, entry);
+        emitOwnerEntry(g, f, slot, generation, entry, false);
     }
-    op(g, OP_drop);
     recordCheckedGrow(f, slot, generation, entry);
     return entry;
 }
 // A fresh owner of `ty` (a container) with `length` zeroed elements.
 fn create(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, Error {
-    let create_function = g.runtime_().create;
+    let rt = g.runtime_();
     noteAllocation(f);
+    if tagOf(g, ty) == wasmty::Tag.array && scalarUpper(f, length) == 0 {
+        callf(g, rt.create_empty);
+        let empty, e = pop(g, f, ty, id);
+        if e == Error.none { recordAllocatedOwner(g, f, empty); }
+        return empty, e;
+    }
     let element, error = elementOf(g, f, ty, id);
     if error != Error.none { return neverVal(), error; }
     lget(g, length);
@@ -1497,10 +1476,10 @@ fn create(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, Error {
     if error != Error.none { return neverVal(), error; }
     i32Const(g, step);
     i32Const(g, 0);
-    callf(g, create_function);
+    callf(g, rt.create);
     let handle, error = pop(g, f, ty, id);
     if error != Error.none { return handle, error; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 // A fresh owner of `ty` (a container) without elements. It gets its storage when it grows.
@@ -1509,7 +1488,7 @@ fn createEmpty(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
     callf(g, g.runtime_().create_empty);
     let handle, error = pop(g, f, ty, id);
     if error != Error.none { return handle, error; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 // The address of element 0 of an owner handle.
@@ -6499,26 +6478,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if serr != Error.none { return neverVal(), serr; }
             let rt = g.runtime_();
             noteAllocation(f);
-            let max_count = if step > 0 && rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
-            var cap_ok = false;
-            let ccap, kcap = constU32(f, cap, true);
-            if kcap && ccap.value <= max_count {
-                useConstU32(ccap);
-                cap_ok = true;
-            }
-            if !cap_ok {
-                let cm = findCheckedMask(f, cap);
-                if cm >= 0 && f.checked_masks[cm].has_const && f.checked_masks[cm].max_const <= max_count {
-                    cap_ok = true;
-                }
-            }
-            if !cap_ok {
-                lget(g, cap);
-                i32Const(g, max_count);
-                op(g, OP_i32_gt_u);
-                trap(g, f);
-                recordTighterConstMask(f, cap, max_count);
-            }
+            guardAllocationCount(g, f, cap, step);
             let bytes = emitScaledBytes(g, f, cap, step);
             let result, rerr = fresh(g, f, ty, id);
             if rerr != Error.none { return result, rerr; }
@@ -6573,7 +6533,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             lset(g, w(g, result, 1));
             lset(g, w(g, result, 0));
             close(g, f);
-            recordMutable(g, f, result);
+            recordAllocatedOwner(g, f, result);
             return result, Error.none;
         },
         reserve => {
@@ -7186,7 +7146,7 @@ fn moveCopied(g: Generator&, f: Fn&, source: u32, value: Val, ty: Ty, id: u32) -
     if stored != Error.none { return neverVal(), false, stored; }
     popCheckedArraysAt(f, writable);
     close(g, f);
-    recordMutable(g, f, result);
+    recordAllocatedOwner(g, f, result);
     return result, true, Error.none;
 }
 recursive fn deepCopyValue(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32, depth: i64) -> Val, Error {

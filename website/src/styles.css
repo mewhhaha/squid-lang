@@ -1471,7 +1471,7 @@
       min-width: 0;
       padding-inline: 0.05rem;
       border-radius: 0.6rem;
-      font-size: clamp(0.74rem, 3.2vw, 1rem);
+      font-size: var(--pad-label, clamp(0.74rem, 3.2vw, 1rem));
       background: #13171d;
       border: 1px solid #52565a;
     }
@@ -1503,6 +1503,7 @@
     }
 
     .game[data-road="race"] .pad[data-shift="manual"] {
+      --pad-label: min(2.85vw, 1rem);
       grid-template-columns: repeat(16, minmax(0, 1fr));
     }
 
@@ -1510,9 +1511,12 @@
       grid-column: span 2;
     }
 
-    .game[data-road="race"] .pad [data-button="16"] {
-      grid-column: span 4;
+    .game[data-road="race"] .pad :is([data-button="16"], [data-button="33554432"]) {
       order: 1;
+    }
+
+    .game[data-road="race"] .pad [data-button="33554432"] {
+      color: #57deef;
     }
 
     .game[data-road="race"]
@@ -1575,6 +1579,17 @@
     }
   }
 
+  @media (pointer: coarse) and (max-width: 27rem) and (orientation: portrait) {
+    /* Keep the gear and clutch targets wide enough for a third finger. */
+    .game[data-road="race"] .pad[data-shift="manual"] {
+      --pad-label: 0.81rem;
+    }
+
+    .game[data-road="race"] .pad[data-shift="manual"] button {
+      grid-column: span 4;
+    }
+  }
+
   @media (pointer: coarse) and (max-width: 32rem) {
     .game[data-road^="replay"] .pad {
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1599,11 +1614,13 @@
     }
 
     .game[data-road="race"] .pad {
-      grid-template-columns: 1.4fr 1.4fr repeat(4, 1fr) 1.1fr 1.4fr 1.4fr;
+      --pad-label: min(2.05vw, 1rem);
+      grid-template-columns: 1.4fr 1.4fr repeat(4, minmax(0, 1fr)) 1.12fr 1.1fr 1.4fr 1.4fr;
     }
 
     .game[data-road="race"] .pad[data-shift="manual"] {
-      grid-template-columns: 1.4fr 1.4fr repeat(6, minmax(0, 1fr)) 1.1fr 1.4fr 1.4fr;
+      --pad-label: min(1.77vw, 1rem);
+      grid-template-columns: 1.4fr 1.4fr repeat(6, minmax(0, 1fr)) 1.12fr 1.1fr 1.4fr 1.4fr;
     }
 
     .game[data-road="race"] .pad[data-shift="manual"] button[data-button],
