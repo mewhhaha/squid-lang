@@ -376,7 +376,8 @@ the reference client rejects an empty or invalid module.
     "analysis": {
       "path": "fresh", "inputs": "none", "lambdaSetsReused": false,
       "storageHits": 0, "storageInvalidated": 0, "storageWalks": 0, "storageEntries": 0,
-      "proofSites": 0, "proofsRestored": false, "replayedInstances": 0,
+      "proofSites": 0, "proofsRestored": false, "proofUnitsReused": 0,
+      "replayedInstances": 0,
       "validationUs": 0, "summaryBytes": 0
     },
     "freshModules": 0,
@@ -436,6 +437,9 @@ compilers.
   Work in an untracked fallback or a discarded attempt is excluded.
 - `proofSites` counts runtime bounds checks proved redundant. `proofsRestored`
   indicates reuse of the previous proof map, which can be empty.
+  `proofUnitsReused` counts modules that kept their own proofs after an edit
+  elsewhere. A module does so only when its checked code, and that of every
+  module it imports, directly or not, is the same as in the last revision.
 - With `profileBackend`, `validationUs` times the backend's input comparison,
   proof preparation, staged input checks and wire validation up to the image
   eligibility check. It is zero when profiling is off. `summaryBytes` counts

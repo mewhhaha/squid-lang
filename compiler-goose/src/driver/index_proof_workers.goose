@@ -20,6 +20,28 @@ let max_proof_units: i64 = 4096;
 
 enum UnitProof { none, counting, scans, full }
 
+fn code(proof: UnitProof) -> u32 {
+    match proof {
+        none => { return 0; },
+        counting => { return 1; },
+        scans => { return 2; },
+        full => { return 3; },
+    }
+}
+
+// The proofs of an earlier revision of the same project.
+struct PriorProofs {
+    // Units that hold the same Core as before, and so does every unit they name.
+    same: const bool[:] = default<const bool[:]>(),
+    kinds: const u32[:] = default<const u32[:]>(),
+    sites: const u32[:] = default<const u32[:]>(),
+}
+
+// How the last build proved each unit. Empty after a small project.
+var unit_kinds: u32[>..<] = [];
+// Units of the last build that kept their earlier proofs.
+var reused_units: u32 = 0;
+
 struct ProofPlan {
     proofs: UnitProof[>..<]&,
     // Where each unit's bits begin, or -1.
@@ -27,13 +49,14 @@ struct ProofPlan {
     // Units whose bits a unit can read, at reads[start[i]..start[i+1]].
     start: i64[>..<]&,
     reads: u32[>..<]&,
+    // Units that already hold their bits.
+    reused: bool[>..<]&,
 }
 
 // Large projects keep local per-unit proofs within a budget spent in unit order.
-fn planUnits(units: const Module[:], skip: const bool[:], proofs: UnitProof[>..<]&) -> u32, i64 {
+fn planUnits(units: const Module[:], skip: const bool[:], proofs: UnitProof[>..<]&) -> u32 {
     var budget: i64 = 524288;
     var candidates: u32 = 0;
-    var nodes: i64 = 0;
     for m, i in units {
         var proof = UnitProof.none;
         if skip[i] {
@@ -47,15 +70,30 @@ fn planUnits(units: const Module[:], skip: const bool[:], proofs: UnitProof[>..<
                 proof = UnitProof.full;
             } else if scans { proof = UnitProof.scans; }
         }
-        if proof != UnitProof.none { nodes += m.nodes.len; }
         proofs.push(proof);
     }
-    return candidates, nodes;
+    return candidates;
+}
+
+fn restoreProofs(plan: ProofPlan&, prior: const PriorProofs&) {
+    for reused in plan.reused { if reused { reused_units++; } }
+    if reused_units == 0 { return; }
+    for at in 0..prior.sites.len / 2 {
+        let unit = prior.sites[at * 2] - 1;
+        if !plan.reused[unit] { continue; }
+        let node, bits = proven::unpackSite(prior.sites[at * 2 + 1]);
+        proven::bits[plan.regions[unit] + node] = bits;
+    }
 }
 
 // A proof can follow calls into other units and use the accesses already
 // proven there. It sees units with a smaller id only, as a pass in unit order would.
-fn planReads(units: const Module[:], plan: ProofPlan&) {
+// Each unit that would read the same input as before keeps its earlier bits.
+fn planReads(units: const Module[:], plan: ProofPlan&, prior: const PriorProofs&) {
+    let known = prior.same.len == units.len && prior.kinds.len == units.len;
+    for proof, i in plan.proofs {
+        plan.reused.push(known && proof != UnitProof.none && prior.same[i] && prior.kinds[i] == proof.code());
+    }
     var call_start: i64[>..<] = [];
     var calls: u32[>..<] = [];
     var mark: i64[>..<] = [];
@@ -88,7 +126,11 @@ fn planReads(units: const Module[:], plan: ProofPlan&) {
                 if mark[to] == i { continue; }
                 mark[to] = i;
                 pending.push(to);
-                if to < i && plan.proofs[to] != UnitProof.none { plan.reads.push(to); }
+                if to >= i { continue; }
+                // The budget can change how an unchanged unit is proven, or
+                // leave it without proofs.
+                if plan.reused[i] && prior.kinds[to] != plan.proofs[to].code() { plan.reused[i] = false; }
+                if plan.proofs[to] != UnitProof.none { plan.reads.push(to); }
             }
         }
     }
@@ -121,7 +163,7 @@ fn registerProofs(units: const Module[:], plan: const ProofPlan&, handle: u64) -
     while at > 0 {
         at--;
         let id = (at + 1) as u32;
-        if plan.proofs[at] == UnitProof.none {
+        if plan.proofs[at] == UnitProof.none || plan.reused[at] {
             if !squid_native::persist_cached(handle, id) { return false; }
             continue;
         }
@@ -131,6 +173,7 @@ fn registerProofs(units: const Module[:], plan: const ProofPlan&, handle: u64) -
         for unit in plan.reads[plan.start[at]..plan.start[at + 1]] { weight[unit] = max(weight[unit], path); }
     }
     for i in 0..units.len {
+        if plan.reused[i] { continue; }
         for unit in plan.reads[plan.start[i]..plan.start[i + 1]] {
             if !squid_native::persist_edge(handle, (i + 1) as u32, unit + 1) { return false; }
         }
@@ -173,7 +216,7 @@ fn proveOnWorkers(units: const Module[:], plan: const ProofPlan&, pass: ProofPas
     }
     squid_native::persist_set_workers(handle, width as u32);
     var held: bool[>..<] = [];
-    held.resize(units.len, false);
+    for reused in plan.reused { held.push(reused); }
     var pids: i64[16] = [0; 16];
     for lane in 1..width {
         let pid = squid_native::fork_process();
@@ -205,13 +248,15 @@ fn proveOnWorkers(units: const Module[:], plan: const ProofPlan&, pass: ProofPas
 }
 
 // Returns the number of accesses to prove and the processes that worked on them.
-fn proveUnits(units: const Module[:], skip: const bool[:], workers: i64) -> u32, u32 {
+fn proveUnits(units: const Module[:], skip: const bool[:], workers: i64, prior: const PriorProofs&) -> u32, u32 {
     var proofs: UnitProof[>..<] = [];
     var regions: i64[>..<] = [];
     var start: i64[>..<] = [];
     var reads: u32[>..<] = [];
-    var plan = ProofPlan {proofs, regions, start, reads};
-    let candidates, nodes = planUnits(units, skip, proofs);
+    var reused: bool[>..<] = [];
+    var plan = ProofPlan {proofs, regions, start, reads, reused};
+    let candidates = planUnits(units, skip, proofs);
+    for proof in proofs { unit_kinds.push(proof.code()); }
     for m, i in units {
         assert(m.unit == i + 1);
         var region: i64 = -1;
@@ -221,8 +266,13 @@ fn proveUnits(units: const Module[:], skip: const bool[:], workers: i64) -> u32,
         }
         regions.push(region);
     }
+    planReads(units, plan, prior);
+    restoreProofs(plan, prior);
+    var nodes: i64 = 0;
+    for m, i in units {
+        if proofs[i] != UnitProof.none && !reused[i] { nodes += m.nodes.len; }
+    }
     if nodes == 0 { return candidates, 1; }
-    planReads(units, plan);
 
     var needs: Requirement[>..<] = [];
     var heads = dictionary<BindingRef, i64>{};
@@ -235,7 +285,7 @@ fn proveUnits(units: const Module[:], skip: const bool[:], workers: i64) -> u32,
         proveOnWorkers(units, plan, pass, width);
     if !parallel {
         for i in 0..units.len {
-            if proofs[i] != UnitProof.none { proveUnit(units, plan, i, pass); }
+            if proofs[i] != UnitProof.none && !reused[i] { proveUnit(units, plan, i, pass); }
         }
     }
     for i in 0..proven::unit_offsets.len { proven::unit_offsets[i] = regions[i]; }
