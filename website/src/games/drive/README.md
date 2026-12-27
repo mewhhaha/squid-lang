@@ -577,6 +577,17 @@ and separate yellow driving lights. The rear glass ends above a sloping
 hatch, a ribbed insert and early wraparound amber lights. The number
 plates are fictional. Proportions and trim details are visual estimates.
 
+[mouldings.sq](mouldings.sq) puts two small lenses above the rear
+registration and records their positions and widths on the plate.
+[registration.glsl](shaders/registration.glsl) integrates each lit strip
+over the part visible to the pressed surface. Front plates receive only
+the surrounding light. The European series and the two-line 品川 55
+plate share the last two rows of the lettering atlas. Curves in
+[pictures.sq](pictures.sq) give the dies rounded shoulders. Nearby,
+the distance field also supplies the rise of each numeral in millimetres.
+At race distance, the normal flattens out and the ink keeps its
+filtered coverage.
+
 [crew.sq](crew.sq) builds the seated driver and steering assembly.
 [bucket.sq](bucket.sq) shapes the two reclined seats. Each shoulder strap
 runs from the central release over the driver's suit, through a radiused

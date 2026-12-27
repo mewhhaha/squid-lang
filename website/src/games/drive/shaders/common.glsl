@@ -413,3 +413,9 @@ vec2 travel(vec3 gears, bool columnShift) {
   float y = mix(a.y, middle, smoothstep(0.0,0.56,t));
   return vec2(mix(a.x,b.x,smoothstep(0.22,0.78,t)),mix(y,b.y,smoothstep(0.44,1.0,t)));
 }
+
+// Plate illumination occupies the upper range of the material buffer.
+// Keep the low end precise enough to resolve the diffuse penumbra.
+vec3 plate_light(float stuff) {
+  return vec3(1.0,0.735,0.434) * ((stuff-8.0)*0.25);
+}

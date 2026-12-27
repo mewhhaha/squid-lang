@@ -373,10 +373,9 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
     out := trueno.rear self end y
     let plate = vec 0.0 (y - 0.012) (end - 0.009)
     out := rounded self plate 0.218 0.097 0.016 0.018 seal
-    out := rounded self (plate - vec 0.0 0.0 0.014) 0.174 0.083 0.005 0.008 gun
-    out := rounded self (plate - vec 0.0 0.0 0.019) 0.169 0.079 0.003 0.006 (stuff 0xfff9d1 0.48 0.0 shape.plate 0.0)
+    out := rounded self (plate - vec 0.0 0.0 0.014) 0.174 0.086 0.005 0.008 gun
+    out := mouldings.number self car.id (plate - vec 0.0 0.0 0.019) 0.003 true
     for way in #[-1.0,1.0]:
-      out := block self (plate + vec (way * 0.118) 0.088 (-0.022)) 0.032 0.007 0.007 (stuff 0xffdeb4 0.12 0.0 shape.lamp 0.033)
       out := rounded self (vec (way * (w - 0.227)) 0.347 (end - 0.011)) 0.058 0.017 0.007 0.007 (stuff 0xa11508 0.31 0.0 shape.plain 0.95)
   let radius = if car.id == fleet.trabant then 0.019 else if car.id == fleet.trueno then 0.038 else 0.028
   for n in 0..pipes car:
@@ -576,7 +575,6 @@ pub func silhouette (car: Chassis): Shape =>
   else:
     out := quad self right left (left + back) (right + back) enamel
   out := cabin self car true
-  let plate = stuff 0xfff9d1 0.48 0.0 shape.plate 0.0
   let coupe = car.id == fleet.trueno
   let hatch = car.id == fleet.peugeot
   let mk2 = car.id == fleet.golf
@@ -605,29 +603,29 @@ pub func silhouette (car: Chassis): Shape =>
   let up = head_up p car.id
   if trabi:
     out := block self (vec 0.0 0.599 end) 0.419 0.087 0.009 gun
-    out := block self (vec 0.0 0.407 (end + 0.021)) 0.229 0.056 0.009 plate
-    out := block self (vec 0.0 0.626 (0.0 - end)) 0.229 0.056 0.009 plate
+    out := mouldings.number self car.id (vec 0.0 0.407 (end + 0.021)) 0.009 false
+    out := mouldings.number self car.id (vec 0.0 0.626 (0.0 - end)) 0.009 false
   else if chrome:
     out := block self (vec 0.0 up end) 0.648 0.079 0.009 trim
-    out := block self (vec 0.0 0.432 (end + 0.024)) 0.260 0.055 0.009 plate
-    out := block self aft 0.260 0.055 0.009 plate
+    out := mouldings.number self car.id (vec 0.0 0.432 (end + 0.024)) 0.009 false
+    out := mouldings.number self car.id aft 0.009 false
   else if car.id == fleet.bmw:
     out := block self (vec 0.0 up end) 0.739 0.107 0.009 trim
-    out := block self (vec 0.0 0.404 (end + 0.024)) 0.260 0.055 0.009 plate
-    out := block self (aft - vertical * 0.021) 0.260 0.055 0.009 plate
+    out := mouldings.number self car.id (vec 0.0 0.404 (end + 0.024)) 0.009 false
+    out := mouldings.number self car.id (aft - vertical * 0.021) 0.009 false
   else if mk2:
     out := block self (vec 0.0 up end) 0.733 0.111 0.009 trim
-    out := block self (vec 0.0 0.422 (end + 0.024)) 0.260 0.055 0.009 plate
-    out := block self (vec 0.0 0.676 (0.0 - end - 0.01)) 0.260 0.055 0.009 plate
+    out := mouldings.number self car.id (vec 0.0 0.422 (end + 0.024)) 0.009 false
+    out := mouldings.number self car.id (vec 0.0 0.676 (0.0 - end - 0.01)) 0.009 false
   else if hatch:
     out := block self (vec 0.0 up end) 0.401 0.088 0.009 trim
-    out := block self (vec 0.0 0.329 (end + 0.024)) 0.231 0.055 0.009 plate
-    out := block self (vec 0.0 0.298 (0.0 - end - 0.01)) 0.231 0.055 0.009 plate
+    out := mouldings.number self car.id (vec 0.0 0.329 (end + 0.024)) 0.009 false
+    out := mouldings.number self car.id (vec 0.0 0.298 (0.0 - end - 0.01)) 0.009 false
     out := block self aft 0.516 0.084 0.004 trim
   else:
     out := block self (vec 0.0 0.581 end) (w - 0.094) 0.059 0.009 grille
-    out := block self (vec 0.0 0.301 (end + 0.024)) 0.165 0.082 0.012 plate
-    out := block self (aft - vertical * 0.012 - vec 0.0 0.0 0.008) 0.174 0.074 0.009 plate
+    out := mouldings.number self car.id (vec 0.0 0.301 (end + 0.024)) 0.012 false
+    out := mouldings.number self car.id (aft - vertical * 0.012 - vec 0.0 0.0 0.008) 0.009 false
     out := block self aft (w - 0.046) 0.089 0.004 trim
   for way in #[-1.0,1.0]:
     let rear = vec (way * (w - 0.065)) p.tail p.hatch_z

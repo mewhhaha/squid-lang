@@ -214,6 +214,90 @@ func off_line (x: F32) -> (y: F32) -> (ax: F32) -> (ay: F32) -> (bx: F32) -> (by
 
 const cell: U32 = 48
 
+// The last two rows hold the narrower, round-shouldered dies used on
+// pressed number plates. Each path is on a 100-unit square. A negative
+// abscissa supplies the control point of a quadratic. Zero lifts the pen.
+// The digits are followed by A B G K M O R S T W X - and 品 川 せ.
+func die (index: U32): #[(I32,I32)] => case index of
+  0 => #[(25,36),(-25,12),(50,12),(-75,12),(75,36),(75,64),(-75,88),(50,88),(-25,88),(25,64),(25,36)]
+  1 => #[(29,29),(53,12),(53,88)]
+  2 => #[(24,32),(-27,12),(50,12),(-75,12),(75,32),(-75,42),(62,53),(24,88),(76,88)]
+  4 => #[(56,12),(22,65),(78,65),(0,0),(64,44),(64,88)]
+  5 => #[(74,12),(28,12),(26,47),(-34,39),(50,39),(-76,39),(76,60),(76,66),(-76,88),(50,88),(-30,88),(24,72)]
+  6 => #[(64,12),(32,49),(-25,57),(25,66),(-25,88),(50,88),(-75,88),(75,66),(-75,45),(51,45),(-25,45),(25,66)]
+  8 => #[(50,48),(-27,48),(27,30),(-27,12),(50,12),(-73,12),(73,30),(-73,48),(50,48),(-24,48),(24,68),(-24,88),(50,88),(-76,88),(76,68),(-76,48),(50,48)]
+  9 => #[(36,88),(68,51),(-75,43),(75,34),(-75,12),(50,12),(-25,12),(25,34),(-25,55),(49,55),(-75,55),(75,34)]
+  10 => #[(22,88),(50,12),(78,88),(0,0),(31,65),(69,65)]
+  11 => #[(25,88),(25,12),(52,12),(-74,12),(74,30),(-74,48),(52,48),(25,48),(0,0),(52,48),(-76,48),(76,68),(-76,88),(52,88),(25,88)]
+  12 => #[(75,31),(-70,12),(50,12),(-24,12),(24,37),(24,63),(-24,88),(50,88),(-76,88),(76,64),(76,53),(54,53)]
+  13 => #[(24,12),(24,88),(0,0),(76,12),(24,63),(0,0),(47,41),(78,88)]
+  14 => #[(21,88),(21,12),(50,62),(79,12),(79,88)]
+  15 => #[(24,37),(-24,12),(50,12),(-76,12),(76,37),(76,63),(-76,88),(50,88),(-24,88),(24,63),(24,37)]
+  16 => #[(25,88),(25,12),(51,12),(-75,12),(75,31),(-75,50),(51,50),(25,50),(0,0),(51,50),(76,88)]
+  17 => #[(74,23),(-65,12),(49,12),(-25,12),(25,31),(-25,46),(50,49),(-76,52),(76,69),(-76,88),(50,88),(-33,88),(23,76)]
+  18 => #[(22,12),(78,12),(0,0),(50,12),(50,88)]
+  19 => #[(20,12),(34,88),(50,32),(66,88),(80,12)]
+  20 => #[(25,12),(75,88),(0,0),(75,12),(25,88)]
+  21 => #[(29,50),(71,50)]
+  22 => #[(27,14),(73,14),(73,39),(27,39),(27,14),(0,0),(13,55),(41,55),(41,86),(13,86),(13,55),(0,0),(59,55),(87,55),(87,86),(59,86),(59,55)]
+  23 => #[(23,14),(23,56),(-23,74),(13,87),(0,0),(50,18),(50,80),(0,0),(81,13),(81,87)]
+  24 => #[(10,45),(90,36),(0,0),(71,14),(70,53),(-70,66),(54,58),(0,0),(28,19),(30,70),(-30,89),(77,82)]
+  _ => #[]
+
+// Flatten the curves once per glyph, before the distance transform.
+func outline (index: U32): #[(F32,F32,F32,F32)] =>
+  let path = die index
+  let segments: #[(F32,F32,F32,F32)] = #[]
+  let ax = 0.0
+  let ay = 0.0
+  let cx = 0.0
+  let cy = 0.0
+  for i in 0..path.length:
+    let (a,b) = path[i]
+    let x = I32.to_f32 a
+    let y = I32.to_f32 b
+    if a < 0:
+      cx := 0.0 - x
+      cy := y
+    else:
+      if x > 0.0 and ax > 0.0:
+        if cx > 0.0:
+          let u = ax
+          let v = ay
+          for j in 1u32..9u32:
+            let t = U32.to_f32 j / 8.0
+            let l = 1.0 - t
+            let nx = l*l*ax + 2.0*l*t*cx + t*t*x
+            let ny = l*l*ay + 2.0*l*t*cy + t*t*y
+            segments := self.push (u,v,nx,ny)
+            u := nx
+            v := ny
+        else:
+          segments := self.push (ax,ay,x,y)
+      ax := x
+      ay := y
+      cx := 0.0
+  return segments
+
+func impressed (out: own #[F32]): #[F32] =>
+  for index in 0u32..25u32:
+    let list = outline index
+    let weight = if index == 22 then 4.25 else if index == 23 then 4.9 else if index == 24 then 4.6 else 5.52
+    let ox = (index & 15) * cell
+    let oy = ((index >> 4) + 4) * cell
+    for py in 0..cell:
+      for px in 0..cell:
+        let x = (U32.to_f32 px + 0.5) * (100.0 / 48.0)
+        let y = (U32.to_f32 py + 0.5) * (100.0 / 48.0)
+        let near = 100.0
+        for line in 0..list.length:
+          let (a,b,c,d) = list[line]
+          near := min self (off_line x y a b c d)
+        let p = (oy + py) * cell * 16 + ox + px
+        if p < out.length:
+          out[p] := clamp 0.0 1.0 (0.5 + (weight - near) * (8.0 / 100.0 * 0.62))
+  return out
+
 // How far each pixel is from the nearest stroke, so that letters stay sharp at any size.
 pub func letters (_: Unit): #[F32] =>
   let out: #[F32] = Array.create (cell * 16 * cell * 6) 0.0
@@ -240,7 +324,7 @@ pub func letters (_: Unit): #[F32] =>
         let p = (oy + py) * cell * 16 + ox + px
         if p < out.length:
           out[p] := clamp 0.0 1.0 (0.5 + (0.46 - near) * 0.62)
-  return out
+  return impressed out
 
 pub func lettering (ink: #[F32]): Picture =>
   let words: #[U32] = Array.with_capacity ink.length

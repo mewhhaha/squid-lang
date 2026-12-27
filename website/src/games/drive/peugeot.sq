@@ -3,6 +3,7 @@
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as mouldings from "./mouldings"
+import * as fleet from "./fleet"
 import * as shape from "./shape"
 import { Shape, beading, block, oriented, rod, rounded, stuff, tapered } from "./shape"
 
@@ -16,7 +17,6 @@ const chrome = stuff 0xc3c6c8 0.20 0.91 shape.plain 0.98
 const amber = stuff 0xff740a 0.15 0.0 shape.indicator 0.0
 const lens = stuff 0xffe6b8 0.06 0.0 shape.headlamp 0.0
 const yellow = stuff 0xffd21a 0.09 0.0 shape.headlamp 0.25
-const plate = stuff 0xdad7ca 0.39 0.0 shape.plate 0.0
 const label = stuff 0xdddcd5 0.29 0.51 shape.badge 0.6
 const x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
 const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
@@ -69,7 +69,7 @@ pub func nose (out: own Shape) -> (end: F32) -> (width: F32) -> (height: F32): S
     out := driving self (vec (way * 0.558) 0.266 (end - 0.018)) way
   let mark = vec 0.0 0.329 (end + 0.010)
   out := tapered self mark 0.264 0.082 0.025 0.019 (-0.16) trim
-  return rounded out (mark + z * 0.026) 0.231 0.055 0.004 0.006 plate
+  return mouldings.number out fleet.peugeot (mark + z * 0.026) 0.004 true
 
 // Short black lip above the rear wiper and triangular end caps. Use
 // the same roof edge as the glass rather than a fixed world height.
@@ -137,12 +137,11 @@ pub func rear (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
   out := rounded self (band - x * 0.401) 0.059 0.023 0.005 0.003 gt
   let at = vec 0.0 0.298 (end + 0.016)
   out := rounded self at 0.277 0.076 0.025 0.019 trim
-  out := rounded self (at - z * 0.029) 0.231 0.055 0.005 0.006 plate
+  out := mouldings.number self fleet.peugeot (at - z * 0.029) 0.005 true
   let fog = stuff 0x9e1009 0.19 0.2 shape.tail 0.54
   for way in #[-1.0,1.0]:
     out := cluster self end way height
     let light = at + x * (way * 0.394) + z * 0.009
     out := rounded self light 0.097 0.052 0.020 0.011 trim
     out := rounded self (light - z * 0.020) 0.082 0.040 0.008 0.008 fog
-    out := rounded self (at + vec (way * 0.164) 0.074 (-0.029)) 0.036 0.007 0.006 0.003 (stuff 0xffeaae 0.12 0.0 shape.lamp 0.042)
   return out

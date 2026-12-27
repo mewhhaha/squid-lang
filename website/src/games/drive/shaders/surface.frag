@@ -57,7 +57,7 @@ layout(location = 2) out vec2 out_drift;
 #endif
 
 struct Skin { vec3 tint; float open; vec3 n; float rough; float stuff; vec3 glow; };
-// stuff: 0 to 1 metal, 2 leaf, 3 + 0.375 x water on lacquer, 4 light (+ glass cover), 5 water, 6+ foil
+// stuff: 0 to 1 metal, 2 leaf, 3 + 0.375 x water on lacquer, 4 light (+ glass cover), 5 water, 6+ foil, 8+ plate
 
 float line(float x, float at_x, float half_wide) {
   float soft = max(fwidth(x), 1.0e-4);
@@ -233,7 +233,7 @@ void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float fa
 // large glyphs and average true ink coverage below one texel. Estimate
 // the gradient before wrapping between letter cells. Keep even the
 // coarsest sample inside the glyph's own six by six mip tile.
-float transfer(float cell, vec2 st, vec2 dx, vec2 dy) {
+vec2 imprint(float cell, vec2 st, vec2 dx, vec2 dy) {
   const vec2 grid = vec2(16.0,6.0);
   vec2 atlas = vec2(mod(cell,16.0), floor(cell/16.0));
   float width = max(length(dx),length(dy));
@@ -244,7 +244,11 @@ float transfer(float cell, vec2 st, vec2 dx, vec2 dy) {
   float soft = clamp(width * 3.4,0.015,0.16);
   float nearInk = smoothstep(0.5-soft,0.5+soft,ink.r);
   float cover = mix(nearInk,ink.g,smoothstep(0.016,0.047,width));
-  return cover * (1.0-smoothstep(0.56,1.5,width));
+  return vec2(cover * (1.0-smoothstep(0.56,1.5,width)),0.5-ink.r);
+}
+
+float transfer(float cell, vec2 st, vec2 dx, vec2 dy) {
+  return imprint(cell,st,dx,dy).x;
 }
 
 float digit_ink(vec2 p, float n) {
@@ -479,7 +483,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (escort && ((q.z > 1.745 && m.y > 0.5) || (q.z < -1.91 && q.y > 0.64))) {
       vec2 uv = q.z > 0.0 ? vec2(q.x,1.807-q.z-0.041*q.x*q.x) : vec2(-q.x,q.y-0.691);
       uv = uv/vec2(0.476,0.065)+0.5;
-      float ink = wordmark(uv,18)*step(abs(uv.x-0.5),0.5)*step(abs(uv.y-0.5),0.5);
+      float ink = wordmark(uv,14)*step(abs(uv.x-0.5),0.5)*step(abs(uv.y-0.5),0.5);
       s.tint = mix(s.tint,vec3(0.89,0.86,0.79),ink);
     }
     if (trabi && q.z < -1.686 && q.y < 0.767 && q.y > 0.521) {
@@ -489,14 +493,14 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         vec2 st = vec2(0.433-q.x,q.y-0.616);
         float oval = length(st/vec2(0.090,0.055));
         float aa = max(fwidth(oval),0.015);
-        float ink = wordmark(st/vec2(0.126,0.056)+0.5,13)*step(abs(st.y),0.028)*step(abs(st.x),0.063);
+        float ink = wordmark(st/vec2(0.126,0.056)+0.5,12)*step(abs(st.y),0.028)*step(abs(st.x),0.063);
         vec3 mark = vec3(0.71,0.73,0.69)*(1.0-0.95*max(ink,line(oval,0.91,0.03)));
         s.tint = mix(s.tint,mark,1.0-smoothstep(1.0-aa,1.0+aa,oval));
       } else {
         label.y -= label.x*0.145;
         bool title = label.y > 0.0;
         vec2 st = (label-vec2(title ? 0.015 : 0.0,title ? 0.035 : -0.018)) / vec2(title ? 0.188 : 0.209,0.042)+0.5;
-        float print_ink = wordmark(st,title ? 11 : 12)*step(abs(st.x-0.5),0.5)*step(abs(st.y-0.5),0.5);
+        float print_ink = wordmark(st,title ? 10 : 11)*step(abs(st.x-0.5),0.5)*step(abs(st.y-0.5),0.5);
         s.tint = mix(s.tint,vec3(0.009),print_ink);
       }
     }
@@ -605,7 +609,7 @@ void deposits(inout Skin s, vec3 q, float flank, bool lens, bool panel) {
     s.glow = s.glow*(1.0-0.94*dirt) + earth*dirt*0.21;
     return;
   }
-  if (dirt > 0.60) s.stuff = 0.0;
+  if (dirt > 0.60 && s.stuff < 8.0) s.stuff = 0.0;
   if (!panel) return;
   vec4 scar = q.x > 0.0 ? scuffs[0] : scuffs[3];
   vec4 nose = q.x > 0.0 ? scuffs[1] : scuffs[4];
@@ -642,7 +646,7 @@ void deposits(inout Skin s, vec3 q, float flank, bool lens, bool panel) {
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[137] = int[](
+  const int text[92] = int[](
     84,82,85,69,78,79,                                   //  0 TRUENO
     84,79,89,79,84,65,                                   //  1 TOYOTA
     84,87,73,78,32,67,65,77,                             //  2 TWIN CAM
@@ -653,19 +657,14 @@ float wordmark(vec2 st, int which) {
     71,79,76,70,                                         //  7 GOLF
     49,46,54,                                            //  8 1.6
     65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54,     //  9 APEX TWIN CAM 16
-    84,77,82,32,48,54,45,48,49,                          // 10 TMR 06-01
-    84,82,65,66,65,78,84,                                // 11 TRABANT
-    54,48,49,32,83,                                      // 12 601 S
-    68,68,82,                                            // 13 DDR
-    80,69,85,71,69,79,84,                                // 14 PEUGEOT
-    50,48,53,32,82,65,32,50,53,                          // 15 205 RA 25
-    87,79,66,32,71,32,49,56,52,                          // 16 WOB G 184
-    75,32,82,83,32,50,48,48,48,                          // 17 K RS 2000
-    70,32,79,32,82,32,68,                                // 18 F O R D
-    77,32,88,65,32,49,57,56,53,                          // 19 M XA 1985
-    65,80,69,88                                          // 20 APEX
+    84,82,65,66,65,78,84,                                // 10 TRABANT
+    54,48,49,32,83,                                      // 11 601 S
+    68,68,82,                                            // 12 DDR
+    80,69,85,71,69,79,84,                                // 13 PEUGEOT
+    70,32,79,32,82,32,68,                                // 14 F O R D
+    65,80,69,88                                          // 15 APEX
   );
-  const int offset[22] = int[](0,6,12,20,24,27,33,36,40,43,59,68,75,80,83,90,99,108,117,124,133,137);
+  const int offset[17] = int[](0,6,12,20,24,27,33,36,40,43,59,66,71,74,81,88,92);
   int start = offset[which];
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
@@ -728,6 +727,10 @@ void tyre(inout Skin s) {
   s.tint = mix(s.tint,vec3(0.116,0.073,0.041)*(0.57+soil.r),mud);
   s.rough = mix(0.57,0.235,film) + (0.168-0.08*film)*mud - 0.066*raised;
 }
+#endif
+
+#if defined(CAR) && !defined(SHADOW)
+void registration(inout Skin s);
 #endif
 
 // A few cool green crowns among trees turning gold and copper.
@@ -1047,60 +1050,13 @@ void main() {
       s.stuff = 0.22;
     }
   }
-  else if (kind == 12u && badge.w == 6.0) {
-    // Fictional three-letter district registration, black on white.
-    vec2 p = (skin-0.5)*vec2(1.088,1.08)+0.5;
-    float ink = wordmark(p,10)*step(0.0,p.x)*step(p.x,1.0);
-    ink += 1.0-inside(skin,vec2(0.5),vec2(0.492,0.469),0.016);
-    ink += 1.0-smoothstep(0.025,0.042,length(vec2((abs(skin.x-0.5)-0.467)*4.0,skin.y-0.5)));
-    s.tint = mix(vec3(0.82,0.83,0.77),vec3(0.008,0.010,0.011),min(1.0,ink));
-    s.rough = 0.39;
-  }
-  else if (kind == 12u && (badge.w == 9.0 || badge.w == 18.0 || badge.w == 23.0)) {
-    // Black DIN numerals on a pale plate. The two circular inspection
-    // and district seals sit in the space after the local prefix.
-    vec2 p = (skin-0.5)*vec2(1.09,1.12)+0.5;
-    bool wolfsburg = badge.w == 9.0;
-    float ink = wordmark(p,wolfsburg ? 16 : badge.w == 18.0 ? 17 : 19)*step(abs(p.x-0.5),0.5)*step(abs(p.y-0.5),0.5);
-    float edge = box(skin,vec2(0.5),vec2(0.481,0.434),0.018);
-    ink += line(edge,0.0,0.008);
-    s.tint = mix(vec3(0.81,0.808,0.746),vec3(0.0085),min(ink,1.0));
-    vec2 label = (p-vec2((wolfsburg ? 3.5 : 1.5)/9.0,0.50))*vec2(4.85,1.0);
-    float d = length(vec2(label.x,abs(label.y)-0.165));
-    float stamp = 1.0-smoothstep(0.117,0.152,d);
-    vec3 dye = label.y > 0.0 ? vec3(0.27,0.39,0.60) : vec3(0.63,0.24,0.15);
-    s.tint = mix(s.tint,dye*(1.0-0.83*line(d,0.101,0.02)),stamp);
-    s.rough = 0.34;
-  }
-  else if (kind == 12u && badge.w == 21.0) {
-    // French-market pressed aluminium number plate, black ground.
-    vec2 p = (skin-0.5)*vec2(1.1,1.15)+0.5;
-    float ink = wordmark(p,15)*step(abs(p.x-0.5),0.5)*step(abs(p.y-0.5),0.5);
-    ink += 1.0-inside(skin,vec2(0.5),vec2(0.492,0.469),0.016);
-    ink += 1.0-smoothstep(0.025,0.042,length(vec2((abs(skin.x-0.5)-0.467)*4.0,skin.y-0.5)));
-    s.tint = mix(vec3(0.0068),vec3(0.75),min(1.0,ink));
-    s.rough = 0.38;
-  }
-  else if (kind == 12u) {
-    float tens = floor(badge.w / 10.0);
-    float ink = race_number((skin - vec2(0.04,0.038)) * vec2(4.4,1.53));
-    ink += digit_ink((skin - vec2(0.54,0.038)) * vec2(4.4,1.53), 0.0);
-    ink += digit_ink((skin - vec2(0.745,0.038)) * vec2(4.4,1.53), tens);
-    // Small class numerals, two mounting screws and the registration dash.
-    vec2 high = (skin - vec2(0.34,0.70)) / vec2(0.12,0.255);
-    ink += digit_ink(high, 5.0) + digit_ink(high-vec2(1,0), 0.0) + digit_ink(high-vec2(2,0), tens);
-    ink += inside(skin, vec2(0.51,0.36),vec2(0.036,0.014),0.008);
-    ink += 1.0 - smoothstep(0.013,0.022,length(vec2(abs(skin.x-0.5)-0.36,(skin.y-0.82)*0.55)));
-    vec3 plate = mix(vec3(0.87,0.88,0.78),vec3(0.009,0.04,0.026),min(1.0,ink));
-    s.glow = plate * (0.36 + 0.39 * skin.y);
-    s.stuff = 4.0;
-  }
+  else if (kind == 12u) registration(s);
   else if (kind == 13u) {
     int row = int(extra*10.0+0.5);
     bool side = row == 8 || row == 9;
     vec2 p = skin;
     if (side) p.x = (p.x-0.5)*(row == 8 ? 1.24 : 2.3)+0.5;
-    float label = wordmark(p,row == 10 ? 14 : row == 8 ? 4 : min(row,8)) * step(0.0,p.x) * step(p.x,1.0);
+    float label = wordmark(p,row == 10 ? 13 : row == 8 ? 4 : min(row,8)) * step(0.0,p.x) * step(p.x,1.0);
     float ribs = row == 9 ? line(abs(skin.y-0.5),0.19,0.038)*step(0.26,abs(skin.x-0.5)) : 0.0;
     s.tint = mix(vec3(0.008+ribs*0.017),side ? colour.rgb : vec3(0.74),label);
     s.stuff = 0.3;
@@ -1200,7 +1156,7 @@ void main() {
       float edge = inside(skin,vec2(0.5),vec2(0.423,0.40),0.112);
       float inner = inside(skin,vec2(0.5),vec2(0.414,0.39),0.109);
       vec2 mark = (skin-vec2(0.5,0.615))*vec2(1.81,4.13)+0.5;
-      float ink = wordmark(mark,20)*step(abs(mark.x-0.5),0.5)*step(abs(mark.y-0.5),0.5);
+      float ink = wordmark(mark,15)*step(abs(mark.x-0.5),0.5)*step(abs(mark.y-0.5),0.5);
       s.tint = mix(s.tint,red*0.64,edge-inner);
       s.tint = mix(s.tint,ivory*0.83,ink);
     } else if (kind == 31u) {
@@ -1224,7 +1180,7 @@ void main() {
       vec2 label = vec2((skin.y-0.765)*10.0,0.5-skin.x)*vec2(sign(local.x),sign(local.x))+0.5;
       float cloth = inside(label,vec2(0.5),vec2(0.49,0.392),0.053);
       vec2 printAt = (label-0.5)*vec2(1.13,1.53)+0.5;
-      float ink = wordmark(printAt,20)*step(abs(printAt.x-0.5),0.5)*step(abs(printAt.y-0.5),0.5);
+      float ink = wordmark(printAt,15)*step(abs(printAt.x-0.5),0.5)*step(abs(printAt.y-0.5),0.5);
       float seamLine = line(abs(label.y-0.5),0.337,0.01);
       vec3 printColour = mix(vec3(0.015,0.019,0.027),ivory,max(ink,seamLine*0.52));
       s.tint = mix(s.tint,printColour,cloth);
@@ -1291,7 +1247,7 @@ void main() {
     s.tint = mix(s.tint,vec3(0.011,0.019,0.029),sunstrip);
     s.tint = mix(s.tint,vec3(0.71,0.030,0.016),line(skin.y,0.825,0.010));
     vec2 label = (skin-vec2(0.5,0.910))*vec2(7.0,7.56)+0.5;
-    float ink = wordmark(label,20)*step(abs(label.x-0.5),0.5)*step(abs(label.y-0.5),0.5);
+    float ink = wordmark(label,15)*step(abs(label.x-0.5),0.5)*step(abs(label.y-0.5),0.5);
     s.tint = mix(s.tint,vec3(0.75,0.77,0.68),ink);
     s.open = 0.76;
     s.rough = mix(0.32,0.056,lens*(1.0-sunstrip));
@@ -1430,7 +1386,7 @@ void main() {
       // Union of the water already on the panel and this splash.
       s.stuff = mix(s.stuff,3.375,clamp(wet,0.0,1.0));
     }
-    if (mud > 0.94) s.stuff = 0.0;
+    if (mud > 0.94 && s.stuff < 8.0) s.stuff = 0.0;
   }
   // Light through a transparent cover. Keep the water film separate
   // from the peak intensity, which takes the usual roughness channel.
@@ -1462,6 +1418,7 @@ void main() {
   out_drift = vec2(0.0);
 #else
   #ifdef MIRROR
+  if (s.stuff >= 8.0) s.glow = s.tint * plate_light(s.stuff);
   // What the paint reflects needs less care.
   vec2 key = terrain_uv(w.xz);
   vec2 ground_at = texture(chart, key).rg;

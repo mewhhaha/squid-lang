@@ -767,6 +767,47 @@ function checkSideGlass(car, points, indices) {
   windowFrames.delete(car);
 }
 
+// The rear lamps are line sources in plate coordinates. Decode their
+// positions as the material does, then locate the two physical lenses.
+function checkPlates(points, words, distant) {
+  const lamps = [],
+    faces = [[], []];
+  for (let j = 0; j < points.length; j += 8) {
+    const kind = (words[j + 7] >>> 16) & 255;
+    if (kind === 5) lamps.push(j);
+    if (kind === 12) faces[Number(points[j + 2] < 0)].push(j);
+  }
+  const limits = (list, axis) => {
+    const mm = list.map((j) => points[j + axis] * 1000);
+    return [Math.min(...mm), Math.max(...mm)];
+  };
+  for (const [rear, face] of faces.entries()) {
+    assert(face.length > 0);
+    const spec = words[face[0] + 7];
+    const [left, right] = limits(face, 0),
+      [bottom, top] = limits(face, 1);
+    assert(Math.abs(right - left - 300 - (spec & 255)) < 0.001);
+    assert(Math.abs(top - bottom - ((spec >>> 8) & 255)) < 0.001);
+    if (!rear || distant) continue;
+    const slot = words[face[0] + 6];
+    for (const side of [-1, 1]) {
+      const centre = [
+        side * (slot & 255),
+        (bottom + top) * 0.5 + ((slot >>> 8) & 255),
+        limits(face, 2)[0] - ((slot >>> 16) & 255),
+      ];
+      const bulb = lamps.filter((j) =>
+        centre.every((value, k) => Math.abs(points[j + k] * 1000 - value) < (k ? 10 : 50)),
+      );
+      assert(bulb.length > 0);
+      for (const [axis, value] of centre.entries()) {
+        const [low, high] = limits(bulb, axis);
+        assert(Math.abs(0.5 * (low + high) - value) < 0.001);
+        if (!axis) assert(Math.abs(0.5 * (high - low) - (spec >>> 24)) < 0.001);
+      }
+    }
+  }
+}
 let badgeAtlas = 0,
   spatterSheets = 0;
 let workLights = 0;
@@ -903,6 +944,21 @@ for (let batch = 0; batch < 64; batch++) {
           if (coverage > 0 && coverage < 255) edges++;
         }
         assert(solid > 8000 && edges > 1000);
+        // Every plate die in use has an uninked margin. A stray texel
+        // at the boundary can run the full height of a number plate.
+        for (let die = 0; die < 32; die++) {
+          const start = i + 5 + (4 + (die >> 4)) * 48 * width + (die & 15) * 48;
+          let press = 0;
+          for (let y = 0; y < 48; y++) {
+            for (let x = 0; x < 48; x++) {
+              const ink = (words[start + y * width + x] >>> 8) & 255;
+              if (x === 0 || y === 0 || x === 47 || y === 47) assert.equal(ink, 0);
+              press += ink;
+            }
+          }
+          if (die < 25 && die !== 3 && die !== 7) assert(press > 12000);
+          if (die === 31) assert.equal(press, 0);
+        }
       }
       if (words[i] === 21) {
         const park = new Float32Array(words.buffer, words.byteOffset + 4 * (i + 2), words[i + 1]);
@@ -1190,6 +1246,7 @@ for (let batch = 0; batch < 64; batch++) {
         if ((name >= 272 && name < 278) || (name >= 290 && name < 296)) {
           const simple = name >= 290;
           const id = name - (simple ? 290 : 272);
+          checkPlates(points, words.subarray(i + 4, i + 4 + points.length), simple);
           const radius = outerRadii[id],
             reach = wheelbases[id] * 0.5;
           const flaps = Array.from({ length: 4 }, () => new Map());

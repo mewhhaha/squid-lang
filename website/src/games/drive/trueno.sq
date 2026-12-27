@@ -4,6 +4,7 @@ import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import { Chassis } from "./fleet"
 import * as coach from "./coach"
+import * as fleet from "./fleet"
 import * as shape from "./shape"
 import * as mouldings from "./mouldings"
 import { Shape, Stuff, block, corner, rod, rounded, stuff, weave } from "./shape"
@@ -185,7 +186,7 @@ pub func front (out: own Shape) -> (car: Chassis) -> (offset: F32) -> (h: F32): 
   out := scoop self end
   let plate = vec 0.0 0.301 (end + 0.039)
   out := rounded self plate 0.184 0.092 0.029 0.014 trim
-  return rounded out (plate + z * 0.029) 0.165 0.082 0.004 0.009 (stuff 0xe6e1d4 0.38 0.12 shape.plate 0.0)
+  return mouldings.number out fleet.trueno (plate + z * 0.029) 0.004 true
 
 func turn (out: own Shape) -> (way: F32) -> (end: F32) -> (h: F32) -> (half: F32) -> (depth: F32) -> (made: Stuff): Shape =>
   let pivot = vec (way * 0.616) h (end + 0.145)

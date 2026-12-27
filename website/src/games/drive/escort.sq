@@ -4,6 +4,8 @@ import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import { Chassis } from "./fleet"
 import * as coach from "./coach"
+import * as mouldings from "./mouldings"
+import * as fleet from "./fleet"
 import * as shape from "./shape"
 import { Shape, beading, block, corner, oriented, rod, rounded, stuff, triangle, weave } from "./shape"
 
@@ -12,7 +14,6 @@ const seal = stuff 0x141619 0.56 0.0 shape.plain 0.52
 const black = stuff 0x060609 0.74 0.0 shape.plain 0.31
 const alloy = stuff 0xadaea9 0.29 0.78 shape.plain 0.91
 const chrome = stuff 0xebece8 0.16 0.94 shape.trim 0.98
-const plate = stuff 0xe7e6dd 0.36 0.07 shape.plate 0.0
 const x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
 const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
@@ -134,7 +135,7 @@ pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
     out := block self (at + z * 0.006 + y * 0.002) 0.459 0.001 0.001 alloy
   let at = vec 0.0 0.432 (end + 0.008)
   out := rounded self at 0.266 0.061 0.022 0.011 seal
-  return rounded out (at + z * 0.022) 0.260 0.055 0.004 0.006 plate
+  return mouldings.number out fleet.escort (at + z * 0.022) 0.004 true
 
 pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32): Shape =>
   let end = car.length * (-0.5)
@@ -167,7 +168,7 @@ pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32): Shape =>
       out := oriented self (point + normal * 0.001) right forward 0.005 0.032 0.002 0.004 0.0 4 seal
   let at = p + z * 0.006
   out := rounded self at 0.273 0.063 0.018 0.009 seal
-  out := rounded self (at - z * 0.021) 0.260 0.055 0.005 0.006 plate
+  out := mouldings.number self fleet.escort (at - z * 0.021) 0.005 true
   let key = p + y * 0.205 + z * 0.016
   out := rod self key (key - z * 0.021) 0.016 0.013 20 chrome
   out := rod self (key - z * 0.021) (key - z * 0.022) 0.013 0.0 20 alloy

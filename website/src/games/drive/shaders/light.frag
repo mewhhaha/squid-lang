@@ -626,10 +626,11 @@ void main() {
       // The window field includes diffuse lamp light. Retain the
       // narrow specular glints on the visor and harness buckles.
       vec3 diffuse = base*(1.0-cabin);
-      vec3 beams = rally_lights(p, n, v, diffuse, rough, film, max(0.0,stuff-6.0), contact);
+      vec3 beams = rally_lights(p, n, v, diffuse, rough, film, stuff < 8.0 ? max(0.0,stuff-6.0) : 0.0, contact);
       if (work_target.w > 0.5) beams += service_light(p,n,v,diffuse,f0,al,film) * (1.0-smoothstep(52.0,71.0,distance(eye.xyz,work_target.xyz)));
       c = c * mix(contact,1.0,cabin) + beams * mix(0.6, 1.0, open) * (1.0-0.24*cabin);
     }
+    if (stuff >= 8.0) c += base * plate_light(stuff);
     light = vec4(c, 1.0);
   }
   // Apply extinction at the depth of this pixel. Interpolating it
