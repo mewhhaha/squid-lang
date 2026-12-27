@@ -467,12 +467,18 @@ Reach reach_for(float t, bool columnShift) {
 
 // First and third are down on the 601. The outer pair draws the
 // selector out of the dash. Cross the gate with the grip in neutral.
-vec2 gate(float g, bool columnShift) {
-  if (columnShift) return vec2((g > 2.5 ? 41.0 : 91.0), mod(g,2.0) > 0.5 ? 0.09 : 1.33);
+// R sits beyond first on the column. The T50 uses the rear slot
+// across from fifth. Our other floor boxes use a left-hand lockout.
+vec2 gate(float g, bool columnShift, float seat) {
+  if (g < 0.5) {
+    if (columnShift) return vec2(96.0,0.09);
+    return seat > 0.0 ? vec2(39.0,-38.0) : vec2(-64.0,42.0);
+  }
+  if (columnShift) return vec2((g > 2.5 ? 41.0 : 72.0), mod(g,2.0) > 0.5 ? 0.09 : 1.33);
   return vec2((floor((g-1.0)*0.5)-1.0)*39.0,mod(g,2.0) > 0.5 ? 42.0 : -38.0);
 }
-vec2 travel(vec3 gears, bool columnShift) {
-  vec2 a = gate(gears.x,columnShift), b = gate(gears.y,columnShift);
+vec2 travel(vec3 gears, bool columnShift, float seat) {
+  vec2 a = gate(gears.x,columnShift,seat), b = gate(gears.y,columnShift,seat);
   // rack.operate advances only after the hand closes on the selector.
   // An in-line shift crosses neutral in one stroke. For a lane
   // change, round off the two corners as the grip passes neutral.

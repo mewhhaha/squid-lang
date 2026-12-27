@@ -385,7 +385,7 @@ func couple (car: Car) -> (x: Axle) -> (reverse: Bool) -> (gas: F32) -> (dt: F32
   let speed = max (idle / rpm_per_rad) (car.revs / rpm_per_rad + crank * step)
   let launch = smoothstep idle (idle + 0.25 * setup.limit) car.revs
   let rolling = smoothstep (idle + 85.0) (idle + 480.0) (road * rpm_per_rad)
-  let pressure = if x.lock or car.shift > 0.0 or (freewheel and gas < 0.01) then 0.0 else max rolling launch
+  let pressure = if x.lock or car.shift > 0.0 or rack.changing_direction car.hand or (freewheel and gas < 0.01) then 0.0 else max rolling launch
   // The pedal takes up free play first. As the diaphragm lifts, the
   // friction faces shed clamp load. On release the same flywheel and
   // tyres solve the change in shaft speeds, even with no throttle.
@@ -528,8 +528,13 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
 
   let fwd = setup.front_drive
   let spinning = if fwd then (a.spin + b.spin) * 0.5 else (c.spin + d.spin) * 0.5
-  let backwards = hands.brake > 0.1 and u < 0.65 and hands.gas < 0.1 and hands.clutch == 0.0 and (car.kick == 0.0 or car.feet.clutch == 0.0)
-  let pedal = if backwards then (if u > -8.0 then hands.brake else 0.0) else hands.gas
+  let backwards = car.reversing
+  let changing = rack.changing_direction car.hand
+  let opposing = changing or (backwards and (hands.clutch > 0.0 or hands.gas > 0.1))
+  let service = if opposing then max hands.brake hands.gas else if backwards then 0.0 else hands.brake
+  let pedal = if opposing then 0.0 else if backwards then (if u > -8.0 then hands.brake else 0.0) else hands.gas
+  car.gas := pedal
+  car.brake := service
   let tail = if not hands.assisted or hands.lock or u < 6.0 then 0.0 else abs (s - car.yawing * rear) / u
   // In the Cup a sliding rear axle is deliberate. Let the driver feed
   // in power while countersteering. Keep a margin for catching a spin.
@@ -541,16 +546,17 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   let bite = if hands.assisted and not hands.lock then 1.0 - 0.82 * smoothstep 0.16 0.52 slip * (1.0 - 0.45 * slide) else 1.0
   let synced = spinning * fleet.ratio setup car.gear * rpm_per_rad
   let blip = if car.gear < car.previous then 0.92 * smoothstep 25.0 365.0 (synced - car.revs) else 0.0
-  let gas = if car.revs >= setup.limit then 0.0 else if car.shift > 0.0 then blip else pedal * calm * bite
-  let stop = if backwards then 0.0 else hands.brake * mass * gravity * radius * 1.20
+  let crossing = backwards and car.feet.across > 0.0
+  let gas = if crossing or changing or car.revs >= setup.limit then 0.0 else if car.shift > 0.0 then blip else pedal * calm * bite
+  let stop = service * mass * gravity * radius * 1.20
   if not neutral:
-    let open = car.shift > 0.0 or (hands.lock and not fwd)
+    let open = changing or car.shift > 0.0 or (hands.lock and not fwd)
     let press = if car.shift > 0.0 then gas else pedal
-    car.feet := rack.press self press (if backwards then 0.0 else hands.brake) (if open then 1.0 else hands.clutch) dt
+    car.feet := rack.press self press service (if open then 1.0 else hands.clutch) dt
     // Give the driven wheels one upshift interval to take the load
     // after pedal return. Otherwise a rev flare alone grabs a taller
     // gear in the middle of the catch. Manual shifts remain available.
-    car.kick := if hands.clutch > 0.0 then 1.0/9.0 + 0.19 else max 0.0 (self - dt)
+    car.kick := if hands.clutch > 0.0 then 1.0/9.0 + 0.19 else if changing then 1.0/9.0 else max 0.0 (self - dt)
   // Crossfall and grade under the car, relative to its attitude.
   // Use the full travel to the road even when a wheel reaches its stop.
   let across_front = (ha-hb)/(2.0*track)
@@ -642,7 +648,6 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   car.c.brake := brakes.advance self rear_iron fc.braked speed c.water dt
   car.d.brake := brakes.advance self rear_iron fd.braked speed d.water dt
   car.transmitted := transmitted
-  car.reversing := backwards and not neutral
   car.revs := revs
   car.throttle := gas
   car.push_long := self + (al - self) * dt * 9.0
@@ -854,7 +859,7 @@ func coat (before: F32) -> (front: Wheel) -> (rear: Wheel) -> (metres: F32): F32
 // gearbox or a locked driven axle. Check the road speed as well.
 pub func gearbox (car: own Car) -> (hands: Hands) -> (seconds: F32): Car =>
   car.shift := max 0.0 (self - seconds)
-  if car.shift > 0.0 or hands.lock or hands.change == $Hold:
+  if car.reversing or rack.changing_direction car.hand or car.shift > 0.0 or hands.lock or hands.change == $Hold:
     return car
   let setup = car.chassis
   let gear = car.gear
@@ -890,6 +895,23 @@ func travelled (road: circuit.Circuit) -> (before: F32) -> (after: F32): F32 =>
 pub func drive (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (seconds: F32): Car =>
   return motion_step road car hands seconds false
 
+// Both the body and the driven wheels must slow to walking pace.
+// A sideways car or a stopped axle on a spinning car cannot select
+// reverse. Once in R, lift to coast. The opposing pedal first brakes,
+// then asks for first gear. A caught shift finishes before the next.
+func selector (car: Car) -> (hands: Hands): U32 =>
+  let link = car.hand
+  if rack.changing_direction link and link.phase > 0.0:
+    return link.gear
+  let spin = if car.chassis.front_drive then max (abs car.a.spin) (abs car.b.spin) else max (abs car.c.spin) (abs car.d.spin)
+  let stopped = car.speed < 0.58 and spin*car.chassis.radius < 0.85
+  if car.reversing:
+    return if hands.gas > 0.1 and stopped and not hands.lock then 1 else 0
+  if stopped and hands.brake > 0.1 and hands.gas < 0.1 and hands.clutch == 0.0 and not hands.lock:
+    // The automatic clutch for this selection is distinct from a
+    // deliberate pedal hold to keep the car on the foot brake.
+    if link.gear == 0 or car.kick == 0.0 or car.feet.clutch == 0.0: return 0
+  return car.gear
 func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (seconds: F32) -> (neutral: Bool): Car =>
   let steps = max 1 (F32.to_u32 (seconds * 240.0 + 0.5))
   let dt = seconds / U32.to_f32 steps
@@ -902,23 +924,36 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
   now.rub.grind := self * fade 11.0 seconds
   now.rub.work := 0.0
   now.rub.peak := 0.0
-  now.gas := hands.gas
-  now.brake := hands.brake
   let box = rack.steering now.chassis
   let goal = rack.column box hands.steer
   let column = rack.column box now.steer
+  let outside = fleet.seat now.chassis.id
+  let dash_shift = now.chassis.id == fleet.trabant
+  let close = car.shift == 0.0 and hands.brake > 0.1 and car.speed < 1.8
+  let manoeuvre = not neutral and (car.reversing or rack.changing_direction car.hand or close)
   let rim: #[F32] = Array.with_capacity steps
   for _ in 0..steps:
     let (angle,rate) = rack.push box column now.rack_speed goal now.speed dt
     column := angle
     now.steer := rack.axle box angle
-    rim := self.push (angle*box.gain)
+    // For the unsynchronised gear the selector controls engagement,
+    // so integrate it alongside the clutch at the tyre substep.
+    if manoeuvre:
+      let next = selector now hands
+      now.hand := rack.operate self next (now.locked > 0.0) dash_shift dt
+      now.grip := rack.steering_hands self (angle*box.gain) outside now.hand dt
+      now.reversing := rack.reverse_switch now.hand
+      if now.reversing:
+        now.gear := 1
+        now.previous := 1
+    else:
+      rim := self.push (angle*box.gain)
     now.rack_speed := rate
     now := moment road self hands dt neutral
     // Below walking pace the brake key can engage reverse. Read the
     // gearbox and brake switch after each substep, including a change
     // halfway through a frame. A handbrake pull never lights the stops.
-    let stop = not neutral and not now.reversing and hands.brake > 0.05
+    let stop = not neutral and now.brake > 0.05
     now.bulbs := filament.advance self stop now.reversing dt
     now.spot := circuit.locate_near road self.index now.x now.z
     now := fenced road self
@@ -927,8 +962,6 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
   // Leave the hand on the lever across consecutive downshifts.
   // Once the shift is known, trace the actual substeps. A rack can
   // slow down, reverse or hit the end stop inside a single frame.
-  let outside = fleet.seat now.chassis.id
-  let dash_shift = now.chassis.id == fleet.trabant
   for angle in rim:
     now.hand := rack.operate self now.gear (now.locked > 0.0) dash_shift dt
     now.grip := rack.steering_hands self angle outside now.hand dt

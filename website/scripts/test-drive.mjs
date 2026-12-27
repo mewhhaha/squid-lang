@@ -1659,6 +1659,26 @@ for (let batch = 0; batch < 64; batch++) {
         const indices = words.subarray(i + 4 + vertices * 8, i + 2 + words[i + 1]);
         assert(indices.length && indices.length % 3 === 0);
         assert(indices.every((index) => index < vertices));
+        if (name === 270) {
+          // The 601 folds the switch row into two banks. A triangle
+          // crossing that break would stretch across the new bracket.
+          const switchAt = (index) => {
+            const x = points[index * 8],
+              y = points[index * 8 + 1];
+            if (x >= -202 || y >= -320) return -1;
+            const key = Math.floor(0.5 + (x + 468) / 44);
+            assert(key >= 0 && key < 6 && Math.abs(x + 468 - key * 44) <= 18.001);
+            return key;
+          };
+          const switches = new Set();
+          for (let t = 0; t < indices.length; t += 3) {
+            const key = switchAt(indices[t]);
+            assert.equal(switchAt(indices[t + 1]), key);
+            assert.equal(switchAt(indices[t + 2]), key);
+            if (key >= 0) switches.add(key);
+          }
+          assert.equal(switches.size, 6);
+        }
         const car = words[i + 2] - 272;
         const raw = words.subarray(i + 4, i + 4 + vertices * 8);
         const packed = elements(name, raw, indices);
@@ -2428,13 +2448,18 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   if (cues[13] === 0) assert.equal(cues[17], 0);
   if (cues[13] === 1 && cues[17] > 0.35 && Math.abs(cues[18]) > 0.25)
     cheering.add(Math.sign(cues[18]));
-  // The drivetrain can accept the next command as the hand completes
-  // a throw. The only possible lag is a grip on the moving selector.
-  if (condition[25] !== cues[0]) {
+  // Reverse is selected mechanically. The target gate changes before
+  // the switch closes. Forward shifts can queue during a throw.
+  if (condition[25] === 0 || (condition[24] === 0 && condition[26] < 1)) {
+    const reverse =
+      (condition[25] === 0 && condition[26] >= Math.fround(0.91)) ||
+      (condition[24] === 0 && condition[26] < Math.fround(0.17));
+    assert.equal(cues[0] === 0, reverse);
+  } else if (condition[25] !== cues[0]) {
     assert(condition[26] > 0 && condition[27] === 1 && condition[PEDALS] === 0);
   }
   for (let k = 24; k < 48; k += 4) {
-    for (let j = 0; j < 2; j++) assert(condition[k + j] >= 1 && condition[k + j] <= 5);
+    for (let j = 0; j < 2; j++) assert(condition[k + j] >= 0 && condition[k + j] <= 5);
     for (let j = 2; j < 4; j++) assert(condition[k + j] >= 0 && condition[k + j] <= 1);
   }
   assert(cues[16] === 0 || cues[16] === 1);
@@ -2442,7 +2467,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   if (head[28] === 0) assert.equal(cues[14], 0);
   assert(Number.isInteger(cues[9]) && cues[9] >= -1 && cues[9] <= 18);
   if (cues[9] > 0) instructions.push(cues[9]);
-  assert(cues[0] >= 1 && cues[0] <= 5);
+  assert(Number.isInteger(cues[0]) && cues[0] >= 0 && cues[0] <= 5);
   shifted ||= cues[0] > 1 && cues[1] > 0;
   if (head[28] !== 0) assert(water);
   if (head[28] === 0 && water) {
@@ -2739,7 +2764,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [shaft, pair, input, torque, reverse, cup] = controls.subarray(73);
     assert(shaft >= 0 && pair >= 0 && pair <= 7800 && input >= 0 && input <= 7800);
     assert(Math.abs(torque) < 1.3501);
-    assert(reverse === 0 || reverse === 1);
+    assert.equal(reverse, Number(cues[0] === 0));
     assert.equal(cup, cues[30]);
     const front = choice === 2 || choice === 4 || choice === 5;
     if (front) assert.equal(input, 0);
@@ -3036,13 +3061,35 @@ assert.deepEqual([...pullBrake, ...transfer].map((v) => v.cable).filter(Boolean)
 {
   const follower = new Levers();
   const link = new Float32Array(CONDITION_WORDS);
-  for (const gear of [3, 5, 2, 1]) {
+  for (const gear of [3, 5, 2, 1, 0]) {
     link.set([gear - (gear > 1 ? 1 : -1), gear, 1, 1], 24);
     link.set([1, gear % 2], PEDALS);
     for (const jump of [true, false, false]) {
       follower.read(link, PEDALS, jump);
       assert(!follower.lift && !follower.gate && !follower.brake);
     }
+  }
+  // A shift out of R starts at gate zero. That slot is a live
+  // sample for the selector click and the cable, even at rest.
+  for (const [from, to] of [
+    [0, 1],
+    [1, 0],
+  ]) {
+    link.fill(0);
+    link.set([from, from, 1, 1], 24);
+    follower.read(link, PEDALS, true);
+    link.set([from, to, 0.3, 1], 24);
+    follower.read(link, PEDALS, false);
+    assert(follower.lift && !follower.gate);
+    follower.read(link, PEDALS, false);
+    assert(!follower.lift && !follower.gate);
+    link[26] = 0.94;
+    follower.read(link, PEDALS, false);
+    assert.equal(follower.gate, Math.sign(to - from));
+    link[PEDALS + 1] = 1;
+    follower.read(link, PEDALS, false);
+    assert.equal(follower.brake, 1);
+    assert(!follower.lift && !follower.gate);
   }
 }
 assert(frame(0, 128).manual);
@@ -3249,6 +3296,11 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         brakeLight: bulbs[3],
         reversingLight: bulbs[99],
         brakePedal: f[35],
+        selected: cues[0],
+        gateFrom: material[24],
+        gateTo: material[25],
+        gateTravel: material[26],
+        handExtension: material[27],
         cup: cues[30],
         car: cues[10],
         duel,
@@ -3483,10 +3535,36 @@ function checkSchool() {
       assert.equal(stop.brakePedal, 0);
     }
   }
-  const warm = schoolFrame();
-  assert(warm.reversingLight > 0 && warm.reversingLight < 1);
-  for (let i = 0; i < 11; i++) schoolFrame();
-  assert.equal(schoolFrame().reversingLight, 0);
+  // Lifting in reverse leaves the lever seated and the white lamps
+  // on. The gas key brakes, then takes the lever back to first.
+  for (let i = 0; i < 6; i++) {
+    const coastingBack = schoolFrame();
+    assert.equal(coastingBack.gateTo, 0);
+    assert.equal(coastingBack.gateTravel, 1);
+    assert.equal(coastingBack.selected, 0);
+    assert.equal(coastingBack.reversingLight, 1);
+    assert.equal(coastingBack.brakeLight, 0);
+  }
+  let overlap = false,
+    movingGate = false,
+    decay = false;
+  for (let i = 0; i < 56; i++) {
+    const restart = schoolFrame(4);
+    if (restart.brakeLight > 0.5 && restart.reversingLight > 0.9) overlap = true;
+    if (restart.gateFrom === 0 && restart.gateTravel > 0 && restart.gateTravel < 1) {
+      assert.equal(restart.handExtension, 1);
+      assert.equal(restart.clutch, 1);
+      movingGate = true;
+    }
+    if (restart.selected === 1 && restart.reversingLight > 0 && restart.reversingLight < 1)
+      decay = true;
+  }
+  assert(overlap && movingGate && decay);
+  const ahead = schoolFrame(4);
+  assert.equal(ahead.reversingLight, 0);
+  assert.equal(ahead.selected, 1);
+  assert.equal(ahead.gateTo, 1);
+  assert.equal(ahead.gateTravel, 1);
   // Slide across the gap without releasing the other thumb. Check the
   // neutral zone and both limits at the same rolling start.
   let previous = -1;

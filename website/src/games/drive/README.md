@@ -166,7 +166,9 @@ travel. A blue bar follows your clutch pedal. An amber (!) shows a
 handbrake application. The foot brake
 operates the rear stop lamps independently. Keep braking to a stop
 and hold to select reverse. The white lamp comes on as **R** engages.
-Rolling downhill backwards in a forward gear leaves it off.
+Lift to coast in R. Hold the accelerator to brake, come to rest and
+pull away in first. Hold the clutch with the brake to stay in first.
+Rolling downhill backwards in a forward gear leaves the white lamp off.
 
 At the finish, press **C**, tap **Times** or use the upper face button
 to compare the drivers. The amber row is yours. Drift Cup shows road
@@ -559,9 +561,28 @@ of a second. The hand finishes that reach before crossing to the other
 lever, and the brake returns to its stop before the hand lets go. Each
 completed grip carries the floor lever through its gate in 87 ms or
 the column lever in 120 ms. The driver finishes a throw already under
-way before responding to another selection. The transmission and
+way before responding to another selection. The forward gears and
 handbrake respond to the controls independently of the visible hand.
-Even a short tap can play a complete pull. The floor shifter
+Even a short tap can play a complete pull.
+
+In and out of R, the actual selector controls the clutch and the
+switch at each tyre step. Both the car and driven wheels must slow
+below walking pace. The driver holds the clutch open and takes
+181 ms through the floor gate or 228 ms through the column gate after
+reaching the lever. The 601 driver presses the rod beyond first and
+turns the lever down as in
+[figure 20 of the handbook](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=18).
+The 601 linkage travels from 41 to 72 mm and seats in R at 96 mm.
+The compact trip unit sits higher and to the right, with two rows of
+three switches under it. The cockpit, exterior and visor reflection
+use the same mount. The Toyota uses the gate across from fifth.
+The other rally cars use
+a left-hand lockout. These distances and timings are estimates. The
+reverse switch closes late in the throw and opens as the driver
+leaves the slot. The foot brake works while backing up, so the white
+and red lights can shine together.
+
+The floor shifter
 has a 42 mm ball, with the centres of the rubber bellows following the
 shaft at each fold. The driver cups the ball from above and rolls the
 forearm as it crosses the gate. The 601 driver tucks the elbow in

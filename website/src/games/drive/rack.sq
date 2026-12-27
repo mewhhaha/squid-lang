@@ -211,6 +211,15 @@ pub func extension (r: Linkage) -> (column: Bool): F32 =>
   let bump = r.reach * (1.0-r.reach)
   return fraction + (if column then 0.58*bump*bump*(1.0-r.across) else 0.0)
 
+// A reverse throw is slow enough to see the hand come up from
+// the rim, pass through neutral and seat the idler. Release the old
+// switch before the hand reaches the cross-gate and close the new
+// one near the end. The clutch stays open until the throw is over.
+pub func changing_direction (r: Linkage): Bool =>
+  return r.phase < 1.0 and (r.previous == 0 or r.gear == 0)
+
+pub func reverse_switch (r: Linkage): Bool =>
+  return (r.gear == 0 and r.phase >= 0.91) or (r.previous == 0 and r.phase < 0.17)
 // Complete one arc at a time. Travelling sideways and reaching out in
 // the same instant would fling the hand across the top of both levers.
 pub func operate (r: own Linkage) -> (gear: U32) -> (pull: Bool) -> (column: Bool) -> (dt: F32): Linkage =>
@@ -256,7 +265,9 @@ pub func operate (r: own Linkage) -> (gear: U32) -> (pull: Bool) -> (column: Boo
     r.stroke := min 1.0 (self + dt*14.5)
     r.tap := max 0.0 (self - dt)
   else:
-    r.phase := min 1.0 (self + dt/(if column then 0.12 else 0.087))
+    let lockout = r.gear == 0 or r.previous == 0
+    let seconds = if lockout then (if column then 0.228 else 0.181) else if column then 0.12 else 0.087
+    r.phase := min 1.0 (self + dt/seconds)
     r.pause := 0.019
   return r
 // A hand leaving the rim retains a little of its angular velocity,

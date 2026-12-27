@@ -86,7 +86,7 @@ void helmet_light(inout Skin s,bool visor) {
   float spread = max(s.rough*s.rough,0.44*length(fwidth(d)));
   float side = badge.w == 86.0 ? -1.0 : 1.0;
   vec4 pick;
-  if (visor && driver >= 2 && dial_ray(p,d,side,spread,tach,pick)) {
+  if (visor && driver >= 2 && dial_ray(p,d,side,spread,tach,badge.w==6.0,pick)) {
     // The shift lights are brighter than the displays. Give them
     // the full range and scale the LCDs by their emitted power.
     vec3 lcd = pick.w < 0.0 ? sqrt(pick.rgb)

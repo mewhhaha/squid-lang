@@ -1126,7 +1126,7 @@ func instruments (state: State): #[F32] =>
   let cyan = $dash.Ink { r: 0.94, g: 0.77, b: 0.52, a: 1.0 }
   let dim = $dash.Ink { r: 0.29, g: 0.23, b: 0.15, a: 0.78 }
   let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
-  out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and ((car.brake > 0.05 and not car.reversing) or car.locked > 0.0)) elapsed
+  out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and (car.brake > 0.05 or car.locked > 0.0)) elapsed
 
   if state.trial.id != 0:
     return hud.lesson_meter out state.trial.id car elapsed cyan dim
@@ -2059,7 +2059,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     shutter.seat, me.steer, me.revs, me.speed,
     if state.mode == $Racing and shutter.vibrate then impact else 0.0,
     if state.mode == $Racing and shutter.vibrate then buzz else 0.0,
-    me.throttle, if state.mode == $Racing and not me.reversing then me.brake else 0.0,
+    me.throttle, if state.mode == $Racing then me.brake else 0.0,
     me.push_side, me.push_long, me.lean,
     // Number of lit red lamps on the gantry. A negative value means go.
     if state.mode == $Lights then U32.to_f32 (start_bulbs state) else if state.mode == $Racing and state.trial.id == 0 and state.since < 1.2 then -1.0 else 0.0,
@@ -2308,7 +2308,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
         info := self.extend (poses #[prior])
       out := parcel self the_ghost (numbers info)
   let cues = #[
-    U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (me.wiper / rain.period),
+    (if me.reversing then 0.0 else U32.to_f32 me.gear), me.shift, me.knock, slide, turf, spray, right_water, mine, floor (me.wiper / rain.period),
     if state.radio then U32.to_f32 state.clip else -1.0,
     U32.to_f32 me.chassis.id, me.chassis.limit, fleet.seat me.chassis.id,
     // The host can offer thumb controls that fit this part of the race.
