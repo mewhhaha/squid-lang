@@ -5,6 +5,9 @@
 import motorURL from "./motor.ts?worker&url";
 import { Impacts } from "./impacts";
 import effects from "./forest.mp3?url";
+import hardware from "./levers.mp3?url";
+import { Levers } from "./levers";
+import { PEDALS } from "./view";
 import calls from "./calls.mp3?url";
 
 const rate = 32000;
@@ -14,7 +17,10 @@ const clips = {
   exhaust: [8.96, 4],
   rain: [13.36, 10],
   gravel: [23.76, 8],
-  shift: [32, 0.68],
+  // Separate knocks in the original selector recording. Leave the
+  // pause to the driver's hand, including during half-speed playback.
+  lift: [32.091, 0.161],
+  shift: [32.265, 0.395],
   wiper: [32.76, 1.3],
   return: [34.14, 1.3],
   water: [35.52, 2.1],
@@ -29,6 +35,11 @@ const clips = {
   crowd: [60.03, 11.5],
   guard: [71.77, 1.29],
   scrape: [73.3, 2.96],
+  // Short takes from the separate handbrake recording.
+  squeeze: [0.008, 0.225, true],
+  stop: [0.246, 0.251, true],
+  tug: [0.504, 0.225, true],
+  spring: [0.761, 0.238, true],
 } as const;
 type Clip = keyof typeof clips;
 const engines = ["idle", "intake", "exhaust", "twinIdle", "twin", "sixIdle", "six"] as const;
@@ -119,7 +130,8 @@ export class RallyMix {
   readonly #duck: GainNode;
   #car = -1;
   #doppler = 1;
-  #gear = 1;
+  readonly #levers = new Levers();
+  #hardware?: AudioBuffer;
   #strike = -1;
   #splash = -1;
   #glass = -1;
@@ -173,6 +185,10 @@ export class RallyMix {
     const now = this.#ctx.currentTime;
     this.#main.gain.cancelScheduledValues(now);
     this.#main.gain.setTargetAtTime(muted ? 0 : 1, now, 0.009);
+  }
+
+  handles(samples: AudioBuffer): void {
+    this.#hardware = samples;
   }
 
   attach(samples: AudioBuffer, when: number): void {
@@ -250,33 +266,29 @@ export class RallyMix {
   }
 
   #play(key: Clip, level: number, pan: number, pitch: number, when: number): void {
-    if (!this.#audio || level < 0.004) return;
-    const [start, length] = clips[key];
+    const [start, length, handle] = clips[key];
+    const samples = handle ? this.#hardware : this.#audio;
+    if (!samples || level < 0.004) return;
     const gain = this.#ctx.createGain();
     const source = this.#ctx.createBufferSource();
     const stereo = this.#ctx.createStereoPanner();
     gain.gain.value = level;
     stereo.pan.value = pan;
-    source.buffer = this.#audio;
+    source.buffer = samples;
     source.playbackRate.value = pitch * this.#doppler;
     source.connect(gain).connect(stereo).connect(this.#main);
     source.start(when, start, length);
   }
 
-  update(head: Float32Array, cues: Float32Array, when: number, impacts?: Float32Array): void {
-    const [
-      gear = 1,
-      shift = 0,
-      hit = 0,
-      ,
-      dirt = 0,
-      water = 0,
-      side = 0,
-      gain = 1,
-      sweep = 0,
-      call = 0,
-      car = 0,
-    ] = cues;
+  update(
+    head: Float32Array,
+    cues: Float32Array,
+    when: number,
+    impacts?: Float32Array,
+    linkage?: Float32Array,
+  ): void {
+    const [, , hit = 0, , dirt = 0, water = 0, side = 0, gain = 1, sweep = 0, call = 0, car = 0] =
+      cues;
     this.#doppler = cues[26] ?? 1;
     if (car !== this.#car) {
       // Car changes only happen in the service park. Crossfade between
@@ -292,6 +304,7 @@ export class RallyMix {
       this.#strike = this.#splash = this.#glass = -1;
       if (this.#intercom) this.#call(-1, when);
     }
+    if (linkage) this.#levers.read(linkage, PEDALS, seek || time === this.#last);
     this.#impacts.update(time === this.#last ? undefined : impacts, when, seek);
     if (call > 0 || (call < 0 && this.#intercom)) this.#call(call, when);
     const cabin = head[28] !== 0;
@@ -365,14 +378,25 @@ export class RallyMix {
       when,
     );
     if (this.#last >= 0 && time >= this.#last) {
-      if (gear !== this.#gear && shift > 0)
-        this.#play(
-          "shift",
-          gain * (cabin ? 0.33 : 0.14),
-          cabin ? (cues[12] ?? 1) * -0.34 : body,
-          gear > this.#gear ? 1.09 : 0.95,
-          when,
-        );
+      if (linkage) {
+        const { lift, gate, brake } = this.#levers;
+        const pan = cabin ? (cues[12] ?? 1) * -0.34 : body;
+        const lever = gain * (cabin ? 0.33 : 0.14);
+        if (lift) this.#play("lift", lever * 0.72, pan, 1.05, when);
+        if (gate) this.#play("shift", lever, pan, gate > 0 ? 1.09 : 0.95, when);
+        if (brake) {
+          const { second } = this.#levers;
+          const clip = brake > 0 ? (second ? "tug" : "squeeze") : second ? "spring" : "stop";
+          const handleLevel = brake > 0 ? 0.36 : 0.29;
+          this.#play(
+            clip,
+            gain * (cabin ? handleLevel : 0.038),
+            pan * 0.84,
+            1.16 + 0.16 * move,
+            when,
+          );
+        }
+      }
       if (cabin && sweep !== this.#sweep && this.#sweep >= 0) {
         this.#play(sweep % 2 ? "wiper" : "return", 0.22, -0.08, 1.04 * (cues[28] ?? 1), when);
       }
@@ -413,7 +437,6 @@ export class RallyMix {
     }
     this.#collision = hit > (steel ? 0.55 : 0.96);
     this.#wet = water > 0.19;
-    this.#gear = gear;
     this.#sweep = sweep;
     this.#last = time;
   }
@@ -534,9 +557,10 @@ export class Speaker {
             if (!this.#signal.aborted && this.#mix) attach(this.#mix, buffer);
           })
           .catch(() => {
-            // The Squid synthesizer can play without either recording.
+            // The Squid synthesizer can play without the recorded layers.
           });
       };
+      load(hardware, (mix, buffer) => mix.handles(buffer));
       load(calls, (mix, buffer) => mix.navigator(buffer));
       load(effects, (mix, buffer) => mix.attach(buffer, context.currentTime));
     }
@@ -564,9 +588,14 @@ export class Speaker {
     );
   }
 
-  update(head: Float32Array, cues: Float32Array, impacts?: Float32Array): void {
+  update(
+    head: Float32Array,
+    cues: Float32Array,
+    impacts?: Float32Array,
+    linkage?: Float32Array,
+  ): void {
     if (!this.#context || !this.#mix) return;
-    this.#mix.update(head, cues, this.#context.currentTime, impacts);
+    this.#mix.update(head, cues, this.#context.currentTime, impacts, linkage);
   }
 
   play(words: Uint32Array): void {

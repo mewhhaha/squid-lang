@@ -1218,6 +1218,14 @@ scrape sounds, plus individual wiper, gear, water, impact and stone sounds. The 
 pitch-stabilised and crossfaded for playback. They approximate the sound
 of the specified vehicles.
 
+[Lever sounds](levers.ts) use the same poses as the gloves in the cabin.
+The first knock comes as the hand takes the selector, the second as it
+seats in the next slot. Their spacing follows the throw, even at half
+speed. The one-second `levers.mp3` holds two pairs of handbrake pulls
+and spring returns, also generated with OpenAI Sound. Both levers pan
+towards the transmission tunnel. A replay jump resets the contacts
+without sounding any movements skipped by the jump.
+
 Roadside cameras use the radial velocities of the microphone and the
 six engines to shift their pitches. Stationary cameras hear each car
 approach and recede. The tracking and cockpit cameras travel with the

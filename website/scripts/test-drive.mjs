@@ -41,6 +41,7 @@ import {
   POSE_STRIDE,
 } from "../src/games/drive/view.ts";
 import { connectProcess, loadGuest } from "../src/games/guest.ts";
+import { Levers } from "../src/games/drive/levers.ts";
 
 // A rendered pose survives skipped or repeated simulation steps. The
 // previous-transform shader expects seven vec4s per car, in this order.
@@ -1457,6 +1458,7 @@ function glassAfterChase(changeView) {
 assert.deepEqual(glassAfterChase(true), glassAfterChase(false));
 
 let matched = 0;
+const hardware = new Levers();
 function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60) {
   const skins = new Map();
   const timber = new Map();
@@ -2154,6 +2156,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   assert(audio.every((v) => Math.abs(v) < 1));
   stereo ||= audio[0] !== audio[1];
   rumble = Math.max(rumble, head[32], head[33]);
+  hardware.read(condition, PEDALS, false);
   return {
     cut: head[2],
     elapsed: head[3],
@@ -2166,6 +2169,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assisted: cues[20] === 1,
     gear: cues[0],
     previous: condition[24],
+    lift: hardware.lift,
+    seatGear: hardware.gate,
+    cable: hardware.brake,
     changing: condition[26],
     reach: condition[27],
     lever: condition[PEDALS],
@@ -2388,6 +2394,8 @@ assert(change[6].clutch > 0.999 && change[40].clutch === 0);
 const throws = change.filter(({ changing }) => changing > 0 && changing < 1);
 assert(throws.length >= 4 && throws.every(({ reach }) => reach === 1));
 assert(change[40].changing === 1 && change[40].reach === 0);
+assert.equal(change.filter((v) => v.lift).length, 1);
+assert.deepEqual(change.map((v) => v.seatGear).filter(Boolean), [1]);
 // Pull the fly-off brake, then go directly from there to the
 // floor shifter. The cable and pedal must return independently.
 const pullBrake = Array.from({ length: 22 }, () => frame(16));
@@ -2403,6 +2411,21 @@ assert(
   crossing.length >= 10 && crossing.every(({ pull, changing }) => pull === 0 && changing === 0),
 );
 assert(transfer[19].lever === 0 && transfer[19].changing > 0.5);
+assert.deepEqual(transfer.map((v) => v.seatGear).filter(Boolean), [-1]);
+assert.deepEqual([...pullBrake, ...transfer].map((v) => v.cable).filter(Boolean), [1, -1]);
+// Seeking directly into a hold must never play the skipped strokes.
+{
+  const follower = new Levers();
+  const link = new Float32Array(CONDITION_WORDS);
+  for (const gear of [3, 5, 2, 1]) {
+    link.set([gear - (gear > 1 ? 1 : -1), gear, 1, 1], 24);
+    link.set([1, gear % 2], PEDALS);
+    for (const jump of [true, false, false]) {
+      follower.read(link, PEDALS, jump);
+      assert(!follower.lift && !follower.gate && !follower.brake);
+    }
+  }
+}
 assert(frame(0, 128).manual);
 assert.equal(frame(0, manual).manual, false);
 assert.equal(frame(0, assists).assisted, false);

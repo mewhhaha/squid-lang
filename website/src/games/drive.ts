@@ -1141,8 +1141,8 @@ class Painter {
     }
   }
 
-  condition(words: Uint32Array): void {
-    this.#condition.set(new Float32Array(words.buffer, words.byteOffset, words.length));
+  condition(values: Float32Array): void {
+    this.#condition.set(values);
     for (let car = 0; car < this.#models.length / POSE_STRIDE; car++) {
       const normal = roadNormal(this.#models, car, this.#condition);
       this.#roadUp.set(normal, car * 6);
@@ -2537,6 +2537,7 @@ export const startDrive: Start = async (
     let road = 0;
     let standings: Arrival[] | undefined;
     let impacts: Float32Array | undefined;
+    let linkage: Float32Array | undefined;
     let duel: RoadStatus["duel"];
     ready = reply[0] !== 0;
     head = new Float32Array(reply.slice(0, HEADER).buffer);
@@ -2553,8 +2554,10 @@ export const startDrive: Start = async (
       else if (kind === MODELS) painter.models(body);
       else if (kind === LIGHTS) painter.lights(body);
       else if (kind === WORK_LIGHTS) painter.workLights(body);
-      else if (kind === CONDITION) painter.condition(body);
-      else if (kind === PUFFS) painter.loose("puffs", body);
+      else if (kind === CONDITION) {
+        linkage = new Float32Array(body.buffer, body.byteOffset, body.length);
+        painter.condition(linkage);
+      } else if (kind === PUFFS) painter.loose("puffs", body);
       else if (kind === GRAVEL) painter.loose("gravel", body);
       else if (kind === SKIDS) painter.loose("skids", body);
       else if (kind === INSTRUMENTS) painter.loose("instruments", body);
@@ -2648,7 +2651,7 @@ export const startDrive: Start = async (
               : {}),
           });
         }
-        speaker.update(head, cues, impacts);
+        speaker.update(head, cues, impacts, linkage);
       } else if (kind === MOTOR) speaker.controls(body);
       else if (kind === VOICE) speaker.play(body);
       at += 2 + length;
