@@ -1,0 +1,100 @@
+// Cut the Trueno's two light wells out of the triangulated bonnet.
+// Keep shared edges coincident even at the wing crease. Each wall
+// starts on the actual cut, with a folded return down into the bay.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import { Shape, Stuff, corner, quad, stuff, triangle } from "./shape"
+import * as shape from "./shape"
+
+const liner = stuff 0x08090a 0.63 0.0 shape.plain 0.25
+const lip = stuff 0x16161a 0.40 0.0 shape.plain 0.62
+const tray: F32 = 0.464
+const centre: F32 = 0.5515
+const aft: F32 = 1.577
+const fore: F32 = 2.017
+const root: F32 = 0.160
+const tip: F32 = 0.146
+pub type Node is data = $Node { index: U32, p: Vec3, n: Vec3 }
+
+// Positive on the inside. The taper follows the lid blank.
+func gap (p: Vec3) -> (plane: U32): F32 =>
+  if plane == 0: return p.z - aft
+  if plane == 1: return fore - p.z
+  let half = lerp root tip ((p.z - aft) / (fore - aft))
+  let x = abs p.x - centre
+  return if plane == 2 then half + x else half - x
+
+func plate (out: own Shape) -> (loop: #[Node]): Shape =>
+  if loop.length < 3: return out
+  let first = loop[0].index
+  let last = loop[1].index
+  for i in 2u32..loop.length:
+    let k = loop[i].index
+    if first != last and first != k and k != last:
+      out := triangle self first last k
+    last := k
+  return out
+
+func wall (out: own Shape) -> (a: Vec3) -> (b: Vec3): Shape =>
+  if (b-a).length < 0.000001: return out
+  for plane in 0u32..4u32:
+    if abs (gap a plane) < 0.000001 and abs (gap b plane) < 0.000001:
+      let down = vec 0.0 0.006 0.0
+      out := quad self a b (b-down) (a-down) lip
+      out := quad self (a-down) (b-down) (vec b.x tray b.z) (vec a.x tray a.z) liner
+      return out
+  return out
+
+func cut (out: own Shape) -> (a: Node) -> (b: Node) -> (c: Node) -> (paint: Stuff): Shape =>
+  for plane in 0u32..4u32:
+    if gap a.p plane <= 0.0 and gap b.p plane <= 0.0 and gap c.p plane <= 0.0:
+      out := triangle self a.index b.index c.index
+      return out
+  let ring = #[a,b,c]
+  for plane in 0u32..4u32:
+    let keep: #[Node] = #[]
+    let trim: #[Node] = #[]
+    if ring.length < 3: return out
+    let before = @copy ring[ring.length - 1]
+    let d = gap before.p plane
+    for v in ring:
+      let h = gap v.p plane
+      if (h > 0.0 and d < 0.0) or (h < 0.0 and d > 0.0):
+        // Always interpolate in the same direction along shared edges.
+        let (outer,inner) = if d < 0.0 then (before,v) else (v,before)
+        let f = abs (min d h) / abs (h-d)
+        let p = outer.p + (inner.p - outer.p) * f
+        let n = outer.n + (inner.n - outer.n) * f
+        let hit = $Node { index: out.count, p, n }
+        out := corner self p n 0.0 0.0 paint
+        keep := self.push hit
+        trim := self.push hit
+      if h <= 0.0: keep := self.push v
+      if h >= 0.0: trim := self.push v
+      before := v
+      d := h
+    out := plate self keep
+    ring := trim
+  if ring.length >= 3:
+    let prev = ring[ring.length - 1].p
+    for v in ring:
+      out := wall self prev v.p
+      prev := v.p
+  return out
+
+pub func hood (out: own Shape) -> (nodes: #[Node]) -> (rows: U32) -> (width: U32) -> (way: F32) -> (paint: Stuff): Shape =>
+  for r in 0..rows - 1:
+    for c in 0..width - 1:
+      let a = r * width + c
+      let b = a + 1
+      let d = a + width
+      let e = d + 1
+      if a < nodes.length and b < nodes.length and d < nodes.length and e < nodes.length:
+        if way > 0.0:
+          out := cut self nodes[a] nodes[d] nodes[b] paint
+          out := cut self nodes[b] nodes[d] nodes[e] paint
+        else:
+          out := cut self nodes[a] nodes[b] nodes[d] paint
+          out := cut self nodes[b] nodes[e] nodes[d] paint
+  let x = way * centre
+  return quad out (vec (x-root) tray aft) (vec (x-tip) tray fore) (vec (x+tip) tray fore) (vec (x+root) tray aft) liner

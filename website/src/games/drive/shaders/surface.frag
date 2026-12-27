@@ -542,11 +542,9 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     }
     if (m.y > 0.40) {
       if (panda) {
-        float seam = 0.687 + 0.017 * smoothstep(0.97,1.58,q.z);
-        joint(edge,side,seam,0.0026*step(0.964,q.z)*step(q.z,1.612));
-        float bezel = box(vec2(side,q.z),vec2(0.5515,1.784),vec2(0.152,0.199),0.016);
-        joint(edge,bezel,0.0,0.0023);
-        joint(edge,q.z,1.985-0.017*q.x*q.x,0.0025*step(side,0.418));
+        float seam = 0.687 + 0.0245 * smoothstep(0.97,1.58,q.z);
+        joint(edge,side,seam,0.0026*step(0.964,q.z)*step(q.z,1.578));
+        joint(edge,q.z,2.020-0.017*q.x*q.x,0.0025*step(side,0.406));
       } else if (escort) {
         float radius = 0.435+0.058*(1.0-smoothstep(0.83,1.92,q.z));
         joint(edge,side,radius,0.0028*step(0.846,q.z)*step(q.z,1.927));
@@ -1205,8 +1203,15 @@ void main() {
     float height = circular ? 1.0 : (amber ? 0.050 : badge.w == 21.0 ? 0.078 : 0.065)/radius;
     vec3 viewer = -normalize(at)*mat3(model);
     vec3 face = normalize(face_local);
-    s.glow = headlight(pattern*2.0-1.0,viewer,face,radius,height,circular,amber,badge.w == 6.0);
-    s.stuff = 4.0;
+    float power = badge.w == 86.0 ? pod_axis.z : 1.0;
+    if (power > 0.003) {
+      s.glow = headlight(pattern*2.0-1.0,viewer,face,radius,height,circular,amber,badge.w == 6.0) * power;
+      s.stuff = 4.0;
+    } else {
+      s.tint = vec3(0.072,0.081,0.091);
+      s.rough = 0.077;
+      s.stuff = 0.63;
+    }
   }
   else if (kind == 30u) {
     // Facets under a rolled edge. The amber reflector is passive and
@@ -1669,6 +1674,7 @@ void main() {
       if (z > 0.0) {
         float spread = (abs(local.x) - lamps[i].x) / (0.50 + z*0.34);
         float beam = exp(-spread*spread) * smoothstep(0.0,1.8,z) * (1.0-smoothstep(12.0,19.5,z));
+        if (i == 0) beam *= pod_axis.z;
         c += vec3(1.0,0.71,0.39) * (2.7 * s.tint + 0.12) * beam * (42.0 / (28.0+z*z));
       } else if (i == 0) {
         vec2 to = vec2(abs(side)-lamps[0].z,along+tail_reach(0));

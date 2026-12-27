@@ -8,7 +8,8 @@ import effects from "./forest.mp3?url";
 import hardware from "./levers.mp3?url";
 import { StereoPair } from "./ears";
 import { Levers } from "./levers";
-import { PEDALS } from "./view";
+import { Retractors } from "./retractors";
+import { PEDALS, RETRACTORS } from "./view";
 import calls from "./calls.mp3?url";
 
 const rate = 32000;
@@ -132,6 +133,7 @@ export class RallyMix {
   #car = -1;
   #doppler = 1;
   readonly #levers = new Levers();
+  readonly #retractors: Retractors;
   #hardware?: AudioBuffer;
   #strike = -1;
   #splash = -1;
@@ -161,6 +163,7 @@ export class RallyMix {
     this.#motor.connect(this.#duck).connect(this.#main);
     this.#carBody = new StereoPair(context);
     this.#carBody.output.connect(this.#motor);
+    this.#retractors = new Retractors(this.#carBody.input);
     this.#wheels = new StereoPair(context);
     this.#wheels.output.connect(this.#main);
     this.#synth = context.createGain();
@@ -306,6 +309,7 @@ export class RallyMix {
       if (this.#intercom) this.#call(-1, when);
     }
     if (linkage) this.#levers.read(linkage, PEDALS, seek || time === this.#last);
+    this.#retractors.update(linkage?.[RETRACTORS + 7] ?? -1, when);
     this.#impacts.update(time === this.#last ? undefined : impacts, when, seek);
     if (call > 0 || (call < 0 && this.#intercom)) this.#call(call, when);
     const cabin = head[28] !== 0;

@@ -604,6 +604,15 @@ void main() {
   {
     vec3 last = p;
     #if defined(CAR) || defined(SHADOW)
+    if (face.w > 0.5) {
+      // The cover, surround, lens and fasteners share one pivot.
+      // Swing both ends of the velocity vector in the car's frame.
+      mat2 swing = mat2(buckets.y,buckets.x,-buckets.x,buckets.y);
+      mat2 prior = mat2(buckets.w,buckets.z,-buckets.z,buckets.w);
+      p.yz = pod_axis.xy + swing*(p.yz-pod_axis.xy);
+      n.yz = swing*n.yz;
+      last.yz = pod_axis.xy + prior*(last.yz-pod_axis.xy);
+    }
     if (folded != 0 && trait.z != 20u && trait.z != 25u) {
       crumple(p,n,folds);
       #ifdef CAR

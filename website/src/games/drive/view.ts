@@ -13,7 +13,8 @@ const AT_CAPTURE = PLANE + 4;
 const RECORD = 3 * 5 * 4;
 export const REVERSE = AT_CAPTURE + 6 * RECORD;
 export const CLEAR_LENS = REVERSE + 24;
-export const FRAME_FLOATS = CLEAR_LENS + 24;
+export const LIFT = CLEAR_LENS + 24;
+export const FRAME_FLOATS = LIFT + 8;
 
 /** Retain the poses which are actually present in this face of the cube. */
 export function captureFace(frame: Float32Array, side: number, at: V3): void {
@@ -230,7 +231,8 @@ export const FOLDS = FLAPS + 6 * 4;
 export const PANEL_WORDS = 32;
 export const SIGHT = FOLDS + 6 * PANEL_WORDS;
 export const AIRFLOW = SIGHT + 6 * 4;
-export const CONDITION_WORDS = AIRFLOW + 6;
+export const RETRACTORS = AIRFLOW + 6;
+export const CONDITION_WORDS = RETRACTORS + 8;
 
 // Millimetres of movement at the collar come from a quiet breath.
 // Use stage time so pausing, half speed and seeking preserve the pose.

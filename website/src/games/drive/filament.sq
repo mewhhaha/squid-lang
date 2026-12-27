@@ -41,3 +41,16 @@ func flux (u: F32) -> (band: F32): F32 =>
 
 pub func red (lamps: Pair): F32 => flux lamps.stop 8.39
 pub func white (lamps: Pair): F32 => flux lamps.reverse 9.60
+
+// From a cold start, integrate a halogen filament with a little
+// more thermal mass. Absolute time keeps a stopped camera repeatable.
+pub func ignition (seconds: F32): F32 =>
+  if seconds <= 0.0: return 0.0
+  if seconds >= 0.5: return 1.0
+  let u = 0.0
+  let left = seconds * 0.75
+  while left > 0.0 and u < 1.0:
+    let step = min left 0.002
+    u := heat self true step
+    left := self - step
+  return flux u 8.82

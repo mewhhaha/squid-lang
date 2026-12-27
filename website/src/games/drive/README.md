@@ -683,10 +683,30 @@ of the opening actually falls inside it, including diagonal cuts. The early Golf
 quarter light. The E30 reverses the rake of the rear window at the sill.
 
 The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,
-raised lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
+lifting lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
 follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
 See the side view of the three-door on pages 6–7, the raised lamps on
-8–9 and the hatch on 15. The lights stay raised throughout the stage.
+8–9 and the hatch on 15.
+
+Select the Trueno in the garage to watch its lamps rise. The driver
+waits for the lift before blipping the throttle. Changing class or
+event keeps the position of the lamps. They stay up on the stage.
+Photo mode freezes the mechanism and bulb temperature with the car.
+
+[The light wells](recess.sq) cut through the triangles of the bonnet.
+The vertical returns start at the cut edges. The moving assembly
+includes the folded cover, housing, reflector, lens and screws. The
+fourth component of the packed normal identifies those vertices in
+both detailed and reflection meshes. Both ends of a shutter interval
+rotate about the same two journals. The crank takes about 0.58 s
+for a half turn. That timing, the motor speed and the 4 to 1 ratio of
+rod length to crank radius are estimates.
+
+The open stop closes the relay. The dipped beams, mist, road reflections,
+lamp scatter and the lenses all follow the warming [filament](filament.sq).
+[Two small motors](retractors.ts) sound through the same stereo path as
+the car. Their brushes and commutators run at slightly different speeds.
+The stop excites the mounting plate again as the switch closes.
 
 [bmw.sq](bmw.sq) uses the slim steel bumpers, smaller paired lights
 and shallow rear clusters in [325i A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i-0).

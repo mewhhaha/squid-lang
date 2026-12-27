@@ -324,6 +324,11 @@ func head_up (p: Profile) -> (id: U32): F32 =>
   if id == fleet.escort: return p.nose - 0.140
   return p.nose + (if id == fleet.trueno then 0.101 else if id == fleet.trabant then -0.011 else -0.115)
 
+pub func lift (car: Chassis) -> (garage: Bool) -> (seconds: F32) -> (dt: F32): #[F32] =>
+  if garage and car.id == fleet.trueno:
+    return trueno.opening car (head_out car) (head_up (profile car.id) car.id) seconds dt
+  return trueno.raised ()
+
 // Figure 60 in the 601 handbook puts the stop bulb below the tail
 // bulb. The light on the road and the bloom follow the brighter one.
 func rear_height (p: Profile) -> (id: U32) -> (stop: Bool): F32 =>
@@ -694,8 +699,10 @@ pub func silhouette (car: Chassis): Shape =>
     out := rod self (vec (way * (w - 0.066)) p.waist p.sill_z) (vec (way * p.narrow) roof p.screen_z) 0.046 0.034 5 enamel
     let lamp = vec (way * head_out car) up (if coupe then end - 0.151 else end)
     if coupe or hatch:
+      let first = out.count
       out := block self (lamp - vec 0.0 0.0 0.066) 0.143 0.093 0.080 trim
       out := block self (lamp + vec 0.0 0.0 0.012) 0.124 0.066 0.009 warm
+      if coupe: out := trueno.moving_part self first
     else:
       let count = if car.id == fleet.bmw then 2u32 else 1u32
       for i in 0..count:

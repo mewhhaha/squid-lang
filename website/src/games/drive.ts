@@ -32,6 +32,8 @@ import {
   FRAME_FLOATS,
   REVERSE,
   CLEAR_LENS,
+  LIFT,
+  RETRACTORS,
   FOOTPRINT_WORDS,
   glassView,
   onGlass,
@@ -497,7 +499,7 @@ class Painter {
   #blockData = new Float32Array(FRAME_FLOATS);
   #mounts = this.#blockData.subarray(412, 436);
   #reverse = this.#blockData.subarray(REVERSE, CLEAR_LENS);
-  #clearLens = this.#blockData.subarray(CLEAR_LENS, FRAME_FLOATS);
+  #clearLens = this.#blockData.subarray(CLEAR_LENS, LIFT);
   #models = new Float32Array();
   #best = new Float32Array(GHOST_DATA + FRAMES_PER_CAR * 12);
   #reference?: Target;
@@ -1244,6 +1246,7 @@ class Painter {
 
   condition(values: Float32Array): void {
     this.#condition.set(values);
+    this.#blockData.set(values.subarray(RETRACTORS, RETRACTORS + 8), LIFT);
     for (let car = 0; car < this.#models.length / POSE_STRIDE; car++) {
       const normal = roadNormal(this.#models, car, this.#condition);
       this.#roadUp.set(normal, car * 6);

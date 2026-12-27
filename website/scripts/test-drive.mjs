@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { PhotoCamera, subjectDepth } from "../src/games/drive/photograph.ts";
 import { through as sampleLens } from "../src/games/drive/pupil.ts";
 import { Impacts } from "../src/games/drive/impacts.ts";
+import { Retractors } from "../src/games/drive/retractors.ts";
 import { reduceBody } from "../src/games/drive/distance.ts";
 import { elements, lensBounds, tyreRanges } from "../src/games/drive/elements.ts";
 import { catchment, LENGTH, WIDTH } from "../src/games/drive/projection.ts";
@@ -41,6 +42,7 @@ import {
   FOLDS,
   SIGHT,
   AIRFLOW,
+  RETRACTORS,
   PANEL_WORDS,
   CONDITION_WORDS,
   DRIVER_WORDS,
@@ -1558,6 +1560,28 @@ for (let batch = 0; batch < 64; batch++) {
           const simple = name >= 290;
           const id = name - (simple ? 290 : 272);
           checkPlates(points, words.subarray(i + 4, i + 4 + points.length), simple);
+          // Only the two retractable buckets use the fourth component
+          // of the packed normal. No triangle can span the hinge.
+          const moving = (j) => words[i + 4 + 8 * j + 3] >>> 30;
+          let tagged = 0;
+          for (let j = 0; j < vertices; j++) {
+            if (moving(j)) {
+              assert.equal(id, 0);
+              assert.equal(moving(j), 1);
+              assert(points[j * 8 + 2] > 1.47 && Math.abs(points[j * 8]) > 0.36);
+              tagged++;
+            }
+            if (id === 0 && ((words[i + 4 + 8 * j + 7] >>> 16) & 255) === 21) assert(moving(j));
+          }
+          if (id === 0) {
+            assert(tagged >= (simple ? 40 : 1500));
+            const tris = words.subarray(i + 4 + points.length, i + 2 + words[i + 1]);
+            for (let j = 0; j < tris.length; j += 3) {
+              const tags = moving(tris[j]) + moving(tris[j + 1]) + moving(tris[j + 2]);
+              assert(tags === 0 || tags === 3);
+            }
+          }
+
           const radius = outerRadii[id],
             reach = wheelbases[id] * 0.5;
           const flaps = Array.from({ length: 4 }, () => new Map());
@@ -1876,7 +1900,13 @@ let parked = false,
   const context = {
     createBuffer(channels, size, rate) {
       const ears = Array.from({ length: channels }, () => new Float32Array(size));
-      return { getChannelData: (k) => ears[k], duration: size / rate, rate, ears };
+      return {
+        getChannelData: (k) => ears[k],
+        copyToChannel: (x, k) => ears[k].set(x),
+        duration: size / rate,
+        rate,
+        ears,
+      };
     },
     createBufferSource() {
       return {
@@ -1943,6 +1973,25 @@ let parked = false,
   const large = rain(0.0298, 0.00434, 15.66, 0.00318, 0.0029);
   const small = rain(0.0447, 0.00225, 15.24, 0.0026, 0.00292);
   assert(large > small);
+
+  // The headlamp switch follows the stop on the crank. A pause must
+  // not restart it. Leaving the garage early cancels the last clunk.
+  const motor = new Retractors({ context });
+  const base = starts.length;
+  const phases = [-1, -0.5, 0, 0.2, 0.2, 0.7, 1, 1, -1, 0.01, 0.12, -1];
+  phases.forEach((v, i) => motor.update(v, 10 + 0.1 * i));
+  const taps = starts.slice(base);
+  assert.deepEqual(
+    taps.map((v) => v.when),
+    [10.2, 10.6, 10.9],
+  );
+  assert.equal(taps[0].ears, taps[2].ears);
+  for (const tap of taps.slice(0, 2)) {
+    const signal = tap.ears[0];
+    const peak = Math.max(...signal.map(Math.abs));
+    assert(peak > 0.05 && peak < 0.4);
+    assert(Math.abs(signal.at(-1)) < 0.002);
+  }
 }
 
 // The worklet gets only a control packet. Compare its independent Squid
@@ -2541,7 +2590,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(yaw) < 0.545 && Math.abs(pitch) < 0.123 && Math.abs(roll) < 0.113);
   }
   assert.equal(condition[GAZE + 3], head[37]);
-  for (const flow of condition.subarray(AIRFLOW)) assert(Math.abs(flow) < 70);
+  for (const flow of condition.subarray(AIRFLOW, RETRACTORS)) assert(Math.abs(flow) < 70);
   for (let k = SIGHT; k < AIRFLOW; k += 4) {
     const [side, high, closed, radius] = condition.subarray(k, k + 4);
     if (k > SIGHT && radius === 0) {
@@ -3004,6 +3053,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     speed: head[31],
     lights: head[39],
     tailHeight: lights[51],
+    buckets: condition.subarray(RETRACTORS),
     economyLights,
     models,
     condition,
@@ -4075,6 +4125,39 @@ for (let step = 0; step <= 305; step++) dent = schoolFrame(step < 244 ? 4 : 5, s
 assert(dent[4] > dent[5] && dent[5] > 0 && dent[15] > 0);
 assert.deepEqual(schoolFrame(0, 128).folds, dent);
 assert(schoolFrame(0, 1024).folds.every((v) => v === 0));
+
+// Observe the garage linkage through the same stream as the renderer.
+// The two ends of the shutter agree across display-rate changes.
+// An unlit recess must stay dark all the way to the open stop.
+for (const fps of [20, 60]) {
+  assert.equal(frame(0, 8192).buckets[6], 1);
+  let previous;
+  let travel = 0,
+    warming = 0;
+  for (let i = 0; i < 2 * fps; i++) {
+    const { cut, buckets: lift } = frame(0, i === 0 ? 4096 : 0, false, 0, 0, 1 / fps);
+    const [a, b, c, d, h, z, power, phase] = lift;
+    assert(Math.abs(a * a + b * b - 1) < 1e-6 && a >= 0 && a < 0.52);
+    if (i === 0) assert(cut && a > 0.35 && h > 0.66 && h < 0.73 && z > 1.5 && z < 1.6);
+    const [last, cosine] = cut ? lift : previous;
+    assert(Math.hypot(last - c, cosine - d) < 1e-6);
+    if (previous) assert(a <= previous[0] + 1e-6 && power >= previous[6]);
+    if (a > 0) {
+      assert.equal(power, 0);
+      assert(phase < 1);
+    }
+    if (phase === 1) assert.equal(a, 0);
+    if (a < c && a > 0) travel++;
+    if (power > 0 && power < 1) warming++;
+    previous = lift;
+  }
+  assert(travel > fps * 0.45 && warming > fps * 0.1);
+  assert.equal(previous[0], 0);
+  assert.equal(previous[6], 1);
+  // Changing preparation keeps the already raised lamps in place.
+  assert.equal(frame(0, 4194304).buckets[6], 1);
+}
+assert.equal(frame(0, 64).buckets[6], 1);
 
 assert.equal(dashboards.size, 0);
 console.log(

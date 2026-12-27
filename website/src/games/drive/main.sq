@@ -177,7 +177,7 @@ type State is data = $State {
   sound: sound.Sound,
   screen: rain.Screen, tape: replay.Tape, exposure: Exposure,
   mode: Mode, choice: U32, cup: Bool, event: timing.Event, splits: timing.Splits, angle: U32,
-  since: F32,
+  since: F32, park: F32,
   // The world clock also runs in the garage, on the grid and between
   // races. Accumulate substeps in double precision like the stage timer.
   time: F64,
@@ -217,7 +217,7 @@ func begin (seed: U32): State =>
     sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (), exposure: $Whole,
     trial: school.off, leader: school.idle, trail: #[], medals: Array.create (fleet.count * school.count * 3) school.blank,
     mode: $Garage, choice: fleet.trueno, cup: true, event: $timing.Laps, splits: timing.clear (), angle: 0,
-    since: 0.0, time: 0.0, frame: 0,
+    since: 0.0, park: 0.0, time: 0.0, frame: 0,
     watch: timing.zero, meters: gauges.ready, overlay: true, turn_key: 0.0, records: Array.create (4 * fleet.count) 0.0, best_runs: ghost.blank (2 * fleet.count),
     line: ghost.clear (), reference: #[], show_best: true, best: 0.0, result: 0,
     board: timing.blank (), standings: false,
@@ -922,6 +922,9 @@ func race (state: own State) -> (told: Told): State =>
     state.choice := choice
     state := practice self told true
   else if (tap & key_garage) != 0 or choice != state.choice or swap or event:
+    // Keep the motor in phase across a change of class or event.
+    if not showroom or choice != state.choice:
+      state.park := 0.0
     state.choice := choice
     state.trial := school.off
     state.mode := $Garage
@@ -963,6 +966,8 @@ func race (state: own State) -> (told: Told): State =>
       dt, held: told.held, pressed: commands, steer: told.steer, gas: told.gas, brake: told.brake, thumb: told.thumb, clutch: told.clutch,
     })
   // Positive clip numbers are one-frame events for the intercom.
+  if state.mode == $Garage:
+    state.park := min 2.0 (self + dt)
   let was = state.since
   state.since := self + dt
   state.clip := 0
@@ -996,7 +1001,10 @@ func race (state: own State) -> (told: Told): State =>
   for i in 0..cars.length:
     let car = cars[i]
     if waiting:
-      let gas = if state.mode == $School then 0.0 else staged_gas told (state.mode == $Garage) state.since i
+      // On the liftback the driver waits for the headlamp switch
+      // before blipping the throttle. The starting grid is unchanged.
+      let arrival = if state.mode == $Garage and state.choice == fleet.trueno then state.park - 1.0 else state.since
+      let gas = if state.mode == $School then 0.0 else staged_gas told (state.mode == $Garage) arrival i
       // Hands can turn the rack on the grid with the clutch open.
       // No yaw correction is needed until the car starts moving.
       let steer = if i == 0 and state.mode == $Lights then motion.request car state.turn_key told.steer false else 0.0
@@ -2164,7 +2172,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     lamps := self.extend #[at.x, at.y, 0.0-at.z, filament.white car.bulbs]
   lamps := complete_row self size 4
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 810
+  let condition: #[F32] = Array.with_capacity 818
   for car in state.cars:
     condition := self.extend #[car.grip.wheel, car.soil_left, car.soil_right, car.push_side]
   condition := complete_row self size 4
@@ -2249,6 +2257,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     let along = rider.vx * at state.poses k + rider.vy * at state.poses (k + 1) + rider.vz * at state.poses (k + 2)
     condition := self.push along
   condition := complete_row self size 1
+  condition := self.extend (body.lift me.chassis (state.mode == $Garage) state.park (if steady then told.dt else 0.0))
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs state.tree_bounds view told.economy
   out := parcel self the_draws (draws state view told.economy shutter.seat)

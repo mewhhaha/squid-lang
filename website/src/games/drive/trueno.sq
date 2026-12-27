@@ -1,5 +1,7 @@
 // The early three-door liftback. The headlight stands in a pivoting
 // bucket below a folded lid. Its rear edge sits on the actual bonnet.
+import * as math from "std/math"
+import * as filament from "./filament"
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import { Chassis } from "./fleet"
@@ -25,10 +27,75 @@ const x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
 const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
 
+// The axis runs through the two journals below the rear fold. Match
+// the lid to the actual bonnet while shut. Bake it in the raised pose
+// for the stage, then rotate the whole rigid bucket back for the garage.
+type Hinge is data = $Hinge { pin: Vec3, run: F32, lift: F32 }
+
+func pivot (car: Chassis) -> (lamp: Vec3): Hinge =>
+  let (root,_) = coach.bonnet car (lamp.z - 0.359) lamp.x
+  let pin = root - vec 0.0 0.024 0.058
+  let rise = lamp.y + 0.109 - pin.y
+  let square = rise*rise + 0.433*0.433
+  let (nose,_) = coach.bonnet car (pin.z + sqrt square) lamp.x
+  let y = nose.y + 0.004 - pin.y
+  let run = sqrt (square - y*y)
+  return $Hinge { pin, run, lift: math.atan2_f32 rise 0.433 - math.atan2_f32 y run }
+
+func tilt (v: Vec3) -> (a: F32): Vec3 =>
+  let (s,c) = sin_cos a
+  return vec v.x (c*v.y + s*v.z) (c*v.z - s*v.y)
+
+func edge (car: Chassis) -> (joint: Hinge) -> (t: F32) -> (k: F32): (Vec3,Vec3) =>
+  let width = lerp 0.147 0.133 k
+  let lip = k * 0.0035 * (1.0 - t*t)
+  let (p,n) = coach.bonnet car (joint.pin.z + lerp 0.058 joint.run k + lip) (joint.pin.x + t*width)
+  let closed = p + y * (0.001 + 0.0007*(1.0-t*t))
+  return (joint.pin + tilt (closed - joint.pin) joint.lift, tilt n joint.lift)
+
+// The spare signed component of the packed normal tags the whole
+// assembly, including fasteners, across colour and shadow passes.
+pub func moving_part (out: own Shape) -> (first: U32): Shape =>
+  let at = first * 8 + 3
+  while at < out.points.length:
+    out.points[at] := self | 0x40000000
+    at := self + 8
+  return out
+
+// A geared motor drives a half turn of the crank, through a rod
+// about four times its radius. Dead centres ease both ends of travel.
+// Timing and linkage lengths are estimates for the garage display.
+const delay: F32 = 0.42
+const travel: F32 = 0.58
+
+func remaining (seconds: F32): F32 =>
+  if seconds <= delay: return 1.0
+  if seconds >= delay + travel: return 0.0
+  let (s,c) = sin_cos ((seconds - delay) * (3.14159265 / travel))
+  return clamp 0.0 1.0 (0.5 * (1.0 + c - s*s / (4.0 + sqrt (16.0 - s*s))))
+
+pub func raised (_: Unit): #[F32] => #[0.0,1.0,0.0,1.0, 0.0,0.0,1.0,-1.0]
+
+pub func opening (car: Chassis) -> (offset: F32) -> (h: F32) -> (now: F32) -> (dt: F32): #[F32] =>
+  if now > delay + travel + 0.5 and now - dt > delay + travel:
+    return raised ()
+  let joint = pivot car (vec offset h (car.length * 0.5 - 0.151))
+  let (a,b) = sin_cos (joint.lift * remaining now)
+  let (c,d) = sin_cos (joint.lift * remaining (now - dt))
+  // The relay closes only after the open stop is reached.
+  let glow = filament.ignition (now - delay - travel)
+  let phase = if a == 0.0 then 1.0 else (now - delay) / travel
+  return #[a,b,c,d, joint.pin.y,joint.pin.z,glow,phase]
 func bucket (out: own Shape) -> (car: Chassis) -> (centre: Vec3): Shape =>
   // The casting tapers towards its hinge. Give the front bezel an
   // actual reveal, a rolled edge and four Phillips screws.
   let lamp = centre
+  let joint = pivot car lamp
+  for side in #[-1.0,1.0]:
+    let n = x * side
+    let tab = joint.pin + n * 0.101
+    out := rod self (tab - n * 0.024) (tab + n * 0.024) 0.008 0.008 8 trim
+  let moving = out.count
   out := rounded self (lamp - z * 0.041 - y * 0.027) 0.130 0.071 0.042 0.016 seal
   out := rounded self (lamp - z * 0.002 - y * 0.005) 0.132 0.086 0.007 0.013 trim
   out := rounded self (lamp + z * 0.003) 0.114 0.078 0.006 0.019 shade
@@ -41,59 +108,55 @@ func bucket (out: own Shape) -> (car: Chassis) -> (centre: Vec3): Shape =>
       out := rod self at (at + z * 0.002) 0.0042 0.0 8 graphite
       out := block self (at + z * 0.002) 0.0021 0.0006 0.0004 shade
       out := block self (at + z * 0.002) 0.0006 0.0021 0.0004 shade
-  let (hinge,_) = coach.bonnet car (lamp.z - 0.359) lamp.x
-  let rear = hinge + y * 0.005
-  let top = lamp + vec 0.0 0.098 0.016
-  let tilt = (top.y - rear.y) / (top.z - rear.z)
-  let rise = (y - z * tilt).normalized
-  let fore = (z + y * tilt).normalized
-  let length = (top - rear).length
   let skin = out.count
   // A slight crown runs across the lid and the front corners turn
   // back another centimetre. Roll the steel under all three edges.
   for i in 0u32..14u32:
     let k = clamp 0.0 1.0 ((U32.to_f32 i - 2.0) / 8.0)
-    let frame = rear + fore * (k * length)
     let end = if i < 2 then -1.0 else 1.0
     let (a,b) = sin_cos ((U32.to_f32 i - (k * 8.0 + 2.0)) * end * 0.52359878)
-    let w = lerp 0.147 0.133 k
     for j in 0u32..15u32:
       let t = clamp (-1.0) 1.0 ((U32.to_f32 j - 7.0) * 0.25)
       let side = if j < 7 then -1.0 else 1.0
       let (s,c) = sin_cos ((U32.to_f32 j - (t * 4.0 + 7.0)) * side * 0.52359878)
-      let lip = 0.0035 * (1.0 - t * t)
-      let camber = 0.0065 * (1.0 - t * t)
-      let place = frame + x * (w * t + side * 0.009 * s) + fore * (0.008 * a * end + k * lip)
-      let n = rise * (b * c) + x * (side * s + t * 0.092) + fore * (end * a)
-      out := corner self (place + rise * (camber - 0.010 * (2.0 - c - b))) n t k paint
+      let (at,rise) = edge car joint t k
+      let fore = (vec 0.0 (0.0 - rise.z) rise.y).normalized
+      // A compound radius relieves the back corners as the lid
+      // rolls past the folded seam at the rear of the opening.
+      let radius = (1.0-k) * s * a
+      let place = at + x * (side * (0.009*s - 0.002*radius)) + fore * (0.008*a*end + 0.004*radius)
+      let n = rise * (b * c) + x * (side * s) + fore * (end * a)
+      out := corner self (place - rise * (0.010 * (2.0 - c - b))) n t k paint
   out := weave self skin 14 15 true
 
   let folded = out.count
   for i in 0u32..9u32:
     let k = U32.to_f32 i * 0.125
-    let at = rear + fore * (k * length) - rise * 0.009
-    let span = lerp 0.147 0.133 k
     for side in #[-1.0,1.0]:
-      out := corner self (at + x * (side * span)) (rise * (-1.0)) k side seal
+      let (at,rise) = edge car joint side k
+      out := corner self (at - rise * 0.009) (rise * (-1.0)) k side seal
   out := weave self folded 9 2 false
   for side in #[-1.0,1.0]:
     let first = out.count
     let n = x * side
     for i in 0u32..9u32:
       let k = U32.to_f32 i * 0.125
-      let place = rear + fore * (k * length) + n * (lerp 0.143 0.132 k)
-      let low = vec place.x (lamp.y - 0.106) (place.z - k * 0.011)
+      let (at,rise) = edge car joint side k
+      let place = at - n * (lerp 0.004 0.001 k)
+      // The rear of the cheek rakes forward so its heel clears the
+      // return at the back of the well when the lamp is down.
+      let rake = z * (1.0-k)
+      let low = vec place.x (lamp.y - 0.106) (place.z + 0.047 - k * 0.058)
       out := corner self (low - n * 0.012) (n - y) 0.0 0.0 seal
       out := corner self (low + y * 0.012) n 0.0 0.0 seal
-      out := corner self (place - rise * 0.023) (n + z * 0.025) 0.0 0.0 trim
-      out := corner self (place - rise * 0.008) (n + rise * 0.12) 0.0 0.0 trim
+      out := corner self (place - rise * 0.023 + rake * 0.019) (n + z * 0.025) 0.0 0.0 trim
+      out := corner self (place - rise * 0.008 + rake * 0.004) (n + rise * 0.12) 0.0 0.0 trim
       out := corner self (place - n * 0.027 - rise * 0.005) rise 0.0 0.0 trim
     out := weave self first 9 5 (side < 0.0)
     let pin = lamp + vec (0.134 * side) 0.007 (-0.066)
     out := rod self (pin - n * 0.008) (pin + n * 0.004) 0.013 0.012 12 shade
     out := rod self (pin + n * 0.004) (pin + n * 0.006) 0.008 0.0 8 graphite
-    let tab = hinge + n * 0.101
-    out := rod self (tab - n * 0.024) (tab + n * 0.024) 0.010 0.010 8 trim
+  out := moving_part self moving
   return out
 
 // Seat the side repeater on the curved wing. Its surround, gasket

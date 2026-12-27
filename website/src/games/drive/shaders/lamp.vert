@@ -54,6 +54,7 @@ void main() {
   float stop = cars[i].w;
   float intensity = front ? 0.45 + 1.07 * beam * beam : 0.17 + 0.65 * stop;
   float falloff = 1.0 / (1.0 + q.w * q.w * 0.0015);
+  if (front && i == 0) intensity *= pod_axis.z;
   if (backing) intensity = 0.58*reversing[i].w;
   vec3 colour = backing ? reverse_colour(reversing[i].w)
               : front ? vec3(1.0,0.70,0.34) : vec3(1.0,0.013,0.006);
