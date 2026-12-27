@@ -81,6 +81,7 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&, caller: Text = "") -> bool {
     let target = named_index(wasm,if actual.len > 0 { actual } else { p.owner.name });
     if target < 0 { return false; }
     var create = -1;
+    var create_empty = -1;
     var helpers: Helper[>..] = [];
     let check_filter = p.kind == Pattern.FilterSize || p.kind == Pattern.FilterEndpoint ||
                        (p.kind == Pattern.ArrayReduction && p.operation == "filter");
@@ -97,6 +98,9 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&, caller: Text = "") -> bool {
             if name == "runtime.release" { cost.release = idx; }
             if name == "runtime.rewind_stack_slow" { cost.rewind = idx; }
             if name == "runtime.create" { create = idx; }
+            // create_empty allocates a temporary array slot and generation.
+            // Element storage is acquired only when the array grows.
+            if name == "runtime.create_empty" { create_empty = idx; }
             if starts_with(name,"named.Array.slice#") || starts_with(name,"named.View.to_array#") {
                 helpers.push(Helper {idx,1});
             } else if starts_with(name,"named.Array.concat#") { helpers.push(Helper {idx,2}); }
@@ -111,7 +115,7 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&, caller: Text = "") -> bool {
     // A module can contain several specializations. Resolve the actual
     // direct call, then verify its allocation and bulk transfer counts.
     for call in cost.calls {
-        if call.index == cost.open_array || call.index == create {
+        if call.index == cost.open_array || call.index == create || call.index == create_empty {
             if call.index == cost.open_array { cost.array_sites++; }
             cost.allocations++;
             if call.in_loop { cost.loop_allocations++; }
@@ -129,7 +133,9 @@ fn cost_of(wasm: Text, p: Probe, cost: BodyCost&, caller: Text = "") -> bool {
                 cost.loop_simd = cost.loop_simd || body.loop_simd;
             } else if body.loops != 0 { return false; }
             for inner in body.calls {
-                if inner.index == cost.open_array || inner.index == create { body.allocations++; }
+                if inner.index == cost.open_array || inner.index == create || inner.index == create_empty {
+                    body.allocations++;
+                }
             }
             if body.allocations != 1 { return false; }
             cost.helper_calls++;

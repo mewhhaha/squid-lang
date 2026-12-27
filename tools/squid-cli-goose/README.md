@@ -620,8 +620,10 @@ diagnostics available.
   the group fails, suspicious sites get individual builds and the CLI
   rebuilds any remaining group. Changes to program size are attributed
   to the individual body.
-- A copy hint requires exactly one fewer `runtime.open_array` or
-  `runtime.create` call and one fewer decoded `memory.copy`. The two
+- A copy hint requires exactly one fewer array creation site
+  (`runtime.open_array`, `runtime.create` or `runtime.create_empty`)
+  and one fewer decoded `memory.copy`. The empty-array helper reserves a
+  handle immediately and acquires element storage as it grows. The two
   deltas must agree inside loops too. For out-of-line `Array.slice`,
   `View.to_array` and `Array.concat`, follow the actual direct call index
   and check the specialized helper body. Allocation sites can use the
