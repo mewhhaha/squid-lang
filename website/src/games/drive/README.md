@@ -136,11 +136,10 @@ part of the next command needed to reach that instant. The next refresh
 resumes from the exact recording boundary. The camera, spray and glass
 advance only by the unseen time. Wheel and wiper motion starts at the
 last displayed position. This also applies to replays of a lesson.
-The display can draw several steps together or repeat a picture while
-waiting for the next one. You can move the camera and listen to the
-co-driver without changing the saved result or setting a new best lap.
-Seek points hold the chassis, wheels, driving settings, gauges, race clock
-and co-driver state every two seconds. A jump resumes at the preceding
+A slower display can combine several steps in one picture. You can
+move the camera and listen to the co-driver without changing the saved result or setting a new best lap.
+Seek points hold the chassis, bent panels, wheels, driving settings,
+gauges, race clock and co-driver state every two seconds. A jump resumes at the preceding
 point and clears transient tyre marks, spray and glass droplets. After
 512 points the game keeps every second entry and doubles the interval.
 Starting another race, returning to the garage or closing the page
@@ -527,8 +526,18 @@ The solver finds the shallowest penetration and applies impulses at the
 overlap of the facing panels. The impact depends on closing speed, yaw,
 mass including the driver, and the distance from each centre of mass.
 Sliding friction, the 14 cm corner cuts and restitution are estimates.
-The body stays rigid. Mirrors, deformation and vertical separation do
-not enter this test.
+The collision outline stays rigid and ignores mirrors and vertical
+separation.
+
+[Panel damage](dents.sq) uses the normal energy lost in that contact.
+A brush can leave a paint mark without a dent. A harder impact shortens
+the bumper mounts or creases a door or wing around the point of contact.
+The [vertex shader](shaders/solid.vert) bends the highlights, shadow and
+reflection with the panel, leaving the glass and tyre openings clear.
+The exhaust follows the tailpipe. The folds survive recovery and play
+back with the run. Returning to the garage repairs the car. These are
+cosmetic estimates, including the shallower set of the Trabant's resin
+skins. They leave the handling and the scoring rules unchanged.
 
 [Roadside contacts](motion.sq) compare this outline with the actual
 line segments between posts. A second edge can touch at a bend. The
@@ -665,8 +674,10 @@ clear of trees, rocks and stacks of timber. Boots and stakes rest on
 the actual triangles of the road strip. Waving arms and the sagging
 tape use the same poses in the shadows, the mirrors and the main view.
 
-The local light origins come from the same measurements in
-[body.sq](body.sq) as the headlamps and tail lenses. [light.frag](shaders/light.frag)
+[Lamp origins](view.ts) combine the spacing and height in
+[body.sq](body.sq) with the outer lens surfaces [measured from the
+mesh](elements.ts). An uneven front impact turns the beams and their
+shadow cameras toward the compressed side. [light.frag](shaders/light.frag)
 uses the distance from a wet surface's reflection ray to each bulb to
 spread its reflection across rough gravel. Each brake lamp lights the
 road and nearby panels according to their orientation and its emission

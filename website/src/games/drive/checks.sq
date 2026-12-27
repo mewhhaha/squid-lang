@@ -6,6 +6,7 @@ import * as body from "./body"
 import * as broadcast from "./broadcast"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
+import * as dents from "./dents"
 import * as drift from "./drift"
 import * as school from "./school"
 import * as rack from "./rack"
@@ -323,10 +324,16 @@ func check_contact (): Unit ! { test.Test } =>
       let (apart, clear) = motion.bump (@copy b) (@copy a)
       use test.near "symmetric impact" 0.0001 rear.vz clear.vz
       use test.near "symmetric displacement" 0.0001 nose.z apart.z
+      use test.holds "the two facing bumpers move" (rear.damage.nose.left > 0.0 and nose.damage.tail.left > 0.0)
+      use test.near "even across the front" 0.00001 rear.damage.nose.left rear.damage.nose.right
+      use test.near "even across the rear" 0.00001 nose.damage.tail.left nose.damage.tail.right
+      use test.near "order of the pair does not matter" 0.00001 rear.damage.nose.left clear.damage.nose.left
+      use test.near "opposite bumpers stay straight" 0.00001 0.0 (rear.damage.tail.left + nose.damage.nose.right)
       // Moving away but still overlapping. No second kick.
       b.vz := 18.0
       let (slower, faster) = motion.bump (@copy a) (@copy b)
       use test.holds "no catch from behind" (slower.vz == a.vz and faster.vz == b.vz and slower.knock == 0.0)
+      use test.holds "separating bodies do not crumple" (not slower.damage.bent and not faster.damage.bent)
       b.vz := 9.0
       // Both bumper corners are clear at this offset. The adjacent
       // flat panels contact just a few centimetres farther in.
@@ -348,6 +355,46 @@ func check_contact (): Unit ! { test.Test } =>
   use test.holds "rotating nose makes contact" (spun.yawing < swing.yawing and pushed.vx > 0.1)
   use test.holds "rotation pays for translation" (energy spun + energy pushed < energy swing)
   return ()
+
+func check_dents (): Unit ! { test.Test } =>
+  for id in 0..fleet.count:
+    let car = fleet.spec id
+    let x = car.width * 0.5
+    let z = car.length * 0.5
+    let tap = dents.impact dents.fresh car x 0.51 0.0 1.0 0.0 1.8
+    use test.holds "below plastic yield" (not tap.bent)
+    let struck = dents.impact tap car x 0.51 0.35 1.0 0.0 2.40
+    let again = dents.impact (@copy struck) car x 0.55 0.35 1.0 0.0 2.40
+    use test.holds "a second blow deepens the dent" (again.left.door.depth > struck.left.door.depth)
+    use test.near "energy puts the fold between both blows" 0.00001 0.53 again.left.door.y
+    let deep = dents.impact again car x 0.55 0.35 1.0 0.0 240.0
+    use test.near "material limit" 0.00001 (if id == fleet.trabant then 0.009 else 0.049) deep.left.door.depth
+    let bent = dents.impact deep car x 0.42 z 0.6 0.8 36.0
+    use test.holds "near mount goes farther" (bent.nose.left > bent.nose.right and bent.nose.right > 0.0)
+    use test.holds "same hit catches the wing" (bent.left.front.depth > 0.0 and bent.left.door.depth > 0.0)
+    use test.holds "opposite doors, wings and tail untouched" (bent.right.door.depth + bent.right.front.depth + bent.right.rear.depth + bent.left.rear.depth + bent.tail.left + bent.tail.right == 0.0)
+    let other = dents.impact dents.fresh car (0.0-x) 0.42 (0.0-z) (-0.6) (-0.8) 36.0
+    use test.near "opposite strike" 0.00001 bent.nose.left other.tail.right
+    use test.near "opposite strike on far mount" 0.00001 bent.nose.right other.tail.left
+    use test.near "opposite strike on a wing" 0.00001 bent.left.front.depth other.right.rear.depth
+    use test.near "left exhaust" 0.00001 other.tail.left (dents.tail_shift other car x)
+    use test.near "right exhaust" 0.00001 other.tail.right (dents.tail_shift other car (0.0-x))
+    use test.near "middle of rear cross-member" 0.00001 ((other.tail.left+other.tail.right)*0.5) (dents.tail_shift other car 0.0)
+    use test.eq "straight exhaust" 0.0 (dents.tail_shift bent car x)
+    let fresh = dents.describe #[] dents.fresh car
+    let shape = dents.describe #[] bent car
+    use test.eq "undamaged row" 32u32 fresh.length
+    use test.eq "deformation row" 32u32 shape.length
+    if fresh.length == 32 and shape.length == 32:
+      use test.eq "turn shader off" 0.0 fresh[0]
+      use test.eq "wheel opening" car.radius shape[3]
+      use test.eq "near mount" bent.nose.left shape[4]
+      use test.eq "door depth" bent.left.door.depth shape[11]
+      use test.eq "wing depth" bent.left.front.depth shape[15]
+      use test.eq "opposite wing depth" 0.0 shape[27]
+  return ()
+
+io test_dents (): test.Report => test.run check_dents
 
 io test_contact (): test.Report => test.run check_contact
 
@@ -827,6 +874,8 @@ func check_edge (): Unit ! { test.Test } =>
   use test.holds "bank has more drag" (rail.vz > bank.vz and rail.vz < 18.0)
   use test.holds "soft shoulder leaves enamel intact" (bank.paint_left.door.wear == 0.0 and bank.rub.grind == 0.0 and not bank.rub.steel)
   use test.holds "left shoulder impact" (rail.rub.steel and rail.rub.pan < -0.9 and rail.rub.grind > 0.1)
+  use test.holds "soil takes more of the energy" (rail.damage.left.door.depth > bank.damage.left.door.depth)
+  use test.near "untouched side" 0.00001 0.0 rail.damage.right.door.depth
   use test.holds "scraped flank" (rail.paint_left.door.wear > 0.0 and rail.paint_right.door.wear == 0.0)
   use test.holds "paint follows the height of the beam" (rail.paint_left.door.height > 0.28 and rail.paint_left.door.height < 0.74)
   use test.holds "mark surrounds point" (rail.paint_left.door.low < rail.rub.along and rail.paint_left.door.high > rail.rub.along)
@@ -838,6 +887,7 @@ func check_edge (): Unit ! { test.Test } =>
   let right = motion.fenced steel opposite
   use test.holds "right shoulder impact" (right.rub.steel and right.rub.pan > 0.9 and right.rub.grind > 0.1)
   use test.holds "other flank" (right.paint_right.door.wear > 0.0 and right.paint_left.door.wear == 0.0)
+  use test.near "symmetric door set" 0.00001 rail.damage.left.door.depth right.damage.right.door.depth
   use test.near "symmetric scrape" 0.001 rail.rub.grind right.rub.grind
   if steel.bend.length > 12:
     for k in 8..17:

@@ -25,11 +25,13 @@ export function elements(name: number, points: Uint32Array, corners: Uint32Array
   return indices.subarray(0, count);
 }
 
-// Width and height of a luminous lens in body coordinates. The two
+// Lens half-extents and outer surfaces in body coordinates. The two
 // halves of the car have mirror geometry. The auxiliary fog lamps on
 // the 205 and passive red reflectors stay out of the main light source.
-export function lensRadii(points: Uint32Array): Float32Array {
+export function lensBounds(points: Uint32Array) {
   const xyz = new Float32Array(points.buffer, points.byteOffset, points.length);
+  let front = 0,
+    rear = 0;
   const low = [Infinity, Infinity, Infinity, Infinity];
   const high = [0, 0, 0, 0];
   for (let i = 0; i + 7 < points.length; i += 8) {
@@ -38,6 +40,8 @@ export function lensRadii(points: Uint32Array): Float32Array {
     const lamp = trait >>> 8;
     const start = kind === 21 && lamp !== 64 ? 0 : kind === 11 && lamp === 255 ? 2 : -1;
     if (start < 0) continue;
+    if (start === 0) front = Math.max(front, xyz[i + 2]!);
+    else rear = Math.max(rear, -xyz[i + 2]!);
     for (let axis = 0; axis < 2; axis++) {
       const extent = Math.abs(xyz[i + axis]!);
       const k = start + axis;
@@ -45,5 +49,6 @@ export function lensRadii(points: Uint32Array): Float32Array {
       high[k] = Math.max(high[k]!, extent);
     }
   }
-  return Float32Array.from(high, (end, k) => Math.max(0.01, (end - low[k]!) * 0.5));
+  const radii = Float32Array.from(high, (end, k) => Math.max(0.01, (end - low[k]!) * 0.5));
+  return { radii, front, rear };
 }

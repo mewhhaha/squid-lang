@@ -2,12 +2,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { reduceBody } from "../src/games/drive/distance.ts";
-import { elements, lensRadii } from "../src/games/drive/elements.ts";
+import { elements, lensBounds } from "../src/games/drive/elements.ts";
 import { thumbAxis } from "../src/games/drive/thumb.ts";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
   beamTile,
   beamView,
+  placeLamps,
   workTile,
   workView,
   reflectedView,
@@ -25,6 +26,9 @@ import {
   PEDALS,
   SHOES,
   FLAPS,
+  FOLDS,
+  PANEL_WORDS,
+  CONDITION_WORDS,
   DRIVER_WORDS,
   rememberDrivers,
   FRAMES_PER_CAR,
@@ -35,7 +39,7 @@ import { connectProcess, loadGuest } from "../src/games/guest.ts";
 // A rendered pose survives skipped or repeated simulation steps. The
 // previous-transform shader expects seven vec4s per car, in this order.
 const history = new Float32Array(6 * DRIVER_WORDS);
-const signals = Float32Array.from({ length: FLAPS + 24 }, (_, i) => i + 0.5);
+const signals = Float32Array.from({ length: CONDITION_WORDS }, (_, i) => i + 0.5);
 for (let posePass = 0; posePass < 2; posePass++) {
   for (let i = 0; i < signals.length; i++) signals[i] += posePass;
   rememberDrivers(history, signals);
@@ -57,7 +61,7 @@ assert(history[0] > 0);
 // A shadow box and mirrored lenses looking both ways from an offset eye.
 // A car which straddles the edge must still cast a shadow or reflection.
 const clip = new Frustum();
-const frameBlock = new Float32Array(412);
+const frameBlock = new Float32Array(436);
 frameBlock.set([210, 14, -371], 112);
 for (const sign of [-1, 1]) {
   clip.set(new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), frameBlock);
@@ -121,6 +125,7 @@ for (const side of [512, 2048]) {
 // should stay level in their own shadow map from any driver's eye.
 for (const grade of [-0.28, 0.12]) {
   const lighting = new Float32Array(96);
+  const mounts = new Float32Array(24).fill(2.1);
   const origin = [85, 12, 13],
     eye = [118, -1, -64];
   const c = Math.cos(grade),
@@ -137,7 +142,7 @@ for (const grade of [-0.28, 0.12]) {
     lighting.set([...axis, 2.1], 24 + 4 * i);
     lighting.set([0.6, 0.71], 48 + 4 * i);
     lighting.set(up, 72 + 4 * i);
-    const lens = beamView(lighting, i, eye);
+    let lens = beamView(lighting, i, eye, mounts);
     const project = (offset, reach) => {
       const p = origin.map(
         (v, j) => v - eye[j] + axis[j] * reach + up[j] * 0.71 + right[j] * offset,
@@ -153,6 +158,20 @@ for (const grade of [-0.28, 0.12]) {
     }
     const [, , z, w] = project(0, 42);
     assert.equal(z < w, i === 0);
+    // Compress opposite corners on both ends. The shadow's near plane
+    // stays parallel to the beam across the front of the car.
+    const panels = new Float32Array(CONDITION_WORDS);
+    panels.set([0.8, 2.1, 1.2, 0.28, 0.08, 0.02, 0, 0.064], FOLDS + i * PANEL_WORDS);
+    lighting.set([0.5, 0.64], 50 + 4 * i);
+    placeLamps(mounts, i, { front: 2.1, rear: 2.1 }, lighting, panels);
+    const expected = [2.0275, 2.0725, 2.094, 2.074];
+    for (let k = 0; k < 4; k++) assert(Math.abs(mounts[4 * i + k] - expected[k]) < 1e-6);
+    lens = beamView(lighting, i, eye, mounts);
+    for (const offset of [-0.6, 0.6]) {
+      const [x, y, , depth] = project(offset, offset < 0 ? expected[0] : expected[1]);
+      assert(Math.abs(depth - 0.72) < 2e-6 && Math.abs(y) < 1e-6);
+      assert(Math.abs(x - (offset * Math.hypot(1, 0.045 / 1.2)) / 1.22) < 2e-6);
+    }
   }
 }
 
@@ -1077,7 +1096,22 @@ for (let batch = 0; batch < 64; batch++) {
           lenses.set(car, lensFaces(points, indices));
           // Physical half-extents in mm, including the pair of BMW
           // headlights on one side and excluding Peugeot's fog lamps.
-          const radii = lensRadii(new Uint32Array(points.buffer, points.byteOffset, points.length));
+          const { radii, front, rear } = lensBounds(
+            new Uint32Array(points.buffer, points.byteOffset, points.length),
+          );
+          const surfaces = [
+            [1971, 2128],
+            [2201, 2179],
+            [2027, 2035],
+            [2015, 2015],
+            [1888, 1861],
+            [1786, 1807],
+          ];
+          assert(
+            Math.abs(1000 * front - surfaces[car][0]) < 1.1 &&
+              Math.abs(1000 * rear - surfaces[car][1]) < 1.1,
+            "axial reach of lamps " + car + " " + front + " " + rear,
+          );
           const widths = [
             [97, 65, 191, 74],
             [162, 71, 146, 84],
@@ -1515,8 +1549,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, FLAPS + 24);
-  assert(condition.subarray(FLAPS).every((a) => a >= -0.161 && a <= 1.211));
+  assert.equal(condition.length, CONDITION_WORDS);
+  assert(condition.subarray(FLAPS, FOLDS).every((a) => a >= -0.161 && a <= 1.211));
   for (let k = PEDALS; k < FLAPS; k++) {
     assert(condition[k] >= 0 && condition[k] <= 1);
   }
@@ -2139,7 +2173,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       assert.equal(cues.length, 62);
       assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : 6));
       assert.equal(bulbs.length, 96);
-      assert.equal(material.length, FLAPS + 24);
+      assert.equal(material.length, CONDITION_WORDS);
       assert.deepEqual(boards, lesson ? [578 + lesson] : []);
       assert.equal(bulbs[2], poses[11]);
       if (lesson) {
@@ -2185,6 +2219,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         steer: f[29],
         speed: f[31],
         gone: material[51],
+        folds: material.slice(FOLDS, FOLDS + PANEL_WORDS),
         camera: f[28],
       };
     },
@@ -2370,6 +2405,24 @@ function checkSchool() {
   assert.equal(schoolFrame(0, 0, 353, 551).panel, 0);
 }
 checkSchool();
+
+// A real glancing hit on the left rail. Recovery rights the car and
+// retains the bent metal. A new stage starts with a fresh shell.
+const garage = schoolFrame();
+const setup = schoolFrame(
+  0,
+  4096 |
+    (garage.cup ? 0 : 4194304) |
+    (garage.manual ? 1048576 : 0) |
+    (garage.assisted ? 0 : 2097152),
+);
+assert.equal(setup.cup, 1);
+assert(setup.folds.every((v) => v === 0));
+let dent;
+for (let step = 0; step <= 305; step++) dent = schoolFrame(step < 244 ? 4 : 5, step ? 0 : 96).folds;
+assert(dent[4] > dent[5] && dent[5] > 0 && dent[15] > 0);
+assert.deepEqual(schoolFrame(0, 128).folds, dent);
+assert(schoolFrame(0, 1024).folds.every((v) => v === 0));
 
 assert.equal(dashboards.size, 0);
 console.log(

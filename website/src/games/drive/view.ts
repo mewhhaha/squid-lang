@@ -136,6 +136,10 @@ export const GAZE = GRIPS + 6 * 4;
 export const PEDALS = GAZE + 6 * 4;
 export const SHOES = PEDALS + 6 * 4;
 export const FLAPS = SHOES + 6 * 2;
+export const FOLDS = FLAPS + 6 * 4;
+export const PANEL_WORDS = 32;
+export const CONDITION_WORDS = FOLDS + 6 * PANEL_WORDS;
+
 // Save one pose per car per presented picture. A replay may simulate
 // several inputs between draws, or show the same state twice.
 export const DRIVER_WORDS = 28;
@@ -290,18 +294,69 @@ export function beamTile(car: number, side: number): [number, number, number, nu
   return [((car - 1) & 1) * half, half + ((car - 1) >> 1) * row, half, row];
 }
 
+// Follow the cross-member and the hinge at the base of the hatch.
+// The longitudinal weight and rise are the same as in solid.vert.
+// Positive values are distances from the body origin at either end.
+export function placeLamps(
+  mounts: Float32Array,
+  car: number,
+  lens: { front: number; rear: number },
+  lights: Float32Array,
+  condition: Float32Array,
+): void {
+  const k = car * 4,
+    row = FOLDS + car * PANEL_WORDS;
+  const half = condition[row]!;
+  mounts[k] = mounts[k + 1] = lens.front;
+  mounts[k + 2] = mounts[k + 3] = lens.rear;
+  if (!half) return;
+  const support = condition[row + 2]! + condition[row + 3]! + 0.08;
+  const span = condition[row + 1]! - support - 0.067;
+  for (let end = 0; end < 4; end += 2) {
+    const left = condition[row + 4 + end]!,
+      right = condition[row + 5 + end]!;
+    if (left + right === 0) continue;
+    const i = k + end;
+    const reach = mounts[i]!;
+    const height = lights[49 + i]!;
+    const zone = smooth((reach - support) / span);
+    const top =
+      end === 0
+        ? smooth((1.02 - height) / 0.245)
+        : Math.max(0, Math.min(1, (0.856 - height) / 0.432));
+    const mid = (left + right) * 0.5;
+    const tilt = ((left - right) * 0.5 * lights[48 + i]!) / half;
+    mounts[i] = reach - (mid + tilt) * zone * top;
+    mounts[i + 1] = reach - (mid - tilt) * zone * top;
+    lights[49 + i] = height + 1.24 * mid * zone * top * (1 - zone) * smooth((height - 0.5) / 0.19);
+  }
+}
+
+function smooth(value: number): number {
+  const t = Math.max(0, Math.min(1, value));
+  return t * t * (3 - 2 * t);
+}
+
 // Project from a point slightly inside the nose to include both lamps.
 // One matrix is shared by the depth pass, wet road and suspended spray.
 // In light space +w is forward and the origin is relative to the viewer.
-export function beamView(lights: Float32Array, car: number, eye: V3): Float64Array {
+export function beamView(
+  lights: Float32Array,
+  car: number,
+  eye: V3,
+  mounts: Float32Array,
+): Float64Array {
   const k = car * 4;
-  const forward: V3 = [lights[k + 24]!, lights[k + 25]!, lights[k + 26]!];
+  const axis: V3 = [lights[k + 24]!, lights[k + 25]!, lights[k + 26]!];
   const up: V3 = [lights[k + 72]!, lights[k + 73]!, lights[k + 74]!];
+  const left = cross(up, axis);
+  const tilt = (mounts[k + 1]! - mounts[k]!) / Math.max(0.001, 2 * lights[k + 48]!);
+  const forward = unitLong(axis.map((x, i) => x + left[i]! * tilt) as V3);
   const right = cross(forward, up);
   const height = lights[k + 49]!,
-    length = lights[k + 27]! - 0.72;
+    mid = (mounts[k]! + mounts[k + 1]!) * 0.5;
   const delta = eye.map(
-    (v, i) => v - lights[k + i]! - length * forward[i]! - height * up[i]!,
+    (v, i) => v - lights[k + i]! - mid * axis[i]! - height * up[i]! + 0.72 * forward[i]!,
   ) as V3;
   return spotlight(forward, right, up, delta, 1.22, 0.49, car === 0 ? 74 : 38);
 }

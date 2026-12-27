@@ -1341,16 +1341,17 @@ void main() {
       if (dot(delta,delta) > 400.0) continue;
       vec3 axis = heading[i].xyz;
       vec3 left = cross(upright[i].xyz,axis);
-      float side = abs(dot(delta,left));
+      float side = dot(delta,left);
       float along = dot(delta,axis);
-      float z = along - heading[i].w;
+      vec2 local = beam_space(i,side,along);
+      float z = local.y;
       c *= floor_light(side,along,dot(delta,upright[i].xyz),upright[i].w,heading[i].w);
       if (z > 0.0) {
-        float spread = (side - lamps[i].x) / (0.50 + z*0.34);
+        float spread = (abs(local.x) - lamps[i].x) / (0.50 + z*0.34);
         float beam = exp(-spread*spread) * smoothstep(0.0,1.8,z) * (1.0-smoothstep(12.0,19.5,z));
         c += vec3(1.0,0.71,0.39) * (2.7 * s.tint + 0.12) * beam * (42.0 / (28.0+z*z));
       } else if (i == 0) {
-        vec2 to = vec2(side-lamps[0].z,along+heading[0].w);
+        vec2 to = vec2(abs(side)-lamps[0].z,along+tail_reach(0));
         c += vec3(1.0,0.016,0.004) * (0.044+0.22*cars[0].w) / (0.36+dot(to,to));
       }
     }

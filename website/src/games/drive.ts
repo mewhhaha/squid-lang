@@ -1,6 +1,6 @@
 import type { PadSignal } from "./drive/thumb";
 import type { Reduced } from "./drive/distance";
-import { elements, lensRadii } from "./drive/elements";
+import { elements, lensBounds } from "./drive/elements";
 import ridgeVertex from "./drive/shaders/ridge.vert?raw";
 import ridgeFragment from "./drive/shaders/ridge.frag?raw";
 import streamVertex from "./drive/shaders/stream.vert?raw";
@@ -18,6 +18,7 @@ import {
   reflectedView,
   beamTile,
   beamView,
+  placeLamps,
   workTile,
   workView,
   roadNormal,
@@ -33,6 +34,9 @@ import {
   PEDALS,
   SHOES,
   FLAPS,
+  FOLDS,
+  PANEL_WORDS,
+  CONDITION_WORDS,
   DRIVER_WORDS,
   rememberDrivers,
   FRAMES_PER_CAR,
@@ -412,9 +416,11 @@ class Painter {
   #coverPatches = new Map<number, Float32Array>();
   #plants = new Float32Array(0);
   #block: WebGLBuffer;
-  #blockData = new Float32Array(412);
+  #blockData = new Float32Array(436);
+  #mounts = this.#blockData.subarray(412, 436);
   #models = new Float32Array();
-  #condition = new Float32Array(FLAPS + 24);
+  #condition = new Float32Array(CONDITION_WORDS);
+  #lastPanels = new Float32Array(6 * PANEL_WORDS);
   #lastDrivers = new Float32Array(DRIVER_WORDS * 6);
   #footprints = new Float32Array(FOOTPRINT_WORDS * 6);
   #roadUp = new Float32Array(6 * 6);
@@ -424,7 +430,7 @@ class Painter {
   #chassis = 0;
   #draws: Draw[] = [];
   #scuttles = new Map<number, { start: number; count: number }>();
-  #lenses = new Map<number, Float32Array>();
+  #lenses = new Map<number, ReturnType<typeof lensBounds>>();
   #lightSize = new Float32Array(4 * 6);
   #empty: WebGLVertexArrayObject;
   #panorama: WebGLTexture | null = null;
@@ -828,7 +834,7 @@ class Painter {
     const indices = elements(name, points, corners);
     if (name >= 272 && name < 278) {
       // The lighting and shadow passes use the closed shell (290–295).
-      this.#lenses.set(290 + name - 272, lensRadii(points));
+      this.#lenses.set(290 + name - 272, lensBounds(points));
     }
     const mesh: Mesh = {
       // Rigid panes need no margin for wind or arm movement.
@@ -1086,9 +1092,15 @@ class Painter {
   draws(words: Uint32Array): void {
     const numbers = new Float32Array(words.buffer, words.byteOffset, words.length);
     this.#draws = [];
+    const fleet = this.#blockData.subarray(172, 268);
+    this.#mounts.fill(0);
     for (let i = 0; i + 7 < words.length; i += 8) {
-      const radii = this.#lenses.get(words[i + 1]!);
-      if (radii) this.#lightSize.set(radii, 4 * (words[i + 3]! / FRAMES_PER_CAR));
+      const lens = this.#lenses.get(words[i + 1]!);
+      if (lens) {
+        const car = words[i + 3]! / FRAMES_PER_CAR;
+        this.#lightSize.set(lens.radii, 4 * car);
+        placeLamps(this.#mounts, car, lens, fleet, this.#condition);
+      }
       this.#draws.push({
         program: words[i] ?? 0,
         mesh: words[i + 1] ?? 0,
@@ -1542,6 +1554,7 @@ class Painter {
       }
       this.#sendModel(program.at("model"), draw.model, false);
       this.#sendModel(program.at("model_before"), draw.model, true);
+      let bent = false;
       if (draw.model !== NONE) {
         const car = Math.floor(draw.model / FRAMES_PER_CAR);
         gl.uniform4fv(program.at("condition"), this.#condition, 4 * car, 4);
@@ -1557,6 +1570,28 @@ class Painter {
           gl.uniform3fv(program.at("pavement[0]"), this.#roadUp, car * 6, 6);
         }
         if (part === 0) {
+          // The detailed and closed shells share the same damage field.
+          // Wheels, glazing, interior displays and occupants are independent.
+          const shell =
+            (draw.mesh >= 272 && draw.mesh < 278) || (draw.mesh >= 290 && draw.mesh < 296);
+          const past = PANEL_WORDS * car;
+          const start = FOLDS + past;
+          if (shell && this.#condition[start]) {
+            bent = true;
+            gl.uniform4fv(program.at("folds[0]"), this.#condition, start, PANEL_WORDS);
+            let fresh = false;
+            if (bit === SEEN) {
+              for (let i = 0; i < PANEL_WORDS; i++) {
+                if (this.#lastPanels[past + i] !== this.#condition[start + i]) {
+                  fresh = true;
+                  break;
+                }
+              }
+              if (fresh)
+                gl.uniform4fv(program.at("lastFolds[0]"), this.#lastPanels, past, PANEL_WORDS);
+            }
+            gl.uniform1i(program.at("folded"), fresh ? 2 : 1);
+          }
           if (bit === SEEN && kind === 4) {
             gl.uniform4fv(
               program.at("previousPose[0]"),
@@ -1603,6 +1638,7 @@ class Painter {
         const offset = mesh.count * (mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4);
         gl.drawElements(gl.TRIANGLES, mesh.bonnet, mesh.indexType, offset);
       } else gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
+      if (bent) gl.uniform1i(program.at("folded"), 0);
     }
   }
 
@@ -1865,6 +1901,7 @@ class Painter {
     if (cut) {
       this.#reduced.fill(0);
       this.#lastDrivers.fill(0);
+      this.#lastPanels.set(this.#condition.subarray(FOLDS));
     }
     const wide = head[11] ?? 0.8;
     const car = three(20);
@@ -1936,7 +1973,7 @@ class Painter {
     // relative to this eye even when a stationary depth map is reused.
     const fleet = this.#blockData.subarray(172, 268);
     const beams = BEAM_SLOTS.map((i) => {
-      const matrix = beamView(fleet, i, eye);
+      const matrix = beamView(fleet, i, eye, this.#mounts);
       this.#blockData.set(matrix, i === 0 ? 268 : 288 + 16 * (i - 1));
       return matrix;
     });
@@ -2250,6 +2287,7 @@ class Painter {
     this.#drawLoose("flat", flat, gl.TRIANGLE_STRIP, true);
     gl.disable(gl.BLEND);
     rememberDrivers(this.#lastDrivers, this.#condition);
+    this.#lastPanels.set(this.#condition.subarray(FOLDS));
   }
 }
 

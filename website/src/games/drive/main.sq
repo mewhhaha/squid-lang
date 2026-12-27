@@ -29,6 +29,7 @@ import * as gauges from "./gauges"
 import * as land from "./land"
 import * as rack from "./rack"
 import * as motion from "./motion"
+import * as dents from "./dents"
 import * as pictures from "./pictures"
 import * as plants from "./plants"
 import * as shape from "./shape"
@@ -57,7 +58,7 @@ const the_instruments: U32 = 10
 const the_water: U32 = 13    // glass dimensions, then one quad per drop
 const the_motor: U32 = 15    // controls for synthesis on the audio thread
 const the_cues: U32 = 12     // the mixer's driveline and surface readings
-const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage and windscreen
+const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage, windscreen and panels
 const the_film: U32 = 16     // arcs left by water and dirt on the blades
 const the_pressure: U32 = 17 // swept tyre contacts on standing water
 const the_sheets: U32 = 18   // water thrown sideways by the tread
@@ -602,7 +603,8 @@ func mess (state: own State) -> (dt: F32): State =>
       let count = body.pipes car.chassis
       for n in 0..count:
         let tip = body.outlet car.chassis n
-        let place = body_origin car t + t.left * tip.x + t.up * tip.y + t.ahead * tip.z
+        let end = tip.z + dents.tail_shift car.damage car.chassis tip.x
+        let place = body_origin car t + t.left * tip.x + t.up * tip.y + t.ahead * end
         state.wake := wake.exhaust self car place t.ahead t.left n count dt
       for n in 0u32..4u32:
         let tyre = if n == 0 then car.a else if n == 1 then car.b else if n == 2 then car.c else car.d
@@ -919,6 +921,7 @@ func race (state: own State) -> (told: Told): State =>
     set.soil_right := cars[0].soil_right
     set.paint_left := cars[0].paint_left
     set.paint_right := cars[0].paint_right
+    set.damage := cars[0].damage
     cars[0] := set
     state.turn_key := 0.0
     for j in 0u32..4u32:
@@ -1794,7 +1797,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for i in size..fleet.count:
     lamps := self.extend #[0.0, 1.0, 0.0, 0.0]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 588
+  let condition: #[F32] = Array.with_capacity 780
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   condition := complete_row self size 4
@@ -1864,6 +1867,9 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for car in state.cars:
     condition := self.extend #[car.a.rubber.bend, car.b.rubber.bend, car.c.rubber.bend, car.d.rubber.bend]
   condition := complete_row self size 4
+  for car in state.cars:
+    condition := dents.describe self car.damage car.chassis
+  condition := complete_row self size 32
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs state.tree_bounds view told.economy
   out := parcel self the_draws (draws state view told.economy)
