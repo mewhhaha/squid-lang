@@ -1,6 +1,5 @@
 // Shared by cabin.vert and the drivers in solid.vert. The origin is at
 // the steering shaft. +x points right, +z forward, distances are in mm.
-mat2 rotation(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
 
 // Tip the top of the instrument faces away from the driver. The
 // co-driver unit also turns inward on its mounting bracket.
@@ -10,11 +9,11 @@ bool mount_panel(inout vec3 p, inout vec3 n, bool columnShift) {
     return false;
   }
   if (p.x < -202.0) {
-    p.xz = vec2(-358.0,656.0) + rotation(0.22) * (p.xz - vec2(-358.0,656.0));
-    n.xz = rotation(0.22) * n.xz;
+    p.xz = trip_pivot + rotation(trip_tilt) * (p.xz - trip_pivot);
+    n.xz = rotation(trip_tilt) * n.xz;
   }
-  p.yz = vec2(-248.0,670.0) + rotation(0.13) * (p.yz - vec2(-248.0,670.0));
-  n.yz = rotation(0.13) * n.yz;
+  p.yz = panel_pivot + rotation(panel_tilt) * (p.yz - panel_pivot);
+  n.yz = rotation(panel_tilt) * n.yz;
   return true;
 }
 

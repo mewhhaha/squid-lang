@@ -200,6 +200,20 @@ vec2 interface_power(float ca, float k, float eta) {
   vec2 r = (a-k)/(a+k);
   return r*r;
 }
+// The two faces of the smoked polycarbonate are parallel locally.
+// Sum round trips inside the shield for each polarisation separately.
+// Absorption grows with path length through the 3.2 mm sheet.
+vec3 shield_return(float ca,out vec3 pass) {
+  const float index = 1.58;
+  float k = sqrt(index*index-1.0+ca*ca);
+  vec2 r = interface_power(ca,k,index);
+  vec3 one_way = pow(vec3(0.78,0.84,0.94),vec3(index/k));
+  vec3 cycle = one_way*one_way;
+  vec3 s = (1.0-r.x)*(1.0-r.x)/(1.0-cycle*r.x*r.x);
+  vec3 p = (1.0-r.y)*(1.0-r.y)/(1.0-cycle*r.y*r.y);
+  pass = 0.5*one_way*(s+p);
+  return 0.5*(r.x+r.y+cycle*(r.x*s+r.y*p));
+}
 float polish(float ca, float film) {
   const float resin = 1.51;
   const float water = 1.333;
@@ -511,6 +525,20 @@ void main() {
   float rough = clamp(b.z, 0.02, 1.0);
   bool crew = b.w < -1.0;
   float stuff = crew ? -2.0-b.w : b.w;
+  // Inside the nearest car a returning ray can meet the trim, a
+  // window or a live instrument. See helmet_light and dial_colour.
+  bool helmet = crew && stuff >= 10.0;
+  bool visor = helmet && (stuff < 12.0 || stuff >= 14.0);
+  bool dial = helmet && stuff >= 14.0;
+  float glass = clamp(stuff-(visor ? 10.0 : 12.0),0.0,1.0);
+  vec3 display = vec3(0.0);
+  if (dial) {
+    float bits = (stuff-14.0)*64.0;
+    vec3 lcd = vec3(floor(bits/32.0)/31.0,a.a,mod(bits,32.0)/31.0);
+    display = lcd*lcd*6.8;
+    a.a = 0.76;
+  }
+  if (helmet) stuff = visor ? 0.0 : 3.0;
   vec3 w = p + eye.xyz;
   vec3 sunshine = direct_at(w);
   vec3 v = -d;
@@ -542,6 +570,13 @@ void main() {
     float film = -1.0;
     float nv = clamp(dot(n, v), 0.02, 1.0);
     float transmission = 1.0;
+    vec3 shield = vec3(0.0);
+    if (visor) {
+      vec3 pass;
+      shield = shield_return(nv,pass);
+      base *= pass;
+      f0 = vec3(0.078,0.082,0.090);
+    }
     // The swatch is the dry diffuse return under an even sky,
     // before outgoing Fresnel loss. Summing successive trips
     // through the resin gives rho / (n²*(1-rho) + T*rho) for pigment
@@ -616,9 +651,17 @@ void main() {
       vec4 near = on_screen(p + n * 0.02 * (1.0 + far * 0.05), normalize(r + (vec3(hash12(gl_FragCoord.xy + turn), turn, hash12(gl_FragCoord.yx - turn)) - 0.5) * rough * 0.35), turn, rough);
       seen = mix(seen, near.rgb, near.a * (1.0 - smoothstep(0.30, 0.42, rough)));
     }
+    if (helmet) {
+      // The visor is inside the car. A ray which misses all the
+      // panes sees a dark lining illuminated by the cabin field.
+      vec3 trim = vec3(0.034,0.040,0.052)*sky;
+      vec3 inside = dial ? display : mix(trim,seen*vec3(0.71,0.79,0.86),glass);
+      seen = mix(seen,inside,cabin);
+    }
     if (wet && rough < 0.29 && far < 45.0) seen = in_pool(p,r,rough,seen);
     vec3 reflection = f0 * ab.x + ab.y;
     if (lacquer) reflection = vec3(polish(nv,film)*(ab.x+ab.y));
+    if (visor) reflection = shield*(ab.x+ab.y);
     c += seen * reflection * shut;
     if (far < 100.0) {
       float contact = 1.0;

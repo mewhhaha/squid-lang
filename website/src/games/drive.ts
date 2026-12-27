@@ -76,6 +76,7 @@ import beamFragment from "./drive/shaders/beam.frag?raw";
 import lampVertex from "./drive/shaders/lamp.vert?raw";
 import lampFragment from "./drive/shaders/lamp.frag?raw";
 import lattice from "./drive/shaders/lattice.glsl?raw";
+import panelMount from "./drive/shaders/panel.glsl?raw";
 import probe from "./drive/shaders/probe.glsl?raw";
 import illumination from "./drive/shaders/light.frag?raw";
 import meter from "./drive/shaders/meter.frag?raw";
@@ -104,6 +105,7 @@ import wetPane from "./drive/shaders/pane.glsl?raw";
 import cabinSurface from "./drive/shaders/cabin.frag?raw";
 import waterSurface from "./drive/shaders/sheet.glsl?raw";
 import cockpit from "./drive/shaders/cockpit.glsl?raw";
+import shield from "./drive/shaders/shield.glsl?raw";
 import show from "./drive/shaders/show.frag?raw";
 import skidFragment from "./drive/shaders/skid.frag?raw";
 import skidVertex from "./drive/shaders/skid.vert?raw";
@@ -442,9 +444,10 @@ type Draw = {
 };
 type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number; height: number };
 
-const cabinVertex = steering + cabinMesh;
+const cabinVertex = panelMount + steering + cabinMesh;
 const surface = textile + visor + bodySurface;
 const carSurface = wetPane + arrival + wetPaint + splashes + headlamp + surface + registration;
+const crewSurface = aperture + panelMount + shield + carSurface;
 const fall = rainfall + fallVertex;
 const rebound = rainfall + arrival + reboundVertex;
 const light = lattice + probe + illumination;
@@ -452,7 +455,7 @@ const cabinFragment = lattice + aperture + wetPane + textile + cabinSurface;
 const cabinLight = lattice + aperture + bounce;
 const windowFragment = waterSurface + wetPane + probe + windowSurface;
 const viewFragment = waterSurface + cockpit + "\n" + show;
-const carVertex = steering + solid;
+const carVertex = panelMount + steering + solid;
 
 // Isolate the bonnet cutout. The undisturbed opaque surfaces can then
 // use early depth rejection before any of the material samples.
@@ -539,6 +542,7 @@ class Painter {
   #reveal: WebGLTexture;
   #litCar = -1;
   #crew = 0;
+  #liveDials = false;
   #glass = new Float32Array(3);
   #glassMap = new Float32Array(9);
   #glassBasis = new Float32Array(9);
@@ -614,7 +618,7 @@ class Painter {
     this.#waves = [this.#target(tile, tile, [gl.RGBA16F]), this.#target(tile, tile, [gl.RGBA16F])];
     this.#droplets = this.#target(1920, 1024, [gl.RG8]);
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
-    this.#displays = this.#target(1024, 256, [gl.RGBA8]);
+    this.#displays = this.#target(1024, 256, [gl.RGBA8], true, 6);
     this.#meter = this.#target(1, 1, [gl.RGBA16F]);
     this.#bind("metered", this.#meter.textures[0] as WebGLTexture);
     for (const [name, strides] of [
@@ -1591,7 +1595,7 @@ class Painter {
     return this.#program(
       `surface ${kind} ${pass}`,
       vehicle ? carVertex : solid,
-      vehicle ? carSurface : surface,
+      kind === 4 && !pass ? crewSurface : vehicle ? carSurface : surface,
       `${features} ${pass}`,
     );
   }
@@ -1767,9 +1771,11 @@ class Painter {
           if (bit === SEEN && kind === 4) {
             gl.uniform1i(
               program.at("driver"),
-              Number(
-                car === 0 && this.#crew > 0 && (draw.mesh === OCCUPANT || draw.mesh === HELMET),
-              ),
+              car === 0 && this.#crew > 0 && (draw.mesh === OCCUPANT || draw.mesh === HELMET)
+                ? this.#liveDials
+                  ? 2
+                  : 1
+                : 0,
             );
             gl.uniform4fv(
               program.at("previousPose[0]"),
@@ -1866,6 +1872,11 @@ class Painter {
     this.#drawLoose("instruments", flat, gl.TRIANGLE_STRIP, true);
     gl.disable(gl.BLEND);
     this.#bind("instruments", target.textures[0] as WebGLTexture);
+    // Keep the original close-up filtering at the wheel. The driver
+    // cameras also sample tiny reflected images of the instruments.
+    const minify = this.#liveDials ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minify);
+    if (this.#liveDials) gl.generateMipmap(gl.TEXTURE_2D);
   }
 
   // By the time the lens sees the dashboard, all six puddle views
@@ -1932,10 +1943,12 @@ class Painter {
       // The pane geometry and all sampler assignments survive program
       // switches. Update them only when we change cars.
       const cabin = this.#program("cabin", cabinVertex, cabinFragment);
-      gl.useProgram(cabin.program);
-      gl.uniform1i(cabin.at("reveal"), unit("tints"));
-      gl.uniform3fv(cabin.at("screens[0]"), windows.screens);
-      gl.uniform2fv(cabin.at("rake"), windows.rake);
+      for (const { program, at } of [this.#surface(4, ""), cabin]) {
+        gl.useProgram(program);
+        gl.uniform1i(at("reveal"), unit("tints"));
+        gl.uniform3fv(at("screens[0]"), windows.screens);
+        gl.uniform2fv(at("rake"), windows.rake);
+      }
       gl.uniform1i(cabin.at("incident"), unit("from"));
     }
     const { at } = this.#pass(this.#volume, "cabin light", cabinLight);
@@ -2447,10 +2460,11 @@ class Painter {
     // before omitting the field on a distant trackside shot.
     const range = Math.hypot(car[0] - eye[0], car[1] - eye[1], car[2] - eye[2]);
     this.#crew = head[28] === 1 ? 0 : Math.min(1, Math.max(0, (11 - range) / 5));
+    this.#liveDials = head[28] === -1;
     if (this.#crew > 0) {
       this.#rpm = head[30]!;
       gl.disable(gl.DEPTH_TEST);
-      if (head[28] === -1) this.#drawDisplays();
+      if (this.#liveDials) this.#drawDisplays();
       if (!photo || cut) this.#cabinLight();
       gl.enable(gl.DEPTH_TEST);
     }
@@ -2459,6 +2473,9 @@ class Painter {
     gl.viewport(0, 0, this.#width, this.#height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    // The geometry pass borrows the tint unit for the window mask.
+    // Always detach last frame's colour before drawing into it.
+    this.#bind("tints", this.#reveal);
     this.#drawAll(SEEN, "", undefined, eye);
     this.#drawLoose(
       "gravel",

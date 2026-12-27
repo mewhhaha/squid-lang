@@ -663,6 +663,16 @@ the driver's head after pitch, yaw and roll. The blink timing follows
 the stage clock through camera changes and replay seeks. The facial
 dimensions and shield thickness are visual estimates.
 
+[Reflections](shaders/shield.glsl) on the player's helmet follow the
+windows of the selected car. Rays blocked by the roof and pillars see
+a dark lining. In the passenger, shoulder and dash views, the curved
+visor also reflects the two moving displays and the shift lights.
+The ray passes the steering rim and hub and follows the
+[panel mounts](shaders/panel.glsl) back to the instrument faces. This
+approximation omits the spokes and hands. The lighting pass accounts
+for absorption and repeated reflections within the polycarbonate,
+including the longer path through it at grazing angles.
+
 [driver.sq](driver.sq) makes the sleeves, palms and
 individual fingers at two resolutions. The fingertips carry rounded caps
 with a shared normal at each pole. Both views sample the same leather,

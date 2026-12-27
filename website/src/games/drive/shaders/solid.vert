@@ -282,9 +282,9 @@ void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
   // Reflect x once at the wheel, including the selector on the 601.
   if (wheelCentre || trait.z >= 40u || trait.z == 23u || trait.z == 24u) {
     float seat = badge.w == 86.0 ? 1.0 : -1.0;
-    vec3 hub = vec3(-0.317*seat,0.842,0.350);
+    vec3 hub = steering_hub(-seat);
     bool columnShift = badge.w == 6.0;
-    mat2 rake = rotation(0.26);
+    mat2 rake = rotation(column_rake);
     mat2 turn = rotation(condition.x);
     vec2 lever = travel(gears.xyz,columnShift);
     if (trait.z == 24u && !columnShift) {
@@ -544,7 +544,8 @@ void main() {
     float side = badge.w == 86.0 ? -1.0 : 1.0;
     // The cockpit hub is 68 mm off the eye, at (-265,532) in yz.
     // Register the whole unit to the same point on the column.
-    p = vec3(side*(p.x+249.0),1107.0+p.y,p.z-182.0)*0.001;
+    p = (p+panel_offset)*0.001;
+    p.x *= side;
     n.x *= side;
   }
   // The wheel's small printed legend only faces the cockpit camera.

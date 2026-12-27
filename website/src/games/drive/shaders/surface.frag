@@ -26,7 +26,7 @@ vec3 albedo(vec2 uv, float layer) {
 #ifdef CAR
 uniform sampler2D instruments;
 uniform vec2 tach;
-uniform bool driver;
+uniform int driver; // 0 outside, 1 cabin, 2 cabin with live displays
 #endif
 uniform sampler2D letters;
 uniform sampler2D signs;
@@ -78,6 +78,27 @@ vec3 bend(vec3 n, vec3 t, vec2 slant) {
   return normalize(n + t * slant.x + b * slant.y);
 }
 vec2 slant(vec4 texel) { return texel.xy * 2.0 - 1.0; }
+#ifdef HELMET_LIGHT
+void helmet_light(inout Skin s,bool visor) {
+  vec3 p = (at+(eye.xyz-model[3].xyz))*mat3(model);
+  vec3 d = reflect(normalize(at),s.n)*mat3(model);
+  float spread = max(s.rough*s.rough,0.44*length(fwidth(d)));
+  float side = badge.w == 86.0 ? -1.0 : 1.0;
+  vec4 pick;
+  if (visor && driver == 2 && dial_ray(p,d,side,spread,tach,pick)) {
+    // The shift lights are brighter than the displays. Give them
+    // the full range and scale the LCDs by their emitted power.
+    vec3 lcd = pick.w < 0.0 ? sqrt(pick.rgb)
+      : textureLod(instruments,pick.xy,pick.z).rgb*(pick.w*sqrt(3.2/6.8));
+    lcd *= sqrt(at_wheel(p,d,side,condition.x,spread));
+    s.stuff = dial_colour(lcd);
+    s.open = lcd.g;
+  } else {
+    float blur = clamp(0.52*spread,0.004,0.11);
+    s.stuff = (visor ? 10.0 : 12.0)+transmission(p,d,blur);
+  }
+}
+#endif
 
 #ifndef CUT_ONLY
 // The view from the paint and rear-view mirror is a fraction of
@@ -1404,6 +1425,9 @@ void main() {
     s.open = 0.94 - 0.18*(1.0-smoothstep(0.0,0.018,rim))*(1.0-step(0.25,turn));
     s.rough = 0.197;
     s.stuff = 3.0;
+    #ifdef HELMET_LIGHT
+    if (driver != 0) helmet_light(s,false);
+    #endif
   }
   else if (kind == 19u) {
     float edge = min(min(skin.x,skin.y),min(1.0-skin.x,1.0-skin.y));
@@ -1428,11 +1452,19 @@ void main() {
                * (1.0-smoothstep(2.4,6.0,length(at)));
     if (show>0.001) {
       vec3 under = eyes(local,face_local,badge.w,pixel);
-      // The smoke tint darkens on the long oblique path through the
-      // shield. Retain the Fresnel reflection from its outer surface.
-      vec3 transmission = mix(vec3(0.17,0.10,0.075),vec3(0.78,0.84,0.94),tint);
-      s.tint = mix(s.tint,under*transmission,show);
-      s.stuff = mix(s.stuff,0.0,show);
+      // The near shield is resolved in the light pass, including
+      // the return from the second surface and its absorption.
+      #ifdef HELMET_LIGHT
+      if (driver != 0 && lens*(1.0-sunstrip) > 0.5) {
+        s.tint = mix(s.tint,under,show);
+        helmet_light(s,true);
+      } else
+      #endif
+      {
+        vec3 smoke_tint = mix(vec3(0.17,0.10,0.075),vec3(0.78,0.84,0.94),tint);
+        s.tint = mix(s.tint,under*smoke_tint,show);
+        s.stuff = mix(s.stuff,0.0,show);
+      }
     }
     #endif
   }
@@ -1644,7 +1676,7 @@ void main() {
   #ifdef CAR
   // Only the near driver's helmet and coveralls are lit through
   // the local car's windows. Preserve the underlying material.
-  if (driver) s.stuff = -2.0-s.stuff;
+  if (driver != 0) s.stuff = -2.0-s.stuff;
   #endif
   out_face = vec4(fold(s.n), s.rough, s.stuff);
   out_drift = (now.xy / now.w - before.xy / before.w) * 0.5;
