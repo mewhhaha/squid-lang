@@ -1,0 +1,63 @@
+// Match each allocation or extra traversal with its checked alternative.
+import * as ar from "std/array"
+import * as it from "std/iter"
+
+io match_total (xs: #[U32]): U32 => (ar.filter (func x => x > 10) xs).length
+io count_matches (xs: #[U32]): U32 => ar.count (func x => x > 10) xs
+io match_empty (xs: #[U32]): Bool => (ar.filter (func x => x > 10) xs).is_empty
+io no_match (xs: #[U32]): Bool => not (ar.any (func x => x > 10) xs)
+
+io map_length (xs: #[U32]): U32 => (ar.map (func x => x * 3u32) xs).length
+io generate_length (xs: #[U32]): U32 => (@array.generate xs.length (func i => i + 1)).length
+io direct_length (xs: #[U32]): U32 => xs.length
+
+io copy_sum (xs: #[U32]): U32 => xs
+  |> it.collect_array
+  |> it.sum
+
+io direct_sum (xs: #[U32]): U32 => xs |> it.sum
+
+io buffered_map (xs: #[U32]): U32 => xs
+  |> it.map (func x => x * 3u32)
+  |> it.collect_array
+  |> it.sum
+
+io map_sum (xs: #[U32]): U32 => xs
+  |> it.map (func x => x * 3u32)
+  |> it.sum
+
+io buffered_matches (xs: #[U32]): U32 =>
+  return xs
+    |> it.filter (func x => x > 10)
+    |> it.collect_array
+    |> it.sum
+
+io match_sum (xs: #[U32]): U32 => xs
+  |> it.filter (func x => x > 10)
+  |> it.sum
+
+io buffered_count (xs: #[U32]): U32 =>
+  return xs
+    |> it.filter (func x => x > 10)
+    |> it.collect_array
+    |> it.count
+
+io match_count (xs: #[U32]): U32 => xs
+  |> it.filter (func x => x > 10)
+  |> it.count
+
+io short_slice (xs: #[U32]): U32 =>
+  if xs.length < 6: return 0
+  return (xs.slice 1 5).length
+
+io short_length (xs: #[U32]): U32 =>
+  if xs.length < 6: return 0
+  return 5
+
+io tail_slice (xs: #[U32]): U32 =>
+  if xs.is_empty: return 0
+  return (@array.slice xs 1 (xs.length - 1)).length
+
+io tail_length (xs: #[U32]): U32 =>
+  if xs.is_empty: return 0
+  return xs.length - 1

@@ -146,6 +146,8 @@ is only accepted under the identity that made it.
 | `source-overlays`        | a build may carry `sources`                                       |
 | `native-assets-v1`       | native readers, asset overlays and owned content snapshots        |
 | `editor-completion-v1`   | `complete` requests work                                          |
+| `editor-check-v1`        | `check` requests work                                             |
+| `lint-cache-v1`          | project lint can reuse a verified sequence of Wasm builds         |
 
 The reference client checks the hello:
 
@@ -174,6 +176,7 @@ It allows 30 s by default (1 to 300 s) for the hello and the open together.
 | `dependencies`   | path or null              | a `.sqdep` bundle from `squid dependencies`                 |
 | `profileBackend` | boolean                   | phase clocks and allocation counts per build (default false) |
 | `profileTrace`   | boolean                   | progress records on stderr (default false)                   |
+| `lintCache`      | string or null            | `"reuse"` or `"refresh"` for saved lint overlays only         |
 | `storage`        | object or null            | data-stack budgets; validated, then ignored (below)          |
 | `nativeAssets`   | object or null            | optional native input configuration; absent/null disables it |
 
@@ -444,6 +447,26 @@ A build served from disk reports `artifactHit: true`, zero fresh modules
 and zero frontend work. Its profiled load time includes input verification
 and reading the Wasm. Use client wall time to include cache publication
 on misses and delivery of the full reply.
+
+With `lint-cache-v1`, a lint client may open with `"lintCache": "reuse"`
+for saved inputs. Omit the field for unsaved text. Each build sends the full
+ordered overlay set. A disk hit requires a matching compiler, settings,
+entry, overlays, resolved import paths, file contents and preceding build
+sequence. The server verifies the manifest and Wasm checksums. It stores
+fresh, successful compilations. When an overlay changes outside the import
+graph, the compiler may also reuse the preceding image verbatim. This
+requires identical inputs to lowering, no fresh modules and zero relocated
+operands. The new overlay still gets its own key and dependency checks.
+Structural replay, patched operands and borrowed staged images stay out
+of the cache. A hit advances the revision without installing retained
+compiler state.
+
+A miss on the baseline starts ordinary compilation. A miss after any hits
+returns a failed build with diagnostic code `lint_cache_miss` and leaves
+the revision unchanged. Discard all provisional findings, open a new
+session with `"lintCache": "refresh"`, then repeat the original sequence
+from the baseline. This writes eligible artifacts without reading any.
+Rebuilding only the suffix could change inlining decisions.
 
 A build served from the session's committed Wasm image also reports
 `relocatedOperands`. It counts scalar instruction operands rewritten in that

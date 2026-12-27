@@ -93,10 +93,14 @@ fn nodeKind(tag:types::Tag)->Kind {match tag {
  resolver=>{return Kind.resolver;},
  provider=>{return Kind.provider;},
  state_provider=>{return Kind.state_provider;},
- _=>{abort("type has no hole diagnostic kind");},}}
+ // Internal proof and binder nodes have no representation in the
+ // completion protocol. Use the same sentinel as the depth limit.
+ scoped,instance_selection,erased_proof,forall,existential,bound,rigid,usage,instance_version=>{return Kind.truncated;},}}
 recursive fn typeNode<E>(self_:Builder&,engine:E&,ty:u32,depth:i64)->u32,Error {
  if !self_.budget(depth) {return 0,Error.none;}let resolved,error=engine.types.resolve(ty,0);if error!=Error.none {return 0,error;}let cached .= self_.memo.get(resolved);if cached {return cached,Error.none;}
- let value=engine.types.node(resolved);let id,error=self_.addNode(Node{kind:nodeKind(value.tag)});if error!=Error.none {return 0,error;}self_.memo.insert(resolved,id,memo_pool);
+ let value=engine.types.node(resolved);let kind=nodeKind(value.tag);
+ if kind==Kind.truncated {self_.truncated=true;return 0,Error.none;}
+ let id,error=self_.addNode(Node{kind:kind});if error!=Error.none {return 0,error;}self_.memo.insert(resolved,id,memo_pool);
  var children=buffers::Buffer<Edge>{};var saved=false;
  match value.tag {
   variable=>{self_.nodes.items[id].variable=opt::some(value.a);},

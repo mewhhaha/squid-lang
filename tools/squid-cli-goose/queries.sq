@@ -1,0 +1,105 @@
+// Compare each one-shot query with a checked, unbuffered alternative.
+import * as ar from "std/array"
+import * as it from "std/iter"
+
+io map_then_sum (xs: #[U32]): U32 => ar.map (func x => x * 3u32) xs |> it.sum
+
+io map_stream (xs: #[U32]): U32 => xs
+  |> it.map (func x => x * 3u32)
+  |> it.sum
+
+io filter_then_sum (xs: #[U32]): U32 => xs
+  |> ar.filter (func x => x > 100)
+  |> it.sum
+
+io filter_stream (xs: #[U32]): U32 => xs
+  |> it.filter (func x => x > 100)
+  |> it.sum
+
+io filter_then_first (xs: #[U32]): U32 =>
+  ar.filter (func x => x > 100) xs
+    |> ar.first
+    |> Maybe.unwrap_or 0
+
+io find_direct (xs: #[U32]): U32 => ar.find (func x => x > 100) xs |> Maybe.unwrap_or 0
+
+io filter_then_last (xs: #[U32]): U32 =>
+  xs
+    |> ar.filter (func x => x > 100)
+    |> ar.last
+    |> Maybe.unwrap_or 0
+
+io rfind_direct (xs: #[U32]): U32 => ar.rfind (func x => x > 100) xs |> Maybe.unwrap_or 0
+
+io reverse_length (xs: #[U32]): U32 => (ar.reversed xs).length
+io direct_length (xs: #[U32]): U32 => xs.length
+io reverse_empty (xs: #[U32]): Bool => (ar.reversed xs).is_empty
+io direct_empty (xs: #[U32]): Bool => xs.is_empty
+
+io reverse_first (xs: #[U32]): U32 => ar.reversed xs
+  |> ar.first
+  |> Maybe.unwrap_or 0
+
+io direct_last (xs: #[U32]): U32 => ar.last xs |> Maybe.unwrap_or 0
+
+io reverse_last (xs: #[U32]): U32 => xs
+  |> ar.reversed
+  |> ar.last
+  |> Maybe.unwrap_or 0
+
+io direct_first (xs: #[U32]): U32 => ar.first xs |> Maybe.unwrap_or 0
+
+io stream_last (xs: #[U32]): U32 => xs
+  |> it.last
+  |> Maybe.unwrap_or 0
+
+io stream_nth (xs: #[U32]): U32 => it.from_array xs
+  |> it.nth 4095
+  |> Maybe.unwrap_or 0
+
+io direct_nth (xs: #[U32]): U32 => xs.get 4095 |> Maybe.unwrap_or 0
+
+io skip_then_count (xs: #[U32]): U32 => xs
+  |> it.skip 3
+  |> it.count
+
+io skip_size (xs: #[U32]): U32 => (xs.slice_clamped 3 xs.length).length
+
+io map_then_count (xs: #[U32]): U32 => xs
+  |> it.map (func x => x * 3u32)
+  |> it.count
+
+io mapped_count (xs: #[U32]): U32 => ar.map (func x => x * 3u32) xs |> it.count
+io filter_then_count (xs: #[U32]): U32 => ar.filter (func x => x > 100) xs |> it.count
+io direct_count (xs: #[U32]): U32 => ar.count (func x => x > 100) xs
+
+io count_collect (xs: #[U32]): U32 =>
+  (xs |> it.filter (func x => x > 100) |> it.collect_array).length
+
+io count_stream (xs: #[U32]): U32 => xs
+  |> it.filter (func x => x > 100)
+  |> it.count
+
+io generated_sum (n: U32): U32 => it.from_array (ar.generate n (func i => i + 1)) |> it.sum
+
+io direct_sum (n: U32): U32 => (0..n)
+  |> it.map (func i => i + 1)
+  |> it.sum
+
+io zip_then_loop (n: U32): U32 =>
+  let xs = @array.generate n (func i => i + 1)
+  let ys = @array.generate (n + 1) (func i => i + 2)
+  let pairs = it.zip xs ys |> it.collect_array
+  let total = 0u32
+  for (x, y) in pairs:
+    total := self + x + y
+  return total
+
+io zip_direct (n: U32): U32 =>
+  let xs = @array.generate n (func i => i + 1)
+  let ys = @array.generate (n + 1) (func i => i + 2)
+  let pairs = it.zip xs ys
+  let total = 0u32
+  for (x, y) in pairs:
+    total := self + x + y
+  return total

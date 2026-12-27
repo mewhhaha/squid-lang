@@ -288,19 +288,8 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
         let used = def_start - def_bud;
         if used >= budget { budget = 0; } else { budget -= used; }
     } else if !substituted && budget > 4 {
-        var found_mg = false;
-        var mg_then: u32 = 0;
-        var mg_else: u32 = 0;
-        for mg in m.merges {
-            if mg.result == binding {
-                found_mg = true;
-                mg_then = mg.then_binding;
-                mg_else = mg.else_binding;
-                break;
-            }
-        }
+        let mg_then, mg_else, if_id, found_mg = carryMerge(m, definitions, binding);
         if found_mg && (mg_then != 0 || mg_else != 0) {
-            let if_id = findMergeOwnerIf(m, binding);
             let then_leaves = if_id != 0 && leavesSuite(m, m.node(if_id).b);
             let else_leaves = if_id != 0 && leavesSuite(m, m.node(if_id).c);
             var has_t = false;
@@ -1720,11 +1709,11 @@ fn branchExtent(units: const Module[:], m: const Module&, definitions: const u32
         let f = facts[i];
         if f.invalidated != 0 { stable = false; }
         if f.minimum_owner != 0 && (f.minimum_owner == binding ||
-            (stable && keepsLengthWithin(m, definitions, binding, f.minimum_owner, proof, [], units))) {
+            (stable && keepsLengthWithin(m, definitions, binding, f.minimum_owner, proof, units))) {
             extent = constrainInterval(extent, Interval {f.minimum as u64, f.length_hi as u64}, core::Op.equal);
         }
         if f.exact_len_owner != 0 && f.exact_len_start == 0 && (f.exact_len_owner == binding ||
-            (stable && keepsLengthWithin(m, definitions, binding, f.exact_len_owner, proof, [], units))) {
+            (stable && keepsLengthWithin(m, definitions, binding, f.exact_len_owner, proof, units))) {
             exact = f.exact_len_node;
         }
         if f.comparison == core::Op.none { continue; }
