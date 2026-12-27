@@ -1,6 +1,7 @@
 import type { PadSignal } from "./drive/thumb";
 import type { Reduced } from "./drive/distance";
 import { elements, lensBounds } from "./drive/elements";
+import { catchment, LENGTH, WIDTH } from "./drive/projection";
 import { apertures, SIDE_HEIGHT, SIDE_WIDTH } from "./drive/aperture";
 import aperture from "./drive/shaders/aperture.glsl?raw";
 import bounce from "./drive/shaders/bounce.frag?raw";
@@ -57,6 +58,9 @@ import common from "./drive/shaders/common.glsl?raw";
 import down from "./drive/shaders/down.frag?raw";
 import flatFragment from "./drive/shaders/flat.frag?raw";
 import flatVertex from "./drive/shaders/flat.vert?raw";
+import arrival from "./drive/shaders/arrival.glsl?raw";
+import reboundVertex from "./drive/shaders/rebound.vert?raw";
+import rainfall from "./drive/shaders/rainfall.glsl?raw";
 import fallVertex from "./drive/shaders/fall.vert?raw";
 import fallFragment from "./drive/shaders/fall.frag?raw";
 import beamVertex from "./drive/shaders/beam.vert?raw";
@@ -401,7 +405,9 @@ type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number
 
 const cabinVertex = steering + cabinMesh;
 const surface = textile + visor + bodySurface;
-const carSurface = wetPane + wetPaint + surface;
+const carSurface = wetPane + arrival + wetPaint + surface;
+const fall = rainfall + fallVertex;
+const rebound = rainfall + arrival + reboundVertex;
 const cabinFragment = aperture + wetPane + textile + cabinSurface;
 const cabinLight = aperture + bounce;
 const windowFragment = waterSurface + wetPane + windowSurface;
@@ -482,6 +488,7 @@ class Painter {
   #rearview: Target;
   #cabinDepth: Target;
   #windows = new Map<number, ReturnType<typeof apertures>>();
+  #panels = new Map<number, WebGLTexture>();
   #volume: Target;
   #reveal: WebGLTexture;
   #litCar = -1;
@@ -859,6 +866,26 @@ class Painter {
     if (name >= 272 && name < 278) {
       // The lighting and shadow passes use the closed shell (290–295).
       this.#lenses.set(290 + name - 272, lensBounds(points));
+      if (!this.#weak) {
+        const panel = gl.createTexture();
+        this.#bind("opens", panel);
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.R16F,
+          WIDTH,
+          LENGTH,
+          0,
+          gl.RED,
+          gl.FLOAT,
+          catchment(points, corners),
+        );
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        this.#panels.set(name, panel);
+      }
     }
     const mesh: Mesh = {
       // Rigid panes need no margin for wind or arm movement.
@@ -1242,7 +1269,8 @@ class Painter {
         () => [0, 2, 4].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
         () => this.#program("gravel", gravelVertex, gravelFragment),
-        () => this.#program("fall", fallVertex, fallFragment),
+        () => this.#program("fall", fall, fallFragment),
+        () => !this.#weak && this.#program("rebound", rebound, fallFragment, "REBOUND"),
         () => this.#program("beams", beamVertex, beamFragment),
         () => this.#program("scuttle", scuttleVertex, scuttleFragment),
         () => this.#program("light", screen, light),
@@ -1797,6 +1825,32 @@ class Painter {
     this.#bind("drift", this.#volume.textures[1]!);
     this.#bind("opens", this.#volume.textures[2]!);
   }
+  #rainOnCars(eye: V3, inside: boolean): void {
+    const gl = this.#gl;
+    const { program, at } = this.#program("rebound", rebound, fallFragment, "REBOUND");
+    gl.useProgram(program);
+    gl.uniform1i(at("profile_top"), unit("opens"));
+    for (const { mesh, model, passes, badge } of this.#draws) {
+      if (!(passes & SEEN)) continue;
+      const panel = this.#panels.get(mesh);
+      if (!panel) continue;
+      const p = model * 24 + 9;
+      const dx = this.#models[p]! - eye[0],
+        dy = this.#models[p + 1]! - eye[1],
+        dz = this.#models[p + 2]! - eye[2];
+      if (dx * dx + dy * dy + dz * dz > 144) continue;
+      // The ambient occlusion pass is done. Reuse its texture unit for
+      // the height of the roof, boot and bonnet at each impact point.
+      this.#bind("opens", panel);
+      this.#sendModel(at("previous_body"), model, true);
+      gl.uniform1i(at("vehicle"), model / FRAMES_PER_CAR);
+      gl.uniform1f(at("number"), badge >>> 24);
+      gl.uniform1i(at("inside_car"), Number(inside && model === 0));
+      // Three beads per 125 mm square over a 2.0 × 4.75 m footprint.
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 16 * 38 * 3);
+    }
+  }
+
   #cabin(head: Float32Array, width: number, height: number): void {
     const gl = this.#gl;
     this.#drawDisplays();
@@ -2298,12 +2352,13 @@ class Painter {
 
     // Each raindrop spans a single exposure. Resolve the world first
     // so ghosts of the last shower cannot stick to the road in TAA.
-    const fall = this.#program("fall", fallVertex, fallFragment);
-    gl.useProgram(fall.program);
+    const rain = this.#program("fall", fall, fallFragment);
+    gl.useProgram(rain.program);
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     const drops = Math.ceil((this.#weak ? 3840 : 9600) * (this.#blockData[284]! + 0.06));
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
+    if (!this.#weak) this.#rainOnCars(eye, head[28] === 1);
     gl.disable(gl.BLEND);
 
     // Bright things glow: halve the picture a few times, and add it up again.

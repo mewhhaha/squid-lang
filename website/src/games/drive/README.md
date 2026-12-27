@@ -1020,6 +1020,21 @@ same wet coating. On parts such as the roof and the tyres, the shader
 keeps the calculated shading separate from the byte that identifies
 the material variant.
 
+The [rain clock](shaders/arrival.glsl) gives the paint ripple and the
+[airborne beads](shaders/rebound.vert) the same impact time and position
+within each 125 mm square. The higher setting samples the top of the
+painted mesh on a [20 mm grid](projection.ts). It rejects steep slopes
+and steps next to the glass. A strike launches three secondary drops.
+Their flight follows gravity and drag towards the airflow along the
+panel, using the motion of the body between frames. The motion is
+evaluated from the time of impact so a dropped frame cannot add a kick.
+
+For a bead large enough to resolve, the [rain shader](shaders/fall.frag)
+refracts a viewing ray twice through a sphere, checking the bonnet below
+it before sampling the forest. The angle to the light and shadows from
+the trees determine the glint. Both falling and rebounding drops spread
+their light across the [camera exposure](shaders/rainfall.glsl).
+
 [spray.sq](spray.sq) intersects the paths of airborne clods, stones and water
 with the moving, tilted windscreen of the selected car. Impacts scatter
 beads from that point and pan the sound across the cabin. Dirt slows the

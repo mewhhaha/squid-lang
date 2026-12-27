@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { reduceBody } from "../src/games/drive/distance.ts";
 import { elements, lensBounds } from "../src/games/drive/elements.ts";
+import { catchment, LENGTH, WIDTH } from "../src/games/drive/projection.ts";
 import { apertures, SIDE_WIDTH, SIDE_HEIGHT } from "../src/games/drive/aperture.ts";
 import { thumbAxis } from "../src/games/drive/thumb.ts";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
@@ -576,6 +577,27 @@ function checkHarness(points, indices) {
 // Trace every glass vertex through the projection at different angles.
 // Even the most deflected ray (3% of image height) must land inside
 // the region copied before the forward pass.
+function checkRainContacts(car, points, indices) {
+  const field = catchment(
+    new Uint32Array(points.buffer, points.byteOffset, points.length),
+    indices,
+  );
+  const at = (x, z) =>
+    field[Math.floor(LENGTH / 2 + z * 50) * WIDTH + Math.floor(WIDTH / 2 + x * 50)];
+  const roof = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44][car];
+  const bonnet = [0.75, 0.81, 0.79, 0.81, 0.75, 0.81][car];
+  assert.equal(field.length, WIDTH * LENGTH);
+  for (const x of [-0.2, 0, 0.2]) {
+    assert(Math.abs(at(x, -0.28) - roof) < 0.02, "rain misses roof " + car);
+    assert(Math.abs(at(x, 1.5) - bonnet) < 0.035, "rain misses bonnet " + car);
+    assert.equal(at(x, 0.49), 0, "sheet of glass mistaken for paint " + car);
+  }
+  for (const z of [-1.4, -0.6, 0.4, 1.4]) {
+    assert.equal(at(-0.96, z) + at(0.96, z), 0, "water beyond shell " + car);
+  }
+  assert(field.every((y) => y === 0 || (y >= 0.52 && y <= roof + 0.002)));
+}
+
 function checkWetArea(car, points) {
   const box = bounds(new Uint32Array(points.buffer, points.byteOffset, points.length), 0);
   const models = new Float32Array(6 * POSE_STRIDE);
@@ -1213,6 +1235,7 @@ for (let batch = 0; batch < 64; batch++) {
           ];
           for (let k = 0; k < 4; k++)
             assert(Math.abs(1000 * radii[k] - widths[car][k]) < 1.1, "lamp size " + car + "/" + k);
+          checkRainContacts(car, points, indices);
           windowFrames.set(car, frameEdges(points, indices));
         }
         if ((name >= 272 && name < 278) || name === 578)

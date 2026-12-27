@@ -1,10 +1,6 @@
 // A drop follows a straight path during a short exposure. Use two
 // overlapping volumes so the close drops stay dense. Wrap the lattice
 // out of sight and keep every drop anchored in the forest as we move.
-uniform sampler2DArrayShadow shadows;
-out vec2 across;
-flat out vec2 shift;
-flat out vec4 glow_of_drop;
 void main() {
   float id = float(gl_InstanceID);
   bool close = gl_InstanceID % 5 < 2;
@@ -43,26 +39,5 @@ void main() {
   vec3 speed = span*turns + vec3(0.39,0.0,-0.25)*cos(2.0*PI*0.157*eye.w)*0.98646;
   vec4 old = lens_before*vec4(at-speed*reach.w,1);
   vec4 tail = mix(now,old,min(0.9,0.006/max(0.001,reach.w)));
-  vec2 trail = (now.xy/now.w-tail.xy/tail.w)*size.xy*0.5;
-  float pixels = length(trail);
-  vec2 axis = pixels>0.001 ? trail/pixels : vec2(0,-1);
-  vec2 corner = vec2(gl_VertexID%2,gl_VertexID/2)*2.0-1.0;
-  float height = length(vec3(lens_still[0].y,lens_still[1].y,lens_still[2].y))*size.y*0.5;
-  float width = diameter*height/now.w;
-  float spread = 0.93+0.38*width+0.5/now.w;
-  vec2 offset = (axis*corner.y + vec2(axis.y,-axis.x)*corner.x)*spread;
-  gl_Position = corner.y>0.0 ? now : tail;
-  gl_Position.xy += 2.0*offset*size.zw*gl_Position.w;
-  across = corner;
-  shift = 0.5*((lens*vec4(at,1)).xy-now.xy)/now.w;
-  // Backlit drops scatter toward the driver. Other cars can light
-  // the shower from the side or tint it red while braking.
-  float forward = max(0.0,dot(at/far,sun.xyz));
-  vec3 colour = from_above(vec3(0,1,0))*0.46;
-  colour += SUN*sunlight(shadows,at,far)*(0.12+1.6*pow(forward,27.0));
-  colour += 8.5*spray_light(shadows,eye.xyz+at);
-  // A fast or unresolved streak spreads the same light over more
-  // pixels. Fade the widest near-camera drops out of focus.
-  float coverage = min(1.0,width/spread)*inversesqrt(1.0+pixels/(1.2+width));
-  glow_of_drop = vec4(colour,fade*coverage*(0.39+0.20*radius));
+  streak(at,now,tail,diameter,fade*(0.39+0.20*radius),0.46,false);
 }

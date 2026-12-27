@@ -1,3 +1,5 @@
+import { triangle } from "./projection.ts";
+
 // Integrate light through the same panels used for the car's windows.
 // XYZ is in the chassis frame, in metres. The fourth component is area.
 // Each sample represents the centroid of its part of the window, so a
@@ -18,6 +20,14 @@ export function apertures(points: Uint32Array, triangles: Uint32Array) {
   // on each side. The two side elevations are mirror images.
   const screens = new Float32Array([...edge(0), ...edge(2), ...edge(4), ...edge(6)]);
   const side = new Uint8Array(SIDE_WIDTH * SIDE_HEIGHT);
+  const flankPoint = (p: Point): Point => [
+    ((p[2] + 2.0) * SIDE_WIDTH) / 3.2,
+    (p[1] - 0.56) * SIDE_HEIGHT,
+    0,
+  ];
+  const clear = (pixel: number) => {
+    side[pixel] = 255;
+  };
   const cells = new Float64Array(4 * (2 * 18 + 2 * 16));
   let sumX = 0,
     sumXY = 0,
@@ -38,7 +48,15 @@ export function apertures(points: Uint32Array, triangles: Uint32Array) {
     const area = 0.5 * Math.hypot(h * w - z * v, z * u - x * w, x * v - h * u);
     if (area === 0) continue;
     const flank = first >= 8;
-    if (flank && a[0] > 0) project(side, a, b, c);
+    if (flank && a[0] > 0)
+      triangle(
+        SIDE_WIDTH,
+        SIDE_HEIGHT,
+        clear,
+        ...flankPoint(a),
+        ...flankPoint(b),
+        ...flankPoint(c),
+      );
     const n = flank ? 4 : 12;
     const mass = area / (n * n);
     const offset = flank ? (a[0] < 0 ? 36 : 52) : first < 4 ? 0 : 18;
@@ -84,38 +102,4 @@ export function apertures(points: Uint32Array, triangles: Uint32Array) {
   const slope = (weight * sumXY - sumX * sumY) / (weight * sumYY - sumY * sumY);
   const rake = new Float32Array([(sumX - sumY * slope) / weight, slope]);
   return { samples: Float32Array.from(cells), screens, rake, side };
-}
-
-// An orthographic side elevation. Preserve the shape of the quarter
-// lights, frame corners, pillars and weather seals when testing a ray.
-function project(mask: Uint8Array, a: Point, b: Point, c: Point) {
-  const width = SIDE_WIDTH,
-    height = SIDE_HEIGHT;
-  const x = (p: Point) => ((p[2] + 2.0) * width) / 3.2;
-  const y = (p: Point) => (p[1] - 0.56) * height;
-  const ax = x(a),
-    ay = y(a),
-    bx = x(b),
-    by = y(b),
-    cx = x(c),
-    cy = y(c);
-  const dx = bx - ax,
-    dy = by - ay,
-    ex = cx - ax,
-    ey = cy - ay;
-  const det = dx * ey - dy * ex;
-  if (Math.abs(det) < 1e-8) return;
-  const left = Math.max(0, Math.floor(Math.min(ax, bx, cx)));
-  const right = Math.min(width, Math.ceil(Math.max(ax, bx, cx)));
-  const bottom = Math.max(0, Math.floor(Math.min(ay, by, cy)));
-  const top = Math.min(height, Math.ceil(Math.max(ay, by, cy)));
-  for (let r = bottom; r < top; r++) {
-    for (let col = left; col < right; col++) {
-      const u = col + 0.5 - ax,
-        v = r + 0.5 - ay;
-      const t = (u * ey - v * ex) / det,
-        s = (dx * v - dy * u) / det;
-      if (t >= 0 && s >= 0 && s + t <= 1) mask[width * r + col] = 255;
-    }
-  }
 }

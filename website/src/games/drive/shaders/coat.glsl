@@ -31,6 +31,34 @@ vec4 pinned(vec3 p,vec3 n,float pitch,float px) {
   return vec4(slope*cover,cover);
 }
 
+// The crown rises first, spreads into a ring and collapses back
+// into the thin wet coating. Keep each footprint within its square.
+vec4 strike_paint(vec2 p,float px,float number) {
+  vec4 hit = arrival(floor(p*8.0),number);
+  if (hit.w<=0.0 || hit.z>0.129) return vec4(0.0);
+  vec2 d = p-hit.xy;
+  float r = length(d);
+  if (r>0.025 || r<0.00005) return vec4(0.0);
+  float t = hit.z/0.129;
+  float energy = hit.w*(1.0-smoothstep(0.36,1.0,t));
+  float radius = (0.0015+0.019*sqrt(t))*(0.6+0.4*hit.w);
+  // Let the young crown break around its rim. Surface tension
+  // rounds off those lobes as the outgoing ripple moves away.
+  float angle = atan(d.y,d.x);
+  float phase = angle-2.0*PI*hash12(hit.xy+2.17);
+  float lobe = sin(11.0*phase+sin(7.0*phase));
+  float young = (1.0-smoothstep(0.19,0.65,t))*(1.0-smoothstep(0.05,0.36,px/radius));
+  float gap = r-radius*(1.0+young*(0.071*lobe+0.039*cos(3.0*phase)));
+  float band = 0.00074+0.00131*t;
+  float extent = max(px,band);
+  float wave = gap/extent;
+  float ridge = exp(-1.48*wave*wave);
+  float teeth = 0.83+0.33*lobe*young;
+  float arc = min(1.0,energy*teeth*ridge*band/extent);
+  float cover = energy*(1.0-smoothstep(-extent,extent,gap));
+  return vec4(d.x/r,0,d.y/r,0)*(arc*wave*3.1)+vec4(0,0,0,max(arc,cover));
+}
+
 // On the upper surfaces +v is forward and the oncoming air moves
 // the drops backwards. On the sides +v is up and gravity takes over.
 vec4 panel_water(vec3 q,vec3 n,float number,float travel,float px) {
@@ -67,6 +95,13 @@ vec4 panel_water(vec3 q,vec3 n,float number,float travel,float px) {
   }
   float sky = smoothstep(-0.31,0.36,n.y);
   float exposure = mix(0.53,1.0,sky)*smoothstep(-0.76,-0.15,n.y);
-  return (vec4(bend,film)+fixed_water*(1.0-film))*exposure;
+  vec4 wet = (vec4(bend,film)+fixed_water*(1.0-film))*exposure;
+  if (n.y>0.67 && px<0.008) {
+    vec4 ring = strike_paint(q.xz,px,number);
+    ring.xyz -= n*dot(n,ring.xyz);
+    ring *= smoothstep(0.67,0.93,n.y)*(1.0-smoothstep(0.002,0.008,px));
+    wet = wet*(1.0-ring.w)+ring;
+  }
+  return wet;
 }
 #endif
