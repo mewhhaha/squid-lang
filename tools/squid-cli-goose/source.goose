@@ -11,6 +11,7 @@ type Text = const u8[:];
 struct Word {
     text: Text,
     tag: u32,
+    starts_statement: bool,
     start: i64,
     end: i64,
     line: i64,
@@ -38,6 +39,7 @@ fn scan(s: Text, words: Word[>..]&, layout: u32[>..]&) -> bool {
     var line = 0;
     var base = 0;
     var indent = 0;
+    var statement = true;
     while i < tokens.len || c < comments.len {
         var t = tok::Token {0, 0, 0};
         if c < comments.len && (i == tokens.len || comments[c].start < tokens[i].start) {
@@ -47,6 +49,8 @@ fn scan(s: Text, words: Word[>..]&, layout: u32[>..]&) -> bool {
             t = tokens[i];
             i++;
             layout.push(t.tag);
+            // The lexer suppresses newlines inside groups and continuations.
+            if t.tag == tok::newline { statement = true; }
         }
         if t.start == t.end || t.tag == tok::newline || t.tag == tok::dedent || t.tag == tok::indent { continue; }
         while pos < t.start {
@@ -54,14 +58,66 @@ fn scan(s: Text, words: Word[>..]&, layout: u32[>..]&) -> bool {
             pos++;
         }
         if words.len == 0 || words[words.len-1].line != line { indent = pos - base; }
-        words.push(Word {s[t.start..t.end], t.tag, t.start as i64, t.end as i64, line, pos-base, indent});
+        words.push(Word {s[t.start..t.end],t.tag,statement,t.start as i64,t.end as i64,line,pos-base,indent});
+        if t.tag != tok::comment { statement = false; }
     }
     return status == squid_error::Error.none && errors.len == 0;
+}
+
+// The test runner accepts compiler directives only in leading // lines.
+fn test_directive(line: Text) -> Text,Text {
+    let key,value,ok = split_once(line[2..],':');
+    if !ok { return "",""; }
+    return trim(key),trim(value);
+}
+
+fn disables_prelude(w: const Word[:]) -> bool {
+    for t in w {
+        if t.tag != tok::comment || !starts_with(t.text,"//") { break; }
+        let name,value = test_directive(t.text);
+        if name == "prelude" && value == "none" { return true; }
+    }
+    return false;
+}
+
+// A local qualified function can override the spelling of a prelude
+// helper even when method syntax still resolves to the shipped version.
+fn overrides_builtins(w: const Word[:]) -> bool {
+    let builtin = "U8 I8 U16 I16 U32 I32 U64 I64 F32 F64 Bool Array View Packed Seq Maybe";
+    var importing = false;
+    for t,i in w {
+        if t.tag == tok::kw_import { importing = true; }
+        if importing && (t.text == "from" || t.tag == tok::string) { importing = false; }
+        if importing && t.tag == tok::type_identifier && one_of(t.text,builtin) { return true; }
+        if t.tag != tok::kw_func && t.tag != tok::kw_const && t.tag != tok::kw_type && t.text != "io" { continue; }
+        let name = at(w,i+1);
+        if name == "(" && at(w,i+3) == ")" &&
+           one_of(at(w,i+2),"+ - * / % & ^ | << >> == != < > <= >= |>") { return true; }
+        let member = at(w,i+2) == "." && i+3 < w.len && w[i+3].tag == tok::identifier;
+        if (member || t.text == "type") &&
+           one_of(name,builtin) { return true; }
+    }
+    return false;
 }
 
 fn at(w: const Word[:], i: i64) -> Text {
     if i < 0 || i >= w.len { return ""; }
     return w[i].text;
+}
+
+// A physical line can end halfway through a lambda or branch, even at
+// the same indentation inside a group. Trust the compiler's layout tokens.
+fn expression_end(w: const Word[:], end: i64, operators: Text = "") -> bool {
+    if end < 0 || end > w.len { return false; }
+    var next = end;
+    while next < w.len && w[next].tag == tok::comment { next++; }
+    return next == w.len || w[next].starts_statement ||
+           one_of(w[next].text,") ] , } : then else") || one_of(w[next].text,operators);
+}
+
+// A selector, index or curried application can change the argument.
+fn ends_argument(w: const Word[:], end: i64) -> bool {
+    return expression_end(w,end,"+ - * / % == != < > <= >= and or |>");
 }
 
 fn row_end(w: const Word[:], i: i64) -> i64 {

@@ -1260,14 +1260,29 @@ reflections, spray and falling raindrops all test this layer. In the
 lighter renderer only cars cast into an opponent's tile. Distant shadows
 fade between 56 and 73 metres.
 
-The chevrons, split boards and [roadside posts](land.sq) return
-headlight illumination towards its source. Each lamp contributes
-separately. A narrow bright lobe and a broader falloff approximate
-retroreflective sheeting. The return weakens as the camera moves
-away from the lamp axis and as the beam grazes the board. The
-delineators have two faces perpendicular to the road. They show red
-on the driver's right and ivory on the left in either direction.
-The start lights and work lamps have their own light sources.
+The chevrons and split boards return headlight illumination towards
+its source. Each lamp contributes separately. A narrow bright lobe and
+a broader falloff approximate retroreflective sheeting. The return
+weakens as the camera moves away from the lamp axis and as the beam
+grazes the board. The start lights and work lamps have their own light
+sources.
+
+The [roadside posts](marker.sq) stand a metre high. The moulded cap and
+black sleeve slope towards the carriageway. Both faces have a reflector
+perpendicular to the road. They show red on the driver's right and ivory
+on the left in either direction. [marker.glsl](shaders/marker.glsl)
+refracts the view through 1.2 mm of acrylic into pairs of triangular
+cube corners. A ray returns only if it hits all three silvered facets
+before crossing the entrance plane again.
+
+In coordinates along the three facet normals, scale the plane so that
+the three position components sum to one. For a direction `d` into the
+reflector, the distance travelled on a successful return is `2 / sum(d)`.
+Each entry component must therefore lie below `2 d[i] / sum(d)`. At a
+distance the shader integrates that area by subtracting the three excluded
+corners of the triangle and adding any overlap. Straight on, two thirds
+of the opening returns light. This idealisation omits absorption, wear
+inside the prisms and the finite thickness of the silvering.
 
 Two tripod lights share the last half-row. [trackside.sq](trackside.sq)
 supplies the centres of their reflector bars and the spot on the road
@@ -1644,9 +1659,12 @@ towards the transmission tunnel. A replay jump resets the contacts
 without sounding any movements skipped by the jump.
 
 Roadside cameras use the radial velocities of the microphone and the
-six engines to shift their pitches. Stationary cameras hear each car
-approach and recede. The tracking and cockpit cameras travel with the
-driver. The player's tachometer always reads crankshaft speed.
+six engines to shift their pitches. On the bank, the stereo microphones
+face the middle of the road while the lens follows the car. A car can go
+from left to right in the headphones while staying in the middle of the
+shot. Impacts, reflections and spectators share that axis. In moving
+shots the microphones turn and travel with the camera. The player's
+tachometer always reads crankshaft speed.
 
 Each rival keeps a crank phase, intake resonance, exhaust resonance
 and stereo position even when another car passes between it and the
@@ -1654,6 +1672,31 @@ listener. Cycle-to-cycle variation is greatest on the two-stroke at
 small throttle openings. Distance softens high frequencies, with the
 exhaust louder behind the car. Speed, slip and water at the four wheels
 set the strength of the tyre hiss travelling with each engine.
+
+Try the roadside cameras on headphones. The six engines and the four
+nearby wheel wells each have a pair of ear filters and 32 samples of
+history in [sound.sq](sound.sq). Low engine notes wrap around the head.
+The nearer ear hears the sharper hiss of the tyres more clearly and
+gets the sound first. At a side-on pass the 200 Hz firing note of a
+four-cylinder engine at 6,000 rpm arrives about 0.75 ms earlier there.
+
+The target is the acoustic pressure on a rigid sphere of radius 87.5 mm
+in a plane wave. For a signed projection `p` on the ear axis, take
+`x = p cos(15°)`. Evaluate the spherical wave expansion with zero normal
+velocity on the surface at `x` and `−x`, relative to the response at zero.
+Fit the relative phase and levels at 25 lateral positions across 76 frequencies
+from 65 Hz to 14.5 kHz. A four-point Lagrange delay supplies the main
+path difference `R (asin(x) + x) / c` with a small correction for filter
+phase. Smooth the distance between the two read positions and the
+direction at 32 kHz. The poles stay fixed as the source moves. This
+symmetric model cannot distinguish a car ahead from one directly behind
+by ear shape alone.
+
+The [engine and gravel loops](mixer.ts) share these timing and gain
+targets. [ears.ts](ears.ts) rebuilds the two filters and high shelf
+at the audio device's sample rate. Each recording feeds both ears
+through a pair of variable delays. The rain bed retains its recorded
+stereo field.
 
 Each wheel excites its own set of filters. Wheel speed sets the 68-block
 tread frequency. Load and slip control a rubber resonance and the strike

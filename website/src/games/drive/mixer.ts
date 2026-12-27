@@ -6,6 +6,7 @@ import motorURL from "./motor.ts?worker&url";
 import { Impacts } from "./impacts";
 import effects from "./forest.mp3?url";
 import hardware from "./levers.mp3?url";
+import { StereoPair } from "./ears";
 import { Levers } from "./levers";
 import { PEDALS } from "./view";
 import calls from "./calls.mp3?url";
@@ -115,8 +116,8 @@ export class RallyMix {
   readonly #main: GainNode;
   readonly #motor: BiquadFilterNode;
   readonly #synth: GainNode;
-  readonly #carBody: StereoPannerNode;
-  readonly #wheels: StereoPannerNode;
+  readonly #carBody: StereoPair;
+  readonly #wheels: StereoPair;
   readonly #packets: GainNode;
   readonly #room: GainNode;
   readonly #echoes: RoadEcho[];
@@ -158,10 +159,10 @@ export class RallyMix {
     this.#motor.Q.value = -3;
     this.#duck = context.createGain();
     this.#motor.connect(this.#duck).connect(this.#main);
-    this.#carBody = context.createStereoPanner();
-    this.#carBody.connect(this.#motor);
-    this.#wheels = context.createStereoPanner();
-    this.#wheels.connect(this.#main);
+    this.#carBody = new StereoPair(context);
+    this.#carBody.output.connect(this.#motor);
+    this.#wheels = new StereoPair(context);
+    this.#wheels.output.connect(this.#main);
     this.#synth = context.createGain();
     this.#synth.gain.value = 0.56;
     this.#synth.connect(this.#motor);
@@ -174,7 +175,7 @@ export class RallyMix {
     this.#room.channelCountMode = "explicit";
     this.#room.gain.value = 0.06;
     this.#motor.connect(this.#room);
-    this.#wheels.connect(this.#room);
+    this.#wheels.output.connect(this.#room);
     // Steel, earth and timber on the left, then on the right.
     this.#echoes = [4260, 1830, 1010, 4260, 1830, 1010].map(
       (frequency) => new RoadEcho(this.#room, this.#main, frequency),
@@ -214,7 +215,7 @@ export class RallyMix {
         source.connect(gain).connect(this.#rail).connect(this.#motor);
       } else {
         const channel =
-          key === "gravel" ? this.#wheels : key === "rain" ? this.#main : this.#carBody;
+          key === "gravel" ? this.#wheels.input : key === "rain" ? this.#main : this.#carBody.input;
         source.connect(gain).connect(channel);
       }
       source.start(when, start);
@@ -316,10 +317,9 @@ export class RallyMix {
 
     // The engine stays centred on board. From the bank both the
     // tailpipe and the individual tyre contacts move with the car.
-    const gravel = cues[42] ?? 0;
     const body = cues[43] ?? 0;
-    this.#carBody.pan.setTargetAtTime(body, when, 0.015);
-    this.#wheels.pan.setTargetAtTime(gravel, when, 0.024);
+    this.#carBody.move(cues, 63, when);
+    this.#wheels.move(cues, 70, when);
     const steel = cues[22] === 1;
     const strength = cues[23] ?? 0;
     const pace = cues[25] ?? 0;

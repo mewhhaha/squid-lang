@@ -8,6 +8,7 @@ import * as wheels from "./wheels"
 import * as gauges from "./gauges"
 import * as body from "./body"
 import * as coach from "./coach"
+import * as marker from "./marker"
 import * as broadcast from "./broadcast"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
@@ -33,7 +34,7 @@ import * as acoustics from "./acoustics"
 import * as land from "./land"
 import * as grove from "./grove"
 import * as hud from "./hud"
-import { vec, real } from "./bits"
+import { vec, real, word } from "./bits"
 
 func check_filaments (): Unit ! { test.Test } =>
   let dt = 1.0 / 240.0
@@ -2581,6 +2582,46 @@ func check_tandem (): Unit ! { test.Test } =>
 
 io test_tandem (): test.Report => test.run check_tandem
 
+// The same delineator must read correctly on the return journey.
+// Use a bend so neither the normal nor the slope axis is a world axis.
+func check_marker (): Unit ! { test.Test } =>
+  let left = vec 0.8 0.0 (-0.6)
+  let ahead = vec 0.6 0.0 0.8
+  let foot = vec (-312.5) 31.7 287.3
+  for way in #[-1.0,1.0]:
+    let post = marker.post (shape.blank ()) foot left ahead way
+    let low = 1.0
+    let high = 0.0
+    let red = 0
+    let ivory = 0
+    for j in 0..post.count:
+      let i = j*8
+      let place = vec (real post.points i) (real post.points (i+1)) (real post.points (i+2)) - foot
+      let u = real post.points (i+4)
+      let v = real post.points (i+5)
+      let kind = (word post.points (i+7) >> 16) & 255
+      if kind == shape.stake:
+        use test.near "sleeve towards verge" 0.00005 (way * place.dot left) u
+        use test.near "height above soil" 0.00001 place.y v
+        low := min self place.y
+        high := max self place.y
+      else:
+        use test.eq "reflector" shape.catseye kind
+        let z = place.dot ahead
+        use test.holds "bezel stays on the face" (abs z > 0.026 and abs z < 0.0331)
+        let sign = if z < 0.0 then -1.0 else 1.0
+        use test.near "millimetres across lens" 0.05 (1000.0 * sign * place.dot left) u
+        use test.near "millimetres up lens" 0.006 (1000.0 * (place.y-0.751)) v
+        let warm = (word post.points (i+6) >> 8 & 255) < 128
+        use test.holds "red on the right" (warm == (way*sign > 0.0))
+        if warm: red := self + 1
+        else: ivory := self + 1
+    use test.holds "two equal inserts" (red == ivory and red > 8)
+    use test.holds "buried at the base" (low < -0.07)
+    use test.near "one metre post" 0.003 1.0 high
+  return ()
+
+io test_marker (): test.Report => test.run check_marker
 func check_broadcast (): Unit ! { test.Test } =>
   let road = circuit.survey ()
   let aim = vec 0.0 0.68 0.0
@@ -2613,9 +2654,18 @@ func check_broadcast (): Unit ! { test.Test } =>
       use test.holds "verge does not kick the lens up" ((old-eye).length < 0.12)
       old := eye
     let fixed = broadcast.perch road #[] along (-65.0) sign 1.71
-    let trunk = #[fixed.x, fixed.y-0.8, fixed.z, 368.2]
+    let trunk = #[fixed.eye.x, fixed.eye.y-0.8, fixed.eye.z, 368.2]
     let clear = broadcast.perch road trunk along (-65.0) sign 1.71
-    use test.holds "reject a mount inside a tree" ((clear - fixed).length > 2.0)
+    use test.holds "reject a mount inside a tree" ((clear.eye - fixed.eye).length > 2.0)
+    for stand in #[fixed, clear]:
+      let verge = circuit.find road stand.eye.x stand.eye.z
+      let approach = circuit.place road (verge.along - 13.0) 0.0 - stand.eye
+      let middle = circuit.place road verge.along 0.0 - stand.eye
+      let away = circuit.place road (verge.along + 13.0) 0.0 - stand.eye
+      use test.near "level stereo axis" 0.00001 0.0 stand.right.y
+      use test.near "unit stereo axis" 0.00001 1.0 stand.right.length
+      use test.holds "the car crosses in front of the microphones" (abs (middle.dot stand.right) < 0.16)
+      use test.holds "approach and departure on opposite sides" ((approach.dot stand.right) * (away.dot stand.right) < -120.0)
   return ()
 
 io test_broadcast (): test.Report => test.run check_broadcast

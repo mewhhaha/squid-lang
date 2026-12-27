@@ -10,6 +10,8 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
+from bench_lint import loop_project
+
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "build/squid"
 
@@ -810,7 +812,12 @@ io noop (): Unit => ()
 class Performance(unittest.TestCase):
     fixture = Path(__file__).with_name("performance.sq")
     codes = {"BORROWED_ARRAY_COPY", "FULL_SLICE_READ", "LOOP_ARRAY_COPY", "SLICE_TRAVERSAL",
-             "REPEATED_ARRAY_SCAN"}
+             "REPEATED_ARRAY_SCAN", "VIEW_MATERIALIZATION", "ARRAY_FILL_SIZE", "CONCAT_LENGTH",
+             "IDENTITY_ARRAY_BUILD", "RANGE_MATERIALIZATION", "ITER_COUNT_LENGTH",
+             "DUPLICATE_ARRAY_SCAN", "LOOP_CONCAT_APPEND", "FILTER_SIZE", "TRANSFORM_LENGTH",
+             "PIPELINE_MATERIALIZATION", "SLICE_LENGTH", "GENERATED_RANGE", "GENERATED_SUM",
+             "ARRAY_REDUCTION", "FILTER_ENDPOINT", "REVERSE_QUERY", "ITER_INDEX", "ITER_SKIP_COUNT",
+             "ZIP_MATERIALIZATION", "LITERAL_LOOP_ARRAY"}
 
     def findings(self, path, *args):
         return [d for d in json.loads(cli("lint", "--json", *args, path))
@@ -840,6 +847,619 @@ class Performance(unittest.TestCase):
             self.assertIn("hint [LOOP_ARRAY_COPY]", cli("lint", path))
             cli("check", path)
 
+    def test_materialization_locations_and_controls(self):
+        fixture = self.fixture.with_name("materialization.sq")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / fixture.name
+            data = fixture.read_bytes()
+            path.write_bytes(data)
+            result = self.findings(path, "--deny-warnings")
+            self.assertEqual([(d["line"], d["col"], d["code"], data[d["start"]:d["end"]])
+                              for d in result], [
+                (7, 12, "VIEW_MATERIALIZATION", b"xs.to_array"),
+                (17, 38, "VIEW_MATERIALIZATION", b"View.to_array xs"),
+                (19, 36, "ITER_COUNT_LENGTH", b"xs |> iter.count"),
+                (20, 34, "VIEW_MATERIALIZATION", b"(&xs[..]).to_array"),
+                (21, 61, "BORROWED_ARRAY_COPY", b"xs.clone"),
+                (23, 36, "IDENTITY_ARRAY_BUILD", b"iter.collect_array xs"),
+                (24, 37, "ITER_COUNT_LENGTH", b"iter.count xs"),
+                (26, 39, "CONCAT_LENGTH", b"(xs.concat xs).length"),
+                (31, 12, "IDENTITY_ARRAY_BUILD", b"#[item | item <- xs]"),
+                (43, 12, "RANGE_MATERIALIZATION", b"#[x | x <- 0..n]"),
+                (53, 33, "ITER_COUNT_LENGTH", b"iter.count (0..n)"),
+                (54, 31, "ARRAY_FILL_SIZE", b"(Array.create n 7u32).length"),
+                (56, 33, "ARRAY_FILL_SIZE", b"(Array.create n 0u8).is_empty"),
+                (62, 12, "LOOP_CONCAT_APPEND", b"self.concat #[x]"),
+                (74, 21, "REPEATED_ARRAY_SCAN", b"array.sum &xs[..]"),
+                (84, 50, "DUPLICATE_ARRAY_SCAN", b"iter.sum xs"),
+                (91, 12, "GENERATED_RANGE", b"@array.generate n (func i => i)"),
+                (100, 12, "GENERATED_RANGE", b"@array.generate n (func i => i)"),
+                (108, 12, "GENERATED_RANGE", b"@array.generate n (func i => i)"),
+            ])
+            self.assertIn("more in-loop load sites", result[-1]["message"])
+            self.assertEqual(result[-1]["message"].count("Benchmark both versions"), 1)
+            self.assertTrue(all(d["severity"] == "hint" and "trap" in d["message"] for d in result))
+            self.assertEqual(result, self.findings(path, "--simplify"))
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(self.findings(path, "--no-performance"), [])
+            cli("check", path)
+            cli("fmt", "--check", path)
+
+    def test_consumers_keep_the_real_cost_and_location(self):
+        fixture = self.fixture.with_name("consumers.sq")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / fixture.name
+            data = fixture.read_bytes()
+            path.write_bytes(data)
+            result = self.findings(path, "--deny-warnings")
+            self.assertEqual([(d["line"], d["col"], d["code"], data[d["start"]:d["end"]])
+                              for d in result], [
+                (5, 37, "FILTER_SIZE", b"(ar.filter (func x => x > 10) xs).length"),
+                (7, 38, "FILTER_SIZE", b"(ar.filter (func x => x > 10) xs).is_empty"),
+                (10, 36, "TRANSFORM_LENGTH", b"(ar.map (func x => x * 3u32) xs).length"),
+                (11, 41, "TRANSFORM_LENGTH", b"(@array.generate xs.length (func i => i + 1)).length"),
+                (15, 3, "PIPELINE_MATERIALIZATION", b"|> it.collect_array"),
+                (22, 3, "PIPELINE_MATERIALIZATION", b"|> it.collect_array"),
+                (32, 5, "PIPELINE_MATERIALIZATION", b"|> it.collect_array"),
+                (42, 5, "PIPELINE_MATERIALIZATION", b"|> it.collect_array"),
+                (51, 10, "SLICE_LENGTH", b"(xs.slice 1 5).length"),
+                (59, 10, "SLICE_LENGTH", b"(@array.slice xs 1 (xs.length - 1)).length"),
+            ])
+            self.assertIn("ar.count", result[0]["message"])
+            self.assertIn("not (ar.any", result[1]["message"])
+            self.assertIn("full copy", result[4]["message"])
+            self.assertIn("extra loops", result[5]["message"])
+            self.assertTrue(all(d["severity"] == "hint" and "trap" in d["message"] for d in result))
+            self.assertEqual(self.findings(path, "--simplify"), result)
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(fix_all(path, data.decode()), (data.decode(), 0))
+            self.assertEqual(json.loads(cli("lint", "--json", "--no-performance", path)), [])
+            cli("fmt", "--check", path)
+
+    def test_one_shot_queries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            data = self.fixture.with_name("queries.sq").read_bytes()
+            path.write_bytes(data)
+            expected = [
+                (5, 38, "ARRAY_REDUCTION", "xs |> it.map (func x => x * 3u32) |> it.sum"),
+                (11, 41, "ARRAY_REDUCTION", "xs |> it.filter (func x => x > 100) |> it.sum"),
+                (20, 3, "FILTER_ENDPOINT", "ar.find (func x => x > 100) xs"),
+                (27, 3, "FILTER_ENDPOINT", "ar.rfind (func x => x > 100) xs"),
+                (34, 40, "REVERSE_QUERY", "xs.length"),
+                (36, 40, "REVERSE_QUERY", "xs.is_empty"),
+                (39, 39, "REVERSE_QUERY", "ar.last xs"),
+                (45, 38, "REVERSE_QUERY", "ar.first xs"),
+                (52, 37, "ITER_INDEX", "ar.last xs"),
+                (56, 36, "ITER_INDEX", "xs.get 4095"),
+                (62, 41, "ITER_SKIP_COUNT", "(xs.slice_clamped 3 xs.length).length"),
+                (68, 40, "ITER_COUNT_LENGTH", "xs.length"),
+                (72, 38, "TRANSFORM_LENGTH", "xs.length"),
+                (83, 35, "GENERATED_SUM", "(0..n) |> it.map (func i => i + 1) |> it.sum"),
+                (92, 28, "ZIP_MATERIALIZATION", "|> it.collect_array"),
+            ]
+            cli("fmt", "--check", path)
+            hints = json.loads(cli("lint", "--json", "--deny-warnings", path))
+            self.assertEqual([(h["line"], h["col"], h["code"], h["message"].split("`")[1])
+                              for h in hints], expected)
+            self.assertTrue(all(h["severity"] == "hint" for h in hints))
+            self.assertIn("SIMD", hints[1]["message"])
+            self.assertEqual(self.findings(path, "--simplify"), hints)
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(json.loads(cli("lint", "--json", "--no-performance", path)), [])
+            self.assertEqual(fix_all(path, data.decode()), (data.decode(), 0))
+
+            # Pull diagnostics for the unsaved file. No hint may offer an edit.
+            path.write_text("io size (xs: #[U32]): U32 => xs.length\n")
+            replies = editor_session({path.as_uri(): data.decode()}, {
+                "probe": ("diagnostic", 0, 0, {"identifier": "squid-performance"}),
+                "fix": ("codeAction", 0, 0, {"context": {"diagnostics": [], "only": ["quickfix"]},
+                    "range": {"start": {"line": 0, "character": 0},
+                              "end": {"line": len(data.splitlines()) - 1, "character": 14}}}),
+            })
+            items = replies["probe"]["items"]
+            self.assertEqual([(x["code"], x["message"], x["severity"]) for x in items],
+                             [(h["code"], h["message"], 4) for h in hints])
+            for hint, item in zip(hints, items):
+                for key in ("start", "end"):
+                    prefix = data[:hint[key]].decode()
+                    self.assertEqual(item["range"][key], {"line": prefix.count("\n"),
+                        "character": len(prefix.split("\n")[-1].encode("utf-16-le")) // 2})
+            self.assertEqual(replies["fix"], [])
+
+            # Replace precisely the reported spans, including multiline pipelines.
+            for hint, (_, _, _, replacement) in reversed(list(zip(hints, expected))):
+                if hint["code"] == "ZIP_MATERIALIZATION":
+                    self.assertEqual(data[hint["start"]:hint["end"]], replacement.encode())
+                    replacement = ""
+                data = data[:hint["start"]] + replacement.encode() + data[hint["end"]:]
+            path.write_bytes(data)
+            cli("check", path)
+            self.assertEqual(self.findings(path), [])
+
+    def test_indexed_queries_borrow_views_and_respect_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            source = '''import * as seq from "std/iter"
+io tail (xs: &[U32]): U32 => seq.from_view xs |> seq.last |> Maybe.unwrap_or 7
+io item (xs: &[U32]): U32 => seq.nth 2 xs |> Maybe.unwrap_or 7
+'''
+            path.write_text(source)
+            tail, item = self.findings(path)
+            self.assertEqual([tail["code"], item["code"]], ["ITER_INDEX"] * 2)
+            self.assertIn('import * as array from "std/array"', tail["message"])
+            self.assertIn("`xs.get 2`", item["message"])
+            args = ["[]", "[1]", "[7,11,13]", "[4294967295,1,7,9]"]
+
+            def outputs():
+                wasm = path.with_suffix(".wasm")
+                cli("build", "--no-cache", path, wasm)
+                return [cli("run", wasm, name, arg) for name in ("tail", "item") for arg in args]
+
+            before = outputs()
+            path.write_text('import * as array from "std/array"\n' +
+                            source.replace("seq.from_view xs |> seq.last", "array.last xs")
+                                  .replace("seq.nth 2 xs", "xs.get 2"))
+            self.assertEqual(self.findings(path), [])
+            self.assertEqual(outputs(), before)
+            path.write_text(source.replace("xs", "array"))
+            cli("check", path)
+            self.assertEqual([h["line"] for h in self.findings(path)], [3])
+
+    def test_one_shot_query_controls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text('''import * as ar from "std/array"
+import * as it from "std/iter"
+
+io transformed (xs: #[U32]): U32 => xs |> it.map (func x => x * 2) |> it.last |> Maybe.unwrap_or 0
+io selected (xs: #[U32]): U32 => xs |> it.filter (func x => x > 10) |> it.nth 7 |> Maybe.unwrap_or 0
+io shifted (xs: #[U32]): U32 => xs |> it.skip 3 |> it.nth 5 |> Maybe.unwrap_or 0
+io indexed (xs: #[U32]): U32 => it.nth xs.length xs |> Maybe.unwrap_or 0
+io limited (xs: #[U32]): U32 => xs |> it.take 3 |> it.count
+io subset (xs: #[U32]): U32 => xs |> it.filter (func x => x > 9) |> it.skip 3 |> it.count
+io divide (xs: #[U32]): U32 => ar.map (func x => 7u32 / x) xs |> it.sum
+io divergent (xs: #[U32]): U32 => ar.filter (func x => 10u32 / x > 1) xs |> ar.first |> Maybe.unwrap_or 0
+io capture (xs: #[U32]): U32 => ar.filter (func x => x > xs.length) xs |> it.sum
+io owner (xs: own #[U32]): U32 => ar.reversed xs |> ar.last |> Maybe.unwrap_or 0
+io live (xs: #[U32]): U32 =>
+  let ys = ar.reversed xs
+  return ys.length + (ar.first ys |> Maybe.unwrap_or 0)
+io reverse_sum (xs: #[F32]): F32 => ar.reversed xs |> it.sum
+io remainder (n: U32): U32 => @array.generate n (func i => i & 255) |> it.sum
+io masked (n: U32): U32 => it.from_array (ar.generate n (func i => (i * 73 + 19) & 255)) |> it.sum
+io divide_by_zero (n: U32): U32 => ar.generate n (func i => 1u32 / i) |> it.sum
+func observe (x: U32): U32 =>
+  @trace "observed"
+  return x
+io observed (xs: #[U32]): U32 => return use xs |> it.map observe |> it.count
+''')
+            wasm = path.with_suffix(".wasm")
+            cli("build", "--no-cache", path, wasm)
+            self.assertEqual(self.findings(path), [])
+            proc = subprocess.run([CLI, "run", wasm, "observed", "[1,2,3]"],
+                                  capture_output=True, text=True, check=True, timeout=30)
+            self.assertEqual((proc.stdout, proc.stderr), ("3\n", "observed\n" * 3))
+            # The first item matches, but evaluating the second still traps.
+            proc = subprocess.run([CLI, "run", wasm, "divergent", "[1,0]"],
+                                  capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("trap", proc.stderr.lower())
+            (path.parent / "custom.sq").write_text(
+                'import * as it from "std/iter"\n'
+                'pub func last (xs: #[U32]): Maybe U32 => it.last xs\n')
+            path.write_text('import * as it from "./custom"\n'
+                            'io tail (xs: #[U32]): U32 => it.last xs |> Maybe.unwrap_or 0\n')
+            cli("build", "--no-cache", path, wasm)
+            self.assertEqual(self.findings(path), [])
+
+    def test_zip_is_a_single_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            original = (ROOT / "benchmarks/iterators/collect.sq").read_text()
+            path.write_text(original)
+            for args in [(), ("--simplify",)]:
+                hint, = [h for h in self.findings(path, *args) if h["code"] == "ZIP_MATERIALIZATION"]
+                self.assertEqual(path.read_bytes()[hint["start"]:hint["end"]], b"|> iter.collect_array")
+            # The count or snapshot of a buffered zip can be observed independently.
+            src = '''import * as it from "std/iter"
+io tally (xs: #[U32]): U32 =>
+  let pairs = it.zip xs xs |> it.collect_array
+  let total = 0u32
+  for (x, y) in pairs:
+    total := self + x + y
+  return total
+'''
+            for variant, expected in [
+                (src, 1), (src.replace("#[U32]", "&[U32]"), 1),
+                (src.replace("return total", "return total + pairs.length"), 0),
+                (src.replace("return total", "return total + xs.length"), 0),
+                (src.replace("total := self", "if x > 0: return y\n    total := self"), 0),
+                (src.replace("let total", "let limit = 7u32\n  let total")
+                    .replace("return total", "return total + limit"), 0),
+                (src.replace("it.zip xs xs", "it.zip xs (xs.slice_clamped 1 xs.length)"), 0),
+                (src.replace("#[U32]", "own #[U32]"), 0),
+            ]:
+                path.write_text(variant)
+                cli("build", "--no-cache", path, path.with_suffix(".wasm"))
+                self.assertEqual([h["code"] for h in self.findings(path)], ["ZIP_MATERIALIZATION"] * expected)
+
+    def test_consumer_controls_keep_effects_traps_and_ownership(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text("""import * as ar from "std/array"
+import * as it from "std/iter"
+
+io selected (xs: #[U32]): #[U32] => ar.filter (func x => x > 10) xs
+io capture (xs: #[U32]): U32 =>
+  let cutoff = xs.length
+  return (ar.filter (func x => x > cutoff) xs).length
+io divide (xs: #[U32]): U32 => (ar.map (func x => 77u32 / x) xs).length
+io calls (xs: #[U32]): U32 => (ar.map identity xs).length
+func inspect (x: U32): U32 =>
+  @trace "inspect"
+  return x
+
+io dynamic (n: U32): U32 => (@array.generate n (func i => 1u32 / i)).length
+io owner (xs: own #[U32]): U32 => (ar.filter (func x => x > 10) xs).length
+io top (xs: #[U32]): U32 => xs |> it.map (func x => 1u32 / x) |> it.collect_array |> it.sum
+io subset (xs: #[U32]): U32 => xs |> it.take 2 |> it.collect_array |> it.sum
+io not_a_reduction (xs: #[U32]): #[U32] => xs |> it.map (func x => x * 2) |> it.collect_array
+io observed (xs: #[U32]): U32 => return use xs |> it.map inspect |> it.collect_array |> it.sum
+io window (xs: #[U32]): U32 =>
+  if xs.length < 6: return 0
+  return (xs.slice 1 5).at 1
+io computed (xs: #[U32]): U32 =>
+  if xs.length < 6: return 0
+  return (xs.slice 1 (xs.length - 2)).length
+""")
+            cli("build", "--no-cache", path, path.with_suffix(".wasm"))
+            self.assertEqual(self.findings(path), [])
+            run = subprocess.run([CLI, "run", path, "observed", "[1,2,3]"],
+                                 text=True, capture_output=True, check=True, timeout=30)
+            self.assertEqual(run.stdout, "6\n")
+            self.assertEqual(run.stderr, "inspect\n" * 3)
+            # A matching method name by itself does not establish a standard consumer.
+            (path.parent / "custom.sq").write_text(
+                'import * as ar from "std/array"\n'
+                'pub func filter f -> xs => ar.filter f xs\n')
+            path.write_text('import * as ar from "./custom"\n'
+                            'io total (xs: #[U32]): U32 => (ar.filter (func x => x > 10) xs).length\n')
+            cli("build", "--no-cache", path, path.with_suffix(".wasm"))
+            self.assertEqual(self.findings(path), [])
+
+    def test_consumers_manual_recheck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            source = ('import * as pipe from "std/iter"\n'
+                      'io main (xs: #[U32]): U32 =>\n'
+                      '  return xs |> pipe.map (func x => x + 3u32) |> pipe.collect_array |> pipe.sum\n')
+            path.write_text(source)
+            hint, = self.findings(path)
+            self.assertEqual(hint["code"], "PIPELINE_MATERIALIZATION")
+            args = ["[]", "[1]", "[7,11,13]", "[4294967295,1]"]
+            before = [cli("run", path, "main", arg) for arg in args]
+            path.write_bytes(source.encode()[:hint["start"]] + source.encode()[hint["end"]:])
+            cli("check", path)
+            self.assertEqual(self.findings(path), [])
+            self.assertEqual([cli("run", path, "main", arg) for arg in args], before)
+
+    def test_materialization_counterexamples(self):
+        src = """import * as iter from "std/iter"
+import * as array from "std/array"
+
+io moving (xs: own #[U32]): U32 => xs.clone.length
+io escaped (xs: &[U32]): #[U32] => xs.to_array
+io mutate (xs: &[U32]): U32 =>
+  let ys = xs.to_array
+  if ys.length == 0: return 0
+  ys[0] := 42
+  return ys[0]
+
+io filtered (xs: #[U32]): U32 => iter.count (iter.filter (>= 4) xs)
+io pipeline (xs: #[U32]): U32 => iter.take 2 xs |> iter.count
+io subset (xs: #[U32]): U32 => iter.count &xs[..]
+io changed (xs: #[U32]): U32 => #[x + 1 | x <- xs].length
+io guarded (xs: #[U32]): U32 => #[x | x <- xs, if x > 0].length
+io partial (n: U32): U32 => iter.count (1..n)
+io computed (n: U32): U32 => iter.count (0..(n + 1))
+io distinct (xs: #[U32]): U32 => iter.sum xs + iter.product xs
+io already_cached (xs: #[U32]): U32 =>
+  let s = array.sum &xs[..]
+  return s + s
+io different (xs: #[U32]): U32 =>
+  if xs.length == 0: return 0
+  return array.sum &xs[..] + array.sum &xs[1..]
+
+io nonliteral (n: U32): U32 => (Array.create n n).length
+io trap (n: U32): U32 => (Array.create n (123u32 / n)).length
+io scalar_read (n: U32): U32 =>
+  if n == 0: return 0
+  return (Array.create n 7u32)[0]
+
+io more_than_one (xs: #[U32]): #[U32] =>
+  let buf: #[U32] = #[]
+  for x in xs:
+    buf := self.concat #[x, x]
+  return buf
+
+io prepend (xs: #[U32]): #[U32] =>
+  let buf: #[U32] = #[]
+  for x in xs:
+    buf := @array.concat #[x] self
+  return buf
+
+io parallel (xs: #[U32]): U32 =>
+  let items = @par_spark #[i | i <- 0..xs.length]
+  return items.length + iter.count xs
+io dead (n: U32): U32 =>
+  if false: return (Array.create n 0u8).length
+  return n
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "main.sq"
+            path.write_text(src)
+            cli("build", "--no-cache", path, root / "negatives.wasm")
+            self.assertEqual(self.findings(path), [])
+            # Deliberately similar names and costs in a different module.
+            (root / "custom.sq").write_text("""pub func count (xs: #[U32]): U32 =>
+  let total = 0u32
+  for x in xs:
+    if x > 10: total := self + 1
+  return total
+pub func sum (xs: #[U32]): U32 =>
+  let total = 0u32
+  for x in xs:
+    total := self + x * 2
+  return total
+pub func collect_array (xs: #[U32]): #[U32] => @copy xs
+""")
+            path.write_text("""import * as iter from "./custom"
+io foreign_count (xs: #[U32]): U32 => iter.count xs
+io foreign_scan (xs: #[U32]): U32 => iter.sum xs + iter.sum xs
+io foreign_build (xs: #[U32]): U32 => (iter.collect_array xs).length
+""")
+            cli("build", "--no-cache", path, root / "custom.wasm")
+            self.assertEqual(self.findings(path), [])
+
+    def test_generated_ranges_in_real_programs(self):
+        fixtures = ROOT / "compiler-goose/tests/fixtures"
+        programs = {
+            ROOT / "benchmarks/iterators/collect.sq":
+                ["array", "typed", "typed_nested", "typed_map", "via_helper", "array_tail"],
+            fixtures / "stream_append.sq": ["mapped", "stopped", "filtered"],
+            fixtures / "stream_bounds.sq": ["typed"],
+            fixtures / "stream_collect.sq": ["nested", "captured"],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for src, names in programs.items():
+                with self.subTest(src=src):
+                    path = Path(tmp) / src.name
+                    data = src.read_bytes()
+                    path.write_bytes(data)
+                    before, after = Path(tmp) / "before.wasm", Path(tmp) / "after.wasm"
+                    cli("build", "--no-cache", path, before)
+                    hints = [d for d in self.findings(path) if d["code"] == "GENERATED_RANGE"]
+                    self.assertEqual([re.findall(rb"^io (\w+) ", data[:d["start"]], re.M)[-1].decode()
+                                      for d in hints], names)
+                    for d in reversed(hints):
+                        self.assertEqual(data[d["start"]:d["end"]], b"@array.generate n (func i => i)")
+                        self.assertIn("(0..n)", d["message"])
+                        data = data[:d["start"]] + b"(0..n)" + data[d["end"]:]
+                    path.write_bytes(data)
+                    cli("build", "--no-cache", path, after)
+                    self.assertFalse(any(d["code"] == "GENERATED_RANGE" for d in self.findings(path)))
+                    for name in names:
+                        for n in ("0", "1", "7", "42", "270"):
+                            self.assertEqual(cli("run", before, name, n), cli("run", after, name, n), (name, n))
+
+    def test_cost_hints_survive_format_simplify_and_fix_all(self):
+        fixtures = ROOT / "compiler-goose/tests/fixtures"
+        sources = [self.fixture, self.fixture.with_name("materialization.sq"),
+                   self.fixture.with_name("consumers.sq"), ROOT / "benchmarks/iterators/collect.sq",
+                   *(fixtures / (name + ".sq") for name in
+                     ("buffer_access", "stream_append", "stream_bounds", "stream_collect"))]
+        with tempfile.TemporaryDirectory() as tmp:
+            for src in sources:
+                with self.subTest(src=src):
+                    path = Path(tmp) / src.name
+                    path.write_bytes(src.read_bytes())
+                    expected = [d["code"] for d in self.findings(path)]
+                    self.assertTrue(expected)
+                    cli("fmt", path)
+                    cli("lint", "--simplify", path)
+                    fixed, _ = fix_all(path, path.read_text())
+                    path.write_text(fixed)
+                    cli("fmt", path)
+                    cli("check", path)
+                    self.assertEqual([d["code"] for d in self.findings(path)], expected)
+                    self.assertEqual(fix_all(path, path.read_text())[1], 0)
+
+    def test_generated_range_keeps_ownership_and_evaluation(self):
+        src = """import * as it from "std/iter"
+io escaped (n: U32): #[U32] =>
+  let xs = @array.generate n (func i => i)
+  return xs
+io mutate (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  if n > 0: xs[0] := 99
+  return it.sum xs
+io shifted (n: U32): U32 =>
+  let xs = @array.generate n (func i => i + 1)
+  let sum = 0u32
+  for x in xs:
+    sum := self + x
+  return sum
+io repeated (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let sum = 0u32
+  for x in xs:
+    sum := self + x
+  return sum + xs.length
+io view (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  return it.sum &xs[..]
+io parallel (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let items = @par_spark #[i | i <- 0..n]
+  let sum = 0u32
+  for x in xs:
+    sum := self + x
+  return sum + items.length
+func generic xs => [x | x <- xs]
+io unknown (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  return generic xs |> it.sum
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            cli("build", "--no-cache", path, path.with_suffix(".wasm"))
+            self.assertEqual(self.findings(path), [])
+            loop = """io sum (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let total = 0u32
+  for x in xs:
+    total := self + x
+  return total
+"""
+            fixed, edits = fix_all(path, loop)
+            self.assertEqual((fixed, edits), (loop.replace("func i => i", "identity"), 1))
+            path.write_text(fixed)
+            self.assertEqual(cli("run", path, "sum", "4"), "6\n")
+            hint, = self.findings(path)
+            self.assertEqual(hint["code"], "GENERATED_RANGE")
+            self.assertEqual(fix_all(path, fixed), (fixed, 0))
+            siblings = """io more (xs: #[U32]): #[U32] => @array.generate xs.length (identity)
+io longer (n: U32): #[U32] => @array.generate ((n + 1) * 2) identity
+"""
+            path.write_text(fixed + siblings)
+            self.assertEqual([d["code"] for d in self.findings(path)], ["GENERATED_RANGE"])
+            override = "func identity (x: U32): U32 => x + 1\n"
+            path.with_name("helpers.sq").write_text("pub " + override)
+            for decl in (override, 'import { identity } from "./helpers"\n'):
+                path.write_text(decl + fixed + siblings)
+                self.assertEqual(cli("run", path, "sum", "4"), "10\n")
+                self.assertEqual(self.findings(path), [])
+
+    def test_materialization_in_compiler_fixture(self):
+        fixtures = ROOT / "compiler-goose/tests/fixtures"
+        path = fixtures / "buffer_access.sq"
+        item, = self.findings(path)
+        self.assertEqual(item["code"], "ARRAY_FILL_SIZE")
+        self.assertEqual(path.read_bytes()[item["start"]:item["end"]],
+                         b"(@array.fill (1 + (i & 1)) 0u8).length")
+        self.assertIn("inside a loop", item["message"])
+        self.assertEqual(self.findings(fixtures / "stream_methods/main.sq"), [])
+
+    def test_unsaved_hints_without_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            direct = "io size (xs: &[U32]): U32 => xs.length\n"
+            path.write_text(direct)
+            src = direct.replace("xs.length", "xs.to_array.length")
+            replies = editor_session({path.as_uri(): src}, {
+                "probe": ("diagnostic", 0, 0, {"identifier": "squid-performance"}),
+                "fix": ("codeAction", 0, 30, {"context": {"only": ["quickfix", "source.fixAll"]},
+                        "range": {"start": {"line": 0, "character": 0},
+                                  "end": {"line": 0, "character": 48}}}),
+            })
+            item, = replies["probe"]["items"]
+            self.assertEqual(item["code"], "VIEW_MATERIALIZATION")
+            self.assertEqual(item["range"]["start"]["character"], src.index("xs.to_array"))
+            self.assertEqual(item["severity"], 4)
+            self.assertEqual(replies["fix"], [])
+            self.assertEqual(path.read_text(), direct)
+            self.assertEqual(self.findings(path), [])
+
+    def test_materialization_manual_recheck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            src = ("import * as seq from \"std/iter\"\n"
+                   "io check (xs: #[U32]): U32 =>\n"
+                   "  return seq.count xs + (Array.create xs.length 0u32).length\n")
+            path.write_text(src)
+            self.assertEqual([d["code"] for d in self.findings(path)],
+                             ["ITER_COUNT_LENGTH", "ARRAY_FILL_SIZE"])
+            args = ["[]", "[1]", "[7,11,13]"]
+            outputs = [cli("run", path, "check", arg) for arg in args]
+            path.write_text(src.replace("seq.count xs", "xs.length")
+                            .replace("(Array.create xs.length 0u32).length", "xs.length"))
+            cli("check", path)
+            self.assertEqual(self.findings(path), [])
+            self.assertEqual(outputs, [cli("run", path, "check", arg) for arg in args])
+
+    def test_explicit_views_and_reductions(self):
+        src = """import * as it from "std/iter"
+import * as lib from "std/array"
+io tail (xs: #[U32]): U32 =>
+  if xs.length == 0: return 0
+  let total = 0u32
+  for x in (&xs[1..]).to_array:
+    total := self + x
+  return total
+io size (xs: #[U32]): U32 => (Array.collect xs).length
+io array_copy (xs: #[U32]): U32 => (Array.clone xs).length
+io full (xs: #[U32]): U32 => (Array.slice xs 0 xs.length).length
+io repeated (xs: #[U32]): U32 => lib.sum &xs[..] - lib.sum &xs[..]
+io count (n: U32): U32 => (0..n) |> it.count
+io product (xs: #[U32]): U32 =>
+  let total = 0u32
+  for x in xs:
+    total := self + it.product xs + x
+  return total
+io append (xs: #[U32]): #[U32] =>
+  let buf: #[U32] = #[]
+  for x in xs:
+    buf := @array.concat self #[x]
+  return buf
+io doubled (xs: #[U32]): U32 => (@array.concat xs xs).length
+io fixed (): U32 => (@array.fill 1024 0u32).length
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            results = self.findings(path)
+            self.assertEqual([d["code"] for d in results], [
+                "VIEW_MATERIALIZATION", "IDENTITY_ARRAY_BUILD", "BORROWED_ARRAY_COPY",
+                "FULL_SLICE_READ", "DUPLICATE_ARRAY_SCAN", "ITER_COUNT_LENGTH",
+                "REPEATED_ARRAY_SCAN", "LOOP_CONCAT_APPEND", "CONCAT_LENGTH", "ARRAY_FILL_SIZE",
+            ])
+            self.assertIn("(&xs[1..])", results[0]["message"])
+
+    def test_nonstandard_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "squid.json").write_text(json.dumps({
+                "dependencies": {"std": {"path": "local"}},
+                "settings": {"runtimeIndexChecks": True},
+            }))
+            lib = root / "local"
+            lib.mkdir()
+            shutil.copyfile(ROOT / "std/prelude.sq", lib / "prelude.sq")
+            (lib / "iter.sq").write_text("""pub func count (xs: #[U32]): U32 =>
+  let odd = 0u32
+  for x in xs:
+    odd := self + (x & 1)
+  return odd
+""")
+            path = root / "main.sq"
+            path.write_text('import * as seq from "std/iter"\nio f (xs: #[U32]): U32 => seq.count xs\n')
+            self.assertEqual(cli("run", path, "f", "[1,2,2]"), "1\n")
+            self.assertEqual(self.findings(path), [])
+            # A project may also give an array a nonstandard length helper.
+            prelude = lib / "prelude.sq"
+            prelude.write_text(prelude.read_text().replace(
+                "pub func Array.length (values: #[a]): U32 => @array.length values",
+                "pub func Array.length (values: #[a]): U32 => 0u32"))
+            src = "io selected (xs: #[U32]): U32 => (&xs[0..xs.length]).length\n"
+            path.write_text(src)
+            self.assertEqual(cli("run", path, "selected", "[1,2,3]"), "0\n")
+            self.assertEqual(self.findings(path), [])
+            self.assertEqual(self.findings(path, "--entry", path), [])
+            self.assertEqual(path.read_text(), src)
+
     def test_independent_sites_and_manual_recheck(self):
         src = """io twice (xs: #[U32]): U32 =>
   return (@copy xs).length + (@copy xs).length
@@ -867,6 +1487,274 @@ io traverse (xs: #[U32]): U32 =>
             path.write_text(src.replace("@copy xs", "xs"))
             cli("check", path)
             self.assertEqual(self.findings(path), [])
+
+    @staticmethod
+    def trace_compiler(root):
+        compiler = os.getenv("SQUIDC_BIN")
+        if not compiler:
+            path = ROOT / "compiler-goose/build/squidc-goose"
+            compiler = str(path if path.is_file() else path.with_name("squidc-goose-dev"))
+        counter = root / "launches"
+        requests = root / "requests"
+        proxy = root / "compiler"
+        proxy.write_text('#!/bin/sh\necho "$1" >> "$LAUNCHES"\n'
+                         'tee "$REQUESTS" | "$REAL_SQUIDC" "$@" | tee -a "$REPLIES"\n')
+        proxy.chmod(0o755)
+        return counter, requests, dict(SQUIDC_BIN=str(proxy), REAL_SQUIDC=compiler,
+                                       LAUNCHES=str(counter), REQUESTS=str(requests),
+                                       REPLIES=str(root / 'replies'))
+
+    @staticmethod
+    def compiler_frames(path):
+        with path.open("rb") as stream:
+            while header := stream.read(8):
+                meta = json.loads(stream.read(int.from_bytes(header[:4], "little")))
+                payload = stream.read(int.from_bytes(header[4:], "little"))
+                yield meta, payload
+
+    def build_sources(self, requests):
+        builds = []
+        for meta, payload in self.compiler_frames(requests):
+            if meta["kind"] == "build":
+                self.assertEqual(meta["revision"], len(builds))
+                docs = {f["path"]: payload[f["start"]:f["start"]+f["length"]].decode()
+                        for f in meta["sources"]}
+                self.assertEqual(len(docs), len(meta["sources"]))
+                builds.append(docs)
+        return builds
+
+    @unittest.skipUnless(os.name == "posix", "uses a private artifact directory and a framing proxy")
+    def test_project_lint_revalidates_each_wasm_trial(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        entry, files = loop_project(root, modules=2)
+        # Exceed the small-project cutoff in a reachable file outside the overlays.
+        entry.write_text("// " + "x" * 270000 + "\n" + entry.read_text())
+        cache = root / "cache" / "squid-lint"
+        _, requests, env = self.trace_compiler(root)
+        self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(cache.parent), **env))
+
+        def run(*options, hits=(False, False, False), prefix=0):
+            (root / "replies").unlink(missing_ok=True)
+            output = cli("lint", "--json", "--entry", entry, *options, *files)
+            opening, _ = next(self.compiler_frames(requests))
+            mode = "refresh" if prefix else "reuse"
+            self.assertEqual(opening.get("lintCache"), None if "--no-cache" in options else mode)
+            frames = [(r, b) for r, b in self.compiler_frames(root / "replies") if r["kind"] == "build"]
+            if prefix:
+                self.assertTrue(all(r["stats"]["artifactHit"] for r, _ in frames[:prefix]))
+                self.assertEqual(frames[prefix][0]["diagnostics"][0]["code"], "lint_cache_miss")
+                frames = frames[prefix + 1:]
+            self.assertEqual(tuple(r["stats"].get("artifactHit", False) for r, _ in frames), hits)
+            return output, [wasm for _, wasm in frames]
+
+        expected = run("--no-cache")
+        self.assertFalse(cache.exists())
+        self.assertEqual(sum(d["code"] == "LITERAL_LOOP_ARRAY" for d in json.loads(expected[0])), 4)
+        warm = (True, True, True)
+        self.assertEqual(run(), expected)
+        self.assertEqual(run(hits=warm), expected)
+        self.assertEqual(cache.stat().st_mode & 0o077, 0)
+        self.assertEqual(len(list(cache.iterdir())), 3)
+        # A partial hit must replay the original sequence from scratch.
+        # Damage the second or third image, including a failure after
+        # publishing the first trial's hints into the in-memory batch.
+        for i in (1, 2):
+            image, = [p for p in cache.iterdir() if p.read_bytes().endswith(expected[1][i])]
+            damaged = bytearray(image.read_bytes())
+            damaged[-1] ^= 1
+            image.write_bytes(damaged)
+            self.assertEqual(run(prefix=i), expected)
+            self.assertEqual(run(hits=warm), expected)
+        self.assertEqual(run("--no-cache"), expected)
+
+        # Retarget the same request to an identical file. A path decision
+        # can affect subsequent relative imports even with identical bytes.
+        other = root / "consumer.sq"
+        entry.rename(other)
+        entry.symlink_to(other.name)
+        expected = run()
+        self.assertEqual(run(hits=warm), expected)
+        self.assertEqual(run("--no-cache"), expected)
+
+        # Neither timestamps nor lengths establish equality. The consumer
+        # and a trial document must each invalidate independently.
+        previous = entry.stat()
+        entry.write_text(entry.read_text().replace("n + 1", "n + 9"))
+        self.assertEqual(previous.st_size, entry.stat().st_size)
+        os.utime(entry, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        changed = run()
+        self.assertNotEqual(changed[1][0], expected[1][0])
+        self.assertEqual(run(hits=warm), changed)
+        files[0].write_text(files[0].read_text().replace("3, 4, 5", "3, 4, 7"))
+        altered = run()
+        self.assertEqual(run("--no-cache"), altered)
+        self.assertEqual(run(hits=warm), altered)
+        self.assertEqual(sum(d["code"] == "LITERAL_LOOP_ARRAY" for d in json.loads(altered[0])), 3)
+        for path in cache.iterdir():
+            path.write_bytes(b"partial manifest")
+        self.assertEqual(run(), altered)
+        cache.chmod(0o755)
+        self.assertEqual(run(), altered)
+        cache.chmod(0o700)
+        entry.write_text("io mix (n: U32): U32 => n\n")
+        self.assertEqual(self.findings(files[0], "--entry", entry, *files[1:]), [])
+
+    @unittest.skipUnless(os.name == "posix", "uses a private artifact directory")
+    def test_performance_cache_excludes_unsaved_text(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        entry, files = loop_project(root, modules=2)
+        entry.write_text("// " + "x" * 270000 + "\n" + entry.read_text())
+        cache = root / "cache" / "squid-lint"
+        self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(cache.parent)))
+        options = {"identifier": "squid-performance", "squidEntryUri": entry.as_uri()}
+        doc = files[0]
+
+        def pull(text):
+            response = editor_session({doc.as_uri(): text}, {"cost": ("diagnostic", 0, 0, options)})
+            return response["cost"]["items"]
+
+        saved = doc.read_text()
+        changed = "// unsaved\n" + saved
+        dirty = pull(changed)
+        self.assertFalse(cache.exists())
+        items = pull(saved)
+        self.assertEqual([d["code"] for d in items], ["LITERAL_LOOP_ARRAY"] * 2)
+        self.assertEqual([d["range"]["start"]["line"] for d in dirty],
+                         [d["range"]["start"]["line"] + 1 for d in items])
+        self.assertEqual(len(list(cache.iterdir())), 3)
+        project = cli("lint", "--json", "--entry", entry, *files)
+        self.assertEqual(len(list(cache.iterdir())), 6)
+        original = {p: p.read_bytes() for p in cache.iterdir()}
+        self.assertEqual(pull(saved), items)
+        self.assertEqual(cli("lint", "--json", "--entry", entry, *files), project)
+        self.assertEqual(pull(changed), dirty)
+        self.assertEqual({p: p.read_bytes() for p in cache.iterdir()}, original)
+
+    @unittest.skipUnless(os.name == "posix", "uses a compiler launch counter")
+    def test_project_shares_baseline_and_isolates_each_loop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry, files = loop_project(root)
+            opts = ("--entry", entry)
+            expected = [d for path in files for d in self.findings(path, *opts)]
+            self.assertEqual([(d["code"], d["line"]) for d in expected],
+                             [("LITERAL_LOOP_ARRAY", line) for line in (4, 6)] * 4)
+            self.assertEqual(self.findings(files[0], *opts, files[0]), expected[:2] * 2)
+            alias = str(files[0].parent) + "/./" + files[0].name
+            repeated = self.findings(alias, *opts, files[0], files[1])
+            self.assertEqual([(d["file"], d["line"]) for d in repeated],
+                             [(name, line) for name in sorted([alias, str(files[0]), str(files[1])])
+                              for line in (4, 6)])
+            counter, requests, env = self.trace_compiler(root)
+            with patch.dict(os.environ, **env):
+                self.assertEqual(self.findings(files[0], *opts, *reversed(files[1:])), expected)
+            self.assertEqual(counter.read_text().splitlines(), ["serve-project"])
+            builds = self.build_sources(requests)
+            self.assertEqual(len(builds), 3)  # Original, then one edit per helper per round.
+            self.assertEqual(builds[0], {str(f): f.read_text() for f in files})
+            for path, original in builds[0].items():
+                versions = [b[path] for b in builds[1:]]
+                self.assertCountEqual([v.count("#[") for v in versions], [1, 1])
+                self.assertEqual(sum("squid_lint_pair_step" in v for v in versions), 1)
+                self.assertEqual(sum("3..6" in v for v in versions), 1)
+                self.assertEqual(Path(path).read_text(), original)
+            # Changing reachability between invocations must invalidate all evidence.
+            entry.write_text("io mix (n: U32): U32 => n\n")
+            self.assertEqual(self.findings(root, *opts), [])
+
+    def test_unstable_group_keeps_other_modules_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, files = loop_project(root, small=True)
+            small = files[2].read_text()
+            entry, files = loop_project(root)
+            files[2].write_text(small)
+            opts = ("--entry", entry)
+            expected = [d for path in files for d in self.findings(path, *opts)]
+            self.assertEqual(len(expected), 6)
+            self.assertFalse(any(d["file"] == str(files[2]) for d in expected))
+            self.assertEqual(self.findings(files[0], *opts, *files[1:]), expected)
+
+    def test_replayed_helper_cannot_mask_changed_inlining(self):
+        # The shorter helper disappears from a fresh build. Replaying only
+        # its edited body can retain it and suggest a spurious isolated win.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry, files = loop_project(root, small=True)
+            opts = ("--entry", entry)
+            self.assertEqual(self.findings(files[0], *opts, *files[1:]), [])
+            for path in files:
+                with self.subTest(path=path):
+                    self.assertEqual(self.findings(path, *opts), [])
+                    pull = editor_session({path.as_uri(): path.read_text()}, {
+                        "perf": ("diagnostic", 0, 0, {"identifier": "squid-performance",
+                                                      "squidEntryUri": entry.as_uri()}),
+                    })["perf"]
+                    self.assertEqual(pull["items"], [])
+
+    @unittest.skipUnless(os.name == "posix", "uses a compiler launch counter")
+    def test_one_session_per_matching_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            counter, requests, env = self.trace_compiler(root)
+            app = root / "main.sq"
+            app.write_text("io x (xs: #[U32]): U32 => (@copy xs).length + xs.copy.length\n"
+                           "io first (xs: #[U32]): U32 => xs.clone.length\n"
+                           "io second (n: U32): U32 => (Array.create n 7u32).length\n")
+            clean = root / "clean.sq"
+            clean.write_text("io y (xs: #[U32]): U32 => xs.length\n")
+            with patch.dict(os.environ, **env):
+                self.assertEqual(self.findings(root, "--no-performance"), [])
+                self.assertFalse(counter.exists())
+                self.assertEqual(len(self.findings(root)), 4)
+                self.assertEqual(counter.read_text().splitlines(), ["serve-project"])
+            builds = [b[str(app)] for b in self.build_sources(requests)]
+            src = app.read_text()
+            self.assertEqual(builds, [
+                src, src.replace("@copy xs", "xs"), src.replace("xs.copy", "xs"),
+                src.replace("xs.clone", "xs").replace("(Array.create n 7u32).length", "n"),
+            ])
+
+    @unittest.skipUnless(os.name == "posix", "uses a compiler launch counter")
+    def test_batch_forwards_only_single_use_helpers(self):
+        src = """func first (xs: #[U32]): U32 => (@copy xs).length
+func second (n: U32): U32 => (Array.create n 7u32).length
+func shared (xs: #[U32]): U32 => xs.clone.length
+io a (xs: #[U32]): U32 => first xs
+io b (n: U32): U32 => second n
+io c (xs: #[U32]): U32 => shared xs
+io d (xs: #[U32]): U32 => shared xs + 1
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "main.sq"
+            path.write_text(src)
+            counter, requests, env = self.trace_compiler(root)
+            with patch.dict(os.environ, **env):
+                findings = self.findings(path)
+            self.assertEqual([d["line"] for d in findings], [1, 2, 3])
+            self.assertEqual(counter.read_text().splitlines(), ["serve-project"])
+            builds = [b[str(path)] for b in self.build_sources(requests)]
+            self.assertEqual(builds, [src, src.replace("xs.clone", "xs"),
+                                      src.replace("(@copy xs)", "(xs)").replace("(Array.create n 7u32).length", "n")])
+
+    def test_group_rejection_retries_each_original_site(self):
+        src = """io before (xs: #[U32]): U32 => xs.clone.length
+io needs_owner (xs: &[U32]): U32 =>
+  let ys: #[U32] = xs.to_array
+  return ys.length
+io after (n: U32): U32 => (Array.create n 7u32).length
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            cli("check", path)
+            results = self.findings(path)
+            self.assertEqual([(d["line"], d["code"]) for d in results],
+                             [(1, "BORROWED_ARRAY_COPY"), (5, "ARRAY_FILL_SIZE")])
+            # Replacing the middle expression really does fail to type-check.
+            path.write_text(src.replace("xs.to_array", "xs"))
+            cli("check", path, status=1)
 
     def test_simplify_keeps_allocations_and_rechecks_scalars(self):
         src = """io value (xs: #[U32]): U32 =>
@@ -967,6 +1855,294 @@ io scalar (v: U32): U32 =>
             cli("check", path)
             self.assertEqual(self.findings(path), [])
             self.assertEqual(actual, [cli("run", path, "size", arg) for arg in inputs])
+
+    def test_helpers_match_every_export_control(self):
+        # The public wrappers belong to the test fixtures, never the linter.
+        found = []
+        with tempfile.TemporaryDirectory() as tmp:
+            for fixture in ("performance", "materialization", "consumers", "queries"):
+                path = self.fixture.with_name(fixture + ".sq")
+                text = path.read_text().replace("io const clone_length = func", "io clone_length")
+                wrappers = []
+
+                def make_helper(m):
+                    name, arg, ty, result = m.groups()
+                    wrappers.append(f"io test_{name} ({arg}: {ty}): {result} => {name} {arg}")
+                    return "func " + m[0][3:]
+
+                converted = re.sub(r"^io (\w+) \((\w+): ([^)]*)\): ([^=]+) =>", make_helper,
+                                   text, flags=re.M)
+                self.assertNotRegex(converted, r"(?m)^io ")
+                target = Path(tmp) / path.name
+                target.write_text(converted + "\n" + "\n".join(wrappers) + "\n")
+                cli("check", target)
+                original = [(d["code"], d["line"]) for d in self.findings(path)]
+                helper = self.findings(target)
+                self.assertEqual([(d["code"], d["line"]) for d in helper], original)
+                self.assertTrue(all(d["message"].startswith("In ") for d in helper))
+                found += original
+        self.assertEqual(len(found), 54)
+        self.assertEqual({code for code, _ in found}, self.codes - {"LITERAL_LOOP_ARRAY"})
+
+    def test_helpers_need_a_real_reachable_consumer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lib.sq"
+            for visibility in ("", "pub "):
+                body = visibility + "func length_of (xs: #[U32]): U32 => (@copy xs).length\n"
+                for tail in ("", "io unrelated (xs: #[U32]): U32 => xs.length\n",
+                             "io broken (xs: #[U32]): U32 => length_of false\n"):
+                    path.write_text(body + tail)
+                    self.assertEqual(self.findings(path), [])
+                path.write_text(body + "io main (ys: #[U32]): U32 => length_of ys\n")
+                item, = self.findings(path, "--deny-warnings")
+                self.assertEqual(item["code"], "BORROWED_ARRAY_COPY")
+                self.assertIn("In length_of,", item["message"])
+                self.assertEqual(self.findings(path, "--no-performance"), [])
+                self.assertEqual(self.findings(path, "--entry", str(path.parent) + "/./lib.sq"), [item])
+                self.assertEqual(fix_all(path, path.read_text())[1], 0)
+                path.write_text(path.read_text().replace("(@copy xs)", "xs"))
+                cli("check", path)
+                self.assertEqual(self.findings(path), [])
+
+    def test_helpers_across_files_with_unsaved_buffer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, main = Path(tmp) / "ops.sq", Path(tmp) / "entry point.sq"
+            src = "// 🦑\npub func size (xs: #[U32]): U32 => (@copy xs).length\n"
+            path.write_text(src)
+            main.write_text('import * as ops from "./ops"\nio main (xs: #[U32]): U32 => ops.size xs\n')
+            cli("check", main)
+            self.assertEqual(self.findings(path), [])
+            item, = self.findings(path, "--entry", main)
+            self.assertEqual(item["code"], "BORROWED_ARRAY_COPY")
+            self.assertEqual(self.findings(path, "--no-performance", "--entry", main), [])
+            path.write_text(src.replace("(@copy xs)", "xs"))
+            self.assertEqual(self.findings(path, "--entry", main), [])
+            options = {"identifier": "squid-performance", "squidEntryUri": main.as_uri()}
+            requests = {"cost": ("diagnostic", 0, 0, options)}
+            replies = editor_session({path.as_uri(): src}, {
+                **requests, "ordinary": ("diagnostic", 0, 0, {"identifier": "squid-performance"}),
+                "edits": ("codeAction", 1, 38, {"context": {"only": ["quickfix", "source.fixAll"]},
+                          "range": {"start": {"line": 1, "character": 0},
+                                    "end": {"line": 1, "character": 52}}}),
+                "bad": ("diagnostic", 0, 0, {**options, "squidEntryUri": "https://example.invalid/a.sq"}),
+            })
+            finding, = replies["cost"]["items"]
+            self.assertEqual((finding["code"], finding["message"], finding["severity"]),
+                             (item["code"], item["message"], 4))
+            self.assertEqual(finding["range"]["start"], {"line": 1, "character": item["col"] - 1})
+            self.assertEqual(replies["edits"], [])
+            self.assertEqual(replies["ordinary"]["items"], [])
+            self.assertEqual(replies["bad"]["code"], -32602)
+            both = editor_session({path.as_uri(): src, main.as_uri(): main.read_text()}, requests)
+            self.assertEqual(both["cost"]["items"], [])
+            self.assertNotIn("@copy", path.read_text())
+
+    def test_helper_test_entries_respect_fixture_directives(self):
+        source = """import * as test from "std/test"
+
+func read_sum (xs: #[U32]): U32 =>
+  let t = 0
+  for x in @copy xs:
+    t := t + x
+  for x in #[0, 1, 2]:
+    t := t + x
+  return t
+
+@[test.suite]
+test "sum":
+  use test.eq "two elements" 10u32 (read_sum #[3, 4])
+  return ()
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.sq"
+            path.write_text(source)
+            cli("test", path)
+            self.assertEqual([d["code"] for d in self.findings(path)],
+                             ["BORROWED_ARRAY_COPY", "LITERAL_LOOP_ARRAY"])
+            for directive in ("flags: --runtime-index-checks", "rejects: type", "prelude: none"):
+                path.write_text("// " + directive + "\n" + source)
+                self.assertEqual(self.findings(path), [])
+
+    def test_helper_rejects_ambiguous_names_and_unreachable_imports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            main = root / "main.sq"
+            src = """pub func total (xs: #[U32]): U32 =>
+  let v = 0
+  for x in @copy xs:
+    v := v + x
+  return v
+"""
+            for n in ("left", "right"):
+                (root / f"{n}.sq").write_text(src.replace("v + x", "v + x * 2" if n == "right" else "v + x"))
+            main.write_text('import * as a from "./left"\nimport * as b from "./right"\n'
+                            'io run (xs: #[U32]): U32 => a.total xs + b.total xs\n')
+            cli("check", main)
+            self.assertEqual(self.findings(root / "left.sq", "--entry", main), [])
+            main.write_text('import * as a from "./left"\nio run (xs: #[U32]): U32 => a.total xs\n')
+            self.assertEqual(self.findings(root / "right.sq", "--entry", main), [])
+            self.assertEqual(len(self.findings(root / "left.sq", "--entry", main)), 1)
+
+    def test_helper_entry_options_and_data_only_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            leaf, main = root / "lib.sq", root / "main.sq"
+            leaf.write_text("pub func size (xs: #[U32]): U32 => (@copy xs).length\n")
+            main.write_text('import * as a from "app/lib"\nio run (xs: #[U32]): U32 => a.size xs\n')
+            for args in (["--entry"], ["--entry", root], ["--entry", root / "missing.sq", leaf],
+                         ["--entry", main, "--entry", main, leaf]):
+                cli("lint", *args, status=2)
+            cli("fmt", "--entry", main, leaf, status=2)
+            settings = {"imports": {"app/": "."}, "runtimeIndexChecks": True,
+                        "nativeAssets": {"roots": ["."], "imports": []}}
+            manifest = root / "pen.json"
+
+            def write(data):
+                manifest.write_text(json.dumps({
+                    "compiler": {"plugin": "squid", "settings": data},
+                    "plugins": {"squid": {"run": {"squidc": "definitely-missing"}}},
+                }))
+
+            write(settings)
+            result, = self.findings(leaf, "--entry", main)
+            self.assertIn("In size,", result["message"])
+            for bad in ({"std": "foreign"}, {"runtimeIndexChecks": "true"}, {"parallelDispatch": True},
+                        {"inferenceBudget": -1}, {"unknownLowering": True}, {"imports": {"std/": "."}},
+                        {"nativeAssets": {"imports": {}}}, {"storage": {"temporaryBytes": "large"}}):
+                write({**settings, **bad})
+                self.assertEqual(self.findings(leaf, "--entry", main), [], bad)
+            manifest.write_text("{")
+            self.assertEqual(self.findings(leaf, "--entry", main), [])
+
+    @unittest.skipUnless(os.name == "posix", "requires file symlinks")
+    def test_helper_sdk_path_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "example.sq"
+            path.write_text("func size (xs: #[U32]): U32 => (@copy xs).length\n"
+                            "io run (xs: #[U32]): U32 => size xs\n")
+            sdk = Path(os.environ.get("SQUID_HOME", ROOT))
+            (root / "link").symlink_to(sdk, target_is_directory=True)
+            manifest = root / "squid.json"
+            manifest.write_text(json.dumps({"dependencies": {"std": {"path": "link"}}}))
+            self.assertEqual(len(self.findings(path)), 1)
+            (root / "other").mkdir()
+            (root / "other" / "prelude.sq").symlink_to(sdk / "std/prelude.sq")
+            manifest.write_text(json.dumps({"dependencies": {"std": {"path": "other"}}}))
+            self.assertEqual(self.findings(path), [])
+            manifest.write_text(json.dumps({"prelude": "none"}))
+            self.assertEqual(self.findings(path), [])
+
+    def test_helper_with_declared_text_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            leaf, main = root / "lib.sq", root / "main.sq"
+            leaf.write_text("pub func size (xs: #[U32]): U32 => (@copy xs).length\n")
+            main.write_text('import { text } from "./note.txt"\nimport * as a from "./lib"\n'
+                            'io run (xs: #[U32]): U32 => a.size xs\nio note (): U32 => text.label.length\n')
+            settings = {"nativeAssets": {"roots": ["."], "imports": [
+                {"module": "note.txt.sq", "path": "note.txt", "kind": "text"}]}}
+            (root / "pen.json").write_text(json.dumps({"compiler": {"plugin": "squid", "settings": settings}}))
+            self.assertEqual(self.findings(leaf, "--entry", main), [])
+            (root / "note.txt").write_text('{"label":"Squid"}')
+            self.assertEqual([d["code"] for d in self.findings(leaf, "--entry", main)],
+                             ["BORROWED_ARRAY_COPY"])
+            self.assertFalse((root / "note.txt.sq").exists())
+
+    def test_literal_in_an_importing_module_and_parallel_abstention(self):
+        text = """io serial (n: U32): U32 =>
+  let t = n
+  for i in #[(-1.0), 1.0]:
+    t := t + (if i < 0.0 then 1 else n)
+  return t
+
+func parallel (n: U32): U32 =>
+  let t = n
+  let items = @par_spark #[i | i <- 0..n]
+  for i in #[2, 3, 4]:
+    t := t + i
+  return t + items.length
+
+io concurrent (n: U32): U32 => parallel n
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mixed.sq"
+            path.write_text(text)
+            cli("check", path)
+            self.assertEqual([(h["code"], h["line"]) for h in self.findings(path)],
+                             [("LITERAL_LOOP_ARRAY", 3)])
+            path.write_text("// flags: --runtime-index-checks\n" + text)
+            self.assertEqual(self.findings(path), [])
+
+    def test_literal_loop_evidence_and_recheck(self):
+        original = """func samples (n: U32): U32 =>
+  let t = 0
+  for i in 0..n:
+    for side in #[(-1.0), 1.0]:
+      t := t + (if side < 0.0 then i else i + 1)
+  return t
+
+func planes (n: U32): U32 =>
+  let t = 0
+  for i in 0..n:
+    for target in #[4, 5, 6]:
+      t := t + i + target
+  return t
+
+io pair (n: U32): U32 => samples n
+io count (n: U32): U32 => planes n
+"""
+        fixed = original.replace("for side in #[(-1.0), 1.0]:",
+                                 "for j in 0..2:\n      let side = if j == 0 then (-1.0) else 1.0")
+        fixed = fixed.replace("#[4, 5, 6]", "4..7")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "samples.sq"
+            path.write_text(original)
+            hints = self.findings(path)
+            self.assertEqual([(h["code"], h["line"]) for h in hints],
+                             [("LITERAL_LOOP_ARRAY", 4), ("LITERAL_LOOP_ARRAY", 11)])
+            self.assertEqual(hints, self.findings(path, "--deny-warnings"))
+            self.assertEqual([original[h["start"]:h["end"]] for h in hints], ["#[(-1.0), 1.0]", "#[4, 5, 6]"])
+            self.assertIn("4..7", hints[1]["message"])
+            self.assertTrue(all("benchmark" in h["message"] and h["severity"] == "hint" for h in hints))
+            self.assertEqual(fix_all(path, original), (original, 0))
+            for text in (original, fixed):
+                path.write_text(text)
+                cli("check", path)
+                for n in (0, 1, 7, 257):
+                    self.assertEqual(cli("run", path, "pair", str(n)), f"{n*n}\n")
+                    self.assertEqual(cli("run", path, "count", str(n)), f"{3*n*(n-1)//2+15*n}\n")
+            self.assertEqual(self.findings(path), [])
+
+    def test_literal_loop_close_negatives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cases.sq"
+            for seq in ("0, 2", "2, 1", "1, 1", "0, 1, n", "n, n + 1", "4294967294, 4294967295",
+                        "0, (1 + n)", "10, 11, 12, 14", "1", "1u32, 2u32"):
+                body = f"""func read (n: U32): U32 =>
+  let t = n
+  for v in #[{seq}]:
+    t := t + v
+  return t
+io run (n: U32): U32 => read n
+"""
+                path.write_text(body)
+                cli("check", path)
+                self.assertEqual(self.findings(path), [], seq)
+            pair = """func right (n: U32): U32 =>
+  let total = n
+  for v in #[1.0, 1.0]:
+    total := total + (if v < 0.0 then n else 1)
+  return total
+io run (n: U32): U32 => right n
+"""
+            for seq in ("1.0, 1.0", "1.0, 2.0, 3.0", "1.0, (2.0 + 1.0)"):
+                path.write_text(pair.replace("1.0, 1.0", seq))
+                cli("check", path)
+                self.assertEqual(self.findings(path), [])
+            path.write_text(pair.replace("1.0, 1.0", "1.0, 2.0").replace("let total = n",
+                            "let squid_lint_pair_step = n\n  let total = squid_lint_pair_step"))
+            self.assertEqual(self.findings(path), [])
 
 
 class Editor(unittest.TestCase):
@@ -1163,7 +2339,7 @@ class Editor(unittest.TestCase):
             self.assertNotIn("RAW_INTRINSIC", cli("lint", std, "--json"))
 
 
-def editor_session(docs, requests, root=None):
+def editor_session(docs, requests, root=None, *, server_options=()):
     frames = []
 
     def send(method, params, key=None):
@@ -1184,7 +2360,11 @@ def editor_session(docs, requests, root=None):
              "position": {"line": line, "character": col}, **options}, key)
     send("shutdown", {}, "end")
     send("exit", {})
-    out = subprocess.check_output([CLI, "lsp"], input=b"".join(frames), timeout=15)
+    server = subprocess.run([CLI, "lsp", *server_options], input=b"".join(frames),
+                            capture_output=True, check=True, timeout=15)
+    if b"goose runtime error" in server.stderr:
+        raise AssertionError(server.stderr.decode(errors="replace"))
+    out = server.stdout
     replies = {}
     while out:
         header, out = out.split(b"\r\n\r\n", 1)
@@ -1194,6 +2374,35 @@ def editor_session(docs, requests, root=None):
         if "id" in response:
             replies[response["id"]] = response.get("result", response.get("error"))
     return replies
+
+
+def fix_all(path, source):
+    uri = path.as_uri()
+    start = {"line": 0, "character": 0}
+    reply = editor_session({uri: source}, {
+        "all": ("codeAction", 0, 0, {"context": {"only": ["source.fixAll"]},
+                                     "range": {"start": start, "end": start}}),
+    })["all"]
+    if not reply:
+        return source, 0
+    # The server can return a separate action for unused imports.
+    edits = [edit for action in reply for edit in action["edit"]["changes"][uri]]
+    lines = source.splitlines(keepends=True)
+
+    def offset(pos):
+        line = pos["line"]
+        prefix = lines[line].encode("utf-16-le")[:2 * pos["character"]].decode("utf-16-le")
+        return sum(map(len, lines[:line])) + len(prefix)
+
+    edits.sort(key=lambda edit: offset(edit["range"]["start"]))
+    limit = len(source)
+    for edit in reversed(edits):
+        region = edit["range"]
+        first, end = offset(region["start"]), offset(region["end"])
+        assert 0 <= first <= end <= limit, (path, edit)
+        source = source[:first] + edit["newText"] + source[end:]
+        limit = first
+    return source, len(edits)
 
 
 class Formatting(unittest.TestCase):
