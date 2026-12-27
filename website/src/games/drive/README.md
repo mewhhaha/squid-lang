@@ -1156,13 +1156,26 @@ clear of trees, rocks and stacks of timber. Boots and stakes rest on
 the actual triangles of the road strip. Waving arms and the sagging
 tape use the same poses in the shadows, the mirrors and the main view.
 
-The [headlight shader](shaders/headlamp.glsl) follows the viewer's ray
+The [lamp shader](shaders/lamps.glsl) follows the viewer's ray
 through the pressed glass and back off a paraboloid towards the bulb.
 The prism pitch changes across the lens. The shield sits in front of
 the filament and appears to move against the reflector as the car passes.
 The round units take cues from the stepped H4 pattern in figure 56
 of the 601 handbook, including the raised lettering on the Trabant.
 The internal dimensions and optics are estimates.
+
+The rear lenses have an acrylic cover with crossed rows of prisms
+on the inside. Rain refracts the light before it reaches the cover.
+The same solver traces the silvered cups behind the lens, including
+the two cups in each long red panel on the Toyota, BMW and Golf.
+A short filament and its reflection move against the grid as the
+view changes. The stop filament sits a little higher inside the bulb.
+The 601 has separate running and brake bulbs instead.
+
+The distant view uses the average light from a patch of prisms at the
+current viewing angle. The rim still absorbs some light, even when
+the whole lens only spans a few pixels. The two rectangular reversing
+lights on the Toyota have a finer pattern than the red panel.
 
 Individual flutes disappear at a distance. Before they become too
 fine to resolve, the shader blends into the angular average of the
