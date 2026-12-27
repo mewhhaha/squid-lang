@@ -4504,6 +4504,15 @@ recursive fn referenceInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     return bindingValue(g, f, target, ty, unused, id);
 }
+// Whether a constant of this type fits into the two globals of a pool instance as it is.
+fn isKeptConstant(g: Generator&, ty: Ty) -> bool, Error {
+    let words, error = g.types.layout(ty);
+    if error != Error.none { return false, error; }
+    if words.len == 0 || words.len > 2 { return false, Error.none; }
+    for word in words { if word != VT_i32 { return false, Error.none; } }
+    let holds, error = g.contentsHoldMemory(ty);
+    return !holds, error;
+}
 // The value of named binding `target` at concrete type `ty`.
 recursive fn bindingValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, unused: bool, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
@@ -4574,6 +4583,12 @@ recursive fn bindingValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, unu
                     g.recordInlined(target.unit, target.binding);
                     return inlined, Error.none;
                 }
+            }
+            // The result of a call is kept, as all reads give the same.
+            if rn.tag == core::Tag.apply || rn.tag == core::Tag.call {
+                let is_kept, kerr = isKeptConstant(g, ty);
+                if kerr != Error.none { return neverVal(), kerr; }
+                if is_kept { return pool(g, f, target, ty, id); }
             }
         }
         // A constant: its instance computes the value.

@@ -6086,7 +6086,7 @@
      },
      "core_nodes": 5649,
      "effect_rows": 15,
-     "emitted_functions": 39,
+     "emitted_functions": 40,
      "filename": "named-closure-parameter-fixtures/returned-closure-cycle.sq",
      "files": 2,
      "imported_schemes": 0,
@@ -6099,11 +6099,11 @@
      "syntax_nodes": 19,
      "type_nodes": 128,
      "type_versions": 6,
-     "wasm_bytes": 5846
+     "wasm_bytes": 5993
     }
    ],
-   "wasm_bytes": 5846,
-   "wasm_sha256": "761a8f8fe2dfc1c26bfc2e43c9455ce980f9d5766d11a08dabc42a3cc65b5773"
+   "wasm_bytes": 5993,
+   "wasm_sha256": "ada5d1b40c3649f165f0b00836f0da0e81fda6d7187e794ec67476a85a208284"
   },
   "named-closure-parameter-fixtures/unit-applied-effect-row.sq": {
    "exit": 0,

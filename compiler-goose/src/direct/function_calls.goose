@@ -1571,8 +1571,8 @@ fn primitiveFunction(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     return partial(g, f, emit::InstanceKind.primitive, BindingRef { f.unit, id | primitive_node_bit }, ty, Vals {}, id);
 }
 
-// A global array constant: one persistent owner per instance, initialized on
-// first use.
+// A global constant: an array has one persistent owner per instance, which the
+// start function makes. Other results of calls are computed at the first use.
 fn pool(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, id: u32) -> Val, Error {
     if tagOf(g, ty) == wasmty::Tag.array {
         let cached = findCheckedPool(f, target.unit, target.binding, ty);
@@ -1597,7 +1597,7 @@ fn pool(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, id: u32) -> Val, Erro
             g.s.pool_words.push(second);
             g.s.pool_words.push(third);
             g.s.instances[created].pool_offset = at;
-            g.s.pool_order.push(created);
+            if emit::isOwnerTag(tagOf(g, ty)) { g.s.pool_order.push(created); }
             instance = created;
         }
     }
@@ -2022,6 +2022,14 @@ recursive fn poolBody(g: Generator&, f: Fn&, instance_id: u32) -> Val, Error {
     trap(g, f);
     i32Const(g, 2);
     gset(g, state_global);
+    // The first use can be anywhere, so what the caller knows about its own arrays has to stay.
+    let is_owner = emit::isOwnerTag(tagOf(g, key.ty));
+    var escape_mark: u32 = 0;
+    if !is_owner {
+        escape_mark = local32(g, f);
+        gget(g, rt.escape_min_slot);
+        lset(g, escape_mark);
+    }
     let owner_mark = local32(g, f);
     let stack_mark = local32(g, f);
     markInto(g, g.s.code, owner_mark, stack_mark);
@@ -2032,7 +2040,10 @@ recursive fn poolBody(g: Generator&, f: Fn&, instance_id: u32) -> Val, Error {
     if error != Error.none { return neverVal(), error; }
     var p_slot: u32 = 0;
     var p_gen: u32 = 0;
-    if tagOf(g, key.ty) == wasmty::Tag.packed {
+    if !is_owner {
+        p_slot = w(g, value, 0);
+        if value.len == 2 { p_gen = w(g, value, 1); }
+    } else if tagOf(g, key.ty) == wasmty::Tag.packed {
         let ps, pg, perr = emitPackedPersist(g, f, w(g, value, 0), w(g, value, 1), key.ty, 0, 0);
         if perr != Error.none { return neverVal(), perr; }
         p_slot = ps;
@@ -2066,10 +2077,12 @@ recursive fn poolBody(g: Generator&, f: Fn&, instance_id: u32) -> Val, Error {
     }
     lget(g, p_slot);
     gset(g, slot_global);
-    lget(g, p_gen);
-    gset(g, generation_global);
+    if value.len == 2 {
+        lget(g, p_gen);
+        gset(g, generation_global);
+    }
     releaseTo(g, owner_mark, stack_mark);
-    i32Const(g, 0xffffffff);
+    if is_owner { i32Const(g, 0xffffffff); } else { lget(g, escape_mark); }
     gset(g, rt.escape_min_slot);
     i32Const(g, 1);
     gset(g, state_global);
@@ -2078,8 +2091,10 @@ recursive fn poolBody(g: Generator&, f: Fn&, instance_id: u32) -> Val, Error {
     if error != Error.none { return result, error; }
     gget(g, slot_global);
     lset(g, w(g, result, 0));
-    gget(g, generation_global);
-    lset(g, w(g, result, 1));
+    if result.len == 2 {
+        gget(g, generation_global);
+        lset(g, w(g, result, 1));
+    }
     return result, Error.none;
 }
 
