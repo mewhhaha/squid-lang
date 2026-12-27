@@ -22,6 +22,7 @@ import * as school from "./school"
 import * as driver from "./driver"
 import * as cluster from "./cluster"
 import * as helmet from "./helmet"
+import * as throughfall from "./throughfall"
 import * as fallen from "./fallen"
 import * as grove from "./grove"
 import * as hud from "./hud"
@@ -161,7 +162,7 @@ type State is data = $State {
   loaded: U32,
   road: circuit.Circuit,
   hills: land.Land,
-  firs: #[F32], rows: #[U32], autumn: fallen.Field,
+  firs: #[F32], rows: #[U32], roof: throughfall.Grove, shower: throughfall.Shower, autumn: fallen.Field,
   tree_bounds: #[grove.Stand], timber: #[F32],
   // How many trees each square of land has, and how many come before them.
   flock: #[U32],
@@ -211,7 +212,7 @@ func begin (seed: U32): State =>
     loaded: 0,
     road,
     hills: $land.Land { heights: #[], shade: #[], far: #[] },
-    firs: #[], rows: #[], autumn: fallen.clear seed, tree_bounds: #[], timber: #[], flock: #[], cars: #[], poses: #[], hulls: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
+    firs: #[], rows: #[], roof: throughfall.empty (), shower: throughfall.clear (), autumn: fallen.clear seed, tree_bounds: #[], timber: #[], flock: #[], cars: #[], poses: #[], hulls: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
     skid_next: 0, skids_moved: false,
     sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (), exposure: $Whole,
     trial: school.off, leader: school.idle, trail: #[], medals: Array.create (fleet.count * school.count * 3) school.blank,
@@ -286,11 +287,14 @@ func load (state: own State): (State, #[U32]) =>
     out := send_picture self 5 (pictures.lettering ink)
     out := send_picture self 6 (pictures.signs ink)
   else if n == 5:
-    out := send_shape self fir (plants.fir ())
+    let pine = plants.fir ()
+    let blossom = plants.cherry ()
+    state.roof := throughfall.sample pine blossom
+    out := send_shape self fir pine
     out := send_shape self snags (plants.snags ())
     out := send_shape self twigs (plants.spray ())
     out := send_shape self needles (plants.needles ())
-    out := send_shape self cherry (plants.cherry ())
+    out := send_shape self cherry blossom
     out := send_shape self fir_card (plants.card ())
     out := send_shape self tuft (plants.tuft ())
     out := send_shape self (tuft + 1) (plants.bush true)
@@ -336,6 +340,7 @@ func load (state: own State): (State, #[U32]) =>
     out := send_shape self (brake_mesh + 2 * i + 1) (wheels.hardware i false)
   else if n == 7:
     (state.firs,state.rows) := land.trees state.road state.hills
+    state.roof := throughfall.plant self state.road state.rows state.firs
     state.tree_bounds := grove.group state.firs
     state.timber := acoustics.timber state.firs
     let tiles = grove.divide state.firs
@@ -429,6 +434,7 @@ func line_up (state: own State): State =>
     state.standings := false
   state.screen := rain.empty state.dice
   state.wake := wake.clear state.dice
+  state.shower := throughfall.clear ()
   state.autumn := fallen.clear state.dice
   state.skids := #[]
   state.skids_moved := true
@@ -1636,6 +1642,7 @@ func seek (state: own State) -> (index: U32): State =>
   state.clip := 0
   state.screen := rain.empty state.dice
   state.wake := wake.clear state.dice
+  state.shower := throughfall.clear ()
   state.autumn := fallen.clear state.dice
   state.skids := #[]
   state.skid_next := 0
@@ -1677,6 +1684,7 @@ func leave_replay (state: own State): State =>
     state.cars := @copy state.tape.finish.cars
     state.poses := poses state.cars
     state.wake := wake.clear state.dice
+    state.shower := throughfall.clear ()
     state.autumn := fallen.clear state.dice
     state.skids := #[]
     state.skid_next := 0
@@ -1764,6 +1772,9 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
     let fall = rain.intensity (rain.cover me.x me.z state.time.to_f32)
     state.autumn := fallen.advance self state.road state.hulls panels state.cars state.time.to_f32 visible.dt
     state.wake := wake.flight self state.road state.hulls panels fall visible.dt
+    (state.shower,state.wake) := throughfall.shower
+      state.shower state.wake state.roof state.firs state.road me.spot.index
+      state.hulls panels state.time visible.dt
     let (low, high) = body.front_glass me.chassis
     let sheet = rain.dimensions low high
     let axes = turn_of me
@@ -2231,7 +2242,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
   let grain = if told.economy then 2.15 else 1.20
   let reach = told.high / max 0.1 (2.0 * view.high * grain)
   (state.wake,let air,let stones) := wake.describe self view.place reach (not shutter.photo)
-  out := parcel self the_puffs (numbers air)
+  out := parcel self the_puffs (numbers (throughfall.describe air state.shower view.place))
   (state.autumn,let torn) := fallen.describe self view.place (not shutter.photo)
   out := parcel self the_leaves (numbers torn)
   out := parcel self the_gravel (numbers stones)

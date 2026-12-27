@@ -177,6 +177,7 @@ type Tail = { source: AudioBufferSourceNode; gain: GainNode; end: number };
 export class Impacts {
   readonly #output: AudioNode;
   readonly #texture: Float32Array[] = [];
+  readonly #modes: Float32Array[] = [];
   readonly #bank: Float32Array[] = [];
   readonly #left = new Float32Array(capacity);
   readonly #right = new Float32Array(capacity);
@@ -187,6 +188,7 @@ export class Impacts {
     for (const plate of plates) {
       for (let region = 0; region < variants; region++) {
         const modes = ring(plate, region);
+        this.#modes.push(modes);
         for (let kind = 0; kind < 3; kind++) {
           this.#bank.push(excite(plate, modes, region, kind));
         }
@@ -247,16 +249,27 @@ export class Impacts {
       const material = events[i + 6] ?? 0;
       const plate = plates[material];
       if (!plate) continue;
+      const speed = events[i + 2] ?? 0;
+      const radius = events[i + 3] ?? 0;
+      // The spray envelope has a radius 1/0.64 times the actual
+      // water sphere. Single drops up to 5.4 mm across hit a panel
+      // as a compact impulse before breaking up into the wet sheet.
+      const diameter = 1.28 * radius;
+      const drop = kind === 0 && diameter <= 0.0054;
       const saturation = kind === 1 ? 1.1 : kind === 2 ? 15 : 0.91;
       const efficiency = kind === 1 ? 1.67 : kind === 2 ? 0.57 : 0.49;
       const strength = Math.sqrt(energy / (energy + saturation));
-      const level = plate.gain * efficiency * strength * (events[i + 9] ?? 0);
+      // For a small impulse the response of the panel scales with
+      // normal momentum 2E/v. Compress the loudest taps gently.
+      const impulse = (2 * energy) / Math.max(0.1, speed);
+      const volume = drop ? (0.56 * impulse) / Math.hypot(0.00115, impulse) : efficiency * strength;
+      const level = plate.gain * volume * (events[i + 9] ?? 0);
       if (level < 0.015) continue;
       const region = Math.floor((events[i + 7] ?? 0) * 5) % variants;
-      const sample = this.#bank[(material * variants + region) * 3 + kind];
+      const slot = material * variants + region;
+      const sample = this.#bank[slot * 3 + kind];
+      const panel = drop ? this.#modes[slot] : undefined;
       if (!sample) continue;
-      const speed = events[i + 2] ?? 0;
-      const radius = events[i + 3] ?? 0;
       const seed = events[i + 5] ?? 0;
       const index = Math.floor(seed * 83);
       const grain =
@@ -265,7 +278,7 @@ export class Impacts {
           : undefined;
       const direct = grain ? (material === 1 ? 0.51 : 0.9) : 0;
       const resonance = 1 - direct * 0.79;
-      const contact = 1.06 + 0.003 * speed - 5.5 * radius + 0.38 * (seed - 0.5);
+      const contact = drop ? 1 : 1.06 + 0.003 * speed - 5.5 * radius + 0.38 * (seed - 0.5);
       const pitch = (events[i + 10] ?? 1) * Math.max(0.7, Math.min(1.34, contact));
       // Sum the entire shower into a single stereo buffer per frame.
       // Keep fractional arrivals and interpolate each resonance at
@@ -278,11 +291,25 @@ export class Impacts {
       const angle = ((events[i + 8] ?? 0) + 1) * (Math.PI / 4);
       const left = Math.cos(angle) * level;
       const right = Math.sin(angle) * level;
+      // Two identical low-pass poles convolve the panel response
+      // with a short positive force pulse. Its peak time is a
+      // fraction of D/v. A slower or wider drop sounds softer,
+      // with the natural frequencies of the panel left in place.
+      const attack =
+        1 - Math.exp((-speed * pitch) / (0.18 * Math.max(0.0001, diameter) * sampleRate));
+      let force = 0;
+      let tap = 0;
       for (let j = first; j < last; j++) {
         const pos = (j - offset) * pitch;
         const k = Math.floor(pos);
         const a = sample[k] ?? 0;
         let v = resonance * (a + ((sample[k + 1] ?? 0) - a) * (pos - k));
+        if (panel) {
+          const x = panel[k] ?? 0;
+          force += attack * (x + ((panel[k + 1] ?? 0) - x) * (pos - k) - force);
+          tap += attack * (force - tap);
+          v = tap + 0.24 * v;
+        }
         if (grain && k < grain.length) {
           const b = grain[k] ?? 0;
           v += direct * (b + ((grain[k + 1] ?? 0) - b) * (pos - k));

@@ -1517,6 +1517,25 @@ downpour there are more streaks, rings and beads, the roof resonates
 more often and the steady patter gets louder. Standing water on this
 already saturated road stays in the same hollows.
 
+[Throughfall](throughfall.sq) is the larger water that collects on
+branches. At planting, the game samples the ends of the longest shoots in
+16 directions around each fir and cherry. The positions use the same
+growth, lean and wind equations as the close tree mesh. It keeps tips
+that can drip onto the road and shoulders. The moving shower controls
+the chance and size of each group. This is a separate estimate of water
+draining from saturated foliage. It does not model storage on each leaf
+or subtract intercepted water from the background shower.
+
+Each group has a release time on the stage clock. Drops inherit the
+tip's motion. The vertical path solves quadratic drag with a terminal
+speed set by diameter. Horizontal drag uses the vertical speed as an
+approximation to airspeed. The game reconstructs both ends of each arc
+near the player, even if the tree was out of view at release. A sweep
+against the moving bodywork finds the first struck panel. That drop
+then leaves the air. On the windscreen it makes the same crown, beads
+and trails as tyre spray. The following drops can still hit further
+along the car or fall behind it onto the road.
+
 ## Wet glass and sound
 
 [rain.sq](rain.sq) measures droplets in millimetres on each tapered
@@ -1767,7 +1786,11 @@ resonances. It uses six approximate responses for body steel, glazing,
 the Trabant’s Duroplast skin, the floor, lamp lenses and trim. Each
 response has four strike regions. A hard blow adds one of 16 short
 attacks from the gravel recording. Dirt has a softer onset and a parcel
-of water has a longer noise tail. These are sound design estimates.
+of water has a longer noise tail. For individual water drops up to
+5.4 mm across, a short force pulse also excites the struck plate.
+Normal momentum sets the level. The ratio of diameter to closing speed
+sets the attack while the panel keeps its natural frequencies. These
+are sound design estimates.
 The mixer sums all audible hits into one stereo buffer per frame before
 cabin filtering and forest reflections. Seeking fades the old tails.
 

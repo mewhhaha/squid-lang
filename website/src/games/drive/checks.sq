@@ -19,6 +19,8 @@ import * as tandem from "./tandem"
 import * as school from "./school"
 import * as rack from "./rack"
 import * as wiper from "./wiper"
+import * as throughfall from "./throughfall"
+import * as plants from "./plants"
 import * as rain from "./rain"
 import * as deflect from "./deflect"
 import * as shape from "./shape"
@@ -1081,6 +1083,75 @@ func check_leaf_on_glass (): Unit ! { test.Test } =>
   return ()
 
 io test_leaf_on_glass (): test.Report => test.run check_leaf_on_glass
+
+func check_throughfall (): Unit ! { test.Test } =>
+  let still = vec 0.0 0.0 0.0
+  let wind = vec 1.8 0.0 (-0.9)
+  let launch = vec (-0.12) 0.0 0.06
+  for size in #[0.00132,0.002,0.00267]:
+    let limit = throughfall.terminal size
+    use test.holds "large drop terminal speed" (limit > 7.4 and limit < 9.4)
+    for h in #[1.35,7.0,16.0,24.0]:
+      let t = throughfall.duration h limit
+      let start = vec 0.0 h 0.0
+      let (there,speed) = throughfall.flight start launch wind limit t
+      use test.near "inverse of fall time" 0.00002 0.0 there.y
+      use test.holds "quadratic drag" (speed.y > 0.0-limit and speed.y < 0.0)
+      let (before,_) = throughfall.flight start launch wind limit (t-0.002)
+      let (after,_) = throughfall.flight start launch wind limit (t+0.002)
+      use test.near "velocity tangent to arc" 0.002 0.0 ((after-before)*250.0-speed).length
+      let (_,late) = throughfall.flight still launch wind limit 12.0
+      use test.near "terminal velocity" 0.00004 0.0 (late-wind+vec 0.0 limit 0.0).length
+
+  // Two real tree meshes above a flat panel. A drop that has hit
+  // must not fall through the panel and hit it again on the next step.
+  let road = circuit.survey ()
+  let centre = circuit.place road 0.0 0.0
+  let x = centre.x
+  let z = centre.z
+  let y = centre.y
+  let trees = #[x-0.5,y,z,258.53,x+0.5,y,z,(-154.78)]
+  let rows = Array.create (road.count+1) 2u32
+  if rows.length > 0: rows[0] := 0
+  let sample = throughfall.sample (plants.fir ()) (plants.cherry ())
+  let grove = throughfall.plant sample road rows trees
+  use test.holds "reachable boughs from both trees" (grove.sites.length > 16)
+  let metal = shape.stuff 0x92908f 0.3 0.87 shape.paint 1.0
+  let lid = shape.quad (shape.blank ()) (vec (-4.0) 1.25 (-4.0)) (vec (-4.0) 1.25 4.0) (vec 4.0 1.25 4.0) (vec 4.0 1.25 (-4.0)) metal
+  let hulls = #[deflect.index lid 0 0 lid.corners.length (shape.blank ())]
+  let pose = #[1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0, x,y,z]
+  let cars = #[deflect.moving 0 0 0 pose pose]
+  let total = 0u32
+  let work = 0.0
+  for hz in #[20u32,60u32,120u32]:
+    let shower = throughfall.clear ()
+    let wake = spray.clear 75
+    let dt = 1.0/hz.to_f32
+    let count = 0u32
+    let energy = 0.0
+    for i in 1u32..(3*hz+1):
+      let now = 15.0+i.to_f64/hz.to_f64
+      wake.blows := self.truncate 0
+      (shower,wake) := throughfall.shower shower wake grove trees road 0 hulls cars now dt
+      for tap in wake.blows:
+        count := self+1
+        energy := self+tap.energy
+        use test.near "hits lid" 0.0001 1.25 tap.panel.point.y
+        use test.holds "within frame" (tap.remaining >= 0.0 and tap.remaining <= dt)
+        use test.holds "falling water" (not tap.dirt and not tap.stone and tap.speed > 0.0 and tap.speed < 9.4)
+    if hz == 20:
+      total := count
+      work := energy
+      use test.holds "repeated showers" (total > 30)
+    else:
+      use test.eq "one impact per drop" total count
+      use test.near "same impact energy" 0.0002 work energy
+    let draw = throughfall.describe #[] shower centre
+    use test.holds "active rain" (draw.length > 0)
+    use test.eq "distant rain culled" 0u32 (throughfall.describe #[] shower (centre+vec 50.0 0.0 0.0)).length
+  return ()
+
+io test_throughfall (): test.Report => test.run check_throughfall
 
 func check_leaves (): Unit ! { test.Test } =>
   let road = circuit.survey ()

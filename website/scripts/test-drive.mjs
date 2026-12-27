@@ -1850,6 +1850,7 @@ let widestSplash = 0;
 let longestStream = 0;
 let mostWetSections = 0;
 let mostStrikes = 0;
+let throughfall = 0;
 let marksOnCar = 0;
 let furrows = 0;
 let spraySheets = 0;
@@ -1908,6 +1909,35 @@ let parked = false,
   assert(a.every((sample, i) => Math.abs(sample - b[i]) < 1e-6));
   sounds.update(undefined, 6.003, true);
   assert.equal(stopped, 1);
+  // A pair of drops from a close branch. Check that the quieter
+  // second tap makes it through the gate and retains its own delay.
+  const rain = (at, energy, speed, size, delay) => {
+    const before = starts.length;
+    const event = new Float32Array([
+      at,
+      energy,
+      speed,
+      size,
+      0,
+      0.4,
+      1,
+      0.72,
+      0.15,
+      0.935,
+      1,
+      delay,
+    ]);
+    sounds.update(event, 10, false);
+    assert.equal(starts.length, before + 1);
+    const { when, rate, ears } = starts.at(-1);
+    assert(Math.abs(when - 10 - at - delay) < 1 / rate);
+    const [left, right] = ears.map((ear) => Math.max(...ear.map(Math.abs)));
+    assert(right > left && left > 0.005 && right < 0.2);
+    return right;
+  };
+  const large = rain(0.0298, 0.00434, 15.66, 0.00318, 0.0029);
+  const small = rain(0.0447, 0.00225, 15.24, 0.0026, 0.00292);
+  assert(large > small);
 }
 
 // The worklet gets only a control packet. Compare its independent Squid
@@ -2295,6 +2325,14 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           for (let j = 0; j < parcel.length; j += 12) {
             assert.notEqual(parcel[j + 4], 8);
             debris.add(parcel[j + 4]);
+            // Branch drops are smaller than the coarsest tyre spray.
+            if (parcel[j + 4] === 4 && parcel[j + 3] < 0.005) {
+              throughfall++;
+              const diameter = 1.28 * parcel[j + 3];
+              assert(diameter >= 0.00263 && diameter <= 0.00535);
+              const vy = parcel[j + 9];
+              assert(vy <= 0 && vy > -(9.65 - 10.3 * Math.exp(-600 * diameter)) - 1e-5);
+            }
             assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
           }
         }
@@ -3141,6 +3179,7 @@ assert(widestSplash > 10);
 assert(longestStream > 14);
 assert(mostWetSections > 66);
 assert(mostStrikes > 1);
+assert(throughfall > 0);
 assert(marksOnCar > 1);
 assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]));
