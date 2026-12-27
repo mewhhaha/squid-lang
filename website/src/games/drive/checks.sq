@@ -2281,13 +2281,22 @@ func check_duel (): Unit ! { test.Test } =>
       let two = board[1].run
       let gap = F64.to_f32 (one.finish - two.finish) - one.bank + two.bank
       use test.near "finish gap agrees with classification" 0.00001 (if cup then gap else F64.to_f32 (one.finish-two.finish)) (timing.gap finish)
-  for size in #[320.0,720.0,1920.0]:
-    let h = size*0.57
-    let s = min (h/720.0) (size/1050.0)
-    use test.eq "event switch" 12u32 (hud.pick size h (size - 289.0*s) (52.0*s))
-    use test.eq "two laps tab" 13u32 (hud.pick size h (size - 209.0*s) (42.0*s))
-    use test.eq "duel tab" 14u32 (hud.pick size h (size - 97.0*s) (42.0*s))
-    use test.eq "class switch" 10u32 (hud.pick size h (size - 154.0*s) (h - 139.0*s))
+  for size in #[320.0,657.0,720.0,1280.0,1920.0]:
+    for density in #[1.0,2.0,3.0]:
+      let h = size * (if size == 657.0 then 0.426 else 0.57)
+      let box = hud.slots size h density
+      let s = box.pad
+      let y = if box.small then 35.0*s else 50.0*s
+      use test.eq "event switch" 12u32 (hud.pick box size (box.edge - 244.0*s) y)
+      use test.eq "two laps tab" 13u32 (hud.pick box size (box.edge - 164.0*s) y)
+      use test.eq "duel tab" 14u32 (hud.pick box size (box.edge - 52.0*s) y)
+      for i in 0u32..4u32:
+        let x = if box.small then box.left + box.tab * (0.5 + U32.to_f32 i) else if i == 0 then 129.0*s else if i == 1 then size*0.5-91.0*s else if i == 2 then size*0.5+91.0*s else size-154.0*s
+        use test.eq "class and controls" (if i == 0 then 11u32 else i+7) (hud.pick box size x (box.bottom-30.0*s))
+      for i in 0u32..fleet.count:
+        let x = box.left + box.wide * (U32.to_f32 i + 0.5)
+        use test.eq "car tab" (i+1) (hud.pick box size x (box.bottom+26.0*s))
+      use test.eq "start" 7u32 (hud.pick box size (box.start+51.0*s) (box.bottom+26.0*s))
   return ()
 
 io test_duel (): test.Report => test.run check_duel

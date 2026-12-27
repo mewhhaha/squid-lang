@@ -835,7 +835,7 @@ func race (state: own State) -> (told: Told): State =>
   let tap = told.pressed
   let home = state.trial.id == 0 and state.mode == $Home and (state.since > 0.8 or (tap & key_start) != 0)
   let showroom = state.mode == $Garage
-  let picked = if showroom and state.overlay then hud.pick told.wide told.high told.touch_x told.touch_y else 0u32
+  let picked = if showroom and state.overlay then hud.pick (hud.slots told.wide told.high told.density) told.wide told.touch_x told.touch_y else 0u32
   let choice = state.choice
   if showroom or home or state.mode == $Title:
     if (tap & key_left) != 0:
@@ -1108,7 +1108,7 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
   let car = state.cars[0]
   if state.mode == $Garage:
     if state.overlay:
-      return hud.garage state.duel car.chassis state.angle state.manual state.assisted w h s
+      return hud.garage state.duel car.chassis state.angle state.manual state.assisted w h (hud.slots w h told.density)
     return out
   if state.trial.id > 0 and (state.mode == $School or state.mode == $Home):
     return hud.school_card state.road car state.trial state.medals (state.mode == $Home) (replay.ready state.tape) w h s
