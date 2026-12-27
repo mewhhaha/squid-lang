@@ -24,8 +24,13 @@ fn beginUnit(unit: u32, node_count: u32) {
             unit_lengths[i] = 0;
         }
     }
-    let off = bits.len;
     let count = node_count as i64;
+    // A unit that begins again keeps its place.
+    if unit_offsets[idx] >= 0 && unit_lengths[idx] == node_count {
+        for i in unit_offsets[idx]..unit_offsets[idx] + count { bits[i] = 0; }
+        return;
+    }
+    let off = bits.len;
     bits.resize(off + count, 0);
     for i in off..off + count { bits[i] = 0; }
     unit_offsets[idx] = off;

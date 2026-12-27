@@ -152,7 +152,7 @@ fn buildPrepared(writer:squid_io::Writer,opened:OpenProject&,replay:squid_reuse_
                 image::restoreProofSites(payload.value.units,old_sites);
                 runtime_proofs=old_sites.len!=0;
             } else if squid_config_state::runtime_index_checks {
-                runtime_proofs = squid_index_proofs::opportunistic(payload.value.units, skip[..]);
+                runtime_proofs = squid_index_proofs::opportunistic(payload.value.units, skip[..], emitWorkerCount(opened,payload.value.units.len,payload.value.source_bytes) as i64);
             } else if !all_cached {
                 let failure, ierr = squid_index_proofs::check(payload.value.units, skip[..]);
                 if ierr != Error.none {
