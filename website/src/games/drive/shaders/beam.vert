@@ -36,7 +36,7 @@ void main() {
     span = front ? (car==0 ? 46.0 : 28.0) : 5.4;
     float power = front ? 1.0 : 0.075 + 0.925*cars[car].w;
     fade = 1.0 - smoothstep(front ? 46.0 : 24.0, front ? 73.0 : 41.0, length(source));
-    limits = vec3(lamp.x, span, power * fade);
+    limits = vec3(front ? lens_offset(car) : lamp.x, span, power * fade);
   }
   uv = vec2(0.5);
   gl_Position = vec4(3,3,3,1);

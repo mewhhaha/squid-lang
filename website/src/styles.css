@@ -1317,6 +1317,16 @@
     }
   }
 
+  @media (pointer: coarse) and (max-width: 32rem) {
+    .game[data-road^="replay"] .pad {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .game[data-road^="replay"] .pad button:not([data-button="1"], [data-button="2"]) {
+      font-size: clamp(0.8rem, 3.5vw, 1rem);
+    }
+  }
+
   @media (pointer: coarse) and (min-width: 35rem) and (orientation: landscape) {
     /* The steering row and the sound / pause / full-screen row share
        six and a half rem. Use the same wide field as full screen. */

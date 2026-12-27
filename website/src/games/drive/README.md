@@ -888,7 +888,13 @@ tape use the same poses in the shadows, the mirrors and the main view.
 mesh](elements.ts). An uneven front impact turns the beams and their
 shadow cameras toward the compressed side. [light.frag](shaders/light.frag)
 uses the distance from a wet surface's reflection ray to each bulb to
-spread its reflection across rough gravel. Each brake lamp lights the
+spread its reflection across rough gravel. The two headlamps have
+separate directions and highlights, even when a panel has twisted.
+The wide beams and the bright centres overlap progressively with
+distance. Normalising each pair by its overlap on the lamp axes keeps
+the far field from doubling in brightness. The light tapers to zero
+before the shadow tile ends, including under the front bumper where
+the gravel is closest. Each brake lamp lights the
 road and nearby panels according to their orientation and its emission
 angle. The same lamp positions light airborne water and mist. Five
 depth samples across a lens control how much of its halo is visible

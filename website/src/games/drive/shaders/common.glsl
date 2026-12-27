@@ -178,6 +178,30 @@ vec3 film(vec3 c) {
   return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
 }
 
+// The trimmed ends of a halogen beam dim before the shadow camera
+// runs out of coverage. Work in the beam's own angular coordinates.
+// At a lens height of 0.65 m the lower skirt reaches full strength
+// about two metres ahead. Both slope and intensity vanish at the edge.
+float beam_skirt(vec2 angle) {
+  vec2 crop = smoothstep(vec2(0.66,0.49), vec2(0.994), abs(angle));
+  return (1.0-crop.x)*(1.0-crop.y);
+}
+
+// Keep both sources through the overlap. Normalise by the amount that
+// one lamp contributes on the other's axis. At long range each supplies
+// half the light. Near the nose the two patches stay distinct.
+vec2 beam_lobes(float across, float offset, float spread) {
+  vec2 d = (across - vec2(offset,-offset)) / spread;
+  return exp(-d*d);
+}
+float beam_blend(float offset, float spread) {
+  float separation = 2.0 * offset / spread;
+  return 1.0 / (1.0 + exp(-separation*separation));
+}
+vec2 paired_beams(float across, float offset, float spread) {
+  return beam_lobes(across,offset,spread)*beam_blend(offset,spread);
+}
+
 // Keep comparison filtering inside each car's part of depth layer
 // three. Tile extents match beamTile in view.ts, even with a 512 map.
 float beam_clear(sampler2DArrayShadow maps, vec3 point, int car) {
@@ -194,8 +218,8 @@ float beam_clear(sampler2DArrayShadow maps, vec3 point, int car) {
   vec2 st = (base + clamp(u.xy*size,vec2(0.51),size-0.51))/side;
   float bias = car==0 ? 0.00026 : 0.00044;
   float clear = texture(maps, vec4(st,3.0,u.z-bias));
-  if (car==0) return clear;
-  return mix(clear,1.0,smoothstep(56.0,73.0,distance(eye.xyz,cars[car].xyz)));
+  if (car>0) clear = mix(clear,1.0,smoothstep(56.0,73.0,distance(eye.xyz,cars[car].xyz)));
+  return clear * beam_skirt(q.xy / q.w);
 }
 
 // The last half-row of the headlamp map holds the two tripod views.
@@ -275,6 +299,11 @@ vec2 beam_space(int i, float side, float along) {
   vec2 at = vec2(side,along - 0.5*(mounts[i].x+mounts[i].y));
   return vec2(dot(at,vec2(aim.x,-aim.y)),dot(at,aim.yx));
 }
+// One headlight can sit further back on a bent panel. The offset
+// along the new cross-member follows both displaced lens centres.
+float lens_offset(int i) {
+  return length(vec2(lamps[i].x, 0.5*(mounts[i].x-mounts[i].y)));
+}
 float tail_reach(int i) {
   return 0.5*(mounts[i].z+mounts[i].w);
 }
@@ -295,11 +324,13 @@ vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
     vec2 beam = beam_space(i,side,along);
     float z = beam.y;
     if (z>0.0) {
-      vec2 extent = vec2((abs(beam.x)-lamps[i].x)/(0.52+z*0.32),(high-lamps[i].y+z*0.034)/(0.21+z*0.112));
-      float load = dot(extent,extent);
-      if (load < 6.0) {
-        float clear=beam_clear(maps,point-eye.xyz,i);
-        light += vec3(1.0,0.74,0.45)*exp(-load)*clear*12.0/(13.0+d2);
+      float y = (high-lamps[i].y+z*0.034)/(0.21+z*0.112);
+      float reach = lens_offset(i);
+      if (abs(y) < 2.5 && abs(beam.x) < reach + 2.5*(0.52+z*0.32)) {
+        float clear = beam_clear(maps,point-eye.xyz,i);
+        vec2 pair = paired_beams(beam.x,reach,0.52+z*0.32);
+        float power = (pair.x + pair.y)*exp(-y*y)*smoothstep(0.0,0.22,z);
+        light += vec3(1.0,0.74,0.45)*power*clear*12.0/(13.0+d2);
       }
     } else if (along < -tail_reach(i)+0.48) {
       float back = max(0.0,-along-tail_reach(i));

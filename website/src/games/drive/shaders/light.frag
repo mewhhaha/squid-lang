@@ -242,6 +242,16 @@ float tyre_light(int car, vec3 point, float side, float along) {
   return 1.0 - fade * (0.945*sole + 0.73*shoulder*(1.0-sole));
 }
 
+// Resolve the incident direction at each lamp separately. A corrugated
+// wet surface can return the left highlight even on the right of centre.
+vec3 head_radiance(vec3 bulb, vec3 n, vec3 v, vec3 base, float alpha) {
+  vec3 l = bulb * inversesqrt(max(0.0001,dot(bulb,bulb)));
+  vec3 h = l + v;
+  float nl = max(0.0,dot(n,l));
+  float nh = clamp(dot(n,h)*inversesqrt(max(0.0001,dot(h,h))),0.0,1.0);
+  float spec = min(0.65, beads(nh,alpha)*0.018);
+  return (0.12+nl)*base + nl*spec;
+}
 // Two dipped halogen beams, the warm kick off the tail lenses and
 // the penumbra underneath each car. p is relative to the camera.
 vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float contact) {
@@ -266,34 +276,34 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
     float z = beam.y;
     if (z > 0.0) {
       float y = height - lamps[i].y;
+      float skirt = beam_clear(shadows,p+n*0.025,i) * smoothstep(0.0,0.22,z);
+      if (skirt <= 0.0001) continue;
+      float reach = lens_offset(i);
       float spread = z * 0.38 + 0.48;
-      float extent = (abs(beam.x) - lamps[i].x) / spread;
       float cone = (1.0 - smoothstep(0.06, 0.18, (y + 0.01 * z) / (z + 0.9)))
-                 * smoothstep(-0.49, -0.17, y / (z + 1.2)) * exp(-extent * extent);
-      float lens = side < 0.0 ? -lamps[i].x : lamps[i].x;
-      vec2 reach = side < 0.0 ? mounts[i].yx : mounts[i].xy;
-      vec3 bulb = left * (lens - side) + axis * (reach.x-along) - up * y;
-      float forward = smoothstep(0.0,0.22,z);
-      float clear = beam_clear(shadows,p+n*0.025,i);
-      if (clear <= 0.001) continue;
-      forward *= clear;
+                 * smoothstep(-0.49, -0.17, y / (z + 1.2));
+      vec2 lobes = beam_lobes(beam.x,reach,spread);
+      vec3 centre = axis*(0.5*(mounts[i].x+mounts[i].y)-along) - left*side - up*y;
+      vec3 split = left*lamps[i].x + axis*(0.5*(mounts[i].x-mounts[i].y));
+      vec3 a = centre + split, b = centre - split;
       if (height < 0.36 && z < 22.0 && rough < 0.57 && ray.y > -0.02) {
-        vec3 other = bulb - left * (2.0 * lens) + axis * (reach.y-reach.x);
-        float spot = reflected_lamp(bulb,ray,n,rough,light_size[i].xy)
-                   + reflected_lamp(other,ray,n,rough,light_size[i].xy);
-        lit += vec3(1.0,0.74,0.43) * spot * (1.12 + 5.2 * cone) * forward;
+        vec2 spot = vec2(reflected_lamp(a,ray,n,rough,light_size[i].xy),
+                         reflected_lamp(b,ray,n,rough,light_size[i].xy));
+        float closeRange = (1.0-smoothstep(18.0,22.0,z)) * (1.0-smoothstep(0.25,0.36,height));
+        float glow = dot(spot,vec2(1.12)+5.2*cone*lobes) * closeRange * smoothstep(-0.02,0.02,ray.y);
+        lit += vec3(1.0,0.74,0.43) * (glow * skirt);
       }
-      cone *= forward;
-      if (cone < 0.002) continue;
-      float hot = exp(-12.0 * extent * extent - 110.0 * pow(abs((y + z * 0.042) / (z + 0.6)), 2.0));
-      float power = (67.0 + 165.0 * hot) / (12.0 + z*z);
+      cone *= skirt;
+      if (cone < 0.0001) continue;
+      vec2 wide = lobes*beam_blend(reach,spread);
+      float high = (y + z * 0.042) / (z + 0.6);
+      vec2 focus = paired_beams(beam.x,reach,spread * 0.27735);
+      vec2 power = (67.0*wide + 165.0*exp(-110.0*high*high)*focus) / (12.0+z*z);
       if (i != 0) cone *= 0.59 * (1.0 - smoothstep(20.0, 34.0, z));
-      vec3 l = normalize(bulb);
-      vec3 h = normalize(l+v);
-      float nl = max(0.0, dot(n,l));
-      float nh = clamp(dot(n,h),0.0,1.0);
-      float spec = min(0.65, beads(nh,max(0.22,rough * rough)) * 0.018);
-      lit += vec3(1.0,0.78,0.49) * power * cone * ((0.12 + nl) * base + nl * spec);
+      float alpha = max(0.22,rough * rough);
+      vec3 radiance = power.x * head_radiance(a,n,v,base,alpha)
+                 + power.y * head_radiance(b,n,v,base,alpha);
+      lit += vec3(1.0,0.78,0.49) * cone * radiance;
     } else if (along < -tail_reach(i) && height < 1.65 && d2 < 75.0) {
       // The near field resolves into two patches. A lamp emits much
       // less at grazing angles, even just behind the bumper. The
