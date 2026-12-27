@@ -310,6 +310,8 @@ const meshes = new Set([
   579,
   580,
   581,
+  582,
+  258,
   261,
   262,
   263,
@@ -898,6 +900,21 @@ for (let batch = 0; batch < 64; batch++) {
           assert([...kinds].every((kind) => kind < 8));
         }
         const name = words[i + 2];
+        if (name === 258 || (name >= 579 && name <= 582)) {
+          // A headlight illuminates the foil. Only the work lights
+          // and the two starting gantries have their own light source.
+          assert(kinds.has(40));
+          assert.equal(kinds.has(5), name === 258);
+          assert.equal(kinds.has(10), name === 258 || name === 582);
+          for (let j = 0; j < points.length; j += 8) {
+            const trait = words[i + 4 + j + 7];
+            if (((trait >>> 16) & 255) !== 40) continue;
+            assert(trait >>> 24 > 0);
+            const n = words[i + 4 + j + 3];
+            const unit = Math.hypot((n << 22) >> 22, (n << 12) >> 22, (n << 2) >> 22) / 511;
+            assert(Math.abs(1 - unit) < 0.002);
+          }
+        }
         if (name === 297) {
           // Each terminal shoot reads one of three photographed sprigs
           // from stem to tip. Bark and needles share the bake target.

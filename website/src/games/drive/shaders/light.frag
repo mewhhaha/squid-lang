@@ -252,9 +252,24 @@ vec3 head_radiance(vec3 bulb, vec3 n, vec3 v, vec3 base, float alpha) {
   float spec = min(0.65, beads(nh,alpha)*0.018);
   return (0.12+nl)*base + nl*spec;
 }
+// Roadside glass beads return more light towards the source than
+// towards an off-axis eye. Use the actual angle to each lamp. The
+// chord length is stable even when both directions are nearly equal.
+float return_gain(vec3 lamp, vec3 n, vec3 eyeRay) {
+  vec3 incoming = lamp*inversesqrt(max(dot(lamp,lamp),1.e-6));
+  float entry = max(dot(n,incoming),0.0);
+  vec3 delta = incoming-eyeRay;
+  float separation = dot(delta,delta);
+  // A small hot core inside a softer return. Finite lamp area
+  // broadens the core near a post. The normalised peak falls too.
+  float radius2 = 0.0064/max(dot(lamp,lamp),0.001);
+  float core = 1.0/(1.0 + 7600.0*(separation+radius2));
+  float skirt = 1.0/(1.0 + 480.0*(separation+radius2));
+  return entry*smoothstep(0.08,0.83,entry)*(107.0*core*core + 34.0*skirt*skirt);
+}
 // Two dipped halogen beams, the warm kick off the tail lenses and
 // the penumbra underneath each car. p is relative to the camera.
-vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float contact) {
+vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float foil, inout float contact) {
   vec3 lit = vec3(0.0);
   vec3 ray = reflect(-v,n);
   for (int i = 0; i < 6; i++) {
@@ -303,6 +318,13 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, inout float co
       float alpha = max(0.22,rough * rough);
       vec3 radiance = power.x * head_radiance(a,n,v,base,alpha)
                  + power.y * head_radiance(b,n,v,base,alpha);
+      if (foil > 0.0) {
+        vec2 gain = vec2(return_gain(a,n,v),return_gain(b,n,v));
+        // The return remains bright at distance. Ease it away
+        // before the headlight pass stops at seventy metres.
+        float reachFade = 1.0-smoothstep(2500.0,4900.0,d2);
+        radiance += base*(foil*reachFade*dot(power,gain));
+      }
       lit += vec3(1.0,0.78,0.49) * cone * radiance;
     } else if (along < -tail_reach(i) && height < 1.65 && d2 < 75.0) {
       // The near field resolves into two patches. A lamp emits much
@@ -449,7 +471,7 @@ void main() {
   } else {
     bool leaf = stuff > 1.5 && stuff < 2.5;
     bool lacquer = stuff > 2.5 && stuff < 3.5;
-    bool wet = stuff > 4.5;
+    bool wet = stuff > 4.5 && stuff < 5.5;
     float metal = stuff <= 1.01 ? stuff : 0.0;
     vec3 f0 = mix(vec3(0.04), tint, metal);
     if (wet) f0 = vec3(0.02);
@@ -505,7 +527,7 @@ void main() {
     }
     if (far < 100.0) {
       float contact = 1.0;
-      vec3 beams = rally_lights(p, n, v, base, rough, contact);
+      vec3 beams = rally_lights(p, n, v, base, rough, max(0.0,stuff-6.0), contact);
       if (work_target.w > 0.5) beams += service_light(p,n,v,base,f0,al,lacquer) * (1.0-smoothstep(52.0,71.0,distance(eye.xyz,work_target.xyz)));
       c = c * contact + beams * mix(0.6, 1.0, open);
     }

@@ -55,7 +55,7 @@ layout(location = 2) out vec2 out_drift;
 #endif
 
 struct Skin { vec3 tint; float open; vec3 n; float rough; float stuff; vec3 glow; };
-// stuff: 0 to 1 metal, 2 leaf, 3 lacquer over paint, 4 light, 5 water
+// stuff: 0 to 1 metal, 2 leaf, 3 lacquer over paint, 4 light, 5 water, 6+ foil
 
 float line(float x, float at_x, float half_wide) {
   float soft = max(fwidth(x), 1.0e-4);
@@ -1258,6 +1258,11 @@ void main() {
   else if (kind == 1u) ground(s, w, far);
   else if (kind == 2u) gravel(s, w, skin.x, skin.y, sqrt(colour.r) * 12.0 - 6.0, far);
   else if (kind == 6u) { s.tint = texture(signs, skin).rgb; s.tint *= s.tint; }
+  else if (kind == 40u) {
+    // Retroreflective sheeting shares the ordinary colour and normal
+    // buffers. Its return is evaluated only in the headlight pass.
+    s.stuff = 6.0 + extra;
+  }
   else if (kind == 7u) {
     vec2 a = texture(clouds, w.xz * 0.06 + eye.w * vec2(0.010, 0.006)).rg - texture(clouds, w.xz * 0.06 + eye.w * vec2(0.010, 0.006) + 0.013).rg;
     vec2 b = texture(clouds, w.zx * 0.017 - eye.w * vec2(0.004, 0.003)).ba - texture(clouds, w.zx * 0.017 - eye.w * vec2(0.004, 0.003) + 0.013).ba;

@@ -946,6 +946,15 @@ reflections, spray and falling raindrops all test this layer. In the
 lighter renderer only cars cast into an opponent's tile. Distant shadows
 fade between 56 and 73 metres.
 
+The chevrons, split boards and [roadside posts](land.sq) return
+headlight illumination towards its source. Each lamp contributes
+separately. A narrow bright lobe and a broader falloff approximate
+retroreflective sheeting. The return weakens as the camera moves
+away from the lamp axis and as the beam grazes the board. The
+delineators have two faces perpendicular to the road. They show red
+on the driver's right and ivory on the left in either direction.
+The start lights and work lamps have their own light sources.
+
 Two tripod lights share the last half-row. [trackside.sq](trackside.sq)
 supplies the centres of their reflector bars and the spot on the road
 between them. Their warm and cool beams illuminate the inspection area.

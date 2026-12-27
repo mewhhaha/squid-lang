@@ -117,7 +117,7 @@ pub func all (road: circuit.Circuit) -> (hills: land.Land): shape.Shape =>
   out := flood self road hills true
   out := flood self road hills false
   let backing = stuff 0x101213 0.61 0.18 shape.plain 0.75
-  let yellow = stuff 0xffb92d 0.35 0.0 shape.lamp 0.045
+  let yellow = stuff 0xffb92d 0.35 0.0 shape.reflector 0.78
   for i in 0..road.count / 5:
     let k = i * 5
     let bend = at road.bend k
@@ -150,9 +150,9 @@ pub func all (road: circuit.Circuit) -> (hills: land.Land): shape.Shape =>
 func marshal (out: own shape.Shape) -> (f: Frame) -> (side: F32) -> (bend: U32) -> (finish: Bool): shape.Shape =>
   let pole = stuff 0x9ca5a7 0.48 0.73 shape.plain 0.95
   let backing = stuff 0x1b1c21 0.33 0.25 shape.plain 0.65
-  let white = stuff 0xfff9df 0.33 0.0 shape.lamp 0.024
-  let amber = stuff 0xffaa15 0.34 0.0 shape.lamp 0.049
-  let red = stuff 0xed3518 0.32 0.0 shape.lamp 0.037
+  let white = stuff 0xfff9df 0.33 0.0 shape.reflector 0.64
+  let amber = stuff 0xffaa15 0.34 0.0 shape.reflector 0.86
+  let red = stuff 0xed3518 0.32 0.0 shape.reflector 0.85
   let front = (f.ahead * (-1.0) - f.left * (side * 0.20)).normalized
   let right = up.cross front
   let high = f.foot + up * 1.65
@@ -196,8 +196,8 @@ pub func markers (road: circuit.Circuit) -> (hills: land.Land) -> (id: U32): sha
 // diagonal bands identifies the beam even in the automotive mirrors.
 func split_post (out: own shape.Shape) -> (f: Frame) -> (side: F32) -> (number: U32): shape.Shape =>
   let shell = stuff 0x15191e 0.41 0.20 shape.plain 0.65
-  let enamel = stuff 0xf2eee3 0.38 0.0 shape.lamp 0.016
-  let amber = stuff 0xf89b11 0.40 0.0 shape.lamp 0.047
+  let enamel = stuff 0xf2eee3 0.38 0.0 shape.reflector 0.63
+  let amber = stuff 0xf89b11 0.40 0.0 shape.reflector 0.82
   let front = (f.ahead * (-1.0) - f.left * (side * 0.26)).normalized
   let right = up.cross front
   let middle = f.foot + up*1.95
@@ -230,8 +230,8 @@ func portal (out: own shape.Shape) -> (road: circuit.Circuit) -> (hills: land.La
   let centre = circuit.place road along 0.0 + up*4.68
   let iron = stuff 0x69757c 0.34 0.74 shape.plain 0.82
   let rubber = stuff 0x181917 0.65 0.0 shape.plain 0.8
-  let red = stuff 0xe8390f 0.32 0.0 shape.lamp 0.039
-  let light = stuff 0xfbf7de 0.47 0.0 shape.lamp 0.022
+  let red = stuff 0xe8390f 0.32 0.0 shape.reflector 0.81
+  let light = stuff 0xfbf7de 0.47 0.0 shape.reflector 0.62
   let black = stuff 0x151923 0.62 0.0 shape.plain 0.71
   let canvas = if finish then black else stuff 0x18181b 0.73 0.0 shape.plain 0.7
   for side in #[-1.0,1.0]:

@@ -1191,9 +1191,9 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     out := hud.message self state.notice state.radio state.manual state.assisted middle (126.0 * s) s
   let nudge = if state.camera == 1 and layout.compact then 48.0*s*fleet.seat car.chassis.id else 0.0
   if state.mode == $Lights or (state.trial.id == 0 and state.since < 0.92):
-    // From the driver's seat the overhead lamps are already visible.
+    // At North Pass the overhead lamps are visible in every driving view.
     // Keep an audible and numeric countdown without a duplicate row.
-    if downhill state and state.camera == 1:
+    if downhill state:
       if not state.overlay: return out
       return hud.countdown out (state.mode == $Racing) state.since (middle+nudge) (39.0*s) s
     return hud.lights out (start_bulbs state) (state.mode == $Racing) state.since (middle+nudge) s
