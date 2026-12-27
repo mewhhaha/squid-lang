@@ -2247,7 +2247,11 @@ def editor_session(docs, requests, root=None, *, server_options=()):
              "position": {"line": line, "character": col}, **options}, key)
     send("shutdown", {}, "end")
     send("exit", {})
-    out = subprocess.check_output([CLI, "lsp", *server_options], input=b"".join(frames), timeout=15)
+    server = subprocess.run([CLI, "lsp", *server_options], input=b"".join(frames),
+                            capture_output=True, check=True, timeout=15)
+    if b"goose runtime error" in server.stderr:
+        raise AssertionError(server.stderr.decode(errors="replace"))
+    out = server.stdout
     replies = {}
     while out:
         header, out = out.split(b"\r\n\r\n", 1)

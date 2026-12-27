@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import COMPILER
+from support import COMPILER, ROOT
 from scripts.integration.project_client import HEADER, encode_frame, read_frame
 
 OPEN = dict(kind="open", version=1, id=1, entry="/main.sq")
@@ -118,6 +118,31 @@ class Protocol(unittest.TestCase):
                         dict(ref, mediaType="a" * 257), dict(ref, mediaType="x\ry"),
                         dict(ref, mediaType="x\0")]:
             self.terminal("InvalidNativeAssets", frame(dict(OPEN, nativeAssets=dict(imports=[mapping]))))
+
+    def test_completion_on_a_pair_loop_preserves_the_editor_session(self):
+        # A type-annotation refactor asks for the first use of pairs. Its
+        # inferred iteration constraint can contain compiler-only binders.
+        data = b"""io test (n: U32): U32 =>
+  let pairs = #[(n, n)]
+  let total = 0u32
+  for (x, y) in pairs:
+    total := self + x + y
+  return total
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = Path(tmp) / "main.sq"
+            entry.write_bytes(data)
+            path = str(entry)
+            opening = dict(OPEN, entry=path, stdRoot=str(ROOT / "std"), prelude=str(ROOT / "std/prelude.sq"))
+            request = dict(BUILD, kind="complete", snapshot=2, filename=path,
+                           position=data.index(b"in pairs:") + len(b"in pairs"),
+                           sources=[dict(SOURCE, path=path, length=len(data))])
+            _, (result, _), (build, wasm), _ = self.exchange([
+                frame(opening), frame(request, data), frame(dict(BUILD, id=3)), close(4, 1)])
+        self.assertEqual((result["kind"], result["snapshot"], result["revision"]), ("complete", 2, 0))
+        self.assertIn("pairs", [item["insertText"] for item in result["items"]])
+        self.assertTrue(build["success"])
+        self.assertTrue(wasm.startswith(b"\0asm"))
 
     def test_completion_and_rejections_preserve_the_committed_program(self):
         with tempfile.TemporaryDirectory() as tmp:

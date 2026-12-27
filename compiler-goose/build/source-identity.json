@@ -23,7 +23,7 @@
     "schema": 1,
     "stdlib": null
   },
-  "digest": "e46d135250275d341355bd48eb0b2893991fae50fa30e1327c254591aec65194",
+  "digest": "681514ca761887ebd0bf3600c96fbc965748229abf568b740ad11fd96e3b6572",
   "goose": null,
   "qualification": "unverified source and build inputs",
   "resource_roots": [],
@@ -700,9 +700,9 @@
       "sha256": "f1b9ffdb0f69bcc4024c0e5d39b09eb87e18fbad2a5f50b269ff72ea9a08c432"
     },
     {
-      "bytes": 29874,
+      "bytes": 30163,
       "path": "src/reuse/hole_diagnostics.goose",
-      "sha256": "27bc644121f1452ebfb18af38f18f777b66e36d9451402c74813c6cda1ac4c7e"
+      "sha256": "8eb81e1a7be9bdb13453e14045f76dc56408f212784d67e7ef06909b2bcba6cf"
     },
     {
       "bytes": 17731,
