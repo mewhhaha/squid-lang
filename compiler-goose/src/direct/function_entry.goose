@@ -3592,7 +3592,8 @@ recursive fn emitTagPeelCall(
 // escaped past `owner_mark`, the function can safely reclaim its local scratch.
 // That goes for a container of containers too: a newer one can only be inside
 // after a store, and `rt.escape_min_slot` has seen that.
-recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&, out_len: i64&) -> bool, Error {
+// Arrays of plain elements go to `moves` instead: a release can move a newer one.
+recursive fn fnResultOwnerSlots(g: Generator&, f: Fn&, ty: Ty, words: u32, out: u32[8]&, out_len: i64&, moves: ArrayMoves&) -> bool, Error {
     let holds, error = g.holdsMemory(ty);
     if error != Error.none { return false, error; }
     if !holds { return true, Error.none; }
@@ -3602,7 +3603,18 @@ recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&,
     let n = g.types.node(ty);
     match n.tag {
         array, view, ref, link => {
-            if out_len >= 8 { return false, Error.none; }
+            if out_len + moves.len >= 8 { return false, Error.none; }
+            // A parameter is older, unless it got another value.
+            if n.tag == wasmty::Tag.array && g.s.words[words] >= f.parameter_words {
+                let nested, nerr = g.holdsMemory(n.a);
+                if nerr != Error.none { return false, nerr; }
+                if !nested {
+                    let step, serr = stride(g, f, n.a, 0);
+                    if serr != Error.none { return false, serr; }
+                    addMove(moves, g.s.words[words], g.s.words[words + 1], step);
+                    return true, Error.none;
+                }
+            }
             out[out_len] = g.s.words[words];
             out_len += 1;
             return true, Error.none;
@@ -3613,7 +3625,7 @@ recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&,
                 let item = g.types.tupleItems(ty)[index];
                 let layout, lerr = g.types.layout(item);
                 if lerr != Error.none { return false, lerr; }
-                let safe, serr = fnResultOwnerSlots(g, item, words + at, out, out_len);
+                let safe, serr = fnResultOwnerSlots(g, f, item, words + at, out, out_len, moves);
                 if serr != Error.none || !safe { return false, serr; }
                 at += layout.len as u32;
             }
@@ -3625,7 +3637,7 @@ recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&,
                 let field = g.types.recordField(ty, index).ty;
                 let layout, lerr = g.types.layout(field);
                 if lerr != Error.none { return false, lerr; }
-                let safe, serr = fnResultOwnerSlots(g, field, words + at, out, out_len);
+                let safe, serr = fnResultOwnerSlots(g, f, field, words + at, out, out_len, moves);
                 if serr != Error.none || !safe { return false, serr; }
                 at += layout.len as u32;
             }
@@ -3635,9 +3647,75 @@ recursive fn fnResultOwnerSlots(g: Generator&, ty: Ty, words: u32, out: u32[8]&,
             let cases, cerr = g.types.variants(ty);
             if cerr != Error.none || cases.len != 1 { return false, cerr; }
             let payload = g.types.variant_payloads[cases.payloads];
-            return fnResultOwnerSlots(g, payload, words, out, out_len);
+            return fnResultOwnerSlots(g, f, payload, words, out, out_len, moves);
         },
         _ => { return false, Error.none; },
+    }
+}
+
+// Follow the declared ownership boundary as well as the concrete flattened
+// layout. Shared wrappers around records are erased during type lowering.
+recursive fn seedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TId, value: Val, depth: i64 = 0) {
+    if depth > 12 || tid == 0 || value.len == 0 || storage::isShared(m.types, tid) { return; }
+    let n = m.types.node(tid);
+    if n.tag == types::Tag.usage || n.tag == types::Tag.forall {
+        seedWritableLeaves(g, f, m, n.a, value, depth + 1);
+        return;
+    }
+    let tag = tagOf(g, value.ty);
+    if isMutableOwnerTag(tag) {
+        if value.len == 2 && !g.types.arrayFrozen(value.ty) && (n.tag == types::Tag.array ||
+            (n.tag == types::Tag.nominal && coreTypeHoldsOwnedUnshared(g, m, tid, 0))) {
+            recordMutableScoped(g, f, value);
+        }
+        return;
+    }
+    let boxed, err = g.types.boxed(value.ty);
+    if err != Error.none || (boxed && value.len != 1) { return; }
+    if tag == wasmty::Tag.nominal && n.tag == types::Tag.nominal && g.hasUnit(n.a) {
+        let cases, cerr = g.types.variants(value.ty);
+        if cerr != Error.none || cases.len != 1 { return; }
+        if boxed {
+            let outlined, oerr = g.types.variantOutlined(value.ty, 0);
+            if oerr != Error.none || outlined { return; }
+        }
+        let owner .= g.units[n.a - 1];
+        let ordinal, oerr = g.types.nominalOrdinal(owner, types::NominalIdentity { n.a, n.b });
+        if oerr != Error.none || owner.nominal(ordinal).is_opaque { return; }
+        let ctors = owner.nominalConstructors(ordinal);
+        if ctors.len != 1 { return; }
+        let payload = g.types.variant_payloads[cases.payloads];
+        let layout, lerr = g.types.layout(payload);
+        if lerr != Error.none || layout.len != value.len { return; }
+        let inner = Val { payload, value.start, value.len };
+        seedWritableLeaves(g, f, owner, owner.constructor(ctors[0]).payload, inner, depth + 1);
+    } else if tag == wasmty::Tag.record && n.tag == types::Tag.record {
+        for i in 0..(n.b as i64) {
+            let field = m.types.recordField(n, i);
+            let name, ok = g.types.fieldNameOf(m, field.name, false);
+            if !ok { continue; }
+            let pos = g.types.findField(value.ty, name);
+            if pos < 0 { continue; }
+            if boxed {
+                if storage::isShared(m.types, field.ty) || m.types.node(field.ty).tag != types::Tag.array { continue; }
+                let off, oerr = g.types.recordFieldByteOffset(value.ty, pos);
+                if oerr == Error.none { recordWritableField(g, f, w(g, value, 0), off, g.types.recordField(value.ty, pos).ty); }
+                continue;
+            }
+            let part, perr = recordField(g, f, value, pos, 0);
+            if perr == Error.none { seedWritableLeaves(g, f, m, field.ty, part, depth + 1); }
+        }
+    } else if tag == wasmty::Tag.tuple && n.tag == types::Tag.product && n.b == g.types.node(value.ty).b {
+        for ty, i in m.types.list(types::List { n.a, n.b }) {
+            if boxed {
+                if storage::isShared(m.types, ty) || m.types.node(ty).tag != types::Tag.array { continue; }
+                let off, oerr = g.types.tupleItemByteOffset(value.ty, i);
+                if oerr == Error.none { recordWritableField(g, f, w(g, value, 0), off, g.types.tupleItems(value.ty)[i]); }
+                continue;
+            }
+            let part, perr = tupleItem(g, f, value, i, 0);
+            if perr == Error.none { seedWritableLeaves(g, f, m, ty, part, depth + 1); }
+        }
     }
 }
 
@@ -3757,11 +3835,16 @@ fn ownBoxedParamSafe(g: Generator&, f: const Fn&, m: const Module&, obligations:
     return directSubfieldsOwnSafe(g, f, param_ty, false, 0);
 }
 
+// From how many opened owners on a function gives them back around a new array of its result.
+let frame_compaction_owners: u32 = 8;
+
 // Gives back what a function opened, unless something older or one of the `kept` owners of its result is part of it.
+// Newer arrays of the result, which are in `moves`, stay if there is enough else to give back.
 // Most calls open nothing, so that this is tested first.
-fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped: u32, kept: const u32[:]) {
+fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped: u32, kept: const u32[:], moves: ArrayMoves&) {
     let rt = g.runtime_();
-    if kept.len != 0 {
+    let has_owners = kept.len != 0 || moves.len != 0;
+    if has_owners {
         gget(g, rt.owner_top);
         lget(g, owner_mark);
         op(g, OP_i32_ne);
@@ -3780,225 +3863,391 @@ fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped
         op(g, OP_i32_and);
     }
     let _ = open(g, f, OP_if_);
+    if moves.len != 0 {
+        for index in 0..moves.len {
+            openedSince(g, owner_mark, moves.items[index].slot);
+            if index != 0 { op(g, OP_i32_or); }
+        }
+        let _ = open(g, f, OP_if_);
+        gget(g, rt.owner_top);
+        lget(g, owner_mark);
+        op(g, OP_i32_sub);
+        i32Const(g, frame_compaction_owners);
+        op(g, OP_i32_ge_u);
+        let _ = open(g, f, OP_if_);
+        for index in 0..moves.len {
+            let base = local32(g, f);
+            let length = local32(g, f);
+            let cap = local32(g, f);
+            moves.items[index].base = base;
+            moves.items[index].length = length;
+            moves.items[index].cap = cap;
+            if moves.len > 1 {
+                let before = local32(g, f);
+                moves.items[index].twin = before;
+                lget(g, moves.items[index].slot);
+                lset(g, before);
+            }
+            lget(g, moves.items[index].slot);
+            lget(g, owner_mark);
+            i32Const(g, moves.items[index].step);
+            callf(g, rt.take_array);
+            lset(g, cap);
+            lset(g, length);
+            lset(g, base);
+        }
+        releaseTo(g, owner_mark, stack_mark);
+        for index in 0..moves.len {
+            let moved = moves.items[index];
+            lget(g, moved.cap);
+            let _ = open(g, f, OP_if_);
+            lget(g, moved.base);
+            lget(g, moved.length);
+            lget(g, moved.cap);
+            callf(g, rt.open);
+            lset(g, moved.generation);
+            lset(g, moved.slot);
+            close(g, f);
+        }
+        // The same array can be in the result more than once. Only the first one has been taken out.
+        for index in 1..moves.len {
+            for earlier in 0..index {
+                lget(g, moves.items[index].twin);
+                lget(g, moves.items[earlier].twin);
+                op(g, OP_i32_eq);
+                let _ = open(g, f, OP_if_);
+                lget(g, moves.items[earlier].slot);
+                lset(g, moves.items[index].slot);
+                lget(g, moves.items[earlier].generation);
+                lset(g, moves.items[index].generation);
+                close(g, f);
+            }
+        }
+        close(g, f);
+        op(g, OP_else_);
+    }
     releaseTo(g, owner_mark, stack_mark);
+    if moves.len != 0 { close(g, f); }
     close(g, f);
-    if kept.len != 0 { close(g, f); }
+    if has_owners { close(g, f); }
 }
 
-// Bounded AST scan to detect non-exported array/view parameters that are
-// element-accessed across multiple branches, inside a loop, or passed to
-// multiple inlined helper calls, so their handle/view checks hoist once to entry.
-fn inlineCalleeTarget(g: Generator&, m: const Module&, head: u32) -> bool {
-    var cur = head;
-    for _ in 0..8 {
-        if cur == 0 { return false; }
-        let cn = m.node(cur);
-        if cn.tag == core::Tag.apply { cur = cn.a; continue; }
-        if cn.tag == core::Tag.reference {
-            let r = m.reference(cur);
-            let u = if r.unit == 0 { m.unit } else { r.unit };
-            let target = BindingRef { u, r.binding };
-            return g.hasUnit(u) && canInlineTarget(g, target, 0);
+// Resolve only actual projections, never the unused siblings of a record.
+// Val slices use the original parameter words. No boxes are opened here.
+struct ParamScan {
+    bindings: u32[96] = [0; 96],
+    values: Val[96] = [Val {}; 96],
+    count: i64 = 0,
+    base: i64 = 0,
+    leaves: Val[64] = [Val {}; 64],
+    first_branch: u32[64] = [0; 64],
+    repeated: bool[64] = [false; 64],
+    used: i64 = 0,
+    budget: i64 = 4096,
+}
+fn addParamAlias(scan: ParamScan&, binding: u32, value: Val) {
+    if binding == 0 || value.len < 2 || scan.count >= 96 { return; }
+    scan.bindings[scan.count] = binding;
+    scan.values[scan.count] = value;
+    scan.count += 1;
+}
+fn flatParamPayload(g: Generator&, value: Val) -> Val {
+    if value.len < 2 { return neverVal(); }
+    let boxed, err = g.types.boxed(value.ty);
+    if err != Error.none || boxed { return neverVal(); }
+    if tagOf(g, value.ty) != wasmty::Tag.nominal { return value; }
+    let cases, cerr = g.types.variants(value.ty);
+    if cerr != Error.none || cases.len != 1 { return neverVal(); }
+    let ty = g.types.variant_payloads[cases.payloads];
+    let layout, lerr = g.types.layout(ty);
+    if lerr != Error.none || layout.len != value.len { return neverVal(); }
+    return Val { ty, value.start, value.len };
+}
+recursive fn paramValue(g: Generator&, f: const Fn&, m: const Module&, scan: const ParamScan&, id: u32, depth: i64 = 0) -> Val {
+    if id == 0 || depth > 12 { return neverVal(); }
+    let n = m.node(id);
+    if n.tag == core::Tag.reference {
+        let binding = localRef(m, id);
+        for i in scan.base..scan.count {
+            if scan.bindings[i] == binding { return scan.values[i]; }
         }
-        return false;
+    } else if n.tag == core::Tag.project {
+        let parent = paramValue(g, f, m, scan, n.a, depth + 1);
+        let rec = flatParamPayload(g, parent);
+        if rec.len == 0 { return neverVal(); }
+        if tagOf(g, rec.ty) == wasmty::Tag.record {
+            let name, ok = projectionFieldId(g, m, n.b);
+            if !ok { return neverVal(); }
+            let pos = g.types.findField(rec.ty, name);
+            if pos < 0 { return neverVal(); }
+            let field, err = recordField(g, f, rec, pos, 0);
+            if err == Error.none { return field; }
+        } else if tagOf(g, rec.ty) == wasmty::Tag.tuple {
+            let vs = m.projectionVariants(n.b);
+            if vs.len != 1 || vs[0].field >= g.types.tupleItems(rec.ty).len { return neverVal(); }
+            let part, err = tupleItem(g, f, rec, vs[0].field, 0);
+            if err == Error.none { return part; }
+        }
+    }
+    return neverVal();
+}
+recursive fn paramPattern(g: Generator&, f: const Fn&, m: const Module&, scan: ParamScan&, pattern: u32, value: Val, depth: i64 = 0) {
+    if pattern == 0 || value.len < 2 || depth > 12 { return; }
+    let pat = m.pattern(pattern);
+    if pat.tag == core::PatternTag.bind { addParamAlias(scan, pat.a, value); return; }
+    let inner = flatParamPayload(g, value);
+    if inner.len == 0 { return; }
+    if pat.tag == core::PatternTag.constructor && tagOf(g, value.ty) == wasmty::Tag.nominal {
+        paramPattern(g, f, m, scan, pat.b, inner, depth + 1);
+    } else if pat.tag == core::PatternTag.product && tagOf(g, inner.ty) == wasmty::Tag.tuple {
+        let children = m.patternChildren(pattern);
+        if children.len != g.types.tupleItems(inner.ty).len { return; }
+        for child, i in children {
+            let part, err = tupleItem(g, f, inner, i, 0);
+            if err == Error.none { paramPattern(g, f, m, scan, child, part, depth + 1); }
+        }
+    } else if pat.tag == core::PatternTag.record_payload && tagOf(g, inner.ty) == wasmty::Tag.record && pat.b != 0 {
+        let rec = m.types.node(storage::unwrapShared(m.types, pat.ty));
+        if rec.tag != types::Tag.record { return; }
+        if rec.b > 1 && (m.pattern(pat.b).tag != core::PatternTag.product || m.patternChildren(pat.b).len != rec.b) { return; }
+        for i in 0..(rec.b as i64) {
+            let name, ok = g.types.fieldNameOf(m, m.types.recordField(rec, i).name, false);
+            if !ok { continue; }
+            let pos = g.types.findField(inner.ty, name);
+            if pos < 0 { continue; }
+            let field, err = recordField(g, f, inner, pos, 0);
+            let child = if rec.b == 1 { pat.b } else { m.patternChildren(pat.b)[i] };
+            if err == Error.none { paramPattern(g, f, m, scan, child, field, depth + 1); }
+        }
+    }
+}
+fn countParamUse(g: const Generator&, scan: ParamScan&, value: Val, branch: u32, looped: bool) {
+    if value.len < 2 || (branch == 0 && !looped) { return; }
+    let tag = tagOf(g, value.ty);
+    if tag != wasmty::Tag.array && tag != wasmty::Tag.view { return; }
+    var i: i64 = 0;
+    while i < scan.used && scan.leaves[i].start != value.start { i += 1; }
+    if i == 64 { return; }
+    if i == scan.used { scan.leaves[i] = value; scan.used += 1; }
+    // A single syntactic read may be skipped even inside a loop.
+    if scan.first_branch[i] != 0 && (looped || scan.first_branch[i] != branch) { scan.repeated[i] = true; }
+    scan.first_branch[i] = branch;
+}
+// A push source is a curried function of a step and a seed. Only follow
+// its captured reads if the consumer actually drives it in this body.
+recursive fn drivesParam(m: const Module&, id: u32, binding: u32, depth: u32 = 0) -> bool {
+    if id == 0 || binding == 0 || depth >= 8 { return false; }
+    let n = m.node(id);
+    match n.tag {
+        suite, block_, use_batch => {
+            var driver = binding;
+            for child in m.children(id) {
+                let stmt = m.node(child);
+                // Lowering a stream parameter binds a forwarding closure.
+                // Its construction alone does not read the source.
+                if stmt.tag == core::Tag.bind && stmt.c == 0 && capturedDriver(m, stmt.b, driver) != 0 {
+                    driver = stmt.a;
+                } else if drivesParam(m, child, driver, depth + 1) { return true; }
+            }
+        },
+        bind, pattern_bind => { return drivesParam(m, n.b, binding, depth + 1); },
+        return_, project => { return drivesParam(m, n.a, binding, depth + 1); },
+        call => {
+            let ci = m.call(id);
+            return (ci.target.unit == 0 || ci.target.unit == m.unit) && ci.target.binding == binding && ci.arguments.len == 2;
+        },
+        apply => {
+            let driven, driver, _, _ = matchCurriedApply2(m, id);
+            return driven && driver == binding;
+        },
+        _ => {},
     }
     return false;
 }
-recursive fn scanParamContainerUses(
-    g: Generator&,
-    m: const Module&,
-    id: u32,
-    param_bindings: const u32[:],
-    in_branch: bool,
-    in_loop: bool,
-    branched_uses: u16[32]&,
-    loop_uses: u16[32]&,
-    call_uses: u16[32]&,
-    budget: i64&,
-) {
-    if id == 0 || (id as i64) >= m.nodes.len || budget <= 0 { return; }
-    budget -= 1;
+// Follow reads through inline helpers, including methods on a projected
+// leaf. Merely passing an argument does not imply a lookup in this caller.
+recursive fn scanInlineParamUses(g: Generator&, f: const Fn&, m: const Module&, target: BindingRef,
+    args: const u32[:], s: ParamScan&, branch: u32, looped: bool, depth: u32, consumed: bool) {
+    if depth >= 6 || s.budget <= 0 || target.binding == 0 || !g.hasUnit(target.unit) { return; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.exported { return; }
+    let params = tm.bodyParameters(body);
+    if params.len != args.len { return; }
+    var root = body.root;
+    var stream = false;
+    if !canInlineTarget(g, target, depth) {
+        // A producer factory handed directly to an inline helper's
+        // consumer is inlined via returnedClosureRoot, not inlineSmall's
+        // ordinary budget. Do not follow a closure merely being returned.
+        if depth == 0 || !consumed || isColdBindingTarget(g, target) { return; }
+        let result, _ = closureFactoryResult(tm, forwardingRoot(tm, root));
+        if result == 0 { return; }
+        let _, _, producer = binaryStreamBody(tm, result);
+        if producer == 0 { return; }
+        root = producer;
+        stream = true;
+    }
+    let mark = s.count;
+    for arg, i in args {
+        let end = s.count;
+        s.count = mark;
+        let value = paramValue(g, f, m, s, arg);
+        s.count = end;
+        addParamAlias(s, params[i].binding, value);
+    }
+    if s.count == mark { return; }
+    g.recordInlined(target.unit, target.binding);
+    let saved = s.base;
+    s.base = mark;
+    // Each inline expansion has its own control scope, even when two
+    // calls visit the same callee nodes in the same straight-line block.
+    let scope = if branch == 0 { s.budget as u32 } else { branch };
+    scanParamContainerUses(g, f, tm, root, s, scope, looped, depth + 1, false, stream);
+    s.base = saved;
+    s.count = mark;
+}
+recursive fn scanParamContainerUses(g: Generator&, f: const Fn&, m: const Module&, id: u32, s: ParamScan&, branch: u32, looped: bool,
+    depth: u32 = 0, consumed: bool = false, stream: bool = false) {
+    fn visit(child: u32, scope: u32, in_loop: bool, arg: bool = false) {
+        scanParamContainerUses(g, f, m, child, s, scope, in_loop, depth, arg, stream);
+    }
+    if id == 0 || s.budget <= 0 { return; }
+    s.budget -= 1;
     let n = m.node(id);
     match n.tag {
-        closure => { return; },
-        if_stmt, if_value, comptime_if => {
-            scanParamContainerUses(g, m, n.a, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            scanParamContainerUses(g, m, n.b, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
-            scanParamContainerUses(g, m, n.c, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
-            return;
-        },
-        logical => {
-            scanParamContainerUses(g, m, n.a, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            scanParamContainerUses(g, m, n.b, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
-            return;
+        if_stmt, if_value, comptime_if, logical => {
+            visit(n.a, branch, looped);
+            visit(n.b, s.budget as u32, looped);
+            if n.tag != core::Tag.logical { visit(n.c, s.budget as u32, looped); }
         },
         match_ => {
-            for inp in m.matchInputs(id) {
-                scanParamContainerUses(g, m, inp, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            }
+            for inp in m.matchInputs(id) { visit(inp, branch, looped); }
             for arm in m.matchArms(id) {
-                scanParamContainerUses(g, m, arm.guard_, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
-                scanParamContainerUses(g, m, arm.body, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
+                let rows = m.armRows(arm);
+                if rows.len == 1 && m.rowPatterns(rows[0]).len == m.matchInputs(id).len {
+                    for pat, i in m.rowPatterns(rows[0]) {
+                        let value = paramValue(g, f, m, s, m.matchInputs(id)[i]);
+                        paramPattern(g, f, m, s, pat, value);
+                    }
+                }
+                let scope = s.budget as u32;
+                visit(arm.guard_, scope, looped);
+                visit(arm.body, scope, looped);
             }
-            return;
         },
         loop_ => {
-            let linfo = m.loopInfo(id);
-            scanParamContainerUses(g, m, linfo.first, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            scanParamContainerUses(g, m, linfo.end, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            scanParamContainerUses(g, m, linfo.body, param_bindings, true, true, branched_uses, loop_uses, call_uses, budget);
-            return;
+            let info = m.loopInfo(id);
+            visit(info.first, branch, looped);
+            visit(info.end, branch, looped);
+            visit(info.body, info.body, true);
         },
-        comptime_for => {
-            scanParamContainerUses(g, m, n.b, param_bindings, true, true, branched_uses, loop_uses, call_uses, budget);
-            return;
-        },
-        storage => {
-            let children = m.children(id);
-            let sop, serr = ops::opFromCode(n.c);
-            if serr == err::Error.none && children.len != 0 &&
-                (sop == ops::Op.read || sop == ops::Op.index || sop == ops::Op.index_value || sop == ops::Op.view || sop == ops::Op.suffix_view) {
-                let rb = localRef(m, children[0]);
-                if rb != 0 && (in_branch || in_loop) {
-                    for pi in 0..param_bindings.len {
-                        if pi >= 32 { break; }
-                        if param_bindings[pi] == rb {
-                            branched_uses[pi] += 1;
-                            if in_loop { loop_uses[pi] += 1; }
-                            break;
-                        }
-                    }
-                }
+        comptime_for => { visit(n.b, n.b, true); },
+        storage, array_op => {
+            let ch = m.children(id);
+            if ch.len == 0 { return; }
+            let value = paramValue(g, f, m, s, ch[0]);
+            let array = value.len >= 2 && tagOf(g, value.ty) == wasmty::Tag.array;
+            // Taking a subview or reading a view length does not touch
+            // the backing owner. Array length does require validation.
+            var read = false;
+            if n.tag == core::Tag.storage {
+                let op, e = ops::opFromCode(n.c);
+                read = e == err::Error.none && (op == ops::Op.read || op == ops::Op.index || op == ops::Op.index_value ||
+                    (array && (op == ops::Op.length || op == ops::Op.view || op == ops::Op.suffix_view)));
+            } else {
+                let op = m.arrayOperation(id);
+                read = op == collections::Op.get || isDirectArraySimdLoadOp(op) || (array && op == collections::Op.length);
             }
-            for ch in children {
-                scanParamContainerUses(g, m, ch, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            }
-            return;
-        },
-        array_op => {
-            let children = m.children(id);
-            let aop = m.arrayOperation(id);
-            if children.len != 0 && aop != collections::Op.length {
-                let rb = localRef(m, children[0]);
-                if rb != 0 && (in_branch || in_loop) {
-                    for pi in 0..param_bindings.len {
-                        if pi >= 32 { break; }
-                        if param_bindings[pi] == rb {
-                            branched_uses[pi] += 1;
-                            if in_loop { loop_uses[pi] += 1; }
-                            break;
-                        }
-                    }
-                }
-            }
-            for ch in children {
-                scanParamContainerUses(g, m, ch, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            }
-            return;
+            if read { countParamUse(g, s, value, branch, looped); }
+            for child in ch { visit(child, branch, looped); }
         },
         update => {
-            let uinfo = m.updateInfo(id);
-            let sels = m.updateSelectors(id);
-            var has_idx = false;
-            for step in sels {
+            let info = m.updateInfo(id);
+            var value = paramValue(g, f, m, s, info.root);
+            for step in m.updateSelectors(id) {
                 if step.kind == core::UpdateKind.index {
-                    has_idx = true;
-                    scanParamContainerUses(g, m, step.index, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+                    countParamUse(g, s, value, branch, looped);
+                    visit(step.index, branch, looped);
+                    value = neverVal();
+                } else if value.len != 0 {
+                    let rec = flatParamPayload(g, value);
+                    value = neverVal();
+                    if rec.len == 0 || tagOf(g, rec.ty) != wasmty::Tag.record || step.kind == core::UpdateKind.comptime_field { continue; }
+                    let name, ok = projectionFieldId(g, m, step.projection);
+                    if !ok { continue; }
+                    let pos = g.types.findField(rec.ty, name);
+                    if pos < 0 { continue; }
+                    let part, e = recordField(g, f, rec, pos, 0);
+                    if e == Error.none { value = part; }
                 }
             }
-            if has_idx && (in_branch || in_loop) {
-                let rb = localRef(m, uinfo.root);
-                if rb != 0 {
-                    for pi in 0..param_bindings.len {
-                        if pi >= 32 { break; }
-                        if param_bindings[pi] == rb {
-                            branched_uses[pi] += 1;
-                            if in_loop { loop_uses[pi] += 1; }
-                            break;
-                        }
-                    }
-                }
-            }
-            scanParamContainerUses(g, m, uinfo.root, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            scanParamContainerUses(g, m, uinfo.value, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            return;
+            visit(info.root, branch, looped);
+            visit(info.value, branch, looped);
         },
         bind, pattern_bind => {
-            scanParamContainerUses(g, m, n.b, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            visit(n.b, branch, looped);
+            let value = paramValue(g, f, m, s, n.b);
             if n.tag == core::Tag.pattern_bind {
-                scanParamContainerUses(g, m, n.c, param_bindings, true, in_loop, branched_uses, loop_uses, call_uses, budget);
-            }
-            return;
+                paramPattern(g, f, m, s, n.a, value);
+                visit(n.c, s.budget as u32, looped);
+            } else if n.c < 2 { addParamAlias(s, n.a, value); }
         },
-        return_, project => {
-            scanParamContainerUses(g, m, n.a, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            return;
-        },
-        construct => {
-            scanParamContainerUses(g, m, n.b, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            return;
-        },
+        return_, project => { visit(n.a, branch, looped); },
+        construct => { visit(n.b, branch, looped); },
         scalar, associated => {
-            scanParamContainerUses(g, m, n.a, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            scanParamContainerUses(g, m, n.b, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            return;
+            visit(n.a, branch, looped);
+            visit(n.b, branch, looped);
         },
-        apply => {
-            let rb = localRef(m, n.b);
-            if rb != 0 && inlineCalleeTarget(g, m, n.a) {
-                for pi in 0..param_bindings.len {
-                    if pi >= 32 { break; }
-                    if param_bindings[pi] == rb {
-                        call_uses[pi] += 1;
-                        if in_loop { loop_uses[pi] += 1; }
-                        break;
+        call, apply => {
+            var args: u32[8] = [0; 8];
+            var count: i64 = 0;
+            let callee, named = unwrapSparkCallTarget(g, m, id, args, count);
+            if named && callee.binding != 0 && g.hasUnit(callee.unit) {
+                let tm .= g.units[callee.unit - 1];
+                let body .= tm.body(callee.binding);
+                if depth != 0 && body && body.is_function && !body.exported &&
+                    tm.binding(callee.binding).capability_parameters.inline_hint == squid_parse_ast::compiler_hint_inline &&
+                    tm.bodyParameters(body).len == count {
+                    g.recordInlined(callee.unit, callee.binding);
+                    let params = tm.bodyParameters(body);
+                    for child, i in args[..count] {
+                        visit(child, branch, looped, drivesParam(tm, body.root, params[i].binding));
                     }
+                } else {
+                    for child in args[..count] { visit(child, branch, looped); }
                 }
+                scanInlineParamUses(g, f, m, callee, args[..count], s, branch, looped, depth, consumed);
+                return;
             }
-            scanParamContainerUses(g, m, n.a, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            scanParamContainerUses(g, m, n.b, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-            return;
-        },
-        call => {
-            let ci = m.call(id);
-            let cu = if ci.target.unit == 0 { m.unit } else { ci.target.unit };
-            let inlined = ci.target.binding != 0 && g.hasUnit(cu) && canInlineTarget(g, BindingRef { cu, ci.target.binding }, 0);
-            for arg in ci.arguments {
-                if inlined {
-                    let rb = localRef(m, arg);
-                    if rb != 0 {
-                        for pi in 0..param_bindings.len {
-                            if pi >= 32 { break; }
-                            if param_bindings[pi] == rb {
-                                call_uses[pi] += 1;
-                                if in_loop { loop_uses[pi] += 1; }
-                                break;
-                            }
-                        }
-                    }
-                }
-                scanParamContainerUses(g, m, arg, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            if n.tag == core::Tag.call {
+                for arg in m.call(id).arguments { visit(arg, branch, looped); }
+                return;
             }
-            return;
-        },
-        contract_method => {
-            for ch in m.children(id) {
-                scanParamContainerUses(g, m, ch, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
+            // Iterating a push source inside a producer lowers the loop
+            // body to a curried step callback supplied to the driver.
+            if stream && m.node(n.a).tag == core::Tag.apply {
+                let _, _, callback = binaryStreamBody(m, m.node(n.a).b);
+                if callback != 0 { visit(callback, branch, true); }
             }
-            return;
-        },
-        suite, block_, use_batch, product, record, array, break_ => {
-            if n.tag == core::Tag.break_ {
-                for ch in m.breakValues(id) {
-                    scanParamContainerUses(g, m, ch, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-                }
-            } else {
-                for ch in m.children(id) {
-                    scanParamContainerUses(g, m, ch, param_bindings, in_branch, in_loop, branched_uses, loop_uses, call_uses, budget);
-                }
+            visit(n.a, branch, looped);
+            visit(n.b, branch, looped);
+            let project = m.node(n.a);
+            if project.tag != core::Tag.project { return; }
+            let value = paramValue(g, f, m, s, project.a);
+            if value.len < 2 { return; }
+            let tag = tagOf(g, value.ty);
+            if tag != wasmty::Tag.array && tag != wasmty::Tag.view { return; }
+            let target, ok, _ = g.dispatchTargetForReceiver(m, m.typeOf(project.a), value.ty,
+                m.projection(project.b).field, types::Operator.none);
+            if ok {
+                scanInlineParamUses(g, f, m, target, [project.a, n.b], s, branch, looped, depth, false);
             }
-            return;
         },
+        contract_method, suite, block_, use_batch, product, record, array => {
+            for ch in m.children(id) { visit(ch, branch, looped); }
+        },
+        break_ => { for ch in m.breakValues(id) { visit(ch, branch, looped); } },
         _ => {},
     }
 }
@@ -4014,36 +4263,40 @@ fn precheckContainerParams(
     spec_modes: const u8[8]&,
 ) {
     if root == 0 || body_parameters.len == 0 { return; }
-    var p_bindings: u32[32] = [0; 32];
-    var p_ok: bool[32] = [false; 32];
-    var n_params: i64 = body_parameters.len;
-    if n_params > 32 { n_params = 32; }
-    var has_cand = false;
-    for at in 0..n_params {
+    var scan = ParamScan {};
+    for param, at in body_parameters {
+        if scan.count == scan.bindings.len { break; }
         if has_spec_modes && at < 8 && spec_modes[at] != 0 { continue; }
-        let pval = g.s.vals[inputs.start + at];
-        let ptag = tagOf(g, pval.ty);
-        if ptag == wasmty::Tag.array || (ptag == wasmty::Tag.view && viewMemKind(g, f, pval) == 0) {
-            p_bindings[at] = body_parameters[at].binding;
-            p_ok[at] = true;
-            has_cand = true;
+        let value = g.s.vals[inputs.start + at];
+        let tag = tagOf(g, value.ty);
+        if tag == wasmty::Tag.array || tag == wasmty::Tag.view || tag == wasmty::Tag.record ||
+            tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal {
+            addParamAlias(scan, param.binding, value);
         }
     }
-    if !has_cand { return; }
-    var branched_uses: u16[32] = [0; 32];
-    var loop_uses: u16[32] = [0; 32];
-    var call_uses: u16[32] = [0; 32];
-    var budget: i64 = 512;
-    scanParamContainerUses(g, m, root, p_bindings[..n_params], false, false, branched_uses, loop_uses, call_uses, budget);
-    for at in 0..n_params {
-        if !p_ok[at] || (branched_uses[at] < 2 && loop_uses[at] == 0 && call_uses[at] < 2) { continue; }
-        let pval = g.s.vals[inputs.start + at];
-        let ptag = tagOf(g, pval.ty);
-        if ptag == wasmty::Tag.array {
-            if findDirectArrayBySlot(f, w(g, pval, 0)) < 0 {
+    if scan.count == 0 { return; }
+    scanParamContainerUses(g, f, m, root, scan, 0, false);
+    for at in 0..scan.used {
+        if !scan.repeated[at] { continue; }
+        let pval = scan.leaves[at];
+        if findDirectArrayBySlot(f, w(g, pval, 0)) >= 0 || f.checked_grows_len >= max_owner_facts { continue; }
+        if tagOf(g, pval.ty) == wasmty::Tag.array {
+            // An owning parameter may resize between reads. Never hoist
+            // its base or length, even when the writable table is full
+            // or the parameter is outside the 32-bit capability mask.
+            var owning = knownMutable(g, f, pval);
+            for param, i in body_parameters {
+                if owning { break; }
+                let root_val = g.s.vals[inputs.start + i];
+                if pval.start >= root_val.start && pval.start + pval.len <= root_val.start + root_val.len &&
+                    (i >= 32 || isUniqueOwned(g, f, param.binding)) { owning = true; }
+            }
+            if owning {
+                let _ = ensureCheckedGrow(g, f, pval);
+            } else if f.checked_arrays_len < 64 {
                 let _, _ = ensureCheckedArray(g, f, pval);
             }
-        } else if ptag == wasmty::Tag.view {
+        } else if viewMemKind(g, f, pval) == 0 && f.checked_views_len < max_checked_views && f.proven_views_len < 64 {
             let vslot = w(g, pval, 0);
             let vgen = w(g, pval, 1);
             let vstart = w(g, pval, 2);
@@ -4053,16 +4306,7 @@ fn precheckContainerParams(
             if eerr != Error.none { continue; }
             let step, serr = stride(g, f, elem_ty, 0);
             if serr != Error.none { continue; }
-            // An empty view need not have a live owner; guard the entry check by `vlen != 0`.
-            let view_base = constLocal(g, f, 0);
-            lget(g, vlen);
-            let filled = open(g, f, OP_if_);
-            let arr_base, arr_len = ensureCheckedArray(g, f, pval);
-            ensureViewExtent(g, f, vslot, vgen, vstart, vlen, arr_len, 0);
-            lget(g, emitOffsetAddress(g, f, arr_base, vstart, step));
-            lset(g, view_base);
-            close(g, f);
-            recordCheckedView(f, vslot, vgen, vstart, vlen, view_base);
+            let _ = precheckGuestView(g, f, pval, step, 0, !f.exported && !mayFork(g, f));
         }
     }
 }
@@ -4186,7 +4430,8 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             intmap::put(g.s.map_pool, f.unique_owned, parameter.binding, 1);
             let param_core_ty = m.binding(parameter.binding).ty;
             if !body.exported && !storage::isShared(m.types, param_core_ty) {
-                recordMutable(g, f, pval);
+                if isMutableOwnerTag(tagOf(g, pval.ty)) { recordMutable(g, f, pval); }
+                else { seedWritableLeaves(g, f, m, param_core_ty, pval); }
             }
             if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
                 intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
@@ -4350,6 +4595,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     var release = false;
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
+    var moves = ArrayMoves {};
     if f.allocations != f.handed_on && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() {
         let res_ty = g.s.instances[id].result;
         if spec.drop_param != 0xff && spec.drop_ret_pos == -1 {
@@ -4365,7 +4611,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             if !holds {
                 release = true;
             } else if result.ty != wasmty::never && result.ty == res_ty {
-                let safe, serr = fnResultOwnerSlots(g, res_ty, result.start, res_slots, res_slots_len);
+                let safe, serr = fnResultOwnerSlots(g, f, res_ty, result.start, res_slots, res_slots_len, moves);
                 if serr != Error.none {
                     reloc::rewind(sites_mark);
                     s.code.resize(code_mark); s.locals.resize(locals_mark); s.v128_shadows.resize(shadows_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
@@ -4380,6 +4626,12 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
                             if res_slots[si] != dslot { res_slots[out_sl] = res_slots[si]; out_sl += 1; }
                         }
                         res_slots_len = out_sl;
+                        var kept_moves: i64 = 0;
+                        for index in 0..moves.len {
+                            let moved = moves.items[index];
+                            if moved.slot != dslot { moves.items[kept_moves] = moved; kept_moves += 1; }
+                        }
+                        moves.len = kept_moves;
                     }
                     release = true;
                 }
@@ -4391,7 +4643,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
         let fn_esc = local32(g, f);
         gget(g, rt.escape_min_slot);
         lset(g, fn_esc);
-        releaseFrame(g, f, owner_mark, stack_mark, fn_esc, res_slots[..res_slots_len]);
+        releaseFrame(g, f, owner_mark, stack_mark, fn_esc, res_slots[..res_slots_len], moves);
         emitMergeEscapeMin(g, f, fn_esc, saved_esc);
     }
     if result.ty == wasmty::never { op(g, OP_unreachable_); }
@@ -4682,7 +4934,8 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                 intmap::put(g.s.map_pool, f.unique_owned, parameter.binding, 1);
                 let param_core_ty = m.binding(parameter.binding).ty;
                 if !body.exported && !storage::isShared(m.types, param_core_ty) {
-                    recordMutable(g, f, pval);
+                    if isMutableOwnerTag(tagOf(g, pval.ty)) { recordMutable(g, f, pval); }
+                    else { seedWritableLeaves(g, f, m, param_core_ty, pval); }
                 }
                 if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
                     intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
@@ -4872,6 +5125,12 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                 }
             }
             f.scratch_body = scratchBody(m, root);
+            if key.kind == emit::InstanceKind.named && !closure && !g.s.instances[id].inferring && threaded.unit == 0 &&
+                !has_tco_loop && !f.direct_returns && !f.allocates && !wasm::singleShotEnabled() {
+                f.lead = Lead { is_on: true, at: g.s.code.len, saved_esc: saved_esc };
+                f.direct_returns = true;
+                leadInto(f, m, root);
+            }
             let made, error = stmt(g, f, root);
             if error != Error.none { return error; }
             value = made;
@@ -4942,6 +5201,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     var release = false;
     var res_slots: u32[8] = [0; 8];
     var res_slots_len: i64 = 0;
+    var moves = ArrayMoves {};
     if f.allocations != f.handed_on && !f.emitted_return_call && f.memory_stores == 0 && !wasm::singleShotEnabled() {
         let res_ty = g.s.instances[id].result;
         let holds, error = g.holdsMemory(res_ty);
@@ -4949,19 +5209,26 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         if !holds {
             release = true;
         } else if result.ty != wasmty::never && result.ty == res_ty {
-            let safe, serr = fnResultOwnerSlots(g, res_ty, result.start, res_slots, res_slots_len);
+            let safe, serr = fnResultOwnerSlots(g, f, res_ty, result.start, res_slots, res_slots_len, moves);
             if serr != Error.none { return serr; }
             if safe { release = true; }
-            else { res_slots_len = 0; }
+            else { res_slots_len = 0; moves.len = 0; }
         }
     }
+    finishLead(g, f, release);
     if release {
         let rt = g.runtime_();
         let fn_esc = local32(g, f);
         gget(g, rt.escape_min_slot);
         lset(g, fn_esc);
-        releaseFrame(g, f, owner_mark, stack_mark, fn_esc, res_slots[..res_slots_len]);
+        releaseFrame(g, f, owner_mark, stack_mark, fn_esc, res_slots[..res_slots_len], moves);
         emitMergeEscapeMin(g, f, fn_esc, saved_esc);
+        if f.lead.is_on {
+            var marks: u8[>..<] = [];
+            recordMarks(g, marks, owner_mark, stack_mark, saved_esc);
+            insertLoopPrefix(g, f, f.lead.at, marks[..]);
+            release = false;
+        }
     }
     if result.ty == wasmty::never { op(g, OP_unreachable_); } else { push(g, result); }
     if threaded.unit != 0 {
@@ -5746,6 +6013,20 @@ fn compactLocals(g: Generator&, f: const Fn&, release: bool, owner: u32, stack: 
     return true;
 }
 
+// What a body that releases its storage at the end does before it opens any.
+fn recordMarks(g: Generator&, out: u8[>..<]&, owner_mark: u32, stack_mark: u32, saved_esc: u32) {
+    markInto(g, out, owner_mark, stack_mark);
+    let esc_global = g.runtime_().escape_min_slot;
+    out.push(OP_global_get);
+    wasm::uleb(out, esc_global);
+    out.push(OP_local_set);
+    wasm::uleb(out, saved_esc);
+    out.push(OP_i32_const);
+    wasm::sleb(out, -1);
+    out.push(OP_global_set);
+    wasm::uleb(out, esc_global);
+}
+
 // Encodes the body: local declarations (in runs of one type), the marks a
 // releasing body records on entry, then code.
 fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_mark: u32, stack_mark: u32, saved_esc: u32) {
@@ -5775,17 +6056,8 @@ fn finishWith(g: Generator&, function: u32, f: const Fn&, release: bool, owner_m
         at = end;
     }
     if release {
-        markInto(g, finish_body_scratch, if compact { local_ids[owner_mark] } else { owner_mark },
-            if compact { local_ids[stack_mark] } else { stack_mark });
-        let esc_global = g.runtime_().escape_min_slot;
-        finish_body_scratch.push(OP_global_get);
-        wasm::uleb(finish_body_scratch, esc_global);
-        finish_body_scratch.push(OP_local_set);
-        wasm::uleb(finish_body_scratch, if compact { local_ids[saved_esc] } else { saved_esc });
-        finish_body_scratch.push(OP_i32_const);
-        wasm::sleb(finish_body_scratch, -1);
-        finish_body_scratch.push(OP_global_set);
-        wasm::uleb(finish_body_scratch, esc_global);
+        recordMarks(g, finish_body_scratch, if compact { local_ids[owner_mark] } else { owner_mark },
+            if compact { local_ids[stack_mark] } else { stack_mark }, if compact { local_ids[saved_esc] } else { saved_esc });
     }
     if g.s.parallel_readonly {
         let header_len = finish_body_scratch.len - mark;
@@ -6201,6 +6473,7 @@ fn poolInits(g: Generator&, m: const Module&, pools: const u32[:]) -> u32, Error
     releaseEntry(g);
     op(g, OP_end);
     finish(g, function, f);
+    g.module.functions[function - g.module.imports.len].prepares = true;
     return function, Error.none;
 }
 
@@ -6211,6 +6484,8 @@ fn startFunction(g: Generator&, m: const Module&, inits: const u32[:]) -> u32 {
     for init_function in inits { callf(g, init_function); }
     op(g, OP_end);
     finish(g, function, f);
+    // The function that makes the array constants can end up in this one.
+    g.module.functions[function - g.module.imports.len].prepares = true;
     return function;
 }
 

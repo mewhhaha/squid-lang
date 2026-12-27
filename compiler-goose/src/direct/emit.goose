@@ -120,6 +120,9 @@ struct Slot {
     view_mem: u8 = 0xff,
     view_mems: u8[8] = [0xff; 8],
     in_place: bool = false,
+    writable_words: u64 = 0,
+    validated_words: u64 = 0,
+    word_limits: u32 = 0xffffffff,
 }
 
 // named: a function or constant binding; lambda: a closure node of the
@@ -2238,6 +2241,7 @@ fn nameFunction(g: Generator&, function: u32, key: InstanceKey) {
     if key.kind == InstanceKind.named && ast::isNoInlineHint(m.binding(key.id).capability_parameters.inline_hint) {
         g.module.functions[function - g.module.imports.len].separate = true;
     }
+    if key.kind == InstanceKind.pool { g.module.functions[function - g.module.imports.len].is_constant = true; }
     let mark = name_scratch.len;
     name_scratch.append(kindName(key.kind));
     name_scratch.push('.');
@@ -3739,6 +3743,9 @@ fn addParallelPartial(g: Generator&, key: InstanceKey, parameters: Tys, result: 
     return pushProvisionalInstance(g, key, Env {}, parameters, result, true, captures, false, site_unit, ev_idx);
 }
 
+// Whether values of a type with this tag are owners of an array.
+fn isOwnerTag(tag: wasmty::Tag) -> bool { return tag == wasmty::Tag.array || tag == wasmty::Tag.packed || tag == wasmty::Tag.seq; }
+
 fn addParallelPool(g: Generator&, key: InstanceKey, ty: Ty, site_unit: u32) -> u32 {
     let ev_idx = par_job_ev_count;
     par_job_ev_count += 1;
@@ -5202,7 +5209,7 @@ fn replayParallelEvents(
                 g.s.pool_words.push(second);
                 g.s.pool_words.push(third);
                 g.s.instances[created].pool_offset = at;
-                g.s.pool_order.push(created);
+                if isOwnerTag(g.types.node(g.types.carrier(ty)).tag) { g.s.pool_order.push(created); }
                 real_id = created;
             }
             ev_vals.push(g.s.instances[real_id].function);

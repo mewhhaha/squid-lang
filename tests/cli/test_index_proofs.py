@@ -1893,6 +1893,957 @@ io run (v: U32): U32 =>
         self.assertIn("index_dynamic=0 ", self.compile(source))
         self.assertEqual(cli("run", self.module, "run", "1"), "47")
 
+    def test_wave7_validated_full_view_lanes(self):
+        source = """func fits (xs: &[U32]) -> (base: U32) -> (width: U32): Bool =>
+  if not (xs.has_slice base width): return false
+  return true
 
+func lanes (xs: own #[U32]) -> (base: U32): U32 =>
+  if not (fits (&xs[..]) base 9): return 0
+  let sum = 0u32
+  for i in 0..3:
+    sum := self + xs[base + i * 3 + 2]
+  return sum
 
+io run (x: U32): U32 => lanes #[1,2,3,4,5,6,7,8,9] x
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "0"), "18")
+        self.assertEqual(cli("run", self.module, "run", "4294967295"), "0")
+        for old, new in [
+            ("i * 3 + 2", "i * 3 + 3"),
+            ("i * 3 + 2", "i * 3 + 0xffffffff"),
+            ("return false", "return true"),
+            ("xs.has_slice base width", "base + width <= xs.length"),
+            ("let sum", "xs := self.truncate base\n  let sum"),
+            ("let sum", "base := base + 1\n  let sum"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
 
+    def test_wave7_checked_view_after_reserve(self):
+        source = """func space (xs: own #[U32]) -> (n: U32): #[U32] =>
+  return @storage.reserve xs n
+
+func decode (buf: #[U32]) -> (start: U32) -> (n: U32): U32 =>
+  let stop = start + n * 15
+  if stop < start or stop > buf.length: return 0
+  let rows = &buf[start..stop]
+  let out: #[U32] = #[]
+  out := space self n
+  let total = 0u32
+  for i in 0..n:
+    total := self + rows[i * 15 + 14]
+  return total + out.length
+
+io run (x: U32): U32 => decode #[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] 1 x
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1"), "15")
+        self.compile(source.replace("space self n", "@storage.reserve self n"))
+        for old, new in [
+            ("@storage.reserve xs n", "@storage.reserve xs 0"),
+            ("out := space self n", "if start != 0: out := space self n"),
+            ("n * 15", "n * 14"),
+            ("i * 15 + 14", "i * 15 + 15"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+        unchanged = source.replace("let out: #[U32] = #[]", "let out = Array.create start 0u32")
+        self.compile(unchanged.replace("total + out.length", "total + out[start]"),
+                     rejection="index_proof_required")
+        self.compile(source.replace("* 15", "* 17"), rejection="index_proof_required")
+        late = source.replace("  out := space self n\n", "").replace(
+            "  return total", "  out := space self n\n  return total")
+        self.compile(late, rejection="index_proof_required")
+
+    def test_wave7_nonzero_modular_endpoint(self):
+        source = """func endpoint (xs: #[U32]) -> (i: U32): U32 =>
+  if xs.length == 0 or i + 1 != xs.length: return 0
+  return xs[i]
+
+io run (x: U32): U32 => endpoint (if x == 1 then #[11,22] else #[]) x
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1"), "22")
+        self.assertEqual(cli("run", self.module, "run", "4294967295"), "0")
+        unsafe = source.replace("xs.length == 0 or ", "")
+        self.compile(unsafe, rejection="index_proof_required")
+        self.compile(unsafe, runtime=True)
+        cli("run", self.module, "run", "4294967295", status=3)
+        self.compile(source.replace("i + 1", "i + 2"), rejection="index_proof_required")
+
+    def test_wave7_joined_lengths_and_tuple_carries(self):
+        source = """func edit (skip: Bool) -> (xs: own #[U32]): (U32, #[U32]) =>
+  if skip or xs.length < 4: return (0, xs)
+  for i in 0..4:
+    xs[i] := i
+  return (1, xs)
+
+func carry (xs: own #[U32]) -> (n: U32): U32 =>
+  let ready = xs.length == 4
+  if not ready:
+    xs := Array.create 4 0u32
+  for i in 0..n:
+    if i == 2: continue
+    let (_, next) = edit (i == 1) xs
+    xs := next
+  return xs[3]
+
+io run (x: U32): U32 => carry (if x == 0 then #[4,5,6,7] else #[]) x
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "3"), "3")
+        self.assertEqual(cli("run", self.module, "run", "0"), "7")
+        for old, new in [
+            ("return (0, xs)", "return (0, #[])"),
+            ("Array.create 4", "Array.create 3"),
+            ("xs := next", "xs := next.truncate 2"),
+            ("if i == 2: continue", "if i == 2:\n      xs := #[]\n      continue"),
+            ("return xs[3]", "use popped <- @storage.pop xs\n  return xs[3] + popped"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave7_branch_length_intervals(self):
+        source = """io run (n: U32): U32 =>
+  let xs: #[U32] = #[]
+  if n == 0:
+    xs := Array.create 3 2u32
+  else:
+    xs := Array.create 5 4u32
+  return xs[2]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "0"), "2")
+        self.compile(source.replace("xs[2]", "xs[3]"), rejection="index_proof_required")
+        case = """io run (n: U32): U32 =>
+  let xs = case n of
+    0 => #[1u32, 2]
+    _ => #[3u32, 4, 5]
+  return xs[1]
+"""
+        self.compile(case)
+        self.compile(case.replace("xs[1]", "xs[2]"), rejection="index_proof_required")
+
+    def test_wave7_subrange_product_and_wide_call(self):
+        args = " -> ".join(f"(a{i}: U32)" for i in range(14))
+        source = f"""func change {args} -> (out: own #[U32]): #[U32] =>
+  if out.length > 0: out[0] := a0
+  return out
+
+func subrange (used: U32) -> (stop: U32) -> (width: U32): U32 =>
+  if used > 0x05000000 or width < 23 or width > 32 or stop > used: return 0
+  let rows = Array.create (used * width) 7u32
+  rows := change 1 2 3 4 5 6 7 8 9 10 11 12 13 14 self
+  let sum = 0u32
+  for at in 0..stop:
+    sum := self + rows[at * width + 22]
+  return sum
+
+io run (x: U32): U32 => subrange 3 2 x
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "24"), "14")
+        for old, new in [
+            ("used > 0x05000000 or ", ""),
+            (" or stop > used", ""),
+            ("width < 23", "width < 22"),
+            ("return out", "return out.truncate 0"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave7_rejoined_sequence_length(self):
+        source = """func rotate (xs: ~[U32]) -> (at: U32): ~[U32] =>
+  let (left, right) = @storage.split xs at
+  return @storage.concat right left
+
+io run (n: U32): U32 =>
+  if n < 2: return 0
+  let xs = Seq.ramp 0 1 n
+  let ys = rotate xs 1
+  return ys[n - 1]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "4"), "0")
+        self.compile(source.replace("@storage.concat right left", "right"),
+                     rejection="index_proof_required")
+        self.compile(source.replace("@storage.concat right left", "@storage.concat left left"),
+                     rejection="index_proof_required")
+
+    def test_wave7_scaled_cursor_backedges(self):
+        source = """io run (n: U32): #[U32] =>
+  if n > 0x7fffffff: return #[]
+  let xs = Array.create (n * 2) 0u32
+  let used = 0u32
+  for r in 0..n:
+    if r == 1: continue
+    if r != 3:
+      xs[used] := r
+      xs[used + 1] := 12
+      used := self + 2
+  return xs
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "3"), "#[0, 12, 2, 12, 0, 0]")
+        for old, new in [
+            ("0x7fffffff", "0x80000000"),
+            ("used + 1", "used + 2"),
+            ("self + 2", "self + 3"),
+            ("if r == 1: continue", "if r == 1:\n      used := self + 4\n      continue"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave7_filtered_ids_and_append_count(self):
+        source = """func positions (xs: #[U32]): #[U32] =>
+  let ids: #[U32] = #[]
+  for i in 0..xs.length:
+    if xs[i] > 0:
+      ids := self.push i
+  return ids
+
+io run (xs: #[U32]): U32 =>
+  let ids = positions xs
+  let sum = 0u32
+  for i in ids:
+    sum := self + xs[i]
+  return sum
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "#[0,3,0,5]"), "8")
+        self.compile(source.replace("self.push i", "self.push (i + 1)"), rejection="index_proof_required")
+        self.compile(source.replace("  return sum", "  if xs.length == 0: return 0\n  return ids[0]"),
+                     rejection="index_proof_required")
+        append = """io run (n: U32): U32 =>
+  let xs: #[U32] = #[]
+  for i in 0..n:
+    let k = i + 1
+    xs := self.push k
+  let sum = 0u32
+  for i in 0..n:
+    sum := self + xs[i]
+  return sum
+"""
+        self.compile(append)
+        self.assertEqual(cli("run", self.module, "run", "3"), "6")
+        for skip in ["if i == 1: break", "if i == 1: continue", "xs := self.truncate 0"]:
+            self.compile(append.replace("let k", skip + "\n    let k"), rejection="index_proof_required")
+
+    def test_wave7_unsigned_midpoint_and_divided_rows(self):
+        source = """func midpoint (xs: #[U32]) -> (lo: U32) -> (hi: U32): U32 =>
+  if hi > xs.length or lo >= hi: return 0
+  return xs[(lo + hi) / 2]
+
+io run (x: U32): U32 => midpoint #[3,5,7,9] 1 x
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "4"), "7")
+        self.compile(source.replace("lo >= hi", "lo > hi"), rejection="index_proof_required")
+        rows = """func divided (xs: #[U32]) -> (width: U32): U32 =>
+  let count = xs.length / width
+  let total = 0u32
+  for i in 0..count:
+    total := self + xs[i * width]
+  return total
+
+io run (x: U32): U32 => divided #[1,2,3,4] x
+"""
+        self.compile(rows)
+        self.assertEqual(cli("run", self.module, "run", "2"), "4")
+        cli("run", self.module, "run", "0", status=3)
+        lane = rows.replace("i * width", "i * width + 1")
+        self.compile(lane, rejection="index_proof_required")
+        self.compile(lane.replace("  let count", "  if width < 2: return 0\n  let count"))
+
+    def test_wave7_ordered_tail_checks(self):
+        source = """io run (n: U32): #[U32] =>
+  let xs = Array.create (n + 4) 0u32
+  xs[n + 1] := 1
+  xs[n + 2] := 2
+  xs[n + 3] := 3
+  return xs
+"""
+        self.compile(source, rejection="index_proof_required")
+        self.assertIn("index_dynamic=1 ", self.compile(source, runtime=True))
+        self.assertEqual(cli("run", self.module, "run", "0"), "#[0, 1, 2, 3]")
+        cli("run", self.module, "run", "4294967292", status=3)
+        unsafe = source.replace("xs[n + 3]", "xs[n + 4]")
+        self.assertIn("index_dynamic=2 ", self.compile(unsafe, runtime=True))
+        cli("run", self.module, "run", "0", status=3)
+        repeated = """func repeated (xs: own #[U32]) -> (i: U32): U32 =>
+  let first = xs[i]
+  return first + xs[i]
+
+io run (x: U32): U32 => repeated #[4] x
+"""
+        self.assertIn("index_dynamic=1 ", self.compile(repeated, runtime=True))
+        self.assertEqual(cli("run", self.module, "run", "0"), "8")
+        for change in ["use value <- @storage.pop xs", "i := i + 1"]:
+            changed = repeated.replace("return first", change + "\n  return first")
+            self.compile(changed, runtime=True)
+            cli("run", self.module, "run", "0", status=3)
+
+    def test_generic_generator_resolves_count_on_the_actual_receiver(self):
+        source = """func collect transform -> values => return
+  @array.generate values.length (func index => return use transform (values.at index))
+
+io run (xs: #[U32]): U32 =>
+  let ys = collect (func x => x + 1) xs
+  let total = 0u32
+  for i in 0..(@array.length xs):
+    total := self + ys[i]
+  return total
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "#[2,3,4]"), "12")
+        self.compile(source.replace("values.length", "(values.length / 2)"),
+                     rejection="index_proof_required")
+
+        # A differently named forwarder works. A method returning zero
+        # cannot establish the bound, even with the usual spelling.
+        prelude = self.work / "prelude.sq"
+        original = PRELUDE.read_text()
+        prelude.write_text(original + "\npub func Array.extent (values: #[a]): U32 => @array.length values\n")
+        self.compile(source.replace("values.length", "values.extent"), prelude=prelude)
+        prelude.write_text(original.replace("Array.length (values: #[a]): U32 => @array.length values",
+                                            "Array.length (values: #[a]): U32 => 0u32"))
+        self.compile(source, prelude=prelude, rejection="index_proof_required")
+
+    def test_wave7_projected_and_generated_lengths(self):
+        source = """type Pair is data = $Pair { left: #[U32], right: #[U32] }
+func size (pair: Pair): U32 => pair.left.length
+func twice (i: U32): U32 => i * 2
+
+func sum_rows (pair: own Pair) -> (n: U32): U32 =>
+  let total = 0u32
+  for i in 0..(size pair):
+    total := self + pair.left[i]
+  if pair.left.length != n: return 0
+  let $Pair { left, right: _ } = pair
+  let other = @array.generate n twice
+  for i in 0..n:
+    total := self + left[i] + other[i]
+  return total
+
+io run (n: U32): U32 => sum_rows ($Pair { left: #[2u32, 3], right: #[] }) n
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "2"), "12")
+        for old, new in [
+            ("=> pair.left.length", "=> pair.right.length"),
+            ("if pair.left.length", "if pair.right.length"),
+            ("@array.generate n", "@array.generate (n / 2)"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave7_positive_mask_and_minimum(self):
+        source = """func masked (n: U32) -> (x: U32): U32 =>
+  if n == 0: return 0
+  let count = min n 19
+  let xs = Array.create count 7u32
+  let mask = count - 1
+  return xs[0] + xs[x & mask]
+
+io run (x: U32): U32 => masked x 0xffffffff
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "13"), "14")
+        self.compile(source.replace("  if n == 0: return 0\n", ""), rejection="index_proof_required")
+        self.compile(source.replace("count - 1", "count"), rejection="index_proof_required")
+
+    def test_wave7_element_writes_and_early_returns(self):
+        source = """func order (n: U32): #[U32] =>
+  let ids = @array.generate n (func (i: U32) => i)
+  if n == 0: return ids
+  for i in 0..n:
+    if i == 1: continue
+    ids[i] := i
+  return ids
+
+io run (xs: #[U32]): U32 =>
+  let ids = order xs.length
+  let total = 0u32
+  for id in ids:
+    total := self + xs[id]
+  return total
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "#[11,22,33]"), "66")
+        for old, new in [
+            ("ids[i] := i", "ids[i] := n"),
+            ("if n == 0: return ids", "if n == 0: return #[n]"),
+            ("if i == 1: continue", "if i == 1:\n      ids[i] := n\n      continue"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave8_vision_nested_tuple_carries(self):
+        (self.work / "sizes.sq").write_text(
+            "pub const rays: U32 = 1024\npub const rows: U32 = 3\npub const size: U32 = rays * rows\n"
+        )
+        source = """import * as t from "./sizes"
+func edit (n: U32) -> (xs: own #[U32]): (U32, U32, #[U32]) =>
+  if xs.length < t.size: return (0, 0, xs)
+  xs[0] := 1
+  if n > 1:
+    for j in 0..t.rays:
+      xs[j] := 3
+    xs[3] := 1
+  else:
+    xs[3] := 1
+  return (0, 0, xs)
+
+func update (n: U32) -> (field: own #[U32]): U32 =>
+  let initialized = field.length == t.size
+  if not initialized:
+    field := Array.create t.size 0u32
+  let m = t.rays * 2
+  let refresh = not initialized or n > 0
+  if refresh:
+    for r in 0..m:
+      field[r] := 7
+  for i in 0..n:
+    if i == 2: continue
+    if n > 0:
+      if i < 10:
+        let (_, _, next) = edit n field
+        field := next
+    if refresh:
+      for j in 0..n:
+        let r = j % t.rays
+        let hit = field[t.rays + r]
+        if hit > 0: field[r] := hit
+        if hit > 1: field[t.rays + r] := 1
+WRITES
+  return field[m + 31]
+
+io run (x: U32): U32 => update x #[]
+"""
+        stores = "\n".join(f"  field[m + {i}] := 2" for i in range(32))
+        source = source.replace("WRITES", stores)
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "3"), "2")
+        for old, new in [
+            ("return (0, 0, xs)", "return (0, 0, #[])"),
+            ("field := next", "field := next.truncate 0"),
+            ("if i == 2: continue", "if i == 2:\n      field := #[]\n      continue"),
+            ("if not initialized:", "field := self.truncate 0\n  if not initialized:"),
+            ("field[m + 31]", "field[m + n]"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave8_boolean_guard_versions(self):
+        source = """func pick (xs: own #[U32]) -> (i: U32): U32 =>
+  let inside = i < xs.length
+  let skip = not inside or i == 7
+  if skip: return 0
+  return xs[i]
+
+io run (n: U32): U32 => pick #[11,22] n
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1"), "22")
+        for change in ["i := i + 1", "xs := self.truncate 0", "use last <- @storage.pop xs"]:
+            with self.subTest(change=change):
+                self.compile(source.replace("  if skip:", f"  {change}\n  if skip:"),
+                             rejection="index_proof_required")
+
+    def test_wave8_module_constant_arithmetic(self):
+        (self.work / "sizes.sq").write_text("""pub const base: U32 = 1024
+pub const rows: U32 = ((base << 2) - base) / (base >> 10)
+pub const wrapped: U32 = (0xffffffff + 3) * 2
+""")
+        source = """import * as t from "./sizes"
+io run (n: U32): U32 =>
+  let xs = Array.create t.rows n
+  let ys = Array.create t.wrapped n
+  return xs[t.base * 2 + 31] + ys[3]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "10")
+        for old, new in [("ys[3]", "ys[n]"), ("+ 31", "+ n")]:
+            self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave8_decode_aliased_slice_prefix(self):
+        source = """func decode (buf: #[U32]) -> (f: U32) -> (w: U32) -> (a: U32) -> (p: U32) -> (n: U32): U32 =>
+  let header: U32 = if n == 1 then 8 else 12
+  let stop = header + f * 4 + w * 4 + a * 4 + p * 12 + n * 15
+  if stop > buf.length: return 0
+  let floor_start = header
+  let wall_start = floor_start + f * 4
+  let arch_start = wall_start + w * 4
+  let prop_start = arch_start + a * 4
+  let start = prop_start + p * 12
+  if stop < start: return 0
+  let rows = &buf[start..stop]
+  let out: #[U32] = #[]
+  out := self.reserve n
+  for i in 0..n:
+    let at = i * 15
+    out := self.push (rows[at] + rows[at + 14])
+  return out.length
+
+io run (x: U32): U32 => decode (Array.create 23 0u32) 0 0 0 0 x
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1"), "1")
+        for old, new in [
+            ("floor_start = header", "floor_start = header + 1"),
+            ("floor_start + f", "floor_start + w"),
+            ("* 15", "* 16"),
+            ("out := self.reserve n", "out := self.reserve p"),
+            ("out := self.reserve n", "if f > 0: out := self.reserve n"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave8_contact_rows_branch_forwarders(self):
+        params = " -> ".join(f"(a{i}: U32)" for i in range(14)) + " -> (out: own #[U32])"
+        args = " ".join(f"a{i}" for i in range(14))
+        inputs = " ".join(map(str, range(1, 15)))
+        rows = f"""func compact {params}: #[U32] =>
+  if out.length < 23: return @panic "short"
+  out[22] := a0
+  return out
+
+func wide {params}: #[U32] =>
+  out := compact {args} self
+  for i in 0..out.length:
+    out[i] := 2
+  return out
+
+func subrange (used: U32) -> (stop: U32) -> (width: U32): U32 =>
+  if used > 0x05000000 or width < 23 or width > 32: return 0
+  let rows = Array.create (used * width) 7u32
+  let sum = 0u32
+  for p in 0..2:
+    if p == 0: continue
+    if stop > used: return @panic "bad span"
+    for at in 0..stop:
+      let ro = at * width
+      if width == 23:
+        rows := compact {inputs} self
+      else:
+        rows := wide {inputs} self
+      sum := self + rows[ro + 17] + rows[ro + 22]
+  return sum
+
+io run (x: U32): U32 => subrange 3 2 x
+"""
+        self.compile(rows)
+        self.assertEqual(cli("run", self.module, "run", "23"), "22")
+        self.assertEqual(cli("run", self.module, "run", "24"), "8")
+        opaque = """func unknown (f: U32 -> #[U32]) -> (xs: own #[U32]): #[U32] =>
+  return f xs.length
+
+"""
+        self.compile(opaque + rows.replace("return out\n\nfunc subrange",
+                                           "return unknown (func (x: U32) => #[]) out\n\nfunc subrange"),
+                     rejection="index_proof_required")
+        for old, new in [
+            ('return @panic "short"', "return #[]"),
+            ("return out\n\nfunc subrange", "return out.truncate 0\n\nfunc subrange"),
+            ("if stop > used:", "if stop > 100:"),
+            ("width < 23", "width < 22"),
+            ("used > 0x05000000 or ", ""),
+        ]:
+            with self.subTest(change=new):
+                self.compile(rows.replace(old, new), rejection="index_proof_required")
+
+    def test_wave8_indirect_ordering_and_pairs(self):
+        ordering = """func positions (n: U32): #[U32] =>
+  let ids = Array.create n 0u32
+  for i in 0..n:
+    ids[i] := i
+  return ids
+
+func scatter (choose: U32 -> Bool) -> (keys: &[U32]): #[U32] =>
+  let n = keys.length
+  let ids = positions n
+  for i in 0..n:
+    if choose i: ids[i] := i
+  if n <= 1: return ids
+  let other = Array.create n 0u32
+  for pass in 0..4:
+    if pass == 2: continue
+    for i in 0..n:
+      let id = ids[i]
+      other[i] := id
+    let tmp = ids
+    ids := other
+    other := tmp
+  return ids
+
+func permute (keys: &[U32]): #[U32] =>
+  let n = keys.length
+  for i in 1..n:
+    if keys[i - 1] > keys[i]:
+      return scatter (func (x: U32) => x > 0) keys
+  return positions n
+
+func indirect (key: U32 -> U32) -> (values: &[U32]): #[U32] =>
+  let keys = Array.create values.length 0u32
+  for i in 0..values.length:
+    keys[i] := key values[i]
+  return permute keys
+"""
+        pairs = """io run (pairs: #[U32]): U32 =>
+  let n = pairs.length / 2
+  let keys = Array.create n 0u32
+  for i in 0..n:
+    keys[i] := pairs[i * 2]
+  let ids = permute keys
+  let sum = 0u32
+  for i in 0..n:
+    let at = ids[i] * 2
+    sum := self + pairs[at] + pairs[at + 1]
+  return sum
+"""
+        broad = """io run (values: #[U32]): U32 =>
+  let n = values.length
+  let sorted = values
+  if n > 1:
+    let order = indirect (func (x: U32) => x) values
+    sorted := @array.generate n (func i => values[order[i]])
+  let total = 0u32
+  for i in 0..n:
+    total := self + sorted[i]
+  return total
+"""
+        for caller, expected in [(pairs, "10"), (broad, "15")]:
+            self.compile(ordering + "\n" + caller)
+            self.assertEqual(cli("run", self.module, "run", "#[3,2,1,4,5]"), expected)
+        # Iterating the result directly isolates its element bound from
+        # the separate length proof needed by the generated gather.
+        gather = """io run (values: #[U32]): U32 =>
+  let ids = indirect (func (x: U32) => x) values
+  let sum = 0u32
+  for i in ids:
+    sum := self + values[i]
+  return sum
+"""
+        self.compile(ordering + "\n" + gather)
+        self.assertEqual(cli("run", self.module, "run", "#[3,2,1,4,5]"), "15")
+        # Both exits still return n elements, but one now fills them with n.
+        unsafe = ordering.replace("return positions n", "return @array.generate n (func i => n)")
+        self.compile(unsafe + "\n" + gather, rejection="index_proof_required")
+        for old, new in [
+            ("other[i] := id", "other[i] := n"),
+            ("if n <= 1: return ids", "if n <= 1: return #[n]"),
+            ("if pass == 2: continue", "if pass == 2:\n      ids := #[]\n      continue"),
+            ("return scatter (func (x: U32) => x > 0) keys", "return positions (n + 1)"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(ordering.replace(old, new) + "\n" + pairs, rejection="index_proof_required")
+        for old, new in [
+            ("Array.create values.length", "Array.create (values.length + 1)"),
+            ("@array.generate n", "@array.generate (n - 1)"),
+            ("let sorted = values", "let sorted: #[U32] = #[]"),
+        ]:
+            with self.subTest(change=new):
+                self.compile((ordering + "\n" + broad).replace(old, new), rejection="index_proof_required")
+
+    def test_wave8_checked_sibling_extent(self):
+        source = """@[invariant(speeds.length == proxies.length)]
+type Walk is data = $Walk { proxies: #[U32], speeds: #[U32] }
+
+func movers (rows: #[U32]): #[U32] =>
+  let ids: #[U32] = #[]
+  for i in 0..rows.length:
+    if rows[i] != 0: ids := self.push i
+  return ids
+
+func solve (walk: own Walk) -> (n: U32): U32 =>
+  if walk.proxies.length != n: return 0
+  let $Walk { proxies: rows, speeds } = walk
+  let sum = 0u32
+  for i in 0..n:
+    sum := self + rows[i] + speeds[i]
+  let ids = movers rows
+  let fresh = Array.create n 1u32
+  for i in ids:
+    sum := self + fresh[i]
+  return sum
+
+io run (n: U32): U32 => solve ($Walk { proxies: #[2u32,3], speeds: #[4u32,5] }) n
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "2"), "16")
+        self.compile(source[source.index("type Walk"):], rejection="index_proof_required")
+        self.compile(source.replace("Array.create n", "Array.create (n / 2)"),
+                     rejection="index_proof_required")
+        self.compile(source.replace("  let sum", "  speeds := self.truncate 0\n  let sum"),
+                     rejection="index_proof_required")
+
+    def test_wave8_filtered_projection_and_copy(self):
+        source = """type Scene is data = $Scene { rows: #[U32], other: #[U32] }
+func size sc => sc.rows.length
+
+func gather (sc: Scene): U32 =>
+  let n = size sc
+  let ids: #[U32] = #[]
+  for i in 0..n:
+    if sc.rows[i] > 0: ids := self.push i
+  let copied = @copy sc.rows
+  let sum = 0u32
+  for id in ids:
+    sum := self + sc.rows[id] + copied[id]
+  return sum
+
+io run (n: U32): U32 => gather ($Scene { rows: #[n,2], other: #[3u32,4,5] })
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "4"), "12")
+        for old, new in [
+            ("=> sc.rows.length", "=> sc.other.length"),
+            ("self.push i", "self.push (i + 1)"),
+            ("@copy sc.rows", "@copy sc.other"),
+            ("  let sum", "  copied := self.truncate 0\n  let sum"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave8_generated_length_chain(self):
+        source = """func chain (values: &[U32]): U32 =>
+  let allowed = @array.generate values.length (func i => values[i])
+  let next = @array.generate allowed.length (func i => values[i] + allowed[i])
+  let others = @array.generate next.length (func i => values[i] + next[i])
+  let sum = 0u32
+  for i in 0..next.length:
+    sum := self + values[i] + allowed[i] + others[i]
+  return sum
+
+io run (n: U32): U32 => chain #[n,2]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "3"), "25")
+        for old, new in [
+            ("generate values.length", "generate (values.length + 1)"),
+            ("generate allowed.length", "generate (allowed.length + 1)"),
+            ("  let sum", "  allowed := self.truncate 0\n  let sum"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave9_literal_length_arms(self):
+        source = """io run (xs: #[U32]): U32 => return case xs.length of
+  2 | 3 => xs[1] + xs[0]
+  4 if xs[3] > 0 => xs[2]
+  _ => 0
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "#[4,5]"), "9")
+        self.assertEqual(cli("run", self.module, "run", "#[4,5,6,7]"), "6")
+        for old, new in [("2 | 3", "1 | 3"), ("xs[3]", "xs[4]"), ("_ => 0", "_ => xs[0]")]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+        stale = """io run (xs: own #[U32]): U32 => return case xs.length of
+  2 if @storage.pop xs == 0 => xs[1]
+  _ => 0
+"""
+        self.compile(stale, rejection="index_proof_required")
+
+    def test_wave9_ordered_expression_reads(self):
+        source = """io run (xs: #[U32]): U32 =>
+  let total = 0u32
+  if xs[2 * 4 + 1] > 0:
+    total := xs[8]
+  return total + xs[7]
+"""
+        self.compile(source, rejection="index_proof_required")
+        self.assertIn("index_dynamic=1 ", self.compile(source, runtime=True))
+        self.assertEqual(cli("run", self.module, "run", "#[0,1,2,3,4,5,6,7,8,9]"), "15")
+        cli("run", self.module, "run", "#[0,1,2,3,4,5,6,7,8]", status=3)
+        pair = """io run (xs: #[U32]): U32 =>
+  let first = xs[3] + xs[2]
+  return first + xs[1]
+"""
+        self.assertIn("index_dynamic=1 ", self.compile(pair, runtime=True))
+        self.assertEqual(cli("run", self.module, "run", "#[0,1,2,3]"), "6")
+        self.compile(pair.replace("xs[3] + xs[2]", "xs[2] + xs[3]"), runtime=True)
+        cli("run", self.module, "run", "#[0,1,2]", status=3)
+        logical = source.replace(" > 0:", " > 0 and xs[8] != 0:")
+        self.assertIn("index_dynamic=1 ", self.compile(logical, runtime=True))
+        skipped = """io run (xs: #[U32]): U32 =>
+  let deferred = func (k: U32) => xs[3] + k
+  return if xs.length == 0 then xs[0] else deferred 1
+"""
+        self.compile(skipped, runtime=True)
+        cli("run", self.module, "run", "#[]", status=3)
+
+    def test_wave9_short_circuit_and_sibling_reads(self):
+        source = """func read (a: #[U32]) -> (b: own #[U32]) -> (i: U32): U32 =>
+  if a.length > b.length: return 0
+  if i == 0 or a[i] == 0: return 0
+  return b[i]
+
+io run (i: U32): U32 => read #[1,2] #[3,4] i
+"""
+        self.assertIn("index_dynamic=1 ", self.compile(source, runtime=True))
+        self.assertEqual(cli("run", self.module, "run", "1"), "4")
+        cli("run", self.module, "run", "2", status=3)
+        for old, new, argument in [
+            ("i == 0 or", "i == 0 and", "2"),
+            ("return b[i]", "b := self.truncate 1\n  return b[i]", "1"),
+            ("return b[i]", "i := i + 1\n  return b[i]", "1"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), runtime=True)
+                cli("run", self.module, "run", argument, status=3)
+        shorter = source.replace("a.length > b.length", "a.length < b.length").replace("#[3,4] i", "#[3] i")
+        self.compile(shorter, runtime=True)
+        cli("run", self.module, "run", "1", status=3)
+        same_size = """io run (i: U32): U32 =>
+  let n = i & 3
+  let a = Array.create n 2u32
+  let b = Array.create n 3u32
+  let k = i / 2
+  let v = a[k]
+  return v + b[k]
+"""
+        self.assertIn("index_dynamic=1 ", self.compile(same_size, runtime=True))
+        self.assertEqual(cli("run", self.module, "run", "2"), "5")
+        cli("run", self.module, "run", "4", status=3)
+
+    def test_wave9_paired_binary_search(self):
+        source = """io run (xs: #[U32]): U32 =>
+  let lo = 0u32
+  let hi = xs.length
+  for 0..32:
+    if lo == hi: break
+    let mid = lo + (hi - lo) / 2
+    if xs[mid] < 5:
+      lo := mid + 1
+    else:
+      hi := mid
+  return lo
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "#[1,3,5,7]"), "2")
+        self.assertEqual(cli("run", self.module, "run", "#[]"), "0")
+        self.compile(source.replace("lo := mid + 1", "lo := mid + 1\n      continue"))
+        subrange = """func search (xs: #[U32]) -> (lo: U32) -> (hi: U32): U32 =>
+  if lo > hi or hi > xs.length: return 0
+""" + source[source.index("  for 0"):] + """
+io run (xs: #[U32]): U32 => search xs 1 xs.length
+"""
+        self.compile(subrange)
+        self.compile(subrange.replace("lo > hi or ", ""), rejection="index_proof_required")
+        for old, new in [
+            ("hi = xs.length", "hi = xs.length + 1"),
+            ("if lo == hi: break", "if lo > hi: break"),
+            ("lo := mid + 1", "lo := mid + 2"),
+            ("hi := mid", "hi := mid - 1"),
+            ("lo := mid + 1", "lo := mid + 1\n      hi := mid"),
+            ("lo := mid + 1", "lo := mid + 2\n      continue"),
+            ("(hi - lo) / 2", "(hi - lo) / 1"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+        shrunk = source.replace("xs: #[", "xs: own #[").replace(
+            "    if xs[mid]", "    use dropped <- @storage.pop xs\n    if xs[mid]")
+        self.compile(shrunk, rejection="index_proof_required")
+
+    def test_wave9_correlated_filtered_slots(self):
+        source = """func movers (xs: #[U32]): #[U32] =>
+  let ids: #[U32] = #[]
+  for i in 0..xs.length:
+    if xs[i] != 0: ids := self.push i
+  return ids
+
+func walk (xs: #[U32]) -> (compact: Bool): U32 =>
+  let ids = movers xs
+  let n = if compact then ids.length else xs.length
+  let total = 0u32
+  for slot in 0..n:
+    let i = if compact then ids[slot] else slot
+    total := self + xs[i]
+  return total
+
+io run (x: U32): U32 => walk #[0,2,3] (x != 0)
+"""
+        for end in ["n", "origins.length"]:
+            caller = source.replace("0..n:", f"0..{end}:")
+            if end != "n":
+                caller = caller.replace("  let total", "  let origins = Array.create n 0u32\n  let total")
+            self.compile(caller)
+            for x in ["0", "1"]:
+                self.assertEqual(cli("run", self.module, "run", x), "5")
+        sibling = source.replace("-> (compact:", "-> (ys: #[U32]) -> (compact:").replace(
+            "  let ids = movers", "  if xs.length > ys.length: return 0\n  let ids = movers"
+        ).replace("self + xs[i]", "self + ys[i]").replace("walk #[0,2,3]", "walk #[0,2,3] #[1,4,8]")
+        self.compile(sibling)
+        self.assertEqual(cli("run", self.module, "run", "1"), "12")
+        shorter = sibling.replace("xs.length > ys.length", "xs.length < ys.length").replace("#[1,4,8]", "#[1]")
+        self.compile(shorter, rejection="index_proof_required")
+        allocated = """func sum (xs: #[U32]) -> (c: Bool): U32 =>
+  let out = Array.create (if c then xs.length else 0) 0u32
+  if c:
+    for i in 0..xs.length:
+      out[i] := xs[i]
+  return out.length
+
+io run (x: U32): U32 => sum #[1,2] (x != 0)
+"""
+        self.compile(allocated)
+        self.compile(allocated.replace("if c:", "if not c:"), rejection="index_proof_required")
+        for old, new in [
+            ("  let total", "  compact := not compact\n  let total"),
+            ("  let total", "  ids := self.truncate 0\n  let total"),
+            ("  let total", "  if ids.length > 0: ids[0] := xs.length\n  let total"),
+            ("self.push i", "self.push xs.length"),
+            ("else xs.length", "else (xs.length + 1)"),
+            ("ids[slot]", "ids[slot + 1]"),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave9_late_append_minimum(self):
+        source = """io run (n: U32): U32 =>
+  let xs: #[U32] = #[]
+  for i in 0..n:
+    xs := self.push i
+  if n < 4: return 0
+  xs[2] := 7
+  return xs[3] + xs[2]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "4"), "10")
+        self.compile(source.replace("  if n", "  xs := self.push 1\n  if n"))
+        self.compile(source.replace("n < 4", "2 * 2 > n"))
+        for old, new in [
+            ("n < 4", "n < 3"),
+            ("  if n", "  n := n + 1\n  if n"),
+            ("  xs[2]", "  xs := self.truncate 3\n  xs[2]"),
+            ("    xs :=", "    if i == 0: continue\n    xs :="),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave9_guarded_product_lanes(self):
+        source = """func row (xs: own #[U32]) -> (k: U32): U32 =>
+  if k > 0x5555_5554 or k * 3 + 2 >= xs.length: return 0
+  xs[k * 3] := 1
+  xs[k * 3 + 1] := 2
+  return xs[k * 3 + 2]
+
+io run (k: U32): U32 => row #[3,4,5] k
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "0"), "5")
+        self.assertEqual(cli("run", self.module, "run", "1431655765"), "0")
+        for old, new in [
+            ("0x5555_5554", "0x5555_5555"),
+            ("+ 2 >=", "+ 2 >"),
+            ("xs[k * 3] :=", "xs[k * 4] :="),
+            ("  xs[k * 3] :=", "  k := k + 1\n  xs[k * 3] :="),
+        ]:
+            with self.subTest(change=new):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+        wrapped = source.replace("0x5555_5554", "0x5555_5555")
+        self.compile(wrapped, runtime=True)
+        cli("run", self.module, "run", "1431655765", status=3)

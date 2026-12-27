@@ -44,12 +44,26 @@ Three pairs of yellow clock boards divide the road into four equal sectors.
 The number of diagonal stripes identifies each sector boundary.
 
 Your first complete run sets a target for this car and class. On a
-retry the green dot shows where that run was on the road at the same
-elapsed time. It follows the centre line between recorded 10 metre
-crossings. The split compares times at your most recent beam. You
-can be behind the dot and ahead on Cup time if you have banked enough
+retry the green dot and the translucent car follow your actual line at
+the same elapsed time. Watch the rear lamps for your braking points.
+The split compares your times at the last 10 metre beam you crossed.
+You can trail the car and lead on Cup time if you have banked enough
 drift credit. A spin costs the unbanked part of your current slide.
 In Factory the clock shows elapsed time.
+
+Press **B** or tap **Ghost** to hide or show the car. Use D-pad right
+during a run or the left face button during a replay. The map keeps
+its marker. **H** hides the race overlay and the car together. Photo
+mode leaves the ghost out of the picture.
+
+The [recorder](ghost.sq) samples position, velocity, suspension, steering
+and wheel rotation up to 30 times a second. It keeps whole revolutions
+so a spinning wheel can turn more than half a turn between samples.
+Position and heading follow cubic curves between samples. A recovery
+cuts directly to the new position. After 3,072 samples the recorder
+halves the sample rate to keep space for the finish. The ghost fades
+when you overlap and uses a separate depth buffer. It cannot collide,
+throw spray, cast light or affect your score.
 
 Press **C** at the finish or choose **Times** to see your splits and
 compare them with your previous best. Cup shows cumulative road time,
@@ -79,16 +93,38 @@ on a controller restarts the exercise immediately.
 | Switchback | 72 km/h |    245 m | Right, left              |      0.75 s |
 | Hairpin    | 90 km/h |    415 m | Right, left, tight right |      1.25 s |
 
-Turn in as you approach the paired amber boards. Tap Space or Slide
-for about a third of a second and release. As the rear steps out, point
+Press **B** on a lesson card, use **D-pad up** or tap **Entry** to
+switch between **Open** and **Footwork**. The two sets share the same
+route, drift scoring and medal targets. In Footwork, qualify the first
+entry with the technique for your car and keep the handbrake off for
+the whole run. V shows how to do it with that car on that course.
+
+In **Open**, try a handbrake entry. Turn in as you approach the paired
+amber boards. Tap Space or Slide for about a third of a second and
+release. As the rear steps out, point
 the front wheels back towards the direction of travel. On the first
 right, this means steering left. Aim for 17–30 degrees in the green
 band and unwind as the car straightens. Get straight before the
 chequered boards to bank the last slide.
 
-A shorter tap is often enough with the assists off. Try feeding the
-throttle back in earlier in a front-drive car to pull the nose towards
-the exit. In a rear-drive car, ease off if the tail keeps coming round.
+**Footwork, rear drive** (Trueno, BMW, Escort) requires a clutch kick.
+The engine must spin up above the driven wheels under power and
+deliver torque as the clutch takes up. For the Trueno, try the Sweeper
+in third. Brake on the approach to about 75 km/h. As you turn in,
+apply the gas, hold Shift for about a third of a second and release.
+Watch the blue bar fall as the clutch takes the load. The trip computer
+shows slip angle, the four controls and the time you stand to earn.
+Pending time becomes banked time when you catch the slide.
+
+**Footwork, front drive** (Golf, 205, Trabant) requires a pendulum turn.
+Steer briefly to the left as you approach the first right. Turn back
+to the right as you lift or trail the brakes. The judge checks your
+steering input, the front wheels and the car’s rotation in both
+directions. Catch the slide and feed in the throttle to pull the car
+out of the corner.
+
+With the assists off a shorter handbrake tap is often enough in Open.
+In a rear-drive car, ease off if the tail keeps coming round.
 The steering keys have extra opposite lock during unaided slides.
 H hides the angle scale and coach along with the rest of the overlay.
 
@@ -101,13 +137,16 @@ tap My turn to retry from the same start with your own shift and assist
 settings. The example runs the ordinary driving physics with a stick,
 automatic gears and assists. It cannot change a medal or set a record.
 
-The [school](school.sq) uses the race's drift judge and timing beam.
-There are no rivals. Bronze requires a catch on each marked bend.
+The [instructor](entries.sq) has individual braking, steering and pedal
+targets for each car and bend. The [school](school.sq) uses the race's
+drift judge and timing beam. There are no rivals. Bronze requires a
+catch on each marked bend and, in Footwork, the specified entry.
 For silver, stay on the gravel without hitting anything and save at
 least 0.25 s on the Sweeper, or link a pair of opposite turns on the
 other two runs. Gold adds the total credit target in the table.
-Each car keeps its best medal per run during the session. More credit
-breaks a tie, then the quicker finish. V replays a run from the results,
+Each car keeps separate Open and Footwork medals per run for the
+session. More credit breaks a tie, then the quicker finish. Press V
+on the results card to replay the run
 with the same cameras, controls and steering display as a race.
 
 ## Racing and replays
@@ -116,15 +155,18 @@ In **2 Laps** you start sixth on a 4.076 km forest road.
 Drive with WASD, arrows, the touch pads or a controller. Tap or hold an arrow on a touch screen.
 Slide across to the other arrow to unwind and countersteer in one movement.
 The gap is straight ahead. Slide between Brake and Gas to feather the pedals
-or coast in the middle. Both thumbs work independently with Slide held.
+or coast in the middle. Both thumbs work independently with Slide or Clutch held.
 You can set the steering on the grid while the clutch is open.
 Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
 overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
 start lamps stay on. In the full race the orange line shows the next 180 m.
 The red and green bars under the rev counter show brake and throttle
-travel. An amber (!) shows a handbrake application. The foot brake
-operates the rear stop lamps independently.
+travel. A blue bar follows your clutch pedal. An amber (!) shows a
+handbrake application. The foot brake
+operates the rear stop lamps independently. Keep braking to a stop
+and hold to select reverse. The white lamp comes on as **R** engages.
+Rolling downhill backwards in a forward gear leaves it off.
 
 At the finish, press **C**, tap **Times** or use the upper face button
 to compare the drivers. The amber row is yours. Drift Cup shows road
@@ -173,7 +215,8 @@ of the garage view clear. H hides the remaining controls.
 
 The replay wheel shows the actual steering wheel angle after assists.
 It turns green during opposite lock. The number in the hub is the gear.
-The three bars on the right separate the gas, foot brake and handbrake.
+The four bars on the right show throttle, foot brake, handbrake and
+clutch travel, including automatic launches and shifts.
 
 During a replay press **T**, click the right stick or tap **Tyres** to
 inspect each wheel. FL and FR are front left and front right, RL and RR
@@ -217,9 +260,18 @@ in the garage or use the keys there and during a race.
 - **M** selects manual or automatic shifts. In a race Q and E take manual
   control and shift down and up. On a controller use the west face button
   (X on Xbox) to switch and the bumpers to shift. Manual mode adds minus
-  and plus buttons to the touch pad. The driver operates the clutch and
-  rejects downshifts that would over-rev the engine. Hold the brake at
-  walking pace to reverse.
+  and plus buttons to the touch pad. The driver operates the clutch during
+  gear changes and rejects downshifts that would over-rev the engine.
+  Hold the brake at walking pace to reverse.
+- **Shift**, **Z** or **Clutch** holds the clutch down in either mode.
+  Pull the right stick down to depress the pedal gradually. On the Trueno, BMW
+  or Escort, enter a bend with revs to spare. Turn in, keep the throttle
+  open, dip the clutch briefly and let it back up. Catch the tail as
+  the driven wheels take the load. A kick on a front-drive car puts
+  that torque through the steering wheels and can push the nose wide.
+  A short pause in automatic changes gives the tyres time to catch.
+  The pedal changes the friction limit in the crank and axle solver.
+  Only the resulting slide, catch and exit can earn drift credit.
 - **T** or a click of the right stick toggles countersteer, yaw damping,
   throttle modulation and anti-lock braking. They help by default.
   With assists off, feed in the throttle, catch a slide with opposite
@@ -243,21 +295,33 @@ beat the more powerful BMW through the bends.
 
 Press **O** or choose **Photo** in the game bar. This stops time in the
 garage, on the road and in replays, including halfway through a recorded
-step. **C** cycles through the current camera, a free orbit, passenger,
-over the shoulder and dash. **R** restores the starting view and settings.
+step. **C** cycles through Current, Orbit, Passenger, Shoulder, Dash,
+Helmet and Hands. **R** restores the starting view and settings.
 **H** hides the controls. Press it again or tap the picture to show them.
 
 Drag to orbit. Shift-drag or use two fingers to move the subject in the
 frame. Pinch or scroll to move closer. With a keyboard, use the arrows,
 WASD and the plus and minus keys respectively. Moving the camera or
-changing the lens takes you outside the car.
+changing the lens from Current switches to Orbit.
 
-- Use the brackets to change the lens from 16 to 135 mm. A longer lens
-  narrows the view. Back up for the same framing with a larger background.
-- Click or tap the road, a car or a tree to focus on it. Comma and period
-  fine-tune the distance. Select Focus again to return to automatic focus.
+From Passenger through Hands the camera stays on its mount. Drag or
+use the arrows to aim. Pinch or scroll to zoom. Try Helmet for the
+driver's line of sight and reflections, or Hands during an upshift.
+The camera crosses the cabin with the wheel when you change cars.
+Hands follows the reach to the floor lever, column shift or handbrake
+and focuses on the visible glove on that side. If the glove disappears
+behind the wheel, the other hand takes priority. Aim away from the
+default Hands composition to put autofocus back at the centre.
+Helmet focuses through the visor on the nearer visible eye. To focus
+on the reflected instruments or the shield itself, tap the visor.
+
+- The brackets change the lens from 16 to 135 mm in Orbit and 10 to
+  112 mm on a mount. A longer lens narrows the view.
+- Click or tap a subject to focus. Comma and period fine-tune the
+  distance. Select Focus again to return to automatic focus. Inside
+  the car this normally uses the subject at the centre of the frame.
 - Q and E open and close the aperture. A lower f-number gives a shallower
-  depth of field. The cameras inside the car have fixed focus.
+  depth of field. The original first-person driving view has fixed focus.
 - Z and X change the exposure in thirds of a stop. Each setting on the
   strip can also be selected and adjusted with the minus and plus buttons.
 
@@ -592,6 +656,24 @@ the distance field also supplies the rise of each numeral in millimetres.
 At race distance, the normal flattens out and the ink keeps its
 filtered coverage.
 
+[coach.sq](coach.sq) presses the finger recess into the door skin on
+the Trueno and 205. A ring of closely spaced vertices joins the original
+panel along shared edges. [mouldings.sq](mouldings.sq) sets a black liner
+in the Trueno, leaves the 205 recess painted and mounts each lock on the
+curve of the door below the pull. The estimated depths are 15 and 22 mm
+respectively. The rolled edge has a smoother underside where the fingers
+meet it. Wet trim, including the metal bezels, picks up beading alongside
+the painted steel.
+
+The door placard and helmet carry the same pair of racing numerals.
+The original Apex Rally ridge, lettering and digits have closed outlines
+in [pictures.sq](pictures.sq). They share the blue and alpha channels of
+the lettering atlas. A scanline counts crossings through each outline,
+including the counters in 6 and 8. The resulting signed distance and ink
+coverage let [surface.frag](shaders/surface.frag) filter along the door
+when the car passes at a shallow angle. Each placard follows the slope
+of that car's trim and picks up water, dirt and scrape marks.
+
 [crew.sq](crew.sq) builds the seated driver and steering assembly.
 [bucket.sq](bucket.sq) shapes the two reclined seats. Each shoulder strap
 runs from the central release over the driver's suit, through a radiused
@@ -607,11 +689,25 @@ shoulders to the hands. A slow breath raises the collar by up to
 Each driver wears their car number on the helmet. Up close, the
 [visor shader](shaders/visor.glsl) follows the viewing ray through both
 sides of the curved shield. It intersects the brow, lids and bridge
-inside the balaclava and shades each cornea separately. The pupil
-follows the road sooner than the helmet. Its direction is relative to
+inside the balaclava and shades each cornea separately. A curved
+clear cap meets the white of the eye. Light bends at both sides of
+the cap before reaching the iris, changing the apparent shape and
+size of the pupil. The eye reflects the trees through the panes. A
+small highlight near the top edge of the windscreen helps the gaze
+read at a distance. The pupil follows the road sooner than the helmet. Its direction is relative to
 the driver's head after pitch, yaw and roll. The blink timing follows
 the stage clock through camera changes and replay seeks. The facial
 dimensions and shield thickness are visual estimates.
+
+[Reflections](shaders/shield.glsl) on the player's helmet follow the
+windows of the selected car. Rays blocked by the roof and pillars see
+a dark lining. In the passenger, shoulder and dash views, the curved
+visor also reflects the two moving displays and the shift lights.
+The ray passes the steering rim and hub and follows the
+[panel mounts](shaders/panel.glsl) back to the instrument faces. This
+approximation omits the spokes and hands. The lighting pass accounts
+for absorption and repeated reflections within the polycarbonate,
+including the longer path through it at grazing angles.
 
 [driver.sq](driver.sq) makes the sleeves, palms and
 individual fingers at two resolutions. The fingertips carry rounded caps
@@ -834,11 +930,20 @@ Surface grip and the wheel wake change through the ruts, puddles and turf.
 They land on the road profile, while dust and mist slow in the air.
 Fine gravel, ripples and the individual stones are visual details.
 
-Loose leaves lift behind the rear tyres, especially on the verge. The
-rate follows the same patches as the leaf litter, with fewer coming
-loose on wet ground. Each leaf turns in three dimensions. Its flutter
-changes the drag until it settles. A separate seed keeps the sequence
+[Leaves](fallen.sq) fall from the roadside cherry trees and lift behind
+the rear tyres. The rate follows the patches of leaf litter, with fewer
+coming loose on wet ground. Each [curled blade](shaders/fallen.vert) has
+its own drag, flutter and previous pose. A separate seed keeps the sequence
 of stones and water drops independent of the leaf motion.
+
+The leaves sweep against the moving car panels. One can glance off a
+bonnet, stick to the windscreen, then blow over the roof onto a following
+car. On glass, airflow, gravity and the driver's braking and cornering
+act against the wet contact line. Water soaking underneath weakens that
+hold. Each wiper can press the leaf along the glass until it lifts.
+A moving ellipse displaces beads along the edge, preserving their water
+and silt. As with other impacts, only the player's windscreen carries
+individual beads. The other cars still catch and shed leaves.
 
 Exhaust starts at the moving tailpipes. At idle the cylinder count, firing cycle
 and rpm set the pulse rate. Close pulses merge at higher rpm. The
@@ -976,6 +1081,22 @@ a sunny corner can be visible beyond a dark straight. The cheaper path
 uses the current car's reading throughout. Headlamps and signals have
 their own light sources.
 
+The glossy panels and glass also reflect a local view of the road,
+trees and rivals. Each face of the cube records where the car and its
+competitors were when that face was drawn. The spare channel holds
+inverse distance, positive for scenery, negative for vehicles and zero
+for sky. [The shader](shaders/probe.glsl) starts each reflection at
+the point on the bonnet, paint or glass. The four tyre contacts give
+it a local plane for nearby gravel. For the forest it refines the
+direction twice using the distance to the trees.
+
+When the ray meets the approximate shape of a rival, it takes that
+point back to the rival's pose at capture and checks the distance to
+the rendered body. This keeps the door, lamps and windows moving
+together during a pass even as the renderer updates one or two faces
+at a time. A camera cut refreshes all six faces. Hidden surfaces and
+the changing silhouette of the rival still limit the approximation.
+
 The mountain mesh runs under the near tiles to close the valley in long
 downhill views. The valley floor uses 128 rays. A fan of triangles
 joins it to 768 rays around the skyline. The rings stay close together
@@ -1047,6 +1168,25 @@ angle. The same lamp positions light airborne water and mist. Five
 depth samples across a lens control how much of its halo is visible
 around an obstruction.
 
+Each driver carries the temperature of the stop and reversing filaments
+through the tyre steps. The brake switch and reverse gear heat them
+independently. Resistance increases as the filament warms, with heat lost
+through the leads, gas and radiation. A Wien approximation at 635 and
+555 nm gives red and white output. The 2700 K working temperature,
+0.145 s heat capacity divided by rated power per unit temperature rise,
+and loss split are estimates. From cold the stop lamp reaches roughly
+half output after 100 ms. A second tap can light it faster.
+
+The clear reversing lenses use their own positions, dimensions and
+distance to the dented panels. The two-door Escort carries a single
+rally accessory below the bumper. The 601 has separate white and red
+housings above it, following this
+[rear view of a 601 S](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_back_view.jpg).
+Its [handbook lists a 12 V, 21 W reversing lamp](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=65).
+The red fog lamp stays off. The other four cars have paired white lenses
+in the rear clusters. Their spill, reflections, spray and halos follow
+the actual lamps.
+
 The fourth layer of the shadow texture holds the six headlamp views.
 Each projects from 72 cm behind its own bumper at the height of its
 lamps. The light cones, shadow views, glints on the bulbs and lighting
@@ -1073,13 +1213,24 @@ Chrome, wet panels and car windows reflect the lights. Each view clips
 its contribution against the actual cars and rails, including in the
 mist. Beyond 72 metres the renderer skips both views.
 
-[beam.vert](shaders/beam.vert) projects the twelve pairs of front and rear
-lamps and the nearby work lights. It clips the edges of each light volume at the camera before
-sizing its rectangle. [beam.frag](shaders/beam.frag) clips the viewing ray
-again at the sides of the beam and at opaque surfaces. It samples more
-densely near the source, integrates the two cones through the mist, then
-adds that light to the sun shafts without changing the amount of visible
-background. Rainfall, viewing angle and brake effort affect the glow.
+[beam.vert](shaders/beam.vert) projects the lamp pairs and two work lights.
+It clips each light volume at the camera before sizing its rectangle.
+[beam.frag](shaders/beam.frag) clips the viewing ray at the sides of
+that volume and at opaque surfaces. It adds the scattered light to the
+sun shafts without changing background opacity.
+
+The headlamps use the same dipped cutoff, wide fan, bright centres and
+range on the ground and in the fog. Each lens scatters at its own angle
+to the eye. A Henyey–Greenstein phase function with an isotropic
+component approximates wet air. The drifting banks of mist in the sun
+pass also change how strongly the lamps scatter. Both the outward and
+return paths lose light. Visibility still comes from each car's shadow map.
+
+The full pass moves eleven samples towards the bright end of the beam.
+From the cockpit it also eases the samples towards the far end of the
+visible interval. The light pass on slower devices distributes five
+samples according to an approximate inverse square falloff. In both
+cases the length represented by each sample changes with its spacing.
 
 In the cockpit, [aperture.ts](aperture.ts) splits each car's window mesh
 into patches, preserving the total area and centre of each pane. The

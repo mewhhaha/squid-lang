@@ -4,6 +4,46 @@ export const FRAMES_PER_CAR = 9;
 export const POSE_STRIDE = FRAMES_PER_CAR * 24;
 
 export type V3 = [number, number, number];
+
+// Six reflection origins, a fitted plane and three rows of five rival
+// poses for each face. Two more rows hold the clear reversing lenses.
+const CAPTURED = 436;
+const PLANE = CAPTURED + 6 * 4;
+const AT_CAPTURE = PLANE + 4;
+const RECORD = 3 * 5 * 4;
+export const REVERSE = AT_CAPTURE + 6 * RECORD;
+export const CLEAR_LENS = REVERSE + 24;
+export const FRAME_FLOATS = CLEAR_LENS + 24;
+
+/** Retain the poses which are actually present in this face of the cube. */
+export function captureFace(frame: Float32Array, side: number, at: V3): void {
+  frame.set(at, CAPTURED + side * 4);
+  // Copy the other five entries of cars, heading and upright.
+  const row = AT_CAPTURE + side * RECORD;
+  frame.copyWithin(row, 176, 196);
+  frame.copyWithin(row + 20, 200, 220);
+  frame.copyWithin(row + 40, 248, 268);
+}
+
+/** Road normal and height from the four contact patches to the probe. */
+export function probePlane(
+  frame: Float32Array,
+  footprints: Float32Array,
+  poses: Float32Array,
+  at: V3,
+): void {
+  let height = 0;
+  for (let i = 0; i < 3; i++) {
+    // The footprint centres are relative to the midpoint of the axles.
+    const mean =
+      (footprints[4 + i]! + footprints[12 + i]! + footprints[20 + i]! + footprints[28 + i]!) * 0.25;
+    const axis = footprints[i]!;
+    frame[PLANE + i] = axis;
+    height += axis * (at[i]! - poses[9 + i]! - mean);
+  }
+  frame[PLANE + 3] = height;
+}
+
 export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const cross = (a: V3, b: V3): V3 => [
   a[1] * b[2] - a[2] * b[1],
@@ -15,10 +55,30 @@ export const unitLong = (a: V3): V3 => {
   return [a[0] / long, a[1] / long, a[2] / long];
 };
 
-// The opaque colour behind a wet pane is needed only near the camera.
-// Project the car's window mesh before copying that part of the HDR
-// image. With positive clip w, each edge stays between its projected
-// ends. A box crossing the eye plane needs the full image.
+// A ghost starts with visibility, mesh IDs, brake state, the two road
+// times and physical dimensions. Only current poses follow this header.
+export const GHOST_DATA = 12;
+export function ghostOpacity(record: Float32Array, player: Float32Array, eye: V3): number {
+  const models = record.subarray(GHOST_DATA);
+  const dx = models[9]! - player[9]!;
+  const dz = models[11]! - player[11]!;
+  const ahead = Math.abs(dx * player[6]! + dz * player[8]!);
+  const side = Math.abs(dx * player[0]! + dz * player[2]!);
+  const range = Math.hypot(models[9]! - eye[0], models[10]! - eye[1], models[11]! - eye[2]);
+  // Stay transparent when the two cars coincide or the camera
+  // passes through the reference at a trackside cut.
+  const away = Math.max(ahead / record[11]!, side / record[10]!);
+  return (
+    smooth((away - 0.38) / 0.82) *
+    smooth((range - 2.95) / 2.05) *
+    smooth((110 - range) / 35) *
+    smooth((record[5]! + 0.65 - record[4]!) / 0.65)
+  );
+}
+
+// Project a wet pane or a best-run car before compositing only its
+// portion of the image. With positive clip w, each edge stays between
+// its projected ends. A box crossing the eye plane needs the full image.
 export function paneArea(
   box: Bounds,
   lens: Float32Array,
@@ -27,6 +87,7 @@ export function paneArea(
   eye: V3,
   width: number,
   height: number,
+  range = 10,
 ): [number, number, number, number] | undefined {
   const i = car * POSE_STRIDE;
   const dx = poses[i + 9]! - eye[0];
@@ -37,7 +98,7 @@ export function paneArea(
     box.dy + Math.abs(box.y),
     box.dz + Math.abs(box.z),
   );
-  if (dx * dx + dy * dy + dz * dz > (10 + radius) ** 2) return;
+  if (dx * dx + dy * dy + dz * dz > (range + radius) ** 2) return;
   let left = width,
     bottom = height,
     right = 0,
@@ -321,35 +382,45 @@ export function beamTile(car: number, side: number): [number, number, number, nu
 export function placeLamps(
   mounts: Float32Array,
   car: number,
-  lens: { front: number; rear: number },
+  lens: { front: number; rear: number; clear: Float32Array },
   lights: Float32Array,
   condition: Float32Array,
+  reverse: Float32Array,
+  clear: Float32Array,
 ): void {
   const k = car * 4,
     row = FOLDS + car * PANEL_WORDS;
   const half = condition[row]!;
   mounts[k] = mounts[k + 1] = lens.front;
   mounts[k + 2] = mounts[k + 3] = lens.rear;
+  clear[k] = clear[k + 1] = reverse[k + 2]!;
+  clear.set(lens.clear, k + 2);
   if (!half) return;
   const support = condition[row + 2]! + condition[row + 3]! + 0.08;
   const span = condition[row + 1]! - support - 0.067;
-  for (let end = 0; end < 4; end += 2) {
+  // The clear lenses follow the same tail deformation as the red
+  // ones. Their spacing, height and reach are independent.
+  for (let pair = 0; pair < 3; pair++) {
+    const end = pair === 0 ? 0 : 2;
     const left = condition[row + 4 + end]!,
       right = condition[row + 5 + end]!;
     if (left + right === 0) continue;
-    const i = k + end;
-    const reach = mounts[i]!;
-    const height = lights[49 + i]!;
+    const at = pair === 2 ? clear : mounts;
+    const lamps = pair === 2 ? reverse : lights;
+    const i = pair === 2 ? k : k + end;
+    const j = pair === 2 ? k : 48 + i;
+    const reach = at[i]!;
+    const height = lamps[j + 1]!;
     const zone = smooth((reach - support) / span);
     const top =
       end === 0
         ? smooth((1.02 - height) / 0.245)
         : Math.max(0, Math.min(1, (0.856 - height) / 0.432));
     const mid = (left + right) * 0.5;
-    const tilt = ((left - right) * 0.5 * lights[48 + i]!) / half;
-    mounts[i] = reach - (mid + tilt) * zone * top;
-    mounts[i + 1] = reach - (mid - tilt) * zone * top;
-    lights[49 + i] = height + 1.24 * mid * zone * top * (1 - zone) * smooth((height - 0.5) / 0.19);
+    const tilt = ((left - right) * 0.5 * Math.abs(lamps[j]!)) / half;
+    at[i] = reach - (mid + tilt) * zone * top;
+    at[i + 1] = reach - (mid - tilt) * zone * top;
+    lamps[j + 1] = height + 1.24 * mid * zone * top * (1 - zone) * smooth((height - 0.5) / 0.19);
   }
 }
 

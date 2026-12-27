@@ -411,6 +411,89 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
     rows := self+1
   return shape.bands out 0 rows #[2,9,2] true
 
+// The latch and the stamped finger recess share one centre. The lock
+// cylinder sits on a different part of the curved outer skin.
+pub func latch (car: Chassis) -> (p: Profile): (F32,F32) =>
+  let z = (sideglass.cut car.id).foot + (if car.id == fleet.peugeot then 0.125 else 0.161)
+  let y = shoulder p (car.length * 0.5) z
+  return (z,y - (if car.id == fleet.peugeot then 0.106 else 0.098))
+
+// Twenty existing corners surround a five by five patch of the door.
+// Follow its bottom edge toward the grille, then up and back.
+func surround (base: U32) -> (k: U32): U32 =>
+  let i = k % 20
+  if i < 5: return base + i*ranks
+  if i < 10: return base + 5*ranks + (i-5)
+  if i < 15: return base + (15-i)*ranks + 5
+  return base + (20-i)
+
+// The replacement patch has two samples per original edge. Let each
+// rounded corner turn through six chords. Straight spans meet them
+// tangentially and keep the bottom of the pocket nearly flat.
+func contour (k: U32) -> (a: F32) -> (b: F32): (F32,F32,F32,F32) =>
+  let i = (k+3)%40
+  let row = i / 10
+  let step = i % 10
+  let u = if row == 0 or row == 3 then 0.0-a else a
+  let v = if row < 2 then 0.0-b else b
+  let (s,c) = sin_cos ((2.0+row.to_f32+U32.to_f32 (min step 6) / 6.0)*1.57079633)
+  let t = if step <= 6 then 1.0 else 1.0-0.5*U32.to_f32 (step-6)
+  return (if row%2 == 0 then u*t else u, if row%2 == 0 then v else v*t, c, s)
+
+func scoop (out: own Shape) -> (first: U32) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (hinge: F32) -> (shut: F32): Shape =>
+  let (z,y) = latch car p
+  let coupe = car.id == fleet.trueno
+  let half = car.wheelbase*0.5-arch car-0.029
+  let station = (1.0+z/half)*0.5*doors.to_f32
+  let start = apron + corners + F32.to_u32 (station-2.0)
+  let index = first + ranks * start
+  let left = way < 0.0
+  out := weave self first (start+1) ranks left
+  out := shape.bands self index 6 #[15,1,1,1,1,4] left
+  out := weave self (index+5*ranks) (count-start-4) ranks left
+  let wide = if coupe then 0.086 else 0.076
+  let high = if coupe then 0.036 else 0.042
+  let corner_radius = if coupe then 0.025 else 0.021
+  let depth = if coupe then 0.015 else 0.022
+  let rim = out.count
+  let levels = #[
+    (0.0,0.0,0.0), (0.002,0.021,0.30), (0.005,0.19,1.0),
+    (0.010,0.72,1.18), (0.014,0.932,0.42), (0.019,1.0,0.0),
+  ]
+  for (inset,fall,slope) in levels:
+    let radius = corner_radius-inset
+    for j in 0u32..41u32:
+      let (u,v,c,s) = contour j (wide-corner_radius) (high-corner_radius)
+      let w = z+u+c*radius
+      let h = y+v+s*radius
+      let at = vec (way*(height car p d w h-depth*fall)) h w
+      let n = facing car p d w h way - vec 0.0 s c*(depth*slope/0.017)
+      out := corner self at n hinge shut skin
+  // Join the lip directly to the original vertices. Each span on
+  // the old opening meets two on the new lip without a T junction.
+  for i in 0u32..20u32:
+    let a = surround (index+14) i
+    let b = surround (index+14) (i+1)
+    let e = rim+2*i
+    let f = e+1
+    let g = f+1
+    if left:
+      out := triangle self a b f
+      out := triangle self a f e
+      out := triangle self b g f
+    else:
+      out := triangle self a f b
+      out := triangle self a e f
+      out := triangle self b f g
+  out := weave self rim levels.length 41 (not left)
+  let hub = out.count
+  let at = vec (way*(height car p d z y-depth)) y z
+  out := corner self at (facing car p d z y way) hinge shut skin
+  for i in 0u32..40u32:
+    let j = hub-41+i
+    out := if left then triangle self hub j (j+1) else triangle self hub (j+1) j
+  return out
+
 pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Shape =>
   let d = die car.id
   let first = out.count
@@ -421,7 +504,10 @@ pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): 
     for i in 0..ranks:
       let (a,n) = jamb car p d way z low i
       out := corner self a n hinge shut skin
-  out := weave self first (count + 1) ranks (way < 0.0)
+  if car.id == fleet.trueno or car.id == fleet.peugeot:
+    out := scoop self first car p d way hinge shut
+  else:
+    out := weave self first (count + 1) ranks (way < 0.0)
 
   for sign in #[-1.0,1.0]:
     let first_top = out.count

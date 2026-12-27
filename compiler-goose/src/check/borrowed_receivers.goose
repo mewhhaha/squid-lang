@@ -1024,7 +1024,7 @@ fn distinctElements(self_: Pass&, m: const Module&, left: u32, right: u32, a: u3
         if n.tag == core::Tag.loop_ || n.tag == core::Tag.closure { return false; }
         if n.tag == core::Tag.if_stmt || n.tag == core::Tag.if_value {
             let branch = branchWith(m, up, at);
-            if branch != 0 && uniq::separates(m, n.a, branch == 1, i, j, 0, false) {
+            if branch != 0 && uniq::separates(m, n.a, branch == 1, i, j, 0, false, 0, self_.cells[..]) {
                 var other = b;
                 for _ in 0..32 {
                     if other == at { return true; }

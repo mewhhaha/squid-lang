@@ -1,7 +1,5 @@
 import type { Adjustment, PhotoAction, PhotoStatus } from "../games/drive/photograph";
 
-const angles = ["Current", "Orbit", "Passenger", "Shoulder", "Dash"];
-
 export function PhotoControls({
   state,
   act,
@@ -9,6 +7,7 @@ export function PhotoControls({
   state: PhotoStatus;
   act: (action: PhotoAction) => void;
 }) {
+  const mounted = state.view >= 3;
   const meter = state.samples / state.total;
   const shot = state.ready;
   const setting = (key: Adjustment, label: string, value: string, hint: string) => (
@@ -119,20 +118,20 @@ export function PhotoControls({
       </div>
       <div className="photo-bottom">
         <div className="photo-tips">
-          <span>Drag to orbit</span>
-          <span>Scroll to move</span>
-          <span>{state.inside ? "C changes view" : "Click to focus"}</span>
-          <span>Shift + drag to pan</span>
+          <span>{mounted ? "Drag to aim" : "Drag to orbit"}</span>
+          <span>{mounted ? "Scroll to zoom" : "Scroll to move"}</span>
+          <span>{state.fixed ? "C changes view" : "Click to focus"}</span>
+          <span>{mounted ? "C changes view" : "Shift + drag to pan"}</span>
         </div>
         <div className="photo-strip">
           <button type="button" onClick={() => act("cycle")} title="C to change view">
             <small>View</small>
-            {angles[state.view - 1]}
+            {state.label}
           </button>
-          {setting("lens", "Lens", state.millimetres + " mm", "Orbit lens · [ and ]")}
-          {!state.inside &&
+          {setting("lens", "Lens", state.millimetres + " mm", "Lens · [ and ]")}
+          {!state.fixed &&
             setting("stop", "Aperture", "ƒ/" + state.stop, "Q and E change aperture")}
-          {!state.inside &&
+          {!state.fixed &&
             setting(
               "focus",
               state.auto ? "Auto" : "Focus",

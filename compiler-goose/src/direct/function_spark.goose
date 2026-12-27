@@ -7384,6 +7384,53 @@ fn selectStreamRange(g: Generator&, f: Fn&, selection: const StreamSelection&, i
     }
 }
 
+// The type that is in memory for `ty`: types with one constructor add nothing to what they hold.
+fn heldType(g: Generator&, ty: Ty) -> Ty {
+    var held = ty;
+    for _ in 0..8 {
+        if tagOf(g, held) != wasmty::Tag.nominal { return held; }
+        let cases, err = g.types.variants(held);
+        if err != Error.none { g.dropFailure(); return held; }
+        if cases.len != 1 { return held; }
+        held = g.types.variant_payloads[cases.payloads];
+    }
+    return held;
+}
+
+// What `id` holds, if all it does is to put a value in types with one
+// constructor, there or in a function like `from_number`.
+fn heldValue(g: Generator&, unit: const Module&, id: u32) -> u32 {
+    var at = id;
+    for _ in 0..8 {
+        let n = unit.node(at);
+        if n.tag == core::Tag.construct {
+            if n.b == 0 || hasConstructorInvariants(g, unit, unit.typeOf(at), unit.constructor(n.a).tag) { return at; }
+            at = n.b;
+            continue;
+        }
+        if n.tag != core::Tag.call { return at; }
+        let call = unit.call(at);
+        let target = g.resolve(unit, call.target);
+        if call.arguments.len != 1 || !g.hasUnit(target.unit) { return at; }
+        let tm .= g.units[target.unit - 1];
+        let body .= tm.body(target.binding);
+        if !body || !body.is_function { return at; }
+        let params = tm.bodyParameters(body);
+        let root = unwrapSingleBody(tm, body.root);
+        if params.len != 1 || root == 0 { return at; }
+        var inner = scratchReturned(tm, root);
+        for _ in 0..8 {
+            let c = tm.node(inner);
+            if c.tag != core::Tag.construct || c.b == 0 || hasConstructorInvariants(g, tm, tm.typeOf(inner), tm.constructor(c.a).tag) { break; }
+            inner = c.b;
+        }
+        if localRef(tm, inner) != params[0].binding { return at; }
+        g.recordInlined(target.unit, target.binding);
+        at = call.arguments[0];
+    }
+    return at;
+}
+
 // A single push of each input in order has the same layout as extend.
 // Accept either a bound element or an unchanged index from 0..xs.length.
 // A mapper, cancellation, conditional or additional work prevents copying.
@@ -7421,7 +7468,7 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
         same[0] = c.iteration;
         let matched, pushed = matchPushOnSet(g, m, dst.ty, bind.b, same, 1);
         if !matched { return false, Error.none; }
-        item = pushed;
+        item = heldValue(g, m, pushed);
     }
     var source = input;
     var receiver = info.first;
@@ -7435,8 +7482,8 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
     } else if localRef(m, item) != pat.a { return false, Error.none; }
     if (tagOf(g, source.ty) != wasmty::Tag.view && tagOf(g, source.ty) != wasmty::Tag.array) ||
         findDirectArrayBySlot(f, w(g, source, 0)) >= 0 { return false, Error.none; }
-    let element = g.types.node(dst.ty).a;
-    if !isScalarTag(tagOf(g, element)) || element != g.types.node(source.ty).a ||
+    let element = heldType(g, g.types.node(dst.ty).a);
+    if !isScalarTag(tagOf(g, element)) || element != heldType(g, g.types.node(source.ty).a) ||
         findDirectArrayBySlot(f, w(g, dst, 0)) >= 0 { return false, Error.none; }
     let out = g.s.vals[outgoing.start];
     let err = copy(g, f, state, out, id);
@@ -7445,7 +7492,7 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
     if lerr != Error.none { return false, lerr; }
     lget(g, length);
     let nonempty = open(g, f, OP_if_);
-    let _, cerr = emitArrayExtend(g, f, dst, source, m.typeOf(receiver), id, false, length, true);
+    let _, cerr = emitArrayExtend(g, f, dst, source, m.typeOf(receiver), id, false, length, true, f.fresh_loop == squid_direct_emit::key64(f.unit, id) && !stepped);
     if cerr != Error.none { return false, cerr; }
     if stepped { i32Const(g, 1); lset(g, w(g, out, 0)); }
     popCheckedArraysAt(f, nonempty);
@@ -7515,6 +7562,60 @@ fn prepareStreamCursor(g: Generator&, f: Fn&, id: u32, state: Val) -> bool {
     return true;
 }
 
+// `#[f x | x <- xs]` has as many elements as `xs`, so the array gets its size
+// at once, and no push needs to look whether there is room.
+fn prepareCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, source: Val, index: u32, end: u32, ptr_view_step: u32) -> bool {
+    let slot = w(g, state, 0);
+    let gen = w(g, state, 1);
+    // Worker handles carry (entry, entry) or (base, length) instead of a (slot, gen) pair.
+    if info.kind != core::LoopKind.array || !knownMutable(g, f, state) ||
+        slot == gen || findDirectArrayBySlot(f, slot) >= 0 ||
+        findWorkerM(g, f, slot, gen) >= 0 || findWorkerR(g, f, slot, gen) >= 0 { return false; }
+    let m .= g.units[f.unit - 1];
+    let c = m.loopCarries(id)[0];
+    if onlyPush(g, m, info.body, state.ty, c.iteration, c.backedge) == 0 { return false; }
+    let item, eerr = elementOf(g, f, state.ty, id);
+    if eerr != Error.none { return false; }
+    let size, serr = stride(g, f, item, id);
+    if serr != Error.none || size == 0 || size > 65536 { return false; }
+    let trip = local32(g, f);
+    streamTripCount(g, source, index, end, ptr_view_step);
+    lset(g, trip);
+    collectInto(g, f, w(g, state, 0), w(g, state, 1), trip, size, f.fresh_loop == squid_direct_emit::key64(f.unit, id));
+    reportDecision(g, f, id, "capacity", "proven", "collect");
+    return true;
+}
+
+// Make room for `trip` more elements, which are then all pushed.
+fn collectInto(g: Generator&, f: Fn&, slot: u32, gen: u32, trip: u32, size: u32, fresh: bool = false) {
+    lget(g, trip);
+    let nonempty = open(g, f, OP_if_);
+    let entry = local32(g, f);
+    let length = local32(g, f);
+    let base = local32(g, f);
+    lget(g, slot); lget(g, gen); callf(g, g.runtime_().check); ltee(g, entry);
+    loadI32(g, rt::entry_length); lset(g, length);
+    if fresh {
+        fillFreshArray(g, f, entry, trip, size);
+    } else {
+        // Include previous yields. Reject wraparound before reserve checks the
+        // element and byte limits and establishes mutability.
+        lget(g, trip); i32Const(g, rt::max_elements); op(g, OP_i32_gt_u); trap(g, f);
+        lget(g, slot); lget(g, gen);
+        lget(g, length); lget(g, trip); op(g, OP_i32_add);
+        i32Const(g, size); callf(g, g.runtime_().reserve);
+    }
+    lget(g, entry); loadI32(g, rt::entry_base); lset(g, base);
+    popCheckedArraysAt(f, nonempty);
+    close(g, f);
+    invalidateCheckedContainers(f);
+    f.append_slot = slot;
+    f.append_generation = gen;
+    f.append_entry = entry;
+    f.append_base = base;
+    f.append_length = length;
+}
+
 // The return value tells the caller whether to clear a cached append slot.
 // Seeking is independent of that cache and also works for other consumers.
 fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
@@ -7528,6 +7629,7 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
     if carries.len != 1 || carries[0].backedge == 0 { return false; }
     let state = g.s.vals[iteration.start];
     if state.len < 2 { return false; }
+    if tagOf(g, state.ty) == wasmty::Tag.array { return allow_collect && prepareCollect(g, f, id, info, state, source, index, end, ptr_view_step); }
     let payload = g.types.stepPayload(state.ty);
     if payload == 0 { return false; }
     let pat = m.pattern(info.pattern);
@@ -7601,7 +7703,8 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
     if serr != Error.none || size == 0 { return false; }
     let slot = w(g, state, (wrappers as i64) + 1);
     let gen = w(g, state, (wrappers as i64) + 2);
-    if findDirectArrayBySlot(f, slot) >= 0 { return false; }
+    if slot == gen || findDirectArrayBySlot(f, slot) >= 0 ||
+        findWorkerM(g, f, slot, gen) >= 0 || findWorkerR(g, f, slot, gen) >= 0 { return false; }
     if seekable { lget(g, trip); }
     else { streamTripCount(g, source, index, end, ptr_view_step); }
     for i in 0..wrappers {
@@ -7620,28 +7723,8 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
             lget(g, count); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and); op(g, OP_select);
         }
     }
-    ltee(g, trip);
-    let nonempty = open(g, f, OP_if_);
-    let entry = local32(g, f);
-    let length = local32(g, f);
-    let base = local32(g, f);
-    lget(g, slot); lget(g, gen); callf(g, g.runtime_().check); ltee(g, entry);
-    loadI32(g, rt::entry_length); lset(g, length);
-    // Include previous yields. Reject wraparound before reserve checks the
-    // element and byte limits and establishes mutability.
-    lget(g, trip); i32Const(g, rt::max_elements); op(g, OP_i32_gt_u); trap(g, f);
-    lget(g, slot); lget(g, gen);
-    lget(g, length); lget(g, trip); op(g, OP_i32_add);
-    i32Const(g, size); callf(g, g.runtime_().reserve);
-    lget(g, entry); loadI32(g, rt::entry_base); lset(g, base);
-    popCheckedArraysAt(f, nonempty);
-    close(g, f);
-    invalidateCheckedContainers(f);
-    f.append_slot = slot;
-    f.append_generation = gen;
-    f.append_entry = entry;
-    f.append_base = base;
-    f.append_length = length;
+    lset(g, trip);
+    collectInto(g, f, slot, gen, trip, size);
     reportDecision(g, f, id, "capacity", "proven", "stream_collect");
     return true;
 }

@@ -1,0 +1,43 @@
+// A 12 V, 21 W automotive lamp, sampled at the tyre substep.
+// u is the fraction of the working temperature rise above ambient.
+// A hot tungsten wire draws less current than a cold one. Radiation
+// dominates losses near working temperature. Leads and fill gas
+// still carry heat away as the filament dims.
+import * as math from "std/math"
+
+pub type Pair is data = $Pair { stop: F32, reverse: F32 }
+pub const cold: Pair = $Pair { stop: 0.0, reverse: 0.0 }
+
+// Power in units of rated watts. Thermal capacity and the split
+// between radiative and other losses are estimates, shared by the cars.
+func energy (u: F32) -> (on: Bool): F32 =>
+  let electric = if on then 1.0 / (0.078 + 0.922*u) else 0.0
+  let temperature = 0.11 + 0.89*u
+  let square = temperature*temperature
+  let radiation = (square*square - 0.00014641) / 0.99985359
+  return electric - (0.84*radiation + 0.16*u)
+
+func heat (u: F32) -> (on: Bool) -> (dt: F32): F32 =>
+  if (on and u == 1.0) or (not on and u == 0.0):
+    return u
+  let step = dt / 0.145
+  let mid = clamp 0.0 1.0 (u + 0.5*step*energy u on)
+  let next = clamp 0.0 1.0 (u + step*energy mid on)
+  if on and next > 0.99995: return 1.0
+  if not on and next < 0.0001: return 0.0
+  return next
+
+pub func advance (lamps: own Pair) -> (braking: Bool) -> (backing: Bool) -> (dt: F32): Pair =>
+  lamps.stop := heat self braking dt
+  lamps.reverse := heat self backing dt
+  return lamps
+
+// Wien approximation normalised at 2700 K. Sample the red lens
+// at about 635 nm and the clear one near peak visual sensitivity.
+func flux (u: F32) -> (band: F32): F32 =>
+  if u < 0.35: return 0.0
+  if u == 1.0: return 1.0
+  return math.exp_f32 (band * (1.0 - 1.0/(0.11+0.89*u)))
+
+pub func red (lamps: Pair): F32 => flux lamps.stop 8.39
+pub func white (lamps: Pair): F32 => flux lamps.reverse 9.60

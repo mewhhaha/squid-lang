@@ -97,12 +97,14 @@ export const games: GameInfo[] = [
     keys: [
       ["← → or 1–6", "choose a car"],
       ["F in the garage", "practise a drift, a transition or the hairpin from a rolling start"],
+      ["B on a lesson card", "switch from Open to Footwork for clutch kicks or pendulum turns"],
       ["V in Drift School", "watch a gold run. Space changes speed and Enter starts your attempt"],
       [
         "X in the garage",
         "choose two laps, a 1.30 km duel against the Trueno or BMW, or a solo 1 km descent",
       ],
       ["B in the garage", "switch between Drift Cup and Factory"],
+      ["B on a descent", "show or hide the ghost of your best run in this car and class"],
       [
         "O or Photo",
         "freeze a run or replay. Drag to orbit, click to focus and press Enter to save a PNG",
@@ -118,6 +120,7 @@ export const games: GameInfo[] = [
       ],
       ["Enter or Space", "start the race"],
       ["Space", "handbrake"],
+      ["Shift or Z", "hold the clutch in. Keep on the gas and release for a clutch kick"],
       ["Q / E", "take control and shift down / up"],
       ["M", "switch between manual and automatic shifts"],
       ["T", "toggle steering, throttle and brake assists"],
@@ -130,7 +133,7 @@ export const games: GameInfo[] = [
       ["R", "recover the car, retry an exercise or restart the replay"],
       [
         "Game controller",
-        "stick to steer, triggers for pedals, bumpers to shift, X for gearbox, Back for class and B for Drift School in the garage, right stick click for assists and left stick click for replay",
+        "left stick to steer, triggers for pedals, right stick down for clutch, bumpers to shift, X for gearbox, Back for class and B for Drift School in the garage, right stick click for assists and left stick click for replay",
       ],
     ],
     move: [
@@ -140,6 +143,7 @@ export const games: GameInfo[] = [
     act: [
       { label: "Gas", name: "Throttle", button: 4 },
       { label: "Brake", name: "Brake", button: 8 },
+      { label: "Clutch", name: "Clutch", button: 33554432 },
       { label: "Slide", name: "Handbrake", button: 16 },
       { label: "View", name: "Change camera", button: 32 },
       { label: "Reset", name: "Back on the road", button: 128 },

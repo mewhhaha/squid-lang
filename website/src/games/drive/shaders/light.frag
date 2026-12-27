@@ -99,8 +99,10 @@ vec3 around(vec3 p, vec3 d, float rough) {
   float h = sqrt(max(b * b - dot(to, to) + ball * ball, 0.0));
   float near = 1.0 - smoothstep(12.0, 60.0, length(to));
   vec3 leaned = normalize(mix(d, normalize(to + d * max(h - b, 0.0)), near));
-  vec3 c = textureLod(mirror, leaned, rough * mood.y).rgb;
-  return c;
+  float level = rough*mood.y;
+  vec3 look = leaned;
+  if (level<3.0 && dot(to,to)<10.0) look = on_car(mirror,p,d,level,leaned);
+  return textureLod(mirror,look,level).rgb;
 }
 vec4 on_screen(vec3 p, vec3 d, float turn, float rough) {
   #ifdef LOW_COST
@@ -197,6 +199,20 @@ vec2 interface_power(float ca, float k, float eta) {
   vec2 a = ca*vec2(1.0,eta*eta);
   vec2 r = (a-k)/(a+k);
   return r*r;
+}
+// The two faces of the smoked polycarbonate are parallel locally.
+// Sum round trips inside the shield for each polarisation separately.
+// Absorption grows with path length through the 3.2 mm sheet.
+vec3 shield_return(float ca,out vec3 pass) {
+  const float index = 1.58;
+  float k = sqrt(index*index-1.0+ca*ca);
+  vec2 r = interface_power(ca,k,index);
+  vec3 one_way = pow(vec3(0.78,0.84,0.94),vec3(index/k));
+  vec3 cycle = one_way*one_way;
+  vec3 s = (1.0-r.x)*(1.0-r.x)/(1.0-cycle*r.x*r.x);
+  vec3 p = (1.0-r.y)*(1.0-r.y)/(1.0-cycle*r.y*r.y);
+  pass = 0.5*one_way*(s+p);
+  return 0.5*(r.x+r.y+cycle*(r.x*s+r.y*p));
 }
 float polish(float ca, float film) {
   const float resin = 1.51;
@@ -346,9 +362,8 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float film, fl
       float skirt = beam_clear(shadows,p+n*0.025,i) * smoothstep(0.0,0.22,z);
       if (skirt <= 0.0001) continue;
       float reach = lens_offset(i);
-      float spread = z * 0.38 + 0.48;
-      float cone = (1.0 - smoothstep(0.06, 0.18, (y + 0.01 * z) / (z + 0.9)))
-                 * smoothstep(-0.49, -0.17, y / (z + 1.2));
+      float spread = dipped_spread(z);
+      float cone = dipped_limit(y,z);
       vec2 lobes = beam_lobes(beam.x,reach,spread);
       vec3 centre = axis*(0.5*(mounts[i].x+mounts[i].y)-along) - left*side - up*y;
       vec3 split = left*lamps[i].x + axis*(0.5*(mounts[i].x-mounts[i].y));
@@ -362,11 +377,8 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float film, fl
       }
       cone *= skirt;
       if (cone < 0.0001) continue;
-      vec2 wide = lobes*beam_blend(reach,spread);
-      float high = (y + z * 0.042) / (z + 0.6);
-      vec2 focus = paired_beams(beam.x,reach,spread * 0.27735);
-      vec2 power = (67.0*wide + 165.0*exp(-110.0*high*high)*focus) / (12.0+z*z);
-      if (i != 0) cone *= 0.59 * (1.0 - smoothstep(20.0, 34.0, z));
+      vec2 power = dipped_flux(vec3(beam.x,y,z),reach,spread,lobes);
+      cone *= dipped_range(i,z);
       float alpha = max(film >= 0.0 ? 0.012 : 0.22,rough * rough);
       float area = light_size[i].x*light_size[i].y;
       vec3 radiance = power.x * head_radiance(a,n,v,base,alpha,area,film)
@@ -398,6 +410,24 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float film, fl
                    + reflected_lamp(b,ray,n,rough,light_size[i].zw);
         float roadFacing = smoothstep(0.25,0.58,n.y) * (1.0 - smoothstep(0.30,0.42,height));
         lit += vec3(1.0,0.018,0.004) * (1.65 + 6.40 * stop) * (cut * roadFacing * spot);
+      }
+      // A broad white pool immediately behind the car. Image the
+      // separate lenses on wet ground at their actual projected size.
+      float flux = reversing[i].w;
+      if (flux > 0.0001) {
+        float spill = 0.0;
+        float returnLight = 0.0;
+        for (int j=0;j<2;j++) {
+          if (j==0 && reversing[i].x<0.0) continue;
+          vec3 delta = clear_source(i,j)-vec3(side,height,along);
+          vec3 src = left*delta.x + up*delta.y + axis*delta.z;
+          float beam = smoothstep(0.0,0.26,delta.z);
+          spill += beam*rear_light(src,n,max(0.0,delta.z));
+          if (height < 0.42 && n.y > 0.25 && rough < 0.57)
+            returnLight += beam*reflected_lamp(src,ray,n,rough,clear_lens[i].zw);
+        }
+        float road = smoothstep(0.25,0.58,n.y) * (1.0 - smoothstep(0.30,0.42,height));
+        lit += reverse_colour(flux) * (flux * cut) * (3.15*(base+0.017)*spill+11.5*road*returnLight);
       }
     }
   }
@@ -513,6 +543,20 @@ void main() {
   float rough = clamp(b.z, 0.02, 1.0);
   bool crew = b.w < -1.0;
   float stuff = crew ? -2.0-b.w : b.w;
+  // Inside the nearest car a returning ray can meet the trim, a
+  // window or a live instrument. See helmet_light and dial_colour.
+  bool helmet = crew && stuff >= 10.0;
+  bool visor = helmet && (stuff < 12.0 || stuff >= 14.0);
+  bool dial = helmet && stuff >= 14.0;
+  float glass = clamp(stuff-(visor ? 10.0 : 12.0),0.0,1.0);
+  vec3 display = vec3(0.0);
+  if (dial) {
+    float bits = (stuff-14.0)*64.0;
+    vec3 lcd = vec3(floor(bits/32.0)/31.0,a.a,mod(bits,32.0)/31.0);
+    display = lcd*lcd*6.8;
+    a.a = 0.76;
+  }
+  if (helmet) stuff = visor ? 0.0 : 3.0;
   vec3 w = p + eye.xyz;
   vec3 sunshine = direct_at(w);
   vec3 v = -d;
@@ -544,6 +588,13 @@ void main() {
     float film = -1.0;
     float nv = clamp(dot(n, v), 0.02, 1.0);
     float transmission = 1.0;
+    vec3 shield = vec3(0.0);
+    if (visor) {
+      vec3 pass;
+      shield = shield_return(nv,pass);
+      base *= pass;
+      f0 = vec3(0.078,0.082,0.090);
+    }
     // The swatch is the dry diffuse return under an even sky,
     // before outgoing Fresnel loss. Summing successive trips
     // through the resin gives rho / (n²*(1-rho) + T*rho) for pigment
@@ -618,9 +669,17 @@ void main() {
       vec4 near = on_screen(p + n * 0.02 * (1.0 + far * 0.05), normalize(r + (vec3(hash12(gl_FragCoord.xy + turn), turn, hash12(gl_FragCoord.yx - turn)) - 0.5) * rough * 0.35), turn, rough);
       seen = mix(seen, near.rgb, near.a * (1.0 - smoothstep(0.30, 0.42, rough)));
     }
+    if (helmet) {
+      // The visor is inside the car. A ray which misses all the
+      // panes sees a dark lining illuminated by the cabin field.
+      vec3 trim = vec3(0.034,0.040,0.052)*sky;
+      vec3 inside = dial ? display : mix(trim,seen*vec3(0.71,0.79,0.86),glass);
+      seen = mix(seen,inside,cabin);
+    }
     if (wet && rough < 0.29 && far < 45.0) seen = in_pool(p,r,rough,seen);
     vec3 reflection = f0 * ab.x + ab.y;
     if (lacquer) reflection = vec3(polish(nv,film)*(ab.x+ab.y));
+    if (visor) reflection = shield*(ab.x+ab.y);
     c += seen * reflection * shut;
     if (far < 100.0) {
       float contact = 1.0;

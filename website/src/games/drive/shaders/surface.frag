@@ -26,14 +26,15 @@ vec3 albedo(vec2 uv, float layer) {
 #ifdef CAR
 uniform sampler2D instruments;
 uniform vec2 tach;
-uniform bool driver;
+uniform int driver; // 0 outside, 1 cabin, 2 live displays, 3 first photo sample
 #endif
 uniform sampler2D letters;
 uniform sampler2D signs;
 uniform sampler2D tree_tint;
 uniform sampler2D tree_face;
 uniform sampler2D chart;
-uniform vec4 coat;   // the car's colour; w: how hard it brakes
+uniform vec4 coat;   // the car's colour and stop filament output
+uniform float reverse_flux;
 uniform mat4 model;
 uniform vec4 sweep; // two blade angles, sweep fraction, course progress
 uniform vec4 scuffs[6]; // start, end, height, paint removed
@@ -78,6 +79,27 @@ vec3 bend(vec3 n, vec3 t, vec2 slant) {
   return normalize(n + t * slant.x + b * slant.y);
 }
 vec2 slant(vec4 texel) { return texel.xy * 2.0 - 1.0; }
+#ifdef HELMET_LIGHT
+void helmet_light(inout Skin s,bool visor) {
+  vec3 p = (at+(eye.xyz-model[3].xyz))*mat3(model);
+  vec3 d = reflect(normalize(at),s.n)*mat3(model);
+  float spread = max(s.rough*s.rough,0.44*length(fwidth(d)));
+  float side = badge.w == 86.0 ? -1.0 : 1.0;
+  vec4 pick;
+  if (visor && driver >= 2 && dial_ray(p,d,side,spread,tach,pick)) {
+    // The shift lights are brighter than the displays. Give them
+    // the full range and scale the LCDs by their emitted power.
+    vec3 lcd = pick.w < 0.0 ? sqrt(pick.rgb)
+      : textureLod(instruments,pick.xy,pick.z).rgb*(pick.w*sqrt(3.2/6.8));
+    lcd *= sqrt(at_wheel(p,d,side,condition.x,spread));
+    s.stuff = dial_colour(lcd);
+    s.open = lcd.g;
+  } else {
+    float blur = clamp(0.52*spread,0.004,0.11);
+    s.stuff = (visor ? 10.0 : 12.0)+transmission(p,d,blur);
+  }
+}
+#endif
 
 #ifndef CUT_ONLY
 // The view from the paint and rear-view mirror is a fraction of
@@ -251,15 +273,92 @@ float transfer(float cell, vec2 st, vec2 dx, vec2 dy) {
   return imprint(cell,st,dx,dy).x;
 }
 
-float digit_ink(vec2 p, float n) {
-  vec2 q = vec2(p.x,1.0-p.y);
-  float ink = transfer(16.0+n, q, dFdx(q), dFdy(q));
-  return max(abs(q.x-0.5),abs(q.y-0.5))>0.5 ? 0.0 : ink;
+// The other two channels of the lettering sheet carry the rally
+// printing. All four edges of each tile are multiples of 16 texels.
+// Take gradients before choosing a glyph, especially at the join
+// between the two figures when the car passes the camera side-on.
+float press_ink(vec2 origin, vec2 extent, vec2 p, vec2 dx, vec2 dy) {
+  // Outside a printed tile there is no ink. A constant clamped
+  // coordinate over a whole fragment quad can be undefined in
+  // some anisotropic samplers. Integrate the long axis explicitly.
+  vec2 edge = min(p,extent-p);
+  if (min(edge.x,edge.y)<=0.0) return 0.0;
+  const vec2 paper = vec2(768,288);
+  vec2 u = dot(dx,dx)>dot(dy,dy) ? dx : dy;
+  float span = max(0.001,length(u));
+  float minor = abs(dx.x*dy.y-dy.x*dx.y)/span;
+  float width = max(minor,span*0.34);
+  float level = clamp(log2(max(1.0,width*0.52)),0.0,4.0);
+  float pad = exp2(ceil(level))*0.5;
+  float amount = smoothstep(1.4,2.1,span/max(1.0,minor));
+  vec2 ink = vec2(0);
+  int taps = amount > 0.0 ? 3 : 1;
+  for (int i=0; i<taps; ++i) {
+    vec2 sample_at = p + (float(i)-1.0)*u*(0.33333*amount);
+    vec2 uv = (origin+clamp(sample_at,vec2(pad),extent-pad))/paper;
+    ink += textureLod(letters,uv,level).ba;
+  }
+  ink /= float(taps);
+  float aa = clamp(width*0.069,0.008,0.19);
+  float cut = smoothstep(0.5-aa,0.5+aa,ink.x);
+  return mix(cut,ink.y,smoothstep(0.8,2.4,width));
 }
 
 float race_number(vec2 p) {
-  float tens = floor(badge.w / 10.0);
-  return min(1.0, digit_ink(p, tens) + digit_ink(p - vec2(1.0, 0.0), badge.w - tens * 10.0));
+  vec2 dx = dFdx(p), dy = dFdy(p);
+  float tens = floor(badge.w*0.1);
+  bool second = p.x >= 96.0;
+  float n = second ? badge.w-10.0*tens : tens;
+  vec2 origin = vec2(mod(n,8.0)*96.0,floor(n*0.125)*144.0);
+  return press_ink(origin,vec2(96,144),p-vec2(second ? 96.0 : 0.0,0.0),dx,dy);
+}
+
+vec3 event_mark(vec2 p, vec3 night, vec3 white) {
+  // The cut ridgeline and the title occupy two equal rectangles.
+  vec2 origin = p.y < 70.0 ? vec2(480,144) : vec2(192,144);
+  vec2 scale = vec2(288.0/116.0,144.0/58.0);
+  vec2 q = vec2(p.x-9.0,p.y-(p.y<70.0 ? 11.0 : 73.0));
+  float mark = press_ink(origin,vec2(288,144),q*scale,dFdx(p)*scale,dFdy(p)*scale);
+  vec2 disc = p-vec2(50,34);
+  float see = inside(disc,vec2(0),vec2(23.0),23.0);
+  float rays = max(line(disc.y,2.0,1.0),line(disc.y,9.0,1.5));
+  vec3 sun = mix(vec3(1.0,0.53,0.043),vec3(0.95,0.037,0.003),smoothstep(-22.0,16.0,disc.y));
+  vec3 sky = mix(night,sun,see*(1.0-rays));
+  return mix(sky,white,mark);
+}
+
+// The vinyl follows the door pressing. Keep it clear of the actual
+// rubber strip and the window beading on each of the six shells.
+void competition_panel(inout Skin s, vec3 q, float flank) {
+  bool panda = badge.w == 86.0;
+  bool trabi = badge.w == 6.0;
+  bool golf = badge.w == 9.0;
+  bool french = badge.w == 21.0;
+  float centre = panda ? 0.674 : trabi ? 0.558 : golf ? 0.650 : french ? 0.632 : 0.642;
+  float slope = panda ? -0.011 : trabi ? 0.0 : golf ? 0.014 : french ? -0.012 : -0.006;
+  float high = panda ? 0.194 : trabi ? 0.238 : 0.228;
+  float along = (trabi ? 0.054 : 0.107) - q.z;
+  vec2 t = vec2(along*sign(q.x),centre+slope*q.z-q.y)/high;
+  if (abs(t.x)>1.36 || abs(t.y)>0.68 || flank<0.7) return;
+  vec2 p = t*144.0;
+  float edge = box(p,vec2(0),vec2(172,72),4.3);
+  float px = max(fwidth(edge),0.04);
+  vec3 night = vec3(0.009,0.014,0.022);
+  vec3 white = vec3(0.835,0.818,0.756);
+  p += vec2(172,72);
+  p.x += 0.135*(p.y-72.0);
+  vec2 number = (p-vec2(239.5,72.0))*vec2(1.035,1.076)+vec2(96,72);
+  float ink = race_number(number);
+  vec3 crest = event_mark(p,night,white);
+  float across = max(fwidth(p.x),0.1);
+  vec3 paper = mix(white,vec3(0.006,0.007,0.009),ink);
+  paper = mix(paper,vec3(0.87,0.055,0.009),filled(p.x-137.0,across));
+  paper = mix(paper,vec3(1.0,0.47,0.032),filled(p.x-131.0,across));
+  paper = mix(paper,crest,filled(p.x-128.0,across));
+  float inside_edge = filled(edge+2.35,px);
+  float mask = filled(edge,px);
+  s.tint = mix(s.tint,mix(night,paper,inside_edge),mask);
+  s.rough = mix(s.rough,0.251-0.048*ink,mask);
 }
 
 // Keep distinct front and rear hits apart. Where two marks overlap,
@@ -338,7 +437,7 @@ void shut_line(inout Skin s, vec2 edge) {
   s.rough = mix(s.rough,0.68,gap);
 }
 
-// Enamel, mouldings, panel joints and a simple period door number.
+// Enamel, mouldings, panel joints and printed vinyl.
 void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool panda = badge.w == 86.0;
   bool trabi = badge.w == 6.0;
@@ -348,7 +447,6 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool escort = badge.w == 18.0;
   float flank = abs(m.x);
   float side = abs(q.x);
-  float along = q.z * sign(q.x);
   s.stuff = 3.0;
   s.rough = 0.158;
   // The ivory Trabant roof carries its own enamel colour.
@@ -520,16 +618,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float lip = line(q.y, belt, 0.007) * smoothstep(0.40,0.70,flank);
       s.tint = mix(s.tint,vec3(0.41,0.015,0.012),lip);
     }
-    if (flank > 0.36) {
-      // Keep the whole competition number above the door moulding.
-      vec2 plate = vec2(0.14*sign(q.x)-along, q.y-(trabi ? 0.547 : 0.650));
-      vec2 blank = vec2(0.116,0.091);
-      float disc = inside(plate,vec2(0),blank,0.010);
-      float keyline = inside(plate,vec2(0),blank-0.006,0.006);
-      float ink = race_number((plate-vec2(0.12*plate.y,0.0)+vec2(0.101,0.084))/vec2(0.101,0.168));
-      vec3 paper = mix(vec3(0.054),vec3(0.81,0.79,0.70),keyline);
-      s.tint = mix(s.tint,mix(paper,vec3(0.009),ink),disc);
-    }
+    competition_panel(s,q,flank);
     shut_line(s,edge);
   }
 #if defined(CAR) && !defined(OUTSIDE)
@@ -1041,6 +1130,35 @@ void main() {
   }
   #ifdef CAR
   else if (kind == 3u) bodywork(s, local, normalize(face_local), extra > 0.5);
+  else if (kind == 39u) {
+    // Moulded plastic and metal both carry beads at the edge of
+    // the painted panel. The pull has a fine stipple. Keep its
+    // texture in body space so it stays still under passing lamps.
+    s.open = extra;
+    #ifndef OUTSIDE
+    if (dot(at,at) < 20.25 && extra > 0.60) {
+      vec3 n = normalize(face_local);
+      vec4 drops = panel_water(local,n,badge.w,sweep.w,0.64*px);
+      float fade = 1.0-smoothstep(2.2,4.5,length(at));
+      drops *= fade;
+      if (skin.y < -0.5) {
+        vec2 st = local.zy+local.x*vec2(0.82,0.54);
+        vec4 stipple = texture(grain,st*4.8);
+        vec3 tool = texture(clouds,st*6.2).rgb;
+        float fine = 1.0-smoothstep(0.0007,0.0025,px);
+        // Fingers polish the underside of the lip with use.
+        float worn = smoothstep(0.0,0.73,-n.y);
+        vec3 bump = vec3(tool.g-0.5,stipple.rg-0.5);
+        bump -= n*dot(bump,n);
+        s.n = normalize(s.n+mat3(model)*bump*fine*mix(0.29,0.09,worn));
+        s.rough += 0.14*(stipple.b-0.48)+0.13*(tool.b-0.5)-0.098*worn;
+        s.tint *= mix(1.0,0.70+0.53*stipple.a+0.20*tool.r,fine);
+      }
+      s.n = normalize(s.n + mat3(model)*drops.xyz);
+      s.rough = mix(s.rough,0.079,drops.w);
+    }
+    #endif
+  }
   else if (kind == 20u) {
     // Moulded ribs across the foot. The exposed lip and the wheel
     // side pick up more dirt than the sheltered back of the strip.
@@ -1121,6 +1239,11 @@ void main() {
       s.tint *= (0.51-0.18*min(1.0,v)) * ribs * rim;
       s.rough = 0.18;
       s.stuff = 0.22;
+      if (extra < 0.05 && reverse_flux > 0.0001) {
+        float lamp = (1.43+4.4*exp(-2.39*v)+6.65*exp(-17.0*v))*rim*ribs;
+        s.glow = s.tint*from_above(s.n) + reverse_colour(reverse_flux)*(reverse_flux*lamp);
+        s.stuff = 4.0;
+      }
     }
   }
   else if (kind == 12u) registration(s);
@@ -1301,12 +1424,16 @@ void main() {
     s.tint = mix(s.tint,ivory,line(crest,-0.0068,0.0014));
     s.tint = mix(s.tint,navy,max(line(crest,0.028,0.002),line(jaw,0.020,0.0018)));
     float zone = skin.x-0.5;
-    vec2 num = vec2((zone-sign(zone)*0.341)*29.0,h*22.0+0.416);
-    s.tint = mix(s.tint,navy,race_number(num+vec2(1.0,0.0)));
+    vec2 num = vec2((zone-sign(zone)*0.341)*38.0,0.084-h*25.0);
+    num.x += num.y*0.13;
+    s.tint = mix(s.tint,navy,race_number((num+vec2(1.0,0.5))*vec2(96.0,144.0)));
     float rim = min(abs(h-(0.025+0.042*wave)),0.26-turn);
     s.open = 0.94 - 0.18*(1.0-smoothstep(0.0,0.018,rim))*(1.0-step(0.25,turn));
     s.rough = 0.197;
     s.stuff = 3.0;
+    #ifdef HELMET_LIGHT
+    if (driver != 0) helmet_light(s,false);
+    #endif
   }
   else if (kind == 19u) {
     float edge = min(min(skin.x,skin.y),min(1.0-skin.x,1.0-skin.y));
@@ -1330,12 +1457,21 @@ void main() {
     float show = lens*(1.0-sunstrip)*smoothstep(0.015,0.085,angle)
                * (1.0-smoothstep(2.4,6.0,length(at)));
     if (show>0.001) {
-      vec3 under = eyes(local,face_local,badge.w,pixel);
-      // The smoke tint darkens on the long oblique path through the
-      // shield. Retain the Fresnel reflection from its outer surface.
-      vec3 transmission = mix(vec3(0.17,0.10,0.075),vec3(0.78,0.84,0.94),tint);
-      s.tint = mix(s.tint,under*transmission,show);
-      s.stuff = mix(s.stuff,0.0,show);
+      float seat = driver == 0 ? 0.0 : badge.w == 86.0 ? -1.0 : 1.0;
+      vec3 under = eyes(local,face_local,badge.w,pixel,seat);
+      // The near shield is resolved in the light pass, including
+      // the return from the second surface and its absorption.
+      #ifdef HELMET_LIGHT
+      if (driver != 0 && lens*(1.0-sunstrip) > 0.5) {
+        s.tint = mix(s.tint,under,show);
+        helmet_light(s,true);
+      } else
+      #endif
+      {
+        vec3 smoke_tint = mix(vec3(0.17,0.10,0.075),vec3(0.78,0.84,0.94),tint);
+        s.tint = mix(s.tint,under*smoke_tint,show);
+        s.stuff = mix(s.stuff,0.0,show);
+      }
     }
     #endif
   }
@@ -1528,7 +1664,14 @@ void main() {
   float through = haze(normalize(at), far_off);
   vec3 fog = diffuse_sky() * textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8;
   c = ridge_light(c, fog, through, normalize(at), far_off, heaven, clouds);
-  light = vec4(min(c, vec3(60.0)), 1.0);
+  // The linear inverse range of the first surface survives filtering.
+  // Reserve zero for the sky, negative values for moving vehicles.
+  #ifdef CAR
+  const float motion = -1.0;
+  #else
+  const float motion = 1.0;
+  #endif
+  light = vec4(min(c, vec3(60.0)), motion / max(far_off,0.1));
   #else
   // Glittering normals make noise, so what the eye cannot resolve becomes roughness.
   vec3 dx = dFdx(s.n), dy = dFdy(s.n);
@@ -1540,10 +1683,24 @@ void main() {
   #ifdef CAR
   // Only the near driver's helmet and coveralls are lit through
   // the local car's windows. Preserve the underlying material.
-  if (driver) s.stuff = -2.0-s.stuff;
+  if (driver != 0) s.stuff = -2.0-s.stuff;
   #endif
   out_face = vec4(fold(s.n), s.rough, s.stuff);
   out_drift = (now.xy / now.w - before.xy / before.w) * 0.5;
+  #if defined(CAR) && !defined(BONNET) && !defined(AXLES)
+  // The centre ray of a still has no previous frame, reprojection
+  // or motion blur. Borrow the unused velocity for a subject ID and
+  // axial depth. All later rays need real motion for reflections.
+  if (driver == 3) {
+    if (kind == 19u && to_eye != 0.0) {
+      out_drift = vec2(to_eye < 0.0 ? 10.0 : 11.0, now.w*(1.0+abs(to_eye)/length(at)));
+    } else if (kind == 40u || kind == 42u || kind == 44u || kind == 45u) {
+      // The unposed grip identifies the shifting hand even at lock.
+      bool inner = (badge.w == 86.0) == (local.x < 0.0);
+      out_drift = vec2(inner ? 8.0 : 9.0, now.w);
+    }
+  }
+  #endif
   #endif
 #endif
 }

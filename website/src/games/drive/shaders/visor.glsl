@@ -2,6 +2,9 @@
 // The visor is already a curved mesh. Trace only the tiny part of the
 // driver enclosed by it. Coordinates are millimetres in helmet space.
 // The two eyes and the bridge sit at different depths even in profile.
+// First ray of a frozen cabin exposure. Sign identifies each eye.
+// The axial distance to the shield is added in the surface pass.
+float to_eye = 0.0;
 uniform vec4 sight; // horizontal and vertical slopes, lid closure, pupil radius in mm
 
 // A smooth union of quadrics. xyz is the gradient of the implicit
@@ -33,29 +36,104 @@ float eyelash(float dist, float width, float aa) {
   return 1.0-smoothstep(width-aa,width+aa,abs(dist));
 }
 
-// Recess the pupil behind a wet cornea. The iris rotates with the gaze,
-// the reflected line of sky stays on the convex outer surface.
-vec3 cornea(vec3 sphere, vec3 ray, vec3 target, float aa, float shade, float seed) {
-  vec3 across = normalize(vec3(target.z,0,-target.x));
-  vec2 p = vec2(dot(sphere,across),dot(sphere,cross(target,across)));
-  float r = length(p);
-  float fibre = atan(p.y,p.x+0.0001);
-  float iris = mix(1.0,smoothstep(5.95-aa,6.45+aa,r),smoothstep(8.7,11.0,dot(target,sphere)));
-  float pupil = smoothstep(sight.w-aa,sight.w+aa,r);
-  vec3 sclera = vec3(0.39,0.34,0.31)*mix(1.0,0.44,smoothstep(7.5,13.3,r));
-  vec3 hue = mix(vec3(0.094,0.047,0.016),vec3(0.061,0.142,0.13),smoothstep(0.37,0.95,seed));
-  float spokes = 0.095*sin(fibre*37.0+r*0.52)+0.13*sin(fibre*62.0-r*0.79);
-  hue *= (1.0+spokes*(1.0-smoothstep(0.06,0.42,aa)))*(1.0-smoothstep(4.6,6.05,r));
-  vec3 wet = mix(vec3(0.004)+hue*pupil,sclera,iris);
-  wet *= shade;
-  vec3 sky = reflect(ray,sphere/13.3);
-  float window = smoothstep(0.04,0.35,sky.y)*(1.0-smoothstep(0.49,0.74,sky.y))*smoothstep(-0.15,0.54,sky.z);
-  float spot = max(0.0,dot(sky,vec3(-0.247,0.328,0.911)));
-  wet += vec3(0.68,0.82,1.0)*(0.08*window+1.6*pow(spot,360.0));
-  return wet;
+#ifdef HELMET_LIGHT
+uniform samplerCube mirror;
+uniform vec4 gaze;
+
+// Undo the viewer transform used by driver_pose. The driver's head
+// can be looking well away from the centre of the windscreen.
+vec3 head_turn(vec3 p) {
+  p.yz = rotation(-gaze.y)*p.yz;
+  p.xz = rotation(-gaze.x)*p.xz;
+  p.xy = rotation(gaze.z)*p.xy;
+  return p;
 }
 
-vec3 eyes(vec3 atRest, vec3 direction, float number, float aa) {
+vec3 catchlight(vec3 p,vec3 sky,float side,float blur) {
+  vec3 direction = head_turn(sky);
+  vec3 origin = vec3(side*0.317,1.002,-0.096) + head_turn((p+vec3(0,112,0))*0.001);
+  float mask = transmission(origin,direction,blur);
+  if (mask<=0.0) return vec3(0.0);
+  vec3 up = upright[0].xyz;
+  vec3 front = heading[0].xyz;
+  mat3 frame = mat3(cross(up,front),up,front);
+  vec3 field = textureLod(mirror,frame*direction,clamp(log2(128.0*blur),0.0,5.0)).rgb;
+  // Resolve a small catchlight from the bright upper edge of the
+  // windscreen. The probe filters it away at the scale of a cornea.
+  // Conserve its angular integral as it shrinks below a pixel.
+  vec3 lip = mix(screens[0],screens[1],0.846);
+  vec3 to_lip = normalize(vec3(lip.x*0.52*side,lip.yz)-origin);
+  float radiance = dot(textureLod(mirror,frame*to_lip,2.4).rgb,vec3(0.23,0.65,0.12));
+  float width = 0.0038+0.12*blur*blur;
+  float edge = exp((dot(direction,to_lip)-1.0)/width)*0.0038/width;
+  float level = 0.23+0.77*radiance/(radiance+0.12);
+  return mask*vec3(0.71,0.82,0.94)*(field+vec3(18.0,20.0,21.0)*(level*edge));
+}
+#endif
+
+// The visible globe is a 13.3 mm sphere with a steeper clear cap.
+// Follow the ray through the stroma and aqueous humour to the iris.
+// Its apparent diameter and the far edge of the pupil now change as
+// the driver checks the apex or the camera moves past the side window.
+vec3 cornea(vec3 sphere,vec3 ray,vec3 aim,float aa,float shade,float seed,vec3 centre,float seat) {
+  const float globe = 13.3;
+  const float radius = 8.5;
+  const float depth = 5.95;
+  const float join_z = (globe*globe-radius*radius+depth*depth)/(2.0*depth);
+  vec3 pole = depth*aim;
+  vec3 q = sphere-pole;
+  float b = dot(q,ray);
+  float disc = b*b-dot(q,q)+radius*radius;
+  float travel = -b-sqrt(max(0.0,disc));
+  vec3 cap = sphere+travel*ray;
+  float edge = dot(cap,aim)-join_z;
+  float cone = min(min(0.18*disc,edge),-travel*1.6);
+  float visible = smoothstep(-aa,aa,cone);
+
+  vec3 normal = sphere/globe;
+  vec3 sclera = vec3(0.55,0.49,0.435);
+  sclera *= 0.58+0.42*smoothstep(0.0,0.90,dot(normal,aim));
+  vec3 colour = sclera;
+  if (visible>0.0 && disc>0.0) {
+    vec3 n = normalize(cap-pole);
+    vec3 inside = refract(ray,n,1.0/1.376);
+    // Concentric inner surface, 0.55 mm behind the outer dome.
+    float back = radius-0.55;
+    float t = -dot(cap-pole,inside);
+    vec3 under = cap+inside*(t-sqrt(max(0.0,t*t+back*back-radius*radius)));
+    vec3 fluid = refract(inside,normalize(under-pole),1.376/1.336);
+    float path = (dot(under,aim)-10.85)/max(0.1,-dot(fluid,aim));
+    vec3 hit = under+path*fluid;
+    vec3 across = normalize(vec3(aim.z,0,-aim.x));
+    vec2 p = vec2(dot(hit,across),dot(hit,cross(aim,across)));
+    float r = length(p);
+    float fibre = atan(p.y,p.x+0.0001);
+    float pupil = smoothstep(sight.w-aa,sight.w+aa,r);
+    vec3 hue = mix(vec3(0.118,0.058,0.021),vec3(0.066,0.157,0.145),smoothstep(0.37,0.95,seed));
+    float spokes = 0.16*sin(fibre*37.0+r*0.52)+0.13*sin(fibre*62.0-r*0.79);
+    hue *= 1.0+spokes*(1.0-smoothstep(0.06,0.42,aa));
+    hue *= 1.0-0.80*smoothstep(4.7,5.6,r);
+    vec3 iris = mix(vec3(0.003),hue,pupil);
+    float white = smoothstep(5.5-aa,6.0+aa,r);
+    colour = mix(sclera,iris,visible*(1.0-white));
+    normal = normalize(mix(normal,n,visible));
+  }
+  vec3 sky = reflect(ray,normal);
+  vec3 wet = colour*shade;
+  float cos_a = clamp(-dot(normal,ray),0.0,1.0);
+  float fresnel = 0.025+0.975*pow(1.0-cos_a,5.0);
+  #ifdef HELMET_LIGHT
+  if (seat != 0.0) {
+    float blur = clamp(0.14*aa,0.012,0.21);
+    vec3 reflected = catchlight(centre+sphere,sky,seat,blur);
+    return wet*(1.0-fresnel)+reflected*(fresnel*2.7);
+  }
+  #endif
+  float window = smoothstep(0.04,0.35,sky.y)*(1.0-smoothstep(0.49,0.74,sky.y))*smoothstep(-0.15,0.54,sky.z);
+  return wet+vec3(0.68,0.82,1.0)*(0.08*window);
+}
+
+vec3 eyes(vec3 atRest, vec3 direction, float number, float aa, float seat) {
   vec3 ray = normalize(direction);
   vec3 p = atRest*1000.0;
   // Parallel surfaces would merely slide the ray sideways. Use the
@@ -113,6 +191,12 @@ vec3 eyes(vec3 atRest, vec3 direction, float number, float aa) {
   upper = mix(upper,lower+1.1*curve,blink);
   lower += blink*curve*1.1;
   float lid = min(min(upper-q.y,q.y-lower),13.1-abs(q.x));
+  // Measure from the inner wall through the visible socket. Use
+  // the apparent thickness of the shield in air. Keep the same
+  // subject when the lids meet between glances.
+  if (dot(q,q)<64.0 && point.z>76.0) {
+    to_eye = sign(point.x)*(length(point-p) + 3.2/1.58)*0.001;
+  }
   float socketShade = 1.0-smoothstep(5.0,16.0,length(q*vec2(0.67,1.0)));
   skin *= 1.0-0.62*socketShade;
   skin *= 1.0-0.46*eyelash(q.y-upper-3.4,0.62,aa)*curve;
@@ -135,12 +219,17 @@ vec3 eyes(vec3 atRest, vec3 direction, float number, float aa) {
     float h = b*b-dot(eye,eye)+13.3*13.3;
     vec3 sphere = eye-ray*(min(0.0,b)+sqrt(max(0.0,h)));
     sphere = normalize(sphere)*13.3;
-    float lidShade = mix(0.06,0.62,smoothstep(0.0,5.2,upper-q.y));
+    float lidShade = mix(0.09,0.70,smoothstep(0.0,5.2,upper-q.y));
     float duct = mix(0.25,1.0,smoothstep(-13.0,-6.3,q.x));
     float visible = smoothstep(-6.0,7.0,h)*smoothstep(0.0,2.1,-b);
     vec3 ivory = vec3(0.157,0.118,0.096)*lidShade*duct;
-    vec3 wet = mix(ivory,cornea(sphere,ray,aim,aa,lidShade*duct,seed),visible);
+    vec3 wet = mix(ivory,cornea(sphere,ray,aim,aa,lidShade*duct,seed,centre,seat),visible);
+    // A narrow tear line just inside the lower lid. The pink inner
+    // corner disappears as the lids meet.
+    wet = mix(wet,vec3(0.31,0.094,0.078)*lidShade,0.68*(1.0-smoothstep(-12.4,-9.2,q.x)));
     wet *= smoothstep(-0.2,2.4,lid+1.1);
+    float tear = eyelash(q.y-lower-0.28,0.14,aa)*min(1.0,0.28/aa);
+    wet += vec3(0.16,0.17,0.18)*tear*curve;
     skin = mix(skin, wet, smoothstep(-aa,aa,lid)*(1.0-blink*blink*blink));
   }
 

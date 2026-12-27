@@ -84,6 +84,8 @@ struct CheckedGrow {
     depth: u32 = 0
 }
 let max_checked_views = 64;
+let max_owner_facts = 128;
+let max_scalar_masks = 128;
 struct CheckedView {
     slot: u32 = 0xffffffff,
     generation: u32 = 0,
@@ -258,6 +260,7 @@ struct CheckedPool {
     generation: u32 = 0,
     base: u32 = 0xffffffff,
     length: u32 = 0xffffffff,
+    exact_length: u32 = 0xffffffff,
     depth: u32 = 0,
 }
 struct ProvenView {
@@ -265,6 +268,10 @@ struct ProvenView {
     generation: u32 = 0,
     start: u32 = 0,
     length: u32 = 0,
+    // A guarded check establishes an implication, never an owner for an empty view.
+    nonempty_only: bool = false,
+    guard_index: u32 = 0xffffffff,
+    borrowed_param: bool = false,
     depth: u32 = 0,
 }
 let known_closure_host_view: u8 = 4;
@@ -403,6 +410,8 @@ struct Fn {
     response_allocation: u32 = 0,
     // Scoped to an append loop. A proven reservation needs no limit
     // local. Open-ended streams refill through runtime.push instead.
+    // The last loop that starts with an array that was just made, and is empty.
+    fresh_loop: u64 = 0,
     append_slot: u32 = 0xffffffff,
     append_generation: u32 = 0xffffffff,
     append_entry: u32 = 0,
@@ -419,7 +428,7 @@ struct Fn {
     const_u64_len: i64 = 0,
     ext_u32_u64: ExtU32U64[16] = [ExtU32U64 {}; 16],
     ext_u32_u64_len: i64 = 0,
-    known_mutable: MutableOwner[64] = [MutableOwner {}; 64],
+    known_mutable: MutableOwner[max_owner_facts] = [MutableOwner {}; max_owner_facts],
     known_mutable_len: i64 = 0,
     invariants: LoopInvariant[8] = [LoopInvariant {}; 8],
     invariants_len: i64 = 0,
@@ -433,7 +442,7 @@ struct Fn {
     checked_range: CheckedRange = CheckedRange {},
     checked_arrays: CheckedArray[64] = [CheckedArray {}; 64],
     checked_arrays_len: i64 = 0,
-    checked_grows: CheckedGrow[64] = [CheckedGrow {}; 64],
+    checked_grows: CheckedGrow[max_owner_facts] = [CheckedGrow {}; max_owner_facts],
     checked_grows_len: i64 = 0,
     checked_views: CheckedView[max_checked_views] = [CheckedView {}; max_checked_views],
     checked_views_len: i64 = 0,
@@ -449,7 +458,7 @@ struct Fn {
     view_mem_len: i64 = 0,
     checked_elems: CheckedElem[8] = [CheckedElem {}; 8],
     checked_elems_len: i64 = 0,
-    checked_field_vals: CheckedFieldVal[64] = [CheckedFieldVal {}; 64],
+    checked_field_vals: CheckedFieldVal[max_owner_facts] = [CheckedFieldVal {}; max_owner_facts],
     checked_field_vals_len: i64 = 0,
     cond_snap: CondSnap = CondSnap {},
     checked_bounds: CheckedBound[64] = [CheckedBound {}; 64],
@@ -458,7 +467,7 @@ struct Fn {
     checked_le_len: i64 = 0,
     checked_ge_const: CheckedGeConst[16] = [CheckedGeConst {}; 16],
     checked_ge_const_len: i64 = 0,
-    checked_masks: CheckedMask[32] = [CheckedMask {}; 32],
+    checked_masks: CheckedMask[max_scalar_masks] = [CheckedMask {}; max_scalar_masks],
     checked_masks_len: i64 = 0,
     checked_adds: CheckedAdd[32] = [CheckedAdd {}; 32],
     checked_adds_len: i64 = 0,
@@ -484,7 +493,7 @@ struct Fn {
     inlined_uncaptured_len: i64 = 0,
     // Transitive depth of cross-function KnownClosure specialization for this body.
     call_spec_depth: u8 = 0,
-    // Uniquely-owned local/own-param array/container bindings eligible for in-place spark reuse.
+    // Binding depth, optionally tagged WRITABLE_ONLY to exclude in-place reuse.
     unique_owned: intmap::Map = intmap::Map {},
     loop_depth: u32 = 0,
     promote_tail_return_depth: u32 = 0,
@@ -626,6 +635,9 @@ struct Fn {
     self_tco_inputs: Vals = Vals {},
     tail_call_node: u32 = 0,
     direct_returns: bool = false,
+    // Where the body of the function records its marks. The statements before it open no storage, so what they
+    // return leaves the function at once.
+    lead: Lead = Lead {},
     assoc_tco_local: u32 = 0xffffffff,
     assoc_tco_opcode: u8 = 0,
     assoc_tco_ty: Ty = 0,
@@ -960,7 +972,7 @@ fn findExtU32U64(f: const Fn&, u64_local: u32) -> u32, bool {
     return 0, false;
 }
 fn recordCheckedMask(f: Fn&, index: u32, max_local: u32, max_const: u32, has_const: bool) {
-    if f.checked_masks_len >= 32 { return; }
+    if f.checked_masks_len >= max_scalar_masks { return; }
     f.checked_masks[f.checked_masks_len] = CheckedMask { index, max_local, max_const, has_const, f.depth };
     f.checked_masks_len += 1;
 }
@@ -1097,7 +1109,7 @@ fn isMutableOwnerTag(tag: wasmty::Tag) -> bool {
     return tag == wasmty::Tag.array || tag == wasmty::Tag.packed || tag == wasmty::Tag.seq;
 }
 fn knownMutable(g: const Generator&, f: const Fn&, owner: Val) -> bool {
-    if !isMutableOwnerTag(tagOf(g, owner.ty)) { return false; }
+    if !isMutableOwnerTag(tagOf(g, owner.ty)) || g.types.arrayFrozen(owner.ty) { return false; }
     let slot = w(g, owner, 0);
     let generation = w(g, owner, 1);
     for at in 0..f.known_mutable_len {
@@ -1107,7 +1119,7 @@ fn knownMutable(g: const Generator&, f: const Fn&, owner: Val) -> bool {
     return false;
 }
 fn recordMutableAtDepth(g: const Generator&, f: Fn&, owner: Val, depth: u32) {
-    if !isMutableOwnerTag(tagOf(g, owner.ty)) || f.known_mutable_len >= 64 || knownMutable(g, f, owner) { return; }
+    if !isMutableOwnerTag(tagOf(g, owner.ty)) || g.types.arrayFrozen(owner.ty) || f.known_mutable_len >= max_owner_facts || knownMutable(g, f, owner) { return; }
     f.known_mutable[f.known_mutable_len] = MutableOwner { w(g, owner, 0), w(g, owner, 1), depth };
     f.known_mutable_len += 1;
 }
@@ -1402,24 +1414,70 @@ fn findCheckedPoolByHandle(f: const Fn&, slot: u32, generation: u32) -> i64 {
     }
     return -1;
 }
-fn recordCheckedPool(f: Fn&, unit: u32, binding: u32, ty: Ty, slot: u32, generation: u32) {
+fn recordCheckedPool(f: Fn&, unit: u32, binding: u32, ty: Ty, slot: u32, generation: u32, exact_length: u32) {
     if findCheckedPool(f, unit, binding, ty) >= 0 || f.checked_pools_len >= 32 { return; }
-    f.checked_pools[f.checked_pools_len] = CheckedPool { unit: unit, binding: binding, ty: ty, slot: slot, generation: generation, depth: f.depth };
+    f.checked_pools[f.checked_pools_len] = CheckedPool { unit: unit, binding: binding, ty: ty, slot: slot, generation: generation, exact_length: exact_length, depth: f.depth };
     f.checked_pools_len += 1;
 }
-fn findProvenView(f: const Fn&, slot: u32, generation: u32, start: u32, length: u32) -> i64 {
+fn findProvenView(f: const Fn&, slot: u32, generation: u32, start: u32, length: u32, nonempty: bool = false) -> i64 {
     var i = f.proven_views_len;
     while i > 0 {
         i -= 1;
         let e = f.proven_views[i];
-        if e.slot == slot && e.generation == generation && e.start == start && e.length == length { return i; }
+        if e.slot != slot || e.generation != generation || e.start != start || e.length != length { continue; }
+        if e.nonempty_only && !nonempty { continue; }
+        if e.guard_index != 0xffffffff && findCheckedBound(f, e.guard_index, length) < 0 { continue; }
+        return i;
     }
     return -1;
 }
-fn recordProvenView(f: Fn&, slot: u32, generation: u32, start: u32, length: u32) {
-    if findProvenView(f, slot, generation, start, length) >= 0 || f.proven_views_len >= 64 { return; }
-    f.proven_views[f.proven_views_len] = ProvenView { slot: slot, generation: generation, start: start, length: length, depth: f.depth };
+fn recordProvenView(f: Fn&, slot: u32, generation: u32, start: u32, length: u32,
+    nonempty_only: bool = false, borrowed_param: bool = false, guard_index: u32 = 0xffffffff) {
+    if findProvenView(f, slot, generation, start, length, nonempty_only) >= 0 || f.proven_views_len >= 64 { return; }
+    f.proven_views[f.proven_views_len] = ProvenView { slot: slot, generation: generation, start: start, length: length,
+        nonempty_only: nonempty_only, borrowed_param: borrowed_param, guard_index: guard_index, depth: f.depth };
     f.proven_views_len += 1;
+}
+// Move only handle and descriptor proofs to the pending intersection. An
+// entry computed in just one arm cannot be read on another arm.
+fn promoteHandleProofs(f: Fn&, depth: u32) {
+    for i in 0..f.checked_grows_len {
+        if f.checked_grows[i].depth > depth { f.checked_grows[i].depth = depth; }
+    }
+    for i in 0..f.proven_views_len {
+        if f.proven_views[i].depth > depth { f.proven_views[i].depth = depth; }
+    }
+}
+fn intersectHandleProofs(f: Fn&, grows: const CheckedGrow[:], views: const ProvenView[:]) {
+    var kept: i64 = 0;
+    for i in 0..f.checked_grows_len {
+        var right = f.checked_grows[i];
+        let at = findGrowIn(grows, right.slot, right.generation);
+        if at < 0 { continue; }
+        if grows[at].entry != right.entry {
+            if right.slot == right.generation { continue; }
+            // A shadow from just one arm adds nothing to the outer proof.
+            if findGrowIn(f.checked_grows[..kept], right.slot, right.generation) >= 0 { continue; }
+            right.entry = 0xffffffff;
+        }
+        f.checked_grows[kept] = right;
+        kept += 1;
+    }
+    f.checked_grows_len = kept;
+    kept = 0;
+    for i in 0..f.proven_views_len {
+        var right = f.proven_views[i];
+        for left in views {
+            if left.slot != right.slot || left.generation != right.generation || left.start != right.start ||
+                left.length != right.length || left.guard_index != right.guard_index { continue; }
+            right.nonempty_only = left.nonempty_only || right.nonempty_only;
+            right.borrowed_param = left.borrowed_param && right.borrowed_param;
+            f.proven_views[kept] = right;
+            kept += 1;
+            break;
+        }
+    }
+    f.proven_views_len = kept;
 }
 fn promoteCheckedFactsTo(f: Fn&, min_depth: u32, to_depth: u32) {
     if min_depth == 0 { return; }
@@ -1556,7 +1614,7 @@ fn applyCondSnap(f: Fn&, snap: const CondSnap&) {
     }
     for i in 0..snap.pviews_len {
         let e = snap.pviews[i];
-        recordProvenView(f, e.slot, e.generation, e.start, e.length);
+        recordProvenView(f, e.slot, e.generation, e.start, e.length, e.nonempty_only, e.borrowed_param, e.guard_index);
     }
     for i in 0..snap.pools_len {
         var e = snap.pools[i];
@@ -1589,7 +1647,7 @@ fn applyCondSnap(f: Fn&, snap: const CondSnap&) {
             let cur = f.known_mutable[j];
             if cur.slot == e.slot && cur.generation == e.generation { exists = true; break; }
         }
-        if !exists && f.known_mutable_len < 64 {
+        if !exists && f.known_mutable_len < max_owner_facts {
             f.known_mutable[f.known_mutable_len] = MutableOwner { e.slot, e.generation, f.depth };
             f.known_mutable_len += 1;
         }
@@ -1683,18 +1741,30 @@ fn recordCheckedArrayAtDepth(f: Fn&, slot: u32, generation: u32, base: u32, leng
 fn recordCheckedArray(f: Fn&, slot: u32, generation: u32, base: u32, length: u32) {
     recordCheckedArrayAtDepth(f, slot, generation, base, length, f.depth);
 }
-fn findCheckedGrow(f: const Fn&, slot: u32, generation: u32) -> i64 {
-    var i = f.checked_grows_len;
+fn findGrowIn(grows: const CheckedGrow[:], slot: u32, generation: u32) -> i64 {
+    var i = grows.len;
     while i > 0 {
         i -= 1;
-        let entry = f.checked_grows[i];
+        let entry = grows[i];
         if entry.slot == slot && entry.generation == generation { return i; }
     }
     return -1;
 }
+fn findCheckedGrow(f: const Fn&, slot: u32, generation: u32) -> i64 {
+    return findGrowIn(f.checked_grows[..f.checked_grows_len], slot, generation);
+}
 fn recordCheckedGrow(f: Fn&, slot: u32, generation: u32, entry: u32) {
-    if findCheckedGrow(f, slot, generation) >= 0 { return; }
-    if f.checked_grows_len >= 64 { return; }
+    let at = findCheckedGrow(f, slot, generation);
+    if at >= 0 {
+        if entry == 0xffffffff || f.checked_grows[at].entry != 0xffffffff { return; }
+        if f.checked_grows[at].depth == f.depth {
+            f.checked_grows[at].entry = entry;
+            return;
+        }
+        // Shadow the outer generation proof only where the new local dominates.
+        // Popping the scope restores the lazy proof for sibling paths.
+    }
+    if f.checked_grows_len >= max_owner_facts { return; }
     f.checked_grows[f.checked_grows_len] = CheckedGrow { slot: slot, generation: generation, entry: entry, depth: f.depth };
     f.checked_grows_len += 1;
 }
@@ -2030,8 +2100,11 @@ fn findCheckedFieldVal(f: const Fn&, ptr: u32, offset: u32, ty: Ty) -> i64 {
     return -1;
 }
 fn recordCheckedFieldVal(f: Fn&, ptr: u32, offset: u32, val: Val) {
-    if findCheckedFieldVal(f, ptr, offset, val.ty) >= 0 { return; }
-    if f.checked_field_vals_len >= 64 { return; }
+    let prior = findCheckedFieldVal(f, ptr, offset, val.ty);
+    // A materialized load can shadow a writable-only fact, never overwrite
+    // it in place. The load may be in a conditional scope.
+    if prior >= 0 && (val.len == 0 || f.checked_field_vals[prior].val.len != 0) { return; }
+    if f.checked_field_vals_len >= max_owner_facts { return; }
     f.checked_field_vals[f.checked_field_vals_len] = CheckedFieldVal { ptr: ptr, offset: offset, val: val, depth: f.depth };
     f.checked_field_vals_len += 1;
 }
@@ -2064,7 +2137,7 @@ fn recordCheckedElemTag(f: Fn&, slot: u32, generation: u32, index: u32, step: u3
     f.checked_elems[at].known_tag = tag;
     return at, prev;
 }
-fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val) {
+fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val, no_shrink: bool = false) {
     let slot = w(g, container, 0);
     let gen = w(g, container, 1);
     if f.checked_arrays_len != 0 {
@@ -2124,7 +2197,7 @@ fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val) {
         }
         f.checked_views_len = vout;
     }
-    if f.proven_views_len != 0 {
+    if !no_shrink && f.proven_views_len != 0 {
         var pout: i64 = 0;
         for i in 0..f.proven_views_len {
             let entry = f.proven_views[i];
@@ -2254,10 +2327,19 @@ fn recordCheckedBound(f: Fn&, index: u32, bound: u32) {
     if findCheckedBound(f, index, bound) >= 0 { return; }
     recordCheckedBoundSized(f, index, bound, 0);
 }
-fn invalidateCheckedArrayState(f: Fn&) {
+fn invalidateCheckedArrayState(f: Fn&, no_shrink: bool = false, keep_borrows: bool = false) {
     f.checked_arrays_len = 0;
     f.checked_views_len = 0;
-    f.proven_views_len = 0;
+    if !no_shrink {
+        var kept: i64 = 0;
+        if keep_borrows {
+            for i in 0..f.proven_views_len {
+                let proof = f.proven_views[i];
+                if proof.borrowed_param { f.proven_views[kept] = proof; kept += 1; }
+            }
+        }
+        f.proven_views_len = kept;
+    }
     f.checked_elems_len = 0;
     f.checked_bounds_len = 0;
     f.checked_le_len = 0;
@@ -2265,8 +2347,16 @@ fn invalidateCheckedArrayState(f: Fn&) {
     f.checked_affines_len = 0;
     f.checked_simd_len = 0;
 }
-fn invalidateCheckedContainers(f: Fn&) {
-    invalidateCheckedArrayState(f);
+// A release, rollback or opaque call can invalidate the handle itself.
+// Immutable pool identities outlive ordinary invocation-local owners.
+fn invalidateOwnerLifetime(f: Fn&) {
+    invalidateCheckedContainers(f);
+    f.checked_grows_len = 0;
+    f.known_mutable_len = 0;
+    f.cond_snap.valid = false;
+}
+fn invalidateCheckedContainers(f: Fn&, keep_borrows: bool = false) {
+    invalidateCheckedArrayState(f, false, keep_borrows);
     f.checked_field_vals_len = 0;
 }
 fn invalidateCheckedArrayVal(g: const Generator&, f: Fn&, value: Val) {
@@ -2298,6 +2388,23 @@ fn invalidateCheckedArrayVal(g: const Generator&, f: Fn&, value: Val) {
         }
     }
     f.known_mutable_len = owners;
+    var proofs: i64 = 0;
+    for i in 0..f.proven_views_len {
+        let e = f.proven_views[i];
+        if hasWord(g, value, e.slot) || hasWord(g, value, e.generation) || hasWord(g, value, e.start) ||
+            hasWord(g, value, e.length) || hasWord(g, value, e.guard_index) { continue; }
+        f.proven_views[proofs] = e;
+        proofs += 1;
+    }
+    f.proven_views_len = proofs;
+    var pools: i64 = 0;
+    for i in 0..f.checked_pools_len {
+        let e = f.checked_pools[i];
+        if hasWord(g, value, e.slot) || hasWord(g, value, e.generation) || hasWord(g, value, e.base) || hasWord(g, value, e.length) { continue; }
+        f.checked_pools[pools] = e;
+        pools += 1;
+    }
+    f.checked_pools_len = pools;
     if f.checked_arrays_len != 0 {
         var out: i64 = 0;
         for i in 0..f.checked_arrays_len {
@@ -3021,6 +3128,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             // Like a block, a suite ends when its previous statement
             // diverges. A never-returning initializer binds no value.
             while at < children.len && last.ty != wasmty::never {
+                if f.lead.body == id { leadStatement(g, f, m, id, at, NO_LEAD_BLOCK); }
                 if at >= guarded_until { guarded_until = at + guardAccessRun(g, f, m, children[at..]); }
                 let bval, bcount, berr = tryEmitBatchPush(g, f, children, at);
                 if berr != Error.none { f.skip_fill_len = saved_skip; return bval, berr; }
@@ -3331,14 +3439,24 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 let pre_flag: u32 = if rhsBoxedPreexisting(g, f, m, n.b) { UNIQUE_BOXED_PREEXISTING } else { 0 };
                 intmap::put(g.s.map_pool, f.unique_boxed, n.a, (f.loop_depth + 1) | pre_flag);
             }
-            if isFreshOwnedArrayRhs(g, f, m, n.b, value.ty) {
+            let boxed = ownedBoxCandidate(g, f, value);
+            if isFreshOwnedArrayRhs(g, f, m, n.b, value.ty) || (boxed && freshOwnedBox(g, f, m, n.b)) {
                 intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
-            } else if m.node(n.b).tag == core::Tag.update {
-                let uinfo = m.updateInfo(n.b);
-                let urb = localRef(m, uinfo.root);
-                if urb != 0 && isUniqueOwned(g, f, urb) && !bindingCaptured(g, f, urb) &&
-                    (ownedTotalUses(g, f, urb) == 1 || lastOwnedRead(g, f, urb, uinfo.root)) {
-                    intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
+            } else if boxed || m.node(n.b).tag == core::Tag.update {
+                let read = if m.node(n.b).tag == core::Tag.update { m.updateInfo(n.b).root } else { n.b };
+                // Replacing an array field with a pool handle weakens
+                // ownership even when the record is passed in locals.
+                let tag = tagOf(g, value.ty);
+                let aggregate = tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal;
+                let source = if aggregate { ownedBoxSource(g, f, m, n.b) } else { localRef(m, read) };
+                if source != 0 && hasWritableFieldsAt(g, f, source, f.loop_depth) && !bindingCaptured(g, f, source) {
+                    if isUniqueOwned(g, f, source) && (ownedTotalUses(g, f, source) == 1 || lastOwnedRead(g, f, source, read)) {
+                        intmap::put(g.s.map_pool, f.unique_owned, n.a, f.loop_depth + 1);
+                    } else if boxed {
+                        intmap::put(g.s.map_pool, f.unique_owned, n.a, WRITABLE_ONLY | (f.loop_depth + 1));
+                    }
+                } else if boxed && writableBoxResult(g, f, m, n.b) {
+                    intmap::put(g.s.map_pool, f.unique_owned, n.a, WRITABLE_ONLY | (f.loop_depth + 1));
                 }
             }
         } else if n.c == 0 && value.ty == wasmty::f32_ && isBoundedFiniteF32(g, f, m, n.b) {
@@ -3527,6 +3645,14 @@ fn emitPanicTrap(g: Generator&, f: Fn&, id: u32) {
     i32Const(g, rt::trap_site_offset);
     i32Const(g, trap_id);
     storeI32(g);
+}
+// A prior read can rule out destructive reuse without changing any
+// owner's mutable bit. Only field projections may accept this weaker
+// fact. Uniqueness still requires an exact, unflagged depth match.
+let WRITABLE_ONLY: u32 = 0x80000000;
+fn hasWritableFieldsAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: u32) -> bool {
+    let val, present = intmap::get(g.s.map_pool, f.unique_owned, binding);
+    return present && (val & ~WRITABLE_ONLY) == loop_depth + 1;
 }
 fn isUniqueOwnedAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: u32) -> bool {
     let val, present = intmap::get(g.s.map_pool, f.unique_owned, binding);
@@ -3835,10 +3961,6 @@ recursive fn isFreshOwnedArrayRhs(g: Generator&, f: Fn&, m: const Module&, id: u
             let op_kind, ok = ops::opFromCode(n.c);
             if ok != squid_error::Error.none { return false; }
             if op_kind == ops::Op.copy || op_kind == ops::Op.with_capacity { return true; }
-            if op_kind == ops::Op.share {
-                let ch = m.children(id);
-                return ch.len == 1 && isFreshOwnedArrayRhs(g, f, m, ch[0], ty);
-            }
             if op_kind == ops::Op.push || op_kind == ops::Op.push_sized || op_kind == ops::Op.push_front ||
                 op_kind == ops::Op.pop || op_kind == ops::Op.pop_sized || op_kind == ops::Op.pop_front ||
                 op_kind == ops::Op.truncate || op_kind == ops::Op.reserve || op_kind == ops::Op.extend ||
@@ -3854,13 +3976,8 @@ recursive fn isFreshOwnedArrayRhs(g: Generator&, f: Fn&, m: const Module&, id: u
             return local_id != 0 && isUniqueOwned(g, f, local_id) && ownedTotalUses(g, f, local_id) == 1 && !bindingCaptured(g, f, local_id);
         },
         call => {
-            let target = g.resolve(m, m.call(id).target);
-            if !g.hasUnit(target.unit) { return false; }
-            let tm .= g.units[target.unit - 1];
-            let tbody .= tm.body(target.binding);
-            if !tbody || !tbody.is_function || tbody.exported { return false; }
-            let ret = returnedFreshArrayExpr(tm, tbody.root);
-            return isFreshOwnedArrayNode(g, tm, ret, 1);
+            let call = m.call(id);
+            return summarizeOwnerReturn(g, g.resolve(m, call.target), call.arguments.len) == owner_fresh;
         },
         _ => { return false; },
     }
@@ -4500,6 +4617,15 @@ recursive fn referenceInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     return bindingValue(g, f, target, ty, unused, id);
 }
+// Whether a constant of this type fits into the two globals of a pool instance as it is.
+fn isKeptConstant(g: Generator&, ty: Ty) -> bool, Error {
+    let words, error = g.types.layout(ty);
+    if error != Error.none { return false, error; }
+    if words.len == 0 || words.len > 2 { return false, Error.none; }
+    for word in words { if word != VT_i32 { return false, Error.none; } }
+    let holds, error = g.contentsHoldMemory(ty);
+    return !holds, error;
+}
 // The value of named binding `target` at concrete type `ty`.
 recursive fn bindingValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, unused: bool, id: u32) -> Val, Error {
     let m .= g.units[f.unit - 1];
@@ -4570,6 +4696,12 @@ recursive fn bindingValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, unu
                     g.recordInlined(target.unit, target.binding);
                     return inlined, Error.none;
                 }
+            }
+            // The result of a call is kept, as all reads give the same.
+            if rn.tag == core::Tag.apply || rn.tag == core::Tag.call {
+                let is_kept, kerr = isKeptConstant(g, ty);
+                if kerr != Error.none { return neverVal(), kerr; }
+                if is_kept { return pool(g, f, target, ty, id); }
             }
         }
         // A constant: its instance computes the value.
@@ -4734,6 +4866,21 @@ fn allocate(g: Generator&, f: Fn&, bytes: u32) -> u32 {
     opIndex(g, OP_local_set, address);
     return address;
 }
+// The statements at the start of a function, as long as they open no storage. What they return leaves the function at
+// once, and the marks are recorded after them.
+struct Lead {
+    // Whether the function has such a start, and the block whose statements are looked at now.
+    is_on: bool = false,
+    body: u32 = 0,
+    // An `if` whose value the function returns.
+    choice: u32 = 0,
+    // Where the marks go in the code.
+    at: i64 = 0,
+    // The local that keeps the lowest escaped slot of the caller.
+    saved_esc: u32 = 0,
+}
+// Stands for statements that no search finds.
+const NO_LEAD_BLOCK: u32 = 0xffffffff;
 fn noteAllocation(f: Fn&) {
     f.allocates = true;
     f.allocations += 1;

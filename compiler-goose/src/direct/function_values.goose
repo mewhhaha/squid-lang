@@ -808,15 +808,16 @@ fn emitU64StrengthReduction(g: Generator&, f: Fn&, machine: Op, left_id: u32, le
 
 fn foldConstU32Op(machine: Op, a: u32, b: u32) -> u32, bool {
     match machine {
-        add => { return a + b, true; },
-        sub => { return a - b, true; },
-        mul => { return a * b, true; },
+        add => { return a + b, a <= 0xffffffff - b; },
+        sub => { return a - b, a >= b; },
+        mul => { return a * b, b == 0 || a <= 0xffffffff / b; },
         div => { if b == 0 { return 0, false; } return a / b, true; },
         rem => { if b == 0 { return 0, false; } return a % b, true; },
         bit_and => { return a & b, true; },
         bit_or => { return a | b, true; },
         bit_xor => { return a ^ b, true; },
-        shift_left => { return a << (b & 31), true; },
+        min => { if a < b { return a, true; } return b, true; },
+        shift_left => { return a << (b & 31), a <= (0xffffffff >> (b & 31)); },
         shift_right => { return a >> (b & 31), true; },
         _ => { return 0, false; },
     }
@@ -836,23 +837,106 @@ fn foldConstU64Op(machine: Op, a: u64, b: u64) -> u64, bool {
         _ => { return 0, false; },
     }
 }
+// Unsigned bounds belong to the scalar definition, independent of later
+// changes to the owner from which it was loaded.
+fn maskUpper(f: const Fn&, loc: u32) -> u32 {
+    let cm = findCheckedMask(f, loc);
+    if cm >= 0 && f.checked_masks[cm].has_const { return f.checked_masks[cm].max_const; }
+    return 0xffffffff;
+}
+// Probing a range must leave literals patchable. Commit a dependency
+// only when the chosen bound needs more than the existing range proof.
+fn peekScalarUpper(f: const Fn&, loc: u32) -> u32 {
+    let c, known = constU32(f, loc, true);
+    if known { return c.value; }
+    return maskUpper(f, loc);
+}
+fn useScalarUpper(f: const Fn&, loc: u32, limit: u32) {
+    let _ = scalarAtMost(f, loc, limit);
+}
+fn scalarAtMost(f: const Fn&, loc: u32, limit: u32) -> bool {
+    if maskUpper(f, loc) <= limit { return true; }
+    let c, known = constU32(f, loc, true);
+    if !known || c.value > limit { return false; }
+    useConstU32(c);
+    return true;
+}
 fn recordFoldedU32(g: const Generator&, f: Fn&, machine: Op, left_id: u32, left: Val, right_id: u32, right: Val, out_local: u32) {
     let m .= g.units[f.unit - 1];
     let la, lak = u32OperandConstant(g, f, left_id, left, true);
     let ra, rak = u32OperandConstant(g, f, right_id, right, true);
-    // Both native and strength-reduced unsigned remainders are below
-    // a nonzero divisor. Keep the divisor in the dependency set on edits.
-    if machine == core::Op.rem && rak && ra.value != 0 {
-        useConstU32(ra);
-        recordTighterConstMask(f, out_local, ra.value - 1);
-    }
+    // Two known operands have already gone through the exact fold.
+    // Reaching this point means wrap, a trap, or too many dependencies.
     if lak && rak {
-        let folded, ok = foldConstU32Op(machine, la.value, ra.value);
-        var origins = FoldOrigins {};
-        if ok && mergeConstOrigins(origins, la.unit, la.node, la.folded) &&
-            mergeConstOrigins(origins, ra.unit, ra.node, ra.folded) {
-            recordConstU32(f, out_local, folded, 0, 0, origins);
-            return;
+        recordConstU32(f, out_local, 0, 0xffffffff, 0);
+        return;
+    }
+    // A bound must describe the unsigned result even when a dynamic
+    // operand is at its maximum. Do not infer arithmetic through wrap.
+    if f.checked_masks_len < max_scalar_masks && (lak || left.len == 1) && (rak || right.len == 1) {
+        let a = if lak { la.value } else { maskUpper(f, w(g, left, 0)) };
+        let b = if rak { ra.value } else { maskUpper(f, w(g, right, 0)) };
+        var upper: u32 = 0xffffffff;
+        var need_left = lak;
+        var need_right = rak;
+        match machine {
+            add => { if a <= 0xffffffff - b { upper = a + b; } },
+            sub => {
+                var no_wrap = lak && b <= a;
+                if left.len == 1 && a < maskUpper(f, out_local) {
+                    let lhs = w(g, left, 0);
+                    if right.len == 1 {
+                        let rhs = w(g, right, 0);
+                        if provesUnsignedLe(f, rhs, lhs) || findCheckedBound(f, rhs, lhs) >= 0 {
+                            no_wrap = true;
+                            need_right = false;
+                        }
+                    }
+                    if !no_wrap && rak && (b == 0 || findCheckedGeConst(f, lhs, b)) { no_wrap = true; }
+                }
+                if no_wrap { upper = a; }
+            },
+            mul => {
+                if b == 0 || a <= 0xffffffff / b { upper = a * b; }
+                if b == 0 { need_left = false; }
+                if a == 0 { need_right = false; }
+            },
+            shift_left, shift_right => {
+                if a == 0 { upper = 0; need_right = false; }
+                else if rak && machine == core::Op.shift_right { upper = a >> (b & 31); }
+                else if rak && a <= (0xffffffff >> (b & 31)) { upper = a << (b & 31); }
+            },
+            // The unsigned division itself traps for zero. Every
+            // quotient that reaches the next instruction is at most a.
+            div => {
+                if rak && b != 0 { upper = a / b; }
+                else if !rak { upper = a; }
+                if upper == a { need_right = false; }
+            },
+            rem => {
+                if rak && b != 0 {
+                    upper = b - 1;
+                    if a <= upper { upper = a; need_right = false; }
+                }
+            },
+            bit_and, min => {
+                upper = min(a, b);
+                need_left = lak && a < b;
+                need_right = rak && b < a;
+            },
+            _ => {},
+        }
+        if upper != 0xffffffff && upper < maskUpper(f, out_local) {
+            if need_left { useConstU32(la); }
+            if need_right { useConstU32(ra); }
+            if machine == core::Op.bit_and && (right.len == 1 || left.len == 1) {
+                let bound = if right.len == 1 { w(g, right, 0) } else { w(g, left, 0) };
+                recordCheckedMask(f, out_local, bound, upper, true);
+            } else {
+                recordCheckedMask(f, out_local, 0xffffffff, upper, true);
+            }
+        } else if machine == core::Op.bit_and && right.len == 1 {
+            recordCheckedMask(f, out_local, w(g, right, 0), 0, false);
         }
     }
     let la_c = m.node(left_id).tag == core::Tag.constant || (left.len == 1 && isAnyConstU32(f, w(g, left, 0)));
@@ -1086,6 +1170,16 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
     }
     let lcar = g.types.carrier(left.ty);
     let rcar = g.types.carrier(result);
+    // Both operands have already been evaluated. Only the comparison is constant.
+    if has_right && machine == core::Op.less_equal && lcar == wasmty::u32_ {
+        let upper, known = u32OperandConstant(g, f, n.b, right, true);
+        if known && upper.value == 0xffffffff {
+            useConstU32(upper);
+            i32Const(g, 1);
+            if stack_result { return Val { ty: result }, Error.none; }
+            return pop(g, f, result, id);
+        }
+    }
     // Zero-cost domain-to-carrier widening: elide redundant local copy and preserve singleton constants.
     if !has_right && machine == core::Op.numeric_convert && lcar == rcar && !stack_result && left.len == 1 {
         let is_c, clo, chi = g.types.domainIsConst(left.ty);
@@ -1098,6 +1192,32 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
         }
         recordDomainMask(g, f, left);
         return Val { ty: result, start: left.start, len: left.len }, Error.none;
+    }
+    // Fold after evaluating both operands. Every contributing literal
+    // must be known to the incremental writer before replacing the op.
+    if has_right && lcar == wasmty::u32_ && rcar == wasmty::u32_ {
+        let a, ak = u32OperandConstant(g, f, n.a, left, true);
+        let b, bk = u32OperandConstant(g, f, n.b, right, true);
+        if ak && bk {
+            let folded, ok = foldConstU32Op(machine, a.value, b.value);
+            var origins = FoldOrigins {};
+            if ok && mergeConstOrigins(origins, a.unit, a.node, a.folded) &&
+                mergeConstOrigins(origins, b.unit, b.node, b.folded) {
+                useConstU32(a);
+                useConstU32(b);
+                i32Const(g, folded);
+                if stack_result { return Val { ty: result }, Error.none; }
+                let out, err = pop(g, f, result, id);
+                if err == Error.none {
+                    let loc = w(g, out, 0);
+                    recordConstU32(f, loc, folded, 0, 0, origins);
+                    // The operands are already pinned. Keep the range
+                    // even after the rolling constant table evicts it.
+                    recordTighterConstMask(f, loc, folded);
+                }
+                return out, err;
+            }
+        }
     }
     if has_right && lcar == wasmty::u32_ &&
         emitU32StrengthReduction(g, f, machine, n.a, left, n.b, right) {
@@ -1227,18 +1347,7 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
         recordFoldedU64(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
     } else if has_right && rcar == wasmty::u32_ && lcar == wasmty::u32_ {
         recordFoldedU32(g, f, machine, n.a, left, n.b, right, w(g, popped, 0));
-        if machine == core::Op.bit_and {
-            let rc, rk = u32OperandConstant(g, f, n.b, right);
-            if rk {
-                recordCheckedMask(f, w(g, popped, 0), if right.len == 1 { w(g, right, 0) } else { 0xffffffff }, rc.value, true);
-            } else if right.len == 1 {
-                recordCheckedMask(f, w(g, popped, 0), w(g, right, 0), 0, false);
-            } else {
-                let lc, lk = u32OperandConstant(g, f, n.a, left);
-                if lk { recordCheckedMask(f, w(g, popped, 0), if left.len == 1 { w(g, left, 0) } else { 0xffffffff }, lc.value, true); }
-                else if left.len == 1 { recordCheckedMask(f, w(g, popped, 0), w(g, left, 0), 0, false); }
-            }
-        } else if machine == core::Op.add {
+        if machine == core::Op.add {
             let rc, rk = u32OperandConstant(g, f, n.b, right);
             let lc, lk = u32OperandConstant(g, f, n.a, left);
             var matched_affine = false;

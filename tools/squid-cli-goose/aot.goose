@@ -69,7 +69,8 @@ fn build_native(a: Aot, wasm: Text, library: u8[>..]&, optional: bool = false) -
     if a.generate.len > 0 { format(cmd,"--pgo-gen\0",a.generate,"\0"); }
     if a.use_profile.len > 0 { format(cmd,"--pgo-use\0",a.use_profile,"\0"); }
     var output: u8[>..] = [];
-    let status = command(cmd,output,optional);
+    // A C compiler warns about some machines that --target-cpu native names.
+    let status = command(cmd,output,optional,true);
     if optional && status != 0 { return status; }
     if status != 0 { return fail(str("wtime-aot build failed: ",output),status); }
     let report = trim(output);

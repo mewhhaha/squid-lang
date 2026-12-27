@@ -28,26 +28,6 @@ float lit(vec3 p, out float above) {
   }
   return hill * (1.0 - shadow);
 }
-// Vapour drifts along the valley with the rain. Fold in height so
-// the horizontal section changes through a column. Both layers move
-// by whole texture periods every 1000 seconds, including at a replay cut.
-float vapour(vec3 w, float above) {
-  if (above > 7.0 || above < -3.0) return 0.0;
-  vec2 drift = eye.w * vec2(-0.006,0.003);
-  vec2 st = w.xz / 192.0 + drift + w.y*vec2(-0.012,0.006);
-  vec2 swirl = textureLod(clouds,st,0.85).rg;
-#ifdef LOW_COST
-  float billow = swirl.y;
-#else
-  vec2 fine = w.xz / 56.0 + 4.0*drift + w.y*vec2(0.028,-0.032);
-  float billow = textureLod(clouds,fine+0.092*swirl,1.35).b;
-#endif
-  float ceiling = 1.15+2.17*swirl.y + (billow-0.5)*2.31;
-  float layer = (1.0-smoothstep(ceiling-1.6,ceiling+1.85,above))*smoothstep(-3.0,-0.1,above);
-  float patchiness = 0.73*swirl.x+0.27*billow;
-  return layer*smoothstep(0.51,0.82,patchiness);
-}
-
 void main() {
   float depth = textureLod(depths, uv, 0.0).r;
   vec4 q = unlens * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
@@ -76,7 +56,7 @@ void main() {
     vec3 point = d * (t * reach_to);
     float above;
     float sunlit = lit(point, above);
-    float water = vapour(point + eye.xyz,above);
+    float water = vapour(clouds,point + eye.xyz,above);
     float loss = 1.0-exp(-stride*density*water);
     lifted += through*loss*sunlit;
     shafts += through * sunlit;

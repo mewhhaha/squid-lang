@@ -1,0 +1,70 @@
+//! Reading values whose constructors hold different amounts of data from arrays and records.
+
+import * as test from "std/test"
+
+type Pair is data = $Pair { first: U32, second: U32 }
+
+type Source is data =
+  | $Nothing
+  | $One U32
+  | $Two Pair
+  | $Four { a: U32, b: I32, c: U32, d: U32 }
+  | $Small U8
+  | $Flag Bool
+  | $Long U64
+  | $Part F32
+  | $Many { items: #[U32], more: U32 }
+  | $Big { a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32 }
+
+type Holder is data = $Holder { before: U32, source: Source, after: U32 }
+
+func value_of (source: Source): U32 =>
+  return
+    case source of
+      $Nothing => 1
+      $One n => 2 + n
+      $Two ($Pair { first, second }) => first * 10 + second
+      $Four { a, b, c, d } => a + c * 10 + d * 100 + I32.to_u32 b
+      $Small n => U8.to_u32 n
+      $Flag is_set => if is_set then 5 else 6
+      $Long n => U64.to_u32 (n >> 32)
+      $Part n => F32.to_u32 n
+      $Many { items, more } => items.length * 1000 + more
+      $Big { a, b, c, d, e, f, g, h } => a + b + c + d + e + f + g + h
+
+func all (): #[Source] => #[
+  $Big { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 },
+  $Nothing,
+  $One 40,
+  $Two ($Pair { first: 4, second: 2 }),
+  $Four { a: 1, b: 1000, c: 3, d: 4 },
+  $Small 200,
+  $Flag true,
+  $Flag false,
+  $Long 0x500000001,
+  $Part 3.5,
+  $Many { items: #[1, 2, 3], more: 4 }
+]
+
+func known (): #[U32] => #[36, 1, 42, 42, 1431, 200, 5, 6, 5, 3, 3004]
+
+@[test.suite]
+test "each constructor is read from an array":
+  let sources = all ()
+  use test.eq "values" (known ()) #[value_of source | source <- sources]
+
+@[test.suite]
+test "each constructor is read from a record between other fields":
+  let sources = all ()
+  let holders = #[$Holder { before: 7, source: source, after: 9 } | source <- sources]
+  use test.eq "values" (known ()) #[value_of one.source | one <- holders]
+  use test.eq "neighbours" (known ()).length #[one | one <- holders, one.before == 7 and one.after == 9].length
+
+@[test.suite]
+test "constructors in the place of others":
+  let sources = all ()
+  for i in 0..sources.length:
+    sources[i] := $Nothing
+  sources[0] := $Two ($Pair { first: 4, second: 2 })
+  sources[4] := $One 4
+  use test.eq "values" #[42, 1, 1, 1, 6, 1, 1, 1, 1, 1, 1] #[value_of source | source <- sources]

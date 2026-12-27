@@ -24,11 +24,11 @@ class OwnershipPaths(unittest.TestCase):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.module = self.work / "paths.wasm"
 
-    def compile(self, source, rejected=None, prelude=None):
+    def compile(self, source, rejected=None, prelude=None, *, runtime_indexes=False):
         path = self.work / "entry.sq"
         path.write_text(source)
         policy = "--require-index-proofs"
-        if rejected:
+        if rejected or runtime_indexes:
             policy = "--runtime-index-checks"
         result = subprocess.run(
             [COMPILER, "build-project", path, self.module, "--std-root", ROOT / "std",
@@ -2275,6 +2275,62 @@ io run (n: U32): U32 =>
         self.assertEqual(cli("run", self.module, "run", "7"), "6")
         self.compile(source.replace("return state", "let b = xs[0]\n  return state"), "aliased_update")
 
+    def test_open_record_result_field_transfers(self):
+        binder = """type Access = { frame: #[1; U32], audio: #[1; U32] }
+func bind_frame _base -> (own bindings): Access => {
+  frame: bindings.frame, audio: bindings.audio,
+}
+"""
+        entry = """io run (n: U32): U32 =>
+  let input: { frame: #[1; U32], audio: #[1; U32], unused: U32 } = { frame: #[n], audio: #[2], unused: 0 }
+  let out = bind_frame () input
+  return out.frame[0] + out.audio[0]
+"""
+        self.compile(binder + entry)
+        self.assertEqual(cli("run", self.module, "run", "7"), "9")
+        mutated = entry.replace("  return", "  out.frame[0] := self + 1\n  return")
+        self.compile(binder + mutated)
+        self.assertEqual(cli("run", self.module, "run", "7"), "10")
+        self.compile(binder.replace("bindings.audio", "bindings.frame") + mutated, "spent_value")
+        self.compile(binder.replace("own bindings", "bindings") + mutated, "result_not_owned")
+
+        callback = """type Input is data = $Input { frame: #[1; U32], audio: #[1; U32] }
+func apply (f: Unit -> own Input -> Access) -> (own input: Input): Access => f () input
+io run (n: U32): U32 =>
+  let out = apply bind_frame ($Input { frame: #[n], audio: #[2] })
+  return out.frame[0] + out.audio[0]
+"""
+        self.compile(binder + callback)
+        self.assertEqual(cli("run", self.module, "run", "7"), "9")
+
+        # A caller can satisfy the very same selector with a method that
+        # borrows audio. Accepting it as a slot would return audio twice.
+        method = """type Input a is data = $Input { audio: a }
+func Input.frame (x: Input a): a => x.audio
+io run (n: U32): U32 =>
+  let x: Input #[1; U32] = $Input { audio: #[n] }
+  let out = bind_frame () x
+  return out.frame[0] + out.audio[0]
+"""
+        self.compile(binder + method, "own_argument")
+        self.compile(binder.replace(": bindings.", ": @copy bindings.") + method)
+        self.assertEqual(cli("run", self.module, "run", "7"), "14")
+        (self.work / "lib.sq").write_text(binder.replace("func bind_frame", "pub func bind_frame"))
+        imported = 'import * as lib from "./lib"\n'
+        self.compile(imported + entry.replace("bind_frame", "lib.bind_frame"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "9")
+        self.compile(imported + method.replace("bind_frame", "lib.bind_frame"), "own_argument")
+
+        self.compile("""type Sub a is data = $Sub { items: a }
+func Sub.get_items (s: Sub a): a => s.items
+type World is data = $World { sub: Sub #[1; U32] }
+func bad (w: own World): U32 =>
+  let x = w.sub.get_items
+  x[0] := 99
+  return w.sub.items[0]
+io run (n: U32): U32 => bad ($World { sub: $Sub { items: #[n] } })
+""", "aliased_update")
+
     def test_nested_paths_require_owned_storage(self):
         source = """io run (n: U32): U32 =>
   let xs: #[5; U32] = #[1, 2, 3, 4, 5]
@@ -3663,5 +3719,380 @@ io run (v: U32): U32 =>
             "own_argument",
         )
 
+    def test_exact_nested_field_transfer(self):
+        types = """type Sub is data = $Sub { items: #[1; U32], extra: #[1; U32] }
+type World is data = $World { sub: Sub, other: Sub }
+type Pack is data = $Pack { x: #[1; U32] }
+func make (n: U32): World =>
+  return $World { sub: $Sub { items: #[n], extra: #[2] }, other: $Sub { items: #[3], extra: #[4] } }
+"""
+        bad = """func bad (w: own World): U32 =>
+  let x = w.sub.items
+  x[0] := 99
+  return w.sub.items[0]
 
+io run (n: U32): U32 => bad (make n)
+"""
+        for binding, target in [
+            ("let x = w.sub.items", "x"),
+            ("let q = $Pack { x: w.sub.items }", "q.x"),
+        ]:
+            with self.subTest(binding=binding):
+                guest = types + bad.replace("let x = w.sub.items", binding).replace("x[0]", target + "[0]")
+                self.compile(guest, "aliased_update")
+                good = guest.replace("return w.sub.items[0]",
+                                     f"return {target}[0] + w.sub.extra[0] + w.other.items[0]")
+                self.compile(good)
+                self.assertEqual(cli("run", self.module, "run", "7"), "104")
+                for ancestor, read in [("w", "held.sub.items[0]"), ("w.sub", "held.items[0]"),
+                                       ("w.sub.items", "held[0]")]:
+                    alias = good.replace(binding, f"let held = {ancestor}\n  {binding}")
+                    self.compile(alias.replace("w.other.items[0]", read), "aliased_update")
+                self.compile(good.replace("w: own World", "w: World"), "aliased_update")
+        explicit = types + """func change (xs: own #[1; U32]): U32 =>
+  xs[0] := 12
+  return xs[0]
+func first (s: Sub): U32 => s.items[0]
+func consume (w: own World): U32 =>
+  let n = change w.sub.items
+  return n + w.sub.extra[0]
+io run (n: U32): U32 => consume (make n)
+"""
+        self.compile(explicit)
+        self.assertEqual(cli("run", self.module, "run", "7"), "14")
+        self.compile(explicit.replace("w.sub.extra[0]", "first w.sub"), "spent_value")
 
+    def test_field_transfer_depth_limit(self):
+        for depth in (8, 9):
+            ty, value = "#[1; U32]", "#[n]"
+            for _ in range(depth):
+                ty = "{ inner: " + ty + " }"
+                value = "{ inner: " + value + " }"
+            path = "w" + ".inner" * depth
+            source = f"""func change (w: own {ty}): U32 =>
+  let xs = {path}
+  xs[0] := 17
+  return xs[0]
+io run (n: U32): U32 => change {value}
+"""
+            packed = source.replace(f"let xs = {path}", f"let q = {{ xs: {path} }}").replace("xs[0]", "q.xs[0]")
+            for guest in (source, packed):
+                with self.subTest(depth=depth, literal=guest == packed):
+                    if depth == 8:
+                        self.compile(guest)
+                        self.assertEqual(cli("run", self.module, "run", "7"), "17")
+                    else:
+                        self.compile(guest, "aliased_update")
+                    self.compile(guest.replace("return xs[0]", f"return {path}[0]")
+                                 .replace("return q.xs[0]", f"return {path}[0]"), "aliased_update")
+
+    def test_branch_local_field_moves(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32] }
+func choose (p: own Pair) -> (flag: Bool): U32 =>
+  let before = p.a.length
+  let size = 0u32
+  if flag:
+    let xs = p.a
+    xs := self.push 1
+    size := xs.length
+  else:
+    let ys = p.a
+    ys := self.push 2
+    ys := self.push 3
+    size := ys.length
+  return before * 100 + size * 10 + p.b.length
+io run (n: U32): U32 => choose ($Pair { a: #[n], b: #[2, 3] }) (n == 0)
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "0"), "122")
+        self.assertEqual(cli("run", self.module, "run", "1"), "132")
+        # A dotted method chain and a separately grouped receiver read
+        # the same field. A method on the whole pair can still read a.
+        self.compile(source.replace("p.b.length", "(p.b).length"))
+        whole = source.replace("func choose", "func Pair.count (p: Pair): U32 => p.a.length\nfunc choose")
+        self.compile(whole.replace("p.b.length", "p.count"), "own_argument")
+        for other in ("p.a.length", "p.b.length"):
+            one = source[:source.index("    let ys")] + f"    size := {other}\n" + source[source.index("  return before"):]
+            self.compile(one)
+            self.compile(one.replace("+ p.b.length", "+ p.a.length"), "own_argument")
+        self.compile(source.replace("  let before", "  let held = &p.a[..]\n  let before")
+                     .replace("+ p.b.length", "+ held.length"), "own_argument")
+
+    def test_field_results_and_projected_match_input(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32], saved: Maybe #[U32] }
+func choose (p: own Pair) -> (n: U32): U32 =>
+  let xs = CHOICE
+  xs := self.push n
+  let count = case p.saved of
+    $Just rows if rows.length > 0 => (rows.push 5).length
+    $Just rest => (rest.push 6).length
+    _ => 0u32
+  return xs.length * 100 + count * 10 + p.b.length
+io run (n: U32): U32 =>
+  return choose ($Pair { a: #[n], b: #[2, 3], saved: $Just #[4] }) n
+"""
+        for choice in ("if n == 0 then p.a else p.a", "case n of\n    0 => p.a\n    _ => p.a"):
+            with self.subTest(choice=choice):
+                guest = source.replace("CHOICE", choice)
+                self.compile(guest)
+                for n in ("0", "1"):
+                    self.assertEqual(cli("run", self.module, "run", n), "222")
+                self.compile(guest.replace("+ p.b.length", "+ p.a.length"), "own_argument")
+                self.compile(guest.replace("rows.length > 0", "(rows.push n).length > 0"), "own_argument")
+                self.compile(guest.replace("let count =", "let held = p.saved\n  let count =")
+                             .replace("+ p.b.length", "+ (if Maybe.is_some held then 1 else 0)"), "own_argument")
+        guard = (ROOT / "tests/cli/rejected/ownership_guard_field_move.sq").read_text()
+        self.compile(guard.replace("_ => add x.a 9", "_ => x.a"), "spent_value")
+
+    def test_implicit_field_move_before_break(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32] }
+func pick (p: own Pair) -> (n: U32): U32 =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    if i == 2:
+      let xs = p.a
+      out := xs.push i
+      break
+  return out.length * 10 + p.b.length
+io run (n: U32): U32 => pick ($Pair { a: #[10], b: #[20] }) n
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "0"), "1")
+        self.assertEqual(cli("run", self.module, "run", "4"), "21")
+        packed = source.replace("let xs = p.a", "let q = { xs: p.a }").replace("out := xs.push", "out := q.xs.push")
+        self.compile(packed)
+        self.assertEqual(cli("run", self.module, "run", "4"), "21")
+        for guest in (source, packed):
+            self.compile(guest.replace("break", "continue"), "own_argument")
+            self.compile(guest.replace("break", "let seen = i"), "own_argument")
+            self.compile(guest.replace("p.b.length", "p.a.length"), "own_argument")
+            nested = guest.replace("    if i == 2:", "    for j in 0..n:")
+            self.compile(nested, "own_argument")
+
+    def test_last_row_of_a_record_field(self):
+        source = """type Table is data = $Table { rows: #[2; #[1; U32]], ids: #[1; U32] }
+type World is data = $World { table: Table }
+func edit (w: own World): U32 =>
+  let row = READ
+  row[0] := 42
+  return row[0] + w.table.ids[0]
+io run (n: U32): U32 =>
+  return edit ($World { table: $Table { rows: #[#[n], #[2]], ids: #[3] } })
+"""
+        for read in ("w.table.rows[0]", "w.table.rows.at 0", "(w.table.rows).at 0", "Array.at w.table.rows 0"):
+            with self.subTest(read=read):
+                guest = source.replace("READ", read)
+                self.compile(guest)
+                self.assertEqual(cli("run", self.module, "run", "7"), "45")
+                # Extraction consumes the collection, including its other rows.
+                for later in ("w.table.rows[0][0]", "w.table.rows[1][0]", "w.table.rows.length"):
+                    self.compile(guest.replace("w.table.ids[0]", later), "aliased_update")
+                self.compile(guest.replace("let row =", "let view = &w.table.rows[..]\n  let row =")
+                             .replace("w.table.ids[0]", "view.length"), "aliased_update")
+                self.compile(guest.replace("w: own World", "w: World"), "aliased_update")
+        dynamic = source.replace("#[2; #[1; U32]]", "#[#[1; U32]]").replace("READ", "w.table.rows.at 0")
+        dynamic = dynamic.replace("  let row =", "  if w.table.rows.length == 0: return 0\n  let row =")
+        self.compile(dynamic)
+        self.assertEqual(cli("run", self.module, "run", "7"), "45")
+        self.compile(dynamic.replace("w.table.ids[0]", "w.table.rows[0][0]"), "aliased_update")
+
+        # A scalar returned by the same Array method retains no storage.
+        self.compile("""io run (n: U32): U32 =>
+  let xs: #[2; U32] = #[n, 2]
+  let saved = xs.at 0
+  xs[0] := 40
+  return saved + xs[0]
+""")
+        self.assertEqual(cli("run", self.module, "run", "7"), "47")
+
+        returned = source[:source.index("func edit")] + """func take (w: own World): #[1; U32] =>
+  return w.table.rows[0]
+io run (n: U32): U32 =>
+  let row = take ($World { table: $Table { rows: #[#[n], #[2]], ids: #[3] } })
+  row[0] := self + 1
+  return row[0]
+"""
+        self.compile(returned)
+        self.assertEqual(cli("run", self.module, "run", "7"), "8")
+        self.compile(returned.replace("w: own World", "w: World"), "result_not_owned")
+        self.compile("""io run (n: U32): U32 =>
+  let shared: #[1; U32] = #[n]
+  let table = { rows: #[shared, shared], count: 2u32 }
+  let row = table.rows[0]
+  row[0] := 12
+  return shared[0] + table.count
+""", "aliased_update")
+
+    def test_part_of_a_row_at_the_last_read(self):
+        source = """type Tree is data = $Tree { a: #[U32], b: #[U32] }
+type File is data = $File { source: &[U8], tree: Tree }
+type Code is data = $Code { file: #[1; File] }
+func tree_of (code: own Code): Tree =>
+  let tree = code.file[0].tree
+  return tree
+io run (n: U32): U32 =>
+  let tree = tree_of ($Code { file: #[$File { source: "ab", tree: $Tree { a: #[n], b: #[2] } }] })
+  tree.a := self.push 3
+  return tree.a.length * 10 + tree.b.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "21")
+        self.compile(source.replace("own Code", "Code"), "result_not_owned")
+        # The local is spent as a whole, so nothing of it can be read later,
+        # and a part that is read earlier leaves nothing behind.
+        self.compile(source.replace("(code: own Code): Tree", "(code: own Code): (Tree, U32)")
+                     .replace("return tree\n", "return (tree, code.file[0].tree.b.length)\n", 1)
+                     .replace("let tree = tree_of", "let (tree, _) = tree_of"), "result_not_owned")
+        self.compile(source.replace("  let tree = code", "  let first = code.file[0].tree\n  let tree = code")
+                     .replace("return tree\n", "return $Tree { a: tree.a, b: first.a }\n", 1), "result_not_owned")
+        for held in ("code.file", "code.file[0].tree", "&code.file[..]"):
+            with self.subTest(held=held):
+                self.compile(f"""type Tree is data = $Tree {{ a: #[1; U32] }}
+type File is data = $File {{ tree: Tree }}
+type Code is data = $Code {{ file: #[1; File] }}
+func bad (code: own Code): U32 =>
+  let held = {held}
+  let tree = code.file[0].tree
+  tree.a[0] := 9
+  return tree.a[0] + {"held.a[0]" if held.endswith("tree") else "held[0].tree.a[0]"}
+io run (n: U32): U32 => bad ($Code {{ file: #[$File {{ tree: $Tree {{ a: #[n] }} }}] }})
+""", "aliased_update")
+
+    def test_wrapping_element_offsets(self):
+        # Runtime bounds checks isolate ownership from the independent
+        # strict index prover. Each executed write is in bounds.
+        source = """func edit (i: U32) -> (k: U32): U32 =>
+  let rows: #[#[1; U32]] = #[#[10], #[11], #[12], #[13]]
+  GUARD
+  let row = rows[READ]
+  rows[WRITE][0] := 72
+  return row[0]
+io run (n: U32): U32 => edit n 2
+"""
+        for read, write, guard, n, result in [
+            ("i", "i + 1", "", "1", "11"),
+            ("i", "i - 1", "", "1", "11"),
+            ("i - 1", "i + 1", "", "2", "11"),
+            ("i + 1", "i + 2", "", "4294967295", "10"),
+            ("i", "i + k", "if k == 0: return 0", "0", "10"),
+            ("k", "i + 1", "if i + 1 == k: return 0", "0", "12"),
+        ]:
+            with self.subTest(read=read, write=write, guard=guard):
+                guest = source.replace("GUARD", guard).replace("READ", read).replace("WRITE", write)
+                self.compile(guest, runtime_indexes=True)
+                self.assertEqual(cli("run", self.module, "run", n), result)
+        for write in ("i + 0", "i - 0", "i + k", "(i + 1) - 1", "(i + 4294967295u32) + 1"):
+            with self.subTest(write=write):
+                guest = source.replace("GUARD", "").replace("READ", "i").replace("WRITE", write)
+                self.compile(guest, "aliased_update")
+        prelude = self.work / "prelude.sq"
+        prelude.write_text((ROOT / "std/prelude.sq").read_text().replace(
+            "pub const U32.add = @u32.add", "pub const U32.add = @u32.mul"))
+        guest = source.replace("GUARD", "").replace("READ", "i").replace("WRITE", "i + 1")
+        self.compile(guest, "aliased_update", prelude)
+
+    def test_slice_offset_order_requires_evidence(self):
+        source = """func edit (i: U32) -> (k: U32): U32 =>
+  let xs = #[10u32, 11, 12, 13]
+  GUARD
+  let view = &xs[RANGE]
+  xs[WRITE] := 72
+  return view[0]
+io run (n: U32): U32 => edit n 1
+"""
+        for span, write, guard, result in [
+            ("i..", "i - 1", "if i == 0: return 0", "11"),
+            ("i..", "i - 1", "if i < 1: return 0", "11"),
+            ("..i", "i + 1", "if i >= xs.length: return 0", "10"),
+            ("..i + 1", "i + 1", "", "10"),
+            ("..i + k", "i + k", "", "10"),
+            ("..2", "i + k", "if i + k < 2: return 0", "10"),
+            ("3..", "i + k", "if i + k >= 3: return 0", "13"),
+        ]:
+            with self.subTest(span=span, write=write, guard=guard):
+                guest = source.replace("GUARD", guard).replace("RANGE", span).replace("WRITE", write)
+                self.compile(guest, runtime_indexes=True)
+                self.assertEqual(cli("run", self.module, "run", "1"), result)
+        for span, write, guard in [
+            ("i..", "i - 1", ""),
+            ("..i", "i + 1", ""),
+            ("..i", "i + 2", "if i == 4294967295u32: return 0"),
+            ("i..", "i - 2", "if i == 0: return 0"),
+            ("..i + 1", "i", ""),
+            ("..2", "i + k", "if i + k < 2: return 0\n  k := 0"),
+            ("..2", "i + k", "if i + k == 0: return 0"),
+            ("..2", "i + k", "if i + k < 2 and k > 0: return 0"),
+        ]:
+            with self.subTest(span=span, write=write, guard=guard):
+                guest = source.replace("GUARD", guard).replace("RANGE", span).replace("WRITE", write)
+                self.compile(guest, "aliased_update")
+
+    def test_non_escaping_projected_arguments(self):
+        library = """pub type Box is data = $Box { items: #[U32] }
+pub type World is data = $World { box: Box }
+pub func pick (xs: #[U32]) -> (ys: #[U32]): &[U32] =>
+  if xs.length == 0: return &ys[..]
+  return &ys[..]
+pub func forward (w: World) -> (ys: #[U32]): &[U32] => pick w.box.items ys
+"""
+        entry = """io run (n: U32): U32 =>
+  let w = $World { box: $Box { items: #[n] } }
+  let ys = #[10u32]
+  let view = forward w ys
+  w.box.items := self.push 1
+  return w.box.items.length + view.length
+"""
+        for imported in (False, True):
+            def guest(lib, body):
+                if not imported:
+                    return lib + body
+                (self.work / "lib.sq").write_text(lib)
+                return ('import * as lib from "./lib"\n' + body.replace("$World", "$lib.World")
+                        .replace("$Box", "$lib.Box").replace("forward w", "lib.forward w"))
+
+            method = library.replace("pub func forward", """pub func Box.choose (box: Box) -> (ys: #[U32]): &[U32] => pick box.items ys
+pub func forward""").replace("pick w.box.items ys", "(w.box).choose ys")
+            for lib in (library, method):
+                with self.subTest(imported=imported, method=lib == method):
+                    self.compile(guest(lib, entry))
+                    self.assertEqual(cli("run", self.module, "run", "7"), "3")
+                    self.compile(guest(lib, entry.replace("w.box.items :=", "ys :=")), "own_argument")
+                    self.compile(guest(lib.replace("  return &ys[..]", "  return &xs[..]"), entry),
+                                 "own_argument")
+
+    def test_direct_view_rename_keeps_range(self):
+        source = """io run (n: U32): U32 =>
+  let xs: #[3; U32] = #[n, 2, 3]
+  let a = &xs[0..1]
+  let b = a
+  xs[1] := 41
+  if b.length == 0: return 0
+  return b[0] + xs[1]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "48")
+        self.compile(source.replace("xs[1] :=", "xs[0] :="), "aliased_update")
+        self.compile(source.replace("let b = a", "let pair = (a, n)")
+                     .replace("if b.length", "let (b, _) = pair\n  if b.length"), "aliased_update")
+        self.compile(source.replace("let b = a", "let b = a\n  let rest = &xs[1..]")
+                     .replace("return b[0]", "return rest.length + b[0]"), "aliased_update")
+
+    def test_nested_temporary_projection_discards_only_unused_views(self):
+        source = """type Line is data = $Line { text: #[U32], history: &[U32] }
+type Page is data = $Page { line: Line }
+func page (xs: #[U32]): Page =>
+  return $Page { line: $Line { text: @copy xs, history: &xs[..] } }
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let text = (page xs).line.text
+  xs := self.push 1
+  text := self.push 2
+  return text.length * 10 + xs.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "22")
+        self.compile(source.replace(".line.text", ".line.history").replace("  text := self.push 2\n", ""),
+                     "own_argument")
+        self.compile(source.replace("let text = (page xs).line.text", "let saved = page xs\n  let text = saved.line.text")
+                     .replace("text.length * 10", "saved.line.history.length * 10"), "own_argument")
+        self.compile(source.replace("text: @copy xs", "text: xs"), "result_not_owned")

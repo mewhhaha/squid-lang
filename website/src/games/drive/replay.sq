@@ -8,7 +8,7 @@ import * as school from "./school"
 import * as gauges from "./gauges"
 
 pub type Input is data = $Input {
-  dt: F32, held: U32, pressed: U32, steer: F32, gas: F32, brake: F32, thumb: F32,
+  dt: F32, held: U32, pressed: U32, steer: F32, gas: F32, brake: F32, thumb: F32, clutch: F32,
 }
 
 pub type Start is data = $Start {
@@ -75,6 +75,7 @@ pub func rewind (tape: own Tape): Tape =>
   tape.playing := true
   tape.guide.bend := 0
   tape.guide.hold := 0.0
+  tape.guide.unwinding := false
   tape.next := 0
   tape.credit := 0.0
   return tape

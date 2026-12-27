@@ -11,9 +11,40 @@ export type PhotoAction =
   | "less"
   | "more";
 
+// The nearest focusable surface is the camera's near clip plane.
+export const NEAR = 0.18;
+
+export type Subject = "eyes" | "gloves";
+
+function median(values: number[]): number | undefined {
+  values.sort((a, b) => a - b);
+  return values[Math.floor(values.length / 2)];
+}
+
+// The first sample carries subject IDs and distances in metres.
+// Ignore gaps between fingers and between the eyes. Prefer the
+// hand working the levers, or the nearer eye if both are visible.
+export function subjectDepth(subject: Subject, pixels: Float32Array): number | undefined {
+  const tag = subject === "eyes" ? 10 : 8;
+  const a: number[] = [];
+  const b: number[] = [];
+  for (let i = 0; i < pixels.length; i += 4) {
+    const z = pixels[i + 1]!;
+    if (!(z >= NEAR)) continue;
+    if (pixels[i] === tag) a.push(z);
+    else if (pixels[i] === tag + 1) b.push(z);
+  }
+  if (a.length < 3 || b.length < 3) return median(a.length >= b.length ? a : b);
+  if (subject === "eyes") return Math.min(median(a)!, median(b)!);
+  return median(a);
+}
+
+const views = ["Current", "Orbit", "Passenger", "Shoulder", "Dash", "Helmet", "Hands"];
+
 export type PhotoStatus = {
   view: number;
-  inside: boolean;
+  label: string;
+  fixed: boolean;
   hidden: boolean;
   adjustment: Adjustment;
   millimetres: number;
@@ -64,11 +95,13 @@ function locate(head: Float32Array, model: Float32Array): Pose {
 export class PhotoCamera {
   #canvas: HTMLCanvasElement;
   #notify: (state?: PhotoStatus) => void;
-  #range: (u: number, v: number) => number;
+  #range: (u: number, v: number, subject?: Subject) => number;
   #pose = home();
   #original = home();
   #view = 1;
-  #inside = false;
+  #fixed = false;
+  #cabin = false;
+  #mount = { x: 0, y: 0, mm: 0 };
   #hidden = false;
   #adjustment: Adjustment = "lens";
   #stop = 2;
@@ -92,7 +125,7 @@ export class PhotoCamera {
   constructor(
     canvas: HTMLCanvasElement,
     notify: (state?: PhotoStatus) => void,
-    range: (u: number, v: number) => number,
+    range: (u: number, v: number, subject?: Subject) => number,
   ) {
     this.#canvas = canvas;
     this.#notify = notify;
@@ -107,7 +140,8 @@ export class PhotoCamera {
     if (!this.#active) return;
     this.#notify({
       view: this.#view,
-      inside: this.#inside,
+      label: views[this.#view - 1]!,
+      fixed: this.#fixed,
       hidden: this.#hidden,
       adjustment: this.#adjustment,
       millimetres: Math.round(this.#mm),
@@ -151,7 +185,7 @@ export class PhotoCamera {
     this.#active = true;
     this.#original = locate(head, model);
     this.#name = "Apex-Ink-" + (head[15] ?? 0).toFixed(3);
-    this.#inside = head[28] !== 0;
+    this.#fixed = head[28] === 1;
     this.#mm = 12 / head[7]!;
     this.#total = 1;
     this.#hidden = false;
@@ -174,8 +208,24 @@ export class PhotoCamera {
     this.#notify();
   }
 
+  // The interior mounts swivel in place. Sending a zero focal
+  // length asks the guest for its framing for this car and aspect.
+  #zoom(log: number) {
+    const m = this.#mount;
+    m.mm = clamp(10, (m.mm || this.#mm) * Math.exp(log), 112);
+  }
+
   #move(yaw: number, pitch: number, zoom: number, pan: number, lift: number) {
     if (!(yaw || pitch || zoom || pan || lift)) return;
+    if (this.#view >= 3) {
+      const m = this.#mount;
+      const scale = 20 / (m.mm || this.#mm);
+      m.x = clamp(-1.6, m.x + (yaw + pan) * scale, 1.6);
+      m.y = clamp(-1.15, m.y + (pitch + lift) * scale, 1.15);
+      if (zoom) this.#zoom(-zoom);
+      this.#restart();
+      return;
+    }
     this.#view = 2;
     const p = this.#pose;
     p.yaw = (p.yaw + yaw) % (2 * Math.PI);
@@ -190,10 +240,17 @@ export class PhotoCamera {
     this.#adjustment = control;
     if (control === "ev") this.#thirds = clamp(-9, this.#thirds + delta, 9);
     else if (control === "lens") {
-      this.#view = 2;
-      this.#pose.mm = clamp(16, Math.round(this.#pose.mm * Math.exp(delta * 0.085)), 135);
+      if (this.#view >= 3) this.#zoom(delta * 0.085);
+      else {
+        this.#view = 2;
+        this.#pose.mm = clamp(16, Math.round(this.#pose.mm * Math.exp(delta * 0.085)), 135);
+      }
     } else if (control === "focus") {
-      this.#manual = clamp(0.35, (this.#manual ?? this.#metres) * Math.exp(delta * 0.046), 250);
+      this.#manual = clamp(
+        this.#cabin ? NEAR : 0.35,
+        (this.#manual ?? this.#metres) * Math.exp(delta * 0.046),
+        250,
+      );
     } else this.#stop = clamp(0, this.#stop + delta, stops.length - 1);
     this.#restart();
   }
@@ -214,7 +271,8 @@ export class PhotoCamera {
         break;
       }
       case "cycle":
-        this.#view = (this.#view % 5) + 1;
+        this.#view = (this.#view % views.length) + 1;
+        this.#mount = { x: 0, y: 0, mm: 0 };
         this.#manual = undefined;
         this.#restart();
         break;
@@ -224,7 +282,7 @@ export class PhotoCamera {
         this.#manual = undefined;
         this.#thirds = 0;
         this.#stop = 2;
-        this.#adjustment = this.#inside ? "ev" : "lens";
+        this.#adjustment = this.#fixed ? "ev" : "lens";
         this.#restart();
         break;
       case "less":
@@ -257,11 +315,11 @@ export class PhotoCamera {
     switch (code) {
       case "KeyQ":
       case "KeyE":
-        if (!this.#inside) this.#adjust("stop", code === "KeyQ" ? -1 : 1);
+        if (!this.#fixed) this.#adjust("stop", code === "KeyQ" ? -1 : 1);
         break;
       case "Comma":
       case "Period":
-        if (!this.#inside) this.#adjust("focus", code === "Comma" ? -1 : 1);
+        if (!this.#fixed) this.#adjust("focus", code === "Comma" ? -1 : 1);
         break;
       case "BracketLeft":
       case "BracketRight":
@@ -321,7 +379,8 @@ export class PhotoCamera {
     const h = Math.max(1, this.#canvas.clientHeight);
     const other = Array.from(this.#fingers.values()).find((p) => p !== finger);
     if (other || event.shiftKey) {
-      const span = ((24 / this.#pose.mm) * this.#pose.radius) / (other ? 2 : 1);
+      const span =
+        (this.#view >= 3 ? 1.2 : (24 / this.#pose.mm) * this.#pose.radius) / (other ? 2 : 1);
       const zoom = other
         ? Math.log(
             Math.max(8, Math.hypot(finger.x - other.x, finger.y - other.y)) /
@@ -339,10 +398,10 @@ export class PhotoCamera {
     this.#fingers.delete(event.pointerId);
     if (!f || f.drag || event.type !== "pointerup") return;
     if (this.#hidden) this.act("hide");
-    else if (this.#count && !this.#inside) {
+    else if (this.#count && !this.#fixed) {
       const box = this.#canvas.getBoundingClientRect();
       this.#manual = clamp(
-        0.35,
+        this.#cabin ? NEAR : 0.35,
         this.#range((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height),
         250,
       );
@@ -370,7 +429,7 @@ export class PhotoCamera {
     if (tap & 8) this.act("cycle");
     if (tap & 512) this.act("reset");
     if (tap & 48) this.#adjust("ev", tap & 16 ? -1 : 1);
-    if (!this.#inside && tap & 12288) this.#adjust("stop", tap & 4096 ? -1 : 1);
+    if (!this.#fixed && tap & 12288) this.#adjust("stop", tap & 4096 ? -1 : 1);
     if (tap & 49152) this.#adjust("lens", tap & 16384 ? -1 : 1);
     // A held steering angle or accelerator at the moment of a
     // freeze should never pull the camera off the original view.
@@ -408,6 +467,7 @@ export class PhotoCamera {
     if (this.#count >= this.#total) return undefined;
     if (!this.#count) {
       const p = this.#pose;
+      const mount = this.#view >= 3 ? this.#mount : undefined;
       const head = load(
         new Float32Array([
           1 / 60,
@@ -427,27 +487,38 @@ export class PhotoCamera {
           density,
           0,
           this.#view,
-          p.yaw,
-          p.pitch,
-          p.radius,
-          p.mm,
-          p.pan,
-          p.lift,
+          mount?.x ?? p.yaw,
+          mount?.y ?? p.pitch,
+          mount ? 0 : p.radius,
+          mount?.mm ?? p.mm,
+          mount ? 0 : p.pan,
+          mount ? 0 : p.lift,
         ]),
       );
-      this.#inside = head[28] !== 0;
-      if (this.#inside) this.#adjustment = "ev";
+      this.#fixed = head[28] === 1;
+      this.#cabin = head[28] === -1;
+      if (this.#fixed) this.#adjustment = "ev";
       this.#mm = 12 / head[7]!;
       const range =
         (head[4]! - head[20]!) * head[16]! +
         (head[5]! - head[21]! + 0.39) * head[17]! +
         (head[6]! - head[22]!) * head[18]!;
       this.#metres = clamp(0.55, range - 0.75, 200);
-      this.#total = economy ? 9 : this.#inside ? 17 : this.#mm > 64 && this.#stop < 4 ? 65 : 33;
+      const close = this.#mm > (this.#cabin ? 36 : 64) && this.#stop < 4;
+      this.#total = economy ? 9 : this.#fixed ? 17 : close ? 65 : 33;
+    } else if (this.#count === 1 && this.#cabin && this.#manual === undefined) {
+      // The centre ray does not depend on focus. Use its actual
+      // reverse depth for nearby subjects. Defer the read until the
+      // composition settles to avoid a GPU stall on every drag.
+      const centred = this.#mount.x === 0 && this.#mount.y === 0;
+      const subject =
+        this.#view === 6 ? "eyes" : this.#view === 7 && centred ? "gloves" : undefined;
+      this.#metres = clamp(NEAR, this.#range(0.5, 0.5, subject), 250);
+      this.#show();
     }
     return {
       distance: this.#manual ?? this.#metres,
-      stop: this.#inside ? Infinity : stops[this.#stop]!,
+      stop: this.#fixed ? Infinity : stops[this.#stop]!,
       ev: this.#thirds / 3,
     };
   }

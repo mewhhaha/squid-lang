@@ -447,8 +447,19 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
         }
         if fields.direct_op == flow::direct_copy { read |= 1; }
     }
-    let head_site = if inputs.non_escaping && (site == UseSite.read || (has_recv && (read & 1) != 0)) { UseSite.read } else { UseSite.unknown };
-    var flow = visit(head, head_site);
+    // A verified method reads its receiver just like argument zero of
+    // a qualified call. For (p.items).method, visit the physical path
+    // p.items, not the method selector as if it were another field.
+    var receiver = head;
+    var head_site = UseSite.unknown;
+    if inputs.non_escaping {
+        if site == UseSite.read { head_site = UseSite.read; }
+        if has_recv && binding != 0 && (read & 1) != 0 {
+            head_site = UseSite.read;
+            if op.tag == ast::tag_field_access { receiver = op.a; }
+        }
+    }
+    var flow = visit(receiver, head_site);
     if op.tag != ast::tag_intrinsic && binding != 0 && has_recv { one >>= 1; read >>= 1; }
     for i in 0..arity {
         let bit = (1 as u32) << (i as! u32);

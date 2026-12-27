@@ -27,9 +27,16 @@ import {
   workView,
   roadNormal,
   tyreFootprints,
+  probePlane,
+  captureFace,
+  FRAME_FLOATS,
+  REVERSE,
+  CLEAR_LENS,
   FOOTPRINT_WORDS,
   glassView,
   paneArea,
+  ghostOpacity,
+  GHOST_DATA,
   TREADS,
   TYRE_FLOATS,
   BLADES,
@@ -51,7 +58,13 @@ import {
   type V3,
 } from "./drive/view";
 import { bounds, type Bounds, Frustum } from "./drive/frustum";
-import { PhotoCamera, type PhotoAction } from "./drive/photograph";
+import {
+  NEAR,
+  PhotoCamera,
+  subjectDepth,
+  type PhotoAction,
+  type Subject,
+} from "./drive/photograph";
 import { through, type Exposure } from "./drive/pupil";
 import { Speaker } from "./drive/mixer";
 import { loadGuest, type Start, type Arrival, type RoadStatus } from "./guest";
@@ -71,6 +84,8 @@ import beamFragment from "./drive/shaders/beam.frag?raw";
 import lampVertex from "./drive/shaders/lamp.vert?raw";
 import lampFragment from "./drive/shaders/lamp.frag?raw";
 import lattice from "./drive/shaders/lattice.glsl?raw";
+import panelMount from "./drive/shaders/panel.glsl?raw";
+import probe from "./drive/shaders/probe.glsl?raw";
 import illumination from "./drive/shaders/light.frag?raw";
 import meter from "./drive/shaders/meter.frag?raw";
 import mist from "./drive/shaders/mist.frag?raw";
@@ -78,6 +93,8 @@ import sheetFragment from "./drive/shaders/sheet.frag?raw";
 import sheetVertex from "./drive/shaders/sheet.vert?raw";
 import puffFragment from "./drive/shaders/puff.frag?raw";
 import puffVertex from "./drive/shaders/puff.vert?raw";
+import fallenVertex from "./drive/shaders/fallen.vert?raw";
+import fallenFragment from "./drive/shaders/fallen.frag?raw";
 import gravelVertex from "./drive/shaders/gravel.vert?raw";
 import gravelFragment from "./drive/shaders/gravel.frag?raw";
 import pressureVertex from "./drive/shaders/pressure.vert?raw";
@@ -96,11 +113,15 @@ import wetPane from "./drive/shaders/pane.glsl?raw";
 import cabinSurface from "./drive/shaders/cabin.frag?raw";
 import waterSurface from "./drive/shaders/sheet.glsl?raw";
 import cockpit from "./drive/shaders/cockpit.glsl?raw";
+import shield from "./drive/shaders/shield.glsl?raw";
 import show from "./drive/shaders/show.frag?raw";
 import skidFragment from "./drive/shaders/skid.frag?raw";
 import skidVertex from "./drive/shaders/skid.vert?raw";
 import sky from "./drive/shaders/sky.frag?raw";
 import solid from "./drive/shaders/solid.vert?raw";
+import ghostVertex from "./drive/shaders/ghost.vert?raw";
+import ghostFragment from "./drive/shaders/ghost.frag?raw";
+import compareFragment from "./drive/shaders/compare.frag?raw";
 import twigVertex from "./drive/shaders/twig.vert?raw";
 import twigFragment from "./drive/shaders/twig.frag?raw";
 import bodySurface from "./drive/shaders/surface.frag?raw";
@@ -142,6 +163,8 @@ const RIDGES = 24;
 const SCUTTLE = 25;
 const SPLIT = 26;
 const DESCENT = 29;
+const REFERENCE = 30;
+const LEAVES = 31;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -164,6 +187,15 @@ const STONE = new Uint8Array([
   0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
   3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
 ]);
+// Fold each side of a leaf separately. Adjacent patches share the
+// vertices down the midrib, so the two halves always stay together.
+const BLADE = new Uint8Array(4 * 6 * 6);
+for (let row = 0; row < 6; row++) {
+  for (let col = 0; col < 4; col++) {
+    const i = row * 5 + col;
+    BLADE.set([i, i + 1, i + 5, i + 5, i + 1, i + 6], 6 * (4 * row + col));
+  }
+}
 const NONE = 0xffffffff;
 const SEEN = 1;
 const SHADOW = [2, 4, 8];
@@ -241,6 +273,7 @@ const ASSISTS = 2097152;
 const CLASS = 4194304;
 const SCHOOL = 8388608;
 const EVENT = 16777216;
+const CLUTCH = 33554432;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -272,6 +305,9 @@ const KEYS: Record<string, number> = {
   KeyB: CLASS,
   KeyF: SCHOOL,
   KeyX: EVENT,
+  ShiftLeft: CLUTCH,
+  ShiftRight: CLUTCH,
+  KeyZ: CLUTCH,
 };
 
 // --- Four by four matrices, column after column ---
@@ -314,8 +350,8 @@ function inverse(m: Matrix): Matrix {
   return out;
 }
 
-const NEAR = 0.18;
 const FAR = 24000;
+const focusDistance = (z: number) => NEAR / (NEAR / FAR + z * (1 - NEAR / FAR));
 
 /** A lens at the origin that looks against `back`. */
 function lensOf(
@@ -416,17 +452,18 @@ type Draw = {
 };
 type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number; height: number };
 
-const cabinVertex = steering + cabinMesh;
+const cabinVertex = panelMount + steering + cabinMesh;
 const surface = textile + visor + bodySurface;
 const carSurface = wetPane + arrival + wetPaint + splashes + headlamp + surface + registration;
+const crewSurface = aperture + panelMount + shield + carSurface;
 const fall = rainfall + fallVertex;
 const rebound = rainfall + arrival + reboundVertex;
-const light = lattice + illumination;
+const light = lattice + probe + illumination;
 const cabinFragment = lattice + aperture + wetPane + textile + cabinSurface;
 const cabinLight = lattice + aperture + bounce;
-const windowFragment = waterSurface + wetPane + windowSurface;
+const windowFragment = waterSurface + wetPane + probe + windowSurface;
 const viewFragment = waterSurface + cockpit + "\n" + show;
-const carVertex = steering + solid;
+const carVertex = panelMount + steering + solid;
 
 // Isolate the bonnet cutout. The undisturbed opaque surfaces can then
 // use early depth rejection before any of the material samples.
@@ -450,9 +487,13 @@ class Painter {
   #coverPatches = new Map<number, Float32Array>();
   #plants = new Float32Array(0);
   #block: WebGLBuffer;
-  #blockData = new Float32Array(436);
+  #blockData = new Float32Array(FRAME_FLOATS);
   #mounts = this.#blockData.subarray(412, 436);
+  #reverse = this.#blockData.subarray(REVERSE, CLEAR_LENS);
+  #clearLens = this.#blockData.subarray(CLEAR_LENS, FRAME_FLOATS);
   #models = new Float32Array();
+  #best = new Float32Array(GHOST_DATA + FRAMES_PER_CAR * 12);
+  #reference?: Target;
   #condition = new Float32Array(CONDITION_WORDS);
   #marks = new Float32Array(6 + 6 * 12 * MARK_LIMIT);
   #markStart = new Uint32Array(6);
@@ -466,7 +507,7 @@ class Painter {
   #rpm = 0;
   #chassis = 0;
   #draws: Draw[] = [];
-  #scuttles = new Map<number, { start: number; count: number }>();
+  #scuttles = new Map<number, { start: number; count: number; exterior: number }>();
   #lenses = new Map<number, ReturnType<typeof lensBounds>>();
   #lightSize = new Float32Array(4 * 6);
   #empty: WebGLVertexArrayObject;
@@ -480,7 +521,7 @@ class Painter {
   #mirrorDone = 0;
   #shadowFrames: WebGLFramebuffer[] = [];
   #shadowCentres: V3[] = [];
-  #lastLighting = new Float32Array(48);
+  #lastLighting = new Float32Array(72);
   #lastSkyTime = -1;
   #glow = new Float32Array(36);
   #gbuffer: Target | undefined;
@@ -491,6 +532,7 @@ class Painter {
   #pasts: Target[] = [];
   #sharp: Target | undefined;
   #meter: Target;
+  #autofocus: Target;
   #displays: Target;
   #droplets: Target;
   #wetFront = false;
@@ -511,6 +553,8 @@ class Painter {
   #reveal: WebGLTexture;
   #litCar = -1;
   #crew = 0;
+  #liveDials = false;
+  #focusSample = false;
   #glass = new Float32Array(3);
   #glassMap = new Float32Array(9);
   #glassBasis = new Float32Array(9);
@@ -586,12 +630,14 @@ class Painter {
     this.#waves = [this.#target(tile, tile, [gl.RGBA16F]), this.#target(tile, tile, [gl.RGBA16F])];
     this.#droplets = this.#target(1920, 1024, [gl.RG8]);
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
-    this.#displays = this.#target(1024, 256, [gl.RGBA8]);
+    this.#displays = this.#target(1024, 256, [gl.RGBA8], true, 6);
     this.#meter = this.#target(1, 1, [gl.RGBA16F]);
+    this.#autofocus = this.#target(128, 80, [gl.RG16F], false);
     this.#bind("metered", this.#meter.textures[0] as WebGLTexture);
     for (const [name, strides] of [
       ["puffs", 1],
       ["gravel", 1],
+      ["fallen", 1],
       ["drops", 1],
       ["film", 1],
       ["impacts", 1],
@@ -609,14 +655,15 @@ class Painter {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       let pieces = name === "puffs" || name === "gravel" ? 3 : 2;
       if (name === "flat" || name === "instruments" || name === "sheets") pieces = 4;
+      if (name === "fallen") pieces = 6;
       for (let i = 0; i < pieces; i++) {
         gl.enableVertexAttribArray(i);
         gl.vertexAttribPointer(i, 4, gl.FLOAT, false, pieces * 16, i * 16);
         gl.vertexAttribDivisor(i, strides);
       }
-      if (name === "gravel") {
+      if (name === "gravel" || name === "fallen") {
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, STONE, gl.STATIC_DRAW);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, name === "gravel" ? STONE : BLADE, gl.STATIC_DRAW);
       }
       this.#loose.set(name, { array, buffer, count: 0 });
     }
@@ -898,7 +945,7 @@ class Painter {
   }
 
   scuttle(body: Uint32Array): void {
-    this.#scuttles.set(body[0]!, { start: body[1]!, count: body[2]! });
+    this.#scuttles.set(body[0]!, { start: body[1]!, count: body[2]!, exterior: body[3]! });
   }
 
   mesh(body: Uint32Array): void {
@@ -1060,6 +1107,7 @@ class Painter {
       | "ridges"
       | "puffs"
       | "gravel"
+      | "fallen"
       | "skids"
       | "flat"
       | "instruments",
@@ -1068,7 +1116,8 @@ class Painter {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
     if (!kept) return;
-    kept.count = words.length / (name === "puffs" || name === "gravel" ? 12 : 8);
+    kept.count =
+      words.length / (name === "fallen" ? 24 : name === "puffs" || name === "gravel" ? 12 : 8);
     if (name === "flat" || name === "instruments" || name === "sheets") kept.count /= 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
@@ -1156,7 +1205,9 @@ class Painter {
   }
 
   lights(words: Uint32Array): void {
-    this.#blockData.set(new Float32Array(words.buffer, words.byteOffset, words.length), 172);
+    const lamps = new Float32Array(words.buffer, words.byteOffset, words.length);
+    this.#blockData.set(lamps.subarray(0, 96), 172);
+    this.#reverse.set(lamps.subarray(96, 120));
   }
 
   dashboard(cues: Float32Array): void {
@@ -1192,6 +1243,7 @@ class Painter {
   models(words: Uint32Array): void {
     this.#wetFront = false;
     this.#models = new Float32Array(words.slice().buffer);
+    this.#best[0] = 0;
   }
 
   draws(words: Uint32Array): void {
@@ -1199,12 +1251,13 @@ class Painter {
     this.#draws = [];
     const fleet = this.#blockData.subarray(172, 268);
     this.#mounts.fill(0);
+    this.#clearLens.fill(0);
     for (let i = 0; i + 7 < words.length; i += 8) {
       const lens = this.#lenses.get(words[i + 1]!);
       if (lens) {
         const car = words[i + 3]! / FRAMES_PER_CAR;
         this.#lightSize.set(lens.radii, 4 * car);
-        placeLamps(this.#mounts, car, lens, fleet, this.#condition);
+        placeLamps(this.#mounts, car, lens, fleet, this.#condition, this.#reverse, this.#clearLens);
       }
       this.#draws.push({
         program: words[i] ?? 0,
@@ -1323,6 +1376,7 @@ class Painter {
         () => [0, 2, 4, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
         () => this.#program("gravel", gravelVertex, gravelFragment),
+        () => this.#program("fallen", fallenVertex, fallenFragment),
         () => this.#program("fall", fall, fallFragment),
         () => !this.#weak && this.#program("rebound", rebound, fallFragment, "REBOUND"),
         () => this.#program("beams", beamVertex, beamFragment),
@@ -1557,7 +1611,7 @@ class Painter {
     return this.#program(
       `surface ${kind} ${pass}`,
       vehicle ? carVertex : solid,
-      vehicle ? carSurface : surface,
+      kind === 4 && !pass ? crewSurface : vehicle ? carSurface : surface,
       `${features} ${pass}`,
     );
   }
@@ -1706,6 +1760,8 @@ class Painter {
           // Wheels, glazing, interior displays and occupants are independent.
           const shell =
             (draw.mesh >= 272 && draw.mesh < 278) || (draw.mesh >= 290 && draw.mesh < 296);
+          if (shell && moving)
+            gl.uniform1f(program.at("reverse_flux"), this.#reverse[car * 4 + 3]!);
           if (bit === SEEN) {
             const count = shell ? this.#marks[car]! : 0;
             gl.uniform1i(program.at("mark_count"), count);
@@ -1733,9 +1789,13 @@ class Painter {
           if (bit === SEEN && kind === 4) {
             gl.uniform1i(
               program.at("driver"),
-              Number(
-                car === 0 && this.#crew > 0 && (draw.mesh === OCCUPANT || draw.mesh === HELMET),
-              ),
+              car === 0 && this.#crew > 0 && (draw.mesh === OCCUPANT || draw.mesh === HELMET)
+                ? this.#focusSample
+                  ? 3
+                  : this.#liveDials
+                    ? 2
+                    : 1
+                : 0,
             );
             gl.uniform4fv(
               program.at("previousPose[0]"),
@@ -1797,8 +1857,14 @@ class Painter {
     if (!kept?.count) return;
     gl.useProgram(program.program);
     gl.bindVertexArray(kept.array);
-    if (name === "gravel")
-      gl.drawElementsInstanced(shape, STONE.length, gl.UNSIGNED_BYTE, 0, kept.count);
+    if (name === "gravel" || name === "fallen")
+      gl.drawElementsInstanced(
+        shape,
+        name === "gravel" ? STONE.length : BLADE.length,
+        gl.UNSIGNED_BYTE,
+        0,
+        kept.count,
+      );
     else if (copies)
       gl.drawArraysInstanced(
         shape,
@@ -1826,6 +1892,11 @@ class Painter {
     this.#drawLoose("instruments", flat, gl.TRIANGLE_STRIP, true);
     gl.disable(gl.BLEND);
     this.#bind("instruments", target.textures[0] as WebGLTexture);
+    // Keep the original close-up filtering at the wheel. The driver
+    // cameras also sample tiny reflected images of the instruments.
+    const minify = this.#liveDials ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minify);
+    if (this.#liveDials) gl.generateMipmap(gl.TEXTURE_2D);
   }
 
   // By the time the lens sees the dashboard, all six puddle views
@@ -1892,10 +1963,12 @@ class Painter {
       // The pane geometry and all sampler assignments survive program
       // switches. Update them only when we change cars.
       const cabin = this.#program("cabin", cabinVertex, cabinFragment);
-      gl.useProgram(cabin.program);
-      gl.uniform1i(cabin.at("reveal"), unit("tints"));
-      gl.uniform3fv(cabin.at("screens[0]"), windows.screens);
-      gl.uniform2fv(cabin.at("rake"), windows.rake);
+      for (const { program, at } of [this.#surface(4, ""), cabin]) {
+        gl.useProgram(program);
+        gl.uniform1i(at("reveal"), unit("tints"));
+        gl.uniform3fv(at("screens[0]"), windows.screens);
+        gl.uniform2fv(at("rake"), windows.rake);
+      }
       gl.uniform1i(cabin.at("incident"), unit("from"));
     }
     const { at } = this.#pass(this.#volume, "cabin light", cabinLight);
@@ -2023,7 +2096,7 @@ class Painter {
         void main() {
           vec3 d = normalize(face_turn * vec3(uv * 2.0 - 1.0, 1.0));
           vec3 sky = under_clouds(textureLod(heaven, d, 1.0).rgb, d);
-          light = vec4(stratus(sky, sky, d, 60000.0, clouds), 1.0);
+          light = vec4(stratus(sky, sky, d, 60000.0, clouds), 0.0);
         }`,
     );
     gl.useProgram(backdrop.program);
@@ -2093,6 +2166,7 @@ class Painter {
         0,
       );
       this.#reflection(at, right, top, back, 1, 1);
+      captureFace(this.#blockData, side, at);
       this.#mirrorDone++;
     }
     // Smaller copies are blurrier, which is what rough paint reflects.
@@ -2100,6 +2174,89 @@ class Painter {
     gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
   }
 
+  // A record is a drawing reference, never a rival. Keep its transforms
+  // out of the participant list, the light block and the motion history.
+  reference(words: Uint32Array): void {
+    if (words.length === this.#best.length)
+      this.#best.set(new Float32Array(words.buffer, words.byteOffset, words.length));
+    if (!this.#reference && words[0]) {
+      // Only a second descent needs this tile. Allocate it and compile
+      // the programs during the countdown, before the clock runs.
+      const gl = this.#gl;
+      const side = this.#weak ? 256 : 512;
+      this.#reference = this.#target(side, side, [gl.RGBA8, gl.DEPTH_COMPONENT24]);
+      this.#program("ghost", ghostVertex, ghostFragment);
+      this.#program("compare", screen, compareFragment);
+    }
+  }
+
+  #drawReference(target: Target, eye: V3): void {
+    const tile = this.#reference;
+    const record = this.#best;
+    if (!tile || !record[0]) return;
+    const body = this.#meshes.get(record[1]!);
+    const wheels = this.#meshes.get(record[2]!);
+    if (!body || !wheels) return;
+
+    const models = record.subarray(GHOST_DATA);
+    const opacity = ghostOpacity(record, this.#models, eye);
+    if (opacity < 0.01) return;
+    const area = paneArea(
+      body.bounds,
+      this.#blockData.subarray(32, 48),
+      models,
+      0,
+      eye,
+      this.#width,
+      this.#height,
+      110,
+    );
+    if (!area) return;
+    const [x, y, w, h] = area;
+    const width = Math.min(tile.width, 2 * w),
+      height = Math.min(tile.height, 2 * h);
+    const gl = this.#gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tile.frame);
+    gl.viewport(0, 0, width, height);
+    gl.depthMask(true);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    const shell = this.#program("ghost", ghostVertex, ghostFragment);
+    gl.useProgram(shell.program);
+    gl.uniform4f(shell.at("crop"), x, y, w, h);
+    gl.uniformMatrix4x3fv(shell.at("pose[0]"), false, models);
+    gl.uniform1f(shell.at("braking"), record[3]!);
+    gl.uniform1i(shell.at("stacked"), record[9]!);
+    const part = (mesh: Mesh | undefined, first: number, instances = 1, count = mesh?.count) => {
+      if (!mesh || !count) return;
+      gl.uniform1i(shell.at("first"), first);
+      gl.bindVertexArray(this.#array(mesh, NONE));
+      gl.drawElementsInstanced(gl.TRIANGLES, count, mesh.indexType, 0, instances);
+    };
+    // Omit the crew and all driver-local rigging. The glass closes
+    // the cabin. It only contributes one translucent layer.
+    part(body, 0, 1, this.#scuttles.get(record[1]!)?.exterior);
+    if (record[6]) part(this.#meshes.get(record[6]), 0);
+    part(wheels, 1, 4);
+    if (record[7] && record[8]) {
+      part(this.#meshes.get(record[7]), 5, 2);
+      part(this.#meshes.get(record[8]), 7, 2);
+    }
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+
+    this.#bind("fresh", tile.textures[0]!);
+    const blend = this.#pass(target, "compare", compareFragment);
+    gl.viewport(x, y, w, h);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform2f(blend.at("portion"), width / tile.width, height / tile.height);
+    gl.uniform1f(blend.at("opacity"), opacity);
+    this.#cover();
+    gl.disable(gl.BLEND);
+    gl.viewport(0, 0, target.width, target.height);
+  }
   #rain(eye: V3, inside: boolean): void {
     const gl = this.#gl;
     const rain = this.#program("fall", fall, fallFragment);
@@ -2116,12 +2273,44 @@ class Painter {
     return this.#models.subarray(0, 12);
   }
 
+  // Downsample the visible subjects once, at the end of the drag.
+  // Never interpolate a marker across the silhouette of the wheel.
+  #subjectDepth(subject: Subject, gbuffer: Target): number | undefined {
+    const gl = this.#gl;
+    const { frame, width, height } = this.#autofocus;
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, frame);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, gbuffer.frame);
+    gl.readBuffer(gl.COLOR_ATTACHMENT2);
+    gl.blitFramebuffer(
+      0,
+      0,
+      gbuffer.width,
+      gbuffer.height,
+      0,
+      0,
+      width,
+      height,
+      gl.COLOR_BUFFER_BIT,
+      gl.NEAREST,
+    );
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    const pixels = new Float32Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, pixels);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return subjectDepth(subject, pixels);
+  }
+
   // Read a single reverse depth when the photographer taps a subject.
   // Alpha survives the HDR average so a dim background and a headlamp
   // at the same distance focus identically.
-  rangeAt(u: number, v: number): number {
+  rangeAt(u: number, v: number, subject?: Subject): number {
     const target = this.#pasts[this.#frame & 1];
     if (!target) return 5;
+    if (subject && this.#focusSample && this.#gbuffer) {
+      const z = this.#subjectDepth(subject, this.#gbuffer);
+      if (z !== undefined) return z;
+    }
     const gl = this.#gl;
     const x = Math.max(0, Math.min(target.width - 1, Math.floor(u * target.width)));
     const y = Math.max(0, Math.min(target.height - 1, Math.floor((1 - v) * target.height)));
@@ -2129,7 +2318,7 @@ class Painter {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.frame);
     gl.readPixels(x, y, 1, 1, gl.RGBA, gl.FLOAT, pixel);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-    return NEAR / (NEAR / FAR + pixel[3]! * (1 - NEAR / FAR));
+    return focusDistance(pixel[3]!);
   }
 
   paint(head: Float32Array, screenWidth: number, screenHeight: number, photo?: Exposure): void {
@@ -2191,10 +2380,14 @@ class Painter {
     const lamps = this.#blockData.subarray(172, 220);
     const breeze = time - this.#lastSkyTime >= 0.12;
     const refresh =
-      cut || breeze || lamps.some((x, i) => Math.abs(x - (this.#lastLighting[i] ?? 0)) > 0.001);
+      cut ||
+      breeze ||
+      lamps.some((x, i) => Math.abs(x - this.#lastLighting[i]!) > 0.001) ||
+      this.#reverse.some((x, i) => Math.abs(x - this.#lastLighting[48 + i]!) > 0.001);
     if (refresh) {
       this.#lastSkyTime = time;
       this.#lastLighting.set(lamps);
+      this.#lastLighting.set(this.#reverse, 48);
     }
     const redraw: boolean[] = [];
     const suns = RINGS.map((radius, ring) => {
@@ -2266,6 +2459,8 @@ class Painter {
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
 
+    probePlane(this.#blockData, this.#footprints, this.#models, car);
+
     // What the paint reflects, two sides of the cube a frame. All six after a cut.
     if (refresh) {
       this.#mirrorAt = car;
@@ -2321,10 +2516,12 @@ class Painter {
     // before omitting the field on a distant trackside shot.
     const range = Math.hypot(car[0] - eye[0], car[1] - eye[1], car[2] - eye[2]);
     this.#crew = head[28] === 1 ? 0 : Math.min(1, Math.max(0, (11 - range) / 5));
+    this.#liveDials = head[28] === -1;
+    this.#focusSample = this.#liveDials && !!photo && cut;
     if (this.#crew > 0) {
       this.#rpm = head[30]!;
       gl.disable(gl.DEPTH_TEST);
-      if (head[28] === -1) this.#drawDisplays();
+      if (this.#liveDials) this.#drawDisplays();
       if (!photo || cut) this.#cabinLight();
       gl.enable(gl.DEPTH_TEST);
     }
@@ -2333,10 +2530,20 @@ class Painter {
     gl.viewport(0, 0, this.#width, this.#height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    // The geometry pass borrows the tint unit for the window mask.
+    // Always detach last frame's colour before drawing into it.
+    this.#bind("tints", this.#reveal);
     this.#drawAll(SEEN, "", undefined, eye);
     this.#drawLoose(
       "gravel",
       this.#program("gravel", gravelVertex, gravelFragment),
+      gl.TRIANGLES,
+      true,
+    );
+
+    this.#drawLoose(
+      "fallen",
+      this.#program("fallen", fallenVertex, fallenFragment),
       gl.TRIANGLES,
       true,
     );
@@ -2467,7 +2674,7 @@ class Painter {
     gl.useProgram(bulbs.program);
     gl.bindVertexArray(this.#empty);
     gl.blendFunc(gl.ONE, gl.ONE);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, (this.#models.length / POSE_STRIDE) * 4);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, (this.#models.length / POSE_STRIDE) * 6);
     gl.disable(gl.BLEND);
 
     if (photo) {
@@ -2489,6 +2696,7 @@ class Painter {
     if (!photo) {
       this.#pass(sharp, "blur", blur);
       this.#cover();
+      this.#drawReference(sharp, eye);
       // Each moving drop spans a single exposure. Resolve the world
       // first so ghosts of the last shower cannot stick to the road.
       this.#rain(eye, head[28] === 1);
@@ -2583,7 +2791,7 @@ export const startDrive: Start = async (
   const camera = new PhotoCamera(
     canvas,
     (state) => onPhoto?.(state),
-    (u, v) => painter.rangeAt(u, v),
+    (u, v, subject) => painter.rangeAt(u, v, subject),
   );
   let returning = false;
   let armed = false;
@@ -2632,8 +2840,10 @@ export const startDrive: Start = async (
   let panel = -1;
   let arrivals = -1;
   let drill = 0;
+  let entry = 0;
   let announced = -1;
   let lastCourse = "laps";
+  let ghost: boolean | undefined;
   let selection = -1;
   let manual = false;
   let assisted = true;
@@ -2668,6 +2878,7 @@ export const startDrive: Start = async (
         painter.condition(linkage);
       } else if (kind === PUFFS) painter.loose("puffs", body);
       else if (kind === GRAVEL) painter.loose("gravel", body);
+      else if (kind === LEAVES) painter.loose("fallen", body);
       else if (kind === SKIDS) painter.loose("skids", body);
       else if (kind === INSTRUMENTS) painter.loose("instruments", body);
       else if (kind === FLAT) painter.loose("flat", body);
@@ -2689,6 +2900,9 @@ export const startDrive: Start = async (
           for (let i = 3; i + 2 < words.length; i += 3)
             descent.splits.push({ raw: words[i]!, time: words[i + 1]!, previous: words[i + 2]! });
         }
+      } else if (kind === REFERENCE) {
+        painter.reference(body);
+        if (descent) descent.ghost = !!body[0];
       } else if (kind === TIMES) {
         const sheet = new Float32Array(body.buffer, body.byteOffset, body.length);
         road = sheet[0] ?? 0;
@@ -2728,10 +2942,12 @@ export const startDrive: Start = async (
                 : 0;
         if (
           lastCourse !== course ||
+          ghost !== descent?.ghost ||
           announced !== split ||
           arrivals !== count ||
           panel !== cues[13] ||
           drill !== cues[36] ||
+          entry !== cues[62] ||
           selection !== cues[10] ||
           manual !== (cues[16] === 1) ||
           assisted !== (cues[20] === 1) ||
@@ -2739,10 +2955,12 @@ export const startDrive: Start = async (
         ) {
           arrivals = count;
           lastCourse = course;
+          ghost = descent?.ghost;
           announced = split;
           panel = cues[13] ?? 0;
           if (panel !== 1) contacts.clear();
           drill = cues[36] ?? 0;
+          entry = cues[62] ?? 0;
           selection = cues[10] ?? 0;
           manual = cues[16] === 1;
           assisted = cues[20] === 1;
@@ -2760,6 +2978,7 @@ export const startDrive: Start = async (
               ? {
                   school: {
                     lesson: drill,
+                    entry: entry === 2 ? "flick" : entry === 1 ? "kick" : "open",
                     grade: cues[38] ?? 0,
                     best: cues[39] ?? 0,
                     credit: cues[32] ?? 0,
@@ -2944,7 +3163,7 @@ export const startDrive: Start = async (
       } else {
         speaker.wake(guest.module);
         tapped |= button;
-        if (panel === 1 && button < 32) contacts.set(pointer, contact);
+        if (panel === 1 && (button < 32 || button === CLUTCH)) contacts.set(pointer, contact);
       }
     },
     { signal },
@@ -2971,17 +3190,18 @@ export const startDrive: Start = async (
     if (pressed(1) && !returningB)
       bits |= panel === 0 ? SCHOOL : panel >= 6 && panel <= 10 ? 1024 : 16;
     if (pressed(3)) bits |= 32;
-    if (pressed(2)) bits |= MANUAL;
+    // A replay still uses both D-pad directions to jump.
+    if (pressed(2)) bits |= ghost !== undefined && (panel === 4 || panel === 11) ? CLASS : MANUAL;
     if (pressed(10)) bits |= 2048;
     if (pressed(11)) bits |= ASSISTS;
     if (pressed(4)) bits |= LOWER;
     if (pressed(5)) bits |= RAISE;
     if (pressed(9) || pressed(7)) bits |= 64;
     if (pressed(14)) bits |= 1;
-    if (pressed(15)) bits |= 2;
+    if (pressed(15)) bits |= ghost !== undefined && panel === 1 ? CLASS : 2;
     if (pressed(13)) bits |= 1024;
     if (pressed(8)) bits |= panel === 0 ? CLASS : 128;
-    if (pressed(12)) bits |= panel === 0 ? EVENT : 512;
+    if (pressed(12)) bits |= panel === 0 ? EVENT : panel >= 6 && panel <= 8 ? CLASS : 512;
     tapped |= bits & ~padBefore;
     padBefore = bits;
     if (bits & 16) holding.set("controller", 16);
@@ -3077,6 +3297,9 @@ export const startDrive: Start = async (
       return;
     }
     const pad = controller(device);
+    // Down on the right stick is a separate, progressive pedal.
+    // Re-centre after leaving the photo controls before taking it up.
+    const clutch = armed ? Math.min(1, Math.max(0, ((device?.axes[3] ?? 0) - 0.2) / 0.72)) : 0;
     let gas = pad.gas,
       brake = pad.brake,
       thumb = 0;
@@ -3109,7 +3332,16 @@ export const startDrive: Start = async (
       speaker.clocked ? 1 : 0,
       thumb,
       pixelRatio,
-      tapped >>> 24,
+      (tapped & EVENT) >>> 24,
+      // Words 16 through 22 are reserved for a photo exposure.
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      held & CLUTCH ? 1 : clutch,
     ]);
     touchX = touchY = 0;
     tapped = 0;

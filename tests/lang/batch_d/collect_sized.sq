@@ -1,0 +1,84 @@
+//! Arrays that are made from other arrays, one element for each. Their size is known before the loop runs.
+
+import * as test from "std/test"
+
+type Key is data = $Key U32
+type Outer is data = $Outer Key
+type Small is data = $Small U8
+type Point = { x: I32, y: U64, name: String }
+
+func key_of (number: U32): Key => $Key number
+func number_of ($Key number: Key): U32 => number
+
+func keys (all: &[U32]): #[Key] => #[$Key number | number <- all]
+func by_function (all: &[U32]): #[Key] => #[key_of number | number <- all]
+func nested (all: &[U32]): #[Outer] => #[$Outer (key_of number) | number <- all]
+func small (all: &[U8]): #[Small] => #[$Small one | one <- all]
+func numbers (all: #[Key]): #[U32] => #[number_of key | key <- all]
+func points (all: &[U32]): #[Point] =>
+  return #[{ x: 0 - one.to_i32, y: one.to_u64 * 3, name: "p" } | one <- all]
+
+@[inline]
+func total (all: &[U32]): U32 =>
+  let kept = #[one + 1 | one <- all]
+  let found: U32 = 0
+  for one in kept:
+    found := self + one
+  return found
+
+func added (before: own #[U32]) -> (all: &[U32]): #[U32] =>
+  let made = before
+  for one in all:
+    made := self.push (one * 2)
+  return made
+
+func add_keys (before: own #[Key]) -> (all: &[U32]): #[Key] =>
+  let made = before
+  for one in all:
+    made := self.push ($Key one)
+  return made
+
+func upto (count: U32): #[U32] => #[i * 7 | i <- 0 .. count]
+
+@[test.suite]
+test "a type around each number":
+  for count in #[0, 1, 2, 3, 4, 5, 9, 100]:
+    let all = upto count
+    use test.eq "keys" (numbers (keys &all[..])) all
+    use test.eq "by a function" (numbers (by_function &all[..])) all
+    let deep = nested &all[..]
+    use test.eq "as many" deep.length count
+    use test.eq "inside" (numbers #[key | $Outer key <- deep]) all
+
+@[test.suite]
+test "other elements":
+  let bytes: #[U8] = #[3, 250, 0, 9, 1]
+  let kept = small &bytes[..]
+  use test.eq "bytes" #[one | $Small one <- kept] bytes
+  for count in #[0, 1, 6, 33]:
+    let all = upto count
+    let made = points &all[..]
+    use test.eq "points" made.length count
+    use test.eq "x" #[0 - point.x | point <- made] #[one.to_i32 | one <- all]
+    use test.eq "y" #[point.y | point <- made] #[one.to_u64 * 3 | one <- all]
+    for point in made:
+      use test.eq "name" point.name "p"
+
+@[test.suite]
+test "arrays in arrays":
+  let rows = #[upto count | count <- #[3, 0, 5, 1]]
+  // The value of each element has a loop of its own that makes an array.
+  use test.eq "sums" #[total &row[..] | row <- rows] #[24, 0, 75, 1]
+  use test.eq "keys" #[(keys &row[..]).length | row <- rows] #[3, 0, 5, 1]
+  use test.eq "all" #[one + 1 | row <- rows, one <- row] #[1, 8, 15, 1, 8, 15, 22, 29, 1]
+  use test.eq "some" #[one + 1 | row <- rows, one <- row, one > 7] #[15, 15, 22, 29]
+
+@[test.suite]
+test "an array that has elements already":
+  let all = upto 5
+  use test.eq "doubled" (added #[1, 2, 3] &all[..]) #[1, 2, 3, 0, 14, 28, 42, 56]
+  use test.eq "from none" (added #[] &all[..]) #[0, 14, 28, 42, 56]
+  use test.eq "keys" (numbers (add_keys (keys (all.slice_clamped 1 3)) &all[..])) #[7, 14, 0, 7, 14, 21, 28]
+  let more = added (added #[] &all[..]) &all[..]
+  more := self.push 1
+  use test.eq "then grown" more #[0, 14, 28, 42, 56, 0, 14, 28, 42, 56, 1]
