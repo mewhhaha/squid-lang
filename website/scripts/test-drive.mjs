@@ -3235,7 +3235,9 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       }
       const lesson = cues[36];
       assert.equal(cues.length, 63);
-      assert.equal(poses.length, POSE_STRIDE * (lesson || descent ? 1 : duel ? 2 : 6));
+      const tandem = cues[62] === 3 && cues[13] !== 6;
+      const count = tandem || duel ? 2 : lesson || descent ? 1 : 6;
+      assert.equal(poses.length, POSE_STRIDE * count);
       assert.equal(bulbs.length, 120);
       assert.equal(material.length, CONDITION_WORDS);
       assert.deepEqual(boards, lesson ? [578 + lesson] : descent && cues[13] !== 0 ? [582] : []);
@@ -3244,6 +3246,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         assert.equal(cues[30], 1);
         if (f[28]) {
           assert(trip.includes(["", "SWEEPER", "SWITCHBACK", "HAIRPIN"][lesson]), trip);
+          if (tandem) assert(trip.includes("GAP"), trip);
           assert(trip.includes("GASBRKH/BCL") && /BANKED|PENDING/.test(trip), trip);
         }
       }
@@ -3258,7 +3261,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         assert(descent.every(Number.isFinite));
       }
       if (lesson || duel || descent) {
-        for (let i = duel ? 2 : 1; i < 6; i++) {
+        for (let i = count; i < 6; i++) {
           assert(bulbs[4 * i + 1] < -8000);
           assert.deepEqual([...bulbs.subarray(96 + i * 4, 100 + i * 4)], [0, 0, 0, 0]);
           assert.equal(material[SIGHT + 4 * i + 3], 0);
@@ -3307,6 +3310,8 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         descent,
         lesson,
         entry: cues[62],
+        leader: tandem ? [...poses.subarray(POSE_STRIDE, POSE_STRIDE + 12)] : undefined,
+        pending: cues[33],
         credit: cues[32],
         mask: cues[37],
         manual: cues[16],
@@ -3398,6 +3403,40 @@ function checkSchool() {
     assert.equal(play.rpm, kick[i].rpm);
   }
   assert.equal(schoolFrame().panel, 7);
+  const pair = schoolFrame(0, 4194304);
+  assert.equal(pair.entry, 3);
+  assert.equal(pair.best, 0);
+  // A shorter pull and later turn follow the BMW. Match its line
+  // through the right, then catch the slide to bank the distance.
+  const pairedRun = sweeper(
+    [
+      [4, 27],
+      [6, 51],
+      [18, 6],
+      [5, 7],
+      [6, 28],
+      [4, 110],
+    ],
+    3,
+    3,
+  );
+  assert(pairedRun.some((p) => p.pending > 18 && p.credit === 0));
+  assert(pairedRun.at(-1).credit > 20);
+  assert.notDeepEqual(pairedRun[0].leader, pairedRun.at(-1).leader);
+  // The actual lead car has to reproduce the recorded transforms.
+  // Check exposure at twice the input rate and an interrupted replay.
+  for (let i = 0; i < pairedRun.length; i++) {
+    schoolFrame(17, i ? 0 : 2048, 0, 0, 0, 1 / 60);
+    const play = schoolFrame(17, 0, 0, 0, 0, 1 / 60);
+    assert.deepEqual(play.leader, pairedRun[i].leader);
+    assert.equal(play.credit, pairedRun[i].credit);
+    assert.equal(play.pending, pairedRun[i].pending);
+  }
+  assert.equal(schoolFrame().panel, 7);
+  assert.equal(schoolFrame(0, 2048).panel, 4);
+  const review = schoolFrame(0, 2048);
+  assert.equal(review.grade, 3);
+  assert.equal(review.credit, pairedRun.at(-1).credit);
   const openCard = schoolFrame(0, 4194304);
   assert.equal(openCard.entry, 0);
   assert.equal(openCard.best, 0);
@@ -3405,8 +3444,10 @@ function checkSchool() {
   // A fast right-only run in the Trabant earns enough slide
   // credit for gold. It must not pass as a pendulum turn.
   schoolFrame(0, 1024);
-  schoolFrame(0, 131072);
-  assert.equal(schoolFrame(0, 8388608).entry, 0);
+  const trabantCard = schoolFrame(0, 131072 | 8388608);
+  assert.equal(trabantCard.panel, 6);
+  assert.equal(trabantCard.car, 5);
+  assert.equal(trabantCard.entry, 0);
   assert.equal(schoolFrame(0, 4194304).entry, 2);
   sweeper(
     [

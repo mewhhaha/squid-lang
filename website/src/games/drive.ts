@@ -2978,7 +2978,14 @@ export const startDrive: Start = async (
               ? {
                   school: {
                     lesson: drill,
-                    entry: entry === 2 ? "flick" : entry === 1 ? "kick" : "open",
+                    entry:
+                      entry === 3
+                        ? "tandem"
+                        : entry === 2
+                          ? "flick"
+                          : entry === 1
+                            ? "kick"
+                            : "open",
                     grade: cues[38] ?? 0,
                     best: cues[39] ?? 0,
                     credit: cues[32] ?? 0,

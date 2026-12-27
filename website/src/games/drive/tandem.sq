@@ -1,0 +1,100 @@
+// Judge a chase from the paths the two cars actually drove. Sample by
+// distance along the road so a good chaser can be half a beat behind the
+// leader, even through the change of direction in a switchback.
+import * as motion from "./motion"
+import { Car } from "./motion"
+import { Eq } from "std/equality"
+
+pub type Line is data = $Line { index: U32, angle: F32, side: F32 }
+const missing: Line = $Line { index: 0xffffffff, angle: 0.0, side: 0.0 }
+
+// One point every half metre. Tags guard against reading the previous
+// bend if a car stops or falls further back than the 32 m history.
+pub func trail (_: Unit): #[Line] => Array.create 64 missing
+
+func mix (a: Line) -> (b: Line) -> (t: F32): Line =>
+  return $Line { index: a.index, angle: lerp a.angle b.angle t, side: lerp a.side b.side t }
+
+pub func trace (line: own #[Line]) -> (a: Car) -> (b: Car): #[Line] =>
+  if b.gone <= a.gone or a.gone < 0.0 or b.gone - a.gone > 10.0:
+    return line
+  let start = F32.to_u32 (a.gone*2.0) + 1
+  let end = F32.to_u32 (b.gone*2.0) + 1
+  if start < end:
+    let p = $Line { index: 0, angle: motion.angle a * 57.29578, side: a.spot.left }
+    let q = $Line { index: 0, angle: motion.angle b * 57.29578, side: b.spot.left }
+    for i in start..end:
+      let slot = i & 63
+      if slot < line.length:
+        let sample = mix p q ((U32.to_f32 i * 0.5 - a.gone) / (b.gone - a.gone))
+        sample.index := i
+        line[slot] := sample
+  return line
+
+pub func reference (line: #[Line]) -> (gone: F32): Line =>
+  if gone < 0.0: return missing
+  let f = gone*2.0
+  let i = F32.to_u32 f
+  let j = i & 63
+  let k = (i+1) & 63
+  if j < line.length and k < line.length and line[j].index == i and line[k].index == i+1:
+    return mix line[j] line[k] (f - U32.to_f32 i)
+  return missing
+
+@[derive(Eq)]
+pub type Fault is data = $Clear | $Contact | $Pass | $OffRoad | $Spin | $Lost
+pub type Chase is data = $Chase {
+  gap: F32, agreed: F32, pending: F32, metres: F32, fault: Fault,
+}
+pub const clear: Chase = $Chase { gap: 0.0, agreed: 0.0, pending: 0.0, metres: 0.0, fault: $Clear }
+
+pub func gold (id: U32): F32 => if id == 1 then 18.0 else if id == 2 then 25.0 else 40.0
+pub func silver (id: U32): F32 => if id == 1 then 10.0 else if id == 2 then 16.0 else 26.0
+pub const together: F32 = 3.0
+
+// The spacing is station to station, less the two half lengths. Once
+// inside four metres the reward is flat. No reason to nudge the bumper.
+pub func separation (car: Car) -> (lead: Car): F32 =>
+  return max 0.0 (lead.gone - car.gone - 0.5*(car.chassis.length + lead.chassis.length))
+
+pub func quality (target: Line) -> (angle: F32) -> (side: F32) -> (gap: F32): F32 =>
+  if target.angle * angle <= 0.0 or gap >= 13.0: return 0.0
+  let deep = smoothstep 6.0 14.0 (abs target.angle) * smoothstep 6.0 14.0 (abs angle)
+  let rotation = 1.0 - smoothstep 2.0 15.0 (abs (angle-target.angle))
+  let path = 1.0 - smoothstep 0.30 2.25 (abs (side-target.side))
+  let close = 1.0 - smoothstep 4.0 13.0 gap
+  return deep * rotation * path * close
+
+// A direct transition can bank the old slide and start another within
+// the same step. Keep that last fraction of travel with the new bend.
+// Spin, contact or a pass ends the chase even after a successful catch.
+pub func judge (chase: own Chase) -> (line: #[Line]) -> (before: Car) -> (car: Car) -> (lead: Car) -> (clean: Bool): (Chase,Bool) =>
+  let old = before.run
+  let now = car.run
+  chase.gap := separation car lead
+  chase.agreed := 0.0
+  if chase.fault == $Clear:
+    if car.hit:
+      chase.fault := $Contact
+    else if car.gone >= lead.gone:
+      chase.fault := $Pass
+    else if not clean:
+      chase.fault := $OffRoad
+    else if abs now.angle > 46.0 or abs car.yawing > 2.25:
+      chase.fault := $Spin
+  if chase.fault != $Clear:
+    chase.pending := 0.0
+    return (chase,false)
+  let won = now.count > old.count
+  let caught = won and chase.pending >= together
+  if caught:
+    chase.metres := self + chase.pending
+  let switched = old.direction != now.direction
+  if won or switched or now.pending == 0.0:
+    chase.pending := 0.0
+  if now.pending > 0.0 and (won or switched or now.pending > old.pending):
+    let advance = max 0.0 (car.gone - old.farthest)
+    let target = reference line car.gone
+    chase.agreed := quality target now.angle car.spot.left chase.gap
+    chase.pending := self + advance * chase.agreed
+  return (chase,caught)

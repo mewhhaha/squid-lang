@@ -94,8 +94,8 @@ on a controller restarts the exercise immediately.
 | Hairpin    | 90 km/h |    415 m | Right, left, tight right |      1.25 s |
 
 Press **B** on a lesson card, use **D-pad up** or tap **Entry** to
-switch between **Open** and **Footwork**. The two sets share the same
-route, drift scoring and medal targets. In Footwork, qualify the first
+cycle through **Open**, **Footwork** and **Tandem**. In the first two
+you drive solo for time credit. In Footwork, qualify the first
 entry with the technique for your car and keep the handbrake off for
 the whole run. V shows how to do it with that car on that course.
 
@@ -128,6 +128,34 @@ In a rear-drive car, ease off if the tail keeps coming round.
 The steering keys have extra opposite lock during unaided slides.
 H hides the angle scale and coach along with the rest of the overlay.
 
+**Tandem** starts you a few metres behind a Trueno, or a BMW 325i if
+you chose the Toyota. Follow it through the same bends. You can use
+either pedal technique or a handbrake entry. Give the leader room to
+rotate. Aim for a gap of two to four metres, match the path and angle
+of its slide and catch your own. The lead car takes the same rolling
+start a fraction earlier and uses the same Cup physics and controls.
+
+The [tandem judge](tandem.sq) samples the lead car's offset from the
+centre of the road and its slip angle every half metre. It compares
+your drift at the same place on the road. Only new ground covered in
+a scoring slide counts. The closer the match, the more of each metre
+you earn. Inside four metres there is no extra reward for closing in.
+The gap is measured along the course, less half of each car's length.
+The trip computer and HUD show metres in this mode. The amber part of
+the meter turns green when you bank a catch.
+
+| Run        | Silver | Gold |
+| ---------- | -----: | ---: |
+| Sweeper    |   10 m | 18 m |
+| Switchback |   16 m | 25 m |
+| Hairpin    |   26 m | 40 m |
+
+For any medal, catch at least **3 matched metres on each bend** and
+finish within 14 m of the leader. A pass, impact, spin or taking the
+centre of your car off the road ends the chase. Silver and gold also
+need the total shown above. To race for the finish instead, use **X**
+in the garage to choose **Duel**.
+
 Press V, tap Watch or click the left stick on the lesson card to watch
 a gold run in the selected car. Space, the lower face button or ½×
 switches between half and full speed. Watch the wheel and pedals at the
@@ -139,13 +167,14 @@ automatic gears and assists. It cannot change a medal or set a record.
 
 The [instructor](entries.sq) has individual braking, steering and pedal
 targets for each car and bend. The [school](school.sq) uses the race's
-drift judge and timing beam. There are no rivals. Bronze requires a
-catch on each marked bend and, in Footwork, the specified entry.
+drift judge and timing beam. In the two solo exercises, bronze requires
+a catch on each marked bend and, in Footwork, the specified entry.
 For silver, stay on the gravel without hitting anything and save at
 least 0.25 s on the Sweeper, or link a pair of opposite turns on the
-other two runs. Gold adds the total credit target in the table.
-Each car keeps separate Open and Footwork medals per run for the
-session. More credit breaks a tie, then the quicker finish. Press V
+other two runs. Gold adds the time credit target in the first table.
+
+Each car keeps separate Open, Footwork and Tandem medals per run for
+the session. More credit breaks a tie, then the quicker finish. Press V
 on the results card to replay the run
 with the same cameras, controls and steering display as a race.
 
