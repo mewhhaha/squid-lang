@@ -1,6 +1,7 @@
 // Exercise the committed race through the browser's real guest adapter.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { Impacts } from "../src/games/drive/impacts.ts";
 import { reduceBody } from "../src/games/drive/distance.ts";
 import { elements, lensBounds } from "../src/games/drive/elements.ts";
 import { catchment, LENGTH, WIDTH } from "../src/games/drive/projection.ts";
@@ -1284,6 +1285,7 @@ let longestArc = 0;
 let widestSplash = 0;
 let longestStream = 0;
 let mostWetSections = 0;
+let mostStrikes = 0;
 let furrows = 0;
 let spraySheets = 0;
 let tracks = 0;
@@ -1294,6 +1296,55 @@ let parked = false,
   extended = false,
   runningWater = false,
   shifted = false;
+// Capture the samples at the Web Audio boundary without a device.
+// Exercise arrival timing, equal-power pan, all material banks, two
+// simultaneous strikes and cancelling a sound still in flight.
+{
+  const starts = [];
+  let stopped = 0;
+  const context = {
+    createBuffer(channels, size, rate) {
+      const ears = Array.from({ length: channels }, () => new Float32Array(size));
+      return { getChannelData: (k) => ears[k], duration: size / rate, rate, ears };
+    },
+    createBufferSource() {
+      return {
+        connect: (node) => node,
+        start(when) {
+          starts.push({ when, ...this.buffer });
+        },
+        stop() {
+          stopped++;
+        },
+      };
+    },
+    createGain: () => ({ connect() {}, gain: { setTargetAtTime() {} } }),
+  };
+  const sounds = new Impacts({ context });
+  const contact = new Float32Array([0.01, 2, 14, 0.011, 1, 0.4, 0, 0.11, -0.75, 1, 1, 0.004]);
+  const responses = [];
+  for (let surface = 0; surface < 6; surface++) {
+    contact[6] = surface;
+    sounds.update(contact, surface, false);
+    const { when, rate, ears } = starts.at(-1);
+    assert(Math.abs(when - surface - 0.014) <= 1 / rate);
+    const [left, right] = ears.map((x) => x.reduce((sum, v) => sum + v * v, 0));
+    assert(left > 0 && right > 0 && Math.abs(right / left - Math.tan(Math.PI / 16) ** 2) < 1e-6);
+    responses.push(ears[0]);
+  }
+  for (const [i, response] of responses.entries())
+    for (const previous of responses.slice(0, i)) assert.notDeepEqual(previous, response);
+  contact[6] = 0;
+  const other = contact.slice();
+  other[8] *= -1;
+  sounds.update(new Float32Array([...contact, ...other]), 6, false);
+  assert.equal(starts.length, 7);
+  const [a, b] = starts.at(-1).ears;
+  assert(a.every((sample, i) => Math.abs(sample - b[i]) < 1e-6));
+  sounds.update(undefined, 6.003, true);
+  assert.equal(stopped, 1);
+}
+
 // The worklet gets only a control packet. Compare its independent Squid
 // process with the in-frame PCM throughout car changes and a race start.
 const microphone = () => connectProcess(new WebAssembly.Instance(game.module, {}), "motor", 0);
@@ -1578,6 +1629,24 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         if (reply[i] === 9) audio = parcel;
         if (reply[i] === 10) instruments = parcel;
         if (reply[i] === 11) lights = parcel;
+        if (reply[i] === 27) {
+          // The mixer consumes these as it reads the cues. No references
+          // to the current guest memory survive the end of the frame.
+          assert(!cues && parcel.length > 0 && parcel.length % 12 === 0);
+          assert(parcel.every(Number.isFinite));
+          mostStrikes = Math.max(mostStrikes, parcel.length / 12);
+          for (let k = 0; k < parcel.length; k += 12) {
+            const [at, energy, speed, size, kind, seed, panel, region, pan, level, pitch, delay] =
+              parcel.subarray(k, k + 12);
+            assert(at >= 0 && at <= dt + 1e-6);
+            assert(energy > 0 && speed > 0 && size > 0);
+            assert(Number.isInteger(kind) && kind >= 0 && kind < 3);
+            assert(Number.isInteger(panel) && panel >= 0 && panel < 6);
+            assert(seed >= 0 && seed <= 1 && region >= 0);
+            assert(Math.abs(pan) <= 0.94 && level > 0 && level <= 1);
+            assert(pitch >= 0.7 && pitch <= 1.43 && delay >= 0 && delay < 0.15);
+          }
+        }
         if (reply[i] === 12) cues = parcel;
         if (reply[i] === 13) water = parcel;
         if (reply[i] === 14) condition = parcel;
@@ -2239,6 +2308,7 @@ assert(longestArc > 0.15);
 assert(widestSplash > 10);
 assert(longestStream > 14);
 assert(mostWetSections > 66);
+assert(mostStrikes > 1);
 assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]));
 assert.deepEqual(tumbling, new Set([3, 5]));

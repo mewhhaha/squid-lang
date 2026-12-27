@@ -120,6 +120,7 @@ const VOICE = 9;
 const INSTRUMENTS = 10;
 const LIGHTS = 11;
 const CUES = 12;
+const STRIKES = 27;
 const DROPS = 13;
 const CONDITION = 14;
 const MOTOR = 15;
@@ -2497,6 +2498,7 @@ export const startDrive: Start = async (
   function take(reply: Uint32Array<ArrayBuffer>): void {
     let road = 0;
     let standings: Arrival[] | undefined;
+    let impacts: Float32Array | undefined;
     let duel: RoadStatus["duel"];
     ready = reply[0] !== 0;
     head = new Float32Array(reply.slice(0, HEADER).buffer);
@@ -2544,6 +2546,8 @@ export const startDrive: Start = async (
               final: sheet[i + 5] ?? 0,
             });
         }
+      } else if (kind === STRIKES) {
+        impacts = new Float32Array(body.buffer, body.byteOffset, body.length);
       } else if (kind === CUES) {
         const cues = new Float32Array(body.buffer, body.byteOffset, body.length);
         painter.dashboard(cues);
@@ -2604,7 +2608,7 @@ export const startDrive: Start = async (
               : {}),
           });
         }
-        speaker.update(head, cues);
+        speaker.update(head, cues, impacts);
       } else if (kind === MOTOR) speaker.controls(body);
       else if (kind === VOICE) speaker.play(body);
       at += 2 + length;

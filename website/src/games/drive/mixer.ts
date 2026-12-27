@@ -3,6 +3,7 @@
 // frames. All offsets are in seconds in one gapless, 48 kHz source.
 // oxlint-disable-next-line import/default -- Vite exports the worker bundle URL as the default.
 import motorURL from "./motor.ts?worker&url";
+import { Impacts } from "./impacts";
 import effects from "./forest.mp3?url";
 import calls from "./calls.mp3?url";
 
@@ -122,7 +123,7 @@ export class RallyMix {
   #strike = -1;
   #splash = -1;
   #glass = -1;
-  #grit = -1;
+  readonly #impacts: Impacts;
   #last = -1;
   #sweep = -1;
   #wet = false;
@@ -139,6 +140,7 @@ export class RallyMix {
     limiter.release.value = 0.135;
     this.#main.connect(limiter).connect(context.destination);
     this.#motor = context.createBiquadFilter();
+    this.#impacts = new Impacts(this.#motor);
     this.#motor.type = "lowpass";
     this.#motor.frequency.value = 4000;
     this.#motor.Q.value = -3;
@@ -175,6 +177,7 @@ export class RallyMix {
 
   attach(samples: AudioBuffer, when: number): void {
     this.#audio = samples;
+    this.#impacts.attach(samples, [clips.grit0[0], clips.grit1[0], clips.grit2[0]]);
     for (const key of continuous) {
       const [start, length] = clips[key];
       const gain = this.#ctx.createGain();
@@ -260,12 +263,12 @@ export class RallyMix {
     source.start(when, start, length);
   }
 
-  update(head: Float32Array, cues: Float32Array, when: number): void {
+  update(head: Float32Array, cues: Float32Array, when: number, impacts?: Float32Array): void {
     const [
       gear = 1,
       shift = 0,
       hit = 0,
-      slip = 0,
+      ,
       dirt = 0,
       water = 0,
       side = 0,
@@ -286,9 +289,10 @@ export class RallyMix {
     // sounds at the new location start immediately, in either direction.
     const seek = time < this.#last || time > this.#last + 0.3;
     if (seek) {
-      this.#strike = this.#splash = this.#glass = this.#grit = -1;
+      this.#strike = this.#splash = this.#glass = -1;
       if (this.#intercom) this.#call(-1, when);
     }
+    this.#impacts.update(time === this.#last ? undefined : impacts, when, seek);
     if (call > 0 || (call < 0 && this.#intercom)) this.#call(call, when);
     const cabin = head[28] !== 0;
     const rpm = Math.max(600, head[30] ?? 950);
@@ -388,7 +392,7 @@ export class RallyMix {
       const pane = cues[14] ?? 0;
       if (cabin && Math.abs(pane) > 0.22 && time > this.#glass) {
         this.#play(
-          pane < 0 ? (time % 1 < 0.5 ? "grit0" : "grit2") : "water",
+          pane < 0 ? (time % 1 < 0.33 ? "grit0" : time % 1 < 0.67 ? "grit1" : "grit2") : "water",
           (pane < 0 ? 0.39 : 0.21) * Math.abs(pane),
           (cues[15] ?? 0) * 0.87,
           (pane < 0 ? 1.12 : 1.56) + 0.3 * move,
@@ -405,18 +409,6 @@ export class RallyMix {
           when,
         );
         this.#splash = time + 0.67;
-      }
-      const loose = move * Math.min(1, 0.14 + 0.82 * dirt + 0.65 * ramp(0.38, 1.8, slip));
-      if (loose > 0.07 && time > this.#grit) {
-        const grit: Clip = time % 1 < 0.33 ? "grit0" : time % 1 < 0.67 ? "grit1" : "grit2";
-        this.#play(
-          grit,
-          gain * loose * 0.43,
-          gravel,
-          0.88 + 0.5 * move + 0.16 * Math.sin(time * 17),
-          when,
-        );
-        this.#grit = time + 0.31 + 1.63 * (1 - loose) ** 2;
       }
     }
     this.#collision = hit > (steel ? 0.55 : 0.96);
@@ -572,9 +564,9 @@ export class Speaker {
     );
   }
 
-  update(head: Float32Array, cues: Float32Array): void {
+  update(head: Float32Array, cues: Float32Array, impacts?: Float32Array): void {
     if (!this.#context || !this.#mix) return;
-    this.#mix.update(head, cues, this.#context.currentTime);
+    this.#mix.update(head, cues, this.#context.currentTime, impacts);
   }
 
   play(words: Uint32Array): void {

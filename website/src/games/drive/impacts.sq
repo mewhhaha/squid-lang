@@ -1,0 +1,60 @@
+// Listen for the short, separate blows on each car. A cloud of
+// unsettled grit still comes from the tyre patches in sound.sq.
+import { Vec3 } from "std/vector"
+import * as acoustics from "./acoustics"
+import * as deflect from "./deflect"
+import * as shape from "./shape"
+import * as sound from "./sound"
+import * as spray from "./spray"
+
+pub type Strike is data = $Strike { at: F32, id: U32, hit: spray.Blow }
+
+// One of the response banks in impacts.ts. Laminated and side
+// glazing are distinct from the small lenses on the lights.
+pub func panel (id: U32) -> (p: deflect.Contact): U32 =>
+  let m = p.material
+  if m == deflect.screen or m == shape.glass: return 1
+  if m == shape.lamp or m == shape.headlamp or m == shape.indicator or m == shape.tail: return 4
+  if m == shape.trim or m == shape.rubber or m == shape.mesh: return 5
+  if p.point.y < 0.30 or p.normal.y < -0.46: return 3
+  if id == 5 and m == shape.paint: return 2
+  return 0
+
+// Solve |offset - ear*t| = c*t for the positive arrival time.
+// Use the product of the roots to avoid cancellation near the mic.
+pub func travel (offset: Vec3) -> (ear: Vec3): F32 =>
+  let h = offset.dot ear
+  let r2 = offset.dot offset
+  let a = acoustics.speed*acoustics.speed - ear.dot ear
+  return r2 / max 0.00001 (sqrt (h*h + a*r2) + h)
+
+pub func listen (strikes: #[Strike]) -> (seconds: F32) -> (real_time: F32) -> (place: Vec3) -> (right: Vec3) -> (ear: Vec3) -> (inside: Bool): #[F32] =>
+  let out: #[F32] = #[]
+  for strike in strikes:
+    let hit = strike.hit
+    let p = hit.panel
+    // p.here follows the panel to the end of its integration
+    // step. Rewind emitter and listener to the instant of contact.
+    let t = clamp 0.0 seconds strike.at
+    let offset = p.here - p.velocity*hit.remaining - place + ear*(seconds-t)
+    if offset.dot offset > 37.0*37.0: continue
+    let delay = travel offset ear
+    let ray = offset - ear * delay
+    let distance = delay * acoustics.speed
+    let pan = clamp (-0.94) 0.94 (ray.dot right / max 0.62 distance)
+    let pitch = sound.doppler ray ear p.velocity
+    let kind = panel strike.id p
+    // In the cabin a distant strike travels through our own glass.
+    // Nearby blows on our own car also get through the structure.
+    let scale = if inside then (if p.index == 0 then 1.0 else 0.25) else 0.87
+    let level = scale / sqrt (1.0 + 0.145*distance*distance)
+    let material = if hit.stone then 1.0 else if hit.dirt then 2.0 else 0.0
+    // The local contact point selects a region of the resonator.
+    let q = p.point
+    let region = abs q.x * 0.63 + abs q.z * 0.21 + q.y * 0.31
+    out := self.extend #[
+      real_time*t / max 0.000001 seconds, hit.energy, hit.speed, hit.size,
+      material, hit.seed, U32.to_f32 kind, region,
+      pan, level, pitch, delay,
+    ]
+  return out

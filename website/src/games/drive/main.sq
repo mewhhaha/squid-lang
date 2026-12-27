@@ -42,6 +42,7 @@ import * as timing from "./timing"
 import * as deflect from "./deflect"
 import * as wake from "./spray"
 import * as sound from "./sound"
+import * as impacts from "./impacts"
 import * as trackside from "./trackside"
 import * as wheels from "./wheels"
 
@@ -69,6 +70,7 @@ const the_work_lights: U32 = 21
 const the_ridges: U32 = 24   // water on both leading edges
 const the_dash: U32 = 25     // shell mesh and range reflected by the windscreen
 const the_gravel: U32 = 23   // size, material and two tumbling poses
+const the_strikes: U32 = 27  // timed panel, glass and underbody impacts
 const the_duel: U32 = 26     // rival and split for the accessible race display
 const the_times: U32 = 22    // finish sheet for accessible standings
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, up/half width
@@ -1626,12 +1628,13 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
         if not hit.stone:
           let (x,y) = wake.deposit now_pane hit.place seat
           state.screen := rain.splash self state.time x y hit.amount hit.dirt
-        // Pan the loudest strike across the driver's field of view.
-        if in_car state and hit.amount > abs strike:
+        // Only clouds use the broad spray sound. Individual
+        // drops, clods and stones have their own impact times.
+        if hit.cloud and in_car state and hit.amount > abs strike:
           let view = driver_view state told
           let offset = hit.place - view.place
           let z = max 0.10 (0.0 - offset.dot view.back)
-          strike := if hit.stone or hit.dirt then 0.0 - hit.amount else hit.amount
+          strike := if hit.dirt then 0.0 - hit.amount else hit.amount
           side := clamp (-1.0) 1.0 (offset.dot view.right / (z * view.wide))
     // Merge fresh impacts with rain on the glass before drawing it.
     state.screen := rain.step self state.time visible.dt me.speed flow spray fall me.wiper sheet
@@ -1737,6 +1740,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   // The next input is known. Sample it at the shutter time, then
   // restore the exact step on the next call. A faster display never
   // changes an input duration, a timing result or the recorded line.
+  let strikes: #[impacts.Strike] = #[]
   let preview = replay.between state.tape
   if preview:
     count := self + 1
@@ -1782,6 +1786,13 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       state.exposure := $Between (point, state.mode, state.notice, state.notify)
       sub.dt := state.tape.credit
     (state, let hit, let pan) := advance self sub seen
+    let elapsed = at state.pressure 0
+    for chip in state.wake.blows:
+      let slot = chip.panel.index
+      if slot < state.cars.length and chip.energy > 0.001:
+        strikes := self.push ($impacts.Strike {
+          at: elapsed-chip.remaining, id: state.cars[slot].chassis.id, hit: chip,
+        })
     seen := 0.0
     if abs hit > abs strike:
       strike := hit
@@ -2051,6 +2062,10 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   ]
   let source = vec me.x (me.y + 0.47) me.z - axes.ahead * 0.38
   cues := acoustics.returns self state.road state.hills state.timber me.spot source view.place view.right
+  if strikes.length > 0:
+    let taps = impacts.listen strikes (at state.pressure 0) told.dt view.place view.right ear in_cabin
+    if taps.length > 0:
+      out := parcel self the_strikes (numbers taps)
   out := parcel self the_cues (numbers cues)
 
   if (told.clocked or told.samples > 0) and state.cars.length > 0:

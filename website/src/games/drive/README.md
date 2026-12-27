@@ -1102,7 +1102,23 @@ in the air stops exciting all four filters. The ring-down continues across
 audio packets. The front and rear arches have different resonances.
 Their stereo positions follow the camera, so the two front tyres move to
 the same side of the image when looking across the cabin. The position
-of a splash or a stone comes from the tyres throwing it.
+of the fine spray follows the tyres throwing it.
+
+For larger pieces, [impacts.sq](impacts.sq) uses the struck triangle,
+the speed normal to its surface and an estimate of the particle mass.
+Each blow has its own time within the frame, even when a stone bounces
+twice. The microphone can move while sound travels at 343 m/s. A car
+coming past a fixed camera also changes pitch. Riding inside attenuates
+blows on other cars.
+
+[impacts.ts](impacts.ts) models a panel as a thin plate with damped
+resonances. It uses six approximate responses for body steel, glazing,
+the Trabant’s Duroplast skin, the floor, lamp lenses and trim. Each
+response has four strike regions. A hard blow adds one of 16 short
+attacks from the gravel recording. Dirt has a softer onset and a parcel
+of water has a longer noise tail. These are sound design estimates.
+The mixer sums all audible hits into one stereo buffer per frame before
+cabin filtering and forest reflections. Seeking fades the old tails.
 
 The final-drive pitch uses the mean speed of the two driven wheels and
 the final ratio, so locking both rear wheels interrupts the whine on

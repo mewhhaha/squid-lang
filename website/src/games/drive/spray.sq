@@ -109,7 +109,7 @@ pub func clear (seed: U32): Wake => $Wake {
 // sweep against moving panels and glass, then land or bounce. Do this
 // after emission so a new chip only travels for its fraction of a step.
 pub type Blow is data = $Blow {
-  panel: deflect.Contact, size: F32, speed: F32, energy: F32,
+  panel: deflect.Contact, size: F32, speed: F32, energy: F32, remaining: F32,
   stone: Bool, dirt: Bool, seed: F32,
 }
 
@@ -151,6 +151,7 @@ pub func flight (wake: own Wake) -> (road: circuit.Circuit) -> (hulls: #[deflect
         let mass = 4.18879 * r*r*r * density
         wake.blows := self.push ($Blow {
           panel: hit, size: p.size, speed, energy: 0.5*mass*speed*speed,
+          remaining: seconds*(1.0-hit.step),
           stone, dirt, seed: p.seed,
         })
       // A grain wedged in a narrow seam can touch multiple faces at
@@ -490,7 +491,7 @@ pub type Pane is data = $Pane {
   bottom: Vec3, left: Vec3, up: Vec3, ahead: Vec3,
   rise: F32, rake: F32, wide: F32, narrow: F32,
 }
-pub type Hit is data = $Hit { place: Vec3, amount: F32, dirt: Bool, stone: Bool }
+pub type Hit is data = $Hit { place: Vec3, amount: F32, dirt: Bool, stone: Bool, cloud: Bool }
 
 pub func pane (pose: #[F32]) -> (low: Vec3) -> (high: Vec3): Pane =>
   let left = vec (at pose 0) (at pose 1) (at pose 2)
@@ -535,11 +536,11 @@ pub func strikes (wake: Wake) -> (before: Pane) -> (now: Pane): #[Hit] =>
   for hit in wake.blows:
     if hit.panel.index == 0 and hit.panel.material == deflect.screen and hit.panel.normal.z > 0.0:
       let amount = min 1.0 (hit.size * (if hit.dirt then 26.0 else 56.0))
-      out := self.push ($Hit { place: hit.panel.here, amount, dirt: hit.dirt, stone: hit.stone })
+      out := self.push ($Hit { place: hit.panel.here, amount, dirt: hit.dirt, stone: hit.stone, cloud: false })
   for q in wake.particles:
     if q.kind < clod and q.kind != dust and abs (q.p.x - now.bottom.x) < 4.0 and abs (q.p.z - now.bottom.z) < 4.0:
       let (place, fraction) = contact before now q.was q.p (q.size * 0.72)
       let amount = fraction * 0.37 * (1.0 - q.age / q.life)
       if amount > 0.065:
-        out := self.push ($Hit { place, amount, dirt: q.kind == mud, stone: false })
+        out := self.push ($Hit { place, amount, dirt: q.kind == mud, stone: false, cloud: true })
   return out
