@@ -669,17 +669,120 @@ io noop (): Unit => ()
                 shutil.copyfile(path, root / path.name)
             (root / "units.csv").write_text("name,hp,speed\nOwl,17,3.5\n")
             (root / "unit.wgsl").write_text("const boost = 25u;\n")
+            (root / "params.wgsl").write_text("struct Parameters { clear: f32, active: bool };\n")
             (root / "squid.json").write_text(json.dumps({"generators": [
-                {"module": "prices", "input": "units.csv", "generator": "csv_gen.sq"},
-                {"module": "shader.sq", "input": "unit.wgsl", "generator": "wgsl_gen.sq"},
+                {"module": "prices", "input": "units.csv", "generator": "csv_gen.sq", "inputMode": "text"},
+                {"module": "shader.sq", "input": "unit.wgsl", "generator": "wgsl_gen.sq", "inputMode": "text"},
+                {"module": "params.sq", "input": "params.wgsl", "generator": "wgsl_gen.sq", "inputMode": "text"},
             ]}))
             src = root / "main.sq"
+            wasm = src.with_suffix(".wasm")
             src.write_text('import { specs } from "./prices"\nimport { boost } from "./shader"\n'
-                           'io answer (): U32 => specs.at(0).hp + boost\n')
-            cli("build", src)
-            self.assertEqual(cli("run", src.with_suffix(".wasm"), "answer"), "42\n")
+                           'import { Parameters } from "./params"\n'
+                           'io answer (): U32 =>\n'
+                           '  let p = $Parameters { clear: 1.0, active: true }\n'
+                           '  return if p.active then specs.at(0).hp + boost else 0\n')
+            if os.name == "posix":
+                real_squidc = Path(os.environ.get("SQUIDC_BIN", ROOT / "compiler-goose/build/squidc-goose"))
+                if real_squidc.is_file():
+                    spawns = root / "spawns.log"
+                    wrapper = root / "squidc-wrap"
+                    wrapper.write_text(f"#!/bin/sh\nprintf 'spawn\\n' >> '{spawns}'\nexec '{real_squidc}' \"$@\"\n")
+                    wrapper.chmod(0o755)
+                    with patch.dict(os.environ, SQUIDC_BIN=str(wrapper)):
+                        cli("build", src)
+                    # 1 spawn for csv_gen.sq + 1 shared spawn for wgsl_gen.sq + 1 Stage-1 spawn.
+                    self.assertEqual(len(spawns.read_text().splitlines()), 3)
+                else:
+                    cli("build", src)
+            else:
+                cli("build", src)
+            before = wasm.read_bytes()
+            self.assertEqual(cli("run", wasm, "answer"), "42\n")
             self.assertFalse((root / "prices.sq").exists())
             self.assertFalse((root / "shader.sq").exists())
+            self.assertFalse((root / "params.sq").exists())
+
+            # Structured WGSL $Err diagnostic preserves exact message and result provenance.
+            (root / "unit.wgsl").write_text("struct Parameters { clear: texture_2d };\n")
+            report = cli("check", src, "--json", status=1)
+            lines = [json.loads(line) for line in report.splitlines()]
+            diag = next(item for item in lines if item.get("kind") == "diagnostic")
+            self.assertEqual(diag["stage"], "asset")
+            self.assertEqual(diag["code"], "asset_import")
+            self.assertIn("Unsupported WGSL field type in Parameters", diag["message"])
+            self.assertNotIn("Invalid WGSL input", diag["message"])
+            self.assertEqual(diag["provenance"], {
+                "stage": "stage0", "phase": "result",
+                "module": "shader.sq", "input": "unit.wgsl", "generator": "wgsl_gen.sq",
+            })
+            self.assertFalse(lines[-1]["success"])
+            proc = subprocess.run([CLI, "check", src], capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 1, proc)
+            self.assertIn("Unsupported WGSL field type in Parameters", proc.stderr)
+            self.assertIn("(stage0 result)", proc.stderr)
+            self.assertNotIn("Invalid WGSL input", proc.stderr)
+            cli("build", src, status=1)
+            self.assertEqual(wasm.read_bytes(), before)
+            rejected_test = root / "bad_wgsl_test.sq"
+            rejected_test.write_text(
+                '// rejects: asset_import\n'
+                '// rejects-message: Unsupported WGSL field type in Parameters\n'
+                'import { boost } from "./shader"\n'
+                'io answer (): U32 => boost\n'
+            )
+            self.assertEqual(json.loads(cli("test", rejected_test, "--json"))["testsPassed"], 1)
+
+            # Structured CSV $Err diagnostic preserves exact message and result provenance.
+            (root / "unit.wgsl").write_text("const boost = 25u;\n")
+            (root / "units.csv").write_text("name,hp,speed\nOwl,bad,3.5\n")
+            report = cli("check", src, "--json", status=1)
+            diag = next(json.loads(line) for line in report.splitlines() if '"asset_import"' in line)
+            self.assertEqual(diag["stage"], "asset")
+            self.assertEqual(diag["code"], "asset_import")
+            self.assertIn("Expected unsigned integer hp in CSV row", diag["message"])
+            self.assertNotIn("Invalid CSV input", diag["message"])
+            self.assertEqual(diag["provenance"], {
+                "stage": "stage0", "phase": "result",
+                "module": "prices", "input": "units.csv", "generator": "csv_gen.sq",
+            })
+
+    def test_generator_record_and_result_adaptation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "meta_gen.sq").write_text(
+                'import * as text from "std/text"\n'
+                'io const make_meta = func (input: { path: Text, text: Text }): Result [Text, Text] =>\n'
+                '  if input.text.length == 0:\n'
+                '    return $Err "Empty note input"\n'
+                '  let out = text.builder ()\n'
+                '  out := text.append "pub const text_len: U32 = " self\n'
+                '  out := text.append_u32 input.text.length self\n'
+                '  out := text.append "\\npub const has_path: Bool = " self\n'
+                '  out := text.append (if input.path.length > 0 then "true" else "false") self\n'
+                '  out := text.append "\\n" self\n'
+                '  return $Ok (text.finish out)\n'
+            )
+            (root / "note.txt").write_text("hello")
+            (root / "squid.json").write_text(json.dumps({"generators": [
+                {"module": "meta", "input": "note.txt", "generator": "meta_gen.sq",
+                 "exportName": "make_meta", "inputMode": "text"},
+            ]}))
+            src = root / "main.sq"
+            src.write_text('import { text_len, has_path } from "./meta"\n'
+                           'io main (): U32 => if has_path then text_len else 0\n')
+            self.assertEqual(cli("run", src), "5\n")
+            (root / "note.txt").write_text("")
+            report = cli("check", src, "--json", status=1)
+            diag = next(json.loads(line) for line in report.splitlines() if '"asset_import"' in line)
+            self.assertIn("Empty note input", diag["message"])
+            self.assertEqual(diag["provenance"]["phase"], "result")
+            # A regular generator type error still fails compilation with diagnostics.
+            (root / "meta_gen.sq").write_text("io make_meta (x: Text): Text => 123\n")
+            proc = subprocess.run([CLI, "check", src], capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 1, proc)
+            self.assertIn("Could not compile generator", proc.stderr)
+            self.assertIn("TYPE_MISMATCH", proc.stderr)
 
     def test_documentation(self):
         with tempfile.TemporaryDirectory() as tmp:

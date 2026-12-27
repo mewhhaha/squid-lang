@@ -12,7 +12,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "examples/generators/csv_gen.sq": {
-    "fmt": "832c2a4bcce8dd42e26f466a9d86b4ba299db8bca13fbb724dedb0bf0dacbe3b",
+    "fmt": "f20ea60a14ddf39ef17ef5eb83075914ba7bec9d633f79a9ea5b73a2e1a64474",
     "lint": "43cd6093d828521fa959baa624429cf3e78d9687f671d7506112ff7541a90220"
   },
   "examples/generators/literals.sq": {
@@ -20,7 +20,7 @@
     "lint": "b8cac869e0dfa69b88e2a241220442459a3d97c2a79f0568febedbd7200980c1"
   },
   "examples/generators/wgsl_gen.sq": {
-    "fmt": "e5d80ceb4946b97473c6fcc312d13383b37c8a1e3b3d6f53097e746eb8aefde1",
+    "fmt": "018cda0c65cffcdba0bc156f9cba35452f4c4acc0897b91d0f3aef4bcc308d05",
     "lint": "b5cb6d5cb5c9c669e8d35c10867cceb929960e196aa6e57ac63aefae335e6a1e"
   },
   "examples/generic_effects.sq": {
