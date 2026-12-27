@@ -232,6 +232,49 @@ class Codegen(unittest.TestCase):
         self.assertEqual(cli("run", module, "divided", "4"), "7")
         cli("run", module, "divided", "0", status=3)
 
+    def test_asked_constructors(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/asked_constructors", "--no-cache")
+        functions = dict(re.findall(r"^  \(func \$(\S+) (.*?)(?=^  \()", wat, re.M | re.S))
+        copies = {name: body for name, body in functions.items() if name.startswith("part.named.shape#")}
+        # A copy for a caller that asks about a constructor or two compares the number, and gives any other one without fields.
+        for name, calls in [("member", 1), ("innermost", 2), ("is_nothing", 1), ("wide", 1)]:
+            called = re.findall(r"call \$((?:part\.)?named\.shape#\S+)", named_body(wat, name))
+            self.assertEqual(len(called), calls)
+            for copy in called:
+                self.assertNotIn("br_table", copies[copy])
+                self.assertRegex(copies[copy], r"i32\.const \d+\s+(?:i(?:32|64)\.const 0\s+)+return")
+        # The question goes through functions that only give the value on.
+        for name in ("inside", "checked"):
+            body, = [body for each, body in functions.items() if each.startswith(f"part.named.{name}#")]
+            self.assertNotRegex(body, r"call \$named\.shape#")
+        # An array keeps the whole value.
+        self.assertEqual(named_body(wat, "kept").count("call $named.shape#"), 2)
+        for name, argument, expected in [
+            ("members", "0", "#[89, 0, 0, 0, 0, 0, 0, 0]"),
+            ("members", "1", "#[0, 0, 0, 0, 0, 0, 0, 0]"),
+            ("members", "4", "#[0, 0, 0, 0, 0, 0, 0, 0]"),
+            ("innermosts", "0", "#[0, 0, 8, 12, 0, 20, 24, 8]"),
+            ("innermosts", "1", "#[1, 5, 9, 13, 9, 21, 25, 29]"),
+            ("innermosts", "4", "#[0, 8, 12, 0, 20, 24, 8, 32]"),
+            ("nothings", "0", "#[99, 99, 99, 99, 99, 99, 1024, 99]"),
+            ("nothings", "1", "#[1001, 0, 99, 1013, 99, 1021, 1025, 1029]"),
+            ("nothings", "4", "#[99, 99, 99, 99, 99, 1024, 99, 0]"),
+            ("wides", "0", "#[0.5, 0.5, 0.5, 42.0, 0.5, 0.5, 0.5, 0.5]"),
+            ("wides", "1", "#[0.5, 0.5, 13.0, 0.5, 0.5, 0.5, 0.5, 0.5]"),
+            ("wides", "4", "#[0.5, 0.5, 42.0, 0.5, 0.5, 0.5, 0.5, 0.5]"),
+            ("calls", "0", "#[7, 7, 507, 7, 7, 7, 7, 507]"),
+            ("calls", "1", "#[7, 7, 7, 7, 7, 7, 7, 7]"),
+            ("calls", "4", "#[7, 507, 7, 7, 7, 7, 507, 7]"),
+            ("numbers", "1", "#[100, 100, 100, 100, 100, 100, 100, 100]"),
+            ("numbers", "4", "#[1000, 1000, 1000, 1000, 1000, 77, 1000, 1000]"),
+            ("keeps", "0", "#[9, 0, 55, 55, 9, 55, 55, 8]"),
+            ("keeps", "1", "#[9, 9, 9, 9, 9, 9, 9, 9]"),
+            ("keeps", "4", "#[55, 55, 55, 55, 55, 55, 55, 55]"),
+        ]:
+            self.assertEqual(cli("run", module, name, argument), expected)
+        # What comes before the number is known still fails.
+        cli("run", module, "numbers", "0", status=3)
+
     def test_text_in_a_record(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/text_in_a_record", "--no-cache")
         for name in ("skip_letters", "skip_page"):
