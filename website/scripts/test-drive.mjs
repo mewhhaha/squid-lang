@@ -32,6 +32,7 @@ import {
   CONDITION_WORDS,
   DRIVER_WORDS,
   rememberDrivers,
+  breathing,
   FRAMES_PER_CAR,
   POSE_STRIDE,
 } from "../src/games/drive/view.ts";
@@ -39,16 +40,29 @@ import { connectProcess, loadGuest } from "../src/games/guest.ts";
 
 // A rendered pose survives skipped or repeated simulation steps. The
 // previous-transform shader expects seven vec4s per car, in this order.
+// The breathing pose should be continuous and repeat on replay seeks.
+const breathLevel = new Float32Array(6);
+breathing(breathLevel, 12.25);
+const heldBreath = breathLevel.slice();
+assert.equal(new Set(heldBreath).size, 6);
+for (let beatStep = 736; beatStep < 1440; beatStep++) {
+  const prior = breathLevel.slice();
+  breathing(breathLevel, beatStep / 60);
+  assert(breathLevel.every((v, i) => v >= 0 && v <= 1 && Math.abs(v - prior[i]) < 0.025));
+}
+breathing(breathLevel, 12.25);
+assert.deepEqual(breathLevel, heldBreath);
 const history = new Float32Array(6 * DRIVER_WORDS);
 const signals = Float32Array.from({ length: CONDITION_WORDS }, (_, i) => i + 0.5);
 for (let posePass = 0; posePass < 2; posePass++) {
   for (let i = 0; i < signals.length; i++) signals[i] += posePass;
-  rememberDrivers(history, signals);
+  breathing(breathLevel, posePass * 0.8);
+  rememberDrivers(history, signals, breathLevel);
   for (let car = 0; car < 6; car++) {
     const expected = [0, GAZE, 24, GRIPS, PEDALS].flatMap((start) =>
       Array.from(signals.subarray(start + 4 * car, start + 4 * car + 4)),
     );
-    expected.push(...signals.subarray(SHOES + 2 * car, SHOES + 2 * car + 2), 1, 0);
+    expected.push(...signals.subarray(SHOES + 2 * car, SHOES + 2 * car + 2), 1, breathLevel[car]);
     expected.push(...signals.subarray(FLAPS + 4 * car, FLAPS + 4 * car + 4));
     assert.deepEqual(
       Array.from(history.subarray(car * DRIVER_WORDS, (car + 1) * DRIVER_WORDS)),

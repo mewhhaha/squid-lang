@@ -393,7 +393,11 @@ plates are fictional. Proportions and trim details are visual estimates.
 runs from the central release over the driver's suit, through a radiused
 slot and around the crossbar. [suit.sq](suit.sq) builds the webbing,
 adjusters and stitched collar in seat coordinates so the same harness
-can switch driving sides.
+can switch driving sides. Braking and cornering load the driver's
+shoulders against the belts. The lap straps and the wraps around the
+crossbar stay anchored. Both views solve the arms from the moving
+shoulders to the hands. A slow breath raises the collar by up to
+2.4 mm and follows the stage clock, including slow motion and seeks.
 
 [helmet.sq](helmet.sq) forms the shell, gasket, smoked visor and catches.
 Each driver wears their car number on the helmet. Up close, the
@@ -421,7 +425,9 @@ rim, including the thicker pads behind the spokes. The cuff, woven strap
 and embroidered tab curve around the same wrist. Three joints in each
 finger open before the wrist clears the rim. The shifting hand closes on
 the correct side of the wheel before the lever crosses neutral. The 601
-driver rotates the wrist with the column lever. Both views keep the hand
+driver rotates the wrist with the column lever. The fly-off handbrake
+on that car tilts about 4.6° further forward to leave the right
+forearm clear in first and third. Both views keep the hand
 on the lever between consecutive downshifts. Each car has its own spokes, horn pad and
 lettering in [cabin.sq](cabin.sq). These are interpretations of period
 designs fitted to a shared 350 mm rally wheel. The **601** keeps its

@@ -141,11 +141,25 @@ export const PANEL_WORDS = 32;
 export const SIGHT = FOLDS + 6 * PANEL_WORDS;
 export const CONDITION_WORDS = SIGHT + 6 * 4;
 
+// Millimetres of movement at the collar come from a quiet breath.
+// Use stage time so pausing, half speed and seeking preserve the pose.
+export function breathing(rise: Float32Array, time: number) {
+  for (let car = 0; car < 6; car++) {
+    const beat = time * (1.86 + car * 0.044) + car * 2.4;
+    const phase = beat + 0.17 * Math.sin(beat * 0.14);
+    rise[car] = 0.5 - 0.5 * Math.cos(phase + 0.23 * (1 - Math.cos(phase)));
+  }
+}
+
 // Save one pose per car per presented picture. A replay may simulate
 // several inputs between draws, or show the same state twice.
 export const DRIVER_WORDS = 28;
 const PARTS = [0, GAZE, 24, GRIPS, PEDALS];
-export function rememberDrivers(previous: Float32Array, condition: Float32Array) {
+export function rememberDrivers(
+  previous: Float32Array,
+  condition: Float32Array,
+  rise: Float32Array,
+) {
   for (let car = 0; car < 6; car++) {
     let dst = car * DRIVER_WORDS;
     for (const start of PARTS) {
@@ -155,7 +169,7 @@ export function rememberDrivers(previous: Float32Array, condition: Float32Array)
     previous[dst++] = condition[SHOES + car * 2]!;
     previous[dst++] = condition[SHOES + car * 2 + 1]!;
     previous[dst++] = 1;
-    previous[dst++] = 0;
+    previous[dst++] = rise[car]!;
     for (let i = 0; i < 4; i++) previous[dst++] = condition[FLAPS + car * 4 + i]!;
   }
 }

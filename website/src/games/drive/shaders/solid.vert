@@ -220,8 +220,32 @@ void footwell(inout vec3 p, inout vec3 n, uvec2 part, vec2 shoes, vec4 pedals) {
 // A moving glove needs its own velocity even when camera and chassis
 // are fixed together. Use the same joint solution at both shutters.
 uniform vec4 previousPose[7];
+uniform float breath;
+
+// The lap straps and the wraps around the harness bar stay fixed.
+// The front straps, buckles and zip follow the same deformation as
+// the jacket. Roll the normal through the changing fabric slope too.
+void jacket(inout vec3 p, inout vec3 n, vec3 load, vec2 glance) {
+  vec2 u = clamp((p.yz-vec2(0.56,-0.43))/vec2(0.38,0.17),0.0,1.0);
+  vec2 t = u*u*(3.0-2.0*u);
+  vec2 gradient = 6.0*u*(1.0-u)*t.yx/vec2(0.38,0.17);
+  float weight = t.x*t.y;
+  vec3 shift = upper_back(load,glance,1000.0*p.x)*0.001;
+  vec3 across = vec3(1.0,weight*glance.y*0.25,-weight*glance.x*0.068);
+  vec3 up = vec3(0,1,0) + gradient.x*shift;
+  vec3 forward = vec3(0,0,1) + gradient.y*shift;
+  n = normalize(n.x*cross(up,forward) + n.y*cross(forward,across) + n.z*cross(across,up));
+  p += weight*shift;
+}
+
 void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
-                 vec4 gears, vec4 grips, vec4 pedals, vec2 shoes) {
+                 vec4 gears, vec4 grips, vec4 pedals, vec2 shoes, float rise) {
+  vec3 load = shoulder_load(vec2(condition.w,gaze.w),rise);
+  if (trait.z >= 31u && trait.z <= 34u) {
+    jacket(p,n,load,gaze.xz);
+    p.x += badge.w == 86.0 ? -0.317 : 0.317;
+    return;
+  }
   if (trait.z >= 35u && trait.z <= 38u) {
     footwell(p,n,trait.zw,shoes,pedals);
     p.x += badge.w == 86.0 ? -0.317 : 0.317;
@@ -238,7 +262,7 @@ void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
     n.xz = glance*n.xz;
     p.xy = lean*(p.xy+vec2(0,0.112))-vec2(0,0.112);
     n.xy = lean*n.xy;
-    p += centre;
+    p += centre + vec3(0,0.001*load.y,0.0017*rise);
     p.x -= clamp(condition.w * 0.0014,-0.015,0.015);
     p.z -= clamp(gaze.w * 0.002,-0.024,0.024);
   }
@@ -259,8 +283,8 @@ void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
       p += joint;
     } else {
       if (trait.z >= 40u) {
-        if (trait.z == 49u) parking_lever(p,n,seat,trait.w == 255u,pedals.y);
-        else steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever,pedals.xy);
+        if (trait.z == 49u) parking_lever(p,n,seat,trait.w == 255u,pedals.y,columnShift);
+        else steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever,pedals.xy,load,gaze.xz);
         p *= 0.001;
         p.x = -p.x;
         n.x = -n.x;
@@ -451,16 +475,14 @@ void main() {
     gl_Position = vec4(2.0,2.0,2.0,1.0);
     return;
   }
-  bool animated = wheelCentre || (trait.z >= 35u && trait.z != 39u) || trait.z == 18u ||
+  bool animated = wheelCentre || (trait.z >= 31u && trait.z != 39u) || trait.z == 18u ||
                   trait.z == 19u || (trait.z >= 22u && trait.z <= 24u);
-  if (trait.z >= 31u && trait.z <= 34u && !animated)
-    p.x += badge.w == 86.0 ? -0.317 : 0.317;
   if (animated) {
     vec3 last = p, last_n = n;
-    driver_pose(p,n,condition,gaze,gears,grips,pedals,shoes);
+    driver_pose(p,n,condition,gaze,gears,grips,pedals,shoes,breath);
     if (previousPose[5].z > 0.5) {
       driver_pose(last,last_n,previousPose[0],previousPose[1],previousPose[2],
-                  previousPose[3],previousPose[4],previousPose[5].xy);
+                  previousPose[3],previousPose[4],previousPose[5].xy,previousPose[5].w);
     } else last = p;
     old = (model_before * vec4(last,1.0)).xyz;
   } else if (trait.z == 20u) {

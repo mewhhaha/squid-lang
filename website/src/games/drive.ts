@@ -40,6 +40,7 @@ import {
   CONDITION_WORDS,
   DRIVER_WORDS,
   rememberDrivers,
+  breathing,
   FRAMES_PER_CAR,
   POSE_STRIDE,
   type V3,
@@ -423,6 +424,7 @@ class Painter {
   #models = new Float32Array();
   #condition = new Float32Array(CONDITION_WORDS);
   #lastPanels = new Float32Array(6 * PANEL_WORDS);
+  #breaths = new Float32Array(6);
   #lastDrivers = new Float32Array(DRIVER_WORDS * 6);
   #footprints = new Float32Array(FOOTPRINT_WORDS * 6);
   #roadUp = new Float32Array(6 * 6);
@@ -1604,6 +1606,8 @@ class Painter {
           }
           gl.uniform4fv(program.at("grips"), this.#condition, GRIPS + 4 * car, 4);
           gl.uniform4fv(program.at("gaze"), this.#condition, GAZE + 4 * car, 4);
+          if (draw.mesh === 577 || draw.mesh === 578)
+            gl.uniform1f(program.at("breath"), this.#breaths[car]!);
           if (draw.mesh === 578)
             gl.uniform4fv(program.at("sight"), this.#condition, SIGHT + 4 * car, 4);
           gl.uniform4fv(program.at("pedals"), this.#condition, PEDALS + 4 * car, 4);
@@ -1769,6 +1773,7 @@ class Painter {
     gl.uniform4fv(at("gears"), this.#condition, 24, 4);
     gl.uniform1i(at("columnShift"), Number(this.#chassis === 5));
     gl.uniform1i(at("chassis"), this.#chassis);
+    gl.uniform1f(at("breath"), this.#breaths[0]!);
     gl.uniform3fv(at("motion"), head.subarray(36, 39));
     gl.uniformMatrix3fv(at("basis"), false, [
       ...head.subarray(8, 11),
@@ -1933,6 +1938,7 @@ class Painter {
     // change the probe or shadows. Check the whole fleet, including pitch
     // and brake lights, so even a parked driver sees moving rivals.
     const time = head[15] ?? 0;
+    breathing(this.#breaths, time);
     const lamps = this.#blockData.subarray(172, 220);
     const breeze = time - this.#lastSkyTime >= 0.12;
     const refresh =
@@ -2290,7 +2296,7 @@ class Painter {
     gl.uniform2f(flat.at("screen"), screenWidth, screenHeight);
     this.#drawLoose("flat", flat, gl.TRIANGLE_STRIP, true);
     gl.disable(gl.BLEND);
-    rememberDrivers(this.#lastDrivers, this.#condition);
+    rememberDrivers(this.#lastDrivers, this.#condition, this.#breaths);
     this.#lastPanels.set(this.#condition.subarray(FOLDS, SIGHT));
   }
 }
