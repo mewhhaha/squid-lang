@@ -115,9 +115,9 @@ pub func finish (run: own Attempt) -> (bank: F32) -> (seconds: F32) -> (best: Ma
 // steering trace. Keep the driver's commands out of the medal table.
 pub const interval: F32 = 1.0 / 120.0
 pub type Instructor is data = $Instructor {
-  active: Bool, slow: Bool, bend: U32, hold: F32,
+  active: Bool, bend: U32, hold: F32,
 }
-pub const idle: Instructor = $Instructor { active: false, slow: false, bend: 0, hold: 0.0 }
+pub const idle: Instructor = $Instructor { active: false, bend: 0, hold: 0.0 }
 
 pub func pace (car: U32) -> (id: U32): F32 =>
   return if car == fleet.bmw and id > 1 then 1.02 else 0.98

@@ -2304,6 +2304,7 @@ export const startDrive: Start = async (
     "summary",
     "example",
     "slow",
+    "replay-half",
   ] as const;
   const contacts = new Map<number, PadSignal>();
   let panel = -1;
@@ -2522,7 +2523,7 @@ export const startDrive: Start = async (
     const pressed = (index: number) => pad.buttons[index]?.pressed ?? false;
     let bits = 0;
     if (pressed(0)) bits |= 16;
-    if (pressed(1)) bits |= panel === 0 ? SCHOOL : panel >= 6 ? 1024 : 16;
+    if (pressed(1)) bits |= panel === 0 ? SCHOOL : panel >= 6 && panel <= 10 ? 1024 : 16;
     if (pressed(3)) bits |= 32;
     if (pressed(2)) bits |= MANUAL;
     if (pressed(10)) bits |= 2048;

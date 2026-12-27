@@ -83,8 +83,10 @@ until they reach the line. Press C again to see your result.
 
 Click Replay, press V or click the left stick to watch
 your race. Press C to switch between the trackside broadcast, the
-driver's seat, two chase distances, DRIVER and SHOULDER. H hides the strip, R restarts the
-replay and V returns to the results. The touch pad has the same controls.
+driver's seat, two chase distances, DRIVER and SHOULDER. Space, the lower
+face button or ½× toggles half speed. It stays on through a camera change,
+jump or restart. H hides the strip, R restarts the replay and V returns
+to the results. The touch pad has the same controls.
 You can still pause the game while watching. Use left and right on the
 keyboard, D-pad or touch pad to jump between highlights. Each jump starts
 a few seconds before turn-in, a pass or a line crossing. Amber dots mark
@@ -123,6 +125,11 @@ and result card share the same finishing time.
 
 [Replay](replay.sq) stores the inputs and the duration of each driving
 step in memory. All six cars run the physics again with that timing.
+If a display refresh falls inside a recorded step, the cars take the
+part of the next command needed to reach that instant. The next refresh
+resumes from the exact recording boundary. The camera, spray and glass
+advance only by the unseen time. Wheel and wiper motion starts at the
+last displayed position. This also applies to replays of a lesson.
 The display can draw several steps together or repeat a picture while
 waiting for the next one. You can move the camera and listen to the
 co-driver without changing the saved result or setting a new best lap.

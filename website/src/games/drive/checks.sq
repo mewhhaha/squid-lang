@@ -1274,7 +1274,8 @@ func check_replay (): Unit ! { test.Test } =>
     use test.eq "saved thumb travel" (-0.5f32) tape.inputs[0].thumb
   for i in 0u32..40u32:
     tape := replay.due self 0.01
-    use test.eq "fast viewer" (max 1 ((i+1)/2)) tape.next
+    use test.eq "fast viewer" ((i+1)/2) tape.next
+    use test.eq "partial picture between commands" (i%2 == 0) (replay.between tape)
   tape := replay.due self 0.15
   use test.eq "slow viewer" 27u32 tape.next
   tape := replay.due self 0.01
@@ -1285,6 +1286,23 @@ func check_replay (): Unit ! { test.Test } =>
   tape := replay.rewind self
   use test.eq "rewind index" 0u32 tape.next
   use test.eq "rewind budget" 0.0 tape.credit
+  tape.slow := true
+  tape := replay.due self 0.02
+  use test.eq "half speed leaves the first command intact" 0u32 tape.next
+  use test.holds "first intermediate exposure" (replay.between tape)
+  tape := replay.due self 0.02
+  use test.eq "commit the exact first step" 1u32 tape.next
+  use test.holds "no preview at a sample" (not (replay.between tape))
+  tape := replay.rewind self
+  use test.holds "speed survives restart" tape.slow
+  tape.slow := false
+  let delayed = replay.empty ()
+  for _ in 0u32..40u32:
+    delayed := replay.record self ($replay.Input { dt: 0.004, held: 0, pressed: 0, steer: 0.0, gas: 0.0, brake: 0.0, thumb: 0.0 })
+  delayed := replay.rewind self
+  delayed := replay.due self 0.15
+  use test.eq "bounded catch up" 16u32 delayed.next
+  use test.holds "time is still owed" (not (replay.between delayed))
   if tape.inputs.length > 13:
     use test.eq "recorded recovery" 128u32 tape.inputs[13].pressed
     use test.eq "analogue steering" 0.375 tape.inputs[13].steer

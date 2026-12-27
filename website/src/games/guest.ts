@@ -79,6 +79,7 @@ export type RoadPanel =
   | "demo"
   | "results"
   | "replay"
+  | "replay-half"
   | "finish"
   | "school"
   | "review"

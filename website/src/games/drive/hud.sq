@@ -421,7 +421,7 @@ func controls (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (grid: Bool) -> 
       out := strip self pedal (at-3.0*s) (80.0*s*level) (6.0*s) ink
   return out
 
-pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (car: Car) -> (gear: U32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func playback (marks: #[replay.Mark]) -> (slow: Bool) -> (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (car: Car) -> (gear: U32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let out: #[F32] = #[]
   let start = 32.0 * s
   let end = w - start
@@ -437,6 +437,8 @@ pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (e
   out := text self (&b"REPLAY"[..]) (49.0 * s) (30.0 * s) (24.0 * s) ice
   let after = 49.0 * s + width (&b"REPLAY"[..]) (24.0 * s)
   out := text self view (after + 16.0 * s) (37.0 * s) (15.0 * s) amber
+  if slow:
+    out := text self (&b"0.5X"[..]) (after + (30.0 + width view 15.0) * s) (37.0 * s) (15.0 * s) green
   out := darken self end (27.0 * s) (290.0 * s) (116.0 * s) 0.71
   if place == 0:
     out := right self (&b"SOLO"[..]) (end - 128.0*s) (34.0*s) (18.0*s) ice
@@ -471,7 +473,7 @@ pub func playback (marks: #[replay.Mark]) -> (camera: U32) -> (grid: Bool) -> (e
         let tab = strip self (along-1.6*s) (y+13.5*s) (3.2*s) (8.0*s) tint
         return strip tab (along-0.8*s) (y+13.5*s) (span*s) (3.2*s) tint
   out := strip self (x + (-197.0 + 390.0 * play) * s) (y + 2.0 * s) (4.0 * s) (11.0 * s) ice
-  return centre out (&b"<  >  HIGHLIGHTS        C  CAMERA        H  HIDE        R  RESTART        V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
+  return centre out (&b"<  >  HIGHLIGHTS     SPACE  SPEED     C  CAMERA     H  HIDE     R  RESTART     V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
 
 func summary (place: U32) -> (road: U32) -> (total: F32) -> (best: F32) -> (car: Car) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let x = w * 0.5

@@ -2113,10 +2113,11 @@ assert(Math.abs(coast.rpm - 650) < 1);
 assert.equal(coast.economyLights, "G------");
 assert(furrows > 0 && spraySheets > 0);
 
-function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
+let lastExposure;
+function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 / 30) {
   let report;
   game.step(
-    new Float32Array([1 / 30, buttons, pressed, 1280, 720, 0, 0, 0, 0, 1, x, y, 0, thumb]),
+    new Float32Array([dt, buttons, pressed, 1280, 720, 0, 0, 0, 0, 1, x, y, 0, thumb]),
     (words) => {
       const f = new Float32Array(words.buffer, words.byteOffset, words.length);
       const boards = [];
@@ -2153,6 +2154,23 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
           poses.every(Number.isFinite) &&
           material.every(Number.isFinite),
       );
+      // Compare with the last picture the player actually saw. The
+      // previous matrix on a replay can itself be between samples.
+      if (cues[13] === 4 || cues[13] === 11) {
+        if (lastExposure && f[2] === 0) {
+          for (let k = 0; k < POSE_STRIDE; k += 24)
+            assert.deepEqual(
+              poses.subarray(k + 12, k + 24),
+              lastExposure.poses.subarray(k, k + 12),
+            );
+          assert.equal(material[49], lastExposure.material[48]);
+          for (let k = TREADS; k < TREADS + 4 * TYRE_FLOATS; k += TYRE_FLOATS) {
+            assert.equal(material[k + 5], lastExposure.material[k + 4]);
+            assert.equal(material[k + 7], lastExposure.material[k + 6]);
+          }
+        }
+        lastExposure = { poses: poses.slice(), material: material.slice() };
+      } else lastExposure = undefined;
       report = {
         panel: cues[13],
         cup: cues[30],
@@ -2317,6 +2335,36 @@ function checkSchool() {
     assert.equal(view.gone, row.gone);
     assert.equal(view.credit, row.credit);
   }
+  // Play a 30 Hz recording on a 60 Hz display, then at half speed on
+  // a 30 Hz display. Every other frame must exactly match the actual
+  // recorded drive. Each intermediate picture must share its motion.
+  for (const slowMotion of [false, true]) {
+    const dt = slowMotion ? 1 / 30 : 1 / 60;
+    if (slowMotion) {
+      assert.equal(schoolFrame(0, 2048).panel, 4);
+      assert.equal(schoolFrame(0, 16).panel, 11);
+    }
+    for (const [i, row] of trail.entries()) {
+      const firstTap = slowMotion ? 128 : 2048;
+      const mid = schoolFrame(5, i === 0 ? firstTap : i % 45 === 12 ? 32 : 0, 0, 0, -0.75, dt);
+      assert.equal(mid.panel, slowMotion ? 11 : 4);
+      if (i > 0) {
+        const from = trail[i - 1].gone;
+        const segment = row.gone - from;
+        assert(segment > 0.4);
+        const t = (mid.gone - from) / segment;
+        assert(t > 0.47 && t < 0.53, "uneven replay motion: " + t);
+      }
+      const exact = schoolFrame(10, 0, 0, 0, 0.5, dt);
+      for (const key of ["steer", "speed", "gone", "credit"]) assert.equal(exact[key], row[key]);
+      if (i === trail.length - 1) assert.deepEqual(exact, row);
+    }
+  }
+  assert.equal(schoolFrame(0, 2048).panel, 4);
+  assert.equal(schoolFrame(0, 16).panel, 11);
+  assert.equal(schoolFrame(0, 2).panel, 11);
+  assert.equal(schoolFrame(0, 16).panel, 4);
+  assert.equal(schoolFrame(0, 2048).panel, 7);
   assert.equal(schoolFrame(0, 1024).cup, 0);
   assert.equal(schoolFrame(0, 8388608).best, 3);
   assert.equal(schoolFrame(0, 0, 353, 551).panel, 0);

@@ -36,7 +36,7 @@ pub type Mark is data = $Mark { seconds: F32, until: F32, event: Event }
 
 pub type Tape is data = $Tape {
   inputs: #[Input], start: Start, finish: Result, playing: Bool,
-  full: Bool, next: U32, credit: F32, guide: school.Instructor,
+  full: Bool, slow: Bool, next: U32, credit: F32, guide: school.Instructor,
   points: #[Point], interval: F32, save_at: F32, marks: #[Mark],
   best_place: U32, pending: U32, when: F32, slides: U32, entry: F32,
 }
@@ -51,7 +51,7 @@ pub func empty (_: Unit): Tape => $Tape {
     time: 0.0, manual: false, assisted: true, camera: 1, overlay: true,
     place: 0, watch: timing.zero, best: 0.0, cars: #[],
   },
-  playing: false, full: false, next: 0, credit: 0.0, guide: school.idle,
+  playing: false, full: false, slow: false, next: 0, credit: 0.0, guide: school.idle,
   points: #[], interval: 2.0, save_at: 0.0, marks: #[],
   best_place: 6, pending: 6, when: 0.0, slides: 0, entry: -1.0,
 }
@@ -83,7 +83,7 @@ pub func rewind (tape: own Tape): Tape =>
 // whole steps, retaining the fractional time for the next picture.
 // Bound catch-up work after long stalls without dropping any commands.
 pub func due (tape: own Tape) -> (dt: F32): Tape =>
-  let budget = min 0.20 (tape.credit + dt)
+  let budget = min 0.20 (tape.credit + (if tape.slow then dt * 0.5 else dt))
   if tape.guide.active:
     // The instructor supplies the next action on demand. Only the
     // replay clock advances here, including on a slow-motion run.
@@ -96,13 +96,21 @@ pub func due (tape: own Tape) -> (dt: F32): Tape =>
   for i in tape.next..last:
     if i < tape.inputs.length:
       let step = tape.inputs[i].dt
-      if i > 0 and budget + 0.000001 < step:
+      if budget + 0.000001 < step:
         tape.credit := budget
         return tape
       tape.next := i + 1
       budget := budget - step
   tape.credit := budget
   return tape
+
+// A long stall may leave whole commands queued behind the catch-up
+// limit. Never stretch the next command to cover more than its duration.
+pub func between (tape: Tape): Bool =>
+  let i = tape.next
+  if tape.playing and not tape.guide.active and tape.credit > 0.000001 and i < tape.inputs.length:
+    return tape.credit < tape.inputs[i].dt
+  return false
 
 // Preserve two-second resolution for ordinary races. On a particularly
 // long run, retain every second point and double the interval. This keeps
