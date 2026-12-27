@@ -1026,9 +1026,18 @@ colours that the driver sees on the countdown and at each shift point.
 
 The pass stores the total light and its first directional moment for
 each colour on a 24 × 16 × 16 grid inside the car, or 12 × 8 × 8 at
-reduced detail. [The cockpit shader](shaders/cabin.frag) interpolates
+reduced detail. The [lighting shader](shaders/lattice.glsl) interpolates
 between eight neighbouring points and uses the surface normal to shade
 the gloves, wheel and trim as they move through that light.
+
+From outside, the same grid lights the player's helmet, suit, harness,
+seats and footwell through the windows. The [exterior pass](shaders/light.frag)
+keeps the lamps' glints on the visor and buckles and accounts for their
+diffuse light just once. It lifts the midtones to compensate for the glass.
+Between six and eleven metres from the player, the driver blends back
+into the surrounding light. More distant shots skip the grid altogether.
+All three colours share a single array texture to fit WebGL 2's minimum
+of sixteen texture units per fragment shader.
 
 The cockpit has a separate depth atlas in millimetres. One square
 maps the sun through the cabin, while the other two squares form

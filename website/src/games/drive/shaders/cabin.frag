@@ -1,24 +1,3 @@
-uniform highp sampler2D cabin_red;
-uniform highp sampler2D cabin_green;
-uniform highp sampler2D cabin_blue;
-
-vec3 admitted(vec3 p,vec3 n) {
-  // A pair of bilinear taps per colour, one per depth slice.
-  vec3 coord = clamp((p-floor_corner)/(roof_corner-floor_corner),0.0,1.0)*vec3(lattice-1);
-  float lower = min(floor(coord.z),float(lattice.z-2));
-  vec2 step_z = vec2(1.0/float(lattice.z),0.0);
-  vec2 a = (coord.xy+0.5)/vec2(lattice.xy);
-  a.x = (a.x+lower)*step_z.x;
-  vec2 b = a + step_z;
-  float t = coord.z-lower;
-  vec4 r = mix(texture(cabin_red,a),texture(cabin_red,b),t);
-  vec4 g = mix(texture(cabin_green,a),texture(cabin_green,b),t);
-  vec4 bl = mix(texture(cabin_blue,a),texture(cabin_blue,b),t);
-  // Cosine convolution, with a little diffuse light returned by
-  // nearby trim. Restrict negative lobes on the unlit side.
-  vec4 direction = vec4(0.25,0.5*n);
-  return max(vec3(0),vec3(dot(r,direction),dot(g,direction),dot(bl,direction))) + 0.086*vec3(r.x,g.x,bl.x);
-}
 in vec3 position;
 in vec3 sunshine;
 uniform vec2 viewport;
@@ -288,7 +267,7 @@ void main() {
   if (local.z > 700.0) occlusion *= mix(0.24,1.0,smoothstep(0.97,1.37,panel));
   vec3 diffuse = base * (1.0-metal);
   vec3 arriving = admitted(point,to_car*normal);
-  vec3 light_field = 0.48*from_above(normal) + 2.12*arriving;
+  vec3 light_field = cabin_light(normal,arriving);
   vec3 c = light_field * diffuse * occlusion;
   c += env * f * mix(0.07,0.54,skylight) * occlusion;
   c += SUN * sunlit * nl * (diffuse / PI + f * d * 0.4) * (0.25 + 0.75 * open);

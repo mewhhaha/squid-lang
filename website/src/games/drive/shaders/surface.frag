@@ -26,6 +26,7 @@ vec3 albedo(vec2 uv, float layer) {
 #ifdef CAR
 uniform sampler2D instruments;
 uniform vec2 tach;
+uniform bool driver;
 #endif
 uniform sampler2D letters;
 uniform sampler2D signs;
@@ -1509,6 +1510,11 @@ void main() {
   vec3 kept = s.stuff > 3.5 && s.stuff < 4.5 ? s.glow / (1.0 + max(s.glow.r, max(s.glow.g, s.glow.b))) : s.tint;
   if (s.stuff > 3.5 && s.stuff < 4.5) s.rough = max(s.glow.r, max(s.glow.g, s.glow.b));
   out_tint = vec4(sqrt(clamp(kept, 0.0, 1.0)), s.open);
+  #ifdef CAR
+  // Only the near driver's helmet and coveralls are lit through
+  // the local car's windows. Preserve the underlying material.
+  if (driver) s.stuff = -2.0-s.stuff;
+  #endif
   out_face = vec4(fold(s.n), s.rough, s.stuff);
   out_drift = (now.xy / now.w - before.xy / before.w) * 0.5;
   #endif

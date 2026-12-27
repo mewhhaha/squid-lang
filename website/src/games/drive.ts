@@ -70,7 +70,8 @@ import beamVertex from "./drive/shaders/beam.vert?raw";
 import beamFragment from "./drive/shaders/beam.frag?raw";
 import lampVertex from "./drive/shaders/lamp.vert?raw";
 import lampFragment from "./drive/shaders/lamp.frag?raw";
-import light from "./drive/shaders/light.frag?raw";
+import lattice from "./drive/shaders/lattice.glsl?raw";
+import illumination from "./drive/shaders/light.frag?raw";
 import meter from "./drive/shaders/meter.frag?raw";
 import mist from "./drive/shaders/mist.frag?raw";
 import sheetFragment from "./drive/shaders/sheet.frag?raw";
@@ -418,8 +419,9 @@ const surface = textile + visor + bodySurface;
 const carSurface = wetPane + arrival + wetPaint + splashes + surface;
 const fall = rainfall + fallVertex;
 const rebound = rainfall + arrival + reboundVertex;
-const cabinFragment = aperture + wetPane + textile + cabinSurface;
-const cabinLight = aperture + bounce;
+const light = lattice + illumination;
+const cabinFragment = lattice + aperture + wetPane + textile + cabinSurface;
+const cabinLight = lattice + aperture + bounce;
 const windowFragment = waterSurface + wetPane + windowSurface;
 const viewFragment = waterSurface + cockpit + "\n" + show;
 const carVertex = steering + solid;
@@ -506,6 +508,7 @@ class Painter {
   #volume: Target;
   #reveal: WebGLTexture;
   #litCar = -1;
+  #crew = 0;
   #glass = new Float32Array(3);
   #glassMap = new Float32Array(9);
   #glassBasis = new Float32Array(9);
@@ -565,11 +568,7 @@ class Painter {
     );
     this.#bind("rearview", this.#rearview.textures[0] as WebGLTexture);
     const tile = this.#weak ? 256 : 512;
-    const channels = [gl.RGBA16F, gl.RGBA16F, gl.RGBA16F];
-    // Match aperture.glsl. Pack the depth slices side by side.
-    this.#volume = this.#weak
-      ? this.#target(12 * 8, 8, channels)
-      : this.#target(24 * 16, 16, channels);
+    this.#volume = this.#lattice(this.#weak ? 8 : 16);
     this.#reveal = gl.createTexture();
     this.#cabinDepth = this.#target(3 * tile, tile, [gl.DEPTH_COMPONENT24]);
     this.#bind("cabin_depth", this.#cabinDepth.textures[0] as WebGLTexture);
@@ -722,6 +721,27 @@ class Painter {
     });
     gl.drawBuffers(buffers.length ? buffers : [gl.NONE]);
     return { frame, textures, width, height };
+  }
+
+  // Store the three channels in separate layers of one texture.
+  // This keeps the light pass within WebGL 2's 16 fragment samplers.
+  #lattice(size: number): Target {
+    const gl = this.#gl;
+    const frame = gl.createFramebuffer();
+    const texture = gl.createTexture();
+    const width = (size * size * 3) / 2;
+    const kind = gl.TEXTURE_2D_ARRAY;
+    this.#bind("from", texture, kind);
+    gl.texStorage3D(kind, 1, gl.RGBA16F, width, size, 3);
+    gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(kind, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(kind, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    const channels = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2];
+    channels.forEach((slot, i) => gl.framebufferTextureLayer(gl.FRAMEBUFFER, slot, texture, 0, i));
+    gl.drawBuffers(channels);
+    return { frame, textures: [texture], width, height: size };
   }
 
   #drop(target: Target | undefined): void {
@@ -1706,6 +1726,12 @@ class Painter {
             gl.uniform1i(program.at("folded"), fresh ? 2 : 1);
           }
           if (bit === SEEN && kind === 4) {
+            gl.uniform1i(
+              program.at("driver"),
+              Number(
+                car === 0 && this.#crew > 0 && (draw.mesh === OCCUPANT || draw.mesh === HELMET),
+              ),
+            );
             gl.uniform4fv(
               program.at("previousPose[0]"),
               this.#lastDrivers,
@@ -1835,8 +1861,8 @@ class Painter {
     this.#bind("sharp", target.textures[0] as WebGLTexture);
     this.#bind("mist", target.textures[1] as WebGLTexture);
   }
-  // The main view is finished. Borrow its texture units until the next
-  // frame for the side aperture and three channels of incoming light.
+  // Run outside the main geometry/lighting pass. It needs the
+  // albedo unit for the side window mask, before or after that pass.
   #cabinLight(): void {
     const gl = this.#gl;
     const windows = this.#windows.get(this.#chassis);
@@ -1865,9 +1891,7 @@ class Painter {
       gl.uniform1i(cabin.at("reveal"), unit("tints"));
       gl.uniform3fv(cabin.at("screens[0]"), windows.screens);
       gl.uniform2fv(cabin.at("rake"), windows.rake);
-      gl.uniform1i(cabin.at("cabin_red"), unit("faces"));
-      gl.uniform1i(cabin.at("cabin_green"), unit("drift"));
-      gl.uniform1i(cabin.at("cabin_blue"), unit("opens"));
+      gl.uniform1i(cabin.at("incident"), unit("from"));
     }
     const { at } = this.#pass(this.#volume, "cabin light", cabinLight);
     if (this.#litCar !== this.#chassis) {
@@ -1879,9 +1903,7 @@ class Painter {
     }
     gl.uniform3f(at("wheel"), this.#seat, this.#rpm, this.#limiter);
     this.#cover();
-    this.#bind("faces", this.#volume.textures[0]!);
-    this.#bind("drift", this.#volume.textures[1]!);
-    this.#bind("opens", this.#volume.textures[2]!);
+    this.#bind("from", this.#volume.textures[0]!, gl.TEXTURE_2D_ARRAY);
   }
   #rainOnCars(eye: V3, inside: boolean): void {
     const gl = this.#gl;
@@ -2289,10 +2311,16 @@ class Painter {
     if (!photo) this.#pools(eye, time);
     this.#roadMirrors(eye);
 
-    if (head[28] === -1) {
+    // Only the nearest cabin shares the probe, the active dash and
+    // the driver's window layout. Fade back to the world lighting
+    // before omitting the field on a distant trackside shot.
+    const range = Math.hypot(car[0] - eye[0], car[1] - eye[1], car[2] - eye[2]);
+    this.#crew = head[28] === 1 ? 0 : Math.min(1, Math.max(0, (11 - range) / 5));
+    if (this.#crew > 0) {
       this.#rpm = head[30]!;
       gl.disable(gl.DEPTH_TEST);
-      this.#drawDisplays();
+      if (head[28] === -1) this.#drawDisplays();
+      if (!photo || cut) this.#cabinLight();
       gl.enable(gl.DEPTH_TEST);
     }
     // What every pixel is made of.
@@ -2377,6 +2405,8 @@ class Painter {
     gl.disable(gl.BLEND);
     this.#bind("sharp", first(air));
     const lighting = this.#pass(lit, "light", light);
+    gl.uniform1i(lighting.at("incident"), unit("from"));
+    gl.uniform1f(lighting.at("cabin_weight"), this.#crew);
     gl.uniform1i(lighting.at("volume"), unit("sharp"));
     gl.uniform4fv(lighting.at("light_size[0]"), this.#lightSize);
     gl.uniform4fv(lighting.at("footprints[0]"), this.#footprints);

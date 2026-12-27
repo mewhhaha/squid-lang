@@ -3,6 +3,7 @@ uniform highp sampler2D depths;
 uniform sampler2D tints;
 uniform sampler2D faces;
 uniform sampler2D opens;
+uniform float cabin_weight;
 uniform sampler2D volume;
 uniform sampler2D chart;
 uniform sampler2D clouds;
@@ -510,7 +511,8 @@ void main() {
   vec3 tint = a.rgb * a.rgb;
   vec3 n = unfold(b.xy);
   float rough = clamp(b.z, 0.02, 1.0);
-  float stuff = b.w;
+  bool crew = b.w < -1.0;
+  float stuff = crew ? -2.0-b.w : b.w;
   vec3 w = p + eye.xyz;
   vec3 sunshine = direct_at(w);
   vec3 v = -d;
@@ -573,10 +575,27 @@ void main() {
 
     // Everything else that shines on it.
     vec3 sky = from_above(n) * 0.92;
-    if (lacquer) {
+    if (lacquer && !crew) {
       // Only the nearby car shares the probe's canopy.
       float woods = 1.0-smoothstep(2.4,15.0,distance(w,probe_at.xyz));
       sky = mix(sky,forest_light(n),0.53*woods);
+    }
+    float cabin = crew ? cabin_weight : 0.0;
+    if (crew) {
+      mat3 to_car = transpose(chassis_frame());
+      vec3 point = to_car*(w-cars[0].xyz);
+      vec3 arriving = admitted(point,to_car*n);
+      // Lift the cabin midtones as in the driver's view. From
+      // outside a second sheet of tinted glass covers the subject.
+      vec3 direct = 1.75*cabin_light(n,arriving);
+      // The body and roof have already masked the transmitted
+      // light. Reduce their contribution to screen-space occlusion.
+      sky = mix(sky,direct,cabin);
+      open = mix(open,mix(open,a.a,0.65),cabin);
+      if (rough > 0.32) {
+        float nap = (1.0-nv)*(1.0-nv);
+        c += cabin*nap*arriving*(0.092+0.29*base);
+      }
     }
     c += base * sky * (open*transmission);
     vec3 r = reflect(d, n);
@@ -593,9 +612,12 @@ void main() {
     c += seen * reflection * shut;
     if (far < 100.0) {
       float contact = 1.0;
-      vec3 beams = rally_lights(p, n, v, base, rough, film, max(0.0,stuff-6.0), contact);
-      if (work_target.w > 0.5) beams += service_light(p,n,v,base,f0,al,film) * (1.0-smoothstep(52.0,71.0,distance(eye.xyz,work_target.xyz)));
-      c = c * contact + beams * mix(0.6, 1.0, open);
+      // The window field includes diffuse lamp light. Retain the
+      // narrow specular glints on the visor and harness buckles.
+      vec3 diffuse = base*(1.0-cabin);
+      vec3 beams = rally_lights(p, n, v, diffuse, rough, film, max(0.0,stuff-6.0), contact);
+      if (work_target.w > 0.5) beams += service_light(p,n,v,diffuse,f0,al,film) * (1.0-smoothstep(52.0,71.0,distance(eye.xyz,work_target.xyz)));
+      c = c * mix(contact,1.0,cabin) + beams * mix(0.6, 1.0, open) * (1.0-0.24*cabin);
     }
     light = vec4(c, 1.0);
   }
