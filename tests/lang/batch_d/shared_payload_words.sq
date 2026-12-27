@@ -43,7 +43,8 @@ func all (): #[Source] => #[
   $Flag false,
   $Long 0x500000001,
   $Part 3.5,
-  $Many { items: #[1, 2, 3], more: 4 }]
+  $Many { items: #[1, 2, 3], more: 4 }
+]
 
 func known (): #[U32] => #[36, 1, 42, 42, 1431, 200, 5, 6, 5, 3, 3004]
 
@@ -62,7 +63,7 @@ test "each constructor is read from a record between other fields":
 @[test.suite]
 test "constructors in the place of others":
   let sources = all ()
-  for i in 0 .. sources.length:
+  for i in 0..sources.length:
     sources[i] := $Nothing
   sources[0] := $Two ($Pair { first: 4, second: 2 })
   sources[4] := $One 4

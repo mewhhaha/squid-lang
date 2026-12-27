@@ -2091,6 +2091,10 @@
     "fmt": "f89cfe1cc3eda93c9288fd04e0719e93e20707b779d1342d68db61c9e6185277",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
+  "tests/lang/batch_d/shared_payload_words.sq": {
+    "fmt": "132387aa2abfc6478e8a05a6de6d5d91d506d4f140fbd557cb33aeae0e71c237",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/shell_owned_pop.sq": {
     "fmt": "3f6f37bf84804f7129f39ae3229e0d236aca04072e87051a493265df3f1b25c6",
     "lint": "3b6212c2021843443da55959922cf7e689d41c0ff4559618f0a0b08f08a0a28e"

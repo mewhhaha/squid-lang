@@ -1151,6 +1151,32 @@ fn emitOwnerEntryUnchecked(g: Generator&, f: Fn&, slot: u32, entry: u32) {
     op(g, OP_i32_add);
     ltee(g, entry);
 }
+// Checks an array and reads where its elements are. The start of the first owner block is part of each load, so that no
+// address of the table entry has to be computed. ensureCheckedGrow does that for an array that changes.
+fn checkFlatArray(g: Generator&, f: Fn&, slot: u32, generation: u32) -> u32, u32 {
+    let first = g.runtime_().layout.flat_owners;
+    let place = local32(g, f);
+    let base = local32(g, f);
+    let length = local32(g, f);
+    lget(g, slot);
+    i32Const(g, 4);
+    op(g, OP_i32_shl);
+    ltee(g, place);
+    loadI32(g, first + rt::entry_generation);
+    lget(g, generation);
+    op(g, OP_i32_ne);
+    trap(g, f);
+    lget(g, place);
+    loadI32(g, first + rt::entry_base);
+    lset(g, base);
+    lget(g, place);
+    loadI32(g, first + rt::entry_length);
+    lset(g, length);
+    recordCheckedArray(f, slot, generation, base, length);
+    let known = findCheckedArray(f, slot, generation);
+    if known >= 0 { f.checked_arrays[known].place = place; }
+    return base, length;
+}
 fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
     let slot = w(g, container, 0);
     let da_idx = findDirectArrayBySlot(f, slot);
@@ -1184,6 +1210,8 @@ fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
         entry = local32(g, f);
         emitOwnerEntryUnchecked(g, f, slot, entry);
         recordCheckedGrow(f, slot, generation, entry);
+    } else if g.runtime_().layout.flat_owners != 0 {
+        return checkFlatArray(g, f, slot, generation);
     } else {
         entry = local32(g, f);
         emitOwnerEntry(g, f, slot, generation, entry);
@@ -1386,6 +1414,15 @@ fn ensureCheckedGrow(g: Generator&, f: Fn&, container: Val) -> u32 {
     let cached = findCheckedGrow(f, slot, generation);
     if cached >= 0 { return f.checked_grows[cached].entry; }
     let entry = local32(g, f);
+    let known = findCheckedArray(f, slot, generation);
+    if known >= 0 && f.checked_arrays[known].place != 0 {
+        lget(g, f.checked_arrays[known].place);
+        i32Const(g, g.runtime_().layout.flat_owners);
+        op(g, OP_i32_add);
+        lset(g, entry);
+        recordCheckedGrow(f, slot, generation, entry);
+        return entry;
+    }
     if findCheckedPoolByHandle(f, slot, generation) >= 0 {
         emitOwnerEntryUnchecked(g, f, slot, entry);
     } else {

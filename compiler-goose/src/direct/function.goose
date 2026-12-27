@@ -75,7 +75,9 @@ struct CheckedArray {
     generation: u32 = 0,
     base: u32 = 0,
     length: u32 = 0,
-    depth: u32 = 0
+    depth: u32 = 0,
+    // With owner blocks in a row, the place of its table entry behind the first of them, or 0.
+    place: u32 = 0
 }
 struct CheckedGrow {
     slot: u32 = 0xffffffff,

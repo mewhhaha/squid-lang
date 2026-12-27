@@ -147,6 +147,12 @@ fn isCheck(p: const Pass&) -> bool {
 }
 // The table entry of an owner is found by its slot, and its last word has to be the generation.
 fn isOwnerCheck(p: const Pass&) -> bool {
+    // Where the start of the owner blocks is part of the load, its offset takes three bytes.
+    if hasOpcodes(p, [wasm::OP_i32_shl, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) {
+        let end = p.steps[p.steps.len - 4].end;
+        let offset = rt::flat_owner_base + rt::entry_generation;
+        return p.code[end - 3] as u32 == ((offset & 127) | 128) && p.code[end - 2] as u32 == ((offset >> 7 & 127) | 128) && p.code[end - 1] as u32 == offset >> 14;
+    }
     if !hasOpcodes(p, [wasm::OP_i32_shl, wasm::OP_i32_const, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) &&
         !hasOpcodes(p, [wasm::OP_i32_and, wasm::OP_i32_const, wasm::OP_i32_shl, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) {
         return false;
