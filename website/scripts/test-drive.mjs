@@ -26,6 +26,7 @@ import {
   FRAME_FLOATS,
   FOOTPRINT_WORDS,
   glassView,
+  onGlass,
   paneArea,
   ghostOpacity,
   GHOST_DATA,
@@ -125,7 +126,8 @@ const readSubject = (subject, samples) =>
     });
   assert.equal(next().stop, Infinity);
   camera.exposed();
-  for (let view = 2; view <= 7; view++) {
+  for (let view = 2; view <= 8; view++) {
+    const before = depthReads;
     camera.act("cycle");
     const centre = next();
     camera.exposed();
@@ -134,8 +136,11 @@ const readSubject = (subject, samples) =>
     if (view < 3) continue;
     assert.equal(last[20], 0);
     assert.equal(next().distance, 0.25);
-    assert.equal(depthReads, 2 * (view - 3) + 1);
-    assert.equal(subject, view === 7 ? "gloves" : view === 6 ? "eyes" : undefined);
+    assert.equal(depthReads, before + 1);
+    assert.equal(
+      subject,
+      view === 8 ? "glass" : view === 7 ? "gloves" : view === 6 ? "eyes" : undefined,
+    );
     camera.exposed();
     camera.key("BracketRight", false);
     next();
@@ -145,13 +150,13 @@ const readSubject = (subject, samples) =>
     const tap = { pointerId: 1, clientX: 230, clientY: 325, type: "pointerup" };
     camera.start(tap);
     camera.end(tap);
-    assert.equal(subject, undefined);
+    assert.equal(subject, "drop");
     assert.equal(next().distance, 0.2);
     camera.exposed();
     camera.start(tap);
     camera.drag({ ...tap, clientX: 310, clientY: 260 });
     camera.end(tap);
-    assert.equal(subject, undefined);
+    assert.equal(subject, "drop");
     assert.equal(next().distance, 0.2);
     assert.equal(last[16], view);
     assert(last[17] < 0 && last[18] < 0);
@@ -3095,7 +3100,48 @@ assert.equal(frame(0, 2048).panel, 2);
 assert.equal(frame(0, 1024).panel, 0);
 assert.equal(frame(0, 2).choice, 0);
 assert.equal(frame(0, 1).choice, 5);
-for (let id = 5; id >= 0; id--) assert.equal(frame(0, 4096 << id).choice, id);
+for (let id = 5; id >= 0; id--) {
+  assert.equal(frame(0, 4096 << id).choice, id);
+  // All aperture samples should converge on the selected bead. Undo
+  // just the subpixel jitter to test the same point on the sensor.
+  const input = new Float32Array(23);
+  input.set([1 / 60, 0, 0, 1104, 632]);
+  input[16] = 8;
+  game.step(input, (words) => {
+    const f = new Float32Array(words.buffer, words.byteOffset, words.length);
+    assert.equal(f[28], -1);
+    assert(Math.abs(12 / f[7] - 42) < 0.001);
+    const packets = {};
+    for (let i = 40; i < words.length; i += words[i + 1] + 2)
+      packets[words[i]] = f.subarray(i + 2, i + 2 + words[i + 1]);
+    const map = new Float32Array(9),
+      basis = new Float32Array(9);
+    const cast = (sample) => glassView(f, packets[5], packets[14], id ? -1 : 1, map, basis, sample);
+    const pane = packets[13];
+    const centre = onGlass(map, cast(), pane, 0.5, 0.5);
+    assert(Math.abs(centre.x + 163) < 0.2);
+    assert(Math.abs(centre.y - 0.59 * pane[2]) < 0.2);
+    assert(Math.abs(centre.depth - Math.hypot(0.45, 0.021)) < 0.0002);
+    assert.equal(onGlass(map, cast(), pane, 6, 0.5), undefined);
+    const eye = f.subarray(4, 7),
+      right = f.subarray(8, 11),
+      up = f.subarray(12, 15);
+    let far = 0;
+    for (let i = 0; i < 65; i++) {
+      const beam = (distance, stop) =>
+        sampleLens(i, { distance, stop, ev: 0 }, eye, right, up, f[11], f[7], 1104, 632);
+      const { shift } = beam(centre.depth, Infinity);
+      const point = (distance) => {
+        const d = cast(beam(distance, 1.4));
+        const hit = onGlass(map, d, pane, 0.5 - shift[0] / 2, 0.5 + shift[1] / 2);
+        return Math.hypot(hit.x - centre.x, hit.y - centre.y);
+      };
+      assert(point(centre.depth) < 0.001);
+      far = Math.max(far, point(8));
+    }
+    assert(far > 10);
+  });
+}
 const countIn = instructions.length;
 assert.equal(frame(0, 64).cockpit, 1);
 const lights = new Set();
@@ -3865,7 +3911,7 @@ function checkSchool() {
       // A photograph must preserve even the partial step we just
       // displayed. The next frame below still has to match the tape.
       if (i === 17) {
-        for (const kind of [1, 2, 3, 4, 5, 6, 7, 1]) {
+        for (const kind of [1, 2, 3, 4, 5, 6, 7, 8, 1]) {
           const input = new Float32Array([
             0.11,
             4,

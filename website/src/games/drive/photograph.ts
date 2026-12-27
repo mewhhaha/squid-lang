@@ -15,6 +15,7 @@ export type PhotoAction =
 export const NEAR = 0.18;
 
 export type Subject = "eyes" | "gloves";
+export type FocusTarget = Subject | "glass" | "drop";
 
 function median(values: number[]): number | undefined {
   values.sort((a, b) => a - b);
@@ -39,7 +40,7 @@ export function subjectDepth(subject: Subject, pixels: Float32Array): number | u
   return median(a);
 }
 
-const views = ["Current", "Orbit", "Passenger", "Shoulder", "Dash", "Helmet", "Hands"];
+const views = ["Current", "Orbit", "Passenger", "Shoulder", "Dash", "Helmet", "Hands", "Glass"];
 
 export type PhotoStatus = {
   view: number;
@@ -95,7 +96,7 @@ function locate(head: Float32Array, model: Float32Array): Pose {
 export class PhotoCamera {
   #canvas: HTMLCanvasElement;
   #notify: (state?: PhotoStatus) => void;
-  #range: (u: number, v: number, subject?: Subject) => number;
+  #range: (u: number, v: number, subject?: FocusTarget) => number;
   #pose = home();
   #original = home();
   #view = 1;
@@ -125,7 +126,7 @@ export class PhotoCamera {
   constructor(
     canvas: HTMLCanvasElement,
     notify: (state?: PhotoStatus) => void,
-    range: (u: number, v: number, subject?: Subject) => number,
+    range: (u: number, v: number, subject?: FocusTarget) => number,
   ) {
     this.#canvas = canvas;
     this.#notify = notify;
@@ -402,7 +403,11 @@ export class PhotoCamera {
       const box = this.#canvas.getBoundingClientRect();
       this.#manual = clamp(
         this.#cabin ? NEAR : 0.35,
-        this.#range((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height),
+        this.#range(
+          (event.clientX - box.left) / box.width,
+          (event.clientY - box.top) / box.height,
+          this.#cabin ? "drop" : undefined,
+        ),
         250,
       );
       this.#adjustment = "focus";
@@ -512,7 +517,13 @@ export class PhotoCamera {
       // composition settles to avoid a GPU stall on every drag.
       const centred = this.#mount.x === 0 && this.#mount.y === 0;
       const subject =
-        this.#view === 6 ? "eyes" : this.#view === 7 && centred ? "gloves" : undefined;
+        this.#view === 8
+          ? "glass"
+          : this.#view === 6
+            ? "eyes"
+            : this.#view === 7 && centred
+              ? "gloves"
+              : undefined;
       this.#metres = clamp(NEAR, this.#range(0.5, 0.5, subject), 250);
       this.#show();
     }

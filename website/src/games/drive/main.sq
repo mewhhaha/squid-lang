@@ -2043,10 +2043,23 @@ func close_view (car: motion.Car) -> (aspect: F32) -> (helmet: Bool): Eye =>
   let lens = max high (wide / max 0.54 aspect)
   return $Eye { place, to, lens, cut: true }
 
+// A short lens between the seats, just to the passenger side. Each
+// car's rake puts the middle of the pane at a different height. Keep
+// a 450 mm working distance and look slightly down towards the road.
+func glass_camera (car: motion.Car): Eye =>
+  let t = turn_of car
+  let base = body_origin car t
+  let across = t.left * fleet.seat car.chassis.id
+  let (sill, roof) = body.front_glass car.chassis
+  let at = base + across*0.163 + t.up*(lerp sill.y roof.y 0.59) + t.ahead*(lerp sill.z roof.z 0.59)
+  let place = at - t.ahead*0.45 + t.up*0.021
+  return $Eye { place, to: at, lens: 12.0/42.0, cut: true }
+
 // Reframe from the same mount. Limit the tilt to keep the horizon
 // stable even when looking across the column or down at the pedals.
 func photo_mount (car: motion.Car) -> (kind: U32) -> (input: #[F32]) -> (aspect: F32): View =>
-  let eye = if kind >= 6 then close_view car aspect (kind == 6)
+  let eye = if kind == 8 then glass_camera car
+    else if kind >= 6 then close_view car aspect (kind == 6)
     else interior car aspect (kind == 3) (kind == 5) true
   let axes = aligned eye aspect (turn_of car).up
   let x = clamp (-1.6) 1.6 (at input 17)

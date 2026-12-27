@@ -35,8 +35,14 @@ vec3 through_water(vec3 dry, vec2 at, vec4 bead, vec3 incoming) {
     vec2 p = at + shift;
     vec2 edge = min(p,1.0-p);
     float field = smoothstep(0.0,0.055,min(edge.x,edge.y))*smoothstep(0.01,0.1,clip.w);
+#ifdef GLASS_SAMPLE
+    // Each exposure carries one real lens ray. The bloom pass comes
+    // after combining the rays, including displaced highlights.
+    vec3 light = look(p);
+#else
     float blur = smoothstep(0.0,0.13,length(shift));
     vec3 light = mix(look(p),textureLod(glow_map,p,0.0).rgb,blur*0.68);
+#endif
     vec3 offscreen = textureLod(mirror,ray,mood.y*0.34).rgb;
     light = mix(offscreen,light,field);
     float lip = smoothstep(0.065,0.7,dot(bead.xy,bead.xy));
@@ -114,6 +120,22 @@ vec3 dashboard(vec3 transmitted, vec2 centre, float wet, vec3 ray) {
   return mix(transmitted,transmitted*tint+light*gain,smoothstep(0.0,55.0,margin));
 }
 
+#ifdef GLASS_SAMPLE
+// A mounted photograph passes through the water before the camera
+// accumulates light. A glove between the lens and glass still wins
+// the depth test, even when it only covers one edge of the aperture.
+void main() {
+  vec3 c = look(uv);
+  vec2 centre;
+  vec4 bead = water_lens(uv,centre);
+  if (centre.y > 0.0) {
+    vec3 incoming = normalize((unlens*vec4(uv*2.0-1.0,0.0,1.0)).xyz);
+    if (bead.z > 0.0) c = through_water(c,uv,bead,incoming);
+    c = dashboard(c,centre,bead.z,incoming);
+  }
+  colour = vec4(c,1.0);
+}
+#else
 void main() {
   vec2 centre = vec2(0);
   vec4 bead = driver.x != 0.0 ? water_lens(uv,centre) : vec4(0);
@@ -207,3 +229,4 @@ void main() {
   c += (hash12(gl_FragCoord.xy + mod(sun.w, 61.0) * 7.0) - 0.5) * 0.016;
   colour = vec4(c * shade, 1.0);
 }
+#endif

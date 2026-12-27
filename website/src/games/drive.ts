@@ -34,6 +34,7 @@ import {
   CLEAR_LENS,
   FOOTPRINT_WORDS,
   glassView,
+  onGlass,
   paneArea,
   ghostOpacity,
   GHOST_DATA,
@@ -63,6 +64,7 @@ import {
   PhotoCamera,
   subjectDepth,
   type PhotoAction,
+  type FocusTarget,
   type Subject,
 } from "./drive/photograph";
 import { through, type Exposure } from "./drive/pupil";
@@ -466,6 +468,7 @@ const cabinFragment = lattice + aperture + wetPane + textile + cabinSurface;
 const cabinLight = lattice + aperture + bounce;
 const windowFragment = waterSurface + wetPane + probe + windowSurface;
 const viewFragment = waterSurface + cockpit + "\n" + show;
+const glassFragment = "#define GLASS_SAMPLE\n" + viewFragment;
 const carVertex = panelMount + steering + solid;
 
 // Isolate the bonnet cutout. The undisturbed opaque surfaces can then
@@ -561,6 +564,8 @@ class Painter {
   #focusSample = false;
   #glass = new Float32Array(3);
   #glassMap = new Float32Array(9);
+  #centreMap = new Float32Array(9);
+  #toGlass = 0;
   #glassBasis = new Float32Array(9);
   #bloom: Target[] = [];
   #width = 0;
@@ -2330,13 +2335,29 @@ class Painter {
     return subjectDepth(subject, pixels);
   }
 
+  // Only a tap needs the water mask. Read the four height texels
+  // bracketing the ray so even a bead smaller than a pixel can win.
+  #wetAt(x: number, y: number): boolean {
+    const gl = this.#gl;
+    const film = this.#droplets;
+    const ix = Math.floor(film.width * 0.5 + x - 0.5);
+    const iy = Math.floor(y - 0.5);
+    if (ix < 0 || iy < 0 || ix + 1 >= film.width || iy + 1 >= film.height) return false;
+    const water = new Uint8Array(16);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, film.frame);
+    gl.readPixels(ix, iy, 2, 2, gl.RGBA, gl.UNSIGNED_BYTE, water);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    // Ignore the thin veil left behind by a wiper.
+    return Math.max(water[0]!, water[4]!, water[8]!, water[12]!) >= 9;
+  }
+
   // Read a single reverse depth when the photographer taps a subject.
   // Alpha survives the HDR average so a dim background and a headlamp
   // at the same distance focus identically.
-  rangeAt(u: number, v: number, subject?: Subject): number {
+  rangeAt(u: number, v: number, subject?: FocusTarget): number {
     const target = this.#pasts[this.#frame & 1];
     if (!target) return 5;
-    if (subject && this.#focusSample && this.#gbuffer) {
+    if ((subject === "eyes" || subject === "gloves") && this.#focusSample && this.#gbuffer) {
       const z = this.#subjectDepth(subject, this.#gbuffer);
       if (z !== undefined) return z;
     }
@@ -2347,7 +2368,27 @@ class Painter {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.frame);
     gl.readPixels(x, y, 1, 1, gl.RGBA, gl.FLOAT, pixel);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-    return focusDistance(pixel[3]!);
+    const scene = focusDistance(pixel[3]!);
+    if ((subject === "glass" || subject === "drop") && this.#liveDials) {
+      const pane = onGlass(this.#centreMap, this.#toGlass, this.#glass, u, v);
+      if (
+        pane &&
+        pane.depth <= scene + 0.005 &&
+        (subject === "glass" || this.#wetAt(pane.x, pane.y))
+      )
+        return pane.depth;
+    }
+    return scene;
+  }
+
+  #windshield(head: Float32Array, at: Program["at"], depth: number): void {
+    const gl = this.#gl;
+    gl.uniform4fv(at("driver"), head.subarray(28, 32));
+    gl.uniform1f(at("to_glass"), depth);
+    gl.uniformMatrix3fv(at("panel_basis"), false, this.#glassBasis);
+    gl.uniformMatrix3fv(at("panel_view"), false, this.#glassMap);
+    gl.uniform3fv(at("outline"), this.#glass);
+    gl.uniform1i(at("pad_depth"), unit("mist"));
   }
 
   paint(head: Float32Array, screenWidth: number, screenHeight: number, photo?: Exposure): void {
@@ -2713,7 +2754,30 @@ class Painter {
       gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, lit.width, lit.height);
       this.#rain(eye, head[28] === 1);
     }
-    this.#bind("fresh", first(lit));
+    const mounted = sample && this.#liveDials;
+    if (mounted) {
+      // Refract the sharp world once per pupil position. Accumulating
+      // before refraction would leave the water fixed to the sensor.
+      const distance = glassView(
+        head,
+        this.#models,
+        this.#condition,
+        this.#seat,
+        this.#glassMap,
+        this.#glassBasis,
+        sample,
+      );
+      if (cut) {
+        this.#centreMap.set(this.#glassMap);
+        this.#toGlass = distance;
+      }
+      this.#scuttle(distance);
+      this.#bind("bright", first(lit));
+      const pane = this.#pass(sharp, "expose glass", glassFragment);
+      this.#windshield(head, pane.at, distance);
+      this.#cover();
+    }
+    this.#bind("fresh", first(mounted ? sharp : lit));
 
     const join = this.#pass(newer, "taa", taa);
     // A single old sample has half the weight on frame two. Increase
@@ -2767,7 +2831,8 @@ class Painter {
     gl.disable(gl.BLEND);
 
     let depth = 0;
-    if (head[28] !== 0) {
+    const windshield = head[28] !== 0 && !mounted;
+    if (windshield) {
       depth = glassView(
         head,
         this.#models,
@@ -2781,14 +2846,11 @@ class Painter {
     this.#bind("bright", first(resolved));
     this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
     const { at } = this.#pass(null, "show", viewFragment);
-    gl.uniform4fv(at("driver"), head.subarray(28, 32));
-    if (head[28] !== 0) {
-      gl.uniform1f(at("to_glass"), depth);
-      gl.uniformMatrix3fv(at("panel_basis"), false, this.#glassBasis);
-      gl.uniformMatrix3fv(at("panel_view"), false, this.#glassMap);
-      gl.uniform3fv(at("outline"), this.#glass);
+    if (windshield) this.#windshield(head, at, depth);
+    else {
+      gl.uniform4f(at("driver"), 0, 0, 0, 0);
+      gl.uniform1i(at("pad_depth"), unit("mist"));
     }
-    gl.uniform1i(at("pad_depth"), unit("mist"));
     gl.uniform1f(at("shade"), 1);
     this.#cover();
 

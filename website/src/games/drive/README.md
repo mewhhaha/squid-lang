@@ -327,7 +327,7 @@ beat the more powerful BMW through the bends.
 Press **O** or choose **Photo** in the game bar. This stops time in the
 garage, on the road and in replays, including halfway through a recorded
 step. **C** cycles through Current, Orbit, Passenger, Shoulder, Dash,
-Helmet and Hands. **R** restores the starting view and settings.
+Helmet, Hands and Glass. **R** restores the starting view and settings.
 **H** hides the controls. Press it again or tap the picture to show them.
 
 Drag to orbit. Shift-drag or use two fingers to move the subject in the
@@ -335,7 +335,7 @@ frame. Pinch or scroll to move closer. With a keyboard, use the arrows,
 WASD and the plus and minus keys respectively. Moving the camera or
 changing the lens from Current switches to Orbit.
 
-From Passenger through Hands the camera stays on its mount. Drag or
+From Passenger through Glass the camera stays on its mount. Drag or
 use the arrows to aim. Pinch or scroll to zoom. Try Helmet for the
 driver's line of sight and reflections, or Hands during an upshift.
 The camera crosses the cabin with the wheel when you change cars.
@@ -345,6 +345,14 @@ behind the wheel, the other hand takes priority. Aim away from the
 default Hands composition to put autofocus back at the centre.
 Helmet focuses through the visor on the nearer visible eye. To focus
 on the reflected instruments or the shield itself, tap the visor.
+
+Glass looks forward from just to the passenger side of the centreline.
+It starts with a 42 mm lens focused on the windscreen. Aim at a splash
+and zoom in to see the rim break up. On any cabin mount, tap a bead to
+focus on the pane at that point. Tap through a clear patch to focus on
+the car or road beyond. A wiper or hand closer to the lens still takes
+priority. Switch focus back to Auto in Glass to follow the middle of
+the pane as you reframe.
 
 - The brackets change the lens from 16 to 135 mm in Orbit and 10 to
   112 mm on a mount. A longer lens narrows the view.
@@ -370,8 +378,13 @@ every sample. An offset projection keeps the chosen plane sharp as
 the eye moves. The renderer averages the light before tone mapping,
 with up to 65 samples for a long lens. Each ray sees the same simulation
 time, including airborne stones, water on the glass and the driver's
-grip. The airflow over a side window comes from the velocity along that
-car's own centreline, so a cut or a freeze preserves the streaks.
+grip. On a cabin mount, each sample intersects the raked windscreen
+from its own position in the aperture. The renderer bends the light
+through the water and adds the dashboard reflections before accumulating
+the exposure. This lets a bead stay sharp against a blurred road or
+spread out over a sharply focused tail lamp. The airflow over a side
+window comes from the velocity along that car's own centreline, so
+a cut or a freeze preserves the streaks.
 
 ## Cars
 
