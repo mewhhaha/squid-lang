@@ -148,6 +148,8 @@ const PANEL = 270;
 const CLUSTER = 540;
 const HUB = 546;
 const MIRRORS = 571;
+const OCCUPANT = 577;
+const HELMET = 578;
 
 const HEADER = 40;
 // Icosahedron topology. Each instance has its own shape and tumble,
@@ -435,7 +437,8 @@ class Painter {
   #meshes = new Map<number, Mesh>();
   #work?: Worker;
   #focal = 1;
-  #reduced = new Uint8Array(6);
+  // The same car can need a fine suit and a coarser helmet.
+  #reduced = new Uint8Array(6 * 3);
   #herds = new Map<number, Herd>();
   #coverPatches = new Map<number, Float32Array>();
   #plants = new Float32Array(0);
@@ -843,7 +846,7 @@ class Painter {
     };
     signal.addEventListener("abort", stop, { once: true });
     worker.addEventListener("error", stop);
-    let pending = 7; // Six shells and the helmet.
+    let pending = 8; // Six shells, the seated driver and the helmet.
     worker.addEventListener(
       "message",
       ({ data: { name, error, indices } }: MessageEvent<Reduced>) => {
@@ -920,7 +923,7 @@ class Painter {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.corners);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     this.#meshes.set(name, mesh);
-    if (this.#work && (mesh.bonnet > 0 || name === 578)) {
+    if (this.#work && (mesh.bonnet > 0 || name === OCCUPANT || name === HELMET)) {
       const copy = body.slice();
       this.#work.postMessage(copy, [copy.buffer]);
     }
@@ -1606,9 +1609,10 @@ class Painter {
             (m[pose + 2]! - viewer[2]) * lens[11]!;
           const near = depth - 2.7;
           const car = draw.model / FRAMES_PER_CAR;
-          const tolerance = this.#reduced[car] ? 0.83 : 0.68;
+          const slot = car * 3 + (draw.mesh === OCCUPANT ? 1 : draw.mesh === HELMET ? 2 : 0);
+          const tolerance = this.#reduced[slot] ? 0.83 : 0.68;
           const useSmall = mesh.distant.error * this.#focal < near * tolerance;
-          if (draw.mesh !== 578) this.#reduced[car] = Number(useSmall);
+          this.#reduced[slot] = Number(useSmall);
           if (useSmall) mesh = mesh.distant.mesh;
         }
       } else if (!herd) {
@@ -1706,9 +1710,9 @@ class Painter {
           }
           gl.uniform4fv(program.at("grips"), this.#condition, GRIPS + 4 * car, 4);
           gl.uniform4fv(program.at("gaze"), this.#condition, GAZE + 4 * car, 4);
-          if (draw.mesh === 577 || draw.mesh === 578)
+          if (draw.mesh === OCCUPANT || draw.mesh === HELMET)
             gl.uniform1f(program.at("breath"), this.#breaths[car]!);
-          if (draw.mesh === 578)
+          if (draw.mesh === HELMET)
             gl.uniform4fv(program.at("sight"), this.#condition, SIGHT + 4 * car, 4);
           gl.uniform4fv(program.at("pedals"), this.#condition, PEDALS + 4 * car, 4);
           gl.uniform2fv(program.at("shoes"), this.#condition, SHOES + 2 * car, 2);

@@ -713,6 +713,53 @@ async function checkReduction(packet) {
   const points = new Float32Array(packet.buffer, packet.byteOffset + 8, packet[1]);
   assert(indices.length > 0 && indices.length < 0.45 * corners.length);
   assert(indices.every((i) => i < packet[1] / 8));
+  if (packet[0] === 577) {
+    assert.equal(error, 0.012);
+    checkHarness(points, indices);
+    const kind = (i) => (packet[i * 8 + 9] >>> 16) & 255;
+    const anchor = (i) => {
+      const row = points[i * 8 + 5];
+      return (
+        (kind(i) >= 32 && kind(i) <= 34) ||
+        (kind(i) === 41 && (row === 0 || row === 1)) ||
+        (kind(i) === 46 && row === 0)
+      );
+    };
+    // Two fabric panels on a seat can meet. Separate sleeves,
+    // pedals, fingers and the lever hinge must never be welded.
+    const joint = (i) => {
+      const part = kind(i);
+      if (part === 0 || part === 17) return 0;
+      const side = part >= 40 && part <= 45 && part !== 41 ? Math.sign(points[i * 8]) : 0;
+      const limb = [38, 41, 42, 46, 49].includes(part) ? packet[i * 8 + 9] >>> 24 : 0;
+      return part * 1024 + limb * 3 + side;
+    };
+    const kept = new Set(indices);
+    const joints = new Set();
+    for (let j = 0; j < indices.length; j += 3) {
+      const id = joint(indices[j]);
+      assert.equal(id, joint(indices[j + 1]));
+      assert.equal(id, joint(indices[j + 2]));
+      joints.add(id);
+    }
+    for (const i of corners) {
+      assert(joints.has(joint(i)));
+      if (anchor(i) && !kept.has(i)) {
+        // A turned buckle repeats its axial vertex in every fan.
+        assert(
+          indices.some(
+            (j) =>
+              joint(i) === joint(j) &&
+              points[8 * i] === points[8 * j] &&
+              points[8 * i + 1] === points[8 * j + 1] &&
+              points[8 * i + 2] === points[8 * j + 2],
+          ),
+          "missing cuff, elbow or harness",
+        );
+      }
+    }
+    return;
+  }
   assert(error > 0 && error <= 0.00501);
   const moving = new Set([5, 11, 12, 13, 20, 21, 23, 24, 25, 30]);
   const same = (a, b) =>
@@ -1257,7 +1304,7 @@ for (let batch = 0; batch < 64; batch++) {
           checkRainContacts(car, points, indices);
           windowFrames.set(car, frameEdges(points, indices));
         }
-        if ((name >= 272 && name < 278) || name === 578)
+        if ((name >= 272 && name < 278) || name === 577 || name === 578)
           reductions.push(checkReduction(words.slice(i + 2, i + 2 + words[i + 1])));
         if (name === 577) checkHarness(points, indices);
         if (name >= 284 && name < 290) checkSideGlass(name - 284, points, indices);
@@ -1268,7 +1315,7 @@ for (let batch = 0; batch < 64; batch++) {
 }
 assert(ready);
 assert.equal(meshes.size, 0);
-assert.equal(reductions.length, 7);
+assert.equal(reductions.length, 8);
 await Promise.all(reductions);
 assert.equal(windowFrames.size, 0);
 // Closing the loop must reproduce the exact position and normal at

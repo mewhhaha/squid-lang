@@ -1377,12 +1377,19 @@ bonnet cut while keeping both articulated wipers. It shares the vertex
 buffer with the exterior views.
 
 A background worker uses [meshoptimizer](meshoptimizer-MIT.txt) to build
-a second set of triangles for each rival's body and helmet. It keeps the
-same vertex positions, the steering, levers, wipers, lamps and plates.
-The renderer projects the [error estimate](distance.ts) onto the near end
-of the car through the current lens. It switches down at 0.68 render pixels
-and back up at 0.83 pixels. Close passes, the player's car and the animated
-arms use the full mesh. If workers are unavailable the full mesh stays in use.
+a second set of triangles for each rival’s body, seated driver and
+helmet. Each part uses the original vertex buffer. The shell keeps
+the steering, levers, wipers, lamps and plates. The driver keeps the
+harness, buckles and cuff and elbow seams. The worker unfolds the two
+sleeves along separate axes and measures them in metres, allowing for
+the extra stretch as the fabric twists.
+
+The renderer projects the [error estimate](distance.ts) onto the near
+end of the car through the current lens. For the driver it reserves
+12 mm for movement, three times the reduction target. Each part
+switches down at 0.68 render pixels and back up at 0.83 pixels.
+Close passes and the player’s car use the full mesh. If workers
+are unavailable the full mesh stays in use.
 The simplified closed shells used for shadows, reflections and very
 distant traffic come from [body.sq](body.sq).
 
