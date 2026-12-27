@@ -7565,7 +7565,12 @@ fn prepareStreamCursor(g: Generator&, f: Fn&, id: u32, state: Val) -> bool {
 // `#[f x | x <- xs]` has as many elements as `xs`, so the array gets its size
 // at once, and no push needs to look whether there is room.
 fn prepareCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, source: Val, index: u32, end: u32, ptr_view_step: u32) -> bool {
-    if info.kind != core::LoopKind.array || !knownMutable(g, f, state) || findDirectArrayBySlot(f, w(g, state, 0)) >= 0 { return false; }
+    let slot = w(g, state, 0);
+    let gen = w(g, state, 1);
+    // Worker handles carry (entry, entry) or (base, length) instead of a (slot, gen) pair.
+    if info.kind != core::LoopKind.array || !knownMutable(g, f, state) ||
+        slot == gen || findDirectArrayBySlot(f, slot) >= 0 ||
+        findWorkerM(g, f, slot, gen) >= 0 || findWorkerR(g, f, slot, gen) >= 0 { return false; }
     let m .= g.units[f.unit - 1];
     let c = m.loopCarries(id)[0];
     if onlyPush(g, m, info.body, state.ty, c.iteration, c.backedge) == 0 { return false; }
@@ -7698,7 +7703,8 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
     if serr != Error.none || size == 0 { return false; }
     let slot = w(g, state, (wrappers as i64) + 1);
     let gen = w(g, state, (wrappers as i64) + 2);
-    if findDirectArrayBySlot(f, slot) >= 0 { return false; }
+    if slot == gen || findDirectArrayBySlot(f, slot) >= 0 ||
+        findWorkerM(g, f, slot, gen) >= 0 || findWorkerR(g, f, slot, gen) >= 0 { return false; }
     if seekable { lget(g, trip); }
     else { streamTripCount(g, source, index, end, ptr_view_step); }
     for i in 0..wrappers {

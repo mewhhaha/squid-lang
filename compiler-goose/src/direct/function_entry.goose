@@ -3943,7 +3943,7 @@ struct ParamScan {
     first_branch: u32[64] = [0; 64],
     repeated: bool[64] = [false; 64],
     used: i64 = 0,
-    budget: i64 = 1024,
+    budget: i64 = 4096,
 }
 fn addParamAlias(scan: ParamScan&, binding: u32, value: Val) {
     if binding == 0 || value.len < 2 || scan.count >= 96 { return; }
@@ -4029,7 +4029,8 @@ fn countParamUse(g: const Generator&, scan: ParamScan&, value: Val, branch: u32,
     while i < scan.used && scan.leaves[i].start != value.start { i += 1; }
     if i == 64 { return; }
     if i == scan.used { scan.leaves[i] = value; scan.used += 1; }
-    if looped || (scan.first_branch[i] != 0 && scan.first_branch[i] != branch) { scan.repeated[i] = true; }
+    // A single syntactic read may be skipped even inside a loop.
+    if scan.first_branch[i] != 0 && (looped || scan.first_branch[i] != branch) { scan.repeated[i] = true; }
     scan.first_branch[i] = branch;
 }
 // A push source is a curried function of a step and a seed. Only follow
@@ -4264,7 +4265,7 @@ fn precheckContainerParams(
     if root == 0 || body_parameters.len == 0 { return; }
     var scan = ParamScan {};
     for param, at in body_parameters {
-        if at >= 32 { break; }
+        if scan.count == scan.bindings.len { break; }
         if has_spec_modes && at < 8 && spec_modes[at] != 0 { continue; }
         let value = g.s.vals[inputs.start + at];
         let tag = tagOf(g, value.ty);
@@ -4278,16 +4279,17 @@ fn precheckContainerParams(
     for at in 0..scan.used {
         if !scan.repeated[at] { continue; }
         let pval = scan.leaves[at];
-        if findDirectArrayBySlot(f, w(g, pval, 0)) >= 0 || f.checked_grows_len >= 64 { continue; }
+        if findDirectArrayBySlot(f, w(g, pval, 0)) >= 0 || f.checked_grows_len >= max_owner_facts { continue; }
         if tagOf(g, pval.ty) == wasmty::Tag.array {
             // An owning parameter may resize between reads. Never hoist
-            // its base or length, even when the writable table is full.
+            // its base or length, even when the writable table is full
+            // or the parameter is outside the 32-bit capability mask.
             var owning = knownMutable(g, f, pval);
             for param, i in body_parameters {
-                if i >= 32 || owning { break; }
+                if owning { break; }
                 let root_val = g.s.vals[inputs.start + i];
                 if pval.start >= root_val.start && pval.start + pval.len <= root_val.start + root_val.len &&
-                    isUniqueOwned(g, f, param.binding) { owning = true; }
+                    (i >= 32 || isUniqueOwned(g, f, param.binding)) { owning = true; }
             }
             if owning {
                 let _ = ensureCheckedGrow(g, f, pval);
@@ -4429,7 +4431,7 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             let param_core_ty = m.binding(parameter.binding).ty;
             if !body.exported && !storage::isShared(m.types, param_core_ty) {
                 if isMutableOwnerTag(tagOf(g, pval.ty)) { recordMutable(g, f, pval); }
-                else if !(g.s.has_rt && mayFork(g, f)) { seedWritableLeaves(g, f, m, param_core_ty, pval); }
+                else { seedWritableLeaves(g, f, m, param_core_ty, pval); }
             }
             if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
                 intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
@@ -4933,7 +4935,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                 let param_core_ty = m.binding(parameter.binding).ty;
                 if !body.exported && !storage::isShared(m.types, param_core_ty) {
                     if isMutableOwnerTag(tagOf(g, pval.ty)) { recordMutable(g, f, pval); }
-                    else if !(g.s.has_rt && mayFork(g, f)) { seedWritableLeaves(g, f, m, param_core_ty, pval); }
+                    else { seedWritableLeaves(g, f, m, param_core_ty, pval); }
                 }
                 if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
                     intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);

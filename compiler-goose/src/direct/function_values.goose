@@ -839,12 +839,27 @@ fn foldConstU64Op(machine: Op, a: u64, b: u64) -> u64, bool {
 }
 // Unsigned bounds belong to the scalar definition, independent of later
 // changes to the owner from which it was loaded.
-fn scalarUpper(f: const Fn&, loc: u32) -> u32 {
-    let c, known = constU32(f, loc, true);
-    if known { useConstU32(c); return c.value; }
+fn maskUpper(f: const Fn&, loc: u32) -> u32 {
     let cm = findCheckedMask(f, loc);
     if cm >= 0 && f.checked_masks[cm].has_const { return f.checked_masks[cm].max_const; }
     return 0xffffffff;
+}
+// Probing a range must leave literals patchable. Commit a dependency
+// only when the chosen bound needs more than the existing range proof.
+fn peekScalarUpper(f: const Fn&, loc: u32) -> u32 {
+    let c, known = constU32(f, loc, true);
+    if known { return c.value; }
+    return maskUpper(f, loc);
+}
+fn useScalarUpper(f: const Fn&, loc: u32, limit: u32) {
+    let _ = scalarAtMost(f, loc, limit);
+}
+fn scalarAtMost(f: const Fn&, loc: u32, limit: u32) -> bool {
+    if maskUpper(f, loc) <= limit { return true; }
+    let c, known = constU32(f, loc, true);
+    if !known || c.value > limit { return false; }
+    useConstU32(c);
+    return true;
 }
 fn recordFoldedU32(g: const Generator&, f: Fn&, machine: Op, left_id: u32, left: Val, right_id: u32, right: Val, out_local: u32) {
     let m .= g.units[f.unit - 1];
@@ -858,33 +873,67 @@ fn recordFoldedU32(g: const Generator&, f: Fn&, machine: Op, left_id: u32, left:
     }
     // A bound must describe the unsigned result even when a dynamic
     // operand is at its maximum. Do not infer arithmetic through wrap.
-    if (lak || left.len == 1) && (rak || right.len == 1) {
-        let a = if lak { la.value } else { scalarUpper(f, w(g, left, 0)) };
-        let b = if rak { ra.value } else { scalarUpper(f, w(g, right, 0)) };
+    if f.checked_masks_len < max_scalar_masks && (lak || left.len == 1) && (rak || right.len == 1) {
+        let a = if lak { la.value } else { maskUpper(f, w(g, left, 0)) };
+        let b = if rak { ra.value } else { maskUpper(f, w(g, right, 0)) };
         var upper: u32 = 0xffffffff;
+        var need_left = lak;
+        var need_right = rak;
         match machine {
             add => { if a <= 0xffffffff - b { upper = a + b; } },
-            mul => { if b == 0 || a <= 0xffffffff / b { upper = a * b; } },
-            shift_left => { if rak && a <= (0xffffffff >> (b & 31)) { upper = a << (b & 31); } },
-            shift_right => { if rak { upper = a >> (b & 31); } },
-            div => { if rak && b != 0 { upper = a / b; } },
+            sub => {
+                var no_wrap = lak && b <= a;
+                if left.len == 1 && a < maskUpper(f, out_local) {
+                    let lhs = w(g, left, 0);
+                    if right.len == 1 {
+                        let rhs = w(g, right, 0);
+                        if provesUnsignedLe(f, rhs, lhs) || findCheckedBound(f, rhs, lhs) >= 0 {
+                            no_wrap = true;
+                            need_right = false;
+                        }
+                    }
+                    if !no_wrap && rak && (b == 0 || findCheckedGeConst(f, lhs, b)) { no_wrap = true; }
+                }
+                if no_wrap { upper = a; }
+            },
+            mul => {
+                if b == 0 || a <= 0xffffffff / b { upper = a * b; }
+                if b == 0 { need_left = false; }
+                if a == 0 { need_right = false; }
+            },
+            shift_left, shift_right => {
+                if a == 0 { upper = 0; need_right = false; }
+                else if rak && machine == core::Op.shift_right { upper = a >> (b & 31); }
+                else if rak && a <= (0xffffffff >> (b & 31)) { upper = a << (b & 31); }
+            },
+            // The unsigned division itself traps for zero. Every
+            // quotient that reaches the next instruction is at most a.
+            div => {
+                if rak && b != 0 { upper = a / b; }
+                else if !rak { upper = a; }
+                if upper == a { need_right = false; }
+            },
             rem => {
                 if rak && b != 0 {
                     upper = b - 1;
-                    if a < upper { upper = a; }
+                    if a <= upper { upper = a; need_right = false; }
                 }
             },
-            bit_and, min => { upper = a; if b < a { upper = b; } },
+            bit_and, min => {
+                upper = min(a, b);
+                need_left = lak && a < b;
+                need_right = rak && b < a;
+            },
             _ => {},
         }
-        if upper != 0xffffffff {
-            if lak { useConstU32(la); }
-            if rak { useConstU32(ra); }
+        if upper != 0xffffffff && upper < maskUpper(f, out_local) {
+            if need_left { useConstU32(la); }
+            if need_right { useConstU32(ra); }
             if machine == core::Op.bit_and && (right.len == 1 || left.len == 1) {
                 let bound = if right.len == 1 { w(g, right, 0) } else { w(g, left, 0) };
                 recordCheckedMask(f, out_local, bound, upper, true);
             } else {
-                recordTighterConstMask(f, out_local, upper);
+                recordCheckedMask(f, out_local, 0xffffffff, upper, true);
             }
         } else if machine == core::Op.bit_and && right.len == 1 {
             recordCheckedMask(f, out_local, w(g, right, 0), 0, false);
@@ -1159,7 +1208,13 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
                 i32Const(g, folded);
                 if stack_result { return Val { ty: result }, Error.none; }
                 let out, err = pop(g, f, result, id);
-                if err == Error.none { recordConstU32(f, w(g, out, 0), folded, 0, 0, origins); }
+                if err == Error.none {
+                    let loc = w(g, out, 0);
+                    recordConstU32(f, loc, folded, 0, 0, origins);
+                    // The operands are already pinned. Keep the range
+                    // even after the rolling constant table evicts it.
+                    recordTighterConstMask(f, loc, folded);
+                }
                 return out, err;
             }
         }

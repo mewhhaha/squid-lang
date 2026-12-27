@@ -1197,7 +1197,7 @@ fn recordStorageLengthLimit(g: Generator&, f: Fn&, container: Val, length: u32, 
 // bounded and may already be full in a large inlined function.
 fn storageLengthUpper(g: Generator&, f: Fn&, container: Val, length: u32, step: u32) -> u32 {
     let limit = recordStorageLengthLimit(g, f, container, length, step);
-    let upper = scalarUpper(f, length);
+    let upper = peekScalarUpper(f, length);
     if upper < limit { return upper; }
     return limit;
 }
@@ -1387,7 +1387,7 @@ fn emitResponseArrayBase(g: Generator&, bytes: u32, base: u32) {
 }
 fn guardAllocationCount(g: Generator&, f: Fn&, length: u32, step: u32) {
     let max_count = if step > 0 && rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
-    if scalarUpper(f, length) > max_count {
+    if !scalarAtMost(f, length, max_count) {
         lget(g, length);
         i32Const(g, max_count);
         op(g, OP_i32_gt_u);
@@ -1463,7 +1463,7 @@ fn ensureCheckedGrow(g: Generator&, f: Fn&, container: Val) -> u32 {
 fn create(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, Error {
     let rt = g.runtime_();
     noteAllocation(f);
-    if tagOf(g, ty) == wasmty::Tag.array && scalarUpper(f, length) == 0 {
+    if tagOf(g, ty) == wasmty::Tag.array && scalarAtMost(f, length, 0) {
         callf(g, rt.create_empty);
         let empty, e = pop(g, f, ty, id);
         if e == Error.none { recordAllocatedOwner(g, f, empty); }
@@ -3322,6 +3322,25 @@ fn growArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_len:
         callf(g, rt.reserve);
     }
 }
+// The capacity check below is only meaningful for a non-wrapping sum.
+fn checkedLengthSum(g: Generator&, f: Fn&, length: u32, extra: u32, length_max: u32, extra_max: u32) -> u32 {
+    let next = local32(g, f);
+    lget(g, length);
+    lget(g, extra);
+    op(g, OP_i32_add);
+    if extra_max <= 0xffffffff - length_max {
+        useScalarUpper(f, length, length_max);
+        useScalarUpper(f, extra, extra_max);
+        lset(g, next);
+        recordTighterConstMask(f, next, length_max + extra_max);
+    } else {
+        ltee(g, next);
+        lget(g, length);
+        op(g, OP_i32_lt_u);
+        trap(g, f);
+    }
+    return next;
+}
 // Growth can relocate the payload. Keep only the entry across the
 // call, then reload the base before storing. A mutable worker receives
 // the checked entry instead of a (slot, generation) pair.
@@ -3333,6 +3352,7 @@ fn reserveArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_l
     var grow: u32 = 0;
     if fast {
         let max_elems = if rt::capacity_mask / step < rt::max_elements { rt::capacity_mask / step } else { rt::max_elements };
+        let bounded = scalarAtMost(f, next_len, max_elems);
         need = emitScaledBytes(g, f, next_len, step);
         cap = local32(g, f);
         lget(g, entry);
@@ -3343,18 +3363,22 @@ fn reserveArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_l
             op(g, OP_i32_and);
             lget(g, need);
             op(g, OP_i32_lt_u);
-            lget(g, next_len);
-            i32Const(g, max_elems);
-            op(g, OP_i32_gt_u);
-            if worker { trap(g, f); } else { op(g, OP_i32_or); }
+            if !bounded {
+                lget(g, next_len);
+                i32Const(g, max_elems);
+                op(g, OP_i32_gt_u);
+                if worker { trap(g, f); } else { op(g, OP_i32_or); }
+            }
         } else {
             ltee(g, cap);
             i32Const(g, 0);
             op(g, OP_i32_lt_s);
-            lget(g, next_len);
-            i32Const(g, max_elems);
-            op(g, OP_i32_le_u);
-            op(g, OP_i32_and);
+            if !bounded {
+                lget(g, next_len);
+                i32Const(g, max_elems);
+                op(g, OP_i32_le_u);
+                op(g, OP_i32_and);
+            }
             lget(g, need);
             lget(g, cap);
             i32Const(g, rt::capacity_mask);
@@ -3400,7 +3424,6 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
     if eerr != Error.none { return neverVal(), eerr; }
     let step, sterr = stride(g, f, element, id);
     if sterr != Error.none { return neverVal(), sterr; }
-    let rt = g.runtime_();
     let fast_eligible = !mayFork(g, f) && step > 0 && step <= 65536 && tagOf(g, dst.ty) == wasmty::Tag.array;
     var dst_entry: u32 = 0xffffffff;
     var dst_len: u32 = 0;
@@ -3421,8 +3444,11 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
         lget(g, dst_len);
         i32Const(g, rd.count);
         op(g, OP_i32_add);
-        if !wasm::singleShotEnabled() && step > 0 && rd.count <= 0xffffffff - rt::capacity_mask / step {
+        let dst_max = storageLengthUpper(g, f, dst, dst_len, step);
+        if rd.count <= 0xffffffff - dst_max {
+            useScalarUpper(f, dst_len, dst_max);
             lset(g, next_len);
+            recordTighterConstMask(f, next_len, dst_max + rd.count);
         } else {
             ltee(g, next_len);
             lget(g, dst_len);
@@ -3433,11 +3459,7 @@ fn emitExtendFromRodata(g: Generator&, f: Fn&, dst: Val, is_direct: bool, rd: em
     reserveArray(g, f, dst, dst_entry, dst_len, next_len, step);
     if rd.count > 0 {
         if !fast_eligible {
-            dst_entry = local32(g, f);
-            lget(g, w(g, dst, 0));
-            lget(g, w(g, dst, 1));
-            callf(g, rt.check);
-            lset(g, dst_entry);
+            dst_entry = ensureCheckedGrow(g, f, dst);
         }
         let dst_base = local32(g, f);
         lget(g, dst_entry);
@@ -5371,7 +5393,6 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
     if eerr != Error.none { return neverVal(), eerr; }
     let step, sterr = stride(g, f, element, id);
     if sterr != Error.none { return neverVal(), sterr; }
-    let rt = g.runtime_();
     let fast_eligible = !mayFork(g, f) && step > 0 && step <= 65536 && tagOf(g, dst.ty) == wasmty::Tag.array;
     var dst_entry: u32 = 0xffffffff;
     var dst_len: u32 = 0;
@@ -5386,20 +5407,9 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
         if dlerr != Error.none { return neverVal(), dlerr; }
         dst_len = dl;
     }
-    let next_len = local32(g, f);
-    lget(g, dst_len);
-    lget(g, src_len);
-    op(g, OP_i32_add);
     let dst_max = storageLengthUpper(g, f, dst, dst_len, step);
     let src_max = storageLengthUpper(g, f, src, src_len, step);
-    if src_max <= 0xffffffff - dst_max {
-        lset(g, next_len);
-    } else {
-        ltee(g, next_len);
-        lget(g, dst_len);
-        op(g, OP_i32_lt_u);
-        trap(g, f);
-    }
+    let next_len = checkedLengthSum(g, f, dst_len, src_len, dst_max, src_max);
     if fresh && fast_eligible { fillFreshArray(g, f, dst_entry, next_len, step); } else { reserveArray(g, f, dst, dst_entry, dst_len, next_len, step); }
     if !holdsContainer(g, element, 0) {
         if !nonempty {
@@ -5409,11 +5419,7 @@ fn emitArrayExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_ty: TId, id: u
             opIndex(g, OP_br_if, 0);
         }
         if !fast_eligible {
-            dst_entry = local32(g, f);
-            lget(g, w(g, dst, 0));
-            lget(g, w(g, dst, 1));
-            callf(g, rt.check);
-            lset(g, dst_entry);
+            dst_entry = ensureCheckedGrow(g, f, dst);
         }
         let dst_base = local32(g, f);
         lget(g, dst_entry);
@@ -5793,8 +5799,12 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
     }
     if tagOf(g, container.ty) == wasmty::Tag.array {
         if !proven_view && da_view_idx < 0 && !(ks && ke) {
-            let upper = scalarUpper(f, length);
-            if upper < 0xffffffff { recordTighterConstMask(f, w(g, result, 3), upper); }
+            let upper = peekScalarUpper(f, length);
+            let dst = w(g, result, 3);
+            if f.checked_masks_len < max_scalar_masks && upper < maskUpper(f, dst) {
+                useScalarUpper(f, length, upper);
+                recordCheckedMask(f, dst, 0xffffffff, upper, true);
+            }
         }
         if g.module.has_host_ro { recordViewMem(f, w(g, result, 0), 0); }
         let cslot = w(g, container, 0);
@@ -5875,7 +5885,7 @@ fn joined(g: Generator&, f: Fn&, ty: Ty, element: Ty, parts: Vals, containers: b
         lget(g, total);
         if is_container { lget(g, g.s.words[lengths.start + at * 2 + 1]); } else { i32Const(g, 1); }
         op(g, OP_i32_add);
-        let part_max = if is_container { scalarUpper(f, g.s.words[lengths.start + at * 2 + 1]) } else { 1 };
+        let part_max = if is_container { peekScalarUpper(f, g.s.words[lengths.start + at * 2 + 1]) } else { 1 };
         if part_max > 0xffffffff - upper {
             // The bound is exhausted. Check the actual sum before using it
             // as an allocation size, even if a later part is small.
@@ -5887,6 +5897,7 @@ fn joined(g: Generator&, f: Fn&, ty: Ty, element: Ty, parts: Vals, containers: b
             lget(g, sum);
             upper = 0xffffffff;
         } else {
+            if is_container { useScalarUpper(f, g.s.words[lengths.start + at * 2 + 1], part_max); }
             upper += part_max;
         }
         lset(g, total);
@@ -6554,23 +6565,10 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if eerr != Error.none { return neverVal(), eerr; }
             let step, sterr = stride(g, f, element, id);
             if sterr != Error.none { return neverVal(), sterr; }
-            let rt = g.runtime_();
             let cur_len, lerr = lengthOf(g, f, container, id);
             if lerr != Error.none { return neverVal(), lerr; }
-            let need_elems = local32(g, f);
-            lget(g, cur_len);
-            lget(g, additional);
-            op(g, OP_i32_add);
             let cur_max = storageLengthUpper(g, f, container, cur_len, step);
-            let add_no_wrap = scalarUpper(f, additional) <= 0xffffffff - cur_max;
-            if add_no_wrap {
-                lset(g, need_elems);
-            } else {
-                ltee(g, need_elems);
-                lget(g, cur_len);
-                op(g, OP_i32_lt_u);
-                trap(g, f);
-            }
+            let need_elems = checkedLengthSum(g, f, cur_len, additional, cur_max, peekScalarUpper(f, additional));
             var entry: u32 = 0xffffffff;
             if !mayFork(g, f) && step > 0 && step <= 65536 && tagOf(g, container.ty) == wasmty::Tag.array {
                 entry = ensureCheckedGrow(g, f, container);
@@ -7129,9 +7127,7 @@ fn moveCopied(g: Generator&, f: Fn&, source: u32, value: Val, ty: Ty, id: u32) -
     if knownMutable(g, f, value) { return Val { ty, value.start, value.len }, true, Error.none; }
     let result, error = fresh(g, f, ty, id);
     if error != Error.none { return neverVal(), false, error; }
-    lget(g, w(g, value, 0));
-    lget(g, w(g, value, 1));
-    callf(g, g.runtime_().check);
+    lget(g, ensureCheckedGrow(g, f, value));
     loadI32(g, rt::entry_capacity);
     i32Const(g, 0);
     op(g, OP_i32_lt_s);

@@ -1589,14 +1589,18 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
             } else {
                 // Variable-output batch kernel: heap accumulator `acc` + transport-pool commit +
                 // non-trapping `[0xffffffff]` overflow sentinel!
-                let acc_slot = local32(g, f);
-                let acc_gen = local32(g, f);
+                let acc_ty, aerr = g.types.intern(wasmty::Tag.array, [wasmty::u32_]);
+                if aerr != Error.none { return 0, aerr; }
                 i32Const(g, 1);
                 i32Const(g, 4);
                 i32Const(g, 1);
                 callf(g, rt.create);
-                lset(g, acc_gen);
-                lset(g, acc_slot);
+                let acc, cerr = pop(g, f, acc_ty, 0);
+                if cerr != Error.none { return 0, cerr; }
+                recordAllocatedOwner(g, f, acc);
+                // The accumulator predates every row mark. Growth can
+                // move its payload but never its owner-table entry.
+                let acc_entry = ensureCheckedGrow(g, f, acc);
 
                 let overflow = constLocal(g, f, 0);
                 let idx = constLocal(g, f, 0);
@@ -1606,7 +1610,6 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                 let row_entry = local32(g, f);
                 let row_len = local32(g, f);
                 let row_base = local32(g, f);
-                let acc_entry = local32(g, f);
                 let acc_len = local32(g, f);
                 let hdr_addr = local32(g, f);
                 let cur_len = local32(g, f);
@@ -1648,10 +1651,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                     loadI32(g, rt::entry_base);
                     lset(g, row_base);
 
-                    lget(g, acc_slot);
-                    lget(g, acc_gen);
-                    callf(g, rt.check);
-                    ltee(g, acc_entry);
+                    lget(g, acc_entry);
                     loadI32(g, rt::entry_length);
                     lset(g, acc_len);
 
@@ -1674,8 +1674,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                     close(g, f);
 
                     // Push row length header word.
-                    lget(g, acc_slot);
-                    lget(g, acc_gen);
+                    push(g, acc);
                     i32Const(g, 4);
                     callf(g, rt.push);
                     ltee(g, hdr_addr);
@@ -1685,10 +1684,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                     // Bulk-append row_len payload words onto acc.
                     lget(g, row_len);
                     let has_words = open(g, f, OP_if_);
-                    lget(g, acc_slot);
-                    lget(g, acc_gen);
-                    callf(g, rt.check);
-                    ltee(g, acc_entry);
+                    lget(g, acc_entry);
                     loadI32(g, rt::entry_length);
                     ltee(g, cur_len);
                     lget(g, row_len);
@@ -1765,7 +1761,7 @@ fn emitKernelExports(g: Generator&, m: const Module&, abi: u8[>..<]&) -> u32, Er
                 // Normal variable output commit: copy acc into transport bank (NEVER swap heap into transport!).
                 let acc_base = local32(g, f);
                 let acc_bytes = local32(g, f);
-                lget(g, acc_slot); lget(g, acc_gen); callf(g, rt.check); ltee(g, acc_entry);
+                lget(g, acc_entry);
                 loadI32(g, rt::entry_base); lset(g, acc_base);
                 lget(g, acc_entry); loadI32(g, rt::entry_length); lset(g, acc_len);
                 lget(g, acc_base); lget(g, acc_len); i32Const(g, 1); op(g, OP_i32_sub);
