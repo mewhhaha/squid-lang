@@ -48,5 +48,9 @@ void main() {
   height += 2.0*force*spray*flecks;
   height *= shape.y * (1.0-smoothstep(0.32,1.0,t));
   height /= 2.4;
-  layer = vec2(height, height*max(0.0,-wave.z));
+  // The muddy film is mottled. Streaks originate in the same
+  // fingers that throw water off the rim.
+  float mud = max(0.0,-wave.z);
+  float load = mix(0.11,1.35,smoothstep(0.25,0.80,foam+0.32*line-0.16));
+  layer = vec2(height,height*mud*load);
 }

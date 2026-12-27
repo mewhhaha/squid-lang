@@ -14,5 +14,7 @@ vec4 film_sample(vec2 st) {
   vec2 outer = smoothstep(vec2(0.0),vec2(0.065),a+b-2.0*layer.x);
   vec2 slope = (a-b)*(1.0+0.69*outer);
   // Heights are encoded in units of 2.4 mm. The stencil spans 2 mm.
-  return vec4(slope * 1.2, smoothstep(0.004,0.096,layer.x), smoothstep(0.018,0.41,layer.y));
+  // Preserve the integrated depth of suspended soil in mm. A thin
+  // stain can tint the view even where the glass is nearly flat.
+  return vec4(slope*1.2,smoothstep(0.004,0.096,layer.x),layer.y*2.4);
 }

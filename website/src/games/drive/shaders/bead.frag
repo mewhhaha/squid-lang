@@ -28,9 +28,21 @@ void main() {
   vec2 q = offset / r;
   q.x *= 1.04 + 0.069*sin(wave + q.y * 3.2);
   q.y *= 0.96 + 0.08*cos(wave + q.x * 2.0);
+  float mud = max(0.0,-variation.x);
+  float clay = mud;
+  if (mud > 0.0) {
+    // Uneven clumps of grit pull a wet contact line out of round.
+    // Keep the irregularity fixed to the bead as it slides.
+    vec2 p = q*min(8.0,1.47*r);
+    float lump = sin(wave + 0.57*p.x + 0.89*p.y)*sin(2.07*wave + 1.14*p.x - 0.32*p.y);
+    float grain = hash12(floor(offset)+wave);
+    float crust = smoothstep(0.24,0.80,mud);
+    q *= 1.0 + crust*(0.25*lump+0.12*grain);
+    clay *= 1.0 + crust*(0.23*lump+0.49*(grain-0.5));
+  }
   float d2 = r*r * dot(q,q);
   float cap = sqrt(max(inset*inset,(inset+h)*(inset+h)-d2)) - inset;
   // 2.4 mm of headroom includes thin overlapping films.
   float height = max(film,cap*(1.0+wobble)) * shape.w / 2.4;
-  layer = vec2(height, height * max(0.0,-variation.x));
+  layer = vec2(height, height * clay);
 }

@@ -667,6 +667,9 @@ func check_rivulets (): Unit ! { test.Test } =>
   return ()
 
 io test_rivulets (): test.Report => test.run check_rivulets
+func road_spray (x: F32) -> (y: F32) -> (radius: F32) -> (dirt: Bool): rain.Splash =>
+  return $rain.Splash { x, y, radius, normal: 14.0, u: 0.0, v: 12.0, dirt, age: 0.0 }
+
 func check_glass (): Unit ! { test.Test } =>
   // The blade and heel must clear the scuttle, roof and tapered sides.
   // The parallel linkages pass close to one another at the park stop.
@@ -698,23 +701,24 @@ func check_glass (): Unit ! { test.Test } =>
   let now = spray.pane #[1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0, 0.0,0.0,1.0] low high
   // The pane crosses a stationary bead half way through this frame.
   let p = vec 0.42 1.05 1.1
-  let (hit, amount, remaining) = spray.contact before now p p 0.01 1.0
+  let (hit, amount, remaining, travel) = spray.contact before now p p 0.01 1.0
   use test.near "crossed halfway through frame" 0.001 0.5 remaining
-  let (_, too_late, _) = spray.contact before now p p 0.01 0.4
+  let (_, too_late, _, _) = spray.contact before now p p 0.01 0.4
   use test.near "spray born after crossing" 0.001 0.0 too_late
-  let (_, early, half) = spray.contact before now p p 0.01 0.6
+  let (_, early, half, _) = spray.contact before now p p 0.01 0.6
   use test.near "spray born before crossing" 0.001 1.0 early
   use test.near "age measured in whole frames" 0.001 0.5 half
   use test.near "glass moved over bead" 0.001 1.0 amount
   use test.near "lateral position" 0.001 0.42 hit.x
   use test.near "follows glass after hitting" 0.001 1.6 hit.z
-  let (_, departing, _) = spray.contact now before p p 0.01 1.0
+  let (_, departing, _, _) = spray.contact now before p p 0.01 1.0
   use test.near "only front face collects" 0.001 0.0 departing
   let edge = vec 0.74 1.05 1.1
-  let (_, miss, _) = spray.contact before now edge edge 0.01 1.0
+  let (_, miss, _, _) = spray.contact before now edge edge 0.01 1.0
   use test.near "outside tapered pane" 0.001 0.0 miss
-  let (_, graze, _) = spray.contact before now edge edge 0.08 1.0
+  let (_, graze, _, _) = spray.contact before now edge edge 0.08 1.0
   use test.holds "edge inside plume" (graze > 0.0 and graze < 1.0)
+  use test.near "mist moved back in the frame of the glass" 0.00001 (-1.0) travel.z
   let panel = rain.dimensions low high
   let (x,y) = spray.deposit now hit 1.0
   let (reflected,_) = spray.deposit now hit (-1.0)
@@ -722,7 +726,7 @@ func check_glass (): Unit ! { test.Test } =>
   use test.near "opposite seat" 0.001 420.0 reflected
   use test.near "half way along the rake" 0.001 (0.5 * panel.span) y
   let glass = rain.step (rain.empty 129) 0.0 0.01 0.0 (still_air panel 0.0) 0.0 1.0 0.0 panel #[] #[]
-  glass := rain.splash self 0.0 73.0 428.0 1.0 true
+  glass := rain.splash self 0.0 (road_spray 73.0 428.0 30.0 true)
   let dirt = 0u32
   for d in glass.beads:
     if d.silt > 0.0:
@@ -1926,9 +1930,9 @@ func check_showers (): Unit ! { test.Test } =>
   let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 1.0) 0.0 panel #[] #[]
   use test.holds "bead density" (heavy.beads.length > drizzle.beads.length * 2)
   for n in 0u32..24u32:
-    heavy := rain.splash self 0.0 21.0 192.0 1.0 false
+    heavy := rain.splash self 0.0 (road_spray 21.0 192.0 12.0 false)
   use test.eq "full screen" 2304u32 heavy.beads.length
-  heavy := rain.splash self 0.0 12.0 340.0 1.0 true
+  heavy := rain.splash self 0.0 (road_spray 12.0 340.0 30.0 true)
   let stained = 0u32
   for bead in heavy.beads:
     if bead.silt > 0.0:
@@ -2242,7 +2246,7 @@ func check_impacts (): Unit ! { test.Test } =>
   let calm = still_air sheet 0.0
   let glass = rain.empty 191
   glass.last := 0.1
-  glass := rain.splash self 0.1 95.0 415.0 0.9 false
+  glass := rain.splash self 0.1 (road_spray 95.0 415.0 10.8 false)
   use test.eq "one spreading rim" 1u32 glass.crowns.length
   glass := rain.step self 0.14 0.04 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
   use test.eq "rim lasts more than one frame" 8u32 (rain.impacts glass).length
@@ -2251,7 +2255,7 @@ func check_impacts (): Unit ! { test.Test } =>
   use test.holds "water remains after breakup" (glass.beads.length > 4)
   // Place a fresh impact in the swept sector, then move the blades.
   glass.blade := -0.5
-  glass := rain.splash self 0.34 345.0 359.0 0.8 true
+  glass := rain.splash self 0.34 (road_spray 345.0 359.0 24.0 true)
   glass := rain.step self 0.38 0.04 0.0 calm 0.0 0.0 0.855 sheet #[] #[]
   use test.eq "wiper removes splash" 0u32 glass.crowns.length
   return ()
@@ -3230,6 +3234,33 @@ func check_deflection (): Unit ! { test.Test } =>
     use test.eq "front pane" deflect.screen hit.material
     use test.near "raked glass" 0.00001 1.0 (n.dot hit.normal)
     use test.near "front surface" 0.00001 0.48 hit.time
+    // Now strike obliquely. The water should carry the same slip up
+    // both glass axes, including the mirrored driver's seat.
+    let sheet = rain.dimensions a b
+    let seat = fleet.seat id
+    let slope = vec 0.0 sheet.rise sheet.run
+    let start = centre+n*0.35
+    let end = centre-n*0.35+vec 0.24 0.0 0.0+slope*0.12
+    let pane = spray.pane origin a b
+    let still = #[deflect.moving 0 0 0 origin origin]
+    let wet = deflect.sweep #[actual] still start end 0.010 0.04 0.04
+    let wake = spray.clear 9
+    let water = $spray.Blow {
+      panel: wet, speed: 17.5, energy: 0.6414, remaining: 0.04*(1.0-wet.step),
+      size: 0.015625, seed: 0.3, dirt: false, stone: false,
+    }
+    let chip = @copy water
+    chip.stone := true
+    wake.blows := #[water,chip]
+    let splashes = spray.strikes wake pane pane 0.04
+    use test.eq "stone stays out of the film" 1u32 splashes.length
+    if splashes.length == 1:
+      let splash = splashes[0]
+      let (u,v) = rain.along sheet seat splash.velocity
+      use test.near "incident radius in mm" 0.00001 10.0 splash.radius
+      use test.near "toward driver" 0.0001 (0.0-6.0*seat) u
+      use test.near "up the glass" 0.0001 3.0 v
+      use test.near "remaining time" 0.00001 (0.04*0.36/0.70) splash.remaining
   return ()
 
 io test_deflection (): test.Report => test.run check_deflection
@@ -3653,7 +3684,7 @@ func check_arrivals (): Unit ! { test.Test } =>
     glass.blade := rain.blade_at glass.motor
     let splash = $rain.Splash {
       x: rain.pivot_x true + range*sx, y: rain.pivot_y true + range*cy,
-      age: if late then 0.003 else 0.048, amount: 0.6, dirt: true,
+      age: if late then 0.003 else 0.048, radius: 17.0, normal: 12.0, u: 1.0, v: 8.0, dirt: true,
     }
     glass := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 (top+0.009) sheet #[splash] #[]
     use test.eq "spray across reversal" (if late then 1u32 else 0u32) glass.crowns.length
@@ -3762,3 +3793,101 @@ func check_leaf_water (): Unit ! { test.Test } =>
   return ()
 
 io test_leaf_water (): test.Report => test.run check_leaf_water
+
+func check_spray_fan (): Unit ! { test.Test } =>
+  let (a,b) = body.front_glass (fleet.spec fleet.trueno)
+  let sheet = rain.dimensions a b
+  let calm = still_air sheet 0.0
+  let hit = road_spray 0.0 400.0 7.0 false
+  hit.v := 0.0
+  let (clear,_) = rain.fan hit 0.3 0.0
+  let slow = @copy hit
+  slow.normal := 2.0
+  let (gentle,_) = rain.fan slow 0.3 0.0
+  let clay = @copy hit
+  clay.dirt := true
+  let (thick,_) = rain.fan clay 0.3 0.0
+  use test.holds "faster strike spreads further" (clear.radius > 1.4*gentle.radius)
+  use test.holds "viscous mud spreads less" (thick.radius < 0.5*clear.radius)
+  for dirt in #[false,true]:
+    for radius in #[1.8,4.0,7.0,12.16,30.4]:
+      for sign in #[-1.0,0.0,1.0]:
+        hit.radius := radius
+        hit.dirt := dirt
+        hit.u := 6.0*sign
+        hit.v := 14.0*sign
+        let (rim,water) = rain.fan hit 0.3 0.0
+        use test.holds "no water created" (water > 0.0 and water < 4.188791*radius*radius*radius)
+        let glass = rain.splash (rain.empty 27) 0.0 hit
+        let volume = 0.0
+        let x = 0.0
+        let y = 0.0
+        for d in glass.beads:
+          let mass = rain.volume d.r
+          volume := self+mass
+          x := self+mass*d.vx
+          y := self+mass*d.vy
+          use test.eq "starts at the impact point" hit.y d.y
+        use test.near "retained volume" 0.00005 1.0 (volume/water)
+        if sign == 0.0:
+          use test.near "no transverse drift" 0.0001 0.0 (x/water)
+          use test.near "no upward bias" 0.0001 0.0 (y/water)
+        else:
+          use test.holds "rim travels with incoming shear" (sign*rim.u > 0.0 and sign*rim.v > 0.0)
+          use test.holds "beads follow the same direction" (sign*x > 0.0 and sign*y > 0.0)
+          use test.near "retained impulse direction" 0.0001 (6.0/14.0) (x/y)
+  // The flying strands share an origin. They should spread before
+  // coalescence and still be intercepted by a blade in their path.
+  let spray = road_spray 0.0 400.0 11.5 false
+  let pane = rain.empty 27
+  pane.last := 0.0
+  pane := rain.splash self 0.0 spray
+  let count = pane.beads.length
+  pane := rain.step self 0.003 0.003 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
+  use test.eq "no merging at takeoff" count pane.beads.length
+  let front = 0.0
+  for d in pane.beads:
+    front := max front (d.y-spray.y)
+  use test.holds "partly expanded" (front > 8.0 and front < 47.0)
+  let fine = @copy pane
+  for i in 1u32..9u32:
+    fine := rain.step self (0.003+0.002*i.to_f32) 0.002 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
+  pane := rain.step self 0.019 0.016 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
+  let later = 0.0
+  let split = 0.0
+  for d in pane.beads:
+    later := max later (d.y-spray.y)
+  for d in fine.beads:
+    split := max split (d.y-spray.y)
+  use test.holds "front continues to advance" (later > 2.2*front)
+  use test.near "same leading edge after substeps" 0.001 later split
+  // A strand 12 mm behind the rubber overtakes it and falls behind
+  // again within a single 20 Hz frame. In blade coordinates the
+  // first contact solves (63*sqrt(t)-12)*cos(delta)-390*sin(delta)
+  // = -4.3, where delta is the change in angle over 50*t ms.
+  for steps in #[1u32,3u32,6u32,12u32]:
+    let motor = 0.42
+    let moving = rain.empty 330
+    moving.motor := motor
+    moving.blade := rain.blade_at motor
+    moving.last := 1.0
+    let (s,c) = sin_cos moving.blade
+    let strand = bead 3.2
+    strand.birth := 1.0
+    strand.x := rain.pivot_x true + 390.0*s-12.0*c
+    strand.y := rain.pivot_y true + 390.0*c+12.0*s
+    strand.anchor_x := 63.0*c
+    strand.anchor_y := 0.0-63.0*s
+    strand.segment := -0.05
+    moving.beads := #[strand]
+    let dt = 0.05/steps.to_f32
+    for i in 1..steps+1:
+      let t = i.to_f32*dt
+      moving := rain.step self (1.0+t) dt 0.0 calm 0.0 0.0 (motor+t) sheet #[] #[]
+    use test.eq "intercept during expansion" 1u32 moving.film.length
+    if moving.film.length == 1:
+      use test.near "pickup angle" 0.00004 (-0.7940676) moving.film[0].from
+      use test.near "pickup station" 0.025 390.0106 moving.film[0].radius
+  return ()
+
+io test_spray_fan (): test.Report => test.run check_spray_fan

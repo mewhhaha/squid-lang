@@ -1520,6 +1520,22 @@ glass. The [broken rim](shaders/impact.frag) distorts the scene until the
 water retracts or the wiper reaches it. The smaller drops thrown off a
 raindrop come from its volume. The transient sheet is a visual approximation.
 
+Each clod and water parcel from the tyres brings its collision radius,
+closing speed and slip along the moving pane. The slip steers the splash
+and the beads that break off it. The spread estimate follows
+[Laan et al.](https://doi.org/10.1103/PhysRevApplied.2.044018), using the
+Reynolds and Weber numbers for the normal impact. Water spreads further
+than thick mud. The viscosity of the mud, the retained film thickness
+and the equivalent water load of a mist cloud or leaf are game estimates.
+The portion that sticks to the pane is divided between a central bead
+and pairs of equal volume. The rest leaves the simulation.
+
+The front advances with the square root of time. A wiper can catch it
+even if the water starts and ends a frame on the same side of the
+blade. During expansion the solver follows the blade as a function
+of distance along the strand. After detachment the usual sliding,
+merging and runoff take over.
+
 A moving bead leaves a [rivulet](shaders/stream.frag). Its older sections
 stay where the bead travelled, with separate timestamps at both ends.
 A receding film pinches into stationary pearls before it disappears.
@@ -1640,7 +1656,11 @@ their light across the [camera exposure](shaders/rainfall.glsl).
 tilted windscreen. Only a hit from outside can throw rain or soil onto
 the glass. Wider mist clouds can overlap just part of the window. The
 sound pans across the cabin. Dirt slows the beads until fresh rain
-dilutes them or the blades carry them away.
+dilutes them or the blades carry them away. The [film](shaders/sheet.glsl)
+stores the depth of suspended soil separately from the height of the
+water. The [driver's view](shaders/show.frag) estimates light loss
+along the refracted path through the soil. Thin streaks stay translucent
+and warm, and the densest clumps obscure the view until wiped.
 
 [sound.sq](sound.sq) synthesises the engine firing pulses, transmission, road
 noise and all five rival engines in stereo. [mixer.ts](mixer.ts) blends this with

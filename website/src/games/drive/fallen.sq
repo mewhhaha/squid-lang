@@ -139,18 +139,19 @@ pub type Patch is data = $Patch {
   age: F32, swept: F32, lift: F32,
 }
 
-func contact (hit: deflect.Contact) -> (car: Car) -> (salt: F32): Patch =>
+func contact (hit: deflect.Contact) -> (car: Car) -> (salt: F32): (Patch,F32,F32) =>
   let (low,high) = body.front_glass car.chassis
   let pane = rain.dimensions low high
   let seat = fleet.seat car.chassis.id
-  let v = hit.tangent
+  let (u,v) = rain.along pane seat hit.tangent
   let retain = 65.0+25.0*salt
-  return $Patch {
+  let patch = $Patch {
     car: hit.index, x: 0.0-hit.point.x*1000.0*seat,
     y: (hit.point.y-low.y)*1000.0/pane.rise,
-    dx: 0.0-v.x*seat*retain, dy: (v.y*pane.rise+v.z*pane.run)*retain,
+    dx: u*retain, dy: v*retain,
     angle: salt*58.91, age: 0.0, swept: 0.0, lift: 0.0,
   }
+  return (patch,u,v)
 
 // Support of the projected ellipse along the wiper normal, including
 // the rubber. Near the end of the blade, only part of the leaf catches.
@@ -321,10 +322,12 @@ func strike (field: own Field) -> (leaf: own Leaf) -> (hulls: #[deflect.Hull]) -
     let speed = max 0.0 (0.0-relative.dot n)
     left := self*(1.0-hit.step)
     if hit.material == deflect.screen and hit.normal.z > 0.28 and hit.index != leaf.released and speed > 0.4:
-      let patch = contact hit car leaf.salt
+      let (patch,u,v) = contact hit car leaf.salt
       if hit.index == 0:
         let water = clamp 0.07 0.36 (fall*leaf.size*(1.9+0.14*speed))
-        field.splashes := self.push ($rain.Splash { x: patch.x, y: patch.y, amount: water, dirt: false, age: left })
+        field.splashes := self.push ($rain.Splash {
+          x: patch.x, y: patch.y, u, v, radius: 1.2+8.7*water, normal: speed, dirt: false, age: left,
+        })
       (field,leaf) := glass field leaf patch panels cars time left
       break
     // Resolve the remaining travel in world space. Keep most of
