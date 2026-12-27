@@ -56,7 +56,13 @@ import {
   type V3,
 } from "./drive/view";
 import { bounds, type Bounds, Frustum } from "./drive/frustum";
-import { NEAR, PhotoCamera, gloveDepth, type PhotoAction } from "./drive/photograph";
+import {
+  NEAR,
+  PhotoCamera,
+  subjectDepth,
+  type PhotoAction,
+  type Subject,
+} from "./drive/photograph";
 import { through, type Exposure } from "./drive/pupil";
 import { Speaker } from "./drive/mixer";
 import { loadGuest, type Start, type Arrival, type RoadStatus } from "./guest";
@@ -544,6 +550,7 @@ class Painter {
   #litCar = -1;
   #crew = 0;
   #liveDials = false;
+  #focusSample = false;
   #glass = new Float32Array(3);
   #glassMap = new Float32Array(9);
   #glassBasis = new Float32Array(9);
@@ -621,7 +628,7 @@ class Painter {
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
     this.#displays = this.#target(1024, 256, [gl.RGBA8], true, 6);
     this.#meter = this.#target(1, 1, [gl.RGBA16F]);
-    this.#autofocus = this.#target(64, 80, [gl.RGBA16F], false);
+    this.#autofocus = this.#target(128, 80, [gl.RG16F], false);
     this.#bind("metered", this.#meter.textures[0] as WebGLTexture);
     for (const [name, strides] of [
       ["puffs", 1],
@@ -1774,9 +1781,11 @@ class Painter {
             gl.uniform1i(
               program.at("driver"),
               car === 0 && this.#crew > 0 && (draw.mesh === OCCUPANT || draw.mesh === HELMET)
-                ? this.#liveDials
-                  ? 2
-                  : 1
+                ? this.#focusSample
+                  ? 3
+                  : this.#liveDials
+                    ? 2
+                    : 1
                 : 0,
             );
             gl.uniform4fv(
@@ -2255,57 +2264,43 @@ class Painter {
     return this.#models.subarray(0, 12);
   }
 
-  // Sample the same grid of pixels in both buffers without filtering
-  // across silhouettes. One small readback on the first settled frame.
-  #gloveDepth(target: Target, gbuffer: Target): number | undefined {
+  // Downsample the visible subjects once, at the end of the drag.
+  // Never interpolate a marker across the silhouette of the wheel.
+  #subjectDepth(subject: Subject, gbuffer: Target): number | undefined {
     const gl = this.#gl;
-    const { frame, width: w, height } = this.#autofocus;
-    const h = height / 2;
+    const { frame, width, height } = this.#autofocus;
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, frame);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, gbuffer.frame);
-    gl.readBuffer(gl.COLOR_ATTACHMENT1);
+    gl.readBuffer(gl.COLOR_ATTACHMENT2);
     gl.blitFramebuffer(
       0,
       0,
-      target.width,
-      target.height,
+      gbuffer.width,
+      gbuffer.height,
       0,
       0,
-      w,
-      h,
-      gl.COLOR_BUFFER_BIT,
-      gl.NEAREST,
-    );
-    gl.readBuffer(gl.COLOR_ATTACHMENT0);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.frame);
-    gl.blitFramebuffer(
-      0,
-      0,
-      target.width,
-      target.height,
-      0,
-      h,
-      w,
+      width,
       height,
       gl.COLOR_BUFFER_BIT,
       gl.NEAREST,
     );
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
-    const pixels = new Float32Array(w * height * 4);
-    gl.readPixels(0, 0, w, height, gl.RGBA, gl.FLOAT, pixels);
+    const pixels = new Float32Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, pixels);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return gloveDepth(pixels);
+    return subjectDepth(subject, pixels);
   }
 
   // Read a single reverse depth when the photographer taps a subject.
   // Alpha survives the HDR average so a dim background and a headlamp
   // at the same distance focus identically.
-  rangeAt(u: number, v: number, gloves = false): number {
+  rangeAt(u: number, v: number, subject?: Subject): number {
     const target = this.#pasts[this.#frame & 1];
     if (!target) return 5;
-    if (gloves && this.#gbuffer) {
-      const z = this.#gloveDepth(target, this.#gbuffer);
-      if (z !== undefined) return focusDistance(z);
+    if (subject && this.#focusSample && this.#gbuffer) {
+      const z = this.#subjectDepth(subject, this.#gbuffer);
+      if (z !== undefined) return z;
     }
     const gl = this.#gl;
     const x = Math.max(0, Math.min(target.width - 1, Math.floor(u * target.width)));
@@ -2509,6 +2504,7 @@ class Painter {
     const range = Math.hypot(car[0] - eye[0], car[1] - eye[1], car[2] - eye[2]);
     this.#crew = head[28] === 1 ? 0 : Math.min(1, Math.max(0, (11 - range) / 5));
     this.#liveDials = head[28] === -1;
+    this.#focusSample = this.#liveDials && !!photo && cut;
     if (this.#crew > 0) {
       this.#rpm = head[30]!;
       gl.disable(gl.DEPTH_TEST);
@@ -2782,7 +2778,7 @@ export const startDrive: Start = async (
   const camera = new PhotoCamera(
     canvas,
     (state) => onPhoto?.(state),
-    (u, v, gloves) => painter.rangeAt(u, v, gloves),
+    (u, v, subject) => painter.rangeAt(u, v, subject),
   );
   let returning = false;
   let armed = false;

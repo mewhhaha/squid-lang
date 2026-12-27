@@ -14,22 +14,29 @@ export type PhotoAction =
 // The nearest focusable surface is the camera's near clip plane.
 export const NEAR = 0.18;
 
-// The first half contains the visible materials, the second the
-// matching reverse depths. Ignore gaps between fingers and the rim.
-// Prefer the hand on the lever side, unless it has all but left the shot.
-export function gloveDepth(samples: Float32Array): number | undefined {
-  const half = samples.length / 2;
-  const inner: number[] = [];
-  const outer: number[] = [];
-  for (let i = 3; i < half; i += 4) {
-    const z = samples[i + half]!;
-    if (!(z > 0)) continue;
-    if (samples[i] === -10) inner.push(z);
-    else if (samples[i] === -11) outer.push(z);
+export type Subject = "eyes" | "gloves";
+
+function median(values: number[]): number | undefined {
+  values.sort((a, b) => a - b);
+  return values[Math.floor(values.length / 2)];
+}
+
+// The first sample carries subject IDs and distances in metres.
+// Ignore gaps between fingers and between the eyes. Prefer the
+// hand working the levers, or the nearer eye if both are visible.
+export function subjectDepth(subject: Subject, pixels: Float32Array): number | undefined {
+  const tag = subject === "eyes" ? 10 : 8;
+  const a: number[] = [];
+  const b: number[] = [];
+  for (let i = 0; i < pixels.length; i += 4) {
+    const z = pixels[i + 1]!;
+    if (!(z >= NEAR)) continue;
+    if (pixels[i] === tag) a.push(z);
+    else if (pixels[i] === tag + 1) b.push(z);
   }
-  const hand = inner.length >= 3 || inner.length >= outer.length ? inner : outer;
-  hand.sort((a, b) => a - b);
-  return hand[Math.floor(hand.length / 2)];
+  if (a.length < 3 || b.length < 3) return median(a.length >= b.length ? a : b);
+  if (subject === "eyes") return Math.min(median(a)!, median(b)!);
+  return median(a);
 }
 
 const views = ["Current", "Orbit", "Passenger", "Shoulder", "Dash", "Helmet", "Hands"];
@@ -88,7 +95,7 @@ function locate(head: Float32Array, model: Float32Array): Pose {
 export class PhotoCamera {
   #canvas: HTMLCanvasElement;
   #notify: (state?: PhotoStatus) => void;
-  #range: (u: number, v: number, gloves?: boolean) => number;
+  #range: (u: number, v: number, subject?: Subject) => number;
   #pose = home();
   #original = home();
   #view = 1;
@@ -118,7 +125,7 @@ export class PhotoCamera {
   constructor(
     canvas: HTMLCanvasElement,
     notify: (state?: PhotoStatus) => void,
-    range: (u: number, v: number, gloves?: boolean) => number,
+    range: (u: number, v: number, subject?: Subject) => number,
   ) {
     this.#canvas = canvas;
     this.#notify = notify;
@@ -503,8 +510,10 @@ export class PhotoCamera {
       // The centre ray does not depend on focus. Use its actual
       // reverse depth for nearby subjects. Defer the read until the
       // composition settles to avoid a GPU stall on every drag.
-      const gloves = this.#view === 7 && this.#mount.x === 0 && this.#mount.y === 0;
-      this.#metres = clamp(NEAR, this.#range(0.5, 0.5, gloves), 250);
+      const centred = this.#mount.x === 0 && this.#mount.y === 0;
+      const subject =
+        this.#view === 6 ? "eyes" : this.#view === 7 && centred ? "gloves" : undefined;
+      this.#metres = clamp(NEAR, this.#range(0.5, 0.5, subject), 250);
       this.#show();
     }
     return {

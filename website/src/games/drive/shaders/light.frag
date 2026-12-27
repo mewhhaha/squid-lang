@@ -525,7 +525,6 @@ void main() {
   float rough = clamp(b.z, 0.02, 1.0);
   bool crew = b.w < -1.0;
   float stuff = crew ? -2.0-b.w : b.w;
-  if (crew && (stuff == 8.0 || stuff == 9.0)) stuff = 0.0; // glove leather
   // Inside the nearest car a returning ray can meet the trim, a
   // window or a live instrument. See helmet_light and dial_colour.
   bool helmet = crew && stuff >= 10.0;

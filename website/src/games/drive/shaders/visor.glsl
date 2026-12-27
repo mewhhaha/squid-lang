@@ -2,6 +2,9 @@
 // The visor is already a curved mesh. Trace only the tiny part of the
 // driver enclosed by it. Coordinates are millimetres in helmet space.
 // The two eyes and the bridge sit at different depths even in profile.
+// First ray of a frozen cabin exposure. Sign identifies each eye.
+// The axial distance to the shield is added in the surface pass.
+float to_eye = 0.0;
 uniform vec4 sight; // horizontal and vertical slopes, lid closure, pupil radius in mm
 
 // A smooth union of quadrics. xyz is the gradient of the implicit
@@ -188,6 +191,12 @@ vec3 eyes(vec3 atRest, vec3 direction, float number, float aa, float seat) {
   upper = mix(upper,lower+1.1*curve,blink);
   lower += blink*curve*1.1;
   float lid = min(min(upper-q.y,q.y-lower),13.1-abs(q.x));
+  // Measure from the inner wall through the visible socket. Use
+  // the apparent thickness of the shield in air. Keep the same
+  // subject when the lids meet between glances.
+  if (dot(q,q)<64.0 && point.z>76.0) {
+    to_eye = sign(point.x)*(length(point-p) + 3.2/1.58)*0.001;
+  }
   float socketShade = 1.0-smoothstep(5.0,16.0,length(q*vec2(0.67,1.0)));
   skin *= 1.0-0.62*socketShade;
   skin *= 1.0-0.46*eyelash(q.y-upper-3.4,0.62,aa)*curve;

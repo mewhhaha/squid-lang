@@ -26,7 +26,7 @@ vec3 albedo(vec2 uv, float layer) {
 #ifdef CAR
 uniform sampler2D instruments;
 uniform vec2 tach;
-uniform int driver; // 0 outside, 1 cabin, 2 cabin with live displays
+uniform int driver; // 0 outside, 1 cabin, 2 live displays, 3 first photo sample
 #endif
 uniform sampler2D letters;
 uniform sampler2D signs;
@@ -85,7 +85,7 @@ void helmet_light(inout Skin s,bool visor) {
   float spread = max(s.rough*s.rough,0.44*length(fwidth(d)));
   float side = badge.w == 86.0 ? -1.0 : 1.0;
   vec4 pick;
-  if (visor && driver == 2 && dial_ray(p,d,side,spread,tach,pick)) {
+  if (visor && driver >= 2 && dial_ray(p,d,side,spread,tach,pick)) {
     // The shift lights are brighter than the displays. Give them
     // the full range and scale the LCDs by their emitted power.
     vec3 lcd = pick.w < 0.0 ? sqrt(pick.rgb)
@@ -1677,16 +1677,24 @@ void main() {
   #ifdef CAR
   // Only the near driver's helmet and coveralls are lit through
   // the local car's windows. Preserve the underlying material.
-  // Keep the glove IDs separate for the Hands camera. The unposed
-  // grip tells us which hand works the brake and shifter, even at lock.
-  if (driver == 2 && (kind == 40u || kind == 42u || kind == 44u || kind == 45u)) {
-    bool inner = (badge.w == 86.0) == (local.x < 0.0);
-    s.stuff = inner ? 8.0 : 9.0;
-  }
   if (driver != 0) s.stuff = -2.0-s.stuff;
   #endif
   out_face = vec4(fold(s.n), s.rough, s.stuff);
   out_drift = (now.xy / now.w - before.xy / before.w) * 0.5;
+  #if defined(CAR) && !defined(BONNET) && !defined(AXLES)
+  // The centre ray of a still has no previous frame, reprojection
+  // or motion blur. Borrow the unused velocity for a subject ID and
+  // axial depth. All later rays need real motion for reflections.
+  if (driver == 3) {
+    if (kind == 19u && to_eye != 0.0) {
+      out_drift = vec2(to_eye < 0.0 ? 10.0 : 11.0, now.w*(1.0+abs(to_eye)/length(at)));
+    } else if (kind == 40u || kind == 42u || kind == 44u || kind == 45u) {
+      // The unposed grip identifies the shifting hand even at lock.
+      bool inner = (badge.w == 86.0) == (local.x < 0.0);
+      out_drift = vec2(inner ? 8.0 : 9.0, now.w);
+    }
+  }
+  #endif
   #endif
 #endif
 }

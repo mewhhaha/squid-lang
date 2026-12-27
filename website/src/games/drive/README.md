@@ -291,7 +291,9 @@ The camera crosses the cabin with the wheel when you change cars.
 Hands follows the reach to the floor lever, column shift or handbrake
 and focuses on the visible glove on that side. If the glove disappears
 behind the wheel, the other hand takes priority. Aim away from the
-default composition to put autofocus back at the centre.
+default Hands composition to put autofocus back at the centre.
+Helmet focuses through the visor on the nearer visible eye. To focus
+on the reflected instruments or the shield itself, tap the visor.
 
 - The brackets change the lens from 16 to 135 mm in Orbit and 10 to
   112 mm on a mount. A longer lens narrows the view.

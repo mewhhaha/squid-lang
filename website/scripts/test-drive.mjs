@@ -1,7 +1,7 @@
 // Exercise the committed race through the browser's real guest adapter.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PhotoCamera, gloveDepth } from "../src/games/drive/photograph.ts";
+import { PhotoCamera, subjectDepth } from "../src/games/drive/photograph.ts";
 import { through as sampleLens } from "../src/games/drive/pupil.ts";
 import { Impacts } from "../src/games/drive/impacts.ts";
 import { reduceBody } from "../src/games/drive/distance.ts";
@@ -51,33 +51,42 @@ import {
 import { connectProcess, loadGuest } from "../src/games/guest.ts";
 import { Levers } from "../src/games/drive/levers.ts";
 
-// A full frame of trim, boots and sleeves must not pull the focal
-// plane off the glove. Hiding that hand leaves the other in focus.
-const readGloves = (samples) => {
-  const pixels = new Float32Array(samples.length * 8);
-  samples.forEach(([tag, z], i) => {
-    pixels[4 * i + 3] = tag;
-    pixels[4 * (i + samples.length) + 3] = z;
-  });
-  return gloveDepth(pixels);
-};
+// Neither a steering wheel nor a closed lid can steal focus. The
+// two hands and eyes can sit on different focal planes.
+const readSubject = (subject, samples) =>
+  subjectDepth(subject, Float32Array.from(samples.flatMap(([id, z]) => [id, z, 0, 1])));
 {
-  const trim = [
-    [-2, 0.21],
-    [-10, 0],
-    [8, 0.85],
-    [-12, 0.45],
+  const empty = [
+    [0, 0.21],
+    [8, 0],
+    [1, 0.85],
+    [11, 0.45],
   ];
   const outer = [
-    [-11, 0.21],
-    [-11, 0.25],
-    [-11, 0.28],
-    [-11, 0.3],
-    [-11, 0.23],
+    [9, 0.21],
+    [9, 0.25],
+    [9, 0.28],
+    [9, 0.3],
+    [9, 0.23],
   ];
-  assert.equal(readGloves(trim), undefined);
-  assert.equal(readGloves([...trim, ...outer, [-10, 0.5]]), 0.25);
-  assert.equal(readGloves([...trim, ...outer, [-10, 0.5], [-10, 0.625], [-10, 0.31]]), 0.5);
+  const inner = [
+    [8, 0.5],
+    [8, 0.625],
+    [8, 0.31],
+  ];
+  assert.equal(readSubject("gloves", empty), undefined);
+  assert.equal(readSubject("gloves", [...empty, ...outer, inner[0]]), 0.25);
+  assert.equal(readSubject("gloves", [...empty, ...outer, ...inner]), 0.5);
+  const eyes = [...outer, ...inner].map(([tag, z]) => [tag + 2, z]);
+  assert.equal(readSubject("eyes", eyes), 0.25);
+  assert.equal(
+    readSubject(
+      "eyes",
+      eyes.map(([tag, z]) => [21 - tag, z]),
+    ),
+    0.25,
+  );
+  assert.equal(readSubject("eyes", outer), undefined);
 }
 
 // The central exposure fixes focus before the lens opens. A mounted zoom
@@ -91,13 +100,13 @@ const readGloves = (samples) => {
     setPointerCapture() {},
   };
   let depthReads = 0;
-  let focusedGloves;
+  let subject;
   let status;
   const camera = new PhotoCamera(
     canvas,
     (value) => (status = value),
-    (u, v, gloves = false) => {
-      focusedGloves = gloves;
+    (u, v, id) => {
+      subject = id;
       depthReads++;
       return 0.1 + 0.2 * u + 0.1 * v;
     },
@@ -126,7 +135,7 @@ const readGloves = (samples) => {
     assert.equal(last[20], 0);
     assert.equal(next().distance, 0.25);
     assert.equal(depthReads, 2 * (view - 3) + 1);
-    assert.equal(focusedGloves, view === 7);
+    assert.equal(subject, view === 7 ? "gloves" : view === 6 ? "eyes" : undefined);
     camera.exposed();
     camera.key("BracketRight", false);
     next();
@@ -136,13 +145,13 @@ const readGloves = (samples) => {
     const tap = { pointerId: 1, clientX: 230, clientY: 325, type: "pointerup" };
     camera.start(tap);
     camera.end(tap);
-    assert.equal(focusedGloves, false);
+    assert.equal(subject, undefined);
     assert.equal(next().distance, 0.2);
     camera.exposed();
     camera.start(tap);
     camera.drag({ ...tap, clientX: 310, clientY: 260 });
     camera.end(tap);
-    assert.equal(focusedGloves, false);
+    assert.equal(subject, undefined);
     assert.equal(next().distance, 0.2);
     assert.equal(last[16], view);
     assert(last[17] < 0 && last[18] < 0);
@@ -153,7 +162,7 @@ const readGloves = (samples) => {
       next();
       camera.exposed();
       assert.equal(next().distance, 0.25);
-      assert.equal(focusedGloves, false);
+      assert.equal(subject, undefined);
     }
   }
   camera.act("cycle");
