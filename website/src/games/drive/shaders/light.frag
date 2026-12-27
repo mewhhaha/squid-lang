@@ -578,7 +578,8 @@ void main() {
     } else if (leaf) {
       // Leaves are lit from behind as well as from the front.
       float wrap = clamp((nl + 0.45) / 1.45, 0.0, 1.0);
-      float glow_through = pow(clamp(dot(d, sun.xyz), 0.0, 1.0), 3.0) * 1.5 + 0.22;
+      float thin = 1.0 + 1.9 * (stuff-2.0);
+      float glow_through = thin*(pow(clamp(dot(d, sun.xyz), 0.0, 1.0), 3.0)*1.5+0.22);
       c += sunshine * lit * (base / PI * wrap * 2.6 + base * vec3(1.25, 1.2, 0.45) * glow_through * 0.62 * a.a + shine * max(nl, 0.0) * 0.4);
     } else {
       c += sunshine * lit * max(nl, 0.0) * (base * 0.46 + min(shine, vec3(60.0)));

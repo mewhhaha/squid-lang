@@ -897,9 +897,18 @@ particle spray. Lamp glow spreads across the mirror before tone mapping.
 [plants.sq](plants.sq) builds firs, wild cherries, grass clumps,
 arching ferns and broadleaf shrubs. A fir bough has a crooked leader with
 15 forks. Squid places three kinds of photographed needle shoots along
-the twigs. At startup the renderer bakes these and the curved cherry
-sprays into two layers of the material array. Premultiplied colours keep
-the edges clean as the smaller mip levels average the needles and gaps.
+the twigs. The cherry grows uneven forks and short sprays of leaves.
+At startup the renderer builds a pair of textures for each species.
+One records colour. The other records slope across and along the
+branch, plus an estimate of transmitted light. [twig.frag](shaders/twig.frag)
+curls individual leaves about their midribs. Both textures use the same
+coverage so opposing folds average out as the leaves recede.
+
+The [surface shader](shaders/surface.frag) rotates those slopes with the
+windblown branch. The opacity thresholds follow the measured coverage
+of each spray through the mip chain, about 24% for the needles and 27%
+for the cherry. This keeps small gaps open against a bright sky.
+
 Each near fir carries 21 whorls, 27 intermediate shoots and a tuft of
 three shoots at the top. The arched bough and both side sprays share a
 growth code, so their angle, reach and sag vary together from tree to

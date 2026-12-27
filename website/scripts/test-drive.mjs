@@ -1084,14 +1084,17 @@ for (let batch = 0; batch < 64; batch++) {
             assert(Math.abs(1 - unit) < 0.002);
           }
         }
-        if (name === 297) {
-          // Each terminal shoot reads one of three photographed sprigs
-          // from stem to tip. Bark and needles share the bake target.
-          assert.deepEqual(kinds, new Set([0, 2]));
+        if (name === 296 || name === 297) {
+          // The branch shader recovers the blade axis and the midrib
+          // from these coordinates. Keep the whole leaf on one side
+          // of the boundary between the two areas of the atlas.
+          const cherry = name === 296;
+          const kind = cherry ? 1 : 2;
+          assert.deepEqual(kinds, new Set([0, kind]));
           const shoots = new Set();
           let count = 0;
           for (let j = 0; j < points.length; j += 4 * 8) {
-            if (((words[i + 4 + j + 7] >>> 16) & 255) !== 2) continue;
+            if (((words[i + 4 + j + 7] >>> 16) & 255) !== kind) continue;
             const left = points[j + 4],
               right = points[j + 12];
             const base = points[j + 5],
@@ -1100,11 +1103,20 @@ for (let batch = 0; batch < 64; batch++) {
             assert(tip > 0 && base <= 1 && base - tip > 0.25);
             assert.equal(points[j + 29], tip);
             assert.equal(points[j + 28], left);
+            assert.equal(points[j + 13], base);
+            assert.equal(points[j + 20], right);
+            if (cherry) {
+              assert((base < 0.402 && right > 0.66) || (tip > 0.402 && left < 0.21));
+              for (let k = j; k < j + 32; k += 8) {
+                assert(Math.abs(1.7 * (points[k] - 0.5) - 0.055) < 1);
+                assert(Math.abs(1.88 * (points[k + 1] - 0.5) - 0.015) < 1);
+              }
+            }
             shoots.add(left);
             count++;
           }
-          assert.equal(shoots.size, 3);
-          assert(count >= 120);
+          assert.equal(shoots.size, cherry ? 2 : 3);
+          assert(count >= (cherry ? 640 : 120));
         }
         if (name === 260) {
           // Both side shoots must move with the main bough. A change

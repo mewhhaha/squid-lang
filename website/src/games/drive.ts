@@ -1228,7 +1228,7 @@ class Painter {
     const target = gl.TEXTURE_2D_ARRAY;
     const side = this.#weak ? 512 : 1024;
     this.#bind("materials", texture, target);
-    gl.texStorage3D(target, Math.log2(side) + 1, gl.RGBA8, side, side, MATERIALS.length + 2);
+    gl.texStorage3D(target, Math.log2(side) + 1, gl.RGBA8, side, side, MATERIALS.length + 4);
     const skyMap = new URL("./drive/materials/overcast.webp", import.meta.url).href;
     const sheets = [...MATERIALS, skyMap];
     await Promise.all(
@@ -1394,13 +1394,13 @@ class Painter {
     });
   }
 
-  // The final two layers are assembled once from smaller shoots.
-  // Mipmaps filter premultiplied colours and coverage together.
+  // Each spray has two sheets. Coverage weights both the colour and
+  // the local slopes and transmission when combining leaves and mips.
   #takeBranch(): void {
     const gl = this.#gl;
     const sprays = [296, 297];
     const side = this.#weak ? 512 : 1024;
-    const target = this.#target(side, side, [gl.RGBA8]);
+    const target = this.#target(side, side, [gl.RGBA8, gl.RGBA8]);
     gl.viewport(0, 0, side, side);
     gl.clearColor(0, 0, 0, 0);
     gl.disable(gl.DEPTH_TEST);
@@ -1415,17 +1415,20 @@ class Painter {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.bindVertexArray(this.#array(mesh, NONE));
       gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
-      gl.copyTexSubImage3D(
-        gl.TEXTURE_2D_ARRAY,
-        0,
-        0,
-        0,
-        MATERIALS.length + layer,
-        0,
-        0,
-        side,
-        side,
-      );
+      for (let sheet = 0; sheet < 2; sheet++) {
+        gl.readBuffer(gl.COLOR_ATTACHMENT0 + sheet);
+        gl.copyTexSubImage3D(
+          gl.TEXTURE_2D_ARRAY,
+          0,
+          0,
+          0,
+          MATERIALS.length + layer + sheet * sprays.length,
+          0,
+          0,
+          side,
+          side,
+        );
+      }
     }
     gl.disable(gl.BLEND);
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY);

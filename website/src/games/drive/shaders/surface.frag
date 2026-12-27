@@ -57,7 +57,7 @@ layout(location = 2) out vec2 out_drift;
 #endif
 
 struct Skin { vec3 tint; float open; vec3 n; float rough; float stuff; vec3 glow; };
-// stuff: 0 to 1 metal, 2 leaf, 3 + 0.375 x water on lacquer, 4 light (+ glass cover), 5 water, 6+ foil, 8+ plate
+// stuff: 0 to 1 metal, 2 +/- 0.4 leaf transmission, 3 + 0.375 x water on lacquer, 4 light (+ glass cover), 5 water, 6+ foil, 8+ plate
 
 float line(float x, float at_x, float half_wide) {
   float soft = max(fwidth(x), 1.0e-4);
@@ -733,6 +733,61 @@ void tyre(inout Skin s) {
 void registration(inout Skin s);
 #endif
 
+#ifdef LEAF
+// Use a 1024-texel branch as the reference for both texture sizes.
+// Anisotropic filtering resolves across the narrow axis of a footprint.
+float branch_level() {
+  vec2 x = dFdx(skin), y = dFdy(skin);
+  float a = dot(x,x), b = dot(y,y);
+  float area = max(a,b);
+  #ifndef LOW_COST
+  area = max(area/64.0,min(a,b));
+  #endif
+  return 10.0 + 0.5*log2(max(area,1e-8));
+}
+// Fit to the coverage of the grown sprays (about 24% fir and 27%
+// cherry). The gaps only start to vanish in the last few levels.
+// Avoid closing them up when several needles land in one pixel.
+float bough_cut(float level, bool fir) {
+  float spread = clamp(level-7.0,0.0,2.0);
+  if (!fir) return mix(0.466,0.517,smoothstep(0.0,2.8,level)) - 0.119*spread;
+  float limit = mix(0.429,0.498,smoothstep(0.0,2.1,level));
+  #ifdef LOW_COST
+  limit += 0.014;
+  #endif
+  return limit - 0.037*smoothstep(6.0,7.0,level) - 0.106*spread;
+}
+#endif
+
+#if defined(LEAF) && !defined(SHADOW) && !defined(MIRROR)
+// Recover the changing span of the branch from its actual position
+// after growth, wind and instance rotation. Keep the rounded canopy
+// normal as the average, even on a near-vertical fan.
+vec3 twig_axis() {
+  vec2 dx = dFdx(skin), dy = dFdy(skin);
+  return (dFdx(at)*dy.y - dFdy(at)*dx.y) * sign(dx.x*dy.y - dx.y*dy.x);
+}
+
+// The second sheet carries small slopes in the two directions of the
+// growing twig, plus the fraction of backlight admitted by the blade.
+// Average with the original coverage. Opposing folds cancel in a mip.
+void veins(inout Skin s, vec4 detail, vec3 axis, float level) {
+  vec3 sheet = detail.rgb / max(0.18,detail.a);
+  vec2 slope = (sheet.xy-0.5)/0.44;
+  vec3 edge = cross(s.n,axis);
+  vec3 b = edge * inversesqrt(max(dot(edge,edge),1e-24));
+  vec3 t = cross(b,s.n);
+  float near = 1.0-smoothstep(4.0,7.5,level);
+  s.n = normalize(s.n + 1.27*near*(t*slope.x + b*slope.y));
+  // A nearly uniform orientation on a wet, exposed leaf can catch
+  // a narrow reflection. A whole crown has a much broader response.
+  float gloss = near * clamp(dot(slope,slope)*1.62,0.0,1.0);
+  s.rough = mix(s.rough,0.37,gloss);
+  s.stuff = 2.0 + near*0.79*(clamp(sheet.z,0.0,1.0)-0.5);
+  s.open = clamp(s.open*(1.0 + near*0.23*slope.y),0.0,1.0);
+}
+#endif
+
 // A few cool green crowns among trees turning gold and copper.
 // The same tree keeps its tint across the distance transition.
 vec3 fall_colour(vec3 tint, float seed) {
@@ -793,11 +848,14 @@ void main() {
 
 #ifdef LEAF
   if (kind == 1u) {
-    vec4 leaf = texture(materials, vec3(skin,17.0));
-    float size = float(textureSize(materials,0).x);
-    float lod = max(0.0, log2(length(fwidth(skin)) * size));
-    if (leaf.a < mix(0.43,0.224,smoothstep(0.9,5.0,lod))) discard;
-    vec3 canopy = leaf.rgb / max(0.181,leaf.a);
+    vec4 leaf = texture(materials,vec3(skin,17.0));
+    float level = branch_level();
+    #if !defined(SHADOW) && !defined(MIRROR)
+    vec3 width = twig_axis();
+    vec4 detail = texture(materials,vec3(skin,19.0));
+    #endif
+    if (leaf.a < bough_cut(level,true)) discard;
+    vec3 canopy = leaf.rgb / leaf.a;
     vec3 tint = mix(vec3(0.69,0.90,0.79),vec3(0.98,1.04,0.71),colour.a);
     float shade = (0.82+0.29*extra) * (0.71+0.38*smoothstep(0.0,0.9,skin.y));
     s.tint = canopy*canopy * tint * vec3(0.61,0.65,0.83) * shade;
@@ -810,18 +868,33 @@ void main() {
     s.rough = 0.81;
     s.stuff = 2.0;
     s.open = colour.r;
+    #if !defined(SHADOW) && !defined(MIRROR)
+    veins(s,detail,width,level);
+    #endif
   } else if (kind == 2u) {
     vec4 leaf = texture(materials,vec3(skin,16.0));
-    float level = max(0.0,log2(length(fwidth(skin))*float(textureSize(materials,0).x)));
-    if (leaf.a < mix(0.48,0.20,smoothstep(0.7,5.1,level))) discard;
-    vec3 canopy = leaf.rgb / max(0.29,leaf.a);
+    float level = branch_level();
+    #if !defined(SHADOW) && !defined(MIRROR)
+    vec3 width = twig_axis();
+    vec4 detail = texture(materials,vec3(skin,18.0));
+    #endif
+    if (leaf.a < bough_cut(level,false)) discard;
+    vec3 canopy = leaf.rgb / leaf.a;
     s.tint = canopy*canopy*mix(vec3(0.73,0.77,0.69),vec3(1.12,0.84,0.49),extra);
-    #ifndef CAPTURE
+    #if defined(MIRROR)
     s.tint = fall_colour(s.tint,colour.a);
+    #elif !defined(CAPTURE) && !defined(SHADOW)
+    // Each fork turns at a slightly different time. Settle back
+    // into the same tint used by the distant tree.
+    float season = colour.a + (extra-0.5)*0.18*(1.0-crown);
+    s.tint = fall_colour(s.tint,season);
     #endif
     s.open = colour.r;
     s.stuff = 2.0;
     s.rough = 0.76;
+    #if !defined(SHADOW) && !defined(MIRROR)
+    veins(s,detail,width,level);
+    #endif
   } else if (kind == 3u) {
     // Smooth banded bark. The green-grey lower stem is in deeper shade.
     vec2 st = vec2(skin.x, w.y*0.625);
