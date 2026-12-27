@@ -1215,6 +1215,10 @@
     "fmt": "6fbcfb089a4acfb1b3166b16de9082a7325d35a99f08775e38bd926b721508a7",
     "lint": "2e832cde5cbf10f1d7019df2dea5dd124751581e799bef20ab8b6165edce4a24"
   },
+  "tests/lang/batch_d/known_cases.sq": {
+    "fmt": "1884ac933a0bd6aea78efb0541102782fe71804fe0c068ec074e7c763b14a799",
+    "lint": "91b0302186837b27040bd96332b67e1b115da47959a38e4203cc411ee6ccc654"
+  },
   "tests/lang/batch_d/lambda_set_specialization.sq": {
     "fmt": "51c348659ca75b620f398dc053634d220ce38e00e4b4ba3bf51acc7796c0e253",
     "lint": "2af0f2c77fa9c138ab292db377caf478865b7c3bb63f10559619bb3e3a91fcaa"

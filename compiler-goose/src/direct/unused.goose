@@ -89,6 +89,8 @@ root struct Pass {
     narrowed: bool[>..<] = [],
     passed_on: bool[>..<] = [],
     unneeded: Unneeded[>..<] = [],
+    // The new numbers of the locals.
+    places: u32[>..<] = [],
     known: Known[>..<] = [],
     called: i64[>..<] = [],
     copies: Copy[>..<] = [],
@@ -344,7 +346,9 @@ fn findPure(module: const wasm::Module&, p: Pass&) {
     var waiting: i64[>..<] = [];
     for index in 0..module.functions.len {
         var known = Known {};
-        if module.functions[index].body.len != 0 && read(module, p, index) {
+        // To prepare a constant only matters to those who read it.
+        if module.functions[index].is_constant { known.is_pure = true; known.acts = false; }
+        else if module.functions[index].body.len != 0 && read(module, p, index) {
             known.acts = false;
             known.first_called = p.called.len;
             for step in p.steps {
@@ -354,7 +358,7 @@ fn findPure(module: const wasm::Module&, p: Pass&) {
             if known.acts { p.called.resize(known.first_called); }
             known.called = p.called.len - known.first_called;
         }
-        if !known.acts { waiting.push(index); }
+        if !known.acts && !known.is_pure { waiting.push(index); }
         p.known.push(known);
     }
     loop {
@@ -643,6 +647,37 @@ fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64) -> u32, u6
     return made, needed;
 }
 
+// Writes the types of the locals that are still in use, and finds their new numbers.
+fn placeLocals(p: Pass&) {
+    p.places.clear();
+    p.places.resize(p.kinds.len, 0);
+    for i in 0..p.steps.len {
+        let step = p.steps[i];
+        if p.removed[i] || p.dropped[i] { continue; }
+        if step.opcode == wasm::OP_local_get || step.opcode == wasm::OP_local_set || step.opcode == wasm::OP_local_tee { p.places[step.operand] = 1; }
+    }
+    var kept: u8[>..<] = [];
+    for i in 0..p.kinds.len {
+        if i >= p.params {
+            if p.places[i] == 0 { continue; }
+            kept.push(p.kinds[i]);
+        }
+        p.places[i] = (if i < p.params { i } else { p.params + kept.len - 1 }) as! u32;
+    }
+    var groups: u64 = 0;
+    for kind, i in kept { if i == 0 || kind != kept[i - 1] { groups += 1; } }
+    wasm::uleb(p.out, groups);
+    var run: i64 = 0;
+    for kind, i in kept {
+        run += 1;
+        if i + 1 == kept.len || kind != kept[i + 1] {
+            wasm::uleb(p.out, run as! u64);
+            wasm::byte(p.out, kind);
+            run = 0;
+        }
+    }
+}
+
 // Writes a body without what nobody reads to `p.out`. Returns false if it stays as it is.
 fn narrow(module: wasm::Module&, p: Pass&, index: i64, needed: u64) -> bool {
     if !read(module, p, index) { return false; }
@@ -670,8 +705,7 @@ fn narrow(module: wasm::Module&, p: Pass&, index: i64, needed: u64) -> bool {
         if rounds == round_limit { return false; }
     }
     p.out.clear();
-    // The types of the locals stay.
-    p.out.append(p.code[..if p.steps.len == 0 { 0 } else { p.steps[0].at }]);
+    placeLocals(p);
     var changed = needed != allOf(results);
     for i in 0..p.steps.len {
         if p.removed[i] { changed = true; continue; }
@@ -691,6 +725,8 @@ fn narrow(module: wasm::Module&, p: Pass&, index: i64, needed: u64) -> bool {
             }
         } else if p.dropped[i] {
             wasm::byte(p.out, wasm::OP_drop);
+        } else if step.opcode == wasm::OP_local_get || step.opcode == wasm::OP_local_set || step.opcode == wasm::OP_local_tee {
+            wasm::localOp(p.out, step.opcode, p.places[step.operand]);
         } else {
             p.out.append(p.code[step.at..step.end]);
         }

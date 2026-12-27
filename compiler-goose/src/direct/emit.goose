@@ -2238,6 +2238,7 @@ fn nameFunction(g: Generator&, function: u32, key: InstanceKey) {
     if key.kind == InstanceKind.named && ast::isNoInlineHint(m.binding(key.id).capability_parameters.inline_hint) {
         g.module.functions[function - g.module.imports.len].separate = true;
     }
+    if key.kind == InstanceKind.pool { g.module.functions[function - g.module.imports.len].is_constant = true; }
     let mark = name_scratch.len;
     name_scratch.append(kindName(key.kind));
     name_scratch.push('.');
