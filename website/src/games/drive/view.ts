@@ -4,6 +4,44 @@ export const FRAMES_PER_CAR = 9;
 export const POSE_STRIDE = FRAMES_PER_CAR * 24;
 
 export type V3 = [number, number, number];
+
+// The per-frame uniform block ends with six reflection origins, a
+// fitted plane and three rows of five rival poses for each face.
+const CAPTURED = 436;
+const PLANE = CAPTURED + 6 * 4;
+const AT_CAPTURE = PLANE + 4;
+const RECORD = 3 * 5 * 4;
+export const FRAME_FLOATS = AT_CAPTURE + 6 * RECORD;
+
+/** Retain the poses which are actually present in this face of the cube. */
+export function captureFace(frame: Float32Array, side: number, at: V3): void {
+  frame.set(at, CAPTURED + side * 4);
+  // Copy the other five entries of cars, heading and upright.
+  const row = AT_CAPTURE + side * RECORD;
+  frame.copyWithin(row, 176, 196);
+  frame.copyWithin(row + 20, 200, 220);
+  frame.copyWithin(row + 40, 248, 268);
+}
+
+/** Road normal and height from the four contact patches to the probe. */
+export function probePlane(
+  frame: Float32Array,
+  footprints: Float32Array,
+  poses: Float32Array,
+  at: V3,
+): void {
+  let height = 0;
+  for (let i = 0; i < 3; i++) {
+    // The footprint centres are relative to the midpoint of the axles.
+    const mean =
+      (footprints[4 + i]! + footprints[12 + i]! + footprints[20 + i]! + footprints[28 + i]!) * 0.25;
+    const axis = footprints[i]!;
+    frame[PLANE + i] = axis;
+    height += axis * (at[i]! - poses[9 + i]! - mean);
+  }
+  frame[PLANE + 3] = height;
+}
+
 export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const cross = (a: V3, b: V3): V3 => [
   a[1] * b[2] - a[2] * b[1],

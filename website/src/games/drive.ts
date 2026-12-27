@@ -27,6 +27,9 @@ import {
   workView,
   roadNormal,
   tyreFootprints,
+  probePlane,
+  captureFace,
+  FRAME_FLOATS,
   FOOTPRINT_WORDS,
   glassView,
   paneArea,
@@ -73,6 +76,7 @@ import beamFragment from "./drive/shaders/beam.frag?raw";
 import lampVertex from "./drive/shaders/lamp.vert?raw";
 import lampFragment from "./drive/shaders/lamp.frag?raw";
 import lattice from "./drive/shaders/lattice.glsl?raw";
+import probe from "./drive/shaders/probe.glsl?raw";
 import illumination from "./drive/shaders/light.frag?raw";
 import meter from "./drive/shaders/meter.frag?raw";
 import mist from "./drive/shaders/mist.frag?raw";
@@ -427,10 +431,10 @@ const surface = textile + visor + bodySurface;
 const carSurface = wetPane + arrival + wetPaint + splashes + headlamp + surface + registration;
 const fall = rainfall + fallVertex;
 const rebound = rainfall + arrival + reboundVertex;
-const light = lattice + illumination;
+const light = lattice + probe + illumination;
 const cabinFragment = lattice + aperture + wetPane + textile + cabinSurface;
 const cabinLight = lattice + aperture + bounce;
-const windowFragment = waterSurface + wetPane + windowSurface;
+const windowFragment = waterSurface + wetPane + probe + windowSurface;
 const viewFragment = waterSurface + cockpit + "\n" + show;
 const carVertex = steering + solid;
 
@@ -456,7 +460,7 @@ class Painter {
   #coverPatches = new Map<number, Float32Array>();
   #plants = new Float32Array(0);
   #block: WebGLBuffer;
-  #blockData = new Float32Array(436);
+  #blockData = new Float32Array(FRAME_FLOATS);
   #mounts = this.#blockData.subarray(412, 436);
   #models = new Float32Array();
   #best = new Float32Array(GHOST_DATA + FRAMES_PER_CAR * 12);
@@ -2032,7 +2036,7 @@ class Painter {
         void main() {
           vec3 d = normalize(face_turn * vec3(uv * 2.0 - 1.0, 1.0));
           vec3 sky = under_clouds(textureLod(heaven, d, 1.0).rgb, d);
-          light = vec4(stratus(sky, sky, d, 60000.0, clouds), 1.0);
+          light = vec4(stratus(sky, sky, d, 60000.0, clouds), 0.0);
         }`,
     );
     gl.useProgram(backdrop.program);
@@ -2102,6 +2106,7 @@ class Painter {
         0,
       );
       this.#reflection(at, right, top, back, 1, 1);
+      captureFace(this.#blockData, side, at);
       this.#mirrorDone++;
     }
     // Smaller copies are blurrier, which is what rough paint reflects.
@@ -2357,6 +2362,8 @@ class Painter {
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
+
+    probePlane(this.#blockData, this.#footprints, this.#models, car);
 
     // What the paint reflects, two sides of the cube a frame. All six after a cut.
     if (refresh) {

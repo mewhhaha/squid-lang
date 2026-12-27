@@ -31,6 +31,9 @@ layout(std140) uniform Frame {
   vec4 work_target;
   mat4 work_lens[2];
   vec4 mounts[6];  // axial reach of left, right lenses at front and rear
+  vec4 captured[6]; // world origin when each reflection face was drawn
+  vec4 probe_plane; // road normal, height of the probe above the road
+  vec4 capture_cars[90]; // per face, five rival centres, headings and up vectors
 };
 
 const float PI = 3.14159265;
