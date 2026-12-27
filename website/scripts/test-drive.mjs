@@ -27,6 +27,7 @@ import {
   SHOES,
   FLAPS,
   FOLDS,
+  SIGHT,
   PANEL_WORDS,
   CONDITION_WORDS,
   DRIVER_WORDS,
@@ -1565,6 +1566,15 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(yaw) < 0.545 && Math.abs(pitch) < 0.123 && Math.abs(roll) < 0.113);
   }
   assert.equal(condition[GAZE + 3], head[37]);
+  for (let k = SIGHT; k < CONDITION_WORDS; k += 4) {
+    const [side, high, closed, radius] = condition.subarray(k, k + 4);
+    if (k > SIGHT && radius === 0) {
+      assert.equal(Math.abs(side) + Math.abs(high) + Math.abs(closed), 0);
+      continue;
+    }
+    assert(Math.abs(side) < 0.361 && Math.abs(high) < 0.241);
+    assert(closed >= 0 && closed <= 1 && radius > 2.63 && radius < 3.18);
+  }
   for (let k = GRIPS; k < GAZE; k += 4) {
     const [left, right, openLeft, openRight] = condition.subarray(k, k + 4);
     assert(left > -0.56 && left < 1.12 && right > -1.12 && right < 0.56);
@@ -2180,6 +2190,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         assert.equal(cues[30], 1);
         for (let i = 1; i < 6; i++) {
           assert(bulbs[4 * i + 1] < -8000);
+          assert.equal(material[SIGHT + 4 * i + 3], 0);
           assert.deepEqual([...bulbs.subarray(72 + i * 4, 76 + i * 4)], [0, 1, 0, 0]);
         }
       }

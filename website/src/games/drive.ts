@@ -35,6 +35,7 @@ import {
   SHOES,
   FLAPS,
   FOLDS,
+  SIGHT,
   PANEL_WORDS,
   CONDITION_WORDS,
   DRIVER_WORDS,
@@ -87,6 +88,7 @@ import solid from "./drive/shaders/solid.vert?raw";
 import twigVertex from "./drive/shaders/twig.vert?raw";
 import twigFragment from "./drive/shaders/twig.frag?raw";
 import bodySurface from "./drive/shaders/surface.frag?raw";
+import visor from "./drive/shaders/visor.glsl?raw";
 import textile from "./drive/shaders/textile.glsl?raw";
 import taa from "./drive/shaders/taa.frag?raw";
 import windowSurface from "./drive/shaders/window.frag?raw";
@@ -390,7 +392,7 @@ type Draw = {
 type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number; height: number };
 
 const cabinVertex = steering + cabinMesh;
-const surface = textile + bodySurface;
+const surface = textile + visor + bodySurface;
 const cabinFragment = wetPane + textile + cabinSurface;
 const windowFragment = waterSurface + wetPane + windowSurface;
 const viewFragment = waterSurface + cockpit + "\n" + show;
@@ -1602,6 +1604,8 @@ class Painter {
           }
           gl.uniform4fv(program.at("grips"), this.#condition, GRIPS + 4 * car, 4);
           gl.uniform4fv(program.at("gaze"), this.#condition, GAZE + 4 * car, 4);
+          if (draw.mesh === 578)
+            gl.uniform4fv(program.at("sight"), this.#condition, SIGHT + 4 * car, 4);
           gl.uniform4fv(program.at("pedals"), this.#condition, PEDALS + 4 * car, 4);
           gl.uniform2fv(program.at("shoes"), this.#condition, SHOES + 2 * car, 2);
           gl.uniform4fv(program.at("flaps"), this.#condition, FLAPS + 4 * car, 4);
@@ -1901,7 +1905,7 @@ class Painter {
     if (cut) {
       this.#reduced.fill(0);
       this.#lastDrivers.fill(0);
-      this.#lastPanels.set(this.#condition.subarray(FOLDS));
+      this.#lastPanels.set(this.#condition.subarray(FOLDS, SIGHT));
     }
     const wide = head[11] ?? 0.8;
     const car = three(20);
@@ -2287,7 +2291,7 @@ class Painter {
     this.#drawLoose("flat", flat, gl.TRIANGLE_STRIP, true);
     gl.disable(gl.BLEND);
     rememberDrivers(this.#lastDrivers, this.#condition);
-    this.#lastPanels.set(this.#condition.subarray(FOLDS));
+    this.#lastPanels.set(this.#condition.subarray(FOLDS, SIGHT));
   }
 }
 
