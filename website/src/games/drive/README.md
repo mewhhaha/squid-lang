@@ -1213,8 +1213,12 @@ It blends refraction and internal reflection using the two Fresnel
 coefficients. The forward view supplies the colours of passing lamps.
 The car’s environment map approximates rays leaving the screen and
 reflections back into the cabin. The brighter lower rim includes a spread
-of skylight. Four extra samples around each wet point approximate focusing
-on the road. The lower-cost renderer uses the centre ray alone.
+of skylight. The view stays focused on the road, from 9 metres at rest
+to about 21 metres at 100 km/h. The lens projects a 3.3 mm pupil onto
+the tilted glass and samples it at the centre and on two rings. This
+softens the whole outline of a drop, including rays that just miss
+the water. The same coverage controls how much of the second dashboard
+reflection remains. The lower-cost renderer uses the centre ray alone.
 
 The [dashboard reflection](shaders/scuttle.vert) uses the fascia and
 recessed demister vents of the selected car. After the wet road has sampled
