@@ -389,10 +389,12 @@ vec2 gate(float g, bool columnShift) {
 }
 vec2 travel(vec3 gears, bool columnShift) {
   vec2 a = gate(gears.x,columnShift), b = gate(gears.y,columnShift);
-  // The hand arrives first (rack.operate). Each leg of the H gate
-  // eases at both ends. Use a linear clock across the whole throw.
-  float t = gears.y < gears.x ? (gears.z-0.107)/0.033 : (gears.z-0.134)/0.056;
+  // rack.operate advances only after the hand closes on the selector.
+  // An in-line shift crosses neutral in one stroke. For a lane
+  // change, round off the two corners as the grip passes neutral.
+  float t = gears.z;
+  if (a.x == b.x) return mix(a,b,smoothstep(0.0,1.0,t));
   float middle = columnShift ? 0.71 : 0.0;
-  float y = mix(a.y, middle, smoothstep(0.0,0.48,t));
-  return vec2(mix(a.x,b.x,smoothstep(0.25,0.75,t)),mix(y,b.y,smoothstep(0.52,1.0,t)));
+  float y = mix(a.y, middle, smoothstep(0.0,0.56,t));
+  return vec2(mix(a.x,b.x,smoothstep(0.22,0.78,t)),mix(y,b.y,smoothstep(0.44,1.0,t)));
 }

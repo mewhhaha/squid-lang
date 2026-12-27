@@ -1828,7 +1828,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   if (cues[13] === 0) assert.equal(cues[17], 0);
   if (cues[13] === 1 && cues[17] > 0.35 && Math.abs(cues[18]) > 0.25)
     cheering.add(Math.sign(cues[18]));
-  assert.equal(condition[25], cues[0]);
+  // The drivetrain can accept the next command as the hand completes
+  // a throw. The only possible lag is a grip on the moving selector.
+  if (condition[25] !== cues[0]) {
+    assert(condition[26] > 0 && condition[27] === 1 && condition[PEDALS] === 0);
+  }
   for (let k = 24; k < 48; k += 4) {
     for (let j = 0; j < 2; j++) assert(condition[k + j] >= 1 && condition[k + j] <= 5);
     for (let j = 2; j < 4; j++) assert(condition[k + j] >= 0 && condition[k + j] <= 1);
@@ -2368,7 +2372,7 @@ assert(tracks > 100);
 assert.equal(frame(0, 512).intercom, -1);
 assert.equal(frame().intercom, -1);
 assert.equal(frame(0, 512).intercom, 0);
-// The assisted clutch cuts power while the lever is in transit.
+// The assisted clutch cuts power immediately, while the hand is reaching.
 // The next tap takes control, stays in gear and survives a recovery.
 const manual = 1048576,
   raise = 524288,
@@ -2377,21 +2381,28 @@ assert.equal(frame().manual, false);
 const up = frame(0, raise);
 assert(up.manual && up.gear === 2 && up.previous === 1 && up.changing === 0);
 assert.equal(frame(0, raise).gear, 2);
-const change = Array.from({ length: 30 }, () => frame());
+const change = Array.from({ length: 41 }, () => frame());
 assert(change.every((tick) => tick.gear === 2));
-assert(change[6].reach > 0.99 && change[29].reach < 0.01);
-assert(change[6].clutch > 0.999 && change[29].clutch === 0);
+assert(change[6].reach > 0.3 && change[6].reach < 0.9 && change[6].changing === 0);
+assert(change[6].clutch > 0.999 && change[40].clutch === 0);
+const throws = change.filter(({ changing }) => changing > 0 && changing < 1);
+assert(throws.length >= 4 && throws.every(({ reach }) => reach === 1));
+assert(change[40].changing === 1 && change[40].reach === 0);
 // Pull the fly-off brake, then go directly from there to the
 // floor shifter. The cable and pedal must return independently.
-const pullBrake = Array.from({ length: 17 }, () => frame(16));
+const pullBrake = Array.from({ length: 22 }, () => frame(16));
 assert(pullBrake[0].lever > 0.99 && pullBrake[0].pull === 0);
-assert(pullBrake[16].pull > 0.99 && pullBrake[16].reach === 1);
+assert(pullBrake[21].pull > 0.99 && pullBrake[21].reach === 1);
 assert(pullBrake.every(({ foot }) => foot === 0));
 assert.equal(frame(0, lower).gear, 1);
-const transfer = Array.from({ length: 9 }, () => frame());
+const transfer = Array.from({ length: 20 }, () => frame());
 assert(transfer.every(({ reach }) => reach > 0.99));
-assert(transfer[0].lever > 0 && transfer[0].lever < 1);
-assert.equal(transfer[8].lever + transfer[8].pull, 0);
+assert(transfer[0].lever === 1 && transfer[0].pull > 0);
+const crossing = transfer.filter(({ lever }) => lever > 0 && lever < 1);
+assert(
+  crossing.length >= 10 && crossing.every(({ pull, changing }) => pull === 0 && changing === 0),
+);
+assert(transfer[19].lever === 0 && transfer[19].changing > 0.5);
 assert(frame(0, 128).manual);
 assert.equal(frame(0, manual).manual, false);
 assert.equal(frame(0, assists).assisted, false);

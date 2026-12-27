@@ -83,7 +83,7 @@ pub type Car is data = $Car {
   brake: F32,
   gear: U32, previous: U32,
   // Seconds disconnected, and elapsed time for the hand on the lever.
-  shift: F32, changing: F32, hand: rack.Linkage, feet: rack.Feet,
+  shift: F32, hand: rack.Linkage, feet: rack.Feet,
   revs: F32,
   spot: circuit.Spot,
   // How far it has gone since the start line, and how hard it last hit something.
@@ -118,7 +118,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
     a: nose, b: nose, c: tail, d: tail,
     steer: 0.0, rack_speed: 0.0, grip: rack.resting, gaze: forward, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0,
-    gear: 1, previous: 1, shift: 0.0, changing: 1.0, hand: rack.idle, feet: rack.waiting, revs: fleet.idle chassis,
+    gear: 1, previous: 1, shift: 0.0, hand: rack.seated 1, feet: rack.waiting, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
     soil_left: 0.02, soil_right: 0.02, rub: free, paint_left: fresh, paint_right: fresh, damage: dents.fresh,
     lane: left, nerve,
@@ -822,7 +822,6 @@ func coat (before: F32) -> (front: Wheel) -> (rear: Wheel) -> (metres: F32): F32
 // clutch. A downshift may be unsafe even at idle with a freewheeling
 // gearbox or a locked driven axle. Check the road speed as well.
 pub func gearbox (car: own Car) -> (hands: Hands) -> (seconds: F32): Car =>
-  car.changing := min 1.0 (self + seconds)
   car.shift := max 0.0 (self - seconds)
   if car.shift > 0.0 or hands.lock or hands.change == $Hold:
     return car
@@ -847,7 +846,6 @@ pub func gearbox (car: own Car) -> (hands: Hands) -> (seconds: F32): Car =>
       car.shift := 0.14
   if gear != car.gear:
     car.previous := gear
-    car.changing := 0.0
     car.throttle := 0.0
   return car
 
@@ -891,11 +889,10 @@ func motion_step (road: circuit.Circuit) -> (car: Car) -> (hands: Hands) -> (sec
   // Once the shift is known, trace the actual substeps. A rack can
   // slow down, reverse or hit the end stop inside a single frame.
   let outside = fleet.seat now.chassis.id
-  let selection = rack.selector now.previous now.gear now.changing
+  let dash_shift = now.chassis.id == fleet.trabant
   for angle in rim:
-    now.hand := rack.operate self selection (now.locked > 0.0) dt
-    let support = if now.hand.reach > 0.04 then outside else 0.0
-    now.grip := rack.turn self angle support dt
+    now.hand := rack.operate self now.gear (now.locked > 0.0) dash_shift dt
+    now.grip := rack.steering_hands self angle outside now.hand dt
   now.gone := self + travelled road before now.spot.along
   let metres = now.speed * seconds
   now.soil_left := coat car.soil_left now.a now.c metres

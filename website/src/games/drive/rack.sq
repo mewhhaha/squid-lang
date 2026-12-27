@@ -189,52 +189,95 @@ pub func turn (hands: Grip) -> (wheel: F32) -> (support: F32) -> (dt: F32): Grip
 // The hand nearest the tunnel can use either lever. Reach is the
 // trip from rim to lever, across is the transfer between the two,
 // and stroke is the rotation of the handbrake about its pivot.
-pub type Linkage is data = $Linkage { reach: F32, across: F32, stroke: F32, tap: F32 }
-pub const idle: Linkage = $Linkage { reach: 0.0, across: 0.0, stroke: 0.0, tap: 0.0 }
+// The gear command operates the transmission immediately. A visible
+// lever has to finish its journey even on consecutive shifts.
+pub type Linkage is data = $Linkage {
+  reach: F32, velocity: F32, across: F32, stroke: F32, tap: F32,
+  previous: U32, gear: U32, phase: F32, pause: F32,
+}
+pub func seated (gear: U32): Linkage =>
+  return $Linkage { reach: 0.0, velocity: 0.0, across: 0.0, stroke: 0.0, tap: 0.0, previous: gear, gear, phase: 1.0, pause: 0.0 }
 
-// Opening and closing the fingers cover little distance. The middle
-// part of the arc clears the wheel, then crosses the tunnel. Allocate
-// more of the stroke to that travel. The renderer eases each joint.
+// The open fingers at each end of the arc move a few centimetres.
+// Give the middle of the stroke, covering most of the trip, more time.
 pub func progress (phase: F32): F32 =>
   let x = 2.0*phase - 1.0
   let xx = x*x
   return clamp 0.0 1.0 (0.5 + x*(0.325+0.175*xx*xx) + 0.025*(1.0-xx))
 
-// A short shift down has only 140 ms of clutch travel. A shift up
-// has 190 ms. Match the grip to the start of the throw in travel().
-pub func selector (previous: U32) -> (gear: U32) -> (elapsed: F32): F32 =>
-  if elapsed >= 0.217:
-    return 0.0
-  return if previous > gear then 0.107 else 0.134
+// A column change passes the rim sooner and finishes further forward.
+pub func extension (r: Linkage) -> (column: Bool): F32 =>
+  let fraction = progress r.reach
+  let bump = r.reach * (1.0-r.reach)
+  return fraction + (if column then 0.58*bump*bump*(1.0-r.across) else 0.0)
 
-// A tap can be shorter than the trip from rim to lever. Play one
-// complete pull for that gesture. The tyre solver still receives the
-// actual button duration. A shift in progress has use of the hand.
-pub func operate (r: own Linkage) -> (shift_time: F32) -> (pull: Bool) -> (dt: F32): Linkage =>
-  let shift = shift_time > 0.0
-  if pull and r.tap <= 0.0 and r.stroke == 0.0:
-    r.tap := 0.263
-  let brake = not shift and (pull or r.tap > 0.0)
-  if shift:
-    if not pull:
-      r.tap := 0.0
-  else:
+// Complete one arc at a time. Travelling sideways and reaching out in
+// the same instant would fling the hand across the top of both levers.
+pub func operate (r: own Linkage) -> (gear: U32) -> (pull: Bool) -> (column: Bool) -> (dt: F32): Linkage =>
+  if dt <= 0.0: return r
+  let shifting = r.phase > 0.0 and r.phase < 1.0
+  if r.gear != gear and not shifting:
+    if r.phase == 1.0: r.previous := r.gear
+    r.gear := gear
+    r.phase := if r.previous == gear then 1.0 else 0.0
+  if pull and r.stroke == 0.0:
+    r.tap := 0.079
+  let brake = not shifting and (pull or r.tap > 0.0) and (r.phase >= 1.0 or r.across >= 0.5)
+  if not brake and r.stroke > 0.0:
+    r.stroke := max 0.0 (self - dt*16.5)
+    return r
+  let active = r.phase < 1.0 or brake
+  if not active and r.pause > 0.0:
+    r.pause := max 0.0 (self-dt)
+    return r
+  let to = if brake then 1.0 else 0.0
+  if r.reach == 0.0 and active:
+    r.across := to
+  // If the request changes as we approach the wheel, return via
+  // the rim. From the far end it is quicker to cross the tunnel.
+  let extend = active and (r.across == to or r.reach >= 0.40)
+  let goal = if extend then 1.0 else 0.0
+  if r.reach != goal:
+    let pace = if not extend then 4.1 else if r.across > 0.5 then 4.7 else if column then 4.8 else 5.12
+    let clear = smoothstep 0.04 0.10 r.reach * (1.0-smoothstep 0.17 0.35 r.reach)
+    r.velocity := arrive (goal-r.reach) r.velocity (pace*(1.0-0.18*clear)) 206.0 dt
+    r.reach := clamp 0.0 1.0 (self+r.velocity*dt)
+    if abs (goal-r.reach) < 0.00001:
+      r.reach := goal
+      r.velocity := 0.0
+    return r
+  if not active:
+    return r
+  if r.across != to:
+    let step = dt / 0.191
+    r.across := clamp 0.0 1.0 (self + (if brake then step else 0.0-step))
+    return r
+  if brake:
+    r.stroke := min 1.0 (self + dt*14.5)
     r.tap := max 0.0 (self - dt)
-  if shift or brake:
-    let to = if brake then 1.0 else 0.0
-    let step = dt / (if brake then 0.179 else shift_time)
-    r.across := if r.reach == 0.0 then to else self + clamp (0.0-step) step (to-self)
-    r.reach := min 1.0 (self+step)
-  else if r.stroke <= 0.0:
-    r.reach := max 0.0 (self-4.15*dt)
-  if brake and r.across*r.reach >= 0.985:
-    r.stroke := min 1.0 (self+dt*14.5)
   else:
-    r.stroke := max 0.0 (self-dt*18.5)
+    r.phase := min 1.0 (self + dt/(if column then 0.12 else 0.087))
+    r.pause := 0.019
   return r
+// A hand leaving the rim retains a little of its angular velocity,
+// then stops following the wheel. Otherwise opposite lock accelerates
+// the arm across the tunnel while it is reaching for the handbrake.
+func released (a: Hand) -> (b: Hand) -> (r: Linkage) -> (dt: F32): Hand =>
+  let turn = if r.velocity > 0.0 then 0.0 else 4.1
+  let free = smoothstep 0.0 0.11 r.reach * (1.0-smoothstep 0.5 0.77 r.reach)
+  let limit = lerp rate turn free
+  let step = acceleration * dt
+  let v = clamp (a.velocity-step) (a.velocity+step) (clamp (0.0-limit) limit b.velocity)
+  return $Hand { angle: a.angle + dt*v, velocity: v, open: b.open }
 
-// The left shoe follows clutch pressure. The right shoe lifts before
-// crossing to the brake. The animation never delays an input to the tyres.
+pub func steering_hands (before: Grip) -> (wheel: F32) -> (outside: F32) -> (r: Linkage) -> (dt: F32): Grip =>
+  let hold = turn before wheel (if r.reach > 0.04 then outside else 0.0) dt
+  if r.reach > 0.0 and r.reach < 0.77:
+    if outside > 0.0:
+      hold.left := released before.left self r dt
+    else:
+      hold.right := released before.right self r dt
+  return hold
 pub type Feet is data = $Feet { clutch: F32, gas: F32, brake: F32, across: F32 }
 pub const waiting: Feet = $Feet { clutch: 1.0, gas: 0.0, brake: 0.0, across: 0.0 }
 

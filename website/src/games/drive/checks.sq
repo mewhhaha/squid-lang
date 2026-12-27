@@ -1767,28 +1767,66 @@ func check_grips (): Unit ! { test.Test } =>
     stroke := at
   use test.holds "clear wheel early" (rack.progress 0.25 > 0.3)
   use test.holds "time to cross" (rack.progress 0.75 - rack.progress 0.25 < 0.4)
-  for from in #[1u32, 3u32]:
-    let meet = rack.selector from 2 0.0
-    use test.eq "time to grip" (if from == 1 then 0.134 else 0.107) meet
-    let changing = rack.idle
-    for i in 0u32..120u32:
-      let t = U32.to_f32 i * dt
-      changing := rack.operate self (rack.selector from 2 t) false dt
-      if t >= meet and t <= 0.19:
-        use test.eq "hand follows the throw" 1.0 changing.reach
-      use test.eq "no brake during change" 0.0 changing.stroke
-    use test.eq "return after selecting" 0.0 changing.reach
-  let hand = rack.idle
-  let peak = 0.0
-  for i in 0u32..151u32:
-    let before = hand.stroke
-    hand := rack.operate self 0.0 (i<5) dt
-    if hand.stroke > before:
-      use test.holds "grip before pull" (hand.reach >= 0.985 and hand.across >= 0.985)
-    peak := max peak hand.stroke
-  use test.near "tap pulls lever" 0.0001 1.0 peak
-  use test.near "let go before returning" 0.0001 0.0 hand.stroke
-  use test.near "find the rim" 0.0001 0.0 hand.reach
+  for column in #[false,true]:
+    let amount = 0.0
+    for i in 1u32..241u32:
+      let link = rack.seated 2
+      link.reach := U32.to_f32 i / 240.0
+      let x = rack.extension link column
+      use test.holds "hand advances without reversing" (x > amount and x <= 1.0)
+      amount := x
+    for from in #[1u32,3u32]:
+      let changing = rack.seated from
+      let count = 0u32
+      for _ in 0u32..170u32:
+        let last = changing
+        changing := rack.operate self 2 false column dt
+        if changing.phase > 0.0 and changing.phase < 1.0:
+          use test.eq "hand follows the throw" 1.0 changing.reach
+          use test.eq "correct gate" from changing.previous
+          count := self + 1
+        use test.holds "hand does not snap across the cabin" (abs (last.reach-changing.reach) <= 5.13*dt)
+        use test.eq "no brake during change" 0.0 changing.stroke
+      use test.holds "distinct reach and throw" (count >= (if column then 27u32 else 19u32))
+      use test.eq "second selected" 2u32 changing.gear
+      use test.eq "lever engaged" 1.0 changing.phase
+      use test.eq "return after selecting" 0.0 changing.reach
+    // A very short pull, then a downshift before returning to the
+    // rim. Repeat through opposite lock, with both seating positions.
+    for sign in #[-1.0,1.0]:
+      let hand = rack.seated 2
+      let grip = rack.resting
+      let peak = 0.0
+      let moved = 0u32
+      for i in 0u32..285u32:
+        let before = hand
+        let last = grip
+        let to = if i < 80 then 2u32 else 1u32
+        hand := rack.operate self to (i < 5) column dt
+        let angle = 3.8 * sin (U32.to_f32 i * dt * 2.7)
+        grip := rack.steering_hands last angle sign hand dt
+        if hand.stroke > before.stroke:
+          use test.holds "grip before pull" (hand.reach == 1.0 and hand.across == 1.0)
+        if hand.across < before.across:
+          moved := self + 1
+          use test.holds "one arc at a time" (hand.reach == 1.0 and before.reach == 1.0 and hand.stroke == 0.0)
+        if hand.phase > 0.0 and hand.phase < 1.0:
+          use test.holds "finish transfer before throw" (hand.across == 0.0 and hand.reach == 1.0)
+        use test.holds "no wrist jumps" (abs (grip.left.velocity-last.left.velocity) < 0.801 and abs (grip.right.velocity-last.right.velocity) < 0.801)
+        peak := max peak hand.stroke
+      use test.holds "tap pulls lever" (peak == 1.0 and moved >= 44)
+      use test.eq "let go before returning" 0.0 hand.stroke
+      use test.eq "find the rim" 0.0 hand.reach
+      use test.eq "downshift complete" 1u32 hand.gear
+    let shift = rack.seated 1
+    let through = false
+    for i in 0u32..288u32:
+      shift := rack.operate self (if i < 65 then 2 else 3) false column dt
+      if shift.gear == 2 and shift.phase >= 0.95:
+        through := true
+      if shift.gear == 3:
+        use test.holds "complete the first throw first" (through and shift.previous == 2)
+    use test.holds "back at the wheel in third" (shift.gear == 3 and shift.reach == 0.0)
   use test.near "grip restored" 0.001 0.0 pose.right.open
   let feet = rack.waiting
   for i in 0u32..256u32:
