@@ -174,6 +174,8 @@ fn writeInner(module: const wasm::Module&, p: const unused::Pass&, q: const unus
     wasm::byte(j.code, wasm::OP_block);
     wasm::byte(j.code, 0x40);
     for step, at in q.steps {
+        // Nothing comes to the end if all ways before it leave.
+        if !step.leaves && at + 1 == q.steps.len { break; }
         if !step.leaves { writeStep(q, j, step); continue; }
         writeResults(j);
         if at + 1 == q.steps.len { break; }
