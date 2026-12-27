@@ -1372,6 +1372,15 @@ fn create(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, Error {
     recordMutable(g, f, handle);
     return handle, Error.none;
 }
+// A fresh owner of `ty` (a container) without elements. It gets its storage when it grows.
+fn createEmpty(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
+    noteAllocation(f);
+    callf(g, g.runtime_().create_empty);
+    let handle, error = pop(g, f, ty, id);
+    if error != Error.none { return handle, error; }
+    recordMutable(g, f, handle);
+    return handle, Error.none;
+}
 // The address of element 0 of an owner handle.
 fn baseOf(g: Generator&, f: Fn&, handle: Val) -> u32 {
     let htag = tagOf(g, handle.ty);
@@ -3968,9 +3977,9 @@ recursive fn arrayFromValues(g: Generator&, f: Fn&, ty: Ty, values: Vals, id: u3
     if tagOf(g, ty) == wasmty::Tag.seq {
         return emitSeqFromValues(g, f, ty, values, id);
     }
+    if values.len == 0 { return createEmpty(g, f, ty, id); }
     let count = constLocal(g, f, values.len);
     recordConstU32(f, count, values.len);
-    if values.len == 0 { return create(g, f, ty, count, id); }
     let handle, base, error = createUninit(g, f, ty, count, id);
     if error != Error.none { return handle, error; }
     let element, error = elementOf(g, f, ty, id);

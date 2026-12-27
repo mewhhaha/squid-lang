@@ -25276,7 +25276,7 @@ recursive fn tryEmptySparkLoop(g: Generator&, f: Fn&, m: const Module&, seed: co
         if !present { return neverVal(), true, g.fail(m, loop_id, "missing map result"); }
         lget(g, w(g, out, 0)); op(g, OP_i32_eqz);
         let branch = open(g, f, OP_if_);
-        let allocated, aerr = create(g, f, ty, constLocal(g, f, 0), site);
+        let allocated, aerr = createEmpty(g, f, ty, site);
         if aerr != Error.none { return neverVal(), true, aerr; }
         let cerr = copy(g, f, allocated, out, site);
         close(g, f);
