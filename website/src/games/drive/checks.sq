@@ -2348,3 +2348,47 @@ func check_alignment (): Unit ! { test.Test } =>
   return ()
 
 io test_alignment (): test.Report => test.run check_alignment
+
+func check_scrub (): Unit ! { test.Test } =>
+  let dt = 1.0/240.0
+  let speed = 0.0
+  let angle = 0.0
+  let pose = rack.resting
+  let unsupported = 0.0
+  let rolled = 0.0
+  for i in 0u32..720u32:
+    let aim = if i < 360 then 0.52 else 0.0
+    let (a,v) = rack.push angle speed aim 0.0 dt
+    let (opposite,w) = rack.push (0.0-angle) (0.0-speed) (0.0-aim) 0.0 dt
+    use test.holds "mirrored steering" (abs (opposite+a) < 0.00001 and abs (v+w) < 0.00001)
+    use test.holds "stationary steering rate and inertia" (abs v * rack.ratio <= 3.451 and abs (v-speed) * rack.ratio <= 48.01*dt)
+    let before = @copy pose
+    pose := rack.turn self a 0.0 dt
+    let left = abs (pose.left.angle - before.left.angle - v*rack.ratio*dt)
+    let right = abs (pose.right.angle - before.right.angle - v*rack.ratio*dt)
+    unsupported := self + min left right
+    rolled := self + abs (pose.wheel-before.wheel)
+    if i == 119:
+      use test.holds "still feeding on the grid" (a > 0.14 and a < 0.20)
+    if i == 359:
+      use test.near "full lock" 0.0001 0.52 a
+    speed := v
+    angle := a
+  use test.holds "a hand follows the rim" (unsupported < rolled * 0.04)
+  use test.near "returned to centre" 0.00001 0.0 angle
+  use test.near "stopped" 0.00001 0.0 speed
+  for ground in #[0.0,0.5,2.4,3.8,5.9,6.0,25.0]:
+    for i in 0u32..240u32:
+      let aim = if i < 65 then 0.52 else if i < 118 then -0.56 else if i < 182 then 0.56 else 0.0
+      let (a,v) = rack.push angle speed aim ground dt
+      let maximum = 3.2*dt
+      use test.holds "mechanical stops" (abs a <= 0.56 and abs (a-angle) <= maximum+0.00001)
+      if ground >= 6.0:
+        use test.near "unchanged catches at drift speed" 0.00001 (angle + clamp (0.0-maximum) maximum (aim-angle)) a
+      speed := v
+      angle := a
+    speed := 0.0
+    angle := 0.0
+  return ()
+
+io test_scrub (): test.Report => test.run check_scrub

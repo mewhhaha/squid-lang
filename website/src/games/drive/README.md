@@ -309,7 +309,15 @@ Keyboard and touch steering build up over a short press. Holding a turn
 adds up to 1.6° of wheel angle through fast bends. Both recentre on release
 and use a smaller maximum steering angle at speed. The stick
 accepts a continuous position. Neither control reads the racing line.
-The rally rack has a 9.4 to 1 ratio. [rack.sq](rack.sq) moves the hands
+The rally rack has a 9.4 to 1 ratio. With the tyres scrubbing in
+place, the driver accelerates the rim at up to 48 rad/s², feeds it at
+3.45 rad/s and slows it down to stop on the intended angle. This gives
+roughly 1.48 seconds from centre to full lock on the grid. The rate
+increases as the tyres start rolling. Above 6 m/s the driver can let
+the wheel run back quickly through the gloves when catching a slide.
+The rates are tuning choices for the rally controls.
+
+[rack.sq](rack.sq) moves the hands
 independently. During a long turn, one hand guides the leather while the
 other grips it. Both settle when the driver holds the wheel steady.
 The palms roll about the rim as the elbows rise, feeding a fresh grip

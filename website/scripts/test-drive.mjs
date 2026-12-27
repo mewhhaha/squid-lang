@@ -2051,7 +2051,17 @@ for (let id = 0; id < 6; id++) {
   for (const key of [1, 2]) {
     const sign = key === 1 ? 1 : -1;
     let locked;
-    for (let t = 0; t < 11; t++) locked = frame(key, 0, false, 0, 0, 0.05);
+    if (key === 2) {
+      frame(0, 1024);
+      frame(0, 64);
+    }
+    const startOfTurn = instructions.length;
+    for (let t = 0; t < 32; t++) {
+      locked = frame(key, 0, false, 0, 0, 0.05);
+      if (t === 9) assert(locked.turn * sign > 0.14 && locked.turn * sign < 0.2);
+    }
+    // At 1.6 s only the first countdown call has played.
+    assert.deepEqual(instructions.slice(startOfTurn), [13]);
     assert(locked.turn * sign > 0.519 && locked.speed < 0.1);
     const m = locked.models;
     const lock = (side) => {
@@ -2068,6 +2078,7 @@ assert.equal(frame(0, 1024).panel, 0);
 assert.equal(frame(0, 2).choice, 0);
 assert.equal(frame(0, 1).choice, 5);
 for (let id = 5; id >= 0; id--) assert.equal(frame(0, 4096 << id).choice, id);
+const countIn = instructions.length;
 assert.equal(frame(0, 64).cockpit, 1);
 const lights = new Set();
 for (let i = 0; i < 240; i++) {
@@ -2090,7 +2101,7 @@ assert(rolling > 10 && rolling < 22, `unexpected grid launch at ${rolling} m/s`)
 assert(stereo && rumble > 0 && shifted);
 assert.deepEqual(cheering, new Set([-1, 1]));
 // Three, two, one, go, left six. No duplicate calls across the countdown.
-assert.deepEqual(instructions, [13, 14, 15, 16, 6]);
+assert.deepEqual(instructions.slice(countIn), [13, 14, 15, 16, 6]);
 assert(parked && extended && runningWater);
 for (let i = 0; i < 12; i++) frame(1);
 const { models } = frame(1);
@@ -2134,12 +2145,14 @@ for (const kind of [2, 3, 4, 5, 6]) {
 // With the car at rest a key should build up to full lock, then
 // return to centre without overshooting or needing an opposite tap.
 const tapped = frame(1).turn;
-const held = Array.from({ length: 16 }, () => frame(1).turn);
+const held = Array.from({ length: 96 }, () => frame(1).turn);
 assert(tapped > 0 && tapped < 0.1);
-assert(held[15] > 0.46 && held[15] <= 0.52);
+assert(held[15] > 0.07 && held[15] < 0.13);
+assert(held[95] > 0.519 && held[95] <= 0.52);
 assert(held.every((v, i) => i === 0 || v >= held[i - 1]));
-const released = Array.from({ length: 25 }, () => frame().turn);
-assert(Math.abs(released[24]) < 0.003);
+const released = Array.from({ length: 96 }, () => frame().turn);
+assert(released[24] > 0.34 && released[24] < 0.44);
+assert(Math.abs(released[95]) < 0.003);
 assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
 assert(longestArc > 0.15);
 assert(widestSplash > 10);
