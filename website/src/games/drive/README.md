@@ -606,6 +606,15 @@ the distance field also supplies the rise of each numeral in millimetres.
 At race distance, the normal flattens out and the ink keeps its
 filtered coverage.
 
+The door placard and helmet carry the same pair of racing numerals.
+The original Apex Rally ridge, lettering and digits have closed outlines
+in [pictures.sq](pictures.sq). They share the blue and alpha channels of
+the lettering atlas. A scanline counts crossings through each outline,
+including the counters in 6 and 8. The resulting signed distance and ink
+coverage let [surface.frag](shaders/surface.frag) filter along the door
+when the car passes at a shallow angle. Each placard follows the slope
+of that car's trim and picks up water, dirt and scrape marks.
+
 [crew.sq](crew.sq) builds the seated driver and steering assembly.
 [bucket.sq](bucket.sq) shapes the two reclined seats. Each shoulder strap
 runs from the central release over the driver's suit, through a radiused

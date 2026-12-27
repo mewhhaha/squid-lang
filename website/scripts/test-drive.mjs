@@ -1023,6 +1023,33 @@ for (let batch = 0; batch < 64; batch++) {
           if (die < 25 && die !== 3 && die !== 7) assert(press > 12000);
           if (die === 31) assert.equal(press, 0);
         }
+        // The blue and alpha channels contain ten race numerals,
+        // the APEX RALLY title and the ridge. Each must have room
+        // to filter along a slanted door without picking up a neighbour.
+        for (let tile = 0; tile < 12; tile++) {
+          const left = tile === 11 ? 480 : (tile % 8) * 96;
+          const across = tile < 10 ? 96 : 288;
+          const top = tile < 8 ? 0 : 144;
+          let printed = 0,
+            rim = 0;
+          for (let y = 0; y < 144; y++) {
+            for (let x = 0; x < across; x++) {
+              const pixel = words[i + 5 + (top + y) * width + left + x];
+              const d = (pixel >>> 16) & 255,
+                ink = pixel >>> 24;
+              if (x < 3 || y < 3 || x >= across - 3 || y >= 141) assert.equal(ink, 0);
+              if (d < 111) assert.equal(ink, 0);
+              if (d > 144) assert.equal(ink, 255);
+              if (ink === 255) printed++;
+              if (ink && ink < 255) rim++;
+              if (tile === 9) {
+                const six = words[i + 5 + (143 - y) * width + 6 * 96 + 95 - x];
+                assert.equal(pixel >>> 16, six >>> 16);
+              }
+            }
+          }
+          assert(printed > 4000 && rim > 60);
+        }
       }
       if (words[i] === 21) {
         const park = new Float32Array(words.buffer, words.byteOffset + 4 * (i + 2), words[i + 1]);

@@ -251,15 +251,92 @@ float transfer(float cell, vec2 st, vec2 dx, vec2 dy) {
   return imprint(cell,st,dx,dy).x;
 }
 
-float digit_ink(vec2 p, float n) {
-  vec2 q = vec2(p.x,1.0-p.y);
-  float ink = transfer(16.0+n, q, dFdx(q), dFdy(q));
-  return max(abs(q.x-0.5),abs(q.y-0.5))>0.5 ? 0.0 : ink;
+// The other two channels of the lettering sheet carry the rally
+// printing. All four edges of each tile are multiples of 16 texels.
+// Take gradients before choosing a glyph, especially at the join
+// between the two figures when the car passes the camera side-on.
+float press_ink(vec2 origin, vec2 extent, vec2 p, vec2 dx, vec2 dy) {
+  // Outside a printed tile there is no ink. A constant clamped
+  // coordinate over a whole fragment quad can be undefined in
+  // some anisotropic samplers. Integrate the long axis explicitly.
+  vec2 edge = min(p,extent-p);
+  if (min(edge.x,edge.y)<=0.0) return 0.0;
+  const vec2 paper = vec2(768,288);
+  vec2 u = dot(dx,dx)>dot(dy,dy) ? dx : dy;
+  float span = max(0.001,length(u));
+  float minor = abs(dx.x*dy.y-dy.x*dx.y)/span;
+  float width = max(minor,span*0.34);
+  float level = clamp(log2(max(1.0,width*0.52)),0.0,4.0);
+  float pad = exp2(ceil(level))*0.5;
+  float amount = smoothstep(1.4,2.1,span/max(1.0,minor));
+  vec2 ink = vec2(0);
+  int taps = amount > 0.0 ? 3 : 1;
+  for (int i=0; i<taps; ++i) {
+    vec2 sample_at = p + (float(i)-1.0)*u*(0.33333*amount);
+    vec2 uv = (origin+clamp(sample_at,vec2(pad),extent-pad))/paper;
+    ink += textureLod(letters,uv,level).ba;
+  }
+  ink /= float(taps);
+  float aa = clamp(width*0.069,0.008,0.19);
+  float cut = smoothstep(0.5-aa,0.5+aa,ink.x);
+  return mix(cut,ink.y,smoothstep(0.8,2.4,width));
 }
 
 float race_number(vec2 p) {
-  float tens = floor(badge.w / 10.0);
-  return min(1.0, digit_ink(p, tens) + digit_ink(p - vec2(1.0, 0.0), badge.w - tens * 10.0));
+  vec2 dx = dFdx(p), dy = dFdy(p);
+  float tens = floor(badge.w*0.1);
+  bool second = p.x >= 96.0;
+  float n = second ? badge.w-10.0*tens : tens;
+  vec2 origin = vec2(mod(n,8.0)*96.0,floor(n*0.125)*144.0);
+  return press_ink(origin,vec2(96,144),p-vec2(second ? 96.0 : 0.0,0.0),dx,dy);
+}
+
+vec3 event_mark(vec2 p, vec3 night, vec3 white) {
+  // The cut ridgeline and the title occupy two equal rectangles.
+  vec2 origin = p.y < 70.0 ? vec2(480,144) : vec2(192,144);
+  vec2 scale = vec2(288.0/116.0,144.0/58.0);
+  vec2 q = vec2(p.x-9.0,p.y-(p.y<70.0 ? 11.0 : 73.0));
+  float mark = press_ink(origin,vec2(288,144),q*scale,dFdx(p)*scale,dFdy(p)*scale);
+  vec2 disc = p-vec2(50,34);
+  float see = inside(disc,vec2(0),vec2(23.0),23.0);
+  float rays = max(line(disc.y,2.0,1.0),line(disc.y,9.0,1.5));
+  vec3 sun = mix(vec3(1.0,0.53,0.043),vec3(0.95,0.037,0.003),smoothstep(-22.0,16.0,disc.y));
+  vec3 sky = mix(night,sun,see*(1.0-rays));
+  return mix(sky,white,mark);
+}
+
+// The vinyl follows the door pressing. Keep it clear of the actual
+// rubber strip and the window beading on each of the six shells.
+void competition_panel(inout Skin s, vec3 q, float flank) {
+  bool panda = badge.w == 86.0;
+  bool trabi = badge.w == 6.0;
+  bool golf = badge.w == 9.0;
+  bool french = badge.w == 21.0;
+  float centre = panda ? 0.674 : trabi ? 0.558 : golf ? 0.650 : french ? 0.632 : 0.642;
+  float slope = panda ? -0.011 : trabi ? 0.0 : golf ? 0.014 : french ? -0.012 : -0.006;
+  float high = panda ? 0.194 : trabi ? 0.238 : 0.228;
+  float along = (trabi ? 0.054 : 0.107) - q.z;
+  vec2 t = vec2(along*sign(q.x),centre+slope*q.z-q.y)/high;
+  if (abs(t.x)>1.36 || abs(t.y)>0.68 || flank<0.7) return;
+  vec2 p = t*144.0;
+  float edge = box(p,vec2(0),vec2(172,72),4.3);
+  float px = max(fwidth(edge),0.04);
+  vec3 night = vec3(0.009,0.014,0.022);
+  vec3 white = vec3(0.835,0.818,0.756);
+  p += vec2(172,72);
+  p.x += 0.135*(p.y-72.0);
+  vec2 number = (p-vec2(239.5,72.0))*vec2(1.035,1.076)+vec2(96,72);
+  float ink = race_number(number);
+  vec3 crest = event_mark(p,night,white);
+  float across = max(fwidth(p.x),0.1);
+  vec3 paper = mix(white,vec3(0.006,0.007,0.009),ink);
+  paper = mix(paper,vec3(0.87,0.055,0.009),filled(p.x-137.0,across));
+  paper = mix(paper,vec3(1.0,0.47,0.032),filled(p.x-131.0,across));
+  paper = mix(paper,crest,filled(p.x-128.0,across));
+  float inside_edge = filled(edge+2.35,px);
+  float mask = filled(edge,px);
+  s.tint = mix(s.tint,mix(night,paper,inside_edge),mask);
+  s.rough = mix(s.rough,0.251-0.048*ink,mask);
 }
 
 // Keep distinct front and rear hits apart. Where two marks overlap,
@@ -338,7 +415,7 @@ void shut_line(inout Skin s, vec2 edge) {
   s.rough = mix(s.rough,0.68,gap);
 }
 
-// Enamel, mouldings, panel joints and a simple period door number.
+// Enamel, mouldings, panel joints and printed vinyl.
 void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool panda = badge.w == 86.0;
   bool trabi = badge.w == 6.0;
@@ -348,7 +425,6 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   bool escort = badge.w == 18.0;
   float flank = abs(m.x);
   float side = abs(q.x);
-  float along = q.z * sign(q.x);
   s.stuff = 3.0;
   s.rough = 0.158;
   // The ivory Trabant roof carries its own enamel colour.
@@ -520,16 +596,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float lip = line(q.y, belt, 0.007) * smoothstep(0.40,0.70,flank);
       s.tint = mix(s.tint,vec3(0.41,0.015,0.012),lip);
     }
-    if (flank > 0.36) {
-      // Keep the whole competition number above the door moulding.
-      vec2 plate = vec2(0.14*sign(q.x)-along, q.y-(trabi ? 0.547 : 0.650));
-      vec2 blank = vec2(0.116,0.091);
-      float disc = inside(plate,vec2(0),blank,0.010);
-      float keyline = inside(plate,vec2(0),blank-0.006,0.006);
-      float ink = race_number((plate-vec2(0.12*plate.y,0.0)+vec2(0.101,0.084))/vec2(0.101,0.168));
-      vec3 paper = mix(vec3(0.054),vec3(0.81,0.79,0.70),keyline);
-      s.tint = mix(s.tint,mix(paper,vec3(0.009),ink),disc);
-    }
+    competition_panel(s,q,flank);
     shut_line(s,edge);
   }
 #if defined(CAR) && !defined(OUTSIDE)
@@ -1301,8 +1368,9 @@ void main() {
     s.tint = mix(s.tint,ivory,line(crest,-0.0068,0.0014));
     s.tint = mix(s.tint,navy,max(line(crest,0.028,0.002),line(jaw,0.020,0.0018)));
     float zone = skin.x-0.5;
-    vec2 num = vec2((zone-sign(zone)*0.341)*29.0,h*22.0+0.416);
-    s.tint = mix(s.tint,navy,race_number(num+vec2(1.0,0.0)));
+    vec2 num = vec2((zone-sign(zone)*0.341)*38.0,0.084-h*25.0);
+    num.x += num.y*0.13;
+    s.tint = mix(s.tint,navy,race_number((num+vec2(1.0,0.5))*vec2(96.0,144.0)));
     float rim = min(abs(h-(0.025+0.042*wave)),0.26-turn);
     s.open = 0.94 - 0.18*(1.0-smoothstep(0.0,0.018,rim))*(1.0-step(0.25,turn));
     s.rough = 0.197;
