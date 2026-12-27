@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { reduceBody } from "../src/games/drive/distance.ts";
 import { elements, lensBounds } from "../src/games/drive/elements.ts";
+import { catchment, LENGTH, WIDTH } from "../src/games/drive/projection.ts";
+import { apertures, SIDE_WIDTH, SIDE_HEIGHT } from "../src/games/drive/aperture.ts";
 import { thumbAxis } from "../src/games/drive/thumb.ts";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
@@ -14,6 +16,7 @@ import {
   reflectedView,
   roadNormal,
   cross as cross3,
+  dot as dot3,
   tyreFootprints,
   FOOTPRINT_WORDS,
   glassView,
@@ -574,6 +577,27 @@ function checkHarness(points, indices) {
 // Trace every glass vertex through the projection at different angles.
 // Even the most deflected ray (3% of image height) must land inside
 // the region copied before the forward pass.
+function checkRainContacts(car, points, indices) {
+  const field = catchment(
+    new Uint32Array(points.buffer, points.byteOffset, points.length),
+    indices,
+  );
+  const at = (x, z) =>
+    field[Math.floor(LENGTH / 2 + z * 50) * WIDTH + Math.floor(WIDTH / 2 + x * 50)];
+  const roof = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44][car];
+  const bonnet = [0.75, 0.81, 0.79, 0.81, 0.75, 0.81][car];
+  assert.equal(field.length, WIDTH * LENGTH);
+  for (const x of [-0.2, 0, 0.2]) {
+    assert(Math.abs(at(x, -0.28) - roof) < 0.02, "rain misses roof " + car);
+    assert(Math.abs(at(x, 1.5) - bonnet) < 0.035, "rain misses bonnet " + car);
+    assert.equal(at(x, 0.49), 0, "sheet of glass mistaken for paint " + car);
+  }
+  for (const z of [-1.4, -0.6, 0.4, 1.4]) {
+    assert.equal(at(-0.96, z) + at(0.96, z), 0, "water beyond shell " + car);
+  }
+  assert(field.every((y) => y === 0 || (y >= 0.52 && y <= roof + 0.002)));
+}
+
 function checkWetArea(car, points) {
   const box = bounds(new Uint32Array(points.buffer, points.byteOffset, points.length), 0);
   const models = new Float32Array(6 * POSE_STRIDE);
@@ -600,11 +624,60 @@ function checkWetArea(car, points) {
   }
 }
 
+// The glass samples must preserve both area and the centre of illumination.
+// Compare to exact triangle integrals and to the side elevation seen by rays.
+function checkApertures(car, points, indices, raw) {
+  const { samples, screens, side, rake } = apertures(raw, indices);
+  assert([...samples, ...screens, ...rake].every(Number.isFinite));
+  const measured = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
+  const source = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
+  let sideArea = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = indices.subarray(i, i + 3);
+    const delta = (j) => [0, 1, 2].map((d) => points[8 * j + d] - points[8 * a + d]);
+    const n = cross3(delta(b), delta(c));
+    const area = Math.hypot(...n) * 0.5;
+    const k = a < 4 ? 0 : a < 8 ? 1 : points[a * 8] < 0 ? 2 : 3;
+    if (k === 3) sideArea += 0.5 * Math.abs(n[0]);
+    for (let d = 0; d < 3; d++)
+      source[k][d] += (area * (points[8 * a + d] + points[8 * b + d] + points[8 * c + d])) / 3;
+    source[k][3] += area;
+  }
+  for (let i = 0; i < 68; i++) {
+    const k = i < 18 ? 0 : i < 36 ? 1 : i < 52 ? 2 : 3;
+    const area = samples[4 * i + 3];
+    assert(area >= 0);
+    for (let d = 0; d < 3; d++) measured[k][d] += samples[4 * i + d] * area;
+    measured[k][3] += area;
+  }
+  for (let k = 0; k < 4; k++) {
+    assert(source[k][3] > 0.46);
+    for (let d = 0; d < 4; d++) assert(Math.abs(measured[k][d] - source[k][d]) < 1e-6);
+  }
+  assert(Math.abs(measured[2][3] - measured[3][3]) < 1e-6);
+  const projected =
+    (side.reduce((n, value) => n + value, 0) * 3.2) / (255 * SIDE_HEIGHT * SIDE_WIDTH);
+  assert(Math.abs(projected - sideArea) < 0.005);
+  const row = Math.floor(0.5 * SIDE_HEIGHT);
+  let panes = 0;
+  for (let x = 1; x < SIDE_WIDTH; x++) {
+    const i = row * SIDE_WIDTH + x;
+    if (side[i] > 0 && !side[i - 1]) panes++;
+  }
+  assert.equal(panes, car === 2 ? 3 : 2);
+}
+
 function checkSideGlass(car, points, indices) {
   checkWetArea(car, points);
   checkHatchWiper(car, points);
   const { edges: rimEdges, deck } = windowFrames.get(car);
   checkGlassSills(points, deck);
+  checkApertures(
+    car,
+    points,
+    indices,
+    new Uint32Array(points.buffer, points.byteOffset, points.length),
+  );
   const lights = [new Set(), new Set()];
   const normals = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (let k = 0; k < indices.length; k += 3) {
@@ -648,7 +721,15 @@ async function checkReduction(packet) {
       const a = stream[i],
         b = stream[i + 1],
         c = stream[i + 2];
-      if (!moving.has((packet[c * 8 + 9] >>> 16) & 255)) continue;
+      // A triangle takes a single material from its last vertex.
+      // Crossing finishes makes the two halves of a quad disagree.
+      // Check both the full and reduced shells, including the fascia.
+      const surface = (packet[c * 8 + 9] >>> 16) & 255;
+      if (packet[0] !== 578) {
+        assert.equal((packet[a * 8 + 9] >>> 16) & 255, surface);
+        assert.equal((packet[b * 8 + 9] >>> 16) & 255, surface);
+      }
+      if (!moving.has(surface)) continue;
       if (same(a, b) || same(b, c) || same(c, a)) continue;
       seen.add([a, b, c].join("/"));
     }
@@ -840,18 +921,22 @@ for (let batch = 0; batch < 64; batch++) {
         if (name === 260) {
           // Both side shoots must move with the main bough. A change
           // of growth code midway through the group tears it apart.
+          // Each of the lower 17 whorls has six branches, then four
+          // per whorl. The separate shoots above them are simple quads.
+          const grouped = (17 * 6 + 4 * 4) * (9 + 2 * 4);
           const codes = new Set();
           let count = 0,
             code;
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
             if (((trait >>> 16) & 255) !== 1) continue;
-            if (count % 17 === 0) code = trait >>> 24;
+            const first = count < grouped ? count % 17 === 0 : (count - grouped) % 4 === 0;
+            if (first) code = trait >>> 24;
             assert.equal(trait >>> 24, code);
             codes.add(code);
             count++;
           }
-          assert.equal(count % 17, 0);
+          assert.equal(count, grouped + (27 + 3) * 4);
           assert(codes.size > 70);
         }
         if (name >= 571 && name <= 576) {
@@ -1150,6 +1235,7 @@ for (let batch = 0; batch < 64; batch++) {
           ];
           for (let k = 0; k < 4; k++)
             assert(Math.abs(1000 * radii[k] - widths[car][k]) < 1.1, "lamp size " + car + "/" + k);
+          checkRainContacts(car, points, indices);
           windowFrames.set(car, frameEdges(points, indices));
         }
         if ((name >= 272 && name < 278) || name === 578)
@@ -1848,22 +1934,47 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       const axle = start + k * 24;
       const brake = axle + 4 * 24;
       // The centre of the shadow sits one loaded radius below the hub,
-      // and lateral flex moves it along the road plane.
+      // and both tilt and lateral flex move it along the road plane.
       const foot = patches + 4 + 8 * (k - 1);
       const delta = Array.from(loc(k), (v, j) => v - loc(0)[j] - feet[foot + j]);
       assert(Math.abs(delta.reduce((v, d, j) => v + d * normal[j], 0) - (radius - dent)) < 1e-6);
-      const restored = delta.map((d, j) => d + models[axle + j] * shear);
+      // Undo the shear, then check against the bottom radial point
+      // before normal compression. Derive it from perpendiculars.
+      const outward = models.subarray(axle, axle + 3);
+      const path = cross3(outward, normal);
+      const vertical = cross3(path, outward);
+      const length = Math.hypot(...vertical);
+      const restored = delta.map(
+        (d, j) => d + outward[j] * shear - (vertical[j] * radius) / length,
+      );
       assert(Math.hypot(...cross3(restored, normal)) < 1e-6);
       assert.deepEqual(feet.subarray(foot + 4, foot + 7), models.subarray(brake + 6, brake + 9));
       assert(Math.abs(Math.hypot(feet[foot + 7], radius - dent) - radius) < 1e-6);
-      assert(Math.abs(feet[foot + 3] - (width * 0.5 - 0.011 + 0.49 * dent)) < 1e-6);
+      assert(
+        Math.abs(feet[foot + 3] - (width * 0.5 - 0.011 + 0.49 * dent) * Math.hypot(...path)) < 1e-6,
+      );
       for (const n of [0, 12]) {
         // Both follow the same hub and steering axis, but only the
         // tyre turns about that axis. Test current and previous poses.
         const axis = (i, offset) => models.subarray(i + n + offset, i + n + offset + 3);
         assert.deepEqual(axis(axle, 9), axis(brake, 9));
         assert.deepEqual(axis(axle, 0), axis(brake, 0));
-        assert.deepEqual(axis(start, 3), axis(brake, 3));
+        // A tilted knuckle remains perpendicular to its spindle and
+        // changes neither the direction nor the plane of steering.
+        const spindle = axis(brake, 0),
+          upright = axis(brake, 3),
+          aim = axis(brake, 6);
+        assert(Math.abs(dot3(spindle, upright)) < 0.000002);
+        assert(Math.abs(dot3(aim, upright)) < 0.000002);
+        assert(Math.abs(dot3(aim, axis(start, 3))) < 0.000002);
+        assert(Math.abs(dot3(upright, upright) - 1) < 0.000002);
+        assert(dot3(upright, axis(start, 3)) > 0.98);
+        if (k === 3 && (id === 0 || id === 3)) {
+          const other = axis(brake + 24, 0);
+          const ends = axis(brake, 9).map((v, d) => v - axis(brake + 24, 9)[d]);
+          assert(Math.abs(dot3(spindle, other) + 1) < 0.000002);
+          assert(Math.hypot(...cross3(ends, spindle)) < 0.00015);
+        }
       }
     }
     const separation = dir.reduce((sum, v, i) => sum + v * (loc(1)[i] - loc(3)[i]), 0);
@@ -2016,6 +2127,31 @@ for (let id = 0; id < 6; id++) {
   assert.equal(grid.cockpit, 1);
   assert.equal(grid.panel, 1);
   assert.equal(grid.choice, id);
+  // On the grid, a held arrow turns the rack and both front wheels
+  // with the clutch open. The inside wheel takes the tighter arc.
+  for (const key of [1, 2]) {
+    const sign = key === 1 ? 1 : -1;
+    let locked;
+    if (key === 2) {
+      frame(0, 1024);
+      frame(0, 64);
+    }
+    const startOfTurn = instructions.length;
+    for (let t = 0; t < 32; t++) {
+      locked = frame(key, 0, false, 0, 0, 0.05);
+      if (t === 9) assert(locked.turn * sign > 0.14 && locked.turn * sign < 0.2);
+    }
+    // At 1.6 s only the first countdown call has played.
+    assert.deepEqual(instructions.slice(startOfTurn), [13]);
+    assert(locked.turn * sign > 0.519 && locked.speed < 0.1);
+    const m = locked.models;
+    const lock = (side) => {
+      const along = (side + 4) * 24 + 6;
+      const aim = m.subarray(along, along + 3);
+      return sign * dot3(aim, m);
+    };
+    assert(lock(key) > lock(3 - key) && lock(3 - key) > 0.4);
+  }
   assert.equal(frame(0, 1024).choice, id);
 }
 assert.equal(frame(0, 2048).panel, 2);
@@ -2023,6 +2159,7 @@ assert.equal(frame(0, 1024).panel, 0);
 assert.equal(frame(0, 2).choice, 0);
 assert.equal(frame(0, 1).choice, 5);
 for (let id = 5; id >= 0; id--) assert.equal(frame(0, 4096 << id).choice, id);
+const countIn = instructions.length;
 assert.equal(frame(0, 64).cockpit, 1);
 const lights = new Set();
 for (let i = 0; i < 240; i++) {
@@ -2045,7 +2182,7 @@ assert(rolling > 10 && rolling < 22, `unexpected grid launch at ${rolling} m/s`)
 assert(stereo && rumble > 0 && shifted);
 assert.deepEqual(cheering, new Set([-1, 1]));
 // Three, two, one, go, left six. No duplicate calls across the countdown.
-assert.deepEqual(instructions, [13, 14, 15, 16, 6]);
+assert.deepEqual(instructions.slice(countIn), [13, 14, 15, 16, 6]);
 assert(parked && extended && runningWater);
 for (let i = 0; i < 12; i++) frame(1);
 const { models } = frame(1);
@@ -2089,12 +2226,14 @@ for (const kind of [2, 3, 4, 5, 6]) {
 // With the car at rest a key should build up to full lock, then
 // return to centre without overshooting or needing an opposite tap.
 const tapped = frame(1).turn;
-const held = Array.from({ length: 16 }, () => frame(1).turn);
+const held = Array.from({ length: 96 }, () => frame(1).turn);
 assert(tapped > 0 && tapped < 0.1);
-assert(held[15] > 0.46 && held[15] <= 0.52);
+assert(held[15] > 0.07 && held[15] < 0.13);
+assert(held[95] > 0.519 && held[95] <= 0.52);
 assert(held.every((v, i) => i === 0 || v >= held[i - 1]));
-const released = Array.from({ length: 25 }, () => frame().turn);
-assert(Math.abs(released[24]) < 0.003);
+const released = Array.from({ length: 96 }, () => frame().turn);
+assert(released[24] > 0.34 && released[24] < 0.44);
+assert(Math.abs(released[95]) < 0.003);
 assert(released.every((v, i) => i === 0 || v <= released[i - 1] + 0.001));
 assert(longestArc > 0.15);
 assert(widestSplash > 10);

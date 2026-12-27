@@ -274,7 +274,8 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   float along = q.z * sign(q.x);
   s.stuff = 3.0;
   s.rough = 0.265;
-  s.tint = coat.rgb;
+  // The ivory Trabant roof carries its own enamel colour.
+  s.tint = !panel && made.w != 0u ? colour.rgb : coat.rgb;
   if (trabi && panel && m.y < -0.93 && q.y < 0.34) {
     // Bituminous coating under the raised valances.
     s.tint = vec3(0.013,0.011,0.010);
@@ -460,27 +461,17 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     s.open *= 1.0 - 0.7 * gap;
     s.rough = mix(s.rough, 0.7, gap);
   }
-  if (length(at) < 9.0) {
-    vec2 drop = (q.xz + q.y * vec2(0.65, 0.89)) * 48.0;
-    // On the bonnet, some runs slip towards the windscreen. Integrate
-    // the airflow by distance so a gear change cannot jump a streak.
-    float upper = step(0.75,m.y) * step(0.77,q.z);
-    float lane = hash12(vec2(floor(drop.x),9.2));
-    float flow = upper*smoothstep(0.51,0.92,lane);
-    drop.y += flow * (sweep.w*(0.11+0.12*lane) - 0.63*eye.w);
-    vec2 cell = floor(drop);
-    float scale = hash12(cell);
-    vec2 bead = fract(drop) - 0.23 - vec2(hash12(cell+1.045),hash12(cell-9.824))*0.54;
-    float radius = 0.049 + 0.135 * scale * scale;
-    float blur = clamp(length(fwidth(q))*12.0,0.014,0.31);
-    float wet = 1.0 - smoothstep(radius-blur,radius+blur,length(bead));
-    float trail = smoothstep(-0.15,0.04,bead.y)*(1.0-smoothstep(0.05,0.39,bead.y));
-    wet = max(wet,0.54*flow*trail*(1.0-smoothstep(0.018,0.046+blur,abs(bead.x))));
-    wet *= smoothstep(0.30,0.91,scale) * (1.0-smoothstep(3.0,9.0,length(at))) * min(1.0, radius/blur);
-    vec3 bulge = mat3(model)*vec3(bead.x,0.0,bead.y);
-    s.n = normalize(s.n + bulge * wet * 2.8);
-    s.rough = max(0.09,s.rough-0.15*wet);
+#if defined(CAR) && !defined(OUTSIDE)
+  float distance_to_eye = length(at);
+  if (distance_to_eye < 10.0) {
+    float px = max(0.00006,0.29*length(fwidth(q)));
+    vec4 wet = panel_water(q,m,badge.w,sweep.w,px);
+    wet *= 1.0-smoothstep(4.0,10.0,distance_to_eye);
+    s.n = normalize(s.n + mat3(model)*wet.xyz*0.81);
+    s.rough = mix(s.rough,0.084,wet.w);
+    s.tint *= 1.0-0.115*wet.w;
   }
+#endif
 }
 
 // Continue the same impacts over paint, bumper inserts, lamp units
@@ -780,9 +771,12 @@ void main() {
   }
 #elif defined(FAR)
   vec2 flip = vec2(colour.a > 0.5 ? 1.0 - skin.x : skin.x, skin.y);
-  bool cherry = (made.w & 1u) != 0u;
-  flip.y = 0.5 * (flip.y + float(made.w >> 1));
-  flip.x = cherry ? (1.0+2.0*flip.x)/3.0 : flip.x/3.0;
+  // The left half contains two different firs per row. The wider
+  // wild cherry fills the right half of each row.
+  bool cherry = made.w >= 6u;
+  float row = float(cherry ? made.w - 6u : made.w / 2u);
+  flip.y = (row + flip.y) / 3.0;
+  flip.x = cherry ? 0.5 + 0.5 * flip.x : (float(made.w & 1u) + flip.x) * 0.25;
   vec4 seen = texture(tree_tint, flip);
   float lod = max(0.0, log2(length(fwidth(flip)*vec2(textureSize(tree_tint,0))) * 0.53));
   if (seen.a * (1.0 + lod * 0.19) < 0.43) discard;
@@ -1232,10 +1226,6 @@ void main() {
     }
     #endif
   }
-  bool lens = kind == 11u || kind == 30u || kind == 21u;
-  if (lens || kind == 12u || kind == 39u || (kind == 3u && local.y < 1.13)) {
-    deposits(s, local, abs(normalize(face_local).x), lens, kind == 3u && extra > 0.5);
-  }
   #else
   else if (kind == 1u) ground(s, w, far);
   else if (kind == 2u) gravel(s, w, skin.x, skin.y, sqrt(colour.r) * 12.0 - 6.0, far);
@@ -1326,7 +1316,15 @@ void main() {
     }
   }
   #endif
+  // Only unassigned materials store ambient occlusion in the last
+  // byte. The paint, wheels and driver use it to identify parts.
   else if (extra > 0.0) s.open = extra;
+  #ifdef CAR
+  bool lens = kind == 11u || kind == 30u || kind == 21u;
+  if (lens || kind == 12u || kind == 39u || (kind == 3u && local.y < 1.13)) {
+    deposits(s, local, abs(normalize(face_local).x), lens, kind == 3u && extra > 0.5);
+  }
+  #endif
   #endif
 #endif
 

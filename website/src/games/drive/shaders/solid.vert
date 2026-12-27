@@ -8,6 +8,7 @@ layout(location = 5) in vec4 stand;
 
 #ifdef CAPTURE
 uniform float captureAngle;
+uniform float captureForm;
 #endif
 uniform vec4 condition;
 uniform vec4 gaze;
@@ -36,6 +37,16 @@ flat out float crown;
 #endif
 out vec4 now;
 out vec4 before;
+
+#if defined(LEAF) || defined(FAR)
+// A young tree still has limbs low on the trunk. As its neighbours
+// crowd it, the lower branches wither, leaving a higher live crown.
+float fir_form(float seed, float high) {
+  float shade = fract(seed * 8.67) * smoothstep(5.5, 15.0, high);
+  float tier = floor(shade * 3.0);
+  return tier * 2.0 + step(0.5, fract(seed * 13.31));
+}
+#endif
 
 vec3 sway(vec3 p, float high, float seed, float when) {
   float gust = sin(when * 1.3 + p.x * 0.05 + p.z * 0.04) * 0.5 + 0.5;
@@ -374,7 +385,7 @@ void main() {
   // The ones close by stand here in full.
   if (distance_xz < 0.78*switch_at || distance_xz > 190.0) high = 0.0;
   #endif
-  float span = stand.w < 0.0 ? 1.02 : 0.55;
+  float span = stand.w < 0.0 ? 1.02 : 0.60;
   float width = (0.75 + seed * 0.56)*2.0*span;
   float y = (place.y + 0.02)*(1.12/1.02) - 0.055;
   p = stand.xyz + vec3(side.x * place.x * width, y, side.y * place.x * width) * high;
@@ -411,21 +422,64 @@ void main() {
   float high = floor(abs(stand.w)) / 16.0;
   #ifndef CAPTURE
   if (distance_xz > switch_at) high = 0.0;
-  // Some firs have lost their lowest whorls to shade. Let the crown
-  // vary independently of the height and lean of the trunk.
+  #endif
   if (trait.z == 1u) {
     // All three sprays of a bough carry the same growth code.
     // Vary their length, azimuth and sag together around the stem.
+    #ifdef CAPTURE
+    float form = captureForm;
+    #else
+    float form = fir_form(seed, high);
+    #endif
     float branch = float(trait.w);
-    vec3 change = fract(vec3(0.0731,0.0417,0.1319)*branch + seed*vec3(3.2,8.2,13.1))-0.5;
+    vec3 change = fract(vec3(0.0731,0.0417,0.1319)*branch
+                      + (form+0.71)*vec3(0.728,0.37,0.618))-0.5;
+    float lift = 0.046 + form * 0.050;
+    #ifndef CAPTURE
+    // Fine differences between trees of the same age are only visible
+    // close up. Let them settle to the baked profile in the fade band.
+    float nearby = 1.0 - smoothstep(switch_at*0.52,switch_at*0.94,distance_xz);
+    vec3 detail = fract(vec3(0.113,0.076,0.121) * branch
+                      + vec3(7.7,23.2,45.1) * seed) - 0.5;
+    change += detail * (nearby * 0.42);
+    lift += (fract(seed * 27.3) - 0.5) * 0.036 * nearby;
+    #endif
     vec2 radial = p.xz - vec2(sin(p.y*6.0)*0.005,p.y*p.y*0.016);
-    p.y += (1.0 - p.y) * fract(seed * 8.67) * 0.31 * smoothstep(7.0, 16.0, high);
-    p.y += change.y*0.34*length(radial);
+    float side = length(radial);
+    float top = smoothstep(0.50, 0.94, p.y);
+    // Upper whorls spread into gaps in the canopy. A narrow, drooping
+    // crown keeps a taller leader than one that spreads out in the light.
+    float broad = mod(form, 2.0);
+    float reach = mix(0.86, 1.03, broad) + (0.12 + 0.41*broad)*top;
+    float sag = change.y*0.41 - 0.24*(1.0-broad);
+    float twist = change.z*0.46;
+    p.y += (1.0-p.y)*lift + sag*side;
     p.xz = vec2(sin(p.y*6.0)*0.005,p.y*p.y*0.016)
-         + (1.0+change.x*0.39)*radial + change.z*0.35*vec2(-radial.y,radial.x);
-    n.y -= change.y*0.31;
-    n.xz += change.z*0.35*vec2(-n.z,n.x);
+         + (reach+change.x*0.41)*radial + twist*vec2(-radial.y,radial.x);
+    n.y -= sag*0.91;
+    n.xz += twist*vec2(-n.z,n.x);
   }
+  if (trait.z == 2u || trait.z == 3u) {
+    // The cherry forks and their leaves share the trunk's bend. Change
+    // the spread and twist through the crown without opening the joints.
+    #ifdef CAPTURE
+    float shape = captureForm - 7.0;
+    #else
+    float shape = floor(fract(seed * 5.53) * 3.0) - 1.0;
+    #endif
+    float height = 1.035 - abs(shape)*0.041;
+    float angle = shape * p.y * 0.43;
+    mat2 coil = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+    vec2 spread = vec2(0.963 - 0.070*shape, 0.976 + 0.054*shape);
+    vec2 arm = coil * (p.xz * spread);
+    vec2 lean = vec2(-0.080,0.039)*shape;
+    p.xz = arm + lean*p.y*p.y;
+    n.xz = coil*(n.xz/spread);
+    vec2 gradient = 2.0*p.y*lean + 0.43*shape*vec2(-arm.y,arm.x);
+    n.y = (n.y - dot(n.xz,gradient))/height;
+    p.y *= height;
+  }
+  #ifndef CAPTURE
   // Keep the forks attached while changing the length of each snag.
   if (trait.z >= 4u) {
     float growth = fract(41.3 * seed + 0.073 * float(trait.w));
@@ -576,7 +630,7 @@ void main() {
   }
   #endif
   #ifdef FAR
-  made.w = (stand.w < 0.0 ? 1u : 0u) + (fract(seed*5.53) < 0.5 ? 2u : 0u);
+  made.w = stand.w < 0.0 ? 6u + uint(fract(seed * 5.53) * 3.0) : uint(fir_form(seed, high));
   #endif
 #ifdef OUTSIDE
   gl_Position = view * vec4(p - eye.xyz, 1.0);

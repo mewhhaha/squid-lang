@@ -748,60 +748,95 @@ func engine (id: U32): &[U8] => case id of
   5 => &b"2 STROKE  /  595 CC"[..]
   _ => &b"GT APEX  /  1587 CC"[..]
 
-func track_width (w: F32) -> (s: F32): F32 => (w - 336.0 * s) / U32.to_f32 fleet.count
+// A small canvas has two full-width rows of switches. Use one layout
+// for the letters and touch regions, regardless of render pixel density.
+pub type Slots is data = $Slots {
+  small: Bool, s: F32, pad: F32, edge: F32, left: F32, bottom: F32,
+  tab: F32, wide: F32, start: F32, tall: F32,
+}
 
-// 1–6 choose a car, 7 starts, 8 to 10 toggle the
-// gearbox, aids and class, 11 opens the practice road. 12 toggles the
-// event, 13 and 14 directly select two laps or a duel. Zero misses.
-pub func pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
+pub func slots (w: F32) -> (h: F32) -> (density: F32): Slots =>
+  let layout = fit w h density
+  let small = layout.compact
   let s = min (h / 720.0) (w / 1050.0)
-  if y > 0.0 and y < 122.0 * s and x >= w - 339.0 * s and x < w:
-    if x < w - 271.0 * s:
+  let pad = if small then min layout.size (min (w/756.0) (h/484.0)) else s
+  let edge = w - (if small then 18.0 else 45.0) * pad
+  let left = (if small then 16.0 else 43.0) * pad
+  let bottom = h - (if small then 65.0 else 99.0) * pad
+  let tab = if small then (w - left * 2.0) / 4.0 else 182.0 * pad
+  let start = w - (if small then 134.0 else 265.0) * pad
+  let wide = (start - left - (if small then 7.0 else 28.0) * pad) / U32.to_f32 fleet.count
+  let tall = (if small then 52.0 else 60.0) * pad
+  return $Slots { small, s, pad, edge, left, bottom, tab, wide, start, tall }
+
+func setting (box: Slots) -> (w: F32) -> (i: U32): F32 =>
+  if box.small:
+    return box.left + (U32.to_f32 i + 0.5) * box.tab
+  return case i of
+    0 => box.left + 86.0*box.pad
+    1 => 0.5*w - 0.5*box.tab
+    2 => 0.5*w + 0.5*box.tab
+    _ => w - 154.0*box.pad
+
+// 1–6 choose a car, 7 starts, 8 to 10 toggle the gearbox, aids and
+// class, 11 opens the practice road. 12 toggles the event, 13 and 14
+// directly select two laps or a duel. Zero misses.
+pub func pick (box: Slots) -> (w: F32) -> (x: F32) -> (y: F32): U32 =>
+  let s = box.pad
+  if y > 0.0 and y < (if box.small then 80.0 else 122.0) * s and x >= box.edge - 294.0 * s and x < w:
+    if x < box.edge - 226.0 * s:
       return 12
-    return if x < w - 147.0 * s then 13 else 14
-  if y >= h - 157.0 * s and y < h - 109.0 * s:
-    if x >= 36.0*s and x < 222.0*s:
-      return 11
-    if x >= w - 249.0 * s and x < w - 58.0 * s:
-      return 10
-    let dx = x - w * 0.5
-    if dx >= -186.0 * s and dx < 0.0:
-      return 8
-    if dx >= 0.0 and dx < 186.0 * s:
-      return 9
-  if y < h - 109.0 * s or y > h - 26.0 * s:
+    return if x < box.edge - 102.0 * s then 13 else 14
+  let gap = box.bottom - y
+  let split = (if box.small then 2.0 else 10.0) * s
+  if gap > split and gap <= (if box.small then 55.0 else 58.0) * s:
+    for i in 0u32..4u32:
+      let dx = x - setting box w i
+      if dx >= -0.5 * box.tab and dx < 0.5 * box.tab:
+        return if i == 0 then 11 else 7 + i
+  if gap > split or gap < 0.0 - box.tall - 12.0*s:
     return 0
-  if x >= w - 275.0 * s and x < w - 27.0 * s:
+  if x >= box.start - (if box.small then 3.0 else 10.0)*s and x < w - (if box.small then 4.0 else 27.0)*s:
     return 7
-  let col = (x - 43.0 * s) / track_width w s
+  let col = (x - box.left) / box.wide
   if col >= 0.0 and col < U32.to_f32 fleet.count:
     return 1 + F32.to_u32 col
   return 0
 
-func switch (out: own #[F32]) -> (x: F32) -> (y: F32) -> (s: F32) -> (key: U32) -> (label: &[U8]) -> (chosen: Bool): #[F32] =>
+func switch (out: own #[F32]) -> (box: Slots) -> (w: F32) -> (i: U32) -> (key: U32) -> (label: &[U8]) -> (chosen: Bool): #[F32] =>
   let ink = if chosen then amber else ice
-  out := strip self (x - 86.0 * s) (y - 11.0 * s) (172.0 * s) (37.0 * s) shade
-  out := strip self (x - 73.0 * s) (y - 3.0 * s) (22.0 * s) (22.0 * s) ink
-  out := glyph self key (x - 62.0 * s) (y + 1.0 * s) (14.0 * s) black
-  return centre out label (x + 15.0 * s) y (15.0 * s) ink
+  let s = box.pad
+  let x = setting box w i
+  let y = box.bottom - (if box.small then 28.0 else 32.5) * s
+  let span = box.tab - (if box.small then 4.0 else 10.0) * s
+  let high = (if box.small then 46.0 else 37.0)*s
+  let size = (if box.small then 17.0 else 15.0)*s
+  let key_x = x - (if box.small then 67.0 else 62.0)*s
+  out := strip self (x - span*0.5) (y - high*0.5) span high shade
+  out := strip self (key_x - 11.0*s) (y - 11.0*s) (22.0*s) (22.0*s) ink
+  out := glyph self key key_x (y - 7.0*s) (14.0*s) black
+  return centre out label (x + 15.0*s) (y - size*0.5) size ink
 
-pub func garage (duel: Bool) -> (car: fleet.Chassis) -> (angle: U32) -> (manual: Bool) -> (assisted: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func garage (duel: Bool) -> (car: fleet.Chassis) -> (angle: U32) -> (manual: Bool) -> (assisted: Bool) -> (w: F32) -> (h: F32) -> (box: Slots): #[F32] =>
   let out: #[F32] = #[]
+  let s = box.s
+  let u = box.pad
   let x = 43.0 * s
   let id = car.id
   out := darken self (w * 0.5) h (w * 1.24) (241.0 * s) 0.83
   out := darken self w 0.0 (477.0*s) (222.0*s) 0.72
   // The event switch is available from the cabin as well as outside.
-  let edge = w-45.0*s
-  let base = edge-264.0*s
-  out := strip self base (29.0*s) (264.0*s) (42.0*s) shade
-  out := strip self (base+9.0*s) (39.0*s) (22.0*s) (22.0*s) ice
-  out := glyph self 88 (base+20.0*s) (43.0*s) (14.0*s) black
+  let edge = box.edge
+  let base = edge - 264.0*u
+  let top = (if box.small then 14.0 else 29.0) * u
+  out := strip self base top (264.0*u) (42.0*u) shade
+  out := strip self (base+9.0*u) (top+10.0*u) (22.0*u) (22.0*u) ice
+  out := glyph self 88 (base+20.0*u) (top+14.0*u) (14.0*u) black
   let offset = if duel then 165.0 else 41.0
   let span = if duel then 94.0 else 118.0
-  out := strip self (base+offset*s) (33.0*s) (span*s) (34.0*s) amber
-  out := centre self (&b"2 LAPS"[..]) (base+100.0*s) (42.0*s) (16.0*s) (if duel then ice else black)
-  out := centre self (&b"DUEL"[..]) (base+212.0*s) (42.0*s) (16.0*s) (if duel then black else ice)
+  out := strip self (base+offset*u) (top+4.0*u) (span*u) (34.0*u) amber
+  out := centre self (&b"2 LAPS"[..]) (base+100.0*u) (top+13.0*u) (16.0*u) (if duel then ice else black)
+  out := centre self (&b"DUEL"[..]) (base+212.0*u) (top+13.0*u) (16.0*u) (if duel then black else ice)
   if angle >= 3:
     // Preserve the view of the clocks, the driver's hands and the road.
     let camera = case angle of
@@ -818,7 +853,7 @@ pub func garage (duel: Bool) -> (car: fleet.Chassis) -> (angle: U32) -> (manual:
     out := text self (make id) x at letter amber
     out := text self (model id) start at letter amber
     out := text self (variant id) tail at letter amber
-    out := right self (&b"H   HIDE CONTROLS"[..]) (w-x) (88.0*s) (15.0*s) ice
+    out := right self (&b"H   HIDE CONTROLS"[..]) edge (top+59.0*u) (15.0*u) ice
   else:
     let y = h * 0.5 - 140.0 * s
     out := darken self 0.0 y (580.0 * s) (630.0 * s) 0.81
@@ -826,53 +861,66 @@ pub func garage (duel: Bool) -> (car: fleet.Chassis) -> (angle: U32) -> (manual:
     out := racing_stripe self (x + 3.0 * s) (36.0 * s) (35.0 * s)
     out := text self (&b"APEX INK"[..]) (x + 25.0 * s) (36.0 * s) (35.0 * s) ice
     let badge = if car.cup then &b"DRIFT CUP   /   TUNED"[..] else &b"FACTORY   /   ROAD CARS"[..]
-    out := text self badge x (83.0 * s) (14.0 * s) amber
+    out := text self badge x (83.0 * s) (14.0 * u) amber
     let opponent = if id == fleet.trueno then &b"VS BMW 325I    /    1.30 KM"[..] else &b"VS AE86 TRUENO    /    1.30 KM"[..]
     let road = if duel then opponent else &b"WET GRAVEL    /    4.08 KM"[..]
-    out := right self road edge (85.0*s) (15.0*s) ice
-    if car.cup:
+    if box.small:
+      // The service lamps fall behind the opponent name at narrow angles.
+      out := strip self (base-5.0*u) (top+44.0*u) (264.0*u) (31.0*u) shade
+      let letter = min (16.5*u) (246.0*u / width road 1.0)
+      out := centre self road (base+127.0*u) (top+59.5*u-letter*0.5) letter ice
+    else:
+      out := right self road edge (top+56.0*u) (15.0*u) ice
+    if car.cup and not box.small:
       out := right self (&b"CATCH SLIDES TO CUT YOUR TIME"[..]) edge (114.0*s) (14.0*s) amber
 
     out := text self (make id) (x + 6.0 * s) y (19.0 * s) amber
     out := text self (model id) x (y + 36.0 * s) (46.0 * s) ice
     out := text self (variant id) (x - 7.0 * s) (y + 95.0 * s) (58.0 * s) ice
-    out := text self (engine id) (x - 3.0 * s) (y + 174.0 * s) (16.0 * s) soft
+    out := text self (engine id) (x - 3.0 * s) (y + (if box.small then 171.0 else 174.0)*s) (if box.small then 19.0*s else 16.0*s) soft
     let spec = y + 224.0 * s
     let ps = if id == fleet.golf and not car.cup then 112 else F32.to_u32 (car.kw / 0.735499 + 0.5)
-    out := strip self x (spec - 17.0 * s) (308.0 * s) (1.3 * s) rule
+    let unit = if box.small then min (1.24*s) (w/972.0) else s
+    let caption = (if box.small then 15.0 else 12.0)*unit
+    out := strip self x (spec - 17.0 * s) (308.0 * unit) (1.3 * unit) rule
     let values = #[ps, F32.to_u32 (car.torque + 0.5), F32.to_u32 car.mass]
     for i in 0..values.length:
-      let xx = x + s * (28.0 + 74.0 * U32.to_f32 i)
+      let xx = x + unit * (28.0 + 74.0 * U32.to_f32 i)
       let label = if i == 0 then &b"PS"[..] else if i == 1 then &b"NM"[..] else &b"KG"[..]
       let n = if values[i] > 999 then 4.0 else if values[i] > 99 then 3.0 else 2.0
-      out := digits self values[i] 1 (xx + s * n * 7.8) spec (22.0 * s) ice
-      out := centre self label (xx - 3.0 * s) (spec + 33.0 * s) (12.0 * s) soft
+      out := digits self values[i] 1 (xx + unit * n * 7.8) spec (22.0 * unit) ice
+      out := centre self label (xx - 3.0 * unit) (spec + 33.0 * unit) caption soft
     let drive = if car.front_drive then &b"FWD"[..] else &b"RWD"[..]
-    out := centre self drive (x + 271.0 * s) spec (22.0 * s) ice
-    out := digits self car.gears 1 (x + 258.0 * s) (spec + 33.0 * s) (12.0 * s) soft
-    out := text self (&b"SPEED"[..]) (x + 263.0 * s) (spec + 33.0 * s) (12.0 * s) soft
+    out := centre self drive (x + 271.0 * unit) spec (22.0 * unit) ice
+    out := digits self car.gears 1 (x + 258.0 * unit) (spec + 33.0 * unit) caption soft
+    out := text self (&b"SPEED"[..]) (x + 263.0 * unit) (spec + 33.0 * unit) caption soft
 
-  let bottom = h - 99.0 * s
-  let slot = track_width w s
-  out := switch self (x + 86.0*s) (bottom - 40.0*s) s 70 (&b"DRIFT SCHOOL"[..]) false
-  out := text self (&b"A D   CAR"[..]) (x + 193.0*s) (bottom - 49.0*s) (12.0*s) soft
-  out := text self (&b"C      VIEW"[..]) (x + 193.0*s) (bottom - 29.0*s) (12.0*s) soft
+  let bottom = box.bottom
+  let slot = box.wide
+  out := switch self box w 0 70 (&b"DRIFT SCHOOL"[..]) false
+  if not box.small:
+    out := text self (&b"A D   CAR"[..]) (x + 193.0*s) (bottom - 49.0*s) (12.0*s) soft
+    out := text self (&b"C      VIEW"[..]) (x + 193.0*s) (bottom - 29.0*s) (12.0*s) soft
   let shift = if manual then &b"MANUAL"[..] else &b"AUTO"[..]
   let aids = if assisted then &b"ASSISTS ON"[..] else &b"ASSISTS OFF"[..]
-  out := switch self (w * 0.5 - 91.0 * s) (bottom - 40.0 * s) s 77 shift manual
-  out := switch self (w * 0.5 + 91.0 * s) (bottom - 40.0 * s) s 84 aids (not assisted)
+  out := switch self box w 1 77 shift manual
+  out := switch self box w 2 84 aids (not assisted)
   let event = if car.cup then &b"DRIFT CUP"[..] else &b"FACTORY"[..]
-  out := switch self (w - 154.0 * s) (bottom - 40.0 * s) s 66 event car.cup
+  out := switch self box w 3 66 event car.cup
+  let badge = if box.small then min (20.0*u) (slot / 6.0) else 16.0*s
   for i in 0..fleet.count:
-    let at = x + U32.to_f32 i * slot
+    let at = box.left + U32.to_f32 i * slot
     let current = id == i
-    out := strip self at bottom (slot - 3.0 * s) (60.0 * s) (if current then ice else shade)
-    out := strip self at bottom (slot - 3.0 * s) (3.0 * s) (if current then ember else rule)
-    out := centre self (make i) (at + slot * 0.5 - 2.0 * s) (bottom + 22.0 * s) (16.0 * s) (if current then black else ice)
-  let start = w - 154.0 * s
-  out := strip self (start - 111.0 * s) bottom (222.0 * s) (60.0 * s) amber
-  out := centre self (if duel then &b"DUEL"[..] else &b"RACE"[..]) (start - 53.0 * s) (bottom + 18.0 * s) (24.0 * s) black
-  return centre out (&b"ENTER  /  GAS"[..]) (start + 46.0 * s) (bottom + 24.0 * s) (12.5 * s) black
+    out := strip self at bottom (slot - 3.0 * u) box.tall (if current then ice else shade)
+    out := strip self at bottom (slot - 3.0 * u) (3.0 * u) (if current then ember else rule)
+    out := centre self (make i) (at + slot * 0.5 - 2.0 * u) (bottom + (box.tall-badge)*0.5) badge (if current then black else ice)
+  let centre_x = (box.start + w - box.left) * 0.5
+  out := strip self box.start bottom (w-box.left-box.start) box.tall amber
+  let go = if duel then &b"DUEL"[..] else &b"RACE"[..]
+  if box.small:
+    return centre out go centre_x (bottom + 14.0*u) (24.0*u) black
+  out := centre self go (centre_x - 53.0*s) (bottom + 18.0*s) (24.0*s) black
+  return centre out (&b"ENTER  /  GAS"[..]) (centre_x + 46.0*s) (bottom + 24.0*s) (12.5*s) black
 
 // --- Drift school ---
 

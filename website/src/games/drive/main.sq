@@ -420,6 +420,8 @@ func pose (out: own #[F32]) -> (x: Vec3) -> (y: Vec3) -> (z: Vec3) -> (p: Vec3):
     out := self.push part.z
   return out
 
+func upright (wheel: motion.Wheel): F32 => min 0.08 wheel.press - wheel.rubber.dent
+
 // Body, four spinning wheels and four steering knuckles.
 func poses (cars: #[motion.Car]): #[F32] =>
   let out: #[F32] = Array.with_capacity (cars.length * frames_per_car * 12)
@@ -433,17 +435,20 @@ func poses (cars: #[motion.Car]): #[F32] =>
       let way = if (k & 1) == 0 then 1.0 else -1.0
       let x = (if k < 2 then car.chassis.track else car.chassis.rear) * way
       let z = car.chassis.wheelbase * (if k < 2 then 0.5 else -0.5)
-      let hub = middle + t.left * x + t.up * (wheels.outer car.chassis - wheel.rubber.dent + min 0.08 wheel.press) + t.ahead * z
+      let hub = middle + t.left * x + t.up * (wheels.outer car.chassis + upright wheel) + t.ahead * z
       let (ss, cs) = sin_cos (if k < 2 then motion.steering car.steer x car.chassis.wheelbase else 0.0)
       let ahead = t.ahead * cs + t.left * ss
       let left = t.left * cs - t.ahead * ss
+      let (tilt,flat) = if k < 2 then wheels.front_plane car.chassis way wheel.press ss cs else wheels.rear_plane car.chassis wheel.press (upright wheel) (if k == 2 then upright car.d else upright car.c)
+      let axle = left * (way*flat) - t.up * tilt
+      let vertical = t.up * flat + left * (way*tilt)
       let (sr, cr) = sin_cos (if n < 4 then wheel.turn else 0.0)
-      let up_spun = t.up * cr + ahead * sr
-      let ahead_spun = ahead * cr - t.up * sr
+      let up_spun = vertical * cr + ahead * sr
+      let ahead_spun = ahead * cr - vertical * sr
       // Fixed brake castings face the same end of the car on both
       // sides. Reflect only their lateral axis on the right.
       let forward = if n < 4 then ahead_spun * way else ahead
-      out := pose self (left * way) up_spun forward hub
+      out := pose self axle up_spun forward hub
   return out
 
 // --- The eye ---
@@ -835,7 +840,7 @@ func race (state: own State) -> (told: Told): State =>
   let tap = told.pressed
   let home = state.trial.id == 0 and state.mode == $Home and (state.since > 0.8 or (tap & key_start) != 0)
   let showroom = state.mode == $Garage
-  let picked = if showroom and state.overlay then hud.pick told.wide told.high told.touch_x told.touch_y else 0u32
+  let picked = if showroom and state.overlay then hud.pick (hud.slots told.wide told.high told.density) told.wide told.touch_x told.touch_y else 0u32
   let choice = state.choice
   if showroom or home or state.mode == $Title:
     if (tap & key_left) != 0:
@@ -923,13 +928,16 @@ func race (state: own State) -> (told: Told): State =>
     state.manual := not self
     state.notice := $hud.Gearbox
     state.notify := if state.mode == $Garage then 0.0 else 1.35
-  state.turn_key := if mine then key_turn told self else 0.0
+  state.turn_key := if mine or state.mode == $Lights then key_turn told self else 0.0
   let cars = @copy state.cars
   for i in 0..cars.length:
     let car = cars[i]
     if waiting:
       let gas = if state.mode == $School then 0.0 else staged_gas told (state.mode == $Garage) state.since i
-      cars[i] := motion.stage state.road car gas (i != 0 or state.assisted) dt
+      // Hands can turn the rack on the grid with the clutch open.
+      // No yaw correction is needed until the car starts moving.
+      let steer = if i == 0 and state.mode == $Lights then motion.request car state.turn_key told.steer false else 0.0
+      cars[i] := motion.stage state.road car gas steer (i != 0 or state.assisted) dt
     else if i == 0 and mine:
       let hands = hands_of told state.turn_key car state.manual state.assisted
       let driven = motion.drive state.road car hands dt
@@ -1108,7 +1116,7 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
   let car = state.cars[0]
   if state.mode == $Garage:
     if state.overlay:
-      return hud.garage state.duel car.chassis state.angle state.manual state.assisted w h s
+      return hud.garage state.duel car.chassis state.angle state.manual state.assisted w h (hud.slots w h told.density)
     return out
   if state.trial.id > 0 and (state.mode == $School or state.mode == $Home):
     return hud.school_card state.road car state.trial state.medals (state.mode == $Home) (replay.ready state.tape) w h s

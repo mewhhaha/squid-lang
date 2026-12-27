@@ -1,3 +1,24 @@
+uniform highp sampler2D cabin_red;
+uniform highp sampler2D cabin_green;
+uniform highp sampler2D cabin_blue;
+
+vec3 admitted(vec3 p,vec3 n) {
+  // A pair of bilinear taps per colour, one per depth slice.
+  vec3 coord = clamp((p-floor_corner)/(roof_corner-floor_corner),0.0,1.0)*vec3(lattice-1);
+  float lower = min(floor(coord.z),float(lattice.z-2));
+  vec2 step_z = vec2(1.0/float(lattice.z),0.0);
+  vec2 a = (coord.xy+0.5)/vec2(lattice.xy);
+  a.x = (a.x+lower)*step_z.x;
+  vec2 b = a + step_z;
+  float t = coord.z-lower;
+  vec4 r = mix(texture(cabin_red,a),texture(cabin_red,b),t);
+  vec4 g = mix(texture(cabin_green,a),texture(cabin_green,b),t);
+  vec4 bl = mix(texture(cabin_blue,a),texture(cabin_blue,b),t);
+  // Cosine convolution, with a little diffuse light returned by
+  // nearby trim. Restrict negative lobes on the unlit side.
+  vec4 direction = vec4(0.25,0.5*n);
+  return max(vec3(0),vec3(dot(r,direction),dot(g,direction),dot(bl,direction))) + 0.086*vec3(r.x,g.x,bl.x);
+}
 in vec3 position;
 in vec3 sunshine;
 uniform vec2 viewport;
@@ -253,13 +274,10 @@ void main() {
   // Sample the world shadow just beyond the windscreen, outside our own roof.
   vec3 q = (sun_lens[0] * vec4(world(position)*0.001 + light * 1.4,1.0)).xyz * 0.5 + 0.5;
   float sunlit = texture(shadows,vec4(q.xy,0.0,q.z-0.00015));
-  // The sun must enter through glass, then clear the A-pillar,
-  // rim and hands. The roof itself is above the screen.
-  vec3 toward = transpose(basis) * light * vec3(1.0,1.0,-1.0);
-  float high = (353.0-position.y) / max(0.001,toward.y);
-  vec3 roof = position + high*toward;
-  float opening = max(abs(roof.x+195.0*cluster.x)-639.0, max(roof.z-575.0,-665.0-roof.z));
-  sunlit *= smoothstep(-24.0,35.0,opening);
+  // The light and the driver's view share one body orientation.
+  mat3 to_car = transpose(chassis_frame());
+  vec3 point = to_car*(eye.xyz - cars[0].xyz + world(position)*0.001);
+  sunlit *= transmission(point,to_car*light,0.032);
   if (sunlit * nl > 0.0) sunlit *= through_cabin(nl);
   float skylight = smoothstep(-0.2,0.44,n.y);
   float open = smoothstep(-365.0,-160.0,position.y);
@@ -269,18 +287,23 @@ void main() {
                     length((local.xy-vec2(-358,-236))/vec2(165,105)));
   if (local.z > 700.0) occlusion *= mix(0.24,1.0,smoothstep(0.97,1.37,panel));
   vec3 diffuse = base * (1.0-metal);
-  vec3 c = from_above(normal) * diffuse * occlusion;
-  c += env * f * mix(0.09,0.65,skylight) * occlusion;
+  vec3 arriving = admitted(point,to_car*normal);
+  vec3 light_field = 0.48*from_above(normal) + 2.12*arriving;
+  vec3 c = light_field * diffuse * occlusion;
+  c += env * f * mix(0.07,0.54,skylight) * occlusion;
   c += SUN * sunlit * nl * (diffuse / PI + f * d * 0.4) * (0.25 + 0.75 * open);
   // Light through the side windows, plus the soft sheen of cloth fibres.
-  c += (0.25 + 0.37 * abs(n.x)) * base;
+  c += (0.14 + 0.23 * abs(n.x)) * base;
   if (kind == 1u || kind == 3u) {
-    c += base * (0.72 + 0.36 * grit.x) * pow(1.0 - nv, 2.0);
-    c += vec3(0.072,0.059,0.046) * open * smoothstep(0.12,0.83,n.y);
+    c += base * (0.58 + 0.32 * grit.x) * pow(1.0 - nv, 2.0);
+    c += vec3(0.040,0.032,0.026) * open * smoothstep(0.12,0.83,n.y);
   }
   if ((kind >= 8u && kind <= 10u) || kind == 12u || kind == 13u) {
-    c += base * (0.22+0.3*grit.b) * (1.0 - nv);
-    c *= 0.72 + 0.28 * smoothstep(0.0,0.85,n.y);
+    // Backlit fibres pick up the colour of the nearest bright window.
+    float nap_edge = (1.0-nv)*(1.0-nv);
+    c += base * (0.24+0.3*grit.b) * (1.0 - nv);
+    c += (0.068+0.034*grit.g) * arriving * nap_edge;
+    c *= 0.79 + 0.21 * smoothstep(0.0,0.85,n.y);
   }
   c += base * 0.23 * (1.0 - nv);
   c *= shade;

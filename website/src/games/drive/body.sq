@@ -150,8 +150,9 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
     out := corner self (axis + x * 0.025 - z * 0.006) (n + normal * 0.17) k 0.0 metal
     out := corner self (v + x * 0.002 + z * 0.010) n k 0.0 metal
     out := corner self v n k 0.0 metal
+    out := corner self v (n - z) k 0.0 seal
     out := corner self (v - x * 0.021 - z * 0.009) (n * (-0.44) - z) k 0.0 seal
-  out := weave self first 9 8 (sign * way < 0.0)
+  out := shape.bands self first 9 #[7,2] (sign * way < 0.0)
   return beading out (low - x * 0.063) (high - x * 0.065 - (high - low).normalized * 0.026) 0.023 0.015 8 seal
 
 // The windows are a separate mesh. They are lit after the interior so

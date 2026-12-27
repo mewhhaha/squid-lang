@@ -199,6 +199,7 @@ export function Game({ game }: { game: GameInfo }) {
           }
           panel={panel}
           times={!!road?.result?.times}
+          duel={!!road?.duel}
           manual={panel === "race" && road?.manual === true}
         />
       )}
@@ -348,7 +349,7 @@ const replayView: PadButton[] = [
 function isReplay(panel: RoadPanel | undefined) {
   return panel === "replay" || panel === "replay-half";
 }
-function options(panel: RoadPanel, times: boolean): PadButton[] {
+function options(panel: RoadPanel, times: boolean, duel: boolean): PadButton[] {
   if (panel === "school" || panel === "review" || panel === "summary")
     return [
       { label: "Cars", name: "Return to garage", button: 1024 },
@@ -400,8 +401,13 @@ function options(panel: RoadPanel, times: boolean): PadButton[] {
       : []),
     ...(panel === "results" ? [{ label: "Replay", name: "Replay your race", button: 2048 }] : []),
     {
-      label: panel === "results" || panel === "finish" ? "Retry" : "Race",
-      name: panel === "results" || panel === "finish" ? "Retry race" : "Start race",
+      label: panel === "results" || panel === "finish" ? "Retry" : duel ? "Duel" : "Race",
+      name:
+        panel === "results" || panel === "finish"
+          ? "Retry race"
+          : duel
+            ? "Start duel"
+            : "Start race",
       button: 64,
     },
   ];
@@ -409,6 +415,7 @@ function options(panel: RoadPanel, times: boolean): PadButton[] {
 
 type PadProps = {
   times: boolean;
+  duel: boolean;
   panel?: RoadPanel | undefined;
   manual: boolean;
   canvas: React.RefObject<HTMLCanvasElement | null>;
@@ -417,7 +424,7 @@ type PadProps = {
 };
 
 /** Buttons for thumbs. Only shown where the pointer is a finger. */
-function Pad({ canvas, move, act, panel, manual, times }: PadProps) {
+function Pad({ canvas, move, act, panel, manual, times, duel }: PadProps) {
   const menu = panel && panel !== "race";
   const example = panel === "example" || panel === "slow";
   const school = panel === "school" || panel === "review" || panel === "summary";
@@ -479,7 +486,7 @@ function Pad({ canvas, move, act, panel, manual, times }: PadProps) {
         ).map(key)}
       </div>
       <div className="pad-act">
-        {(menu ? options(panel, times) : act).map(key)}
+        {(menu ? options(panel, times, duel) : act).map(key)}
         {manual && key({ label: "−", name: "Shift down", button: 262144 })}
         {manual && key({ label: "+", name: "Shift up", button: 524288 })}
       </div>

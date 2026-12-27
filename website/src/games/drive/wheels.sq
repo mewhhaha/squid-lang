@@ -335,3 +335,64 @@ pub func rolling (car: Chassis): Shape =>
       let tip = n * 0.145 + axle * 0.053
       out := shape.quad self (root - cross) (tip - cross) (tip + cross) (root + cross) satin
   return out
+
+// Wheel alignment in the body's frame. Positive camber puts the top
+// of the tyre outboard. Use spring travel rather than the instantaneous
+// damper force, which can disappear while the arm is still compressed.
+const degree: F32 = 0.017453293
+
+// Quoted empty and laden angles for the 601. The driver is already
+// present at zero travel. Include the bump stop when finding the
+// static position at the rated axle load.
+func trabant_camber (car: Chassis) -> (front: Bool) -> (press: F32): F32 =>
+  let share = if front then car.front else 1.0 - car.front
+  let limit = if front then 450.0 else 550.0
+  let empty = -75.0 * share * 4.905 / car.spring
+  let extra = (limit - (car.mass + 75.0)*share) * 4.905
+  let full = min 0.055 (extra/car.spring) + max 0.0 (extra-0.055*car.spring)/(car.spring+250000.0)
+  let t = clamp 0.0 1.0 ((press-empty)/(full-empty))
+  return if front then lerp 2.5 2.75 t else lerp 4.5 (-2.0) t
+
+// Camber at rest, caster, steering axis inclination in degrees, then
+// camber gain per metre of upward travel. The last three are in the
+// car's frame. Toyota's FA-4 and the Trabant handbook give datum angles.
+func setup (car: Chassis): (F32,F32,F32,F32) => case car.id of
+  0 => (20.0/60.0, 3.0+40.0/60.0, 8.75, 12.5)
+  1 => (-0.55, 8.0, 10.1, 13.0)
+  2 => (-0.50, 1.65, 12.0, 10.5)
+  3 => (0.25, 2.1, 8.0, 12.0)
+  4 => (-0.25, 1.5, 11.0, 13.0)
+  _ => (2.5, 0.0, 7.25, 0.0)
+
+// Return the sine and cosine of camber. A kingpin inclined inwards
+// and backwards has axis (-side*tan(i), 1, -tan(c)). The spindle's
+// projection onto that axis is constant through a turn. Solve for
+// lean at the exact steering angle already used by the tyre solver.
+pub func front_plane (car: Chassis) -> (side: F32) -> (press: F32) -> (s: F32) -> (c: F32): (F32,F32) =>
+  let (base, caster, inclination, gain) = setup car
+  let rest = if car.cup then -1.25 else base
+  let camber = if car.id == fleet.trabant and not car.cup then trabant_camber car true press else rest - gain*press
+  let (a,b) = sin_cos (camber*degree)
+  let (u,v) = sin_cos (inclination*degree)
+  let (r,t) = sin_cos (caster*degree)
+  let along = (u/v)*c - side*(r/t)*s
+  let fixed = (u/v)*b + a
+  let square = 1.0 + along*along
+  let projected = sqrt (max 0.0 (square - fixed*fixed))
+  return ((fixed - along*projected)/square, (projected + along*fixed)/square)
+
+// The live rear axle on the Toyota and Escort joins the two hub
+// centres. A semi-trailing arm gains camber individually in bump.
+// The Golf and Peugeot use nearly parallel trailing arms.
+pub func rear_plane (car: Chassis) -> (press: F32) -> (height: F32) -> (other: F32): (F32,F32) =>
+  if car.id == fleet.trueno or car.id == fleet.escort:
+    let rise = other - height
+    let span = 2.0*car.rear
+    let length = sqrt (span*span + rise*rise)
+    return (rise/length,span/length)
+  let inclination = case car.id of
+    1 => -1.6 - 33.0*press
+    2 => -1.45
+    4 => -0.75
+    _ => if car.cup then -0.65 - 48.0*press else trabant_camber car false press
+  return sin_cos (inclination*degree)

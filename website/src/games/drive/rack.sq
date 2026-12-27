@@ -35,14 +35,38 @@ pub func contact (wheel: F32) -> (side: F32): (F32, F32) =>
 // Brake over whole simulation steps. With n steps left, the distance
 // covered is dt * (n*v - n*(n-1)*step/2). Solve for the first speed,
 // so the last step lands on the target without a small oscillation.
-func move (hand: Hand) -> (target: F32) -> (feed: F32) -> (dt: F32): Hand =>
-  let delta = target - hand.angle
-  let step = acceleration * dt
+func arrive (delta: F32) -> (velocity: F32) -> (limit: F32) -> (force: F32) -> (dt: F32): F32 =>
+  let step = force * dt
   let distance = abs delta / max 0.000001 dt
   let n = 1.0 + floor (sqrt (2.0 * distance / max 0.000001 step + 0.25) - 0.5)
   let braking = distance/n + (n-1.0)*step*0.5
-  let desired = min rate braking * (if delta < 0.0 then -1.0 else 1.0)
-  let v = clamp (hand.velocity-step) (hand.velocity+step) desired
+  let desired = min limit braking * (if delta < 0.0 then -1.0 else 1.0)
+  return clamp (velocity-step) (velocity+step) desired
+
+// At rest the rubber scrubs in place. Allow enough time for one
+// glove to take over from the other. As the tyres roll, the hands
+// can move the rim faster and let caster spin it back on a catch.
+// Both outputs are at the road wheels, in radians and radians/s.
+pub func push (angle: F32) -> (velocity: F32) -> (goal: F32) -> (speed: F32) -> (dt: F32): (F32,F32) =>
+  if dt <= 0.0:
+    return (angle,velocity)
+  let delta = goal-angle
+  if speed >= 6.0:
+    let step = clamp (-3.2 * dt) (3.2 * dt) delta
+    return (angle + step, step/dt)
+  let roll = smoothstep 0.0 2.4 speed
+  let catch = smoothstep 2.4 6.0 speed
+  let limit = lerp (lerp 3.45 rate roll) (3.2*ratio) catch / ratio
+  // At running speed a catch can reverse the full steering rate
+  // within a single physics step. The hands may glide on the rim.
+  let free = 2.0 * 3.2 * ratio * 240.0
+  let force = lerp (lerp 48.0 acceleration roll) free catch / ratio
+  let v = arrive delta velocity limit force dt
+  let next = clamp (-0.56) 0.56 (angle + v*dt)
+  return (next, if abs next >= 0.56 then 0.0 else v)
+
+func move (hand: Hand) -> (target: F32) -> (feed: F32) -> (dt: F32): Hand =>
+  let v = arrive (target-hand.angle) hand.velocity rate acceleration dt
   let open = lerp feed hand.open (fade 38.0 dt)
   return $Hand { angle: hand.angle + dt*v, velocity: v, open }
 

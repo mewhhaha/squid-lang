@@ -87,6 +87,7 @@ Drive with WASD, arrows, the touch pads or a controller. Tap or hold an arrow on
 Slide across to the other arrow to unwind and countersteer in one movement.
 The gap is straight ahead. Slide between Brake and Gas to feather the pedals
 or coast in the middle. Both thumbs work independently with Slide held.
+You can set the steering on the grid while the clutch is open.
 Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
 overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
@@ -308,7 +309,15 @@ Keyboard and touch steering build up over a short press. Holding a turn
 adds up to 1.6° of wheel angle through fast bends. Both recentre on release
 and use a smaller maximum steering angle at speed. The stick
 accepts a continuous position. Neither control reads the racing line.
-The rally rack has a 9.4 to 1 ratio. [rack.sq](rack.sq) moves the hands
+The rally rack has a 9.4 to 1 ratio. With the tyres scrubbing in
+place, the driver accelerates the rim at up to 48 rad/s², feeds it at
+3.45 rad/s and slows it down to stop on the intended angle. This gives
+roughly 1.48 seconds from centre to full lock on the grid. The rate
+increases as the tyres start rolling. Above 6 m/s the driver can let
+the wheel run back quickly through the gloves when catching a slide.
+The rates are tuning choices for the rally controls.
+
+[rack.sq](rack.sq) moves the hands
 independently. During a long turn, one hand guides the leather while the
 other grips it. Both settle when the driver holds the wheel steady.
 The palms roll about the rim as the elbows rise, feeding a fresh grip
@@ -375,6 +384,13 @@ of each windscreen and back window. Inside, a separate dry lining hangs
 from transverse bows and tucks above the rubber lip. At the base of each pane the
 bonnet or boot curves down to meet the rubber. The host test slices
 each of these panels through the seal to check the clearance.
+
+[shape.bands](shape.sq) joins each material separately along a seam.
+The wheel arch, roof gutter, window jamb, dashboard vents and Escort
+grille have matching positions on both sides of each material change.
+The rubber ends of the Trabant bumpers stand 3 mm proud of the blade
+and taper into the paint. The host checks both levels of body detail
+for triangles that cross material boundaries.
 
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
@@ -482,6 +498,23 @@ through both chase views.
 The caliper shapes and clearance around the hub are estimates. Braking
 uses the tyre solver and a shared nominal brake bias.
 
+The front knuckles follow the Ackermann angle of each tyre. Turning
+about a steering axis with caster and inward inclination changes the
+camber through a turn. In Factory class the 4A-GE Trueno uses the
+[Toyota FR repair manual, FA-4](https://files.aeu86.org/manuals/AE86Manual.pdf#page=51)
+figures of +20′ static camber, 3°40′ caster and 8°45′ inclination. The
+Trabant starts from the unladen angles in _Reparaturanleitung Trabant 601_,
+p. 10. Its leaf springs carry each wheel towards the loaded angles in the
+[P601 handbook, p. 64](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=65)
+as the suspension compresses. The driver adds 75 kg at rest.
+
+The Toyota and Escort share a rigid axle between their rear hubs.
+The BMW and Trabant rear arms move independently. The Golf and Peugeot
+have almost constant rear camber. The remaining alignment values, camber
+gains and the Cup setting of −1.25° at the front are estimates.
+These angles move the wheels, brakes and shadows. The force model
+uses slip angle without a separate camber thrust term.
+
 The moulded markings and tread follow the chosen tyre size. The Trueno,
 Golf and 205 run 185/60 R14, the BMW 195/65 R14, the Escort 165/80 R13 and
 the Trabant 145/80 R13. The older high-profile sizes assume an 80% section.
@@ -493,8 +526,8 @@ doesn't simulate pressure or temperature. Clay packs into the grooves on
 the verge and washes out in standing water. Spin speeds up drainage.
 
 Each tyre casts a contact shadow along its own steering direction. Its
-footprint follows the loaded radius, tread width and sideways flex of the
-belt. The shadow widens and softens when the suspension lifts a wheel.
+footprint follows the bottom of the tilted tread, the loaded radius and
+the sideways flex of the belt. The shadow widens and softens when the suspension lifts a wheel.
 The floor pan uses the same approximation of how much sky a rectangle
 blocks at a given height above the gravel.
 
@@ -618,10 +651,16 @@ arching ferns and broadleaf shrubs. A fir bough has a crooked leader with
 the twigs. At startup the renderer bakes these and the curved cherry
 sprays into two layers of the material array. Premultiplied colours keep
 the edges clean as the smaller mip levels average the needles and gaps.
-Each near fir carries 21 whorls. The arched bough and both side sprays
-share a growth code, so their angle, reach and sag vary together from
-tree to tree. The tips flex farther than the trunk in the wind.
-The renderer records two views of each tree species. Between 78% and
+Each near fir carries 21 whorls, 27 intermediate shoots and a tuft of
+three shoots at the top. The arched bough and both side sprays share a
+growth code, so their angle, reach and sag vary together from tree to
+tree. Each cherry fork supports smaller branches with fans of leaves
+attached along the wood. Their tips flex farther than the trunk in wind.
+
+At full resolution a 1280 × 1920 texture holds six fir crowns and three
+wild cherries. Tall trees with shaded lower branches and shorter trees
+growing in open ground keep their distinctive outlines in the distance.
+The same growth parameters shape the near and far trees. Between 78% and
 100% of the detail range a shared coverage mask blends the near branches
 into the distant tree images.
 
@@ -752,6 +791,21 @@ again at the sides of the beam and at opaque surfaces. It samples more
 densely near the source, integrates the two cones through the mist, then
 adds that light to the sun shafts without changing the amount of visible
 background. Rainfall, viewing angle and brake effort affect the glow.
+
+In the cockpit, [aperture.ts](aperture.ts) splits each car's window mesh
+into patches, preserving the total area and centre of each pane. The
+[cabin lighting pass](shaders/bounce.frag) samples the current surroundings
+through those patches. A wider patch or a nearer pane receives a larger
+share of the light. The sun, work lights and other cars' lamps shine
+through the [window openings](shaders/aperture.glsl), including the small
+quarter lights on the Golf. Fourteen LEDs on the dash contribute the same
+colours that the driver sees on the countdown and at each shift point.
+
+The pass stores the total light and its first directional moment for
+each colour on a 24 × 16 × 16 grid inside the car, or 12 × 8 × 8 at
+reduced detail. [The cockpit shader](shaders/cabin.frag) interpolates
+between eight neighbouring points and uses the surface normal to shade
+the gloves, wheel and trim as they move through that light.
 
 The cockpit has a separate depth atlas in millimetres. One square
 maps the sun through the cabin, while the other two squares form
@@ -953,8 +1007,33 @@ On the higher setting, the renderer traces the view through both
 interfaces of a drop into the lit cabin or scenery behind the window.
 The blur buffer holds a temporary copy of just the regions behind the
 nearby panes. Refraction reaches up to 3% of the image height and a
-depth test keeps the rays from picking up foreground objects. On the
-bonnet, streaks move with distance travelled.
+depth test keeps the rays from picking up foreground objects.
+
+[Water on the paint](shaders/coat.glsl) uses a three-dimensional grid
+fixed to the body. Projecting each bead onto the local tangent plane
+keeps the highlights continuous over a rolled wing or a panel joint.
+The finer beads fade out as the pixel footprint grows. Larger drops
+draw winding trails down the doors. On the bonnet and roof, the
+distance travelled advances the water towards the rear of the car.
+The ivory roof of the Trabant uses a second enamel colour under the
+same wet coating. On parts such as the roof and the tyres, the shader
+keeps the calculated shading separate from the byte that identifies
+the material variant.
+
+The [rain clock](shaders/arrival.glsl) gives the paint ripple and the
+[airborne beads](shaders/rebound.vert) the same impact time and position
+within each 125 mm square. The higher setting samples the top of the
+painted mesh on a [20 mm grid](projection.ts). It rejects steep slopes
+and steps next to the glass. A strike launches three secondary drops.
+Their flight follows gravity and drag towards the airflow along the
+panel, using the motion of the body between frames. The motion is
+evaluated from the time of impact so a dropped frame cannot add a kick.
+
+For a bead large enough to resolve, the [rain shader](shaders/fall.frag)
+refracts a viewing ray twice through a sphere, checking the bonnet below
+it before sampling the forest. The angle to the light and shadows from
+the trees determine the glint. Both falling and rebounding drops spread
+their light across the [camera exposure](shaders/rainfall.glsl).
 
 [spray.sq](spray.sq) intersects the paths of airborne clods, stones and water
 with the moving, tilted windscreen of the selected car. Impacts scatter

@@ -9,7 +9,8 @@ import { Chassis } from "./fleet"
 import { Shape, corner, stuff, weave } from "./shape"
 
 const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
-const ivory = stuff 0xebe6d9 0.30 0.0 shape.plain 0.83
+// A quarter selects a fixed second colour under the clear coat.
+const ivory = stuff 0xebe6d9 0.30 0.0 shape.paint 0.25
 const trim = stuff 0x17181a 0.43 0.0 shape.plain 0.64
 const seal = stuff 0x090a0d 0.71 0.0 shape.plain 0.46
 const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
@@ -124,13 +125,15 @@ pub func panel (out: own Shape) -> (car: Chassis): Shape =>
     out := corner self (a + n * 0.003 - up * 0.003) (n + up * 0.49) k 0.1 finish
     out := corner self (b + n * 0.004) n k 0.2 finish
     out := corner self (b + n * 0.003 - up * 0.004) (n - up * 0.51) k 0.3 finish
+    out := corner self (b + n * 0.003 - up * 0.004) (n - up * 0.51) k 0.3 metal
     out := corner self (b + n * 0.002 - up * 0.006) n k 0.4 metal
     out := corner self (b + n * 0.004 - up * 0.008) (n + up) k 0.5 metal
     out := corner self (b + n * 0.004 - up * 0.012) (n - up * 0.5) k 0.6 metal
     out := corner self (b + n * 0.001 - up * 0.014) (n - up * 1.4) k 0.7 metal
+    out := corner self (b + n * 0.001 - up * 0.014) (n - up * 1.4) k 0.7 seal
     out := corner self (b - n * 0.008 - up * 0.014) (n * 0.4 - up) k 0.8 seal
     out := corner self (b - n * 0.015 - up * 0.008) (n * (-0.3) - up) k 0.9 seal
-  return weave out start (steps * 4 + 1) 10 true
+  return shape.bands out start (steps * 4 + 1) #[4,5,3] true
 
 // The upper seal sits on the plane of the glass, even on a fastback.
 // A larger bend at each end rounds off the top of the opening.
