@@ -2244,7 +2244,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
       cabin: in_car state, wiper: rain.swish me.wiper tempo, rain: fall,
       one: rival 1, two: rival 2, three: rival 3, four: rival 4, five: rival 5,
       engine: me.chassis.id, pan: body_pan,
-      gears: sound.mesh me.chassis me.a.spin me.b.spin me.c.spin me.d.spin pitch_of_car,
+      box: sound.transmission me pitch_of_car,
       a: lf, b: rf, c: lr, d: rr,
     }
     if told.clocked:

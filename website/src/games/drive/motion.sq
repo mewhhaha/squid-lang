@@ -81,6 +81,8 @@ pub type Car is data = $Car {
   steer: F32, rack_speed: F32, grip: rack.Grip, gaze: Gaze, wiper: F32,
   gas: F32,       // requested by the driver
   throttle: F32,  // actual opening after shifts, limiter and traction control
+  // Signed input torque in Nm from the converged clutch solution.
+  transmitted: F32, reversing: Bool,
   brake: F32,
   gear: U32, previous: U32,
   // Seconds disconnected, and elapsed time for the hand on the lever.
@@ -118,7 +120,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     vx: 0.0, vy: 0.0, vz: 0.0,
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
     a: nose, b: nose, c: tail, d: tail,
-    steer: 0.0, rack_speed: 0.0, grip: rack.resting, gaze: forward, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0,
+    steer: 0.0, rack_speed: 0.0, grip: rack.resting, gaze: forward, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0, transmitted: 0.0, reversing: false,
     gear: 1, previous: 1, shift: 0.0, hand: rack.seated 1, feet: rack.waiting, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
     soil_left: 0.02, soil_right: 0.02, rub: free, paint_left: fresh, paint_right: fresh, damage: dents.fresh,
@@ -370,7 +372,7 @@ pub func flywheel (setup: Chassis): F32 =>
 
 // The driver eases off the clutch to avoid stalling. The 601's
 // overrunning clutch cannot transmit torque from the road in fourth.
-func couple (car: Car) -> (x: Axle) -> (reverse: Bool) -> (gas: F32) -> (dt: F32): (Pair, F32) =>
+func couple (car: Car) -> (x: Axle) -> (reverse: Bool) -> (gas: F32) -> (dt: F32): (Pair, F32, F32) =>
   let setup = car.chassis
   let idle = fleet.idle setup
   let gear = if reverse then 0.0 - fleet.ratio setup 0 else fleet.ratio setup car.gear
@@ -411,7 +413,8 @@ func couple (car: Car) -> (x: Axle) -> (reverse: Bool) -> (gas: F32) -> (dt: F32
     through := gear * (if torque < 0.0 then 1.0 / efficiency else efficiency)
     driven := axle x (through * torque) true limited dt
   let revs = clamp idle (setup.limit + 100.0) ((speed - torque * step) * rpm_per_rad)
-  return (driven, revs)
+  return (driven, revs, torque)
+
 // Use the forces that actually survived the combined grip limit. A
 // radial stiffness of about 200 N/mm for a 185 mm section, scaled by
 // width. A short relaxation damps changes in load between bumps.
@@ -560,7 +563,7 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
     brake: stop * 0.18, lock: hands.lock, assisted: hands.assisted, cup: setup.cup,
   }
   let driving = if fwd then nose else tail_axle
-  let (driven, revs) = if neutral then (axle driving 0.0 false false dt, car.revs) else couple car driving backwards gas dt
+  let (driven, revs, transmitted) = if neutral then (axle driving 0.0 false false dt, car.revs, 0.0) else couple car driving backwards gas dt
   let free = axle (if fwd then tail_axle else nose) 0.0 false false dt
   let front_pair = if fwd then driven else free
   let rear_pair = if fwd then free else driven
@@ -629,6 +632,8 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   car.b.brake := brakes.advance self front_iron fb.braked speed b.water dt
   car.c.brake := brakes.advance self rear_iron fc.braked speed c.water dt
   car.d.brake := brakes.advance self rear_iron fd.braked speed d.water dt
+  car.transmitted := transmitted
+  car.reversing := backwards and not neutral
   car.revs := revs
   car.throttle := gas
   car.push_long := self + (al - self) * dt * 9.0
@@ -863,6 +868,7 @@ pub func gearbox (car: own Car) -> (hands: Hands) -> (seconds: F32): Car =>
       car.shift := 0.14
   if gear != car.gear:
     car.previous := gear
+    car.transmitted := 0.0
     car.throttle := 0.0
   return car
 

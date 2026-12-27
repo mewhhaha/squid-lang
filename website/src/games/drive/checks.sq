@@ -319,6 +319,7 @@ func check_motion (): Unit ! { test.Test } =>
         car := motion.drive road self input (1.0 / 30.0)
       use test.holds "still rolling" (car.speed > 13.0 and abs car.spot.left < circuit.half)
       use test.eq "fourth still engaged" 4u32 car.gear
+      use test.eq "overrunning clutch unloads the gears" 0.0 (sound.transmission car 1.0).load
       use test.near "601 freewheels on overrun" 1.0 650.0 car.revs
   return ()
 
@@ -690,6 +691,13 @@ func check_clutch (): Unit ! { test.Test } =>
     car.revs := shaft car
     let dt = 1.0 / 240.0
     let live = motion.drive road car hands dt
+    let driven = sound.transmission live 1.0
+    let lift = @copy hands
+    lift.gas := 0.0
+    let coasting = sound.transmission (motion.drive road car lift dt) 1.0
+    use test.holds "torque reverses on overrun" (driven.load > 0.0 and coasting.load < 0.0)
+    let passing = sound.transmission live 1.2
+    use test.near "gearbox Doppler" 0.001 (1.2*driven.pair) passing.pair
     use test.near "in gear, shafts agree" 0.9 (shaft live) live.revs
     // Starting from matching speeds, an open clutch lets the crank
     // lose revs on an upshift even with the accelerator held down.
@@ -699,6 +707,7 @@ func check_clutch (): Unit ! { test.Test } =>
     let loss = spec.torque * (0.095 + 0.147 * car.revs / spec.limit)
     let change = dt * 60.0 / (motion.flywheel spec * tau)
     use test.eq "fourth engaged" 4u32 higher.gear
+    use test.eq "no load during upshift" 0.0 (sound.transmission higher 1.0).load
     use test.near "upshift throttle cut" 0.0001 0.0 higher.throttle
     use test.near "free crank deceleration" 0.01 (car.revs - change * loss) higher.revs
     use test.holds "still matching fourth" (higher.revs > shaft higher + 150.0)
@@ -708,6 +717,7 @@ func check_clutch (): Unit ! { test.Test } =>
     down.change := $motion.Lower
     let lower = motion.drive road (motion.gearbox (@copy car) down dt) down dt
     use test.eq "second engaged" 2u32 lower.gear
+    use test.eq "no gear whine from throttle blip" 0.0 lower.transmitted
     use test.holds "throttle blip" (lower.gas == 0.0 and lower.throttle > 0.5)
     let net = fleet.torque spec car.revs * lower.throttle - loss * (1.0 - lower.throttle)
     use test.near "free crank acceleration" 0.01 (car.revs + change * net) lower.revs
@@ -717,6 +727,11 @@ func check_clutch (): Unit ! { test.Test } =>
     coast.change := $motion.Automatic
     car.revs := fleet.idle spec
     car.vz := 50.0
+    let pedal = @copy lift
+    pedal.brake := 1.0
+    let back = motion.drive road (motion.put road 150.0 0.0 1.0 spec) pedal 0.14
+    let reverse = sound.transmission back 1.0
+    use test.holds "reverse engages a separate pair" (reverse.reverse and reverse.load > 0.0 and reverse.pair > 0.0)
     use test.eq "automatic downshift guard" 3u32 (motion.gearbox car coast dt).gear
   return ()
 
@@ -1031,13 +1046,27 @@ func check_arch (): Unit ! { test.Test } =>
     w.spin := spin
     let air = sound.patch w chassis 1.0 0.72
     use test.eq "unloaded" 0.0 (air.roll + air.grit + air.scrub + air.water)
-    let mesh = sound.mesh chassis spin spin spin spin 1.0
-    let hand = sound.mesh chassis spin spin 0.0 0.0 1.0
-    use test.eq "brake locks rear" (if chassis.front_drive then mesh else 0.0) hand
-    use test.near "differential" 0.0001 (mesh * 0.5) (sound.mesh chassis spin 0.0 spin 0.0 1.0)
-    use test.near "same pitch in reverse" 0.0001 mesh (sound.mesh chassis (-spin) (-spin) (-spin) (-spin) 1.0)
+    let hz = sound.shaft chassis spin spin spin spin 1.0
+    let hand = sound.shaft chassis spin spin 0.0 0.0 1.0
+    use test.eq "brake locks rear" (if chassis.front_drive then hz else 0.0) hand
+    use test.near "differential" 0.0001 (hz * 0.5) (sound.shaft chassis spin 0.0 spin 0.0 1.0)
+    use test.near "same pitch in reverse" 0.0001 hz (sound.shaft chassis (-spin) (-spin) (-spin) (-spin) 1.0)
+    let crown = fleet.crown i
+    for gear in 0..chassis.gears + 1:
+      let box = sound.mesh chassis gear chassis.torque hz
+      let teeth = fleet.selected chassis gear
+      let drive = hz * fleet.reduction chassis gear
+      let lay = if chassis.front_drive then drive else drive * chassis.primary.pinion / chassis.primary.wheel
+      use test.near "ten turns of the ring gear" 0.0002 (10.0*crown.wheel) box.final
+      use test.near "both sides of the mesh" 0.001 (lay*teeth.pinion) box.pair
+      use test.near "both sides of the constant pair" 0.001 (lay*chassis.primary.wheel) box.input
+      use test.eq "reverse idler" (gear == 0) box.reverse
+      use test.eq "direct drive bypasses selection" (not chassis.front_drive and gear == 4) (box.pair == 0.0)
+      use test.eq "one peak torque" 1.0 box.load
     if i == fleet.trueno:
-      use test.near "ten turns of the ring gear" 0.0001 430.0 mesh
+      use test.near "T50 second" 0.0002 1333.0 (sound.mesh chassis 2 0.0 hz).pair
+    if i == fleet.escort:
+      use test.near "39 tooth final" 0.0002 390.0 (sound.mesh chassis 1 0.0 hz).final
   return ()
 
 io test_arch (): test.Report => test.run check_arch

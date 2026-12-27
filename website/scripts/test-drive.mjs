@@ -1550,7 +1550,7 @@ function archChannels() {
   for (let wheel = 0; wheel < 4; wheel++) {
     let near = 0;
     let far = 0;
-    const packet = new Float32Array(73);
+    const packet = new Float32Array(79);
     packet[0] = 1100;
     packet[8] = 1;
     const k = 15 + wheel * 7;
@@ -1583,16 +1583,71 @@ archChannels();
 
 const invert = (v) => v / (1 - Math.abs(v));
 
+// Listen for the three meshing frequencies without the engine and road
+// bed. At 32 output turns/s the T50 in second has a 31-tooth driven
+// gear, a 33/22 layshaft factor and a 10-tooth axle pinion. In fourth
+// the input and output lock together and bypass the selected mesh.
+function transmissionLines(load, direct) {
+  const box = microphone();
+  const bare = microphone();
+  const packet = new Float32Array(79);
+  packet[0] = 1920 * (direct ? 1 : (31 * 33) / (22 * 23));
+  packet[1] = 0.9;
+  packet[8] = packet[9] = 1;
+  const empty = packet.slice();
+  packet[13] = 320;
+  packet.set([32, direct ? 0 : 992, direct ? 736 : 1488, load, 0, 1], 73);
+  const lines = [320, 992, direct ? 736 : 1488];
+  const real = [0, 0, 0];
+  const imag = [0, 0, 0];
+  const signal = new Float64Array(128);
+  let sample = 0;
+  // Allow the oscillators and gearbox case to settle before measuring
+  // a whole number of tooth contacts (4,000 samples at 32 kHz).
+  for (let block = -40; block < Math.ceil(4000 / signal.length); block++) {
+    bare.step(empty, (words) => {
+      const pcm = new Float32Array(words.buffer, words.byteOffset, words.length);
+      for (let j = 0; j < signal.length; j++) signal[j] = invert(pcm[2 * j]);
+    });
+    box.step(packet, (words) => {
+      if (block < 0) return;
+      const pcm = new Float32Array(words.buffer, words.byteOffset, words.length);
+      for (let j = 0; j < signal.length && sample < 4000; j++, sample++) {
+        const v = invert(pcm[2 * j]) - signal[j];
+        for (let k = 0; k < lines.length; k++) {
+          const phase = (2 * Math.PI * lines[k] * sample) / 32000;
+          real[k] += v * Math.cos(phase);
+          imag[k] += v * Math.sin(phase);
+        }
+      }
+    });
+  }
+  assert.equal(sample, 4000);
+  return real.map((r, i) => Math.hypot(r, imag[i]) / 2000);
+}
+{
+  const open = transmissionLines(0, false);
+  const pull = transmissionLines(1, false);
+  const coast = transmissionLines(-0.2, false);
+  const direct = transmissionLines(1, true);
+  for (let i = 0; i < 3; i++) {
+    assert(pull[i] > 0.006 && pull[i] > 5 * open[i]);
+    assert(coast[i] > 3 * open[i] && coast[i] < pull[i]);
+  }
+  assert(Math.abs(direct[0] - pull[0]) < 0.001);
+  assert(direct[1] < 0.001 && direct[2] < pull[2] / 5);
+}
+
 // Recover the signal before the final soft limiter. All five rivals
 // playing together must equal the sum of the same engines heard alone.
 function packChannels() {
   const slots = Array.from({ length: 6 }, microphone);
   const energy = new Float64Array(10);
   for (let i = 0; i < 50; i++) {
-    const packet = new Float32Array(73);
+    const packet = new Float32Array(79);
     const mix = new Float64Array(256);
     for (let k = 0; k < 5; k++) {
-      const track = new Float32Array(73);
+      const track = new Float32Array(79);
       const offset = 43 + 6 * k;
       track.set([3000 + 145 * k + i * 9, (k - 2) * 0.4, 0.23, 0.69, 0.22, k + 1], offset);
       packet.set(track.subarray(offset, offset + 6), offset);
@@ -2325,7 +2380,16 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(lights[75 + 4 * car] * 2 - bodyWidths[id]) < 0.0002);
   }
   if (compare) {
-    assert.equal(controls.length, 73);
+    assert.equal(controls.length, 79);
+    const [shaft, pair, input, torque, reverse, cup] = controls.subarray(73);
+    assert(shaft >= 0 && pair >= 0 && pair <= 7800 && input >= 0 && input <= 7800);
+    assert(Math.abs(torque) < 1.3501);
+    assert(reverse === 0 || reverse === 1);
+    assert.equal(cup, cues[30]);
+    const front = choice === 2 || choice === 4 || choice === 5;
+    if (front) assert.equal(input, 0);
+    if (!front && !reverse && cues[0] === 4) assert.equal(pair, 0);
+    if (cues[1] > 0) assert.equal(torque, 0);
     assert.equal(controls[14], cues[43]);
     assert(controls[13] >= 0 && controls[13] <= 3800);
     for (let i = 15; i < 43; i += 7) {

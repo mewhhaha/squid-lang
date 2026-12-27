@@ -1458,13 +1458,22 @@ of water has a longer noise tail. These are sound design estimates.
 The mixer sums all audible hits into one stereo buffer per frame before
 cabin filtering and forest reflections. Seeking fades the old tails.
 
-The final-drive pitch uses the mean speed of the two driven wheels and
-the final ratio, so locking both rear wheels interrupts the whine on
-a rear-drive car. The pinion counts come from the same FIA forms as
-the gear pairs. The fictional Cup final drives keep the original
-pinion and vary the effective ratio continuously.
+The gearbox sound follows the teeth in [fleet.sq](fleet.sq). Mean driven
+wheel speed sets the final-drive and output shaft speeds. Lock both rear
+wheels in the Trueno and those tones stop. At ten wheel revolutions per
+second in the factory car, the 43-tooth crown produces 430 contacts per
+second. In second gear the 31-tooth driven gear meshes at 1,333 Hz.
+Fourth connects the shafts directly. The constant mesh on the layshaft
+still turns under very little load. The fictional Cup builds keep the
+pinion and vary the effective final ratio continuously.
 
-When AudioWorklet is available, [motor.ts](motor.ts) receives 73 control
+[motion.sq](motion.sq) passes the signed clutch torque to the synthesiser.
+It distinguishes pulling, engine braking and freewheeling in the 601.
+Torque reversals take up backlash and excite a short knock. The shaft
+response to combustion, tooth runout, louder reverse gear, case resonances
+and sound levels are estimates.
+
+When AudioWorklet is available, [motor.ts](motor.ts) receives 79 control
 values per update and runs the Squid `motor` process on the audio thread.
 The browser shares the compiled code and gives the synthesizer its own
 memory. Each call generates 128 stereo samples at 32 kHz. Cubic
