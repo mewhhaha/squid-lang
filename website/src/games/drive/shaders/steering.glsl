@@ -43,12 +43,31 @@ vec3 aim_arm(vec3 a, vec3 b, vec3 v) {
   return v + cross(axis,v + cross(axis,v) / max(0.001,1.0+dot(a,b)));
 }
 
+// The belts take the lateral and braking load. The backrest limits
+// travel under acceleration. Displacements are in millimetres, relative
+// to the seat with +x to the left.
+vec3 shoulder_load(vec2 acceleration, float rise) {
+  float side = clamp(-0.88*acceleration.x,-9.6,9.6);
+  float surge = clamp(-1.04*acceleration.y,-4.0,12.0);
+  return vec3(side,2.4*rise - 0.21*surge,surge + 1.7*rise);
+}
+
+// Follow only a little of the head turn. The two shoulders rotate about
+// the spine and one shoulder advances as the driver looks into a turn.
+vec3 upper_back(vec3 load, vec2 glance, float lateral) {
+  return load + vec3(0,lateral*glance.y*0.25,-lateral*glance.x*0.068);
+}
+
+vec3 shoulder_at(float side, vec3 load, vec2 glance) {
+  vec3 displacement = upper_back(load,glance,-side*190.0);
+  vec3 rest = vec3(side*190.0,-29.0,-512.0);
+  // From car space to the coordinates of the raked steering wheel.
+  return rest + vec3(-displacement.x,rotation(-0.26)*displacement.yz);
+}
+
 // Intersection of the spheres reached by the upper and lower arms.
 // The elbow tracks downwards and outwards about the line of reach.
-vec3 shoulder_at(float side) { return vec3(side*190.0,-29.0,-512.0); }
-
-vec3 elbow_at(vec3 wrist, float side, vec3 neutral, float align, float spread) {
-  vec3 shoulder = shoulder_at(side);
+vec3 elbow_at(vec3 wrist, vec3 shoulder, float side, vec3 neutral, float align, float spread) {
   vec3 reach = shoulder - wrist;
   float span = length(reach);
   vec3 axis = reach/span;
@@ -111,20 +130,25 @@ void move_stick(inout vec3 p, inout vec3 n, vec3 shaft, float height, uint secti
 // z and w are accelerator and service brake travel.
 uniform vec4 pedals;
 
-float handle_pitch(float pull) { return mix(0.67,0.43,pull)-0.26; }
+// The column change passes over the handbrake. Tip the 601's
+// fly-off lever forward on its bracket to clear the moving forearm.
+float handle_pitch(float pull, bool columnShift) {
+  return mix(0.67,0.43,pull)-0.26+(columnShift ? 0.08 : 0.0);
+}
 vec3 handle_pivot(float side) {
   return vec3(250.0*side,rotation(-0.26)*vec2(-451.0,-350.0));
 }
 
-void parking_lever(inout vec3 p, inout vec3 n, float seat, bool moves, float pull) {
-  mat2 pitch = rotation(moves ? handle_pitch(pull) : -0.26);
+void parking_lever(inout vec3 p, inout vec3 n, float seat, bool moves, float pull, bool columnShift) {
+  mat2 pitch = rotation(moves ? handle_pitch(pull,columnShift) : -0.26);
   p.yz = pitch * p.yz;
   n.yz = pitch * n.yz;
   p += handle_pivot(-seat);
 }
 
 void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
-               float seat, bool columnShift, vec4 gears, vec4 grips, vec2 lever, vec2 brakeHand) {
+               float seat, bool columnShift, vec4 gears, vec4 grips, vec2 lever, vec2 brakeHand,
+               vec3 load, vec2 glance) {
   vec3 hub = vec3(236.0,-12.0,lever.x);
   bool upper = part.x == 14u;
   bool sleeve = part.x == 9u || upper;
@@ -147,7 +171,7 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
   vec3 grip = vec3(side*161.63,58.83,0.0);
   vec3 knob = columnShift ? hub + vec3(rotation(lever.y)*vec2(92.43,-4.61),1.57)
                           : floor_knob(side,lever);
-  vec3 handle = handle_pivot(side) + vec3(0,rotation(handle_pitch(brakeHand.y))*vec2(296.0,0));
+  vec3 handle = handle_pivot(side) + vec3(0,rotation(handle_pitch(brakeHand.y,columnShift))*vec2(296.0,0));
   vec3 target = mix(knob,handle,brake);
   float transfer = 4.0*brake*(1.0-brake)*take;
   // A transfer starts with the same small lift off the knob as a
@@ -187,7 +211,7 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
     float bank = columnShift ? lever.y-1.663 : side*(0.872-0.095*lane+0.01*throwZ);
     float rock = columnShift ? 0.0 : -0.32+0.10*lane+0.06*throwZ;
     float roll = mix(hold.angle,mix(bank,-side*0.349,brake),take);
-    mat2 pitch = rotation(mix(rock,handle_pitch(brakeHand.y),brake)*take);
+    mat2 pitch = rotation(mix(rock,handle_pitch(brakeHand.y,columnShift),brake)*take);
     palm = mat3(1,0,0, 0,pitch[0], 0,pitch[1])*mat3(rotation(roll));
     if (!columnShift) {
       mat2 swing = rotation(-side*(0.77+0.075*lane)*(1.0-brake)*take);
@@ -225,7 +249,8 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
   // elbow inwards a little more to reach first and third.
   float tuck = 0.27*follow;
   if (columnShift) tuck += 0.39*smoothstep(0.30,0.60,extension)*(1.0-brake);
-  vec3 elbow = elbow_at(joint,side,outward,tuck,outsideArm ? room : 0.52);
+  vec3 shoulder = shoulder_at(side,load,glance);
+  vec3 elbow = elbow_at(joint,shoulder,side,outward,tuck,outsideArm ? room : 0.52);
   vec3 axis = normalize(elbow-joint);
   // While the grip is open, let the palm follow the forearm.
   // Keep the centre of contact on the arc above the levers.
@@ -238,7 +263,7 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
                 aim_arm(outward,guide,palm[2]));
     joint = contact + aim_arm(outward,guide,joint-contact);
     outward = guide;
-    elbow = elbow_at(joint,side,outward,tuck,0.52);
+    elbow = elbow_at(joint,shoulder,side,outward,tuck,0.52);
     axis = normalize(elbow-joint);
   }
   if (sleeve) {
@@ -250,22 +275,54 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
     vec3 across = normalize(cross(axis,vec3(0,1,0))) * side;
     float twistBack = atan(dot(across,cuffY),dot(across,cuffX))*smoothstep(0.0,1.0,t);
     vec3 dx = cos(twistBack)*cuffX + sin(twistBack)*cuffY;
-    // Turn the fabric over the elbow without disconnecting the seam.
-    // The last forearm and first upper arm ring share the bisector.
-    if (upper || p.z > 1.0-204.0/244.0) {
-      vec3 arm = normalize(shoulder_at(side)-elbow);
-      vec3 halfWay = normalize(arm+axis);
-      float distance = upper ? p.z*317.0 : (1.0-p.z)*244.0;
-      float u = min(1.0,distance/204.0);
-      float straight = u + u*(1.0-u)*(2.0*u-1.0)*0.20;
-      vec3 tangent = normalize(mix(halfWay,upper ? arm : axis,straight));
-      dx = aim_arm(axis,tangent,dx);
-      axis = tangent;
-      if (upper) center = mix(elbow,shoulder_at(side),p.z);
-    }
     vec3 dy = cross(dx,axis)*side;
-    p = center + p.x * dx + p.y * dy;
-    n = normalize(dx * n.x + dy * n.y + axis * n.z);
+    vec3 roundArm = p.x*dx + p.y*dy;
+    vec3 fabric = n.x*dx + n.y*dy;
+    float distance = upper ? p.z*317.0 : (1.0-p.z)*244.0;
+    if (upper || distance < 238.0) {
+      // The seam bends around the outside of the elbow and gathers
+      // along the inside. Work in the plane containing the three joints.
+      vec3 arm = normalize(shoulder-elbow);
+      float sideOfElbow = upper ? 1.0 : -1.0;
+      vec3 ahead = normalize(arm+axis);
+      vec3 into = dot(arm,axis) < 0.99999 ? normalize(arm-axis) : dy;
+      float c = clamp(dot(arm,ahead),0.01,1.0);
+      float s = max(dot(arm,into),0.0);
+      vec3 inside = ahead*s + into*c;
+      // Preserve the component along the hinge. Offset each longitudinal
+      // seam according to its position on the sleeve.
+      float v = dot(roundArm,inside);
+      float amount = dot(fabric,inside);
+      float positive = 0.5*(v+sqrt(v*v+20.0));
+      float radial = v-positive*(1.0-sqrt(c))*(1.0-smoothstep(119.0,238.0,distance));
+      float span = 116.0+94.0*smoothstep(-48.0,54.0,v);
+      vec3 line = upper ? arm : axis;
+      vec3 bend = into*c - ahead*(sideOfElbow*s);
+      vec3 point = line*(distance*sideOfElbow)+bend*radial;
+      if (distance < span) {
+        // Quadratic arc through the joint with a continuous tangent
+        // where the two halves of the sleeve meet.
+        float crown = (positive-v)+63.0*smoothstep(-76.0,38.0,v);
+        float handle = min((c*span-s*radial)*0.82,c*2.7 + crown*s/(1.0+c));
+        float start = (radial+s*handle)/c;
+        vec2 end = vec2(c*span-s*radial,s*span+c*radial);
+        float u = distance/span;
+        u += 0.55*u*(1.0-u);
+        vec2 h = vec2(handle,start);
+        vec2 m = mix(vec2(0,start),h,u);
+        vec2 k = mix(h,end,u);
+        vec2 f = mix(m,k,u);
+        point = ahead*(sideOfElbow*f.x)+into*f.y;
+        vec2 tangent = normalize(k-m);
+        line = ahead*tangent.x + into*(sideOfElbow*tangent.y);
+        bend = into*tangent.x - ahead*(sideOfElbow*tangent.y);
+      }
+      p = elbow + point + (roundArm-inside*v);
+      n = normalize(fabric-inside*amount + bend*amount + line*n.z);
+    } else {
+      p = center + roundArm;
+      n = normalize(fabric + axis * n.z);
+    }
   } else {
     vec3 delta = p - grip;
     if (part.x == 10u) {

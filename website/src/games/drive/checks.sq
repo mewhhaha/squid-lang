@@ -6,6 +6,7 @@ import * as body from "./body"
 import * as broadcast from "./broadcast"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
+import * as dents from "./dents"
 import * as drift from "./drift"
 import * as school from "./school"
 import * as rack from "./rack"
@@ -323,10 +324,16 @@ func check_contact (): Unit ! { test.Test } =>
       let (apart, clear) = motion.bump (@copy b) (@copy a)
       use test.near "symmetric impact" 0.0001 rear.vz clear.vz
       use test.near "symmetric displacement" 0.0001 nose.z apart.z
+      use test.holds "the two facing bumpers move" (rear.damage.nose.left > 0.0 and nose.damage.tail.left > 0.0)
+      use test.near "even across the front" 0.00001 rear.damage.nose.left rear.damage.nose.right
+      use test.near "even across the rear" 0.00001 nose.damage.tail.left nose.damage.tail.right
+      use test.near "order of the pair does not matter" 0.00001 rear.damage.nose.left clear.damage.nose.left
+      use test.near "opposite bumpers stay straight" 0.00001 0.0 (rear.damage.tail.left + nose.damage.nose.right)
       // Moving away but still overlapping. No second kick.
       b.vz := 18.0
       let (slower, faster) = motion.bump (@copy a) (@copy b)
       use test.holds "no catch from behind" (slower.vz == a.vz and faster.vz == b.vz and slower.knock == 0.0)
+      use test.holds "separating bodies do not crumple" (not slower.damage.bent and not faster.damage.bent)
       b.vz := 9.0
       // Both bumper corners are clear at this offset. The adjacent
       // flat panels contact just a few centimetres farther in.
@@ -348,6 +355,46 @@ func check_contact (): Unit ! { test.Test } =>
   use test.holds "rotating nose makes contact" (spun.yawing < swing.yawing and pushed.vx > 0.1)
   use test.holds "rotation pays for translation" (energy spun + energy pushed < energy swing)
   return ()
+
+func check_dents (): Unit ! { test.Test } =>
+  for id in 0..fleet.count:
+    let car = fleet.spec id
+    let x = car.width * 0.5
+    let z = car.length * 0.5
+    let tap = dents.impact dents.fresh car x 0.51 0.0 1.0 0.0 1.8
+    use test.holds "below plastic yield" (not tap.bent)
+    let struck = dents.impact tap car x 0.51 0.35 1.0 0.0 2.40
+    let again = dents.impact (@copy struck) car x 0.55 0.35 1.0 0.0 2.40
+    use test.holds "a second blow deepens the dent" (again.left.door.depth > struck.left.door.depth)
+    use test.near "energy puts the fold between both blows" 0.00001 0.53 again.left.door.y
+    let deep = dents.impact again car x 0.55 0.35 1.0 0.0 240.0
+    use test.near "material limit" 0.00001 (if id == fleet.trabant then 0.009 else 0.049) deep.left.door.depth
+    let bent = dents.impact deep car x 0.42 z 0.6 0.8 36.0
+    use test.holds "near mount goes farther" (bent.nose.left > bent.nose.right and bent.nose.right > 0.0)
+    use test.holds "same hit catches the wing" (bent.left.front.depth > 0.0 and bent.left.door.depth > 0.0)
+    use test.holds "opposite doors, wings and tail untouched" (bent.right.door.depth + bent.right.front.depth + bent.right.rear.depth + bent.left.rear.depth + bent.tail.left + bent.tail.right == 0.0)
+    let other = dents.impact dents.fresh car (0.0-x) 0.42 (0.0-z) (-0.6) (-0.8) 36.0
+    use test.near "opposite strike" 0.00001 bent.nose.left other.tail.right
+    use test.near "opposite strike on far mount" 0.00001 bent.nose.right other.tail.left
+    use test.near "opposite strike on a wing" 0.00001 bent.left.front.depth other.right.rear.depth
+    use test.near "left exhaust" 0.00001 other.tail.left (dents.tail_shift other car x)
+    use test.near "right exhaust" 0.00001 other.tail.right (dents.tail_shift other car (0.0-x))
+    use test.near "middle of rear cross-member" 0.00001 ((other.tail.left+other.tail.right)*0.5) (dents.tail_shift other car 0.0)
+    use test.eq "straight exhaust" 0.0 (dents.tail_shift bent car x)
+    let fresh = dents.describe #[] dents.fresh car
+    let shape = dents.describe #[] bent car
+    use test.eq "undamaged row" 32u32 fresh.length
+    use test.eq "deformation row" 32u32 shape.length
+    if fresh.length == 32 and shape.length == 32:
+      use test.eq "turn shader off" 0.0 fresh[0]
+      use test.eq "wheel opening" car.radius shape[3]
+      use test.eq "near mount" bent.nose.left shape[4]
+      use test.eq "door depth" bent.left.door.depth shape[11]
+      use test.eq "wing depth" bent.left.front.depth shape[15]
+      use test.eq "opposite wing depth" 0.0 shape[27]
+  return ()
+
+io test_dents (): test.Report => test.run check_dents
 
 io test_contact (): test.Report => test.run check_contact
 
@@ -827,6 +874,8 @@ func check_edge (): Unit ! { test.Test } =>
   use test.holds "bank has more drag" (rail.vz > bank.vz and rail.vz < 18.0)
   use test.holds "soft shoulder leaves enamel intact" (bank.paint_left.door.wear == 0.0 and bank.rub.grind == 0.0 and not bank.rub.steel)
   use test.holds "left shoulder impact" (rail.rub.steel and rail.rub.pan < -0.9 and rail.rub.grind > 0.1)
+  use test.holds "soil takes more of the energy" (rail.damage.left.door.depth > bank.damage.left.door.depth)
+  use test.near "untouched side" 0.00001 0.0 rail.damage.right.door.depth
   use test.holds "scraped flank" (rail.paint_left.door.wear > 0.0 and rail.paint_right.door.wear == 0.0)
   use test.holds "paint follows the height of the beam" (rail.paint_left.door.height > 0.28 and rail.paint_left.door.height < 0.74)
   use test.holds "mark surrounds point" (rail.paint_left.door.low < rail.rub.along and rail.paint_left.door.high > rail.rub.along)
@@ -838,6 +887,7 @@ func check_edge (): Unit ! { test.Test } =>
   let right = motion.fenced steel opposite
   use test.holds "right shoulder impact" (right.rub.steel and right.rub.pan > 0.9 and right.rub.grind > 0.1)
   use test.holds "other flank" (right.paint_right.door.wear > 0.0 and right.paint_left.door.wear == 0.0)
+  use test.near "symmetric door set" 0.00001 rail.damage.left.door.depth right.damage.right.door.depth
   use test.near "symmetric scrape" 0.001 rail.rub.grind right.rub.grind
   if steel.bend.length > 12:
     for k in 8..17:
@@ -1256,6 +1306,34 @@ func check_clock (): Unit ! { test.Test } =>
     use test.eq "standings button" 3u32 (hud.finish_pick w h (w * 0.5 + 7.5 * s) y)
     use test.eq "replay button" 2u32 (hud.finish_pick w h (w * 0.5 + 154.5 * s) y)
     use test.eq "no button in time sheet" 0u32 (hud.finish_pick w h (w * 0.5) (h * 0.5))
+    // Hit the rendered playhead, flag and lesson buttons, including
+    // high-density canvases with the same physical extent on the page.
+    for density in #[1.0,2.0,3.0]:
+      let width = w*density
+      let height = h*density
+      let layout = hud.fit width height density
+      let base = hud.fit w h 1.0
+      use test.holds "same controls across display densities" (abs (layout.size - base.size*density) < 0.0001)
+      let mark = $replay.Mark { seconds: 75.0, until: 76.0, event: $replay.Slide (1,0.8) }
+      let film = hud.playback false #[mark] true 3 false 125.0 500.0 1 line 50 width height layout
+      let sites = 0u32
+      for i in 0..film.length/16:
+        let k = i*16
+        if k+12 < film.length and film[k+12] == 6.0:
+          let (portion,reach) = hud.playback_pick width height density (film[k]+film[k+2]*0.5) (film[k+1]+film[k+3]*0.5)
+          if abs (portion-0.25) < 0.0001 and reach == 0.0: sites := self | 1
+          if abs (portion-0.15) < 0.0001 and reach > 0.0: sites := self | 2
+      use test.eq "seek on bar or drift flag" 3u32 sites
+      let (miss,_) = hud.playback_pick width height density (42.0*layout.size) (height - 41.0*layout.size)
+      use test.holds "steering gauge cannot seek" (miss < 0.0)
+      let demo = hud.example (school.ready 3) line 50 true true width height layout
+      let buttons = 0u32
+      for i in 0..demo.length/16:
+        let k = i*16
+        if k+12 < demo.length and demo[k+12] == 6.0 and demo[k+3] >= 45.0*layout.size:
+          let button = hud.example_pick width height density (demo[k]+demo[k+2]*0.5) (demo[k+1]+demo[k+3]*0.5)
+          buttons := self | (1 << button)
+      use test.eq "lesson buttons at both scales" 14u32 buttons
   use test.near_f64 "finish frame is immutable" 0.000001f64 0.0f64 late.run.finish
   return ()
 
@@ -1274,7 +1352,8 @@ func check_replay (): Unit ! { test.Test } =>
     use test.eq "saved thumb travel" (-0.5f32) tape.inputs[0].thumb
   for i in 0u32..40u32:
     tape := replay.due self 0.01
-    use test.eq "fast viewer" (max 1 ((i+1)/2)) tape.next
+    use test.eq "fast viewer" ((i+1)/2) tape.next
+    use test.eq "partial picture between commands" (i%2 == 0) (replay.between tape)
   tape := replay.due self 0.15
   use test.eq "slow viewer" 27u32 tape.next
   tape := replay.due self 0.01
@@ -1285,6 +1364,23 @@ func check_replay (): Unit ! { test.Test } =>
   tape := replay.rewind self
   use test.eq "rewind index" 0u32 tape.next
   use test.eq "rewind budget" 0.0 tape.credit
+  tape.slow := true
+  tape := replay.due self 0.02
+  use test.eq "half speed leaves the first command intact" 0u32 tape.next
+  use test.holds "first intermediate exposure" (replay.between tape)
+  tape := replay.due self 0.02
+  use test.eq "commit the exact first step" 1u32 tape.next
+  use test.holds "no preview at a sample" (not (replay.between tape))
+  tape := replay.rewind self
+  use test.holds "speed survives restart" tape.slow
+  tape.slow := false
+  let delayed = replay.empty ()
+  for _ in 0u32..40u32:
+    delayed := replay.record self ($replay.Input { dt: 0.004, held: 0, pressed: 0, steer: 0.0, gas: 0.0, brake: 0.0, thumb: 0.0 })
+  delayed := replay.rewind self
+  delayed := replay.due self 0.15
+  use test.eq "bounded catch up" 16u32 delayed.next
+  use test.holds "time is still owed" (not (replay.between delayed))
   if tape.inputs.length > 13:
     use test.eq "recorded recovery" 128u32 tape.inputs[13].pressed
     use test.eq "analogue steering" 0.375 tape.inputs[13].steer
@@ -1399,7 +1495,7 @@ func check_seek (): Unit ! { test.Test } =>
     watch.running := F32.to_f64 (2.0 * U32.to_f32 i)
     tape := replay.save self ($replay.Point {
       next: i * 120, frame: i * 120 + 1, time: 4.2 + F64.to_f32 watch.running, since: F64.to_f32 watch.running,
-      watch, meters: gauges.ready, cars: #[], turn: 0.0, manual: false, assisted: true, best: 0.0, spoken: -50.0, quiet: 0.0,
+      watch, splits: timing.clear (), meters: gauges.ready, cars: #[], turn: 0.0, manual: false, assisted: true, best: 0.0, spoken: -50.0, quiet: 0.0,
     })
   use test.eq "first lead-in" 2u32 (replay.jump tape (-1.0) true)
   use test.eq "next lead-in" 5u32 (replay.jump tape 4.2 true)
@@ -1451,9 +1547,11 @@ func check_seek (): Unit ! { test.Test } =>
   tape := replay.slide self 24.0 1 run
   use test.eq "replace weaker slide" 8u32 (replay.jump tape 10.1 true)
   use test.eq "replace in place" 6u32 tape.marks.length
-  use test.eq "flag tap gives lead-in" 17.75 (replay.target tape.marks 0.21 100.0 true)
-  use test.eq "seek directly above it" 21.0 (replay.target tape.marks 0.21 100.0 false)
-  use test.eq "empty track seeks freely" 37.5 (replay.target tape.marks 0.375 100.0 true)
+  use test.eq "flag tap gives lead-in" 17.75 (replay.target tape.marks 0.21 100.0 0.018)
+  use test.eq "touch near flag" 17.75 (replay.target tape.marks 0.24 100.0 0.05)
+  use test.eq "outside flag reach" 24.0 (replay.target tape.marks 0.24 100.0 0.018)
+  use test.eq "seek directly above it" 21.0 (replay.target tape.marks 0.21 100.0 0.0)
+  use test.eq "empty track seeks freely" 37.5 (replay.target tape.marks 0.375 100.0 0.05)
   use test.eq "line still reachable" 9u32 (replay.jump tape 16.1 true)
   use test.eq "requested time" 34u32 (replay.locate tape.points 69.8)
   use test.eq "before first" 0u32 (replay.locate tape.points (-3.0))
@@ -1776,11 +1874,18 @@ func check_gaze (): Unit ! { test.Test } =>
   let mirror = @copy pose
   pose.steer := 0.42
   mirror.steer := -0.42
+  mirror.lean := 0.0 - pose.lean
   for i in 0u32..45u32:
     let before = pose.gaze.yaw.angle
     pose.gaze := motion.watch road pose (1.0 / 60.0)
     mirror.gaze := motion.watch road mirror (1.0 / 60.0)
     use test.near "stationary look is symmetric" 0.00001 pose.gaze.yaw.angle (0.0-mirror.gaze.yaw.angle)
+    let (a,b) = motion.sight pose.gaze
+    let (u,v) = motion.sight mirror.gaze
+    use test.near "pupils look opposite ways" 0.00001 a (0.0-u)
+    use test.near "same height" 0.00001 b v
+    if i == 2:
+      use test.holds "focus leads helmet into turn" (a > 0.064 and a > pose.gaze.yaw.angle)
     use test.holds "controlled turn" (abs (before-pose.gaze.yaw.angle)<0.020)
   use test.near "head settles toward the turn" 0.0002 (0.42*0.45) pose.gaze.yaw.angle
 
@@ -1803,10 +1908,28 @@ func check_gaze (): Unit ! { test.Test } =>
     for _ in 0u32..6u32:
       fast.gaze := motion.watch road fast (1.0 / 120.0)
     use test.near "eyes follow the road" 0.00001 pose.gaze.yaw.angle mirror.gaze.yaw.angle
+    let (a,b) = motion.sight pose.gaze
+    let (u,v) = motion.sight fast.gaze
+    let (r,t) = motion.sight mirror.gaze
+    use test.near "opposite lock does not move the pupils" 0.00001 a r
+    use test.near "same focus at 20 and 120 Hz" 0.00005 a u
+    use test.near "same height at 20 and 120 Hz" 0.00005 b v
+    use test.holds "anatomical stops" (abs a <= 0.36 and abs t <= 0.24)
     use test.near "same glance on a slower display" 0.003 pose.gaze.yaw.angle fast.gaze.yaw.angle
   use test.holds "look through the slide" (pose.gaze.yaw.angle < -0.19)
   use test.holds "deceleration tips the helmet forward" (pose.gaze.pitch.angle < -0.014)
   use test.holds "centrifugal load" (pose.gaze.roll.angle > 0.04)
+  for id in 0..fleet.count:
+    let closed = 0u32
+    let moving = 0u32
+    for i in 0u32..768u32:
+      let closure = motion.blink (U32.to_f32 i/120.0) id
+      if closure >= 1.0:
+        closed := self + 1
+      else if closure > 0.0:
+        moving := self + 1
+    use test.holds "brief closure" (closed >= 2 and closed <= 4)
+    use test.holds "lid travel" (moving >= 20 and moving <= 23)
   return ()
 
 io test_gaze (): test.Report => test.run check_gaze
@@ -2120,3 +2243,51 @@ func check_wipers (): Unit ! { test.Test } =>
   return ()
 
 io test_wiper_water (): test.Report => test.run check_wipers
+
+func check_duel (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let first = road.length - timing.distance
+  let pair = (func (x: F32) -> (y: F32) -> (credit: F32) -> (cup: Bool): #[motion.Car] =>
+    let a = motion.put road 150.0 (-1.45) 1.0 (if cup then fleet.cup fleet.bmw else fleet.spec fleet.bmw)
+    let b = motion.put road 155.2 1.45 1.0 (if cup then fleet.cup fleet.trueno else fleet.spec fleet.trueno)
+    a.gone := first + x
+    b.gone := first + y
+    a.run.bank := credit
+    return #[a,b])
+  for cup in #[false,true]:
+    let starts = pair 8.0 9.0 0.06 cup
+    let leader = pair 9.0 11.0 0.06 cup
+    let both = pair 11.0 13.0 0.06 cup
+    let times = timing.compare (timing.clear ()) road starts leader 3.0f64 0.04
+    use test.eq "one arrival is not a gap" 0u32 (timing.shared times)
+    times := timing.compare self road leader both 3.04f64 0.04
+    use test.eq "both passed the ten metre beam" 1u32 (timing.shared times)
+    let expected = if cup then -0.02 else 0.04
+    use test.near "only banked Cup time changes the lead" 0.000002 expected (timing.gap times)
+    times := timing.compare self road both starts 3.08f64 0.04
+    times := timing.compare self road starts both 3.12f64 0.04
+    use test.near "reversing cannot replace a split" 0.000002 expected (timing.gap times)
+    times := timing.compare self road both (pair 33.0 29.0 0.06 cup) 4.0f64 0.8
+    use test.eq "last common beam" 2u32 (timing.shared times)
+    use test.eq "three driver crossings" 3u32 times.driver.length
+    let prev = pair 1299.5 1299.7 0.06 cup
+    let done = pair 1300.5 1300.9 0.06 cup
+    let half = timing.compare times road both prev 4.8f64 52.0
+    let finish = timing.compare half road prev done 56.8f64 0.05
+    let board = timing.scored road prev done (road.length) 56.8f64 0.05
+    use test.eq "finish is the last split" 130u32 (timing.shared finish)
+    if board.length == 2:
+      let one = board[0].run
+      let two = board[1].run
+      let gap = F64.to_f32 (one.finish - two.finish) - one.bank + two.bank
+      use test.near "finish gap agrees with classification" 0.00001 (if cup then gap else F64.to_f32 (one.finish-two.finish)) (timing.gap finish)
+  for size in #[320.0,720.0,1920.0]:
+    let h = size*0.57
+    let s = min (h/720.0) (size/1050.0)
+    use test.eq "event switch" 12u32 (hud.pick size h (size - 289.0*s) (52.0*s))
+    use test.eq "two laps tab" 13u32 (hud.pick size h (size - 209.0*s) (42.0*s))
+    use test.eq "duel tab" 14u32 (hud.pick size h (size - 97.0*s) (42.0*s))
+    use test.eq "class switch" 10u32 (hud.pick size h (size - 154.0*s) (h - 139.0*s))
+  return ()
+
+io test_duel (): test.Report => test.run check_duel

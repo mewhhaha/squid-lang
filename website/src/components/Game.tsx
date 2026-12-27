@@ -204,11 +204,22 @@ export function Game({ game }: { game: GameInfo }) {
       )}
       {selection && (
         <output className="road-sr">
-          {selection}, {road?.cup ? "Drift Cup" : "Factory"}, {panel},{" "}
-          {road?.manual ? "manual" : "automatic"}, assists {road?.assisted ? "on" : "off"}
+          {selection}, {road?.cup ? "Drift Cup" : "Factory"}, {isReplay(panel) ? "replay" : panel},{" "}
+          {road?.manual ? "manual" : "automatic"}, assists {road?.assisted ? "on" : "off"}.
+          {panel === "garage" &&
+            (road?.duel ? " X switches to two laps." : " Two laps. X switches to a duel.")}
+          {road?.duel && (
+            <>
+              {` Duel against the ${roadCars[road.duel.rival]} over 1.30 kilometres.`}
+              {panel === "race" &&
+                road.duel.metres >= 100 &&
+                ` At ${road.duel.metres} metres, ${Math.abs(road.duel.gap) < 0.005 ? "level" : Math.abs(road.duel.gap).toFixed(2) + " seconds " + (road.duel.gap < 0 ? "ahead" : "behind")}.`}
+            </>
+          )}
           {practice && (
             <>
-              . Drift School, {lessons[practice.lesson - 1]}.
+              {" "}
+              Drift School, {lessons[practice.lesson - 1]}.
               {panel === "school" &&
                 " Choose an exercise with left and right. V shows a gold run. Enter starts a rolling run."}
               {(panel === "example" || panel === "slow") &&
@@ -218,9 +229,13 @@ export function Game({ game }: { game: GameInfo }) {
               {practice.best > 0 && ` Best medal in this car is ${medals[practice.best]}.`}
             </>
           )}
+          {isReplay(panel) &&
+            ` Watching your run at ${panel === "replay-half" ? "half" : "full"} speed. Space changes speed. Use the arrow keys to jump between highlights.`}
           {road?.result && (
             <>
-              . Place {road.result.place} of 6 in {road.result.time.toFixed(3)} seconds.
+              {" "}
+              Place {road.result.place} of {road.duel ? 2 : 6} in {road.result.time.toFixed(3)}{" "}
+              seconds.
               {road.cup &&
                 ` ${road.result.slides} drifts saved ${road.result.credit.toFixed(2)} seconds.`}
               {road.cup && ` Position on the road ${road.result.road}.`}
@@ -330,6 +345,9 @@ const replayView: PadButton[] = [
   { label: "View", name: "Change replay camera", button: 32 },
   { label: "HUD", name: "Toggle replay display", button: 256 },
 ];
+function isReplay(panel: RoadPanel | undefined) {
+  return panel === "replay" || panel === "replay-half";
+}
 function options(panel: RoadPanel, times: boolean): PadButton[] {
   if (panel === "school" || panel === "review" || panel === "summary")
     return [
@@ -345,18 +363,21 @@ function options(panel: RoadPanel, times: boolean): PadButton[] {
         button: 64,
       },
     ];
+  const slow = panel === "slow" || panel === "replay-half";
+  const speed = {
+    label: slow ? "1×" : "½×",
+    name: slow ? "Full speed" : "Half speed",
+    button: 16,
+  };
   if (panel === "example" || panel === "slow")
     return [
       { label: "Back", name: "Back to the lessons", button: 2048 },
-      {
-        label: panel === "slow" ? "1×" : "½×",
-        name: panel === "slow" ? "Full speed" : "Half speed",
-        button: 16,
-      },
+      speed,
       { label: "My turn", name: "Start my attempt", button: 64 },
     ];
-  if (panel === "replay")
+  if (isReplay(panel))
     return [
+      speed,
       { label: "Restart", name: "Restart replay", button: 128 },
       { label: "Results", name: "Return to results", button: 2048 },
     ];
@@ -446,7 +467,7 @@ function Pad({ canvas, move, act, panel, manual, times }: PadProps) {
   return (
     <div className="pad" data-shift={manual ? "manual" : undefined}>
       <div className="pad-move">
-        {(panel === "replay"
+        {(isReplay(panel)
           ? replayView
           : example
             ? exampleView

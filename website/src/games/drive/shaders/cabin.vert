@@ -14,6 +14,7 @@ out vec3 sunshine;
 uniform vec4 driver;
 uniform vec4 gaze;
 uniform vec3 motion;
+uniform float breath;
 uniform vec4 grips;
 uniform vec4 gears; // previous gear, next gear, seconds since change, reach
 uniform bool columnShift;
@@ -49,7 +50,7 @@ void main() {
       p.yz = rotation(-0.26)*p.yz;
       n.yz = rotation(-0.26)*n.yz;
     } else if (trait.z == 17u) {
-      parking_lever(p,n,cluster.x,trait.w == 255u,pedals.y);
+      parking_lever(p,n,cluster.x,trait.w == 255u,pedals.y,columnShift);
     } else if (trait.z == 11u) {
       if (!columnShift) {
         gl_Position = vec4(2.0,2.0,2.0,1.0);
@@ -61,7 +62,8 @@ void main() {
       }
       if (trait.w != 0u) p += hub;
     } else if (trait.z >= 8u) {
-      steer_arm(p,n,trait.zw,spot.y,turn,cluster.x,columnShift,gears,grips,lever,pedals.xy);
+      steer_arm(p,n,trait.zw,spot.y,turn,cluster.x,columnShift,gears,grips,lever,pedals.xy,
+                shoulder_load(motion.xy,breath),gaze.xz);
     } else {
       p.xy = turn * p.xy;
       n.xy = turn * n.xy;

@@ -30,6 +30,7 @@ layout(std140) uniform Frame {
   vec4 work_lights[2];
   vec4 work_target;
   mat4 work_lens[2];
+  vec4 mounts[6];  // axial reach of left, right lenses at front and rear
 };
 
 const float PI = 3.14159265;
@@ -260,6 +261,24 @@ float floor_light(float across, float along, float height, float width, float re
   return 1.0 - 0.86 * near * pan * (1.0-smoothstep(0.025,0.19,height));
 }
 
+// The front beam and shadow camera aim along the normal of the
+// cross-member. With a deeper crease on one side, both yaw toward it.
+vec2 head_direction(int i) {
+  return normalize(vec2(max(0.001,2.0*lamps[i].x), mounts[i].y-mounts[i].x));
+}
+vec3 beam_axis(int i, vec3 axis, vec3 left) {
+  vec2 aim = head_direction(i);
+  return axis*aim.x + left*aim.y;
+}
+vec2 beam_space(int i, float side, float along) {
+  vec2 aim = head_direction(i);
+  vec2 at = vec2(side,along - 0.5*(mounts[i].x+mounts[i].y));
+  return vec2(dot(at,vec2(aim.x,-aim.y)),dot(at,aim.yx));
+}
+float tail_reach(int i) {
+  return 0.5*(mounts[i].z+mounts[i].w);
+}
+
 vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
   // Light the suspended water from either side. Brake filaments put a
   // faint red pool into the wake immediately behind the rear wheels.
@@ -269,20 +288,22 @@ vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
     float d2 = dot(delta,delta);
     if (d2>900.0) continue;
     vec3 axis = heading[i].xyz;
-    float z = dot(delta,axis);
-    vec3 off = delta-axis*z;
-    float back = max(0.0,-z-heading[i].w);
-    if (z>heading[i].w) {
-      vec3 up = upright[i].xyz;
-      float side = abs(dot(off,cross(up,axis)));
-      vec2 extent = vec2((side-lamps[i].x)/(0.52+z*0.32),(dot(off,up)-lamps[i].y+z*0.034)/(0.21+z*0.112));
+    vec3 up = upright[i].xyz;
+    float along = dot(delta,axis);
+    float side = dot(delta,cross(up,axis));
+    float high = dot(delta,up);
+    vec2 beam = beam_space(i,side,along);
+    float z = beam.y;
+    if (z>0.0) {
+      vec2 extent = vec2((abs(beam.x)-lamps[i].x)/(0.52+z*0.32),(high-lamps[i].y+z*0.034)/(0.21+z*0.112));
       float load = dot(extent,extent);
       if (load < 6.0) {
         float clear=beam_clear(maps,point-eye.xyz,i);
         light += vec3(1.0,0.74,0.45)*exp(-load)*clear*12.0/(13.0+d2);
       }
-    } else if (z < -heading[i].w+0.48) {
-      light += vec3(1.0,0.039,0.018) * (0.058+0.32*cars[i].w)/(0.37 + back*back + dot(off,off));
+    } else if (along < -tail_reach(i)+0.48) {
+      float back = max(0.0,-along-tail_reach(i));
+      light += vec3(1.0,0.039,0.018) * (0.058+0.32*cars[i].w)/(0.37 + back*back + side*side + high*high);
     }
   }
   return light;

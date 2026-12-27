@@ -27,9 +27,10 @@ void main() {
     vec3 up = upright[car].xyz;
     vec3 left = cross(up,axis);
     vec2 lamp = front ? lamps[car].xy : lamps[car].zw;
-    axis *= front ? 1.0 : -1.0;
-    source = cars[car].xyz - eye.xyz + axis * heading[car].w + up * lamp.y;
-    axes = mat3(left,up,axis);
+    float reach = front ? 0.5*(mounts[car].x+mounts[car].y) : -tail_reach(car);
+    source = cars[car].xyz - eye.xyz + axis * reach + up * lamp.y;
+    vec3 aim = front ? beam_axis(car,axis,left) : -axis;
+    axes = mat3(cross(up,aim),up,aim);
     // Half-widths at the glass, horizontal and vertical spread per metre.
     slope = front ? vec4(0.99,0.42,0.56,0.22) : vec4(1.0,0.42,0.72,0.61);
     span = front ? (car==0 ? 46.0 : 28.0) : 5.4;

@@ -2,12 +2,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { reduceBody } from "../src/games/drive/distance.ts";
-import { elements, lensRadii } from "../src/games/drive/elements.ts";
+import { elements, lensBounds } from "../src/games/drive/elements.ts";
 import { thumbAxis } from "../src/games/drive/thumb.ts";
 import { bounds, Frustum } from "../src/games/drive/frustum.ts";
 import {
   beamTile,
   beamView,
+  placeLamps,
   workTile,
   workView,
   reflectedView,
@@ -25,8 +26,13 @@ import {
   PEDALS,
   SHOES,
   FLAPS,
+  FOLDS,
+  SIGHT,
+  PANEL_WORDS,
+  CONDITION_WORDS,
   DRIVER_WORDS,
   rememberDrivers,
+  breathing,
   FRAMES_PER_CAR,
   POSE_STRIDE,
 } from "../src/games/drive/view.ts";
@@ -34,16 +40,29 @@ import { connectProcess, loadGuest } from "../src/games/guest.ts";
 
 // A rendered pose survives skipped or repeated simulation steps. The
 // previous-transform shader expects seven vec4s per car, in this order.
+// The breathing pose should be continuous and repeat on replay seeks.
+const breathLevel = new Float32Array(6);
+breathing(breathLevel, 12.25);
+const heldBreath = breathLevel.slice();
+assert.equal(new Set(heldBreath).size, 6);
+for (let beatStep = 736; beatStep < 1440; beatStep++) {
+  const prior = breathLevel.slice();
+  breathing(breathLevel, beatStep / 60);
+  assert(breathLevel.every((v, i) => v >= 0 && v <= 1 && Math.abs(v - prior[i]) < 0.025));
+}
+breathing(breathLevel, 12.25);
+assert.deepEqual(breathLevel, heldBreath);
 const history = new Float32Array(6 * DRIVER_WORDS);
-const signals = Float32Array.from({ length: FLAPS + 24 }, (_, i) => i + 0.5);
+const signals = Float32Array.from({ length: CONDITION_WORDS }, (_, i) => i + 0.5);
 for (let posePass = 0; posePass < 2; posePass++) {
   for (let i = 0; i < signals.length; i++) signals[i] += posePass;
-  rememberDrivers(history, signals);
+  breathing(breathLevel, posePass * 0.8);
+  rememberDrivers(history, signals, breathLevel);
   for (let car = 0; car < 6; car++) {
     const expected = [0, GAZE, 24, GRIPS, PEDALS].flatMap((start) =>
       Array.from(signals.subarray(start + 4 * car, start + 4 * car + 4)),
     );
-    expected.push(...signals.subarray(SHOES + 2 * car, SHOES + 2 * car + 2), 1, 0);
+    expected.push(...signals.subarray(SHOES + 2 * car, SHOES + 2 * car + 2), 1, breathLevel[car]);
     expected.push(...signals.subarray(FLAPS + 4 * car, FLAPS + 4 * car + 4));
     assert.deepEqual(
       Array.from(history.subarray(car * DRIVER_WORDS, (car + 1) * DRIVER_WORDS)),
@@ -57,7 +76,7 @@ assert(history[0] > 0);
 // A shadow box and mirrored lenses looking both ways from an offset eye.
 // A car which straddles the edge must still cast a shadow or reflection.
 const clip = new Frustum();
-const frameBlock = new Float32Array(412);
+const frameBlock = new Float32Array(436);
 frameBlock.set([210, 14, -371], 112);
 for (const sign of [-1, 1]) {
   clip.set(new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), frameBlock);
@@ -121,6 +140,7 @@ for (const side of [512, 2048]) {
 // should stay level in their own shadow map from any driver's eye.
 for (const grade of [-0.28, 0.12]) {
   const lighting = new Float32Array(96);
+  const mounts = new Float32Array(24).fill(2.1);
   const origin = [85, 12, 13],
     eye = [118, -1, -64];
   const c = Math.cos(grade),
@@ -137,7 +157,7 @@ for (const grade of [-0.28, 0.12]) {
     lighting.set([...axis, 2.1], 24 + 4 * i);
     lighting.set([0.6, 0.71], 48 + 4 * i);
     lighting.set(up, 72 + 4 * i);
-    const lens = beamView(lighting, i, eye);
+    let lens = beamView(lighting, i, eye, mounts);
     const project = (offset, reach) => {
       const p = origin.map(
         (v, j) => v - eye[j] + axis[j] * reach + up[j] * 0.71 + right[j] * offset,
@@ -153,6 +173,20 @@ for (const grade of [-0.28, 0.12]) {
     }
     const [, , z, w] = project(0, 42);
     assert.equal(z < w, i === 0);
+    // Compress opposite corners on both ends. The shadow's near plane
+    // stays parallel to the beam across the front of the car.
+    const panels = new Float32Array(CONDITION_WORDS);
+    panels.set([0.8, 2.1, 1.2, 0.28, 0.08, 0.02, 0, 0.064], FOLDS + i * PANEL_WORDS);
+    lighting.set([0.5, 0.64], 50 + 4 * i);
+    placeLamps(mounts, i, { front: 2.1, rear: 2.1 }, lighting, panels);
+    const expected = [2.0275, 2.0725, 2.094, 2.074];
+    for (let k = 0; k < 4; k++) assert(Math.abs(mounts[4 * i + k] - expected[k]) < 1e-6);
+    lens = beamView(lighting, i, eye, mounts);
+    for (const offset of [-0.6, 0.6]) {
+      const [x, y, , depth] = project(offset, offset < 0 ? expected[0] : expected[1]);
+      assert(Math.abs(depth - 0.72) < 2e-6 && Math.abs(y) < 1e-6);
+      assert(Math.abs(x - (offset * Math.hypot(1, 0.045 / 1.2)) / 1.22) < 2e-6);
+    }
   }
 }
 
@@ -354,7 +388,8 @@ const glassTop = (car) => heights[car] - (car === 5 ? 0.072 : 0.042);
 function checkPanelRims(points, indices, car) {
   const length = lengths[car];
   const hem = glassTop(car);
-  let high = 0;
+  let high = 0,
+    lining = 0;
   const edges = new Map();
   const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const position = (i) => [points[i], points[i + 1], points[i + 2]].join(",");
@@ -387,6 +422,16 @@ function checkPanelRims(points, indices, car) {
       c = indices[k + 2] * 8;
     high = Math.max(high, points[a + 1], points[b + 1], points[c + 1]);
     if (Math.min(points[a + 1], points[b + 1], points[c + 1]) > hem - 0.0141) checkFacing(a, b, c);
+    if (traits[a + 7] >>> 16 === 0xe811) {
+      // The dry cloth needs to cover the cabin and face the occupants.
+      for (const row of [a, b, c]) {
+        assert(component(row, 10) < 0);
+        assert(points[row + 1] <= heights[car] - 0.014 && points[row + 1] >= hem - 0.007);
+      }
+      lining +=
+        (points[b] - points[a]) * (points[c + 2] - points[a + 2]) -
+        (points[c] - points[a]) * (points[b + 2] - points[a + 2]);
+    }
     if (traits[a + 7] >>> 16 !== 0xff03) continue; // body panel
     if (traits[b + 7] >>> 16 === 0xff03 && traits[c + 7] >>> 16 === 0xff03) checkFacing(a, b, c);
     for (let j = 0; j < 3; j++) {
@@ -402,6 +447,7 @@ function checkPanelRims(points, indices, car) {
     }
   }
   assert(Math.abs(high - heights[car]) < 0.0001);
+  assert(lining * 0.5 > 0.72, "lining area " + car);
   assert(edges.size > 0);
   for (const [edge, balance] of edges) assert.equal(balance, 0, "open panel edge " + edge);
 }
@@ -869,10 +915,11 @@ for (let batch = 0; batch < 64; batch++) {
             const trait = words[i + 4 + j + 7];
             const kind = ((trait >>> 16) & 255) - base;
             // Both sides of the elbow share a ring, including the
-            // creases. The shader turns that ring by half the bend.
+            // normal and stripe. The shader bends the fabric on either side.
             if (base && (kind === 9 || kind === 14) && points[j + 2] === (kind === 9 ? 1 : 0)) {
               (kind === 9 ? forearm : upperArm).push([
                 trait >>> 24,
+                words[i + 4 + j + 3],
                 points[j + 4],
                 points[j],
                 points[j + 1],
@@ -1077,7 +1124,22 @@ for (let batch = 0; batch < 64; batch++) {
           lenses.set(car, lensFaces(points, indices));
           // Physical half-extents in mm, including the pair of BMW
           // headlights on one side and excluding Peugeot's fog lamps.
-          const radii = lensRadii(new Uint32Array(points.buffer, points.byteOffset, points.length));
+          const { radii, front, rear } = lensBounds(
+            new Uint32Array(points.buffer, points.byteOffset, points.length),
+          );
+          const surfaces = [
+            [1971, 2128],
+            [2201, 2179],
+            [2027, 2035],
+            [2015, 2015],
+            [1888, 1861],
+            [1786, 1807],
+          ];
+          assert(
+            Math.abs(1000 * front - surfaces[car][0]) < 1.1 &&
+              Math.abs(1000 * rear - surfaces[car][1]) < 1.1,
+            "axial reach of lamps " + car + " " + front + " " + rear,
+          );
           const widths = [
             [97, 65, 191, 74],
             [162, 71, 146, 84],
@@ -1515,8 +1577,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   }
   assert.equal(overlay.length % 16, 0);
   assert(overlay.every(Number.isFinite));
-  assert.equal(condition.length, FLAPS + 24);
-  assert(condition.subarray(FLAPS).every((a) => a >= -0.161 && a <= 1.211));
+  assert.equal(condition.length, CONDITION_WORDS);
+  assert(condition.subarray(FLAPS, FOLDS).every((a) => a >= -0.161 && a <= 1.211));
   for (let k = PEDALS; k < FLAPS; k++) {
     assert(condition[k] >= 0 && condition[k] <= 1);
   }
@@ -1531,6 +1593,15 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(yaw) < 0.545 && Math.abs(pitch) < 0.123 && Math.abs(roll) < 0.113);
   }
   assert.equal(condition[GAZE + 3], head[37]);
+  for (let k = SIGHT; k < CONDITION_WORDS; k += 4) {
+    const [side, high, closed, radius] = condition.subarray(k, k + 4);
+    if (k > SIGHT && radius === 0) {
+      assert.equal(Math.abs(side) + Math.abs(high) + Math.abs(closed), 0);
+      continue;
+    }
+    assert(Math.abs(side) < 0.361 && Math.abs(high) < 0.241);
+    assert(closed >= 0 && closed <= 1 && radius > 2.63 && radius < 3.18);
+  }
   for (let k = GRIPS; k < GAZE; k += 4) {
     const [left, right, openLeft, openRight] = condition.subarray(k, k + 4);
     assert(left > -0.56 && left < 1.12 && right > -1.12 && right < 0.56);
@@ -1606,7 +1677,17 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         // Compare in the car frame, independent of the slope of the grid.
         const offset = (axis) =>
           [0, 1, 2].reduce((v, k) => v + models[axis + k] * (head[4 + k] - models[9 + k]), 0);
-        assert(Math.abs(offset(3) - 1.146) < 0.012);
+        if (offset(3) < 1.1) {
+          assert(Math.abs(offset(3) - 1.032) < 0.001);
+          assert(offset(0) * cues[12] > 0.31);
+          const height = condition[72],
+            low = condition[73],
+            rise = condition[74],
+            run = condition[75];
+          const mount = Math.min(0.492, low + ((1.032 - height) * run - 0.072) / rise);
+          assert(Math.abs(offset(6) - mount) < 0.0002);
+          assert(glassDistance > 0.071);
+        } else assert(Math.abs(offset(3) - 1.146) < 0.012);
         assert(offset(0) * cues[12] > 0.05);
         assert(glassDistance > 0.06 && glassDistance < 1.5);
       }
@@ -1923,9 +2004,9 @@ for (let id = 0; id < 6; id++) {
   assert.equal(selected.panel, 0);
   assert.equal(selected.cockpit, 0);
   assert(selected.overlay.length > 0);
-  // Inspect each driving side. The two fixed cameras are available
+  // Inspect each driving side. The fixed cameras are available
   // in the garage and replay, outside the live driver's camera cycle.
-  for (const seat of [0, 0, -1, -1, 0]) {
+  for (const seat of [0, 0, -1, -1, -1, 0]) {
     const next = frame(0, 32);
     assert.equal(next.cockpit, seat);
     assert.equal(next.panel, 0);
@@ -2113,14 +2194,32 @@ assert(Math.abs(coast.rpm - 650) < 1);
 assert.equal(coast.economyLights, "G------");
 assert(furrows > 0 && spraySheets > 0);
 
-function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
+let lastExposure;
+function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 / 30) {
   let report;
   game.step(
-    new Float32Array([1 / 30, buttons, pressed, 1280, 720, 0, 0, 0, 0, 1, x, y, 0, thumb]),
+    new Float32Array([
+      dt,
+      buttons,
+      pressed & 0x00ff_ffff,
+      1280,
+      720,
+      0,
+      0,
+      0,
+      0,
+      1,
+      x,
+      y,
+      0,
+      thumb,
+      1,
+      pressed >>> 24,
+    ]),
     (words) => {
       const f = new Float32Array(words.buffer, words.byteOffset, words.length);
       const boards = [];
-      let cues, poses, bulbs, material;
+      let cues, poses, bulbs, material, duel;
       for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
         const part = f.subarray(i + 2, i + 2 + words[i + 1]);
         if (words[i] === 4) {
@@ -2133,18 +2232,25 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
         if (words[i] === 11) bulbs = part;
         if (words[i] === 12) cues = part;
         if (words[i] === 14) material = part;
+        if (words[i] === 26) duel = [...part];
       }
       const lesson = cues[36];
       assert.equal(cues.length, 62);
-      assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : 6));
+      assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : duel ? 2 : 6));
       assert.equal(bulbs.length, 96);
-      assert.equal(material.length, FLAPS + 24);
+      assert.equal(material.length, CONDITION_WORDS);
       assert.deepEqual(boards, lesson ? [578 + lesson] : []);
       assert.equal(bulbs[2], poses[11]);
-      if (lesson) {
-        assert.equal(cues[30], 1);
-        for (let i = 1; i < 6; i++) {
+      if (lesson) assert.equal(cues[30], 1);
+      if (duel) {
+        assert(!lesson);
+        assert.equal(duel.length, 3);
+        assert(duel.every(Number.isFinite));
+      }
+      if (lesson || duel) {
+        for (let i = duel ? 2 : 1; i < 6; i++) {
           assert(bulbs[4 * i + 1] < -8000);
+          assert.equal(material[SIGHT + 4 * i + 3], 0);
           assert.deepEqual([...bulbs.subarray(72 + i * 4, 76 + i * 4)], [0, 1, 0, 0]);
         }
       }
@@ -2153,9 +2259,28 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
           poses.every(Number.isFinite) &&
           material.every(Number.isFinite),
       );
+      // Compare with the last picture the player actually saw. The
+      // previous matrix on a replay can itself be between samples.
+      if (cues[13] === 4 || cues[13] === 11) {
+        if (lastExposure && f[2] === 0) {
+          for (let k = 0; k < POSE_STRIDE; k += 24)
+            assert.deepEqual(
+              poses.subarray(k + 12, k + 24),
+              lastExposure.poses.subarray(k, k + 12),
+            );
+          assert.equal(material[49], lastExposure.material[48]);
+          for (let k = TREADS; k < TREADS + 4 * TYRE_FLOATS; k += TYRE_FLOATS) {
+            assert.equal(material[k + 5], lastExposure.material[k + 4]);
+            assert.equal(material[k + 7], lastExposure.material[k + 6]);
+          }
+        }
+        lastExposure = { poses: poses.slice(), material: material.slice() };
+      } else lastExposure = undefined;
       report = {
         panel: cues[13],
         cup: cues[30],
+        car: cues[10],
+        duel,
         lesson,
         credit: cues[32],
         mask: cues[37],
@@ -2167,6 +2292,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0) {
         steer: f[29],
         speed: f[31],
         gone: material[51],
+        folds: material.slice(FOLDS, FOLDS + PANEL_WORDS),
         camera: f[28],
       };
     },
@@ -2283,8 +2409,9 @@ function checkSchool() {
   assert.equal(replay.panel, 4);
   assert.equal(replay.gone, first.gone);
   for (let i = 1; i < steps; i++) {
-    replay = schoolFrame(0, i <= 4 ? 32 : 0);
-    if (i === 4) assert.equal(replay.camera, -1);
+    replay = schoolFrame(0, i <= 7 ? 32 : 0);
+    if (i >= 4 && i <= 6) assert.equal(replay.camera, -1);
+    if (i === 7) assert.equal(replay.camera, 0);
   }
   assert.deepEqual(replay, result);
   // A last correction at the line should leave the results alone.
@@ -2317,13 +2444,103 @@ function checkSchool() {
     assert.equal(view.gone, row.gone);
     assert.equal(view.credit, row.credit);
   }
+  // Play a 30 Hz recording on a 60 Hz display, then at half speed on
+  // a 30 Hz display. Every other frame must exactly match the actual
+  // recorded drive. Each intermediate picture must share its motion.
+  for (const slowMotion of [false, true]) {
+    const dt = slowMotion ? 1 / 30 : 1 / 60;
+    if (slowMotion) {
+      assert.equal(schoolFrame(0, 2048).panel, 4);
+      assert.equal(schoolFrame(0, 16).panel, 11);
+    }
+    for (const [i, row] of trail.entries()) {
+      const firstTap = slowMotion ? 128 : 2048;
+      const mid = schoolFrame(5, i === 0 ? firstTap : i % 45 === 12 ? 32 : 0, 0, 0, -0.75, dt);
+      assert.equal(mid.panel, slowMotion ? 11 : 4);
+      if (i > 0) {
+        const from = trail[i - 1].gone;
+        const segment = row.gone - from;
+        assert(segment > 0.4);
+        const t = (mid.gone - from) / segment;
+        assert(t > 0.47 && t < 0.53, "uneven replay motion: " + t);
+      }
+      const exact = schoolFrame(10, 0, 0, 0, 0.5, dt);
+      for (const key of ["steer", "speed", "gone", "credit"]) assert.equal(exact[key], row[key]);
+      if (i === trail.length - 1) assert.deepEqual(exact, row);
+    }
+  }
+  assert.equal(schoolFrame(0, 2048).panel, 4);
+  assert.equal(schoolFrame(0, 16).panel, 11);
+  assert.equal(schoolFrame(0, 2).panel, 11);
+  assert.equal(schoolFrame(0, 16).panel, 4);
+  assert.equal(schoolFrame(0, 2048).panel, 7);
   assert.equal(schoolFrame(0, 1024).cup, 0);
   assert.equal(schoolFrame(0, 8388608).best, 3);
   assert.equal(schoolFrame(0, 0, 353, 551).panel, 0);
 }
 checkSchool();
 
+// The last low bit is steering left. Press it with X to ensure commands
+// are still exact when both halves of the input word are in use.
+function checkDuel() {
+  const showroom = schoolFrame(0, 4096);
+  assert(!showroom.duel);
+  const x = 1 << 24;
+  const selected = schoolFrame(0, x | 1);
+  assert.equal(selected.car, 5);
+  assert.deepEqual(selected.duel, [0, 0, 0]);
+  assert.deepEqual(schoolFrame(0, 0, 1183, 42).duel, [0, 0, 0]);
+  assert(!schoolFrame(0, 0, 1071, 42).duel);
+  assert(!schoolFrame(0, 0, 1071, 42).duel);
+  assert.deepEqual(schoolFrame(0, 0, 1183, 42).duel, [0, 0, 0]);
+  const toyota = schoolFrame(0, 4096);
+  assert.deepEqual(toyota.duel, [1, 0, 0]);
+  const school = schoolFrame(0, 8388608);
+  assert.equal(school.panel, 6);
+  assert(!school.duel);
+  assert.deepEqual(schoolFrame(0, 1024).duel, [1, 0, 0]);
+  const swap = 4194304 | (showroom.manual ? 1048576 : 0);
+  const duelGrid = schoolFrame(0, swap | 64);
+  assert.equal(duelGrid.cup, 1 - showroom.cup);
+  assert.deepEqual(duelGrid.duel, [1, 0, 0]);
+  let split = 0;
+  for (let i = 0; i < 145; ++i) {
+    const row = schoolFrame(4, i === 67 ? x : 0, 0, 0, 0, 1 / 20);
+    const [rival, metres, gap] = row.duel;
+    assert.equal(rival, 1);
+    assert(metres >= split && metres % 10 === 0);
+    if (metres === 0) assert.equal(gap, 0);
+    if (metres === 10) assert(gap > 0);
+    split = metres;
+  }
+  assert(split >= 10);
+  assert.deepEqual(schoolFrame(0, 1024).duel, [1, 0, 0]);
+  const back = schoolFrame(0, swap | x);
+  assert.equal(back.cup, showroom.cup);
+  assert.equal(back.manual, showroom.manual);
+  assert(!back.duel);
+}
+checkDuel();
+
+// A real glancing hit on the left rail. Recovery rights the car and
+// retains the bent metal. A new stage starts with a fresh shell.
+const garage = schoolFrame();
+const setup = schoolFrame(
+  0,
+  4096 |
+    (garage.cup ? 0 : 4194304) |
+    (garage.manual ? 1048576 : 0) |
+    (garage.assisted ? 0 : 2097152),
+);
+assert.equal(setup.cup, 1);
+assert(setup.folds.every((v) => v === 0));
+let dent;
+for (let step = 0; step <= 305; step++) dent = schoolFrame(step < 244 ? 4 : 5, step ? 0 : 96).folds;
+assert(dent[4] > dent[5] && dent[5] > 0 && dent[15] > 0);
+assert.deepEqual(schoolFrame(0, 128).folds, dent);
+assert(schoolFrame(0, 1024).folds.every((v) => v === 0));
+
 assert.equal(dashboards.size, 0);
 console.log(
-  "ok    slow frames, frustum bounds, forest, crowds, garage, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
+  "ok    slow frames, frustum bounds, forest, crowds, garage, duel, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
 );

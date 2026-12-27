@@ -168,12 +168,16 @@ func sleeve (out: own Shape) -> (side: F32) -> (outside: Bool): Shape =>
     let crease = folds * smoothstep 0.045 0.18 t
     let hem = 2.7 * (1.0 - smoothstep 0.0 0.025 (abs (t - 0.103)))
     let swell = 1.28 * sin (a * 4.0) * (1.0 - join)
-    return 40.0 + swell - 5.0 * join + hem + 17.0 * smoothstep 0.044 0.20 t + 16.0 * t + crease
-  let rows = if outside then 26u32 else 39u32
+    let raw = 40.0 + swell - 5.0 * join + hem + 17.0 * smoothstep 0.044 0.20 t + 16.0 * t + crease
+    // Close the cuff on its existing ring. Duck the heavy folds under
+    // the elbow patch so its two edges meet with matching tangents.
+    let patch = 63.0 - 1.8 * cos (2.0*a) + 1.0 * sin (a*3.0)
+    return lerp raw patch (smoothstep 0.61 0.88 t)
+  let rows = if outside then 34u32 else 41u32
   let columns = if outside then 21u32 else 33u32
   for i in 0..rows:
     let phase = U32.to_f32 i / U32.to_f32 (rows - 1)
-    let t = phase * (0.32 + 0.68 * phase)
+    let t = phase * (0.39 + 0.61 * phase * (3.0 - 2.0 * phase))
     for k in 0..columns:
       let u = U32.to_f32 k / U32.to_f32 (columns - 1)
       let a = (u - 0.5) * 6.2831853
@@ -191,11 +195,12 @@ func sleeve (out: own Shape) -> (side: F32) -> (outside: Bool): Shape =>
   // The head of the sleeve tucks into the shoulder of the suit.
   let shoulder = out.count
   let suit = stuff 0x282e37 0.83 0.0 14 (if side > 0.0 then 1.0 else 0.0)
-  for i in 0u32..22u32:
-    let t = min 1.0 (U32.to_f32 i / 16.0)
+  for i in 0u32..30u32:
+    let phase = min 1.0 (U32.to_f32 i / 24.0)
+    let t = phase * (0.38 + 0.62*phase)
     // The last five rings roll over the shoulder. Keep them on
     // the same axis as the arm, so there is no seam on rotation.
-    let (end,cap) = sin_cos (U32.to_f32 (max i 16 - 16) * 0.31415926)
+    let (end,cap) = sin_cos (U32.to_f32 (max i 24 - 24) * 0.31415926)
     for k in 0..columns:
       let u = U32.to_f32 k / U32.to_f32 (columns - 1)
       let a = (u - 0.5) * 6.2831853
@@ -203,10 +208,10 @@ func sleeve (out: own Shape) -> (side: F32) -> (outside: Bool): Shape =>
       let swell = 70.0 + 9.0 * t + 6.0 * sin (t * 4.12)
       let taper = 11.0 * smoothstep 0.44 0.725 t + 3.8 * smoothstep 0.81 1.0 t
       let fold = (2.5 * sin (a * 4.0 - 57.0 * t) + 2.8 * cos (38.0 * t - s)) * (1.0 - t)
-      let r = lerp (width 1.0 a) (swell - taper + fold) (smoothstep 0.0 0.14 t)
+      let r = lerp (width 1.0 a) (swell - taper + fold) (smoothstep 0.10 0.35 t)
       let q = vec (s * r * cap) (c * r * cap) (t + end * r / 317.0)
       out := corner self q (vec (s*cap) (c*cap) end) u t suit
-  return weave out shoulder 22 columns (side > 0.0)
+  return weave out shoulder 30 columns (side > 0.0)
 
 // The 601 linkage slides into the dash and swings from side to side.
 // cabin.vert moves the steel shaft and the turned grip as a single piece.

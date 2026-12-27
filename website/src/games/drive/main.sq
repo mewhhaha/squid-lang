@@ -29,6 +29,7 @@ import * as gauges from "./gauges"
 import * as land from "./land"
 import * as rack from "./rack"
 import * as motion from "./motion"
+import * as dents from "./dents"
 import * as pictures from "./pictures"
 import * as plants from "./plants"
 import * as shape from "./shape"
@@ -57,7 +58,7 @@ const the_instruments: U32 = 10
 const the_water: U32 = 13    // glass dimensions, then one quad per drop
 const the_motor: U32 = 15    // controls for synthesis on the audio thread
 const the_cues: U32 = 12     // the mixer's driveline and surface readings
-const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage and windscreen
+const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage, windscreen, panels and eyes
 const the_film: U32 = 16     // arcs left by water and dirt on the blades
 const the_pressure: U32 = 17 // swept tyre contacts on standing water
 const the_sheets: U32 = 18   // water thrown sideways by the tread
@@ -67,6 +68,7 @@ const the_work_lights: U32 = 21
 const the_ridges: U32 = 24   // water on both leading edges
 const the_dash: U32 = 25     // shell mesh and range reflected by the windscreen
 const the_gravel: U32 = 23   // size, material and two tumbling poses
+const the_duel: U32 = 26     // rival and split for the accessible race display
 const the_times: U32 = 22    // finish sheet for accessible standings
 const the_lights: U32 = 11   // centres/braking, headings/half length, lamp positions, up/half width
 
@@ -136,6 +138,11 @@ type Skid is data = $Skid { foot: Vec3, across: Vec3, dark: F32, along: F32, pre
 
 type Eye is data = $Eye { place: Vec3, to: Vec3, lens: F32, cut: Bool }
 
+// Between recorded controller samples the visible cars can be part
+// way through the next physics step. Keep its exact starting point
+// until the next display refresh, including on a seek or a camera cut.
+type Exposure is data = $Whole | $Between (replay.Point, Mode, hud.Notice, F32)
+
 type State is data = $State {
   loaded: U32,
   road: circuit.Circuit,
@@ -153,8 +160,8 @@ type State is data = $State {
   tracks: #[U32],
   skids_moved: Bool,
   sound: sound.Sound,
-  screen: rain.Screen, tape: replay.Tape,
-  mode: Mode, choice: U32, cup: Bool, angle: U32,
+  screen: rain.Screen, tape: replay.Tape, exposure: Exposure,
+  mode: Mode, choice: U32, cup: Bool, duel: Bool, splits: timing.Splits, angle: U32,
   since: F32,
   time: F32,
   frame: U32,
@@ -188,11 +195,11 @@ func begin (seed: U32): State =>
     hills: $land.Land { heights: #[], shade: #[], far: #[] },
     firs: #[], tree_bounds: #[], timber: #[], flock: #[], cars: #[], poses: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
     skid_next: 0, skids_moved: false,
-    sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (),
+    sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (), exposure: $Whole,
     trial: school.off, medals: Array.create (fleet.count * school.count) school.blank,
-    mode: $Garage, choice: fleet.trueno, cup: true, angle: 0,
+    mode: $Garage, choice: fleet.trueno, cup: true, duel: false, splits: timing.clear (), angle: 0,
     since: 0.0, time: 0.0, frame: 0,
-    watch: timing.zero, meters: gauges.ready, overlay: true, turn_key: 0.0, records: Array.create (2 * fleet.count) 0.0, best: 0.0, result: 0,
+    watch: timing.zero, meters: gauges.ready, overlay: true, turn_key: 0.0, records: Array.create (4 * fleet.count) 0.0, best: 0.0, result: 0,
     board: timing.blank (), standings: false,
     radio: true, manual: false, assisted: true, notice: $hud.Intercom, notify: 0.0, spoken: -50.0, quiet: 0.0, clip: 0,
     camera: 1,
@@ -332,22 +339,32 @@ func load (state: own State): (State, #[U32]) =>
     state := line_up self
   return (state, out)
 
-// Lap records are per car and class. A factory run can only set the
-// factory record, even on a replay or when switching cars in the garage.
-func record_slot (state: State): U32 => if state.cup then state.choice + fleet.count else state.choice
+// Preserve the two-lap records when switching to the shorter course.
+// A school exercise temporarily sets aside the garage event.
+func match (state: State): Bool => state.duel and state.trial.id == 0
+func finish_lap (state: State): U32 => if match state then 1 else laps
+func record_slot (state: State): U32 =>
+  let event = if state.duel then 2u32 else 0u32
+  let bracket = if state.cup then event + 1 else event
+  return bracket * fleet.count + state.choice
 
-// Everyone on the grid, you at the back of it.
+func opponent (choice: U32): U32 =>
+  return if choice == fleet.trueno then fleet.bmw else fleet.trueno
+
+// Stagger the pair on the straight leading down to the hairpin.
 func line_up (state: own State): State =>
   let cars: #[motion.Car] = #[]
   let solo = state.trial.id != 0
-  let size = if solo then 1u32 else fleet.count
+  let size = if solo then 1u32 else if state.duel then 2u32 else fleet.count
   for n in 0u32..size:
-    // You are number nought, and the last of the six slots is yours.
+    // Slot zero in the array belongs to the player.
     let slot = if n == 0 then 5u32 else n - 1
     let left = if (slot & 1) == 0 then 1.45 else -1.45
-    let id = if n == 0 then state.choice else if n == state.choice then fleet.trueno else n
+    let id = if n == 0 then state.choice else if state.duel then opponent state.choice else if n == state.choice then fleet.trueno else n
     let setup = if state.cup or solo then fleet.cup id else fleet.spec id
     let along = if state.mode == $Garage then (if n == 0 then 104.0 else 248.0 + 8.0 * U32.to_f32 n) else 143.0 - 5.2 * U32.to_f32 slot
+    if match state and state.mode != $Garage:
+      along := state.road.length + 150.0 - timing.distance + 5.2 * U32.to_f32 n
     let car = motion.put state.road along (if state.mode == $Garage then 0.0 else left) (motion.pace setup) setup
     if solo:
       let course = school.course state.trial.id
@@ -360,6 +377,8 @@ func line_up (state: own State): State =>
   state.poses := #[]
   if not state.tape.playing:
     state.tape := replay.empty ()
+    state.tape.best_place := size
+    state.tape.pending := size
     state.board := timing.blank ()
     state.standings := false
   state.screen := rain.empty state.dice
@@ -369,6 +388,7 @@ func line_up (state: own State): State =>
   state.tracks := Array.create (4 * fleet.count) 0xffffffff
   state.skid_next := 0
   state.watch := timing.zero
+  state.splits := timing.clear ()
   state.meters := gauges.ready
   state.best := if solo then 0.0 else at state.records (record_slot state)
   state.result := 0
@@ -428,9 +448,8 @@ func poses (cars: #[motion.Car]): #[F32] =>
 
 // --- The eye ---
 
-// Two small fixed cameras in the passenger compartment. Both point
-// across the car from the other seat. Keep the driver's view and both
-// chase views in their usual order while racing.
+// The three passenger mounts switch sides with the driver. Keep the
+// view at the wheel and both chase views in their usual order in a race.
 func passenger (state: State): Bool =>
   return if state.mode == $Garage then state.angle >= 3 else state.tape.playing and state.camera >= 4
 
@@ -442,6 +461,22 @@ func mounted (state: State) -> (aspect: F32): Eye =>
   let t = turn_of car
   let base = body_origin car t
   let across = t.left * fleet.seat car.chassis.id
+  let dash = if state.mode == $Garage then state.angle == 5 else state.camera == 6
+  if dash:
+    // Behind the screen, facing the driver. Set the mount back from
+    // the actual rake of the glass, allowing for the compact 601 cab.
+    let (low, high) = body.front_glass car.chassis
+    let slope = (vec 0.0 (high.y-low.y) (high.z-low.z)).normalized
+    let height = 1.032
+    let reach = min 0.492 (low.z + ((height-low.y)*slope.z-0.072)/slope.y)
+    // The column shift brings a glove forward of the rim. Give the
+    // lever more room in the foreground on the passenger side.
+    let column = car.chassis.id == fleet.trabant
+    let side = if column then 0.380 else 0.321
+    let place = base + across*side + t.up*height + t.ahead*reach
+    let focus = base - across*(if column then 0.270 else 0.240) + t.up*0.963 + t.ahead*(if column then 0.109 else 0.069)
+    let lens = max 0.504 (0.641/max 0.58 aspect)
+    return $Eye { place, to: focus, lens, cut: state.eye.cut }
   let side = if state.mode == $Garage then state.angle == 3 else state.camera == 4
   let eye = if side then base + across*0.484 + t.up*1.14 + t.ahead*0.296
     else base + across*0.108 + t.up*1.152 - t.ahead*0.256
@@ -597,7 +632,8 @@ func mess (state: own State) -> (dt: F32): State =>
       let count = body.pipes car.chassis
       for n in 0..count:
         let tip = body.outlet car.chassis n
-        let place = body_origin car t + t.left * tip.x + t.up * tip.y + t.ahead * tip.z
+        let end = tip.z + dents.tail_shift car.damage car.chassis tip.x
+        let place = body_origin car t + t.left * tip.x + t.up * tip.y + t.ahead * end
         state.wake := wake.exhaust self car place t.ahead t.left n count dt
       for n in 0u32..4u32:
         let tyre = if n == 0 then car.a else if n == 1 then car.b else if n == 2 then car.c else car.d
@@ -677,7 +713,7 @@ func skid_words (skids: #[Skid]) -> (next: U32): #[U32] =>
 
 // --- The race ---
 
-type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, clocked: Bool, steer: F32, gas: F32, brake: F32, thumb: F32, economy: Bool, touch_x: F32, touch_y: F32 }
+type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, clocked: Bool, steer: F32, gas: F32, brake: F32, thumb: F32, density: F32, economy: Bool, touch_x: F32, touch_y: F32 }
 
 const key_left: U32 = 1
 const key_right: U32 = 2
@@ -698,6 +734,7 @@ const key_manual: U32 = 1048576
 const key_assists: U32 = 2097152
 const key_class: U32 = 4194304
 const key_school: U32 = 8388608
+const key_duel: U32 = 16777216
 const lights_out: F32 = 4.2
 
 // A thumb sliding between arrows requests a fraction of the same
@@ -746,7 +783,7 @@ func place_of (cars: #[motion.Car]): U32 =>
   return place
 
 func next_call (state: State) -> (car: motion.Car): circuit.Call =>
-  return circuit.upcoming state.road car.spot.along (state.road.length * U32.to_f32 laps - car.gone)
+  return circuit.upcoming state.road car.spot.along (state.road.length * U32.to_f32 (finish_lap state) - car.gone)
 
 func forward (road: circuit.Circuit) -> (car: motion.Car): F32 =>
   return car.vx * circuit.between road road.ahead_x car.spot + car.vz * circuit.between road road.ahead_z car.spot
@@ -809,9 +846,14 @@ func race (state: own State) -> (told: Told): State =>
       if (tap & (first_car << i)) != 0 or picked == i + 1:
         choice := i
   let swap = showroom and ((tap & key_class) != 0 or picked == 10)
+  let toggle = (tap & key_duel) != 0 or picked == 12
+  let select = (picked == 13 and state.duel) or (picked == 14 and not state.duel)
+  let event = showroom and (toggle or select)
+  if event:
+    state.duel := not self
   if swap:
     state.cup := not self
-  if (tap & key_garage) != 0 or choice != state.choice or swap:
+  if (tap & key_garage) != 0 or choice != state.choice or swap or event:
     state.choice := choice
     state.trial := school.off
     state.mode := $Garage
@@ -914,6 +956,7 @@ func race (state: own State) -> (told: Told): State =>
     set.soil_right := cars[0].soil_right
     set.paint_left := cars[0].paint_left
     set.paint_right := cars[0].paint_right
+    set.damage := cars[0].damage
     cars[0] := set
     state.turn_key := 0.0
     for j in 0u32..4u32:
@@ -925,9 +968,11 @@ func race (state: own State) -> (told: Told): State =>
   let crossed = false
   if mine and cars.length > 0 and state.cars.length > 0:
     let length = if solo then school.gate (school.course state.trial.id) else state.road.length
-    let gate = if solo then length else length * U32.to_f32 laps
+    let gate = if solo then length else length * U32.to_f32 (finish_lap state)
     let (watch,part) = timing.tick state.watch length state.cars[0].gone cars[0].gone dt
     cars := timing.scored state.road state.cars self gate state.watch.running dt
+    if match state:
+      state.splits := timing.compare self state.road state.cars cars state.watch.running dt
     state.watch := watch
     crossed := part >= 0.0
     if solo:
@@ -941,7 +986,7 @@ func race (state: own State) -> (told: Told): State =>
           let slot = school.index state.trial.id state.choice
           if state.trial.record and slot < state.medals.length:
             state.medals[slot] := @copy state.trial.mark
-    else if crossed and state.watch.lap >= laps and not state.tape.playing:
+    else if crossed and state.watch.lap >= finish_lap state and not state.tape.playing:
       state.board := timing.classify state.road cars gate state.watch.running
       state.result := timing.rank state.board 0 true
   for i in 0..cars.length:
@@ -965,7 +1010,9 @@ func race (state: own State) -> (told: Told): State =>
         state.tape := replay.note self seconds (place_of state.cars) crossed
       if state.cup and not solo:
         let fraction = max 0.0 state.cars[0].gone / state.road.length
-        let sector = min (4*laps-1) (F32.to_u32 (4.0*fraction))
+        if state.duel:
+          fraction := clamp 0.0 1.0 (1.0-(state.road.length-state.cars[0].gone) / timing.distance)
+        let sector = min (4*(finish_lap state)-1) (F32.to_u32 (4.0*fraction))
         state.tape := replay.slide self seconds sector state.cars[0].run
     let gone = state.cars[0].gone
     if crossed:
@@ -975,14 +1022,14 @@ func race (state: own State) -> (told: Told): State =>
         let id = record_slot state
         if not state.tape.playing and id < state.records.length:
           state.records[id] := last
-      let finished = solo or state.watch.lap >= laps
+      let finished = solo or state.watch.lap >= finish_lap state
       state.clip := if finished then 18 else 17
       state.quiet := 1.2
       if finished:
         if not state.tape.playing and not state.tape.full:
           state.tape.finish := $replay.Result {
             time: state.time + dt, manual: state.manual, assisted: state.assisted, camera: state.camera, overlay: state.overlay,
-            place: state.result, watch: @copy state.watch, best: state.best, cars: @copy state.cars,
+            place: state.result, watch: @copy state.watch, splits: @copy state.splits, best: state.best, cars: @copy state.cars,
           }
         state.mode := $Home
         state.since := 0.0
@@ -1015,20 +1062,35 @@ func instruments (state: State): #[F32] =>
   let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
   out := cluster.paint self car state.meters (gear_letter car) state.manual state.assisted (state.mode == $Racing and (car.brake > 0.05 or car.locked > 0.0)) elapsed
 
-  out := dash.write self (&b"POS"[..]) 742.0 18.0 20.0 cyan
+  let duel = match state
+  out := dash.write self (if duel then &b"ROAD"[..] else &b"POS"[..]) 742.0 18.0 20.0 cyan
   out := dash.number self (place_of state.cars) 1 816.0 12.0 32.0 dash.white
-  out := dash.write self (&b"LAP"[..]) 868.0 18.0 20.0 cyan
-  out := dash.number self (min laps (state.watch.lap + 1)) 1 943.0 12.0 32.0 dash.white
-  out := dash.write self (&b"/2"[..]) 950.0 17.0 22.0 cyan
+  if duel:
+    out := dash.write self (&b"/2"[..]) 823.0 17.0 22.0 cyan
+    out := dash.write self (&b"DUEL"[..]) 901.0 18.0 20.0 cyan
+  else:
+    out := dash.write self (&b"LAP"[..]) 868.0 18.0 20.0 cyan
+    out := dash.number self (min laps (state.watch.lap + 1)) 1 943.0 12.0 32.0 dash.white
+    out := dash.write self (&b"/2"[..]) 950.0 17.0 22.0 cyan
   out := dash.panel self 742.0 52.0 246.0 2.0 1.0 dim
-  out := dash.write self (&b"LAP TIME"[..]) 742.0 69.0 20.0 cyan
+  out := dash.write self (if duel then &b"RUN TIME"[..] else &b"LAP TIME"[..]) 742.0 69.0 20.0 cyan
   out := dash.clock self elapsed 973.0 97.0 38.0 dash.white
-  out := dash.write self (&b"BEST"[..]) 742.0 154.0 20.0 cyan
-  out := dash.clock self state.best 973.0 183.0 38.0 dash.grey
+  if duel and timing.shared state.splits > 0:
+    let gap = timing.gap state.splits
+    let label = if gap < -0.0005 then &b"AHEAD"[..] else if gap > 0.0005 then &b"BEHIND"[..] else &b"EVEN"[..]
+    if state.cup:
+      out := dash.write self (&b"CUP /"[..]) 742.0 154.0 20.0 cyan
+    out := dash.write self label (if state.cup then 821.0 else 742.0) 154.0 20.0 cyan
+    out := dash.clock self (abs gap) 973.0 183.0 38.0 dash.white
+  else:
+    out := dash.write self (&b"BEST"[..]) 742.0 154.0 20.0 cyan
+    out := dash.clock self state.best 973.0 183.0 38.0 dash.grey
   for i in 0u32..8u32:
     let x = U32.to_f32 i * 27.0
     out := dash.panel self (526.0 + x) 19.0 1.0 212.0 0.0 dim
     out := dash.panel self 526.0 (25.0 + x) 195.0 1.0 0.0 dim
+  if duel and state.mode != $Garage:
+    return hud.stage out state.road state.cars 623.0 129.0 176.0
   out := dash.map self state.road 623.0 129.0 217.0
   for i in 1..state.cars.length:
     let other = state.cars[i]
@@ -1046,48 +1108,55 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
   let car = state.cars[0]
   if state.mode == $Garage:
     if state.overlay:
-      return hud.garage car.chassis state.angle state.manual state.assisted w h s
+      return hud.garage state.duel car.chassis state.angle state.manual state.assisted w h s
     return out
   if state.trial.id > 0 and (state.mode == $School or state.mode == $Home):
     return hud.school_card state.road car state.trial state.medals (state.mode == $Home) (replay.ready state.tape) w h s
   if state.mode == $Title:
-    return hud.title w h s
+    return hud.title state.duel w h s
   if state.mode == $Home:
     return hud.results (replay.ready state.tape) state.result (F64.to_f32 state.watch.line) state.best car state.board state.standings w h
+  let layout = hud.fit w h told.density
   if state.tape.playing:
     if state.overlay:
       if state.tape.guide.active:
-        return hud.example state.trial car (gear_letter car) (state.camera == 1) state.tape.guide.slow w h s
-      out := hud.playback state.tape.marks state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (if state.trial.id > 0 then 0 else place_of state.cars) car (gear_letter car) w h s
+        return hud.example state.trial car (gear_letter car) (state.camera == 1) state.tape.slow w h layout
+      out := hud.playback (match state) state.tape.marks state.tape.slow state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (if state.trial.id > 0 then 0 else place_of state.cars) car (gear_letter car) w h layout
       if car.chassis.cup and state.mode == $Racing:
-        out := hud.slide self car false true w s
+        out := hud.slide self car (state.camera == 1) 80.0 w layout.size
       if state.notify > 0.0 and state.notice == $hud.Intercom:
         out := hud.message self state.notice state.radio state.manual state.assisted middle (126.0 * s) s
     return out
+  // The route and tachometer need the bottom corners. Keep the
+  // drift gauge clear of both the pace note and the mirror.
+  s := min layout.size (min (w/756.0) (h/506.0))
   if state.overlay and state.camera != 1:
     let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
     let progress = clamp 0.0 1.0 (car.gone / state.road.length - U32.to_f32 state.watch.lap)
     if state.trial.id == 0:
-      out := hud.score self (place_of state.cars) (min laps (state.watch.lap + 1)) elapsed state.best progress w s
+      if state.duel:
+        progress := clamp 0.0 1.0 (1.0 - (state.road.length-car.gone) / timing.distance)
+      out := hud.score self state.duel state.cup state.splits (place_of state.cars) (min laps (state.watch.lap + 1)) elapsed state.best progress w s
     out := hud.tachometer self car (gear_letter car) state.manual state.assisted w h s
     out := hud.route self state.road state.cars h s
   if state.notify > 0.0:
     out := hud.message self state.notice state.radio state.manual state.assisted middle (126.0 * s) s
+  let nudge = if state.camera == 1 and layout.compact then 48.0*s*fleet.seat car.chassis.id else 0.0
   if state.mode == $Lights or (state.trial.id == 0 and state.since < 0.92):
-    return hud.lights out (start_bulbs state) (state.mode == $Racing) state.since middle s
+    return hud.lights out (start_bulbs state) (state.mode == $Racing) state.since (middle+nudge) s
   if not state.overlay:
     return out
   if car.chassis.cup:
-    out := hud.slide self car (state.camera == 1) false w s
+    let top = if state.camera == 1 and state.trial.id == 0 then 31.0 else 109.0
+    out := hud.slide self car (state.camera == 1) top w s
   let wrong = forward state.road car
   let stuck = state.since > 4.0 and car.gas > 0.5 and car.speed < 1.5 and abs car.spot.left > circuit.half
   if stuck or wrong < -3.0:
     return hud.recover out (wrong < -3.0) middle (h * 0.30) s
   if state.trial.id != 0:
-    // The rear-view mirror is on the other side of the windscreen.
-    let offset = if state.camera == 1 then 118.0 * fleet.seat car.chassis.id * s else 0.0
-    return hud.coach out state.trial car (middle+offset) s
-  return hud.next_bend out state.road (next_call state car) middle (27.0 * s) s
+    let x = if state.camera == 1 then hud.beside_mirror car w s else middle
+    return hud.coach out state.trial car x s 0.0
+  return hud.next_bend out state.road (next_call state car) (middle+nudge) (27.0 * s) s
 
 func start_bulbs (state: State): U32 => min 5 (F32.to_u32 (state.since / 0.6))
 
@@ -1370,21 +1439,22 @@ func illustrate (state: own State): State =>
   state.camera := 0
   return state
 
-// Seek at a step boundary. Keep the viewer's camera, overlay and audio
-// choices. Drop visual histories that belong to a different bend.
-func seek (state: own State) -> (index: U32): State =>
-  if index >= state.tape.points.length:
-    return state
-  let point = @copy state.tape.points[index]
+func checkpoint (state: State) -> (index: U32): replay.Point =>
+  return $replay.Point {
+    next: index, frame: state.frame, time: state.time, since: state.since,
+    watch: @copy state.watch, splits: @copy state.splits, meters: @copy state.meters, cars: @copy state.cars,
+    turn: state.turn_key, manual: state.manual, assisted: state.assisted,
+    best: state.best, spoken: state.spoken, quiet: state.quiet,
+  }
+
+func resume (state: own State) -> (point: replay.Point): State =>
   state.tape.next := point.next
-  state.tape.credit := 0.0
-  state.mode := $Racing
   state.cars := @copy point.cars
-  state.poses := poses state.cars
   state.frame := point.frame
   state.time := point.time
   state.since := point.since
   state.watch := @copy point.watch
+  state.splits := @copy point.splits
   state.meters := @copy point.meters
   state.manual := point.manual
   state.assisted := point.assisted
@@ -1392,6 +1462,18 @@ func seek (state: own State) -> (index: U32): State =>
   state.best := point.best
   state.spoken := point.spoken
   state.quiet := point.quiet
+  return state
+
+// Seek at a step boundary. Keep the viewer's camera, overlay and audio
+// choices. Drop visual histories that belong to a different bend.
+func seek (state: own State) -> (index: U32): State =>
+  if index >= state.tape.points.length:
+    return state
+  let point = @copy state.tape.points[index]
+  state := resume self point
+  state.tape.credit := 0.0
+  state.mode := $Racing
+  state.poses := poses state.cars
   state.notify := 0.0
   state.clip := 0
   state.screen := rain.empty state.dice
@@ -1409,6 +1491,7 @@ func seek (state: own State) -> (index: U32): State =>
 
 func leave_replay (state: own State): State =>
   state.tape.playing := false
+  state.tape.slow := false
   state.time := state.tape.finish.time
   state.manual := state.tape.finish.manual
   state.assisted := state.tape.finish.assisted
@@ -1426,6 +1509,7 @@ func leave_replay (state: own State): State =>
     state.eye.cut := true
     return state
   state.watch := @copy state.tape.finish.watch
+  state.splits := @copy state.tape.finish.splits
   state.result := state.tape.finish.place
   state.best := state.tape.finish.best
   if state.mode != $Home:
@@ -1457,7 +1541,7 @@ func frame_camera (state: own State) -> (told: Told): State =>
 func camera_controls (state: own State) -> (told: Told): State =>
   if (told.pressed & key_eye) != 0:
     if state.mode == $Garage and (told.pressed & (key_start | key_hand | key_gas)) == 0:
-      state.angle := (self + 1) % 5
+      state.angle := (self + 1) % 6
     else if state.tape.playing:
       state.camera := case self of
         3 => 1
@@ -1465,6 +1549,7 @@ func camera_controls (state: own State) -> (told: Told): State =>
         0 => 2
         2 => 4
         4 => 5
+        5 => 6
         _ => 3
       if state.camera == 3:
         state.spot_from := -1000.0
@@ -1484,7 +1569,7 @@ func camera_controls (state: own State) -> (told: Told): State =>
 
 // Advance the moving parts together. Keep the swept glass and flying
 // stones in the same interval even if the display misses a refresh.
-func advance (state: own State) -> (told: Told): (State, F32, F32) =>
+func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32) =>
   state.notify := max 0.0 (self - told.dt)
   if not state.tape.playing:
     state := camera_controls self told
@@ -1493,15 +1578,14 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
   state.time := self + told.dt
   state.frame := self + 1
   if state.mode == $Racing and not state.tape.playing and not state.tape.full and F64.to_f32 state.watch.running >= state.tape.save_at:
-    let point = $replay.Point {
-      next: state.tape.inputs.length, frame: state.frame, time: state.time, since: state.since,
-      watch: @copy state.watch, meters: @copy state.meters, cars: @copy state.cars,
-      turn: state.turn_key, manual: state.manual, assisted: state.assisted,
-      best: state.best, spoken: state.spoken, quiet: state.quiet,
-    }
+    let point = checkpoint state state.tape.inputs.length
     state.tape := replay.save self point
-  state := mess self told.dt
-  state := frame_camera self told
+  // Take the complete driving step, but only expose the wet road,
+  // moving camera, loose gravel and glass to the time still unseen.
+  let visible = @copy told
+  visible.dt := max 0.000001 (told.dt - seen)
+  state := mess self visible.dt
+  state := frame_camera self visible
   state.poses := poses state.cars
   let strike = 0.0
   let side = 0.0
@@ -1509,7 +1593,7 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
   if state.cars.length > 0:
     let me = state.cars[0]
     let spray = (me.a.water + me.b.water + me.c.water + me.d.water) * 0.25
-    let steady = before.length == state.poses.length and state.since > told.dt
+    let steady = before.length == state.poses.length and state.since > visible.dt
     let seat = fleet.seat me.chassis.id
     let fall = rain.intensity (rain.cover me.x me.z state.time)
     let (low, high) = body.front_glass me.chassis
@@ -1531,7 +1615,7 @@ func advance (state: own State) -> (told: Told): (State, F32, F32) =>
           strike := if hit.stone or hit.dirt then 0.0 - hit.amount else hit.amount
           side := clamp (-1.0) 1.0 (offset.dot view.right / (z * view.wide))
     // Merge fresh impacts with rain on the glass before drawing it.
-    state.screen := rain.step self state.time told.dt me.speed flow spray fall me.wiper sheet
+    state.screen := rain.step self state.time visible.dt me.speed flow spray fall me.wiper sheet
   return (state, strike, side)
 
 // Uniform arrays have a fixed slot per car. No rival geometry,
@@ -1545,6 +1629,23 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   // Live input can be split into up to three slices. During a replay
   // consume the recorded slices at their own cadence, even if the viewer
   // switches to a more expensive camera or a faster screen.
+  // Motion vectors start at the last displayed pose, even for an
+  // intermediate exposure. Only the driving state is rewound.
+  let previous_flex: #[F32] = Array.with_capacity 48
+  let previous_wipers: #[F32] = #[]
+  for car in state.cars:
+    previous_wipers := self.push car.wiper
+    for r in #[car.a.rubber, car.b.rubber, car.c.rubber, car.d.rubber]:
+      previous_flex := self.extend #[r.dent, r.shear]
+  let before = state.poses.copy
+  let seen = 0.0
+  if let $Between (point, mode, notice, left) = @copy state.exposure:
+    seen := state.tape.credit
+    state := resume self point
+    state.mode := mode
+    state.notice := notice
+    state.notify := left
+    state.exposure := $Whole
   state.pressure := #[0.0]
   let sub = @copy told
   let tap = told.pressed
@@ -1570,7 +1671,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       state.standings := not self
       sub.pressed := self & (0xffffffff - key_eye)
   if state.tape.guide.active and state.overlay:
-    let button = hud.example_pick told.wide told.high told.touch_x told.touch_y
+    let button = hud.example_pick told.wide told.high told.density told.touch_x told.touch_y
     if button == 1: tap := self | key_demo
     if button == 2: tap := self | key_hand
     if button == 3: tap := self | key_start
@@ -1582,16 +1683,16 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     sub.pressed := if play then key_start else tap & key_garage
     sub.held := 0
   else if state.tape.playing:
-    let (pick,lower) = if state.overlay then hud.playback_pick told.wide told.high told.touch_x told.touch_y else (-1.0,false)
+    let (pick,radius) = if state.overlay then hud.playback_pick told.wide told.high told.density told.touch_x told.touch_y else (-1.0,0.0)
     if (tap & key_reset) != 0:
       state := rewind self
       jumped := true
-    else if state.tape.guide.active:
-      if (tap & key_hand) != 0: state.tape.guide.slow := not self
-    else if state.tape.points.length > 0:
+    else if (tap & key_hand) != 0:
+      state.tape.slow := not self
+    else if not state.tape.guide.active and state.tape.points.length > 0:
       if pick >= 0.0:
         let end = F64.to_f32 state.tape.finish.watch.line
-        let target = replay.target state.tape.marks pick end lower
+        let target = replay.target state.tape.marks pick end radius
         let at = replay.locate state.tape.points target
         state := seek self at
         jumped := true
@@ -1605,22 +1706,21 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   else if state.mode == $Home and (tap & key_demo) != 0 and replay.ready state.tape:
     state := rewind self
   let playing = state.tape.playing
+  if jumped or leaving: seen := 0.0
   let first = state.tape.next
   let count = if told.dt > 0.10 then 3u32 else if told.dt > 0.05 then 2u32 else 1u32
   if playing:
     state := camera_controls self told
-    let elapsed = if state.tape.guide.slow then told.dt*0.5 else told.dt
-    state.tape := replay.due self elapsed
+    state.tape := replay.due self told.dt
     count := state.tape.next - first
   else:
     sub.dt := self / U32.to_f32 count
-  let previous_flex: #[F32] = Array.with_capacity 48
-  let previous_wipers: #[F32] = #[]
-  for car in state.cars:
-    previous_wipers := self.push car.wiper
-    for r in #[car.a.rubber, car.b.rubber, car.c.rubber, car.d.rubber]:
-      previous_flex := self.extend #[r.dent, r.shear]
-  let before = state.poses.copy
+  // The next input is known. Sample it at the shutter time, then
+  // restore the exact step on the next call. A faster display never
+  // changes an input duration, a timing result or the recorded line.
+  let preview = replay.between state.tape
+  if preview:
+    count := self + 1
   let strike = 0.0
   let side = 0.0
   let clip = 0u32
@@ -1657,11 +1757,17 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       sub.pressed := 0
       sub.touch_x := 0.0
       sub.touch_y := 0.0
-    (state, let hit, let pan) := advance self sub
+    let partial = preview and k == state.tape.next
+    if partial:
+      let point = checkpoint state k
+      state.exposure := $Between (point, state.mode, state.notice, state.notify)
+      sub.dt := state.tape.credit
+    (state, let hit, let pan) := advance self sub seen
+    seen := 0.0
     if abs hit > abs strike:
       strike := hit
       side := pan
-    if state.clip != 0:
+    if not partial and state.clip != 0:
       clip := state.clip
     cut := self or state.eye.cut
     moved := self or state.skids_moved
@@ -1750,7 +1856,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for i in size..fleet.count:
     lamps := self.extend #[0.0, 1.0, 0.0, 0.0]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 588
+  let condition: #[F32] = Array.with_capacity 804
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   condition := complete_row self size 4
@@ -1820,6 +1926,13 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for car in state.cars:
     condition := self.extend #[car.a.rubber.bend, car.b.rubber.bend, car.c.rubber.bend, car.d.rubber.bend]
   condition := complete_row self size 4
+  for car in state.cars:
+    condition := dents.describe self car.damage car.chassis
+  condition := complete_row self size 32
+  for car in state.cars:
+    let (focus_x, focus_y) = motion.sight car.gaze
+    condition := self.extend #[focus_x, focus_y, motion.blink state.time car.chassis.id, 2.64 + 0.53*veil]
+  condition := complete_row self size 4
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs state.tree_bounds view told.economy
   out := parcel self the_draws (draws state view told.economy)
@@ -1888,13 +2001,18 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       for row in timing.rows state.board:
         sheet := self.extend #[U32.to_f32 row.id, U32.to_f32 row.road, row.time, U32.to_f32 row.slides, row.credit, row.final]
     out := parcel self the_times (numbers sheet)
+  if match state:
+    let split = U32.to_f32 (timing.shared state.splits) * timing.interval
+    let rival = U32.to_f32 (opponent state.choice)
+    out := parcel self the_duel (numbers #[rival, split, timing.gap state.splits])
   let cues = #[
     U32.to_f32 me.gear, me.shift, me.knock, slide, turf, spray, right_water, mine, floor (me.wiper / rain.period),
     if state.radio then U32.to_f32 state.clip else -1.0,
     U32.to_f32 me.chassis.id, me.chassis.limit, fleet.seat me.chassis.id,
     // The host can offer thumb controls that fit this part of the race.
-    if state.tape.guide.active then (if state.tape.guide.slow then 10.0 else 9.0)
-    else if state.tape.playing then 4.0 else if state.mode == $Garage then 0.0 else if state.mode == $Title then 2.0
+    if state.tape.guide.active then (if state.tape.slow then 10.0 else 9.0)
+    else if state.tape.playing then (if state.tape.slow then 11.0 else 4.0)
+    else if state.mode == $Garage then 0.0 else if state.mode == $Title then 2.0
       else if state.mode == $School then 6.0
       else if state.mode == $Home and state.trial.id > 0 then (if replay.ready state.tape then 7.0 else 8.0)
       else if state.mode == $Home then (if replay.ready state.tape then 3.0 else 5.0) else 1.0,
@@ -1969,7 +2087,9 @@ func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
   let told = $Told {
     dt: clamp 0.002 0.15 (at input 0),
     held: F32.to_u32 (at input 1),
-    pressed: F32.to_u32 (at input 2),
+    // A float carries only 24 independent key bits. The next eight
+    // travel separately, so a simultaneous left tap stays exact.
+    pressed: F32.to_u32 (at input 2) | (F32.to_u32 (at input 15) << 24),
     wide: max 64.0 (at input 3),
     high: max 64.0 (at input 4),
     samples: F32.to_u32 (at input 5), clocked: at input 12 > 0.5,
@@ -1977,6 +2097,7 @@ func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
     gas: clamp 0.0 1.0 (at input 7),
     brake: clamp 0.0 1.0 (at input 8),
     thumb: clamp (-1.0) 1.0 (at input 13),
+    density: if at input 14 > 0.0 then at input 14 else 1.0,
     economy: at input 9 > 0.5, touch_x: at input 10, touch_y: at input 11,
   }
   return frame state told

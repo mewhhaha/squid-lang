@@ -95,8 +95,27 @@ func bucket (out: own Shape) -> (car: Chassis) -> (centre: Vec3): Shape =>
     out := rod self (tab - n * 0.024) (tab + n * 0.024) 0.010 0.010 8 trim
   return out
 
-// The turn-signal wraps over the wing just ahead of the pop-up lamp.
-// Its tangent is set by the same plan taper as the body panel.
+// Seat the side repeater on the curved wing. Its surround, gasket
+// and fluted amber lens follow the same press as the painted metal.
+func repeater (out: own Shape) -> (car: Chassis) -> (way: F32) -> (span: F32) -> (half: F32) -> (depth: F32) -> (made: Stuff): Shape =>
+  let first = out.count
+  let along = car.length*0.5 - 0.174
+  for i in 0u32..15u32:
+    let tip = i == 0 or i == 14
+    let edge = if i < 7 then -1.0 else 1.0
+    let u = (U32.to_f32 i - 7.0) / 6.0
+    let q = if tip then edge*span else u*(span-0.007)
+    for j in 0u32..7u32:
+      let rim = j == 0 or j == 6
+      let v = (U32.to_f32 j - 3.0) * 0.5
+      let h = if rim then (if v < 0.0 then 0.0-half else half) else v*(half-0.005)
+      let round = if tip then 0.81 else if abs u == 1.0 then 0.95 else 1.0
+      let (at,n) = coach.flank_point car way (0.585 + h*round) (along+q)
+      let lift = if tip or rim then depth-0.008 else depth
+      let facing = n + z*(if tip then 1.65*edge else u*0.09) + y*(if rim then v else v*0.12)
+      out := corner self (at+n*lift) facing (0.5+u*0.43) (0.5+v*0.32) made
+  return weave out first 15 7 (way < 0.0)
+
 func corner_light (out: own Shape) -> (car: Chassis) -> (way: F32): Shape =>
   let end = car.length * 0.5
   let first = out.count
@@ -112,18 +131,12 @@ func corner_light (out: own Shape) -> (car: Chassis) -> (way: F32): Shape =>
     out := corner self (at - n * 0.008 + y * tall) (n + y * 1.7) 0.0 0.0 trim
     out := corner self (at - n * 0.056 + y * tall) y 0.0 0.0 trim
   out := weave self first 13 6 (way > 0.0)
-  let along = end - 0.174
-  let h = 0.585
-  let inset = coach.across car h along
-  let slope = (coach.across car h (along - 0.088) - coach.across car h (along + 0.088)) / 0.176
-  let n = (vec way 0.0 slope).normalized
-  let right = y.cross n
-  let p = vec (way * inset) h along - n * 0.011
-  out := shape.oriented self p right y 0.113 0.045 0.015 0.010 0.0 4 trim
-  out := shape.oriented self (p + n * 0.016) right y 0.104 0.035 0.004 0.008 0.0 4 seal
-  out := shape.oriented self (p + n * 0.020) right y 0.100 0.032 0.006 0.008 0.0 4 amber
-  let screw = p + n * 0.026 + right * (way * 0.079)
-  out := rod self screw (screw + n * 0.001) 0.0045 0.0 8 chrome
+  out := repeater self car way 0.113 0.045 0.004 trim
+  out := repeater self car way 0.104 0.035 0.009 seal
+  out := repeater self car way 0.100 0.032 0.015 amber
+  let (at,n) = coach.flank_point car way 0.585 (end - 0.253)
+  let screw = at + n * 0.014
+  out := rod self screw (screw + n * 0.002) 0.0045 0.0 8 chrome
   return out
 
 func scoop (out: own Shape) -> (end: F32): Shape =>

@@ -60,9 +60,23 @@ float tailoring(uint kind, uint piece, vec2 skin, float grit, inout vec3 base) {
       weave += 0.38*guard - 0.29*punch*(1.0-guard);
       base *= 0.79+0.21*smoothstep(0.8,0.9,t);
     } else if (kind == 9u) {
-      seam = min(abs(u-0.24),abs(t-0.24));
-      if (u<0.067 || abs(t-0.195)<0.035) base = red;
-      if (abs(t-0.149)<0.01 || abs(u-0.073)<0.009) base = ivory;
+      // Roll the stripe from the cuff onto the outside of the elbow.
+      // The broad shoulder panel ends beneath a separate top seam.
+      float panel = 0.5+0.203*smoothstep(0.17,0.93,t)-0.07*smoothstep(1.37,2.24,t);
+      float side = abs(uv.x-panel);
+      float width = 0.041+0.018*smoothstep(1.17,2.03,t);
+      float edge = side-width;
+      float show = 1.0-smoothstep(2.07,2.27,t);
+      float aa = clamp(fwidth(edge)*0.43,0.0007,0.011);
+      float band = 1.0-smoothstep(-aa,aa,edge);
+      float welt = 1.0-smoothstep(0.005-aa,0.005+aa,abs(edge-0.006));
+      seam = min(abs(edge-0.016),abs(t-0.24));
+      seam = min(seam,abs(t-2.212));
+      if (abs(t-0.195)<0.035) base = red;
+      if (abs(t-0.149)<0.01) base = ivory;
+      base = mix(base,red*0.88,band*show);
+      base = mix(base,ivory,welt*show);
+      weave += 0.34*welt*show;
       if (t<0.10) {
         base = red * (0.32+0.38*smoothstep(0.025,0.096,t));
         if (abs(t-0.075)<0.005 && fract(uv.x*47.0)<0.56) base += ivory*0.15;

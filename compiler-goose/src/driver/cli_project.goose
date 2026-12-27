@@ -388,7 +388,7 @@ fn projectPersistent(writer:squid_io::Writer,command:Command,filename:const u8[:
     for lib, j in loaded.units.items {
         optional_skip.push(lib.is_std || (j + 1) as u32 == loaded.prelude_unit);
     }
-    squid_index_proofs::opportunistic(prepared.units, optional_skip[..]);
+    squid_index_proofs::opportunistic(prepared.units, optional_skip[..], squid_direct_writer::emitWorkers() as i64);
  } else if require_index_proofs {
     var skip: bool[>..<] = [];
     for unit, index in loaded.units.items {
@@ -854,7 +854,7 @@ fn projectLowered(writer:squid_io::Writer,command:Command,filename:const u8[:],o
     for lib, j in loaded.units.items {
         optional_skip.push(lib.is_std || (j + 1) as u32 == loaded.prelude_unit);
     }
-    squid_index_proofs::opportunistic(units, optional_skip[..]);
+    squid_index_proofs::opportunistic(units, optional_skip[..], squid_direct_writer::emitWorkers() as i64);
  } else if require_index_proofs {
   var skip: bool[>..<] = [];
   for unit, index in loaded.units.items {

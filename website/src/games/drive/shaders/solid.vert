@@ -66,6 +66,107 @@ vec3 gust(vec3 p, uint kind, vec2 joint, float t) {
 
 #if defined(CAR) || (defined(SHADOW) && !defined(STAND))
 uniform vec4 flaps;
+// The moving shell, its closed reflection mesh and the sun and lamp
+// casters take the same set. All lengths are in the car's local frame.
+uniform int folded; // 0 straight, 1 same as last frame, 2 fresh impact
+uniform vec4 folds[8];
+#ifdef CAR
+uniform vec4 lastFolds[8];
+#endif
+
+// xyz is a spatial gradient, w the value of the field. Keeping the
+// gradient lets a broad highlight bend across a dent without a seam.
+vec4 taper(float u, vec3 slope) {
+  float t = clamp(u,0.0,1.0);
+  return vec4(slope*(6.0*t*(1.0-t)), t*t*(3.0-2.0*t));
+}
+
+vec4 times(vec4 a, vec4 b) {
+  return vec4(a.xyz*b.w + b.xyz*a.w, a.w*b.w);
+}
+
+// Move a point along one axis. The inverse transpose for this rank-one
+// change of basis is exact even when the fold is too deep for a tilt.
+void press(inout vec3 p, inout vec3 n, vec3 axis, vec4 amount) {
+  p += axis*amount.w;
+  n -= amount.xyz*(dot(n,axis)/(1.0+dot(amount.xyz,axis)));
+}
+
+// A panel flattens near the strike, with a tighter crease along the
+// actual height of the rail rib or the other car's bumper.
+vec4 hollow(vec3 p, vec4 dent) {
+  if (dent.w == 0.0) return vec4(0);
+  vec2 slope = vec2(3.28,dent.z);
+  vec2 d = (p.yz-dent.xy)*slope;
+  float r = dot(d,d);
+  if (r >= 1.0) return vec4(0);
+  float a = 1.0-r;
+  vec4 wall = vec4(0.0,-4.0*a*d*slope,a*a);
+  float v = d.x*4.1;
+  float lip = max(0.0,1.0-v*v);
+  vec4 rib = vec4(0.0,-4.0*v*lip*4.1*slope.x,0.0,lip*lip);
+  return dent.w*times(wall,vec4(0,0,0,0.82) + 0.18*rib);
+}
+
+void crumple(inout vec3 p, inout vec3 n, vec4 data[8]) {
+  vec4 box = data[0]; // half width, half length, half wheelbase, tyre radius
+  if (box.x == 0.0 || p.y > 1.02) return;
+  vec3 flank = vec3(sign(p.x),0.0,0.0);
+  vec3 end = vec3(0.0,0.0,sign(p.z));
+  const vec3 up = vec3(0,1,0);
+  float across = abs(p.x);
+  float along = abs(p.z);
+
+  if (across > box.x-0.18 && p.y < 0.77) {
+    int index = p.x > 0.0 ? 2 : 5;
+    vec4 door = hollow(p,data[index]);
+    vec4 corner = hollow(p,data[index + (p.z > 0.0 ? 1 : 2)]);
+    vec4 dent = door + corner - times(door,corner)*(1.0/0.049);
+    if (dent.w > 0.0) {
+      // Preserve the internal tub, window waist and swept wheel opening.
+      vec4 skin = taper((across-box.x+0.18)/0.135,flank/0.135);
+      vec4 top = taper((0.77-p.y)/0.115,-up/0.115);
+      vec4 sill = taper((p.y-0.155)/0.125,up/0.125);
+      vec2 rim = vec2(along-box.z,max(0.0,p.y-box.w));
+      float dist = length(rim);
+      vec3 outwards = (end*rim.x + up*rim.y)/max(0.001,dist);
+      vec4 arch = taper((dist-box.w-0.068)/0.148,outwards/0.148);
+      vec4 tip = taper((box.y-along-0.052)/0.16,-end/0.16);
+      vec4 side = times(times(skin,arch),times(top,times(sill,tip)));
+      press(p,n,-flank,times(side,dent));
+    }
+  }
+
+  // Bend a cross-member between its two mounts. Keep the displacement
+  // linear across its width so even long strips of trim stay attached.
+  float support = box.z + box.w + 0.08;
+  vec2 mount = p.z > 0.0 ? data[1].xy : data[1].zw;
+  if (along > support && mount.x + mount.y > 0.0) {
+    float skew = (mount.x-mount.y)*0.5/box.x;
+    vec4 travel = vec4(skew,0.0,0.0,(mount.x+mount.y)*0.5+skew*p.x);
+    float span = box.y - support - 0.067;
+    vec4 zone = taper((along-support)/span,end/span);
+    // Keep the rear glass and wiper mount fixed. The flat panel
+    // carrying the plate and tail lamps tilts about the hatch sill.
+    vec4 top = taper((1.02-p.y)/0.245,-up/0.245);
+    if (p.z < 0.0) {
+      float tip = (0.856-p.y)/0.432;
+      top = vec4(tip>0.0 && tip<1.0 ? -up/0.432 : vec3(0),clamp(tip,0.0,1.0));
+    }
+    vec4 shift = times(travel,top);
+    vec4 reach = times(shift,zone);
+    // Material above the beam bows up as the mounting points close.
+    vec4 high = taper((p.y-0.50)/0.19,up/0.19);
+    vec4 bow = 1.24*times(times(reach,vec4(0,0,0,1)-zone),high);
+    // The two displacements share their input coordinates. Express the
+    // gradient of the rise in the frame left by the longitudinal push.
+    bow.xyz += reach.xyz*(dot(bow.xyz,end)/(1.0-dot(reach.xyz,end)));
+    press(p,n,-end,reach);
+    press(p,n,up,bow);
+  }
+  n = normalize(n);
+}
+
 // Integrate a constant-curvature strip from the clamp to this row.
 // A half-angle chord preserves arc length and skin.y keeps the two
 // faces 5.2 mm apart even at the tightest part of the curl.
@@ -119,8 +220,32 @@ void footwell(inout vec3 p, inout vec3 n, uvec2 part, vec2 shoes, vec4 pedals) {
 // A moving glove needs its own velocity even when camera and chassis
 // are fixed together. Use the same joint solution at both shutters.
 uniform vec4 previousPose[7];
+uniform float breath;
+
+// The lap straps and the wraps around the harness bar stay fixed.
+// The front straps, buckles and zip follow the same deformation as
+// the jacket. Roll the normal through the changing fabric slope too.
+void jacket(inout vec3 p, inout vec3 n, vec3 load, vec2 glance) {
+  vec2 u = clamp((p.yz-vec2(0.56,-0.43))/vec2(0.38,0.17),0.0,1.0);
+  vec2 t = u*u*(3.0-2.0*u);
+  vec2 gradient = 6.0*u*(1.0-u)*t.yx/vec2(0.38,0.17);
+  float weight = t.x*t.y;
+  vec3 shift = upper_back(load,glance,1000.0*p.x)*0.001;
+  vec3 across = vec3(1.0,weight*glance.y*0.25,-weight*glance.x*0.068);
+  vec3 up = vec3(0,1,0) + gradient.x*shift;
+  vec3 forward = vec3(0,0,1) + gradient.y*shift;
+  n = normalize(n.x*cross(up,forward) + n.y*cross(forward,across) + n.z*cross(across,up));
+  p += weight*shift;
+}
+
 void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
-                 vec4 gears, vec4 grips, vec4 pedals, vec2 shoes) {
+                 vec4 gears, vec4 grips, vec4 pedals, vec2 shoes, float rise) {
+  vec3 load = shoulder_load(vec2(condition.w,gaze.w),rise);
+  if (trait.z >= 31u && trait.z <= 34u) {
+    jacket(p,n,load,gaze.xz);
+    p.x += badge.w == 86.0 ? -0.317 : 0.317;
+    return;
+  }
   if (trait.z >= 35u && trait.z <= 38u) {
     footwell(p,n,trait.zw,shoes,pedals);
     p.x += badge.w == 86.0 ? -0.317 : 0.317;
@@ -137,7 +262,7 @@ void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
     n.xz = glance*n.xz;
     p.xy = lean*(p.xy+vec2(0,0.112))-vec2(0,0.112);
     n.xy = lean*n.xy;
-    p += centre;
+    p += centre + vec3(0,0.001*load.y,0.0017*rise);
     p.x -= clamp(condition.w * 0.0014,-0.015,0.015);
     p.z -= clamp(gaze.w * 0.002,-0.024,0.024);
   }
@@ -158,8 +283,8 @@ void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
       p += joint;
     } else {
       if (trait.z >= 40u) {
-        if (trait.z == 49u) parking_lever(p,n,seat,trait.w == 255u,pedals.y);
-        else steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever,pedals.xy);
+        if (trait.z == 49u) parking_lever(p,n,seat,trait.w == 255u,pedals.y,columnShift);
+        else steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever,pedals.xy,load,gaze.xz);
         p *= 0.001;
         p.x = -p.x;
         n.x = -n.x;
@@ -350,16 +475,14 @@ void main() {
     gl_Position = vec4(2.0,2.0,2.0,1.0);
     return;
   }
-  bool animated = wheelCentre || (trait.z >= 35u && trait.z != 39u) || trait.z == 18u ||
+  bool animated = wheelCentre || (trait.z >= 31u && trait.z != 39u) || trait.z == 18u ||
                   trait.z == 19u || (trait.z >= 22u && trait.z <= 24u);
-  if (trait.z >= 31u && trait.z <= 34u && !animated)
-    p.x += badge.w == 86.0 ? -0.317 : 0.317;
   if (animated) {
     vec3 last = p, last_n = n;
-    driver_pose(p,n,condition,gaze,gears,grips,pedals,shoes);
+    driver_pose(p,n,condition,gaze,gears,grips,pedals,shoes,breath);
     if (previousPose[5].z > 0.5) {
       driver_pose(last,last_n,previousPose[0],previousPose[1],previousPose[2],
-                  previousPose[3],previousPose[4],previousPose[5].xy);
+                  previousPose[3],previousPose[4],previousPose[5].xy,previousPose[5].w);
     } else last = p;
     old = (model_before * vec4(last,1.0)).xyz;
   } else if (trait.z == 20u) {
@@ -396,7 +519,21 @@ void main() {
     old = (model_before * vec4(last,1.0)).xyz;
   } else
   #endif
-  old = (model_before * vec4(p, 1.0)).xyz;
+  {
+    vec3 last = p;
+    #if defined(CAR) || defined(SHADOW)
+    if (folded != 0 && trait.z != 20u && trait.z != 25u) {
+      crumple(p,n,folds);
+      #ifdef CAR
+      if (folded == 2) {
+        vec3 unused = n;
+        crumple(last,unused,lastFolds);
+      } else last = p;
+      #endif
+    }
+    #endif
+    old = (model_before * vec4(last,1.0)).xyz;
+  }
   #ifndef CAR
   #ifdef SHADOW
   if (trait.z == 20u) {
@@ -420,6 +557,15 @@ void main() {
   colour = vec4(tint.rgb * tint.rgb, seed);
   made = trait;
   #if defined(CAR) && !defined(BONNET)
+  if (trait.z == 19u) {
+    // Undo the roll, glance and pitch in reverse order. Interpolate the
+    // unnormalised viewing ray, so perspective holds across the shield.
+    vec3 ray = at*mat3(model);
+    ray.xy = rotation(-gaze.z)*ray.xy;
+    ray.xz = rotation(gaze.x)*ray.xz;
+    ray.yz = rotation(gaze.y)*ray.yz;
+    face_local = ray;
+  }
   if (inPanel) {
     made.z = 50u + trait.z;
     if (badge.w != 86.0) skin.x = 1.0-skin.x;

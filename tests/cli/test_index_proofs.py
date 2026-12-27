@@ -44,6 +44,46 @@ class IndexProofs(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stderr
 
+    def test_worker_count_does_not_change_proofs_between_modules(self):
+        # Each module calls a helper of the one before it. Only the helper's
+        # own module proves its access, and that proves each call too.
+        count = 20
+        for i in range(count):
+            lines = [f'import {{ pick{i - 1} }} from "./part{i - 1}"'] if i else []
+            lines += [f"const table = #[{i}u32, 2, 3, 4]",
+                      f"pub func pick{i} (k: U32): U32 => return table[k & 3]"]
+            for j in range(40):
+                lines += [f"pub func work{j} (xs: #[U32]) -> (k: U32): U32 =>",
+                          "  let sum = 0u32",
+                          "  for i in 0..xs.length:",
+                          f"    sum := sum + xs[i] * {j + 1}",
+                          f"  return if k < xs.length then sum + {f'pick{i - 1} k' if i else 'xs[k]'} else sum"]
+            (self.work / f"part{i}.sq").write_text("\n".join(lines) + "\n")
+        entry = self.work / "entry.sq"
+        entry.write_text("".join(f'import * as p{i} from "./part{i}"\n' for i in range(count))
+                         + "io answer (n: U32): U32 =>\n  let xs = #[3u32, 4, 5]\n  return "
+                         + " + ".join(f"p{i}.work{i} xs n" for i in range(count)) + "\n")
+
+        def build(workers):
+            result = subprocess.run(
+                [COMPILER, "build-project", entry, self.module, "--std-root", ROOT / "std",
+                 "--prelude", PRELUDE, "--runtime-index-checks", "--report-alloc",
+                 "--frontend-workers", str(workers)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            line = next(line for line in result.stderr.splitlines() if line.startswith("index-proof:"))
+            proofs = dict(item.split("=") for item in line.split()[1:])
+            return self.module.read_bytes(), proofs
+
+        expected, serial = build(1)
+        self.assertEqual(serial.pop("workers"), "1")
+        accesses, calls = 41 * count + 40, 40 * (count - 1)
+        self.assertEqual(int(serial["published"]), accesses + calls)
+        for workers in (2, 4, 4, 4):
+            wasm, proofs = build(workers)
+            self.assertEqual(proofs.pop("workers"), str(workers) if platform.system() == "Linux" else "1")
+            self.assertEqual(proofs, serial)
+            self.assertEqual(wasm, expected)
+
     def test_helpers_inherit_element_bounds_at_the_call(self):
         source = """func get (xs: #[U32]) -> (i: U32) => xs[i]
 func via i -> xs => get xs i

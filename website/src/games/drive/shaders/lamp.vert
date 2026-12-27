@@ -19,10 +19,12 @@ void main() {
   vec3 up = upright[i].xyz;
   vec3 left = cross(up,axis);
   vec2 lamp = front ? lamps[i].xy : lamps[i].zw;
-  vec3 at = cars[i].xyz - eye.xyz + sign_z * axis * heading[i].w
+  vec2 reach = front ? mounts[i].xy : mounts[i].zw;
+  float length_z = sign_x > 0.0 ? reach.x : reach.y;
+  vec3 at = cars[i].xyz - eye.xyz + sign_z * axis * length_z
           + left * lamp.x * sign_x + up * lamp.y;
   vec4 q = lens * vec4(at,1.0);
-  float facing = -dot(normalize(at), axis) * sign_z;
+  float facing = -dot(normalize(at), front ? beam_axis(i,axis,left) : -axis);
   spot = vec2(gl_VertexID % 2,gl_VertexID / 2) * 2.0 - 1.0;
   headlamp = front ? 1.0 : 0.0;
   if (facing < 0.12 || q.w < 0.8 || q.w > 105.0 || any(greaterThan(abs(q.xy), vec2(q.w)))) {

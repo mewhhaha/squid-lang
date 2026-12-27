@@ -2,8 +2,8 @@
 
 Pick any of six cars with the arrows, A and D, keys 1 to 6, the D-pad or
 a tap on its name. C cycles through three exterior views, a camera facing
-the driver and a view over the shoulder. Start with Enter, Space, the
-accelerator or the Race button. V lets you watch a demonstration. G or D-pad
+the driver, a view over the shoulder and a dash camera looking back.
+Start with Enter, Space, the accelerator or the Race or Duel button. V lets you watch a demonstration. G or D-pad
 down returns to the garage and ends the current race.
 
 **Drift Cup** starts with six competition builds tuned for close racing.
@@ -13,6 +13,26 @@ outputs and gearing. The first car across the line wins in Factory.
 In Drift Cup the lowest race time after drift credit wins. The position
 shown while driving is your place on the road. Each class keeps separate
 best laps for each car during the session.
+
+## One-on-one duel
+
+Press **X** in the garage, press D-pad up or tap **Duel** in the upper
+right. You start 5.2 metres behind the Trueno on the last 1.30 km of
+the circuit. Pick the Trueno to chase the BMW 325i instead. Both classes
+are available. The orange section on the map shows the next 120 metres
+and a chequered flag marks the finish.
+
+Each car trips a timing beam every 10 metres. The split shows how far
+ahead or behind you were at the last beam you both passed. The position
+number still tracks the order on the road. Drift Cup subtracts the
+credit each driver had banked by the beam. A late catch can turn a
+second place on the road into a win. Factory compares elapsed times.
+Reversing or recovering cannot overwrite a split.
+
+G returns to the garage with the same event selected. Drift School
+temporarily sets the duel aside. Choose **2 Laps** to race the full field.
+Your fastest duel times are kept separately from best laps for each
+class and car during the session.
 
 ## Drift School
 
@@ -62,29 +82,31 @@ with the same cameras, controls and steering display as a race.
 
 ## Racing and replays
 
-You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
-the touch pads or a controller. Tap or hold an arrow on a touch screen.
+In **2 Laps** you start sixth on a 4.076 km forest road.
+Drive with WASD, arrows, the touch pads or a controller. Tap or hold an arrow on a touch screen.
 Slide across to the other arrow to unwind and countersteer in one movement.
 The gap is straight ahead. Slide between Brake and Gas to feather the pedals
 or coast in the middle. Both thumbs work independently with Slide held.
 Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
 overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
-start lamps stay on. The orange line on the route shows the next 180 m.
+start lamps stay on. In the full race the orange line shows the next 180 m.
 The red and green bars under the rev counter show brake and throttle
 travel. An amber (!) shows a handbrake application. The foot brake
 operates the rear stop lamps independently.
 
 At the finish, press **C**, tap **Times** or use the upper face button
-to see all six cars. The amber row is yours. Drift Cup shows road
+to compare the drivers. The amber row is yours. Drift Cup shows road
 position and time alongside the number of drifts, credit and final time.
 Factory shows the gap to the winner. Cars still driving have no time
 until they reach the line. Press C again to see your result.
 
 Click Replay, press V or click the left stick to watch
 your race. Press C to switch between the trackside broadcast, the
-driver's seat, two chase distances, DRIVER and SHOULDER. H hides the strip, R restarts the
-replay and V returns to the results. The touch pad has the same controls.
+driver's seat, two chase distances, DRIVER, SHOULDER and DASH CAM. Space, the lower
+face button or ½× toggles half speed. It stays on through a camera change,
+jump or restart. H hides the strip, R restarts the replay and V returns
+to the results. The touch pad has the same controls.
 You can still pause the game while watching. Use left and right on the
 keyboard, D-pad or touch pad to jump between highlights. Each jump starts
 a few seconds before turn-in, a pass or a line crossing. Amber dots mark
@@ -92,6 +114,12 @@ new positions held for at least a second. White ticks mark lap endings.
 Green flags mark the drift that saved the most time in each quarter of
 each lap. Tap a flag to watch the entry through the exit, or tap anywhere
 on the bar to seek. Unbanked slides leave no flag.
+
+The dashboard scales with the size of the game on the page. On narrow
+screens the replay clocks move above the bar, leaving room for the
+steering and pedal gauges. A tap just below the bar selects the closest
+flag within 11 CSS pixels in this layout. In the cockpit the lesson
+and drift credit sit to the driver's side of the rear-view mirror.
 
 The [trackside cameras](broadcast.sq) check the approach, racing line
 and exit against trees, banks and railings before choosing a verge. Each
@@ -101,10 +129,12 @@ moving shots pick a side at the cut, rise above a passing rival and
 stay inside the guardrails. Another car can still pass in front of a
 stationary camera.
 
-The two passenger cameras are bolted to the car and switch sides
+The three passenger cameras are bolted to the car and switch sides
 with the driver. DRIVER shows the steering and gear changes. SHOULDER
-looks past the helmet and out onto the road. Both use the interior mix
-and see the same splashes through the windscreen. A depth test keeps
+looks past the helmet and out onto the road. DASH CAM looks back from
+the foot of the windscreen, showing the driver's face, arms and wheel.
+Its mount allows extra space for the 601's column shifter. All three
+use the interior mix. A depth test keeps
 the water behind the controls and the driver. The live instrument
 texture, clock covers, shift lights and switches are shared between the
 cockpit and the passenger views. The interior cameras leave the centre
@@ -122,12 +152,16 @@ Any time left in the step continues into the next lap. The replay bar
 and result card share the same finishing time.
 
 [Replay](replay.sq) stores the inputs and the duration of each driving
-step in memory. All six cars run the physics again with that timing.
-The display can draw several steps together or repeat a picture while
-waiting for the next one. You can move the camera and listen to the
-co-driver without changing the saved result or setting a new best lap.
-Seek points hold the chassis, wheels, driving settings, gauges, race clock
-and co-driver state every two seconds. A jump resumes at the preceding
+step in memory. Each car runs the physics again with that timing.
+If a display refresh falls inside a recorded step, the cars take the
+part of the next command needed to reach that instant. The next refresh
+resumes from the exact recording boundary. The camera, spray and glass
+advance only by the unseen time. Wheel and wiper motion starts at the
+last displayed position. This also applies to replays of a lesson.
+A slower display can combine several steps in one picture. You can
+move the camera and listen to the co-driver without changing the saved result or setting a new best lap.
+Seek points hold the chassis, bent panels, wheels, driving settings,
+gauges, race clock and co-driver state every two seconds. A jump resumes at the preceding
 point and clears transient tyre marks, spray and glass droplets. After
 512 points the game keeps every second entry and doubles the interval.
 Starting another race, returning to the garage or closing the page
@@ -337,7 +371,8 @@ visual estimates within the published dimensions.
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
 panel. The top of the glass is 72 mm below the crown on the two-tone 601,
 42 mm below on the other cars. The upper rubber seal follows the slope
-of each windscreen and back window. At the base of each pane the
+of each windscreen and back window. Inside, a separate dry lining hangs
+from transverse bows and tucks above the rubber lip. At the base of each pane the
 bonnet or boot curves down to meet the rubber. The host test slices
 each of these panels through the seal to check the clearance.
 
@@ -378,21 +413,41 @@ plates are fictional. Proportions and trim details are visual estimates.
 runs from the central release over the driver's suit, through a radiused
 slot and around the crossbar. [suit.sq](suit.sq) builds the webbing,
 adjusters and stitched collar in seat coordinates so the same harness
-can switch driving sides.
+can switch driving sides. Braking and cornering load the driver's
+shoulders against the belts. The lap straps and the wraps around the
+crossbar stay anchored. Both views solve the arms from the moving
+shoulders to the hands. A slow breath raises the collar by up to
+2.4 mm and follows the stage clock, including slow motion and seeks.
 
 [helmet.sq](helmet.sq) forms the shell, gasket, smoked visor and catches.
-Each driver wears their car number on the helmet. [driver.sq](driver.sq) makes the sleeves, palms and
+Each driver wears their car number on the helmet. Up close, the
+[visor shader](shaders/visor.glsl) follows the viewing ray through both
+sides of the curved shield. It intersects the brow, lids and bridge
+inside the balaclava and shades each cornea separately. The pupil
+follows the road sooner than the helmet. Its direction is relative to
+the driver's head after pitch, yaw and roll. The blink timing follows
+the stage clock through camera changes and replay seeks. The facial
+dimensions and shield thickness are visual estimates.
+
+[driver.sq](driver.sq) makes the sleeves, palms and
 individual fingers at two resolutions. The fingertips carry rounded caps
 with a shared normal at each pole. Both views sample the same leather,
 perforations, stitching and cuff embroidery in [textile.glsl](shaders/textile.glsl).
 They use [steering.glsl](shaders/steering.glsl)
 to solve the 317 mm upper arm and 307 mm forearm from the hand positions.
-The sleeve wraps around their shared elbow. Each grip follows the oval cross-section of the
+The two halves of a sleeve share a ring at the elbow. Each lengthwise
+strip of fabric follows a pair of quadratic curves that meet with the
+same tangent there. The inner cloth compresses as the elbow closes,
+while the stripe rolls onto the outside of the arm. The fabric weave
+and double stitching continue over the seam.
+Each grip follows the oval cross-section of the
 rim, including the thicker pads behind the spokes. The cuff, woven strap
 and embroidered tab curve around the same wrist. Three joints in each
 finger open before the wrist clears the rim. The shifting hand closes on
 the correct side of the wheel before the lever crosses neutral. The 601
-driver rotates the wrist with the column lever. Both views keep the hand
+driver rotates the wrist with the column lever. The fly-off handbrake
+on that car tilts about 4.6° further forward to leave the right
+forearm clear in first and third. Both views keep the hand
 on the lever between consecutive downshifts. Each car has its own spokes, horn pad and
 lettering in [cabin.sq](cabin.sq). These are interpretations of period
 designs fitted to a shared 350 mm rally wheel. The **601** keeps its
@@ -514,8 +569,18 @@ The solver finds the shallowest penetration and applies impulses at the
 overlap of the facing panels. The impact depends on closing speed, yaw,
 mass including the driver, and the distance from each centre of mass.
 Sliding friction, the 14 cm corner cuts and restitution are estimates.
-The body stays rigid. Mirrors, deformation and vertical separation do
-not enter this test.
+The collision outline stays rigid and ignores mirrors and vertical
+separation.
+
+[Panel damage](dents.sq) uses the normal energy lost in that contact.
+A brush can leave a paint mark without a dent. A harder impact shortens
+the bumper mounts or creases a door or wing around the point of contact.
+The [vertex shader](shaders/solid.vert) bends the highlights, shadow and
+reflection with the panel, leaving the glass and tyre openings clear.
+The exhaust follows the tailpipe. The folds survive recovery and play
+back with the run. Returning to the garage repairs the car. These are
+cosmetic estimates, including the shallower set of the Trabant's resin
+skins. They leave the handling and the scoring rules unchanged.
 
 [Roadside contacts](motion.sq) compare this outline with the actual
 line segments between posts. A second edge can touch at a bend. The
@@ -652,8 +717,10 @@ clear of trees, rocks and stacks of timber. Boots and stakes rest on
 the actual triangles of the road strip. Waving arms and the sagging
 tape use the same poses in the shadows, the mirrors and the main view.
 
-The local light origins come from the same measurements in
-[body.sq](body.sq) as the headlamps and tail lenses. [light.frag](shaders/light.frag)
+[Lamp origins](view.ts) combine the spacing and height in
+[body.sq](body.sq) with the outer lens surfaces [measured from the
+mesh](elements.ts). An uneven front impact turns the beams and their
+shadow cameras toward the compressed side. [light.frag](shaders/light.frag)
 uses the distance from a wet surface's reflection ray to each bulb to
 spread its reflection across rough gravel. Each brake lamp lights the
 road and nearby panels according to their orientation and its emission

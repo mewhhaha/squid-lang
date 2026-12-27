@@ -110,10 +110,8 @@ fn prepareUnitNames(source:Project&,unit:u32,ranges:project::Range[:],contracts:
     let start = contracts.len;
     var forwards: ContractName[>..] = [];
     if unit_rec.tree.lease == 0 && unit_rec.deferred_parse_id != 0 {
-        let rsym, rerr = source.symbols.intern("result");
-        if rerr != Error.none { return rerr; }
-        let esym, eerr = source.symbols.intern("effects");
-        if eerr != Error.none { return eerr; }
+        let fixed = squid_check_check::prepareFixedNames(source.symbols);
+        if fixed != Error.none { return fixed; }
         for pair in source.deferredGenPairs(unit_rec) {
             let err = squid_check_check::prepareQualifiedName(source.symbols, 0, project::checkingSymbol(source, pair.a, sym_map), project::checkingSymbol(source, pair.b, sym_map));
             if err != Error.none { return err; }

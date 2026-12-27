@@ -1,6 +1,6 @@
 import type { PadSignal } from "./drive/thumb";
 import type { Reduced } from "./drive/distance";
-import { elements, lensRadii } from "./drive/elements";
+import { elements, lensBounds } from "./drive/elements";
 import ridgeVertex from "./drive/shaders/ridge.vert?raw";
 import ridgeFragment from "./drive/shaders/ridge.frag?raw";
 import streamVertex from "./drive/shaders/stream.vert?raw";
@@ -18,6 +18,7 @@ import {
   reflectedView,
   beamTile,
   beamView,
+  placeLamps,
   workTile,
   workView,
   roadNormal,
@@ -33,15 +34,20 @@ import {
   PEDALS,
   SHOES,
   FLAPS,
+  FOLDS,
+  SIGHT,
+  PANEL_WORDS,
+  CONDITION_WORDS,
   DRIVER_WORDS,
   rememberDrivers,
+  breathing,
   FRAMES_PER_CAR,
   POSE_STRIDE,
   type V3,
 } from "./drive/view";
 import { bounds, type Bounds, Frustum } from "./drive/frustum";
 import { Speaker } from "./drive/mixer";
-import { loadGuest, type Start, type Arrival } from "./guest";
+import { loadGuest, type Start, type Arrival, type RoadStatus } from "./guest";
 import ao from "./drive/shaders/ao.frag?raw";
 import blur from "./drive/shaders/blur.frag?raw";
 import common from "./drive/shaders/common.glsl?raw";
@@ -83,6 +89,7 @@ import solid from "./drive/shaders/solid.vert?raw";
 import twigVertex from "./drive/shaders/twig.vert?raw";
 import twigFragment from "./drive/shaders/twig.frag?raw";
 import bodySurface from "./drive/shaders/surface.frag?raw";
+import visor from "./drive/shaders/visor.glsl?raw";
 import textile from "./drive/shaders/textile.glsl?raw";
 import taa from "./drive/shaders/taa.frag?raw";
 import windowSurface from "./drive/shaders/window.frag?raw";
@@ -115,6 +122,7 @@ const IMPACTS = 19;
 const STREAMS = 20;
 const RIDGES = 24;
 const SCUTTLE = 25;
+const SPLIT = 26;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -211,6 +219,7 @@ const MANUAL = 1048576;
 const ASSISTS = 2097152;
 const CLASS = 4194304;
 const SCHOOL = 8388608;
+const DUEL = 16777216;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -241,6 +250,7 @@ const KEYS: Record<string, number> = {
   KeyT: ASSISTS,
   KeyB: CLASS,
   KeyF: SCHOOL,
+  KeyX: DUEL,
 };
 
 // --- Four by four matrices, column after column ---
@@ -386,7 +396,7 @@ type Draw = {
 type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number; height: number };
 
 const cabinVertex = steering + cabinMesh;
-const surface = textile + bodySurface;
+const surface = textile + visor + bodySurface;
 const cabinFragment = wetPane + textile + cabinSurface;
 const windowFragment = waterSurface + wetPane + windowSurface;
 const viewFragment = waterSurface + cockpit + "\n" + show;
@@ -412,9 +422,12 @@ class Painter {
   #coverPatches = new Map<number, Float32Array>();
   #plants = new Float32Array(0);
   #block: WebGLBuffer;
-  #blockData = new Float32Array(412);
+  #blockData = new Float32Array(436);
+  #mounts = this.#blockData.subarray(412, 436);
   #models = new Float32Array();
-  #condition = new Float32Array(FLAPS + 24);
+  #condition = new Float32Array(CONDITION_WORDS);
+  #lastPanels = new Float32Array(6 * PANEL_WORDS);
+  #breaths = new Float32Array(6);
   #lastDrivers = new Float32Array(DRIVER_WORDS * 6);
   #footprints = new Float32Array(FOOTPRINT_WORDS * 6);
   #roadUp = new Float32Array(6 * 6);
@@ -424,7 +437,7 @@ class Painter {
   #chassis = 0;
   #draws: Draw[] = [];
   #scuttles = new Map<number, { start: number; count: number }>();
-  #lenses = new Map<number, Float32Array>();
+  #lenses = new Map<number, ReturnType<typeof lensBounds>>();
   #lightSize = new Float32Array(4 * 6);
   #empty: WebGLVertexArrayObject;
   #panorama: WebGLTexture | null = null;
@@ -828,7 +841,7 @@ class Painter {
     const indices = elements(name, points, corners);
     if (name >= 272 && name < 278) {
       // The lighting and shadow passes use the closed shell (290–295).
-      this.#lenses.set(290 + name - 272, lensRadii(points));
+      this.#lenses.set(290 + name - 272, lensBounds(points));
     }
     const mesh: Mesh = {
       // Rigid panes need no margin for wind or arm movement.
@@ -1086,9 +1099,15 @@ class Painter {
   draws(words: Uint32Array): void {
     const numbers = new Float32Array(words.buffer, words.byteOffset, words.length);
     this.#draws = [];
+    const fleet = this.#blockData.subarray(172, 268);
+    this.#mounts.fill(0);
     for (let i = 0; i + 7 < words.length; i += 8) {
-      const radii = this.#lenses.get(words[i + 1]!);
-      if (radii) this.#lightSize.set(radii, 4 * (words[i + 3]! / FRAMES_PER_CAR));
+      const lens = this.#lenses.get(words[i + 1]!);
+      if (lens) {
+        const car = words[i + 3]! / FRAMES_PER_CAR;
+        this.#lightSize.set(lens.radii, 4 * car);
+        placeLamps(this.#mounts, car, lens, fleet, this.#condition);
+      }
       this.#draws.push({
         program: words[i] ?? 0,
         mesh: words[i + 1] ?? 0,
@@ -1542,6 +1561,7 @@ class Painter {
       }
       this.#sendModel(program.at("model"), draw.model, false);
       this.#sendModel(program.at("model_before"), draw.model, true);
+      let bent = false;
       if (draw.model !== NONE) {
         const car = Math.floor(draw.model / FRAMES_PER_CAR);
         gl.uniform4fv(program.at("condition"), this.#condition, 4 * car, 4);
@@ -1557,6 +1577,28 @@ class Painter {
           gl.uniform3fv(program.at("pavement[0]"), this.#roadUp, car * 6, 6);
         }
         if (part === 0) {
+          // The detailed and closed shells share the same damage field.
+          // Wheels, glazing, interior displays and occupants are independent.
+          const shell =
+            (draw.mesh >= 272 && draw.mesh < 278) || (draw.mesh >= 290 && draw.mesh < 296);
+          const past = PANEL_WORDS * car;
+          const start = FOLDS + past;
+          if (shell && this.#condition[start]) {
+            bent = true;
+            gl.uniform4fv(program.at("folds[0]"), this.#condition, start, PANEL_WORDS);
+            let fresh = false;
+            if (bit === SEEN) {
+              for (let i = 0; i < PANEL_WORDS; i++) {
+                if (this.#lastPanels[past + i] !== this.#condition[start + i]) {
+                  fresh = true;
+                  break;
+                }
+              }
+              if (fresh)
+                gl.uniform4fv(program.at("lastFolds[0]"), this.#lastPanels, past, PANEL_WORDS);
+            }
+            gl.uniform1i(program.at("folded"), fresh ? 2 : 1);
+          }
           if (bit === SEEN && kind === 4) {
             gl.uniform4fv(
               program.at("previousPose[0]"),
@@ -1567,6 +1609,10 @@ class Painter {
           }
           gl.uniform4fv(program.at("grips"), this.#condition, GRIPS + 4 * car, 4);
           gl.uniform4fv(program.at("gaze"), this.#condition, GAZE + 4 * car, 4);
+          if (draw.mesh === 577 || draw.mesh === 578)
+            gl.uniform1f(program.at("breath"), this.#breaths[car]!);
+          if (draw.mesh === 578)
+            gl.uniform4fv(program.at("sight"), this.#condition, SIGHT + 4 * car, 4);
           gl.uniform4fv(program.at("pedals"), this.#condition, PEDALS + 4 * car, 4);
           gl.uniform2fv(program.at("shoes"), this.#condition, SHOES + 2 * car, 2);
           gl.uniform4fv(program.at("flaps"), this.#condition, FLAPS + 4 * car, 4);
@@ -1603,6 +1649,7 @@ class Painter {
         const offset = mesh.count * (mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4);
         gl.drawElements(gl.TRIANGLES, mesh.bonnet, mesh.indexType, offset);
       } else gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
+      if (bent) gl.uniform1i(program.at("folded"), 0);
     }
   }
 
@@ -1729,6 +1776,7 @@ class Painter {
     gl.uniform4fv(at("gears"), this.#condition, 24, 4);
     gl.uniform1i(at("columnShift"), Number(this.#chassis === 5));
     gl.uniform1i(at("chassis"), this.#chassis);
+    gl.uniform1f(at("breath"), this.#breaths[0]!);
     gl.uniform3fv(at("motion"), head.subarray(36, 39));
     gl.uniformMatrix3fv(at("basis"), false, [
       ...head.subarray(8, 11),
@@ -1865,6 +1913,7 @@ class Painter {
     if (cut) {
       this.#reduced.fill(0);
       this.#lastDrivers.fill(0);
+      this.#lastPanels.set(this.#condition.subarray(FOLDS, SIGHT));
     }
     const wide = head[11] ?? 0.8;
     const car = three(20);
@@ -1892,6 +1941,7 @@ class Painter {
     // change the probe or shadows. Check the whole fleet, including pitch
     // and brake lights, so even a parked driver sees moving rivals.
     const time = head[15] ?? 0;
+    breathing(this.#breaths, time);
     const lamps = this.#blockData.subarray(172, 220);
     const breeze = time - this.#lastSkyTime >= 0.12;
     const refresh =
@@ -1936,7 +1986,7 @@ class Painter {
     // relative to this eye even when a stationary depth map is reused.
     const fleet = this.#blockData.subarray(172, 268);
     const beams = BEAM_SLOTS.map((i) => {
-      const matrix = beamView(fleet, i, eye);
+      const matrix = beamView(fleet, i, eye, this.#mounts);
       this.#blockData.set(matrix, i === 0 ? 268 : 288 + 16 * (i - 1));
       return matrix;
     });
@@ -2249,7 +2299,8 @@ class Painter {
     gl.uniform2f(flat.at("screen"), screenWidth, screenHeight);
     this.#drawLoose("flat", flat, gl.TRIANGLE_STRIP, true);
     gl.disable(gl.BLEND);
-    rememberDrivers(this.#lastDrivers, this.#condition);
+    rememberDrivers(this.#lastDrivers, this.#condition, this.#breaths);
+    this.#lastPanels.set(this.#condition.subarray(FOLDS, SIGHT));
   }
 }
 
@@ -2304,11 +2355,13 @@ export const startDrive: Start = async (
     "summary",
     "example",
     "slow",
+    "replay-half",
   ] as const;
   const contacts = new Map<number, PadSignal>();
   let panel = -1;
   let arrivals = -1;
   let drill = 0;
+  let announced = -1;
   let selection = -1;
   let manual = false;
   let assisted = true;
@@ -2319,6 +2372,7 @@ export const startDrive: Start = async (
   function take(reply: Uint32Array<ArrayBuffer>): void {
     let road = 0;
     let standings: Arrival[] | undefined;
+    let duel: RoadStatus["duel"];
     ready = reply[0] !== 0;
     head = new Float32Array(reply.slice(0, HEADER).buffer);
     if (!ready) onProgress?.(0.2 + 0.47 * (head[1] ?? 0));
@@ -2347,7 +2401,10 @@ export const startDrive: Start = async (
       else if (kind === STREAMS) painter.loose("streams", body);
       else if (kind === IMPACTS) painter.loose("impacts", body);
       else if (kind === FILM) painter.loose("film", body);
-      else if (kind === TIMES) {
+      else if (kind === SPLIT) {
+        const words = new Float32Array(body.buffer, body.byteOffset, body.length);
+        duel = { rival: words[0]!, metres: words[1]!, gap: words[2]! };
+      } else if (kind === TIMES) {
         const sheet = new Float32Array(body.buffer, body.byteOffset, body.length);
         road = sheet[0] ?? 0;
         if (sheet.length > 1) {
@@ -2368,7 +2425,11 @@ export const startDrive: Start = async (
         // Announce a new arrival once, without reading the whole sheet
         // every frame while competitors are still on the road.
         const count = standings?.filter((row) => row.road > 0).length ?? -1;
+        // The clocks sample every ten metres. Announce only the longer
+        // splits so the driver has time to hear each call.
+        const split = !duel ? -1 : cues[13] === 1 ? Math.floor(duel.metres / 100) : 0;
         if (
+          announced !== split ||
           arrivals !== count ||
           panel !== cues[13] ||
           drill !== cues[36] ||
@@ -2378,6 +2439,7 @@ export const startDrive: Start = async (
           cup !== (cues[30] === 1)
         ) {
           arrivals = count;
+          announced = split;
           panel = cues[13] ?? 0;
           if (panel !== 1) contacts.clear();
           drill = cues[36] ?? 0;
@@ -2392,6 +2454,7 @@ export const startDrive: Start = async (
             manual,
             assisted,
             cup,
+            ...(duel ? { duel } : {}),
             ...(drill > 0
               ? {
                   school: {
@@ -2522,7 +2585,7 @@ export const startDrive: Start = async (
     const pressed = (index: number) => pad.buttons[index]?.pressed ?? false;
     let bits = 0;
     if (pressed(0)) bits |= 16;
-    if (pressed(1)) bits |= panel === 0 ? SCHOOL : panel >= 6 ? 1024 : 16;
+    if (pressed(1)) bits |= panel === 0 ? SCHOOL : panel >= 6 && panel <= 10 ? 1024 : 16;
     if (pressed(3)) bits |= 32;
     if (pressed(2)) bits |= MANUAL;
     if (pressed(10)) bits |= 2048;
@@ -2534,7 +2597,7 @@ export const startDrive: Start = async (
     if (pressed(15)) bits |= 2;
     if (pressed(13)) bits |= 1024;
     if (pressed(8)) bits |= panel === 0 ? CLASS : 128;
-    if (pressed(12)) bits |= 512;
+    if (pressed(12)) bits |= panel === 0 ? DUEL : 512;
     tapped |= bits & ~padBefore;
     padBefore = bits;
     if (bits & 16) holding.set("controller", 16);
@@ -2559,9 +2622,9 @@ export const startDrive: Start = async (
   let first: { detail: number; usual: number } | undefined;
   let capped = false;
 
-  function layout(): boolean {
+  function layout(): number {
     const box = canvas.getBoundingClientRect();
-    if (box.width < 1 || box.height < 1) return false;
+    if (box.width < 1 || box.height < 1) return 0;
     const fair = Math.sqrt(3_700_000 / (box.width * box.height));
     const ratio = Math.min(window.devicePixelRatio || 1, fair);
     const width = Math.round(box.width * ratio);
@@ -2575,7 +2638,7 @@ export const startDrive: Start = async (
     const cap = painter.economy ? Math.sqrt(400_000 / (width * height)) : 1;
     const scale = Math.min(cap, detail);
     painter.resize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
-    return true;
+    return ratio;
   }
 
   /** Follows the time between frames and picks a size the card can draw in time. */
@@ -2602,7 +2665,8 @@ export const startDrive: Start = async (
   }
 
   function step(seconds: number): void {
-    if (!layout()) return;
+    const pixelRatio = layout();
+    if (!pixelRatio) return;
     const pad = controller();
     let gas = pad.gas,
       brake = pad.brake,
@@ -2620,8 +2684,10 @@ export const startDrive: Start = async (
     }
     const input = new Float32Array([
       seconds,
-      held,
-      tapped,
+      // Preserve simultaneous steering taps when an event key uses
+      // more bits than a float can represent as an exact integer.
+      held & 0x00ff_ffff,
+      tapped & 0x00ff_ffff,
       canvas.width,
       canvas.height,
       speaker.wanted,
@@ -2633,6 +2699,8 @@ export const startDrive: Start = async (
       touchY * canvas.height,
       speaker.clocked ? 1 : 0,
       thumb,
+      pixelRatio,
+      tapped >>> 24,
     ]);
     touchX = touchY = 0;
     tapped = 0;

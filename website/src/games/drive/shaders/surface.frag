@@ -1068,12 +1068,31 @@ void main() {
   else if (kind >= 50u) s.open = 0.74;
   else if (kind == 49u) s.open = 0.82;
   else if (kind == 38u) s.open = 0.75;
-  else if ((kind >= 40u && kind <= 42u) || kind == 44u || kind == 45u) {
+  else if ((kind >= 40u && kind <= 42u) || kind == 44u || kind == 45u || kind == 46u) {
     vec2 st = local.xy + local.z * vec2(0.43,0.89);
     float grit = texture(grain,st/148.0).r - 0.5;
-    float relief = tailoring(kind-32u,made.w,skin,grit,s.tint);
+    // The upper sleeve continues the forearm's weave and side panel.
+    vec2 uv = kind == 46u ? vec2(skin.x,1.0+skin.y*(317.0/244.0)) : skin;
+    float relief = tailoring(kind == 46u ? 9u : kind-32u,made.w,uv,grit,s.tint);
     s.n = nap(at*1000.0,s.n,relief);
     s.open = 0.83;
+  }
+  else if (kind == 17u && made.w == 232u) {
+    // Cloth held at the edges and stretched over shallow bows. The
+    // old vinyl liner has rows of staggered ventilation pinholes.
+    vec2 st = local.xz;
+    float rib = abs(fract(skin.y*2.0)-0.5);
+    float seam = line(rib,0.0,0.006);
+    float edge = 1.0-max(abs(skin.x),abs(skin.y));
+    float nap = textile(st*5.2,vec2(0,0));
+    vec2 pitch = st / 0.0048;
+    float sharp = 1.0-smoothstep(0.28,0.85,length(fwidth(pitch)));
+    pitch.x += 0.5*mod(floor(pitch.y),2.0);
+    float hole = (1.0-smoothstep(0.065,0.19,length(fract(pitch)-0.5)))*sharp;
+    float press = line(edge,0.066,0.007);
+    s.tint *= 0.79+0.28*nap-0.43*seam+0.11*line(rib,0.017,0.008);
+    s.tint *= 1.0-0.34*press-(badge.w==6.0 ? 0.67*hole : 0.0);
+    s.open = mix(0.24,0.63,smoothstep(0.015,0.18,edge));
   }
   else if (kind == 17u || kind == 23u || (kind >= 31u && kind != 34u && kind != 39u)) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
@@ -1151,11 +1170,6 @@ void main() {
       float field = line(seam,0.240,0.062);
       float dash = line(skin.y+16.0*seam,11.9,0.38);
       s.tint = mix(s.tint,ivory*0.84,field*dash);
-    } else if (kind == 46u) {
-      float sleeve = line(skin.x,0.5,0.067);
-      float welt = line(seam,0.073,0.009);
-      float fade = 1.0-smoothstep(0.80,0.99,skin.y);
-      s.tint = mix(mix(s.tint,red,sleeve*fade),ivory,welt*fade);
     }
     if (kind != 31u && kind != 32u) s.open = kind >= 40u ? 0.83 : extra;
   }
@@ -1204,6 +1218,19 @@ void main() {
     s.open = 0.76;
     s.rough = mix(0.32,0.056,lens*(1.0-sunstrip));
     s.stuff = mix(0.93,0.17,sunstrip)*lens;
+    #if defined(CAR) && !defined(BONNET)
+    float pixel = max(0.13,0.38*length(fwidth(local))*1000.0);
+    float show = lens*(1.0-sunstrip)*smoothstep(0.015,0.085,angle)
+               * (1.0-smoothstep(2.4,6.0,length(at)));
+    if (show>0.001) {
+      vec3 under = eyes(local,face_local,badge.w,pixel);
+      // The smoke tint darkens on the long oblique path through the
+      // shield. Retain the Fresnel reflection from its outer surface.
+      vec3 transmission = mix(vec3(0.17,0.10,0.075),vec3(0.78,0.84,0.94),tint);
+      s.tint = mix(s.tint,under*transmission,show);
+      s.stuff = mix(s.stuff,0.0,show);
+    }
+    #endif
   }
   bool lens = kind == 11u || kind == 30u || kind == 21u;
   if (lens || kind == 12u || kind == 39u || (kind == 3u && local.y < 1.13)) {
@@ -1341,16 +1368,17 @@ void main() {
       if (dot(delta,delta) > 400.0) continue;
       vec3 axis = heading[i].xyz;
       vec3 left = cross(upright[i].xyz,axis);
-      float side = abs(dot(delta,left));
+      float side = dot(delta,left);
       float along = dot(delta,axis);
-      float z = along - heading[i].w;
+      vec2 local = beam_space(i,side,along);
+      float z = local.y;
       c *= floor_light(side,along,dot(delta,upright[i].xyz),upright[i].w,heading[i].w);
       if (z > 0.0) {
-        float spread = (side - lamps[i].x) / (0.50 + z*0.34);
+        float spread = (abs(local.x) - lamps[i].x) / (0.50 + z*0.34);
         float beam = exp(-spread*spread) * smoothstep(0.0,1.8,z) * (1.0-smoothstep(12.0,19.5,z));
         c += vec3(1.0,0.71,0.39) * (2.7 * s.tint + 0.12) * beam * (42.0 / (28.0+z*z));
       } else if (i == 0) {
-        vec2 to = vec2(side-lamps[0].z,along+heading[0].w);
+        vec2 to = vec2(abs(side)-lamps[0].z,along+tail_reach(0));
         c += vec3(1.0,0.016,0.004) * (0.044+0.22*cars[0].w) / (0.36+dot(to,to));
       }
     }
