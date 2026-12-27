@@ -1445,16 +1445,16 @@ fn intersectHandleProofs(f: Fn&, grows: const CheckedGrow[:], views: const Prove
     var kept: i64 = 0;
     for i in 0..f.checked_grows_len {
         var right = f.checked_grows[i];
-        for left in grows {
-            if left.slot != right.slot || left.generation != right.generation { continue; }
-            if left.entry != right.entry {
-                if right.slot == right.generation { continue; }
-                right.entry = 0xffffffff;
-            }
-            f.checked_grows[kept] = right;
-            kept += 1;
-            break;
+        let at = findGrowIn(grows, right.slot, right.generation);
+        if at < 0 { continue; }
+        if grows[at].entry != right.entry {
+            if right.slot == right.generation { continue; }
+            // A shadow from just one arm adds nothing to the outer proof.
+            if findGrowIn(f.checked_grows[..kept], right.slot, right.generation) >= 0 { continue; }
+            right.entry = 0xffffffff;
         }
+        f.checked_grows[kept] = right;
+        kept += 1;
     }
     f.checked_grows_len = kept;
     kept = 0;
@@ -1734,17 +1734,29 @@ fn recordCheckedArrayAtDepth(f: Fn&, slot: u32, generation: u32, base: u32, leng
 fn recordCheckedArray(f: Fn&, slot: u32, generation: u32, base: u32, length: u32) {
     recordCheckedArrayAtDepth(f, slot, generation, base, length, f.depth);
 }
-fn findCheckedGrow(f: const Fn&, slot: u32, generation: u32) -> i64 {
-    var i = f.checked_grows_len;
+fn findGrowIn(grows: const CheckedGrow[:], slot: u32, generation: u32) -> i64 {
+    var i = grows.len;
     while i > 0 {
         i -= 1;
-        let entry = f.checked_grows[i];
+        let entry = grows[i];
         if entry.slot == slot && entry.generation == generation { return i; }
     }
     return -1;
 }
+fn findCheckedGrow(f: const Fn&, slot: u32, generation: u32) -> i64 {
+    return findGrowIn(f.checked_grows[..f.checked_grows_len], slot, generation);
+}
 fn recordCheckedGrow(f: Fn&, slot: u32, generation: u32, entry: u32) {
-    if findCheckedGrow(f, slot, generation) >= 0 { return; }
+    let at = findCheckedGrow(f, slot, generation);
+    if at >= 0 {
+        if entry == 0xffffffff || f.checked_grows[at].entry != 0xffffffff { return; }
+        if f.checked_grows[at].depth == f.depth {
+            f.checked_grows[at].entry = entry;
+            return;
+        }
+        // Shadow the outer generation proof only where the new local dominates.
+        // Popping the scope restores the lazy proof for sibling paths.
+    }
     if f.checked_grows_len >= 64 { return; }
     f.checked_grows[f.checked_grows_len] = CheckedGrow { slot: slot, generation: generation, entry: entry, depth: f.depth };
     f.checked_grows_len += 1;
@@ -2081,7 +2093,10 @@ fn findCheckedFieldVal(f: const Fn&, ptr: u32, offset: u32, ty: Ty) -> i64 {
     return -1;
 }
 fn recordCheckedFieldVal(f: Fn&, ptr: u32, offset: u32, val: Val) {
-    if findCheckedFieldVal(f, ptr, offset, val.ty) >= 0 { return; }
+    let prior = findCheckedFieldVal(f, ptr, offset, val.ty);
+    // A materialized load can shadow a writable-only fact, never overwrite
+    // it in place. The load may be in a conditional scope.
+    if prior >= 0 && (val.len == 0 || f.checked_field_vals[prior].val.len != 0) { return; }
     if f.checked_field_vals_len >= 64 { return; }
     f.checked_field_vals[f.checked_field_vals_len] = CheckedFieldVal { ptr: ptr, offset: offset, val: val, depth: f.depth };
     f.checked_field_vals_len += 1;

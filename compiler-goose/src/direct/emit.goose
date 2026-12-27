@@ -120,6 +120,8 @@ struct Slot {
     view_mem: u8 = 0xff,
     view_mems: u8[8] = [0xff; 8],
     in_place: bool = false,
+    writable_words: u32 = 0,
+    word_limits: u32 = 0xffffffff,
 }
 
 // named: a function or constant binding; lambda: a closure node of the

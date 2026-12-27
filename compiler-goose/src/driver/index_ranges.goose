@@ -691,11 +691,9 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         if target.binding != 0 {
             let defining .= units[target.unit - 1];
             let symbol = defining.binding(target.binding);
-            if symbol.kind == iface::Kind.global && symbol.capability_parameters.const_u64_valid {
-                let cv = symbol.capability_parameters.const_u64_value;
-                if cv <= limit {
-                    value = Interval { cv, cv };
-                }
+            let cv = symbol.capability_parameters.const_u64_value;
+            if symbol.kind == iface::Kind.global && symbol.capability_parameters.const_u64_valid && cv <= limit {
+                value = Interval {cv, cv};
             } else {
                 let body .= defining.body(target.binding);
                 if symbol.kind == iface::Kind.global && body && !body.runtime && !body.is_function {
@@ -895,6 +893,22 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         left = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, budget, extra);
     }
     let right = numberRangeImpl(units, m, definitions, n.b, facts, substitutions, budget, extra);
+    // Exact U32 operands have an exact modular result even when the
+    // non-wrapping interval rule would discard it. Never use this as
+    // evidence that the corresponding mathematical product fits.
+    if n.ty == types::u32_type && left.lo == left.hi && right.lo == right.hi &&
+        left.hi <= 0xffffffff && right.hi <= 0xffffffff {
+        var v: u64 = 0;
+        match op {
+            add => { v = left.lo + right.lo; },
+            sub => { v = left.lo + 0x100000000 - right.lo; },
+            mul => { v = left.lo * right.lo; },
+            shift_left => { v = left.lo << ((right.lo & 31) as u32); },
+            _ => { return arithmetic(op, left, right, limit); },
+        }
+        v &= 0xffffffff;
+        return Interval {v, v};
+    }
     return arithmetic(op, left, right, limit);
 }
 
@@ -1695,11 +1709,24 @@ fn branchExtent(units: const Module[:], m: const Module&, definitions: const u32
     let init = definitions[binding];
     var extent = lengthRange(units, m, definitions, origin(m, definitions, init), facts, budget);
     var exact = ownerExactLengthNode(units, m, definitions, init);
-    for f, i in facts {
-        if f.minimum_owner == binding {
+    // An arm can end at another merge, a loop exit, or a destructured
+    // call result with no initializer. Follow only verified length edges,
+    // never transfer element facts or cross an in-place shrink.
+    var proof = LengthProof {remaining: 256, ..};
+    var stable = true;
+    var i = facts.len;
+    while i > 0 {
+        i--;
+        let f = facts[i];
+        if f.invalidated != 0 { stable = false; }
+        if f.minimum_owner != 0 && (f.minimum_owner == binding ||
+            (stable && keepsLengthWithin(m, definitions, binding, f.minimum_owner, proof, [], units))) {
             extent = constrainInterval(extent, Interval {f.minimum as u64, f.length_hi as u64}, core::Op.equal);
         }
-        if f.exact_len_owner == binding && f.exact_len_start == 0 { exact = f.exact_len_node; }
+        if f.exact_len_owner != 0 && f.exact_len_start == 0 && (f.exact_len_owner == binding ||
+            (stable && keepsLengthWithin(m, definitions, binding, f.exact_len_owner, proof, [], units))) {
+            exact = f.exact_len_node;
+        }
         if f.comparison == core::Op.none { continue; }
         var op = f.comparison;
         var bound: u32 = 0;
@@ -1737,7 +1764,12 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             let lit_len, lit_known = literalLength(m, owner);
             if lit_known { return Interval {lit_len as u64, lit_len as u64}; }
             let next = origin(m, definitions, owner);
-            if next != owner { length = lengthRange(units, m, definitions, next, facts, budget); }
+            if next != owner {
+                length = lengthRange(units, m, definitions, next, facts, budget);
+                // A long chain of indexed stores should not recompute the
+                // same exact comparisons on the way back up every edge.
+                if length.lo == length.hi { return length; }
+            }
             else {
                 let target = referenceTarget(units, m, m.reference(owner));
                 if target.binding != 0 {

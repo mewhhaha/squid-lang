@@ -4131,7 +4131,7 @@ fn emitSeqEmpty(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
     callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4443,7 +4443,7 @@ fn emitSeqCopyVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32) -> Val
     callf(g, clone_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4458,7 +4458,7 @@ fn emitSeqReverseVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32) -> 
     callf(g, clone_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4559,7 +4559,7 @@ fn emitSeqConcatVal(g: Generator&, f: Fn&, left: Val, right: Val, ty: Ty, id: u3
     lget(g, merged); lget(g, tot); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4614,7 +4614,7 @@ fn emitSeqSliceVal(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_id
     lget(g, mid); lget(g, slen); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4646,7 +4646,7 @@ fn emitSeqRepeatVal(g: Generator&, f: Fn&, count: u32, val: Val, ty: Ty, id: u32
     lget(g, leaf); lget(g, count); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     let noted = noteStoreToSlot(g, f, w(g, handle, 0), val);
     if noted != Error.none { return neverVal(), noted; }
     return handle, Error.none;
@@ -4680,7 +4680,7 @@ fn emitSeqRampVal(g: Generator&, f: Fn&, start_v: u32, step_v: u32, count: u32, 
     lget(g, leaf); lget(g, count); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4707,7 +4707,7 @@ fn emitSeqFromFrozenVal(g: Generator&, f: Fn&, arr: Val, ty: Ty, id: u32) -> Val
     lget(g, leaf); lget(g, len); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     let noted = noteStoreToSlot(g, f, w(g, handle, 0), arr);
     if noted != Error.none { return neverVal(), noted; }
     return handle, Error.none;
