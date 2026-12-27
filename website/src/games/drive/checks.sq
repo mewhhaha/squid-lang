@@ -1315,7 +1315,7 @@ func check_clock (): Unit ! { test.Test } =>
       let base = hud.fit w h 1.0
       use test.holds "same controls across display densities" (abs (layout.size - base.size*density) < 0.0001)
       let mark = $replay.Mark { seconds: 75.0, until: 76.0, event: $replay.Slide (1,0.8) }
-      let film = hud.playback #[mark] true 3 false 125.0 500.0 1 line 50 width height layout
+      let film = hud.playback false #[mark] true 3 false 125.0 500.0 1 line 50 width height layout
       let sites = 0u32
       for i in 0..film.length/16:
         let k = i*16
@@ -1495,7 +1495,7 @@ func check_seek (): Unit ! { test.Test } =>
     watch.running := F32.to_f64 (2.0 * U32.to_f32 i)
     tape := replay.save self ($replay.Point {
       next: i * 120, frame: i * 120 + 1, time: 4.2 + F64.to_f32 watch.running, since: F64.to_f32 watch.running,
-      watch, meters: gauges.ready, cars: #[], turn: 0.0, manual: false, assisted: true, best: 0.0, spoken: -50.0, quiet: 0.0,
+      watch, splits: timing.clear (), meters: gauges.ready, cars: #[], turn: 0.0, manual: false, assisted: true, best: 0.0, spoken: -50.0, quiet: 0.0,
     })
   use test.eq "first lead-in" 2u32 (replay.jump tape (-1.0) true)
   use test.eq "next lead-in" 5u32 (replay.jump tape 4.2 true)
@@ -2243,3 +2243,51 @@ func check_wipers (): Unit ! { test.Test } =>
   return ()
 
 io test_wiper_water (): test.Report => test.run check_wipers
+
+func check_duel (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let first = road.length - timing.distance
+  let pair = (func (x: F32) -> (y: F32) -> (credit: F32) -> (cup: Bool): #[motion.Car] =>
+    let a = motion.put road 150.0 (-1.45) 1.0 (if cup then fleet.cup fleet.bmw else fleet.spec fleet.bmw)
+    let b = motion.put road 155.2 1.45 1.0 (if cup then fleet.cup fleet.trueno else fleet.spec fleet.trueno)
+    a.gone := first + x
+    b.gone := first + y
+    a.run.bank := credit
+    return #[a,b])
+  for cup in #[false,true]:
+    let starts = pair 8.0 9.0 0.06 cup
+    let leader = pair 9.0 11.0 0.06 cup
+    let both = pair 11.0 13.0 0.06 cup
+    let times = timing.compare (timing.clear ()) road starts leader 3.0f64 0.04
+    use test.eq "one arrival is not a gap" 0u32 (timing.shared times)
+    times := timing.compare self road leader both 3.04f64 0.04
+    use test.eq "both passed the ten metre beam" 1u32 (timing.shared times)
+    let expected = if cup then -0.02 else 0.04
+    use test.near "only banked Cup time changes the lead" 0.000002 expected (timing.gap times)
+    times := timing.compare self road both starts 3.08f64 0.04
+    times := timing.compare self road starts both 3.12f64 0.04
+    use test.near "reversing cannot replace a split" 0.000002 expected (timing.gap times)
+    times := timing.compare self road both (pair 33.0 29.0 0.06 cup) 4.0f64 0.8
+    use test.eq "last common beam" 2u32 (timing.shared times)
+    use test.eq "three driver crossings" 3u32 times.driver.length
+    let prev = pair 1299.5 1299.7 0.06 cup
+    let done = pair 1300.5 1300.9 0.06 cup
+    let half = timing.compare times road both prev 4.8f64 52.0
+    let finish = timing.compare half road prev done 56.8f64 0.05
+    let board = timing.scored road prev done (road.length) 56.8f64 0.05
+    use test.eq "finish is the last split" 130u32 (timing.shared finish)
+    if board.length == 2:
+      let one = board[0].run
+      let two = board[1].run
+      let gap = F64.to_f32 (one.finish - two.finish) - one.bank + two.bank
+      use test.near "finish gap agrees with classification" 0.00001 (if cup then gap else F64.to_f32 (one.finish-two.finish)) (timing.gap finish)
+  for size in #[320.0,720.0,1920.0]:
+    let h = size*0.57
+    let s = min (h/720.0) (size/1050.0)
+    use test.eq "event switch" 12u32 (hud.pick size h (size - 289.0*s) (52.0*s))
+    use test.eq "two laps tab" 13u32 (hud.pick size h (size - 209.0*s) (42.0*s))
+    use test.eq "duel tab" 14u32 (hud.pick size h (size - 97.0*s) (42.0*s))
+    use test.eq "class switch" 10u32 (hud.pick size h (size - 154.0*s) (h - 139.0*s))
+  return ()
+
+io test_duel (): test.Report => test.run check_duel

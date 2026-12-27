@@ -149,3 +149,45 @@ pub func rows (board: Board): #[Row] =>
       if j < lines.length:
         lines[j] := row
   return lines
+
+// The duel uses the last 1.30 km to the gantry. Two independent
+// transponders store the first forward crossing of each 10 m split.
+// A pass or a recovery cannot change an earlier comparison.
+pub const distance: F32 = 1300.0
+pub const interval: F32 = 10.0
+pub type Splits is data = $Splits { driver: #[F32], rival: #[F32] }
+pub func clear (_: Unit): Splits => $Splits { driver: #[], rival: #[] }
+
+pub func shared (times: Splits): U32 => min times.driver.length times.rival.length
+
+// Negative means ahead. Compare only the most recent beam both passed.
+pub func gap (times: Splits): F32 =>
+  let n = shared times
+  if n > 0 and n <= times.driver.length and n <= times.rival.length:
+    return times.driver[n-1] - times.rival[n-1]
+  return 0.0
+
+func trace (marks: own #[F32]) -> (road: circuit.Circuit) -> (before: Car) -> (after: Car) -> (start: F64) -> (dt: F32): #[F32] =>
+  if after.gone <= before.gone:
+    return marks
+  let beams = F32.to_u32 (distance / interval)
+  for n in marks.length..beams:
+    let at = road.length - U32.to_f32 (beams - n - 1) * interval
+    if after.gone < at:
+      return marks
+    let part = clamp 0.0 1.0 ((at - before.gone) / (after.gone - before.gone))
+    let reading = start + dt.to_f64 * part.to_f64
+    // Score only up to the split. Credit banked later in this same
+    // frame will appear at the next beam, even on a slow display.
+    let saved = 0.0
+    if after.chassis.cup:
+      let run = drift.score (@copy before.run) (motion.measured road after) (dt * part)
+      saved := run.bank
+    marks := self.push (F64.to_f32 (reading - saved.to_f64))
+  return marks
+
+pub func compare (times: own Splits) -> (road: circuit.Circuit) -> (before: #[Car]) -> (after: #[Car]) -> (start: F64) -> (dt: F32): Splits =>
+  if before.length == 2 and after.length == 2:
+    times.driver := trace self road before[0] after[0] start dt
+    times.rival := trace self road before[1] after[1] start dt
+  return times

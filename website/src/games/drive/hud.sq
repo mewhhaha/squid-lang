@@ -90,19 +90,34 @@ func racing_stripe (out: own #[F32]) -> (x: F32) -> (y: F32) -> (h: F32): #[F32]
   out := strip self x y (h * 0.145) h ember
   return strip out (x + h * 0.205) y (h * 0.06) h amber
 
-pub func score (out: own #[F32]) -> (place: U32) -> (lap: U32) -> (elapsed: F32) -> (best: F32) -> (progress: F32) -> (w: F32) -> (s: F32): #[F32] =>
+pub func score (out: own #[F32]) -> (duel: Bool) -> (cup: Bool) -> (splits: timing.Splits) -> (place: U32) -> (lap: U32) -> (elapsed: F32) -> (best: F32) -> (progress: F32) -> (w: F32) -> (s: F32): #[F32] =>
   out := darken self (54.0 * s) (14.0 * s) (292.0 * s) (138.0 * s) 0.61
   out := racing_stripe self (32.0 * s) (28.0 * s) (57.0 * s)
-  out := text self (&b"POS"[..]) (62.0 * s) (28.0 * s) (13.0 * s) soft
+  out := text self (if duel then &b"ROAD"[..] else &b"POS"[..]) (62.0 * s) (28.0 * s) (13.0 * s) soft
   out := digits self place 1 (82.0 * s) (48.0 * s) (38.0 * s) ice
-  out := text self (&b"/ 6"[..]) (88.0 * s) (66.0 * s) (19.0 * s) soft
+  out := text self (if duel then &b"/ 2"[..] else &b"/ 6"[..]) (88.0 * s) (66.0 * s) (19.0 * s) soft
   out := strip self (137.0 * s) (28.0 * s) (1.7 * s) (57.0 * s) rule
-  out := text self (&b"LAP"[..]) (163.0 * s) (28.0 * s) (13.0 * s) soft
-  out := digits self lap 1 (183.0 * s) (48.0 * s) (38.0 * s) ice
-  out := text self (&b"/ 2"[..]) (189.0 * s) (66.0 * s) (19.0 * s) soft
+  if duel:
+    let delta = timing.gap splits
+    let chasing = delta > 0.005
+    let title = if chasing then &b"BEHIND"[..] else if delta < -0.005 then &b"AHEAD"[..] else &b"SPLIT"[..]
+    let ink = if chasing then amber else if delta < -0.005 then green else ice
+    let left = 157.0 * s
+    if cup:
+      out := text self (&b"CUP /"[..]) left (28.0*s) (13.0*s) soft
+      left := self + 42.0*s
+    out := text self title left (28.0*s) (13.0*s) soft
+    if timing.shared splits > 0:
+      out := seconds self delta (246.0*s) (56.0*s) (22.0*s) ink
+    else:
+      out := text self (&b"DUEL"[..]) (157.0*s) (56.0*s) (22.0*s) ice
+  else:
+    out := text self (&b"LAP"[..]) (163.0 * s) (28.0 * s) (13.0 * s) soft
+    out := digits self lap 1 (183.0 * s) (48.0 * s) (38.0 * s) ice
+    out := text self (&b"/ 2"[..]) (189.0 * s) (66.0 * s) (19.0 * s) soft
   let end = w - 33.0 * s
   out := darken self end (26.0 * s) (265.0 * s) (136.0 * s) 0.62
-  out := right self (&b"LAP TIME"[..]) end (27.0 * s) (13.0 * s) soft
+  out := right self (if duel then &b"RUN TIME"[..] else &b"LAP TIME"[..]) end (27.0 * s) (13.0 * s) soft
   out := timer self elapsed end (49.0 * s) (32.0 * s) ice
   let x = end - 147.0 * s
   out := panel self x (93.0 * s) (147.0 * s) (2.5 * s) 0.0 rule
@@ -221,6 +236,68 @@ pub func tachometer (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (manual: B
     out := strip self (left + 64.0 * s) y (93.0 * car.gas * s) (4.0 * s) green
   return out
 
+// The duel crosses the circuit's sample seam shortly before the gantry.
+// Keep the two ends of the stage in view, with the next 120 m in amber.
+func beam (road: circuit.Circuit) -> (n: U32): (F32, F32) =>
+  let along = road.length + 150.0 - timing.distance + U32.to_f32 n * timing.interval
+  let spot = circuit.offset road along 0.0
+  return (circuit.between road road.x spot, circuit.between road road.z spot)
+
+pub func stage (out: own #[F32]) -> (road: circuit.Circuit) -> (cars: #[Car]) -> (x: F32) -> (y: F32) -> (size: F32): #[F32] =>
+  if cars.length != 2:
+    return out
+  let count = F32.to_u32 (timing.distance / timing.interval)
+  let (ax,az) = beam road 0
+  let (bx,bz) = beam road count
+  let lo = min ax bx
+  let hi = max ax bx
+  let top = max az bz
+  let bottom = min az bz
+  for i in 1..count:
+    let (u,v) = beam road i
+    lo := min self u
+    hi := max self u
+    top := max self v
+    bottom := min self v
+  let k = size / (max 1.0 (max (hi - lo) (top - bottom)))
+  let cx = x + (lo + hi) * 0.5 * k
+  let cy = y + (top + bottom) * 0.5 * k
+  let s = size / 160.0
+  let progress = cars[0].gone - road.length + timing.distance
+  let px = cx - ax * k
+  let py = cy - az * k
+  out := panel self (px - 4.0*s) (py - 4.0*s) (8.0*s) (8.0*s) (2.0*s) green
+  for i in 1..count + 1:
+    let (u,v) = beam road i
+    let nx = cx - u * k
+    let ny = cy - v * k
+    let way = U32.to_f32 i * timing.interval - progress
+    let lit = way > 0.0 and way < 120.0
+    let ink = if lit then amber else if way < 0.0 then alpha soft 0.47 else ice
+    out := line self px py nx ny ((if lit then 5.2 else 3.0)*s) ink
+    px := nx
+    py := ny
+  out := panel self (px - 9.0*s) (py - 7.0*s) (18.0*s) (14.0*s) s black
+  for row in 0u32..3u32:
+    for col in 0u32..4u32:
+      if ((row + col) & 1) == 0:
+        out := panel self (px + (U32.to_f32 col*4.0 - 8.0)*s) (py + (U32.to_f32 row*4.0 - 6.0)*s) (4.0*s) (4.0*s) 0.0 ice
+  for i in 0u32..2u32:
+    let car = cars[1-i]
+    let before = car.gone < road.length - timing.distance
+    let done = car.gone >= road.length
+    let u = if before then ax else if done then bx else car.x
+    let v = if before then az else if done then bz else car.z
+    let big = if i == 0 then 8.0 else 12.0
+    out := dash.dot self cx cy (1000.0*k) u v ((big + 4.0)*s) black
+    out := dash.dot self cx cy (1000.0*k) u v (big*s) (if i == 0 then ice else ember)
+    if i == 1:
+      let (dx,dz) = sin_cos car.yaw
+      px := cx - u*k
+      py := cy - v*k
+      out := line self px py (px - dx*9.0*s) (py - dz*9.0*s) (2.9*s) ice
+  return out
+
 // A short trail in the car's direction of travel picks out the next
 // 180 m. The other cars are shown even when they are out of sight.
 pub func route (out: own #[F32]) -> (road: circuit.Circuit) -> (cars: #[Car]) -> (h: F32) -> (s: F32): #[F32] =>
@@ -232,6 +309,8 @@ pub func route (out: own #[F32]) -> (road: circuit.Circuit) -> (cars: #[Car]) ->
   let k = size / 1000.0
   let car = cars[0]
   out := darken self x y (163.0 * s) (149.0 * s) 0.55
+  if cars.length == 2:
+    return stage out road cars x y (163.0 * s)
   for i in 0..road.count / 8:
     let j = i * 8
     let next = (j + 8) % road.count
@@ -336,7 +415,7 @@ pub func lights (out: own #[F32]) -> (n: U32) -> (rolling: Bool) -> (since: F32)
   let left = 3 - min 2 (F32.to_u32 (since - 1.2))
   return glyph out (48 + left) x (85.0 * s) (41.0 * s) ice
 
-pub func title (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func title (duel: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let out: #[F32] = #[]
   let x = 56.0 * s
   let y = h * 0.099
@@ -347,7 +426,8 @@ pub func title (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let bottom = h - 102.0 * s
   out := darken self x bottom (538.0 * s) (179.0 * s) 0.76
   out := text self (&b"DEMO    /    G FOR GARAGE"[..]) x bottom (28.0 * s) ice
-  out := text self (&b"2 LAPS    /    4.08 KM    /    WET GRAVEL"[..]) x (bottom + 43.0 * s) (14.0 * s) soft
+  let route = if duel then &b"DUEL    /    1.30 KM    /    WET GRAVEL"[..] else &b"2 LAPS    /    4.08 KM    /    WET GRAVEL"[..]
+  out := text self route x (bottom + 43.0 * s) (14.0 * s) soft
   let start = w - 188.0 * s
   out := strip self (start - 152.0 * s) bottom (304.0 * s) (56.0 * s) amber
   return centre out (&b"ENTER  /  SPACE TO RACE"[..]) start (bottom + 19.0 * s) (18.0 * s) black
@@ -441,7 +521,7 @@ func controls (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (grid: Bool) -> 
       out := strip self pedal (at-3.0*s) (travel*level) (6.0*s) ink
   return out
 
-pub func playback (marks: #[replay.Mark]) -> (slow: Bool) -> (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (car: Car) -> (gear: U32) -> (w: F32) -> (h: F32) -> (layout: Layout): #[F32] =>
+pub func playback (duel: Bool) -> (marks: #[replay.Mark]) -> (slow: Bool) -> (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (car: Car) -> (gear: U32) -> (w: F32) -> (h: F32) -> (layout: Layout): #[F32] =>
   let s = layout.size
   let out: #[F32] = #[]
   let cabin = camera == 1
@@ -475,7 +555,7 @@ pub func playback (marks: #[replay.Mark]) -> (slow: Bool) -> (camera: U32) -> (g
     out := right self (&b"SOLO"[..]) (end - 128.0*s) (34.0*s) (18.0*s) ice
   else:
     out := digits self place 1 (end - 159.0 * s) (29.0 * s) (26.0 * s) ice
-    out := text self (&b"/ 6"[..]) (end - 154.0 * s) (37.0 * s) (17.0 * s) soft
+    out := text self (if duel then &b"/ 2"[..] else &b"/ 6"[..]) (end - 154.0 * s) (37.0 * s) (17.0 * s) soft
   out := strip self (end - 112.0 * s) (30.0 * s) (1.3 * s) (25.0 * s) rule
   out := digits self (F32.to_u32 (car.speed * 3.6 + 0.5)) 1 (end - 44.0 * s) (29.0 * s) (26.0 * s) ice
   out := right self (&b"KM/H"[..]) end (40.0 * s) (13.0 * s) soft
@@ -513,14 +593,14 @@ pub func playback (marks: #[replay.Mark]) -> (slow: Bool) -> (camera: U32) -> (g
   if layout.compact: return out
   return centre out (&b"<  >  HIGHLIGHTS     SPACE  SPEED     C  CAMERA     H  HIDE     R  RESTART     V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
 
-func summary (place: U32) -> (road: U32) -> (total: F32) -> (best: F32) -> (car: Car) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+func summary (duel: Bool) -> (place: U32) -> (road: U32) -> (total: F32) -> (best: F32) -> (car: Car) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let x = w * 0.5
   let y = h * 0.5 - 152.0 * s
   let out: #[F32] = #[]
   out := darken self x (h * 0.5) (640.0 * s) (437.0 * s) 0.72
   out := strip self (x - 232.0 * s) y (464.0 * s) (239.0 * s) shade
   out := strip self (x - 216.0 * s) y (464.0 * s) (4.0 * s) (if place == 1 then amber else ember)
-  let event = if car.chassis.cup then &b"DRIFT CUP"[..] else &b"FACTORY"[..]
+  let event = if duel then &b"DUEL"[..] else if car.chassis.cup then &b"DRIFT CUP"[..] else &b"FACTORY"[..]
   out := text self event (x - 175.0 * s) (y + 30.0 * s) (14.0 * s) amber
   if car.chassis.cup:
     out := text self (&b"ROAD POS"[..]) (x - 34.0 * s) (y + 30.0 * s) (14.0 * s) soft
@@ -528,7 +608,7 @@ func summary (place: U32) -> (road: U32) -> (total: F32) -> (best: F32) -> (car:
   let label = if place == 1 then &b"VICTORY"[..] else &b"FINISHED"[..]
   out := text self label (x - 181.0 * s) (y + 56.0 * s) (45.0 * s) ice
   out := digits self place 1 (x + 130.0 * s) (y + 40.0 * s) (62.0 * s) amber
-  out := text self (&b"/ 6"[..]) (x + 138.0 * s) (y + 79.0 * s) (23.0 * s) soft
+  out := text self (if duel then &b"/ 2"[..] else &b"/ 6"[..]) (x + 138.0 * s) (y + 79.0 * s) (23.0 * s) soft
   out := strip self (x - 184.0 * s) (y + 126.0 * s) (362.0 * s) (1.5 * s) rule
   if car.chassis.cup:
     out := text self (&b"ROAD TIME"[..]) (x - 185.0 * s) (y + 139.0 * s) (14.0 * s) soft
@@ -542,7 +622,7 @@ func summary (place: U32) -> (road: U32) -> (total: F32) -> (best: F32) -> (car:
   else:
     out := text self (&b"TOTAL TIME"[..]) (x - 187.0 * s) (y + 150.0 * s) (16.0 * s) soft
     out := timer self total (x + 174.0 * s) (y + 145.0 * s) (21.0 * s) ice
-    out := text self (&b"BEST LAP"[..]) (x - 192.0 * s) (y + 189.0 * s) (16.0 * s) soft
+    out := text self (if duel then &b"BEST RUN"[..] else &b"BEST LAP"[..]) (x - 192.0 * s) (y + 189.0 * s) (16.0 * s) soft
     out := timer self best (x + 169.0 * s) (y + 184.0 * s) (21.0 * s) ice
   return out
 
@@ -558,16 +638,17 @@ func competitor (id: U32): &[U8] => case id of
 // the credit that changed it. Unfinished times stay off the sheet.
 func standings (board: timing.Board) -> (cup: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let x = w * 0.5
-  let y = h * 0.5 - 220.0 * s
+  let duel = board.cars.length == 2
+  let y = h * 0.5 - (if duel then 106.0 else 220.0) * s
   let edge = (if cup then 375.0 else 266.0) * s
   let left = x - edge
   let end = x + edge
   let span = edge * 2.0 + 92.0 * s
   let out: #[F32] = #[]
   out := darken self x (y + 164.0 * s) (span * 0.68) (410.0 * s) 0.77
-  out := strip self (left - 46.0 * s) y span (335.0 * s) shade
+  out := strip self (left - 46.0 * s) y span ((if duel then 188.0 else 335.0) * s) shade
   out := strip self (left - 24.0 * s) y span (4.0 * s) amber
-  out := text self (&b"STANDINGS"[..]) left (y + 21.0 * s) (26.0 * s) ice
+  out := text self (if duel then &b"DUEL"[..] else &b"STANDINGS"[..]) left (y + 21.0 * s) (26.0 * s) ice
   let event = if cup then &b"DRIFT CUP"[..] else &b"FACTORY"[..]
   let label = if timing.complete board then event else &b"ON STAGE"[..]
   out := right self label end (y + 28.0 * s) (15.0 * s) amber
@@ -617,7 +698,7 @@ pub func results (can_replay: Bool) -> (place: U32) -> (total: F32) -> (best: F3
   let x = w * 0.5
   let y = h * 0.5 + 97.0 * s
   let out = if detail then standings board car.chassis.cup w h sheet
-    else summary place (timing.rank board 0 false) total best car w h s
+    else summary (board.cars.length == 2) place (timing.rank board 0 false) total best car w h s
   out := strip self (x - 232.0 * s) y (170.0 * s) (51.0 * s) amber
   out := centre self (&b"ENTER    RETRY"[..]) (x - 147.0 * s) (y + 16.0 * s) (16.0 * s) black
   let button = if detail then &b"C    BACK"[..] else &b"C    TIMES"[..]
@@ -669,10 +750,15 @@ func engine (id: U32): &[U8] => case id of
 
 func track_width (w: F32) -> (s: F32): F32 => (w - 336.0 * s) / U32.to_f32 fleet.count
 
-// Zero misses, 1–6 choose a car, 7 starts, 8 to 10 toggle the
-// gearbox, aids and class, 11 opens the practice road.
+// 1–6 choose a car, 7 starts, 8 to 10 toggle the
+// gearbox, aids and class, 11 opens the practice road. 12 toggles the
+// event, 13 and 14 directly select two laps or a duel. Zero misses.
 pub func pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
   let s = min (h / 720.0) (w / 1050.0)
+  if y > 0.0 and y < 122.0 * s and x >= w - 339.0 * s and x < w:
+    if x < w - 271.0 * s:
+      return 12
+    return if x < w - 147.0 * s then 13 else 14
   if y >= h - 157.0 * s and y < h - 109.0 * s:
     if x >= 36.0*s and x < 222.0*s:
       return 11
@@ -699,11 +785,23 @@ func switch (out: own #[F32]) -> (x: F32) -> (y: F32) -> (s: F32) -> (key: U32) 
   out := glyph self key (x - 62.0 * s) (y + 1.0 * s) (14.0 * s) black
   return centre out label (x + 15.0 * s) y (15.0 * s) ink
 
-pub func garage (car: fleet.Chassis) -> (angle: U32) -> (manual: Bool) -> (assisted: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func garage (duel: Bool) -> (car: fleet.Chassis) -> (angle: U32) -> (manual: Bool) -> (assisted: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
   let out: #[F32] = #[]
   let x = 43.0 * s
   let id = car.id
   out := darken self (w * 0.5) h (w * 1.24) (241.0 * s) 0.83
+  out := darken self w 0.0 (477.0*s) (222.0*s) 0.72
+  // The event switch is available from the cabin as well as outside.
+  let edge = w-45.0*s
+  let base = edge-264.0*s
+  out := strip self base (29.0*s) (264.0*s) (42.0*s) shade
+  out := strip self (base+9.0*s) (39.0*s) (22.0*s) (22.0*s) ice
+  out := glyph self 88 (base+20.0*s) (43.0*s) (14.0*s) black
+  let offset = if duel then 165.0 else 41.0
+  let span = if duel then 94.0 else 118.0
+  out := strip self (base+offset*s) (33.0*s) (span*s) (34.0*s) amber
+  out := centre self (&b"2 LAPS"[..]) (base+100.0*s) (42.0*s) (16.0*s) (if duel then ice else black)
+  out := centre self (&b"DUEL"[..]) (base+212.0*s) (42.0*s) (16.0*s) (if duel then black else ice)
   if angle >= 3:
     // Preserve the view of the clocks, the driver's hands and the road.
     let camera = case angle of
@@ -720,20 +818,20 @@ pub func garage (car: fleet.Chassis) -> (angle: U32) -> (manual: Bool) -> (assis
     out := text self (make id) x at letter amber
     out := text self (model id) start at letter amber
     out := text self (variant id) tail at letter amber
-    out := right self (&b"H   HIDE CONTROLS"[..]) (w-x) (40.0*s) (15.0*s) ice
+    out := right self (&b"H   HIDE CONTROLS"[..]) (w-x) (88.0*s) (15.0*s) ice
   else:
     let y = h * 0.5 - 140.0 * s
     out := darken self 0.0 y (580.0 * s) (630.0 * s) 0.81
-    out := darken self w 0.0 (453.0 * s) (210.0 * s) 0.68
+
     out := racing_stripe self (x + 3.0 * s) (36.0 * s) (35.0 * s)
     out := text self (&b"APEX INK"[..]) (x + 25.0 * s) (36.0 * s) (35.0 * s) ice
     let badge = if car.cup then &b"DRIFT CUP   /   TUNED"[..] else &b"FACTORY   /   ROAD CARS"[..]
     out := text self badge x (83.0 * s) (14.0 * s) amber
-    out := right self (&b"WET GRAVEL"[..]) (w - x) (38.0 * s) (22.0 * s) ice
-    out := right self (&b"2 LAPS    /    4.08 KM"[..]) (w - x) (74.0 * s) (14.0 * s) soft
-
+    let opponent = if id == fleet.trueno then &b"VS BMW 325I    /    1.30 KM"[..] else &b"VS AE86 TRUENO    /    1.30 KM"[..]
+    let road = if duel then opponent else &b"WET GRAVEL    /    4.08 KM"[..]
+    out := right self road edge (85.0*s) (15.0*s) ice
     if car.cup:
-      out := right self (&b"CATCH SLIDES TO CUT YOUR TIME"[..]) (w - x) (102.0 * s) (14.0 * s) amber
+      out := right self (&b"CATCH SLIDES TO CUT YOUR TIME"[..]) edge (114.0*s) (14.0*s) amber
 
     out := text self (make id) (x + 6.0 * s) y (19.0 * s) amber
     out := text self (model id) x (y + 36.0 * s) (46.0 * s) ice
@@ -773,7 +871,7 @@ pub func garage (car: fleet.Chassis) -> (angle: U32) -> (manual: Bool) -> (assis
     out := centre self (make i) (at + slot * 0.5 - 2.0 * s) (bottom + 22.0 * s) (16.0 * s) (if current then black else ice)
   let start = w - 154.0 * s
   out := strip self (start - 111.0 * s) bottom (222.0 * s) (60.0 * s) amber
-  out := centre self (&b"RACE"[..]) (start - 53.0 * s) (bottom + 18.0 * s) (24.0 * s) black
+  out := centre self (if duel then &b"DUEL"[..] else &b"RACE"[..]) (start - 53.0 * s) (bottom + 18.0 * s) (24.0 * s) black
   return centre out (&b"ENTER  /  GAS"[..]) (start + 46.0 * s) (bottom + 24.0 * s) (12.5 * s) black
 
 // --- Drift school ---

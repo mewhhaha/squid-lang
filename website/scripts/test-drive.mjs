@@ -2198,11 +2198,28 @@ let lastExposure;
 function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 / 30) {
   let report;
   game.step(
-    new Float32Array([dt, buttons, pressed, 1280, 720, 0, 0, 0, 0, 1, x, y, 0, thumb]),
+    new Float32Array([
+      dt,
+      buttons,
+      pressed & 0x00ff_ffff,
+      1280,
+      720,
+      0,
+      0,
+      0,
+      0,
+      1,
+      x,
+      y,
+      0,
+      thumb,
+      1,
+      pressed >>> 24,
+    ]),
     (words) => {
       const f = new Float32Array(words.buffer, words.byteOffset, words.length);
       const boards = [];
-      let cues, poses, bulbs, material;
+      let cues, poses, bulbs, material, duel;
       for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
         const part = f.subarray(i + 2, i + 2 + words[i + 1]);
         if (words[i] === 4) {
@@ -2215,17 +2232,23 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         if (words[i] === 11) bulbs = part;
         if (words[i] === 12) cues = part;
         if (words[i] === 14) material = part;
+        if (words[i] === 26) duel = [...part];
       }
       const lesson = cues[36];
       assert.equal(cues.length, 62);
-      assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : 6));
+      assert.equal(poses.length, POSE_STRIDE * (lesson ? 1 : duel ? 2 : 6));
       assert.equal(bulbs.length, 96);
       assert.equal(material.length, CONDITION_WORDS);
       assert.deepEqual(boards, lesson ? [578 + lesson] : []);
       assert.equal(bulbs[2], poses[11]);
-      if (lesson) {
-        assert.equal(cues[30], 1);
-        for (let i = 1; i < 6; i++) {
+      if (lesson) assert.equal(cues[30], 1);
+      if (duel) {
+        assert(!lesson);
+        assert.equal(duel.length, 3);
+        assert(duel.every(Number.isFinite));
+      }
+      if (lesson || duel) {
+        for (let i = duel ? 2 : 1; i < 6; i++) {
           assert(bulbs[4 * i + 1] < -8000);
           assert.equal(material[SIGHT + 4 * i + 3], 0);
           assert.deepEqual([...bulbs.subarray(72 + i * 4, 76 + i * 4)], [0, 1, 0, 0]);
@@ -2256,6 +2279,8 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       report = {
         panel: cues[13],
         cup: cues[30],
+        car: cues[10],
+        duel,
         lesson,
         credit: cues[32],
         mask: cues[37],
@@ -2455,6 +2480,48 @@ function checkSchool() {
 }
 checkSchool();
 
+// The last low bit is steering left. Press it with X to ensure commands
+// are still exact when both halves of the input word are in use.
+function checkDuel() {
+  const showroom = schoolFrame(0, 4096);
+  assert(!showroom.duel);
+  const x = 1 << 24;
+  const selected = schoolFrame(0, x | 1);
+  assert.equal(selected.car, 5);
+  assert.deepEqual(selected.duel, [0, 0, 0]);
+  assert.deepEqual(schoolFrame(0, 0, 1183, 42).duel, [0, 0, 0]);
+  assert(!schoolFrame(0, 0, 1071, 42).duel);
+  assert(!schoolFrame(0, 0, 1071, 42).duel);
+  assert.deepEqual(schoolFrame(0, 0, 1183, 42).duel, [0, 0, 0]);
+  const toyota = schoolFrame(0, 4096);
+  assert.deepEqual(toyota.duel, [1, 0, 0]);
+  const school = schoolFrame(0, 8388608);
+  assert.equal(school.panel, 6);
+  assert(!school.duel);
+  assert.deepEqual(schoolFrame(0, 1024).duel, [1, 0, 0]);
+  const swap = 4194304 | (showroom.manual ? 1048576 : 0);
+  const duelGrid = schoolFrame(0, swap | 64);
+  assert.equal(duelGrid.cup, 1 - showroom.cup);
+  assert.deepEqual(duelGrid.duel, [1, 0, 0]);
+  let split = 0;
+  for (let i = 0; i < 145; ++i) {
+    const row = schoolFrame(4, i === 67 ? x : 0, 0, 0, 0, 1 / 20);
+    const [rival, metres, gap] = row.duel;
+    assert.equal(rival, 1);
+    assert(metres >= split && metres % 10 === 0);
+    if (metres === 0) assert.equal(gap, 0);
+    if (metres === 10) assert(gap > 0);
+    split = metres;
+  }
+  assert(split >= 10);
+  assert.deepEqual(schoolFrame(0, 1024).duel, [1, 0, 0]);
+  const back = schoolFrame(0, swap | x);
+  assert.equal(back.cup, showroom.cup);
+  assert.equal(back.manual, showroom.manual);
+  assert(!back.duel);
+}
+checkDuel();
+
 // A real glancing hit on the left rail. Recovery rights the car and
 // retains the bent metal. A new stage starts with a fresh shell.
 const garage = schoolFrame();
@@ -2475,5 +2542,5 @@ assert(schoolFrame(0, 1024).folds.every((v) => v === 0));
 
 assert.equal(dashboards.size, 0);
 console.log(
-  "ok    slow frames, frustum bounds, forest, crowds, garage, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
+  "ok    slow frames, frustum bounds, forest, crowds, garage, duel, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
 );

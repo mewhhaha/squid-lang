@@ -47,7 +47,7 @@ import {
 } from "./drive/view";
 import { bounds, type Bounds, Frustum } from "./drive/frustum";
 import { Speaker } from "./drive/mixer";
-import { loadGuest, type Start, type Arrival } from "./guest";
+import { loadGuest, type Start, type Arrival, type RoadStatus } from "./guest";
 import ao from "./drive/shaders/ao.frag?raw";
 import blur from "./drive/shaders/blur.frag?raw";
 import common from "./drive/shaders/common.glsl?raw";
@@ -122,6 +122,7 @@ const IMPACTS = 19;
 const STREAMS = 20;
 const RIDGES = 24;
 const SCUTTLE = 25;
+const SPLIT = 26;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -218,6 +219,7 @@ const MANUAL = 1048576;
 const ASSISTS = 2097152;
 const CLASS = 4194304;
 const SCHOOL = 8388608;
+const DUEL = 16777216;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -248,6 +250,7 @@ const KEYS: Record<string, number> = {
   KeyT: ASSISTS,
   KeyB: CLASS,
   KeyF: SCHOOL,
+  KeyX: DUEL,
 };
 
 // --- Four by four matrices, column after column ---
@@ -2358,6 +2361,7 @@ export const startDrive: Start = async (
   let panel = -1;
   let arrivals = -1;
   let drill = 0;
+  let announced = -1;
   let selection = -1;
   let manual = false;
   let assisted = true;
@@ -2368,6 +2372,7 @@ export const startDrive: Start = async (
   function take(reply: Uint32Array<ArrayBuffer>): void {
     let road = 0;
     let standings: Arrival[] | undefined;
+    let duel: RoadStatus["duel"];
     ready = reply[0] !== 0;
     head = new Float32Array(reply.slice(0, HEADER).buffer);
     if (!ready) onProgress?.(0.2 + 0.47 * (head[1] ?? 0));
@@ -2396,7 +2401,10 @@ export const startDrive: Start = async (
       else if (kind === STREAMS) painter.loose("streams", body);
       else if (kind === IMPACTS) painter.loose("impacts", body);
       else if (kind === FILM) painter.loose("film", body);
-      else if (kind === TIMES) {
+      else if (kind === SPLIT) {
+        const words = new Float32Array(body.buffer, body.byteOffset, body.length);
+        duel = { rival: words[0]!, metres: words[1]!, gap: words[2]! };
+      } else if (kind === TIMES) {
         const sheet = new Float32Array(body.buffer, body.byteOffset, body.length);
         road = sheet[0] ?? 0;
         if (sheet.length > 1) {
@@ -2417,7 +2425,11 @@ export const startDrive: Start = async (
         // Announce a new arrival once, without reading the whole sheet
         // every frame while competitors are still on the road.
         const count = standings?.filter((row) => row.road > 0).length ?? -1;
+        // The clocks sample every ten metres. Announce only the longer
+        // splits so the driver has time to hear each call.
+        const split = !duel ? -1 : cues[13] === 1 ? Math.floor(duel.metres / 100) : 0;
         if (
+          announced !== split ||
           arrivals !== count ||
           panel !== cues[13] ||
           drill !== cues[36] ||
@@ -2427,6 +2439,7 @@ export const startDrive: Start = async (
           cup !== (cues[30] === 1)
         ) {
           arrivals = count;
+          announced = split;
           panel = cues[13] ?? 0;
           if (panel !== 1) contacts.clear();
           drill = cues[36] ?? 0;
@@ -2441,6 +2454,7 @@ export const startDrive: Start = async (
             manual,
             assisted,
             cup,
+            ...(duel ? { duel } : {}),
             ...(drill > 0
               ? {
                   school: {
@@ -2583,7 +2597,7 @@ export const startDrive: Start = async (
     if (pressed(15)) bits |= 2;
     if (pressed(13)) bits |= 1024;
     if (pressed(8)) bits |= panel === 0 ? CLASS : 128;
-    if (pressed(12)) bits |= 512;
+    if (pressed(12)) bits |= panel === 0 ? DUEL : 512;
     tapped |= bits & ~padBefore;
     padBefore = bits;
     if (bits & 16) holding.set("controller", 16);
@@ -2670,8 +2684,10 @@ export const startDrive: Start = async (
     }
     const input = new Float32Array([
       seconds,
-      held,
-      tapped,
+      // Preserve simultaneous steering taps when an event key uses
+      // more bits than a float can represent as an exact integer.
+      held & 0x00ff_ffff,
+      tapped & 0x00ff_ffff,
       canvas.width,
       canvas.height,
       speaker.wanted,
@@ -2684,6 +2700,7 @@ export const startDrive: Start = async (
       speaker.clocked ? 1 : 0,
       thumb,
       pixelRatio,
+      tapped >>> 24,
     ]);
     touchX = touchY = 0;
     tapped = 0;

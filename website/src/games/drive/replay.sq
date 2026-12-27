@@ -17,7 +17,7 @@ pub type Start is data = $Start {
 
 pub type Result is data = $Result {
   time: F32, manual: Bool, assisted: Bool, camera: U32, overlay: Bool,
-  place: U32, watch: timing.Watch, best: F32, cars: #[Car],
+  place: U32, watch: timing.Watch, splits: timing.Splits, best: F32, cars: #[Car],
 }
 
 // Seek points store the six full vehicle states at a physics step, not
@@ -25,7 +25,7 @@ pub type Result is data = $Result {
 // suspension, steering, fuel use, pace calls and timing as before.
 pub type Point is data = $Point {
   next: U32, frame: U32, time: F32, since: F32,
-  watch: timing.Watch, meters: gauges.Readings, cars: #[Car],
+  watch: timing.Watch, splits: timing.Splits, meters: gauges.Readings, cars: #[Car],
   turn: F32, manual: Bool, assisted: Bool, best: F32, spoken: F32, quiet: F32,
 }
 
@@ -49,7 +49,7 @@ pub func empty (_: Unit): Tape => $Tape {
   inputs: #[], start: $Start { time: 0.0, frame: 0, manual: false, assisted: true, best: 0.0 },
   finish: $Result {
     time: 0.0, manual: false, assisted: true, camera: 1, overlay: true,
-    place: 0, watch: timing.zero, best: 0.0, cars: #[],
+    place: 0, watch: timing.zero, splits: timing.clear (), best: 0.0, cars: #[],
   },
   playing: false, full: false, slow: false, next: 0, credit: 0.0, guide: school.idle,
   points: #[], interval: 2.0, save_at: 0.0, marks: #[],

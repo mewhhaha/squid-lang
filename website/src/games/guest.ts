@@ -102,6 +102,7 @@ export type RoadStatus = {
   manual: boolean;
   assisted: boolean;
   cup: boolean;
+  duel?: { rival: number; metres: number; gap: number };
   school?: { lesson: number; grade: number; best: number; credit: number };
   result?: {
     place: number;

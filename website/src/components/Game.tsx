@@ -206,6 +206,16 @@ export function Game({ game }: { game: GameInfo }) {
         <output className="road-sr">
           {selection}, {road?.cup ? "Drift Cup" : "Factory"}, {isReplay(panel) ? "replay" : panel},{" "}
           {road?.manual ? "manual" : "automatic"}, assists {road?.assisted ? "on" : "off"}.
+          {panel === "garage" &&
+            (road?.duel ? " X switches to two laps." : " Two laps. X switches to a duel.")}
+          {road?.duel && (
+            <>
+              {` Duel against the ${roadCars[road.duel.rival]} over 1.30 kilometres.`}
+              {panel === "race" &&
+                road.duel.metres >= 100 &&
+                ` At ${road.duel.metres} metres, ${Math.abs(road.duel.gap) < 0.005 ? "level" : Math.abs(road.duel.gap).toFixed(2) + " seconds " + (road.duel.gap < 0 ? "ahead" : "behind")}.`}
+            </>
+          )}
           {practice && (
             <>
               {" "}
@@ -224,7 +234,8 @@ export function Game({ game }: { game: GameInfo }) {
           {road?.result && (
             <>
               {" "}
-              Place {road.result.place} of 6 in {road.result.time.toFixed(3)} seconds.
+              Place {road.result.place} of {road.duel ? 2 : 6} in {road.result.time.toFixed(3)}{" "}
+              seconds.
               {road.cup &&
                 ` ${road.result.slides} drifts saved ${road.result.credit.toFixed(2)} seconds.`}
               {road.cup && ` Position on the road ${road.result.road}.`}

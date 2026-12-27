@@ -3,7 +3,7 @@
 Pick any of six cars with the arrows, A and D, keys 1 to 6, the D-pad or
 a tap on its name. C cycles through three exterior views, a camera facing
 the driver, a view over the shoulder and a dash camera looking back.
-Start with Enter, Space, the accelerator or the Race button. V lets you watch a demonstration. G or D-pad
+Start with Enter, Space, the accelerator or the Race or Duel button. V lets you watch a demonstration. G or D-pad
 down returns to the garage and ends the current race.
 
 **Drift Cup** starts with six competition builds tuned for close racing.
@@ -13,6 +13,26 @@ outputs and gearing. The first car across the line wins in Factory.
 In Drift Cup the lowest race time after drift credit wins. The position
 shown while driving is your place on the road. Each class keeps separate
 best laps for each car during the session.
+
+## One-on-one duel
+
+Press **X** in the garage, press D-pad up or tap **Duel** in the upper
+right. You start 5.2 metres behind the Trueno on the last 1.30 km of
+the circuit. Pick the Trueno to chase the BMW 325i instead. Both classes
+are available. The orange section on the map shows the next 120 metres
+and a chequered flag marks the finish.
+
+Each car trips a timing beam every 10 metres. The split shows how far
+ahead or behind you were at the last beam you both passed. The position
+number still tracks the order on the road. Drift Cup subtracts the
+credit each driver had banked by the beam. A late catch can turn a
+second place on the road into a win. Factory compares elapsed times.
+Reversing or recovering cannot overwrite a split.
+
+G returns to the garage with the same event selected. Drift School
+temporarily sets the duel aside. Choose **2 Laps** to race the full field.
+Your fastest duel times are kept separately from best laps for each
+class and car during the session.
 
 ## Drift School
 
@@ -62,21 +82,21 @@ with the same cameras, controls and steering display as a race.
 
 ## Racing and replays
 
-You start sixth on a 4.076 km forest road. Drive two laps with WASD, arrows,
-the touch pads or a controller. Tap or hold an arrow on a touch screen.
+In **2 Laps** you start sixth on a 4.076 km forest road.
+Drive with WASD, arrows, the touch pads or a controller. Tap or hold an arrow on a touch screen.
 Slide across to the other arrow to unwind and countersteer in one movement.
 The gap is straight ahead. Slide between Brake and Gas to feather the pedals
 or coast in the middle. Both thumbs work independently with Slide held.
 Space locks the rear wheels. C cycles between
 the cockpit and two chase distances. R recovers you on the road. H hides the
 overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
-start lamps stay on. The orange line on the route shows the next 180 m.
+start lamps stay on. In the full race the orange line shows the next 180 m.
 The red and green bars under the rev counter show brake and throttle
 travel. An amber (!) shows a handbrake application. The foot brake
 operates the rear stop lamps independently.
 
 At the finish, press **C**, tap **Times** or use the upper face button
-to see all six cars. The amber row is yours. Drift Cup shows road
+to compare the drivers. The amber row is yours. Drift Cup shows road
 position and time alongside the number of drifts, credit and final time.
 Factory shows the gap to the winner. Cars still driving have no time
 until they reach the line. Press C again to see your result.
@@ -132,7 +152,7 @@ Any time left in the step continues into the next lap. The replay bar
 and result card share the same finishing time.
 
 [Replay](replay.sq) stores the inputs and the duration of each driving
-step in memory. All six cars run the physics again with that timing.
+step in memory. Each car runs the physics again with that timing.
 If a display refresh falls inside a recorded step, the cars take the
 part of the next command needed to reach that instant. The next refresh
 resumes from the exact recording boundary. The camera, spray and glass
