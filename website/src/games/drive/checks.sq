@@ -2,6 +2,7 @@
 import * as test from "std/test"
 import * as fleet from "./fleet"
 import * as thermal from "./thermal"
+import * as brakes from "./brakes"
 import * as wheels from "./wheels"
 import * as gauges from "./gauges"
 import * as body from "./body"
@@ -210,7 +211,7 @@ func check_patch (): Unit ! { test.Test } =>
       _ => 0.0
     let torque = if (i & 4) == 0 then 0.0 else 972.0
     let w = $motion.Wheel {
-      rubber: motion.new_tread,
+      rubber: motion.new_tread, brake: brakes.cold,
       water: 0.0, turf: 0.0, load, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, turns: 0.0,
       spin: speed / radius + (if (i & 8) == 0 then 0.0 else 57.0),
     }
@@ -235,8 +236,12 @@ func check_patch (): Unit ! { test.Test } =>
     use test.holds "shared grip circle" (force <= grip + 0.005)
     let stopped = motion.roll w radius speed across 0.0 0.0 50000.0 false false dt
     use test.near "brake holds in either direction" 0.0001 0.0 stopped.wheel.spin
+    use test.near "engine torque bypasses pads" 0.0 0.0 push.braked
+    let skid = motion.roll stopped.wheel radius speed across 0.0 0.0 50000.0 false false dt
+    use test.near "pads do no work during a locked skid" 0.0 0.0 skid.braked
     if load == 0.0:
       use test.near "no airborne shove" 0.0001 0.0 force
+      use test.near "flying wheel sheds only its rotation" 0.002 (0.5 * inertia * w.spin * w.spin) stopped.braked
       use test.near "free spin" 0.0001 (w.spin + torque * dt / inertia) spin
   return ()
 
@@ -263,6 +268,8 @@ func check_motion (): Unit ! { test.Test } =>
     use test.eq "foot pressure is independent" 0.15 together.brake
     use test.near "handbrake duration" 0.00001 0.075 together.locked
     use test.holds "handbrake locks rear" (held.c.spin == 0.0 and held.d.spin == 0.0)
+    let off = motion.drive road car coast 0.05
+    use test.holds "handbrake heats the rear pair" (held.c.brake.face > off.c.brake.face and held.d.brake.face > off.d.brake.face)
     use test.holds "front still rolling" (held.a.spin > 0.0 and held.b.spin > 0.0)
     let released = @copy car
     let slowed = @copy car
@@ -270,6 +277,16 @@ func check_motion (): Unit ! { test.Test } =>
       released := motion.drive road self coast (1.0 / 30.0)
       slowed := motion.drive road self brake (1.0 / 30.0)
     use test.holds "brake slows faster than lifting" (slowed.speed + 1.0 < released.speed)
+    use test.holds "pedal heats both axles" (slowed.a.brake.face > released.a.brake.face and slowed.c.brake.face > released.c.brake.face)
+    let glazed = @copy car
+    let hot = $brakes.State { face: 690.0, core: 595.0, mist: 0.0 }
+    glazed.a.brake := hot
+    glazed.b.brake := hot
+    glazed.c.brake := hot
+    glazed.d.brake := hot
+    for _ in 0..15:
+      glazed := motion.drive road self brake (1.0 / 30.0)
+    use test.holds "hot brake fade extends the stop" (glazed.speed > slowed.speed + 0.4)
     use test.holds "weight transfer" (slowed.a.load + slowed.b.load > released.a.load + released.b.load)
     use test.holds "coupled on overrun in a low gear" (released.revs > 1500.0)
     if id == fleet.trabant:
@@ -980,7 +997,7 @@ func check_arch (): Unit ! { test.Test } =>
   for i in 0..fleet.count:
     let chassis = fleet.spec i
     let w = $motion.Wheel {
-      rubber: motion.new_tread, water: 0.0, turf: 0.0, spin, turn: 0.0, turns: 0.0,
+      rubber: motion.new_tread, brake: brakes.cold, water: 0.0, turf: 0.0, spin, turn: 0.0, turns: 0.0,
       press: 0.0, load: 2400.0, slip: 0.04, slide: 0.10,
     }
     let dry = sound.patch w chassis 1.0 (-0.72)
@@ -1051,7 +1068,7 @@ func check_furrows (): Unit ! { test.Test } =>
   let begin = vec 3.0 0.0 0.0
   let press = (func (load: F32) -> (water: F32) -> (speed: F32) -> (distance: F32): #[F32] =>
     let tyre = $motion.Wheel {
-      rubber: motion.new_tread,
+      rubber: motion.new_tread, brake: brakes.cold,
       load, water, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0, press: 0.0, slip: 0.0, slide: 0.0,
     }
     return spray.furrow #[] tyre speed 0.185 begin (vec 3.0 0.0 distance) 0.02 0.03)
@@ -1646,13 +1663,96 @@ func check_showers (): Unit ! { test.Test } =>
 
 io test_showers (): test.Report => test.run check_showers
 
+func check_brakes (): Unit ! { test.Test } =>
+  // Mechanical energy at a hub with no other torque applied.
+  for way in #[-1.0,1.0]:
+    let q = brakes.work 1.0 (25.0*way) (19.0*way) 0.0 120.0 false 0.05
+    use test.near "wheel kinetic energy" 0.0001 132.0 q
+    let stopped = brakes.work 1.0 (2.0*way) 0.0 0.0 400.0 false 0.05
+    use test.near "stop partway through step" 0.0001 2.0 stopped
+    let resisted = brakes.work 1.0 (2.0*way) 0.0 (200.0*way) 400.0 false 0.05
+    use test.near "tyre keeps pushing" 0.0001 4.0 resisted
+    let flip = brakes.work 1.0 way (0.0-way) 20.0 50.0 false 0.04
+    use test.near "two triangles" 0.0001 1.0 flip
+  use test.near "coasting" 0.0 0.0 (brakes.work 0.94 93.0 89.0 0.0 0.0 false 0.01)
+  use test.near "handbrake on" 0.0001 752.0 (brakes.work 0.94 40.0 0.0 0.0 0.0 true 0.01)
+  use test.near "held lock" 0.0 0.0 (brakes.work 0.94 0.0 0.0 370.0 0.0 true 0.01)
+  use test.near "held pedal" 0.0 0.0 (brakes.work 0.94 0.0 0.0 370.0 530.0 false 0.01)
+  for id in 0..fleet.count:
+    for nose in #[false,true]:
+      let b = brakes.casting id nose
+      use test.holds "friction ring and casting" (b.face > 80.0 and b.core > b.face)
+      let idle = brakes.advance brakes.cold b 0.0 0.0 1.0 0.05
+      use test.holds "stationary" (idle.face == thermal.air and idle.core == thermal.air and idle.mist == 0.0)
+      let hit = brakes.advance brakes.cold b 500.0 15.0 0.0 (1.0/240.0)
+      let stored = (hit.face-thermal.air)*b.face + (hit.core-thermal.air)*b.core
+      use test.near "conduction conserves energy after losses" 0.06 450.0 stored
+      use test.holds "face heats first" (hit.face > hit.core and hit.core > thermal.air)
+      let hot = $brakes.State { face: 225.0, core: 225.0, mist: 0.0 }
+      let still = brakes.advance hot b 0.0 0.0 1.0 0.05
+      let moving = brakes.advance hot b 0.0 27.0 0.0 0.05
+      let wet = brakes.advance hot b 0.0 27.0 1.0 0.05
+      use test.holds "air cooling" (moving.core < still.core and still.core < hot.core)
+      use test.holds "spray reaches the exposed side" (wet.core < moving.core and wet.face < moving.face)
+      let supply = 27.0 * (if b.drum then 0.21 else 0.65)
+      use test.near "limited by water supply" 0.0001 supply (wet.mist*0.132/0.05)
+      let warm = $brakes.State { face: 100.05, core: 100.05, mist: 0.0 }
+      let damp = brakes.advance warm b 0.0 27.0 1.0 0.05
+      use test.holds "limited by available heat" (damp.mist < wet.mist and damp.face > 95.0 and damp.core > 95.0)
+      use test.eq "no vapour below boiling" 0.0 (brakes.advance hit b 0.0 30.0 1.0 0.05).mist
+      let fast = hot
+      let faster = hot
+      for _ in 0..480:
+        fast := brakes.advance fast b 125.0 22.0 0.1 (1.0/240.0)
+        for _ in 0..2:
+          faster := brakes.advance faster b 62.5 22.0 0.1 (1.0/480.0)
+      use test.near "surface converges" 0.14 fast.face faster.face
+      use test.near "bulk converges" 0.04 fast.core faster.core
+  let road = $brakes.State { face: 440.0, core: 225.0, mist: 0.0 }
+  let race = $brakes.State { face: 720.0, core: 330.0, mist: 0.0 }
+  use test.holds "street lining fades first" (brakes.bite road false < 0.8 and brakes.bite road true == 1.0)
+  use test.holds "both lose torque with abuse" (brakes.bite race false < 0.5 and brakes.bite race true < 0.5)
+  return ()
+
+io test_brakes (): test.Report => test.run check_brakes
+
+func check_steam (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let car = motion.put road 0.0 0.0 1.0 (fleet.cup fleet.trueno)
+  let foot = vec 0.0 0.0 0.0
+  let ahead = vec 0.0 0.0 1.0
+  let left = vec 1.0 0.0 0.0
+  let start = spray.wheel (spray.clear 7) car car.a 0 foot ahead left 0.05
+  use test.eq "none from cold wheels" 0u32 start.particles.length
+  for i in #[0u32,1u32,22u32,23u32]:
+    for hz in #[20u32,60u32,120u32]:
+      let gas = spray.clear 7
+      let dt = 1.0 / U32.to_f32 hz
+      let tyre = @copy car.a
+      tyre.brake.mist := 17.0
+      for _ in 0..hz:
+        gas := spray.wheel self car tyre i foot ahead left dt
+      use test.eq "consistent emission" 49u32 gas.particles.length
+      use test.eq "no change to gravel" 7u32 gas.serial
+      use test.eq "no change to exhaust" 7u32 gas.pulse
+      (gas,let band,_) := spray.describe self foot 0.0 true
+      let way = if i % 2 == 0 then 1.0 else -1.0
+      for j in 0..band.length / 12:
+        let k = j * 12
+        if k+10 < band.length:
+          use test.holds "from hub outwards" (band[k]*way > 0.0 and band[k+1] >= car.chassis.radius and band[k+8]*way < 0.0 and band[k+9] < 0.0)
+          use test.eq "clean vapour" 10.0 band[k+4]
+  return ()
+
+io test_steam (): test.Report => test.run check_steam
+
 func check_rubber (): Unit ! { test.Test } =>
   let push = $motion.Shove {
     wheel: $motion.Wheel {
-      rubber: motion.new_tread,
+      rubber: motion.new_tread, brake: brakes.cold,
       water: 0.0, turf: 1.0, load: 1998.0, press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, turns: 0.0, spin: 36.0,
     },
-    work: thermal.idle, lateral: -1165.5, ahead: 0.0, left: -1165.5, response: 0.0,
+    work: thermal.idle, braked: 0.0, lateral: -1165.5, ahead: 0.0, left: -1165.5, response: 0.0,
   }
   for _ in 0..240:
     push.wheel := motion.flex push 0.185 (1.0 / 240.0)
@@ -2478,7 +2578,7 @@ func check_clearance (): Unit ! { test.Test } =>
         peak := max peak (x*x+y*y+z*z)
       use test.holds "rotating tyre clears wheelhouse" (room > sqrt peak + 0.003)
   let wheel = $motion.Wheel {
-    rubber: motion.new_tread, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0,
+    rubber: motion.new_tread, brake: brakes.cold, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0,
     press: 0.084, load: 0.0, slip: 0.0, slide: 0.0,
   }
   for sag in #[0.033,0.008,0.0]:
@@ -2549,7 +2649,7 @@ func check_camber (): Unit ! { test.Test } =>
     for speed in #[24.0,-24.0]:
       let angle = motion.camber lean speed speed
       let tyre = $motion.Wheel {
-        rubber: motion.new_tread, water: 0.0, turf: 0.0, load: 3500.0,
+        rubber: motion.new_tread, brake: brakes.cold, water: 0.0, turf: 0.0, load: 3500.0,
         press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, turns: 0.0, spin: speed/0.28,
       }
       for torque in #[0.0,600.0,2200.0]:
@@ -2844,7 +2944,7 @@ func check_print (): Unit ! { test.Test } =>
   let foot = vec 1.0 0.1 24.0
   let axis = vec 1.0 0.0 0.0
   let w = $motion.Wheel {
-    rubber: motion.new_tread, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0,
+    rubber: motion.new_tread, brake: brakes.cold, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0,
     press: 0.0, load: 3200.0, slip: 0.0, slide: 0.0,
   }
   let light = imprint.contact w 0.185 0.28 22.0 1.0 foot axis 0xffffffff

@@ -7,6 +7,7 @@ import { at, fade, chance } from "./bits"
 import * as circuit from "./circuit"
 import * as fleet from "./fleet"
 import * as thermal from "./thermal"
+import * as brakes from "./brakes"
 import * as drift from "./drift"
 import * as dents from "./dents"
 import * as wheels from "./wheels"
@@ -24,7 +25,7 @@ pub type Rubber is data = $Rubber { heat: thermal.State, dent: F32, shear: F32, 
 pub const new_tread: Rubber = $Rubber { heat: $thermal.State { skin: thermal.air, core: thermal.air, cold: 190.0 }, dent: 0.0, shear: 0.0, clay: 0.0, film: 0.0, bend: 0.0, rate: 0.0 }
 
 pub type Wheel is data = $Wheel {
-  rubber: Rubber,
+  rubber: Rubber, brake: brakes.State,
   water: F32, turf: F32,
   spin: F32,
   turn: F32, turns: F32,
@@ -98,7 +99,7 @@ pub type Car is data = $Car {
   nerve: F32,
 }
 
-const still: Wheel = $Wheel { rubber: new_tread, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0, press: 0.0, load: 3200.0, slip: 0.0, slide: 0.0 }
+const still: Wheel = $Wheel { rubber: new_tread, brake: brakes.cold, water: 0.0, turf: 0.0, spin: 0.0, turn: 0.0, turns: 0.0, press: 0.0, load: 3200.0, slip: 0.0, slide: 0.0 }
 
 pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F32) -> (chassis: Chassis): Car =>
   let p = circuit.place road along left
@@ -271,7 +272,7 @@ func settled (free: F32) -> (side2: F32) -> (response: F32): F32 =>
     x := if guess < low or guess > high then (low + high) * 0.5 else guess
   return if free < 0.0 then 0.0 - x else x
 
-pub type Shove is data = $Shove { wheel: Wheel, work: thermal.Work, lateral: F32, ahead: F32, left: F32, response: F32 }
+pub type Shove is data = $Shove { wheel: Wheel, work: thermal.Work, braked: F32, lateral: F32, ahead: F32, left: F32, response: F32 }
 // One wheel for one moment. `u` and `s` are how its hub moves, ahead and to the left.
 pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32) -> (drive: F32) -> (brake: F32) -> (lock: Bool) -> (assisted: Bool) -> (dt: F32): Shove =>
   let (sa, ca) = sin_cos angle
@@ -285,12 +286,14 @@ pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32
   let grip = w.load * hold * (1.04 - min 0.28 (w.load * 0.000028))
   let step = dt / wheel_inertia
   let unloaded = w.spin + drive * step
+  let applied = 0.0
   let locked = lock
   if brake > 0.0 and not lock:
     // The torque needed to hold zero spin includes the road's
     // pull on a stationary tyre. A brake cannot drive it in reverse.
     let slow = (along - w.spin * radius) / scale
     let easing = if assisted then 0.85 * smoothstep 0.9 1.7 (if along < 0.0 then 0.0 - slow else slow) else 0.0
+    applied := brake * (1.0 - easing)
     let stop = brake * step * (1.0 - easing)
     let (ratio, _) = curve (along / scale) (side * side)
     let need = unloaded + step * radius * grip * ratio * along / scale
@@ -309,7 +312,7 @@ pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32
   let turn = wrap 6.2831853 phase
   let turns = w.turns + floor (0.5 + (phase-turn)/6.2831853)
   let wheel = $Wheel {
-    rubber: w.rubber, water: w.water, turf: w.turf,
+    rubber: w.rubber, brake: w.brake, water: w.water, turf: w.turf,
     spin, turn, turns,
     press: w.press,
     load: w.load,
@@ -320,7 +323,8 @@ pub func roll (w: Wheel) -> (radius: F32) -> (u: F32) -> (s: F32) -> (angle: F32
   // matching the input and output shafts.
   let sensitivity = if locked then 0.0 else step / (1.0 + response * slope)
   let work = thermal.work w.load along across (spin * radius) fx fy
-  return $Shove { wheel, work, lateral: fy, response: sensitivity, ahead: fx * ca - fy * sa, left: fx * sa + fy * ca }
+  let braked = brakes.work wheel_inertia w.spin spin (drive - fx*radius) applied lock dt
+  return $Shove { wheel, work, braked, lateral: fy, response: sensitivity, ahead: fx * ca - fy * sa, left: fx * sa + fy * ca }
 
 // Travel is measured from the loaded ride height. The rubber stop stiffens
 // the last two centimetres. At full droop the wheel leaves the ground.
@@ -341,7 +345,7 @@ func squeeze (w: own Wheel) -> (chassis: Chassis) -> (spot: circuit.Spot) -> (le
 type Axle is data = $Axle {
   a: Wheel, b: Wheel, radius: F32,
   u: F32, delta: F32, side: F32, inner: F32, outer: F32,
-  brake: F32, lock: Bool, assisted: Bool,
+  brake: F32, lock: Bool, assisted: Bool, cup: Bool,
 }
 
 type Pair is data = $Pair { a: Shove, b: Shove, sensitivity: F32 }
@@ -352,8 +356,8 @@ func axle (x: Axle) -> (pull: F32) -> (driven: Bool) -> (limited: Bool) -> (dt: 
   let bias = if limited then 12.0 + abs pull * 0.22 else 6.0
   let transfer = if driven then (x.b.spin - x.a.spin) * 18.0 else 0.0
   let share = clamp (0.0 - bias) bias transfer
-  let a = roll x.a x.radius (x.u - x.delta) x.side x.inner (pull * 0.5 + share) x.brake x.lock x.assisted dt
-  let b = roll x.b x.radius (x.u + x.delta) x.side x.outer (pull * 0.5 - share) x.brake x.lock x.assisted dt
+  let a = roll x.a x.radius (x.u - x.delta) x.side x.inner (pull * 0.5 + share) (x.brake * brakes.bite x.a.brake x.cup) x.lock x.assisted dt
+  let b = roll x.b x.radius (x.u + x.delta) x.side x.outer (pull * 0.5 - share) (x.brake * brakes.bite x.b.brake x.cup) x.lock x.assisted dt
   // Change in average wheel speed per added Nm at the axle.
   let rate = if not limited or abs transfer < bias then 0.0 else if share * pull > 0.0 then 0.22 else -0.22
   let sensitivity = 0.5 * (a.response * (0.5 + rate) + b.response * (0.5 - rate))
@@ -547,13 +551,13 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
     a, b, radius, u, delta: car.yawing * track, side: front_side,
     inner: front_contact setup a 1.0 across_front grade (u-car.yawing*track) front_side inner,
     outer: front_contact setup b (-1.0) across_front grade (u+car.yawing*track) front_side outer,
-    brake: stop * 0.32, lock: false, assisted: hands.assisted,
+    brake: stop * 0.32, lock: false, assisted: hands.assisted, cup: setup.cup,
   }
   let tail_axle = $Axle {
     a: c, b: d, radius, u, delta: car.yawing * back, side: s - car.yawing * rear,
     inner: if hands.lock then 0.0 else back_contact setup c d 1.0 across_back grade (u-car.yawing*back),
     outer: if hands.lock then 0.0 else back_contact setup d c (-1.0) across_back grade (u+car.yawing*back),
-    brake: stop * 0.18, lock: hands.lock, assisted: hands.assisted,
+    brake: stop * 0.18, lock: hands.lock, assisted: hands.assisted, cup: setup.cup,
   }
   let driving = if fwd then nose else tail_axle
   let (driven, revs) = if neutral then (axle driving 0.0 false false dt, car.revs) else couple car driving backwards gas dt
@@ -616,6 +620,15 @@ func moment (road: circuit.Circuit) -> (car: own Car) -> (hands: Hands) -> (dt: 
   car.b := deflect (flex fb setup.tyre dt) (u + car.yawing * track) radius al dt
   car.c := deflect (flex fc setup.tyre dt) (u - car.yawing * back) radius al dt
   car.d := deflect (flex fd setup.tyre dt) (u + car.yawing * back) radius al dt
+  // The implicit clutch may try several wheel speeds. Only its final
+  // solution transfers energy to the brakes.
+  let front_iron = brakes.casting setup.id true
+  let rear_iron = brakes.casting setup.id false
+  let speed = sqrt (u*u+s*s)
+  car.a.brake := brakes.advance self front_iron fa.braked speed a.water dt
+  car.b.brake := brakes.advance self front_iron fb.braked speed b.water dt
+  car.c.brake := brakes.advance self rear_iron fc.braked speed c.water dt
+  car.d.brake := brakes.advance self rear_iron fd.braked speed d.water dt
   car.revs := revs
   car.throttle := gas
   car.push_long := self + (al - self) * dt * 9.0

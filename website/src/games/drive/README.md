@@ -177,8 +177,10 @@ The three bars on the right separate the gas, foot brake and handbrake.
 
 During a replay press **T**, click the right stick or tap **Tyres** to
 inspect each wheel. FL and FR are front left and front right, RL and RR
-are behind them. The readings are tread temperature in °C and inflation
-pressure in kPa. The white mark on a slip bar indicates peak force for
+are behind them. The readings are tread temperature in °C, inflation
+pressure in kPa and the temperature of the disc face or drum lining
+surface in °C. Brake readings turn amber at 100 °C and red when braking
+torque starts to fade. The white mark on a slip bar indicates peak force for
 the current load and surface. The bar turns amber past that peak.
 LOCK means the wheel has stopped turning while the contact is sliding.
 AIR means the wheel has no load. Look for the rear wheels locking on
@@ -699,6 +701,30 @@ force deform each visible tyre with a 14 ms response time. At 185 mm
 section and 190 kPa the estimated vertical stiffness is about 200 N/mm.
 Clay packs into the grooves on the verge and washes out in standing
 water. Spin speeds up drainage.
+
+[Brake heat](brakes.sq) follows the work of each hub after the clutch,
+differential and brake assists settle on a wheel speed. The handbrake
+takes up the rear wheels' rotational energy once. A locked skid then
+heats the tyres while the pads stay still. The service brake accounts
+for part of a step spent holding a wheel at rest.
+
+The thermal model uses the [same dimensions](wheels.sq) as the visible
+discs and drums. It estimates the heat capacity of the swept ring and
+the rest of the iron separately. The iron takes 90% of the work, starting
+at 12 °C. Heat passes between the two parts and leaves by airflow, radiation
+and conduction to the hub. Water reaches the face of a disc but only the
+outside of a drum. The model heats the intercepted spray to boiling before
+spending energy on evaporation. In cool air, the [resulting mist](spray.sq)
+escapes through the spokes. As the cloud slows down, each wisp stretches
+along its separation from the next and becomes proportionately more
+transparent. The spacing depends on the wheel and the air, so the wisps
+keep their shape when the camera stops. A cold wheel still throws up its
+usual spray.
+
+The casting masses, cooling rates and compounds are estimates. Brake
+torque starts to fall at 320 °C in Factory and 505 °C in Cup, returning
+as the brakes cool. A recovery keeps the heat in each corner. Replay
+jumps restore the same history.
 
 [Tyre heat](thermal.sq) is calculated from longitudinal and lateral
 forces acting at the relative velocity of the tread and the road. A

@@ -8,6 +8,7 @@ import * as circuit from "./circuit"
 import * as replay from "./replay"
 import * as timing from "./timing"
 import * as thermal from "./thermal"
+import * as brakes from "./brakes"
 import * as school from "./school"
 import { Car } from "./motion"
 
@@ -1364,23 +1365,26 @@ pub func example (run: school.Attempt) -> (car: Car) -> (gear: U32) -> (inside: 
 // amber and the contact force falls, even if the tyre is still rolling.
 pub func tyres (out: own #[F32]) -> (car: Car) -> (w: F32) -> (h: F32) -> (layout: Layout): #[F32] =>
   let s = layout.size
-  let x = w - (if layout.compact then 232.0 else 246.0) * s
+  let x = w - (if layout.compact then 304.0 else 318.0) * s
   let y = h - (if layout.compact then 222.0 else 238.0) * s
-  out := strip self x y (218.0*s) (140.0*s) shade
-  out := strip self x y (218.0*s) (2.5*s) amber
+  out := strip self x y (290.0*s) (140.0*s) shade
+  out := strip self x y (290.0*s) (2.5*s) amber
   let title = y + 10.0*s
   out := text self (&b"TYRES"[..]) (x+10.0*s) title (13.0*s) amber
   out := arc self (x+65.0*s) (title+2.6*s) (2.2*s) (-3.5) 3.5 (1.3*s) soft
   out := text self (&b"C"[..]) (x+70.0*s) title (13.0*s) soft
   out := right self (&b"KPA"[..]) (x+122.0*s) title (13.0*s) soft
-  out := centre self (&b"SLIP"[..]) (x+173.0*s) title (13.0*s) soft
-  out := strip self (x+10.0*s) (y+30.0*s) (198.0*s) (1.0*s) rule
+  out := text self (&b"BRAKE"[..]) (x+139.0*s) title (13.0*s) amber
+  out := arc self (x+187.0*s) (title+2.6*s) (2.2*s) (-3.5) 3.5 (1.3*s) soft
+  out := text self (&b"C"[..]) (x+192.0*s) title (13.0*s) soft
+  out := centre self (&b"SLIP"[..]) (x+245.0*s) title (13.0*s) soft
+  out := strip self (x+10.0*s) (y+30.0*s) (270.0*s) (1.0*s) rule
   let n = 0u32
   for wheel in #[car.a, car.b, car.c, car.d]:
     let row = y + (38.0 + U32.to_f32 n*25.0)*s
-    let at = x + 138.0*s
+    let at = x + 210.0*s
     if n == 2:
-      out := strip self (x+10.0*s) (row-5.0*s) (198.0*s) (1.0*s) rule
+      out := strip self (x+10.0*s) (row-5.0*s) (270.0*s) (1.0*s) rule
     let label = case n of
       0 => &b"FL"[..]
       1 => &b"FR"[..]
@@ -1391,10 +1395,13 @@ pub func tyres (out: own #[F32]) -> (car: Car) -> (w: F32) -> (h: F32) -> (layou
     let colour = if tyre.skin < 20.0 then $Ink {r: 0.39, g: 0.80, b: 1.0, a: 1.0} else if tyre.skin > 44.0 then ember else ice
     out := digits self (F32.to_u32 (tyre.skin+0.5)) 1 (x+77.0*s) row (16.0*s) colour
     out := digits self (F32.to_u32 (thermal.pressure tyre+0.5)) 1 (x+122.0*s) row (16.0*s) ice
+    let fading = brakes.bite wheel.brake car.chassis.cup < 0.999
+    let lining = if fading then ember else if wheel.brake.face >= 100.0 then amber else ice
+    out := digits self (F32.to_u32 (wheel.brake.face+0.5)) 1 (x+188.0*s) row (16.0*s) lining
     if wheel.load <= 0.0:
-      out := centre self (&b"AIR"[..]) (x+173.0*s) (row+1.0*s) (14.0*s) soft
+      out := centre self (&b"AIR"[..]) (x+245.0*s) (row+1.0*s) (14.0*s) soft
     else if abs wheel.spin < 0.1 and wheel.slide > 2.0:
-      out := centre self (&b"LOCK"[..]) (x+173.0*s) (row+1.0*s) (14.0*s) ember
+      out := centre self (&b"LOCK"[..]) (x+245.0*s) (row+1.0*s) (14.0*s) ember
     else:
       out := strip self at (row+4.0*s) (70.0*s) (8.0*s) rule
       let level = min 2.0 wheel.slip * 35.0

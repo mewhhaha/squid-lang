@@ -2732,7 +2732,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       } else lastExposure = undefined;
       report = {
         panel: cues[13],
-        tyres: titles.includes("TYRESCKPASLIPFL"),
+        tyres: titles.includes("TYRESCKPABRAKECSLIPFL"),
         cup: cues[30],
         car: cues[10],
         duel,

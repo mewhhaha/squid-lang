@@ -42,6 +42,9 @@ pub func brake (id: U32) -> (front: Bool): Brake =>
   let diameter = if id == fleet.bmw then 0.258 else if id == fleet.golf then 0.226 else 0.231
   return $Brake { drum: false, diameter, thick: 0.010 }
 
+pub const ridge: F32 = 0.0014
+pub func inner (r: F32) -> (front: Bool): F32 => if front then r - 0.045 else r - 0.032
+
 // The discs and drums are surfaces of revolution. The machined track
 // runs between a dark inner hat and a thin ridge at its outside edge.
 pub func hardware (id: U32) -> (front: Bool): Shape =>
@@ -57,8 +60,8 @@ pub func hardware (id: U32) -> (front: Bool): Shape =>
     ] 28 iron
     return out
   let face = 0.5 * b.thick
-  let start = if front then r - 0.045 else r - 0.032
-  let lip = r - 0.0014
+  let start = inner r front
+  let lip = r - ridge
   out := turned self #[
     0.0 - face, 0.0, 0.0 - face, r, face + 0.0007, r,
     face + 0.0007, lip, face, lip,
