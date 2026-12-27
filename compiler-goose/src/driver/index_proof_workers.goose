@@ -75,22 +75,9 @@ fn planUnits(units: const Module[:], skip: const bool[:], proofs: UnitProof[>..<
     return candidates;
 }
 
-// Keep the bits of units that would be proven from the same input again.
-fn reuseProofs(units: const Module[:], plan: ProofPlan&, prior: const PriorProofs&) {
-    plan.reused.resize(units.len, false);
-    if prior.same.len != units.len || prior.kinds.len != units.len { return; }
-    for i in 0..units.len {
-        if plan.proofs[i] == UnitProof.none || !prior.same[i] || prior.kinds[i] != plan.proofs[i].code() { continue; }
-        var same = true;
-        // The budget can change how a unit before this one is proven.
-        for unit in plan.reads[plan.start[i]..plan.start[i + 1]] {
-            if prior.kinds[unit] != plan.proofs[unit].code() { same = false; break; }
-        }
-        if same {
-            plan.reused[i] = true;
-            reused_units++;
-        }
-    }
+fn restoreProofs(plan: ProofPlan&, prior: const PriorProofs&) {
+    for reused in plan.reused { if reused { reused_units++; } }
+    if reused_units == 0 { return; }
     for at in 0..prior.sites.len / 2 {
         let unit = prior.sites[at * 2] - 1;
         if !plan.reused[unit] { continue; }
@@ -101,7 +88,12 @@ fn reuseProofs(units: const Module[:], plan: ProofPlan&, prior: const PriorProof
 
 // A proof can follow calls into other units and use the accesses already
 // proven there. It sees units with a smaller id only, as a pass in unit order would.
-fn planReads(units: const Module[:], plan: ProofPlan&) {
+// Each unit that would read the same input as before keeps its earlier bits.
+fn planReads(units: const Module[:], plan: ProofPlan&, prior: const PriorProofs&) {
+    let known = prior.same.len == units.len && prior.kinds.len == units.len;
+    for proof, i in plan.proofs {
+        plan.reused.push(known && proof != UnitProof.none && prior.same[i] && prior.kinds[i] == proof.code());
+    }
     var call_start: i64[>..<] = [];
     var calls: u32[>..<] = [];
     var mark: i64[>..<] = [];
@@ -134,7 +126,11 @@ fn planReads(units: const Module[:], plan: ProofPlan&) {
                 if mark[to] == i { continue; }
                 mark[to] = i;
                 pending.push(to);
-                if to < i && plan.proofs[to] != UnitProof.none { plan.reads.push(to); }
+                if to >= i { continue; }
+                // The budget can change how an unchanged unit is proven, or
+                // leave it without proofs.
+                if plan.reused[i] && prior.kinds[to] != plan.proofs[to].code() { plan.reused[i] = false; }
+                if plan.proofs[to] != UnitProof.none { plan.reads.push(to); }
             }
         }
     }
@@ -270,8 +266,8 @@ fn proveUnits(units: const Module[:], skip: const bool[:], workers: i64, prior: 
         }
         regions.push(region);
     }
-    planReads(units, plan);
-    reuseProofs(units, plan, prior);
+    planReads(units, plan, prior);
+    restoreProofs(plan, prior);
     var nodes: i64 = 0;
     for m, i in units {
         if proofs[i] != UnitProof.none && !reused[i] { nodes += m.nodes.len; }

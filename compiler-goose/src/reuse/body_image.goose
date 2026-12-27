@@ -108,7 +108,7 @@ fn sameCore(old:const Core&,next:const Core&)->bool {
 // so a unit counts only when everything it imports or names counts too.
 fn unchangedUnits(source:const squid_reuse_project::Project&,previous:const Prepared&,next:const Prepared&,same:bool[>..]&) {
     let count=next.units.len;
-    if source.lease==0 || source.units.len!=count || previous.units.len!=count {return;}
+    if source.lease==0 || source.units.len!=count || source.order.len!=count || previous.units.len!=count {return;}
     for unit,i in next.units {
         same.push(previous.paths[i]==next.paths[i] && (next.borrowed[i] || sameCore(previous.units[i],unit)));
     }
@@ -128,9 +128,11 @@ fn unchangedUnits(source:const squid_reuse_project::Project&,previous:const Prep
         for node in m.types.nodes {if node.tag==types::Tag.nominal || node.tag==types::Tag.instance_selection {nameUnit(node.a,id,seen,named);}}
     }
     start.push(named.len);
+    // Modules come after their imports in this order, so one pass usually settles it.
     loop {
         var settled=true;
-        for i in 0..count {
+        for id in source.order.items {
+            let i=id-1;
             if !same[i] {continue;}
             for unit in named[start[i]..start[i+1]] {
                 if !same[unit] {same[i]=false;settled=false;break;}
