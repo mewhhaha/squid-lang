@@ -990,6 +990,22 @@ clear of trees, rocks and stacks of timber. Boots and stakes rest on
 the actual triangles of the road strip. Waving arms and the sagging
 tape use the same poses in the shadows, the mirrors and the main view.
 
+The [headlight shader](shaders/headlamp.glsl) follows the viewer's ray
+through the pressed glass and back off a paraboloid towards the bulb.
+The prism pitch changes across the lens. The shield sits in front of
+the filament and appears to move against the reflector as the car passes.
+The round units take cues from the stepped H4 pattern in figure 56
+of the 601 handbook, including the raised lettering on the Trabant.
+The internal dimensions and optics are estimates.
+
+Individual flutes disappear at a distance. Before they become too
+fine to resolve, the shader blends into the angular average of the
+detailed reflector. The fit uses different falloffs for round and
+rectangular units. The bowl and the moving bright spot are each
+normalised to preserve mean intensity. The [lighting pass](shaders/light.frag)
+adds reflections of the forest and work lamps to the wet glass over
+the headlights and rear lamps.
+
 [Lamp origins](view.ts) combine the spacing and height in
 [body.sq](body.sq) with the outer lens surfaces [measured from the
 mesh](elements.ts). An uneven front impact turns the beams and their

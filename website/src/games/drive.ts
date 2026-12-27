@@ -88,6 +88,7 @@ import steering from "./drive/shaders/steering.glsl?raw";
 import scuttleVertex from "./drive/shaders/scuttle.vert?raw";
 import scuttleFragment from "./drive/shaders/scuttle.frag?raw";
 import cabinMesh from "./drive/shaders/cabin.vert?raw";
+import headlamp from "./drive/shaders/headlamp.glsl?raw";
 import splashes from "./drive/shaders/splatter.glsl?raw";
 import wetPaint from "./drive/shaders/coat.glsl?raw";
 import wetPane from "./drive/shaders/pane.glsl?raw";
@@ -416,7 +417,7 @@ type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number
 
 const cabinVertex = steering + cabinMesh;
 const surface = textile + visor + bodySurface;
-const carSurface = wetPane + arrival + wetPaint + splashes + surface;
+const carSurface = wetPane + arrival + wetPaint + splashes + headlamp + surface;
 const fall = rainfall + fallVertex;
 const rebound = rainfall + arrival + reboundVertex;
 const light = lattice + illumination;

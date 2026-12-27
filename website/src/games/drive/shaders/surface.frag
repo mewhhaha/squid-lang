@@ -57,7 +57,7 @@ layout(location = 2) out vec2 out_drift;
 #endif
 
 struct Skin { vec3 tint; float open; vec3 n; float rough; float stuff; vec3 glow; };
-// stuff: 0 to 1 metal, 2 leaf, 3 + 0.375 x water on lacquer, 4 light, 5 water, 6+ foil
+// stuff: 0 to 1 metal, 2 leaf, 3 + 0.375 x water on lacquer, 4 light (+ glass cover), 5 water, 6+ foil
 
 float line(float x, float at_x, float half_wide) {
   float soft = max(fwidth(x), 1.0e-4);
@@ -767,6 +767,7 @@ void main() {
     mark = splashes(local,normalize(face_local),px,grit);
   }
   float lens_light = 1.0;
+  float lens_water = 0.0;
   if (lens && dot(at,at) < 121.0) {
     vec3 n = normalize(face_local);
     vec4 wet = panel_water(local,n,badge.w,sweep.w,0.55*px);
@@ -781,6 +782,7 @@ void main() {
     float slope = dot(s.n,moist);
     lens_light = mix(0.42,1.0,smoothstep(0.58,1.0,slope));
     s.n = moist;
+    lens_water = wet.w;
     s.rough = mix(s.rough,0.078,wet.w);
   }
   #endif
@@ -982,26 +984,17 @@ void main() {
     s.n = normalize(s.n + mat3(model)[1] * (0.15*ridge*sin(6.283185*edge) + (grainy.x-0.5)*0.12));
   }
   else if (kind == 21u) {
-    // Moulded lenses. Individual flutes dissolve into their mean
-    // brightness before they become narrower than a pixel.
-    vec2 q = 2.0 * pattern - 1.0;
-    float rim = extra > 0.5 ? length(q) : max(abs(q.x),abs(q.y));
-    // The top and bottom prisms throw a broad fan onto the verge
-    // while the centre of the reflector throws a tighter beam.
-    float split = smoothstep(0.30,0.36,abs(q.y+0.07));
-    float sweep = mix(0.11,0.28,split);
-    float flute = lens_at.x * 126.0 + sweep * floor(q.y * 3.2);
-    float rib = cos(6.2832 * flute) * (1.0 - smoothstep(0.10,0.65,fwidth(flute)));
-    float band = cos(20.106 * q.y) * (1.0 - smoothstep(0.052,0.25,fwidth(q.y)));
-    vec2 bulb = q + vec2(0.0,0.052);
-    float r2 = dot(bulb,bulb);
-    float core = 17.0 * exp(-13.0 * r2) + 4.3 * exp(-2.2 * r2);
-    float cut = 0.21 + 0.79 * smoothstep(0.08,0.29, abs(q.y - 0.14 * q.x));
-    float lip = exp(-150.0 * (rim - 0.79) * (rim - 0.79));
-    float energy = (0.25 + core + lip * 0.86) * (1.0 + 0.42 * rib + 0.13 * band);
-    energy *= (1.0 - 0.98 * smoothstep(0.83,0.99,rim)) * mix(1.0,cut,0.51);
-    s.glow = mix(vec3(1.0,0.64,0.25),vec3(1.0,0.87,0.61),exp(-3.1*r2)) * energy;
-    if (extra > 0.15 && extra < 0.45) s.glow = vec3(1.0,0.52,0.045) * energy * 0.63;
+    bool circular = extra > 0.5;
+    bool amber = extra > 0.15 && extra < 0.45;
+    // Half-widths and heights match the shaped and round units
+    // on the car, including the small fog lamps on the 205.
+    float unit = badge.w == 23.0 ? (abs(local.x) < 0.54 ? 0.070 : 0.071)
+               : badge.w == 9.0 ? 0.089 : badge.w == 6.0 ? 0.092 : 0.090;
+    float radius = circular ? unit : amber ? 0.091 : badge.w == 21.0 ? 0.132 : 0.097;
+    float height = circular ? 1.0 : (amber ? 0.050 : badge.w == 21.0 ? 0.078 : 0.065)/radius;
+    vec3 viewer = -normalize(at)*mat3(model);
+    vec3 face = normalize(face_local);
+    s.glow = headlight(pattern*2.0-1.0,viewer,face,radius,height,circular,amber,badge.w == 6.0);
     s.stuff = 4.0;
   }
   else if (kind == 30u) {
@@ -1431,6 +1424,7 @@ void main() {
     s.tint = mix(s.tint,clay,mud)*(1.0-0.14*wet);
     s.rough = mix(mix(s.rough,0.57-0.15*grit,mud),0.072,wet);
     if (!lens) s.n = nap(at*1000.0,s.n,min(4.0,mark.b));
+    else lens_water = mix(lens_water,1.0,clamp(wet,0.0,1.0));
     s.glow = s.glow*(1.0-0.99*mud) + 0.14*clay*mud;
     if (s.stuff >= 3.0 && s.stuff < 3.5) {
       // Union of the water already on the panel and this splash.
@@ -1438,6 +1432,9 @@ void main() {
     }
     if (mud > 0.94) s.stuff = 0.0;
   }
+  // Light through a transparent cover. Keep the water film separate
+  // from the peak intensity, which takes the usual roughness channel.
+  if (lens && s.stuff == 4.0) s.stuff = 4.125+0.25*lens_water;
   #endif
   #endif
   #endif

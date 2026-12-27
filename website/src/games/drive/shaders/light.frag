@@ -521,7 +521,18 @@ void main() {
 
   if (stuff > 3.5 && stuff < 4.5) {
     float peak = min(b.z, 0.98 * 40.0);
-    light = vec4(tint * (1.0 + peak) + vec3(0.02), 1.0);
+    vec3 emitted = tint * (1.0 + peak);
+    if (stuff > 4.1) {
+      // The glass reflects the forest and the lamps in the service
+      // park. Light that escapes the lens loses the same fraction.
+      float film = clamp((stuff-4.125)*4.0,0.0,1.0);
+      float surface = polish(clamp(dot(n,v),0.02,1.0),film);
+      float frost = mix(0.09,0.063,film);
+      emitted = mix(emitted,around(p,reflect(d,n),frost),surface);
+      if (work_target.w > 0.5 && far < 50.0)
+        emitted += service_light(p,n,v,vec3(0.0),vec3(0.041),frost*frost,film);
+    }
+    light = vec4(emitted + vec3(0.02), 1.0);
   } else {
     bool leaf = stuff > 1.5 && stuff < 2.5;
     bool lacquer = stuff > 2.5 && stuff < 3.5;
