@@ -956,7 +956,197 @@ fn boxedWritableFields(g: Generator&, f: Fn&, value: Val, restore: bool, mask: u
     }
     return result;
 }
-fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32) -> Val, Error {
+fn hasCachedFieldInRange(f: const Fn&, ptr: u32, lo: u32, hi: u32) -> bool {
+    for i in 0..f.checked_field_vals_len {
+        let e = f.checked_field_vals[i];
+        if e.ptr == ptr && e.val.len != 0 && e.offset >= lo && e.offset < hi { return true; }
+    }
+    return false;
+}
+recursive fn unboxedLeavesKnownMutable(g: Generator&, f: const Fn&, val: Val, depth: i64 = 0) -> bool {
+    if depth > 4 || val.len == 0 || val.ty <= wasmty::never { return false; }
+    let holds, herr = g.holdsMemory(val.ty);
+    if herr == Error.none && !holds { return true; }
+    let tag = tagOf(g, val.ty);
+    if isMutableOwnerTag(tag) {
+        return g.types.arrayFrozen(val.ty) || knownMutable(g, f, val);
+    }
+    if tag == wasmty::Tag.view { return true; }
+    if tag != wasmty::Tag.record && tag != wasmty::Tag.tuple && tag != wasmty::Tag.nominal { return false; }
+    let boxed, berr = g.types.boxed(val.ty);
+    if berr != Error.none { return false; }
+    if boxed { return val.len == 1 && hasWholeBoxWritable(f, w(g, val, 0)); }
+    if tag == wasmty::Tag.nominal {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(val.ty);
+        if pk_err != Error.none || is_pk { return false; }
+        let cases, cerr = g.types.variants(val.ty);
+        if cerr != Error.none || cases.len != 1 { return false; }
+        let outlined, oerr = g.types.variantOutlined(val.ty, 0);
+        if oerr != Error.none || outlined { return false; }
+        let payload = g.types.variant_payloads[cases.payloads];
+        let lay, lerr = g.types.layout(payload);
+        if lerr != Error.none || lay.len != (val.len as i64) { return false; }
+        return unboxedLeavesKnownMutable(g, f, Val { payload, val.start, val.len }, depth + 1);
+    }
+    if tag == wasmty::Tag.record {
+        let rn = g.types.node(val.ty);
+        var woff: u32 = 0;
+        for i in 0..(rn.b as i64) {
+            let fty = g.types.recordField(val.ty, i).ty;
+            let flay, ferr = g.types.layout(fty);
+            if ferr != Error.none { return false; }
+            let flen = flay.len as u32;
+            if woff + flen > val.len { return false; }
+            if flen != 0 && !unboxedLeavesKnownMutable(g, f, Val { fty, val.start + woff, flen }, depth + 1) { return false; }
+            woff += flen;
+        }
+        return true;
+    }
+    let tn = g.types.node(val.ty);
+    var woff: u32 = 0;
+    for i in 0..(tn.b as i64) {
+        let ety = g.types.words[tn.a + i];
+        let elay, eerr = g.types.layout(ety);
+        if eerr != Error.none { return false; }
+        let elen = elay.len as u32;
+        if woff + elen > val.len { return false; }
+        if elen != 0 && !unboxedLeavesKnownMutable(g, f, Val { ety, val.start + woff, elen }, depth + 1) { return false; }
+        woff += elen;
+    }
+    return true;
+}
+recursive fn recordUnboxedFieldVals(g: Generator&, f: Fn&, ptr: u32, base_off: u32, val: Val, depth: i64 = 0) {
+    if depth > 4 || val.len < 2 || val.ty <= wasmty::never { return; }
+    let tag = tagOf(g, val.ty);
+    if isMutableOwnerTag(tag) || tag == wasmty::Tag.view {
+        recordCheckedFieldVal(f, ptr, base_off, val);
+        return;
+    }
+    if tag != wasmty::Tag.record && tag != wasmty::Tag.tuple && tag != wasmty::Tag.nominal { return; }
+    let boxed, berr = g.types.boxed(val.ty);
+    if berr != Error.none || boxed { return; }
+    if tag == wasmty::Tag.nominal {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(val.ty);
+        if pk_err != Error.none || is_pk { return; }
+        let cases, cerr = g.types.variants(val.ty);
+        if cerr != Error.none || cases.len != 1 { return; }
+        let outlined, oerr = g.types.variantOutlined(val.ty, 0);
+        if oerr != Error.none || outlined { return; }
+        let payload = g.types.variant_payloads[cases.payloads];
+        let lay, lerr = g.types.layout(payload);
+        if lerr != Error.none || lay.len != (val.len as i64) { return; }
+        recordUnboxedFieldVals(g, f, ptr, base_off, Val { payload, val.start, val.len }, depth + 1);
+        return;
+    }
+    if tag == wasmty::Tag.record {
+        let rn = g.types.node(val.ty);
+        var woff: u32 = 0;
+        for i in 0..(rn.b as i64) {
+            let fty = g.types.recordField(val.ty, i).ty;
+            let flay, ferr = g.types.layout(fty);
+            if ferr != Error.none { return; }
+            let flen = flay.len as u32;
+            if woff + flen > val.len { return; }
+            if flen >= 2 {
+                let foff, oerr = g.types.recordFieldByteOffset(val.ty, i);
+                if oerr == Error.none {
+                    recordUnboxedFieldVals(g, f, ptr, base_off + foff, Val { fty, val.start + woff, flen }, depth + 1);
+                }
+            }
+            woff += flen;
+        }
+        return;
+    }
+    let tn = g.types.node(val.ty);
+    var woff: u32 = 0;
+    for i in 0..(tn.b as i64) {
+        let ety = g.types.words[tn.a + i];
+        let elay, eerr = g.types.layout(ety);
+        if eerr != Error.none { return; }
+        let elen = elay.len as u32;
+        if woff + elen > val.len { return; }
+        if elen >= 2 {
+            let eoff, oerr = g.types.tupleItemByteOffset(val.ty, i);
+            if oerr == Error.none {
+                recordUnboxedFieldVals(g, f, ptr, base_off + eoff, Val { ety, val.start + woff, elen }, depth + 1);
+            }
+        }
+        woff += elen;
+    }
+}
+recursive fn readFlatCached(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32, depth: i64 = 0) -> Val, Error {
+    if depth > 4 || ty == wasmty::unit || ty == wasmty::never {
+        return readFlat(g, f, ptr, offset, ty, id);
+    }
+    let tag = tagOf(g, ty);
+    if isMutableOwnerTag(tag) || tag == wasmty::Tag.view {
+        return cachedFlatField(g, f, ptr, offset, ty, id);
+    }
+    let boxed, berr = isBoxed(g, f, ty, id);
+    if berr != Error.none { return neverVal(), berr; }
+    if boxed {
+        return cachedFlatField(g, f, ptr, offset, ty, id);
+    }
+    let bytes, fberr = g.types.flatBytes(ty);
+    if fberr != Error.none || bytes == 0 || !hasCachedFieldInRange(f, ptr, offset, offset + bytes) {
+        return loadAt(g, f, ptr, offset, ty, id);
+    }
+    if tag == wasmty::Tag.nominal {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(ty);
+        if pk_err != Error.none || is_pk { return loadAt(g, f, ptr, offset, ty, id); }
+        let cases, cerr = g.types.variants(ty);
+        if cerr != Error.none || cases.len != 1 { return loadAt(g, f, ptr, offset, ty, id); }
+        let outlined, oerr = g.types.variantOutlined(ty, 0);
+        if oerr != Error.none || outlined { return loadAt(g, f, ptr, offset, ty, id); }
+        let payload = g.types.variant_payloads[cases.payloads];
+        let play, plerr = g.types.layout(payload);
+        let tlay, tlerr = g.types.layout(ty);
+        if plerr != Error.none || tlerr != Error.none || play.len != tlay.len {
+            return loadAt(g, f, ptr, offset, ty, id);
+        }
+        let pv, perr = readFlatCached(g, f, ptr, offset, payload, id, depth + 1);
+        if perr != Error.none { return neverVal(), perr; }
+        return Val { ty, pv.start, pv.len }, Error.none;
+    }
+    if tag == wasmty::Tag.record {
+        let s .= g.s;
+        let mark = s.scratch.len;
+        let rn = g.types.node(ty);
+        for idx in 0..(rn.b as i64) {
+            let fty = g.types.recordField(ty, idx).ty;
+            let foff, ferr = fieldOffset(g, f, ty, idx, id);
+            if ferr != Error.none { s.scratch.resize(mark); return neverVal(), ferr; }
+            let fv, lerr = readFlatCached(g, f, ptr, offset + foff, fty, id, depth + 1);
+            if lerr != Error.none { s.scratch.resize(mark); return neverVal(), lerr; }
+            for wi in 0..(fv.len as i64) { s.scratch.push(g.s.words[fv.start + wi]); }
+        }
+        let start = g.s.words.len as u32;
+        let count = (s.scratch.len - mark) as u32;
+        for at in mark..s.scratch.len { let word = s.scratch[at]; g.s.words.push(word); }
+        s.scratch.resize(mark);
+        return Val { ty, start, count }, Error.none;
+    }
+    if tag == wasmty::Tag.tuple {
+        let s .= g.s;
+        let mark = s.scratch.len;
+        let items = g.types.tupleItems(ty);
+        for idx in 0..items.len {
+            let ety = items[idx];
+            let eoff, eerr = itemOffset(g, f, ty, idx, id);
+            if eerr != Error.none { s.scratch.resize(mark); return neverVal(), eerr; }
+            let ev, lerr = readFlatCached(g, f, ptr, offset + eoff, ety, id, depth + 1);
+            if lerr != Error.none { s.scratch.resize(mark); return neverVal(), lerr; }
+            for wi in 0..(ev.len as i64) { s.scratch.push(g.s.words[ev.start + wi]); }
+        }
+        let start = g.s.words.len as u32;
+        let count = (s.scratch.len - mark) as u32;
+        for at in mark..s.scratch.len { let word = s.scratch[at]; g.s.words.push(word); }
+        s.scratch.resize(mark);
+        return Val { ty, start, count }, Error.none;
+    }
+    return loadAt(g, f, ptr, offset, ty, id);
+}
+recursive fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32) -> Val, Error {
     let tag = tagOf(g, ty);
     var cache = isMutableOwnerTag(tag) || tag == wasmty::Tag.view;
     var is_boxed_sub = false;
@@ -967,7 +1157,19 @@ fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32
         is_boxed_sub = boxed;
     }
     if !cache {
-        let value, err = readFlat(g, f, ptr, offset, ty, id);
+        var value = neverVal();
+        var err = Error.none;
+        if f.checked_field_vals_len != 0 &&
+            (tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal) {
+            let bytes, berr = g.types.flatBytes(ty);
+            if berr == Error.none && bytes != 0 && hasCachedFieldInRange(f, ptr, offset, offset + bytes) {
+                value, err = readFlatCached(g, f, ptr, offset, ty, id, 0);
+            } else {
+                value, err = readFlat(g, f, ptr, offset, ty, id);
+            }
+        } else {
+            value, err = readFlat(g, f, ptr, offset, ty, id);
+        }
         if err == Error.none && f.checked_field_vals_len != 0 && value.len >= 2 &&
             (tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal) {
             propagateFlatFieldWritable(g, f, ptr, offset, value, 0);
@@ -1049,6 +1251,8 @@ fn updateFieldCache(g: Generator&, f: Fn&, src: u32, dst: u32, lo: u32, hi: u32,
         repl_preserves_writable = knownMutable(g, f, replacement);
     } else if replacement.len == 1 && hasWholeBoxWritable(f, w(g, replacement, 0)) {
         repl_preserves_writable = true;
+    } else if unboxedLeavesKnownMutable(g, f, replacement, 0) {
+        repl_preserves_writable = true;
     }
     var kept: i64 = 0;
     let count = f.checked_field_vals_len;
@@ -1087,8 +1291,12 @@ fn updateFieldCache(g: Generator&, f: Fn&, src: u32, dst: u32, lo: u32, hi: u32,
     }
     if !copied { f.checked_field_vals_len = kept; }
     let tag = tagOf(g, replacement.ty);
-    if lo == hi && (isMutableOwnerTag(tag) || tag == wasmty::Tag.view) {
-        recordCheckedFieldVal(f, dst, lo, replacement);
+    if lo == hi {
+        if isMutableOwnerTag(tag) || tag == wasmty::Tag.view {
+            recordCheckedFieldVal(f, dst, lo, replacement);
+        } else if tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal {
+            recordUnboxedFieldVals(g, f, dst, lo, replacement, 0);
+        }
     }
 }
 // A boxed record (or one-constructor wrapper of one) with field `name`
@@ -1112,18 +1320,61 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
     let position = g.types.findField(record_ty, name);
     if position < 0 { return neverVal(), g.fail(m, id, "updated field missing"); }
     // A one-constructor wrapper's payload starts at its block's start.
-    let offset, error = fieldOffset(g, f, record_ty, position, id);
+    var total_offset, error = fieldOffset(g, f, record_ty, position, id);
     if error != Error.none { return neverVal(), error; }
-    let field_ty = g.types.recordField(record_ty, position).ty;
-    let old, read_err = cachedFlatField(g, f, w(g, value, 0), offset, field_ty, id);
+    var leaf_ty = g.types.recordField(record_ty, position).ty;
+    var cur_at = at;
+    var cur_nominal_owner = nominal_owner;
+    let selectors = m.updateSelectors(id);
+    let path = m.updatePath(id);
+    let steps = max(selectors.len, path.len);
+    // Descend through inline sub-records (both unboxed and non-recursive boxed)
+    // without intermediate invariants so nested field writes read/write only the
+    // leaf bytes and hit leaf entries in `checked_field_vals`.
+    while cur_at + 1 < steps {
+        if invariantOwner(g, leaf_ty).unit != 0 { break; }
+        let is_rec, rerr = g.types.isRecursive(leaf_ty);
+        if rerr != Error.none || is_rec { break; }
+        var next_step = default<core::UpdateStep>();
+        if selectors.len != 0 {
+            next_step = selectors[cur_at + 1];
+            if next_step.kind != core::UpdateKind.field { break; }
+        } else {
+            next_step.projection = path[cur_at + 1];
+        }
+        if m.projectionVariants(next_step.projection).len > 1 { break; }
+        let next_name, next_has_name = updateFieldName(g, f, m, next_step);
+        if !next_has_name { break; }
+        var next_rec_ty = leaf_ty;
+        let next_nom = tagOf(g, leaf_ty) == wasmty::Tag.nominal;
+        if next_nom {
+            let is_pk, _, pk_err = g.types.packedBitfieldCarrier(leaf_ty);
+            if pk_err != Error.none || is_pk { break; }
+            let ncases, ncerr = g.types.variants(leaf_ty);
+            if ncerr != Error.none || ncases.len != 1 { break; }
+            let nout, noerr = g.types.variantOutlined(leaf_ty, 0);
+            if noerr != Error.none || nout { break; }
+            next_rec_ty = g.types.variant_payloads[ncases.payloads];
+        }
+        if tagOf(g, next_rec_ty) != wasmty::Tag.record { break; }
+        let npos = g.types.findField(next_rec_ty, next_name);
+        if npos < 0 { break; }
+        let noff, noff_err = fieldOffset(g, f, next_rec_ty, npos, id);
+        if noff_err != Error.none { break; }
+        cur_nominal_owner = next_nom;
+        total_offset += noff;
+        leaf_ty = g.types.recordField(next_rec_ty, npos).ty;
+        cur_at += 1;
+    }
+    let old, read_err = cachedFlatField(g, f, w(g, value, 0), total_offset, leaf_ty, id);
     if read_err != Error.none { return neverVal(), read_err; }
     let prev_nested_noop = f.boxed_noop_alias;
-    var replacement, error = updateAt(g, f, id, old, at + 1);
+    var replacement, error = updateAt(g, f, id, old, cur_at + 1);
     f.boxed_noop_alias = prev_nested_noop;
     if error != Error.none { return replacement, error; }
     if replacement.ty == wasmty::never { return replacement, Error.none; }
-    if !compatibleBoxedField(g, nominal_owner, replacement.ty, field_ty) { return neverVal(), g.fail(m, id, "an update that changes a boxed field's type"); }
-    replacement.ty = field_ty;
+    if !compatibleBoxedField(g, cur_nominal_owner, replacement.ty, leaf_ty) { return neverVal(), g.fail(m, id, "an update that changes a boxed field's type"); }
+    replacement.ty = leaf_ty;
     // A write through an owner inside the field leaves the field's words
     // as they were: the record is the same block.
     if replacement.len == old.len {
@@ -1154,9 +1405,9 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
             let nerr = noteInPlaceBoxedWrite(g, f, w(g, value, 0), old, replacement, id);
             if nerr != Error.none { return neverVal(), nerr; }
         }
-        let written = writeFlat(g, f, w(g, value, 0), offset, replacement, id);
+        let written = writeFlat(g, f, w(g, value, 0), total_offset, replacement, id);
         if written != Error.none { return neverVal(), written; }
-        updateFieldCache(g, f, w(g, value, 0), w(g, value, 0), offset, offset, replacement, false);
+        updateFieldCache(g, f, w(g, value, 0), w(g, value, 0), total_offset, total_offset, replacement, false);
         return value, Error.none;
     }
     let memory_block, error = newBlock(g, f, value.ty, id);
@@ -1164,9 +1415,9 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
     let bytes, error = blockBytes(g, f, value.ty, id);
     if error != Error.none { return neverVal(), error; }
     memoryCopy(g, memory_block, 0, w(g, value, 0), bytes);
-    let written = writeFlat(g, f, memory_block, offset, replacement, id);
+    let written = writeFlat(g, f, memory_block, total_offset, replacement, id);
     if written != Error.none { return neverVal(), written; }
-    updateFieldCache(g, f, w(g, value, 0), memory_block, offset, offset, replacement, true);
+    updateFieldCache(g, f, w(g, value, 0), memory_block, total_offset, total_offset, replacement, true);
     return valOf1(g, value.ty, memory_block), Error.none;
 }
 // A boxed sum with field `name`, which its constructors share, replaced. The
@@ -1585,6 +1836,71 @@ recursive fn product(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 }
 
 // `values` follows the canonical field order for records.
+recursive fn recordWritableUnboxedFields(g: Generator&, f: Fn&, ptr: u32, base_off: u32, val: Val, depth: i64 = 0) {
+    if depth > 4 || val.len == 0 || val.ty <= wasmty::never { return; }
+    let tag = tagOf(g, val.ty);
+    if isMutableOwnerTag(tag) {
+        if knownMutable(g, f, val) { recordWritableField(g, f, ptr, base_off, val.ty); }
+        return;
+    }
+    if tag != wasmty::Tag.record && tag != wasmty::Tag.tuple && tag != wasmty::Tag.nominal { return; }
+    let boxed, berr = g.types.boxed(val.ty);
+    if berr != Error.none { return; }
+    if boxed {
+        if val.len == 1 && boxHasWritableFacts(f, w(g, val, 0)) {
+            let _ = transferBoxedWritableFacts(f, w(g, val, 0), ptr, val.ty, base_off);
+        }
+        return;
+    }
+    if tag == wasmty::Tag.nominal {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(val.ty);
+        if pk_err != Error.none || is_pk { return; }
+        let cases, cerr = g.types.variants(val.ty);
+        if cerr != Error.none || cases.len != 1 { return; }
+        let outlined, oerr = g.types.variantOutlined(val.ty, 0);
+        if oerr != Error.none || outlined { return; }
+        let payload = g.types.variant_payloads[cases.payloads];
+        let lay, lerr = g.types.layout(payload);
+        if lerr != Error.none || lay.len != (val.len as i64) { return; }
+        recordWritableUnboxedFields(g, f, ptr, base_off, Val { payload, val.start, val.len }, depth + 1);
+        return;
+    }
+    if tag == wasmty::Tag.record {
+        let rn = g.types.node(val.ty);
+        var woff: u32 = 0;
+        for i in 0..(rn.b as i64) {
+            let fty = g.types.recordField(val.ty, i).ty;
+            let flay, ferr = g.types.layout(fty);
+            if ferr != Error.none { return; }
+            let flen = flay.len as u32;
+            if woff + flen > val.len { return; }
+            if flen != 0 {
+                let foff, oerr = g.types.recordFieldByteOffset(val.ty, i);
+                if oerr == Error.none {
+                    recordWritableUnboxedFields(g, f, ptr, base_off + foff, Val { fty, val.start + woff, flen }, depth + 1);
+                }
+            }
+            woff += flen;
+        }
+        return;
+    }
+    let tn = g.types.node(val.ty);
+    var woff: u32 = 0;
+    for i in 0..(tn.b as i64) {
+        let ety = g.types.words[tn.a + i];
+        let elay, eerr = g.types.layout(ety);
+        if eerr != Error.none { return; }
+        let elen = elay.len as u32;
+        if woff + elen > val.len { return; }
+        if elen != 0 {
+            let eoff, oerr = g.types.tupleItemByteOffset(val.ty, i);
+            if oerr == Error.none {
+                recordWritableUnboxedFields(g, f, ptr, base_off + eoff, Val { ety, val.start + woff, elen }, depth + 1);
+            }
+        }
+        woff += elen;
+    }
+}
 fn packProduct(g: Generator&, f: Fn&, id: u32, ty: Ty, values: Vals) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let shape = g.types.node(ty);
@@ -1608,7 +1924,7 @@ fn packProduct(g: Generator&, f: Fn&, id: u32, ty: Ty, values: Vals) -> Val, Err
                     if error != Error.none { s.scratch.resize(mark); return neverVal(), error; }
                     let written = writeFlat(g, f, memory_block, offset, value, id);
                     if written != Error.none { s.scratch.resize(mark); return neverVal(), written; }
-                    if knownMutable(g, f, value) { recordWritableField(g, f, memory_block, offset, value.ty); }
+                    recordWritableUnboxedFields(g, f, memory_block, offset, value, 0);
                 } else {
                     for at in 0..(value.len as i64) { s.scratch.push(g.s.words[value.start + at]); }
                 }
@@ -1623,7 +1939,7 @@ fn packProduct(g: Generator&, f: Fn&, id: u32, ty: Ty, values: Vals) -> Val, Err
                     if error != Error.none { s.scratch.resize(mark); return neverVal(), error; }
                     let written = writeFlat(g, f, memory_block, offset, value, id);
                     if written != Error.none { s.scratch.resize(mark); return neverVal(), written; }
-                    if knownMutable(g, f, value) { recordWritableField(g, f, memory_block, offset, value.ty); }
+                    recordWritableUnboxedFields(g, f, memory_block, offset, value, 0);
                 } else {
                     for at in 0..(value.len as i64) { s.scratch.push(g.s.words[value.start + at]); }
                 }
@@ -4214,6 +4530,131 @@ fn handlerStateRoot(g: const Generator&, f: const Fn&, m: const Module&, id: u32
     let _, is_cell = withCellType(g, f, binding);
     return if is_cell { root } else { 0 };
 }
+// Resolve a multi-step physical projection chain through inline records, tuples,
+// and single-constructor non-outlined nominals starting at boxed `base_ty`.
+fn resolveInlineProjectionChain(
+    g: Generator&,
+    m: const Module&,
+    base_ty: Ty,
+    proj_nodes: const u32[8]&,
+    proj_len: i64,
+) -> u32, Ty, bool {
+    var cur_ty = base_ty;
+    var total_offset: u32 = 0;
+    var step = proj_len;
+    while step > 0 {
+        step -= 1;
+        let pid = proj_nodes[step];
+        if step < proj_len - 1 {
+            let is_rec, rec_err = g.types.isRecursive(cur_ty);
+            if rec_err != Error.none || is_rec { return 0, wasmty::never, false; }
+        }
+        let pn = m.node(pid);
+        let projection = m.projection(pn.b);
+        let variants = m.projectionVariants(pn.b);
+        if variants.len > 1 { return 0, wasmty::never, false; }
+        if variants.len == 1 && projection.nominal.decl == 0 && tagOf(g, cur_ty) == wasmty::Tag.tuple {
+            let tidx = variants[0].field as i64;
+            if tidx >= g.types.tupleItems(cur_ty).len { return 0, wasmty::never, false; }
+            let toff, toerr = g.types.tupleItemByteOffset(cur_ty, tidx);
+            if toerr != Error.none { return 0, wasmty::never, false; }
+            total_offset += toff;
+            cur_ty = g.types.tupleItems(cur_ty)[tidx];
+            continue;
+        }
+        var record_ty = cur_ty;
+        if tagOf(g, cur_ty) == wasmty::Tag.nominal {
+            let is_pk, _, pk_err = g.types.packedBitfieldCarrier(cur_ty);
+            if pk_err != Error.none || is_pk { return 0, wasmty::never, false; }
+            let cases, cerr = g.types.variants(cur_ty);
+            if cerr != Error.none || cases.len != 1 { return 0, wasmty::never, false; }
+            let outlined, oerr = g.types.variantOutlined(cur_ty, 0);
+            if oerr != Error.none || outlined { return 0, wasmty::never, false; }
+            record_ty = g.types.variant_payloads[cases.payloads];
+        }
+        if tagOf(g, record_ty) != wasmty::Tag.record { return 0, wasmty::never, false; }
+        let field_name, has_name = projectionFieldName(g, m, pn.b);
+        if !has_name { return 0, wasmty::never, false; }
+        let pos = g.types.findField(record_ty, field_name);
+        if pos < 0 { return 0, wasmty::never, false; }
+        let foff, foerr = g.types.recordFieldByteOffset(record_ty, pos);
+        if foerr != Error.none { return 0, wasmty::never, false; }
+        total_offset += foff;
+        cur_ty = g.types.recordField(record_ty, pos).ty;
+    }
+    return total_offset, cur_ty, true;
+}
+fn isProjectedLoopRow(g: const Generator&, f: const Fn&, binding: u32) -> bool {
+    if binding == 0 { return false; }
+    var d = g.s.projected_rows.len;
+    while d > 0 {
+        d -= 1;
+        let row = g.s.projected_rows[d];
+        if row.serial == f.serial && row.binding == binding { return true; }
+    }
+    return false;
+}
+// Direct leaf projection from a boxed record/nominal through inline sub-records
+// (`access.cannon_smoke.shoves`) without loading unused sibling fields into locals
+// and hitting `checked_field_vals` directly at `(box_ptr, total_offset)`.
+fn tryProjectNestedBoxedField(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
+    let m .= g.units[f.unit - 1];
+    var proj_nodes: u32[8] = [0; 8];
+    var proj_len: i64 = 0;
+    var cursor = id;
+    while m.node(cursor).tag == core::Tag.project && proj_len < 8 {
+        if isProjectedLoopRow(g, f, localRef(m, m.node(cursor).a)) { break; }
+        proj_nodes[proj_len] = cursor;
+        proj_len += 1;
+        cursor = m.node(cursor).a;
+    }
+    if proj_len < 2 { return neverVal(), false, Error.none; }
+    if handlerStateRoot(g, f, m, m.node(id).a) != 0 { return neverVal(), false, Error.none; }
+    let root_ty, rterr = g.types.lower(m, m.typeOf(cursor), f.env);
+    if rterr != Error.none { g.dropFailure(); return neverVal(), false, Error.none; }
+    let root_boxed, rberr = g.types.boxed(root_ty);
+    if rberr != Error.none || !root_boxed { return neverVal(), false, Error.none; }
+    var total_offset, leaf_ty, ok = resolveInlineProjectionChain(g, m, root_ty, proj_nodes, proj_len);
+    if !ok { return neverVal(), false, Error.none; }
+    let root_val, rerr = expr(g, f, cursor);
+    if rerr != Error.none { return root_val, true, rerr; }
+    var use_direct = root_val.len == 1;
+    if use_direct && root_val.ty != root_ty {
+        let rvb, rvberr = g.types.boxed(root_val.ty);
+        if rvberr == Error.none && rvb {
+            let noff, nleaf, nok = resolveInlineProjectionChain(g, m, root_val.ty, proj_nodes, proj_len);
+            if nok { total_offset = noff; leaf_ty = nleaf; } else { use_direct = false; }
+        } else {
+            use_direct = false;
+        }
+    }
+    if !use_direct {
+        var cur = root_val;
+        var step = proj_len;
+        while step > 0 {
+            step -= 1;
+            let fval, _, is_method, perr = projectFieldOrMethod(g, f, proj_nodes[step], cur);
+            if perr != Error.none { return neverVal(), true, perr; }
+            if is_method { return neverVal(), true, g.fail(m, proj_nodes[step], "nested projection fell back to a method"); }
+            cur = fval;
+        }
+        return cur, true, Error.none;
+    }
+    let field_val, ferr = cachedFlatField(g, f, w(g, root_val, 0), total_offset, leaf_ty, id);
+    if ferr != Error.none { return neverVal(), true, ferr; }
+    recordOwnedField(g, f, m, id, field_val);
+    if g.types.isDomain(field_val.ty) {
+        recordDomainMask(g, f, field_val);
+    }
+    let root_b = localRef(m, cursor);
+    if root_b != 0 && isUniqueBoxed(g, f, root_b) {
+        let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
+        if cberr == Error.none && !is_cb {
+            intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, cursor, 1);
+        }
+    }
+    return field_val, true, Error.none;
+}
 recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false) -> Val, Error {
     let flat_sum_here = f.pending_flat_sum_node == id;
     f.pending_flat_sum_node = 0;
@@ -4228,6 +4669,9 @@ recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false)
     let direct_val, did_direct, direct_err = tryProjectBoxedArrayElement(g, f, id);
     if direct_err != Error.none { return direct_val, direct_err; }
     if did_direct { return direct_val, Error.none; }
+    let nested_val, did_nested, nested_err = tryProjectNestedBoxedField(g, f, id);
+    if nested_err != Error.none { return nested_val, nested_err; }
+    if did_nested { return nested_val, Error.none; }
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     if m.node(n.a).tag == core::Tag.reference {

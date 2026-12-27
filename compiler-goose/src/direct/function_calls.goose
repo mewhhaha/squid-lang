@@ -176,6 +176,40 @@ fn keptPart(m: const Module&, mark: u32, part: u32) -> bool {
 }
 // Refuses a function whose result holds one array of its own twice at these
 // types: `func twice (own x: a): (a, a) => (x, x)`.
+fn bodyHasAnyLentEdge(tm: const Module&, mark: u32) -> bool {
+    if mark == core::not_borrowed { return false; }
+    if mark < core::conditional_borrow { return true; }
+    let words = tm.borrowedIf(mark);
+    var at: i64 = 0;
+    while at < words.len {
+        let edge_count = words[at + 1] as i64;
+        let edges = words[at + 2..at + 2 + edge_count * 4];
+        at += 2 + edges.len;
+        for ei in 0..edge_count {
+            let base = ei * 4;
+            if edges[base + 1] == 1 && !(edges[base + 2] == 0 && edges[base + 3] != 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+fn bodyLendsBorrowed(g: Generator&, f: Fn&, tm: const Module&, body: const core::Body&, signature: Ty = wasmty::never) -> bool {
+    if body.lent_result == core::not_borrowed { return false; }
+    if !bodyHasAnyLentEdge(tm, body.lent_result) { return false; }
+    if signature <= wasmty::never { return true; }
+    var env = Env {};
+    g.types.match_(tm, tm.binding(body.binding).ty, signature, env);
+    if g.solveObligationsPublic(tm, body.scheme.obligations, env) != Error.none {
+        g.dropFailure();
+        return true;
+    }
+    let outer = f.env;
+    f.env = env;
+    let part = lentPart(g, f, tm, body.lent_result);
+    f.env = outer;
+    return part != 0;
+}
 fn givesTwice(g: Generator&, f: Fn&, m: const Module&, body: const core::Body&, signature: Ty) -> Error {
     var env = Env {};
     g.types.match_(m, m.binding(body.binding).ty, signature, env);
@@ -4749,7 +4783,7 @@ recursive fn freshResultWordsEnv(g: Generator&, m: const Module&, params: const 
             if !g.hasUnit(target.unit) || target.binding == 0 { return 0; }
             let tm .= g.units[target.unit - 1];
             let body .= tm.body(target.binding);
-            if !body || !body.is_function || body.runtime || body.exported || body.lent_result != core::not_borrowed { return 0; }
+            if !body || !body.is_function || body.runtime || body.exported || bodyHasAnyLentEdge(tm, body.lent_result) { return 0; }
             let cparams = tm.bodyParameters(body);
             if cparams.len != ci.arguments.len || !coreCallTypeIsPure(tm, body.scheme.root, cparams.len) { return 0; }
             var cb: u32[64] = [0; 64];
@@ -5088,7 +5122,7 @@ recursive fn boxedParamFlowIn(
             if !g.hasUnit(target.unit) || target.binding == 0 { return owner_unknown; }
             let tm .= g.units[target.unit - 1];
             let body .= tm.body(target.binding);
-            if !body || !body.is_function || body.runtime || body.exported || body.lent_result != core::not_borrowed { return owner_unknown; }
+            if !body || !body.is_function || body.runtime || body.exported || bodyHasAnyLentEdge(tm, body.lent_result) { return owner_unknown; }
             let cparams = tm.bodyParameters(body);
             if cparams.len != ci.arguments.len || !coreCallTypeIsPure(tm, body.scheme.root, cparams.len) { return owner_unknown; }
             let cown = tm.binding(target.binding).capability_parameters.own;
@@ -5157,7 +5191,7 @@ recursive fn boxedTupleReturnIn(
             if !g.hasUnit(target.unit) || target.binding == 0 { return false; }
             let tm .= g.units[target.unit - 1];
             let body .= tm.body(target.binding);
-            if !body || !body.is_function || body.runtime || body.exported || body.lent_result != core::not_borrowed { return false; }
+            if !body || !body.is_function || body.runtime || body.exported || bodyHasAnyLentEdge(tm, body.lent_result) { return false; }
             let cparams = tm.bodyParameters(body);
             if cparams.len != ci.arguments.len || !coreCallTypeIsPure(tm, body.scheme.root, cparams.len) { return false; }
             let cown = tm.binding(target.binding).capability_parameters.own;
@@ -5189,13 +5223,13 @@ recursive fn boxedTupleReturnIn(
     }
 }
 
-fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, result: Val, direct: Vals = Vals {}, selected: u32 = 0xffffffff) {
+fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, result: Val, direct: Vals = Vals {}, selected: u32 = 0xffffffff, callee: Ty = wasmty::never) {
     if !g.hasUnit(target.unit) || target.binding == 0 || f.exported || f.evidence_context != 0 { return; }
     let holds, herr = g.holdsMemory(result.ty);
     if herr != Error.none || !holds { return; }
     let tm .= g.units[target.unit - 1];
     let body .= tm.body(target.binding);
-    if !body || !body.is_function || body.runtime || body.exported || body.lent_result != core::not_borrowed { return; }
+    if !body || !body.is_function || body.runtime || body.exported || bodyLendsBorrowed(g, f, tm, body, callee) { return; }
     let params = tm.bodyParameters(body);
     if params.len != arity || !coreCallTypeIsPure(tm, body.scheme.root, arity) { return; }
     // Preserve boxed `own` record writability across direct returns (`access := helper access ...`)
@@ -5346,10 +5380,10 @@ fn applyReturnedPayload(g: Generator&, f: Fn&, input: u32, pat: u32, payload: Va
     let target = g.resolve(m, ci.target);
     applyAggregateReturn(g, f, target, ci.arguments.len, payload, Vals {}, m.constructor(m.pattern(pat).a).tag);
 }
-fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, result: Val) {
+fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, result: Val, callee: Ty = wasmty::never) {
     let tag = tagOf(g, result.ty);
     if tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal {
-        applyAggregateReturn(g, f, target, direct.len as i64, result, direct);
+        applyAggregateReturn(g, f, target, direct.len as i64, result, direct, 0xffffffff, callee);
         return;
     }
     if result.len != 2 || tag != wasmty::Tag.array || g.types.arrayFrozen(result.ty) ||
@@ -6066,7 +6100,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     } else if !coreCallTypeIsPure(tm, body.scheme.root, param_count) {
                         invalidateGuestEffects(g, f);
                     } else if leaf_exit == 0 && evidence_context == 0 {
-                        applyOwnerReturn(g, f, target, direct, value);
+                        applyOwnerReturn(g, f, target, direct, value, callee);
                     }
                     if spec.checked_return {
                         // applyOwnerReturn grants writability only for fresh
@@ -6124,7 +6158,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     if error != Error.none { return neverVal(), error; }
                     value = returned;
                 }
-                if pure_call && evidence_context == 0 { applyOwnerReturn(g, f, target, direct, value); }
+                if pure_call && evidence_context == 0 { applyOwnerReturn(g, f, target, direct, value, callee); }
             }
         }
         if param_count < (arguments.len as i64) {

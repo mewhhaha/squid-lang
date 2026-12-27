@@ -4623,3 +4623,228 @@ io run_update (n: U32): #[U32] =>
         body = loop_body(wat, "update_after_prepare")
         self.assertNotIn("i32.const -2147483648", body, body)
         self.assertEqual(cli("run", module, "run_update", "2"), "#[13, 12, 13]")
+
+    def test_wave16_readonly_boxed_local_and_inline_subrecord_hoisting(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w16_ro_box_inline", f"""type SmallSub is data = $SmallSub {{ xs: #[U32], ys: #[U32], bias: U32 }}
+type Big is data = $Big {{ sub: SmallSub, {pad} }}
+
+func read_sub (s: SmallSub) -> (i: U32): U32 =>
+  let a = if i < s.xs.length then s.xs[i] else 0u32
+  let b = if i < s.ys.length then s.ys[i] else 0u32
+  return a + b + s.bias
+
+@[noinline]
+func collect_from_ro_box (own big: Big) -> (n: U32): (Big, #[U32]) =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    let direct = if i < big.sub.xs.length then big.sub.xs[i] else 0u32
+    let combined = read_sub big.sub i
+    out := @storage.push self (direct + combined)
+  return (big, out)
+
+@[noinline]
+func mutating_branch_replaces_sub (own big: Big) -> (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    let cur = if 0u32 < big.sub.xs.length then big.sub.xs[0] else 0u32
+    out := @storage.push self cur
+    if i == 1u32:
+      big.sub.xs := #[99u32]
+  return out
+
+io run_ro (n: U32): #[U32] =>
+  let b = $Big {{
+    sub: $SmallSub {{ xs: #[1u32, 2u32, 3u32], ys: #[10u32, 20u32, 30u32], bias: 5u32 }},
+    {pad_init},
+  }}
+  let (_, out) = collect_from_ro_box b n
+  return out
+
+io run_replace (n: U32): #[U32] =>
+  let b = $Big {{
+    sub: $SmallSub {{ xs: #[7u32], ys: #[0u32], bias: 0u32 }},
+    {pad_init},
+  }}
+  return mutating_branch_replaces_sub b n
+""")
+        body = loop_body(wat, "collect_from_ro_box")
+        _, after = body.split("loop ", 1)
+        self.assertEqual(generation_checks(after), 0, body)
+        self.assertEqual(cli("run", module, "run_ro", "3"), "#[17, 29, 41]")
+        self.assertEqual(cli("run", module, "run_replace", "3"), "#[7, 7, 99]")
+
+    def test_wave16_boxed_carry_subrecord_and_tuple_pack_writability(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w16_carry_pack_mut", f"""type Pool is data = $Pool {{ meta: #[U32], vals: #[U32] }}
+type Sub is data = $Sub {{ counts: #[U32], rows: #[U32] }}
+type World is data = $World {{ entities: Pool, pool: Pool, sub: Sub, {pad} }}
+
+func put_pool (alive: Pool) -> (p: own Pool) -> (idx: U32) -> (v: U32): Pool =>
+  if idx < alive.vals.length and alive.vals[idx] != 0u32:
+    if idx < p.vals.length:
+      p.vals[idx] := v
+    else:
+      p.vals := @storage.push self v
+  return p
+
+func wrap_world (own acc) -> (bias: U32) =>
+  return (bias + 1u32, acc)
+
+@[noinline]
+func step_world (own acc) -> (items: #[U32]) =>
+  (let tag, acc) := wrap_world self 4u32
+  for x in items:
+    acc.pool := put_pool acc.entities self x (x + tag)
+  for i in 0..items.length:
+    if i < acc.sub.rows.length:
+      acc.sub.rows[i] := items[i] + tag
+    else:
+      acc.sub.rows := @storage.push self (items[i] + tag)
+    if 0u32 < acc.sub.counts.length:
+      acc.sub.counts[0] := i + 1u32
+  return acc
+
+io run_step (k: U32): #[U32] =>
+  let w = $World {{
+    entities: $Pool {{ meta: #[1u32], vals: #[1u32, 1u32, 1u32] }},
+    pool: $Pool {{ meta: #[0u32], vals: #[0u32, 0u32, 0u32] }},
+    sub: $Sub {{ counts: #[0u32], rows: #[0u32] }},
+    {pad_init},
+  }}
+  w := step_world self #[0u32, 1u32, k]
+  return #[w.pool.vals[0], w.pool.vals[1], w.pool.vals[2], w.sub.rows[0], w.sub.rows[1], w.sub.rows[2], w.sub.counts[0]]
+""")
+        body = loop_body(wat, "step_world")
+        # No mutability bit checks (`i32.const -2147483648` followed by `i32.and`).
+        lines = [line.strip() for line in body.splitlines()]
+        mut_guards = sum(
+            1 for i in range(len(lines) - 1)
+            if lines[i] == "i32.const -2147483648" and lines[i + 1] == "i32.and"
+        )
+        self.assertEqual(mut_guards, 0, body)
+        # Second loop (mutating `acc.sub.rows` and `acc.sub.counts`) has 0 in-loop gen checks.
+        second_loop = body.split("loop ")[-1]
+        self.assertEqual(generation_checks(second_loop), 0, body)
+        self.assertEqual(cli("run", module, "run_step", "2"), "#[5, 6, 7, 5, 6, 7, 3]")
+
+    def test_wave16_nested_projection_on_soa_loop_row(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, _ = self.wave7("w16_soa_nested_proj", f"""type Span is data = $Span {{ start: U32, count: U32 }}
+type Row is data = $Row {{ span: Span, {pad} }}
+
+@[noinline]
+func sum_spans (rows: #[Row]): U32 =>
+  let total: U32 = 0u32
+  for row in rows:
+    total := self + row.span.start + row.span.count
+  return total
+
+io run_spans (k: U32): U32 =>
+  let rows = #[
+    $Row {{ span: $Span {{ start: 1u32, count: 2u32 }}, {pad_init} }},
+    $Row {{ span: $Span {{ start: k, count: 4u32 }}, {pad_init} }},
+  ]
+  return sum_spans rows
+""")
+        self.assertEqual(cli("run", module, "run_spans", "10"), "17")
+
+    def test_wave16_open_record_deferred_lent_result_and_borrowed_arg_guard(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w16_deferred_lent", f"""const pool: #[U32] = #[1u32, 2u32]
+type CannonAccess is data = $CannonAccess {{ count: #[1; U32], shots: #[U32] }}
+type Buildings is data = $Buildings {{ sites: #[U32] }}
+type World is data = $World {{ cannons: CannonAccess, buildings: Buildings, xs: #[U32], {pad} }}
+
+@[noinline]
+func put_site (b: own Buildings) -> (i: U32) -> (v: U32): Buildings =>
+  if i < b.sites.length:
+    b.sites[i] := v
+  return b
+
+@[noinline]
+func put_site_into (own access) -> (i: U32) -> (v: U32) =>
+  access.buildings := put_site self i v
+  return access
+
+@[noinline]
+func prepare_access (own access) -> (flag: Bool) =>
+  if flag:
+    access.buildings := put_site self 0u32 1u32
+  else:
+    access.buildings := put_site self 0u32 2u32
+  return access
+
+func prepare_pair (own access) -> (flag: Bool) =>
+  access := prepare_access access flag
+  let b: Buildings = access.buildings
+  let k = if 0u32 < b.sites.length then b.sites[0] else 0u32
+  return (k, access)
+
+@[noinline]
+func move_and_launch (own access) -> (sites: U32) -> (count: U32) =>
+  (let k, access) := prepare_pair access true
+  for i in 0..sites:
+    if i < 10u32:
+      for u in 0..count:
+        let slot = access.cannons.count[0]
+        if slot < access.cannons.shots.length:
+          access.cannons.shots[slot] := u + i + k
+        else:
+          access.cannons.shots := @storage.push self (u + i + k)
+        access.cannons.count[0] := slot + 1u32
+      access := put_site_into access i 5u32
+  return access
+
+@[noinline]
+func smuggle_borrowed (own w) -> (v: a) =>
+  w.xs := v
+  return w
+
+@[noinline]
+func write_after_smuggle (own w: World) -> (x: U32): U32 =>
+  w := smuggle_borrowed self pool
+  if 0u32 < w.xs.length:
+    w.xs[0] := x
+  return if 0u32 < w.xs.length then w.xs[0] else 0u32
+
+io run_ok (n: U32): #[U32] =>
+  let w = $World {{
+    cannons: $CannonAccess {{ count: #[0u32], shots: #[0u32, 0u32] }},
+    buildings: $Buildings {{ sites: #[1u32, 2u32] }},
+    xs: #[0u32],
+    {pad_init},
+  }}
+  w := move_and_launch self n 2u32
+  return #[w.cannons.count[0], w.cannons.shots[0], w.cannons.shots[1], w.buildings.sites[0]]
+
+io run_trap (x: U32): U32 =>
+  let w = $World {{
+    cannons: $CannonAccess {{ count: #[0u32], shots: #[0u32] }},
+    buildings: $Buildings {{ sites: #[0u32] }},
+    xs: #[0u32],
+    {pad_init},
+  }}
+  return write_after_smuggle w x
+""")
+        ok_body = loop_body(wat, "move_and_launch")
+        ok_lines = [line.strip() for line in ok_body.splitlines()]
+        ok_muts = sum(
+            1 for i in range(len(ok_lines) - 1)
+            if ok_lines[i] == "i32.const -2147483648" and ok_lines[i + 1] == "i32.and"
+        )
+        self.assertEqual(ok_muts, 0, ok_body)
+        trap_body = named_body(wat, "write_after_smuggle")
+        trap_lines = [line.strip() for line in trap_body.splitlines()]
+        trap_muts = sum(
+            1 for i in range(len(trap_lines) - 1)
+            if trap_lines[i] == "i32.const -2147483648" and trap_lines[i + 1] == "i32.and"
+        )
+        self.assertGreaterEqual(trap_muts, 1, trap_body)
+        self.assertEqual(cli("run", module, "run_ok", "1"), "#[2, 1, 2, 5]")
+        trapped = subprocess.run([CLI, "run", module, "run_trap", "9"], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(trapped.returncode, 0)
