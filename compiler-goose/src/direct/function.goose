@@ -2150,6 +2150,15 @@ fn hasWholeBoxWritable(f: const Fn&, ptr: u32) -> bool {
     }
     return false;
 }
+fn boxHasWritableFacts(f: const Fn&, ptr: u32) -> bool {
+    var i = f.checked_field_vals_len;
+    while i > 0 {
+        i -= 1;
+        let entry = f.checked_field_vals[i];
+        if entry.ptr == ptr && entry.val.len == 0 && entry.offset != immutable_box_offset { return true; }
+    }
+    return false;
+}
 fn isImmutableBoxPtr(f: const Fn&, ptr: u32) -> bool {
     var i = f.checked_field_vals_len;
     while i > 0 {
@@ -2469,12 +2478,15 @@ fn dropCachedFieldVals(f: Fn&, keep_writable: bool) {
     }
     f.checked_field_vals_len = out;
 }
-fn dropBoxFieldVals(f: Fn&, ptr: u32) {
+fn dropBoxFieldVals(f: Fn&, ptr: u32, keep_writable: bool = false) {
     if f.checked_field_vals_len == 0 { return; }
     var out: i64 = 0;
     for i in 0..f.checked_field_vals_len {
         let entry = f.checked_field_vals[i];
-        if entry.ptr != ptr {
+        let keep = entry.ptr != ptr ||
+            (keep_writable && (entry.offset == whole_box_writable_offset ||
+                (entry.offset != immutable_box_offset && entry.val.len == 0)));
+        if keep {
             f.checked_field_vals[out] = entry;
             out += 1;
         }

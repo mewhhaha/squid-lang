@@ -4442,3 +4442,211 @@ io run_big (n: U32): #[U32] =>
             self.assertNotIn("i32.const 786432", body, body)
         self.assertEqual(cli("run", module, "run_small", "7"), "#[1, 7]")
         self.assertEqual(cli("run", module, "run_big", "9"), "#[2, 9]")
+
+    def test_wave15_spark_and_to_array_mutable(self):
+        module, wat = self.wave7("w15_spark_mut", """type Bowl is data = $Bowl { x: U32, diner: U32 }
+
+@[noinline]
+func mutate_comprehension (xs: #[U32]): #[U32] =>
+  let out = #[x + 1u32 | x <- xs]
+  for i in 0..out.length:
+    out[i] := out[i] * 2u32
+  return out
+
+@[noinline]
+func mutate_to_array (src: #[Bowl]) -> (limit: U32): #[Bowl] =>
+  let n = if limit < src.length then limit else src.length
+  let bowls = (&src[..n]).to_array
+  for step in 0u32..2u32:
+    for i in 0..bowls.length:
+      if bowls[i].diner == 0u32:
+        bowls[i].diner := i + step + 1u32
+  return bowls
+
+io run_comp (n: U32): #[U32] =>
+  return mutate_comprehension #[n, n + 1u32, n + 2u32]
+
+io run_bowls (n: U32): U32 =>
+  let bs = mutate_to_array #[$Bowl { x: 10u32, diner: 0u32 }, $Bowl { x: 20u32, diner: 5u32 }, $Bowl { x: 30u32, diner: 0u32 }] n
+  let total: U32 = 0u32
+  for i in 0..bs.length:
+    total := self + bs[i].diner
+  return total
+""")
+        for name in ("mutate_comprehension", "mutate_to_array"):
+            body = loop_body(wat, name)
+            self.assertNotIn("i32.const -2147483648", body, body)
+        self.assertEqual(cli("run", module, "run_comp", "3"), "#[8, 10, 12]")
+        self.assertEqual(cli("run", module, "run_bowls", "3"), "9")
+
+    def test_wave15_open_record_writable_typevar_and_nested_subrecord(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w15_open_nested_mut", f"""type Sub is data = $Sub {{ rows: #[U32], {pad} }}
+type Big is data = $Big {{ seen: #[U32], sub: Sub, {pad} }}
+
+@[noinline]
+func decode_open (own acc) -> (n: U32) =>
+  for i in 0..n:
+    if i < acc.seen.length:
+      acc.seen[i] := i + 10u32
+    if i < acc.sub.rows.length:
+      acc.sub.rows[i] := i + 20u32
+  return acc
+
+io run_decode (n: U32): #[U32] =>
+  let b = $Big {{
+    seen: #[0u32, 0u32, 0u32],
+    sub: $Sub {{ rows: #[0u32, 0u32, 0u32], {pad_init} }},
+    {pad_init},
+  }}
+  b := decode_open self n
+  return #[b.seen[0], b.seen[1], b.sub.rows[0], b.sub.rows[1]]
+""")
+        body = loop_body(wat, "decode_open")
+        self.assertNotIn("i32.const -2147483648", body, body)
+        _, after = body.split("loop ", 1)
+        self.assertEqual(generation_checks(after), 0, body)
+        self.assertEqual(cli("run", module, "run_decode", "2"), "#[10, 11, 20, 21]")
+
+    def test_wave15_known_lambda_and_specialized_closure_hoisting(self):
+        module, wat = self.wave7("w15_closure_hoist", """type Grid is data = $Grid { heads: &[U32], points: &[U32] }
+
+@[noinline]
+func scan_grid (grid: Grid) -> (n: U32): U32 =>
+  let visit = func (k: U32) -> (acc: U32): U32 =>
+    let h = if k < grid.heads.length then grid.heads[k] else 0u32
+    let p = if h < grid.points.length then grid.points[h] else 0u32
+    return acc + p
+  let total: U32 = 0u32
+  for i in 0..n:
+    total := visit i self
+  return total
+
+@[noinline]
+func count_ordered (less: U32 -> U32 -> Bool) -> (ids: #[U32]): U32 =>
+  let hits: U32 = 0u32
+  for i in 1..ids.length:
+    if less ids[i - 1] ids[i]:
+      hits := self + 1u32
+  return hits
+
+io run_grid (n: U32): U32 =>
+  let hs = #[2u32, 0u32, 1u32]
+  let ps = #[10u32, 20u32, 30u32]
+  return scan_grid ($Grid { heads: &hs[..], points: &ps[..] }) n
+
+io run_order (n: U32): U32 =>
+  let keys = #[10u32, 20u32, 15u32, 30u32]
+  let tie = #[1u32, 2u32, 3u32, 4u32]
+  let ids = #[0u32, 1u32, 2u32, 3u32]
+  let less = func (a: U32) -> (b: U32): Bool =>
+    let ka = if a < keys.length then keys[a] else 0u32
+    let kb = if b < keys.length then keys[b] else 0u32
+    if ka != kb:
+      return ka < kb
+    let ta = if a < tie.length then tie[a] else 0u32
+    let tb = if b < tie.length then tie[b] else 0u32
+    return ta < tb
+  return count_ordered less ids + n
+""")
+        grid_body = loop_body(wat, "scan_grid")
+        _, grid_after = grid_body.split("loop ", 1)
+        self.assertEqual(generation_checks(grid_after), 0, grid_body)
+        self.assertNotIn("i32.gt_u", grid_after, grid_body)
+        order_body = loop_body(wat, "count_ordered")
+        _, order_after = order_body.split("loop ", 1)
+        self.assertEqual(generation_checks(order_after), 0, order_body)
+        self.assertEqual(cli("run", module, "run_grid", "3"), "60")
+        self.assertEqual(cli("run", module, "run_order", "0"), "2")
+
+    def test_wave15_boxed_carry_nested_subrecord_and_exiting_helper(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w15_box_nested_carry", f"""type Sub is data = $Sub {{ rows: #[U32], {pad} }}
+type World is data = $World {{ state: #[U32], extra: #[U32], sub: Sub, {pad} }}
+type Event is data = $Bump U32 | $Flush U32 | $Noop
+
+@[noinline]
+func finish_event (own w: World) -> (target: U32): World =>
+  w.extra := #[target]
+  for i in 0..w.sub.rows.length:
+    if w.sub.rows[i] == target:
+      w.sub.rows[i] := target + 100u32
+      break
+  return w
+
+@[noinline]
+func process_events (own w: World) -> (events: #[Event]): World =>
+  for ev in events:
+    case ev of
+      $Bump v => do:
+        if 0u32 < w.state.length:
+          w.state[0] := w.state[0] + v
+        w.sub.rows := @storage.push self v
+      $Flush t => do:
+        if 0u32 < w.state.length:
+          w.state[0] := w.state[0] + 1u32
+        w := finish_event self t
+      $Noop => do:
+        if 0u32 < w.state.length:
+          w.state[0] := w.state[0] + 2u32
+  return w
+
+io run_events (x: U32): #[U32] =>
+  let w = $World {{
+    state: #[0u32],
+    extra: #[],
+    sub: $Sub {{ rows: #[], {pad_init} }},
+    {pad_init},
+  }}
+  w := process_events self #[$Bump x, $Bump (x + 1u32), $Flush x, $Noop]
+  return #[w.state[0], w.sub.rows[0], w.sub.rows[1], w.extra[0]]
+""")
+        body = loop_body(wat, "process_events")
+        before, after = body.split("loop ", 1)
+        # Both `w.state` and nested `w.sub.rows` are hoisted once before the loop.
+        self.assertEqual(generation_checks(before), 2, body)
+        self.assertEqual(generation_checks(after), 0, body)
+        self.assertEqual(cli("run", module, "run_events", "5"), "#[14, 105, 6, 5]")
+
+    def test_wave15_boxed_own_passthrough_direct_and_tuple(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w15_box_passthrough", f"""type Sub is data = $Sub {{ rows: #[U32], {pad} }}
+type Big is data = $Big {{ counts: #[U32], sub: Sub, {pad} }}
+
+@[noinline]
+func step_direct (own acc) -> (delta: U32) =>
+  if 0u32 < acc.counts.length:
+    acc.counts[0] := acc.counts[0] + delta
+  return acc
+
+@[noinline]
+func prepare_pair (own acc) -> (delta: U32) =>
+  acc := step_direct self delta
+  let tag = if 0u32 < acc.counts.length then acc.counts[0] else 0u32
+  return (tag, acc)
+
+@[noinline]
+func update_after_prepare (own acc) -> (n: U32) =>
+  (let tag, acc) := prepare_pair self n
+  for i in 0..n:
+    if i < acc.sub.rows.length:
+      acc.sub.rows[i] := tag + i
+  if 0u32 < acc.counts.length:
+    acc.counts[0] := tag + 1u32
+  return acc
+
+io run_update (n: U32): #[U32] =>
+  let b = $Big {{
+    counts: #[10u32],
+    sub: $Sub {{ rows: #[0u32, 0u32, 0u32], {pad_init} }},
+    {pad_init},
+  }}
+  b := update_after_prepare self n
+  return #[b.counts[0], b.sub.rows[0], b.sub.rows[1]]
+""")
+        body = loop_body(wat, "update_after_prepare")
+        self.assertNotIn("i32.const -2147483648", body, body)
+        self.assertEqual(cli("run", module, "run_update", "2"), "#[13, 12, 13]")

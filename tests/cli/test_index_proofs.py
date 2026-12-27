@@ -3082,3 +3082,40 @@ io run (n: U32): U32 =>
         ]:
             with self.subTest(change=old.strip()):
                 self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave15_lockstep_push_equal_lengths(self):
+        source = """func maybe_row (x: U32): Maybe U32 =>
+  if x % 2u32 == 0u32:
+    return $Just (x + 10u32)
+  return $Nothing
+
+func work (n: U32): U32 =>
+  let xs: #[U32] = #[]
+  let ys: #[U32] = #[]
+  let zs: #[U32] = #[]
+  let extra: #[U32] = #[]
+  for i in 0..n:
+    if i % 3u32 == 0u32:
+      extra := @storage.push self i
+    if i > 0u32:
+      if let $Just v = maybe_row i:
+        xs := @storage.push self i
+        ys := @storage.push self v
+        zs := @storage.push self (v + 1u32)
+  let total: U32 = 0u32
+  for j in 0..xs.length:
+    total := self + xs[j] + ys[j] + zs[j]
+  return total + extra.length
+
+io run (n: U32): U32 => return work n
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "6"), "62")
+        for old, new in [
+            ("let ys: #[U32] = #[]", "let ys: #[U32] = #[1u32]"),
+            ("        ys := @storage.push self v\n", "        if i > 2u32:\n          ys := @storage.push self v\n"),
+            ("        zs := @storage.push self (v + 1u32)\n", "        if i > 2u32:\n          zs := @storage.push self (v + 1u32)\n"),
+            ("        ys := @storage.push self v\n", "        if i == 2u32:\n          continue\n        ys := @storage.push self v\n"),
+        ]:
+            with self.subTest(change=old.strip()):
+                self.compile(source.replace(old, new), rejection="index_proof_required")

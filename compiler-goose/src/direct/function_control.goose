@@ -15109,7 +15109,7 @@ recursive fn scanCarryUniqueOwned(
                 !scanCarryUniqueOwned(g, f, m, loop_id, carry_at, ninfo.end, owned, owned_len, budget, proof, allow_checked_box) { return false; }
             for nc, nc_at in m.loopCarries(id) {
                 if inBindingSet(owned, owned_len, nc.incoming) &&
-                    (allow_checked_box || flowsOnce(g, f, nc.incoming)) &&
+                    (proof == CarryProof.writable || allow_checked_box || flowsOnce(g, f, nc.incoming)) &&
                     (proof == CarryProof.writable || allow_checked_box || nc.backedge == 0 || nc.backedge == nc.iteration || flowsOnce(g, f, nc.backedge)) &&
                     carryBackedgeIsUniqueOwned(g, f, m, id, nc_at, nc.iteration, nc.backedge, budget, proof, allow_checked_box) {
                     addBindingSet(owned, owned_len, nc.outgoing);
@@ -23633,9 +23633,46 @@ fn boxedRecordFieldOffset(g: Generator&, m: const Module&, box_ty: Ty, proj_id: 
     return off, g.types.recordField(rec_ty, pos).ty, true;
 }
 
+fn boxedFieldPathOffset(
+    g: Generator&,
+    m: const Module&,
+    box_ty: Ty,
+    id: u32,
+    aliases: const u32[256]&,
+    alias_len: i64,
+) -> u32, Ty, bool {
+    var projs: u32[6] = [0; 6];
+    var depth: i64 = 0;
+    var cur = id;
+    while cur != 0 && m.node(cur).tag == core::Tag.project {
+        if depth >= 6 { return 0, wasmty::never, false; }
+        projs[depth] = m.node(cur).b;
+        depth += 1;
+        cur = m.node(cur).a;
+    }
+    if depth == 0 { return 0, wasmty::never, false; }
+    let rb = localRef(m, cur);
+    if rb == 0 || !inAlias256(aliases, alias_len, rb) { return 0, wasmty::never, false; }
+    var cur_ty = box_ty;
+    var total_off: u32 = 0;
+    var i = depth;
+    while i > 0 {
+        i -= 1;
+        let step_off, step_ty, ok = boxedRecordFieldOffset(g, m, cur_ty, projs[i]);
+        if !ok { return 0, wasmty::never, false; }
+        if i > 0 {
+            let is_b, berr = g.types.boxed(step_ty);
+            if berr != Error.none || !is_b { return 0, wasmty::never, false; }
+        }
+        total_off += step_off;
+        cur_ty = step_ty;
+    }
+    return total_off, cur_ty, true;
+}
+
 fn recordBoxCarryField(
-    offs: u32[16]&,
-    tys: Ty[16]&,
+    offs: u32[32]&,
+    tys: Ty[32]&,
     used_len: i64&,
     clobbered_mask: u32&,
     off: u32,
@@ -23648,7 +23685,7 @@ fn recordBoxCarryField(
             return true;
         }
     }
-    if used_len >= 16 { return false; }
+    if used_len >= 32 { return false; }
     let idx = used_len;
     offs[idx] = off;
     tys[idx] = fty;
@@ -23904,7 +23941,113 @@ recursive fn exprReturnsBoxAlias(m: const Module&, id: u32, aliases: const u32[2
             return true;
         },
         return_ => { return n.c == 0 && exprReturnsBoxAlias(m, n.a, aliases, alias_len, depth + 1); },
+        update => {
+            let uinfo = m.updateInfo(id);
+            let sels = m.updateSelectors(id);
+            let path = m.updatePath(id);
+            if sels.len == 0 && path.len == 0 {
+                return exprReturnsBoxAlias(m, uinfo.value, aliases, alias_len, depth + 1);
+            }
+            return inAlias256(aliases, alias_len, localRef(m, uinfo.root));
+        },
         _ => { return false; },
+    }
+}
+
+recursive fn innerLoopBreaksPreserveAlias(
+    m: const Module&,
+    id: u32,
+    target_loop_id: u32,
+    carry_ord: i64,
+    aliases: const u32[256]&,
+    alias_len: i64,
+    budget: i64&,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        break_ => {
+            let vals = m.breakValues(id);
+            for child in vals {
+                if !innerLoopBreaksPreserveAlias(m, child, target_loop_id, carry_ord, aliases, alias_len, budget) {
+                    return false;
+                }
+            }
+            if n.a == target_loop_id {
+                if carry_ord >= vals.len || !inAlias256(aliases, alias_len, localRef(m, vals[carry_ord])) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        suite, use_batch, block_, product, record, array, array_op, storage, construct => {
+            for child in m.children(id) {
+                if !innerLoopBreaksPreserveAlias(m, child, target_loop_id, carry_ord, aliases, alias_len, budget) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        if_stmt, if_value => {
+            return innerLoopBreaksPreserveAlias(m, n.a, target_loop_id, carry_ord, aliases, alias_len, budget) &&
+                innerLoopBreaksPreserveAlias(m, n.b, target_loop_id, carry_ord, aliases, alias_len, budget) &&
+                innerLoopBreaksPreserveAlias(m, n.c, target_loop_id, carry_ord, aliases, alias_len, budget);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if !innerLoopBreaksPreserveAlias(m, inp, target_loop_id, carry_ord, aliases, alias_len, budget) {
+                    return false;
+                }
+            }
+            for arm in m.matchArms(id) {
+                if !innerLoopBreaksPreserveAlias(m, arm.guard_, target_loop_id, carry_ord, aliases, alias_len, budget) ||
+                    !innerLoopBreaksPreserveAlias(m, arm.body, target_loop_id, carry_ord, aliases, alias_len, budget) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            return innerLoopBreaksPreserveAlias(m, linfo.first, target_loop_id, carry_ord, aliases, alias_len, budget) &&
+                innerLoopBreaksPreserveAlias(m, linfo.end, target_loop_id, carry_ord, aliases, alias_len, budget) &&
+                innerLoopBreaksPreserveAlias(m, linfo.body, target_loop_id, carry_ord, aliases, alias_len, budget);
+        },
+        bind => { return innerLoopBreaksPreserveAlias(m, n.b, target_loop_id, carry_ord, aliases, alias_len, budget); },
+        pattern_bind => {
+            return innerLoopBreaksPreserveAlias(m, n.b, target_loop_id, carry_ord, aliases, alias_len, budget) &&
+                innerLoopBreaksPreserveAlias(m, n.c, target_loop_id, carry_ord, aliases, alias_len, budget);
+        },
+        return_, project => { return innerLoopBreaksPreserveAlias(m, n.a, target_loop_id, carry_ord, aliases, alias_len, budget); },
+        scalar, associated, logical, result_associated, apply => {
+            return innerLoopBreaksPreserveAlias(m, n.a, target_loop_id, carry_ord, aliases, alias_len, budget) &&
+                innerLoopBreaksPreserveAlias(m, n.b, target_loop_id, carry_ord, aliases, alias_len, budget);
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if !innerLoopBreaksPreserveAlias(m, arg, target_loop_id, carry_ord, aliases, alias_len, budget) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        update => {
+            let uinfo = m.updateInfo(id);
+            if !innerLoopBreaksPreserveAlias(m, uinfo.root, target_loop_id, carry_ord, aliases, alias_len, budget) ||
+                !innerLoopBreaksPreserveAlias(m, uinfo.value, target_loop_id, carry_ord, aliases, alias_len, budget) {
+                return false;
+            }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == core::UpdateKind.index &&
+                    !innerLoopBreaksPreserveAlias(m, sel.index, target_loop_id, carry_ord, aliases, alias_len, budget) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        _ => { return true; },
     }
 }
 
@@ -23939,8 +24082,8 @@ recursive fn scanBoxCarryHandleInvariance(
     id: u32,
     aliases: u32[256]&,
     alias_len: i64&,
-    offs: u32[16]&,
-    tys: Ty[16]&,
+    offs: u32[32]&,
+    tys: Ty[32]&,
     used_len: i64&,
     clobbered_mask: u32&,
     budget: i64&,
@@ -23948,6 +24091,7 @@ recursive fn scanBoxCarryHandleInvariance(
     in_helper: bool,
     helper_return_ok: bool&,
     record_reads: bool = true,
+    base_off: u32 = 0,
 ) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
@@ -23957,7 +24101,7 @@ recursive fn scanBoxCarryHandleInvariance(
         suite, use_batch, block_ => {
             for child in m.children(id) {
                 if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, child, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                     return false;
                 }
             }
@@ -23965,31 +24109,28 @@ recursive fn scanBoxCarryHandleInvariance(
         },
         project => {
             if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.a, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                 return false;
             }
             if !record_reads { return true; }
-            let rb = localRef(m, n.a);
-            if rb != 0 && inAlias256(aliases, alias_len, rb) {
-                let off, fty, ok = boxedRecordFieldOffset(g, m, box_ty, n.b);
-                if ok && ((isMutableOwnerTag(tagOf(g, fty)) && !g.types.arrayFrozen(fty)) ||
-                    tagOf(g, fty) == wasmty::Tag.view) {
-                    let _ = recordBoxCarryField(offs, tys, used_len, clobbered_mask, off, fty, false);
-                }
+            let off, fty, ok = boxedFieldPathOffset(g, m, box_ty, id, aliases, alias_len);
+            if ok && ((isMutableOwnerTag(tagOf(g, fty)) && !g.types.arrayFrozen(fty)) ||
+                tagOf(g, fty) == wasmty::Tag.view) {
+                let _ = recordBoxCarryField(offs, tys, used_len, clobbered_mask, base_off + off, fty, false);
             }
             return true;
         },
         update => {
             let info = m.updateInfo(id);
             if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, info.root, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                 return false;
             }
             let selectors = m.updateSelectors(id);
             for sel in selectors {
                 if sel.kind == core::UpdateKind.index {
                     if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, sel.index, aliases, alias_len,
-                        offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                        offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                         return false;
                     }
                 }
@@ -24001,7 +24142,7 @@ recursive fn scanBoxCarryHandleInvariance(
                 addAlias256(aliases, alias_len, info.self_binding);
             }
             if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, info.value, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                 return false;
             }
             if !root_is_alias { return true; }
@@ -24011,22 +24152,96 @@ recursive fn scanBoxCarryHandleInvariance(
                     return true;
                 }
                 if callOwnPassesAlias(g, m, info.value, aliases, alias_len) { return true; }
+                if exprReturnsBoxAlias(m, info.value, aliases, alias_len, 0) { return true; }
                 return false;
             }
-            var first_field: u32 = 0;
+            // Walk leading field projections through inline boxed sub-records
+            // (e.g. `access.cannon_smoke.shoves[i] := ...` or `access.salt := write_stack ... self`).
+            var cur_ty = box_ty;
+            var total_off: u32 = 0;
             var has_index = false;
+            var field_steps: i64 = 0;
+            var total_steps: i64 = 0;
             if selectors.len != 0 {
-                if selectors[0].kind != core::UpdateKind.field { return false; }
-                first_field = selectors[0].projection;
+                total_steps = selectors.len;
                 for sel in selectors { if sel.kind == core::UpdateKind.index { has_index = true; break; } }
+                for sel, si in selectors {
+                    if sel.kind != core::UpdateKind.field {
+                        if si == 0 { return false; }
+                        break;
+                    }
+                    let step_off, step_ty, sok = boxedRecordFieldOffset(g, m, cur_ty, sel.projection);
+                    if !sok { return false; }
+                    total_off += step_off;
+                    cur_ty = step_ty;
+                    field_steps += 1;
+                    if isMutableOwnerTag(tagOf(g, cur_ty)) || tagOf(g, cur_ty) == wasmty::Tag.view { break; }
+                    let is_b, berr = g.types.boxed(cur_ty);
+                    if berr != Error.none || !is_b { break; }
+                }
             } else {
-                first_field = path[0];
+                total_steps = path.len;
+                for pid in path {
+                    let step_off, step_ty, sok = boxedRecordFieldOffset(g, m, cur_ty, pid);
+                    if !sok { return false; }
+                    total_off += step_off;
+                    cur_ty = step_ty;
+                    field_steps += 1;
+                    if isMutableOwnerTag(tagOf(g, cur_ty)) || tagOf(g, cur_ty) == wasmty::Tag.view { break; }
+                    let is_b, berr = g.types.boxed(cur_ty);
+                    if berr != Error.none || !is_b { break; }
+                }
             }
-            let off, fty, ok = boxedRecordFieldOffset(g, m, box_ty, first_field);
-            if !ok { return false; }
+            let off = base_off + total_off;
+            let fty = cur_ty;
             if !isMutableOwnerTag(tagOf(g, fty)) || g.types.arrayFrozen(fty) {
-                if unboxedHoldsViewOrArray(g, fty, 0) {
-                    let fsize, ferr = stride(g, f, fty, id);
+                let f_is_boxed, f_berr = g.types.boxed(fty);
+                let exact_sub_update = field_steps == total_steps && !has_index;
+                if exact_sub_update && f_berr == Error.none && f_is_boxed &&
+                    info.self_binding != 0 && m.node(info.value).tag == core::Tag.call && inline_depth < 3 {
+                    let sci = m.call(info.value);
+                    if sci.target.binding != 0 {
+                        let starget = g.resolve(m, sci.target);
+                        if g.hasUnit(starget.unit) && starget.binding != 0 {
+                            let stm .= g.units[starget.unit - 1];
+                            let sbody .= stm.body(starget.binding);
+                            let sown_mask = stm.binding(starget.binding).capability_parameters.own;
+                            var sown_idx: i64 = -1;
+                            for sarg, sai in sci.arguments {
+                                if localRef(m, sarg) == info.self_binding &&
+                                    sown_mask != 0 && (sai >= 32 || ((sown_mask >> (sai as u32)) & 1) != 0) {
+                                    if sown_idx >= 0 { sown_idx = -2; break; }
+                                    sown_idx = sai;
+                                }
+                            }
+                            if sown_idx >= 0 && sbody && sbody.is_function && !sbody.runtime && !sbody.exported {
+                                let sparams = stm.bodyParameters(sbody);
+                                if sparams.len == sci.arguments.len && sown_idx < sparams.len {
+                                    var sub_aliases: u32[256] = [0; 256];
+                                    var sub_len: i64 = 0;
+                                    addAlias256(sub_aliases, sub_len, sparams[sown_idx].binding);
+                                    var sub_ret_ok = true;
+                                    let sc_ret_lt, sc_ret_ok = lowerInEnv(g, m, m.typeOf(info.value), f.env);
+                                    let sc_ret_ty = if sc_ret_ok { sc_ret_lt } else { wasmty::never };
+                                    let sc_caller_bytes = g.s.code.len - f.code_base;
+                                    let sc_small = smallInlinableTarget(g, starget, f.inline_depth + (inline_depth as u32), sc_ret_ty) &&
+                                        !(f.worker_spec < 0 && sc_caller_bytes > 3072 && !canInlineTarget(g, starget, 2));
+                                    if scanBoxCarryHandleInvariance(g, f, stm, 0, -1, fty, sbody.root, sub_aliases, sub_len,
+                                        offs, tys, used_len, clobbered_mask, budget, inline_depth + 1, true, sub_ret_ok,
+                                        record_reads && sc_small, off) &&
+                                        sub_ret_ok &&
+                                        (stm.typeOf(sbody.root) == types::never ||
+                                         exprReturnsBoxAlias(stm, sbody.root, sub_aliases, sub_len, 0)) {
+                                        g.recordInlined(starget.unit, starget.binding);
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (f_berr == Error.none && f_is_boxed) || unboxedHoldsViewOrArray(g, fty, 0) {
+                    let fsize, ferr = if f_berr == Error.none && f_is_boxed { g.types.flatBytes(fty) } else { stride(g, f, fty, id) };
                     if ferr != Error.none { return false; }
                     for i in 0..used_len {
                         if offs[i] >= off && offs[i] < off + fsize {
@@ -24039,7 +24254,7 @@ recursive fn scanBoxCarryHandleInvariance(
                 }
                 return true;
             }
-            let single_field = (selectors.len == 1 && !has_index) || (selectors.len == 0 && path.len == 1);
+            let single_field = field_steps == total_steps && !has_index;
             let direct_preserves = has_index ||
                 (single_field && directStorageOpPreservesHandle(g, f, m, info.value, info.self_binding));
             let callee_preserves = !direct_preserves && single_field &&
@@ -24074,7 +24289,7 @@ recursive fn scanBoxCarryHandleInvariance(
             for arg in ci.arguments {
                 let arg_rr = record_reads && (callee_small || m.node(arg).tag != core::Tag.project);
                 if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, arg, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, arg_rr) {
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, arg_rr, base_off) {
                     return false;
                 }
             }
@@ -24104,7 +24319,7 @@ recursive fn scanBoxCarryHandleInvariance(
                     var sub_ret_ok = true;
                     if !scanBoxCarryHandleInvariance(g, f, tm, 0, -1, box_ty, body.root, sub_aliases, sub_len,
                         offs, tys, used_len, clobbered_mask, budget, inline_depth + 1, true, sub_ret_ok,
-                        record_reads && callee_small) {
+                        record_reads && callee_small, base_off) {
                         return false;
                     }
                     if !sub_ret_ok { return false; }
@@ -24124,7 +24339,7 @@ recursive fn scanBoxCarryHandleInvariance(
         },
         bind => {
             if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.b, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                 return false;
             }
             if n.c >= 2 {
@@ -24148,11 +24363,11 @@ recursive fn scanBoxCarryHandleInvariance(
         },
         if_stmt, if_value => {
             if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.a, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) ||
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) ||
                 !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.b, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) ||
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) ||
                 !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.c, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                 return false;
             }
             for merge in m.branchMerges(id) {
@@ -24165,15 +24380,15 @@ recursive fn scanBoxCarryHandleInvariance(
         match_ => {
             for inp in m.matchInputs(id) {
                 if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, inp, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                     return false;
                 }
             }
             for arm in m.matchArms(id) {
                 if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, arm.guard_, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) ||
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) ||
                     !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, arm.body, aliases, alias_len,
-                        offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                        offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                     return false;
                 }
             }
@@ -24190,7 +24405,7 @@ recursive fn scanBoxCarryHandleInvariance(
             let vals = m.breakValues(id);
             for child in vals {
                 if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, child, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                     return false;
                 }
             }
@@ -24203,7 +24418,7 @@ recursive fn scanBoxCarryHandleInvariance(
         },
         return_ => {
             if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.a, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                 return false;
             }
             if in_helper && n.b == 0 {
@@ -24216,36 +24431,41 @@ recursive fn scanBoxCarryHandleInvariance(
         },
         pattern_bind => {
             return scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.b, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) &&
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) &&
                 scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.c, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads);
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off);
         },
         loop_ => {
             let ninfo = m.loopInfo(id);
             if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, ninfo.first, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) ||
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) ||
                 !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, ninfo.end, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                 return false;
             }
-            // Non-exiting inner loops carrying an alias keep the same box as long
-            // as the inner backedge preserves it.
+            // Inner loops carrying an alias keep the same box as long as both
+            // backedges and any `break`/`continue` targeting the inner loop preserve it.
             var carried_alias = false;
             for nc in m.loopCarries(id) {
                 if inAlias256(aliases, alias_len, nc.incoming) {
-                    if ninfo.can_exit { return false; }
                     carried_alias = true;
                     addAlias256(aliases, alias_len, nc.iteration);
                 }
             }
             if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, ninfo.body, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                 return false;
             }
             if carried_alias {
-                for nc in m.loopCarries(id) {
+                for nc, nci in m.loopCarries(id) {
                     if inAlias256(aliases, alias_len, nc.incoming) {
                         if nc.backedge != 0 && !inAlias256(aliases, alias_len, nc.backedge) { return false; }
+                        if ninfo.can_exit {
+                            var br_bud: i64 = 1024;
+                            if !innerLoopBreaksPreserveAlias(m, ninfo.body, id, nci, aliases, alias_len, br_bud) {
+                                return false;
+                            }
+                        }
                         addAlias256(aliases, alias_len, nc.outgoing);
                     }
                 }
@@ -24254,9 +24474,9 @@ recursive fn scanBoxCarryHandleInvariance(
         },
         apply => {
             if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.a, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) ||
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) ||
                 !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.b, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                 return false;
             }
             let ab = localRef(m, n.b);
@@ -24265,14 +24485,14 @@ recursive fn scanBoxCarryHandleInvariance(
         },
         scalar, associated, logical, result_associated => {
             return scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.a, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) &&
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) &&
                 scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.b, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads);
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off);
         },
         product, record, array, array_op, storage, construct => {
             for child in m.children(id) {
                 if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, child, aliases, alias_len,
-                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads) {
+                    offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
                     return false;
                 }
             }
@@ -24441,6 +24661,13 @@ recursive fn paramDirectlyAccessed(
             return paramDirectlyAccessed(g, m, n.b, param_b, inline_depth, budget, call_depth) ||
                 paramDirectlyAccessed(g, m, n.c, param_b, inline_depth, budget, call_depth);
         },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            if linfo.kind == core::LoopKind.array && projectionRootBinding(m, linfo.first) == param_b { return true; }
+            return paramDirectlyAccessed(g, m, linfo.first, param_b, inline_depth, budget, call_depth) ||
+                paramDirectlyAccessed(g, m, linfo.end, param_b, inline_depth, budget, call_depth) ||
+                paramDirectlyAccessed(g, m, linfo.body, param_b, inline_depth, budget, call_depth);
+        },
         scalar, associated, logical, result_associated => {
             return paramDirectlyAccessed(g, m, n.a, param_b, inline_depth, budget, call_depth) ||
                 paramDirectlyAccessed(g, m, n.b, param_b, inline_depth, budget, call_depth);
@@ -24523,7 +24750,44 @@ fn hoistKnownClosureCaptures(
     let kc_idx = findKnownClosure(f, w(g, fn_val, 0), w(g, fn_val, 1));
     if kc_idx < 0 { return; }
     let kc = f.known_closures[kc_idx];
-    if kc.caps_from_env || kc.cap_count == 0 || kc.kind != 1 { return; }
+    if kc.caps_from_env || kc.cap_count == 0 { return; }
+    if kc.kind == 2 {
+        if f.inline_depth >= 20 || g.s.instances[f.instance_id].key.kind == emit::InstanceKind.partial ||
+            !g.types.concrete(kc.full_ty, 0) || !g.hasUnit(kc.unit) { return; }
+        let lm .= g.units[kc.unit - 1];
+        var cur = kc.id;
+        var final_closure: u32 = 0;
+        var final_body: u32 = 0;
+        var steps: i64 = 0;
+        while steps < 8 && cur != 0 && lm.node(cur).tag == core::Tag.closure {
+            let cinfo = lm.closure(cur);
+            final_closure = cur;
+            final_body = cinfo.body;
+            steps += 1;
+            let next = forwardingRoot(lm, final_body);
+            if next != 0 && lm.node(next).tag == core::Tag.closure { cur = next; } else { break; }
+        }
+        if final_body == 0 { return; }
+        var lbud: i64 = 256;
+        var lmargin = lbud;
+        let cand = InlineCandidate { BindingRef { 0, 0 }, 0, false };
+        if !canInlineBodyMargin(g, lm, final_body, cand, lbud, lmargin, true) &&
+            !mustInline(g, f, kc.unit, final_closure) { return; }
+        let count = if kc.wide_caps.len != 0 { kc.wide_caps.len as i64 } else { kc.cap_count as i64 };
+        for ci in 0..count {
+            if ci >= kc.cap_bindings.len { break; }
+            let cap_b = kc.cap_bindings[ci];
+            if cap_b == 0 { continue; }
+            let cap = if kc.wide_caps.len != 0 { g.s.vals[kc.wide_caps.start + ci] } else { kc.caps[ci] };
+            if cap.len == 0 || valSharesLoopCarryWord(g, f, carries, iteration, cap) { continue; }
+            var pbud: i64 = 128;
+            if !paramDirectlyAccessed(g, lm, final_body, cap_b, f.inline_depth + 1, pbud, 0) { continue; }
+            hoistUnboxedAggregateLeaves(g, f, m, id, cap, carries, iteration,
+                selective_resize, body_no_resize, resized_bindings, resized_len, view_limit);
+        }
+        return;
+    }
+    if kc.kind != 1 { return; }
     var ret_ty = wasmty::never;
     if tagOf(g, fn_val.ty) == wasmty::Tag.function {
         let fn_n = g.types.node(fn_val.ty);
@@ -24781,7 +25045,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if at < 64 && ctag == wasmty::Tag.array && knownMutable(g, f, value) && !storage::isShared(m.types, m.binding(carries[at].incoming).ty) {
                 // Both continue and break are break_ nodes with explicit
                 // carry values. The walk checks those plus the backedge.
-                var budget: i64 = 512;
+                var budget: i64 = 4096;
                 carry_writable[at] = in_place || carryBackedgeIsUniqueOwned(g, f, m, id, at,
                     carries[at].iteration, carries[at].backedge, budget, CarryProof.writable);
                 if carry_writable[at] && !mayFork(g, f) && value.len == 2 {
@@ -24910,11 +25174,14 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                 }
             }
             let iv = g.s.vals[iteration.start + at];
+            let inv = g.s.vals[incoming.start + at];
             let it_tag = tagOf(g, iv.ty);
             let boxed = ownedBoxCandidate(g, f, iv) && !storage::isShared(m.types, m.binding(carry.incoming).ty);
             let agg = !boxed && ownedAggregateCandidate(g, f, iv) && !storage::isShared(m.types, m.binding(carry.incoming).ty);
+            let incoming_writable = hasWritableFieldsAt(g, f, carry.incoming, f.loop_depth) ||
+                (boxed && inv.len == 1 && boxHasWritableFacts(f, w(g, inv, 0)));
             if (it_tag == wasmty::Tag.array || it_tag == wasmty::Tag.packed || boxed || agg) &&
-                hasWritableFieldsAt(g, f, carry.incoming, f.loop_depth) && !bindingCaptured(g, f, carry.incoming) {
+                incoming_writable && !bindingCaptured(g, f, carry.incoming) {
                 let exclusive = isUniqueOwned(g, f, carry.incoming) && flowsOnce(g, f, carry.incoming) &&
                     (carry.backedge == 0 || carry.backedge == carry.iteration || flowsOnce(g, f, carry.backedge));
                 if !boxed && !agg && !exclusive { continue; }
@@ -25075,6 +25342,10 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         }
         if hasWritableFieldsAt(g, f, carry.iteration, f.loop_depth + 1) && ownedAggregateCandidate(g, f, iv) {
+            let inv = g.s.vals[incoming.start + ci];
+            if ownedBoxCandidate(g, f, iv) && inv.len == 1 && iv.len == 1 {
+                let _ = transferBoxedWritableFacts(f, w(g, inv, 0), w(g, iv, 0), iv.ty, 0);
+            }
             seedWritableLeaves(g, f, m, m.binding(carry.iteration).ty, iv);
         }
     }
@@ -25531,8 +25802,8 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             var aliases: u32[256] = [0; 256];
             var alias_len: i64 = 0;
             addAlias256(aliases, alias_len, carry.iteration);
-            var offs: u32[16] = [0; 16];
-            var tys: Ty[16] = [wasmty::never; 16];
+            var offs: u32[32] = [0; 32];
+            var tys: Ty[32] = [wasmty::never; 32];
             var used_len: i64 = 0;
             var clobbered_mask: u32 = 0;
             var sbud: i64 = 16384;
@@ -26289,11 +26560,19 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if exclusive {
                 intmap::put(g.s.map_pool, f.unique_owned, carry.outgoing, f.loop_depth + 1);
                 if ownedAggregateCandidate(g, f, ov) && !storage::isShared(m.types, m.binding(carry.outgoing).ty) {
+                    let iv = g.s.vals[iteration.start + at];
+                    if ownedBoxCandidate(g, f, ov) && iv.len == 1 && ov.len == 1 {
+                        let _ = transferBoxedWritableFacts(f, w(g, iv, 0), w(g, ov, 0), ov.ty, 0);
+                    }
                     seedWritableLeaves(g, f, m, m.binding(carry.outgoing).ty, ov);
                 }
             } else if ownedAggregateCandidate(g, f, ov) {
                 intmap::put(g.s.map_pool, f.unique_owned, carry.outgoing, WRITABLE_ONLY | (f.loop_depth + 1));
                 if !storage::isShared(m.types, m.binding(carry.outgoing).ty) {
+                    let iv = g.s.vals[iteration.start + at];
+                    if ownedBoxCandidate(g, f, ov) && iv.len == 1 && ov.len == 1 {
+                        let _ = transferBoxedWritableFacts(f, w(g, iv, 0), w(g, ov, 0), ov.ty, 0);
+                    }
                     seedWritableLeaves(g, f, m, m.binding(carry.outgoing).ty, ov);
                 }
             }
@@ -29647,7 +29926,12 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if info.is_parallel {
         let par_val, handled, par_err = emitParallelSpark(g, f, id, start_local, count, source_val);
         if par_err != Error.none { return par_val, par_err; }
-        if handled { return par_val, Error.none; }
+        if handled {
+            if isMutableOwnerTag(tagOf(g, par_val.ty)) && !g.types.arrayFrozen(par_val.ty) {
+                recordMutable(g, f, par_val);
+            }
+            return par_val, Error.none;
+        }
     }
 
     var out_ty: Ty = 0;
@@ -30059,6 +30343,9 @@ recursive fn sparkNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     close(g, f);
     close(g, f);
+    if isMutableOwnerTag(tagOf(g, handle.ty)) && !g.types.arrayFrozen(handle.ty) {
+        recordMutable(g, f, handle);
+    }
     return handle, Error.none;
 }
 

@@ -2965,6 +2965,13 @@ fn ownerLenLeFact(units: const Module[:], m: const Module&, definitions: const u
                 }
             }
         }
+        if f.grow_owner != 0 && f.grow_prev != 0 &&
+            keepsLength(m, definitions, other_b, f.grow_prev) &&
+            keepsLength(m, definitions, owner_binding, f.grow_owner) &&
+            lastOwnerInvalidation(m, definitions, f.grow_owner, facts) < 0 &&
+            lastOwnerInvalidation(m, definitions, f.grow_prev, facts) < 0 {
+            return true;
+        }
         if f.comparison == core::Op.less || f.comparison == core::Op.less_equal || f.comparison == core::Op.equal {
             let lo = lengthOwner(units, m, origin(m, definitions, f.left));
             let ro = lengthOwner(units, m, origin(m, definitions, f.right));
@@ -8274,6 +8281,350 @@ fn countdownStep(units: const Module[:], m: const Module&, definitions: const u3
     return step;
 }
 
+fn matchLockstepSinglePush(units: const Module[:], m: const Module&, node_id: u32, cur_b: u32) -> bool {
+    if node_id == 0 || cur_b == 0 { return false; }
+    var expr = node_id;
+    var recv_b = cur_b;
+    let n = m.node(expr);
+    if n.tag == core::Tag.update {
+        let uinfo = m.updateInfo(expr);
+        if m.updateSelectors(expr).len != 0 || m.updatePath(expr).len != 0 { return false; }
+        if local(m, uinfo.root) != cur_b { return false; }
+        expr = uinfo.value;
+        if uinfo.self_binding != 0 { recv_b = uinfo.self_binding; }
+    }
+    if expr == 0 { return false; }
+    let en = m.node(expr);
+    if en.tag == core::Tag.storage {
+        let ch = m.children(expr);
+        if ch.len >= 2 && local(m, ch[0]) == recv_b && storageAppend(m, en.c, ch[1]) == 1 {
+            return true;
+        }
+        return false;
+    }
+    if en.tag == core::Tag.call {
+        let ci = m.call(expr);
+        if ci.target.binding == 0 || ci.arguments.len == 0 || local(m, ci.arguments[0]) != recv_b {
+            return false;
+        }
+        let summary = summarizeCalleeReturnLength(units, m, expr, ci.target, ci.arguments.len);
+        return summary.kind == 1 && summary.param_idx == 0 && summary.add_const == 1;
+    }
+    return false;
+}
+
+fn lockstepInitKey(units: const Module[:], m: const Module&, definitions: const u32[:], b: u32, facts: const Fact[:]) -> i64, u32 {
+    if b == 0 { return -1, 0; }
+    let def_id = definitions[b];
+    if def_id != 0 {
+        let src = origin(m, definitions, def_id);
+        if src != 0 && m.node(src).tag == core::Tag.array {
+            return m.node(src).b as i64, 0;
+        }
+        let lit, lok = literalLengthFromType(m, m.typeOf(src));
+        if lok { return lit as i64, 0; }
+    }
+    for &f in facts {
+        if f.exact_len_owner == b && f.exact_len_start == 0 && f.exact_len_node != 0 &&
+            lastOwnerInvalidation(m, definitions, b, facts) < 0 {
+            let cv, ck = sameConstU32(m, definitions, f.exact_len_node);
+            if ck { return cv as i64, 0; }
+            return -2, f.exact_len_node;
+        }
+    }
+    return -1, 0;
+}
+
+// Reconcile a group's per-member push deltas so only members sharing the same
+// count with the representative stay in sync. Returns whether >= 2 remain active.
+fn lockstepDeltasEqual(delta: const i64[8]&, active_mask: u32, group_len: i64) -> bool {
+    var has_ref = false;
+    var ref_d: i64 = 0;
+    for gi in 0..group_len {
+        if ((active_mask >> (gi as u32)) & 1) == 0 { continue; }
+        if !has_ref { ref_d = delta[gi]; has_ref = true; }
+        else if delta[gi] != ref_d { return false; }
+    }
+    return has_ref;
+}
+
+// Walk `id` verifying that every active array carry in `cur[0..group_len]`
+// advances only via lockstep single-element pushes with identical counts across
+// every branch, merge, and loop exit.
+recursive fn scanLockstepPushBody(
+    units: const Module[:],
+    m: const Module&,
+    loop_id: u32,
+    id: u32,
+    ordinals: const i64[8]&,
+    group_len: i64,
+    active_mask: u32,
+    cur: u32[8]&,
+    delta: i64[8]&,
+    budget: i64&,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        suite, block_ => {
+            for child in m.children(id) {
+                if !scanLockstepPushBody(units, m, loop_id, child, ordinals, group_len, active_mask, cur, delta, budget) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        bind => {
+            var matched_gi: i64 = -1;
+            for gi in 0..group_len {
+                if ((active_mask >> (gi as u32)) & 1) == 0 { continue; }
+                if matchLockstepSinglePush(units, m, n.b, cur[gi]) {
+                    matched_gi = gi;
+                    break;
+                }
+            }
+            if matched_gi >= 0 {
+                cur[matched_gi] = n.a;
+                delta[matched_gi] += 1;
+                return true;
+            }
+            // Non-push bindings may contain early exits or nested statements;
+            // require synchronized deltas before descending if non-trivial.
+            if m.node(n.b).tag == core::Tag.if_value || m.node(n.b).tag == core::Tag.match_ ||
+                m.node(n.b).tag == core::Tag.block_ || m.node(n.b).tag == core::Tag.suite {
+                if !lockstepDeltasEqual(delta, active_mask, group_len) { return false; }
+            }
+            return true;
+        },
+        if_stmt => {
+            if !lockstepDeltasEqual(delta, active_mask, group_len) { return false; }
+            let base_cur = cur;
+            let base_delta = delta;
+            var t_cur = base_cur;
+            var t_delta = base_delta;
+            if !scanLockstepPushBody(units, m, loop_id, n.b, ordinals, group_len, active_mask, t_cur, t_delta, budget) {
+                return false;
+            }
+            let t_leaves = leavesSuite(m, n.b);
+            if !t_leaves && !lockstepDeltasEqual(t_delta, active_mask, group_len) { return false; }
+            var e_cur = base_cur;
+            var e_delta = base_delta;
+            if n.c != 0 {
+                if !scanLockstepPushBody(units, m, loop_id, n.c, ordinals, group_len, active_mask, e_cur, e_delta, budget) {
+                    return false;
+                }
+            }
+            let e_leaves = n.c != 0 && leavesSuite(m, n.c);
+            if !e_leaves && !lockstepDeltasEqual(e_delta, active_mask, group_len) { return false; }
+            if t_leaves && e_leaves { return true; }
+            let merges = m.branchMerges(id);
+            for gi in 0..group_len {
+                if ((active_mask >> (gi as u32)) & 1) == 0 { continue; }
+                var found = false;
+                for merge in merges {
+                    if (!t_leaves && merge.then_binding == t_cur[gi]) || (!e_leaves && merge.else_binding == e_cur[gi]) {
+                        if (!t_leaves && merge.then_binding != t_cur[gi]) ||
+                            (!e_leaves && merge.else_binding != e_cur[gi]) { return false; }
+                        cur[gi] = merge.result;
+                        found = true;
+                        break;
+                    }
+                }
+                if !found {
+                    if (!t_leaves && t_cur[gi] != base_cur[gi]) || (!e_leaves && e_cur[gi] != base_cur[gi]) {
+                        return false;
+                    }
+                    cur[gi] = base_cur[gi];
+                }
+                delta[gi] = base_delta[gi];
+            }
+            return true;
+        },
+        match_ => {
+            if !lockstepDeltasEqual(delta, active_mask, group_len) { return false; }
+            let arms = m.matchArms(id);
+            if arms.len != 2 { return false; }
+            let base_cur = cur;
+            let base_delta = delta;
+            var a0_cur = base_cur;
+            var a0_delta = base_delta;
+            if !scanLockstepPushBody(units, m, loop_id, arms[0].body, ordinals, group_len, active_mask, a0_cur, a0_delta, budget) {
+                return false;
+            }
+            let a0_leaves = leavesSuite(m, arms[0].body);
+            if !a0_leaves && !lockstepDeltasEqual(a0_delta, active_mask, group_len) { return false; }
+            var a1_cur = base_cur;
+            var a1_delta = base_delta;
+            if !scanLockstepPushBody(units, m, loop_id, arms[1].body, ordinals, group_len, active_mask, a1_cur, a1_delta, budget) {
+                return false;
+            }
+            let a1_leaves = leavesSuite(m, arms[1].body);
+            if !a1_leaves && !lockstepDeltasEqual(a1_delta, active_mask, group_len) { return false; }
+            if a0_leaves && a1_leaves { return true; }
+            let merges = m.branchMerges(id);
+            for gi in 0..group_len {
+                if ((active_mask >> (gi as u32)) & 1) == 0 { continue; }
+                var found = false;
+                for merge in merges {
+                    if (!a0_leaves && merge.then_binding == a0_cur[gi]) || (!a1_leaves && merge.else_binding == a1_cur[gi]) {
+                        if (!a0_leaves && merge.then_binding != a0_cur[gi]) ||
+                            (!a1_leaves && merge.else_binding != a1_cur[gi]) { return false; }
+                        cur[gi] = merge.result;
+                        found = true;
+                        break;
+                    }
+                }
+                if !found {
+                    if (!a0_leaves && a0_cur[gi] != base_cur[gi]) || (!a1_leaves && a1_cur[gi] != base_cur[gi]) {
+                        return false;
+                    }
+                    cur[gi] = base_cur[gi];
+                }
+                delta[gi] = base_delta[gi];
+            }
+            return true;
+        },
+        pattern_bind => {
+            if !lockstepDeltasEqual(delta, active_mask, group_len) { return false; }
+            if n.c != 0 {
+                if !leavesSuite(m, n.c) { return false; }
+                var e_cur = cur;
+                var e_delta = delta;
+                if !scanLockstepPushBody(units, m, loop_id, n.c, ordinals, group_len, active_mask, e_cur, e_delta, budget) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        break_ => {
+            if !lockstepDeltasEqual(delta, active_mask, group_len) { return false; }
+            if n.a == loop_id {
+                let vals = m.breakValues(id);
+                for gi in 0..group_len {
+                    if ((active_mask >> (gi as u32)) & 1) == 0 { continue; }
+                    let ord = ordinals[gi];
+                    if ord >= vals.len || local(m, vals[ord]) != cur[gi] { return false; }
+                }
+            }
+            return true;
+        },
+        return_ => {
+            return lockstepDeltasEqual(delta, active_mask, group_len);
+        },
+        _ => {
+            return lockstepDeltasEqual(delta, active_mask, group_len);
+        },
+    }
+}
+
+fn tryLockstepGroup(
+    units: const Module[:],
+    m: const Module&,
+    loop_id: u32,
+    carries: const core::LoopCarry[:],
+    grp_ord: const i64[8]&,
+    grp_len: i64,
+) -> bool {
+    let mask: u32 = ((1 as u32) << (grp_len as u32)) - 1;
+    var cur: u32[8] = [0; 8];
+    var delta: i64[8] = [0; 8];
+    for gi in 0..grp_len { cur[gi] = carries[grp_ord[gi]].iteration; }
+    var budget: i64 = 512;
+    if !scanLockstepPushBody(units, m, loop_id, m.loopInfo(loop_id).body, grp_ord, grp_len, mask, cur, delta, budget) {
+        return false;
+    }
+    if !lockstepDeltasEqual(delta, mask, grp_len) { return false; }
+    for gi in 0..grp_len {
+        let carry = carries[grp_ord[gi]];
+        if carry.backedge != 0 && carry.backedge != cur[gi] { return false; }
+    }
+    return true;
+}
+
+fn collectLockstepPushLengths(
+    units: const Module[:],
+    m: const Module&,
+    definitions: const u32[:],
+    loop_id: u32,
+    facts: const Fact[:],
+    out: Fact[:],
+    count: i64&,
+) {
+    let carries = m.loopCarries(loop_id);
+    if carries.len < 2 { return; }
+    var c_ord: i64[8] = [0; 8];
+    var c_klen: i64[8] = [-1; 8];
+    var c_nlen: u32[8] = [0; 8];
+    var c_cnt: i64 = 0;
+    for carry, ordinal in carries {
+        if m.types.node(m.binding(carry.incoming).ty).tag != types::Tag.array { continue; }
+        let kl, nl = lockstepInitKey(units, m, definitions, carry.incoming, facts);
+        if kl == -1 { continue; }
+        if c_cnt >= 8 { break; }
+        c_ord[c_cnt] = ordinal;
+        c_klen[c_cnt] = kl;
+        c_nlen[c_cnt] = nl;
+        c_cnt += 1;
+    }
+    if c_cnt < 2 { return; }
+    var visited: u32 = 0;
+    for i in 0..c_cnt {
+        if ((visited >> (i as u32)) & 1) != 0 { continue; }
+        var grp_ord: i64[8] = [0; 8];
+        var grp_len: i64 = 0;
+        for j in i..c_cnt {
+            if ((visited >> (j as u32)) & 1) != 0 { continue; }
+            var same_init = false;
+            if c_klen[i] >= 0 && c_klen[j] == c_klen[i] { same_init = true; }
+            else if c_klen[i] == -2 && c_klen[j] == -2 &&
+                sameTerm(units, m, definitions, c_nlen[i], c_nlen[j]) { same_init = true; }
+            if same_init {
+                grp_ord[grp_len] = c_ord[j];
+                grp_len += 1;
+                visited |= (1 as u32) << (j as u32);
+            }
+        }
+        if grp_len < 2 { continue; }
+        if tryLockstepGroup(units, m, loop_id, carries, grp_ord, grp_len) {
+            for a in 0..grp_len {
+                let ao = carries[grp_ord[a]].outgoing;
+                if ao == 0 { continue; }
+                for b in 0..grp_len {
+                    if a == b || count >= out.len { continue; }
+                    let bo = carries[grp_ord[b]].outgoing;
+                    if bo == 0 { continue; }
+                    out[count] = Fact {owner: 0, index: 0, grow_owner: ao, grow_prev: bo, grow_min: 0, ..};
+                    count++;
+                }
+            }
+        } else if grp_len > 2 {
+            for a in 0..grp_len {
+                for b in (a + 1)..grp_len {
+                    var pair: i64[8] = [0; 8];
+                    pair[0] = grp_ord[a];
+                    pair[1] = grp_ord[b];
+                    if tryLockstepGroup(units, m, loop_id, carries, pair, 2) {
+                        let ao = carries[grp_ord[a]].outgoing;
+                        let bo = carries[grp_ord[b]].outgoing;
+                        if ao != 0 && bo != 0 {
+                            if count < out.len {
+                                out[count] = Fact {owner: 0, index: 0, grow_owner: ao, grow_prev: bo, grow_min: 0, ..};
+                                count++;
+                            }
+                            if count < out.len {
+                                out[count] = Fact {owner: 0, index: 0, grow_owner: bo, grow_prev: ao, grow_min: 0, ..};
+                                count++;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn collectLoopCarryFacts(
     units: const Module[:],
     m: const Module&,
@@ -8297,6 +8648,9 @@ fn collectLoopCarryFacts(
     collectDominatingBodyGuards(units, m, definitions, loop_.body, dom_buf[..], dom_count);
     let carries = m.loopCarries(loop_id);
     collectBufferFacts(units, m, definitions, loop_id, facts, for_outgoing, out, count);
+    if for_outgoing {
+        collectLockstepPushLengths(units, m, definitions, loop_id, facts[..saved_entry], out, count);
+    }
     for carry, ordinal in carries {
         if count >= out.len { break; }
         let evidence = indexEvidence(facts[..], carry.incoming);
