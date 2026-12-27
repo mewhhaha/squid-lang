@@ -14,8 +14,8 @@ def stack_requests(wat):
 
 
 def named_body(wat, name):
-    # A fully checked call graph can leave only the private entry.
-    for prefix in (rf"named\.{re.escape(name)}#\S*", rf"worker\.{re.escape(name)}"):
+    # A fully checked call graph can leave only the private entry, or a copy without the results that nobody reads.
+    for prefix in (rf"named\.{re.escape(name)}#\S*", rf"worker\.{re.escape(name)}", rf"part\.named\.{re.escape(name)}#\S*"):
         bodies = re.findall(rf"^  \(func [$]{prefix} [^\n]*(.*?)(?=^  \()", wat, re.M | re.S)
         if bodies:
             body, = bodies
@@ -2216,7 +2216,8 @@ io escaped (xs: #[U32]): U32 =>
             self.assertIn("(param i32 i32) (result i32)", worker)
             self.assertEqual(generation_checks(worker), 0, worker)
         self.assertNotIn("i32.gt_u", inner)
-        self.assertRegex(wat, r"\(func \$(?:part\.)?named\.keep#[^\n]*\(param i32 i32 i32 i32\)")
+        # It returns the view that it is given, so that the caller goes on with its own.
+        self.assertNotRegex(wat, r"named\.keep#")
         for xs, result in [("#[]", "23"), ("#[2]", "19"), ("#[2, 7]", "7"), ("#[2, 7, 3, 5]", "28")]:
             self.assertEqual(cli("run", module, "run", xs), result)
         self.assertEqual(cli("run", module, "escaped", "#[3, 5]"), "2")
@@ -2501,7 +2502,8 @@ io run (n: U32): U32 =>
         worker, = called_workers(wat, named_body(wat, "run"))
         # The first owner is passed by entry. The second keeps its two
         # original words and receives its own checked entry at the end.
-        self.assertIn("(param " + " ".join(["i32"] * 18) + ") (result i32 i32)", worker)
+        # Both come back, which the caller knows.
+        self.assertRegex(worker, r"\(param" + " i32" * 18 + r"\)\n")
         self.assertEqual(generation_checks(worker), 0, worker)
         self.assertEqual(cli("run", module, "run", "5"), "235")
 
