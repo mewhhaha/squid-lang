@@ -40,6 +40,7 @@ import {
   FLAPS,
   FOLDS,
   SIGHT,
+  AIRFLOW,
   PANEL_WORDS,
   CONDITION_WORDS,
   DRIVER_WORDS,
@@ -50,6 +51,8 @@ import {
   type V3,
 } from "./drive/view";
 import { bounds, type Bounds, Frustum } from "./drive/frustum";
+import { PhotoCamera, type PhotoAction } from "./drive/photograph";
+import { through, type Exposure } from "./drive/pupil";
 import { Speaker } from "./drive/mixer";
 import { loadGuest, type Start, type Arrival, type RoadStatus } from "./guest";
 import ao from "./drive/shaders/ao.frag?raw";
@@ -1628,6 +1631,8 @@ class Painter {
       if (program !== last) {
         gl.useProgram(program.program);
         if (view) gl.uniformMatrix4fv(program.at("view"), false, view);
+        if (bit === SEEN && kind === 0)
+          gl.uniform2f(program.at("wake_cells"), this.#waterX, this.#waterZ);
         gl.uniform3fv(program.at("viewer"), viewer);
         last = program;
       }
@@ -1723,6 +1728,7 @@ class Painter {
           gl.uniform4fv(program.at("hatch"), this.#condition, 96 + 4 * car, 4);
           if (bit === GLAZING) {
             gl.uniform4fv(program.at("blades"), this.#condition, BLADES + 4 * car, 4);
+            gl.uniform1f(program.at("airflow"), this.#condition[AIRFLOW + car]!);
             gl.uniform1i(program.at("wet_front"), Number(car === 0 && this.#wetFront));
           }
           gl.uniform4fv(program.at("scuffs[0]"), this.#condition, 120 + 24 * car, 24);
@@ -2067,7 +2073,39 @@ class Painter {
     gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
   }
 
-  paint(head: Float32Array, screenWidth: number, screenHeight: number): void {
+  #rain(eye: V3, inside: boolean): void {
+    const gl = this.#gl;
+    const rain = this.#program("fall", fall, fallFragment);
+    gl.useProgram(rain.program);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    const drops = Math.ceil((this.#weak ? 3840 : 9600) * (this.#blockData[284]! + 0.06));
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
+    if (!this.#weak) this.#rainOnCars(eye, inside);
+    gl.disable(gl.BLEND);
+  }
+
+  get body(): Float32Array {
+    return this.#models.subarray(0, 12);
+  }
+
+  // Read a single reverse depth when the photographer taps a subject.
+  // Alpha survives the HDR average so a dim background and a headlamp
+  // at the same distance focus identically.
+  rangeAt(u: number, v: number): number {
+    const target = this.#pasts[this.#frame & 1];
+    if (!target) return 5;
+    const gl = this.#gl;
+    const x = Math.max(0, Math.min(target.width - 1, Math.floor(u * target.width)));
+    const y = Math.max(0, Math.min(target.height - 1, Math.floor((1 - v) * target.height)));
+    const pixel = new Float32Array(4);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.frame);
+    gl.readPixels(x, y, 1, 1, gl.RGBA, gl.FLOAT, pixel);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    return NEAR / (NEAR / FAR + pixel[3]! * (1 - NEAR / FAR));
+  }
+
+  paint(head: Float32Array, screenWidth: number, screenHeight: number, photo?: Exposure): void {
     const gl = this.#gl;
     const [gbuffer, paint, open, lit, air, sharp] = [
       this.#gbuffer,
@@ -2083,7 +2121,7 @@ class Painter {
     // Reflections sample the previous colour buffer from frame two
     // onward. Forget it on lens changes as well as a fresh start.
     this.#frame = cut ? 1 : this.#frame + 1;
-    const eye = three(4);
+    const centre = three(4);
     const [right, upward, back] = [three(8), three(12), three(16)];
     const high = head[7] ?? 0.5;
     this.#focal = this.#height / (2 * high);
@@ -2099,11 +2137,15 @@ class Painter {
       (halton((this.#frame % 16) + 1, 2) * 2 - 1) / this.#width,
       (halton((this.#frame % 16) + 1, 3) * 2 - 1) / this.#height,
     ];
-    const still = lensOf(right, upward, back, wide, high);
-    const lens = cut ? still : lensOf(right, upward, back, wide, high, nudge);
+    const sample =
+      photo &&
+      through(this.#frame - 1, photo, centre, right, upward, wide, high, this.#width, this.#height);
+    const eye = sample?.eye ?? centre;
+    const still = lensOf(right, upward, back, wide, high, sample?.shift);
+    const lens = cut || photo ? still : lensOf(right, upward, back, wide, high, nudge);
     // Where the last eye saw a place that is measured from this one.
     const shift = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-    const last = cut || !this.#before ? { lens: still, eye } : this.#before;
+    const last = cut || photo || !this.#before ? { lens: still, eye } : this.#before;
     eye.forEach((value, i) => {
       shift[12 + i] = value - (last.eye[i] ?? 0);
     });
@@ -2178,7 +2220,7 @@ class Painter {
           return matrix;
         })
       : [];
-    const mood = [head[19] ?? 1, 6, head[23] ?? 0.5, head[27] ?? 0.1];
+    const mood = [head[19] ?? 1, 6, head[23] ?? 0.5, (head[27] ?? 0.1) * 2 ** (photo?.ev ?? 0)];
     const about = {
       lens,
       unlens: inverse(lens),
@@ -2242,7 +2284,9 @@ class Painter {
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
-    this.#pools(eye, time);
+    // Frozen exposures look into the live wave field at its last
+    // world origin. Moving the lens must never scroll or clear it.
+    if (!photo) this.#pools(eye, time);
     this.#roadMirrors(eye);
 
     if (head[28] === -1) {
@@ -2391,31 +2435,33 @@ class Painter {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, (this.#models.length / POSE_STRIDE) * 4);
     gl.disable(gl.BLEND);
 
+    if (photo) {
+      // Frozen rain belongs to the same optical sample as the car.
+      // Keep a copy to refract without feeding the draw into itself.
+      this.#bind("sharp", first(sharp));
+      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, lit.width, lit.height);
+      this.#rain(eye, head[28] === 1);
+    }
     this.#bind("fresh", first(lit));
 
     const join = this.#pass(newer, "taa", taa);
     // A single old sample has half the weight on frame two. Increase
     // confidence only as independent subpixel samples accumulate.
-    gl.uniform1f(join.at("keep"), Math.min(0.93, 1 - 1 / this.#frame));
+    gl.uniform1f(join.at("keep"), photo ? -1 / this.#frame : Math.min(0.93, 1 - 1 / this.#frame));
     this.#cover();
 
     this.#bind("sharp", first(newer));
-    this.#pass(sharp, "blur", blur);
-    this.#cover();
-
-    // Each raindrop spans a single exposure. Resolve the world first
-    // so ghosts of the last shower cannot stick to the road in TAA.
-    const rain = this.#program("fall", fall, fallFragment);
-    gl.useProgram(rain.program);
-    gl.enable(gl.BLEND);
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-    const drops = Math.ceil((this.#weak ? 3840 : 9600) * (this.#blockData[284]! + 0.06));
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
-    if (!this.#weak) this.#rainOnCars(eye, head[28] === 1);
-    gl.disable(gl.BLEND);
+    if (!photo) {
+      this.#pass(sharp, "blur", blur);
+      this.#cover();
+      // Each moving drop spans a single exposure. Resolve the world
+      // first so ghosts of the last shower cannot stick to the road.
+      this.#rain(eye, head[28] === 1);
+    }
 
     // Bright things glow: halve the picture a few times, and add it up again.
-    let from = sharp;
+    const resolved = photo ? newer : sharp;
+    let from = resolved;
     this.#bloom.forEach((target, i) => {
       this.#bind("from", first(from));
       const { at } = this.#pass(target, "down", down);
@@ -2428,7 +2474,7 @@ class Painter {
     this.#bind("from", first(from));
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
-    gl.blendColor(0, 0, 0, cut ? 1 : 1 - Math.exp(-(head[3] ?? 0) * 1.6));
+    gl.blendColor(0, 0, 0, cut || photo ? 1 : 1 - Math.exp(-(head[3] ?? 0) * 1.6));
     this.#pass(this.#meter, "meter", meter);
     this.#cover();
     gl.blendColor(0, 0, 0, 0.62);
@@ -2455,7 +2501,7 @@ class Painter {
       );
       this.#scuttle(depth);
     }
-    this.#bind("bright", first(sharp));
+    this.#bind("bright", first(resolved));
     this.#bind("glow_map", first(this.#bloom[0] ?? sharp));
     const { at } = this.#pass(null, "show", viewFragment);
     gl.uniform4fv(at("driver"), head.subarray(28, 32));
@@ -2470,6 +2516,7 @@ class Painter {
     this.#cover();
 
     if (head[28] === 1) this.#cabin(head, screenWidth, screenHeight);
+    if (photo) return;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     const flat = this.#program("flat", flatVertex, flatFragment);
@@ -2485,7 +2532,7 @@ class Painter {
 export const startDrive: Start = async (
   canvas,
   url,
-  { seed, onRest, onFail, onProgress, onRoad, signal: leaving },
+  { seed, onRest, onFail, onProgress, onRoad, onPhoto, signal: leaving },
 ) => {
   const context = canvas.getContext("webgl2", {
     antialias: true,
@@ -2498,6 +2545,16 @@ export const startDrive: Start = async (
   const painter = new Painter(gl);
   const events = new AbortController();
   const speaker = new Speaker(events.signal);
+  const camera = new PhotoCamera(
+    canvas,
+    (state) => onPhoto?.(state),
+    (u, v) => painter.rangeAt(u, v),
+  );
+  let returning = false;
+  let armed = false;
+  let returningA = false,
+    returningB = false;
+  let touchStick = 0;
   painter.simplify(events.signal);
   let disposed = false;
   let running = false;
@@ -2509,6 +2566,7 @@ export const startDrive: Start = async (
     running = false;
     cancelAnimationFrame(frame);
     events.abort();
+    if (camera.active) camera.close();
     speaker.dispose();
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
@@ -2711,13 +2769,56 @@ export const startDrive: Start = async (
     listener: (event: HTMLElementEventMap[K]) => void,
   ) => canvas.addEventListener(name, listener, { signal });
 
+  function photo(action: PhotoAction) {
+    if (disposed || !ready || !running) return;
+    if (action !== "toggle") {
+      if (action === "hide") canvas.focus({ preventScroll: true });
+      camera.act(action);
+      return;
+    }
+    tapped = 0;
+    touchX = touchY = 0;
+    contacts.clear();
+    holding.delete("controller");
+    padBefore = -1;
+    armed = false;
+    touchStick = 0;
+    if (camera.active) {
+      camera.close();
+      returning = true;
+      returningA = returningB = true;
+      last = performance.now();
+      speaker.running = running;
+    } else {
+      camera.open(head, painter.body);
+      speaker.running = false;
+    }
+    canvas.focus({ preventScroll: true });
+  }
+
   on("pointerdown", (event) => {
     if (event.button !== 0) return;
+    if (camera.active) {
+      canvas.focus({ preventScroll: true });
+      camera.start(event);
+      return;
+    }
     const rect = canvas.getBoundingClientRect();
     touchX = (event.clientX - rect.left) / Math.max(1, rect.width);
     touchY = (event.clientY - rect.top) / Math.max(1, rect.height);
     speaker.wake(guest.module);
     canvas.focus();
+  });
+  on("pointermove", (event) => {
+    if (camera.active) camera.drag(event);
+  });
+  on("pointerup", (event) => camera.end(event));
+  on("pointercancel", (event) => camera.end(event));
+  on("lostpointercapture", (event) => camera.end(event));
+  on("wheel", (event) => {
+    if (!camera.active || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    camera.wheel(event.deltaY * (event.deltaMode === 0 ? 1 : 16));
   });
   on("keydown", (event) => {
     if (event.code === "KeyP" && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -2725,39 +2826,75 @@ export const startDrive: Start = async (
       canvas.blur();
       return;
     }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.code === "KeyO" || (camera.active && event.code === "Escape")) {
+      event.preventDefault();
+      if (!event.repeat) photo("toggle");
+      return;
+    }
+    if (camera.active) {
+      if ((event.repeat && holding.has(event.code)) || camera.key(event.code, event.repeat))
+        event.preventDefault();
+      return;
+    }
     const key = KEYS[event.code];
-    if (!key || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!key || (event.repeat && !holding.has(event.code))) return;
     event.preventDefault();
     speaker.wake(guest.module);
     if (!event.repeat) tapped |= key;
     holding.set(event.code, key);
   });
   on("keyup", (event) => {
+    camera.up(event.code);
     holding.delete(event.code);
   });
   on("focus", () => {
     focused = true;
   });
-  on("blur", () => {
+  // Let keyboard users tab through photo controls without leaving
+  // the current exposure. Tabbing past the toolbar pauses as usual.
+  const tool = (target: EventTarget | null) =>
+    camera.active && target instanceof Element && target.closest(".photo-controls");
+  const release = () => {
     focused = false;
+    camera.release();
     holding.clear();
     contacts.clear();
     tapped = 0;
     touchX = touchY = 0;
     if (running) onRest?.((resting = true));
+  };
+  on("blur", (event) => {
+    camera.release();
+    // A key released over the toolbar no longer reaches the canvas.
+    holding.clear();
+    if (!tool(event.relatedTarget)) release();
   });
+  canvas.parentElement?.addEventListener(
+    "focusout",
+    (event) => {
+      if (tool(event.target) && event.relatedTarget !== canvas && !tool(event.relatedTarget))
+        release();
+    },
+    { signal },
+  );
   // A tab switch may suspend animation frames before the next tick.
-  window.addEventListener("blur", () => canvas.blur(), { signal });
+  const loseFocus = () => {
+    canvas.blur();
+    if (focused) release();
+  };
+  window.addEventListener("blur", loseFocus, { signal });
   document.addEventListener(
     "visibilitychange",
     () => {
-      if (document.hidden) canvas.blur();
+      if (document.hidden) loseFocus();
     },
     { signal },
   );
   canvas.addEventListener(
     "pad",
     (event) => {
+      if (camera.active) return;
       const contact = (event as CustomEvent<PadSignal>).detail;
       const { button, held, pointer, axis } = contact;
       if (!held) {
@@ -2779,8 +2916,7 @@ export const startDrive: Start = async (
   );
 
   /** A game controller, if one is plugged in: the stick steers, the triggers drive. */
-  function controller(): { steer: number; gas: number; brake: number } {
-    const pad = navigator.getGamepads?.().find((one) => one?.mapping === "standard");
+  function controller(pad?: Gamepad): { steer: number; gas: number; brake: number } {
     actuator = pad?.vibrationActuator;
     if (actuator && unsupported.has(actuator)) actuator = undefined;
     if (!pad || !focused) {
@@ -2792,8 +2928,13 @@ export const startDrive: Start = async (
     const steady = Math.abs(stick) < 0.09 ? 0 : stick;
     const pressed = (index: number) => pad.buttons[index]?.pressed ?? false;
     let bits = 0;
-    if (pressed(0)) bits |= 16;
-    if (pressed(1)) bits |= panel === 0 ? SCHOOL : panel >= 6 && panel <= 10 ? 1024 : 16;
+    // Save and Back share the handbrake's face buttons. Wait for
+    // either button held across a resume to be lifted.
+    returningA &&= pressed(0);
+    returningB &&= pressed(1);
+    if (pressed(0) && !returningA) bits |= 16;
+    if (pressed(1) && !returningB)
+      bits |= panel === 0 ? SCHOOL : panel >= 6 && panel <= 10 ? 1024 : 16;
     if (pressed(3)) bits |= 32;
     if (pressed(2)) bits |= MANUAL;
     if (pressed(10)) bits |= 2048;
@@ -2844,7 +2985,7 @@ export const startDrive: Start = async (
     // The cockpit and HUD always use the full canvas. Limit the
     // offscreen buffers independently for software and small devices.
     const cap = painter.economy ? Math.sqrt(400_000 / (width * height)) : 1;
-    const scale = Math.min(cap, detail);
+    const scale = Math.min(cap, camera.active ? 1 : detail);
     painter.resize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
     return ratio;
   }
@@ -2873,9 +3014,34 @@ export const startDrive: Start = async (
   }
 
   function step(seconds: number): void {
+    const device = focused
+      ? (navigator.getGamepads?.().find((one) => one?.mapping === "standard") ?? undefined)
+      : undefined;
+    if (device && !camera.active) {
+      const tilt = device.axes[3] ?? 0;
+      if (Math.abs(tilt) < 0.2) armed = true;
+      touchStick = tilt < -0.88 && armed ? touchStick + Math.min(seconds, 0.08) : 0;
+      if (touchStick > 0.28) photo("toggle");
+    }
+    if (camera.active && camera.move(seconds, device)) {
+      photo("toggle");
+      return;
+    }
     const pixelRatio = layout();
     if (!pixelRatio) return;
-    const pad = controller();
+    if (camera.active) {
+      const exposure = camera.prepare(pixelRatio, painter.economy, (input) => {
+        guest.step(input, take);
+        return head;
+      });
+      if (exposure) {
+        painter.paint(head, canvas.width, canvas.height, exposure);
+        head[2] = 0;
+        camera.exposed();
+      }
+      return;
+    }
+    const pad = controller(device);
     let gas = pad.gas,
       brake = pad.brake,
       thumb = 0;
@@ -2913,6 +3079,11 @@ export const startDrive: Start = async (
     touchX = touchY = 0;
     tapped = 0;
     guest.step(input, take);
+    // Discard the photographic accumulation when play resumes.
+    if (returning) {
+      head[2] = 1;
+      returning = false;
+    }
     painter.paint(head, canvas.width, canvas.height);
     // Short pulses expire on their own if the tab loses focus or play stops.
     const impact = head[32] ?? 0;
@@ -2938,8 +3109,8 @@ export const startDrive: Start = async (
     const passed = now - last;
     last = now;
     try {
-      pace(passed);
-      step(passed / 1000);
+      if (!camera.active && !returning) pace(passed);
+      step(returning ? 1 / 60 : passed / 1000);
     } catch (error) {
       close();
       onFail?.();
@@ -2987,6 +3158,7 @@ export const startDrive: Start = async (
   );
 
   return {
+    photo,
     play() {
       if (disposed) return;
       speaker.wake(guest.module);
@@ -2996,7 +3168,7 @@ export const startDrive: Start = async (
     setRunning(next) {
       if (running === next || disposed) return;
       running = next;
-      speaker.running = next;
+      speaker.running = next && !camera.active;
       if (running) {
         last = performance.now();
         frame = requestAnimationFrame(tick);

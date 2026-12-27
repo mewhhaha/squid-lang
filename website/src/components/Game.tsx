@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { GameInfo, PadButton } from "../games/catalogue";
 import type { RoadPanel, RoadStatus, Session } from "../games/guest";
+import { PhotoControls } from "./PhotoControls";
+import type { PhotoAction, PhotoStatus } from "../games/drive/photograph";
 import { TouchPad, type PadSignal } from "../games/drive/thumb";
 
 type Status = "idle" | "loading" | "ready" | "failed";
@@ -20,6 +22,10 @@ export function Game({ game }: { game: GameInfo }) {
   const [status, setStatus] = useState<Status>("idle");
   const [progress, setProgress] = useState(0);
   const [road, setRoad] = useState<RoadStatus>();
+  const [photo, setPhoto] = useState<PhotoStatus>();
+  const capture = (action: PhotoAction) => {
+    sessionRef.current?.then((session) => session.photo?.(action)).catch(() => {});
+  };
   const [begun, setBegun] = useState(false);
   const [resting, setResting] = useState(true);
   const [seen, setSeen] = useState(false);
@@ -50,6 +56,7 @@ export function Game({ game }: { game: GameInfo }) {
           onRest: setResting,
           onFail: () => setStatus("failed"),
           onRoad: setRoad,
+          onPhoto: setPhoto,
           onProgress: setProgress,
           signal,
         }),
@@ -141,6 +148,7 @@ export function Game({ game }: { game: GameInfo }) {
       className="game"
       ref={gameRef}
       data-road={panel}
+      data-photo={photo ? true : undefined}
       data-status={status}
       data-playing={!waiting || undefined}
     >
@@ -157,6 +165,9 @@ export function Game({ game }: { game: GameInfo }) {
           role={begun ? "application" : "img"}
           aria-label={selection ? `Apex Ink, ${selection}, ${panel}` : game.alt}
         />
+        {photo && !photo.hidden && !waiting && status === "ready" && (
+          <PhotoControls state={photo} act={capture} />
+        )}
         {waiting && status !== "failed" && (
           <button type="button" className="game-play" onClick={play}>
             <span>{begun ? "Keep playing" : `Play ${game.name}`}</span>
@@ -185,7 +196,7 @@ export function Game({ game }: { game: GameInfo }) {
           </p>
         )}
       </div>
-      {begun && (!panel || (!waiting && status === "ready")) && (
+      {begun && !photo && (!panel || (!waiting && status === "ready")) && (
         <Pad
           canvas={canvasRef}
           move={game.move}
@@ -204,7 +215,14 @@ export function Game({ game }: { game: GameInfo }) {
           manual={panel === "race" && road?.manual === true}
         />
       )}
-      {selection && (
+      {photo && (
+        <output className="road-sr">
+          {selection}, photo mode. C changes view. The arrows orbit, plus and minus move the camera.
+          Brackets change the lens, Q and E the aperture, comma and period the focus, Z and X the
+          exposure. H hides or shows the controls. Enter saves a PNG. O resumes.
+        </output>
+      )}
+      {!photo && selection && (
         <output className="road-sr">
           {selection}, {road?.cup ? "Drift Cup" : "Factory"}, {isReplay(panel) ? "replay" : panel},{" "}
           {road?.manual ? "manual" : "automatic"}, assists {road?.assisted ? "on" : "off"}.
@@ -321,6 +339,16 @@ export function Game({ game }: { game: GameInfo }) {
         <button type="button" aria-pressed={muted} onClick={() => mute(!muted)}>
           {muted ? "Sound is off" : "Sound is on"}
         </button>
+        {panel && !waiting && status === "ready" && (
+          <button
+            type="button"
+            className={photo ? undefined : "photo-launch"}
+            title={photo ? "Reset the shot" : "O to take a photograph"}
+            onClick={() => capture(photo ? (photo.hidden ? "hide" : "reset") : "toggle")}
+          >
+            {photo ? (photo.hidden ? "Controls" : "Reset photo") : "Photo"}
+          </button>
+        )}
         {panel && !waiting && status === "ready" && (
           <button type="button" onClick={() => canvasRef.current?.blur()}>
             Pause

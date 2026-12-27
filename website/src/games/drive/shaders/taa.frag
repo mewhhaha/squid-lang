@@ -34,6 +34,15 @@ vec4 sharp_past(vec2 u) {
 }
 void main() {
   ivec2 at = ivec2(gl_FragCoord.xy);
+  if (keep < 0.0) {
+    // At rest every ray samples one point of the same lens. Average
+    // linear radiance at this pixel. Reprojection or neighbourhood
+    // clipping would bring out-of-focus branches back into focus.
+    vec3 now = texelFetch(fresh,at,0).rgb;
+    if (keep > -1.0) now = mix(texelFetch(past,at,0).rgb,now,-keep);
+    light = vec4(now,1.0-texelFetch(depths,at,0).r);
+    return;
+  }
   vec3 m1 = vec3(0.0), m2 = vec3(0.0), here = vec3(0.0);
   vec3 west = vec3(0), east = vec3(0), north = vec3(0), south = vec3(0);
   float surfaceDepth = 0.0;

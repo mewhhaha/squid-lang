@@ -1,6 +1,7 @@
 // Exercise the committed race through the browser's real guest adapter.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { through as sampleLens } from "../src/games/drive/pupil.ts";
 import { Impacts } from "../src/games/drive/impacts.ts";
 import { reduceBody } from "../src/games/drive/distance.ts";
 import { elements, lensBounds } from "../src/games/drive/elements.ts";
@@ -32,6 +33,7 @@ import {
   FLAPS,
   FOLDS,
   SIGHT,
+  AIRFLOW,
   PANEL_WORDS,
   CONDITION_WORDS,
   DRIVER_WORDS,
@@ -43,6 +45,41 @@ import {
 import { connectProcess, loadGuest } from "../src/games/guest.ts";
 import { Levers } from "../src/games/drive/levers.ts";
 
+// A 75 mm photograph at f/2. Test the actual projection at the
+// subject and either side of it. The blur disc adds its variance to
+// the pixel footprint without favouring a particular axis.
+for (const distance of [2, 4, 20]) {
+  const high = 12 / 75,
+    wide = (high * 1280) / 720;
+  const settings = { distance: 4, stop: 2, ev: 0 };
+  const average = [0, 0, 0, 0, 0];
+  const blur = (720 / (2 * high)) * (0.075 / 4) * (1 / 4 - 1 / distance);
+  for (let i = 0; i < 65; i++) {
+    const { eye, shift } = sampleLens(
+      i,
+      settings,
+      [0, 0, 0],
+      [1, 0, 0],
+      [0, 1, 0],
+      wide,
+      high,
+      1280,
+      720,
+    );
+    assert(Math.hypot(...eye) <= 0.075 / 4);
+    const x = 640 * (eye[0] / (distance * wide) + shift[0]);
+    const y = 360 * (eye[1] / (distance * high) + shift[1]);
+    if (distance === 4) assert(Math.max(Math.abs(x), Math.abs(y)) <= 0.5);
+    [x, y, x * x, y * y, x * y].forEach((value, k) => {
+      average[k] += value;
+    });
+    if (i > 0 && i % 8 === 0) {
+      const expected = 1 / 12 + (blur * blur) / 4;
+      for (const [k, value] of [0, 0, expected, expected, 0].entries())
+        assert(Math.abs(average[k] / (i + 1) - value) < 1e-8);
+    }
+  }
+}
 // A rendered pose survives skipped or repeated simulation steps. The
 // previous-transform shader expects seven vec4s per car, in this order.
 // The breathing pose should be continuous and repeat on replay seeks.
@@ -1857,7 +1894,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(Math.abs(yaw) < 0.545 && Math.abs(pitch) < 0.123 && Math.abs(roll) < 0.113);
   }
   assert.equal(condition[GAZE + 3], head[37]);
-  for (let k = SIGHT; k < CONDITION_WORDS; k += 4) {
+  for (const flow of condition.subarray(AIRFLOW)) assert(Math.abs(flow) < 70);
+  for (let k = SIGHT; k < AIRFLOW; k += 4) {
     const [side, high, closed, radius] = condition.subarray(k, k + 4);
     if (k > SIGHT && radius === 0) {
       assert.equal(Math.abs(side) + Math.abs(high) + Math.abs(closed), 0);
@@ -2848,6 +2886,65 @@ function checkSchool() {
       const firstTap = slowMotion ? 128 : 2048;
       const mid = schoolFrame(5, i === 0 ? firstTap : i % 45 === 12 ? 32 : 0, 0, 0, -0.75, dt);
       assert.equal(mid.panel, slowMotion ? 11 : 4);
+      // A photograph must preserve even the partial step we just
+      // displayed. The next frame below still has to match the tape.
+      if (i === 17) {
+        for (const kind of [1, 2, 3, 4, 5, 1]) {
+          const input = new Float32Array([
+            0.11,
+            4,
+            64,
+            920,
+            650,
+            128,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            1,
+            0,
+            1,
+            0,
+            kind,
+            -0.76,
+            0.11,
+            4.6,
+            58,
+            0.21,
+            -0.19,
+          ]);
+          game.step(input, (words) => {
+            const f = new Float32Array(words.buffer, words.byteOffset, words.length);
+            assert.equal(f[2], 1);
+            assert.equal(f[23], 0);
+            assert.equal(f[28], kind === 1 ? mid.camera : kind === 2 ? 0 : -1);
+            assert.equal(f[29], mid.steer);
+            assert.equal(f[31], mid.speed);
+            if (kind === 2) assert(Math.abs(f[7] - 12 / 58) < 1e-6);
+            const found = new Set();
+            for (let j = 40; j < words.length; j += 2 + words[j + 1]) {
+              const type = words[j];
+              found.add(type);
+              const body = f.subarray(j + 2, j + 2 + words[j + 1]);
+              if (type === 5)
+                for (let k = 0; k < body.length; k += 24) {
+                  const expected = lastExposure.poses.subarray(k, k + 12);
+                  assert.deepEqual(body.subarray(k, k + 12), expected);
+                  assert.deepEqual(body.subarray(k + 12, k + 24), expected);
+                }
+              if (type === 14) {
+                assert.equal(body[51], mid.gone);
+                assert.deepEqual(body.subarray(AIRFLOW), lastExposure.material.subarray(AIRFLOW));
+                assert(body[AIRFLOW] > 4);
+              }
+            }
+            for (const type of [4, 5, 11, 14]) assert(found.has(type));
+            for (const type of [8, 9, 12, 15, 17, 27]) assert(!found.has(type));
+          });
+        }
+      }
       if (i > 0) {
         const from = trail[i - 1].gone;
         const segment = row.gone - from;

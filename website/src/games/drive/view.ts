@@ -139,7 +139,8 @@ export const FLAPS = SHOES + 6 * 2;
 export const FOLDS = FLAPS + 6 * 4;
 export const PANEL_WORDS = 32;
 export const SIGHT = FOLDS + 6 * PANEL_WORDS;
-export const CONDITION_WORDS = SIGHT + 6 * 4;
+export const AIRFLOW = SIGHT + 6 * 4;
+export const CONDITION_WORDS = AIRFLOW + 6;
 
 // Millimetres of movement at the collar come from a quiet breath.
 // Use stage time so pausing, half speed and seeking preserve the pose.

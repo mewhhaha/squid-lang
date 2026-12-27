@@ -104,6 +104,10 @@ export const games: GameInfo[] = [
       ],
       ["B in the garage", "switch between Drift Cup and Factory"],
       [
+        "O or Photo",
+        "freeze a run or replay. Drag to orbit, click to focus and press Enter to save a PNG",
+      ],
+      [
         "← → in replay",
         "jump between passes, drift entries and lap endings, or tap a green flag to review a drift",
       ],

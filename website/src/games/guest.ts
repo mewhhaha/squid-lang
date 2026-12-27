@@ -1,3 +1,5 @@
+import type { PhotoAction, PhotoStatus } from "./drive/photograph";
+
 // Every game on the examples page has a Squid `#process`: a function that
 // makes the first state and a function that takes a step. The state lives in
 // the module. The page only ever sends an array of numbers and gets one back,
@@ -68,6 +70,7 @@ export function connectProcess(instance: WebAssembly.Instance, name: string, see
 export type Session = {
   /** The person asked to play: take the controls, and start the game if it has not begun. */
   play(): void;
+  photo?(action: PhotoAction): void;
   setRunning(running: boolean): void;
   setMuted(muted: boolean): void;
   dispose(): void;
@@ -129,6 +132,7 @@ export type Start = (
     onRest?: (resting: boolean) => void;
     /** The road game changes the thumb controls when it leaves the garage. */
     onRoad?: (status: RoadStatus) => void;
+    onPhoto?: (photo?: PhotoStatus) => void;
     /** Fraction of the scene built so far. */
     onProgress?: (fraction: number) => void;
     /** Told when the game breaks after it has started. */

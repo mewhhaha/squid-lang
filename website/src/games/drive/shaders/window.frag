@@ -16,7 +16,7 @@ uniform bool wet_front;
 uniform vec4 blades;
 uniform vec4 hatch;
 uniform mat4 model;
-uniform mat4 model_before;
+uniform float airflow;
 layout(location = 0) out vec4 light;
 
 // Invert the crank motion from rain.sq to find when the rubber
@@ -141,10 +141,8 @@ void main() {
       vec2 track = vec2(0.987*way,0.16);
       vec2 normal = vec2(-track.y,track.x);
       vec2 path = vec2(dot(sample_at,normal),dot(sample_at,track));
-      float forward = dot(model[3].xyz-model_before[3].xyz,model[2].xyz);
-      float speed = forward/max(reach.w,0.002);
       vec4 run = runnel(path,footprint,0.0043*sweep.w);
-      run.zw *= smoothstep(2.0,13.0,speed);
+      run.zw *= smoothstep(2.0,13.0,airflow);
       run.xy = normal*run.x+track*run.y;
       water = water_layer(water,run);
     }

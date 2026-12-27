@@ -237,6 +237,45 @@ to 6 (fast). The distance counts down to its apex. Brake early in a straight
 line and ease the throttle back in as the road opens. A well-driven Toyota can
 beat the more powerful BMW through the bends.
 
+## Photographs
+
+Press **O** or choose **Photo** in the game bar. This stops time in the
+garage, on the road and in replays, including halfway through a recorded
+step. **C** cycles through the current camera, a free orbit, passenger,
+over the shoulder and dash. **R** restores the starting view and settings.
+**H** hides the controls. Press it again or tap the picture to show them.
+
+Drag to orbit. Shift-drag or use two fingers to move the subject in the
+frame. Pinch or scroll to move closer. With a keyboard, use the arrows,
+WASD and the plus and minus keys respectively. Moving the camera or
+changing the lens takes you outside the car.
+
+- Use the brackets to change the lens from 16 to 135 mm. A longer lens
+  narrows the view. Back up for the same framing with a larger background.
+- Click or tap the road, a car or a tree to focus on it. Comma and period
+  fine-tune the distance. Select Focus again to return to automatic focus.
+- Q and E open and close the aperture. A lower f-number gives a shallower
+  depth of field. The cameras inside the car have fixed focus.
+- Z and X change the exposure in thirds of a stop. Each setting on the
+  strip can also be selected and adjusted with the minus and plus buttons.
+
+On a controller, push the right stick up briefly and release. Orbit with
+the left stick, pan with the right and move in and out with the triggers.
+Use the D-pad for lens and aperture, and the bumpers for exposure. Y
+cycles cameras, X hides the controls and Menu resets the shot.
+
+Hold still until **Ready** for the cleanest image. Enter, A or **Save PNG**
+downloads just the picture. A draft can be saved after the first nine
+samples. Press O, Escape, B on a controller or **Resume** to drive again.
+
+[The lens](pupil.ts) traces a different ray through the aperture on
+every sample. An offset projection keeps the chosen plane sharp as
+the eye moves. The renderer averages the light before tone mapping,
+with up to 65 samples for a long lens. Each ray sees the same simulation
+time, including airborne stones, water on the glass and the driver's
+grip. The airflow over a side window comes from the velocity along that
+car's own centreline, so a cut or a freeze preserves the streaks.
+
 ## Cars
 
 ### Drift Cup preparation

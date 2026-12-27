@@ -470,7 +470,7 @@ pub func grind (wake: own Wake) -> (car: Car) -> (i: U32) -> (dt: F32): Wake =>
 
 // Split the wake by apparent radius. Keep both lists disjoint. A tiny
 // flint uses a filtered speck, a close one carries its full 3D motion.
-pub func describe (wake: own Wake) -> (eye: Vec3) -> (reach: F32): (Wake,#[F32],#[F32]) =>
+pub func describe (wake: own Wake) -> (eye: Vec3) -> (reach: F32) -> (remember: Bool): (Wake,#[F32],#[F32]) =>
   let out: #[F32] = Array.with_capacity (wake.particles.length * 12)
   let stones: #[F32] = #[]
   for i in 0..wake.particles.length:
@@ -484,7 +484,7 @@ pub func describe (wake: own Wake) -> (eye: Vec3) -> (reach: F32): (Wake,#[F32],
       stones := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,p.seed, p.last.x,p.last.y,p.last.z,p.roll]
     else:
       out := self.extend #[p.p.x,p.p.y,p.p.z,p.size, p.kind,p.opacity * alpha,p.angle,if p.kind == leaf then p.age else t, p.v.x,p.v.y,p.v.z,p.seed]
-    if solid:
+    if solid and remember:
       wake.particles[i].last := p.p
       wake.particles[i].roll := p.angle
   return (wake,out,stones)

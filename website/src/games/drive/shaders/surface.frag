@@ -14,6 +14,7 @@ in vec4 before;
 uniform sampler2D grain;  // tarmac: slant, tone, height
 uniform sampler2D spatter; // coverage, arrival, thickness, tone
 uniform sampler2D ripples;
+uniform vec2 wake_cells;
 uniform sampler2D clouds; // four soft noises
 vec3 material(vec2 uv, float layer) {
   return texture(materials, vec3(uv, layer)).rgb;
@@ -206,7 +207,7 @@ void gravel(inout Skin s, vec3 w, float left, float lap, float line_at, float fa
     // slopes. Project the wave onto the same irregular flooded areas
     // that drive tyre grip. No water sheen reaches the dry gravel.
     float cellSize = 32.0 / float(textureSize(ripples,0).x);
-    vec2 centre = floor(eye.xz/cellSize+0.5)*cellSize;
+    vec2 centre = wake_cells*cellSize;
     vec2 q = (w.xz-centre)/32.0;
     float fade = 1.0 - smoothstep(0.39,0.49,max(abs(q.x),abs(q.y)));
     vec4 wake = textureLod(ripples,q+0.5,0.0) * (fade * pool);
