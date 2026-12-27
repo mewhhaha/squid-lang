@@ -58,7 +58,7 @@ const the_instruments: U32 = 10
 const the_water: U32 = 13    // glass dimensions, then one quad per drop
 const the_motor: U32 = 15    // controls for synthesis on the audio thread
 const the_cues: U32 = 12     // the mixer's driveline and surface readings
-const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage, windscreen and panels
+const the_condition: U32 = 14  // steering, mud, lateral load, gear linkage, windscreen, panels and eyes
 const the_film: U32 = 16     // arcs left by water and dirt on the blades
 const the_pressure: U32 = 17 // swept tyre contacts on standing water
 const the_sheets: U32 = 18   // water thrown sideways by the tread
@@ -1797,7 +1797,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for i in size..fleet.count:
     lamps := self.extend #[0.0, 1.0, 0.0, 0.0]
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 780
+  let condition: #[F32] = Array.with_capacity 804
   for car in state.cars:
     condition := self.extend #[car.steer, car.soil_left, car.soil_right, car.push_side]
   condition := complete_row self size 4
@@ -1870,6 +1870,10 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   for car in state.cars:
     condition := dents.describe self car.damage car.chassis
   condition := complete_row self size 32
+  for car in state.cars:
+    let (focus_x, focus_y) = motion.sight car.gaze
+    condition := self.extend #[focus_x, focus_y, motion.blink state.time car.chassis.id, 2.64 + 0.53*veil]
+  condition := complete_row self size 4
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs state.tree_bounds view told.economy
   out := parcel self the_draws (draws state view told.economy)

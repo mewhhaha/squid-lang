@@ -138,7 +138,8 @@ export const SHOES = PEDALS + 6 * 4;
 export const FLAPS = SHOES + 6 * 2;
 export const FOLDS = FLAPS + 6 * 4;
 export const PANEL_WORDS = 32;
-export const CONDITION_WORDS = FOLDS + 6 * PANEL_WORDS;
+export const SIGHT = FOLDS + 6 * PANEL_WORDS;
+export const CONDITION_WORDS = SIGHT + 6 * 4;
 
 // Save one pose per car per presented picture. A replay may simulate
 // several inputs between draws, or show the same state twice.

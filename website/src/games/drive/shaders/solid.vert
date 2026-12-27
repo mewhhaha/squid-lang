@@ -535,6 +535,15 @@ void main() {
   colour = vec4(tint.rgb * tint.rgb, seed);
   made = trait;
   #if defined(CAR) && !defined(BONNET)
+  if (trait.z == 19u) {
+    // Undo the roll, glance and pitch in reverse order. Interpolate the
+    // unnormalised viewing ray, so perspective holds across the shield.
+    vec3 ray = at*mat3(model);
+    ray.xy = rotation(-gaze.z)*ray.xy;
+    ray.xz = rotation(gaze.x)*ray.xz;
+    ray.yz = rotation(gaze.y)*ray.yz;
+    face_local = ray;
+  }
   if (inPanel) {
     made.z = 50u + trait.z;
     if (badge.w != 86.0) skin.x = 1.0-skin.x;

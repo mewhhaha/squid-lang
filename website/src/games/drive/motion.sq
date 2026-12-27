@@ -3,7 +3,7 @@
 // Everything else follows from that: weight shifts, tails slide, wheels lock.
 
 import * as math from "std/math"
-import { at, fade } from "./bits"
+import { at, fade, chance } from "./bits"
 import * as circuit from "./circuit"
 import * as fleet from "./fleet"
 import * as drift from "./drift"
@@ -59,9 +59,12 @@ const fresh: Paint = $Paint {door: clean, nose: clean, tail: clean}
 // The driver turns ahead of a bend and lags behind a sudden movement
 // of the car. These three damped axes are visual, never steering inputs.
 pub type Axis is data = $Axis { angle: F32, velocity: F32 }
-pub type Gaze is data = $Gaze { yaw: Axis, pitch: Axis, roll: Axis }
+pub type Gaze is data = $Gaze { yaw: Axis, pitch: Axis, roll: Axis, focus: Axis, elevation: Axis }
 const centred: Axis = $Axis {angle: 0.0, velocity: 0.0}
-pub const forward: Gaze = $Gaze {yaw: centred, pitch: centred, roll: centred}
+pub const forward: Gaze = $Gaze {
+  yaw: centred, pitch: centred, roll: centred,
+  focus: centred, elevation: $Axis { angle: -0.035, velocity: 0.0 },
+}
 
 pub type Car is data = $Car {
   chassis: Chassis,
@@ -153,7 +156,7 @@ func track (axis: Axis) -> (target: F32) -> (rate: F32) -> (dt: F32): Axis =>
   // angular velocity through quick changes of direction on the gravel.
   let distance = axis.angle - target
   let change = (axis.velocity + rate*distance)*dt
-  let decay = fade rate dt
+  let decay = math.exp_f32 (0.0 - rate*dt)
   return $Axis {
     angle: target + (distance+change)*decay,
     velocity: (axis.velocity-rate*change)*decay,
@@ -176,11 +179,37 @@ pub func watch (road: circuit.Circuit) -> (car: Car) -> (dt: F32): Gaze =>
   let rise = ((point.y-car.y)/range - car.pitch)*moving
   let pitch = clamp (-0.12) 0.12 (rise*0.47+car.push_long*0.0062)
   let roll = clamp (-0.11) 0.11 (car.push_side*0.0045-car.lean*0.5)
+  // Fixate the exit before the slower helmet catches up. The eyes
+  // stay closer to the road tangent as the neck yields under braking.
+  let target = lerp (car.steer*0.52) (lerp bend travel 0.20) moving
   return $Gaze {
+    focus: track car.gaze.focus (clamp (-0.75) 0.75 target) 39.0 dt,
+    elevation: track car.gaze.elevation (clamp (-0.20) 0.17 (0.86*rise - 0.035)) 43.0 dt,
     yaw: track car.gaze.yaw (clamp (-0.54) 0.54 turn) 16.0 dt,
     pitch: track car.gaze.pitch pitch 21.0 dt,
     roll: track car.gaze.roll roll 17.0 dt,
   }
+
+// Inverse of the three helmet rotations in driver_pose. The target
+// is in car space. The visor needs a direction relative to the head.
+pub func sight (look: Gaze): (F32, F32) =>
+  let (s,c) = sin_cos look.focus.angle
+  let (high,reach) = sin_cos look.elevation.angle
+  let (sr,cr) = sin_cos look.roll.angle
+  let x = cr*s*reach + sr*high
+  let y = cr*high - sr*s*reach
+  let (sy,cy) = sin_cos look.yaw.angle
+  let z = sy*x + cy*c*reach
+  let (sp,cp) = sin_cos look.pitch.angle
+  let depth = max 0.2 (cp*z + sp*y)
+  return (clamp (-0.36) 0.36 ((cy*x - sy*c*reach)/depth), clamp (-0.24) 0.24 ((cp*y - sp*z)/depth))
+
+// The lid closes faster than it reopens. Sample the stage clock so
+// a replay seek or a speed change preserves the original movement.
+pub func blink (time: F32) -> (id: U32): F32 =>
+  let cycle = F32.to_u32 (time/6.4)
+  let phase = time - U32.to_f32 cycle*6.4 - (0.94 + 4.52*chance (id+1) (cycle+51))
+  return smoothstep 0.0 0.064 phase * (1.0-smoothstep 0.088 0.202 phase)
 
 pub func measured (road: circuit.Circuit) -> (car: Car): drift.Sample =>
   let forward = car.vx * circuit.between road road.ahead_x car.spot + car.vz * circuit.between road road.ahead_z car.spot

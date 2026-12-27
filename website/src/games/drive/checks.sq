@@ -1874,11 +1874,18 @@ func check_gaze (): Unit ! { test.Test } =>
   let mirror = @copy pose
   pose.steer := 0.42
   mirror.steer := -0.42
+  mirror.lean := 0.0 - pose.lean
   for i in 0u32..45u32:
     let before = pose.gaze.yaw.angle
     pose.gaze := motion.watch road pose (1.0 / 60.0)
     mirror.gaze := motion.watch road mirror (1.0 / 60.0)
     use test.near "stationary look is symmetric" 0.00001 pose.gaze.yaw.angle (0.0-mirror.gaze.yaw.angle)
+    let (a,b) = motion.sight pose.gaze
+    let (u,v) = motion.sight mirror.gaze
+    use test.near "pupils look opposite ways" 0.00001 a (0.0-u)
+    use test.near "same height" 0.00001 b v
+    if i == 2:
+      use test.holds "focus leads helmet into turn" (a > 0.064 and a > pose.gaze.yaw.angle)
     use test.holds "controlled turn" (abs (before-pose.gaze.yaw.angle)<0.020)
   use test.near "head settles toward the turn" 0.0002 (0.42*0.45) pose.gaze.yaw.angle
 
@@ -1901,10 +1908,28 @@ func check_gaze (): Unit ! { test.Test } =>
     for _ in 0u32..6u32:
       fast.gaze := motion.watch road fast (1.0 / 120.0)
     use test.near "eyes follow the road" 0.00001 pose.gaze.yaw.angle mirror.gaze.yaw.angle
+    let (a,b) = motion.sight pose.gaze
+    let (u,v) = motion.sight fast.gaze
+    let (r,t) = motion.sight mirror.gaze
+    use test.near "opposite lock does not move the pupils" 0.00001 a r
+    use test.near "same focus at 20 and 120 Hz" 0.00005 a u
+    use test.near "same height at 20 and 120 Hz" 0.00005 b v
+    use test.holds "anatomical stops" (abs a <= 0.36 and abs t <= 0.24)
     use test.near "same glance on a slower display" 0.003 pose.gaze.yaw.angle fast.gaze.yaw.angle
   use test.holds "look through the slide" (pose.gaze.yaw.angle < -0.19)
   use test.holds "deceleration tips the helmet forward" (pose.gaze.pitch.angle < -0.014)
   use test.holds "centrifugal load" (pose.gaze.roll.angle > 0.04)
+  for id in 0..fleet.count:
+    let closed = 0u32
+    let moving = 0u32
+    for i in 0u32..768u32:
+      let closure = motion.blink (U32.to_f32 i/120.0) id
+      if closure >= 1.0:
+        closed := self + 1
+      else if closure > 0.0:
+        moving := self + 1
+    use test.holds "brief closure" (closed >= 2 and closed <= 4)
+    use test.holds "lid travel" (moving >= 20 and moving <= 23)
   return ()
 
 io test_gaze (): test.Report => test.run check_gaze

@@ -393,7 +393,16 @@ adjusters and stitched collar in seat coordinates so the same harness
 can switch driving sides.
 
 [helmet.sq](helmet.sq) forms the shell, gasket, smoked visor and catches.
-Each driver wears their car number on the helmet. [driver.sq](driver.sq) makes the sleeves, palms and
+Each driver wears their car number on the helmet. Up close, the
+[visor shader](shaders/visor.glsl) follows the viewing ray through both
+sides of the curved shield. It intersects the brow, lids and bridge
+inside the balaclava and shades each cornea separately. The pupil
+follows the road sooner than the helmet. Its direction is relative to
+the driver's head after pitch, yaw and roll. The blink timing follows
+the stage clock through camera changes and replay seeks. The facial
+dimensions and shield thickness are visual estimates.
+
+[driver.sq](driver.sq) makes the sleeves, palms and
 individual fingers at two resolutions. The fingertips carry rounded caps
 with a shared normal at each pole. Both views sample the same leather,
 perforations, stitching and cuff embroidery in [textile.glsl](shaders/textile.glsl).

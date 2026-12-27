@@ -1204,6 +1204,19 @@ void main() {
     s.open = 0.76;
     s.rough = mix(0.32,0.056,lens*(1.0-sunstrip));
     s.stuff = mix(0.93,0.17,sunstrip)*lens;
+    #if defined(CAR) && !defined(BONNET)
+    float pixel = max(0.13,0.38*length(fwidth(local))*1000.0);
+    float show = lens*(1.0-sunstrip)*smoothstep(0.015,0.085,angle)
+               * (1.0-smoothstep(2.4,6.0,length(at)));
+    if (show>0.001) {
+      vec3 under = eyes(local,face_local,badge.w,pixel);
+      // The smoke tint darkens on the long oblique path through the
+      // shield. Retain the Fresnel reflection from its outer surface.
+      vec3 transmission = mix(vec3(0.17,0.10,0.075),vec3(0.78,0.84,0.94),tint);
+      s.tint = mix(s.tint,under*transmission,show);
+      s.stuff = mix(s.stuff,0.0,show);
+    }
+    #endif
   }
   bool lens = kind == 11u || kind == 30u || kind == 21u;
   if (lens || kind == 12u || kind == 39u || (kind == 3u && local.y < 1.13)) {
