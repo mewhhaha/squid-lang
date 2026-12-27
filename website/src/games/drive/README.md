@@ -1007,8 +1007,18 @@ On the higher setting, the renderer traces the view through both
 interfaces of a drop into the lit cabin or scenery behind the window.
 The blur buffer holds a temporary copy of just the regions behind the
 nearby panes. Refraction reaches up to 3% of the image height and a
-depth test keeps the rays from picking up foreground objects. On the
-bonnet, streaks move with distance travelled.
+depth test keeps the rays from picking up foreground objects.
+
+[Water on the paint](shaders/coat.glsl) uses a three-dimensional grid
+fixed to the body. Projecting each bead onto the local tangent plane
+keeps the highlights continuous over a rolled wing or a panel joint.
+The finer beads fade out as the pixel footprint grows. Larger drops
+draw winding trails down the doors. On the bonnet and roof, the
+distance travelled advances the water towards the rear of the car.
+The ivory roof of the Trabant uses a second enamel colour under the
+same wet coating. On parts such as the roof and the tyres, the shader
+keeps the calculated shading separate from the byte that identifies
+the material variant.
 
 [spray.sq](spray.sq) intersects the paths of airborne clods, stones and water
 with the moving, tilted windscreen of the selected car. Impacts scatter

@@ -80,6 +80,7 @@ import steering from "./drive/shaders/steering.glsl?raw";
 import scuttleVertex from "./drive/shaders/scuttle.vert?raw";
 import scuttleFragment from "./drive/shaders/scuttle.frag?raw";
 import cabinMesh from "./drive/shaders/cabin.vert?raw";
+import wetPaint from "./drive/shaders/coat.glsl?raw";
 import wetPane from "./drive/shaders/pane.glsl?raw";
 import cabinSurface from "./drive/shaders/cabin.frag?raw";
 import waterSurface from "./drive/shaders/sheet.glsl?raw";
@@ -400,6 +401,7 @@ type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number
 
 const cabinVertex = steering + cabinMesh;
 const surface = textile + visor + bodySurface;
+const carSurface = wetPane + wetPaint + surface;
 const cabinFragment = aperture + wetPane + textile + cabinSurface;
 const cabinLight = aperture + bounce;
 const windowFragment = waterSurface + wetPane + windowSurface;
@@ -1466,10 +1468,11 @@ class Painter {
 
   #surface(kind: number, pass: string): Program {
     const features = KINDS[kind] ?? "";
+    const vehicle = features.includes("CAR");
     return this.#program(
       `surface ${kind} ${pass}`,
-      features.includes("CAR") ? carVertex : solid,
-      surface,
+      vehicle ? carVertex : solid,
+      vehicle ? carSurface : surface,
       `${features} ${pass}`,
     );
   }

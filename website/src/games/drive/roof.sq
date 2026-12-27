@@ -9,7 +9,8 @@ import { Chassis } from "./fleet"
 import { Shape, corner, stuff, weave } from "./shape"
 
 const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
-const ivory = stuff 0xebe6d9 0.30 0.0 shape.plain 0.83
+// A quarter selects a fixed second colour under the clear coat.
+const ivory = stuff 0xebe6d9 0.30 0.0 shape.paint 0.25
 const trim = stuff 0x17181a 0.43 0.0 shape.plain 0.64
 const seal = stuff 0x090a0d 0.71 0.0 shape.plain 0.46
 const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
