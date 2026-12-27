@@ -732,6 +732,29 @@ fn packVariantPayloadInto(g: Generator&, f: const Fn&, sum_ty: Ty, payload_ty: T
     }
     return Error.none;
 }
+// More words than this are read only for the constructor that has them.
+let max_common_words: i64 = 6;
+// How many words of 32 bits the payload of a constructor has, if it is nothing else, or -1.
+fn payloadWords(g: Generator&, f: const Fn&, ty: Ty, cases: wasmty::Variants, at: i64, id: u32) -> i64, Error {
+    let slots, error = g.types.layout(ty);
+    if error != Error.none { return -1, g.typeFailure(g.units[f.unit - 1], id); }
+    let is_out, error = g.types.variantOutlined(ty, at);
+    if error != Error.none { return -1, g.typeFailure(g.units[f.unit - 1], id); }
+    if is_out { return if slots[1] == VT_i32 { 1 } else { -1 }, Error.none; }
+    let payload = g.types.variant_payloads[cases.payloads + at];
+    let bytes, error = flatBytes(g, f, payload, id);
+    if error != Error.none { return -1, error; }
+    if bytes == 0 { return 0, Error.none; }
+    let boxed, error = isBoxed(g, f, payload, id);
+    if error != Error.none { return -1, error; }
+    let plain, error = g.types.isPlainMem(payload);
+    if error != Error.none { return -1, g.typeFailure(g.units[f.unit - 1], id); }
+    let words, error = g.types.layout(payload);
+    if error != Error.none { return -1, g.typeFailure(g.units[f.unit - 1], id); }
+    if boxed || !plain || words.len > max_common_words || (bytes as i64) != words.len * 4 { return -1, Error.none; }
+    for word, index in words { if word != VT_i32 || slots[index + 1] != VT_i32 { return -1, Error.none; } }
+    return words.len, Error.none;
+}
 recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: Ty, id: u32, mem_idx: u32 = 0) -> Val, Error {
     if ty == wasmty::unit || ty == wasmty::never {
         return fresh(g, f, ty, id);
@@ -961,12 +984,29 @@ recursive fn loadAt(g: Generator&, f: const Fn&, address: u32, offset: u32, ty: 
                 if perr2 != Error.none { return neverVal(), g.typeFailure(g.units[f.unit - 1], id); }
                 return result, Error.none;
             }
+            // Payloads of nothing but whole words are at the same places for all constructors that have them, so that no
+            // test is needed. What a smaller payload does not have is never looked at.
+            var common: i64 = 0;
+            for ci in 0..(cases.len as i64) {
+                let words, error = payloadWords(g, f, ty, cases, ci, id);
+                if error != Error.none { return neverVal(), error; }
+                common = max(common, words);
+            }
+            for index in 0..common {
+                lget(g, address);
+                op(g, OP_i32_load);
+                emitMemArg(g, 2, offset + payload_off + (index as u32) * 4, mem_idx);
+                lset(g, w(g, result, index + 1));
+            }
             for ci in 0..(cases.len as i64) {
                 let pty = g.types.variant_payloads[cases.payloads + ci];
                 let is_out, oerr = g.types.variantOutlined(ty, ci);
                 let pb, pberr = flatBytes(g, f, pty, id);
                 if pberr != Error.none { return neverVal(), pberr; }
                 if !(oerr == Error.none && is_out) && pb == 0 { continue; }
+                let words, werr = payloadWords(g, f, ty, cases, ci, id);
+                if werr != Error.none { return neverVal(), werr; }
+                if words >= 0 { continue; }
                 let ctag = g.types.variant_tags[cases.tags + ci];
                 lget(g, tag_loc);
                 i32Const(g, ctag);
