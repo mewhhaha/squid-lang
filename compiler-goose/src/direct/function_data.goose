@@ -626,7 +626,11 @@ recursive fn indexedUpdate(g: Generator&, f: Fn&, id: u32, container: Val, at: i
             return container, Error.none;
         }
     }
-    if at > 0 && !squid_check_storage_types::isShared(m.types, container_core_ty) {
+    var has_prior_index = false;
+    for pi in 0..at {
+        if selectors[pi].kind == core::UpdateKind.index { has_prior_index = true; break; }
+    }
+    if at > 0 && !has_prior_index && !squid_check_storage_types::isShared(m.types, container_core_ty) {
         recordOwnedField(g, f, m, info.root, container);
     }
     let address, error = elementAddress(g, f, container, index, id, container_core_ty, true, proven);
@@ -850,8 +854,60 @@ fn compatibleBoxedField(g: const Generator&, nominal_owner: bool, repl_ty: Ty, f
 // A zero-word cache entry certifies only this field of this box version.
 // It follows the same scope, copy, alias and write invalidation as loads.
 fn recordWritableField(g: const Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty) {
-    if tagOf(g, ty) == wasmty::Tag.array && !g.types.arrayFrozen(ty) {
+    if isMutableOwnerTag(tagOf(g, ty)) && !g.types.arrayFrozen(ty) {
         recordCheckedFieldVal(f, ptr, offset, Val { ty: ty });
+    }
+}
+recursive fn propagateFlatFieldWritable(g: Generator&, f: Fn&, ptr: u32, base_off: u32, value: Val, depth: i64 = 0) {
+    if depth > 8 || value.len < 2 || f.checked_field_vals_len == 0 { return; }
+    let tag = tagOf(g, value.ty);
+    if isMutableOwnerTag(tag) && value.len == 2 {
+        if findCheckedFieldVal(f, ptr, base_off, value.ty) >= 0 {
+            recordMutableScoped(g, f, value);
+        }
+        return;
+    }
+    if tag == wasmty::Tag.nominal {
+        let cases, cerr = g.types.variants(value.ty);
+        if cerr != Error.none || cases.len != 1 { return; }
+        let payload = g.types.variant_payloads[cases.payloads];
+        let layout, lerr = g.types.layout(payload);
+        if lerr != Error.none || layout.len != value.len { return; }
+        propagateFlatFieldWritable(g, f, ptr, base_off, Val { payload, value.start, value.len }, depth + 1);
+    } else if tag == wasmty::Tag.record {
+        let rn = g.types.node(value.ty);
+        var woff: u32 = 0;
+        for i in 0..(rn.b as i64) {
+            let fty = g.types.recordField(value.ty, i).ty;
+            let flay, ferr = g.types.layout(fty);
+            if ferr != Error.none { return; }
+            let flen = flay.len as u32;
+            if woff + flen > value.len { return; }
+            if flen >= 2 {
+                let foff, oerr = g.types.recordFieldByteOffset(value.ty, i);
+                if oerr == Error.none {
+                    propagateFlatFieldWritable(g, f, ptr, base_off + foff, Val { fty, value.start + woff, flen }, depth + 1);
+                }
+            }
+            woff += flen;
+        }
+    } else if tag == wasmty::Tag.tuple {
+        let tn = g.types.node(value.ty);
+        var woff: u32 = 0;
+        for i in 0..(tn.b as i64) {
+            let ety = g.types.words[tn.a + i];
+            let elay, eerr = g.types.layout(ety);
+            if eerr != Error.none { return; }
+            let elen = elay.len as u32;
+            if woff + elen > value.len { return; }
+            if elen >= 2 {
+                let eoff, oerr = g.types.tupleItemByteOffset(value.ty, i);
+                if oerr == Error.none {
+                    propagateFlatFieldWritable(g, f, ptr, base_off + eoff, Val { ety, value.start + woff, elen }, depth + 1);
+                }
+            }
+            woff += elen;
+        }
     }
 }
 fn boxedWritableFields(g: Generator&, f: Fn&, value: Val, restore: bool, mask: u64) -> u64 {
@@ -874,7 +930,7 @@ fn boxedWritableFields(g: Generator&, f: Fn&, value: Val, restore: bool, mask: u
     for i in 0..(shape.b as i64) {
         if ordinal >= 64 { break; }
         let field = if shape.tag == wasmty::Tag.record { g.types.recordField(ty, i).ty } else { g.types.words[shape.a + i] };
-        if tagOf(g, field) != wasmty::Tag.array { continue; }
+        if !isMutableOwnerTag(tagOf(g, field)) { continue; }
         let bit = (1 as u64) << ordinal;
         ordinal += 1;
         if (restore && (mask & bit) == 0) || g.types.arrayFrozen(field) { continue; }
@@ -901,18 +957,41 @@ fn boxedWritableFields(g: Generator&, f: Fn&, value: Val, restore: bool, mask: u
 fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32) -> Val, Error {
     let tag = tagOf(g, ty);
     var cache = isMutableOwnerTag(tag) || tag == wasmty::Tag.view;
+    var is_boxed_sub = false;
     if tag == wasmty::Tag.nominal || tag == wasmty::Tag.record || tag == wasmty::Tag.tuple {
         let boxed, err = isBoxed(g, f, ty, id);
         if err != Error.none { return neverVal(), err; }
         cache = boxed;
+        is_boxed_sub = boxed;
     }
-    if !cache { return readFlat(g, f, ptr, offset, ty, id); }
+    if !cache {
+        let value, err = readFlat(g, f, ptr, offset, ty, id);
+        if err == Error.none && f.checked_field_vals_len != 0 && value.len >= 2 &&
+            (tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal) {
+            propagateFlatFieldWritable(g, f, ptr, offset, value, 0);
+        }
+        return value, err;
+    }
     let at = findCheckedFieldVal(f, ptr, offset, ty);
     if at >= 0 && f.checked_field_vals[at].val.len != 0 { return f.checked_field_vals[at].val, Error.none; }
     let value, err = readFlat(g, f, ptr, offset, ty, id);
     if err == Error.none {
         if at >= 0 { recordMutableScoped(g, f, value); }
+        let prior_len = f.checked_field_vals_len;
         recordCheckedFieldVal(f, ptr, offset, value);
+        if is_boxed_sub && value.len == 1 && w(g, value, 0) != ptr && prior_len != 0 {
+            let sub_bytes, berr = g.types.flatBytes(ty);
+            if berr == Error.none && sub_bytes != 0 {
+                let sub_ptr = w(g, value, 0);
+                for fi in 0..prior_len {
+                    let e = f.checked_field_vals[fi];
+                    if e.ptr == ptr && e.offset >= offset && e.offset < offset + sub_bytes &&
+                        !(e.offset == offset && e.val.ty == ty) {
+                        recordCheckedFieldVal(f, sub_ptr, e.offset - offset, e.val);
+                    }
+                }
+            }
+        }
     }
     return value, err;
 }

@@ -1582,7 +1582,21 @@ fn pushWorkerResult(g: Generator&, f: Fn&, value: Val) {
     let spec = g.s.worker_specs[f.worker_spec];
     if spec.drop_param == 0xff {
         push(g, value);
-        if spec.checked_return { lget(g, ensureCheckedGrow(g, f, value)); }
+        if spec.checked_return {
+            let s0 = w(g, value, 0);
+            let s1 = w(g, value, 1);
+            let wm = findWorkerM(g, f, s0, s1);
+            let cg = if wm >= 0 { -1 } else { findCheckedGrow(f, s0, s1) };
+            if wm >= 0 {
+                lget(g, g.s.worker_facts[wm].entry);
+            } else if cg >= 0 {
+                lget(g, checkedEntry(g, f, cg));
+            } else if !mayFork(g, f) {
+                emitOwnerEntryUnchecked(g, s0);
+            } else {
+                lget(g, ensureCheckedGrow(g, f, value));
+            }
+        }
         return;
     }
     let dstart = spec.drop_word_start as i64;
@@ -2881,7 +2895,10 @@ fn recursiveWorker(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
             }
             if spec.drop_param == 0xff && tagOf(g, inst.result) == wasmty::Tag.array && !g.types.arrayFrozen(inst.result) {
                 let origin = summarizeOwnerReturn(g, BindingRef { key.unit, key.id }, param_count);
-                spec.checked_return = origin == owner_fresh;
+                // Only add checked_return for fresh owners when a worker is already
+                // being emitted for checked params; applyOwnerReturn already records
+                // lazy CheckedGrow on ordinary fresh-returning calls with no bloat.
+                if any_mode && origin == owner_fresh { spec.checked_return = true; }
                 for leaf in spec.leaves[..spec.leaves_len] {
                     if leaf.param_idx == origin && leaf.word_off == 0 && leaf.kind != 3 &&
                         g.s.tys[inst.parameters.start + leaf.param_idx] == inst.result { spec.checked_return = true; }
@@ -3698,6 +3715,61 @@ recursive fn fnResultOwnerSlots(g: Generator&, f: Fn&, ty: Ty, words: u32, out: 
     }
 }
 
+// Follow the declared ownership boundary inside a boxed block's flat byte layout,
+// descending through nested inline records, tuples and single-constructor nominals.
+recursive fn seedBoxedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TId, ptr: u32, base_off: u32, direct_ty: Ty, depth: i64) {
+    if depth > 12 || tid == 0 || storage::isShared(m.types, tid) { return; }
+    let n = m.types.node(tid);
+    if n.tag == types::Tag.usage || n.tag == types::Tag.forall {
+        seedBoxedWritableLeaves(g, f, m, n.a, ptr, base_off, direct_ty, depth + 1);
+        return;
+    }
+    let dtag = tagOf(g, direct_ty);
+    if isMutableOwnerTag(dtag) {
+        if !g.types.arrayFrozen(direct_ty) && (n.tag == types::Tag.array ||
+            (n.tag == types::Tag.nominal && coreTypeHoldsOwnedUnshared(g, m, tid, 0))) {
+            recordWritableField(g, f, ptr, base_off, direct_ty);
+        }
+        return;
+    }
+    if dtag == wasmty::Tag.nominal && n.tag == types::Tag.nominal && g.hasUnit(n.a) {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(direct_ty);
+        if pk_err != Error.none || is_pk { return; }
+        let cases, cerr = g.types.variants(direct_ty);
+        if cerr != Error.none || cases.len != 1 { return; }
+        let boxed, berr = g.types.boxed(direct_ty);
+        if berr != Error.none { return; }
+        if boxed {
+            let outlined, oerr = g.types.variantOutlined(direct_ty, 0);
+            if oerr != Error.none || outlined { return; }
+        }
+        let owner .= g.units[n.a - 1];
+        let ordinal, oerr2 = g.types.nominalOrdinal(owner, types::NominalIdentity { n.a, n.b });
+        if oerr2 != Error.none || owner.nominal(ordinal).is_opaque { return; }
+        let ctors = owner.nominalConstructors(ordinal);
+        if ctors.len != 1 { return; }
+        let payload = g.types.variant_payloads[cases.payloads];
+        seedBoxedWritableLeaves(g, f, owner, owner.constructor(ctors[0]).payload, ptr, base_off, payload, depth + 1);
+    } else if dtag == wasmty::Tag.record && n.tag == types::Tag.record {
+        for i in 0..(n.b as i64) {
+            let field = m.types.recordField(n, i);
+            let name, ok = g.types.fieldNameOf(m, field.name, false);
+            if !ok { continue; }
+            let pos = g.types.findField(direct_ty, name);
+            if pos < 0 { continue; }
+            let off, oerr = g.types.recordFieldByteOffset(direct_ty, pos);
+            if oerr != Error.none { continue; }
+            seedBoxedWritableLeaves(g, f, m, field.ty, ptr, base_off + off, g.types.recordField(direct_ty, pos).ty, depth + 1);
+        }
+    } else if dtag == wasmty::Tag.tuple && n.tag == types::Tag.product && n.b == g.types.node(direct_ty).b {
+        for ty, i in m.types.list(types::List { n.a, n.b }) {
+            let off, oerr = g.types.tupleItemByteOffset(direct_ty, i);
+            if oerr != Error.none { continue; }
+            seedBoxedWritableLeaves(g, f, m, ty, ptr, base_off + off, g.types.tupleItems(direct_ty)[i], depth + 1);
+        }
+    }
+}
+
 // Follow the declared ownership boundary as well as the concrete flattened
 // layout. Shared wrappers around records are erased during type lowering.
 recursive fn seedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TId, value: Val, depth: i64 = 0) {
@@ -3717,13 +3789,13 @@ recursive fn seedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TI
     }
     let boxed, err = g.types.boxed(value.ty);
     if err != Error.none || (boxed && value.len != 1) { return; }
+    if boxed {
+        seedBoxedWritableLeaves(g, f, m, tid, w(g, value, 0), 0, value.ty, depth);
+        return;
+    }
     if tag == wasmty::Tag.nominal && n.tag == types::Tag.nominal && g.hasUnit(n.a) {
         let cases, cerr = g.types.variants(value.ty);
         if cerr != Error.none || cases.len != 1 { return; }
-        if boxed {
-            let outlined, oerr = g.types.variantOutlined(value.ty, 0);
-            if oerr != Error.none || outlined { return; }
-        }
         let owner .= g.units[n.a - 1];
         let ordinal, oerr = g.types.nominalOrdinal(owner, types::NominalIdentity { n.a, n.b });
         if oerr != Error.none || owner.nominal(ordinal).is_opaque { return; }
@@ -3741,27 +3813,22 @@ recursive fn seedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TI
             if !ok { continue; }
             let pos = g.types.findField(value.ty, name);
             if pos < 0 { continue; }
-            if boxed {
-                if storage::isShared(m.types, field.ty) || m.types.node(field.ty).tag != types::Tag.array { continue; }
-                let off, oerr = g.types.recordFieldByteOffset(value.ty, pos);
-                if oerr == Error.none { recordWritableField(g, f, w(g, value, 0), off, g.types.recordField(value.ty, pos).ty); }
-                continue;
-            }
             let part, perr = recordField(g, f, value, pos, 0);
             if perr == Error.none { seedWritableLeaves(g, f, m, field.ty, part, depth + 1); }
         }
     } else if tag == wasmty::Tag.tuple && n.tag == types::Tag.product && n.b == g.types.node(value.ty).b {
         for ty, i in m.types.list(types::List { n.a, n.b }) {
-            if boxed {
-                if storage::isShared(m.types, ty) || m.types.node(ty).tag != types::Tag.array { continue; }
-                let off, oerr = g.types.tupleItemByteOffset(value.ty, i);
-                if oerr == Error.none { recordWritableField(g, f, w(g, value, 0), off, g.types.tupleItems(value.ty)[i]); }
-                continue;
-            }
             let part, perr = tupleItem(g, f, value, i, 0);
             if perr == Error.none { seedWritableLeaves(g, f, m, ty, part, depth + 1); }
         }
     }
+}
+fn lambdaParamTakesOver(m: const Module&, ty: u32) -> bool {
+    if ty == 0 || ty >= m.types.nodes.len { return false; }
+    let shape = m.types.node(ty);
+    if shape.tag != types::Tag.function { return false; }
+    let first = m.types.node(shape.a);
+    return first.tag == types::Tag.usage && first.b == types::usageCode(squid_parse_ast::usagekind_own);
 }
 
 // Whether Core type `tid` in `m` provably holds an unshared owned storage container
@@ -4647,43 +4714,27 @@ fn pushWorkerView(g: Generator&, f: Fn&, view: Val, id: u32) -> Error {
     return Error.none;
 }
 
-fn precheckContainerParams(
+fn precheckScannedLeaves(
     g: Generator&,
     f: Fn&,
-    m: const Module&,
-    root: u32,
-    body_parameters: const core::Parameter[:],
-    inputs: Vals,
+    scan: const ParamScan&,
+    owning_roots: const Val[:],
+    owning_flags: const bool[:],
 ) {
-    if root == 0 || body_parameters.len == 0 { return; }
-    var scan = ParamScan {};
-    for param, at in body_parameters {
-        if scan.count == scan.bindings.len { break; }
-        if f.worker_spec >= 0 && g.s.worker_specs[f.worker_spec].param_modes[at] != 0 { continue; }
-        let value = g.s.vals[inputs.start + at];
-        let tag = tagOf(g, value.ty);
-        if tag == wasmty::Tag.array || tag == wasmty::Tag.view || tag == wasmty::Tag.record ||
-            tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal {
-            addParamAlias(scan, param.binding, value);
-        }
-    }
-    if scan.count == 0 { return; }
-    scanParamContainerUses(g, f, m, root, scan, 0, false);
     for at in 0..scan.used {
         if !scan.repeated[at] { continue; }
         let pval = scan.leaves[at];
         if findDirectArrayBySlot(f, w(g, pval, 0)) >= 0 { continue; }
         if tagOf(g, pval.ty) == wasmty::Tag.array {
             if findCheckedGrow(f, w(g, pval, 0), w(g, pval, 1)) >= 0 { continue; }
-            // An owning parameter may resize between reads. Never hoist
-            // its base or length, even when the writable table is full
-            // or the parameter is outside the 32-bit capability mask.
+            // An owning value may resize between reads. Never hoist its
+            // base or length unless known non-resizing.
             var owning = knownMutable(g, f, pval);
-            for param, i in body_parameters {
+            for root_val, i in owning_roots {
                 if owning { break; }
-                let root_val = g.s.vals[inputs.start + i];
-                if pval.start >= root_val.start && pval.start + pval.len <= root_val.start + root_val.len &&
-                    (i >= 32 || isUniqueOwned(g, f, param.binding)) { owning = true; }
+                if owning_flags[i] && pval.start >= root_val.start && pval.start + pval.len <= root_val.start + root_val.len {
+                    owning = true;
+                }
             }
             if owning {
                 let _ = ensureCheckedGrow(g, f, pval);
@@ -4703,6 +4754,93 @@ fn precheckContainerParams(
             let _ = precheckGuestView(g, f, pval, step, 0, !f.exported && !mayFork(g, f));
         }
     }
+}
+
+fn precheckContainerParams(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    root: u32,
+    body_parameters: const core::Parameter[:],
+    inputs: Vals,
+) {
+    if root == 0 || body_parameters.len == 0 { return; }
+    var scan = ParamScan {};
+    var roots: Val[64] = [Val {}; 64];
+    var owning: bool[64] = [false; 64];
+    var rcount: i64 = 0;
+    for param, at in body_parameters {
+        if scan.count == scan.bindings.len { break; }
+        if f.worker_spec >= 0 && g.s.worker_specs[f.worker_spec].param_modes[at] != 0 { continue; }
+        let value = g.s.vals[inputs.start + at];
+        let tag = tagOf(g, value.ty);
+        if tag == wasmty::Tag.array || tag == wasmty::Tag.view || tag == wasmty::Tag.record ||
+            tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal {
+            addParamAlias(scan, param.binding, value);
+            if rcount < 64 {
+                roots[rcount] = value;
+                owning[rcount] = at >= 32 || isUniqueOwned(g, f, param.binding);
+                rcount += 1;
+            }
+        }
+    }
+    if scan.count == 0 { return; }
+    scanParamContainerUses(g, f, m, root, scan, 0, false);
+    precheckScannedLeaves(g, f, scan, roots[..rcount], owning[..rcount]);
+}
+
+fn precheckLambdaContainers(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    id: u32,
+    closure_id: u32,
+    root: u32,
+    captures: Vals,
+    param_val: Val,
+) {
+    if root == 0 { return; }
+    let info = m.closure(closure_id);
+    let captured = m.closureCaptures(closure_id);
+    var scan = ParamScan {};
+    var roots: Val[64] = [Val {}; 64];
+    var owning: bool[64] = [false; 64];
+    var rcount: i64 = 0;
+    var rbudget: i64 = 2048;
+    let body_no_resize = noStorageResizeInFn(g, f, m, root, rbudget);
+    for binding, at in captured {
+        if scan.count == scan.bindings.len || at >= (captures.len as i64) { break; }
+        let _, is_poly = g.s.polymorphic.get(polyCaptureKey(id, binding));
+        if is_poly { continue; }
+        let cap_val = g.s.vals[captures.start + at];
+        let tag = tagOf(g, cap_val.ty);
+        if tag == wasmty::Tag.cell { continue; }
+        if tag == wasmty::Tag.array || tag == wasmty::Tag.view || tag == wasmty::Tag.record ||
+            tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal {
+            addParamAlias(scan, binding, cap_val);
+            if rcount < 64 {
+                roots[rcount] = cap_val;
+                owning[rcount] = !body_no_resize || hasWritableFieldsAt(g, f, binding, 0);
+                rcount += 1;
+            }
+        }
+    }
+    if info.parameter.binding != 0 && scan.count < scan.bindings.len {
+        let ptag = tagOf(g, param_val.ty);
+        if ptag == wasmty::Tag.array || ptag == wasmty::Tag.view || ptag == wasmty::Tag.record ||
+            ptag == wasmty::Tag.tuple || ptag == wasmty::Tag.nominal {
+            addParamAlias(scan, info.parameter.binding, param_val);
+            if rcount < 64 {
+                roots[rcount] = param_val;
+                owning[rcount] = hasWritableFieldsAt(g, f, info.parameter.binding, 0) ||
+                    lambdaParamTakesOver(m, info.function_type) || lambdaParamTakesOver(m, m.node(closure_id).ty);
+                rcount += 1;
+            }
+        }
+    }
+    if scan.count == 0 { return; }
+    scanParamContainerUses(g, f, m, root, scan, 0, false);
+    precheckScannedLeaves(g, f, scan, roots[..rcount], owning[..rcount]);
 }
 
 recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: i64) -> Error {
@@ -5480,7 +5618,16 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                 }
             }
         }
-        bindPut(g, f, info.parameter.binding, g.s.vals[inputs.start]);
+        let pval = g.s.vals[inputs.start];
+        bindPut(g, f, info.parameter.binding, pval);
+        recordDomainMask(g, f, pval);
+        if info.parameter.binding != 0 &&
+            (lambdaParamTakesOver(m, info.function_type) || lambdaParamTakesOver(m, m.node(key.id).ty)) &&
+            !storage::isShared(m.types, info.parameter.ty) {
+            intmap::put(g.s.map_pool, f.unique_owned, info.parameter.binding, WRITABLE_ONLY | 1);
+            if isMutableOwnerTag(tagOf(g, pval.ty)) { recordMutable(g, f, pval); }
+            else { seedWritableLeaves(g, f, m, info.parameter.ty, pval); }
+        }
         root = info.body;
     }
     let slot = g.newSlot();
@@ -5547,10 +5694,14 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     var value = neverVal();
     match key.kind {
         named, lambda => {
-            if key.kind == emit::InstanceKind.named && !is_exported_body && !has_tco_loop && !g.s.instances[id].inferring {
-                let nb .= m.body(key.id);
-                if nb {
-                    precheckContainerParams(g, f, m, root, m.bodyParameters(nb), inputs);
+            if !is_exported_body && !has_tco_loop && !g.s.instances[id].inferring {
+                if key.kind == emit::InstanceKind.named {
+                    let nb .= m.body(key.id);
+                    if nb {
+                        precheckContainerParams(g, f, m, root, m.bodyParameters(nb), inputs);
+                    }
+                } else {
+                    precheckLambdaContainers(g, f, m, id, key.id, root, captures, g.s.vals[inputs.start]);
                 }
             }
             f.scratch_body = scratchBody(m, root);

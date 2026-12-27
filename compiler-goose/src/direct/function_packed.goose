@@ -3018,6 +3018,7 @@ recursive fn tryEmitSplitSumMatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, 
         let pm .= g.units[f.unit - 1];
         for merge, at in pm.branchMerges(id) {
             if state_bind[at] != 0 && mergeStateCell(g, f, merge.result, state_bind[at], 0) { continue; }
+            restoreSlotOwners(g, f, merged + (at as u32));
             let slot = g.s.slots[merged + at];
             if slot.present {
                 bindPut(g, f, merge.result, slot.value);
@@ -3107,9 +3108,18 @@ recursive fn tryEmitSplitSumMatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, 
     let pm .= g.units[f.unit - 1];
     for merge, at in pm.branchMerges(id) {
         if mergeStateCell(g, f, merge.result, merge.then_binding, merge.else_binding) { continue; }
+        restoreSlotOwners(g, f, merged + (at as u32));
         let slot = g.s.slots[merged + at];
         if slot.present {
             bindPut(g, f, merge.result, slot.value);
+            if isMutableOwnerTag(tagOf(g, slot.value.ty)) || (arms_len == 2 && ownedAggregateCandidate(g, f, slot.value)) {
+                let is_agg = !isMutableOwnerTag(tagOf(g, slot.value.ty));
+                mergeOwnership(g, f, merge, true, true, is_agg);
+                if is_agg && hasWritableFieldsAt(g, f, merge.result, f.loop_depth) &&
+                    !squid_check_storage_types::isShared(pm.types, pm.binding(merge.result).ty) {
+                    seedWritableLeaves(g, f, pm, pm.binding(merge.result).ty, slot.value);
+                }
+            }
         }
     }
     if !falls { return neverVal(), true, Error.none; }
