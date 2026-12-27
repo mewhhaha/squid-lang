@@ -248,6 +248,8 @@ export function Game({ game }: { game: GameInfo }) {
                 (descent.previous > 0
                   ? " Best time in this car " + descent.previous.toFixed(3) + " seconds."
                   : " Set your first time in this car.")}
+              {descent.ghost !== undefined &&
+                ` Best-run ghost ${descent.ghost ? "on" : "off"}. B toggles the ghost.`}
               {panel === "race" &&
                 descent.metres >= 250 &&
                 ` At ${descent.metres} metres` +

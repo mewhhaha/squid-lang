@@ -103,6 +103,7 @@ export const games: GameInfo[] = [
         "choose two laps, a 1.30 km duel against the Trueno or BMW, or a solo 1 km descent",
       ],
       ["B in the garage", "switch between Drift Cup and Factory"],
+      ["B on a descent", "show or hide the ghost of your best run in this car and class"],
       [
         "O or Photo",
         "freeze a run or replay. Drag to orbit, click to focus and press Enter to save a PNG",

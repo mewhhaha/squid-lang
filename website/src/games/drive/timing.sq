@@ -226,31 +226,9 @@ pub func sector (times: Splits): U32 =>
   let slot = F32.to_u32 (descent / interval) / sectors
   return min sectors (1 + times.driver.length / slot)
 
-pub func fresh (slots: U32): #[#[Reading]] =>
-  let out: #[#[Reading]] = #[]
-  for i in 0..slots:
-    let empty: #[Reading] = #[]
-    out := self.push empty
-  return out
-
 // A descent compares against a copy of the previous best run.
 // Each entry holds both transponder readings. A time credit can
 // change the score without teleporting the other car on the map.
 pub func solo (times: own Splits) -> (road: circuit.Circuit) -> (before: Car) -> (after: Car) -> (start: F64) -> (dt: F32): Splits =>
   times.driver := trace self road valley descent before after start dt
   return times
-
-pub func pace (trace: #[Reading]) -> (seconds: F32): F32 =>
-  let lo = 0u32
-  let hi = trace.length
-  while lo < hi:
-    let at = lo + (hi-lo)/2
-    if at < trace.length and trace[at].raw <= seconds:
-      lo := at + 1
-    else:
-      hi := at
-  let at = U32.to_f32 lo
-  if lo < trace.length:
-    let last = if lo > 0 then trace[lo-1].raw else 0.0
-    at := self + clamp 0.0 1.0 ((seconds-last) / max 0.001 (trace[lo].raw-last))
-  return interval * at

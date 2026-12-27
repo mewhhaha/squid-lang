@@ -7,6 +7,7 @@ import * as fleet from "./fleet"
 import * as circuit from "./circuit"
 import * as replay from "./replay"
 import * as timing from "./timing"
+import * as ghost from "./ghost"
 import * as thermal from "./thermal"
 import * as brakes from "./brakes"
 import * as school from "./school"
@@ -250,7 +251,7 @@ func beam (road: circuit.Circuit) -> (origin: F32) -> (n: U32): (F32, F32) =>
   let spot = circuit.offset road along 0.0
   return (circuit.between road road.x spot, circuit.between road road.z spot)
 
-pub func stage (out: own #[F32]) -> (road: circuit.Circuit) -> (cars: #[Car]) -> (ghost: F32) -> (x: F32) -> (y: F32) -> (size: F32): #[F32] =>
+pub func stage (out: own #[F32]) -> (road: circuit.Circuit) -> (cars: #[Car]) -> (target: ghost.Marker) -> (x: F32) -> (y: F32) -> (size: F32): #[F32] =>
   if cars.length == 0:
     return out
   let descent = cars.length == 1
@@ -295,12 +296,13 @@ pub func stage (out: own #[F32]) -> (road: circuit.Circuit) -> (cars: #[Car]) ->
     for col in 0u32..4u32:
       if ((row + col) & 1) == 0:
         out := panel self (px + (U32.to_f32 col*4.0 - 8.0)*s) (py + (U32.to_f32 row*4.0 - 6.0)*s) (4.0*s) (4.0*s) 0.0 ice
-  if descent and ghost >= 0.0:
-    let spot = circuit.offset road (origin + ghost) 0.0
-    let mx = circuit.between road road.x spot
-    let mz = circuit.between road road.z spot
-    out := dash.dot self cx cy (1000.0*k) mx mz (12.0*s) black
-    out := dash.dot self cx cy (1000.0*k) mx mz (8.0*s) green
+  if descent and target.seen:
+    out := dash.dot self cx cy (1000.0*k) target.x target.z (12.0*s) black
+    out := dash.dot self cx cy (1000.0*k) target.x target.z (8.0*s) green
+    let (dx,dz) = sin_cos target.yaw
+    let mx = cx - target.x*k
+    let my = cy - target.z*k
+    out := line self mx my (mx-dx*8.0*s) (my-dz*8.0*s) (2.1*s) green
   for i in 0u32..cars.length:
     let j = cars.length - i - 1
     if j >= cars.length: break
@@ -321,7 +323,7 @@ pub func stage (out: own #[F32]) -> (road: circuit.Circuit) -> (cars: #[Car]) ->
 
 // A short trail in the car's direction of travel picks out the next
 // 180 m. The other cars are shown even when they are out of sight.
-pub func route (out: own #[F32]) -> (road: circuit.Circuit) -> (cars: #[Car]) -> (descent: Bool) -> (ghost: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func route (out: own #[F32]) -> (road: circuit.Circuit) -> (cars: #[Car]) -> (descent: Bool) -> (target: ghost.Marker) -> (h: F32) -> (s: F32): #[F32] =>
   if cars.length == 0:
     return out
   let x = 119.0 * s
@@ -331,7 +333,7 @@ pub func route (out: own #[F32]) -> (road: circuit.Circuit) -> (cars: #[Car]) ->
   let car = cars[0]
   out := darken self x y (163.0 * s) (149.0 * s) 0.55
   if cars.length == 2 or descent:
-    return stage out road cars ghost x y (163.0 * s)
+    return stage out road cars target x y (163.0 * s)
   for i in 0..road.count / 8:
     let j = i * 8
     let next = (j + 8) % road.count
@@ -546,7 +548,43 @@ func controls (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (grid: Bool) -> 
       out := strip self pedal (at-3.0*s) (travel*level) (6.0*s) ink
   return out
 
-pub func playback (duel: Bool) -> (marks: #[replay.Mark]) -> (slow: Bool) -> (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (car: Car) -> (gear: U32) -> (w: F32) -> (h: F32) -> (layout: Layout): #[F32] =>
+// Share the hit target with the drawing. In a replay the switch
+// takes the place of SOLO. Leave the timeline free for seeking.
+pub type Reference is data = $Solo | $GhostOn | $GhostOff
+
+func ghost_key (inside: Bool) -> (right_seat: Bool) -> (review: Bool) -> (w: F32) -> (s: F32): (F32,F32) =>
+  if review:
+    let end = if inside and not right_seat then 335.0*s else w - (if inside then 18.0 else 32.0)*s
+    return (end-156.0*s, 42.0*s)
+  if inside:
+    return (if right_seat then w-102.0*s else 102.0*s, 43.0*s)
+  return (w-105.5*s, 157.0*s)
+
+pub func ghost_pick (inside: Bool) -> (right_seat: Bool) -> (review: Bool) -> (w: F32) -> (h: F32) -> (density: F32) -> (x: F32) -> (y: F32): Bool =>
+  let s = (fit w h density).size
+  if not review: s := min self (min (w/756.0) (h/506.0))
+  let (cx,cy) = ghost_key inside right_seat review w s
+  let half = if review then 42.0 else 82.0
+  return abs (x-cx) < half*s and abs (y-cy) < 33.0*s
+
+pub func reference (out: own #[F32]) -> (ref: Reference) -> (inside: Bool) -> (right_seat: Bool) -> (review: Bool) -> (w: F32) -> (s: F32): #[F32] =>
+  if ref == $Solo: return out
+  let (x,y) = ghost_key inside right_seat review w s
+  let on = ref == $GhostOn
+  let ink = if on then green else soft
+  if review:
+    out := panel self (x-34.0*s) (y-10.0*s) (20.0*s) (20.0*s) (3.0*s) (if on then green else rule)
+    out := glyph self 66 (x-24.0*s) (y-6.0*s) (12.0*s) (if on then black else ice)
+    out := text self (&b"GHOST"[..]) (x-9.0*s) (y-6.0*s) (12.0*s) ink
+    if not on:
+      out := line self (x-10.0*s) (y+5.0*s) (x+33.0*s) (y-5.0*s) (1.8*s) ice
+    return out
+  out := panel self (x-73.5*s) (y-18.0*s) (147.0*s) (36.0*s) (5.0*s) shade
+  out := panel self (x-66.5*s) (y-11.0*s) (22.0*s) (22.0*s) (3.0*s) ink
+  out := glyph self 66 (x-55.5*s) (y-6.8*s) (13.6*s) black
+  out := text self (&b"GHOST"[..]) (x-35.0*s) (y-7.5*s) (15.0*s) ice
+  return right out (if on then &b"ON"[..] else &b"OFF"[..]) (x+62.0*s) (y-7.5*s) (15.0*s) ink
+pub func playback (duel: Bool) -> (ref: Reference) -> (marks: #[replay.Mark]) -> (slow: Bool) -> (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (car: Car) -> (gear: U32) -> (w: F32) -> (h: F32) -> (layout: Layout): #[F32] =>
   let s = layout.size
   let out: #[F32] = #[]
   let cabin = camera == 1
@@ -576,7 +614,9 @@ pub func playback (duel: Bool) -> (marks: #[replay.Mark]) -> (slow: Bool) -> (ca
     if slow:
       out := text self (&b"0.5X"[..]) (after + (30.0 + width view 15.0) * s) (37.0 * s) (15.0 * s) green
     out := darken self end (27.0 * s) (290.0 * s) (116.0 * s) 0.71
-  if place == 0:
+  if ref != $Solo:
+    out := reference self ref cabin on_right true w s
+  else if place == 0:
     out := right self (&b"SOLO"[..]) (end - 128.0*s) (34.0*s) (18.0*s) ice
   else:
     out := digits self place 1 (end - 159.0 * s) (29.0 * s) (26.0 * s) ice

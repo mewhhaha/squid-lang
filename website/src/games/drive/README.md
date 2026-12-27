@@ -44,12 +44,26 @@ Three pairs of yellow clock boards divide the road into four equal sectors.
 The number of diagonal stripes identifies each sector boundary.
 
 Your first complete run sets a target for this car and class. On a
-retry the green dot shows where that run was on the road at the same
-elapsed time. It follows the centre line between recorded 10 metre
-crossings. The split compares times at your most recent beam. You
-can be behind the dot and ahead on Cup time if you have banked enough
+retry the green dot and the translucent car follow your actual line at
+the same elapsed time. Watch the rear lamps for your braking points.
+The split compares your times at the last 10 metre beam you crossed.
+You can trail the car and lead on Cup time if you have banked enough
 drift credit. A spin costs the unbanked part of your current slide.
 In Factory the clock shows elapsed time.
+
+Press **B** or tap **Ghost** to hide or show the car. Use D-pad right
+during a run or the left face button during a replay. The map keeps
+its marker. **H** hides the race overlay and the car together. Photo
+mode leaves the ghost out of the picture.
+
+The [recorder](ghost.sq) samples position, velocity, suspension, steering
+and wheel rotation up to 30 times a second. It keeps whole revolutions
+so a spinning wheel can turn more than half a turn between samples.
+Position and heading follow cubic curves between samples. A recovery
+cuts directly to the new position. After 3,072 samples the recorder
+halves the sample rate to keep space for the finish. The ghost fades
+when you overlap and uses a separate depth buffer. It cannot collide,
+throw spray, cast light or affect your score.
 
 Press **C** at the finish or choose **Times** to see your splits and
 compare them with your previous best. Cup shows cumulative road time,

@@ -23,6 +23,8 @@ import {
   FOOTPRINT_WORDS,
   glassView,
   paneArea,
+  ghostOpacity,
+  GHOST_DATA,
   TREADS,
   TYRE_FLOATS,
   BLADES,
@@ -118,6 +120,34 @@ assert(history[0] > 0);
 // A shadow box and mirrored lenses looking both ways from an offset eye.
 // A car which straddles the edge must still cast a shadow or reflection.
 const clip = new Frustum();
+// The reference must fade through an overtake and the camera itself.
+// It never steals a model slot from the physical car.
+{
+  const car = new Float32Array(POSE_STRIDE);
+  car[0] = car[4] = car[8] = 1;
+  const record = new Float32Array(GHOST_DATA + 12 * FRAMES_PER_CAR);
+  record[4] = 3;
+  record[5] = 48;
+  record[10] = 1.6;
+  record[11] = 4;
+  const visibility = (x, z) => {
+    record[GHOST_DATA + 9] = x;
+    record[GHOST_DATA + 11] = z;
+    return ghostOpacity(record, car, [0, 1, -7]);
+  };
+  assert.equal(visibility(0, 0), 0);
+  assert.equal(visibility(0, -7), 0);
+  assert.equal(visibility(0, 16), 1);
+  assert.equal(visibility(0, 144), 0);
+  assert.equal(visibility(2, 0), 1);
+  assert(visibility(0, 3) > 0 && visibility(0, 3) < 1);
+  assert(visibility(0, 2) < visibility(0, 3));
+  record[4] = 48.4;
+  assert(visibility(0, 10) > 0 && visibility(0, 10) < 1);
+  record[4] = 49;
+  assert.equal(visibility(0, 10), 0);
+}
+
 const frameBlock = new Float32Array(436);
 frameBlock.set([210, 14, -371], 112);
 for (const sign of [-1, 1]) {
@@ -1392,9 +1422,12 @@ for (let batch = 0; batch < 64; batch++) {
           // The reflection pass draws a contiguous range in the
           // high-detail body. The bonnet indices follow that body.
           const header = i + 2 + words[i + 1];
-          assert.deepEqual([...words.subarray(header, header + 3)], [25, 3, name]);
+          assert.deepEqual([...words.subarray(header, header + 3)], [25, 4, name]);
           const start = words[header + 3];
           const count = words[header + 4];
+          const exterior = words[header + 5];
+          // The ghost draws the complete shell up to the crew.
+          assert(exterior % 3 === 0 && start + count < exterior && exterior < indices.length);
           assert(start % 3 === 0 && count % 3 === 0 && start + count <= indices.length);
           const pad = new Set(full.subarray(start, start + count));
           assert(pad.size > 0);
@@ -2815,6 +2848,8 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         if (words[i] === 14) material = part;
         if (words[i] === 26) duel = [...part];
         if (words[i] === 29) descent = [...part];
+        // All descents in this fresh session are first attempts.
+        assert.notEqual(words[i], 30);
       }
       const lesson = cues[36];
       assert.equal(cues.length, 62);

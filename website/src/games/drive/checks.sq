@@ -25,6 +25,7 @@ import * as sound from "./sound"
 import * as impacts from "./impacts"
 import * as replay from "./replay"
 import * as timing from "./timing"
+import * as ghost from "./ghost"
 import * as acoustics from "./acoustics"
 import * as land from "./land"
 import * as grove from "./grove"
@@ -1393,7 +1394,7 @@ func check_clock (): Unit ! { test.Test } =>
       let base = hud.fit w h 1.0
       use test.holds "same controls across display densities" (abs (layout.size - base.size*density) < 0.0001)
       let mark = $replay.Mark { seconds: 75.0, until: 76.0, event: $replay.Slide (1,0.8) }
-      let film = hud.playback false #[mark] true 3 false 125.0 500.0 1 line 50 width height layout
+      let film = hud.playback false $hud.Solo #[mark] true 3 false 125.0 500.0 1 line 50 width height layout
       let sites = 0u32
       for i in 0..film.length/16:
         let k = i*16
@@ -3045,17 +3046,23 @@ func check_descent (): Unit ! { test.Test } =>
   use test.near "compare corrected time" 0.0001 (-0.5) (timing.gap next)
   let shown = timing.clear ()
   shown.rival := @copy next.rival
+  let start = @copy a
+  start.x := 0.0
+  start.vx := timing.descent/41.0
+  let end = @copy start
+  end.x := timing.descent
+  let line = ghost.drive (ghost.clear ()) start end 0.0f64 41.0 1.0 false
   for i in 0u32..101u32:
     let distance = U32.to_f32 i * timing.interval
     let when = 41.0 * distance / timing.descent
-    use test.near "raw ghost travel" 0.001 distance (timing.pace next.driver when)
+    use test.near "raw ghost travel" 0.001 distance (ghost.at_time line.samples when).x
     if i > 0:
       shown := timing.recall self next (when-0.0002)
       use test.eq "do not reveal a future reading" (i-1) (timing.shared shown)
     shown := timing.recall self next (when+0.0002)
     use test.eq "reveal one crossing" i (timing.shared shown)
     use test.eq "next sector" (min 4 (1+i/25)) (timing.sector shown)
-  use test.near "finish fixes the marker" 0.001 1000.0 (timing.pace next.driver 58.0)
+  use test.near "finish fixes the marker" 0.001 1000.0 (ghost.at_time line.samples 58.0).x
   next := timing.solo self road b a 42.0f64 41.0
   next := timing.solo self road a b 83.0f64 40.0
   use test.near "backtracking cannot improve a result" 0.0001 (-0.5) (timing.gap next)
@@ -3083,6 +3090,66 @@ func check_descent (): Unit ! { test.Test } =>
   return ()
 
 io test_descent (): test.Report => test.run check_descent
+
+func check_ghost (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let a = motion.put road timing.summit 0.0 1.0 (fleet.cup fleet.trueno)
+  a.x := 0.0
+  a.vx := 0.0
+  a.yaw := 6.2
+  a.yawing := 0.4
+  a.a.turn := 6.0
+  a.a.turns := 10000.0
+  a.b.turn := 0.3
+  a.b.turns := -2.0
+  let b = @copy a
+  b.x := 1.0
+  b.vx := 2.0
+  b.yaw := 6.6
+  b.a.turn := 0.4
+  b.a.turns := 10002.0
+  b.b.turn := 6.1
+  b.b.turns := -4.0
+  b.c.press := a.c.press+0.02
+  b.d.rubber.dent := a.d.rubber.dent+0.008
+  for inside in #[false,true]:
+    for rhs in #[false,true]:
+      for review in #[false,true]:
+        let w = 1280.0
+        let cx = if review then (if inside then (if rhs then w-174.0 else 179.0) else w-188.0) else if inside then (if rhs then w-102.0 else 102.0) else w-105.5
+        let cy = if review then 42.0 else if inside then 43.0 else 157.0
+        use test.holds "ghost switch" (hud.ghost_pick inside rhs review w 720.0 1.0 cx cy)
+        use test.holds "leave timeline free" (not (hud.ghost_pick inside rhs review w 720.0 1.0 cx 670.0))
+        use test.holds "nothing on first run" ((hud.reference #[] $hud.Solo inside rhs review w 1.0).length == 0)
+  let record = ghost.clear ()
+  use test.holds "empty record" ((ghost.at_time record.samples 0.0).seconds < 0.0)
+  record := ghost.drive self a b 0.0f64 1.0 (-1.0) false
+  let half = ghost.at_time record.samples 0.5
+  let car = ghost.place (@copy a) half
+  use test.near "constant acceleration" 0.00001 0.25 car.x
+  use test.near "turn past one revolution" 0.00001 6.4 car.yaw
+  use test.near "forward wheel" 0.00001 3.2 car.a.turn
+  use test.eq "forward revolutions" 10001.0 car.a.turns
+  use test.near "reverse wheel" 0.00001 3.2 car.b.turn
+  use test.eq "reverse revolutions" (-3.0) car.b.turns
+  use test.near "suspension travel" 0.00001 (a.c.press+0.01) car.c.press
+  use test.near "tyre deflection" 0.00001 (a.d.rubber.dent+0.004) car.d.rubber.dent
+  record := ghost.drive self b a 1.0f64 0.01 (-1.0) true
+  use test.near "hold before recovery" 0.00001 1.0 (ghost.at_time record.samples 1.009).x
+  use test.near "cut at recovery" 0.00001 0.0 (ghost.at_time record.samples 1.01).x
+  record := ghost.drive self a b 1.01f64 1.0 0.25 false
+  let end = ghost.at_time record.samples 100.0
+  use test.near "finish at the beam" 0.00001 1.26 end.seconds
+  use test.near "clip last frame" 0.00001 0.0625 end.x
+  record := ghost.clear ()
+  for i in 0u32..ghost.capacity+5:
+    record := ghost.drive self a b (i.to_f64*0.05f64) 0.05 (-1.0) false
+  use test.holds "bounded archive" (record.samples.length < ghost.capacity and record.step > 0.06)
+  use test.near "kept the start" 0.00001 0.0 (ghost.at_time record.samples (-1.0)).seconds
+  use test.holds "kept the end" ((ghost.at_time record.samples 2000.0).seconds > 153.6)
+  return ()
+
+io test_ghost (): test.Report => test.run check_ghost
 
 func check_trip (): Unit ! { test.Test } =>
   let road = circuit.survey ()

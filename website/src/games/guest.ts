@@ -110,6 +110,7 @@ export type RoadStatus = {
     metres: number;
     previous: number;
     gap: number;
+    ghost?: boolean;
     splits?: { raw: number; time: number; previous: number }[];
   };
   school?: { lesson: number; grade: number; best: number; credit: number };

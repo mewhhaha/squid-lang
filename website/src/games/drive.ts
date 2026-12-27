@@ -30,6 +30,8 @@ import {
   FOOTPRINT_WORDS,
   glassView,
   paneArea,
+  ghostOpacity,
+  GHOST_DATA,
   TREADS,
   TYRE_FLOATS,
   BLADES,
@@ -101,6 +103,9 @@ import skidFragment from "./drive/shaders/skid.frag?raw";
 import skidVertex from "./drive/shaders/skid.vert?raw";
 import sky from "./drive/shaders/sky.frag?raw";
 import solid from "./drive/shaders/solid.vert?raw";
+import ghostVertex from "./drive/shaders/ghost.vert?raw";
+import ghostFragment from "./drive/shaders/ghost.frag?raw";
+import compareFragment from "./drive/shaders/compare.frag?raw";
 import twigVertex from "./drive/shaders/twig.vert?raw";
 import twigFragment from "./drive/shaders/twig.frag?raw";
 import bodySurface from "./drive/shaders/surface.frag?raw";
@@ -142,6 +147,7 @@ const RIDGES = 24;
 const SCUTTLE = 25;
 const SPLIT = 26;
 const DESCENT = 29;
+const REFERENCE = 30;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -453,6 +459,8 @@ class Painter {
   #blockData = new Float32Array(436);
   #mounts = this.#blockData.subarray(412, 436);
   #models = new Float32Array();
+  #best = new Float32Array(GHOST_DATA + FRAMES_PER_CAR * 12);
+  #reference?: Target;
   #condition = new Float32Array(CONDITION_WORDS);
   #marks = new Float32Array(6 + 6 * 12 * MARK_LIMIT);
   #markStart = new Uint32Array(6);
@@ -466,7 +474,7 @@ class Painter {
   #rpm = 0;
   #chassis = 0;
   #draws: Draw[] = [];
-  #scuttles = new Map<number, { start: number; count: number }>();
+  #scuttles = new Map<number, { start: number; count: number; exterior: number }>();
   #lenses = new Map<number, ReturnType<typeof lensBounds>>();
   #lightSize = new Float32Array(4 * 6);
   #empty: WebGLVertexArrayObject;
@@ -898,7 +906,7 @@ class Painter {
   }
 
   scuttle(body: Uint32Array): void {
-    this.#scuttles.set(body[0]!, { start: body[1]!, count: body[2]! });
+    this.#scuttles.set(body[0]!, { start: body[1]!, count: body[2]!, exterior: body[3]! });
   }
 
   mesh(body: Uint32Array): void {
@@ -1192,6 +1200,7 @@ class Painter {
   models(words: Uint32Array): void {
     this.#wetFront = false;
     this.#models = new Float32Array(words.slice().buffer);
+    this.#best[0] = 0;
   }
 
   draws(words: Uint32Array): void {
@@ -2100,6 +2109,89 @@ class Painter {
     gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
   }
 
+  // A record is a drawing reference, never a rival. Keep its transforms
+  // out of the participant list, the light block and the motion history.
+  reference(words: Uint32Array): void {
+    if (words.length === this.#best.length)
+      this.#best.set(new Float32Array(words.buffer, words.byteOffset, words.length));
+    if (!this.#reference && words[0]) {
+      // Only a second descent needs this tile. Allocate it and compile
+      // the programs during the countdown, before the clock runs.
+      const gl = this.#gl;
+      const side = this.#weak ? 256 : 512;
+      this.#reference = this.#target(side, side, [gl.RGBA8, gl.DEPTH_COMPONENT24]);
+      this.#program("ghost", ghostVertex, ghostFragment);
+      this.#program("compare", screen, compareFragment);
+    }
+  }
+
+  #drawReference(target: Target, eye: V3): void {
+    const tile = this.#reference;
+    const record = this.#best;
+    if (!tile || !record[0]) return;
+    const body = this.#meshes.get(record[1]!);
+    const wheels = this.#meshes.get(record[2]!);
+    if (!body || !wheels) return;
+
+    const models = record.subarray(GHOST_DATA);
+    const opacity = ghostOpacity(record, this.#models, eye);
+    if (opacity < 0.01) return;
+    const area = paneArea(
+      body.bounds,
+      this.#blockData.subarray(32, 48),
+      models,
+      0,
+      eye,
+      this.#width,
+      this.#height,
+      110,
+    );
+    if (!area) return;
+    const [x, y, w, h] = area;
+    const width = Math.min(tile.width, 2 * w),
+      height = Math.min(tile.height, 2 * h);
+    const gl = this.#gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, tile.frame);
+    gl.viewport(0, 0, width, height);
+    gl.depthMask(true);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    const shell = this.#program("ghost", ghostVertex, ghostFragment);
+    gl.useProgram(shell.program);
+    gl.uniform4f(shell.at("crop"), x, y, w, h);
+    gl.uniformMatrix4x3fv(shell.at("pose[0]"), false, models);
+    gl.uniform1f(shell.at("braking"), record[3]!);
+    gl.uniform1i(shell.at("stacked"), record[9]!);
+    const part = (mesh: Mesh | undefined, first: number, instances = 1, count = mesh?.count) => {
+      if (!mesh || !count) return;
+      gl.uniform1i(shell.at("first"), first);
+      gl.bindVertexArray(this.#array(mesh, NONE));
+      gl.drawElementsInstanced(gl.TRIANGLES, count, mesh.indexType, 0, instances);
+    };
+    // Omit the crew and all driver-local rigging. The glass closes
+    // the cabin. It only contributes one translucent layer.
+    part(body, 0, 1, this.#scuttles.get(record[1]!)?.exterior);
+    if (record[6]) part(this.#meshes.get(record[6]), 0);
+    part(wheels, 1, 4);
+    if (record[7] && record[8]) {
+      part(this.#meshes.get(record[7]), 5, 2);
+      part(this.#meshes.get(record[8]), 7, 2);
+    }
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+
+    this.#bind("fresh", tile.textures[0]!);
+    const blend = this.#pass(target, "compare", compareFragment);
+    gl.viewport(x, y, w, h);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform2f(blend.at("portion"), width / tile.width, height / tile.height);
+    gl.uniform1f(blend.at("opacity"), opacity);
+    this.#cover();
+    gl.disable(gl.BLEND);
+    gl.viewport(0, 0, target.width, target.height);
+  }
   #rain(eye: V3, inside: boolean): void {
     const gl = this.#gl;
     const rain = this.#program("fall", fall, fallFragment);
@@ -2489,6 +2581,7 @@ class Painter {
     if (!photo) {
       this.#pass(sharp, "blur", blur);
       this.#cover();
+      this.#drawReference(sharp, eye);
       // Each moving drop spans a single exposure. Resolve the world
       // first so ghosts of the last shower cannot stick to the road.
       this.#rain(eye, head[28] === 1);
@@ -2634,6 +2727,7 @@ export const startDrive: Start = async (
   let drill = 0;
   let announced = -1;
   let lastCourse = "laps";
+  let ghost: boolean | undefined;
   let selection = -1;
   let manual = false;
   let assisted = true;
@@ -2689,6 +2783,9 @@ export const startDrive: Start = async (
           for (let i = 3; i + 2 < words.length; i += 3)
             descent.splits.push({ raw: words[i]!, time: words[i + 1]!, previous: words[i + 2]! });
         }
+      } else if (kind === REFERENCE) {
+        painter.reference(body);
+        if (descent) descent.ghost = !!body[0];
       } else if (kind === TIMES) {
         const sheet = new Float32Array(body.buffer, body.byteOffset, body.length);
         road = sheet[0] ?? 0;
@@ -2728,6 +2825,7 @@ export const startDrive: Start = async (
                 : 0;
         if (
           lastCourse !== course ||
+          ghost !== descent?.ghost ||
           announced !== split ||
           arrivals !== count ||
           panel !== cues[13] ||
@@ -2739,6 +2837,7 @@ export const startDrive: Start = async (
         ) {
           arrivals = count;
           lastCourse = course;
+          ghost = descent?.ghost;
           announced = split;
           panel = cues[13] ?? 0;
           if (panel !== 1) contacts.clear();
@@ -2971,14 +3070,15 @@ export const startDrive: Start = async (
     if (pressed(1) && !returningB)
       bits |= panel === 0 ? SCHOOL : panel >= 6 && panel <= 10 ? 1024 : 16;
     if (pressed(3)) bits |= 32;
-    if (pressed(2)) bits |= MANUAL;
+    // A replay still uses both D-pad directions to jump.
+    if (pressed(2)) bits |= ghost !== undefined && (panel === 4 || panel === 11) ? CLASS : MANUAL;
     if (pressed(10)) bits |= 2048;
     if (pressed(11)) bits |= ASSISTS;
     if (pressed(4)) bits |= LOWER;
     if (pressed(5)) bits |= RAISE;
     if (pressed(9) || pressed(7)) bits |= 64;
     if (pressed(14)) bits |= 1;
-    if (pressed(15)) bits |= 2;
+    if (pressed(15)) bits |= ghost !== undefined && panel === 1 ? CLASS : 2;
     if (pressed(13)) bits |= 1024;
     if (pressed(8)) bits |= panel === 0 ? CLASS : 128;
     if (pressed(12)) bits |= panel === 0 ? EVENT : 512;
