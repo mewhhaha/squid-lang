@@ -25,6 +25,7 @@ import direct.given;
 import direct.joined;
 import direct.known_cases;
 import direct.prune;
+import direct.sure;
 import direct.relocations;
 import direct.types;
 import direct.emit;
@@ -450,6 +451,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     if !g.module.memory64 && !squid_direct_relocations::isRecording() {
         let r_unused = squid_phase_profile::region("direct.unused", entry, 0, 0);
         var reader = squid_direct_unused::Pass {};
+        if g.s.has_rt && g.s.rt.layout.flat_owners != 0 { squid_direct_function::findArrayParameters(g); }
         wasm::inlineAll(g.module);
         if g.s.has_rt { reader.next_array = g.s.rt.owner_top; }
         squid_direct_given::run(g.module, reader);
@@ -458,6 +460,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         squid_direct_prune::run(g.module);
         squid_direct_joined::run(g.module, reader);
         squid_direct_prune::run(g.module);
+        squid_direct_sure::run(g.module, reader);
         r_unused.exitWithItems(g.module.functions.len, g.module.text.len);
     }
     let r_asm = squid_phase_profile::region("direct.assemble", entry, 0, 0);

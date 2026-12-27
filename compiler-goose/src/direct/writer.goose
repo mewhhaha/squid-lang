@@ -301,7 +301,9 @@ struct Export { name: Range, kind: ExportKind = 0, index: u32 = 0 }
 // A `separate` function is never put into its callers (`@[noinline]`, `@[cold]`).
 // One that `is_constant` returns a constant, and only makes it at the first call. One that `prepares` makes such constants
 // before the program runs, in memory that stays. All its calls matter.
-struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_constant: bool = false, prepares: bool = false, traces: bool = false }
+struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_constant: bool = false, prepares: bool = false, traces: bool = false,
+    // The parameters where the handle of an array begins, for the first 64.
+    arrays: u64 = 0 }
 struct Custom { name: Range, payload: Range }
 struct DataSegment { mem_offset: u32 = 0, start: u32 = 0, len: u32 = 0 }
 // A function's name for the standard `name` section.
