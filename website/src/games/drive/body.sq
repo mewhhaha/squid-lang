@@ -109,11 +109,7 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
   else if car.id == fleet.golf:
     out := golf.handle self car handle way
   else:
-    out := rounded self handle 0.011 0.024 0.089 0.009 seal
-    out := rounded self (handle + vertical * 0.011) 0.019 0.011 0.073 0.006 trim
-    let pin = handle + vec (0.0 - 0.009 * way) (-0.047) (-0.035)
-    out := rod self pin (pin + vec (way * 0.013) 0.0 0.0) 0.012 0.0 12 steel
-    out := block self (pin + vec (way * 0.013) 0.0 0.0) 0.001 0.006 0.0015 dark
+    out := mouldings.pull self car way p
   return mouldings.flank out car way (sideglass.cut car.id).foot (p.sill_z - 0.116)
 
 // A section bent round the window corners and folded into the

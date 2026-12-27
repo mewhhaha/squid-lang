@@ -831,6 +831,69 @@ function checkSideGlass(car, points, indices) {
   windowFrames.delete(car);
 }
 
+// Sample the original door surface at the pull and through the
+// cylinder. At the return into the recess every triangle should
+// still face outward. A projecting lock must clear that surface.
+function checkDoorPress(car, points, raw, indices) {
+  if (car !== 0 && car !== 4) return;
+  const [height, along, depth] = (car === 0 ? [730.5, -434, 15] : [720.9, -360, 22]).map(
+    (mm) => mm / 1000,
+  );
+  for (const sign of [-1, 1]) {
+    const faces = [],
+      slot = [];
+    for (let i = 0; i < points.length; i += 8) {
+      if (
+        points[i] * sign > 0.7 &&
+        raw[i + 6] === 0xff090707 &&
+        Math.abs(points[i + 2] - along) < 0.14
+      )
+        slot.push(i);
+    }
+    assert(slot.length > 0);
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i] * 8;
+      if (
+        ((raw[a + 7] >>> 16) & 255) !== 3 ||
+        points[a + 5] > -0.4 ||
+        points[a] * sign < 0.7 ||
+        Math.abs(points[a + 2] - along) > 0.21 ||
+        Math.abs(points[a + 1] - height) > 0.16
+      )
+        continue;
+      const b = indices[i + 1] * 8,
+        c = indices[i + 2] * 8;
+      const by = points[b + 1] - points[a + 1],
+        bz = points[b + 2] - points[a + 2],
+        cy = points[c + 1] - points[a + 1],
+        cz = points[c + 2] - points[a + 2];
+      const area = by * cz - bz * cy;
+      assert(sign * area > 0, "folded door skin");
+      faces.push((y, z) => {
+        const u = ((y - points[a + 1]) * cz - (z - points[a + 2]) * cy) / area;
+        const v = ((z - points[a + 2]) * by - (y - points[a + 1]) * bz) / area;
+        if (u < -1e-6 || v < -1e-6 || u + v > 1.000001) return -Infinity;
+        return sign * ((1 - u - v) * points[a] + u * points[b] + v * points[c]);
+      });
+    }
+    const skin = (y, z) => {
+      const x = Math.max(...faces.map((face) => face(y, z)));
+      assert(Number.isFinite(x), "open seam around the handle");
+      return x;
+    };
+    for (let j = -5; j <= 5; j++) {
+      const dz = j * 0.01;
+      const lip = skin(height + 0.001, along + Math.sign(j || 1) * 0.103);
+      const base = skin(height + 0.001, along + dz);
+      assert(Math.abs(lip - base - depth) < 0.001, "finger clearance");
+    }
+    for (const k of slot) {
+      const gap = points[k] * sign - skin(points[k + 1], points[k + 2]);
+      assert(gap > 0.003 && gap < 0.008, "door lock above paint");
+    }
+  }
+}
+
 // The rear lamps are line sources in plate coordinates. Decode their
 // positions as the material does, then locate the two physical lenses.
 function checkPlates(points, words, distant) {
@@ -1531,6 +1594,7 @@ for (let batch = 0; batch < 64; batch++) {
           for (let k = 0; k < 4; k++)
             assert(Math.abs(1000 * radii[k] - widths[car][k]) < 1.1, "lamp size " + car + "/" + k);
           checkRainContacts(car, points, indices);
+          checkDoorPress(car, points, raw, indices);
           windowFrames.set(car, {
             ...frameEdges(points, indices),
             seals: upperSeals(points, indices, car),

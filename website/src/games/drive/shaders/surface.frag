@@ -1108,6 +1108,35 @@ void main() {
   }
   #ifdef CAR
   else if (kind == 3u) bodywork(s, local, normalize(face_local), extra > 0.5);
+  else if (kind == 39u) {
+    // Moulded plastic and metal both carry beads at the edge of
+    // the painted panel. The pull has a fine stipple. Keep its
+    // texture in body space so it stays still under passing lamps.
+    s.open = extra;
+    #ifndef OUTSIDE
+    if (dot(at,at) < 20.25 && extra > 0.60) {
+      vec3 n = normalize(face_local);
+      vec4 drops = panel_water(local,n,badge.w,sweep.w,0.64*px);
+      float fade = 1.0-smoothstep(2.2,4.5,length(at));
+      drops *= fade;
+      if (skin.y < -0.5) {
+        vec2 st = local.zy+local.x*vec2(0.82,0.54);
+        vec4 stipple = texture(grain,st*4.8);
+        vec3 tool = texture(clouds,st*6.2).rgb;
+        float fine = 1.0-smoothstep(0.0007,0.0025,px);
+        // Fingers polish the underside of the lip with use.
+        float worn = smoothstep(0.0,0.73,-n.y);
+        vec3 bump = vec3(tool.g-0.5,stipple.rg-0.5);
+        bump -= n*dot(bump,n);
+        s.n = normalize(s.n+mat3(model)*bump*fine*mix(0.29,0.09,worn));
+        s.rough += 0.14*(stipple.b-0.48)+0.13*(tool.b-0.5)-0.098*worn;
+        s.tint *= mix(1.0,0.70+0.53*stipple.a+0.20*tool.r,fine);
+      }
+      s.n = normalize(s.n + mat3(model)*drops.xyz);
+      s.rough = mix(s.rough,0.079,drops.w);
+    }
+    #endif
+  }
   else if (kind == 20u) {
     // Moulded ribs across the foot. The exposed lip and the wheel
     // side pick up more dirt than the sheltered back of the strip.

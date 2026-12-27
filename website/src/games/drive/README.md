@@ -606,6 +606,15 @@ the distance field also supplies the rise of each numeral in millimetres.
 At race distance, the normal flattens out and the ink keeps its
 filtered coverage.
 
+[coach.sq](coach.sq) presses the finger recess into the door skin on
+the Trueno and 205. A ring of closely spaced vertices joins the original
+panel along shared edges. [mouldings.sq](mouldings.sq) sets a black liner
+in the Trueno, leaves the 205 recess painted and mounts each lock on the
+curve of the door below the pull. The estimated depths are 15 and 22 mm
+respectively. The rolled edge has a smoother underside where the fingers
+meet it. Wet trim, including the metal bezels, picks up beading alongside
+the painted steel.
+
 The door placard and helmet carry the same pair of racing numerals.
 The original Apex Rally ridge, lettering and digits have closed outlines
 in [pictures.sq](pictures.sq). They share the blue and alpha channels of
