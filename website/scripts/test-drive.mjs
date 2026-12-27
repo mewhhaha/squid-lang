@@ -374,7 +374,8 @@ const glassTop = (car) => heights[car] - (car === 5 ? 0.072 : 0.042);
 function checkPanelRims(points, indices, car) {
   const length = lengths[car];
   const hem = glassTop(car);
-  let high = 0;
+  let high = 0,
+    lining = 0;
   const edges = new Map();
   const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const position = (i) => [points[i], points[i + 1], points[i + 2]].join(",");
@@ -407,6 +408,16 @@ function checkPanelRims(points, indices, car) {
       c = indices[k + 2] * 8;
     high = Math.max(high, points[a + 1], points[b + 1], points[c + 1]);
     if (Math.min(points[a + 1], points[b + 1], points[c + 1]) > hem - 0.0141) checkFacing(a, b, c);
+    if (traits[a + 7] >>> 16 === 0xe811) {
+      // The dry cloth needs to cover the cabin and face the occupants.
+      for (const row of [a, b, c]) {
+        assert(component(row, 10) < 0);
+        assert(points[row + 1] <= heights[car] - 0.014 && points[row + 1] >= hem - 0.007);
+      }
+      lining +=
+        (points[b] - points[a]) * (points[c + 2] - points[a + 2]) -
+        (points[c] - points[a]) * (points[b + 2] - points[a + 2]);
+    }
     if (traits[a + 7] >>> 16 !== 0xff03) continue; // body panel
     if (traits[b + 7] >>> 16 === 0xff03 && traits[c + 7] >>> 16 === 0xff03) checkFacing(a, b, c);
     for (let j = 0; j < 3; j++) {
@@ -422,6 +433,7 @@ function checkPanelRims(points, indices, car) {
     }
   }
   assert(Math.abs(high - heights[car]) < 0.0001);
+  assert(lining * 0.5 > 0.72, "lining area " + car);
   assert(edges.size > 0);
   for (const [edge, balance] of edges) assert.equal(balance, 0, "open panel edge " + edge);
 }
@@ -1650,7 +1662,17 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         // Compare in the car frame, independent of the slope of the grid.
         const offset = (axis) =>
           [0, 1, 2].reduce((v, k) => v + models[axis + k] * (head[4 + k] - models[9 + k]), 0);
-        assert(Math.abs(offset(3) - 1.146) < 0.012);
+        if (offset(3) < 1.1) {
+          assert(Math.abs(offset(3) - 1.032) < 0.001);
+          assert(offset(0) * cues[12] > 0.31);
+          const height = condition[72],
+            low = condition[73],
+            rise = condition[74],
+            run = condition[75];
+          const mount = Math.min(0.492, low + ((1.032 - height) * run - 0.072) / rise);
+          assert(Math.abs(offset(6) - mount) < 0.0002);
+          assert(glassDistance > 0.071);
+        } else assert(Math.abs(offset(3) - 1.146) < 0.012);
         assert(offset(0) * cues[12] > 0.05);
         assert(glassDistance > 0.06 && glassDistance < 1.5);
       }
@@ -1967,9 +1989,9 @@ for (let id = 0; id < 6; id++) {
   assert.equal(selected.panel, 0);
   assert.equal(selected.cockpit, 0);
   assert(selected.overlay.length > 0);
-  // Inspect each driving side. The two fixed cameras are available
+  // Inspect each driving side. The fixed cameras are available
   // in the garage and replay, outside the live driver's camera cycle.
-  for (const seat of [0, 0, -1, -1, 0]) {
+  for (const seat of [0, 0, -1, -1, -1, 0]) {
     const next = frame(0, 32);
     assert.equal(next.cockpit, seat);
     assert.equal(next.panel, 0);
@@ -2347,8 +2369,9 @@ function checkSchool() {
   assert.equal(replay.panel, 4);
   assert.equal(replay.gone, first.gone);
   for (let i = 1; i < steps; i++) {
-    replay = schoolFrame(0, i <= 4 ? 32 : 0);
-    if (i === 4) assert.equal(replay.camera, -1);
+    replay = schoolFrame(0, i <= 7 ? 32 : 0);
+    if (i >= 4 && i <= 6) assert.equal(replay.camera, -1);
+    if (i === 7) assert.equal(replay.camera, 0);
   }
   assert.deepEqual(replay, result);
   // A last correction at the line should leave the results alone.

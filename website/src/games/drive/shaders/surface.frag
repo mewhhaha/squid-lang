@@ -1075,6 +1075,23 @@ void main() {
     s.n = nap(at*1000.0,s.n,relief);
     s.open = 0.83;
   }
+  else if (kind == 17u && made.w == 232u) {
+    // Cloth held at the edges and stretched over shallow bows. The
+    // old vinyl liner has rows of staggered ventilation pinholes.
+    vec2 st = local.xz;
+    float rib = abs(fract(skin.y*2.0)-0.5);
+    float seam = line(rib,0.0,0.006);
+    float edge = 1.0-max(abs(skin.x),abs(skin.y));
+    float nap = textile(st*5.2,vec2(0,0));
+    vec2 pitch = st / 0.0048;
+    float sharp = 1.0-smoothstep(0.28,0.85,length(fwidth(pitch)));
+    pitch.x += 0.5*mod(floor(pitch.y),2.0);
+    float hole = (1.0-smoothstep(0.065,0.19,length(fract(pitch)-0.5)))*sharp;
+    float press = line(edge,0.066,0.007);
+    s.tint *= 0.79+0.28*nap-0.43*seam+0.11*line(rib,0.017,0.008);
+    s.tint *= 1.0-0.34*press-(badge.w==6.0 ? 0.67*hole : 0.0);
+    s.open = mix(0.24,0.63,smoothstep(0.015,0.18,edge));
+  }
   else if (kind == 17u || kind == 23u || (kind >= 31u && kind != 34u && kind != 39u)) {
     vec2 st = local.xy + local.z * vec2(0.65,0.81);
     if (kind >= 40u) st = skin * vec2(0.25,0.22);

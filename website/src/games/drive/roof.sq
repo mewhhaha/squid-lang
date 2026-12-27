@@ -72,6 +72,32 @@ func perimeter (p: Crown) -> (i: U32): Vec3 =>
   let (t,u) = edge i
   return cap p t u
 
+// The outside is painted right up to the rolled edge. Span the
+// interior with a separate dry lining tucked above the rubber lip.
+// Give the fabric a little slack between the transverse bows.
+func lining (p: Crown) -> (t: F32) -> (u: F32): Vec3 =>
+  let q = cap p t u
+  let bow = cos (u*6.2831853)
+  let cloth = q.y - 0.015 - 0.005*bow*bow*(1.0-t*t)
+  let edge = smoothstep 0.83 1.0 (max (abs t) (abs u))
+  let x = q.x * (1.0 - 0.010/p.half)
+  let z = p.centre + (q.z - p.centre) * (1.0 - 0.010/p.span)
+  return vec x (lerp cloth (p.waist-0.006) edge) z
+
+func headliner (out: own Shape) -> (p: Crown) -> (old: Bool): Shape =>
+  let made = stuff (if old then 0xa39c8b else 0x5d6066) 0.89 0.0 shape.cloth 0.91
+  let start = out.count
+  for i in 0..steps+1:
+    let u = fraction i
+    for j in 0..steps+1:
+      let t = fraction j
+      let x = clamp (-0.998) 0.998 t
+      let z = clamp (-0.998) 0.998 u
+      let across = lining p (x+0.001) z - lining p (x-0.001) z
+      let along = lining p x (z+0.001) - lining p x (z-0.001)
+      out := corner self (lining p t u) (across.cross along) t u made
+  return weave out start (steps+1) (steps+1) false
+
 pub func panel (out: own Shape) -> (car: Chassis): Shape =>
   let p = profile car
   let old = car.id == fleet.trabant
@@ -85,6 +111,7 @@ pub func panel (out: own Shape) -> (car: Chassis): Shape =>
       out := corner self (cap p t u) (normal p t u) t u finish
   out := weave self first (steps + 1) (steps + 1) true
 
+  out := headliner self p old
   let start = out.count
   for i in 0..steps * 4 + 1:
     let (t,u) = edge i

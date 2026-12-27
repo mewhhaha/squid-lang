@@ -2,8 +2,8 @@
 
 Pick any of six cars with the arrows, A and D, keys 1 to 6, the D-pad or
 a tap on its name. C cycles through three exterior views, a camera facing
-the driver and a view over the shoulder. Start with Enter, Space, the
-accelerator or the Race button. V lets you watch a demonstration. G or D-pad
+the driver, a view over the shoulder and a dash camera looking back.
+Start with Enter, Space, the accelerator or the Race button. V lets you watch a demonstration. G or D-pad
 down returns to the garage and ends the current race.
 
 **Drift Cup** starts with six competition builds tuned for close racing.
@@ -83,7 +83,7 @@ until they reach the line. Press C again to see your result.
 
 Click Replay, press V or click the left stick to watch
 your race. Press C to switch between the trackside broadcast, the
-driver's seat, two chase distances, DRIVER and SHOULDER. Space, the lower
+driver's seat, two chase distances, DRIVER, SHOULDER and DASH CAM. Space, the lower
 face button or ½× toggles half speed. It stays on through a camera change,
 jump or restart. H hides the strip, R restarts the replay and V returns
 to the results. The touch pad has the same controls.
@@ -109,10 +109,12 @@ moving shots pick a side at the cut, rise above a passing rival and
 stay inside the guardrails. Another car can still pass in front of a
 stationary camera.
 
-The two passenger cameras are bolted to the car and switch sides
+The three passenger cameras are bolted to the car and switch sides
 with the driver. DRIVER shows the steering and gear changes. SHOULDER
-looks past the helmet and out onto the road. Both use the interior mix
-and see the same splashes through the windscreen. A depth test keeps
+looks past the helmet and out onto the road. DASH CAM looks back from
+the foot of the windscreen, showing the driver's face, arms and wheel.
+Its mount allows extra space for the 601's column shifter. All three
+use the interior mix. A depth test keeps
 the water behind the controls and the driver. The live instrument
 texture, clock covers, shift lights and switches are shared between the
 cockpit and the passenger views. The interior cameras leave the centre
@@ -349,7 +351,8 @@ visual estimates within the published dimensions.
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
 panel. The top of the glass is 72 mm below the crown on the two-tone 601,
 42 mm below on the other cars. The upper rubber seal follows the slope
-of each windscreen and back window. At the base of each pane the
+of each windscreen and back window. Inside, a separate dry lining hangs
+from transverse bows and tucks above the rubber lip. At the base of each pane the
 bonnet or boot curves down to meet the rubber. The host test slices
 each of these panels through the seal to check the clearance.
 

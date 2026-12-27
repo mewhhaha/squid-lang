@@ -461,6 +461,7 @@ pub func playback (marks: #[replay.Mark]) -> (slow: Bool) -> (camera: U32) -> (g
       2 => &b"WIDE"[..]
       4 => &b"DRIVER"[..]
       5 => &b"SHOULDER"[..]
+      6 => &b"DASH CAM"[..]
       _ => &b"TRACKSIDE"[..]
     out := darken self start (20.0 * s) (316.0 * s) (124.0 * s) 0.73
     out := racing_stripe self start (29.0 * s) (26.0 * s)
@@ -705,7 +706,10 @@ pub func garage (car: fleet.Chassis) -> (angle: U32) -> (manual: Bool) -> (assis
   out := darken self (w * 0.5) h (w * 1.24) (241.0 * s) 0.83
   if angle >= 3:
     // Preserve the view of the clocks, the driver's hands and the road.
-    let camera = if angle == 3 then &b"DRIVER"[..] else &b"SHOULDER"[..]
+    let camera = case angle of
+      3 => &b"DRIVER"[..]
+      4 => &b"SHOULDER"[..]
+      _ => &b"DASH CAM"[..]
     out := darken self 0.0 0.0 (560.0*s) (192.0*s) 0.83
     out := racing_stripe self (x+3.0*s) (33.0*s) (28.0*s)
     out := text self camera (x+24.0*s) (33.0*s) (28.0*s) ice

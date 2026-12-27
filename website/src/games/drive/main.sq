@@ -434,9 +434,8 @@ func poses (cars: #[motion.Car]): #[F32] =>
 
 // --- The eye ---
 
-// Two small fixed cameras in the passenger compartment. Both point
-// across the car from the other seat. Keep the driver's view and both
-// chase views in their usual order while racing.
+// The three passenger mounts switch sides with the driver. Keep the
+// view at the wheel and both chase views in their usual order in a race.
 func passenger (state: State): Bool =>
   return if state.mode == $Garage then state.angle >= 3 else state.tape.playing and state.camera >= 4
 
@@ -448,6 +447,22 @@ func mounted (state: State) -> (aspect: F32): Eye =>
   let t = turn_of car
   let base = body_origin car t
   let across = t.left * fleet.seat car.chassis.id
+  let dash = if state.mode == $Garage then state.angle == 5 else state.camera == 6
+  if dash:
+    // Behind the screen, facing the driver. Set the mount back from
+    // the actual rake of the glass, allowing for the compact 601 cab.
+    let (low, high) = body.front_glass car.chassis
+    let slope = (vec 0.0 (high.y-low.y) (high.z-low.z)).normalized
+    let height = 1.032
+    let reach = min 0.492 (low.z + ((height-low.y)*slope.z-0.072)/slope.y)
+    // The column shift brings a glove forward of the rim. Give the
+    // lever more room in the foreground on the passenger side.
+    let column = car.chassis.id == fleet.trabant
+    let side = if column then 0.380 else 0.321
+    let place = base + across*side + t.up*height + t.ahead*reach
+    let focus = base - across*(if column then 0.270 else 0.240) + t.up*0.963 + t.ahead*(if column then 0.109 else 0.069)
+    let lens = max 0.504 (0.641/max 0.58 aspect)
+    return $Eye { place, to: focus, lens, cut: state.eye.cut }
   let side = if state.mode == $Garage then state.angle == 3 else state.camera == 4
   let eye = if side then base + across*0.484 + t.up*1.14 + t.ahead*0.296
     else base + across*0.108 + t.up*1.152 - t.ahead*0.256
@@ -1483,7 +1498,7 @@ func frame_camera (state: own State) -> (told: Told): State =>
 func camera_controls (state: own State) -> (told: Told): State =>
   if (told.pressed & key_eye) != 0:
     if state.mode == $Garage and (told.pressed & (key_start | key_hand | key_gas)) == 0:
-      state.angle := (self + 1) % 5
+      state.angle := (self + 1) % 6
     else if state.tape.playing:
       state.camera := case self of
         3 => 1
@@ -1491,6 +1506,7 @@ func camera_controls (state: own State) -> (told: Told): State =>
         0 => 2
         2 => 4
         4 => 5
+        5 => 6
         _ => 3
       if state.camera == 3:
         state.spot_from := -1000.0
