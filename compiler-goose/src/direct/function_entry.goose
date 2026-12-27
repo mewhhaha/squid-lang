@@ -3715,10 +3715,71 @@ recursive fn fnResultOwnerSlots(g: Generator&, f: Fn&, ty: Ty, words: u32, out: 
     }
 }
 
+// True when every mutable owner leaf inside a boxed closed record, tuple, or
+// single-constructor nominal is unshared and non-frozen, allowing a single
+// whole-box writable sentinel instead of one entry per field.
+recursive fn allCoreFieldsUnsharedWritable(g: Generator&, m: const Module&, tid: TId, direct_ty: Ty, depth: i64 = 0) -> bool {
+    if depth > 12 || tid == 0 || storage::isShared(m.types, tid) { return false; }
+    let n = m.types.node(tid);
+    if n.tag == types::Tag.usage || n.tag == types::Tag.forall {
+        return allCoreFieldsUnsharedWritable(g, m, n.a, direct_ty, depth + 1);
+    }
+    let dtag = tagOf(g, direct_ty);
+    if isMutableOwnerTag(dtag) {
+        return !g.types.arrayFrozen(direct_ty) && (n.tag == types::Tag.array ||
+            (n.tag == types::Tag.nominal && coreTypeHoldsOwnedUnshared(g, m, tid, 0)));
+    }
+    let holds, herr = g.holdsMemory(direct_ty);
+    if herr != Error.none { return false; }
+    if !holds { return true; }
+    if dtag == wasmty::Tag.view || dtag == wasmty::Tag.function { return true; }
+    if dtag == wasmty::Tag.nominal && n.tag == types::Tag.nominal && g.hasUnit(n.a) {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(direct_ty);
+        if pk_err != Error.none || is_pk { return false; }
+        let cases, cerr = g.types.variants(direct_ty);
+        if cerr != Error.none || cases.len != 1 { return false; }
+        let boxed, berr = g.types.boxed(direct_ty);
+        if berr != Error.none { return false; }
+        if boxed {
+            let outlined, oerr = g.types.variantOutlined(direct_ty, 0);
+            if oerr != Error.none || outlined { return false; }
+        }
+        let owner .= g.units[n.a - 1];
+        let ordinal, oerr2 = g.types.nominalOrdinal(owner, types::NominalIdentity { n.a, n.b });
+        if oerr2 != Error.none || owner.nominal(ordinal).is_opaque { return false; }
+        let ctors = owner.nominalConstructors(ordinal);
+        if ctors.len != 1 { return false; }
+        let payload = g.types.variant_payloads[cases.payloads];
+        return allCoreFieldsUnsharedWritable(g, owner, owner.constructor(ctors[0]).payload, payload, depth + 1);
+    }
+    if dtag == wasmty::Tag.record && n.tag == types::Tag.record && n.b == g.types.node(direct_ty).b {
+        for i in 0..(n.b as i64) {
+            let field = m.types.recordField(n, i);
+            let name, ok = g.types.fieldNameOf(m, field.name, false);
+            if !ok { return false; }
+            let pos = g.types.findField(direct_ty, name);
+            if pos < 0 { return false; }
+            if !allCoreFieldsUnsharedWritable(g, m, field.ty, g.types.recordField(direct_ty, pos).ty, depth + 1) { return false; }
+        }
+        return true;
+    }
+    if dtag == wasmty::Tag.tuple && n.tag == types::Tag.product && n.b == g.types.node(direct_ty).b {
+        for ty, i in m.types.list(types::List { n.a, n.b }) {
+            if !allCoreFieldsUnsharedWritable(g, m, ty, g.types.tupleItems(direct_ty)[i], depth + 1) { return false; }
+        }
+        return true;
+    }
+    return false;
+}
+
 // Follow the declared ownership boundary inside a boxed block's flat byte layout,
 // descending through nested inline records, tuples and single-constructor nominals.
 recursive fn seedBoxedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TId, ptr: u32, base_off: u32, direct_ty: Ty, depth: i64) {
     if depth > 12 || tid == 0 || storage::isShared(m.types, tid) { return; }
+    if depth == 0 && base_off == 0 && allCoreFieldsUnsharedWritable(g, m, tid, direct_ty, 0) {
+        recordWholeBoxWritable(f, ptr, direct_ty);
+        return;
+    }
     let n = m.types.node(tid);
     if n.tag == types::Tag.usage || n.tag == types::Tag.forall {
         seedBoxedWritableLeaves(g, f, m, n.a, ptr, base_off, direct_ty, depth + 1);
@@ -4994,6 +5055,12 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
             if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
                 intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
             }
+        } else if !body.exported && !mayFork(g, f) && f.evidence_context == 0 && pval.len == 1 {
+            let ptag = tagOf(g, pval.ty);
+            if ptag == wasmty::Tag.record || ptag == wasmty::Tag.tuple || ptag == wasmty::Tag.nominal {
+                let is_b, berr = g.types.boxed(pval.ty);
+                if berr == Error.none && is_b { recordImmutableBoxPtr(f, w(g, pval, 0), pval.ty); }
+            }
         }
     }
     if key.parent != 0 && ((key.parent - 1) as i64) < g.s.call_specs.len {
@@ -5510,6 +5577,12 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                 if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
                     intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
                 }
+            } else if !body.exported && !mayFork(g, f) && f.evidence_context == 0 && pval.len == 1 {
+                let ptag = tagOf(g, pval.ty);
+                if ptag == wasmty::Tag.record || ptag == wasmty::Tag.tuple || ptag == wasmty::Tag.nominal {
+                    let is_b, berr = g.types.boxed(pval.ty);
+                    if berr == Error.none && is_b { recordImmutableBoxPtr(f, w(g, pval, 0), pval.ty); }
+                }
             }
         }
         if key.parent != 0 && ((key.parent - 1) as i64) < g.s.call_specs.len {
@@ -5629,6 +5702,12 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
             intmap::put(g.s.map_pool, f.unique_owned, info.parameter.binding, WRITABLE_ONLY | 1);
             if isMutableOwnerTag(tagOf(g, pval.ty)) { recordMutable(g, f, pval); }
             else { seedWritableLeaves(g, f, m, info.parameter.ty, pval); }
+        } else if !f.exported && !mayFork(g, f) && f.evidence_context == 0 && pval.len == 1 {
+            let pt = tagOf(g, pval.ty);
+            if pt == wasmty::Tag.record || pt == wasmty::Tag.tuple || pt == wasmty::Tag.nominal {
+                let is_b, berr = g.types.boxed(pval.ty);
+                if berr == Error.none && is_b { recordImmutableBoxPtr(f, w(g, pval, 0), pval.ty); }
+            }
         }
         root = info.body;
     }

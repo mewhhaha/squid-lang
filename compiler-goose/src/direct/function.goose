@@ -1133,7 +1133,11 @@ fn knownMutable(g: const Generator&, f: const Fn&, owner: Val) -> bool {
     return false;
 }
 fn recordMutableAtDepth(g: const Generator&, f: Fn&, owner: Val, depth: u32) {
-    if !isMutableOwnerTag(tagOf(g, owner.ty)) || g.types.arrayFrozen(owner.ty) || f.known_mutable_len >= max_owner_facts || knownMutable(g, f, owner) { return; }
+    if !isMutableOwnerTag(tagOf(g, owner.ty)) || g.types.arrayFrozen(owner.ty) || knownMutable(g, f, owner) { return; }
+    if f.known_mutable_len >= max_owner_facts {
+        evictCheckedFact(f.known_mutable[..], depth);
+        f.known_mutable_len -= 1;
+    }
     f.known_mutable[f.known_mutable_len] = MutableOwner { w(g, owner, 0), w(g, owner, 1), depth };
     f.known_mutable_len += 1;
 }
@@ -2125,6 +2129,9 @@ fn recordCheckedView(f: Fn&, slot: u32, generation: u32, start: u32, length: u32
     f.checked_views[f.checked_views_len] = CheckedView { slot: slot, generation: generation, start: start, length: length, base: base, depth: f.depth };
     f.checked_views_len += 1;
 }
+let whole_box_writable_offset: u32 = 0xffffffff;
+let immutable_box_offset: u32 = 0xfffffffe;
+
 fn findCheckedFieldVal(f: const Fn&, ptr: u32, offset: u32, ty: Ty) -> i64 {
     var i = f.checked_field_vals_len;
     while i > 0 {
@@ -2134,12 +2141,64 @@ fn findCheckedFieldVal(f: const Fn&, ptr: u32, offset: u32, ty: Ty) -> i64 {
     }
     return -1;
 }
+fn hasWholeBoxWritable(f: const Fn&, ptr: u32) -> bool {
+    var i = f.checked_field_vals_len;
+    while i > 0 {
+        i -= 1;
+        let entry = f.checked_field_vals[i];
+        if entry.ptr == ptr && entry.offset == whole_box_writable_offset && entry.val.len == 0 { return true; }
+    }
+    return false;
+}
+fn isImmutableBoxPtr(f: const Fn&, ptr: u32) -> bool {
+    var i = f.checked_field_vals_len;
+    while i > 0 {
+        i -= 1;
+        let entry = f.checked_field_vals[i];
+        if entry.ptr == ptr && entry.offset == immutable_box_offset && entry.val.len == 0 { return true; }
+    }
+    return false;
+}
+fn recordWholeBoxWritable(f: Fn&, ptr: u32, box_ty: Ty) {
+    if hasWholeBoxWritable(f, ptr) { return; }
+    recordCheckedFieldVal(f, ptr, whole_box_writable_offset, Val { ty: box_ty });
+}
+fn recordImmutableBoxPtr(f: Fn&, ptr: u32, box_ty: Ty) {
+    if isImmutableBoxPtr(f, ptr) { return; }
+    recordCheckedFieldVal(f, ptr, immutable_box_offset, Val { ty: box_ty });
+}
 fn recordCheckedFieldVal(f: Fn&, ptr: u32, offset: u32, val: Val) {
     let prior = findCheckedFieldVal(f, ptr, offset, val.ty);
     // A materialized load can shadow a writable-only fact, never overwrite
     // it in place. The load may be in a conditional scope.
     if prior >= 0 && (val.len == 0 || f.checked_field_vals[prior].val.len != 0) { return; }
-    if f.checked_field_vals_len >= max_owner_facts { return; }
+    if f.checked_field_vals_len >= max_owner_facts {
+        // Never let cached materialized loads starve writable or immutable sentinels;
+        // evict the deepest materialized load (or oldest materialized load) first.
+        var victim: i64 = -1;
+        for i in 0..f.checked_field_vals_len {
+            if f.checked_field_vals[i].val.len == 0 { continue; }
+            if victim < 0 || f.checked_field_vals[i].depth > f.checked_field_vals[victim].depth {
+                victim = i;
+            }
+        }
+        if victim < 0 && val.len == 0 {
+            // All slots hold sentinels (e.g. repeated copied box updates); evict
+            // the oldest non-immutable sentinel from a different box pointer.
+            for i in 0..f.checked_field_vals_len {
+                let e = f.checked_field_vals[i];
+                if e.offset != immutable_box_offset && e.ptr != ptr {
+                    victim = i;
+                    break;
+                }
+            }
+        }
+        if victim < 0 { return; }
+        for j in victim..(f.checked_field_vals_len - 1) {
+            f.checked_field_vals[j] = f.checked_field_vals[j + 1];
+        }
+        f.checked_field_vals_len -= 1;
+    }
     f.checked_field_vals[f.checked_field_vals_len] = CheckedFieldVal { ptr: ptr, offset: offset, val: val, depth: f.depth };
     f.checked_field_vals_len += 1;
 }
@@ -2385,14 +2444,29 @@ fn invalidateCheckedArrayState(f: Fn&, no_shrink: bool = false, keep_borrows: bo
 // A release, rollback or opaque call can invalidate the handle itself.
 // Immutable pool identities outlive ordinary invocation-local owners.
 fn dropCachedFieldVals(f: Fn&, keep_writable: bool) {
-    if !keep_writable {
+    var imm_ptrs: u32[32] = [0; 32];
+    var imm_len: i64 = 0;
+    for i in 0..f.checked_field_vals_len {
+        let e = f.checked_field_vals[i];
+        if e.offset == immutable_box_offset && e.val.len == 0 && imm_len < 32 {
+            imm_ptrs[imm_len] = e.ptr;
+            imm_len += 1;
+        }
+    }
+    if !keep_writable && imm_len == 0 {
         f.checked_field_vals_len = 0;
         return;
     }
     var out: i64 = 0;
     for i in 0..f.checked_field_vals_len {
         let entry = f.checked_field_vals[i];
-        if entry.val.len == 0 {
+        var keep = keep_writable && entry.val.len == 0 && entry.offset != immutable_box_offset;
+        if !keep && imm_len != 0 {
+            for k in 0..imm_len {
+                if imm_ptrs[k] == entry.ptr { keep = true; break; }
+            }
+        }
+        if keep {
             f.checked_field_vals[out] = entry;
             out += 1;
         }
@@ -3248,7 +3322,10 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         array_op => { return arrayOp(g, f, id); },
         storage => { return storageOp(g, f, id); },
         result_associated => { return resultAssociated(g, f, id); },
-        contract_method => { return staticContractMethod(g, f, id); },
+        contract_method => {
+            if flat_sum_here { f.pending_flat_sum_node = id; }
+            return staticContractMethod(g, f, id);
+        },
         operation_value => { return operationValue(g, f, id); },
         effect_provider => {
             var unused: u32 = 0;
