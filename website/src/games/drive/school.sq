@@ -134,9 +134,13 @@ pub func teach (guide: own Instructor) -> (road: circuit.Circuit) -> (id: U32) -
   // Carry a little more speed into the linked bends in the BMW.
   // Wait for the deeper apex there and pull just once per turn.
   let offset = if car.chassis.id == fleet.bmw and id == 2 then 4.0 else 0.0
-  guide.hold := if abs (slip+car.yawing*0.14) > 0.26 then 0.0 else max 0.0 (self - interval)
+  // One open sweeper leaves more room for the catch than a
+  // combination. Let the rear swing a little further in lesson one.
+  let peak = if id == 1 then 0.29 else 0.26
+  let pull = if guide.bend == 2 then 0.41 else if id == 1 then 0.39 else 0.36
+  guide.hold := if abs (slip+car.yawing*0.14) > peak then 0.0 else max 0.0 (self - interval)
   if guide.bend < id and car.gone + 150.0 >= turn_in id guide.bend + offset:
-    guide.hold := (if guide.bend == 2 then 0.41 else 0.36) - 0.061 * smoothstep 22.0 28.0 car.speed
+    guide.hold := pull - 0.061 * smoothstep 22.0 28.0 car.speed
     guide.bend := self + 1
   let gas = if guide.hold > 0.0 then 0.0 else aim.gas
   let brake = if guide.hold > 0.0 then 0.0 else aim.brake

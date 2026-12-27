@@ -2392,3 +2392,65 @@ func check_scrub (): Unit ! { test.Test } =>
   return ()
 
 io test_scrub (): test.Report => test.run check_scrub
+
+func check_camber (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let dt = 1.0/240.0
+  for way in #[-1.0,1.0]:
+    let lean = 0.045*way
+    let a = motion.camber lean 24.0 24.0
+    use test.near "stationary patch" 0.000001 0.0 (motion.camber lean 0.0 0.0)
+    use test.near "locked tyre" 0.000001 0.0 (motion.camber lean 24.0 0.0)
+    use test.near "reverse sign" 0.000001 (0.0-a) (motion.camber lean (-24.0) (-24.0))
+    let small = motion.camber lean 1.0 1.0
+    use test.holds "builds with speed" (small*way > 0.0 and abs small < abs a)
+    for speed in #[24.0,-24.0]:
+      let angle = motion.camber lean speed speed
+      let tyre = $motion.Wheel {
+        rubber: motion.new_tread, water: 0.0, turf: 0.0, load: 3500.0,
+        press: 0.0, slip: 0.0, slide: 0.0, turn: 0.0, spin: speed/0.28,
+      }
+      for torque in #[0.0,600.0,2200.0]:
+        let force = motion.roll tyre 0.28 speed 0.0 angle torque 0.0 false false dt
+        let x = force.ahead
+        let y = force.left
+        let grip = tyre.load * 0.95 * (1.04 - tyre.load*0.000028)
+        use test.holds "camber shares the contact limit" (x*x+y*y <= grip*grip+1.0)
+        use test.holds "no energy from lean" (x*speed - (x*cos angle+y*sin angle)*force.wheel.spin*0.28 < 0.01)
+        if torque == 0.0:
+          use test.near "rolls towards lean in both directions" 0.001 (0.8*lean) (y/grip)
+  for id in 0u32..fleet.count:
+    for cup in #[true,false]:
+      let setup = if cup then fleet.cup id else fleet.spec id
+      let car = motion.put road 150.0 0.0 1.0 setup
+      let tyre = @copy car.a
+      tyre.spin := 26.0/setup.radius
+      tyre.press := 0.034
+      let low = @copy tyre
+      low.press := -0.024
+      let bank = (tyre.press - low.press)/(2.0*setup.rear)
+      if id == fleet.trueno or id == fleet.escort:
+        let left = motion.back_contact setup tyre low 1.0 bank 0.04 26.0
+        let right = motion.back_contact setup low tyre (-1.0) bank 0.04 26.0
+        use test.near "live axle follows bank" 0.000001 0.0 left
+        use test.near "both hubs square to road" 0.000001 0.0 right
+      for turn in #[0.0,0.22,0.52]:
+        let left = motion.front_contact setup tyre 1.0 bank 0.06 26.0 3.0 turn
+        let right = motion.front_contact setup tyre (-1.0) (0.0-bank) 0.06 26.0 (-3.0) (0.0-turn)
+        use test.near "equal opposite bends" 0.000001 left (0.0-right)
+      // Opposite throttle corrections for the same steering angle and
+      // direction of motion. Only the driven axle needs room to roll.
+      car.nerve := 3.0
+      car.steer := 0.20
+      let (s,c) = sin_cos car.yaw
+      car.vx := 31.0*s
+      car.vz := 31.0*c
+      let straight = motion.judge road car
+      car.vx := 31.0*(s*0.98+c*0.2)
+      car.vz := 31.0*(c*0.98-s*0.2)
+      let slide = motion.judge road car
+      use test.near "scrub on drive axle" 0.001 0.25 (if setup.front_drive then straight.gas else slide.gas)
+      use test.near "free to accelerate" 0.001 1.0 (if setup.front_drive then slide.gas else straight.gas)
+  return ()
+
+io test_camber (): test.Report => test.run check_camber

@@ -224,6 +224,12 @@ dry gravel straight and about 185 km/h in top gear under the same conditions.
 Each car runs the same contact and drivetrain simulation throughout a race.
 Standings have no effect on engine output or tyre grip.
 
+On a fast bend an opponent estimates sideways slip at the driven axle
+from the car's velocity, yaw rate and steering angle. A rear-drive driver
+eases off as the tail starts to slide. A front-drive driver does the
+same when the front wheels start to push wide. They keep some throttle
+to avoid abruptly shifting the load forward.
+
 [drift.sq](drift.sq) measures the angle between the nose and the velocity
 of the car. A slide can earn time from 7 to 40 degrees, with the strongest
 reward between 17 and 30. The car must move forward along the bend at
@@ -512,8 +518,20 @@ The Toyota and Escort share a rigid axle between their rear hubs.
 The BMW and Trabant rear arms move independently. The Golf and Peugeot
 have almost constant rear camber. The remaining alignment values, camber
 gains and the Cup setting of −1.25° at the front are estimates.
-These angles move the wheels, brakes and shadows. The force model
-uses slip angle without a separate camber thrust term.
+Each tyre now uses that same geometry for camber thrust. At every
+physics step, the four ground heights give the crossfall and grade
+relative to the body. Projecting each wheel spindle onto that surface
+normal gives its signed lean. A live axle can roll under the body
+and still hold both tyres square to the road.
+
+The contact solver approximates this thrust with a small change in
+effective slip angle. A radian of lean corresponds to about 0.083 radians
+of slip, assuming a camber stiffness of 0.8 times available grip per
+radian and the initial slope of the gravel tyre curve. This is a tuning
+estimate. Steering geometry stays mechanical. The effect fades near
+rest, vanishes on a locked wheel and changes sign as the tyre
+rolls backwards. The combined tyre force still has a single grip limit
+during braking and acceleration.
 
 The moulded markings and tread follow the chosen tyre size. The Trueno,
 Golf and 205 run 185/60 R14, the BMW 195/65 R14, the Escort 165/80 R13 and
