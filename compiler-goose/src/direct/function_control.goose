@@ -14248,9 +14248,33 @@ fn addLoopArrayCandidate(uses: LoopArrayUses&, b: u32) {
     uses.bindings[uses.len] = b;
     uses.len += 1;
 }
+fn sameProjectionPath(m: const Module&, a: u32, b: u32) -> bool {
+    var ca = a;
+    var cb = b;
+    var steps: i64 = 0;
+    while steps < 8 && ca != 0 && cb != 0 &&
+        m.node(ca).tag == core::Tag.project && m.node(cb).tag == core::Tag.project {
+        let pa = m.projection(m.node(ca).b);
+        let pb = m.projection(m.node(cb).b);
+        if pa.field != pb.field { return false; }
+        let va = m.projectionVariants(m.node(ca).b);
+        let vb = m.projectionVariants(m.node(cb).b);
+        if va.len != vb.len { return false; }
+        if va.len == 1 && (va[0].tag != vb[0].tag || va[0].field != vb[0].field) { return false; }
+        ca = m.node(ca).a;
+        cb = m.node(cb).a;
+        steps += 1;
+    }
+    let ra = localRef(m, ca);
+    return ra != 0 && ra == localRef(m, cb);
+}
 fn addLoopReceiver(m: const Module&, uses: LoopArrayUses&, receiver: u32) {
     addLoopArrayCandidate(uses, localRef(m, receiver));
     if uses.fields_len >= 16 || m.node(receiver).tag != core::Tag.project { return; }
+    if projectionRootBinding(m, receiver) == 0 { return; }
+    for i in 0..uses.fields_len {
+        if sameProjectionPath(m, uses.fields[i], receiver) { return; }
+    }
     uses.fields[uses.fields_len] = receiver;
     uses.fields_len += 1;
 }
@@ -14687,7 +14711,7 @@ fn callbackTargetProducesWritable(
     let cbody .= ctm.body(cb_target.binding);
     let cown = ctm.binding(cb_target.binding).capability_parameters.own;
     if !cbody || !cbody.is_function || cbody.runtime || cbody.exported ||
-        cbody.lent_result != core::not_borrowed || cown == 0 { return false; }
+        bodyHasAnyLentEdge(ctm, cbody.lent_result) || cown == 0 { return false; }
     if ctm.node(cbody.root).tag == core::Tag.contract_method { return false; }
     for tpl in ctm.member_templates { if tpl.binding == cb_target.binding { return false; } }
     let cparams = ctm.bodyParameters(cbody);
@@ -14764,7 +14788,12 @@ fn checkedOwnerResult(g: Generator&, f: Fn&, m: const Module&, id: u32, part: i6
     let tm .= g.units[target.unit - 1];
     let body .= tm.body(target.binding);
     let own_mask = tm.binding(target.binding).capability_parameters.own;
-    if !body || !body.is_function || body.runtime || body.exported || body.lent_result != core::not_borrowed ||
+    var sig_ty: Ty = wasmty::never;
+    if ci.callee_type != 0 {
+        let callee_sig, has_sig = lowerInEnv(g, m, ci.callee_type, f.env);
+        if has_sig { sig_ty = callee_sig; }
+    }
+    if !body || !body.is_function || body.runtime || body.exported || bodyLendsBorrowed(g, f, tm, body, sig_ty) ||
         tm.bodyParameters(body).len != ci.arguments.len || own_mask == 0 { return false; }
     if tm.node(body.root).tag == core::Tag.contract_method { return false; }
     for template in tm.member_templates { if template.binding == target.binding { return false; } }
@@ -14797,6 +14826,31 @@ fn checkedOwnerResult(g: Generator&, f: Fn&, m: const Module&, id: u32, part: i6
     let ctn = m.types.node(caller_ty);
     if ctn.tag != types::Tag.bound && ctn.tag != types::Tag.variable && ctn.tag != types::Tag.rigid &&
         !coreTypeHoldsOwnedUnshared(g, m, caller_ty, 0) { return false; }
+    var root_var = result;
+    var root_n = rn;
+    for _ in 0..16 {
+        var prev_var: u32 = 0;
+        let obs = body.scheme.obligations;
+        for oi in 0..(obs.len as i64) {
+            let goal = tm.obligations[obs.start + oi];
+            if goal.kind != types::ObligationKind.update || goal.ty == 0 || goal.result == 0 { continue; }
+            let gr = unwrapForallUsage(tm, goal.result);
+            let grn = tm.types.node(gr);
+            if gr == root_var || (grn.tag == root_n.tag && grn.a == root_n.a && grn.b == root_n.b) {
+                if goal.other != 0 && storage::isShared(tm.types, goal.other) { prev_var = 0; break; }
+                let gt = unwrapForallUsage(tm, goal.ty);
+                let gtn = tm.types.node(gt);
+                if gtn.tag == types::Tag.bound || gtn.tag == types::Tag.variable || gtn.tag == types::Tag.rigid {
+                    if gt == root_var || (gtn.tag == root_n.tag && gtn.a == root_n.a && gtn.b == root_n.b) { continue; }
+                    prev_var = gt;
+                    break;
+                }
+            }
+        }
+        if prev_var == 0 { break; }
+        root_var = prev_var;
+        root_n = tm.types.node(root_var);
+    }
     var cur_p = body.scheme.root;
     var matched_own = false;
     var any_non_fn_mention = false;
@@ -14806,11 +14860,12 @@ fn checkedOwnerResult(g: Generator&, f: Fn&, m: const Module&, id: u32, part: i6
         let pty = unwrapForallUsage(tm, arrow.a);
         let pn = tm.types.node(pty);
         cur_p = arrow.b;
-        if pn.tag == rn.tag && pn.a == rn.a && pn.b == rn.b {
+        if pn.tag == root_n.tag && pn.a == root_n.a && pn.b == root_n.b {
             if pi >= 32 || ((own_mask >> (pi as u32)) & 1) == 0 { return false; }
             if !writableArgExpr(g, f, m, ci.arguments[pi], owned_set) { return false; }
             matched_own = true;
-        } else if pn.tag != types::Tag.function && coreTypeMentionsVar(tm, pty, rn, 0) {
+        } else if pn.tag != types::Tag.function &&
+            (coreTypeMentionsVar(tm, pty, rn, 0) || coreTypeMentionsVar(tm, pty, root_n, 0)) {
             any_non_fn_mention = true;
         }
     }
@@ -14947,6 +15002,46 @@ fn writableBoxResult(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
     }
     return checkedOwnerResult(g, f, m, info.value);
 }
+recursive fn checkedOwnedFieldExpr(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    id: u32,
+    self_b: u32,
+    budget: i64&,
+) -> bool {
+    if id == 0 || budget <= 0 || storage::isShared(m.types, m.typeOf(id)) { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        reference => { return self_b != 0 && localRef(m, id) == self_b; },
+        suite, use_batch => {
+            let items = m.children(id);
+            return items.len != 0 && checkedOwnedFieldExpr(g, f, m, items[items.len - 1], self_b, budget);
+        },
+        block_ => {
+            if n.c == 1 { return false; }
+            let items = m.children(id);
+            if items.len == 0 { return false; }
+            let last = m.node(items[items.len - 1]);
+            if last.tag == core::Tag.return_ && last.b == id {
+                return checkedOwnedFieldExpr(g, f, m, last.a, self_b, budget);
+            }
+            return checkedOwnedFieldExpr(g, f, m, items[items.len - 1], self_b, budget);
+        },
+        if_value => {
+            return (m.typeOf(n.b) == types::never || checkedOwnedFieldExpr(g, f, m, n.b, self_b, budget)) &&
+                (m.typeOf(n.c) == types::never || checkedOwnedFieldExpr(g, f, m, n.c, self_b, budget));
+        },
+        call => {
+            if self_b != 0 {
+                return checkedOwnerResult(g, f, m, id, -1, [self_b]);
+            }
+            return checkedOwnerResult(g, f, m, id);
+        },
+        _ => { return false; },
+    }
+}
 // Follow a move or a field update only when it cannot introduce a
 // borrowed, frozen or pool owner.
 fn ownedBoxSource(g: Generator&, f: Fn&, m: const Module&, id: u32) -> u32 {
@@ -14974,12 +15069,18 @@ fn ownedBoxSource(g: Generator&, f: Fn&, m: const Module&, id: u32) -> u32 {
     if has_index_step && !returnsEarlyOrRegion(m, info.value, false, budget) { return source; }
     if freshBoxContents(g, f, m, info.value, budget) { return source; }
     let ty = m.typeOf(info.value);
-    if info.self_binding != 0 && !storage::isShared(m.types, ty) && !returnsEarlyOrRegion(m, info.value, false, budget) {
-        let field, known = lowerInEnv(g, m, ty, f.env);
-        if !known || !isMutableOwnerTag(tagOf(g, field)) || g.types.arrayFrozen(field) { return 0; }
-        var same: u32[64] = [0; 64];
-        same[0] = info.self_binding;
-        if preservesWritableOwner(g, f, m, info.value, same, 1, false) { return source; }
+    if !storage::isShared(m.types, ty) && !returnsEarlyOrRegion(m, info.value, false, budget) {
+        if !f.exported && f.evidence_context == 0 {
+            var cbud: i64 = 64;
+            if checkedOwnedFieldExpr(g, f, m, info.value, info.self_binding, cbud) { return source; }
+        }
+        if info.self_binding != 0 {
+            let field, known = lowerInEnv(g, m, ty, f.env);
+            if !known || !isMutableOwnerTag(tagOf(g, field)) || g.types.arrayFrozen(field) { return 0; }
+            var same: u32[64] = [0; 64];
+            same[0] = info.self_binding;
+            if preservesWritableOwner(g, f, m, info.value, same, 1, false) { return source; }
+        }
     }
     return 0;
 }
@@ -23617,11 +23718,24 @@ fn projectionFieldName(g: Generator&, m: const Module&, proj_id: u32) -> u32, bo
 fn boxedRecordFieldOffset(g: Generator&, m: const Module&, box_ty: Ty, proj_id: u32) -> u32, Ty, bool {
     var rec_ty = box_ty;
     if tagOf(g, rec_ty) == wasmty::Tag.nominal {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(rec_ty);
+        if pk_err != Error.none || is_pk { return 0, wasmty::never, false; }
         let cases, cerr = g.types.variants(rec_ty);
         if cerr != Error.none || cases.len != 1 { return 0, wasmty::never, false; }
         let outlined, oerr = g.types.variantOutlined(rec_ty, 0);
         if oerr != Error.none || outlined { return 0, wasmty::never, false; }
         rec_ty = g.types.variant_payloads[cases.payloads];
+    }
+    if tagOf(g, rec_ty) == wasmty::Tag.tuple {
+        let proj = m.projection(proj_id);
+        let variants = m.projectionVariants(proj_id);
+        if variants.len != 1 || proj.nominal.decl != 0 { return 0, wasmty::never, false; }
+        let idx = variants[0].field as i64;
+        let items = g.types.tupleItems(rec_ty);
+        if idx >= items.len { return 0, wasmty::never, false; }
+        let off, oerr = g.types.tupleItemByteOffset(rec_ty, idx);
+        if oerr != Error.none { return 0, wasmty::never, false; }
+        return off, items[idx], true;
     }
     if tagOf(g, rec_ty) != wasmty::Tag.record { return 0, wasmty::never, false; }
     let name, nok = projectionFieldName(g, m, proj_id);
@@ -23661,13 +23775,67 @@ fn boxedFieldPathOffset(
         let step_off, step_ty, ok = boxedRecordFieldOffset(g, m, cur_ty, projs[i]);
         if !ok { return 0, wasmty::never, false; }
         if i > 0 {
-            let is_b, berr = g.types.boxed(step_ty);
-            if berr != Error.none || !is_b { return 0, wasmty::never, false; }
+            let is_rec, rerr = g.types.isRecursive(step_ty);
+            if rerr != Error.none || is_rec { return 0, wasmty::never, false; }
         }
         total_off += step_off;
         cur_ty = step_ty;
     }
     return total_off, cur_ty, true;
+}
+
+recursive fn recordBoxCarryUnboxedLeaves(
+    g: Generator&,
+    offs: u32[32]&,
+    tys: Ty[32]&,
+    used_len: i64&,
+    clobbered_mask: u32&,
+    base_off: u32,
+    ty: Ty,
+    depth: i64 = 0,
+) {
+    if depth > 3 || ty <= wasmty::never || used_len >= 24 { return; }
+    let tag = tagOf(g, ty);
+    if (isMutableOwnerTag(tag) && !g.types.arrayFrozen(ty)) || tag == wasmty::Tag.view {
+        let _ = recordBoxCarryField(offs, tys, used_len, clobbered_mask, base_off, ty, false);
+        return;
+    }
+    if tag != wasmty::Tag.record && tag != wasmty::Tag.tuple && tag != wasmty::Tag.nominal { return; }
+    let boxed, berr = g.types.boxed(ty);
+    if berr != Error.none || boxed { return; }
+    if tag == wasmty::Tag.nominal {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(ty);
+        if pk_err != Error.none || is_pk { return; }
+        let cases, cerr = g.types.variants(ty);
+        if cerr != Error.none || cases.len != 1 { return; }
+        let outlined, oerr = g.types.variantOutlined(ty, 0);
+        if oerr != Error.none || outlined { return; }
+        recordBoxCarryUnboxedLeaves(g, offs, tys, used_len, clobbered_mask, base_off, g.types.variant_payloads[cases.payloads], depth + 1);
+        return;
+    }
+    if tag == wasmty::Tag.record {
+        let count = g.types.node(ty).b as i64;
+        if count > 16 { return; }
+        for i in 0..count {
+            let fty = g.types.recordField(ty, i).ty;
+            if !unboxedHoldsViewOrArray(g, fty, 0) { continue; }
+            let foff, oerr = g.types.recordFieldByteOffset(ty, i);
+            if oerr == Error.none {
+                recordBoxCarryUnboxedLeaves(g, offs, tys, used_len, clobbered_mask, base_off + foff, fty, depth + 1);
+            }
+        }
+        return;
+    }
+    let count = g.types.node(ty).b as i64;
+    if count > 16 { return; }
+    for i in 0..count {
+        let ety = g.types.tupleItems(ty)[i];
+        if !unboxedHoldsViewOrArray(g, ety, 0) { continue; }
+        let eoff, oerr = g.types.tupleItemByteOffset(ty, i);
+        if oerr == Error.none {
+            recordBoxCarryUnboxedLeaves(g, offs, tys, used_len, clobbered_mask, base_off + eoff, ety, depth + 1);
+        }
+    }
 }
 
 fn recordBoxCarryField(
@@ -24108,15 +24276,23 @@ recursive fn scanBoxCarryHandleInvariance(
             return true;
         },
         project => {
+            var off: u32 = 0;
+            var fty: Ty = wasmty::never;
+            var ok = false;
+            if record_reads {
+                off, fty, ok = boxedFieldPathOffset(g, m, box_ty, id, aliases, alias_len);
+            }
+            let child_rr = record_reads && !(ok && m.node(n.a).tag == core::Tag.project);
             if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, n.a, aliases, alias_len,
-                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
+                offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, child_rr, base_off) {
                 return false;
             }
-            if !record_reads { return true; }
-            let off, fty, ok = boxedFieldPathOffset(g, m, box_ty, id, aliases, alias_len);
-            if ok && ((isMutableOwnerTag(tagOf(g, fty)) && !g.types.arrayFrozen(fty)) ||
-                tagOf(g, fty) == wasmty::Tag.view) {
+            if !ok { return true; }
+            if (isMutableOwnerTag(tagOf(g, fty)) && !g.types.arrayFrozen(fty)) ||
+                tagOf(g, fty) == wasmty::Tag.view {
                 let _ = recordBoxCarryField(offs, tys, used_len, clobbered_mask, base_off + off, fty, false);
+            } else if unboxedHoldsViewOrArray(g, fty, 0) {
+                recordBoxCarryUnboxedLeaves(g, offs, tys, used_len, clobbered_mask, base_off + off, fty, 0);
             }
             return true;
         },
@@ -24155,8 +24331,8 @@ recursive fn scanBoxCarryHandleInvariance(
                 if exprReturnsBoxAlias(m, info.value, aliases, alias_len, 0) { return true; }
                 return false;
             }
-            // Walk leading field projections through inline boxed sub-records
-            // (e.g. `access.cannon_smoke.shoves[i] := ...` or `access.salt := write_stack ... self`).
+            // Walk leading field projections through inline sub-records (both
+            // boxed and unboxed, e.g. `access.cannon_smoke.shoves[i] := ...`).
             var cur_ty = box_ty;
             var total_off: u32 = 0;
             var has_index = false;
@@ -24171,33 +24347,42 @@ recursive fn scanBoxCarryHandleInvariance(
                         break;
                     }
                     let step_off, step_ty, sok = boxedRecordFieldOffset(g, m, cur_ty, sel.projection);
-                    if !sok { return false; }
+                    if !sok {
+                        if field_steps == 0 { return false; }
+                        break;
+                    }
                     total_off += step_off;
                     cur_ty = step_ty;
                     field_steps += 1;
                     if isMutableOwnerTag(tagOf(g, cur_ty)) || tagOf(g, cur_ty) == wasmty::Tag.view { break; }
-                    let is_b, berr = g.types.boxed(cur_ty);
-                    if berr != Error.none || !is_b { break; }
+                    let is_rec, rerr = g.types.isRecursive(cur_ty);
+                    if rerr != Error.none || is_rec { break; }
                 }
             } else {
                 total_steps = path.len;
                 for pid in path {
                     let step_off, step_ty, sok = boxedRecordFieldOffset(g, m, cur_ty, pid);
-                    if !sok { return false; }
+                    if !sok {
+                        if field_steps == 0 { return false; }
+                        break;
+                    }
                     total_off += step_off;
                     cur_ty = step_ty;
                     field_steps += 1;
                     if isMutableOwnerTag(tagOf(g, cur_ty)) || tagOf(g, cur_ty) == wasmty::Tag.view { break; }
-                    let is_b, berr = g.types.boxed(cur_ty);
-                    if berr != Error.none || !is_b { break; }
+                    let is_rec, rerr = g.types.isRecursive(cur_ty);
+                    if rerr != Error.none || is_rec { break; }
                 }
             }
             let off = base_off + total_off;
             let fty = cur_ty;
             if !isMutableOwnerTag(tagOf(g, fty)) || g.types.arrayFrozen(fty) {
                 let f_is_boxed, f_berr = g.types.boxed(fty);
+                let f_is_rec, f_rerr = g.types.isRecursive(fty);
+                let f_inline_sub = f_rerr == Error.none && !f_is_rec &&
+                    ((f_berr == Error.none && f_is_boxed) || unboxedHoldsViewOrArray(g, fty, 0));
                 let exact_sub_update = field_steps == total_steps && !has_index;
-                if exact_sub_update && f_berr == Error.none && f_is_boxed &&
+                if exact_sub_update && f_inline_sub &&
                     info.self_binding != 0 && m.node(info.value).tag == core::Tag.call && inline_depth < 3 {
                     let sci = m.call(info.value);
                     if sci.target.binding != 0 {
@@ -24594,6 +24779,350 @@ recursive fn hoistUnboxedAggregateLeaves(
     }
 }
 
+fn bindingMatchesBoxPtr(
+    g: const Generator&,
+    f: const Fn&,
+    binding: u32,
+    ptr: u32,
+    aliases: const u32[256]&,
+    alias_len: i64,
+) -> bool {
+    if binding == 0 { return false; }
+    if inAlias256(aliases, alias_len, binding) { return true; }
+    let bv, ok = bindGet(g, f, binding);
+    return ok && hasWord(g, bv, ptr);
+}
+
+recursive fn scanBoxReadOnlyInLoop(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    id: u32,
+    ptr: u32,
+    aliases: u32[256]&,
+    alias_len: i64&,
+    budget: i64&,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        suite, use_batch, block_, product, record, array, array_op, storage, break_ => {
+            for child in m.children(id) {
+                if !scanBoxReadOnlyInLoop(g, f, m, child, ptr, aliases, alias_len, budget) { return false; }
+            }
+            return true;
+        },
+        construct => { return scanBoxReadOnlyInLoop(g, f, m, n.b, ptr, aliases, alias_len, budget); },
+        project, return_ => { return scanBoxReadOnlyInLoop(g, f, m, n.a, ptr, aliases, alias_len, budget); },
+        scalar, associated, logical, result_associated => {
+            return scanBoxReadOnlyInLoop(g, f, m, n.a, ptr, aliases, alias_len, budget) &&
+                scanBoxReadOnlyInLoop(g, f, m, n.b, ptr, aliases, alias_len, budget);
+        },
+        bind => {
+            if !scanBoxReadOnlyInLoop(g, f, m, n.b, ptr, aliases, alias_len, budget) { return false; }
+            let rb = localRef(m, n.b);
+            if rb != 0 && bindingMatchesBoxPtr(g, f, rb, ptr, aliases, alias_len) {
+                addAlias256(aliases, alias_len, n.a);
+            } else if m.node(n.b).tag == core::Tag.project &&
+                bindingMatchesBoxPtr(g, f, projectionRootBinding(m, n.b), ptr, aliases, alias_len) {
+                let bty, bok = lowerInEnv(g, m, m.typeOf(n.b), f.env);
+                if !bok {
+                    addAlias256(aliases, alias_len, n.a);
+                } else {
+                    let bx, berr = g.types.boxed(bty);
+                    if berr != Error.none || bx { addAlias256(aliases, alias_len, n.a); }
+                }
+            }
+            return true;
+        },
+        if_stmt, if_value => {
+            if !scanBoxReadOnlyInLoop(g, f, m, n.a, ptr, aliases, alias_len, budget) ||
+                !scanBoxReadOnlyInLoop(g, f, m, n.b, ptr, aliases, alias_len, budget) ||
+                !scanBoxReadOnlyInLoop(g, f, m, n.c, ptr, aliases, alias_len, budget) { return false; }
+            for merge in m.branchMerges(id) {
+                if bindingMatchesBoxPtr(g, f, merge.then_binding, ptr, aliases, alias_len) ||
+                    bindingMatchesBoxPtr(g, f, merge.else_binding, ptr, aliases, alias_len) {
+                    addAlias256(aliases, alias_len, merge.result);
+                }
+            }
+            return true;
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if bindingMatchesBoxPtr(g, f, localRef(m, inp), ptr, aliases, alias_len) { return false; }
+                if !scanBoxReadOnlyInLoop(g, f, m, inp, ptr, aliases, alias_len, budget) { return false; }
+            }
+            for arm in m.matchArms(id) {
+                if !scanBoxReadOnlyInLoop(g, f, m, arm.guard_, ptr, aliases, alias_len, budget) ||
+                    !scanBoxReadOnlyInLoop(g, f, m, arm.body, ptr, aliases, alias_len, budget) { return false; }
+            }
+            for merge in m.branchMerges(id) {
+                if bindingMatchesBoxPtr(g, f, merge.then_binding, ptr, aliases, alias_len) ||
+                    bindingMatchesBoxPtr(g, f, merge.else_binding, ptr, aliases, alias_len) {
+                    addAlias256(aliases, alias_len, merge.result);
+                }
+            }
+            return true;
+        },
+        pattern_bind => {
+            if bindingMatchesBoxPtr(g, f, localRef(m, n.b), ptr, aliases, alias_len) { return false; }
+            return scanBoxReadOnlyInLoop(g, f, m, n.b, ptr, aliases, alias_len, budget) &&
+                scanBoxReadOnlyInLoop(g, f, m, n.c, ptr, aliases, alias_len, budget);
+        },
+        update => {
+            let uinfo = m.updateInfo(id);
+            if bindingMatchesBoxPtr(g, f, localRef(m, uinfo.root), ptr, aliases, alias_len) { return false; }
+            if !scanBoxReadOnlyInLoop(g, f, m, uinfo.root, ptr, aliases, alias_len, budget) ||
+                !scanBoxReadOnlyInLoop(g, f, m, uinfo.value, ptr, aliases, alias_len, budget) { return false; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == core::UpdateKind.index &&
+                    !scanBoxReadOnlyInLoop(g, f, m, sel.index, ptr, aliases, alias_len, budget) { return false; }
+            }
+            return true;
+        },
+        call => {
+            let ci = m.call(id);
+            for arg in ci.arguments {
+                if !scanBoxReadOnlyInLoop(g, f, m, arg, ptr, aliases, alias_len, budget) { return false; }
+            }
+            var has_alias_arg = false;
+            for arg in ci.arguments {
+                if bindingMatchesBoxPtr(g, f, projectionRootBinding(m, arg), ptr, aliases, alias_len) {
+                    has_alias_arg = true;
+                    break;
+                }
+            }
+            if !has_alias_arg { return true; }
+            if ci.target.binding == 0 { return false; }
+            let target = g.resolve(m, ci.target);
+            if !g.hasUnit(target.unit) || target.binding == 0 { return false; }
+            let own_mask = g.units[target.unit - 1].binding(target.binding).capability_parameters.own;
+            for arg, ai in ci.arguments {
+                if bindingMatchesBoxPtr(g, f, projectionRootBinding(m, arg), ptr, aliases, alias_len) &&
+                    own_mask != 0 && (ai >= 32 || ((own_mask >> (ai as u32)) & 1) != 0) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        apply => {
+            if !scanBoxReadOnlyInLoop(g, f, m, n.a, ptr, aliases, alias_len, budget) ||
+                !scanBoxReadOnlyInLoop(g, f, m, n.b, ptr, aliases, alias_len, budget) { return false; }
+            if bindingMatchesBoxPtr(g, f, projectionRootBinding(m, n.b), ptr, aliases, alias_len) { return false; }
+            if m.node(n.a).tag == core::Tag.project {
+                let recv = m.node(n.a).a;
+                if bindingMatchesBoxPtr(g, f, projectionRootBinding(m, recv), ptr, aliases, alias_len) {
+                    if readsElementMethod(g, m, n.a, f.env) { return true; }
+                    let rty = m.typeOf(recv);
+                    let rlt, rlok = lowerInEnv(g, m, rty, f.env);
+                    if !rlok { return false; }
+                    let target, exists, _ = g.dispatchTargetForReceiver(m, rty, rlt, m.projection(m.node(n.a).b).field, types::Operator.none);
+                    if !exists || !g.hasUnit(target.unit) || target.binding == 0 { return false; }
+                    let own_mask = g.units[target.unit - 1].binding(target.binding).capability_parameters.own;
+                    if (own_mask & 1) != 0 { return false; }
+                }
+                return true;
+            }
+            return !bindingMatchesBoxPtr(g, f, projectionRootBinding(m, n.a), ptr, aliases, alias_len);
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            for nc in m.loopCarries(id) {
+                if bindingMatchesBoxPtr(g, f, nc.incoming, ptr, aliases, alias_len) { return false; }
+            }
+            return scanBoxReadOnlyInLoop(g, f, m, linfo.first, ptr, aliases, alias_len, budget) &&
+                scanBoxReadOnlyInLoop(g, f, m, linfo.end, ptr, aliases, alias_len, budget) &&
+                scanBoxReadOnlyInLoop(g, f, m, linfo.body, ptr, aliases, alias_len, budget);
+        },
+        closure => {
+            for cap in m.closureCaptures(id) {
+                if bindingMatchesBoxPtr(g, f, cap, ptr, aliases, alias_len) { return false; }
+            }
+            return true;
+        },
+        spark => {
+            let sinfo = m.sparkInfo(id);
+            return scanBoxReadOnlyInLoop(g, f, m, sinfo.source, ptr, aliases, alias_len, budget) &&
+                scanBoxReadOnlyInLoop(g, f, m, sinfo.end, ptr, aliases, alias_len, budget) &&
+                scanBoxReadOnlyInLoop(g, f, m, sinfo.body, ptr, aliases, alias_len, budget);
+        },
+        constant, reference, panic, constructor_function, primitive_function, type_same, type_constructor, operation_value, contract_method => {
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+fn boxPtrReadOnlyInLoop(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    body_id: u32,
+    root_binding: u32,
+    root_val: Val,
+    carries: const core::LoopCarry[:],
+    iteration: Vals,
+) -> bool {
+    if root_val.len != 1 || valSharesLoopCarryWord(g, f, carries, iteration, root_val) { return false; }
+    let ptr = w(g, root_val, 0);
+    // Do not hoist a sub-box pointer derived from an outer carried box.
+    for fi in 0..f.checked_field_vals_len {
+        let e = f.checked_field_vals[fi];
+        if e.ptr != ptr && e.val.len == 1 && w(g, e.val, 0) == ptr {
+            for carry, ci in carries {
+                let iv = g.s.vals[iteration.start + ci];
+                if hasWord(g, iv, e.ptr) { return false; }
+                let inv, inok = bindGet(g, f, carry.incoming);
+                if inok && hasWord(g, inv, e.ptr) { return false; }
+            }
+        }
+    }
+    var aliases: u32[256] = [0; 256];
+    var alias_len: i64 = 0;
+    addAlias256(aliases, alias_len, root_binding);
+    var budget: i64 = 4096;
+    return scanBoxReadOnlyInLoop(g, f, m, body_id, ptr, aliases, alias_len, budget);
+}
+
+// Walk unboxed aggregate types inside a read-only boxed local by static byte
+// offset, loading and hoisting ONLY array/view leaves (never dead scalars).
+recursive fn hoistBoxedUnboxedLeaves(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    id: u32,
+    ptr: u32,
+    base_off: u32,
+    ty: Ty,
+    carries: const core::LoopCarry[:],
+    iteration: Vals,
+    selective_resize: bool,
+    body_no_resize: bool,
+    resized_bindings: const u32[16]&,
+    resized_len: i64,
+    view_limit: i64,
+    depth: i64 = 0,
+) {
+    if depth > 3 || ty <= wasmty::never { return; }
+    let tag = tagOf(g, ty);
+    if tag == wasmty::Tag.view || isMutableOwnerTag(tag) {
+        let fval, ferr = cachedFlatField(g, f, ptr, base_off, ty, id);
+        if ferr == Error.none {
+            hoistUnboxedAggregateLeaves(g, f, m, id, fval, carries, iteration,
+                selective_resize, body_no_resize, resized_bindings, resized_len, view_limit, depth);
+        }
+        return;
+    }
+    if tag != wasmty::Tag.record && tag != wasmty::Tag.tuple && tag != wasmty::Tag.nominal { return; }
+    let boxed, berr = g.types.boxed(ty);
+    if berr != Error.none || boxed { return; }
+    if tag == wasmty::Tag.nominal {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(ty);
+        if pk_err != Error.none || is_pk { return; }
+        let cases, cerr = g.types.variants(ty);
+        if cerr != Error.none || cases.len != 1 { return; }
+        let outlined, oerr = g.types.variantOutlined(ty, 0);
+        if oerr != Error.none || outlined { return; }
+        hoistBoxedUnboxedLeaves(g, f, m, id, ptr, base_off, g.types.variant_payloads[cases.payloads],
+            carries, iteration, selective_resize, body_no_resize, resized_bindings, resized_len, view_limit, depth + 1);
+        return;
+    }
+    if tag == wasmty::Tag.record {
+        let count = g.types.node(ty).b as i64;
+        if count > 16 { return; }
+        for i in 0..count {
+            let fty = g.types.recordField(ty, i).ty;
+            if !unboxedHoldsViewOrArray(g, fty, 0) { continue; }
+            let foff, oerr = g.types.recordFieldByteOffset(ty, i);
+            if oerr == Error.none {
+                hoistBoxedUnboxedLeaves(g, f, m, id, ptr, base_off + foff, fty,
+                    carries, iteration, selective_resize, body_no_resize, resized_bindings, resized_len, view_limit, depth + 1);
+            }
+        }
+        return;
+    }
+    let count = g.types.node(ty).b as i64;
+    if count > 16 { return; }
+    for i in 0..count {
+        let ety = g.types.tupleItems(ty)[i];
+        if !unboxedHoldsViewOrArray(g, ety, 0) { continue; }
+        let eoff, oerr = g.types.tupleItemByteOffset(ty, i);
+        if oerr == Error.none {
+            hoistBoxedUnboxedLeaves(g, f, m, id, ptr, base_off + eoff, ety,
+                carries, iteration, selective_resize, body_no_resize, resized_bindings, resized_len, view_limit, depth + 1);
+        }
+    }
+}
+
+fn hoistLoopField(
+    g: Generator&,
+    f: Fn&,
+    m: const Module&,
+    id: u32,
+    body_id: u32,
+    field: u32,
+    root_binding: u32,
+    carries: const core::LoopCarry[:],
+    iteration: Vals,
+    selective_resize: bool,
+    body_no_resize: bool,
+    resized_bindings: const u32[16]&,
+    resized_len: i64,
+    view_limit: i64,
+    allow_imm_box: bool,
+    allow_ro_box: bool,
+    last_ro_root: u32&,
+    last_ro_ok: bool&,
+) {
+    let _, is_cell = withCellType(g, f, root_binding);
+    if is_cell { return; }
+    let root_val, found = bindGet(g, f, root_binding);
+    if !found { return; }
+    let root_boxed, berr = g.types.boxed(root_val.ty);
+    if berr != Error.none { return; }
+    if root_boxed {
+        if root_val.len != 1 { return; }
+        let ptr = w(g, root_val, 0);
+        var ok_box = allow_imm_box && isImmutableBoxPtr(f, ptr);
+        if !ok_box && allow_ro_box {
+            if last_ro_root == root_binding {
+                ok_box = last_ro_ok;
+            } else {
+                ok_box = boxPtrReadOnlyInLoop(g, f, m, body_id, root_binding, root_val, carries, iteration);
+                last_ro_root = root_binding;
+                last_ro_ok = ok_box;
+            }
+        }
+        if !ok_box { return; }
+        var single_alias: u32[256] = [0; 256];
+        single_alias[0] = root_binding;
+        let total_off, leaf_ty, pok = boxedFieldPathOffset(g, m, root_val.ty, field, single_alias, 1);
+        if !pok { return; }
+        let leaf_boxed, lberr = g.types.boxed(leaf_ty);
+        if lberr != Error.none || leaf_boxed { return; }
+        hoistBoxedUnboxedLeaves(g, f, m, id, ptr, total_off, leaf_ty,
+            carries, iteration, selective_resize, body_no_resize, resized_bindings, resized_len, view_limit, 0);
+        return;
+    }
+    let val, ok = hoistableField(g, f, field, allow_imm_box);
+    if !ok { return; }
+    if !selective_resize || allow_ro_box {
+        hoistUnboxedAggregateLeaves(g, f, m, id, val, carries, iteration,
+            selective_resize, body_no_resize, resized_bindings, resized_len, view_limit);
+    } else if tagOf(g, val.ty) == wasmty::Tag.view {
+        if f.checked_views_len < view_limit &&
+            !viewOwnerResized(g, f, m, id, carries, iteration, val, resized_bindings, resized_len) {
+            hoistViewCheck(g, f, val, id);
+        }
+    } else if allow_imm_box && isMutableOwnerTag(tagOf(g, val.ty)) && f.checked_arrays_len < 120 &&
+        findDirectArrayBySlot(f, w(g, val, 0)) < 0 && findCheckedArray(f, w(g, val, 0), w(g, val, 1)) < 0 &&
+        !viewOwnerResized(g, f, m, id, carries, iteration, val, resized_bindings, resized_len) {
+        let _ec1, _ec2 = ensureCheckedArray(g, f, val);
+    }
+}
+
 fn valSharesLoopCarryWord(g: const Generator&, f: const Fn&, carries: const core::LoopCarry[:], iteration: Vals, val: Val) -> bool {
     for k in 0..(val.len as i64) {
         let word = w(g, val, k);
@@ -24882,18 +25411,21 @@ fn dropResizedFacts(
                 f.proven_views_len = pkept;
             }
         }
-        // Boxed structs mutated via carries or FBIP cannot reuse cached fields across backedges;
-        // read-only outer boxed structs remain invariant across the loop.
+        // Boxed structs mutated via carries or FBIP cannot reuse cached field loads
+        // across backedges; read-only outer boxed structs remain invariant, and
+        // zero-length writable sentinels survive on carries proven writable across the loop.
         if f.checked_field_vals_len != 0 {
             var kept_f: i64 = 0;
             for fi in 0..f.checked_field_vals_len {
                 let entry = f.checked_field_vals[fi];
+                let is_writable_sentinel = entry.val.len == 0 && entry.offset != immutable_box_offset;
                 var clobbered = false;
                 for carry, ci in carries {
+                    let keep_w = is_writable_sentinel && hasWritableFieldsAt(g, f, carry.iteration, f.loop_depth + 1);
                     let iv = g.s.vals[iteration.start + ci];
-                    if hasWord(g, iv, entry.ptr) || (entry.val.len != 0 && hasWord(g, iv, w(g, entry.val, 0))) { clobbered = true; break; }
+                    if (!keep_w && hasWord(g, iv, entry.ptr)) || (entry.val.len != 0 && hasWord(g, iv, w(g, entry.val, 0))) { clobbered = true; break; }
                     let inv, inok = bindGet(g, f, carry.incoming);
-                    if inok && (hasWord(g, inv, entry.ptr) || (entry.val.len != 0 && hasWord(g, inv, w(g, entry.val, 0)))) { clobbered = true; break; }
+                    if inok && ((!keep_w && hasWord(g, inv, entry.ptr)) || (entry.val.len != 0 && hasWord(g, inv, w(g, entry.val, 0)))) { clobbered = true; break; }
                 }
                 if !clobbered {
                     f.checked_field_vals[kept_f] = entry;
@@ -25774,9 +26306,11 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if findDirectArray(f, binding) >= 0 || findDirectArrayBySlot(f, w(g, owner, 0)) >= 0 { continue; }
             let _ = ensureCheckedGrow(g, f, owner);
         }
-        // Unboxed local records and immutable borrowed-box parameters keep their
-        // handle words across arbitrary loop bodies. Pre-validate entries and views once.
+        // Unboxed local records, immutable borrowed-box parameters, and read-only
+        // outer boxed locals keep their handle words across arbitrary loop bodies.
         if allow_ns_views {
+            var last_ro_root: u32 = 0;
+            var last_ro_ok = false;
             for field in used.fields[..used.fields_len] {
                 var root = field;
                 while m.node(root).tag == core::Tag.project { root = m.node(root).a; }
@@ -25785,10 +26319,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                 var replaced = false;
                 for carry in carries { if carry.iteration == root_binding { replaced = true; break; } }
                 if replaced { continue; }
-                let val, found = hoistableField(g, f, field, true);
-                if !found { continue; }
-                hoistUnboxedAggregateLeaves(g, f, m, id, val, carries, iteration,
-                    false, body_no_resize, resized_bindings, resized_len, view_limit_ns);
+                hoistLoopField(g, f, m, id, info.body, field, root_binding, carries, iteration,
+                    false, body_no_resize, resized_bindings, resized_len, view_limit_ns, true, true,
+                    last_ro_root, last_ro_ok);
             }
         }
     }
@@ -25890,8 +26423,13 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if findCheckedArray(f, w(g, val, 0), w(g, val, 1)) >= 0 { continue; }
             let _ec1, _ec2 = ensureCheckedArray(g, f, val);
         }
-        // A view or immutable-box array in a field of a local that the loop does not replace.
+        // A view or array in a field of an unboxed local, immutable borrowed box,
+        // or read-only non-carried outer boxed local.
         let allow_imm_box_fields = !f.exported && !mayFork(g, f) && f.evidence_context == 0;
+        let allow_ro_box_fields = !f.exported && !(g.s.has_rt && mayFork(g, f)) &&
+            g.s.handle_cells_len == f.handle_cells_base && f.handler_state.len == 0 && f.evidence_context == 0;
+        var last_ro_root: u32 = 0;
+        var last_ro_ok = false;
         for field in hoisted.fields[..hoisted.fields_len] {
             var root = field;
             while m.node(root).tag == core::Tag.project { root = m.node(root).a; }
@@ -25901,18 +26439,9 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                 if carry.iteration == root_binding { replaced = true; break; }
             }
             if replaced { continue; }
-            let val, found = hoistableField(g, f, field, allow_imm_box_fields);
-            if !found { continue; }
-            if tagOf(g, val.ty) == wasmty::Tag.view {
-                if f.checked_views_len < view_limit &&
-                    !viewOwnerResized(g, f, m, id, carries, iteration, val, resized_bindings, resized_len) {
-                    hoistViewCheck(g, f, val, id);
-                }
-            } else if allow_imm_box_fields && isMutableOwnerTag(tagOf(g, val.ty)) && f.checked_arrays_len < 120 &&
-                findDirectArrayBySlot(f, w(g, val, 0)) < 0 && findCheckedArray(f, w(g, val, 0), w(g, val, 1)) < 0 &&
-                !viewOwnerResized(g, f, m, id, carries, iteration, val, resized_bindings, resized_len) {
-                let _ec1, _ec2 = ensureCheckedArray(g, f, val);
-            }
+            hoistLoopField(g, f, m, id, info.body, field, root_binding, carries, iteration,
+                true, body_no_resize, resized_bindings, resized_len, view_limit,
+                allow_imm_box_fields, allow_ro_box_fields, last_ro_root, last_ro_ok);
         }
         // Also hoist in-place array carries directly (a `self`-rebinding like
         // `arr := self.push x` references the inner synthetic `self` binding

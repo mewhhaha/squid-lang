@@ -3850,6 +3850,52 @@ recursive fn seedBoxedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, ti
         }
         if tagOf(g, rec_ty) != wasmty::Tag.record { return; }
         let obs = obody.scheme.obligations;
+        var row_vars: u32[16] = [0; 16];
+        var row_len: i64 = 1;
+        row_vars[0] = tid;
+        var updated_names: u32[16] = [0; 16];
+        var updated_len: i64 = 0;
+        for _ in 0..16 {
+            var grew = false;
+            for at in 0..(obs.len as i64) {
+                let goal = m.obligations[obs.start + at];
+                if goal.kind != types::ObligationKind.update || goal.ty == 0 || goal.result == 0 { continue; }
+                var gty = goal.ty;
+                while gty > types::never && (m.types.node(gty).tag == types::Tag.usage || m.types.node(gty).tag == types::Tag.forall) {
+                    gty = m.types.node(gty).a;
+                }
+                let gn = m.types.node(gty);
+                var matched = false;
+                for ri in 0..row_len {
+                    let rn = m.types.node(row_vars[ri]);
+                    if gty == row_vars[ri] || (gn.tag == rn.tag && gn.a == rn.a && gn.b == rn.b) { matched = true; break; }
+                }
+                if !matched { continue; }
+                var gr = goal.result;
+                while gr > types::never && (m.types.node(gr).tag == types::Tag.usage || m.types.node(gr).tag == types::Tag.forall) {
+                    gr = m.types.node(gr).a;
+                }
+                let grn = m.types.node(gr);
+                if grn.tag != types::Tag.bound && grn.tag != types::Tag.variable && grn.tag != types::Tag.rigid { continue; }
+                var seen = false;
+                for ri in 0..row_len {
+                    let rn = m.types.node(row_vars[ri]);
+                    if gr == row_vars[ri] || (grn.tag == rn.tag && grn.a == rn.a && grn.b == rn.b) { seen = true; break; }
+                }
+                if !seen && row_len < 16 {
+                    row_vars[row_len] = gr;
+                    row_len += 1;
+                    grew = true;
+                }
+                let un, uok = g.types.fieldNameOf(m, goal.name, false);
+                if uok && updated_len < 16 {
+                    var useen = false;
+                    for ui in 0..updated_len { if updated_names[ui] == un { useen = true; break; } }
+                    if !useen { updated_names[updated_len] = un; updated_len += 1; }
+                }
+            }
+            if !grew { break; }
+        }
         for at in 0..(obs.len as i64) {
             let goal = m.obligations[obs.start + at];
             if (goal.kind != types::ObligationKind.field && goal.kind != types::ObligationKind.writable_field) ||
@@ -3859,9 +3905,22 @@ recursive fn seedBoxedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, ti
                 gty = m.types.node(gty).a;
             }
             let gn = m.types.node(gty);
-            if gty != tid && !(gn.tag == n.tag && gn.a == n.a && gn.b == n.b) { continue; }
+            let is_base = gty == tid || (gn.tag == n.tag && gn.a == n.a && gn.b == n.b);
+            var is_chain = is_base;
+            if !is_chain {
+                for ri in 1..row_len {
+                    let rn = m.types.node(row_vars[ri]);
+                    if gty == row_vars[ri] || (gn.tag == rn.tag && gn.a == rn.a && gn.b == rn.b) { is_chain = true; break; }
+                }
+            }
+            if !is_chain { continue; }
             let name, ok = g.types.fieldNameOf(m, goal.name, false);
             if !ok { continue; }
+            if !is_base {
+                var overwritten = false;
+                for ui in 0..updated_len { if updated_names[ui] == name { overwritten = true; break; } }
+                if overwritten { continue; }
+            }
             let pos = g.types.findField(rec_ty, name);
             if pos < 0 { continue; }
             let off, oerr = g.types.recordFieldByteOffset(rec_ty, pos);

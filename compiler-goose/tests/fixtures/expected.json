@@ -2040,11 +2040,11 @@
      "syntax_nodes": 294,
      "type_nodes": 454,
      "type_versions": 58,
-     "wasm_bytes": 5377
+     "wasm_bytes": 5139
     }
    ],
-   "wasm_bytes": 5377,
-   "wasm_sha256": "3c6f6d57d1c4da018d28d207de3575112d7d653ce2035af740dfaa2a5f001399"
+   "wasm_bytes": 5139,
+   "wasm_sha256": "d81701fbd63f1587abe7b5b19336f29dfc936958e8e637735c8662be8d7d74ee"
   },
   "direct/branch_appends.sq": {
    "exit": 0,
@@ -7393,11 +7393,11 @@
      "syntax_nodes": 146,
      "type_nodes": 329,
      "type_versions": 41,
-     "wasm_bytes": 3792
+     "wasm_bytes": 3770
     }
    ],
-   "wasm_bytes": 3792,
-   "wasm_sha256": "69b2220248ae525d46fb9e7e0a597c5b6863cae1b39115073331b80225a72446"
+   "wasm_bytes": 3770,
+   "wasm_sha256": "419e15d83052bdc215f06b867f4b1a3996a6d567fb512d44e83eab55a1318ea1"
   },
   "packed_stream.sq": {
    "exit": 0,
