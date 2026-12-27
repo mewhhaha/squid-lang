@@ -1148,13 +1148,24 @@ Chrome, wet panels and car windows reflect the lights. Each view clips
 its contribution against the actual cars and rails, including in the
 mist. Beyond 72 metres the renderer skips both views.
 
-[beam.vert](shaders/beam.vert) projects the twelve pairs of front and rear
-lamps and the nearby work lights. It clips the edges of each light volume at the camera before
-sizing its rectangle. [beam.frag](shaders/beam.frag) clips the viewing ray
-again at the sides of the beam and at opaque surfaces. It samples more
-densely near the source, integrates the two cones through the mist, then
-adds that light to the sun shafts without changing the amount of visible
-background. Rainfall, viewing angle and brake effort affect the glow.
+[beam.vert](shaders/beam.vert) projects the lamp pairs and two work lights.
+It clips each light volume at the camera before sizing its rectangle.
+[beam.frag](shaders/beam.frag) clips the viewing ray at the sides of
+that volume and at opaque surfaces. It adds the scattered light to the
+sun shafts without changing background opacity.
+
+The headlamps use the same dipped cutoff, wide fan, bright centres and
+range on the ground and in the fog. Each lens scatters at its own angle
+to the eye. A Henyey–Greenstein phase function with an isotropic
+component approximates wet air. The drifting banks of mist in the sun
+pass also change how strongly the lamps scatter. Both the outward and
+return paths lose light. Visibility still comes from each car's shadow map.
+
+The full pass moves eleven samples towards the bright end of the beam.
+From the cockpit it also eases the samples towards the far end of the
+visible interval. The light pass on slower devices distributes five
+samples according to an approximate inverse square falloff. In both
+cases the length represented by each sample changes with its spacing.
 
 In the cockpit, [aperture.ts](aperture.ts) splits each car's window mesh
 into patches, preserving the total area and centre of each pane. The

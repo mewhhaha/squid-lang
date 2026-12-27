@@ -32,8 +32,8 @@ void main() {
     vec3 aim = front ? beam_axis(car,axis,left) : -axis;
     axes = mat3(cross(up,aim),up,aim);
     // Half-widths at the glass, horizontal and vertical spread per metre.
-    slope = front ? vec4(0.99,0.42,0.56,0.22) : vec4(1.0,0.42,0.72,0.61);
-    span = front ? (car==0 ? 46.0 : 28.0) : 5.4;
+    slope = front ? vec4(1.54,0.354,0.81,0.33) : vec4(1.0,0.42,0.72,0.61);
+    span = front ? (car==0 ? 46.0 : 34.0) : 5.4;
     float power = front ? 1.0 : 0.075 + 0.925*cars[car].w;
     fade = 1.0 - smoothstep(front ? 46.0 : 24.0, front ? 73.0 : 41.0, length(source));
     limits = vec3(front ? lens_offset(car) : lamp.x, span, power * fade);
@@ -52,6 +52,7 @@ void main() {
     vec2 side = vec2(i&1,(i>>1)&1)*2.0-1.0;
     float z = float(i>>2)*span;
     vec2 offset = (slope.xy+slope.zw*z)*side;
+    if (vehicle < 6 && limits.y > 6.0) offset.y -= DIPPED_DROP*z;
     vec3 q = (lens*vec4(source+axes*vec3(offset,z),1.0)).xyw;
     corners[i] = q;
     if (q.z >= clip_at) {

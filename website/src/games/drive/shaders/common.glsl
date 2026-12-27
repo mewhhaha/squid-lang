@@ -141,6 +141,26 @@ float haze(vec3 to, float far) {
   return exp(-mist * max(run,0.0) * (1.0 - 0.42*high) - mix(0.0011*far,dry,high));
 }
 
+// Vapour drifts along the valley with the rain. Fold in height so
+// the horizontal section changes through a column. Both layers move
+// by whole texture periods every 1000 seconds, including at a replay cut.
+float vapour(sampler2D clouds, vec3 w, float above) {
+  if (above > 7.0 || above < -3.0) return 0.0;
+  vec2 drift = eye.w * vec2(-0.006,0.003);
+  vec2 st = w.xz / 192.0 + drift + w.y*vec2(-0.012,0.006);
+  vec2 swirl = textureLod(clouds,st,0.85).rg;
+#ifdef LOW_COST
+  float billow = swirl.y;
+#else
+  vec2 fine = w.xz / 56.0 + 4.0*drift + w.y*vec2(0.028,-0.032);
+  float billow = textureLod(clouds,fine+0.092*swirl,1.35).b;
+#endif
+  float ceiling = 1.15+2.17*swirl.y + (billow-0.5)*2.31;
+  float layer = (1.0-smoothstep(ceiling-1.6,ceiling+1.85,above))*smoothstep(-3.0,-0.1,above);
+  float patchiness = 0.73*swirl.x+0.27*billow;
+  return layer*smoothstep(0.51,0.82,patchiness);
+}
+
 // Sample two overlapping layers of stratus above the pass.
 // Their positions and lighting agree on both sides of a skyline and
 // in the mirrors. All layers drift a whole number of tiles per 1000 s.
@@ -205,6 +225,29 @@ vec2 paired_beams(float across, float offset, float spread) {
   return beam_lobes(across,offset,spread)*beam_blend(offset,spread);
 }
 
+// The same dipped fan and hot spots illuminate the road and the
+// airborne droplets. Dimensions are axial distances from the glass.
+// Shift a growing half-height of 0.33 z down by 0.16 z. Both
+// the projected corners and the ray clip use this same centre.
+// The two sides then enclose the +0.17 and -0.49 slopes below.
+const float DIPPED_DROP = 0.16;
+float dipped_spread(float z) { return z*0.38 + 0.48; }
+
+float dipped_limit(float y, float z) {
+  return (1.0 - smoothstep(0.06,0.18,(y + 0.01*z)/(z + 0.9)))
+       * smoothstep(-0.49,-0.17,y/(z + 1.2));
+}
+
+vec2 dipped_flux(vec3 p, float reach, float spread, vec2 lobes) {
+  vec2 wide = lobes*beam_blend(reach,spread);
+  float high = (p.y + p.z*0.042)/(p.z + 0.6);
+  vec2 focus = paired_beams(p.x,reach,spread*0.27735);
+  return (67.0*wide + 165.0*exp(-110.0*high*high)*focus)/(12.0+p.z*p.z);
+}
+
+float dipped_range(int car, float z) {
+  return car == 0 ? 1.0 : 0.59*(1.0 - smoothstep(20.0,34.0,z));
+}
 // Keep comparison filtering inside each car's part of depth layer
 // three. Tile extents match beamTile in view.ts, even with a 512 map.
 float beam_clear(sampler2DArrayShadow maps, vec3 point, int car) {

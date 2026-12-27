@@ -348,9 +348,8 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float film, fl
       float skirt = beam_clear(shadows,p+n*0.025,i) * smoothstep(0.0,0.22,z);
       if (skirt <= 0.0001) continue;
       float reach = lens_offset(i);
-      float spread = z * 0.38 + 0.48;
-      float cone = (1.0 - smoothstep(0.06, 0.18, (y + 0.01 * z) / (z + 0.9)))
-                 * smoothstep(-0.49, -0.17, y / (z + 1.2));
+      float spread = dipped_spread(z);
+      float cone = dipped_limit(y,z);
       vec2 lobes = beam_lobes(beam.x,reach,spread);
       vec3 centre = axis*(0.5*(mounts[i].x+mounts[i].y)-along) - left*side - up*y;
       vec3 split = left*lamps[i].x + axis*(0.5*(mounts[i].x-mounts[i].y));
@@ -364,11 +363,8 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float film, fl
       }
       cone *= skirt;
       if (cone < 0.0001) continue;
-      vec2 wide = lobes*beam_blend(reach,spread);
-      float high = (y + z * 0.042) / (z + 0.6);
-      vec2 focus = paired_beams(beam.x,reach,spread * 0.27735);
-      vec2 power = (67.0*wide + 165.0*exp(-110.0*high*high)*focus) / (12.0+z*z);
-      if (i != 0) cone *= 0.59 * (1.0 - smoothstep(20.0, 34.0, z));
+      vec2 power = dipped_flux(vec3(beam.x,y,z),reach,spread,lobes);
+      cone *= dipped_range(i,z);
       float alpha = max(film >= 0.0 ? 0.012 : 0.22,rough * rough);
       float area = light_size[i].x*light_size[i].y;
       vec3 radiance = power.x * head_radiance(a,n,v,base,alpha,area,film)
