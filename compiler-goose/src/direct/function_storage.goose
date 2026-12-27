@@ -1208,6 +1208,8 @@ fn ensureCheckedArray(g: Generator&, f: Fn&, container: Val) -> u32, u32 {
         return f.direct_arrays[da_idx].base, f.direct_arrays[da_idx].len_local;
     }
     let generation = w(g, container, 1);
+    let view = findWorkerV(g, f, slot, generation);
+    if view >= 0 { return g.s.worker_facts[view].base, g.s.worker_facts[view].length; }
     let wr = findWorkerR(g, f, slot, generation);
     if wr >= 0 {
         return g.s.worker_facts[wr].base, g.s.worker_facts[wr].length;
@@ -1462,13 +1464,10 @@ fn ensureCheckedGrow(g: Generator&, f: Fn&, container: Val) -> u32 {
 // A fresh owner of `ty` (a container) with `length` zeroed elements.
 fn create(g: Generator&, f: Fn&, ty: Ty, length: u32, id: u32) -> Val, Error {
     let rt = g.runtime_();
-    noteAllocation(f);
     if tagOf(g, ty) == wasmty::Tag.array && scalarAtMost(f, length, 0) {
-        callf(g, rt.create_empty);
-        let empty, e = pop(g, f, ty, id);
-        if e == Error.none { recordAllocatedOwner(g, f, empty); }
-        return empty, e;
+        return createEmpty(g, f, ty, id);
     }
+    noteAllocation(f);
     let element, error = elementOf(g, f, ty, id);
     if error != Error.none { return neverVal(), error; }
     lget(g, length);
@@ -1489,6 +1488,11 @@ fn createEmpty(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
     let handle, error = pop(g, f, ty, id);
     if error != Error.none { return handle, error; }
     recordAllocatedOwner(g, f, handle);
+    // runtime.create_empty installs the aligned empty base and length zero.
+    // Keep both in CheckedArray so all resize invalidations apply together.
+    let length = constLocal(g, f, 0);
+    recordConstU32(f, length, 0);
+    recordCheckedArray(f, w(g, handle, 0), w(g, handle, 1), constLocal(g, f, 16), length);
     return handle, Error.none;
 }
 // The address of element 0 of an owner handle.
@@ -1606,16 +1610,33 @@ fn nonemptyViewBacking(g: Generator&, f: Fn&, view: Val) -> u32, u32 {
     }
     return ensureCheckedArray(g, f, view);
 }
+fn ensureCheckedGuestView(g: Generator&, f: Fn&, view: Val, step: u32, id: u32) -> u32 {
+    let slot = w(g, view, 0);
+    let gen = w(g, view, 1);
+    let worker = findWorkerV(g, f, slot, gen);
+    if worker >= 0 { return g.s.worker_facts[worker].base; }
+    let cv = findCheckedView(f, slot, gen, w(g, view, 2), w(g, view, 3));
+    if cv >= 0 { return f.checked_views[cv].base; }
+    return precheckGuestView(g, f, view, step, id);
+}
 fn precheckGuestView(g: Generator&, f: Fn&, view: Val, step: u32, id: u32, borrowed_param: bool = false) -> u32 {
     let slot = w(g, view, 0);
     let gen = w(g, view, 1);
     let start = w(g, view, 2);
     let length = w(g, view, 3);
+    let array = findCheckedArray(f, slot, gen);
+    let proven = array >= 0 && findProvenView(f, slot, gen, start, length, true) >= 0;
     let base = constLocal(g, f, 0);
     lget(g, length);
     let filled = open(g, f, OP_if_);
-    let arr_base, arr_len = nonemptyViewBacking(g, f, view);
-    ensureViewExtent(g, f, slot, gen, start, length, arr_len, id, true);
+    var arr_base: u32 = 0;
+    if proven {
+        arr_base = f.checked_arrays[array].base;
+    } else {
+        var arr_len: u32 = 0;
+        arr_base, arr_len = nonemptyViewBacking(g, f, view);
+        ensureViewExtent(g, f, slot, gen, start, length, arr_len, id, true);
+    }
     lget(g, emitOffsetAddress(g, f, arr_base, start, step));
     lset(g, base);
     close(g, f);
@@ -2010,6 +2031,8 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
             trapBounds(g, f, id);
             recordCheckedBound(f, index, vlen);
         }
+        let worker = findWorkerV(g, f, slot, gen);
+        if worker >= 0 { return emitOffsetAddress(g, f, g.s.worker_facts[worker].base, index, step), Error.none; }
         let cv = findCheckedView(f, slot, gen, vstart, vlen);
         if cv >= 0 {
             return emitOffsetAddress(g, f, f.checked_views[cv].base, index, step), Error.none;
@@ -4633,6 +4656,8 @@ fn simdAddress(g: Generator&, f: Fn&, container: Val, index: u32, step: u32, id:
             emitSimdBoundsCheck(g, f, vlen, index, lane_count, id);
             recordCheckedSimdWindow(f, vstart, vlen, 0xffffffff, index, 0, lane_count as i32);
         }
+        let worker = findWorkerV(g, f, w(g, container, 0), w(g, container, 1));
+        if worker >= 0 { return emitOffsetAddress(g, f, g.s.worker_facts[worker].base, index, step), Error.none; }
         let cv = findCheckedView(f, w(g, container, 0), w(g, container, 1), vstart, vlen);
         if cv >= 0 {
             return emitOffsetAddress(g, f, f.checked_views[cv].base, index, step), Error.none;
@@ -5740,6 +5765,22 @@ fn emitStorageViewVal(g: Generator&, f: Fn&, container: Val, start: u32, end: u3
         recordCheckedLe(f, start, end);
     }
     let ctag_v = tagOf(g, container.ty);
+    if ctag_v == wasmty::Tag.view {
+        let worker = findWorkerV(g, f, w(g, container, 0), w(g, container, 1));
+        if worker >= 0 {
+            let element, ee = elementOf(g, f, ty, id);
+            if ee != Error.none { return neverVal(), ee; }
+            let step, se = stride(g, f, element, id);
+            if se != Error.none { return neverVal(), se; }
+            let size = local32(g, f);
+            lget(g, end); lget(g, start); op(g, OP_i32_sub); lset(g, size);
+            let base = emitOffsetAddress(g, f, g.s.worker_facts[worker].base, start, step);
+            lget(g, base); i32Const(g, 0); lget(g, size); op(g, OP_select); lset(g, base);
+            let sub = valOf4(g, ty, base, base, w(g, container, 2), size);
+            recordWorkerV(g, f, sub, base, size);
+            return sub, Error.none;
+        }
+    }
     let da_view_idx = if ctag_v == wasmty::Tag.array || ctag_v == wasmty::Tag.view {
         findDirectArrayBySlot(f, w(g, container, 0))
     } else { -1 };

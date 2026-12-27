@@ -440,7 +440,7 @@ struct Fn {
     read_ramp_start: u32 = 0,
     read_ramp_step: u32 = 0,
     checked_range: CheckedRange = CheckedRange {},
-    checked_arrays: CheckedArray[64] = [CheckedArray {}; 64],
+    checked_arrays: CheckedArray[128] = [CheckedArray {}; 128],
     checked_arrays_len: i64 = 0,
     checked_grows: CheckedGrow[max_owner_facts] = [CheckedGrow {}; max_owner_facts],
     checked_grows_len: i64 = 0,
@@ -659,6 +659,7 @@ struct Fn {
     // base and a length, and arrays that it got as an entry.
     worker_r: i64 = -1,
     worker_m: i64 = -1,
+    worker_v: i64 = -1,
     // 1-level small-leaf peeling state inside a self-recursive worker.
     peel_active: bool = false,
     peel_d_idx: i64 = -1,
@@ -864,6 +865,19 @@ fn recordWorkerR(g: Generator&, f: Fn&, slot: u32, generation: u32, base: u32, l
     if findWorkerR(g, f, slot, generation) >= 0 { return; }
     g.s.worker_facts.push(emit::WorkerFact { slot: slot, generation: generation, base: base, length: length, next: f.worker_r });
     f.worker_r = (g.s.worker_facts.len as i64) - 1;
+}
+// Unlike a cache entry, the private two-word ABI must survive cache
+// eviction and calls. Only immutable view locals are registered here.
+fn findWorkerV(g: const Generator&, f: const Fn&, slot: u32, generation: u32) -> i64 {
+    return findWorkerFact(g, f.worker_v, slot, generation);
+}
+fn recordWorkerV(g: Generator&, f: Fn&, view: Val, base: u32, length: u32) {
+    let slot = w(g, view, 0);
+    let gen = w(g, view, 1);
+    g.s.worker_facts.push(emit::WorkerFact { slot: slot, generation: gen, base: base, length: length, next: f.worker_v });
+    f.worker_v = g.s.worker_facts.len - 1;
+    recordViewMem(f, slot, 0);
+    recordCheckedView(f, slot, gen, w(g, view, 2), length, base);
 }
 fn findWorkerM(g: const Generator&, f: const Fn&, slot: u32, generation: u32) -> i64 {
     return findWorkerFact(g, f.worker_m, slot, generation);
@@ -1431,9 +1445,21 @@ fn findProvenView(f: const Fn&, slot: u32, generation: u32, start: u32, length: 
     }
     return -1;
 }
+// Keep insertion order so popping a block still removes a suffix. Prefer
+// to evict a fact from this scope before dropping a dominating proof.
+fn evictCheckedFact<T>(facts: T[:], depth: u32) {
+    var first: i64 = 0;
+    while first < facts.len && facts[first].depth < depth { first += 1; }
+    if first == facts.len { first = 0; }
+    for i in first..(facts.len - 1) { facts[i] = facts[i + 1]; }
+}
 fn recordProvenView(f: Fn&, slot: u32, generation: u32, start: u32, length: u32,
     nonempty_only: bool = false, borrowed_param: bool = false, guard_index: u32 = 0xffffffff) {
-    if findProvenView(f, slot, generation, start, length, nonempty_only) >= 0 || f.proven_views_len >= 64 { return; }
+    if findProvenView(f, slot, generation, start, length, nonempty_only) >= 0 { return; }
+    if f.proven_views_len == f.proven_views.len {
+        evictCheckedFact(f.proven_views[..], f.depth);
+        f.proven_views_len -= 1;
+    }
     f.proven_views[f.proven_views_len] = ProvenView { slot: slot, generation: generation, start: start, length: length,
         nonempty_only: nonempty_only, borrowed_param: borrowed_param, guard_index: guard_index, depth: f.depth };
     f.proven_views_len += 1;
@@ -1734,7 +1760,10 @@ fn findCheckedArray(f: const Fn&, slot: u32, generation: u32) -> i64 {
 }
 fn recordCheckedArrayAtDepth(f: Fn&, slot: u32, generation: u32, base: u32, length: u32, depth: u32) {
     if findCheckedArray(f, slot, generation) >= 0 { return; }
-    if f.checked_arrays_len >= 64 { return; }
+    if f.checked_arrays_len == f.checked_arrays.len {
+        evictCheckedFact(f.checked_arrays[..], f.depth);
+        f.checked_arrays_len -= 1;
+    }
     f.checked_arrays[f.checked_arrays_len] = CheckedArray { slot: slot, generation: generation, base: base, length: length, depth: depth };
     f.checked_arrays_len += 1;
 }
@@ -1764,7 +1793,10 @@ fn recordCheckedGrow(f: Fn&, slot: u32, generation: u32, entry: u32) {
         // Shadow the outer generation proof only where the new local dominates.
         // Popping the scope restores the lazy proof for sibling paths.
     }
-    if f.checked_grows_len >= max_owner_facts { return; }
+    if f.checked_grows_len == f.checked_grows.len {
+        evictCheckedFact(f.checked_grows[..], f.depth);
+        f.checked_grows_len -= 1;
+    }
     f.checked_grows[f.checked_grows_len] = CheckedGrow { slot: slot, generation: generation, entry: entry, depth: f.depth };
     f.checked_grows_len += 1;
 }
@@ -2086,7 +2118,10 @@ fn findCheckedView(f: const Fn&, slot: u32, generation: u32, start: u32, length:
 }
 fn recordCheckedView(f: Fn&, slot: u32, generation: u32, start: u32, length: u32, base: u32) {
     if findCheckedView(f, slot, generation, start, length) >= 0 { return; }
-    if f.checked_views_len >= max_checked_views { return; }
+    if f.checked_views_len == f.checked_views.len {
+        evictCheckedFact(f.checked_views[..], f.depth);
+        f.checked_views_len -= 1;
+    }
     f.checked_views[f.checked_views_len] = CheckedView { slot: slot, generation: generation, start: start, length: length, base: base, depth: f.depth };
     f.checked_views_len += 1;
 }

@@ -9752,6 +9752,8 @@ fn guardStreamView(g: Generator&, f: Fn&, id: u32, slot: u32, base: u32, state: 
 // without trapping; returns 0 in `vbase` when the view is stale, out-of-bounds,
 // or (if `require_immutable`) backed by mutable growable storage.
 fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, vlen: u32, step: u32, require_immutable: bool) -> u32 {
+    let worker = findWorkerV(g, f, vslot, vgen);
+    if worker >= 0 { return g.s.worker_facts[worker].base; }
     if !require_immutable {
         let da_i = findDirectArrayBySlot(f, vslot);
         if da_i >= 0 && !f.direct_arrays[da_i].scalar_packed {
@@ -11653,6 +11655,7 @@ recursive fn carryStaysInPlaceImpl(
     backedge_binding: u32,
     budget: i64&,
     call_depth: i64 = 0,
+    copied: bool = false,
 ) -> bool {
     var same: u32[64] = [0; 64];
     var same_len: i64 = 0;
@@ -11664,7 +11667,7 @@ recursive fn carryStaysInPlaceImpl(
     loops[0] = loop_id;
     carries[0] = carry_at;
     oks[0] = true;
-    if !scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, 1, m.loopInfo(loop_id).body, same, same_len, budget, call_depth) { return false; }
+    if !scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, 1, m.loopInfo(loop_id).body, same, same_len, budget, call_depth, copied) { return false; }
     return oks[0] && (backedge_binding == 0 || inBindingSet(same, same_len, backedge_binding));
 }
 
@@ -11682,6 +11685,7 @@ recursive fn scanCarryInPlaceMulti(
     same_len: i64&,
     budget: i64&,
     call_depth: i64 = 0,
+    copied: bool = false,
 ) -> bool {
     if id == 0 { return true; }
     if budget <= 0 { return false; }
@@ -11689,7 +11693,7 @@ recursive fn scanCarryInPlaceMulti(
     let n = m.node(id);
     let f .= enclosing;
     fn walk(child: u32) -> bool {
-        return scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth);
+        return scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, n_loops, child, same, same_len, budget, call_depth, copied);
     }
     fn preservesHandle(node: u32) -> bool {
         let local_fn .= enclosing;
@@ -11759,7 +11763,7 @@ recursive fn scanCarryInPlaceMulti(
                 carries[n_loops] = matched_idx;
                 oks[n_loops] = true;
                 outer_broken[n_loops] = false;
-                if !scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, n_loops + 1, ninfo.body, same, same_len, budget, call_depth) { return false; }
+                if !scanCarryInPlaceMulti(g, enclosing, m, loops, carries, oks, outer_broken, n_loops + 1, ninfo.body, same, same_len, budget, call_depth, copied) { return false; }
                 let inner_ok = oks[n_loops] && (nc.backedge == 0 || inBindingSet(same, same_len, nc.backedge));
                 if inner_ok {
                     addBindingSet(same, same_len, nc.outgoing);
@@ -11785,7 +11789,10 @@ recursive fn scanCarryInPlaceMulti(
                 if !walk(child) { return false; }
             }
             for li in 0..n_loops {
-                if n.a == loops[li] {
+                if n.a == loops[li] || (n.a == 0 && li == n_loops - 1) {
+                    // A break writes the outgoing locals, never the copied
+                    // iteration locals. A continue still feeds the backedge.
+                    if copied && li == 0 && n.op != core::Op.continue_ { break; }
                     for ui in (li + 1)..n_loops { outer_broken[ui] = true; }
                     if carries[li] >= vals.len || !preservesHandle(vals[carries[li]]) {
                         oks[li] = false;
@@ -23114,6 +23121,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     }
     let input_locals = localCount(g, f);
     var seed_flags: u32 = 0;
+    var incoming = Vals {};
     var iteration = Vals {};
     var outgoing = Vals {};
     var slots = Words {};
@@ -23127,7 +23135,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     {
         let m .= g.units[f.unit - 1];
         let carries = m.loopCarries(id);
-        let incoming = g.reserveVals(carries.len);
+        incoming = g.reserveVals(carries.len);
         for carry, at in carries {
             let value, present, rerr = readBindingVal(g, f, carry.incoming, id);
             if rerr != Error.none { return neverVal(), rerr; }
@@ -23792,6 +23800,29 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                 }
             }
         },
+    }
+    // The loop bounds run after assignCarries. Their checks dominate the
+    // loop, but only the same descriptor may reuse them on later iterations.
+    if !mayFork(g, f) && f.evidence_context == 0 {
+        for carry, ci in carries {
+            if ci < 64 && carry_in_place[ci] { continue; }
+            let src = g.s.vals[incoming.start + ci];
+            let dst = g.s.vals[iteration.start + ci];
+            let tag = tagOf(g, src.ty);
+            if src.ty != dst.ty || (tag != wasmty::Tag.array && tag != wasmty::Tag.view) { continue; }
+            let slot = w(g, src, 0);
+            let gen = w(g, src, 1);
+            if findDirectArrayBySlot(f, slot) >= 0 { continue; }
+            var budget: i64 = 8192;
+            if !carryStaysInPlaceImpl(g, null, m, id, ci, carry.iteration, carry.backedge, budget, 0, true) { continue; }
+            if selective_resize && !bindingResizedInLoop(m, id, carry.iteration, resized_bindings, resized_len) {
+                propagateValOwnerFacts(g, f, src, dst);
+            } else if tag == wasmty::Tag.array {
+                let cg = findCheckedGrow(f, slot, gen);
+                if cg >= 0 { recordCheckedGrow(f, w(g, dst, 0), w(g, dst, 1), f.checked_grows[cg].entry); }
+                if knownMutable(g, f, src) { recordMutableScoped(g, f, dst); }
+            }
+        }
     }
     if !selective_resize {
         // The body may resize or replace anything, but an owner that is open
