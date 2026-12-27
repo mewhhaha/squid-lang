@@ -187,6 +187,7 @@ struct Runtime {
     open_array: u32 = 0,
     create_empty: u32 = 0,
     detach_temp_slot: u32 = 0,
+    take_array: u32 = 0,
     release: u32 = 0,
     check: u32 = 0,
     stack: u32 = 0,
@@ -645,6 +646,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     r.open_array = helper(module, 2, 3);
     r.create_empty = helper(module, 0, 2);
     r.detach_temp_slot = helper(module, 1, 0);
+    r.take_array = helper(module, 3, 3);
     r.release = helper(module, 1, 0);
     r.check = helper(module, 2, 1);
     r.stack = helper(module, 1, 1);
@@ -1114,6 +1116,79 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         k(h, 0);
         store(h, entry_capacity);
         finish(h, module, r.detach_temp_slot);
+    }
+
+    // take_array(slot, owner_mark, stride) -> (base, length, capacity): takes the storage of a plain array out of what a
+    // release to the mark frees, so that `open` can give it an owner again. Bytes on the stack go to the heap.
+    // The capacity is 0 for an array that is older than the mark.
+    {
+        var h = H { parameters: 3, locals: 3, .. };
+        let blk = temp(h);
+        let entry = temp(h);
+        let base = temp(h);
+        let length = temp(h);
+        let capacity = temp(h);
+        let bytes = temp(h);
+        let address = temp(h);
+        get(h, 0);
+        get(h, 1);
+        op(h, wasm::OP_i32_sub);
+        k(h, layout.persistent_split);
+        get(h, 1);
+        op(h, wasm::OP_i32_sub);
+        op(h, wasm::OP_i32_ge_u);
+        open(h, wasm::OP_if_);
+        k(h, 0);
+        k(h, 0);
+        k(h, 0);
+        op(h, wasm::OP_return_);
+        op(h, wasm::OP_end);
+        emitOwner(h, layout, 0, blk);
+        tee(h, entry);
+        load(h, entry_base);
+        set(h, base);
+        get(h, entry);
+        load(h, entry_length);
+        set(h, length);
+        get(h, entry);
+        load(h, entry_capacity);
+        tee(h, capacity);
+        k(h, flag_mask);
+        op(h, wasm::OP_i32_and);
+        k(h, state_stack);
+        op(h, wasm::OP_i32_eq);
+        open(h, wasm::OP_if_);
+        get(h, length);
+        open(h, wasm::OP_if_);
+        get(h, length);
+        get(h, 2);
+        op(h, wasm::OP_i32_mul);
+        tee(h, bytes);
+        call(h, r.heap_alloc);
+        k(h, state_heap);
+        op(h, wasm::OP_i32_or);
+        set(h, capacity);
+        tee(h, address);
+        get(h, base);
+        get(h, bytes);
+        memoryCopy(h);
+        get(h, address);
+        set(h, base);
+        op(h, wasm::OP_else_);
+        k(h, 16);
+        set(h, base);
+        k(h, state_stack);
+        set(h, capacity);
+        op(h, wasm::OP_end);
+        op(h, wasm::OP_else_);
+        get(h, entry);
+        k(h, 0);
+        store(h, entry_capacity);
+        op(h, wasm::OP_end);
+        get(h, base);
+        get(h, length);
+        get(h, capacity);
+        finish(h, module, r.take_array);
     }
 
     // release(mark): every temp owner opened above mark is invalidated and its backing freed.
@@ -3385,6 +3460,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     wasm::setName(module, r.open_array, "runtime.open_array");
     wasm::setName(module, r.create_empty, "runtime.create_empty");
     wasm::setName(module, r.detach_temp_slot, "runtime.detach_temp_slot");
+    wasm::setName(module, r.take_array, "runtime.take_array");
     wasm::setName(module, r.release, "runtime.release");
     wasm::setName(module, r.check, "runtime.check");
     wasm::setName(module, r.stack, "runtime.stack");

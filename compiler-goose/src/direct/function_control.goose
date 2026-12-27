@@ -1434,6 +1434,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             recordCondBounds(g, f, g.units[f.unit - 1], n.a, true);
             // Only the other arm has opened storage, so this one can still return at once.
             let is_else_open = is_split && f.allocates;
+            let else_start = g.s.code.len;
             if is_else_open { f.allocates = false; f.lead.body = NO_LEAD_BLOCK; }
             var otherwise, error = stmt(g, f, n.c);
             if error != Error.none { return otherwise, error; }
@@ -1443,7 +1444,10 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if returned { otherwise = neverVal(); } else { f.lead.body = 0; }
             }
             if is_else_open {
-                if !f.allocates && f.lead.body == NO_LEAD_BLOCK { f.lead.at = then_start; }
+                if !f.allocates && f.lead.body == NO_LEAD_BLOCK {
+                    f.lead.at = then_start;
+                    dropCallerEscape(g, f, else_start, g.s.code.len);
+                }
                 f.allocates = true;
                 f.lead.body = 0;
             }
@@ -4315,11 +4319,14 @@ fn keepCallerEscape(g: const Generator&, f: const Fn&, out: u8[>..<]&) {
 // Takes out what returns before the marks do, or all of it for a function without any.
 fn finishLead(g: Generator&, f: const Fn&, has_marks: bool) {
     if !f.lead.is_on { return; }
+    dropCallerEscape(g, f, f.code_base, if has_marks { f.lead.at } else { g.s.code.len });
+}
+// Takes that out of a part of the code that no marks come before.
+fn dropCallerEscape(g: Generator&, f: const Fn&, start: i64, end: i64) {
     var kept: u8[>..<] = [];
     keepCallerEscape(g, f, kept);
     let code .= g.s.code;
-    let end = if has_marks { f.lead.at } else { code.len };
-    var at = f.code_base;
+    var at = start;
     while at + kept.len < end {
         if code[at] != kept[0] || code[at + kept.len] != OP_return_ { at += 1; continue; }
         var is_same = true;

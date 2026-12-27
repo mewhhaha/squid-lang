@@ -2123,6 +2123,10 @@
     "fmt": "4441f43bfcbca1dd2837571462f1ba323c756dca94dac6edc5a50bdb24d38226",
     "lint": "d9a1095d561b5337fb0f3482d546271bf00e5ff0a110f0ee0c6202897fbe7f54"
   },
+  "tests/lang/batch_d/temporary_arrays.sq": {
+    "fmt": "3ac4bb666273da2dc3c10b3c1515eabfd1cb2100e20f79c6d15cd4bd69d7a896",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/threshold_skip_carries.sq": {
     "fmt": "468dc22555dc3a3bb34dfb7f2e0338c5dfbb0b913ca8d19f7a497975eeeec67e",
     "lint": "6d541121ef4b3b96ad57ed18843d53d15d8304507f2de0bfef77b551a435f951"
