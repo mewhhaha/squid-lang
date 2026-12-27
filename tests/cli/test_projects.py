@@ -1821,6 +1821,33 @@ io answer (n: U32): U32 => return do:
         math.write_bytes(math.read_bytes().replace(b"return x\n", b"return y\n", 1))
         build(4, "0")
 
+    @unittest.skipUnless(sys.platform == "linux", "checker workers need Linux")
+    def test_tuple_builders_stay_on_checker_workers(self):
+        imports = []
+        for i in range(16):
+            (self.tmp / f"part{i}.sq").write_text(
+                "func pairs (values: shape) -> label =>\n"
+                "  return #for field in #fields shape into tuple:\n"
+                "    return (values.(field), label)\n\n"
+                f"pub func compute{i} (x: U32): U32 =>\n"
+                "  let ((first, label), _) = pairs (x, true) 3u32\n"
+                "  return first + label\n")
+            imports.append(f'import {{ compute{i} }} from "./part{i}"\n')
+        self.entry.write_text("".join(imports) + "io answer (n: U32): U32 => return compute0 n + compute15 n\n")
+
+        def build(workers):
+            output = subprocess.check_output(
+                [COMPILER, "build-project", self.entry, self.wasm, "--std-root", ROOT / "std",
+                 "--prelude", ROOT / "std/prelude.sq", "--profile", "--frontend-workers", workers], timeout=60)
+            self.assertEqual(cli("run", self.wasm, "answer", "2"), "10")
+            return json.loads(output.splitlines()[-1])["phase_profile"]["checking"], self.wasm.read_bytes()
+
+        _, expected = build("1")
+        check, wasm = build("4")
+        self.assertEqual(wasm, expected)
+        self.assertEqual(check["parallel_retries"], 0)
+        self.assertGreaterEqual(check["parallel_worker_jobs"], 17)
+
     def test_single_live_entry_skips_checker_workers(self):
         cmd = [COMPILER, "build-project", ROOT / "tests/std/iter.sq", self.wasm,
                "--std-root", ROOT / "std", "--prelude", ROOT / "std/prelude.sq", "--test", "--profile"]

@@ -11,6 +11,7 @@ import .index_ranges;
 import reuse.principal_interface;
 import .index_histograms;
 import .index_scans;
+import .index_proof_workers;
 import check.core;
 import check.frozen_core_graph;
 import check.storage_types;
@@ -9722,7 +9723,7 @@ fn indexCandidates(m: const Module&) -> u32 {
 
 // Large projects keep a bounded set of independent local proofs. Never
 // infer caller requirements without the complete use inventory.
-fn opportunistic(units: const Module[:], skip: const bool[:]) -> bool {
+fn opportunistic(units: const Module[:], skip: const bool[:], workers: i64) -> bool {
     squid_direct_proven::reset();
     var work: i64 = 0;
     var total: i64 = 0;
@@ -9734,6 +9735,7 @@ fn opportunistic(units: const Module[:], skip: const bool[:]) -> bool {
     // Charge for module traversal without imposing a cliff on large projects.
     let limited = work > 8192 || total + 16 * units.len > 65536;
     var rejected = false;
+    var lanes: u32 = 1;
     if !limited {
         for m, i in units {
             if !skip[i] { candidates += indexCandidates(m); }
@@ -9750,36 +9752,9 @@ fn opportunistic(units: const Module[:], skip: const bool[:]) -> bool {
     } else {
         // Large projects run local per-unit proofs (`caller_facts = false`) across
         // each unit independently, keeping total traversal bounded without a 512-node cliff.
-        var local_budget: i64 = 524288;
-        var needs: Requirement[>..<] = [];
-        var heads = dictionary<BindingRef, i64>{};
-        var visited: bool[>..<] = [];
-        var changes: Fact[>..<] = [];
-        var observed: u32[>..<] = [];
-        var pass = ProofPass {changes: changes, observed: observed, opportunistic: true, caller_facts: false, units: units, needs: needs, heads: heads, visited: visited, ..};
-        for m, i in units {
-            if skip[i] {
-                if hasCountingPass(m) {
-                    var definitions: u32[>..<] = [];
-                    bindingDefinitions(m, definitions);
-                    squid_direct_proven::beginUnit(m.unit, m.nodes.len as u32);
-                    proveHistogramWrites(units, m, definitions[..]);
-                }
-                continue;
-            }
-            let count = indexCandidates(m);
-            if count == 0 && !hasFieldScan(m) { continue; }
-            candidates += count;
-            if m.nodes.len <= 65536 && m.nodes.len <= local_budget {
-                local_budget -= m.nodes.len;
-                let _, _ = checkUnit(units, m, pass);
-            } else if hasFieldScan(m) {
-                var definitions: u32[>..<] = [];
-                bindingDefinitions(m, definitions);
-                squid_direct_proven::beginUnit(m.unit, m.nodes.len as u32);
-                proveFieldScans(units, m, definitions[..]);
-            }
-        }
+        let found, processes = proveUnits(units, skip, workers);
+        candidates = found;
+        lanes = processes;
     }
     var published: u32 = 0;
     for bit in squid_direct_proven::bits { if bit != 0 { published += 1; } }
@@ -9789,6 +9764,7 @@ fn opportunistic(units: const Module[:], skip: const bool[:]) -> bool {
         line.append(" published="); squid_direct_function::appendU32Dec(line, published);
         line.append(" caller_rollback="); line.append(if rejected { "1" } else { "0" });
         line.append(" budget="); line.append(if limited { "1" } else { "0" });
+        line.append(" workers="); squid_direct_function::appendU32Dec(line, lanes);
         line.push('\n'); squid_direct_writer::emitAllocReport(line[..]);
     }
     return published != 0;
