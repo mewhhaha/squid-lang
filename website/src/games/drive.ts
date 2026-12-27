@@ -56,7 +56,7 @@ import {
   type V3,
 } from "./drive/view";
 import { bounds, type Bounds, Frustum } from "./drive/frustum";
-import { PhotoCamera, type PhotoAction } from "./drive/photograph";
+import { NEAR, PhotoCamera, gloveDepth, type PhotoAction } from "./drive/photograph";
 import { through, type Exposure } from "./drive/pupil";
 import { Speaker } from "./drive/mixer";
 import { loadGuest, type Start, type Arrival, type RoadStatus } from "./guest";
@@ -342,8 +342,8 @@ function inverse(m: Matrix): Matrix {
   return out;
 }
 
-const NEAR = 0.18;
 const FAR = 24000;
+const focusDistance = (z: number) => NEAR / (NEAR / FAR + z * (1 - NEAR / FAR));
 
 /** A lens at the origin that looks against `back`. */
 function lensOf(
@@ -522,6 +522,7 @@ class Painter {
   #pasts: Target[] = [];
   #sharp: Target | undefined;
   #meter: Target;
+  #autofocus: Target;
   #displays: Target;
   #droplets: Target;
   #wetFront = false;
@@ -620,6 +621,7 @@ class Painter {
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
     this.#displays = this.#target(1024, 256, [gl.RGBA8], true, 6);
     this.#meter = this.#target(1, 1, [gl.RGBA16F]);
+    this.#autofocus = this.#target(64, 80, [gl.RGBA16F], false);
     this.#bind("metered", this.#meter.textures[0] as WebGLTexture);
     for (const [name, strides] of [
       ["puffs", 1],
@@ -2253,12 +2255,58 @@ class Painter {
     return this.#models.subarray(0, 12);
   }
 
+  // Sample the same grid of pixels in both buffers without filtering
+  // across silhouettes. One small readback on the first settled frame.
+  #gloveDepth(target: Target, gbuffer: Target): number | undefined {
+    const gl = this.#gl;
+    const { frame, width: w, height } = this.#autofocus;
+    const h = height / 2;
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, frame);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, gbuffer.frame);
+    gl.readBuffer(gl.COLOR_ATTACHMENT1);
+    gl.blitFramebuffer(
+      0,
+      0,
+      target.width,
+      target.height,
+      0,
+      0,
+      w,
+      h,
+      gl.COLOR_BUFFER_BIT,
+      gl.NEAREST,
+    );
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.frame);
+    gl.blitFramebuffer(
+      0,
+      0,
+      target.width,
+      target.height,
+      0,
+      h,
+      w,
+      height,
+      gl.COLOR_BUFFER_BIT,
+      gl.NEAREST,
+    );
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    const pixels = new Float32Array(w * height * 4);
+    gl.readPixels(0, 0, w, height, gl.RGBA, gl.FLOAT, pixels);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return gloveDepth(pixels);
+  }
+
   // Read a single reverse depth when the photographer taps a subject.
   // Alpha survives the HDR average so a dim background and a headlamp
   // at the same distance focus identically.
-  rangeAt(u: number, v: number): number {
+  rangeAt(u: number, v: number, gloves = false): number {
     const target = this.#pasts[this.#frame & 1];
     if (!target) return 5;
+    if (gloves && this.#gbuffer) {
+      const z = this.#gloveDepth(target, this.#gbuffer);
+      if (z !== undefined) return focusDistance(z);
+    }
     const gl = this.#gl;
     const x = Math.max(0, Math.min(target.width - 1, Math.floor(u * target.width)));
     const y = Math.max(0, Math.min(target.height - 1, Math.floor((1 - v) * target.height)));
@@ -2266,7 +2314,7 @@ class Painter {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.frame);
     gl.readPixels(x, y, 1, 1, gl.RGBA, gl.FLOAT, pixel);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-    return NEAR / (NEAR / FAR + pixel[3]! * (1 - NEAR / FAR));
+    return focusDistance(pixel[3]!);
   }
 
   paint(head: Float32Array, screenWidth: number, screenHeight: number, photo?: Exposure): void {
@@ -2734,7 +2782,7 @@ export const startDrive: Start = async (
   const camera = new PhotoCamera(
     canvas,
     (state) => onPhoto?.(state),
-    (u, v) => painter.rangeAt(u, v),
+    (u, v, gloves) => painter.rangeAt(u, v, gloves),
   );
   let returning = false;
   let armed = false;

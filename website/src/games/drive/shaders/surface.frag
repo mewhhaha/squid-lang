@@ -1451,7 +1451,8 @@ void main() {
     float show = lens*(1.0-sunstrip)*smoothstep(0.015,0.085,angle)
                * (1.0-smoothstep(2.4,6.0,length(at)));
     if (show>0.001) {
-      vec3 under = eyes(local,face_local,badge.w,pixel);
+      float seat = driver == 0 ? 0.0 : badge.w == 86.0 ? -1.0 : 1.0;
+      vec3 under = eyes(local,face_local,badge.w,pixel,seat);
       // The near shield is resolved in the light pass, including
       // the return from the second surface and its absorption.
       #ifdef HELMET_LIGHT
@@ -1676,6 +1677,12 @@ void main() {
   #ifdef CAR
   // Only the near driver's helmet and coveralls are lit through
   // the local car's windows. Preserve the underlying material.
+  // Keep the glove IDs separate for the Hands camera. The unposed
+  // grip tells us which hand works the brake and shifter, even at lock.
+  if (driver == 2 && (kind == 40u || kind == 42u || kind == 44u || kind == 45u)) {
+    bool inner = (badge.w == 86.0) == (local.x < 0.0);
+    s.stuff = inner ? 8.0 : 9.0;
+  }
   if (driver != 0) s.stuff = -2.0-s.stuff;
   #endif
   out_face = vec4(fold(s.n), s.rough, s.stuff);

@@ -1,6 +1,7 @@
 // Exercise the committed race through the browser's real guest adapter.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { PhotoCamera, gloveDepth } from "../src/games/drive/photograph.ts";
 import { through as sampleLens } from "../src/games/drive/pupil.ts";
 import { Impacts } from "../src/games/drive/impacts.ts";
 import { reduceBody } from "../src/games/drive/distance.ts";
@@ -50,6 +51,116 @@ import {
 import { connectProcess, loadGuest } from "../src/games/guest.ts";
 import { Levers } from "../src/games/drive/levers.ts";
 
+// A full frame of trim, boots and sleeves must not pull the focal
+// plane off the glove. Hiding that hand leaves the other in focus.
+const readGloves = (samples) => {
+  const pixels = new Float32Array(samples.length * 8);
+  samples.forEach(([tag, z], i) => {
+    pixels[4 * i + 3] = tag;
+    pixels[4 * (i + samples.length) + 3] = z;
+  });
+  return gloveDepth(pixels);
+};
+{
+  const trim = [
+    [-2, 0.21],
+    [-10, 0],
+    [8, 0.85],
+    [-12, 0.45],
+  ];
+  const outer = [
+    [-11, 0.21],
+    [-11, 0.25],
+    [-11, 0.28],
+    [-11, 0.3],
+    [-11, 0.23],
+  ];
+  assert.equal(readGloves(trim), undefined);
+  assert.equal(readGloves([...trim, ...outer, [-10, 0.5]]), 0.25);
+  assert.equal(readGloves([...trim, ...outer, [-10, 0.5], [-10, 0.625], [-10, 0.31]]), 0.5);
+}
+
+// The central exposure fixes focus before the lens opens. A mounted zoom
+// or a drag must never put the photographer back outside the car.
+{
+  const canvas = {
+    width: 920,
+    height: 650,
+    clientHeight: 650,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 920, height: 650 }),
+    setPointerCapture() {},
+  };
+  let depthReads = 0;
+  let focusedGloves;
+  let status;
+  const camera = new PhotoCamera(
+    canvas,
+    (value) => (status = value),
+    (u, v, gloves = false) => {
+      focusedGloves = gloves;
+      depthReads++;
+      return 0.1 + 0.2 * u + 0.1 * v;
+    },
+  );
+  const head = new Float32Array(40);
+  head[7] = 0.4;
+  head[28] = 1;
+  camera.open(head, new Float32Array());
+  let last;
+  const next = () =>
+    camera.prepare(1, false, (input) => {
+      last = input;
+      head[28] = input[16] === 1 ? 1 : input[16] === 2 ? 0 : -1;
+      head[7] = input[20] ? 12 / input[20] : 0.4;
+      return head;
+    });
+  assert.equal(next().stop, Infinity);
+  camera.exposed();
+  for (let view = 2; view <= 7; view++) {
+    camera.act("cycle");
+    const centre = next();
+    camera.exposed();
+    assert.equal(last[16], view);
+    assert.equal(centre.stop, 2.8);
+    if (view < 3) continue;
+    assert.equal(last[20], 0);
+    assert.equal(next().distance, 0.25);
+    assert.equal(depthReads, 2 * (view - 3) + 1);
+    assert.equal(focusedGloves, view === 7);
+    camera.exposed();
+    camera.key("BracketRight", false);
+    next();
+    assert.equal(last[16], view);
+    assert(last[20] > 30);
+    camera.exposed();
+    const tap = { pointerId: 1, clientX: 230, clientY: 325, type: "pointerup" };
+    camera.start(tap);
+    camera.end(tap);
+    assert.equal(focusedGloves, false);
+    assert.equal(next().distance, 0.2);
+    camera.exposed();
+    camera.start(tap);
+    camera.drag({ ...tap, clientX: 310, clientY: 260 });
+    camera.end(tap);
+    assert.equal(focusedGloves, false);
+    assert.equal(next().distance, 0.2);
+    assert.equal(last[16], view);
+    assert(last[17] < 0 && last[18] < 0);
+    assert.equal(status.auto, false);
+    if (view === 7) {
+      camera.act("focus");
+      if (!status.auto) camera.act("focus");
+      next();
+      camera.exposed();
+      assert.equal(next().distance, 0.25);
+      assert.equal(focusedGloves, false);
+    }
+  }
+  camera.act("cycle");
+  assert.equal(next().stop, Infinity);
+  assert.equal(last[16], 1);
+  camera.close();
+}
 // A 75 mm photograph at f/2. Test the actual projection at the
 // subject and either side of it. The blur disc adds its variance to
 // the pixel footprint without favouring a particular axis.
@@ -3277,7 +3388,7 @@ function checkSchool() {
       // A photograph must preserve even the partial step we just
       // displayed. The next frame below still has to match the tape.
       if (i === 17) {
-        for (const kind of [1, 2, 3, 4, 5, 1]) {
+        for (const kind of [1, 2, 3, 4, 5, 6, 7, 1]) {
           const input = new Float32Array([
             0.11,
             4,
@@ -3310,7 +3421,12 @@ function checkSchool() {
             assert.equal(f[28], kind === 1 ? mid.camera : kind === 2 ? 0 : -1);
             assert.equal(f[29], mid.steer);
             assert.equal(f[31], mid.speed);
-            if (kind === 2) assert(Math.abs(f[7] - 12 / 58) < 1e-6);
+            if (kind >= 2) assert(Math.abs(f[7] - 12 / 58) < 1e-6);
+            if (kind >= 3) {
+              for (const axis of [8, 12, 16]) {
+                assert(Math.abs(Math.hypot(...f.subarray(axis, axis + 3)) - 1) < 1e-5);
+              }
+            }
             const found = new Set();
             for (let j = 40; j < words.length; j += 2 + words[j + 1]) {
               const type = words[j];

@@ -1954,6 +1954,60 @@ type Shutter is data = $Shutter {
 func seat_of (state: State): F32 =>
   return if onboard state then 1.0 else if passenger state then -1.0 else 0.0
 
+// The close lenses share the chassis frame with the driver and move
+// to the opposite seat in the right-hand-drive Trueno. Keep the whole
+// entrance pupil behind the glass, including at the widest aperture.
+func close_view (car: motion.Car) -> (aspect: F32) -> (helmet: Bool): Eye =>
+  let t = turn_of car
+  let base = body_origin car t
+  let across = t.left * fleet.seat car.chassis.id
+  if helmet:
+    let (low, high) = body.front_glass car.chassis
+    let rise = high.y - low.y
+    let fall = high.z - low.z
+    let height = min 1.235 (high.y - 0.065)
+    let reach = min 0.33 (low.z + ((height-low.y)*fall-0.056*sqrt (rise*rise + fall*fall))/rise)
+    let place = base - across*0.075 + t.up*height + t.ahead*reach
+    let to = base - across*0.317 + t.up*1.117 - t.ahead*0.071
+    let lens = max 0.147 (0.154 / max 0.54 aspect) / max 0.25 (place-to).length
+    return $Eye { place, to, lens, cut: true }
+  // Fit both palms through a steering stroke. When the inner hand
+  // leaves the rim, widen around the actual control. The column
+  // change is higher and further away than either floor lever.
+  let column = car.chassis.id == fleet.trabant
+  let extension = rack.extension car.hand column
+  let pull = smoothstep 0.08 0.92 (rack.progress car.hand.across)
+  let take = smoothstep 0.17 0.95 extension
+  let lever = if column then vec (-0.124) 0.909 0.284 else vec (-0.116) 0.757 0.284
+  let handle = vec (-0.222) 0.699 0.284
+  let rim = vec (-0.244) 0.858 0.284
+  let aim = rim + (lever + (handle-lever)*pull - rim)*take
+  let place = base + across*0.197 + t.up*1.165 - t.ahead*0.161
+  let to = base + across*aim.x + t.up*aim.y + t.ahead*aim.z
+  // Leave room for the wrist passing behind the other lever.
+  let moving = smoothstep 0.07 0.48 extension
+  let settled = smoothstep 0.62 0.94 extension
+  let low = if column then lerp 0.327 0.568 pull else 0.568
+  let high = lerp (lerp 0.343 0.628 moving) low settled
+  let wide = lerp 0.345 0.510 moving
+  let lens = max high (wide / max 0.54 aspect)
+  return $Eye { place, to, lens, cut: true }
+
+// Reframe from the same mount. Limit the tilt to keep the horizon
+// stable even when looking across the column or down at the pedals.
+func photo_mount (car: motion.Car) -> (kind: U32) -> (input: #[F32]) -> (aspect: F32): View =>
+  let eye = if kind >= 6 then close_view car aspect (kind == 6)
+    else interior car aspect (kind == 3) (kind == 5) true
+  let axes = aligned eye aspect (turn_of car).up
+  let x = clamp (-1.6) 1.6 (at input 17)
+  let y = clamp (-1.15) 1.15 (at input 18)
+  let mm = at input 20
+  if x == 0.0 and y == 0.0 and mm == 0.0:
+    return axes
+  eye.to := eye.place - axes.back + axes.right*x + axes.up*y
+  if mm > 0.0:
+    eye.lens := 12.0 / clamp 10.0 112.0 mm
+  return aligned eye aspect axes.up
 func photograph (state: own State) -> (told: Told) -> (input: #[F32]): (State, #[U32]) =>
   let kind = F32.to_u32 (at input 16)
   let aspect = told.wide / told.high
@@ -1963,9 +2017,7 @@ func photograph (state: own State) -> (told: Told) -> (input: #[F32]): (State, #
     view := orbit state input aspect
     seat := 0.0
   else if kind >= 3:
-    let car = state.cars[0]
-    let eye = interior car aspect (kind == 3) (kind == 5) true
-    view := aligned eye aspect (turn_of car).up
+    view := photo_mount state.cars[0] kind input aspect
     seat := -1.0
   let still = $Shutter {
     photo: true, seat, vibrate: false, cut: true, moved: false,

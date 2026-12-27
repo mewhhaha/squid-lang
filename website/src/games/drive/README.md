@@ -275,21 +275,31 @@ beat the more powerful BMW through the bends.
 
 Press **O** or choose **Photo** in the game bar. This stops time in the
 garage, on the road and in replays, including halfway through a recorded
-step. **C** cycles through the current camera, a free orbit, passenger,
-over the shoulder and dash. **R** restores the starting view and settings.
+step. **C** cycles through Current, Orbit, Passenger, Shoulder, Dash,
+Helmet and Hands. **R** restores the starting view and settings.
 **H** hides the controls. Press it again or tap the picture to show them.
 
 Drag to orbit. Shift-drag or use two fingers to move the subject in the
 frame. Pinch or scroll to move closer. With a keyboard, use the arrows,
 WASD and the plus and minus keys respectively. Moving the camera or
-changing the lens takes you outside the car.
+changing the lens from Current switches to Orbit.
 
-- Use the brackets to change the lens from 16 to 135 mm. A longer lens
-  narrows the view. Back up for the same framing with a larger background.
-- Click or tap the road, a car or a tree to focus on it. Comma and period
-  fine-tune the distance. Select Focus again to return to automatic focus.
+From Passenger through Hands the camera stays on its mount. Drag or
+use the arrows to aim. Pinch or scroll to zoom. Try Helmet for the
+driver's line of sight and reflections, or Hands during an upshift.
+The camera crosses the cabin with the wheel when you change cars.
+Hands follows the reach to the floor lever, column shift or handbrake
+and focuses on the visible glove on that side. If the glove disappears
+behind the wheel, the other hand takes priority. Aim away from the
+default composition to put autofocus back at the centre.
+
+- The brackets change the lens from 16 to 135 mm in Orbit and 10 to
+  112 mm on a mount. A longer lens narrows the view.
+- Click or tap a subject to focus. Comma and period fine-tune the
+  distance. Select Focus again to return to automatic focus. Inside
+  the car this normally uses the subject at the centre of the frame.
 - Q and E open and close the aperture. A lower f-number gives a shallower
-  depth of field. The cameras inside the car have fixed focus.
+  depth of field. The original first-person driving view has fixed focus.
 - Z and X change the exposure in thirds of a stop. Each setting on the
   strip can also be selected and adjusted with the minus and plus buttons.
 
@@ -657,8 +667,12 @@ shoulders to the hands. A slow breath raises the collar by up to
 Each driver wears their car number on the helmet. Up close, the
 [visor shader](shaders/visor.glsl) follows the viewing ray through both
 sides of the curved shield. It intersects the brow, lids and bridge
-inside the balaclava and shades each cornea separately. The pupil
-follows the road sooner than the helmet. Its direction is relative to
+inside the balaclava and shades each cornea separately. A curved
+clear cap meets the white of the eye. Light bends at both sides of
+the cap before reaching the iris, changing the apparent shape and
+size of the pupil. The eye reflects the trees through the panes. A
+small highlight near the top edge of the windscreen helps the gaze
+read at a distance. The pupil follows the road sooner than the helmet. Its direction is relative to
 the driver's head after pitch, yaw and roll. The blink timing follows
 the stage clock through camera changes and replay seeks. The facial
 dimensions and shield thickness are visual estimates.
