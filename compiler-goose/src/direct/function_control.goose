@@ -6064,6 +6064,23 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let uerr = emitUnpackNullableToFlat(g, f, value, f.active_flat_sum, id);
             if uerr != Error.none { return neverVal(), uerr; }
         }
+        if f.active_flat_sum.has_fail_branch && f.active_flat_sum.some_deliveries <= 1 &&
+            n.c == 0 && f.handles_len == 0 && f.depth >= label.depth &&
+            (f.depth - label.depth) == ((g.s.labels.len - 1 - at) as u32) {
+            var clean_flat_enc = true;
+            var li = at + 1;
+            while li < g.s.labels.len {
+                let enc = g.s.labels[li];
+                if enc.kind != emit::LabelKind.block_ || enc.escape_barrier || g.s.slots[enc.result].deliver_count != 0 {
+                    clean_flat_enc = false;
+                    break;
+                }
+                li += 1;
+            }
+            if clean_flat_enc {
+                promoteCheckedFactsTo(f, label.depth, label.depth - 1);
+            }
+        }
         br(g, f, OP_br, label.depth);
         return neverVal(), Error.none;
     }
@@ -6130,9 +6147,11 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         let left = leaveHandles(g, f, label.depth);
         if left != Error.none { return neverVal(), left; }
-        if f.promote_tail_return_depth != 0 &&
+        let promote_tail_fn = f.promote_tail_return_depth != 0 &&
             (label.depth == f.promote_tail_return_depth ||
-             (label.target == f.inlined_body_root && label.depth == f.promote_tail_return_depth + 1)) &&
+             (label.target == f.inlined_body_root && label.depth == f.promote_tail_return_depth + 1));
+        let promote_single_block = label.kind == emit::LabelKind.block_ && !label.escape_barrier && label.depth > 0;
+        if (promote_tail_fn || promote_single_block) &&
             n.c == 0 && !releases && f.handles_len == 0 && g.s.slots[label.result].deliver_count == 1 &&
             f.depth >= label.depth && (f.depth - label.depth) == ((g.s.labels.len - 1 - at) as u32) {
             var clean_enclosing = true;
@@ -10894,12 +10913,19 @@ fn isCheckReadContainer(m: const Module&, tid: TId) -> bool {
     }
     return false;
 }
+fn isCheckOrLoweredMutableContainer(g: Generator&, m: const Module&, env: Env, ty: TId) -> bool {
+    if isCheckMutableContainer(m, ty) { return true; }
+    let lowered, ok = lowerInEnv(g, m, ty, env);
+    return ok && isMutableOwnerTag(tagOf(g, lowered));
+}
+
 fn pureFunctionArrow(m: const Module&, raw_ty: u32, allow_open_tail: bool = false) -> bool, bool, u32 {
     if raw_ty == 0 || raw_ty >= m.types.nodes.len { return false, false, 0; }
     var cur = raw_ty;
     var steps: i64 = 0;
-    while steps < 8 && cur != 0 && cur < m.types.nodes.len && m.types.node(cur).tag == types::Tag.forall {
-        cur = m.types.node(cur).b;
+    while steps < 16 && cur != 0 && cur < m.types.nodes.len &&
+        (m.types.node(cur).tag == types::Tag.forall || m.types.node(cur).tag == types::Tag.usage) {
+        cur = m.types.node(cur).a;
         steps += 1;
     }
     if cur == 0 || cur >= m.types.nodes.len { return false, false, 0; }
@@ -11009,7 +11035,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
                     return scan(n.a) && scan(n.b);
                 }
                 let recv_b = localRef(m, n.a);
-                if sp.present && recv_b != 0 && isCheckMutableContainer(m, m.typeOf(n.a)) {
+                if sp.present && recv_b != 0 && isCheckOrLoweredMutableContainer(g, m, env, m.typeOf(n.a)) {
                     let owner, _ = resizedReceiver(g, m, id, env);
                     if owner != 0 {
                         if !addResizedSet(resized, resized_len, recv_b) { return false; }
@@ -11047,7 +11073,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
                 push, push_sized, pop, pop_sized, truncate, reserve, extend, push_front, pop_front, insert, remove => {
                     if ch.len == 0 { return false; }
                     let target_b = localRef(m, ch[0]);
-                    if target_b == 0 || !isCheckMutableContainer(m, m.typeOf(ch[0])) { return false; }
+                    if target_b == 0 || !isCheckOrLoweredMutableContainer(g, m, env, m.typeOf(ch[0])) { return false; }
                     if !addResizedSet(resized, resized_len, target_b) { return false; }
                     for child in ch {
                         if !scan(child) { return false; }
@@ -11093,7 +11119,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
                                 if (own_mask & ((1 as u64) << (pi as u64))) != 0 {
                                     let arg_id = call.arguments[pi];
                                     let arg_b = localRef(m, arg_id);
-                                    if arg_b == 0 || !isCheckMutableContainer(m, m.typeOf(arg_id)) { return false; }
+                                    if arg_b == 0 || !isCheckOrLoweredMutableContainer(g, m, env, m.typeOf(arg_id)) { return false; }
                                     if !addResizedSet(resized, resized_len, arg_b) { return false; }
                                 }
                             }
@@ -11111,7 +11137,7 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
                 if takes_own {
                     let arg_id = call.arguments[pi];
                     let arg_b = localRef(m, arg_id);
-                    if arg_b == 0 || !isCheckMutableContainer(m, m.typeOf(arg_id)) { return false; }
+                    if arg_b == 0 || !isCheckOrLoweredMutableContainer(g, m, env, m.typeOf(arg_id)) { return false; }
                     if !addResizedSet(resized, resized_len, arg_b) { return false; }
                 }
                 cur_ty = next_ty;
@@ -13546,16 +13572,18 @@ recursive fn tryEmitSingleAppendLoop(
     op(g, wasm::OP_i64_extend_i32_u);
     op(g, wasm::OP_i64_le_u);
 
-    // With sufficient capacity this filtered loop cannot relocate any
-    // input. Probe one invariant view without trapping. Invalid or empty
-    // descriptors still take the ordinary path, preserving lazy checks.
-    var view = neverVal();
-    var view_base: u32 = 0;
-    if filtered && f.checked_views_len < max_checked_views {
+    // With sufficient capacity this single-append loop cannot relocate any
+    // input. Probe up to four invariant views without trapping. Invalid or
+    // empty descriptors still take the ordinary path, preserving lazy checks.
+    var views: Val[4] = [neverVal(); 4];
+    var view_bases: u32[4] = [0; 4];
+    var view_count: i64 = 0;
+    if f.checked_views_len < max_checked_views {
         var used = LoopArrayUses {};
         var budget: i64 = 256;
         collectLoopArrayUses(g, m, f.env, info.body, used, budget);
         for at in 0..used.len {
+            if view_count >= 4 || f.checked_views_len + view_count >= max_checked_views { break; }
             let b = used.bindings[at];
             var carried = false;
             for carry in carries { if carry.iteration == b { carried = true; break; } }
@@ -13567,17 +13595,24 @@ recursive fn tryEmitSingleAppendLoop(
             let start = w(g, val, 2);
             let length = w(g, val, 3);
             if findCheckedView(f, vs, vg, start, length) >= 0 { continue; }
+            var dup_v = false;
+            for vi in 0..view_count {
+                if w(g, views[vi], 0) == vs && w(g, views[vi], 1) == vg &&
+                    w(g, views[vi], 2) == start && w(g, views[vi], 3) == length { dup_v = true; break; }
+            }
+            if dup_v { continue; }
             let elem, eerr = elementOf(g, f, val.ty, id);
             if eerr != Error.none { continue; }
             let step, serr = stride(g, f, elem, id);
             if serr != Error.none || step == 0 { continue; }
-            view = val;
-            view_base = tryHoistViewBase(g, f, vs, vg, start, length, step, false);
-            lget(g, view_base);
+            let vb = tryHoistViewBase(g, f, vs, vg, start, length, step, false);
+            views[view_count] = val;
+            view_bases[view_count] = vb;
+            view_count += 1;
+            lget(g, vb);
             i32Const(g, 0);
             op(g, OP_i32_ne);
             op(g, OP_i32_and);
-            break;
         }
     }
 
@@ -13586,8 +13621,8 @@ recursive fn tryEmitSingleAppendLoop(
     f.in_specialized_loop = true;
     f.spec_loop_depth = prev_sd + 1;
     let fast_if = open(g, f, OP_if_);
-    if view.ty != wasmty::never {
-        recordCheckedView(f, w(g, view, 0), w(g, view, 1), w(g, view, 2), w(g, view, 3), view_base);
+    for vi in 0..view_count {
+        recordCheckedView(f, w(g, views[vi], 0), w(g, views[vi], 1), w(g, views[vi], 2), w(g, views[vi], 3), view_bases[vi]);
     }
     let base_loc = local32(g, f);
     let cur_len = local32(g, f);
@@ -14294,8 +14329,14 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
         },
         call => {
             for arg in m.call(id).arguments {
-                let atag = m.types.node(m.typeOf(arg)).tag;
-                if atag == types::Tag.array || atag == types::Tag.usage || isViewType(m, m.typeOf(arg)) {
+                let aty = m.typeOf(arg);
+                let atag = m.types.node(aty).tag;
+                var take_arg = atag == types::Tag.array || atag == types::Tag.usage || isViewType(m, aty);
+                if !take_arg {
+                    let lt, lok = lowerInEnv(g, m, aty, env);
+                    if lok && (isMutableOwnerTag(tagOf(g, lt)) || tagOf(g, lt) == wasmty::Tag.view) { take_arg = true; }
+                }
+                if take_arg {
                     addLoopReceiver(m, uses, arg);
                 }
                 collect(arg);
@@ -14304,7 +14345,13 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
         apply => {
             if m.node(n.a).tag == core::Tag.project {
                 let receiver = m.node(n.a).a;
-                if m.types.node(m.typeOf(receiver)).tag == types::Tag.array || isViewType(m, m.typeOf(receiver)) {
+                let rty = m.typeOf(receiver);
+                var is_cont = m.types.node(rty).tag == types::Tag.array || isViewType(m, rty);
+                if !is_cont {
+                    let lt, lok = lowerInEnv(g, m, rty, env);
+                    if lok && (isMutableOwnerTag(tagOf(g, lt)) || tagOf(g, lt) == wasmty::Tag.view) { is_cont = true; }
+                }
+                if is_cont {
                     let owner, _ = resizedReceiver(g, m, id, env);
                     if owner != 0 || readsElementMethod(g, m, n.a, env) {
                         addLoopReceiver(m, uses, receiver);
@@ -14475,6 +14522,151 @@ fn schemeResultAfter(m: const Module&, ty: u32, count: i64) -> u32 {
     }
     return unwrapForallUsage(m, cur);
 }
+// True if Core type `ty` mentions bound/variable/rigid type `target` anywhere.
+recursive fn coreTypeMentionsVar(m: const Module&, ty: u32, target: types::Node, depth: i64 = 0) -> bool {
+    if depth > 16 || ty <= types::never || (ty as i64) >= m.types.nodes.len { return false; }
+    let n = m.types.node(ty);
+    if n.tag == target.tag && n.a == target.a && n.b == target.b { return true; }
+    match n.tag {
+        usage, forall, array => { return coreTypeMentionsVar(m, n.a, target, depth + 1); },
+        function => { return coreTypeMentionsVar(m, n.a, target, depth + 1) || coreTypeMentionsVar(m, n.b, target, depth + 1); },
+        product => {
+            for item in m.types.list(types::List { n.a, n.b }) {
+                if coreTypeMentionsVar(m, item, target, depth + 1) { return true; }
+            }
+            return false;
+        },
+        record => {
+            for i in 0..(n.b as i64) {
+                if coreTypeMentionsVar(m, m.types.recordField(n, i).ty, target, depth + 1) { return true; }
+            }
+            return false;
+        },
+        nominal, projection, instance_selection => {
+            for arg in m.types.nominalArguments(n) {
+                if coreTypeMentionsVar(m, arg, target, depth + 1) { return true; }
+            }
+            return false;
+        },
+        _ => { return false; },
+    }
+}
+
+fn writableArgExpr(g: Generator&, f: Fn&, m: const Module&, arg_id: u32, owned_set: const u32[:]) -> bool {
+    if arg_id == 0 || storage::isShared(m.types, m.typeOf(arg_id)) { return false; }
+    let lowered, known = lowerInEnv(g, m, m.typeOf(arg_id), f.env);
+    if known && g.types.arrayFrozen(lowered) { return false; }
+    let ab = localRef(m, arg_id);
+    if ab != 0 {
+        for ob in owned_set { if ob == ab { return true; } }
+        if hasWritableFieldsAt(g, f, ab, f.loop_depth) { return true; }
+        let av, aok = bindGet(g, f, ab);
+        return aok && knownMutable(g, f, av);
+    }
+    if m.node(arg_id).tag == core::Tag.project {
+        var cur = arg_id;
+        while cur != 0 && m.node(cur).tag == core::Tag.project {
+            if storage::isShared(m.types, m.typeOf(cur)) { return false; }
+            cur = m.node(cur).a;
+        }
+        let pb = localRef(m, cur);
+        if pb != 0 && !storage::isShared(m.types, m.binding(pb).ty) && !bindingCaptured(g, f, pb) {
+            for ob in owned_set { if ob == pb { return true; } }
+            if hasWritableFieldsAt(g, f, pb, f.loop_depth) { return true; }
+        }
+        return false;
+    }
+    if freshOwnedBox(g, f, m, arg_id) { return true; }
+    var fbud: i64 = 128;
+    return freshWritableNode(g, m, arg_id, fbud);
+}
+
+// Verify a static callback argument `cb_target` returns an owned/writable value
+// at `cb_part` (either directly concrete unshared or passing through an `own`
+// parameter whose type variable in the outer scheme is supplied by a writable
+// `own` argument).
+fn callbackTargetProducesWritable(
+    g: Generator&,
+    f: Fn&,
+    outer_m: const Module&,
+    outer_ci: core::Call,
+    outer_tm: const Module&,
+    outer_scheme_root: u32,
+    outer_own_mask: u32,
+    cb_target: BindingRef,
+    cb_param_ty: u32,
+    cb_part: i64,
+    owned_set: const u32[:],
+) -> bool {
+    if !g.hasUnit(cb_target.unit) || cb_target.binding == 0 { return false; }
+    let ctm .= g.units[cb_target.unit - 1];
+    let cbody .= ctm.body(cb_target.binding);
+    let cown = ctm.binding(cb_target.binding).capability_parameters.own;
+    if !cbody || !cbody.is_function || cbody.runtime || cbody.exported ||
+        cbody.lent_result != core::not_borrowed || cown == 0 { return false; }
+    if ctm.node(cbody.root).tag == core::Tag.contract_method { return false; }
+    for tpl in ctm.member_templates { if tpl.binding == cb_target.binding { return false; } }
+    let cparams = ctm.bodyParameters(cbody);
+    var cresult = schemeResultAfter(ctm, cbody.scheme.root, cparams.len);
+    if cresult <= types::never { return false; }
+    if cb_part >= 0 {
+        let cprod = ctm.types.node(cresult);
+        if cprod.tag != types::Tag.product || cb_part >= cprod.b { return false; }
+        cresult = unwrapForallUsage(ctm, ctm.types.list(types::List { cprod.a, cprod.b })[cb_part]);
+    }
+    if storage::isShared(ctm.types, cresult) { return false; }
+    if coreTypeHoldsOwnedUnshared(g, ctm, cresult, 0) {
+        g.recordInlined(cb_target.unit, cb_target.binding);
+        return true;
+    }
+    let crn = ctm.types.node(cresult);
+    if crn.tag != types::Tag.bound && crn.tag != types::Tag.variable && crn.tag != types::Tag.rigid { return false; }
+    // `cb_target` passes through a generic `own` parameter `cpi`. Verify the
+    // corresponding parameter in the outer callback signature `cb_param_ty` is a
+    // type variable whose ONLY outer bare parameter is an `own` writable argument.
+    var c_cur = cbody.scheme.root;
+    var outer_cb_cur = cb_param_ty;
+    var matched_cb_own = false;
+    for cpi in 0..cparams.len {
+        let carrow = ctm.types.node(unwrapForallUsage(ctm, c_cur));
+        let oarrow = outer_tm.types.node(unwrapForallUsage(outer_tm, outer_cb_cur));
+        if carrow.tag != types::Tag.function || oarrow.tag != types::Tag.function { return false; }
+        let cpty = unwrapForallUsage(ctm, carrow.a);
+        let cpn = ctm.types.node(cpty);
+        let opty = unwrapForallUsage(outer_tm, oarrow.a);
+        c_cur = carrow.b;
+        outer_cb_cur = oarrow.b;
+        if cpn.tag == crn.tag && cpn.a == crn.a && cpn.b == crn.b {
+            if cpi >= 32 || ((cown >> (cpi as u32)) & 1) == 0 { return false; }
+            let opn = outer_tm.types.node(opty);
+            if opn.tag != types::Tag.bound && opn.tag != types::Tag.variable && opn.tag != types::Tag.rigid { return false; }
+            var outer_cur = outer_scheme_root;
+            var matched_outer = false;
+            for opi in 0..outer_ci.arguments.len {
+                let pa = outer_tm.types.node(unwrapForallUsage(outer_tm, outer_cur));
+                if pa.tag != types::Tag.function { return false; }
+                let raw_pa = unwrapForallUsage(outer_tm, pa.a);
+                let pan = outer_tm.types.node(raw_pa);
+                outer_cur = pa.b;
+                if pan.tag == opn.tag && pan.a == opn.a && pan.b == opn.b {
+                    if opi >= 32 || ((outer_own_mask >> (opi as u32)) & 1) == 0 { return false; }
+                    if !writableArgExpr(g, f, outer_m, outer_ci.arguments[opi], owned_set) { return false; }
+                    matched_outer = true;
+                } else if pan.tag != types::Tag.function && coreTypeMentionsVar(outer_tm, raw_pa, opn, 0) {
+                    return false;
+                }
+            }
+            if !matched_outer { return false; }
+            matched_cb_own = true;
+        } else if cpn.tag != types::Tag.function && coreTypeMentionsVar(ctm, cpty, crn, 0) {
+            return false;
+        }
+    }
+    if !matched_cb_own { return false; }
+    g.recordInlined(cb_target.unit, cb_target.binding);
+    return true;
+}
+
 // The uniqueness checker requires non-lent functions taking an owner
 // to return owned storage. Inspect the declared result before type erasure
 // so shared and unconstrained results cannot confer this fact at the call site.
@@ -14523,6 +14715,7 @@ fn checkedOwnerResult(g: Generator&, f: Fn&, m: const Module&, id: u32, part: i6
         !coreTypeHoldsOwnedUnshared(g, m, caller_ty, 0) { return false; }
     var cur_p = body.scheme.root;
     var matched_own = false;
+    var any_non_fn_mention = false;
     for pi in 0..ci.arguments.len {
         let arrow = tm.types.node(unwrapForallUsage(tm, cur_p));
         if arrow.tag != types::Tag.function { return false; }
@@ -14531,33 +14724,89 @@ fn checkedOwnerResult(g: Generator&, f: Fn&, m: const Module&, id: u32, part: i6
         cur_p = arrow.b;
         if pn.tag == rn.tag && pn.a == rn.a && pn.b == rn.b {
             if pi >= 32 || ((own_mask >> (pi as u32)) & 1) == 0 { return false; }
-            let arg_id = ci.arguments[pi];
-            let ab = localRef(m, arg_id);
-            var arg_ok = false;
-            if ab != 0 {
-                var in_owned = false;
-                for ob in owned_set { if ob == ab { in_owned = true; break; } }
-                if in_owned || hasWritableFieldsAt(g, f, ab, f.loop_depth) {
-                    arg_ok = true;
-                } else {
-                    let av, aok = bindGet(g, f, ab);
-                    if aok && knownMutable(g, f, av) { arg_ok = true; }
-                }
-            } else if freshOwnedBox(g, f, m, arg_id) {
-                arg_ok = true;
-            }
-            if !arg_ok { return false; }
+            if !writableArgExpr(g, f, m, ci.arguments[pi], owned_set) { return false; }
             matched_own = true;
+        } else if pn.tag != types::Tag.function && coreTypeMentionsVar(tm, pty, rn, 0) {
+            any_non_fn_mention = true;
         }
     }
-    if !matched_own { return false; }
+    if any_non_fn_mention { return false; }
+    if matched_own {
+        g.recordInlined(target.unit, target.binding);
+        return true;
+    }
+    // Higher-order parametric pass-through (e.g. `persist.decoded`): `result` is
+    // a type variable `b` absent from all non-function parameters and produced
+    // solely by callback parameter(s) whose concrete static function arguments
+    // are proven to return writable storage.
+    var cb_cur = body.scheme.root;
+    var verified_cb = false;
+    for pi in 0..ci.arguments.len {
+        let arrow = tm.types.node(unwrapForallUsage(tm, cb_cur));
+        if arrow.tag != types::Tag.function { return false; }
+        let pty = unwrapForallUsage(tm, arrow.a);
+        cb_cur = arrow.b;
+        if tm.types.node(pty).tag != types::Tag.function { continue; }
+        if !coreTypeMentionsVar(tm, pty, rn, 0) { continue; }
+        // Find callback's final return type and verify `rn` only appears as the
+        // return (or a product component of the return), not in higher-order args.
+        var ret_cur = pty;
+        var steps: i64 = 0;
+        while steps < 16 {
+            let fn_n = tm.types.node(unwrapForallUsage(tm, ret_cur));
+            if fn_n.tag != types::Tag.function { break; }
+            if coreTypeMentionsVar(tm, fn_n.a, rn, 0) { return false; }
+            ret_cur = fn_n.b;
+            steps += 1;
+        }
+        let cb_ret = unwrapForallUsage(tm, ret_cur);
+        let cb_rn = tm.types.node(cb_ret);
+        var cb_part: i64 = -2;
+        if cb_rn.tag == rn.tag && cb_rn.a == rn.a && cb_rn.b == rn.b {
+            cb_part = -1;
+        } else if cb_rn.tag == types::Tag.product {
+            for item, idx in tm.types.list(types::List { cb_rn.a, cb_rn.b }) {
+                let in_ = tm.types.node(unwrapForallUsage(tm, item));
+                if in_.tag == rn.tag && in_.a == rn.a && in_.b == rn.b {
+                    if cb_part != -2 { return false; }
+                    cb_part = idx;
+                } else if coreTypeMentionsVar(tm, item, rn, 0) {
+                    return false;
+                }
+            }
+        }
+        if cb_part == -2 { return false; }
+        let arg_node = ci.arguments[pi];
+        if m.node(arg_node).tag != core::Tag.reference { return false; }
+        let cb_ref = m.reference(arg_node);
+        var cb_target = BindingRef { 0, 0 };
+        let cb_local = localRef(m, arg_node);
+        if cb_local != 0 {
+            let cb_val, cb_ok = bindGet(g, f, cb_local);
+            if cb_ok {
+                if cb_val.len != 2 { return false; }
+                let kc_idx = findKnownClosure(f, w(g, cb_val, 0), w(g, cb_val, 1));
+                if kc_idx < 0 || f.known_closures[kc_idx].kind != 1 || f.known_closures[kc_idx].cap_count != 0 { return false; }
+                cb_target = BindingRef { f.known_closures[kc_idx].unit, f.known_closures[kc_idx].id };
+            } else {
+                cb_target = g.resolve(m, cb_ref);
+            }
+        } else {
+            cb_target = g.resolve(m, cb_ref);
+        }
+        if !callbackTargetProducesWritable(g, f, m, ci, tm, body.scheme.root, own_mask, cb_target, pty, cb_part, owned_set) {
+            return false;
+        }
+        verified_cb = true;
+    }
+    if !verified_cb { return false; }
     g.recordInlined(target.unit, target.binding);
     return true;
 }
 // A tuple assignment binds each result before writing the fields back.
 // Only the first item of a forwarded pop/remove is the original owner.
 fn recordWritableResults(g: Generator&, f: Fn&, m: const Module&, pattern: u32, rhs: u32) {
-    if f.exported || f.evidence_context != 0 || rhs == 0 || m.pattern(pattern).tag != core::PatternTag.product { return; }
+    if f.exported || rhs == 0 || m.pattern(pattern).tag != core::PatternTag.product { return; }
     let receiver, paired = resizedReceiver(g, m, rhs, f.env);
     for child, at in m.patternChildren(pattern) {
         let pat = m.pattern(child);
@@ -14605,6 +14854,11 @@ fn writableBoxResult(g: Generator&, f: Fn&, m: const Module&, id: u32) -> bool {
             }
         }
         if checkedOwnerResult(g, f, m, info.value) { return true; }
+        let vty, vok = lowerInEnv(g, m, m.typeOf(info.value), f.env);
+        if vok {
+            let vholds, verr = g.holdsMemory(vty);
+            if verr == Error.none && !vholds { return true; }
+        }
         return false;
     }
     return checkedOwnerResult(g, f, m, info.value);
@@ -14646,14 +14900,14 @@ fn ownedBoxSource(g: Generator&, f: Fn&, m: const Module&, id: u32) -> u32 {
     return 0;
 }
 fn ownedBoxCandidate(g: Generator&, f: Fn&, value: Val) -> bool {
-    if value.len != 1 || f.exported || f.evidence_context != 0 { return false; }
+    if value.len != 1 || f.exported { return false; }
     let tag = tagOf(g, value.ty);
     if tag != wasmty::Tag.record && tag != wasmty::Tag.tuple && tag != wasmty::Tag.nominal { return false; }
     let boxed, err = g.types.boxed(value.ty);
     return err == Error.none && boxed;
 }
 fn ownedAggregateCandidate(g: Generator&, f: Fn&, value: Val) -> bool {
-    if value.len == 0 || f.exported || f.evidence_context != 0 { return false; }
+    if value.len == 0 || f.exported { return false; }
     let tag = tagOf(g, value.ty);
     if tag != wasmty::Tag.record && tag != wasmty::Tag.tuple && tag != wasmty::Tag.nominal { return false; }
     let boxed, err = g.types.boxed(value.ty);
@@ -23211,8 +23465,9 @@ fn hoistViewCheck(g: Generator&, f: Fn&, view: Val, id: u32) {
     let _ = precheckGuestView(g, f, view, step, id);
 }
 
-// The field of a local that `id` reads, if its words are locals already.
-recursive fn unboxedField(g: Generator&, f: Fn&, id: u32) -> Val, bool {
+// The field of a local that `id` reads, if its words are locals already or
+// come from a read-only borrowed boxed parameter (`isImmutableBoxPtr`).
+recursive fn hoistableField(g: Generator&, f: Fn&, id: u32, allow_immutable_box: bool) -> Val, bool {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     if n.tag != core::Tag.project {
@@ -23222,7 +23477,7 @@ recursive fn unboxedField(g: Generator&, f: Fn&, id: u32) -> Val, bool {
         if is_cell { return neverVal(), false; }
         return bindGet(g, f, binding);
     }
-    let value, found = unboxedField(g, f, n.a);
+    let value, found = hoistableField(g, f, n.a, allow_immutable_box);
     if !found { return neverVal(), false; }
     let tag = tagOf(g, value.ty);
     if tag == wasmty::Tag.nominal {
@@ -23230,9 +23485,17 @@ recursive fn unboxedField(g: Generator&, f: Fn&, id: u32) -> Val, bool {
         if cases_error != Error.none || cases.len != 1 { return neverVal(), false; }
     } else if tag != wasmty::Tag.record && tag != wasmty::Tag.tuple { return neverVal(), false; }
     let boxed, boxed_error = g.types.boxed(value.ty);
-    if boxed_error != Error.none || boxed { return neverVal(), false; }
+    if boxed_error != Error.none { return neverVal(), false; }
+    if boxed && (!allow_immutable_box || value.len != 1 || !isImmutableBoxPtr(f, w(g, value, 0))) {
+        return neverVal(), false;
+    }
     let field, _, is_method, error = projectFieldOrMethod(g, f, id, value);
     return field, error == Error.none && !is_method;
+}
+
+// The field of a local that `id` reads, if its words are locals already.
+recursive fn unboxedField(g: Generator&, f: Fn&, id: u32) -> Val, bool {
+    return hoistableField(g, f, id, false);
 }
 
 // Forgets the cached length and storage of every array that the loop body resizes.
@@ -24112,7 +24375,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             for carry, ci in carries {
                 if carry.iteration == binding && (ci >= 64 || !carry_in_place[ci]) { replaced = true; break; }
             }
-            if replaced || f.checked_grows_len >= 60 { continue; }
+            if replaced || f.checked_grows_len >= 120 { continue; }
             let owner, found = bindGet(g, f, binding);
             if !found || !isMutableOwnerTag(tagOf(g, owner.ty)) { continue; }
             // A worker gets the base and length of an array that it only reads.
@@ -24120,8 +24383,43 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if findDirectArray(f, binding) >= 0 || findDirectArrayBySlot(f, w(g, owner, 0)) >= 0 { continue; }
             let _ = ensureCheckedGrow(g, f, owner);
         }
+        // Immutable borrowed-box parameter fields keep their handle words across
+        // arbitrary loop bodies. Pre-validate entries and borrowed view extents once.
+        if !f.exported && !mayFork(g, f) && f.evidence_context == 0 {
+            let view_limit_ns = min(max_checked_views, f.checked_views_len + 24);
+            for field in used.fields[..used.fields_len] {
+                var root = field;
+                while m.node(root).tag == core::Tag.project { root = m.node(root).a; }
+                let root_binding = localRef(m, root);
+                if root_binding == 0 { continue; }
+                var replaced = false;
+                for carry in carries { if carry.iteration == root_binding { replaced = true; break; } }
+                if replaced { continue; }
+                let rval, rok = bindGet(g, f, root_binding);
+                if !rok || rval.len != 1 || !isImmutableBoxPtr(f, w(g, rval, 0)) { continue; }
+                let val, found = hoistableField(g, f, field, true);
+                if !found { continue; }
+                if isMutableOwnerTag(tagOf(g, val.ty)) {
+                    if f.checked_grows_len < 120 && findDirectArrayBySlot(f, w(g, val, 0)) < 0 &&
+                        findWorkerR(g, f, w(g, val, 0), w(g, val, 1)) < 0 &&
+                        findCheckedGrow(f, w(g, val, 0), w(g, val, 1)) < 0 {
+                        let _ = ensureCheckedGrow(g, f, val);
+                    }
+                } else if tagOf(g, val.ty) == wasmty::Tag.view && viewMemKind(g, f, val) == 0 &&
+                    f.checked_views_len < view_limit_ns &&
+                    findProvenView(f, w(g, val, 0), w(g, val, 1), w(g, val, 2), w(g, val, 3), true) < 0 {
+                    let elem, eerr = elementOf(g, f, val.ty, id);
+                    if eerr == Error.none {
+                        let step, serr = stride(g, f, elem, id);
+                        if serr == Error.none && step != 0 {
+                            let _ = precheckGuestView(g, f, val, step, id, true);
+                        }
+                    }
+                }
+            }
+        }
     }
-    if selective_resize && f.checked_arrays_len < 56 {
+    if selective_resize && f.checked_arrays_len < 120 {
         var hoisted = LoopArrayUses {};
         var hoist_budget: i64 = 2048;
         collectLoopArrayUses(g, m, f.env, info.body, hoisted, hoist_budget);
@@ -24149,18 +24447,18 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if !isMutableOwnerTag(tagOf(g, val.ty)) { continue; }
             if findDirectArray(f, b) >= 0 || findDirectArrayBySlot(f, w(g, val, 0)) >= 0 { continue; }
             if bindingResizedInLoop(m, id, b, resized_bindings, resized_len) {
-                if f.checked_grows_len < 60 {
+                if f.checked_grows_len < 120 {
                     let _ = ensureCheckedGrow(g, f, val);
                 }
                 continue;
             }
-            if f.checked_arrays_len >= 56 { continue; }
+            if f.checked_arrays_len >= 120 { continue; }
             if findCheckedArray(f, w(g, val, 0), w(g, val, 1)) >= 0 { continue; }
             let _ec1, _ec2 = ensureCheckedArray(g, f, val);
         }
-        // A view in a field of a local that the loop does not replace.
+        // A view or immutable-box array in a field of a local that the loop does not replace.
+        let allow_imm_box_fields = !f.exported && !mayFork(g, f) && f.evidence_context == 0;
         for field in hoisted.fields[..hoisted.fields_len] {
-            if f.checked_views_len >= view_limit { break; }
             var root = field;
             while m.node(root).tag == core::Tag.project { root = m.node(root).a; }
             let root_binding = localRef(m, root);
@@ -24169,10 +24467,17 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                 if carry.iteration == root_binding { replaced = true; break; }
             }
             if replaced { continue; }
-            let val, found = unboxedField(g, f, field);
-            if !found || tagOf(g, val.ty) != wasmty::Tag.view { continue; }
-            if !viewOwnerResized(g, f, m, id, carries, iteration, val, resized_bindings, resized_len) {
-                hoistViewCheck(g, f, val, id);
+            let val, found = hoistableField(g, f, field, allow_imm_box_fields);
+            if !found { continue; }
+            if tagOf(g, val.ty) == wasmty::Tag.view {
+                if f.checked_views_len < view_limit &&
+                    !viewOwnerResized(g, f, m, id, carries, iteration, val, resized_bindings, resized_len) {
+                    hoistViewCheck(g, f, val, id);
+                }
+            } else if allow_imm_box_fields && isMutableOwnerTag(tagOf(g, val.ty)) && f.checked_arrays_len < 120 &&
+                findDirectArrayBySlot(f, w(g, val, 0)) < 0 && findCheckedArray(f, w(g, val, 0), w(g, val, 1)) < 0 &&
+                !viewOwnerResized(g, f, m, id, carries, iteration, val, resized_bindings, resized_len) {
+                let _ec1, _ec2 = ensureCheckedArray(g, f, val);
             }
         }
         // Also hoist in-place array carries directly (a `self`-rebinding like
@@ -24185,10 +24490,10 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             if !isMutableOwnerTag(tagOf(g, iv.ty)) { continue; }
             if findDirectArray(f, carry.incoming) >= 0 || findDirectArrayBySlot(f, w(g, iv, 0)) >= 0 { continue; }
             if bindingResizedInLoop(m, id, carry.iteration, resized_bindings, resized_len) {
-                if f.checked_grows_len < 60 {
+                if f.checked_grows_len < 120 {
                     let _ = ensureCheckedGrow(g, f, iv);
                 }
-            } else if f.checked_arrays_len < 56 && findCheckedArray(f, w(g, iv, 0), w(g, iv, 1)) < 0 {
+            } else if f.checked_arrays_len < 120 && findCheckedArray(f, w(g, iv, 0), w(g, iv, 1)) < 0 {
                 let _ec1, _ec2 = ensureCheckedArray(g, f, iv);
             }
         }
@@ -26189,7 +26494,7 @@ recursive fn tryFuseBinding(g: Generator&, f: Fn&, bind_id: u32, pat_bind_id: u3
         return neverVal(), false, Error.none;
     }
     let rhs_tag = m.node(bn.b).tag;
-    if rhs_tag != core::Tag.call && rhs_tag != core::Tag.associated && rhs_tag != core::Tag.project && rhs_tag != core::Tag.construct {
+    if rhs_tag != core::Tag.call && rhs_tag != core::Tag.apply && rhs_tag != core::Tag.associated && rhs_tag != core::Tag.project && rhs_tag != core::Tag.construct && rhs_tag != core::Tag.contract_method {
         return neverVal(), false, Error.none;
     }
     let sum_ty, sum_ok = lowerInEnv(g, m, m.binding(bn.a).ty, f.env);
@@ -26252,6 +26557,19 @@ recursive fn tryFuseBinding(g: Generator&, f: Fn&, bind_id: u32, pat_bind_id: u3
             if terr != Error.none { return neverVal(), true, terr; }
             br(g, f, OP_br, ok);
         }
+        let save_ok_facts = !(used && filled.returned_null);
+        if save_ok_facts { promoteCheckedFactsTo(f, ok, ok - 1); }
+        let ok_arrays = f.checked_arrays; let ok_arrays_len = f.checked_arrays_len;
+        let ok_grows = f.checked_grows; let ok_grows_len = f.checked_grows_len;
+        let ok_views = f.checked_views; let ok_views_len = f.checked_views_len;
+        let ok_pviews = f.proven_views; let ok_pviews_len = f.proven_views_len;
+        let ok_pools = f.checked_pools; let ok_pools_len = f.checked_pools_len;
+        let ok_fields = f.checked_field_vals; let ok_fields_len = f.checked_field_vals_len;
+        let ok_bounds = f.checked_bounds; let ok_bounds_len = f.checked_bounds_len;
+        let ok_le = f.checked_le; let ok_le_len = f.checked_le_len;
+        let ok_ge = f.checked_ge_const; let ok_ge_len = f.checked_ge_const_len;
+        let ok_simd = f.checked_simd; let ok_simd_len = f.checked_simd_len;
+        let ok_mut = f.known_mutable; let ok_mut_len = f.known_mutable_len;
         close(g, f);
         let otherwise, oerr = stmt(g, f, pn.c);
         if oerr != Error.none { return otherwise, true, oerr; }
@@ -26259,6 +26577,19 @@ recursive fn tryFuseBinding(g: Generator&, f: Fn&, bind_id: u32, pat_bind_id: u3
         close(g, f);
         if used && filled.returned_null {
             return neverVal(), true, Error.none;
+        }
+        if save_ok_facts {
+            f.checked_arrays = ok_arrays; f.checked_arrays_len = ok_arrays_len;
+            f.checked_grows = ok_grows; f.checked_grows_len = ok_grows_len;
+            f.checked_views = ok_views; f.checked_views_len = ok_views_len;
+            f.proven_views = ok_pviews; f.proven_views_len = ok_pviews_len;
+            f.checked_pools = ok_pools; f.checked_pools_len = ok_pools_len;
+            f.checked_field_vals = ok_fields; f.checked_field_vals_len = ok_fields_len;
+            f.checked_bounds = ok_bounds; f.checked_bounds_len = ok_bounds_len;
+            f.checked_le = ok_le; f.checked_le_len = ok_le_len;
+            f.checked_ge_const = ok_ge; f.checked_ge_const_len = ok_ge_len;
+            f.checked_simd = ok_simd; f.checked_simd_len = ok_simd_len;
+            f.known_mutable = ok_mut; f.known_mutable_len = ok_mut_len;
         }
         if used { applyReturnedPayload(g, f, bn.b, pn.a, filled.payload); }
         return unitVal(), true, Error.none;
@@ -26295,7 +26626,7 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {
         let pat = pm.pattern(n.a);
         let rhs_tag = pm.node(n.b).tag;
         if pat.tag == core::PatternTag.constructor &&
-            (rhs_tag == core::Tag.call || rhs_tag == core::Tag.associated || rhs_tag == core::Tag.project || rhs_tag == core::Tag.construct) {
+            (rhs_tag == core::Tag.call || rhs_tag == core::Tag.apply || rhs_tag == core::Tag.associated || rhs_tag == core::Tag.project || rhs_tag == core::Tag.construct || rhs_tag == core::Tag.contract_method) {
             let sum_ty, sum_ok = lowerInEnv(g, pm, pm.typeOf(n.b), f.env);
             if sum_ok {
                 let can_flat, null_tag, some_tag, payload_ty, is_fn = canFlatten2VariantUnitSum(g, f, sum_ty, id);
@@ -26352,6 +26683,19 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {
                             if terr != Error.none { return neverVal(), terr; }
                             br(g, f, OP_br, ok);
                         }
+                        let save_ok_facts = !(used && filled.returned_null);
+                        if save_ok_facts { promoteCheckedFactsTo(f, ok, ok - 1); }
+                        let ok_arrays = f.checked_arrays; let ok_arrays_len = f.checked_arrays_len;
+                        let ok_grows = f.checked_grows; let ok_grows_len = f.checked_grows_len;
+                        let ok_views = f.checked_views; let ok_views_len = f.checked_views_len;
+                        let ok_pviews = f.proven_views; let ok_pviews_len = f.proven_views_len;
+                        let ok_pools = f.checked_pools; let ok_pools_len = f.checked_pools_len;
+                        let ok_fields = f.checked_field_vals; let ok_fields_len = f.checked_field_vals_len;
+                        let ok_bounds = f.checked_bounds; let ok_bounds_len = f.checked_bounds_len;
+                        let ok_le = f.checked_le; let ok_le_len = f.checked_le_len;
+                        let ok_ge = f.checked_ge_const; let ok_ge_len = f.checked_ge_const_len;
+                        let ok_simd = f.checked_simd; let ok_simd_len = f.checked_simd_len;
+                        let ok_mut = f.known_mutable; let ok_mut_len = f.known_mutable_len;
                         close(g, f);
                         let otherwise, oerr = stmt(g, f, n.c);
                         if oerr != Error.none { return otherwise, oerr; }
@@ -26359,6 +26703,19 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {
                         close(g, f);
                         if used && filled.returned_null {
                             return neverVal(), Error.none;
+                        }
+                        if save_ok_facts {
+                            f.checked_arrays = ok_arrays; f.checked_arrays_len = ok_arrays_len;
+                            f.checked_grows = ok_grows; f.checked_grows_len = ok_grows_len;
+                            f.checked_views = ok_views; f.checked_views_len = ok_views_len;
+                            f.proven_views = ok_pviews; f.proven_views_len = ok_pviews_len;
+                            f.checked_pools = ok_pools; f.checked_pools_len = ok_pools_len;
+                            f.checked_field_vals = ok_fields; f.checked_field_vals_len = ok_fields_len;
+                            f.checked_bounds = ok_bounds; f.checked_bounds_len = ok_bounds_len;
+                            f.checked_le = ok_le; f.checked_le_len = ok_le_len;
+                            f.checked_ge_const = ok_ge; f.checked_ge_const_len = ok_ge_len;
+                            f.checked_simd = ok_simd; f.checked_simd_len = ok_simd_len;
+                            f.known_mutable = ok_mut; f.known_mutable_len = ok_mut_len;
                         }
                         if used { applyReturnedPayload(g, f, n.b, n.a, filled.payload); }
                         return unitVal(), Error.none;
@@ -26476,11 +26833,34 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {
         };
     if tested != Error.none { return neverVal(), tested; }
     br(g, f, OP_br, ok);
+    promoteCheckedFactsTo(f, ok, ok - 1);
+    let ok_arrays = f.checked_arrays; let ok_arrays_len = f.checked_arrays_len;
+    let ok_grows = f.checked_grows; let ok_grows_len = f.checked_grows_len;
+    let ok_views = f.checked_views; let ok_views_len = f.checked_views_len;
+    let ok_pviews = f.proven_views; let ok_pviews_len = f.proven_views_len;
+    let ok_pools = f.checked_pools; let ok_pools_len = f.checked_pools_len;
+    let ok_fields = f.checked_field_vals; let ok_fields_len = f.checked_field_vals_len;
+    let ok_bounds = f.checked_bounds; let ok_bounds_len = f.checked_bounds_len;
+    let ok_le = f.checked_le; let ok_le_len = f.checked_le_len;
+    let ok_ge = f.checked_ge_const; let ok_ge_len = f.checked_ge_const_len;
+    let ok_simd = f.checked_simd; let ok_simd_len = f.checked_simd_len;
+    let ok_mut = f.known_mutable; let ok_mut_len = f.known_mutable_len;
     close(g, f);
     let otherwise, error = stmt(g, f, n.c);
     if error != Error.none { return otherwise, error; }
     if otherwise.ty != wasmty::never { op(g, OP_unreachable_); }
     close(g, f);
+    f.checked_arrays = ok_arrays; f.checked_arrays_len = ok_arrays_len;
+    f.checked_grows = ok_grows; f.checked_grows_len = ok_grows_len;
+    f.checked_views = ok_views; f.checked_views_len = ok_views_len;
+    f.proven_views = ok_pviews; f.proven_views_len = ok_pviews_len;
+    f.checked_pools = ok_pools; f.checked_pools_len = ok_pools_len;
+    f.checked_field_vals = ok_fields; f.checked_field_vals_len = ok_fields_len;
+    f.checked_bounds = ok_bounds; f.checked_bounds_len = ok_bounds_len;
+    f.checked_le = ok_le; f.checked_le_len = ok_le_len;
+    f.checked_ge_const = ok_ge; f.checked_ge_const_len = ok_ge_len;
+    f.checked_simd = ok_simd; f.checked_simd_len = ok_simd_len;
+    f.known_mutable = ok_mut; f.known_mutable_len = ok_mut_len;
     return unitVal(), Error.none;
 }
 

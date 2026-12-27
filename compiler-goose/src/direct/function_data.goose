@@ -862,7 +862,7 @@ recursive fn propagateFlatFieldWritable(g: Generator&, f: Fn&, ptr: u32, base_of
     if depth > 8 || value.len < 2 || f.checked_field_vals_len == 0 { return; }
     let tag = tagOf(g, value.ty);
     if isMutableOwnerTag(tag) && value.len == 2 {
-        if findCheckedFieldVal(f, ptr, base_off, value.ty) >= 0 {
+        if !g.types.arrayFrozen(value.ty) && (hasWholeBoxWritable(f, ptr) || findCheckedFieldVal(f, ptr, base_off, value.ty) >= 0) {
             recordMutableScoped(g, f, value);
         }
         return;
@@ -925,6 +925,7 @@ fn boxedWritableFields(g: Generator&, f: Fn&, value: Val, restore: bool, mask: u
     let boxed, err = g.types.boxed(ty);
     if err != Error.none || !boxed { return 0; }
     let ptr = w(g, value, 0);
+    let whole_writable = !restore && hasWholeBoxWritable(f, ptr);
     var result: u64 = 0;
     var ordinal: u32 = 0;
     for i in 0..(shape.b as i64) {
@@ -934,6 +935,7 @@ fn boxedWritableFields(g: Generator&, f: Fn&, value: Val, restore: bool, mask: u
         let bit = (1 as u64) << ordinal;
         ordinal += 1;
         if (restore && (mask & bit) == 0) || g.types.arrayFrozen(field) { continue; }
+        if whole_writable { result |= bit; continue; }
         var offset: u32 = 0;
         if shape.tag == wasmty::Tag.record {
             let off, e = g.types.recordFieldByteOffset(ty, i);
@@ -973,21 +975,30 @@ fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32
         return value, err;
     }
     let at = findCheckedFieldVal(f, ptr, offset, ty);
+    let whole_writable = hasWholeBoxWritable(f, ptr);
+    let imm_box = isImmutableBoxPtr(f, ptr);
     if at >= 0 && f.checked_field_vals[at].val.len != 0 { return f.checked_field_vals[at].val, Error.none; }
     let value, err = readFlat(g, f, ptr, offset, ty, id);
     if err == Error.none {
-        if at >= 0 { recordMutableScoped(g, f, value); }
+        if isMutableOwnerTag(tag) && !g.types.arrayFrozen(ty) && (at >= 0 || whole_writable) {
+            recordMutableScoped(g, f, value);
+        }
         let prior_len = f.checked_field_vals_len;
         recordCheckedFieldVal(f, ptr, offset, value);
-        if is_boxed_sub && value.len == 1 && w(g, value, 0) != ptr && prior_len != 0 {
-            let sub_bytes, berr = g.types.flatBytes(ty);
-            if berr == Error.none && sub_bytes != 0 {
-                let sub_ptr = w(g, value, 0);
-                for fi in 0..prior_len {
-                    let e = f.checked_field_vals[fi];
-                    if e.ptr == ptr && e.offset >= offset && e.offset < offset + sub_bytes &&
-                        !(e.offset == offset && e.val.ty == ty) {
-                        recordCheckedFieldVal(f, sub_ptr, e.offset - offset, e.val);
+        if is_boxed_sub && value.len == 1 && w(g, value, 0) != ptr {
+            let sub_ptr = w(g, value, 0);
+            if whole_writable { recordWholeBoxWritable(f, sub_ptr, ty); }
+            if imm_box { recordImmutableBoxPtr(f, sub_ptr, ty); }
+            if !whole_writable && prior_len != 0 {
+                let sub_bytes, berr = g.types.flatBytes(ty);
+                if berr == Error.none && sub_bytes != 0 {
+                    for fi in 0..prior_len {
+                        let e = f.checked_field_vals[fi];
+                        if e.ptr == ptr && e.offset != whole_box_writable_offset && e.offset != immutable_box_offset &&
+                            e.offset >= offset && e.offset < offset + sub_bytes &&
+                            !(e.offset == offset && e.val.ty == ty) {
+                            recordCheckedFieldVal(f, sub_ptr, e.offset - offset, e.val);
+                        }
                     }
                 }
             }
@@ -1013,15 +1024,55 @@ fn cachedRecordField(g: Generator&, f: Fn&, record: Val, position: i64, id: u32)
 }
 // [lo, hi] covers every possible start of the write. A different pointer
 // local may be an alias, even at a different offset into the same box.
-// Only a fresh block created for memory.copy is known disjoint.
+// Only a fresh block created for memory.copy or an immutable borrowed parameter
+// box is known disjoint.
 fn updateFieldCache(g: Generator&, f: Fn&, src: u32, dst: u32, lo: u32, hi: u32, replacement: Val, copied: bool) {
     let width, err = g.types.flatBytes(replacement.ty);
-    if err != Error.none { f.checked_field_vals_len = 0; return; }
+    if err != Error.none { dropCachedFieldVals(f, false); return; }
+    var imm_ptrs: u32[32] = [0; 32];
+    var imm_len: i64 = 0;
+    if !copied {
+        for i in 0..f.checked_field_vals_len {
+            let e = f.checked_field_vals[i];
+            if e.offset == immutable_box_offset && e.val.len == 0 && e.ptr != src && imm_len < 32 {
+                imm_ptrs[imm_len] = e.ptr;
+                imm_len += 1;
+            }
+        }
+    }
+    var repl_preserves_writable = false;
+    let rholds, rherr = g.holdsMemory(replacement.ty);
+    if rherr == Error.none && !rholds {
+        repl_preserves_writable = true;
+    } else if isMutableOwnerTag(tagOf(g, replacement.ty)) && !g.types.arrayFrozen(replacement.ty) {
+        repl_preserves_writable = knownMutable(g, f, replacement);
+    } else if replacement.len == 1 && hasWholeBoxWritable(f, w(g, replacement, 0)) {
+        repl_preserves_writable = true;
+    }
     var kept: i64 = 0;
     let count = f.checked_field_vals_len;
     for i in 0..count {
         let e = f.checked_field_vals[i];
-        if e.ptr != src { continue; }
+        if e.ptr != src {
+            if !copied && imm_len != 0 {
+                for k in 0..imm_len {
+                    if imm_ptrs[k] == e.ptr {
+                        f.checked_field_vals[kept] = e;
+                        kept += 1;
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if e.offset == immutable_box_offset { continue; }
+        if e.offset == whole_box_writable_offset {
+            if repl_preserves_writable {
+                if copied { recordWholeBoxWritable(f, dst, e.val.ty); }
+                else { f.checked_field_vals[kept] = e; kept += 1; }
+            }
+            continue;
+        }
         let bytes, berr = g.types.flatBytes(e.val.ty);
         if berr != Error.none || (e.offset < hi + width && lo < e.offset + bytes) { continue; }
         if copied {
@@ -2620,7 +2671,7 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
         var reused_preexisting = false;
         if f.reuse_block != 0 && f.reuse_ty == ty && consumeReuseNode(f, id) {
             memory_block = f.reuse_block;
-            f.checked_field_vals_len = 0;
+            dropCachedFieldVals(f, false);
             reused_preexisting = f.reuse_preexisting;
         } else {
             let made, error = newBlock(g, f, ty, id);

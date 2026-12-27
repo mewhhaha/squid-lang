@@ -1605,7 +1605,7 @@ fn nonemptyViewBacking(g: Generator&, f: Fn&, view: Val) -> u32, u32 {
     let slot = w(g, view, 0);
     let gen = w(g, view, 1);
     let pv = findProvenView(f, slot, gen, w(g, view, 2), w(g, view, 3), true);
-    if pv >= 0 && f.proven_views[pv].borrowed_param && slot != gen {
+    if pv >= 0 && !mayFork(g, f) && slot != gen {
         recordCheckedGrow(f, slot, gen, 0xffffffff);
     }
     return ensureCheckedArray(g, f, view);
@@ -3417,6 +3417,7 @@ fn reserveArray(g: Generator&, f: Fn&, dst: Val, entry: u32, length: u32, next_l
         popCheckedArraysAt(f, grow);
         close(g, f);
     }
+    recordMutableScoped(g, f, dst);
 }
 
 // Room for `length` elements, not zero, in an array that never had any.
@@ -5656,6 +5657,7 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
         callf(g, g.runtime_().push);
         lset(g, address);
     }
+    recordMutableScoped(g, f, container);
     let noted = noteStoreToSlot(g, f, w(g, container, 0), value);
     if noted != Error.none { return neverVal(), noted; }
     if mayFork(g, f) {
@@ -6392,6 +6394,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             i32Const(g, step);
             callf(g, g.runtime_().pop);
             lset(g, address);
+            recordMutableScoped(g, f, container);
             if is_direct && tagOf(g, container.ty) == wasmty::Tag.array {
                 invalidateCheckedOwner(g, f, container);
             } else {
@@ -6424,6 +6427,7 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             i32Const(g, step);
             callf(g, g.runtime_().pop);
             lset(g, address);
+            recordMutableScoped(g, f, container);
             if is_direct && tagOf(g, container.ty) == wasmty::Tag.array {
                 invalidateCheckedOwner(g, f, container);
             } else {

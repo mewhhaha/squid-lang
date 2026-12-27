@@ -139,6 +139,8 @@ fn staticContractTarget(g: Generator&, source: u32, env: Env, context_: u32, id:
     return target, Error.none;
 }
 recursive fn staticContractMethod(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+    let flat_sum_here = f.pending_flat_sum_node == id;
+    f.pending_flat_sum_node = 0;
     let m .= g.units[f.unit - 1];
     let target, error = staticContractTarget(g, f.unit, f.env, f.evidence_context, id);
     if error != Error.none { return neverVal(), error; }
@@ -156,7 +158,10 @@ recursive fn staticContractMethod(g: Generator&, f: Fn&, id: u32) -> Val, Error 
     let taken = squid_check_uniqueness::readerOwnMask(m, m.member_templates[m.node(id).a].binding);
     let lent = lentMember(g, f, target, signature, taken);
     if lent != Error.none { return neverVal(), lent; }
-    return callTarget(g, f, target, values, signature, result, id);
+    if flat_sum_here { f.pending_flat_sum_node = id; }
+    let res_v, res_err = callTarget(g, f, target, values, signature, result, id);
+    f.pending_flat_sum_node = 0;
+    return res_v, res_err;
 }
 let held_twice: const u8[:] = "The result can hold one array in two places, or share one with a function that was only lent it, so a change in one would show in the other. Copy it for one of them with `@copy`, or let that function take it with `own`";
 // Whether `part` is a value that a handler can keep. See `judgeKept`.
@@ -5053,7 +5058,9 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         }
         if !is_cold && !self_tco_target && !is_scc_peer && f.forward_depth < 8 && evidence_context == 0 {
             f.forward_depth += 1;
+            if flat_sum_here { f.pending_flat_sum_node = id; }
             let forwarded, was_forwarded, error = forward(g, f, tm, body, direct, callee, after, id, elide_nan, elide_narrow);
+            f.pending_flat_sum_node = 0;
             f.forward_depth -= 1;
             if error != Error.none { return neverVal(), error; }
             if was_forwarded { g.recordInlined(target.unit, target.binding); }
@@ -6754,6 +6761,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.defer_f32_nan = saved_defer_nan;
     var final_err = b_err;
     let no_early_exit_c = !use_flat_sum && s.slots[slot].deliver_count == 0;
+    let early_flat_some = f.active_flat_sum.some_deliveries;
     if final_err == Error.none {
         if factory != 0 && body_val.ty == after {
             forwardFactoryResult(g, f, slot, exit, first_closure, body_val);
@@ -6784,7 +6792,10 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         propagateKnownClosures(g, f, s.slots[slot].last_src, s.slots[slot].value, exit - 1);
         propagateValOwnerFacts(g, f, s.slots[slot].last_src, s.slots[slot].value);
     }
-    if final_err == Error.none && no_early_exit_c && body_val.ty != wasmty::never {
+    let flat_some_only = use_flat_sum && f.active_flat_sum.has_fail_branch &&
+        early_flat_some == 0 && body_val.ty != wasmty::never &&
+        !(fallthrough_flat_used && fallthrough_flat_sum.returned_null);
+    if final_err == Error.none && ((no_early_exit_c && body_val.ty != wasmty::never) || flat_some_only) {
         promoteCheckedFacts(f, exit);
     }
     close(g, f);
