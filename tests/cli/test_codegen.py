@@ -222,7 +222,11 @@ class Codegen(unittest.TestCase):
         for name in functions:
             if name.startswith(("named.is_pair#", "named.kinds#")):
                 self.assertNotRegex(functions[name], r"call \$named\.shape#")
-        for name, argument, expected in [("kinds_of", "6", "1121"), ("first", "7", "21"), ("all", "6", "82"), ("steps", "5", "15")]:
+        # A function that only gives on the results of a call asks for the ones that its own callers read.
+        passing, = [body for name, body in functions.items()
+                    if name.startswith("part.named.shape_at#") and re.match(r"[^\n]*\(result i32\)", body)]
+        self.assertNotRegex(passing, r"call \$named\.shape#")
+        for name, argument, expected in [("kinds_of", "6", "1121"), ("first", "7", "21"), ("all", "6", "82"), ("steps", "5", "15"), ("passed_on", "2", "12700060")]:
             self.assertEqual(cli("run", module, name, argument), expected)
         # What fails still fails, also when nobody reads the result.
         self.assertEqual(cli("run", module, "divided", "4"), "7")
