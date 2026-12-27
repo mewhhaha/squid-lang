@@ -987,14 +987,15 @@ fn cachedFlatField(g: Generator&, f: Fn&, ptr: u32, offset: u32, ty: Ty, id: u32
         recordCheckedFieldVal(f, ptr, offset, value);
         if is_boxed_sub && value.len == 1 && w(g, value, 0) != ptr {
             let sub_ptr = w(g, value, 0);
-            if whole_writable { recordWholeBoxWritable(f, sub_ptr, ty); }
+            if whole_writable || at >= 0 { recordWholeBoxWritable(f, sub_ptr, ty); }
             if imm_box { recordImmutableBoxPtr(f, sub_ptr, ty); }
-            if !whole_writable && prior_len != 0 {
+            if prior_len != 0 {
                 let sub_bytes, berr = g.types.flatBytes(ty);
                 if berr == Error.none && sub_bytes != 0 {
                     for fi in 0..prior_len {
                         let e = f.checked_field_vals[fi];
                         if e.ptr == ptr && e.offset != whole_box_writable_offset && e.offset != immutable_box_offset &&
+                            (!whole_writable || e.val.len != 0) &&
                             e.offset >= offset && e.offset < offset + sub_bytes &&
                             !(e.offset == offset && e.val.ty == ty) {
                             recordCheckedFieldVal(f, sub_ptr, e.offset - offset, e.val);
