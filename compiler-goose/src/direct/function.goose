@@ -258,6 +258,7 @@ struct CheckedPool {
     generation: u32 = 0,
     base: u32 = 0xffffffff,
     length: u32 = 0xffffffff,
+    exact_length: u32 = 0xffffffff,
     depth: u32 = 0,
 }
 struct ProvenView {
@@ -265,6 +266,10 @@ struct ProvenView {
     generation: u32 = 0,
     start: u32 = 0,
     length: u32 = 0,
+    // A guarded check establishes an implication, never an owner for an empty view.
+    nonempty_only: bool = false,
+    guard_index: u32 = 0xffffffff,
+    borrowed_param: bool = false,
     depth: u32 = 0,
 }
 let known_closure_host_view: u8 = 4;
@@ -1097,7 +1102,7 @@ fn isMutableOwnerTag(tag: wasmty::Tag) -> bool {
     return tag == wasmty::Tag.array || tag == wasmty::Tag.packed || tag == wasmty::Tag.seq;
 }
 fn knownMutable(g: const Generator&, f: const Fn&, owner: Val) -> bool {
-    if !isMutableOwnerTag(tagOf(g, owner.ty)) { return false; }
+    if !isMutableOwnerTag(tagOf(g, owner.ty)) || g.types.arrayFrozen(owner.ty) { return false; }
     let slot = w(g, owner, 0);
     let generation = w(g, owner, 1);
     for at in 0..f.known_mutable_len {
@@ -1107,7 +1112,7 @@ fn knownMutable(g: const Generator&, f: const Fn&, owner: Val) -> bool {
     return false;
 }
 fn recordMutableAtDepth(g: const Generator&, f: Fn&, owner: Val, depth: u32) {
-    if !isMutableOwnerTag(tagOf(g, owner.ty)) || f.known_mutable_len >= 64 || knownMutable(g, f, owner) { return; }
+    if !isMutableOwnerTag(tagOf(g, owner.ty)) || g.types.arrayFrozen(owner.ty) || f.known_mutable_len >= 64 || knownMutable(g, f, owner) { return; }
     f.known_mutable[f.known_mutable_len] = MutableOwner { w(g, owner, 0), w(g, owner, 1), depth };
     f.known_mutable_len += 1;
 }
@@ -1402,24 +1407,70 @@ fn findCheckedPoolByHandle(f: const Fn&, slot: u32, generation: u32) -> i64 {
     }
     return -1;
 }
-fn recordCheckedPool(f: Fn&, unit: u32, binding: u32, ty: Ty, slot: u32, generation: u32) {
+fn recordCheckedPool(f: Fn&, unit: u32, binding: u32, ty: Ty, slot: u32, generation: u32, exact_length: u32) {
     if findCheckedPool(f, unit, binding, ty) >= 0 || f.checked_pools_len >= 32 { return; }
-    f.checked_pools[f.checked_pools_len] = CheckedPool { unit: unit, binding: binding, ty: ty, slot: slot, generation: generation, depth: f.depth };
+    f.checked_pools[f.checked_pools_len] = CheckedPool { unit: unit, binding: binding, ty: ty, slot: slot, generation: generation, exact_length: exact_length, depth: f.depth };
     f.checked_pools_len += 1;
 }
-fn findProvenView(f: const Fn&, slot: u32, generation: u32, start: u32, length: u32) -> i64 {
+fn findProvenView(f: const Fn&, slot: u32, generation: u32, start: u32, length: u32, nonempty: bool = false) -> i64 {
     var i = f.proven_views_len;
     while i > 0 {
         i -= 1;
         let e = f.proven_views[i];
-        if e.slot == slot && e.generation == generation && e.start == start && e.length == length { return i; }
+        if e.slot != slot || e.generation != generation || e.start != start || e.length != length { continue; }
+        if e.nonempty_only && !nonempty { continue; }
+        if e.guard_index != 0xffffffff && findCheckedBound(f, e.guard_index, length) < 0 { continue; }
+        return i;
     }
     return -1;
 }
-fn recordProvenView(f: Fn&, slot: u32, generation: u32, start: u32, length: u32) {
-    if findProvenView(f, slot, generation, start, length) >= 0 || f.proven_views_len >= 64 { return; }
-    f.proven_views[f.proven_views_len] = ProvenView { slot: slot, generation: generation, start: start, length: length, depth: f.depth };
+fn recordProvenView(f: Fn&, slot: u32, generation: u32, start: u32, length: u32,
+    nonempty_only: bool = false, borrowed_param: bool = false, guard_index: u32 = 0xffffffff) {
+    if findProvenView(f, slot, generation, start, length, nonempty_only) >= 0 || f.proven_views_len >= 64 { return; }
+    f.proven_views[f.proven_views_len] = ProvenView { slot: slot, generation: generation, start: start, length: length,
+        nonempty_only: nonempty_only, borrowed_param: borrowed_param, guard_index: guard_index, depth: f.depth };
     f.proven_views_len += 1;
+}
+// Move only handle and descriptor proofs to the pending intersection. An
+// entry computed in just one arm cannot be read on another arm.
+fn promoteHandleProofs(f: Fn&, depth: u32) {
+    for i in 0..f.checked_grows_len {
+        if f.checked_grows[i].depth > depth { f.checked_grows[i].depth = depth; }
+    }
+    for i in 0..f.proven_views_len {
+        if f.proven_views[i].depth > depth { f.proven_views[i].depth = depth; }
+    }
+}
+fn intersectHandleProofs(f: Fn&, grows: const CheckedGrow[:], views: const ProvenView[:]) {
+    var kept: i64 = 0;
+    for i in 0..f.checked_grows_len {
+        var right = f.checked_grows[i];
+        for left in grows {
+            if left.slot != right.slot || left.generation != right.generation { continue; }
+            if left.entry != right.entry {
+                if right.slot == right.generation { continue; }
+                right.entry = 0xffffffff;
+            }
+            f.checked_grows[kept] = right;
+            kept += 1;
+            break;
+        }
+    }
+    f.checked_grows_len = kept;
+    kept = 0;
+    for i in 0..f.proven_views_len {
+        var right = f.proven_views[i];
+        for left in views {
+            if left.slot != right.slot || left.generation != right.generation || left.start != right.start ||
+                left.length != right.length || left.guard_index != right.guard_index { continue; }
+            right.nonempty_only = left.nonempty_only || right.nonempty_only;
+            right.borrowed_param = left.borrowed_param && right.borrowed_param;
+            f.proven_views[kept] = right;
+            kept += 1;
+            break;
+        }
+    }
+    f.proven_views_len = kept;
 }
 fn promoteCheckedFactsTo(f: Fn&, min_depth: u32, to_depth: u32) {
     if min_depth == 0 { return; }
@@ -1556,7 +1607,7 @@ fn applyCondSnap(f: Fn&, snap: const CondSnap&) {
     }
     for i in 0..snap.pviews_len {
         let e = snap.pviews[i];
-        recordProvenView(f, e.slot, e.generation, e.start, e.length);
+        recordProvenView(f, e.slot, e.generation, e.start, e.length, e.nonempty_only, e.borrowed_param, e.guard_index);
     }
     for i in 0..snap.pools_len {
         var e = snap.pools[i];
@@ -2064,7 +2115,7 @@ fn recordCheckedElemTag(f: Fn&, slot: u32, generation: u32, index: u32, step: u3
     f.checked_elems[at].known_tag = tag;
     return at, prev;
 }
-fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val) {
+fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val, no_shrink: bool = false) {
     let slot = w(g, container, 0);
     let gen = w(g, container, 1);
     if f.checked_arrays_len != 0 {
@@ -2124,7 +2175,7 @@ fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val) {
         }
         f.checked_views_len = vout;
     }
-    if f.proven_views_len != 0 {
+    if !no_shrink && f.proven_views_len != 0 {
         var pout: i64 = 0;
         for i in 0..f.proven_views_len {
             let entry = f.proven_views[i];
@@ -2254,10 +2305,19 @@ fn recordCheckedBound(f: Fn&, index: u32, bound: u32) {
     if findCheckedBound(f, index, bound) >= 0 { return; }
     recordCheckedBoundSized(f, index, bound, 0);
 }
-fn invalidateCheckedArrayState(f: Fn&) {
+fn invalidateCheckedArrayState(f: Fn&, no_shrink: bool = false, keep_borrows: bool = false) {
     f.checked_arrays_len = 0;
     f.checked_views_len = 0;
-    f.proven_views_len = 0;
+    if !no_shrink {
+        var kept: i64 = 0;
+        if keep_borrows {
+            for i in 0..f.proven_views_len {
+                let proof = f.proven_views[i];
+                if proof.borrowed_param { f.proven_views[kept] = proof; kept += 1; }
+            }
+        }
+        f.proven_views_len = kept;
+    }
     f.checked_elems_len = 0;
     f.checked_bounds_len = 0;
     f.checked_le_len = 0;
@@ -2265,8 +2325,16 @@ fn invalidateCheckedArrayState(f: Fn&) {
     f.checked_affines_len = 0;
     f.checked_simd_len = 0;
 }
-fn invalidateCheckedContainers(f: Fn&) {
-    invalidateCheckedArrayState(f);
+// A release, rollback or opaque call can invalidate the handle itself.
+// Immutable pool identities outlive ordinary invocation-local owners.
+fn invalidateOwnerLifetime(f: Fn&) {
+    invalidateCheckedContainers(f);
+    f.checked_grows_len = 0;
+    f.known_mutable_len = 0;
+    f.cond_snap.valid = false;
+}
+fn invalidateCheckedContainers(f: Fn&, keep_borrows: bool = false) {
+    invalidateCheckedArrayState(f, false, keep_borrows);
     f.checked_field_vals_len = 0;
 }
 fn invalidateCheckedArrayVal(g: const Generator&, f: Fn&, value: Val) {
@@ -2298,6 +2366,23 @@ fn invalidateCheckedArrayVal(g: const Generator&, f: Fn&, value: Val) {
         }
     }
     f.known_mutable_len = owners;
+    var proofs: i64 = 0;
+    for i in 0..f.proven_views_len {
+        let e = f.proven_views[i];
+        if hasWord(g, value, e.slot) || hasWord(g, value, e.generation) || hasWord(g, value, e.start) ||
+            hasWord(g, value, e.length) || hasWord(g, value, e.guard_index) { continue; }
+        f.proven_views[proofs] = e;
+        proofs += 1;
+    }
+    f.proven_views_len = proofs;
+    var pools: i64 = 0;
+    for i in 0..f.checked_pools_len {
+        let e = f.checked_pools[i];
+        if hasWord(g, value, e.slot) || hasWord(g, value, e.generation) || hasWord(g, value, e.base) || hasWord(g, value, e.length) { continue; }
+        f.checked_pools[pools] = e;
+        pools += 1;
+    }
+    f.checked_pools_len = pools;
     if f.checked_arrays_len != 0 {
         var out: i64 = 0;
         for i in 0..f.checked_arrays_len {
@@ -3835,10 +3920,6 @@ recursive fn isFreshOwnedArrayRhs(g: Generator&, f: Fn&, m: const Module&, id: u
             let op_kind, ok = ops::opFromCode(n.c);
             if ok != squid_error::Error.none { return false; }
             if op_kind == ops::Op.copy || op_kind == ops::Op.with_capacity { return true; }
-            if op_kind == ops::Op.share {
-                let ch = m.children(id);
-                return ch.len == 1 && isFreshOwnedArrayRhs(g, f, m, ch[0], ty);
-            }
             if op_kind == ops::Op.push || op_kind == ops::Op.push_sized || op_kind == ops::Op.push_front ||
                 op_kind == ops::Op.pop || op_kind == ops::Op.pop_sized || op_kind == ops::Op.pop_front ||
                 op_kind == ops::Op.truncate || op_kind == ops::Op.reserve || op_kind == ops::Op.extend ||
@@ -3854,13 +3935,8 @@ recursive fn isFreshOwnedArrayRhs(g: Generator&, f: Fn&, m: const Module&, id: u
             return local_id != 0 && isUniqueOwned(g, f, local_id) && ownedTotalUses(g, f, local_id) == 1 && !bindingCaptured(g, f, local_id);
         },
         call => {
-            let target = g.resolve(m, m.call(id).target);
-            if !g.hasUnit(target.unit) { return false; }
-            let tm .= g.units[target.unit - 1];
-            let tbody .= tm.body(target.binding);
-            if !tbody || !tbody.is_function || tbody.exported { return false; }
-            let ret = returnedFreshArrayExpr(tm, tbody.root);
-            return isFreshOwnedArrayNode(g, tm, ret, 1);
+            let call = m.call(id);
+            return summarizeOwnerReturn(g, g.resolve(m, call.target), call.arguments.len) == owner_fresh;
         },
         _ => { return false; },
     }

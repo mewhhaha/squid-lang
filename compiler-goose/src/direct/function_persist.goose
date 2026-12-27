@@ -131,6 +131,7 @@ fn emitClearRoot(g: Generator&, f: Fn&, root: PersistRoot) -> Error {
         lget(g, cell);
         loadI32(g, 4);
         callf(g, rt.free_persistent);
+        invalidateOwnerLifetime(f);
         lget(g, i);
         i32Const(g, 1);
         op(g, OP_i32_add);
@@ -1469,6 +1470,7 @@ fn emitStageRoot(
         lget(g, m_found); op(g, OP_i32_eqz);
         let drop_o = open(g, f, OP_if_);
         lget(g, o_slot); lget(g, o_gen); callf(g, rt.free_persistent);
+        invalidateOwnerLifetime(f);
         close(g, f);
         lget(g, li); i32Const(g, 1); op(g, OP_i32_add); lset(g, li);
         br(g, f, OP_br, fl);

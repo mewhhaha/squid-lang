@@ -1395,13 +1395,21 @@ for a container and the storage reachable through its elements.
      replacement must establish ownership from its own source.
      The proof does not compare indices across different levels of
      nested arrays or rely on a user-defined accessor.
-     Different constant indices qualify. For a single
-     element, primitive U32 comparisons on the same bindings establish
+     Different constant indices qualify. Index expressions can repeat
+     primitive U32 addition and subtraction on the same binding versions
+     and constants. For a single element, different constant offsets
+     from the same base modulo 2³² prove distinct indices, even across
+     wraparound. A nonzero `k` also separates `start + k` from `start`.
+     Primitive U32 comparisons on these expressions establish
      distinct indices when `!=`, `<` or `>` is true, or when `==`, `<=`
      or `>=` is false. For a slice `&xs[lo..hi]`, a write at `i` qualifies
      if constants or primitive U32 comparisons on the same bindings prove
      `i < lo` or `i >= hi`. The exclusive end itself qualifies. For a
      suffix `&xs[lo..]`, the write must be strictly before `lo`.
+     Ordering by offset requires proof that neither endpoint wraps.
+     For example, `i > 0` proves that `i - 1` precedes `i`. A guard on
+     the computed index itself can establish order directly. These
+     proofs do not apply to user-defined operators or handler cells.
      A true `and` or false `or` establishes both operands. For a true `or`
      or false `and`, each alternative must independently exclude overlap.
      Primitive `not` reverses the outcome. These facts apply in the

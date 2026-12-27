@@ -630,15 +630,7 @@ fn callClosureInstanceDirect(g: Generator&, f: Fn&, instance: u32, env_local: u3
     }
     if g.s.rt.abort_pending != 0 && !nonAbortingClosure(g, instance) { f.abort_sources += 1; }
     callf(g, fn_idx);
-    f.checked_elems_len = 0;
-    let arg_holds, arg_herr = g.holdsMemory(arrow.a);
-    if arg_herr == Error.none && arg_holds {
-        if tagOf(g, argument.ty) == wasmty::Tag.array {
-            invalidateCheckedOwner(g, f, argument);
-        } else {
-            invalidateCheckedContainers(f);
-        }
-    }
+    invalidateClosureCall(g, f, arrow.a, argument);
     return received(g, f, arrow.b, id);
 }
 
@@ -1125,9 +1117,9 @@ recursive fn tryDispatchLambdaSet(g: Generator&, f: Fn&, head_val: Val, eval_arg
     }
 
     if !keep_incoming {
-        f.checked_arrays_len = 0;
-        f.checked_grows_len = 0;
-        f.checked_views_len = 0;
+        // Each arm already removed its own scoped generation proofs and
+        // lifetime barriers kill incoming ones. Losing a base alone is safe.
+        invalidateCheckedArrayState(f);
     }
     f.checked_elems_len = 0;
     for step in 0..arg_n {

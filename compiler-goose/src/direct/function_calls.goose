@@ -298,6 +298,34 @@ fn checkLeaving(g: Generator&, f: Fn&, callee: Val, id: u32, set_off: u32, set_l
     return Error.none;
 }
 
+// Trait evidence and an open effect row do not give a guest callee
+// ownership of the caller's other arrays. Its release mark is newer
+// than those owners, and ABI callbacks cannot reenter the invocation.
+// Drop cached contents across effects. A fork or a handler with mutable
+// caller cells can also reach storage outside the explicit arguments.
+fn invalidateGuestEffects(g: Generator&, f: Fn&) {
+    if (g.s.has_rt && mayFork(g, f)) || g.s.handle_cells_len > f.handle_cells_base || f.handler_state.len != 0 {
+        invalidateOwnerLifetime(f);
+        return;
+    }
+    f.checked_field_vals_len = 0;
+    f.cond_snap.valid = false;
+}
+
+// A closure signature can erase the input mode. A boxed argument can
+// hide a resize, but a normal guest return cannot recycle a live caller
+// handle. Keep generation and writability separate from cached addresses.
+fn invalidateClosureCall(g: Generator&, f: Fn&, parameter: Ty, argument: Val) {
+    f.checked_elems_len = 0;
+    invalidateGuestEffects(g, f);
+    let holds, err = g.holdsMemory(parameter);
+    if err != Error.none {
+        invalidateOwnerLifetime(f);
+    } else if holds && !invalidateOwnedFlatVal(g, f, argument) {
+        invalidateCheckedContainers(f);
+    }
+}
+
 // Calls the closure `callee` with one argument.
 fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_tail: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
@@ -358,15 +386,7 @@ fn applyClosure(g: Generator&, f: Fn&, callee: Val, argument: Val, id: u32, is_t
     if g.s.rt.abort_pending != 0 { f.abort_sources += 1; }
     opIndex(g, OP_call_indirect, signature);
     uleb(g, 0);
-    f.checked_elems_len = 0;
-    let arg_holds, arg_herr = g.holdsMemory(arrow.a);
-    if arg_herr == Error.none && arg_holds {
-        if tagOf(g, argument.ty) == wasmty::Tag.array {
-            invalidateCheckedOwner(g, f, argument);
-        } else {
-            invalidateCheckedContainers(f);
-        }
-    }
+    invalidateClosureCall(g, f, arrow.a, argument);
     let value, receive_error = received(g, f, arrow.b, id);
     if receive_error == Error.none && tagOf(g, value.ty) == wasmty::Tag.view {
         let known = findKnownClosure(f, w(g, callee, 0), w(g, callee, 1));
@@ -1604,7 +1624,17 @@ fn pool(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, id: u32) -> Val, Erro
     callf(g, g.s.instances[instance].function);
     let popped, perr = pop(g, f, ty, id);
     if perr == Error.none && tagOf(g, ty) == wasmty::Tag.array && popped.len == 2 {
-        recordCheckedPool(f, target.unit, target.binding, ty, w(g, popped, 0), w(g, popped, 1));
+        var exact_length: u32 = 0xffffffff;
+        let tm .= g.units[target.unit - 1];
+        let body .= tm.body(target.binding);
+        if body && !body.is_function {
+            let root = unwrapSingleBody(tm, body.root);
+            if root != 0 && tm.node(root).tag == core::Tag.array {
+                g.recordInlined(target.unit, target.binding);
+                exact_length = tm.children(root).len as u32;
+            }
+        }
+        recordCheckedPool(f, target.unit, target.binding, ty, w(g, popped, 0), w(g, popped, 1), exact_length);
     }
     return popped, perr;
 }
@@ -3623,13 +3653,13 @@ recursive fn invalidateOwnedFlatVal(g: Generator&, f: Fn&, val: Val, depth: i64 
 
 // Invalidate cached array base/length facts for any `own` argument passed to a
 // non-inlined callee, since the callee may push, truncate or reallocate it.
-fn invalidateOwnCallArgs(g: Generator&, f: Fn&, own_mask: u32, direct: Vals) {
+fn invalidateOwnCallArgs(g: Generator&, f: Fn&, own_mask: u32, direct: Vals, keep_borrows: bool) {
     if own_mask == 0 { return; }
     for at in 0..(direct.len as i64) {
         if at >= 32 || ((own_mask >> (at as u32)) & 1) != 0 {
             let arg_v = g.s.vals[direct.start + at];
             if !invalidateOwnedFlatVal(g, f, arg_v) {
-                invalidateCheckedContainers(f);
+                invalidateCheckedContainers(f, keep_borrows);
                 return;
             }
         }
@@ -4134,6 +4164,132 @@ fn smallVisitorContext(g: Generator&, m: const Module&, body: const core::Body&,
     return nodes <= 256;
 }
 
+// A return summary describes the handle, never its current base or length.
+// Nonnegative values are parameter indices. Only an actual allocation
+// confers writable authority without a writable input.
+let owner_unknown: i64 = -1;
+let owner_fresh: i64 = -2;
+recursive fn ownerReturn(g: Generator&, m: const Module&, params: const core::Parameter[:],
+    id: u32, budget: i64&, depth: i64) -> i64 {
+    if id == 0 || depth > 16 || budget <= 0 { return owner_unknown; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        return_ => {
+            if n.c != 0 { return owner_unknown; }
+            return ownerReturn(g, m, params, n.a, budget, depth + 1);
+        },
+        block_, suite => {
+            if n.tag == core::Tag.block_ && n.c != 0 { return owner_unknown; }
+            let ch = m.children(id);
+            if ch.len == 0 { return owner_unknown; }
+            var tail = ch[ch.len - 1];
+            if m.node(tail).tag == core::Tag.return_ && m.node(tail).c == 0 { tail = m.node(tail).a; }
+            var i = ch.len - 1;
+            while i > 0 {
+                i -= 1;
+                let b = m.node(ch[i]);
+                if b.tag != core::Tag.bind || b.c >= 2 || returnsEarlyOrRegion(m, b.b, false, budget) { return owner_unknown; }
+                if tail != 0 && b.a != 0 && localRef(m, tail) == b.a { tail = b.b; }
+            }
+            return ownerReturn(g, m, params, tail, budget, depth + 1);
+        },
+        if_value, if_stmt => {
+            if n.c == 0 || returnsEarlyOrRegion(m, n.a, false, budget) { return owner_unknown; }
+            let a = ownerReturn(g, m, params, n.b, budget, depth + 1);
+            if a == owner_unknown || ownerReturn(g, m, params, n.c, budget, depth + 1) != a { return owner_unknown; }
+            return a;
+        },
+        match_ => {
+            for input in m.matchInputs(id) {
+                if returnsEarlyOrRegion(m, input, false, budget) { return owner_unknown; }
+            }
+            var result = owner_unknown;
+            for arm in m.matchArms(id) {
+                if arm.guard_ != 0 { return owner_unknown; }
+                let a = ownerReturn(g, m, params, arm.body, budget, depth + 1);
+                if a == owner_unknown || (result != owner_unknown && result != a) { return owner_unknown; }
+                result = a;
+            }
+            return result;
+        },
+        reference => {
+            let b = localRef(m, id);
+            if b == 0 || squid_check_storage_types::isShared(m.types, m.typeOf(id)) { return owner_unknown; }
+            for p, at in params { if p.binding == b { return at; } }
+        },
+        array, array_op, storage, update => {
+            if returnsEarlyOrRegion(m, id, false, budget) { return owner_unknown; }
+            if n.tag == core::Tag.array { return owner_fresh; }
+            if n.tag == core::Tag.update {
+                let selectors = m.updateSelectors(id);
+                if selectors.len == 0 || selectors[0].kind != core::UpdateKind.index { return owner_unknown; }
+                return ownerReturn(g, m, params, m.updateInfo(id).root, budget, depth + 1);
+            }
+            if n.tag == core::Tag.array_op {
+                if freshArrayOperation(m.arrayOperation(id)) { return owner_fresh; }
+                if !isDirectArraySimdStoreOp(m.arrayOperation(id)) { return owner_unknown; }
+            } else {
+                let kind, err = ops::opFromCode(n.c);
+                if err != squid_error::Error.none { return owner_unknown; }
+                if kind == ops::Op.copy || kind == ops::Op.with_capacity { return owner_fresh; }
+                if kind != ops::Op.push && kind != ops::Op.push_sized && kind != ops::Op.reserve &&
+                    kind != ops::Op.extend && kind != ops::Op.truncate && kind != ops::Op.swap { return owner_unknown; }
+            }
+            let ch = m.children(id);
+            if ch.len != 0 { return ownerReturn(g, m, params, ch[0], budget, depth + 1); }
+        },
+        call => {
+            if returnsEarlyOrRegion(m, id, false, budget) { return owner_unknown; }
+            let call = m.call(id);
+            let target = g.resolve(m, call.target);
+            if !g.hasUnit(target.unit) { return owner_unknown; }
+            let tm .= g.units[target.unit - 1];
+            let body .= tm.body(target.binding);
+            if !body || !body.is_function || body.runtime || body.exported { return owner_unknown; }
+            let args = tm.bodyParameters(body);
+            if args.len != call.arguments.len || !coreCallTypeIsPure(tm, body.scheme.root, args.len) { return owner_unknown; }
+            g.recordInlined(target.unit, target.binding);
+            let which = ownerReturn(g, tm, args, body.root, budget, depth + 1);
+            if which < 0 { return which; }
+            return ownerReturn(g, m, params, call.arguments[which], budget, depth + 1);
+        },
+        _ => {},
+    }
+    return owner_unknown;
+}
+fn summarizeOwnerReturn(g: Generator&, target: BindingRef, arity: i64) -> i64 {
+    if !g.hasUnit(target.unit) { return owner_unknown; }
+    let tm .= g.units[target.unit - 1];
+    let body .= tm.body(target.binding);
+    if !body || !body.is_function || body.runtime || body.exported { return owner_unknown; }
+    let params = tm.bodyParameters(body);
+    if params.len != arity || !coreCallTypeIsPure(tm, body.scheme.root, arity) { return owner_unknown; }
+    var budget: i64 = 128;
+    let which = ownerReturn(g, tm, params, body.root, budget, 0);
+    if which != owner_unknown { g.recordInlined(target.unit, target.binding); }
+    return which;
+}
+fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, result: Val) {
+    if result.len != 2 || tagOf(g, result.ty) != wasmty::Tag.array || g.types.arrayFrozen(result.ty) ||
+        f.exported || mayFork(g, f) || f.evidence_context != 0 { return; }
+    let which = summarizeOwnerReturn(g, target, direct.len as i64);
+    if which == owner_unknown { return; }
+    let tm .= g.units[target.unit - 1];
+    if which == owner_fresh { recordMutableScoped(g, f, result); return; }
+    let arg = g.s.vals[direct.start + which];
+    if arg.len != 2 || tagOf(g, arg.ty) != wasmty::Tag.array || g.types.arrayFrozen(arg.ty) { return; }
+    let slot = w(g, arg, 0);
+    let gen = w(g, arg, 1);
+    if findDirectArrayBySlot(f, slot) >= 0 || findWorkerR(g, f, slot, gen) >= 0 || findWorkerM(g, f, slot, gen) >= 0 { return; }
+    let cg = findCheckedGrow(f, slot, gen);
+    if cg >= 0 { recordCheckedGrow(f, w(g, result, 0), w(g, result, 1), f.checked_grows[cg].entry); }
+    let own = tm.binding(target.binding).capability_parameters.own;
+    if which < 32 && ((own >> (which as u32)) & 1) != 0 && knownMutable(g, f, arg) {
+        recordMutableScoped(g, f, result);
+    }
+}
+
 recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Vals, callee: Ty, result: Ty, id: u32, elide_nan: bool = false, elide_narrow: bool = false) -> Val, Error {
     let tm .= g.units[target.unit - 1];
     let body .= tm.body(target.binding);
@@ -4277,10 +4433,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 if err != Error.none { return neverVal(), err; }
                 let step, serr = stride(g, f, elem, id);
                 if serr != Error.none { return neverVal(), serr; }
-                let base, length = ensureCheckedArray(g, f, v);
-                ensureViewExtent(g, f, w(g, v, 0), w(g, v, 1), w(g, v, 2), w(g, v, 3), length, id);
-                let addr = emitOffsetAddress(g, f, base, w(g, v, 2), step);
-                recordCheckedView(f, w(g, v, 0), w(g, v, 1), w(g, v, 2), w(g, v, 3), addr);
+                let _ = precheckGuestView(g, f, v, step, id);
             }
         }
         let effective_force_inline = (is_force_inline && !effective_cold) || has_direct_array_arg || inline_consumer || inline_operation || factory != 0 || inline_reader;
@@ -4538,6 +4691,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     at -= 1;
                     let param_v = g.s.vals[f.self_tco_inputs.start + at];
                     if at < 32 && ((changed_mask >> (at as u32)) & 1) == 0 { continue; }
+                    invalidateCheckedArrayVal(g, f, param_v);
                     var wi = param_v.len as i64;
                     while wi > 0 {
                         wi -= 1;
@@ -4668,12 +4822,12 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         let arg_v = g.s.vals[direct.start + at];
                         let pmode = if at < 8 { spec.param_modes[at] } else { 0 };
                         if pmode == 3 {
-                            if external_worker_call { checkMutableOwner(g, f, arg_v); }
                             let entry_loc = ensureCheckedGrow(g, f, arg_v);
+                            if external_worker_call { checkMutableOwner(g, f, arg_v, entry_loc); }
                             lget(g, entry_loc);
                         } else if pmode == 1 || pmode == 2 {
-                            if external_worker_call && pmode == 2 { checkMutableOwner(g, f, arg_v); }
                             let base_loc, len_loc = ensureCheckedArray(g, f, arg_v);
+                            if external_worker_call && pmode == 2 { checkMutableOwner(g, f, arg_v); }
                             lget(g, base_loc);
                             lget(g, len_loc);
                         } else if pmode == 4 {
@@ -4741,6 +4895,13 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         if perr != Error.none { return neverVal(), perr; }
                         value = popped;
                     }
+                    if body.runtime {
+                        invalidateOwnerLifetime(f);
+                    } else if !coreCallTypeIsPure(tm, body.scheme.root, param_count) {
+                        invalidateGuestEffects(g, f);
+                    } else if leaf_exit == 0 && evidence_context == 0 {
+                        applyOwnerReturn(g, f, target, direct, value);
+                    }
                     if leaf_exit != 0 {
                         lget(g, w(g, value, 0)); lset(g, w(g, leaf_value, 0));
                         close(g, f);
@@ -4763,7 +4924,13 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 for at in 0..(direct.len as i64) { push(g, g.s.vals[direct.start + at]); }
                 callf(g, g.s.instances[instance].function);
                 f.checked_elems_len = 0;
-                invalidateOwnCallArgs(g, f, tm.binding(body.binding).capability_parameters.own, direct);
+                let pure_call = !body.runtime && coreCallTypeIsPure(tm, body.scheme.root, param_count);
+                if body.runtime {
+                    invalidateOwnerLifetime(f);
+                } else {
+                    if !pure_call { invalidateGuestEffects(g, f); }
+                    invalidateOwnCallArgs(g, f, tm.binding(body.binding).capability_parameters.own, direct, pure_call);
+                }
                 let w_idx, has_w = g.s.worker_map.get(instance as u64);
                 let skip_alloc_note = has_w && w_idx != 0 && ((w_idx - 1) as i64) < g.s.worker_specs.len && g.s.worker_specs[(w_idx - 1) as i64].no_scope_alloc;
                 if skip_alloc_note {
@@ -4775,6 +4942,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     if error != Error.none { return neverVal(), error; }
                     value = returned;
                 }
+                if pure_call && evidence_context == 0 { applyOwnerReturn(g, f, target, direct, value); }
             }
         }
         if param_count < (arguments.len as i64) {
@@ -5751,7 +5919,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             let own_body .= tm_own.body(target.binding);
             let param_core_ty = tm_own.binding(param_bindings[at]).ty;
             if !f.exported && own_body && !own_body.exported && !squid_check_storage_types::isShared(tm_own.types, param_core_ty) && !g.types.arrayFrozen(aval.ty) {
-                recordMutableScoped(g, f, aval);
+                if isMutableOwnerTag(tagOf(g, aval.ty)) { recordMutableScoped(g, f, aval); }
+                else if !(g.s.has_rt && mayFork(g, f)) { seedWritableLeaves(g, f, tm_own, param_core_ty, aval); }
             }
             if !from_unique_boxed {
                 if own_body && !own_body.exported &&
@@ -5957,7 +6126,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     if !use_dest_val && direct.len == 1 && ret_val.len >= 2 && tagOf(g, ret_val.ty) == wasmty::Tag.nominal {
         noteStepSeed(g, f, target, body_root, param_bindings[0], g.s.vals[direct.start], ret_val);
     }
-    if tagOf(g, ret_val.ty) == wasmty::Tag.array && ret_val.len >= 2 {
+    if tagOf(g, ret_val.ty) == wasmty::Tag.array && ret_val.len >= 2 && !g.types.arrayFrozen(ret_val.ty) {
         let tm .= g.units[target.unit - 1];
         var matched_param = false;
         for at in 0..param_count {
@@ -5973,18 +6142,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                 break;
             }
         }
-        if !matched_param {
-            let rf = returnedFreshArrayExpr(tm, body_root);
-            if rf != 0 {
-                var is_fresh_mut = isFreshOwnedArrayNode(g, tm, rf, 0);
-                if !is_fresh_mut && tm.node(rf).tag == core::Tag.storage {
-                    let op_k, ok = ops::opFromCode(tm.node(rf).c);
-                    if ok == squid_error::Error.none && op_k == ops::Op.with_capacity {
-                        is_fresh_mut = true;
-                    }
-                }
-                if is_fresh_mut { recordMutable(g, f, ret_val); }
-            }
+        if !matched_param && summarizeOwnerReturn(g, target, direct.len as i64) == owner_fresh {
+            recordMutable(g, f, ret_val);
         }
     } else if tagOf(g, ret_val.ty) == wasmty::Tag.tuple {
         let rboxed, rb_err = g.types.boxed(ret_val.ty);
@@ -5996,7 +6155,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
                 let ety = g.types.words[tn.a + ei];
                 let elen, lerr = layoutLen(g, f, ety, id);
                 if lerr != Error.none { break; }
-                if tagOf(g, ety) == wasmty::Tag.array && elen == 2 && woff + 2 <= ret_val.len {
+                if tagOf(g, ety) == wasmty::Tag.array && elen == 2 && woff + 2 <= ret_val.len && !g.types.arrayFrozen(ety) {
                     let elem_val = Val { ety, ret_val.start + woff, 2 };
                     for at in 0..param_count {
                         let aval = g.s.vals[direct.start + at];
@@ -6181,7 +6340,11 @@ fn propagateViewFacts(g: const Generator&, f: Fn&, src: Val, dst: Val) {
     if cg >= 0 { recordCheckedGrow(f, d0, d1, f.checked_grows[cg].entry); }
     let cv = findCheckedView(f, s0, s1, s2, s3);
     if cv >= 0 { recordCheckedView(f, d0, d1, d2, d3, f.checked_views[cv].base); }
-    if findProvenView(f, s0, s1, s2, s3) >= 0 { recordProvenView(f, d0, d1, d2, d3); }
+    let pv = findProvenView(f, s0, s1, s2, s3, true);
+    if pv >= 0 {
+        let e = f.proven_views[pv];
+        recordProvenView(f, d0, d1, d2, d3, e.nonempty_only, e.borrowed_param, e.guard_index);
+    }
 }
 fn propagateValOwnerFacts(g: Generator&, f: Fn&, src: Val, dst: Val) {
     if src.ty != dst.ty || src.len != dst.len { return; }
