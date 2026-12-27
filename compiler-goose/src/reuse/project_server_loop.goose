@@ -11,7 +11,7 @@ struct Hello {kind:const u8[:]="hello",protocol:const u8[:]="squid-project",vers
 struct OpenReply {kind:const u8[:]="open",id:u32,epoch:const u8[:]=epoch,revision:u64=0}
 struct CloseReply {kind:const u8[:]="close",id:u32,epoch:const u8[:]=epoch,revision:u64}
 fn validateFollowing(request:Request,opened:OpenProject&)->Error {
-    if request.storage.present || request.nativeAssets.present || request.version.present || request.entry.present || request.prelude.present || request.stdRoot.present || request.imports.len!=0 || request.dependencies.present || request.profileBackend || request.profileTrace {return Error.invalid_request;}
+    if request.storage.present || request.nativeAssets.present || request.version.present || request.entry.present || request.prelude.present || request.stdRoot.present || request.imports.len!=0 || request.dependencies.present || request.profileBackend || request.profileTrace || request.lintCache.present {return Error.invalid_request;}
     if !request.epoch.present || request.epoch.value!=epoch || !request.revision.present || request.revision.value!=opened.revisions {return Error.revision_mismatch;}return Error.none;
 }
 // True after the close reply.
@@ -51,7 +51,7 @@ fn runEpoch(reader:squid_io::Reader,writer:squid_io::Writer,compiler:Digest,poli
 // No diagnostic or metrics text is written to stdout in serve mode. An error
 // ends the process; the client then disposes of the session.
 fn run(reader:squid_io::Reader,writer:squid_io::Writer,compiler:Digest,policy:Policy)->Error {
-    var identity:u8[64]=[0;64];let digits="0123456789abcdef";for byte,index in compiler {identity[index*2]=digits[byte>>4];identity[index*2+1]=digits[byte&15];}let capabilities=["project-build","utf8_bytes","abort-disposes-process","source-overlays","native-assets-v1","editor-completion-v1","editor-check-v1"];let error=reply(writer,Hello{compilerIdentity:identity[..],capabilities:capabilities[..],..},[]);if error!=Error.none {return error;}
+    var identity:u8[64]=[0;64];let digits="0123456789abcdef";for byte,index in compiler {identity[index*2]=digits[byte>>4];identity[index*2+1]=digits[byte&15];}let capabilities=["project-build","utf8_bytes","abort-disposes-process","source-overlays","native-assets-v1","editor-completion-v1","editor-check-v1","lint-cache-v1"];let error=reply(writer,Hello{compilerIdentity:identity[..],capabilities:capabilities[..],..},[]);if error!=Error.none {return error;}
     var opened=squid_support::none<OpenProject>();var last_id:u32=0;
     loop {
         let done,error=runEpoch(reader,writer,compiler,policy,opened,last_id);

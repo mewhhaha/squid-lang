@@ -3,6 +3,7 @@
 
 import { Vec3 } from "std/vector"
 import { at, chance, hash, vec } from "./bits"
+import * as marker from "./marker"
 import * as timing from "./timing"
 import * as circuit from "./circuit"
 import * as shape from "./shape"
@@ -374,23 +375,10 @@ pub func rails (road: circuit.Circuit) -> (land: Land) -> (first: U32) -> (steps
       for n in 0..steps / 6:
         let along = U32.to_f32 (first + n * 6) * road.step
         let p = ground road land along (way * (circuit.fence + 0.06))
-        let white = stuff 0xb9b7a5 0.61 0.0 shape.plain 0.85
-        let black = stuff 0x141418 0.46 0.0 shape.plain 0.85
-        // A red reflector on the right, ivory on the left, mounted
-        // normal to the road. Only the two foil patches return light.
         let spot = circuit.offset road along 0.0
         let ahead = (vec (circuit.between road road.ahead_x spot) 0.0 (circuit.between road road.ahead_z spot)).normalized
-        let up = vec 0.0 1.0 0.0
-        let left = up.cross ahead
-        let band = p + up*0.77
-        out := shape.box self (p+up*0.42) (left*0.055) (up*0.48) (ahead*0.038) white
-        out := shape.box self band (left*0.057) (up*0.091) (ahead*0.040) black
-        for sign in #[-1.0,1.0]:
-          let at = band + ahead*(0.044*sign)
-          let dx = left*(0.046*sign)
-          let dy = up*0.048
-          let retro = stuff (if way*sign>0.0 then 0xff5414 else 0xffdfa0) 0.31 0.0 shape.reflector 1.0
-          out := shape.quad self (at-dx-dy) (at+dx-dy) (at+dx+dy) (at-dx+dy) retro
+        let left = (vec 0.0 1.0 0.0).cross ahead
+        out := marker.post self p left ahead way
     else:
       out := rail self road land first steps way
   return out

@@ -94,8 +94,8 @@ on a controller restarts the exercise immediately.
 | Hairpin    | 90 km/h |    415 m | Right, left, tight right |      1.25 s |
 
 Press **B** on a lesson card, use **D-pad up** or tap **Entry** to
-switch between **Open** and **Footwork**. The two sets share the same
-route, drift scoring and medal targets. In Footwork, qualify the first
+cycle through **Open**, **Footwork** and **Tandem**. In the first two
+you drive solo for time credit. In Footwork, qualify the first
 entry with the technique for your car and keep the handbrake off for
 the whole run. V shows how to do it with that car on that course.
 
@@ -128,6 +128,34 @@ In a rear-drive car, ease off if the tail keeps coming round.
 The steering keys have extra opposite lock during unaided slides.
 H hides the angle scale and coach along with the rest of the overlay.
 
+**Tandem** starts you a few metres behind a Trueno, or a BMW 325i if
+you chose the Toyota. Follow it through the same bends. You can use
+either pedal technique or a handbrake entry. Give the leader room to
+rotate. Aim for a gap of two to four metres, match the path and angle
+of its slide and catch your own. The lead car takes the same rolling
+start a fraction earlier and uses the same Cup physics and controls.
+
+The [tandem judge](tandem.sq) samples the lead car's offset from the
+centre of the road and its slip angle every half metre. It compares
+your drift at the same place on the road. Only new ground covered in
+a scoring slide counts. The closer the match, the more of each metre
+you earn. Inside four metres there is no extra reward for closing in.
+The gap is measured along the course, less half of each car's length.
+The trip computer and HUD show metres in this mode. The amber part of
+the meter turns green when you bank a catch.
+
+| Run        | Silver | Gold |
+| ---------- | -----: | ---: |
+| Sweeper    |   10 m | 18 m |
+| Switchback |   16 m | 25 m |
+| Hairpin    |   26 m | 40 m |
+
+For any medal, catch at least **3 matched metres on each bend** and
+finish within 14 m of the leader. A pass, impact, spin or taking the
+centre of your car off the road ends the chase. Silver and gold also
+need the total shown above. To race for the finish instead, use **X**
+in the garage to choose **Duel**.
+
 Press V, tap Watch or click the left stick on the lesson card to watch
 a gold run in the selected car. Space, the lower face button or ½×
 switches between half and full speed. Watch the wheel and pedals at the
@@ -139,13 +167,14 @@ automatic gears and assists. It cannot change a medal or set a record.
 
 The [instructor](entries.sq) has individual braking, steering and pedal
 targets for each car and bend. The [school](school.sq) uses the race's
-drift judge and timing beam. There are no rivals. Bronze requires a
-catch on each marked bend and, in Footwork, the specified entry.
+drift judge and timing beam. In the two solo exercises, bronze requires
+a catch on each marked bend and, in Footwork, the specified entry.
 For silver, stay on the gravel without hitting anything and save at
 least 0.25 s on the Sweeper, or link a pair of opposite turns on the
-other two runs. Gold adds the total credit target in the table.
-Each car keeps separate Open and Footwork medals per run for the
-session. More credit breaks a tie, then the quicker finish. Press V
+other two runs. Gold adds the time credit target in the first table.
+
+Each car keeps separate Open, Footwork and Tandem medals per run for
+the session. More credit breaks a tie, then the quicker finish. Press V
 on the results card to replay the run
 with the same cameras, controls and steering display as a race.
 
@@ -1156,13 +1185,26 @@ clear of trees, rocks and stacks of timber. Boots and stakes rest on
 the actual triangles of the road strip. Waving arms and the sagging
 tape use the same poses in the shadows, the mirrors and the main view.
 
-The [headlight shader](shaders/headlamp.glsl) follows the viewer's ray
+The [lamp shader](shaders/lamps.glsl) follows the viewer's ray
 through the pressed glass and back off a paraboloid towards the bulb.
 The prism pitch changes across the lens. The shield sits in front of
 the filament and appears to move against the reflector as the car passes.
 The round units take cues from the stepped H4 pattern in figure 56
 of the 601 handbook, including the raised lettering on the Trabant.
 The internal dimensions and optics are estimates.
+
+The rear lenses have an acrylic cover with crossed rows of prisms
+on the inside. Rain refracts the light before it reaches the cover.
+The same solver traces the silvered cups behind the lens, including
+the two cups in each long red panel on the Toyota, BMW and Golf.
+A short filament and its reflection move against the grid as the
+view changes. The stop filament sits a little higher inside the bulb.
+The 601 has separate running and brake bulbs instead.
+
+The distant view uses the average light from a patch of prisms at the
+current viewing angle. The rim still absorbs some light, even when
+the whole lens only spans a few pixels. The two rectangular reversing
+lights on the Toyota have a finer pattern than the red panel.
 
 Individual flutes disappear at a distance. Before they become too
 fine to resolve, the shader blends into the angular average of the
@@ -1218,14 +1260,29 @@ reflections, spray and falling raindrops all test this layer. In the
 lighter renderer only cars cast into an opponent's tile. Distant shadows
 fade between 56 and 73 metres.
 
-The chevrons, split boards and [roadside posts](land.sq) return
-headlight illumination towards its source. Each lamp contributes
-separately. A narrow bright lobe and a broader falloff approximate
-retroreflective sheeting. The return weakens as the camera moves
-away from the lamp axis and as the beam grazes the board. The
-delineators have two faces perpendicular to the road. They show red
-on the driver's right and ivory on the left in either direction.
-The start lights and work lamps have their own light sources.
+The chevrons and split boards return headlight illumination towards
+its source. Each lamp contributes separately. A narrow bright lobe and
+a broader falloff approximate retroreflective sheeting. The return
+weakens as the camera moves away from the lamp axis and as the beam
+grazes the board. The start lights and work lamps have their own light
+sources.
+
+The [roadside posts](marker.sq) stand a metre high. The moulded cap and
+black sleeve slope towards the carriageway. Both faces have a reflector
+perpendicular to the road. They show red on the driver's right and ivory
+on the left in either direction. [marker.glsl](shaders/marker.glsl)
+refracts the view through 1.2 mm of acrylic into pairs of triangular
+cube corners. A ray returns only if it hits all three silvered facets
+before crossing the entrance plane again.
+
+In coordinates along the three facet normals, scale the plane so that
+the three position components sum to one. For a direction `d` into the
+reflector, the distance travelled on a successful return is `2 / sum(d)`.
+Each entry component must therefore lie below `2 d[i] / sum(d)`. At a
+distance the shader integrates that area by subtracting the three excluded
+corners of the triangle and adding any overlap. Straight on, two thirds
+of the opening returns light. This idealisation omits absorption, wear
+inside the prisms and the finite thickness of the silvering.
 
 Two tripod lights share the last half-row. [trackside.sq](trackside.sq)
 supplies the centres of their reflector bars and the spot on the road
@@ -1602,9 +1659,12 @@ towards the transmission tunnel. A replay jump resets the contacts
 without sounding any movements skipped by the jump.
 
 Roadside cameras use the radial velocities of the microphone and the
-six engines to shift their pitches. Stationary cameras hear each car
-approach and recede. The tracking and cockpit cameras travel with the
-driver. The player's tachometer always reads crankshaft speed.
+six engines to shift their pitches. On the bank, the stereo microphones
+face the middle of the road while the lens follows the car. A car can go
+from left to right in the headphones while staying in the middle of the
+shot. Impacts, reflections and spectators share that axis. In moving
+shots the microphones turn and travel with the camera. The player's
+tachometer always reads crankshaft speed.
 
 Each rival keeps a crank phase, intake resonance, exhaust resonance
 and stereo position even when another car passes between it and the
@@ -1612,6 +1672,31 @@ listener. Cycle-to-cycle variation is greatest on the two-stroke at
 small throttle openings. Distance softens high frequencies, with the
 exhaust louder behind the car. Speed, slip and water at the four wheels
 set the strength of the tyre hiss travelling with each engine.
+
+Try the roadside cameras on headphones. The six engines and the four
+nearby wheel wells each have a pair of ear filters and 32 samples of
+history in [sound.sq](sound.sq). Low engine notes wrap around the head.
+The nearer ear hears the sharper hiss of the tyres more clearly and
+gets the sound first. At a side-on pass the 200 Hz firing note of a
+four-cylinder engine at 6,000 rpm arrives about 0.75 ms earlier there.
+
+The target is the acoustic pressure on a rigid sphere of radius 87.5 mm
+in a plane wave. For a signed projection `p` on the ear axis, take
+`x = p cos(15°)`. Evaluate the spherical wave expansion with zero normal
+velocity on the surface at `x` and `−x`, relative to the response at zero.
+Fit the relative phase and levels at 25 lateral positions across 76 frequencies
+from 65 Hz to 14.5 kHz. A four-point Lagrange delay supplies the main
+path difference `R (asin(x) + x) / c` with a small correction for filter
+phase. Smooth the distance between the two read positions and the
+direction at 32 kHz. The poles stay fixed as the source moves. This
+symmetric model cannot distinguish a car ahead from one directly behind
+by ear shape alone.
+
+The [engine and gravel loops](mixer.ts) share these timing and gain
+targets. [ears.ts](ears.ts) rebuilds the two filters and high shelf
+at the audio device's sample rate. Each recording feeds both ears
+through a pair of variable delays. The rain bed retains its recorded
+stereo field.
 
 Each wheel excites its own set of filters. Wheel speed sets the 68-block
 tread frequency. Load and slip control a rubber resonance and the strike

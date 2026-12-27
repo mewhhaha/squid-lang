@@ -192,6 +192,53 @@ io run (n: U32): U32 =>
                 self.compile(driver + source, runtime=True)
                 cli("run", self.module, "run", "1", status=3)
 
+    def test_branch_facts_belong_to_the_inner_merge(self):
+        # The outer guard does not bound i. Only one arm of the inner
+        # branch uses i, and reversing that branch must reverse its facts.
+        for guard, yes, no in (("i < 4", "i", "1"), ("i >= 4", "1", "i")):
+            with self.subTest(guard=guard):
+                source = f"""io run (n: U32): U32 =>
+  let table = #[10u32, 11, 12, 13]
+  let k = 0u32
+  for i in 0u32..n:
+    if i != 0:
+      if {guard}:
+        k := {yes}
+      else:
+        k := {no}
+    else:
+      k := 1
+  return table[k]
+"""
+                self.compile(source)
+                self.assertEqual(cli("run", self.module, "run", "4"), "13")
+                self.assertEqual(cli("run", self.module, "run", "5"), "11")
+                unsafe = source.replace(guard, guard.replace("4", "5"))
+                self.compile(unsafe, rejection="index_proof_required")
+                self.compile(unsafe, runtime=True)
+                cli("run", self.module, "run", "5", status=3)
+
+    def test_loop_length_follows_the_exit_binding_not_only_the_backedge(self):
+        # The fallthrough path preserves length. Only the jump carries a
+        # shorter array to the next iteration or to the read after the loop.
+        for jump in ("continue", "break"):
+            with self.subTest(jump=jump):
+                source = f"""io run (n: U32): U32 =>
+  let xs = #[1u32, 2, 3]
+  for i in 0u32..n:
+    xs[2] := i
+    if i == 0:
+      xs := #[7u32]
+      {jump}
+    xs[1] := i
+  return xs[2]
+"""
+                self.compile(source, rejection="index_proof_required")
+                self.compile(source, runtime=True)
+                cli("run", self.module, "run", "2", status=3)
+                self.compile(source.replace("xs := #[7u32]", "xs[1] := 7"))
+                self.assertEqual(cli("run", self.module, "run", "2"), "1" if jump == "continue" else "0")
+
     def test_loop_lengths_follow_pops_after_an_indexed_write(self):
         source = """func samples (n: U32): [U32] => produce:
   yield 1u32

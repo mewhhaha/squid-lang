@@ -818,6 +818,10 @@ void tyre(inout Skin s) {
 }
 #endif
 
+#if !defined(CAR) && !defined(STAND) && !defined(SHADOW)
+void delineator(inout Skin s, vec3 w);
+void catseye(inout Skin s);
+#endif
 #if defined(CAR) && !defined(SHADOW)
 void registration(inout Skin s);
 #endif
@@ -1211,36 +1215,34 @@ void main() {
     }
   }
   else if (kind == 11u) {
-    // Twin filament bulbs behind a prismatic reflector. Keep a deep
-    // ruby border even when braking instead of lighting the entire lid.
-    vec2 q = pattern * 2.0 - 1.0;
-    vec2 r = vec2(fract(lens_at.x*90.0), fract(lens_at.y*108.0))-0.5;
-    float ribs = 0.69 + 0.31 * (1.0 - dot(r,r) * 1.93);
-    float rim = mix(0.30,1.0,1.0 - smoothstep(0.8,1.0,max(abs(q.x),abs(q.y))));
-    float v = dot(q,q);
-    if (extra > 0.7) {
-      bool stacked = badge.w == 6.0;
-      bool end = stacked || abs(face_local.x) > 0.65;
-      vec2 bulb = end ? q : vec2((abs(q.x)-0.47)*2.1, q.y);
-      float b = dot(bulb,bulb);
-      float filament = exp(-1.85*b) * 0.87 + exp(-19.0*b) * 0.54;
-      float grid = mix(ribs,0.81,smoothstep(2.8,12.0,length(at)));
-      float boost = stacked && extra > 0.9 ? 0.0 : min(1.0,coat.w);
-      float running = extra > 0.9 ? 0.31 + 0.96 * filament : 0.083;
-      float red = (running + boost * (0.85 + 2.91 * filament)) * rim * grid;
+    vec2 q = 2.0*pattern-1.0;
+    bool stacked = badge.w == 6.0;
+    bool red = extra > 0.7;
+    bool white = extra < 0.05;
+    bool pair = red && (badge.w == 86.0 || badge.w == 23.0 || badge.w == 9.0);
+    float boost = stacked && extra > 0.9 ? 0.0 : min(1.0,coat.w);
+    vec3 viewer = -normalize(at)*mat3(model);
+    RearLens rear = tail_lens(q,viewer,normalize(face_local),lens_at,pair,white,red,boost,badge.w);
+    if (red) {
+      // The brake and running filaments share a cup on the long
+      // units. The 601 has separate bulbs, one above the other.
+      float running = extra > 0.9 ? 0.146+0.38*rear.pool+0.62*rear.mirror+0.67*rear.wire : 0.039;
+      float lamp = running+boost*(0.43+0.93*rear.pool+2.55*rear.mirror+4.22*rear.wire);
+      lamp *= rear.cover;
       if (badge.w == 23.0) {
         float seam = max(line(abs(lens_at.x),0.532,0.0018), line(lens_at.y,0.604,0.0014));
-        red *= 1.0 - 0.71 * seam * (1.0-smoothstep(3.0,12.0,length(at)));
+        lamp *= 1.0-0.71*seam*(1.0-smoothstep(3.0,12.0,length(at)));
       }
-      red *= mix(1.0,0.65,abs(face_local.x));
-      s.glow = vec3(red, 0.007 + red * 0.002, 0.012 + red * 0.005);
+      lamp *= mix(1.0,0.65,abs(face_local.x));
+      s.glow = vec3(lamp,0.003+lamp*0.003,0.008+lamp*0.005);
       s.stuff = 4.0;
     } else {
-      s.tint *= (0.51-0.18*min(1.0,v)) * ribs * rim;
-      s.rough = 0.18;
+      float silver = 0.26+0.23*rear.pool+0.50*rear.mirror+0.11*rear.wire;
+      s.tint *= silver*rear.cover;
+      s.rough = 0.17;
       s.stuff = 0.22;
-      if (extra < 0.05 && reverse_flux > 0.0001) {
-        float lamp = (1.43+4.4*exp(-2.39*v)+6.65*exp(-17.0*v))*rim*ribs;
+      if (white && reverse_flux > 0.0001) {
+        float lamp = (1.07+3.26*rear.pool+4.6*rear.mirror+8.94*rear.wire)*rear.cover;
         s.glow = s.tint*from_above(s.n) + reverse_colour(reverse_flux)*(reverse_flux*lamp);
         s.stuff = 4.0;
       }
@@ -1479,6 +1481,8 @@ void main() {
   else if (kind == 1u) ground(s, w, far);
   else if (kind == 2u) gravel(s, w, skin.x, skin.y, sqrt(colour.r) * 12.0 - 6.0, far);
   else if (kind == 6u) { s.tint = texture(signs, skin).rgb; s.tint *= s.tint; }
+  else if (kind == 41u) delineator(s,w);
+  else if (kind == 42u) catseye(s);
   else if (kind == 40u) {
     // Retroreflective sheeting shares the ordinary colour and normal
     // buffers. Its return is evaluated only in the headlight pass.

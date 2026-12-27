@@ -102,17 +102,22 @@ int64_t squid_environment_size(const uint8_t *name) {
 
 /* Keep disposable compiler artifacts outside the source tree. Return zero
  * on unsupported hosts or when a private cache directory is unavailable. */
-int64_t squid_project_cache_dir(uint8_t *out, uint64_t capacity, _Bool create) {
+int64_t squid_project_cache_dir(uint8_t *out, uint64_t capacity, _Bool create, _Bool lint) {
 #if defined(_WIN32)
     return 0;
 #else
-    const char *root = getenv("SQUID_CACHE_DIR");
+    const char *root = getenv(lint ? "XDG_CACHE_HOME" : "SQUID_CACHE_DIR");
+    const char *suffix = "";
+    if (lint && (!root || !*root)) {
+        root = getenv("HOME");
+        suffix = "/.cache";
+    }
     if (!root || root[0] != '/') return 0;
     char *dir = (char *)out;
-    int n = snprintf(dir, capacity, "%s", root);
+    int n = snprintf(dir, capacity, "%s%s", root, suffix);
     if (n <= 0 || (uint64_t)n >= capacity) return 0;
     if (create && mkdir(dir, 0700) && errno != EEXIST) return 0;
-    int m = snprintf(dir + n, capacity - n, "/squid-project");
+    int m = snprintf(dir + n, capacity - n, "%s", lint ? "/squid-lint" : "/squid-project");
     if (m <= 0 || (uint64_t)m >= capacity - n) return 0;
     if (create && mkdir(dir, 0700) && errno != EEXIST) return 0;
     struct stat status;

@@ -105,8 +105,9 @@ import steering from "./drive/shaders/steering.glsl?raw";
 import scuttleVertex from "./drive/shaders/scuttle.vert?raw";
 import scuttleFragment from "./drive/shaders/scuttle.frag?raw";
 import cabinMesh from "./drive/shaders/cabin.vert?raw";
+import delineators from "./drive/shaders/marker.glsl?raw";
 import registration from "./drive/shaders/registration.glsl?raw";
-import headlamp from "./drive/shaders/headlamp.glsl?raw";
+import lampOptics from "./drive/shaders/lamps.glsl?raw";
 import splashes from "./drive/shaders/splatter.glsl?raw";
 import wetPaint from "./drive/shaders/coat.glsl?raw";
 import wetPane from "./drive/shaders/pane.glsl?raw";
@@ -454,7 +455,8 @@ type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number
 
 const cabinVertex = panelMount + steering + cabinMesh;
 const surface = textile + visor + bodySurface;
-const carSurface = wetPane + arrival + wetPaint + splashes + headlamp + surface + registration;
+const trackSurface = wetPane + surface + delineators;
+const carSurface = wetPane + arrival + wetPaint + splashes + lampOptics + surface + registration;
 const crewSurface = aperture + panelMount + shield + carSurface;
 const fall = rainfall + fallVertex;
 const rebound = rainfall + arrival + reboundVertex;
@@ -1611,7 +1613,7 @@ class Painter {
     return this.#program(
       `surface ${kind} ${pass}`,
       vehicle ? carVertex : solid,
-      kind === 4 && !pass ? crewSurface : vehicle ? carSurface : surface,
+      kind === 4 && !pass ? crewSurface : vehicle ? carSurface : trackSurface,
       `${features} ${pass}`,
     );
   }
@@ -2978,7 +2980,14 @@ export const startDrive: Start = async (
               ? {
                   school: {
                     lesson: drill,
-                    entry: entry === 2 ? "flick" : entry === 1 ? "kick" : "open",
+                    entry:
+                      entry === 3
+                        ? "tandem"
+                        : entry === 2
+                          ? "flick"
+                          : entry === 1
+                            ? "kick"
+                            : "open",
                     grade: cues[38] ?? 0,
                     best: cues[39] ?? 0,
                     credit: cues[32] ?? 0,

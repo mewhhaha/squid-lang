@@ -8,12 +8,14 @@ import * as wheels from "./wheels"
 import * as gauges from "./gauges"
 import * as body from "./body"
 import * as coach from "./coach"
+import * as marker from "./marker"
 import * as broadcast from "./broadcast"
 import * as circuit from "./circuit"
 import * as motion from "./motion"
 import * as imprint from "./imprint"
 import * as dents from "./dents"
 import * as drift from "./drift"
+import * as tandem from "./tandem"
 import * as school from "./school"
 import * as rack from "./rack"
 import * as wiper from "./wiper"
@@ -32,7 +34,7 @@ import * as acoustics from "./acoustics"
 import * as land from "./land"
 import * as grove from "./grove"
 import * as hud from "./hud"
-import { vec, real } from "./bits"
+import { vec, real, word } from "./bits"
 
 func check_filaments (): Unit ! { test.Test } =>
   let dt = 1.0 / 240.0
@@ -1638,7 +1640,7 @@ func check_clock (): Unit ! { test.Test } =>
       use test.eq "seek on bar or drift flag" 3u32 sites
       let (miss,_) = hud.playback_pick width height density (42.0*layout.size) (height - 41.0*layout.size)
       use test.holds "steering gauge cannot seek" (miss < 0.0)
-      let demo = hud.example (school.ready 3 false) line 50 true true width height layout
+      let demo = hud.example (school.ready 3 $school.Open) line 50 true true width height layout
       let buttons = 0u32
       for i in 0..demo.length/16:
         let k = i*16
@@ -1808,7 +1810,7 @@ func check_seek (): Unit ! { test.Test } =>
     watch.running := F32.to_f64 (2.0 * U32.to_f32 i)
     tape := replay.save self ($replay.Point {
       next: i * 120, frame: i * 120 + 1, time: 4.2 + watch.running, since: F64.to_f32 watch.running,
-      watch, splits: timing.clear (), meters: gauges.ready, cars: #[], turn: 0.0, manual: false, assisted: true, best: 0.0, spoken: -50.0, quiet: 0.0,
+      watch, splits: timing.clear (), meters: gauges.ready, cars: #[], leader: school.idle, trail: #[], trial: school.off, turn: 0.0, manual: false, assisted: true, best: 0.0, spoken: -50.0, quiet: 0.0,
     })
   use test.eq "first lead-in" 2u32 (replay.jump tape (-1.0) true)
   use test.eq "next lead-in" 5u32 (replay.jump tape 4.2 true)
@@ -2386,18 +2388,29 @@ func check_school (): Unit ! { test.Test } =>
       use test.near "no clutch slip" 0.002 car.revs (car.c.spin * fleet.ratio setup car.gear * 9.549297)
       for wheel in #[car.a, car.b, car.c, car.d]:
         use test.near "rolling tyre" 0.001 car.speed (wheel.spin * setup.radius)
-      let mark = school.finish (school.ready id false) 2.0 10.0 school.blank
+      let mark = school.finish (school.ready id $school.Open) 2.0 10.0 school.blank
       use test.holds "must catch every bend" (mark.mark.grade == 0 and not mark.record)
       // Drive every advertised gold example from the rolling start.
       // Route the stick through the same limits and aids as a human.
-      use test.holds "separate medal tables" (school.index id i true == school.index id i false + school.count * fleet.count)
-      for mode in 0u32..2u32:
+      use test.holds "separate medal tables" (school.index id i $school.Footwork == school.index id i $school.Open + school.count * fleet.count)
+      use test.holds "tandem has its own medals" (school.index id i $school.Tandem == school.index id i $school.Footwork + school.count * fleet.count)
+      for mode in 0u32..3u32:
         let footwork = mode == 1
+        let paired = mode == 2
         car := school.rolling road course setup
         let driver = school.idle
         driver.active := true
         car.nerve := school.pace i id
-        let watch = school.ready id footwork
+        let kind = if paired then $school.Tandem else if footwork then $school.Footwork else $school.Open
+        let watch = school.ready id kind
+        let line = tandem.trail ()
+        let leader = school.idle
+        let lead = school.rolling road course (fleet.cup (if i == fleet.trueno then fleet.bmw else fleet.trueno))
+        if paired:
+          lead.nerve := school.pace_car i id
+          (leader, let first) := school.lead self road watch lead (U32.to_f32 (school.lead_time id) * school.interval)
+          lead := first
+          use test.holds "start behind the other driver" (tandem.separation car lead > 2.0)
         let gate = school.gate course
         let elapsed = 0.0f64
         for _ in 0..3600:
@@ -2406,9 +2419,20 @@ func check_school (): Unit ! { test.Test } =>
             steer: motion.request car 0.0 axis true, gas, brake, clutch, lock, assisted: true, change: $motion.Automatic,
           }
           let driven = motion.drive road car hands school.interval
-          let after = timing.scored road #[car] #[driven] gate elapsed school.interval
+          let prior = #[car]
+          let now = #[driven]
+          if paired:
+            (leader, let first) := school.lead self road watch (@copy lead) school.interval
+            prior := self.push (@copy lead)
+            now := motion.contacts road (self.push first)
+          let after = timing.scored road prior now gate elapsed school.interval
           if after.length == 0: break
-          watch := school.update self car after[0] axis
+          if paired and after.length > 1:
+            line := tandem.trace self lead after[1]
+            watch := school.paired self car after[0] after[1] line
+            lead := @copy after[1]
+          else:
+            watch := school.update self car after[0] axis
           car := @copy after[0]
           if car.gone >= gate: break
           elapsed := self + school.interval.to_f64
@@ -2416,7 +2440,11 @@ func check_school (): Unit ! { test.Test } =>
         use test.holds "the instructor crossed the beam" (car.run.finish > 0.0f64)
         use test.holds "one entry per bend" (driver.bend == id)
         use test.holds "gold with no contact or excursions" (watch.mark.grade == 3 and watch.clean)
-        if footwork:
+        if paired:
+          use test.holds "leader caught every slide" (lead.run.count == id and lead.run.finish > 0.0f64)
+          use test.holds "banked matching distance decides the result" (watch.mark.credit == watch.chase.metres and watch.chase.metres >= tandem.gold id)
+          use test.holds "cannot coast over the line alone" (watch.chase.gap <= 14.0)
+        else if footwork:
           use test.holds "complete the requested technique" (watch.entered and watch.locked == 0.0)
           watch.locked := 0.01
           let pulled = school.finish watch car.run.bank 10.0 school.blank
@@ -2437,19 +2465,19 @@ func check_school (): Unit ! { test.Test } =>
   right.steer := -0.07
   right.yawing := -0.19
   right.gas := 0.0
-  let auto = school.update (school.ready 1 true) left left 0.0
+  let auto = school.update (school.ready 1 $school.Footwork) left left 0.0
   auto := school.update self left right (-1.0)
   use test.holds "the assist cannot supply the feint" (not auto.armed and not auto.entered)
-  let flick = school.update (school.ready 1 true) left left 0.7
+  let flick = school.update (school.ready 1 $school.Footwork) left left 0.7
   use test.holds "steer out before turning in" (flick.armed and not flick.entered)
   flick := school.update self left right (-1.0)
   use test.holds "lift on the return" flick.entered
-  let late = school.ready 1 true
+  let late = school.ready 1 $school.Footwork
   late.caught := 1
   late := school.update self left left 0.7
   use test.holds "no entry after a catch" (not late.armed and not late.entered)
   // Two catches in the same right hander are only one of the targets.
-  let run = school.ready 3 false
+  let run = school.ready 3 $school.Open
   let a = school.rolling road (school.course 3) (fleet.cup 0)
   a.run.pending := 0.30
   a.run.direction := -1.0
@@ -2487,6 +2515,113 @@ func check_school (): Unit ! { test.Test } =>
 
 io test_school (): test.Report => test.run check_school
 
+// The lead car is already unwinding when its chaser reaches the
+// turn. Sample both at the same piece of gravel, including a wrap
+// between adjacent slots in the line history.
+func check_tandem (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let car = school.rolling road (school.course 1) (fleet.cup fleet.trueno)
+  let lead = @copy car
+  car.gone := 2943.75
+  car.spot.left := 0.25
+  car.run.angle := -18.0
+  car.run.direction := -1.0
+  car.run.farthest := car.gone
+  lead.gone := 2951.0
+  let line = tandem.trail ()
+  line[63] := $tandem.Line { index: 5887, angle: -16.0, side: 0.0 }
+  line[0] := $tandem.Line { index: 5888, angle: -20.0, side: 0.5 }
+  let at_car = tandem.reference line car.gone
+  use test.eq "interpolate slip" (-18.0) at_car.angle
+  use test.eq "interpolate offset" 0.25 at_car.side
+  use test.eq "old tags earn nothing" 0.0 (tandem.reference line (car.gone-32.0)).angle
+  use test.eq "close and matched" 1.0 (tandem.quality at_car (-18.0) 0.25 4.0)
+  use test.eq "no bonus for a nudge" 1.0 (tandem.quality at_car (-18.0) 0.25 0.0)
+  use test.eq "opposite swing" 0.0 (tandem.quality at_car 18.0 0.25 2.0)
+  use test.eq "wrong line" 0.0 (tandem.quality at_car (-18.0) 3.0 2.0)
+  use test.eq "fell behind" 0.0 (tandem.quality at_car (-18.0) 0.25 13.0)
+  let end = @copy car
+  end.run.count := 1
+  let run = school.ready 1 $school.Tandem
+  run.chase.pending := 2.99
+  let short = school.paired run car end lead line
+  use test.holds "one short catch cannot bank metres" (short.caught == 0 and short.chase.metres == 0.0)
+  run.chase.pending := 18.0
+  let gold = school.paired run car end lead line
+  let result = school.finish gold 0.0 6.0 school.blank
+  use test.holds "saved exit banks metres" (result.mark.grade == 3 and result.mark.credit == 18.0)
+  gold.chase.gap := 14.01
+  let lost = school.finish gold 3.5 6.0 school.blank
+  use test.holds "finish within range" (lost.mark.grade == 0 and not lost.record)
+  // Even an earlier bank and the maximum solo credit cannot clear
+  // a fault. A clean frame after the mistake must not reset it.
+  for fault in 0u32..4u32:
+    let hit = @copy end
+    if fault == 0: hit.hit := true
+    if fault == 1: hit.gone := lead.gone + 0.1
+    if fault == 2: hit.spot.left := circuit.half+0.1
+    if fault == 3: hit.run.angle := 47.0
+    let bad = school.paired result end hit lead line
+    bad := school.paired self hit end lead line
+    bad := school.finish self 3.5 5.0 school.blank
+    use test.holds "fault stays with the attempt" (bad.mark.grade == 0 and not bad.record)
+  // A single step can catch the first slide and start the next.
+  let right = school.ready 2 $school.Tandem
+  let before = @copy car
+  before.gone := car.gone-0.4
+  before.run.farthest := before.gone
+  before.run.pending := 0.3
+  before.run.direction := 1.0
+  right.chase.pending := 16.0
+  end.run.pending := 0.05
+  right := school.paired self before end lead line
+  use test.eq "bank only the old bend" 16.0 right.chase.metres
+  use test.near "start new direction" 0.001 0.4 right.chase.pending
+  use test.eq "associate catch by direction" 2u32 right.caught
+  return ()
+
+io test_tandem (): test.Report => test.run check_tandem
+
+// The same delineator must read correctly on the return journey.
+// Use a bend so neither the normal nor the slope axis is a world axis.
+func check_marker (): Unit ! { test.Test } =>
+  let left = vec 0.8 0.0 (-0.6)
+  let ahead = vec 0.6 0.0 0.8
+  let foot = vec (-312.5) 31.7 287.3
+  for way in #[-1.0,1.0]:
+    let post = marker.post (shape.blank ()) foot left ahead way
+    let low = 1.0
+    let high = 0.0
+    let red = 0
+    let ivory = 0
+    for j in 0..post.count:
+      let i = j*8
+      let place = vec (real post.points i) (real post.points (i+1)) (real post.points (i+2)) - foot
+      let u = real post.points (i+4)
+      let v = real post.points (i+5)
+      let kind = (word post.points (i+7) >> 16) & 255
+      if kind == shape.stake:
+        use test.near "sleeve towards verge" 0.00005 (way * place.dot left) u
+        use test.near "height above soil" 0.00001 place.y v
+        low := min self place.y
+        high := max self place.y
+      else:
+        use test.eq "reflector" shape.catseye kind
+        let z = place.dot ahead
+        use test.holds "bezel stays on the face" (abs z > 0.026 and abs z < 0.0331)
+        let sign = if z < 0.0 then -1.0 else 1.0
+        use test.near "millimetres across lens" 0.05 (1000.0 * sign * place.dot left) u
+        use test.near "millimetres up lens" 0.006 (1000.0 * (place.y-0.751)) v
+        let warm = (word post.points (i+6) >> 8 & 255) < 128
+        use test.holds "red on the right" (warm == (way*sign > 0.0))
+        if warm: red := self + 1
+        else: ivory := self + 1
+    use test.holds "two equal inserts" (red == ivory and red > 8)
+    use test.holds "buried at the base" (low < -0.07)
+    use test.near "one metre post" 0.003 1.0 high
+  return ()
+
+io test_marker (): test.Report => test.run check_marker
 func check_broadcast (): Unit ! { test.Test } =>
   let road = circuit.survey ()
   let aim = vec 0.0 0.68 0.0
@@ -2519,9 +2654,18 @@ func check_broadcast (): Unit ! { test.Test } =>
       use test.holds "verge does not kick the lens up" ((old-eye).length < 0.12)
       old := eye
     let fixed = broadcast.perch road #[] along (-65.0) sign 1.71
-    let trunk = #[fixed.x, fixed.y-0.8, fixed.z, 368.2]
+    let trunk = #[fixed.eye.x, fixed.eye.y-0.8, fixed.eye.z, 368.2]
     let clear = broadcast.perch road trunk along (-65.0) sign 1.71
-    use test.holds "reject a mount inside a tree" ((clear - fixed).length > 2.0)
+    use test.holds "reject a mount inside a tree" ((clear.eye - fixed.eye).length > 2.0)
+    for stand in #[fixed, clear]:
+      let verge = circuit.find road stand.eye.x stand.eye.z
+      let approach = circuit.place road (verge.along - 13.0) 0.0 - stand.eye
+      let middle = circuit.place road verge.along 0.0 - stand.eye
+      let away = circuit.place road (verge.along + 13.0) 0.0 - stand.eye
+      use test.near "level stereo axis" 0.00001 0.0 stand.right.y
+      use test.near "unit stereo axis" 0.00001 1.0 stand.right.length
+      use test.holds "the car crosses in front of the microphones" (abs (middle.dot stand.right) < 0.16)
+      use test.holds "approach and departure on opposite sides" ((approach.dot stand.right) * (away.dot stand.right) < -120.0)
   return ()
 
 io test_broadcast (): test.Report => test.run check_broadcast

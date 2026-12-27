@@ -1,5 +1,6 @@
 // Stereo cockpit synthesis at 32 kHz. Keep oscillators, resonators and
 // envelopes between packets, even when the browser asks for uneven blocks.
+import * as math from "std/math"
 import { Vec3 } from "std/vector"
 import { at } from "./bits"
 import * as acoustics from "./acoustics"
@@ -18,7 +19,8 @@ pub func doppler (to: Vec3) -> (ear: Vec3) -> (source: Vec3): F32 =>
 
 // A slot follows the same entrant even as the running order changes.
 // Revs are already Doppler shifted. The envelope includes range, load
-// and the direction of the exhaust relative to the listener.
+// and the direction of the exhaust relative to the listener. Pan is
+// the signed projection of this source direction on the ear axis.
 pub type Source is data = $Source {
   revs: F32, pan: F32, level: F32, gas: F32, road: F32, engine: U32,
 }
@@ -96,7 +98,7 @@ pub func patch (w: Wheel) -> (car: fleet.Chassis) -> (pitch: F32) -> (pan: F32):
     scrub: force * slip * (1.0 - 0.68 * wet) * (1.0 - 0.88 * w.turf),
     grit: min 1.6 (stones * (1.0 - 0.75 * wet)),
     water: force * wet * min 1.4 (travel / 23.0),
-    blocks, rubber: pitch * rub, pan: clamp (-0.90) 0.90 pan,
+    blocks, rubber: pitch * rub, pan: clamp (-1.0) 1.0 pan,
   }
 
 // Each wheel arch has persistent resonances, even as the tyre locks
@@ -110,7 +112,7 @@ func arch (dice: U32): Arch => $Arch {
 
 @[inline] func settle (a: F32) -> (b: F32) -> (amount: F32): F32 => a + (b - a) * amount
 
-@[inline] func listen (s: own Arch) -> (p: Patch) -> (front: Bool): (Arch, F32, F32) =>
+@[inline] func listen (s: own Arch) -> (p: Patch) -> (front: Bool): (Arch, F32) =>
   // Each arch has its own sequence. Scramble the short-period low
   // bits with the high half before choosing individual stones.
   s.dice := self * 1664525 + 1013904223
@@ -122,7 +124,6 @@ func arch (dice: U32): Arch => $Arch {
   s.at.grit := settle self p.grit 0.003
   s.at.blocks := settle self p.blocks 0.004
   s.at.rubber := settle self p.rubber 0.002
-  s.at.pan := settle self p.pan 0.004
   // Excite the contact and sidewall bands from different parts of
   // the tyre's broadband noise. The tread note follows wheel speed.
   s.noise := self + 0.34 * (hiss - self)
@@ -137,17 +138,90 @@ func arch (dice: U32): Arch => $Arch {
   let roll = s.at.roll * (0.037 * s.tread.v + 0.019 * s.noise)
   let drag = s.at.scrub * (0.103 * s.scuff.v + 0.023 * s.noise + 0.014 * high)
   let spray = s.at.water * (s.noise * 0.122 + high * 0.080)
-  let pressure = bump + roll + drag + spray
-  return (s, pressure * (1.0 - s.at.pan), pressure * (1.0 + s.at.pan))
+  return (s, bump + roll + drag + spray)
+
+const voices: U32 = 10
+const taps: U32 = 32
+type Side is data = $Side { pan: F32, lag: F32, gain: F32 }
+
+// Approximate the pressure at two ears on a rigid sphere of radius
+// 87.5 mm. Project the incoming direction onto the ear axis. Use
+// cos(15 degrees) of the diameter for their effective separation.
+// Start with the difference in paths around the head (Woodworth).
+// The small odd correction accounts for delay in the filters below.
+func direction (side: F32) -> (gain: F32): Side =>
+  let x = clamp (-1.0) 1.0 side
+  let u = 0.96592583 * x
+  let angle = math.atan2_f32 u (sqrt (max 0.0 (1.0-u*u)))
+  let q = x*x
+  let correction = x*(0.242210 + q*(0.490027 - 0.515010*q))
+  let lag = (angle + u) * (0.0875 * rate / acoustics.speed) + correction
+  return $Side { pan: x, lag, gain }
+
+type Ear is data = $Ear { band: F32, low: F32, shelf: F32 }
+const flat: Ear = $Ear { band: 0.0, low: 0.0, shelf: 0.0 }
+type Ears is data = $Ears { pan: F32, span: F32, left: Ear, right: Ear }
+const equal: Ears = $Ears { pan: 0.0, span: 0.0, left: flat, right: flat }
+
+// Fit the two ears' level and relative phase to the solution for a
+// plane wave. Fixed poles keep the filters stable when a car passes.
+// The first two bands share a state-variable filter at 762 Hz with
+// 1/Q = 1.318. The high shelf turns over at 4.53 kHz. Both ears hear
+// the bass. The sharper parts of the tread hiss favour the near ear.
+@[inline] func weights (x: F32): (F32, F32, F32) =>
+  let high = x*(0.42548046 + x*(-0.10224642 + x*(0.05443221 - x*0.12438662)))
+  let peak = x*(0.57958857 + x*(-0.30385450 + x*(-0.21440112 + x*0.66523197)))
+  let shelf = x*(0.51103543 + x*(-0.07624531 + x*(-0.29059935 + x*0.18047974)))
+  return (high, peak, shelf)
+
+// The recorded engine and gravel loops run at the device rate. Send
+// the same targets to their Web Audio filters once per picture.
+pub func recording (out: own #[F32]) -> (pan: F32): #[F32] =>
+  let target = direction pan 1.0
+  let (lh, lp, ls) = weights (0.0 - target.pan)
+  let (rh, rp, rs) = weights target.pan
+  return out.extend #[target.lag / rate, lh, lp, ls, rh, rp, rs]
+
+@[inline] func shadow (ear: own Ear) -> (wave: F32) -> (x: F32): (Ear,F32) =>
+  let h = 0.90550483 * (wave - ear.low - 1.3929822*ear.band)
+  let b = ear.band + 0.07491577*h
+  ear.band := self + 0.14983154*h
+  ear.low := self + 0.14983154*b
+  let treble = 0.67710593 * (wave-ear.shelf)
+  ear.shelf := self + 0.9537476*treble
+  let (high, peak, shelf) = weights x
+  return (ear,wave + high*h + peak*b + shelf*treble)
+
+// The two taps move symmetrically about a fixed latency of 12
+// samples. The 19-sample maximum separation fits inside 32 slots.
+// Interpolate so a moving source does not jump from sample to sample.
+@[inline] func at_ear (line: #[F32]) -> (slot: U32) -> (next: U32) -> (delay: F32): F32 =>
+  let n = F32.to_u32 delay
+  let t = delay - U32.to_f32 n
+  let j = next + taps - n
+  let a = at line (slot + ((j+1) & (taps-1)))
+  let b = at line (slot + (j & (taps-1)))
+  let c = at line (slot + ((j-1) & (taps-1)))
+  let d = at line (slot + ((j-2) & (taps-1)))
+  return lerp b c t + t*(1.0-t)*((2.0-t)*(2.0*b-a-c) + (1.0+t)*(2.0*c-b-d))*(1.0/6.0)
+
+@[inline] func hear (s: own Ears) -> (line: #[F32]) -> (slot: U32) -> (next: U32) -> (target: Side): (Ears, F32, F32) =>
+  s.pan := settle self target.pan 0.0038
+  s.span := settle self target.lag 0.0038
+  let a = at_ear line slot next (12.0 + s.span*0.5)
+  let b = at_ear line slot next (12.0 - s.span*0.5)
+  (s.left, let left) := shadow self a (0.0 - s.pan)
+  (s.right, let right) := shadow self b s.pan
+  return (s, left * target.gain, right * target.gain)
 
 type Voice is data = $Voice {
-  phase: F32, revs: F32, pan: F32, level: F32, gas: F32,
+  phase: F32, revs: F32, level: F32, gas: F32,
   pipe: Mode, intake: Mode, air: F32, dc: F32,
   road: F32, hiss: F32, pulse: F32, dice: U32,
 }
 
 func voice (phase: F32): Voice => $Voice {
-  phase, revs: 950.0, pan: 0.0, level: 0.0, gas: 0.0,
+  phase, revs: 950.0, level: 0.0, gas: 0.0,
   pipe: quiet, intake: quiet, air: 0.0, dc: 0.0,
   road: 0.0, hiss: 0.0, pulse: 1.0, dice: F32.to_bits phase,
 }
@@ -225,8 +299,9 @@ func levels (box: Transmission) -> (inside: Bool): Levels =>
   return (s,sound)
 
 pub type Sound is data = $Sound {
+  history: #[F32], next: U32,
   one: Voice, two: Voice, three: Voice, four: Voice, five: Voice,
-  cam: F32, box: Box, pan: F32,
+  cam: F32, box: Box, ears: #[Ears],
   a: Arch, b: Arch, c: Arch, d: Arch,
   revs: F32, gas: F32, road: F32,
   shift: F32, impact: F32, wind: F32, wiper: F32,
@@ -235,8 +310,9 @@ pub type Sound is data = $Sound {
 }
 
 pub func tune (_: Unit): Sound => $Sound {
+  history: Array.create (voices*taps) 0.0, next: 0,
   one: voice 0.34, two: voice 0.91, three: voice 0.48, four: voice 0.07, five: voice 0.62,
-  cam: 0.0, box: silent, pan: 0.0,
+  cam: 0.0, box: silent, ears: Array.create voices equal,
   a: arch 4625, b: arch 183249, c: arch 225811, d: arch 56551,
   revs: 1100.0, gas: 0.0, road: 0.0,
   shift: 0.0, impact: 0.0, wind: 0.0, wiper: 0.0,
@@ -266,11 +342,10 @@ pub func tune (_: Unit): Sound => $Sound {
 // Each car has its own crank, tuned pipe and propagation filter. Keep
 // its phase through a lift or a change of position in the pack. Smooth
 // distance and direction on the audio clock as a car crosses the lens.
-@[inline] func pass (s: own Voice) -> (p: Source): (Voice, F32, F32) =>
+@[inline] func pass (s: own Voice) -> (p: Source): (Voice, F32) =>
   if p.revs == 0.0 and s.level < 0.00001:
-    return (s, 0.0, 0.0)
+    return (s, 0.0)
   s.revs := settle self p.revs 0.003
-  s.pan := settle self p.pan 0.0038
   s.gas := settle self p.gas 0.002
   s.level := settle self p.level 0.002
   s.road := settle self p.road 0.002
@@ -297,8 +372,7 @@ pub func tune (_: Unit): Sound => $Sound {
   s.hiss := settle self noise 0.21
   let wave = soft s.air + s.road * (s.hiss * 0.57 + noise * 0.09)
   s.dc := settle self wave 0.003
-  let sample = (wave - s.dc) * s.level
-  return (s, sample*(1.0-s.pan), sample*(1.0+s.pan))
+  return (s, (wave - s.dc) * s.level)
 
 pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #[F32]) =>
   let s = self
@@ -333,6 +407,18 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
   let three = @copy s.three
   let four = @copy s.four
   let five = @copy s.five
+  // Convert the target direction to a delay once per packet. Both
+  // are smoothed at audio rate through successive camera positions.
+  let sides = #[
+    direction now.pan now.distance_gain,
+    direction now.one.pan 1.0, direction now.two.pan 1.0, direction now.three.pan 1.0,
+    direction now.four.pan 1.0, direction now.five.pan 1.0,
+    direction now.a.pan now.distance_gain, direction now.b.pan now.distance_gain,
+    direction now.c.pan now.distance_gain, direction now.d.pan now.distance_gain,
+  ]
+  let ears = @copy s.ears
+  let line = @copy s.history
+  let next = s.next
   for i in 0..count:
     let t = U32.to_f32 (i + 1) / U32.to_f32 count
     let rpm = lerp s.revs now.revs t
@@ -354,12 +440,10 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
     s.wind := self + (a - self) * (0.028 + 0.13 * rush)
     let road = lerp s.road roar t
     let wash = s.wind * (rush * rush * 0.46 + road * 0.29) + b * road * 0.021
-    (lf, let lf_l, let lf_r) := listen self now.a true
-    (rf, let rf_l, let rf_r) := listen self now.b true
-    (lr, let lr_l, let lr_r) := listen self now.c false
-    (rr, let rr_l, let rr_r) := listen self now.d false
-    let left_arch = lf_l + rf_l + lr_l + rr_l
-    let right_arch = lf_r + rf_r + lr_r + rr_r
+    (lf, let front_l) := listen self now.a true
+    (rf, let front_r) := listen self now.b true
+    (lr, let back_l) := listen self now.c false
+    (rr, let back_r) := listen self now.d false
     s.impact := self * 0.99957
     s.shell := ring self (s.impact * a + road * b * 0.16) 76.0 0.003
     let knock = s.shell.x * 0.8 + b * s.impact * s.impact * 0.28
@@ -370,19 +454,35 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
     s.roof_r := ring self (if b > threshold then a else 0.0) 1470.0 0.074
     let blade = s.wind * abs wipe * 0.24
     let motor = if now.cabin then 0.41 else 0.55
-    s.pan := settle self now.pan 0.004
-    let mine = (engine * motor + whine + wash + knock) * now.distance_gain
-    (one, let l1, let r1) := pass self now.one
-    (two, let l2, let r2) := pass self now.two
-    (three, let l3, let r3) := pass self now.three
-    (four, let l4, let r4) := pass self now.four
-    (five, let l5, let r5) := pass self now.five
-    let convoy_l = l1 + l2 + l3 + l4 + l5
-    let convoy_r = r1 + r2 + r3 + r4 + r5
-    let left = mine * (1.0 - s.pan) + left_arch * now.distance_gain + convoy_l + blade * (1.0 - wipe * wiper_side * 0.4) + a * rain + s.roof_l.x * 0.14
-    let right = mine * (1.0 + s.pan) + right_arch * now.distance_gain + convoy_r + blade * (1.0 + wipe * wiper_side * 0.4) + b * rain + s.roof_r.x * 0.14
+    let mine = engine * motor + whine + wash + knock
+    (one, let p1) := pass self now.one
+    (two, let p2) := pass self now.two
+    (three, let p3) := pass self now.three
+    (four, let p4) := pass self now.four
+    (five, let p5) := pass self now.five
+    // One crankcase, five opponents and four wheel wells. Each
+    // has its own filters and 32-sample history on the same clock.
+    // Even the near tap trails the writer by more than two samples.
+    let samples = #[mine, p1, p2, p3, p4, p5, front_l, front_r, back_l, back_r]
+    let left_mix = 0.0
+    let right_mix = 0.0
+    for j in 0..ears.length:
+      if j < sides.length and j < samples.length:
+        let slot = j*taps
+        let (pair, l, r) = hear (@copy ears[j]) line slot next sides[j]
+        ears[j] := pair
+        left_mix := self + l
+        right_mix := self + r
+        let index = slot + next
+        if index < line.length: line[index] := samples[j]
+    next := (self + 1) & (taps-1)
+    let left = left_mix + blade * (1.0 - wipe * wiper_side * 0.4) + a * rain + s.roof_l.x * 0.14
+    let right = right_mix + blade * (1.0 + wipe * wiper_side * 0.4) + b * rain + s.roof_r.x * 0.14
     out := self.push (soft left)
     out := self.push (soft right)
+  s.ears := ears
+  s.history := line
+  s.next := next
   s.box := box
   s.a := lf
   s.b := rf

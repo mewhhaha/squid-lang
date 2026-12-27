@@ -66,7 +66,7 @@ struct StorageBudgets {temporaryBytes:u32=1048576,growerBytes:u32=1048576,persis
 fn valid(self_:StorageBudgets)->bool {for value in [self_.temporaryBytes,self_.growerBytes,self_.persistentBytes,self_.transportBytes] {if value==0 || value%16!=0 {return false;}}return self_.ownerCapacity!=0;}
 struct Request {
     kind:RequestKind,id:u32,snapshot:opt::Option<u32> =opt::none<u32>(),filename:Text=opt::none<const u8[:]>(),position:opt::Option<u32> =opt::none<u32>(),version:opt::Option<u32> =opt::none<u32>(),epoch:Text=opt::none<const u8[:]>(),revision:opt::Option<u64> =opt::none<u64>(),entry:Text=opt::none<const u8[:]>(),prelude:Text=opt::none<const u8[:]>(),stdRoot:Text=opt::none<const u8[:]>(),imports:const project::Alias[:]=default<const project::Alias[:]>(),dependencies:Text=opt::none<const u8[:]>(),
-    profileBackend:bool=false,profileTrace:bool=false,
+    profileBackend:bool=false,profileTrace:bool=false,lintCache:Text=opt::none<const u8[:]>(),
     // Accepted and validated; the direct backend lays out its own regions.
     storage:opt::Option<StorageBudgets> =opt::none<StorageBudgets>(),sources:const SourceRange[:]=default<const SourceRange[:]>(),nativeAssets:opt::Option<squid_backend_native_assets::Options> =opt::none<squid_backend_native_assets::Options>(),assetSources:const SourceRange[:]=default<const SourceRange[:]>(),
 }
@@ -93,6 +93,7 @@ fn composeSources(sources:const Source[:],assets:const squid_backend_native_asse
     return sources;
 }
 fn validateOpen(request:Request)->Options,Error {
+    if request.lintCache.present && request.lintCache.value!="reuse" && request.lintCache.value!="refresh" {return Options{..},Error.invalid_open;}
     if !request.version.present || request.version.value!=protocol_version {return Options{..},Error.version_mismatch;}if request.storage.present && !request.storage.value.valid() {return Options{..},Error.invalid_open;}if !request.entry.present || !validPath(request.entry.value) || request.epoch.present || request.revision.present {return Options{..},Error.invalid_open;}
     for path in [request.prelude,request.stdRoot,request.dependencies] {if path.present && !validPath(path.value) {return Options{..},Error.invalid_open;}}
     for alias,index in request.imports {if alias.prefix.len==0 || alias.prefix[alias.prefix.len-1]!='/' || !validPath(alias.root) {return Options{..},Error.invalid_open;}for byte in alias.prefix {if byte==0 {return Options{..},Error.invalid_open;}}for old in request.imports[..index] {if old.prefix==alias.prefix {return Options{..},Error.invalid_open;}}}return Options{prelude_path:request.prelude,std_root:request.stdRoot,aliases:request.imports,..},Error.none;
@@ -102,6 +103,7 @@ fn validateOpen(request:Request)->Options,Error {
 // modules whose sources are unchanged and checks the rest. `revisions` counts
 // the successful builds so far; each one is a revision.
 struct OpenProject {
+    lint_cache:bool=false,lint_refresh:bool=false,lint_prefix:Digest=[0;32],
     profile_trace:bool=false,profile_backend:bool=false,entry:const u8[:]=default<const u8[:]>(),
     options_owner:squid_reuse_revision_inputs::Snapshot=squid_reuse_revision_inputs::Snapshot{..},
     seed:opt::Option<OwnedFrozen> =opt::none<OwnedFrozen>(),seed_settings:Digest=[0;32],
@@ -112,7 +114,8 @@ struct OpenProject {
 }
 fn deinit(self_:OpenProject&) {self_.editor_cache.deinit();self_.image.deinit();self_.core.deinit();self_.checked.deinit();if self_.seed.present {self_.seed.value.deinit();}if self_.assets.present {self_.assets.value.deinit();}self_.options_owner.deinit();self_.owner.deinit();self_=OpenProject{..};}
 fn initOpen(request:Request,compiler:Digest,policy:Policy)->OpenProject,Error {
-    let raw,error=validateOpen(request);if error!=Error.none {return OpenProject{..},error;}var result=OpenProject{profile_trace:request.profileTrace,profile_backend:request.profileBackend,policy:policy,..};
+    let raw,error=validateOpen(request);if error!=Error.none {return OpenProject{..},error;}var result=OpenProject{lint_cache:request.lintCache.present,
+        lint_refresh:request.lintCache.present && request.lintCache.value=="refresh",profile_trace:request.profileTrace,profile_backend:request.profileBackend,policy:policy,..};
     if request.nativeAssets.present {let assets,error=squid_backend_native_assets::init(request.nativeAssets.value);if error!=Error.none {result.deinit();return OpenProject{..},error;}result.assets=opt::some(assets);}
     let owner,error=squid_reuse_dependency_payload::init();if error!=Error.none {result.deinit();return OpenProject{..},error;}result.owner=owner;let entry,error=result.owner.copy(request.entry.value);if error!=Error.none {result.deinit();return OpenProject{..},error;}result.entry=entry;
     let options,error=squid_reuse_revision_inputs::init(raw);if error!=Error.none {result.deinit();return OpenProject{..},error;}result.options_owner=options;

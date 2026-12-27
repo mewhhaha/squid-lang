@@ -312,7 +312,14 @@ fn dispatch(server: Session, body: Text, shutdown: bool&) -> bool {
         server.docs[idx] = d;
     } else if method == "textDocument/diagnostic" {
         if string_field(params,"identifier") == "squid-performance" {
-            let findings = pull_performance(server,uri,get(server,d.text));
+            let address = string_field(params,"squidEntryUri");
+            let entry = file_path(address);
+            if json::member(params,"squidEntryUri") &&
+               (!starts_with(address,"file:///") || !ends_with(entry,".sq") || !file_exists(entry)) {
+                reject(id,-32602,"Expected a local .sq file URI for squidEntryUri");
+                return true;
+            }
+            let findings = pull_performance(server,uri,get(server,d.text),entry);
             if findings.len == 0 { reject(id,-32603,"Could not run compiler performance checks"); }
             else { report(id,findings); }
         } else if d.due == 0 { report(id,get(server,d.items)); }
