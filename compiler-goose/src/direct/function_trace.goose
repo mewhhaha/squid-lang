@@ -1151,6 +1151,7 @@ fn ensureTraceEvacuate(g: Generator&, root: Ty) -> u32, Error {
     if error != Error.none { return 0, error; }
     let made, start, error = startTraceFn(g, emit::key64(root, 211), [VT_i32, VT_i32, VT_i32], [VT_i32]);
     if error != Error.none || made.exists { return made.id, error; }
+    g.module.functions[made.id - g.module.imports.len].traces = true;
     var f = start;
     let context: u32 = 0;
     let carries = local32(g, f);

@@ -34,6 +34,10 @@ let most_places: i64 = 4;
 // Stands for the place of a first result that is in no local any more.
 let no_place: i64 = 4;
 
+let no_global: u32 = 0xffffffff;
+// Numbers of arrays are below this.
+let array_limit: u32 = 786432;
+
 struct Step {
     opcode: u8 = 0,
     pops: i32 = 0,
@@ -144,6 +148,13 @@ root struct Pass {
     called: i64[>..<] = [],
     copies: Copy[>..<] = [],
     copied: i64 = 0,
+    // From `given`: which results of each function are the same as a parameter, and the number of that parameter plus one
+    // for each result, from `first_source` on.
+    given: u64[>..<] = [],
+    // The global with the number of the next array, and `no_global` in a program without arrays.
+    next_array: u32 = no_global,
+    first_source: i64[>..<] = [],
+    sources: u32[>..<] = [],
     may_copy: i64 = 0,
     out: u8[>..<] = []
 }
@@ -170,6 +181,27 @@ fn arity(opcode: u8) -> i32, i32, bool {
         (opcode >= wasm::OP_f32_abs && opcode <= wasm::OP_f32_sqrt) || (opcode >= wasm::OP_f64_abs && opcode <= wasm::OP_f64_sqrt) ||
         (opcode >= wasm::OP_i32_wrap_i64 && opcode <= 0xc4) { return 1, 1, true; }
     if opcode >= wasm::OP_i32_add && opcode <= 0xa6 { return 2, 1, true; }
+    return 0, 0, false;
+}
+
+// The same for the instructions on vectors that are in use.
+fn vectorArity(sub: u32) -> i32, i32, bool {
+    // Loads, a constant, and a store.
+    if sub <= 10 || sub == 92 || sub == 93 { return 1, 1, true; }
+    if sub == 11 { return 2, 0, true; }
+    if sub == 12 { return 0, 1, true; }
+    if sub == 13 || sub == 14 { return 2, 1, true; }
+    if sub <= 20 { return 1, 1, true; }
+    // Reading a lane, and writing one.
+    if sub <= 34 { return if sub == 23 || sub == 26 || (sub >= 28 && (sub & 1) == 0) { 2 } else { 1 }, 1, true; }
+    if sub <= 76 { return 2, 1, true; }
+    // Bits.
+    if sub == 77 || sub == 83 { return 1, 1, true; }
+    if sub <= 81 { return 2, 1, true; }
+    if sub == 82 { return 3, 1, true; }
+    if sub == 99 || sub == 100 || sub == 131 || sub == 132 || sub == 163 || sub == 164 || sub == 195 || sub == 196 { return 1, 1, true; }
+    // Sums, differences and products of whole numbers.
+    if sub == 110 || sub == 113 || sub == 142 || sub == 145 || sub == 149 || sub == 174 || sub == 177 || sub == 181 || sub == 206 || sub == 209 || sub == 213 { return 2, 1, true; }
     return 0, 0, false;
 }
 
@@ -297,7 +329,15 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
             step.pops = if sub <= 7 { 1 } else { 3 };
             step.pushes = if sub <= 7 { 1 } else { 0 };
             step.acts = sub > 7;
-        } else if opcode == wasm::OP_prefix_fd || opcode == wasm::OP_return_call || opcode == wasm::OP_return_call_indirect ||
+        } else if opcode == wasm::OP_prefix_fd {
+            let sub, _ = wasm::codeU32(p.code[..], at);
+            at = start + 1;
+            let pops, pushes, is_known = vectorArity(sub);
+            if !is_known || !wasm::skipCodeOperand(p.code[..], at, opcode) { return false; }
+            step.pops = pops;
+            step.pushes = pushes;
+            step.acts = pushes == 0;
+        } else if opcode == wasm::OP_return_call || opcode == wasm::OP_return_call_indirect ||
             !wasm::skipCodeOperand(p.code[..], at, opcode) { return false; }
         step.end = at;
         if dead {
@@ -342,7 +382,7 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
         } else if opcode == wasm::OP_loop {
             // It may never end.
             step.acts = true;
-        } else if opcode != wasm::OP_block && opcode != wasm::OP_prefix_fc {
+        } else if opcode != wasm::OP_block && opcode != wasm::OP_prefix_fc && opcode != wasm::OP_prefix_fd {
             let pops, pushes, is_known = arity(opcode);
             if !is_known { return false; }
             step.pops = pops;
@@ -675,6 +715,7 @@ recursive fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64, 
         while (needed >> (first as u32)) != 0 { first += 1; if first == 64 { break; } }
         needed = allOf(if first <= 3 { first } else if first <= 5 { 5 } else if first <= 8 { 8 } else { count });
         if first > count || needed > all { needed = all; }
+        if (wanted & p.given[index]) == 0 { needed &= ~p.given[index]; }
     }
     if needed == all && asked.count == 0 { return called, all; }
     var next = p.known[index].first_copy;
@@ -684,9 +725,12 @@ recursive fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64, 
         next = copy.next;
     }
     // Little is left of a copy for some constructors.
-    let expected = if asked.count == 0 { size } else { size / 8 };
+    // One without what callers have anyway takes the place of the function.
+    let expected = if isWithoutGiven(p, index, needed, asked, all) { 0 } else if asked.count == 0 { size } else { size / 8 };
     if size == 0 || p.copied + expected > p.may_copy || isRuntime(module, called) {
         if asked.count != 0 { return copyFor(module, p, called, wanted, Asked {}); }
+        let rest = all & ~p.given[index];
+        if needed != rest && p.given[index] != 0 && (wanted & p.given[index]) == 0 { return copyFor(module, p, called, rest, asked); }
         return called, all;
     }
     p.copied += expected;
@@ -707,6 +751,11 @@ recursive fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64, 
     p.copies.push(Copy { function: index, needed: needed, asked: asked, index: made, next: p.known[index].first_copy });
     p.known[index].first_copy = p.copies.len as! u32;
     return made, needed;
+}
+
+// Whether this copy returns all results but those that are the same as a parameter.
+fn isWithoutGiven(p: const Pass&, index: i64, needed: u64, asked: Asked, all: u64) -> bool {
+    return asked.count == 0 && p.given[index] != 0 && needed == all & ~p.given[index];
 }
 
 fn isSame(left: Asked, right: Asked) -> bool {
@@ -952,15 +1001,22 @@ fn isOnlyReadIfAsked(p: Pass&, start: i64, held: Places, field: u32) -> bool {
     return true;
 }
 
+// Where the results leave the function whose first one is made at `start`, or 0 if something else can happen until then.
+fn leavesAt(p: const Pass&, start: i64) -> i64 {
+    var end = start + 1;
+    while end < p.steps.len && !p.steps[end].leaves { end += 1; }
+    if end == p.steps.len || p.steps[end].depth != p.steps[start].depth || p.acting[end] != p.acting[start] { return 0; }
+    for step in p.steps[start..end] { if step.jumps { return 0; } }
+    return end;
+}
+
 // Whether the constant at this step becomes the first result while nothing else happens. `last` is the end of what only
 // comes after it.
 fn answersAt(p: const Pass&, start: i64) -> bool, i64 {
     if p.steps[start].opcode != wasm::OP_i32_const { return false, 0; }
     if p.leads[start] {
-        var end = start + 1;
-        while end < p.steps.len && !p.steps[end].leaves { end += 1; }
-        if end == p.steps.len || p.steps[end].depth != p.steps[start].depth || p.acting[end] != p.acting[start] { return false, 0; }
-        for step in p.steps[start..end] { if step.jumps { return false, 0; } }
+        let end = leavesAt(p, start);
+        if end == 0 { return false, 0; }
         // The end of the function stays.
         return true, if p.steps[end].opcode == wasm::OP_end { end } else { end + 1 };
     }
@@ -972,7 +1028,7 @@ fn answersAt(p: const Pass&, start: i64) -> bool, i64 {
         if at >= p.steps.len { return false, 0; }
         let step = p.steps[at];
         if step.opcode == wasm::OP_local_get {
-            if p.leads[at] { return step.operand == place && last != 0, last; }
+            if p.leads[at] { return step.operand == place && last != 0 && leavesAt(p, at) != 0, last; }
             if step.operand == place && at + 1 < p.steps.len && p.steps[at + 1].opcode == wasm::OP_local_set {
                 place = p.steps[at + 1].operand;
                 at += 2;
@@ -1177,6 +1233,12 @@ fn writeShort(module: const wasm::Module&, p: Pass&, results: wasm::Range, neede
         if kind == wasm::VT_i32 || kind == wasm::VT_i64 {
             wasm::byte(p.out, if kind == wasm::VT_i32 { wasm::OP_i32_const } else { wasm::OP_i64_const });
             wasm::byte(p.out, 0);
+            continue;
+        }
+        if kind == wasm::VT_v128 {
+            wasm::byte(p.out, wasm::OP_prefix_fd);
+            wasm::uleb(p.out, 12);
+            for _ in 0..16 { wasm::byte(p.out, 0); }
             continue;
         }
         wasm::byte(p.out, if kind == wasm::VT_f32 { wasm::OP_f32_const } else { wasm::OP_f64_const });
@@ -1415,13 +1477,36 @@ fn callWhole(module: const wasm::Module&, p: Pass&, index: i64, needed: u64) {
     wasm::byte(p.out, wasm::OP_end);
 }
 
-// Changes all bodies of a finished module.
-fn run(module: wasm::Module&) {
+// The body of a function whose copy leaves out what is the same as a parameter.
+fn giveBack(module: const wasm::Module&, p: Pass&, copy: Copy) {
+    let signature = module.signatures[module.functions[copy.function].signature];
+    let results = signature.results.len;
+    p.out.clear();
+    wasm::uleb(p.out, results as! u64);
+    for kind in wasm::types(module, signature.results) {
+        wasm::byte(p.out, 1);
+        wasm::byte(p.out, kind);
+    }
+    for i in 0..signature.params.len { wasm::localOp(p.out, wasm::OP_local_get, i as! u32); }
+    wasm::byte(p.out, wasm::OP_call);
+    wasm::uleb(p.out, copy.index);
+    var part = results;
+    while part > 0 {
+        part -= 1;
+        if (copy.needed >> (part as u32) & 1) != 0 { wasm::localOp(p.out, wasm::OP_local_set, (signature.params.len + part) as! u32); }
+    }
+    for i in 0..results {
+        let is_needed = (copy.needed >> (i as u32) & 1) != 0;
+        wasm::localOp(p.out, wasm::OP_local_get, if is_needed { (signature.params.len + i) as! u32 } else { p.sources[p.first_source[copy.function] + i] - 1 });
+    }
+    wasm::byte(p.out, wasm::OP_end);
+}
+
+// Changes all bodies of a finished module, whose small functions are in their callers.
+fn run(module: wasm::Module&, p: Pass&) {
     let count = module.functions.len;
     var bodies: wasm::Range[>..<] = [];
-    wasm::inlineAll(module, bodies);
-    for body, index in bodies { module.functions[index].body = body; }
-    var p = Pass {};
+    for function in module.functions { bodies.push(function.body); }
     findPure(module, p);
     findAnswers(module, p);
     for function in module.functions { p.may_copy += function.body.len; }
@@ -1437,8 +1522,23 @@ fn run(module: wasm::Module&) {
         let copy = p.copies[next];
         next += 1;
         p.asked = copy.asked;
-        if !narrow(module, p, copy.function, copy.needed) { callWhole(module, p, copy.function, copy.needed); }
+        let is_narrow = narrow(module, p, copy.function, copy.needed);
+        if !is_narrow { callWhole(module, p, copy.function, copy.needed); }
         wasm::setBody(module, copy.index, p.out[..]);
+        let results = module.signatures[module.functions[copy.function].signature].results.len;
+        if is_narrow && isWithoutGiven(p, copy.function, copy.needed, copy.asked, allOf(results)) {
+            giveBack(module, p, copy);
+            bodies[copy.function] = wasm::own(module, p.out[..]);
+            // The work is in the copy now, so that it has the name of the function.
+            let whole = module.imports.len + copy.function;
+            if whole < module.names.len && module.names[whole].present {
+                var name: u8[>..<] = [];
+                name.append("whole.");
+                name.append(wasm::text(module, module.names[whole].text));
+                module.names[copy.index as i64].text = module.names[whole].text;
+                wasm::setName(module, whole as! u32, name[..]);
+            }
+        }
     }
     for body, index in bodies { module.functions[index].body = body; }
 }

@@ -3843,17 +3843,15 @@ let frame_compaction_owners: u32 = 8;
 // Most calls open nothing, so that this is tested first.
 fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped: u32, kept: const u32[:], moves: ArrayMoves&) {
     let rt = g.runtime_();
-    let has_owners = kept.len != 0 || moves.len != 0;
-    if has_owners {
-        gget(g, rt.owner_top);
-        lget(g, owner_mark);
-        op(g, OP_i32_ne);
-        gget(g, rt.stack_pointer);
-        lget(g, stack_mark);
-        op(g, OP_i32_ne);
-        op(g, OP_i32_or);
-        let _ = open(g, f, OP_if_);
-    }
+    // Most calls open nothing that is still there.
+    gget(g, rt.owner_top);
+    lget(g, owner_mark);
+    op(g, OP_i32_xor);
+    gget(g, rt.stack_pointer);
+    lget(g, stack_mark);
+    op(g, OP_i32_xor);
+    op(g, OP_i32_or);
+    let _ = open(g, f, OP_if_);
     lget(g, escaped);
     lget(g, owner_mark);
     op(g, OP_i32_ge_u);
@@ -3929,7 +3927,7 @@ fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped
     releaseTo(g, owner_mark, stack_mark);
     if moves.len != 0 { close(g, f); }
     close(g, f);
-    if has_owners { close(g, f); }
+    close(g, f);
 }
 
 // Resolve only actual projections, never the unused siblings of a record.
@@ -5171,7 +5169,7 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
                 if berr != Error.none { return berr; }
                 if bytes != 0 {
                     gget(g, rt.fork_depth);
-                    let opened = open(g, f, OP_if_);
+                    let _ = open(g, f, OP_if_);
                     lget(g, 0);
                     i32Const(g, bytes);
                     callf(g, rt.undo_record);

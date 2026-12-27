@@ -21,6 +21,7 @@ import check.diagnostic_code;
 import check.wire_schema;
 import direct.writer;
 import direct.unused;
+import direct.given;
 import direct.known_cases;
 import direct.relocations;
 import direct.types;
@@ -446,7 +447,11 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     // A later build changes constants of a recorded module in place, so that its bodies stay as they are.
     if !g.module.memory64 && !squid_direct_relocations::isRecording() {
         let r_unused = squid_phase_profile::region("direct.unused", entry, 0, 0);
-        squid_direct_unused::run(g.module);
+        wasm::inlineAll(g.module);
+        var reader = squid_direct_unused::Pass {};
+        if g.s.has_rt { reader.next_array = g.s.rt.owner_top; }
+        squid_direct_given::run(g.module, reader);
+        squid_direct_unused::run(g.module, reader);
         squid_direct_known_cases::run(g.module);
         r_unused.exitWithItems(g.module.functions.len, g.module.text.len);
     }

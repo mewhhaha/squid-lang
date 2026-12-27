@@ -301,7 +301,7 @@ struct Export { name: Range, kind: ExportKind = 0, index: u32 = 0 }
 // A `separate` function is never put into its callers (`@[noinline]`, `@[cold]`).
 // One that `is_constant` returns a constant, and only makes it at the first call. One that `prepares` makes such constants
 // before the program runs, in memory that stays. All its calls matter.
-struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_constant: bool = false, prepares: bool = false }
+struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_constant: bool = false, prepares: bool = false, traces: bool = false }
 struct Custom { name: Range, payload: Range }
 struct DataSegment { mem_offset: u32 = 0, start: u32 = 0, len: u32 = 0 }
 // A function's name for the standard `name` section.
@@ -999,8 +999,8 @@ recursive fn copySmall(module: const Module&, s: Inliner&, index: i64, reads: co
     }
     if small.leaves {
         byte(s.code, OP_block);
-        // A value type is one byte. The index of a signature is a number.
-        if small.block_type == 0x40 || module.signatures[module.functions[index].signature].results.len == 1 { byte(s.code, small.block_type as! u8); }
+        // No result or a value type is one byte. The index of a signature is a number, which may also be 0x40.
+        if module.signatures[module.functions[index].signature].results.len <= 1 { byte(s.code, small.block_type as! u8); }
         else { sleb(s.code, small.block_type); }
     }
     var inner = Reads {};
@@ -1142,7 +1142,8 @@ fn exportedFunctions(module: const Module&, exported: bool[>..<]&) {
 }
 
 // The bodies of all functions with small functions put in. Those of the module stay as they are.
-fn inlineAll(module: Module&, bodies: Range[>..<]&) {
+fn inlineAll(module: Module&) {
+    var bodies: Range[>..<] = [];
     var inliner = Inliner {};
     inliner.small.resize(module.functions.len, SmallFunction {});
     var exported: bool[>..<] = [];
@@ -1158,6 +1159,7 @@ fn inlineAll(module: Module&, bodies: Range[>..<]&) {
         let _, _ = codeU32(body[..], first);
         bodies.push(own(module, body[first..]));
     }
+    for body, index in bodies { module.functions[index].body = body; }
 }
 
 // Appends the whole module to `out`.
