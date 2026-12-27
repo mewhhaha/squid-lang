@@ -411,7 +411,12 @@ with a shared normal at each pole. Both views sample the same leather,
 perforations, stitching and cuff embroidery in [textile.glsl](shaders/textile.glsl).
 They use [steering.glsl](shaders/steering.glsl)
 to solve the 317 mm upper arm and 307 mm forearm from the hand positions.
-The sleeve wraps around their shared elbow. Each grip follows the oval cross-section of the
+The two halves of a sleeve share a ring at the elbow. Each lengthwise
+strip of fabric follows a pair of quadratic curves that meet with the
+same tangent there. The inner cloth compresses as the elbow closes,
+while the stripe rolls onto the outside of the arm. The fabric weave
+and double stitching continue over the seam.
+Each grip follows the oval cross-section of the
 rim, including the thicker pads behind the spokes. The cuff, woven strap
 and embroidered tab curve around the same wrist. Three joints in each
 finger open before the wrist clears the rim. The shifting hand closes on

@@ -250,22 +250,54 @@ void steer_arm(inout vec3 p, inout vec3 n, uvec2 part, float row, mat2 turn,
     vec3 across = normalize(cross(axis,vec3(0,1,0))) * side;
     float twistBack = atan(dot(across,cuffY),dot(across,cuffX))*smoothstep(0.0,1.0,t);
     vec3 dx = cos(twistBack)*cuffX + sin(twistBack)*cuffY;
-    // Turn the fabric over the elbow without disconnecting the seam.
-    // The last forearm and first upper arm ring share the bisector.
-    if (upper || p.z > 1.0-204.0/244.0) {
-      vec3 arm = normalize(shoulder_at(side)-elbow);
-      vec3 halfWay = normalize(arm+axis);
-      float distance = upper ? p.z*317.0 : (1.0-p.z)*244.0;
-      float u = min(1.0,distance/204.0);
-      float straight = u + u*(1.0-u)*(2.0*u-1.0)*0.20;
-      vec3 tangent = normalize(mix(halfWay,upper ? arm : axis,straight));
-      dx = aim_arm(axis,tangent,dx);
-      axis = tangent;
-      if (upper) center = mix(elbow,shoulder_at(side),p.z);
-    }
     vec3 dy = cross(dx,axis)*side;
-    p = center + p.x * dx + p.y * dy;
-    n = normalize(dx * n.x + dy * n.y + axis * n.z);
+    vec3 roundArm = p.x*dx + p.y*dy;
+    vec3 fabric = n.x*dx + n.y*dy;
+    float distance = upper ? p.z*317.0 : (1.0-p.z)*244.0;
+    if (upper || distance < 238.0) {
+      // The seam bends around the outside of the elbow and gathers
+      // along the inside. Work in the plane containing the three joints.
+      vec3 arm = normalize(shoulder_at(side)-elbow);
+      float sideOfElbow = upper ? 1.0 : -1.0;
+      vec3 ahead = normalize(arm+axis);
+      vec3 into = dot(arm,axis) < 0.99999 ? normalize(arm-axis) : dy;
+      float c = clamp(dot(arm,ahead),0.01,1.0);
+      float s = max(dot(arm,into),0.0);
+      vec3 inside = ahead*s + into*c;
+      // Preserve the component along the hinge. Offset each longitudinal
+      // seam according to its position on the sleeve.
+      float v = dot(roundArm,inside);
+      float amount = dot(fabric,inside);
+      float positive = 0.5*(v+sqrt(v*v+20.0));
+      float radial = v-positive*(1.0-sqrt(c))*(1.0-smoothstep(119.0,238.0,distance));
+      float span = 116.0+94.0*smoothstep(-48.0,54.0,v);
+      vec3 line = upper ? arm : axis;
+      vec3 bend = into*c - ahead*(sideOfElbow*s);
+      vec3 point = line*(distance*sideOfElbow)+bend*radial;
+      if (distance < span) {
+        // Quadratic arc through the joint with a continuous tangent
+        // where the two halves of the sleeve meet.
+        float crown = (positive-v)+63.0*smoothstep(-76.0,38.0,v);
+        float handle = min((c*span-s*radial)*0.82,c*2.7 + crown*s/(1.0+c));
+        float start = (radial+s*handle)/c;
+        vec2 end = vec2(c*span-s*radial,s*span+c*radial);
+        float u = distance/span;
+        u += 0.55*u*(1.0-u);
+        vec2 h = vec2(handle,start);
+        vec2 m = mix(vec2(0,start),h,u);
+        vec2 k = mix(h,end,u);
+        vec2 f = mix(m,k,u);
+        point = ahead*(sideOfElbow*f.x)+into*f.y;
+        vec2 tangent = normalize(k-m);
+        line = ahead*tangent.x + into*(sideOfElbow*tangent.y);
+        bend = into*tangent.x - ahead*(sideOfElbow*tangent.y);
+      }
+      p = elbow + point + (roundArm-inside*v);
+      n = normalize(fabric-inside*amount + bend*amount + line*n.z);
+    } else {
+      p = center + roundArm;
+      n = normalize(fabric + axis * n.z);
+    }
   } else {
     vec3 delta = p - grip;
     if (part.x == 10u) {

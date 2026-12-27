@@ -1068,10 +1068,12 @@ void main() {
   else if (kind >= 50u) s.open = 0.74;
   else if (kind == 49u) s.open = 0.82;
   else if (kind == 38u) s.open = 0.75;
-  else if ((kind >= 40u && kind <= 42u) || kind == 44u || kind == 45u) {
+  else if ((kind >= 40u && kind <= 42u) || kind == 44u || kind == 45u || kind == 46u) {
     vec2 st = local.xy + local.z * vec2(0.43,0.89);
     float grit = texture(grain,st/148.0).r - 0.5;
-    float relief = tailoring(kind-32u,made.w,skin,grit,s.tint);
+    // The upper sleeve continues the forearm's weave and side panel.
+    vec2 uv = kind == 46u ? vec2(skin.x,1.0+skin.y*(317.0/244.0)) : skin;
+    float relief = tailoring(kind == 46u ? 9u : kind-32u,made.w,uv,grit,s.tint);
     s.n = nap(at*1000.0,s.n,relief);
     s.open = 0.83;
   }
@@ -1168,11 +1170,6 @@ void main() {
       float field = line(seam,0.240,0.062);
       float dash = line(skin.y+16.0*seam,11.9,0.38);
       s.tint = mix(s.tint,ivory*0.84,field*dash);
-    } else if (kind == 46u) {
-      float sleeve = line(skin.x,0.5,0.067);
-      float welt = line(seam,0.073,0.009);
-      float fade = 1.0-smoothstep(0.80,0.99,skin.y);
-      s.tint = mix(mix(s.tint,red,sleeve*fade),ivory,welt*fade);
     }
     if (kind != 31u && kind != 32u) s.open = kind >= 40u ? 0.83 : extra;
   }

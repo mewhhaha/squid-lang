@@ -901,10 +901,11 @@ for (let batch = 0; batch < 64; batch++) {
             const trait = words[i + 4 + j + 7];
             const kind = ((trait >>> 16) & 255) - base;
             // Both sides of the elbow share a ring, including the
-            // creases. The shader turns that ring by half the bend.
+            // normal and stripe. The shader bends the fabric on either side.
             if (base && (kind === 9 || kind === 14) && points[j + 2] === (kind === 9 ? 1 : 0)) {
               (kind === 9 ? forearm : upperArm).push([
                 trait >>> 24,
+                words[i + 4 + j + 3],
                 points[j + 4],
                 points[j],
                 points[j + 1],
