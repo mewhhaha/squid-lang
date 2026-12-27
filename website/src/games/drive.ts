@@ -105,6 +105,7 @@ import steering from "./drive/shaders/steering.glsl?raw";
 import scuttleVertex from "./drive/shaders/scuttle.vert?raw";
 import scuttleFragment from "./drive/shaders/scuttle.frag?raw";
 import cabinMesh from "./drive/shaders/cabin.vert?raw";
+import delineators from "./drive/shaders/marker.glsl?raw";
 import registration from "./drive/shaders/registration.glsl?raw";
 import lampOptics from "./drive/shaders/lamps.glsl?raw";
 import splashes from "./drive/shaders/splatter.glsl?raw";
@@ -454,6 +455,7 @@ type Target = { frame: WebGLFramebuffer; textures: WebGLTexture[]; width: number
 
 const cabinVertex = panelMount + steering + cabinMesh;
 const surface = textile + visor + bodySurface;
+const trackSurface = wetPane + surface + delineators;
 const carSurface = wetPane + arrival + wetPaint + splashes + lampOptics + surface + registration;
 const crewSurface = aperture + panelMount + shield + carSurface;
 const fall = rainfall + fallVertex;
@@ -1611,7 +1613,7 @@ class Painter {
     return this.#program(
       `surface ${kind} ${pass}`,
       vehicle ? carVertex : solid,
-      kind === 4 && !pass ? crewSurface : vehicle ? carSurface : surface,
+      kind === 4 && !pass ? crewSurface : vehicle ? carSurface : trackSurface,
       `${features} ${pass}`,
     );
   }

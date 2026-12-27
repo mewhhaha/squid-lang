@@ -818,6 +818,10 @@ void tyre(inout Skin s) {
 }
 #endif
 
+#if !defined(CAR) && !defined(STAND) && !defined(SHADOW)
+void delineator(inout Skin s, vec3 w);
+void catseye(inout Skin s);
+#endif
 #if defined(CAR) && !defined(SHADOW)
 void registration(inout Skin s);
 #endif
@@ -1477,6 +1481,8 @@ void main() {
   else if (kind == 1u) ground(s, w, far);
   else if (kind == 2u) gravel(s, w, skin.x, skin.y, sqrt(colour.r) * 12.0 - 6.0, far);
   else if (kind == 6u) { s.tint = texture(signs, skin).rgb; s.tint *= s.tint; }
+  else if (kind == 41u) delineator(s,w);
+  else if (kind == 42u) catseye(s);
   else if (kind == 40u) {
     // Retroreflective sheeting shares the ordinary colour and normal
     // buffers. Its return is evaluated only in the headlight pass.

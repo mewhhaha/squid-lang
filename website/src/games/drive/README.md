@@ -1260,14 +1260,29 @@ reflections, spray and falling raindrops all test this layer. In the
 lighter renderer only cars cast into an opponent's tile. Distant shadows
 fade between 56 and 73 metres.
 
-The chevrons, split boards and [roadside posts](land.sq) return
-headlight illumination towards its source. Each lamp contributes
-separately. A narrow bright lobe and a broader falloff approximate
-retroreflective sheeting. The return weakens as the camera moves
-away from the lamp axis and as the beam grazes the board. The
-delineators have two faces perpendicular to the road. They show red
-on the driver's right and ivory on the left in either direction.
-The start lights and work lamps have their own light sources.
+The chevrons and split boards return headlight illumination towards
+its source. Each lamp contributes separately. A narrow bright lobe and
+a broader falloff approximate retroreflective sheeting. The return
+weakens as the camera moves away from the lamp axis and as the beam
+grazes the board. The start lights and work lamps have their own light
+sources.
+
+The [roadside posts](marker.sq) stand a metre high. The moulded cap and
+black sleeve slope towards the carriageway. Both faces have a reflector
+perpendicular to the road. They show red on the driver's right and ivory
+on the left in either direction. [marker.glsl](shaders/marker.glsl)
+refracts the view through 1.2 mm of acrylic into pairs of triangular
+cube corners. A ray returns only if it hits all three silvered facets
+before crossing the entrance plane again.
+
+In coordinates along the three facet normals, scale the plane so that
+the three position components sum to one. For a direction `d` into the
+reflector, the distance travelled on a successful return is `2 / sum(d)`.
+Each entry component must therefore lie below `2 d[i] / sum(d)`. At a
+distance the shader integrates that area by subtracting the three excluded
+corners of the triangle and adding any overlap. Straight on, two thirds
+of the opening returns light. This idealisation omits absorption, wear
+inside the prisms and the finite thickness of the silvering.
 
 Two tripod lights share the last half-row. [trackside.sq](trackside.sq)
 supplies the centres of their reflector bars and the spot on the road
