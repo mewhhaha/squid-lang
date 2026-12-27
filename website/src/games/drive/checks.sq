@@ -1256,6 +1256,34 @@ func check_clock (): Unit ! { test.Test } =>
     use test.eq "standings button" 3u32 (hud.finish_pick w h (w * 0.5 + 7.5 * s) y)
     use test.eq "replay button" 2u32 (hud.finish_pick w h (w * 0.5 + 154.5 * s) y)
     use test.eq "no button in time sheet" 0u32 (hud.finish_pick w h (w * 0.5) (h * 0.5))
+    // Hit the rendered playhead, flag and lesson buttons, including
+    // high-density canvases with the same physical extent on the page.
+    for density in #[1.0,2.0,3.0]:
+      let width = w*density
+      let height = h*density
+      let layout = hud.fit width height density
+      let base = hud.fit w h 1.0
+      use test.holds "same controls across display densities" (abs (layout.size - base.size*density) < 0.0001)
+      let mark = $replay.Mark { seconds: 75.0, until: 76.0, event: $replay.Slide (1,0.8) }
+      let film = hud.playback #[mark] true 3 false 125.0 500.0 1 line 50 width height layout
+      let sites = 0u32
+      for i in 0..film.length/16:
+        let k = i*16
+        if k+12 < film.length and film[k+12] == 6.0:
+          let (portion,reach) = hud.playback_pick width height density (film[k]+film[k+2]*0.5) (film[k+1]+film[k+3]*0.5)
+          if abs (portion-0.25) < 0.0001 and reach == 0.0: sites := self | 1
+          if abs (portion-0.15) < 0.0001 and reach > 0.0: sites := self | 2
+      use test.eq "seek on bar or drift flag" 3u32 sites
+      let (miss,_) = hud.playback_pick width height density (42.0*layout.size) (height - 41.0*layout.size)
+      use test.holds "steering gauge cannot seek" (miss < 0.0)
+      let demo = hud.example (school.ready 3) line 50 true true width height layout
+      let buttons = 0u32
+      for i in 0..demo.length/16:
+        let k = i*16
+        if k+12 < demo.length and demo[k+12] == 6.0 and demo[k+3] >= 45.0*layout.size:
+          let button = hud.example_pick width height density (demo[k]+demo[k+2]*0.5) (demo[k+1]+demo[k+3]*0.5)
+          buttons := self | (1 << button)
+      use test.eq "lesson buttons at both scales" 14u32 buttons
   use test.near_f64 "finish frame is immutable" 0.000001f64 0.0f64 late.run.finish
   return ()
 
@@ -1469,9 +1497,11 @@ func check_seek (): Unit ! { test.Test } =>
   tape := replay.slide self 24.0 1 run
   use test.eq "replace weaker slide" 8u32 (replay.jump tape 10.1 true)
   use test.eq "replace in place" 6u32 tape.marks.length
-  use test.eq "flag tap gives lead-in" 17.75 (replay.target tape.marks 0.21 100.0 true)
-  use test.eq "seek directly above it" 21.0 (replay.target tape.marks 0.21 100.0 false)
-  use test.eq "empty track seeks freely" 37.5 (replay.target tape.marks 0.375 100.0 true)
+  use test.eq "flag tap gives lead-in" 17.75 (replay.target tape.marks 0.21 100.0 0.018)
+  use test.eq "touch near flag" 17.75 (replay.target tape.marks 0.24 100.0 0.05)
+  use test.eq "outside flag reach" 24.0 (replay.target tape.marks 0.24 100.0 0.018)
+  use test.eq "seek directly above it" 21.0 (replay.target tape.marks 0.21 100.0 0.0)
+  use test.eq "empty track seeks freely" 37.5 (replay.target tape.marks 0.375 100.0 0.05)
   use test.eq "line still reachable" 9u32 (replay.jump tape 16.1 true)
   use test.eq "requested time" 34u32 (replay.locate tape.points 69.8)
   use test.eq "before first" 0u32 (replay.locate tape.points (-3.0))

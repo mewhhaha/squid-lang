@@ -682,7 +682,7 @@ func skid_words (skids: #[Skid]) -> (next: U32): #[U32] =>
 
 // --- The race ---
 
-type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, clocked: Bool, steer: F32, gas: F32, brake: F32, thumb: F32, economy: Bool, touch_x: F32, touch_y: F32 }
+type Told is data = $Told { dt: F32, held: U32, pressed: U32, wide: F32, high: F32, samples: U32, clocked: Bool, steer: F32, gas: F32, brake: F32, thumb: F32, density: F32, economy: Bool, touch_x: F32, touch_y: F32 }
 
 const key_left: U32 = 1
 const key_right: U32 = 2
@@ -1059,16 +1059,20 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     return hud.title w h s
   if state.mode == $Home:
     return hud.results (replay.ready state.tape) state.result (F64.to_f32 state.watch.line) state.best car state.board state.standings w h
+  let layout = hud.fit w h told.density
   if state.tape.playing:
     if state.overlay:
       if state.tape.guide.active:
-        return hud.example state.trial car (gear_letter car) (state.camera == 1) state.tape.slow w h s
-      out := hud.playback state.tape.marks state.tape.slow state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (if state.trial.id > 0 then 0 else place_of state.cars) car (gear_letter car) w h s
+        return hud.example state.trial car (gear_letter car) (state.camera == 1) state.tape.slow w h layout
+      out := hud.playback state.tape.marks state.tape.slow state.camera (state.mode == $Lights) (F64.to_f32 state.watch.running) (F64.to_f32 state.tape.finish.watch.line) (if state.trial.id > 0 then 0 else place_of state.cars) car (gear_letter car) w h layout
       if car.chassis.cup and state.mode == $Racing:
-        out := hud.slide self car false true w s
+        out := hud.slide self car (state.camera == 1) 80.0 w layout.size
       if state.notify > 0.0 and state.notice == $hud.Intercom:
         out := hud.message self state.notice state.radio state.manual state.assisted middle (126.0 * s) s
     return out
+  // The route and tachometer need the bottom corners. Keep the
+  // drift gauge clear of both the pace note and the mirror.
+  s := min layout.size (min (w/756.0) (h/506.0))
   if state.overlay and state.camera != 1:
     let elapsed = if state.mode == $Racing then timing.current state.watch else 0.0
     let progress = clamp 0.0 1.0 (car.gone / state.road.length - U32.to_f32 state.watch.lap)
@@ -1078,21 +1082,22 @@ func dashboard (state: State) -> (told: Told): #[F32] =>
     out := hud.route self state.road state.cars h s
   if state.notify > 0.0:
     out := hud.message self state.notice state.radio state.manual state.assisted middle (126.0 * s) s
+  let nudge = if state.camera == 1 and layout.compact then 48.0*s*fleet.seat car.chassis.id else 0.0
   if state.mode == $Lights or (state.trial.id == 0 and state.since < 0.92):
-    return hud.lights out (start_bulbs state) (state.mode == $Racing) state.since middle s
+    return hud.lights out (start_bulbs state) (state.mode == $Racing) state.since (middle+nudge) s
   if not state.overlay:
     return out
   if car.chassis.cup:
-    out := hud.slide self car (state.camera == 1) false w s
+    let top = if state.camera == 1 and state.trial.id == 0 then 31.0 else 109.0
+    out := hud.slide self car (state.camera == 1) top w s
   let wrong = forward state.road car
   let stuck = state.since > 4.0 and car.gas > 0.5 and car.speed < 1.5 and abs car.spot.left > circuit.half
   if stuck or wrong < -3.0:
     return hud.recover out (wrong < -3.0) middle (h * 0.30) s
   if state.trial.id != 0:
-    // The rear-view mirror is on the other side of the windscreen.
-    let offset = if state.camera == 1 then 118.0 * fleet.seat car.chassis.id * s else 0.0
-    return hud.coach out state.trial car (middle+offset) s
-  return hud.next_bend out state.road (next_call state car) middle (27.0 * s) s
+    let x = if state.camera == 1 then hud.beside_mirror car w s else middle
+    return hud.coach out state.trial car x s 0.0
+  return hud.next_bend out state.road (next_call state car) (middle+nudge) (27.0 * s) s
 
 func start_bulbs (state: State): U32 => min 5 (F32.to_u32 (state.since / 0.6))
 
@@ -1604,7 +1609,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
       state.standings := not self
       sub.pressed := self & (0xffffffff - key_eye)
   if state.tape.guide.active and state.overlay:
-    let button = hud.example_pick told.wide told.high told.touch_x told.touch_y
+    let button = hud.example_pick told.wide told.high told.density told.touch_x told.touch_y
     if button == 1: tap := self | key_demo
     if button == 2: tap := self | key_hand
     if button == 3: tap := self | key_start
@@ -1616,7 +1621,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     sub.pressed := if play then key_start else tap & key_garage
     sub.held := 0
   else if state.tape.playing:
-    let (pick,lower) = if state.overlay then hud.playback_pick told.wide told.high told.touch_x told.touch_y else (-1.0,false)
+    let (pick,radius) = if state.overlay then hud.playback_pick told.wide told.high told.density told.touch_x told.touch_y else (-1.0,0.0)
     if (tap & key_reset) != 0:
       state := rewind self
       jumped := true
@@ -1625,7 +1630,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
     else if not state.tape.guide.active and state.tape.points.length > 0:
       if pick >= 0.0:
         let end = F64.to_f32 state.tape.finish.watch.line
-        let target = replay.target state.tape.marks pick end lower
+        let target = replay.target state.tape.marks pick end radius
         let at = replay.locate state.tape.points target
         state := seek self at
         jumped := true
@@ -2017,6 +2022,7 @@ func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
     gas: clamp 0.0 1.0 (at input 7),
     brake: clamp 0.0 1.0 (at input 8),
     thumb: clamp (-1.0) 1.0 (at input 13),
+    density: if at input 14 > 0.0 then at input 14 else 1.0,
     economy: at input 9 > 0.5, touch_x: at input 10, touch_y: at input 11,
   }
   return frame state told

@@ -121,12 +121,12 @@ func seconds (out: own #[F32]) -> (amount: F32) -> (x: F32) -> (y: F32) -> (h: F
   out := glyph self 46 (x - 2.25 * h) y h ink
   return digits out (n / 100) 1 (x - 2.45 * h) y h ink
 
-pub func slide (out: own #[F32]) -> (car: Car) -> (inside: Bool) -> (replay: Bool) -> (w: F32) -> (s: F32): #[F32] =>
+pub func slide (out: own #[F32]) -> (car: Car) -> (inside: Bool) -> (top: F32) -> (w: F32) -> (s: F32): #[F32] =>
   let run = car.run
   let active = run.pending > 0.007
   let show = active or run.notice > 0.0
   let x = if inside and fleet.seat car.chassis.id > 0.0 then w - 223.0 * s else 32.0 * s
-  let y = (if inside then 31.0 else if replay then 80.0 else 109.0) * s
+  let y = top * s
   let end = x + 191.0 * s
   if inside and not show and run.link <= 0.0 and run.bank == 0.0:
     return out
@@ -372,21 +372,40 @@ pub func finish_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
     return 2
   return 0
 
+// Layout uses the size of the canvas on the page. A high pixel
+// density should sharpen the small instruments, not shrink them.
+pub type Layout is data = $Layout { size: F32, compact: Bool, span: F32 }
+
+pub func fit (w: F32) -> (h: F32) -> (density: F32): Layout =>
+  let usual = min (w / 1050.0) (h / 720.0)
+  let compact = usual < 0.68 * density
+  let size = if compact then min (0.72*density) (min (w/624.0) (h/426.0)) else usual
+  let s = max 0.001 size
+  // Leave the steering and pedal gauges clear at either end.
+  return $Layout { size: s, compact, span: if compact then min 460.0 (w/s - 388.0) else 390.0 }
+
 // A tap below the timeline can select a green drift flag.
 // The timeline itself retains continuous scrubbing.
-pub func playback_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): (F32,Bool) =>
-  let s = max 0.001 (min (w / 1050.0) (h / 720.0))
-  let u = (x - 0.5 * w) / s
-  let v = (h - y) / s
-  if abs u > 202.0 or v < 35.0 or v > 77.0:
-    return (-1.0,false)
-  return (clamp 0.0 1.0 (0.5 + u / 390.0), v <= 49.0)
+pub func playback_pick (w: F32) -> (h: F32) -> (density: F32) -> (x: F32) -> (y: F32): (F32,F32) =>
+  let layout = fit w h density
+  let u = (x - 0.5 * w) / layout.size
+  let v = (h - y) / layout.size
+  let outside = if layout.compact then v < 0.0 or v > 68.0 else v < 35.0 or v > 77.0
+  if abs u > layout.span*0.5 + 7.0 or outside:
+    return (-1.0,0.0)
+  // Fingers can land on either side of a flag. Choose the closest
+  // one within 11 CSS pixels, but never snap a tap on the bar itself.
+  let lower = v <= (if layout.compact then 18.0 else 49.0)
+  let radius = if layout.compact then 11.0*density/layout.size else 7.0
+  return (clamp 0.0 1.0 (0.5 + u / layout.span), if lower then radius/layout.span else 0.0)
 
 // Match the spoke angle in the cabin, including full turns through
 // top centre. The pointer travels left for positive road wheel angles.
-func controls (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (grid: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
-  let x = 56.0*s
-  let y = h - 46.0*s
+func controls (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (grid: Bool) -> (w: F32) -> (h: F32) -> (layout: Layout): #[F32] =>
+  let s = layout.size
+  let x = (if layout.compact then 41.0 else 56.0)*s
+  let y = h - (if layout.compact then 38.0 else 46.0)*s
+  let caption = (if layout.compact then 14.0 else 12.0)*s
   let angle = car.steer * rack.ratio
   let counter = abs car.run.angle > 7.0 and car.run.angle*car.steer < 0.0 and abs car.steer > 0.012 and car.locked <= 0.0
   let tint = if counter then green else ice
@@ -399,47 +418,58 @@ func controls (out: own #[F32]) -> (car: Car) -> (gear: U32) -> (grid: Bool) -> 
   out := line self (x-dx*17.5*s) (y-dy*17.5*s) (x-dx*26.0*s) (y-dy*26.0*s) (4.0*s) amber
   out := panel self (x-10.0*s) (y-10.0*s) (20.0*s) (20.0*s) (10.0*s) black
   out := glyph self gear x (y-6.5*s) (13.0*s) amber
-  let label = x + 40.0*s
-  out := text self (if counter then &b"COUNTERSTEER"[..] else &b"STEERING"[..]) label (y-20.0*s) (12.0*s) tint
+  let label = x + (if layout.compact then 33.0 else 40.0)*s
+  out := text self (if counter then &b"COUNTERSTEER"[..] else &b"STEERING"[..]) label (y-20.0*s) caption tint
   let degrees = F32.to_u32 (abs angle*57.29578+0.5)
   let number = label + (if degrees < 10 then 15.4 else if degrees < 100 then 30.8 else 46.2)*s
   out := digits self degrees 1 number y (22.0*s) ice
   out := arc self (number+5.0*s) (y+4.0*s) (3.7*s) (-3.5) 3.5 (1.7*s) ice
   if degrees > 0:
     out := glyph self (if angle>0.0 then 76 else 82) (number+25.0*s) (y+4.0*s) (17.0*s) amber
-  let end = w - 32.0*s
-  let pedal = end - 80.0*s
+  let end = w - (if layout.compact then 18.0 else 32.0)*s
+  let travel = (if layout.compact then 64.0 else 80.0)*s
+  let pedal = end - travel
   out := darken self (end-23.0*s) y (215.0*s) (88.0*s) 0.76
   for i in 0u32..3u32:
     let at = y + (U32.to_f32 i-1.0)*19.5*s
     let name = if i == 0 then &b"THROTTLE"[..] else if i == 1 then &b"BRAKE"[..] else &b"HANDBRAKE"[..]
     let level = if i == 0 then car.gas else if i == 1 then car.brake else if grid or car.locked > 0.0 then 1.0 else 0.0
     let ink = if i == 0 then green else if i == 1 then ember else amber
-    out := right self name (pedal-10.0*s) (at-6.0*s) (12.0*s) (if level > 0.0 then ice else soft)
-    out := strip self pedal (at-3.0*s) (80.0*s) (6.0*s) rule
+    out := right self name (pedal-10.0*s) (at-0.5*caption) caption (if level > 0.0 then ice else soft)
+    out := strip self pedal (at-3.0*s) travel (6.0*s) rule
     if level > 0.0:
-      out := strip self pedal (at-3.0*s) (80.0*s*level) (6.0*s) ink
+      out := strip self pedal (at-3.0*s) (travel*level) (6.0*s) ink
   return out
 
-pub func playback (marks: #[replay.Mark]) -> (slow: Bool) -> (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (car: Car) -> (gear: U32) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func playback (marks: #[replay.Mark]) -> (slow: Bool) -> (camera: U32) -> (grid: Bool) -> (elapsed: F32) -> (duration: F32) -> (place: U32) -> (car: Car) -> (gear: U32) -> (w: F32) -> (h: F32) -> (layout: Layout): #[F32] =>
+  let s = layout.size
   let out: #[F32] = #[]
-  let start = 32.0 * s
-  let end = w - start
-  let view = case camera of
-    0 => &b"CHASE"[..]
-    1 => &b"COCKPIT"[..]
-    2 => &b"WIDE"[..]
-    4 => &b"DRIVER"[..]
-    5 => &b"SHOULDER"[..]
-    _ => &b"TRACKSIDE"[..]
-  out := darken self start (20.0 * s) (316.0 * s) (124.0 * s) 0.73
-  out := racing_stripe self start (29.0 * s) (26.0 * s)
-  out := text self (&b"REPLAY"[..]) (49.0 * s) (30.0 * s) (24.0 * s) ice
-  let after = 49.0 * s + width (&b"REPLAY"[..]) (24.0 * s)
-  out := text self view (after + 16.0 * s) (37.0 * s) (15.0 * s) amber
-  if slow:
-    out := text self (&b"0.5X"[..]) (after + (30.0 + width view 15.0) * s) (37.0 * s) (15.0 * s) green
-  out := darken self end (27.0 * s) (290.0 * s) (116.0 * s) 0.71
+  let cabin = camera == 1
+  let on_right = fleet.seat car.chassis.id > 0.0
+  let inset = (if cabin then 18.0 else 32.0)*s
+  let start = if cabin and on_right then w - 335.0*s else inset
+  let end = if cabin and not on_right then 335.0*s else w - inset
+  if cabin:
+    out := darken self ((start+end)*0.5) (24.0*s) (315.0*s) (118.0*s) 0.78
+    out := racing_stripe self start (29.0*s) (26.0*s)
+    out := text self (&b"REPLAY"[..]) (start+12.0*s) (34.0*s) (16.0*s) ice
+    if slow:
+      out := right self (&b"0.5X"[..]) (start+127.0*s) (35.0*s) (15.0*s) green
+  else:
+    let view = case camera of
+      0 => &b"CHASE"[..]
+      2 => &b"WIDE"[..]
+      4 => &b"DRIVER"[..]
+      5 => &b"SHOULDER"[..]
+      _ => &b"TRACKSIDE"[..]
+    out := darken self start (20.0 * s) (316.0 * s) (124.0 * s) 0.73
+    out := racing_stripe self start (29.0 * s) (26.0 * s)
+    out := text self (&b"REPLAY"[..]) (49.0 * s) (30.0 * s) (24.0 * s) ice
+    let after = 49.0 * s + width (&b"REPLAY"[..]) (24.0 * s)
+    out := text self view (after + 16.0 * s) (37.0 * s) (15.0 * s) amber
+    if slow:
+      out := text self (&b"0.5X"[..]) (after + (30.0 + width view 15.0) * s) (37.0 * s) (15.0 * s) green
+    out := darken self end (27.0 * s) (290.0 * s) (116.0 * s) 0.71
   if place == 0:
     out := right self (&b"SOLO"[..]) (end - 128.0*s) (34.0*s) (18.0*s) ice
   else:
@@ -448,31 +478,38 @@ pub func playback (marks: #[replay.Mark]) -> (slow: Bool) -> (camera: U32) -> (g
   out := strip self (end - 112.0 * s) (30.0 * s) (1.3 * s) (25.0 * s) rule
   out := digits self (F32.to_u32 (car.speed * 3.6 + 0.5)) 1 (end - 44.0 * s) (29.0 * s) (26.0 * s) ice
   out := right self (&b"KM/H"[..]) end (40.0 * s) (13.0 * s) soft
-  let y = h - 61.0 * s
+  let y = h - (if layout.compact then 30.0 else 61.0) * s
   let x = w * 0.5
   let play = clamp 0.0 1.0 (elapsed / max 0.01 duration)
   out := darken self x h (w * 1.13) (133.0 * s) 0.82
-  out := controls self car gear grid w h s
+  out := controls self car gear grid w h layout
+  let length = layout.span*s
+  let left = x - length * 0.5
+  let above = if layout.compact then y-26.0*s else y
+  let digits_high = (if layout.compact then 19.0 else 17.0)*s
+  let before = if layout.compact then left+94.0*s else left-22.0*s
+  let after_line = left+length+(if layout.compact then 0.0 else 104.0*s)
   if grid:
-    out := right self (&b"GRID"[..]) (x - 217.0 * s) y (17.0 * s) amber
+    out := right self (&b"GRID"[..]) before above digits_high amber
   else:
-    out := timer self elapsed (x - 217.0 * s) y (17.0 * s) ice
-  out := timer self duration (x + 299.0 * s) y (17.0 * s) soft
-  out := panel self (x - 195.0 * s) (y + 6.0 * s) (390.0 * s) (3.5 * s) 0.0 rule
-  out := panel self (x - 195.0 * s) (y + 6.0 * s) (390.0 * s * play) (3.5 * s) 0.0 amber
+    out := timer self elapsed before above digits_high ice
+  out := timer self duration after_line above digits_high soft
+  out := panel self left (y + 6.0 * s) length (3.5 * s) 0.0 rule
+  out := panel self left (y + 6.0 * s) (length * play) (3.5 * s) 0.0 amber
   for mark in marks:
     let tick = clamp 0.0 1.0 (mark.seconds / max 0.01 duration)
-    let along = x + (-195.0 + 390.0 * tick) * s
+    let along = left + length * tick
     out := case mark.event of
       $replay.Line => strip self (along - 1.4 * s) (y + 0.5 * s) (2.8 * s) (14.5 * s) ice
       $replay.Pass _ => panel self (along - 3.8 * s) (y - 6.0 * s) (7.6 * s) (7.6 * s) (3.8 * s) amber
       $replay.Slide _ => do:
-        let span = max 5.0 (390.0 * (mark.until-mark.seconds) / max 0.01 duration)
+        let span = max 5.0 (layout.span * (mark.until-mark.seconds) / max 0.01 duration)
         let active = elapsed >= mark.seconds - 3.25 and elapsed <= mark.until + 0.40
         let tint = if active then ice else green
         let tab = strip self (along-1.6*s) (y+13.5*s) (3.2*s) (8.0*s) tint
         return strip tab (along-0.8*s) (y+13.5*s) (span*s) (3.2*s) tint
-  out := strip self (x + (-197.0 + 390.0 * play) * s) (y + 2.0 * s) (4.0 * s) (11.0 * s) ice
+  out := strip self (left + length * play - 2.0 * s) (y + 2.0 * s) (4.0 * s) (11.0 * s) ice
+  if layout.compact: return out
   return centre out (&b"<  >  HIGHLIGHTS     SPACE  SPEED     C  CAMERA     H  HIDE     R  RESTART     V  RESULTS"[..]) x (y + 28.0 * s) (13.0 * s) soft
 
 func summary (place: U32) -> (road: U32) -> (total: F32) -> (best: F32) -> (car: Car) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
@@ -925,19 +962,30 @@ pub func school_card (road: circuit.Circuit) -> (car: Car) -> (run: school.Attem
   let start = if done then &b"ENTER    RETRY"[..] else &b"ENTER    START"[..]
   return centre out start (x+650.0*s) (bar+19.0*s) (20.0*s) black
 
+// Keep the same line of sight in a right- or left-hand drive car.
+pub func beside_mirror (car: Car) -> (w: F32) -> (s: F32): F32 =>
+  let offset = clamp (142.0*s) (170.0*s) (0.135*w)
+  return 0.5*w + offset*fleet.seat car.chassis.id
+
 // A short call at the top of the windscreen. The dots show the same
 // turn-in points as the route card and the boards beside the guardrail.
-pub func coach (out: own #[F32]) -> (run: school.Attempt) -> (car: Car) -> (x: F32) -> (s: F32): #[F32] =>
+pub func coach (out: own #[F32]) -> (run: school.Attempt) -> (car: Car) -> (x: F32) -> (s: F32) -> (rate: F32): #[F32] =>
   let c = school.course run.id
   let along = car.gone + 150.0
   let span = c.to - c.from
   let left = x-153.0*s
   let progress = clamp 0.0 1.0 ((along-c.from)/span)
   out := darken self x (30.0*s) (267.0*s) (108.0*s) 0.81
-  out := text self (drill run.id) left (21.0*s) (14.0*s) ice
-  out := right self (&b"R    RETRY"[..]) (x+153.0*s) (21.0*s) (13.0*s) soft
-  out := digits self (F32.to_u32 (max 0.0 (c.to-along) + 0.5)) 1 (x+12.0*s) (20.0*s) (15.0*s) ice
-  out := glyph self 77 (x+22.0*s) (23.0*s) (12.0*s) soft
+  if rate > 0.0:
+    out := text self (&b"GOLD RUN"[..]) left (19.0*s) (17.0*s) ice
+    out := centre self (if rate < 1.0 then &b"0.5X"[..] else &b"1X"[..]) x (19.0*s) (17.0*s) amber
+    out := digits self (F32.to_u32 (car.speed*3.6+0.5)) 1 (x+110.0*s) (16.0*s) (20.0*s) ice
+    out := right self (&b"KM/H"[..]) (x+153.0*s) (23.0*s) (13.0*s) soft
+  else:
+    out := text self (drill run.id) left (21.0*s) (14.0*s) ice
+    out := right self (&b"R    RETRY"[..]) (x+153.0*s) (21.0*s) (13.0*s) soft
+    out := digits self (F32.to_u32 (max 0.0 (c.to-along) + 0.5)) 1 (x+12.0*s) (20.0*s) (15.0*s) ice
+    out := glyph self 77 (x+22.0*s) (23.0*s) (12.0*s) soft
   out := panel self left (52.0*s) (306.0*s) (3.0*s) 0.0 rule
   out := panel self left (52.0*s) (306.0*s*progress) (3.0*s) 0.0 ice
   let next = run.id
@@ -986,33 +1034,57 @@ pub func coach (out: own #[F32]) -> (run: school.Attempt) -> (car: Car) -> (x: F
 
 // Watch a clean run with live controls. The trial's own calls and
 // turn-in marks stay in the same position as on the player's attempt.
-pub func example_pick (w: F32) -> (h: F32) -> (x: F32) -> (y: F32): U32 =>
-  let s = max 0.001 (min (w/1050.0) (h/720.0))
+pub func example_pick (w: F32) -> (h: F32) -> (density: F32) -> (x: F32) -> (y: F32): U32 =>
+  let layout = fit w h density
+  let s = layout.size
   let u = (x - 0.5*w)/s
   let v = (h-y)/s
+  if layout.compact:
+    if v < 4.0 or v > 74.0 or abs u > layout.span*0.5: return 0
+    if u < -layout.span*0.14: return 1
+    if u < layout.span*0.12: return 2
+    return 3
   if v < 16.0 or v > 76.0 or u < -254.0 or u > 254.0: return 0
   if u < -105.0: return 1
   if u < 66.0: return 2
   return 3
 
-pub func example (run: school.Attempt) -> (car: Car) -> (gear: U32) -> (inside: Bool) -> (slow: Bool) -> (w: F32) -> (h: F32) -> (s: F32): #[F32] =>
+pub func example (run: school.Attempt) -> (car: Car) -> (gear: U32) -> (inside: Bool) -> (slow: Bool) -> (w: F32) -> (h: F32) -> (layout: Layout): #[F32] =>
+  let s = layout.size
   let x = w*0.5
   let y = h-46.0*s
   let out: #[F32] = #[]
-  let off = if inside then 91.0 * fleet.seat car.chassis.id * s else 0.0
-  out := coach self run car (x+off) s
-  out := darken self (54.0*s) (23.0*s) (310.0*s) (124.0*s) 0.74
-  out := racing_stripe self (32.0*s) (29.0*s) (26.0*s)
-  out := text self (&b"GOLD RUN"[..]) (49.0*s) (31.0*s) (20.0*s) ice
-  out := right self (if slow then &b"0.5X"[..] else &b"1X"[..]) (223.0*s) (32.0*s) (18.0*s) amber
-  out := slide self car false true w s
-  let end = w-32.0*s
-  out := darken self end (27.0*s) (293.0*s) (118.0*s) 0.73
-  out := right self (&b"C   VIEW"[..]) (end-124.0*s) (34.0*s) (17.0*s) ice
-  out := digits self (F32.to_u32 (car.speed*3.6+0.5)) 1 (end-44.0*s) (29.0*s) (26.0*s) ice
-  out := right self (&b"KM/H"[..]) end (40.0*s) (13.0*s) soft
+  if inside:
+    let rate = if slow then 0.5 else 1.0
+    out := coach self run car (beside_mirror car w s) s rate
+    out := slide self car true 109.0 w s
+  else:
+    out := darken self (54.0*s) (23.0*s) (310.0*s) (124.0*s) 0.74
+    out := racing_stripe self (32.0*s) (29.0*s) (26.0*s)
+    out := text self (&b"GOLD RUN"[..]) (49.0*s) (31.0*s) (20.0*s) ice
+    out := right self (if slow then &b"0.5X"[..] else &b"1X"[..]) (223.0*s) (32.0*s) (18.0*s) amber
+    out := slide self car false 80.0 w s
+    let end = w-32.0*s
+    out := darken self end (27.0*s) (293.0*s) (118.0*s) 0.73
+    if not layout.compact:
+      out := right self (&b"C   VIEW"[..]) (end-124.0*s) (34.0*s) (17.0*s) ice
+    out := digits self (F32.to_u32 (car.speed*3.6+0.5)) 1 (end-44.0*s) (29.0*s) (26.0*s) ice
+    out := right self (&b"KM/H"[..]) end (40.0*s) (13.0*s) soft
+    if layout.compact:
+      out := coach self run car (x+44.0*s) (min s ((w-378.0*s) / 306.0)) 0.0
+    else:
+      out := coach self run car x s 0.0
   out := darken self x h (w*1.13) (133.0*s) 0.82
-  out := controls self car gear false w h s
+  out := controls self car gear false w h layout
+  if layout.compact:
+    let length = layout.span*s
+    let row = h - 64.0*s
+    out := strip self (x-0.50*length) row (0.34*length) (52.0*s) (alpha ice 0.12)
+    out := centre self (&b"LESSONS"[..]) (x-0.33*length) (row+19.0*s) (14.0*s) ice
+    out := strip self (x-0.13*length) row (0.23*length) (52.0*s) (alpha ice 0.12)
+    out := centre self (if slow then &b"1X"[..] else &b"0.5X"[..]) (x-0.015*length) (row+18.0*s) (16.0*s) ice
+    out := strip self (x+0.13*length) row (0.37*length) (52.0*s) amber
+    return centre out (&b"MY TURN"[..]) (x+0.315*length) (row+19.0*s) (14.0*s) black
   out := strip self (x-253.0*s) (y-23.0*s) (142.0*s) (46.0*s) (alpha ice 0.12)
   out := centre self (&b"V   LESSONS"[..]) (x-182.0*s) (y-8.0*s) (16.0*s) ice
   out := strip self (x-99.0*s) (y-23.0*s) (159.0*s) (46.0*s) (alpha ice 0.12)

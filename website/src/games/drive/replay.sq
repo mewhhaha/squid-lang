@@ -195,11 +195,11 @@ const lead: F32 = 3.25
 
 // Only snap a lower-row tap to a nearby drift flag. The closing
 // second leads to the last usable seek point, even on a short run.
-pub func target (marks: #[Mark]) -> (fraction: F32) -> (duration: F32) -> (lower: Bool): F32 =>
+pub func target (marks: #[Mark]) -> (fraction: F32) -> (duration: F32) -> (radius: F32): F32 =>
   let elapsed = fraction * duration
   let aim = min (duration - 1.0) elapsed
-  if lower:
-    let near = duration * (7.0/390.0)
+  if radius > 0.0:
+    let near = duration * radius
     for mark in marks:
       let slide = case mark.event of
         $Slide _ => true

@@ -2560,9 +2560,9 @@ export const startDrive: Start = async (
   let first: { detail: number; usual: number } | undefined;
   let capped = false;
 
-  function layout(): boolean {
+  function layout(): number {
     const box = canvas.getBoundingClientRect();
-    if (box.width < 1 || box.height < 1) return false;
+    if (box.width < 1 || box.height < 1) return 0;
     const fair = Math.sqrt(3_700_000 / (box.width * box.height));
     const ratio = Math.min(window.devicePixelRatio || 1, fair);
     const width = Math.round(box.width * ratio);
@@ -2576,7 +2576,7 @@ export const startDrive: Start = async (
     const cap = painter.economy ? Math.sqrt(400_000 / (width * height)) : 1;
     const scale = Math.min(cap, detail);
     painter.resize(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
-    return true;
+    return ratio;
   }
 
   /** Follows the time between frames and picks a size the card can draw in time. */
@@ -2603,7 +2603,8 @@ export const startDrive: Start = async (
   }
 
   function step(seconds: number): void {
-    if (!layout()) return;
+    const pixelRatio = layout();
+    if (!pixelRatio) return;
     const pad = controller();
     let gas = pad.gas,
       brake = pad.brake,
@@ -2634,6 +2635,7 @@ export const startDrive: Start = async (
       touchY * canvas.height,
       speaker.clocked ? 1 : 0,
       thumb,
+      pixelRatio,
     ]);
     touchX = touchY = 0;
     tapped = 0;

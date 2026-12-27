@@ -95,6 +95,12 @@ Green flags mark the drift that saved the most time in each quarter of
 each lap. Tap a flag to watch the entry through the exit, or tap anywhere
 on the bar to seek. Unbanked slides leave no flag.
 
+The dashboard scales with the size of the game on the page. On narrow
+screens the replay clocks move above the bar, leaving room for the
+steering and pedal gauges. A tap just below the bar selects the closest
+flag within 11 CSS pixels in this layout. In the cockpit the lesson
+and drift credit sit to the driver's side of the rear-view mirror.
+
 The [trackside cameras](broadcast.sq) check the approach, racing line
 and exit against trees, banks and railings before choosing a verge. Each
 camera pans from a fixed point. The lens opens to fit the car as it
