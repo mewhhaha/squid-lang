@@ -452,9 +452,14 @@ With `lint-cache-v1`, a lint client may open with `"lintCache": "reuse"`
 for saved inputs. Omit the field for unsaved text. Each build sends the full
 ordered overlay set. A disk hit requires a matching compiler, settings,
 entry, overlays, resolved import paths, file contents and preceding build
-sequence. The server verifies the manifest and Wasm checksums. Only fresh,
-successful compilations can populate this cache. A hit advances the
-revision without installing retained compiler state.
+sequence. The server verifies the manifest and Wasm checksums. It stores
+fresh, successful compilations. When an overlay changes outside the import
+graph, the compiler may also reuse the preceding image verbatim. This
+requires identical inputs to lowering, no fresh modules and zero relocated
+operands. The new overlay still gets its own key and dependency checks.
+Structural replay, patched operands and borrowed staged images stay out
+of the cache. A hit advances the revision without installing retained
+compiler state.
 
 A miss on the baseline starts ordinary compilation. A miss after any hits
 returns a failed build with diagnostic code `lint_cache_miss` and leaves

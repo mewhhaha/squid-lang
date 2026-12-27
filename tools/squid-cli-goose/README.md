@@ -416,8 +416,9 @@ Use `squid lint --no-cache --entry src/main.sq --json src/` to force a
 fresh pass. Artifacts live in a private `$XDG_CACHE_HOME/squid-lint`
 directory (default `~/.cache/squid-lint`). They may include program data
 and source paths. Removing that directory is safe. The compiler keeps up
-to 32 slots shared across projects, each with at most 8 MiB of Wasm and
-2 MiB of metadata. Projects below 256 KiB of source and unsupported cache
+to 48 slots shared across projects. Each slot holds at most 8 MiB including
+metadata, for a combined limit of 384 MiB. Longer sequences can require a
+full restart. Projects below 256 KiB of source and unsupported cache
 locations fall back to ordinary compilation.
 
 A Squid manifest has priority. For a Pen project without one, an explicit

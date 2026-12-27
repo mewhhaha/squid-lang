@@ -152,6 +152,49 @@ class Protocol(unittest.TestCase):
         self.assertEqual((failure["success"], failure["revision"], body), (False, 2, b""))
         self.assertEqual(failure["diagnostics"][0]["code"], "lint_cache_miss")
 
+    @unittest.skipUnless(os.name == "posix", "uses a private artifact directory")
+    def test_lint_cache_distinguishes_unchanged_images_from_operand_edits(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(root)))
+        entry = root / "main.sq"
+        source = b"//" + b"x" * 262144 + b"\nio test (n: U32): U32 => return n + 10\n"
+        entry.write_bytes(source)
+
+        def run(mode, overlays, committed):
+            opening = dict(OPEN, entry=str(entry), stdRoot=str(ROOT / "std"),
+                           prelude=str(ROOT / "std/prelude.sq"), lintCache=mode)
+            packets = [frame(opening)]
+            for i, (path, text) in enumerate(overlays):
+                overlay = dict(SOURCE, path=str(path), length=len(text))
+                packets.append(frame(dict(BUILD, id=i+2, revision=i, sources=[overlay]), text))
+            packets.append(close(len(overlays)+2, committed))
+            return self.exchange(packets)[1:-1]
+
+        # A long run may change a file outside the imported graph. Its
+        # overlay must still participate in the key for every revision.
+        unused = [(root / "unused.sq", b"const item = %d\n" % n) for n in range(49)]
+        cold = run("reuse", unused[:48], 48)
+        self.assertEqual(cold[1][0]["stats"]["relocatedOperands"], 0)
+        self.assertEqual(cold[1][0]["stats"]["analysis"]["inputs"], "identical")
+        self.assertTrue(all(w == cold[0][1] for _, w in cold))
+        warm = run("reuse", unused, 48)
+        self.assertTrue(all(r["stats"]["artifactHit"] and w == cold[0][1] for r, w in warm[:48]))
+        self.assertEqual(warm[48][0]["diagnostics"][0]["code"], "lint_cache_miss")
+        self.assertEqual(warm[48][0]["revision"], 48)
+        self.assertEqual(len(list((root / "squid-lint").glob("build-*"))), 48)
+        changed = run("reuse", [unused[0], unused[2]], 1)
+        self.assertEqual(changed[1][0]["diagnostics"][0]["code"], "lint_cache_miss")
+
+        # A nonzero operand edit patches a borrowed image. It must not
+        # turn into evidence that another process can load from disk.
+        edits = [unused[0], (entry, source.replace(b"+ 10", b"+ 11"))]
+        first, patched = run("refresh", edits, 2)
+        self.assertGreater(patched[0]["stats"]["relocatedOperands"], 0)
+        self.assertNotEqual(first[1], patched[1])
+        first, missed = run("reuse", edits, 1)
+        self.assertTrue(first[0]["stats"]["artifactHit"])
+        self.assertEqual(missed[0]["diagnostics"][0]["code"], "lint_cache_miss")
+
     def test_completion_on_a_pair_loop_preserves_the_editor_session(self):
         # A type-annotation refactor asks for the first use of pairs. Its
         # inferred iteration constraint can contain compiler-only binders.

@@ -15,7 +15,9 @@ import support.goosehash;
 // Lint overlays share the normal validation and publication path, but
 // have a separate, bounded namespace. Slots are hints, never evidence.
 struct Artifact {enabled:bool=false,lint:bool=false,key:Digest=[0;32],slot:u8=0}
-let lint_slots:u64 = 32;
+// One large editor or game project can need more than 40 comparisons.
+// The per-slot bound includes the manifest as well as the emitted module.
+let lint_slots:u64 = 48;
 let lint_limit:i64 = 8388608;
 let artifact_limit:i64 = 33554432;
 let manifest_limit:i64 = 2097152;
@@ -94,9 +96,15 @@ fn artifactPath(artifact:Artifact, create:bool, path:u8[>..<]&) -> bool {
 fn saveArtifact(artifact:Artifact, prefix:Digest&, snapshot:const inputs::Snapshot&, stats:BuildStats, wasm:const u8[:]) {
     if stats.sourceBytes<262144 || wasm.len<8 || wasm.len>artifact_limit {return;}
     // A structural replay can preserve the wrong inlining for a trial.
-    // Never persist it, relocated operands or a borrowed staged image.
-    if artifact.lint && (wasm.len>lint_limit || stats.analysis.path!="fresh" ||
-       stats.reusedStagedWasm || stats.relocatedOperands>=0) {return;}
+    // An edit outside the imported graph can instead reuse the exact
+    // preceding image, with no rewritten operands or new Core modules.
+    // Its own overlay key and verified predecessor are still required.
+    if artifact.lint {
+        let fresh=stats.analysis.path=="fresh" && stats.relocatedOperands<0;
+        let identical=stats.analysis.path=="relocate" && stats.analysis.inputs=="identical" &&
+            stats.relocatedOperands==0 && stats.freshModules==0;
+        if wasm.len>lint_limit || stats.reusedStagedWasm || (!fresh && !identical) {return;}
+    }
     let view=snapshot.view();
     if view.files.len!=stats.freshModules+stats.cachedModules || view.paths.len==0 {return;}
     var path:u8[>..<]=[];
@@ -120,6 +128,7 @@ fn saveArtifact(artifact:Artifact, prefix:Digest&, snapshot:const inputs::Snapsh
             if data.len>manifest_limit {return;}
         }
     }
+    if artifact.lint && data.len+wasm.len>lint_limit {return;}
     bytes::put_u32(data[..],0,data.len as u32);
     let checksum=hashes::hash256(data[key_at..]);
     if artifact.lint {prefix=checksum;}
@@ -182,8 +191,8 @@ fn loadArtifact(artifact:Artifact, prefix:Digest&, options:Options, sources:cons
     if !artifactPath(artifact,false,path) {return false;}
     path.push(0);
     var size:i64=0;
-    let limit=if artifact.lint {lint_limit} else {artifact_limit};
-    let fd=squid_native::open_regular_nofollow_sized(path[0],(limit+manifest_limit) as u64,size);
+    let limit=if artifact.lint {lint_limit} else {artifact_limit+manifest_limit};
+    let fd=squid_native::open_regular_nofollow_sized(path[0],limit as u64,size);
     if fd<0 {return false;}
     var probe,error=inputs::initWithSources(options,sources);
     var hit=false;
