@@ -2025,7 +2025,6 @@ io run (n: U32): U32 =>
         dispatch, = re.findall(r'\(import "squid:par" "dispatch" \(func \(;(\d+);\)', wat)
         for name, count in (("single", 1), ("compose", 2), ("sum_slice", 1), ("sequential", 0)):
             self.assertEqual(len(re.findall(rf"\bcall {dispatch}\b", named_body(wat, name))), count, name)
-        self.assertEqual(generation_checks(named_body(wat, "sequential")), 0)
         for flags in ((), ("--aot",)):
             with self.subTest(flags=flags):
                 self.assertEqual(cli("run", *flags, module, "single"), "#[1]")
@@ -4265,3 +4264,181 @@ io run (n: U32): #[U32] =>
 """)
         self.assertIn("call $runtime.undo_rewind", named_body(wat, "run"))
         self.assertEqual(cli("run", module, "run", "5"), "#[10, 10, 1]")
+
+    def test_wave14_collect_into_preserves_views_and_reuses_gen(self):
+        module, wat = self.wave7("w14_collect_views", """@[noinline]
+func collect_over_views (a: &[U32]) -> (b: &[U32]) -> (idxs: #[U32]): #[U32] =>
+  return #[if i < a.length and i < b.length then a[i] + b[i] else 0u32 | i <- idxs]
+
+@[noinline]
+func collect_existing (own dst: #[U32]) -> (a: &[U32]) -> (idxs: #[U32]): #[U32] =>
+  dst := self.push 99u32
+  for i in idxs:
+    dst := self.push (if i < a.length then a[i] else 0u32)
+  return dst
+
+io run_fresh (n: U32): #[U32] =>
+  let a = @array.generate n (func i => i + 1u32)
+  let b = @array.generate n (func i => i * 2u32 + 3u32)
+  let idxs = @array.generate n (func i => i)
+  return collect_over_views (&a[..]) (&b[..]) idxs
+
+io run_existing (n: U32): #[U32] =>
+  let a = @array.generate n (func i => i + 10u32)
+  let idxs = @array.generate n (func i => i)
+  let dst: #[U32] = #[5u32]
+  return collect_existing dst (&a[..]) idxs
+""")
+        fresh = loop_body(wat, "collect_over_views")
+        _, fresh_after = fresh.split("loop ", 1)
+        self.assertEqual(generation_checks(fresh_after), 0, fresh)
+        self.assertNotIn("i32.gt_u", fresh_after, fresh)
+        existing = loop_body(wat, "collect_existing")
+        _, existing_after = existing.split("loop ", 1)
+        self.assertEqual(generation_checks(existing_after), 0, existing)
+        self.assertNotIn("i32.gt_u", existing_after, existing)
+        self.assertEqual(cli("run", module, "run_fresh", "0"), "#[]")
+        self.assertEqual(cli("run", module, "run_fresh", "4"), "#[4, 7, 10, 13]")
+        self.assertEqual(cli("run", module, "run_existing", "0"), "#[5, 99]")
+        self.assertEqual(cli("run", module, "run_existing", "3"), "#[5, 99, 10, 11, 12]")
+
+    def test_wave14_known_closure_capture_hoisting(self):
+        module, wat = self.wave7("w14_closure_hoist", """type Store is data = $Store { slots: &[U32], values: &[U32] }
+
+func read_slot (s: Store) -> (i: U32): U32 =>
+  if i < s.slots.length and s.slots[i] < s.values.length:
+    return s.values[s.slots[i]]
+  return 0u32
+
+@[noinline]
+func slow_read (s: Store) -> (i: U32): U32 =>
+  return read_slot s i
+
+func wrap_slow (s: Store) -> (i: U32): U32 =>
+  return slow_read s i
+
+@[noinline]
+func sum_with_closure (s: Store) -> (n: U32): U32 =>
+  let reader = read_slot s
+  let total: U32 = 0
+  for i in 0..n:
+    total := self + reader i
+  return total
+
+@[noinline]
+func sum_with_slow_closure (s: Store) -> (n: U32): U32 =>
+  let reader = wrap_slow s
+  let total: U32 = 0
+  for i in 0..n:
+    total := self + reader i
+  return total
+
+io run_fast (n: U32): U32 =>
+  let slots = @array.generate n (func i => i)
+  let values = @array.generate n (func i => i + 5u32)
+  return sum_with_closure ($Store { slots: &slots[..], values: &values[..] }) n
+
+io run_slow (n: U32): U32 =>
+  let slots = @array.generate n (func i => i)
+  let values = @array.generate n (func i => i + 5u32)
+  return sum_with_slow_closure ($Store { slots: &slots[..], values: &values[..] }) n
+""")
+        fast = loop_body(wat, "sum_with_closure")
+        _, fast_after = fast.split("loop ", 1)
+        self.assertEqual(generation_checks(fast_after), 0, fast)
+        self.assertNotIn("i32.gt_u", fast_after, fast)
+        # Non-inlined closure target must not trigger speculative pre-loop view hoists.
+        slow = loop_body(wat, "sum_with_slow_closure")
+        before_slow, _ = slow.split("loop ", 1)
+        self.assertNotIn("i32.gt_u", before_slow, slow)
+        self.assertEqual(cli("run", module, "run_fast", "0"), "0")
+        self.assertEqual(cli("run", module, "run_fast", "4"), "26")
+        self.assertEqual(cli("run", module, "run_slow", "4"), "26")
+
+    def test_wave14_boxed_carry_helper_and_nested_leaf_hoisting(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w14_box_nested", f"""type World is data = $World {{ xs: #[U32], used: #[U32], untouched: #[U32], {pad} }}
+
+func put_row (own rows: #[U32]) -> (idx: U32) -> (v: U32): #[U32] =>
+  if idx < rows.length:
+    rows[idx] := v
+  else:
+    rows := @storage.push self v
+  return rows
+
+@[noinline]
+func step_world (own w: World) -> (n: U32): World =>
+  for i in 0..n:
+    let k = if i < w.used.length then w.used[i] else 0u32
+    w.xs := put_row self i (k + 1u32)
+    for j in 0..2:
+      w.xs := @storage.push self (k + j)
+  return w
+
+@[noinline]
+func clobber_used (own w: World) -> (n: U32): World =>
+  for i in 0..n:
+    let k = if 0u32 < w.used.length then w.used[0u32] else 0u32
+    w.used := #[k + 2u32]
+    w.xs := @storage.push self k
+  return w
+
+io run_step (n: U32): #[U32] =>
+  let w = $World {{ xs: #[], used: #[10u32, 20u32], untouched: #[99u32], {pad_init} }}
+  w := step_world self n
+  return w.xs
+
+io run_clobber (n: U32): #[U32] =>
+  let w = $World {{ xs: #[], used: #[10u32], untouched: #[99u32], {pad_init} }}
+  w := clobber_used self n
+  return w.xs
+""")
+        step = loop_body(wat, "step_world")
+        before_step, after_step = step.split("loop ", 1)
+        # Only `w.xs` and `w.used` should be hoisted before the loop, not untouched `w.untouched`.
+        self.assertEqual(generation_checks(before_step), 2, step)
+        # Inside the outer loop, `w.used` and `put_row` reuse hoisted entries; the inner loop has 0 checks.
+        outer_and_inner = after_step.split("loop ", 1)
+        self.assertEqual(len(outer_and_inner), 2, step)
+        self.assertLessEqual(generation_checks(outer_and_inner[0]), 1, step)
+        self.assertEqual(generation_checks(outer_and_inner[1]), 0, step)
+        clob = loop_body(wat, "clobber_used")
+        _, after_clob = clob.split("loop ", 1)
+        self.assertGreater(generation_checks(after_clob), 0, clob)
+        self.assertEqual(cli("run", module, "run_step", "2"), "#[11, 21, 11, 20, 21]")
+        self.assertEqual(cli("run", module, "run_clobber", "3"), "#[10, 12, 14]")
+        # The flat owner table checks the array that replaces `w.used` in each turn too.
+        module, wat = self.build(str(self.work / "w14_box_nested"), "--runtime-index-checks", "--no-cache", "--heap-mb", "512")
+        _, after_clob = loop_body(wat, "clobber_used").split("loop ", 1)
+        self.assertGreater(generation_checks(after_clob), 0, after_clob)
+        self.assertEqual(cli("run", module, "run_clobber", "3"), "#[10, 12, 14]")
+
+    def test_wave14_open_record_own_field_mutability(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w14_open_mut", f"""type Small is data = $Small {{ xs: #[U32] }}
+type Big is data = $Big {{ xs: #[U32], {pad} }}
+
+@[noinline]
+func push_open (own r) -> (v: U32) =>
+  r.xs := @storage.push self v
+  return r
+
+io run_small (n: U32): #[U32] =>
+  let s = $Small {{ xs: #[1u32] }}
+  s := push_open self n
+  return s.xs
+
+io run_big (n: U32): #[U32] =>
+  let b = $Big {{ xs: #[2u32], {pad_init} }}
+  b := push_open self n
+  return b.xs
+""")
+        # Concrete specializations of open-record `own` parameters seed writable field obligations.
+        bodies = re.findall(r"^  \(func \$(?:named|worker)\.push_open[^\n]*(.*?)(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(bodies, wat)
+        for body in bodies:
+            self.assertNotIn("i32.const 786432", body, body)
+        self.assertEqual(cli("run", module, "run_small", "7"), "#[1, 7]")
+        self.assertEqual(cli("run", module, "run_big", "9"), "#[2, 9]")

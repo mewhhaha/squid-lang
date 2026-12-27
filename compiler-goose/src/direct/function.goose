@@ -2231,9 +2231,7 @@ fn recordCheckedElemTag(f: Fn&, slot: u32, generation: u32, index: u32, step: u3
     f.checked_elems[at].known_tag = tag;
     return at, prev;
 }
-fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val, no_shrink: bool = false) {
-    let slot = w(g, container, 0);
-    let gen = w(g, container, 1);
+fn invalidateCheckedSlot(f: Fn&, slot: u32, gen: u32, no_shrink: bool = false) {
     if f.checked_arrays_len != 0 {
         var out: i64 = 0;
         for i in 0..f.checked_arrays_len {
@@ -2324,6 +2322,9 @@ fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val, no_shrink
         }
         f.checked_simd_len = sout;
     }
+}
+fn invalidateCheckedOwner(g: const Generator&, f: Fn&, container: Val, no_shrink: bool = false) {
+    invalidateCheckedSlot(f, w(g, container, 0), w(g, container, 1), no_shrink);
 }
 fn findCheckedLe(f: const Fn&, a: u32, b: u32) -> i64 {
     var i = f.checked_le_len;

@@ -254,6 +254,14 @@ fn isOwnerCheck(p: const Pass&) -> bool {
         endsWithConstant(p, 8, rt::owner_block_mask);
 }
 
+// Whether this step reads the generation of a slot that nothing after it reads. With the flat table all later reads of the
+// array take the slot. Otherwise a `local.tee` keeps the address of the table entry for them.
+fn isUnreadSlot(p: const Pass&, at: i64) -> bool {
+    let load = p.steps[at];
+    if load.opcode != wasm::OP_i32_load || at == 0 || p.steps[at - 1].opcode != wasm::OP_local_get || isOtherMemory(p, load) { return false; }
+    return offsetOf(p, load) == rt::flat_owner_base + rt::entry_generation && !isLive(p, p.steps[at - 1].operand);
+}
+
 // Notes the values on top of the stack that leave the function at this step.
 fn leave(p: Pass&, step: Step&, results: i64) -> bool {
     if p.stack.len < results { return false; }
@@ -621,7 +629,7 @@ fn mark(module: const wasm::Module&, p: Pass&, results: i64, needed: u64) -> boo
                     var can_go = true;
                     if p.steps[step.begin].opcode == wasm::OP_if_ && at == step.begin + 2 && p.steps[at - 1].opcode == wasm::OP_unreachable_ {
                         can_go = false;
-                        for i in step.first..step.begin { if p.steps[i].opcode == wasm::OP_i32_load { can_go = true; } }
+                        for i in step.first..step.begin { if p.steps[i].opcode == wasm::OP_local_tee || isUnreadSlot(p, i) { can_go = true; } }
                     }
                     if can_go && isUnseen(p, step.first, at) {
                         remove(p, step.first, at);

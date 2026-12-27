@@ -3792,6 +3792,12 @@ recursive fn visitReturn(self_: Analyzer&, m: const Module&, id: u32) -> Value {
     self_.rebinding_cell_slot = outer_rebind_slot;
     if leaves { checkClosureResult(self_, m, n.a, result); }
     if leaves && n.a != 0 && !result.exits && resultChecked(self_, m, n.b, m.typeOf(n.a)) && !ownedAs(self_, m, fact, m.typeOf(n.a), 0) { rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin, if fact == shell { result.weakened_site } else { 0 }); }
+    if leaves && n.a != 0 && !result.exits && n.b != self_.exempt_root && openType(self_, m, m.typeOf(n.a)) {
+        let check_ty = if n.b == m.bodies[self_.body].root { finalType(m, m.bodies[self_.body].scheme.root) } else { m.typeOf(n.a) };
+        if !openRecordOwned(self_, m, fact, check_ty, 0) {
+            rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin);
+        }
+    }
     if leaves && n.a != 0 && !result.exits && m.node(n.b).tag == core::Tag.block_ && m.node(n.b).c == 1 && (lends(self_, m, m.typeOf(n.a)) || storage::isShared(m.types, m.typeOf(n.a))) {
         rejectSubject(self_, m, culprit(self_, m, n.a), core::Code.result_not_owned, result.origin);
     }
@@ -8124,7 +8130,7 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
             for variable in variables {
                 if occurs(m, variable, p_inner, true, 0) { has_var = true; break; }
             }
-            if has_var && !hasConcreteNestedOwning(self_, m, p_inner, 0) {
+            if has_var && owns(self_, m, p_inner) && !hasConcreteNestedOwning(self_, m, p_inner, 0) {
                 let matches, slot = sameContainerShellSlot(self_, m, p_inner, ret_ty);
                 if matches {
                     shell_own_mask |= (1 as u32) << (pos as! u32);
@@ -8477,6 +8483,46 @@ recursive fn ownedAs(self_: Analyzer&, m: const Module&, fact: Fact, ty: u32, de
     for index in 0..shape.b {
         let declared = m.types.recordField(shape, index);
         if !ownedAs(self_, m, field(self_, fact, declared.name), declared.ty, depth + 1) { return false; }
+    }
+    return true;
+}
+
+// Check owning fields of an open-record return value against the body's
+// field obligations so writing a borrowed array into an open `own` parameter
+// cannot bypass `result_not_owned`.
+recursive fn openRecordOwned(self_: Analyzer&, m: const Module&, fact: Fact, ty: u32, depth: i64) -> bool {
+    if fact == deep || depth > 12 || ty == 0 || ty >= m.types.nodes.len { return true; }
+    if fact < first_record || fact >= spent { return true; }
+    let plain = unwrapUsage(m, ty);
+    let shape = m.types.node(plain);
+    if shape.tag != types::Tag.bound && shape.tag != types::Tag.variable && shape.tag != types::Tag.rigid {
+        return ownedAs(self_, m, fact, plain, depth);
+    }
+    let scheme = m.bodies[self_.body].scheme;
+    for goal in m.obligations[scheme.obligations.start..scheme.obligations.start + scheme.obligations.len] {
+        var fty: u32 = 0;
+        var owner_ty: u32 = 0;
+        if goal.kind == types::ObligationKind.writable_field {
+            owner_ty = goal.ty;
+            fty = goal.result;
+        } else if goal.kind == types::ObligationKind.update {
+            owner_ty = goal.result;
+            fty = goal.other;
+        } else {
+            continue;
+        }
+        if owner_ty == 0 || fty == 0 { continue; }
+        let gty = unwrapUsage(m, owner_ty);
+        let gn = m.types.node(gty);
+        let alt_ty = if goal.kind == types::ObligationKind.update && goal.ty != 0 { unwrapUsage(m, goal.ty) } else { 0 };
+        let an = if alt_ty != 0 { m.types.node(alt_ty) } else { gn };
+        let matches = gty == plain || (gn.tag == shape.tag && gn.a == shape.a && gn.b == shape.b) ||
+            (alt_ty != 0 && (alt_ty == plain || (an.tag == shape.tag && an.a == shape.a && an.b == shape.b)));
+        if !matches { continue; }
+        let part = field(self_, fact, goal.name);
+        if !ownedAs(self_, m, part, fty, depth + 1) || !openRecordOwned(self_, m, part, fty, depth + 1) {
+            return false;
+        }
     }
     return true;
 }

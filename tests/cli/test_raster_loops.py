@@ -1,6 +1,7 @@
 """Code generation and runtime laws for the rasterizer reductions."""
 
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -292,6 +293,11 @@ io speculate (n: U32): U32 =>
         self.assertRegex(report, r"opt: parallel-batch .*outcome=declined reason=may-allocate")
         control = HERE / "compiler/pure_lazy_use_dispatches_via_squid_par_and_runs_aot_multithreaded.sq"
         self.assertRegex(self.report(control), r"opt: parallel-batch .*outcome=known reason=worker")
+        # A host finds the captured arrays by this tag (SQ2). SQ1, 0x5311, had other slots.
+        cli("build", control, self.work / "parallel.wasm", "--no-cache")
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", self.work / "parallel.wasm"], text=True)
+        constants = [int(value) for value in re.findall(r"i32\.const (\d+)", wat)]
+        self.assertEqual({value >> 16 for value in constants if value >> 24 == 0x53}, {0x5312})
 
     def test_nested_yield(self):
         module, wat = self.build("wide_producer")

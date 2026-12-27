@@ -3828,6 +3828,45 @@ recursive fn seedBoxedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, ti
             if oerr != Error.none { continue; }
             seedBoxedWritableLeaves(g, f, m, ty, ptr, base_off + off, g.types.tupleItems(direct_ty)[i], depth + 1);
         }
+    } else if (n.tag == types::Tag.bound || n.tag == types::Tag.variable || n.tag == types::Tag.rigid) && m.unit == f.unit {
+        // Polymorphic open-record `own` parameter: seed concrete unshared fields
+        // proven by the active function's field obligations.
+        let obody .= enclosingBody(g, f);
+        if !obody { return; }
+        var rec_ty = direct_ty;
+        if dtag == wasmty::Tag.nominal {
+            let is_pk, _, pk_err = g.types.packedBitfieldCarrier(rec_ty);
+            if pk_err != Error.none || is_pk { return; }
+            let cases, cerr = g.types.variants(rec_ty);
+            if cerr != Error.none || cases.len != 1 { return; }
+            let boxed, berr = g.types.boxed(rec_ty);
+            if berr != Error.none { return; }
+            if boxed {
+                let outlined, oerr = g.types.variantOutlined(rec_ty, 0);
+                if oerr != Error.none || outlined { return; }
+            }
+            rec_ty = g.types.variant_payloads[cases.payloads];
+        }
+        if tagOf(g, rec_ty) != wasmty::Tag.record { return; }
+        let obs = obody.scheme.obligations;
+        for at in 0..(obs.len as i64) {
+            let goal = m.obligations[obs.start + at];
+            if (goal.kind != types::ObligationKind.field && goal.kind != types::ObligationKind.writable_field) ||
+                goal.ty == 0 || goal.result == 0 { continue; }
+            var gty = goal.ty;
+            while gty > types::never && (m.types.node(gty).tag == types::Tag.usage || m.types.node(gty).tag == types::Tag.forall) {
+                gty = m.types.node(gty).a;
+            }
+            let gn = m.types.node(gty);
+            if gty != tid && !(gn.tag == n.tag && gn.a == n.a && gn.b == n.b) { continue; }
+            let name, ok = g.types.fieldNameOf(m, goal.name, false);
+            if !ok { continue; }
+            let pos = g.types.findField(rec_ty, name);
+            if pos < 0 { continue; }
+            let off, oerr = g.types.recordFieldByteOffset(rec_ty, pos);
+            if oerr != Error.none { continue; }
+            seedBoxedWritableLeaves(g, f, m, goal.result, ptr, base_off + off, g.types.recordField(rec_ty, pos).ty, depth + 1);
+        }
     }
 }
 
@@ -3881,6 +3920,37 @@ recursive fn seedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TI
         for ty, i in m.types.list(types::List { n.a, n.b }) {
             let part, perr = tupleItem(g, f, value, i, 0);
             if perr == Error.none { seedWritableLeaves(g, f, m, ty, part, depth + 1); }
+        }
+    } else if (n.tag == types::Tag.bound || n.tag == types::Tag.variable || n.tag == types::Tag.rigid) && m.unit == f.unit {
+        let obody .= enclosingBody(g, f);
+        if !obody { return; }
+        var inner = value;
+        if tag == wasmty::Tag.nominal {
+            let cases, cerr = g.types.variants(value.ty);
+            if cerr != Error.none || cases.len != 1 { return; }
+            let payload = g.types.variant_payloads[cases.payloads];
+            let layout, lerr = g.types.layout(payload);
+            if lerr != Error.none || layout.len != value.len { return; }
+            inner = Val { payload, value.start, value.len };
+        }
+        if tagOf(g, inner.ty) != wasmty::Tag.record { return; }
+        let obs = obody.scheme.obligations;
+        for at in 0..(obs.len as i64) {
+            let goal = m.obligations[obs.start + at];
+            if (goal.kind != types::ObligationKind.field && goal.kind != types::ObligationKind.writable_field) ||
+                goal.ty == 0 || goal.result == 0 { continue; }
+            var gty = goal.ty;
+            while gty > types::never && (m.types.node(gty).tag == types::Tag.usage || m.types.node(gty).tag == types::Tag.forall) {
+                gty = m.types.node(gty).a;
+            }
+            let gn = m.types.node(gty);
+            if gty != tid && !(gn.tag == n.tag && gn.a == n.a && gn.b == n.b) { continue; }
+            let name, ok = g.types.fieldNameOf(m, goal.name, false);
+            if !ok { continue; }
+            let pos = g.types.findField(inner.ty, name);
+            if pos < 0 { continue; }
+            let part, perr = recordField(g, f, inner, pos, 0);
+            if perr == Error.none { seedWritableLeaves(g, f, m, goal.result, part, depth + 1); }
         }
     }
 }
