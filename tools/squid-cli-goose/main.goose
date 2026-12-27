@@ -19,7 +19,7 @@ import project;
 
 struct Options {
     fmt: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
-    json: bool = false, deny: bool = false, performance: bool = true, simplify: bool = false,
+    json: bool = false, deny: bool = false, performance: bool = true, simplify: bool = false, entry: Text = "",
 }
 struct Stats { files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0 }
 
@@ -30,7 +30,7 @@ fn lint_file(opts: Options, stats: Stats&, path: Text, s: Text, out: u8[>..]&) -
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
     lint(s,w,issues,messages,path);
-    if opts.performance && valid && !performance_lint(path,s,w,issues,messages) {
+    if opts.performance && valid && !performance_lint(path,s,w,issues,messages,opts.entry) {
         write_stderr(str("Could not complete compiler performance checks for ",path,"\n"));
     }
     var line = 1;
@@ -96,15 +96,26 @@ fn editor(argv: u8[:][:]) -> i32 {
     var opts = Options {..};
     opts.fmt = argv[1] == "fmt";
     var paths: Text[>..] = [];
+    var need_entry = false;
     for a in argv[2..] {
+        if need_entry {
+            if !ends_with(a,".sq") || !file_exists(a) { return fail("Expected an existing .sq file after --entry",2); }
+            opts.entry = a;
+            need_entry = false;
+            continue;
+        }
         if one_of(a,"--help -h") {
             if opts.fmt { print("Usage: squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>"); }
-            else { print("Usage: squid lint [--no-performance] [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
+            else { print("Usage: squid lint [--entry FILE.sq] [--no-performance] [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
             return 0;
         }
         if opts.fmt && one_of(a,"--stdin -") { opts.stdin = true; }
         else if opts.fmt && a == "--check" { opts.check = true; }
         else if opts.fmt && a == "--stdout" { opts.stdout = true; }
+        else if !opts.fmt && a == "--entry" {
+            if opts.entry.len > 0 { return fail("Expected one --entry",2); }
+            need_entry = true;
+        }
         else if !opts.fmt && a == "--no-performance" { opts.performance = false; }
         else if !opts.fmt && a == "--json" { opts.json = true; }
         else if !opts.fmt && a == "--deny-warnings" { opts.deny = true; }
@@ -112,6 +123,7 @@ fn editor(argv: u8[:][:]) -> i32 {
         else if starts_with(a,"-") { return fail(str("Unknown option for squid ",argv[1],": ",a),2); }
         else { paths.push(a); }
     }
+    if need_entry { return fail("Missing file after --entry",2); }
     if opts.stdin && paths.len > 0 { return fail("Cannot combine --stdin with paths",2); }
     if paths.len == 0 {
         if opts.fmt && !opts.stdin { return fail("Expected a file, directory or --stdin",2); }

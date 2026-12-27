@@ -128,7 +128,8 @@ fn expression_words(t: Word, out: Word[>..]&) {
                 level--;
             }
             if part.text == "{" { level++; }
-            let item = Word {part.text,part.tag,t.start+pos+part.start,t.start+pos+part.end,t.line,t.col+pos+part.start,t.indent};
+            let item = Word {part.text,part.tag,part.starts_statement,t.start+pos+part.start,
+                             t.start+pos+part.end,t.line,t.col+pos+part.start,t.indent};
             out.push(item);
         }
         pos = end;

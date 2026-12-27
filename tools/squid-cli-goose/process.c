@@ -292,6 +292,30 @@ int64_t squid_cwd(Bytes buffer) {
 #endif
 }
 
+// Resolve both paths through the OS. Collapsing ".." lexically would
+// silently approve a different standard library behind a directory link.
+_Bool squid_same_location(Bytes a, Bytes b) {
+    if (!a.len || !b.len || a.data[a.len-1] || b.data[b.len-1]) return 0;
+#ifdef _WIN32
+    BY_HANDLE_FILE_INFORMATION info[2];
+    for (int i = 0; i < 2; i++) {
+        wchar_t name[32768];
+        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, i ? b.data : a.data, -1, name, 32768)) return 0;
+        HANDLE h = CreateFileW(name, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (h == INVALID_HANDLE_VALUE) return 0;
+        BOOL ok = GetFileInformationByHandle(h, &info[i]);
+        CloseHandle(h);
+        if (!ok) return 0;
+    }
+    return info[0].dwVolumeSerialNumber == info[1].dwVolumeSerialNumber &&
+           info[0].nFileIndexHigh == info[1].nFileIndexHigh && info[0].nFileIndexLow == info[1].nFileIndexLow;
+#else
+    struct stat x, y;
+    return stat(a.data, &x) == 0 && stat(b.data, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+#endif
+}
+
 // Inspect one path component without following links. The generator reader
 // only accepts regular project files. A virtual output may be missing.
 int64_t squid_path_kind(Bytes path) {

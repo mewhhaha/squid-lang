@@ -88,19 +88,24 @@ fn append_issues(out: u8[>..]&, s: Text, issues: const Issue[:], messages: Text)
 }
 
 // An explicit pull never populates the live editor's ordinary diagnostic cache.
-fn pull_performance(server: Session, uri: Text, s: Text) -> u8[>..] {
+fn pull_performance(server: Session, uri: Text, s: Text, entry: Text) -> u8[>..] {
     let path = file_path(uri);
     if path.len == 0 { return str("[]"); }
+    // Probes use the project's defaults. Never measure a different build
+    // when the live server has explicit compiler overrides.
+    for opt in server.options { if opt != "--stdio" { return str("[]"); } }
     var w: Word[>..] = [];
     var layout: u32[>..] = [];
     if !scan(s,w,layout) { return str("[]"); }
-    // Only the entry is overlaid. Avoid stale types from other open files.
+    // Only the requested document is overlaid. A different entry or its
+    // imports might have unsaved edits in another open document.
     if server.docs.len > 1 {
+        if entry.len > 0 { return str("[]"); }
         for t in w { if one_of(t.text,"import export") { return str("[]"); } }
     }
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    if !performance_lint(path,s,w,issues,messages) { return str(""); }
+    if !performance_lint(path,s,w,issues,messages,entry) { return str(""); }
     var out = str("[");
     append_issues(out,s,issues,messages);
     out.push(']');
