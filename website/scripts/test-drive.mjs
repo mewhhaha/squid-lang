@@ -840,18 +840,22 @@ for (let batch = 0; batch < 64; batch++) {
         if (name === 260) {
           // Both side shoots must move with the main bough. A change
           // of growth code midway through the group tears it apart.
+          // Each of the lower 17 whorls has six branches, then four
+          // per whorl. The separate shoots above them are simple quads.
+          const grouped = (17 * 6 + 4 * 4) * (9 + 2 * 4);
           const codes = new Set();
           let count = 0,
             code;
           for (let j = 0; j < points.length; j += 8) {
             const trait = words[i + 4 + j + 7];
             if (((trait >>> 16) & 255) !== 1) continue;
-            if (count % 17 === 0) code = trait >>> 24;
+            const first = count < grouped ? count % 17 === 0 : (count - grouped) % 4 === 0;
+            if (first) code = trait >>> 24;
             assert.equal(trait >>> 24, code);
             codes.add(code);
             count++;
           }
-          assert.equal(count % 17, 0);
+          assert.equal(count, grouped + (27 + 3) * 4);
           assert(codes.size > 70);
         }
         if (name >= 571 && name <= 576) {

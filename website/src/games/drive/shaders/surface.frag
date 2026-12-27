@@ -780,9 +780,12 @@ void main() {
   }
 #elif defined(FAR)
   vec2 flip = vec2(colour.a > 0.5 ? 1.0 - skin.x : skin.x, skin.y);
-  bool cherry = (made.w & 1u) != 0u;
-  flip.y = 0.5 * (flip.y + float(made.w >> 1));
-  flip.x = cherry ? (1.0+2.0*flip.x)/3.0 : flip.x/3.0;
+  // The left half contains two different firs per row. The wider
+  // wild cherry fills the right half of each row.
+  bool cherry = made.w >= 6u;
+  float row = float(cherry ? made.w - 6u : made.w / 2u);
+  flip.y = (row + flip.y) / 3.0;
+  flip.x = cherry ? 0.5 + 0.5 * flip.x : (float(made.w & 1u) + flip.x) * 0.25;
   vec4 seen = texture(tree_tint, flip);
   float lod = max(0.0, log2(length(fwidth(flip)*vec2(textureSize(tree_tint,0))) * 0.53));
   if (seen.a * (1.0 + lod * 0.19) < 0.43) discard;

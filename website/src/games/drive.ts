@@ -1343,9 +1343,9 @@ class Painter {
     this.#herds.set(TREE_CAPTURE, one);
     gl.bindBuffer(gl.ARRAY_BUFFER, one.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 0, 16]), gl.STATIC_DRAW);
-    const height = this.#weak ? 448 : 896;
-    const width = (3 * height) / 2;
-    const target = this.#target(width, height * 2, [
+    const height = this.#weak ? 320 : 640;
+    const width = 2 * height;
+    const target = this.#target(width, height * 3, [
       gl.RGBA8,
       gl.RGBA8,
       gl.RG16F,
@@ -1358,14 +1358,17 @@ class Painter {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     this.#sendFrame({ eye: [0, 0, 0] });
-    // The cherry has a spreading crown. Give it twice the space of
-    // the fir, with the same height and a little headroom for wind.
-    for (const [row, turn] of [0.39, 4.71].entries()) {
-      gl.uniform1f(at("captureAngle"), turn);
-      for (const [mesh, x, pixels, span] of [
-        [fir, 0, height / 2, 0.55],
-        [cherry, height / 2, height, 1.02],
+    // Each row has two firs and one wild cherry. The six fir crowns
+    // use exactly the growth parameters of their roadside counterparts.
+    // The full resolution texture is 1280 × 1920.
+    for (let row = 0; row < 3; row++) {
+      for (const [mesh, x, pixels, span, form] of [
+        [fir, 0, height / 2, 0.6, 2 * row],
+        [fir, height / 2, height / 2, 0.6, 2 * row + 1],
+        [cherry, height, height, 1.02, 6 + row],
       ] as const) {
+        gl.uniform1f(at("captureAngle"), 0.39 + 2.4 * form);
+        gl.uniform1f(at("captureForm"), form);
         gl.viewport(x, row * height, pixels, height);
         const flat = [2 / span, 0, 0, 0, 0, 2 / 1.12, 0, 0, 0, 0, -1, 0, 0, -1.01 / 1.12, 0, 1];
         gl.uniformMatrix4fv(at("view"), false, flat);
@@ -1380,7 +1383,7 @@ class Painter {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.frame);
       gl.readBuffer(gl.COLOR_ATTACHMENT0 + i);
       this.#bind(name, texture);
-      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 0, 0, width, height * 2, 0);
+      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 0, 0, width, height * 3, 0);
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);

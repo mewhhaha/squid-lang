@@ -618,10 +618,16 @@ arching ferns and broadleaf shrubs. A fir bough has a crooked leader with
 the twigs. At startup the renderer bakes these and the curved cherry
 sprays into two layers of the material array. Premultiplied colours keep
 the edges clean as the smaller mip levels average the needles and gaps.
-Each near fir carries 21 whorls. The arched bough and both side sprays
-share a growth code, so their angle, reach and sag vary together from
-tree to tree. The tips flex farther than the trunk in the wind.
-The renderer records two views of each tree species. Between 78% and
+Each near fir carries 21 whorls, 27 intermediate shoots and a tuft of
+three shoots at the top. The arched bough and both side sprays share a
+growth code, so their angle, reach and sag vary together from tree to
+tree. Each cherry fork supports smaller branches with fans of leaves
+attached along the wood. Their tips flex farther than the trunk in wind.
+
+At full resolution a 1280 × 1920 texture holds six fir crowns and three
+wild cherries. Tall trees with shaded lower branches and shorter trees
+growing in open ground keep their distinctive outlines in the distance.
+The same growth parameters shape the near and far trees. Between 78% and
 100% of the detail range a shared coverage mask blends the near branches
 into the distant tree images.
 
