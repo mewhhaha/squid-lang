@@ -36,7 +36,7 @@ let no_place: i64 = 4;
 
 let no_global: u32 = 0xffffffff;
 // Numbers of arrays are below this.
-let array_limit: u32 = 786432;
+let array_limit: u32 = 786432 * rt::entry_bytes;
 
 struct Step {
     opcode: u8 = 0,
@@ -228,20 +228,23 @@ fn hasOpcodes(p: const Pass&, opcodes: const u8[:]) -> bool {
 fn isCheck(p: const Pass&) -> bool {
     return hasOpcodes(p, [wasm::OP_local_get, wasm::OP_local_get, wasm::OP_i32_ge_u, wasm::OP_if_]) || isOwnerCheck(p);
 }
+// Whether the constant this many steps before the end is `value`.
+fn endsWithConstant(p: const Pass&, before: i64, value: u32) -> bool { return constantOf(p, p.steps.len - before) == value; }
 // The table entry of an owner is found by its slot, and its last word has to be the generation.
 fn isOwnerCheck(p: const Pass&) -> bool {
-    // Where the start of the owner blocks is part of the load, its offset takes three bytes.
-    if hasOpcodes(p, [wasm::OP_i32_shl, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) {
-        let end = p.steps[p.steps.len - 4].end;
-        let offset = rt::flat_owner_base + rt::entry_generation;
-        return p.code[end - 3] as u32 == ((offset & 127) | 128) && p.code[end - 2] as u32 == ((offset >> 7 & 127) | 128) && p.code[end - 1] as u32 == offset >> 14;
+    if !hasOpcodes(p, [wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) { return false; }
+    // The offset of a load follows its alignment.
+    let load = p.steps[p.steps.len - 4];
+    var place = load.at + 2;
+    let offset, _ = wasm::codeU32(p.code[..], place);
+    // Where the start of the owner blocks is part of the load, the slot is all there is before it.
+    if offset == rt::flat_owner_base + rt::entry_generation { return true; }
+    if offset != rt::entry_generation { return false; }
+    if hasOpcodes(p, [wasm::OP_i32_const, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) {
+        return endsWithConstant(p, 7, rt::flat_owner_base);
     }
-    if !hasOpcodes(p, [wasm::OP_i32_shl, wasm::OP_i32_const, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) &&
-        !hasOpcodes(p, [wasm::OP_i32_and, wasm::OP_i32_const, wasm::OP_i32_shl, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) {
-        return false;
-    }
-    let generation = p.steps[p.steps.len - 4];
-    return p.code[generation.end - 1] == rt::entry_generation;
+    return hasOpcodes(p, [wasm::OP_i32_const, wasm::OP_i32_and, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) &&
+        endsWithConstant(p, 8, rt::owner_block_mask);
 }
 
 // Notes the values on top of the stack that leave the function at this step.

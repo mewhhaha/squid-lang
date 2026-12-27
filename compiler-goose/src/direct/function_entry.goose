@@ -3915,7 +3915,7 @@ fn releaseFrame(g: Generator&, f: Fn&, owner_mark: u32, stack_mark: u32, escaped
         gget(g, rt.owner_top);
         lget(g, owner_mark);
         op(g, OP_i32_sub);
-        i32Const(g, frame_compaction_owners);
+        i32Const(g, frame_compaction_owners * rt::entry_bytes);
         op(g, OP_i32_ge_u);
         let _ = open(g, f, OP_if_);
         for index in 0..moves.len {
@@ -6794,7 +6794,7 @@ fn resetEntry(g: Generator&, f: Fn&) {
         i32Const(g, 0);
         gset(g, rt.fork_owner_mark);
     }
-    i32Const(g, 1);
+    i32Const(g, rt::first_slot);
     callf(g, rt.release);
     emitSeqReleaseCall(g);
     i32Const(g, 0);
@@ -6821,7 +6821,7 @@ fn discardResponse(g: Generator&, f: Fn&) {
 }
 fn releaseEntry(g: Generator&, rewind_stack: bool = true) {
     let rt = g.runtime_();
-    i32Const(g, 1);
+    i32Const(g, rt::first_slot);
     callf(g, rt.release);
     emitSeqReleaseCall(g);
     if rewind_stack {
@@ -6848,6 +6848,8 @@ fn emitInvocationFinish(g: Generator&, m: const Module&) {
     lget(g, before);
     gget(g, owner_top);
     op(g, OP_i32_sub);
+    i32Const(g, rt::entry_bytes);
+    op(g, OP_i32_div_u);
     op(g, OP_end);
     finish(g, function, f);
     g.module.exportItem("squid:finish_invocation", wasm::EXPORT_function, function);

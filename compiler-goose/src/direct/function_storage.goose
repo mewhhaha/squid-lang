@@ -1102,21 +1102,17 @@ fn emitOwnerEntryUnchecked(g: Generator&, slot: u32) {
     let rt = g.runtime_();
     if rt.layout.flat_owners != 0 {
         lget(g, slot);
-        i32Const(g, 4);
-        op(g, OP_i32_shl);
         i32Const(g, rt.layout.flat_owners);
     } else {
         lget(g, slot);
-        i32Const(g, 6);
+        i32Const(g, rt::owner_directory_shift);
         op(g, OP_i32_shr_u);
         i32Const(g, rt::owner_directory_mask);
         op(g, OP_i32_and);
         loadI32(g, rt.layout.owner_table);
         lget(g, slot);
-        i32Const(g, 255);
+        i32Const(g, rt::owner_block_mask);
         op(g, OP_i32_and);
-        i32Const(g, 4);
-        op(g, OP_i32_shl);
     }
     op(g, OP_i32_add);
 }
@@ -1141,21 +1137,17 @@ fn emitOwnerEntry(g: Generator&, f: Fn&, slot: u32, generation: u32, entry: u32,
 // address of the table entry has to be computed. checkedEntry does that for an array that changes.
 fn checkFlatArray(g: Generator&, f: Fn&, slot: u32, generation: u32) -> u32, u32 {
     let first = g.runtime_().layout.flat_owners;
-    let place = local32(g, f);
     let base = local32(g, f);
     let length = local32(g, f);
     lget(g, slot);
-    i32Const(g, 4);
-    op(g, OP_i32_shl);
-    ltee(g, place);
     loadI32(g, first + rt::entry_generation);
     lget(g, generation);
     op(g, OP_i32_ne);
     trap(g, f);
-    lget(g, place);
+    lget(g, slot);
     loadI32(g, first + rt::entry_base);
     lset(g, base);
-    lget(g, place);
+    lget(g, slot);
     loadI32(g, first + rt::entry_length);
     lset(g, length);
     recordCheckedGrow(f, slot, generation, 0xffffffff);

@@ -469,7 +469,7 @@ fn ensureTraceVisitArray(g: Generator&, fns: const TraceFns&) -> u32, Error {
     let rows = local32(g, f);
     let done = open(g, f, OP_block);
     lget(g, 1); loadI32(g); ltee(g, slot);
-    traceField(g, 0, trace_owner_mark); op(g, OP_i32_sub); ltee(g, cell);
+    traceField(g, 0, trace_owner_mark); op(g, OP_i32_sub); i32Const(g, rt::entry_bytes); op(g, OP_i32_div_u); ltee(g, cell);
     traceField(g, 0, trace_owners_len); op(g, OP_i32_ge_u); br(g, f, OP_br_if, done);
     traceField(g, 0, trace_owners); lget(g, cell); i32Const(g, 2); op(g, OP_i32_shl); op(g, OP_i32_add); lset(g, cell);
     lget(g, cell); loadI32(g); ltee(g, entry);
@@ -594,7 +594,7 @@ fn ensureTraceBegin(g: Generator&, fns: const TraceFns&) -> u32, Error {
     lget(g, high); i32Const(g, trace_bucket_shift); op(g, OP_i32_shr_u); traceField(g, 0, trace_dir_first); op(g, OP_i32_sub); traceAddConst(g, 1);
     storeI32(g, trace_dir_len);
     close(g, f);
-    lget(g, 0); gget(g, g.runtime_().owner_top); lget(g, 1); op(g, OP_i32_sub); storeI32(g, trace_owners_len);
+    lget(g, 0); gget(g, g.runtime_().owner_top); lget(g, 1); op(g, OP_i32_sub); i32Const(g, rt::entry_bytes); op(g, OP_i32_div_u); storeI32(g, trace_owners_len);
     lget(g, 0); i32Const(g, 64); storeI32(g, trace_blocks_cap);
     lget(g, 0); i32Const(g, 128); storeI32(g, trace_hash_cap);
     lget(g, 0); i32Const(g, 16); storeI32(g, trace_arrays_cap);
@@ -1219,8 +1219,6 @@ fn traceInUse(g: Generator&) {
     gget(g, rt.heap_live_bytes);
     op(g, OP_i32_add);
     gget(g, rt.owner_top);
-    i32Const(g, 4);
-    op(g, OP_i32_shl);
     op(g, OP_i32_add);
 }
 
@@ -1284,8 +1282,6 @@ fn startTrace(g: Generator&, out: u8[>..<]&, plan: emit::Trace) {
     out.push(OP_global_get); wasm::uleb(out, rt.heap_live_bytes);
     out.push(OP_i32_add);
     out.push(OP_global_get); wasm::uleb(out, rt.owner_top);
-    out.push(OP_i32_const); wasm::sleb(out, 4);
-    out.push(OP_i32_shl);
     out.push(OP_i32_add);
     out.push(OP_local_set); wasm::uleb(out, plan.base);
 }
