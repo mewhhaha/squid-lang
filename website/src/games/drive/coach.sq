@@ -91,7 +91,7 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
   let tuck = d.tuck * (below * below * 0.58 + rocker * 0.42)
   let recess = 0.0040 * smoothstep (-0.002) 0.025 (depth - d.seam)
   let rise = max 0.0 (y - car.radius)
-  let offset = abs z - car.wheelbase * 0.5
+  let offset = abs (z - fleet.axle_mid car) - car.wheelbase * 0.5
   let radius = sqrt (rise * rise + offset * offset) - arch car
   let relief = (1.0 - smoothstep 0.016 d.reach radius) * smoothstep 0.028 0.106 depth
   let swell = relief * (d.flare + 0.72 * tuck)
@@ -163,26 +163,28 @@ const count = far + corners + apron
 // under the bumper, and keep the wheelhouse endpoints at sill height.
 func valance (car: Chassis) -> (z: F32): F32 =>
   if car.id != fleet.trabant: return base
-  let rise = smoothstep (car.wheelbase * 0.5 + arch car + 0.029) (car.length * 0.5 - margin) (abs z)
+  let at = if z < 0.0 then 0.0 - fleet.axle_mid car else fleet.axle_mid car
+  let rise = smoothstep (at + car.wheelbase * 0.5 + arch car + 0.029) (car.length * 0.5 - margin) (abs z)
   return base + rise * (if z > 0.0 then 0.137 else 0.119)
 
 func station (car: Chassis) -> (i: U32): (F32,F32) =>
   let edge = car.length * 0.5 - margin
   let axle = car.wheelbase * 0.5
   let width = arch car + 0.029
+  let mid = fleet.axle_mid car
   let near = axle - width
   if i < apron or i > count - apron:
     let n = if i < apron then i else count - i
     let t = U32.to_f32 n / U32.to_f32 apron
-    let z = lerp edge (axle + width) t
-    let at = if i < apron then 0.0 - z else z
+    let sign = if i < apron then -1.0 else 1.0
+    let at = lerp (sign * edge) (mid + sign * (axle + width)) t
     return (at, valance car at)
   if i > apron + corners and i < far:
     let r = U32.to_f32 (i - apron - corners) / U32.to_f32 doors
-    return (near * (2.0 * r - 1.0), base)
+    return (mid + near * (2.0 * r - 1.0), base)
   let front = i >= far
   let (x,y) = opening car (if front then i - far else i - apron)
-  return (if front then axle + x else x - axle, y)
+  return (mid + (if front then axle + x else x - axle), y)
 // More sections at the corners, where the edge of the bonnet rolls
 // into the wing. Each row terminates exactly on the opposite half.
 const width = 17u32
@@ -323,7 +325,7 @@ func underside (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
   let down = vec 0.0 (-1.0) 0.0
   let inner = car.wheelbase * 0.5 + arch car + 0.029
   let z = (car.length * 0.5 - margin) * sign
-  out := corner self (vec 0.0 base (inner * sign)) down 0.0 0.0 skin
+  out := corner self (vec 0.0 base (fleet.axle_mid car + inner * sign)) down 0.0 0.0 skin
   for i in 0..apron + width:
     if i < apron:
       let (at,y) = station car (if sign < 0.0 then apron - i else count - apron + i)
@@ -448,7 +450,7 @@ func scoop (out: own Shape) -> (first: U32) -> (car: Chassis) -> (p: Profile) ->
   let (z,y) = latch car p
   let coupe = car.id == fleet.trueno
   let half = car.wheelbase*0.5-arch car-0.029
-  let station = (1.0+z/half)*0.5*doors.to_f32
+  let station = (1.0+(z-fleet.axle_mid car)/half)*0.5*doors.to_f32
   let start = apron + corners + F32.to_u32 (station-2.0)
   let index = first + ranks * start
   let left = way < 0.0
@@ -535,5 +537,5 @@ pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): 
     out := end_panel self car p d way sign
     if car.id == fleet.trabant:
       out := underside self car p d way sign
-    out := wheelhouse self car p d way (sign * car.wheelbase * 0.5)
+    out := wheelhouse self car p d way (fleet.axle_mid car + sign * car.wheelbase * 0.5)
   return out

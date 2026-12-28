@@ -634,6 +634,9 @@ function lensFaces(points, indices) {
     });
   };
 }
+const frontOverhangs = [0.835, 0.759, 0.806, 0.6, 0.68, 0.57];
+const rearOverhangs = [0.97, 0.996, 0.704, 0.978, 0.605, 0.92];
+const axleOffsets = rearOverhangs.map((rear, i) => (rear - frontOverhangs[i]) / 2);
 const wheelbases = [2.4, 2.57, 2.475, 2.4, 2.42, 2.02];
 const outerRadii = [0.2888, 0.30455, 0.2888, 0.2971, 0.2888, 0.2811];
 const sections = [0.185, 0.195, 0.185, 0.165, 0.185, 0.145];
@@ -1651,7 +1654,7 @@ for (let batch = 0; batch < 64; batch++) {
             // of allowance for sidewall bulge and shear. The strip
             // slopes away from the wheel even on rebound.
             const envelope = Math.hypot(radius + 0.004, sections[id] * 0.5 + 0.024);
-            assert(Math.sign(z) * reach - z > envelope + 0.018);
+            assert(axleOffsets[id] + Math.sign(z) * reach - z > envelope + 0.018);
           }
           for (const strip of flaps) {
             // The skin offset restores one neutral plane through both faces.
@@ -1683,7 +1686,7 @@ for (let batch = 0; batch < 64; batch++) {
             if (
               ((trait >>> 16) & 255) === 39 &&
               Math.abs(points[j]) > 0.6 &&
-              Math.abs(points[j + 2]) > reach + 0.18
+              Math.abs(points[j + 2] - axleOffsets[id]) > reach + 0.18
             )
               inserts.add((points[j] < 0 ? 1 : 0) + (points[j + 2] < 0 ? 2 : 0));
             if (((trait >>> 16) & 255) === 25) {
@@ -1699,7 +1702,7 @@ for (let batch = 0; batch < 64; batch++) {
             // The low carpet must stop between the two wheel wells.
             // At full lock even the inner edge of the rim is visible.
             if (((trait >>> 16) & 255) === 17 && points[j + 1] < 0.3) {
-              assert(Math.abs(points[j + 2]) < reach - 0.34);
+              assert(Math.abs(points[j + 2] - axleOffsets[id]) < reach - 0.34);
             }
             if (((trait >>> 16) & 255) !== 17) continue;
             const x = points[j],
@@ -1713,7 +1716,7 @@ for (let batch = 0; batch < 64; batch++) {
               // Enclose the steered tyre in a sphere, with room for
               // the full 80 mm of upwards suspension travel.
               const top = Math.max(0, y - radius - 0.08);
-              assert(Math.hypot(top, reach - z) > sweep + 0.006);
+              assert(Math.hypot(top, axleOffsets[id] + reach - z) > sweep + 0.006);
               if (Math.abs(x) > Math.abs(kickEdges.get(side) ?? 0)) kickEdges.set(side, x);
             }
           }
@@ -3166,6 +3169,17 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     }
     const separation = dir.reduce((sum, v, i) => sum + v * (loc(1)[i] - loc(3)[i]), 0);
     assert(Math.abs(separation - wheelbases[id]) < 0.0002);
+    // Compare each model's actual posed hubs to both bumper datums, even
+    // when the car has non-zero pitch, roll, compression and steer.
+    for (const [k, sign, overhang] of [
+      [1, 1, frontOverhangs[id]],
+      [2, 1, frontOverhangs[id]],
+      [3, -1, rearOverhangs[id]],
+      [4, -1, rearOverhangs[id]],
+    ]) {
+      const along = dir.reduce((sum, v, i) => sum + v * (loc(k)[i] - loc(0)[i]), 0);
+      assert(Math.abs(lengths[id] / 2 - along * sign - overhang) < 0.0002);
+    }
     assert.deepEqual(lights.subarray(4 * car, 4 * car + 3), loc(0));
     assert.deepEqual(lights.subarray(24 + 4 * car, 27 + 4 * car), dir);
     assert(Math.abs(lights[27 + 4 * car] * 2 - lengths[id]) < 0.0002);
@@ -4007,7 +4021,8 @@ function checkSchool() {
       [4, 28],
       [6, 55],
       [18, 10],
-      [1, 9],
+      [8, 2],
+      [1, 8],
       [2, 18],
       [4, 110],
     ],

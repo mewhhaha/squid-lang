@@ -648,14 +648,18 @@ void deposits(inout Skin s, vec3 q, float flank, bool lens, bool panel) {
               french ? 1.8525 : escort ? 1.989 : 2.1025;
   float width = trabi ? 1.505 : munich ? 1.645 : golf ? 1.665 :
                 french || escort ? 1.572 : 1.625;
-  float strip_x = sign(q.x) * (mix(side,width-side,smoothstep(-axle,axle,q.z)) + q.z + end);
+  // Spray starts at each wheel, while the texture wraps at the
+  // bumpers. Subtract the same axle midpoint as the body press.
+  float station = q.z - (trabi ? 0.175 : munich ? 0.1185 : golf ? -0.051 :
+                          french ? -0.0375 : escort ? 0.189 : 0.0675);
+  float strip_x = sign(q.x) * (mix(side,width-side,smoothstep(-axle,axle,station)) + q.z + end);
   vec2 uv = vec2(strip_x, q.y + 0.21*abs(strip_x));
   vec3 grainy = texture(grain, uv * vec2(2.6, 3.2)).bga;
   vec4 spray = texture(clouds, uv * vec2(0.37,0.81));
   // The film is deepest immediately behind each arch. A few faster
   // flecks reach the window line before the sill is fully covered.
-  float rear = 1.0 - smoothstep(0.09,0.54,abs(q.z+axle+0.58));
-  float front = 1.0 - smoothstep(0.14,0.95,abs(q.z-axle+0.69));
+  float rear = 1.0 - smoothstep(0.09,0.54,abs(station+axle+0.58));
+  float front = 1.0 - smoothstep(0.14,0.95,abs(station-axle+0.69));
   float apron = smoothstep(end-0.45,end-0.08,-q.z);
   float fan = max(rear,front) * smoothstep(0.0,0.49,flank);
   float height = q.y - 0.29*fan - 0.10*apron;
