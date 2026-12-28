@@ -1,5 +1,3 @@
-import { triangle } from "./projection.ts";
-
 // Integrate light through the same panels used for the car's windows.
 // XYZ is in the chassis frame, in metres. The fourth component is area.
 // Each sample represents the centroid of its part of the window, so a
@@ -8,6 +6,51 @@ export const SIDE_WIDTH = 384;
 export const SIDE_HEIGHT = 128;
 
 type Point = [number, number, number];
+
+// Integrate each side-window edge over the texels it crosses. A
+// vertical slice of signed height h covers the rest of its row from
+// the edge rightwards. Split h between this column and the next in a
+// difference buffer, then sum each row once. Shared edges cancel.
+function windowEdge(rows: Float64Array, a: Point, b: Point) {
+  const x = ((a[2] + 2.0) * SIDE_WIDTH) / 3.2;
+  const y = (a[1] - 0.56) * SIDE_HEIGHT;
+  const end = (b[1] - 0.56) * SIDE_HEIGHT;
+  if (y === end) return;
+  const slope = ((b[2] - a[2]) * SIDE_WIDTH) / 3.2 / (end - y);
+  const low = Math.min(y, end),
+    high = Math.max(y, end);
+  for (let j = Math.max(0, Math.floor(low)); j < Math.min(SIDE_HEIGHT, high); j++) {
+    const bottom = Math.max(j, low),
+      top = Math.min(j + 1, high);
+    const h = end > y ? top - bottom : bottom - top;
+    const u = x + (bottom - y) * slope,
+      v = x + (top - y) * slope;
+    const left = Math.min(u, v),
+      right = Math.max(u, v);
+    const row = j * (SIDE_WIDTH + 1);
+    // All six side elevations fit the mask with margin to spare.
+    for (let i = Math.floor(left); i <= Math.floor(right); i++) {
+      const first = Math.max(i, left),
+        last = Math.min(i + 1, right);
+      const slice = right === left ? h : h * ((last - first) / (right - left));
+      const split = slice * (0.5 * (first + last) - i);
+      rows[row + i] = rows[row + i]! + slice - split;
+      rows[row + i + 1] = rows[row + i + 1]! + split;
+    }
+  }
+}
+
+function sideMask(rows: Float64Array) {
+  const side = new Uint8Array(SIDE_WIDTH * SIDE_HEIGHT);
+  for (let j = 0; j < SIDE_HEIGHT; j++) {
+    let area = 0;
+    for (let i = 0; i < SIDE_WIDTH; i++) {
+      area += rows[j * (SIDE_WIDTH + 1) + i]!;
+      side[j * SIDE_WIDTH + i] = Math.round(Math.max(0, Math.min(1, area)) * 255);
+    }
+  }
+  return side;
+}
 
 export function apertures(points: Uint32Array, triangles: Uint32Array) {
   const mesh = new Float32Array(points.buffer, points.byteOffset, points.length);
@@ -21,15 +64,7 @@ export function apertures(points: Uint32Array, triangles: Uint32Array) {
     ...position(3),
   ]);
   let sideFirst = triangles.length;
-  const side = new Uint8Array(SIDE_WIDTH * SIDE_HEIGHT);
-  const flankPoint = (p: Point): Point => [
-    ((p[2] + 2.0) * SIDE_WIDTH) / 3.2,
-    (p[1] - 0.56) * SIDE_HEIGHT,
-    0,
-  ];
-  const clear = (pixel: number) => {
-    side[pixel] = 255;
-  };
+  const rows = new Float64Array((SIDE_WIDTH + 1) * SIDE_HEIGHT);
   const cells = new Float64Array(4 * (2 * 18 + 2 * 16));
   let sumX = 0,
     sumXY = 0,
@@ -53,15 +88,11 @@ export function apertures(points: Uint32Array, triangles: Uint32Array) {
     const flank = sheet === 0;
     if (flank && sideFirst === triangles.length) sideFirst = i;
 
-    if (flank && a[0] > 0)
-      triangle(
-        SIDE_WIDTH,
-        SIDE_HEIGHT,
-        clear,
-        ...flankPoint(a),
-        ...flankPoint(b),
-        ...flankPoint(c),
-      );
+    if (flank && a[0] > 0) {
+      windowEdge(rows, a, b);
+      windowEdge(rows, b, c);
+      windowEdge(rows, c, a);
+    }
     const n = flank ? 4 : 2;
     const mass = area / (n * n);
     const offset = flank ? (a[0] < 0 ? 36 : 52) : sheet === 255 ? 0 : 18;
@@ -106,5 +137,5 @@ export function apertures(points: Uint32Array, triangles: Uint32Array) {
   // Weighted least squares for the inward rake of the side glass.
   const slope = (weight * sumXY - sumX * sumY) / (weight * sumYY - sumY * sumY);
   const rake = new Float32Array([(sumX - sumY * slope) / weight, slope]);
-  return { samples: Float32Array.from(cells), screens, rake, side, sideFirst };
+  return { samples: Float32Array.from(cells), screens, rake, side: sideMask(rows), sideFirst };
 }
