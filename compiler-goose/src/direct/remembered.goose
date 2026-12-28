@@ -8,9 +8,11 @@
 // around it alone.
 namespace squid_direct_remembered;
 namespace rt = squid_direct_runtime;
+namespace sure = squid_direct_sure;
 namespace unused = squid_direct_unused;
 namespace wasm = squid_direct_writer;
 import direct.runtime;
+import direct.sure;
 import direct.unused;
 import direct.writer;
 import std;
@@ -76,7 +78,9 @@ enum Change { no, read, drop_and_read, drop_one, drop_two, write }
 
 root struct Memory {
     is_pure: bool[>..<] = [],
+    // What may change generations: these functions, and calls through the table.
     release: bool[>..<] = [],
+    table_releases: bool = false,
     check: u32 = no_local,
     push: u32 = no_local,
     push_grow: u32 = no_local,
@@ -238,7 +242,7 @@ fn forgetArray(m: const Memory&, facts: Facts&, slot: u32) {
     }
     facts.count = kept;
 }
-// After something that may change all there is. Only what gives arrays back changes generations.
+// After something that may change all there is. Only what gives arrays back changes generations: `sure` finds that.
 fn forgetAll(facts: Facts&, keeps_generations: bool) {
     var kept: i64 = 0;
     for i in 0..facts.count {
@@ -426,7 +430,10 @@ fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last
         if step.opcode == wasm::OP_call {
             if m.release[step.operand] { keeps_generations = false; }
             if !m.is_pure[step.operand] { writes = true; }
-        } else if step.opcode == wasm::OP_call_indirect || (step.opcode == wasm::OP_prefix_fc && step.pushes == 0) { writes = true; }
+        } else if step.opcode == wasm::OP_call_indirect {
+            if m.table_releases { keeps_generations = false; }
+            writes = true;
+        } else if (step.opcode == wasm::OP_prefix_fc && step.pushes == 0) { writes = true; }
         else if step.opcode == wasm::OP_prefix_fd && step.pushes == 0 { writes = true; }
         else if isStore(step.opcode) && !unused::isOtherMemory(p, step) {
             writes = true;
@@ -594,7 +601,7 @@ fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
             if place.area == Area.storage { forgetPlace(m, facts, Place { Area.storage, 0, 0, place.slot, .. }, 1 << 40); } else { forgetAll(facts, false); }
         } else if opcode == wasm::OP_call || opcode == wasm::OP_call_indirect {
             if opcode == wasm::OP_call_indirect || (!m.is_pure[step.operand] && !callNamed(p, m, facts, step)) {
-                forgetAll(facts, opcode == wasm::OP_call_indirect || !m.release[step.operand]);
+                forgetAll(facts, if opcode == wasm::OP_call_indirect { !m.table_releases } else { !m.release[step.operand] });
                 m.round += 1;
             }
             if opcode == wasm::OP_call && step.operand == m.check { result = plus(m, m.stack[base].number, rt::flat_owner_base); }
@@ -638,12 +645,13 @@ fn run(module: wasm::Module&, p: unused::Pass&) {
     if rt::flatOwners() == 0 { return; }
     var m = Memory {};
     let imports = module.imports.len;
+    var c = sure::Checker {};
+    if !sure::findReleases(module, p, c) { return; }
+    m.table_releases = c.table_releases || c.table_invalidates_all;
     unused::findPure(module, p);
     for i in 0..imports + module.functions.len {
         m.is_pure.push(i >= imports && p.known[i - imports].is_pure);
-        m.release.push(i < imports || isNamed(module, i, "runtime.release") || isNamed(module, i, "runtime.free_persistent") || isNamed(module, i, "runtime.reset") ||
-            isNamed(module, i, "runtime.detach_temp_slot") || isNamed(module, i, "runtime.take_array") || isNamed(module, i, "runtime.undo_rewind") ||
-            module.functions[i - imports].traces);
+        m.release.push(c.release[i] || c.invalidates_all[i]);
         if isNamed(module, i, "runtime.check") { m.check = i as! u32; }
         if isNamed(module, i, "runtime.push") { m.push = i as! u32; }
         if isNamed(module, i, "runtime.push_grow") { m.push_grow = i as! u32; }

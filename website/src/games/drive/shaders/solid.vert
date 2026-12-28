@@ -18,6 +18,7 @@ uniform vec4 grips;
 uniform vec4 gears;
 uniform vec4 sweep; // current and previous blade angle, phase, distance
 uniform vec4 hatch;
+uniform vec4 rear_sweep;
 uniform vec4 windscreen; // scuttle yz, uphill unit vector yz
 uniform vec4 badge;
 uniform mat4 model;
@@ -559,7 +560,7 @@ void main() {
     vec3 z = vec3(0,-y.z,y.y) * (rear ? -1.0 : 1.0);
     vec2 pin = rear ? HATCH_PIN : wiper_pin(float(trait.w)/255.0);
     vec3 base = vec3(0,pane.xy) + x*pin.x + y*pin.y;
-    vec2 angle = rear ? vec2(hatch_angle(eye.w,badge.w),hatch_angle(eye.w-reach.w,badge.w)) : sweep.xy;
+    vec2 angle = rear ? rear_sweep.xy : sweep.xy;
     mat3 swung = blade_frame(x,y,z,angle.x);
     vec3 arm = place;
     // Keep the triangle winding when mirroring the right hand drive linkage.

@@ -518,8 +518,17 @@ fn addTarget(p: Pass&, target: i64) {
 // Whether these steps can go away: they do nothing that is seen later.
 fn isUnseen(p: const Pass&, first: i64, last: i64) -> bool {
     if p.acting[last + 1] != p.acting[first] { return false; }
-    for step in p.steps[first..last + 1] {
+    for at in first..last + 1 {
+        let step = p.steps[at];
         if (step.opcode == wasm::OP_local_set || step.opcode == wasm::OP_local_tee) && isLive(p, step.operand) { return false; }
+        // A flat owner check has no `local.tee`; keep it and any enclosing construct while its slot stays live.
+        if step.opcode == wasm::OP_unreachable_ && !step.acts && at >= 5 &&
+            p.steps[at - 1].opcode == wasm::OP_if_ && p.steps[at - 2].opcode == wasm::OP_i32_ne &&
+            p.steps[at - 4].opcode == wasm::OP_i32_load && !isOtherMemory(p, p.steps[at - 4]) &&
+            offsetOf(p, p.steps[at - 4]) == rt::flat_owner_base + rt::entry_generation &&
+            p.steps[at - 5].opcode != wasm::OP_local_tee && !isUnreadSlot(p, at - 4) {
+            return false;
+        }
         if step.jumps && step.target < first { return false; }
     }
     return true;

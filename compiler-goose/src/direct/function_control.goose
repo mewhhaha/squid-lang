@@ -27970,16 +27970,16 @@ fn compactCarries(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
     }
     let live = openedArrays(g, f, moves, plan.owner);
     lget(g, opened);
-    i32Const(g, compaction_owners);
+    i32Const(g, compaction_owners * rt::entry_bytes);
     op(g, OP_i32_lt_u);
     lget(g, opened);
-    i32Const(g, 1);
+    i32Const(g, rt::entry_bytes);
     op(g, OP_i32_sub);
     op(g, OP_i64_extend_i32_u);
     lget(g, live);
     op(g, OP_i64_extend_i32_u);
     op(g, OP_i64_mul);
-    i64Const(g, compaction_bytes);
+    i64Const(g, (compaction_bytes as i64) * (rt::entry_bytes as i64));
     op(g, OP_i64_lt_u);
     op(g, OP_i32_and);
     br(g, f, OP_br_if, done);

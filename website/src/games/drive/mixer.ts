@@ -9,8 +9,9 @@ import hardware from "./levers.mp3?url";
 import { StereoPair } from "./ears";
 import { Levers } from "./levers";
 import { Retractors } from "./retractors";
+import { RearWiper } from "./rear-wiper";
 import { Washer } from "./washer";
-import { PEDALS, RETRACTORS, WASHER } from "./view";
+import { PEDALS, REAR_WIPERS, RETRACTORS, WASHER } from "./view";
 import calls from "./calls.mp3?url";
 
 const rate = 32000;
@@ -136,6 +137,7 @@ export class RallyMix {
   readonly #levers = new Levers();
   readonly #retractors: Retractors;
   readonly #washer: Washer;
+  readonly #rearWiper: RearWiper;
   #hardware?: AudioBuffer;
   #strike = -1;
   #splash = -1;
@@ -167,6 +169,7 @@ export class RallyMix {
     this.#carBody.output.connect(this.#motor);
     this.#retractors = new Retractors(this.#carBody.input);
     this.#washer = new Washer(this.#carBody.input);
+    this.#rearWiper = new RearWiper(this.#carBody.input);
     this.#wheels = new StereoPair(context);
     this.#wheels.output.connect(this.#main);
     this.#synth = context.createGain();
@@ -332,6 +335,15 @@ export class RallyMix {
       gain * (cabin ? 1 : 0.47),
       when,
       seek,
+    );
+    this.#rearWiper.update(
+      linkage?.[REAR_WIPERS + 2] ?? 0,
+      linkage?.[REAR_WIPERS + 3] ?? 0,
+      cues[27] ?? 1,
+      gain * (cabin ? 0.91 : 0.57),
+      when,
+      seek,
+      cues[13] === 10 || cues[13] === 11,
     );
     this.#wheels.move(cues, 70, when);
     const steel = cues[22] === 1;

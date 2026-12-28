@@ -1730,8 +1730,29 @@ roof and pillars, with the linkage mirrored on the right-hand-drive Toyota. Each
 park between strokes in drizzle. The swish follows the signed speed of
 the blade. The Toyota, Golf and 205 have a separate rear arm that
 clears a fan across the hatch every four seconds.
-An [exterior pass](shaders/window.frag) estimates wetness on the other
-screens from the time since a blade last passed. [Smaller beads](shaders/pane.glsl)
+
+The player's rear pane runs the same [water simulation](rain.sq) as
+the windscreen. A rear blade takes 1.56 seconds to sweep and return.
+Each pass collects water in 32 sections along the rubber. The Golf and
+205 sweep out to 493 mm and the Trueno reaches 565 mm. The three
+saloons rely on gravity, airflow and acceleration alone. Turning the
+camera away leaves the drops in motion. In addition to direct impacts,
+the wake returns a small, estimated share of the tyre spray and clay
+to the lower glass, independently on each side.
+
+The [rear wiper sound](rear-wiper.ts) follows that same crank angle.
+One track models a small electric motor with an assumed 51 to 1
+reduction, the load at reversal and a switch that clicks as the arm
+parks. The second follows the speed of the rubber and gets quieter in
+heavy rain. Both travel through the car's spatial audio path. Seeking a
+replay picks up at the corresponding point in the stroke. Half speed
+slows both tracks together and the motor stays silent between sweeps.
+
+The exterior view can see both screens from above. They have separate
+height fields with one texel per millimetre. The longer rear field
+covers 1.28 m up the glass. The smaller graphics preset and other cars
+use an [analytical pass](shaders/window.frag) that estimates wetness
+from the time since a blade last passed. [Smaller beads](shaders/pane.glsl)
 cling to the window. Heavier drops follow winding paths down the pane,
 leaving narrow trails. Speed and distance pull streaks back along the
 side windows. The exposed wing mirror bends its live rear view under

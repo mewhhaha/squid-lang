@@ -1,0 +1,567 @@
+"""Differential regressions for `sure`, `remembered`, `unused` flat-table checks, and `compactCarries`."""
+
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from support import HERE, ROOT, cli, generation_checks
+
+DIRECT_TOOLS = ROOT / "compiler-goose/tools"
+if str(DIRECT_TOOLS) not in sys.path:
+    sys.path.insert(0, str(DIRECT_TOOLS))
+import test_direct
+
+
+IR_HARNESS = r"""
+import direct.writer;
+import direct.runtime;
+import direct.given;
+import direct.unused;
+import direct.remembered;
+import direct.sure;
+import std;
+namespace wasm = squid_direct_writer;
+namespace rt = squid_direct_runtime;
+namespace given = squid_direct_given;
+namespace unused = squid_direct_unused;
+namespace remembered = squid_direct_remembered;
+namespace sure = squid_direct_sure;
+
+fn u32c(out: u8[>..<]&, v: i64) { wasm::byte(out, wasm::OP_i32_const); wasm::sleb(out, (v as! u32) as! i32); }
+fn lget(out: u8[>..<]&, i: u32) { wasm::localOp(out, wasm::OP_local_get, i); }
+fn lset(out: u8[>..<]&, i: u32) { wasm::localOp(out, wasm::OP_local_set, i); }
+fn ltee(out: u8[>..<]&, i: u32) { wasm::localOp(out, wasm::OP_local_tee, i); }
+fn callf(out: u8[>..<]&, f: u32) { wasm::byte(out, wasm::OP_call); wasm::uleb(out, f); }
+fn load32(out: u8[>..<]&, off: u32) { wasm::byte(out, wasm::OP_i32_load); wasm::byte(out, 2); wasm::uleb(out, off); }
+
+fn emitCheckFlat(out: u8[>..<]&, slot_l: u32, gen_l: u32) {
+    lget(out, slot_l);
+    load32(out, rt::flat_owner_base + rt::entry_generation);
+    lget(out, gen_l);
+    wasm::byte(out, wasm::OP_i32_ne);
+    wasm::byte(out, wasm::OP_if_);
+    wasm::byte(out, 0x40);
+    wasm::byte(out, wasm::OP_unreachable_);
+    wasm::byte(out, wasm::OP_end);
+}
+
+fn finishBody(m: wasm::Module&, f: u32, locals: const u8[:], code: const u8[:]) {
+    var body: u8[>..<] = [];
+    wasm::uleb(body, locals.len as! u64);
+    for k in locals { wasm::byte(body, 1); wasm::byte(body, k); }
+    body.append(code);
+    wasm::byte(body, wasm::OP_end);
+    m.setBody(f, body[..]);
+}
+
+fn buildModule(run_passes: bool) -> u8[>..<] {
+    wasm::setMemoryBudgets(134217728, rt::flat_owner_heap, 2097152);
+    var m = wasm::Module {};
+    let r = rt::emitWithOptions(m, rt::Budgets {}, false, true);
+
+    let sig_arr_u32 = m.signature([wasm::VT_i32, wasm::VT_i32], [wasm::VT_i32]);
+    let sig_arr_i32_u32 = m.signature([wasm::VT_i32, wasm::VT_i32, wasm::VT_i32], [wasm::VT_i32]);
+    let sig_void = m.signature([], []);
+    let sig_u32 = m.signature([], [wasm::VT_i32]);
+    let sig_i32_u32 = m.signature([wasm::VT_i32], [wasm::VT_i32]);
+
+    let read_arr2 = m.addFunction(sig_arr_i32_u32);
+    m.functions[read_arr2 - m.imports.len].arrays = 1;
+    wasm::setName(m, read_arr2, "callee.read_arr2");
+    {
+        var c: u8[>..<] = [];
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0);
+        load32(c, rt::flat_owner_base + rt::entry_length);
+        lget(c, 2);
+        wasm::byte(c, wasm::OP_i32_add);
+        finishBody(m, read_arr2, [], c[..]);
+    }
+
+    let release_all = m.addFunction(sig_void);
+    wasm::setName(m, release_all, "helper.release_all");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot);
+        callf(c, r.release);
+        finishBody(m, release_all, [], c[..]);
+    }
+    let tbl_idx = wasm::tableSlot(m, release_all);
+
+    let free_given_persist = m.addFunction(sig_arr_u32);
+    m.functions[free_given_persist - m.imports.len].arrays = 1;
+    wasm::setName(m, free_given_persist, "callee.free_given_persist");
+    {
+        var c: u8[>..<] = [];
+        lget(c, 0);
+        lget(c, 1);
+        callf(c, r.free_persistent);
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0);
+        load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, free_given_persist, [], c[..]);
+    }
+
+    // t1: local clobbered between slot.at and generation.at, then restored before call.
+    let t1 = m.addFunction(sig_u32);
+    wasm::setName(m, t1, "test_local_clobber_restore");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 11); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 1); lset(c, 0);
+        u32c(c, 16); u32c(c, 22); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 3); ltee(c, 4); lset(c, 2);
+        lget(c, 2); callf(c, r.release);
+        lget(c, 2);
+        lget(c, 0); lset(c, 2);
+        lget(c, 2); lset(c, 5);
+        lget(c, 3);
+        lget(c, 4); lset(c, 2);
+        u32c(c, 100);
+        callf(c, read_arr2);
+        lget(c, 2); wasm::byte(c, wasm::OP_i32_add);
+        lget(c, 5); wasm::byte(c, wasm::OP_i32_add);
+        finishBody(m, t1, [wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t1_local_clobber_restore", wasm::EXPORT_function, t1);
+
+    // t2: runtime.release runs between generation.at and call.
+    let t2 = m.addFunction(sig_u32);
+    wasm::setName(m, t2, "test_release_between_args");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 33); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 1); lset(c, 0);
+        lget(c, 0);
+        lget(c, 1);
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 100);
+        callf(c, read_arr2);
+        finishBody(m, t2, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t2_release_between_args", wasm::EXPORT_function, t2);
+
+    // t3: early return between generation.at and call must not trap before returning.
+    let t3 = m.addFunction(sig_i32_u32);
+    wasm::setName(m, t3, "test_early_return_between_args");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 33); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 2); lset(c, 1);
+        u32c(c, rt::first_slot); callf(c, r.release);
+        lget(c, 1);
+        lget(c, 2);
+        lget(c, 0);
+        wasm::byte(c, wasm::OP_if_); wasm::byte(c, 0x40);
+        u32c(c, 77); wasm::byte(c, wasm::OP_return_);
+        wasm::byte(c, wasm::OP_end);
+        u32c(c, 100);
+        callf(c, read_arr2);
+        finishBody(m, t3, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t3_early_return_between_args", wasm::EXPORT_function, t3);
+
+    // t4: call_indirect invalidating an array must drop facts.
+    let t4 = m.addFunction(sig_u32);
+    wasm::setName(m, t4, "test_call_indirect");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 44); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 1); lset(c, 0);
+        emitCheckFlat(c, 0, 1);
+        u32c(c, tbl_idx);
+        wasm::byte(c, wasm::OP_call_indirect); wasm::uleb(c, sig_void); wasm::uleb(c, 0);
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, t4, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t4_call_indirect", wasm::EXPORT_function, t4);
+
+    // t5: transitive cross-frame release must invalidate caller facts.
+    let t5 = m.addFunction(sig_u32);
+    wasm::setName(m, t5, "test_transitive_release");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 55); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 1); lset(c, 0);
+        emitCheckFlat(c, 0, 1);
+        callf(c, release_all);
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, t5, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t5_transitive_release", wasm::EXPORT_function, t5);
+
+    // t6: free_persistent on a given persistent array must not retain is_given fact.
+    let t6 = m.addFunction(sig_u32);
+    wasm::setName(m, t6, "test_given_free_persistent");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, 16); u32c(c, 66); u32c(c, (rt::state_stack | rt::mutable_flag) as i64);
+        callf(c, r.open_persistent);
+        lset(c, 1); lset(c, 0);
+        lget(c, 0); lget(c, 1);
+        callf(c, free_given_persist);
+        finishBody(m, t6, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t6_given_free_persistent", wasm::EXPORT_function, t6);
+
+    // t7: frame-local release (from global.get owner_top) must still strip param & elide inner check.
+    let local_rel_callee = m.addFunction(sig_arr_u32);
+    m.functions[local_rel_callee - m.imports.len].arrays = 1;
+    wasm::setName(m, local_rel_callee, "callee.local_rel");
+    {
+        var c: u8[>..<] = [];
+        wasm::byte(c, wasm::OP_global_get); wasm::uleb(c, r.owner_top); lset(c, 2);
+        u32c(c, 16); u32c(c, 99); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 4); lset(c, 3);
+        lget(c, 2); callf(c, r.release);
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, local_rel_callee, [wasm::VT_i32, wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    let t7 = m.addFunction(sig_u32);
+    wasm::setName(m, t7, "test_local_rel_fast");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 77); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 1); lset(c, 0);
+        lget(c, 0); lget(c, 1);
+        callf(c, local_rel_callee);
+        finishBody(m, t7, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t7_local_rel_fast", wasm::EXPORT_function, t7);
+
+    // t8: loop with local release first and call_indirect second must forgetAll, not break on forgetOwn.
+    let t8 = m.addFunction(sig_u32);
+    wasm::setName(m, t8, "test_loop_local_then_indirect");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 88); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 1); lset(c, 0);
+        emitCheckFlat(c, 0, 1);
+        u32c(c, 0); lset(c, 2);
+        wasm::byte(c, wasm::OP_block); wasm::byte(c, 0x40);
+        wasm::byte(c, wasm::OP_loop); wasm::byte(c, 0x40);
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0); load32(c, rt::flat_owner_base + rt::entry_length); lset(c, 4);
+        wasm::byte(c, wasm::OP_global_get); wasm::uleb(c, r.owner_top); lset(c, 3);
+        lget(c, 3); callf(c, r.release);
+        u32c(c, tbl_idx);
+        wasm::byte(c, wasm::OP_call_indirect); wasm::uleb(c, sig_void); wasm::uleb(c, 0);
+        lget(c, 2); u32c(c, 1); wasm::byte(c, wasm::OP_i32_add); ltee(c, 2);
+        u32c(c, 2); wasm::byte(c, wasm::OP_i32_lt_u);
+        wasm::byte(c, wasm::OP_br_if); wasm::uleb(c, 0);
+        wasm::byte(c, wasm::OP_end);
+        wasm::byte(c, wasm::OP_end);
+        lget(c, 4);
+        finishBody(m, t8, [wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t8_loop_local_then_indirect", wasm::EXPORT_function, t8);
+
+    // t9: unused::run keeps standalone flat-table check while slot is live.
+    let t9 = m.addFunction(sig_u32);
+    wasm::setName(m, t9, "test_unused_flat_check_live");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 55); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 1); lset(c, 0);
+        u32c(c, rt::first_slot); callf(c, r.release);
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, t9, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t9_unused_flat_check_live", wasm::EXPORT_function, t9);
+
+    // t10: unused::run still removes flat-table check when slot is unread.
+    let t10 = m.addFunction(sig_u32);
+    wasm::setName(m, t10, "test_unused_flat_check_dead");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 66); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 1); lset(c, 0);
+        emitCheckFlat(c, 0, 1);
+        lget(c, 0); load32(c, rt::flat_owner_base + rt::entry_length); lset(c, 2);
+        u32c(c, 99);
+        finishBody(m, t10, [wasm::VT_i32, wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t10_unused_flat_check_dead", wasm::EXPORT_function, t10);
+
+    // t11: unused::run keeps flat-table check nested inside a block while slot is live after the block.
+    let t11 = m.addFunction(sig_u32);
+    wasm::setName(m, t11, "test_unused_nested_flat_check_live");
+    {
+        var c: u8[>..<] = [];
+        u32c(c, rt::first_slot); callf(c, r.release);
+        u32c(c, 16); u32c(c, 55); u32c(c, rt::state_stack); callf(c, r.open);
+        lset(c, 1); lset(c, 0);
+        u32c(c, rt::first_slot); callf(c, r.release);
+        wasm::byte(c, wasm::OP_block); wasm::byte(c, 0x40);
+        emitCheckFlat(c, 0, 1);
+        wasm::byte(c, wasm::OP_end);
+        lget(c, 0); load32(c, rt::flat_owner_base + rt::entry_length);
+        finishBody(m, t11, [wasm::VT_i32, wasm::VT_i32], c[..]);
+    }
+    m.exportItem("t11_unused_nested_flat_check_live", wasm::EXPORT_function, t11);
+
+    if run_passes {
+        var reader = unused::Pass { next_array: r.owner_top, .. };
+        given::run(m, reader);
+        unused::run(m, reader);
+        remembered::run(m, reader);
+        sure::run(m, reader);
+    }
+    var out: u8[>..<] = []; wasm::assemble(m, out); return out;
+}
+
+fn writeHex(bytes: const u8[:]) {
+    let hex = "0123456789abcdef";
+    var out: u8[>..<] = [];
+    for b in bytes {
+        out.push(hex[(b >> 4) as i64]);
+        out.push(hex[(b & 15) as i64]);
+    }
+    print(out[..]);
+}
+
+fn main() {
+    let before = buildModule(false);
+    let after = buildModule(true);
+    writeHex(before[..]);
+    writeHex(after[..]);
+}
+"""
+
+
+class SureAndFlatOwnerRegressions(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def build_sq(self, name, source, *flags):
+        src = self.work / f"{name}.sq"
+        wasm = self.work / f"{name}{''.join(flags)}.wasm"
+        src.write_text(source)
+        cli("build", src, wasm, "--no-cache", *flags)
+        subprocess.run(["wasm-validate", "--enable-all", wasm], check=True, timeout=30)
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", wasm], text=True, timeout=30)
+        return wasm, wat
+
+    def test_direct_wasm_ir_differential_laws(self):
+        goose = test_direct.default_goose()
+        self.assertIsNotNone(goose, "goosew not found for direct IR pass test")
+        stdlib = test_direct.default_stdlib(goose)
+        self.assertIsNotNone(stdlib, "Goose stdlib not found for direct IR pass test")
+        for part in ("direct", "support"):
+            src = ROOT / "compiler-goose/src" / part
+            dst = self.work / part
+            try:
+                dst.symlink_to(src, target_is_directory=True)
+            except OSError:
+                shutil.copytree(src, dst)
+        (self.work / "main.goose").write_text(IR_HARNESS)
+        if test_direct.is_goosew(goose):
+            cmd = [str(goose), "main.goose", "--stdlib", str(stdlib),
+                   "--target", "native", "-O2", "-o", str(self.work / "out.c"), "--run"]
+        else:
+            cmd = [str(goose), "main.goose", "--stdlib", str(stdlib)]
+        proc = subprocess.run(cmd, cwd=self.work, capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 2, lines)
+        before = self.work / "before.wasm"
+        after = self.work / "after.wasm"
+        before.write_bytes(bytes.fromhex(lines[0]))
+        after.write_bytes(bytes.fromhex(lines[1]))
+        for wasm in (before, after):
+            subprocess.run(["wasm-validate", "--enable-all", wasm], check=True, timeout=30)
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", after], text=True, timeout=30)
+
+        # Frame-local release still strips callee to 1 param with 0 inner checks,
+        # dead flat check is still removed, live standalone & nested flat checks remain.
+        local_rel, = re.findall(r"^  \(func \$callee\.local_rel .*?(?=^  \()", wat, re.M | re.S)
+        self.assertIn("(param i32) (result i32)", local_rel.splitlines()[0])
+        self.assertEqual(local_rel.count("unreachable"), 0)
+        dead_fn, = re.findall(r"^  \(func \$test_unused_flat_check_dead .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(dead_fn.count("unreachable"), 0)
+        live_fn, = re.findall(r"^  \(func \$test_unused_flat_check_live .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(live_fn.count("unreachable"), 1)
+        nested_fn, = re.findall(r"^  \(func \$test_unused_nested_flat_check_live .*?(?=^  \()", wat, re.M | re.S)
+        self.assertEqual(nested_fn.count("unreachable"), 1)
+
+        subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const load = (p) => new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(p))).exports;
+const B = load(process.argv[1]);
+const A = load(process.argv[2]);
+const cases = [
+  ["t1_local_clobber_restore", [], "TRAP"],
+  ["t2_release_between_args", [], "TRAP"],
+  ["t3_early_return_between_args", [1], "RET(77)"],
+  ["t4_call_indirect", [], "TRAP"],
+  ["t5_transitive_release", [], "TRAP"],
+  ["t6_given_free_persistent", [], "TRAP"],
+  ["t7_local_rel_fast", [], "RET(77)"],
+  ["t8_loop_local_then_indirect", [], "TRAP"],
+  ["t9_unused_flat_check_live", [], "TRAP"],
+  ["t10_unused_flat_check_dead", [], "RET(99)"],
+  ["t11_unused_nested_flat_check_live", [], "TRAP"],
+];
+const run = (exp, name, args) => {
+  try { return "RET(" + exp[name](...args) + ")"; }
+  catch (e) { return "TRAP"; }
+};
+for (const [name, args, expected] of cases) {
+  const b = run(B, name, args);
+  const a = run(A, name, args);
+  assert.equal(b, expected, `${name} BEFORE expected ${expected}, got ${b}`);
+  assert.equal(a, b, `${name} AFTER ${a} diverged from BEFORE ${b}`);
+}
+""", before, after], check=True, timeout=30)
+
+    def test_nested_array_keeps_generation_check_with_flat_table(self):
+        source = """
+@[noinline]
+func read_nested (outer: #[#[U32]]) -> (i: U32): U32 =>
+  if i < outer.length:
+    let inner = outer[i]
+    if 0u32 < inner.length:
+      return inner[0]
+  return 0
+
+io run (n: U32): U32 =>
+  let a = #[10u32, 20u32]
+  let b = #[30u32, 40u32]
+  let outer = #[a, b]
+  return read_nested outer n
+"""
+        for heap in ("128", "512"):
+            wasm, wat = self.build_sq("nested", source, "--heap-mb", heap)
+            body, = re.findall(r"^  \(func \$[^\s]*read_nested[^\n]* .*?(?=^  \()", wat, re.M | re.S)
+            self.assertGreaterEqual(generation_checks(body), 1, (heap, body))
+            self.assertEqual(cli("run", wasm, "run", "0"), "10")
+            self.assertEqual(cli("run", wasm, "run", "1"), "30")
+
+    def test_host_reentry_does_not_forge_generation_or_skip_checks(self):
+        source = """
+type Box is data = $Box { xs: #[U32], ys: #[U32] }
+
+@[noinline]
+func forge_box_after_cb (b: own Box) -> (cb: U32 -> U32 ! {Foreign}): Box ! {Foreign} =>
+  use _ <- cb 2
+  return b
+
+@[noinline]
+func store_after_cb (a: #[U32]) -> (cb: U32 -> U32 ! {Foreign}): U32 ! {Foreign} =>
+  use _ <- cb 2
+  let arrs = #[a]
+  if 0u32 < arrs.length:
+    let inner = arrs[0]
+    return if 0u32 < inner.length then inner[0] else 0
+  return 0
+
+io run_box_forge (cb: U32 -> U32 ! {Foreign}): U32 ! {Foreign} =>
+  use x <- cb 0
+  let a = #[x, x + 1]
+  a := self.push (x + 2)
+  let c = #[x + 10, x + 11]
+  c := self.push (x + 12)
+  use out <- forge_box_after_cb ($Box { xs: a, ys: c }) cb
+  return out.xs[0] + out.ys[0]
+
+io run_store_forge (cb: U32 -> U32 ! {Foreign}): U32 ! {Foreign} =>
+  use x <- cb 0
+  let a = #[x, x + 1]
+  a := self.push (x + 2)
+  return use store_after_cb a cb
+
+io clobber (x: U32): U32 =>
+  let a = #[x, x + 1, x + 2]
+  a := self.push (x + 3)
+  return a[0]
+"""
+        for heap in ("128", "512"):
+            wasm, _ = self.build_sq("reentry", source, "--heap-mb", heap)
+            subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+import { loadGuest } from "./instance.mjs";
+for (const fn of ["run_box_forge", "run_store_forge"]) {
+  for (const mode of ["finish", "clobber"]) {
+    const { guest, invoke } = loadGuest(process.argv[1]);
+    assert.throws(() => invoke(fn, (arg) => {
+      if (arg === 0) return 11;
+      if (mode === "finish") guest["squid:finish_invocation"]();
+      else guest["clobber"](7777);
+      return 1;
+    }), WebAssembly.RuntimeError, `${fn} [${mode}] must trap`);
+  }
+}
+""", wasm], cwd=HERE, check=True, timeout=30)
+
+    def test_indirect_call_dispatch_with_given_arrays(self):
+        branches = "\n".join(
+            f"@[noinline]\nfunc c{i} (x: U32): U32 =>\n  let t = #[x, {i}u32]\n  return at0 t + {i + 1}\n"
+            for i in range(9)
+        )
+        source = f"""
+func at0 (xs: #[U32]): U32 => if xs.length > 0 then xs[0] else 0
+{branches}
+@[noinline]
+func run_dyn (a: #[U32]) -> (fns: #[U32 -> U32]) -> (n: U32): U32 =>
+  let sum = 0u32
+  for i in 0u32 .. n:
+    let local_arr = #[i + 1, i + 2]
+    let idx = i % fns.length
+    if idx < fns.length:
+      let f = fns[idx]
+      sum := self + at0 local_arr + f (at0 a + i) + at0 local_arr + at0 a
+  return sum
+
+io main (n: U32): U32 =>
+  let a = #[10u32, 20u32]
+  let fns: #[U32 -> U32] = #[c0, c1, c2, c3, c4, c5, c6, c7, c8]
+  return run_dyn a fns n
+"""
+        w128, _ = self.build_sq("ci9", source, "--heap-mb", "128")
+        w512, wat512 = self.build_sq("ci9", source, "--heap-mb", "512")
+        self.assertIn("call_indirect", wat512)
+        self.assertEqual(cli("run", w512, "main", "25"), cli("run", w128, "main", "25"))
+
+    def test_compact_carries_uses_byte_scaled_thresholds(self):
+        source = """
+@[noinline]
+func step (n: U32): U32 =>
+  let acc = #[1u32, 2u32]
+  for i in 0u32 .. n:
+    let tmp = #[i, i + 1]
+    let a0 = if 0u32 < acc.length then acc[0] else 0u32
+    let t0 = if 0u32 < tmp.length then tmp[0] else 0u32
+    let t1 = if 1u32 < tmp.length then tmp[1] else 0u32
+    acc := #[a0 + t0, t1]
+  let r0 = if 0u32 < acc.length then acc[0] else 0u32
+  let r1 = if 1u32 < acc.length then acc[1] else 0u32
+  return r0 + r1
+
+io run (n: U32): U32 => return step n
+"""
+        for heap in ("128", "512"):
+            wasm, wat = self.build_sq("compact", source, "--heap-mb", heap)
+            body, = re.findall(r"^  \(func \$named\.step#.*?(?=^  \()", wat, re.M | re.S)
+            self.assertIn("i32.const 1024", body)
+            self.assertIn("i64.const 1048576", body)
+            self.assertNotIn("i64.const 65536", body)
+            self.assertEqual(cli("run", wasm, "run", "100"), "5051")
