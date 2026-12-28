@@ -767,8 +767,17 @@ for each body. A tapered grid rounds into four corners with a radius
 taken from the model's profile. The glass and the lip of the seal
 share the same perimeter, including the arch at the header and the
 lower curve at the scuttle. The host checks both directions of every
-boundary edge. A parabola gives 31.7 mm of wrap at 600 mm from the
-centre. This curvature and the individual glass cuts are estimates.
+boundary edge. A parabola gives the swept panes 31.7 mm of wrap at
+600 mm from the centre.
+
+The fixed rear window of the 601 curves further around the pillars.
+In the [rear three-quarter photograph](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg)
+the middle projects over the boot lid. The return is visible even
+from the side. The estimate from these views adds a shallow quadratic
+bow and a tighter sixth-power bend at the outer edges. The roof follows
+the upper bow. The rolled edge of each pillar shares a seam with the
+window flange at both levels of detail. The curves and cuts are
+estimates from photographs.
 
 The first four positions in the window buffer are unindexed reference
 points at the sill and top of each sheet. The cabin samples the actual

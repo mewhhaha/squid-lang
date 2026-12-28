@@ -813,6 +813,36 @@ function checkArches(points, indices, car) {
 // Both visible 601 arches use the factory saloon as a reference.
 // The shallow rear lip is independent of the larger suspension tub.
 // The mudflap rises behind it and must remain inside the wing.
+// The return on each 601 pillar and the outer rim of the backlight
+// share vertices along their full height. A few mm of separation can
+// expose the inner weatherstrip under the gutter.
+function checkRearPillars(points, indices) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const metal = new Set();
+  const seam = [];
+  const extent = [0, 0];
+  for (let i = 0; i < indices.length; i += 3) {
+    const j = indices[i] * 8;
+    if (((packed[j + 7] >>> 16) & 255) !== 3 || points[j + 2] > -0.7 || points[j + 1] < 0.84)
+      continue;
+    for (let k = 0; k < 3; k++) {
+      const a = indices[i + k] * 8,
+        b = indices[i + ((k + 1) % 3)] * 8;
+      if (Math.abs(points[a]) < 0.54 || Math.abs(points[b]) < 0.54) continue;
+      const start = pointTag(points, a),
+        last = pointTag(points, b);
+      metal.add(start + "/" + last);
+      if (points[a + 5] !== 2 || points[b + 5] !== 2) continue;
+      const rise = Math.abs(points[a + 1] - points[b + 1]);
+      if (rise < Math.abs(points[a] - points[b])) continue;
+      extent[Number(points[a] > 0)] += rise;
+      seam.push(last + "/" + start);
+    }
+  }
+  for (const join of seam) assert(metal.has(join), "open 601 pillar " + join);
+  for (const reach of extent) assert(reach > 0.46 && reach < 0.49, "601 pillar height " + reach);
+}
+
 // On the saloon the outlet is fitted at an angle to the glass,
 // but all eleven openings are horizontal on each side.
 function checkOutlets(points, indices) {
@@ -882,6 +912,7 @@ function checkPanelRims(points, indices, car, distant = false) {
   if (!distant) checkArches(points, indices, car);
   if (car === 5) {
     checkSaloonWings(points, indices);
+    checkRearPillars(points, indices);
     if (!distant) checkOutlets(points, indices);
   }
   const length = lengths[car];
@@ -1033,13 +1064,16 @@ function checkHeader({ lip, lining }, glass, car) {
     const reach = Array(7).fill(-Infinity);
     const rise = Array(7).fill(-Infinity);
     for (const [x, h, p] of lip) {
-      if (Math.abs(p - end) > 0.085) continue;
+      const t = x / 0.633;
+      const overhang = i === 16 && car === 5 ? 0.089 * (1 - t * t) * (1 - 0.16 * t * t) : 0;
+      const toEdge = p + overhang - end;
+      if (Math.abs(toEdge) > 0.085) continue;
       const slot = Math.round(x / 0.145) + 3;
       const arch =
         (car === 5 ? 0.037 : car === 3 ? 0.021 : car === 1 ? 0.017 : car === 2 ? 0.018 : 0) *
         (1 - (x / glass[i + 8]) ** 2);
-      const along = ((h - top) * y + (p - end) * z) / length + arch;
-      const normal = ((h - top) * Math.abs(z) - (p - end) * Math.sign(z) * y) / length;
+      const along = ((h - top) * y + toEdge * z) / length + arch;
+      const normal = ((h - top) * Math.abs(z) - toEdge * Math.sign(z) * y) / length;
       reach[slot] = Math.max(reach[slot], along);
       rise[slot] = Math.max(rise[slot], normal);
     }
@@ -1329,6 +1363,18 @@ function cageVertices(points, car) {
   return tubes;
 }
 
+// Signed displacement of the glass from the frame, projected onto
+// the normal of the opening. The 601 backlight has a curved return.
+function glassDepth(car, rear, x, h, points) {
+  const shallow = -0.088 * x * x;
+  if (car !== 5 || !rear) return shallow;
+  const height = points[25] - points[17];
+  const k = (h - points[17]) / height;
+  const t = x / (points[16] - 0.102 + (points[24] - points[16]) * k);
+  const reach = 0.05 * (1 - t * t) + (0.069 - 0.03 * k) * (1 - t ** 6);
+  return shallow + (reach * height) / Math.hypot(height, points[26] - points[18]);
+}
+
 function checkCage(car, tubes, glass) {
   for (const k of [0, 16]) {
     const y = glass[k + 1],
@@ -1341,7 +1387,8 @@ function checkCage(car, tubes, glass) {
       assert(h < glass[k + 9] - 0.016, "roll hoop above headliner " + car);
       const along = ((h - y) * rise + (at - z) * run) / length;
       if (along < 0 || along > length) continue;
-      const gap = (sign * ((h - y) * run - (at - z) * rise)) / length - 0.088 * x * x;
+      const gap =
+        (sign * ((h - y) * run - (at - z) * rise)) / length + glassDepth(car, k !== 0, x, h, glass);
       assert(gap > 0.012, "cage against glass " + car + " at " + [x, h, at]);
     }
   }
@@ -1370,6 +1417,7 @@ function checkSideGlass(car, points, indices) {
   const lights = [new Set(), new Set()];
   const rim = [new Set(), new Set()];
   const span = [0, 0];
+  const centre = [0, 0];
   const normals = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (let k = 0; k < indices.length; k += 3) {
     const a = 8 * indices[k],
@@ -1400,7 +1448,11 @@ function checkSideGlass(car, points, indices) {
           (id ? -1 : 1)) /
         Math.hypot(h, z);
       span[id] = Math.max(span[id], -normal);
-      assert(Math.abs(normal + 0.088 * points[a] ** 2) < 1e-6);
+      centre[id] = Math.max(centre[id], normal);
+      assert(
+        Math.abs(normal - glassDepth(car, id, points[a], points[a + 1], points)) < 1e-6,
+        "glass curve " + car + "/" + id,
+      );
       continue;
     }
     const sign = Math.sign(points[a]);
@@ -1413,7 +1465,10 @@ function checkSideGlass(car, points, indices) {
   }
   for (const side of lights) assert.equal(side.size, car === 2 || car === 3 ? 3 : 2);
   for (let id = 0; id < 2; id++) {
-    assert(span[id] > 0.029 && span[id] < 0.05, "glass wraps around both ends");
+    const depth = span[id] + centre[id];
+    if (car === 5 && id === 1) {
+      assert(depth > 0.11 && depth < 0.139, "601 backlight wraps round to the pillar " + depth);
+    } else assert(depth > 0.029 && depth < 0.05, "glass wraps around both ends");
     assert(rim[id].size >= 64);
     for (const pair of rim[id])
       assert(

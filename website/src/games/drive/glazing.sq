@@ -4,6 +4,7 @@
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as fleet from "./fleet"
+import * as sideglass from "./sideglass"
 import * as shape from "./shape"
 import { Shape, corner, stuff } from "./shape"
 
@@ -26,11 +27,11 @@ func profile (id: U32) -> (front: Bool): Cut => case id of
   2 => $Cut { radius: 0.053, border: 0.067, arch: 0.022, sink: 0.014, bead: 0.022 }
   3 => $Cut { radius: if front then 0.074 else 0.095, border: 0.051, arch: 0.033, sink: 0.018, bead: 0.022 }
   4 => $Cut { radius: 0.052, border: 0.054, arch: 0.023, sink: 0.017, bead: 0.022 }
-  5 => $Cut { radius: if front then 0.068 else 0.093, border: if front then 0.063 else 0.067, arch: if front then 0.031 else 0.058, sink: 0.015, bead: 0.032 }
+  5 => $Cut { radius: if front then 0.068 else 0.073, border: if front then 0.063 else 0.102, arch: if front then 0.031 else 0.041, sink: if front then 0.015 else 0.018, bead: if front then 0.032 else 0.025 }
   _ => $Cut { radius: if front then 0.052 else 0.041, border: if front then 0.059 else 0.076, arch: 0.019, sink: 0.014, bead: 0.025 }
 
 type Screen is data = $Screen {
-  base: Vec3, across: Vec3, up: Vec3, face: Vec3,
+  base: Vec3, across: Vec3, up: Vec3, face: Vec3, wrap: Bool,
   lower: F32, upper: F32, length: F32, cut: Cut, brow: F32, foot: F32,
 }
 
@@ -50,7 +51,7 @@ func frame (id: U32) -> (a: Vec3) -> (b: Vec3) -> (sign: F32): Screen =>
   let rise = vec 0.0 (b.y-a.y) (b.z-a.z)
   let across = vec sign 0.0 0.0
   let up = rise.normalized
-  return $Screen { base: vec 0.0 a.y a.z, across, up, face: across.cross up,
+  return $Screen { base: vec 0.0 a.y a.z, across, up, face: across.cross up, wrap: id == fleet.trabant and sign < 0.0,
     lower: a.x, upper: b.x, length: rise.length, brow: arch id, cut: profile id (sign > 0.0),
     foot: if sign > 0.0 then scuttle id else 0.0 }
 
@@ -81,6 +82,31 @@ type Sample is data = $Sample { p: Vec3, n: Vec3, u: F32, v: F32 }
 // The shader uses the same bend for the blades in both poses.
 const curvature: F32 = 0.088
 
+// The fixed light over the 601 boot bows back at the centre, then
+// turns into the rear pillars. Its horizontal sections flatten as they
+// rise. Derive both slopes from the same surface used for the points.
+func backlight (s: Screen) -> (p: Vec3) -> (normal: Vec3) -> (u: F32) -> (v: F32): Sample =>
+  let height = s.up.y * s.length
+  let k = (p.y - s.base.y)/height
+  let taper = s.lower-s.upper
+  let width = s.lower - s.cut.border - taper*k
+  let t = p.x/width
+  let square = t*t
+  let fifth = square*square*t
+  let bend = 0.069 - 0.030*k
+  let turn = 1.0 - t*fifth
+  let bow = 0.050*(1.0-square) + bend*turn
+  let dx = -(0.100*t + 6.0*bend*fifth)/width
+  let dy = (dx*t*taper - 0.030*turn)/height
+  let n = normal + vec dx dy 0.0 * s.face.z
+  return $Sample { p: vec p.x p.y (p.z-bow), n: n.normalized, u, v }
+
+// Match the centre of the pressed roof to the upper bow. Spread
+// the return over the full roof width so it rolls into the gutter.
+pub func overhang (x: F32) -> (half: F32): F32 =>
+  let t = x/half
+  return 0.089 * max 0.0 (1.0 - t*t) * (1.0 - 0.16*t*t)
+
 func point (s: Screen) -> (i: U32) -> (j: U32): Sample =>
   let r = s.cut.radius
   let horizontal = r / (s.lower+s.upper-2.0*s.cut.border)
@@ -91,12 +117,14 @@ func point (s: Screen) -> (i: U32) -> (j: U32): Sample =>
   let v = station j rows vertical + (if j < arc then 1.0 else -1.0)*vertical*b*(1.0-sqrt (1.0-0.5*a*a))
   let t = 2.0*u - 1.0
   let x = t * (lerp s.lower s.upper v - s.cut.border)
-  let low = 0.024 + s.cut.sink*(1.0-t*t)
-  let top = s.length - 0.023 - s.cut.arch*t*t + 0.60*header s.brow t 1.0
+  let low = (if s.wrap then 0.066 else 0.024) + s.cut.sink*(1.0-t*t)
+  let brow = if s.wrap then -0.006 else 0.60*header s.brow t 1.0 - 0.023
+  let top = s.length + brow - s.cut.arch*t*t
   let height = lerp low top v
   let p = s.base + s.across*x + s.up*height - s.face*(curvature*x*x)
-  let n = (s.face + s.across*(2.0*curvature*x)).normalized
-  return $Sample { p, n, u, v }
+  let n = s.face + s.across*(2.0*curvature*x)
+  if s.wrap: return backlight s p n u v
+  return $Sample { p, n: n.normalized, u, v }
 
 func rim (index: U32): (U32,U32) =>
   let i = index % perimeter
@@ -155,6 +183,58 @@ func light (out: own Shape) -> (s: Screen): Shape =>
       out := corner self q.p q.n q.u q.v pane
   return shape.weave out first (rows+1) (cols+1) false
 
+func flange (s: Screen) -> (i: U32) -> (j: U32): Vec3 =>
+  let u = 2.0*station i cols (s.cut.radius / (s.lower+s.upper-2.0*s.cut.border)) - 1.0
+  let v = station j rows (s.cut.radius / (s.length-0.064))
+  let x = u * lerp s.lower s.upper v
+  let top = smoothstep 0.815 1.0 v
+  let base = 1.0 - smoothstep 0.0 0.13 v
+  let side = smoothstep 0.77 1.0 (abs u)
+  let h = s.length*v - s.foot*(1.0-v) + (0.006 - 0.10*s.brow + header s.brow x s.upper)*top - 0.019*base
+  let depth = 0.017 - top*s.brow*0.050 + side*0.004 - base*0.028
+  let end = s.base + s.across*x + s.up*h + s.face*depth
+  if s.wrap:
+    let bow = overhang x (s.upper+0.032) + 0.032*base*(1.0-u*u)
+    let turn = side*(1.0 - 0.84*smoothstep 0.75 1.0 v)
+    end := self - s.across*(0.016*u*turn) + vec 0.0 0.0 (0.074*turn-bow)
+  return end
+
+// The rear corner of the 601 rolls continuously from the seal into
+// the panel carrying the extractor. Use the same positions on both
+// sides of the joint, including the reduced mesh used in mirrors.
+pub func quarter (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (foot: Vec3) -> (head: Vec3) -> (simple: Bool): Shape =>
+  let s = frame fleet.trabant (vec (abs low.x) low.y low.z) (vec (abs high.x) high.y high.z) (-1.0)
+  let x = vec way 0.0 0.0
+  let z = vec 0.0 0.0 1.0
+  let n = x + vec 0.0 0.14 0.0
+  let first = out.count
+  let i = if way > 0.0 then 0u32 else cols
+  for j in 0u32..rows+1:
+    if simple and not (line j): continue
+    let a = flange s i j
+    // Two rows at the seal for each interval along the side window.
+    let k = (sideglass.division (j/2) + sideglass.division ((j+1)/2))*0.5
+    let v = foot*(1.0-k) + head*k
+    let h = (a.y-low.y)/(high.y-low.y)
+    let top = smoothstep 0.75 1.0 h
+    let root = low*(1.0-h) + high*h
+    let b = vec (root.x+way*(0.017-0.007*top)) a.y (a.z+0.039)
+    let m = vec b.x a.y (a.z + 0.006)
+    let face = ((high-low).cross (m-a))*way
+    let roll = (face.normalized+n).normalized
+    out := corner self a face k 0.0 skin
+    if not simple:
+      out := corner self (a*0.49 + m*0.42 + b*0.09) (face.normalized*0.7+roll*0.3) k 0.0 skin
+    out := corner self (a*0.16 + m*0.48 + b*0.36) roll k 0.0 skin
+    out := corner self b n k 0.0 skin
+    if not simple: out := corner self (v+x*0.002-z*0.010) n k 0.0 skin
+    out := corner self v n k 0.0 skin
+    if simple: continue
+    out := corner self v (n+z) k 0.0 seal
+    out := corner self (v-x*0.021+z*0.009) (n*(-0.44)+z) k 0.0 seal
+  if simple: return shape.weave out first 7 4 (way > 0.0)
+  return shape.bands out first (rows+1) #[6,2] (way > 0.0)
+
 // From glass to the metal flange. The rounded inboard lip terminates
 // on the identical knot used by light(). The opposite edge tucks under
 // the gutter and into both pillars, then rolls down into the scuttle.
@@ -172,15 +252,7 @@ func surround (out: own Shape) -> (s: Screen) -> (bright: Bool) -> (simple: Bool
     let along = (next.p - before.p).normalized
     let away = (along.cross n).normalized
     let spot = (func (a: F32) -> (b: F32): Vec3 => knot.p + away*(a*bead) + n*b)
-    let u = 2.0*station i cols (s.cut.radius / (s.lower+s.upper-2.0*s.cut.border)) - 1.0
-    let v = station j rows (s.cut.radius / (s.length-0.064))
-    let x = u * lerp s.lower s.upper v
-    let top = smoothstep 0.815 1.0 v
-    let base = 1.0 - smoothstep 0.0 0.13 v
-    let side = smoothstep 0.77 1.0 (abs u)
-    let h = s.length*v - s.foot*(1.0-v) + (0.006 - 0.10*s.brow + header s.brow x s.upper)*top - 0.019*base
-    let depth = 0.017 - top*s.brow*0.050 + side*0.004 - base*0.028
-    let end = s.base + s.across*x + s.up*h + s.face*depth
+    let end = flange s i j
     let toe = spot 1.0 0.0105
     let turn = toe*0.42 + end*0.58 + n*0.004
     let flat = ((turn-toe).cross along).normalized

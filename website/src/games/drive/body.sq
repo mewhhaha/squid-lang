@@ -136,10 +136,11 @@ func fittings (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32) -
 
 // A section bent round the window corners and folded into the
 // side panel. At the lower end the pillar tucks into the shoulder.
-func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (sign: F32) -> (cut: sideglass.Cut) -> (simple: Bool): Shape =>
+func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (sign: F32) -> (id: U32) -> (simple: Bool): Shape =>
   let x = vec way 0.0 0.0
   let z = vec 0.0 0.0 sign
-  let (foot,head) = sideglass.jamb low high cut way (sign > 0.0)
+  let (foot,head) = sideglass.jamb low high (sideglass.cut id) way (sign > 0.0)
+  if id == fleet.trabant and sign < 0.0: return glazing.quarter out low high way foot head simple
   let metal = enamel
   let rake = abs (high.z - low.z) / (high.y - low.y)
   let normal = (z + vertical * rake).normalized
@@ -291,11 +292,10 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     let back = d way
     let x = vec way 0.0 0.0
     let classic = car.id == fleet.trabant
-    let cut = sideglass.cut car.id
     out := sideglass.side self car.id way base front end back false false
     let z = vec 0.0 0.0 1.0
-    out := pillar self base front way 1.0 cut false
-    out := pillar self back end way (-1.0) cut false
+    out := pillar self base front way 1.0 car.id false
+    out := pillar self back end way (-1.0) car.id false
     if car.id == fleet.peugeot:
       // The short roof leaves a deep triangular panel beside the fixed
       // glass. Two moulded inserts follow its inward lean.
@@ -779,9 +779,8 @@ func outer_shell (car: Chassis): Shape =>
     let b = vec (way*high.x) high.y high.z
     let c = vec (way*lintel.x) lintel.y lintel.z
     let d = vec (way*sill.x) sill.y sill.z
-    let cut = sideglass.cut car.id
-    out := pillar self a b way 1.0 cut true
-    out := pillar self d c way (-1.0) cut true
+    out := pillar self a b way 1.0 car.id true
+    out := pillar self d c way (-1.0) car.id true
     out := sideglass.side self car.id way a b c d false true
     out := sideglass.side self car.id way a b c d true true
     out := mirrors.outside self car.id a way w true
