@@ -1041,8 +1041,21 @@ main view also uses the smaller body for rivals. It takes alternate
 sections around the same wheel openings and samples the same roof,
 pillars, screens, bumper returns and lamps. Both of the Trueno’s lamp
 pockets follow the four planes in [recess.sq](recess.sq). Even the short
-hinged assemblies have room to fold below the bonnet. The smaller
-cars omit the occupants and use opaque glass.
+hinged assemblies have room to fold below the bonnet.
+
+The small car keeps two bucket seats, cage, harness, helmet, steering
+wheel and the driver's arms. They use the close model's joints, so the
+hands follow the rim and the driver can look into the next turn. Each
+screen retains the edge of the seal. The larger patches in the middle
+of the glass share a smaller set of triangles.
+
+[elements.ts](elements.ts) groups the indices for the glass, shell and
+cabin in that order. The shadow passes draw the closed body up to the
+cabin. A mirror first draws the shell and occupants, then blends the
+near side of the glass, keeping the opaque scene's depth. The rear-view
+camera reverses the winding of the panes. For wet-road reflections,
+the virtual eye below the local road plane determines the angle to the
+glass and lamp lenses.
 
 Each of the six smaller bodies stays below 5,000 triangles, excluding
 the four rotating wheels. The test in [test-drive.mjs](../../../scripts/test-drive.mjs)

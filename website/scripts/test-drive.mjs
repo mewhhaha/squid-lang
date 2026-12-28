@@ -8,7 +8,7 @@ import { RearWiper } from "../src/games/drive/rear-wiper.ts";
 import { Washer } from "../src/games/drive/washer.ts";
 import { Retractors } from "../src/games/drive/retractors.ts";
 import { reduceBody } from "../src/games/drive/distance.ts";
-import { elements, lensBounds, tyreRanges } from "../src/games/drive/elements.ts";
+import { cabinRanges, elements, lensBounds, tyreRanges } from "../src/games/drive/elements.ts";
 import { catchment, LENGTH, WIDTH } from "../src/games/drive/projection.ts";
 import { apertures, SIDE_WIDTH, SIDE_HEIGHT } from "../src/games/drive/aperture.ts";
 import { thumbAxis } from "../src/games/drive/thumb.ts";
@@ -498,7 +498,11 @@ for (const bank of [-0.13, 0, 0.07]) {
     for (let i = 0; i < 3; i++) assert(Math.abs(normal[i] - baseline[i]) < 1e-6);
   }
   const eye = rotate([1.54, 1.3, -4.8]);
-  assert(reflectedView(reflection, poses, 0, eye, 2.1));
+  const eyeOffset = new Float32Array(3);
+  assert(reflectedView(reflection, poses, 0, eye, 2.1, undefined, eyeOffset));
+  const below = rotate([1.54, -1.3, -4.8]);
+  for (let k = 0; k < 3; k++)
+    assert(Math.abs(eye[k] - eyeOffset[k] - below[k]) < 1e-5, "virtual eye");
   const project = (point) => {
     const p = rotate(point).map((v, i) => v - eye[i]);
     const clipAxis = (k) =>
@@ -1400,6 +1404,54 @@ function checkDoorPress(car, points, raw, indices) {
 
 // The rear lamps are line sources in plate coordinates. Decode their
 // positions as the material does, then locate the two physical lenses.
+// The same light body is drawn three ways. Shadows and ghosts stop at
+// the helmet. In colour, the panes must leave the entire crew visible.
+function checkDistantCabin(id, points, source) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const buffer = elements(packed, source);
+  const { glass, exterior } = cabinRanges(290 + id, packed, buffer);
+  assert(glass > 0 && exterior > glass && exterior < source.length);
+  const kind = (v) => (packed[8 * v + 7] >>> 16) & 255;
+  const crew = new Set();
+  const panes = new Set();
+  let pane = 0,
+    bodyStart = glass;
+  for (let i = 0; i < source.length; i += 3) {
+    const tag = kind(source[i]);
+    let offset = i;
+    if (i >= exterior) {
+      assert(![3, 4, 11, 21].includes(tag));
+      crew.add(tag);
+      if ([40, 41, 46].includes(tag)) {
+        for (const index of source.subarray(i, i + 3)) {
+          const at = index * 8;
+          assert(points[at + 4] <= -1 && points[at + 4] >= -2, "local arm scale");
+          assert(Math.abs(points[at]) < 0.35 && Math.abs(points[at + 1]) < 0.35);
+          if (tag === 40) assert(Math.abs(points[at]) > 0.06, "finger crosses steering axis");
+          else assert(Math.abs(points[at + 2] * 1000 - points[at + 5]) < 1e-6, "elbow parameter");
+        }
+      }
+    } else if (tag === 4) {
+      offset = pane;
+      pane += 3;
+      panes.add(packed[source[i] * 8 + 7] >>> 24);
+    } else {
+      assert(![18, 31, 32].includes(tag));
+      offset = bodyStart;
+      bodyStart += 3;
+    }
+    for (let n = 0; n < 3; n++) assert.equal(buffer[offset + n], source[i + n]);
+  }
+  assert.equal(pane, glass);
+  assert.equal(bodyStart, exterior);
+  assert.deepEqual(panes, new Set([0, 128, 255]));
+  assert.equal(kind(buffer[exterior]), 18);
+  for (const tag of [17, 18, 23, 31, 32, 40, 41, 46])
+    assert(crew.has(tag), "missing crew material " + tag);
+  checkPanelRims(points, buffer.subarray(glass, exterior), id, true);
+  return buffer.subarray(0, exterior);
+}
+
 function checkPlates(points, words, distant) {
   const lamps = [],
     faces = [[], []];
@@ -1924,8 +1976,8 @@ for (let batch = 0; batch < 64; batch++) {
           if (simple) {
             const shellIndices = words.subarray(i + 4 + points.length, i + 2 + words[i + 1]);
             assert(shellIndices.length <= 5000 * 3, "distant body exceeds triangle budget");
-            checkPanelRims(points, shellIndices, id, true);
-            distantLenses.set(id, lensFaces(points, shellIndices, true));
+            const exterior = checkDistantCabin(id, points, shellIndices);
+            distantLenses.set(id, lensFaces(points, exterior, true));
             let top = 0;
             for (let j = 1; j < points.length; j += 8) top = Math.max(top, points[j]);
             assert(Math.abs(top - heights[id]) < 0.0001, "distant roof height");
@@ -2902,7 +2954,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               const number = reply[i + 8 + j] >>> 24;
               assert.equal(number, [86, 23, 9, 18, 21, 6][mesh - 290]);
               skins.set(slot, mesh - 290);
-              wheelSets.set(reply[i + 5 + j], passes);
+              assert.equal(!!(passes & 64), !!(passes & 1), "distant glass pass");
+              wheelSets.set(reply[i + 5 + j], passes & ~64);
               if (slot === 0 && head[28] === 1) assert(passes & 32);
               if (passes & 128) mirrored.add(slot);
             }

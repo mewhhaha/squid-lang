@@ -350,3 +350,38 @@ pub func figure (_: Unit): Shape =>
     if slot < out.points.length:
       out.points[slot] := out.points[slot] + (32 << 16)
   return out
+
+// The light shell stores this rig in metres so its bounding box stays
+// in car space. A negative u marks points for the millimetre solver.
+// Each elbow ring is shared in pose by the upper arm and forearm.
+pub func distant (out: own Shape): Shape =>
+  let glove = stuff 0x24212a 0.67 0.0 40 0.0
+  for side in #[-1.0,1.0]:
+    let first = out.count
+    for (x,y,z,w,d,t) in #[
+      (45.0,-89.0,-103.0,41.0,36.0,0.0),
+      (14.0,3.0,-25.0,46.0,32.0,0.6),
+      (8.0,40.0,7.0,19.0,24.0,1.0),
+    ]:
+      let along = (vec (-0.34) 1.0 (1.22-t)).normalized
+      let across = (vec 1.0 0.34 0.0).normalized
+      let down = along.cross across
+      for i in 0u32..5u32:
+        let u = i.to_f32 * 0.25
+        let (s,c) = sin_cos ((u-0.5)*6.2831853)
+        let at = vec x y z + across*(s*w) + down*(c*d)
+        let n = across*s + down*c
+        let p = contact (grip side at)
+        out := corner self (p*0.001) (grip side n - grip side (vec 0.0 0.0 0.0)) (-1.0-u) t glove
+    out := weave self first 3 5 (side > 0.0)
+    for upper in #[false,true]:
+      let start = out.count
+      let made = stuff 0x282e37 0.83 0.0 (if upper then 46 else 41) (if side > 0.0 then 1.0 else 0.0)
+      for t in #[0.0,1.0]:
+        let r = if upper then lerp 0.067 0.077 t else lerp 0.043 0.067 t
+        for i in 0u32..4u32:
+          let u = i.to_f32 / 3.0
+          let (s,c) = sin_cos ((u-0.5)*6.2831853)
+          out := corner self (vec (s*r) (c*r) (t*0.001)) (vec s c 0.0) (-1.0-u) t made
+      out := weave self start 2 4 (side > 0.0)
+  return out

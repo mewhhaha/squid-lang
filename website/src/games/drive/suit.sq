@@ -146,3 +146,28 @@ pub func dress (out: own Shape): Shape =>
   out := belts self (-1.0)
   out := belts self 1.0
   return release out
+
+// Collar, shoulders and chest, in the same local coordinates as the
+// full suit. Keep the two shoulder straps all the way to the rear bar.
+pub func distant (out: own Shape): Shape =>
+  let first = out.count
+  for i in 0..body.length:
+    if i != 0 and i != 5 and i != 15: continue
+    let (h,w,z,d) = body[i]
+    for j in 0u32..7u32:
+      let u = j.to_f32 / 6.0
+      let (s,c) = sin_cos ((u-0.5)*6.2831853)
+      let n = vec (s*d) (if i == 0 then 0.13 else 0.01) (c*w)
+      out := corner self (vec (s*w) h (z+c*d)) n u h suit
+  out := weave self first 3 7 true
+  for side in #[-1.0,1.0]:
+    let a = vec (side*0.072) 0.753 0.009
+    let b = vec (side*0.146) 0.968 (-0.041)
+    let c = vec (side*0.166) 1.010 (-0.146)
+    let d = vec (side*0.110) 0.945 (-0.361)
+    let e = vec (side*0.089) 0.927 (-0.965)
+    let edge = vec 0.033 0.0 0.0
+    for (p,q) in #[(a,b),(b,c),(c,d),(d,e)]:
+      out := shape.quad self (p-edge) (p+edge) (q+edge) (q-edge) web
+    out := shape.quad self (e-edge) (e+edge) (d+edge) (d-edge) web
+  return out

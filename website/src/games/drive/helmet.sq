@@ -169,3 +169,29 @@ pub func build (_: Unit): Shape =>
   out := pivot self 1.0
   out := pivot self (-1.0)
   return inlets out
+
+// Seven to twelve pixels across in a driving mirror. Take four
+// sections from the full shell. The same UVs turn the coloured bands
+// with the head. Close the poles with fans to avoid zero-area faces.
+pub func distant (out: own Shape): Shape =>
+  let paint = stuff 0xf6f1db 0.30 0.0 shape.helmet 0.90
+  let sides = 10u32
+  let first = out.count
+  for i in 1..sections.length-1:
+    if i != 5 and i != 10 and i != 16 and i != 24: continue
+    for j in 0..sides+1:
+      let u = j.to_f32/sides.to_f32
+      let angle = (u-0.5)*6.2831853
+      let p = section sections[i] angle
+      let across = section sections[i] (angle+0.002) - section sections[i] (angle-0.002)
+      let down = section sections[i+1] angle - section sections[i-1] angle
+      out := corner self p (down.cross across) u p.y paint
+  out := weave self first 4 (sides+1) true
+  let cap = out.count
+  let base = first + 3*(sides+1)
+  out := corner self (up*0.149) up 0.5 0.149 paint
+  out := corner self (up*(-0.129)) (up*(-1.0)) 0.5 (-0.129) paint
+  for i in 0..sides:
+    out := shape.triangle self cap (first+i) (first+i+1)
+    out := shape.triangle self (base+i) (cap+1) (base+i+1)
+  return out

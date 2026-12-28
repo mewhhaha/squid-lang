@@ -757,6 +757,9 @@ pub func car (car: Chassis): (Shape, U32, U32, U32, U32) =>
 // Secondary views keep the profile, lamps and open wheel arches.
 // The separate wheel set uses the same poses as the detailed car.
 pub func silhouette (car: Chassis): Shape =>
+  return crew.distant (outer_shell car) car
+
+func outer_shell (car: Chassis): Shape =>
   let p = profile car.id
   let trabi = car.id == fleet.trabant
   let w = car.width * 0.5

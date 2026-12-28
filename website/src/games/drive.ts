@@ -1,6 +1,6 @@
 import type { PadSignal } from "./drive/thumb";
 import type { Reduced } from "./drive/distance";
-import { elements, lensBounds, tyreRanges } from "./drive/elements";
+import { cabinRanges, elements, lensBounds, tyreRanges } from "./drive/elements";
 import { catchment, LENGTH, WIDTH } from "./drive/projection";
 import { apertures, SIDE_HEIGHT, SIDE_WIDTH } from "./drive/aperture";
 import aperture from "./drive/shaders/aperture.glsl?raw";
@@ -462,6 +462,7 @@ type Mesh = {
   indexType: number;
   bonnet: number;
   tread?: ReturnType<typeof tyreRanges>;
+  cabin?: ReturnType<typeof cabinRanges>;
   distant?: { error: number; mesh: Mesh };
   count: number;
   arrays: Map<number, WebGLVertexArrayObject>;
@@ -584,6 +585,7 @@ class Painter {
   #pressure: Target;
   #reflections: Target;
   #roadViews = new Float32Array(16 * 6);
+  #roadOffsets = new Float32Array(3 * 6);
   #waves: [Target, Target];
   #waterX = 0;
   #waterZ = 0;
@@ -1050,6 +1052,7 @@ class Painter {
       buffer: gl.createBuffer(),
       corners: gl.createBuffer(),
       tread,
+      cabin: cabinRanges(name, points, indices),
       count: tread?.end ?? corners.length,
       indexType: indices.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT,
       bonnet: indices.length - corners.length,
@@ -1727,8 +1730,10 @@ class Painter {
     viewer: V3,
     lamp = -1,
     insideGlass = false,
+    mirrorGlass = false,
   ): void {
     const gl = this.#gl;
+    let hasMirrorGlass = false;
     const pane = bit === GLAZING || bit === DOORS;
     const clip = this.#frustum;
     clip.set(view ?? this.#blockData, this.#blockData);
@@ -1743,6 +1748,7 @@ class Painter {
         if (lamp > 0 && this.#weak && draw.model === NONE) continue;
       }
       let mesh = this.#meshes.get(draw.mesh);
+      if (mirrorGlass && !mesh?.cabin) continue;
       let herd = draw.herd === NONE ? undefined : this.#herds.get(draw.herd);
       if (draw.program === 3) {
         const patch = this.#coverPatches.get(draw.herd);
@@ -1780,6 +1786,7 @@ class Painter {
             viewer,
             this.#blockData[199 + 4 * i]!,
             this.#condition,
+            this.#roadOffsets.subarray(3 * i, 3 * i + 3),
           )
         )
           continue;
@@ -1819,6 +1826,7 @@ class Painter {
       if (program !== last) {
         gl.useProgram(program.program);
         if (view) gl.uniformMatrix4fv(program.at("view"), false, view);
+        if (bit === MIRRORED && moving) gl.uniform3f(program.at("eye_offset"), 0, 0, 0);
         if (door) gl.uniform1f(program.at("pupil"), pass === "LIVE" ? 0.00165 : 0);
         if (bit === SEEN && kind === 0)
           gl.uniform2f(program.at("wake_cells"), this.#waterX, this.#waterZ);
@@ -1831,6 +1839,7 @@ class Painter {
         const h = this.#reflections.height / 2;
         gl.viewport(w * (i % 3), h * Math.floor(i / 3), w, h);
         gl.uniformMatrix4fv(program.at("view"), false, this.#roadViews, i * 16, 16);
+        gl.uniform3fv(program.at("eye_offset"), this.#roadOffsets, i * 3, 3);
       }
       if (kind === AXLES) {
         // These four poses follow the body in the packet. One draw,
@@ -1918,7 +1927,7 @@ class Painter {
           }
           gl.uniform4fv(program.at("grips"), this.#condition, GRIPS + 4 * car, 4);
           gl.uniform4fv(program.at("gaze"), this.#condition, GAZE + 4 * car, 4);
-          if (draw.mesh === OCCUPANT || draw.mesh === HELMET)
+          if (draw.mesh === OCCUPANT || draw.mesh === HELMET || mesh.cabin)
             gl.uniform1f(program.at("breath"), this.#breaths[car]!);
           if (draw.mesh === HELMET)
             gl.uniform4fv(program.at("sight"), this.#condition, SIGHT + 4 * car, 4);
@@ -1983,6 +1992,18 @@ class Painter {
           mesh.indexType,
           offset,
         );
+      } else if (mesh.cabin) {
+        const { glass, exterior } = mesh.cabin;
+        if (pane || mirrorGlass) {
+          gl.drawElements(gl.TRIANGLES, glass, mesh.indexType, 0);
+        } else if (moving) {
+          const bytes = mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4;
+          gl.drawElements(gl.TRIANGLES, mesh.count - glass, mesh.indexType, glass * bytes);
+          if (bit === MIRRORED || bit === REFLECTED) hasMirrorGlass = true;
+        } else {
+          // A closed shell casts shadows without the hidden occupants.
+          gl.drawElements(gl.TRIANGLES, exterior, mesh.indexType, 0);
+        }
       } else if (bit === DOORS) {
         // The cockpit pass already includes a wet windscreen.
         // Skip the formed front and rear sheets, drawing just the sides.
@@ -1994,6 +2015,16 @@ class Painter {
         gl.drawElements(gl.TRIANGLES, mesh.bonnet, mesh.indexType, offset);
       } else gl.drawElements(gl.TRIANGLES, mesh.count, mesh.indexType, 0);
       if (bent) gl.uniform1i(program.at("folded"), 0);
+    }
+    if (hasMirrorGlass) {
+      // Composite the outward faces after the opaque mirror scene.
+      // Keep the signed inverse range of the subject in alpha.
+      gl.enable(gl.BLEND);
+      gl.enable(gl.CULL_FACE);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      this.#drawAll(bit, pass, view, viewer, lamp, false, true);
+      gl.disable(gl.CULL_FACE);
+      gl.disable(gl.BLEND);
     }
   }
 
@@ -2307,7 +2338,11 @@ class Painter {
     const m = this.#models;
     const right: V3 = [-m[0]!, -m[1]!, -m[2]!];
     const back = unitLong([m[6]! + 0.044 * m[3]!, m[7]! + 0.044 * m[4]!, m[8]! + 0.044 * m[5]!]);
+    // The rear-view image reverses winding. Keep the outside of
+    // the nearest pane, just as on the six right-handed cube faces.
+    gl.cullFace(gl.FRONT);
     this.#reflection(at, right, cross(right, back), back, 1.15, 0.23);
+    gl.cullFace(gl.BACK);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.#bind("rearview", target.textures[0] as WebGLTexture);
     gl.generateMipmap(gl.TEXTURE_2D);
@@ -2421,7 +2456,7 @@ class Painter {
     };
     // Omit the crew and all driver-local rigging. The glass closes
     // the cabin. It only contributes one translucent layer.
-    part(body, 0, 1, this.#sections.get(record[1]!)?.exterior);
+    part(body, 0, 1, body.cabin?.exterior ?? this.#sections.get(record[1]!)?.exterior);
     if (record[6]) part(this.#meshes.get(record[6]), 0);
     part(wheels, 1, 4);
     if (record[7] && record[8]) {
@@ -2853,7 +2888,7 @@ class Painter {
         const mesh = this.#meshes.get(draw.mesh);
         if (!mesh) continue;
         const area = paneArea(
-          mesh.bounds,
+          (mesh.cabin ? this.#meshes.get(draw.mesh - 6)?.bounds : undefined) ?? mesh.bounds,
           this.#blockData,
           this.#models,
           draw.model / FRAMES_PER_CAR,

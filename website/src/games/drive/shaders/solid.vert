@@ -269,6 +269,9 @@ void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
       p += joint;
     } else {
       if (trait.z >= 40u) {
+        // The small body stores the arms beside metre-scale panels.
+        // Restore the palm coordinates and the elbow parameter once.
+        if (spot.x <= -1.0 && (trait.z == 40u || trait.z == 41u || trait.z == 46u)) p *= 1000.0;
         if (trait.z == 49u) parking_lever(p,n,seat,trait.w == 255u,pedals.y,columnShift);
         else steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever,pedals.xy,load,gaze.xz);
         p *= 0.001;

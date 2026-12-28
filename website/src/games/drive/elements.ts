@@ -45,6 +45,34 @@ export function tyreRanges(name: number, points: Uint32Array, corners: Uint32Arr
   return { start, end, count: corners.length - start };
 }
 
+// Pack each light shell as glass, opaque exterior, crew. Its first
+// helmet triangle marks the start of the cabin. This lets one draw
+// make a closed shadow caster and another look through both windows.
+export function cabinRanges(name: number, points: Uint32Array, indices: Uint16Array | Uint32Array) {
+  if (name < 290 || name >= 296) return;
+  const kind = (i: number) => (points[indices[i]! * 8 + 7]! >>> 16) & 255;
+  let glass = 0,
+    exterior = 0;
+  while (exterior < indices.length && kind(exterior) !== 18) {
+    if (kind(exterior) === 4) glass += 3;
+    exterior += 3;
+  }
+  const original = indices.slice(0, exterior);
+  let frame = glass,
+    pane = 0;
+  for (let i = 0; i < exterior; i += 3) {
+    const a = original[i]!;
+    const clear = ((points[8 * a + 7]! >>> 16) & 255) === 4;
+    const at = clear ? pane : frame;
+    indices[at] = a;
+    indices[at + 1] = original[i + 1]!;
+    indices[at + 2] = original[i + 2]!;
+    if (clear) pane += 3;
+    else frame += 3;
+  }
+  return { glass, exterior };
+}
+
 // Lens half-extents and outer surfaces in body coordinates. The two
 // halves of the car have mirror geometry. The auxiliary fog lamps on
 // the 205 and passive red reflectors stay out of the main light source.

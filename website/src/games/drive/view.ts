@@ -344,6 +344,7 @@ export function reflectedView(
   eye: V3,
   nose: number,
   condition?: Float32Array,
+  eyeOffset?: Float32Array,
 ): boolean {
   const index = car * POSE_STRIDE;
   const point = (k: number): V3 => [
@@ -364,6 +365,8 @@ export function reflectedView(
   const altitude = dot(normal, from);
   const down = altitude + Math.max(0.18, altitude);
   const delta: V3 = [normal[0] * down, normal[1] * down, normal[2] * down];
+  // The lens, lamp reflectors and glass must all see the same virtual eye.
+  eyeOffset?.set(delta);
   const offset: V3 = [delta[0] - from[0], delta[1] - from[1], delta[2] - from[2]];
   const axis = unitLong([offset[0], offset[1] + 0.66, offset[2]]);
   const right = unitLong(cross(axis, Math.abs(dot(axis, normal)) > 0.97 ? ahead : normal));

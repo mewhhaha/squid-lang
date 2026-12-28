@@ -118,16 +118,41 @@ func column (i: U32): Bool =>
 func line (j: U32): Bool =>
   return j%4 == 0 or j == 2 or j == rows-2
 
-func light (out: own Shape) -> (s: Screen) -> (simple: Bool): Shape =>
+// The light shell keeps all 32 points shared with the seal. The
+// middle only needs three rows across the shallow cylindrical bow.
+// Fan the extra points on each pillar into its nearest middle knot.
+func distant (out: own Shape) -> (s: Screen): Shape =>
+  let pane = if s.face.z > 0.0 then front_sheet else rear_sheet
+  let base = out.count
+  let width = 9u32
+  for j in #[0u32,8u32,rows]:
+    for i in 1..cols:
+      if column i:
+        let q = point s i j
+        out := corner self q.p q.n q.u q.v pane
+  out := shape.weave self base 3 width false
+  for side in #[0u32,cols]:
+    let first = out.count
+    for j in 0..rows+1:
+      if line j:
+        let q = point s side j
+        out := corner self q.p q.n q.u q.v pane
+    let edge = base + (if side == 0 then 0 else width-1)
+    let centre = edge + width
+    let boundary = #[edge,first,first+1,first+2,first+3,first+4,first+5,first+6,edge+2*width]
+    for i in 1..boundary.length:
+      let a = boundary[i-1]
+      let b = boundary[i]
+      out := if side == 0 then shape.triangle self b a centre else shape.triangle self a b centre
+  return out
+
+func light (out: own Shape) -> (s: Screen): Shape =>
   let first = out.count
   let pane = if s.face.z > 0.0 then front_sheet else rear_sheet
   for j in 0..rows+1:
-    if simple and not (line j): continue
     for i in 0..cols+1:
-      if simple and not (column i): continue
       let q = point s i j
       out := corner self q.p q.n q.u q.v pane
-  if simple: return shape.weave out first 7 11 false
   return shape.weave out first (rows+1) (cols+1) false
 
 // From glass to the metal flange. The rounded inboard lip terminates
@@ -186,10 +211,10 @@ func surround (out: own Shape) -> (s: Screen) -> (bright: Bool) -> (simple: Bool
 
 pub func build (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (sign: F32) -> (pane: Bool): Shape =>
   let s = frame id low high sign
-  if pane: return light out s false
+  if pane: return light out s
   return surround out s (id == fleet.escort or id == fleet.bmw) false
 
 pub func outline (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (sign: F32): Shape =>
   let s = frame id low high sign
-  out := light self s true
+  out := distant self s
   return surround out s false true

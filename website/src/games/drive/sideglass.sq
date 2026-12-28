@@ -67,9 +67,12 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
   if pane:
     out := corner self center normal 0.5 0.5 glass
   let insert = if bright then chrome else black
-  for row in 0u32..far * 5 + 1:
-    let i = (row / 5) % far
-    let s = U32.to_f32 (row % 5) * 0.25
+  // At mirror scale the end tangents and midpoint describe the
+  // curve. The glass and seal must use precisely the same knots.
+  let steps = if simple then 3u32 else 5u32
+  for row in 0u32..far * steps + 1:
+    let i = (row / steps) % far
+    let s = U32.to_f32 (row % steps) / U32.to_f32 (steps-1)
     let bend = clear[i]
     let left = clear[(i + far - 1) % far] - bend
     let right = clear[(i + 1) % far] - bend
@@ -123,7 +126,7 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
           let c = k + j * 2
           let d = c - groups*2
           // At a bend the metal turns about one fixed outer corner.
-          if j > 0 or row % 5 == 0:
+          if j > 0 or row % steps == 0:
             let at = d
             if j == 0:
               let start = knot path rim[(i + far - 1) % far]
