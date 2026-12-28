@@ -669,6 +669,11 @@ root struct State {
     replay_lambda_queue: u32[32] = [0; 32],
     replay_lambda_queue_len: i64 = 0,
     replay_trap_pos: i64 = 0,
+    // Traps that a rejected packet already recorded for this instance. Its
+    // serial emission takes them over in the same order.
+    retry_trap_owner: u32 = 0xffffffff,
+    retry_trap_pos: i64 = 0,
+    retry_trap_end: i64 = 0,
     persist_rec_helpers: U64Map = U64Map {},
     deep_copy_helpers: U64Map = U64Map {},
     kernels: squid_check_wire_schema::KernelInfo[>..] = [],
@@ -2850,12 +2855,11 @@ let PAR_EV_WORKER: u8 = 13;
 let PAR_EV_WORKER_PEER: u8 = 14;
 let PAR_EV_TRACE: u8 = 15;
 let PAR_EV_REFUSED_SPEC: u8 = 16;
+let PAR_EV_USUAL_WIDTHS: u8 = 17;
 let PAR_BODY: u8 = 1;
 let PAR_WORKER_BODY: u8 = 2;
 // The job itself found that its instance needs a specialized worker.
 let PAR_NEW_WORKER_BODY: u8 = 3;
-// Added to one of these when an inline choice relies on `patchBytes`.
-let PAR_USUAL_WIDTHS: u8 = 0x80;
 // Marks a replayed event whose value is a function without an instance.
 let PAR_NO_INSTANCE: u32 = 0xffffffff;
 let PAR_HEADER_BYTES: i64 = 49;
@@ -2879,7 +2883,8 @@ var last_tables: U64Map = U64Map {};
 var spec_outcomes: U64Map = U64Map {};
 var last_spec_outcomes: U64Map = U64Map {};
 var par_infer: bool = false;
-var par_usual_widths: bool = false;
+// How many patches of this job the coordinator already checks.
+var par_checked_patches: i64 = 0;
 
 fn saveSmallRodata(small_bytes: const u8[:]) -> u32 {
     let off = par_small_rodata.len as u32;
@@ -3471,7 +3476,8 @@ fn recordParallelTrapPatch(code_off: u32, ev_idx: u32) {
 
 // Workers reserve one byte per unresolved LEB. A final size on the other side
 // of `limit` would change an inline choice. Calls normally take two bytes and
-// the rest at most three; a job that relies on this has the coordinator check it.
+// the rest at most three. A job that relies on this has the coordinator check it
+// before anything that follows the choice.
 fn checkInlineLimit(g: Generator&, size: i64, limit: i64) {
     if !g.s.parallel_readonly || size > limit { return; }
     let pending = par_patches.len - par_job_patch_base;
@@ -3479,7 +3485,11 @@ fn checkInlineLimit(g: Generator&, size: i64, limit: i64) {
     var usual = size;
     for patch in par_patches[par_job_patch_base..] { usual += patchBytes(patch.kind) - 1; }
     if usual > limit { abortParallel(g, 15); return; }
-    par_usual_widths = true;
+    if pending == par_checked_patches { return; }
+    par_checked_patches = pending;
+    par_job_ev_count += 1;
+    par_ev_bytes.push(PAR_EV_USUAL_WIDTHS);
+    packU32Grow(par_ev_bytes, pending as u32);
 }
 
 fn patchBytes(kind: u8) -> i64 { return if kind == PAR_PATCH_CALL { 2 } else { 3 }; }
@@ -5042,7 +5052,7 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
         par_stage_read_count = 0;
         par_table_base = par_tables.len;
         par_infer = false;
-        par_usual_widths = false;
+        par_checked_patches = 0;
         par_body_start = par_body_buf.len;
         par_body_len = 0;
         par_last_header_len = 0;
@@ -5098,7 +5108,7 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             let patches_len = (par_patches.len - par_job_patch_base) as u32;
             // The coordinator may have specialized this instance since dispatch.
             let kind = if had_worker { PAR_WORKER_BODY } else if has_worker { PAR_NEW_WORKER_BODY } else { PAR_BODY };
-            pkt.push(if par_usual_widths { kind | PAR_USUAL_WIDTHS } else { kind });
+            pkt.push(kind);
             packU64(pkt, sv);
             packU64(pkt, sf);
             packU32(pkt, body_len);
@@ -5277,6 +5287,7 @@ fn replayParallelEvents(
     ev_slice: const u8[:],
     ev_count: i64,
     plans: const u8[:],
+    patches: const u8[:],
     ev_vals: u32[>..<]&,
     ev_insts: u32[>..<]&,
     u32_buf: u32[>..]&,
@@ -5343,6 +5354,13 @@ fn replayParallelEvents(
             let spec_idx, si = squid_direct_function::findWorkerSpec(g, peer);
             if spec_idx < 0 { return false, Error.none; }
             ev_vals.push(g.s.worker_specs[spec_idx].scc_fns[si]);
+            ev_insts.push(PAR_NO_INSTANCE);
+        } else if tag == PAR_EV_USUAL_WIDTHS {
+            if pos + 4 > ev_slice.len { return false, Error.none; }
+            let count = squid_bytes::get_u32(ev_slice, pos) as i64;
+            pos += 4;
+            if count * 9 > patches.len || !usualWidths(g, patches[..count * 9], ev_vals[..], ev_insts[..]) { return false, Error.none; }
+            ev_vals.push(0);
             ev_insts.push(PAR_NO_INSTANCE);
         } else if tag == PAR_EV_TRACE {
             if pos + 1 > ev_slice.len { return false, Error.none; }
@@ -5643,7 +5661,7 @@ fn patchValue(g: const Generator&, kind: u8, event: i64, ev_vals: const u32[:], 
     return ev_vals[event];
 }
 
-// Whether every patch fits in the bytes that `patchBytes` counts for it.
+// Whether each of these patches fits in the bytes that `patchBytes` counts for it.
 fn usualWidths(g: const Generator&, patches: const u8[:], ev_vals: const u32[:], ev_insts: const u32[:]) -> bool {
     for pi in 0..(patches.len / 9) {
         let kind = patches[pi * 9];
@@ -5670,8 +5688,7 @@ fn applyStreamJob(
     patch_deltas: i64[>..<]&,
 ) -> bool, Error {
     // Reject stale jobs before replay changes the parent's tables.
-    let usual_widths = (pkt[0] & PAR_USUAL_WIDTHS) != 0;
-    let kind = pkt[0] & ~PAR_USUAL_WIDTHS;
+    let kind = pkt[0];
     let specialized = kind != PAR_BODY;
     if kind != PAR_NEW_WORKER_BODY && specialized != hasWorkerSpec(g, id) { return false, Error.none; }
     let sv = squid_bytes::get_u64(pkt, 1) as! i64;
@@ -5695,15 +5712,14 @@ fn applyStreamJob(
     let patches_pos = ev_pos + ev_bytes_len;
     if ev_count != 0 {
         let traps = g.s.traps.len;
-        let trap_text = g.s.trap_text.len;
-        let rok, rerr = replayParallelEvents(g, id, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, pkt[PAR_HEADER_BYTES..body_pos], ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
+        let rok, rerr = replayParallelEvents(g, id, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, pkt[PAR_HEADER_BYTES..body_pos], pkt[patches_pos..], ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
         if rerr != Error.none { return false, rerr; }
-        if !rok || (usual_widths && !usualWidths(g, pkt[patches_pos..], ev_vals[..], ev_insts[..])) {
-            // Serial emission finds what the other events created, but numbers
-            // the traps of this body itself.
-            g.s.traps.resize(traps);
-            g.s.trap_owner.resize(traps);
-            g.s.trap_text.resize(trap_text);
+        if !rok {
+            // Serial emission finds what the replayed events created, traps
+            // included. Constants among them can already refer to later traps.
+            g.s.retry_trap_owner = id;
+            g.s.retry_trap_pos = traps;
+            g.s.retry_trap_end = g.s.traps.len;
             return false, Error.none;
         }
     } else {
@@ -6050,6 +6066,7 @@ fn emitAll(g: Generator&) -> Error {
                         tr_fallback += 1;
                         g.s.instances[id].emitted = true;
                         let error = squid_direct_function::emitInstance(g, id);
+                        g.s.retry_trap_owner = 0xffffffff;
                         if error != Error.none { result_err = error; break; }
                     }
                     if pool.handle != 0 && pool_draining && next == dispatched {

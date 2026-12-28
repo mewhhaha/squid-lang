@@ -139,6 +139,43 @@ io all (n: U32): U32 =>
                         fresh = cold.build(sources=sources)
                     self.assertTrue(build.wasm == fresh.wasm, "The Wasm differs from a fresh build")
 
+    def test_traps_do_not_depend_on_workers(self):
+        # Every `work` reads a constant that can panic, then asks for a
+        # specialized call. The compiler refuses most of these calls.
+        lines = ["const pad: #[U32] = #[" + "0, " * 90000 + "0]", "func migrate x => return x", """
+@[noinline]
+func spin (x: U32) -> (n: U32): U32 =>
+  let t = x
+  for i in 0..n:
+    t := t * 31 + (i ^ x)
+    if t > 100000:
+      t := t - n
+  return t
+
+@[noinline]
+func pick (x: U32): U32 =>
+  let t = x
+  for i in 0..x:
+    t := t * 3 + i
+  return t
+"""]
+        for index in range(80):
+            lines.append(f"""const codec{index} = {{ key: (if pick {index % 9} > {index + 1000} then @panic "c{index}" else {index}u32), migrate }}
+io work{index} (k: U32): U32 =>
+  if k == {index + 7}:
+    @panic "a{index}"
+  let c = codec{index}
+  let s = spin (k + c.key) {index % 29 + 2}u32
+  if s == {index + 9}:
+    @panic "b{index}"
+  return s""")
+        self.entry.write_text("\n".join(lines) + "\n")
+        with self.session(frontend_workers=1) as serial, self.session(frontend_workers=4) as parallel:
+            expected, build = serial.build(), parallel.build()
+        self.assertTrue(expected.success, expected.diagnostics)
+        self.assertTrue(build.success, build.diagnostics)
+        self.assertTrue(build.wasm == expected.wasm, "The Wasm depends on the number of workers")
+
     def test_retained_map_and_index_edits(self):
         library = self.tmp / "mapper.sq"
         library.write_text("""pub func transform (x: U32) => x
