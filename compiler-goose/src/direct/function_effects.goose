@@ -703,8 +703,8 @@ recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let outer_val, ok, rerr = readBindingVal(g, f, outer_b, child);
             if rerr != Error.none { return neverVal(), rerr; }
             if !ok { return neverVal(), g.fail(g.units[f.unit - 1], child, "with handler shadowed unbound local"); }
-            let noted = noteStore(g, f, outer_val);
-            if noted != Error.none { return neverVal(), noted; }
+            // The cell is newer than what it starts with, so this keeps no array
+            // alive. An arm that writes the cell notes that itself.
             let bytes, berr = g.types.flatBytes(outer_val.ty);
             if berr != Error.none { return neverVal(), berr; }
             let cell = allocate(g, f, bytes);
@@ -1146,8 +1146,6 @@ recursive fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u3
         if serr != Error.none { return neverVal(), true, serr; }
         let argument, aerr = expr(g, f, arg);
         if aerr != Error.none || argument.ty == wasmty::never { return argument, true, aerr; }
-        let noted = noteStore(g, f, argument);
-        if noted != Error.none { return neverVal(), true, noted; }
         if known.instance != 0 {
             reportDecision(g, f, id, "handler", "known", "lexical-target");
             g.recordDep(known.instance);

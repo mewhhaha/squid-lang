@@ -6171,6 +6171,8 @@ recursive fn emitOrdinaryInstanceBody(g: Generator&, id: u32) -> Error {
                     close(g, f);
                 }
             }
+            let noted = noteCellWrite(g, f, 0, arg);
+            if noted != Error.none { return noted; }
             let written = writeFlat(g, f, 0, 0, arg, root);
             if written != Error.none { return written; }
             value = unitVal();

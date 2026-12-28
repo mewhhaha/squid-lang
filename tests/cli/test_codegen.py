@@ -555,6 +555,14 @@ class Codegen(unittest.TestCase):
                 self.assertEqual(cli("run", module, "run", "2"), result)
                 self.assertEqual(cli("run", module, "run", "4"), aborted)
 
+    def test_handler_memory(self):
+        # Each run makes far more arrays than there is room for, and a handler keeps a few.
+        module, _ = self.build("compiler/handler_memory", "--no-cache", "--heap-mb", "1")
+        for entry, n, result in [("steps", 10, 3167160136), ("steps", 1_000_000, 2106222944),
+                                 ("failures", 100_000, 3853972433), ("holds", 10, 32), ("holds", 1_000_000, 9500032)]:
+            with self.subTest(entry=entry, n=n):
+                self.assertEqual(cli("run", module, entry, str(n)), str(result))
+
     def test_handler_dispatch(self):
         for name, holder, success, failure, reservations, calls in [
             ("checked", "shop", "47", "97", [], 0),
