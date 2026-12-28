@@ -215,6 +215,23 @@ io count (x: U32): U32 => return x + 1
             with self.session(frontend_workers=1) as cold:
                 self.assertEqual(build.wasm, cold.build(sources=sources).wasm)
 
+    def test_edits_decide_whether_workers_make_arrays(self):
+        # The runtime divides the memory only for such workers.
+        source = """func work (g: U32): U32 => g * 3
+io total (n: U32): U32 =>
+  let all = @par_spark #[work g | g <- 0u32..n]
+  return all.length
+"""
+        makes = source.replace("=> g * 3", "=> #[g, g + 1].length * g")
+        with self.session(frontend_workers=1) as server:
+            for step, text in enumerate((source, source.replace("* 3", "* 5"), makes, makes.replace("+ 1", "+ 2"), source)):
+                with self.subTest(step=step):
+                    build = server.build(sources={self.entry: text})
+                    self.assertTrue(build.success, build.diagnostics)
+                    self.assertEqual(b"runtime.par_enter" in build.wasm, 2 <= step <= 3)
+                    with self.session(frontend_workers=1) as cold:
+                        self.assertEqual(build.wasm, cold.build(sources={self.entry: text}).wasm)
+
     def test_retained_map_and_index_edits(self):
         library = self.tmp / "mapper.sq"
         library.write_text("""pub func transform (x: U32) => x

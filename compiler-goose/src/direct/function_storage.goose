@@ -1107,7 +1107,7 @@ fn emitOwnerEntryUnchecked(g: Generator&, slot: u32) {
         lget(g, slot);
         i32Const(g, rt::owner_directory_shift);
         op(g, OP_i32_shr_u);
-        i32Const(g, rt::owner_directory_mask);
+        i32Const(g, rt::ownerDirectoryMask());
         op(g, OP_i32_and);
         loadI32(g, rt.layout.owner_table);
         lget(g, slot);
@@ -7050,15 +7050,18 @@ fn holdsBorrow(g: Generator&, ty: Ty) -> bool {
 
 // Emit a memoized recursive Wasm helper `deep_copy_nom(old_ptr: i32) -> new_ptr: i32`
 // for recursive nominal types so deep copying arbitrary-depth recursive ADTs never
-// truncates at a compile-time recursion cutoff or blows up code size.
+// truncates at a compile-time recursion cutoff or blows up code size. For values
+// out of a worker, inner arrays have one as well.
 recursive fn ensureDeepCopyNomHelper(g: Generator&, unit: u32, ty: Ty) -> u32, Error {
-    let key = emit::key64(ty, 1);
+    let key = emit::key64(ty, if g.s.copies_from_worker { 2 } else { 1 });
     let existing, found = g.s.deep_copy_helpers.get(key);
     if found { return existing, Error.none; }
     if g.s.parallel_readonly { g.s.parallel_aborted = true; return 0, Error.unsupported; }
-    let fn_id = g.module.addFunction(g.module.signature([VT_i32], [VT_i32]));
+    let is_array = tagOf(g, ty) == wasmty::Tag.array;
+    let signature = if is_array { g.module.signature([VT_i32, VT_i32], [VT_i32, VT_i32]) } else { g.module.signature([VT_i32], [VT_i32]) };
+    let fn_id = g.module.addFunction(signature);
     g.s.deep_copy_helpers.put(key, fn_id);
-    emit::recordParentAux(2, ty, fn_id);
+    emit::recordParentAux(if g.s.copies_from_worker { 4 } else { 2 }, ty, fn_id);
     let s .= g.s;
     let code_mark = s.code.len;
     let sites_mark = reloc::mark();
@@ -7069,20 +7072,28 @@ recursive fn ensureDeepCopyNomHelper(g: Generator&, unit: u32, ty: Ty) -> u32, E
     var nf = newFn(g, unit, 0);
     let old_ptr = local(g, nf, VT_i32);
     nf.parameter_words = 1;
-    lget(g, old_ptr);
-    op(g, OP_i32_eqz);
-    let z_if = open(g, nf, OP_if_);
-    i32Const(g, 0);
-    op(g, OP_return_);
-    close(g, nf);
-    let old_val = valOf1(g, ty, old_ptr);
-    let copied, cerr = deepCopyNominalInline(g, nf, old_val, ty, 0, 0);
+    if is_array {
+        let _ = local32(g, nf);
+        nf.parameter_words = 2;
+    } else {
+        lget(g, old_ptr);
+        op(g, OP_i32_eqz);
+        let z_if = open(g, nf, OP_if_);
+        i32Const(g, 0);
+        op(g, OP_return_);
+        close(g, nf);
+    }
+    let old_val = if is_array { valOf2(g, ty, old_ptr, old_ptr + 1) } else { valOf1(g, ty, old_ptr) };
+    // The caller has looked whether a frozen array stays shared.
+    if is_array { g.s.copies_frozen = g.types.arrayFrozen(ty); }
+    let copied, cerr = if is_array { deepCopyValue(g, nf, old_val, ty, 0, 0) } else { deepCopyNominalInline(g, nf, old_val, ty, 0, 0) };
     if cerr != Error.none {
         reloc::rewind(sites_mark);
         s.code.resize(code_mark); s.locals.resize(locals_mark); s.labels.resize(labels_mark); s.handles.resize(handles_mark); s.handle_cells_len = handle_cells_mark;
         return 0, cerr;
     }
     lget(g, w(g, copied, 0));
+    if is_array { lget(g, w(g, copied, 1)); }
     op(g, OP_end);
     finishWith(g, fn_id, nf, false, 0, 0, 0);
     reloc::rewind(sites_mark);
@@ -7181,12 +7192,52 @@ fn moveCopied(g: Generator&, f: Fn&, source: u32, value: Val, ty: Ty, id: u32) -
     recordAllocatedOwner(g, f, result);
     return result, true, Error.none;
 }
+// Whether a deep copy has something to copy in a value. What a worker made has to be copied whole: the blocks of a
+// recursive type are in its memory too.
+fn isCopiedDeep(g: Generator&, ty: Ty) -> bool {
+    if !g.s.copies_from_worker { return holdsContainer(g, ty, 0); }
+    let holds, error = g.contentsHoldMemory(ty);
+    return error != Error.none || holds;
+}
+// A frozen array that a worker made goes with the memory of the worker. An older one, or a constant, stays shared.
+recursive fn copyFrozenOfWorker(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32, depth: i64) -> Val, Error {
+    let result, error = fresh(g, f, ty, id);
+    if error != Error.none { return result, error; }
+    let first = local32(g, f);
+    i32Const(g, 0);
+    loadI32(g, rt::par_slots);
+    lset(g, first);
+    lget(g, w(g, value, 0));
+    lget(g, first);
+    op(g, OP_i32_sub);
+    i32Const(g, g.runtime_().layout.persistent_split);
+    lget(g, first);
+    op(g, OP_i32_sub);
+    op(g, OP_i32_lt_u);
+    let made = open(g, f, OP_if_);
+    g.s.copies_frozen = true;
+    let copied, error = deepCopyValue(g, f, value, ty, id, depth);
+    g.s.copies_frozen = false;
+    if error != Error.none { return neverVal(), error; }
+    let stored = copy(g, f, copied, result, id);
+    if stored != Error.none { return neverVal(), stored; }
+    popCheckedArraysAt(f, made);
+    op(g, OP_else_);
+    let kept = copy(g, f, value, result, id);
+    if kept != Error.none { return neverVal(), kept; }
+    popCheckedArraysAt(f, made);
+    close(g, f);
+    return result, Error.none;
+}
 recursive fn deepCopyValue(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32, depth: i64) -> Val, Error {
     if value.ty == wasmty::never { return Val { ty, value.start, value.len }, Error.none; }
     if depth > 256 { return neverVal(), g.fail(g.units[f.unit - 1], id, "deep copy type nesting exceeds 256"); }
     let tag = tagOf(g, ty);
     // Nothing can write to a frozen array, so the copied slot names the same one.
-    if depth > 0 && tag == wasmty::Tag.array && g.types.arrayFrozen(ty) { return Val { ty, value.start, value.len }, Error.none; }
+    if tag == wasmty::Tag.array && g.types.arrayFrozen(ty) && g.s.copies_from_worker && !g.s.copies_frozen {
+        return copyFrozenOfWorker(g, f, value, ty, id, depth);
+    }
+    if depth > 0 && tag == wasmty::Tag.array && g.types.arrayFrozen(ty) && !g.s.copies_frozen { return Val { ty, value.start, value.len }, Error.none; }
     if tag == wasmty::Tag.packed {
         return emitPackedDeepCopy(g, f, value, ty, id, depth);
     }
@@ -7220,8 +7271,19 @@ recursive fn deepCopyValue(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32, d
     if tag == wasmty::Tag.array {
         let elem_ty, error = elementOf(g, f, ty, id);
         if error != Error.none { return neverVal(), error; }
-        if !holdsContainer(g, elem_ty, 0) {
+        g.s.copies_frozen = false;
+        if !isCopiedDeep(g, elem_ty) {
             return copyContainer(g, f, value, ty, id);
+        }
+        // A type can contain itself through an array, so that inner arrays have a function of their own.
+        if g.s.copies_from_worker && depth > 0 {
+            let copier, error = ensureDeepCopyNomHelper(g, f.unit, ty);
+            if error != Error.none { return neverVal(), error; }
+            lget(g, w(g, value, 0));
+            lget(g, w(g, value, 1));
+            callf(g, copier);
+            noteAllocation(f);
+            return pop(g, f, ty, id);
         }
         let length, error = lengthOf(g, f, value, id);
         if error != Error.none { return neverVal(), error; }
@@ -7256,7 +7318,7 @@ recursive fn deepCopyValue(g: Generator&, f: Fn&, value: Val, ty: Ty, id: u32, d
         close(g, f);
         return handle, Error.none;
     }
-    if !holdsContainer(g, ty, 0) { return Val { ty, value.start, value.len }, Error.none; }
+    if !isCopiedDeep(g, ty) { return Val { ty, value.start, value.len }, Error.none; }
     if tag == wasmty::Tag.record {
         let count = g.types.node(ty).b as i64;
         let boxed, error = isBoxed(g, f, ty, id);

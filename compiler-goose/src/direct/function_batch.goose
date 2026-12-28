@@ -108,7 +108,7 @@ fn parBatchInU32List(v: u32, arr: const u32[32]&, len: i64) -> bool {
 }
 
 // Conservative pure + non-allocating check for `<~` parallel worker bodies.
-// Handles every Core tag accurately (unlike `parNodeAllocates`, checks `n.a`/`n.b`
+// Handles every Core tag accurately (unlike `workerAllocates`, it has no types; checks `n.a`/`n.b`
 // for `scalar`/`logical`/`construct`/`project`/`return_`/`bind`), rejects non-scalar
 // constants (like `String`), rejects returns targeting outside `blks`, and uses
 // call-stack cycle detection (`vis_u`/`vis_b`) so pure recursive functions like `fib`
@@ -999,7 +999,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     }
 
     lget(g, desc_ptr);
-    opIndex(g, OP_call, g.s.par_dispatch_import);
+    emitParDispatch(g, f);
     let trap_if = open(g, f, OP_if_);
     op(g, OP_unreachable_);
     close(g, f);

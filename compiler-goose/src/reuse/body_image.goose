@@ -1004,6 +1004,9 @@ fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:con
         let digest=squid_direct_fork_reach::analyze(next.units,s.fork_free);
         if digest!=s.fork_free_digest { return false; }
     }
+    // The runtime depends on whether a worker of a parallel spark creates arrays.
+    if s.par_storage { return false; }
+    wasm::setParallelStorage(false);
     s.leaving_closures.clear();
     squid_direct_leaving_closures::analyze(next.units,s.leaving_closures);
     let instances=s.instances.len;
@@ -1194,6 +1197,11 @@ fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:con
     reloc::beginReplay(image.layout.body_sites,skip_fn[..],drop_unit);
 
     var g=emit::Generator{types:replay.types,module:w,s:s,units:next.units};
+    if s.par_dispatch_import!=0xffffffff && squid_direct_function::needsParallelStorage(g) {
+        s.replaying=false;
+        reloc::abortReplay();
+        return false;
+    }
     var lam_worklist:u32[64]=[0; 64];
     for id in to_replay {
         let item=s.instances[id];

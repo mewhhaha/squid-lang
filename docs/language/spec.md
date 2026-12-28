@@ -1116,6 +1116,15 @@ Range       = Expression ".." Expression
   execute fixed deterministic chunks in parallel (`squid:par.dispatch` /
   `squid:par_run`) and combine `@par_reduce` partial results in fixed chunk order
   for bit-exact reproducibility independent of thread count.
+  A body may create arrays, records and closures. Each worker then has slots and
+  memory of its own, at most `--heap-mb` of it in arrays, and what it created goes
+  when the comprehension ends. Results that hold arrays are copied into the
+  program's memory, one worker after the other, so a small result costs less than
+  a large one. A frozen array from before the comprehension stays shared. The
+  workers run one after another if a result holds a function, a view, a packed
+  array or a sequence, or if the program uses `@trace`, `fork`, `#kernel`,
+  `#process`, `--single-shot` or `--memory64`. A `@par_spark` inside a worker
+  always runs in place.
 - Declaration attributes `@[inline]`, `@[cold]`, and `@[noinline]` guide
   direct-backend inlining and emit the `squid:cold` custom section so cold /
   noinline functions stay out-of-line in both `squidc` and Binaryen `wasm-opt`

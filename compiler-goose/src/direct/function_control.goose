@@ -9844,7 +9844,7 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     lget(g, vslot);
     i32Const(g, rt::owner_directory_shift);
     op(g, OP_i32_shr_u);
-    i32Const(g, rt::owner_directory_mask);
+    i32Const(g, rt::ownerDirectoryMask());
     op(g, OP_i32_and);
     loadI32(g, rt.layout.owner_table);
     ltee(g, block_ptr);
@@ -29828,135 +29828,252 @@ fn tyPlainWordBytes(g: Generator&, ty: Ty) -> u32, Error {
     }
     return total, Error.none;
 }
-// Conservative static check: whether a parallel worker body or combiner may
-// allocate temporary owners / stack / heap storage (which would contend on
-// shared `rt.owner_top` / `rt.heap` across worker threads). Read-only indexing,
-// views, scalars, unboxed records/tuples/enums, SIMD, and pure math return false.
-recursive fn parNodeAllocates(g: const Generator&, unit_id: u32, id: u32, depth: i64) -> bool {
+// Whether a worker of a parallel spark may allocate: whether it creates an array or a closure, or a value that is too wide
+// for locals. Such a worker needs slots and memory of its own. Whatever this does not know counts as allocating, and a
+// function that is on the way already, for the same types, adds nothing.
+struct WorkerSearch { units: u32[32] = [0; 32], bindings: u32[32] = [0; 32], envs: Env[32] = [Env {}; 32], len: i64 = 0 }
+
+// Whether values of a type live in locals. A type variable stands for a part of a value that the caller names, so that the
+// caller answers for it.
+fn isWorkerLocal(g: Generator&, m: const Module&, env: Env, ty: TId) -> bool {
+    let lowered, ok = lowerInEnv(g, m, ty, env);
+    if !ok {
+        let tag = m.types.node(ty).tag;
+        return tag == types::Tag.variable || tag == types::Tag.bound;
+    }
+    if tagOf(g, lowered) == wasmty::Tag.function { return false; }
+    let boxed, error = g.types.boxed(lowered);
+    return error == Error.none && !boxed;
+}
+
+recursive fn workerAllocates(g: Generator&, unit_id: u32, env: Env, id: u32, depth: i64, seen: WorkerSearch&) -> bool {
     if id == 0 { return false; }
-    if depth > 8 || !g.hasUnit(unit_id) { return true; }
+    if depth > 64 || !g.hasUnit(unit_id) { return true; }
     let m .= g.units[unit_id - 1];
     if id >= m.nodes.len { return true; }
     let n = m.node(id);
+    let below = depth + 1;
     match n.tag {
-        constant, reference, panic, break_, type_same, constructor_function, associated, primitive_function, type_constructor => {
+        constant => {
+            let lowered, ok = lowerInEnv(g, m, n.ty, env);
+            return !ok || !(isScalarTag(tagOf(g, lowered)) || tagOf(g, lowered) == wasmty::Tag.unit);
+        },
+        reference, panic, type_same => { return false; },
+        break_ => {
+            for child in m.breakValues(id) { if workerAllocates(g, unit_id, env, child, below, seen) { return true; } }
             return false;
         },
-        scalar, logical, product, record, construct, project, return_, block_, suite, bind => {
-            for child in m.children(id) {
-                if parNodeAllocates(g, unit_id, child, depth + 1) { return true; }
+        return_ => { return workerAllocates(g, unit_id, env, n.a, below, seen); },
+        scalar, logical => {
+            return workerAllocates(g, unit_id, env, n.a, below, seen) || workerAllocates(g, unit_id, env, n.b, below, seen);
+        },
+        associated => {
+            if workerAllocates(g, unit_id, env, n.a, below, seen) || workerAllocates(g, unit_id, env, n.b, below, seen) { return true; }
+            let operand, ok = lowerInEnv(g, m, m.typeOf(n.a), env);
+            if !ok || !isScalarTag(tagOf(g, operand)) { return true; }
+            let resolved, target, known = resolveSparkScalarOp(g, m, n.op, n.c, true, operand);
+            if !known { return true; }
+            if resolved != core::Op.none { return false; }
+            if !g.hasUnit(target.unit) { return true; }
+            var callee = Env {};
+            let tm .= g.units[target.unit - 1];
+            bindCallee(g, m, env, n.a, tm, target.binding, 0, callee);
+            if n.b != 0 { bindCallee(g, m, env, n.b, tm, target.binding, 1, callee); }
+            return workerCallAllocates(g, target, callee, below, seen);
+        },
+        construct => {
+            return !isWorkerLocal(g, m, env, n.ty) || workerAllocates(g, unit_id, env, n.b, below, seen);
+        },
+        project => {
+            if m.projectionVariants(n.b).len == 0 {
+                let field = m.fieldSpelling(m.projection(n.b).field);
+                let reads = field.present && (
+                    field.value == "length" || field.value == "is_empty" ||
+                    field.value == "to_u8" || field.value == "to_u32" || field.value == "to_i32" ||
+                    field.value == "to_u64" || field.value == "to_i64" ||
+                    field.value == "to_f32" || field.value == "to_f64" || field.value == "as_nanos"
+                );
+                if !reads {
+                    let receiver, ok = lowerInEnv(g, m, m.typeOf(n.a), env);
+                    if !ok || !isScalarTag(tagOf(g, receiver)) || !isWorkerLocal(g, m, env, n.ty) { return true; }
+                    let identity, has_identity = g.receiverIdentity(receiver);
+                    if !has_identity { return true; }
+                    let target, exists = g.dispatchTarget(m, identity, m.projection(n.b).field, types::Operator.none);
+                    if !exists || !g.hasUnit(target.unit) { return true; }
+                    var callee = Env {};
+                    bindCallee(g, m, env, n.a, g.units[target.unit - 1], target.binding, 0, callee);
+                    return workerAllocates(g, unit_id, env, n.a, below, seen) || workerCallAllocates(g, target, callee, below, seen);
+                }
             }
+            return workerAllocates(g, unit_id, env, n.a, below, seen);
+        },
+        bind => { return workerAllocates(g, unit_id, env, n.b, below, seen); },
+        pattern_bind => {
+            return workerAllocates(g, unit_id, env, n.b, below, seen) || workerAllocates(g, unit_id, env, n.c, below, seen);
+        },
+        product, record => {
+            if !isWorkerLocal(g, m, env, n.ty) { return true; }
+            for child in m.children(id) { if workerAllocates(g, unit_id, env, child, below, seen) { return true; } }
+            return false;
+        },
+        block_, suite => {
+            for child in m.children(id) { if workerAllocates(g, unit_id, env, child, below, seen) { return true; } }
             return false;
         },
         if_value, if_stmt => {
-            if parNodeAllocates(g, unit_id, n.a, depth + 1) { return true; }
-            if parNodeAllocates(g, unit_id, n.b, depth + 1) { return true; }
-            if parNodeAllocates(g, unit_id, n.c, depth + 1) { return true; }
-            return false;
+            return workerAllocates(g, unit_id, env, n.a, below, seen) || workerAllocates(g, unit_id, env, n.b, below, seen) ||
+                workerAllocates(g, unit_id, env, n.c, below, seen);
         },
         match_ => {
-            for inp in m.matchInputs(id) {
-                if parNodeAllocates(g, unit_id, inp, depth + 1) { return true; }
-            }
+            for input in m.matchInputs(id) { if workerAllocates(g, unit_id, env, input, below, seen) { return true; } }
             for arm in m.matchArms(id) {
-                if parNodeAllocates(g, unit_id, arm.guard_, depth + 1) { return true; }
-                if parNodeAllocates(g, unit_id, arm.body, depth + 1) { return true; }
+                if workerAllocates(g, unit_id, env, arm.guard_, below, seen) { return true; }
+                if workerAllocates(g, unit_id, env, arm.body, below, seen) { return true; }
             }
             return false;
         },
         loop_ => {
-            let linfo = m.loopInfo(id);
-            if parNodeAllocates(g, unit_id, linfo.first, depth + 1) { return true; }
-            if parNodeAllocates(g, unit_id, linfo.end, depth + 1) { return true; }
-            return parNodeAllocates(g, unit_id, linfo.body, depth + 1);
-        },
-        update => {
-            let uinfo = m.updateInfo(id);
-            if parNodeAllocates(g, unit_id, uinfo.value, depth + 1) { return true; }
-            for step in m.updateSelectors(id) {
-                if step.kind == core::UpdateKind.index {
-                    if parNodeAllocates(g, unit_id, step.index, depth + 1) { return true; }
-                }
-            }
-            return false;
+            let loop_info = m.loopInfo(id);
+            return workerAllocates(g, unit_id, env, loop_info.first, below, seen) ||
+                workerAllocates(g, unit_id, env, loop_info.end, below, seen) ||
+                workerAllocates(g, unit_id, env, loop_info.body, below, seen);
         },
         array_op => {
-            let aop = m.arrayOperation(id);
-            let read_only = aop == collections::Op.length ||
-                aop == collections::Op.get ||
-                aop == collections::Op.identity ||
-                aop == collections::Op.simd_load ||
-                aop == collections::Op.simd_load_u8x16 ||
-                aop == collections::Op.simd_load_f64x2 ||
-                aop == collections::Op.simd_load_u16x8 ||
-                aop == collections::Op.simd_load_u64x2 ||
-                aop == collections::Op.load_u32_le ||
-                aop == collections::Op.load_u64_le;
-            if !read_only { return true; }
-            for child in m.children(id) {
-                if parNodeAllocates(g, unit_id, child, depth + 1) { return true; }
-            }
+            let read = m.arrayOperation(id);
+            let only_reads = read == collections::Op.length ||
+                read == collections::Op.get ||
+                read == collections::Op.identity ||
+                read == collections::Op.simd_load ||
+                read == collections::Op.simd_load_u8x16 ||
+                read == collections::Op.simd_load_f64x2 ||
+                read == collections::Op.simd_load_u16x8 ||
+                read == collections::Op.simd_load_u64x2 ||
+                read == collections::Op.load_u32_le ||
+                read == collections::Op.load_u64_le;
+            if !only_reads { return true; }
+            for child in m.children(id) { if workerAllocates(g, unit_id, env, child, below, seen) { return true; } }
             return false;
         },
         storage => {
-            let sop = n.c;
-            let read_only = sop <= 6 || sop == 26 || sop == 27 || sop == 28 || sop == 29;
-            if !read_only { return true; }
-            for child in m.children(id) {
-                if parNodeAllocates(g, unit_id, child, depth + 1) { return true; }
-            }
+            let only_reads = n.c <= 6 || n.c == 26 || n.c == 27 || n.c == 28 || n.c == 29;
+            if !only_reads { return true; }
+            for child in m.children(id) { if workerAllocates(g, unit_id, env, child, below, seen) { return true; } }
             return false;
         },
         call => {
-            for child in m.children(id) {
-                if parNodeAllocates(g, unit_id, child, depth + 1) { return true; }
+            if !isWorkerLocal(g, m, env, n.ty) { return true; }
+            let call = m.call(id);
+            for argument in call.arguments {
+                if !isWorkerLocal(g, m, env, m.typeOf(argument)) || workerAllocates(g, unit_id, env, argument, below, seen) { return true; }
             }
-            let cinfo = m.call(id);
-            if !g.hasUnit(cinfo.target.unit) {
-                return false;
-            }
-            let tm .= g.units[cinfo.target.unit - 1];
-            let body .= tm.body(cinfo.target.binding);
-            if !body { return false; }
-            return parNodeAllocates(g, cinfo.target.unit, body.root, depth + 1);
+            let target = g.resolve(m, call.target);
+            if !g.hasUnit(target.unit) { return true; }
+            var callee = Env {};
+            let tm .= g.units[target.unit - 1];
+            for argument, index in call.arguments { bindCallee(g, m, env, argument, tm, target.binding, index, callee); }
+            return workerCallAllocates(g, target, callee, below, seen);
         },
-        closure => {
-            // Inline combine lambda in `par_reduce` is checked directly on its body;
-            // closures inside the worker body allocate an environment.
+        _ => { return true; },
+    }
+}
+// Binds the type variables of a function that is called to what an argument says about them.
+fn bindCallee(g: Generator&, m: const Module&, env: Env, argument: u32, target: const Module&, binding: u32, index: i64, callee: Env&) {
+    let body .= target.body(binding);
+    if !body || !body.is_function { return; }
+    let parameters = target.bodyParameters(body);
+    if index >= parameters.len { return; }
+    let given, ok = lowerInEnv(g, m, m.typeOf(argument), env);
+    if ok { g.types.match_(target, parameters[index].ty, given, callee); }
+}
+recursive fn workerCallAllocates(g: Generator&, target: BindingRef, env: Env, depth: i64, seen: WorkerSearch&) -> bool {
+    if !g.hasUnit(target.unit) { return true; }
+    for at in 0..seen.len {
+        if seen.units[at] == target.unit && seen.bindings[at] == target.binding { return !emit::sameEnv(g.types, seen.envs[at].head, env.head); }
+    }
+    let m .= g.units[target.unit - 1];
+    let alias, is_primitive = primitiveAlias(m, target.binding);
+    if is_primitive { return m.primitive(alias).kind != core::PrimitiveKind.scalar; }
+    let body .= m.body(target.binding);
+    if !body || !body.is_function || seen.len >= 32 { return true; }
+    seen.units[seen.len] = target.unit;
+    seen.bindings[seen.len] = target.binding;
+    seen.envs[seen.len] = env;
+    seen.len += 1;
+    let allocates = workerAllocates(g, target.unit, env, body.root, depth, seen);
+    seen.len -= 1;
+    return allocates;
+}
+
+fn mayWorkerAllocate(g: Generator&, unit_id: u32, env: Env, id: u32) -> bool {
+    var seen = WorkerSearch {};
+    return workerAllocates(g, unit_id, env, id, 0, seen);
+}
+
+fn mayCombineAllocate(g: Generator&, unit_id: u32, env: Env, id: u32) -> bool {
+    if id == 0 { return false; }
+    let m .= g.units[unit_id - 1];
+    let n = m.node(id);
+    if n.tag == core::Tag.closure {
+        var body = m.closure(id).body;
+        if m.node(body).tag == core::Tag.closure { body = m.closure(body).body; }
+        return mayWorkerAllocate(g, unit_id, env, body);
+    }
+    if n.tag == core::Tag.reference {
+        let target = g.resolve(m, m.reference(id));
+        if !g.hasUnit(target.unit) { return true; }
+        var callee = Env {};
+        let tm .= g.units[target.unit - 1];
+        let given, ok = lowerInEnv(g, m, n.ty, env);
+        if ok { g.types.match_(tm, tm.binding(target.binding).ty, given, callee); }
+        var seen = WorkerSearch {};
+        return workerCallAllocates(g, target, callee, 0, seen);
+    }
+    return n.tag != core::Tag.primitive_function && n.tag != core::Tag.associated;
+}
+
+// Whether a worker of some parallel spark needs slots and memory of its own. The runtime is made for that from the start.
+fn needsParallelStorage(g: Generator&) -> bool {
+    if g.s.rt_has_fork || g.s.rt_has_persistent || wasm::singleShotEnabled() || wasm::memory64Enabled() { return false; }
+    for unit in g.units {
+        for spark in unit.sparks {
+            if spark.is_parallel && (mayWorkerAllocate(g, unit.unit, Env {}, spark.body) ||
+                (spark.init != 0 && mayCombineAllocate(g, unit.unit, Env {}, spark.combine))) { return true; }
+        }
+    }
+    return false;
+}
+
+// Whether the program can take over a value that a worker made, by a copy.
+recursive fn canLeaveWorkerIn(g: Generator&, ty: Ty, seen: Ty[>..<]&) -> bool {
+    let n = g.types.node(ty);
+    match n.tag {
+        unit, boolean, u32_, f32_, u8_, i32_, u64_, i64_, f64_, i8_, u16_, i16_, never, domain => { return true; },
+        function, provider, state_provider, ref, view, link, cell, packed, seq => { return false; },
+        array => { return canLeaveWorkerIn(g, n.a, seen); },
+        tuple => {
+            for at in 0..(n.b as i64) { if !canLeaveWorkerIn(g, g.types.words[n.a + at], seen) { return false; } }
             return true;
         },
-        _ => {
+        record => {
+            for at in 0..(n.b as i64) { if !canLeaveWorkerIn(g, g.types.recordField(ty, at).ty, seen) { return false; } }
+            return true;
+        },
+        nominal => {
+            for known in seen { if known == ty { return true; } }
+            if seen.len >= 256 { return false; }
+            seen.push(ty);
+            let cases, error = g.types.variants(ty);
+            if error != Error.none { return false; }
+            for at in 0..(cases.len as i64) {
+                if !canLeaveWorkerIn(g, g.types.variant_payloads[cases.payloads + at], seen) { return false; }
+            }
             return true;
         },
     }
 }
-
-fn parCombineAllocates(g: const Generator&, unit_id: u32, combine_id: u32) -> bool {
-    if combine_id == 0 || !g.hasUnit(unit_id) { return false; }
-    let m .= g.units[unit_id - 1];
-    let n = m.node(combine_id);
-    if n.tag == core::Tag.closure {
-        let c1 = m.closure(combine_id);
-        let b1 = m.node(c1.body);
-        if b1.tag == core::Tag.closure {
-            let c2 = m.closure(c1.body);
-            return parNodeAllocates(g, unit_id, c2.body, 0);
-        }
-        return parNodeAllocates(g, unit_id, c1.body, 0);
-    }
-    if n.tag == core::Tag.reference {
-        let ref = m.reference(combine_id);
-        if g.hasUnit(ref.unit) {
-            let tm .= g.units[ref.unit - 1];
-            let body .= tm.body(ref.binding);
-            if !body { return false; }
-            return parNodeAllocates(g, ref.unit, body.root, 0);
-        }
-    }
-    if n.tag == core::Tag.primitive_function || n.tag == core::Tag.associated {
-        return false;
-    }
-    return true;
+fn canLeaveWorker(g: Generator&, ty: Ty) -> bool {
+    var seen: Ty[>..<] = [];
+    return canLeaveWorkerIn(g, ty, seen);
 }
 
 // Emits the sequential fallback dispatcher `"squid:par_run"(desc_ptr: i32) -> i32`
@@ -29965,7 +30082,8 @@ fn parCombineAllocates(g: const Generator&, unit_id: u32, combine_id: u32) -> bo
 fn emitParRunHelper(g: Generator&) -> u32 {
     let run_sig = g.module.signature([VT_i32], [VT_i32]);
     let worker_sig = g.module.signature([VT_i32, VT_i32, VT_i32, VT_i32], [VT_i32]);
-    let fn_id = g.module.addFunction(run_sig);
+    let has_storage = g.s.has_rt && g.s.rt.parallel;
+    let fn_id = if has_storage { g.s.rt.par_run } else { g.module.addFunction(run_sig) };
     var f = newFn(g, 1, 0);
     let desc_ptr = local32(g, f);
     f.parameter_words = 1;
@@ -29984,6 +30102,17 @@ fn emitParRunHelper(g: Generator&) -> u32 {
     let start_loc = local32(g, f);
     let end_loc = local32(g, f);
     let rc = local32(g, f);
+    let was_active = local32(g, f);
+    if has_storage {
+        // The workers run as part of the program, and allocate as it does. If the slots and the memory were divided for
+        // them, that ends here.
+        let rt = g.runtime_();
+        gget(g, rt.par_active); ltee(g, was_active); op(g, OP_i32_eqz);
+        let _ = open(g, f, OP_if_);
+        callf(g, rt.par_end);
+        close(g, f);
+        i32Const(g, 1); gset(g, rt.par_active);
+    }
 
     lget(g, desc_ptr); loadI32(g); lset(g, slot);
     lget(g, desc_ptr); loadI32(g, 4); lset(g, total_len);
@@ -30023,6 +30152,7 @@ fn emitParRunHelper(g: Generator&) -> u32 {
     uleb(g, 0);
     ltee(g, rc);
     let fail_if = open(g, f, OP_if_);
+    if has_storage { lget(g, was_active); gset(g, g.runtime_().par_active); }
     lget(g, rc);
     op(g, OP_return_);
     close(g, f);
@@ -30032,10 +30162,52 @@ fn emitParRunHelper(g: Generator&) -> u32 {
     close(g, f);
     close(g, f);
 
+    if has_storage { lget(g, was_active); gset(g, g.runtime_().par_active); }
     i32Const(g, 0);
     op(g, OP_end);
     finish(g, fn_id, f);
     return fn_id;
+}
+
+// Runs the workers of the packet on the stack, and leaves whether one failed. A worker cannot call the host, so that a
+// spark or a batch inside of one runs in place.
+fn emitParDispatch(g: Generator&, f: Fn&) {
+    if !g.s.par_storage {
+        opIndex(g, OP_call, g.s.par_dispatch_import);
+        return;
+    }
+    let packet = local32(g, f);
+    let failed = local32(g, f);
+    lset(g, packet);
+    gget(g, g.runtime_().par_active);
+    let _ = open(g, f, OP_if_);
+    lget(g, packet);
+    callf(g, g.runtime_().par_run);
+    lset(g, failed);
+    op(g, OP_else_);
+    lget(g, packet);
+    opIndex(g, OP_call, g.s.par_dispatch_import);
+    lset(g, failed);
+    close(g, f);
+    lget(g, failed);
+}
+
+// What a worker allocates for one element, it gives back before the next one, unless the element holds it.
+struct WorkerItem { owners: u32 = 0, stack: u32 = 0, escape: u32 = 0 }
+fn openWorkerItem(g: Generator&, f: Fn&, task: const ParWorkerTask&) -> WorkerItem {
+    if !task.has_storage || task.keeps { return WorkerItem {}; }
+    let item = WorkerItem { owners: local32(g, f), stack: local32(g, f), escape: local32(g, f) };
+    markInto(g, g.s.code, item.owners, item.stack);
+    gget(g, g.runtime_().escape_min_slot);
+    lset(g, item.escape);
+    return item;
+}
+fn closeWorkerItem(g: Generator&, f: Fn&, task: const ParWorkerTask&, item: WorkerItem) {
+    if !task.has_storage || task.keeps { return; }
+    releaseTo(g, item.owners, item.stack);
+    // Nothing older can hold what was made: a worker only reads what it did not make.
+    lget(g, item.escape);
+    gset(g, g.runtime_().escape_min_slot);
 }
 
 // Emits a queued pure parallel chunk worker `(chunk_idx, start, end, desc_ptr) -> i32`.
@@ -30137,6 +30309,7 @@ fn emitParWorkerExtraDims(
     if t1 != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return t1; }
 
     if edims == 1 {
+        let made = openWorkerItem(g, f, task);
         f.loop_depth += 2;
         let val, verr = stmt(g, f, info.body);
         f.loop_depth -= 2;
@@ -30152,6 +30325,7 @@ fn emitParWorkerExtraDims(
                 if written != Error.none { f.bindings = saved_b0; return written; }
             }
         }
+        closeWorkerItem(g, f, task, made);
         lget(g, out_idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, out_idx);
     } else if unroll_d2_const > 0 {
         for cval in 0..(unroll_d2_const as i64) {
@@ -30159,6 +30333,7 @@ fn emitParWorkerExtraDims(
             let saved_b2 = intmap::clone(g.s.map_pool, f.bindings);
             let t2 = test_(g, f, m.sparkExtraDimPattern(task.node_id, 1), valOf1(g, wasmty::u32_, cur2), false, 0, task.node_id);
             if t2 != Error.none { f.bindings = saved_b2; f.bindings = saved_b1; f.bindings = saved_b0; return t2; }
+            let made = openWorkerItem(g, f, task);
             f.loop_depth += 2;
             let val, verr = stmt(g, f, info.body);
             f.loop_depth -= 2;
@@ -30174,6 +30349,7 @@ fn emitParWorkerExtraDims(
                     if written != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return written; }
                 }
             }
+            closeWorkerItem(g, f, task, made);
             lget(g, out_idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, out_idx);
         }
         f.bindings = saved_b1;
@@ -30194,6 +30370,7 @@ fn emitParWorkerExtraDims(
         let saved_b2 = intmap::clone(g.s.map_pool, f.bindings);
         let t2 = test_(g, f, m.sparkExtraDimPattern(task.node_id, 1), valOf1(g, wasmty::u32_, cur2), false, 0, task.node_id);
         if t2 != Error.none { f.bindings = saved_b2; f.bindings = saved_b1; f.bindings = saved_b0; return t2; }
+        let made = openWorkerItem(g, f, task);
         f.loop_depth += 3;
         let val, verr = stmt(g, f, info.body);
         f.loop_depth -= 3;
@@ -30209,6 +30386,7 @@ fn emitParWorkerExtraDims(
                 if written != Error.none { f.bindings = saved_b1; f.bindings = saved_b0; return written; }
             }
         }
+        closeWorkerItem(g, f, task, made);
         lget(g, out_idx); i32Const(g, 1); op(g, OP_i32_add); lset(g, out_idx);
         lget(g, i2); i32Const(g, 1); op(g, OP_i32_add); lset(g, i2);
         br(g, f, OP_br, top2);
@@ -30302,6 +30480,7 @@ fn emitParWorkerMap1D(
     let saved_bindings = intmap::clone(g.s.map_pool, f.bindings);
     let tested = test_(g, f, info.pattern, item, false, 0, task.node_id);
     if tested != Error.none { f.bindings = saved_bindings; return tested; }
+    let made = openWorkerItem(g, f, task);
     f.loop_depth += 1;
     let val, verr = stmt(g, f, info.body);
     f.loop_depth -= 1;
@@ -30317,6 +30496,7 @@ fn emitParWorkerMap1D(
             if written != Error.none { return written; }
         }
     }
+    closeWorkerItem(g, f, task, made);
     lget(g, index);
     i32Const(g, 1);
     op(g, OP_i32_add);
@@ -30426,6 +30606,7 @@ fn emitParWorkerReduce(
     let saved_bindings = intmap::clone(g.s.map_pool, f.bindings);
     let tested = test_(g, f, info.pattern, item, false, 0, task.node_id);
     if tested != Error.none { f.bindings = saved_bindings; return tested; }
+    let made = openWorkerItem(g, f, task);
     f.loop_depth += 1;
     let val, verr = stmt(g, f, info.body);
     f.loop_depth -= 1;
@@ -30439,6 +30620,7 @@ fn emitParWorkerReduce(
             if cpa != Error.none { return cpa; }
         }
     }
+    closeWorkerItem(g, f, task, made);
     lget(g, index);
     i32Const(g, 1);
     op(g, OP_i32_add);
@@ -30463,6 +30645,20 @@ fn emitParWorker(g: Generator&, task_index: i64) -> Error {
     let end_loc = local32(g, f);
     let desc_ptr = local32(g, f);
     f.parameter_words = 4;
+    let has_part = local32(g, f);
+    if task.has_storage {
+        lget(g, chunk_idx);
+        callf(g, g.runtime_().par_enter);
+        lset(g, has_part);
+        if g.types.has_seq_type {
+            let ready = ensureSeqRuntime(g);
+            if ready != Error.none { return ready; }
+            lget(g, has_part);
+            let _ = open(g, f, OP_if_);
+            emitSeqStartEmpty(g);
+            close(g, f);
+        }
+    }
 
     let out_base = local32(g, f);
     lget(g, desc_ptr);
@@ -30627,10 +30823,71 @@ fn emitParWorker(g: Generator&, task_index: i64) -> Error {
         let r_err = emitParWorkerReduce(g, f, task, info, start_loc, end_loc, chunk_idx, range_start, out_base, step, source_val, src_hoisted, src_is_soa, src_soa_plan, src_soa_cols[..], src_touched_mask, src_base, src_elem_ty, src_step);
         if r_err != Error.none { return r_err; }
     }
+    if task.has_storage {
+        lget(g, has_part);
+        let _ = open(g, f, OP_if_);
+        lget(g, chunk_idx);
+        callf(g, g.runtime_().par_leave);
+        close(g, f);
+    }
 
     i32Const(g, 0);
     op(g, OP_end);
     finish(g, task.function, f);
+    return Error.none;
+}
+
+// Sets `next` to the first result after a chunk. `count` results come from `turns` turns, which the chunks share out.
+fn emitChunkEnd(g: Generator&, f: Fn&, next: u32, chunk: u32, chunks: u32, turns: u32, count: u32) {
+    lget(g, chunk); op(g, OP_i64_extend_i32_u); i64Const(g, 1); op(g, OP_i64_add);
+    lget(g, turns); op(g, OP_i64_extend_i32_u); op(g, OP_i64_mul);
+    lget(g, chunks); op(g, OP_i64_extend_i32_u); op(g, OP_i64_div_u);
+    op(g, OP_i32_wrap_i64);
+    lget(g, count); lget(g, turns); op(g, OP_i32_div_u);
+    op(g, OP_i32_mul);
+    lset(g, next);
+}
+// Copies what the results of workers hold into the memory of the program. After the last result of a chunk its part is
+// given back, so that there is room for the copies of the next ones.
+recursive fn takeWorkerResults(g: Generator&, f: Fn&, divided: u32, base: u32, count: u32, turns: u32, chunks: u32, elem_ty: Ty, step: u32, id: u32) -> Error {
+    lget(g, divided);
+    let copies = open(g, f, OP_if_);
+    let index = constLocal(g, f, 0);
+    let chunk = constLocal(g, f, 0);
+    let next = local32(g, f);
+    emitChunkEnd(g, f, next, chunk, chunks, turns, count);
+    let exit = open(g, f, OP_block);
+    let top = open(g, f, OP_loop);
+    lget(g, index);
+    lget(g, count);
+    op(g, OP_i32_ge_u);
+    br(g, f, OP_br_if, exit);
+    lget(g, index); lget(g, next); op(g, OP_i32_ge_u);
+    let _ = open(g, f, OP_if_);
+    lget(g, chunk); i32Const(g, 1); op(g, OP_i32_add); ltee(g, chunk);
+    callf(g, g.runtime_().par_close);
+    emitChunkEnd(g, f, next, chunk, chunks, turns, count);
+    close(g, f);
+    let address = emitOffsetAddress(g, f, base, index, step);
+    let made, error = loadElement(g, f, address, 0, elem_ty, id);
+    if error != Error.none { return error; }
+    g.s.copies_from_worker = true;
+    f.loop_depth += 1;
+    let copied, error = deepCopyValue(g, f, made, elem_ty, id, 0);
+    f.loop_depth -= 1;
+    g.s.copies_from_worker = false;
+    if error != Error.none { return error; }
+    let written = writeElement(g, f, address, 0, copied, id);
+    if written != Error.none { return written; }
+    lget(g, index);
+    i32Const(g, 1);
+    op(g, OP_i32_add);
+    lset(g, index);
+    br(g, f, OP_br, top);
+    close(g, f);
+    close(g, f);
+    popCheckedArraysAt(f, copies);
+    close(g, f);
     return Error.none;
 }
 
@@ -30682,11 +30939,12 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
         if sp.mode == PACKED_SPLIT_SUM || sp.mode == PACKED_BITPACKED { packed_split_sum = true; }
     }
 
-    let can_parallel = !elem_holds &&
-        !packed_split_sum &&
+    let has_storage = elem_holds || mayWorkerAllocate(g, f.unit, f.env, info.body) ||
+        (is_reduce && mayCombineAllocate(g, f.unit, f.env, info.combine));
+    let can_parallel = !packed_split_sum &&
         g.s.par_dispatch_import != 0xffffffff &&
-        !parNodeAllocates(g, f.unit, info.body, 0) &&
-        (!is_reduce || !parCombineAllocates(g, f.unit, info.combine));
+        (!has_storage || g.s.par_storage) &&
+        (!elem_holds || (tagOf(g, out_ty) != wasmty::Tag.packed && canLeaveWorker(g, elem_ty)));
 
     if !can_parallel {
         if !is_reduce {
@@ -30881,6 +31139,8 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
         source_ty: if info.is_range { 0 } else { source_val.ty },
         out_ty: out_ty,
         elem_ty: elem_ty,
+        has_storage: has_storage,
+        keeps: elem_holds,
         in_place_reuse: in_place_reuse,
         extra_dim_count: edims as u32,
         source_is_host_ro: source_is_host_ro,
@@ -30948,11 +31208,43 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
     }
 
     // Invoke host dispatcher `"squid:par"."dispatch"(desc_ptr) -> i32`.
-    lget(g, desc_ptr);
-    opIndex(g, OP_call, g.s.par_dispatch_import);
-    let trap_if = open(g, f, OP_if_);
-    op(g, OP_unreachable_);
-    close(g, f);
+    let divided = local32(g, f);
+    if has_storage {
+        lget(g, chunk_count);
+        i32Const(g, if elem_holds { 1 } else { 0 });
+        callf(g, g.runtime_().par_begin);
+        ltee(g, divided);
+        let divided_if = open(g, f, OP_if_);
+        lget(g, desc_ptr);
+        opIndex(g, OP_call, g.s.par_dispatch_import);
+        let failed_if = open(g, f, OP_if_);
+        op(g, OP_unreachable_);
+        close(g, f);
+        op(g, OP_else_);
+        lget(g, desc_ptr);
+        callf(g, g.runtime_().par_run);
+        let failed_if = open(g, f, OP_if_);
+        op(g, OP_unreachable_);
+        close(g, f);
+        close(g, f);
+        // The host may have run the workers in place after all. Inside a worker, only that worker's own part is open.
+        gget(g, g.runtime_().par_open);
+        gget(g, g.runtime_().par_active);
+        op(g, OP_i32_gt_u);
+        lset(g, divided);
+        if elem_holds {
+            let taken = takeWorkerResults(g, f, divided, out_base_loc, if is_reduce { chunk_count } else { total_count },
+                if is_reduce { chunk_count } else { count }, chunk_count, elem_ty, step, id);
+            if taken != Error.none { return neverVal(), true, taken; }
+        }
+        callf(g, g.runtime_().par_end);
+    } else {
+        lget(g, desc_ptr);
+        emitParDispatch(g, f);
+        let trap_if = open(g, f, OP_if_);
+        op(g, OP_unreachable_);
+        close(g, f);
+    }
 
     if is_reduce {
         // Deterministic left-to-right fold across partials[0..chunk_count].
@@ -30983,7 +31275,8 @@ recursive fn emitParallelSpark(g: Generator&, f: Fn&, id: u32, start_local: u32,
         close(g, f);
     }
 
-    releaseTo(g, owner_mark, stack_mark);
+    // Results that hold arrays are newer than the marks.
+    if !elem_holds { releaseTo(g, owner_mark, stack_mark); }
     popCheckedArraysAt(f, non_empty_if);
     close(g, f);
     return result_val, true, Error.none;
