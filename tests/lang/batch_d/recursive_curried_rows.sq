@@ -6,7 +6,8 @@ type Store is effect = { at: U32 -> U32 }
 type Walks is data = $Walks {
   two: U32 -> (U32 -> U32 ! { Store }),
   three: U32 -> (#[U32] -> (U32 -> U32 ! { Store })),
-  even: U32 -> (U32 -> Bool ! { Store })
+  even: U32 -> (U32 -> Bool ! { Store }),
+  odd: U32 -> (U32 -> Bool ! { Store })
 }
 
 func two (w: U32) -> (n: U32): U32 ! { Store } =>
@@ -49,11 +50,11 @@ func storing (body: Unit -> a ! { Store }): a =>
 
 @[test.suite]
 test "recursive functions fit fields with one row":
-  let walks = $Walks { two: two, three: three, even: even }
+  let walks = $Walks { two: two, three: three, even: even, odd: odd }
   use test.eq "two" 10u32 (storing (func () => return use (walks.two) 7 3))
   use test.eq "three" 9u32 (storing (func () => return use (walks.three) 1 #[2, 5] 3))
   use test.eq "even" true (storing (func () => return use (walks.even) 1 4))
-  use test.eq "odd" false (storing (func () => return use (walks.even) 1 3))
+  use test.eq "odd" false (storing (func () => return use (walks.odd) 1 4))
   use test.eq "partial" 24u32 (storing (func () => return use partial 3 3))
   use test.eq "row of a callback" 3u32 (storing (func () => return use apply (func n => return use Store.at n) 3))
   use test.eq "no effects" 12u32 (apply (func n => n * 2) 3)

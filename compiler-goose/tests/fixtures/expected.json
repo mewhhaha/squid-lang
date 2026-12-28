@@ -6208,19 +6208,19 @@
       "use_expansions": 0
      },
      "core_nodes": 5649,
-     "effect_rows": 15,
+     "effect_rows": 14,
      "emitted_functions": 9,
      "filename": "named-closure-parameter-fixtures/returned-closure-cycle.sq",
      "files": 2,
      "imported_schemes": 0,
      "kind": "compilation",
-     "row_versions": 6,
+     "row_versions": 7,
      "shared_modules": 0,
      "source_bytes": 70935,
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 19,
-     "type_nodes": 128,
+     "type_nodes": 129,
      "type_versions": 6,
      "wasm_bytes": 1453
     }

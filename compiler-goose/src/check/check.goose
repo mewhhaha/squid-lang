@@ -9151,32 +9151,44 @@ fn writtenParameters(self_:const Engine&,declaration:u32)->u32 {
  while self_.tree.node(body).tag==ast::tag_lambda {count+=1;body=self_.tree.node(body).b;}
  return count;
 }
+// Every parameter of a header but the last returns the function of the next one,
+// which has no effects. A call would give its own effects to each arrow whose
+// row is still open, so that a function in inference closes these rows first.
+fn settleHeader(self_:Engine&,binding:u32,id:u32)->Error {
+ if !self_.bindings[binding].named_function {return Error.none;}
+ let written=self_.writtenParameters(self_.bindings[binding].declaration);
+ var at=self_.types.head(self_.bindings[binding].ty,0);
+ if self_.types.node(at).tag!=types::Tag.variable {
+  for index in 1..written {
+   let arrow=self_.types.node(at);
+   if arrow.tag!=types::Tag.function {break;}
+   if arrow.c!=0 {let err=self_.constrainEffects(arrow.c,0,id);if err!=Error.none {return err;}}
+   at=self_.types.head(arrow.b,0);
+  }
+  return Error.none;
+ }
+ let own_mask=self_.bindings[binding].capability_parameters.own;
+ var known=if written>1 {written-1} else {0};
+ for bit_i in 0..32 {if ((own_mask>>(bit_i as u32))&1)!=0 {known=max(known,bit_i as u32+1);}}
+ if known==0 {return Error.none;}
+ let ret,rerr=self_.types.fresh();if rerr!=Error.none {return rerr;}
+ var skel=ret;var pi=known;
+ while pi>0 {
+  pi-=1;
+  let p,perr=self_.types.fresh();if perr!=Error.none {return perr;}
+  var pt=p;
+  if pi<32 && ((own_mask>>pi)&1)!=0 {let w,werr=self_.types.usage(p,ast::usagekind_own,0);if werr!=Error.none {return werr;}pt=w;}
+  var eff:u32=0;
+  if pi+1>=written {let row,eerr=self_.types.freshEffects();if eerr!=Error.none {return eerr;}eff=row;}
+  let fn_ty,ferr=self_.types.functionWithEffects(pt,skel,eff);if ferr!=Error.none {return ferr;}
+  skel=fn_ty;
+ }
+ return self_.constrainRaw(self_.bindings[binding].ty,skel,id);
+}
 fn preparedGlobalReference(self_:Engine&,binding:u32,id:u32)->u32,Error {
  if self_.bindings[binding].kind==iface::Kind.global && self_.bindings[binding].scheme.root==0 {
   self_.qualification_uses.push(QualificationUse{scope:self_.qualification_scope,owner:self_.current,target:binding,source:id, ..});
-  if self_.bindings[binding].named_function && self_.types.node(self_.types.head(self_.bindings[binding].ty,0)).tag==types::Tag.variable {
-   let own_mask=self_.bindings[binding].capability_parameters.own;
-   let written=self_.writtenParameters(self_.bindings[binding].declaration);
-   // Every parameter before the last returns the function of the next one,
-   // which has no effects. A call would give its own to each arrow it finds.
-   var known=if written>1 {written-1} else {0};
-   for bit_i in 0..32 {if ((own_mask>>(bit_i as u32))&1)!=0 {known=max(known,bit_i as u32+1);}}
-   if known!=0 {
-    let ret,rerr=self_.types.fresh();if rerr!=Error.none {return 0,rerr;}
-    var skel=ret;var pi=known;
-    while pi>0 {
-     pi-=1;
-     let p,perr=self_.types.fresh();if perr!=Error.none {return 0,perr;}
-     var pt=p;
-     if pi<32 && ((own_mask>>pi)&1)!=0 {let w,werr=self_.types.usage(p,ast::usagekind_own,0);if werr!=Error.none {return 0,werr;}pt=w;}
-     var eff:u32=0;
-     if pi+1>=written {let row,eerr=self_.types.freshEffects();if eerr!=Error.none {return 0,eerr;}eff=row;}
-     let fn_ty,ferr=self_.types.functionWithEffects(pt,skel,eff);if ferr!=Error.none {return 0,ferr;}
-     skel=fn_ty;
-    }
-    let cerr=self_.constrainRaw(self_.bindings[binding].ty,skel,id);if cerr!=Error.none {return 0,cerr;}
-   }
-  }
+  let err=self_.settleHeader(binding,id);if err!=Error.none {return 0,err;}
  }
  self_.resolved[id]=binding;return self_.instantiate(binding,id);
 }
