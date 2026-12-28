@@ -1,0 +1,670 @@
+// Remembers what is in memory. A function that changes an array in a record reads the handle, compares its generation, writes
+// the array, and writes the handle back, and the next statement does the same again. This follows the values through a body
+// and leaves out reads of what was just read or written, writes of what is there already, and comparisons of a value with
+// itself.
+//
+// What may be at the same place comes from how addresses are made: the table of owners, the storage of an array, or anything
+// else. An array that was read from the storage of another one is never that other one, so a write into it leaves the record
+// around it alone.
+namespace squid_direct_remembered;
+namespace rt = squid_direct_runtime;
+namespace sure = squid_direct_sure;
+namespace unused = squid_direct_unused;
+namespace wasm = squid_direct_writer;
+import direct.runtime;
+import direct.sure;
+import direct.unused;
+import direct.writer;
+import std;
+
+let none: i64 = -1;
+let no_local: u32 = 0xffffffff;
+let most_facts: i64 = 48;
+let buckets: i64 = 1024;
+// In a body with more locals and constructs than this, a local that a construct writes has an unknown value after it.
+let most_saved: i64 = 1 << 22;
+// How many owners around an array are looked at.
+let most_around: i64 = 8;
+let table_end: i64 = rt::flat_owner_base as i64 + rt::owner_directory_entries as i64 * rt::owner_block_bytes as i64;
+
+let OP_f64_load: u8 = 0x2b;
+let OP_i64_store: u8 = 0x37;
+let OP_f64_store: u8 = 0x39;
+
+// Where a value comes from. `sum` is another value and a constant, `base` the place of an array's storage, `inside` a place
+// in it, and `loaded` was read from memory.
+enum Kind { other, sum, base, inside, loaded }
+struct Number {
+    kind: Kind = Kind.other,
+    // For `sum`: the other value, or 0 for a constant, and what is added.
+    root: u32 = 0,
+    offset: u32 = 0,
+    // For `base` and `inside`: the slot of the array. For `loaded`: the slot of the array that it was in, or 0.
+    slot: u32 = 0,
+    // The step that made it, if only that one can.
+    maker: i64 = none,
+    // The last local that it was written to, and one that is only for it.
+    home: u32 = no_local,
+    kept: u32 = no_local,
+    // For `loaded`: how often an array may have been put into another one before.
+    round: i64 = 0,
+    // The operation that made it, to find it again.
+    opcode: u8 = 0,
+    left: u32 = 0,
+    right: u32 = 0,
+    next: u32 = 0
+}
+enum Area { table, storage, unknown }
+// `offset` is after `root`, or before it if it is negative.
+struct Place { area: Area = Area.unknown, root: u32 = 0, offset: i64 = 0, slot: u32 = 0, is_pointer: bool = false }
+struct Fact { place: Place = Place {}, opcode: u8 = 0, width: i64 = 0, value: u32 = 0 }
+struct Facts { count: i64 = 0, items: Fact[most_facts] = [Fact {}; most_facts] }
+struct Value { number: u32, at: i64 }
+struct Frame {
+    at: i64,
+    height: i64,
+    log: i64,
+    before: Facts,
+    // What holds at each jump to its end.
+    exits: Facts,
+    has_exit: bool = false,
+    // Where the values of all locals at its exits start in `saved`.
+    saved: i64 = none
+}
+struct Write { local: u32, before: u32 }
+// What becomes of a step: its value is in a local, with or without the steps before it, or nobody needs its operands, or the
+// value that it writes to a local.
+enum Change { no, read, drop_and_read, drop_one, drop_two, write }
+
+root struct Memory {
+    is_pure: bool[>..<] = [],
+    // What may change generations: these functions, and calls through the table.
+    release: bool[>..<] = [],
+    table_releases: bool = false,
+    check: u32 = no_local,
+    push: u32 = no_local,
+    push_grow: u32 = no_local,
+    numbers: Number[>..<] = [],
+    heads: u32[>..<] = [],
+    locals: u32[>..<] = [],
+    log: Write[>..<] = [],
+    stack: Value[>..<] = [],
+    frames: Frame[>..<] = [],
+    ends: i64[>..<] = [],
+    // For each step.
+    is_removed: bool[>..<] = [],
+    changes: Change[>..<] = [],
+    sources: u32[>..<] = [],
+    keeps: u32[>..<] = [],
+    added: u8[>..<] = [],
+    saved: u32[>..<] = [],
+    has_changed: bool = false,
+    round: i64 = 0,
+    out: u8[>..<] = []
+}
+
+fn fresh(m: Memory&, maker: i64 = none) -> u32 {
+    m.numbers.push(Number { maker: maker, .. });
+    return (m.numbers.len - 1) as! u32;
+}
+// The value of an operation. The same operation on the same values gives the same number.
+fn made(m: Memory&, opcode: u8, left: u32, right: u32) -> u32 {
+    let bucket = ((left * 31 + right) * 31 + opcode) as i64 % buckets;
+    var at = m.heads[bucket];
+    while at != 0 {
+        let number = m.numbers[at];
+        if number.opcode == opcode && number.left == left && number.right == right { return at; }
+        at = number.next;
+    }
+    let number = fresh(m);
+    m.numbers[number].opcode = opcode;
+    m.numbers[number].left = left;
+    m.numbers[number].right = right;
+    m.numbers[number].next = m.heads[bucket];
+    m.heads[bucket] = number;
+    return number;
+}
+fn constant(m: Memory&, value: u32) -> u32 {
+    let number = made(m, wasm::OP_i32_const, value, 0);
+    m.numbers[number].kind = Kind.sum;
+    m.numbers[number].root = 0;
+    m.numbers[number].offset = value;
+    return number;
+}
+fn isConstant(m: const Memory&, number: u32) -> bool { return m.numbers[number].kind == Kind.sum && m.numbers[number].root == 0; }
+fn isZero(m: const Memory&, number: u32) -> bool { return isConstant(m, number) && m.numbers[number].offset == 0; }
+fn plus(m: Memory&, number: u32, value: u32) -> u32 {
+    var root = number;
+    var offset = value;
+    if m.numbers[number].kind == Kind.sum { root = m.numbers[number].root; offset += m.numbers[number].offset; }
+    if root == 0 { return constant(m, offset); }
+    if offset == 0 { return root; }
+    let sum = made(m, wasm::OP_i32_add, root, constant(m, offset));
+    m.numbers[sum].kind = Kind.sum;
+    m.numbers[sum].root = root;
+    m.numbers[sum].offset = offset;
+    return sum;
+}
+// The slot of the array that a place is in, or 0.
+recursive fn storageOf(m: const Memory&, number: u32) -> u32 {
+    let value = m.numbers[number];
+    if value.kind == Kind.base || value.kind == Kind.inside { return value.slot; }
+    if value.kind == Kind.sum && value.root != 0 { return storageOf(m, value.root); }
+    return 0;
+}
+recursive fn operation(m: Memory&, opcode: u8, left: u32, right: u32) -> u32 {
+    if opcode == wasm::OP_i32_add {
+        if isConstant(m, right) { return plus(m, left, m.numbers[right].offset); }
+        if isConstant(m, left) { return plus(m, right, m.numbers[left].offset); }
+        // A constant goes to the outside, so that two fields of one element have the same root.
+        let first = m.numbers[left];
+        if first.kind == Kind.sum { return plus(m, operation(m, opcode, first.root, right), first.offset); }
+        let second = m.numbers[right];
+        if second.kind == Kind.sum { return plus(m, operation(m, opcode, left, second.root), second.offset); }
+        let sum = made(m, opcode, left, right);
+        let slot = if storageOf(m, left) != 0 { storageOf(m, left) } else { storageOf(m, right) };
+        if slot != 0 { m.numbers[sum].kind = Kind.inside; m.numbers[sum].slot = slot; }
+        return sum;
+    }
+    if opcode == wasm::OP_i32_ne && left == right { return constant(m, 0); }
+    if (opcode == wasm::OP_i32_or || opcode == wasm::OP_i32_and) && left == right { return left; }
+    if opcode == wasm::OP_i32_or && isZero(m, left) { return right; }
+    if opcode == wasm::OP_i32_or && isZero(m, right) { return left; }
+    if opcode == wasm::OP_i32_and && (isZero(m, left) || isZero(m, right)) { return constant(m, 0); }
+    return made(m, opcode, left, right);
+}
+
+fn placeAt(m: const Memory&, address: u32, offset: u32) -> Place {
+    var root = address;
+    var sum = offset;
+    if m.numbers[address].kind == Kind.sum { root = m.numbers[address].root; sum += m.numbers[address].offset; }
+    let place_offset = (sum as! i32) as i64;
+    let slot = storageOf(m, root);
+    if slot != 0 { return Place { Area.storage, root, place_offset, slot, .. }; }
+    let base = rt::flat_owner_base as i64;
+    if root != 0 && place_offset >= base && place_offset < base + rt::entry_bytes { return Place { Area.table, root, place_offset, root, .. }; }
+    if root == 0 && place_offset >= base && place_offset < table_end { return Place { Area.table, root, place_offset, .. }; }
+    return Place { area: Area.unknown, root: root, offset: place_offset, slot: 0, is_pointer: root != 0 && m.numbers[root].kind == Kind.loaded };
+}
+
+// Whether the first array held the second one, maybe with others in between. All links have to be from the same round: once an
+// array was put into another one, it may be inside of what it held before.
+fn isAround(m: const Memory&, outer: u32, inner: u32) -> bool {
+    var slot = inner;
+    for _ in 0..most_around {
+        if slot == 0 || m.numbers[slot].kind != Kind.loaded { return false; }
+        let round = m.numbers[slot].round;
+        slot = m.numbers[slot].slot;
+        if slot == outer && slot != 0 { return true; }
+        if m.numbers[slot].round != round { return false; }
+    }
+    return false;
+}
+fn areApart(m: const Memory&, first: u32, second: u32) -> bool {
+    return first != 0 && second != 0 && (isAround(m, first, second) || isAround(m, second, first));
+}
+fn field(place: Place) -> u32 { return ((place.offset - rt::flat_owner_base) % rt::entry_bytes) as! u32; }
+
+// Whether a write of `width` bytes at a place may change what is at the place of a fact.
+fn mayChange(m: const Memory&, place: Place, width: i64, fact: Fact) -> bool {
+    let other = fact.place;
+    if other.root == place.root { return place.offset < other.offset + fact.width && other.offset < place.offset + width; }
+    if place.area == Area.table {
+        if other.area == Area.table { return field(place) == field(other) && !areApart(m, place.slot, other.slot); }
+        return other.area == Area.unknown && !other.is_pointer;
+    }
+    if other.area == Area.table { return place.area == Area.unknown && !place.is_pointer; }
+    if place.area == Area.storage && other.area == Area.storage { return !areApart(m, place.slot, other.slot); }
+    return true;
+}
+fn removeFact(facts: Facts&, at: i64) {
+    for i in at + 1..facts.count { facts.items[i - 1] = facts.items[i]; }
+    facts.count -= 1;
+}
+fn forgetPlace(m: const Memory&, facts: Facts&, place: Place, width: i64) {
+    var kept: i64 = 0;
+    for i in 0..facts.count {
+        if mayChange(m, place, width, facts.items[i]) { continue; }
+        facts.items[kept] = facts.items[i];
+        kept += 1;
+    }
+    facts.count = kept;
+}
+// After an array got more room: its storage and its entry changed.
+fn forgetArray(m: const Memory&, facts: Facts&, slot: u32) {
+    var kept: i64 = 0;
+    for i in 0..facts.count {
+        let place = facts.items[i].place;
+        let is_other = place.area != Area.unknown && areApart(m, slot, place.slot);
+        if !is_other && (place.area != Area.table || field(place) != rt::entry_generation) { continue; }
+        facts.items[kept] = facts.items[i];
+        kept += 1;
+    }
+    facts.count = kept;
+}
+// After something that may change all there is. Only what gives arrays back changes generations: `sure` finds that.
+fn forgetAll(facts: Facts&, keeps_generations: bool) {
+    var kept: i64 = 0;
+    for i in 0..facts.count {
+        let place = facts.items[i].place;
+        if !keeps_generations || place.area != Area.table || field(place) != rt::entry_generation { continue; }
+        facts.items[kept] = facts.items[i];
+        kept += 1;
+    }
+    facts.count = kept;
+}
+fn findFact(facts: const Facts&, place: Place, opcode: u8) -> i64 {
+    for i in 0..facts.count {
+        let fact = facts.items[i];
+        if fact.place.root == place.root && fact.place.offset == place.offset && fact.opcode == opcode { return i; }
+    }
+    return none;
+}
+fn learn(facts: Facts&, fact: Fact) {
+    if facts.count == most_facts { removeFact(facts, 0); }
+    facts.items[facts.count] = fact;
+    facts.count += 1;
+}
+fn meet(facts: Facts&, others: const Facts&) {
+    var kept: i64 = 0;
+    for i in 0..facts.count {
+        let fact = facts.items[i];
+        let at = findFact(others, fact.place, fact.opcode);
+        if at == none || others.items[at].value != fact.value { continue; }
+        facts.items[kept] = fact;
+        kept += 1;
+    }
+    facts.count = kept;
+}
+
+// Whether a value may be the slot of an array: not if it was worked out.
+fn mayBeArray(m: const Memory&, number: u32) -> bool { return m.numbers[number].opcode == 0; }
+
+fn isWrite(step: unused::Step) -> bool { return step.opcode == wasm::OP_local_set || step.opcode == wasm::OP_local_tee; }
+fn write(m: Memory&, local: u32, number: u32) {
+    m.log.push(Write { local, m.locals[local] });
+    m.locals[local] = number;
+    m.numbers[number].home = local;
+}
+fn forgetWritten(p: const unused::Pass&, m: Memory&, first: i64, last: i64) {
+    for at in first..last { if isWrite(p.steps[at]) && !m.is_removed[at] { write(m, p.steps[at].operand, fresh(m)); } }
+}
+// The value of a local that had one of two others. A place in the storage of the same array stays one.
+fn either(m: Memory&, first: u32, second: u32) -> u32 {
+    if first == second { return first; }
+    let slot = storageOf(m, first);
+    let number = fresh(m);
+    if slot != 0 && slot == storageOf(m, second) { m.numbers[number].kind = Kind.inside; m.numbers[number].slot = slot; }
+    return number;
+}
+// Notes what holds at a jump to the end of a construct.
+fn leaveTo(m: Memory&, at: i64, facts: const Facts&) {
+    let count = m.locals.len;
+    let frame = m.frames[at];
+    if !frame.has_exit {
+        m.frames[at].exits = facts;
+        m.frames[at].has_exit = true;
+        if m.saved.len + count > most_saved { return; }
+        m.frames[at].saved = m.saved.len;
+        for local in 0..count { let number = m.locals[local]; m.saved.push(number); }
+        return;
+    }
+    meet(m.frames[at].exits, facts);
+    if frame.saved == none { return; }
+    for local in 0..count {
+        let number = m.locals[local];
+        if m.saved[frame.saved + local] != number { m.saved[frame.saved + local] = either(m, m.saved[frame.saved + local], number); }
+    }
+}
+// The locals after a construct have what they had at its exits.
+fn takeSaved(m: Memory&, saved: i64) {
+    for local in 0..m.locals.len {
+        let number = m.saved[saved + local];
+        if m.locals[local] != number { write(m, local as! u32, number); }
+    }
+}
+fn goBack(m: Memory&, log: i64) {
+    while m.log.len > log {
+        let last = m.log[m.log.len - 1];
+        m.locals[last.local] = last.before;
+        m.log.pop();
+    }
+}
+
+fn isStore(opcode: u8) -> bool { return opcode >= wasm::OP_i32_store && opcode <= wasm::OP_i64_store32; }
+fn isLoad(opcode: u8) -> bool { return opcode >= wasm::OP_i32_load && opcode <= wasm::OP_i64_load32_u; }
+fn widthOf(opcode: u8) -> i64 {
+    if opcode == wasm::OP_i64_load || opcode == OP_f64_load || opcode == OP_i64_store || opcode == OP_f64_store { return 8; }
+    if opcode == wasm::OP_i32_load8_s || opcode == wasm::OP_i32_load8_u || opcode == wasm::OP_i64_load8_s || opcode == wasm::OP_i64_load8_u { return 1; }
+    if opcode == wasm::OP_i32_load16_s || opcode == wasm::OP_i32_load16_u || opcode == wasm::OP_i64_load16_s || opcode == wasm::OP_i64_load16_u { return 2; }
+    if opcode == wasm::OP_i32_store8 || opcode == wasm::OP_i64_store8 { return 1; }
+    if opcode == wasm::OP_i32_store16 || opcode == wasm::OP_i64_store16 { return 2; }
+    return 4;
+}
+// The type of what a load gives.
+fn typeOf(opcode: u8) -> u8 {
+    if opcode == wasm::OP_f32_load { return wasm::VT_f32; }
+    if opcode == OP_f64_load { return wasm::VT_f64; }
+    return if opcode == wasm::OP_i64_load || opcode >= wasm::OP_i64_load8_s { wasm::VT_i64 } else { wasm::VT_i32 };
+}
+// The load that reads all of what a store writes, or 0.
+fn loadFor(opcode: u8) -> u8 {
+    if opcode == wasm::OP_i32_store { return wasm::OP_i32_load; }
+    if opcode == wasm::OP_f32_store { return wasm::OP_f32_load; }
+    if opcode == OP_i64_store { return wasm::OP_i64_load; }
+    if opcode == OP_f64_store { return OP_f64_load; }
+    return 0;
+}
+// Operations on numbers that only depend on their operands and never fail.
+fn isPlainOperation(opcode: u8) -> bool {
+    if opcode < wasm::OP_i32_eqz || opcode > 0xc4 { return false; }
+    if (opcode >= wasm::OP_i32_div_s && opcode <= wasm::OP_i32_rem_u) || (opcode >= wasm::OP_i64_div_s && opcode <= wasm::OP_i64_rem_u) { return false; }
+    return !(opcode >= 0xa8 && opcode <= 0xab) && !(opcode >= 0xae && opcode <= 0xb1);
+}
+
+// Whether these steps only make a value, so that they can go away with it.
+fn isPlain(p: const unused::Pass&, m: const Memory&, first: i64, last: i64) -> bool {
+    for at in first..last + 1 {
+        let step = p.steps[at];
+        let opcode = step.opcode;
+        let is_value = opcode == wasm::OP_local_get || opcode == wasm::OP_global_get || opcode == wasm::OP_select ||
+            (opcode >= wasm::OP_i32_const && opcode <= wasm::OP_f64_const) || isLoad(opcode) || isPlainOperation(opcode);
+        if !is_value || step.acts || m.keeps[at] != no_local { return false; }
+    }
+    return true;
+}
+fn removeSteps(m: Memory&, first: i64, last: i64) {
+    for at in first..last + 1 { m.is_removed[at] = true; m.changes[at] = Change.no; }
+}
+// A local that has this value here, or `no_local`.
+fn homeOf(p: const unused::Pass&, m: Memory&, number: u32) -> u32 {
+    let value = m.numbers[number];
+    if value.home != no_local && m.locals[value.home] == number { return value.home; }
+    if value.kept != no_local { return value.kept; }
+    if value.maker == none || m.is_removed[value.maker] { return no_local; }
+    m.added.push(typeOf(p.steps[value.maker].opcode));
+    let local = (m.locals.len + m.added.len - 1) as! u32;
+    m.numbers[number].kept = local;
+    m.keeps[value.maker] = local;
+    return local;
+}
+
+fn callNamed(p: const unused::Pass&, m: Memory&, facts: Facts&, step: unused::Step) -> bool {
+    let base = m.stack.len - step.pops as i64;
+    if step.operand == m.push { forgetArray(m, facts, m.stack[base].number); return true; }
+    if step.operand == m.push_grow {
+        let place = placeAt(m, m.stack[base + 1].number, 0);
+        if place.area != Area.table || place.slot == 0 { return false; }
+        forgetArray(m, facts, place.slot);
+        return true;
+    }
+    return step.operand == m.check;
+}
+// Leaves out the steps that make a condition. The only thing that often stays is the address of a table entry in a local.
+fn removeCondition(p: const unused::Pass&, m: Memory&, first: i64, end: i64) {
+    var tee = end - 1;
+    while tee > first && p.steps[tee].opcode != wasm::OP_local_tee { tee -= 1; }
+    if isPlain(p, m, first, end - 1) { removeSteps(m, first, end - 1); return; }
+    if p.steps[tee].opcode == wasm::OP_local_tee && isPlain(p, m, tee + 1, end - 1) && m.changes[tee] == Change.no && m.keeps[tee] == no_local && p.steps[tee].first == first {
+        removeSteps(m, tee + 1, end - 1);
+        m.changes[tee] = Change.write;
+        return;
+    }
+    m.changes[end] = Change.drop_one;
+}
+// After a comparison that fails if a generation is another one, the one in the table is known.
+fn learnGeneration(m: const Memory&, facts: Facts&, condition: u32) {
+    let compared = m.numbers[condition];
+    if compared.opcode != wasm::OP_i32_ne { return; }
+    for i in 0..facts.count {
+        let fact = facts.items[i];
+        if fact.place.area != Area.table || field(fact.place) != rt::entry_generation { continue; }
+        if fact.value == compared.left { facts.items[i].value = compared.right; } else if fact.value == compared.right { facts.items[i].value = compared.left; }
+    }
+}
+// What a loop may change before it comes back to its beginning.
+fn enterLoop(p: const unused::Pass&, m: Memory&, facts: Facts&, first: i64, last: i64) {
+    var writes = false;
+    var keeps_generations = true;
+    for step in p.steps[first..last] {
+        if step.opcode == wasm::OP_call {
+            if m.release[step.operand] { keeps_generations = false; }
+            if !m.is_pure[step.operand] { writes = true; }
+        } else if step.opcode == wasm::OP_call_indirect {
+            if m.table_releases { keeps_generations = false; }
+            writes = true;
+        } else if (step.opcode == wasm::OP_prefix_fc && step.pushes == 0) { writes = true; }
+        else if step.opcode == wasm::OP_prefix_fd && step.pushes == 0 { writes = true; }
+        else if isStore(step.opcode) && !unused::isOtherMemory(p, step) {
+            writes = true;
+            let offset = unused::offsetOf(p, step);
+            if offset == rt::entry_generation || offset == rt::flat_owner_base + rt::entry_generation { keeps_generations = false; }
+        }
+    }
+    if writes { forgetAll(facts, keeps_generations); }
+}
+
+// Follows the values through a body and decides what becomes of each step.
+fn follow(p: const unused::Pass&, m: Memory&, addresses: const u8[:]) {
+    let count = p.steps.len;
+    m.numbers.clear(); m.heads.clear(); m.heads.resize(buckets, 0);
+    m.saved.clear(); m.locals.clear(); m.log.clear(); m.stack.clear(); m.frames.clear(); m.added.clear();
+    m.ends.clear(); m.ends.resize(count, none);
+    m.is_removed.clear(); m.is_removed.resize(count, false);
+    m.changes.clear(); m.changes.resize(count, Change.no);
+    m.sources.clear(); m.sources.resize(count, no_local);
+    m.keeps.clear(); m.keeps.resize(count, no_local);
+    m.has_changed = false;
+    m.round = 0;
+    // Number 0 is no value.
+    let _ = fresh(m);
+    for step, at in p.steps { if step.opcode == wasm::OP_end && step.begin >= 0 { m.ends[step.begin] = at; } }
+    for _, local in p.kinds { m.locals.push(fresh(m)); m.numbers[m.locals[local]].home = local as! u32; }
+    for at in 0..addresses.len / 2 {
+        let local = addresses[at * 2] as u32;
+        let of = addresses[at * 2 + 1];
+        var address = fresh(m);
+        if of == wasm::address_storage { m.numbers[address].kind = Kind.base; m.numbers[address].slot = fresh(m); }
+        else { address = plus(m, if of == wasm::address_entry { address } else { m.locals[of] }, rt::flat_owner_base); }
+        m.locals[local] = address;
+        m.numbers[address].home = local;
+    }
+    var facts = Facts {};
+    var is_dead = false;
+    var at: i64 = -1;
+    while at + 1 < count {
+        at += 1;
+        let step = p.steps[at];
+        let opcode = step.opcode;
+        if opcode == wasm::OP_block || opcode == wasm::OP_loop || opcode == wasm::OP_if_ {
+            if opcode == wasm::OP_if_ {
+                let condition = m.stack[m.stack.len - 1];
+                m.stack.pop();
+                if isZero(m, condition.number) && !step.has_else && p.steps[m.ends[at]].pushes == 0 {
+                    m.has_changed = true;
+                    let end = m.ends[at];
+                    removeSteps(m, at, end);
+                    removeCondition(p, m, step.first, at);
+                    at = end;
+                    continue;
+                }
+                if p.steps[at + 1].opcode == wasm::OP_unreachable_ { learnGeneration(m, facts, condition.number); }
+            }
+            if opcode == wasm::OP_loop {
+                forgetWritten(p, m, at, m.ends[at]);
+                enterLoop(p, m, facts, at, m.ends[at]);
+                m.round += 1;
+            }
+            m.frames.push(Frame { at: at, height: m.stack.len, log: m.log.len, before: facts, exits: Facts {}, .. });
+            continue;
+        }
+        if opcode == wasm::OP_else_ {
+            let last = m.frames.len - 1;
+            if !is_dead { leaveTo(m, last, facts); }
+            facts = m.frames[last].before;
+            is_dead = false;
+            goBack(m, m.frames[last].log);
+            m.stack.resize(m.frames[last].height);
+            continue;
+        }
+        if opcode == wasm::OP_end {
+            if step.begin < 0 { continue; }
+            let begin = p.steps[step.begin];
+            let last = m.frames.len - 1;
+            if !is_dead { leaveTo(m, last, facts); }
+            if begin.opcode == wasm::OP_if_ && !begin.has_else {
+                goBack(m, m.frames[last].log);
+                facts = m.frames[last].before;
+                leaveTo(m, last, facts);
+            }
+            is_dead = !m.frames[last].has_exit;
+            facts = m.frames[last].exits;
+            if is_dead { facts.count = 0; }
+            else if m.frames[last].saved != none { takeSaved(m, m.frames[last].saved); }
+            else { forgetWritten(p, m, step.begin, at); }
+            m.stack.resize(m.frames[last].height);
+            m.frames.pop();
+            for _ in 0..step.pushes { m.stack.push(Value { fresh(m), if step.pushes == 1 { at } else { none } }); }
+            continue;
+        }
+        if opcode == wasm::OP_br || opcode == wasm::OP_br_if || opcode == wasm::OP_br_table {
+            let targets = if opcode == wasm::OP_br_table { unused::tableLength(p, step) as i64 } else { 1 };
+            for i in 0..targets {
+                let target = if opcode == wasm::OP_br_table { p.targets[step.operand as i64 + i] } else { step.target };
+                if is_dead || target < 0 || p.steps[target].opcode == wasm::OP_loop { continue; }
+                for frame in 0..m.frames.len { if m.frames[frame].at == target { leaveTo(m, frame, facts); } }
+            }
+            if opcode == wasm::OP_br { is_dead = true; continue; }
+            m.stack.pop();
+            if opcode == wasm::OP_br_table { is_dead = true; }
+            continue;
+        }
+        if opcode == wasm::OP_return_ || opcode == wasm::OP_unreachable_ { is_dead = true; continue; }
+        if opcode == wasm::OP_local_get {
+            m.stack.push(Value { m.locals[step.operand], at });
+            continue;
+        }
+        if isWrite(step) {
+            let value = m.stack[m.stack.len - 1];
+            write(m, step.operand, value.number);
+            if opcode == wasm::OP_local_set { m.stack.pop(); }
+            continue;
+        }
+        let base = m.stack.len - step.pops as i64;
+        var result: u32 = 0;
+        if opcode == wasm::OP_i32_const { result = constant(m, unused::constantOf(p, at)); }
+        else if isLoad(opcode) && !unused::isOtherMemory(p, step) {
+            let place = placeAt(m, m.stack[base].number, unused::offsetOf(p, step));
+            let known = findFact(facts, place, opcode);
+            if known != none && !is_dead {
+                result = facts.items[known].value;
+                // `sure` looks for comparisons of generations as they are.
+                let is_generation = place.area == Area.table && field(place) == rt::entry_generation;
+                let local = if is_generation { no_local } else { homeOf(p, m, result) };
+                if local != no_local {
+                    m.has_changed = true;
+                    m.sources[at] = local;
+                    if isPlain(p, m, step.first, at) { removeSteps(m, step.first, at); m.changes[at] = Change.read; }
+                    else { m.changes[at] = Change.drop_and_read; }
+                }
+            } else {
+                result = fresh(m, at);
+                m.numbers[result].kind = Kind.loaded;
+                m.numbers[result].round = m.round;
+                if place.area == Area.storage { m.numbers[result].slot = place.slot; }
+                if place.area == Area.table && opcode == wasm::OP_i32_load && field(place) == rt::entry_base && place.slot != 0 {
+                    m.numbers[result].kind = Kind.base;
+                    m.numbers[result].slot = place.slot;
+                }
+                learn(facts, Fact { place, opcode, widthOf(opcode), result });
+            }
+        } else if isStore(opcode) && !unused::isOtherMemory(p, step) {
+            let place = placeAt(m, m.stack[base].number, unused::offsetOf(p, step));
+            let value = m.stack[base + 1].number;
+            let load = loadFor(opcode);
+            let known = if load == 0 { none } else { findFact(facts, place, load) };
+            if known != none && facts.items[known].value == value && !is_dead {
+                m.has_changed = true;
+                if isPlain(p, m, step.first, at - 1) { removeSteps(m, step.first, at); } else { m.changes[at] = Change.drop_two; }
+            } else {
+                forgetPlace(m, facts, place, widthOf(opcode));
+                if opcode == wasm::OP_i32_store && place.area != Area.table && mayBeArray(m, value) { m.round += 1; }
+                if load != 0 { learn(facts, Fact { place, load, widthOf(opcode), value }); }
+            }
+        } else if opcode == wasm::OP_prefix_fc && step.pushes == 0 {
+            // Bytes that are copied or filled.
+            m.round += 1;
+            let place = placeAt(m, m.stack[base].number, 0);
+            if place.area == Area.storage { forgetPlace(m, facts, Place { Area.storage, 0, 0, place.slot, .. }, 1 << 40); } else { forgetAll(facts, false); }
+        } else if opcode == wasm::OP_prefix_fd && step.pushes == 0 {
+            let place = placeAt(m, m.stack[base].number, 0);
+            if place.area == Area.storage { forgetPlace(m, facts, Place { Area.storage, 0, 0, place.slot, .. }, 1 << 40); } else { forgetAll(facts, false); }
+        } else if opcode == wasm::OP_call || opcode == wasm::OP_call_indirect {
+            if opcode == wasm::OP_call_indirect || (!m.is_pure[step.operand] && !callNamed(p, m, facts, step)) {
+                forgetAll(facts, if opcode == wasm::OP_call_indirect { !m.table_releases } else { !m.release[step.operand] });
+                m.round += 1;
+            }
+            if opcode == wasm::OP_call && step.operand == m.check { result = plus(m, m.stack[base].number, rt::flat_owner_base); }
+            if opcode == wasm::OP_call && step.operand == m.push { result = fresh(m); m.numbers[result].kind = Kind.inside; m.numbers[result].slot = m.stack[base].number; }
+        } else if isPlainOperation(opcode) && step.pushes == 1 {
+            result = operation(m, opcode, m.stack[base].number, if step.pops == 2 { m.stack[base + 1].number } else { 0 });
+        }
+        m.stack.resize(base);
+        for _ in 0..step.pushes {
+            if result == 0 { result = fresh(m); }
+            m.stack.push(Value { result, if step.pushes == 1 { at } else { none } });
+            if step.pushes > 1 { result = 0; }
+        }
+    }
+}
+
+fn change(p: const unused::Pass&, m: Memory&) {
+    m.out.clear();
+    let count = p.kinds.len - p.params + m.added.len;
+    wasm::uleb(m.out, count as! u64);
+    for kind in p.kinds[p.params..] { wasm::byte(m.out, 1); wasm::byte(m.out, kind); }
+    for kind in m.added { wasm::byte(m.out, 1); wasm::byte(m.out, kind); }
+    for step, at in p.steps {
+        match m.changes[at] {
+            no => { if !m.is_removed[at] { m.out.append(p.code[step.at..step.end]); } },
+            read => { wasm::localOp(m.out, wasm::OP_local_get, m.sources[at]); },
+            drop_and_read => { wasm::byte(m.out, wasm::OP_drop); wasm::localOp(m.out, wasm::OP_local_get, m.sources[at]); },
+            write => { wasm::localOp(m.out, wasm::OP_local_set, step.operand); },
+            drop_one => { wasm::byte(m.out, wasm::OP_drop); },
+            drop_two => { wasm::byte(m.out, wasm::OP_drop); wasm::byte(m.out, wasm::OP_drop); },
+        }
+        if m.keeps[at] != no_local { wasm::localOp(m.out, wasm::OP_local_tee, m.keeps[at]); }
+    }
+}
+
+fn isNamed(module: const wasm::Module&, function: i64, name: const u8[:]) -> bool {
+    return function < module.names.len && module.names[function].present && wasm::text(module, module.names[function].text) == name;
+}
+
+fn run(module: wasm::Module&, p: unused::Pass&) {
+    if rt::flatOwners() == 0 { return; }
+    var m = Memory {};
+    let imports = module.imports.len;
+    var c = sure::Checker {};
+    if !sure::findReleases(module, p, c) { return; }
+    m.table_releases = c.table_releases || c.table_invalidates_all;
+    unused::findPure(module, p);
+    for i in 0..imports + module.functions.len {
+        m.is_pure.push(i >= imports && p.known[i - imports].is_pure);
+        m.release.push(c.release[i] || c.invalidates_all[i]);
+        if isNamed(module, i, "runtime.check") { m.check = i as! u32; }
+        if isNamed(module, i, "runtime.push") { m.push = i as! u32; }
+        if isNamed(module, i, "runtime.push_grow") { m.push_grow = i as! u32; }
+    }
+    for index in 0..module.functions.len {
+        if module.functions[index].body.len == 0 || (index + imports < module.names.len && module.names[index + imports].present && isRuntime(module, index + imports)) || !unused::read(module, p, index) { continue; }
+        follow(p, m, wasm::types(module, module.functions[index].addresses));
+        if !m.has_changed { continue; }
+        change(p, m);
+        module.functions[index].body = wasm::own(module, m.out[..]);
+    }
+}
+fn isRuntime(module: const wasm::Module&, function: i64) -> bool {
+    let name = wasm::text(module, module.names[function].text);
+    return name.len > 8 && name[..8] == "runtime.";
+}

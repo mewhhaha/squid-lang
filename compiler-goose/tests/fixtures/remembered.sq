@@ -1,0 +1,99 @@
+/// Arrays in records in arrays, that are read and changed several times in a row. What one step found out about an array
+/// counts for the next, unless something in between may have changed it.
+type Row is data = $Row { items: #[U32], marks: #[U32], count: U32 }
+type State is data = $State { rows: #[Row], log: #[U32] }
+
+@[noinline]
+func row (n: U32): Row => return $Row { items: #[n, n + 1], marks: #[n * 2], count: n }
+
+@[noinline]
+func start (n: U32): State => return $State { rows: #[row (i * 10) | i <- 0u32 .. n], log: #[] }
+
+/// Adds to the same row again and again. Only the first one has to look for it.
+@[noinline]
+func filled (state: own State) -> (n: U32): State =>
+  if state.rows.length == 0: return state
+  state.rows[0].items := self.push n
+  state.rows[0].items := self.push (n + 1)
+  state.rows[0].marks := self.push (n + 2)
+  state.rows[0].count := self + 1
+  return state
+
+/// `i` and `j` may be the same row.
+@[noinline]
+func two (state: own State) -> (i: U32) -> (j: U32): State =>
+  if i >= state.rows.length or j >= state.rows.length: return state
+  let before = state.rows[i].items.length + state.rows[i].count
+  state.rows[j].items := self.push before
+  state.rows[j].count := self + 5
+  let after = state.rows[i].items.length + state.rows[i].count
+  state.log := self.push (before * 100 + after)
+  return state
+
+/// Only one of the ways changes the row.
+@[noinline]
+func either (state: own State) -> (i: U32) -> (way: U32): State =>
+  if i >= state.rows.length: return state
+  let first = state.rows[i].count
+  if way == 1: state.rows[i].count := self + 7
+  else if way == 2: state.rows[i] := row 50
+  let second = state.rows[i].count + state.rows[i].items.length
+  state.log := self.push (first * 1000 + second)
+  return state
+
+/// Each turn sees what the one before it left.
+@[noinline]
+func turns (state: own State) -> (n: U32): State =>
+  if state.rows.length == 0: return state
+  let last = state.rows[0].count
+  for i in 0u32 .. n:
+    let now = state.rows[0].count
+    state.rows[0].count := now + last
+    last := now + i
+    state.rows[0].items := self.push last
+  state.log := self.push (state.rows[0].count + state.rows[0].items.length)
+  return state
+
+/// A call between two reads.
+@[noinline]
+func called (state: own State) -> (n: U32): State =>
+  if state.rows.length == 0: return state
+  let before = state.rows[0].items.length
+  state := filled self n
+  if state.rows.length == 0: return state
+  state.log := self.push (before * 100 + state.rows[0].items.length)
+  return state
+
+func sum_of (items: #[U32]): U32 =>
+  let total = 0u32
+  for item in items:
+    total := self * 3 + item
+  return total
+
+func summed (state: State): U32 =>
+  let total = sum_of state.log
+  for one in state.rows:
+    total := self * 7 + sum_of one.items + sum_of one.marks * 5 + one.count
+  return total
+
+io fill (n: U32): U32 =>
+  let state = start 2
+  for i in 0u32 .. n:
+    state := filled self i
+  return summed state
+io pair (n: U32): U32 =>
+  let state = start 3
+  state := two self (n % 3) (n / 3)
+  state := two self (n / 3) (n % 3)
+  return summed state
+io ways (n: U32): U32 =>
+  let state = start 2
+  state := either self 1 n
+  state := either self 1 n
+  return summed state
+io loops (n: U32): U32 =>
+  let state = turns (start 1) n
+  return summed state
+io calls (n: U32): U32 =>
+  let state = called (called (start 1) n) (n + 3)
+  return summed state

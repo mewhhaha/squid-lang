@@ -25,6 +25,7 @@ import direct.given;
 import direct.joined;
 import direct.known_cases;
 import direct.prune;
+import direct.remembered;
 import direct.sure;
 import direct.relocations;
 import direct.types;
@@ -460,6 +461,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         squid_direct_prune::run(g.module);
         squid_direct_joined::run(g.module, reader);
         squid_direct_prune::run(g.module);
+        squid_direct_remembered::run(g.module, reader);
         squid_direct_sure::run(g.module, reader);
         r_unused.exitWithItems(g.module.functions.len, g.module.text.len);
     }

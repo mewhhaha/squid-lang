@@ -1,4 +1,4 @@
-"""Differential regressions for `sure`, `unused` flat-table checks, and `compactCarries`."""
+"""Differential regressions for `sure`, `remembered`, `unused` flat-table checks, and `compactCarries`."""
 
 import os
 from pathlib import Path
@@ -22,12 +22,14 @@ import direct.writer;
 import direct.runtime;
 import direct.given;
 import direct.unused;
+import direct.remembered;
 import direct.sure;
 import std;
 namespace wasm = squid_direct_writer;
 namespace rt = squid_direct_runtime;
 namespace given = squid_direct_given;
 namespace unused = squid_direct_unused;
+namespace remembered = squid_direct_remembered;
 namespace sure = squid_direct_sure;
 
 fn u32c(out: u8[>..<]&, v: i64) { wasm::byte(out, wasm::OP_i32_const); wasm::sleb(out, (v as! u32) as! i32); }
@@ -320,6 +322,7 @@ fn buildModule(run_passes: bool) -> u8[>..<] {
         var reader = unused::Pass { next_array: r.owner_top, .. };
         given::run(m, reader);
         unused::run(m, reader);
+        remembered::run(m, reader);
         sure::run(m, reader);
     }
     var out: u8[>..<] = []; wasm::assemble(m, out); return out;

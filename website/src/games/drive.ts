@@ -109,6 +109,7 @@ import gravelFragment from "./drive/shaders/gravel.frag?raw";
 import pressureVertex from "./drive/shaders/pressure.vert?raw";
 import pressureFragment from "./drive/shaders/pressure.frag?raw";
 import ripples from "./drive/shaders/ripples.frag?raw";
+import lightVertex from "./drive/shaders/light.vert?raw";
 import screen from "./drive/shaders/screen.vert?raw";
 import steering from "./drive/shaders/steering.glsl?raw";
 import scuttleVertex from "./drive/shaders/scuttle.vert?raw";
@@ -1456,7 +1457,7 @@ class Painter {
         () => !this.#weak && this.#program("rebound", rebound, fallFragment, "REBOUND"),
         () => this.#program("beams", beamVertex, beamFragment),
         () => this.#program("scuttle", scuttleVertex, scuttleFragment),
-        () => this.#program("light", screen, light),
+        () => this.#program("light", lightVertex, light),
       );
       this.#skySteps.reverse();
       this.#skyTotal = this.#skySteps.length;
@@ -1666,7 +1667,7 @@ class Painter {
     this.#gl.drawArrays(this.#gl.TRIANGLES, 0, 3);
   }
 
-  #pass(target: Target | null, name: string, fragment: string): Program {
+  #pass(target: Target | null, name: string, fragment: string, vertex = screen): Program {
     const gl = this.#gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target?.frame ?? null);
     gl.viewport(
@@ -1675,7 +1676,7 @@ class Painter {
       target?.width ?? gl.drawingBufferWidth,
       target?.height ?? gl.drawingBufferHeight,
     );
-    const made = this.#program(name, screen, fragment);
+    const made = this.#program(name, vertex, fragment);
     gl.useProgram(made.program);
     return made;
   }
@@ -2792,7 +2793,7 @@ class Painter {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nearPark ? 14 : 12);
     gl.disable(gl.BLEND);
     this.#bind("sharp", first(air));
-    const lighting = this.#pass(lit, "light", light);
+    const lighting = this.#pass(lit, "light", light, lightVertex);
     gl.uniform1i(lighting.at("incident"), unit("from"));
     gl.uniform1f(lighting.at("cabin_weight"), this.#crew);
     gl.uniform1i(lighting.at("volume"), unit("sharp"));

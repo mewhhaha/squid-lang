@@ -8,6 +8,7 @@ namespace wasmty = squid_direct_types;
 namespace emit = squid_direct_emit;
 namespace iface = squid_reuse_principal_interface;
 namespace intmap = squid_support_intmap;
+namespace wasm = squid_direct_writer;
 import .function;
 import check.uniqueness;
 namespace uniq = squid_check_uniqueness;
@@ -186,6 +187,12 @@ recursive fn addArrayWords(g: Generator&, ty: Ty, word: u32, arrays: u64&) -> Er
     }
     return Error.none;
 }
+// Notes that a parameter is an address. Those after the first 254 stay unknown.
+fn addAddress(g: Generator&, param: u32, of: u8) {
+    if param >= wasm::address_storage { return; }
+    g.module.types.push(param as! u8);
+    g.module.types.push(of);
+}
 // Notes for each function which of its parameters are arrays. `sure` lets the callers show that these exist.
 fn findArrayParameters(g: Generator&) {
     for at in 0..g.s.instances.len {
@@ -210,16 +217,30 @@ fn findArrayParameters(g: Generator&) {
         let parameters = g.s.instances[spec.scc_insts[0]].parameters;
         var arrays: u64 = 0;
         var word: u32 = 0;
+        var words: u32[16] = [0; 16];
+        var is_known = true;
+        let addresses = g.module.types.len;
         for index in 0..(parameters.len as i64) {
             let ty = g.s.tys[parameters.start + index];
             let mode = spec.param_modes[index];
             let width, width_error = ownerWordWidth(g, ty);
             let error = if mode == 0 { addArrayWords(g, ty, word, arrays) } else { Error.none };
-            if error != Error.none || width_error != Error.none { arrays = 0; break; }
+            if error != Error.none || width_error != Error.none { arrays = 0; is_known = false; break; }
+            words[index] = word;
+            if mode == 1 || mode == 2 { addAddress(g, word, wasm::address_storage); }
+            if mode == 3 { addAddress(g, word, wasm::address_entry); }
             word += if mode == 0 { width } else if mode == 3 { 1 } else if mode == 4 { width / 4 } else { 2 };
         }
+        for leaf, index in spec.leaves[..spec.leaves_len] {
+            let slot = words[leaf.param_idx] + leaf.word_off;
+            if is_known && leaf.kind != 3 && slot < wasm::address_storage { addAddress(g, word + index as! u32, slot as! u8); }
+        }
+        let count = if is_known { g.module.types.len - addresses } else { 0 };
+        let range = wasm::Range { start: addresses, len: count };
         for index in 0..(spec.scc_len as i64) {
-            g.module.functions[spec.scc_fns[index] as i64 - g.module.imports.len].arrays = arrays;
+            let function = spec.scc_fns[index] as i64 - g.module.imports.len;
+            g.module.functions[function].arrays = arrays;
+            g.module.functions[function].addresses = range;
         }
     }
 }

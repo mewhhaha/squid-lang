@@ -674,8 +674,13 @@ visual estimates within the published dimensions.
 
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
 panel. The top of the glass is 72 mm below the crown on the two-tone 601,
-42 mm below on the other cars. The upper rubber seal follows the slope
-of each windscreen and back window. Inside, a separate dry lining hangs
+42 mm below on the other cars. A shallow crown rolls into a tighter
+bend above the windscreen and rear window. Each bend takes its final
+slope from the pane beneath it. The edge folds over the rubber and
+the metal strip tucks behind the pillar before turning down the side.
+The host checks the painted return at seven places across each pane.
+The 17 mm stand-off is an allowance for the seal in these models.
+Inside, a separate dry lining hangs
 from transverse bows and tucks above the rubber lip. At the base of each pane the
 bonnet or boot curves down to meet the rubber. The host test slices
 each of these panels through the seal to check the clearance.
@@ -1223,6 +1228,22 @@ the rendered body. This keeps the door, lamps and windows moving
 together during a pass even as the renderer updates one or two faces
 at a time. A camera cut refreshes all six faces. Hidden surfaces and
 the changing silhouette of the rival still limit the approximation.
+
+The [lighting pass](shaders/light.vert) also measures the diffuse
+light reaching the paint. It divides each face of the reflection cube
+into sixteen patches and weights them by their solid angles. Nine
+spherical harmonic coefficients per colour describe the light for
+any panel normal. Between two adjacent patches, a nearby silhouette
+moves across more of the sky than one farther away. The difference in
+radiance across that edge and its estimated range give a first-order
+correction for distance from the probe. An edge shared by two faces
+gets half weight in each.
+
+The vertex shader does this work on the three vertices of a single
+triangle covering the view. Each painted pixel evaluates the resulting
+polynomials using its normal and position. The correction fades with
+distance from the player's car and is limited to 36 percent either
+way. The lighter renderer keeps the six face averages.
 
 The mountain mesh runs under the near tiles to close the valley in long
 downhill views. The valley floor uses 128 rays. A fan of triangles
