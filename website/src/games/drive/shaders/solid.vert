@@ -571,6 +571,13 @@ void main() {
     p = base + swung*arm;
     n = swung*n;
     vec3 last = base + blade_frame(x,y,z,angle.y)*arm;
+    // glazing.sq uses the same quadratic section across the glass.
+    // Bend the contact edge in the current and previous poses so
+    // motion vectors and the cleared swath agree during a fast wipe.
+    const float curve = 0.088;
+    p -= z*(curve*p.x*p.x);
+    last -= z*(curve*last.x*last.x);
+    n.x += 2.0*curve*p.x*dot(n,z);
     old = (model_before * vec4(last,1.0)).xyz;
   } else
   #endif

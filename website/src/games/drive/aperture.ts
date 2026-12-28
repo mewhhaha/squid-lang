@@ -12,13 +12,15 @@ type Point = [number, number, number];
 export function apertures(points: Uint32Array, triangles: Uint32Array) {
   const mesh = new Float32Array(points.buffer, points.byteOffset, points.length);
   const position = (i: number): Point => [mesh[8 * i]!, mesh[8 * i + 1]!, mesh[8 * i + 2]!];
-  const edge = (i: number): Point => {
-    const [x, y, z] = position(i);
-    return [Math.abs(x), y, z];
-  };
-  // body.cabin writes the windscreen, the backlight, then the glazing
-  // on each side. The two side elevations are mirror images.
-  const screens = new Float32Array([...edge(0), ...edge(2), ...edge(4), ...edge(6)]);
+  // The first four unindexed positions give half width, height and
+  // longitudinal station at the sill and head of each formed screen.
+  const screens = new Float32Array([
+    ...position(0),
+    ...position(1),
+    ...position(2),
+    ...position(3),
+  ]);
+  let sideFirst = triangles.length;
   const side = new Uint8Array(SIDE_WIDTH * SIDE_HEIGHT);
   const flankPoint = (p: Point): Point => [
     ((p[2] + 2.0) * SIDE_WIDTH) / 3.2,
@@ -47,7 +49,10 @@ export function apertures(points: Uint32Array, triangles: Uint32Array) {
       w = c[2] - a[2];
     const area = 0.5 * Math.hypot(h * w - z * v, z * u - x * w, x * v - h * u);
     if (area === 0) continue;
-    const flank = first >= 8;
+    const sheet = points[8 * first + 7]! >>> 24;
+    const flank = sheet === 0;
+    if (flank && sideFirst === triangles.length) sideFirst = i;
+
     if (flank && a[0] > 0)
       triangle(
         SIDE_WIDTH,
@@ -57,9 +62,9 @@ export function apertures(points: Uint32Array, triangles: Uint32Array) {
         ...flankPoint(b),
         ...flankPoint(c),
       );
-    const n = flank ? 4 : 12;
+    const n = flank ? 4 : 2;
     const mass = area / (n * n);
-    const offset = flank ? (a[0] < 0 ? 36 : 52) : first < 4 ? 0 : 18;
+    const offset = flank ? (a[0] < 0 ? 36 : 52) : sheet === 255 ? 0 : 18;
     const cols = flank ? 8 : 6;
     const sample = (s: number, t: number) => {
       const ax = a[0] + s * x + t * u,
@@ -101,5 +106,5 @@ export function apertures(points: Uint32Array, triangles: Uint32Array) {
   // Weighted least squares for the inward rake of the side glass.
   const slope = (weight * sumXY - sumX * sumY) / (weight * sumYY - sumY * sumY);
   const rake = new Float32Array([(sumX - sumY * slope) / weight, slope]);
-  return { samples: Float32Array.from(cells), screens, rake, side };
+  return { samples: Float32Array.from(cells), screens, rake, side, sideFirst };
 }

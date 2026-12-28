@@ -10,7 +10,7 @@ import { Shape, corner, stuff, weave } from "./shape"
 
 const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
 // A quarter selects a fixed second colour under the clear coat.
-const ivory = stuff 0xebe6d9 0.30 0.0 shape.paint 0.25
+const ivory = stuff 0xeeede6 0.30 0.0 shape.paint 0.25
 const trim = stuff 0x17181a 0.43 0.0 shape.plain 0.64
 const seal = stuff 0x090a0d 0.71 0.0 shape.plain 0.46
 const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
@@ -172,24 +172,3 @@ pub func panel (out: own Shape) -> (car: Chassis): Shape =>
     out := corner self (at (-0.006) 0.0094) (normal_out*0.1 + down) k 0.8 seal
     out := corner self (at (-0.013) 0.0050) (down - normal_out*0.65) k 0.9 seal
   return shape.bands out start (steps * 4 + 1) #[4,5,3] true
-
-// The upper seal sits on the plane of the glass, even on a fastback.
-// A larger bend at each end rounds off the top of the opening.
-pub func gasket (out: own Shape) -> (a: Vec3) -> (b: Vec3) -> (sign: F32): Shape =>
-  let z = vec 0.0 0.0 sign
-  let down = vec 0.0 (a.y - b.y) (a.z - b.z)
-  let slope = down.normalized
-  let n = (z * (0.0 - slope.y) + up * abs slope.z).normalized
-  let first = out.count
-  for i in 0..steps + 1:
-    let t = fraction i
-    let place = vec ((b.x - 0.056) * t) b.y b.z
-    let bend = max 0.0 (1.0 - (b.x - 0.056) * (1.0 - abs t) / 0.052)
-    let curve = bend * bend
-    let low = place + slope * (0.022 + 0.036 * curve)
-    out := corner self (place + n * 0.013 - slope * 0.002) n t 0.0 seal
-    out := corner self (place + n * 0.019 + slope * (0.011 + 0.016 * curve)) n t 0.2 trim
-    out := corner self (low + n * 0.014) (n + slope * 0.27) t 0.5 seal
-    out := corner self (low + n * 0.007 + slope * 0.006) (n + slope * 0.7) t 0.8 seal
-    out := corner self (low - n * 0.009 + slope * 0.010) slope t 1.0 seal
-  return weave out first (steps + 1) 5 (sign < 0.0)

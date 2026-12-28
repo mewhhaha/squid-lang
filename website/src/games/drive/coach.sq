@@ -27,7 +27,7 @@ pub func profile (id: U32): Profile => case id of
   2 => $Profile { nose: 0.745, waist: 0.849, tail: 0.865, drop: 0.0, sill_z: 0.94, screen_z: 0.32, roof_z: -1.52, hatch_z: -1.89, narrow: 0.667 }
   3 => $Profile { nose: 0.756, waist: 0.805, tail: 0.813, drop: 0.0, sill_z: 0.83, screen_z: 0.23, roof_z: -0.86, hatch_z: -1.39, narrow: 0.618 }
   4 => $Profile { nose: 0.689, waist: 0.787, tail: 0.864, drop: 0.162, sill_z: 1.01, screen_z: 0.19, roof_z: -1.021, hatch_z: -1.637, narrow: 0.638 }
-  5 => $Profile { nose: 0.767, waist: 0.863, tail: 0.885, drop: 0.0, sill_z: 0.66, screen_z: 0.34, roof_z: -0.96, hatch_z: -1.30, narrow: 0.641 }
+  5 => $Profile { nose: 0.767, waist: 0.905, tail: 0.906, drop: 0.0, sill_z: 0.823, screen_z: 0.489, roof_z: -0.919, hatch_z: -1.235, narrow: 0.618 }
   _ => $Profile { nose: 0.671, waist: 0.773, tail: 0.889, drop: 0.0, sill_z: 0.97, screen_z: 0.192, roof_z: -0.833, hatch_z: -1.966, narrow: 0.621 }
 
 pub func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
@@ -354,9 +354,10 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
   // pressed out over the tyre and doubled over on the inner edge.
   let lining = out.count
   let guard = car.id == fleet.golf or car.id == fleet.peugeot
-  let lip = if guard then trim else skin
-  let offset = if guard then 0.012 else 0.003
-  let span = if guard then 0.062 else if car.id == fleet.trabant then 0.013 else 0.026
+  let bright = car.id == fleet.trabant
+  let lip = if guard then trim else if bright then stuff 0xbfc4c4 0.19 0.93 shape.trim 0.90 else skin
+  let offset = if guard then 0.012 else if bright then 0.005 else 0.003
+  let span = if guard then 0.062 else if bright then 0.028 else 0.026
   for i in 0..corners + 1:
     let (a,y) = opening car i
     let z = centre + a
@@ -394,7 +395,7 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
     if not pick:
       continue
     let (z,y) = station car j
-    let back = car.wheelbase * (if z < 0.0 then -0.5 else 0.5)
+    let back = fleet.axle_mid car + car.wheelbase * (if z < 0.0 then -0.5 else 0.5)
     let inward = if housing then (vec 0.0 (min 0.0 (car.radius-y)) (back-z)).normalized else vec 0.0 (-1.0) 0.0
     for way in #[-1.0,1.0]:
       let floor = vec (way*inset) y z

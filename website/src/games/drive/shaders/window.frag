@@ -102,10 +102,10 @@ void main() {
   vec2 pane = vec2(dot(local,across),dot(local,high));
   vec2 sample_at = pane + vec2(badge.w*0.119,plane.z*1.35);
   float footprint = max(0.000075,0.42*length(fwidth(pane)));
-  // A slight bow across the windows keeps the reflected crowns from
-  // all moving at once as the car pitches and rolls.
-  vec3 n = normalize(facing + up * (local.y - 1.07) * 0.36
-      + horizontal * (skin.x - 0.5) * (side ? 0.17 : 0.31));
+  // Both screens already carry the varying normal of the curved
+  // glass. Only the door windows need a small optical bow here.
+  vec3 n = normalize(facing + up * (local.y - 1.07) * 0.18
+      + horizontal * (skin.x - 0.5) * (side ? 0.17 : 0.0));
   float far = length(at);
   float near = 1.0 - smoothstep(2.0,10.0,far);
   bool rear = !side && face_local.z < 0.0;

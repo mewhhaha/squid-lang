@@ -18,6 +18,7 @@ import * as crown from "./roof"
 import * as coach from "./coach"
 import * as mouldings from "./mouldings"
 import { Profile, profile, shoulder, tunnel } from "./coach"
+import * as glazing from "./glazing"
 import * as sideglass from "./sideglass"
 import * as crew from "./crew"
 import * as interior from "./interior"
@@ -46,7 +47,7 @@ func mudguard (out: own Shape) -> (car: Chassis) -> (way: F32) -> (axle: F32) ->
   let width = (outer - inner) * 0.5
   let x = way * ((outer + inner) * 0.5)
   let z = axle - coach.arch car - 0.015
-  let made = stuff (if front then 0x282728 else 0xc2341b) 0.59 0.0 shape.mudguard 0.83
+  let made = stuff (if front or car.id == fleet.trabant then 0x282728 else 0xc2341b) 0.59 0.0 shape.mudguard 0.83
   if simple:
     // The small shadow and reflection caster follows the same bend
     // with three spans. No fasteners or bevels at this distance.
@@ -139,9 +140,9 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
     // Slide the last part of the pillar under the rolled shoulder.
     // Stand it a little farther back on the more upright panes.
     axis := self - x * (0.006 * tip) - z * ((0.004 + 0.003*normal.z*normal.z) * tip) + vertical * (0.011 * tip)
-    out := corner self (axis - x * 0.066 + face * 0.010) normal k 0.0 metal
-    out := corner self (axis - x * 0.051 + face * 0.023) normal k 0.0 metal
-    out := corner self (axis - x * 0.007 + face * 0.026) (normal + n * 0.15) k 0.0 metal
+    out := corner self (axis - x * 0.014 + face * 0.009) normal k 0.0 metal
+    out := corner self (axis - x * 0.009 + face * 0.022) normal k 0.0 metal
+    out := corner self (axis + x * 0.002 + face * 0.024) (normal + n * 0.15) k 0.0 metal
     out := corner self (axis + x * 0.018 + face * 0.017) (normal + n) k 0.0 metal
     out := corner self (axis + x * 0.025 - z * 0.006) (n + normal * 0.17) k 0.0 metal
     out := corner self (v + x * 0.002 + z * 0.010) n k 0.0 metal
@@ -149,7 +150,7 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
     out := corner self v (n - z) k 0.0 seal
     out := corner self (v - x * 0.021 - z * 0.009) (n * (-0.44) - z) k 0.0 seal
   out := shape.bands self first 9 #[7,2] (sign * way < 0.0)
-  return beading out (low - x * 0.063) (high - x * 0.065 - (high - low).normalized * 0.026) 0.023 0.015 8 seal
+  return out
 
 // The windows are a separate mesh. They are lit after the interior so
 // the driver's helmet and cage remain visible behind the reflections.
@@ -206,10 +207,16 @@ func blade (out: own Shape) -> (slot: F32) -> (mid: F32) -> (half: F32): Shape =
   out := beading self (end - axis * 0.009) (end + axis * 0.009) 0.0032 0.0032 8 bolt
 
   // A thin wiping edge, the profiled rubber above and exposed steel.
-  out := block self (vec 0.0 mid 0.0018) 0.0007 half 0.0018 edge
-  out := block self (vec 0.0 mid 0.0054) 0.0036 half 0.0018 edge
-  out := block self (vec 0.0 mid 0.0080) 0.0050 (half - 0.003) 0.0008 strip
-  out := block self (vec 0.0 mid 0.0103) 0.0034 half 0.0015 edge
+  // The shader conforms the flexible strip to the curved screen.
+  // Subdivide its length so a long straight chord cannot cut the pane.
+  for i in 0u32..12u32:
+    let k = (U32.to_f32 i + 0.5) / 6.0 - 1.0
+    let at = mid + half*k
+    let section = half / 12.0
+    out := block self (vec 0.0 at 0.0018) 0.0007 section 0.0018 edge
+    out := block self (vec 0.0 at 0.0054) 0.0036 section 0.0018 edge
+    out := block self (vec 0.0 (mid + (half - 0.003)*k) 0.0080) 0.0050 ((half - 0.003)/12.0) 0.0008 strip
+    out := block self (vec 0.0 at 0.0103) 0.0034 section 0.0015 edge
   for way in #[-1.0,1.0]:
     let joint = vec 0.0 (mid + way * half * 0.49) 0.021
     out := beading self end joint 0.0045 0.0035 7 rail
@@ -231,10 +238,12 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
   let (sill, lintel) = rear_glass car
   let c = (func (way: F32): Vec3 => vec (way * lintel.x) lintel.y lintel.z)
   let d = (func (way: F32): Vec3 => vec (way * sill.x) sill.y sill.z)
+  if glass and out.count == 0:
+    for guide in #[low, high, sill, lintel]:
+      out := glazing.guide self guide
+  out := glazing.build self car.id low high 1.0 glass
+  out := glazing.build self car.id sill lintel (-1.0) glass
   if glass:
-    let pane = stuff 0x12161a 0.06 0.0 shape.glass 0.0
-    out := quad self (a (-1.0)) (a 1.0) (b 1.0) (b (-1.0)) pane
-    out := quad self (d 1.0) (d (-1.0)) (c (-1.0)) (c 1.0) pane
     for way in #[-1.0,1.0]:
       out := sideglass.side self car.id way (a way) (b way) (c way) (d way) true
     return out
@@ -285,11 +294,6 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     out := peugeot.spoiler self lintel
   if car.id == fleet.golf:
     out := golf.spoiler self lintel
-  out := crown.gasket self low high 1.0
-  out := crown.gasket self sill lintel (-1.0)
-  let glass_edge = if car.id == fleet.trueno then 0.958 else 1.0
-  out := beading self (d (0.0 - glass_edge)) (d glass_edge) 0.023 0.023 12 trim
-  out := beading self (a (-1.0)) (a 1.0) 0.023 0.023 10 seal
   // Coordinates relative to the pivots. solid.vert tips the
   // assemblies onto this car's pane at the current sweep angle.
   let surface = rain.dimensions low high
@@ -637,7 +641,7 @@ pub func car (car: Chassis): (Shape, U32, U32, U32, U32) =>
 pub func silhouette (car: Chassis): Shape =>
   let p = profile car.id
   let trabi = car.id == fleet.trabant
-  let ivory = stuff 0xebe6d9 0.30 0.0 shape.plain 0.83
+  let ivory = stuff 0xeeede6 0.30 0.0 shape.plain 0.83
   let w = car.width * 0.5
   let end = car.length * 0.5
   let out = coach.outline car p

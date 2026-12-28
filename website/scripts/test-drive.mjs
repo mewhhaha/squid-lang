@@ -584,8 +584,8 @@ const rearEdges = Array.from({ length: 6 }, () => []);
 function checkHatchWiper(id, glass) {
   const edge = rearEdges[id];
   if (!edge.length) return;
-  const [base, sill, rear] = glass.subarray(32, 35);
-  const [top, roof, front] = glass.subarray(56, 59);
+  const [base, sill, rear] = glass.subarray(16, 19);
+  const [top, roof, front] = glass.subarray(24, 27);
   const length = Math.hypot(sill - roof, rear - front);
   assert(base > top && roof > sill && front > rear);
   for (let step = 0; step <= 600; step++) {
@@ -724,6 +724,7 @@ function roofEdges(points, car) {
   for (let i = 0; i < points.length; i += 8) {
     if (
       ((words[i + 7] >>> 16) & 255) !== 3 ||
+      points[i + 5] >= 1 || // Exclude the pressed surround below the roof.
       Math.abs(points[i]) > 0.47 ||
       points[i + 1] < glassTop(car)
     )
@@ -734,9 +735,9 @@ function roofEdges(points, car) {
 }
 
 function checkHeader(lip, glass) {
-  for (const i of [0, 32]) {
-    const top = glass[i + 25],
-      end = glass[i + 26];
+  for (const i of [0, 16]) {
+    const top = glass[i + 9],
+      end = glass[i + 10];
     const y = glass[i + 1] - top,
       z = glass[i + 2] - end;
     const length = Math.hypot(y, z);
@@ -811,7 +812,8 @@ function frameEdges(points, indices) {
           ]);
       }
     }
-    if (points[a + 1] < 0.75 || Math.abs(points[a]) < 0.55) continue;
+    if (points[a + 1] < 0.69 || (traits[a + 6] !== 0xff0e0c0b && Math.abs(points[a]) < 0.55))
+      continue;
     for (let j = 0; j < 3; j++) {
       const first = 8 * indices[k + j];
       const last = 8 * indices[k + ((j + 1) % 3)];
@@ -824,7 +826,7 @@ function frameEdges(points, indices) {
 // Slice the front and rear pressings along the base of each pane.
 // Keep at least 10 mm of the 23 mm seal proud of the metal.
 function checkGlassSills(points, deck) {
-  for (const i of [0, 32]) {
+  for (const i of [0, 16]) {
     const [side, base, along] = points.subarray(i, i + 3);
     let extent = 0;
     for (const [ax, ay, az, bx, by, bz] of deck) {
@@ -915,7 +917,7 @@ function checkRainContacts(car, points, indices) {
   for (const x of [-0.2, 0, 0.2]) {
     assert(Math.abs(at(x, -0.28) - roof) < 0.02, "rain misses roof " + car);
     assert(Math.abs(at(x, 1.5) - bonnet) < 0.035, "rain misses bonnet " + car);
-    assert.equal(at(x, 0.49), 0, "sheet of glass mistaken for paint " + car);
+    assert.equal(at(x, car === 5 ? 0.644 : 0.49), 0, "sheet of glass mistaken for paint " + car);
   }
   for (const z of [-1.4, -0.6, 0.4, 1.4]) {
     assert.equal(at(-0.96, z) + at(0.96, z), 0, "water beyond shell " + car);
@@ -952,7 +954,7 @@ function checkWetArea(car, points) {
 // The glass samples must preserve both area and the centre of illumination.
 // Compare to exact triangle integrals and to the side elevation seen by rays.
 function checkApertures(car, points, indices, raw) {
-  const { samples, screens, side, rake } = apertures(raw, indices);
+  const { samples, screens, side, rake, sideFirst } = apertures(raw, indices);
   assert([...samples, ...screens, ...rake].every(Number.isFinite));
   const measured = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
   const source = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
@@ -962,7 +964,8 @@ function checkApertures(car, points, indices, raw) {
     const delta = (j) => [0, 1, 2].map((d) => points[8 * j + d] - points[8 * a + d]);
     const n = cross3(delta(b), delta(c));
     const area = Math.hypot(...n) * 0.5;
-    const k = a < 4 ? 0 : a < 8 ? 1 : points[a * 8] < 0 ? 2 : 3;
+    const k = Math.abs(n[0]) > 1.4 * area ? (points[a * 8] < 0 ? 2 : 3) : n[2] > 0 ? 0 : 1;
+    assert.equal(i >= sideFirst, k >= 2);
     if (k === 3) sideArea += 0.5 * Math.abs(n[0]);
     for (let d = 0; d < 3; d++)
       source[k][d] += (area * (points[8 * a + d] + points[8 * b + d] + points[8 * c + d])) / 3;
@@ -997,7 +1000,7 @@ function checkSideGlass(car, points, indices) {
   checkHatchWiper(car, points);
   const { edges: rimEdges, deck, seals, lip } = windowFrames.get(car);
   checkHeader(lip, points);
-  const halfWidth = Math.abs(points[16]);
+  const halfWidth = Math.abs(points[8]);
   for (const extent of seals) {
     assert(extent <= halfWidth + 0.001, "upper seal showing through the door skin");
     assert(extent > halfWidth - 0.01, "upper seal too far inside the window opening");
@@ -1010,14 +1013,41 @@ function checkSideGlass(car, points, indices) {
     new Uint32Array(points.buffer, points.byteOffset, points.length),
   );
   const lights = [new Set(), new Set()];
+  const rim = [new Set(), new Set()];
+  const span = [0, 0];
   const normals = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (let k = 0; k < indices.length; k += 3) {
     const a = 8 * indices[k],
       b = 8 * indices[k + 1],
       c = 8 * indices[k + 2];
     const side = Math.abs((normals[a + 3] << 22) >> 22) >= 0.7 * 511;
-    assert.equal(side, k >= 12, "door panes follow the front and rear quads");
-    if (!side) continue;
+    const sheet = normals[a + 7] >>> 24;
+    assert.equal(side, sheet === 0);
+    if (!side) {
+      // Only a perimeter edge may lack a neighbour. Every such edge
+      // must have an exact opposite on the rubber carried by the shell.
+      const id = Number(sheet === 128);
+      assert.equal(sheet, id ? 128 : 255);
+      for (const [j, l] of [
+        [a, b],
+        [b, c],
+        [c, a],
+      ]) {
+        const first = pointTag(points, j),
+          last = pointTag(points, l);
+        if (!rim[id].delete(last + "/" + first)) rim[id].add(first + "/" + last);
+      }
+      const d = id * 16;
+      const h = points[d + 9] - points[d + 1];
+      const z = points[d + 10] - points[d + 2];
+      const normal =
+        (((points[a + 2] - points[d + 2]) * h - (points[a + 1] - points[d + 1]) * z) *
+          (id ? -1 : 1)) /
+        Math.hypot(h, z);
+      span[id] = Math.max(span[id], -normal);
+      assert(Math.abs(normal + 0.088 * points[a] ** 2) < 1e-6);
+      continue;
+    }
     const sign = Math.sign(points[a]);
     lights[sign > 0 ? 1 : 0].add(a);
     const cross =
@@ -1027,6 +1057,15 @@ function checkSideGlass(car, points, indices) {
     assert(rimEdges.has(pointTag(points, c) + "/" + pointTag(points, b)), "unsealed side window");
   }
   for (const side of lights) assert.equal(side.size, car === 2 ? 3 : 2);
+  for (let id = 0; id < 2; id++) {
+    assert(span[id] > 0.029 && span[id] < 0.05, "glass wraps around both ends");
+    assert(rim[id].size >= 64);
+    for (const pair of rim[id])
+      assert(
+        rimEdges.has(pair.split("/").toReversed().join("/")),
+        "open screen " + car + " " + pair,
+      );
+  }
   windowFrames.delete(car);
 }
 
@@ -3059,7 +3098,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [base, forward, rise, run] = condition.subarray(72 + 4 * car, 76 + 4 * car);
     assert(now >= -1.511 && now <= 0.259 && Math.abs(now - previous) < 5.3 * head[3] + 0.0001);
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
-    assert(Math.abs(base - [0.773, 0.826, 0.849, 0.805, 0.787, 0.863][id]) < 0.0001);
+    assert(Math.abs(base - [0.773, 0.826, 0.849, 0.805, 0.787, 0.905][id]) < 0.0001);
     assert(forward > 0.65 && forward < 1.02);
     // Check once against the actual glass plane in each body.
     const pad = dashboards.get(id);
@@ -3085,8 +3124,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const armAt = REAR_WIPERS + 4 * car;
     const sweeps = condition.subarray(armAt, armAt + 4);
     const [sill, back, up, slope] = condition.subarray(96 + 4 * car, 100 + 4 * car);
-    assert(Math.abs(sill - [0.889, 0.859, 0.865, 0.813, 0.864, 0.885][id]) < 0.0001);
-    assert(Math.abs(back + [1.966, 1.53, 1.89, 1.39, 1.637, 1.3][id]) < 0.0001);
+    assert(Math.abs(sill - [0.889, 0.859, 0.865, 0.813, 0.864, 0.906][id]) < 0.0001);
+    assert(Math.abs(back + [1.966, 1.53, 1.89, 1.39, 1.637, 1.235][id]) < 0.0001);
     assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
     if ([0, 2, 4].includes(id)) {
       // The tip must fit below the roof even in mid sweep.
@@ -3205,7 +3244,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       Math.abs(reach - 0.5 * lengths[id] - [0.03, 0.018, 0.021, 0.045, 0.007, 0.064][id]) < 1e-4,
     );
     assert(flux >= 0 && flux <= 1);
-    const lampHeights = [0.665, 0.604, 0.621, 0.557, 0.612, braking > 0.14 ? 0.632 : 0.706];
+    const lampHeights = [0.665, 0.604, 0.621, 0.557, 0.612, braking > 0.14 ? 0.653 : 0.727];
     assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
     const key = 2 * id + Number(braking > 0.14);
     if (!checkedLamps.has(key)) {
@@ -3657,17 +3696,17 @@ late(1024);
 late(4096 << 5);
 late(64);
 for (let i = 0; i < 40; i++) late();
-assert(Math.abs(late().tailHeight - 0.706) < 0.0001);
+assert(Math.abs(late().tailHeight - 0.727) < 0.0001);
 // The mechanical handbrake does not trip the pedal switch.
-assert(Math.abs(frame(16).tailHeight - 0.706) < 0.0001);
+assert(Math.abs(frame(16).tailHeight - 0.727) < 0.0001);
 // Cold tungsten takes several displayed frames to outshine the
 // running lamp. The lower bulb stays bright briefly after release.
-assert(Math.abs(frame(8).tailHeight - 0.706) < 0.0001);
+assert(Math.abs(frame(8).tailHeight - 0.727) < 0.0001);
 for (let i = 0; i < 5; i++) frame(8);
-assert(Math.abs(frame(8).tailHeight - 0.632) < 0.0001);
-assert(Math.abs(frame(4).tailHeight - 0.632) < 0.0001);
+assert(Math.abs(frame(8).tailHeight - 0.653) < 0.0001);
+assert(Math.abs(frame(4).tailHeight - 0.653) < 0.0001);
 for (let i = 0; i < 4; i++) frame(4);
-assert(Math.abs(frame(4).tailHeight - 0.706) < 0.0001);
+assert(Math.abs(frame(4).tailHeight - 0.727) < 0.0001);
 // Work through the column gate, then coast in fourth. The freewheel
 // lets the crank and the flow indicator drop back to idle together.
 let allLit = false;

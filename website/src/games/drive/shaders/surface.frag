@@ -336,7 +336,7 @@ void competition_panel(inout Skin s, vec3 q, float flank) {
   float centre = panda ? 0.674 : trabi ? 0.558 : golf ? 0.650 : french ? 0.632 : 0.642;
   float slope = panda ? -0.011 : trabi ? 0.0 : golf ? 0.014 : french ? -0.012 : -0.006;
   float high = panda ? 0.194 : trabi ? 0.238 : 0.228;
-  float along = (trabi ? 0.054 : 0.107) - q.z;
+  float along = (trabi ? 0.258 : 0.107) - q.z;
   vec2 t = vec2(along*sign(q.x),centre+slope*q.z-q.y)/high;
   if (abs(t.x)>1.36 || abs(t.y)>0.68 || flank<0.7) return;
   vec2 p = t*144.0;
@@ -472,7 +472,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (flank > 0.30) {
       if (skin.x > 0.0 && skin.y < 0.0) {
         // The shut line runs into the same B pillar as the door handle.
-        float front = skin.x - 0.075 * (1.0-smoothstep(0.23,0.78,q.y));
+        float front = skin.x - (trabi ? 0.012 : 0.075) * (1.0-smoothstep(0.23,0.78,q.y));
         float rear = skin.y + 0.013 * (1.0-smoothstep(0.23,0.66,q.y));
         vec2 corner = vec2(max(rear-q.z,q.z-front),0.224-q.y) + 0.036;
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
@@ -501,7 +501,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float trim = box(vec2(q.z,height),vec2(-0.02,0.560),vec2(1.748,0.104),0.032);
         float mark = max(1.0-smoothstep(-0.002,0.002,trim),line(trim,0.017,0.005));
         // The narrow border turns above the wheel and clears the rolled edge.
-        float arch = length(vec2(abs(q.z)-1.2,max(0.0,q.y-0.285)));
+        float arch = length(vec2(abs(q.z-0.189)-1.2,max(0.0,q.y-0.285)));
         strip = mark * smoothstep(0.375,0.380,arch) * smoothstep(0.34,0.63,flank);
       }
       if (!panda && !trabi && !escort) {

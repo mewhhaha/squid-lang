@@ -507,9 +507,9 @@ the Japanese gross output of the 4A-GEU.
   shows the three rear bulbs. Braking lights the lowest bulb and moves
   the red glare and reflection down with it. [trabant.sq](trabant.sq)
   models the raised wings, domed bonnet badge, bright seams, boot catch
-  and sloping rear units. The paint and trim draw on both the
+  and sloping rear units. The ivory saloon uses the supplied front three-quarter photograph, the
   [601 S](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_I.jpg)
-  and [the saloon with a contrasting roof](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg).
+  and [the rear three-quarter view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg).
   The East German registration is fictional.
 
 [fleet.sq](fleet.sq) uses the **standard manual** column of the following
@@ -718,8 +718,24 @@ handbook. The earlier factory repair manual, figure T 1 on page 8, shows
 615 and 920 mm on the longer car. The front projection here is estimated
 from the [later saloon in profile](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg).
 
+[glazing.sq](glazing.sq) builds a curved windscreen and rear window
+for each body. A tapered grid rounds into four corners with a radius
+taken from the model's profile. The glass and the lip of the seal
+share the same perimeter, including the arch at the header and the
+lower curve at the scuttle. The host checks both directions of every
+boundary edge. A parabola gives 31.7 mm of wrap at 600 mm from the
+centre. This curvature and the individual glass cuts are estimates.
+
+The first four positions in the window buffer are unindexed reference
+points at the sill and top of each sheet. The cabin samples the actual
+triangles for its lighting. The wiper shader bends the subdivided rubber
+along the same parabola in its current and previous poses. Gravel and
+spray strike the triangles, then the wet film integrates in millimetres
+along the centre tangent. The driver's dashboard reflection uses that
+tangent as a planar approximation.
+
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
-panel. The top of the glass is 72 mm below the crown on the two-tone 601,
+panel. The top of the glass is 72 mm below the crown on the 601 S,
 42 mm below on the other cars. A shallow crown rolls into a tighter
 bend above the windscreen and rear window. Each bend takes its final
 slope from the pane beneath it. The edge folds over the rubber and
@@ -903,7 +919,7 @@ Every car has a different wheel face. The models interpret the optional
 14-inch alloy in the [GT Apex equipment list](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=30),
 the BMW's recessed alloy, pressed steel on the Golf and Escort, the
 [205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
-and the 601's raised hubcap. The Escort and Trabant use 13-inch rims.
+and the 601's exposed [steel rim and bearing cap](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg). The Escort and Trabant use 13-inch rims.
 Each vent opens through the metal. Below a projected radius of 14 pixels
 in a 720-line view, a second rotating mesh keeps those holes but leaves
 out the valve, nuts and separate brakes. In the lower-cost renderer

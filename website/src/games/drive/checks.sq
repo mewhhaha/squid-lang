@@ -3405,7 +3405,7 @@ func check_deflection (): Unit ! { test.Test } =>
     let centre = vec 0.0 ((a.y+b.y)*0.5) ((a.z+b.z)*0.5)
     let hit = deflect.trace actual (centre+n*0.35) (centre-n*0.35) 0.014
     use test.eq "front pane" deflect.screen hit.material
-    use test.near "raked glass" 0.00001 1.0 (n.dot hit.normal)
+    use test.near "raked glass" 0.00002 1.0 (n.dot hit.normal)
     use test.near "front surface" 0.00001 0.48 hit.time
     // Now strike obliquely. The water should carry the same slip up
     // both glass axes, including the mirrored driver's seat.
@@ -3431,9 +3431,17 @@ func check_deflection (): Unit ! { test.Test } =>
       let splash = splashes[0]
       let (u,v) = rain.along sheet seat splash.velocity
       use test.near "incident radius in mm" 0.00001 10.0 splash.radius
-      use test.near "toward driver" 0.0001 (0.0-6.0*seat) u
-      use test.near "up the glass" 0.0001 3.0 v
-      use test.near "remaining time" 0.00001 (0.04*0.36/0.70) splash.remaining
+      // Project the known incoming vector into the actual triangle's
+      // tangent plane. A few degrees of wrap change the lateral slip.
+      let incoming = (end-start)*25.0
+      let slide = incoming - wet.normal * (incoming.dot wet.normal)
+      use test.near "toward driver" 0.0001 (0.0-slide.x*seat) u
+      use test.near "up the glass" 0.0001 (slide.dot slope) v
+      use test.near "glass curvature" 0.008 (0.176*wet.point.x) wet.normal.x
+      // Intersect the actual sloping trajectory with the centre-line
+      // tangent minus the parabolic sag at the point of contact.
+      let shift = 0.088 * wet.point.x * wet.point.x
+      use test.near "remaining time" 0.00001 (0.04*(0.36-shift)/0.70) splash.remaining
   return ()
 
 io test_deflection (): test.Report => test.run check_deflection

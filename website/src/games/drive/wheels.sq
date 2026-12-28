@@ -102,6 +102,8 @@ const pearl = stuff 0xe2dfd1 0.27 0.21 shape.plain 0.96
 const carbon = stuff 0x1c1c1b 0.50 0.12 shape.plain 0.88
 const axle: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
 
+const pressing = stuff 0xbcbfc0 0.33 0.66 shape.plain 0.94
+
 // One vent in each sector of the wheel dish. The profile runs from
 // inner at the boss to outer on the barrel. Flare widens the mouth
 // towards the tyre and square flattens the four sides of the opening.
@@ -136,11 +138,11 @@ func profile (id: U32): Face => case id of
     centre: 0.113, high: 0.0188, wide: 0.0188, flare: 0.0, square: 0.0,
     crown: 0.003, paint: satin, wall: gun,
   }
-  // 601. Four deep vents around a raised, spun hubcap.
+  // 601. Four pierced openings in a 4 J x 13 pressed steel rim.
   5 => $Face {
     count: 4, inner: 0.106, outer: 0.138, boss: 0.047, lip: 0.036,
     centre: 0.122, high: 0.007, wide: 0.041, flare: 0.0, square: 0.31,
-    crown: 0.005, paint: pearl, wall: recess,
+    crown: 0.005, paint: pressing, wall: recess,
   }
   // Early GT Apex, optional polished 5.5 JJ × 14 alloy.
   _ => $Face {
@@ -207,6 +209,55 @@ func centre_web (out: own Shape) -> (p: Face) -> (simple: Bool): Shape =>
           let a = start + i * 6 + j * 2
           out := shape.triangle self a (a + 6) (a + 1)
           out := shape.triangle self (a + 1) (a + 6) (a + 7)
+  return out
+
+// The exposed 601 centre dish rises around four stud seats on a
+// 160 mm circle. Shallow ribs stiffen the steel between those seats.
+// Carry the black bearing cap into the distant wheel as well.
+func steel_hub (out: own Shape) -> (p: Face) -> (simple: Bool): Shape =>
+  let cap = stuff 0x181b1e 0.29 0.35 shape.plain 0.86
+  if simple:
+    out := turned self #[p.boss,p.inner,0.050,0.100,0.046,0.061,0.054,0.050] 24 pressing
+    return turned out #[0.048,0.055,0.081,0.049,0.092,0.037,0.095,0.0] 20 cap
+  let start = out.count
+  let layers = #[
+    (0.106,p.boss,0.0), (0.104,0.049,0.0), (0.099,0.051,0.001),
+    (0.095,0.049,0.004), (0.090,0.045,0.009), (0.080,0.043,0.012),
+    (0.069,0.043,0.009), (0.062,0.046,0.003), (0.058,0.050,0.0),
+    (0.053,0.050,0.0), (0.050,0.046,0.0),
+  ]
+  for i in 0u32..97u32:
+    let angle = U32.to_f32 i * full / 96.0
+    let (sn,cs) = sin_cos angle
+    let radial = vec 0.0 cs sn
+    let along = vec 0.0 (0.0-sn) cs
+    let (rise,fall) = sin_cos (4.0*angle)
+    let ridge = rise*rise*rise*rise
+    for j in 0..layers.length:
+      let (r,x,d) = layers[j]
+      let (r0,x0,d0) = layers[max 1 j-1]
+      let (r1,x1,d1) = layers[min (j+1) (layers.length-1)]
+      let depth = x+d*ridge
+      let tilt = (x1-x0+(d1-d0)*ridge)/(r0-r1)
+      let slope = 16.0*rise*rise*rise*fall*d/r
+      out := corner self (axle*depth + radial*r) (axle+radial*tilt-along*slope) depth angle pressing
+  out := weave self start 97 layers.length false
+  for i in 0u32..4u32:
+    let (s,c) = sin_cos (U32.to_f32 i * 1.57079633)
+    let hub = vec 0.043 (c*0.080) (s*0.080)
+    let lug = hub + axle*0.015
+    out := rod self (hub-axle*0.002) (hub+axle*0.003) 0.019 0.015 20 satin
+    out := rod self (hub+axle*0.003) (hub+axle*0.0036) 0.015 0.009 20 gun
+    out := rod self (hub+axle*0.003) lug 0.012 0.011 6 clip
+    out := rod self lug (lug+axle*0.002) 0.011 0.0085 6 cut
+    out := rod self (lug+axle*0.002) (lug+axle*0.0025) 0.0085 0.0 12 dark
+    out := rod self (lug+axle*0.002) (lug+axle*0.004) 0.006 0.0055 12 gun
+    out := rod self (lug+axle*0.004) (lug+axle*0.0045) 0.0055 0.0 12 iron
+  out := turned self #[0.045,0.055,0.052,0.055,0.056,0.053,0.056,0.050] 48 gun
+  out := turned self #[
+    0.054,0.052,0.060,0.052,0.079,0.048,0.089,0.043,0.093,0.037,
+    0.095,0.028,0.096,0.010,0.095,0.008,0.093,0.006,0.093,0.0,
+  ] 40 cap
   return out
 
 // A deep socket, the washer and the six flats of the nut. A short
@@ -294,7 +345,7 @@ pub func wheel (car: Chassis): Shape =>
   let land = w - 0.016
   let back = 0.024 - w
   let barrel = edge - 0.012
-  let finish = if car.id == fleet.trabant then pearl else if car.id == fleet.golf then satin else cut
+  let finish = if car.id == fleet.trabant then pressing else if car.id == fleet.golf then satin else cut
   out := turned self #[back,edge,back,barrel,0.006 - w,barrel,0.006 - w,edge + 0.014] 40 gun
   out := turned self #[p.lip + 0.001,barrel,back,barrel,back,0.0] 40 dark
   out := turned self #[
@@ -310,12 +361,7 @@ pub func wheel (car: Chassis): Shape =>
   out := rod self end (end + axle * 0.005) 0.0043 0.0043 8 dark
   out := rod self (end + axle * 0.005) (end + axle * 0.0053) 0.0043 0.0 8 dark
   if car.id == fleet.trabant:
-    out := turned self #[p.boss,p.inner,0.054,0.102,0.056,0.089,0.058,0.0] 32 pearl
-    out := turned self #[0.054,0.097,0.066,0.097,0.067,0.093] 32 dark
-    out := turned self #[
-      0.064,0.095,0.077,0.092,0.080,0.089,0.080,0.084,0.084,0.081,
-      0.095,0.074,0.101,0.046,0.102,0.038,0.099,0.033,0.103,0.0,
-    ] 36 cut
+    out := steel_hub self p false
     return tread.build out w r edge tyre
   out := fasteners self p car
   if car.id == fleet.escort:
@@ -333,12 +379,12 @@ pub func rolling (car: Chassis): Shape =>
     0.0 - w,0.0, 0.0 - w,r - 0.033, shoulder - w,r, w - shoulder,r,
     w,r - 0.033, w - 0.009,edge,
   ] 24 tyre
-  let finish = if car.id == fleet.trabant then pearl else satin
+  let finish = if car.id == fleet.trabant then pressing else satin
   out := turned self #[w - 0.016,edge + 0.012, w - 0.005,edge + 0.006, p.lip,p.outer - 0.006] 24 finish
   out := turned self #[0.008,edge,0.008,0.0] 20 recess
   out := centre_web self p true
   if car.id == fleet.trabant:
-    return turned out #[p.boss,0.108,0.08,0.092,0.10,0.061,0.10,0.0] 16 cut
+    return steel_hub out p true
   let cap = if car.id == fleet.golf or car.id == fleet.escort then carbon else satin
   out := turned self #[p.boss,p.inner + 0.004,p.boss + 0.003,0.026] 20 cap
   out := turned self #[p.boss + 0.003,0.026,p.boss + 0.003,0.0] 20 carbon

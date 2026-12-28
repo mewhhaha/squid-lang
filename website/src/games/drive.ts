@@ -1974,9 +1974,9 @@ class Painter {
           offset,
         );
       } else if (bit === DOORS) {
-        // body.cabin starts with the front and rear quads. Draw the
-        // door glass here without a second layer over the windscreen.
-        const side = 12;
+        // The cockpit pass already includes a wet windscreen.
+        // Skip the formed front and rear sheets, drawing just the sides.
+        const side = this.#windows.get(draw.mesh - 284)!.sideFirst;
         const bytes = mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4;
         gl.drawElements(gl.TRIANGLES, mesh.count - side, mesh.indexType, side * bytes);
       } else if (kind === 5 && mesh.bonnet > 0) {
