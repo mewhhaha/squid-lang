@@ -1,0 +1,41 @@
+func at_ (words: &[U32]) -> (at: U32): U32 => if at < words.length then words[at] else 0
+
+func add_at (words: own #[U32]) -> (at: U32) -> (by: U32): #[U32] =>
+  if at < words.length: words[at] := self + by
+  return words
+
+@[noinline]
+func one (words: own #[U32]) -> (x: U32): #[U32] =>
+  while x != 0:
+    words := add_at self x 3
+    x := self - 1
+  return words
+
+@[noinline]
+func text (words: own #[U32]) -> (place: U32): #[U32] =>
+  if at_ words[..] place == 7: return words
+  for i in place .. place + 2:
+    words := add_at self i 5
+  return words
+
+@[noinline]
+func two (words: own #[U32]) -> (x: U32): #[U32] =>
+  while x != 0:
+    words := text self x
+    x := self - 1
+  return words
+
+@[noinline]
+func three (words: own #[U32]) -> (old: &[U32]) -> (x: U32): #[U32] =>
+  while x != 0:
+    if at_ old x != 4: words := text self x
+    x := self - 1
+  return words
+
+io handed (x: U32): U32 =>
+  let words = #[i | i <- 0u32 .. x]
+  words := one self 3
+  words := two self 3
+  let other = #[1, 2, 3, x]
+  words := three self other[..] 3
+  return at_ words[..] 2

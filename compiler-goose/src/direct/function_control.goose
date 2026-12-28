@@ -9842,20 +9842,18 @@ fn tryHoistViewBase(g: Generator&, f: Fn&, vslot: u32, vgen: u32, vstart: u32, v
     let slot_ok = open(g, f, OP_if_);
     let block_ptr = local32(g, f);
     lget(g, vslot);
-    i32Const(g, 8);
+    i32Const(g, rt::owner_directory_shift);
     op(g, OP_i32_shr_u);
-    i32Const(g, 2);
-    op(g, OP_i32_shl);
+    i32Const(g, rt::owner_directory_mask);
+    op(g, OP_i32_and);
     loadI32(g, rt.layout.owner_table);
     ltee(g, block_ptr);
     let block_ok = open(g, f, OP_if_);
     let entry = local32(g, f);
     lget(g, block_ptr);
     lget(g, vslot);
-    i32Const(g, 255);
+    i32Const(g, rt::owner_block_mask);
     op(g, OP_i32_and);
-    i32Const(g, 4);
-    op(g, OP_i32_shl);
     op(g, OP_i32_add);
     ltee(g, entry);
     loadI32(g, rt::entry_generation);
@@ -14199,7 +14197,8 @@ recursive fn allocationFree(
             let op_kind, ok = ops::opFromCode(n.c);
             if ok != err::Error.none { return false; }
             match op_kind {
-                length, index, index_value => {
+                // A view is only another handle.
+                length, index, index_value, view, full_view, suffix_view => {
                     for child in m.children(id) {
                         if !check(child) { return false; }
                     }
@@ -27812,7 +27811,7 @@ fn compactCarries(g: Generator&, f: Fn&, at: i64, iter_esc: u32) {
     lget(g, plan.owner);
     op(g, OP_i32_sub);
     ltee(g, opened);
-    i32Const(g, 2);
+    i32Const(g, 2 * rt::entry_bytes);
     op(g, OP_i32_lt_u);
     br(g, f, OP_br_if, done);
     lget(g, plan.low);

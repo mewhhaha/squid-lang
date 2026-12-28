@@ -36,7 +36,7 @@ let no_place: i64 = 4;
 
 let no_global: u32 = 0xffffffff;
 // Numbers of arrays are below this.
-let array_limit: u32 = 786432;
+let array_limit: u32 = 786432 * rt::entry_bytes;
 
 struct Step {
     opcode: u8 = 0,
@@ -223,25 +223,43 @@ fn hasOpcodes(p: const Pass&, opcodes: const u8[:]) -> bool {
     for opcode, i in opcodes { if p.steps[first + i].opcode != opcode { return false; } }
     return true;
 }
+// Whether a load or a store names another memory than the first one. Its number then comes before the offset.
+fn isOtherMemory(p: const Pass&, step: Step) -> bool { return (p.code[step.at + 1] & 64) != 0; }
+// The offset of a load or a store in the first memory follows its alignment.
+fn offsetOf(p: const Pass&, step: Step) -> u32 {
+    var at = step.at + 2;
+    let offset, _ = wasm::codeU32(p.code[..], at);
+    return offset;
+}
 // The checks that an array still exists and that an index is inside of it never fail in a checked program, so that they go
 // away together with the access. All other failures stay.
 fn isCheck(p: const Pass&) -> bool {
     return hasOpcodes(p, [wasm::OP_local_get, wasm::OP_local_get, wasm::OP_i32_ge_u, wasm::OP_if_]) || isOwnerCheck(p);
 }
+// Whether the constant this many steps before the end is `value`.
+fn endsWithConstant(p: const Pass&, before: i64, value: u32) -> bool { return constantOf(p, p.steps.len - before) == value; }
 // The table entry of an owner is found by its slot, and its last word has to be the generation.
 fn isOwnerCheck(p: const Pass&) -> bool {
-    // Where the start of the owner blocks is part of the load, its offset takes three bytes.
-    if hasOpcodes(p, [wasm::OP_i32_shl, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) {
-        let end = p.steps[p.steps.len - 4].end;
-        let offset = rt::flat_owner_base + rt::entry_generation;
-        return p.code[end - 3] as u32 == ((offset & 127) | 128) && p.code[end - 2] as u32 == ((offset >> 7 & 127) | 128) && p.code[end - 1] as u32 == offset >> 14;
+    if !hasOpcodes(p, [wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) { return false; }
+    let load = p.steps[p.steps.len - 4];
+    if isOtherMemory(p, load) { return false; }
+    let offset = offsetOf(p, load);
+    // Where the start of the owner blocks is part of the load, the slot is all there is before it.
+    if offset == rt::flat_owner_base + rt::entry_generation { return true; }
+    if offset != rt::entry_generation { return false; }
+    if hasOpcodes(p, [wasm::OP_i32_const, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) {
+        return endsWithConstant(p, 7, rt::flat_owner_base);
     }
-    if !hasOpcodes(p, [wasm::OP_i32_shl, wasm::OP_i32_const, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) &&
-        !hasOpcodes(p, [wasm::OP_i32_and, wasm::OP_i32_const, wasm::OP_i32_shl, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) {
-        return false;
-    }
-    let generation = p.steps[p.steps.len - 4];
-    return p.code[generation.end - 1] == rt::entry_generation;
+    return hasOpcodes(p, [wasm::OP_i32_const, wasm::OP_i32_and, wasm::OP_i32_add, wasm::OP_local_tee, wasm::OP_i32_load, wasm::OP_local_get, wasm::OP_i32_ne, wasm::OP_if_]) &&
+        endsWithConstant(p, 8, rt::owner_block_mask);
+}
+
+// Whether this step reads the generation of a slot that nothing after it reads. With the flat table all later reads of the
+// array take the slot. Otherwise a `local.tee` keeps the address of the table entry for them.
+fn isUnreadSlot(p: const Pass&, at: i64) -> bool {
+    let load = p.steps[at];
+    if load.opcode != wasm::OP_i32_load || at == 0 || p.steps[at - 1].opcode != wasm::OP_local_get || isOtherMemory(p, load) { return false; }
+    return offsetOf(p, load) == rt::flat_owner_base + rt::entry_generation && !isLive(p, p.steps[at - 1].operand);
 }
 
 // Notes the values on top of the stack that leave the function at this step.
@@ -611,7 +629,7 @@ fn mark(module: const wasm::Module&, p: Pass&, results: i64, needed: u64) -> boo
                     var can_go = true;
                     if p.steps[step.begin].opcode == wasm::OP_if_ && at == step.begin + 2 && p.steps[at - 1].opcode == wasm::OP_unreachable_ {
                         can_go = false;
-                        for i in step.first..step.begin { if p.steps[i].opcode == wasm::OP_local_tee { can_go = true; } }
+                        for i in step.first..step.begin { if p.steps[i].opcode == wasm::OP_local_tee || isUnreadSlot(p, i) { can_go = true; } }
                     }
                     if can_go && isUnseen(p, step.first, at) {
                         remove(p, step.first, at);
@@ -742,6 +760,7 @@ recursive fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64, 
     }
     let made = wasm::addFunction(module, wasm::signature(module, params[..], kept[..]));
     module.functions[module.functions.len - 1].separate = module.functions[index].separate;
+    module.functions[module.functions.len - 1].arrays = module.functions[index].arrays;
     if called < module.names.len && module.names[called].present {
         var name: u8[>..<] = [];
         name.append("part.");
@@ -1147,6 +1166,14 @@ fn askedOf(module: const wasm::Module&, p: Pass&, at: i64, needed: u64) -> Asked
     return if first.call == at && first.part == 0 { p.asked } else { asked };
 }
 
+// The results of a call through the table or of a construct with more than one.
+fn resultsOf(module: const wasm::Module&, p: const Pass&, step: Step) -> wasm::Range {
+    if step.opcode == wasm::OP_call_indirect { return module.signatures[step.operand].results; }
+    var at = p.steps[step.begin].at + 1;
+    let signature, _ = wasm::codeU32(p.code[..], at);
+    return module.signatures[signature].results;
+}
+
 // Finds what the narrowed calls call. Results that nobody needs can be under others that leave the function. New locals take
 // them all then.
 fn chooseCallees(module: wasm::Module&, p: Pass&) {
@@ -1170,6 +1197,14 @@ fn chooseCallees(module: wasm::Module&, p: Pass&) {
             }
         }
         p.callees[i] = callee;
+    }
+    // A construct and a call through the table give all results, so that those which nobody needs go away after it.
+    for i in 0..p.steps.len {
+        let step = p.steps[i];
+        if p.removed[i] || !p.passed_on[i] || step.opcode == wasm::OP_call || step.pushes > 64 || p.needed[i] == allOf(step.pushes) { continue; }
+        if p.has_shorts && !p.reached[i] { continue; }
+        p.callees[i] = Callee { given: allOf(step.pushes), first: p.kinds.len, .. };
+        p.kinds.append(wasm::types(module, resultsOf(module, p, step)));
     }
     if p.has_shorts {
         p.number = p.kinds.len;
@@ -1448,6 +1483,10 @@ fn narrow(module: wasm::Module&, p: Pass&, index: i64, needed: u64) -> bool {
             wasm::localOp(p.out, step.opcode, p.places[step.operand]);
         } else {
             p.out.append(p.code[step.at..step.end]);
+        }
+        if step.opcode != wasm::OP_call && p.callees[i].first != no_step {
+            writeSelected(p, p.callees[i], p.needed[i]);
+            changed = true;
         }
         if p.drop_after[i] { wasm::byte(p.out, wasm::OP_drop); changed = true; }
     }

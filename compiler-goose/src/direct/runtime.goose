@@ -12,6 +12,8 @@ import std;
 import direct.writer;
 
 let entry_bytes: u32 = 16;
+// The slot in a handle is the place of the entry in the table in bytes, so that a check only adds the start of the table.
+let first_slot: u32 = entry_bytes;
 let entry_base: u32 = 0;
 let entry_length: u32 = 4;
 let entry_capacity: u32 = 8;
@@ -43,9 +45,12 @@ let arena_oom_offset: u32 = 640;
 let transport_free_lists_offset: u32 = 644;
 let trap_site_offset: u32 = 772;
 let owner_block_bytes: u32 = 4096;
+let owner_block_shift: u32 = 12;
 // Each directory entry points to a block of 256 owners.
 let owner_directory_entries: u32 = 4096;
+let owner_directory_shift: u32 = owner_block_shift - 2;
 let owner_directory_mask: u32 = (owner_directory_entries - 1) * 4;
+let owner_block_mask: u32 = owner_block_bytes - entry_bytes;
 let arena_start: u32 = 1024 + owner_directory_entries * 4;
 let initial_page_bytes: u32 = 65536;
 // A program with a heap budget from this size on has all owner blocks one after the other before the arena, so that a check
@@ -82,6 +87,7 @@ struct Layout {
     owner_table: u32 = 1024,
     // The first owner block when all follow each other, or 0.
     flat_owners: u32 = 0,
+    // The ends of all slots and of the temporary ones, in bytes as every slot.
     owner_capacity: u32 = 0,
     persistent_split: u32 = 0,
     persistent_base: u32 = 0,
@@ -115,8 +121,8 @@ fn initWithFork(budgets: Budgets, has_fork: bool) -> Layout {
     if total < initial_page_bytes { total = initial_page_bytes; }
     return Layout {
         flat_owners: flatOwners(),
-        owner_capacity: budgets.owners,
-        persistent_split: split,
+        owner_capacity: owner_bytes,
+        persistent_split: split * entry_bytes,
         persistent_base: persistent_base,
         persistent_end: stack_base,
         stack_base: stack_base,
@@ -326,24 +332,22 @@ fn helper(module: wasm::Module&, params: i64, results: i64) -> u32 {
     return wasm::addFunction(module, sig(module, params, results));
 }
 
-// Emits `owner_dir[slot >> 8]` address onto the stack.
+// Emits the address of the slot's directory entry onto the stack.
 fn emitOwnerDirAddr(h: H&, slot_local: u32, owner_dir: u32) {
     get(h, slot_local);
-    k(h, 8);
+    k(h, owner_directory_shift);
     op(h, wasm::OP_i32_shr_u);
-    k(h, 2);
-    op(h, wasm::OP_i32_shl);
+    k(h, owner_directory_mask);
+    op(h, wasm::OP_i32_and);
     k(h, owner_dir);
     op(h, wasm::OP_i32_add);
 }
-// Emits `block + ((slot & 255) << 4)` onto the stack.
+// Emits the address of the slot's entry in its block onto the stack.
 fn emitOwnerEntryFromBlock(h: H&, block_local: u32, slot_local: u32) {
     get(h, block_local);
     get(h, slot_local);
-    k(h, 255);
+    k(h, owner_block_mask);
     op(h, wasm::OP_i32_and);
-    k(h, 4);
-    op(h, wasm::OP_i32_shl);
     op(h, wasm::OP_i32_add);
 }
 // Leaves the table entry of a slot whose block exists.
@@ -359,8 +363,6 @@ fn emitOwner(h: H&, layout: const Layout&, slot_local: u32, block_local: u32) {
 }
 fn emitFlatOwner(h: H&, layout: const Layout&, slot_local: u32) {
     get(h, slot_local);
-    k(h, 4);
-    op(h, wasm::OP_i32_shl);
     k(h, layout.flat_owners);
     op(h, wasm::OP_i32_add);
 }
@@ -374,16 +376,14 @@ fn emitCheck(h: H&, r: const Runtime&) {
         emitFlatOwner(h, r.layout, 0);
     } else {
         get(h, 0);
-        k(h, 6);
+        k(h, owner_directory_shift);
         op(h, wasm::OP_i32_shr_u);
         k(h, owner_directory_mask);
         op(h, wasm::OP_i32_and);
         load(h, r.layout.owner_table);
         get(h, 0);
-        k(h, 255);
+        k(h, owner_block_mask);
         op(h, wasm::OP_i32_and);
-        k(h, 4);
-        op(h, wasm::OP_i32_shl);
         op(h, wasm::OP_i32_add);
     }
     tee(h, entry);
@@ -491,7 +491,7 @@ fn emitTempSlot(h: H&, r: const Runtime&, slot: u32, dir: u32, blk: u32) {
     op(h, wasm::OP_i32_eqz);
     open(h, wasm::OP_if_);
     get(h, slot);
-    k(h, 8);
+    k(h, owner_block_shift);
     op(h, wasm::OP_i32_shr_u);
     emitNewOwnerBlock(h, r);
     tee(h, blk);
@@ -501,7 +501,7 @@ fn emitTempSlot(h: H&, r: const Runtime&, slot: u32, dir: u32, blk: u32) {
     op(h, wasm::OP_drop);
     op(h, wasm::OP_end);
     get(h, slot);
-    k(h, 1);
+    k(h, entry_bytes);
     op(h, wasm::OP_i32_add);
     gset(h, r.owner_top);
     emitOwnerEntryFromBlock(h, blk, slot);
@@ -553,7 +553,7 @@ fn emitOpen(module: wasm::Module&, r: const Runtime&, function: u32, persistent:
         op(h, wasm::OP_i32_eqz);
         open(h, wasm::OP_if_);
         get(h, slot);
-        k(h, 8);
+        k(h, owner_block_shift);
         op(h, wasm::OP_i32_shr_u);
         emitNewOwnerBlock(h, r);
         tee(h, blk);
@@ -564,7 +564,7 @@ fn emitOpen(module: wasm::Module&, r: const Runtime&, function: u32, persistent:
         op(h, wasm::OP_end);
         // Advance slot pointer only after the backing block is committed (trap-safe).
         get(h, slot);
-        k(h, 1);
+        k(h, entry_bytes);
         op(h, wasm::OP_i32_add);
         gset(h, r.persistent_bottom);
         emitOwnerEntryFromBlock(h, blk, slot);
@@ -605,7 +605,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
     let layout = initWithFork(budgets, has_fork);
     let i32t = wasm::VT_i32;
     var r = Runtime { layout: layout, has_fork: has_fork, has_persistent_state: has_persistent_state, .. };
-    r.owner_top = wasm::addGlobal(module, i32t, true, 1);
+    r.owner_top = wasm::addGlobal(module, i32t, true, first_slot);
     r.persistent_bottom = wasm::addGlobal(module, i32t, true, layout.persistent_split);
     r.arena_top = wasm::addGlobal(module, i32t, true, arenaStart());
     r.page_top = wasm::addGlobal(module, i32t, true, initialPages(layout) * initial_page_bytes);
@@ -1209,7 +1209,7 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
         op(h, wasm::OP_i32_le_u);
         idx(h, wasm::OP_br_if, 1);
         get(h, slot);
-        k(h, 1);
+        k(h, entry_bytes);
         op(h, wasm::OP_i32_sub);
         tee(h, slot);
         gset(h, r.owner_top);
@@ -2694,6 +2694,8 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
             get(h, 0);
             gget(h, r.persistent_free_count);
             op(h, wasm::OP_i32_sub);
+            k(h, entry_bytes);
+            op(h, wasm::OP_i32_mul);
             set(h, fresh);
             gget(h, r.persistent_bottom);
             get(h, fresh);
@@ -2707,13 +2709,13 @@ fn emitWithOptions(module: wasm::Module&, budgets: Budgets, has_fork: bool, has_
             op(h, wasm::OP_i32_or);
             trapIf(h);
             gget(h, r.persistent_bottom);
-            k(h, 8);
+            k(h, owner_block_shift);
             op(h, wasm::OP_i32_shr_u);
             set(h, block_idx);
             get(h, end_slot);
-            k(h, 1);
+            k(h, entry_bytes);
             op(h, wasm::OP_i32_sub);
-            k(h, 8);
+            k(h, owner_block_shift);
             op(h, wasm::OP_i32_shr_u);
             set(h, last_block);
             open(h, wasm::OP_block);

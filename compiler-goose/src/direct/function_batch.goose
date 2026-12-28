@@ -956,8 +956,12 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     let owner_mark = local32(g, f);
     let stack_mark = local32(g, f);
     markInto(g, g.s.code, owner_mark, stack_mark);
-    // ABI 8 optional SQ1 transfer layout. Header word 3 carries the tag
+    // ABI 8 optional SQ2 transfer layout. Header word 3 carries the tag
     // and trailer offset. The worker and serial helper ignore this word.
+    // The slot in a handle is the place of its table entry in bytes: the
+    // directory has the block at `slot >> 12`, and the entry is at
+    // `slot & 0xff0` in it. In SQ1 the slot was the number of the entry. A
+    // host that only knows SQ1 takes the serial helper.
     // Trailer: owner directory, span count (or all-ones for full input),
     // result offsets in lane order, then (capture offset, tagged stride)
     // pairs. The trailer offset also terminates the last result slot.
@@ -969,7 +973,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     lget(g, desc_ptr); i32Const(g, worker_slot); storeI32(g);
     lget(g, desc_ptr); i32Const(g, count as u32); storeI32(g, 4);
     lget(g, desc_ptr); i32Const(g, count as u32); storeI32(g, 8);
-    lget(g, desc_ptr); i32Const(g, if has_layout { 0x53110000 | desc_bytes } else { 0 }); storeI32(g, 12);
+    lget(g, desc_ptr); i32Const(g, if has_layout { 0x53120000 | desc_bytes } else { 0 }); storeI32(g, 12);
     if has_layout {
         lget(g, desc_ptr); i32Const(g, g.runtime_().layout.owner_table); storeI32(g, desc_bytes);
         lget(g, desc_ptr); i32Const(g, if flat_inputs { span_count as u32 } else { 0xffffffff }); storeI32(g, desc_bytes + 4);

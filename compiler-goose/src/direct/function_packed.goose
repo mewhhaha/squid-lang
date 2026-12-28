@@ -401,21 +401,10 @@ fn emitCheckPackedHeaderMutable(g: Generator&, f: Fn&, container: Val) -> u32, u
     return h_entry, h_base, h_len;
 }
 
-// Direct 2-level owner-table entry lookup for a private live sub-stream slot (zero calls).
+// Owner-table entry lookup for a private live sub-stream slot (zero calls).
 fn emitPackedSubEntryAddr(g: Generator&, f: const Fn&, sub_slot: u32) -> u32 {
     let sub_entry = local32(g, f);
-    lget(g, sub_slot);
-    i32Const(g, 8);
-    op(g, OP_i32_shr_u);
-    i32Const(g, 2);
-    op(g, OP_i32_shl);
-    loadI32(g, g.runtime_().layout.owner_table);
-    lget(g, sub_slot);
-    i32Const(g, 255);
-    op(g, OP_i32_and);
-    i32Const(g, 4);
-    op(g, OP_i32_shl);
-    op(g, OP_i32_add);
+    emitOwnerEntryUnchecked(g, sub_slot);
     lset(g, sub_entry);
     return sub_entry;
 }

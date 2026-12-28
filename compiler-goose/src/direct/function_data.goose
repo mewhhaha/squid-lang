@@ -5,6 +5,7 @@ namespace core = squid_check_core;
 namespace ops = squid_check_storage_ops;
 namespace types = squid_check_types;
 namespace wasmty = squid_direct_types;
+namespace emit = squid_direct_emit;
 namespace iface = squid_reuse_principal_interface;
 namespace intmap = squid_support_intmap;
 import .function;
@@ -156,6 +157,70 @@ recursive fn collectOwnerLocations<O>(
             return collectOwnerLocations(g, g.types.variant_payloads[cases.payloads], loc, out, mode);
         },
         _ => { return false, Error.none; },
+    }
+}
+
+// Adds the words of `ty` from `word` on where the handle of an array begins that is there in every value.
+recursive fn addArrayWords(g: Generator&, ty: Ty, word: u32, arrays: u64&) -> Error {
+    let holds, error = g.contentsHoldMemory(ty);
+    if error != Error.none || !holds { return error; }
+    let boxed, boxed_error = g.types.boxed(ty);
+    if boxed_error != Error.none || boxed { return boxed_error; }
+    let node = g.types.node(ty);
+    if node.tag == wasmty::Tag.array {
+        if word < 64 { arrays |= (1 as u64) << word; }
+    } else if node.tag == wasmty::Tag.tuple || node.tag == wasmty::Tag.record {
+        var place = word;
+        for index in 0..(node.b as i64) {
+            let child = if node.tag == wasmty::Tag.tuple { g.types.words[node.a + index] } else { g.types.recordField(ty, index).ty };
+            let added = addArrayWords(g, child, place, arrays);
+            if added != Error.none { return added; }
+            let width, width_error = ownerWordWidth(g, child);
+            if width_error != Error.none { return width_error; }
+            place += width;
+        }
+    } else if node.tag == wasmty::Tag.nominal {
+        let cases, variant_error = g.types.variants(ty);
+        if variant_error != Error.none { return variant_error; }
+        if cases.len == 1 { return addArrayWords(g, g.types.variant_payloads[cases.payloads], word, arrays); }
+    }
+    return Error.none;
+}
+// Notes for each function which of its parameters are arrays. `sure` lets the callers show that these exist.
+fn findArrayParameters(g: Generator&) {
+    for at in 0..g.s.instances.len {
+        let instance = g.s.instances[at];
+        if instance.key.kind != emit::InstanceKind.named || instance.closure || instance.function < g.module.imports.len { continue; }
+        var arrays: u64 = 0;
+        var word: u32 = 0;
+        for index in 0..(instance.parameters.len as i64) {
+            let ty = g.s.tys[instance.parameters.start + index];
+            let error = addArrayWords(g, ty, word, arrays);
+            let width, width_error = ownerWordWidth(g, ty);
+            if error != Error.none || width_error != Error.none { arrays = 0; break; }
+            word += width;
+        }
+        let function = instance.function as i64 - g.module.imports.len;
+        if word as i64 > g.module.signatures[g.module.functions[function].signature].params.len { continue; }
+        g.module.functions[function].arrays = arrays;
+    }
+    // A worker takes the parameters that its mode leaves as they are, and one or two words for each of the others.
+    for at in 0..g.s.worker_specs.len {
+        let spec = g.s.worker_specs[at];
+        let parameters = g.s.instances[spec.scc_insts[0]].parameters;
+        var arrays: u64 = 0;
+        var word: u32 = 0;
+        for index in 0..(parameters.len as i64) {
+            let ty = g.s.tys[parameters.start + index];
+            let mode = spec.param_modes[index];
+            let width, width_error = ownerWordWidth(g, ty);
+            let error = if mode == 0 { addArrayWords(g, ty, word, arrays) } else { Error.none };
+            if error != Error.none || width_error != Error.none { arrays = 0; break; }
+            word += if mode == 0 { width } else if mode == 3 { 1 } else if mode == 4 { width / 4 } else { 2 };
+        }
+        for index in 0..(spec.scc_len as i64) {
+            g.module.functions[spec.scc_fns[index] as i64 - g.module.imports.len].arrays = arrays;
+        }
     }
 }
 

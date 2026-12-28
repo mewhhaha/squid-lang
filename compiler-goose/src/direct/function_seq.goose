@@ -505,7 +505,7 @@ fn patchSeqReleaseEntries(g: Generator&, inits: const u32[:]) {
     let rt = g.runtime_();
     var pre: u8[>..<] = [];
     pre.push(wasm::OP_i32_const);
-    wasm::sleb(pre, 1);
+    wasm::sleb(pre, rt::first_slot as i64);
     pre.push(wasm::OP_call);
     wasm::uleb(pre, rt.release);
     var post: u8[>..<] = [];

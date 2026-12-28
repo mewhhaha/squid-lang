@@ -1,0 +1,62 @@
+/// Arrays that go through several functions. The caller compares the generation of an array once, and the functions that it
+/// is given to take one number for it.
+type Table is data = $Table { rows: #[U32], names: #[U32], count: U32 }
+type State is data = $State { items: #[U32], marks: #[U32] }
+
+@[noinline]
+func at (words: #[U32]) -> (i: U32): U32 => if i < words.length then words[i] else 0
+
+/// Passes both on, one of them twice.
+@[noinline]
+func both (t: Table) -> (i: U32): U32 =>
+  if i > t.count: return at t.names i
+  return at t.rows i * 100 + at t.names i + at t.rows (i + 1)
+
+/// Reads them, and gives one of them on after a loop that makes arrays of its own.
+@[noinline]
+func summed (t: Table) -> (n: U32): U32 =>
+  let sum = 0
+  for i in 0u32 .. n:
+    let own_rows = #[x + i | x <- 0u32 .. n]
+    sum := self + at own_rows i + both t i
+  return sum + at t.rows 0
+
+/// The array that comes in is not always the one that is read.
+@[noinline]
+func swapped (a: #[U32]) -> (b: #[U32]) -> (n: U32): U32 =>
+  let left = a
+  let right = b
+  for i in 0u32 .. n:
+    let other = left
+    left := right
+    right := other
+  return at left 0 * 10 + at right 0
+
+/// Puts what it is given into another array, so that it needs the generation too.
+@[noinline]
+func held (a: #[U32]) -> (n: U32): U32 =>
+  let rows = #[a, #[n], a]
+  return at rows[0] 0 * 100 + at rows[1] 0 * 10 + at rows[2] 1
+
+/// Makes both arguments of a call at once.
+@[noinline]
+func pair (n: U32): Table => return $Table { rows: #[n, n + 1], names: #[n * 2], count: n }
+
+@[noinline]
+func pushed (state: own State) -> (n: U32): State =>
+  for i in 0u32 .. n:
+    state.items := self.push (i + at state.marks (i & 1))
+    let value = at state.items i
+    let place = i & 1
+    if place < state.marks.length: state.marks[place] := self + value
+  return state
+
+io table (n: U32): U32 => return summed ($Table { rows: #[3, 4, 5], names: #[7, 8, 9, 10], count: 2 }) n
+io change (n: U32): U32 => return swapped #[4] #[9] n
+io hold (n: U32): U32 =>
+  return held #[n, 5] n
+io made (n: U32): U32 => return both (pair n) 0
+io push (n: U32): U32 =>
+  let state = $State { items: #[], marks: #[1, 2] }
+  state := pushed self n
+  return state.items.length * 1000 + at state.items (n - 1)

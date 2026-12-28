@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from support import COMPILER, HERE, ROOT, ProjectClient, cli, with_calls
+from support import COMPILER, HERE, ROOT, ProjectClient, cli, generation_checks, with_calls
 
 
 class ProjectTests(unittest.TestCase):
@@ -837,14 +837,14 @@ const U32.Same: Same U32 = { same: differs }""")
             body, = re.findall(r"^  \(func \$named\.aligned#.*?(?=^  \()", wat, re.M | re.S)
             before, loop = body.split("loop ", 1)
             if scalar:
-                self.assertEqual(before.count("call $runtime.check"), 2)
-                self.assertNotIn("call $runtime.check", loop)
+                self.assertEqual(generation_checks(before), 2)
+                self.assertEqual(generation_checks(loop), 0)
                 run, = re.findall(r"^  \(func \$named\.run#.*?(?=^  \()", wat, re.M | re.S)
                 packed = run.split("loop ", 1)[1].split("br 0", 1)[0]
                 self.assertIn("i32.eq", packed)
                 self.assertNotIn("global.set", packed)
             else:
-                self.assertEqual(loop.count("call $runtime.check"), 2)
+                self.assertEqual(generation_checks(loop), 2)
             for n, result in zip(("5", "7"), expected):
                 self.assertEqual(cli("run", self.wasm, "run", n), result)
 
