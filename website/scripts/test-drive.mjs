@@ -645,10 +645,55 @@ const bodyWidths = [1.625, 1.645, 1.665, 1.572, 1.572, 1.505];
 const heights = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44];
 const glassTop = (car) => heights[car] - (car === 5 ? 0.072 : 0.042);
 
+// The outer lips of the 601 hang below the inner tubs. Verify the
+// actual metal and trim against the swept tyre, including each chord
+// of the arch. A supporting plane that clears all three corners of a
+// triangle clears every point on it through the entire bump travel.
+function check601Arches(points, indices) {
+  const centre = 0.2811 + 0.047; // nominal radius and jounce stop
+  const room = Math.hypot(0.2811, 0.145 / 2 - 0.022) + 0.003;
+  for (const [hub, axle] of [
+    [0.603, 1.185],
+    [0.6275, -0.835],
+  ]) {
+    let count = 0;
+    for (let k = 0; k < indices.length; k += 3) {
+      const a = indices[k] * 8,
+        b = indices[k + 1] * 8,
+        c = indices[k + 2] * 8;
+      if (Math.min(points[a + 1], points[b + 1], points[c + 1]) > centre + room) continue;
+      const xa = Math.abs(points[a]),
+        xb = Math.abs(points[b]),
+        xc = Math.abs(points[c]);
+      if (Math.max(xa, xb, xc) < 0.69) continue;
+      const za = points[a + 2] - axle,
+        zb = points[b + 2] - axle,
+        zc = points[c + 2] - axle;
+      if (Math.min(za, zb, zc) > room || Math.max(za, zb, zc) < -room) continue;
+      count++;
+      // The unsteered rear wheel leans at most 4.5 degrees. A plane
+      // outside even the widest sidewall can also separate the lip.
+      const x = Math.max(0, Math.min(xa, xb, xc) - hub);
+      if (axle < 0 && x > 0.0755 + 0.2811 * Math.sin(Math.PI / 40) + 0.003) continue;
+      const y = Math.max(0, (points[a + 1] + points[b + 1] + points[c + 1]) / 3 - centre);
+      const z = (za + zb + zc) / 3;
+      const limit = room * Math.hypot(x, y, z);
+      const dot = (i) =>
+        x * (Math.abs(points[i]) - hub) + y * (points[i + 1] - centre) + z * (points[i + 2] - axle);
+      assert(
+        Math.min(dot(a), dot(b), dot(c)) > limit,
+        "601 wheel fouls body at " + [points[a], points[a + 1], points[a + 2]],
+      );
+    }
+    assert(count > 100);
+  }
+}
+
 // Every exterior edge at the nose and tail, except the floor, must
 // have a matching triangle on the other side. Compare actual positions
 // so different normals or material splits cannot hide a gap.
 function checkPanelRims(points, indices, car) {
+  if (car === 5) check601Arches(points, indices);
   const length = lengths[car];
   const hem = glassTop(car);
   let high = 0,
@@ -734,7 +779,7 @@ function roofEdges(points, car) {
   return lip;
 }
 
-function checkHeader(lip, glass) {
+function checkHeader(lip, glass, car) {
   for (const i of [0, 16]) {
     const top = glass[i + 9],
       end = glass[i + 10];
@@ -746,7 +791,8 @@ function checkHeader(lip, glass) {
     for (const [x, h, p] of lip) {
       if (Math.abs(p - end) > 0.085) continue;
       const slot = Math.round(x / 0.145) + 3;
-      const along = ((h - top) * y + (p - end) * z) / length;
+      const arch = car === 5 ? 0.02 * (1 - (x / glass[i + 8]) ** 2) : 0;
+      const along = ((h - top) * y + (p - end) * z) / length + arch;
       const normal = ((h - top) * Math.abs(z) - (p - end) * Math.sign(z) * y) / length;
       reach[slot] = Math.max(reach[slot], along);
       rise[slot] = Math.max(rise[slot], normal);
@@ -912,7 +958,7 @@ function checkRainContacts(car, points, indices) {
   const at = (x, z) =>
     field[Math.floor(LENGTH / 2 + z * 50) * WIDTH + Math.floor(WIDTH / 2 + x * 50)];
   const roof = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44][car];
-  const bonnet = [0.75, 0.81, 0.79, 0.81, 0.75, 0.81][car];
+  const bonnet = [0.75, 0.81, 0.79, 0.81, 0.75, 0.848][car];
   assert.equal(field.length, WIDTH * LENGTH);
   for (const x of [-0.2, 0, 0.2]) {
     assert(Math.abs(at(x, -0.28) - roof) < 0.02, "rain misses roof " + car);
@@ -999,7 +1045,7 @@ function checkSideGlass(car, points, indices) {
   checkWetArea(car, points);
   checkHatchWiper(car, points);
   const { edges: rimEdges, deck, seals, lip } = windowFrames.get(car);
-  checkHeader(lip, points);
+  checkHeader(lip, points, car);
   const halfWidth = Math.abs(points[8]);
   for (const extent of seals) {
     assert(extent <= halfWidth + 0.001, "upper seal showing through the door skin");

@@ -31,15 +31,23 @@ func profile (id: U32) -> (front: Bool): Cut => case id of
 
 type Screen is data = $Screen {
   base: Vec3, across: Vec3, up: Vec3, face: Vec3,
-  lower: F32, upper: F32, length: F32, cut: Cut,
+  lower: F32, upper: F32, length: F32, cut: Cut, brow: F32,
 }
+
+// At the top of the deeply domed 601, the steel flange bows upward
+// within the plane of the screen. The roof follows exactly this arc.
+pub func arch (id: U32): F32 => if id == fleet.trabant then 0.020 else 0.0
+
+pub func header (brow: F32) -> (x: F32) -> (span: F32): F32 =>
+  let t = x/span
+  return brow * max 0.0 (1.0 - t*t)
 
 func frame (id: U32) -> (a: Vec3) -> (b: Vec3) -> (sign: F32): Screen =>
   let rise = vec 0.0 (b.y-a.y) (b.z-a.z)
   let across = vec sign 0.0 0.0
   let up = rise.normalized
   return $Screen { base: vec 0.0 a.y a.z, across, up, face: across.cross up,
-    lower: a.x, upper: b.x, length: rise.length, cut: profile id (sign > 0.0) }
+    lower: a.x, upper: b.x, length: rise.length, brow: arch id, cut: profile id (sign > 0.0) }
 
 // Four unindexed reference points at the head of the glazing buffer
 // describe both tangent planes to the cabin light and rain passes.
@@ -79,7 +87,7 @@ func point (s: Screen) -> (i: U32) -> (j: U32): Sample =>
   let t = 2.0*u - 1.0
   let x = t * (lerp s.lower s.upper v - s.cut.border)
   let low = 0.024 + s.cut.sink*(1.0-t*t)
-  let top = s.length - 0.023 - s.cut.arch*t*t
+  let top = s.length - 0.023 - s.cut.arch*t*t + 0.60*header s.brow t 1.0
   let height = lerp low top v
   let p = s.base + s.across*x + s.up*height - s.face*(curvature*x*x)
   let n = (s.face + s.across*(2.0*curvature*x)).normalized
@@ -127,8 +135,8 @@ func surround (out: own Shape) -> (s: Screen) -> (bright: Bool): Shape =>
     let top = smoothstep 0.815 1.0 v
     let base = 1.0 - smoothstep 0.0 0.13 v
     let side = smoothstep 0.77 1.0 (abs u)
-    let h = s.length*v + 0.006*top - 0.019*base
-    let depth = 0.017 + side*0.004 - base*0.028
+    let h = s.length*v + (0.006 - 0.10*s.brow + header s.brow x s.upper)*top - 0.019*base
+    let depth = 0.017 - top*s.brow*0.050 + side*0.004 - base*0.028
     let end = s.base + s.across*x + s.up*h + s.face*depth
     let toe = spot 1.0 0.0105
     let turn = toe*0.42 + end*0.58 + n*0.004

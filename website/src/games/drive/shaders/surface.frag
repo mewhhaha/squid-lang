@@ -474,7 +474,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         // The shut line runs into the same B pillar as the door handle.
         float front = skin.x - (trabi ? 0.012 : 0.075) * (1.0-smoothstep(0.23,0.78,q.y));
         float rear = skin.y + 0.013 * (1.0-smoothstep(0.23,0.66,q.y));
-        vec2 corner = vec2(max(rear-q.z,q.z-front),0.224-q.y) + 0.036;
+        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.245 : 0.224)-q.y) + 0.036;
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
         joint(edge,seam,0.0,0.003);
       }
@@ -567,8 +567,8 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         joint(edge,side,seam,0.0025*step(1.01,q.z)*step(q.z,1.795));
         joint(edge,q.z,1.812-0.083*side*side,0.0025*step(side,0.673));
       } else if (trabi) {
-        float seam = 0.614 - 0.036*smoothstep(0.848,1.62,q.z);
-        joint(edge,side,seam,0.003 * step(0.677,q.z));
+        float seam = mix(0.670,0.5915,smoothstep(0.82,1.674,q.z));
+        joint(edge,side,seam,0.003 * step(0.776,q.z)*step(q.z,1.685));
       } else {
         joint(edge,side + 0.049 * smoothstep(1.0, 2.0, q.z),0.657,0.003 * step(0.84,q.z));
         joint(edge,q.z,1.98 - 0.11*q.x*q.x,0.004 * step(side,0.61));

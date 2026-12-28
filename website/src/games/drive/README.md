@@ -718,6 +718,24 @@ handbook. The earlier factory repair manual, figure T 1 on page 8, shows
 615 and 920 mm on the longer car. The front projection here is estimated
 from the [later saloon in profile](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg).
 
+The 601 S has its own [front panel, bonnet trim and fins](trabant.sq).
+The [three-quarter front view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_front_view.jpg)
+shows how the wings continue over the lamps and into the trim at the
+waist. The [rear view from the side](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg)
+shows the rising lamp housings, the upper vents on the rear pillars and
+the flatter arch over the rear tyre. Bumpers and trim varied by year.
+This saloon has the painted blades with black ends and narrow bright
+arch mouldings. The rally seats, cage and door numbers belong to the game.
+
+The shape of the outer wings was estimated from the photos. Inside,
+the tub allows for rotation and suspension travel. On the outside,
+the front and rear lips extend down another 30 and 91 mm at their
+respective centres. The test checks the actual triangles for at least
+3 mm of clearance around the moving wheel. It uses a sphere containing
+the tread through any steering angle, and also checks the outside limit
+of the rear sidewall at maximum camber. The flange above each screen
+curves up by 20 mm at the centre, following the domed roof.
+
 [glazing.sq](glazing.sq) builds a curved windscreen and rear window
 for each body. A tapered grid rounds into four corners with a radius
 taken from the model's profile. The glass and the lip of the seal

@@ -31,15 +31,15 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
     0 => if sign > 0.0 then 0.439 else 0.457
     2 => if sign > 0.0 then 0.431 else 0.398
     4 => if sign > 0.0 then 0.419 else 0.457
-    5 => 0.407
+    5 => if sign > 0.0 then 0.383 else 0.373
     3 => 0.363
     _ => if sign > 0.0 then 0.443 else 0.388
   let gap = end - sign * fleet.axle_mid car - car.wheelbase * 0.5 - car.radius - 0.091
-  let until = if classic then min gap 0.32 else if coupe then gap else min gap 0.427
+  let until = if tips then min gap 0.213 else if classic then min gap 0.32 else if coupe then gap else min gap 0.427
   return $Bar {
     tips, half: half - inset, nose: end, height, turn: until,
-    sweep: if classic then 0.037 else 0.019,
-    corner: if classic then 0.106 else if coupe then 0.136 else 0.119,
+    sweep: if tips then 0.024 else if classic then 0.037 else 0.019,
+    corner: if tips then 0.081 else if classic then 0.106 else if coupe then 0.136 else 0.119,
   }
 
 const centre = 28u32

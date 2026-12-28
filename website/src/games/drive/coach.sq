@@ -27,12 +27,13 @@ pub func profile (id: U32): Profile => case id of
   2 => $Profile { nose: 0.745, waist: 0.849, tail: 0.865, drop: 0.0, sill_z: 0.94, screen_z: 0.32, roof_z: -1.52, hatch_z: -1.89, narrow: 0.667 }
   3 => $Profile { nose: 0.756, waist: 0.805, tail: 0.813, drop: 0.0, sill_z: 0.83, screen_z: 0.23, roof_z: -0.86, hatch_z: -1.39, narrow: 0.618 }
   4 => $Profile { nose: 0.689, waist: 0.787, tail: 0.864, drop: 0.162, sill_z: 1.01, screen_z: 0.19, roof_z: -1.021, hatch_z: -1.637, narrow: 0.638 }
-  5 => $Profile { nose: 0.767, waist: 0.905, tail: 0.906, drop: 0.0, sill_z: 0.823, screen_z: 0.489, roof_z: -0.919, hatch_z: -1.235, narrow: 0.618 }
+  5 => $Profile { nose: 0.868, waist: 0.905, tail: 0.906, drop: 0.016, sill_z: 0.823, screen_z: 0.489, roof_z: -0.919, hatch_z: -1.235, narrow: 0.618 }
   _ => $Profile { nose: 0.671, waist: 0.773, tail: 0.889, drop: 0.0, sill_z: 0.97, screen_z: 0.192, roof_z: -0.833, hatch_z: -1.966, narrow: 0.621 }
 
 pub func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
   // The door skin terminates at the lower edge of the side glass.
   let t = clamp 0.0 1.0 ((p.sill_z - z) / (p.sill_z - p.hatch_z))
+  // The 601 slopes gently aft of the rear glass.
   // The early 205's hatch continues below the glass and meets
   // the top edge of the ribbed panel between the lamps.
   let deck = if p.drop > 0.0 then p.drop * smoothstep (0.0 - p.hatch_z) (end - margin) (0.0 - z) else 0.0
@@ -53,7 +54,7 @@ func die (id: U32): Die => case id of
   2 => $Die { seam: 0.092, roll: 0.049, tuck: 0.046, taper: 0.046, waist: 0.028, flare: 0.025, reach: 0.116, crown: 0.022 }
   3 => $Die { seam: 0.121, roll: 0.072, tuck: 0.085, taper: 0.069, waist: 0.022, flare: 0.025, reach: 0.161, crown: 0.037 }
   4 => $Die { seam: 0.086, roll: 0.043, tuck: 0.061, taper: 0.065, waist: 0.030, flare: 0.026, reach: 0.137, crown: 0.024 }
-  5 => $Die { seam: 0.084, roll: 0.064, tuck: 0.029, taper: 0.070, waist: 0.014, flare: 0.015, reach: 0.077, crown: 0.045 }
+  5 => $Die { seam: 0.112, roll: 0.064, tuck: 0.031, taper: 0.061, waist: 0.014, flare: 0.011, reach: 0.089, crown: 0.042 }
   _ => $Die { seam: 0.081, roll: 0.055, tuck: 0.067, taper: 0.075, waist: 0.029, flare: 0.032, reach: 0.122, crown: 0.026 }
 
 const base: F32 = 0.164
@@ -95,7 +96,18 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
   let radius = sqrt (rise * rise + offset * offset) - arch car
   let relief = (1.0 - smoothstep 0.016 d.reach radius) * smoothstep 0.028 0.106 depth
   let swell = relief * (d.flare + 0.72 * tuck)
-  return car.width * 0.5 - d.waist - plan d end z - tuck - rolled - recess + swell
+  let width = car.width * 0.5 - d.waist - plan d end z - tuck - rolled - recess + swell
+  if car.id != fleet.trabant or z <= 0.775: return width
+  // The Duroplast wing rolls over the headlamp and continues right
+  // back to the windscreen. The outside quarter of the ellipse shares
+  // its apex with the inner turn on the edge of the bonnet.
+  let sweep_to_lamp = smoothstep 0.82 1.674 z
+  let crest = lerp 0.670 0.5915 sweep_to_lamp
+  let semi = lerp 0.066 0.112 sweep_to_lamp
+  let arc = clamp 0.0 1.0 (1.0 - depth/d.seam)
+  let wing = crest + semi*sqrt (1.0-arc*arc)
+  let wall = smoothstep 0.576 0.739 y
+  return lerp width wing (smoothstep 0.775 0.963 z * wall)
 
 pub func across (car: Chassis) -> (y: F32) -> (z: F32): F32 =>
   return height car (profile car.id) (die car.id) z y
@@ -141,17 +153,44 @@ func level (top: F32) -> (low: F32) -> (d: Die) -> (i: U32): F32 =>
     _ => 1.0
   return if i == ranks-1 then top else lerp seam top r
 
-// Keep exactly the same arc for the sheet, the lip and the lining.
-// Two short returns finish it under the sill. The sine spacing puts
-// the most sections where the curve turns almost vertical.
+// The tub follows the full tyre sweep. On the 601 the outer pressing
+// overhangs it, particularly over the narrow non-steering rear wheel.
+// The squared shoulders are tangent to a much flatter crown.
 const turns = 32u32
 const corners = turns + 4
-func opening (car: Chassis) -> (i: U32): (F32,F32) =>
+func tub (car: Chassis) -> (front: Bool) -> (i: U32): (F32,F32) =>
   let r = arch car
+  if car.id == fleet.trabant:
+    // The short aprons finish above the rocker. Roll off the bottom
+    // of each lip at its own height while keeping the arch continuous.
+    let near = i <= 2 or i >= corners-2
+    let outer = if front then i > 2 else i <= 2
+    if near:
+      let foot = if not outer then 0.235 else if front then 0.314 else 0.286
+      let k = min i (corners-i)
+      let h = if k == 0 then foot else if k == 1 then foot+0.006 else max (foot+0.022) car.radius
+      let z = if k == 0 then r+0.029 else if k == 1 then r+0.009 else r
+      return (if i < 3 then 0.0-z else z,h)
+    let step = U32.to_f32 (i-2)/turns.to_f32
+    let rad = if front then 0.168 else 0.097
+    let (a,b) = sin_cos ((3.14159265-rad)*step + (if front then 0.0 else rad))
+    return (0.0-b*r,car.radius+a*r)
   if i == 0 or i == corners: return ((if i == 0 then -1.0 else 1.0) * (r + 0.029), base)
   if i == 1 or i == corners - 1: return ((if i == 1 then -1.0 else 1.0) * (r + 0.009), car.radius - 0.072)
   let (s,c) = sin_cos (U32.to_f32 (i - 2) * 0.09817477)
   return (0.0 - c * r, car.radius + max 0.0 s * r)
+
+func hem (car: Chassis) -> (front: Bool) -> (z: F32) -> (y: F32): F32 =>
+  if car.id != fleet.trabant: return y
+  let k = z / arch car
+  let t = max 0.0 (1.0 - k*k)
+  // 313 mm at the front for lock and bump together. The upper 30 mm
+  // of the rear tyre normally sits behind the chrome strip.
+  return y - (if front then 0.030*t else 0.091*t*t)
+
+func opening (car: Chassis) -> (front: Bool) -> (i: U32): (F32,F32) =>
+  let (z,y) = tub car front i
+  return (z,hem car front z y)
 
 const apron = 15u32
 const doors = 26u32
@@ -165,7 +204,7 @@ func valance (car: Chassis) -> (z: F32): F32 =>
   if car.id != fleet.trabant: return base
   let at = if z < 0.0 then 0.0 - fleet.axle_mid car else fleet.axle_mid car
   let rise = smoothstep (at + car.wheelbase * 0.5 + arch car + 0.029) (car.length * 0.5 - margin) (abs z)
-  return base + rise * (if z > 0.0 then 0.137 else 0.119)
+  return if z > 0.0 then 0.314 + 0.032*rise else 0.286 + 0.026*rise
 
 func station (car: Chassis) -> (i: U32): (F32,F32) =>
   let edge = car.length * 0.5 - margin
@@ -181,9 +220,9 @@ func station (car: Chassis) -> (i: U32): (F32,F32) =>
     return (at, valance car at)
   if i > apron + corners and i < far:
     let r = U32.to_f32 (i - apron - corners) / U32.to_f32 doors
-    return (mid + near * (2.0 * r - 1.0), base)
+    return (mid + near * (2.0 * r - 1.0), if car.id == fleet.trabant then 0.235 else base)
   let front = i >= far
-  let (x,y) = opening car (if front then i - far else i - apron)
+  let (x,y) = opening car front (if front then i - far else i - apron)
   return (mid + (if front then axle + x else x - axle), y)
 // More sections at the corners, where the edge of the bonnet rolls
 // into the wing. Each row terminates exactly on the opposite half.
@@ -230,6 +269,18 @@ func raised (car: Chassis) -> (d: Die) -> (z: F32) -> (t: F32): F32 =>
 // Ease the crown down at the scuttle so the width of the gasket is
 // continuous. A short tailgate has little space to rise before the lip.
 func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F32 =>
+  if car.id == fleet.trabant and z > 0.0:
+    // The bonnet is a shallow dome between two raised shoulders. Its
+    // turned leading edge terminates just above the grille surround.
+    let f = clamp 0.0 1.0 ((z-p.sill_z)/(car.length*0.5-margin-p.sill_z))
+    let arc = smoothstep 0.0 1.0 f
+    let x = (1.0 - t) * lerp 0.670 0.5915 arc
+    let barrel = min 1.0 (abs x/0.115)
+    let inside = d.seam * (sqrt (max 0.0 (1.0-barrel*barrel)) - 1.0)
+    let roll = smoothstep 0.726 1.0 f
+    let dome = lerp 0.007 d.crown (smoothstep 0.0 0.46 f) - 0.026 * roll
+    let skin = dome * (1.0-t*t) - 0.082*f*f - 0.054*roll
+    return lerp inside skin (smoothstep 0.042 0.132 x)
   let run = if z > 0.0 then z - p.sill_z else p.hatch_z - z
   return raised car d z t * (0.17 + 0.83 * smoothstep 0.04 0.31 run)
 
@@ -253,6 +304,11 @@ func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
 
 // Actual height and normal at a bonnet pin. Use the same intermediate
 // crease as the bonnet instead of assuming a flat or conical surface.
+pub func wing_line (car: Chassis) -> (way: F32) -> (z: F32): Vec3 =>
+  let p = profile car.id
+  let y = shoulder p (car.length * 0.5) z
+  return vec (way * height car p (die car.id) z y) y z
+
 pub func bonnet (car: Chassis) -> (z: F32) -> (x: F32): (Vec3,Vec3) =>
   let d = die car.id
   let p = profile car.id
@@ -283,10 +339,17 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
   let x = way * height car p d z y
   let turn = round_end t
   let tuck = 0.79 * (1.0 - smoothstep base 0.392 y)
-  let roll = smoothstep (top - 0.076) top y
+  let roll = if car.id == fleet.trabant and z > 0.0 then smoothstep 0.427 top y else smoothstep (top - 0.076) top y
   let low = if car.id == fleet.trabant then 0.99 * (1.0 - smoothstep (valance car z) 0.435 y) else tuck
   let lip = if car.id == fleet.trabant and z < 0.0 then 0.44 * roll else 0.0
   let delta = turn * (1.0 - low + 0.13 * (1.0 - roll) - lip)
+  // Recess the radiator face behind the 601 grille. Keep the flange
+  // on the intact apron and the seam clear of both headlamp collars.
+  if car.id == fleet.trabant and z > 0.0:
+    let h = abs (y-0.588)
+    let w = abs (t*x) + (y-0.588)*0.149
+    let inset_grille = (1.0 - smoothstep 0.080 0.131 h) * (1.0 - smoothstep 0.419 0.480 w)
+    delta := self - (1.0-t*t)*0.056*inset_grille - t*t*0.026*inset_grille
   let nose = if z < 0.0 then z - delta else z + delta
   let end = car.length * 0.5
   let inset = plan d end nose - plan d end z
@@ -325,7 +388,8 @@ func underside (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
   let down = vec 0.0 (-1.0) 0.0
   let inner = car.wheelbase * 0.5 + arch car + 0.029
   let z = (car.length * 0.5 - margin) * sign
-  out := corner self (vec 0.0 base (fleet.axle_mid car + inner * sign)) down 0.0 0.0 skin
+  let at_axle = fleet.axle_mid car + inner * sign
+  out := corner self (vec 0.0 (valance car at_axle) at_axle) down 0.0 0.0 skin
   for i in 0..apron + width:
     if i < apron:
       let (at,y) = station car (if sign < 0.0 then apron - i else count - apron + i)
@@ -344,7 +408,7 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
   let side = vec way 0.0 0.0
   out := corner self (vec (inset * way) 0.18 centre) side 0.0 0.0 dark
   for i in 0..corners + 1:
-    let (a,y) = opening car i
+    let (a,y) = tub car (centre > 0.0) i
     out := corner self (vec (inset * way) y (centre + a)) side 0.0 0.0 dark
     if i > 0:
       let k = panel + i
@@ -359,7 +423,8 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
   let offset = if guard then 0.012 else if bright then 0.005 else 0.003
   let span = if guard then 0.062 else if bright then 0.028 else 0.026
   for i in 0..corners + 1:
-    let (a,y) = opening car i
+    let (a,top) = tub car (centre > 0.0) i
+    let y = hem car (centre > 0.0) a top
     let z = centre + a
     let x = height car p d z y
     let radial = (vec 0.0 (max 0.0 (y - car.radius)) a).normalized
@@ -369,11 +434,11 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
       return vec (way * (height car p d along h + extra)) h along)
     let inner = radial * (-1.0)
     let norm = facing car p d z y way
-    out := corner self (vec (way * inset) y z) inner 0.0 0.0 dark
-    out := corner self (vec (way * (x - 0.019)) y z) inner 0.0 0.0 seal
-    let hem = vec (way * (x - 0.004)) y z
-    out := corner self hem inner 0.0 0.0 seal
-    out := corner self hem (inner + norm * 0.24) 0.0 0.0 lip
+    out := corner self (vec (way * inset) top z) inner 0.0 0.0 dark
+    out := corner self (vec (way * (x - (if bright then 0.010 else 0.019))) top z) inner 0.0 0.0 seal
+    let fold = vec (way * (x - 0.004)) y z
+    out := corner self fold inner 0.0 0.0 seal
+    out := corner self fold (inner + norm * 0.24) 0.0 0.0 lip
     out := corner self (edge 0.11 offset) (norm + inner * 0.47) 0.0 0.0 lip
     out := corner self (edge 0.71 offset) (norm + radial * 0.15) 0.0 0.0 lip
     out := corner self (edge 0.91 (offset * 0.67)) (norm + radial * 0.66) 0.0 0.0 lip
