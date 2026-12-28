@@ -538,7 +538,10 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       // The boot shut line follows the rolled panel all the way
       // around the back of the fin.
       joint(edge,q.y,0.764,0.002*(1.0-smoothstep(0.52,0.59,side))*step(q.z,-1.56));
-      joint(edge,side,0.574 + 0.012*smoothstep(0.779,0.88,q.y),0.0025*smoothstep(0.770,0.780,q.y));
+      // A shallow arc closes the lid just behind the curved backlight.
+      float width = 0.574 + 0.012*smoothstep(0.779,0.88,q.y);
+      float lid = box(vec2(q.x,q.z-0.153*q.x*q.x),vec2(0,-1.725),vec2(width,0.350),0.021);
+      joint(edge,lid,0.0,0.0025*smoothstep(0.770,0.780,q.y)*(1.0-smoothstep(0.938,0.958,q.y)));
     }
     if (escort && q.z < -1.478 && q.y > 0.635) {
       // The boot opens across the rear face, then up both wings

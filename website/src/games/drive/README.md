@@ -739,6 +739,14 @@ shows the painted blades with black ends, polished arch mouldings and
 small amber indicators. These follow the slope of the wing below the
 round headlamp. The rally seats, cage and door numbers belong to the game.
 
+The [1989 saloon in profile](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_II.jpg)
+and the [straight rear view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_back_view.jpg)
+show the convex lid between the two fins. Its upper surface falls below
+the bright trim before it turns down behind the lock. The rounded rear
+edge and the slope of the arch at the hinge are estimates from those
+views and the cream saloon in profile. The two sides of the pressing
+share a tangent at the return above the lock.
+
 The black [Trabant script](https://www.trabantwelt.de/Schriftzug-Trabant-Trabant-601-Original-IFA/22329)
 and the [601 S badge](https://www.trabantwelt.de/Schriftzug-601-S-Trabant-Original-IFA/21384)
 have separate raised faces with open strokes. The

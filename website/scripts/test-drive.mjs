@@ -1522,6 +1522,18 @@ function checkSideGlass(car, points, indices) {
     assert(extent > halfWidth - 0.01, "upper seal too far inside the window opening");
   }
   checkGlassSills(points, deck);
+  if (car === 5) {
+    // At the centre of the 601 lid, the rolled edge must meet both
+    // ends of the lock gasket. A flat face used to cover its upper arc.
+    const centre = deck.filter(([x, , z, other]) => x === 0 && other === 0 && z < -1.32);
+    for (const latchY of [0.786, 0.817, 0.848]) {
+      const row = centre.find(([, ay, , , by]) => (ay - latchY) * (by - latchY) <= 0 && ay !== by);
+      assert(row, "open 601 lid at the lock");
+      const [, ay, az, , by, bz] = row;
+      const depth = -(az + ((latchY - ay) * (bz - az)) / (by - ay));
+      assert(depth > 1.665 && depth < 1.685, "601 lid misses the lock gasket");
+    }
+  }
   checkApertures(
     car,
     points,

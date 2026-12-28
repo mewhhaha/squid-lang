@@ -354,8 +354,6 @@ func crown (d: Die) -> (t: F32): F32 =>
   let fold = smoothstep 0.667 0.736 t * (1.0 - smoothstep 0.736 1.0 t)
   return d.crown * (1.0 - t * t + fold * 0.164)
 
-// The two-stroke has a domed bonnet and a lip rolled down toward the
-// grille. The wing crests on either side rise above this surface.
 func raised (car: Chassis) -> (d: Die) -> (z: F32) -> (t: F32): F32 =>
   if car.id == fleet.escort:
     // The wings stand proud of the centre at the grille. The bonnet
@@ -365,11 +363,7 @@ func raised (car: Chassis) -> (d: Die) -> (z: F32) -> (t: F32): F32 =>
     let edge = (1.0 - smoothstep 0.66 0.88 t)
     let ridge = if z > 0.0 then 0.008*smoothstep 0.64 0.74 t*(1.0-smoothstep 0.74 0.84 t) else 0.0
     return d.crown*(1.0-t*t) - hood*bend*edge + ridge
-  if car.id != fleet.trabant: return crown d t
-  let end = car.length * 0.5 - margin
-  let roll = smoothstep (end - 0.315) end (abs z)
-  let depth = if z > 0.0 then 0.043 else 0.019
-  return (d.crown - depth * roll) * (1.0 - t * t)
+  return crown d t
 
 // Ease the crown down at the scuttle so the width of the gasket is
 // continuous. A short tailgate has little space to rise before the lip.
@@ -417,6 +411,16 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
     let dome = lerp (0.007+rise) d.crown (smoothstep 0.0 0.46 f) - 0.026 * roll
     let skin = dome * (1.0-t*t) - 0.082*f*f - 0.054*roll
     return lerp inside skin (smoothstep 0.042 0.132 x)
+  if car.id == fleet.trabant:
+    // Behind the bowed backlight the pressing rises above the bright
+    // trim, then rolls below it. The fin crests stay on the belt line.
+    let at = 0.0-z
+    let join = smoothstep (0.0-p.hatch_z) 1.354 at
+    let arc = clamp 0.0 1.0 ((at-1.339)/0.339)
+    let top = 0.038 - arc*(0.010 + arc*(0.011+0.048*arc*arc))
+    let shoulder = 0.020*(1.0-arc)*t*t*(2.0-t*t)
+    let edge = 1.0 - smoothstep 0.822 0.985 t
+    return lerp (0.007*(1.0-t*t)) ((top-shoulder)*edge) join
   let run = if z > 0.0 then z - p.sill_z else p.hatch_z - z
   let depth = if car.id == fleet.escort then 0.138 else 0.31
   return raised car d z t * (0.17 + 0.83 * smoothstep 0.04 depth run)
@@ -450,6 +454,14 @@ func apron_offset (car: Chassis) -> (z: F32) -> (y: F32) -> (across: F32): F32 =
   let boot = 0.036 + 0.047 * (1.0-smoothstep 0.744 0.881 y)
   return fold * lerp boot wing (smoothstep 0.64 1.0 across)
 
+// The central part of the 601 lid wraps down behind the lock. The
+// face has a shallow transverse crown. Its two ends turn into the
+// taller fins outside the shut line.
+func lid (height: F32) -> (t: F32) -> (end: F32): (F32,F32) =>
+  let b = height - 0.816
+  let weight = smoothstep 0.760 0.806 height * (1.0 - smoothstep 0.765 0.940 t)
+  return (lerp end (-1.678 + 0.013*t*t + 8.0*b*b) weight,weight)
+
 func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -> (k: U32): (Vec3,Vec3) =>
   let end = car.length * 0.5
   let top = shoulder p end z
@@ -467,7 +479,13 @@ func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
   let point = vec (way * t * (breadth - inset)) h (nose + apron_offset car z h t)
   let tilt = (press car p d z (t - 0.001) - press car p d z (t + 0.001)) * 500.0 / breadth
   let slope = (press car p d (z - 0.001) t - press car p d (z + 0.001) t) * 500.0
-  return (point, vec (tilt * way) 1.0 (rise p end z + slope))
+  let normal = vec (tilt * way) 1.0 (rise p end z + slope)
+  if car.id == fleet.trabant and z <= margin-end:
+    let (tail,w) = lid h t point.z
+    let at = vec point.x h tail
+    let face = vec (way*0.026*t/breadth) (16.0*(h-0.816)) (-1.0)
+    return (at, normal*(1.0-w)+face*w)
+  return (point, normal)
 
 // Actual height and normal at a bonnet pin. Use the same intermediate
 // crease as the bonnet instead of assuming a flat or conical surface.
@@ -576,7 +594,11 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
   let end = car.length * 0.5
   let inset = plan d end nose - plan d end z
   let h = y + press car p d z t * roll
-  return vec ((x - way * inset) * t) h (nose + apron_offset car z h t)
+  let point = vec ((x - way * inset) * t) h (nose + apron_offset car z h t)
+  if car.id == fleet.trabant and z < 0.0:
+    let (tail,_) = lid h t point.z
+    return vec point.x h tail
+  return point
 
 func end_panel (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (sign: F32): Shape =>
   let z = (car.length * 0.5 - margin) * sign
