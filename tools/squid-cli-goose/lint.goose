@@ -348,7 +348,9 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                             break;
                         }
                     }
-                    if !referenced(w[end..],token.text,0) {
+                    // `==` on a view finds its trait by this import.
+                    let by_operator = token.text == "Eq" && (referenced(w[end..],"==",0) || referenced(w[end..],"!=",0));
+                    if !by_operator && !referenced(w[end..],token.text,0) {
                         let left = if from == 4 { first.start } else { token.start };
                         let right = if from == 4 { last } else { token.end };
                         emit(left,right,"UNUSED_IMPORT",str("Unused import `",token.text,"` from ",path));
@@ -538,7 +540,8 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 }
                 if param {
                     var limit = end;
-                    while limit < w.len && w[limit].indent > 0 { limit++; }
+                    // A line that closes the result type, as in `) => body`, is a part of the function.
+                    while limit < w.len && (w[limit].indent > 0 || w[limit].text == ")") { limit = row_end(w,limit); }
                     if !referenced(w[end-row.len+i+1..limit],a,0,false) {
                         emit(t.start,t.end,"UNUSED_PARAMETER",str("Unused parameter `",a,"` (prefix with `_",a,"` to silence)"));
                     }

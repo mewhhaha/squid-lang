@@ -57,3 +57,49 @@ test "numbers that a loop reads from bytes":
   use test.eq "a longer array" 2000u32 some.length
   use test.eq "its end" 999u32 (some.get 1999 |> Maybe.unwrap_or 0)
   use test.eq "its middle" 998001u32 (some.get 999 |> Maybe.unwrap_or 0)
+
+type Rows is data = $Rows { numbers: &[U8], width: U32 }
+
+func Rows.get (rows: Rows)
+  -> (row: U32)
+  -> (column: U32): U32 => bytes.read_u32_le_view ((row * rows.width + column) * 4) rows.numbers
+
+type Mark is data = $Mark { first: U32, second: U32 }
+
+// Reading by a method does not keep the array from getting its last size at once.
+@[noinline]
+func marks (rows: Rows)
+  -> (count: U32): #[Mark] => #[$Mark { first: rows.get i 0, second: rows.get i 1 } | i <- 0..count]
+
+func at (all: #[Mark]) -> (i: U32): (U32, U32) =>
+  let $Just one = all.get i else: return (0, 0)
+  return (one.first, one.second)
+
+type Log is data = $Log { seen: #[U32] }
+
+@[noinline]
+func Log.with (log: own Log) -> (value: U32): Log =>
+  log.seen := self.push value
+  return log
+
+// A method that makes its own array longer does so in each turn.
+@[noinline]
+func logged (count: U32): (Log, #[U32]) =>
+  let log = $Log { seen: #[] }
+  let lengths: #[U32] = #[]
+  for i in 0..count:
+    log := log.with (i * 3)
+    lengths := self.push log.seen.length
+  return (log, lengths)
+
+@[test.suite]
+test "records that a method reads":
+  let pack: #[U8] = #[]
+  for i in 0..2000:
+    pack := bytes.append_u32_le (i * 7) self
+  let made = marks ($Rows { numbers: pack[..], width: 2 }) 1000
+  use test.eq "length" 1000u32 made.length
+  use test.eq "last" (13986u32, 13993u32) (at made 999)
+  let (log, lengths) = logged 500
+  use test.eq "log" (500u32, 1497u32) (log.seen.length, (log.seen.get 499 |> Maybe.unwrap_or 0))
+  use test.eq "lengths" (500u32, 500u32) (lengths.length, (lengths.get 499 |> Maybe.unwrap_or 0))

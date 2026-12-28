@@ -11028,6 +11028,10 @@ recursive fn scanLoopResize(g: Generator&, m: const Module&, env: Env, id: u32, 
                     }
                 }
             }
+            // A method of a value without arrays of its own has nothing to resize there. Its other arguments are checked
+            // where it is applied.
+            let is_pure, _, _ = pureFunctionArrow(m, m.typeOf(id), allow_open_tail);
+            if is_pure && lrok && !holdsContainer(g, lowered_recv, 0) { return scan(n.a); }
             let receiver_local = localRef(m, n.a);
             if receiver_local != 0 {
                 let spelling = m.fieldSpelling(proj.field);
