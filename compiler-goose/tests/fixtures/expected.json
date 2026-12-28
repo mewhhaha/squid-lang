@@ -6857,7 +6857,7 @@
     }
    ],
    "wasm_bytes": 4952,
-   "wasm_sha256": "57acb956b611e8ec8aa8f64528bc27b1d0c98fca66be05c36d33538f44f141ae"
+   "wasm_sha256": "482ee49af1c1b2d7c4fb50d4fdc423f63a47ef950ab846d969bd2eb139f41fc7"
   },
   "owned_callbacks/main.sq": {
    "exit": 0,

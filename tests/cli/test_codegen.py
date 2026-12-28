@@ -4900,3 +4900,148 @@ io run_trap (x: U32): U32 =>
         self.assertEqual(cli("run", module, "run_ok", "1"), "#[2, 1, 2, 5]")
         trapped = subprocess.run([CLI, "run", module, "run_trap", "9"], capture_output=True, text=True, timeout=30)
         self.assertNotEqual(trapped.returncode, 0)
+
+    def test_wave17_concrete_return_writability_and_cache_eviction(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w17_concrete_ret_mut", f"""type Bucket is data = $Bucket {{ xs: #[U32], ys: #[U32], {pad} }}
+
+@[noinline]
+func make_bucket (n: U32): Bucket =>
+  let xs: #[U32] = #[]
+  let ys: #[U32] = #[]
+  for i in 0..n:
+    xs := @storage.push self (i + 1u32)
+    ys := @storage.push self (i * 2u32)
+  return $Bucket {{ xs, ys, {pad_init} }}
+
+@[noinline]
+func make_row (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    out := @storage.push self (i + 10u32)
+  return out
+
+@[noinline]
+func fill_from_returns (n: U32): #[U32] =>
+  let b = make_bucket n
+  let row = make_row n
+  for i in 0..n:
+    if i < b.xs.length:
+      b.xs[i] := b.xs[i] + row[i]
+    row := @storage.push self (i + 100u32)
+  let sum = if 0u32 < b.xs.length then b.xs[0] else 0u32
+  return #[sum, row.length]
+
+io run_ok (n: U32): #[U32] => return fill_from_returns n
+""")
+        body = loop_body(wat, "fill_from_returns")
+        lines = [line.strip() for line in body.splitlines()]
+        mut_guards = sum(
+            1 for i in range(len(lines) - 1)
+            if lines[i] == "i32.const -2147483648" and lines[i + 1] == "i32.and"
+        )
+        self.assertEqual(mut_guards, 0, body)
+        self.assertEqual(cli("run", module, "run_ok", "3"), "#[11, 6]")
+
+    def test_wave17_closure_projected_container_hoisting(self):
+        module, wat = self.wave7("w17_closure_proj_hoist", """type Entry is data = $Entry { kind: U32, active: Bool }
+type Board is data = $Board { entries: &[Entry], limit: U32 }
+type Rooms is data = $Rooms { grid: &[U32], flags: &[U32] }
+
+func any_item (pred: a -> Bool) -> (items: c): Bool =>
+  for i in 0..items.length:
+    if pred (items.at i):
+      return true
+  return false
+
+@[noinline]
+func read_room (r: Rooms) -> (idx: U32): U32 =>
+  let g = if idx < r.grid.length then r.grid[idx] else 0u32
+  let f = if idx < r.flags.length then r.flags[idx] else 0u32
+  return g + f
+
+@[noinline]
+func scan_available (board) -> (n: U32): U32 =>
+  let has = func (k: U32): Bool => any_item (func (e: Entry) => e.kind == k and e.active) board.entries
+  let hits: U32 = 0u32
+  for i in 0..n:
+    if has i:
+      hits := self + 1u32
+  return hits
+
+@[noinline]
+func scan_rooms (check: U32 -> Bool) -> (n: U32): U32 =>
+  let hits: U32 = 0u32
+  for i in 0..n:
+    if check i:
+      hits := self + 1u32
+  return hits
+
+io run_avail (n: U32): U32 =>
+  let entries = #[$Entry { kind: 0u32, active: true }, $Entry { kind: 2u32, active: true }]
+  return scan_available ($Board { entries: &entries[..], limit: n }) n
+
+io run_rooms (n: U32): U32 =>
+  let g = #[1u32, 0u32, 2u32]
+  let f = #[0u32, 0u32, 1u32]
+  let rooms = $Rooms { grid: &g[..], flags: &f[..] }
+  let is_open = func (idx: U32): Bool => read_room rooms idx > 0u32
+  return scan_rooms is_open n
+""")
+        avail_body = loop_body(wat, "scan_available")
+        _, avail_after = avail_body.split("loop ", 1)
+        self.assertEqual(generation_checks(avail_after), 0, avail_body)
+        self.assertNotIn("i32.gt_u", avail_after, avail_body)
+        rooms_body = loop_body(wat, "scan_rooms")
+        rooms_before, _ = rooms_body.split("loop ", 1)
+        # Non-inlined `read_room` on a captured record must not trigger dead pre-loop view hoists.
+        self.assertEqual(generation_checks(rooms_before), 0, rooms_body)
+        self.assertEqual(cli("run", module, "run_avail", "4"), "2")
+        self.assertEqual(cli("run", module, "run_rooms", "3"), "2")
+
+    def test_wave17_borrowed_helper_and_nested_boxed_carry_reuse(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w17_borrowed_and_nested_carry", f"""type World is data = $World {{ vals: #[U32], acc: #[U32], {pad} }}
+
+func read_val (w: World) -> (i: U32): U32 =>
+  return if i < w.vals.length then w.vals[i] else 0u32
+
+@[noinline]
+func sum_with_break (w: World) -> (n: U32): U32 =>
+  let total: U32 = 0u32
+  for i in 0..n:
+    let v = read_val w i
+    if v == 99u32:
+      break
+    total := self + v
+  return total
+
+@[noinline]
+func nested_carry_draw (own w: World) -> (rows: U32) -> (cols: U32): World =>
+  for r in 0..rows:
+    for c in 0..cols:
+      let idx = r * cols + c
+      if idx < w.vals.length and 0u32 < w.acc.length:
+        w.acc[0] := w.acc[0] + w.vals[idx]
+  return w
+
+io run_break (n: U32): U32 =>
+  let w = $World {{ vals: #[3u32, 4u32, 99u32, 10u32], acc: #[0u32], {pad_init} }}
+  return sum_with_break w n
+
+io run_nested (n: U32): U32 =>
+  let w = $World {{ vals: #[1u32, 2u32, 3u32, 4u32], acc: #[0u32], {pad_init} }}
+  w := nested_carry_draw self n 2u32
+  return w.acc[0]
+""")
+        brk_body = loop_body(wat, "sum_with_break")
+        _, brk_after = brk_body.split("loop ", 1)
+        self.assertEqual(generation_checks(brk_after), 0, brk_body)
+        nest_body = loop_body(wat, "nested_carry_draw")
+        # Both outer and inner loops reuse hoisted handles with 0 in-loop generation checks.
+        _, nest_after = nest_body.split("loop ", 1)
+        self.assertEqual(generation_checks(nest_after), 0, nest_body)
+        self.assertEqual(cli("run", module, "run_break", "4"), "7")
+        self.assertEqual(cli("run", module, "run_nested", "2"), "10")

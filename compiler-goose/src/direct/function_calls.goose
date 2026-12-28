@@ -5232,6 +5232,19 @@ fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, r
     if !body || !body.is_function || body.runtime || body.exported || bodyLendsBorrowed(g, f, tm, body, callee) { return; }
     let params = tm.bodyParameters(body);
     if params.len != arity || !coreCallTypeIsPure(tm, body.scheme.root, arity) { return; }
+    // A non-exported, non-lent function returning a concrete unshared aggregate
+    // is guaranteed by uniqueness (`result_not_owned`) never to return pooled or
+    // borrowed storage in any concrete unshared field.
+    if selected == 0xffffffff {
+        let res_core_ty = unwrapForallUsage(tm, schemeResultAfter(tm, body.scheme.root, arity));
+        if res_core_ty > types::never && !squid_check_storage_types::isShared(tm.types, res_core_ty) {
+            let rn = tm.types.node(res_core_ty);
+            if rn.tag == types::Tag.nominal || rn.tag == types::Tag.record || rn.tag == types::Tag.product {
+                seedWritableLeaves(g, f, tm, res_core_ty, result, 0, false, false);
+                g.recordInlined(target.unit, target.binding);
+            }
+        }
+    }
     // Preserve boxed `own` record writability across direct returns (`access := helper access ...`)
     // and tuple returns (`(key, access) := prepare_obstacles access ()`).
     if selected == 0xffffffff && (direct.len as i64) == arity {
@@ -5245,7 +5258,7 @@ fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, r
             }
             if blen != 0 {
                 let res_boxed, rberr = g.types.boxed(result.ty);
-                var bbud: i64 = 512;
+                var bbud: i64 = 2048;
                 if rberr == Error.none && res_boxed && result.len == 1 {
                     var sub_early = owner_unset;
                     let tail_p = boxedParamFlowIn(g, tm, params, own, body.root, bb, bo, blen, sub_early, bbud, 0);
@@ -5388,6 +5401,22 @@ fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, res
     }
     if result.len != 2 || tag != wasmty::Tag.array || g.types.arrayFrozen(result.ty) ||
         f.evidence_context != 0 { return; }
+    if !f.exported && g.hasUnit(target.unit) && target.binding != 0 {
+        let tm .= g.units[target.unit - 1];
+        let body .= tm.body(target.binding);
+        if body && body.is_function && !body.runtime && !body.exported && !bodyLendsBorrowed(g, f, tm, body, callee) &&
+            tm.bodyParameters(body).len == (direct.len as i64) &&
+            coreCallTypeIsPure(tm, body.scheme.root, direct.len as i64) {
+            let res_core_ty = unwrapForallUsage(tm, schemeResultAfter(tm, body.scheme.root, direct.len as i64));
+            if res_core_ty > types::never && !squid_check_storage_types::isShared(tm.types, res_core_ty) {
+                let rn = tm.types.node(res_core_ty);
+                if rn.tag == types::Tag.array || (rn.tag == types::Tag.nominal && coreTypeHoldsOwnedUnshared(g, tm, res_core_ty, 0)) {
+                    recordMutableScoped(g, f, result);
+                    g.recordInlined(target.unit, target.binding);
+                }
+            }
+        }
+    }
     let which = summarizeOwnerReturn(g, target, direct.len as i64);
     if which == owner_fresh {
         if !f.exported { recordMutableScoped(g, f, result); }
