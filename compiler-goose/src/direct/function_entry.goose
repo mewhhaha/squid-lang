@@ -5919,15 +5919,17 @@ recursive fn emitOrdinaryInstanceBody(g: Generator&, id: u32) -> Error {
             // locals. The frame layout and callback ABI stay unchanged.
             if call_spec.handlers_len != 0 {
                 f.lexical_len = call_spec.handlers_len as i64;
-                gget(g, g.runtime_().effect_context);
-                var at = f.lexical_len;
-                while at > 0 {
-                    at -= 1;
+                var effects: u32[16] = [0; 16];
+                for at in 0..f.lexical_len {
                     let target = call_spec.handlers[at];
-                    let address = local32(g, f);
-                    lset(g, address);
-                    f.lexical[at] = LexicalFrame { target.operation, address, target.instance };
-                    if at != 0 { lget(g, address); loadI32(g, 12); }
+                    let place = g.operationSlot(target.operation);
+                    effects[at] = place.effect;
+                    var address: u32 = 0xffffffff;
+                    for before in 0..at {
+                        if effects[before] == place.effect { address = f.lexical[before].address; break; }
+                    }
+                    if address == 0xffffffff { address = effectFrame(g, f, place.effect); }
+                    f.lexical[at] = LexicalFrame { target.operation, address, frameOffset(g, place.index), target.instance };
                 }
             }
             if call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0 {

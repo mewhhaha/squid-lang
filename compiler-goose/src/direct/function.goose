@@ -326,7 +326,7 @@ struct FlatSumDest {
 }
 // An entry names the actual frame local, never the source binding that
 // supplied it. Beyond the depth limit use the existing dynamic lookup.
-struct LexicalFrame { operation: Ty = 0, address: u32 = 0, instance: u32 = 0 }
+struct LexicalFrame { operation: Ty = 0, address: u32 = 0, offset: u32 = 0, instance: u32 = 0 }
 struct LoopCell {
     site: u32 = 0,
     address: u32 = 0xffffffff,
@@ -407,6 +407,7 @@ struct Fn {
     lexical: LexicalFrame[16] = [LexicalFrame {}; 16],
     lexical_len: i64 = 0,
     inline_operation_frame: u32 = 0xffffffff,
+    inline_operation_offset: u32 = 0,
     response_allocation: u32 = 0,
     // Scoped to an append loop. A proven reservation needs no limit
     // local. Open-ended streams refill through runtime.push instead.
@@ -3291,7 +3292,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
                 f.inline_operation_frame = 0xffffffff;
                 // The signal may immediately leave the loop through recovery.
                 flushLoopCell(g, f, f.loop_cell);
-                let saved = enterOperation(g, f, frame);
+                let saved = enterOperation(g, f, frame, f.inline_operation_offset);
                 let result, err = call(g, f, id, elide_f32_nan, elide_narrow);
                 lget(g, saved); gset(g, g.runtime_().effect_context);
                 f.inline_operation_frame = frame;
@@ -5735,7 +5736,7 @@ fn operationTarget(g: Generator&, f: Fn&, id: u32) -> u32, Ty, Error {
     if error != Error.none { return 0, 0, error; }
     let arrow = g.types.node(signature);
     if arrow.tag != wasmty::Tag.function { return 0, 0, g.fail(m, id, "operation of a non-function type"); }
-    let operation_id = g.operationId(operation);
+    let operation_id = emit::operationNumber(g.operationSlot(operation));
     let key = InstanceKey { emit::InstanceKind.operation, 0, operation_id, signature, 0, 0 };
     var instance, present = g.find(key);
     if !present {

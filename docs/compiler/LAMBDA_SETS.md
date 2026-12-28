@@ -223,8 +223,13 @@ A dynamic set of nine targets still exceeds the eight-arm dispatch limit.
 
 ## Lexically available handlers
 
+A scope has a table with the newest frame of each effect, and a frame has
+an entry for each operation of its effect. So an operation is found in one
+step, however many effects are handled and however many operations they have.
+A scope that handles more effects gets a copy of the table around it.
+
 During emission of a handler body the compiler tracks up to 16 live
-operation frames. An explicit application can use the innermost matching
+operation entries. An explicit application can use the innermost matching
 frame local, even if its handler slot is dynamic. A known slot additionally
 allows a direct adapter call. This includes state get and set adapters.
 The argument runs in the caller's context. The handler runs in the
@@ -235,7 +240,7 @@ At a direct call, a named helper can inherit the caller's handler
 information even with `@[noinline]`. Its effect row must name an installed
 operation. The specialization key records the frames from the oldest
 match through the top of the stack, including intervening handlers.
-The helper loads their addresses from the current invocation once on
+The helper loads the address of each effect's frame once on
 entry and checks the full operation type at each use. A literal handler
 can have a known call target even when it captures mutable state. The
 captured values still come from the live frame.
@@ -244,7 +249,17 @@ This uses the existing per-function specialization budget, with at most
 four levels of specialization and 256 syntax nodes per helper. Larger
 bodies can be costly to duplicate when a first-class use also needs the
 shared body. First-class operation values, deeper stacks and calls
-without sufficient handler information keep the usual runtime lookup.
+without sufficient handler information look up the frame at run time.
+
+When all bodies are emitted, the compiler knows every closure that the
+program installs for an operation. If they all have the same code, which is
+usual because an effect mostly has one handler, the operation becomes a
+direct call of it, also in recursive functions and functions that are values,
+and a small handler becomes a part of its callers. The switch to the outer
+context goes away around handlers that cannot see it: those that perform no
+operations, install no handlers, and call no closures and no host functions.
+Builds that keep their bodies for later edits skip this step.
+
 `--report-alloc` identifies `lexical-frame` and `lexical-target` decisions
 by unit, byte offset and emitting instance.
 
@@ -269,5 +284,5 @@ compares fresh, retained and disabled-specialization execution.
 
 Handler diagnostics now distinguish a missing lexical context, a depth
 limit and a missing matching frame. A dynamic handler can still avoid
-the frame search while keeping an indirect call. Inspect the final
+the lookup of its frame while keeping an indirect call. Inspect the final
 module with [optimization checks](RECEIPTS.md) to enforce a requirement.

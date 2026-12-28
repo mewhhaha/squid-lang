@@ -27,7 +27,7 @@ its dispatch and scratch budgets.
 ```sh
 d=docs/compiler/receipts
 squid build "$d/state.sq" build/receipts/state.wasm --function run \
-  --require no-indirect --max-scratch 48 --max-journal 0 --json
+  --require no-indirect --max-scratch 64 --max-journal 0 --json
 ```
 
 To run the same check in two steps, keep the compiler's diagnostics.
@@ -38,12 +38,13 @@ compiler-goose/build/squidc-goose build-project "$d/state.sq" build/receipts/sta
   --std-root std --prelude std/prelude.sq --report-alloc 2>build/receipts/state.log
 python3 scripts/check_optimizations.py build/receipts/state.wasm --function run \
   --report build/receipts/state.log --entry "$d/state.sq" \
-  --require no-indirect --max-scratch 48 --max-journal 0
+  --require no-indirect --max-scratch 64 --max-journal 0
 ```
 
-A limit of 47 fails with `scratch limit 47 B, upper bound 48 B`.
-The source hints identify state operations on lines 6 and 7. One state
-cell and two frames each occupy a 16-byte slot. Requiring `no-scratch` also fails and identifies a
+A limit of 63 fails with `scratch limit 63 B, upper bound 64 B`.
+The source hints identify state operations on lines 6 and 7. The state
+cell takes 16 bytes, the frame of the effect with its two operations 32,
+and the table of the scope 16. Requiring `no-scratch` also fails and identifies a
 `runtime.stack` request. When only the final value matters and there
 are no other consumers of the state effect, the loop can use a scalar
 accumulator.

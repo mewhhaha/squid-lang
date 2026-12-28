@@ -3,59 +3,95 @@
 namespace squid_direct_function;
 namespace core = squid_check_core;
 namespace emit = squid_direct_emit;
+namespace operations = squid_direct_operations;
+namespace reloc = squid_direct_relocations;
+namespace rt = squid_direct_runtime;
 namespace wasmty = squid_direct_types;
+namespace wasm = squid_direct_writer;
 namespace intmap = squid_support_intmap;
 import .function;
+import direct.operations;
 
-// The trampoline body: run the newest frame for this operation in the context
-// it was installed in.
+// Frames of installed providers. `effect_context` holds the address of a table
+// with the newest frame of each effect, so that a program finds an operation in
+// one step, whatever else is installed. Every installation makes a new table.
+fn frameBytes(g: const Generator&) -> u32 { return if g.s.has_use_batch && g.s.sys_wire_unit != 0 { 20 } else { 12 }; }
+fn frameOffset(g: const Generator&, index: u32) -> u32 { return index * frameBytes(g); }
+fn effectFrame(g: Generator&, f: Fn&, effect: u32) -> u32 {
+    let frame = local32(g, f);
+    gget(g, g.runtime_().effect_context);
+    loadI32(g, effect * 4);
+    lset(g, frame);
+    return frame;
+}
+
+// The trampoline body: run the newest entry for this operation in the context
+// it was installed in. `finishOperations` replaces it if it can.
 recursive fn operationBody(g: Generator&, f: Fn&, instance_id: u32, argument: Val) -> Val, Error {
     let key = g.s.instances[instance_id].key;
-    let effect_context = g.runtime_().effect_context;
-    let frame = local32(g, f);
-    opIndex(g, OP_global_get, effect_context);
-    opIndex(g, OP_local_set, frame);
-    let found = open(g, f, OP_block);
-    let search = open(g, f, OP_loop);
+    let place = emit::numberedOperation(key.id);
+    let frame = effectFrame(g, f, place.effect);
+    let offset = frameOffset(g, place.index);
     // An unhandled operation: the checker rejects these in exports.
-    opIndex(g, OP_local_get, frame);
+    lget(g, frame);
     op(g, OP_i32_eqz);
-    op(g, OP_if_);
-    op(g, 0x40);
+    let _ = open(g, f, OP_if_);
     op(g, OP_unreachable_);
-    op(g, OP_end);
-    opIndex(g, OP_local_get, frame);
-    memoryOp(g, OP_i32_load, 0);
-    i32Const(g, key.id);
-    op(g, OP_i32_eq);
-    br(g, f, OP_br_if, found);
-    opIndex(g, OP_local_get, frame);
-    memoryOp(g, OP_i32_load, 12);
-    opIndex(g, OP_local_set, frame);
-    br(g, f, OP_br, search);
     close(g, f);
-    close(g, f);
-    let saved = local32(g, f);
-    opIndex(g, OP_global_get, effect_context);
-    opIndex(g, OP_local_set, saved);
-    opIndex(g, OP_local_get, frame);
-    memoryOp(g, OP_i32_load, 12);
-    opIndex(g, OP_global_set, effect_context);
     let slot = local32(g, f);
     let env = local32(g, f);
-    opIndex(g, OP_local_get, frame);
-    memoryOp(g, OP_i32_load, 4);
-    opIndex(g, OP_local_set, slot);
-    opIndex(g, OP_local_get, frame);
-    memoryOp(g, OP_i32_load, 8);
-    opIndex(g, OP_local_set, env);
-    let signature = key.ty;
-    let result, error = applyClosure(g, f, valOf2(g, signature, slot, env), argument, 0);
+    lget(g, frame); loadI32(g, offset); lset(g, slot);
+    lget(g, frame); loadI32(g, offset + 4); lset(g, env);
+    let saved = enterOperation(g, f, frame, offset);
+    let result, error = applyClosure(g, f, valOf2(g, key.ty, slot, env), argument, 0);
     if error != Error.none { return result, error; }
-    opIndex(g, OP_local_get, saved);
-    opIndex(g, OP_global_set, effect_context);
+    lget(g, saved); gset(g, g.runtime_().effect_context);
     return result, Error.none;
 }
+
+// Whether two instances run the same code. A handler in a generic function has
+// one instance of its operations for each type of the function.
+fn sameCode(g: const Generator&, left: u32, right: u32) -> bool {
+    if left == right { return true; }
+    let base = g.module.imports.len;
+    let a = g.module.functions[g.s.instances[left].function - base];
+    let b = g.module.functions[g.s.instances[right].function - base];
+    return a.signature == b.signature && wasm::text(g.module, a.body) == wasm::text(g.module, b.body);
+}
+// Once everything is emitted, all closures that a program installs for an
+// operation are known. A program usually has one handler for an effect. Then
+// the operation is a direct call, also where its handler is not in sight: in
+// recursive functions and in functions that are values.
+fn finishOperations(g: Generator&) {
+    if !g.s.has_rt || g.s.rt.effect_open == 0 { return; }
+    rt::emitEffectOpen(g.module, g.s.rt, g.s.effect_ids.count as u32);
+    // A later build replays single bodies, and they may install another closure.
+    if g.module.memory64 || reloc::isRecording() { return; }
+    var known = emit::U64Map {};
+    var unknown = emit::U64Map {};
+    for provider in g.s.operation_providers {
+        let before, found = known.get(provider.operation);
+        if provider.instance == 0 || (found && !sameCode(g, before, provider.instance)) { unknown.put(provider.operation, 1); }
+        if !found { known.put(provider.operation, provider.instance); }
+    }
+    var targets: operations::Target[>..<] = [];
+    for item in g.s.instances {
+        if item.key.kind != emit::InstanceKind.operation || unknown.contains(item.key.id) { continue; }
+        let target, found = known.get(item.key.id);
+        if !found || g.s.instances[target].key.ty != item.key.ty && !stateAccess(g, target) { continue; }
+        let function = g.module.functions[item.function - g.module.imports.len];
+        let called = g.s.instances[target].function;
+        if g.module.functions[called - g.module.imports.len].signature != function.signature { continue; }
+        let place = emit::numberedOperation(item.key.id);
+        targets.push(operations::Target { operation: item.function, called: called, table: place.effect * 4, entry: frameOffset(g, place.index) });
+    }
+    operations::run(g.module, g.s.rt.effect_context, targets[..]);
+}
+fn stateAccess(g: const Generator&, instance: u32) -> bool {
+    let kind = g.s.instances[instance].key.kind;
+    return kind == emit::InstanceKind.state_get || kind == emit::InstanceKind.state_set;
+}
+
 // A literal arm may capture a mutable cell. Its adapter is still fixed
 // even when general closure specialization cannot propagate its captures.
 recursive fn providerImplementation(g: Generator&, f: Fn&, id: u32, target: u32&) -> Val, Error {
@@ -689,7 +725,7 @@ recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             intmap::put(g.s.map_pool, f.with_cells, outer_b, outer_val.ty);
         }
     }
-    var prev_frame = saved;
+    let made = g.s.provider_entry_count;
     for ei in extra_start..extra_end {
         let child = g.units[f.unit - 1].extra[ei];
         let cn = g.units[f.unit - 1].node(child);
@@ -734,9 +770,10 @@ recursive fn withHandleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 enc_slot = es;
                 dec_slot = ds;
             }
-            prev_frame = pushFrameWithBatch(g, f, shape.a, w(g, prov, 0), w(g, prov, 1), prev_frame, enc_slot, dec_slot, target);
+            prepareProvider(g, emit::ProviderEntry { operation: shape.a, slot: w(g, prov, 0), environment: w(g, prov, 1), enc_slot: enc_slot, dec_slot: dec_slot, target: target });
         }
     }
+    installProviders(g, f, saved, made);
     for ci in 0..cell_count {
         bindPut(g, f, outer_bs[ci], prev_vals[ci]);
         intmap::put(g.s.map_pool, f.with_cells, outer_bs[ci], prev_cells[ci]);
@@ -825,7 +862,9 @@ recursive fn handleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         provider => {
             let pmerr = materializeVal(g, f, provider);
             if pmerr != Error.none { return neverVal(), pmerr; }
-            pushFrame(g, f, shape.a, w(g, provider, 0), w(g, provider, 1), saved);
+            let made = g.s.provider_entry_count;
+            prepareProvider(g, emit::ProviderEntry { operation: shape.a, slot: w(g, provider, 0), environment: w(g, provider, 1) });
+            installProviders(g, f, saved, made);
         },
         state_provider => {
             let get_operation = g.types.words[shape.a];
@@ -842,11 +881,10 @@ recursive fn handleNodeBody(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if error != Error.none { return neverVal(), error; }
             let set, set_target, error = stateAccessor(g, f, emit::InstanceKind.state_set, state, id);
             if error != Error.none { return neverVal(), error; }
-            let frame = local32(g, f);
-            pushFrame(g, f, get_operation, get, address, saved, get_target);
-            opIndex(g, OP_global_get, effect_context);
-            opIndex(g, OP_local_set, frame);
-            pushFrame(g, f, set_operation, set, address, frame, set_target);
+            let made = g.s.provider_entry_count;
+            prepareProvider(g, emit::ProviderEntry { operation: get_operation, slot: get, environment: address, target: get_target });
+            prepareProvider(g, emit::ProviderEntry { operation: set_operation, slot: set, environment: address, target: set_target });
+            installProviders(g, f, saved, made);
         },
         _ => {
             g.failOpen(m, id);
@@ -987,11 +1025,11 @@ recursive fn smallHandlerBody(m: const Module&, id: u32, budget: i64&, promote: 
     }
 }
 
-fn enterOperation(g: Generator&, f: Fn&, frame: u32) -> u32 {
+fn enterOperation(g: Generator&, f: Fn&, frame: u32, offset: u32) -> u32 {
     let ctx = g.runtime_().effect_context;
     let saved = local32(g, f);
     gget(g, ctx); lset(g, saved);
-    lget(g, frame); loadI32(g, 12); gset(g, ctx);
+    lget(g, frame); loadI32(g, offset + 8); gset(g, ctx);
     return saved;
 }
 
@@ -1082,7 +1120,7 @@ recursive fn inlineHandler(g: Generator&, f: Fn&, known: LexicalFrame, signature
     let depth = abortTarget(g, f);
     if depth == 0 { return neverVal(), false, Error.none; }
     f.abort_depth = depth;
-    let value, used, err = tryInlineKnownLambda(g, f, closure, args, chain, 0, id, false, frame);
+    let value, used, err = tryInlineKnownLambda(g, f, closure, args, chain, 0, id, false, frame, known.offset);
     f.abort_depth = saved;
     abort_checked = used;
     return value, used, err;
@@ -1116,13 +1154,18 @@ recursive fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u3
             let result, used, error = inlineHandler(g, f, known, signature, argument, id, abort_checked);
             if used || error != Error.none { return result, true, error; }
         }
+        let env = local32(g, f);
+        lget(g, known.address); loadI32(g, known.offset + 4); lset(g, env);
+        // Nothing looks at the context while an arm without effects runs.
+        if known.instance != 0 && nonAbortingClosure(g, known.instance) {
+            let result, error = callClosureInstanceDirect(g, f, known.instance, env, signature, argument, id, false);
+            return result, true, error;
+        }
         // As in the trampoline, the handler sees its defining outer
         // context. Evaluate the argument before switching, and never tail
         // call across the restore.
         let ctx = g.runtime_().effect_context;
-        let saved = enterOperation(g, f, known.address);
-        let env = local32(g, f);
-        lget(g, known.address); loadI32(g, 8); lset(g, env);
+        let saved = enterOperation(g, f, known.address, known.offset);
         if known.instance != 0 {
             let result, error = callClosureInstanceDirect(g, f, known.instance, env, signature, argument, id, false);
             lget(g, saved); gset(g, ctx);
@@ -1130,7 +1173,7 @@ recursive fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u3
         }
         reportDecision(g, f, id, "handler", "known", "lexical-frame");
         let slot = local32(g, f);
-        lget(g, known.address); loadI32(g, 4); lset(g, slot);
+        lget(g, known.address); loadI32(g, known.offset); lset(g, slot);
         let result, error = applyClosure(g, f, valOf2(g, signature, slot, env), argument, id);
         lget(g, saved); gset(g, ctx);
         return result, true, error;
@@ -1139,44 +1182,85 @@ recursive fn lexicalOperation(g: Generator&, f: Fn&, head: u32, arg: u32, id: u3
     return neverVal(), false, Error.none;
 }
 
-// Pushes a frame {operation, slot, environment, previous[, enc_slot, dec_slot]}
-// and makes it the effect context. `slot` and `environment` are locals.
-// Uses 24 bytes only when `std/sys_wire` is loaded (preserving 16-byte layout
-// for all non-sys programs).
-fn pushFrameWithBatch(g: Generator&, f: Fn&, operation: Ty, slot: u32, environment: u32, previous: u32, enc_slot: u32, dec_slot: u32, target: u32 = 0) -> u32 {
-    let operation_id = g.operationId(operation);
-    let effect_context = g.runtime_().effect_context;
-    let has_batch = g.s.has_use_batch && g.s.sys_wire_unit != 0;
-    let frame = allocate(g, f, if has_batch { 24 } else { 16 });
-    let sources: u32[4] = [0, slot, environment, previous];
-    for index in 0..4 {
-        opIndex(g, OP_local_get, frame);
-        if index == 0 { i32Const(g, operation_id); } else { opIndex(g, OP_local_get, sources[index]); }
-        memoryOp(g, OP_i32_store, (index * 4) as u32);
-    }
-    if has_batch {
-        opIndex(g, OP_local_get, frame);
-        i32Const(g, enc_slot);
-        memoryOp(g, OP_i32_store, 16);
-        opIndex(g, OP_local_get, frame);
-        i32Const(g, dec_slot);
-        memoryOp(g, OP_i32_store, 20);
-    }
-    opIndex(g, OP_local_get, frame);
-    opIndex(g, OP_global_set, effect_context);
-    if f.lexical_len < 16 {
-        var instance = target;
-        if instance == 0 {
-            let index = findKnownClosure(f, slot, environment);
-            if index >= 0 { instance = f.known_closures[index].instance_id; }
-        }
-        f.lexical[f.lexical_len] = LexicalFrame { operation, frame, instance };
-    }
-    f.lexical_len += 1;
-    return frame;
+fn prepareProvider(g: Generator&, entry: emit::ProviderEntry) {
+    if g.s.provider_entry_count < g.s.provider_entries.len { g.s.provider_entries[g.s.provider_entry_count] = entry; }
+    else { g.s.provider_entries.push(entry); }
+    g.s.provider_entry_count += 1;
 }
-fn pushFrame(g: Generator&, f: Fn&, operation: Ty, slot: u32, environment: u32, previous: u32, target: u32 = 0) {
-    let _ = pushFrameWithBatch(g, f, operation, slot, environment, previous, 0, 0, target);
+// Makes one frame for each effect that the provider entries from `first_entry` on
+// belong to, and makes them the effect context. All of them run in the context `saved`.
+fn installProviders(g: Generator&, f: Fn&, saved: u32, first_entry: u32) {
+    var entries: emit::ProviderEntry[>..<] = [];
+    for entry in g.s.provider_entries[first_entry..g.s.provider_entry_count] { entries.push(entry); }
+    if entries.len == 0 { return; }
+    g.s.provider_entry_count = first_entry;
+    let rt = g.runtime_();
+    // A replayed body can install the first provider of the program.
+    if g.s.replaying && rt.effect_open == 0 { g.s.dep_match = false; }
+    let context = local32(g, f);
+    var places: emit::OperationSlot[>..<] = [];
+    var frames: u32[>..<] = [];
+    for entry, at in entries {
+        let place = g.operationSlot(entry.operation);
+        var frame: u32 = 0xffffffff;
+        for before, other in places { if before.effect == place.effect { frame = frames[other]; break; } }
+        if frame == 0xffffffff {
+            frame = allocate(g, f, frameOffset(g, place.count));
+            var supplied: u32 = 0;
+            for other in entries[at..] { if g.operationSlot(other.operation).effect == place.effect { supplied += 1; } }
+            // The scope keeps the older providers of the other operations.
+            if supplied < place.count { keepEntries(g, f, saved, place, frame); }
+        }
+        places.push(place);
+        frames.push(frame);
+        var target = entry.target;
+        if target == 0 {
+            let known = findKnownClosure(f, entry.slot, entry.environment);
+            if known >= 0 { target = f.known_closures[known].instance_id; }
+        }
+        g.recordProvider(emit::operationNumber(place), target);
+        let offset = frameOffset(g, place.index);
+        lget(g, frame); lget(g, entry.slot); memoryOp(g, OP_i32_store, offset);
+        lget(g, frame); lget(g, entry.environment); memoryOp(g, OP_i32_store, offset + 4);
+        lget(g, frame); lget(g, saved); memoryOp(g, OP_i32_store, offset + 8);
+        if frameBytes(g) > 12 {
+            lget(g, frame); i32Const(g, entry.enc_slot); memoryOp(g, OP_i32_store, offset + 12);
+            lget(g, frame); i32Const(g, entry.dec_slot); memoryOp(g, OP_i32_store, offset + 16);
+        }
+        if f.lexical_len < 16 { f.lexical[f.lexical_len] = LexicalFrame { entry.operation, frame, offset, target }; }
+        f.lexical_len += 1;
+    }
+    noteAllocation(f);
+    lget(g, saved);
+    callf(g, rt.effect_open);
+    lset(g, context);
+    for place, at in places {
+        var first = true;
+        for before in places[..at] { first = first && before.effect != place.effect; }
+        if !first { continue; }
+        lget(g, context); lget(g, frames[at]); memoryOp(g, OP_i32_store, place.effect * 4);
+    }
+    lget(g, context);
+    gset(g, rt.effect_context);
+}
+fn keepEntries(g: Generator&, f: Fn&, saved: u32, place: emit::OperationSlot, frame: u32) {
+    let bytes = frameOffset(g, place.count);
+    let older = local32(g, f);
+    lget(g, saved);
+    lset(g, older);
+    lget(g, saved);
+    let _ = open(g, f, OP_if_);
+    lget(g, saved); loadI32(g, place.effect * 4); lset(g, older);
+    close(g, f);
+    lget(g, older);
+    let _ = open(g, f, OP_if_);
+    memoryCopy(g, frame, 0, older, bytes);
+    op(g, OP_else_);
+    lget(g, frame);
+    i32Const(g, 0);
+    i32Const(g, bytes);
+    memoryFillOp(g);
+    close(g, f);
 }
 // A local holding the table slot of a state cell accessor closure.
 fn stateAccessor(g: Generator&, f: Fn&, kind: InstanceKind, state: Ty, id: u32) -> u32, u32, Error {

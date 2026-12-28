@@ -901,7 +901,7 @@ recursive fn inlineLambdaBody(g: Generator&, f: Fn&, body: u32, kc: const KnownC
     return stmt(g, f, body);
 }
 
-recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_args: Vals, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool, operation_frame: u32 = 0xffffffff) -> Val, bool, Error {
+recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_args: Vals, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool, operation_frame: u32 = 0xffffffff, operation_offset: u32 = 0) -> Val, bool, Error {
     if f.inline_depth >= 20 {
         return neverVal(), false, Error.none;
     }
@@ -1184,7 +1184,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         // operation keeps the original direct-call instruction sequence.
         let start = g.s.code.len;
         let env_local = local32(g, f);
-        lget(g, operation_frame); loadI32(g, 8); lset(g, env_local);
+        lget(g, operation_frame); loadI32(g, operation_offset + 4); lset(g, env_local);
         let elem = g.types.node(kc.cap_tys[0]).a;
         if promote_cell && isWideLoopCell(tagOf(g, elem)) {
             // These two loads use only locals and fixed memory offsets.
@@ -1223,9 +1223,11 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     }
     let saved_lexical = f.lexical_len;
     let saved_frame = f.inline_operation_frame;
+    let saved_offset = f.inline_operation_offset;
     if operation_frame != 0xffffffff {
         f.lexical_len = 0;
         f.inline_operation_frame = operation_frame;
+        f.inline_operation_offset = operation_offset;
     }
     // In flat_map, a callback often constructs a stream for each
     // element. Its arguments are already in locals. A straight-line
@@ -1255,6 +1257,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.promote_tail_return_depth = saved_promote_ret;
     if threaded { f.loop_cell = saved_cell; }
     f.inline_operation_frame = saved_frame;
+    f.inline_operation_offset = saved_offset;
     f.lexical_len = saved_lexical;
     var final_err = b_err;
     let no_early_exit = s.slots[slot].deliver_count == 0;
