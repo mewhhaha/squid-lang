@@ -981,6 +981,7 @@ fn recordWindowOffset(f: Fn&, result: u32, index: u32, offset: ConstU32) {
 recursive fn sameInvariantInputs(g: const Generator&, f: const Fn&, m: const Module&, id: u32, limit: u32) -> bool {
     let n = m.node(id);
     if n.tag == core::Tag.constant { return true; }
+    if n.tag == core::Tag.reference && !isLocalOrParamRef(m, id) { return true; }
     if n.tag == core::Tag.scalar {
         return sameInvariantInputs(g, f, m, n.a, limit) && sameInvariantInputs(g, f, m, n.b, limit);
     }
@@ -995,7 +996,7 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
     if !stack_result {
         for at in 0..f.invariants_len {
             let item = f.invariants[at];
-            if item.node == id && item.serial == f.serial &&
+            if item.const_unit == 0 && item.node == id && item.serial == f.serial &&
                 sameInvariantInputs(g, f, m, id, item.bindings_end) { return item.value, Error.none; }
         }
     }

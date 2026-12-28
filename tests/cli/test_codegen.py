@@ -2788,14 +2788,21 @@ func guarded (n: U32): U32 =>
   return b.xs[0] + b.saved[0]
 
 io check (n: U32): U32 => return guarded n
+io check_exported (xs: own #[U32]): U32 =>
+  let n = xs.length
+  let b = $Big {{ xs, saved: pool, {values} }}
+  b.xs[0] := 7
+  return b.xs[0] + b.saved[0]
 """
         module, wat = self.wave7("boxed_carry", source)
         guard = r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz"
         self.assertNotRegex(named_body(wat, "edit"), guard)
-        self.assertRegex(named_body(wat, "guarded"), guard)
+        self.assertNotRegex(named_body(wat, "guarded"), guard)
+        self.assertRegex(named_body(wat, "check_exported"), guard)
         for n, result in [(0, 0), (4, 7)]:
             self.assertEqual(cli("run", module, "run", str(n)), str(result))
         self.assertEqual(cli("run", module, "check", "0"), "14")
+        self.assertEqual(cli("run", module, "check_exported", "#[1]"), "14")
         # A fresh box can contain a static owner. Writing that field
         # directly must be rejected before the backend even runs.
         self.assert_ownership_error(source.replace("b.xs[0] := 7", "b.saved[0] := 7"))
@@ -3426,6 +3433,7 @@ io branch_span (i: U32): U32 =>
         for name in ("tuple_span", "record_span"):
             body = named_body(wat, name)
             self.assertRegex(body, r"\$(part\.)?pool\.payload")
+            self.assertIn("global.get", body, body)
             self.assertNotIn("i32.gt_u", body)
             self.assertEqual(cli("run", module, name, "2"), "29")
             cli("run", module, name, "3", status=3)
@@ -3500,6 +3508,7 @@ io dynamic (stop: U32): U32 =>
 """)
         span = named_body(wat, "span")
         self.assertRegex(span, r"\$(?:part\.)?pool\.table")
+        self.assertIn("global.get", span, span)
         self.assertEqual(generation_checks(span), 0, span)
         self.assertNotIn("i32.gt_u", span)
         self.assertIn("i32.gt_u", named_body(wat, "dynamic"))
@@ -5562,6 +5571,232 @@ io verify_bits (z: F32): #[U32] =>
         # Verify parallel emission produces byte-identical Wasm.
         par_src = self.work / "w21_nan_par.sq"
         par_out = self.work / "w21_nan_par.wasm"
+        par_src.write_text(src)
+        res = subprocess.run(
+            [str(COMPILER), "build-project", str(par_src), str(par_out),
+             "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq"),
+             "--runtime-index-checks", "--frontend-workers", "2"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
+
+    def test_wave22_path_checked_in_place_boxed_updates_and_fork_rollback(self):
+        pad18 = ", ".join(f"p{i}: U32" for i in range(18))
+        pad18_init = ", ".join(f"p{i}: {i + 1}u32" for i in range(18))
+        pad10 = ", ".join(f"q{i}: U32" for i in range(10))
+        pad10_init = ", ".join(f"q{i}: {i}u32" for i in range(10))
+        src = f"""type PureSub is data = $PureSub {{ x: U32, {pad18} }}
+type Mixed is data = $Mixed {{
+  a: #[U32], b: #[U32], c: #[U32], d: #[U32], e: #[U32], f: #[U32],
+  sub: PureSub, {pad10}
+}}
+
+@[noinline]
+func peek_a (m: Mixed): U32 => m.a.length + m.sub.x
+
+@[noinline]
+func update_mixed (own m: Mixed) -> (n: U32): Mixed =>
+  let base = peek_a m
+  for i in 0u32..n:
+    if i % 2u32 == 0u32:
+      m.a := @storage.push self (base + i)
+    else:
+      m.b := @storage.push self (base + i)
+  return m
+
+@[noinline]
+func update_open (own m) -> (v: U32) =>
+  m.c := @storage.push self v
+  m.d := @storage.push self (v + 1u32)
+  return m
+
+@[noinline]
+func update_sub_alias (own m: Mixed): (U32, U32) =>
+  let snap = m.sub
+  m.sub.x := 99u32
+  return (snap.x, m.sub.x)
+
+@[noinline]
+func push_forkable (own m: Mixed) -> (v: U32): Mixed =>
+  m.a := @storage.push self v
+  m.q0 := v + 1u32
+  return m
+
+io run_updates (n: U32): U32 =>
+  let m = $Mixed {{
+    a: #[1u32], b: #[2u32], c: #[], d: #[], e: #[], f: #[],
+    sub: $PureSub {{ x: 10u32, {pad18_init} }}, {pad10_init}
+  }}
+  m := update_mixed self n
+  m := update_open self 5u32
+  return m.a.length * 1000u32 + m.b.length * 100u32 + m.c[0] * 10u32 + m.d[0]
+
+io run_sub_alias (z: U32): U32 =>
+  let m = $Mixed {{
+    a: #[z], b: #[], c: #[], d: #[], e: #[], f: #[],
+    sub: $PureSub {{ x: 12u32, {pad18_init} }}, {pad10_init}
+  }}
+  let (before, after) = update_sub_alias m
+  return before * 1000u32 + after
+
+io run_fork (v: U32): #[U32] =>
+  let m = $Mixed {{
+    a: #[3u32], b: #[], c: #[], d: #[], e: #[], f: #[],
+    sub: $PureSub {{ x: 1u32, {pad18_init} }}, {pad10_init}
+  }}
+  let inside = fork m:
+    let next = push_forkable m v
+    return next.a.length * 100u32 + next.q0
+  m := push_forkable self (v + 10u32)
+  return #[inside, m.a.length, m.a[1], m.q0]
+
+io run_stress (n: U32): U32 =>
+  let m = $Mixed {{
+    a: #[], b: #[], c: #[], d: #[], e: #[], f: #[],
+    sub: $PureSub {{ x: 1u32, {pad18_init} }}, {pad10_init}
+  }}
+  for i in 0u32..n:
+    m.a := @storage.push self i
+  return m.a.length
+"""
+        module, wat = self.wave7("w22_boxed_inplace", src)
+        upd = named_body(wat, "update_mixed")
+        self.assertNotIn("call $runtime.stack", upd, upd)
+        opn = named_body(wat, "update_open")
+        self.assertNotIn("call $runtime.stack", opn, opn)
+        self.assertNotIn("memory.copy", opn, opn)
+        self.assertEqual(cli("run", module, "run_updates", "4"), "3356")
+        self.assertEqual(cli("run", module, "run_sub_alias", "1"), "12099")
+        self.assertEqual(cli("run", module, "run_fork", "7"), "#[208, 2, 17, 18]")
+        self.assertEqual(cli("run", module, "run_stress", "5000"), "5000")
+
+    def test_wave23_inline_const_pool_fast_path_and_mixed_tuple_nan(self):
+        src = """@[noinline]
+func build_lazy (u: Unit): #[U32] => @array.generate 4u32 (func i => (i + 1u32) * 10u32)
+
+@[noinline]
+func build_scalar (u: Unit): U32 =>
+  let xs = @array.generate 4u32 (func i => (i + 1u32) * 100u32)
+  return xs[0] + xs[1] + xs[2] + xs[3]
+
+const static_table: #[U32] = @array.generate 4u32 (func i => (i + 1u32) * 10u32)
+const lazy_table: #[U32] = build_lazy ()
+const lazy_scalar: U32 = build_scalar ()
+
+@[noinline]
+func sum_static (i: U32): U32 =>
+  let a = static_table[i % 4u32]
+  let b = static_table[(i + 1u32) % 4u32]
+  return a + b
+
+@[noinline]
+func sum_lazy (i: U32): U32 =>
+  let a = lazy_table[i % 4u32]
+  let b = lazy_table[(i + 1u32) % 4u32]
+  return a + b
+
+@[noinline]
+func read_scalar (i: U32): U32 => lazy_scalar + lazy_scalar + i
+
+func mixed_pair (a: F32): (F32, Bool) =>
+  return (a + 1.0, a > 0.0)
+
+io run_mixed (a: F32): F32 =>
+  let (x, ok) = mixed_pair a
+  return if ok then x * 2.0 else 0.0
+
+io run_pool (i: U32): U32 => sum_static i + sum_lazy i + read_scalar i
+"""
+        module, wat = self.wave7("w23_pool_nan", src)
+        for name in ("sum_static", "sum_lazy", "read_scalar"):
+            fn = named_body(wat, name)
+            self.assertIn("else", fn, fn)
+            fast_path, cold_path = fn.split("else", 1)
+            self.assertIn("global.get", fast_path, fn)
+            self.assertEqual(fast_path.count("call "), 0, fn)
+            self.assertTrue(
+                "call $pool." in cold_path or "call $part.pool." in cold_path or "global.set" in cold_path,
+                fn,
+            )
+        mx = named_body(wat, "run_mixed")
+        # Only the final returned `x * 2.0` needs canonicalization; intermediate `a + 1.0` is elided.
+        self.assertEqual(mx.count("f32.const nan"), 1, mx)
+        self.assertEqual(cli("run", module, "run_pool", "1"), "2101")
+        self.assertEqual(cli("run", module, "run_pool", "3"), "2103")
+        self.assertEqual(cli("run", module, "run_mixed", "2.5"), "7.0")
+        self.assertEqual(cli("run", module, "run_mixed", "-1.0"), "0.0")
+
+    def test_wave24_const_fn_record_spec_zero_copy_construct_and_const_hoist(self):
+        pad34 = ", ".join(f"f{i}: U32" for i in range(34))
+        pad34_init = ", ".join(f"f{i}: x + {i}u32" for i in range(34))
+        pad34_sum = " + ".join(f"b.f{i}" for i in range(34))
+        src = f"""type Big is data = $Big {{ a: U32, {pad34} }}
+
+const length = 4.8
+const segs: U32 = 14u32
+const link = length / U32.to_f32 segs
+
+func add_one (x: U32): U32 => x + 1u32
+func scale_two (x: U32): U32 => x * 2u32
+func id_fn (x: a): a => x
+const ops = {{ add: add_one, scale: scale_two, id: id_fn }}
+
+func apply_ops ops_rec -> (x: U32): U32 =>
+  ops_rec.add (ops_rec.scale (ops_rec.id x))
+
+@[noinline]
+func run_with_ops (xs: &[U32]) -> ops_rec: U32 =>
+  let total: U32 = 0u32
+  for x in xs:
+    total := self + apply_ops ops_rec x
+  return total
+
+@[noinline]
+func make_big (x: U32): Big =>
+  return $Big {{ a: x, {pad34_init} }}
+
+@[noinline]
+func sum_links (n: U32) -> (base: F32): F32 =>
+  let acc: F32 = base
+  for i in 0u32..n:
+    acc := self + (U32.to_f32 i - link)
+  return acc
+
+io run_ops (n: U32): U32 =>
+  let xs = @array.generate n (func i => i + 1u32)
+  return run_with_ops (&xs[..]) ops
+
+io run_big (x: U32): U32 =>
+  let b = make_big x
+  return b.a + {pad34_sum}
+
+io run_links (n: U32): F32 => sum_links n 10.0
+"""
+        module, wat = self.wave7("w24_spec_construct", src)
+        # Const function-record worker specialization eliminates all call_indirect.
+        ops_fn = next(
+            (f for f in wat.split("  (func $") if "run_with_ops" in f.splitlines()[0] and "loop " in f),
+            "",
+        )
+        self.assertTrue(ops_fn, wat)
+        self.assertEqual(ops_fn.count("call_indirect"), 0, ops_fn)
+        # Single-constructor boxed nominal wrapping a record literal allocates once with 0 memory.copy.
+        mb = named_body(wat, "make_big")
+        self.assertEqual(mb.count("call $runtime.stack"), 1, mb)
+        self.assertEqual(mb.count("memory.copy"), 0, mb)
+        # Non-trivial module-level const F32 (`link = 4.8 / U32.to_f32 14`) is hoisted before the loop.
+        sl = loop_body(wat, "sum_links")
+        _, after_loop = sl.split("loop ", 1)
+        self.assertEqual(after_loop.count("f32.div"), 0, sl)
+        self.assertEqual(cli("run", module, "run_ops", "4"), "24")
+        self.assertEqual(cli("run", module, "run_big", "5"), str(5 + sum(5 + i for i in range(34))))
+        got_links = float(cli("run", module, "run_links", "5"))
+        want_links = 10.0 + sum(float(i) - (4.8 / 14.0) for i in range(5))
+        self.assertAlmostEqual(got_links, want_links, places=4)
+        # Parallel and serial builds must be byte-identical.
+        par_src = self.work / "w24_par.sq"
+        par_out = self.work / "w24_par.wasm"
         par_src.write_text(src)
         res = subprocess.run(
             [str(COMPILER), "build-project", str(par_src), str(par_out),

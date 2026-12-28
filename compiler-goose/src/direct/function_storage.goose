@@ -56,6 +56,7 @@ fn memoryCopyOp(g: Generator&) {
     op(g, 0);
 }
 fn memoryCopy(g: Generator&, to: u32, to_offset: u32, from: u32, bytes: u32) {
+    if to == from && to_offset == 0 { return; }
     lget(g, to);
     if to_offset != 0 {
         i32Const(g, to_offset);

@@ -1828,6 +1828,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
                     }
                 }
                 mergeOwnership(g, f, merge, !then_diverges, else_falls, !owner);
+                mergeUniqueBoxed(g, f, m, merge, !then_diverges, else_falls, bound_val);
                 if !owner && hasWritableFieldsAt(g, f, merge.result, f.loop_depth) &&
                     !storage::isShared(m.types, m.binding(merge.result).ty) {
                     seedWritableLeaves(g, f, m, m.binding(merge.result).ty, bound_val);
@@ -5417,6 +5418,32 @@ fn mergeOwnership(g: Generator&, f: Fn&, merge: core::Merge, then_falls: bool, e
     }
     intmap::put(g.s.map_pool, f.unique_owned, merge.result, fact);
 }
+fn mergeUniqueBoxed(g: Generator&, f: Fn&, m: const Module&, merge: core::Merge, then_falls: bool, else_falls: bool, bound_val: Val) {
+    if (!then_falls && !else_falls) || bound_val.len != 1 || merge.result == 0 { return; }
+    let cb, cberr = copiedBox(g, f, bound_val.ty, 0);
+    if cberr != Error.none || !cb { return; }
+    let base = ensureLocalRefs(g, m);
+    var merged_flags: u32 = 0;
+    let same_arm_binding = merge.then_binding == merge.else_binding;
+    for b, at in [merge.then_binding, merge.else_binding] {
+        if (at == 0 && !then_falls) || (at == 1 && !else_falls) { continue; }
+        if b == 0 || !isUniqueBoxed(g, f, b) || bindingCaptured(g, f, b) { return; }
+        let this_merge_uses: u32 = (if then_falls && merge.then_binding == b { 1 } else { 0 }) +
+            (if else_falls && merge.else_binding == b { 1 } else { 0 });
+        var ref_count: u32 = 0;
+        var cur = g.s.local_refs_head[(base as i64) + (b as i64)];
+        while cur != 0 {
+            let rnode = g.s.local_refs_node[(cur - 1) as i64];
+            cur = g.s.local_refs_next[(cur - 1) as i64];
+            ref_count += 1;
+            let sval, sok = intmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rnode);
+            if !sok || (sval != 1 && (sval != 2 || same_arm_binding)) { return; }
+        }
+        if uses(g, f, b) > ref_count + this_merge_uses { return; }
+        merged_flags |= uniqueBoxedFlags(g, f, b);
+    }
+    intmap::put(g.s.map_pool, f.unique_boxed, merge.result, (f.loop_depth + 1) | merged_flags);
+}
 // Binds `result` to the cell of handler state that either arm wrote. An arm
 // that did not write it can hold a plain copy of the state, as a loop's carry
 // is, and the cell has the same words.
@@ -7434,6 +7461,7 @@ recursive fn tryEmitBranchVariantMatch(g: Generator&, f: Fn&, id: u32) -> Val, b
             if isMutableOwnerTag(tagOf(g, slot_ty)) || ownedAggregateCandidate(g, f, bound_val) {
                 let is_agg = !isMutableOwnerTag(tagOf(g, slot_ty));
                 mergeOwnership(g, f, merge, m_arm0_falls, m_arm1_falls, is_agg);
+                mergeUniqueBoxed(g, f, m, merge, m_arm0_falls, m_arm1_falls, bound_val);
                 if is_agg && hasWritableFieldsAt(g, f, merge.result, f.loop_depth) &&
                     !storage::isShared(m.types, m.binding(merge.result).ty) {
                     seedWritableLeaves(g, f, m, m.binding(merge.result).ty, bound_val);
@@ -7913,6 +7941,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                 if isMutableOwnerTag(tagOf(g, slot.value.ty)) || (pm.matchArms(id).len == 2 && ownedAggregateCandidate(g, f, bound_val)) {
                     let is_agg = !isMutableOwnerTag(tagOf(g, slot.value.ty));
                     mergeOwnership(g, f, merge, lm_arm0_falls, lm_arm1_falls, is_agg);
+                    mergeUniqueBoxed(g, f, pm, merge, lm_arm0_falls, lm_arm1_falls, bound_val);
                     if is_agg && hasWritableFieldsAt(g, f, merge.result, f.loop_depth) &&
                         !storage::isShared(pm.types, pm.binding(merge.result).ty) {
                         seedWritableLeaves(g, f, pm, pm.binding(merge.result).ty, bound_val);
@@ -9110,6 +9139,7 @@ recursive fn match_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             if isMutableOwnerTag(tagOf(g, slot.value.ty)) || (arms.len == 2 && ownedAggregateCandidate(g, f, bound_val)) {
                 let is_agg = !isMutableOwnerTag(tagOf(g, slot.value.ty));
                 mergeOwnership(g, f, merge, true, true, is_agg);
+                mergeUniqueBoxed(g, f, m, merge, m_arm0_falls, m_arm1_falls, bound_val);
                 if is_agg && hasWritableFieldsAt(g, f, merge.result, f.loop_depth) &&
                     !storage::isShared(m.types, m.binding(merge.result).ty) {
                     seedWritableLeaves(g, f, m, m.binding(merge.result).ty, bound_val);
@@ -9674,7 +9704,12 @@ fn assignCarries(g: Generator&, f: Fn&, values: Vals, targets: Vals, slots: Word
         let bytes, error = blockBytes(g, f, value.ty, id);
         if error != Error.none { return error; }
         if unchanged == 0xffffffff {
+            lget(g, w(g, value, 0));
+            lget(g, w(g, target, 0));
+            op(g, OP_i32_ne);
+            let differs_plain = open(g, f, OP_if_);
             memoryCopy(g, w(g, target, 0), 0, w(g, value, 0), bytes);
+            close(g, f);
             continue;
         }
         // The same block needs no copy; another one is compared word by
@@ -14988,6 +15023,13 @@ fn recordWritableResults(g: Generator&, f: Fn&, m: const Module&, pattern: u32, 
         } else if checkedOwnerResult(g, f, m, rhs, at) {
             // A component may itself be a record containing several owners.
             intmap::put(g.s.map_pool, f.unique_owned, pat.a, WRITABLE_ONLY | (f.loop_depth + 1));
+            if value.len == 1 {
+                let is_cb, cberr = copiedBox(g, f, value.ty, 0);
+                if cberr == Error.none && is_cb {
+                    let cp_flag: u32 = if directSubfieldsOwnSafe(g, f, value.ty, false, 0) { 0 } else { UNIQUE_BOXED_CHECK_PATH };
+                    intmap::put(g.s.map_pool, f.unique_boxed, pat.a, (f.loop_depth + 1) | UNIQUE_BOXED_PREEXISTING | cp_flag);
+                }
+            }
             if isMutableOwnerTag(tagOf(g, value.ty)) {
                 recordMutableScoped(g, f, value);
             } else if ownedAggregateCandidate(g, f, value) {
@@ -15525,6 +15567,157 @@ recursive fn scanCarryUniqueBoxed(
         },
         _ => { return false; },
     }
+}
+fn updatePathSafeForCheckPath(g: Generator&, f: const Fn&, m: const Module&, id: u32, root_ty: Ty) -> bool {
+    let selectors = m.updateSelectors(id);
+    let path = m.updatePath(id);
+    let steps = max(selectors.len, path.len);
+    if steps == 0 { return false; }
+    var cur_ty = root_ty;
+    for at in 0..steps {
+        var step = default<core::UpdateStep>();
+        if selectors.len != 0 {
+            step = selectors[at];
+            if step.kind == core::UpdateKind.index {
+                return at > 0 && directSubfieldsOwnSafe(g, f, cur_ty, true, 0);
+            }
+            if step.kind != core::UpdateKind.field { return false; }
+        } else {
+            step.projection = path[at];
+        }
+        if m.projectionVariants(step.projection).len > 1 { return false; }
+        let name, has_name = updateFieldName(g, f, m, step);
+        if !has_name { return false; }
+        var rec_ty = cur_ty;
+        if tagOf(g, cur_ty) == wasmty::Tag.nominal {
+            let is_pk, _, pk_err = g.types.packedBitfieldCarrier(cur_ty);
+            if pk_err != Error.none || is_pk { return false; }
+            let cases, cerr = g.types.variants(cur_ty);
+            if cerr != Error.none || cases.len != 1 { return false; }
+            let is_out, oerr = g.types.variantOutlined(cur_ty, 0);
+            if oerr != Error.none || is_out { return false; }
+            rec_ty = g.types.variant_payloads[cases.payloads];
+        }
+        if tagOf(g, rec_ty) != wasmty::Tag.record { return false; }
+        let pos = g.types.findField(rec_ty, name);
+        if pos < 0 { return false; }
+        let next_ty = g.types.recordField(rec_ty, pos).ty;
+        if at + 1 < steps {
+            let step_cb, scberr = copiedBox(g, f, next_ty, id);
+            if scberr != Error.none || (step_cb && !directCopiedBoxHoldsOwned(g, next_ty)) {
+                return false;
+            }
+        }
+        cur_ty = next_ty;
+    }
+    return directSubfieldsOwnSafe(g, f, cur_ty, true, 0);
+}
+recursive fn scanCarryCheckPathSafe(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    loop_id: u32,
+    carry_at: i64,
+    box_ty: Ty,
+    id: u32,
+    safe_set: u32[64]&,
+    safe_len: i64&,
+    budget: i64&,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        suite, use_batch, block_ => {
+            for ch in m.children(id) {
+                if !scanCarryCheckPathSafe(g, f, m, loop_id, carry_at, box_ty, ch, safe_set, safe_len, budget) { return false; }
+            }
+            return true;
+        },
+        bind => {
+            if n.c >= 2 { return true; }
+            if n.b != 0 {
+                let rn = m.node(n.b);
+                if rn.tag == core::Tag.reference {
+                    let rb = localRef(m, n.b);
+                    if rb != 0 && inBindingSet(safe_set, safe_len, rb) {
+                        addBindingSet(safe_set, safe_len, n.a);
+                    }
+                } else if rn.tag == core::Tag.update {
+                    let rb = localRef(m, m.updateInfo(n.b).root);
+                    if rb != 0 && inBindingSet(safe_set, safe_len, rb) && updatePathSafeForCheckPath(g, f, m, n.b, box_ty) {
+                        addBindingSet(safe_set, safe_len, n.a);
+                    }
+                }
+            }
+            return true;
+        },
+        if_stmt => {
+            if !scanCarryCheckPathSafe(g, f, m, loop_id, carry_at, box_ty, n.b, safe_set, safe_len, budget) { return false; }
+            if !scanCarryCheckPathSafe(g, f, m, loop_id, carry_at, box_ty, n.c, safe_set, safe_len, budget) { return false; }
+            for mg in m.branchMerges(id) {
+                if mg.then_binding != 0 && mg.else_binding != 0 &&
+                    inBindingSet(safe_set, safe_len, mg.then_binding) &&
+                    inBindingSet(safe_set, safe_len, mg.else_binding) {
+                    addBindingSet(safe_set, safe_len, mg.result);
+                }
+            }
+            return true;
+        },
+        match_ => {
+            for arm in m.matchArms(id) {
+                if !scanCarryCheckPathSafe(g, f, m, loop_id, carry_at, box_ty, arm.body, safe_set, safe_len, budget) { return false; }
+            }
+            for mg in m.branchMerges(id) {
+                if mg.then_binding != 0 && mg.else_binding != 0 &&
+                    inBindingSet(safe_set, safe_len, mg.then_binding) &&
+                    inBindingSet(safe_set, safe_len, mg.else_binding) {
+                    addBindingSet(safe_set, safe_len, mg.result);
+                }
+            }
+            return true;
+        },
+        loop_ => {
+            let linfo = m.loopInfo(id);
+            let nested = m.loopCarries(id);
+            var carried_safe: bool[64] = [false; 64];
+            for nc, ni in nested {
+                if ni < 64 && nc.incoming != 0 && inBindingSet(safe_set, safe_len, nc.incoming) {
+                    addBindingSet(safe_set, safe_len, nc.iteration);
+                    carried_safe[ni] = true;
+                }
+            }
+            if !scanCarryCheckPathSafe(g, f, m, id, -1, box_ty, linfo.body, safe_set, safe_len, budget) { return false; }
+            for nc, ni in nested {
+                if ni < 64 && carried_safe[ni] && (nc.backedge == 0 || inBindingSet(safe_set, safe_len, nc.backedge)) {
+                    addBindingSet(safe_set, safe_len, nc.outgoing);
+                }
+            }
+            return true;
+        },
+        break_ => {
+            if n.a == loop_id && carry_at >= 0 {
+                let ch = m.children(id);
+                if carry_at < ch.len {
+                    let rb = localRef(m, ch[carry_at]);
+                    if rb == 0 || !inBindingSet(safe_set, safe_len, rb) { return false; }
+                }
+            }
+            return true;
+        },
+        _ => { return true; },
+    }
+}
+fn carryBoxedSafeForCheckPath(g: Generator&, f: const Fn&, m: const Module&, loop_id: u32, carry_at: i64, iter_b: u32, backedge_b: u32, box_ty: Ty) -> bool {
+    var safe_set: u32[64] = [0; 64];
+    var safe_len: i64 = 0;
+    addBindingSet(safe_set, safe_len, iter_b);
+    var budget: i64 = 512;
+    if !scanCarryCheckPathSafe(g, f, m, loop_id, carry_at, box_ty, m.loopInfo(loop_id).body, safe_set, safe_len, budget) {
+        return false;
+    }
+    return backedge_b == 0 || inBindingSet(safe_set, safe_len, backedge_b);
 }
 recursive fn carryBackedgeIsUniqueBoxed(
     g: Generator&,
@@ -21773,6 +21966,13 @@ recursive fn calleeUsesParamAsU64Divisor(m: const Module&, id: u32, param_b: u32
     }
 }
 
+fn isLocalOrParamRef(m: const Module&, id: u32) -> bool {
+    let b = localRef(m, id);
+    if b == 0 { return false; }
+    let k = m.binding(b).kind;
+    return k == iface::Kind.local || k == iface::Kind.parameter;
+}
+
 // Only speculate total primitive arithmetic on pre-loop locals. The local
 // watermark excludes induction variables and loop-carried replacements.
 // Record projections must be actual flat fields, never method calls.
@@ -21790,6 +21990,22 @@ recursive fn invariantScalar(g: Generator&, f: const Fn&, m: const Module&, id: 
         return invariantScalar(g, f, m, n.a, inputs, fuel) && invariantScalar(g, f, m, n.b, inputs, fuel);
     }
     let field = n.tag == core::Tag.project;
+    if !field && n.tag == core::Tag.reference && !isLocalOrParamRef(m, id) {
+        let target = g.resolve(m, m.reference(id));
+        if target.unit != 0 && g.hasUnit(target.unit) && evidenceContext(g, f, target, id) == 0 {
+            let tm .= g.units[target.unit - 1];
+            let body .= tm.body(target.binding);
+            if body && !body.is_function && !body.exported &&
+                body.scheme.variables.len == 0 {
+                var hw = false;
+                var cbud: i64 = 24;
+                if constScalarNoTrap(g, tm, body.root, 0, hw) && canInlineConstBody(g, tm, body.root, target, cbud) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
     let b = localRef(m, if field { n.a } else { id });
     if b == 0 { return false; }
     let _, cell = withCellType(g, f, b);
@@ -21812,19 +22028,169 @@ recursive fn invariantScalar(g: Generator&, f: const Fn&, m: const Module&, id: 
     return found && g.types.findField(record, name) >= 0;
 }
 
+// Whether a small `const` scalar body is total (cannot trap even if hoisted
+// above a zero-trip loop) and performs non-trivial computation worth hoisting.
+fn isCoreFloatTId(m: const Module&, ty: TId) -> bool {
+    let base = storage::unwrapDomainCarrier(m.types, ty);
+    if base == types::f32_type || base == types::f64_type { return true; }
+    if base <= types::never { return false; }
+    let tag = m.types.node(base).tag;
+    return tag == types::Tag.floating32 || tag == types::Tag.floating64;
+}
+fn constScalarOpSafe(op_: core::Op, fp: bool) -> bool {
+    return op_ == core::Op.add || op_ == core::Op.sub || op_ == core::Op.mul ||
+        op_ == core::Op.neg || op_ == core::Op.abs ||
+        op_ == core::Op.convert_u32_f32 || op_ == core::Op.convert_i32_f32 ||
+        (fp && (op_ == core::Op.div || op_ == core::Op.sqrt || op_ == core::Op.floor || op_ == core::Op.ceil || op_ == core::Op.trunc || op_ == core::Op.numeric_convert));
+}
+recursive fn constScalarNoTrap(g: Generator&, tm: const Module&, id: u32, depth: i64, has_work: bool&) -> bool {
+    if id == 0 || depth > 8 { return false; }
+    let n = tm.node(id);
+    match n.tag {
+        constant => { return true; },
+        return_ => { return n.c == 0 && constScalarNoTrap(g, tm, n.a, depth + 1, has_work); },
+        bind => { return n.c < 2 && constScalarNoTrap(g, tm, n.b, depth + 1, has_work); },
+        suite, block_ => {
+            let ch = tm.children(id);
+            if ch.len == 0 || ch.len > 8 { return false; }
+            for child in ch {
+                if !constScalarNoTrap(g, tm, child, depth + 1, has_work) { return false; }
+            }
+            return true;
+        },
+        reference => {
+            if isLocalOrParamRef(tm, id) { return true; }
+            let target = g.resolve(tm, tm.reference(id));
+            if !g.hasUnit(target.unit) { return false; }
+            let ctm .= g.units[target.unit - 1];
+            let body .= ctm.body(target.binding);
+            if !body || body.is_function || body.exported || body.scheme.variables.len != 0 { return false; }
+            return constScalarNoTrap(g, ctm, body.root, depth + 1, has_work);
+        },
+        scalar, associated => {
+            has_work = true;
+            let fp = isCoreFloatTId(tm, tm.typeOf(id)) || (n.a != 0 && isCoreFloatTId(tm, tm.typeOf(n.a)));
+            if !constScalarOpSafe(n.op, fp) { return false; }
+            if !constScalarNoTrap(g, tm, n.a, depth + 1, has_work) { return false; }
+            if n.b != 0 && !constScalarNoTrap(g, tm, n.b, depth + 1, has_work) { return false; }
+            return true;
+        },
+        apply => {
+            has_work = true;
+            var cargs: u32[4] = [0; 4];
+            var clen: i64 = 0;
+            var cur = id;
+            while tm.node(cur).tag == core::Tag.apply && clen < 4 {
+                cargs[clen] = tm.node(cur).b;
+                clen += 1;
+                cur = tm.node(cur).a;
+            }
+            if clen == 0 || tm.node(cur).tag != core::Tag.reference || isLocalOrParamRef(tm, cur) { return false; }
+            let callee = followAliasTarget(g, g.resolve(tm, tm.reference(cur)));
+            if !g.hasUnit(callee.unit) { return false; }
+            let ctm .= g.units[callee.unit - 1];
+            let palias, has_p = primitiveAlias(ctm, callee.binding);
+            if has_p {
+                let pinfo = ctm.primitive(palias);
+                if pinfo.kind != core::PrimitiveKind.scalar { return false; }
+                let fp = isCoreFloatTId(tm, tm.typeOf(id)) || isCoreFloatTId(tm, tm.typeOf(cargs[clen - 1]));
+                if !constScalarOpSafe(pinfo.op, fp) { return false; }
+            } else {
+                let cbody .= ctm.body(callee.binding);
+                if !cbody || !cbody.is_function || cbody.exported { return false; }
+                var sub_work = false;
+                if !constScalarNoTrap(g, ctm, cbody.root, depth + 1, sub_work) { return false; }
+            }
+            for ai in 0..clen {
+                if !constScalarNoTrap(g, tm, cargs[ai], depth + 1, has_work) { return false; }
+            }
+            return true;
+        },
+        call => {
+            has_work = true;
+            let ci = tm.call(id);
+            let callee = followAliasTarget(g, g.resolve(tm, ci.target));
+            if !g.hasUnit(callee.unit) { return false; }
+            let ctm .= g.units[callee.unit - 1];
+            let palias, has_p = primitiveAlias(ctm, callee.binding);
+            if has_p {
+                let pinfo = ctm.primitive(palias);
+                if pinfo.kind != core::PrimitiveKind.scalar { return false; }
+                let fp = isCoreFloatTId(tm, tm.typeOf(id)) || (ci.arguments.len != 0 && isCoreFloatTId(tm, tm.typeOf(ci.arguments[0])));
+                if !constScalarOpSafe(pinfo.op, fp) { return false; }
+            } else {
+                let cbody .= ctm.body(callee.binding);
+                if !cbody || !cbody.is_function || cbody.exported { return false; }
+                var sub_work = false;
+                if !constScalarNoTrap(g, ctm, cbody.root, depth + 1, sub_work) { return false; }
+            }
+            for arg in ci.arguments {
+                if !constScalarNoTrap(g, tm, arg, depth + 1, has_work) { return false; }
+            }
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
 // Bindings in the body, the iterator and changing carries have no stable
 // local at the preheader. Nested loops scan their own scope.
-recursive fn collectLoopInvariants(g: Generator&, f: Fn&, id: u32, input_locals: u32, mandatory: u32, index: u32, end: u32, budget: i64&) {
+recursive fn collectLoopInvariants(g: Generator&, f: Fn&, id: u32, input_locals: u32, mandatory: u32, index: u32, end: u32, budget: i64&, elide_nan: bool = false) {
     if id == 0 || budget <= 0 || (f.loop_reciprocals_len >= 8 && f.loop_reciprocals_u64_len >= 8) { return; }
     budget -= 1;
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
     match n.tag {
+        reference => {
+            if !isLocalOrParamRef(m, id) {
+                let target = g.resolve(m, m.reference(id));
+                if target.unit != 0 && g.hasUnit(target.unit) {
+                    for at in 0..f.invariants_len {
+                        if f.invariants[at].const_unit == target.unit &&
+                            f.invariants[at].const_binding == target.binding &&
+                            f.invariants[at].serial == f.serial {
+                            f.invariants[at].elide_nan = f.invariants[at].elide_nan && elide_nan;
+                            return;
+                        }
+                    }
+                    if f.invariants_len < 8 && evidenceContext(g, f, target, id) == 0 {
+                        let lty, lok = lowerInEnv(g, m, m.typeOf(id), f.env);
+                        if lok && isScalarTag(tagOf(g, lty)) {
+                            let tm .= g.units[target.unit - 1];
+                            let body .= tm.body(target.binding);
+                            if body && !body.is_function && !body.exported &&
+                                body.scheme.variables.len == 0 {
+                                var has_work = false;
+                                if constScalarNoTrap(g, tm, body.root, 0, has_work) && has_work {
+                                    var cbud: i64 = 24;
+                                    if canInlineConstBody(g, tm, body.root, target, cbud) {
+                                        f.invariants[f.invariants_len] = LoopInvariant {
+                                            bindings_end: g.s.vals.len as u32,
+                                            serial: f.serial,
+                                            node: id,
+                                            const_unit: target.unit,
+                                            const_binding: target.binding,
+                                            elide_nan: elide_nan,
+                                        };
+                                        f.invariants_len += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         scalar, associated, logical => {
             if n.tag == core::Tag.scalar && f.invariants_len < 8 {
                 var fuel: i64 = 16;
                 if invariantScalar(g, f, m, id, input_locals, fuel) {
-                    f.invariants[f.invariants_len] = LoopInvariant { bindings_end: g.s.vals.len as u32, serial: f.serial, node: id, .. };
+                    f.invariants[f.invariants_len] = LoopInvariant {
+                        bindings_end: g.s.vals.len as u32,
+                        serial: f.serial,
+                        node: id,
+                        elide_nan: elide_nan,
+                    };
                     f.invariants_len += 1;
                     return;
                 }
@@ -21837,18 +22203,54 @@ recursive fn collectLoopInvariants(g: Generator&, f: Fn&, id: u32, input_locals:
                 let u64_div, from_u32 = invariantU64DivisorExpr(g, f, m, n.b, input_locals);
                 if u64_div != 0xffffffff { emitLoopReciprocalU64(g, f, u64_div, from_u32, invariantDivisorNonZero(g, f, m, id)); }
             }
-            collectLoopInvariants(g, f, n.a, input_locals, mandatory, index, end, budget);
-            collectLoopInvariants(g, f, n.b, input_locals, mandatory, index, end, budget);
+            var child_elide = false;
+            if n.tag != core::Tag.logical && isFloatCoreExpr(g, f, m, n.a) {
+                if n.op != core::Op.none && isCanonicalF32Consumer(n.op) { child_elide = true; }
+                else if n.op == core::Op.neg || n.op == core::Op.abs { child_elide = elide_nan; }
+            }
+            collectLoopInvariants(g, f, n.a, input_locals, mandatory, index, end, budget, child_elide);
+            collectLoopInvariants(g, f, n.b, input_locals, mandatory, index, end, budget, child_elide);
         },
         suite, block_, product, record, array, array_op, storage, break_ => {
             for child in m.children(id) { collectLoopInvariants(g, f, child, input_locals, mandatory, index, end, budget); }
         },
-        bind, construct => { collectLoopInvariants(g, f, n.b, input_locals, mandatory, index, end, budget); },
+        bind => {
+            let b_elide = n.c < 2 && g.s.float_bits_observable &&
+                isFloatOrAggCoreType(g, f, m, m.binding(n.a).ty) && bindingIgnoresNanPayload(g, f, n.a);
+            collectLoopInvariants(g, f, n.b, input_locals, mandatory, index, end, budget, b_elide);
+        },
+        construct => { collectLoopInvariants(g, f, n.b, input_locals, mandatory, index, end, budget, elide_nan); },
         return_, project => { collectLoopInvariants(g, f, n.a, input_locals, mandatory, index, end, budget); },
         if_stmt, if_value, pattern_bind => {
+            let is_val = n.tag == core::Tag.if_value;
             if n.tag != core::Tag.pattern_bind { collectLoopInvariants(g, f, n.a, input_locals, mandatory, index, end, budget); }
-            collectLoopInvariants(g, f, n.b, input_locals, mandatory, index, end, budget);
-            collectLoopInvariants(g, f, n.c, input_locals, mandatory, index, end, budget);
+            collectLoopInvariants(g, f, n.b, input_locals, mandatory, index, end, budget, if is_val { elide_nan } else { false });
+            collectLoopInvariants(g, f, n.c, input_locals, mandatory, index, end, budget, if is_val { elide_nan } else { false });
+        },
+        apply => {
+            var cargs: u32[8] = [0; 8];
+            var clen: i64 = 0;
+            var cur = id;
+            while m.node(cur).tag == core::Tag.apply && clen < 8 {
+                cargs[clen] = m.node(cur).b;
+                clen += 1;
+                cur = m.node(cur).a;
+            }
+            var amask: u32 = 0;
+            let hn = m.node(cur);
+            if g.s.float_bits_observable && hn.tag == core::Tag.reference && localRef(m, cur) == 0 && clen > 0 {
+                var fmask: u32 = 0;
+                for step in 0..clen {
+                    if isFloatCoreExpr(g, f, m, cargs[clen - 1 - step]) { fmask |= ((1 as u32) << (step as u32)); }
+                }
+                let always_m, ret_safe_m = calleeNanParamSummary(g, g.resolve(m, m.reference(cur)), clen, fmask, 0);
+                amask = if elide_nan { always_m | ret_safe_m } else { always_m };
+            }
+            collectLoopInvariants(g, f, cur, input_locals, mandatory, index, end, budget);
+            for step in 0..clen {
+                let a_elide = ((amask >> (step as u32)) & 1) != 0;
+                collectLoopInvariants(g, f, cargs[clen - 1 - step], input_locals, mandatory, index, end, budget, a_elide);
+            }
         },
         call => {
             let divisor = invariantDivisor(g, f, m, id, input_locals);
@@ -21870,7 +22272,19 @@ recursive fn collectLoopInvariants(g: Generator&, f: Fn&, id: u32, input_locals:
                     }
                 }
             }
-            for arg in ci.arguments { collectLoopInvariants(g, f, arg, input_locals, mandatory, index, end, budget); }
+            var amask: u32 = 0;
+            if g.s.float_bits_observable && ci.arguments.len >= 1 && ci.arguments.len <= 16 {
+                var fmask: u32 = 0;
+                for arg, ai in ci.arguments {
+                    if isFloatCoreExpr(g, f, m, arg) { fmask |= ((1 as u32) << (ai as u32)); }
+                }
+                let always_m, ret_safe_m = calleeNanParamSummary(g, target, ci.arguments.len, fmask, 0);
+                amask = if elide_nan { always_m | ret_safe_m } else { always_m };
+            }
+            for arg, ai in ci.arguments {
+                let a_elide = ai < 16 && ((amask >> (ai as u32)) & 1) != 0;
+                collectLoopInvariants(g, f, arg, input_locals, mandatory, index, end, budget, a_elide);
+            }
         },
         match_ => {
             for input in m.matchInputs(id) { collectLoopInvariants(g, f, input, input_locals, mandatory, index, end, budget); }
@@ -22390,7 +22804,9 @@ recursive fn emitLoopCore(
         let count = f.invariants_len;
         f.invariants_len = invariant_mark;
         for at in invariant_mark..count {
+            if f.invariants[at].elide_nan { f.elide_f32_nan_node = f.invariants[at].node; }
             let value, err = expr(g, f, f.invariants[at].node);
+            f.elide_f32_nan_node = 0;
             if err != Error.none { return err; }
             f.invariants[at].value = value;
             f.invariants_len += 1;
@@ -26182,8 +26598,45 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
             if held {
                 g.s.words[slots.start + at] = 1;
-                let reserved, error = newBlock(g, f, value.ty, id);
-                if error != Error.none { return neverVal(), error; }
+                var reuse_inc = false;
+                if !mayFork(g, f) && value.len == 1 && isUniqueBoxed(g, f, carries[at].incoming) &&
+                    !bindingCaptured(g, f, carries[at].incoming) {
+                    let inc_b = carries[at].incoming;
+                    let inc_cp = isUniqueBoxedCheckPath(g, f, inc_b);
+                    let cp_ok = !inc_cp || carryBoxedSafeForCheckPath(g, f, m, id, at, carries[at].iteration, carries[at].backedge, value.ty);
+                    if cp_ok {
+                        let base_r = ensureLocalRefs(g, m);
+                        var ref_c: u32 = 0;
+                        var all_safe = true;
+                        var cur_r = g.s.local_refs_head[(base_r as i64) + (inc_b as i64)];
+                        while cur_r != 0 {
+                            let rn = g.s.local_refs_node[(cur_r - 1) as i64];
+                            cur_r = g.s.local_refs_next[(cur_r - 1) as i64];
+                            ref_c += 1;
+                            let sv, sok = intmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rn);
+                            if !sok || sv != 1 { all_safe = false; break; }
+                        }
+                        if all_safe && uses(g, f, inc_b) <= ref_c + 1 {
+                            var dup_blk = false;
+                            for earlier in 0..at {
+                                if g.s.words[slots.start + earlier] != 0 &&
+                                    w(g, g.s.vals[incoming.start + earlier], 0) == w(g, value, 0) {
+                                    dup_blk = true;
+                                    break;
+                                }
+                            }
+                            if !dup_blk { reuse_inc = true; }
+                        }
+                    }
+                }
+                var reserved: u32 = 0;
+                if reuse_inc {
+                    reserved = w(g, value, 0);
+                } else {
+                    let made_res, error = newBlock(g, f, value.ty, id);
+                    if error != Error.none { return neverVal(), error; }
+                    reserved = made_res;
+                }
                 for earlier in 0..at {
                     if g.s.words[slots.start + earlier] == 0 { continue; }
                     let spare, error = newBlock(g, f, value.ty, id);
@@ -26273,11 +26726,16 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             // entry and backedge, so carry.iteration is always exclusively owned
             // for in-place FBIP when its sole read is a match/update.
             if g.s.words[slots.start + at] != 0 {
-                intmap::put(g.s.map_pool, f.unique_boxed, carry.iteration, (f.loop_depth + 2) | UNIQUE_BOXED_PREEXISTING);
+                let it_val = g.s.vals[iteration.start + at];
+                let in_val = g.s.vals[incoming.start + at];
+                let reused_cp: u32 = if it_val.len == 1 && in_val.len == 1 && w(g, it_val, 0) == w(g, in_val, 0) {
+                    uniqueBoxedFlags(g, f, carry.incoming)
+                } else { 0 };
+                intmap::put(g.s.map_pool, f.unique_boxed, carry.iteration, (f.loop_depth + 2) | UNIQUE_BOXED_PREEXISTING | reused_cp);
             } else if isUniqueBoxed(g, f, carry.incoming) && uses(g, f, carry.incoming) == 1 && !bindingCaptured(g, f, carry.incoming) {
                 var bbudget: i64 = 256;
                 if carryBackedgeIsUniqueBoxed(g, f, m, id, at, carry.iteration, carry.backedge, bbudget) {
-                    intmap::put(g.s.map_pool, f.unique_boxed, carry.iteration, (f.loop_depth + 2) | UNIQUE_BOXED_PREEXISTING);
+                    intmap::put(g.s.map_pool, f.unique_boxed, carry.iteration, (f.loop_depth + 2) | UNIQUE_BOXED_PREEXISTING | uniqueBoxedFlags(g, f, carry.incoming));
                 }
             }
             let iv = g.s.vals[iteration.start + at];
@@ -27772,6 +28230,20 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
     for carry, at in carries {
         let ov = g.s.vals[outgoing.start + at];
         bindPut(g, f, carry.outgoing, ov);
+        if g.s.words[slots.start + at] != 0 && ov.len == 1 && !bindingCaptured(g, f, carry.outgoing) {
+            var obbud: i64 = 512;
+            if carryBackedgeIsUniqueBoxed(g, f, m, id, at, carry.iteration, carry.backedge, obbud) {
+                let it_v = g.s.vals[iteration.start + at];
+                let in_v = g.s.vals[incoming.start + at];
+                var oflags: u32 = UNIQUE_BOXED_PREEXISTING;
+                if it_v.len == 1 && in_v.len == 1 && w(g, it_v, 0) == w(g, in_v, 0) {
+                    oflags |= uniqueBoxedFlags(g, f, carry.incoming);
+                } else if info.can_exit && !directSubfieldsOwnSafe(g, f, ov.ty, false, 0) {
+                    oflags |= UNIQUE_BOXED_CHECK_PATH;
+                }
+                intmap::put(g.s.map_pool, f.unique_boxed, carry.outgoing, (f.loop_depth + 1) | oflags);
+            }
+        }
         if at < 64 && carry_writable[at] {
             recordMutableScoped(g, f, ov);
             if !mayFork(g, f) && carry_incoming_cg[at] && ov.len == 2 &&

@@ -362,6 +362,11 @@ struct ConstantArgument {
     param_idx: u8 = 0,
     value: u32 = 0,
 }
+struct ConstRecordArgument {
+    param_idx: u8 = 0,
+    unit: u32 = 0,
+    binding: u32 = 0,
+}
 // The contiguous suffix of the runtime handler chain visible at a call.
 // Instance zero means the frame is known but its callback is dynamic.
 struct HandlerTarget { operation: Ty = 0, instance: u32 = 0 }
@@ -383,6 +388,8 @@ struct CallSpec {
     slots: ClosureSpecSlot[8] = [ClosureSpecSlot {}; 8],
     constants_len: u8 = 0,
     constants: ConstantArgument[4] = [ConstantArgument {}; 4],
+    const_recs_len: u8 = 0,
+    const_recs: ConstRecordArgument[4] = [ConstRecordArgument {}; 4],
     host_ro_mask: u32 = 0,
     guest_view_mask: u32 = 0,
     effect_vars_len: u8 = 0,
@@ -2050,9 +2057,15 @@ fn sameEnv(types: const wasmty::Types&, a: u32, b: u32) -> bool {
 }
 fn sameCallSpec(types: const wasmty::Types&, a: CallSpec, b: CallSpec) -> bool {
     if a.threaded != b.threaded || a.len != b.len || a.constants_len != b.constants_len ||
+        a.const_recs_len != b.const_recs_len ||
         a.host_ro_mask != b.host_ro_mask || a.guest_view_mask != b.guest_view_mask ||
         a.effect_vars_len != b.effect_vars_len || a.handlers_len != b.handlers_len {
         return false;
+    }
+    for i in 0..(a.const_recs_len as i64) {
+        let ra = a.const_recs[i];
+        let rb = b.const_recs[i];
+        if ra.param_idx != rb.param_idx || ra.unit != rb.unit || ra.binding != rb.binding { return false; }
     }
     for i in 0..a.handlers_len {
         if a.handlers[i] != b.handlers[i] { return false; }
@@ -2088,6 +2101,7 @@ fn hashCallSpec(types: const wasmty::Types&, a: CallSpec) -> u64 {
     var h: u64 = 0xcbf29ce484222325;
     h = (h ^ (a.len as u64)) * 0x100000001b3;
     h = (h ^ (a.constants_len as u64)) * 0x100000001b3;
+    h = (h ^ (a.const_recs_len as u64)) * 0x100000001b3;
     h = (h ^ (a.host_ro_mask as u64)) * 0x100000001b3;
     h = (h ^ (a.guest_view_mask as u64)) * 0x100000001b3;
     h = (h ^ (a.effect_vars_len as u64)) * 0x100000001b3;
@@ -2107,6 +2121,11 @@ fn hashCallSpec(types: const wasmty::Types&, a: CallSpec) -> u64 {
         let c = a.constants[i];
         h = (h ^ (c.param_idx as u64)) * 0x100000001b3;
         h = (h ^ c.value) * 0x100000001b3;
+    }
+    for i in 0..(a.const_recs_len as i64) {
+        let cr = a.const_recs[i];
+        h = (h ^ (cr.param_idx as u64)) * 0x100000001b3;
+        h = (h ^ key64(cr.unit, cr.binding)) * 0x100000001b3;
     }
     for i in 0..(a.len as i64) {
         let s = a.slots[i];
@@ -3863,6 +3882,12 @@ fn packCallSpec(types: const wasmty::Types&, cs: CallSpec, out: u8[>..<]&) {
         out.push(cs.constants[ci].param_idx);
         packU32(out, cs.constants[ci].value);
     }
+    out.push(cs.const_recs_len);
+    for ri in 0..(cs.const_recs_len as i64) {
+        out.push(cs.const_recs[ri].param_idx);
+        packU32(out, cs.const_recs[ri].unit);
+        packU32(out, cs.const_recs[ri].binding);
+    }
     for ei in 0..(cs.effect_vars_len as i64) {
         packU32(out, cs.effect_var_ids[ei]);
         packU32(out, cs.effect_var_tys[ei]);
@@ -3906,6 +3931,12 @@ fn packCallSpecGrow(types: const wasmty::Types&, cs: CallSpec, out: u8[>..]&) {
     for ci in 0..(cs.constants_len as i64) {
         out.push(cs.constants[ci].param_idx);
         packU32Grow(out, cs.constants[ci].value);
+    }
+    out.push(cs.const_recs_len);
+    for ri in 0..(cs.const_recs_len as i64) {
+        out.push(cs.const_recs[ri].param_idx);
+        packU32Grow(out, cs.const_recs[ri].unit);
+        packU32Grow(out, cs.const_recs[ri].binding);
     }
     for ei in 0..(cs.effect_vars_len as i64) {
         packU32Grow(out, cs.effect_var_ids[ei]);
@@ -4008,6 +4039,19 @@ fn unpackCallSpec(
         if pos + 5 > pkt.len { ok = false; return cs; }
         cs.constants[ci] = ConstantArgument { param_idx: pkt[pos], value: squid_bytes::get_u32(pkt, pos + 1) };
         pos += 5;
+    }
+    if pos >= pkt.len { ok = false; return cs; }
+    cs.const_recs_len = pkt[pos];
+    pos += 1;
+    if cs.const_recs_len > 4 { ok = false; return cs; }
+    for ri in 0..(cs.const_recs_len as i64) {
+        if pos + 9 > pkt.len { ok = false; return cs; }
+        cs.const_recs[ri] = ConstRecordArgument {
+            param_idx: pkt[pos],
+            unit: squid_bytes::get_u32(pkt, pos + 1),
+            binding: squid_bytes::get_u32(pkt, pos + 5),
+        };
+        pos += 9;
     }
     for ei in 0..(cs.effect_vars_len as i64) {
         if pos + 4 > pkt.len { ok = false; return cs; }

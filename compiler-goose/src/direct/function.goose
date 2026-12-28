@@ -182,6 +182,9 @@ struct LoopInvariant {
     bindings_end: u32 = 0,
     serial: u32 = 0,
     node: u32 = 0,
+    const_unit: u32 = 0,
+    const_binding: u32 = 0,
+    elide_nan: bool = false,
     value: Val = Val {},
 }
 struct LoopReciprocal {
@@ -494,6 +497,16 @@ struct Fn {
     inlined_uncaptured_len: i64 = 0,
     // Transitive depth of cross-function KnownClosure specialization for this body.
     call_spec_depth: u8 = 0,
+    // Parameters specialized to pure module-level `const` function-records via CallSpec.
+    const_rec_bindings: u32[4] = [0; 4],
+    const_rec_units: u32[4] = [0; 4],
+    const_rec_targets: u32[4] = [0; 4],
+    const_rec_len: i64 = 0,
+    const_rec_local_ids: u32[8] = [0; 8],
+    const_rec_local_tys: Ty[8] = [0; 8],
+    const_rec_local_units: u32[8] = [0; 8],
+    const_rec_local_targets: u32[8] = [0; 8],
+    const_rec_local_len: i64 = 0,
     // Binding depth, optionally tagged WRITABLE_ONLY to exclude in-place reuse.
     unique_owned: intmap::Map = intmap::Map {},
     loop_depth: u32 = 0,
@@ -514,6 +527,7 @@ struct Fn {
     reuse_block: u32 = 0,
     reuse_ty: Ty = 0,
     reuse_preexisting: bool = false,
+    reuse_check_path: bool = false,
     // The local of the block `newBlock` made last, unless it is a slot.
     newest_block: u32 = 0xffffffff,
     // Whether a block this function reads can be written by others, once known.
@@ -521,6 +535,8 @@ struct Fn {
     // A reference to handler state whose reader only wants a part of it.
     place_read: u32 = 0,
     boxed_noop_alias: bool = false,
+    boxed_update_copied: bool = false,
+    boxed_update_rhs_node: u32 = 0,
     // The module of this body, as `g.units[unit - 1]`.
     unit: u32,
     // The instance's type variables, refined as emission learns the concrete
@@ -3275,7 +3291,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             }
             return constant(g, f, id, if equal {1} else {0}, true);
         },
-        reference => { return reference(g, f, id); },
+        reference => { return reference(g, f, id, elide_f32_nan); },
         scalar => { return scalar(g, f, id, elide_f32_nan, false, elide_narrow); },
         logical => { return logical(g, f, id); },
         call => {
@@ -3594,6 +3610,7 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         has_grown = ok_grown;
     }
     var had_noop = false;
+    var had_copied = false;
     if !has_grown && !has_direct {
         // A generalized local value is computed once: its uses decide the one
         // type it is computed at.
@@ -3608,7 +3625,9 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             f.elide_f32_nan_node = n.b;
         }
         let prev_noop = f.boxed_noop_alias;
+        let prev_copied = f.boxed_update_copied;
         f.boxed_noop_alias = false;
+        f.boxed_update_copied = false;
         let use_carry_dest = n.c < 2 && f.inplace_carry_bind != 0 && n.a == f.inplace_carry_bind &&
             f.inplace_carry_val.len >= 2 && !isShadowVal(g, f.inplace_carry_val) &&
             (rhs_tag == core::Tag.call || rhs_tag == core::Tag.associated);
@@ -3631,7 +3650,9 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             f.pending_dest_used = saved_du;
         }
         had_noop = f.boxed_noop_alias;
+        had_copied = f.boxed_update_copied;
         f.boxed_noop_alias = prev_noop;
+        f.boxed_update_copied = prev_copied;
         f.elide_f32_nan_node = 0;
         if eval_err != Error.none { return evaluated, eval_err; }
         value = evaluated;
@@ -3662,8 +3683,22 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         if bty > types::never { refine(g, f, bty, value.ty); }
         if value.ty > wasmty::never {
             if !had_noop && isFreshBoxedRhs(g, f, m, n.b, value.ty) {
-                let pre_flag: u32 = if rhsBoxedPreexisting(g, f, m, n.b) { UNIQUE_BOXED_PREEXISTING } else { 0 };
-                intmap::put(g.s.map_pool, f.unique_boxed, n.a, (f.loop_depth + 1) | pre_flag);
+                let bflags: u32 = if m.node(n.b).tag == core::Tag.update && had_copied {
+                    0
+                } else {
+                    rhsBoxedFlags(g, f, m, n.b)
+                };
+                intmap::put(g.s.map_pool, f.unique_boxed, n.a, (f.loop_depth + 1) | bflags);
+            } else if !had_noop && !f.exported && value.len == 1 && !bindingCaptured(g, f, n.a) &&
+                bty > types::never && !squid_check_storage_types::isShared(m.types, bty) {
+                let is_cb, cberr = copiedBox(g, f, value.ty, id);
+                let call_rhs = if m.node(n.b).tag == core::Tag.update && m.updateSelectors(n.b).len == 0 && m.updatePath(n.b).len == 0 {
+                    m.updateInfo(n.b).value
+                } else { n.b };
+                if cberr == Error.none && is_cb && checkedOwnerResult(g, f, m, call_rhs) {
+                    let cp_flag: u32 = if directSubfieldsOwnSafe(g, f, value.ty, false, 0) { 0 } else { UNIQUE_BOXED_CHECK_PATH };
+                    intmap::put(g.s.map_pool, f.unique_boxed, n.a, (f.loop_depth + 1) | UNIQUE_BOXED_PREEXISTING | cp_flag);
+                }
             }
             let boxed = ownedBoxCandidate(g, f, value);
             let agg_cand = ownedAggregateCandidate(g, f, value);
@@ -3758,40 +3793,72 @@ fn bindingCaptured(g: Generator&, f: const Fn&, binding: u32) -> bool {
     return g.s.captured_vals[(base as i64) + (binding as i64)] != 0;
 }
 let UNIQUE_BOXED_PREEXISTING: u32 = 0x80000000;
+let UNIQUE_BOXED_CHECK_PATH: u32 = 0x40000000;
+let UNIQUE_BOXED_FLAGS: u32 = UNIQUE_BOXED_PREEXISTING | UNIQUE_BOXED_CHECK_PATH;
 fn isUniqueBoxedAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: u32) -> bool {
     let val, present = intmap::get(g.s.map_pool, f.unique_boxed, binding);
-    return present && (val & ~UNIQUE_BOXED_PREEXISTING) == loop_depth + 1;
+    return present && (val & ~UNIQUE_BOXED_FLAGS) == loop_depth + 1;
 }
 fn isUniqueBoxed(g: const Generator&, f: const Fn&, binding: u32) -> bool {
     return isUniqueBoxedAt(g, f, binding, f.loop_depth);
 }
-fn isUniqueBoxedPreexisting(g: const Generator&, f: const Fn&, binding: u32) -> bool {
+fn uniqueBoxedFlags(g: const Generator&, f: const Fn&, binding: u32) -> u32 {
     let val, present = intmap::get(g.s.map_pool, f.unique_boxed, binding);
-    return present && (val & UNIQUE_BOXED_PREEXISTING) != 0;
+    return if present { val & UNIQUE_BOXED_FLAGS } else { 0 };
 }
-fn rhsBoxedPreexisting(g: const Generator&, f: const Fn&, m: const Module&, id: u32) -> bool {
-    if id == 0 { return false; }
+fn isUniqueBoxedPreexisting(g: const Generator&, f: const Fn&, binding: u32) -> bool {
+    return (uniqueBoxedFlags(g, f, binding) & UNIQUE_BOXED_PREEXISTING) != 0;
+}
+fn isUniqueBoxedCheckPath(g: const Generator&, f: const Fn&, binding: u32) -> bool {
+    return (uniqueBoxedFlags(g, f, binding) & UNIQUE_BOXED_CHECK_PATH) != 0;
+}
+fn markUniqueBoxedCheckPath(g: Generator&, f: Fn&, binding: u32) {
+    let val, present = intmap::get(g.s.map_pool, f.unique_boxed, binding);
+    if !present { return; }
+    if (val & UNIQUE_BOXED_CHECK_PATH) == 0 {
+        intmap::put(g.s.map_pool, f.unique_boxed, binding, val | UNIQUE_BOXED_CHECK_PATH);
+    }
+    if f.reuse_block != 0 && !f.reuse_check_path {
+        let bv, bok = bindGet(g, f, binding);
+        if bok && bv.len == 1 && w(g, bv, 0) == f.reuse_block {
+            f.reuse_check_path = true;
+        }
+    }
+}
+fn rhsBoxedFlags(g: const Generator&, f: const Fn&, m: const Module&, id: u32) -> u32 {
+    if id == 0 { return 0; }
     let n = m.node(id);
     match n.tag {
         reference => {
             let local_id = localRef(m, id);
-            return local_id != 0 && isUniqueBoxedPreexisting(g, f, local_id);
+            return if local_id != 0 { uniqueBoxedFlags(g, f, local_id) } else { 0 };
         },
         update => {
             let rb = localRef(m, m.updateInfo(id).root);
-            return rb != 0 && isUniqueBoxedPreexisting(g, f, rb);
+            return if rb != 0 { uniqueBoxedFlags(g, f, rb) } else { 0 };
         },
         match_ => {
+            var flags: u32 = 0;
             let inputs = m.matchInputs(id);
             if inputs.len == 1 {
                 let mb = localRef(m, inputs[0]);
-                if mb != 0 && isUniqueBoxedPreexisting(g, f, mb) { return true; }
+                if mb != 0 { flags |= uniqueBoxedFlags(g, f, mb); }
             }
-            return f.reuse_preexisting;
+            if f.reuse_preexisting { flags |= UNIQUE_BOXED_PREEXISTING; }
+            if f.reuse_check_path { flags |= UNIQUE_BOXED_CHECK_PATH; }
+            return flags;
         },
-        suite, use_batch, block_, if_value => { return f.reuse_preexisting; },
-        _ => { return false; },
+        suite, use_batch, block_, if_value => {
+            var flags: u32 = 0;
+            if f.reuse_preexisting { flags |= UNIQUE_BOXED_PREEXISTING; }
+            if f.reuse_check_path { flags |= UNIQUE_BOXED_CHECK_PATH; }
+            return flags;
+        },
+        _ => { return 0; },
     }
+}
+fn rhsBoxedPreexisting(g: const Generator&, f: const Fn&, m: const Module&, id: u32) -> bool {
+    return (rhsBoxedFlags(g, f, m, id) & UNIQUE_BOXED_PREEXISTING) != 0;
 }
 fn isOpaqueOutsideUnit(g: const Generator&, m: const Module&, ty: Ty) -> bool {
     if tagOf(g, ty) != wasmty::Tag.nominal { return false; }
@@ -4884,6 +4951,11 @@ recursive fn scanCalleeNanUses(
         closure => {
             for cap in m.closureCaptures(id) { nanObsAdd(obs, obs_len, cap, overflow); }
         },
+        constructor_function, primitive_function, type_constructor, operation_value, effect_provider, state_provider, effect_reflection, contract_method, staging, comptime_meta => {},
+        type_same => {
+            scanCalleeNanUses(g, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            scanCalleeNanUses(g, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+        },
         _ => { overflow = true; },
     }
 }
@@ -5474,6 +5546,11 @@ recursive fn scanNanUses(
             }
             scanNanUses(g, f, m, sinfo.body, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
         },
+        constructor_function, primitive_function, type_constructor, operation_value, effect_provider, state_provider, effect_reflection, contract_method, staging, comptime_meta => {},
+        type_same => {
+            scanNanUses(g, f, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+        },
         _ => { overflow = true; },
     }
 }
@@ -5524,7 +5601,10 @@ recursive fn patternBindingsIgnoreNan(g: Generator&, f: Fn&, m: const Module&, p
     let pat = m.pattern(pat_id);
     match pat.tag {
         wildcard => { return true; },
-        bind => { return bindingIgnoresNanPayload(g, f, pat.a); },
+        bind => {
+            if !isFloatOrAggCoreType(g, f, m, m.binding(pat.a).ty) { return true; }
+            return bindingIgnoresNanPayload(g, f, pat.a);
+        },
         product => {
             for ch in m.patternChildren(pat_id) {
                 if !patternBindingsIgnoreNan(g, f, m, ch, depth + 1) { return false; }
@@ -5738,11 +5818,33 @@ fn containsText(haystack: Chars, needle: Chars) -> bool {
     }
     return false;
 }
+fn recordConstRecLocal(g: const Generator&, f: Fn&, val: Val, unit: u32, target: u32) {
+    if val.len != 1 || unit == 0 || f.const_rec_local_len >= 8 { return; }
+    let loc = w(g, val, 0);
+    for i in 0..f.const_rec_local_len {
+        if f.const_rec_local_ids[i] == loc && f.const_rec_local_tys[i] == val.ty { return; }
+    }
+    f.const_rec_local_ids[f.const_rec_local_len] = loc;
+    f.const_rec_local_tys[f.const_rec_local_len] = val.ty;
+    f.const_rec_local_units[f.const_rec_local_len] = unit;
+    f.const_rec_local_targets[f.const_rec_local_len] = target;
+    f.const_rec_local_len += 1;
+}
+fn findConstRecLocal(g: const Generator&, f: const Fn&, val: Val) -> u32, u32, bool {
+    if val.len != 1 || f.const_rec_local_len == 0 { return 0, 0, false; }
+    let loc = w(g, val, 0);
+    for i in 0..f.const_rec_local_len {
+        if f.const_rec_local_ids[i] == loc && f.const_rec_local_tys[i] == val.ty {
+            return f.const_rec_local_units[i], f.const_rec_local_targets[i], true;
+        }
+    }
+    return 0, 0, false;
+}
 fn bindingKindName(kind: iface::Kind) -> Chars {
     match kind { const for <N, V> in variants<iface::Kind> { V => { return N; }, } }
 }
-recursive fn reference(g: Generator&, f: Fn&, id: u32) -> Val, Error {
-    let value, error = referenceInner(g, f, id);
+recursive fn reference(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Val, Error {
+    let value, error = referenceInner(g, f, id, elide_nan);
     if error != Error.unsupported { return value, error; }
     // Name the binding: a generic function value needs annotations.
     let m .= g.units[f.unit - 1];
@@ -5764,7 +5866,7 @@ recursive fn reference(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     }
     return value, error;
 }
-recursive fn referenceInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn referenceInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let ref = m.reference(id);
     if ref.unit == 0 || ref.unit == m.unit {
@@ -5839,9 +5941,16 @@ recursive fn referenceInner(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         defaultUnused(g, f, m.typeOf(id), 0);
         let defaulted, error = g.types.lower(m, m.typeOf(id), f.env);
         if error != Error.none { return neverVal(), g.typeFailure(m, id); }
-        return bindingValue(g, f, target, defaulted, false, id);
+        return bindingValue(g, f, target, defaulted, false, id, elide_nan);
     }
-    return bindingValue(g, f, target, ty, unused, id);
+    for at in 0..f.invariants_len {
+        let item = f.invariants[at];
+        if item.const_unit == target.unit && item.const_binding == target.binding &&
+            item.serial == f.serial && item.value.ty == ty && item.value.len != 0 {
+            return item.value, Error.none;
+        }
+    }
+    return bindingValue(g, f, target, ty, unused, id, elide_nan);
 }
 // Whether a constant of this type fits into the two globals of a pool instance as it is.
 fn isKeptConstant(g: Generator&, ty: Ty) -> bool, Error {
@@ -5853,7 +5962,7 @@ fn isKeptConstant(g: Generator&, ty: Ty) -> bool, Error {
     return !holds, error;
 }
 // The value of named binding `target` at concrete type `ty`.
-recursive fn bindingValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, unused: bool, id: u32) -> Val, Error {
+recursive fn bindingValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, unused: bool, id: u32, elide_nan: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let tm .= g.units[target.unit - 1];
     let binding = tm.binding(target.binding);
@@ -5916,7 +6025,7 @@ recursive fn bindingValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, unu
                     }
                 }
             } else if f.inline_depth < 3 {
-                let inlined, was_inlined, ierr = inlineSmallConst(g, f, target, ty, id);
+                let inlined, was_inlined, ierr = inlineSmallConst(g, f, target, ty, id, elide_nan);
                 if ierr != Error.none { return neverVal(), ierr; }
                 if was_inlined {
                     g.recordInlined(target.unit, target.binding);

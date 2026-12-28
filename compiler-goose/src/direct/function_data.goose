@@ -43,15 +43,15 @@ fn canReuseBoxedRoot(g: Generator&, f: Fn&, m: const Module&, info_root: u32, ro
     }
     let ucnt = uses(g, f, root_binding);
     if ucnt == 1 { return true; }
-    if ucnt > 1 && ucnt <= 64 {
+    if ucnt > 1 && ucnt <= 512 {
         let base = ensureLocalRefs(g, m);
         var cur = g.s.local_refs_head[(base as i64) + (root_binding as i64)];
         while cur != 0 {
             let rnode = g.s.local_refs_node[(cur - 1) as i64];
             cur = g.s.local_refs_next[(cur - 1) as i64];
             if rnode != info_root {
-                let _, ok = intmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rnode);
-                if !ok { return false; }
+                let sval, ok = intmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rnode);
+                if !ok || sval != 1 { return false; }
             }
         }
         return true;
@@ -59,7 +59,7 @@ fn canReuseBoxedRoot(g: Generator&, f: Fn&, m: const Module&, info_root: u32, ro
     return false;
 }
 fn canDeferredReuseBoxed(g: Generator&, f: Fn&, m: const Module&, id: u32, value: Val, at: i64) -> bool {
-    if at != 0 || mayFork(g, f) || value.len != 1 { return false; }
+    if at != 0 || value.len != 1 { return false; }
     let info = m.updateInfo(id);
     let root_binding = localRef(m, info.root);
     if !canReuseBoxedRoot(g, f, m, info.root, root_binding) { return false; }
@@ -336,21 +336,66 @@ fn noteInPlaceBoxedWrite(g: Generator&, f: Fn&, container: u32, old: Val, replac
         if ok {
             if offs.len > 0 {
                 let new_slot = local32(g, f);
-                for off in offs {
-                    lget(g, w(g, replacement, 0));
-                    loadI32(g, off);
-                    ltee(g, new_slot);
-                    lget(g, w(g, old, 0));
-                    loadI32(g, off);
-                    op(g, OP_i32_ne);
-                    lget(g, new_slot);
-                    i32Const(g, rt.layout.persistent_split);
-                    op(g, OP_i32_lt_u);
-                    op(g, OP_i32_and);
-                    let esc_if = open(g, f, OP_if_);
-                    let noted = noteBlockWrite(g, f, container, id);
-                    if noted != Error.none { return noted; }
-                    close(g, f);
+                var idx: i64 = 0;
+                while idx < offs.len {
+                    var run_end = idx + 1;
+                    while run_end < offs.len && offs[run_end] == offs[run_end - 1] + 8 {
+                        run_end += 1;
+                    }
+                    if run_end - idx >= 4 {
+                        let off_loc = local32(g, f);
+                        let done_blk = open(g, f, OP_block);
+                        i32Const(g, offs[idx]);
+                        lset(g, off_loc);
+                        let lp = open(g, f, OP_loop);
+                        lget(g, w(g, replacement, 0));
+                        lget(g, off_loc);
+                        op(g, OP_i32_add);
+                        loadI32(g, 0);
+                        ltee(g, new_slot);
+                        lget(g, w(g, old, 0));
+                        lget(g, off_loc);
+                        op(g, OP_i32_add);
+                        loadI32(g, 0);
+                        op(g, OP_i32_ne);
+                        lget(g, new_slot);
+                        i32Const(g, rt.layout.persistent_split);
+                        op(g, OP_i32_lt_u);
+                        op(g, OP_i32_and);
+                        let esc_if = open(g, f, OP_if_);
+                        let noted = noteBlockWrite(g, f, container, id);
+                        if noted != Error.none { return noted; }
+                        br(g, f, OP_br, done_blk);
+                        close(g, f);
+                        lget(g, off_loc);
+                        i32Const(g, 8);
+                        op(g, OP_i32_add);
+                        ltee(g, off_loc);
+                        i32Const(g, offs[run_end - 1] + 8);
+                        op(g, OP_i32_lt_u);
+                        br(g, f, OP_br_if, lp);
+                        close(g, f);
+                        close(g, f);
+                    } else {
+                        for ri in idx..run_end {
+                            let off = offs[ri];
+                            lget(g, w(g, replacement, 0));
+                            loadI32(g, off);
+                            ltee(g, new_slot);
+                            lget(g, w(g, old, 0));
+                            loadI32(g, off);
+                            op(g, OP_i32_ne);
+                            lget(g, new_slot);
+                            i32Const(g, rt.layout.persistent_split);
+                            op(g, OP_i32_lt_u);
+                            op(g, OP_i32_and);
+                            let esc_if = open(g, f, OP_if_);
+                            let noted = noteBlockWrite(g, f, container, id);
+                            if noted != Error.none { return noted; }
+                            close(g, f);
+                        }
+                    }
+                    idx = run_end;
                 }
             }
         } else {
@@ -577,17 +622,17 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let prev_reuse_block = f.reuse_block;
     let prev_reuse_ty = f.reuse_ty;
     let prev_reuse_preexisting = f.reuse_preexisting;
-    if !(g.s.has_rt && mayFork(g, f)) {
-        let root_binding = localRef(m, info.root);
-        if canReuseBoxedRoot(g, f, m, info.root, root_binding) {
-            let boxed, berr = isBoxed(g, f, root.ty, id);
-            if berr == Error.none && boxed && root.len == 1 {
-                f.reuse_nodes = [id, 0, 0, 0];
-                f.reuse_nodes_len = 1;
-                f.reuse_block = w(g, root, 0);
-                f.reuse_ty = root.ty;
-                f.reuse_preexisting = isUniqueBoxedPreexisting(g, f, root_binding);
-            }
+    let prev_reuse_check_path = f.reuse_check_path;
+    let root_binding = localRef(m, info.root);
+    if canReuseBoxedRoot(g, f, m, info.root, root_binding) {
+        let boxed, berr = isBoxed(g, f, root.ty, id);
+        if berr == Error.none && boxed && root.len == 1 {
+            f.reuse_nodes = [id, 0, 0, 0];
+            f.reuse_nodes_len = 1;
+            f.reuse_block = w(g, root, 0);
+            f.reuse_ty = root.ty;
+            f.reuse_preexisting = isUniqueBoxedPreexisting(g, f, root_binding);
+            f.reuse_check_path = isUniqueBoxedCheckPath(g, f, root_binding);
         }
     }
     let result, uerr = updateAt(g, f, id, root, 0);
@@ -596,6 +641,10 @@ recursive fn update(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     f.reuse_block = prev_reuse_block;
     f.reuse_ty = prev_reuse_ty;
     f.reuse_preexisting = prev_reuse_preexisting;
+    f.reuse_check_path = prev_reuse_check_path;
+    if uerr == Error.none && root_binding != 0 && isUniqueBoxed(g, f, root_binding) {
+        intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, info.root, 2);
+    }
     return result, uerr;
 }
 // Pure expressions may carry lanes from `self` into a replacement without
@@ -1417,6 +1466,7 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
     // Descend through inline sub-records (both unboxed and non-recursive boxed)
     // without intermediate invariants so nested field writes read/write only the
     // leaf bytes and hit leaf entries in `checked_field_vals`.
+    var path_safe = true;
     while cur_at + 1 < steps {
         if invariantOwner(g, leaf_ty).unit != 0 { break; }
         let is_rec, rerr = g.types.isRecursive(leaf_ty);
@@ -1447,6 +1497,12 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
         if npos < 0 { break; }
         let noff, noff_err = fieldOffset(g, f, next_rec_ty, npos, id);
         if noff_err != Error.none { break; }
+        if path_safe {
+            let step_cb, scberr = copiedBox(g, f, leaf_ty, id);
+            if scberr != Error.none || (step_cb && !directCopiedBoxHoldsOwned(g, leaf_ty)) {
+                path_safe = false;
+            }
+        }
         cur_nominal_owner = next_nom;
         total_offset += noff;
         leaf_ty = g.types.recordField(next_rec_ty, npos).ty;
@@ -1469,6 +1525,8 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
         if same {
             if f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id) {
                 f.reuse_block = 0;
+                f.reuse_preexisting = false;
+                f.reuse_check_path = false;
             } else if !canDeferredReuseBoxed(g, f, m, id, value, at) {
                 f.boxed_noop_alias = true;
             }
@@ -1476,26 +1534,100 @@ recursive fn updateBoxed(g: Generator&, f: Fn&, id: u32, value: Val, name: u32, 
         }
     }
     let direct_reuse = f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id);
-    if direct_reuse || canDeferredReuseBoxed(g, f, m, id, value, at) {
-        let preexisting = if direct_reuse {
-            f.reuse_preexisting
+    let can_reuse = direct_reuse || canDeferredReuseBoxed(g, f, m, id, value, at);
+    var preexisting = false;
+    var check_path = false;
+    if can_reuse {
+        if direct_reuse {
+            preexisting = f.reuse_preexisting;
+            check_path = f.reuse_check_path;
         } else {
             let rb = localRef(m, m.updateInfo(id).root);
-            rb != 0 && isUniqueBoxedPreexisting(g, f, rb)
-        };
-        if f.reuse_block == w(g, value, 0) {
-            f.reuse_block = 0;
-            f.reuse_preexisting = false;
+            if rb != 0 {
+                preexisting = isUniqueBoxedPreexisting(g, f, rb);
+                check_path = isUniqueBoxedCheckPath(g, f, rb);
+            }
+        }
+    }
+    if f.reuse_block == w(g, value, 0) {
+        f.reuse_block = 0;
+        f.reuse_preexisting = false;
+        f.reuse_check_path = false;
+    }
+    if can_reuse && (!check_path || (path_safe && directSubfieldsOwnSafe(g, f, leaf_ty, true, 0))) {
+        let rep_cb, rep_cberr = copiedBox(g, f, replacement.ty, id);
+        if rep_cberr != Error.none { return neverVal(), rep_cberr; }
+        if g.s.has_rt && mayFork(g, f) {
+            let out_block = local32(g, f);
+            gget(g, g.s.rt.fork_depth);
+            op(g, OP_i32_eqz);
+            let _ = open(g, f, OP_if_);
+            if preexisting {
+                let nerr = noteInPlaceBoxedWrite(g, f, w(g, value, 0), old, replacement, id);
+                if nerr != Error.none { return neverVal(), nerr; }
+            }
+            if rep_cb {
+                let dst_addr = if total_offset == 0 { w(g, value, 0) } else { local32(g, f) };
+                lget(g, w(g, value, 0));
+                if total_offset != 0 {
+                    i32Const(g, total_offset);
+                    op(g, OP_i32_add);
+                    ltee(g, dst_addr);
+                }
+                lget(g, w(g, replacement, 0));
+                op(g, OP_i32_ne);
+                let _ = open(g, f, OP_if_);
+                let written = writeFlat(g, f, dst_addr, 0, replacement, id);
+                if written != Error.none { return neverVal(), written; }
+                close(g, f);
+            } else {
+                let written = writeFlat(g, f, w(g, value, 0), total_offset, replacement, id);
+                if written != Error.none { return neverVal(), written; }
+            }
+            lget(g, w(g, value, 0));
+            lset(g, out_block);
+            op(g, OP_else_);
+            let memory_block, error = newBlock(g, f, value.ty, id);
+            if error != Error.none { return neverVal(), error; }
+            let bytes, error = blockBytes(g, f, value.ty, id);
+            if error != Error.none { return neverVal(), error; }
+            memoryCopy(g, memory_block, 0, w(g, value, 0), bytes);
+            let written = writeFlat(g, f, memory_block, total_offset, replacement, id);
+            if written != Error.none { return neverVal(), written; }
+            lget(g, memory_block);
+            lset(g, out_block);
+            close(g, f);
+            f.newest_block = 0xffffffff;
+            updateFieldCache(g, f, w(g, value, 0), w(g, value, 0), total_offset, total_offset, replacement, false);
+            updateFieldCache(g, f, w(g, value, 0), out_block, total_offset, total_offset, replacement, true);
+            return valOf1(g, value.ty, out_block), Error.none;
         }
         if preexisting {
             let nerr = noteInPlaceBoxedWrite(g, f, w(g, value, 0), old, replacement, id);
             if nerr != Error.none { return neverVal(), nerr; }
         }
-        let written = writeFlat(g, f, w(g, value, 0), total_offset, replacement, id);
-        if written != Error.none { return neverVal(), written; }
+        if rep_cb {
+            let dst_addr = if total_offset == 0 { w(g, value, 0) } else { local32(g, f) };
+            lget(g, w(g, value, 0));
+            if total_offset != 0 {
+                i32Const(g, total_offset);
+                op(g, OP_i32_add);
+                ltee(g, dst_addr);
+            }
+            lget(g, w(g, replacement, 0));
+            op(g, OP_i32_ne);
+            let _ = open(g, f, OP_if_);
+            let written = writeFlat(g, f, dst_addr, 0, replacement, id);
+            if written != Error.none { return neverVal(), written; }
+            close(g, f);
+        } else {
+            let written = writeFlat(g, f, w(g, value, 0), total_offset, replacement, id);
+            if written != Error.none { return neverVal(), written; }
+        }
         updateFieldCache(g, f, w(g, value, 0), w(g, value, 0), total_offset, total_offset, replacement, false);
         return value, Error.none;
     }
+    f.boxed_update_copied = true;
     let memory_block, error = newBlock(g, f, value.ty, id);
     if error != Error.none { return neverVal(), error; }
     let bytes, error = blockBytes(g, f, value.ty, id);
@@ -1572,16 +1704,60 @@ recursive fn updateBoxedShared(g: Generator&, f: Fn&, id: u32, value: Val, cases
     if !compatibleBoxedField(g, true, replacement.ty, ty) { return neverVal(), g.fail(m, id, "an update that changes a boxed field's type"); }
     replacement.ty = ty;
     let direct_reuse = f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id);
-    if direct_reuse || canDeferredReuseBoxed(g, f, m, id, value, at) {
-        let preexisting = if direct_reuse {
-            f.reuse_preexisting
+    let can_reuse = direct_reuse || canDeferredReuseBoxed(g, f, m, id, value, at);
+    var preexisting = false;
+    var check_path = false;
+    if can_reuse {
+        if direct_reuse {
+            preexisting = f.reuse_preexisting;
+            check_path = f.reuse_check_path;
         } else {
             let rb = localRef(m, m.updateInfo(id).root);
-            rb != 0 && isUniqueBoxedPreexisting(g, f, rb)
-        };
-        if f.reuse_block == w(g, value, 0) {
-            f.reuse_block = 0;
-            f.reuse_preexisting = false;
+            if rb != 0 {
+                preexisting = isUniqueBoxedPreexisting(g, f, rb);
+                check_path = isUniqueBoxedCheckPath(g, f, rb);
+            }
+        }
+    }
+    if f.reuse_block == w(g, value, 0) {
+        f.reuse_block = 0;
+        f.reuse_preexisting = false;
+        f.reuse_check_path = false;
+    }
+    if can_reuse && (!check_path || directSubfieldsOwnSafe(g, f, ty, true, 0)) {
+        if g.s.has_rt && mayFork(g, f) {
+            let out_block = local32(g, f);
+            gget(g, g.s.rt.fork_depth);
+            op(g, OP_i32_eqz);
+            let _ = open(g, f, OP_if_);
+            if preexisting {
+                let nerr = noteInPlaceBoxedWrite(g, f, w(g, value, 0), old, replacement, id);
+                if nerr != Error.none { return neverVal(), nerr; }
+            }
+            let written = writeFlat(g, f, old_address, 0, replacement, id);
+            if written != Error.none { return neverVal(), written; }
+            lget(g, w(g, value, 0));
+            lset(g, out_block);
+            op(g, OP_else_);
+            let memory_block, error = newBlock(g, f, value.ty, id);
+            if error != Error.none { return neverVal(), error; }
+            let bytes, error = blockBytes(g, f, value.ty, id);
+            if error != Error.none { return neverVal(), error; }
+            memoryCopy(g, memory_block, 0, w(g, value, 0), bytes);
+            let new_address = local32(g, f);
+            lget(g, memory_block);
+            lget(g, offset);
+            op(g, OP_i32_add);
+            lset(g, new_address);
+            let written2 = writeFlat(g, f, new_address, 0, replacement, id);
+            if written2 != Error.none { return neverVal(), written2; }
+            lget(g, memory_block);
+            lset(g, out_block);
+            close(g, f);
+            f.newest_block = 0xffffffff;
+            updateFieldCache(g, f, w(g, value, 0), w(g, value, 0), min_off, max_off, replacement, false);
+            updateFieldCache(g, f, w(g, value, 0), out_block, min_off, max_off, replacement, true);
+            return valOf1(g, value.ty, out_block), Error.none;
         }
         if preexisting {
             let nerr = noteInPlaceBoxedWrite(g, f, w(g, value, 0), old, replacement, id);
@@ -1592,6 +1768,7 @@ recursive fn updateBoxedShared(g: Generator&, f: Fn&, id: u32, value: Val, cases
         if written != Error.none { return neverVal(), written; }
         return value, Error.none;
     }
+    f.boxed_update_copied = true;
     let memory_block, error = newBlock(g, f, value.ty, id);
     if error != Error.none { return neverVal(), error; }
     let bytes, error = blockBytes(g, f, value.ty, id);
@@ -1664,20 +1841,29 @@ recursive fn updateStep(g: Generator&, f: Fn&, id: u32, value: Val, at: i64) -> 
             if !squid_check_storage_types::isShared(m.types, m.binding(info.self_binding).ty) {
                 recordOwnedField(g, f, m, info.root, value);
             }
-            if at == 0 && !(g.s.has_rt && mayFork(g, f)) {
+            if at == 0 {
                 let rb = localRef(m, info.root);
                 if f.reuse_block != 0 && value.len == 1 && f.reuse_block == w(g, value, 0) && f.reuse_ty == value.ty && consumeReuseNode(f, id) {
-                    let pre_flag: u32 = if f.reuse_preexisting { UNIQUE_BOXED_PREEXISTING } else { 0 };
+                    var bflags: u32 = if f.reuse_preexisting { UNIQUE_BOXED_PREEXISTING } else { 0 };
+                    if f.reuse_check_path { bflags |= UNIQUE_BOXED_CHECK_PATH; }
                     f.reuse_block = 0;
                     f.reuse_preexisting = false;
-                    intmap::put(g.s.map_pool, f.unique_boxed, info.self_binding, (f.loop_depth + 1) | pre_flag);
+                    f.reuse_check_path = false;
+                    intmap::put(g.s.map_pool, f.unique_boxed, info.self_binding, (f.loop_depth + 1) | bflags);
                 }
-                if rb != 0 && isUniqueOwned(g, f, rb) && ownedTotalUses(g, f, rb) == 1 && !bindingCaptured(g, f, rb) {
+                if !(g.s.has_rt && mayFork(g, f)) && rb != 0 && isUniqueOwned(g, f, rb) && ownedTotalUses(g, f, rb) == 1 && !bindingCaptured(g, f, rb) {
                     intmap::put(g.s.map_pool, f.unique_owned, info.self_binding, f.loop_depth + 1);
                 }
             }
         }
+        let saved_rhs_node = f.boxed_update_rhs_node;
+        if info.value != 0 && !typeHoldsClosure(g, f, value.ty, 0) {
+            f.boxed_update_rhs_node = info.value;
+        } else {
+            f.boxed_update_rhs_node = 0;
+        }
         let replacement, error = stmt(g, f, info.value);
+        f.boxed_update_rhs_node = saved_rhs_node;
         if f.direct_arrays_len > da_self_mark { f.direct_arrays_len = da_self_mark; }
         if error != Error.none || replacement.ty == wasmty::never { return replacement, error; }
         if replacement.ty != value.ty && reflectiveUpdate(selectors) {
@@ -2496,17 +2682,20 @@ recursive fn construct(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) 
     var declared: TId = 0;
     if constructor.payload != 0 && m.types.node(constructor.payload).tag == types::Tag.record { declared = constructor.payload; }
     var payload = unitVal();
+    var fresh_payload = false;
     if n.b != 0 {
         if declared != 0 && m.types.node(declared).b > 1 && m.node(n.b).tag == core::Tag.product {
             let value, error = positionalRecord(g, f, n.b, declared, elide_nan);
             if error != Error.none { return value, error; }
             payload = value;
         } else {
+            let bn_tag = m.node(n.b).tag;
             if elide_nan { f.elide_f32_nan_node = n.b; }
             let value, error = expr(g, f, n.b);
             f.elide_f32_nan_node = 0;
             if error != Error.none { return value, error; }
             payload = value;
+            fresh_payload = bn_tag == core::Tag.record || bn_tag == core::Tag.product;
             if declared != 0 && m.types.node(declared).b == 1 {
                 let field_sym = m.types.recordField(m.types.node(declared), 0).name;
                 let fname, has_fname = g.types.fieldNameOf(m, field_sym, true);
@@ -2534,7 +2723,7 @@ recursive fn construct(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) 
         if checked != Error.none { return neverVal(), checked; }
     }
     if flat_here { f.pending_flat_sum_node = id; }
-    return wrapVariant(g, f, ty, constructor.tag, payload, id);
+    return wrapVariant(g, f, ty, constructor.tag, payload, id, fresh_payload);
 }
 // A record from positional product node `id`, whose children follow the
 // declared record type `declared` (Core, this unit) field by field.
@@ -2959,7 +3148,7 @@ fn emitUnpackBitfieldPayload(g: Generator&, f: const Fn&, value: Val, payload_ty
     let bf = g.types.packed_bit_fields[bslot.start as i64];
     return emitExtractBitField(g, f, w(g, value, 0), cwide, bf, payload_ty, id);
 }
-fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -> Val, Error {
+fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32, fresh_payload: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let cases, error = g.types.variants(ty);
     if error != Error.none { return neverVal(), g.typeFailure(m, id); }
@@ -3078,7 +3267,21 @@ fn wrapVariant(g: Generator&, f: Fn&, ty: Ty, tag: u32, payload: Val, id: u32) -
     if boxed {
         var memory_block: u32 = 0;
         var reused_preexisting = false;
-        if f.reuse_block != 0 && f.reuse_ty == ty && consumeReuseNode(f, id) {
+        let reuse_here = f.reuse_block != 0 && f.reuse_ty == ty && consumeReuseNode(f, id);
+        if !reuse_here && fresh_payload && cases.len == 1 && payload.len == 1 {
+            let p_copied, pc_err = copiedBox(g, f, payload.ty, id);
+            if pc_err != Error.none { return neverVal(), pc_err; }
+            if p_copied {
+                let ty_bytes, tb_err = blockBytes(g, f, ty, id);
+                if tb_err != Error.none { return neverVal(), tb_err; }
+                let p_bytes, pb_err = blockBytes(g, f, payload.ty, id);
+                if pb_err != Error.none { return neverVal(), pb_err; }
+                if ty_bytes == p_bytes {
+                    return valOf1(g, ty, w(g, payload, 0)), Error.none;
+                }
+            }
+        }
+        if reuse_here {
             memory_block = f.reuse_block;
             dropCachedFieldVals(f, false);
             reused_preexisting = f.reuse_preexisting;
@@ -3372,7 +3575,8 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
             }
             if ref_b != 0 && isUniqueBoxed(g, f, ref_b) {
                 let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
-                if cberr == Error.none && !is_cb {
+                if cberr == Error.none {
+                    if is_cb { markUniqueBoxedCheckPath(g, f, ref_b); }
                     intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, n.a, 1);
                 }
             }
@@ -3480,7 +3684,8 @@ recursive fn projectFieldOrMethod(g: Generator&, f: Fn&, id: u32, value: Val) ->
             }
             if ref_b != 0 && isUniqueBoxed(g, f, ref_b) {
                 let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
-                if cberr == Error.none && !is_cb {
+                if cberr == Error.none {
+                    if is_cb { markUniqueBoxedCheckPath(g, f, ref_b); }
                     intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, n.a, 1);
                 }
             }
@@ -4321,6 +4526,12 @@ recursive fn isPureNonTrappingConst(g: const Generator&, unit: u32, id: u32, bud
             if !isPureNonTrappingConst(g, unit, n.a, budget, depth + 1) { return false; }
             return isPureNonTrappingConst(g, unit, n.b, budget, depth + 1);
         },
+        closure => {
+            return m.closureCaptures(id).len == 0;
+        },
+        constructor_function, primitive_function => {
+            return true;
+        },
         reference => {
             let ref = m.reference(id);
             if ref.unit == 0 || ref.unit == m.unit {
@@ -4333,7 +4544,9 @@ recursive fn isPureNonTrappingConst(g: const Generator&, unit: u32, id: u32, bud
             if target.unit == 0 || !g.hasUnit(target.unit) { return false; }
             let tm .= g.units[target.unit - 1];
             let body .= tm.body(target.binding);
-            if !body || body.is_function || body.exported || body.scheme.obligations.len != 0 || body.scheme.variables.len != 0 {
+            if !body { return false; }
+            if body.is_function { return true; }
+            if body.exported || body.scheme.obligations.len != 0 || body.scheme.variables.len != 0 {
                 return false;
             }
             budget -= 1;
@@ -4342,11 +4555,56 @@ recursive fn isPureNonTrappingConst(g: const Generator&, unit: u32, id: u32, bud
         _ => { return false; },
     }
 }
+fn constRecordObligationsPure(m: const Module&, obs: types::List) -> bool {
+    for at in 0..(obs.len as i64) {
+        let kind = m.obligations[obs.start + at].kind;
+        if kind == types::ObligationKind.contract || kind == types::ObligationKind.effect_operation ||
+            kind == types::ObligationKind.effect_handler || kind == types::ObligationKind.effect_rep {
+            return false;
+        }
+    }
+    return true;
+}
+fn constRecordHoldsFunctions(g: const Generator&, unit: u32, root: u32) -> bool {
+    if unit == 0 || !g.hasUnit(unit) || root == 0 { return false; }
+    let m .= g.units[unit - 1];
+    var cur = root;
+    var hops: i64 = 0;
+    while hops < 8 && cur != 0 {
+        hops += 1;
+        let cn = m.node(cur);
+        if cn.tag == core::Tag.return_ { cur = cn.a; continue; }
+        if cn.tag == core::Tag.construct { cur = cn.b; continue; }
+        break;
+    }
+    if cur == 0 { return false; }
+    let rn = m.node(cur);
+    if rn.tag != core::Tag.record && rn.tag != core::Tag.product { return false; }
+    if m.types.node(m.typeOf(cur)).tag != types::Tag.record { return false; }
+    let ch = m.children(cur);
+    if ch.len == 0 { return false; }
+    var has_fn = false;
+    var budget: i64 = 1024;
+    for child in ch {
+        if !isPureNonTrappingConst(g, unit, child, budget, 0) { return false; }
+        let cn = m.node(child);
+        if cn.tag == core::Tag.closure || cn.tag == core::Tag.constructor_function || cn.tag == core::Tag.primitive_function {
+            has_fn = true;
+        } else if cn.tag == core::Tag.reference {
+            let ct = g.resolve(m, m.reference(child));
+            if ct.unit != 0 && g.hasUnit(ct.unit) {
+                let cbody .= g.units[ct.unit - 1].body(ct.binding);
+                if cbody && cbody.is_function { has_fn = true; }
+            }
+        }
+    }
+    return has_fn;
+}
 // Direct field projection from a pure module-level `const` record/constructor
 // (e.g. `catalog.meshes.salt_brick`, `materials.rock`, `shader.origin`) without
 // calling the giant constant-record builder function or stack-allocating its fields.
 fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
-    if f.inline_depth >= 3 { return neverVal(), false, Error.none; }
+    if f.inline_depth >= 12 { return neverVal(), false, Error.none; }
     if g.s.instances[f.instance_id].key.kind == squid_direct_emit::InstanceKind.partial {
         return neverVal(), false, Error.none;
     }
@@ -4363,17 +4621,29 @@ fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
         return neverVal(), false, Error.none;
     }
     let ref = m.reference(cursor);
+    var target = BindingRef { 0, 0 };
+    var from_spec_param = false;
     if ref.unit == 0 || ref.unit == m.unit {
         let bk = m.binding(ref.binding).kind;
         if bk == iface::Kind.local || bk == iface::Kind.parameter {
-            return neverVal(), false, Error.none;
+            for ri in 0..f.const_rec_len {
+                if f.const_rec_bindings[ri] == ref.binding {
+                    target = BindingRef { f.const_rec_units[ri], f.const_rec_targets[ri] };
+                    from_spec_param = true;
+                    break;
+                }
+            }
+            if !from_spec_param { return neverVal(), false, Error.none; }
         }
     }
-    let target = g.resolve(m, ref);
+    if !from_spec_param {
+        if f.inline_depth >= 3 { return neverVal(), false, Error.none; }
+        target = g.resolve(m, ref);
+    }
     if target.unit == 0 || !g.hasUnit(target.unit) {
         return neverVal(), false, Error.none;
     }
-    if evidenceContext(g, f, target, cursor) != 0 {
+    if !from_spec_param && evidenceContext(g, f, target, cursor) != 0 {
         return neverVal(), false, Error.none;
     }
     var inlined_units: u32[16] = [0; 16];
@@ -4381,11 +4651,18 @@ fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     var inlined_len: i64 = 0;
     var cur_unit = target.unit;
     var cur_node: u32 = 0;
+    var is_poly_fn_rec = false;
     {
         let tm .= g.units[cur_unit - 1];
         let body .= tm.body(target.binding);
-        if !body || body.is_function || body.exported || body.scheme.obligations.len != 0 || body.scheme.variables.len != 0 {
+        if !body || body.is_function || body.exported {
             return neverVal(), false, Error.none;
+        }
+        if body.scheme.obligations.len != 0 || body.scheme.variables.len != 0 {
+            if !constRecordObligationsPure(tm, body.scheme.obligations) || !constRecordHoldsFunctions(g, cur_unit, body.root) {
+                return neverVal(), false, Error.none;
+            }
+            is_poly_fn_rec = true;
         }
         inlined_units[0] = cur_unit;
         inlined_bindings[0] = target.binding;
@@ -4596,18 +4873,60 @@ fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     if berr != Error.none || res_boxed {
         return neverVal(), false, Error.none;
     }
+    if is_poly_fn_rec && tagOf(g, res_ty) != wasmty::Tag.function {
+        return neverVal(), false, Error.none;
+    }
     var leaf_budget: i64 = 24;
     if !isPureNonTrappingConst(g, cur_unit, cur_node, leaf_budget, 0) {
         return neverVal(), false, Error.none;
     }
+    var leaf_env = Env {};
+    if tagOf(g, res_ty) == wasmty::Tag.function {
+        let ctm .= g.units[cur_unit - 1];
+        if ln.tag == core::Tag.closure && ctm.closureCaptures(cur_node).len != 0 {
+            return neverVal(), false, Error.none;
+        }
+        g.types.match_(ctm, ctm.typeOf(cur_node), res_ty, leaf_env);
+        let lowered_leaf, ll_err = g.types.lower(ctm, ctm.typeOf(cur_node), leaf_env);
+        if ll_err != Error.none || lowered_leaf != res_ty {
+            g.dropFailure();
+            return neverVal(), false, Error.none;
+        }
+        if ln.tag == core::Tag.reference {
+            let fn_t = g.resolve(ctm, ctm.reference(cur_node));
+            let saved_u0 = f.unit;
+            let saved_e0 = f.env;
+            f.unit = cur_unit;
+            f.env = leaf_env;
+            let ev_ctx = evidenceContext(g, f, fn_t, cur_node);
+            f.unit = saved_u0;
+            f.env = saved_e0;
+            if ev_ctx != 0 { return neverVal(), false, Error.none; }
+        }
+    }
     for k in 0..inlined_len { g.recordInlined(inlined_units[k], inlined_bindings[k]); }
     let saved_unit = f.unit;
     let saved_env = f.env;
+    let saved_bindings = f.bindings;
+    let saved_with_cells = f.with_cells;
+    let saved_cr_bindings = f.const_rec_bindings;
+    let saved_cr_units = f.const_rec_units;
+    let saved_cr_targets = f.const_rec_targets;
+    let saved_cr_len = f.const_rec_len;
     f.unit = cur_unit;
-    f.env = Env {};
+    f.env = leaf_env;
+    f.bindings = intmap::Map {};
+    f.with_cells = intmap::Map {};
+    f.const_rec_len = 0;
     f.inline_depth += 1;
     let val, verr = expr(g, f, cur_node);
     f.inline_depth -= 1;
+    f.const_rec_bindings = saved_cr_bindings;
+    f.const_rec_units = saved_cr_units;
+    f.const_rec_targets = saved_cr_targets;
+    f.const_rec_len = saved_cr_len;
+    f.with_cells = saved_with_cells;
+    f.bindings = saved_bindings;
     f.env = saved_env;
     f.unit = saved_unit;
     return val, true, verr;
@@ -4741,7 +5060,8 @@ fn tryProjectNestedBoxedField(g: Generator&, f: Fn&, id: u32) -> Val, bool, Erro
     let root_b = localRef(m, cursor);
     if root_b != 0 && isUniqueBoxed(g, f, root_b) {
         let is_cb, cberr = copiedBox(g, f, field_val.ty, id);
-        if cberr == Error.none && !is_cb {
+        if cberr == Error.none {
+            if is_cb { markUniqueBoxedCheckPath(g, f, root_b); }
             intmap::put(g.s.map_pool, f.unique_boxed_safe_refs, cursor, 1);
         }
     }

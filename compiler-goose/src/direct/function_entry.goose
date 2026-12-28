@@ -4161,6 +4161,23 @@ recursive fn coreTypeHoldsOwnedUnshared(g: Generator&, m: const Module&, tid: TI
     }
 }
 
+// Whether Direct `copiedBox` type `ty` is a single-constructor nominal holding
+// unshared owned storage (so `uniqueness` prevents a caller from holding a live
+// interior `readFlat` pointer across an `own` spend of an enclosing record).
+fn directCopiedBoxHoldsOwned(g: Generator&, ty: Ty) -> bool {
+    let n = g.types.node(ty);
+    if n.tag != wasmty::Tag.nominal { return false; }
+    let nom_id = g.types.nominalIdentity(ty);
+    if !g.hasUnit(nom_id.unit) { return false; }
+    let owner .= g.units[nom_id.unit - 1];
+    let ordinal, oerr = g.types.nominalOrdinal(owner, nom_id);
+    if oerr != Error.none { return false; }
+    let ctors = owner.nominalConstructors(ordinal);
+    if ctors.len != 1 { return false; }
+    let payload = owner.constructor(ctors[0]).payload;
+    return payload != 0 && coreTypeHoldsOwnedUnshared(g, owner, payload, 0);
+}
+
 // Whether no strict descendant (`check_self == true`) of Direct type `ty` is a
 // `copiedBox` that could be read via an interior `readFlat` pointer without holding
 // unshared owned storage (which `uniqueness` tracks as a loan preventing `own` spend).
@@ -4170,18 +4187,7 @@ recursive fn directSubfieldsOwnSafe(g: Generator&, f: const Fn&, ty: Ty, check_s
     if check_self {
         let cb, cberr = copiedBox(g, f, ty, 0);
         if cberr != Error.none { return false; }
-        if cb {
-            if n.tag != wasmty::Tag.nominal { return false; }
-            let nom_id = g.types.nominalIdentity(ty);
-            if !g.hasUnit(nom_id.unit) { return false; }
-            let owner .= g.units[nom_id.unit - 1];
-            let ordinal, oerr = g.types.nominalOrdinal(owner, nom_id);
-            if oerr != Error.none { return false; }
-            let ctors = owner.nominalConstructors(ordinal);
-            if ctors.len != 1 { return false; }
-            let payload = owner.constructor(ctors[0]).payload;
-            if payload == 0 || !coreTypeHoldsOwnedUnshared(g, owner, payload, 0) { return false; }
-        }
+        if cb && !directCopiedBoxHoldsOwned(g, ty) { return false; }
     }
     match n.tag {
         tuple => {
@@ -4210,10 +4216,9 @@ recursive fn directSubfieldsOwnSafe(g: Generator&, f: const Fn&, ty: Ty, check_s
         _ => { return true; },
     }
 }
-fn ownBoxedParamSafe(g: Generator&, f: const Fn&, m: const Module&, obligations: types::List, param_core_ty: TId, param_ty: Ty) -> bool {
-    if g.s.has_rt && mayFork(g, f) { return false; }
+fn ownBoxedParamFlags(g: Generator&, f: const Fn&, m: const Module&, obligations: types::List, param_core_ty: TId, param_ty: Ty) -> u32, bool {
     let cb, cberr = copiedBox(g, f, param_ty, 0);
-    if cberr != Error.none || !cb { return false; }
+    if cberr != Error.none || !cb { return 0, false; }
     var holds = coreTypeHoldsOwnedUnshared(g, m, param_core_ty, 0);
     if !holds {
         var formal = param_core_ty;
@@ -4228,8 +4233,14 @@ fn ownBoxedParamSafe(g: Generator&, f: const Fn&, m: const Module&, obligations:
             if coreTypeHoldsOwnedUnshared(g, m, goal.result, 0) { holds = true; break; }
         }
     }
-    if !holds { return false; }
-    return directSubfieldsOwnSafe(g, f, param_ty, false, 0);
+    if !holds && !storage::isShared(m.types, param_core_ty) {
+        holds = directCopiedBoxHoldsOwned(g, param_ty);
+    }
+    if !holds { return 0, false; }
+    if directSubfieldsOwnSafe(g, f, param_ty, false, 0) {
+        return UNIQUE_BOXED_PREEXISTING, true;
+    }
+    return UNIQUE_BOXED_PREEXISTING | UNIQUE_BOXED_CHECK_PATH, true;
 }
 
 // From how many opened owners on a function gives them back around a new array of its result.
@@ -5320,8 +5331,11 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
                 if isMutableOwnerTag(tagOf(g, pval.ty)) { recordMutable(g, f, pval); }
                 else { seedWritableLeaves(g, f, m, param_core_ty, pval); }
             }
-            if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
-                intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
+            if !body.exported {
+                let uflags, uok = ownBoxedParamFlags(g, f, m, body.scheme.obligations, param_core_ty, pval.ty);
+                if uok {
+                    intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | uflags);
+                }
             }
         } else if !body.exported && !mayFork(g, f) && f.evidence_context == 0 && pval.len == 1 {
             let ptag = tagOf(g, pval.ty);
@@ -5334,6 +5348,20 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     if key.parent != 0 && ((key.parent - 1) as i64) < g.s.call_specs.len {
         let call_spec = g.s.call_specs[(key.parent - 1) as i64];
         f.call_spec_depth = call_spec.depth;
+        if call_spec.const_recs_len != 0 {
+            for ri in 0..(call_spec.const_recs_len as i64) {
+                let cr = call_spec.const_recs[ri];
+                if (cr.param_idx as i64) < body_parameters.len && f.const_rec_len < 4 {
+                    f.const_rec_bindings[f.const_rec_len] = body_parameters[cr.param_idx as i64].binding;
+                    f.const_rec_units[f.const_rec_len] = cr.unit;
+                    f.const_rec_targets[f.const_rec_len] = cr.binding;
+                    f.const_rec_len += 1;
+                    if (cr.param_idx as i64) < (inputs.len as i64) {
+                        recordConstRecLocal(g, f, g.s.vals[inputs.start + (cr.param_idx as i64)], cr.unit, cr.binding);
+                    }
+                }
+            }
+        }
         if call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0 {
             for pi in 0..(inputs.len as i64) {
                 if pi >= 32 { break; }
@@ -5601,7 +5629,7 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
         if ((key.parent - 1) as i64) >= g.s.call_specs.len { return -1, -1; }
         let cs = g.s.call_specs[(key.parent - 1) as i64];
         if cs.len != 0 || cs.constants_len != 0 || cs.effect_vars_len != 0 || cs.handlers_len != 0 ||
-            (cs.host_ro_mask == 0 && cs.guest_view_mask == 0) {
+            (cs.host_ro_mask == 0 && cs.guest_view_mask == 0 && cs.const_recs_len == 0) {
             return -1, -1;
         }
         view_only_parent = true;
@@ -5901,8 +5929,11 @@ recursive fn emitOrdinaryInstanceBody(g: Generator&, id: u32) -> Error {
                     if isMutableOwnerTag(tagOf(g, pval.ty)) { recordMutable(g, f, pval); }
                     else { seedWritableLeaves(g, f, m, param_core_ty, pval); }
                 }
-                if !body.exported && ownBoxedParamSafe(g, f, m, body.scheme.obligations, param_core_ty, pval.ty) {
-                    intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | UNIQUE_BOXED_PREEXISTING);
+                if !body.exported {
+                    let uflags, uok = ownBoxedParamFlags(g, f, m, body.scheme.obligations, param_core_ty, pval.ty);
+                    if uok {
+                        intmap::put(g.s.map_pool, f.unique_boxed, parameter.binding, 1 | uflags);
+                    }
                 }
             } else if !body.exported && !mayFork(g, f) && f.evidence_context == 0 && pval.len == 1 {
                 let ptag = tagOf(g, pval.ty);
@@ -5932,7 +5963,21 @@ recursive fn emitOrdinaryInstanceBody(g: Generator&, id: u32) -> Error {
                     f.lexical[at] = LexicalFrame { target.operation, address, frameOffset(g, place.index), target.instance };
                 }
             }
-            if call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0 {
+            if call_spec.const_recs_len != 0 {
+            for ri in 0..(call_spec.const_recs_len as i64) {
+                let cr = call_spec.const_recs[ri];
+                if (cr.param_idx as i64) < body_parameters.len && f.const_rec_len < 4 {
+                    f.const_rec_bindings[f.const_rec_len] = body_parameters[cr.param_idx as i64].binding;
+                    f.const_rec_units[f.const_rec_len] = cr.unit;
+                    f.const_rec_targets[f.const_rec_len] = cr.binding;
+                    f.const_rec_len += 1;
+                    if (cr.param_idx as i64) < (inputs.len as i64) {
+                        recordConstRecLocal(g, f, g.s.vals[inputs.start + (cr.param_idx as i64)], cr.unit, cr.binding);
+                    }
+                }
+            }
+        }
+        if call_spec.host_ro_mask != 0 || call_spec.guest_view_mask != 0 {
                 for pi in 0..(inputs.len as i64) {
                     if pi >= 32 { break; }
                     let bit = (1 as u32) << (pi as u32);
