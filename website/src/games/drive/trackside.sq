@@ -6,6 +6,7 @@ import { at, vec } from "./bits"
 import * as circuit from "./circuit"
 import * as land from "./land"
 import * as timing from "./timing"
+import * as clipping from "./clipping"
 import * as school from "./school"
 import * as shape from "./shape"
 import { block, box, corner, quad, rod, stuff } from "./shape"
@@ -191,6 +192,36 @@ pub func markers (road: circuit.Circuit) -> (hills: land.Land) -> (id: U32): sha
       let f = stand road hills along (side * (circuit.fence + 0.27))
       out := marshal self f side i (i == id)
   return out
+
+// A ribbed rubber foot and a flexible dayglow sleeve. The top has
+// one reflective band for the nose and two for the tail so the
+// distinction survives headlamp glare and changes in colour vision.
+pub func post (tail: Bool): shape.Shape =>
+  let out = shape.blank ()
+  let rubber = stuff 0x191a1c 0.68 0.0 shape.plain 0.94
+  let rim = stuff 0x313236 0.46 0.0 shape.plain 0.85
+  let colour = if tail then 0x00c5fa else 0xff8205
+  let paint = stuff colour 0.38 0.0 shape.reflector 0.38
+  let tape = stuff 0xfffbe7 0.30 0.0 shape.reflector 0.88
+  let r = clipping.radius
+  let n = 24u32
+  out := rod self (up * (-0.042)) (up * 0.033) r r n rubber
+  out := rod self (up * 0.033) (up * 0.046) r 0.139 n rim
+  out := rod self (up * 0.046) (up * 0.059) 0.139 0.092 n rubber
+  for i in 0u32..4u32:
+    let base = 0.059 + 0.021 * U32.to_f32 i
+    out := rod self (up * base) (up * (base+0.009)) 0.092 0.099 n rim
+    out := rod self (up * (base+0.009)) (up * (base+0.021)) 0.099 0.092 n rubber
+  out := rod self (up * 0.143) (up * 0.157) 0.092 0.088 n paint
+  out := rod self (up * 0.157) (up * 0.387) 0.088 0.081 n paint
+  out := rod self (up * 0.387) (up * 0.452) 0.081 0.079 n (if tail then tape else paint)
+  out := rod self (up * 0.452) (up * 0.496) 0.079 0.078 n paint
+  out := rod self (up * 0.496) (up * 0.578) 0.078 0.076 n tape
+  out := rod self (up * 0.578) (up * 0.650) 0.076 0.074 n paint
+  out := rod self (up * 0.650) (up * 0.657) 0.074 0.074 n rubber
+  out := rod self (up * 0.657) (up * 0.678) 0.074 0.069 n paint
+  out := rod self (up * 0.678) (up * 0.687) 0.069 0.057 n paint
+  return rod out (up * 0.687) (up * 0.689) 0.057 0.0 n paint
 
 // Reflective split markers sit outside the armco. The number of
 // diagonal bands identifies the beam even in the automotive mirrors.

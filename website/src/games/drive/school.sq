@@ -2,6 +2,7 @@
 // beam. Distances use circuit chainage. A Car's transponder starts 150 m
 // further on, at the lap line.
 import { Eq } from "std/equality"
+import * as clipping from "./clipping"
 import * as tandem from "./tandem"
 import * as circuit from "./circuit"
 import * as fleet from "./fleet"
@@ -52,29 +53,35 @@ pub type Mark is data = $Mark { grade: U32, credit: F32, seconds: F32 }
 pub const blank: Mark = $Mark { grade: 0, credit: 0.0, seconds: 0.0 }
 
 @[derive(Eq)]
-pub type Format is data = $Open | $Footwork | $Tandem
+pub type Format is data = $Open | $Footwork | $Tandem | $Clipping
+pub const formats: U32 = 4
 
 pub func next (kind: Format): Format => case kind of
   $Open => $Footwork
   $Footwork => $Tandem
-  $Tandem => $Open
+  $Tandem => $Clipping
+  $Clipping => $Open
 
 // One, two and three bends respectively. The third exercise repeats
 // the opening arc, then asks for a switch and a much tighter right.
 pub type Attempt is data = $Attempt {
-  id: U32, kind: Format, chase: tandem.Chase, armed: Bool, entered: Bool, caught: U32, chain: U32, entry: F32, peak: F32,
+  id: U32, kind: Format, chase: tandem.Chase, clips: clipping.Round,
+  armed: Bool, entered: Bool, caught: U32, chain: U32, entry: F32, peak: F32,
   locked: F32, clean: Bool, caught_lock: Bool, mark: Mark, record: Bool,
 }
 
 pub const off: Attempt = $Attempt {
-  id: 0, kind: $Open, chase: tandem.clear, armed: false, entered: false, caught: 0, chain: 0, entry: 0.0, peak: 0.0,
+  id: 0, kind: $Open, chase: tandem.clear, clips: clipping.clear,
+  armed: false, entered: false, caught: 0, chain: 0, entry: 0.0, peak: 0.0,
   locked: 0.0, clean: true, caught_lock: false, mark: blank, record: false,
 }
 
 pub func ready (id: U32) -> (kind: Format): Attempt =>
-  let run = off
+  let run = @copy off
   run.id := id
   run.kind := kind
+  if kind == $Clipping:
+    run.clips := clipping.ready id
   return run
 
 pub func index (id: U32) -> (car: U32) -> (kind: Format): U32 =>
@@ -82,6 +89,7 @@ pub func index (id: U32) -> (car: U32) -> (kind: Format): U32 =>
     $Open => 0u32
     $Footwork => 1u32
     $Tandem => 2u32
+    $Clipping => 3u32
   return (id - 1 + table * count) * fleet.count + car
 
 pub func credit (id: U32): F32 => if id == 1 then 0.55 else if id == 2 then 0.75 else 1.25
@@ -142,10 +150,14 @@ pub func better (score: Mark) -> (best: Mark): Bool =>
 // the inflection at the exit. In a direct switch the new slide has
 // already replaced the old direction by the time the judge returns.
 pub func update (run: own Attempt) -> (before: motion.Car) -> (car: motion.Car) -> (input: F32): Attempt =>
-  return assess run before car input (run.kind != $Tandem)
+  return assess run before car input (run.kind == $Open or run.kind == $Footwork)
 
 pub func paired (run: own Attempt) -> (before: motion.Car) -> (car: motion.Car) -> (lead: motion.Car) -> (line: #[tandem.Line]): Attempt =>
   (run.chase, let caught) := tandem.judge self line before car lead (abs car.spot.left <= circuit.half)
+  return assess run before car 0.0 caught
+
+pub func precise (run: own Attempt) -> (road: circuit.Circuit) -> (before: motion.Car) -> (car: motion.Car) -> (dt: F32): Attempt =>
+  (run.clips, let caught) := clipping.judge self run.id road before car dt
   return assess run before car 0.0 caught
 
 func assess (run: own Attempt) -> (before: motion.Car) -> (car: motion.Car) -> (input: F32) -> (matched: Bool): Attempt =>
@@ -177,6 +189,10 @@ pub func finish (run: own Attempt) -> (bank: F32) -> (seconds: F32) -> (best: Ma
       run.chase.fault := $tandem.Lost
     let clean = run.clean and run.chase.fault == $tandem.Clear
     grade := if not clean or not complete run then 0 else if points < tandem.silver run.id then 1 else if points < tandem.gold run.id then 2 else 3
+  if run.kind == $Clipping:
+    points := run.clips.points
+    let clean = run.clean and run.clips.fault == $clipping.Clear and run.clips.next == run.id*2
+    grade := if not clean or not complete run then 0 else if points < clipping.silver run.id then 1 else if points < clipping.gold run.id then 2 else 3
   run.mark := $Mark { grade, credit: points, seconds }
   run.record := better run.mark best
   return run

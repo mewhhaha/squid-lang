@@ -557,6 +557,8 @@ const meshes = new Set([
   580,
   581,
   582,
+  583,
+  584,
   258,
   261,
   262,
@@ -1417,7 +1419,7 @@ for (let batch = 0; batch < 64; batch++) {
           assert([...kinds].every((kind) => kind < 8));
         }
         const name = words[i + 2];
-        if (name === 258 || (name >= 579 && name <= 582)) {
+        if (name === 258 || (name >= 579 && name <= 584)) {
           // A headlight illuminates the foil. Only the work lights
           // and the two starting gantries have their own light source.
           assert(kinds.has(40));
@@ -2026,6 +2028,33 @@ let parked = false,
   assert(a.every((sample, i) => Math.abs(sample - b[i]) < 1e-6));
   sounds.update(undefined, 6.003, true);
   assert.equal(stopped, 1);
+  // A sliding bumper should produce a quieter blow than a square
+  // strike. Integrate both channels to avoid pan-dependent results.
+  function clippingKnock(speed) {
+    const event = Float32Array.from([
+      0.01,
+      0.29 * speed * speed,
+      speed,
+      0.088,
+      3,
+      0.3,
+      5,
+      0.35,
+      0.42,
+      0.8,
+      1,
+      0.006,
+    ]);
+    const n = starts.length;
+    sounds.update(event, 7 + speed * 0.01, false);
+    assert.equal(starts.length, n + 1);
+    const { when, rate, ears } = starts.at(-1);
+    assert(Math.abs(when - 7 - speed * 0.01 - 0.016) <= 1 / rate);
+    assert(ears.every((ear) => ear.every(Number.isFinite)));
+    return ears.reduce((sum, ear) => sum + ear.reduce((x, v) => x + v * v, 0), 0);
+  }
+  const brush = clippingKnock(2);
+  assert(brush > 0 && clippingKnock(15) > brush * 5);
   // A pair of drops from a close branch. Check that the quieter
   // second tap makes it through the gate and retains its own delay.
   const rain = (at, energy, speed, size, delay) => {
@@ -3682,7 +3711,9 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
     (words) => {
       const f = new Float32Array(words.buffer, words.byteOffset, words.length);
       const boards = [];
-      let cues, poses, bulbs, material, duel, descent, jets;
+      let cues, poses, bulbs, material, duel, descent, jets, posts;
+      const knocks = [];
+      let postCount = 0;
       let titles = "",
         trip = "";
       for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
@@ -3691,10 +3722,20 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
           for (let j = 0; j < part.length; j += 8) {
             const mesh = words[i + j + 3];
             if (mesh >= 579 && mesh <= 582) boards.push(mesh);
+            if (mesh === 583 || mesh === 584) {
+              assert.equal(mesh, 583 + (postCount % 2));
+              assert.equal(words[i + j + 8], postCount++);
+            }
           }
         }
         if (words[i] === 5) poses = part;
         if (words[i] === 32) jets = part;
+        if (words[i] === 39) posts = part;
+        if (words[i] === 27) {
+          for (let j = 0; j < part.length; j += 12) {
+            if (part[j + 4] === 3) knocks.push([...part.subarray(j, j + 12)]);
+          }
+        }
         if (words[i] === 8) {
           // Reassemble the overlay lettering from the Barlow atlas.
           // All four rows of the tyre display travel with the replay.
@@ -3724,6 +3765,17 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       const lesson = cues[36];
       assert.equal(cues.length, 77);
       const tandem = cues[62] === 3 && cues[13] !== 6;
+      const clipping = cues[62] === 4;
+      assert.equal(postCount, clipping ? 2 * lesson : 0);
+      assert.equal(posts?.length ?? 0, postCount * 24);
+      if (posts) {
+        assert(posts.every(Number.isFinite));
+        for (let j = 0; j < posts.length; j += 12) {
+          for (let k = j; k < j + 9; k += 3)
+            assert(Math.abs(Math.hypot(posts[k], posts[k + 1], posts[k + 2]) - 1) < 0.00001);
+          assert(Math.hypot(posts[j + 9], posts[j + 11]) > 50);
+        }
+      }
       const count = tandem || duel ? 2 : lesson || descent ? 1 : 6;
       assert.equal(poses.length, POSE_STRIDE * count);
       assert.equal(bulbs.length, 120);
@@ -3743,7 +3795,8 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         if (f[28]) {
           assert(trip.includes(["", "SWEEPER", "SWITCHBACK", "HAIRPIN"][lesson]), trip);
           if (tandem) assert(trip.includes("GAP"), trip);
-          assert(trip.includes("GASBRKH/BCL") && /BANKED|PENDING/.test(trip), trip);
+          assert(trip.includes("GASBRKH/BCL"), trip);
+          assert((clipping ? /POINTS|PENDING/ : /BANKED|PENDING/).test(trip), trip);
         }
       }
       if (duel) {
@@ -3808,6 +3861,8 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         descent,
         lesson,
         entry: cues[62],
+        posts: posts?.slice(),
+        knocks,
         leader: tandem ? [...poses.subarray(POSE_STRIDE, POSE_STRIDE + 12)] : undefined,
         pending: cues[33],
         credit: cues[32],
@@ -3942,6 +3997,66 @@ function checkSchool() {
   const review = schoolFrame(0, 2048);
   assert.equal(review.grade, 3);
   assert.equal(review.credit, pairedRun.at(-1).credit);
+  // A timed set of ordinary keys clears amber with the nose and
+  // blue with the tail. No points become permanent until the catch.
+  const clipCard = schoolFrame(0, 4194304);
+  assert.equal(clipCard.entry, 4);
+  assert.equal(clipCard.best, 0);
+  const clipped = sweeper(
+    [
+      [4, 28],
+      [6, 55],
+      [18, 10],
+      [1, 9],
+      [2, 18],
+      [4, 110],
+    ],
+    4,
+    3,
+  );
+  assert(clipped.some((row) => row.pending === 111 && !row.credit));
+  assert.equal(clipped.at(-1).credit, 111);
+  assert(
+    clipped.every((row) => row.posts[4] === 1 && row.posts[28] === 1 && row.knocks.length === 0),
+  );
+  assert.equal(schoolFrame(0, 128).entry, 4);
+  // Brake after the handbrake. The tail hits blue, the marker folds
+  // and recovers. No change to the medal from the previous drive.
+  const hit = [];
+  for (const [heldKeys, frames] of [
+    [4, 28],
+    [6, 55],
+    [18, 10],
+    [8, 8],
+    [2, 18],
+    [4, 160],
+  ]) {
+    for (let i = 0; i < frames && hit.at(-1)?.panel !== 7; i++) {
+      hit.push(schoolFrame(heldKeys, hit.length ? 0 : 128, 0, 0, 0, 1 / 30));
+    }
+  }
+  assert.equal(hit.at(-1).panel, 7);
+  assert(hit.some((row) => row.posts[28] < 0.25));
+  assert.equal(hit.at(-1).posts[28], 1);
+  const knocks = hit.flatMap((row) => row.knocks);
+  assert.equal(knocks.length, 1);
+  const knock = knocks[0];
+  assert(knock[0] > 0 && knock[0] < 1 / 30);
+  assert(knock[1] > 0 && knock[2] > 8 && knock[2] < 15);
+  assert(knock[8] < 0 && knock[9] > 0 && knock[11] > 0);
+  assert.equal(hit.at(-1).grade, 0);
+  assert.equal(hit.at(-1).credit, 0);
+  assert.equal(hit.at(-1).best, 3);
+  for (let i = 0; i < hit.length; i++) {
+    const play = schoolFrame(0, i ? 0 : 2048, 0, 0, 0, 1 / 30);
+    assert.deepEqual(play.posts.slice(24, 36), hit[i].posts.slice(24, 36));
+    assert.deepEqual(
+      play.knocks.map((event) => event.slice(0, 8)),
+      hit[i].knocks.map((event) => event.slice(0, 8)),
+    );
+    assert.equal(play.pending, hit[i].pending);
+  }
+  assert.equal(schoolFrame().panel, 7);
   const openCard = schoolFrame(0, 4194304);
   assert.equal(openCard.entry, 0);
   assert.equal(openCard.best, 0);
