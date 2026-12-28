@@ -272,3 +272,56 @@ io mixed (n: U32): U32 =>
   for x in all:
     sum := self * 3 + x
   return sum
+
+func every_square (): *#[U32] => @freeze #[i * i | i <- 0u32..3000]
+let squares: *#[U32] = every_square ()
+let numbers: #[String] = #["one", "two", "three"]
+
+func reads_constants (g: U32): (*#[U32], U32) =>
+  let number = numbers.get (g % 3) |> Maybe.unwrap_or ""
+  let square = squares.get (g % 3000) |> Maybe.unwrap_or 0
+  return (squares, number.length + square)
+
+// The module makes its constants when it starts, so that all workers share them.
+io constants (n: U32): U32 =>
+  let all = @par_spark #[reads_constants g | g <- 0u32..n]
+  let rows = #[#[g | _ <- 0u32..50] | g <- 0u32..20]
+  let sum = 0u32
+  for (values, one) in all:
+    sum := self * 31 + total values + one
+  for (_, one) in #[reads_constants g | g <- 0u32..n]:
+    sum := self * 31 + one
+  for row in rows:
+    sum := self * 7 + total row
+  let more = @par_spark #[#[many g] | g <- 0u32..n]
+  for (values, one) in #[reads_constants g | g <- 0u32..n]:
+    sum := self * 31 + total values + one
+  for one in more:
+    sum := self * 7 + total one
+  return sum
+
+func make_seq (g: U32): U32 =>
+  let a = Seq.repeat (g % 700 + 1) g
+  let b = Seq.ramp (g % 300 + 5) g 3
+  for i in 0u32..40:
+    a := self.push (g + i)
+  let c = Seq.concat a b
+  let sum = c.length
+  for x in c.reverse:
+    sum := self * 31 + x
+  for x in a:
+    sum := self * 7 + x
+  return sum
+
+// The program fills a sequence before and after the workers make theirs.
+io seqs (n: U32): U32 =>
+  let mine = Seq.repeat 300 5u32
+  mine := self.push 3
+  let all = @par_spark #[make_seq g | g <- 0u32..n]
+  let sum = 0u32
+  for x in all:
+    sum := self * 3 + x
+  mine := self.push 4
+  for x in mine:
+    sum := self * 3 + x
+  return sum

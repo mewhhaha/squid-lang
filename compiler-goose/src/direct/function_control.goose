@@ -30650,6 +30650,14 @@ fn emitParWorker(g: Generator&, task_index: i64) -> Error {
         lget(g, chunk_idx);
         callf(g, g.runtime_().par_enter);
         lset(g, has_part);
+        if g.types.has_seq_type {
+            let ready = ensureSeqRuntime(g);
+            if ready != Error.none { return ready; }
+            lget(g, has_part);
+            let _ = open(g, f, OP_if_);
+            emitSeqStartEmpty(g);
+            close(g, f);
+        }
     }
 
     let out_base = local32(g, f);

@@ -29,7 +29,11 @@ RESULTS = {
     "joined": (2647136057, 738402935),
     "slots": (1941081385, 2590729232),
     "mixed": (3001350180, 998796592),
+    "constants": (1044508110, 3720333438),
+    "seqs": (2055087828, 3582300281),
 }
+# What the entries that do more than add up results return for 0.
+EMPTY = {"again": "3591988044", "joined": "31", "constants": "2306705216", "seqs": "3726205157"}
 HOST = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint64,
                         ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint64))
 
@@ -92,7 +96,7 @@ class ParallelWorkers(unittest.TestCase):
         for name, results in RESULTS.items():
             with self.subTest(name=name):
                 self.assertEqual(tuple(int(cli("run", wasm, name, n)) for n in ("6", "40")), results)
-                self.assertEqual(cli("run", wasm, name, "0"), {"again": "3591988044", "joined": "31"}.get(name, "0"))
+                self.assertEqual(cli("run", wasm, name, "0"), EMPTY.get(name, "0"))
 
     def test_packaged_host(self):
         wasm = self.build()
