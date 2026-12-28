@@ -1001,18 +1001,33 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
     }
     // Peephole-elide NaN canonicalization on direct F32/F64 operands ONLY when this
     // operation itself canonicalizes or ignores NaN payloads (arithmetic/rounding,
-    // float comparisons, float->int trunc_sat / float->float conversions).
-    let scalar_children = isCanonicalF32Consumer(n.op) && isFloatCoreExpr(g, f, m, n.a);
-    let vector_children = (isCanonicalF32Consumer(n.op) || canonicalV128Producer(n.op)) && (isF32x4CoreExpr(m, n.a) || isF64x2CoreExpr(m, n.a));
+    // float comparisons, float->int trunc_sat / float->float conversions), or for
+    // unary `neg`/`abs` when its own consumer already ignores NaN payloads/signs.
+    let transparent_unary = elide_nan && (n.op == core::Op.neg || n.op == core::Op.abs) && isFloatCoreExpr(g, f, m, n.a);
+    let scalar_children = (isCanonicalF32Consumer(n.op) && isFloatCoreExpr(g, f, m, n.a)) || transparent_unary;
+    let vector_children = (isCanonicalF32Consumer(n.op) || canonicalV128Producer(n.op) ||
+        (elide_nan && (n.op == core::Op.neg || n.op == core::Op.abs))) && (isF32x4CoreExpr(m, n.a) || isF64x2CoreExpr(m, n.a));
+    var op_arg_mask: u32 = 0;
+    if !scalar_children && !vector_children && n.c == 1 && g.s.float_bits_observable {
+        let op_t, has_op_t = nanScalarOpTarget(g, f, m, id, true);
+        if has_op_t {
+            let arity: i64 = if n.b != 0 { 2 } else { 1 };
+            var fmask: u32 = 0;
+            if isFloatCoreExpr(g, f, m, n.a) { fmask |= 1; }
+            if n.b != 0 && isFloatCoreExpr(g, f, m, n.b) { fmask |= 2; }
+            let always_m, ret_safe_m = calleeNanParamSummary(g, op_t, arity, fmask, 0);
+            op_arg_mask = if elide_nan || f.defer_f32_nan { always_m | ret_safe_m } else { always_m };
+        }
+    }
     let elide_children = scalar_children || vector_children;
-    if elide_children { f.elide_f32_nan_node = n.a; }
+    if elide_children || (op_arg_mask & 1) != 0 { f.elide_f32_nan_node = n.a; }
     let left, error = scalarOperand(g, f, n.a);
     f.elide_f32_nan_node = 0;
     if error != Error.none { return left, error; }
     var has_right = false;
     var right = neverVal();
     if n.b != 0 {
-        if elide_children { f.elide_f32_nan_node = n.b; }
+        if elide_children || (op_arg_mask & 2) != 0 { f.elide_f32_nan_node = n.b; }
         var value = neverVal();
         var error = Error.none;
         if isScalarTag(tagOf(g, left.ty)) { value, error = scalarOperand(g, f, n.b); }
@@ -1093,7 +1108,7 @@ recursive fn scalar(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, sta
         if error != Error.none { return neverVal(), error; }
         let rest, error = restType(g, f, callee, arguments.len, id);
         if error != Error.none { return neverVal(), error; }
-        return callTarget(g, f, target, arguments, callee, rest, id);
+        return callTarget(g, f, target, arguments, callee, rest, id, elide_nan);
     }
     var result: Ty = 0;
     if n.c == 1 && isScalarTag(tag) {

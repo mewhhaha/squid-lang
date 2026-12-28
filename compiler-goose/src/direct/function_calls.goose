@@ -478,7 +478,7 @@ fn namedHead(g: Generator&, f: Fn&, id: u32, count: i64) -> BindingRef, Ty, bool
     return target, ty, known && g.types.concrete(ty, 0);
 }
 
-recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val, Error {
+recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&, elide_nan: bool = false) -> Val, Error {
     let is_tail = f.tail_call_node == id;
     f.tail_call_node = 0;
     let m .= g.units[f.unit - 1];
@@ -507,7 +507,28 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val,
                 }
             }
         }
+        var proj_arg_mask: u32 = 0;
+        if g.s.float_bits_observable {
+            let pty, plowered = lowerInEnv(g, m, m.typeOf(proj.a), f.env);
+            if plowered {
+                let pid, has_pid = g.receiverIdentity(pty);
+                if has_pid {
+                    let ptgt, pfound = g.dispatchTarget(m, pid, m.projection(proj.b).field, types::Operator.none);
+                    if pfound {
+                        var pfmask: u32 = 0;
+                        if isFloatCoreExpr(g, f, m, proj.a) { pfmask |= 1; }
+                        for step in 0..chain_len {
+                            if isFloatCoreExpr(g, f, m, chain_args[chain_len - 1 - step]) { pfmask |= ((1 as u32) << ((1 + step) as u32)); }
+                        }
+                        let pam, prm = calleeNanParamSummary(g, ptgt, 1 + chain_len, pfmask, 0);
+                        proj_arg_mask = if elide_nan || f.defer_f32_nan { pam | prm } else { pam };
+                    }
+                }
+            }
+        }
+        if (proj_arg_mask & 1) != 0 { f.elide_f32_nan_node = proj.a; }
         let receiver, error = expr(g, f, proj.a);
+        f.elide_f32_nan_node = 0;
         if error != Error.none { return receiver, error; }
         let field_val, target, is_method, error = projectFieldOrMethod(g, f, cursor, receiver);
         if error != Error.none { return neverVal(), error; }
@@ -516,7 +537,9 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val,
             g.s.vals[all_args.start] = receiver;
             for step in 0..chain_len {
                 let arg_node = chain_args[chain_len - 1 - step];
+                if ((proj_arg_mask >> ((1 + step) as u32)) & 1) != 0 { f.elide_f32_nan_node = arg_node; }
                 let val, error = expr(g, f, arg_node);
+                f.elide_f32_nan_node = 0;
                 if error != Error.none { return val, error; }
                 g.s.vals[all_args.start + 1 + step] = val;
             }
@@ -525,11 +548,11 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val,
             let rest, error = restType(g, f, callee, all_args.len as i64, id);
             if error != Error.none { return neverVal(), error; }
             if is_tail { f.tail_call_node = id; }
-            let res_v, res_err = callTarget(g, f, target, all_args, callee, rest, id);
+            let res_v, res_err = callTarget(g, f, target, all_args, callee, rest, id, elide_nan);
             f.tail_call_node = 0;
             return res_v, res_err;
         }
-        return applyChain(g, f, field_val, chain_args, chain_len, id, is_tail, cursor);
+        return applyChain(g, f, field_val, chain_args, chain_len, id, is_tail, cursor, elide_nan);
     }
     if chain_len > 0 && f.evidence_context != 0 {
         let target, callee, is_named = namedHead(g, f, cursor, chain_len);
@@ -544,7 +567,7 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val,
             if error != Error.none { return neverVal(), error; }
             // The type at the name selects the evidence.
             if is_tail { f.tail_call_node = cursor; }
-            let res, cerr = callTarget(g, f, target, arguments, callee, rest, cursor);
+            let res, cerr = callTarget(g, f, target, arguments, callee, rest, cursor, elide_nan);
             f.tail_call_node = 0;
             return res, cerr;
         }
@@ -552,7 +575,7 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val,
     if chain_len > 0 && m.node(cursor).tag != core::Tag.operation_value {
         let head_val, herr = expr(g, f, cursor);
         if herr != Error.none { return head_val, herr; }
-        return applyChain(g, f, head_val, chain_args, chain_len, id, is_tail, cursor);
+        return applyChain(g, f, head_val, chain_args, chain_len, id, is_tail, cursor, elide_nan);
     }
     let n = m.node(id);
     if m.node(n.a).tag == core::Tag.operation_value {
@@ -595,20 +618,63 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val,
 // Applies an evaluated function value `head_val` to an unwound chain of
 // arguments (stored in reverse in `chain_args[0..chain_len]`), specializing
 // and inlining statically known closures and partials without `call_indirect`.
-recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool, head_node: u32 = 0) -> Val, Error {
+recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool, head_node: u32 = 0, elide_nan: bool = false) -> Val, Error {
     let kc_idx = if head_val.len == 2 && tagOf(g, head_val.ty) == wasmty::Tag.function {
         findKnownClosure(f, w(g, head_val, 0), w(g, head_val, 1))
     } else { -1 };
     if kc_idx >= 0 {
         var kc = f.known_closures[kc_idx];
+        var elide_arg_mask: u32 = 0;
+        if g.s.float_bits_observable && (kc.kind == 1 || kc.kind == 3) {
+            let cap_n = kc.cap_count as i64;
+            if cap_n + chain_len <= 16 {
+                var fmask: u32 = 0;
+                for ci in 0..cap_n {
+                    let ct = tagOf(g, kc.cap_tys[ci]);
+                    if ct == wasmty::Tag.f32_ || ct == wasmty::Tag.f64_ { fmask |= ((1 as u32) << (ci as u32)); }
+                }
+                for step in 0..chain_len {
+                    let arg_node = chain_args[chain_len - 1 - step];
+                    if isFloatCoreExpr(g, f, g.units[f.unit - 1], arg_node) { fmask |= ((1 as u32) << ((cap_n + step) as u32)); }
+                }
+                if kc.kind == 3 {
+                    let tm .= g.units[kc.unit - 1];
+                    var pop = core::Op.none;
+                    var parity: u32 = 0;
+                    if (kc.id & primitive_node_bit) != 0 {
+                        let pr = tm.primitive(kc.id & 0x7fffffff);
+                        if pr.kind == core::PrimitiveKind.scalar { pop = pr.op; parity = pr.arity; }
+                    } else {
+                        let al, has_al = primitiveAlias(tm, kc.id);
+                        if has_al {
+                            let pr = tm.primitive(al);
+                            if pr.kind == core::PrimitiveKind.scalar { pop = pr.op; parity = pr.arity; }
+                        }
+                    }
+                    if pop != core::Op.none && ((cap_n + chain_len) as u32) == parity && (fmask & 1) != 0 {
+                        if isCanonicalF32Consumer(pop) {
+                            elide_arg_mask = (((1 as u32) << ((cap_n + chain_len) as u32)) - 1) >> (cap_n as u32);
+                        } else if (pop == core::Op.neg || pop == core::Op.abs) && (elide_nan || f.defer_f32_nan) {
+                            elide_arg_mask = (1 as u32) >> (cap_n as u32);
+                        }
+                    }
+                } else {
+                    let always_m, ret_safe_m = calleeNanParamSummary(g, BindingRef { kc.unit, kc.id }, cap_n + chain_len, fmask, 0);
+                    let mask = if elide_nan || f.defer_f32_nan { always_m | ret_safe_m } else { always_m };
+                    elide_arg_mask = mask >> (cap_n as u32);
+                }
+            }
+        }
         let eval_args = g.reserveVals(chain_len);
         for step in 0..chain_len {
             let arg_node = chain_args[chain_len - 1 - step];
+            if step < 16 && ((elide_arg_mask >> (step as u32)) & 1) != 0 { f.elide_f32_nan_node = arg_node; }
             let arg_val, aerr = expr(g, f, arg_node);
+            f.elide_f32_nan_node = 0;
             if aerr != Error.none { return arg_val, aerr; }
             g.s.vals[eval_args.start + step] = arg_val;
         }
-        return applyKnownArguments(g, f, kc, head_val, eval_args, chain_args, chain_len, id, is_tail);
+        return applyKnownArguments(g, f, kc, head_val, eval_args, chain_args, chain_len, id, is_tail, elide_nan);
     }
     if head_node != 0 && head_val.len == 2 && tagOf(g, head_val.ty) == wasmty::Tag.function &&
         squid_direct_lambda_sets::active(g) && !g.s.replaying {
@@ -672,14 +738,14 @@ recursive fn applyChain(g: Generator&, f: Fn&, head_val: Val, chain_args: const 
 
 // Applies an evaluated function value `head_val` to already-evaluated arguments,
 // dispatching statically known closures without `call_indirect`.
-recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args: Vals, id: u32, is_tail: bool) -> Val, Error {
+recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args: Vals, id: u32, is_tail: bool, elide_nan: bool = false) -> Val, Error {
     let kc_idx = if head_val.len == 2 && tagOf(g, head_val.ty) == wasmty::Tag.function {
         findKnownClosure(f, w(g, head_val, 0), w(g, head_val, 1))
     } else { -1 };
     if kc_idx >= 0 {
         var kc = f.known_closures[kc_idx];
         let empty_chain: u32[8] = [0; 8];
-        return applyKnownArguments(g, f, kc, head_val, eval_args, empty_chain, 0, id, is_tail);
+        return applyKnownArguments(g, f, kc, head_val, eval_args, empty_chain, 0, id, is_tail, elide_nan);
     }
     if head_val.targets != 0 && squid_direct_lambda_sets::active(g) && !g.s.replaying {
         let count = squid_direct_lambda_sets::setLength(g, head_val.targets);
@@ -694,7 +760,7 @@ recursive fn applyEvaluatedChain(g: Generator&, f: Fn&, head_val: Val, eval_args
 // Only ordinary calls have source nodes for matching the arguments.
 recursive fn applyKnownArguments(
     g: Generator&, f: Fn&, kc: KnownClosure&, head_val: Val, eval_args: Vals,
-    chain_args: const u32[8]&, node_count: i64, id: u32, is_tail: bool,
+    chain_args: const u32[8]&, node_count: i64, id: u32, is_tail: bool, elide_nan: bool = false,
 ) -> Val, Error {
     let arg_n = eval_args.len as i64;
     if kc.kind == 1 {
@@ -710,7 +776,7 @@ recursive fn applyKnownArguments(
                 for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
                 for si in 0..arg_n { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
                 if is_tail { f.tail_call_node = id; }
-                let res_v, res_err = callTarget(g, f, BindingRef { kc.unit, kc.id }, all_args, kc.full_ty, rest, id);
+                let res_v, res_err = callTarget(g, f, BindingRef { kc.unit, kc.id }, all_args, kc.full_ty, rest, id, elide_nan);
                 f.tail_call_node = 0;
                 return res_v, res_err;
             }
@@ -740,7 +806,7 @@ recursive fn applyKnownArguments(
                     let all_args = g.reserveVals(cap_n + arg_n);
                     for ci in 0..cap_n { g.s.vals[all_args.start + ci] = kc.caps[ci]; }
                     for si in 0..arg_n { g.s.vals[all_args.start + cap_n + si] = g.s.vals[eval_args.start + si]; }
-                    return applyPrimitive(g, f, primitive, all_args, kc.full_ty, rest, BindingRef { kc.unit, kc.id }, id);
+                    return applyPrimitive(g, f, primitive, all_args, kc.full_ty, rest, BindingRef { kc.unit, kc.id }, id, elide_nan);
                 }
             }
         } else {
@@ -1066,6 +1132,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     let saved_owned_last = f.owned_last;
     let saved_nan_computed = f.nan_elide_computed;
     let saved_nan_observed = f.nan_observed;
+    let saved_return_ignores_nan = f.return_ignores_nan;
+    let saved_elide_nan_block = f.elide_nan_block;
     let saved_finite_f32 = f.finite_f32;
     let saved_finite_f32_len = f.finite_f32_len;
     let saved_inlined_body = f.inlined_body_binding;
@@ -1128,6 +1196,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.owned_last = intmap::Map {};
     f.nan_elide_computed = false;
     f.nan_observed = intmap::Map {};
+    f.return_ignores_nan = false;
+    f.elide_nan_block = 0;
     f.finite_f32_len = 0;
     f.inlined_body_binding = 0;
     f.inlined_body_root = final_body;
@@ -1316,6 +1386,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.owned_last = saved_owned_last;
     f.nan_elide_computed = saved_nan_computed;
     f.nan_observed = saved_nan_observed;
+    f.return_ignores_nan = saved_return_ignores_nan;
+    f.elide_nan_block = saved_elide_nan_block;
     f.finite_f32 = saved_finite_f32;
     f.finite_f32_len = saved_finite_f32_len;
     f.inlined_body_binding = saved_inlined_body;
@@ -1494,6 +1566,8 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     let saved_owned_last = f.owned_last;
     let saved_nan_computed = f.nan_elide_computed;
     let saved_nan_observed = f.nan_observed;
+    let saved_return_ignores_nan = f.return_ignores_nan;
+    let saved_elide_nan_block = f.elide_nan_block;
     let saved_finite_f32 = f.finite_f32;
     let saved_finite_f32_len = f.finite_f32_len;
     let saved_inlined_body = f.inlined_body_binding;
@@ -1540,6 +1614,8 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.owned_last = intmap::Map {};
     f.nan_elide_computed = false;
     f.nan_observed = intmap::Map {};
+    f.return_ignores_nan = false;
+    f.elide_nan_block = 0;
     f.finite_f32_len = 0;
     f.inlined_body_binding = target.binding;
     f.inlined_body_root = body_root;
@@ -1621,6 +1697,8 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.owned_last = saved_owned_last;
     f.nan_elide_computed = saved_nan_computed;
     f.nan_observed = saved_nan_observed;
+    f.return_ignores_nan = saved_return_ignores_nan;
+    f.elide_nan_block = saved_elide_nan_block;
     f.finite_f32 = saved_finite_f32;
     f.finite_f32_len = saved_finite_f32_len;
     f.inlined_body_binding = saved_inlined_body;
@@ -2657,31 +2735,42 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, 
     }
     var elide_args = false;
     var elide_vector_args = false;
-    if arguments.len >= 1 && arguments.len <= 4 && g.hasUnit(target.unit) {
-        let resolved_prim = followAliasTarget(g, target);
-        if g.hasUnit(resolved_prim.unit) {
-            let rtm .= g.units[resolved_prim.unit - 1];
-            let body .= rtm.body(resolved_prim.binding);
-            if body && body.is_function && rtm.bodyParameters(body).len == arguments.len {
-                let root = forwardingRoot(rtm, body.root);
-                let node = rtm.node(root);
-                elide_vector_args = node.tag == core::Tag.scalar && node.c == 0 &&
-                    (isF32x4CoreExpr(rtm, node.a) || isF64x2CoreExpr(rtm, node.a)) &&
-                    (isCanonicalF32Consumer(node.op) || canonicalV128Producer(node.op)) &&
-                    simdForwardingOperands(rtm, body, node.a, node.b);
-                if !elide_vector_args && !body.exported {
-                    var nb: i64 = 96;
-                    if bodyOnlyCanonicalFloatOps(g, rtm, body.root, false, nb) {
-                        elide_vector_args = true;
-                        elide_args = true;
+    var elide_arg_mask: u32 = 0;
+    if arguments.len >= 1 && arguments.len <= 16 && g.hasUnit(target.unit) {
+        if g.s.float_bits_observable {
+            var float_arg_mask: u32 = 0;
+            for argument, at in arguments {
+                if isFloatCoreExpr(g, f, m, argument) { float_arg_mask |= ((1 as u32) << (at as u32)); }
+            }
+            let always_m, ret_safe_m = calleeNanParamSummary(g, target, arguments.len, float_arg_mask, 0);
+            elide_arg_mask = if elide_nan || f.defer_f32_nan { always_m | ret_safe_m } else { always_m };
+        }
+        if arguments.len <= 4 {
+            let resolved_prim = followAliasTarget(g, target);
+            if g.hasUnit(resolved_prim.unit) {
+                let rtm .= g.units[resolved_prim.unit - 1];
+                let body .= rtm.body(resolved_prim.binding);
+                if body && body.is_function && rtm.bodyParameters(body).len == arguments.len {
+                    let root = forwardingRoot(rtm, body.root);
+                    let node = rtm.node(root);
+                    elide_vector_args = node.tag == core::Tag.scalar && node.c == 0 &&
+                        (isF32x4CoreExpr(rtm, node.a) || isF64x2CoreExpr(rtm, node.a)) &&
+                        (isCanonicalF32Consumer(node.op) || canonicalV128Producer(node.op)) &&
+                        simdForwardingOperands(rtm, body, node.a, node.b);
+                    if !elide_vector_args && !body.exported {
+                        var nb: i64 = 96;
+                        if bodyOnlyCanonicalFloatOps(g, rtm, body.root, false, nb) {
+                            elide_vector_args = true;
+                            elide_args = true;
+                        }
                     }
                 }
-            }
-            let palias, has_palias = primitiveAlias(rtm, resolved_prim.binding);
-            if has_palias {
-                let pinfo = rtm.primitive(palias);
-                if pinfo.kind == core::PrimitiveKind.scalar && (pinfo.arity as i64) == arguments.len && isCanonicalF32Consumer(pinfo.op) && isFloatCoreExpr(g, f, m, arguments[0]) {
-                    elide_args = true;
+                let palias, has_palias = primitiveAlias(rtm, resolved_prim.binding);
+                if has_palias {
+                    let pinfo = rtm.primitive(palias);
+                    if pinfo.kind == core::PrimitiveKind.scalar && (pinfo.arity as i64) == arguments.len && isCanonicalF32Consumer(pinfo.op) && isFloatCoreExpr(g, f, m, arguments[0]) {
+                        elide_args = true;
+                    }
                 }
             }
         }
@@ -2710,7 +2799,8 @@ recursive fn callInner(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false, 
             g.s.vals[values.start + at] = neverVal();
             continue;
         }
-        if elide_args || (elide_vector_args && (isF32x4CoreExpr(m, argument) || isF64x2CoreExpr(m, argument))) {
+        if elide_args || (at < 16 && ((elide_arg_mask >> (at as u32)) & 1) != 0) ||
+            (elide_vector_args && (isF32x4CoreExpr(m, argument) || isF64x2CoreExpr(m, argument))) {
             f.elide_f32_nan_node = argument;
         }
         let value, error = expr(g, f, argument);
@@ -6481,7 +6571,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 let off, len = squid_direct_lambda_sets::setOfGlobalResult(g, target.unit, target.binding);
                 recordTargets(g, f, value, id, off, len);
             }
-            let applied, error = applyEvaluatedChain(g, f, value, rem_args, id, tail_here);
+            let applied, error = applyEvaluatedChain(g, f, value, rem_args, id, tail_here, elide_nan);
             if error != Error.none { return applied, error; }
             value = applied;
         }
@@ -6513,7 +6603,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
         let off, len = squid_direct_lambda_sets::setOfGlobal(g, target.unit, target.binding);
         recordTargets(g, f, value, id, off, len);
     }
-    return applyEvaluatedChain(g, f, value, arguments, id, tail_const);
+    return applyEvaluatedChain(g, f, value, arguments, id, tail_const, elide_nan);
 }
 fn namedValue(g: Generator&, f: Fn&, target: BindingRef, ty: Ty, id: u32) -> Val, Error {
     let instance, error = g.namedWith(target, ty, false, g.units[f.unit - 1], id, evidenceContext(g, f, target, id));
@@ -6585,7 +6675,8 @@ fn applyPrimitive(g: Generator&, f: Fn&, primitive: core::Primitive, arguments: 
         }
     }
     for at in 0..(arguments.len as i64) { pushScalarOperand(g, f, 0, g.s.vals[arguments.start + at]); }
-    let emitted = scalarOp(g, f, primitive.op, g.s.vals[arguments.start].ty, id, !elide_nan, result, elide_narrow);
+    let skip_nan = elide_nan || (f.defer_f32_nan && isCanonicalF32Op(primitive.op));
+    let emitted = scalarOp(g, f, primitive.op, g.s.vals[arguments.start].ty, id, !skip_nan, result, elide_narrow);
     if emitted != Error.none { return neverVal(), emitted; }
     let popped, perr = pop(g, f, result, id);
     if perr == Error.none && primitive.op == core::Op.numeric_convert &&
@@ -7161,6 +7252,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_owned_last = f.owned_last;
     let saved_nan_computed = f.nan_elide_computed;
     let saved_nan_observed = f.nan_observed;
+    let saved_return_ignores_nan = f.return_ignores_nan;
+    let saved_elide_nan_block = f.elide_nan_block;
     let saved_finite_f32 = f.finite_f32;
     let saved_finite_f32_len = f.finite_f32_len;
     let saved_inlined_body = f.inlined_body_binding;
@@ -7373,6 +7466,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.owned_last = intmap::Map {};
     f.nan_elide_computed = false;
     f.nan_observed = intmap::Map {};
+    f.return_ignores_nan = elide_nan || f.defer_f32_nan;
+    f.elide_nan_block = 0;
     f.finite_f32_len = 0;
     f.inlined_body_binding = target.binding;
     f.inline_call_unit = saved_unit;
@@ -7526,7 +7621,9 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         } else {
             f.promote_tail_return_depth = 0;
         }
+        if f.return_ignores_nan { f.elide_f32_nan_node = delivered; }
         let v, err = stmt(g, f, delivered);
+        f.elide_f32_nan_node = 0;
         body_val = v;
         b_err = err;
     }
@@ -7624,6 +7721,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.owned_last = saved_owned_last;
     f.nan_elide_computed = saved_nan_computed;
     f.nan_observed = saved_nan_observed;
+    f.return_ignores_nan = saved_return_ignores_nan;
+    f.elide_nan_block = saved_elide_nan_block;
     f.finite_f32 = saved_finite_f32;
     f.finite_f32_len = saved_finite_f32_len;
     f.inlined_body_binding = saved_inlined_body;
@@ -8206,7 +8305,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
         if !ok { return neverVal(), false, Error.none; }
         let target, found = g.dispatchTarget(tm, identity, member, types::Operator.none);
         if !found || requiresEvidence(g, target) { return neverVal(), false, Error.none; }
-        let value, error = callTarget(g, f, target, arguments, callee, result, id);
+        let value, error = callTarget(g, f, target, arguments, callee, result, id, elide_nan);
         return value, true, error;
     }
     var operands: u32[8] = [0; 8];
@@ -8432,7 +8531,8 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                     op(g, OP_i64_extend_i32_u);
                 }
             }
-            let emitted = scalarOp(g, f, machine, left.ty, id, true, result, elide_narrow);
+            let skip_nan = elide_nan || (f.defer_f32_nan && isCanonicalF32Op(machine));
+            let emitted = scalarOp(g, f, machine, left.ty, id, !skip_nan, result, elide_narrow);
             if emitted != Error.none { return neverVal(), false, emitted; }
             var popped_ty = result;
             if tagOf(g, result) == wasmty::Tag.never { popped_ty = scalarResult(machine, g.types.carrier(left.ty)); }
@@ -8464,7 +8564,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
         if !has_target { return neverVal(), false, Error.none; }
         let full, error = curried(g, forwarded, result);
         if error != Error.none { return neverVal(), false, error; }
-        let value, error = callTarget(g, f, target, forwarded, full, result, id);
+        let value, error = callTarget(g, f, target, forwarded, full, result, id, elide_nan);
         return value, true, error;
     }
     // Lower the inner call's type under the wrapper's own instance types.
@@ -8478,7 +8578,7 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
     if requiresEvidence(g, target) { return neverVal(), false, Error.none; }
     let inner_type, error = g.types.lower(tm, inner.callee_type, env);
     if error != Error.none { return neverVal(), false, Error.none; }
-    let value, error = callTarget(g, f, target, forwarded, inner_type, result, id);
+    let value, error = callTarget(g, f, target, forwarded, inner_type, result, id, elide_nan);
     return value, true, error;
 }
 // The curried function type taking `arguments` and returning `result`.
@@ -8540,15 +8640,28 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false,
             }
         }
     }
-    let elide_children = n.op != core::Op.none && isCanonicalF32Consumer(n.op) && isFloatCoreExpr(g, f, m, n.a);
-    if elide_children { f.elide_f32_nan_node = n.a; }
+    let transparent_unary = elide_nan && (n.op == core::Op.neg || n.op == core::Op.abs) && isFloatCoreExpr(g, f, m, n.a);
+    let elide_children = (n.op != core::Op.none && isCanonicalF32Consumer(n.op) && isFloatCoreExpr(g, f, m, n.a)) || transparent_unary;
+    var assoc_arg_mask: u32 = 0;
+    if !elide_children && g.s.float_bits_observable {
+        let op_t, has_op_t = nanAssocOpTargetEnv(g, m, id, f.env);
+        if has_op_t {
+            let arity: i64 = if n.b != 0 { 2 } else { 1 };
+            var fmask: u32 = 0;
+            if isFloatCoreExpr(g, f, m, n.a) { fmask |= 1; }
+            if n.b != 0 && isFloatCoreExpr(g, f, m, n.b) { fmask |= 2; }
+            let always_m, ret_safe_m = calleeNanParamSummary(g, op_t, arity, fmask, 0);
+            assoc_arg_mask = if elide_nan || f.defer_f32_nan { always_m | ret_safe_m } else { always_m };
+        }
+    }
+    if elide_children || (assoc_arg_mask & 1) != 0 { f.elide_f32_nan_node = n.a; }
     let left, error = expr(g, f, n.a);
     f.elide_f32_nan_node = 0;
     if error != Error.none { return left, error; }
     var has_right = false;
     var right = neverVal();
     if n.b != 0 {
-        if elide_children { f.elide_f32_nan_node = n.b; }
+        if elide_children || (assoc_arg_mask & 2) != 0 { f.elide_f32_nan_node = n.b; }
         let value, error = expr(g, f, n.b);
         f.elide_f32_nan_node = 0;
         if error != Error.none { return value, error; }
@@ -8666,7 +8779,7 @@ recursive fn associated(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false,
     }
     if flat_sum_here { f.pending_flat_sum_node = id; }
     if dest_here { f.pending_dest_node = id; }
-    let res_v, res_err = callTarget(g, f, target, owned, callee, rest, id);
+    let res_v, res_err = callTarget(g, f, target, owned, callee, rest, id, elide_nan);
     f.pending_flat_sum_node = 0;
     f.pending_dest_node = 0;
     return res_v, res_err;

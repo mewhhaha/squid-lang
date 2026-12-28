@@ -4128,6 +4128,7 @@ recursive fn tryEmitDirectRecordBind(g: Generator&, f: Fn&, binding: u32, rhs_id
         }
     }
     if !any_da { return neverVal(), false, Error.none; }
+    let elide_nan = g.s.float_bits_observable && bindingIgnoresNanPayload(g, f, binding);
     let ordered = g.reserveVals(shape.b);
     for at in 0..(shape.b as i64) { g.s.vals[ordered.start + at] = Val { ty: absent_ty }; }
     for child, ci in ch {
@@ -4143,12 +4144,16 @@ recursive fn tryEmitDirectRecordBind(g: Generator&, f: Fn&, binding: u32, rhs_id
             if ok_d {
                 fv = dv;
             } else {
+                if elide_nan { f.elide_f32_nan_node = child; }
                 let norm, nerr = fieldValue(g, f, child);
+                f.elide_f32_nan_node = 0;
                 if nerr != Error.none { return norm, false, nerr; }
                 fv = norm;
             }
         } else {
+            if elide_nan { f.elide_f32_nan_node = child; }
             let norm, nerr = fieldValue(g, f, child);
+            f.elide_f32_nan_node = 0;
             if nerr != Error.none { return norm, false, nerr; }
             fv = norm;
         }
