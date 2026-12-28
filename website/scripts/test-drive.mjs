@@ -710,6 +710,47 @@ function checkPanelRims(points, indices, car) {
   for (const [edge, balance] of edges) assert.equal(balance, 0, "open panel edge " + edge);
 }
 
+// Measure the painted return from the same sloping pane that receives
+// the water. A vertical skirt can face outwards and still project
+// beyond the seal, particularly on the Trueno's long rear glass.
+function roofEdges(points, car) {
+  const words = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const lip = [];
+  for (let i = 0; i < points.length; i += 8) {
+    if (
+      ((words[i + 7] >>> 16) & 255) !== 3 ||
+      Math.abs(points[i]) > 0.47 ||
+      points[i + 1] < glassTop(car)
+    )
+      continue;
+    lip.push([points[i], points[i + 1], points[i + 2]]);
+  }
+  return lip;
+}
+
+function checkHeader(lip, glass) {
+  for (const i of [0, 32]) {
+    const top = glass[i + 25],
+      end = glass[i + 26];
+    const y = glass[i + 1] - top,
+      z = glass[i + 2] - end;
+    const length = Math.hypot(y, z);
+    const reach = Array(7).fill(-Infinity);
+    const rise = Array(7).fill(-Infinity);
+    for (const [x, h, p] of lip) {
+      if (Math.abs(p - end) > 0.085) continue;
+      const slot = Math.round(x / 0.145) + 3;
+      const along = ((h - top) * y + (p - end) * z) / length;
+      const normal = ((h - top) * Math.abs(z) - (p - end) * Math.sign(z) * y) / length;
+      reach[slot] = Math.max(reach[slot], along);
+      rise[slot] = Math.max(rise[slot], normal);
+    }
+    for (const turn of reach) assert(turn > 0 && turn < 0.003, "paint must stop on the rubber");
+    for (const outward of rise)
+      assert(outward > 0.016 && outward < 0.019, "paint must follow the angle of the seal");
+  }
+}
+
 // Sample the longitudinal edges of the inboard weatherstrip, just
 // below the gutter. The window frame wraps around the outside of it.
 function upperSeals(points, indices, car) {
@@ -949,7 +990,8 @@ function checkApertures(car, points, indices, raw) {
 function checkSideGlass(car, points, indices) {
   checkWetArea(car, points);
   checkHatchWiper(car, points);
-  const { edges: rimEdges, deck, seals } = windowFrames.get(car);
+  const { edges: rimEdges, deck, seals, lip } = windowFrames.get(car);
+  checkHeader(lip, points);
   const halfWidth = Math.abs(points[16]);
   for (const extent of seals) {
     assert(extent <= halfWidth + 0.001, "upper seal showing through the door skin");
@@ -1860,6 +1902,7 @@ for (let batch = 0; batch < 64; batch++) {
           windowFrames.set(car, {
             ...frameEdges(points, indices),
             seals: upperSeals(points, indices, car),
+            lip: roofEdges(points, car),
           });
         }
         if ((name >= 272 && name < 278) || name === 577 || name === 578)

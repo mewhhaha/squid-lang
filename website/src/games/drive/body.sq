@@ -135,7 +135,9 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
     let top = k * k * k * k
     let face = vec normal.x (normal.y * (1.0 - top)) normal.z
     let tip = top * top
-    axis := self - x * (0.008 * tip) - z * (0.004 * tip)
+    // Slide the last part of the pillar under the rolled shoulder.
+    // Stand it a little farther back on the more upright panes.
+    axis := self - x * (0.006 * tip) - z * ((0.004 + 0.003*normal.z*normal.z) * tip) + vertical * (0.011 * tip)
     out := corner self (axis - x * 0.066 + face * 0.010) normal k 0.0 metal
     out := corner self (axis - x * 0.051 + face * 0.023) normal k 0.0 metal
     out := corner self (axis - x * 0.007 + face * 0.026) (normal + n * 0.15) k 0.0 metal
