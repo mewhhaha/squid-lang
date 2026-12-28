@@ -2,7 +2,11 @@ import * as test from "std/test"
 
 type Count is effect = { next: U32 -> U32, total: Unit -> U32 }
 type Note is effect = { note: U32 -> Unit, noted: Unit -> U32 }
-type Steps is data = $Steps { first: U32 -> U32 ! { Count, Note }, second: U32 -> U32 ! { Count, Note } }
+
+type Steps is data = $Steps {
+  first: U32 -> U32 ! { Count, Note },
+  second: U32 -> U32 ! { Count, Note }
+}
 
 func up (start: U32) -> (body: Unit -> U32 ! { Count | e }): (U32, U32) ! { | e } =>
   let one: Count = handler run:
@@ -54,7 +58,10 @@ func look (_: U32): U32 ! { Count, Note } => return use Count.total () + Note.no
 func walk (n: U32) -> (steps: Steps): U32 ! { Count, Note } =>
   if n == 0: return use steps.second 0
   use one <- steps.first n
-  use rest <- walk (n - 1) (if n % 2 == 0 then steps else $Steps { first: steps.first, second: look })
+  use rest <- walk (n - 1) (if n % 2 == 0 then steps else $Steps {
+    first: steps.first,
+    second: look
+  })
   return one + rest
 
 @[test.suite]
