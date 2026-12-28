@@ -396,57 +396,12 @@ pub func ledge (out: own Shape) -> (end: F32) -> (simple: Bool): Shape =>
       out := corner self (at 0.722 0.066) below 0.0 0.0 body
   return weave out first (divisions+1) (if simple then 4 else 13) true
 
-// The mouldings are canted on the rear panel. The long bar above
-// the script joins the upright strokes. Preserve the open counters
-// through the face and return each cut edge into the panel.
-func mould (out: own Shape) -> (origin: Vec3) -> (across: Vec3) -> (down: Vec3) -> (path: #[(I32,I32)]) -> (loops: #[U32]) -> (faces: #[(U32,U32,U32)]): Shape =>
-  let finish = stuff 0x24262a 0.29 0.0 shape.plain 0.96
-  let polished = stuff 0x24262a 0.19 0.0 shape.plain 0.98
-  let normal = (down.cross across).normalized
-  let first = out.count
-  let points: #[Vec3] = #[]
-  for i in 0..path.length:
-    let (u,v) = path[i]
-    let p = origin + across * u.to_f32 + down * v.to_f32
-    points := self.push p
-    out := corner self (p + normal * 0.0036) normal u.to_f32 v.to_f32 finish
-  for i in 0..faces.length:
-    let (a,b,c) = faces[i]
-    out := shape.triangle self (first+a) (first+b) (first+c)
-
-  // Mitre the 0.32 mm highlight around each rim. Split the normals
-  // at changes of direction to keep the very thin strokes legible.
-  let start = 0
-  for loop in 0..loops.length:
-    let count = loops[loop]
-    let at = (func (j: U32): Vec3 =>
-      let k = start + j%count
-      return if k < points.length then points[k] else origin
-    )
-    for i in 0..count:
-      let edge = out.count
-      let a = at i
-      let b = at (i+1)
-      let wall = (normal.cross (b-a)).normalized
-      for j in 0..2:
-        let k = i+j
-        let p = at k
-        let prev = at (k+count-1)
-        let next = at (k+1)
-        let near = (normal.cross (p-prev)).normalized
-        let far = (normal.cross (next-p)).normalized
-        let lip = p + (near+far) * (0.00032 / max 0.21 (1.0 + near.dot far))
-        out := corner self (lip - normal * 0.002) wall 0.0 0.0 black
-        out := corner self (lip + normal * 0.00323) (wall + normal*0.41) 0.0 0.0 polished
-        out := corner self (p + normal * 0.0036) (normal + wall*0.41) 0.0 0.0 polished
-      out := weave self edge 2 3 false
-    start := self+count
-  return out
-
 // Local millimetres from the high bar at the left of each part.
 // Each outside contour is followed by its holes. The indexed faces
 // triangulate only the flat tops of the strokes.
 func lettering (out: own Shape) -> (end: F32): Shape =>
+  let finish = stuff 0x24262a 0.29 0.0 shape.plain 0.96
+  let polished = stuff 0x24262a 0.19 0.0 shape.plain 0.98
   let script = #[
     (0,0),(181,0),(181,7),(170,7),(170,10),(174,10),(173,12),(170,12),(170,18),(174,16),
     (176,18),(171,21),(164,21),(164,16),(153,21),(145,21),(145,16),(141,21),(134,21),(134,15),
@@ -476,8 +431,8 @@ func lettering (out: own Shape) -> (end: F32): Shape =>
     (58,90,59),(59,90,89),(60,62,61),(60,63,62),(66,69,67),(67,69,68),(72,91,94),(72,94,73),
     (73,94,74),(74,94,93),(75,77,76),(82,85,83),(83,85,84)
   ]
-  out := mould self (vec (-0.356) 0.662 (end+0.03765)) (vec (-0.001) 0.0002 0.000020) (vec 0.0 (-0.001) 0.000011)
-    script #[48,14,25,4,4] script_faces
+  out := mouldings.inscription self (vec (-0.356) 0.662 (end+0.03765)) (vec (-0.001) 0.0002 0.000020) (vec 0.0 (-0.001) 0.000011)
+    script #[48,14,25,4,4] script_faces finish polished black
 
   let serial = #[
     (0,0),(20,0),(20,4),(9,4),(9,7),(20,7),(20,13),(28,13),(28,0),(48,0),
@@ -497,8 +452,8 @@ func lettering (out: own Shape) -> (end: F32): Shape =>
     (27,31,28),(27,32,31),(28,31,29),(29,31,30),(34,37,35),(35,37,36),(38,51,39),(39,50,40),
     (39,51,50),(40,50,41),(42,47,43),(42,48,47),(43,46,44),(43,47,46),(44,46,45)
   ]
-  return mould out (vec (-0.432) 0.633 (end+0.03927)) (vec (-0.001) 0.0002 0.000034) (vec 0.0 (-0.001) 0.000018)
-    serial #[45,4,4] serial_faces
+  return mouldings.inscription out (vec (-0.432) 0.633 (end+0.03927)) (vec (-0.001) 0.0002 0.000034) (vec 0.0 (-0.001) 0.000018)
+    serial #[45,4,4] serial_faces finish polished black
 
 pub func boot (out: own Shape) -> (end: F32): Shape =>
   let back = front * (-1.0)

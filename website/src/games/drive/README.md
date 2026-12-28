@@ -920,6 +920,14 @@ The 1984 **Golf II GTI** is the 112 PS, eight-valve Type 19E.
 [Volkswagen Classic](https://www.volkswagen-newsroom.com/en/golf-2-gti-19841991-19502)
 shows the early nose in B2025NR00397 and B2025NR00401 and dates the
 extra high beams, red bumper strips and twin tailpipes to the 1985 update.
+The launch description and both two-lamp photographs show a fine red
+line inside the grille. The same history also mentions a red rim in
+the 1985 update. Here the bumper strips stay black. Using the lamp
+centres and dark VW emblem as landmarks, the photographs put the
+centre of the raised GTI letters about 350 mm to the right as seen
+from the front. The seven slats sit about 26 mm apart. The valance
+rolls under the intake and the black spoiler widens to meet the arches.
+
 The two round lamps, slim bumpers, front quarter windows, steep hatch,
 rear wiper and sloping tail lamp edges in [golf.sq](golf.sq) follow
 [Golf II GTI A-5212, photos A and B](https://historicdb.fia.com/car/volkswagen-19-golf-gti).

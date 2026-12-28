@@ -289,7 +289,7 @@ func valance (car: Chassis) -> (z: F32): F32 =>
   if car.id == fleet.peugeot:
     return rocker car + (if z > 0.0 then 0.001 else 0.042)*smoothstep start limit (abs z)
   if car.id == fleet.golf:
-    return rocker car + (if z > 0.0 then 0.010 else 0.045)*smoothstep start limit (abs z)
+    return rocker car + (if z > 0.0 then -0.010 else 0.045)*smoothstep start limit (abs z)
   if car.id == fleet.bmw:
     let f = smoothstep start limit (abs z)
     return rocker car + (if z > 0.0 then 0.017 else 0.127)*f
@@ -415,6 +415,18 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
 // valance. Start the rake behind the tyre and keep a flatter centre
 // section for the number plate. All four edges share this return.
 func apron_offset (car: Chassis) -> (z: F32) -> (y: F32) -> (across: F32): F32 =>
+  if car.id == fleet.golf and z > 1.600:
+    // The lower pressing flares at the intake, rolls under at the
+    // black lip and returns into the wings below the bumper blades.
+    let blend = smoothstep 1.600 (car.length*0.5-margin) z
+    let square = across*across
+    let fourth = square*square
+    let eighth = fourth*fourth
+    let turn = 0.011*square + 0.016*eighth + 0.036*eighth*eighth*eighth
+    let press = 0.027*smoothstep 0.224 0.273 y*(1.0-smoothstep 0.289 0.349 y)
+    let roll = 0.010*(1.0-smoothstep 0.222 0.248 y)
+    let face = (press-roll)*(1.0-smoothstep 0.72 1.0 across)
+    return blend*(face-turn*(1.0-smoothstep 0.296 0.450 y))
   if car.id != fleet.trabant: return 0.0
   if z > 0.0:
     // Under the headlight the outer wing slopes back towards

@@ -551,6 +551,12 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       joint(edge,lid,0.0,0.003);
       joint(edge,q.y,0.740,0.003*step(q.z,-2.047)*step(side,0.681));
     }
+    if (golf && q.z > 1.80 && q.y < 0.430) {
+      // The seam curves under the end of each narrow bumper and
+      // separates the pressed lower intake from the front wing.
+      float roll = smoothstep(0.236,0.368,q.y);
+      joint(edge,side,0.657+0.016*roll,0.0025);
+    }
     if (golf && q.z < -1.84) {
       // The glass sits above a continuous dark vinyl surround.
       float surround = smoothstep(0.879,0.894,q.y) * (1.0-smoothstep(0.736,0.745,side));
@@ -590,7 +596,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float slot = 1.0-smoothstep(0.2,0.36,abs(fract(spacing)-0.5));
         slot = mix(slot,0.52,smoothstep(0.22,0.6,fwidth(spacing)));
         strip = max(strip, (1.0-smoothstep(-0.002,0.001,vent)) * (0.86+0.14*slot));
-      } else if (golf) {
+      } else if (golf && q.y > 0.63) {
         float seam = 0.674 + 0.028*smoothstep(0.79,1.87,q.z);
         joint(edge,side,seam,0.003*step(0.734,q.z)*step(q.z,1.933));
         joint(edge,q.z,1.941-0.03*q.x*q.x,0.003*step(side,0.698));

@@ -934,6 +934,44 @@ function checkSaloonBadges(points, indices) {
   }
 }
 
+// Match the two-lamp GTI photographs. The red line follows the
+// grille above the bumper and the letters sit clear of both lamps.
+function checkGolfGrille(points, indices, distant) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const border = [],
+    inscription = [];
+  const ends = [0, 0];
+  for (const index of new Set(indices)) {
+    const off = index * 8;
+    const x = points[off],
+      y = points[off + 1],
+      z = points[off + 2];
+    const kind = (packed[off + 7] >>> 16) & 255;
+    const red = packed[off + 6] & 255,
+      green = (packed[off + 6] >>> 8) & 255;
+    if (kind === 39 && z > 1.55 && z < 1.6 && y < 0.24) {
+      const i = Number(x > 0);
+      ends[i] = Math.max(ends[i], Math.abs(x));
+    }
+    if (kind !== 0 || z < 1.92 || y < 0.54 || y > 0.76) continue;
+    if (red > 190 && green < 64) border.push(y);
+    if (z > 1.968 && x > 0.23 && x < 0.48 && green > 165) inscription.push(x);
+  }
+  assert(
+    Math.abs(Math.max(...border) - 0.749) < 0.002 && Math.abs(Math.min(...border) - 0.551) < 0.002,
+    "GTI grille insert",
+  );
+  for (const end of ends) assert(end > 0.79 && end < 0.833, "GTI lip ends short of the front arch");
+  if (!distant) {
+    const from = Math.min(...inscription),
+      to = Math.max(...inscription);
+    assert(
+      Math.abs((from + to) / 2 - 0.35) < 0.005 && Math.abs(to - from - 0.121) < 0.005,
+      "GTI letter position",
+    );
+  }
+}
+
 function checkSaloonWings(points, indices) {
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (const front of [true, false]) {
@@ -972,6 +1010,7 @@ function checkSaloonWings(points, indices) {
 // so different normals or material splits cannot hide a gap.
 function checkPanelRims(points, indices, car, distant = false) {
   if (!distant) checkArches(points, indices, car);
+  if (car === 2) checkGolfGrille(points, indices, distant);
   if (car === 5) {
     checkSaloonWings(points, indices);
     checkRearPillars(points, indices);

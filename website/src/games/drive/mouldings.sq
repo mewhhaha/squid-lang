@@ -16,6 +16,51 @@ const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
 const red = stuff 0xc42219 0.31 0.08 shape.trim 0.82
 const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
+// Extrude a set of letter outlines. Points run clockwise in local
+// millimetres with the upper left as origin. Counter-clockwise loops
+// cut holes. Index the tops separately to keep the counters open.
+pub func inscription (out: own Shape) -> (origin: Vec3) -> (across: Vec3) -> (down: Vec3) -> (path: #[(I32,I32)]) -> (loops: #[U32]) -> (faces: #[(U32,U32,U32)]) -> (finish: Stuff) -> (polished: Stuff) -> (edge_material: Stuff): Shape =>
+  let normal = (down.cross across).normalized
+  let first = out.count
+  let points: #[Vec3] = #[]
+  for i in 0..path.length:
+    let (u,v) = path[i]
+    let p = origin + across * u.to_f32 + down * v.to_f32
+    points := self.push p
+    out := corner self (p + normal * 0.0036) normal u.to_f32 v.to_f32 finish
+  for i in 0..faces.length:
+    let (a,b,c) = faces[i]
+    out := triangle self (first+a) (first+b) (first+c)
+
+  // Mitre the 0.32 mm highlight around each rim. Split the normals
+  // at changes of direction to keep the very thin strokes legible.
+  let start = 0
+  for loop in 0..loops.length:
+    let count = loops[loop]
+    let at = (func (j: U32): Vec3 =>
+      let k = start + j%count
+      return if k < points.length then points[k] else origin
+    )
+    for i in 0..count:
+      let edge = out.count
+      let a = at i
+      let b = at (i+1)
+      let wall = (normal.cross (b-a)).normalized
+      for j in 0..2:
+        let k = i+j
+        let p = at k
+        let prev = at (k+count-1)
+        let next = at (k+1)
+        let near = (normal.cross (p-prev)).normalized
+        let far = (normal.cross (next-p)).normalized
+        let lip = p + (near+far) * (0.00032 / max 0.21 (1.0 + near.dot far))
+        out := corner self (lip - normal * 0.002) wall 0.0 0.0 edge_material
+        out := corner self (lip + normal * 0.00323) (wall + normal*0.41) 0.0 0.0 polished
+        out := corner self (p + normal * 0.0036) (normal + wall*0.41) 0.0 0.0 polished
+      out := weave self edge 2 3 false
+    start := self+count
+  return out
+
 // Small stamped faces used across the distance models. Keep their
 // local axes, clipped corners and normals even on a six-triangle face.
 pub func plate (out: own Shape) -> (p: Vec3) -> (x: Vec3) -> (y: Vec3) -> (half: F32) -> (tall: F32) -> (r: F32) -> (material: Stuff): Shape =>
@@ -31,7 +76,7 @@ pub func plate (out: own Shape) -> (p: Vec3) -> (x: Vec3) -> (y: Vec3) -> (half:
   return weave out first 4 2 true
 
 type Bar is data = $Bar {
-  tips: Bool, half: F32, nose: F32, turn: F32, height: F32, sweep: F32, corner: F32,
+  tips: Bool, half: F32, nose: F32, turn: F32, height: F32, sweep: F32, corner: F32, flare: F32,
 }
 
 func bend (car: Chassis) -> (sign: F32): Bar =>
@@ -52,7 +97,7 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   let gap = end - sign * fleet.axle_mid car - car.wheelbase * 0.5 - car.radius - 0.091
   let until = if car.id == fleet.peugeot then gap + 0.026 else if tips then min gap 0.213 else if classic then min gap 0.32 else if coupe or car.id == fleet.bmw then gap else min gap 0.427
   return $Bar {
-    tips, half: half - inset, nose: end, height, turn: until,
+    tips, flare: 0.0, half: half - inset, nose: end, height, turn: until,
     sweep: if tips then 0.024 else if classic then 0.037 else 0.019,
     corner: if tips then 0.081 else if classic then 0.106 else if coupe then 0.136 else 0.119,
   }
@@ -72,8 +117,13 @@ func path (bar: Bar) -> (n: U32) -> (sign: F32): (Vec3,Vec3) =>
   let (s,c) = sin_cos (U32.to_f32 (min 12 (i - 8)) * 0.13089969)
   let z = bar.nose - bar.sweep - r
   let back = max 0.0 (U32.to_f32 i - 20.0) * 0.125
-  let tuck = back * back * 0.008
+  // On the small GTI spoiler the return spreads into the wheel
+  // arch instead of turning inward behind the end of the blade.
+  let tuck = back * back * (0.008-bar.flare)
   let normal = vec (side * s) 0.0 (sign * c)
+  if bar.flare > 0.0 and back > 0.0:
+    let slope = 2.0 * back * (bar.flare-0.008) / (z+bar.turn-bar.nose)
+    normal := (vec side 0.0 (sign*slope)).normalized
   let point = vec (side * (distance + s * r - tuck)) bar.height (sign * (z + c * r + back * (bar.nose - bar.turn - z)))
   return (point,normal)
 
@@ -91,7 +141,7 @@ func section (out: own Shape) -> (from: U32) -> (until: U32) -> (bar: Bar) -> (s
   for i in from..until + 1:
     if simple:
       let j = if i < centre then centre-i else i-centre
-      if j > 20 and j != centre: continue
+      if j > 20 and j != centre and (bar.flare == 0.0 or j != 24): continue
       if j <= 8 and j % 4 != 0: continue
       if j > 8 and j <= 20 and (j-8) % 3 != 0: continue
     rows := self+1
@@ -169,11 +219,15 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
     // The lower lip runs below the extended air inlet at the front.
     if sign > 0.0:
       let lip = $Bar {
-        tips: false, half: 0.739, nose: bar.nose-0.059, height: 0.222,
-        turn: bar.turn-0.057, sweep: 0.015, corner: 0.107,
+        tips: false, flare: 0.075, half: 0.742, nose: bar.nose-0.052, height: 0.203,
+        turn: bar.turn-0.057, sweep: 0.011, corner: 0.154,
       }
       out := sweep self lip sign 0.0 0.0 0.039 0.067 0.012 rubber simple
       if not simple: out := sweep self lip sign (-0.034) 0.002 0.006 0.023 0.004 black simple
+      out := sweep self bar sign (-0.016) 0.0 0.075 0.090 0.017 rubber simple
+      if simple: return out
+      out := sweep self bar sign (-0.001) 0.003 0.043 0.021 0.009 black simple
+      return sweep out bar sign (-0.002) 0.005 0.038 0.017 0.009 rubber simple
     out := sweep self bar sign 0.0 0.0 0.066 0.090 0.017 rubber simple
     if simple: return out
     out := sweep self bar sign (-0.003) 0.003 0.050 0.021 0.010 black simple
@@ -181,7 +235,7 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
   if car.id == fleet.peugeot:
     if not simple and sign > 0.0:
       let chin = $Bar {
-        tips: false, half: 0.697, nose: bar.nose-0.057, height: 0.255,
+        tips: false, flare: 0.0, half: 0.697, nose: bar.nose-0.057, height: 0.255,
         turn: bar.turn-0.054, sweep: 0.019, corner: 0.122,
       }
       out := sweep self chin sign 0.0 0.0 0.016 0.062 0.009 enamel simple
@@ -193,7 +247,7 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
     // The shallow chin below the fog lamps follows its own tighter
     // radius. The ends finish just short of the front wheel openings.
     let apron = $Bar {
-      tips: false, half: 0.778, nose: bar.nose-0.033, height: 0.246,
+      tips: false, flare: 0.0, half: 0.778, nose: bar.nose-0.033, height: 0.246,
       turn: bar.turn-0.019, sweep: 0.010, corner: 0.094,
     }
     out := sweep self apron 1.0 0.0 0.0 0.051 0.085 0.017 rubber simple

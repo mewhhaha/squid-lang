@@ -7,12 +7,14 @@ import * as coach from "./coach"
 import * as mouldings from "./mouldings"
 import * as fleet from "./fleet"
 import * as shape from "./shape"
-import { Shape, beading, block, oriented, rod, rounded, stuff, tapered } from "./shape"
+import { Shape, beading, block, corner, weave, oriented, rod, rounded, stuff, tapered } from "./shape"
 
 const rubber = stuff 0x19191b 0.53 0.0 shape.plain 0.62
 const trim = stuff 0x242529 0.37 0.0 shape.plain 0.82
 const black = stuff 0x080908 0.76 0.0 shape.plain 0.33
-const wire = stuff 0x28282a 0.36 0.09 shape.plain 0.86
+const wire = stuff 0xd8271a 0.27 0.0 shape.plain 0.96
+const ebony = stuff 0x2a292c 0.33 0.0 shape.plain 0.92
+const ridge = stuff 0x292a2c 0.24 0.0 shape.plain 0.98
 const alloy = stuff 0xc1c4bd 0.23 0.84 shape.plain 0.95
 const amber = stuff 0xf48611 0.12 0.0 shape.indicator 0.0
 const brass = stuff 0x776659 0.31 0.81 shape.plain 0.78
@@ -21,75 +23,151 @@ const x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
 const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
 
+// Dark moulded centre and separate bright letters on a black plinth.
+// Both early two-lamp views put the GTI about 350 mm off centre and
+// just below the line through the centres of the two lamps.
 func boss (out: own Shape) -> (p: Vec3): Shape =>
-  out := rod self (p - z * 0.022) p 0.073 0.070 40 rubber
-  out := rod self p (p + z * 0.003) 0.070 0.063 40 alloy
-  out := rod self (p + z * 0.003) (p + z * 0.001) 0.063 0.0 40 black
-  let front = p + z * 0.007
-  for way in #[-1.0,1.0]:
-    let u = x * way
-    out := beading self (front + u * 0.022 + y * 0.058) (front + y * 0.008) 0.005 0.005 8 alloy
-    out := beading self (front + u * 0.059 + y * 0.018) (front + u * 0.021 - y * 0.054) 0.005 0.005 8 alloy
-    out := beading self (front + u * 0.021 - y * 0.054) (front - y * 0.007) 0.005 0.005 8 alloy
-  return out
+  out := rod self (p - z * 0.019) p 0.065 0.065 40 rubber
+  out := rod self p (p + z * 0.005) 0.065 0.062 40 ebony
+  out := rod self (p + z * 0.005) (p + z * 0.006) 0.062 0.056 40 ridge
+  out := rod self (p + z * 0.006) (p + z * 0.002) 0.056 0.055 40 ebony
+  out := rod self (p + z * 0.002) (p + z * 0.0025) 0.055 0.0 40 black
+  let roundel = #[
+    (35,9),(44,6),(60,48),(76,6),(85,9),(65,58),(55,58),
+    (5,43),(7,36),(11,29),(39,90),(52,62),(68,62),(81,90),(109,29),(113,36),(115,43),
+    (85,110),(79,112),(60,72),(41,112),(35,110)
+  ]
+  let roundel_faces = #[
+    (0,2,1),(0,6,2),(2,4,3),(2,5,4),(2,6,5),(7,9,8),(7,10,9),(7,21,10),
+    (10,19,11),(10,20,19),(10,21,20),(11,19,12),(12,19,13),(13,16,14),(13,17,16),(13,18,17),
+    (13,19,18),(14,16,15)
+  ]
+  return mouldings.inscription out (p+vec (-0.060) 0.060 0.003) (x*0.001) (y*(-0.001))
+    roundel #[7,15] roundel_faces ebony ridge rubber
 
+func letters (out: own Shape) -> (p: Vec3): Shape =>
+  let ivory = stuff 0xe7e5d6 0.31 0.36 shape.plain 0.98
+  let rim = stuff 0xcdcbbf 0.21 0.74 shape.plain 0.93
+  out := rounded self (p + vec 0.350 (-0.006) 0.025) 0.070 0.032 0.010 0.004 trim
+  let gti = #[
+    (41,1),(44,1),(44,17),(39,17),(37,12),(34,9),(30,7),(26,6),(21,6),(17,7),
+    (14,9),(11,12),(9,16),(8,21),(8,28),(9,33),(11,37),(14,40),(18,43),(23,44),
+    (27,44),(31,43),(35,40),(38,36),(38,30),(29,30),(29,25),(48,25),(48,30),(45,30),
+    (45,50),(41,50),(40,43),(36,47),(31,49),(26,50),(21,50),(16,49),(11,47),(7,44),
+    (4,40),(2,36),(1,32),(0,27),(0,22),(1,17),(3,12),(6,8),(10,4),(15,1),
+    (21,0),(26,0),(31,1),(36,3),(39,6),
+    (54,1),(93,1),(93,14),(88,14),(87,8),(78,8),(78,43),(84,43),(84,49),(63,49),
+    (63,43),(69,43),(69,8),(60,8),(59,14),(54,14),
+    (101,1),(121,1),(121,7),(115,7),(115,43),(121,43),(121,49),(101,49),(101,43),(107,43),
+    (107,7),(101,7)
+  ]
+  let gti_faces = #[
+    (0,54,1),(1,54,2),(2,4,3),(2,54,4),(4,54,5),(5,53,6),(5,54,53),(6,52,7),
+    (6,53,52),(7,50,8),(7,51,50),(7,52,51),(8,49,9),(8,50,49),(9,48,10),(9,49,48),
+    (10,47,11),(10,48,47),(11,46,12),(11,47,46),(12,45,13),(12,46,45),(13,44,14),(13,45,44),
+    (14,42,15),(14,43,42),(14,44,43),(15,40,16),(15,41,40),(15,42,41),(16,39,17),(16,40,39),
+    (17,38,18),(17,39,38),(18,36,19),(18,37,36),(18,38,37),(19,35,20),(19,36,35),(20,34,21),
+    (20,35,34),(21,33,22),(21,34,33),(22,32,23),(22,33,32),(23,29,24),(23,32,29),(24,26,25),
+    (24,27,26),(24,29,27),(27,29,28),(29,32,30),(30,32,31),(55,67,56),(55,68,67),(55,70,68),
+    (56,59,57),(56,60,59),(56,67,60),(57,59,58),(60,67,61),(61,63,62),(61,64,63),(61,66,64),
+    (61,67,66),(64,66,65),(68,70,69),(71,81,72),(71,82,81),(72,74,73),(72,81,74),(74,81,75),
+    (75,77,76),(75,78,77),(75,80,78),(75,81,80),(78,80,79)
+  ]
+  return mouldings.inscription out (p+vec 0.289 0.019 0.035) (x*0.001) (y*(-0.001))
+    gti #[55,16,12] gti_faces ivory rim rubber
+
+// The coloured line sits inside the black border. Stops on either
+// side of each H4 lamp interrupt it at the bottom of the opening.
+func piping (out: own Shape) -> (p: Vec3) -> (simple: Bool): Shape =>
+  let first = out.count
+  let steps = if simple then 3u32 else 8u32
+  let count = steps * 4
+  for i in 0..count+1:
+    let k = i%count
+    let q = k/steps
+    let a = q.to_f32 + U32.to_f32 (k%steps) / U32.to_f32 (steps-1)
+    let (s,c) = sin_cos (a*1.57079633)
+    let at = p + x*(if q == 0 or q == 3 then 0.691 else -0.691) + y*(if q < 2 then 0.076 else -0.076)
+    let n = vec c s 0.0
+    if not simple:
+      out := corner self (at+n*0.023-z*0.012) n 0.0 0.0 wire
+      out := corner self (at+n*0.023+z*0.014) (n+z*0.22) 0.0 0.0 wire
+    out := corner self (at+n*0.022+z*0.016) (n*0.30+z) 0.0 0.0 wire
+    out := corner self (at+n*0.018+z*0.016) (z-n*0.30) 0.0 0.0 wire
+    if not simple:
+      out := corner self (at+n*0.017+z*0.014) (z*0.22-n) 0.0 0.0 wire
+      out := corner self (at+n*0.017-z*0.012) (n*(-1.0)) 0.0 0.0 wire
+  return weave out first (count+1) (if simple then 2 else 6) true
+
+// The seven louvers have a shelf, a small rolled edge and a much
+// darker underside. Their ends disappear into the two lamp frames.
+func louvre (out: own Shape) -> (p: Vec3): Shape =>
+  let first = out.count
+  for way in #[-1.0,1.0]:
+    let at = p + x * (way*0.508)
+    out := corner self (at+vec 0.0 0.0065 0.009) y 0.0 0.0 trim
+    out := corner self (at+vec 0.0 0.0058 0.018) (y+z*0.18) 0.0 0.0 trim
+    out := corner self (at+vec 0.0 0.0040 0.020) (z+y*0.57) 0.0 0.0 trim
+    out := corner self (at+vec 0.0 (-0.0026) 0.021) (z+y*0.04) 0.0 0.0 trim
+    out := corner self (at+vec 0.0 (-0.0048) 0.020) (z-y*1.06) 0.0 0.0 trim
+    out := corner self (at+vec 0.0 (-0.0055) 0.009) (y*(-1.0)) 0.0 0.0 trim
+  return weave out first 2 6 false
 pub func distant (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
   let p = vec 0.0 height (end - 0.055)
-  out := block self (p-z*0.010) 0.724 0.113 0.021 rubber
-  out := mouldings.plate self (p+z*0.014) x y 0.712 0.102 0.019 black
+  out := block self (p+y*0.009-z*0.010) 0.724 0.106 0.021 rubber
+  out := mouldings.plate self (p+y*0.010+z*0.014) x y 0.710 0.094 0.018 black
+  out := piping self (p+y*0.010+z*0.002) true
   for i in 0u32..7u32:
-    let at = p + y*(0.030*(i.to_f32-3.0)) + z*0.020
+    let at = p + y*(0.026*(i.to_f32-3.0)) + z*0.020
     out := shape.quad self (at-x*0.504-y*0.005) (at+x*0.504-y*0.005) (at+x*0.504+y*0.005) (at-x*0.504+y*0.005) trim
-  out := rod self (p+z*0.019) (p+z*0.030) 0.071 0.056 10 alloy
-  out := rod self (p+z*0.030) (p+z*0.031) 0.056 0.0 10 trim
-  out := mouldings.plate self (vec 0.0 0.355 (end-0.017)) x y 0.605 0.051 0.025 black
+  out := rod self (p+z*0.019) (p+z*0.030) 0.065 0.055 12 ebony
+  out := rod self (p+z*0.030) (p+z*0.031) 0.055 0.0 12 black
+  out := mouldings.plate self (vec 0.0 0.343 (end-0.029)) x y 0.623 0.051 0.025 black
   for way in #[-1.0,1.0]:
     let along = (x - z * (way * 0.135)).normalized
     let at = vec (way*0.642) 0.456 (end+0.006)
-    out := mouldings.plate self at along y 0.081 0.025 0.006 amber
+    out := mouldings.plate self at along y 0.072 0.021 0.006 amber
   return out
 
 pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
   let p = vec 0.0 height (end - 0.055)
-  out := rounded self (p - z * 0.014) 0.724 0.113 0.025 0.029 rubber
-  out := rounded self (p + z * 0.006) 0.718 0.108 0.005 0.024 wire
-  out := rounded self (p + z * 0.009) 0.712 0.102 0.003 0.019 black
+  let tray = p + y*0.009
+  out := rounded self (tray - z*0.014) 0.724 0.106 0.025 0.029 rubber
+  out := rounded self (tray + z*0.0065) 0.722 0.105 0.007 0.027 rubber
+  out := rounded self (p + vec 0.0 0.010 0.011) 0.710 0.093 0.003 0.017 black
+  out := piping self (p+y*0.010) false
   for i in 0u32..7u32:
-    let at = p + y * (0.030 * (U32.to_f32 i - 3.0)) + z * 0.014
-    out := block self at 0.508 0.006 0.006 trim
-    out := block self (at + y * 0.004 + z * 0.005) 0.504 0.002 0.002 rubber
+    out := louvre self (p + y*(0.026*(i.to_f32-3.0)))
   for side in #[-1.0,1.0]:
     let rim = p + x * (side * 0.6045)
-    out := rounded self (rim + z * 0.012) 0.107 0.102 0.004 0.009 rubber
+    out := rounded self (rim + z * 0.012) 0.100 0.100 0.005 0.012 rubber
     for i in 0u32..3u32:
       let at = p + x * (side * (0.127 + 0.133 * U32.to_f32 i))
-      out := block self (at + z * 0.012) 0.006 0.099 0.002 rubber
+      out := block self (at + vec 0.0 0.010 0.014) 0.006 0.093 0.002 rubber
   out := boss self (p + z * 0.027)
-  let badge = p + vec 0.272 0.013 0.027
-  out := rounded self badge 0.072 0.029 0.009 0.005 trim
-  out := rounded self (badge + z * 0.009) 0.068 0.026 0.002 0.002 sport
+  out := letters self p
 
   // The number plate straddles the bumper and the long intake in
   // the painted lower apron. Its shelves continue behind the plate.
-  let scoop = vec 0.0 0.355 (end-0.048)
-  out := tapered self scoop 0.613 0.052 0.027 0.034 0.033 rubber
-  out := tapered self (scoop+z*0.026) 0.605 0.046 0.006 0.027 0.033 black
+  let scoop = vec 0.0 0.343 (end-0.060)
+  out := tapered self scoop 0.634 0.052 0.027 0.034 0.082 rubber
+  out := tapered self (scoop+z*0.026) 0.626 0.046 0.006 0.027 0.082 black
   for i in 0u32..4u32:
     let rail = scoop + y*((i.to_f32-1.5)*0.021) + z*0.034
-    out := rounded self rail (0.578+i.to_f32*0.007) 0.005 0.006 0.004 trim
+    out := rounded self rail (0.590+i.to_f32*0.011) 0.005 0.006 0.004 trim
   for way in #[-1.0,1.0]:
-    let stud = scoop + x*(way*0.419) + z*0.035
+    let stud = scoop + x*(way*0.446) + z*0.035
     out := rounded self stud 0.014 0.044 0.006 0.004 rubber
     let at = vec (way * 0.642) 0.456 (end - 0.008)
     let along = (x - z * (way * 0.135)).normalized
     let n = along.cross y
-    out := oriented self at along y 0.088 0.032 0.010 0.006 0.0 4 black
-    out := oriented self (at + n * 0.011) along y 0.081 0.025 0.005 0.004 0.0 4 amber
+    out := oriented self at along y 0.079 0.028 0.010 0.006 0.0 4 black
+    out := oriented self (at + n * 0.011) along y 0.072 0.021 0.005 0.004 0.0 4 amber
     for sign in #[-1.0,1.0]:
-      let bolt = at + along * (sign * 0.068) + n * 0.015
+      let bolt = at + along * (sign * 0.060) + n * 0.015
       out := rod self bolt (bolt + n * 0.003) 0.004 0.0 8 brass
-  let bracket = vec 0.0 0.383 (end + 0.015)
-  out := rounded self bracket 0.274 0.065 0.019 0.011 rubber
+  let bracket = vec 0.0 0.374 (end + 0.015)
+  out := rounded self bracket 0.279 0.065 0.019 0.011 rubber
   return mouldings.number out fleet.golf (bracket + z * 0.021) 0.004 true
 
 pub func cluster (out: own Shape) -> (end: F32) -> (way: F32) -> (stop: F32) -> (simple: Bool): Shape =>
