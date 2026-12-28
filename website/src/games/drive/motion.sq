@@ -757,7 +757,7 @@ func mark (car: own Car) -> (strength: F32) -> (side: F32) -> (steel: Bool): Car
 func dent (car: own Car) -> (h: Hull) -> (ax: F32) -> (az: F32) -> (y: F32) -> (nx: F32) -> (nz: F32) -> (work: F32): Car =>
   if work > dents.yield_point:
     let x = ax * h.c - az * h.s
-    let z = ax * h.s + az * h.c - (0.5 - car.chassis.front) * car.chassis.wheelbase
+    let z = ax * h.s + az * h.c - fleet.centre car.chassis
     car.damage := dents.impact self car.chassis x y z (nx*h.c-nz*h.s) (nx*h.s+nz*h.c) work
   return car
 
@@ -829,7 +829,7 @@ pub func fenced (road: circuit.Circuit) -> (car: own Car): Car =>
             car.rub.slide := along
           car.rub.height := clamp 0.29 0.73 height
           car.rub.cross := x
-          car.rub.along := z - (0.5 - car.chassis.front) * car.chassis.wheelbase
+          car.rub.along := z - fleet.centre car.chassis
           car.rub.pace := abs along
           car.rub.grind := min 1.0 (self + lost * 0.085)
           if abs x > h.half - 0.15:
@@ -1137,7 +1137,7 @@ pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: C
 // The bumpers sit at the ends of the body, while the centre of mass
 // is nearer the more heavily loaded axle. Trim 14 cm off each corner
 // to let the noses brush past one another without catching mirrors.
-const bevel: F32 = 0.14
+pub const bevel: F32 = 0.14
 type Hull is data = $Hull {
   x: F32, z: F32, s: F32, c: F32, half: F32, long: F32,
   inverse: F32, spin: F32,
@@ -1146,7 +1146,7 @@ type Hull is data = $Hull {
 func hull (car: Car): Hull =>
   let (s,c) = sin_cos car.yaw
   let body = car.chassis
-  let middle = (0.5 - body.front) * body.wheelbase
+  let middle = fleet.centre body
   let inverse = 1.0 / (body.mass + 75.0)
   return $Hull {
     x: car.x + middle * s, z: car.z + middle * c, s, c,

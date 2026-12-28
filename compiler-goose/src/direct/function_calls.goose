@@ -901,7 +901,7 @@ recursive fn inlineLambdaBody(g: Generator&, f: Fn&, body: u32, kc: const KnownC
     return stmt(g, f, body);
 }
 
-recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_args: Vals, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool, operation_frame: u32 = 0xffffffff) -> Val, bool, Error {
+recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_args: Vals, chain_args: const u32[8]&, chain_len: i64, id: u32, is_tail: bool, operation_frame: u32 = 0xffffffff, operation_offset: u32 = 0) -> Val, bool, Error {
     if f.inline_depth >= 20 {
         return neverVal(), false, Error.none;
     }
@@ -1051,6 +1051,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     let saved_reuse_preexisting = f.reuse_preexisting;
     let saved_boxed_noop_alias = f.boxed_noop_alias;
     let saved_loop_depth = f.loop_depth;
+    let saved_enclosing_loop = f.enclosing_loop;
     let saved_indirect_b = f.indirect_bound_binding;
     let saved_indirect_l = f.indirect_bound_len;
     let saved_indirect_d = f.indirect_bound_distinct_local;
@@ -1111,6 +1112,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.reuse_ty = 0;
     f.reuse_preexisting = false;
     f.boxed_noop_alias = false;
+    f.enclosing_loop = saved_enclosing_loop || saved_loop_depth > 0;
     f.loop_depth = 0;
     f.indirect_bound_binding = 0;
     f.indirect_bound_len = 0;
@@ -1182,7 +1184,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
         // operation keeps the original direct-call instruction sequence.
         let start = g.s.code.len;
         let env_local = local32(g, f);
-        lget(g, operation_frame); loadI32(g, 8); lset(g, env_local);
+        lget(g, operation_frame); loadI32(g, operation_offset + 4); lset(g, env_local);
         let elem = g.types.node(kc.cap_tys[0]).a;
         if promote_cell && isWideLoopCell(tagOf(g, elem)) {
             // These two loads use only locals and fixed memory offsets.
@@ -1221,9 +1223,11 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     }
     let saved_lexical = f.lexical_len;
     let saved_frame = f.inline_operation_frame;
+    let saved_offset = f.inline_operation_offset;
     if operation_frame != 0xffffffff {
         f.lexical_len = 0;
         f.inline_operation_frame = operation_frame;
+        f.inline_operation_offset = operation_offset;
     }
     // In flat_map, a callback often constructs a stream for each
     // element. Its arguments are already in locals. A straight-line
@@ -1253,6 +1257,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.promote_tail_return_depth = saved_promote_ret;
     if threaded { f.loop_cell = saved_cell; }
     f.inline_operation_frame = saved_frame;
+    f.inline_operation_offset = saved_offset;
     f.lexical_len = saved_lexical;
     var final_err = b_err;
     let no_early_exit = s.slots[slot].deliver_count == 0;
@@ -1296,6 +1301,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.reuse_preexisting = saved_reuse_preexisting;
     f.boxed_noop_alias = saved_boxed_noop_alias;
     f.loop_depth = saved_loop_depth;
+    f.enclosing_loop = saved_enclosing_loop;
     f.indirect_bound_binding = saved_indirect_b;
     f.indirect_bound_len = saved_indirect_l;
     f.indirect_bound_distinct_local = saved_indirect_d;
@@ -1476,6 +1482,7 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     let saved_inlined_uncaptured_len = f.inlined_uncaptured_len;
     let saved_unique_owned = f.unique_owned;
     let saved_loop_depth = f.loop_depth;
+    let saved_enclosing_loop = f.enclosing_loop;
     let saved_fn_ret_block = f.fn_return_block;
     let saved_self_tco_loop = f.self_tco_loop;
     let saved_tail_call = f.tail_call_node;
@@ -1520,6 +1527,7 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.inlined_uncaptured = [0; 8];
     f.inlined_uncaptured_len = 0;
     f.unique_owned = intmap::Map {};
+    f.enclosing_loop = saved_enclosing_loop || saved_loop_depth > 0;
     f.loop_depth = 0;
     f.fn_return_block = 0;
     f.self_tco_loop = 0xffffffff;
@@ -1601,6 +1609,7 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.inlined_uncaptured_len = saved_inlined_uncaptured_len;
     f.unique_owned = saved_unique_owned;
     f.loop_depth = saved_loop_depth;
+    f.enclosing_loop = saved_enclosing_loop;
     f.fn_return_block = saved_fn_ret_block;
     f.self_tco_loop = saved_self_tco_loop;
     f.tail_call_node = saved_tail_call;
@@ -4910,10 +4919,10 @@ recursive fn freshResultWordsEnv(g: Generator&, m: const Module&, params: const 
     }
     return result;
 }
-fn transferBoxedWritableFacts(f: Fn&, src_ptr: u32, dst_ptr: u32, box_ty: Ty, dst_base_off: u32) -> bool {
+fn transferBoxedWritableFacts(f: Fn&, src_ptr: u32, dst_ptr: u32, box_ty: Ty, dst_base_off: u32, whole_dst: bool = true) -> bool {
     var transferred = false;
     if hasWholeBoxWritable(f, src_ptr) {
-        if dst_base_off == 0 {
+        if whole_dst && dst_base_off == 0 {
             recordWholeBoxWritable(f, dst_ptr, box_ty);
         } else {
             recordCheckedFieldVal(f, dst_ptr, dst_base_off, Val { box_ty, 0, 0 });
@@ -4964,8 +4973,12 @@ recursive fn scanBoxedFlowStmt(
             return true;
         },
         pattern_bind => {
-            if n.c != 0 { return false; }
             if !scanBoxedFlowStmt(g, m, params, own_mask, n.b, env_b, env_o, env_len, early, budget, depth + 1) { return false; }
+            if n.c != 0 {
+                var eb = env_b; var eo = env_o; var elen = env_len;
+                if !scanBoxedFlowStmt(g, m, params, own_mask, n.c, eb, eo, elen, early, budget, depth + 1) { return false; }
+                if m.typeOf(n.c) != types::never { return true; }
+            }
             let pat = m.pattern(n.a);
             if pat.tag == core::PatternTag.bind {
                 let orig = boxedParamFlowIn(g, m, params, own_mask, n.b, env_b, env_o, env_len, early, budget, depth + 1);
@@ -5124,7 +5137,7 @@ recursive fn boxedParamFlowIn(
             let body .= tm.body(target.binding);
             if !body || !body.is_function || body.runtime || body.exported || bodyHasAnyLentEdge(tm, body.lent_result) { return owner_unknown; }
             let cparams = tm.bodyParameters(body);
-            if cparams.len != ci.arguments.len || !coreCallTypeIsPure(tm, body.scheme.root, cparams.len) { return owner_unknown; }
+            if cparams.len != ci.arguments.len { return owner_unknown; }
             let cown = tm.binding(target.binding).capability_parameters.own;
             var cb: u32[64] = [0; 64]; var co: i64[64] = [owner_unknown; 64]; var clen: i64 = 0;
             for cp, cat in cparams {
@@ -5142,6 +5155,171 @@ recursive fn boxedParamFlowIn(
             return boxedParamFlowIn(g, m, params, own_mask, ci.arguments[which], env_b, env_o, env_len, early, budget, depth + 1);
         },
         _ => { return owner_unknown; },
+    }
+}
+
+fn mergeTupleSlots(dst: i64[8]&, src: const i64[8]&, arity: i64, has_any: bool&) -> bool {
+    if !has_any {
+        for i in 0..arity { dst[i] = src[i]; }
+        has_any = true;
+        return true;
+    }
+    var any_kept = false;
+    for i in 0..arity {
+        if dst[i] != src[i] { dst[i] = owner_unknown; }
+        if dst[i] >= 0 { any_kept = true; }
+    }
+    return any_kept;
+}
+
+recursive fn scanBoxedTupleStmt(
+    g: Generator&, m: const Module&, params: const core::Parameter[:], own_mask: u32,
+    id: u32, env_b: u32[64]&, env_o: i64[64]&, env_len: i64&,
+    arity: i64, early_slots: i64[8]&, has_early: bool&, budget: i64&, depth: i64,
+) -> bool {
+    if id == 0 { return true; }
+    if depth > 32 || budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        block_, suite => {
+            if n.tag == core::Tag.block_ && n.c == 1 { return false; }
+            let saved = env_len;
+            for child in m.children(id) {
+                if !scanBoxedTupleStmt(g, m, params, own_mask, child, env_b, env_o, env_len, arity, early_slots, has_early, budget, depth + 1) {
+                    env_len = saved;
+                    return false;
+                }
+            }
+            return true;
+        },
+        bind => {
+            if !scanBoxedTupleStmt(g, m, params, own_mask, n.b, env_b, env_o, env_len, arity, early_slots, has_early, budget, depth + 1) { return false; }
+            var dummy = owner_unset;
+            let orig = boxedParamFlowIn(g, m, params, own_mask, n.b, env_b, env_o, env_len, dummy, budget, depth + 1);
+            if dummy != owner_unset { return false; }
+            if orig >= 0 { ownerEnvSet(env_b, env_o, env_len, n.a, orig); }
+            return true;
+        },
+        pattern_bind => {
+            if !scanBoxedTupleStmt(g, m, params, own_mask, n.b, env_b, env_o, env_len, arity, early_slots, has_early, budget, depth + 1) { return false; }
+            if n.c != 0 {
+                var eb = env_b; var eo = env_o; var elen = env_len;
+                if !scanBoxedTupleStmt(g, m, params, own_mask, n.c, eb, eo, elen, arity, early_slots, has_early, budget, depth + 1) { return false; }
+                if m.typeOf(n.c) != types::never { return true; }
+            }
+            let pat = m.pattern(n.a);
+            if pat.tag == core::PatternTag.bind {
+                var dummy = owner_unset;
+                let orig = boxedParamFlowIn(g, m, params, own_mask, n.b, env_b, env_o, env_len, dummy, budget, depth + 1);
+                if dummy != owner_unset { return false; }
+                if orig >= 0 { ownerEnvSet(env_b, env_o, env_len, pat.a, orig); }
+            } else if pat.tag == core::PatternTag.product {
+                let items = m.patternChildren(n.a);
+                var sub_slots: i64[8] = [owner_unknown; 8];
+                if boxedTupleReturnIn(g, m, params, own_mask, n.b, env_b, env_o, env_len, items.len, sub_slots, budget, depth + 1) {
+                    for sub, si in items {
+                        if si < 8 && sub_slots[si] >= 0 && m.pattern(sub).tag == core::PatternTag.bind {
+                            ownerEnvSet(env_b, env_o, env_len, m.pattern(sub).a, sub_slots[si]);
+                        }
+                    }
+                }
+            }
+            return true;
+        },
+        if_stmt, if_value => {
+            if !scanBoxedTupleStmt(g, m, params, own_mask, n.a, env_b, env_o, env_len, arity, early_slots, has_early, budget, depth + 1) { return false; }
+            var tb = env_b; var to = env_o; var tlen = env_len;
+            if !scanBoxedTupleStmt(g, m, params, own_mask, n.b, tb, to, tlen, arity, early_slots, has_early, budget, depth + 1) { return false; }
+            var eb = env_b; var eo = env_o; var elen = env_len;
+            if n.c != 0 && !scanBoxedTupleStmt(g, m, params, own_mask, n.c, eb, eo, elen, arity, early_slots, has_early, budget, depth + 1) { return false; }
+            for merge in m.branchMerges(id) {
+                let lv = ownerEnvGet(tb, to, tlen, merge.then_binding);
+                let rv = ownerEnvGet(eb, eo, elen, merge.else_binding);
+                if lv >= 0 && lv == rv { ownerEnvSet(env_b, env_o, env_len, merge.result, lv); }
+            }
+            return true;
+        },
+        match_ => {
+            for mi in m.matchInputs(id) {
+                if !scanBoxedTupleStmt(g, m, params, own_mask, mi, env_b, env_o, env_len, arity, early_slots, has_early, budget, depth + 1) { return false; }
+            }
+            let arms = m.matchArms(id);
+            var a0b = env_b; var a0o = env_o; var a0len = env_len;
+            var a1b = env_b; var a1o = env_o; var a1len = env_len;
+            for arm, ai in arms {
+                var ab = env_b; var ao = env_o; var alen = env_len;
+                if arm.guard_ != 0 && !scanBoxedTupleStmt(g, m, params, own_mask, arm.guard_, ab, ao, alen, arity, early_slots, has_early, budget, depth + 1) { return false; }
+                if !scanBoxedTupleStmt(g, m, params, own_mask, arm.body, ab, ao, alen, arity, early_slots, has_early, budget, depth + 1) { return false; }
+                if ai == 0 { a0b = ab; a0o = ao; a0len = alen; }
+                else if ai == 1 { a1b = ab; a1o = ao; a1len = alen; }
+            }
+            if arms.len == 2 {
+                for merge in m.branchMerges(id) {
+                    let lv = ownerEnvGet(a0b, a0o, a0len, merge.then_binding);
+                    let rv = ownerEnvGet(a1b, a1o, a1len, merge.else_binding);
+                    if lv >= 0 && lv == rv { ownerEnvSet(env_b, env_o, env_len, merge.result, lv); }
+                }
+            }
+            return true;
+        },
+        loop_ => {
+            let info = m.loopInfo(id);
+            let carries = m.loopCarries(id);
+            var inc_origs: i64[16] = [owner_unknown; 16];
+            var stable: bool[16] = [false; 16];
+            for carry, ci in carries {
+                if ci >= 16 { break; }
+                let orig = ownerEnvGet(env_b, env_o, env_len, carry.incoming);
+                inc_origs[ci] = orig;
+                stable[ci] = orig >= 0;
+            }
+            // Establish carry-origin stability before collecting any early
+            // returns from the loop body, so later iterations cannot observe a
+            // replaced owner.
+            var lb = env_b; var lo = env_o; var llen = env_len;
+            for _ in 0..2 {
+                lb = env_b; lo = env_o; llen = env_len;
+                for carry, ci in carries {
+                    if ci >= 16 { break; }
+                    if stable[ci] { ownerEnvSet(lb, lo, llen, carry.iteration, inc_origs[ci]); }
+                }
+                var dry_slots: i64[8] = [owner_unknown; 8];
+                var dry_has = false;
+                if !scanBoxedTupleStmt(g, m, params, own_mask, info.body, lb, lo, llen, arity, dry_slots, dry_has, budget, depth + 1) { return false; }
+                var changed = false;
+                for carry, ci in carries {
+                    if ci >= 16 { break; }
+                    if !stable[ci] { continue; }
+                    if carry.backedge != 0 && carry.backedge != carry.iteration &&
+                        ownerEnvGet(lb, lo, llen, carry.backedge) != inc_origs[ci] {
+                        stable[ci] = false;
+                        changed = true;
+                    }
+                }
+                if !changed { break; }
+            }
+            lb = env_b; lo = env_o; llen = env_len;
+            for carry, ci in carries {
+                if ci >= 16 { break; }
+                if stable[ci] { ownerEnvSet(lb, lo, llen, carry.iteration, inc_origs[ci]); }
+            }
+            if !scanBoxedTupleStmt(g, m, params, own_mask, info.body, lb, lo, llen, arity, early_slots, has_early, budget, depth + 1) { return false; }
+            if !info.can_exit {
+                for carry, ci in carries {
+                    if ci >= 16 { break; }
+                    if stable[ci] { ownerEnvSet(env_b, env_o, env_len, carry.outgoing, inc_origs[ci]); }
+                }
+            }
+            return true;
+        },
+        return_ => {
+            if n.c != 0 || n.b != 0 { return false; }
+            var sub_slots: i64[8] = [owner_unknown; 8];
+            if !boxedTupleReturnIn(g, m, params, own_mask, n.a, env_b, env_o, env_len, arity, sub_slots, budget, depth + 1) { return false; }
+            return mergeTupleSlots(early_slots, sub_slots, arity, has_early);
+        },
+        _ => { return !returnsEarlyOrRegion(m, id, false, budget); },
     }
 }
 
@@ -5163,13 +5341,20 @@ recursive fn boxedTupleReturnIn(
             let ch = m.children(id);
             if ch.len == 0 { return false; }
             var lb = env_b; var lo = env_o; var llen = env_len;
-            var no_early = owner_unset;
+            var early_slots: i64[8] = [owner_unknown; 8];
+            var has_early = false;
             for i in 0..(ch.len - 1) {
-                if returnsEarlyOrRegion(m, ch[i], false, budget) { return false; }
-                if !scanBoxedFlowStmt(g, m, params, own_mask, ch[i], lb, lo, llen, no_early, budget, depth + 1) { return false; }
+                if !scanBoxedTupleStmt(g, m, params, own_mask, ch[i], lb, lo, llen, arity, early_slots, has_early, budget, depth + 1) { return false; }
             }
-            if no_early != owner_unset { return false; }
-            return boxedTupleReturnIn(g, m, params, own_mask, ch[ch.len - 1], lb, lo, llen, arity, slots, budget, depth + 1);
+            var tail_slots: i64[8] = [owner_unknown; 8];
+            if !boxedTupleReturnIn(g, m, params, own_mask, ch[ch.len - 1], lb, lo, llen, arity, tail_slots, budget, depth + 1) { return false; }
+            if has_early {
+                if !mergeTupleSlots(early_slots, tail_slots, arity, has_early) { return false; }
+                for i in 0..arity { slots[i] = early_slots[i]; }
+                return true;
+            }
+            for i in 0..arity { slots[i] = tail_slots[i]; }
+            return true;
         },
         product => {
             let ch = m.children(id);
@@ -5193,7 +5378,7 @@ recursive fn boxedTupleReturnIn(
             let body .= tm.body(target.binding);
             if !body || !body.is_function || body.runtime || body.exported || bodyHasAnyLentEdge(tm, body.lent_result) { return false; }
             let cparams = tm.bodyParameters(body);
-            if cparams.len != ci.arguments.len || !coreCallTypeIsPure(tm, body.scheme.root, cparams.len) { return false; }
+            if cparams.len != ci.arguments.len { return false; }
             let cown = tm.binding(target.binding).capability_parameters.own;
             var cb: u32[64] = [0; 64]; var co: i64[64] = [owner_unknown; 64]; var clen: i64 = 0;
             for cp, cat in cparams {
@@ -5223,7 +5408,64 @@ recursive fn boxedTupleReturnIn(
     }
 }
 
-fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, result: Val, direct: Vals = Vals {}, selected: u32 = 0xffffffff, callee: Ty = wasmty::never) {
+// True when every mutable owner leaf inside `val` is already proven writable
+// in the caller (including whole-box writability for boxed aggregates).
+recursive fn allArgLeavesWritable(g: Generator&, f: Fn&, val: Val, depth: i64 = 0) -> bool {
+    if depth > 12 || val.len == 0 { return false; }
+    let holds, herr = g.holdsMemory(val.ty);
+    if herr != Error.none { return false; }
+    if !holds { return true; }
+    let tag = tagOf(g, val.ty);
+    if tag == wasmty::Tag.view || tag == wasmty::Tag.function { return true; }
+    if isMutableOwnerTag(tag) {
+        return !g.types.arrayFrozen(val.ty) && val.len == 2 && knownMutable(g, f, val);
+    }
+    let boxed, berr = g.types.boxed(val.ty);
+    if berr != Error.none { return false; }
+    if boxed { return val.len == 1 && hasWholeBoxWritable(f, w(g, val, 0)); }
+    if tag == wasmty::Tag.nominal {
+        let cases, cerr = g.types.variants(val.ty);
+        if cerr != Error.none || cases.len != 1 { return false; }
+        let payload = g.types.variant_payloads[cases.payloads];
+        let lay, lerr = g.types.layout(payload);
+        if lerr != Error.none || lay.len != val.len { return false; }
+        return allArgLeavesWritable(g, f, Val { payload, val.start, val.len }, depth + 1);
+    }
+    if tag == wasmty::Tag.record {
+        let count = g.types.node(val.ty).b as i64;
+        for i in 0..count {
+            let part, perr = recordField(g, f, val, i, 0);
+            if perr != Error.none || !allArgLeavesWritable(g, f, part, depth + 1) { return false; }
+        }
+        return true;
+    }
+    if tag == wasmty::Tag.tuple {
+        let count = g.types.node(val.ty).b as i64;
+        for i in 0..count {
+            let part, perr = tupleItem(g, f, val, i, 0);
+            if perr != Error.none || !allArgLeavesWritable(g, f, part, depth + 1) { return false; }
+        }
+        return true;
+    }
+    return false;
+}
+
+// True when every `own` argument passed to `body` already has all mutable
+// leaves proven writable in the caller. Prevents a callee from washing an
+// untrusted/pooled handle carried in through an `own` argument.
+fn allOwnArgsWritable(g: Generator&, f: Fn&, tm: const Module&, body: const core::Body&, direct: Vals) -> bool {
+    let own = tm.binding(body.binding).capability_parameters.own;
+    if own == 0 { return true; }
+    let params = tm.bodyParameters(body);
+    if (direct.len as i64) != params.len || params.len > 32 { return false; }
+    for _, at in params {
+        if ((own >> (at as u32)) & 1) == 0 { continue; }
+        if !allArgLeavesWritable(g, f, g.s.vals[direct.start + at], 0) { return false; }
+    }
+    return true;
+}
+
+fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, result: Val, direct: Vals = Vals {}, selected: u32 = 0xffffffff, callee: Ty = wasmty::never, call_id: u32 = 0, own_args_writable: bool = false) {
     if !g.hasUnit(target.unit) || target.binding == 0 || f.exported || f.evidence_context != 0 { return; }
     let holds, herr = g.holdsMemory(result.ty);
     if herr != Error.none || !holds { return; }
@@ -5231,19 +5473,33 @@ fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, r
     let body .= tm.body(target.binding);
     if !body || !body.is_function || body.runtime || body.exported || bodyLendsBorrowed(g, f, tm, body, callee) { return; }
     let params = tm.bodyParameters(body);
-    if params.len != arity || !coreCallTypeIsPure(tm, body.scheme.root, arity) { return; }
-    // A non-exported, non-lent function returning a concrete unshared aggregate
-    // is guaranteed by uniqueness (`result_not_owned`) never to return pooled or
-    // borrowed storage in any concrete unshared field.
-    if selected == 0xffffffff {
+    if params.len != arity { return; }
+    let is_pure = coreCallTypeIsPure(tm, body.scheme.root, arity);
+    // A non-exported, non-lent function whose `own` arguments are all already
+    // proven writable can never inject pooled or borrowed storage into any
+    // concrete unshared return field (enforced by uniqueness `result_not_owned`).
+    if selected == 0xffffffff && (own_args_writable || allOwnArgsWritable(g, f, tm, body, direct)) {
+        var seeded = false;
         let res_core_ty = unwrapForallUsage(tm, schemeResultAfter(tm, body.scheme.root, arity));
         if res_core_ty > types::never && !squid_check_storage_types::isShared(tm.types, res_core_ty) {
             let rn = tm.types.node(res_core_ty);
             if rn.tag == types::Tag.nominal || rn.tag == types::Tag.record || rn.tag == types::Tag.product {
                 seedWritableLeaves(g, f, tm, res_core_ty, result, 0, false, false);
-                g.recordInlined(target.unit, target.binding);
+                seeded = true;
             }
         }
+        if !seeded && call_id != 0 {
+            let cm .= g.units[f.unit - 1];
+            let cty = unwrapForallUsage(cm, cm.typeOf(call_id));
+            if cty > types::never && !squid_check_storage_types::isShared(cm.types, cty) {
+                let cn = cm.types.node(cty);
+                if cn.tag == types::Tag.nominal || cn.tag == types::Tag.record || cn.tag == types::Tag.product {
+                    seedWritableLeaves(g, f, cm, cty, result, 0, false, false);
+                    seeded = true;
+                }
+            }
+        }
+        if seeded { g.recordInlined(target.unit, target.binding); }
     }
     // Preserve boxed `own` record writability across direct returns (`access := helper access ...`)
     // and tuple returns (`(key, access) := prepare_obstacles access ()`).
@@ -5283,7 +5539,7 @@ fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, r
                                     if iberr == Error.none && ib && arg.len == 1 && arg.ty == item_ty {
                                         let ioff, ioerr = g.types.tupleItemByteOffset(result.ty, si);
                                         if ioerr == Error.none &&
-                                            transferBoxedWritableFacts(f, w(g, arg, 0), w(g, result, 0), item_ty, ioff) {
+                                            transferBoxedWritableFacts(f, w(g, arg, 0), w(g, result, 0), item_ty, ioff, false) {
                                             did_any = true;
                                         }
                                     }
@@ -5320,6 +5576,7 @@ fn applyAggregateReturn(g: Generator&, f: Fn&, target: BindingRef, arity: i64, r
             }
         }
     }
+    if !is_pure { return; }
     var env_b: u32[64] = [0; 64];
     var env_o: i64[64] = [owner_unknown; 64];
     var env_len: i64 = 0;
@@ -5393,30 +5650,48 @@ fn applyReturnedPayload(g: Generator&, f: Fn&, input: u32, pat: u32, payload: Va
     let target = g.resolve(m, ci.target);
     applyAggregateReturn(g, f, target, ci.arguments.len, payload, Vals {}, m.constructor(m.pattern(pat).a).tag);
 }
-fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, result: Val, callee: Ty = wasmty::never) {
+fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, result: Val, callee: Ty = wasmty::never, call_id: u32 = 0, own_args_writable: bool = false) {
     let tag = tagOf(g, result.ty);
     if tag == wasmty::Tag.record || tag == wasmty::Tag.tuple || tag == wasmty::Tag.nominal {
-        applyAggregateReturn(g, f, target, direct.len as i64, result, direct, 0xffffffff, callee);
+        applyAggregateReturn(g, f, target, direct.len as i64, result, direct, 0xffffffff, callee, call_id, own_args_writable);
         return;
     }
     if result.len != 2 || tag != wasmty::Tag.array || g.types.arrayFrozen(result.ty) ||
         f.evidence_context != 0 { return; }
-    if !f.exported && g.hasUnit(target.unit) && target.binding != 0 {
+    var is_pure = false;
+    if g.hasUnit(target.unit) && target.binding != 0 {
         let tm .= g.units[target.unit - 1];
         let body .= tm.body(target.binding);
-        if body && body.is_function && !body.runtime && !body.exported && !bodyLendsBorrowed(g, f, tm, body, callee) &&
-            tm.bodyParameters(body).len == (direct.len as i64) &&
-            coreCallTypeIsPure(tm, body.scheme.root, direct.len as i64) {
-            let res_core_ty = unwrapForallUsage(tm, schemeResultAfter(tm, body.scheme.root, direct.len as i64));
-            if res_core_ty > types::never && !squid_check_storage_types::isShared(tm.types, res_core_ty) {
-                let rn = tm.types.node(res_core_ty);
-                if rn.tag == types::Tag.array || (rn.tag == types::Tag.nominal && coreTypeHoldsOwnedUnshared(g, tm, res_core_ty, 0)) {
-                    recordMutableScoped(g, f, result);
-                    g.recordInlined(target.unit, target.binding);
+        if body && body.is_function && !body.runtime {
+            is_pure = coreCallTypeIsPure(tm, body.scheme.root, direct.len as i64);
+            if !f.exported && !body.exported && !bodyLendsBorrowed(g, f, tm, body, callee) &&
+                tm.bodyParameters(body).len == (direct.len as i64) &&
+                (own_args_writable || allOwnArgsWritable(g, f, tm, body, direct)) {
+                var seeded = false;
+                let res_core_ty = unwrapForallUsage(tm, schemeResultAfter(tm, body.scheme.root, direct.len as i64));
+                if res_core_ty > types::never && !squid_check_storage_types::isShared(tm.types, res_core_ty) {
+                    let rn = tm.types.node(res_core_ty);
+                    if rn.tag == types::Tag.array || (rn.tag == types::Tag.nominal && coreTypeHoldsOwnedUnshared(g, tm, res_core_ty, 0)) {
+                        recordMutableScoped(g, f, result);
+                        seeded = true;
+                    }
                 }
+                if !seeded && call_id != 0 {
+                    let cm .= g.units[f.unit - 1];
+                    let cty = unwrapForallUsage(cm, cm.typeOf(call_id));
+                    if cty > types::never && !squid_check_storage_types::isShared(cm.types, cty) {
+                        let cn = cm.types.node(cty);
+                        if cn.tag == types::Tag.array || (cn.tag == types::Tag.nominal && coreTypeHoldsOwnedUnshared(g, cm, cty, 0)) {
+                            recordMutableScoped(g, f, result);
+                            seeded = true;
+                        }
+                    }
+                }
+                if seeded { g.recordInlined(target.unit, target.binding); }
             }
         }
     }
+    if !is_pure { return; }
     let which = summarizeOwnerReturn(g, target, direct.len as i64);
     if which == owner_fresh {
         if !f.exported { recordMutableScoped(g, f, result); }
@@ -5445,10 +5720,11 @@ fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, res
 // Recursive peer calls already enter the worker before this decision.
 fn preferCheckedWorker(g: const Generator&, f: const Fn&, spec: const emit::WorkerSpec&, direct: Vals,
     target: BindingRef) -> bool {
+    if spec.keep_ordinary_body && f.loop_depth == 0 && !f.enclosing_loop { return false; }
     let count, found = g.s.direct_call_sites.get(emit::key64(target.unit, target.binding));
     let caller = g.s.instances[f.instance_id];
     let key = caller.key;
-    if found && count == 1 && f.inline_depth == 0 && key.kind == emit::InstanceKind.named && !caller.closure && key.parent == 0 {
+    if !spec.keep_ordinary_body && found && count == 1 && f.inline_depth == 0 && key.kind == emit::InstanceKind.named && !caller.closure && key.parent == 0 {
         let body .= g.units[key.unit - 1].body(key.id);
         if body && body.scheme.variables.len == 0 { return true; }
     }
@@ -5806,7 +6082,9 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     else if !view_only && body_nodes > 1024 { limit = 2; }
                     else if !reused_inst && smallVisitorContext(g, tm, body, direct, call_spec) { limit = 24; }
                 }
-                if !reused_inst && g.s.parallel_readonly {
+                if !reused_inst && g.s.parallel_readonly && call_spec.effect_vars_len == 0 && emit::expectRefusedSpec(g, target, call_spec, limit) {
+                    emit::recordRefusedSpec(g, target, callee, call_spec, limit, evidence_context);
+                } else if !reused_inst && g.s.parallel_readonly {
                     for ci in 0..(call_spec.constants_len as i64) { useConstU32(constants[ci]); }
                     let pinst, perr = g.namedWithParallelSpec(target, callee, call_spec, limit, false, m, id, evidence_context);
                     if perr != Error.none { return neverVal(), perr; }
@@ -6124,12 +6402,17 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                         if perr != Error.none { return neverVal(), perr; }
                         value = popped;
                     }
+                    let worker_own_writable = !body.runtime && !f.exported && leaf_exit == 0 && evidence_context == 0 &&
+                        allOwnArgsWritable(g, f, tm, body, direct);
                     if body.runtime {
                         invalidateOwnerLifetime(f);
-                    } else if !coreCallTypeIsPure(tm, body.scheme.root, param_count) {
-                        invalidateGuestEffects(g, f);
-                    } else if leaf_exit == 0 && evidence_context == 0 {
-                        applyOwnerReturn(g, f, target, direct, value, callee);
+                    } else {
+                        if !coreCallTypeIsPure(tm, body.scheme.root, param_count) {
+                            invalidateGuestEffects(g, f);
+                        }
+                        if leaf_exit == 0 && evidence_context == 0 {
+                            applyOwnerReturn(g, f, target, direct, value, callee, id, worker_own_writable);
+                        }
                     }
                     if spec.checked_return {
                         // applyOwnerReturn grants writability only for fresh
@@ -6157,6 +6440,8 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                 return neverVal(), Error.none;
             }
             if !has_value {
+                let call_own_writable = !body.runtime && !f.exported && evidence_context == 0 &&
+                    allOwnArgsWritable(g, f, tm, body, direct);
                 for at in 0..(direct.len as i64) { push(g, g.s.vals[direct.start + at]); }
                 callf(g, g.s.instances[instance].function);
                 f.checked_elems_len = 0;
@@ -6187,7 +6472,7 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     if error != Error.none { return neverVal(), error; }
                     value = returned;
                 }
-                if pure_call && evidence_context == 0 { applyOwnerReturn(g, f, target, direct, value, callee); }
+                if !body.runtime && evidence_context == 0 { applyOwnerReturn(g, f, target, direct, value, callee, id, call_own_writable); }
             }
         }
         if param_count < (arguments.len as i64) {
@@ -6663,18 +6948,22 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         return neverVal(), false, Error.none;
     }
     var used_wide_cap = false;
+    var used_wide_loop_leaf = false;
     if !force_inline && !canInlineTarget(g, target, f.inline_depth, cold_caller) {
         // Pillar 3: Aggregate call-traffic inlining cost model. A non-recursive,
         // call-free, loop-free leaf function passing wide flat aggregates (e.g.
-        // 12-field F32 transforms) pays heavy call-boundary spilling/moves, so
-        // grant extra AST budget proportional to flat ABI word count.
+        // 12-field F32 transforms or 16-field Mat4) pays heavy call-boundary
+        // spilling/moves, so grant extra AST budget proportional to flat ABI word count.
         var wide_ok = false;
-        if f.inline_depth == 0 && !cold_caller && caller_bytes <= caller_cap {
+        let wide_loop_leaf = f.inline_depth >= 1 && f.inline_depth <= 2 && (f.loop_depth > 0 || f.enclosing_loop);
+        if (f.inline_depth == 0 || wide_loop_leaf) && !cold_caller &&
+            (caller_bytes <= caller_cap || (wide_loop_leaf && caller_bytes <= 32768)) {
             var total_words: i64 = 0;
             for at in 0..(direct.len as i64) { total_words += g.s.vals[direct.start + at].len as i64; }
             let ret_layout, rlerr = g.types.layout(after);
             if !wasmty::isErr(rlerr) { total_words += ret_layout.len; }
-            if total_words >= 8 {
+            let min_words: i64 = if wide_loop_leaf { 16 } else { 8 };
+            if total_words >= min_words {
                 let uid = (target.unit - 1) as i64;
                 let slot = (g.s.inline_ok_base[uid] as i64) + (target.binding as i64);
                 var wmask = g.s.inline_ok_vals[slot];
@@ -6715,6 +7004,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             return neverVal(), false, Error.none;
         }
         used_wide_cap = true;
+        used_wide_loop_leaf = wide_loop_leaf;
     }
     let boxed_ret, berr = g.types.boxed(after);
     if wasmty::isErr(berr) {
@@ -6725,7 +7015,9 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
     if !force_inline && g.s.parallel_readonly {
         if f.worker_spec < 0 && f.loop_depth == 0 { emit::checkInlineLimit(g, caller_bytes, 8192); }
-        if used_wide_cap || (f.worker_spec < 0 && !canInlineTarget(g, target, 2)) {
+        if used_wide_cap {
+            emit::checkInlineLimit(g, caller_bytes, if used_wide_loop_leaf { 32768 } else { caller_cap });
+        } else if f.worker_spec < 0 && !canInlineTarget(g, target, 2) {
             emit::checkInlineLimit(g, caller_bytes, caller_cap);
         }
     }
@@ -6854,6 +7146,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_reuse_preexisting = f.reuse_preexisting;
     let saved_boxed_noop_alias = f.boxed_noop_alias;
     let saved_loop_depth = f.loop_depth;
+    let saved_enclosing_loop = f.enclosing_loop;
     let saved_indirect_b = f.indirect_bound_binding;
     let saved_indirect_l = f.indirect_bound_len;
     let saved_indirect_d = f.indirect_bound_distinct_local;
@@ -6902,7 +7195,12 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_iter_pat = f.iter_carry_pat_bind;
     let saved_iter_val = f.iter_carry_val;
     let saved_inlined_proven_all = f.inlined_proven_all;
-    let call_proven = id != 0 && squid_direct_proven::isProven(saved_unit, id);
+    var call_proven = id != 0 && squid_direct_proven::isProven(saved_unit, id);
+    if call_proven && direct.len == 2 {
+        call_proven = provenAtCallSafe(g, saved_unit, id, target, g.s.vals[direct.start].ty, saved_env);
+    } else if call_proven {
+        call_proven = provenAtCallSafe(g, saved_unit, id, target, wasmty::never, saved_env);
+    }
 
     let fail_barrier_clear = !saved_pfs.has_fail_branch || flatFailBarrierClear(g, f, saved_pfs.fail_depth);
     let use_flat_sum = id != 0 && saved_pfs_node == id && saved_pfs.active && after == saved_pfs.sum_ty && fail_barrier_clear;
@@ -7059,6 +7357,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.reuse_ty = 0;
     f.reuse_preexisting = false;
     f.boxed_noop_alias = false;
+    f.enclosing_loop = saved_enclosing_loop || saved_loop_depth > 0;
     f.loop_depth = 0;
     f.indirect_bound_binding = 0;
     f.indirect_bound_len = 0;
@@ -7310,6 +7609,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.reuse_preexisting = saved_reuse_preexisting;
     f.boxed_noop_alias = saved_boxed_noop_alias;
     f.loop_depth = saved_loop_depth;
+    f.enclosing_loop = saved_enclosing_loop;
     f.indirect_bound_binding = saved_indirect_b;
     f.indirect_bound_len = saved_indirect_l;
     f.indirect_bound_distinct_local = saved_indirect_d;
@@ -7853,6 +8153,33 @@ fn forwardSimd(g: Generator&, f: Fn&, tm: const Module&, body: const core::Body&
 
 // A wrapper whose body only passes its parameters to an intrinsic, associated
 // member or named function can be resolved at the call site.
+// Polymorphic `.at` proofs in `index_proofs` defer receiver verification until
+// monomorphization. Ensure the concrete receiver is a built-in collection whose
+// `.at` forwards a primitive element read and whose `.length` is primitive.
+fn provenAtCallSafe(g: Generator&, unit: u32, id: u32, target: BindingRef, recv_ty: Ty, env: Env) -> bool {
+    if id == 0 || !g.hasUnit(unit) { return true; }
+    let cm .= g.units[unit - 1];
+    let cn = cm.node(id);
+    if cn.tag != core::Tag.apply || cm.node(cn.a).tag != core::Tag.project { return true; }
+    let proj = cm.node(cn.a);
+    var r_core = cm.typeOf(proj.a);
+    if cm.types.node(r_core).tag == types::Tag.usage { r_core = cm.types.node(r_core).a; }
+    r_core = squid_check_storage_types::unwrapShared(cm.types, r_core);
+    if cm.types.node(r_core).tag != types::Tag.variable { return true; }
+    if recv_ty <= wasmty::never || !forwardsElementRead(g, target) { return false; }
+    let rtag = tagOf(g, recv_ty);
+    if rtag != wasmty::Tag.array && rtag != wasmty::Tag.view && rtag != wasmty::Tag.seq { return false; }
+    for ob in cm.obligations {
+        if ob.kind == types::ObligationKind.field && ob.name != 0 {
+            let sp = cm.fieldSpelling(ob.name);
+            if sp.present && sp.value == "length" {
+                return readsLength(g, cm, proj.a, ob.name, env);
+            }
+        }
+    }
+    return true;
+}
+
 recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core::Body&, arguments: Vals, callee: Ty, result: Ty, id: u32, elide_nan: bool, elide_narrow: bool = false) -> Val, bool, Error {
     let m .= g.units[f.unit - 1];
     let parameters = tm.bodyParameters(body);
@@ -7928,7 +8255,9 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 if operand_count != 2 { return neverVal(), false, Error.none; }
                 let index, error = scalarLocal(g, f, g.s.vals[forwarded.start + 1], id);
                 if error != Error.none { return neverVal(), false, error; }
-                let value, error = readElement(g, f, g.s.vals[forwarded.start], index, id);
+                let recv = g.s.vals[forwarded.start];
+                let proof_id = if provenAtCallSafe(g, f.unit, id, BindingRef { tm.unit, body.binding }, recv.ty, f.env) { id } else { 0 };
+                let value, error = readElement(g, f, recv, index, proof_id);
                 return value, true, error;
             },
             simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
@@ -8010,7 +8339,9 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 if operand_count != 2 { return neverVal(), false, Error.none; }
                 let index, error = scalarLocal(g, f, g.s.vals[forwarded.start + 1], id);
                 if error != Error.none { return neverVal(), false, error; }
-                let value, error = readElement(g, f, g.s.vals[forwarded.start], index, id);
+                let recv = g.s.vals[forwarded.start];
+                let proof_id = if provenAtCallSafe(g, f.unit, id, BindingRef { tm.unit, body.binding }, recv.ty, f.env) { id } else { 0 };
+                let value, error = readElement(g, f, recv, index, proof_id);
                 return value, true, error;
             },
             push => {

@@ -203,9 +203,31 @@ fn endTraceFn(g: Generator&, made: TraceFn, f: const Fn&) {
     rewindSeqScratch(g.s, made.mark);
 }
 fn traceKey(which: u32) -> u64 { return emit::key64(0xffffffff, 200 + which); }
+fn traceFnAt(g: const Generator&, which: u32) -> u32 {
+    let function, _ = g.s.seq_helpers.get(traceKey(which));
+    return function;
+}
 
 fn ensureTraceFns(g: Generator&) -> TraceFns, Error {
     var fns = TraceFns {};
+    // The last one is there once all of them are. Asking for each again would
+    // set up a large `Fn` every time.
+    let commit, complete = g.s.seq_helpers.get(traceKey(8));
+    if complete {
+        fns.commit = commit;
+        fns.reach = traceFnAt(g, 0);
+        fns.enter = traceFnAt(g, 1);
+        fns.take = traceFnAt(g, 2);
+        fns.grow = traceFnAt(g, 3);
+        fns.visit = traceFnAt(g, 4);
+        fns.visit_array = traceFnAt(g, 5);
+        fns.sort = traceFnAt(g, 6);
+        fns.begin = traceFnAt(g, 7);
+        fns.find = traceFnAt(g, 9);
+        fns.unlink = traceFnAt(g, 10);
+        fns.link = traceFnAt(g, 11);
+        return fns, Error.none;
+    }
     let reach, error = ensureTraceReach(g);
     if error != Error.none { return fns, error; }
     fns.reach = reach;
@@ -252,7 +274,14 @@ fn ensureTraceReach(g: Generator&) -> u32, Error {
     var f = start;
     let rt = g.runtime_();
     let pages = local32(g, f);
-    lget(g, 0); i64Const(g, rt.layout.total as! i64 - 65536); op(g, OP_i64_gt_s);
+    lget(g, 0);
+    if rt.parallel {
+        // A worker's memory ends where the next worker's begins.
+        gget(g, rt.arena_end); op(g, OP_i64_extend_i32_u); i64Const(g, 65536); op(g, OP_i64_sub);
+    } else {
+        i64Const(g, rt.layout.total as! i64 - 65536);
+    }
+    op(g, OP_i64_gt_s);
     let _ = open(g, f, OP_if_);
     i32Const(g, 0); op(g, OP_return_);
     close(g, f);
@@ -1328,21 +1357,31 @@ fn noteBlockWrite(g: Generator&, f: Fn&, container: u32, id: u32) -> Error {
     return Error.none;
 }
 
+// The two functions a loop calls to trace its carries.
+fn traceEntryPoint(g: Generator&, root: Ty, evacuate: bool) -> u32, Error {
+    if g.s.parallel_readonly { return emit::requestTraceFn(g, root, evacuate), Error.none; }
+    if evacuate {
+        let function, error = ensureTraceEvacuate(g, root);
+        return function, error;
+    }
+    let fns, error = ensureTraceFns(g);
+    return fns.enter, error;
+}
+
 // Runs at a backedge, after the carries have their new values.
 fn traceCarries(g: Generator&, f: Fn&, at: i64, id: u32) -> Error {
     let plan = g.s.labels[at].trace;
     // A map that overwrites its carry keeps an address in a local.
     if !plan.possible || (f.spark_buffer.base != 0 && f.spark_buffer.serial == f.serial) { return Error.none; }
     g.s.labels[at].trace.used = true;
-    if g.s.parallel_readonly { g.s.parallel_aborted = true; return Error.unsupported; }
     var items: Ty[16] = [0; 16];
     let len = plan.carries.len as i64;
     for index in 0..len { items[index] = g.s.words[plan.carries.start + index * 2]; }
     let root, error = g.types.intern(wasmty::Tag.tuple, items[..len]);
     if error != Error.none { return error; }
-    let evacuate, error = ensureTraceEvacuate(g, root);
+    let evacuate, error = traceEntryPoint(g, root, true);
     if error != Error.none { return error; }
-    let fns, error = ensureTraceFns(g);
+    let enter, error = traceEntryPoint(g, root, false);
     if error != Error.none { return error; }
     let root_bytes, error = g.types.flatBytes(root);
     if error != Error.none { return error; }
@@ -1354,7 +1393,7 @@ fn traceCarries(g: Generator&, f: Fn&, at: i64, id: u32) -> Error {
     let _ = open(g, f, OP_if_);
     let buffer = local32(g, f);
     let context = local32(g, f);
-    i32Const(g, root_bytes); callf(g, fns.enter); ltee(g, context);
+    i32Const(g, root_bytes); callf(g, enter); ltee(g, context);
     let _ = open(g, f, OP_if_);
     lget(g, context); traceAddConst(g, trace_context_bytes); lset(g, buffer);
     let iteration = g.s.labels[at].iteration;

@@ -18,27 +18,33 @@ const graphite = stuff 0x242429 0.47 0.0 shape.plain 0.74
 const satin = stuff 0x878888 0.34 0.88 shape.plain 0.76
 const pad = stuff 0x1b1b1d 0.76 0.0 shape.cloth 0.78
 
+type Scuttle is data = $Scuttle { y: F32, z: F32, compact: Bool }
+
 // Scuttle, brow, rolled lip, clock panel, belt and knee pad. The brow
 // projects towards the wheel to shade the clock glass and the shift LEDs.
-func cushion (x: F32) -> (low: Vec3) -> (i: U32): Vec3 =>
+func cushion (x: F32) -> (low: Scuttle) -> (i: U32): Vec3 =>
   let raise = 1.0 - smoothstep 0.140 0.209 (abs (x - 0.337))
   let h = 0.836 + 0.151 * raise
   let z = 0.493 - 0.046 * raise
   let sill = low.y - 0.012
   let nose = low.z - 0.017
+  // The GTI's low, swept screen leaves less room above the dials.
+  // Bring the brow back towards the wheel and roll its crown over
+  // the shift lights. Keep the two demister outlets on the slope.
+  let tuck = if low.compact then raise else 0.0
   let (height,depth) = case i of
     0 => (sill-0.037,low.z+0.006)
     1 => (sill,nose)
-    2 => (lerp sill h 0.30,lerp nose 0.549 0.38)
-    3 => (lerp sill h 0.66,lerp nose 0.549 0.76)
-    4 => (h-0.008,0.559)
-    5 => (h,0.535)
+    2 => (lerp sill h 0.30,lerp nose 0.549 0.38 - tuck*0.010)
+    3 => (lerp sill h 0.66,lerp nose 0.549 0.76 - tuck*0.021)
+    4 => (h-0.008-tuck*0.020,0.559-tuck*0.025)
+    5 => (h-tuck*0.010,0.535-tuck*0.024)
     6 => (h,z+0.018)
     7 => (h-0.003,z+0.007)
     8 => (h-0.011,z)
     9 => (h-0.019,z+0.003)
     10 => (h-0.025,z+0.013)
-    11 => (h-0.028,0.544)
+    11 => (h-0.028-tuck*0.002,0.544-tuck*0.017)
     12 => (0.759,0.544)
     13 => (0.746,0.538)
     14 => (0.728,0.545)
@@ -58,7 +64,7 @@ func aperture (x: F32): F32 =>
   let end = abs (abs x - 0.337)
   return 1.0 - smoothstep 0.119 0.145 end
 
-func profile (x: F32) -> (low: Vec3) -> (i: U32): Vec3 =>
+func profile (x: F32) -> (low: Scuttle) -> (i: U32): Vec3 =>
   if i < 2:
     return cushion x low i
   if i >= 2 + slats:
@@ -87,7 +93,7 @@ func profile (x: F32) -> (low: Vec3) -> (i: U32): Vec3 =>
 // strip starts exactly where the dashboard changes material.
 const widths = #[3u32,4,2,4,2,4,10,4,6]
 
-func cross_section (out: own Shape) -> (low: Vec3) -> (x: F32) -> (side: F32) -> (slot: Bool): Shape =>
+func cross_section (out: own Shape) -> (low: Scuttle) -> (x: F32) -> (side: F32) -> (slot: Bool): Shape =>
   let slat = if slot then graphite else vinyl
   let recess = if slot then shadow else vinyl
   let finishes = #[vinyl,slat,recess,slat,recess,slat,vinyl,shadow,pad]
@@ -103,7 +109,7 @@ func cross_section (out: own Shape) -> (low: Vec3) -> (x: F32) -> (side: F32) ->
     first := end
   return out
 
-func shell (out: own Shape) -> (low: Vec3) -> (half: F32) -> (side: F32): Shape =>
+func shell (out: own Shape) -> (low: Scuttle) -> (half: F32) -> (side: F32): Shape =>
   let start = 0u32
   let slot = false
   for i in 1u32..97u32:
@@ -175,7 +181,8 @@ pub func side_wall (car: Chassis): F32 =>
 pub func fascia (out: own Shape) -> (car: Chassis) -> (low: Vec3): Shape =>
   let half = side_wall car + 0.001
   let side = 0.0 - fleet.seat car.id
-  out := shell self low half side
+  let start = $Scuttle { y: low.y, z: low.z, compact: car.id == fleet.peugeot }
+  out := shell self start half side
   let centre = vec 0.0 0.732 0.536
   out := block self centre half 0.006 0.010 graphite
   out := block self (centre+back*0.011) half 0.0015 0.001 satin
@@ -192,7 +199,7 @@ pub func fascia (out: own Shape) -> (car: Chassis) -> (low: Vec3): Shape =>
 
 // From the arch liners to the rubber under the side glass. The top rolls
 // over into the seal and rises slightly towards the back of the door.
-func lining (out: own Shape) -> (p: coach.Profile) -> (way: F32) -> (inner: F32) -> (brow: F32) -> (span: F32): Shape =>
+func lining (out: own Shape) -> (mid: F32) -> (p: coach.Profile) -> (way: F32) -> (inner: F32) -> (brow: F32) -> (span: F32): Shape =>
   let roll = #[
     (0.000,0.066), (0.000,0.058), (-0.008,0.052),
     (-0.011,0.043), (-0.011,0.022), (-0.008,0.015),
@@ -210,8 +217,8 @@ func lining (out: own Shape) -> (p: coach.Profile) -> (way: F32) -> (inner: F32)
       let n = vec (way*(e-b)) (c-a) ((c-a)*rise)
       out := corner self (vec (way*(inner+x)) (belt-d) z) n z (belt-d) (if i==0 then pad else vinyl)
   out := weave self first 2 (roll.length+1) (way > 0.0)
-  let a = vec (way*inner) 0.213 (0.0 - span * way)
-  let b = vec a.x a.y (span * way)
+  let a = vec (way*inner) 0.251 (mid - span * way)
+  let b = vec a.x a.y (mid + span * way)
   out := shape.quad self a b (vec b.x brow b.z) (vec a.x brow a.z) pad
   return out
 
@@ -234,7 +241,7 @@ func winder (out: own Shape) -> (p: Vec3) -> (axis: Vec3): Shape =>
 pub func door (out: own Shape) -> (car: Chassis) -> (p: coach.Profile) -> (way: F32) -> (brow: F32) -> (span: F32): Shape =>
   let tiny = car.id == fleet.trabant
   let inner = side_wall car
-  out := lining self p way inner brow span
+  out := lining self (fleet.axle_mid car) p way inner brow span
   let from = (sideglass.cut car.id).foot + 0.043
   let to = min (p.sill_z-0.158) 0.551
   let mid = 0.5*(to+from)

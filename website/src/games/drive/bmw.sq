@@ -46,14 +46,14 @@ func inlet (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
   let right = (x - z * (way * 0.073)).normalized
   let up = (y + (right.cross y) * 0.061).normalized
   let n = right.cross up
-  out := oriented self (p - n * 0.010) right up 0.080 0.110 0.022 0.034 (-0.041) 8 seal
-  out := oriented self (p + n * 0.014) right up 0.076 0.107 0.009 0.032 (-0.042) 8 chrome
-  out := oriented self (p + n * 0.022) right up 0.067 0.098 0.004 0.025 (-0.041) 7 black
+  out := oriented self (p - n * 0.010) right up 0.080 0.098 0.022 0.029 (-0.041) 8 seal
+  out := oriented self (p + n * 0.014) right up 0.076 0.095 0.009 0.028 (-0.042) 8 chrome
+  out := oriented self (p + n * 0.022) right up 0.067 0.086 0.004 0.021 (-0.041) 7 black
   for i in 0u32..6u32:
     let k = U32.to_f32 i - 2.5
     let along = (up + right * (0.008 * k)).normalized
     let at = p + right * (k * 0.020) + n * 0.027
-    let tall = if abs k > 2.0 then 0.096 else 0.099
+    let tall = if abs k > 2.0 then 0.084 else 0.087
     out := oriented self at right along 0.0047 tall 0.006 0.001 0.0 2 trim
     out := oriented self (at + n * 0.006) right along 0.0017 tall 0.001 0.001 0.0 2 gun
   return out
@@ -61,12 +61,12 @@ func inlet (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
 func wing (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
   let right = (x - z * (way * 0.052)).normalized
   let n = right.cross y
-  let mid = p + x * (way * 0.447) - z * 0.016
-  out := oriented self mid right y 0.291 0.105 0.020 0.016 0.022 6 seal
-  out := oriented self (mid + n * 0.020) right y 0.282 0.098 0.003 0.009 0.024 4 black
+  let mid = p + x * (way * 0.436) - z * 0.016
+  out := oriented self mid right y 0.284 0.096 0.021 0.066 0.041 8 seal
+  out := oriented self (mid + n * 0.020) right y 0.279 0.092 0.003 0.062 0.039 8 black
   for i in 0u32..7u32:
     let k = U32.to_f32 i - 3.0
-    let r = if abs k > 2.0 then 0.132 else if abs k > 1.0 then 0.111 else 0.099
+    let r = if abs k > 2.0 then 0.123 else if abs k > 1.0 then 0.108 else 0.095
     let at = mid + n * 0.025 + y * (k * 0.028) + right * (way * (r - 0.290))
     out := oriented self at right y r 0.005 0.006 0.002 0.0 2 trim
   // A thin bridge between the two headlight buckets.
@@ -82,32 +82,53 @@ func apron (out: own Shape) -> (end: F32) -> (way: F32): Shape =>
   let amber = stuff 0xff790e 0.14 0.0 shape.indicator 0.0
   let glass = stuff 0xe9e5d5 0.13 0.08 shape.indicator 0.0
   // Sidelights on the bumper, fog lamps in the valance below it.
-  let turn = vec (way * 0.584) 0.443 (end + 0.004)
+  let turn = vec (way * 0.548) 0.460 (end + 0.004)
   out := oriented self turn right y 0.098 0.034 0.017 0.008 0.0 4 black
   out := oriented self (turn + n * 0.017) right y 0.092 0.028 0.006 0.005 0.0 4 amber
-  let low = vec (way * 0.560) 0.320 (end - 0.033)
-  out := oriented self low right y 0.117 0.059 0.027 0.008 0.0 4 seal
-  out := oriented self (low + n * 0.027) right y 0.107 0.049 0.008 0.006 0.0 4 gun
-  out := oriented self (low + n * 0.034) right y 0.099 0.042 0.006 0.004 0.0 4 glass
+  let low = vec (way * 0.599) 0.352 (end - 0.050)
+  out := oriented self low right y 0.107 0.052 0.027 0.008 0.0 4 seal
+  out := oriented self (low + n * 0.027) right y 0.097 0.042 0.008 0.006 0.0 4 gun
+  out := oriented self (low + n * 0.034) right y 0.089 0.037 0.006 0.004 0.0 4 glass
   for side in #[-1.0,1.0]:
     let a = turn + right * (side * 0.076) + n * 0.024
     out := rod self a (a + n * 0.002) 0.004 0.0 8 chrome
-    let b = low + right * (side * 0.110) + n * 0.029
+    let b = low + right * (side * 0.102) + n * 0.029
     out := rod self b (b + n * 0.003) 0.003 0.0 8 chrome
-  let duct = vec (way * 0.337) 0.313 (end - 0.012)
-  out := rounded self duct 0.082 0.022 0.015 0.011 black
-  out := rounded self (duct - y * 0.033) 0.082 0.009 0.015 0.008 black
+  let duct = vec (way * 0.337) 0.359 (end - 0.012)
+  out := rounded self duct 0.060 0.013 0.015 0.012 black
+  out := rounded self (duct - y * 0.033) 0.044 0.007 0.015 0.006 black
   return out
+
+pub func distant (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
+  let p = vec 0.0 height (end - 0.065)
+  out := block self (p-z*0.017) 0.719 0.097 0.026 seal
+  for way in #[-1.0,1.0]:
+    let right = (x-z*(way*0.073)).normalized
+    let at = p + x*(way*0.082) + z*0.023
+    out := mouldings.plate self at right y 0.076 0.095 0.028 chrome
+    out := mouldings.plate self (at+z*0.004) right y 0.065 0.084 0.021 black
+    let turn = vec (way*0.548) 0.460 (end+0.021)
+    out := mouldings.plate self turn right y 0.092 0.028 0.005 (stuff 0xff790e 0.14 0.0 shape.indicator 0.0)
+    let low = vec (way*0.599) 0.352 (end-0.012)
+    out := mouldings.plate self low right y 0.089 0.037 0.004 (stuff 0xe9e5d5 0.13 0.08 shape.indicator 0.0)
+  return mouldings.plate out (vec 0.0 0.260 (end-0.020)) x y 0.318 0.024 0.015 black
 
 pub func nose (out: own Shape) -> (car: Chassis) -> (height: F32): Shape =>
   let end = car.length * 0.5
-  let p = vec 0.0 height (end - 0.008)
-  out := rounded self (p - z * 0.018) 0.741 0.109 0.016 0.019 seal
+  let p = vec 0.0 height (end - 0.065)
+  out := rounded self (p - z * 0.018) 0.719 0.097 0.017 0.074 seal
   for way in #[-1.0,1.0]:
     out := wing self p way
     out := inlet self (p + x * (way * 0.082)) way
     out := apron self end way
-  let at = vec 0.0 0.404 (end + 0.022)
+  let cooler = vec 0.0 0.260 (end-0.033)
+  out := rounded self cooler 0.329 0.032 0.008 0.021 seal
+  out := rounded self (cooler+z*0.007) 0.318 0.024 0.005 0.019 black
+  out := rounded self (cooler+z*0.013) 0.316 0.004 0.006 0.003 gun
+  for i in 0u32..7u32:
+    let bar = cooler + x*((i.to_f32-3.0)*0.084) + z*0.010
+    out := block self bar 0.0032 0.023 0.0032 trim
+  let at = vec 0.0 0.428 (end + 0.022)
   out := rounded self at 0.278 0.069 0.023 0.011 seal
   out := mouldings.number self fleet.bmw (at + z * 0.026) 0.004 true
   let (point,up) = coach.bonnet car (end - 0.143) 0.0
@@ -125,7 +146,7 @@ pub func handle (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
   out := rod self (lock + n * 0.003) (lock + n * 0.005) 0.012 0.0 20 chrome
   return block out (lock + n * 0.006) 0.001 0.007 0.001 black
 
-func cluster (out: own Shape) -> (way: F32) -> (end: F32) -> (height: F32): Shape =>
+pub func cluster (out: own Shape) -> (way: F32) -> (end: F32) -> (height: F32) -> (simple: Bool): Shape =>
   let red = stuff 0xff2411 0.13 0.0 shape.tail 1.0
   let clear = stuff 0xc3c5bf 0.16 0.0 shape.tail 0.0
   let amber = stuff 0xff7c09 0.12 0.0 shape.tail 0.35
@@ -133,19 +154,26 @@ func cluster (out: own Shape) -> (way: F32) -> (end: F32) -> (height: F32): Shap
   let width = right * (0.0 - way)
   let n = right.cross y
   let middle = vec (way * 0.494) height (end + 0.015)
-  out := oriented self middle right y 0.189 0.090 0.017 0.006 0.0 4 seal
+  if simple:
+    out := shape.box self middle (right*0.189) (y*0.077) (n*0.017) seal
+    let at = middle + n*0.027
+    out := mouldings.plate self (at-width*0.149) right y 0.036 0.071 0.004 clear
+    out := mouldings.plate self (at+width*0.038) right y 0.146 0.071 0.005 red
+    let bend = mouldings.rear_corner (vec (way*0.678) height (end+0.098)) way 0.099
+    return mouldings.corner_lens out bend 0.009 false 0.072 0.0055 amber true
+  out := oriented self middle right y 0.189 0.077 0.017 0.006 0.0 4 seal
   let face = middle + n * 0.020
-  out := oriented self (face - width * 0.149) right y 0.036 0.084 0.007 0.004 0.0 4 clear
-  out := oriented self (face + width * 0.038) right y 0.146 0.084 0.007 0.005 0.0 4 red
+  out := oriented self (face - width * 0.149) right y 0.036 0.071 0.007 0.004 0.0 4 clear
+  out := oriented self (face + width * 0.038) right y 0.146 0.071 0.007 0.005 0.0 4 red
   let divider = face + n * 0.008 - width * 0.149
   out := oriented self divider right y 0.036 0.0015 0.001 0.001 0.0 2 trim
   // The indicator turns towards the rear wheel. Keep the two rows
   // separate all the way around the wing.
-  let edge = mouldings.rear_corner (vec (way * 0.678) height (end + 0.102)) way 0.103
-  out := mouldings.lens self edge 0.047 true 0.090 0.0 seal
+  let edge = mouldings.rear_corner (vec (way * 0.678) height (end + 0.098)) way 0.099
+  out := mouldings.lens self edge 0.012 true 0.077 0.0 seal
   for sign in #[-1.0,1.0]:
-    let line = mouldings.rear_corner (edge.pivot + y * (sign * 0.043)) way edge.radius
-    out := mouldings.lens self line 0.043 false 0.042 0.0055 amber
+    let line = mouldings.rear_corner (edge.pivot + y * (sign * 0.0365)) way edge.radius
+    out := mouldings.lens self line 0.009 false 0.0355 0.0055 amber
   return out
 
 // Raised chrome figures. The trailing i has a short stem and dot.
@@ -154,7 +182,7 @@ func cluster (out: own Shape) -> (way: F32) -> (end: F32) -> (height: F32): Shap
 func emblem (out: own Shape) -> (end: F32): Shape =>
   let finish = stuff 0xe7e6da 0.24 0.53 shape.plain 0.97
   let along = vec (-1.0) 0.0 0.036
-  let at = vec (-0.478) 0.776 (end + 0.020)
+  let at = vec (-0.478) 0.808 (end + 0.023)
   let index = 0.0
   for letter in #[51u32,50u32,53u32]:
     let ink = pictures.strokes letter
@@ -177,15 +205,15 @@ func emblem (out: own Shape) -> (end: F32): Shape =>
 
 pub func rear (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
   for way in #[-1.0,1.0]:
-    out := cluster self way end height
+    out := cluster self way end height false
   let at = vec 0.0 (height - 0.021) (end + 0.011)
   out := tapered self at 0.304 0.094 0.016 0.009 (-0.046) paint
   out := rounded self (at - z * 0.013) 0.268 0.061 0.009 0.006 seal
   out := mouldings.number self fleet.bmw (at - z * 0.023) 0.004 true
-  let catch = vec 0.0 (height + 0.063) (end - 0.007)
-  out := rounded self catch 0.139 0.022 0.024 0.011 seal
+  let catch = vec 0.0 (height + 0.052) (end - 0.003)
+  out := rounded self catch 0.139 0.018 0.024 0.011 seal
   out := rod self (catch - z * 0.022) (catch - z * 0.027) 0.016 0.0 16 chrome
   out := block self (catch - z * 0.028) 0.002 0.007 0.001 black
-  let middle = vec 0.0 0.762 (end + 0.004)
+  let middle = vec 0.0 0.794 (end + 0.015)
   out := roundel self middle (z * (-1.0)) (x * (-1.0))
   return emblem out end

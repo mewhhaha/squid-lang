@@ -90,7 +90,7 @@ pub func triangle (shape: own Shape) -> (a: U32) -> (b: U32) -> (c: U32): Shape 
   shape.corners := self.push c
   return shape
 
-func strip (shape: own Shape) -> (first: U32) -> (rows: U32) -> (wide: U32) -> (stride: U32) -> (flip: Bool): Shape =>
+pub func strip (shape: own Shape) -> (first: U32) -> (rows: U32) -> (wide: U32) -> (stride: U32) -> (flip: Bool): Shape =>
   for r in 0..max 1 rows - 1:
     for c in 0..max 1 wide - 1:
       let a = first + r * stride + c

@@ -721,14 +721,8 @@ void main() {
   // Apply extinction at the depth of this pixel. Interpolating it
   // from the half-resolution shaft pass draws a dark line where
   // foreground geometry crosses a bright sky.
-  float mu = dot(d,sun.xyz);
   float through = haze(d, far);
-  // The valley haze takes its colour from just above the horizon.
-  vec3 sky = diffuse_sky() * textureLod(heaven, normalize(vec3(d.x, 0.07 * length(d.xz), d.z)), 5.0).rgb;
-  // Away from a low sun that part of the sky is mauve, not green.
-  float grey = dot(sky, vec3(0.2126, 0.7152, 0.0722));
-  sky = mix(grey * mix(vec3(0.92, 0.94, 1.20), vec3(1.16, 0.97, 0.76), smoothstep(-0.2, 0.7, mu)), sky, smoothstep(0.5, 0.95, mu));
-  vec3 fog = sky * mix(vec3(0.19,0.24,0.28), vec3(0.66), smoothstep(65.0, 370.0, far));
+  vec3 fog = valley_colour(d,far,heaven);
   light.rgb = ridge_light(light.rgb, fog, through, d, far, heaven, clouds);
   light.rgb = light.rgb*air.a + air.rgb;
   if (any(isnan(light.rgb))) light.rgb = vec3(0.0);

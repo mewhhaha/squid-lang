@@ -217,7 +217,14 @@ maps it directly for one invocation. Modules using `par_spark` or
 `par_reduce` import `"squid:par"."dispatch": (i32) -> i32` and export
 `"squid:par_run": (i32) -> i32` so native AOT hosts execute outlined pure chunk
 workers across an OS thread pool (`SQUID_THREADS`) while single-threaded hosts
-fall back to direct sequential execution. Modules with `@[cold]` declarations
+fall back to direct sequential execution. A host that calls the workers itself
+gives each call its own copy of the module's globals and lets all of them share
+memory 0, as `wtime_aot_call_pure_worker` does. Workers that create arrays divide
+the memory by chunk number, so each chunk must run once, with the bounds that
+`squid:par_run` computes. They need no calls to `memory.grow` or to the host. The
+module tests this with a packet of one chunk before the first such dispatch, and
+runs its workers in place if they share globals. If a chunk traps, the host waits
+for the other chunks and returns nonzero. Modules with `@[cold]` declarations
 emit a `squid:cold` custom section listing cold function indices. Passing
 `--memory64` emits Wasm `memory64` (`0x05` 64-bit limits on memory 0, `i64`
 data-segment offset, and `i64` linear memory instructions) validated and

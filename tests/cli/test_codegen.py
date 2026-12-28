@@ -38,20 +38,10 @@ def called_workers(wat, body):
         yield worker
 
 
-def signal_calls(wat, body):
-    # In these loops only Abort.raise is dynamically dispatched. Its
-    # unnamed trampoline takes an environment and the error, follows the
-    # parent links in the handler stack, then calls the installed handler.
-    targets = set()
-    for index, header, code in re.findall(
-            r"^  \(func \(;(\d+);\) ([^\n]*)(.*?)(?=^  \()", wat, re.M | re.S):
-        if "(param i32 i32)" not in header or "(result " in header:
-            continue
-        if "loop" in code and "i32.load offset=12" in code and "global.set" in code:
-            targets.add(index)
-    if not targets:
-        raise AssertionError("Missing signal operation trampoline")
-    return sum(target in targets for target in re.findall(r"\bcall (\d+)\b", body))
+def signals(body):
+    # In these loops only Abort.raise reaches a handler that is not in sight.
+    # Its one handler becomes a part of the body, and marks the escape.
+    return len(re.findall(r"i32.const 1\s+global.set \d+", body))
 
 
 class Codegen(unittest.TestCase):
@@ -504,15 +494,17 @@ class Codegen(unittest.TestCase):
                 cart, = re.findall(r"^  \(func \$named\.cart#.*?(?=^  \()", wat, re.M | re.S)
                 # The repeated cart also has one ordinary spend after the loop.
                 self.assertEqual(cart.count("call $lambda."), calls)
-                self.assertEqual(signal_calls(wat, cart), 1)
+                self.assertEqual(signals(cart), 1)
                 self.assertNotIn("call_indirect", cart)
                 prefix, loop = re.split(r"\bloop\b", cart)
-                self.assertIn("i32.load offset=8", prefix)
-                self.assertEqual(prefix.count("i32.load"), 2)
+                # The frame, the closure in it, and its cell.
+                self.assertIn("i32.load offset=4", prefix)
+                self.assertEqual(prefix.count("i32.load"), 3)
                 body, exit_code = loop.split("br 0", 1)
                 # Only the failing branch publishes state and switches context.
-                self.assertEqual(body.count("i32.load"), 1)
-                self.assertEqual(body.count("i32.store"), 1)
+                # There it also finds the abort's handler, which keeps the error.
+                self.assertEqual(body.count("i32.load"), 3)
+                self.assertEqual(body.count("i32.store"), 3)
                 self.assertRegex(
                     body,
                     r"i32.gt_u\s+if[^\n]*\s+local.get \d+\s+local.get \d+\s+i32.store\s+global.get ",
@@ -535,7 +527,7 @@ class Codegen(unittest.TestCase):
         module, wat = self.build(str(source.with_suffix("")), "--no-cache")
         cart, = re.findall(r"^  \(func \$named\.cart#.*?(?=^  \()", wat, re.M | re.S)
         self.assertIn("call $lambda.", cart)
-        self.assertEqual(signal_calls(wat, cart), 0)
+        self.assertEqual(signals(cart), 0)
         self.assertEqual(cli("run", module, "run", "7"), "362")
         self.assertEqual(cli("run", module, "run", "225"), "2474")
 
@@ -545,9 +537,9 @@ class Codegen(unittest.TestCase):
         self.assertEqual(len(bodies), 2)
         for body in bodies:
             self.assertNotIn("call $lambda.", body)
-            self.assertGreater(signal_calls(wat, body), 0)
+            self.assertGreater(signals(body), 0)
             # A loop carrying an additional sum keeps ordinary cell accesses.
-            self.assertIn("i32.load offset=8", re.split(r"\bloop\b", body)[1])
+            self.assertIn("i32.load offset=4", re.split(r"\bloop\b", body)[1])
         # Each operation updates its cell before it can abort. The last two
         # digits record the state observed by finally, even for an empty loop.
         for n, counted, failed in [("0", "0", "5"), ("3", "603", "6606"), ("30", "4404", "6606")]:
@@ -557,8 +549,9 @@ class Codegen(unittest.TestCase):
     def test_loop_cell_snapshot_and_cleanup(self):
         module, wat = self.build("compiler/handler_loop_cell", "--no-cache")
         repeat, = re.findall(r"^  \(func \$named\.repeat#.*?(?=^  \()", wat, re.M | re.S)
-        self.assertIn("i32.load offset=8", re.split(r"\bloop\b", repeat)[0])
-        self.assertEqual(repeat.count("i32.store"), 2)
+        self.assertIn("i32.load offset=4", re.split(r"\bloop\b", repeat)[0])
+        # The cell on both ways out of the loop, and the two words that the abort keeps.
+        self.assertEqual(repeat.count("i32.store"), 4)
         # Tick saves 6, increments to 7, then aborts with the saved value.
         # Both catch and finally must observe 7, even on a long requested run.
         for n, result in [(0, 1303), (1, 1404), (3, 1606), (4, 6707), (1000, 6707)]:
@@ -582,11 +575,12 @@ class Codegen(unittest.TestCase):
     def test_handler_dispatch(self):
         for name, holder, success, failure, reservations, calls in [
             ("checked", "shop", "47", "97", [], 0),
-            ("nested", "visit", "47", "1097", [48, 64], 2),
+            ("nested", "visit", "47", "1097", [48, 16, 16, 64, 16, 16], 2),
         ]:
             with self.subTest(program=name):
                 module, wat = self.build("../../benchmarks/typed-abort/" + name, "--no-cache")
-                # A nested recovery scope keeps both reservations.
+                # A nested recovery scope keeps both reservations. Each
+                # installed handler adds the table of its scope.
                 self.assertEqual(stack_requests(wat), reservations)
                 # Only the abort receiver may still require an indirect call.
                 self.assertLessEqual(len(re.findall(r"\b(?:return_)?call_indirect\b", wat)), 1)
@@ -602,22 +596,24 @@ class Codegen(unittest.TestCase):
         # the same state and each iteration starts with a fresh ledger.
         module, wat = self.build("compiler/handler_storage", "--no-cache")
         # Both ledger arms capture two cells and still need environments.
-        self.assertEqual(stack_requests(wat), [144])
+        # The scopes of the ledger and of its abort have a table each.
+        self.assertEqual(stack_requests(wat), [144, 16, 16])
         for cost, expected in [("0", "51"), ("6", "859"), ("8", "2745")]:
             self.assertEqual(cli("run", module, "run", cost), expected)
 
     def test_handler_storage_limit(self):
-        # The cell and first 510 frames fill the largest
-        # aligned two-byte reservation. The last frame must stay separate.
+        # An effect has a frame for every 256 operations. The cell and two of
+        # them fit in one reservation, whose size takes two bytes. The last
+        # frame, for 188 operations, must stay separate, before the table.
         source = self.work / "wide.sq"
-        ops = ", ".join(f"op{i}: Unit -> U32" for i in range(511))
+        ops = ", ".join(f"op{i}: Unit -> U32" for i in range(700))
         arms = "".join(f"    op{i} () =>\n      count := self + {i + 1}\n      return count\n"
-                       for i in range(511))
+                       for i in range(700))
         source.write_text(f"""type Wide is effect = {{ {ops} }}
 
 func work (): U32 ! {{ Wide }} =>
   use Wide.op0 ()
-  return use Wide.op510 ()
+  return use Wide.op699 ()
 
 io run (n: U32): U32 =>
   let count = n
@@ -625,8 +621,49 @@ io run (n: U32): U32 =>
 {arms}  return (work.handle record).run ()
 """)
         module, wat = self.build(str(source.with_suffix("")), "--no-cache")
-        self.assertEqual(stack_requests(wat), [8176, 16])
-        self.assertEqual(cli("run", module, "run", "3"), "515")
+        self.assertEqual(stack_requests(wat), [6160, 2256, 16])
+        self.assertEqual(cli("run", module, "run", "3"), "704")
+
+    def test_many_operations(self):
+        # Operations cost the same however many there are: finding one takes
+        # no loop, and one with a single handler is a direct call. That also
+        # holds in recursive functions and functions that are values.
+        for effects, count in [(1, 120), (28, 6), (2, 300)]:
+            with self.subTest(effects=effects, operations=count):
+                source = self.work / f"many{effects}.sq"
+                row = "{ " + ", ".join(f"E{e}" for e in range(effects)) + " }"
+                text = [f"type Steps is data = $Steps {{ step: U32 -> U32 ! {row} }}"]
+                for e in range(effects):
+                    ops = ", ".join(f"op{e}_{i}: U32 -> U32" for i in range(count))
+                    arms = "".join(f"  func op{e}_{i} n =>\n    now := self + n + {i}\n    return now + {e}\n"
+                                   for i in range(count))
+                    text += [f"type E{e} is effect = {{ {ops} }}",
+                             f"const h{e}: E{e} = handler run:\n  let now = 0u32\n{arms}  try:\n    return use run ()"]
+                picked = [(i % effects, i * 7 % count) for i in range(56)] + [(effects - 1, count - 1)]
+                text += [f"func walk (n: U32) -> (steps: Steps): U32 ! {row} =>\n  if n == 0: return 0"]
+                text += [f"  use a{at} <- E{e}.op{e}_{i} n" for at, (e, i) in enumerate(picked)]
+                text += ["  use step <- steps.step n\n  use rest <- walk (n - 1) steps",
+                         "  return rest + step + " + " + ".join(f"a{at}" for at in range(len(picked)))]
+                text += [f"func step (n: U32): U32 ! {row} => return use E0.op0_1 n"]
+                body = "walk n ($Steps { step: step })"
+                for e in range(effects):
+                    rest = ", ".join(f"E{other}" for other in range(e + 1, effects))
+                    text += [f"func scope{e} (n: U32): U32{' ! { ' + rest + ' }' if rest else ''} =>\n"
+                             f"  return {'use ' if rest else ''}(@handle h{e} (func () => return use {body}))"]
+                    body = f"scope{e} n"
+                text += [f"io run (n: U32): U32 => return {body}"]
+                source.write_text("\n".join(text) + "\n")
+                module, wat = self.build(str(source.with_suffix("")), "--no-cache")
+                self.assertNotIn("call_indirect", wat)
+                self.assertNotIn("loop", named_body(wat, "walk"))
+                # The same program, step by step.
+                now = [0] * effects
+                total = 0
+                for n in range(3, 0, -1):
+                    for e, i in picked + [(0, 1)]:
+                        now[e] += n + i
+                        total += now[e] + e
+                self.assertEqual(cli("run", module, "run", "3"), str(total))
 
     def test_runtime_handler_selection(self):
         # The first installation depends on input. The second always starts
@@ -4843,7 +4880,7 @@ io run_spans (k: U32): U32 =>
     def test_wave16_open_record_deferred_lent_result_and_borrowed_arg_guard(self):
         pad = ", ".join(f"p{i}: U32" for i in range(18))
         pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
-        module, wat = self.wave7("w16_deferred_lent", f"""const pool: #[U32] = #[1u32, 2u32]
+        base_defs = f"""const pool: #[U32] = #[1u32, 2u32]
 type CannonAccess is data = $CannonAccess {{ count: #[1; U32], shots: #[U32] }}
 type Buildings is data = $Buildings {{ sites: #[U32] }}
 type World is data = $World {{ cannons: CannonAccess, buildings: Buildings, xs: #[U32], {pad} }}
@@ -4887,7 +4924,29 @@ func move_and_launch (own access) -> (sites: U32) -> (count: U32) =>
         access.cannons.count[0] := slot + 1u32
       access := put_site_into access i 5u32
   return access
+"""
+        module, wat = self.wave7("w16_deferred_lent", base_defs + f"""
+io run_ok (n: U32): #[U32] =>
+  let w = $World {{
+    cannons: $CannonAccess {{ count: #[0u32], shots: #[0u32, 0u32] }},
+    buildings: $Buildings {{ sites: #[1u32, 2u32] }},
+    xs: #[0u32],
+    {pad_init},
+  }}
+  w := move_and_launch self n 2u32
+  return #[w.cannons.count[0], w.cannons.shots[0], w.cannons.shots[1], w.buildings.sites[0]]
+""")
+        ok_body = loop_body(wat, "move_and_launch")
+        ok_lines = [line.strip() for line in ok_body.splitlines()]
+        ok_muts = sum(
+            1 for i in range(len(ok_lines) - 1)
+            if ok_lines[i] == "i32.const -2147483648" and ok_lines[i + 1] == "i32.and"
+        )
+        self.assertEqual(ok_muts, 0, ok_body)
+        self.assertEqual(cli("run", module, "run_ok", "1"), "#[2, 1, 2, 5]")
 
+        smuggle_path = Path(module).parent / "w16_deferred_lent_smuggle.sq"
+        smuggle_path.write_text(base_defs + f"""
 @[noinline]
 func smuggle_borrowed (own w) -> (v: a) =>
   w.xs := v
@@ -4900,16 +4959,6 @@ func write_after_smuggle (own w: World) -> (x: U32): U32 =>
     w.xs[0] := x
   return if 0u32 < w.xs.length then w.xs[0] else 0u32
 
-io run_ok (n: U32): #[U32] =>
-  let w = $World {{
-    cannons: $CannonAccess {{ count: #[0u32], shots: #[0u32, 0u32] }},
-    buildings: $Buildings {{ sites: #[1u32, 2u32] }},
-    xs: #[0u32],
-    {pad_init},
-  }}
-  w := move_and_launch self n 2u32
-  return #[w.cannons.count[0], w.cannons.shots[0], w.cannons.shots[1], w.buildings.sites[0]]
-
 io run_trap (x: U32): U32 =>
   let w = $World {{
     cannons: $CannonAccess {{ count: #[0u32], shots: #[0u32] }},
@@ -4919,23 +4968,9 @@ io run_trap (x: U32): U32 =>
   }}
   return write_after_smuggle w x
 """)
-        ok_body = loop_body(wat, "move_and_launch")
-        ok_lines = [line.strip() for line in ok_body.splitlines()]
-        ok_muts = sum(
-            1 for i in range(len(ok_lines) - 1)
-            if ok_lines[i] == "i32.const -2147483648" and ok_lines[i + 1] == "i32.and"
-        )
-        self.assertEqual(ok_muts, 0, ok_body)
-        trap_body = named_body(wat, "write_after_smuggle")
-        trap_lines = [line.strip() for line in trap_body.splitlines()]
-        trap_muts = sum(
-            1 for i in range(len(trap_lines) - 1)
-            if trap_lines[i] == "i32.const -2147483648" and trap_lines[i + 1] == "i32.and"
-        )
-        self.assertGreaterEqual(trap_muts, 1, trap_body)
-        self.assertEqual(cli("run", module, "run_ok", "1"), "#[2, 1, 2, 5]")
-        trapped = subprocess.run([CLI, "run", module, "run_trap", "9"], capture_output=True, text=True, timeout=30)
-        self.assertNotEqual(trapped.returncode, 0)
+        rejected = subprocess.run([CLI, "check", smuggle_path], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("aliased_update", rejected.stdout + rejected.stderr)
 
     def test_wave17_concrete_return_writability_and_cache_eviction(self):
         pad = ", ".join(f"p{i}: U32" for i in range(18))
@@ -5081,3 +5116,327 @@ io run_nested (n: U32): U32 =>
         self.assertEqual(generation_checks(nest_after), 0, nest_body)
         self.assertEqual(cli("run", module, "run_break", "4"), "7")
         self.assertEqual(cli("run", module, "run_nested", "2"), "10")
+
+    def test_wave18_generic_nominal_whole_box_and_effectful_return_writability(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w18_generic_box_effect_ret", f"""type Pool a is data = $Pool {{ dense: #[a], sparse: #[U32] }}
+type World is data = $World {{ vals: Pool U32, out: #[U32], {pad} }}
+type Tick is effect = {{ bump: U32 -> U32 }}
+
+@[noinline]
+func emit_row (n: U32): #[U32] ! {{ Tick }} =>
+  let xs: #[U32] = #[]
+  for i in 0..n:
+    use v <- Tick.bump i
+    xs := @storage.push self v
+  return xs
+
+@[noinline]
+func step_world (own w: World) -> (n: U32): (U32, World) ! {{ Tick }} =>
+  if n == 0u32:
+    return (0u32, w)
+  use row <- emit_row n
+  for i in 0..n:
+    row := @storage.push self (i + 1u32)
+    if i < w.vals.dense.length:
+      w.vals.dense[i] := w.vals.dense[i] + row[i]
+  let count = row.length
+  w.out := row
+  return (count, w)
+
+@[noinline]
+func drive (own w: World) -> (n: U32): #[U32] ! {{ Tick }} =>
+  use (count, next_w) <- step_world w n
+  w := next_w
+  for i in 0..count:
+    if i < w.out.length and i < w.vals.dense.length:
+      w.out[i] := w.out[i] + w.vals.dense[i]
+  return w.out
+
+io run_ok (n: U32): #[U32] =>
+  let h: Tick = handler go:
+    func bump x => return x + 10u32
+    try:
+      use res <- go ()
+      return res
+  return use @handle h (func () =>
+    let w = $World {{ vals: $Pool {{ dense: #[1u32, 2u32, 3u32], sparse: #[0u32] }}, out: #[], {pad_init} }}
+    return use drive w n)
+""")
+        for fn in ("step_world", "drive"):
+            body = loop_body(wat, fn)
+            lines = [line.strip() for line in body.splitlines()]
+            mut_guards = sum(
+                1 for i in range(len(lines) - 1)
+                if lines[i] == "i32.const -2147483648" and lines[i + 1] == "i32.and"
+            )
+            self.assertEqual(mut_guards, 0, f"{fn}:\n{body}")
+        self.assertEqual(cli("run", module, "run_ok", "2"), "#[21, 24, 4, 2]")
+        self.assertEqual(cli("run", module, "run_ok", "0"), "#[]")
+
+    def test_wave18_unboxed_carried_aggregate_handle_hoisting(self):
+        module, wat = self.wave7("w18_unboxed_carry_hoist", """type Acc is data = $Acc { out: #[U32], scratch: #[U32], count: U32 }
+
+@[noinline]
+func build_grid (rows: U32) -> (cols: U32) -> (own acc: Acc): Acc =>
+  for r in 0..rows:
+    for c in 0..cols:
+      let idx = r * cols + c
+      if idx < acc.scratch.length:
+        let v = acc.scratch[idx] + idx
+        acc.out := @storage.push self v
+      else:
+        acc.out := @storage.push self idx
+      acc.count := self + 1u32
+  return acc
+
+io run_ok (n: U32): #[U32] =>
+  let acc = $Acc { out: #[], scratch: #[10u32, 20u32, 30u32, 40u32], count: 0u32 }
+  acc := build_grid n 2u32 self
+  return #[acc.count, acc.out.length, if 0u32 < acc.out.length then acc.out[0] else 0u32, if 3u32 < acc.out.length then acc.out[3] else 0u32]
+""")
+        body = loop_body(wat, "build_grid")
+        _, after_loop = body.split("loop ", 1)
+        self.assertEqual(generation_checks(after_loop), 0, body)
+        self.assertEqual(cli("run", module, "run_ok", "2"), "#[4, 4, 10, 43]")
+
+    def test_wave18_early_block_exit_carry_replacement_soundness(self):
+        module, wat = self.wave7("w18_early_exit_carry", """type Acc is data = $Acc { out: #[U32], tag: U32 }
+
+@[noinline]
+func swap_on_early_exit (n: U32) -> (own acc: Acc): Acc =>
+  for i in 0..n:
+    acc := do:
+      if i == 1u32:
+        return[do] $Acc { out: #[70u32, 80u32], tag: i }
+      let next = acc
+      next.out := @storage.push self (i + 1u32)
+      next.tag := i
+      return[do] next
+    if 0u32 < acc.out.length:
+      acc.out[0] := acc.out[0] + 1u32
+  return acc
+
+io run_ok (n: U32): #[U32] =>
+  let acc = $Acc { out: #[10u32], tag: 0u32 }
+  acc := swap_on_early_exit n self
+  return #[acc.tag, acc.out.length, if 0u32 < acc.out.length then acc.out[0] else 0u32, if 1u32 < acc.out.length then acc.out[1] else 0u32]
+""")
+        self.assertEqual(cli("run", module, "run_ok", "3"), "#[2, 3, 72, 80]")
+
+    def test_wave19_flat_encode_const_length_and_no_bounds_trap(self):
+        module, wat = self.wave7("w19_flat_encode", """import * as flat from "std/flat"
+type Triple is data = $Triple { a: U32, b: U32, c: U32 }
+
+@[noinline]
+func pack_and_sum (x: U32) -> (y: U32) -> (z: U32): U32 =>
+  let buf: #[U32] = flat.encode ($Triple { a: x, b: y, c: z })
+  return buf[0] + buf[1] + buf[2]
+
+@[noinline]
+func pack_oob (x: U32): U32 =>
+  let buf: #[U32] = flat.encode ($Triple { a: x, b: x, c: x })
+  return buf[3]
+
+io run_ok (n: U32): U32 => pack_and_sum n (n + 10u32) (n + 20u32)
+io run_trap (n: U32): U32 => pack_oob n
+""")
+        body = named_body(wat, "pack_and_sum")
+        self.assertNotIn("unreachable", body, body)
+        self.assertEqual(cli("run", module, "run_ok", "5"), "45")
+        trapped = subprocess.run([str(CLI), "run", module, "run_trap", "5"], capture_output=True, text=True)
+        self.assertNotEqual(trapped.returncode, 0, "buf[3] on 3-word flat.encode must still trap")
+
+    def test_wave19_generator_loop_dominating_index_bound(self):
+        module, wat = self.wave7("w19_gen_bound", """import * as array from "std/array"
+@[noinline]
+func bump_all (xs: #[U32]): #[U32] =>
+  return array.generate xs.length (func i => xs[i] + 1u32)
+
+@[noinline]
+func oob_gen (xs: #[U32]) -> (n: U32): #[U32] =>
+  return array.generate n (func i => xs[i])
+
+io run_ok (n: U32): U32 =>
+  let xs = #[n, n + 1u32, n + 2u32]
+  let ys = bump_all xs
+  return ys[0] + ys[1] + ys[2]
+
+io run_trap (n: U32): U32 =>
+  let xs = #[1u32, 2u32]
+  let ys = oob_gen xs n
+  return ys.length
+""")
+        body = loop_body(wat, "bump_all")
+        _, after_loop = body.split("loop ", 1)
+        # Only the loop exit `br_if` comparison should remain inside the generator loop,
+        # with zero bounds-trap `unreachable` checks on `xs[i]`.
+        self.assertEqual(after_loop.count("unreachable"), 0, body)
+        self.assertEqual(cli("run", module, "run_ok", "10"), "36")
+        trapped = subprocess.run([str(CLI), "run", module, "run_trap", "5"], capture_output=True, text=True)
+        self.assertNotEqual(trapped.returncode, 0, "out-of-bounds generator read must still trap")
+
+    def test_wave19_view_loop_fallback_skips_redundant_index_ge(self):
+        module, wat = self.wave7("w19_view_fallback", """@[noinline]
+func copy_resizing (src: &[U32]) -> (own out: #[U32]): #[U32] =>
+  for x in src:
+    out := @storage.push self (x + 1u32)
+  return out
+
+@[noinline]
+func indexed_resizing (src: &[U32]) -> (own out: #[U32]): #[U32] =>
+  for i in 0..src.length:
+    out := @storage.push self (src[i] + 2u32)
+  return out
+
+io run_ok (n: U32): #[U32] =>
+  let xs = #[n, n + 1u32, n + 2u32]
+  let a = copy_resizing (&xs[..]) #[]
+  let b = indexed_resizing (&xs[..]) #[]
+  return #[a[0], a[2], b[0], b[2]]
+""")
+        for fn in ("copy_resizing", "indexed_resizing"):
+            body = loop_body(wat, fn)
+            _, after_loop = body.split("loop ", 1)
+            # Only the single loop-header `i32.ge_u` should appear; no duplicate fallback bounds trap.
+            ge_traps = sum(
+                1 for idx, line in enumerate(after_loop.splitlines())
+                if line.strip() == "i32.ge_u"
+                and idx + 2 < len(after_loop.splitlines())
+                and after_loop.splitlines()[idx + 2].strip() == "unreachable"
+            )
+            self.assertEqual(ge_traps, 0, f"{fn}:\n{body}")
+        self.assertEqual(cli("run", module, "run_ok", "10"), "#[11, 13, 12, 14]")
+
+    def test_wave20_checked_workers_inlined_loop_and_wide_result(self):
+        # 1. Small forwarding wrapper around an inlined binary-search loop gets a checked-view worker.
+        # 2. Small wide-result conditional-read helper (3-word Maybe) keeps its full ordinary body
+        #    for non-loop callers while dispatching to a checked-view worker from loops with hoisted leaves.
+        src = """type Keys is data = $Keys { values: &[U32], order: &[U32] }
+type Built is data = $Built { by_id: Keys, sites: &[U32] }
+type Pair is data = $Pair { a: U32, b: U32 }
+type Pool is data = $Pool { extent: U32, flags: U32, meta: &[U32], values: &[Pair] }
+
+func search (keys: Keys) -> (key: U32): Maybe U32 =>
+  let low: U32 = 0u32
+  let high: U32 = keys.order.length
+  for _ in 0u32..32u32:
+    if low >= high:
+      break
+    let mid = low + (high - low) / 2u32
+    let idx = keys.order[mid]
+    if keys.values[idx] < key:
+      low := mid + 1u32
+    else:
+      high := mid
+  if low < keys.order.length:
+    let idx = keys.order[low]
+    if keys.values[idx] == key:
+      return $Just idx
+  return $Nothing
+
+func index_of (b: Built) -> (id: U32): Maybe U32 => search b.by_id id
+
+@[noinline]
+func sparse_fallback (meta: &[U32]) -> (id: U32): U32 =>
+  for i in 0u32..meta.length:
+    if meta[i] == id:
+      return i
+  return 0xffffffffu32
+
+func read_pair (pool: Pool) -> (id: U32): Maybe Pair =>
+  if id >= pool.extent:
+    return $Nothing
+  if pool.flags == 0u32:
+    return $Just pool.values[id]
+  if pool.flags == 2u32:
+    if pool.meta[id] != 0u32:
+      return $Just pool.values[id]
+    return $Nothing
+  let idx = sparse_fallback pool.meta id
+  if idx == 0xffffffffu32:
+    return $Nothing
+  return $Just pool.values[idx]
+
+func idx_d3 (b: Built) -> (id: U32): Maybe U32 =>
+  let r = index_of b id
+  return r
+
+func idx_d2 (b: Built) -> (id: U32): Maybe U32 =>
+  let r = idx_d3 b id
+  return r
+
+func idx_d1 (b: Built) -> (id: U32): Maybe U32 =>
+  let r = idx_d2 b id
+  return r
+
+func rd_d3 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = read_pair pool id
+  return r
+
+func rd_d2 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = rd_d3 pool id
+  return r
+
+func rd_d1 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = rd_d2 pool id
+  return r
+
+@[noinline]
+func sum_in_loop (b: Built) -> (pool: Pool) -> (n: U32): U32 =>
+  let total: U32 = 0u32
+  for i in 0u32..n:
+    if let $Just idx = idx_d1 b (i * 10u32):
+      total := self + b.sites[idx]
+    if let $Just p = rd_d1 pool i:
+      total := self + p.a + p.b
+  return total
+
+func rd_d0 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = rd_d1 pool id
+  return r
+
+@[cold]
+func single_tag (pool: Pool) -> (id: U32): Bool =>
+  if let $Just p = rd_d0 pool id:
+    return p.a + p.b > 0u32
+  return false
+
+io run_ok (n: U32): U32 =>
+  let vals = #[0u32, 10u32, 20u32, 30u32]
+  let ord = #[0u32, 1u32, 2u32, 3u32]
+  let sites = #[1u32, 2u32, 3u32, 4u32]
+  let meta = #[1u32, 0u32, 1u32, 1u32]
+  let pairs = #[$Pair { a: 5u32, b: 1u32 }, $Pair { a: 6u32, b: 2u32 }, $Pair { a: 7u32, b: 3u32 }, $Pair { a: 8u32, b: 4u32 }]
+  let b = $Built { by_id: $Keys { values: &vals[..], order: &ord[..] }, sites: &sites[..] }
+  let p0 = $Pool { extent: 4u32, flags: 0u32, meta: &meta[..], values: &pairs[..] }
+  let p2 = $Pool { extent: 4u32, flags: 2u32, meta: &meta[..], values: &pairs[..] }
+  let base = sum_in_loop b p0 n + sum_in_loop b p2 n
+  return base + (if single_tag p2 1u32 then 1000u32 else 0u32) + (if single_tag p2 2u32 then 100u32 else 0u32)
+"""
+        module, wat = self.wave7("w20_workers", src)
+        loop_fn = loop_body(wat, "sum_in_loop")
+        _, after_loop = loop_fn.split("loop ", 1)
+        # Both callees dispatch to checked workers inside the loop with zero in-loop gen checks.
+        self.assertIn("call $worker.index_of", after_loop, loop_fn)
+        self.assertIn("call $worker.read_pair", after_loop, loop_fn)
+        self.assertEqual(generation_checks(after_loop), 0, loop_fn)
+        # Non-loop callers keep the ordinary read_pair body instead of prechecking unused branches.
+        tag_fn = next(f for f in wat.split("  (func $") if f.startswith("named.single_tag#"))
+        self.assertIn("call $named.read_pair", tag_fn, tag_fn)
+        self.assertNotIn("call $worker.read_pair", tag_fn, tag_fn)
+        self.assertEqual(cli("run", module, "run_ok", "4"), "184")
+        # Verify parallel emission produces byte-identical Wasm and identical runtime results.
+        par_src = self.work / "w20_workers_par.sq"
+        par_out = self.work / "w20_workers_par.wasm"
+        par_src.write_text(src)
+        res = subprocess.run(
+            [str(COMPILER), "build-project", str(par_src), str(par_out),
+             "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq"),
+             "--runtime-index-checks", "--frontend-workers", "2"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
+        self.assertEqual(cli("run", par_out, "run_ok", "4"), "184")

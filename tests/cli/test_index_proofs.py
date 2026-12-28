@@ -3119,3 +3119,289 @@ io run (n: U32): U32 => return work n
         ]:
             with self.subTest(change=old.strip()):
                 self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave19_validated_nonzero_and_chained_cursors(self):
+        source = """func exact_count (x: U32) -> (limit: U32): Maybe U32 =>
+  if x > limit:
+    return $Nothing
+  return $Just x
+
+func decode_packet (wire: #[U32]): U32 =>
+  if wire.length < 4u32:
+    return 0u32
+  let $Just boxes = exact_count wire[2] 65536u32 else:
+    return 0u32
+  let $Just rounds = exact_count wire[3] 65536u32 else:
+    return 0u32
+  if wire.length != 4u32 + boxes * 4u32 + rounds * 3u32:
+    return 0u32
+  let total: U32 = 0u32
+  let pos: U32 = 4u32
+  for _ in 0..boxes:
+    total := self + wire[pos] + wire[pos + 1u32] + wire[pos + 2u32] + wire[pos + 3u32]
+    pos := self + 4u32
+  for _ in 0..rounds:
+    total := self + wire[pos] + wire[pos + 1u32] + wire[pos + 2u32]
+    pos := self + 3u32
+  return total
+
+io run (n: U32): U32 =>
+  let wire = #[1u32, 0u32, 1u32, 2u32, n, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32]
+  return decode_packet wire
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1"), "55")
+        for old, new in [
+            ("if x > limit:\n    return $Nothing\n  ", ""),
+            ("exact_count wire[2] 65536u32", "exact_count wire[2] 1073741824u32"),
+            ("wire[pos + 3u32]", "wire[pos + 4u32]"),
+            ("wire[pos + 2u32]\n    pos := self + 3u32", "wire[pos + 3u32]\n    pos := self + 3u32"),
+            ("pos := self + 4u32", "pos := self + 5u32"),
+            ("if x > limit:\n    return $Nothing", "if x == 999999u32:\n    return $Just x\n  if x > limit:\n    return $Nothing"),
+        ]:
+            with self.subTest(change=old.strip()):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+    def test_wave19_assertion_conjunction_and_update_rhs_reads(self):
+        source = """func require (cond: Bool): Unit =>
+  if not cond:
+    return @panic "bad"
+  return ()
+
+@[noinline]
+func check_tail (values: #[U32]) -> (at: U32): U32 =>
+  require (values[at + 7u32] > 0u32 and values[at + 9u32] > 0u32 and values[at + 9u32] <= 100u32)
+  return values[at + 9u32]
+
+io run (xs: #[U32]): U32 =>
+  return check_tail xs 0u32
+"""
+        # `values[at + 7]` and the first `values[at + 9]` are dynamic (2);
+        # the second `values[at + 9]` inside `and` and the final `return values[at + 9]` are proven.
+        self.assertIn("index_dynamic=2 ", self.compile(source, runtime=True))
+        self.assertEqual(cli("run", self.module, "run", "#[1,2,3,4,5,6,7,8,9,10]"), "10")
+        cli("run", self.module, "run", "#[1,2,3,4,5,6,7,8,9]", status=3)
+        for label, old, new, min_dynamic in [
+            ("disjunction", "and values[at + 9u32] > 0u32 and", "or values[at + 9u32] > 0u32 or", 3),
+            ("earlier_offset", "return values[at + 9u32]", "return values[at + 8u32]", 3),
+            ("non_panicking", 'return @panic "bad"', "return ()", 3),
+            ("shrunk_values", "return values[at + 9u32]", "let v = @copy values\n  v := self.truncate 0u32\n  return v[at + 9u32]", 3),
+        ]:
+            with self.subTest(neg=label):
+                out = self.compile(source.replace(old, new), runtime=True)
+                self.assertNotIn("index_dynamic=2 ", out, f"{label}: {out}")
+                self.assertIn(f"index_dynamic={min_dynamic} ", out, f"{label}: {out}")
+
+        rhs_source = """@[noinline]
+func swap_pair (own dst: #[U32]) -> (base: U32) -> (header_at: U32): U32 =>
+  for lane in 0u32..2u32:
+    if base + lane < dst.length:
+      dst[base + lane] := dst[header_at + lane]
+      dst[header_at + lane] := 0u32
+  return if base < dst.length then dst[base] else 0u32
+
+io run (xs: #[U32]): U32 =>
+  return swap_pair (@copy xs) 0u32 2u32
+"""
+        # Only `dst[header_at + lane]` on the RHS is dynamic (1); `dst[header_at + lane] := 0` reuses it.
+        self.assertIn("index_dynamic=1 ", self.compile(rhs_source, runtime=True))
+        self.assertEqual(cli("run", self.module, "run", "#[1,2,30,40]"), "30")
+        cli("run", self.module, "run", "#[1,2,30]", status=3)
+        bad_rhs = rhs_source.replace("dst[header_at + lane] := 0u32", "dst[header_at + lane + 1u32] := 0u32")
+        self.assertIn("index_dynamic=2 ", self.compile(bad_rhs, runtime=True))
+
+    def test_wave19_bounded_doubling_and_masked_hash_carries(self):
+        source = """func probe_table (n: U32) -> (start: U32): U32 =>
+  let cap: U32 = 1u32
+  let target = if n >= 1073741824u32 then 2147483648u32 else n * 2u32
+  for _ in 0u32..31u32:
+    if cap >= target:
+      break
+    cap := self * 2u32
+  let mask = cap - 1u32
+  let table = Array.create cap 0u32
+  table[start & mask] := 1u32
+  let hits: U32 = 0u32
+  for step in 0u32..n:
+    let b = (start + step * 7u32) & mask
+    for _ in 0u32..table.length:
+      let cur = table[b]
+      if cur == 0u32:
+        break
+      b := (self + 1u32) & mask
+    table[b] := step + 1u32
+    hits := self + table[b]
+  return hits
+
+io run (n: U32): U32 => return probe_table n 3u32
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "4"), "10")
+        for old, new in [
+            ("0u32..31u32", "0u32..32u32"),
+            ("let cap: U32 = 1u32", "let cap: U32 = 0u32"),
+            ("cap := self * 2u32", "cap := self * 3u32"),
+            ("b := (self + 1u32) & mask", "b := self + 1u32"),
+            ("table[b] := step + 1u32", "table := self.truncate 0u32\n    table[b] := step + 1u32"),
+        ]:
+            with self.subTest(change=old.strip()):
+                self.compile(source.replace(old, new), rejection="index_proof_required")
+
+        # Shrinking a live-length argument after a Maybe-U32 validator must not remain proven.
+        stale_ctor = """func lt_limit (x: U32) -> (limit: U32): Maybe U32 =>
+  if x >= limit:
+    return $Nothing
+  return $Just x
+
+func bad (own xs: #[U32]) -> (i: U32): U32 =>
+  let $Just k = lt_limit i xs.length else:
+    return 0u32
+  xs := self.truncate 0u32
+  return xs[k]
+
+io run (n: U32): U32 => bad #[1u32, 2u32, 3u32] n
+"""
+        self.compile(stale_ctor, rejection="index_proof_required")
+
+    def test_wave20_method_at_proofs_and_transitive_mask_offset(self):
+        # 1. Concrete view-field `.at`, polymorphic paired binary search `.at`,
+        #    and polymorphic `sparse_find` header-guarded `meta.at (3 + slot)`.
+        source = """type Row is data = $Row { x: F32, count: U32 }
+type Town is data = $Town { stacks: &[Row] }
+type Keys [values, order] is data = $Keys { values: values, order: order }
+
+@[noinline]
+func sum_town (town: Town): U32 =>
+  let acc: U32 = 0u32
+  for index in 0u32..town.stacks.length:
+    let row = town.stacks.at index
+    acc := self + row.count
+  return acc
+
+@[noinline]
+func find_order (keys: Keys [values, order]) -> (key: U32): U32 =>
+  let low: U32 = 0u32
+  let high: U32 = keys.order.length
+  for _ in 0u32..32u32:
+    if low >= high:
+      break
+    let middle = low + (high - low) / 2u32
+    if keys.order.at middle < key:
+      low := middle + 1u32
+    else:
+      high := middle
+  if low < keys.order.length:
+    return keys.order.at low
+  return 0u32
+
+@[noinline]
+func sparse_probe meta -> (id: U32): U32 =>
+  let n: U32 = meta.length
+  if n < 3u32:
+    return 0xffffffffu32
+  let cap: U32 = meta.at 1
+  if cap == 0u32 or cap > n - 3u32:
+    return 0xffffffffu32
+  let mask = cap - 1u32
+  let slot = id & mask
+  let first = meta.at (3u32 + slot)
+  if first == 77u32:
+    return slot
+  for _ in 0u32..cap:
+    let entry = meta.at (3u32 + slot)
+    if entry == 0u32:
+      return slot
+    slot := (self + 1u32) & mask
+  return 0xffffffffu32
+
+io run (k: U32): U32 =>
+  let rows = #[$Row { x: 1.0, count: 3u32 }, $Row { x: 2.0, count: 4u32 }]
+  let t = $Town { stacks: &rows[..] }
+  let ord = #[10u32, 20u32, 30u32]
+  let kr = $Keys { values: &ord[..], order: &ord[..] }
+  let meta = #[0u32, 4u32, 0u32, 1u32, 0u32, 77u32, 0u32]
+  return sum_town t + find_order kr 20u32 + sparse_probe (&meta[..]) k
+"""
+        def non_runtime_ge_traps(wasm_path):
+            wat = subprocess.run(["wasm2wat", "--enable-all", str(wasm_path)], capture_output=True, text=True, check=True).stdout
+            import re
+            total = 0
+            for fn in re.split(r"\n  (?=\(func )", wat):
+                m = re.match(r"\(func (\$[^\s\)]+)", fn)
+                if m and not m.group(1).startswith("$runtime."):
+                    total += len(re.findall(r"i32\.ge_u\s+if[^\n]*\n\s+unreachable", fn))
+            return total
+
+        self.compile(source, runtime=True)
+        self.assertEqual(non_runtime_ge_traps(self.module), 0)
+        self.assertEqual(cli("run", self.module, "run", "2"), "29")
+        self.assertEqual(cli("run", self.module, "run", "0"), "28")
+
+        # 2. Off-by-one header check `cap > n - 2` must NOT prove `meta.at (3 + slot)` and must trap OOB.
+        bad_sparse = """@[noinline]
+func sparse_bad meta -> (id: U32): U32 =>
+  let n: U32 = meta.length
+  if n < 3u32:
+    return 0xffffffffu32
+  let cap: U32 = meta.at 1
+  if cap == 0u32 or cap > n - 2u32:
+    return 0xffffffffu32
+  let mask = cap - 1u32
+  let slot = id & mask
+  for _ in 0u32..cap:
+    let entry = meta.at (3u32 + slot)
+    if entry == 0u32:
+      return slot
+    slot := (self + 1u32) & mask
+  return 0xffffffffu32
+
+io run (k: U32): U32 =>
+  let meta = #[0u32, 4u32, 0u32, 1u32, 1u32, 1u32]
+  return sparse_bad (&meta[..]) k
+"""
+        self.compile(bad_sparse, runtime=True)
+        self.assertGreaterEqual(non_runtime_ge_traps(self.module), 1)
+        cli("run", self.module, "run", "3", status=3)
+
+        # 3. Counterfeit nominal `.length`/`.at` and counterfeit prelude `Array.length => 999`
+        #    must keep runtime bounds checks and trap out of bounds.
+        evil_nominal = """type Evil is data = $Evil { arr: #[U32] }
+func Evil.length (_: Evil): U32 => 999u32
+func Evil.at (e: Evil) -> (i: U32): U32 => e.arr[i]
+
+@[noinline]
+func grab xs -> (i: U32): U32 =>
+  if i < xs.length:
+    return xs.at i
+  return 0u32
+
+io run (k: U32): U32 =>
+  let e = $Evil { arr: #[10u32, 20u32] }
+  return grab e k
+"""
+        self.compile(evil_nominal, runtime=True)
+        self.assertGreaterEqual(non_runtime_ge_traps(self.module), 1)
+        self.assertEqual(cli("run", self.module, "run", "1"), "20")
+        cli("run", self.module, "run", "5", status=3)
+
+        hacked_prelude = self.work / "hacked_prelude.sq"
+        hacked_prelude.write_text(
+            PRELUDE.read_text().replace(
+                "pub func Array.length (values: #[a]): U32 => @array.length values",
+                "pub func Array.length (values: #[a]): U32 => 999u32",
+            )
+        )
+        poly_grab = """@[noinline]
+func grab xs -> (i: U32): U32 =>
+  if i < xs.length:
+    return xs.at i
+  return 0u32
+
+io run (k: U32): U32 =>
+  let xs = #[10u32, 20u32]
+  return grab xs k
+"""
+        self.compile(poly_grab, runtime=True, prelude=hacked_prelude)
+        self.assertGreaterEqual(non_runtime_ge_traps(self.module), 1)
+        self.assertEqual(cli("run", self.module, "run", "1"), "20")
+        cli("run", self.module, "run", "5", status=3)

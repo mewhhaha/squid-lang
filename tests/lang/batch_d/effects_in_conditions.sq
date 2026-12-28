@@ -1,0 +1,183 @@
+import * as test from "std/test"
+
+type Store is effect = { has: (U32, U32) -> Bool, find: U32 -> Maybe U32, name: U32 -> String }
+
+// Counts the calls, so that the tests see which ones ran.
+func storing (body: Unit -> a ! { Store | e }): (a, U32) ! { | e } =>
+  let one: Store = handler run:
+    let calls = 0u32
+    func has (value, flag) =>
+      calls := self + 1
+      return (value & flag) != 0
+    func find key =>
+      calls := self + 1
+      return if key < 5 then $Just (key * 10) else $Nothing
+    func name key =>
+      calls := self + 1
+      return if key == 1 then "item-one" else "other"
+    try:
+      use value <- run ()
+      return (value, calls)
+  return use @handle one body
+
+func choose (n: U32): U32 ! { Store } =>
+  if use Store.has (n, 1): return 1
+  else if use Store.has (n, 2): return 2
+  else if n == 4 and is_four n:
+    return 4
+  else if use n > 100 or Store.has (n, 8) and not Store.has (n, 16):
+    return 8
+  return 0
+
+func is_four (n: U32): Bool => n == 4
+
+func count (start: U32): U32 ! { Store } =>
+  let n = start
+  let rounds = 0u32
+  while use n < 40 and Store.has (n, 0xffff):
+    n := self * 2
+    rounds := self + 1
+    if use Store.has (n, 32): break
+  return rounds * 100 + n
+
+func matched (n: U32): U32 ! { Store } =>
+  if let $Just x = use Store.find n:
+    return x
+  else if let $Just x = use Store.find (n - 5):
+    return x + 1
+  else:
+    let $Just x = use Store.find (n - 10) else: return 7
+    return x + 2
+
+func pulled (start: U32): U32 ! { Store } =>
+  let key = start
+  let sum = 0u32
+  while let $Just x = use Store.find key:
+    sum := self + x
+    key := self + 1
+  return sum
+
+func cased (n: U32): U32 ! { Store } =>
+  let kind = 0u32
+  case use Store.find n of
+    $Just 0 => kind := 1
+    $Just x => kind := x
+    $Nothing => kind := 9
+  return case use Store.find (n + 1), use Store.has (n, 1) of
+    $Just _, true => kind + 100
+    $Just _, false => kind + 200
+    $Nothing, _ => kind + 300
+
+func tail (n: U32): U32 ! { Store } =>
+  case use Store.has (n, 1) of
+    true => 1
+    false => 2
+
+func named (n: U32): U32 ! { Store } =>
+  let $"item-{rest}" = use Store.name n else: return 0
+  if let $"o{_}" = use Store.name n: return 1
+  return rest.length
+
+type State a is effect = { get: Unit -> a, set: a -> Unit }
+
+// A provider header is no adapter, and a block has conditions of its own.
+func provided (n: U32): U32 ! { Store } =>
+  let local = @effect.state (State.get U32) (State.set U32) n
+  use (last, _) <- do local:
+    while use State.get U32 () < 20:
+      use now <- State.get U32 ()
+      use State.set U32 (now * 2)
+    if use Store.has (n, 1) and State.get U32 () > 20: return 1
+    return 2
+  return last
+
+func kept (n: U32) -> (check: U32 -> Bool ! { | e }): U32 ! { | e } =>
+  if use check n: return 1
+  return 0
+
+@[test.suite]
+test "conditions run up to the first that holds":
+  use test.eq "first" (1u32, 1u32) (storing (func () => return use choose 1))
+  use test.eq "second" (2u32, 2u32) (storing (func () => return use choose 2))
+  use test.eq "pure" (4u32, 2u32) (storing (func () => return use choose 4))
+  use test.eq "stops at or" (8u32, 2u32) (storing (func () => return use choose 128))
+  use test.eq "both" (8u32, 4u32) (storing (func () => return use choose 8))
+  use test.eq "neither" (0u32, 4u32) (storing (func () => return use choose 24))
+
+@[test.suite]
+test "a loop asks again on each round":
+  // 3, 6, 12, 24, 48: the fourth round breaks.
+  use test.eq "breaks" (448u32, 8u32) (storing (func () => return use count 3))
+  // 5, 10, 20, 40 breaks too, for 40 has the bit.
+  use test.eq "one round" (100u32 + 64, 2u32) (storing (func () => return use count 32))
+  use test.eq "no round" (0u32, 1u32) (storing (func () => return use count 0))
+  use test.eq "matches" (90u32, 4u32) (storing (func () => return use pulled 2))
+
+@[test.suite]
+test "patterns":
+  use test.eq "if let" (30u32, 1u32) (storing (func () => return use matched 3))
+  use test.eq "else if let" (21u32, 2u32) (storing (func () => return use matched 7))
+  use test.eq "let else" (12u32, 3u32) (storing (func () => return use matched 11))
+  use test.eq "neither" (7u32, 3u32) (storing (func () => return use matched 20))
+  use test.eq "text" (3u32, 2u32) (storing (func () => return use named 1))
+  use test.eq "other text" (0u32, 1u32) (storing (func () => return use named 2))
+
+@[test.suite]
+test "cases":
+  use test.eq "zero" (201u32, 3u32) (storing (func () => return use cased 0))
+  use test.eq "one" (110u32, 3u32) (storing (func () => return use cased 1))
+  use test.eq "last" (340u32, 3u32) (storing (func () => return use cased 4))
+  use test.eq "none" (309u32, 3u32) (storing (func () => return use cased 9))
+  use test.eq "tail" (1u32, 1u32) (storing (func () => return use tail 3))
+
+@[test.suite]
+test "providers and callbacks":
+  use test.eq "provided" (24u32, 1u32) (storing (func () => return use provided 3))
+  use test.eq "callback" (
+    1u32,
+    1u32
+  ) (storing (func () => return use kept 1 (func n => return use Store.has (n, 1))))
+  use test.eq "pure callback" 0u32 (kept 1 (func n => n == 2))
+
+type Rows is effect = { row: U32 -> #[U32], check: U32 -> Bool }
+
+func rows (body: Unit -> a ! { Rows }): Result [a, U32] =>
+  let one: Rows = handler run:
+    func row n => return #[i * n | i <- 0u32..n]
+    func check n =>
+      if n > 50: abort n
+      return n % 2 == 0
+    try:
+      use value <- run ()
+      return $Ok value
+    catch error:
+      return $Err error
+  return use @handle one body
+
+func grown (n: U32): U32 ! { Rows } =>
+  let out = #[0u32]
+  let i = 0u32
+  let xs = #[3u32, 8, 5, 6]
+  while use i < xs.length and (Rows.check xs[i] or (Rows.row n).length > 2):
+    if let [_, second, ...rest] = use Rows.row xs[i]:
+      out := self.push (second + rest.length)
+    case use Rows.row (n + i) of
+      [_] => out := self.push 100
+      rest => out := self.push rest.length
+    i := self + 1
+  let sum = 0u32
+  for x in out:
+    sum := self + x
+  return sum
+
+func aborted (n: U32): U32 ! { Rows } =>
+  let kept = #[n, 2]
+  if use Rows.check n and Rows.check (n + 60): return kept[0]
+  return kept.length
+
+@[test.suite]
+test "arrays and aborts":
+  // Rows of 3, 4, 5 and 6 values, and 4, 14, 8 and 10 from the patterns.
+  use test.eq "arrays" ($Ok 54u32) (rows (func () => return use grown 3))
+  use test.eq "stops at the first" ($Ok 2u32) (rows (func () => return use aborted 1))
+  use test.eq "aborts" ($Err 62u32) (rows (func () => return use aborted 2))

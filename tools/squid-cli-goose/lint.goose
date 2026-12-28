@@ -159,6 +159,8 @@ fn append_argument(out: u8[>..]&, s: Text, w: const Word[:]) {
 }
 
 fn maybe_helper(s: Text, arms: const Word[:], base: i64, subject: const Word[:], replacement: u8[>..]&) -> Text,i64 {
+    // A marked subject cannot become an argument like (use read n).
+    if at(subject,0) == "use" { return "",0; }
     if arms.len == 0 || arms[0].indent <= base { return "",0; }
     let second = row_end(arms,0);
     if second == arms.len || arms[second].indent != arms[0].indent { return "",0; }
@@ -229,7 +231,7 @@ fn use_pattern(row: const Word[:]) -> const Word[:] {
 }
 
 fn nested_if(w: const Word[:], indent: i64) -> bool {
-    if at(w,0) != "if" || at(w,1) == "let" || w[0].indent <= indent { return false; }
+    if at(w,0) != "if" || one_of(at(w,1),"let use") || w[0].indent <= indent { return false; }
     var i = row_end(w,0);
     if at(w,i-1) != ":" || i >= w.len || w[i].indent <= w[0].indent { return false; }
     while i < w.len && w[i].indent > w[0].indent { i = row_end(w,i); }
@@ -294,7 +296,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
         }
         if first.indent < wildcard { wildcard = -1; }
         if first.text == "_" && at(row,1) == "=>" { wildcard = first.indent; }
-        if first.text == "if" && at(row,1) != "let" && row[row.len-1].text == ":" && nested_if(w[end..],first.indent) {
+        if first.text == "if" && !one_of(at(row,1),"let use") && row[row.len-1].text == ":" && nested_if(w[end..],first.indent) {
             let inner = w[end..row_end(w,end)];
             if row.len >= 3 && inner.len >= 3 {
                 let outer_test = s[row[1].start..row[row.len-2].end];

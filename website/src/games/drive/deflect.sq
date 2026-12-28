@@ -27,8 +27,9 @@ func append (faces: own #[Face]) -> (mesh: shape.Shape) -> (start: U32) -> (end:
     let c = vertex mesh (i+2)
     let n = (b-a).cross (c-a)
     if n.dot n < 0.0000000000000001: continue
-    // The first quad of body.windows is the laminated front pane.
-    let material = if i < 6 and kind == shape.glass then screen else kind
+    // Both formed sheets feed water. Their normal selects the side
+    // of the cabin. The door panes stay out of these two films.
+    let material = if kind == shape.glass and trait >> 24 != 0 then screen else kind
     faces := self.push ($Face { a, b, c, material })
   return faces
 

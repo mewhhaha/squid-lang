@@ -47,6 +47,7 @@ root struct Checker {
     opens: bool[>..<] = [],
     rt_release: u32 = no_local,
     check: u32 = no_local,
+    par_enter: u32 = no_local,
     ends: i64[>..<] = [],
     locals: u32[>..<] = [],
     log: Write[>..<] = [],
@@ -584,6 +585,7 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
             (i >= imports && module.functions[i - imports].traces));
         c.invalidates_all.push(is_rel || is_free_p || (i < imports && !isSafeImport(module, i)));
         c.opens.push(isNamed(module, i, "runtime.open") || isNamed(module, i, "runtime.open_heap") || isNamed(module, i, "runtime.open_array") || isNamed(module, i, "runtime.create_empty"));
+        if isNamed(module, i, "runtime.par_enter") { c.par_enter = i as! u32; }
         if is_rel { c.rt_release = i as! u32; }
         if isNamed(module, i, "runtime.check") { c.check = i as! u32; }
     }
@@ -623,6 +625,8 @@ fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> b
         for function, index in module.functions {
             let fn_id = imports + index;
             if function.body.len == 0 || c.invalidates_all[fn_id] || c.opens[fn_id] { continue; }
+            // A worker that starts moves on to slots which hold nothing.
+            if fn_id == c.par_enter { continue; }
             if readable[index] {
                 if unused::read(module, p, index) && bodyInvalidatesAll(module, p, c) {
                     c.invalidates_all[fn_id] = true;

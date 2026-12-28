@@ -308,7 +308,7 @@ recursive fn cursorStep(units: const Module[:], m: const Module&, definitions: c
 fn boundedCursorCarry(units: const Module[:], m: const Module&, definitions: const u32[:],
     id: u32, carry: core::LoopCarry, ordinal: i64, outgoing: bool) -> u32 {
     let zero, known = sameConstU32(m, definitions, directDefinition(m, definitions, carry.incoming));
-    if !known || zero != 0 { return 0; }
+    let is_zero = known && zero == 0;
     var stride: u32 = 0;
     var budget: i64 = 32;
     if !cursorStep(units, m, definitions, carry.backedge, carry.iteration, stride, budget) { return 0; }
@@ -317,8 +317,71 @@ fn boundedCursorCarry(units: const Module[:], m: const Module&, definitions: con
         let args = m.breakValues(idx as u32);
         if ordinal >= args.len || !cursorStep(units, m, definitions, local(m, args[ordinal]), carry.iteration, stride, budget) { return 0; }
     }
-    if stride == 0 { return 1; }
+    if stride == 0 { return if is_zero { 1 } else { 0 }; }
     return stride;
+}
+
+// On each iteration a positive carried integer either stays unchanged or
+// multiplies by a constant factor >= 1 (including constant left shifts).
+recursive fn boundedScaleStep(units: const Module[:], m: const Module&, definitions: const u32[:],
+    binding: u32, cursor: u32, factor: u32&, budget: i64&) -> bool {
+    if binding == 0 || budget <= 0 { return false; }
+    budget--;
+    if binding == cursor { return true; }
+    let value = directDefinition(m, definitions, binding);
+    if value == 0 {
+        if definitions.len != tables * m.bindings.len { return false; }
+        let slot = definitions[m.bindings.len + binding];
+        if slot == 0 { return false; }
+        let merge = m.merges[slot - 1];
+        return boundedScaleStep(units, m, definitions, merge.then_binding, cursor, factor, budget) &&
+            boundedScaleStep(units, m, definitions, merge.else_binding, cursor, factor, budget);
+    }
+    if local(m, value) == cursor { return true; }
+    var expr_id = value;
+    var self_b: u32 = 0;
+    if m.node(value).tag == core::Tag.update && m.updateSelectors(value).len == 0 && m.updatePath(value).len == 0 {
+        let info = m.updateInfo(value);
+        if info.value == 0 || local(m, info.root) != cursor { return false; }
+        expr_id = info.value;
+        self_b = info.self_binding;
+    }
+    if local(m, expr_id) == cursor || (self_b != 0 && local(m, expr_id) == self_b) { return true; }
+    let n = m.node(expr_id);
+    if n.ty != types::u32_type || (n.tag != core::Tag.scalar && n.tag != core::Tag.associated) { return false; }
+    let op = scalarOperator(units, m, n);
+    var k: u32 = 0;
+    if op == core::Op.mul {
+        let cb, kb = sameConstU32(m, definitions, n.b);
+        let la = local(m, n.a);
+        if kb && cb >= 1 && (la == cursor || (self_b != 0 && la == self_b)) {
+            k = cb;
+        } else {
+            let ca, ka = sameConstU32(m, definitions, n.a);
+            let lb = local(m, n.b);
+            if ka && ca >= 1 && (lb == cursor || (self_b != 0 && lb == self_b)) { k = ca; }
+        }
+    } else if op == core::Op.shift_left {
+        let sh, ksh = sameConstU32(m, definitions, n.b);
+        let la = local(m, n.a);
+        if ksh && sh <= 30 && (la == cursor || (self_b != 0 && la == self_b)) { k = (1 as u32) << sh; }
+    }
+    if k == 0 { return false; }
+    if k > factor { factor = k; }
+    return true;
+}
+
+fn boundedScaleCarry(units: const Module[:], m: const Module&, definitions: const u32[:],
+    id: u32, carry: core::LoopCarry, ordinal: i64, outgoing: bool) -> u32 {
+    var factor: u32 = 1;
+    var budget: i64 = 32;
+    if !boundedScaleStep(units, m, definitions, carry.backedge, carry.iteration, factor, budget) { return 0; }
+    for node, idx in m.nodes {
+        if node.tag != core::Tag.break_ || node.a != id || (!outgoing && node.op != core::Op.continue_) { continue; }
+        let args = m.breakValues(idx as u32);
+        if ordinal >= args.len || !boundedScaleStep(units, m, definitions, local(m, args[ordinal]), carry.iteration, factor, budget) { return 0; }
+    }
+    return factor;
 }
 
 // Check the endpoints together. Independently accepting both updates

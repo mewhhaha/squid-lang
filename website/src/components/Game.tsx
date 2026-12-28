@@ -263,21 +263,25 @@ export function Game({ game }: { game: GameInfo }) {
             <>
               {" "}
               Drift School, {lessons[practice.lesson - 1]}.
-              {practice.entry === "tandem"
-                ? " Tandem. Follow the lead car without contact. Match the slide angle and line for at least three metres per bend, catch each slide and finish within fourteen metres."
-                : practice.entry === "open"
-                  ? " Open entry."
-                  : practice.entry === "kick"
-                    ? " Footwork. Hold the gas and dip the clutch with Shift, then release it. Leave the handbrake alone."
-                    : " Footwork. Steer left, turn right and lift off the gas. Leave the handbrake alone."}
+              {practice.entry === "clipping"
+                ? " Clipping. Slide past each amber post with the nose and each blue post with the tail. Stay within 1.2 metres without touching. Catch each slide to bank points."
+                : practice.entry === "tandem"
+                  ? " Tandem. Follow the lead car without contact. Match the slide angle and line for at least three metres per bend, catch each slide and finish within fourteen metres."
+                  : practice.entry === "open"
+                    ? " Open entry."
+                    : practice.entry === "kick"
+                      ? " Footwork. Hold the gas and dip the clutch with Shift, then release it. Leave the handbrake alone."
+                      : " Footwork. Steer left, turn right and lift off the gas. Leave the handbrake alone."}
               {panel === "school" &&
-                " Choose an exercise with left and right. B cycles through Open, Footwork and Tandem. V shows a gold run. Enter starts a rolling run."}
+                " Choose an exercise with left and right. B cycles through Open, Footwork, Tandem and Clipping. V shows a gold run. Enter starts a rolling run."}
               {(panel === "example" || panel === "slow") &&
                 ` Watching a gold run at ${panel === "slow" ? "half" : "full"} speed. Space changes speed. Enter starts your attempt. V returns to the lessons.`}
               {review &&
-                (practice.entry === "tandem"
-                  ? ` ${medals[practice.grade]}. ${practice.credit.toFixed(1)} matched metres.`
-                  : ` ${medals[practice.grade]}. ${practice.credit.toFixed(2)} seconds of drift credit.`)}
+                (practice.entry === "clipping"
+                  ? ` ${medals[practice.grade]}. ${practice.credit.toFixed(0)} points.`
+                  : practice.entry === "tandem"
+                    ? ` ${medals[practice.grade]}. ${practice.credit.toFixed(1)} matched metres.`
+                    : ` ${medals[practice.grade]}. ${practice.credit.toFixed(2)} seconds of drift credit.`)}
               {practice.best > 0 && ` Best medal in this car is ${medals[practice.best]}.`}
             </>
           )}
@@ -598,10 +602,12 @@ function Pad({ canvas, move, act, panel, manual, times, entry, event: course }: 
                     label: "Entry",
                     name:
                       entry === "tandem"
-                        ? "Switch to Open entry"
-                        : entry === "open"
-                          ? "Switch to Footwork"
-                          : "Switch to Tandem",
+                        ? "Switch to Clipping"
+                        : entry === "clipping"
+                          ? "Switch to Open entry"
+                          : entry === "open"
+                            ? "Switch to Footwork"
+                            : "Switch to Tandem",
                     button: 4194304,
                   },
                 ]

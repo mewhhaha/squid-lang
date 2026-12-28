@@ -15,6 +15,7 @@ import * as motion from "./motion"
 import * as imprint from "./imprint"
 import * as dents from "./dents"
 import * as drift from "./drift"
+import * as clipping from "./clipping"
 import * as tandem from "./tandem"
 import * as school from "./school"
 import * as rack from "./rack"
@@ -461,7 +462,7 @@ func parked (road: circuit.Circuit) -> (id: U32) -> (x: F32) -> (z: F32): motion
   let c = fleet.spec id
   let car = motion.put road 0.0 0.0 1.0 c
   car.x := x
-  car.z := z + (c.front - 0.5) * c.wheelbase
+  car.z := z - fleet.centre c
   car.yaw := 0.0
   return car
 
@@ -553,6 +554,7 @@ func check_dents (): Unit ! { test.Test } =>
       use test.eq "turn shader off" 0.0 fresh[0]
       use test.eq "wheel opening" car.radius shape[3]
       use test.eq "near mount" bent.nose.left shape[4]
+      use test.eq "wheel opening offset" (fleet.axle_mid car) shape[10]
       use test.eq "door depth" bent.left.door.depth shape[11]
       use test.eq "wing depth" bent.left.front.depth shape[15]
       use test.eq "opposite wing depth" 0.0 shape[27]
@@ -1280,7 +1282,7 @@ func check_edge (): Unit ! { test.Test } =>
       for heading in #[0.0,0.24,0.69,1.08,1.5707963,2.4,-0.54,-1.5707963,-2.61,3.1415926]:
         let (s,c) = sin_cos heading
         let span = 0.5 * (abs c * spec.width + abs s * spec.length) - 0.14 * min (abs s) (abs c)
-        let shift = (0.5 - spec.front) * spec.wheelbase * s
+        let shift = fleet.centre spec * s
         let room = wall - span - side * shift
         let incoming = motion.put road 32.0 (side * (room + 0.06)) 1.0 spec
         incoming.yaw := heading
@@ -1955,7 +1957,7 @@ func check_seek (): Unit ! { test.Test } =>
     watch.running := F32.to_f64 (2.0 * U32.to_f32 i)
     tape := replay.save self ($replay.Point {
       next: i * 120, frame: i * 120 + 1, time: 4.2 + watch.running, since: F64.to_f32 watch.running,
-      watch, splits: timing.clear (), meters: gauges.ready, cars: #[], leader: school.idle, trail: #[], trial: school.off, turn: 0.0, manual: false, assisted: true, best: 0.0, spoken: -50.0, quiet: 0.0,
+      watch, splits: timing.clear (), meters: gauges.ready, cars: #[], leader: school.idle, trail: #[], trial: @copy school.off, turn: 0.0, manual: false, assisted: true, best: 0.0, spoken: -50.0, quiet: 0.0,
     })
   use test.eq "first lead-in" 2u32 (replay.jump tape (-1.0) true)
   use test.eq "next lead-in" 5u32 (replay.jump tape 4.2 true)
@@ -2377,7 +2379,13 @@ io test_grips (): test.Report => test.run check_grips
 func check_impacts (): Unit ! { test.Test } =>
   let (a,b) = body.front_glass (fleet.spec fleet.trueno)
   let sheet = rain.dimensions a b
-  let d = bead 3.8
+  // A large splash already reaches the breakup limit on the raked
+  // liftback windscreen at rest. Test speed dependence below that
+  // limit, and the maximum spread separately with the larger drop.
+  let large = rain.strike (bead 3.8) 24.0 sheet 0.0
+  use test.near "breakup limits the rim" 0.001 19.526 large.radius
+  use test.near "saturated spread stays bounded" 0.001 large.radius (rain.strike (bead 3.8) 32.0 sheet 0.0).radius
+  let d = bead 2.4
   let slow = rain.strike d 0.0 sheet 0.0
   let hit = rain.strike d 24.0 sheet 0.0
   let slide = rain.strike d 24.0 sheet (-5.0)
@@ -2539,14 +2547,16 @@ func check_school (): Unit ! { test.Test } =>
       // Route the stick through the same limits and aids as a human.
       use test.holds "separate medal tables" (school.index id i $school.Footwork == school.index id i $school.Open + school.count * fleet.count)
       use test.holds "tandem has its own medals" (school.index id i $school.Tandem == school.index id i $school.Footwork + school.count * fleet.count)
-      for mode in 0u32..3u32:
+      use test.holds "clipping has its own medals" (school.index id i $school.Clipping == school.index id i $school.Tandem + school.count * fleet.count)
+      for mode in 0u32..school.formats:
+        let precision = mode == 3
         let footwork = mode == 1
         let paired = mode == 2
         car := school.rolling road course setup
         let driver = school.idle
         driver.active := true
         car.nerve := school.pace i id
-        let kind = if paired then $school.Tandem else if footwork then $school.Footwork else $school.Open
+        let kind = if precision then $school.Clipping else if paired then $school.Tandem else if footwork then $school.Footwork else $school.Open
         let watch = school.ready id kind
         let line = tandem.trail ()
         let leader = school.idle
@@ -2576,6 +2586,8 @@ func check_school (): Unit ! { test.Test } =>
             line := tandem.trace self lead after[1]
             watch := school.paired self car after[0] after[1] line
             lead := @copy after[1]
+          else if precision:
+            watch := school.precise self road car after[0] school.interval
           else:
             watch := school.update self car after[0] axis
           car := @copy after[0]
@@ -2589,14 +2601,20 @@ func check_school (): Unit ! { test.Test } =>
           use test.holds "leader caught every slide" (lead.run.count == id and lead.run.finish > 0.0f64)
           use test.holds "banked matching distance decides the result" (watch.mark.credit == watch.chase.metres and watch.chase.metres >= tandem.gold id)
           use test.holds "cannot coast over the line alone" (watch.chase.gap <= 14.0)
+        else if precision:
+          let tally = 0.0
+          for visit in watch.clips.visits:
+            use test.holds "clear every post by the correct end" (visit.gap > 0.0 and visit.gap <= clipping.reach and visit.fault == $clipping.Clear)
+            tally := self + clipping.score visit.gap
+          use test.holds "bank pairs, never half a turn" (watch.clips.pending == 0.0 and watch.clips.next == id*2 and watch.mark.credit == tally and tally >= clipping.gold id)
         else if footwork:
           use test.holds "complete the requested technique" (watch.entered and watch.locked == 0.0)
           watch.locked := 0.01
-          let pulled = school.finish watch car.run.bank 10.0 school.blank
+          let pulled = school.finish (@copy watch) car.run.bank 10.0 school.blank
           use test.holds "even a tap of the handbrake invalidates Footwork" (pulled.mark.grade == 0 and not pulled.record)
           watch.locked := 0.0
           watch.entered := false
-          let missed = school.finish watch car.run.bank 10.0 school.blank
+          let missed = school.finish (@copy watch) car.run.bank 10.0 school.blank
           use test.holds "catch alone does not count" (missed.mark.grade == 0 and not missed.record)
         else:
           use test.holds "Open instructor demonstrates the handbrake" (watch.locked > 0.0)
@@ -2647,14 +2665,14 @@ func check_school (): Unit ! { test.Test } =>
   run.entry := 3380.0
   run := school.update self a b 0.0
   use test.holds "all three targets" (school.complete run)
-  let silver = school.finish run 0.95 20.0 school.blank
+  let silver = school.finish (@copy run) 0.95 20.0 school.blank
   use test.eq "caught a clean pair" 2u32 silver.mark.grade
-  let gold = school.finish run (school.credit 3) 21.0 silver.mark
+  let gold = school.finish (@copy run) (school.credit 3) 21.0 silver.mark
   use test.holds "more credit beats quicker road time" (gold.record and gold.mark.grade == 3)
   use test.holds "same run cannot beat itself" (not school.better gold.mark gold.mark)
   c.hit := true
   run := school.update self b c 0.0
-  let bronze = school.finish run 1.8 19.0 silver.mark
+  let bronze = school.finish (@copy run) 1.8 19.0 silver.mark
   use test.holds "a hit costs the clean-run medal" (bronze.mark.grade == 1 and not bronze.record)
   return ()
 
@@ -2689,14 +2707,14 @@ func check_tandem (): Unit ! { test.Test } =>
   end.run.count := 1
   let run = school.ready 1 $school.Tandem
   run.chase.pending := 2.99
-  let short = school.paired run car end lead line
+  let short = school.paired (@copy run) car end lead line
   use test.holds "one short catch cannot bank metres" (short.caught == 0 and short.chase.metres == 0.0)
   run.chase.pending := 18.0
-  let gold = school.paired run car end lead line
-  let result = school.finish gold 0.0 6.0 school.blank
+  let gold = school.paired (@copy run) car end lead line
+  let result = school.finish (@copy gold) 0.0 6.0 school.blank
   use test.holds "saved exit banks metres" (result.mark.grade == 3 and result.mark.credit == 18.0)
   gold.chase.gap := 14.01
-  let lost = school.finish gold 3.5 6.0 school.blank
+  let lost = school.finish (@copy gold) 3.5 6.0 school.blank
   use test.holds "finish within range" (lost.mark.grade == 0 and not lost.record)
   // Even an earlier bank and the maximum solo credit cannot clear
   // a fault. A clean frame after the mistake must not reset it.
@@ -2706,7 +2724,7 @@ func check_tandem (): Unit ! { test.Test } =>
     if fault == 1: hit.gone := lead.gone + 0.1
     if fault == 2: hit.spot.left := circuit.half+0.1
     if fault == 3: hit.run.angle := 47.0
-    let bad = school.paired result end hit lead line
+    let bad = school.paired (@copy result) end hit lead line
     bad := school.paired self hit end lead line
     bad := school.finish self 3.5 5.0 school.blank
     use test.holds "fault stays with the attempt" (bad.mark.grade == 0 and not bad.record)
@@ -3393,7 +3411,7 @@ func check_deflection (): Unit ! { test.Test } =>
     let centre = vec 0.0 ((a.y+b.y)*0.5) ((a.z+b.z)*0.5)
     let hit = deflect.trace actual (centre+n*0.35) (centre-n*0.35) 0.014
     use test.eq "front pane" deflect.screen hit.material
-    use test.near "raked glass" 0.00001 1.0 (n.dot hit.normal)
+    use test.near "raked glass" 0.00002 1.0 (n.dot hit.normal)
     use test.near "front surface" 0.00001 0.48 hit.time
     // Now strike obliquely. The water should carry the same slip up
     // both glass axes, including the mirrored driver's seat.
@@ -3419,9 +3437,17 @@ func check_deflection (): Unit ! { test.Test } =>
       let splash = splashes[0]
       let (u,v) = rain.along sheet seat splash.velocity
       use test.near "incident radius in mm" 0.00001 10.0 splash.radius
-      use test.near "toward driver" 0.0001 (0.0-6.0*seat) u
-      use test.near "up the glass" 0.0001 3.0 v
-      use test.near "remaining time" 0.00001 (0.04*0.36/0.70) splash.remaining
+      // Project the known incoming vector into the actual triangle's
+      // tangent plane. A few degrees of wrap change the lateral slip.
+      let incoming = (end-start)*25.0
+      let slide = incoming - wet.normal * (incoming.dot wet.normal)
+      use test.near "toward driver" 0.0001 (0.0-slide.x*seat) u
+      use test.near "up the glass" 0.0001 (slide.dot slope) v
+      use test.near "glass curvature" 0.008 (0.176*wet.point.x) wet.normal.x
+      // Intersect the actual sloping trajectory with the centre-line
+      // tangent minus the parabolic sag at the point of contact.
+      let shift = 0.088 * wet.point.x * wet.point.x
+      use test.near "remaining time" 0.00001 (0.04*(0.36-shift)/0.70) splash.remaining
   return ()
 
 io test_deflection (): test.Report => test.run check_deflection
@@ -3449,7 +3475,7 @@ func check_strikes (): Unit ! { test.Test } =>
     panel, speed: 10.0, energy: 0.4, remaining: 0.01,
     size: 0.012, seed: 0.43, stone: true, dirt: false,
   }
-  let strike = $impacts.Strike { at: 0.08, id: 5, hit: blow }
+  let strike = impacts.chip 0.08 5 blow
   let take = impacts.listen #[strike] 0.09 0.18 (right*10.0) right panel.velocity true
   use test.eq "one sound" 12u32 take.length
   if take.length == 12:
@@ -4239,3 +4265,60 @@ func check_backlight (): Unit ! { test.Test } =>
   return ()
 
 io test_backlight (): test.Report => test.run check_backlight
+
+func check_clipping (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let setup = fleet.cup fleet.trueno
+  let a = school.rolling road (school.course 1) setup
+  let first = clipping.site 1 0
+  let p = circuit.place road first.along first.left
+  let middle = fleet.centre setup
+  let half = setup.width*0.5
+  let long = setup.length*0.5
+  a.yaw := 0.0
+  a.vx := 15.8
+  a.vz := 15.8
+  a.gone := first.along-150.0
+  a.x := p.x - half - 0.40
+  a.z := p.z + long - 0.39 - middle
+  let b = @copy a
+  b.x := a.x + 0.79
+  b.z := a.z + 0.79
+  // Both endpoint tests miss the post. The bevel passes through it
+  // between the two recorded poses, at about 80 km/h.
+  use test.holds "clear before and after" ((clipping.nearest a a p).gap > 0.2 and (clipping.nearest b b p).gap > 0.2)
+  let near = clipping.nearest a b p
+  // The bevel slides parallel to the marker. Every position along
+  // its 14 cm face is equally close.
+  use test.holds "closest along the bevel" (near.time >= 0.411 and near.time <= 0.589)
+  use test.near "chamfer removes a square corner" 0.0001 (0.075 * sqrt 2.0 - clipping.radius) near.gap
+  let (tipped,paid) = clipping.judge (clipping.ready 1) 1 road a b 0.05
+  use test.holds "touched the post between frames" (not paid and tipped.fault == $clipping.Contact and tipped.points == 0.0)
+  use test.holds "first contact precedes closest approach" (near.touch > 0.3 and near.touch < near.time and near.closing > 0.0)
+  use test.holds "the post starts folding mid-frame" (tipped.visits.length > 0 and tipped.visits[0].lean > 0.4 and tipped.visits[0].lean < 1.4)
+  use test.holds "speed is normal to the surface" (tipped.visits.length > 0 and tipped.visits[0].speed > 15.0 and tipped.visits[0].speed < 16.0)
+  b.gone := a.gone+20.0
+  for i in 0u32..20u32:
+    (tipped,_) := clipping.judge self 1 road b b 0.05
+  use test.holds "the rubber recovers but the fault stays" (tipped.fault == $clipping.Contact and tipped.visits.length > 0 and tipped.visits[0].lean == 0.0)
+  use test.holds "the closer line is worth more" (clipping.score 0.12 == 90.0 and clipping.score 0.60 == 50.0 and clipping.score 1.20 == 1.0)
+  // Place the front corner a clean 40 cm away. A straight pass, or
+  // settling between markers, must earn nothing.
+  a.x := p.x + half + 0.55
+  a.z := p.z - long + 0.32 - middle
+  a.gone := first.along-147.0
+  let (straight,_) = clipping.judge (clipping.ready 1) 1 road a a 0.05
+  use test.holds "no points for driving straight" (straight.fault == $clipping.Angle)
+  a.run.pending := 0.10
+  a.run.angle := -20.0
+  a.run.direction := -1.0
+  let (front,_) = clipping.judge (clipping.ready 1) 1 road a a 0.05
+  use test.holds "a nose pass is provisional" (front.next == 1 and front.pending == 67.0 and front.points == 0.0)
+  let exit = @copy a
+  exit.run.pending := 0.0
+  exit.run.count := 1
+  let (split,banked) = clipping.judge front 1 road a exit 0.05
+  use test.holds "settling early splits the pair" (not banked and split.fault == $clipping.Split and split.pending == 0.0)
+  return ()
+
+io test_clipping (): test.Report => test.run check_clipping

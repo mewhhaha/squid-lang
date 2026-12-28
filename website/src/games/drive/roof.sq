@@ -3,6 +3,7 @@
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as coach from "./coach"
+import * as glazing from "./glazing"
 import * as fleet from "./fleet"
 import * as shape from "./shape"
 import { Chassis } from "./fleet"
@@ -10,19 +11,19 @@ import { Shape, corner, stuff, weave } from "./shape"
 
 const enamel = stuff 0xffffff 0.29 0.0 shape.paint 0.0
 // A quarter selects a fixed second colour under the clear coat.
-const ivory = stuff 0xebe6d9 0.30 0.0 shape.paint 0.25
+const ivory = stuff 0xeeede6 0.30 0.0 shape.paint 0.25
 const trim = stuff 0x17181a 0.43 0.0 shape.plain 0.64
 const seal = stuff 0x090a0d 0.71 0.0 shape.plain 0.46
 const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
 const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
 pub func datum (car: Chassis): F32 =>
-  return car.height - (if car.id == fleet.trabant then 0.072 else 0.042)
+  return car.height - (if car.id == fleet.trabant then 0.072 else if car.id == fleet.escort then 0.101 else if car.id == fleet.bmw then 0.066 else if car.id == fleet.golf then 0.058 else 0.042)
 
 // The steel folds over the rubber at each end. The front and rear
 // need different section angles, especially on the three hatchbacks.
 type Crown is data = $Crown {
-  high: F32, waist: F32, centre: F32, span: F32, half: F32, corner: F32,
+  high: F32, brow: F32, waist: F32, centre: F32, span: F32, half: F32, corner: F32,
   front: Vec3, rear: Vec3,
 }
 
@@ -33,7 +34,7 @@ func profile (car: Chassis): Crown =>
   let waist = datum car
   let front = vec 0.0 (p.sill_z - p.screen_z) (waist - p.waist)
   let rear = vec 0.0 (p.roof_z - p.hatch_z) (p.tail - waist)
-  return $Crown { high: car.height, waist, centre: (p.screen_z + p.roof_z) * 0.5,
+  return $Crown { high: car.height, brow: glazing.arch car.id, waist, centre: (p.screen_z + p.roof_z) * 0.5,
     half, span, corner: if car.id == fleet.trabant then 0.055 else 0.042,
     front: front.normalized, rear: rear.normalized }
 
@@ -62,10 +63,11 @@ func cap (p: Crown) -> (t: F32) -> (u: F32): Vec3 =>
   let crown = p.high - fall * (0.52 * v * v + 0.48 * bend * bend * bend)
   let roll = max 0.0 (1.0 - (1.0 - s) * p.half / 0.071)
   let shoulder = roll * roll * roll
-  let curved = 0.45 - 0.38*smoothstep 0.48 1.0 v
+  let curved = if p.brow > 0.0 then 0.76 - 0.69*smoothstep 0.48 1.0 v else 0.45 - 0.38*smoothstep 0.48 1.0 v
   let across_roof = lerp shoulder (s*s) curved
   let y = lerp crown (p.waist + 0.008) across_roof
-  return vec x y (z + p.centre)
+  let lift = glazing.header p.brow x (p.half-0.032) * v*v
+  return vec x (y + abs face.z * lift) (z + p.centre - sign * face.y * lift)
 
 func normal (p: Crown) -> (x: F32) -> (z: F32): Vec3 =>
   let t = clamp (-0.998) 0.998 x
@@ -121,22 +123,28 @@ func headliner (out: own Shape) -> (p: Crown) -> (old: Bool): Shape =>
       out := corner self (lining p t u) (across.cross along) t u made
   return weave out start (steps+1) (steps+1) false
 
-pub func panel (out: own Shape) -> (car: Chassis): Shape =>
+pub func panel (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let p = profile car
   let old = car.id == fleet.trabant
   let finish = if old then ivory else enamel
   let metal = if old or car.id == fleet.escort then steel else trim
   let first = out.count
-  for i in 0..steps + 1:
-    let u = fraction i
-    for j in 0..steps + 1:
-      let t = fraction j
+  // Keep the leading, trailing and side returns at the same sites
+  // on the reflection mesh. Both grids sample the full crown.
+  let stride = if simple then 4u32 else 1u32
+  let size = steps/stride
+  for i in 0..size + 1:
+    let u = fraction (i*stride)
+    for j in 0..size + 1:
+      let t = fraction (j*stride)
       out := corner self (cap p t u) (normal p t u) t u finish
-  out := weave self first (steps + 1) (steps + 1) true
+  out := weave self first (size + 1) (size + 1) true
 
-  out := headliner self p old
+  if not simple:
+    out := headliner self p old
   let start = out.count
-  for i in 0..steps * 4 + 1:
+  for index in 0..size * 4 + 1:
+    let i = index*stride
     let (t,u) = edge i
     let a = cap p t u
     let along = perimeter p (i + 1) - perimeter p (i + steps * 4 - 1)
@@ -151,13 +159,24 @@ pub func panel (out: own Shape) -> (car: Chassis): Shape =>
     let normal_out = (n*slope + up*(face.y*across)).normalized
     let down = n*normal_out.y - up*(normal_out.dot n)
     let depth = lerp (a.y - p.waist + 0.004) 0.0065 across
-    let wide = lerp 0.003 (-0.0005) across
+    // Keep the gutter on the roof rails. The 205 has one black
+    // windscreen seal under a painted upper return.
+    let hem = p.brow > 0.0 or car.id == fleet.peugeot
+    let wide = lerp 0.003 (if hem then -0.0055 else -0.0005) across
     // Hide the end of each metal strip behind the top of the pillar.
     // Recess the underside more deeply than the painted shoulder.
     let cover = if abs u == 1.0 then smoothstep 0.002 0.026 distance * (1.0 - smoothstep 0.070 0.111 distance) else 0.0
     let stop = a + normal_out*(wide - 0.0031 * cover) + down*depth
-    let at = (func (outer: F32) -> (lower: F32): Vec3 => stop + normal_out*(outer - cover * clamp (-0.0015) 0.006 (lower*1.8)) + down*lower)
+    // On the 601 and 205 the channel tapers to a small folded hem
+    // above the screens, tucked behind the pressed steel flange.
+    let at = (func (outer: F32) -> (lower: F32): Vec3 =>
+      let shrink = if hem and lower > 0.0 then 1.0 - 0.86*across else 1.0
+      return stop + (normal_out*(outer - cover * clamp (-0.0015) 0.006 (lower*1.8)) + down*lower)*shrink)
     let aim = (func (lower: F32): Vec3 => normal_out + down*lower)
+    if simple:
+      out := corner self a normal_out k 0.0 finish
+      out := corner self (at 0.0 0.006) normal_out k 1.0 finish
+      continue
     out := corner self a (normal p t u) k 0.0 finish
     out := corner self (a + normal_out*(lerp 0.003 0.0003 across) + down*0.003) (aim (lerp (-0.49) 0.04 across)) k 0.1 finish
     out := corner self (at 0.0007 (-0.0016)) (aim (0.19+0.38*cover)) k 0.2 finish
@@ -171,25 +190,5 @@ pub func panel (out: own Shape) -> (car: Chassis): Shape =>
     out := corner self lip (aim 1.9) k 0.7 seal
     out := corner self (at (-0.006) 0.0094) (normal_out*0.1 + down) k 0.8 seal
     out := corner self (at (-0.013) 0.0050) (down - normal_out*0.65) k 0.9 seal
+  if simple: return weave out start (size*4 + 1) 2 true
   return shape.bands out start (steps * 4 + 1) #[4,5,3] true
-
-// The upper seal sits on the plane of the glass, even on a fastback.
-// A larger bend at each end rounds off the top of the opening.
-pub func gasket (out: own Shape) -> (a: Vec3) -> (b: Vec3) -> (sign: F32): Shape =>
-  let z = vec 0.0 0.0 sign
-  let down = vec 0.0 (a.y - b.y) (a.z - b.z)
-  let slope = down.normalized
-  let n = (z * (0.0 - slope.y) + up * abs slope.z).normalized
-  let first = out.count
-  for i in 0..steps + 1:
-    let t = fraction i
-    let place = vec ((b.x - 0.056) * t) b.y b.z
-    let bend = max 0.0 (1.0 - (b.x - 0.056) * (1.0 - abs t) / 0.052)
-    let curve = bend * bend
-    let low = place + slope * (0.022 + 0.036 * curve)
-    out := corner self (place + n * 0.013 - slope * 0.002) n t 0.0 seal
-    out := corner self (place + n * 0.019 + slope * (0.011 + 0.016 * curve)) n t 0.2 trim
-    out := corner self (low + n * 0.014) (n + slope * 0.27) t 0.5 seal
-    out := corner self (low + n * 0.007 + slope * 0.006) (n + slope * 0.7) t 0.8 seal
-    out := corner self (low - n * 0.009 + slope * 0.010) slope t 1.0 seal
-  return weave out first (steps + 1) 5 (sign < 0.0)

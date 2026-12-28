@@ -1,0 +1,190 @@
+// Formed windscreens and rear windows. The origin is the centre of
+// the sill. The wipers and surface water run on its tangent plane.
+// Positive x is to the right as seen from outside either end.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as fleet from "./fleet"
+import * as shape from "./shape"
+import { Shape, corner, stuff } from "./shape"
+
+const glass = stuff 0x12161a 0.06 0.0 shape.glass 0.0
+// The high byte identifies a sheet even after tessellation. Side
+// glass has zero, hatch glass 128 and laminated front glass 255.
+const front_sheet = stuff 0x12161a 0.06 0.0 shape.glass 1.0
+const rear_sheet = stuff 0x12161a 0.06 0.0 shape.glass 0.5
+const seal = stuff 0x0b0c0e 0.62 0.0 shape.plain 0.46
+const lip = stuff 0x191a1c 0.44 0.0 shape.plain 0.67
+const steel = stuff 0xb5b6b5 0.24 0.87 shape.plain 0.88
+const skin = stuff 0xffffff 0.30 0.0 shape.paint 0.0
+
+type Cut is data = $Cut {
+  radius: F32, border: F32, arch: F32, sink: F32, bead: F32,
+}
+
+func profile (id: U32) -> (front: Bool): Cut => case id of
+  1 => $Cut { radius: 0.051, border: 0.059, arch: 0.023, sink: 0.012, bead: 0.023 }
+  2 => $Cut { radius: 0.053, border: 0.067, arch: 0.022, sink: 0.014, bead: 0.022 }
+  3 => $Cut { radius: if front then 0.074 else 0.095, border: 0.051, arch: 0.033, sink: 0.018, bead: 0.022 }
+  4 => $Cut { radius: 0.052, border: 0.054, arch: 0.023, sink: 0.017, bead: 0.022 }
+  5 => $Cut { radius: if front then 0.077 else 0.085, border: 0.039, arch: if front then 0.032 else 0.058, sink: 0.018, bead: 0.023 }
+  _ => $Cut { radius: if front then 0.052 else 0.041, border: if front then 0.059 else 0.076, arch: 0.019, sink: 0.014, bead: 0.025 }
+
+type Screen is data = $Screen {
+  base: Vec3, across: Vec3, up: Vec3, face: Vec3,
+  lower: F32, upper: F32, length: F32, cut: Cut, brow: F32,
+}
+
+// At the top of the deeply domed 601, the steel flange bows upward
+// within the plane of the screen. The roof follows exactly this arc.
+pub func arch (id: U32): F32 => if id == fleet.trabant then 0.020 else if id == fleet.escort then 0.021 else if id == fleet.bmw then 0.017 else if id == fleet.golf then 0.018 else 0.0
+
+pub func header (brow: F32) -> (x: F32) -> (span: F32): F32 =>
+  let t = x/span
+  return brow * max 0.0 (1.0 - t*t)
+
+func frame (id: U32) -> (a: Vec3) -> (b: Vec3) -> (sign: F32): Screen =>
+  let rise = vec 0.0 (b.y-a.y) (b.z-a.z)
+  let across = vec sign 0.0 0.0
+  let up = rise.normalized
+  return $Screen { base: vec 0.0 a.y a.z, across, up, face: across.cross up,
+    lower: a.x, upper: b.x, length: rise.length, brow: arch id, cut: profile id (sign > 0.0) }
+
+// Four unindexed reference points at the head of the glazing buffer
+// describe both tangent planes to the cabin light and rain passes.
+pub func guide (out: own Shape) -> (edge: Vec3): Shape =>
+  return corner out edge (vec 0.0 1.0 0.0) 0.0 0.0 glass
+
+// Concentrate four intervals at each bend. Map those square patches
+// to quarter discs. The tangent at each end continues into the rail.
+const arc = 4u32
+const cols = 30u32
+const rows = 16u32
+const perimeter = 2 * (cols + rows)
+
+func station (i: U32) -> (n: U32) -> (radius: F32): F32 =>
+  if i < arc: return U32.to_f32 i * radius / arc.to_f32
+  if i > n-arc: return 1.0 - U32.to_f32 (n-i) * radius / arc.to_f32
+  return radius + (1.0-2.0*radius)*U32.to_f32 (i-arc)/U32.to_f32 (n-2*arc)
+
+func bend (i: U32) -> (n: U32): F32 =>
+  return 1.0 - U32.to_f32 (min arc (min i (n-i))) / arc.to_f32
+
+type Sample is data = $Sample { p: Vec3, n: Vec3, u: F32, v: F32 }
+
+// The parabola gives a shallow cylindrical bow across the glass.
+// At 600 mm from centre the sheet wraps 31.7 mm around the cabin.
+// The shader uses the same bend for the blades in both poses.
+const curvature: F32 = 0.088
+
+func point (s: Screen) -> (i: U32) -> (j: U32): Sample =>
+  let r = s.cut.radius
+  let horizontal = r / (s.lower+s.upper-2.0*s.cut.border)
+  let vertical = r / (s.length-0.064)
+  let a = bend i cols
+  let b = bend j rows
+  let u = station i cols horizontal + (if i < arc then 1.0 else -1.0)*horizontal*a*(1.0-sqrt (1.0-0.5*b*b))
+  let v = station j rows vertical + (if j < arc then 1.0 else -1.0)*vertical*b*(1.0-sqrt (1.0-0.5*a*a))
+  let t = 2.0*u - 1.0
+  let x = t * (lerp s.lower s.upper v - s.cut.border)
+  let low = 0.024 + s.cut.sink*(1.0-t*t)
+  let top = s.length - 0.023 - s.cut.arch*t*t + 0.60*header s.brow t 1.0
+  let height = lerp low top v
+  let p = s.base + s.across*x + s.up*height - s.face*(curvature*x*x)
+  let n = (s.face + s.across*(2.0*curvature*x)).normalized
+  return $Sample { p, n, u, v }
+
+func rim (index: U32): (U32,U32) =>
+  let i = index % perimeter
+  if i < cols: return (i,0)
+  if i < cols+rows: return (cols,i-cols)
+  if i < cols*2+rows: return (cols*2+rows-i,rows)
+  return (0,perimeter-i)
+
+func edge (s: Screen) -> (index: U32): Sample =>
+  let (i,j) = rim index
+  return point s i j
+
+// The mirror and distant meshes still meet the same curved rubber
+// seal. Retain the vertices at the ends of the corner tangents.
+func column (i: U32): Bool =>
+  let k = min i (cols-i)
+  return k == 0 or k == 2 or k == 4 or k == 8 or k == 11 or k == 15
+
+func line (j: U32): Bool =>
+  return j%4 == 0 or j == 2 or j == rows-2
+
+func light (out: own Shape) -> (s: Screen) -> (simple: Bool): Shape =>
+  let first = out.count
+  let pane = if s.face.z > 0.0 then front_sheet else rear_sheet
+  for j in 0..rows+1:
+    if simple and not (line j): continue
+    for i in 0..cols+1:
+      if simple and not (column i): continue
+      let q = point s i j
+      out := corner self q.p q.n q.u q.v pane
+  if simple: return shape.weave out first 7 11 false
+  return shape.weave out first (rows+1) (cols+1) false
+
+// From glass to the metal flange. The rounded inboard lip terminates
+// on the identical knot used by light(). The opposite edge tucks under
+// the gutter and into both pillars, then rolls down into the scuttle.
+func surround (out: own Shape) -> (s: Screen) -> (bright: Bool) -> (simple: Bool): Shape =>
+  let first = out.count
+  let trim = if bright then steel else lip
+  let bead = s.cut.bead
+  for k in 0..perimeter+1:
+    let (i,j) = rim k
+    if simple and not (column i and line j): continue
+    let knot = point s i j
+    let next = edge s (k+1)
+    let before = edge s (k+perimeter-1)
+    let n = knot.n
+    let along = (next.p - before.p).normalized
+    let away = (along.cross n).normalized
+    let spot = (func (a: F32) -> (b: F32): Vec3 => knot.p + away*(a*bead) + n*b)
+    let u = 2.0*station i cols (s.cut.radius / (s.lower+s.upper-2.0*s.cut.border)) - 1.0
+    let v = station j rows (s.cut.radius / (s.length-0.064))
+    let x = u * lerp s.lower s.upper v
+    let top = smoothstep 0.815 1.0 v
+    let base = 1.0 - smoothstep 0.0 0.13 v
+    let side = smoothstep 0.77 1.0 (abs u)
+    let h = s.length*v + (0.006 - 0.10*s.brow + header s.brow x s.upper)*top - 0.019*base
+    let depth = 0.017 - top*s.brow*0.050 + side*0.004 - base*0.028
+    let end = s.base + s.across*x + s.up*h + s.face*depth
+    let toe = spot 1.0 0.0105
+    let turn = toe*0.42 + end*0.58 + n*0.004
+    let flat = ((turn-toe).cross along).normalized
+    let roll = ((end-turn).cross along).normalized
+    let row = k.to_f32
+    if simple:
+      out := corner self knot.p (n-away) row 0.0 seal
+      out := corner self toe n row 1.0 seal
+      out := corner self toe flat row 1.0 skin
+      out := corner self end roll row 2.0 skin
+      continue
+    out := corner self knot.p (n*0.16 - away) row 0.00 seal
+    out := corner self (spot 0.096 0.006) (n*0.49 - away) row 0.10 seal
+    out := corner self (spot 0.273 0.010) (n - away*0.39) row 0.27 seal
+    out := corner self (spot 0.446 0.011) n row 0.44 seal
+    out := corner self (spot 0.446 0.011) (n - away*0.52) row 0.44 trim
+    out := corner self (spot 0.541 0.012) n row 0.54 trim
+    out := corner self (spot 0.652 0.011) (n + away*0.54) row 0.65 trim
+    out := corner self (spot 0.652 0.011) n row 0.65 seal
+    out := corner self (spot 0.822 0.012) (n-away*0.14) row 0.82 seal
+    out := corner self (spot 0.971 0.012) (n+away*0.24) row 0.97 seal
+    out := corner self toe (n*0.15+away) row 1.0 seal
+    out := corner self toe flat row 1.0 skin
+    out := corner self turn (flat+roll) row 1.5 skin
+    out := corner self end roll row 2.0 skin
+  if simple: return shape.bands out first 33 #[2,2] false
+  return shape.bands out first (perimeter+1) #[4,3,4,3] false
+
+pub func build (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (sign: F32) -> (pane: Bool): Shape =>
+  let s = frame id low high sign
+  if pane: return light out s false
+  return surround out s (id == fleet.escort or id == fleet.bmw) false
+
+pub func outline (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (sign: F32): Shape =>
+  let s = frame id low high sign
+  out := light self s true
+  return surround out s false true

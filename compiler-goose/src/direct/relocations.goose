@@ -3,7 +3,9 @@
 // so no borrow of a generator, Core module or scratch buffer can escape.
 namespace squid_direct_relocations;
 struct Site { unit:u32, node:u32, offset:i64 }
-struct BodySite { site:Site, function:u32, generation:i64 }
+// `copy` marks an operand of a function that was put into another one. A replay
+// makes the copies again.
+struct BodySite { site:Site, function:u32, generation:i64, copy:bool=false }
 // `moves` is where the changes of this body begin.
 struct BodyStart { generation:i64, position:i64, moves:i64 }
 // Operands from `from` on are `shift` further on than they were.
@@ -78,7 +80,7 @@ fn hasStagedFlag()->bool { return staged_flag; }
 fn bodyCount()->i64 { return bodies.len; }
 fn bodyAt(index:i64)->BodySite { return bodies[index]; }
 fn rewindBodies(count:i64) { if recording { bodies.resize(count); } }
-fn pushBodySite(site:Site,function:u32,generation:i64) { if recording { bodies.push(BodySite{site,function,generation}); } }
+fn pushBodySite(site:Site,function:u32,generation:i64) { if recording { bodies.push(BodySite{site,function,generation, ..}); } }
 fn begin() { assert(!recording); recording=true; staged_flag=false; suppressed_unit=0; clearStagedSeen(); }
 fn beginReplay(previous:const BodySite[:],skip_fn:const u8[:],drop_unit:u32) {
     assert(!recording);
@@ -87,6 +89,7 @@ fn beginReplay(previous:const BodySite[:],skip_fn:const u8[:],drop_unit:u32) {
     suppressed_unit=drop_unit;
     used=0; pending=[]; bodies=[]; starts=[]; moves=[]; moves_done=0; copies=[]; body_first=[]; body_next=[]; sites=[]; committed_bodies=[]; clearStagedSeen();
     for record in previous {
+        if record.copy { continue; }
         if record.site.offset==-1 {
             if drop_unit!=0 && record.site.unit==drop_unit { continue; }
             staged_flag=true;
@@ -131,7 +134,7 @@ fn stagedRead(unit:u32,node:u32) {
         let key=((unit as u64)<<32)|node;
         if !markStagedSeen(key) { return; }
         sites.push(Site{unit,node,-1});
-        committed_bodies.push(BodySite{Site{unit,node,-1},0,0});
+        committed_bodies.push(BodySite{Site{unit,node,-1},0,0, ..});
     }
 }
 fn insert(first:i64,at:i64,length:i64) {
@@ -162,7 +165,7 @@ fn finishBody(first:i64,adjust:i64,index:u32,generation:i64) {
     for site in pending[first..used] {
         var off=site.offset;
         if off>=0 { off+=adjust; }
-        bodies.push(BodySite{Site{site.unit,site.node,off},index,generation});
+        bodies.push(BodySite{Site{site.unit,site.node,off},index,generation, ..});
     }
     rewind(first);
 }
@@ -226,7 +229,7 @@ fn finishCode(base:i64) {
             at=body_next[at-1];
             if record.site.offset!=copy.offset || starts[copy.function].generation!=record.generation { continue; }
             sites.push(Site{record.site.unit,record.site.node,base+copy.position});
-            committed_bodies.push(record);
+            committed_bodies.push(BodySite{record.site,record.function,record.generation,true});
         }
     }
 }

@@ -3183,6 +3183,16 @@
           "result",
           "u32",
           "result"
+        ],
+        [
+          "family_first",
+          "u32",
+          "family_first"
+        ],
+        [
+          "family_len",
+          "u32",
+          "family_len"
         ]
       ],
       "unwired": []

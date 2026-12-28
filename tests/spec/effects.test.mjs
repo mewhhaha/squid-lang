@@ -6,6 +6,24 @@ func invoke (f: U32 -> U32 ! { | e }) -> (n: U32): U32 ! { | e } =>
 io run (n: U32): U32 => invoke (func x => x + 1) n
 `, [1, 2, 3, 4, 8])
 
+example('§5.1 Partial application stays pure when a recursive function unpacks a parameter', `
+type Store is effect = { previous: U32 -> U32 }
+type Walks is data = $Walks { walk: (U32, U32) -> (U32 -> U32 ! { Store }) }
+
+func walk ((total, step): (U32, U32)) -> (n: U32): U32 ! { Store } =>
+  if n == 0: return total
+  use left <- Store.previous n
+  return use walk (total + step, step) left
+
+const store: Store = handler:
+  func previous n => n - 1
+
+io run (n: U32): U32 =>
+  let walks = $Walks { walk: walk }
+  let advance = walks.walk (5, 2)
+  return (advance.handle store).run n
+`, [5, 7, 9, 11, 19])
+
 example('§9.7 A previously bound effect result is pure in a condition', `
 type Tick is effect = { read: U32 -> U32 }
 const observe: Tick = handler:
@@ -71,7 +89,7 @@ example('§9.7 A let initializer cannot perform unmarked operations',
   observe(`let result = (Tick.read 1) * 10 + (Tick.read 2)
   return result`), 'let_effect')
 
-example('§9.7 A case subject must be pure',
+example('§9.7 An unmarked case subject must be pure',
   observe(`return case Tick.read 1 of
     1 => 7
     _ => 3`), 'unmarked_effect')
@@ -84,6 +102,39 @@ example('§9.7 A range bound must be pure',
   observe(`for _ in 0..(Tick.read 1):
     return 7
   return 3`), 'unmarked_effect')
+
+example('§9.7 A marked condition stops at the operand that decides it',
+  observe(`if use Tick.read 1 == 2 and Tick.read 3 == 3: return 4
+  else if use Tick.read 5 == 5 or Tick.read 6 == 6: return 7
+  else if use Tick.read 8 == 8: return 9
+  return 0`), 1507)
+
+example('§9.7 A marked loop condition runs before each iteration',
+  observe(`let i = 1u32
+  while use Tick.read i < 3: i := self + 1
+  return i`), 12303)
+
+example('§9.7 A marked pattern test and case subject bind their results',
+  observe(`if let 2 = use Tick.read 1: return 3
+  let (a, _) = use (Tick.read 4, Tick.read 5) else: return 0
+  return use case use Tick.read a of
+    4 => Tick.read 6
+    _ => 0`), 1454606)
+
+example('§9.7 Only the marked case subject may perform an operation',
+  observe(`return case use Tick.read 1, Tick.read 2 of
+    _, _ => 1`), 'unmarked_effect')
+
+example('§9.7 A marked loop pattern runs up to and including the failed match',
+  observe(`let next = 1u32
+  while let 1 = use Tick.read next:
+    next := self + 1
+  return next`), 1202)
+
+example('§9.7 The marker of a condition does not cover the next one',
+  observe(`if use Tick.read 1 == 2: return 3
+  else if Tick.read 4 == 4: return 5
+  return 6`), 'unmarked_effect')
 
 function adapt(body) {
   return `
@@ -108,6 +159,10 @@ example('§9.7 Return use adapts the result once',
 example('§9.7 A strict use adapts before binding',
   adapt(`use t <- 4
     return t`), 8)
+
+example('§9.7 A marked condition cannot apply the adapter',
+  adapt(`if use 4 == 4: return 5
+    return 6`), 'adapted_condition')
 
 example('§9.7 A discarded operand does not adapt the following return',
   adapt(`use 4

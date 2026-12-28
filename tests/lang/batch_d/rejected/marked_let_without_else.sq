@@ -1,0 +1,7 @@
+// rejects: GPU_FRONTEND_SYNTAX_ERROR
+
+type Tick is effect = { read: U32 -> U32, find: U32 -> Maybe U32 }
+
+func walk (n: U32): U32 ! {Tick} =>
+  let x = use Tick.read n
+  return x

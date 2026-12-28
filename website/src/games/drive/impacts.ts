@@ -169,6 +169,41 @@ function excite(p: Plate, modes: Float32Array, region: number, kind: number): Fl
   return values;
 }
 
+// A bumper pushes a hollow post over. There is a dull initial blow,
+// then a smaller slap as the corrugated neck folds. The trapped air
+// resonates at roughly c / (2 L) for the half-metre capped sleeve.
+function post(region: number, panel: Float32Array): Float32Array {
+  const values = new Float32Array(span);
+  let seed = 8543 + region * 179;
+  let low = 0,
+    mid = 0,
+    smooth = 0;
+  let air = 0,
+    body = 0;
+  const frequency = 343 / (2 * (0.51 + 0.008 * region));
+  const fold = 0.012 + 0.0016 * region;
+  for (let i = 0; i < span; i++) {
+    const t = i / sampleRate;
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const noise = seed / 2147483648 - 1;
+    mid += 0.43 * (noise - mid);
+    low += 0.108 * (mid - low);
+    smooth += 0.009 * (low - smooth);
+    const hit = Math.exp(-t * 118);
+    const slap = t < fold ? 0 : (1 - Math.exp((fold - t) * 3700)) * Math.exp((fold - t) * 180);
+    const contact =
+      1.95 * (low - smooth) * (hit + 0.57 * slap) + (mid - low) * (0.59 * hit + 0.82 * slap);
+    air += (tau * frequency * (1 + 0.093 * hit)) / sampleRate;
+    body += (tau * (91 + region * 6 + 49 * hit)) / sampleRate;
+    const chamber = (0.28 * Math.sin(air) + 0.1 * Math.sin(air * 2.03)) * Math.exp(-t * 82);
+    const foot = 0.54 * Math.sin(body) * Math.exp(-t * 40);
+    values[i] =
+      (contact + chamber + foot + 0.23 * (panel[i] ?? 0)) * Math.min(1, i / 24, (span - i) / 160);
+  }
+  scale(values, 1);
+  return values;
+}
+
 // At most 150 ms of motion, 150 ms in flight and 128 ms of response
 // at the lowest playback rate (0.49), all on the 32 kHz guest clock.
 const capacity = Math.ceil(0.6 * sampleRate);
@@ -179,6 +214,7 @@ export class Impacts {
   readonly #texture: Float32Array[] = [];
   readonly #modes: Float32Array[] = [];
   readonly #bank: Float32Array[] = [];
+  readonly #posts: Float32Array[] = [];
   readonly #left = new Float32Array(capacity);
   readonly #right = new Float32Array(capacity);
   #tails: Tail[] = [];
@@ -192,6 +228,7 @@ export class Impacts {
         for (let kind = 0; kind < 3; kind++) {
           this.#bank.push(excite(plate, modes, region, kind));
         }
+        if (plate === plates[5]) this.#posts.push(post(region, modes));
       }
     }
   }
@@ -256,8 +293,9 @@ export class Impacts {
       // as a compact impulse before breaking up into the wet sheet.
       const diameter = 1.28 * radius;
       const drop = kind === 0 && diameter <= 0.0054;
-      const saturation = kind === 1 ? 1.1 : kind === 2 ? 15 : 0.91;
-      const efficiency = kind === 1 ? 1.67 : kind === 2 ? 0.57 : 0.49;
+      const marker = kind === 3;
+      const saturation = marker ? 18 : kind === 1 ? 1.1 : kind === 2 ? 15 : 0.91;
+      const efficiency = marker ? 2.45 : kind === 1 ? 1.67 : kind === 2 ? 0.57 : 0.49;
       const strength = Math.sqrt(energy / (energy + saturation));
       // For a small impulse the response of the panel scales with
       // normal momentum 2E/v. Compress the loudest taps gently.
@@ -267,7 +305,7 @@ export class Impacts {
       if (level < 0.015) continue;
       const region = Math.floor((events[i + 7] ?? 0) * 5) % variants;
       const slot = material * variants + region;
-      const sample = this.#bank[slot * 3 + kind];
+      const sample = marker ? this.#posts[region] : this.#bank[slot * 3 + kind];
       const panel = drop ? this.#modes[slot] : undefined;
       if (!sample) continue;
       const seed = events[i + 5] ?? 0;
@@ -278,7 +316,11 @@ export class Impacts {
           : undefined;
       const direct = grain ? (material === 1 ? 0.51 : 0.9) : 0;
       const resonance = 1 - direct * 0.79;
-      const contact = drop ? 1 : 1.06 + 0.003 * speed - 5.5 * radius + 0.38 * (seed - 0.5);
+      const contact = marker
+        ? 0.93 + 0.004 * speed
+        : drop
+          ? 1
+          : 1.06 + 0.003 * speed - 5.5 * radius + 0.38 * (seed - 0.5);
       const pitch = (events[i + 10] ?? 1) * Math.max(0.7, Math.min(1.34, contact));
       // Sum the entire shower into a single stereo buffer per frame.
       // Keep fractional arrivals and interpolate each resonance at

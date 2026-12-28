@@ -94,7 +94,7 @@ on a controller restarts the exercise immediately.
 | Hairpin    | 90 km/h |    415 m | Right, left, tight right |      1.25 s |
 
 Press **B** on a lesson card, use **D-pad up** or tap **Entry** to
-cycle through **Open**, **Footwork** and **Tandem**. In the first two
+cycle through **Open**, **Footwork**, **Tandem** and **Clipping**. In the first two
 you drive solo for time credit. In Footwork, qualify the first
 entry with the technique for your car and keep the handbrake off for
 the whole run. V shows how to do it with that car on that course.
@@ -156,6 +156,29 @@ centre of your car off the road ends the chase. Silver and gold also
 need the total shown above. To race for the finish instead, use **X**
 in the garage to choose **Duel**.
 
+**Clipping** puts two flexible posts in each bend. Bring the nose past
+the amber post with one white band on the inside. Keep sliding and
+swing the tail past the blue post with two bands on the outside. Stay
+between them, within 1.20 m of each. Countersteer and catch the slide
+to bank the pair. A spin, contact or leaving the gravel ends the attempt.
+You can keep practising or press R for another run.
+
+The [judge](clipping.sq) measures the shortest gap from the car's
+bevelled body to the edge of each 15 cm radius foot, including the
+motion between frames. The closest part must be at least half a metre
+ahead of the body centre for amber, or behind it for blue, during a
+scoring slide in the direction of the turn. Watch the two distances in
+centimetres. Each post is worth up to 100 points, losing one point per
+1.2 cm of clearance, rounded to the nearest point with a minimum of one.
+For example, 12 cm at the nose and 36 cm at the tail earn 160 points.
+Bronze needs every pair. Silver and gold also require the following totals.
+
+| Run        | Silver | Gold | Maximum |
+| ---------- | -----: | ---: | ------: |
+| Sweeper    |     70 |  110 |     200 |
+| Switchback |    140 |  220 |     400 |
+| Hairpin    |    210 |  330 |     600 |
+
 Press V, tap Watch or click the left stick on the lesson card to watch
 a gold run in the selected car. Space, the lower face button or ½×
 switches between half and full speed. Watch the wheel and pedals at the
@@ -167,13 +190,13 @@ automatic gears and assists. It cannot change a medal or set a record.
 
 The [instructor](entries.sq) has individual braking, steering and pedal
 targets for each car and bend. The [school](school.sq) uses the race's
-drift judge and timing beam. In the two solo exercises, bronze requires
+drift judge and timing beam. In Open and Footwork, bronze requires
 a catch on each marked bend and, in Footwork, the specified entry.
 For silver, stay on the gravel without hitting anything and save at
 least 0.25 s on the Sweeper, or link a pair of opposite turns on the
 other two runs. Gold adds the time credit target in the first table.
 
-Each car keeps separate Open, Footwork and Tandem medals per run for
+Each car keeps separate Open, Footwork, Tandem and Clipping medals per run for
 the session. More credit breaks a tie, then the quicker finish. Press V
 on the results card to replay the run
 with the same cameras, controls and steering display as a race.
@@ -484,9 +507,9 @@ the Japanese gross output of the 4A-GEU.
   shows the three rear bulbs. Braking lights the lowest bulb and moves
   the red glare and reflection down with it. [trabant.sq](trabant.sq)
   models the raised wings, domed bonnet badge, bright seams, boot catch
-  and sloping rear units. The paint and trim draw on both the
+  and sloping rear units. The ivory saloon uses the supplied front three-quarter photograph, the
   [601 S](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_I.jpg)
-  and [the saloon with a contrasting roof](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg).
+  and [the rear three-quarter view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg).
   The East German registration is fictional.
 
 [fleet.sq](fleet.sq) uses the **standard manual** column of the following
@@ -672,9 +695,68 @@ The shader uses surface normals sampled across the curved sheet so
 reflections follow the wings as the car moves. The panel profiles are
 visual estimates within the published dimensions.
 
+The body frame bisects the overall length. Positive z points forward.
+Subtracting the front overhang from the rear and halving the difference
+places the axle midpoint in that frame. The tyre solver still works from
+the centre of mass. Bumper impacts, clipping posts, visible wheels, mud
+flaps, wheel tubs and deformation all use the same conversion.
+
+| Body and dimensional reference                                                                                      | Front (mm) | Wheelbase (mm) | Rear (mm) |
+| ------------------------------------------------------------------------------------------------------------------- | ---------: | -------------: | --------: |
+| [Trueno GT three-door, A-5275 p. 2](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86)          |        835 |           2400 |       970 |
+| [325i two-door, A-5292 p. 2](https://historicdb.fia.com/car/bmw-325-i-0)                                            |        759 |           2570 |       996 |
+| [Golf GTI, A-5212 p. 2](https://historicdb.fia.com/car/volkswagen-19-golf-gti)                                      |        806 |           2475 |       704 |
+| [Escort RS2000 Mk I, 5566 p. 5](https://historicdb.fia.com/car/ford-escort-rs-2000)                                 |       ~600 |           2400 |      ~978 |
+| [205 GTI, A-5213 p. 2](https://historicdb.fia.com/car/peugeot-205-gti-0)                                            |        680 |           2420 |       605 |
+| [601 S saloon, handbook p. 65](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=66) |       ~570 |           2020 |      ~920 |
+
+The Golf uses Volkswagen's 3985 mm road length. The FIA sheet gives
+807 and 705 mm on a 3987 mm example, so the model takes 1 mm off each
+end. The Escort split comes from the side photograph on the form,
+scaled to the road car. The 601 uses the 3510 mm saloon from the later
+handbook. The earlier factory repair manual, figure T 1 on page 8, shows
+615 and 920 mm on the longer car. The front projection here is estimated
+from the [later saloon in profile](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg).
+
+The 601 S has its own [front panel, bonnet trim and fins](trabant.sq).
+The [three-quarter front view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_front_view.jpg)
+shows how the wings continue over the lamps and into the trim at the
+waist. The [rear view from the side](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg)
+shows the rising lamp housings, the upper vents on the rear pillars and
+the flatter arch over the rear tyre. Bumpers and trim varied by year.
+This saloon has the painted blades with black ends and narrow bright
+arch mouldings. The rally seats, cage and door numbers belong to the game.
+
+The shape of the outer wings was estimated from the photos. Inside,
+the tub allows for rotation and suspension travel. On the outside,
+the front and rear lips extend down another 30 and 91 mm at their
+respective centres. The test checks the actual triangles for at least
+3 mm of clearance around the moving wheel. It uses a sphere containing
+the tread through any steering angle, and also checks the outside limit
+of the rear sidewall at maximum camber. The flange above each screen
+curves up by 20 mm at the centre, following the domed roof.
+
+[glazing.sq](glazing.sq) builds a curved windscreen and rear window
+for each body. A tapered grid rounds into four corners with a radius
+taken from the model's profile. The glass and the lip of the seal
+share the same perimeter, including the arch at the header and the
+lower curve at the scuttle. The host checks both directions of every
+boundary edge. A parabola gives 31.7 mm of wrap at 600 mm from the
+centre. This curvature and the individual glass cuts are estimates.
+
+The first four positions in the window buffer are unindexed reference
+points at the sill and top of each sheet. The cabin samples the actual
+triangles for its lighting. The wiper shader bends the subdivided rubber
+along the same parabola in its current and previous poses. Gravel and
+spray strike the triangles, then the wet film integrates in millimetres
+along the centre tangent. The driver's dashboard reflection uses that
+tangent as a planar approximation.
+
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
-panel. The top of the glass is 72 mm below the crown on the two-tone 601,
-42 mm below on the other cars. A shallow crown rolls into a tighter
+panel. The top of the frame is 72 mm below the crown on the 601 S,
+101 mm below on the Escort, 66 mm on the 325i, 58 mm on the Golf and
+42 mm on the two remaining cars.
+A shallow crown rolls into a tighter
 bend above the windscreen and rear window. Each bend takes its final
 slope from the pane beneath it. The edge folds over the rubber and
 the metal strip tucks behind the pillar before turning down the side.
@@ -694,6 +776,10 @@ The rubber ends of the Trabant bumpers stand 3 mm proud of the blade
 and taper into the paint. The host checks both levels of body detail
 for triangles that cross material boundaries.
 
+The rubber around each side window tapers where the frame narrows at
+the sill or vent post. Its width is limited by the distance to the two
+adjoining edges in the plane of the pane.
+
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle
@@ -708,7 +794,15 @@ The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,
 lifting lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
 follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
 See the side view of the three-door on pages 6–7, the raised lamps on
-8–9 and the hatch on 15.
+8–9 and the hatch on 15. The upper drawing on
+[page 29](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=29)
+gives the three-door GT Apex outline. The bonnet descends from the cowl
+in a continuous arc and the rear pressing rises into a short lip above
+the lamp panel. The window openings, door joints, lower apron and
+wheel centres use that same profile. The catalogue scan is too small
+for an exact reconstruction. The radii and panel depths are estimates.
+The [1985 FIA form, A-5275 p. 1](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86)
+also shows the three-door with its lights down from both ends.
 
 Select the Trueno in the garage to watch its lamps rise. The driver
 waits for the lift before blipping the throttle. Changing class or
@@ -730,25 +824,66 @@ lamp scatter and the lenses all follow the warming [filament](filament.sq).
 the car. Their brushes and commutators run at slightly different speeds.
 The stop excites the mounting plate again as the switch closes.
 
-[bmw.sq](bmw.sq) uses the slim steel bumpers, smaller paired lights
-and shallow rear clusters in [325i A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i-0).
-The two rows of indicators turn around each rear wing. The boot
-carries a raised metal badge.
+[bmw.sq](bmw.sq) follows the early European two-door saloon in
+[BMW Group Classic's 325i archive photograph](https://www.bmwgroup-classic.com/en/models/bmw-classics/product-description-page.ad-110-1.bmw-325i-e30.html).
+The axle centres, tracks and tyre radii set the scale for the sloping
+bonnet, short A pillars, belt line, rear quarter window return and boot.
+The steel bumper blades, four recessed lamps and shallow rear clusters
+also appear in [A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i-0).
+[Front](https://commons.wikimedia.org/wiki/File:BMW_E30_front_20080127.jpg)
+and [rear](https://commons.wikimedia.org/wiki/File:BMW_E30_rear_20080127.jpg)
+views show the panel joints, the two rows of amber lenses that turn around
+each rear wing, the raised badge and the twin outlets below the rolled
+apron. Trim dimensions and surface curvature are estimates from those
+views. The roll cage, harness, mudflaps, tow strap, bonnet pins and rally
+numbers are additions for the game.
 
-The pinched grille, two chrome quarter bumpers and side stripe in
+The [Escort RS2000 homologation photographs, pp. 1, 2 and 5](https://historicdb.fia.com/car/ford-escort-rs-2000)
+give three views of the two-door Mk I. Scaling the side photograph
+between the axle centres puts the bottom of the centre pillar about
+250 mm behind the body midpoint. The fixed rear quarter light is nearly
+as long as the opening in the front door. A separate vent pane sits
+ahead of the roll-down window. Each side has about 0.32 m² of glass.
+The model uses a 300/325 mm wiper pair to fit that short screen.
+These dimensions are estimates for the game.
+
+The wings steepen towards the ends while the crease runs almost level
+to the lamps. The boot floor turns up behind the rear wheel. For this
+live axle the clearance check bounds the tilt by the opposite hub's
+remaining travel. The pinched grille, two chrome quarter bumpers and side stripe in
 [escort.sq](escort.sq) follow [the Mk I RS2000](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg).
 The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
 shows the boot vents and inset tail lamps.
 
-The short bumpers, two main beams, narrow pillars and sloped rear lamps
-in [golf.sq](golf.sq) follow [Golf II GTI A-5212, photos A and B](https://historicdb.fia.com/car/volkswagen-19-golf-gti).
+The 1984 **Golf II GTI** is the 112 PS, eight-valve Type 19E.
+[Volkswagen Classic](https://www.volkswagen-newsroom.com/en/golf-2-gti-19841991-19502)
+shows the early nose in B2025NR00397 and B2025NR00401 and dates the
+extra high beams, red bumper strips and twin tailpipes to the 1985 update.
+The two round lamps, slim bumpers, front quarter windows, steep hatch,
+rear wiper and sloping tail lamp edges in [golf.sq](golf.sq) follow
+[Golf II GTI A-5212, photos A and B](https://historicdb.fia.com/car/volkswagen-19-golf-gti).
+We estimated the profiles by matching the wheels and body corners in
+both photographs. The number boards, cage and mud flaps belong to the game.
 
-The short roof, rounded quarter glass and two side inserts of the 205
-follow the white car on the first spread of the 1985 brochure.
-[peugeot.sq](peugeot.sq) builds the sloped main lamps, painted grille
-and separate yellow driving lights. The rear glass ends above a sloping
-hatch, a ribbed insert and early wraparound amber lights. The number
-plates are fictional. Proportions and trim details are visual estimates.
+[crew.sq](crew.sq) fits the exterior model's front cage legs to each
+windscreen. The tube centres sit 77 mm behind the centre tangent measured
+along its normal. This leaves space for the 22 mm tube radius, the bow
+in the glass and the seal. The geometry test checks clearance at the
+front and rear glass and under the roof for all six cages.
+
+The **1985 Peugeot 205 GTI 1.6** follows the 105 PS XU5J in
+[Peugeot's French brochure](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=2).
+Align the wheel centres on the white car on the first spread. Check
+the raked windscreen, short roof, upright B pillar, rounded quarter glass
+and swept hatch against the two views in [A-5213, page 1](https://historicdb.fia.com/car/peugeot-205-gti-0).
+The two side inserts read 1.6 above GTI. The fuel cap sits to the rear
+of the lower one on the right. [peugeot.sq](peugeot.sq) builds the
+inclined lights, three grille bars, bright outline badge and yellow
+driving lamps from the cover. The rear glass ends above a ribbed insert
+and wraparound amber lights. Brochure scan 8 shows the twelve circular
+openings, four bolt recesses and flush centre on the 14-inch alloy.
+Proportions between identifiable landmarks are estimates. The rally
+plates and competition trim are fictional.
 
 [mouldings.sq](mouldings.sq) puts two small lenses above the rear
 registration and records their positions and widths on the plate.
@@ -855,9 +990,11 @@ these disc diameters and drum bores, in millimetres.
 
 Every car has a different wheel face. The models interpret the optional
 14-inch alloy in the [GT Apex equipment list](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=30),
-the BMW's recessed alloy, pressed steel on the Golf and Escort, the
+the BMW archive car's 14-inch alloy with eighteen flared openings,
+the fourteen openings and dark centre cover in the Golf's A-5212 photo,
+the pressed steel wheel on the Escort, the
 [205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
-and the 601's raised hubcap. The Escort and Trabant use 13-inch rims.
+and the 601's exposed [steel rim and bearing cap](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg). The Escort and Trabant use 13-inch rims.
 Each vent opens through the metal. Below a projected radius of 14 pixels
 in a 720-line view, a second rotating mesh keeps those holes but leaves
 out the valve, nuts and separate brakes. In the lower-cost renderer
@@ -879,10 +1016,22 @@ keeps the detail steady over bumps.
 Mirrors, puddles, headlamp shadows, sun shadows and distant cars use
 that second wheel mesh as a group of four instances. Each instance
 reads its own current and previous hub positions, rotation, camber and
-tread deflection. The cheaper body follows alternate sections of the
-same open wings. At full steering lock the rim can show beyond the
-wing in the car's reflection, and a beam can shine through the gap
-between the tyre and the arch.
+tread deflection. Beyond 47 m from the player (23 m at lower cost), the
+main view also uses the smaller body for rivals. It takes alternate
+sections around the same wheel openings and samples the same roof,
+pillars, screens, bumper returns and lamps. Both of the Trueno’s lamp
+pockets follow the four planes in [recess.sq](recess.sq). Even the short
+hinged assemblies have room to fold below the bonnet. The smaller
+cars omit the occupants and use opaque glass.
+
+Each of the six smaller bodies stays below 5,000 triangles, excluding
+the four rotating wheels. The test in [test-drive.mjs](../../../scripts/test-drive.mjs)
+pairs the directed edges of the closed skin at their exact exported
+positions, including the lining and floor, then checks the roof height.
+It projects rays at the working lights and checks the first visible face.
+This catches grilles that hide correctly placed bulbs. At full lock the
+rim can show beyond a wing in the reflection, and a beam can shine
+through the gap between the tyre and the arch.
 
 The caliper shapes and clearance around the hub are estimates. Braking
 uses the tyre solver and a shared nominal brake bias.
@@ -992,6 +1141,16 @@ footprint follows the bottom of the tilted tread, the loaded radius and
 the sideways flex of the belt. The shadow widens and softens when the suspension lifts a wheel.
 The floor pan uses the same approximation of how much sky a rectangle
 blocks at a given height above the gravel.
+
+[undertray.sq](undertray.sq) rolls the floor from the lower rail to the
+inside of the painted sill. The carpet is 12 mm thick and ends at the
+264 mm foot surface. The arms meet the rails at a different width on
+each chassis. The sump guard, straps and ribs are rally additions for
+both classes. The test projects a tyre enlarged by 4 mm radially and
+24 mm on each side at 45 degrees of steering. The edge of the guard
+must clear this projection by 12 mm at every height. The tightest
+inside angle among these six steering racks is 44.64 degrees on the
+Escort.
 
 The four rubber mud flaps bend under the local air speed, fore-and-aft
 acceleration and the spray thrown off each loaded tyre. The lower 145 mm
@@ -1212,6 +1371,15 @@ on top of this setting.
 The scene, mirrors and dashboard share the same meter. A custom curve
 between the colour transforms from Stephen Hill’s ACES fit keeps the
 deepest shadows black and softens highlights on the wet road.
+
+Clouds overhead brighten towards the zenith. The reflected forest
+uses the same horizon haze and sun shadow maps as the main view.
+[frustum.ts](frustum.ts) translates the sun projection from the camera
+to the car before either mirror or paint reads it. The reflected bank
+includes shrubs and boulders out to 34 metres and ferns out to 18.
+The 128-pixel cube keeps only the nearest 18 metres of shrubs.
+Both versions use flat tree crowns, one shadow lookup per lit surface
+and simplified beams on the road.
 
 The glossy panels and glass also reflect a local view of the road,
 trees and rivals. Each face of the cube records where the car and its
@@ -1524,7 +1692,9 @@ preset uses 256 cells per side in place of 512.
 As a tyre enters a flooded rut, the [outside edge](spray.sq) also throws
 a thin fan of water. Samples at most 23 cm apart follow the tread. Each
 [strip](shaders/sheet.vert) rises and curls outwards under gravity and
-linear drag. The upper rim breaks up over 190 ms. Tyre width, wheel load,
+linear drag. Broad swirls vary the launch speed along the track. Smaller
+[eddies](shaders/sheet.frag) stretch the foam into streaks as the sheet
+thins, tearing the upper rim over 190 ms. Tyre width, wheel load,
 speed, slip and water coverage control the shape. These empirical jets
 approximate spray and do not feed a fluid pressure back into the chassis.
 

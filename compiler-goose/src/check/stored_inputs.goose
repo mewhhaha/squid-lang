@@ -197,8 +197,10 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
         if !trackPattern(self_, inputs, decl.pattern, depth + 1, (flow.live & ~inputs.owner) != 0) { return unknownStores(); }
         // Reading a field into a temporary is not itself a store. With
         // one binding we can attribute its later stores to the source.
-        if inputs.count == local + 1 && self_.tree.node(decl.value).tag == ast::tag_name &&
-            self_.access_paths[decl.value].len == 0 && (flow.live & inputs.owner) == 0 {
+        var alias_rhs = decl.value;
+        while self_.tree.node(alias_rhs).tag == ast::tag_group { alias_rhs = self_.tree.node(alias_rhs).a; }
+        if inputs.count == local + 1 && self_.tree.node(alias_rhs).tag == ast::tag_name &&
+            self_.access_paths[alias_rhs].len == 0 && (flow.live & inputs.owner) == 0 {
             inputs.sources[local] = flow.live;
             flow.live = 0;
         }

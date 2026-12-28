@@ -1,0 +1,240 @@
+// A clipping point tests body placement during a live skid. The two
+// posts belong to a single corner and pay only on the same clean catch.
+import { Eq } from "std/equality"
+import { Vec3 } from "std/vector"
+import * as circuit from "./circuit"
+import * as fleet from "./fleet"
+import * as motion from "./motion"
+import { Car } from "./motion"
+
+pub const radius: F32 = 0.15
+pub const reach: F32 = 1.20
+pub func gold (id: U32): F32 => 110.0 * U32.to_f32 id
+pub func silver (id: U32): F32 => 70.0 * U32.to_f32 id
+
+// Alternating apex and outside line. Each car sees exactly the same
+// posts. The long course turns in earlier towards the second bend.
+pub type Site is data = $Site { along: F32, left: F32 }
+pub func site (id: U32) -> (slot: U32): Site =>
+  if id == 2:
+    return case slot of
+      0 => $Site { along: 821.0, left: -2.37 }
+      1 => $Site { along: 827.0, left: 1.52 }
+      2 => $Site { along: 922.0, left: 2.33 }
+      _ => $Site { along: 927.0, left: -1.75 }
+  return case slot of
+    0 => $Site { along: 3152.0, left: if id == 1 then -1.77 else -1.73 }
+    1 => $Site { along: 3165.0, left: 2.38 }
+    2 => $Site { along: 3244.0, left: 2.29 }
+    3 => $Site { along: 3247.0, left: -1.55 }
+    4 => $Site { along: 3381.0, left: -2.43 }
+    _ => $Site { along: 3387.0, left: 1.45 }
+
+@[derive(Eq)]
+pub type Fault is data = $Clear | $Contact | $Wide | $Side | $End | $Angle | $Split | $Road | $Spin
+pub type Visit is data = $Visit {
+  gap: F32, fault: Fault, slide: U32,
+  x: F32, z: F32, lean: F32, time: F32, remaining: F32, speed: F32,
+}
+pub const untouched: Visit = $Visit {
+  gap: 9.0, fault: $Wide, slide: 0,
+  x: 0.0, z: 1.0, lean: 0.0, time: 0.0, remaining: -1.0, speed: 0.0,
+}
+pub type Round is data = $Round {
+  visits: #[Visit], next: U32, pending: F32, points: F32, fault: Fault, issue: U32,
+}
+pub const clear: Round = $Round { visits: #[], next: 0, pending: 0.0, points: 0.0, fault: $Clear, issue: 0 }
+
+pub func ready (id: U32): Round =>
+  let run = @copy clear
+  run.visits := Array.create (2*id) untouched
+  return run
+
+pub func score (gap: F32): F32 =>
+  return U32.to_f32 (F32.to_u32 (clamp 1.0 100.0 (100.5 - 100.0*gap/reach)))
+
+// Shortest offset from the same bevelled footprint used for car
+// collisions. On the bevel, project onto its 45 degree normal.
+func residual (q: F32) -> (r: F32) -> (half: F32) -> (long: F32): (F32,F32) =>
+  let x = abs q - half
+  let z = abs r - long
+  let b = motion.bevel
+  let h = max 0.0 (0.5*(x + z + b))
+  let u = if x - z > b then max 0.0 x else if z - x > b then max 0.0 (x+b) else h
+  let v = if z - x > b then max 0.0 z else if x - z > b then max 0.0 (z+b) else h
+  return (if q < 0.0 then 0.0-u else u, if r < 0.0 then 0.0-v else v)
+
+pub type Near is data = $Near {
+  gap: F32, side: F32, end: F32, time: F32,
+  touch: F32, closing: F32, x: F32, z: F32,
+}
+// The post follows a curved path in the car's frame even when its
+// centre moves in a straight line. Evaluate the rotating axes at t,
+// including the derivative of their rotation. Time runs from 0 to 1.
+type Sweep is data = $Sweep {
+  x: F32, z: F32, dx: F32, dz: F32, yaw: F32, turn: F32,
+  half: F32, long: F32, middle: F32,
+}
+type Probe is data = $Probe {
+  gap: F32, side: F32, end: F32, time: F32, rate: F32, nx: F32, nz: F32,
+}
+
+func sample (sweep: Sweep) -> (t: F32): Probe =>
+  let (s,c) = sin_cos (sweep.yaw + t*sweep.turn)
+  let x = sweep.x + sweep.dx*t
+  let z = sweep.z + sweep.dz*t
+  let side = x*c-z*s
+  let end = x*s+z*c-sweep.middle
+  let (u,f) = residual side end sweep.half sweep.long
+  let distance = sqrt (u*u+f*f)
+  let length = max 0.000001 distance
+  let nx = (u*c + f*s) / length
+  let nz = (f*c - u*s) / length
+  let rate = nx*sweep.dx + nz*sweep.dz + sweep.turn*(nz*x - nx*z)
+  return $Probe { gap: distance-radius, side, end, time: t, rate, nx, nz }
+
+pub func nearest (a: Car) -> (b: Car) -> (p: Vec3): Near =>
+  let delta = b.yaw-a.yaw
+  let turn = if delta > 3.141593 then delta-6.2831853 else if delta < -3.141593 then delta+6.2831853 else delta
+  let arc = $Sweep {
+    x: p.x-a.x, z: p.z-a.z, dx: a.x-b.x, dz: a.z-b.z, yaw: a.yaw, turn,
+    half: b.chassis.width * 0.5, long: b.chassis.length * 0.5,
+    middle: fleet.centre b.chassis,
+  }
+  let start = sample arc 0.0
+  let finish = sample arc 1.0
+  let best = if start.gap <= finish.gap then start else finish
+  let first = if start.gap <= 0.0 then start else finish
+
+  // Distance to a convex bumper is bounded below by the distance to
+  // its supporting plane. With angular travel w, translation d and
+  // range r, the magnitude of the second derivative of the post's
+  // path is at most 2*w*d + w*w*r. This bounds the remainder after
+  // projecting the tangent onto that plane, even across a bevel.
+  let d = sqrt (arc.dx*arc.dx + arc.dz*arc.dz)
+  let r = sqrt (arc.x*arc.x + arc.z*arc.z) + d
+  let bend = abs turn * (d + 0.5*abs turn*r)
+  let clear = best.gap > 0.0 and (start.rate >= bend or finish.rate <= 0.0-bend)
+  if not clear:
+    // Walk earlier intervals first. Only refine where a closer pass
+    // or an earlier contact is still possible. The cursor is an exact
+    // binary fraction to avoid skipping a sliver at the end of a step.
+    let bins = 65536u32
+    let pos = 0u32
+    let span = bins
+    for _ in 0..bins*2:
+      if pos >= bins: break
+      let left = U32.to_f32 pos / 65536.0
+      let half = U32.to_f32 span / 131072.0
+      let mid = sample arc (left+half)
+      if mid.gap < best.gap: best := mid
+      if mid.gap <= 0.0 and mid.time < first.time: first := mid
+      let lower = mid.gap - half*(abs mid.rate + bend*half)
+      let earlier = lower <= 0.0 and left < first.time
+      let closer = best.gap > 0.00001-radius and lower < best.gap-0.00001
+      if span > 1 and (earlier or closer):
+        span := span/2
+      else:
+        pos := self + span
+        span := min (bins-pos) (span*2)
+  // The sleeve yields at first contact. The speed into its surface,
+  // rather than road speed, determines the strength of the knock.
+  return $Near {
+    gap: best.gap, side: best.side, end: best.end, time: best.time,
+    touch: first.time, closing: max 0.0 (0.0-first.rate), x: first.nx, z: first.nz,
+  }
+
+func check (slot: U32) -> (at: Site) -> (near: Near) -> (before: Car) -> (car: Car): Fault =>
+  if near.gap <= 0.0: return $Contact
+  if near.gap > reach: return $Wide
+  if near.side*at.left <= 0.0: return $Side
+  let front = (slot & 1) == 0
+  if (if front then near.end else 0.0-near.end) < 0.5: return $End
+  let turn = if slot/2 == 1 then 1.0 else -1.0
+  let angle = turn * lerp before.run.angle car.run.angle near.time
+  if angle <= 7.0 or angle >= 40.0 or car.speed < 10.0 or car.run.pending == 0.0 or car.run.direction != turn:
+    return $Angle
+  return $Clear
+
+// A flexible post folds away from the bumper until the body
+// clears, then the rubber foot springs upright with a little ring.
+func fold (mark: own Visit) -> (hit: Bool) -> (dt: F32): Visit =>
+  if hit or mark.time > 0.0:
+    let step = if mark.remaining >= 0.0 then max 0.00001 mark.remaining else dt
+    let t = if hit then min 0.085 (mark.time+step) else mark.time+step
+    mark.time := if t > 0.70 then 0.0 else t
+    mark.lean := 1.42 * smoothstep 0.0 0.050 t * (1.0-smoothstep 0.12 0.29 t)
+    if t >= 0.29:
+      mark.lean := -0.22 * sin (26.0*(t-0.29)) * (1.0-smoothstep 0.29 0.70 t)
+  return mark
+
+func fail (run: own Round) -> (slot: U32) -> (why: Fault): Round =>
+  if run.fault == $Clear:
+    run.fault := why
+    run.issue := slot
+    run.pending := 0.0
+  return run
+
+pub func judge (run: own Round) -> (id: U32) -> (road: circuit.Circuit) -> (before: Car) -> (car: Car) -> (dt: F32): (Round,Bool) =>
+  let old = before.run
+  let now = car.run
+  let won = now.count > old.count
+  if car.hit or abs car.spot.left > circuit.half:
+    run := fail self run.next $Road
+  if abs now.angle > 46.0 or abs car.yawing > 2.25:
+    run := fail self run.next $Spin
+  let along = car.gone + 150.0
+  let dropped = old.pending > 0.0 and not won and (now.pending == 0.0 or old.direction != now.direction)
+  let fault = run.fault
+  let issue = run.issue
+  for i in 0..run.visits.length:
+    let at = site id i
+    let pass = along - at.along
+    let mark = @copy run.visits[i]
+    let hit = false
+    mark.remaining := -1.0
+    if abs pass < 8.0:
+      let near = nearest before car (circuit.place road at.along at.left)
+      hit := near.gap <= 0.0
+      if hit and mark.time == 0.0:
+        mark.x := near.x
+        mark.z := near.z
+        mark.remaining := dt*(1.0-near.touch)
+        mark.speed := near.closing/max 0.00001 dt
+      if hit and fault == $Clear:
+        fault := $Contact
+        issue := i
+      if near.gap < mark.gap:
+        mark.gap := near.gap
+        mark.slide := now.count
+        mark.fault := check i at near before car
+    // Do not carry an early nose reading across a lost slide before
+    // the rear has passed. Award each marker once, in travel order.
+    if fault == $Clear and i == run.next:
+      if mark.fault == $Clear and (mark.slide != old.count or dropped):
+        mark.fault := $Split
+      if pass >= 2.9:
+        if mark.fault != $Clear:
+          fault := mark.fault
+          issue := i
+        else:
+          run.next := self + 1
+          run.pending := self + score mark.gap
+    run.visits[i] := fold mark hit dt
+
+  if fault != $Clear:
+    return (fail run issue fault,false)
+
+  // Settling between the two markers, or losing the pending slide
+  // before catching it, cannot bank half a corner.
+  if run.pending == 0.0:
+    return (run,false)
+  if won:
+    if (run.next & 1) == 0:
+      run.points := self + run.pending
+      run.pending := 0.0
+      return (run,true)
+    run := fail self (run.next-1) $Split
+  else if dropped or now.pending == 0.0:
+    run := fail self (run.next-1) $Split
+  return (run,false)

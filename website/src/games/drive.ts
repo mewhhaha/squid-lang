@@ -61,7 +61,7 @@ import {
   POSE_STRIDE,
   type V3,
 } from "./drive/view";
-import { bounds, type Bounds, Frustum } from "./drive/frustum";
+import { bounds, type Bounds, Frustum, shiftLens } from "./drive/frustum";
 import {
   NEAR,
   PhotoCamera,
@@ -185,6 +185,7 @@ const REAR_RIDGES = 35;
 const REAR_TRAILS = 36;
 const REAR_RUNS = 37;
 const REAR_CROWNS = 38;
+const POSTS = 39;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -196,6 +197,7 @@ const STEERING = 269;
 const PANEL = 270;
 const CLUSTER = 540;
 const HUB = 546;
+const BOLLARDS = 583;
 const MIRRORS = 571;
 const OCCUPANT = 577;
 const HELMET = 578;
@@ -528,6 +530,7 @@ class Painter {
   #reverse = this.#blockData.subarray(REVERSE, CLEAR_LENS);
   #clearLens = this.#blockData.subarray(CLEAR_LENS, LIFT);
   #models = new Float32Array();
+  #posts = new Float32Array();
   #best = new Float32Array(GHOST_DATA + FRAMES_PER_CAR * 12);
   #reference?: Target;
   #condition = new Float32Array(CONDITION_WORDS);
@@ -1320,6 +1323,10 @@ class Painter {
     this.#best[0] = 0;
   }
 
+  posts(words: Uint32Array): void {
+    this.#posts = new Float32Array(words.slice().buffer);
+  }
+
   draws(words: Uint32Array): void {
     const numbers = new Float32Array(words.buffer, words.byteOffset, words.length);
     this.#draws = [];
@@ -1447,7 +1454,7 @@ class Painter {
         // Building programs is slow the first time. Do it before anybody watches.
         () => KINDS.forEach((_, kind) => this.#surface(kind, "")),
         () => [0, 1, 2, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
-        () => [0, 2, 4, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
+        () => [0, 2, 3, 4, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
         () => this.#program("jets", jetVertex, jetFragment),
         () => this.#program("aerosol", aerosolVertex, aerosolFragment),
@@ -1693,7 +1700,12 @@ class Painter {
   }
 
   #model = new Float32Array(16);
-  #sendModel(place: WebGLUniformLocation | null, index: number, late: boolean): void {
+  #sendModel(
+    place: WebGLUniformLocation | null,
+    index: number,
+    late: boolean,
+    poses = this.#models,
+  ): void {
     if (!place) return;
     const m = this.#model;
     m.fill(0);
@@ -1702,7 +1714,7 @@ class Painter {
     else {
       const from = index * 24 + (late ? 12 : 0);
       for (let c = 0; c < 4; c++)
-        for (let r = 0; r < 3; r++) m[c * 4 + r] = this.#models[from + c * 3 + r] ?? 0;
+        for (let r = 0; r < 3; r++) m[c * 4 + r] = poses[from + c * 3 + r] ?? 0;
     }
     this.#gl.uniformMatrix4fv(place, false, m);
   }
@@ -1734,12 +1746,29 @@ class Painter {
       if (draw.program === 3) {
         const patch = this.#coverPatches.get(draw.herd);
         if (!patch) continue;
-        const used = clip.cover(draw.mesh - TUFT, patch, this.#plants, this.#weak);
+        const used = clip.cover(
+          draw.mesh - TUFT,
+          patch,
+          this.#plants,
+          this.#weak,
+          bit === MIRRORED,
+        );
         if (!used) continue;
         herd = this.#instances(draw.herd, this.#plants, used);
       }
       if (!mesh || (draw.herd !== NONE && !herd?.count)) continue;
-      if (bit === REFLECTED) {
+      // Clipping posts have articulated world transforms, but no
+      // vehicle slot, tyre contacts, paint or driver uniforms.
+      const post = draw.mesh === BOLLARDS || draw.mesh === BOLLARDS + 1;
+      if (post) {
+        const pose = draw.badge * 24 + 9;
+        const m = this.#posts;
+        if (
+          pose + 2 >= m.length ||
+          clip.outside(m[pose]!, m[pose + 1]!, m[pose + 2]!, 0.82, 0.82, 0.82)
+        )
+          continue;
+      } else if (bit === REFLECTED) {
         const i = draw.model / FRAMES_PER_CAR;
         const matrix = this.#roadViews.subarray(16 * i, 16 * i + 16);
         if (
@@ -1818,8 +1847,10 @@ class Painter {
         gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, mesh.indexType, 0, 4);
         continue;
       }
-      this.#sendModel(program.at("model"), draw.model, false);
-      this.#sendModel(program.at("model_before"), draw.model, true);
+      const transform = post ? draw.badge : draw.model;
+      const poses = post ? this.#posts : this.#models;
+      this.#sendModel(program.at("model"), transform, false, poses);
+      this.#sendModel(program.at("model_before"), transform, true, poses);
       let bent = false;
       if (draw.model !== NONE) {
         const car = Math.floor(draw.model / FRAMES_PER_CAR);
@@ -1949,9 +1980,9 @@ class Painter {
           offset,
         );
       } else if (bit === DOORS) {
-        // body.cabin starts with the front and rear quads. Draw the
-        // door glass here without a second layer over the windscreen.
-        const side = 12;
+        // The cockpit pass already includes a wet windscreen.
+        // Skip the formed front and rear sheets, drawing just the sides.
+        const side = this.#windows.get(draw.mesh - 284)!.sideFirst;
         const bytes = mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4;
         gl.drawElements(gl.TRIANGLES, mesh.count - side, mesh.indexType, side * bytes);
       } else if (kind === 5 && mesh.bonnet > 0) {
@@ -2658,18 +2689,6 @@ class Painter {
 
     probePlane(this.#blockData, this.#footprints, this.#models, car);
 
-    // What the paint reflects, two sides of the cube a frame. All six after a cut.
-    if (refresh) {
-      this.#mirrorAt = car;
-      this.#sendFrame({ ...about, eye: car });
-      const inSeat = head[28] === 1;
-      if (inSeat) this.#drawRearview(car);
-      // The cockpit needs a sharp view behind it every moving frame.
-      // Let the rougher reflections on the dash and bonnet refresh in turn.
-      if (cut || this.#mirrorDone < 6) this.#drawMirror(car, 6);
-      else if (!inSeat) this.#drawMirror(car, this.#weak ? 1 : 2);
-      else if (!this.#weak || this.#frame % 2 === 0) this.#drawMirror(car, 1);
-    }
     this.#sendFrame(about);
 
     // What the sun sees.
@@ -2702,6 +2721,22 @@ class Painter {
       });
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
+
+    // What the paint reflects, two sides of the cube a frame. All six after a cut.
+    if (refresh) {
+      this.#mirrorAt = car;
+      // The sun maps are centred on the camera. Translate their input
+      // from the capture origin before looking up the shadow at a root.
+      this.#sendFrame({ eye: car, suns: suns.map((m) => shiftLens(m, eye, car)) });
+      const inSeat = head[28] === 1;
+      if (inSeat) this.#drawRearview(car);
+      // The cockpit needs a sharp view behind it every moving frame.
+      // Let the rougher reflections on the dash and bonnet refresh in turn.
+      if (cut || this.#mirrorDone < 6) this.#drawMirror(car, 6);
+      else if (!inSeat) this.#drawMirror(car, this.#weak ? 1 : 2);
+      else if (!this.#weak || this.#frame % 2 === 0) this.#drawMirror(car, 1);
+      this.#sendFrame(about);
+    }
 
     // Frozen exposures look into the live wave field at its last
     // world origin. Moving the lens must never scroll or clear it.
@@ -3101,6 +3136,7 @@ export const startDrive: Start = async (
       else if (kind === REAR_TRAILS) painter.loose("rear-film", body);
       else if (kind === REAR_RUNS) painter.loose("rear-streams", body);
       else if (kind === REAR_CROWNS) painter.loose("rear-impacts", body);
+      else if (kind === POSTS) painter.posts(body);
       else if (kind === PRESSURE) painter.pressure(body);
       else if (kind === SHEETS) painter.loose("sheets", body);
       else if (kind === JETS) painter.loose("jets", body);
@@ -3199,13 +3235,15 @@ export const startDrive: Start = async (
                   school: {
                     lesson: drill,
                     entry:
-                      entry === 3
-                        ? "tandem"
-                        : entry === 2
-                          ? "flick"
-                          : entry === 1
-                            ? "kick"
-                            : "open",
+                      entry === 4
+                        ? "clipping"
+                        : entry === 3
+                          ? "tandem"
+                          : entry === 2
+                            ? "flick"
+                            : entry === 1
+                              ? "kick"
+                              : "open",
                     grade: cues[38] ?? 0,
                     best: cues[39] ?? 0,
                     credit: cues[32] ?? 0,

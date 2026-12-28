@@ -1,0 +1,327 @@
+type Entry is data = $Entry { name: String, items: #[U32], id: U32 }
+type Tree is data = | $Leaf U32 | $Many (#[Tree])
+
+type List is data = | $Nil | $Cons { head: U32, tail: List }
+
+type Wide is data = $Wide {
+  a: U64,
+  b: U64,
+  c: U64,
+  d: U64,
+  e: U64,
+  f: U64,
+  g: U64,
+  h: U64,
+  i: U64,
+  j: U64,
+  items: #[U32],
+  name: String
+}
+
+type Program is data = $Program { ids: #[U32], names: #[String], rows: #[#[U32]] }
+
+func table (g: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0u32..(50 + g * 997 % 3000):
+    out := self.push (i * g + 1)
+  return out
+
+func total (xs: #[U32]): U32 =>
+  let sum = 0u32
+  for x in xs:
+    sum := self * 31 + x
+  return sum
+
+func text (n: U32) -> (w: U32): String =>
+  let out = "entry "
+  for _ in 0u32..(n % 9 + 1):
+    out := $"{self}-{w}"
+  return out
+
+func entry (words: *#[U32]) -> (g: U32): Entry =>
+  let t = table g
+  let w = words.get g |> Maybe.unwrap_or 0
+  return $Entry { name: text g w, items: t, id: g }
+
+func entries (words: *#[U32]) -> (g: U32): #[Entry] =>
+  let out: #[Entry] = #[]
+  for i in 0u32..(g % 20 + 1):
+    out := self.push (entry words (g + i))
+  return out
+
+func sum_entry (e: Entry): U32 =>
+  let sum = e.id + total e.items
+  let name = e.name
+  return sum * 33 + name.length
+
+func seeds (): *#[U32] => @freeze #[i * 7 | i <- 0u32..1024]
+
+io records (n: U32): U32 =>
+  let words = seeds ()
+  let all = @par_spark #[entry words g | g <- 0u32..n]
+  let sum = 0u32
+  for one in all:
+    sum := self * 7 + sum_entry one
+  return sum
+
+io nested_lists (n: U32): U32 =>
+  let words = seeds ()
+  let all = @par_spark #[entries words g | g <- 0u32..n]
+  let sum = 0u32
+  for list in all:
+    for one in list:
+      sum := self * 7 + sum_entry one
+  return sum
+
+func tree (depth: U32) -> (g: U32): Tree =>
+  if depth == 0:
+    return $Leaf g
+  let out: #[Tree] = #[]
+  for i in 0u32..(g % 4 + 1):
+    out := self.push (tree (depth - 1) (g * 5 + i))
+  return $Many out
+
+func sum_tree (t: Tree): U32 => case t of
+  $Leaf x => x + 1
+  $Many xs => do:
+    let sum = 3u32
+    for x in xs:
+      sum := self * 31 + sum_tree x
+    return sum
+
+io trees (n: U32): U32 =>
+  let all = @par_spark #[tree 5 g | g <- 0u32..n]
+  let sum = 0u32
+  for one in all:
+    sum := self * 7 + sum_tree one
+  return sum
+
+func inner (g: U32): U32 =>
+  let parts = @par_spark #[table (g + i) | i <- 0u32..40]
+  let sum = 0u32
+  for one in parts:
+    sum := self * 7 + total one
+  return sum
+
+io nested_par (n: U32): U32 =>
+  let all = @par_spark #[inner g | g <- 0u32..n]
+  return total all
+
+io reduce (n: U32): U32 =>
+  return @par_reduce 0u32 (func a => func b => a * 3 + b) #[total (table g) | g <- 0u32..n]
+
+io grid (n: U32): U32 =>
+  let all = @par_spark #[table (y * 10 + x) | y <- 0u32..n, x <- 0u32..7]
+  let sum = 0u32
+  for one in all:
+    sum := self * 7 + total one
+  return sum
+
+func kept (words: *#[U32]) -> (g: U32): (*#[U32], #[U32]) =>
+  if g % 3 == 0: return (words, table g)
+  return (@freeze (table g), table (g + 1))
+
+io frozen (n: U32): U32 =>
+  let words = seeds ()
+  let all = @par_spark #[kept words g | g <- 0u32..n]
+  let sum = 0u32
+  for (a, b) in all:
+    for x in a:
+      sum := self * 31 + x
+    sum := self * 7 + total b
+  return sum
+
+io again (n: U32): U32 =>
+  let sum = 0u32
+  let old: #[#[U32]] = #[]
+  for turn in 0u32..20:
+    let all = @par_spark #[table (g + turn) | g <- 0u32..n]
+    let own_table = table turn
+    for one in all:
+      sum := self * 7 + total one
+    if turn % 10 == 0: old := self.push own_table
+  for one in old:
+    sum := self * 5 + total one
+  return sum
+
+func chain (n: U32) -> (g: U32): List =>
+  if n == 0: return $Nil
+  return $Cons { head: n * g, tail: chain (n - 1) g }
+
+func sum_list (l: List): U32 => case l of
+  $Nil => 1
+  $Cons { head, tail } => head + 31 * sum_list tail
+
+io lists (n: U32): U32 =>
+  let all = @par_spark #[chain (g % 50) g | g <- 0u32..n]
+  let sum = 0u32
+  for l in all:
+    sum := self * 7 + sum_list l
+  return sum
+
+func wide (g: U32): Wide =>
+  let x = g.to_u64
+  return $Wide {
+    a: x,
+    b: x + 1,
+    c: x + 2,
+    d: x + 3,
+    e: x + 4,
+    f: x + 5,
+    g: x + 6,
+    h: x + 7,
+    i: x + 8,
+    j: x * x,
+    items: #[g, g + 1],
+    name: $"w{g}"
+  }
+
+io wides (n: U32): U32 =>
+  let all = @par_spark #[wide g | g <- 0u32..n]
+  let sum = 0u32
+  for w in all:
+    let items = w.items
+    let name = w.name
+    sum := self * 7 + w.j.to_u32 + w.d.to_u32 + items.length + (items.get 1 |> Maybe.unwrap_or 0) + name.length
+  return sum
+
+func program (n: U32): Program =>
+  return $Program {
+    ids: #[i | i <- 0u32..n],
+    names: #[$"name{i}" | i <- 0u32..n],
+    rows: #[#[i, i + 1, i * i] | i <- 0u32..n]
+  }
+
+func check (p: * Program) -> (part: U32): #[String] =>
+  let out: #[String] = #[]
+  let ids = p.ids
+  let names = p.names
+  let rows = p.rows
+  for i in 0u32..ids.length:
+    if i % 4 == part:
+      let row = rows.get i |> Maybe.unwrap_or #[]
+      let name = names.get i |> Maybe.unwrap_or ""
+      let size = row.length
+      let square = row.get 2 |> Maybe.unwrap_or 0
+      out := self.push $"{name}: {size} {square}"
+  return out
+
+io checked (n: U32): U32 =>
+  let p = @freeze (program n)
+  let all = @par_spark #[check p part | part <- 0u32..4]
+  let sum = 0u32
+  for list in all:
+    for text in list:
+      sum := self * 31 + text.length
+  return sum + n
+
+io maybe (n: U32): U32 =>
+  let all = @par_spark #[if g % 3 == 0 then $Nothing else $Just #[g, g * g] | g <- 0u32..n]
+  let sum = 0u32
+  for one in all:
+    let more = case one of
+      $Nothing => 1
+      $Just xs => xs.get 1 |> Maybe.unwrap_or 0
+    sum := self * 5 + more
+  return sum
+
+io joined (n: U32): U32 =>
+  let all = @par_reduce #[0u32] (func a => func b => a.concat b) #[#[g, g + 1] | g <- 0u32..n]
+  let sum = all.length
+  for x in all:
+    sum := self * 31 + x
+  return sum
+
+func many (g: U32): U32 =>
+  let rows: #[#[U32]] = #[]
+  for i in 0u32..(9000 + g):
+    rows := self.push #[i, g]
+  let sum = 0u32
+  for r in rows:
+    sum := self * 3 + (r.get 0 |> Maybe.unwrap_or 0) + (r.get 1 |> Maybe.unwrap_or 0)
+  return sum
+
+io slots (n: U32): U32 =>
+  let all = @par_spark #[many g | g <- 0u32..n]
+  let sum = 0u32
+  for one in all:
+    sum := self * 31 + one
+  return sum
+
+func fails (g: U32): U32 =>
+  let xs = table g
+  let part = 100 / (g - 5)
+  return xs.length + part
+
+io bad (n: U32): U32 =>
+  let all = @par_spark #[fails g | g <- 0u32..n]
+  return all.length
+
+func inner_sparks (g: U32): U32 =>
+  let xs = #[g, g + 1, g + 2]
+  let fixed = @freeze (@copy xs)
+  let plain = @par_spark #[(fixed.get (i % 3) |> Maybe.unwrap_or 0) * i | i <- 0u32..50]
+  let sum = 0u32
+  for x in plain:
+    sum := self * 3 + x
+  return sum + @par_reduce 0u32 (func a => func b => a + b) #[i * g | i <- 0u32..70]
+
+io mixed (n: U32): U32 =>
+  let all = @par_spark #[inner_sparks g | g <- 0u32..n]
+  let sum = 0u32
+  for x in all:
+    sum := self * 3 + x
+  return sum
+
+func every_square (): *#[U32] => @freeze #[i * i | i <- 0u32..3000]
+let squares: *#[U32] = every_square ()
+let numbers: #[String] = #["one", "two", "three"]
+
+func reads_constants (g: U32): (*#[U32], U32) =>
+  let number = numbers.get (g % 3) |> Maybe.unwrap_or ""
+  let square = squares.get (g % 3000) |> Maybe.unwrap_or 0
+  return (squares, number.length + square)
+
+// The module makes its constants when it starts, so that all workers share them.
+io constants (n: U32): U32 =>
+  let all = @par_spark #[reads_constants g | g <- 0u32..n]
+  let rows = #[#[g | _ <- 0u32..50] | g <- 0u32..20]
+  let sum = 0u32
+  for (values, one) in all:
+    sum := self * 31 + total values + one
+  for (_, one) in #[reads_constants g | g <- 0u32..n]:
+    sum := self * 31 + one
+  for row in rows:
+    sum := self * 7 + total row
+  let more = @par_spark #[#[many g] | g <- 0u32..n]
+  for (values, one) in #[reads_constants g | g <- 0u32..n]:
+    sum := self * 31 + total values + one
+  for one in more:
+    sum := self * 7 + total one
+  return sum
+
+func make_seq (g: U32): U32 =>
+  let a = Seq.repeat (g % 700 + 1) g
+  let b = Seq.ramp (g % 300 + 5) g 3
+  for i in 0u32..40:
+    a := self.push (g + i)
+  let c = Seq.concat a b
+  let sum = c.length
+  for x in c.reverse:
+    sum := self * 31 + x
+  for x in a:
+    sum := self * 7 + x
+  return sum
+
+// The program fills a sequence before and after the workers make theirs.
+io seqs (n: U32): U32 =>
+  let mine = Seq.repeat 300 5u32
+  mine := self.push 3
+  let all = @par_spark #[make_seq g | g <- 0u32..n]
+  let sum = 0u32
+  for x in all:
+    sum := self * 3 + x
+  mine := self.push 4
+  for x in mine:
+    sum := self * 3 + x
+  return sum
