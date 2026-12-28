@@ -20,6 +20,14 @@ import check.types;
 import check.diagnostic_code;
 import check.wire_schema;
 import direct.writer;
+import direct.unused;
+import direct.given;
+import direct.joined;
+import direct.known_cases;
+import direct.prune;
+import direct.remembered;
+import direct.sure;
+import direct.relocations;
 import direct.types;
 import direct.emit;
 import direct.function;
@@ -268,6 +276,11 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         let par_sig = g.module.signature([wasm::VT_i32], [wasm::VT_i32]);
         g.s.par_dispatch_import = g.module.importFunction("squid:par", "dispatch", par_sig);
     }
+    // A worker cannot call the host, so that a program with traces has none that create arrays.
+    var has_trace = false;
+    for unit in g.units { if hasTrace(unit) { has_trace = true; break; } }
+    g.s.par_storage = g.s.par_dispatch_import != 0xffffffff && !has_trace && squid_direct_function::needsParallelStorage(g);
+    wasm::setParallelStorage(g.s.par_storage);
     for unit in g.units {
         if !hasTrace(unit) { continue; }
         let trace_sig = g.module.signature([wasm::VT_i32, wasm::VT_i32], []);
@@ -400,11 +413,11 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         g.s.staged_dep_units[sj] = key;
     }
     g.s.staged_dep_units_valid = true;
-    var ss_rodata_end: u32 = squid_direct_runtime::arena_start;
+    var ss_rodata_end: u32 = squid_direct_runtime::arenaStart();
     if g.s.ss_static_cursor > ss_rodata_end {
         ss_rodata_end = (g.s.ss_static_cursor + 15) & 0xfffffff0;
     } else if g.s.ss_bss_bytes != 0 {
-        ss_rodata_end = (squid_direct_runtime::arena_start + g.s.ss_bss_bytes + 15) & 0xfffffff0;
+        ss_rodata_end = (squid_direct_runtime::arenaStart() + g.s.ss_bss_bytes + 15) & 0xfffffff0;
     }
     if g.module.data.len != 0 && g.module.data_segments.len == 0 {
         let rbase = if g.s.rodata_started { g.s.rodata_base } else { ss_rodata_end };
@@ -412,7 +425,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         let rodata_end = (rbase + (g.module.data.len as u32) + 15) & 0xfffffff0;
         if rodata_end > ss_rodata_end { ss_rodata_end = rodata_end; }
     }
-    if g.module.data.len != 0 || g.s.ss_bss_bytes != 0 || g.s.ss_static_cursor > squid_direct_runtime::arena_start {
+    if g.module.data.len != 0 || g.s.ss_bss_bytes != 0 || g.s.ss_static_cursor > squid_direct_runtime::arenaStart() {
         if !g.module.has_memory {
             g.module.has_memory = true;
             g.module.memory_pages = 1;
@@ -440,6 +453,24 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         }
     }
     g.module.memory64 = wasm::memory64Enabled();
+    // A later build changes constants of a recorded module in place, so that its bodies stay as they are.
+    squid_direct_function::finishOperations(g);
+    if !g.module.memory64 && !squid_direct_relocations::isRecording() {
+        let r_unused = squid_phase_profile::region("direct.unused", entry, 0, 0);
+        var reader = squid_direct_unused::Pass {};
+        if g.s.has_rt && g.s.rt.layout.flat_owners != 0 { squid_direct_function::findArrayParameters(g); }
+        wasm::inlineAll(g.module);
+        if g.s.has_rt { reader.next_array = g.s.rt.owner_top; }
+        squid_direct_given::run(g.module, reader);
+        squid_direct_unused::run(g.module, reader);
+        squid_direct_known_cases::run(g.module);
+        squid_direct_prune::run(g.module);
+        squid_direct_joined::run(g.module, reader);
+        squid_direct_prune::run(g.module);
+        squid_direct_remembered::run(g.module, reader);
+        squid_direct_sure::run(g.module, reader);
+        r_unused.exitWithItems(g.module.functions.len, g.module.text.len);
+    }
     let r_asm = squid_phase_profile::region("direct.assemble", entry, 0, 0);
     wasm::assemble(g.module, bytes);
     r_asm.exitWithItems(g.module.functions.len, bytes.len);

@@ -5523,8 +5523,12 @@ fn streamField(m: const Module&, id: u32, binding: u32, name: const u8[:]) -> bo
     return field.present && field.value == name;
 }
 
-fn streamStepFields(unit: const Module&, root: u32) -> u32, u32 {
+fn streamStepFields(g: Generator&, unit: const Module&, root: u32) -> u32, u32 {
     if root == 0 || unit.node(root).tag != core::Tag.construct { return 0, 0; }
+    // A user-defined Step-shaped record may check its payload on every
+    // construction. Neither a folded sum nor a vector may skip that trap.
+    let ctor = unit.constructor(unit.node(root).a);
+    if hasConstructorInvariants(g, unit, unit.typeOf(root), ctor.tag) { return 0, 0; }
     let rec = unit.node(root).b;
     if rec == 0 || unit.node(rec).tag != core::Tag.record || unit.children(rec).len != 2 { return 0, 0; }
     let fields = unit.children(rec);
@@ -5557,7 +5561,7 @@ fn streamAdapter(g: Generator&, m: const Module&, id: u32, kind: StreamAdapter) 
     if !body || !body.is_function || body.runtime { return 0, 0; }
     let params = unit.bodyParameters(body);
     if params.len != call.arguments.len { return 0, 0; }
-    let more, value = streamStepFields(unit, peelStreamExpr(unit, body.root));
+    let more, value = streamStepFields(g, unit, peelStreamExpr(unit, body.root));
     if more == 0 || value == 0 { return 0, 0; }
     if keep {
         if !streamField(unit, more, params[1].binding, "more") || unit.node(value).tag != core::Tag.product { return 0, 0; }
@@ -5890,7 +5894,7 @@ fn streamPairBindings(m: const Module&, stmt: u32, param: u32) -> u32, u32 {
 fn noteStepSeed(g: Generator&, f: Fn&, target: BindingRef, root: u32, param: u32, arg: Val, result: Val) {
     if param == 0 || arg.len + 1 != result.len || g.types.stepPayload(result.ty) != arg.ty { return; }
     let m .= g.units[target.unit - 1];
-    let flag, value = streamStepFields(m, forwardingRoot(m, root));
+    let flag, value = streamStepFields(g, m, forwardingRoot(m, root));
     if flag == 0 || !isConstIntVal(m, flag, 1) || localRef(m, value) != param { return; }
     recordConstU32(f, w(g, result, 0), 1, target.unit, flag);
     for i in 0..(arg.len as i64) {
@@ -5969,7 +5973,7 @@ fn groupResult(g: Generator&, m: const Module&, tail: const u32[:], results: con
     if ret.tag != core::Tag.return_ || ret.c != 0 { return false; }
     var demand: u32 = 0;
     if tail.len == 1 {
-        let more, values = streamStepFields(m, ret.a);
+        let more, values = streamStepFields(g, m, ret.a);
         if !groupValues(m, values, results) { return false; }
         demand = more;
     } else {
@@ -6031,7 +6035,7 @@ fn mappedCallbacks(g: Generator&, kc: const KnownClosure&, m: const Module&, stm
     if loop_node.tag != core::Tag.comptime_for || m.extra[loop_node.c + 2] != 3 ||
         m.extra[loop_node.c + 1] != 1 || m.node(loop_node.b).tag != core::Tag.block_ { return false; }
     let carry = m.loop_carries[m.extra[loop_node.c]];
-    let demand, fields = streamStepFields(m, ret.a);
+    let demand, fields = streamStepFields(g, m, ret.a);
     if carry.incoming != start.a || demand == 0 || fields == 0 ||
         localRef(m, demand) != carry.outgoing || localRef(m, fields) != value.a { return false; }
     let row = m.children(loop_node.b);
@@ -6132,7 +6136,7 @@ recursive fn continuingResult(g: Generator&, unit: u32, root: u32, depth: u32) -
 }
 
 fn continuingPayload(g: Generator&, m: const Module&, id: u32) -> u32 {
-    let more, value = streamStepFields(m, id);
+    let more, value = streamStepFields(g, m, id);
     if more != 0 {
         if !isConstIntVal(m, more, 1) { return 0; }
         return value;
@@ -6587,7 +6591,7 @@ fn streamTakeStep(g: Generator&, m: const Module&, guard_id: u32, ret: u32, coun
     let exit = m.node(stmts[1]);
     if left.tag != core::Tag.bind || left.c != 0 || !streamCounterOp(m, left.b, core::Op.sub, counter, 1) ||
         exit.tag != core::Tag.return_ { return false; }
-    let more, value = streamStepFields(m, exit.a);
+    let more, value = streamStepFields(g, m, exit.a);
     if more == 0 || !streamCounterOp(m, more, core::Op.not_equal, left.a, 0) ||
         m.node(value).tag != core::Tag.product { return false; }
     let pair = m.children(value);
@@ -7082,7 +7086,7 @@ fn singleStreamTraversal(g: Generator&, m: const Module&, root: u32, step: u32, 
 // A counter may be bypassed only if it cannot be observed afterwards.
 // Match the actual Step destructuring and result, including the flag
 // used to resume the caller of a producer stopped by its own limit.
-fn dropsStreamCounter(m: const Module&, items: const u32[:], input: u32, limit: bool) -> bool {
+fn dropsStreamCounter(g: Generator&, m: const Module&, items: const u32[:], input: u32, limit: bool) -> bool {
     if items.len != 2 { return false; }
     let unpack = m.node(items[0]);
     let ret = m.node(items[1]);
@@ -7098,7 +7102,7 @@ fn dropsStreamCounter(m: const Module&, items: const u32[:], input: u32, limit: 
         m.pattern(fields[1]).tag != core::PatternTag.product { return false; }
     let pair = m.patternChildren(fields[1]);
     if pair.len != 2 || m.pattern(pair[1]).tag != core::PatternTag.bind { return false; }
-    let more, value = streamStepFields(m, ret.a);
+    let more, value = streamStepFields(g, m, ret.a);
     if more == 0 || localRef(m, value) != m.pattern(pair[1]).a { return false; }
     let flag = m.pattern(fields[0]).a;
     if !limit { return localRef(m, more) == flag; }
@@ -7139,7 +7143,7 @@ fn streamSkipDriver(g: Generator&, m: const Module&, body: const core::Body&, it
     let root = unwrapStreamBody(tm, drop.root);
     if tm.node(root).tag != core::Tag.block_ && tm.node(root).tag != core::Tag.suite { return false; }
     g.recordInlined(target.unit, target.binding);
-    return dropsStreamCounter(tm, tm.children(root), tm.bodyParameters(drop)[0].binding, false);
+    return dropsStreamCounter(g, tm, tm.children(root), tm.bodyParameters(drop)[0].binding, false);
 }
 
 // A transparent adapter invokes its driver once with a new callback
@@ -7175,7 +7179,7 @@ fn singleStreamAdapter(g: Generator&, m: const Module&, body: const core::Body&,
     if m.node(seed).tag != core::Tag.product { return false; }
     let pair = m.children(seed);
     return pair.len == 2 && localRef(m, pair[0]) == params[0].binding && localRef(m, pair[1]) == params[3].binding &&
-        dropsStreamCounter(m, stmts[3..], out.a, true);
+        dropsStreamCounter(g, m, stmts[3..], out.a, true);
 }
 
 // A suffix does not report how many items preceded it. Only move a
@@ -7380,6 +7384,53 @@ fn selectStreamRange(g: Generator&, f: Fn&, selection: const StreamSelection&, i
     }
 }
 
+// The type that is in memory for `ty`: types with one constructor add nothing to what they hold.
+fn heldType(g: Generator&, ty: Ty) -> Ty {
+    var held = ty;
+    for _ in 0..8 {
+        if tagOf(g, held) != wasmty::Tag.nominal { return held; }
+        let cases, err = g.types.variants(held);
+        if err != Error.none { g.dropFailure(); return held; }
+        if cases.len != 1 { return held; }
+        held = g.types.variant_payloads[cases.payloads];
+    }
+    return held;
+}
+
+// What `id` holds, if all it does is to put a value in types with one
+// constructor, there or in a function like `from_number`.
+fn heldValue(g: Generator&, unit: const Module&, id: u32) -> u32 {
+    var at = id;
+    for _ in 0..8 {
+        let n = unit.node(at);
+        if n.tag == core::Tag.construct {
+            if n.b == 0 || hasConstructorInvariants(g, unit, unit.typeOf(at), unit.constructor(n.a).tag) { return at; }
+            at = n.b;
+            continue;
+        }
+        if n.tag != core::Tag.call { return at; }
+        let call = unit.call(at);
+        let target = g.resolve(unit, call.target);
+        if call.arguments.len != 1 || !g.hasUnit(target.unit) { return at; }
+        let tm .= g.units[target.unit - 1];
+        let body .= tm.body(target.binding);
+        if !body || !body.is_function { return at; }
+        let params = tm.bodyParameters(body);
+        let root = unwrapSingleBody(tm, body.root);
+        if params.len != 1 || root == 0 { return at; }
+        var inner = scratchReturned(tm, root);
+        for _ in 0..8 {
+            let c = tm.node(inner);
+            if c.tag != core::Tag.construct || c.b == 0 || hasConstructorInvariants(g, tm, tm.typeOf(inner), tm.constructor(c.a).tag) { break; }
+            inner = c.b;
+        }
+        if localRef(tm, inner) != params[0].binding { return at; }
+        g.recordInlined(target.unit, target.binding);
+        at = call.arguments[0];
+    }
+    return at;
+}
+
 // A single push of each input in order has the same layout as extend.
 // Accept either a bound element or an unchanged index from 0..xs.length.
 // A mapper, cancellation, conditional or additional work prevents copying.
@@ -7417,7 +7468,7 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
         same[0] = c.iteration;
         let matched, pushed = matchPushOnSet(g, m, dst.ty, bind.b, same, 1);
         if !matched { return false, Error.none; }
-        item = pushed;
+        item = heldValue(g, m, pushed);
     }
     var source = input;
     var receiver = info.first;
@@ -7431,8 +7482,8 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
     } else if localRef(m, item) != pat.a { return false, Error.none; }
     if (tagOf(g, source.ty) != wasmty::Tag.view && tagOf(g, source.ty) != wasmty::Tag.array) ||
         findDirectArrayBySlot(f, w(g, source, 0)) >= 0 { return false, Error.none; }
-    let element = g.types.node(dst.ty).a;
-    if !isScalarTag(tagOf(g, element)) || element != g.types.node(source.ty).a ||
+    let element = heldType(g, g.types.node(dst.ty).a);
+    if !isScalarTag(tagOf(g, element)) || element != heldType(g, g.types.node(source.ty).a) ||
         findDirectArrayBySlot(f, w(g, dst, 0)) >= 0 { return false, Error.none; }
     let out = g.s.vals[outgoing.start];
     let err = copy(g, f, state, out, id);
@@ -7441,7 +7492,7 @@ fn tryEmitAppendSource(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, ite
     if lerr != Error.none { return false, lerr; }
     lget(g, length);
     let nonempty = open(g, f, OP_if_);
-    let _, cerr = emitArrayExtend(g, f, dst, source, m.typeOf(receiver), id, false, length, true);
+    let _, cerr = emitArrayExtend(g, f, dst, source, m.typeOf(receiver), id, false, length, true, f.fresh_loop == squid_direct_emit::key64(f.unit, id) && !stepped);
     if cerr != Error.none { return false, cerr; }
     if stepped { i32Const(g, 1); lset(g, w(g, out, 0)); }
     popCheckedArraysAt(f, nonempty);
@@ -7511,6 +7562,86 @@ fn prepareStreamCursor(g: Generator&, f: Fn&, id: u32, state: Val) -> bool {
     return true;
 }
 
+// `#[f x | x <- xs]` has as many elements as `xs`, so the array gets its size
+// at once, and no push needs to look whether there is room.
+fn prepareCollect(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, state: Val, source: Val, index: u32, end: u32, ptr_view_step: u32) -> bool {
+    let slot = w(g, state, 0);
+    let gen = w(g, state, 1);
+    // Worker handles carry (entry, entry) or (base, length) instead of a (slot, gen) pair.
+    if info.kind != core::LoopKind.array || !knownMutable(g, f, state) ||
+        slot == gen || findDirectArrayBySlot(f, slot) >= 0 ||
+        findWorkerM(g, f, slot, gen) >= 0 || findWorkerR(g, f, slot, gen) >= 0 { return false; }
+    let m .= g.units[f.unit - 1];
+    let c = m.loopCarries(id)[0];
+    if onlyPush(g, m, info.body, state.ty, c.iteration, c.backedge) == 0 { return false; }
+    let item, eerr = elementOf(g, f, state.ty, id);
+    if eerr != Error.none { return false; }
+    let size, serr = stride(g, f, item, id);
+    if serr != Error.none || size == 0 || size > 65536 { return false; }
+    let trip = local32(g, f);
+    streamTripCount(g, source, index, end, ptr_view_step);
+    lset(g, trip);
+    collectInto(g, f, w(g, state, 0), w(g, state, 1), trip, size, f.fresh_loop == squid_direct_emit::key64(f.unit, id));
+    reportDecision(g, f, id, "capacity", "proven", "collect");
+    return true;
+}
+
+// Make room for `trip` more elements, which are then all pushed.
+fn collectInto(g: Generator&, f: Fn&, slot: u32, gen: u32, trip: u32, size: u32, fresh: bool = false) {
+    let cg = findCheckedGrow(f, slot, gen);
+    lget(g, trip);
+    let nonempty = open(g, f, OP_if_);
+    let entry = local32(g, f);
+    let length = local32(g, f);
+    let base = local32(g, f);
+    if cg >= 0 {
+        lget(g, checkedEntry(g, f, cg));
+        ltee(g, entry);
+    } else {
+        lget(g, slot); lget(g, gen); callf(g, g.runtime_().check); ltee(g, entry);
+    }
+    if fresh {
+        op(g, OP_drop);
+        i32Const(g, 0); lset(g, length);
+        fillFreshArray(g, f, entry, trip, size);
+    } else {
+        loadI32(g, rt::entry_length); lset(g, length);
+        // Include previous yields. Reject wraparound before reserve checks the
+        // element and byte limits and establishes mutability.
+        lget(g, trip); i32Const(g, rt::max_elements); op(g, OP_i32_gt_u); trap(g, f);
+        lget(g, slot); lget(g, gen);
+        lget(g, length); lget(g, trip); op(g, OP_i32_add);
+        i32Const(g, size); callf(g, g.runtime_().reserve);
+    }
+    lget(g, entry); loadI32(g, rt::entry_base); lset(g, base);
+    popCheckedArraysAt(f, nonempty);
+    close(g, f);
+    if fresh {
+        // A freshly allocated collection cannot alias any live array, view, or boxed field.
+        invalidateCheckedSlot(f, slot, gen, true);
+    } else {
+        let keep_borrows = !f.exported && !(g.s.has_rt && mayFork(g, f)) && g.s.handle_cells_len == f.handle_cells_base &&
+            f.handler_state.len == 0 && f.evidence_context == 0;
+        invalidateCheckedArrayState(f, true, keep_borrows);
+        if keep_borrows && f.checked_views_len != 0 {
+            var vout: i64 = 0;
+            for vi in 0..f.checked_views_len {
+                let ve = f.checked_views[vi];
+                if !(ve.slot == slot && ve.generation == gen) {
+                    f.checked_views[vout] = ve;
+                    vout += 1;
+                }
+            }
+            f.checked_views_len = vout;
+        }
+    }
+    f.append_slot = slot;
+    f.append_generation = gen;
+    f.append_entry = entry;
+    f.append_base = base;
+    f.append_length = length;
+}
+
 // The return value tells the caller whether to clear a cached append slot.
 // Seeking is independent of that cache and also works for other consumers.
 fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
@@ -7524,6 +7655,7 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
     if carries.len != 1 || carries[0].backedge == 0 { return false; }
     let state = g.s.vals[iteration.start];
     if state.len < 2 { return false; }
+    if tagOf(g, state.ty) == wasmty::Tag.array { return allow_collect && prepareCollect(g, f, id, info, state, source, index, end, ptr_view_step); }
     let payload = g.types.stepPayload(state.ty);
     if payload == 0 { return false; }
     let pat = m.pattern(info.pattern);
@@ -7597,7 +7729,8 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
     if serr != Error.none || size == 0 { return false; }
     let slot = w(g, state, (wrappers as i64) + 1);
     let gen = w(g, state, (wrappers as i64) + 2);
-    if findDirectArrayBySlot(f, slot) >= 0 { return false; }
+    if slot == gen || findDirectArrayBySlot(f, slot) >= 0 ||
+        findWorkerM(g, f, slot, gen) >= 0 || findWorkerR(g, f, slot, gen) >= 0 { return false; }
     if seekable { lget(g, trip); }
     else { streamTripCount(g, source, index, end, ptr_view_step); }
     for i in 0..wrappers {
@@ -7616,41 +7749,23 @@ fn prepareStreamLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, itera
             lget(g, count); i32Const(g, 0); op(g, OP_i32_ne); op(g, OP_i32_and); op(g, OP_select);
         }
     }
-    ltee(g, trip);
-    let nonempty = open(g, f, OP_if_);
-    let entry = local32(g, f);
-    let length = local32(g, f);
-    let base = local32(g, f);
-    lget(g, slot); lget(g, gen); callf(g, g.runtime_().check); ltee(g, entry);
-    loadI32(g, rt::entry_length); lset(g, length);
-    // Include previous yields. Reject wraparound before reserve checks the
-    // element and byte limits and establishes mutability.
-    lget(g, trip); i32Const(g, rt::max_elements); op(g, OP_i32_gt_u); trap(g, f);
-    lget(g, slot); lget(g, gen);
-    lget(g, length); lget(g, trip); op(g, OP_i32_add);
-    i32Const(g, size); callf(g, g.runtime_().reserve);
-    lget(g, entry); loadI32(g, rt::entry_base); lset(g, base);
-    popCheckedArraysAt(f, nonempty);
-    close(g, f);
-    invalidateCheckedContainers(f);
-    f.append_slot = slot;
-    f.append_generation = gen;
-    f.append_entry = entry;
-    f.append_base = base;
-    f.append_length = length;
+    lset(g, trip);
+    collectInto(g, f, slot, gen, trip, size);
     reportDecision(g, f, id, "capacity", "proven", "stream_collect");
     return true;
 }
 
-fn streamOp(g: Generator&, m: const Module&, id: u32) -> core::Op {
+// Only a primitive operation or a dispatch that resolves to its exact
+// primitive alias can be reassociated. A user method can have effects.
+fn streamOp(g: Generator&, m: const Module&, id: u32, operand: Ty = wasmty::u32_) -> core::Op {
     let n = m.node(id);
-    if n.tag == core::Tag.scalar { return n.op; }
-    if n.tag != core::Tag.associated { return core::Op.none; }
-    if n.op != core::Op.none { return n.op; }
-    let op_, alias, ok = resolveSparkScalarOp(g, m, n.op, n.c, true, wasmty::u32_);
-    if !ok { return core::Op.none; }
+    let associated = n.tag == core::Tag.associated;
+    if !associated && n.tag != core::Tag.scalar { return core::Op.none; }
+    let member = if associated { n.c } else { 0 };
+    let machine, alias, ok = resolveSparkScalarOp(g, m, n.op, member, associated || n.c == 1, operand);
+    if !ok || machine == core::Op.none { return core::Op.none; }
     if alias.binding != 0 { g.recordInlined(alias.unit, alias.binding); }
-    return op_;
+    return machine;
 }
 
 // Peel at most one iter.fold adapter forwarding both arguments unchanged.
@@ -7948,12 +8063,35 @@ fn streamSource(g: Generator&, f: Fn&, value: Val, loop_id: u32) -> u32, u32 {
     if tagOf(g, value.ty) == wasmty::Tag.array { return base, length; }
     let start = w(g, value, 2);
     let len = w(g, value, 3);
-    checkViewExtent(g, f, start, len, length, loop_id);
+    ensureViewExtent(g, f, w(g, value, 0), w(g, value, 1), start, len, length, loop_id);
     return emitOffsetAddress(g, f, base, start, 4), len;
 }
 
 fn plainViewReduction(reduction: const StreamReduction&, width: u32) -> bool {
     return width == 4 && reduction.count == 0 && reduction.divisor == 0;
+}
+
+// The view and its bounds checks have already run. Literal endpoints can
+// make the entire SIMD path unreachable, even in a dynamically sized array.
+fn literalViewLength(m: const Module&, id: u32) -> u32, bool {
+    if id == 0 || m.node(id).tag != core::Tag.storage { return 0, false; }
+    let kind, err = ops::opFromCode(m.node(id).c);
+    if err != squid_error::Error.none || kind != ops::Op.view { return 0, false; }
+    let args = m.children(id);
+    if args.len != 3 { return 0, false; }
+    let has_lo, lo = loopLiteral(m, args[1]);
+    let has_hi, hi = loopLiteral(m, args[2]);
+    if !has_lo || !has_hi || hi < lo { return 0, false; }
+    return hi - lo, true;
+}
+
+fn reduceViewWords(g: Generator&, acc: u32, base: u32, count: u32, mem: u32, scalar: u8) {
+    if count == 0 { return; }
+    lget(g, acc);
+    for lane in 0..count {
+        lget(g, base); op(g, OP_i32_load); emitMemArg(g, 2, (lane * 4) as u32, mem); op(g, scalar);
+    }
+    lset(g, acc);
 }
 
 // Load in descending order and alternate two accumulators. The scalar tail
@@ -7984,7 +8122,30 @@ fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: co
     if plain {
         lget(g, ptr_a); simdMemOpMem(g, SIMD_v128_load, 2, 0, mem); lset(g, vacc0);
         lget(g, ptr_a); i32Const(g, 16); op(g, OP_i32_add); lset(g, ptr_a);
-        lget(g, rem); i32Const(g, 4); op(g, OP_i32_sub); ltee(g, rem);
+        lget(g, rem); i32Const(g, 4); op(g, OP_i32_sub); lset(g, rem);
+
+        // Process 16 checked words at a time in the selected memory.
+        // Alternating accumulators lets two additions or XORs run in parallel.
+        lget(g, rem); i32Const(g, 16); op(g, OP_i32_ge_u);
+        let bulk = open(g, f, OP_if_);
+        let other = local(g, f, VT_v128);
+        v128Const4(g, 0); lset(g, other);
+        let top = open(g, f, OP_loop);
+        for k in 0..4 {
+            let slot = 3 - k;
+            let acc = if (slot & 1) == 0 { vacc0 } else { other };
+            lget(g, ptr_a); simdMemOpMem(g, SIMD_v128_load, 2, (slot as u32) * 16, mem);
+            lget(g, acc); simdOp(g, vop); lset(g, acc);
+        }
+        lget(g, ptr_a); i32Const(g, 64); op(g, OP_i32_add); lset(g, ptr_a);
+        lget(g, rem); i32Const(g, 16); op(g, OP_i32_sub); ltee(g, rem);
+        i32Const(g, 16); op(g, OP_i32_ge_u); br(g, f, OP_br_if, top);
+        close(g, f);
+        lget(g, vacc0); lget(g, other); simdOp(g, vop); lset(g, vacc0);
+        close(g, f);
+
+        // The existing four-word loop has at most three vectors left.
+        lget(g, rem);
         let more = open(g, f, OP_if_);
     }
     let r_top = open(g, f, OP_loop);
@@ -8051,9 +8212,172 @@ fn emitStreamReduction(g: Generator&, f: Fn&, plan: SparkVecPlan&, reduction: co
     return Error.none;
 }
 
-// Array and view reductions, both direct and through inlined push streams.
-// The scalar loop handles leftovers and any view whose base needs rechecking.
-fn tryEmitArrayStreamVectorReduce(
+// Sum i for i in 0..n in U32. The product needs all 64 bits before
+// dividing by two, even though the final sum wraps at 32 bits.
+fn emitTriangularSum(g: Generator&, n: u32) {
+    lget(g, n); op(g, OP_i64_extend_i32_u);
+    lget(g, n); i32Const(g, 1); op(g, OP_i32_sub); op(g, OP_i64_extend_i32_u);
+    op(g, OP_i64_mul); i64Const(g, 1); op(g, OP_i64_shr_u); op(g, OP_i32_wrap_i64);
+}
+
+// Match the resolved, typed implementation, including both returns. A
+// range-shaped record alone says nothing about the order or effects of next.
+fn unitStrideNext(g: Generator&, target: BindingRef, cursor: Ty, just_tag: u32) -> bool {
+    if !g.hasUnit(target.unit) || target.binding == 0 { return false; }
+    let m .= g.units[target.unit - 1];
+    let body .= m.body(target.binding);
+    if !body || !body.is_function || body.runtime ||
+        squid_parse_ast::isNoInlineHint(m.binding(target.binding).capability_parameters.inline_hint) { return false; }
+    let params = m.bodyParameters(body);
+    if params.len != 1 || params[0].binding == 0 { return false; }
+    let receiver, concrete = lowerInEnv(g, m, params[0].ty, Env {});
+    if !concrete || receiver != cursor { return false; }
+    let r = params[0].binding;
+    let root = peelStreamExpr(m, body.root);
+    if root == 0 || m.node(root).tag != core::Tag.block_ || m.node(root).c != 0 { return false; }
+    let stmts = m.children(root);
+    if stmts.len != 2 { return false; }
+    let check = m.node(stmts[0]);
+    if check.tag != core::Tag.if_stmt || check.c != 0 || streamOp(g, m, check.a) != core::Op.greater_equal { return false; }
+    let cmp = m.node(check.a);
+    if !streamField(m, cmp.a, r, "start") || !streamField(m, cmp.b, r, "end") { return false; }
+    if m.node(check.b).tag != core::Tag.suite || m.children(check.b).len != 1 { return false; }
+    let stop = m.node(m.children(check.b)[0]);
+    let result = m.node(stmts[1]);
+    if stop.tag != core::Tag.return_ || result.tag != core::Tag.return_ ||
+        stop.b != body.root || result.b != body.root { return false; }
+    let no = m.node(stop.a);
+    let yes = m.node(result.a);
+    if no.tag != core::Tag.construct || yes.tag != core::Tag.construct || no.b != 0 ||
+        m.constructor(no.a).tag == just_tag || m.constructor(yes.a).tag != just_tag ||
+        hasConstructorInvariants(g, m, m.typeOf(stop.a), m.constructor(no.a).tag) ||
+        hasConstructorInvariants(g, m, m.typeOf(result.a), just_tag) { return false; }
+    if yes.b == 0 || m.node(yes.b).tag != core::Tag.product { return false; }
+    let pair = m.children(yes.b);
+    if pair.len != 2 || !streamField(m, pair[0], r, "start") { return false; }
+    let rest = m.node(pair[1]);
+    if rest.tag != core::Tag.construct || rest.b == 0 || m.node(rest.b).tag != core::Tag.record ||
+        m.constructor(rest.a).nominal == 0 ||
+        !sameNominal(m.nominal(m.constructor(rest.a).nominal).identity, g.types.nominalIdentity(cursor)) ||
+        hasConstructorInvariants(g, m, m.typeOf(pair[1]), m.constructor(rest.a).tag) { return false; }
+    let fields = m.children(rest.b);
+    if fields.len != 2 { return false; }
+    for field, i in fields {
+        let dest = m.recordDestinations(rest.b)[i];
+        let name = m.fieldSpelling(m.types.recordField(m.types.node(m.typeOf(rest.b)), dest).name);
+        if !name.present { return false; }
+        if name.value == "start" {
+            let add = m.node(field);
+            if streamOp(g, m, field) != core::Op.add || !streamField(m, add.a, r, "start") ||
+                !isConstIntVal(m, add.b, 1) { return false; }
+        } else if name.value != "end" || !streamField(m, field, r, "end") { return false; }
+    }
+    g.recordInlined(target.unit, target.binding);
+    return true;
+}
+
+// A range bound to a local uses the cursor protocol. Its initializer has
+// already run. Require the complete next/unpack/break/update sequence and
+// just one other carry, and leave the cursor in its actual terminal state.
+fn tryEmitCursorSum(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo, iteration: Vals,
+    in_place: const bool[64]&) -> bool {
+    if iteration.len != 2 || in_place[0] || in_place[1] || mayFork(g, f) { return false; }
+    let m .= g.units[f.unit - 1];
+    if m.node(info.body).tag != core::Tag.suite || m.children(info.body).len != 5 { return false; }
+    let step, suite, back = iteratorBackedge(m, info.body);
+    if step.item == 0 || step.update_index != 2 || suite != info.body { return false; }
+    let moves = m.loopCarries(id);
+    let ci: i64 = if moves[0].backedge == back { 0 } else { 1 };
+    let ai = 1 - ci;
+    let cursor = g.s.vals[iteration.start + ci];
+    let acc = g.s.vals[iteration.start + ai];
+    if moves[ci].backedge != back || cursor.len != 2 || g.types.node(cursor.ty).tag != wasmty::Tag.nominal ||
+        acc.ty != wasmty::u32_ || acc.len != 1 { return false; }
+    let unpack = m.node(step.pattern_bind);
+    if unpack.c == 0 || m.node(unpack.c).tag != core::Tag.suite || m.children(unpack.c).len != 1 { return false; }
+    let exit = m.children(unpack.c)[0];
+    if exit == 0 || m.node(exit).tag != core::Tag.break_ || m.node(exit).a != id ||
+        m.node(exit).op != core::Op.none || m.breakValues(exit).len != 2 { return false; }
+    for move, i in moves {
+        if localRef(m, m.breakValues(exit)[i]) != move.iteration { return false; }
+    }
+    let stmts = m.children(suite);
+    let item = m.node(stmts[3]);
+    let update = m.node(stmts[4]);
+    if item.tag != core::Tag.bind || item.a == 0 || item.c != 0 || localRef(m, item.b) != step.item ||
+        update.tag != core::Tag.bind || update.a != moves[ai].backedge || update.c != 1 ||
+        streamOp(g, m, update.b) != core::Op.add { return false; }
+    let add = m.node(update.b);
+    let left = localRef(m, add.a) == moves[ai].iteration;
+    if !left && localRef(m, add.b) != moves[ai].iteration { return false; }
+    let term = if left { add.b } else { add.a };
+    let ok, scale, bias = matchAffineI32OfIter(g, f.env, m, term, item.a, 0);
+    if !ok { return false; }
+    let next = m.node(step.next_expr);
+    if next.tag != core::Tag.project || m.projectionVariants(next.b).len != 0 ||
+        localRef(m, next.a) != moves[ci].iteration { return false; }
+    let variants, err = g.types.variants(cursor.ty);
+    if err != Error.none || variants.len != 1 { return false; }
+    let rec = g.types.variantPayloads(variants)[0];
+    if g.types.node(rec).tag != wasmty::Tag.record || g.types.node(rec).b != 2 ||
+        g.types.recordField(rec, 0).ty != wasmty::u32_ || g.types.recordField(rec, 1).ty != wasmty::u32_ { return false; }
+    let lo = g.types.findField(rec, g.types.fieldName("start"));
+    let hi = g.types.findField(rec, g.types.fieldName("end"));
+    if lo < 0 || hi < 0 { return false; }
+    let target, found, known = g.dispatchTargetForReceiver(m, m.typeOf(next.a), cursor.ty,
+        m.projection(next.b).field, types::Operator.none);
+    if !found || !known || !unitStrideNext(g, target, cursor.ty, m.constructor(m.pattern(unpack.a).a).tag) { return false; }
+    emitRangeSum(g, f, w(g, cursor, lo as u32), w(g, cursor, hi as u32), acc, 0, scale, bias, true);
+    return true;
+}
+
+// Compose the proven maps before emitting anything. A range has no
+// storage accesses to preserve and its bounds have already run once.
+fn tryEmitRangeSum(g: Generator&, f: Fn&, reduction: const StreamReduction&,
+    index: u32, end: u32, state: Val, flags: u32) -> bool {
+    if reduction.is_xor || reduction.divisor != 0 { return false; }
+    var scale: u32 = 1;
+    var bias: u32 = 0;
+    for stage in reduction.stages[..reduction.count] {
+        let m .= g.units[stage.unit - 1];
+        let ok, a, b = matchAffineI32OfIter(g, stage.env, m, stage.expr, stage.param, 0);
+        if !ok { return false; }
+        scale *= a;
+        bias = a * bias + b;
+    }
+
+    emitRangeSum(g, f, index, end, state, flags, scale, bias, false);
+    return true;
+}
+
+fn emitRangeSum(g: Generator&, f: Fn&, index: u32, end: u32, state: Val,
+    flags: u32, scale: u32, bias: u32, finish_cursor: bool) {
+    // For n positive terms, sum(a*i + b) = a*(n*start + n*(n-1)/2) + n*b.
+    // An empty range (end <= start) preserves the seed and every Step flag.
+    lget(g, end); lget(g, index); op(g, OP_i32_gt_u);
+    let nonempty = open(g, f, OP_if_);
+    let n = local32(g, f);
+    lget(g, end); lget(g, index); op(g, OP_i32_sub); lset(g, n);
+    let acc = w(g, state, flags);
+    lget(g, acc);
+    if scale != 0 {
+        emitTriangularSum(g, n);
+        lget(g, n); lget(g, index); op(g, OP_i32_mul); op(g, OP_i32_add);
+        if scale != 1 { i32Const(g, scale); op(g, OP_i32_mul); }
+        op(g, OP_i32_add);
+    }
+    if bias != 0 {
+        lget(g, n); i32Const(g, bias); op(g, OP_i32_mul); op(g, OP_i32_add);
+    }
+    lset(g, acc);
+    for i in 0..flags { i32Const(g, 1); lset(g, w(g, state, i)); }
+    if finish_cursor { lget(g, end); lset(g, index); }
+    close(g, f);
+}
+
+// Direct reductions and inlined push streams share the same checks for
+// carries, maps and cancellation. Only fully matched ranges skip the loop.
+fn tryEmitStreamReduction(
     plan: SparkVecPlan&,
     g: Generator&,
     f: Fn&,
@@ -8070,12 +8394,16 @@ fn tryEmitArrayStreamVectorReduce(
     seed_flags: u32,
     complete: bool&,
 ) -> Error {
-    plan = SparkVecPlan { loop_id: loop_id, .. };
     if mayFork(g, f) || info.pattern == 0 || info.body == 0 { return Error.none; }
     var arr_base = range.base;
     var mem: u32 = 0;
     let kind = tagOf(g, source.ty);
-    if kind == wasmty::Tag.view {
+    let is_range = info.kind == core::LoopKind.range;
+    if is_range {
+        // The entire backedge must reduce to one scalar or one continuing
+        // Step. There is no scalar remainder to update other carries.
+        if iteration.len != 1 || carry_in_place[0] { return Error.none; }
+    } else if kind == wasmty::Tag.view {
         if range.host_ro_mem != 0 { return Error.none; }
         if host_pointer {
             arr_base = index;
@@ -8088,7 +8416,7 @@ fn tryEmitArrayStreamVectorReduce(
         let ada = findDirectArrayBySlot(f, w(g, source, 0));
         if ada >= 0 && f.direct_arrays[ada].scalar_packed { return Error.none; }
     } else { return Error.none; }
-    let elem = g.types.node(source.ty).a;
+    let elem = if is_range { wasmty::u32_ } else { g.types.node(source.ty).a };
     let bytes = elem == wasmty::u8_ && kind == wasmty::Tag.array;
     if !bytes && tagOf(g, elem) != wasmty::Tag.u32_ { return Error.none; }
     let input = if bytes { wasmty::u8_ } else { wasmty::u32_ };
@@ -8124,6 +8452,7 @@ fn tryEmitArrayStreamVectorReduce(
                 pushes = true;
                 acc_ci = ci;
             } else if iv.len == 1 && tagOf(g, iv.ty) == wasmty::Tag.u32_ {
+                if is_range && iv.ty != wasmty::u32_ { return Error.none; }
                 acc_ci = ci;
             } else if iv.len == 2 && tagOf(g, iv.ty) == wasmty::Tag.tuple {
                 let titems = g.types.tupleItems(iv.ty);
@@ -8222,6 +8551,11 @@ fn tryEmitArrayStreamVectorReduce(
     if !continuingSteps(reduction, wrappers, seed_flags) { return Error.none; }
     let state = g.s.vals[iteration.start + acc_ci];
     let offset: u32 = if pushes { 1 + wrappers } else { 0 };
+    if is_range {
+        complete = !is_scan && tryEmitRangeSum(g, f, reduction, index, end_local, state, offset);
+        return Error.none;
+    }
+    plan = SparkVecPlan { loop_id: loop_id, .. };
     let cloc = w(g, state, offset);
     if !is_scan && !checkStreamReduction(g, f, plan, reduction, input) { return Error.none; }
     // A speculative base of zero means the scalar path must validate
@@ -8251,17 +8585,23 @@ fn tryEmitArrayStreamVectorReduce(
     let plain_view = plainViewReduction(reduction, width);
     if plain_view {
         let scalar = if reduction.is_xor { OP_i32_xor } else { OP_i32_add };
+        if range.trusted_view || host_pointer {
+            let count, fixed = literalViewLength(g.units[f.unit - 1], info.first);
+            if fixed && count < width {
+                reduceViewWords(g, cloc, arr_base, count, mem, scalar);
+                lget(g, limit); lset(g, processed);
+                finishReduction(g, f, state, offset, index, processed);
+                complete = true;
+                return Error.none;
+            }
+        }
         let cursor = local32(g, f);
         lget(g, arr_base); lset(g, cursor);
         let done = open(g, f, OP_block);
         for size in 1..3 {
             lget(g, limit); i32Const(g, size as u32); op(g, OP_i32_and);
             let take = open(g, f, OP_if_);
-            lget(g, cloc);
-            for lane in 0..size {
-                lget(g, cursor); op(g, OP_i32_load); emitMemArg(g, 2, (lane * 4) as u32, mem); op(g, scalar);
-            }
-            lset(g, cloc);
+            reduceViewWords(g, cloc, cursor, size as u32, mem, scalar);
             lget(g, limit); i32Const(g, (size * 2) as u32); op(g, OP_i32_lt_u); br(g, f, OP_br_if, done);
             lget(g, cursor); i32Const(g, (size * 4) as u32); op(g, OP_i32_add); lset(g, cursor);
             close(g, f);
@@ -11943,7 +12283,7 @@ fn tryEmitForInArrayReduction(
     let is_pk, _, pk_err = g.types.packedBitfieldCarrier(elem_ty);
     if pk_err != Error.none { g.dropFailure(); return Error.none; }
     if is_pk { return Error.none; }
-    // Plain U32 arrays already passed through tryEmitArrayStreamVectorReduce.
+    // Plain U32 arrays already passed through tryEmitStreamReduction.
     if elem_ty == wasmty::u32_ { return Error.none; }
     let plan = analyzeForInRedPlan(g, f, loop_id, info, iteration, slots, elem_ty);
     if !plan.matched { return Error.none; }
@@ -12176,19 +12516,21 @@ recursive fn isPureNonTrappingPushExpr(
 
 recursive fn matchAffineI32OfIter(
     g: Generator&,
-    f: const Fn&,
+    env: Env,
     m: const Module&,
     id: u32,
     iter_b: u32,
     depth: i64,
 ) -> bool, u32, u32 {
     if id == 0 || depth > 12 { return false, 0, 0; }
-    let ty, tok = lowerInEnv(g, m, m.typeOf(id), f.env);
+    let ty, tok = lowerInEnv(g, m, m.typeOf(id), env);
     if !tok { return false, 0, 0; }
-    let t = tagOf(g, ty);
-    if t != wasmty::Tag.u32_ && t != wasmty::Tag.i32_ { return false, 0, 0; }
+    // A narrower integer domain can share this carrier without sharing
+    // its wrapping arithmetic. Prove every intermediate at full width.
+    if ty != wasmty::u32_ && ty != wasmty::i32_ { return false, 0, 0; }
     let n = m.node(id);
     if n.tag == core::Tag.constant {
+        reloc::unpatchableOperand(m.unit, id);
         return true, 0, n.a;
     }
     if n.tag == core::Tag.reference {
@@ -12196,28 +12538,28 @@ recursive fn matchAffineI32OfIter(
         if iter_b != 0 && b == iter_b { return true, 1, 0; }
         return false, 0, 0;
     }
-    let is_op = n.tag == core::Tag.scalar || (n.tag == core::Tag.associated && n.op != core::Op.none);
-    if !is_op { return false, 0, 0; }
+    let machine = streamOp(g, m, id, ty);
+    if machine == core::Op.none { return false, 0, 0; }
     if n.b == 0 {
-        if n.op == core::Op.neg {
-            let ok, a, b = matchAffineI32OfIter(g, f, m, n.a, iter_b, depth + 1);
+        if machine == core::Op.neg {
+            let ok, a, b = matchAffineI32OfIter(g, env, m, n.a, iter_b, depth + 1);
             if !ok { return false, 0, 0; }
             return true, 0 - a, 0 - b;
         }
         return false, 0, 0;
     }
-    let ok1, a1, b1 = matchAffineI32OfIter(g, f, m, n.a, iter_b, depth + 1);
+    let ok1, a1, b1 = matchAffineI32OfIter(g, env, m, n.a, iter_b, depth + 1);
     if !ok1 { return false, 0, 0; }
-    let ok2, a2, b2 = matchAffineI32OfIter(g, f, m, n.b, iter_b, depth + 1);
+    let ok2, a2, b2 = matchAffineI32OfIter(g, env, m, n.b, iter_b, depth + 1);
     if !ok2 { return false, 0, 0; }
-    if n.op == core::Op.add { return true, a1 + a2, b1 + b2; }
-    if n.op == core::Op.sub { return true, a1 - a2, b1 - b2; }
-    if n.op == core::Op.mul {
+    if machine == core::Op.add { return true, a1 + a2, b1 + b2; }
+    if machine == core::Op.sub { return true, a1 - a2, b1 - b2; }
+    if machine == core::Op.mul {
         if a1 == 0 { return true, b1 * a2, b1 * b2; }
         if a2 == 0 { return true, a1 * b2, b1 * b2; }
         return false, 0, 0;
     }
-    if n.op == core::Op.shift_left && a2 == 0 {
+    if machine == core::Op.shift_left && a2 == 0 {
         let sh = b2 & 31;
         return true, a1 << sh, b1 << sh;
     }
@@ -12617,7 +12959,7 @@ fn analyzeFastPushRangeLoop(
         }
         plan.scalar_is_inv = !uses_it;
         if uses_it && (etag == wasmty::Tag.u32_ || etag == wasmty::Tag.i32_) {
-            let aok, aa, ab = matchAffineI32OfIter(g, f, m, plan.val_expr_id, plan.iter_b, 0);
+            let aok, aa, ab = matchAffineI32OfIter(g, f.env, m, plan.val_expr_id, plan.iter_b, 0);
             if aok {
                 plan.scalar_is_aff = true;
                 plan.scalar_aff_a = aa;
@@ -12681,7 +13023,7 @@ fn analyzeFastPushRangeLoop(
         plan.rec_steps[fi] = fstep;
         plan.rec_is_inv[fi] = !uses_it;
         if uses_it && (ftag == wasmty::Tag.u32_ || ftag == wasmty::Tag.i32_) {
-            let aok, aa, ab = matchAffineI32OfIter(g, f, m, plan.rec_exprs[fi], plan.iter_b, 0);
+            let aok, aa, ab = matchAffineI32OfIter(g, f.env, m, plan.rec_exprs[fi], plan.iter_b, 0);
             if aok {
                 plan.rec_is_aff[fi] = true;
                 plan.rec_aff_a[fi] = aa;
@@ -12750,8 +13092,14 @@ recursive fn emitFastPushFlatBackend(
     lget(g, end_local); lget(g, index); op(g, OP_i32_sub); lset(g, count);
     let entry = ensureCheckedGrow(g, f, dest);
     let cap = local32(g, f);
-    lget(g, entry); loadI32(g, rt::entry_capacity); ltee(g, cap);
-    i32Const(g, rt::mutable_flag); op(g, OP_i32_and); op(g, OP_i32_eqz); trap(g, f);
+    lget(g, entry); loadI32(g, rt::entry_capacity);
+    if knownMutable(g, f, dest) || findWorkerM(g, f, w(g, dest, 0), w(g, dest, 1)) >= 0 ||
+        findDirectArrayBySlot(f, w(g, dest, 0)) >= 0 {
+        lset(g, cap);
+    } else {
+        ltee(g, cap);
+        i32Const(g, rt::mutable_flag); op(g, OP_i32_and); op(g, OP_i32_eqz); trap(g, f);
+    }
     let old_len = local32(g, f);
     let new_len = local32(g, f);
     lget(g, entry); loadI32(g, rt::entry_length); ltee(g, old_len);

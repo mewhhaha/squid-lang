@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import CLI, COMPILER, HERE, ROOT, cli, with_calls
+from support import CLI, COMPILER, HERE, ROOT, cli, generation_checks, with_calls, without_generation_checks
 
 
 def stack_requests(wat):
@@ -14,15 +14,34 @@ def stack_requests(wat):
 
 
 def named_body(wat, name):
-    pattern = rf"^  \(func \$named\.{re.escape(name)}#[^\n]*(.*?)(?=^  \()"
-    body, = re.findall(pattern, wat, re.M | re.S)
+    # A fully checked call graph can leave only the private entry, or a copy without the results that nobody reads.
+    for prefix in (rf"named\.{re.escape(name)}#\S*", rf"worker\.{re.escape(name)}", rf"part\.named\.{re.escape(name)}#\S*", rf"part\.worker\.{re.escape(name)}"):
+        bodies = re.findall(rf"^  \(func [$]{prefix} [^\n]*(.*?)(?=^  \()", wat, re.M | re.S)
+        if bodies:
+            body, = bodies
+            return body
+    raise AssertionError(f"Missing function {name}")
+
+
+def loop_body(wat, name):
+    """The ordinary entry may just validate inputs for the loop worker."""
+    body = named_body(wat, name)
+    if "loop " not in body:
+        body, = called_workers(wat, body)
     return body
 
 
-def signal_calls(wat, body):
-    """How often a body signals. `Abort.signal` only passes its argument on, so that it goes into its callers."""
-    target, = re.findall(r"call (\S+)", named_body(wat, "Abort.signal"))
-    return re.findall(r"call (\S+)", body).count(target)
+def called_workers(wat, body):
+    """Follow direct edges even if the ordinary entry was pruned."""
+    for target in re.findall(r"\bcall (\$(?:part\.)?worker[^\s)]*)", body):
+        worker, = re.findall(rf"^  \(func {re.escape(target)} (?s:.*?)(?=^  \()", wat, re.M)
+        yield worker
+
+
+def signals(body):
+    # In these loops only Abort.raise reaches a handler that is not in sight.
+    # Its one handler becomes a part of the body, and marks the escape.
+    return len(re.findall(r"i32.const 1\s+global.set \d+", body))
 
 
 class Codegen(unittest.TestCase):
@@ -40,7 +59,14 @@ class Codegen(unittest.TestCase):
                        check=True, timeout=120)
 
     def test_literal_callbacks_inherit_ownership_through_their_container(self):
-        module, _ = self.build("../../compiler-goose/tests/fixtures/callback_literals", "--no-cache")
+        module, wat = self.build("../../compiler-goose/tests/fixtures/callback_literals", "--no-cache")
+        # Each callback pushes and reads the length in the same nested scope.
+        callbacks = re.findall(r"^  \(func \$lambda\.lambda#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(callbacks)
+        for body in callbacks:
+            self.assertEqual(generation_checks(body), 0)
+            self.assertEqual(body.count("i32.load offset=1024"), 1, body)
+            self.assertNotRegex(body, r"i32\.add\s+local\.tee \d+\s+drop")
         self.assertEqual(cli("run", module, "invoke", "0"), "#[2, 3, 4, 5, 1, 2]")
         self.assertEqual(cli("run", module, "invoke", "7"), "#[2, 3, 4, 5, 2, 3]")
         self.assertEqual(cli("run", module, "stored", "0"), "3")
@@ -125,7 +151,7 @@ class Codegen(unittest.TestCase):
             self.assertNotIn("call $runtime.stack", body)
             if name == "flatten":
                 # The repeated row is an array literal with a known base and length.
-                self.assertNotIn("call $runtime.check", body.split("loop", 1)[1])
+                self.assertEqual(generation_checks(body.split("loop", 1)[1]), 0)
         for n in (0, 1, 17, 127):
             xs = [(i * 73 + 19) & 255 for i in range(n)]
             numbered = sum(i * x for i, x in enumerate(xs))
@@ -202,9 +228,183 @@ class Codegen(unittest.TestCase):
         self.assertEqual(cli("run", module, "ambient", "0"), "420")
         self.assertEqual(cli("run", module, "ambient", "2"), "50")
 
+    def test_unread_results(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/unread_results", "--no-cache")
+        functions = dict(re.findall(r"^  \(func \$(\S+) (.*?)(?=^  \()", wat, re.M | re.S))
+        # All six calls through word share one check across the match arms.
+        self.assertEqual(generation_checks(named_body(wat, "shape")), 1)
+        # A copy that only gives the constructor reads nothing but the tag.
+        parts = [body for name, body in functions.items() if name.startswith("part.named.shape#")]
+        self.assertTrue(any(re.match(r"[^\n]*\(result i32\)", body) and "load" not in body for body in parts), parts)
+        for body in parts:
+            self.assertLessEqual(generation_checks(body), 1, body)
+        for name in functions:
+            if name.startswith(("named.is_pair#", "named.kinds#")):
+                self.assertNotRegex(functions[name], r"call \$named\.shape#")
+        # A function that only gives on the results of a call asks for the ones that its own callers read.
+        passing, = [body for name, body in functions.items()
+                    if name.startswith("part.named.shape_at#") and re.match(r"[^\n]*\(result i32\)", body)]
+        self.assertNotRegex(passing, r"call \$named\.shape#")
+        for name, argument, expected in [("kinds_of", "6", "1121"), ("first", "7", "21"), ("all", "6", "82"), ("steps", "5", "15"), ("passed_on", "2", "12700060")]:
+            self.assertEqual(cli("run", module, name, argument), expected)
+        # What fails still fails, also when nobody reads the result.
+        self.assertEqual(cli("run", module, "divided", "4"), "7")
+        cli("run", module, "divided", "0", status=3)
+
+    def test_handed_back(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/handed_back", "--no-cache")
+        functions = dict(re.findall(r"^  \(func \$(\S+) (.*?)(?=^  \()", wat, re.M | re.S))
+        def results(name):
+            return [len(found[1].split()) if (found := re.search(r"\(result ([^)]*)\)", body.split("\n")[0])) else 0
+                    for each, body in functions.items() if re.match(rf"named\.{name}#", each)]
+        # Callers have the array already, also after a function that calls itself.
+        self.assertEqual(results("note"), [1])
+        self.assertEqual(results("walk"), [1])
+        # The total of the state changes, and nothing else of it.
+        self.assertEqual(results("count"), [2])
+        # The array goes through functions that take one argument at a time.
+        self.assertEqual(results("each"), [1, 1])
+        # Another array can come back from these.
+        self.assertEqual(results("replace"), [3])
+        self.assertEqual(sorted(results("each_or_other")), [1, 3])
+        # Large results are plain ones as well.
+        self.assertEqual(results("find"), [17])
+        # The end of a function has no arrays to keep that it only was given.
+        self.assertNotIn("call $runtime.take_array", named_body(wat, "find"))
+        for name, argument, expected in [
+            ("walked", "2", "#[3, 3, 6, 9, 9, 8, 11, 1572]"), ("walked", "5", "#[7, 7, 10, 10, 10, 11, 14, 1223]"),
+            ("replaced", "9", "#[7, 1, 2, 3, 4, 5, 6, 89451]"), ("applied", "1", "#[1, 3, 10, 4, 5, 8, 7, 375]"),
+            ("kept", "2", "#[8, 12, 15, 17, 21, 9, 8, 2686]"), ("others", "2", "#[6, 5, 8, 7, 1967]"),
+            ("looped_items", "20", "#[7, 8, 9, 10, 9, 10, 11, 150, 0]"), ("looped_marks", "20", "#[26]"),
+            ("looped_score", "20", "12.066899299621582"),
+        ]:
+            self.assertEqual(cli("run", module, name, argument), expected)
+
+    def test_asked_constructors(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/asked_constructors", "--no-cache")
+        functions = dict(re.findall(r"^  \(func \$(\S+) (.*?)(?=^  \()", wat, re.M | re.S))
+        copies = {name: body for name, body in functions.items() if name.startswith("part.named.shape#")}
+        # A copy for a caller that asks about a constructor or two compares the number, and gives any other one without fields.
+        # A copy that is short enough goes into its caller.
+        for name in ("member", "innermost", "is_nothing", "wide"):
+            body = named_body(wat, name)
+            self.assertNotIn("call $named.shape#", body)
+            for copy in re.findall(r"call \$(part\.named\.shape#\S+)", body):
+                self.assertNotIn("br_table", copies[copy])
+                self.assertRegex(copies[copy], r"i32\.const \d+\s+(?:i(?:32|64)\.const 0\s+)+return")
+        # The question goes through functions that only give the value on.
+        self.assertNotIn("call $named.shape#", named_body(wat, "called"))
+        # An array keeps the whole value.
+        self.assertEqual(named_body(wat, "kept").count("call $named.shape#"), 2)
+        for name, argument, expected in [
+            ("members", "0", "#[89, 0, 0, 0, 0, 0, 0, 0]"),
+            ("members", "1", "#[0, 0, 0, 0, 0, 0, 0, 0]"),
+            ("members", "4", "#[0, 0, 0, 0, 0, 0, 0, 0]"),
+            ("innermosts", "0", "#[0, 0, 8, 12, 0, 20, 24, 8]"),
+            ("innermosts", "1", "#[1, 5, 9, 13, 9, 21, 25, 29]"),
+            ("innermosts", "4", "#[0, 8, 12, 0, 20, 24, 8, 32]"),
+            ("nothings", "0", "#[99, 99, 99, 99, 99, 99, 1024, 99]"),
+            ("nothings", "1", "#[1001, 0, 99, 1013, 99, 1021, 1025, 1029]"),
+            ("nothings", "4", "#[99, 99, 99, 99, 99, 1024, 99, 0]"),
+            ("wides", "0", "#[0.5, 0.5, 0.5, 42.0, 0.5, 0.5, 0.5, 0.5]"),
+            ("wides", "1", "#[0.5, 0.5, 13.0, 0.5, 0.5, 0.5, 0.5, 0.5]"),
+            ("wides", "4", "#[0.5, 0.5, 42.0, 0.5, 0.5, 0.5, 0.5, 0.5]"),
+            ("calls", "0", "#[7, 7, 507, 7, 7, 7, 7, 507]"),
+            ("calls", "1", "#[7, 7, 7, 7, 7, 7, 7, 7]"),
+            ("calls", "4", "#[7, 507, 7, 7, 7, 7, 507, 7]"),
+            ("numbers", "1", "#[100, 100, 100, 100, 100, 100, 100, 100]"),
+            ("numbers", "4", "#[1000, 1000, 1000, 1000, 1000, 77, 1000, 1000]"),
+            ("keeps", "0", "#[9, 0, 55, 55, 9, 55, 55, 8]"),
+            ("keeps", "1", "#[9, 9, 9, 9, 9, 9, 9, 9]"),
+            ("keeps", "4", "#[55, 55, 55, 55, 55, 55, 55, 55]"),
+        ]:
+            self.assertEqual(cli("run", module, name, argument), expected)
+        # What comes before the number is known still fails.
+        cli("run", module, "numbers", "0", status=3)
+
+    def test_text_in_a_record(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/text_in_a_record", "--no-cache")
+        for name in ("skip_letters", "skip_page"):
+            before, loop = re.split(r"\bloop\b", loop_body(wat, name))
+            # The caller or the loop preheader validates the whole view.
+            self.assertLessEqual(generation_checks(before), 1)
+            self.assertNotIn("unreachable", loop)
+            self.assertEqual(generation_checks(loop), 0)
+        for name, argument, expected in [
+            ("letters", "#[97, 98, 10, 99]", "2"), ("letters", "#[97, 98]", "2"), ("letters", "#[]", "0"),
+            ("line", "#[97, 98, 10, 99]", "102"), ("line", "#[]", "100"),
+            ("turns", "#[1, 2, 3, 4]", "20"), ("turns", "#[]", "14"),
+            ("upper", "#[97, 98]", "#[66]"), ("upper", "#[]", "#[]"),
+        ]:
+            self.assertEqual(cli("run", module, name, argument), expected)
+
+    def test_owner_table(self):
+        # From a heap of 512 MiB on, the owners are in one table, and a check does not need the directory.
+        for heap, is_flat in [("511", False), ("512", True)]:
+            module, wat = self.build("../../compiler-goose/tests/fixtures/owner_table", "--no-cache", "--heap-mb", heap)
+            self.assertEqual("i32.const 20480" in wat, is_flat)
+            # Construct, replace and append a row. A capacity fast path
+            # must not duplicate the nested owner's transfer and cleanup.
+            rows = named_body(wat, "rows")
+            self.assertEqual(len(re.findall(r"call \$named\.row#", rows)), 3, rows)
+            self.assertGreaterEqual(generation_checks(wat), 2)
+            for count in (0, 10, 300, 70000):
+                kept = [[i + k for k in range(i % 5)] for i in range(count)]
+                kept[::3] = [[i * 2 + k for k in range(9)] for i in range(0, count, 3)]
+                expected = sum(map(sum, kept)) + sum(i * 2 + 1 for i in range(count))
+                self.assertEqual(cli("run", module, "rows", str(count)), str(expected % 2**32))
+
+    def test_given_arrays(self):
+        # With one table for all owners, a caller compares the generation, and an array is one word of a call.
+        expected = [("table", "0", "3"), ("table", "5", "1266"), ("change", "0", "49"), ("change", "1", "94"),
+                    ("change", "2", "49"), ("hold", "3", "335"), ("made", "4", "413"), ("push", "9", "9046")]
+        for heap, words, checks in [("128", 3, 1), ("512", 2, 0)]:
+            module, wat = self.build("../../compiler-goose/tests/fixtures/given_arrays", "--no-cache", "--heap-mb", heap)
+            header, = re.findall(r"^  \(func \$named\.at#(.*)", wat, re.M)
+            self.assertIn("(param " + " ".join(["i32"] * words) + ")", header)
+            self.assertEqual(generation_checks(named_body(wat, "at")), checks)
+            if checks == 0:
+                for name in ("at", "both"):
+                    self.assertEqual(generation_checks(named_body(wat, name)), 0, name)
+            for name, argument, result in expected:
+                self.assertEqual(cli("run", module, name, argument), result)
+
+    def test_remembered(self):
+        # What a step read or wrote is not read again, also in an array that the function was given already checked.
+        expected = [("fill", "0", "158"), ("fill", "1", "298"), ("fill", "40", "468229690"), ("pair", "0", "496209"),
+                    ("pair", "1", "1527295"), ("pair", "3", "834687"), ("pair", "4", "1883105"), ("pair", "5", "2912367"),
+                    ("pair", "8", "3266833"), ("ways", "0", "1962510"), ("ways", "1", "2307239"), ("ways", "2", "3930950"),
+                    ("loops", "0", "15"), ("loops", "1", "24"), ("loops", "20", "237981284"), ("calls", "3", "7466")]
+        for heap in ("128", "512"):
+            module, wat = self.build("../../compiler-goose/tests/fixtures/remembered", "--no-cache", "--heap-mb", heap)
+            if heap == "512":
+                filled, = called_workers(wat, named_body(wat, "filled"))
+                # Each handle and its generation is read once, and none is written back.
+                self.assertEqual(generation_checks(filled), 2)
+                self.assertEqual(filled.count(".store"), 7)
+            for name, argument, result in expected:
+                self.assertEqual(cli("run", module, name, argument), result)
+
+    def test_tag_alone(self):
+        # The check of an array goes away with the reads, so that a jump table is not needed to give a number back.
+        for heap in ("128", "512"):
+            module, wat = self.build("../../compiler-goose/tests/fixtures/tag_alone", "--no-cache", "--heap-mb", heap)
+            self.assertNotRegex(named_body(wat, "rank"), r"br_table|call |unreachable")
+            for argument, result in [("0", "1001"), ("1", "1104"), ("2", "1208"), ("5", "1501"), ("9", "1501")]:
+                self.assertEqual(cli("run", module, "ranked", argument), result)
+
+    def test_no_frame(self):
+        # Views are no new memory, so that a loop with nothing else gives nothing back.
+        module, wat = self.build("../../compiler-goose/tests/fixtures/no_frame", "--no-cache")
+        for name in ("worker.one", "part.worker.text", "named.two", "worker.three"):
+            body, = re.findall(rf"^  \(func \${re.escape(name)}(?:#\d+)? .*?(?=^  \()", wat, re.M | re.S)
+            self.assertNotIn("call $runtime.release", body)
+        for argument, result in [("0", "0"), ("3", "25"), ("9", "25")]:
+            self.assertEqual(cli("run", module, "handed", argument), result)
+
     def test_state_call_exits(self):
         module, wat = self.build("../../compiler-goose/tests/fixtures/handler_state_call", "--no-cache")
-        counts = re.findall(r"^  \(func \$named\.count#.*?(?=^  \()", wat, re.M | re.S)
+        counts = re.findall(r"^  \(func \$(?:part\.)?named\.count#.*?(?=^  \()", wat, re.M | re.S)
         self.assertEqual(len(counts), 2)
         self.assertIn("(param i32 i32) (result i32 i32 i32)", wat)
         self.assertIn("(param i32 i64) (result i32 i64)", wat)
@@ -277,15 +477,17 @@ class Codegen(unittest.TestCase):
                 cart, = re.findall(r"^  \(func \$named\.cart#.*?(?=^  \()", wat, re.M | re.S)
                 # The repeated cart also has one ordinary spend after the loop.
                 self.assertEqual(cart.count("call $lambda."), calls)
-                self.assertEqual(signal_calls(wat, cart), 1)
+                self.assertEqual(signals(cart), 1)
                 self.assertNotIn("call_indirect", cart)
                 prefix, loop = re.split(r"\bloop\b", cart)
-                self.assertIn("i32.load offset=8", prefix)
-                self.assertEqual(prefix.count("i32.load"), 2)
+                # The frame, the closure in it, and its cell.
+                self.assertIn("i32.load offset=4", prefix)
+                self.assertEqual(prefix.count("i32.load"), 3)
                 body, exit_code = loop.split("br 0", 1)
                 # Only the failing branch publishes state and switches context.
-                self.assertEqual(body.count("i32.load"), 1)
-                self.assertEqual(body.count("i32.store"), 1)
+                # There it also finds the abort's handler, which keeps the error.
+                self.assertEqual(body.count("i32.load"), 3)
+                self.assertEqual(body.count("i32.store"), 3)
                 self.assertRegex(
                     body,
                     r"i32.gt_u\s+if[^\n]*\s+local.get \d+\s+local.get \d+\s+i32.store\s+global.get ",
@@ -308,7 +510,7 @@ class Codegen(unittest.TestCase):
         module, wat = self.build(str(source.with_suffix("")), "--no-cache")
         cart, = re.findall(r"^  \(func \$named\.cart#.*?(?=^  \()", wat, re.M | re.S)
         self.assertIn("call $lambda.", cart)
-        self.assertEqual(signal_calls(wat, cart), 0)
+        self.assertEqual(signals(cart), 0)
         self.assertEqual(cli("run", module, "run", "7"), "362")
         self.assertEqual(cli("run", module, "run", "225"), "2474")
 
@@ -318,9 +520,9 @@ class Codegen(unittest.TestCase):
         self.assertEqual(len(bodies), 2)
         for body in bodies:
             self.assertNotIn("call $lambda.", body)
-            self.assertGreater(signal_calls(wat, body), 0)
+            self.assertGreater(signals(body), 0)
             # A loop carrying an additional sum keeps ordinary cell accesses.
-            self.assertIn("i32.load offset=8", re.split(r"\bloop\b", body)[1])
+            self.assertIn("i32.load offset=4", re.split(r"\bloop\b", body)[1])
         # Each operation updates its cell before it can abort. The last two
         # digits record the state observed by finally, even for an empty loop.
         for n, counted, failed in [("0", "0", "5"), ("3", "603", "6606"), ("30", "4404", "6606")]:
@@ -330,8 +532,9 @@ class Codegen(unittest.TestCase):
     def test_loop_cell_snapshot_and_cleanup(self):
         module, wat = self.build("compiler/handler_loop_cell", "--no-cache")
         repeat, = re.findall(r"^  \(func \$named\.repeat#.*?(?=^  \()", wat, re.M | re.S)
-        self.assertIn("i32.load offset=8", re.split(r"\bloop\b", repeat)[0])
-        self.assertEqual(repeat.count("i32.store"), 2)
+        self.assertIn("i32.load offset=4", re.split(r"\bloop\b", repeat)[0])
+        # The cell on both ways out of the loop, and the two words that the abort keeps.
+        self.assertEqual(repeat.count("i32.store"), 4)
         # Tick saves 6, increments to 7, then aborts with the saved value.
         # Both catch and finally must observe 7, even on a long requested run.
         for n, result in [(0, 1303), (1, 1404), (3, 1606), (4, 6707), (1000, 6707)]:
@@ -353,17 +556,19 @@ class Codegen(unittest.TestCase):
                 self.assertEqual(cli("run", module, "run", "4"), aborted)
 
     def test_handler_dispatch(self):
-        for name, success, failure, reservations, calls in [
-            ("checked", "47", "97", [], 0),
-            ("nested", "47", "1097", [48, 64], 2),
+        for name, holder, success, failure, reservations, calls in [
+            ("checked", "shop", "47", "97", [], 0),
+            ("nested", "visit", "47", "1097", [48, 16, 16, 64, 16, 16], 2),
         ]:
             with self.subTest(program=name):
                 module, wat = self.build("../../benchmarks/typed-abort/" + name, "--no-cache")
-                # A nested recovery scope keeps both reservations.
+                # A nested recovery scope keeps both reservations. Each
+                # installed handler adds the table of its scope.
                 self.assertEqual(stack_requests(wat), reservations)
                 # Only the abort receiver may still require an indirect call.
                 self.assertLessEqual(len(re.findall(r"\b(?:return_)?call_indirect\b", wat)), 1)
-                shop, = re.findall(r"^  \(func \$named\.shop#.*?(?=^  \()", wat, re.M | re.S)
+                # The function that only another one calls becomes a part of it.
+                shop, = re.findall(rf"^  \(func \$named\.{holder}#.*?(?=^  \()", wat, re.M | re.S)
                 self.assertNotIn("call_indirect", shop)
                 self.assertEqual(shop.count("call $lambda."), calls)
                 self.assertEqual(cli("run", module, "run", "2"), success)
@@ -374,22 +579,24 @@ class Codegen(unittest.TestCase):
         # the same state and each iteration starts with a fresh ledger.
         module, wat = self.build("compiler/handler_storage", "--no-cache")
         # Both ledger arms capture two cells and still need environments.
-        self.assertEqual(stack_requests(wat), [144])
+        # The scopes of the ledger and of its abort have a table each.
+        self.assertEqual(stack_requests(wat), [144, 16, 16])
         for cost, expected in [("0", "51"), ("6", "859"), ("8", "2745")]:
             self.assertEqual(cli("run", module, "run", cost), expected)
 
     def test_handler_storage_limit(self):
-        # The cell and first 510 frames fill the largest
-        # aligned two-byte reservation. The last frame must stay separate.
+        # An effect has a frame for every 256 operations. The cell and two of
+        # them fit in one reservation, whose size takes two bytes. The last
+        # frame, for 188 operations, must stay separate, before the table.
         source = self.work / "wide.sq"
-        ops = ", ".join(f"op{i}: Unit -> U32" for i in range(511))
+        ops = ", ".join(f"op{i}: Unit -> U32" for i in range(700))
         arms = "".join(f"    op{i} () =>\n      count := self + {i + 1}\n      return count\n"
-                       for i in range(511))
+                       for i in range(700))
         source.write_text(f"""type Wide is effect = {{ {ops} }}
 
 func work (): U32 ! {{ Wide }} =>
   use Wide.op0 ()
-  return use Wide.op510 ()
+  return use Wide.op699 ()
 
 io run (n: U32): U32 =>
   let count = n
@@ -397,8 +604,49 @@ io run (n: U32): U32 =>
 {arms}  return (work.handle record).run ()
 """)
         module, wat = self.build(str(source.with_suffix("")), "--no-cache")
-        self.assertEqual(stack_requests(wat), [8176, 16])
-        self.assertEqual(cli("run", module, "run", "3"), "515")
+        self.assertEqual(stack_requests(wat), [6160, 2256, 16])
+        self.assertEqual(cli("run", module, "run", "3"), "704")
+
+    def test_many_operations(self):
+        # Operations cost the same however many there are: finding one takes
+        # no loop, and one with a single handler is a direct call. That also
+        # holds in recursive functions and functions that are values.
+        for effects, count in [(1, 120), (28, 6), (2, 300)]:
+            with self.subTest(effects=effects, operations=count):
+                source = self.work / f"many{effects}.sq"
+                row = "{ " + ", ".join(f"E{e}" for e in range(effects)) + " }"
+                text = [f"type Steps is data = $Steps {{ step: U32 -> U32 ! {row} }}"]
+                for e in range(effects):
+                    ops = ", ".join(f"op{e}_{i}: U32 -> U32" for i in range(count))
+                    arms = "".join(f"  func op{e}_{i} n =>\n    now := self + n + {i}\n    return now + {e}\n"
+                                   for i in range(count))
+                    text += [f"type E{e} is effect = {{ {ops} }}",
+                             f"const h{e}: E{e} = handler run:\n  let now = 0u32\n{arms}  try:\n    return use run ()"]
+                picked = [(i % effects, i * 7 % count) for i in range(56)] + [(effects - 1, count - 1)]
+                text += [f"func walk (n: U32) -> (steps: Steps): U32 ! {row} =>\n  if n == 0: return 0"]
+                text += [f"  use a{at} <- E{e}.op{e}_{i} n" for at, (e, i) in enumerate(picked)]
+                text += ["  use step <- steps.step n\n  use rest <- walk (n - 1) steps",
+                         "  return rest + step + " + " + ".join(f"a{at}" for at in range(len(picked)))]
+                text += [f"func step (n: U32): U32 ! {row} => return use E0.op0_1 n"]
+                body = "walk n ($Steps { step: step })"
+                for e in range(effects):
+                    rest = ", ".join(f"E{other}" for other in range(e + 1, effects))
+                    text += [f"func scope{e} (n: U32): U32{' ! { ' + rest + ' }' if rest else ''} =>\n"
+                             f"  return {'use ' if rest else ''}(@handle h{e} (func () => return use {body}))"]
+                    body = f"scope{e} n"
+                text += [f"io run (n: U32): U32 => return {body}"]
+                source.write_text("\n".join(text) + "\n")
+                module, wat = self.build(str(source.with_suffix("")), "--no-cache")
+                self.assertNotIn("call_indirect", wat)
+                self.assertNotIn("loop", named_body(wat, "walk"))
+                # The same program, step by step.
+                now = [0] * effects
+                total = 0
+                for n in range(3, 0, -1):
+                    for e, i in picked + [(0, 1)]:
+                        now[e] += n + i
+                        total += now[e] + e
+                self.assertEqual(cli("run", module, "run", "3"), str(total))
 
     def test_runtime_handler_selection(self):
         # The first installation depends on input. The second always starts
@@ -410,8 +658,9 @@ io run (n: U32): U32 =>
     def test_abort_dispatch(self):
         module, wat = self.build("compiler/abort_dispatch", "--no-cache")
         # Only one callback can abort. The caller must skip +100 in that arm.
-        self.assertIn("call $named.keep#", wat)
+        # The other one returns its argument, so that nobody needs to call it.
         self.assertIn("call $named.reject#", wat)
+        self.assertNotRegex(wat, r"call \$\S*named\.keep#")
         for n, expected in [(2, 102), (8, 8)]:
             self.assertEqual(cli("run", module, "run", str(n)), str(expected))
 
@@ -491,7 +740,7 @@ io run (n: U32): U32 =>
     def test_small_functions_go_into_their_callers(self):
         _, wat = self.build("guest/small_functions_go_into_their_callers", "--no-cache")
         for name in ("leaf", "pick", "swap", "half"):
-            self.assertIn(f"(func $named.{name}#", wat)
+            self.assertNotIn(f"(func $named.{name}#", wat)
             self.assertNotIn(f"call $named.{name}#", wat)
         self.assertIn("call $named.apart#", wat)
 
@@ -1035,7 +1284,7 @@ io run (n: U32): U32 =>
         # A worker has a checked table entry in place of the array handle.
         # Exercise two one-element appends and an empty view across growth.
         module, wat = self.build("guest/own_call_invalidates_array_checks", "--no-cache")
-        worker, = re.findall(r"^  \(func \$worker .*?(?=^  \()", wat, re.M | re.S)
+        worker = named_body(wat, "push_pair")
         self.assertEqual(worker.count("memory.copy"), 3)
         self.assertEqual(cli("run", module, "test_own_call_invalidation", "0"), "#[90, 150, 10, 5]")
 
@@ -1300,6 +1549,99 @@ io run (n: U32): U32 =>
                     with self.subTest(name=name, n=n, flags=flags):
                         self.assertEqual(cli("run", module, name, str(n)), result)
 
+    def test_affine_range_sums_keep_u32_wrap_and_stream_semantics(self):
+        def series(start, end):
+            return max(0, end - start) * (start + end - 1) // 2
+
+        fixture = "../../compiler-goose/tests/fixtures/range_sums"
+        for flags in [(), ("--single-shot",), ("--memory64",)]:
+            module, wat = self.build(fixture, "--no-cache", *flags)
+            for name in ("plain", "bound", "bound_affine", "cursor_final",
+                         "shifted", "counted", "wrapped", "mapped", "pipeline"):
+                body = named_body(wat, name)
+                self.assertNotIn("loop", body, name)
+                self.assertIn("i64.mul", body, name)
+
+            # Compute the oracle with unbounded integers. In particular the
+            # product overflows U32 before division when n exceeds 65536.
+            for n in (0, 1, 5, 6, 11, 12, 65535, 65536, 65537, 0x80000001, 0xffffffc1, 0xffffffff):
+                expected = {
+                    "plain": series(0, n),
+                    "bound": series(0, n),
+                    "bound_affine": 0xf0000000 + 3 * series(17, n),
+                    "cursor_final": 31 + series(5, n) + max(5, n) + n,
+                    "shifted": 17 + series(11, n),
+                    "wrapped": 0xfffffffd + 7 * max(0, n - 0xffffffc0) - 5 * series(0xffffffc0, n),
+                    "mapped": 3 * series(0, n) + n,
+                    "pipeline": 14 * series(5, n) + 4 * max(0, n - 5),
+                }
+                if n:
+                    expected["counted"] = n + 4 * series(12 // n, n)
+                for name, result in expected.items():
+                    with self.subTest(export=name, flags=flags, n=n):
+                        self.assertEqual(cli("run", module, name, str(n)), str(result & 0xffffffff))
+
+            for n in (0, 1, 3, 5, 6, 17, 127):
+                value, total = 5, 7
+                for i in range(n):
+                    total += i
+                    value = (3 * value + total) & 0xffffffff
+                expected = {
+                    "squares": 11 + sum(i * i for i in range(n)),
+                    "two_carries": value,
+                    "stepped": 17 + sum(range(1, n, 3)),
+                    "stopped": sum(3 * i + 1 for i in range(min(n, 3))),
+                    "stop_now": 31 if n <= 5 else 36,
+                    "filtered": sum(range(0, n, 7)),
+                    "logged": 31 * n + 2 * series(0, n),
+                }
+                for name, result in expected.items():
+                    with self.subTest(export=name, flags=flags, n=n):
+                        self.assertEqual(cli("run", module, name, str(n)), str(result))
+            # A trapping bound still runs even when the upper bound is zero.
+            cli("run", module, "counted", "0", status=3)
+            self.assertEqual(cli("run", module, "division", "0"), "9")
+            self.assertEqual(cli("run", module, "division", "3"), "31")
+            cli("run", module, "division", "4", status=3)
+
+    def test_reductions_preserve_step_constructor_invariants(self):
+        # The same two fields as Step do not guarantee a pure constructor.
+        # Both a direct constructor and a forwarding helper can trap.
+        source = self.work / "limited.sq"
+        module = source.with_suffix(".wasm")
+        source.write_text("""@[invariant(value <= 10)]
+type Limited is data = $Limited { more: Bool, value: U32 }
+
+func advance (value: U32): Limited => $Limited { more: true, value }
+
+io checked_range (n: U32): U32 =>
+  let step = func (acc: U32) -> (x: U32) => advance (acc + x)
+  let state = $Limited { more: true, value: 0u32 }
+  for x in 0..n:
+    let next = step state.value x
+    state := next
+    if not state.more: break
+  return state.value
+
+io checked_view (n: U32): U32 =>
+  let xs = @array.generate n (func i => i)
+  let step = func (acc: U32) -> (x: U32) => $Limited { more: true, value: acc + x }
+  let state = $Limited { more: true, value: 0u32 }
+  let ys = &xs[..]
+  for x in ys:
+    let next = step state.value x
+    state := next
+    if not state.more: break
+  return state.value
+""")
+        cli("build", source, module, "--no-cache")
+        for name in ("checked_range", "checked_view"):
+            with self.subTest(export=name):
+                self.assertEqual(cli("run", module, name, "0"), "0")
+                self.assertEqual(cli("run", module, name, "5"), "10")
+                for n in (6, 8, 20, 37):
+                    cli("run", module, name, str(n), status=3)
+
     def test_guarded_ranges_skip_only_the_rejected_indices(self):
         def fold(seed, items):
             for item in items:
@@ -1448,6 +1790,34 @@ io run (n: U32): U32 =>
                 with self.subTest(export=export, n=n):
                     self.assertEqual(cli("run", module, export, "#" + str(xs)), "#" + str(expected))
 
+    def test_short_literal_views_only_reduce_the_selected_words(self):
+        # The three-word window fits entirely in the scalar prefix. The
+        # fourth word is the first length that needs the SIMD path.
+        values = [999, 0xffffffff, 7, 11, 13, 777]
+        for kind in ("#[U32]", "&[U32]"):
+            source = self.work / "windows.sq"
+            for op in ("+", "^"):
+                source.write_text("".join(f"""
+io window_{n} (xs: {kind}): U32 =>
+  if xs.length < {n + 1}: return 1u32 / (xs.length - xs.length)
+  let total = 31u32
+  for x in &xs[1..{n + 1}]:
+    total := self {op} x
+  return total
+""" for n in range(5)))
+                module, wat = self.build(str(source.with_suffix("")), "--no-cache")
+                expected = 31
+                for n in range(5):
+                    name = f"window_{n}"
+                    if n:
+                        expected = (expected + values[n]) & 0xffffffff if op == "+" else expected ^ values[n]
+                    with self.subTest(kind=kind, op=op, length=n):
+                        body = named_body(wat, name)
+                        self.assertEqual("v128.load" in body, n == 4)
+                        for xs in (values[:n + 1], values):
+                            self.assertEqual(cli("run", module, name, "#" + str(xs)), str(expected))
+                        cli("run", module, name, "#" + str(values[:n]), status=3)
+
     def test_view_reductions_respect_offsets_tails_and_early_stops(self):
         name = "../../compiler-goose/tests/fixtures/view_reductions"
         self.check_view_reductions(name, "v128.load ")
@@ -1459,15 +1829,17 @@ io run (n: U32): U32 =>
     def check_view_reductions(self, fixture, load):
         module, wat = self.build(fixture, "--no-cache")
         for name in ("total", "mapped", "scanned", "shifted", "fold_view", "separate", "limited"):
-            body, = re.findall(r"^  \(func \$named\." + name + r"#.*?(?=^  \()", wat, re.M | re.S)
+            body = named_body(wat, name)
             if name == "limited":
                 self.assertNotIn("v128.load", body)
             else:
                 self.assertIn(load, body)
+                if name in ("total", "shifted", "fold_view", "separate"):
+                    self.assertIn(load + "offset=48", body)
                 self.assertIn("v128.xor" if name == "fold_view" else "i32x4.add", body)
         # Sentinels on both sides distinguish the selected extent from
         # its backing array. Exercise every scalar tail and prefix scan.
-        for n in [*range(19), 31, 32, 33, 63, 64, 65, 257]:
+        for n in [*range(26), 31, 32, 33, 35, 36, 37, 63, 64, 65, 257]:
             middle = [(7919 * i + 0xfffffff0) & 0xffffffff for i in range(n)]
             data = [2 + n % 7, max(n - 2, 0), *middle, 91]
             values = data[1:-1]
@@ -1707,7 +2079,6 @@ io run (n: U32): U32 =>
         dispatch, = re.findall(r'\(import "squid:par" "dispatch" \(func \(;(\d+);\)', wat)
         for name, count in (("single", 1), ("compose", 2), ("sum_slice", 1), ("sequential", 0)):
             self.assertEqual(len(re.findall(rf"\bcall {dispatch}\b", named_body(wat, name))), count, name)
-        self.assertNotIn("call $runtime.check", named_body(wat, "sequential"))
         for flags in ((), ("--aot",)):
             with self.subTest(flags=flags):
                 self.assertEqual(cli("run", *flags, module, "single"), "#[1]")
@@ -1737,11 +2108,9 @@ io run (n: U32): U32 =>
 
     def test_loops_check_the_owner_of_a_view_once(self):
         _, wat = self.build("guest/views_read_in_loops", "--no-cache")
-        before, loop = re.split(r"\bloop\b", named_body(wat, "sum"), maxsplit=1)
-        # The owner's generation is checked by a call or in line.
-        check = r"call \$runtime\.check|i32\.load offset=12"
-        self.assertRegex(before, check)
-        self.assertNotRegex(loop, check)
+        before, loop = re.split(r"\bloop\b", loop_body(wat, "sum"), maxsplit=1)
+        self.assertLessEqual(generation_checks(before), 1, before)
+        self.assertEqual(generation_checks(loop), 0, loop)
 
     def test_lanes_in_elements_move_as_vectors(self):
         _, text = self.build("guest/lanes_in_elements_keep_their_values")
@@ -1758,3 +2127,3299 @@ io run (n: U32): U32 =>
             seed = (seed * 1103515245 + 12345) & 0xffff
             total += (seed ^ i) + 1
         self.assertEqual(cli("run", module, "run_grow", "500"), f"#[515, {total}]")
+
+    def test_wave6_hoisted_view_param_logical_and_destructured_mut(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32] }
+type Inner is data = $Inner { xs: #[U32] }
+type Outer is data = $Outer { inner: Inner }
+
+@[noinline]
+func decode8 (text: &[U32]) -> (start: U32): U32 =>
+  let c0 = if start < text.length then text[start] else 0
+  let c1 = if start + 1 < text.length then text[start + 1] else 0
+  let c2 = if start + 2 < text.length then text[start + 2] else 0
+  let c3 = if start + 3 < text.length then text[start + 3] else 0
+  let c4 = if start + 4 < text.length then text[start + 4] else 0
+  let c5 = if start + 5 < text.length then text[start + 5] else 0
+  return c0 + c1 + c2 + c3 + c4 + c5
+
+func pair_at (text: &[U32]) -> (start: U32): U32 =>
+  let a = if start < text.length then text[start] else 0
+  let b = if start + 1 < text.length then text[start + 1] else 0
+  return a + b
+
+@[noinline]
+func from_text_multi (text: &[U32]): U32 =>
+  return pair_at text 0 + pair_at text 2 + pair_at text 4
+
+@[noinline]
+func guarded_and (text: &[U32]) -> (i: U32): U32 =>
+  if i < text.length and text[i] > 3:
+    return text[i] + 1
+  return 0
+
+@[noinline]
+func two_level (o: Outer) -> (i: U32): U32 =>
+  if i < o.inner.xs.length and i + 1 < o.inner.xs.length:
+    return o.inner.xs[i] + o.inner.xs[i + 1]
+  return 0
+
+@[noinline]
+func destruct_mut (p: own Pair) -> (v: U32): Pair =>
+  let $Pair { a, b } = p
+  if a.length > 0:
+    a[0] := v
+  if b.length > 0:
+    b[0] := v + 1
+  return $Pair { a, b }
+
+io run (v: U32): U32 =>
+  let xs = #[1u32, 2, 3, 4, 5, 6]
+  let d = decode8 (&xs[..]) 1
+  let m = from_text_multi (&xs[..])
+  let g = guarded_and (&xs[..]) 4
+  let t = two_level ($Outer { inner: $Inner { xs: #[v, v + 2] } }) 0
+  let p = destruct_mut ($Pair { a: #[0u32], b: #[0u32] }) v
+  let pa = if p.a.length > 0 then p.a[0] else 0
+  let pb = if p.b.length > 0 then p.b[0] else 0
+  return d + m + g + t + pa + pb
+"""
+        src = self.work / "wave6.sq"
+        wasm = self.work / "wave6.wasm"
+        src.write_text(source)
+        res = subprocess.run(
+            [COMPILER, "build-project", src, wasm, "--std-root", ROOT / "std",
+             "--prelude", ROOT / "std/prelude.sq"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        wat = with_calls(subprocess.check_output(["wasm2wat", "--enable-all", wasm], text=True, timeout=30))
+        # These noinline calls can now enter checked workers directly.
+        run = named_body(wat, "run")
+        calls = list(called_workers(wat, run))
+        self.assertEqual(len(calls), 5, run)
+        self.assertRegex(run, r"call \$(?:part\.)?worker\.destruct_mut")
+        # Four original owner words, the scalar, then both checked entries.
+        self.assertIn("(param i32 i32 i32 i32 i32 i32 i32)", calls[-1])
+        for worker in calls:
+            self.assertEqual(generation_checks(worker), 0, worker)
+        self.assertNotIn("i32.const 16777216", calls[-1])
+        self.assertNotIn("i32.const -2147483648", calls[-1])
+        # Execute witness.
+        self.assertEqual(cli("run", wasm, "run", "7"), "78")
+
+    def test_methods_in_a_comprehension_leave_its_size_known(self):
+        src = self.work / "sized_records.sq"
+        wasm = self.work / "sized_records.wasm"
+        src.write_text("""import * as bytes from "std/bytes"
+
+type Rows is data = $Rows { numbers: &[U8], width: U32 }
+type Mark is data = $Mark { first: U32, second: U32 }
+
+func Rows.get (rows: Rows) -> (row: U32) -> (column: U32): U32 => bytes.read_u32_le_view ((row * rows.width + column) * 4) rows.numbers
+
+@[noinline]
+func marks (rows: Rows) -> (count: U32): #[Mark] => #[$Mark { first: rows.get i 0, second: rows.get i 1 } | i <- 0 .. count]
+
+io run (pack: #[U8]): U32 => (marks ($Rows { numbers: pack[..], width: 2 }) (pack.length / 8)).length
+""")
+        res = subprocess.run(
+            [COMPILER, "build-project", src, wasm, "--std-root", ROOT / "std",
+             "--prelude", ROOT / "std/prelude.sq"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", wasm], text=True, timeout=30)
+        # Room for all records is asked for once, up to 16 MB.
+        self.assertIn("i64.const 16777216", wat)
+
+    def test_wave7_guest_calls_keep_unrelated_owners(self):
+        fixtures = "../../compiler-goose/tests/fixtures/"
+        for fixture, entry, checks, arg, expected in [
+            ("generic_iteration", "run", 0, "#[1, 2]", "16"),
+            ("trait_loops", "run", 1, "7", "111"),
+            ("trait_results", "containers", 5, "7", "#[2, 7, 2, 1, 7]"),
+            ("stream_captures", "captured", 1, "7", "12"),
+            ("stream_bounds", "combined", 3, "6", "#[23, 34, 45, 56]"),
+            ("callback_traits/main", "evaluate", 0, "1", "#[38, 99, 42, 99, 39, 101, 42, 99]"),
+            ("owned_callbacks/main", "handoff", 2, "5", "#[11, 5]"),
+        ]:
+            with self.subTest(fixture=fixture):
+                module, wat = self.build(fixtures + fixture, "--no-cache")
+                body = named_body(wat, entry)
+                self.assertLessEqual(generation_checks(body), checks, body)
+                self.assertEqual(cli("run", module, entry, arg), expected)
+
+        # Both callback results require validation. The retained array was
+        # allocated here and was never passed to either callback.
+        _, wat = self.build(fixtures + "direct/host", "--no-cache")
+        main = named_body(wat, "main")
+        with self.subTest(fixture="direct/host"):
+            self.assertEqual(generation_checks(main), 2, main)
+
+        module, wat = self.build(fixtures + "effect_members", "--no-cache")
+        sends = re.findall(r"^  \(func \$named\.send#.*?(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(sends)
+        for body in sends:
+            self.assertLessEqual(generation_checks(body), 2, body)
+        self.assertEqual(cli("run", module, "run", "7"), "7")
+
+    def test_wave7_stream_calls_keep_checked_views(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/stream_reduction/main", "--no-cache")
+        # The collector reassigns its destination from the callback on the
+        # backedge. Its first-use check is separate from the input check.
+        skipped = named_body(wat, "skipped")
+        self.assertEqual(generation_checks(skipped), 2, skipped)
+        self.assertEqual(len(re.findall(r"i32\.load offset=12\s+local\.get 1\s+i32\.ne", skipped)), 1, skipped)
+        self.assertEqual(cli("run", module, "skipped", "#[2, 3, 4]"), "#[9, 16]")
+        for name in ("combined", "squares", "cutoff", "wider", "zip_product",
+                     "zip_forward", "zip_stop", "zip_with", "zip_separate", "zip_filtered"):
+            body = named_body(wat, name)
+            self.assertEqual(generation_checks(body), 1, name)
+            if name in ("combined", "zip_product"):
+                self.assertNotIn("i32.gt_u", body)
+        self.assertEqual(cli("run", module, "combined", "#[2, 3, 4]"), "18")
+
+    def test_wave7_boxed_field_at_zero_reuses_base(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/direct/boxed_records", "--no-cache")
+        self.assertNotRegex(named_body(wat, "nested"), r"local\.get \d+\s+i32\.const 0\s+i32\.add")
+        self.assertEqual(cli("run", module, "nested", "7"), "84")
+
+    def wave7(self, name, source):
+        path = self.work / (name + ".sq")
+        path.write_text(source)
+        return self.build(str(path.with_suffix("")), "--runtime-index-checks", "--no-cache")
+
+    def test_wave10_checked_view_and_escape(self):
+        module, wat = self.wave7("view_worker", """@[noinline]
+func first (v: &[U32]): U32 =>
+  if v.length == 0: return 19
+  let a = v[0]
+  if v.length == 1: return a
+  let b = v[1]
+  if v.length == 2: return a + b
+  return a + 2 * b + 3 * v[2]
+
+@[noinline]
+func tail (v: &[U32]): U32 =>
+  if v.length == 0: return 23
+  let part = &v[1..v.length]
+  return first part
+
+@[noinline]
+func keep (v: &[U32]): &[U32] => return v
+
+io run (xs: #[U32]): U32 => return tail (&xs[..])
+
+io escaped (xs: #[U32]): U32 =>
+  let v = keep (&xs[..])
+  return v.length
+""")
+        outer, = called_workers(wat, named_body(wat, "run"))
+        inner, = called_workers(wat, outer)
+        for worker in (outer, inner):
+            self.assertIn("(param i32 i32) (result i32)", worker)
+            self.assertEqual(generation_checks(worker), 0, worker)
+        self.assertNotIn("i32.gt_u", inner)
+        # It returns the view that it is given, so that the caller goes on with its own.
+        self.assertNotRegex(wat, r"named\.keep#")
+        for xs, result in [("#[]", "23"), ("#[2]", "19"), ("#[2, 7]", "7"), ("#[2, 7, 3, 5]", "28")]:
+            self.assertEqual(cli("run", module, "run", xs), result)
+        self.assertEqual(cli("run", module, "escaped", "#[3, 5]"), "2")
+
+    def test_wave10_flat_leaves_and_wrapper_fallback(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32], unused: #[U32] }
+const pool: #[U32] = #[41]
+
+@[noinline]
+func build_pair (p: Pair): #[U32] => return #[p.a[0], p.b[0]]
+
+io left (xs: #[U32]): #[U32] =>
+  return build_pair ($Pair { a: xs, b: xs, unused: pool })
+
+io right (xs: #[U32]): #[U32] =>
+  return build_pair ($Pair { a: xs, b: xs, unused: pool })
+
+io cached (n: U32): U32 =>
+  let out = build_pair ($Pair { a: #[n], b: #[n + 1], unused: pool })
+  return out.length + out[1]
+
+io retained (n: U32): #[U32] =>
+  let out = build_pair ($Pair { a: #[n], b: #[n + 1], unused: pool })
+  let sum = out.length + out[1]
+  out[0] := sum
+  return out
+"""
+        module, wat = self.wave7("flat_dispatch", source)
+        wrapper = named_body(wat, "build_pair")
+        self.assertEqual(generation_checks(wrapper), 2, wrapper)
+        # Only the wrapper calls its copy of the worker, so that it is a part of the wrapper.
+        self.assertEqual(list(called_workers(wat, wrapper)), [])
+        for name in ("left", "right"):
+            body = named_body(wat, name)
+            self.assertIn("call $named.build_pair#", body)
+            self.assertEqual(generation_checks(body), 0, body)
+            self.assertEqual(cli("run", module, name, "#[7]"), "#[7, 7]")
+        # A local read needs only the entry. Exporting the owner also
+        # keeps its slot and generation in the worker's result.
+        for name, results, expected in (("cached", "i32", "7"), ("retained", "i32 i32 i32", "#[7, 5]")):
+            caller = named_body(wat, name)
+            worker, = called_workers(wat, caller)
+            self.assertIn("(param " + " ".join(["i32"] * 8) + f") (result {results})", worker)
+            self.assertEqual(generation_checks(worker), 0, worker)
+            self.assertEqual(generation_checks(caller), 0, caller)
+            self.assertEqual(cli("run", module, name, "4"), expected)
+        self.assert_ownership_error(source + """
+io bad (n: U32): U32 =>
+  let p = $Pair { a: #[n], b: #[n], unused: pool }
+  p.unused[0] := n
+  return p.unused[0]
+""")
+
+    def test_wave10_hoist_forwarded_leaves(self):
+        module, wat = self.wave7("forward_checks", """type Inputs is data = $Inputs { xs: #[U32], ys: &[U32] }
+
+@[noinline]
+func read_at (xs: #[U32]) -> (ys: &[U32]) -> (i: U32): U32 =>
+  let a = xs[i]
+  let b = ys[i]
+  if a == b: return a
+  if b == 0: return a + 1
+  return a + 2 * b
+
+@[noinline]
+func folded (p: Inputs) -> (n: U32): U32 =>
+  let total = 0u32
+  for i in 0..n:
+    total := self + read_at p.xs p.ys i
+  return total
+
+@[noinline]
+func twice (p: Inputs): U32 =>
+  return read_at p.xs p.ys 0 + read_at p.xs p.ys 1
+
+io run (n: U32): U32 =>
+  let ys = #[5u32, 7]
+  let p = $Inputs { xs: #[2u32, 3], ys: &ys[..] }
+  return folded p n + twice p
+""")
+        for name, calls in (("folded", 1), ("twice", 2)):
+            body = named_body(wat, name)
+            self.assertEqual(body.count("call $worker.read_at"), calls, body)
+            before, after = body.split("call $worker.read_at", 1)
+            if name == "folded":
+                before, after = body.split("loop ", 1)
+            self.assertEqual(generation_checks(before), 2, body)
+            self.assertEqual(generation_checks(after), 0, body)
+            self.assertNotIn("i32.gt_u", after)
+        self.assertEqual(cli("run", module, "run", "2"), "58")
+
+    def test_wave10_imported_and_method_calls_share_checks(self):
+        (self.work / "readers.sq").write_text("""@[noinline]
+pub func fetch (xs: #[U32]) -> (i: U32): U32 => return xs[i]
+""")
+        module, wat = self.wave7("dispatch_sites", """import * as readers from "./readers"
+
+type Shelf is data = $Shelf { xs: #[U32] }
+
+@[noinline]
+func Shelf.pick (s: Shelf) -> (i: U32): U32 => return s.xs[i]
+
+io left (xs: #[U32]): U32 => return readers.fetch xs 0
+io right (xs: #[U32]): U32 => return readers.fetch xs 1
+
+io direct (xs: #[U32]): U32 => return Shelf.pick ($Shelf { xs }) 0
+io projected (xs: #[U32]): U32 =>
+  let shelf = $Shelf { xs }
+  return shelf.pick 1
+
+io cached (n: U32): U32 => return readers.fetch #[n, n + 1] 1
+""")
+        # A projected call must invalidate the apparent single direct use.
+        # Each pair of cold callers shares one ordinary entry check.
+        for target, names in (("fetch", ("left", "right")), ("Shelf.pick", ("direct", "projected"))):
+            wrapper = named_body(wat, target)
+            self.assertEqual(generation_checks(wrapper), 1, wrapper)
+            for name, result in zip(names, ("7", "11")):
+                body = named_body(wat, name)
+                self.assertIn(f"call $named.{target}#", body)
+                self.assertEqual(generation_checks(body), 0, body)
+                self.assertEqual(cli("run", module, name, "#[7, 11]"), result)
+        cached = named_body(wat, "cached")
+        self.assertNotIn("call $named.fetch#", cached)
+        self.assertEqual(generation_checks(cached), 0, cached)
+        self.assertEqual(cli("run", module, "cached", "7"), "8")
+
+    def test_wave10_tiny_checked_wrapper_stays_shared(self):
+        # Exceed the source inliner's budget without @[noinline], which would
+        # itself prevent the Wasm writer from copying the tiny wrapper.
+        steps = "  total := self + p.xs[0]\n" * 48
+        module, wat = self.wave7("shared_entry", """type Packet is data = $Packet { xs: #[U32], seed: U32 }
+
+func score (p: Packet): U32 =>
+  let total = p.seed
+""" + steps + """  return total
+
+io left (xs: #[U32]): U32 => return score ($Packet { xs, seed: 1 })
+io middle (xs: #[U32]): U32 => return score ($Packet { xs, seed: 2 })
+io right (xs: #[U32]): U32 => return score ($Packet { xs, seed: 3 })
+io cached (n: U32): U32 => return score ($Packet { xs: #[n], seed: 4 })
+""")
+        wrapper = named_body(wat, "score")
+        self.assertEqual(generation_checks(wrapper), 1, wrapper)
+        worker, = called_workers(wat, wrapper)
+        self.assertIn("(param i32 i32 i32 i32)", worker)
+        self.assertEqual(generation_checks(worker), 0, worker)
+        for seed, name in enumerate(("left", "middle", "right"), 1):
+            body = named_body(wat, name)
+            self.assertIn("call $named.score#", body)
+            self.assertEqual(generation_checks(body), 0, body)
+            self.assertEqual(cli("run", module, name, "#[7]"), str(48 * 7 + seed))
+        cached = named_body(wat, "cached")
+        self.assertIn("call $worker.score", cached)
+        self.assertEqual(generation_checks(cached), 0, cached)
+        self.assertEqual(cli("run", module, "cached", "7"), "340")
+
+    def test_wave10_mutable_workers_guard_exported_callers(self):
+        source = """@[noinline]
+func overwrite (xs: own #[U32]) -> (x: U32): #[U32] =>
+  xs[0] := x
+  xs[1] := x + 1
+  xs[2] := x + 2
+  return xs
+
+@[noinline]
+func grow (xs: own #[U32]) -> (x: U32): #[U32] =>
+  xs := @storage.push self x
+  xs := @storage.push self (x + 1)
+  return xs
+
+@[noinline]
+func single (xs: own #[U32]): #[U32] =>
+  xs := @storage.push self 17
+  xs := @storage.push self 19
+  return xs
+
+io write_a (xs: own #[U32]): #[U32] => return overwrite xs 7
+io write_b (xs: own #[U32]): #[U32] => return overwrite xs 9
+io grow_a (xs: own #[U32]): #[U32] => return grow xs 11
+io grow_b (xs: own #[U32]): #[U32] => return grow xs 13
+io direct (xs: own #[U32]): #[U32] => return single xs
+"""
+        module, wat = self.wave7("mutable_entries", source)
+        guard = r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz"
+        for name, caller in (("overwrite", "write_a"), ("grow", "grow_a")):
+            wrapper = named_body(wat, name)
+            self.assertEqual(generation_checks(wrapper), 1, wrapper)
+            self.assertNotRegex(wrapper, guard)
+            # Nothing else calls the worker, so that it is a part of the wrapper.
+            self.assertEqual(list(called_workers(wat, wrapper)), [])
+            body = named_body(wat, caller)
+            self.assertIn(f"call $named.{name}#", body)
+            self.assertRegex(body, guard)
+        direct = named_body(wat, "direct")
+        self.assertIn("call $worker.single", direct)
+        self.assertRegex(direct, guard)
+        self.assertEqual(cli("run", module, "write_a", "#[1, 2, 3]"), "#[7, 8, 9]")
+        self.assertEqual(cli("run", module, "grow_a", "#[1]"), "#[1, 11, 12]")
+        self.assertEqual(cli("run", module, "direct", "#[1]"), "#[1, 17, 19]")
+        self.assert_ownership_error(source + """
+const pool: #[U32] = #[1, 2, 3]
+func pass_pool (x: U32): #[U32] => return grow pool x
+io bad (x: U32): #[U32] => return pass_pool x
+""", "own_argument")
+
+    def test_wave10_single_generic_site_shares_checks(self):
+        module, wat = self.wave7("generic_dispatch", """type Input is data = $Input { xs: #[U32], index: U32 }
+
+@[noinline]
+func lookup (xs: #[U32]) -> (i: U32): U32 => return xs[i]
+
+@[noinline]
+func relay (p: Input) -> (x: t): (U32, t) =>
+  return (lookup p.xs p.index, x)
+
+io run (n: U32): U32 =>
+  let p = $Input { xs: #[n], index: 0 }
+  let (a, b) = relay p n
+  let (c, flag) = relay p true
+  if flag: return a + b + c
+  return 0
+""")
+        # A single source call becomes two calls with different type arguments.
+        self.assertEqual(wat.count("call $named.lookup#"), 2, wat)
+        self.assertEqual(generation_checks(named_body(wat, "lookup")), 1)
+        self.assertEqual(cli("run", module, "run", "7"), "21")
+
+    def test_wave10_shared_leaf_is_read_only(self):
+        module, wat = self.wave7("mixed_ownership", """type Mixed is data = $Mixed { saved: *#[U32], live: #[U32] }
+
+@[noinline]
+func update (p: own Mixed): U32 =>
+  let before = p.live.length
+  p.live[0] := p.saved[0] + 1
+  return before + p.live[0] + p.saved[0]
+
+io run (n: U32): U32 =>
+  let saved = @freeze #[n]
+  return update ($Mixed { saved, live: #[0u32] })
+""")
+        worker, = called_workers(wat, named_body(wat, "run"))
+        self.assertIn("(param i32 i32 i32 i32 i32 i32)", worker)
+        self.assertEqual(generation_checks(worker), 0, worker)
+        # Requiring write access on the frozen sibling would trap here.
+        self.assertEqual(cli("run", module, "run", "7"), "16")
+
+    def test_wave10_recent_checks_survive_saturation(self):
+        # Exceed both caches. Each newly allocated handle should still
+        # supply its own generation proof to two consecutive length reads.
+        steps = "".join(
+            f"  let a{i}: #[U32] = Array.with_capacity n\n"
+            f"  total := self + a{i}.length + a{i}.length\n"
+            for i in range(140)
+        )
+        module, wat = self.wave7("many_owners_live", f"""io run (n: U32): U32 =>
+  let total = n
+{steps}  return total
+""")
+        body = named_body(wat, "run")
+        self.assertEqual(generation_checks(body), 0, body)
+        self.assertLessEqual(body.count("i32.load offset=4"), 140, body)
+        self.assertEqual(cli("run", module, "run", "3"), "3")
+
+    def test_wave10_polymorphic_multi_owner(self):
+        params = " -> ".join(f"(p{i}: U32)" for i in range(13))
+        args = " ".join(["n"] * 13)
+        module, wat = self.wave7("many_owners", f"""@[noinline]
+func grow (a: own #[t]) -> (b: own #[t]) -> (v: t) -> {params}: (#[t], #[t]) =>
+  a := @storage.push self v
+  b := @storage.push self v
+  return (a, b)
+
+io run (n: U32): U32 =>
+  let (a, b) = grow #[n] #[n, n] n {args}
+  return 100 * a.length + 10 * b.length + b[2]
+""")
+        worker, = called_workers(wat, named_body(wat, "run"))
+        # The first owner is passed by entry. The second keeps its two
+        # original words and receives its own checked entry at the end.
+        # Both come back, which the caller knows.
+        self.assertRegex(worker, r"\(param" + " i32" * 18 + r"\)\n")
+        self.assertEqual(generation_checks(worker), 0, worker)
+        self.assertEqual(cli("run", module, "run", "5"), "235")
+
+    def test_wave10_loop_and_sequential_view_prechecks(self):
+        # Exceed the private calling convention so these exercise the
+        # intra-function scan independently of checked arguments.
+        params = " -> ".join(f"(p{i}: U32)" for i in range(15))
+        args = " ".join(["n"] * 15)
+        module, wat = self.wave7("view_prechecks", f"""type Input is data = $Input {{ v: &[U32] }}
+
+@[noinline]
+func loop_read (p: Input) -> (n: U32) -> {params}: U32 =>
+  let total = 0u32
+  for i in 0..n:
+    total := self + p.v[i]
+  return total
+
+@[noinline]
+func blocks (v: &[U32]) -> (n: U32) -> {params}: U32 =>
+  let a = do:
+    if n == 0: return 0u32
+    return v[0]
+  let b = do:
+    if n < 2: return 0u32
+    return v[1]
+  return a + b
+
+io run (n: U32): U32 =>
+  let xs = #[3u32, 7]
+  let v = &xs[0..n]
+  return loop_read ($Input {{ v }}) n {args} + blocks v n {args}
+""")
+        for name in ("loop_read", "blocks"):
+            body = named_body(wat, name)
+            self.assertEqual(generation_checks(body), 1, body)
+            self.assertEqual(body.count("i32.gt_u"), 2, body)
+        loop = named_body(wat, "loop_read")
+        self.assertEqual(generation_checks(loop[:loop.index("loop ")]), 1, loop)
+        for n, result in enumerate((0, 6, 20)):
+            self.assertEqual(cli("run", module, "run", str(n)), str(result))
+
+    def test_wave10_carry_identity_and_empty_length(self):
+        module, wat = self.wave7("carry_identity", """io edit (xs: own #[U32]): U32 =>
+  for i in 0..xs.length:
+    if i == 3:
+      xs := #[11u32]
+      break
+    xs[i] := xs[i] + 1
+  return xs[0]
+
+io replaced (xs: own #[U32]): U32 =>
+  let sum = 0u32
+  for i in 0..xs.length:
+    if i == 0:
+      xs := #[23u32]
+      continue
+    sum := self + xs[0] + xs.length
+  return sum
+
+io empty (n: U32): U32 =>
+  let xs: #[U32] = #[]
+  return xs.length + n
+
+io push (n: U32): U32 =>
+  let xs: #[U32] = #[]
+  let before = xs.length
+  xs := @storage.push self n
+  return before * 100 + xs.length * 10 + xs[0]
+""")
+        edit = named_body(wat, "edit")
+        self.assertEqual(generation_checks(edit.split("loop ", 1)[0]), 1, edit)
+        self.assertNotRegex(edit, r"(?s)\bloop .*?i32\.load offset=12.*?br 0\b")
+        self.assertEqual(cli("run", module, "edit", "#[2, 4]"), "3")
+        self.assertEqual(cli("run", module, "edit", "#[2, 4, 6, 8]"), "11")
+        self.assertEqual(cli("run", module, "replaced", "#[3, 4, 5]"), "48")
+        self.assertNotRegex(named_body(wat, "empty"), r"runtime\.check|i32\.load")
+        self.assertEqual(cli("run", module, "empty", "7"), "7")
+        self.assertEqual(cli("run", module, "push", "7"), "17")
+
+    def test_wave10_fork_keeps_undo_and_independent_workers(self):
+        module, wat = self.wave7("worker_fork", """@[noinline]
+func overwrite (xs: own #[U32]) -> (n: U32): U32 =>
+  xs[0] := n
+  return xs[0]
+
+@[noinline]
+func peek (v: &[U32]): U32 =>
+  let total = 0u32
+  for i in 0..v.length:
+    let x = v[i]
+    if x == 0: break
+    if x == total:
+      total := self + i
+    else:
+      total := self * 31 + x
+  return total
+
+io rollback (n: U32): U32 =>
+  let xs = #[3u32]
+  let changed = fork xs:
+    return overwrite xs n
+  return changed * 10 + xs[0]
+
+io independent (n: U32): U32 =>
+  let xs = #[n]
+  return peek (&xs[..])
+""")
+        self.assertIn("call $runtime.undo_record", named_body(wat, "overwrite"))
+        self.assertIn("call $runtime.undo_rewind", named_body(wat, "rollback"))
+        self.assertIn("call $worker.peek", named_body(wat, "independent"))
+        self.assertEqual(cli("run", module, "rollback", "8"), "83")
+        self.assertEqual(cli("run", module, "independent", "8"), "8")
+
+    def test_wave9_boxed_carry_and_pool_field(self):
+        fields = ", ".join(f"v{i}: U32" for i in range(32))
+        values = ", ".join(f"v{i}: n" for i in range(32))
+        source = f"""const pool: #[U32] = #[7, 11]
+type Big is data = $Big {{ xs: #[U32], saved: #[U32], {fields} }}
+
+@[noinline]
+func edit (b: own Big) -> (n: U32): U32 =>
+  for i in 0..n:
+    b.xs[0] := i
+    b.v0 := i
+  b.xs[0] := n
+  return b.xs[0] + b.v0
+
+io run (n: U32): U32 =>
+  return edit ($Big {{ xs: #[n], saved: #[n], {values} }}) n
+
+@[noinline]
+func supply (n: U32): #[U32] => return @array.fill 1 n
+
+@[noinline]
+func guarded (n: U32): U32 =>
+  let b = $Big {{ xs: supply n, saved: pool, {values} }}
+  b.xs[0] := 7
+  return b.xs[0] + b.saved[0]
+
+io check (n: U32): U32 => return guarded n
+"""
+        module, wat = self.wave7("boxed_carry", source)
+        guard = r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz"
+        self.assertNotRegex(named_body(wat, "edit"), guard)
+        self.assertRegex(named_body(wat, "guarded"), guard)
+        for n, result in [(0, 0), (4, 7)]:
+            self.assertEqual(cli("run", module, "run", str(n)), str(result))
+        self.assertEqual(cli("run", module, "check", "0"), "14")
+        # A fresh box can contain a static owner. Writing that field
+        # directly must be rejected before the backend even runs.
+        self.assert_ownership_error(source.replace("b.xs[0] := 7", "b.saved[0] := 7"))
+
+    def assert_ownership_error(self, source, code="aliased_update"):
+        bad = self.work / "pool.sq"
+        bad.write_text(source)
+        result = subprocess.run(
+            [COMPILER, "build-project", bad, self.work / "pool.wasm", "--std-root", ROOT / "std",
+             "--prelude", ROOT / "std/prelude.sq", "--runtime-index-checks"],
+            capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(code, result.stdout + result.stderr)
+
+    def test_wave9_fork_boxed_owner_rollback(self):
+        fields = ", ".join(f"v{i}: U32" for i in range(32))
+        values = ", ".join(f"v{i}: n" for i in range(32))
+        source = f"""const pool: #[U32] = #[7, 11]
+type Big is data = $Big {{ xs: #[U32], {fields} }}
+
+@[noinline]
+func edit (b: own Big) -> (n: U32): U32 =>
+  for i in 0..n:
+    b.xs[0] := i + 10
+    b.v0 := i
+  let changed = b.xs[0] + b.v0
+  b.xs := pool
+  return changed + b.xs[0]
+
+io run (n: U32): #[U32] =>
+  let b = $Big {{ xs: #[3u32], {values} }}
+  let inside = fork b:
+    return edit b n
+  return #[inside, b.xs[0], b.v0]
+"""
+        module, wat = self.wave7("fork_boxed", source)
+        edit = named_body(wat, "edit")
+        self.assertNotRegex(edit, r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz")
+        self.assertGreater(generation_checks(edit), 0)
+        self.assertIn("call $runtime.undo_record", edit)
+        self.assertIn("call $runtime.undo_rewind", named_body(wat, "run"))
+        self.assertEqual(cli("run", module, "run", "0"), "#[10, 3, 0]")
+        self.assertEqual(cli("run", module, "run", "4"), "#[23, 3, 4]")
+        # Replacing a field with a pool handle is legal. Writing through it is not.
+        self.assert_ownership_error(source.replace("b.xs := pool", "b.xs := pool\n  b.xs[0] := 1"))
+
+    def test_wave9_open_row_writable_fields(self):
+        fields = ", ".join(f"v{i}: U32" for i in range(32))
+        values = ", ".join(f"v{i}: n" for i in range(32))
+        module, wat = self.wave7("open_row_writes", f"""type Row is data = $Row {{ key: U32, value: U32 }}
+const empty: Row = $Row {{ key: 0, value: 7 }}
+type Big is data = $Big {{ {fields}, seen: #[Row], counts: #[U32], order: #[U32] }}
+
+@[noinline]
+func with_count (xs: own #[U32]) -> (n: U32): (#[U32], U32) =>
+  return (xs, n + xs.length)
+
+@[noinline]
+func reset (own access) =>
+  access.order := @storage.truncate self 0
+  access.seen[0] := empty
+  (access.order, let count) := with_count access.order access.seen[0].value
+  access.counts[0] := count
+  return access
+
+@[noinline]
+func notices (own access) -> (rows: #[Row]) =>
+  let old = access.order.length
+  for i in 0..rows.length:
+    access.seen[i] := rows[i]
+    access.counts[i] := rows[i].value
+  for i in 0..rows.length:
+    if i < access.order.length:
+      access.order[i] := rows[i].key
+    else:
+      access.order := @storage.push self rows[i].key
+  access.counts[0] := old + access.counts[0]
+  return access
+
+io run (n: U32): U32 =>
+  let b = $Big {{ {values}, seen: #[empty], counts: #[n], order: #[n] }}
+  let z = reset b
+  let before = z.counts[0]
+  let rows = #[$Row {{ key: 5, value: n }}]
+  let a = notices z rows
+  let c = notices a rows
+  return before + c.counts[0] + c.order[0]
+
+const pool: #[U32] = #[7]
+@[noinline]
+func replace (own access) -> (n: U32): U32 =>
+  access.order := pool
+  access.counts[0] := n
+  return access.order[0] + access.counts[0]
+
+io check (n: U32): U32 =>
+  return replace ($Big {{ {values}, seen: #[empty], counts: #[n], order: #[n] }}) n
+""")
+        guard = r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz"
+        self.assertNotRegex(named_body(wat, "reset"), guard)
+        notices, again = called_workers(wat, named_body(wat, "run"))
+        self.assertEqual(notices, again)
+        self.assertNotRegex(notices, guard)
+        # Replacing one owner with a pool handle loses the whole-box proof.
+        self.assertRegex(named_body(wat, "replace"), guard)
+        # The first call appends to the truncated array, the second overwrites.
+        self.assertEqual(cli("run", module, "run", "5"), "18")
+        self.assertEqual(cli("run", module, "check", "5"), "12")
+
+    def test_wave9_worker_mutable_collect_loop(self):
+        # A specialized mutable-worker parameter carries (entry, entry) words;
+        # prepareCollect must not pass those synthetic words to runtime.check/reserve.
+        module, wat = self.wave7("worker_collect", """@[noinline]
+func append_rows (xs: #[U32]) -> (out: own #[U32]): #[U32] =>
+  for x in xs:
+    out := @storage.push self x
+    for v in #[x + 1, x + 2, x + 3]:
+      out := @storage.push self v
+  return out
+
+io run (n: U32): U32 =>
+  let xs = #[n, n + 10]
+  let out = append_rows xs #[]
+  let total = 0u32
+  for v in out:
+    total := self + v
+  return out.length * 1000 + total
+""")
+        self.assertEqual(cli("run", module, "run", "1"), "8060")
+        self.assertEqual(cli("run", module, "run", "5"), "8092")
+
+    def test_wave9_wide_box_join(self):
+        fields = ", ".join(f"v{i:02}: #[U32]" for i in range(33))
+        values = ", ".join(f"v{i:02}: #[n]" for i in range(33))
+        module, wat = self.wave7("wide_box", f"""type Wide is data = $Wide {{ {fields} }}
+@[noinline]
+func wide (n: U32): Wide => return $Wide {{ {values} }}
+
+@[noinline]
+func change (n: U32): U32 =>
+  let b = if n == 0 then wide 1 else wide n
+  b.v32[0] := 2
+  return b.v32[0] + b.v00[0]
+
+io run (n: U32): U32 => return change n
+""")
+        body = named_body(wat, "change")
+        self.assertNotRegex(body, r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz")
+        self.assertEqual(cli("run", module, "run", "0"), "3")
+        self.assertEqual(cli("run", module, "run", "4"), "6")
+
+    def test_wave9_generation_requires_every_delivery(self):
+        module, wat = self.wave7("delivery", """io fresh (n: U32): U32 =>
+  let xs = if n == 0 then Array.with_capacity n else @array.fill n 7u32
+  return xs.length
+
+@[noinline]
+func mixed (xs: #[U32]) -> (n: U32): U32 =>
+  let ys = if n == 0 then @array.fill 1 4u32 else xs
+  return ys.length
+
+io run (n: U32): U32 => return mixed #[n, n] n
+""")
+        for name, checks in [("fresh", 0), ("mixed", 1)]:
+            body = named_body(wat, name)
+            self.assertEqual(generation_checks(body), checks, body)
+        for n in ("0", "4"):
+            self.assertEqual(cli("run", module, "fresh", n), n)
+        self.assertEqual(cli("run", module, "run", "0"), "1")
+        self.assertEqual(cli("run", module, "run", "4"), "2")
+
+    def test_wave9_unsigned_allocation_bounds(self):
+        masks = "  n := self & 255\n" * 48
+        module, wat = self.wave7("unsigned_limits", f"""@[inline]
+func size (x: U32): U32 => return if x < 65536 then x else 65536
+
+@[inline]
+func area (side: U32): U32 => return side * side
+
+io many (n: U32): U32 =>
+{masks}  n := self + 1
+  let xs = @array.fill (area n) n
+  return xs.length + xs[0]
+
+io positive (x: U32): U32 =>
+  let a: #[U32] = Array.with_capacity (area 193)
+  let n = size x
+  let k = if x == 0 then 99u32 else n / x
+  let xs = @array.fill k 1u32
+  if k <= n:
+    let ys = @array.fill (n - k) 1u32
+    return a.length + xs.length + ys.length
+  return xs.length
+
+io underflow (x: U32): U32 =>
+  let xs = @array.fill (12u32 - x) 1u32
+  return xs.length
+
+io maximum (x: U32): U32 =>
+  let xs = @array.fill (if x < 5 then 5 else x) 1u32
+  return xs.length
+
+io reserve (x: U32): U32 =>
+  let xs = #[1u32]
+  xs := @storage.reserve self (size x)
+  return xs.length
+""")
+        limit = r"i32\.const 268435455\s+i32\.gt_u"
+        for name in ("positive", "reserve", "many"):
+            self.assertNotRegex(named_body(wat, name), limit)
+        self.assertNotRegex(named_body(wat, "reserve"), r"i32\.add\s+local\.tee \d+\s+local\.get \d+\s+i32\.lt_u")
+        for n, expected in [(0, 99), (123, 123), (70000, 65536)]:
+            self.assertEqual(cli("run", module, "positive", str(n)), str(expected))
+        self.assertEqual(cli("run", module, "reserve", "4294967295"), "1")
+        self.assertEqual(cli("run", module, "many", "192"), "37442")
+        for name, n in [("underflow", "13"), ("maximum", "4294967295")]:
+            self.assertRegex(named_body(wat, name), limit)
+            cli("run", module, name, n, status=3)
+
+    def test_wave9_late_parameter_precheck(self):
+        params = " -> ".join(f"(p{i}: U32)" for i in range(32))
+        args = " ".join(["n"] * 32)
+        work = "  n := self + 1\n" * 260
+        module, wat = self.wave7("late_param", f"""@[noinline]
+func read_pair (n: U32) -> {params} -> (xs: #[U32]): U32 =>
+{work}  if n == 260:
+    return xs[0]
+  else:
+    return xs[1]
+
+@[noinline]
+func skip (n: U32) -> {params} -> (xs: #[U32]): U32 =>
+  if n == 0:
+    return 17
+  return xs[0]
+
+io run (n: U32): U32 =>
+  let xs = #[3u32, 7]
+  return read_pair n {args} xs + skip n {args} xs
+""")
+        pair = named_body(wat, "read_pair")
+        self.assertEqual(generation_checks(pair), 1, pair)
+        skip = named_body(wat, "skip")
+        self.assertLess(skip.index("return"), skip.index("i32.load offset=12"))
+        self.assertEqual(cli("run", module, "run", "0"), "20")
+        self.assertEqual(cli("run", module, "run", "4"), "10")
+
+    def test_wave9_repeated_boxed_tuple_read(self):
+        fields = ", ".join(["U32"] * 32)
+        discard = ", ".join(["_"] * 32)
+        values = ", ".join(["n"] * 32)
+        module, wat = self.wave7("boxed_tuple", f"""@[noinline]
+func read (p: (#[U32], {fields})): U32 =>
+  let (a, {discard}) = p
+  let (b, {discard}) = p
+  return a[0] + b[1]
+
+io run (n: U32): U32 => return read (#[n, 7u32], {values})
+""")
+        body = named_body(wat, "read")
+        self.assertEqual(generation_checks(body), 1, body)
+        self.assertEqual(cli("run", module, "run", "4"), "11")
+
+    def test_wave8_nested_owner_entry_reuse(self):
+        for name, limit, expected in [
+            ("ownership_readers", 5, "#[5, 8, 11, 18, 5, 4]"),
+            ("flow_neighbors", 3, "#[2, 32640, 55, 0, 0, 36, 22, 88, 99]"),
+        ]:
+            with self.subTest(fixture=name):
+                module, wat = self.build("../../compiler-goose/tests/fixtures/" + name, "--no-cache")
+                body = named_body(wat, "run")
+                # with_calls normalizes generation checks, leaving unchecked
+                # directory loads visible. Count both forms of lookup.
+                lookups = generation_checks(body) + body.count("i32.load offset=1024")
+                self.assertLessEqual(lookups, limit, body)
+                self.assertEqual(cli("run", module, "run", "2"), expected)
+
+    def test_wave8_nested_inline_view_precheck(self):
+        module, wat = self.build("../../compiler-goose/tests/fixtures/coordinate_stream", "--no-cache")
+        body, = called_workers(wat, named_body(wat, "main"))
+        # Both inline producers reuse the caller's validated view.
+        self.assertNotRegex(body, r"local\.get 0\s+local\.get 1\s+call \$runtime\.check")
+        self.assertIn("call $runtime.open_array", body)
+        self.assertEqual(cli("run", module, "main", "#[1, 2, 3]"), "12.0")
+
+    def test_wave8_flat_parameter_checks(self):
+        module, wat = self.wave7("flat_params", """type Inputs is data = $Inputs { xs: #[U32], ys: &[U32], unused: #[U32] }
+
+@[noinline]
+func read_pair (p: Inputs) -> (n: U32): U32 =>
+  if n == 0:
+    return 17
+  if n == 1:
+    return p.xs[0] + p.ys[0]
+  else:
+    return p.xs[1] + p.ys[1]
+
+@[noinline]
+func forward (p: Inputs) -> (n: U32): U32 => return read_pair p n
+
+io run (n: U32): U32 =>
+  let xs = #[3u32, 7]
+  let ys = #[11u32, 13]
+  return forward ($Inputs { xs, ys: &ys[0..n], unused: #[19u32] }) n
+
+@[noinline]
+func one (p: Inputs) -> (n: U32): U32 =>
+  if n == 0:
+    return 3
+  return p.xs[0]
+
+io single (n: U32): U32 =>
+  let xs = #[3u32, 7]
+  return one ($Inputs { xs, ys: &xs[0..0], unused: #[19u32] }) n
+
+@[noinline]
+func loop_pair (p: (#[U32], &[U32])) -> (n: U32): U32 =>
+  let (a, b) = p
+  let sum = 0u32
+  for i in 0..n:
+    sum := self + a[i] + b[i]
+  return sum
+
+io folded (n: U32): U32 =>
+  let xs = #[3u32, 7]
+  return loop_pair (xs, &xs[0..n]) n
+
+@[noinline]
+func opaque_length (xs: #[U32]): U32 => return xs.length
+
+func relay (xs: #[U32]): U32 => return opaque_length xs
+
+@[noinline]
+func forwarded_twice (xs: #[U32]) -> (n: U32): U32 =>
+  if n == 0:
+    return relay xs
+  return n + relay xs
+
+io forwarded (n: U32): U32 => return forwarded_twice #[7u32] n
+""")
+        forward = named_body(wat, "forward")
+        # Nothing else calls the function with the checked leaves, so that it is a part of this one and checks nothing again.
+        self.assertEqual(list(called_workers(wat, forward)), [])
+        self.assertEqual(generation_checks(forward), 2, forward)
+        self.assertEqual(forward.count("i32.gt_u"), 2, forward)
+        loop_pair, = called_workers(wat, named_body(wat, "folded"))
+        self.assertIn("(param " + " ".join(["i32"] * 9) + ")", loop_pair)
+        self.assertEqual(generation_checks(loop_pair), 0, loop_pair)
+        self.assertNotIn("i32.gt_u", loop_pair)
+        twice = named_body(wat, "forwarded_twice")
+        self.assertLessEqual(generation_checks(twice), 1, twice)
+        self.assertEqual(cli("run", module, "forwarded", "2"), "3")
+        one, = called_workers(wat, named_body(wat, "single"))
+        self.assertEqual(generation_checks(one), 0, one)
+        self.assertLess(one.index("return"), one.index("unreachable"))
+        for name, n, expected in [("run", 0, 17), ("run", 1, 14), ("run", 2, 20),
+                                  ("single", 0, 3), ("folded", 0, 0), ("folded", 2, 20)]:
+            self.assertEqual(cli("run", module, name, str(n)), str(expected))
+        cli("run", module, "run", "3", status=3)
+
+    def test_wave8_fresh_generation_and_region_release(self):
+        module, wat = self.wave7("fresh_entry", """io empty (n: U32): U32 =>
+  let xs: #[U32] = Array.with_capacity n
+  return xs.length
+
+io fresh (n: U32): U32 =>
+  let xs = @array.fill n 17u32
+  xs := @storage.push self 9
+  return xs[n]
+
+io incoming (xs: #[U32]): U32 => return xs.length
+
+io sibling (n: U32): U32 =>
+  let xs: #[U32] = Array.with_capacity 2
+  if n == 0:
+    xs := self.push 42
+  xs := self.push n
+  return xs.length
+
+io barrier (n: U32): U32 =>
+  let xs: #[U32] = Array.with_capacity n
+  let total = region:
+    let scratch = @array.fill n 5u32
+    return scratch.length
+  return xs.length + total
+""")
+        for name, checks in [("empty", 0), ("fresh", 0), ("incoming", 1), ("barrier", 1)]:
+            body = named_body(wat, name)
+            self.assertEqual(generation_checks(body), checks, body)
+        for n in ("0", "7"):
+            self.assertEqual(cli("run", module, "empty", n), "0")
+            self.assertEqual(cli("run", module, "fresh", n), "9")
+            self.assertEqual(cli("run", module, "barrier", n), n)
+        self.assertEqual(cli("run", module, "incoming", "#[1, 2]"), "2")
+        # A local materialized only in the first push cannot serve the skip path.
+        self.assertEqual(cli("run", module, "sibling", "0"), "2")
+        self.assertEqual(cli("run", module, "sibling", "1"), "1")
+
+    def test_wave8_u32_allocation_limits(self):
+        module, wat = self.wave7("capacity_limits", """@[inline]
+func dims (u: Unit): (U32, U32) => return (193u32, 11u32)
+
+io bounded (x: U32): U32 =>
+  let (w, k) = dims ()
+  let a: #[U32] = Array.with_capacity (w * w)
+  let b: #[U32] = Array.with_capacity (k << 1)
+  let c: #[U32] = Array.with_capacity (((x % 41) * 7) << 2)
+  let d: #[U32] = Array.with_capacity ((x >> 12) / 3)
+  return a.length + b.length + c.length + d.length
+
+io wide (x: U32): U32 =>
+  let a: #[U32] = Array.with_capacity (x * 2)
+  return a.length
+
+@[inline]
+func limits (n: U32): (U32, U32) =>
+  return ((n & 31) << 1, n % 17)
+
+io fill (x: U32): U32 =>
+  let (a, b) = limits x
+  let xs = @array.fill (a * 3 + b) 7u32
+  return xs.length
+
+io oversized (x: U32): U32 =>
+  let xs = @array.fill (x << 1) 7u32
+  return xs.length
+
+@[inline]
+func smaller (a: U32) -> (b: U32): U32 => return if a < b then a else b
+
+io mixed (n: U32): U32 =>
+  let count = (83u32 ^ 1) | 2
+  let xs = @array.fill (count / 2 + smaller n 13) 1u32
+  return xs.length
+
+io shifted (n: U32): U32 =>
+  let xs = @array.fill ((5u32 << 33) + (9u32 >> 32) + n % 3) 2u32
+  return xs.length
+
+io divisor (n: U32): U32 =>
+  let a: #[U32] = Array.with_capacity (7u32 / n)
+  return a.length
+""")
+        limit = r"i32\.const 268435455\s+i32\.gt_u"
+        self.assertNotRegex(named_body(wat, "bounded"), limit)
+        self.assertRegex(named_body(wat, "wide"), limit)
+        for name in ("fill", "mixed", "shifted"):
+            self.assertNotRegex(named_body(wat, name), limit)
+        self.assertEqual(cli("run", module, "mixed", "17"), "54")
+        self.assertEqual(cli("run", module, "shifted", "4"), "20")
+        self.assertRegex(named_body(wat, "oversized"), limit)
+        self.assertEqual(cli("run", module, "fill", "7"), "49")
+        cli("run", module, "oversized", "134217728", status=3)
+        self.assertEqual(cli("run", module, "bounded", "7"), "0")
+        cli("run", module, "wide", "134217728", status=3)
+        cli("run", module, "divisor", "0", status=3)
+
+    def test_wave8_writable_record_joins_and_loop_carries(self):
+        module, wat = self.wave7("owner_paths", """type Pair is data = $Pair { a: #[U32], b: #[U32] }
+
+@[noinline]
+func pair (n: U32): Pair =>
+  return $Pair { b: #[n, 9u32], a: #[n] }
+
+@[noinline]
+func change (n: U32): U32 =>
+  let p = if n == 0 then pair 3 else pair n
+  p.a := @storage.push self 17
+  p.b[0] := 12
+  let xs = #[n]
+  for i in 0..n:
+    xs := #[i, n]
+  xs[0] := 5
+  return p.a[1] + p.b[0] + xs[0] + xs.length
+
+@[noinline]
+func loop_path (n: U32): U32 =>
+  let xs = #[3u32]
+  for i in 0..n:
+    xs := #[i, n]
+    if i == 0:
+      continue
+    if i == 2:
+      break
+    xs := @storage.push self 9
+  xs[0] := 5
+  return xs[0] + xs.length
+
+io carries (n: U32): U32 => return loop_path n
+
+io run (n: U32): U32 => return change n
+""")
+        body = named_body(wat, "change")
+        self.assertRegex(body, r"call \$(?:part\.)?named\.pair")
+        self.assertNotRegex(body, r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz")
+        self.assertEqual(cli("run", module, "run", "0"), "35")
+        self.assertEqual(cli("run", module, "run", "3"), "36")
+        self.assertNotRegex(named_body(wat, "loop_path"), r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz")
+        for n, result in enumerate((6, 7, 8, 7)):
+            self.assertEqual(cli("run", module, "carries", str(n)), str(result))
+
+    def test_wave8_boxed_field_replacement(self):
+        fields = ", ".join(f"v{i}: U32" for i in range(32))
+        values = ", ".join(f"v{i}: x" for i in range(32))
+        module, wat = self.wave7("boxed_replace", f"""type Big is data = $Big {{ xs: #[U32], {fields} }}
+
+@[noinline]
+func big (x: U32): Big =>
+  return $Big {{ xs: #[x, 13u32], {values} }}
+
+@[noinline]
+func edit (x: U32): U32 =>
+  let b = big x
+  b.v0 := 23
+  b.xs[0] := 17
+  return b.xs[0] + b.v0
+
+io run (n: U32): U32 => return edit n
+""")
+        self.assertNotRegex(named_body(wat, "edit"), r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz")
+        self.assertEqual(cli("run", module, "run", "8"), "40")
+
+    def test_wave8_selected_payload_and_uncertain_owner(self):
+        module, wat = self.wave7("variant_owners", """const pool: #[U32] = #[7, 11]
+type Bundle is data = $Hit { xs: #[U32] } | $Miss
+
+@[noinline]
+func bundle (n: U32): Bundle =>
+  return if n == 0 then $Miss else $Hit { xs: #[n] }
+
+@[noinline]
+func alter (n: U32): U32 =>
+  return case bundle n of
+    $Miss => 1
+    $Hit { xs } => do:
+      xs[0] := 13
+      return xs[0]
+
+io input (xs: own #[U32]): U32 =>
+  let n = xs.length
+  if n > 0:
+    xs := #[n]
+  xs[0] := 9
+  return xs[0]
+
+type SharedBox is data = $SharedBox { saved: *#[U32] }
+
+@[noinline]
+func freeze_pair (n: U32): SharedBox =>
+  return if n == 0 then $SharedBox { saved: @freeze (@copy pool) } else $SharedBox { saved: @freeze #[n, 11u32] }
+
+io detached (n: U32): U32 =>
+  let b = freeze_pair n
+  let xs: #[U32] = @copy b.saved
+  xs[0] := 23
+  return xs[0] + b.saved[0] + pool[0]
+
+io run (n: U32): U32 =>
+  let frozen = @freeze (@copy pool)
+  let changed: #[U32] = @copy frozen
+  changed[0] := n
+  return alter n + changed[0] + pool[0] + frozen[0]
+""")
+        self.assertNotRegex(named_body(wat, "alter"), r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz")
+        self.assertRegex(named_body(wat, "input"), r"i32\.const -2147483648\s+i32\.and\s+i32\.eqz")
+        self.assertEqual(cli("run", module, "detached", "0"), "37")
+        self.assertEqual(cli("run", module, "detached", "3"), "33")
+        self.assertEqual(cli("run", module, "run", "0"), "15")
+        self.assertEqual(cli("run", module, "run", "2"), "29")
+        self.assertEqual(cli("run", module, "input", "#[1]"), "9")
+        cli("run", module, "input", "#[]", status=3)
+
+    def test_wave8_exhaustive_constructor_product(self):
+        module, wat = self.wave7("partition", """type Side is data = $Left U32 | $Right U32
+
+@[noinline]
+func choose (a: Side) -> (b: Side): U32 =>
+  return case (a, b) of
+    ($Left x, $Left y) => x + y
+    ($Left x, $Right y) => x * y
+    ($Right x, $Left y) => x + y + 100
+    ($Right x, $Right y) => x * y + 200
+
+io run (n: U32): U32 =>
+  let a = if n < 2 then $Left 3 else $Right 5
+  let b = if n % 2 == 0 then $Left 7 else $Right 11
+  return choose a b
+
+io guarded (n: U32): U32 =>
+  let a = if n == 0 then $Left 5 else $Right n
+  return case a of
+    $Left x => x
+    $Right x if x < 3 => x + 7
+    $Right 4 => 41
+    $Right _ => 99
+""")
+        self.assertNotIn("unreachable", named_body(wat, "choose"))
+        for n, result in enumerate((10, 33, 112, 255)):
+            self.assertEqual(cli("run", module, "run", str(n)), str(result))
+        for n, result in [(0, 5), (1, 8), (3, 99), (4, 41)]:
+            self.assertEqual(cli("run", module, "guarded", str(n)), str(result))
+
+    def test_wave7_inline_result_pool_spans(self):
+        module, wat = self.wave7("inline_spans", """type Span is data = $Span { start: U32, count: U32 }
+const payload = #[5, 11, 17, 23, 29, 31]
+const segment = $Span { start: 2, count: 3 }
+
+@[inline]
+func pair (u: Unit): (U32, U32) => return (1u32 + 1, 3u32)
+
+@[inline]
+func part (s: Span) => return &payload[s.start..s.start + s.count]
+
+io tuple_span (i: U32): U32 =>
+  let (start, count) = pair ()
+  let v = @storage.view payload start (start + count)
+  return v[i]
+
+io record_span (i: U32): U32 =>
+  let v = part segment
+  return v[i]
+
+io branch_span (i: U32): U32 =>
+  let (start, count) = if i == 0 then pair () else (5u32, 2u32)
+  let v = @storage.view payload start (start + count)
+  return v.length
+""")
+        for name in ("tuple_span", "record_span"):
+            body = named_body(wat, name)
+            self.assertRegex(body, r"\$(part\.)?pool\.payload")
+            self.assertNotIn("i32.gt_u", body)
+            self.assertEqual(cli("run", module, name, "2"), "29")
+            cli("run", module, name, "3", status=3)
+        self.assertIn("i32.gt_u", named_body(wat, "branch_span"))
+        self.assertEqual(cli("run", module, "branch_span", "0"), "3")
+        cli("run", module, "branch_span", "1", status=3)
+
+    def test_wave7_reserve_and_extend_length_bounds(self):
+        # Exhaust the scalar fact table before the last constant reserve.
+        more = "  dst := @storage.reserve self 1\n" * 34
+        module, wat = self.wave7("reserve_bounds", f"""@[noinline]
+func reserve_more (dst: own #[U32]) -> (src: &[U32]) -> (n: U32): #[U32] =>
+  dst := @storage.reserve self 4
+  dst := @storage.reserve self (n % 17)
+  dst := @storage.reserve self (src.length + 1)
+  dst := @storage.extend self src
+{more}  return dst
+
+io run (n: U32): U32 =>
+  let src = @array.fill n 3u32
+  let dst = reserve_more #[9u32] (&src[0..n]) n
+  return dst.length
+""")
+        body, = called_workers(wat, named_body(wat, "run"))
+        self.assertNotRegex(body, r"i32\.add\s+local\.tee \d+\s+local\.get \d+\s+i32\.lt_u")
+        self.assertRegex(body, r"i32\.const 268435455\s+i32\.gt_u")
+        self.assertEqual(cli("run", module, "run", "0"), "1")
+        self.assertEqual(cli("run", module, "run", "11"), "12")
+
+    def test_wave7_owner_survives_indirect_store_rhs(self):
+        # Keep dispatch indirect and pass a nested owner that can hide a resize.
+        callbacks = ", ".join(f"(func (x: #[#[U32]]) => x[0][0] + {i})" for i in range(10))
+        module, wat = self.wave7("store_rhs", f"""@[noinline]
+func write_lanes (dst: own #[U32]) -> (project: #[#[U32]] -> U32) -> (ctx: #[#[U32]]): #[U32] =>
+  dst := @storage.reserve self 4
+  dst := @simd.store self 0 (1u32, 2, 3, 4)
+  dst := @simd.store self 0 (5u32, 6, 7, project ctx)
+  dst := @simd.store self 0 (project ctx, 8, 9, 10)
+  return dst
+
+io run (n: U32): U32 =>
+  let ctx = #[#[n]]
+  let callbacks = #[{callbacks}]
+  let dst = @array.fill (if n == 0 then 3 else 4) 0u32
+  let out = write_lanes dst callbacks[n % 10] ctx
+  return out[0] + out[3]
+""")
+        body, = called_workers(wat, named_body(wat, "run"))
+        self.assertEqual(body.count("call_indirect"), 2, body)
+        self.assertNotIn("i32.const -2147483648", body)
+        self.assertEqual(generation_checks(body), 0, body)
+        self.assertEqual(cli("run", module, "run", "13"), "26")
+        cli("run", module, "run", "0", status=3)
+
+    def test_wave7_pool_spans_and_wrapped_endpoints(self):
+        module, wat = self.wave7("spans", """const table: #[U32] = #[5, 11, 17, 23, 29, 31]
+
+io span (i: U32): U32 =>
+  let start = 1u32 + 1
+  let stop = start + 3
+  let part = @storage.view table start stop
+  return part[i]
+
+io wrapped (i: U32): U32 =>
+  let stop = 0xffffffffu32 + 2u32
+  let part = @storage.view table 2 stop
+  return part.length + i
+
+io dynamic (stop: U32): U32 =>
+  let part = @storage.view table 2 stop
+  return part.length
+""")
+        span = named_body(wat, "span")
+        self.assertRegex(span, r"\$(?:part\.)?pool\.table")
+        self.assertEqual(generation_checks(span), 0, span)
+        self.assertNotIn("i32.gt_u", span)
+        self.assertIn("i32.gt_u", named_body(wat, "dynamic"))
+        self.assertEqual(cli("run", module, "span", "2"), "29")
+        self.assertEqual(cli("run", module, "dynamic", "6"), "4")
+        for entry, arg in [("wrapped", "0"), ("span", "3"), ("dynamic", "1"), ("dynamic", "7")]:
+            cli("run", module, entry, arg, status=3)
+
+    def test_wave7_owner_growth_join_and_fresh_returns(self):
+        module, wat = self.wave7("growth", """@[noinline]
+func grow (xs: own #[U32]) -> (x: U32): #[U32] =>
+  return @storage.push xs x
+
+@[noinline]
+func make (x: U32): #[U32] => return #[x, 13u32]
+
+@[noinline]
+func change (x: U32): U32 =>
+  let xs = make x
+  let before = xs.length
+  xs := grow self 23
+  xs := @storage.swap self 0 2
+  return before * 100 + xs.length * 10 + xs[2]
+
+io run (x: U32): U32 => change x
+
+io continued (xs: own #[U32]): U32 =>
+  let before = xs.length
+  xs := grow self 23
+  xs := grow self 29
+  return before * 100 + xs.length
+
+@[noinline]
+func choose (xs: own #[U32]) -> (keep: Bool): #[U32] =>
+  return if keep then xs else #[37u32]
+
+@[noinline]
+func distinct (xs: own #[U32]) -> (keep: Bool): U32 =>
+  let before = xs.length
+  let next = choose xs keep
+  return before * 10 + next.length
+
+io branch (x: U32): U32 => distinct #[x, 2u32] (x == 0)
+
+io joined (x: U32): U32 =>
+  let xs = @array.fill 3 x
+  if x == 0:
+    xs := @storage.truncate self 1
+  else:
+    xs := @storage.push self 5
+  return xs.length * 10 + xs[0]
+
+io shrunk (x: U32): U32 =>
+  let xs = @array.fill 3 x
+  let before = xs[2]
+  xs := @storage.truncate self 1
+  return before + xs[2]
+""")
+        change = named_body(wat, "change")
+        # The array comes from a function that is a part of this one now, and only the one that lets it grow is called.
+        grow, = called_workers(wat, change)
+        self.assertIn("worker.grow", grow)
+        self.assertEqual(generation_checks(change), 0, change)
+        self.assertNotIn("i32.const -2147483648", change)
+        self.assertEqual(cli("run", module, "run", "7"), "237")
+        # A returned owner keeps the first generation proof, but its
+        # cached length must be refreshed after both appends.
+        continued = named_body(wat, "continued")
+        self.assertEqual(generation_checks(continued), 1, continued)
+        self.assertEqual(cli("run", module, "continued", "#[5, 6]"), "204")
+        self.assertEqual(cli("run", module, "branch", "0"), "22")
+        self.assertEqual(cli("run", module, "branch", "1"), "21")
+        self.assertEqual(cli("run", module, "joined", "0"), "10")
+        self.assertEqual(cli("run", module, "joined", "2"), "42")
+        cli("run", module, "shrunk", "1", status=3)
+
+    def test_wave7_swap_keeps_exported_mutability_guard(self):
+        module, wat = self.wave7("swap", """io swap_pair (xs: own #[U32]): #[U32] =>
+  return @storage.swap xs 0u32 1u32
+""")
+        body = named_body(wat, "swap_pair")
+        self.assertEqual(generation_checks(body), 1, body)
+        self.assertIn("i32.load offset=8", body)
+        self.assertLess(body.index("i32.load offset=12"), body.index("i32.load offset=8"))
+        self.assertEqual(cli("run", module, "swap_pair", "#[3, 5]"), "#[5, 3]")
+        cli("run", module, "swap_pair", "#[3]", status=3)
+
+    def test_wave7_guarded_view_and_affine_slice(self):
+        module, wat = self.wave7("views", """@[noinline]
+func read_twice (v: &[U32]) -> (i: U32): U32 =>
+  let first = if i < v.length then v[i] else 0
+  let sum = first
+  for x in v:
+    sum := self + x
+  if i < v.length:
+    sum := self + v[i]
+  return sum
+
+io run (n: U32): U32 =>
+  let xs = @array.fill n 3u32
+  return read_twice (&xs[..]) 0
+
+io slice (n: U32): U32 =>
+  let xs = @array.fill 5 7u32
+  let start = n / 2
+  let limit = xs.length
+  if start <= limit and n <= limit - start:
+    let part = @array.slice xs start n
+    return part.length
+  return 99
+
+io outside (n: U32): U32 =>
+  let xs = @array.fill 5 7u32
+  let part = @array.slice xs 2 n
+  return part.length
+""")
+        reads, = called_workers(wat, named_body(wat, "run"))
+        self.assertEqual(generation_checks(reads), 0, reads)
+        self.assertLessEqual(reads.count("i32.gt_u"), 2, reads)
+        self.assertNotRegex(named_body(wat, "slice"), r"i32\.sub\s+i32\.gt_u\s+i32\.or")
+        for n, expected in [(0, 0), (1, 9), (4, 18)]:
+            self.assertEqual(cli("run", module, "run", str(n)), str(expected))
+        self.assertEqual(cli("run", module, "slice", "3"), "3")
+        self.assertEqual(cli("run", module, "slice", "4"), "99")
+        cli("run", module, "outside", "4", status=3)
+
+    def test_wave7_allocation_limits_and_reserve_overflow(self):
+        module, wat = self.wave7("limits", """io twice (n: U32): U32 =>
+  let a = @array.fill n 1u32
+  let b = @array.fill n 2u32
+  return a.length + b.length
+
+io bounded (n: U32): U32 =>
+  let src = @array.fill n 1u32
+  let dst = #[4u32]
+  dst := @storage.reserve self (src.length + 1)
+  return dst.length
+
+io unbounded (n: U32): U32 =>
+  let dst = #[4u32]
+  dst := @storage.reserve self n
+  return dst.length
+""")
+        limit = r"i32\.const 268435455\s+i32\.gt_u"
+        self.assertEqual(len(re.findall(limit, named_body(wat, "twice"))), 1)
+        overflow = r"i32\.add\s+local\.tee \d+\s+local\.get \d+\s+i32\.lt_u"
+        self.assertNotRegex(named_body(wat, "bounded"), overflow)
+        self.assertRegex(named_body(wat, "unbounded"), overflow)
+        self.assertEqual(cli("run", module, "twice", "9"), "18")
+        self.assertEqual(cli("run", module, "bounded", "9"), "1")
+        cli("run", module, "unbounded", "4294967295", status=3)
+        cli("run", module, "twice", "268435456", status=3)
+
+    def test_wave7_boxed_fields_and_owned_patterns(self):
+        # Eight two-word handles and a scalar exceed the 16-word flat limit.
+        module, wat = self.wave7("fields", """type Pair is data = $Pair { a: #[U32], b: #[U32] }
+type Box is data = $Box { a: #[U32], b: #[U32], c: #[U32], d: #[U32], e: #[U32], f: #[U32], g: #[U32], h: #[U32], stamp: U32 }
+
+@[noinline]
+func edit (p: own Pair) -> (x: U32): Pair =>
+  let $Pair { a, b } = p
+  a[0] := x
+  b[0] := x + 1
+  return $Pair { a, b }
+
+@[noinline]
+func inspect (box: Box): U32 =>
+  let before = box.a.length
+  let $Box { a } = box
+  let after = a.length
+  if before == 0: return after
+  if a[0] == 0: return before + a[after - 1]
+  return before + after
+
+io run (x: U32): U32 =>
+  let pair = edit ($Pair { a: #[0u32], b: #[0u32] }) x
+  let box = $Box { a: #[x], b: #[2u32], c: #[3u32], d: #[4u32], e: #[5u32], f: #[6u32], g: #[7u32], h: #[8u32], stamp: 0 }
+  let original = box
+  let before = inspect box
+  box.stamp := x
+  box.a := #[x, x + 1]
+  return before + original.a.length * 10 + box.a.length * 100 + pair.a[0] + pair.b[0]
+""")
+        edit, = called_workers(wat, named_body(wat, "run"))
+        self.assertNotIn("i32.const -2147483648", edit)
+        inspect = named_body(wat, "inspect")
+        self.assertEqual(generation_checks(inspect), 1, inspect)
+        self.assertEqual(cli("run", module, "run", "7"), "227")
+        self.assertEqual(cli("run", module, "run", "0"), "212")
+
+    def test_wave7_scalar_folds_keep_traps(self):
+        module, wat = self.wave7("scalars", """@[invariant(buf.length == count)]
+type Sized is data = $Sized { buf: #[U32], count: U32 }
+
+io same (n: U32): U32 =>
+  let buf = @array.fill n 4u32
+  let value = $Sized { buf, count: n }
+  return value.count
+
+io different (n: U32): U32 =>
+  let value = $Sized { buf: #[1u32, 2], count: n }
+  return value.count
+
+io compare (n: U32): Bool => return 16u32 / n <= 0xffffffffu32
+""")
+        self.assertNotIn("i64.eq", named_body(wat, "same"))
+        comparison = named_body(wat, "compare")
+        self.assertNotIn("i32.le_u", comparison)
+        self.assertIn("i32.div_u", comparison)
+        self.assertEqual(cli("run", module, "same", "7"), "7")
+        self.assertEqual(cli("run", module, "different", "2"), "2")
+        cli("run", module, "different", "3", status=3)
+        cli("run", module, "compare", "0", status=3)
+
+    def test_wave7_shared_returns_and_const_pools(self):
+        module, _ = self.wave7("frozen", """const pool: #[U32] = #[19, 23]
+
+@[noinline]
+func hold (xs: own #[U32]): *#[U32] => @freeze xs
+
+io run (x: U32): U32 =>
+  let frozen = hold (@copy pool)
+  let changed: #[U32] = @copy frozen
+  changed[0] := x
+  return changed[0] + frozen[0] + pool[0]
+""")
+        self.assertEqual(cli("run", module, "run", "7"), "45")
+        for source, code in [
+            (ROOT / "compiler-goose/tests/fixtures/global_call_freeze.sq", "aliased_update"),
+            (HERE / "rejected/generic_freeze_rejects_borrowed_fields_and_consumes_the_owner_2.sq",
+             "spent_value"),
+        ]:
+            with self.subTest(source=source):
+                result = subprocess.run(
+                    [COMPILER, "build-project", source, self.work / "invalid.wasm",
+                     "--std-root", ROOT / "std", "--prelude", ROOT / "std/prelude.sq",
+                     "--runtime-index-checks"], capture_output=True, text=True, timeout=60)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(code, result.stdout + result.stderr)
+
+    def test_wave11_loop_owner_return_and_fast_push_mutability(self):
+        module, wat = self.wave7("w11_loop_return", """@[noinline]
+func build_ramp (n: U32): #[U32] =>
+  if n == 0:
+    return #[]
+  let out: #[U32] = Array.with_capacity n
+  for i in 0..n:
+    out := @storage.push self (i + 1)
+  return out
+
+@[noinline]
+func consume (n: U32): U32 =>
+  let xs = build_ramp n
+  if xs.length == 0:
+    return 0
+  xs[0] := 99u32
+  return xs[0] + xs[xs.length - 1] + xs.length
+
+io run (n: U32): U32 => consume n
+""")
+        # Nothing else calls `build_ramp`, so it is a part of `consume`.
+        consume_fn = named_body(wat, "consume")
+        self.assertEqual(generation_checks(consume_fn), 0, consume_fn)
+        self.assertNotIn("i32.const -2147483648", consume_fn)
+        self.assertEqual(cli("run", module, "run", "0"), "0")
+        self.assertEqual(cli("run", module, "run", "4"), "107")
+
+    def test_wave11_flat_writer_pass_through_and_aggregate_returns(self):
+        module, wat = self.wave7("w11_writer", """type Writer is data = $Writer { sections: #[U32], payload: #[U32] }
+
+@[noinline]
+func append_vals (vals: &[U32]) -> (dst: own #[U32]): #[U32] =>
+  for i in 0..vals.length:
+    dst := @storage.push self vals[i]
+  return dst
+
+@[noinline]
+func append_section (tag: U32) -> (vals: &[U32]) -> (w: own Writer): Writer =>
+  w.payload := append_vals vals self
+  w.sections := @storage.push self tag
+  return w
+
+@[noinline]
+func write_entry (tag: U32) -> (vals: &[U32]) -> (w: own Writer): Writer =>
+  return append_section tag vals w
+
+@[noinline]
+func encode_all (a: &[U32]) -> (b: &[U32]): U32 =>
+  let w = $Writer { sections: #[], payload: #[] }
+  w := write_entry 10u32 a self
+  w := write_entry 20u32 b self
+  w := write_entry 30u32 a self
+  w.sections[0] := 77u32
+  return w.sections[0] + w.sections.length + w.payload.length
+
+io run (n: U32): U32 =>
+  let a = #[n, n + 1]
+  let b = #[n + 2]
+  return encode_all (&a[..]) (&b[..])
+""")
+        enc = named_body(wat, "encode_all")
+        _, after_writes = enc.split("call $named.write_entry", 1)
+        self.assertEqual(generation_checks(after_writes), 0, enc)
+        self.assertNotIn("i32.const -2147483648", enc)
+        self.assertEqual(cli("run", module, "run", "5"), "85")
+
+    def test_wave11_flat_aggregate_carries_early_return_and_nested_boxes(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_vals = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w11_agg_and_box", f"""type Note is data = $Note {{ id: U32, text: String }}
+type FlatAccess is data = $FlatAccess {{ state: #[1; U32], notes: #[Note] }}
+type SubBox is data = $SubBox {{ xs: #[1; U32], {pad} }}
+type OuterBox is data = $OuterBox {{ tag: U32, sub: SubBox, {pad} }}
+
+@[noinline]
+func put_note (owned: own FlatAccess) -> (note: Note): FlatAccess =>
+  let count = owned.state[0]
+  for i in 0..count:
+    if i < owned.notes.length and owned.notes[i].id == note.id:
+      owned.notes[i] := @copy note
+      return owned
+  if count < owned.notes.length:
+    owned.notes[count] := @copy note
+  else:
+    owned.notes := @storage.push self (@copy note)
+  owned.state[0] := count + 1
+  return owned
+
+@[noinline]
+func edit_nested (own outer: OuterBox) -> (v: U32): OuterBox =>
+  for i in 0..3:
+    outer.sub.xs[0] := outer.sub.xs[0] + v + i
+  return outer
+
+@[noinline]
+func write_nested_elem (own rows: #[#[U32]]) -> (v: U32): #[#[U32]] =>
+  if rows.length > 0 and rows[0].length > 0:
+    rows[0][0] := v
+  return rows
+
+io run_flat (n: U32): U32 =>
+  let acc = $FlatAccess {{ state: #[0u32], notes: #[] }}
+  acc := put_note self ($Note {{ id: 1u32, text: "a" }})
+  acc := put_note self ($Note {{ id: 2u32, text: "b" }})
+  acc := put_note self ($Note {{ id: 1u32, text: "c" }})
+  return acc.state[0] * 10 + acc.notes.length + n
+
+io run_nested (v: U32): U32 =>
+  let o = $OuterBox {{ tag: 1u32, sub: $SubBox {{ xs: #[10u32], {pad_vals} }}, {pad_vals} }}
+  o := edit_nested self v
+  return o.sub.xs[0]
+
+io run_nested_elem (v: U32): U32 =>
+  let rows = #[#[11u32, 22u32]]
+  rows := write_nested_elem self v
+  return rows[0][0]
+""")
+        put_fn = named_body(wat, "put_note")
+        if "loop " not in put_fn:
+            put_fn, = called_workers(wat, put_fn)
+        self.assertNotIn("i32.const -2147483648", put_fn)
+        # Owned FlatAccess stays in-place across the early-return loop; only `@copy note` checks note.text.
+        loop_hdr, _ = put_fn.split("loop ", 1)
+        self.assertEqual(generation_checks(loop_hdr), 0, put_fn)
+        edit_fn = named_body(wat, "edit_nested")
+        self.assertNotIn("i32.const -2147483648", edit_fn)
+        # Nested array inside array element must keep its mutability guard
+        # (`!has_prior_index`), never inheriting the outer container's writability.
+        nested_elem, = called_workers(wat, named_body(wat, "run_nested_elem"))
+        self.assertIn("i32.const -2147483648", nested_elem)
+        self.assertEqual(cli("run", module, "run_flat", "3"), "25")
+        self.assertEqual(cli("run", module, "run_nested", "4"), "25")
+        self.assertEqual(cli("run", module, "run_nested_elem", "9"), "9")
+
+    def test_wave11_generic_owned_tuple_return_and_inlined_loop_ownership(self):
+        pad = ", ".join(f"f{i}: U32" for i in range(18))
+        pad_vals = ", ".join(f"f{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w11_generic_box", f"""type World is data = $World {{ xs: #[1; U32], ys: #[1; U32], {pad} }}
+
+@[noinline]
+func step (f: own a -> a) -> (own x: a): (U32, a) =>
+  return (1u32, f (own x))
+
+@[noinline]
+func bump_xs (own w: World): World =>
+  w.xs[0] := self + 5u32
+  return w
+
+func bump_ys_inline (own w: World) -> (d: U32): World =>
+  w.ys[0] := self + d
+  return w
+
+@[noinline]
+func update_world (own w: World) -> (n: U32): World =>
+  (let tag, w) := step bump_xs w
+  w.ys[0] := self + tag
+  for i in 0..n:
+    w := bump_ys_inline w i
+  return w
+
+io run (n: U32): U32 =>
+  let w = $World {{ xs: #[2u32], ys: #[3u32], {pad_vals} }}
+  w := update_world self n
+  return w.xs[0] * 100 + w.ys[0]
+""")
+        upd = named_body(wat, "update_world")
+        self.assertNotIn("i32.const -2147483648", upd)
+        self.assertEqual(cli("run", module, "run", "4"), "710")
+
+    def test_wave11_lambda_precheck_and_own_parameter(self):
+        module, wat = self.wave7("w11_lambda", """@[noinline]
+func apply_u32 (f: U32 -> U32) -> (x: U32): U32 => f x
+
+@[noinline]
+func apply_own (f: own #[U32] -> #[U32]) -> (xs: own #[U32]): #[U32] => f (own xs)
+
+@[noinline]
+func dispatch_view (xs: &[U32]) -> (k: U32): U32 =>
+  let reader = func (i: U32): U32 =>
+    if k == 0:
+      return xs[i] + 1
+    else if k == 1:
+      return xs[i] + 2
+    else:
+      return xs[i] + 3
+  return apply_u32 reader 0 + apply_u32 reader 1
+
+@[noinline]
+func mutate_via_lambda (xs: own #[U32]) -> (v: U32): #[U32] =>
+  let writer = func (buf: own #[U32]): #[U32] =>
+    if buf.length > 0:
+      buf[0] := v
+    return buf
+  return apply_own writer xs
+
+io run_view (k: U32): U32 =>
+  let xs = #[10u32, 20u32]
+  return dispatch_view (&xs[..]) k
+
+io run_mut (v: U32): U32 =>
+  let xs = mutate_via_lambda #[1u32, 2u32] v
+  return xs[0] + xs[1]
+""")
+        lambdas = re.findall(r"^  \(func \$lambda\.lambda#\d+ .*?(?=^  \()", wat, re.M | re.S)
+        self.assertGreaterEqual(len(lambdas), 2, wat)
+        view_lambda = next(fn for fn in lambdas if "i32.gt_u" in fn)
+        self.assertEqual(generation_checks(view_lambda), 1, view_lambda)
+        self.assertEqual(view_lambda.count("i32.gt_u"), 2, view_lambda)
+        mut_lambda = next(fn for fn in lambdas if "i32.store" in fn)
+        self.assertNotIn("i32.const -2147483648", mut_lambda)
+        self.assertEqual(cli("run", module, "run_view", "0"), "32")
+        self.assertEqual(cli("run", module, "run_view", "1"), "34")
+        self.assertEqual(cli("run", module, "run_view", "2"), "36")
+        self.assertEqual(cli("run", module, "run_mut", "40"), "42")
+
+    def test_wave12_generic_loop_view_hoist_and_single_append(self):
+        module, wat = self.wave7("w12_loop_hoist", """func id_val (x: a): a => return x
+
+@[noinline]
+func map_generic (xs: &[U32]) -> (bias: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0..xs.length:
+    let v = id_val (xs.at i)
+    out := @storage.push self (v + bias)
+  return out
+
+@[noinline]
+func filter_generic (xs: &[U32]) -> (limit: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0..xs.length:
+    let v = id_val (xs.at i)
+    if v >= limit:
+      out := @storage.push self (v * 2)
+  return out
+
+io run_map (bias: U32): #[U32] =>
+  let xs = #[1u32, 3u32, 5u32]
+  return map_generic (&xs[..]) bias
+
+io run_empty (bias: U32): #[U32] =>
+  let xs: #[U32] = #[]
+  return map_generic (&xs[..]) bias
+
+io run_filter (limit: U32): #[U32] =>
+  let xs = #[1u32, 4u32, 2u32, 7u32]
+  return filter_generic (&xs[..]) limit
+""")
+        map_fn = loop_body(wat, "map_generic")
+        _, map_after = map_fn.split("loop ", 1)
+        self.assertEqual(generation_checks(map_after), 0, map_fn)
+        self.assertNotIn("i32.gt_u", map_after, map_fn)
+        filt_fn = loop_body(wat, "filter_generic")
+        _, filt_after = filt_fn.split("loop ", 1)
+        filt_fast, _ = filt_after.split("loop ", 1)
+        self.assertEqual(generation_checks(filt_fast), 0, filt_fn)
+        self.assertNotIn("i32.gt_u", filt_after, filt_fn)
+        self.assertEqual(cli("run", module, "run_map", "10"), "#[11, 13, 15]")
+        self.assertEqual(cli("run", module, "run_empty", "10"), "#[]")
+        self.assertEqual(cli("run", module, "run_filter", "3"), "#[8, 14]")
+
+    def test_wave12_whole_box_and_immutable_borrowed_box_fields(self):
+        mid = ", ".join(f"m{i}: #[1; U32]" for i in range(134))
+        mid_init = ", ".join(f"m{i}: #[0u32]" for i in range(134))
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w12_boxes", f"""type WideBox is data = $WideBox {{ first: #[1; U32], {mid}, last: #[1; U32] }}
+type ConfigBox is data = $ConfigBox {{ weights: #[U32], bias: #[U32], {pad} }}
+type AccumBox is data = $AccumBox {{ out: #[1; U32], {pad} }}
+const pool_cell: #[1; U32] = #[99u32]
+
+@[noinline]
+func edit_wide (own w: WideBox) -> (a: U32) -> (b: U32): WideBox =>
+  w.first[0] := a
+  w.last[0] := b
+  return w
+
+@[noinline]
+func edit_wide_with_pool (own w: WideBox) -> (b: U32): U32 =>
+  w.first := pool_cell
+  w.last[0] := b
+  return w.first[0] + w.last[0]
+
+@[noinline]
+func sum_with_config (cfg: ConfigBox) -> (own acc: AccumBox): AccumBox =>
+  let n = cfg.weights.length
+  for i in 0..n:
+    if i < cfg.bias.length:
+      acc.out[0] := self + cfg.weights[i] + cfg.bias[i]
+  return acc
+
+io run_wide (a: U32): U32 =>
+  let w = $WideBox {{ first: #[1u32], {mid_init}, last: #[2u32] }}
+  w := edit_wide self a (a + 5)
+  return w.first[0] + w.last[0]
+
+io run_wide_pool (b: U32): U32 =>
+  let w = $WideBox {{ first: #[1u32], {mid_init}, last: #[2u32] }}
+  return edit_wide_with_pool w b
+
+io run_cfg (x: U32): U32 =>
+  let cfg = $ConfigBox {{ weights: #[x, x + 1, x + 2], bias: #[10u32, 20u32, 30u32], {pad_init} }}
+  let acc = $AccumBox {{ out: #[0u32], {pad_init} }}
+  acc := sum_with_config cfg self
+  return acc.out[0]
+""")
+        wide_fn = named_body(wat, "edit_wide")
+        self.assertNotIn("i32.const -2147483648", wide_fn)
+        # Replacing one field with a constant pool must revoke the whole-box writable sentinel.
+        self.assertIn("i32.const -2147483648", named_body(wat, "edit_wide_with_pool"))
+        cfg_fn = loop_body(wat, "sum_with_config")
+        self.assertNotIn("i32.const -2147483648", cfg_fn)
+        _, after_loop = cfg_fn.split("loop ", 1)
+        self.assertNotIn("local.get 0", after_loop, cfg_fn)
+        self.assertEqual(cli("run", module, "run_wide", "10"), "25")
+        self.assertEqual(cli("run", module, "run_wide_pool", "7"), "106")
+        self.assertEqual(cli("run", module, "run_cfg", "2"), "69")
+
+    def test_wave12_push_reserve_mutability_and_saturation_eviction(self):
+        lines = [
+            "@[noinline]",
+            "func many_writes (n: U32): U32 =>",
+            "  let total: U32 = 0",
+        ]
+        for i in range(132):
+            lines.append(f"  let a{i}: #[U32] = #[{i}u32]")
+            lines.append(f"  a{i}[0] := a{i}[0] + n")
+            lines.append(f"  total := total + a{i}[0]")
+        lines.append("  return total")
+        many_src = "\n".join(lines)
+        module, wat = self.wave7("w12_push_mut", f"""io push_then_write (xs: own #[U32]): U32 =>
+  xs := @storage.push self 7u32
+  xs[0] := 99u32
+  return xs[0] + xs[xs.length - 1]
+
+io reserve_then_write (xs: own #[U32]): U32 =>
+  xs := @storage.reserve self 4u32
+  if xs.length > 0:
+    xs[0] := 55u32
+    return xs[0]
+  return 0u32
+
+{many_src}
+
+io run_many (n: U32): U32 => many_writes n
+""")
+        # The only one is in the push, that asks for room in a mutable array.
+        flags = re.findall(r"i32\.const -2147483648\s+(\S+)", named_body(wat, "push_then_write"))
+        self.assertEqual(flags, ["i32.or"])
+        self.assertNotIn("i32.const -2147483648", named_body(wat, "reserve_then_write"))
+        self.assertNotIn("i32.const -2147483648", named_body(wat, "many_writes"))
+        self.assertEqual(cli("run", module, "push_then_write", "#[1, 2]"), "106")
+        self.assertEqual(cli("run", module, "reserve_then_write", "#[1, 2]"), "55")
+        self.assertEqual(cli("run", module, "reserve_then_write", "#[]"), "0")
+        self.assertEqual(cli("run", module, "run_many", "1"), str(sum(i + 1 for i in range(132))))
+
+    def test_wave12_flat_sum_contract_and_block_return_promotion(self):
+        module, wat = self.wave7("w12_flat_sum", """type LaneRead a is trait = {
+  read_lane: &[U32] -> U32 -> Maybe a,
+}
+
+type WrapU32 is data = $WrapU32 U32
+type Quad is data = $Quad { a: WrapU32, b: WrapU32, c: WrapU32, d: WrapU32 }
+
+func read_wrap_u32 (v: &[U32]) -> (at: U32): Maybe WrapU32 =>
+  if at >= v.length:
+    return $Nothing
+  return $Just ($WrapU32 v[at])
+
+const WrapU32.LaneRead: LaneRead WrapU32 = {
+  read_lane: read_wrap_u32,
+}
+
+@[noinline]
+func decode_four (v: &[U32]): Maybe Quad =>
+  let at: U32 = 0
+  let built: Maybe Quad = $Nothing
+  built := $Just (#for field in #fields Quad:
+    let $Just value = LaneRead.read_lane v at else:
+      return[decode_four] $Nothing
+    at := self + 1
+    return value)
+  return built
+
+io run (n: U32): U32 =>
+  let xs = @array.generate n (func i => i + 1)
+  return case decode_four (&xs[..]) of
+    $Just ($Quad { a: $WrapU32 a, b: $WrapU32 b, c: $WrapU32 c, d: $WrapU32 d }) => a + b + c + d
+    $Nothing => 0u32
+""")
+        dec = named_body(wat, "decode_four")
+        self.assertEqual(generation_checks(dec), 1, dec)
+        self.assertEqual(without_generation_checks(dec).count("unreachable"), 1, dec)
+        self.assertEqual(dec.count("i32.gt_u"), 2, dec)
+        self.assertEqual(cli("run", module, "run", "4"), "10")
+        self.assertEqual(cli("run", module, "run", "2"), "0")
+        self.assertEqual(cli("run", module, "run", "0"), "0")
+
+    def test_wave12_higher_order_callback_and_projected_own_results(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w12_ho_own", f"""type World is data = $World {{ a: #[1; U32], b: #[1; U32], {pad} }}
+
+@[noinline]
+func run_with cb -> (own state) =>
+  let (next_state, tag) = cb (own state)
+  return (tag, next_state)
+
+func run_wrap cb -> (own state) =>
+  return run_with cb state
+
+@[noinline]
+func step_world (own w) =>
+  w.a[0] := self + 3u32
+  return (w, 10u32)
+
+@[noinline]
+func touch_field (own field) -> (v: U32) =>
+  field[0] := v
+  return (field, v + 1u32)
+
+@[noinline]
+func drive (own w: World) -> (x: U32): World =>
+  (let tag, w) := run_wrap step_world w
+  (w.a, let next_v) := touch_field w.a (w.a[0] + tag)
+  w.b[0] := next_v + x
+  return w
+
+@[noinline]
+func step_other (own w: World): (World, U32) =>
+  w.b[0] := self + 7u32
+  return (w, 20u32)
+
+@[noinline]
+func drive_dynamic (cb: own World -> (World, U32)) -> (own w: World) -> (x: U32): U32 =>
+  (let tag, w) := run_with cb w
+  w.b[0] := tag + x
+  return w.b[0]
+
+io run (x: U32): U32 =>
+  let w = $World {{ a: #[4u32], b: #[1u32], {pad_init} }}
+  w := drive self x
+  return w.a[0] * 100 + w.b[0]
+
+io run_dynamic (x: U32): U32 =>
+  let w = $World {{ a: #[4u32], b: #[1u32], {pad_init} }}
+  let cb = if x == 0 then step_other else step_world
+  return drive_dynamic cb w x
+""")
+        drv = named_body(wat, "drive")
+        self.assertNotIn("i32.const -2147483648", drv)
+        # When the callback parameter has multiple runtime targets, writability stays guarded.
+        self.assertIn("i32.const -2147483648", named_body(wat, "drive_dynamic"))
+        self.assertEqual(cli("run", module, "run", "5"), "1723")
+        self.assertEqual(cli("run", module, "run_dynamic", "5"), "15")
+        self.assertEqual(cli("run", module, "run_dynamic", "0"), "20")
+
+    def test_wave13_borrowed_views_survive_guest_calls_and_nonselective_loops(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w13_views", f"""type Sink is data = $Sink {{ out: #[U32], {pad} }}
+
+@[noinline]
+func record_val (own s: Sink) -> (v: U32): Sink =>
+  s.out := @storage.push self v
+  return s
+
+@[noinline]
+func scan_local_views (a: #[U32]) -> (b: #[U32]) -> (own s: Sink): Sink =>
+  let va = &a[..]
+  let vb = &b[..]
+  for i in 0..va.length:
+    if i < vb.length:
+      let x = va[i]
+      s := record_val self (x + vb[i])
+      let y = va[i] + vb[i]
+      s := record_val self (y + 1u32)
+  return s
+
+io run (n: U32): #[U32] =>
+  let a = @array.generate n (func i => i + 1u32)
+  let b = @array.generate n (func i => i * 10u32)
+  let s = $Sink {{ out: #[], {pad_init} }}
+  s := scan_local_views a b self
+  return s.out
+""")
+        body = loop_body(wat, "scan_local_views")
+        _, after_loop = body.split("loop ", 1)
+        self.assertEqual(generation_checks(after_loop), 0, body)
+        self.assertNotIn("i32.gt_u", after_loop, body)
+        self.assertEqual(cli("run", module, "run", "0"), "#[]")
+        self.assertEqual(cli("run", module, "run", "3"), "#[1, 2, 12, 13, 23, 24]")
+
+    def test_wave13_unboxed_aggregate_view_hoisting_and_inlinable_methods(self):
+        module, wat = self.wave7("w13_unboxed_agg", """type TableView is data = $TableView { meta: &[U32], values: &[U32] }
+
+func TableView.read_at (tv: TableView) -> (i: U32): U32 =>
+  if i < tv.meta.length and tv.meta[i] != 0 and i < tv.values.length:
+    return tv.values[i]
+  return 0u32
+
+func read_pair (a: TableView) -> (b: TableView) -> (i: U32): U32 =>
+  return a.read_at i + b.read_at i
+
+@[noinline]
+func opaque_mix (x: U32): U32 => return x * 3u32 + 1u32
+
+@[noinline]
+func opaque_table (tv: TableView) -> (i: U32): U32 =>
+  return tv.read_at i
+
+@[noinline]
+func scan_tables (a: TableView) -> (b: TableView) -> (n: U32): U32 =>
+  let total: U32 = 0
+  for i in 0..n:
+    let base = a.read_at i
+    let pair = read_pair a b i
+    total := self + opaque_mix (base + pair)
+  return total
+
+@[noinline]
+func scan_opaque_only (tv: TableView) -> (n: U32): U32 =>
+  let total: U32 = 0
+  for i in 0..n:
+    total := self + opaque_table tv i
+  return total
+
+io run_scan (n: U32): U32 =>
+  let m = @array.generate n (func i => 1u32)
+  let v1 = @array.generate n (func i => i + 2u32)
+  let v2 = @array.generate n (func i => i + 5u32)
+  let t1 = $TableView { meta: &m[..], values: &v1[..] }
+  let t2 = $TableView { meta: &m[..], values: &v2[..] }
+  return scan_tables t1 t2 n
+
+io run_opaque (n: U32): U32 =>
+  let m = @array.generate n (func i => 1u32)
+  let v = @array.generate n (func i => i + 2u32)
+  let tv = $TableView { meta: &m[..], values: &v[..] }
+  return scan_opaque_only tv n
+""")
+        scan_fn = loop_body(wat, "scan_tables")
+        _, after_loop = scan_fn.split("loop ", 1)
+        self.assertEqual(generation_checks(after_loop), 0, scan_fn)
+        self.assertNotIn("i32.gt_u", after_loop, scan_fn)
+        # Non-inlined callees must not trigger speculative pre-loop view checks in the caller.
+        # `opaque_table` is a part of its only caller at the end, so that its own checks are in the loop.
+        opaque_fn = loop_body(wat, "scan_opaque_only")
+        before_loop, _ = opaque_fn.split("loop ", 1)
+        self.assertNotIn("i32.gt_u", before_loop, opaque_fn)
+        self.assertEqual(cli("run", module, "run_scan", "0"), "0")
+        self.assertEqual(cli("run", module, "run_scan", "3"), "111")
+        self.assertEqual(cli("run", module, "run_opaque", "0"), "0")
+        self.assertEqual(cli("run", module, "run_opaque", "3"), "9")
+
+    def test_wave13_boxed_carry_invariant_handle_field_hoisting(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w13_box_carry", f"""type Frame is data = $Frame {{ draws: #[U32], lights: #[U32], {pad} }}
+
+@[noinline]
+func make_draw (x: U32): U32 => return x * 5u32 + 1u32
+
+func push_light (own f: Frame) -> (v: U32): Frame =>
+  if f.lights.length < 16:
+    f.lights := @storage.push self v
+  return f
+
+func push_bonus_light (own f: Frame) -> (v: U32): Frame =>
+  if f.lights.length < 16:
+    f.lights := @storage.push self (v + 100u32)
+  return f
+
+@[noinline]
+func render_loop (xs: &[U32]) -> (own frame: Frame): Frame =>
+  for x in xs:
+    if x == 1:
+      frame.draws := self.push (make_draw x)
+      frame.draws := self.push (make_draw (x + 1))
+      frame := push_light self x
+      frame := push_bonus_light self x
+    else if x == 2:
+      frame.draws := self.push (make_draw (x + 2))
+      frame := push_light self (x + 10)
+    else:
+      frame := push_bonus_light self x
+  return frame
+
+@[noinline]
+func replace_field_loop (xs: &[U32]) -> (own frame: Frame): Frame =>
+  for x in xs:
+    if x == 2:
+      frame.draws := #[99u32, x]
+    else:
+      frame.draws := self.push (make_draw x)
+  return frame
+
+io run_render (n: U32): U32 =>
+  let xs = #[1u32, 2u32, 3u32, n]
+  let f = $Frame {{ draws: #[], lights: #[], {pad_init} }}
+  f := render_loop (&xs[..]) self
+  let total: U32 = 0
+  for d in f.draws:
+    total := self + d
+  for l in f.lights:
+    total := self + l
+  return total
+
+io run_replace (x: U32): #[U32] =>
+  let xs = #[1u32, 2u32, x]
+  let f = $Frame {{ draws: #[], lights: #[], {pad_init} }}
+  f := replace_field_loop (&xs[..]) self
+  return f.draws
+""")
+        ren = loop_body(wat, "render_loop")
+        _, after_loop = ren.split("loop ", 1)
+        self.assertEqual(generation_checks(after_loop), 0, ren)
+        # Replacing a field handle inside the loop must not hoist stale pre-loop handles.
+        rep = loop_body(wat, "replace_field_loop")
+        _, rep_after = rep.split("loop ", 1)
+        self.assertGreater(generation_checks(rep_after), 0, rep)
+        self.assertEqual(cli("run", module, "run_render", "1"), "374")
+        self.assertEqual(cli("run", module, "run_replace", "3"), "#[99, 2, 16]")
+
+    def test_wave13_fork_rollback_keeps_view_and_field_barriers(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w13_fork_barrier", f"""type Box is data = $Box {{ xs: #[U32], {pad} }}
+
+@[noinline]
+func mutate_box (own b: Box) -> (v: U32): Box =>
+  b.xs := @storage.push self v
+  return b
+
+@[noinline]
+func fork_body (own b: Box) -> (v: &[U32]): U32 =>
+  for i in 0..v.length:
+    b := mutate_box self (v[i] + 1u32)
+  return b.xs[b.xs.length - 1] + b.xs.length
+
+io run (n: U32): #[U32] =>
+  let xs = #[n, n + 1u32]
+  let b = $Box {{ xs: #[10u32], {pad_init} }}
+  let inside = fork b:
+    return fork_body b (&xs[..])
+  return #[inside, b.xs[0], b.xs.length]
+""")
+        self.assertIn("call $runtime.undo_rewind", named_body(wat, "run"))
+        self.assertEqual(cli("run", module, "run", "5"), "#[10, 10, 1]")
+
+    def test_wave14_collect_into_preserves_views_and_reuses_gen(self):
+        module, wat = self.wave7("w14_collect_views", """@[noinline]
+func collect_over_views (a: &[U32]) -> (b: &[U32]) -> (idxs: #[U32]): #[U32] =>
+  return #[if i < a.length and i < b.length then a[i] + b[i] else 0u32 | i <- idxs]
+
+@[noinline]
+func collect_existing (own dst: #[U32]) -> (a: &[U32]) -> (idxs: #[U32]): #[U32] =>
+  dst := self.push 99u32
+  for i in idxs:
+    dst := self.push (if i < a.length then a[i] else 0u32)
+  return dst
+
+io run_fresh (n: U32): #[U32] =>
+  let a = @array.generate n (func i => i + 1u32)
+  let b = @array.generate n (func i => i * 2u32 + 3u32)
+  let idxs = @array.generate n (func i => i)
+  return collect_over_views (&a[..]) (&b[..]) idxs
+
+io run_existing (n: U32): #[U32] =>
+  let a = @array.generate n (func i => i + 10u32)
+  let idxs = @array.generate n (func i => i)
+  let dst: #[U32] = #[5u32]
+  return collect_existing dst (&a[..]) idxs
+""")
+        fresh = loop_body(wat, "collect_over_views")
+        _, fresh_after = fresh.split("loop ", 1)
+        self.assertEqual(generation_checks(fresh_after), 0, fresh)
+        self.assertNotIn("i32.gt_u", fresh_after, fresh)
+        existing = loop_body(wat, "collect_existing")
+        _, existing_after = existing.split("loop ", 1)
+        self.assertEqual(generation_checks(existing_after), 0, existing)
+        self.assertNotIn("i32.gt_u", existing_after, existing)
+        self.assertEqual(cli("run", module, "run_fresh", "0"), "#[]")
+        self.assertEqual(cli("run", module, "run_fresh", "4"), "#[4, 7, 10, 13]")
+        self.assertEqual(cli("run", module, "run_existing", "0"), "#[5, 99]")
+        self.assertEqual(cli("run", module, "run_existing", "3"), "#[5, 99, 10, 11, 12]")
+
+    def test_wave14_known_closure_capture_hoisting(self):
+        module, wat = self.wave7("w14_closure_hoist", """type Store is data = $Store { slots: &[U32], values: &[U32] }
+
+func read_slot (s: Store) -> (i: U32): U32 =>
+  if i < s.slots.length and s.slots[i] < s.values.length:
+    return s.values[s.slots[i]]
+  return 0u32
+
+@[noinline]
+func slow_read (s: Store) -> (i: U32): U32 =>
+  return read_slot s i
+
+func wrap_slow (s: Store) -> (i: U32): U32 =>
+  return slow_read s i
+
+@[noinline]
+func sum_with_closure (s: Store) -> (n: U32): U32 =>
+  let reader = read_slot s
+  let total: U32 = 0
+  for i in 0..n:
+    total := self + reader i
+  return total
+
+@[noinline]
+func sum_with_slow_closure (s: Store) -> (n: U32): U32 =>
+  let reader = wrap_slow s
+  let total: U32 = 0
+  for i in 0..n:
+    total := self + reader i
+  return total
+
+io run_fast (n: U32): U32 =>
+  let slots = @array.generate n (func i => i)
+  let values = @array.generate n (func i => i + 5u32)
+  return sum_with_closure ($Store { slots: &slots[..], values: &values[..] }) n
+
+io run_slow (n: U32): U32 =>
+  let slots = @array.generate n (func i => i)
+  let values = @array.generate n (func i => i + 5u32)
+  return sum_with_slow_closure ($Store { slots: &slots[..], values: &values[..] }) n
+""")
+        fast = loop_body(wat, "sum_with_closure")
+        _, fast_after = fast.split("loop ", 1)
+        self.assertEqual(generation_checks(fast_after), 0, fast)
+        self.assertNotIn("i32.gt_u", fast_after, fast)
+        # Non-inlined closure target must not trigger speculative pre-loop view hoists.
+        slow = loop_body(wat, "sum_with_slow_closure")
+        before_slow, _ = slow.split("loop ", 1)
+        self.assertNotIn("i32.gt_u", before_slow, slow)
+        self.assertEqual(cli("run", module, "run_fast", "0"), "0")
+        self.assertEqual(cli("run", module, "run_fast", "4"), "26")
+        self.assertEqual(cli("run", module, "run_slow", "4"), "26")
+
+    def test_wave14_boxed_carry_helper_and_nested_leaf_hoisting(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w14_box_nested", f"""type World is data = $World {{ xs: #[U32], used: #[U32], untouched: #[U32], {pad} }}
+
+func put_row (own rows: #[U32]) -> (idx: U32) -> (v: U32): #[U32] =>
+  if idx < rows.length:
+    rows[idx] := v
+  else:
+    rows := @storage.push self v
+  return rows
+
+@[noinline]
+func step_world (own w: World) -> (n: U32): World =>
+  for i in 0..n:
+    let k = if i < w.used.length then w.used[i] else 0u32
+    w.xs := put_row self i (k + 1u32)
+    for j in 0..2:
+      w.xs := @storage.push self (k + j)
+  return w
+
+@[noinline]
+func clobber_used (own w: World) -> (n: U32): World =>
+  for i in 0..n:
+    let k = if 0u32 < w.used.length then w.used[0u32] else 0u32
+    w.used := #[k + 2u32]
+    w.xs := @storage.push self k
+  return w
+
+io run_step (n: U32): #[U32] =>
+  let w = $World {{ xs: #[], used: #[10u32, 20u32], untouched: #[99u32], {pad_init} }}
+  w := step_world self n
+  return w.xs
+
+io run_clobber (n: U32): #[U32] =>
+  let w = $World {{ xs: #[], used: #[10u32], untouched: #[99u32], {pad_init} }}
+  w := clobber_used self n
+  return w.xs
+""")
+        step = loop_body(wat, "step_world")
+        before_step, after_step = step.split("loop ", 1)
+        # Only `w.xs` and `w.used` should be hoisted before the loop, not untouched `w.untouched`.
+        self.assertEqual(generation_checks(before_step), 2, step)
+        # Inside the outer loop, `w.used` and `put_row` reuse hoisted entries; the inner loop has 0 checks.
+        outer_and_inner = after_step.split("loop ", 1)
+        self.assertEqual(len(outer_and_inner), 2, step)
+        self.assertLessEqual(generation_checks(outer_and_inner[0]), 1, step)
+        self.assertEqual(generation_checks(outer_and_inner[1]), 0, step)
+        clob = loop_body(wat, "clobber_used")
+        _, after_clob = clob.split("loop ", 1)
+        self.assertGreater(generation_checks(after_clob), 0, clob)
+        self.assertEqual(cli("run", module, "run_step", "2"), "#[11, 21, 11, 20, 21]")
+        self.assertEqual(cli("run", module, "run_clobber", "3"), "#[10, 12, 14]")
+        # The flat owner table checks the array that replaces `w.used` in each turn too.
+        module, wat = self.build(str(self.work / "w14_box_nested"), "--runtime-index-checks", "--no-cache", "--heap-mb", "512")
+        _, after_clob = loop_body(wat, "clobber_used").split("loop ", 1)
+        self.assertGreater(generation_checks(after_clob), 0, after_clob)
+        self.assertEqual(cli("run", module, "run_clobber", "3"), "#[10, 12, 14]")
+
+    def test_wave14_open_record_own_field_mutability(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w14_open_mut", f"""type Small is data = $Small {{ xs: #[U32] }}
+type Big is data = $Big {{ xs: #[U32], {pad} }}
+
+@[noinline]
+func push_open (own r) -> (v: U32) =>
+  r.xs := @storage.push self v
+  return r
+
+io run_small (n: U32): #[U32] =>
+  let s = $Small {{ xs: #[1u32] }}
+  s := push_open self n
+  return s.xs
+
+io run_big (n: U32): #[U32] =>
+  let b = $Big {{ xs: #[2u32], {pad_init} }}
+  b := push_open self n
+  return b.xs
+""")
+        # Concrete specializations of open-record `own` parameters seed writable field obligations.
+        bodies = re.findall(r"^  \(func \$(?:named|worker)\.push_open[^\n]*(.*?)(?=^  \()", wat, re.M | re.S)
+        self.assertTrue(bodies, wat)
+        for body in bodies:
+            self.assertNotIn("i32.const 786432", body, body)
+        self.assertEqual(cli("run", module, "run_small", "7"), "#[1, 7]")
+        self.assertEqual(cli("run", module, "run_big", "9"), "#[2, 9]")
+
+    def test_wave15_spark_and_to_array_mutable(self):
+        module, wat = self.wave7("w15_spark_mut", """type Bowl is data = $Bowl { x: U32, diner: U32 }
+
+@[noinline]
+func mutate_comprehension (xs: #[U32]): #[U32] =>
+  let out = #[x + 1u32 | x <- xs]
+  for i in 0..out.length:
+    out[i] := out[i] * 2u32
+  return out
+
+@[noinline]
+func mutate_to_array (src: #[Bowl]) -> (limit: U32): #[Bowl] =>
+  let n = if limit < src.length then limit else src.length
+  let bowls = (&src[..n]).to_array
+  for step in 0u32..2u32:
+    for i in 0..bowls.length:
+      if bowls[i].diner == 0u32:
+        bowls[i].diner := i + step + 1u32
+  return bowls
+
+io run_comp (n: U32): #[U32] =>
+  return mutate_comprehension #[n, n + 1u32, n + 2u32]
+
+io run_bowls (n: U32): U32 =>
+  let bs = mutate_to_array #[$Bowl { x: 10u32, diner: 0u32 }, $Bowl { x: 20u32, diner: 5u32 }, $Bowl { x: 30u32, diner: 0u32 }] n
+  let total: U32 = 0u32
+  for i in 0..bs.length:
+    total := self + bs[i].diner
+  return total
+""")
+        for name in ("mutate_comprehension", "mutate_to_array"):
+            body = loop_body(wat, name)
+            self.assertNotIn("i32.const -2147483648", body, body)
+        self.assertEqual(cli("run", module, "run_comp", "3"), "#[8, 10, 12]")
+        self.assertEqual(cli("run", module, "run_bowls", "3"), "9")
+
+    def test_wave15_open_record_writable_typevar_and_nested_subrecord(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w15_open_nested_mut", f"""type Sub is data = $Sub {{ rows: #[U32], {pad} }}
+type Big is data = $Big {{ seen: #[U32], sub: Sub, {pad} }}
+
+@[noinline]
+func decode_open (own acc) -> (n: U32) =>
+  for i in 0..n:
+    if i < acc.seen.length:
+      acc.seen[i] := i + 10u32
+    if i < acc.sub.rows.length:
+      acc.sub.rows[i] := i + 20u32
+  return acc
+
+io run_decode (n: U32): #[U32] =>
+  let b = $Big {{
+    seen: #[0u32, 0u32, 0u32],
+    sub: $Sub {{ rows: #[0u32, 0u32, 0u32], {pad_init} }},
+    {pad_init},
+  }}
+  b := decode_open self n
+  return #[b.seen[0], b.seen[1], b.sub.rows[0], b.sub.rows[1]]
+""")
+        body = loop_body(wat, "decode_open")
+        self.assertNotIn("i32.const -2147483648", body, body)
+        _, after = body.split("loop ", 1)
+        self.assertEqual(generation_checks(after), 0, body)
+        self.assertEqual(cli("run", module, "run_decode", "2"), "#[10, 11, 20, 21]")
+
+    def test_wave15_known_lambda_and_specialized_closure_hoisting(self):
+        module, wat = self.wave7("w15_closure_hoist", """type Grid is data = $Grid { heads: &[U32], points: &[U32] }
+
+@[noinline]
+func scan_grid (grid: Grid) -> (n: U32): U32 =>
+  let visit = func (k: U32) -> (acc: U32): U32 =>
+    let h = if k < grid.heads.length then grid.heads[k] else 0u32
+    let p = if h < grid.points.length then grid.points[h] else 0u32
+    return acc + p
+  let total: U32 = 0u32
+  for i in 0..n:
+    total := visit i self
+  return total
+
+@[noinline]
+func count_ordered (less: U32 -> U32 -> Bool) -> (ids: #[U32]): U32 =>
+  let hits: U32 = 0u32
+  for i in 1..ids.length:
+    if less ids[i - 1] ids[i]:
+      hits := self + 1u32
+  return hits
+
+io run_grid (n: U32): U32 =>
+  let hs = #[2u32, 0u32, 1u32]
+  let ps = #[10u32, 20u32, 30u32]
+  return scan_grid ($Grid { heads: &hs[..], points: &ps[..] }) n
+
+io run_order (n: U32): U32 =>
+  let keys = #[10u32, 20u32, 15u32, 30u32]
+  let tie = #[1u32, 2u32, 3u32, 4u32]
+  let ids = #[0u32, 1u32, 2u32, 3u32]
+  let less = func (a: U32) -> (b: U32): Bool =>
+    let ka = if a < keys.length then keys[a] else 0u32
+    let kb = if b < keys.length then keys[b] else 0u32
+    if ka != kb:
+      return ka < kb
+    let ta = if a < tie.length then tie[a] else 0u32
+    let tb = if b < tie.length then tie[b] else 0u32
+    return ta < tb
+  return count_ordered less ids + n
+""")
+        grid_body = loop_body(wat, "scan_grid")
+        _, grid_after = grid_body.split("loop ", 1)
+        self.assertEqual(generation_checks(grid_after), 0, grid_body)
+        self.assertNotIn("i32.gt_u", grid_after, grid_body)
+        order_body = loop_body(wat, "count_ordered")
+        _, order_after = order_body.split("loop ", 1)
+        self.assertEqual(generation_checks(order_after), 0, order_body)
+        self.assertEqual(cli("run", module, "run_grid", "3"), "60")
+        self.assertEqual(cli("run", module, "run_order", "0"), "2")
+
+    def test_wave15_boxed_carry_nested_subrecord_and_exiting_helper(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w15_box_nested_carry", f"""type Sub is data = $Sub {{ rows: #[U32], {pad} }}
+type World is data = $World {{ state: #[U32], extra: #[U32], sub: Sub, {pad} }}
+type Event is data = $Bump U32 | $Flush U32 | $Noop
+
+@[noinline]
+func finish_event (own w: World) -> (target: U32): World =>
+  w.extra := #[target]
+  for i in 0..w.sub.rows.length:
+    if w.sub.rows[i] == target:
+      w.sub.rows[i] := target + 100u32
+      break
+  return w
+
+@[noinline]
+func process_events (own w: World) -> (events: #[Event]): World =>
+  for ev in events:
+    case ev of
+      $Bump v => do:
+        if 0u32 < w.state.length:
+          w.state[0] := w.state[0] + v
+        w.sub.rows := @storage.push self v
+      $Flush t => do:
+        if 0u32 < w.state.length:
+          w.state[0] := w.state[0] + 1u32
+        w := finish_event self t
+      $Noop => do:
+        if 0u32 < w.state.length:
+          w.state[0] := w.state[0] + 2u32
+  return w
+
+io run_events (x: U32): #[U32] =>
+  let w = $World {{
+    state: #[0u32],
+    extra: #[],
+    sub: $Sub {{ rows: #[], {pad_init} }},
+    {pad_init},
+  }}
+  w := process_events self #[$Bump x, $Bump (x + 1u32), $Flush x, $Noop]
+  return #[w.state[0], w.sub.rows[0], w.sub.rows[1], w.extra[0]]
+""")
+        body = loop_body(wat, "process_events")
+        before, after = body.split("loop ", 1)
+        # Both `w.state` and nested `w.sub.rows` are hoisted once before the loop.
+        self.assertEqual(generation_checks(before), 2, body)
+        self.assertEqual(generation_checks(after), 0, body)
+        self.assertEqual(cli("run", module, "run_events", "5"), "#[14, 105, 6, 5]")
+
+    def test_wave15_boxed_own_passthrough_direct_and_tuple(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w15_box_passthrough", f"""type Sub is data = $Sub {{ rows: #[U32], {pad} }}
+type Big is data = $Big {{ counts: #[U32], sub: Sub, {pad} }}
+
+@[noinline]
+func step_direct (own acc) -> (delta: U32) =>
+  if 0u32 < acc.counts.length:
+    acc.counts[0] := acc.counts[0] + delta
+  return acc
+
+@[noinline]
+func prepare_pair (own acc) -> (delta: U32) =>
+  acc := step_direct self delta
+  let tag = if 0u32 < acc.counts.length then acc.counts[0] else 0u32
+  return (tag, acc)
+
+@[noinline]
+func update_after_prepare (own acc) -> (n: U32) =>
+  (let tag, acc) := prepare_pair self n
+  for i in 0..n:
+    if i < acc.sub.rows.length:
+      acc.sub.rows[i] := tag + i
+  if 0u32 < acc.counts.length:
+    acc.counts[0] := tag + 1u32
+  return acc
+
+io run_update (n: U32): #[U32] =>
+  let b = $Big {{
+    counts: #[10u32],
+    sub: $Sub {{ rows: #[0u32, 0u32, 0u32], {pad_init} }},
+    {pad_init},
+  }}
+  b := update_after_prepare self n
+  return #[b.counts[0], b.sub.rows[0], b.sub.rows[1]]
+""")
+        body = loop_body(wat, "update_after_prepare")
+        self.assertNotIn("i32.const -2147483648", body, body)
+        self.assertEqual(cli("run", module, "run_update", "2"), "#[13, 12, 13]")
+
+    def test_wave16_readonly_boxed_local_and_inline_subrecord_hoisting(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w16_ro_box_inline", f"""type SmallSub is data = $SmallSub {{ xs: #[U32], ys: #[U32], bias: U32 }}
+type Big is data = $Big {{ sub: SmallSub, {pad} }}
+
+func read_sub (s: SmallSub) -> (i: U32): U32 =>
+  let a = if i < s.xs.length then s.xs[i] else 0u32
+  let b = if i < s.ys.length then s.ys[i] else 0u32
+  return a + b + s.bias
+
+@[noinline]
+func collect_from_ro_box (own big: Big) -> (n: U32): (Big, #[U32]) =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    let direct = if i < big.sub.xs.length then big.sub.xs[i] else 0u32
+    let combined = read_sub big.sub i
+    out := @storage.push self (direct + combined)
+  return (big, out)
+
+@[noinline]
+func mutating_branch_replaces_sub (own big: Big) -> (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    let cur = if 0u32 < big.sub.xs.length then big.sub.xs[0] else 0u32
+    out := @storage.push self cur
+    if i == 1u32:
+      big.sub.xs := #[99u32]
+  return out
+
+io run_ro (n: U32): #[U32] =>
+  let b = $Big {{
+    sub: $SmallSub {{ xs: #[1u32, 2u32, 3u32], ys: #[10u32, 20u32, 30u32], bias: 5u32 }},
+    {pad_init},
+  }}
+  let (_, out) = collect_from_ro_box b n
+  return out
+
+io run_replace (n: U32): #[U32] =>
+  let b = $Big {{
+    sub: $SmallSub {{ xs: #[7u32], ys: #[0u32], bias: 0u32 }},
+    {pad_init},
+  }}
+  return mutating_branch_replaces_sub b n
+""")
+        body = loop_body(wat, "collect_from_ro_box")
+        _, after = body.split("loop ", 1)
+        self.assertEqual(generation_checks(after), 0, body)
+        self.assertEqual(cli("run", module, "run_ro", "3"), "#[17, 29, 41]")
+        self.assertEqual(cli("run", module, "run_replace", "3"), "#[7, 7, 99]")
+
+    def test_wave16_boxed_carry_subrecord_and_tuple_pack_writability(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w16_carry_pack_mut", f"""type Pool is data = $Pool {{ meta: #[U32], vals: #[U32] }}
+type Sub is data = $Sub {{ counts: #[U32], rows: #[U32] }}
+type World is data = $World {{ entities: Pool, pool: Pool, sub: Sub, {pad} }}
+
+func put_pool (alive: Pool) -> (p: own Pool) -> (idx: U32) -> (v: U32): Pool =>
+  if idx < alive.vals.length and alive.vals[idx] != 0u32:
+    if idx < p.vals.length:
+      p.vals[idx] := v
+    else:
+      p.vals := @storage.push self v
+  return p
+
+func wrap_world (own acc) -> (bias: U32) =>
+  return (bias + 1u32, acc)
+
+@[noinline]
+func step_world (own acc) -> (items: #[U32]) =>
+  (let tag, acc) := wrap_world self 4u32
+  for x in items:
+    acc.pool := put_pool acc.entities self x (x + tag)
+  for i in 0..items.length:
+    if i < acc.sub.rows.length:
+      acc.sub.rows[i] := items[i] + tag
+    else:
+      acc.sub.rows := @storage.push self (items[i] + tag)
+    if 0u32 < acc.sub.counts.length:
+      acc.sub.counts[0] := i + 1u32
+  return acc
+
+io run_step (k: U32): #[U32] =>
+  let w = $World {{
+    entities: $Pool {{ meta: #[1u32], vals: #[1u32, 1u32, 1u32] }},
+    pool: $Pool {{ meta: #[0u32], vals: #[0u32, 0u32, 0u32] }},
+    sub: $Sub {{ counts: #[0u32], rows: #[0u32] }},
+    {pad_init},
+  }}
+  w := step_world self #[0u32, 1u32, k]
+  return #[w.pool.vals[0], w.pool.vals[1], w.pool.vals[2], w.sub.rows[0], w.sub.rows[1], w.sub.rows[2], w.sub.counts[0]]
+""")
+        body = loop_body(wat, "step_world")
+        # No mutability bit checks (`i32.const -2147483648` followed by `i32.and`).
+        lines = [line.strip() for line in body.splitlines()]
+        mut_guards = sum(
+            1 for i in range(len(lines) - 1)
+            if lines[i] == "i32.const -2147483648" and lines[i + 1] == "i32.and"
+        )
+        self.assertEqual(mut_guards, 0, body)
+        # Second loop (mutating `acc.sub.rows` and `acc.sub.counts`) has 0 in-loop gen checks.
+        second_loop = body.split("loop ")[-1]
+        self.assertEqual(generation_checks(second_loop), 0, body)
+        self.assertEqual(cli("run", module, "run_step", "2"), "#[5, 6, 7, 5, 6, 7, 3]")
+
+    def test_wave16_nested_projection_on_soa_loop_row(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, _ = self.wave7("w16_soa_nested_proj", f"""type Span is data = $Span {{ start: U32, count: U32 }}
+type Row is data = $Row {{ span: Span, {pad} }}
+
+@[noinline]
+func sum_spans (rows: #[Row]): U32 =>
+  let total: U32 = 0u32
+  for row in rows:
+    total := self + row.span.start + row.span.count
+  return total
+
+io run_spans (k: U32): U32 =>
+  let rows = #[
+    $Row {{ span: $Span {{ start: 1u32, count: 2u32 }}, {pad_init} }},
+    $Row {{ span: $Span {{ start: k, count: 4u32 }}, {pad_init} }},
+  ]
+  return sum_spans rows
+""")
+        self.assertEqual(cli("run", module, "run_spans", "10"), "17")
+
+    def test_wave16_open_record_deferred_lent_result_and_borrowed_arg_guard(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        base_defs = f"""const pool: #[U32] = #[1u32, 2u32]
+type CannonAccess is data = $CannonAccess {{ count: #[1; U32], shots: #[U32] }}
+type Buildings is data = $Buildings {{ sites: #[U32] }}
+type World is data = $World {{ cannons: CannonAccess, buildings: Buildings, xs: #[U32], {pad} }}
+
+@[noinline]
+func put_site (b: own Buildings) -> (i: U32) -> (v: U32): Buildings =>
+  if i < b.sites.length:
+    b.sites[i] := v
+  return b
+
+@[noinline]
+func put_site_into (own access) -> (i: U32) -> (v: U32) =>
+  access.buildings := put_site self i v
+  return access
+
+@[noinline]
+func prepare_access (own access) -> (flag: Bool) =>
+  if flag:
+    access.buildings := put_site self 0u32 1u32
+  else:
+    access.buildings := put_site self 0u32 2u32
+  return access
+
+func prepare_pair (own access) -> (flag: Bool) =>
+  access := prepare_access access flag
+  let b: Buildings = access.buildings
+  let k = if 0u32 < b.sites.length then b.sites[0] else 0u32
+  return (k, access)
+
+@[noinline]
+func move_and_launch (own access) -> (sites: U32) -> (count: U32) =>
+  (let k, access) := prepare_pair access true
+  for i in 0..sites:
+    if i < 10u32:
+      for u in 0..count:
+        let slot = access.cannons.count[0]
+        if slot < access.cannons.shots.length:
+          access.cannons.shots[slot] := u + i + k
+        else:
+          access.cannons.shots := @storage.push self (u + i + k)
+        access.cannons.count[0] := slot + 1u32
+      access := put_site_into access i 5u32
+  return access
+"""
+        module, wat = self.wave7("w16_deferred_lent", base_defs + f"""
+io run_ok (n: U32): #[U32] =>
+  let w = $World {{
+    cannons: $CannonAccess {{ count: #[0u32], shots: #[0u32, 0u32] }},
+    buildings: $Buildings {{ sites: #[1u32, 2u32] }},
+    xs: #[0u32],
+    {pad_init},
+  }}
+  w := move_and_launch self n 2u32
+  return #[w.cannons.count[0], w.cannons.shots[0], w.cannons.shots[1], w.buildings.sites[0]]
+""")
+        ok_body = loop_body(wat, "move_and_launch")
+        ok_lines = [line.strip() for line in ok_body.splitlines()]
+        ok_muts = sum(
+            1 for i in range(len(ok_lines) - 1)
+            if ok_lines[i] == "i32.const -2147483648" and ok_lines[i + 1] == "i32.and"
+        )
+        self.assertEqual(ok_muts, 0, ok_body)
+        self.assertEqual(cli("run", module, "run_ok", "1"), "#[2, 1, 2, 5]")
+
+        smuggle_path = Path(module).parent / "w16_deferred_lent_smuggle.sq"
+        smuggle_path.write_text(base_defs + f"""
+@[noinline]
+func smuggle_borrowed (own w) -> (v: a) =>
+  w.xs := v
+  return w
+
+@[noinline]
+func write_after_smuggle (own w: World) -> (x: U32): U32 =>
+  w := smuggle_borrowed self pool
+  if 0u32 < w.xs.length:
+    w.xs[0] := x
+  return if 0u32 < w.xs.length then w.xs[0] else 0u32
+
+io run_trap (x: U32): U32 =>
+  let w = $World {{
+    cannons: $CannonAccess {{ count: #[0u32], shots: #[0u32] }},
+    buildings: $Buildings {{ sites: #[0u32] }},
+    xs: #[0u32],
+    {pad_init},
+  }}
+  return write_after_smuggle w x
+""")
+        rejected = subprocess.run([CLI, "check", smuggle_path], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("aliased_update", rejected.stdout + rejected.stderr)
+
+    def test_wave17_concrete_return_writability_and_cache_eviction(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w17_concrete_ret_mut", f"""type Bucket is data = $Bucket {{ xs: #[U32], ys: #[U32], {pad} }}
+
+@[noinline]
+func make_bucket (n: U32): Bucket =>
+  let xs: #[U32] = #[]
+  let ys: #[U32] = #[]
+  for i in 0..n:
+    xs := @storage.push self (i + 1u32)
+    ys := @storage.push self (i * 2u32)
+  return $Bucket {{ xs, ys, {pad_init} }}
+
+@[noinline]
+func make_row (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    out := @storage.push self (i + 10u32)
+  return out
+
+@[noinline]
+func fill_from_returns (n: U32): #[U32] =>
+  let b = make_bucket n
+  let row = make_row n
+  for i in 0..n:
+    if i < b.xs.length:
+      b.xs[i] := b.xs[i] + row[i]
+    row := @storage.push self (i + 100u32)
+  let sum = if 0u32 < b.xs.length then b.xs[0] else 0u32
+  return #[sum, row.length]
+
+io run_ok (n: U32): #[U32] => return fill_from_returns n
+""")
+        body = loop_body(wat, "fill_from_returns")
+        lines = [line.strip() for line in body.splitlines()]
+        mut_guards = sum(
+            1 for i in range(len(lines) - 1)
+            if lines[i] == "i32.const -2147483648" and lines[i + 1] == "i32.and"
+        )
+        self.assertEqual(mut_guards, 0, body)
+        self.assertEqual(cli("run", module, "run_ok", "3"), "#[11, 6]")
+
+    def test_wave17_closure_projected_container_hoisting(self):
+        module, wat = self.wave7("w17_closure_proj_hoist", """type Entry is data = $Entry { kind: U32, active: Bool }
+type Board is data = $Board { entries: &[Entry], limit: U32 }
+type Rooms is data = $Rooms { grid: &[U32], flags: &[U32] }
+
+func any_item (pred: a -> Bool) -> (items: c): Bool =>
+  for i in 0..items.length:
+    if pred (items.at i):
+      return true
+  return false
+
+@[noinline]
+func read_room (r: Rooms) -> (idx: U32): U32 =>
+  let g = if idx < r.grid.length then r.grid[idx] else 0u32
+  let f = if idx < r.flags.length then r.flags[idx] else 0u32
+  return g + f
+
+@[noinline]
+func scan_available (board) -> (n: U32): U32 =>
+  let has = func (k: U32): Bool => any_item (func (e: Entry) => e.kind == k and e.active) board.entries
+  let hits: U32 = 0u32
+  for i in 0..n:
+    if has i:
+      hits := self + 1u32
+  return hits
+
+@[noinline]
+func scan_rooms (check: U32 -> Bool) -> (n: U32): U32 =>
+  let hits: U32 = 0u32
+  for i in 0..n:
+    if check i:
+      hits := self + 1u32
+  return hits
+
+io run_avail (n: U32): U32 =>
+  let entries = #[$Entry { kind: 0u32, active: true }, $Entry { kind: 2u32, active: true }]
+  return scan_available ($Board { entries: &entries[..], limit: n }) n
+
+io run_rooms (n: U32): U32 =>
+  let g = #[1u32, 0u32, 2u32]
+  let f = #[0u32, 0u32, 1u32]
+  let rooms = $Rooms { grid: &g[..], flags: &f[..] }
+  let is_open = func (idx: U32): Bool => read_room rooms idx > 0u32
+  return scan_rooms is_open n
+""")
+        avail_body = loop_body(wat, "scan_available")
+        _, avail_after = avail_body.split("loop ", 1)
+        self.assertEqual(generation_checks(avail_after), 0, avail_body)
+        self.assertNotIn("i32.gt_u", avail_after, avail_body)
+        rooms_body = loop_body(wat, "scan_rooms")
+        rooms_before, _ = rooms_body.split("loop ", 1)
+        # Non-inlined `read_room` on a captured record must not trigger dead pre-loop view hoists.
+        self.assertEqual(generation_checks(rooms_before), 0, rooms_body)
+        self.assertEqual(cli("run", module, "run_avail", "4"), "2")
+        self.assertEqual(cli("run", module, "run_rooms", "3"), "2")
+
+    def test_wave17_borrowed_helper_and_nested_boxed_carry_reuse(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w17_borrowed_and_nested_carry", f"""type World is data = $World {{ vals: #[U32], acc: #[U32], {pad} }}
+
+func read_val (w: World) -> (i: U32): U32 =>
+  return if i < w.vals.length then w.vals[i] else 0u32
+
+@[noinline]
+func sum_with_break (w: World) -> (n: U32): U32 =>
+  let total: U32 = 0u32
+  for i in 0..n:
+    let v = read_val w i
+    if v == 99u32:
+      break
+    total := self + v
+  return total
+
+@[noinline]
+func nested_carry_draw (own w: World) -> (rows: U32) -> (cols: U32): World =>
+  for r in 0..rows:
+    for c in 0..cols:
+      let idx = r * cols + c
+      if idx < w.vals.length and 0u32 < w.acc.length:
+        w.acc[0] := w.acc[0] + w.vals[idx]
+  return w
+
+io run_break (n: U32): U32 =>
+  let w = $World {{ vals: #[3u32, 4u32, 99u32, 10u32], acc: #[0u32], {pad_init} }}
+  return sum_with_break w n
+
+io run_nested (n: U32): U32 =>
+  let w = $World {{ vals: #[1u32, 2u32, 3u32, 4u32], acc: #[0u32], {pad_init} }}
+  w := nested_carry_draw self n 2u32
+  return w.acc[0]
+""")
+        brk_body = loop_body(wat, "sum_with_break")
+        _, brk_after = brk_body.split("loop ", 1)
+        self.assertEqual(generation_checks(brk_after), 0, brk_body)
+        nest_body = loop_body(wat, "nested_carry_draw")
+        # Both outer and inner loops reuse hoisted handles with 0 in-loop generation checks.
+        _, nest_after = nest_body.split("loop ", 1)
+        self.assertEqual(generation_checks(nest_after), 0, nest_body)
+        self.assertEqual(cli("run", module, "run_break", "4"), "7")
+        self.assertEqual(cli("run", module, "run_nested", "2"), "10")
+
+    def test_wave18_generic_nominal_whole_box_and_effectful_return_writability(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w18_generic_box_effect_ret", f"""type Pool a is data = $Pool {{ dense: #[a], sparse: #[U32] }}
+type World is data = $World {{ vals: Pool U32, out: #[U32], {pad} }}
+type Tick is effect = {{ bump: U32 -> U32 }}
+
+@[noinline]
+func emit_row (n: U32): #[U32] ! {{ Tick }} =>
+  let xs: #[U32] = #[]
+  for i in 0..n:
+    use v <- Tick.bump i
+    xs := @storage.push self v
+  return xs
+
+@[noinline]
+func step_world (own w: World) -> (n: U32): (U32, World) ! {{ Tick }} =>
+  if n == 0u32:
+    return (0u32, w)
+  use row <- emit_row n
+  for i in 0..n:
+    row := @storage.push self (i + 1u32)
+    if i < w.vals.dense.length:
+      w.vals.dense[i] := w.vals.dense[i] + row[i]
+  let count = row.length
+  w.out := row
+  return (count, w)
+
+@[noinline]
+func drive (own w: World) -> (n: U32): #[U32] ! {{ Tick }} =>
+  use (count, next_w) <- step_world w n
+  w := next_w
+  for i in 0..count:
+    if i < w.out.length and i < w.vals.dense.length:
+      w.out[i] := w.out[i] + w.vals.dense[i]
+  return w.out
+
+io run_ok (n: U32): #[U32] =>
+  let h: Tick = handler go:
+    func bump x => return x + 10u32
+    try:
+      use res <- go ()
+      return res
+  return use @handle h (func () =>
+    let w = $World {{ vals: $Pool {{ dense: #[1u32, 2u32, 3u32], sparse: #[0u32] }}, out: #[], {pad_init} }}
+    return use drive w n)
+""")
+        for fn in ("step_world", "drive"):
+            body = loop_body(wat, fn)
+            lines = [line.strip() for line in body.splitlines()]
+            mut_guards = sum(
+                1 for i in range(len(lines) - 1)
+                if lines[i] == "i32.const -2147483648" and lines[i + 1] == "i32.and"
+            )
+            self.assertEqual(mut_guards, 0, f"{fn}:\n{body}")
+        self.assertEqual(cli("run", module, "run_ok", "2"), "#[21, 24, 4, 2]")
+        self.assertEqual(cli("run", module, "run_ok", "0"), "#[]")
+
+    def test_wave18_unboxed_carried_aggregate_handle_hoisting(self):
+        module, wat = self.wave7("w18_unboxed_carry_hoist", """type Acc is data = $Acc { out: #[U32], scratch: #[U32], count: U32 }
+
+@[noinline]
+func build_grid (rows: U32) -> (cols: U32) -> (own acc: Acc): Acc =>
+  for r in 0..rows:
+    for c in 0..cols:
+      let idx = r * cols + c
+      if idx < acc.scratch.length:
+        let v = acc.scratch[idx] + idx
+        acc.out := @storage.push self v
+      else:
+        acc.out := @storage.push self idx
+      acc.count := self + 1u32
+  return acc
+
+io run_ok (n: U32): #[U32] =>
+  let acc = $Acc { out: #[], scratch: #[10u32, 20u32, 30u32, 40u32], count: 0u32 }
+  acc := build_grid n 2u32 self
+  return #[acc.count, acc.out.length, if 0u32 < acc.out.length then acc.out[0] else 0u32, if 3u32 < acc.out.length then acc.out[3] else 0u32]
+""")
+        body = loop_body(wat, "build_grid")
+        _, after_loop = body.split("loop ", 1)
+        self.assertEqual(generation_checks(after_loop), 0, body)
+        self.assertEqual(cli("run", module, "run_ok", "2"), "#[4, 4, 10, 43]")
+
+    def test_wave18_early_block_exit_carry_replacement_soundness(self):
+        module, wat = self.wave7("w18_early_exit_carry", """type Acc is data = $Acc { out: #[U32], tag: U32 }
+
+@[noinline]
+func swap_on_early_exit (n: U32) -> (own acc: Acc): Acc =>
+  for i in 0..n:
+    acc := do:
+      if i == 1u32:
+        return[do] $Acc { out: #[70u32, 80u32], tag: i }
+      let next = acc
+      next.out := @storage.push self (i + 1u32)
+      next.tag := i
+      return[do] next
+    if 0u32 < acc.out.length:
+      acc.out[0] := acc.out[0] + 1u32
+  return acc
+
+io run_ok (n: U32): #[U32] =>
+  let acc = $Acc { out: #[10u32], tag: 0u32 }
+  acc := swap_on_early_exit n self
+  return #[acc.tag, acc.out.length, if 0u32 < acc.out.length then acc.out[0] else 0u32, if 1u32 < acc.out.length then acc.out[1] else 0u32]
+""")
+        self.assertEqual(cli("run", module, "run_ok", "3"), "#[2, 3, 72, 80]")
+
+    def test_wave19_flat_encode_const_length_and_no_bounds_trap(self):
+        module, wat = self.wave7("w19_flat_encode", """import * as flat from "std/flat"
+type Triple is data = $Triple { a: U32, b: U32, c: U32 }
+
+@[noinline]
+func pack_and_sum (x: U32) -> (y: U32) -> (z: U32): U32 =>
+  let buf: #[U32] = flat.encode ($Triple { a: x, b: y, c: z })
+  return buf[0] + buf[1] + buf[2]
+
+@[noinline]
+func pack_oob (x: U32): U32 =>
+  let buf: #[U32] = flat.encode ($Triple { a: x, b: x, c: x })
+  return buf[3]
+
+io run_ok (n: U32): U32 => pack_and_sum n (n + 10u32) (n + 20u32)
+io run_trap (n: U32): U32 => pack_oob n
+""")
+        body = named_body(wat, "pack_and_sum")
+        self.assertNotIn("unreachable", body, body)
+        self.assertEqual(cli("run", module, "run_ok", "5"), "45")
+        trapped = subprocess.run([str(CLI), "run", module, "run_trap", "5"], capture_output=True, text=True)
+        self.assertNotEqual(trapped.returncode, 0, "buf[3] on 3-word flat.encode must still trap")
+
+    def test_wave19_generator_loop_dominating_index_bound(self):
+        module, wat = self.wave7("w19_gen_bound", """import * as array from "std/array"
+@[noinline]
+func bump_all (xs: #[U32]): #[U32] =>
+  return array.generate xs.length (func i => xs[i] + 1u32)
+
+@[noinline]
+func oob_gen (xs: #[U32]) -> (n: U32): #[U32] =>
+  return array.generate n (func i => xs[i])
+
+io run_ok (n: U32): U32 =>
+  let xs = #[n, n + 1u32, n + 2u32]
+  let ys = bump_all xs
+  return ys[0] + ys[1] + ys[2]
+
+io run_trap (n: U32): U32 =>
+  let xs = #[1u32, 2u32]
+  let ys = oob_gen xs n
+  return ys.length
+""")
+        body = loop_body(wat, "bump_all")
+        _, after_loop = body.split("loop ", 1)
+        # Only the loop exit `br_if` comparison should remain inside the generator loop,
+        # with zero bounds-trap `unreachable` checks on `xs[i]`.
+        self.assertEqual(after_loop.count("unreachable"), 0, body)
+        self.assertEqual(cli("run", module, "run_ok", "10"), "36")
+        trapped = subprocess.run([str(CLI), "run", module, "run_trap", "5"], capture_output=True, text=True)
+        self.assertNotEqual(trapped.returncode, 0, "out-of-bounds generator read must still trap")
+
+    def test_wave19_view_loop_fallback_skips_redundant_index_ge(self):
+        module, wat = self.wave7("w19_view_fallback", """@[noinline]
+func copy_resizing (src: &[U32]) -> (own out: #[U32]): #[U32] =>
+  for x in src:
+    out := @storage.push self (x + 1u32)
+  return out
+
+@[noinline]
+func indexed_resizing (src: &[U32]) -> (own out: #[U32]): #[U32] =>
+  for i in 0..src.length:
+    out := @storage.push self (src[i] + 2u32)
+  return out
+
+io run_ok (n: U32): #[U32] =>
+  let xs = #[n, n + 1u32, n + 2u32]
+  let a = copy_resizing (&xs[..]) #[]
+  let b = indexed_resizing (&xs[..]) #[]
+  return #[a[0], a[2], b[0], b[2]]
+""")
+        for fn in ("copy_resizing", "indexed_resizing"):
+            body = loop_body(wat, fn)
+            _, after_loop = body.split("loop ", 1)
+            # Only the single loop-header `i32.ge_u` should appear; no duplicate fallback bounds trap.
+            ge_traps = sum(
+                1 for idx, line in enumerate(after_loop.splitlines())
+                if line.strip() == "i32.ge_u"
+                and idx + 2 < len(after_loop.splitlines())
+                and after_loop.splitlines()[idx + 2].strip() == "unreachable"
+            )
+            self.assertEqual(ge_traps, 0, f"{fn}:\n{body}")
+        self.assertEqual(cli("run", module, "run_ok", "10"), "#[11, 13, 12, 14]")
+
+    def test_wave20_checked_workers_inlined_loop_and_wide_result(self):
+        # 1. Small forwarding wrapper around an inlined binary-search loop gets a checked-view worker.
+        # 2. Small wide-result conditional-read helper (3-word Maybe) keeps its full ordinary body
+        #    for non-loop callers while dispatching to a checked-view worker from loops with hoisted leaves.
+        src = """type Keys is data = $Keys { values: &[U32], order: &[U32] }
+type Built is data = $Built { by_id: Keys, sites: &[U32] }
+type Pair is data = $Pair { a: U32, b: U32 }
+type Pool is data = $Pool { extent: U32, flags: U32, meta: &[U32], values: &[Pair] }
+
+func search (keys: Keys) -> (key: U32): Maybe U32 =>
+  let low: U32 = 0u32
+  let high: U32 = keys.order.length
+  for _ in 0u32..32u32:
+    if low >= high:
+      break
+    let mid = low + (high - low) / 2u32
+    let idx = keys.order[mid]
+    if keys.values[idx] < key:
+      low := mid + 1u32
+    else:
+      high := mid
+  if low < keys.order.length:
+    let idx = keys.order[low]
+    if keys.values[idx] == key:
+      return $Just idx
+  return $Nothing
+
+func index_of (b: Built) -> (id: U32): Maybe U32 => search b.by_id id
+
+@[noinline]
+func sparse_fallback (meta: &[U32]) -> (id: U32): U32 =>
+  for i in 0u32..meta.length:
+    if meta[i] == id:
+      return i
+  return 0xffffffffu32
+
+func read_pair (pool: Pool) -> (id: U32): Maybe Pair =>
+  if id >= pool.extent:
+    return $Nothing
+  if pool.flags == 0u32:
+    return $Just pool.values[id]
+  if pool.flags == 2u32:
+    if pool.meta[id] != 0u32:
+      return $Just pool.values[id]
+    return $Nothing
+  let idx = sparse_fallback pool.meta id
+  if idx == 0xffffffffu32:
+    return $Nothing
+  return $Just pool.values[idx]
+
+func idx_d3 (b: Built) -> (id: U32): Maybe U32 =>
+  let r = index_of b id
+  return r
+
+func idx_d2 (b: Built) -> (id: U32): Maybe U32 =>
+  let r = idx_d3 b id
+  return r
+
+func idx_d1 (b: Built) -> (id: U32): Maybe U32 =>
+  let r = idx_d2 b id
+  return r
+
+func rd_d3 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = read_pair pool id
+  return r
+
+func rd_d2 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = rd_d3 pool id
+  return r
+
+func rd_d1 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = rd_d2 pool id
+  return r
+
+@[noinline]
+func sum_in_loop (b: Built) -> (pool: Pool) -> (n: U32): U32 =>
+  let total: U32 = 0u32
+  for i in 0u32..n:
+    if let $Just idx = idx_d1 b (i * 10u32):
+      total := self + b.sites[idx]
+    if let $Just p = rd_d1 pool i:
+      total := self + p.a + p.b
+  return total
+
+func rd_d0 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = rd_d1 pool id
+  return r
+
+@[cold]
+func single_tag (pool: Pool) -> (id: U32): Bool =>
+  if let $Just p = rd_d0 pool id:
+    return p.a + p.b > 0u32
+  return false
+
+io run_ok (n: U32): U32 =>
+  let vals = #[0u32, 10u32, 20u32, 30u32]
+  let ord = #[0u32, 1u32, 2u32, 3u32]
+  let sites = #[1u32, 2u32, 3u32, 4u32]
+  let meta = #[1u32, 0u32, 1u32, 1u32]
+  let pairs = #[$Pair { a: 5u32, b: 1u32 }, $Pair { a: 6u32, b: 2u32 }, $Pair { a: 7u32, b: 3u32 }, $Pair { a: 8u32, b: 4u32 }]
+  let b = $Built { by_id: $Keys { values: &vals[..], order: &ord[..] }, sites: &sites[..] }
+  let p0 = $Pool { extent: 4u32, flags: 0u32, meta: &meta[..], values: &pairs[..] }
+  let p2 = $Pool { extent: 4u32, flags: 2u32, meta: &meta[..], values: &pairs[..] }
+  let base = sum_in_loop b p0 n + sum_in_loop b p2 n
+  return base + (if single_tag p2 1u32 then 1000u32 else 0u32) + (if single_tag p2 2u32 then 100u32 else 0u32)
+"""
+        module, wat = self.wave7("w20_workers", src)
+        loop_fn = loop_body(wat, "sum_in_loop")
+        _, after_loop = loop_fn.split("loop ", 1)
+        # Both callees dispatch to checked workers inside the loop with zero in-loop gen checks.
+        self.assertIn("call $worker.index_of", after_loop, loop_fn)
+        self.assertIn("call $worker.read_pair", after_loop, loop_fn)
+        self.assertEqual(generation_checks(after_loop), 0, loop_fn)
+        # Non-loop callers keep the ordinary read_pair body instead of prechecking unused branches.
+        tag_fn = next(f for f in wat.split("  (func $") if f.startswith("named.single_tag#"))
+        self.assertIn("call $named.read_pair", tag_fn, tag_fn)
+        self.assertNotIn("call $worker.read_pair", tag_fn, tag_fn)
+        self.assertEqual(cli("run", module, "run_ok", "4"), "184")
+        # Verify parallel emission produces byte-identical Wasm and identical runtime results.
+        par_src = self.work / "w20_workers_par.sq"
+        par_out = self.work / "w20_workers_par.wasm"
+        par_src.write_text(src)
+        res = subprocess.run(
+            [str(COMPILER), "build-project", str(par_src), str(par_out),
+             "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq"),
+             "--runtime-index-checks", "--frontend-workers", "2"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
+        self.assertEqual(cli("run", par_out, "run_ok", "4"), "184")

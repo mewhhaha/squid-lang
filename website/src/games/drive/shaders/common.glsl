@@ -23,14 +23,28 @@ layout(std140) uniform Frame {
   vec4 cars[6];     // centre between axles, braking
   vec4 heading[6];  // direction, distance to nose
   vec4 lamps[6];    // half spacing and height for the head and tail lamps
-  vec4 axles[6];    // half wheelbase, half front/rear track, tyre width
+  vec4 upright[6];  // body up including suspension roll, half width
   mat4 beam_lens;
   vec4 weather;     // rainfall, cloud cover, skylight and mist
   mat4 other_beams[5];
   vec4 work_lights[2];
   vec4 work_target;
   mat4 work_lens[2];
+  vec4 mounts[6];  // axial reach of left, right lenses at front and rear
+  vec4 captured[6]; // world origin when each reflection face was drawn
+  vec4 probe_plane; // road normal, height of the probe above the road
+  vec4 capture_cars[90]; // per face, five rival centres, headings and up vectors
+  vec4 reversing[6];  // signed spacing, height, original reach, reversing filament output
+  vec4 clear_lens[6]; // current L/R reach and the lens half-width and height
+  vec4 buckets;   // sine and cosine of remaining travel, now and before
+  vec4 pod_axis;     // height, reach, dipped light output, motor clock
 };
+
+mat3 chassis_frame() {
+  vec3 up = upright[0].xyz;
+  vec3 axis = heading[0].xyz;
+  return mat3(cross(up,axis),up,axis);
+}
 
 const float PI = 3.14159265;
 const vec3 CLEAR_SUN = vec3(1.0, 0.82, 0.59) * 2.9;
@@ -73,7 +87,12 @@ vec3 under_clouds(vec3 clear, vec3 ray) {
   float over = mix(weather.y * weather.y,mask,smoothstep(0.04,0.20,ray.y));
   vec3 sky = clear * diffuse_sky();
   vec3 dark = sky * vec3(0.34,0.40,0.49) + vec3(0.074,0.086,0.10);
-  return mix(sky, dark, over * 0.92);
+  // Under an overcast the zenith is brighter than the bank of cloud
+  // at the horizon. Keep this gradient in the view and all six faces
+  // of the probe, including the sky between the crowns.
+  float up = max(0.0,ray.y);
+  float luminance = 1.0 + up*(1.15+0.85*mask);
+  return luminance * mix(sky, dark, over * 0.92);
 }
 
 // Front wiper pivots in metres from the lower middle of the glass.
@@ -82,19 +101,10 @@ vec2 wiper_pin(float slot) {
   return mix(vec2(-0.050,0.022),vec2(0.385,0.038),slot);
 }
 
-// The three hatchbacks park between sweeps. Use the same clock for
-// the rubber, its motion vector and the water left on the glass.
-// eye.w wraps every 1000 seconds, a whole number of these cycles.
+// Rear blade in pane coordinates. The motor angles come from rain.sq.
 const float HATCH_SPAN = 1.39;
 const float HATCH_STROKE = 0.39;
 const vec2 HATCH_PIN = vec2(0.052,0.038);
-float hatch_phase(float time, float number) {
-  return fract(time * 0.25 + number * 0.317);
-}
-float hatch_angle(float time, float number) {
-  float phase = min(1.0, hatch_phase(time,number)/HATCH_STROKE);
-  return -HATCH_SPAN * cos(2.0 * PI * phase);
-}
 
 float hash12(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -137,13 +147,134 @@ float haze(vec3 to, float far) {
   return exp(-mist * max(run,0.0) * (1.0 - 0.42*high) - mix(0.0011*far,dry,high));
 }
 
+// The same low bank of haze is visible in the windscreen, the paint
+// and the rear-view mirror. Avoid a zero horizon ray at the zenith.
+vec3 valley_colour(vec3 d, float far, samplerCube heaven) {
+  float mu = dot(d,sun.xyz);
+  // The valley haze takes its colour from just above the horizon.
+  vec3 sky = diffuse_sky() * textureLod(heaven, normalize(vec3(d.x, max(1.0e-5,0.07 * length(d.xz)), d.z)), 5.0).rgb;
+  // Away from a low sun that part of the sky is mauve, not green.
+  float grey = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+  sky = mix(grey * mix(vec3(0.92, 0.94, 1.20), vec3(1.16, 0.97, 0.76), smoothstep(-0.2, 0.7, mu)), sky, smoothstep(0.5, 0.95, mu));
+  return sky * mix(vec3(0.19,0.24,0.28), vec3(0.66), smoothstep(65.0, 370.0, far));
+}
+
+// Vapour drifts along the valley with the rain. Fold in height so
+// the horizontal section changes through a column. Both layers move
+// by whole texture periods every 1000 seconds, including at a replay cut.
+float vapour(sampler2D clouds, vec3 w, float above) {
+  if (above > 7.0 || above < -3.0) return 0.0;
+  vec2 drift = eye.w * vec2(-0.006,0.003);
+  vec2 st = w.xz / 192.0 + drift + w.y*vec2(-0.012,0.006);
+  vec2 swirl = textureLod(clouds,st,0.85).rg;
+#ifdef LOW_COST
+  float billow = swirl.y;
+#else
+  vec2 fine = w.xz / 56.0 + 4.0*drift + w.y*vec2(0.028,-0.032);
+  float billow = textureLod(clouds,fine+0.092*swirl,1.35).b;
+#endif
+  float ceiling = 1.15+2.17*swirl.y + (billow-0.5)*2.31;
+  float layer = (1.0-smoothstep(ceiling-1.6,ceiling+1.85,above))*smoothstep(-3.0,-0.1,above);
+  float patchiness = 0.73*swirl.x+0.27*billow;
+  return layer*smoothstep(0.51,0.82,patchiness);
+}
+
+// Sample two overlapping layers of stratus above the pass.
+// Their positions and lighting agree on both sides of a skyline and
+// in the mirrors. All layers drift a whole number of tiles per 1000 s.
+vec3 stratus(vec3 beyond, vec3 sky, vec3 ray, float dist, sampler2D cloud) {
+  float top = eye.y + ray.y * dist;
+  if (ray.y <= 0.02 || top <= 130.0) return beyond;
+  vec2 slope = ray.xz / max(ray.y,0.07);
+  vec2 drift = eye.w * vec2(-0.001,0.001);
+  vec2 lo = (eye.xz + slope * (285.0 - eye.y)) / 2400.0 + drift;
+  vec2 hi = (eye.xz + slope * (490.0 - eye.y)) / 2400.0 + drift;
+  vec2 lower = textureLod(cloud,lo,0.4).rg;
+  vec2 upper = textureLod(cloud,hi,0.6).rg;
+  float tendrils = textureLod(cloud,5.0*lo+0.29*upper,0.2).g;
+  float bottom = smoothstep(0.35,0.78,dot(lower,vec2(0.61,0.20)) + 0.19*tendrils);
+  float veil = smoothstep(0.30,0.76,dot(upper,vec2(0.53,0.34)) + 0.13*lower.y);
+  float column = (0.08 + 0.77*bottom) * smoothstep(130.0,430.0,top)
+               + (0.16 + 1.21*veil) * smoothstep(300.0,680.0,top);
+  float path = smoothstep(0.02,0.14,ray.y) / max(ray.y,0.25);
+  float direct = exp(-column * (0.90 + 0.65*weather.y) * path);
+  vec3 air = sky * (0.93-0.18*bottom) + diffuse_sky()*vec3(0.012,0.015,0.020);
+  return mix(air,beyond,direct);
+}
+
+// The valley catches a warm horizon glow. Higher up the colour of
+// the air follows the cloud overhead in the direction of this ray.
+vec3 ridge_light(vec3 c, vec3 fog, float through, vec3 ray, float dist, samplerCube dome, sampler2D cloud) {
+  float top = eye.y + ray.y * dist;
+  if (top <= 130.0 || ray.y <= 0.02) return mix(fog,c,through);
+  vec3 sky = under_clouds(textureLod(dome,ray,0.0).rgb,ray);
+  vec3 aerial = mix(fog,0.49*sky,smoothstep(130.0,470.0,top)*smoothstep(0.04,0.21,ray.y));
+  return stratus(mix(aerial,c,through),sky,ray,dist,cloud);
+}
+
+// The meter stores the adapted lens setting in stops. Apply
+// manual compensation separately, after the eye has adjusted.
+float lens_gain(highp sampler2D meter) {
+  return exp2(texelFetch(meter,ivec2(0),0).r);
+}
+
+// Retain Stephen Hill's ACES colour transforms. Between them use
+// a curve through black with extra contrast in the lower midtones.
+// Its slope falls smoothly to zero as the exposure approaches white.
 vec3 film(vec3 c) {
-  // Stephen Hill's fit of the ACES curve.
+  c = max(c,0.0);
   c = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * c;
-  c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081);
+  c = c*c/(c*(c+0.356)+0.085);
   return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
 }
 
+// The trimmed ends of a halogen beam dim before the shadow camera
+// runs out of coverage. Work in the beam's own angular coordinates.
+// At a lens height of 0.65 m the lower skirt reaches full strength
+// about two metres ahead. Both slope and intensity vanish at the edge.
+float beam_skirt(vec2 angle) {
+  vec2 crop = smoothstep(vec2(0.66,0.49), vec2(0.994), abs(angle));
+  return (1.0-crop.x)*(1.0-crop.y);
+}
+
+// Keep both sources through the overlap. Normalise by the amount that
+// one lamp contributes on the other's axis. At long range each supplies
+// half the light. Near the nose the two patches stay distinct.
+vec2 beam_lobes(float across, float offset, float spread) {
+  vec2 d = (across - vec2(offset,-offset)) / spread;
+  return exp(-d*d);
+}
+float beam_blend(float offset, float spread) {
+  float separation = 2.0 * offset / spread;
+  return 1.0 / (1.0 + exp(-separation*separation));
+}
+vec2 paired_beams(float across, float offset, float spread) {
+  return beam_lobes(across,offset,spread)*beam_blend(offset,spread);
+}
+
+// The same dipped fan and hot spots illuminate the road and the
+// airborne droplets. Dimensions are axial distances from the glass.
+// Shift a growing half-height of 0.33 z down by 0.16 z. Both
+// the projected corners and the ray clip use this same centre.
+// The two sides then enclose the +0.17 and -0.49 slopes below.
+const float DIPPED_DROP = 0.16;
+float dipped_spread(float z) { return z*0.38 + 0.48; }
+
+float dipped_limit(float y, float z) {
+  return (1.0 - smoothstep(0.06,0.18,(y + 0.01*z)/(z + 0.9)))
+       * smoothstep(-0.49,-0.17,y/(z + 1.2));
+}
+
+vec2 dipped_flux(vec3 p, float reach, float spread, vec2 lobes) {
+  vec2 wide = lobes*beam_blend(reach,spread);
+  float high = (p.y + p.z*0.042)/(p.z + 0.6);
+  vec2 focus = paired_beams(p.x,reach,spread*0.27735);
+  return (67.0*wide + 165.0*exp(-110.0*high*high)*focus)/(12.0+p.z*p.z);
+}
+
+float dipped_range(int car, float z) {
+  return car == 0 ? 1.0 : 0.59*(1.0 - smoothstep(20.0,34.0,z));
+}
 // Keep comparison filtering inside each car's part of depth layer
 // three. Tile extents match beamTile in view.ts, even with a 512 map.
 float beam_clear(sampler2DArrayShadow maps, vec3 point, int car) {
@@ -160,8 +291,8 @@ float beam_clear(sampler2DArrayShadow maps, vec3 point, int car) {
   vec2 st = (base + clamp(u.xy*size,vec2(0.51),size-0.51))/side;
   float bias = car==0 ? 0.00026 : 0.00044;
   float clear = texture(maps, vec4(st,3.0,u.z-bias));
-  if (car==0) return clear;
-  return mix(clear,1.0,smoothstep(56.0,73.0,distance(eye.xyz,cars[car].xyz)));
+  if (car>0) clear = mix(clear,1.0,smoothstep(56.0,73.0,distance(eye.xyz,cars[car].xyz)));
+  return clear * beam_skirt(q.xy / q.w) * (car == 0 ? pod_axis.z : 1.0);
 }
 
 // The last half-row of the headlamp map holds the two tripod views.
@@ -209,6 +340,58 @@ float sunlight(sampler2DArrayShadow maps, vec3 center, float distance_to_eye) {
   return 1.0;
 }
 
+// Diffuse view factor of a long strip. Approximate a rectangular
+// occluder by combining its two perpendicular strips. A larger gap
+// both softens the penumbra and lets more light reach the ground.
+float blockage(vec2 offset, vec2 extent, float gap) {
+  vec4 edges = extent.xyxy + vec4(offset,-offset);
+  vec4 angle = edges * inversesqrt(edges * edges + gap * gap);
+  vec2 amount = 0.5 * (angle.xy + angle.zw);
+  return amount.x * amount.y;
+}
+
+float floor_light(float across, float along, float height, float width, float reach) {
+  vec2 edge = abs(vec2(across,along)) - vec2(width,reach);
+  float near = 1.0 - smoothstep(0.42,0.84,max(edge.x,edge.y));
+  float gap = max(0.065,0.17-height);
+  float pan = blockage(vec2(across,along),vec2(width-0.058,reach-0.092),gap);
+  return 1.0 - 0.86 * near * pan * (1.0-smoothstep(0.025,0.19,height));
+}
+
+// The front beam and shadow camera aim along the normal of the
+// cross-member. With a deeper crease on one side, both yaw toward it.
+vec2 head_direction(int i) {
+  return normalize(vec2(max(0.001,2.0*lamps[i].x), mounts[i].y-mounts[i].x));
+}
+vec3 beam_axis(int i, vec3 axis, vec3 left) {
+  vec2 aim = head_direction(i);
+  return axis*aim.x + left*aim.y;
+}
+vec2 beam_space(int i, float side, float along) {
+  vec2 aim = head_direction(i);
+  vec2 at = vec2(side,along - 0.5*(mounts[i].x+mounts[i].y));
+  return vec2(dot(at,vec2(aim.x,-aim.y)),dot(at,aim.yx));
+}
+// One headlight can sit further back on a bent panel. The offset
+// along the new cross-member follows both displaced lens centres.
+float lens_offset(int i) {
+  return length(vec2(lamps[i].x, 0.5*(mounts[i].x-mounts[i].y)));
+}
+float tail_reach(int i) {
+  return 0.5*(mounts[i].z+mounts[i].w);
+}
+
+// Position of a reversing bulb in car space. A lone lamp sits
+// on the right, with a negative signed spacing in the frame.
+vec3 clear_source(int i, int j) {
+  float side = abs(reversing[i].x);
+  return vec3(j == 0 ? side : -side, reversing[i].y, -clear_lens[i][j]);
+}
+vec3 reverse_colour(float flux) {
+  // A dimming tungsten filament loses blue light faster than red.
+  return mix(vec3(1.0,0.31,0.078),vec3(1.0,0.66,0.37),sqrt(sqrt(flux)));
+}
+
 vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
   // Light the suspended water from either side. Brake filaments put a
   // faint red pool into the wake immediately behind the rear wheels.
@@ -218,26 +401,72 @@ vec3 spray_light(sampler2DArrayShadow maps, vec3 point) {
     float d2 = dot(delta,delta);
     if (d2>900.0) continue;
     vec3 axis = heading[i].xyz;
-    float z = dot(delta,axis);
-    vec3 off = delta-axis*z;
-    float back = max(0.0,-z-heading[i].w);
-    if (z>heading[i].w) {
-      vec2 extent = vec2((length(off.xz)-lamps[i].x)/(0.52+z*0.32),(off.y-lamps[i].y+z*0.034)/(0.21+z*0.112));
-      float load = dot(extent,extent);
-      if (load < 6.0) {
-        float clear=beam_clear(maps,point-eye.xyz,i);
-        light += vec3(1.0,0.74,0.45)*exp(-load)*clear*12.0/(13.0+d2);
+    vec3 up = upright[i].xyz;
+    float along = dot(delta,axis);
+    float side = dot(delta,cross(up,axis));
+    float high = dot(delta,up);
+    vec2 beam = beam_space(i,side,along);
+    float z = beam.y;
+    if (z>0.0) {
+      float y = (high-lamps[i].y+z*0.034)/(0.21+z*0.112);
+      float reach = lens_offset(i);
+      if (abs(y) < 2.5 && abs(beam.x) < reach + 2.5*(0.52+z*0.32)) {
+        float clear = beam_clear(maps,point-eye.xyz,i);
+        vec2 pair = paired_beams(beam.x,reach,0.52+z*0.32);
+        float power = (pair.x + pair.y)*exp(-y*y)*smoothstep(0.0,0.22,z);
+        light += vec3(1.0,0.74,0.45)*power*clear*12.0/(13.0+d2);
       }
-    } else if (z < -heading[i].w+0.48) {
-      light += vec3(1.0,0.039,0.018) * (0.058+0.32*cars[i].w)/(0.37 + back*back + dot(off,off));
+    } else if (along < -tail_reach(i)+0.48) {
+      float back = max(0.0,-along-tail_reach(i));
+      light += vec3(1.0,0.039,0.018) * (0.058+0.32*cars[i].w)/(0.37 + back*back + side*side + high*high);
+      float flux = reversing[i].w;
+      if (flux > 0.0001 && d2 < 64.0) {
+        float white = 0.0;
+        for (int j=0;j<2;j++) {
+          if (j==0 && reversing[i].x<0.0) continue;
+          vec3 to = clear_source(i,j)-vec3(side,high,along);
+          white += smoothstep(0.0,0.25,to.z)/(0.4+dot(to,to));
+        }
+        light += reverse_colour(flux) * (0.32*flux*white);
+      }
     }
   }
   return light;
 }
 
-// Quick rally rack. Read the driver's two independent grip angles
-// and finger releases from the same physics step as the steering.
-float rack(float steer) { return 9.4*steer; }
+// One LED strip for the cockpit and both cameras in the car.
+vec3 shift_light(float stepAt, float rpm, float limiter) {
+  vec3 lamp = mix(vec3(0.23,1.0,0.54),vec3(1.0,0.57,0.03),step(0.55,stepAt));
+  if (stepAt > 0.80) lamp = vec3(1.0,0.16,0.02);
+  float lit = step(mix(limiter * 0.47, limiter - 450.0, stepAt), rpm);
+  if (start_lights > 0.0) {
+    lamp = vec3(1.0,0.10,0.04);
+    lit = step(stepAt * 4.0 + 0.5, start_lights);
+  }
+  if (start_lights < 0.0) {
+    lamp = vec3(0.23,1.0,0.54);
+    lit = 1.0;
+  }
+  return lamp * (0.18 + 0.82 * lit);
+}
+
+// Both the casing and the mud it leaves behind are sampled in tyre
+// coordinates. x spans the width in half sections. A positive turn
+// advances 68 blocks on the left wheel and 68 in reverse on the right.
+vec2 tread_pattern(float x, float blocks, float soft, float blur, float fine) {
+  float across = abs(x);
+  float pitch = blocks + 0.84 * across - 0.17 * sign(x);
+  float block = fract(pitch)-0.5;
+  float slit = 0.5-abs(block);
+  float cut = 1.0-smoothstep(0.071-soft,0.071+soft,abs(block));
+  cut = max(cut, (1.0-smoothstep(0.021-soft,0.021+soft,slit))*fine);
+  float groove = min(abs(across-0.296),abs(across-0.684));
+  groove = min(groove,across+0.032);
+  float channel = 1.0-smoothstep(0.041-blur,0.041+blur,groove);
+  return vec2(cut,channel);
+}
+
+// The rack sends two independent grip angles and finger releases.
 struct Hold { float angle; float feed; };
 Hold hand_angle(vec4 grips, float side) {
   if (side < 0.0) return Hold(grips.x,grips.z);
@@ -264,16 +493,30 @@ Reach reach_for(float t, bool columnShift) {
 
 // First and third are down on the 601. The outer pair draws the
 // selector out of the dash. Cross the gate with the grip in neutral.
-vec2 gate(float g, bool columnShift) {
-  if (columnShift) return vec2((g > 2.5 ? 41.0 : 91.0), mod(g,2.0) > 0.5 ? 0.09 : 1.33);
+// R sits beyond first on the column. The T50 uses the rear slot
+// across from fifth. Our other floor boxes use a left-hand lockout.
+vec2 gate(float g, bool columnShift, float seat) {
+  if (g < 0.5) {
+    if (columnShift) return vec2(96.0,0.09);
+    return seat > 0.0 ? vec2(39.0,-38.0) : vec2(-64.0,42.0);
+  }
+  if (columnShift) return vec2((g > 2.5 ? 41.0 : 72.0), mod(g,2.0) > 0.5 ? 0.09 : 1.33);
   return vec2((floor((g-1.0)*0.5)-1.0)*39.0,mod(g,2.0) > 0.5 ? 42.0 : -38.0);
 }
-vec2 travel(vec3 gears, bool columnShift) {
-  vec2 a = gate(gears.x,columnShift), b = gate(gears.y,columnShift);
-  // motion_step takes 102 ms to reach the lever. End each throw before
-  // the clutch closes, including the 140 ms change into a lower gear.
-  float t = smoothstep(0.102,gears.y < gears.x ? 0.14 : 0.186,gears.z);
+vec2 travel(vec3 gears, bool columnShift, float seat) {
+  vec2 a = gate(gears.x,columnShift,seat), b = gate(gears.y,columnShift,seat);
+  // rack.operate advances only after the hand closes on the selector.
+  // An in-line shift crosses neutral in one stroke. For a lane
+  // change, round off the two corners as the grip passes neutral.
+  float t = gears.z;
+  if (a.x == b.x) return mix(a,b,smoothstep(0.0,1.0,t));
   float middle = columnShift ? 0.71 : 0.0;
-  float y = mix(a.y, middle, smoothstep(0.0,0.48,t));
-  return vec2(mix(a.x,b.x,smoothstep(0.25,0.75,t)),mix(y,b.y,smoothstep(0.52,1.0,t)));
+  float y = mix(a.y, middle, smoothstep(0.0,0.56,t));
+  return vec2(mix(a.x,b.x,smoothstep(0.22,0.78,t)),mix(y,b.y,smoothstep(0.44,1.0,t)));
+}
+
+// Plate illumination occupies the upper range of the material buffer.
+// Keep the low end precise enough to resolve the diffuse penumbra.
+vec3 plate_light(float stuff) {
+  return vec3(1.0,0.735,0.434) * ((stuff-8.0)*0.25);
 }

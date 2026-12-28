@@ -319,6 +319,9 @@ struct Nominal {
 }
 struct OperationName {
     identity: types::NominalIdentity,
+    // The declarations of the operations of one effect follow each other.
+    family_first: u32 = 0,
+    family_len: u32 = 0,
     diagnostic_name: Name = Name {..},
     diagnostic_origin: Name = Name {..},
     variables: types::List = types::List {..},

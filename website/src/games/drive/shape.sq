@@ -30,6 +30,7 @@ pub const end_grain: U32 = 16
 pub const cloth: U32 = 17
 pub const helmet: U32 = 18
 pub const visor: U32 = 19
+pub const mudguard: U32 = 20
 pub const headlamp: U32 = 21
 pub const fitting: U32 = 22
 pub const steering: U32 = 23
@@ -40,6 +41,18 @@ pub const ribbon: U32 = 27
 pub const anorak: U32 = 28
 pub const guardrail: U32 = 29
 pub const indicator: U32 = 30
+pub const jacket: U32 = 31
+pub const harness: U32 = 32
+pub const garment: U32 = 33
+pub const clasp: U32 = 34
+pub const trousers: U32 = 35
+pub const left_boot: U32 = 36
+pub const right_boot: U32 = 37
+pub const pedal: U32 = 38
+pub const trim: U32 = 39
+pub const reflector: U32 = 40
+pub const stake: U32 = 41
+pub const catseye: U32 = 42
 
 pub func blank (_: Unit): Shape => $Shape { points: #[], corners: #[] }
 
@@ -77,13 +90,12 @@ pub func triangle (shape: own Shape) -> (a: U32) -> (b: U32) -> (c: U32): Shape 
   shape.corners := self.push c
   return shape
 
-// Joins corners laid out in `rows` rows of `wide` into a sheet.
-pub func weave (shape: own Shape) -> (first: U32) -> (rows: U32) -> (wide: U32) -> (flip: Bool): Shape =>
+pub func strip (shape: own Shape) -> (first: U32) -> (rows: U32) -> (wide: U32) -> (stride: U32) -> (flip: Bool): Shape =>
   for r in 0..max 1 rows - 1:
     for c in 0..max 1 wide - 1:
-      let a = first + r * wide + c
+      let a = first + r * stride + c
       let b = a + 1
-      let d = a + wide
+      let d = a + stride
       let e = d + 1
       if flip:
         shape := triangle self a d b
@@ -91,6 +103,23 @@ pub func weave (shape: own Shape) -> (first: U32) -> (rows: U32) -> (wide: U32) 
       else:
         shape := triangle self a b d
         shape := triangle self b e d
+  return shape
+
+// Joins corners laid out in `rows` rows of `wide` into a sheet.
+pub func weave (shape: own Shape) -> (first: U32) -> (rows: U32) -> (wide: U32) -> (flip: Bool): Shape =>
+  return strip shape first rows wide wide flip
+
+// The shader reads one material code per triangle. Along a seam the
+// two bands share positions but carry separate normals and finishes.
+// Lay them out side by side in every row, then stitch each separately.
+pub func bands (shape: own Shape) -> (first: U32) -> (rows: U32) -> (widths: #[U32]) -> (flip: Bool): Shape =>
+  let stride = 0u32
+  for w in widths:
+    stride := self + w
+  let column = first
+  for w in widths:
+    shape := strip self column rows w stride flip
+    column := self + w
   return shape
 
 // A flat piece with four corners, seen from the side they turn left around.

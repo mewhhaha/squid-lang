@@ -1,0 +1,183 @@
+// Choose a stationary camera once at the cut. Follow the road through
+// the whole pan before choosing a bank. A lower branch can obscure the
+// middle of the shot even when the approach and the exit look clear.
+import { Vec3 } from "std/vector"
+import { at, vec } from "./bits"
+import * as circuit from "./circuit"
+
+type Mark is data = $Mark { p: Vec3, along: F32, weight: F32 }
+type Tree is data = $Tree { x: F32, y: F32, z: F32, tall: F32, spread: F32, lift: F32, cherry: Bool }
+
+// Discard distant woods once, before comparing the two verges. Match
+// the variation in spread and the height of the first whorl in solid.vert.
+func wood (firs: #[F32]) -> (line: #[Mark]): #[Tree] =>
+  let low_x = 2000.0
+  let low_z = 2000.0
+  let high_x = -2000.0
+  let high_z = -2000.0
+  for mark in line:
+    low_x := min self (mark.p.x - 12.0)
+    high_x := max self (mark.p.x + 12.0)
+    low_z := min self (mark.p.z - 12.0)
+    high_z := max self (mark.p.z + 12.0)
+  let trees: #[Tree] = #[]
+  for i in 0..firs.length / 4:
+    let x = at firs (4*i)
+    if x > low_x and x < high_x:
+      let z = at firs (4*i+2)
+      if z > low_z and z < high_z:
+        let y = at firs (4*i+1)
+        let word = at firs (4*i+3)
+        let tall = floor (abs word) / 16.0
+        let seed = (abs word - floor (abs word)) / 0.99
+        let spread = tall * (0.75 + 0.56 * seed)
+        let lift = 0.31 * (seed * 8.67 - floor (seed * 8.67)) * smoothstep 7.0 16.0 tall
+        trees := self.push ($Tree { x,y,z,tall,spread,lift,cherry: word < 0.0 })
+  return trees
+
+// A solid bole, then a soft crown with space between the branches.
+// Widen the ray towards the car to allow for a different racing line.
+func shade (trees: #[Tree]) -> (eye: Vec3) -> (ray: Vec3): F32 =>
+  let inv = 1.0 / max 0.01 (ray.x * ray.x + ray.z * ray.z)
+  let loss = 0.0
+  for tree in trees:
+    let x = tree.x - eye.x
+    let z = tree.z - eye.z
+    let t = clamp 0.0 1.0 ((x*ray.x + z*ray.z)*inv)
+    let dx = x - ray.x*t
+    let dz = z - ray.z*t
+    let r2 = dx*dx + dz*dz
+    if r2 < 64.0:
+      let y = (eye.y + t*ray.y - tree.y) / tree.tall
+      if y >= -0.02 and y <= 1.01:
+        let trunk = tree.tall * max 0.006 (0.019 - 0.01*y)
+        let tip = (y-tree.lift) / (1.0-tree.lift)
+        let span = if tree.cherry then 0.30 * smoothstep 0.075 0.325 y * (1.0-0.86*smoothstep 0.7 1.08 y)
+          else 0.186 * smoothstep (-0.08) 0.14 tip * (1.0-0.90*smoothstep 0.19 1.05 tip)
+        let width = max trunk (tree.spread * span)
+        let pad = 0.24+1.23*t
+        let rim = sqrt r2 - pad
+        let hard = 1.0 - smoothstep (trunk-pad) trunk rim
+        let soft = 1.0 - smoothstep (0.14*width-pad) width rim
+        loss := self + max hard (0.85*soft)
+        if loss >= 2.4: return 2.4
+  return loss
+
+// Cut the view ray at four road cross sections. Test the height
+// over the crown, allowing for banking, a guardrail and a rising bank.
+func bank (road: circuit.Circuit) -> (eye: Vec3) -> (along: F32) -> (ray: Vec3) -> (finish: F32): F32 =>
+  let loss = 0.0
+  for j in 1u32..5u32:
+    let span = lerp along finish (U32.to_f32 j * 0.2)
+    let index = F32.to_u32 (floor (span / road.step + 0.5)) % road.count
+    let x = eye.x - at road.x index
+    let z = eye.z - at road.z index
+    let ax = at road.ahead_x index
+    let az = at road.ahead_z index
+    let div = ray.x*ax + ray.z*az
+    if abs div > 0.001:
+      let t = clamp 0.0 1.0 ((0.0-x*ax-z*az) / div)
+      let side = (x + ray.x*t)*az - (z + ray.z*t)*ax
+      let clear = eye.y + ray.y*t - at road.y index - side * at road.bank index
+      let wall = smoothstep 4.1 5.75 (abs side)
+      let verge = smoothstep 4.2 9.9 (abs side)
+      let need = 0.42 + 0.91*wall + 1.6*verge
+      loss := max self (smoothstep 0.0 0.73 (need-clear) + 0.65*wall + 0.4*verge)
+  return loss
+
+pub type Stand is data = $Stand { eye: Vec3, right: Vec3 }
+
+pub func perch (road: circuit.Circuit) -> (firs: #[F32]) -> (along: F32) -> (start: F32) -> (way: F32) -> (high: F32): Stand =>
+  let line: #[Mark] = #[]
+  // Moving the camera is most likely to cost a view at one end.
+  // Check both ends first so most alternatives are discarded early.
+  for i in #[0u32,10,1,9,2,8,3,7,4,6,5]:
+    let offset = lerp start 46.0 (U32.to_f32 i * 0.10)
+    let spot = circuit.offset road (along+offset) 0.0
+    let side = circuit.between road road.line spot
+    let p = circuit.place road (along+offset) (side * 0.8) + vec 0.0 0.62 0.0
+    let weight = 1.16 + 0.28 * (1.0 - smoothstep 21.0 66.0 (abs offset))
+    line := self.push ($Mark { p, along: along+offset, weight })
+  let trees = wood firs line
+  // Prefer the planned station and height when sight lines are equal.
+  // Lower cameras need extra clearance for a car passing broadside.
+  let best = 1000.0
+  let point = $Stand { eye: vec 0.0 0.0 0.0, right: vec 1.0 0.0 0.0 }
+  for shift in #[0.0, -7.0, -14.0, -21.0, -28.0, -35.0]:
+    for sign in #[1.0, -1.0]:
+      let verge = circuit.place road (along + shift) ((if high < 2.0 then 4.73 else 4.0)*way*sign)
+      for lift in #[0.0, 1.43]:
+        let score = abs shift * 0.006 + (1.0-sign)*0.03 + lift*0.17
+        if score < best:
+          let eye = verge + vec 0.0 (high + lift) 0.0
+          for mark in line:
+            if score < best:
+              let ray = mark.p - eye
+              let ridge = bank road eye (along+shift) ray mark.along
+              score := self + mark.weight * ridge
+          for mark in line:
+            if score < best:
+              score := self + 2.7 * mark.weight * shade trees eye (mark.p-eye)
+          if score < best:
+            best := score
+            // The camera pans. The stereo pair on the stand faces
+            // the middle of the road throughout the pass.
+            let back = eye - circuit.place road (along + shift) 0.0
+            point := $Stand { eye, right: (vec back.z 0.0 (0.0 - back.x)).normalized }
+            if best == 0.0: return point
+  return point
+
+// Minimum half-height at unit depth for the eight corners of the body.
+pub func fit (eye: Vec3) -> (aim: Vec3) -> (aspect: F32) -> (origin: Vec3) -> (left: Vec3) -> (front: Vec3) -> (roof: Vec3): F32 =>
+  let back = (eye-aim).normalized
+  let right = ((vec 0.0 1.0 0.0).cross back).normalized
+  let up = back.cross right
+  let lens = 0.0
+  for i in 0u32..4u32:
+    let at_side = if (i & 1) == 1 then left else left * (-1.0)
+    let bumper = if i < 2 then front else front * (-1.0)
+    let bottom = origin - eye + at_side + bumper
+    for j in 0u32..2u32:
+      let p = if j == 0 then bottom else bottom + roof
+      let depth = max 0.5 (0.0 - p.dot back)
+      let limit = max (abs (p.dot right) / max 0.38 aspect) (abs (p.dot up))
+      lens := max self (limit / depth)
+  // Limit an extreme close-up on the shorter screen axis. A tall
+  // phone needs more vertical field for the same horizontal coverage.
+  let cap = max 2.4 (1.42 / max 0.38 aspect)
+  return min cap (lens * 1.06)
+
+// Ease an outside camera over the verge before a bank fills the frame.
+// Stop 83 cm inside the guardrail without a step in the lens height.
+pub func protect (road: circuit.Circuit) -> (index: U32) -> (p: Vec3): Vec3 =>
+  return rails road index p 0.55
+
+// Low photographs can skim the road. Keep the same clearance above
+// the barrier, even with the lens only a boot's height off the gravel.
+pub func rails (road: circuit.Circuit) -> (index: U32) -> (p: Vec3) -> (low: F32): Vec3 =>
+  let spot = circuit.locate road index p.x p.z
+  if abs spot.left <= 4.18:
+    return vec p.x (max p.y (circuit.height road spot + low)) p.z
+  let d = min 1.28 (abs spot.left - 4.18)
+  let width = 4.18 + d * (1.0 - d / 2.56)
+  let edge = circuit.place road spot.along (if spot.left < 0.0 then 0.0-width else width)
+  let rise = low + (1.17-low)*smoothstep 0.0 1.28 d
+  return vec edge.x (max p.y (edge.y + rise)) edge.z
+
+// Minimum height of a travelling camera as a rival passes under it.
+// Raise the whole sight line above the other roof. The feathered edge
+// starts the rise over a metre before the cars draw alongside.
+pub func clearance (eye: Vec3) -> (aim: Vec3) -> (other: Vec3) -> (ahead: Vec3) -> (size: Vec3): F32 =>
+  let ray = eye - aim
+  let centre = aim - other
+  let lift = 0.0
+  for i in 2u32..9u32:
+    let t = U32.to_f32 i * 0.125
+    let p = centre + ray * t
+    let forward = abs (ahead.x*p.x + ahead.z*p.z) - size.z*0.5
+    let left = abs (ahead.z*p.x - ahead.x*p.z) - size.x*0.5
+    let edge = max left forward
+    if edge < 1.85:
+      let weight = 1.0 - smoothstep 0.18 1.85 edge
+      lift := max self (weight * (size.y+0.23-p.y) / t)
+  return min lift 5.2

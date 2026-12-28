@@ -1,0 +1,206 @@
+// Braking points and pedal timings for the Footwork demonstrations.
+// The instructor feeds these targets to the ordinary steering, clutch
+// and brake controls. They never alter the player's car or the judge.
+import * as fleet from "./fleet"
+
+pub type Entry is data = $Entry {
+  // Metres before the board, then braking and feint distances
+  // measured back from that turn-in point. Inputs are fractions.
+  lead: F32, brake_start: F32, brake: F32, feint: F32, outside: F32,
+  // Hold clutch (or trail the brake) for this many seconds. Unwind
+  // at the slip target in radians or the rotation timeout in seconds.
+  pedal: F32, steer: F32, rotation: F32, release: F32,
+  // Throttle recovery duration and effort, and trailing brake effort.
+  throttle_time: F32, throttle: F32, pressure: F32,
+}
+
+const kick: Entry = $Entry {
+  lead: 2.0, brake_start: 16.0, brake: 1.0, feint: 6.0, outside: 0.8,
+  pedal: 0.3, steer: 1.0, rotation: 0.9, release: 0.5,
+  throttle_time: 0.5, throttle: 1.0, pressure: 0.0,
+}
+
+const flick: Entry = $Entry {
+  lead: 2.0, brake_start: 0.0, brake: 0.0, feint: 10.0, outside: 0.5,
+  pedal: 1.1, steer: 1.0, rotation: 0.55, release: 0.25,
+  throttle_time: 1.2, throttle: 0.1, pressure: 0.3,
+}
+
+func sweeper (car: U32) -> (p: own Entry): Entry =>
+  if car == fleet.trueno:
+    p.lead := 3.0
+    p.brake_start := 13.0
+    p.rotation := 0.88
+  else if car == fleet.golf:
+    p.brake_start := 1.0
+    p.brake := 0.2
+    p.pressure := 0.32
+  else if car == fleet.escort:
+    p.lead := -0.5
+    p.brake_start := 24.0
+    p.brake := 0.9
+    p.feint := 10.5
+    p.steer := 0.8
+    p.throttle := 0.9
+  else if car == fleet.peugeot:
+    p.pedal := 1.2
+    p.pressure := 0.32
+  else if car == fleet.trabant:
+    p.lead := 3.5
+    p.brake_start := 1.0
+    p.brake := 0.2
+    p.pedal := 1.15
+    p.rotation := 1.4
+    p.throttle_time := 1.25
+    p.throttle := 0.2
+    p.release := 0.3
+    p.pressure := 0.27
+  return p
+
+func inward (car: U32) -> (p: own Entry): Entry =>
+  if car == fleet.bmw:
+    p.feint := 9.0
+    p.steer := 0.7
+  else if car == fleet.golf:
+    p.brake_start := 2.0
+    p.brake := 0.6
+    p.feint := 12.0
+    p.outside := 0.45
+    p.steer := 0.7
+    p.throttle_time := 1.3
+    p.throttle := 0.0
+    p.pressure := 0.17
+  else if car == fleet.escort:
+    p.brake_start := 13.0
+    p.outside := 0.4
+    p.throttle_time := 0.8
+  else if car == fleet.peugeot:
+    p.brake_start := 12.0
+    p.feint := 12.0
+    p.outside := 0.4
+    p.pedal := 1.3
+    p.throttle_time := 1.0
+    p.pressure := 0.32
+  else if car == fleet.trabant:
+    p.lead := 0.0
+    p.brake_start := 12.0
+    p.feint := 12.0
+    p.outside := 0.4
+    p.pedal := 1.32
+    p.throttle_time := 1.0
+    p.throttle := 0.3
+    p.pressure := 0.37
+  return p
+
+func outward (car: U32) -> (p: own Entry): Entry =>
+  if car == fleet.trueno:
+    p.brake_start := 13.0
+    p.feint := 8.0
+  else if car == fleet.bmw:
+    p.lead := 4.5
+    p.brake_start := 13.0
+    p.feint := 8.0
+    p.steer := 0.7
+    p.throttle_time := 0.9
+  else if car == fleet.golf:
+    p.brake := 0.1
+  else if car == fleet.escort:
+    p.brake := 0.6
+  else if car == fleet.peugeot:
+    p.brake_start := 16.0
+    p.feint := 13.0
+    p.outside := 0.4
+    p.pedal := 1.3
+    p.pressure := 0.32
+  else if car == fleet.trabant:
+    p.lead := 3.0
+    p.brake_start := 6.0
+    p.feint := 8.0
+    p.outside := 1.0
+    p.rotation := 0.35
+  return p
+
+func middle (car: U32) -> (p: own Entry): Entry =>
+  if car == fleet.trueno:
+    p.lead := 4.0
+    p.brake := 0.3
+    p.feint := 2.5
+    p.rotation := 0.45
+    p.throttle_time := 0.9
+  else if car == fleet.bmw:
+    p.lead := -1.0
+    p.brake_start := 5.0
+    p.brake := 0.65
+    p.feint := 9.0
+    p.outside := 0.6
+    p.pedal := 0.28
+    p.throttle := 0.8
+  else if car == fleet.golf:
+    p.lead := -3.0
+    p.brake_start := 5.0
+    p.brake := 0.3
+    p.outside := 0.4
+    p.throttle_time := 0.8
+    p.pressure := 0.1
+  else if car == fleet.escort:
+    p.lead := 0.0
+    p.brake_start := 10.0
+    p.feint := 1.0
+    p.steer := 0.7
+    p.rotation := 1.0
+    p.throttle_time := 0.7
+  else if car == fleet.peugeot:
+    p.lead := -3.0
+    p.feint := 11.0
+    p.outside := 0.4
+    p.pedal := 0.8
+    p.throttle_time := 0.8
+  else if car == fleet.trabant:
+    p.lead := -3.0
+    p.brake_start := 4.0
+    p.brake := 0.2
+    p.outside := 0.4
+    p.pedal := 0.8
+    p.throttle_time := 0.8
+    p.pressure := 0.2
+  return p
+
+func tight (car: U32) -> (p: own Entry): Entry =>
+  if car == fleet.trueno:
+    p.lead := -4.0
+    p.brake_start := 11.0
+    p.feint := 4.0
+    p.throttle_time := 1.2
+  else if car == fleet.bmw:
+    p.brake := 0.8
+    p.feint := 11.0
+    p.throttle_time := 0.2
+  else if car == fleet.golf:
+    p.lead := -3.0
+    p.brake := 0.2
+  else if car == fleet.escort:
+    p.brake_start := 11.0
+    p.brake := 0.55
+    p.feint := 4.0
+    p.throttle_time := 1.2
+  else if car == fleet.peugeot:
+    p.lead := -3.0
+    p.brake := 0.2
+    p.pedal := 0.9
+  else if car == fleet.trabant:
+    p.lead := 4.0
+    p.brake_start := 7.0
+    p.brake := 0.9
+    p.feint := 13.5
+    p.outside := 0.7
+    p.rotation := 0.3
+    p.pressure := 0.1
+  return p
+
+pub func line (setup: fleet.Chassis) -> (id: U32) -> (bend: U32): Entry =>
+  let base = if setup.front_drive then flick else kick
+  if id == 2:
+    return if bend == 0 then inward setup.id base else outward setup.id base
+  if bend == 0:
+    return sweeper setup.id base
+  return if bend == 1 then middle setup.id base else tight setup.id base

@@ -126,7 +126,7 @@ fn fixed_operand(before: const Word[:], arg: const Word[:], ns: Text) -> bool {
 // A floating-point comparison with itself can be a NaN check, even
 // when the initializer is a call or arithmetic with no float literal.
 // An overloaded comparison need not be reflexive either.
-fn known_binding(before: const Word[:], name: Word, types: Text) -> bool {
+fn known_binding(before: const Word[:], name: Word, types: Text, wrapper: Text = "") -> bool {
     if name.tag != tok::identifier { return false; }
     var typed = false;
     var scope = 0;
@@ -139,11 +139,16 @@ fn known_binding(before: const Word[:], name: Word, types: Text) -> bool {
         if typed { return false; }
         // An annotation on a nested lambda's parameter says nothing
         // about a later occurrence in its enclosing function.
-        let param = in_header && at(before,i-1) == "(" && at(before,i+3) == ")";
+        var ty = i+2;
+        if wrapper.len > 0 {
+            if at(before,ty) != wrapper { return false; }
+            ty++;
+        }
+        let param = in_header && at(before,i-1) == "(" && at(before,ty+1) == ")";
         let local = at(before,i-1) == "let" && (i == 1 || before[i-2].line != t.line);
-        let explicit = at(before,i+1) == ":" && one_of(at(before,i+2),types) &&
-                       (param || (local && at(before,i+3) == "="));
-        let literal = local && one_of("Bool",types) && at(before,i+1) == "=" &&
+        let explicit = at(before,i+1) == ":" && one_of(at(before,ty),types) &&
+                       (param || (local && at(before,ty+1) == "="));
+        let literal = wrapper.len == 0 && local && one_of("Bool",types) && at(before,i+1) == "=" &&
                       one_of(at(before,i+2),"true false") && row_end(before,i) == i+3 &&
                       expression_end(before,i+3);
         if !explicit && !literal { return false; }
@@ -151,6 +156,21 @@ fn known_binding(before: const Word[:], name: Word, types: Text) -> bool {
         scope = t.indent;
     }
     return typed && name.indent >= scope;
+}
+
+// A let-bound function generalizes only when written as a lambda.
+// Parentheses and comments can separate it from the equals sign.
+fn assigned_lambda(before: const Word[:]) -> bool {
+    for back in before.len {
+        let t = before[before.len-1-back];
+        if t.tag == tok::comment || t.text == "(" { continue; }
+        return t.text == "=";
+    }
+    return false;
+}
+
+fn f32_alias(field: Text) -> bool {
+    return one_of(field,"sqrt floor ceil trunc sin cos tan sin_cos wrap lerp_angle is_finite");
 }
 
 fn alias_for(before: const Word[:], row: const Word[:], i: i64) -> bool {
@@ -161,7 +181,7 @@ fn alias_for(before: const Word[:], row: const Word[:], i: i64) -> bool {
         return one_of(at(row,i-1),"return => = := ( [ , if then else and or") &&
                (at(row,i+3) == "(" || (i+3 < row.len && simple(row[i+3])));
     }
-    if ns == "F32" && one_of(field,"sqrt floor ceil trunc sin cos tan sin_cos wrap lerp_angle is_finite") { return true; }
+    if ns == "F32" && f32_alias(field) { return true; }
     if (ns == "F32" && one_of(field,"abs min max clamp square")) ||
        (ns == "F64" && one_of(field,"abs square")) ||
        (field == "abs" && one_of(ns,"U8 I8 U16 I16 U32 I32 U64 I64")) {
@@ -257,6 +277,8 @@ fn standard_constructors(w: const Word[:]) -> bool {
 }
 
 fn maybe_helper(s: Text, arms: const Word[:], base: i64, subject: const Word[:], replacement: u8[>..]&) -> Text,i64 {
+    // A marked subject cannot become an argument like (use read n).
+    if at(subject,0) == "use" { return "",0; }
     if arms.len == 0 || arms[0].indent <= base { return "",0; }
     let second = row_end(arms,0);
     if second == arms.len || arms[second].indent != arms[0].indent { return "",0; }
@@ -321,7 +343,7 @@ fn use_pattern(row: const Word[:]) -> const Word[:] {
 }
 
 fn nested_if(w: const Word[:], indent: i64) -> bool {
-    if at(w,0) != "if" || at(w,1) == "let" || w[0].indent <= indent { return false; }
+    if at(w,0) != "if" || one_of(at(w,1),"let use") || w[0].indent <= indent { return false; }
     var i = row_end(w,0);
     if at(w,i-1) != ":" || i >= w.len || w[i].indent <= w[0].indent { return false; }
     // A dedented comment can precede either clause's else.
@@ -413,7 +435,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
         }
         if first.indent < wildcard { wildcard = -1; }
         if first.text == "_" && at(row,1) == "=>" { wildcard = first.indent; }
-        if first.text == "if" && at(row,1) != "let" && row[row.len-1].text == ":" && nested_if(w[end..],first.indent) {
+        if first.text == "if" && !one_of(at(row,1),"let use") && row[row.len-1].text == ":" && nested_if(w[end..],first.indent) {
             let inner = w[end..row_end(w,end)];
             if row.len >= 3 && inner.len >= 3 {
                 let outer_test = s[row[1].start..row[row.len-2].end];
@@ -515,7 +537,9 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                     }
                     var ty = str(ns[1..]);
                     to_upper(ty);
-                    let repl = str(ty,".",op);
+                    var repl = str(ty,".",op);
+                    // Use the final alias in one pass, e.g. @f32.sqrt to sqrt.
+                    if ns == "@f32" && f32_alias(op) && can_introduce(op) { repl = str(op); }
                     emit(t.start,t.end,"RAW_INTRINSIC",str("Use prelude `",repl,
                          "` to preserve the type of `",a,"`"),false,repl);
                 } else if ns == "@storage" && b == "self" && one_of(op,"push truncate reserve") {
@@ -524,7 +548,8 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                          "`. Check ownership and bounds proofs before using `self.",op,"`"));
                 } else if a == "@array.fill" {
                     emit(t.start,t.end,"RAW_INTRINSIC","Avoid raw intrinsic `@array.fill` in non-library code; use prelude `Array.create`",false,"Array.create");
-                } else if one_of(a,"@array.length @storage.length") && i+1 < row.len && row[i+1].tag == tok::identifier &&
+                // @storage.length can prove the exact size of a generated array.
+                } else if a == "@array.length" && i+1 < row.len && row[i+1].tag == tok::identifier &&
                           ends_argument(w,end-row.len+i+2) {
                     emit(t.start,row[i+1].end,"RAW_INTRINSIC",str("Avoid raw intrinsic `",a,"` in non-library code; use `",b,".length`"),false,intrinsic_fix(row,i,i+2,str(b,".length")));
                 } else if a == "@array.get" && i+2 < row.len && simple(row[i+1]) && simple(row[i+2]) &&
@@ -537,7 +562,7 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 emit(t.start,row[i+2].end,"PREFER_PRELUDE",str("Prefer prelude `",c,"` over `",a,".",c,"`"),true,c);
             }
             if !prelude && a == "func" && c == "=>" && i+3 < row.len &&
-               expression_end(w,end-row.len+i+4) {
+               expression_end(w,end-row.len+i+4) && !assigned_lambda(w[..end-row.len+i]) {
                 if row[i+3].text == b && b != "_" && row[i+1].tag == tok::identifier && can_introduce("identity") {
                     emit(t.start,row[i+3].end,"PREFER_PRELUDE",str("Prefer prelude `identity` over `func ",b," => ",b,"`"),true,"identity");
                 } else if b == "_" && scalar(row[i+3]) && can_introduce("always") {
@@ -582,6 +607,12 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 if helper.len > 0 {
                     if constructors < 0 { constructors = standard_constructors(w) as i64; }
                     if constructors == 0 { continue; }
+                    // A case can widen a restricted number such as 0..=6 to U32.
+                    // An unwrap helper requires the fallback to fit the payload.
+                    if one_of(helper,"Maybe.unwrap_or Maybe.unwrap_or_else") {
+                        let scalars = "Bool I8 I16 I32 I64 U8 U16 U32 U64 F32 F64";
+                        if subject.len != 1 || !known_binding(w[decl..end-row.len+i],subject[0],scalars,"Maybe") { continue; }
+                    }
                     emit(t.start,last,"PREFER_PRELUDE",str("Prefer prelude `",helper,"` (`",replacement,"`) over manual `case` expression"),true,replacement);
                 }
             }
@@ -679,7 +710,8 @@ fn lint(s: Text, w: const Word[:], issues: Issue[>..]&, messages: u8[>..]&, path
                 }
                 if param {
                     var limit = end;
-                    while limit < w.len && w[limit].indent > 0 { limit++; }
+                    // A line that closes the result type, as in `) => body`, is a part of the function.
+                    while limit < w.len && (w[limit].indent > 0 || w[limit].text == ")") { limit = row_end(w,limit); }
                     if !referenced(w[end-row.len+i+1..limit],a,0,false) {
                         emit(t.start,t.end,"UNUSED_PARAMETER",str("Unused parameter `",a,"` (prefix with `_",a,"` to silence)"));
                     }

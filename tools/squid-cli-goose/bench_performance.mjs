@@ -142,6 +142,43 @@ for (const [left, right, expected] of [
   compare(`${left} / ${right}, 65536 U32, us`,
     () => reduce(left, values), () => reduce(right, values), 40, 1000);
 }
+const queries = "tools/squid-cli-goose/queries.sq";
+const queryWasm = "build/lint-queries.wasm";
+execFileSync(cli, ["build", "--no-cache", queries, queryWasm]);
+const { invoke: query } = loadGuest(queryWasm);
+// Keep timing both sparse-sensitive controls even though neither should be suggested.
+const controls = new Set(["filter_then_count", "count_collect"]);
+const queryCases = [];
+for (const [left, right, expected, scalar = false] of [
+  ["map_then_sum", "map_stream", xs => Math.imul(sum(xs), 3) >>> 0],
+  ["filter_then_sum", "filter_stream", xs => sum(xs.filter(x => x > 100))],
+  ["filter_then_first", "find_direct", xs => xs.find(x => x > 100) ?? 0],
+  ["filter_then_last", "rfind_direct", xs => xs.findLast(x => x > 100) ?? 0],
+  ["reverse_length", "direct_length", length],
+  ["reverse_empty", "direct_empty", xs => Number(!xs.length)],
+  ["reverse_first", "direct_last", xs => xs.at(-1) ?? 0],
+  ["reverse_last", "direct_first", xs => xs[0] ?? 0],
+  ["stream_last", "direct_last", xs => xs.at(-1) ?? 0],
+  ["stream_nth", "direct_nth", xs => xs[4095] ?? 0],
+  ["skip_then_count", "skip_size", xs => Math.max(0, xs.length - 3)],
+  ["map_then_count", "direct_length", length],
+  ["mapped_count", "direct_length", length],
+  ["filter_then_count", "direct_count", xs => xs.filter(x => x > 100).length],
+  ["count_collect", "count_stream", xs => xs.filter(x => x > 100).length],
+  ["generated_sum", "direct_sum", n => n * (n + 1) / 2 >>> 0, true],
+  ["zip_then_loop", "zip_direct", n => Math.imul(n, n + 2) >>> 0, true],
+]) {
+  queryCases.push([left, right, scalar]);
+  const values = scalar ? 65536 : array(65536);
+  const samples = scalar ? [0, 1, 3, 4096, 65535, 65536, 100000] :
+    [array(0), array(1), array(2), array(3), array(4), array(4095), array(4096), array(4097),
+     Uint32Array.of(0xffffffff, 2, 101), Uint32Array.of(100, 100), Uint32Array.of(101, 101), values];
+  for (const arg of samples) {
+    for (const name of [left, right]) assert.equal(query(name, arg) >>> 0, expected(arg), name);
+  }
+  compare(`${left} / ${right}, 65536 ${scalar ? "items" : "U32"}, us`,
+    () => query(left, values), () => query(right, values), 40, 1000);
+}
 const lint = (bin, paths, flags=[]) => () => execFileSync(bin, ["lint", "--json", ...flags, ...paths]);
 const corpus = ["examples","std","tests/lang","tests/std"];
 if (reference) {
@@ -159,34 +196,37 @@ if (reference) {
     unlinkSync(file);
     rmdirSync(dir);
   }
-  for (const paths of [corpus, [fixture], [more], [consumers]]) {
+  for (const paths of [corpus, [fixture], [more], [consumers], [queries]]) {
     const baseline = lint(reference, paths), current = lint(cli, paths);
     const before = JSON.parse(baseline()), after = JSON.parse(current());
-    if (paths[0] === fixture) {
-      assert.deepEqual(before, after);
+    const fast = JSON.parse(lint(cli, paths, ["--no-performance"])());
+    if (paths === corpus) {
+      // Safer edits change ordinary diagnostics. Check their reviewed outputs.
+      execFileSync("python3", ["tools/squid-cli-goose/compare.py"]);
+      assert.deepEqual(after, fast);
     } else {
-      const fast = JSON.parse(lint(cli, paths, ["--no-performance"])());
-      if (paths[0] === consumers) {
-        assert.deepEqual(before, []);
-        assert.deepEqual(fast, []);
-        assert.equal(after.length, consumerCases.length);
-      } else if (paths[0] === more) {
-        // Only the manual push message changed in the ordinary lint pass.
-        const sites = ds => ds.map(({message, ...site}) => site);
-        assert.deepEqual(sites(before), sites(fast));
-        assert.equal(after.length - fast.length, materialCases.length);
-        assert.deepEqual(after.filter(d => d.code === "PREFER_PRELUDE"), fast);
-      } else {
-        // The safety fixes intentionally change the ordinary corpus.
-        // Check the reviewed outputs, keeping this work outside timings.
-        execFileSync("python3", ["tools/squid-cli-goose/compare.py"]);
-        assert.deepEqual(after, fast);
+      // An older reference may lack the cost checks for the newer fixtures.
+      // Only the manual push advice changed wording, at the same site.
+      if (paths[0] === more) {
+        for (const row of before) {
+          if (row.code !== "PREFER_PRELUDE") continue;
+          row.message = row.message.replace(/^Manual push loop can be replaced with (prelude `collect` .*)$/,
+            "Consider $1 after checking effects and allocation traps");
+        }
       }
+      if (paths[0] === fixture || before.length === after.length) assert.deepEqual(before, after);
+      else assert.deepEqual(before, fast);
     }
+    const expected = paths === corpus ? 0
+      : paths[0] === fixture ? initialCases.length
+      : paths[0] === more ? materialCases.length
+      : paths[0] === consumers ? consumerCases.length
+      : queryCases.filter(([name]) => !controls.has(name)).length;
+    assert.equal(after.length - fast.length, expected);
     compare("baseline / default " + paths.join(" ") + ", ms", baseline, current, 1, 1);
   }
 }
-for (const paths of [corpus, [fixture], [more], [consumers]]) {
+for (const paths of [corpus, [fixture], [more], [consumers], [queries]]) {
   const fast = lint(cli, paths, ["--no-performance"]), normal = lint(cli, paths);
   console.log(JSON.stringify({paths, fast: JSON.parse(fast()).length, normal: JSON.parse(normal()).length}));
   compare("fast / default " + paths.join(" ") + ", ms", fast, normal, 1, 1);
@@ -197,7 +237,7 @@ for (const paths of [corpus, [fixture], [more], [consumers]]) {
 if (process.argv.includes("--verify-backends")) {
   let inputs = 0, calls = 0;
   for (const [file, plain, pairs] of [[fixture, wasm, initialCases], [more, artifact, materialCases],
-                                     [consumers, built, consumerCases]]) {
+                                     [consumers, built, consumerCases], [queries, queryWasm, queryCases]]) {
     const optimized = plain.replace(".wasm", "-o3.wasm");
     execFileSync(cli, ["build", "--no-cache", "--wasm-opt=O3", file, optimized]);
     for (const [left, right, scalar] of pairs) {

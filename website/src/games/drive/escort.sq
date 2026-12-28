@@ -4,6 +4,8 @@ import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import { Chassis } from "./fleet"
 import * as coach from "./coach"
+import * as mouldings from "./mouldings"
+import * as fleet from "./fleet"
 import * as shape from "./shape"
 import { Shape, beading, block, corner, oriented, rod, rounded, stuff, triangle, weave } from "./shape"
 
@@ -11,8 +13,7 @@ const paint = stuff 0xffffff 0.29 0.0 shape.paint 0.0
 const seal = stuff 0x141619 0.56 0.0 shape.plain 0.52
 const black = stuff 0x060609 0.74 0.0 shape.plain 0.31
 const alloy = stuff 0xadaea9 0.29 0.78 shape.plain 0.91
-const chrome = stuff 0xebece8 0.16 0.94 shape.plain 0.98
-const plate = stuff 0xe7e6dd 0.36 0.07 shape.plate 0.0
+const chrome = stuff 0xebece8 0.16 0.94 shape.trim 0.98
 const x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
 const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
@@ -49,14 +50,17 @@ func surround (out: own Shape) -> (p: Vec3) -> (way: F32) -> (sign: F32): Shape 
     out := corner self (at + n * 0.028 - z * 0.066) n u 0.00 paint
     out := corner self (at + n * 0.023 - z * 0.009) (n + front * 0.73) u 0.14 paint
     out := corner self (at + n * 0.016 + z * 0.001) (n * 0.34 + front) u 0.28 paint
+    out := corner self (at + n * 0.016 + z * 0.001) (n * 0.34 + front) u 0.28 seal
     out := corner self (at + n * 0.014 + z * 0.001) (n * 0.14 + front) u 0.36 seal
     out := corner self (at + n * 0.011 + z * 0.002) (n * 0.23 + front) u 0.41 seal
+    out := corner self (at + n * 0.011 + z * 0.002) (n * 0.23 + front) u 0.41 chrome
     out := corner self (at + n * 0.010 + z * 0.005) (n + front) u 0.49 chrome
     out := corner self (at + n * 0.004 + z * 0.006) (front - n * 0.36) u 0.56 chrome
     out := corner self (at + n * 0.001 + z * 0.003) (front - n) u 0.67 chrome
+    out := corner self (at + n * 0.001 + z * 0.003) (front - n) u 0.67 seal
     out := corner self (at - n * 0.003 + z * 0.001) (front - n) u 0.76 seal
     out := corner self (at - n * 0.006 - z * 0.011) (front * 0.27 - n) u 1.0 seal
-  out := weave self first 34 10 flip
+  out := shape.bands self first 34 #[3,3,4,3] flip
 
   // Fill the dark recess behind the louvres from a point at the
   // shoulder. A fan centred on the car would cross the lower lip.
@@ -72,10 +76,14 @@ func surround (out: own Shape) -> (p: Vec3) -> (way: F32) -> (sign: F32): Shape 
 
 // Two chrome quarter bumpers with a rolled section. The straight
 // cut ends are closed with tapered plugs, clear of the cooling slots.
-func quarter (out: own Shape) -> (way: F32) -> (end: F32): Shape =>
+pub func quarter (out: own Shape) -> (way: F32) -> (end: F32) -> (simple: Bool): Shape =>
   let first = out.count
   let up = y
+  let width = if simple then 5u32 else 17u32
+  let rows = 0u32
   for i in 0u32..25u32:
+    if simple and i != 0 and i != 2 and i != 24 and (i < 6 or (i-6) % 4 != 0): continue
+    rows := self+1
     let cut = i == 0 or i == 24
     let tip = i == 1 or i == 23
     let s = U32.to_f32 (min 16 (max 6 i - 6))
@@ -83,22 +91,36 @@ func quarter (out: own Shape) -> (way: F32) -> (end: F32): Shape =>
     let n = vec (way * a) 0.0 b
     let across = if i == 0 then 0.379 else if i == 1 then 0.389 else if i < 6 then 0.410 + 0.043 * U32.to_f32 (i - 2) else 0.582
     let back = if i == 24 then 0.120 else if i == 23 then 0.108 else 0.0
-    let p = vec (way * across) (0.302 + a * 0.013) (end - 0.145 - back) + n * 0.124
+    let p = vec (way * across) (0.367 + a * 0.013) (end - 0.145 - back) + n * 0.124
     let edge = if i < 6 then x * (0.0 - way) else z * (-1.0)
     let fit = if cut then 0.64 else if tip then 0.95 else 1.0
     for j in 0u32..17u32:
+      if simple and j % 4 != 0: continue
       let (v,u) = sin_cos (U32.to_f32 j * 0.39269908)
       let normal = n * u + up * (v * 1.8)
       let point = p + (n * (0.067 * u) + up * (0.036 * v)) * fit
       let shine = if cut then normal * 0.13 + edge else if tip then normal + edge * 0.31 else normal
       out := corner self point shine 0.0 0.0 chrome
-  out := weave self first 25 17 (way > 0.0)
+  out := weave self first rows width (way > 0.0)
   for i in #[0u32,24u32]:
-    let k = first + i * 17
+    let k = if i == 0 then first else first + (rows-1)*width
     let facing = if i == 0 then way > 0.0 else way < 0.0
-    for j in 1u32..15u32:
+    for j in 1u32..width-2:
       let c = k + j
       out := if facing then triangle self k c (c+1) else triangle self k (c+1) c
+  return out
+
+pub func distant (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
+  let p = vec 0.0 height (end - 0.004)
+  out := mouldings.plate self p x y 0.664 0.092 0.065 alloy
+  out := mouldings.plate self (p+z*0.004) x y 0.654 0.084 0.058 black
+  for way in #[-1.0,1.0]:
+    out := quarter self way end true
+    let inlet = vec (way*0.181) 0.343 (end-0.039)
+    out := mouldings.plate self inlet x y 0.151 0.022 0.012 black
+    let at = vec (way*0.568) 0.456 (end+0.003)
+    let along = (x - z*(way*0.135)).normalized
+    out := mouldings.plate self at along y 0.080 0.033 0.012 (stuff 0xff7c0d 0.12 0.0 shape.indicator 0.0)
   return out
 
 pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
@@ -107,11 +129,11 @@ pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
   for way in #[-1.0,1.0]:
     for up in #[-1.0,1.0]:
       out := surround self p way up
-    out := quarter self way end
-    let inlet = vec (way * 0.181) 0.308 (end - 0.021)
-    out := rounded self inlet 0.158 0.032 0.017 0.014 seal
-    out := rounded self (inlet + z * 0.017) 0.151 0.024 0.007 0.012 black
-    let light = vec (way * 0.568) 0.425 (end - 0.017)
+    out := quarter self way end false
+    let inlet = vec (way * 0.181) 0.343 (end - 0.061)
+    out := rounded self inlet 0.155 0.023 0.019 0.017 seal
+    out := rounded self (inlet + z * 0.017) 0.147 0.018 0.004 0.012 black
+    let light = vec (way * 0.568) 0.456 (end - 0.017)
     let along = (x - z * (way * 0.135)).normalized
     let up = (y + (along.cross y) * 0.136).normalized
     let n = along.cross up
@@ -129,11 +151,11 @@ pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
     let at = p + y * ((U32.to_f32 i - 1.5) * 0.027)
     out := block self at 0.460 0.004 0.006 seal
     out := block self (at + z * 0.006 + y * 0.002) 0.459 0.001 0.001 alloy
-  let at = vec 0.0 0.432 (end + 0.008)
+  let at = vec 0.0 0.451 (end - 0.006)
   out := rounded self at 0.266 0.061 0.022 0.011 seal
-  return rounded out (at + z * 0.022) 0.260 0.055 0.004 0.006 plate
+  return mouldings.number out fleet.escort (at + z * 0.022) 0.004 true
 
-pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32): Shape =>
+pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32) -> (simple: Bool): Shape =>
   let end = car.length * (-0.5)
   let p = vec 0.0 height (end + 0.005)
   let red = stuff 0xff2411 0.13 0.0 shape.tail 1.0
@@ -145,6 +167,13 @@ pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32): Shape =>
     let up = (y + z * 0.081).normalized
     let n = (along.cross up).normalized
     let width = along * (0.0 - way)
+    if simple:
+      let face = middle + n*0.040
+      out := shape.box self middle (along*0.146) (up*0.060) (n*0.024) chrome
+      out := mouldings.plate self (face+width*0.099) along up 0.035 0.048 0.005 turn
+      out := mouldings.plate self (face+width*0.004) along up 0.056 0.048 0.005 red
+      out := mouldings.plate self (face-width*0.095) along up 0.039 0.048 0.005 ruby
+      continue
     out := oriented self (middle - n * 0.011) along up 0.148 0.062 0.024 0.012 0.0 5 seal
     out := oriented self (middle + n * 0.013) along up 0.146 0.060 0.011 0.011 0.0 5 chrome
     out := oriented self (middle + n * 0.023) along up 0.137 0.051 0.005 0.006 0.0 4 seal
@@ -163,14 +192,15 @@ pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32): Shape =>
       let forward = normal.cross right
       out := oriented self (point + normal * 0.001) right forward 0.005 0.032 0.002 0.004 0.0 4 seal
   let at = p + z * 0.006
-  out := rounded self at 0.273 0.063 0.018 0.009 seal
-  out := rounded self (at - z * 0.021) 0.260 0.055 0.005 0.006 plate
-  let key = p + y * 0.205 + z * 0.016
+  if simple: return mouldings.number out fleet.escort (at-z*0.021) 0.005 false
+  out := rounded self at 0.266 0.056 0.018 0.009 seal
+  out := mouldings.number self fleet.escort (at - z * 0.021) 0.005 true
+  let key = p + y * 0.129 + z * 0.034
   out := rod self key (key - z * 0.021) 0.016 0.013 20 chrome
   out := rod self (key - z * 0.021) (key - z * 0.022) 0.013 0.0 20 alloy
   out := block self (key - z * 0.023) 0.002 0.007 0.001 black
   let badge = stuff 0xddd8d2 0.28 0.52 shape.badge 0.5
-  let mark = p + vec (-0.482) 0.136 0.020
+  let mark = p + vec (-0.482) 0.108 0.033
   let along = (vec (-1.0) 0.0 0.132).normalized
   let n = along.cross y
   out := oriented self mark along y 0.087 0.023 0.011 0.003 0.0 3 chrome
@@ -201,7 +231,7 @@ pub func handle (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32): S
   out := rod self (lock - n * 0.011) (lock + n * 0.007) 0.014 0.012 18 chrome
   out := rod self (lock + n * 0.007) (lock + n * 0.008) 0.012 0.0 18 alloy
   out := block self (lock + n * 0.009) 0.001 0.007 0.0015 black
-  let (at,axis) = coach.flank_point car way 0.702 0.792
+  let (at,axis) = coach.flank_point car way 0.756 0.904
   let up = axis.cross right
   out := oriented self at right up 0.057 0.017 0.006 0.003 0.0 3 chrome
   return oriented out (at + axis * 0.007) right up 0.054 0.014 0.002 0.002 0.0 3 (stuff 0xd5d1ce 0.33 0.43 shape.badge 0.5)

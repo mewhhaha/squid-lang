@@ -8,16 +8,19 @@ namespace tok = squid_parse_token;
 
 enum Pattern {
     Copy, Slice, Window, View, Identity, Range, Fill, Count, Concat, ConcatSize, Scan, Duplicate,
-    Pipeline, FilterSize, TransformSize, SliceSize, GeneratedRange
+    Pipeline, FilterSize, TransformSize, SliceSize, GeneratedRange,
+    Indexed, SkipCount, ReverseQuery, ArrayReduction, FilterEndpoint, GeneratedSum, ZipBuffer, LiteralRange, LiteralPair
 }
 
 struct Subject {
-    name: Text, input: Text, element: Text, storage: Text,
+    name: Text, input: Text, element: Text, storage: Text, helper: bool,
 }
 struct Probe {
     owner: Subject, kind: Pattern, start: i64, end: i64,
     argument: Text = "", limit: i64 = -1, hoist: i64 = -1, empty: bool = false,
-    traversal: bool = false, alias: Text = "",
+    traversal: bool = false, alias: Text = "", operation: Text = "",
+    binder: Text = "", second: Text = "", indent: i64 = 0, caller: Text = "",
+    doc: i64 = 0, target: i64 = -1, independent: bool = false,
 }
 
 let numeric_elements = "U8 U16 U32 U64 I8 I16 I32 I64 F32 F64";
@@ -26,12 +29,13 @@ fn site(owner: Subject, kind: Pattern, w: const Word[:], first: i64, end: i64) -
     return Probe {owner,kind,w[first].start,w[end-1].end,..};
 }
 
-// Recognize the direct and explicit lambda forms of an exported function.
+// Check concrete borrowed inputs on both exported and ordinary functions.
 // Never guess ownership or element types from how a parameter is used.
 fn subject(w: const Word[:], owner: Subject&) -> i64 {
-    if w.len < 7 || at(w,0) != "io" { return -1; }
+    if w.len < 7 || !one_of(at(w,0),"io func") { return -1; }
+    owner.helper = at(w,0) == "func";
     var i = 2;
-    if at(w,1) == "const" {
+    if !owner.helper && at(w,1) == "const" {
         if at(w,3) != "=" || at(w,4) != "func" { return -1; }
         i = 5;
     }
@@ -57,6 +61,32 @@ fn subject(w: const Word[:], owner: Subject&) -> i64 {
         return i+3;
     }
     return -1;
+}
+
+// When a small helper is inlined in both builds, only measure a real
+// export that passes its single concrete argument straight through.
+// Return a token index so the reference stays in the original document.
+fn forwarding_export(w: const Word[:], callee: Subject) -> i64 {
+    var found = -1;
+    for t,i in w {
+        if t.text != "io" || t.indent != 0 || at(w,i+1) == "const" { continue; }
+        var owner = Subject {"","","","",false};
+        let start = subject(w[i..],owner);
+        if start < 0 || owner.input.len == 0 || owner.input == callee.name ||
+           owner.element != callee.element || owner.storage != callee.storage { continue; }
+        var j = i+start;
+        while j < w.len && w[j].text != "=>" && !w[j].starts_statement && w[j].text != "->" { j++; }
+        if at(w,j) != "=>" { continue; }
+        j++;
+        if at(w,j) == "return" { j++; }
+        if at(w,j) != callee.name || at(w,j+1) != owner.input { continue; }
+        j += 2;
+        while j < w.len && w[j].tag == tok::comment { j++; }
+        if j < w.len && !(w[j].starts_statement && w[j].indent == 0) { continue; }
+        if found >= 0 { return -1; }
+        found = i+1;
+    }
+    return found;
 }
 
 fn imported(all: const Word[:], alias: Text, path: Text) -> bool {
@@ -402,12 +432,150 @@ fn scalar_lambda(w: const Word[:], i: i64, filter: bool) -> bool {
     return one_of(w[i+5].text,"+ - * & ^ |");
 }
 
+// Expose the same standard call in "xs |> lib.op args" and "lib.op args xs".
+// No arbitrary stream, binding or computed receiver can enter a probe.
+fn input_call(w: const Word[:], input: Text) -> const Word[:] {
+    if w.len >= 5 && w[0].text == input && w[1].text == "|>" && w[3].text == "." { return w[2..]; }
+    if w.len >= 4 && w[1].text == "." && w[w.len-1].text == input { return w[..w.len-1]; }
+    return w[..0];
+}
+
+// Prefer the existing namespace. When absent, only probe a new import
+// if its name is completely unused in this file.
+fn array_import(all: const Word[:], input: Text) -> Text {
+    for t,i in all {
+        if t.text == "import" && at(all,i+1) == "*" && at(all,i+2) == "as" &&
+           at(all,i+4) == "from" && at(all,i+5) == "\"std/array\"" &&
+           all[i+3].text != input { return all[i+3].text; }
+    }
+    return "";
+}
+
+fn positive_index(t: Word) -> bool {
+    if t.tag != tok::integer { return false; }
+    let n,ok = parse_uint(t.text,10);
+    return ok && n > 0 && n <= 4294967295;
+}
+
+// Require a plain numeric array/view. In particular, nth after a filter
+// refers to a different index and last after a map may observe callbacks.
+fn indexed_query(all: const Word[:], w: const Word[:], p: Probe&) -> bool {
+    let input = p.owner.input;
+    var call = input_call(w,input);
+    if w.len >= 8 && w[1].text == "." && one_of(w[2].text,"from_array from_view items") &&
+       w[3].text == input && w[4].text == "|>" && w[5].text == w[0].text && w[6].text == "." {
+        call = w[5..];
+    }
+    if call.len < 3 || !one_of(call[2].text,"last nth") || call[0].text == input ||
+       !imported(all,call[0].text,"\"std/iter\"") { return false; }
+    if call[2].text == "last" {
+        if call.len != 3 { return false; }
+        p.alias = array_import(all,input);
+        if p.alias.len == 0 {
+            for t in all { if t.text == "array" { return false; } }
+        }
+    } else {
+        if call.len != 4 || !positive_index(call[3]) { return false; }
+        p.argument = call[3].text;
+    }
+    p.kind = Pattern.Indexed;
+    return true;
+}
+
+// Compare a generated U32 array with mapping the very same closed
+// expression over the half-open range. Only a loop-free result qualifies.
+fn generated_sum(s: Text, all: const Word[:], owner: Subject, w: const Word[:], probes: Probe[>..]&) -> bool {
+    let end = w.len-4;
+    if owner.element != "U32" || end < 10 || w[end].text != "|>" || w[end+2].text != "." ||
+       w[end+3].text != "sum" { return false; }
+    let lib = w[end+1].text;
+    if lib == owner.input || !imported(all,lib,"\"std/iter\"") { return false; }
+    var call = w[..end];
+    if call[0].text == lib && call[1].text == "." && call[2].text == "from_array" &&
+       call[3].text == "(" && call[end-1].text == ")" { call = call[4..end-1]; }
+    let i = if at(call,0) == "@array.generate" { 1 } else { 3 };
+    if call.len != i+9 || call[i].text != owner.input || !scalar_lambda(call,i+1,false) { return false; }
+    if i == 3 && (call[1].text != "." || call[2].text != "generate" || call[0].text == owner.input ||
+                  !imported(all,call[0].text,"\"std/array\"")) { return false; }
+    var p = site(owner,Pattern.GeneratedSum,w,0,w.len);
+    p.argument = s[call[i+1].start..call[i+8].end];
+    p.alias = lib;
+    probes.push(p);
+    return true;
+}
+
+fn query(s: Text, all: const Word[:], owner: Subject, body: const Word[:], probes: Probe[>..]&) -> bool {
+    if owner.storage.len == 0 { return generated_sum(s,all,owner,body,probes); }
+    if body.len < 4 { return false; }
+    // Leave the common scalar fallback outside the comparison. A computed
+    // fallback could itself contain a loop, trap or consume the input.
+    var end = body.len;
+    if end >= 9 && body[end-5].text == "|>" && body[end-4].text == "Maybe" &&
+       body[end-3].text == "." && body[end-2].text == "unwrap_or" &&
+       body[end-1].tag == tok::integer { end -= 5; }
+    let w = body[..end];
+    let input = owner.input;
+    var p = site(owner,Pattern.ReverseQuery,w,0,end);
+    if indexed_query(all,w,p) { probes.push(p); return true; }
+    if end >= 7 && w[0].text == "(" && w[end-3].text == ")" &&
+       w[end-2].text == "." && one_of(w[end-1].text,"length is_empty") {
+        let call = input_call(w[1..end-3],input);
+        if call.len != 3 || call[2].text != "reversed" || call[0].text == input ||
+           !imported(all,call[0].text,"\"std/array\"") { return false; }
+        p.operation = w[end-1].text;
+        probes.push(p);
+        return true;
+    }
+    if end < 8 || w[end-4].text != "|>" || w[end-2].text != "." { return false; }
+    let op = w[end-1].text;
+    if !one_of(op,"sum count first last") { return false; }
+    let call = input_call(w[..end-4],input);
+    if call.len < 3 || call[0].text == input || w[end-3].text == input { return false; }
+    let ns = call[0].text;
+    let stage = call[2].text;
+    p.alias = w[end-3].text;
+    if one_of(op,"first last") {
+        if ns != p.alias || !imported(all,ns,"\"std/array\"") { return false; }
+        if stage == "reversed" && call.len == 3 {
+            p.operation = if op == "first" { "last" } else { "first" };
+        } else if stage == "filter" && call.len == 11 && scalar_lambda(call,3,true) {
+            p.kind = Pattern.FilterEndpoint;
+            p.operation = if op == "first" { "find" } else { "rfind" };
+            p.argument = s[call[3].start..call[10].end];
+        } else { return false; }
+    } else if op == "count" && stage == "skip" {
+        if ns != p.alias || !imported(all,ns,"\"std/iter\"") || call.len != 4 ||
+           !positive_index(call[3]) { return false; }
+        p.kind = Pattern.SkipCount;
+        p.argument = call[3].text;
+    } else {
+        // Count only a cardinality-preserving map. Filter counts can be
+        // slower on sparse inputs even after removing a collection.
+        if (op == "count" && stage != "map") || call.len != 11 || !one_of(stage,"map filter") ||
+           one_of(owner.element,"F32 F64") || !scalar_lambda(call,3,stage == "filter") ||
+           !imported(all,p.alias,"\"std/iter\"") { return false; }
+        if ns == p.alias {
+            if op != "count" { return false; }
+            p.kind = Pattern.Count;
+        } else {
+            if !imported(all,ns,"\"std/array\"") { return false; }
+            p.kind = if op == "count" { Pattern.TransformSize } else { Pattern.ArrayReduction };
+            p.operation = stage;
+            p.argument = s[call[3].start..call[10].end];
+        }
+    }
+    probes.push(p);
+    return true;
+}
+
 // Only a complete, single-expression entry may use these callback patterns.
 // The general matcher below continues to reject bodies containing lambdas.
 fn consumer(s: Text, all: const Word[:], owner: Subject, body: const Word[:], probes: Probe[>..]&) -> bool {
     let first = if at(body,0) == "return" { 1 } else { 0 };
-    if body.len <= first+8 || owner.input.len == 0 { return false; }
+    if owner.input.len == 0 { return false; }
     let w = body[first..];
+    if query(s,all,owner,w,probes) { return true; }
+    if w.len <= 8 { return false; }
     let input = owner.input;
     if w[0].text == input && owner.storage.len > 0 && at(w,1) == "|>" {
         let lib = w[2].text;
@@ -543,9 +711,151 @@ fn generated_range(all: const Word[:], owner: Subject, body: const Word[:], prob
     return true;
 }
 
-fn candidate(s: Text, all: const Word[:], w: const Word[:], probes: Probe[>..]&, identity: i64&) {
-    var owner = Subject {"","","",""};
+// A collection is a reusable snapshot. Only consider a numeric input or
+// a local array generated from a closed expression, with no other uses.
+fn zip_source(all: const Word[:], owner: Subject, prefix: const Word[:], name: Text,
+              identity: i64&) -> bool {
+    var known = name == owner.input && owner.storage.len > 0;
+    for t,i in prefix {
+        if t.text != name { continue; }
+        if known || name == owner.input || at(prefix,i-1) != "let" || at(prefix,i+1) != "=" ||
+           at(prefix,i+2) != "@array.generate" { return false; }
+        let row = prefix[i..row_end(prefix,i)];
+        if row.len < 5 { return false; }
+        var cb = 4;
+        if row[3].text == "(" {
+            if row.len < 9 || row[4].text != owner.input || !one_of(row[5].text,"+ - *") ||
+               row[6].tag != tok::integer || row[7].text != ")" { return false; }
+            cb = 8;
+        } else if row[3].tag != tok::integer && row[3].text != owner.input { return false; }
+        let f = row[cb..];
+        if (f.len == 1 && f[0].text == "identity") ||
+           (f.len == 3 && f[0].text == "(" && f[1].text == "identity" && f[2].text == ")") {
+            if identity < 0 { identity = identity_callbacks(all) as i64; }
+            if identity == 0 { return false; }
+        } else if !(f.len == 8 && scalar_lambda(f,0,false)) &&
+                  !(f.len == 6 && f[0].text == "(" && f[1].text == "func" &&
+                    f[2].tag == tok::identifier && f[3].text == "=>" &&
+                    f[4].text == f[2].text && f[5].text == ")") { return false; }
+        known = true;
+    }
+    return known;
+}
+
+fn zip_iteration(all: const Word[:], owner: Subject, w: const Word[:], probes: Probe[>..]&, identity: i64&) -> bool {
+    if w.len < 21 || w[0].text != "let" { return false; }
+    for token,i in w {
+        if token.text != "let" || i+12 >= w.len || w[i+1].tag != tok::identifier ||
+           w[i+2].text != "=" || w[i+4].text != "." || w[i+5].text != "zip" ||
+           w[i+6].tag != tok::identifier || w[i+7].tag != tok::identifier ||
+           w[i+8].text != "|>" || w[i+9].text != w[i+3].text || w[i+10].text != "." ||
+           w[i+11].text != "collect_array" || token.indent != w[0].indent ||
+           !w[i+12].starts_statement || w[i+12].indent != token.indent { continue; }
+        let lib = w[i+3].text;
+        let local = w[i+1].text;
+        let left = w[i+6].text;
+        let right = w[i+7].text;
+        if lib == owner.input || local == owner.input || local == left || local == right ||
+           !imported(all,lib,"\"std/iter\"") || !zip_source(all,owner,w[..i],left,identity) ||
+           !zip_source(all,owner,w[..i],right,identity) { return false; }
+        var j = i+12;
+        // Allow a fresh scalar accumulator between the binding and loop.
+        if w[j].text == "let" && j+3 < w.len && w[j+1].tag == tok::identifier &&
+           w[j+2].text == "=" && w[j+3].tag == tok::integer { j += 4; }
+        if j+8 >= w.len || !w[j].starts_statement || w[j].indent != token.indent ||
+           w[j].text != "for" || w[j+1].text != "(" || w[j+2].tag != tok::identifier ||
+           w[j+3].text != "," || w[j+4].tag != tok::identifier || w[j+5].text != ")" ||
+           w[j+6].text != "in" || w[j+7].text != local || w[j+8].text != ":" { return false; }
+        for t,k in w {
+            if t.tag == tok::template_string || one_of(t.text,
+               "own fork spark @spark @par_spark @par_reduce use handler do case @trace @panic break continue") ||
+               (t.text == "#" && at(w,k+1) != "[") || (t.text == lib && at(w,k+1) != ".") ||
+               (t.text == local && k != i+1 && k != j+7) ||
+               (k > i+11 && (t.text == left || t.text == right || t.tag == tok::kw_func)) ||
+               (k > j+8 && t.text == "return" && t.indent > token.indent) { return false; }
+        }
+        probes.push(site(owner,Pattern.ZipBuffer,w,i+8,i+12));
+        return true;
+    }
+    return false;
+}
+
+// Closed numeric literals do not depend on the helper's parameter shape.
+// A pair can keep both its order and its original decimal tokens. Do not
+// move calls, computed values, comments, labelled loops or parallel bodies.
+fn decimal_end(w: const Word[:], start: i64) -> i64 {
+    let grouped = at(w,start) == "(";
+    var i = start + (grouped as i64);
+    if at(w,i) == "-" { i++; }
+    if i >= w.len || w[i].tag != tok::float { return -1; }
+    for ch in w[i].text { if ch != '.' && (ch < '0' || ch > '9') { return -1; } }
+    i++;
+    if !grouped { return i; }
+    if at(w,i) != ")" { return -1; }
+    return i+1;
+}
+
+fn literal_loops(s: Text, owner: Subject, w: const Word[:], probes: Probe[>..]&) {
+    var possible = false;
+    for t,i in w {
+        if t.text == "for" && at(w,i+3) == "#" { possible = true; break; }
+    }
+    if !possible { return; }
+    var body = -1;
+    for t,i in w {
+        if i > 0 && one_of(t.text,"func fork spark @spark @par_reduce @par_spark handler") { return; }
+        if one_of(t.text,"false true") && one_of(at(w,i-1),"if while and or") { return; }
+        if body < 0 && t.text == "=>" { body = i+1; }
+    }
+    if body < 0 { return; }
+    for t,i in w {
+        if i < body || t.text != "for" || !t.starts_statement || i+8 >= w.len ||
+           w[i+1].tag != tok::identifier || at(w,i+2) != "in" || at(w,i+3) != "#" || at(w,i+4) != "[" { continue; }
+        let first = i+5;
+        if w[first].tag == tok::integer {
+            let begin,ok = parse_uint(w[first].text,10);
+            if !ok || begin >= 4294967295 { continue; }
+            var j = first+1;
+            var end = begin+1;
+            while at(w,j) == "," && j+1 < w.len && w[j+1].tag == tok::integer {
+                let value,valid = parse_uint(w[j+1].text,10);
+                if !valid || value != end || end >= 4294967295 { break; }
+                j += 2;
+                end++;
+            }
+            if j == first+1 || at(w,j) != "]" || at(w,j+1) != ":" { continue; }
+            var p = site(owner,Pattern.LiteralRange,w,i+3,j+1);
+            p.argument = w[first].text;
+            p.limit = end as i64;
+            probes.push(p);
+            continue;
+        }
+        let comma = decimal_end(w,first);
+        if comma < 0 || at(w,comma) != "," { continue; }
+        let close = decimal_end(w,comma+1);
+        if close < 0 || close+2 >= w.len || at(w,close) != "]" || at(w,close+1) != ":" ||
+           w[close].end != w[close+1].start || w[close+2].tag == tok::comment ||
+           !w[close+2].starts_statement || w[close+2].indent <= t.indent ||
+           w[close].line != t.line || find(s,"squid_lint_pair_step") >= 0 { continue; }
+        var p = site(owner,Pattern.LiteralPair,w,i+3,close+1);
+        p.hoist = w[i+1].start;
+        p.binder = w[i+1].text;
+        p.indent = w[close+2].indent;
+        p.argument = s[w[first].start..w[comma-1].end];
+        p.second = s[w[comma+1].start..w[close-1].end];
+        if p.argument != p.second { probes.push(p); }
+    }
+}
+
+fn candidate(s: Text, all: const Word[:], decl: const Word[:], probes: Probe[>..]&, identity: i64&) {
+    let w = if at(decl,0) == "pub" { decl[1..] } else { decl };
+    var owner = Subject {"","","","",false};
     let start = subject(w,owner);
+    if at(w,0) == "func" && w.len > 2 && w[1].tag == tok::identifier {
+        literal_loops(s,Subject {w[1].text,"","","",true},w,probes);
+    } else if start >= 0 && !owner.helper {
+        literal_loops(s,owner,w,probes);
+    }
     if start < 0 || (owner.storage.len > 0 && !one_of(owner.element,numeric_elements)) { return; }
     var body = -1;
     for t,i in w {
@@ -553,6 +863,7 @@ fn candidate(s: Text, all: const Word[:], w: const Word[:], probes: Probe[>..]&,
         if body < 0 && t.text == "=>" {
             body = i+1;
             if consumer(s,all,owner,w[body..],probes) ||
+               zip_iteration(all,owner,w[body..],probes,identity) ||
                generated_range(all,owner,w[body..],probes,identity) { return; }
             continue;
         }

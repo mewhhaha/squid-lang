@@ -1,0 +1,102 @@
+// The early echoes of the car and its immediate wake. Treat the
+// guardrail, earth bank and deeper stand on either side as six
+// reflecting surfaces. The microphone can be moving or trackside.
+import { Vec3 } from "std/vector"
+import { at, vec } from "./bits"
+import * as circuit from "./circuit"
+import * as land from "./land"
+
+pub const speed: F32 = 343.0
+const pitch: F32 = 12.0
+const side: U32 = 128
+
+// Splat the actual planted heights to a small grid at load time.
+// Bilinear sampling on the way in and out avoids a jump at every
+// trunk. Cherry trees have negative instance words.
+func cell (p: Vec3): (U32, F32, F32) =>
+  let x = clamp 0.0 126.99 (64.0 + p.x / pitch)
+  let z = clamp 0.0 126.99 (64.0 + p.z / pitch)
+  return (F32.to_u32 x + F32.to_u32 z * side, x - floor x, z - floor z)
+
+pub func timber (trunks: #[F32]): #[F32] =>
+  let grid: #[F32] = Array.create (side * side) 0.0
+  for i in 0..trunks.length / 4:
+    let j = 4*i
+    let (a,x,z) = cell (vec (at trunks j) 0.0 (at trunks (j+2)))
+    let high = floor (abs (at trunks (j+3))) / 16.0
+    let weight = smoothstep 1.0 22.0 high
+    let b = a + side
+    if a < grid.length and a+1 < grid.length and b < grid.length and b+1 < grid.length:
+      grid[a] := self + (1.0-x)*(1.0-z)*weight
+      grid[a+1] := self + x*(1.0-z)*weight
+      grid[b] := self + (1.0-x)*z*weight
+      grid[b+1] := self + x*z*weight
+  return grid
+
+pub func cover (grid: #[F32]) -> (p: Vec3): F32 =>
+  let (a,x,z) = cell p
+  let b = a + side
+  let count = lerp (lerp (at grid a) (at grid (a+1)) x) (lerp (at grid b) (at grid (b+1)) x) z
+  return count / (3.0 + count)
+
+pub type Path is data = $Path { seconds: F32, pan: F32, gain: F32, height: F32 }
+
+// Mirror the source in a vertical plane. The direct signal already
+// reaches the listener so delay the return by just the excess path.
+// Crossing behind the reflector takes it smoothly out of the mix.
+pub func trace (source: Vec3) -> (ear: Vec3) -> (right: Vec3) -> (face: Vec3) -> (outward: Vec3): Path =>
+  let a = (face - source).dot outward
+  let b = (face - ear).dot outward
+  let direct = source - ear
+  let image = direct + outward * (2.0*a)
+  let length = max 0.01 image.length
+  let reach = direct.length
+  let seconds = clamp 0.0 0.18 ((length - reach) / speed)
+  let pan = clamp (-0.97) 0.97 (image.dot right / length)
+  let at_wall = clamp 0.0 1.0 (b / max 0.01 (a+b))
+  let height = ear.y + image.y * at_wall - face.y
+  let incidence = 0.24 + 0.76 * smoothstep 0.04 0.72 ((a+b) / length)
+  let spread = min 1.15 ((13.5 + 0.25*reach) / (9.0 + length))
+  let gain = spread * incidence * smoothstep 0.0 0.80 b * smoothstep 0.0 0.43 a
+  return $Path { seconds, pan, gain, height }
+
+func record (out: own #[F32]) -> (path: Path) -> (strength: F32): #[F32] =>
+  out := self.push path.seconds
+  out := self.push path.pan
+  return out.push (min 1.20 (path.gain * strength))
+
+// Approximate the station of specular reflection using the tangent
+// at the car. Re-evaluate the road direction and rail there. Limit
+// the shift on bends where a distant camera faces across the road.
+pub func returns (out: own #[F32]) -> (road: circuit.Circuit) -> (hills: land.Land) -> (grid: #[F32]) -> (spot: circuit.Spot) -> (source: Vec3) -> (ear: Vec3) -> (right: Vec3): #[F32] =>
+  let ahead = vec (circuit.between road road.ahead_x spot) 0.0 (circuit.between road road.ahead_z spot)
+  let left = vec ahead.z 0.0 (0.0-ahead.x)
+  let to = ear - source
+  for way in #[1.0,-1.0]:
+    let a = 7.7 - way * spot.left
+    let b = max 0.0 (a - way * to.dot left)
+    let along = spot.along + clamp (-12.0) 12.0 (to.dot ahead * a / max 0.01 (a+b))
+    let station = circuit.offset road along 0.0
+    let normal = (vec (circuit.between road road.ahead_z station) 0.0 (0.0 - circuit.between road road.ahead_x station)).normalized * way
+    let foot = circuit.place road along (way * circuit.fence)
+    let steel = trace source ear right (foot - normal*circuit.rail_lip) normal
+    let rail = if circuit.steel road station.index way then 1.0 else 0.0
+    let glint = smoothstep (-0.36) 0.44 steel.height * (1.0 - smoothstep 0.78 1.72 steel.height)
+    out := record self steel (1.16 * rail * glint)
+
+    let top = land.ground road hills along (way * 8.60)
+    // Interpolate the bank face at the height of the reflection.
+    // Rising ground meets the ray nearer the road than a low berm.
+    let y = source.y + to.y * (a / max 0.01 (a+b))
+    let slope = clamp 0.18 0.93 ((y-foot.y) / max 0.40 (top.y-foot.y))
+    let earth = trace source ear right (top - normal*(2.95*(1.0-slope))) normal
+    let high = smoothstep (-0.15) 1.65 (top.y-foot.y)
+    let face = 1.0 - smoothstep 0.0 1.92 earth.height
+    out := record self earth ((0.15 + 0.98*high) * face * (1.0-0.21*rail*glint))
+
+    let inner = cover grid (foot + normal*6.4)
+    let outer = cover grid (foot + normal*15.8)
+    let depth = 11.6 + 3.6 * (outer-inner)
+    let trees = trace source ear right (foot + normal*depth) normal
+    out := record self trees ((inner+outer) * 1.18 * (1.0-0.19*high))
+  return out

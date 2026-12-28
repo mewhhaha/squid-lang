@@ -1,0 +1,81 @@
+// The last 16-bit index is reserved for primitive restart in WebGL 2.
+// A large landscape patch can still use the full 32-bit stream.
+export function elements(
+  points: Uint32Array,
+  corners: Uint32Array,
+  section?: { start: number; end: number; sill: number },
+) {
+  const Index = points.length / 8 < 65536 ? Uint16Array : Uint32Array;
+  if (!section?.sill) return Index === Uint16Array ? new Uint16Array(corners) : corners;
+
+  // Keep the full body in submission order. Append just the triangles
+  // which can survive the cut in surface.frag. Front blades live in
+  // linkage coordinates and must move before testing their position.
+  const xyz = new Float32Array(points.buffer, points.byteOffset, points.length);
+  const indices = new Index(corners.length * 2);
+  indices.set(corners);
+  // Overlap the base of this car's windscreen by a few millimetres.
+  const behind = section.sill - 0.0061;
+  let count = corners.length;
+  for (let i = 0; i < corners.length; i += 3) {
+    if (i >= section.start && i < section.end) continue;
+    const a = corners[i]!,
+      b = corners[i + 1]!,
+      c = corners[i + 2]!;
+    const trait = points[c * 8 + 7]!;
+    const blade = ((trait >>> 16) & 255) === 25 && trait >>> 24 !== 128;
+    if (!blade && Math.max(xyz[a * 8 + 2]!, xyz[b * 8 + 2]!, xyz[c * 8 + 2]!) < behind) continue;
+    indices[count++] = a;
+    indices[count++] = b;
+    indices[count++] = c;
+  }
+  return indices.subarray(0, count);
+}
+
+// Each close wheel contains a smooth casing, one shared rim and
+// the cut tread in that order. Draw either tyre with the same rim
+// in a single indexed call. Reflections and the ghost keep the first.
+export function tyreRanges(name: number, points: Uint32Array, corners: Uint32Array) {
+  if (name < 278 || name >= 284) return;
+  const rubber = (index: number) => points[corners[index]! * 8 + 7]! >>> 16 === 0xff08;
+  let start = 0;
+  let end = corners.length;
+  while (start < end && rubber(start)) start += 3;
+  while (end > start && rubber(end - 3)) end -= 3;
+  return { start, end, count: corners.length - start };
+}
+
+// Lens half-extents and outer surfaces in body coordinates. The two
+// halves of the car have mirror geometry. The auxiliary fog lamps on
+// the 205 and passive red reflectors stay out of the main light source.
+export function lensBounds(points: Uint32Array) {
+  const xyz = new Float32Array(points.buffer, points.byteOffset, points.length);
+  let front = 0,
+    rear = 0;
+  const low = Array<number>(6).fill(Infinity);
+  const high = Array<number>(6).fill(0);
+  for (let i = 0; i + 7 < points.length; i += 8) {
+    const trait = points[i + 7]! >>> 16;
+    const kind = trait & 255;
+    const lamp = trait >>> 8;
+    const start =
+      kind === 21 && lamp !== 64
+        ? 0
+        : kind === 11 && lamp === 255
+          ? 2
+          : kind === 11 && lamp === 0
+            ? 4
+            : -1;
+    if (start < 0) continue;
+    if (start === 0) front = Math.max(front, xyz[i + 2]!);
+    else if (start === 2) rear = Math.max(rear, -xyz[i + 2]!);
+    for (let axis = 0; axis < 2; axis++) {
+      const extent = Math.abs(xyz[i + axis]!);
+      const k = start + axis;
+      low[k] = Math.min(low[k]!, extent);
+      high[k] = Math.max(high[k]!, extent);
+    }
+  }
+  const radii = Float32Array.from(high, (end, k) => Math.max(0.01, (end - low[k]!) * 0.5));
+  return { radii: radii.subarray(0, 4), clear: radii.subarray(4, 6), front, rear };
+}

@@ -1,0 +1,114 @@
+// Wheel brakes. Work is in joules, temperatures in degrees Celsius.
+// Measure the hub's rotation, not distance travelled by the car. A
+// locked wheel can do a lot of work on the road but none on the pads.
+import * as thermal from "./thermal"
+import * as wheels from "./wheels"
+
+pub type State is data = $State { face: F32, core: F32, mist: F32 }
+pub const cold: State = $State { face: thermal.air, core: thermal.air, mist: 0.0 }
+
+pub func work (inertia: F32) -> (before: F32) -> (after: F32) -> (other: F32) -> (effort: F32) -> (held: Bool) -> (dt: F32): F32 =>
+  // The handbrake clamps the rear hubs at the start of the step.
+  if dt <= 0.0:
+    return 0.0
+  if held:
+    return 0.5 * inertia * before * before
+  if effort <= 0.0:
+    return 0.0
+  let a = abs before
+  let b = abs after
+  if b == 0.0:
+    // The service brake can bring the wheel to rest within the step.
+    // Once stationary, the rest of the holding impulse is static.
+    let slowing = effort - (if before < 0.0 then 0.0-other else other)
+    let time = min dt (inertia*a / max 0.0001 slowing)
+    return 0.5 * effort * a * time
+  // Integrate |omega| across the two triangles on a reversal.
+  let sweep = if before*after < 0.0 then (a*a+b*b)/(a+b) else a+b
+  return 0.5 * effort * dt * sweep
+
+// Approximations for road linings and the hotter Cup compound.
+pub func bite (heat: State) -> (cup: Bool): F32 =>
+  if heat.face <= 320.0:
+    return 1.0
+  let lost = if cup then smoothstep 505.0 755.0 heat.face else smoothstep 320.0 555.0 heat.face
+  return 1.0 - 0.58 * lost
+
+// Thermal capacities in J/K, effective conductance in W/K, and
+// exposed cooling areas in m². On a drum the shoes heat the inside
+// and impinging water cools the outside of the casting.
+pub type Iron is data = $Iron {
+  face: F32, core: F32, conduct: F32,
+  open: F32, vent: F32, drum: Bool,
+}
+
+pub func casting (id: U32) -> (front: Bool): Iron =>
+  let b = wheels.brake id front
+  let r = b.diameter * 0.5
+  let pi = 3.14159265
+  let iron = 7200.0 * 485.0
+  let skin = 0.0018
+  if b.drum:
+    let sweep = pi*b.diameter*b.thick
+    let bell = pi*r*r
+    return $Iron {
+      face: sweep * skin * iron,
+      core: (sweep * (0.0075-skin) + bell * 0.0065) * iron,
+      conduct: 45.0 * sweep / 0.0045,
+      open: 0.0, vent: sweep + 0.77*bell, drum: true,
+    }
+  let inside = wheels.inner r front
+  let lip = r - wheels.ridge
+  let sweep = 2.0 * pi * (lip*lip-inside*inside)
+  let vented = b.thick > 0.017
+  let depth = b.thick * (if vented then 0.70 else 1.0)
+  return $Iron {
+    face: sweep * skin * iron,
+    core: (0.5 * depth - skin) * sweep * iron + 485.0 * 1.12,
+    conduct: 45.0 * sweep / (0.002 + 0.25*b.thick),
+    open: sweep, vent: sweep * (if vented then 1.24 else 0.42), drum: false,
+  }
+
+// Thermal radiation, linearised at the current absolute temperature.
+func radiating (temperature: F32): F32 =>
+  let t = temperature + 273.15
+  let a = thermal.air + 273.15
+  return 0.70 * 0.000000056704 * (t+a) * (t*t+a*a)
+
+pub func advance (heat: State) -> (iron: Iron) -> (work: F32) -> (speed: F32) -> (water: F32) -> (dt: F32): State =>
+  if dt <= 0.0:
+    return heat
+  if work <= 0.0 and heat.face == thermal.air and heat.core == thermal.air and heat.mist == 0.0:
+    return cold
+  let air = thermal.air
+  let wind = 13.0 + 3.2 * speed
+  // Pads take the remaining tenth. Convective and radiative losses
+  // scale with the exposed area, plus conduction out through the hub.
+  let surface = iron.open * (wind + radiating heat.face)
+  let hub = 1.9 + iron.vent * (wind + radiating heat.core)
+  let face = air + ((heat.face-air)*iron.face + 0.90*work)/(iron.face + dt*surface)
+  let core = air + (heat.core-air)*iron.core/(iron.core + dt*hub)
+  // Heat the intercepted spray to boiling before spending energy on
+  // vaporisation. The water supply and available heat both limit it.
+  let cloud = 0.0
+  if water > 0.0 and speed > 0.0:
+    let exposed = if iron.drum then core else face
+    let capacity = if iron.drum then iron.core else iron.face
+    let kg = dt * water * min speed 48.0 * (if iron.drum then 0.00021 else 0.00065)
+    let wet = kg * 4180.0
+    let sensible = wet * min (100.0-air) ((exposed-air)*capacity/(capacity+wet))
+    let boiling = clamp 0.0 (kg*2256000.0) ((exposed-100.0)*capacity-sensible)
+    let loss = (sensible+boiling) / capacity
+    if iron.drum:
+      core := self - loss
+    else:
+      face := self - loss
+    cloud := boiling / (2256.0 * dt)
+  // Implicit two-body exchange, equal and opposite even on a long step.
+  let contact = dt * iron.conduct
+  let flux = contact * (face-core) / (1.0 + contact * (1.0/iron.face + 1.0/iron.core))
+  let mist = (0.082 * heat.mist + dt * cloud) / (0.082 + dt)
+  return $State {
+    face: face - flux / iron.face, core: core + flux / iron.core,
+    mist: if mist < 0.0001 then 0.0 else mist,
+  }

@@ -737,7 +737,8 @@ func first_square (limit: U32): U32 =>
 **Cause:** A call that can perform effects stands without `use`. This also covers a call of an untyped callback or a consumer of an untyped stream, because the caller may pass one with effects.
 
 - Return the result with `return use call`, discard it with `use call`, or bind it with `use value <- call`.
-- In a condition, case subject or range bound, bind the value first.
+- Mark a condition or case subject as a whole: `if use call:`, `while use call:`, `if let $Just x = use call:`, `case use call of`.
+- In a range bound or loop source, bind the value first.
 - In a one-line `case` arm, put `use call` on its own line below the arrow, or mark the whole `case`.
 
 ```squid
@@ -746,6 +747,27 @@ func apply f -> x => f x
 
 // After
 func apply f -> x => return use f x
+```
+
+---
+
+## ADAPTED_CONDITION
+
+**Cause:** A condition or case subject has `use` inside a block with an adapter, such as `do try:`. The adapter can leave the block, which a condition cannot do.
+
+- Bind the value with `use name <- call`, then test the name.
+
+```squid
+// Before
+func bad (n: U32): Maybe U32 => do try:
+  if use half n == 1: return $Just 2
+  return $Just 3
+
+// After
+func ok (n: U32): Maybe U32 => do try:
+  use value <- half n
+  if value == 1: return $Just 2
+  return $Just 3
 ```
 
 ---

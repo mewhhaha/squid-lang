@@ -197,8 +197,10 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
         if !trackPattern(self_, inputs, decl.pattern, depth + 1, (flow.live & ~inputs.owner) != 0) { return unknownStores(); }
         // Reading a field into a temporary is not itself a store. With
         // one binding we can attribute its later stores to the source.
-        if inputs.count == local + 1 && self_.tree.node(decl.value).tag == ast::tag_name &&
-            self_.access_paths[decl.value].len == 0 && (flow.live & inputs.owner) == 0 {
+        var alias_rhs = decl.value;
+        while self_.tree.node(alias_rhs).tag == ast::tag_group { alias_rhs = self_.tree.node(alias_rhs).a; }
+        if inputs.count == local + 1 && self_.tree.node(alias_rhs).tag == ast::tag_name &&
+            self_.access_paths[alias_rhs].len == 0 && (flow.live & inputs.owner) == 0 {
             inputs.sources[local] = flow.live;
             flow.live = 0;
         }
@@ -447,8 +449,19 @@ recursive fn inputStores(self_: const Engine&, inputs: StoreInputs&, id: u32, us
         }
         if fields.direct_op == flow::direct_copy { read |= 1; }
     }
-    let head_site = if inputs.non_escaping && (site == UseSite.read || (has_recv && (read & 1) != 0)) { UseSite.read } else { UseSite.unknown };
-    var flow = visit(head, head_site);
+    // A verified method reads its receiver just like argument zero of
+    // a qualified call. For (p.items).method, visit the physical path
+    // p.items, not the method selector as if it were another field.
+    var receiver = head;
+    var head_site = UseSite.unknown;
+    if inputs.non_escaping {
+        if site == UseSite.read { head_site = UseSite.read; }
+        if has_recv && binding != 0 && (read & 1) != 0 {
+            head_site = UseSite.read;
+            if op.tag == ast::tag_field_access { receiver = op.a; }
+        }
+    }
+    var flow = visit(receiver, head_site);
     if op.tag != ast::tag_intrinsic && binding != 0 && has_recv { one >>= 1; read >>= 1; }
     for i in 0..arity {
         let bit = (1 as u32) << (i as! u32);

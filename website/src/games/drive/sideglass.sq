@@ -21,12 +21,12 @@ pub type Cut is data = $Cut {
 }
 
 pub func cut (id: U32): Cut => case id of
-  1 => $Cut { foot: -0.544, head: -0.428, wide: 0.195, thin: 0.155, door: 0.060, quarter: 0.087 }
-  2 => $Cut { foot: -0.490, head: -0.398, wide: 0.322, thin: 0.180, door: 0.046, quarter: 0.114 }
-  3 => $Cut { foot: -0.506, head: -0.411, wide: 0.263, thin: 0.175, door: 0.104, quarter: 0.143 }
-  4 => $Cut { foot: -0.485, head: -0.442, wide: 0.531, thin: 0.084, door: 0.079, quarter: 0.161 }
-  5 => $Cut { foot: -0.392, head: -0.336, wide: 0.151, thin: 0.116, door: 0.079, quarter: 0.085 }
-  _ => $Cut { foot: -0.595, head: -0.476, wide: 0.309, thin: 0.123, door: 0.054, quarter: 0.081 }
+  1 => $Cut { foot: -0.347, head: -0.279, wide: 0.162, thin: 0.072, door: 0.066, quarter: 0.073 }
+  2 => $Cut { foot: -0.456, head: -0.416, wide: 0.290, thin: 0.153, door: 0.043, quarter: 0.075 }
+  3 => $Cut { foot: -0.251, head: -0.242, wide: 0.238, thin: 0.215, door: 0.040, quarter: 0.094 }
+  4 => $Cut { foot: -0.508, head: -0.505, wide: 0.513, thin: 0.076, door: 0.063, quarter: 0.109 }
+  5 => $Cut { foot: -0.193, head: -0.183, wide: 0.222, thin: 0.122, door: 0.091, quarter: 0.096 }
+  _ => $Cut { foot: -0.548, head: -0.416, wide: 0.124, thin: 0.083, door: 0.037, quarter: 0.046 }
 
 // Two of the subdivisions are the Golf vent and the BMW kick-up.
 // Use the exact same positions on the turned metal and the frame.
@@ -49,7 +49,7 @@ func knot (path: #[Vec3]) -> (p: Vec3): U32 =>
 // The outer edges meet the pillars. The clear opening is a smaller
 // polygon, with a quadratic bend cut into each corner. Walk it once
 // for the frame and again for the glass so both use the same vertices.
-func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Vec3]) -> (rounding: F32) -> (way: F32) -> (metal: Stuff) -> (bright: Bool) -> (pane: Bool): Shape =>
+func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Vec3]) -> (rounding: F32) -> (way: F32) -> (metal: Stuff) -> (bright: Bool) -> (pane: Bool) -> (simple: Bool): Shape =>
   let x = vec way 0.0 0.0
   let far = clear.length
   if far < 3 or rim.length < far: return out
@@ -88,22 +88,40 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
         let k = first + row
         out := if way > 0.0 then triangle self first k (k+1) else triangle self first (k+1) k
     else:
-      let border = edge + outside * 0.018 + x * 0.009
-      let strip = edge + outside * 0.012 + x * 0.013
-      let inset = edge + outside * 0.006 + x * 0.011
+      // A low sill and a slim vent post can leave less than 18 mm
+      // between the glass and the metal. Limit the seal against the
+      // adjacent edges in the plane of the pane. This keeps the
+      // aperture fixed and the metal from folding through the seal.
+      let reach = 0.018
+      for j in 0u32..2u32:
+        let k = (i + far - 1 + j) % far
+        let outer = (rim[(k+1)%far] - rim[k]).cross normal
+        let across = outer.normalized * way
+        if across.dot outside > 0.0:
+          let room = (rim[k] - edge).dot across
+          reach := min self (max 0.003 (room*0.49))
+      let band = outside * reach
+      let border = edge + band + x * 0.009
+      let strip = edge + band * 0.667 + x * 0.013
+      let inset = edge + band * 0.333 + x * 0.011
       let k = out.count
       out := corner self rim[i] normal 0.0 0.0 metal
       out := corner self border (normal - outside * 0.21) 0.0 0.0 metal
-      out := corner self border (normal + outside * 0.91) 0.0 0.0 seal
-      out := corner self strip (normal + outside * 0.16) 0.0 0.0 seal
-      out := corner self strip (normal + outside * 0.43) 0.0 0.0 insert
-      out := corner self inset (normal - outside * 0.59) 0.0 0.0 insert
-      out := corner self inset (normal - outside * 0.36) 0.0 0.0 seal
-      out := corner self lip (normal * 0.13 - outside) 0.0 0.0 seal
+      if simple:
+        out := corner self border normal 0.0 0.0 seal
+        out := corner self lip normal 0.0 0.0 seal
+      else:
+        out := corner self border (normal + outside * 0.91) 0.0 0.0 seal
+        out := corner self strip (normal + outside * 0.16) 0.0 0.0 seal
+        out := corner self strip (normal + outside * 0.43) 0.0 0.0 insert
+        out := corner self inset (normal - outside * 0.59) 0.0 0.0 insert
+        out := corner self inset (normal - outside * 0.36) 0.0 0.0 seal
+        out := corner self lip (normal * 0.13 - outside) 0.0 0.0 seal
       if row > 0:
-        for j in 0u32..4u32:
+        let groups = if simple then 2u32 else 4u32
+        for j in 0u32..groups:
           let c = k + j * 2
-          let d = c - 8
+          let d = c - groups*2
           // At a bend the metal turns about one fixed outer corner.
           if j > 0 or row % 5 == 0:
             let at = d
@@ -131,11 +149,11 @@ pub func jamb (low: Vec3) -> (high: Vec3) -> (c: Cut) -> (way: F32) -> (front: B
   let b = if front then -0.031 else c.thin - 0.027
   return (low + offset + z * a, high + offset + z * b)
 
-pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (front: Vec3) -> (end: Vec3) -> (back: Vec3) -> (pane: Bool): Shape =>
+pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (front: Vec3) -> (end: Vec3) -> (back: Vec3) -> (pane: Bool) -> (simple: Bool): Shape =>
   let c = cut id
   let x = vec way 0.0 0.0
-  let bright = id == fleet.escort or id == fleet.trabant or id == fleet.bmw
-  let metal = if bright or id == fleet.trueno then paint else black
+  let bright = id == fleet.escort or id == fleet.bmw
+  let metal = if bright or id == fleet.trueno or id == fleet.trabant then paint else black
   let lo = between base back ((base.z - c.foot) / (base.z - back.z))
   let hi = between front end ((front.z - c.head) / (front.z - end.z))
   let foot = lo + x * 0.019
@@ -145,16 +163,33 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let lead = rail a b
   let trail = rail d e
   if lead.length < 9 or trail.length < 9: return out
-  let bottom = 0.031 / (hi.y - lo.y)
-  let top = 1.0 - 0.051 / (hi.y - lo.y)
-  let post = if id == fleet.escort then 0.071 else if id == fleet.trabant then 0.063 else 0.055
+  let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.013 else 0.031) / (hi.y - lo.y)
+  let top = 1.0 - (if id == fleet.trabant then 0.037 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.031 else if id == fleet.trueno then 0.043 else if id == fleet.escort then 0.044 else 0.051) / (hi.y - lo.y)
+  let post = if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.043 else if id == fleet.trabant then 0.042 else if id == fleet.bmw then 0.062 else 0.055
   let low = between lo hi bottom
   let high = between lo hi top
-  let q = between base front bottom - z * 0.114
+  let q = between base front bottom - z * (if id == fleet.trabant then 0.084 else if id == fleet.escort then 0.106 else 0.114)
   let r = between base front top - z * 0.088
   let fore = low + z * post
   let upper = high + z * post
-  if id == fleet.golf:
+  if id == fleet.escort:
+    // The Mk I vent pivots ahead of a vertical division bar. The
+    // fixed edge ends just below the rolled top corner of the door.
+    let pin = between a foot ((a.z-0.280)/(a.z-foot.z))
+    let w = between q fore ((q.z-0.280)/(q.z-fore.z))
+    let peak = lead[7]
+    let tip = between q r 0.818
+    let nose = tip + z*(0.296-tip.z)
+    let upper_edge = between high r ((0.258-high.z)/(r.z-high.z))
+    let head_edge = between w upper_edge 0.845 - z*0.002
+    if not pane:
+      let bar = w + x*0.012 - vec 0.0 0.011 0.0
+      let cap = nose - z*0.016 + x*0.015 + vec 0.0 0.034 0.0
+      out := shape.beading self bar cap 0.013 0.013 8 black
+      out := shape.beading self (bar+x*0.011) (cap+x*0.011) 0.0040 0.0040 8 chrome
+    out := light self lead #[a,pin,peak] #[q,w+z*0.016,nose] 0.034 way metal true pane simple
+    out := light self lead #[pin,foot,head,b,peak] #[w-z*0.016,fore,upper,upper_edge-z*0.041,head_edge] c.door way metal true pane simple
+  else if id == fleet.golf:
     // The front quarter light terminates against the sloping A post.
     let pin = between a foot 0.338
     let peak = lead[6]
@@ -162,18 +197,18 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     let tip = between q r 0.69
     let t = tip + (q - r).normalized * 0.064
     let f = w + z * 0.023
-    out := light self lead #[a, pin, peak] #[q, f, t] 0.037 way black false pane
-    out := light self lead #[pin, foot, head, b, peak] #[w - z * 0.023, fore, upper, r, tip - z * 0.032] c.door way black false pane
+    out := light self lead #[a, pin, peak] #[q, f, t] 0.037 way black false pane simple
+    out := light self lead #[pin, foot, head, b, peak] #[w - z * 0.023, fore, upper, r, tip - z * 0.032] c.door way black false pane simple
   else:
-    out := light self lead #[a, foot, head, b] #[q, fore, upper, r] c.door way metal bright pane
+    out := light self lead #[a, foot, head, b] #[q, fore, upper, r] c.door way metal bright pane simple
   let rear = low - z * post
   let crown = high - z * post
   let last = between d e bottom + z * 0.072 - x * 0.012
   let high_back = between d e top + z * 0.068 - x * 0.012
   if id == fleet.bmw:
     // Reverse the rake at the foot of the E30 quarter window.
-    let hook = between last high_back 0.155 - z * 0.024
-    out := light self trail #[foot, d, trail[2], e, head] #[rear, last + z * 0.117, hook, high_back, crown] c.quarter way paint true pane
+    let hook = between last high_back 0.154 - z * 0.028
+    out := light self trail #[foot, d, trail[1], e, head] #[rear, last + z * 0.104, hook, high_back, crown] c.quarter way paint true pane simple
   else:
-    out := light self trail #[foot, d, e, head] #[rear, last, high_back, crown] c.quarter way (if id == fleet.peugeot then paint else metal) bright pane
+    out := light self trail #[foot, d, e, head] #[rear, last, high_back, crown] c.quarter way (if id == fleet.peugeot then paint else metal) bright pane simple
   return out

@@ -1,0 +1,116 @@
+import * as iter from "std/iter"
+
+io plain (n: U32): U32 =>
+  let total = 0u32
+  for i in 0..n:
+    total := self + i
+  return total
+
+io bound (n: U32): U32 =>
+  let xs = (0..n)
+  let total = 0u32
+  for x in xs:
+    total := self + x
+  return total
+
+io bound_affine (n: U32): U32 =>
+  let xs = (17..n)
+  let total = 0xf0000000u32
+  for x in xs:
+    total := self + x * 3
+  return total
+
+io cursor_final (n: U32): U32 =>
+  let cursor = (5..n).iter
+  let total = 31u32
+  for ever:
+    let next = cursor.next
+    let $Just (item, rest) = next else: break
+    cursor := rest
+    let x = item
+    total := self + x
+  return total + cursor.start + cursor.end
+
+io stepped (n: U32): U32 =>
+  let xs = (1..n).step 3
+  let total = 17u32
+  for x in xs:
+    total := self + x
+  return total
+
+io shifted (n: U32): U32 =>
+  let total = 17u32
+  for i in 11..n:
+    total := i + total
+  return total
+
+io counted (n: U32): U32 =>
+  let total = n
+  for i in 12 / n..n:
+    total := self + (i << 2)
+  return total
+
+io wrapped (n: U32): U32 =>
+  let total = 0xfffffffdu32
+  for i in 0xffffffc0..n:
+    total := self + (7 - i * 5)
+  return total
+
+func shift (xs: [U32]): [U32] => [x * 3 + 1 | x <- xs]
+
+io mapped (n: U32): U32 => shift (0..n) |> iter.sum
+
+io pipeline (n: U32): U32 =>
+  return iter.range 5 n
+    |> iter.map (func x => 2 * x + 1)
+    |> iter.map (func x => x * 7 - 3)
+    |> iter.sum
+
+io stop_now (n: U32): U32 =>
+  let next = iter.range 5 n (func (acc: own U32) -> x =>
+    return $Step { more: false, value: acc + x }) 31
+  return next.value
+
+io squares (n: U32): U32 =>
+  let total = 11u32
+  for i in 1..n:
+    total := self + i * i
+  return total
+
+io stopped (n: U32): U32 => shift (0..n)
+  |> iter.take 3
+  |> iter.sum
+
+io filtered (n: U32): U32 =>
+  return iter.range 0 n
+    |> iter.filter (func i => i % 7 == 0)
+    |> iter.sum
+
+io division (n: U32): U32 =>
+  let total = 9u32
+  for i in 0..n:
+    total := self + (12 / (3 - i))
+  return total
+
+io two_carries (n: U32): U32 =>
+  let total = 7u32
+  let value = 5u32
+  for i in 0..n:
+    total := self + i
+    value := self * 3 + total
+  return value
+
+type Visits is effect = { get: Unit -> U32, set: U32 -> Unit }
+const visits = @effect.state Visits.get Visits.set 0u32
+
+func record (x: U32): U32 ! { Visits.get, Visits.set } =>
+  use count <- Visits.get ()
+  use Visits.set (count + 1)
+  return x + count
+
+io logged (n: U32): U32 =>
+  let (count, value) = do visits:
+    return use iter.range 0 n
+      |> iter.map record
+      |> iter.sum
+  return count * 31 + value

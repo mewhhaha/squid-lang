@@ -38,6 +38,9 @@ fn reference(r: Cursor&, fixes: Fix[>..]&, kind: RefKind) {
 // Resolve compiler-specific names and costs only in the performance linter.
 struct CallSite { index: i64, in_loop: bool }
 struct BodyCost {
+    signature: Text = "", index: i64 = -1, array_sites: i64 = 0,
+    worker: bool = false,
+    open_array: i64 = -1, release: i64 = -1, rewind: i64 = -1,
     allocations: i64 = 0, copies: i64 = 0, fills: i64 = 0,
     loop_allocations: i64 = 0, loop_copies: i64 = 0, loop_fills: i64 = 0,
     loops: i64 = 0, nested_loops: i64 = 0, loads: i64 = 0, nested_loads: i64 = 0,

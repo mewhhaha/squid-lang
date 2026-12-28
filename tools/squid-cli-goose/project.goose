@@ -73,10 +73,10 @@ fn parent(path: Text) -> Text {
     return path[..slash];
 }
 
-fn find_manifest(entry: Text, manifest: u8[>..]&) -> u8[>..] {
+fn find_manifest(entry: Text, manifest: u8[>..]&, filename: Text = "squid.json") -> u8[>..] {
     var root = absolute(parent(entry));
     for i in 64 {
-        if read_file(str(root,"/squid.json"),manifest) { break; }
+        if read_file(str(root,"/",filename),manifest) { break; }
         let dir = parent(root);
         if dir == root[..] { break; }
         root.resize(dir.len);
@@ -192,6 +192,15 @@ fn shipped_library(entry: Text, w: const Word[:], roots: LibraryRoots? = null) -
     return roots.standard;
 }
 
+// Accept another spelling of the same SDK when checking performance.
+extern fn same_location(a: Text, b: Text) -> bool = "squid_same_location";
+
+fn matching_paths(actual: Text, expected: Text) -> bool {
+    if actual == expected { return true; }
+    return find(actual,"\0") < 0 && find(expected,"\0") < 0 &&
+           same_location(str(actual,"\0"),str(expected,"\0"));
+}
+
 fn default_library(entry: Text) -> bool {
     var args: u8[:][>..] = [];
     // A project may replace the prelude or the entire standard library.
@@ -202,8 +211,8 @@ fn default_library(entry: Text) -> bool {
     let root = str(home(),"/std");
     for flag,i in flags {
         if i+1 == flags.len { break; }
-        if flag == "--std-root" && flags[i+1] != root[..] { return false; }
-        if flag == "--prelude" && flags[i+1] != str(root,"/prelude.sq")[..] { return false; }
+        if flag == "--std-root" && !matching_paths(flags[i+1],root) { return false; }
+        if flag == "--prelude" && !matching_paths(flags[i+1],str(root,"/prelude.sq")) { return false; }
     }
     return true;
 }
@@ -230,13 +239,19 @@ fn absolute(path: Text) -> u8[>..] {
     return str(buf[..len],"/",path);
 }
 
-fn command(cmd: Text, result: u8[>..]&, optional: bool = false) -> i32 {
-    let child = spawn_process(cmd,"",optional as i64);
+// A quiet command shows its error output only when it fails.
+fn command(cmd: Text, result: u8[>..]&, optional: bool = false, quiet: bool = false) -> i32 {
+    let child = spawn_process(cmd,"",(optional || quiet) as i64);
     if child == 0 {
         if optional { return 1; }
         return fail("Could not start external command");
     }
     let status = wait_process(child,1);
+    if quiet && !optional && status != 0 {
+        var errors: u8[>..] = [];
+        drain(child,errors,1);
+        write_stderr(errors);
+    }
     collect(child,result);
     return status as i32;
 }

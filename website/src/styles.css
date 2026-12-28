@@ -968,6 +968,264 @@
     opacity: 1;
   }
 
+  /* The controls live over the live canvas and stay out of exported stills. */
+  .game:has(.photo-controls) canvas {
+    cursor: grab;
+  }
+
+  .game:has(.photo-controls) canvas:active {
+    cursor: grabbing;
+  }
+
+  .photo-controls {
+    position: absolute;
+    inset: 0;
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    color: #fff;
+    pointer-events: none;
+    user-select: none;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    --casl: 0;
+    --slnt: 0;
+  }
+
+  .photo-line,
+  .photo-strip,
+  .photo-meter,
+  .photo-tips {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .photo-line {
+    align-self: stretch;
+    margin: clamp(0.55rem, 2cqw, 1.35rem);
+  }
+
+  .photo-meter {
+    margin-right: auto;
+    font-weight: 850;
+    font-size: 0.79rem;
+    text-shadow: 0 1px 5px #000;
+  }
+
+  .photo-meter svg {
+    color: #ff6a2a;
+    filter: drop-shadow(0 1px 3px #0008);
+  }
+
+  .photo-controls button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.38rem;
+    min-width: 2.45rem;
+    min-height: 2.45rem;
+    padding: 0 0.9rem;
+    background: rgb(9 17 20 / 87%);
+    border: 0;
+    border-radius: 0.34rem;
+    color: inherit;
+    font: inherit;
+    font-weight: 780;
+    font-size: 0.8rem;
+    letter-spacing: -0.02em;
+    cursor: pointer;
+    pointer-events: auto;
+    touch-action: manipulation;
+  }
+
+  .photo-controls button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -2px;
+  }
+
+  .photo-controls .photo-hide {
+    padding: 0;
+  }
+
+  .photo-controls .photo-save {
+    background: var(--paper);
+    color: #141c1b;
+  }
+
+  .photo-controls .photo-save:disabled {
+    color: #696d6c;
+    background: #e6e5e2c9;
+    cursor: wait;
+  }
+
+  .photo-controls .photo-return {
+    background: #fa6125;
+    color: #1d0c03;
+  }
+
+  .photo-bottom {
+    margin-bottom: clamp(0.55rem, 2cqw, 1.35rem);
+    width: 100%;
+  }
+
+  .photo-tips {
+    color: #f0f3f2;
+    justify-content: center;
+    gap: 0;
+    font-weight: 660;
+    font-size: 0.73rem;
+    margin-bottom: 0.8rem;
+    text-shadow:
+      0 1px 6px #000,
+      0 1px 3px #000;
+  }
+
+  .photo-tips span + span::before {
+    content: "·";
+    margin-inline: 0.65rem;
+    color: #ff8c56;
+  }
+
+  .photo-strip {
+    width: fit-content;
+    margin-inline: auto;
+    background: rgb(7 15 18 / 93%);
+    border-radius: 0.5rem;
+    padding: 0.3rem;
+    gap: 0.15rem;
+    box-shadow: 0 3px 20px #0003;
+    pointer-events: auto;
+  }
+
+  .photo-strip button {
+    padding: 0;
+    font-size: 1.3rem;
+    font-weight: 650;
+    background: #ffffff12;
+  }
+
+  .photo-strip button:has(small) {
+    display: block;
+    padding-inline: 0.4rem;
+    min-height: 3rem;
+    width: 5.5rem;
+    font-size: 0.86rem;
+    background: transparent;
+    font-weight: 800;
+    text-align: center;
+  }
+
+  .photo-strip button:first-child {
+    width: 6.4rem;
+  }
+
+  .photo-controls small {
+    display: block;
+    font-size: 0.57rem;
+    font-weight: 800;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    margin-bottom: 0.28rem;
+    color: #b3c5c6;
+  }
+
+  .photo-strip [aria-pressed="true"] {
+    box-shadow: inset 0 -2px #ff712e;
+    color: #ff925d;
+  }
+
+  .photo-strip [aria-pressed="true"] small {
+    color: inherit;
+  }
+
+  .photo-controls button:hover:enabled {
+    filter: brightness(1.13);
+  }
+
+  .photo-strip button:hover {
+    background: #ffffff1a;
+  }
+
+  @media (pointer: coarse) {
+    .photo-tips {
+      display: none;
+    }
+    .game[data-road]:fullscreen .game-bar:has(.photo-launch) {
+      display: block;
+      position: absolute;
+      top: max(0.2rem, env(safe-area-inset-top));
+      right: 22%;
+      margin: 0;
+    }
+    .game[data-road]:fullscreen .game-bar :not(.photo-launch) {
+      display: none;
+    }
+    .game[data-road]:fullscreen .photo-launch {
+      min-height: 2.35rem;
+      padding-inline: 0.6rem;
+      border: 0;
+      border-radius: 0.25rem;
+      background: rgb(9 17 20 / 78%);
+      font-size: 0.76rem;
+    }
+  }
+
+  @container (max-width: 42rem) {
+    .photo-tips {
+      display: none;
+    }
+    .photo-strip {
+      padding: 0.15rem;
+      gap: 0.1rem;
+    }
+    .photo-strip button:has(small) {
+      width: 12.4cqw;
+      padding: 0;
+      font-size: clamp(0.59rem, 2.4cqw, 0.78rem);
+      min-height: 2.55rem;
+    }
+    .photo-strip button:first-child {
+      width: 17cqw;
+    }
+    .photo-controls small {
+      font-size: clamp(0.46rem, 1.7cqw, 0.55rem);
+      letter-spacing: 0.05em;
+    }
+    .photo-controls button {
+      padding: 0 clamp(0.34rem, 1.65cqw, 0.72rem);
+      min-width: min(2.4rem, 10cqw);
+      min-height: 2.35rem;
+    }
+  }
+
+  @container (max-width: 32rem) {
+    .photo-controls .photo-reset {
+      display: none;
+    }
+    .photo-line {
+      gap: 0.2rem;
+    }
+    .photo-line button,
+    .photo-meter {
+      font-size: clamp(0.61rem, 2.8cqw, 0.77rem);
+    }
+    .photo-controls .photo-hide {
+      padding: 0;
+    }
+    .photo-controls .photo-save svg {
+      display: none;
+    }
+    .photo-strip button:has(small) {
+      width: 13.6cqw;
+    }
+    .photo-strip button:first-child {
+      width: 18cqw;
+    }
+  }
+
   .game-stage:has(canvas:focus-visible) {
     outline: 3px solid var(--sea);
     outline-offset: 4px;
@@ -1186,17 +1444,20 @@
   @media (pointer: coarse) {
     .game[data-road] .pad {
       display: grid;
+      align-items: stretch;
       grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: 0.36rem;
       width: min(100%, 54rem);
       margin-inline: auto;
     }
 
-    .game[data-road="replay"] .pad {
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+    .game[data-road^="replay"] .pad {
+      grid-template-columns: 0.8fr 0.8fr 1fr 1fr 0.92fr 0.84fr 1.32fr 1.32fr;
     }
 
-    .game[data-road="replay"] .pad button:not([data-button="1"], [data-button="2"]) {
+    .game:is([data-road^="replay"], [data-road="example"], [data-road="slow"])
+      .pad
+      button:not([data-button="1"], [data-button="2"]) {
       font-size: clamp(0.65rem, 3vw, 1rem);
     }
 
@@ -1210,7 +1471,7 @@
       min-width: 0;
       padding-inline: 0.05rem;
       border-radius: 0.6rem;
-      font-size: clamp(0.74rem, 3.2vw, 1rem);
+      font-size: var(--pad-label, clamp(0.74rem, 3.2vw, 1rem));
       background: #13171d;
       border: 1px solid #52565a;
     }
@@ -1220,6 +1481,26 @@
     }
 
     .game[data-road] .pad [data-button="64"] {
+      grid-column: span 2;
+    }
+
+    .game:is([data-road="school"], [data-road="review"], [data-road="summary"]) .pad {
+      grid-template-columns: repeat(2, 0.85fr) repeat(4, 1.1fr);
+    }
+
+    .game:is(
+        [data-road="garage"],
+        [data-road="results"],
+        [data-road="school"],
+        [data-road="review"],
+        [data-road="summary"]
+      )
+      .pad
+      [data-button="64"] {
+      grid-column: auto;
+    }
+
+    .game[data-road="summary"] .pad [data-button="1024"] {
       grid-column: span 2;
     }
 
@@ -1234,6 +1515,7 @@
     }
 
     .game[data-road="race"] .pad[data-shift="manual"] {
+      --pad-label: min(2.85vw, 1rem);
       grid-template-columns: repeat(16, minmax(0, 1fr));
     }
 
@@ -1241,9 +1523,12 @@
       grid-column: span 2;
     }
 
-    .game[data-road="race"] .pad [data-button="16"] {
-      grid-column: span 4;
+    .game[data-road="race"] .pad :is([data-button="16"], [data-button="33554432"]) {
       order: 1;
+    }
+
+    .game[data-road="race"] .pad [data-button="33554432"] {
+      color: #57deef;
     }
 
     .game[data-road="race"]
@@ -1275,6 +1560,23 @@
       color: #040304;
     }
 
+    .game[data-road="race"] .pad button[data-thumb] {
+      --flow: to right;
+      color: #fff;
+      background: linear-gradient(var(--flow), #765114 var(--travel), #13171d 0);
+      border-color: #ffbc26;
+    }
+
+    .game[data-road="race"] .pad button[data-thumb="left"] {
+      --flow: to left;
+    }
+
+    .game[data-road="race"] .pad button[data-held] {
+      background: #ffbc26;
+      color: #14110b;
+      border-color: #ffda7c;
+    }
+
     .game[data-road]:fullscreen .pad {
       position: static;
       flex-shrink: 0;
@@ -1286,6 +1588,27 @@
       flex-shrink: 1;
       min-height: 0;
       width: min(100%, calc((100svh - 3.55rem) * 2.35));
+    }
+  }
+
+  @media (pointer: coarse) and (max-width: 27rem) and (orientation: portrait) {
+    /* Keep the gear and clutch targets wide enough for a third finger. */
+    .game[data-road="race"] .pad[data-shift="manual"] {
+      --pad-label: 0.81rem;
+    }
+
+    .game[data-road="race"] .pad[data-shift="manual"] button {
+      grid-column: span 4;
+    }
+  }
+
+  @media (pointer: coarse) and (max-width: 32rem) {
+    .game[data-road^="replay"] .pad {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .game[data-road^="replay"] .pad button:not([data-button="1"], [data-button="2"]) {
+      font-size: clamp(0.8rem, 3.5vw, 1rem);
     }
   }
 
@@ -1303,11 +1626,13 @@
     }
 
     .game[data-road="race"] .pad {
-      grid-template-columns: 1.4fr 1.4fr repeat(4, 1fr) 1.1fr 1.4fr 1.4fr;
+      --pad-label: min(2.05vw, 1rem);
+      grid-template-columns: 1.4fr 1.4fr repeat(4, minmax(0, 1fr)) 1.12fr 1.1fr 1.4fr 1.4fr;
     }
 
     .game[data-road="race"] .pad[data-shift="manual"] {
-      grid-template-columns: 1.4fr 1.4fr repeat(6, minmax(0, 1fr)) 1.1fr 1.4fr 1.4fr;
+      --pad-label: min(1.77vw, 1rem);
+      grid-template-columns: 1.4fr 1.4fr repeat(6, minmax(0, 1fr)) 1.12fr 1.1fr 1.4fr 1.4fr;
     }
 
     .game[data-road="race"] .pad[data-shift="manual"] button[data-button],

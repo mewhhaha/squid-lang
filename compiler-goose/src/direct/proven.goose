@@ -24,13 +24,26 @@ fn beginUnit(unit: u32, node_count: u32) {
             unit_lengths[i] = 0;
         }
     }
-    let off = bits.len;
     let count = node_count as i64;
+    // A unit that begins again keeps its place.
+    if unit_offsets[idx] >= 0 && unit_lengths[idx] == node_count {
+        for i in unit_offsets[idx]..unit_offsets[idx] + count { bits[i] = 0; }
+        return;
+    }
+    let off = bits.len;
     bits.resize(off + count, 0);
     for i in off..off + count { bits[i] = 0; }
     unit_offsets[idx] = off;
     unit_lengths[idx] = node_count;
 }
+
+// A retained site keeps the bits of one node in one word.
+fn packSite(node: i64, value: u8) -> u32 {
+    assert(node < 0x40000000 && value < 4);
+    return (node as u32) << 2 | value;
+}
+
+fn unpackSite(site: u32) -> i64, u8 { return site >> 2, (site & 3) as u8; }
 
 fn markProven(unit: u32, node: u32) {
     if unit == 0 { return; }

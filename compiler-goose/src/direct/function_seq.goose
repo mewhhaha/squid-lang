@@ -430,6 +430,14 @@ fn emitSeqForkBump(g: Generator&) -> Error {
     return Error.none;
 }
 
+// A worker with memory of its own makes its nodes there, and not in the block that the program was filling.
+fn emitSeqStartEmpty(g: Generator&) {
+    for mark in [g.s.seq_slab_head, g.s.seq_bump_ptr, g.s.seq_bump_end] {
+        i32Const(g, 0);
+        gset(g, mark);
+    }
+}
+
 fn emitSeqReleaseCall(g: Generator&) {
     if !g.s.seq_rt_ready { return; }
     callf(g, g.s.seq_release_fn);
@@ -505,7 +513,7 @@ fn patchSeqReleaseEntries(g: Generator&, inits: const u32[:]) {
     let rt = g.runtime_();
     var pre: u8[>..<] = [];
     pre.push(wasm::OP_i32_const);
-    wasm::sleb(pre, 1);
+    wasm::sleb(pre, rt::first_slot as i64);
     pre.push(wasm::OP_call);
     wasm::uleb(pre, rt.release);
     var post: u8[>..<] = [];
@@ -4131,7 +4139,7 @@ fn emitSeqEmpty(g: Generator&, f: Fn&, ty: Ty, id: u32) -> Val, Error {
     callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4443,7 +4451,7 @@ fn emitSeqCopyVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32) -> Val
     callf(g, clone_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4458,7 +4466,7 @@ fn emitSeqReverseVal(g: Generator&, f: Fn&, container: Val, ty: Ty, id: u32) -> 
     callf(g, clone_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4477,7 +4485,6 @@ fn emitSeqSplitVal(g: Generator&, f: Fn&, container: Val, index: u32, ty: Ty, id
     let open_fn, oerr = ensureSeqHdrOpen(g);
     if oerr != Error.none { return neverVal(), oerr; }
     noteAllocation(f);
-    let rt = g.runtime_();
     let src_hdr = local32(g, f);
     let total = local32(g, f);
     let ep = local32(g, f);
@@ -4486,7 +4493,7 @@ fn emitSeqSplitVal(g: Generator&, f: Fn&, container: Val, index: u32, ty: Ty, id
     let r_edge = local32(g, f);
     let l_len = local32(g, f);
     let r_len = local32(g, f);
-    lget(g, w(g, container, 0)); lget(g, w(g, container, 1)); callf(g, rt.check);
+    lget(g, ensureCheckedGrow(g, f, container));
     loadI32(g, rt::entry_base); lset(g, src_hdr);
     lget(g, src_hdr); loadI32(g, SEQ_HDR_LEN); lset(g, total);
     lget(g, index); lget(g, total); op(g, OP_i32_gt_u); trap(g, f);
@@ -4507,6 +4514,8 @@ fn emitSeqSplitVal(g: Generator&, f: Fn&, container: Val, index: u32, ty: Ty, id
     lget(g, r_edge); lget(g, r_len); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let right_val, rv_err = pop(g, f, seq_ty, id);
     if rv_err != Error.none { return neverVal(), rv_err; }
+    recordAllocatedOwner(g, f, left_val);
+    recordAllocatedOwner(g, f, right_val);
     let s .= g.s;
     let start = s.words.len as u32;
     s.words.push(w(g, left_val, 0));
@@ -4531,16 +4540,15 @@ fn emitSeqConcatVal(g: Generator&, f: Fn&, left: Val, right: Val, ty: Ty, id: u3
     let open_fn, oerr = ensureSeqHdrOpen(g);
     if oerr != Error.none { return neverVal(), oerr; }
     noteAllocation(f);
-    let rt = g.runtime_();
     let ha = local32(g, f); let hb = local32(g, f);
     let la = local32(g, f); let lb = local32(g, f);
     let tot = local32(g, f);
     let ep = local32(g, f);
     let ra = local32(g, f); let rb = local32(g, f);
     let merged = local32(g, f);
-    lget(g, w(g, left, 0)); lget(g, w(g, left, 1)); callf(g, rt.check);
+    lget(g, ensureCheckedGrow(g, f, left));
     loadI32(g, rt::entry_base); lset(g, ha);
-    lget(g, w(g, right, 0)); lget(g, w(g, right, 1)); callf(g, rt.check);
+    lget(g, ensureCheckedGrow(g, f, right));
     loadI32(g, rt::entry_base); lset(g, hb);
     lget(g, ha); loadI32(g, SEQ_HDR_LEN); lset(g, la);
     lget(g, hb); loadI32(g, SEQ_HDR_LEN); lset(g, lb);
@@ -4559,7 +4567,7 @@ fn emitSeqConcatVal(g: Generator&, f: Fn&, left: Val, right: Val, ty: Ty, id: u3
     lget(g, merged); lget(g, tot); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4576,7 +4584,6 @@ fn emitSeqSliceRoot(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_i
     let split_fn, serr = ensureSeqTreeSplit(g, sp);
     if serr != Error.none { return 0, 0, serr; }
     noteAllocation(f);
-    let rt = g.runtime_();
     let src_hdr = local32(g, f);
     let total = local32(g, f);
     let ep = local32(g, f);
@@ -4584,7 +4591,7 @@ fn emitSeqSliceRoot(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_i
     let right = local32(g, f);
     let mid = local32(g, f);
     let slen = local32(g, f);
-    lget(g, w(g, container, 0)); lget(g, w(g, container, 1)); callf(g, rt.check);
+    lget(g, ensureCheckedGrow(g, f, container));
     loadI32(g, rt::entry_base); lset(g, src_hdr);
     lget(g, src_hdr); loadI32(g, SEQ_HDR_LEN); lset(g, total);
     lget(g, start_idx); lget(g, end_idx); op(g, OP_i32_gt_u);
@@ -4614,7 +4621,7 @@ fn emitSeqSliceVal(g: Generator&, f: Fn&, container: Val, start_idx: u32, end_id
     lget(g, mid); lget(g, slen); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4646,7 +4653,7 @@ fn emitSeqRepeatVal(g: Generator&, f: Fn&, count: u32, val: Val, ty: Ty, id: u32
     lget(g, leaf); lget(g, count); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     let noted = noteStoreToSlot(g, f, w(g, handle, 0), val);
     if noted != Error.none { return neverVal(), noted; }
     return handle, Error.none;
@@ -4680,7 +4687,7 @@ fn emitSeqRampVal(g: Generator&, f: Fn&, start_v: u32, step_v: u32, count: u32, 
     lget(g, leaf); lget(g, count); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     return handle, Error.none;
 }
 
@@ -4707,7 +4714,7 @@ fn emitSeqFromFrozenVal(g: Generator&, f: Fn&, arr: Val, ty: Ty, id: u32) -> Val
     lget(g, leaf); lget(g, len); i32Const(g, 0); callf(g, ep_fn); callf(g, open_fn);
     let handle, perr = pop(g, f, ty, id);
     if perr != Error.none { return handle, perr; }
-    recordMutable(g, f, handle);
+    recordAllocatedOwner(g, f, handle);
     let noted = noteStoreToSlot(g, f, w(g, handle, 0), arr);
     if noted != Error.none { return neverVal(), noted; }
     return handle, Error.none;
@@ -4731,7 +4738,6 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
         if nerr != Error.none { return neverVal(), nerr; }
         let concat_fn, cerr = ensureSeqTreeConcat(g, sp);
         if cerr != Error.none { return neverVal(), cerr; }
-        let rt = g.runtime_();
         let entry = local32(g, f);
         let dhdr = local32(g, f);
         let epoch = local32(g, f);
@@ -4743,7 +4749,8 @@ fn emitSeqExtend(g: Generator&, f: Fn&, dst: Val, src: Val, src_core_ty: TId, id
         let sroot = local32(g, f);
         lget(g, w(g, dst, 0)); lget(g, w(g, dst, 1)); callf(g, wr_fn);
         lset(g, epoch); lset(g, dhdr); lset(g, entry);
-        lget(g, w(g, src, 0)); lget(g, w(g, src, 1)); callf(g, rt.check);
+        recordCheckedGrow(f, w(g, dst, 0), w(g, dst, 1), entry);
+        lget(g, ensureCheckedGrow(g, f, src));
         loadI32(g, rt::entry_base); lset(g, shdr);
         lget(g, shdr); loadI32(g, SEQ_HDR_LEN); ltee(g, slen);
         let nz = open(g, f, OP_if_);
@@ -5056,12 +5063,9 @@ fn emitSeqWordLeaf(g: Generator&, f: Fn&, plan: const ForInRedPlan&, ptr: u32, k
         br(g, f, OP_br_if, loop_top);
         close(g, f);
     } else {
-        // Compute n*(n-1)/2 in 64 bits before narrowing, including n > 65536.
         lget(g, acc); lget(g, ptr); loadI32(g, SEQ_RAMP_START);
         lget(g, len); op(g, OP_i32_mul); op(g, OP_i32_add);
-        lget(g, len); op(g, OP_i64_extend_i32_u);
-        lget(g, len); i32Const(g, 1); op(g, OP_i32_sub); op(g, OP_i64_extend_i32_u);
-        op(g, OP_i64_mul); i64Const(g, 1); op(g, OP_i64_shr_u); op(g, OP_i32_wrap_i64);
+        emitTriangularSum(g, len);
         lget(g, ptr); loadI32(g, SEQ_RAMP_STEP);
         op(g, OP_i32_mul); op(g, OP_i32_add); lset(g, acc);
     }

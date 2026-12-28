@@ -556,10 +556,11 @@ structures and algorithms.
     payload stream. Sequences (`~[T]`) stream across leaves in place with
     epoch-based copy-on-write cloning only for dirtied leaves and shared
     ancestors, preserving any `.copy` snapshots and `fork` rollback.
-- `while cond:` evaluates the pure boolean condition `cond` before each
+- `while cond:` evaluates the boolean condition `cond` before each
   iteration and exits immediately when it is `false` (running zero iterations if
-  initially `false`). Semantically it is pure rebinding-carried iteration
-  equivalent to `for ever: if not cond: break; ...`. Both indented suites and
+  initially `false`). Semantically it is rebinding-carried iteration
+  equivalent to `for ever: if not cond: break; ...`. Write `while use cond:` when
+  `cond` performs effects. Both indented suites and
   single-line clauses (`while i < n: i := self + 1`) are supported.
 - `while let pat = expr:` evaluates `expr` before each iteration and matches it
   against `pat`, binding pattern variables inside the loop body and exiting when
@@ -3543,8 +3544,11 @@ they cannot be runtime-reachable or create authority.
 Every call that performs an effect needs `use`: `use value <- call`,
 `use call`, `return use call` or a deferred `use value <~ call`. One marker
 covers every call in its operand, but not a function written inside it.
-A condition, a case subject, a range bound and a plain result must be pure, so
-bind the value first. `UNMARKED_EFFECT` reports a call without its marker.
+A condition and a case subject take the marker too: `if use call:`,
+`else if use call:`, `while use call:`, `if let $Just x = use call:`,
+`let $Just x = use call else:` and `case use call of`. A range bound, a loop
+source and a plain result must be pure, so bind the value first.
+`UNMARKED_EFFECT` reports a call without its marker.
 
 ```squid
 import * as iter from "std/iter"
@@ -3561,7 +3565,18 @@ func apply_to n -> f => return use f n
 
 // So may a stream, with or without a written type.
 func count_all (source: [a]): U32 => return use iter.count source
+
+// Ask at most 100 times, stopping at the first zero.
+func answers (): U32 ! {Reader} =>
+  let n = 0u32
+  while use n < 100 and Reader.ask n > 0: n := self + 1
+  return n
 ```
+
+A marked condition runs when it is reached. That of an `else if` runs only when
+the tests before it fail, that of a loop runs on each round, and `and` and `or`
+still skip the operand that is not needed. In a block with an adapter, such as
+`do try:`, bind the value with `use` first (`ADAPTED_CONDITION`).
 
 A method without further arguments, such as `clock.peek`, is a call too. So is
 a comprehension that pulls from a source with effects. A call is pure when a
@@ -4302,6 +4317,8 @@ Squid provides composable, compiler-verified concurrency and deterministic memor
    non-frozen owned containers are rejected statically with `parallel_mutable_capture`).
    The native runner can dispatch chunks to threads. `SQUID_THREADS` controls
    its thread count. Reduction combines partials in fixed chunk order.
+   A body may create arrays of its own. If its results hold arrays, they are
+   copied out of the worker, so return what the program needs and no more.
    The host may execute sequentially. See `squid idioms parallel` for
    runnable map and reduction examples.
 3. **`region:`** — deterministic `O(1)` scratch arena scope. Any temporary

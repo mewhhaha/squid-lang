@@ -36,6 +36,14 @@ A build with one remaining module skips checker workers. Larger parallel
 builds share verified modules with the workers and prioritize ready
 imports by the longest chain they can unblock, using syntax node counts
 to estimate the work. Wasm emission selects its workers separately.
+A worker cannot add a name to the shared table: names the checker makes
+up belong in `prepareFixedNames`, or the whole check starts over in one
+process.
+
+With runtime index checks, large projects also prove their array bounds
+on workers, one module at a time. A proof can use what is already proven
+in the modules it calls, so a module waits for those. The result is the
+same for any number of workers.
 
 For unchanged projects, the [CLI build cache](../tools/squid-cli-goose/README.md#running-from-source)
 can skip the frontend entirely. Use `--no-cache` to [measure a fresh build](https://github.com/mewhhaha/squid-lang/blob/7bc7d3681637847fbfa5d72d5ebeb051ca3ef1e8/benchmarks/evidence/measurements/2026-12-20-fresh/README.md)

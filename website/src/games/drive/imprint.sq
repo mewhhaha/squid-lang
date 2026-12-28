@@ -1,0 +1,62 @@
+// A print carries the same local x and belt angle as the spinning
+// rubber. Positive world x is to the left of the car. A right wheel
+// reverses both axes when its mesh is mounted.
+import { Vec3 } from "std/vector"
+import * as motion from "./motion"
+import * as thermal from "./thermal"
+
+pub const capacity: U32 = 768
+pub type Print is data = $Print {
+  foot: Vec3, across: Vec3, side: F32, dark: F32, wet: F32, smear: F32,
+  turns: F32, phase: F32, previous: U32,
+}
+
+// A pneumatic contact area is approximately load divided by inflation
+// pressure. Slip over the time spent in the patch wipes out a block
+// roughly one pitch long. The remaining channels score the mud.
+pub func contact (w: motion.Wheel) -> (section: F32) -> (radius: F32) -> (speed: F32) -> (side: F32) -> (foot: Vec3) -> (left: Vec3) -> (previous: U32): Print =>
+  let area = w.load / (1000.0 * thermal.pressure w.rubber.heat)
+  let length = min 0.21 (area / (0.90 * section))
+  let wipe = w.slide * length / max 1.0 speed
+  let pitch = radius * (6.2831853/68.0)
+  let smear = smoothstep (pitch*0.04) pitch wipe
+  let wet = clamp 0.0 1.0 (w.water + 0.37*w.rubber.film)
+  let load = smoothstep 0.0 0.074 length
+  let scuff = smoothstep 0.33 1.34 w.slip
+  let ink = 0.091 + 0.058*w.rubber.clay + 0.104*wet + 0.55*scuff
+  let dark = load * ink * (1.0 - w.turf*0.85)
+  return $Print {
+    foot, across: left * (section * 0.64), side, dark, wet, smear,
+    turns: w.turns * side, phase: side * w.turn * (68.0/6.2831853), previous,
+  }
+
+// Work relative to the first contact's revolution. Keeping the
+// integer winding separate avoids losing the grooves late in a race.
+pub func end_phase (a: Print) -> (b: Print): F32 =>
+  return b.phase + (b.turns - a.turns)*68.0
+
+func corner (v: own #[U32]) -> (s: Print) -> (phase: F32) -> (way: F32): #[U32] =>
+  let edge = s.foot + s.across * way
+  v := self.push (F32.to_bits edge.x)
+  v := self.push (F32.to_bits edge.y)
+  v := self.push (F32.to_bits edge.z)
+  v := self.push (F32.to_bits s.dark)
+  v := self.push (F32.to_bits (1.28*s.side*way))
+  v := self.push (F32.to_bits phase)
+  v := self.push (F32.to_bits s.smear)
+  return v.push (F32.to_bits s.wet)
+
+pub func words (skids: #[Print]) -> (next: U32): #[U32] =>
+  let out: #[U32] = Array.with_capacity (skids.length * 48)
+  for q in skids:
+    let last = q.previous % capacity
+    if q.previous < next and next - q.previous <= capacity and last < skids.length:
+      let p = skids[last]
+      let end = end_phase p q
+      out := corner self p p.phase 1.0
+      out := corner self p p.phase (-1.0)
+      out := corner self q end 1.0
+      out := corner self q end 1.0
+      out := corner self p p.phase (-1.0)
+      out := corner self q end (-1.0)
+  return out

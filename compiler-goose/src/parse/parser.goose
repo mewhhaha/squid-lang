@@ -2397,6 +2397,16 @@ fn wrap_comprehension(p: Parser&,tokens: const Token[:],qualifiers: const Qualif
  }
  return body;
 }
+fn mentions_self(source: const u8[:],span: Span) -> bool {
+ let text=source[span.start..span.end]; let word="self";
+ var i=0 as i64;
+ while i+word.len<=text.len {
+  if text[i..i+word.len]==word && (i==0||!name_byte(text[i-1])) && (i+word.len==text.len||!name_byte(text[i+word.len])) { return true; }
+  i++;
+ }
+ return false;
+}
+fn name_byte(byte: u8) -> bool { return byte=='_'||(byte>='a'&&byte<='z')||(byte>='A'&&byte<='Z')||(byte>='0'&&byte<='9'); }
 recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:],result: Id,start: u32,collection_kind: u32=0) -> Id {
  var qualifiers=ScratchQualifierBuffer {};
  comprehension_qualifiers(p,source,tokens,qualifiers);
@@ -2404,10 +2414,18 @@ recursive fn comprehension(p: Parser&,source: const u8[:],tokens: const Token[:]
  let empty=collection_literal(p,tokens,[],start,collection_kind);
  let initial=collection_binding(p,tokens,accumulator,empty,start);
  let target=add(p,tokens,a_name,accumulator,0,0,start); let receiver=add(p,tokens,a_name,accumulator,0,0,start);
+ var element=result; var steps=ScratchIdBuffer {};
+ // In `xs := #[self.get i | i <- places]`, `self` is `xs`. The append below
+ // binds `self` to the accumulator, so such an element is computed before it.
+ if p.failure==Error.none && mentions_self(source,p.tree.span(result)) {
+  let name=collection_name(p,tokens,start);
+  steps.push(collection_binding(p,tokens,name,result,start));
+  element=add(p,tokens,a_name,name,0,0,start);
+ }
  // The accumulator is fresh and private, even when elements are borrowed.
- let appended=collection_intrinsic(p,tokens,"@storage.push",[receiver,result],start);
- let rebind=add(p,tokens,a_rebind_stmt,target,appended,0,start);
- let leaf=list_node(p,tokens,a_block,[rebind],start);
+ let appended=collection_intrinsic(p,tokens,"@storage.push",[receiver,element],start);
+ steps.push(add(p,tokens,a_rebind_stmt,target,appended,0,start));
+ let leaf=list_node(p,tokens,a_block,steps.items,start); steps.deinit();
  // An identity array comprehension over a push source can pass the
  // source to the ordinary builder. Its generic step keeps row loans.
  var collect: Symbol=0;
@@ -3090,19 +3108,23 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],pri
   if string_pattern_ahead(p,tokens) {
    let pat,seg_list=string_pattern(p,source,tokens);
    expect(p,tokens,t_equal);
-   let raw_val=expression(p,source,tokens);
-   let value=if seg_list.len!=0 && p.failure==Error.none { build_template_match_expr(p,tokens,raw_val,seg_list,start) } else { raw_val };
+   let marked=at(p,tokens,t_kw_use);
+   let value=matched_subject(p,source,tokens,seg_list,start);
    var fallback: Id=0;
-   if eat(p,tokens,t_kw_else) { expect(p,tokens,t_colon); fallback=inline_or_suite(p,source,tokens); }
+   if marked || at(p,tokens,t_kw_else) { expect(p,tokens,t_kw_else); expect(p,tokens,t_colon); fallback=inline_or_suite(p,source,tokens); }
    return add(p,tokens,a_let_stmt,pat,value,extra(p,tokens,[0 as Id,0 as u32,0 as u32,fallback,0 as Id]),start);
   }
   let pat=pattern(p,source,tokens); var annotation: Id=0; if eat(p,tokens,t_colon) { annotation=type_expression(p,source,tokens); } let constraints=where_clause(p,source,tokens); expect(p,tokens,t_equal);
   var value: Id=0;
-  if scoped_builder_ahead(p,source,tokens) {
+  // Without an `else`, `use pattern <- value` is the way to write this.
+  let marked=at(p,tokens,t_kw_use);
+  if marked {
+   value=subject(p,source,tokens);
+  } else if scoped_builder_ahead(p,source,tokens) {
    value=scoped_builder(p,source,tokens,prior);
   } else {value=binding_value(p,source,tokens,annotation);}
   var fallback: Id=0;
-  if eat(p,tokens,t_kw_else) { expect(p,tokens,t_colon); fallback=inline_or_suite(p,source,tokens); } return add(p,tokens,a_let_stmt,pat,value,extra(p,tokens,[annotation,constraints.predicates.start,constraints.predicates.len,fallback,constraints.node]),start);
+  if marked || at(p,tokens,t_kw_else) { expect(p,tokens,t_kw_else); expect(p,tokens,t_colon); fallback=inline_or_suite(p,source,tokens); } return add(p,tokens,a_let_stmt,pat,value,extra(p,tokens,[annotation,constraints.predicates.start,constraints.predicates.len,fallback,constraints.node]),start);
  }
  if at(p,tokens,t_kw_return) {
   let token=advance(p,tokens);
@@ -3578,6 +3600,29 @@ recursive fn comptime_if_statement(p: Parser&,source: const u8[:],tokens: const 
  let fallback=trailing_comptime_else(p,source,tokens);
  return add(p,tokens,a_comptime_if,condition,body,fallback,start);
 }
+// A condition or subject that `use` marks as a whole. Its calls then run where
+// it is evaluated: on each round of a loop, and only up to the operand that
+// decides an `and` or `or`.
+recursive fn subject(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ let start=current(p,tokens).start;
+ let marked=eat(p,tokens,t_kw_use);
+ let value=expression(p,source,tokens);
+ return if marked {marked_use(p,tokens,value,start)} else {value};
+}
+fn marked_use(p: Parser&,tokens: const Token[:],value: Id,start: u32) -> Id {
+ if p.failure!=Error.none {return 0;}
+ let marked=add(p,tokens,a_group,value,ast::use_group,p.use_adapter,start);
+ if p.failure!=Error.none {return 0;}
+ p.tree.spans.items[marked]=p.tree.span(value);
+ return marked;
+}
+// What a pattern of an `if let` or `while let` is matched against.
+recursive fn matched_subject(p: Parser&,source: const u8[:],tokens: const Token[:],segments: List,start: u32) -> Id {
+ let marked=eat(p,tokens,t_kw_use);
+ var value=expression(p,source,tokens);
+ if segments.len!=0 && p.failure==Error.none { value=build_template_match_expr(p,tokens,value,segments,start); }
+ return if marked {marked_use(p,tokens,value,start)} else {value};
+}
 recursive fn trailing_else(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  let saved=p.index; newlines(p,tokens);
  if !eat(p,tokens,t_kw_else) { p.index=saved; return 0; }
@@ -3596,8 +3641,7 @@ recursive fn trailing_else(p: Parser&,source: const u8[:],tokens: const Token[:]
   var pat: Id=0; var seg_list=List {};
   if string_pattern_ahead(p,tokens) { pat,seg_list=string_pattern(p,source,tokens); }
   else { pat=pattern(p,source,tokens); }
-  expect(p,tokens,t_equal); let raw_val=expression(p,source,tokens);
-  let value=if seg_list.len!=0 && p.failure==Error.none { build_template_match_expr(p,tokens,raw_val,seg_list,else_start) } else { raw_val };
+  expect(p,tokens,t_equal); let value=matched_subject(p,source,tokens,seg_list,else_start);
   expect(p,tokens,t_colon); let body=inline_or_suite(p,source,tokens); let fallback=trailing_else(p,source,tokens);
   let nested=add(p,tokens,a_if_let_stmt,pat,value,extra(p,tokens,[body,fallback]),else_start);
   return list_node(p,tokens,a_block,[nested],else_start);
@@ -3611,13 +3655,13 @@ recursive fn if_statement(p: Parser&,source: const u8[:],tokens: const Token[:])
   var pat: Id=0; var seg_list=List {};
   if string_pattern_ahead(p,tokens) { pat,seg_list=string_pattern(p,source,tokens); }
   else { pat=pattern(p,source,tokens); }
-  expect(p,tokens,t_equal); let raw_val=expression(p,source,tokens);
-  let value=if seg_list.len!=0 && p.failure==Error.none { build_template_match_expr(p,tokens,raw_val,seg_list,start) } else { raw_val };
+  expect(p,tokens,t_equal); let value=matched_subject(p,source,tokens,seg_list,start);
   expect(p,tokens,t_colon); let body=inline_or_suite(p,source,tokens); let fallback=trailing_else(p,source,tokens);
   return add(p,tokens,a_if_let_stmt,pat,value,extra(p,tokens,[body,fallback]),start);
  }
- let condition=expression(p,source,tokens);
- if eat(p,tokens,t_kw_then) { let consequence=expression(p,source,tokens); expect(p,tokens,t_kw_else); let fallback=expression(p,source,tokens); return add(p,tokens,a_if_expr,condition,consequence,fallback,start); }
+ let marked=at(p,tokens,t_kw_use);
+ let condition=subject(p,source,tokens);
+ if !marked && eat(p,tokens,t_kw_then) { let consequence=expression(p,source,tokens); expect(p,tokens,t_kw_else); let fallback=expression(p,source,tokens); return add(p,tokens,a_if_expr,condition,consequence,fallback,start); }
  expect(p,tokens,t_colon); let body=inline_or_suite(p,source,tokens); let fallback=trailing_else(p,source,tokens); return add(p,tokens,a_if_stmt,condition,body,fallback,start);
 }
 fn is_place_before_colon(p: Parser&,tokens: const Token[:]) -> bool {
@@ -3677,13 +3721,12 @@ recursive fn while_statement(p: Parser&,source: const u8[:],tokens: const Token[
   var pat: Id=0; var seg_list=List {};
   if string_pattern_ahead(p,tokens) { pat,seg_list=string_pattern(p,source,tokens); }
   else { pat=pattern(p,source,tokens); }
-  expect(p,tokens,t_equal); let raw_val=expression(p,source,tokens);
-  let value=if seg_list.len!=0 && p.failure==Error.none { build_template_match_expr(p,tokens,raw_val,seg_list,start) } else { raw_val };
+  expect(p,tokens,t_equal); let value=matched_subject(p,source,tokens,seg_list,start);
   expect(p,tokens,t_colon);
   let body=inline_or_suite(p,source,tokens);
   return add(p,tokens,a_while_let_stmt,pat,value,extra(p,tokens,[body,label]),start);
  }
- let cond=expression(p,source,tokens);
+ let cond=subject(p,source,tokens);
  expect(p,tokens,t_colon);
  let body=inline_or_suite(p,source,tokens);
  return add(p,tokens,a_while_stmt,cond,body,label,start);
@@ -4279,8 +4322,8 @@ fn lower_string_case(p: Parser&,tokens: const Token[:],value: Id,arms: const Id[
 recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[:],statement_arm: bool=false) -> Id {
  let start=expect(p,tokens,t_kw_case).start;
  var values=ScratchIdBuffer {};
- values.push(expression(p,source,tokens));
- while p.failure==Error.none && eat(p,tokens,t_comma) { values.push(expression(p,source,tokens)); }
+ values.push(subject(p,source,tokens));
+ while p.failure==Error.none && eat(p,tokens,t_comma) { values.push(subject(p,source,tokens)); }
  expect(p,tokens,t_kw_of); expect(p,tokens,t_newline); expect(p,tokens,t_indent);
  newlines(p,tokens);
  var arms=ScratchIdBuffer {};
@@ -4576,6 +4619,21 @@ fn split_trait_spelling(full: const u8[:]) -> const u8[:], const u8[:] {
  if dot < 0 { return "", full; }
  return full[..dot + 1], full[dot + 1..];
 }
+// `let __tl = case __l of` with the number of each constructor of `value`, which is `__l` or `__r`.
+fn append_derive_numbers(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, ctors: const Id[:], value: const u8[:]) {
+ buf.append("  let __t");
+ buf.push(value[2]);
+ buf.append(" = case ");
+ buf.append(value);
+ buf.append(" of\n");
+ for cid, ci in ctors {
+  buf.append("    ");
+  append_derive_ctor_pattern(buf, tree, pool, cid, "__x", true);
+  buf.append(" => ");
+  append_u32_decimal(buf, ci as u32);
+  buf.append("u32\n");
+ }
+}
 fn emit_derive_eq(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_parse_symbols::Pool&, root: Id, type_name: const u8[:], params: List, ctors: const Id[:], data_params: const Id[:], prefix: const u8[:]) {
  buf.append("func __derive_eq_");
  append_u32_decimal(buf, root);
@@ -4609,17 +4667,26 @@ fn emit_derive_eq(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_pa
    buf.push('\n');
   }
  } else {
-  buf.append("  return case __l, __r of\n");
+  // The numbers of the constructors differ or decide. What they hold only counts if they are the same.
+  append_derive_numbers(buf, tree, pool, ctors, "__l");
+  append_derive_numbers(buf, tree, pool, ctors, "__r");
+  var holding: i64 = 0;
   for cid in ctors {
    let arity, _ = derive_ctor_arity(tree, cid);
-   buf.append("    ");
-   append_derive_ctor_pattern(buf, tree, pool, cid, "__l", false);
-   buf.append(", ");
-   append_derive_ctor_pattern(buf, tree, pool, cid, "__r", false);
-   buf.append(" => ");
-   if arity == 0 {
-    buf.append("true\n");
-   } else {
+   if arity != 0 { holding += 1; }
+  }
+  if holding == 0 {
+   buf.append("  return __tl == __tr\n");
+  } else {
+   buf.append("  if __tl != __tr: return false\n  return case __l, __r of\n");
+   for cid in ctors {
+    let arity, _ = derive_ctor_arity(tree, cid);
+    if arity == 0 { continue; }
+    buf.append("    ");
+    append_derive_ctor_pattern(buf, tree, pool, cid, "__l", false);
+    buf.append(", ");
+    append_derive_ctor_pattern(buf, tree, pool, cid, "__r", false);
+    buf.append(" => ");
     for fi in 0..arity {
      if fi > 0 { buf.append(" and "); }
      buf.push('(');
@@ -4632,8 +4699,8 @@ fn emit_derive_eq(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_pa
     }
     buf.push('\n');
    }
+   buf.append("    _, _ => true\n");
   }
-  buf.append("    _, _ => false\n");
  }
  buf.append("const ");
  buf.append(type_name);
@@ -4753,22 +4820,8 @@ fn emit_derive_ord(buf: Scratchu8Buffer&, tree: const Tree&, pool: const squid_p
    buf.push('\n');
   }
  } else {
-  buf.append("  let __tl = case __l of\n");
-  for cid, ci in ctors {
-   buf.append("    ");
-   append_derive_ctor_pattern(buf, tree, pool, cid, "__x", true);
-   buf.append(" => ");
-   append_u32_decimal(buf, ci as u32);
-   buf.append("u32\n");
-  }
-  buf.append("  let __tr = case __r of\n");
-  for cid, ci in ctors {
-   buf.append("    ");
-   append_derive_ctor_pattern(buf, tree, pool, cid, "__x", true);
-   buf.append(" => ");
-   append_u32_decimal(buf, ci as u32);
-   buf.append("u32\n");
-  }
+  append_derive_numbers(buf, tree, pool, ctors, "__l");
+  append_derive_numbers(buf, tree, pool, ctors, "__r");
   buf.append("  let __tc = ");
   buf.append(prefix);
   buf.append("Ord.cmp __tl __tr\n  if not __tc.is_equal:\n    return __tc\n  return case __l, __r of\n");

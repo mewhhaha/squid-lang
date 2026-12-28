@@ -55,6 +55,10 @@ fn relaxedSimdEnabled() -> bool { return opt_relaxed_simd; }
 fn tailCallsEnabled() -> bool { return opt_tail_calls; }
 fn memory64Enabled() -> bool { return opt_memory64; }
 fn singleShotEnabled() -> bool { return opt_single_shot; }
+// Whether workers of a parallel spark can create arrays. The build finds that out from the program.
+var opt_parallel_storage: bool = false;
+fn parallelStorage() -> bool { return opt_parallel_storage; }
+fn setParallelStorage(enabled: bool) { opt_parallel_storage = enabled; }
 fn parallelDispatchEnabled() -> bool { return opt_parallel_dispatch; }
 fn setParallelDispatch(enabled: bool) { opt_parallel_dispatch = enabled; }
 fn reportAllocEnabled() -> bool { return opt_report_alloc; }
@@ -299,7 +303,17 @@ let EXPORT_global: ExportKind = 3;
 struct Export { name: Range, kind: ExportKind = 0, index: u32 = 0 }
 // A defined function: its signature and complete encoded body (locals + code).
 // A `separate` function is never put into its callers (`@[noinline]`, `@[cold]`).
-struct Function { signature: u32 = 0, body: Range, separate: bool = false }
+// One that `is_constant` returns a constant, and only makes it at the first call. One that `prepares` makes such constants
+// before the program runs, in memory that stays. All its calls matter.
+struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_constant: bool = false, prepares: bool = false, traces: bool = false,
+    // The parameters where the handle of an array begins, for the first 64.
+    arrays: u64 = 0,
+    // Two bytes for each parameter that is an address: which one it is, and what it is the address of.
+    addresses: Range = Range {} }
+// The address of an array's storage, or of the table entry of one that is not passed itself. Any other number is the
+// parameter with the slot of the array whose entry it is.
+let address_storage: u8 = 0xfe;
+let address_entry: u8 = 0xff;
 struct Custom { name: Range, payload: Range }
 struct DataSegment { mem_offset: u32 = 0, start: u32 = 0, len: u32 = 0 }
 // A function's name for the standard `name` section.
@@ -997,8 +1011,8 @@ recursive fn copySmall(module: const Module&, s: Inliner&, index: i64, reads: co
     }
     if small.leaves {
         byte(s.code, OP_block);
-        // A value type is one byte. The index of a signature is a number.
-        if small.block_type == 0x40 || module.signatures[module.functions[index].signature].results.len == 1 { byte(s.code, small.block_type as! u8); }
+        // No result or a value type is one byte. The index of a signature is a number, which may also be 0x40.
+        if module.signatures[module.functions[index].signature].results.len <= 1 { byte(s.code, small.block_type as! u8); }
         else { sleb(s.code, small.block_type); }
     }
     var inner = Reads {};
@@ -1131,6 +1145,35 @@ fn inlineBody(module: const Module&, s: Inliner&, index: i64, out: u8[>..<]&) ->
     return true;
 }
 
+// Functions that the host calls. They only prepare and clean up, so that a call more does not count there.
+fn exportedFunctions(module: const Module&, exported: bool[>..<]&) {
+    exported.resize(module.functions.len, false);
+    for item in module.exports {
+        if item.kind == EXPORT_function && item.index >= module.imports.len { exported[item.index - module.imports.len] = true; }
+    }
+}
+
+// The bodies of all functions with small functions put in. Those of the module stay as they are.
+fn inlineAll(module: Module&) {
+    var bodies: Range[>..<] = [];
+    var inliner = Inliner {};
+    inliner.small.resize(module.functions.len, SmallFunction {});
+    var exported: bool[>..<] = [];
+    exportedFunctions(module, exported);
+    var body: u8[>..<] = [];
+    for index in 0..module.functions.len {
+        body.clear();
+        if exported[index] || !inlineBody(module, inliner, index, body) {
+            bodies.push(module.functions[index].body);
+            continue;
+        }
+        var first: i64 = 0;
+        let _, _ = codeU32(body[..], first);
+        bodies.push(own(module, body[first..]));
+    }
+    for body, index in bodies { module.functions[index].body = body; }
+}
+
 // Appends the whole module to `out`.
 fn assemble(module: const Module&, out: u8[>..<]&) {
     var payload: u8[>..<] = [];
@@ -1248,12 +1291,8 @@ fn assemble(module: const Module&, out: u8[>..<]&) {
     uleb(payload, module.functions.len as! u64);
     var inliner = Inliner {};
     inliner.small.resize(module.functions.len, SmallFunction {});
-    // What the host calls only prepares and cleans up. A call more does not count there.
     var exported: bool[>..<] = [];
-    exported.resize(module.functions.len, false);
-    for item in module.exports {
-        if item.kind == EXPORT_function && item.index >= module.imports.len { exported[item.index - module.imports.len] = true; }
-    }
+    exportedFunctions(module, exported);
     squid_direct_relocations::beginCode();
     var body_buf: u8[>..<] = [];
     for function, index in module.functions {

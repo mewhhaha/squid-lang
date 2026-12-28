@@ -1,0 +1,87 @@
+// Mud and water left on the shell. Keep marks in the undeformed
+// panel frame so the paint, creases and deposit all move together.
+import { Vec3 } from "std/vector"
+import * as deflect from "./deflect"
+import * as shape from "./shape"
+
+pub const limit: U32 = 40
+pub type Mark is data = $Mark {
+  index: U32, centre: Vec3, normal: Vec3, flow: Vec3, radius: F32,
+  seed: F32, clay: Bool, age: F32,
+}
+
+func lifetime (m: Mark): F32 =>
+  return if m.clay then 18.0 + 160.0*m.radius else 0.91 + 19.0*m.radius
+
+// Large wet deposits last longer. Rain hastens the loss of clay,
+// while the younger drops still spread at their own impact speed.
+pub func drain (marks: own #[Mark]) -> (rain: F32) -> (dt: F32): #[Mark] =>
+  let kept = 0u32
+  for i in 0..marks.length:
+    let m = @copy marks[i]
+    let wash = if m.clay then 1.0 + 1.7*rain*smoothstep 0.1 0.6 m.age else 1.0
+    m.age := self + dt*wash
+    let life = lifetime m
+    if m.age < life:
+      if kept < marks.length: marks[kept] := m
+      kept := self + 1
+  return marks.truncate kept
+
+func strength (m: Mark): F32 =>
+  let life = lifetime m
+  let value = m.radius * (1.0 - 0.87*m.age/life)
+  return value * (if m.age < 0.12 then 1.65 else 1.0)
+
+pub func deposit (marks: own #[Mark]) -> (hit: deflect.Contact) -> (size: F32) -> (speed: F32) -> (clay: Bool) -> (seed: F32) -> (age: F32): #[Mark] =>
+  let p = hit.point
+  let k = hit.material
+  if hit.index >= 6 or p.y < 0.27 or hit.normal.y < -0.46 or speed < 1.0:
+    return marks
+  if k != shape.paint and k != shape.trim and k != shape.plate and k != shape.mesh and k != shape.headlamp and k != shape.indicator and k != shape.tail:
+    return marks
+  // Keep the part of the footprint that stays on the panel after
+  // the fast outer sheet escapes. Looser water spreads further.
+  let r = if clay then size*0.76*(0.88+0.29*sqrt speed) else size*0.64*(0.92+0.63*sqrt speed)
+  if r < 0.006: return marks
+  let flow = hit.tangent*(1.0/(speed+hit.tangent.length))
+  let fresh = $Mark {
+    index: hit.index, centre: p, normal: hit.normal, flow,
+    radius: min 0.095 r, seed, clay, age,
+  }
+  let count = 0u32
+  let weakest = marks.length
+  let value = strength fresh
+  for i in 0..marks.length:
+    let other = marks[i]
+    if other.index != hit.index: continue
+    count := self+1
+    let rank = strength other
+    if rank <= value:
+      weakest := i
+      value := rank
+  if count < limit: return marks.push fresh
+  // Keep time order for two overlapping deposits on the same panel.
+  if weakest < marks.length:
+    for i in weakest..(marks.length-1):
+      if i < marks.length and i+1 < marks.length:
+        marks[i] := marks[i+1]
+    return (marks.truncate (marks.length-1)).push fresh
+  return marks
+
+// Six counts, then three vec4s per mark in car order. The sign of
+// the radius distinguishes clay from water without another word.
+pub func describe (marks: #[Mark]): #[F32] =>
+  let out = Array.with_capacity (6 + 12*marks.length)
+  out := self.extend #[0.0,0.0,0.0,0.0,0.0,0.0]
+  for i in 0u32..6u32:
+    let count = 0.0
+    for m in marks:
+      if m.index != i: continue
+      count := self + 1.0
+      out := self.extend #[
+        m.centre.x,m.centre.y,m.centre.z,if m.clay then m.radius else 0.0 - m.radius,
+        m.normal.x,m.normal.y,m.normal.z,m.seed,
+        m.flow.x,m.flow.y,m.flow.z,m.age,
+      ]
+    if i < out.length: out[i] := count
+  return out

@@ -24,11 +24,11 @@ class OwnershipPaths(unittest.TestCase):
         self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.module = self.work / "paths.wasm"
 
-    def compile(self, source, rejected=None, prelude=None):
+    def compile(self, source, rejected=None, prelude=None, *, runtime_indexes=False):
         path = self.work / "entry.sq"
         path.write_text(source)
         policy = "--require-index-proofs"
-        if rejected:
+        if rejected or runtime_indexes:
             policy = "--runtime-index-checks"
         result = subprocess.run(
             [COMPILER, "build-project", path, self.module, "--std-root", ROOT / "std",
@@ -2275,6 +2275,62 @@ io run (n: U32): U32 =>
         self.assertEqual(cli("run", self.module, "run", "7"), "6")
         self.compile(source.replace("return state", "let b = xs[0]\n  return state"), "aliased_update")
 
+    def test_open_record_result_field_transfers(self):
+        binder = """type Access = { frame: #[1; U32], audio: #[1; U32] }
+func bind_frame _base -> (own bindings): Access => {
+  frame: bindings.frame, audio: bindings.audio,
+}
+"""
+        entry = """io run (n: U32): U32 =>
+  let input: { frame: #[1; U32], audio: #[1; U32], unused: U32 } = { frame: #[n], audio: #[2], unused: 0 }
+  let out = bind_frame () input
+  return out.frame[0] + out.audio[0]
+"""
+        self.compile(binder + entry)
+        self.assertEqual(cli("run", self.module, "run", "7"), "9")
+        mutated = entry.replace("  return", "  out.frame[0] := self + 1\n  return")
+        self.compile(binder + mutated)
+        self.assertEqual(cli("run", self.module, "run", "7"), "10")
+        self.compile(binder.replace("bindings.audio", "bindings.frame") + mutated, "spent_value")
+        self.compile(binder.replace("own bindings", "bindings") + mutated, "result_not_owned")
+
+        callback = """type Input is data = $Input { frame: #[1; U32], audio: #[1; U32] }
+func apply (f: Unit -> own Input -> Access) -> (own input: Input): Access => f () input
+io run (n: U32): U32 =>
+  let out = apply bind_frame ($Input { frame: #[n], audio: #[2] })
+  return out.frame[0] + out.audio[0]
+"""
+        self.compile(binder + callback)
+        self.assertEqual(cli("run", self.module, "run", "7"), "9")
+
+        # A caller can satisfy the very same selector with a method that
+        # borrows audio. Accepting it as a slot would return audio twice.
+        method = """type Input a is data = $Input { audio: a }
+func Input.frame (x: Input a): a => x.audio
+io run (n: U32): U32 =>
+  let x: Input #[1; U32] = $Input { audio: #[n] }
+  let out = bind_frame () x
+  return out.frame[0] + out.audio[0]
+"""
+        self.compile(binder + method, "own_argument")
+        self.compile(binder.replace(": bindings.", ": @copy bindings.") + method)
+        self.assertEqual(cli("run", self.module, "run", "7"), "14")
+        (self.work / "lib.sq").write_text(binder.replace("func bind_frame", "pub func bind_frame"))
+        imported = 'import * as lib from "./lib"\n'
+        self.compile(imported + entry.replace("bind_frame", "lib.bind_frame"))
+        self.assertEqual(cli("run", self.module, "run", "7"), "9")
+        self.compile(imported + method.replace("bind_frame", "lib.bind_frame"), "own_argument")
+
+        self.compile("""type Sub a is data = $Sub { items: a }
+func Sub.get_items (s: Sub a): a => s.items
+type World is data = $World { sub: Sub #[1; U32] }
+func bad (w: own World): U32 =>
+  let x = w.sub.get_items
+  x[0] := 99
+  return w.sub.items[0]
+io run (n: U32): U32 => bad ($World { sub: $Sub { items: #[n] } })
+""", "aliased_update")
+
     def test_nested_paths_require_owned_storage(self):
         source = """io run (n: U32): U32 =>
   let xs: #[5; U32] = #[1, 2, 3, 4, 5]
@@ -3452,3 +3508,892 @@ io run (n: U32): #[U32] =>
                      .replace("let ((a, b), (c, d))", "let ((a, b), (c, d), _)"), "own_argument")
         self.compile(source.replace("let (a, _) = rows.(f)", "let (other, _) = rows.(f)\n    let (a, _) = rows.(f)"),
                      "own_argument")
+
+    def test_wave5_polymorphic_plain_field_and_open_rhs_update(self):
+        source = """type State is data = $State { clock: U32, counts: #[2; U32], order: #[U32] }
+
+func step (own access) =>
+  let now = access.clock
+  access.counts[0] := access.order.length + now
+  access.order := self.push now
+  return access
+
+io run (n: U32): U32 =>
+  let s = step ($State { clock: n, counts: #[0u32, 0], order: #[10u32, 20] })
+  return s.counts[0] + s.order.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "10")
+        # Negative: when the open-typed field holds an array, reading it into a kept local
+        # and then mutating the owner must still be rejected by emit!
+        bad_plain = """type Bad is data = $Bad { clock: #[U32], order: #[U32] }
+func step (own access) =>
+  let now = access.clock
+  access.clock := self.push 1u32
+  return (access, now)
+io run (n: U32): U32 =>
+  let (s, old) = step ($Bad { clock: #[n], order: #[] })
+  return s.clock.length + old.length
+"""
+        self.compile(bad_plain, "own_argument")
+        bad_poly_own = """type Bad is data = $Bad { clock: #[U32], order: #[U32] }
+func consume (own x) => x
+func step (own access) =>
+  let now = access.clock
+  let s = consume access
+  return (s, now.length)
+io run (n: U32): U32 =>
+  let (s, old) = step ($Bad { clock: #[n], order: #[] })
+  return s.clock.length + old
+"""
+        self.compile(bad_poly_own, "own_argument")
+        # Negative: open-typed field-index RHS aliasing the owner's array must be rejected!
+        bad_rhs = """type BadRhs is data = $BadRhs { rows: #[1; #[U32]], src: #[U32] }
+func step (own access) =>
+  access.rows[0] := access.src
+  return access.rows[0].length
+io run (n: U32): U32 =>
+  return step ($BadRhs { rows: #[#[0u32]], src: #[n] })
+"""
+        self.compile(bad_rhs, "aliased_update")
+
+    def test_wave5_loop_over_field_slice_and_branch_join_disjoint_fields(self):
+        source = """type Station is data = $Station { order: #[U32], out: #[U32], count: U32 }
+
+func scan (own s: Station) -> (flag: Bool): Station =>
+  let lo: U32 = 0
+  let hi = s.order.length
+  let picked = &s.order[lo..hi]
+  if flag:
+    s.count := self + 1
+  else:
+    s.count := self + 2
+  for x in &s.order[lo..hi]:
+    s.out := self.push (x + s.count)
+  if picked.length > 0:
+    s.out := self.push picked[0]
+  return s
+
+io run (n: U32): U32 =>
+  let r = scan ($Station { order: #[n, 10u32], out: #[], count: 0 }) true
+  if r.out.length < 3: return 0
+  return r.out[0] + r.out[1] + r.out[2]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "4"), "20")
+        # Mutating the sliced field itself inside the slice loop must still be rejected.
+        self.compile(source.replace("s.out := self.push (x + s.count)", "s.order := self.push x"), "own_argument")
+
+    def test_wave5_generic_loop_over_field_with_early_return_keeps_owner(self):
+        source = """type StoredAsked w is data = $StoredAsked { id: U32, start: U32, count: U32, waiting: w }
+type Console w is data = $Console { asked: #[StoredAsked w], asked_payload: #[U32] }
+type Access w is data = $Access { console: Console w }
+
+func track (own access) -> (id: U32) -> name -> waiting =>
+  if id == 0:
+    return access
+  for row in access.console.asked:
+    if row.id == id:
+      return access
+  let start = access.console.asked_payload.length
+  for code in name:
+    access.console.asked_payload := @storage.push self code
+  access.console.asked := @storage.push self ($StoredAsked { id, start, count: name.length, waiting })
+  return access
+
+io run (n: U32): U32 =>
+  let a = $Access { console: $Console { asked: #[$StoredAsked { id: 1u32, start: 0, count: 1, waiting: 0u32 }], asked_payload: #[9u32] } }
+  let b = track a n #[7u32, 8] 2u32
+  return b.console.asked.length * 10 + b.console.asked_payload.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1"), "11")
+        self.assertEqual(cli("run", self.module, "run", "2"), "23")
+
+    def test_wave6_disjoint_nested_and_polymorphic_writes(self):
+        source = """func write_nested (rows: own #[#[U32]]) -> (v: U32): U32 =>
+  if rows.length < 2:
+    return 0
+  let head = &rows[0..1]
+  rows[1] := #[v, v + 1]
+  let total = head[0].length + rows[1].length
+  rows[0] := #[total]
+  if rows[0].length == 0 or rows[1].length < 2:
+    return 0
+  return rows[0][0] + rows[1][1]
+
+func write_poly (xs: own #[a]) -> (fresh: own a): #[a] =>
+  if xs.length < 2:
+    return xs
+  let head = &xs[0..1]
+  xs[1] := fresh
+  if head.length == 0:
+    return xs
+  return xs
+
+io run (v: U32): U32 =>
+  let a = write_nested #[#[1u32, 2], #[3u32]] v
+  let b = write_poly #[#[10u32], #[20u32]] #[v]
+  if b.length < 2 or b[1].length == 0:
+    return 0
+  return a + b[1][0]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "5"), "15")
+        # Writing an aliased row or overlapping the borrowed slice must still be rejected.
+        self.compile(source.replace("rows[1] := #[v, v + 1]", "rows[0] := #[v, v + 1]"), "aliased_update")
+        self.compile(
+            source.replace("rows[1] := #[v, v + 1]", "let alias = rows[0]\n  rows[1] := alias"),
+            "aliased_update",
+        )
+
+    def test_wave6_move_outer_local_before_break(self):
+        source = """func consume_push (xs: own #[U32]) -> (v: U32): #[U32] =>
+  return xs.push v
+
+func pick_once (xs: own #[U32]) -> (n: U32): #[U32] =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    if i == 2:
+      out := consume_push xs i
+      break
+  return out
+
+io run (n: U32): U32 =>
+  let res = pick_once #[10u32] n
+  return res.length * 10 + (if res.length >= 2 then res[1] else 0)
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "1"), "0")
+        self.assertEqual(cli("run", self.module, "run", "5"), "22")
+        # Reading `xs` after the loop where a break may have consumed it must fail with spent_value.
+        self.compile(
+            source.replace("return out", "return out.push xs.length"),
+            "spent_value",
+        )
+        # Consuming without breaking (or with continue) must still be rejected.
+        self.compile(source.replace("break", "continue"), "own_argument")
+        # Breaking only an inner loop must not allow consuming a local born outside the outer loop.
+        nested = """func consume_push (xs: own #[U32]) -> (v: U32): #[U32] => xs.push v
+io run (n: U32): U32 =>
+  let xs = #[1u32]
+  let out: #[U32] = #[]
+  for i in 0..n:
+    for j in 0..n:
+      if j == 1:
+        out := consume_push xs i
+        break
+  return out.length
+"""
+        self.compile(nested, "own_argument")
+
+    def test_wave6_partial_field_move_in_let_and_record(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32] }
+
+func grow_first (p: own Pair) -> (v: U32): Pair =>
+  let a = p.a
+  a := self.push v
+  return $Pair { a, b: p.b }
+
+func rebuild_local (p: own Pair) -> (v: U32): U32 =>
+  let q = $Pair { a: p.a, b: p.b }
+  q.a := self.push v
+  q.b := self.push (v + 1)
+  return q.a.length + q.b.length
+
+func borrow_still_works (p: own Pair): U32 =>
+  let a = p.a
+  return a.length + p.a.length + p.b.length
+
+io run (v: U32): U32 =>
+  let p1 = grow_first ($Pair { a: #[1u32], b: #[2u32, 3] }) v
+  let n1 = rebuild_local p1 v
+  let n2 = borrow_still_works ($Pair { a: #[1u32], b: #[2u32] })
+  return n1 * 10 + n2
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "9"), "63")
+        # Re-reading a field moved into a local prevents the partial move, so `self.push` fails with own_argument.
+        self.compile(
+            source.replace("return $Pair { a, b: p.b }", "return $Pair { a: p.a, b: a }"),
+            "own_argument",
+        )
+
+    def test_exact_nested_field_transfer(self):
+        types = """type Sub is data = $Sub { items: #[1; U32], extra: #[1; U32] }
+type World is data = $World { sub: Sub, other: Sub }
+type Pack is data = $Pack { x: #[1; U32] }
+func make (n: U32): World =>
+  return $World { sub: $Sub { items: #[n], extra: #[2] }, other: $Sub { items: #[3], extra: #[4] } }
+"""
+        bad = """func bad (w: own World): U32 =>
+  let x = w.sub.items
+  x[0] := 99
+  return w.sub.items[0]
+
+io run (n: U32): U32 => bad (make n)
+"""
+        for binding, target in [
+            ("let x = w.sub.items", "x"),
+            ("let q = $Pack { x: w.sub.items }", "q.x"),
+        ]:
+            with self.subTest(binding=binding):
+                guest = types + bad.replace("let x = w.sub.items", binding).replace("x[0]", target + "[0]")
+                self.compile(guest, "aliased_update")
+                good = guest.replace("return w.sub.items[0]",
+                                     f"return {target}[0] + w.sub.extra[0] + w.other.items[0]")
+                self.compile(good)
+                self.assertEqual(cli("run", self.module, "run", "7"), "104")
+                for ancestor, read in [("w", "held.sub.items[0]"), ("w.sub", "held.items[0]"),
+                                       ("w.sub.items", "held[0]")]:
+                    alias = good.replace(binding, f"let held = {ancestor}\n  {binding}")
+                    self.compile(alias.replace("w.other.items[0]", read), "aliased_update")
+                self.compile(good.replace("w: own World", "w: World"), "aliased_update")
+        explicit = types + """func change (xs: own #[1; U32]): U32 =>
+  xs[0] := 12
+  return xs[0]
+func first (s: Sub): U32 => s.items[0]
+func consume (w: own World): U32 =>
+  let n = change w.sub.items
+  return n + w.sub.extra[0]
+io run (n: U32): U32 => consume (make n)
+"""
+        self.compile(explicit)
+        self.assertEqual(cli("run", self.module, "run", "7"), "14")
+        self.compile(explicit.replace("w.sub.extra[0]", "first w.sub"), "spent_value")
+
+    def test_field_transfer_depth_limit(self):
+        for depth in (8, 9):
+            ty, value = "#[1; U32]", "#[n]"
+            for _ in range(depth):
+                ty = "{ inner: " + ty + " }"
+                value = "{ inner: " + value + " }"
+            path = "w" + ".inner" * depth
+            source = f"""func change (w: own {ty}): U32 =>
+  let xs = {path}
+  xs[0] := 17
+  return xs[0]
+io run (n: U32): U32 => change {value}
+"""
+            packed = source.replace(f"let xs = {path}", f"let q = {{ xs: {path} }}").replace("xs[0]", "q.xs[0]")
+            for guest in (source, packed):
+                with self.subTest(depth=depth, literal=guest == packed):
+                    if depth == 8:
+                        self.compile(guest)
+                        self.assertEqual(cli("run", self.module, "run", "7"), "17")
+                    else:
+                        self.compile(guest, "aliased_update")
+                    self.compile(guest.replace("return xs[0]", f"return {path}[0]")
+                                 .replace("return q.xs[0]", f"return {path}[0]"), "aliased_update")
+
+    def test_branch_local_field_moves(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32] }
+func choose (p: own Pair) -> (flag: Bool): U32 =>
+  let before = p.a.length
+  let size = 0u32
+  if flag:
+    let xs = p.a
+    xs := self.push 1
+    size := xs.length
+  else:
+    let ys = p.a
+    ys := self.push 2
+    ys := self.push 3
+    size := ys.length
+  return before * 100 + size * 10 + p.b.length
+io run (n: U32): U32 => choose ($Pair { a: #[n], b: #[2, 3] }) (n == 0)
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "0"), "122")
+        self.assertEqual(cli("run", self.module, "run", "1"), "132")
+        # A dotted method chain and a separately grouped receiver read
+        # the same field. A method on the whole pair can still read a.
+        self.compile(source.replace("p.b.length", "(p.b).length"))
+        whole = source.replace("func choose", "func Pair.count (p: Pair): U32 => p.a.length\nfunc choose")
+        self.compile(whole.replace("p.b.length", "p.count"), "own_argument")
+        for other in ("p.a.length", "p.b.length"):
+            one = source[:source.index("    let ys")] + f"    size := {other}\n" + source[source.index("  return before"):]
+            self.compile(one)
+            self.compile(one.replace("+ p.b.length", "+ p.a.length"), "own_argument")
+        self.compile(source.replace("  let before", "  let held = &p.a[..]\n  let before")
+                     .replace("+ p.b.length", "+ held.length"), "own_argument")
+
+    def test_field_results_and_projected_match_input(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32], saved: Maybe #[U32] }
+func choose (p: own Pair) -> (n: U32): U32 =>
+  let xs = CHOICE
+  xs := self.push n
+  let count = case p.saved of
+    $Just rows if rows.length > 0 => (rows.push 5).length
+    $Just rest => (rest.push 6).length
+    _ => 0u32
+  return xs.length * 100 + count * 10 + p.b.length
+io run (n: U32): U32 =>
+  return choose ($Pair { a: #[n], b: #[2, 3], saved: $Just #[4] }) n
+"""
+        for choice in ("if n == 0 then p.a else p.a", "case n of\n    0 => p.a\n    _ => p.a"):
+            with self.subTest(choice=choice):
+                guest = source.replace("CHOICE", choice)
+                self.compile(guest)
+                for n in ("0", "1"):
+                    self.assertEqual(cli("run", self.module, "run", n), "222")
+                self.compile(guest.replace("+ p.b.length", "+ p.a.length"), "own_argument")
+                self.compile(guest.replace("rows.length > 0", "(rows.push n).length > 0"), "own_argument")
+                self.compile(guest.replace("let count =", "let held = p.saved\n  let count =")
+                             .replace("+ p.b.length", "+ (if Maybe.is_some held then 1 else 0)"), "own_argument")
+        guard = (ROOT / "tests/cli/rejected/ownership_guard_field_move.sq").read_text()
+        self.compile(guard.replace("_ => add x.a 9", "_ => x.a"), "spent_value")
+
+    def test_implicit_field_move_before_break(self):
+        source = """type Pair is data = $Pair { a: #[U32], b: #[U32] }
+func pick (p: own Pair) -> (n: U32): U32 =>
+  let out: #[U32] = #[]
+  for i in 0..n:
+    if i == 2:
+      let xs = p.a
+      out := xs.push i
+      break
+  return out.length * 10 + p.b.length
+io run (n: U32): U32 => pick ($Pair { a: #[10], b: #[20] }) n
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "0"), "1")
+        self.assertEqual(cli("run", self.module, "run", "4"), "21")
+        packed = source.replace("let xs = p.a", "let q = { xs: p.a }").replace("out := xs.push", "out := q.xs.push")
+        self.compile(packed)
+        self.assertEqual(cli("run", self.module, "run", "4"), "21")
+        for guest in (source, packed):
+            self.compile(guest.replace("break", "continue"), "own_argument")
+            self.compile(guest.replace("break", "let seen = i"), "own_argument")
+            self.compile(guest.replace("p.b.length", "p.a.length"), "own_argument")
+            nested = guest.replace("    if i == 2:", "    for j in 0..n:")
+            self.compile(nested, "own_argument")
+
+    def test_last_row_of_a_record_field(self):
+        source = """type Table is data = $Table { rows: #[2; #[1; U32]], ids: #[1; U32] }
+type World is data = $World { table: Table }
+func edit (w: own World): U32 =>
+  let row = READ
+  row[0] := 42
+  return row[0] + w.table.ids[0]
+io run (n: U32): U32 =>
+  return edit ($World { table: $Table { rows: #[#[n], #[2]], ids: #[3] } })
+"""
+        for read in ("w.table.rows[0]", "w.table.rows.at 0", "(w.table.rows).at 0", "Array.at w.table.rows 0"):
+            with self.subTest(read=read):
+                guest = source.replace("READ", read)
+                self.compile(guest)
+                self.assertEqual(cli("run", self.module, "run", "7"), "45")
+                # Extraction consumes the collection, including its other rows.
+                for later in ("w.table.rows[0][0]", "w.table.rows[1][0]", "w.table.rows.length"):
+                    self.compile(guest.replace("w.table.ids[0]", later), "aliased_update")
+                self.compile(guest.replace("let row =", "let view = &w.table.rows[..]\n  let row =")
+                             .replace("w.table.ids[0]", "view.length"), "aliased_update")
+                self.compile(guest.replace("w: own World", "w: World"), "aliased_update")
+        dynamic = source.replace("#[2; #[1; U32]]", "#[#[1; U32]]").replace("READ", "w.table.rows.at 0")
+        dynamic = dynamic.replace("  let row =", "  if w.table.rows.length == 0: return 0\n  let row =")
+        self.compile(dynamic)
+        self.assertEqual(cli("run", self.module, "run", "7"), "45")
+        self.compile(dynamic.replace("w.table.ids[0]", "w.table.rows[0][0]"), "aliased_update")
+
+        # A scalar returned by the same Array method retains no storage.
+        self.compile("""io run (n: U32): U32 =>
+  let xs: #[2; U32] = #[n, 2]
+  let saved = xs.at 0
+  xs[0] := 40
+  return saved + xs[0]
+""")
+        self.assertEqual(cli("run", self.module, "run", "7"), "47")
+
+        returned = source[:source.index("func edit")] + """func take (w: own World): #[1; U32] =>
+  return w.table.rows[0]
+io run (n: U32): U32 =>
+  let row = take ($World { table: $Table { rows: #[#[n], #[2]], ids: #[3] } })
+  row[0] := self + 1
+  return row[0]
+"""
+        self.compile(returned)
+        self.assertEqual(cli("run", self.module, "run", "7"), "8")
+        self.compile(returned.replace("w: own World", "w: World"), "result_not_owned")
+        self.compile("""io run (n: U32): U32 =>
+  let shared: #[1; U32] = #[n]
+  let table = { rows: #[shared, shared], count: 2u32 }
+  let row = table.rows[0]
+  row[0] := 12
+  return shared[0] + table.count
+""", "aliased_update")
+
+    def test_part_of_a_row_at_the_last_read(self):
+        source = """type Tree is data = $Tree { a: #[U32], b: #[U32] }
+type File is data = $File { source: &[U8], tree: Tree }
+type Code is data = $Code { file: #[1; File] }
+func tree_of (code: own Code): Tree =>
+  let tree = code.file[0].tree
+  return tree
+io run (n: U32): U32 =>
+  let tree = tree_of ($Code { file: #[$File { source: "ab", tree: $Tree { a: #[n], b: #[2] } }] })
+  tree.a := self.push 3
+  return tree.a.length * 10 + tree.b.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "21")
+        self.compile(source.replace("own Code", "Code"), "result_not_owned")
+        # The local is spent as a whole, so nothing of it can be read later,
+        # and a part that is read earlier leaves nothing behind.
+        self.compile(source.replace("(code: own Code): Tree", "(code: own Code): (Tree, U32)")
+                     .replace("return tree\n", "return (tree, code.file[0].tree.b.length)\n", 1)
+                     .replace("let tree = tree_of", "let (tree, _) = tree_of"), "result_not_owned")
+        self.compile(source.replace("  let tree = code", "  let first = code.file[0].tree\n  let tree = code")
+                     .replace("return tree\n", "return $Tree { a: tree.a, b: first.a }\n", 1), "result_not_owned")
+        for held in ("code.file", "code.file[0].tree", "&code.file[..]"):
+            with self.subTest(held=held):
+                self.compile(f"""type Tree is data = $Tree {{ a: #[1; U32] }}
+type File is data = $File {{ tree: Tree }}
+type Code is data = $Code {{ file: #[1; File] }}
+func bad (code: own Code): U32 =>
+  let held = {held}
+  let tree = code.file[0].tree
+  tree.a[0] := 9
+  return tree.a[0] + {"held.a[0]" if held.endswith("tree") else "held[0].tree.a[0]"}
+io run (n: U32): U32 => bad ($Code {{ file: #[$File {{ tree: $Tree {{ a: #[n] }} }}] }})
+""", "aliased_update")
+
+    def test_wrapping_element_offsets(self):
+        # Runtime bounds checks isolate ownership from the independent
+        # strict index prover. Each executed write is in bounds.
+        source = """func edit (i: U32) -> (k: U32): U32 =>
+  let rows: #[#[1; U32]] = #[#[10], #[11], #[12], #[13]]
+  GUARD
+  let row = rows[READ]
+  rows[WRITE][0] := 72
+  return row[0]
+io run (n: U32): U32 => edit n 2
+"""
+        for read, write, guard, n, result in [
+            ("i", "i + 1", "", "1", "11"),
+            ("i", "i - 1", "", "1", "11"),
+            ("i - 1", "i + 1", "", "2", "11"),
+            ("i + 1", "i + 2", "", "4294967295", "10"),
+            ("i", "i + k", "if k == 0: return 0", "0", "10"),
+            ("k", "i + 1", "if i + 1 == k: return 0", "0", "12"),
+        ]:
+            with self.subTest(read=read, write=write, guard=guard):
+                guest = source.replace("GUARD", guard).replace("READ", read).replace("WRITE", write)
+                self.compile(guest, runtime_indexes=True)
+                self.assertEqual(cli("run", self.module, "run", n), result)
+        for write in ("i + 0", "i - 0", "i + k", "(i + 1) - 1", "(i + 4294967295u32) + 1"):
+            with self.subTest(write=write):
+                guest = source.replace("GUARD", "").replace("READ", "i").replace("WRITE", write)
+                self.compile(guest, "aliased_update")
+        prelude = self.work / "prelude.sq"
+        prelude.write_text((ROOT / "std/prelude.sq").read_text().replace(
+            "pub const U32.add = @u32.add", "pub const U32.add = @u32.mul"))
+        guest = source.replace("GUARD", "").replace("READ", "i").replace("WRITE", "i + 1")
+        self.compile(guest, "aliased_update", prelude)
+
+    def test_slice_offset_order_requires_evidence(self):
+        source = """func edit (i: U32) -> (k: U32): U32 =>
+  let xs = #[10u32, 11, 12, 13]
+  GUARD
+  let view = &xs[RANGE]
+  xs[WRITE] := 72
+  return view[0]
+io run (n: U32): U32 => edit n 1
+"""
+        for span, write, guard, result in [
+            ("i..", "i - 1", "if i == 0: return 0", "11"),
+            ("i..", "i - 1", "if i < 1: return 0", "11"),
+            ("..i", "i + 1", "if i >= xs.length: return 0", "10"),
+            ("..i + 1", "i + 1", "", "10"),
+            ("..i + k", "i + k", "", "10"),
+            ("..2", "i + k", "if i + k < 2: return 0", "10"),
+            ("3..", "i + k", "if i + k >= 3: return 0", "13"),
+        ]:
+            with self.subTest(span=span, write=write, guard=guard):
+                guest = source.replace("GUARD", guard).replace("RANGE", span).replace("WRITE", write)
+                self.compile(guest, runtime_indexes=True)
+                self.assertEqual(cli("run", self.module, "run", "1"), result)
+        for span, write, guard in [
+            ("i..", "i - 1", ""),
+            ("..i", "i + 1", ""),
+            ("..i", "i + 2", "if i == 4294967295u32: return 0"),
+            ("i..", "i - 2", "if i == 0: return 0"),
+            ("..i + 1", "i", ""),
+            ("..2", "i + k", "if i + k < 2: return 0\n  k := 0"),
+            ("..2", "i + k", "if i + k == 0: return 0"),
+            ("..2", "i + k", "if i + k < 2 and k > 0: return 0"),
+        ]:
+            with self.subTest(span=span, write=write, guard=guard):
+                guest = source.replace("GUARD", guard).replace("RANGE", span).replace("WRITE", write)
+                self.compile(guest, "aliased_update")
+
+    def test_non_escaping_projected_arguments(self):
+        library = """pub type Box is data = $Box { items: #[U32] }
+pub type World is data = $World { box: Box }
+pub func pick (xs: #[U32]) -> (ys: #[U32]): &[U32] =>
+  if xs.length == 0: return &ys[..]
+  return &ys[..]
+pub func forward (w: World) -> (ys: #[U32]): &[U32] => pick w.box.items ys
+"""
+        entry = """io run (n: U32): U32 =>
+  let w = $World { box: $Box { items: #[n] } }
+  let ys = #[10u32]
+  let view = forward w ys
+  w.box.items := self.push 1
+  return w.box.items.length + view.length
+"""
+        for imported in (False, True):
+            def guest(lib, body):
+                if not imported:
+                    return lib + body
+                (self.work / "lib.sq").write_text(lib)
+                return ('import * as lib from "./lib"\n' + body.replace("$World", "$lib.World")
+                        .replace("$Box", "$lib.Box").replace("forward w", "lib.forward w"))
+
+            method = library.replace("pub func forward", """pub func Box.choose (box: Box) -> (ys: #[U32]): &[U32] => pick box.items ys
+pub func forward""").replace("pick w.box.items ys", "(w.box).choose ys")
+            for lib in (library, method):
+                with self.subTest(imported=imported, method=lib == method):
+                    self.compile(guest(lib, entry))
+                    self.assertEqual(cli("run", self.module, "run", "7"), "3")
+                    self.compile(guest(lib, entry.replace("w.box.items :=", "ys :=")), "own_argument")
+                    self.compile(guest(lib.replace("  return &ys[..]", "  return &xs[..]"), entry),
+                                 "own_argument")
+
+    def test_direct_view_rename_keeps_range(self):
+        source = """io run (n: U32): U32 =>
+  let xs: #[3; U32] = #[n, 2, 3]
+  let a = &xs[0..1]
+  let b = a
+  xs[1] := 41
+  if b.length == 0: return 0
+  return b[0] + xs[1]
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "48")
+        self.compile(source.replace("xs[1] :=", "xs[0] :="), "aliased_update")
+        self.compile(source.replace("let b = a", "let pair = (a, n)")
+                     .replace("if b.length", "let (b, _) = pair\n  if b.length"), "aliased_update")
+        self.compile(source.replace("let b = a", "let b = a\n  let rest = &xs[1..]")
+                     .replace("return b[0]", "return rest.length + b[0]"), "aliased_update")
+
+    def test_nested_temporary_projection_discards_only_unused_views(self):
+        source = """type Line is data = $Line { text: #[U32], history: &[U32] }
+type Page is data = $Page { line: Line }
+func page (xs: #[U32]): Page =>
+  return $Page { line: $Line { text: @copy xs, history: &xs[..] } }
+io run (n: U32): U32 =>
+  let xs = #[n]
+  let text = (page xs).line.text
+  xs := self.push 1
+  text := self.push 2
+  return text.length * 10 + xs.length
+"""
+        self.compile(source)
+        self.assertEqual(cli("run", self.module, "run", "7"), "22")
+        self.compile(source.replace(".line.text", ".line.history").replace("  text := self.push 2\n", ""),
+                     "own_argument")
+        self.compile(source.replace("let text = (page xs).line.text", "let saved = page xs\n  let text = saved.line.text")
+                     .replace("text.length * 10", "saved.line.history.length * 10"), "own_argument")
+        self.compile(source.replace("text: @copy xs", "text: xs"), "result_not_owned")
+
+    def test_wave14_open_record_borrowed_field_and_shell_own_soundness(self):
+        # Writing a borrowed array into an open `own` record field must fail
+        # `result_not_owned` just like the concrete record version.
+        borrowed_field = """type Box is data = $Box { x: U32, xs: #[4; U32] }
+const pool: #[4; U32] = #[10u32, 20u32, 30u32, 40u32]
+
+@[noinline]
+func sneaky (own b) -> (p: #[4; U32]) =>
+  b.xs := p
+  return b
+
+io run (x: U32): U32 =>
+  let b = $Box { x: 0u32, xs: #[1u32, 2u32, 3u32, 4u32] }
+  let c = sneaky b pool
+  return c.xs[0] + x
+"""
+        self.compile(borrowed_field, "result_not_owned")
+
+        # Replacing an open `own` field with an `own` array or plain scalar stays accepted.
+        owned_field = """type Box is data = $Box { x: U32, xs: #[4; U32] }
+
+@[noinline]
+func replace_owned (own b) -> (own p: #[4; U32]) =>
+  b.xs := p
+  return b
+
+@[noinline]
+func set_scalar (own b) -> (v: U32) =>
+  b.x := v
+  return b
+
+io run (n: U32): U32 =>
+  let b = $Box { x: 1u32, xs: #[1u32, 2u32, 3u32, 4u32] }
+  b := replace_owned self #[n, 2u32, 3u32, 4u32]
+  b := set_scalar self (n + 5u32)
+  return b.xs[0] + b.x
+"""
+        self.compile(owned_field)
+        self.assertEqual(cli("run", self.module, "run", "7"), "19")
+
+        # An open-record `own` function must not receive `shell_own_mask` and
+        # accept a borrowed record returned from a polymorphic reader.
+        shell_bypass = """type Box is data = $Box { xs: #[4; U32] }
+const pool: #[4; U32] = #[10u32, 20u32, 30u32, 40u32]
+
+@[noinline]
+func pick_second (own b) -> p => return p
+
+@[noinline]
+func mutator (own r) -> (v: U32) =>
+  r.xs[0] := v
+  return r
+
+io run (x: U32): U32 =>
+  let b = $Box { xs: #[1u32, 2u32, 3u32, 4u32] }
+  let bad = $Box { xs: pool }
+  let c = pick_second b bad
+  let d = mutator c x
+  return d.xs[0] + bad.xs[0]
+"""
+        self.compile(shell_bypass, "own_argument")
+
+    def test_wave18_polymorphic_open_record_and_indexed_smuggling(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        reject_cases = [
+            ("open_param_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  return w
+@[noinline]
+func edit_xs (own w) =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  w := smuggle self pool
+  w := edit_xs self
+  return 0u32
+"""),
+            ("open_direct_write", "aliased_update", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  w := smuggle self pool
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return 0u32
+"""),
+            ("boxed_smuggle_id", "own_argument", f"""const pool: #[U32] = #[10u32, 20u32]
+type Big is data = $Big {{ xs: #[U32], {pad} }}
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  return w
+@[noinline]
+func id_big (own w: Big): Big => return w
+io run (n: U32): U32 =>
+  let w = $Big {{ xs: #[1u32, 2u32], {pad_init} }}
+  w := smuggle self pool
+  w := id_big self
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return 0u32
+"""),
+            ("tuple_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  return (w, 1u32)
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  let (w2, _) = smuggle w pool
+  let _ = edit_xs w2
+  return 0u32
+"""),
+            ("chained_update", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  w.tag := 7u32
+  return w
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  w := smuggle self pool
+  w := edit_xs self
+  return 0u32
+"""),
+            ("field_read_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> b =>
+  w.xs := b.xs
+  return w
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  let src = $Small { xs: pool, tag: 0u32 }
+  w := smuggle self src
+  w := edit_xs self
+  return 0u32
+"""),
+            ("helper_pass_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  return w
+func pass (own w) -> (v: a) => return smuggle w v
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  w := pass self pool
+  w := edit_xs self
+  return 0u32
+"""),
+            ("indexed_open_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { rows: #[#[U32]], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  if 0u32 < w.rows.length:
+    w.rows[0] := v
+  return w
+@[noinline]
+func edit_row (own w: Small): Small =>
+  if 0u32 < w.rows.length and 0u32 < w.rows[0].length:
+    w.rows[0][0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { rows: #[#[1u32]], tag: n }
+  w := smuggle self pool
+  w := edit_row self
+  return 0u32
+"""),
+            ("pick_second_bare_array", "aliased_update", """const pool: #[U32] = #[10u32, 20u32]
+type Box is data = $Box { xs: #[U32] }
+@[noinline]
+func pick_second (own b) -> p => return p
+io run (n: U32): U32 =>
+  let b = $Box { xs: #[1u32, 2u32] }
+  let xs = pick_second b pool
+  if 0u32 < xs.length:
+    xs[0] := n
+  return pool[0]
+"""),
+            ("indexed_read_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+type Rows is data = $Rows { rows: #[#[U32]] }
+func smuggle (own w) -> b =>
+  if 0u32 < b.rows.length:
+    w.xs := b.rows[0u32]
+  return w
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  let src = $Rows { rows: #[pool] }
+  w := smuggle self src
+  w := edit_xs self
+  return 0u32
+"""),
+            ("method_at_read_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+type Rows is data = $Rows { rows: #[#[U32]] }
+func smuggle (own w) -> b =>
+  if 0u32 < b.rows.length:
+    w.xs := b.rows.at 0u32
+  return w
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  let src = $Rows { rows: #[pool] }
+  w := smuggle self src
+  w := edit_xs self
+  return 0u32
+"""),
+        ]
+        for label, code, src in reject_cases:
+            with self.subTest(reject=label):
+                self.compile(src, code)
+
+        valid = """type Small is data = $Small { xs: #[U32], tag: U32 }
+func set_tag (own w) -> (v: a) =>
+  w.tag := v
+  return w
+func copy_tag (own w) -> b =>
+  w.tag := b.tag
+  return w
+func write_at (own w) -> (v: a) =>
+  if 0u32 < w.xs.length:
+    w.xs[0] := v
+  return w
+func replace_xs (own w) -> (own v: a) =>
+  w.xs := v
+  return w
+@[noinline]
+func bump (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := w.xs[0] + 1u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: 0u32 }
+  let src = $Small { xs: #[7u32], tag: n }
+  w := set_tag self 3u32
+  w := copy_tag self src
+  w := write_at self (n + 10u32)
+  w := bump self
+  let head = w.xs[0] + w.tag
+  w := replace_xs self #[head, src.xs[0]]
+  w := bump self
+  return w.xs[0] + w.xs[1]
+"""
+        self.compile(valid)
+        self.assertEqual(cli("run", self.module, "run", "5"), "29")
+
+    def test_wave19_parenthesized_single_name_alias_in_stored_inputs(self):
+        good = """func push_once (own xs: #[a]) -> (item: a): #[a] =>
+  let alias = (item)
+  return xs.push alias
+
+io run (n: U32): U32 =>
+  let rows: #[#[U32]] = #[]
+  rows := push_once self #[n, 2u32]
+  if 0u32 < rows.length and 0u32 < rows[0].length:
+    rows[0][0] := rows[0][0] + 5u32
+    return rows[0][0]
+  return 0u32
+"""
+        self.compile(good)
+        self.assertEqual(cli("run", self.module, "run", "7"), "12")
+        bad = """func push_twice (own xs: #[a]) -> (item: a): #[a] =>
+  let alias = (item)
+  xs := self.push alias
+  return xs.push alias
+
+io run (n: U32): U32 =>
+  let rows: #[#[U32]] = #[]
+  rows := push_twice self #[n, 2u32]
+  if 0u32 < rows.length and 0u32 < rows[0].length:
+    rows[0][0] := rows[0][0] + 5u32
+    return rows[0][0]
+  return 0u32
+"""
+        self.compile(bad, "aliased_update")

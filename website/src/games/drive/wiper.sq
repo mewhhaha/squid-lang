@@ -1,0 +1,152 @@
+// Water dammed by a moving wiper. Split each rubber edge into equal
+// lengths, and keep both water volume and suspended dirt in every
+// length. The two extra cells collect the runoff at the heel and tip.
+// Distances here and in rain.sq are millimetres.
+pub type Blade is data = $Blade { heel: F32, tip: F32, x: F32, y: F32 }
+pub type Pool is data = $Pool { water: F32, dirt: F32 }
+pub const sections: U32 = 32
+pub const dry: Pool = $Pool { water: 0.0, dirt: 0.0 }
+pub func empty (_: Unit): #[Pool] => Array.create (sections + 2) dry
+
+pub func pitch (blade: Blade): F32 => (blade.tip - blade.heel) / U32.to_f32 sections
+pub func centre (blade: Blade) -> (i: U32): F32 =>
+  return blade.heel + (U32.to_f32 i - 0.5) * pitch blade
+
+func blend (a: Pool) -> (b: Pool) -> (fraction: F32): Pool =>
+  return $Pool { water: a.water + fraction*b.water, dirt: a.dirt + fraction*b.dirt }
+
+// Distribute the incoming volume across both neighbouring centres.
+// A drop at either end still lands entirely on the blade.
+func split_at (blade: Blade) -> (radius: F32): (U32,F32) =>
+  let where = clamp 1.0 (U32.to_f32 sections) (0.5 + (radius-blade.heel) / pitch blade)
+  let i = F32.to_u32 where
+  return (i,where-i.to_f32)
+
+pub func catch (line: own #[Pool]) -> (blade: Blade) -> (radius: F32) -> (water: F32) -> (silt: F32): #[Pool] =>
+  let (i,split) = split_at blade radius
+  let portion = $Pool { water, dirt: water*silt }
+  if i+1 < line.length and i < line.length:
+    line[i] := blend self portion (1.0-split)
+    line[i+1] := blend self portion split
+  return line
+
+// A thin viscous film driven by acceleration and surface shear. For
+// water, kinematic viscosity is about 1 mm²/s. The profile along the
+// rubber is shallow and triangular. Roughness, dirt and the support
+// clips limit the speed on a flooded blade.
+func velocity (p: Pool) -> (width: F32) -> (acceleration: F32) -> (wind: F32): F32 =>
+  let depth = 0.31 * sqrt (p.water/width)
+  let drag = 1.0 + 5.0*p.dirt/p.water
+  let force = acceleration*depth + 0.045*wind
+  let drive = force * smoothstep 0.17 0.68 (abs force)
+  let flow = (1000.0/3.0)*drive*depth / drag
+  return flow / sqrt (1.0 + flow*flow/144400.0)
+
+// Project gravity, cornering and wind onto the rubber. The rotating
+// frame contributes rω² towards the tip, even on the return stroke.
+// Keep each upwind step shorter than a cell. Flux leaves one cell
+// and enters the next with exactly the same concentration of dirt.
+func flux (line: #[Pool]) -> (blade: Blade) -> (gravity: F32) -> (wind: F32) -> (omega: F32) -> (step: F32): #[Pool] =>
+  let width = pitch blade
+  let spread = min 0.035 (step*61.0 / (width*width))
+  let next = empty ()
+  for i in 0..line.length:
+    let p = line[i]
+    if p.water > 0.0 and i < next.length:
+      if i == 0 or i+1 >= next.length:
+        next[i] := blend self p 1.0
+      else:
+        let a = gravity + centre blade i * 0.001 * omega*omega
+        let travel = velocity p width a wind * step / width
+        let back = spread + max 0.0 (0.0-travel)
+        let ahead = spread + max 0.0 travel
+        next[i] := blend self p (1.0-back-ahead)
+        if i > 0 and i-1 < next.length:
+          next[i-1] := blend self p back
+        if i+1 < next.length:
+          next[i+1] := blend self p ahead
+  return next
+
+pub func flow (line: own #[Pool]) -> (blade: Blade) -> (gravity: F32) -> (wind: F32) -> (omega: F32) -> (dt: F32): #[Pool] =>
+  let width = pitch blade
+  let count = max 1u32 (F32.to_u32 (dt * 540.0 / width + 0.99999))
+  let step = dt / U32.to_f32 count
+  // Average two complete conservative steps with the starting line.
+  // This keeps the water positive while allowing the flow to slow as
+  // a mound spreads into the shallower cells around it.
+  for _ in 0..count:
+    let first = flux line blade gravity wind omega step
+    let next = flux first blade gravity wind omega step
+    for i in 0..line.length:
+      if i < next.length:
+        line[i].water := 0.5 * (self + next[i].water)
+        line[i].dirt := 0.5 * (self + next[i].dirt)
+  return line
+
+// A drop is carried only after reaching the rubber. Split its mass
+// between adjacent time samples so both volume and the mean arrival
+// time are retained. The final sample cannot flow until the next step.
+pub type Deposit is data = $Deposit { radius: F32, part: F32, water: F32, dirt: F32, streak: U32 }
+pub type Tint is data = $Tint { index: U32, change: F32 }
+pub const film: F32 = 0.22
+
+// Large beads leave a smear behind the rubber. Pool and bead mix
+// at the lip before it passes. Moving dirt out of the streak must
+// move exactly the same amount into the ridge, and vice versa.
+// Water here is the volume retained by the blade, in cubic mm.
+func exchange (cell: Pool) -> (water: F32) -> (silt: F32): (Pool,F32) =>
+  let incoming = water/(1.0-film)
+  let dilution = (cell.dirt-silt*cell.water)/max 0.000001 (cell.water+incoming)
+  let change = 0.82*dilution
+  let held = cell.dirt + water*silt - (incoming-water)*change
+  return ($Pool { water: cell.water+water, dirt: held },change)
+
+pub func fill (line: own #[Pool]) -> (blade: Blade) -> (hits: #[Deposit]) -> (gravity: F32) -> (wind: F32) -> (omega: F32) -> (dt: F32): (#[Pool],#[Tint]) =>
+  if hits.length == 0:
+    return (flow line blade gravity wind omega dt,#[])
+  let tints: #[Tint] = #[]
+  let steps = max 1u32 (F32.to_u32 (120.0*dt+0.99999))
+  let interval = dt / steps.to_f32
+  for i in 0..steps+1:
+    for hit in hits:
+      let weight = 1.0 - abs (hit.part*steps.to_f32 - i.to_f32)
+      if weight > 0.0:
+        let water = weight*hit.water
+        if hit.streak == 0:
+          line := catch self blade hit.radius water hit.dirt
+        else:
+          let (j,split) = split_at blade hit.radius
+          if j < line.length and j+1 < line.length:
+            let (left,a) = exchange line[j] ((1.0-split)*water) hit.dirt
+            let (right,b) = exchange line[j+1] (split*water) hit.dirt
+            line[j] := left
+            line[j+1] := right
+            let change = weight*lerp a b split
+            tints := self.push ($Tint { index: hit.streak-1, change })
+    if i < steps:
+      line := flow self blade gravity wind omega interval
+  return (line,tints)
+
+// The film left at the reversal is independent of the returning
+// rubber. Retain its initial cross sections while the ridge breaks up.
+pub type Spill is data = $Spill {
+  near: #[Pool], far: #[Pool], born: F32, blade: F32, way: F32, seed: U32,
+}
+pub func clear (_: Unit): Spill =>
+  return $Spill { near: #[], far: #[], born: 0.0, blade: 0.0, way: 0.0, seed: 0 }
+
+pub const lifetime: F32 = 0.41
+
+// Capillary time sqrt(rho * length³ / tension) for water at 72 mN/m,
+// with length in mm. Contact-line pinning delays some portions of the
+// film. Suspended mud also slows retraction.
+pub func delay (p: Pool) -> (width: F32) -> (seed: F32): F32 =>
+  let length = sqrt (1.0 + p.water/width)
+  let capillary = sqrt (length*length*length / 72000.0)
+  let dirt = p.dirt / max 0.00001 p.water
+  let pin = seed * seed
+  return min 0.344 (0.017 + 0.128*pin + (1.0+1.4*dirt)*(1.6+6.0*pin)*capillary)
+
+pub func stop (near: #[Pool]) -> (far: #[Pool]) -> (born: F32) -> (blade: F32) -> (seed: U32): Spill =>
+  let way = if blade > 0.0 then 1.0 else -1.0
+  return $Spill { near: near.copy, far: far.copy, born, blade, way, seed }

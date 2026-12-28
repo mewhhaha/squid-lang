@@ -1,11 +1,12 @@
 """Code generation and runtime laws for the rasterizer reductions."""
 
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
 
-from support import COMPILER, HERE, ROOT, cli, with_calls
+from support import COMPILER, HERE, ROOT, cli, with_calls, without_generation_checks
 
 FIXTURES = ROOT / "compiler-goose/tests/fixtures"
 
@@ -50,7 +51,7 @@ class RasterLoops(unittest.TestCase):
 
         self.assertIn("i64.lt_u", body(wat, "adjacent"))
         for fn in ("adjacent", "offset", "guarded", "scan"):
-            self.assertNotIn("unreachable", body(wat, fn))
+            self.assertNotIn("unreachable", without_generation_checks(body(wat, fn)))
         for fn, data, result in [
             ("adjacent", "#[1, 3, 5]", "8"),
             ("adjacent", "#[4294967295]", "0"),
@@ -63,7 +64,8 @@ class RasterLoops(unittest.TestCase):
             ("short", "0", "true"),
         ]:
             self.assertEqual(cli("run", module, fn, data), result)
-        self.assertIn("if (result i32)", body(wat, "short"))
+        # `short` short-circuits the `or` directly via `br_if` before `i32.div_u`.
+        self.assertRegex(body(wat, "short"), r"i32\.eq\s+br_if[\s\S]*i32\.div_u")
         self.assertIn("if (result i32)", body(wat, "scan"))
 
     def test_runtime_checked_offsets(self):
@@ -74,7 +76,7 @@ class RasterLoops(unittest.TestCase):
 
         module, wat = self.build("kernel_ranges", "checked", checked)
         for fn in ("adjacent", "offset"):
-            self.assertNotIn("unreachable", body(wat, fn))
+            self.assertNotIn("unreachable", without_generation_checks(body(wat, fn)))
         self.assertEqual(cli("run", module, "adjacent", "#[1, 3, 5]"), "8")
         self.assertEqual(cli("run", module, "offset", "#[1, 2, 3, 4, 5]"), "7")
 
@@ -82,7 +84,7 @@ class RasterLoops(unittest.TestCase):
         # is safe without the matching guard.
         short, short_wat = self.build("kernel_ranges", "underflow", lambda source: checked(source).replace(
             "a.length >= 3 and ", ""))
-        self.assertIn("unreachable", body(short_wat, "offset"))
+        self.assertIn("unreachable", without_generation_checks(body(short_wat, "offset")))
         cli("run", short, "offset", "#[1]", status=3)
 
         def remaining(source):
@@ -90,7 +92,7 @@ class RasterLoops(unittest.TestCase):
                 "a.length >= 3 and i < a.length - 3", "i <= a.length and a.length - i >= 4")
 
         rest, rest_wat = self.build("kernel_ranges", "remaining", remaining)
-        self.assertNotIn("unreachable", body(rest_wat, "offset"))
+        self.assertNotIn("unreachable", without_generation_checks(body(rest_wat, "offset")))
         self.assertEqual(cli("run", rest, "offset", "#[1, 2, 3, 4, 5]"), "7")
         self.assertEqual(cli("run", rest, "offset", "#[4294967295]"), "0")
 
@@ -291,6 +293,11 @@ io speculate (n: U32): U32 =>
         self.assertRegex(report, r"opt: parallel-batch .*outcome=declined reason=may-allocate")
         control = HERE / "compiler/pure_lazy_use_dispatches_via_squid_par_and_runs_aot_multithreaded.sq"
         self.assertRegex(self.report(control), r"opt: parallel-batch .*outcome=known reason=worker")
+        # A host finds the captured arrays by this tag (SQ2). SQ1, 0x5311, had other slots.
+        cli("build", control, self.work / "parallel.wasm", "--no-cache")
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", self.work / "parallel.wasm"], text=True)
+        constants = [int(value) for value in re.findall(r"i32\.const (\d+)", wat)]
+        self.assertEqual({value >> 16 for value in constants if value >> 24 == 0x53}, {0x5312})
 
     def test_nested_yield(self):
         module, wat = self.build("wide_producer")

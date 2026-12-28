@@ -1900,7 +1900,7 @@ fn flatAccumulator(self_: Types&, ty: Ty) -> bool {
 }
 
 // Whether values of `ty` are boxed: a pointer to their flat words.
-fn boxed(self_: Types&, ty: Ty) -> bool, Error {
+recursive fn boxed(self_: Types&, ty: Ty) -> bool, Error {
     let cached = self_.meta[ty].boxed;
     if cached != 0 { return cached == 2, Error.none; }
     let tag = self_.node(ty).tag;
@@ -1910,8 +1910,25 @@ fn boxed(self_: Types&, ty: Ty) -> bool, Error {
     }
     let slot, error = flatSlot(self_, ty);
     if error != Error.none { return false, error; }
-    let is_b = self_.meta[ty].recursive_.present ||
-        ((slot.len as i64) > box_words && (slot.len > accumulator_words || !flatAccumulator(self_, ty)));
+    var is_b = self_.meta[ty].recursive_.present || slot.len > accumulator_words;
+    if !is_b && (slot.len as i64) > box_words && !flatAccumulator(self_, ty) {
+        // Plain data has no storage that a loop or function has to keep.
+        let holds, error = tyHoldsMemory(self_, ty);
+        if error != Error.none { return false, error; }
+        is_b = holds;
+        // A function returns its state in a tuple with something else, which is taken apart by the caller.
+        if holds && tag == Tag.tuple {
+            is_b = false;
+            for index in 0..(self_.tupleItems(ty).len as i64) {
+                let item = self_.tupleItems(ty)[index];
+                let is_large, error = boxed(self_, item);
+                if error != Error.none { return false, error; }
+                let words, error = flatSlot(self_, item);
+                if error != Error.none { return false, error; }
+                if is_large && words.len > 1 { is_b = true; break; }
+            }
+        }
+    }
     if is_b {
         self_.meta[ty].boxed = 2;
         self_.meta[ty].reg_layout = Slot { true, 0, 1 };

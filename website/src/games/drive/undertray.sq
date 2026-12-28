@@ -1,0 +1,79 @@
+// The rally conversion adds a folded sump guard between the front
+// wheels. Use the same inner limit as the steering clearance in coach.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as coach from "./coach"
+import * as fleet from "./fleet"
+import { Chassis } from "./fleet"
+import * as shape from "./shape"
+import { Shape, corner, rod, stuff } from "./shape"
+
+const plate = stuff 0x645e54 0.53 0.78 shape.plain 0.61
+const stone = stuff 0x232423 0.77 0.24 shape.plain 0.44
+const strap = stuff 0x494741 0.57 0.61 shape.plain 0.53
+const nut = stuff 0x938776 0.36 0.82 shape.plain 0.68
+const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+
+// Section through the rolled return under a door. The flat panel at
+// the driver's heels stops short of the exposed lip of the rocker.
+pub func floor (out: own Shape) -> (car: Chassis) -> (reach: F32): Shape =>
+  let mid = fleet.axle_mid car
+  let low = coach.rocker car
+  let end = coach.across car low mid
+  let inner = coach.tunnel car
+  for side in #[-1.0,1.0]:
+    let first = out.count
+    for z in #[mid-reach, mid+reach]:
+      let x = vec side 0.0 0.0
+      let start = vec 0.0 0.0 z
+      for (w,h,amount) in #[
+        (inner-0.002,0.177,0.0), (inner+0.026,0.178,0.08),
+        (end-0.092,low-0.027,0.28), (end-0.044,low-0.019,0.45),
+        (end-0.026,low-0.007,0.85), (end-0.019,low+0.003,2.4),
+        (end-0.016,0.251,7.0),
+      ]:
+        out := corner self (start+x*w+y*h) (x*amount-y) 0.0 0.0 stone
+    out := shape.weave self first 2 7 (side < 0.0)
+  return out
+
+// A curved leading edge rises in front of the sump. Turn the corners
+// progressively higher and inward, clear of the swept front tyre.
+pub func guard (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
+  let axle = fleet.axle_mid car + car.wheelbase*0.5
+  let width = coach.tunnel car-0.033
+  let nose = min (car.length*0.5-axle-0.15) 0.457
+  let start = out.count
+  let profile = #[
+    (-0.339,0.192,0.748,-1.27), (-0.282,0.156,0.850,-0.39),
+    (-0.244,0.146,0.869,-0.10), (0.117,0.142,0.959,0.04),
+    (0.199,0.151,0.982,0.18), (nose-0.114,0.178,0.983,0.363),
+    (nose-0.047,0.209,0.956,0.591), (nose-0.018,0.233,0.916,1.205),
+    (nose,0.285,0.852,3.54),
+  ]
+  for (z,h,w,slope) in profile:
+    for (r,fold,gradient) in #[
+      (-1.0,0.085,-5.7), (-0.967,0.037,-1.28), (-0.923,0.022,-0.46),
+      (-0.804,0.008,-0.19),(-0.541,0.002,-0.042),(0.0,0.0,0.0),
+      (0.541,0.002,0.042),(0.804,0.008,0.19),(0.923,0.022,0.46),
+      (0.967,0.037,1.28),(1.0,0.085,5.7),
+    ]:
+      let curve = 0.035*r*r*smoothstep 0.105 nose z
+      let p = vec (r*width*w) (h+fold) (axle+z-curve)
+      out := corner self p (vec gradient (-1.0) slope) r z plate
+  out := shape.weave self start profile.length 11 false
+  if simple: return out
+  for side in #[-1.0,1.0]:
+    // Two shallow reinforcing ribs and the washers on four fasteners.
+    let x = width*side
+    let a = vec (x*0.32) 0.148 (axle-0.223)
+    let b = vec (x*0.32) 0.145 (axle+0.098)
+    let c = vec (x*0.32) 0.155 (axle+0.187)
+    out := shape.beading self a b 0.008 0.009 8 strap
+    out := shape.beading self b c 0.009 0.003 8 strap
+    for p in #[vec (x*0.615) 0.153 (axle-0.219), vec (x*0.682) 0.151 (axle+0.121)]:
+      let seat = p-y*0.006
+      let top = seat-y*0.005
+      out := rod self p seat 0.018 0.016 12 strap
+      out := rod self seat top 0.011 0.011 6 nut
+      out := rod self top (top-y*0.001) 0.011 0.0 6 nut
+  return out

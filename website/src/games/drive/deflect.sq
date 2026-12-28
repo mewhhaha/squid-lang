@@ -1,0 +1,249 @@
+// A stone sweeps through the moving car's frame. Build a static
+// hierarchy from the shell and window triangles when the car loads.
+// Wheel spokes, moving wipers and the crew are not part of that shell.
+import { Vec3 } from "std/vector"
+import { vec, real, word, at } from "./bits"
+import * as shape from "./shape"
+
+pub const screen: U32 = 256
+const zero: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+
+type Face is data = $Face { a: Vec3, b: Vec3, c: Vec3, material: U32 }
+type Box is data = $Box { low: Vec3, high: Vec3, start: U32, end: U32, child: U32, skip: U32 }
+pub type Hull is data = $Hull { faces: #[Face], boxes: #[Box], extent: F32 }
+
+func vertex (mesh: shape.Shape) -> (k: U32): Vec3 =>
+  let i = 8 * word mesh.corners k
+  return vec (real mesh.points i) (real mesh.points (i+1)) (real mesh.points (i+2))
+
+func append (faces: own #[Face]) -> (mesh: shape.Shape) -> (start: U32) -> (end: U32): #[Face] =>
+  for k in (start/3)..(end/3):
+    let i = k*3
+    let trait = word mesh.points (8 * word mesh.corners i + 7)
+    let kind = (trait >> 16) & 255
+    if kind == shape.wiper or kind == shape.mudguard: continue
+    let a = vertex mesh i
+    let b = vertex mesh (i+1)
+    let c = vertex mesh (i+2)
+    let n = (b-a).cross (c-a)
+    if n.dot n < 0.0000000000000001: continue
+    // Both formed sheets feed water. Their normal selects the side
+    // of the cabin. The door panes stay out of these two films.
+    let material = if kind == shape.glass and trait >> 24 != 0 then screen else kind
+    faces := self.push ($Face { a, b, c, material })
+  return faces
+
+@[inline] func lower (a: Vec3) -> (b: Vec3): Vec3 => vec (min a.x b.x) (min a.y b.y) (min a.z b.z)
+@[inline] func higher (a: Vec3) -> (b: Vec3): Vec3 => vec (max a.x b.x) (max a.y b.y) (max a.z b.z)
+
+func span (start: U32) -> (end: U32) -> (skip: U32): Box => $Box { low: zero, high: zero, start, end, child: 0, skip }
+
+// Children sit side by side. A missed box follows its skip link straight
+// to the next subtree. Traversal never needs a stack or a candidate list.
+pub func index (body: shape.Shape) -> (panel: U32) -> (count: U32) -> (last: U32) -> (windows: shape.Shape): Hull =>
+  let faces: #[Face] = Array.with_capacity ((last-count+windows.corners.length)/3)
+  faces := append self body 0 panel
+  faces := append self body (panel+count) last
+  faces := append self windows 0 windows.corners.length
+  // Each strip in the procedural mesh already groups neighbouring
+  // triangles. Bound each group once, then merge from the leaves up.
+  let leaves = (faces.length + 5)/6
+  let boxes = #[span 0 leaves 0]
+  let i = 0u32
+  while i < boxes.length:
+    let box = @copy boxes[i]
+    if box.end > box.start+1:
+      let pivot = (box.start+box.end)/2
+      box.child := boxes.length
+      boxes := self.push (span box.start pivot (box.child+1))
+      boxes := self.push (span pivot box.end box.skip)
+    else:
+      let low = vec 100.0 100.0 100.0
+      let high = vec (-100.0) (-100.0) (-100.0)
+      box.start := self*6
+      box.end := min faces.length (self*6)
+      for k in box.start..box.end:
+        if k < faces.length:
+          let f = faces[k]
+          low := lower self (lower f.a (lower f.b f.c))
+          high := higher self (higher f.a (higher f.b f.c))
+      box.low := low
+      box.high := high
+    if i < boxes.length:
+      boxes[i] := box
+    i := self+1
+  while i > 0:
+    i := self-1
+    if i < boxes.length:
+      let n = boxes[i].child
+      if n > 0 and n < boxes.length and n+1 < boxes.length:
+        let low = lower boxes[n].low boxes[n+1].low
+        let high = higher boxes[n].high boxes[n+1].high
+        boxes[i].low := low
+        boxes[i].high := high
+  let extent = 0.0
+  if boxes.length > 0 and faces.length > 0:
+    extent := (higher (boxes[0].low*(-1.0)) boxes[0].high).length
+  return $Hull { faces, boxes, extent }
+
+pub type Hit is data = $Hit { time: F32, normal: Vec3, material: U32 }
+const clear: Hit = $Hit { time: 2.0, normal: zero, material: 0 }
+
+@[inline] func inverse (v: F32): F32 => if abs v < 0.00000001 then 100000000.0 else 1.0/v
+
+@[inline] func crosses (lo: Vec3) -> (hi: Vec3) -> (inv: Vec3) -> (r: F32) -> (until: F32): Bool =>
+  let x = (lo.x-r)*inv.x
+  let u = (hi.x+r)*inv.x
+  let y = (lo.y-r)*inv.y
+  let v = (hi.y+r)*inv.y
+  let z = (lo.z-r)*inv.z
+  let w = (hi.z+r)*inv.z
+  let enter = max 0.0 (max (min x u) (max (min y v) (min z w)))
+  let leave = min until (min (max x u) (min (max y v) (max z w)))
+  return enter <= leave
+// Time the centre of a sphere enters a circle in the plane normal
+// to an edge, or a sphere around its endpoint. Rationalising the
+// smaller root keeps the first contact stable on a long sweep.
+@[inline] func root (p: Vec3) -> (d: Vec3) -> (r: F32): F32 =>
+  let b = p.dot d
+  if b >= 0.0: return 2.0
+  let c = p.dot p - r*r
+  if c <= 0.0: return 0.0
+  // Use perpendicular distance for the discriminant. Subtracting
+  // two quantities of the order of the fourth power of the throw
+  // loses a millimetre-scale target on a long single-precision sweep.
+  let off = p.cross d
+  let h = r*r * d.dot d - off.dot off
+  return if h < 0.0 then 2.0 else c / (sqrt h - b)
+
+func rim (hit: own Hit) -> (p: Vec3) -> (edge: Vec3) -> (d: Vec3) -> (r: F32) -> (tag: U32): Hit =>
+  let end = root p d r
+  if end <= 1.0 and end < hit.time:
+    hit := $Hit { time: end, normal: (p+d*end).normalized, material: tag }
+  let square = edge.dot edge
+  let a = p.dot edge / square
+  let b = d.dot edge / square
+  let offset = p - edge*a
+  let move = d - edge*b
+  let t = root offset move r
+  if t <= 1.0 and t < hit.time:
+    let along = a + t*b
+    if along > 0.0 and along < 1.0:
+      hit := $Hit { time: t, normal: (offset+move*t).normalized, material: tag }
+  return hit
+
+func triangle (hit: own Hit) -> (f: Face) -> (start: Vec3) -> (d: Vec3) -> (r: F32): Hit =>
+  let ab = f.b-f.a
+  let ac = f.c-f.a
+  let n = (ab.cross ac).normalized
+  let p = start - f.a
+  let h = p.dot n
+  let rate = d.dot n
+  let far = h + rate*min 1.0 hit.time
+  if min h far > r or max h far < 0.0-r: return hit
+  let bc = f.c-f.b
+  let ca = f.a-f.c
+  let b = start - f.b
+  let c = start - f.c
+  if h*rate < 0.0:
+    let t = max 0.0 ((abs h-r)/abs rate)
+    if t >= hit.time or t > 1.0: return hit
+    let shift = d*t
+    if (ab.cross (p+shift)).dot n >= 0.0 and (bc.cross (b+shift)).dot n >= 0.0 and (ca.cross (c+shift)).dot n >= 0.0:
+      return $Hit { time: t, normal: if h < 0.0 then n*(-1.0) else n, material: f.material }
+  hit := rim self p ab d r f.material
+  hit := rim self b bc d r f.material
+  return rim hit c ca d r f.material
+
+// The caller supplies both endpoints in the local frame at their
+// respective times. Covers both a moving chip and a moving panel.
+pub func trace (hull: Hull) -> (a: Vec3) -> (b: Vec3) -> (r: F32): Hit =>
+  let d = b-a
+  let inv = vec (inverse d.x) (inverse d.y) (inverse d.z)
+  // Keep the slab test conservative for parallel or grazing motion.
+  let margin = r + 0.000002
+  let hit = clear
+  let i = 0u32
+  while i < hull.boxes.length:
+    let box = hull.boxes[i]
+    if crosses (box.low-a) (box.high-a) inv margin (min 1.0 hit.time):
+      if box.child > 0:
+        i := box.child
+        continue
+      for k in box.start..box.end:
+        if k < hull.faces.length:
+          let f = hull.faces[k]
+          let low = lower f.a (lower f.b f.c)
+          let high = higher f.a (higher f.b f.c)
+          if crosses (low-a) (high-a) inv margin (min 1.0 hit.time):
+            hit := triangle self f a d r
+    i := box.skip
+    if i == 0: break
+  return hit
+
+type Pose is data = $Pose { left: Vec3, up: Vec3, ahead: Vec3, middle: Vec3 }
+pub type Moving is data = $Moving { index: U32, model: U32, a: Pose, b: Pose }
+
+func frame (poses: #[F32]) -> (i: U32): Pose =>
+  let read = (func (j: U32): Vec3 => vec (at poses j) (at poses (j+1)) (at poses (j+2)))
+  return $Pose { left: read i, up: read (i+3), ahead: read (i+6), middle: read (i+9) }
+
+pub func moving (index: U32) -> (model: U32) -> (base: U32) -> (before: #[F32]) -> (now: #[F32]): Moving =>
+  return $Moving { index, model, a: frame before base, b: frame now base }
+
+@[inline] func vector (pose: Pose) -> (v: Vec3): Vec3 =>
+  return pose.left*v.x + pose.up*v.y + pose.ahead*v.z
+
+@[inline] func local (pose: Pose) -> (p: Vec3): Vec3 =>
+  let v = p-pose.middle
+  return vec (v.dot pose.left) (v.dot pose.up) (v.dot pose.ahead)
+
+// Keep the exact point on the moving panel for splatter and audio.
+// The velocity of the panel includes its rotation around the car.
+pub type Contact is data = $Contact {
+  step: F32, index: U32, material: U32, normal: Vec3,
+  point: Vec3, here: Vec3, outward: Vec3, velocity: Vec3, tangent: Vec3,
+}
+const miss: Contact = $Contact {
+  step: 2.0, index: 0, material: 0, normal: zero,
+  point: zero, here: zero, outward: zero, velocity: zero, tangent: zero,
+}
+
+pub func sweep (hulls: #[Hull]) -> (cars: #[Moving]) -> (start: Vec3) -> (end: Vec3) -> (r: F32) -> (seconds: F32) -> (dt: F32): Contact =>
+  let best = miss
+  let portion = min 1.0 (seconds/dt)
+  for car in cars:
+    let i = car.model
+    if i >= hulls.length: continue
+    let mesh = hulls[i]
+    let shift = car.b.middle-car.a.middle
+    // A recovery can put a car back on the road in one step.
+    if shift.dot shift > (0.10+dt*80.0)*(0.10+dt*80.0): continue
+    // Conservative bounds, even if a chip leaves the tread halfway
+    // through the step and the car has already covered some distance.
+    let extent = mesh.extent + r
+    let x = start.x-car.b.middle.x + shift.x*portion
+    let z = start.z-car.b.middle.z + shift.z*portion
+    let u = end.x-car.b.middle.x
+    let v = end.z-car.b.middle.z
+    if min x u > extent or max x u < 0.0-extent or min z v > extent or max z v < 0.0-extent:
+      continue
+    let a = local car.a start
+    if portion < 1.0:
+      a := self*portion + local car.b start * (1.0-portion)
+    let b = local car.b end
+    let hit = trace mesh a b r
+    if hit.time < best.step:
+      let point = a + (b-a)*hit.time - hit.normal*r
+      let place = vector car.b point
+      let speed = (shift + place - vector car.a point)*(1.0/dt)
+      let old = portion*(1.0-hit.time)
+      let n = vector car.a hit.normal * old + vector car.b hit.normal * (1.0-old)
+      // A streak follows relative sliding in the panel's own frame.
+      let slide = (b-a)*(1.0/max 0.000001 seconds)
+      best := $Contact {
+        step: hit.time, index: car.index, material: hit.material, normal: hit.normal, point,
+        here: car.b.middle+place, outward: n.normalized, velocity: speed,
+        tangent: slide - hit.normal*(hit.normal.dot slide),
+      }
+  return best

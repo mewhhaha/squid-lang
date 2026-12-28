@@ -19,23 +19,78 @@ import project;
 
 struct Options {
     fmt: bool = false, check: bool = false, stdout: bool = false, stdin: bool = false,
-    json: bool = false, deny: bool = false, performance: bool = true, simplify: bool = false,
+    json: bool = false, deny: bool = false, performance: bool = true, cache: bool = true, simplify: bool = false, entry: Text = "",
 }
-struct Stats {
-    files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0,
-    roots: LibraryRoots = LibraryRoots {..},
-}
+struct Stats { files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0 }
 
-fn lint_file(opts: Options, stats: Stats&, path: Text, s: Text, out: u8[>..]&) -> bool {
+fn scan_file(opts: Options, batch: LintBatch&, roots: LibraryRoots&, path: Text, s: Text) {
     var w: Word[>..] = [];
     var layout: u32[>..] = [];
     let valid = scan(s,w,layout);
-    var issues: Issue[>..] = [];
-    var messages: u8[>..] = [];
-    lint(s,w,issues,messages,path,true,stats.roots);
-    if opts.performance && valid && !performance_lint(path,s,w,issues,messages) {
-        write_stderr(str("Could not complete compiler performance checks for ",path,"\n"));
+    let first = batch.issues.len;
+    lint(s,w,batch.issues,batch.messages,path,true,roots);
+    batch.files.push(LintFile {path,s,first,batch.issues.len,..});
+    if opts.performance && valid { collect_probes(batch,w,opts.entry); }
+}
+
+// A project frame cannot contain two overlays of the same file. Discovery
+// retains repeated arguments, including aliases. Compare source bytes
+// before asking the OS whether two differently spelled paths coincide.
+fn repeated_file(paths: const Text[:], ends: const i64[:], data: Text, path: Text, src: Text) -> bool {
+    var from = 0;
+    for end,i in ends {
+        if path == paths[i] || (src.len > 0 && data[from..end] == src && matching_paths(path,paths[i])) {
+            return true;
+        }
+        from = end;
     }
+    return false;
+}
+
+// Preserve path order, and keep project overlays well below the 64 MiB
+// frame limit. Independent entries and rewriting visits remain sequential.
+fn lint_files(opts: Options, stats: Stats&, paths: const Text[:], out: u8[>..]&) -> bool {
+    var roots = LibraryRoots {..};
+    let share = opts.entry.len > 0 && opts.performance && !opts.simplify;
+    var next = 0;
+    while next < paths.len {
+        let start = next;
+        var ends: i64[>..] = [];
+        var data: u8[>..] = [];
+        while next < paths.len {
+            let path = paths[next];
+            var src: u8[>..] = [];
+            if !read_file(path,src) || (opts.simplify && !rewrite(path,src,roots)) {
+                write_stderr(str("Failed to process ",path,"\n"));
+                return false;
+            }
+            if next > start && (src.len+data.len > 16777216 ||
+               repeated_file(paths[start..next],ends,data,path,src)) { break; }
+            data.append(src);
+            ends.push(data.len);
+            next++;
+            if !share || data.len >= 16777216 || ends.len >= 1024 { break; }
+        }
+        var batch = LintBatch {..};
+        var from = 0;
+        for end,i in ends {
+            scan_file(opts,batch,roots,paths[start+i],data[from..end]);
+            from = end;
+        }
+        if opts.performance && !performance_lint(batch,opts.entry,share && opts.cache) {
+            let path = if share { opts.entry } else { paths[start] };
+            write_stderr(str("Could not complete compiler performance checks for ",path,"\n"));
+        }
+        for f in batch.files {
+            report_file(opts,stats,f.path,f.source,batch.issues[f.first..f.end],batch.messages,out);
+        }
+        stats.files += ends.len;
+    }
+    return true;
+}
+
+fn report_file(opts: Options, stats: Stats&, path: Text, s: Text, issues: const Issue[:],
+               messages: Text, out: u8[>..]&) {
     var line = 1;
     var col = 1;
     var pos = 0;
@@ -56,7 +111,6 @@ fn lint_file(opts: Options, stats: Stats&, path: Text, s: Text, out: u8[>..]&) -
         }
         if d.hint { stats.hints++; } else { stats.warnings++; }
     }
-    return true;
 }
 
 fn rewrite(path: Text, src: u8[>..]&, roots: LibraryRoots&) -> bool {
@@ -74,13 +128,11 @@ fn rewrite(path: Text, src: u8[>..]&, roots: LibraryRoots&) -> bool {
     return true;
 }
 
-fn visit(opts: Options, stats: Stats&, path: Text, out: u8[>..]&) -> bool {
+fn format_file(opts: Options, stats: Stats&, path: Text) -> bool {
     var s: u8[>..] = [];
     if opts.stdin { read_stdin(s); }
     else if !read_file(path,s) { return false; }
     stats.files++;
-    if opts.simplify && !rewrite(path,s,stats.roots) { return false; }
-    if !opts.fmt { return lint_file(opts,stats,path,s,out); }
     let result = format_source(s);
     if opts.stdout || (opts.stdin && !opts.check) { write_stdout(result); }
     else if s[..] != result[..] {
@@ -99,15 +151,27 @@ fn editor(argv: u8[:][:]) -> i32 {
     var opts = Options {..};
     opts.fmt = argv[1] == "fmt";
     var paths: Text[>..] = [];
+    var need_entry = false;
     for a in argv[2..] {
+        if need_entry {
+            if !ends_with(a,".sq") || !file_exists(a) { return fail("Expected an existing .sq file after --entry",2); }
+            opts.entry = a;
+            need_entry = false;
+            continue;
+        }
         if one_of(a,"--help -h") {
             if opts.fmt { print("Usage: squid fmt [--check] [--stdout] [--stdin] <FILE.sq|DIR...>"); }
-            else { print("Usage: squid lint [--no-performance] [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
+            else { print("Usage: squid lint [--entry FILE.sq] [--no-cache] [--no-performance] [--simplify] [--json] [--deny-warnings] <FILE.sq|DIR...>"); }
             return 0;
         }
         if opts.fmt && one_of(a,"--stdin -") { opts.stdin = true; }
         else if opts.fmt && a == "--check" { opts.check = true; }
         else if opts.fmt && a == "--stdout" { opts.stdout = true; }
+        else if !opts.fmt && a == "--entry" {
+            if opts.entry.len > 0 { return fail("Expected one --entry",2); }
+            need_entry = true;
+        }
+        else if !opts.fmt && a == "--no-cache" { opts.cache = false; }
         else if !opts.fmt && a == "--no-performance" { opts.performance = false; }
         else if !opts.fmt && a == "--json" { opts.json = true; }
         else if !opts.fmt && a == "--deny-warnings" { opts.deny = true; }
@@ -115,6 +179,7 @@ fn editor(argv: u8[:][:]) -> i32 {
         else if starts_with(a,"-") { return fail(str("Unknown option for squid ",argv[1],": ",a),2); }
         else { paths.push(a); }
     }
+    if need_entry { return fail("Missing file after --entry",2); }
     if opts.stdin && paths.len > 0 { return fail("Cannot combine --stdin with paths",2); }
     if paths.len == 0 {
         if opts.fmt && !opts.stdin { return fail("Expected a file, directory or --stdin",2); }
@@ -124,16 +189,17 @@ fn editor(argv: u8[:][:]) -> i32 {
     var out: u8[>..] = [];
     var names: u8[>..] = [];
     if !opts.stdin && !discover(paths,names) { return fail("Cannot list source directory"); }
-    for path in paths {
-        if !visit(opts,stats,path,out) { return fail(str("Failed to process ",path)); }
-    }
     if opts.fmt {
+        for path in paths {
+            if !format_file(opts,stats,path) { return fail(str("Failed to process ",path)); }
+        }
         if opts.check && stats.changed > 0 { return 1; }
         if !opts.stdin && !opts.stdout {
             if opts.check { print(str(stats.files," file(s) formatted cleanly")); }
             else { print(str("Formatted ",stats.changed," of ",stats.files," file(s)")); }
         }
     } else {
+        if !lint_files(opts,stats,paths,out) { return 1; }
         if opts.json { print(str("[",out,"]")); }
         else if stats.warnings+stats.hints == 0 { print(str("lint: ",stats.files," file(s) clean")); }
         else {

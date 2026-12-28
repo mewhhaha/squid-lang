@@ -1,8 +1,11 @@
 // Stereo cockpit synthesis at 32 kHz. Keep oscillators, resonators and
 // envelopes between packets, even when the browser asks for uneven blocks.
+import * as math from "std/math"
 import { Vec3 } from "std/vector"
 import { at } from "./bits"
+import * as acoustics from "./acoustics"
 import * as fleet from "./fleet"
+import { Car, Wheel } from "./motion"
 
 pub const rate: F32 = 32000.0
 const tau: F32 = 6.2831853
@@ -12,12 +15,51 @@ const tau: F32 = 6.2831853
 // hears exactly its own RPM. Take 343 m/s for the speed of sound.
 pub func doppler (to: Vec3) -> (ear: Vec3) -> (source: Vec3): F32 =>
   let dir = to * (1.0 / max 1.0 to.length)
-  return (343.0 + clamp (-60.0) 60.0 (dir.dot ear)) / (343.0 + clamp (-60.0) 60.0 (dir.dot source))
+  return (acoustics.speed + clamp (-60.0) 60.0 (dir.dot ear)) / (acoustics.speed + clamp (-60.0) 60.0 (dir.dot source))
+
+// A slot follows the same entrant even as the running order changes.
+// Revs are already Doppler shifted. The envelope includes range, load
+// and the direction of the exhaust relative to the listener. Pan is
+// the signed projection of this source direction on the ear axis.
+pub type Source is data = $Source {
+  revs: F32, pan: F32, level: F32, gas: F32, road: F32, engine: U32,
+}
+pub const absent: Source = $Source { revs: 0.0, pan: 0.0, level: 0.0, gas: 0.0, road: 0.0, engine: 0 }
+
+// Wheel speed sets the pitch, even with the clutch slipping. Multiplying
+// revolutions per second by the driven teeth counts individual contacts.
+// Keep the signed torque from the tyre/clutch solver. On overrun the
+// opposite flanks carry the load, and freewheeling carries none at all.
+pub type Transmission is data = $Transmission {
+  output: F32, final: F32, pair: F32, input: F32,
+  load: F32, reverse: Bool, cup: Bool,
+}
+
+pub func shaft (car: fleet.Chassis) -> (a: F32) -> (b: F32) -> (c: F32) -> (d: F32) -> (pitch: F32): F32 =>
+  let spin = if car.front_drive then a + b else c + d
+  return abs spin * (0.5/tau) * car.final * pitch
+
+pub func mesh (setup: fleet.Chassis) -> (gear: U32) -> (torque: F32) -> (output: F32): Transmission =>
+  let driven = fleet.selected setup gear
+  let axle = fleet.crown setup.id
+  let input = output * fleet.reduction setup gear
+  return $Transmission {
+    output, final: min 3800.0 (output * axle.pinion),
+    pair: min 7800.0 (output * driven.wheel),
+    input: min 7800.0 (input * setup.primary.pinion),
+    load: clamp (-1.35) 1.35 (torque / setup.torque),
+    reverse: gear == 0, cup: setup.cup,
+  }
+
+pub func transmission (car: Car) -> (pitch: F32): Transmission =>
+  let hz = shaft car.chassis car.a.spin car.b.spin car.c.spin car.d.spin pitch
+  return mesh car.chassis (if car.reversing then 0 else car.gear) car.transmitted hz
 
 pub type Noise is data = $Noise {
   revs: F32, gas: F32, speed: F32, slip: F32, knock: F32, turf: F32, spray: F32,
   shift: F32, distance_gain: F32, cabin: Bool, wiper: F32, rain: F32,
-  other_revs: F32, other_pan: F32, other_gain: F32, other_cylinders: F32, other_twin: Bool, engine: U32,
+  one: Source, two: Source, three: Source, four: Source, five: Source, engine: U32,
+  box: Transmission, pan: F32, a: Patch, b: Patch, c: Patch, d: Patch,
 }
 
 type Mode is data = $Mode { x: F32, v: F32 }
@@ -29,19 +71,252 @@ const quiet: Mode = $Mode { x: 0.0, v: 0.0 }
   let v = m.v + k * (input - m.x) - loss * m.v
   return $Mode { x: m.x + k * v, v }
 
+// A contact patch can lock or leave the ground independently of the
+// others. Use the same instantaneous load, angular speed and surface as
+// the force solver. Send just the targets to the continuous audio clock.
+pub type Patch is data = $Patch {
+  roll: F32, scrub: F32, grit: F32, water: F32,
+  blocks: F32, rubber: F32, pan: F32,
+}
+const lifted: Patch = $Patch { roll: 0.0, scrub: 0.0, grit: 0.0, water: 0.0, blocks: 0.0, rubber: 720.0, pan: 0.0 }
+
+pub func patch (w: Wheel) -> (car: fleet.Chassis) -> (pitch: F32) -> (pan: F32): Patch =>
+  let roll = abs w.spin * car.radius
+  let travel = max roll (w.slide * 0.80)
+  let load = sqrt (min 2.25 (w.load * 4.0 / (9.81 * (car.mass + 75.0))))
+  let force = load * smoothstep 0.5 9.0 travel
+  let slip = smoothstep 0.56 1.65 w.slip * smoothstep 0.3 3.9 w.slide
+  let wet = w.water
+  // The same 68 tread pitches per revolution as the rendered tyre.
+  // A locked tyre loses this note, but the road still scours its shoulder.
+  let blocks = min 3200.0 (abs w.spin * (68.0 / tau) * pitch)
+  let width = car.tyre / 0.185
+  let rub = (469.0 + 162.0 * load + 16.0 * min 20.0 w.slide) / sqrt width
+  let stones = force * (0.18 + 0.42 * min 1.0 (roll/38.0) + 0.64 * slip + 0.62 * w.turf)
+  return $Patch {
+    roll: load * min 1.0 (roll / 37.0) * (1.0 + 0.60 * w.turf),
+    scrub: force * slip * (1.0 - 0.68 * wet) * (1.0 - 0.88 * w.turf),
+    grit: min 1.6 (stones * (1.0 - 0.75 * wet)),
+    water: force * wet * min 1.4 (travel / 23.0),
+    blocks, rubber: pitch * rub, pan: clamp (-1.0) 1.0 pan,
+  }
+
+// Each wheel arch has persistent resonances, even as the tyre locks
+// or leaves the ground. Smooth the targets on the audio clock.
+type Arch is data = $Arch {
+  at: Patch, tread: Mode, scuff: Mode, chips: Mode, cavity: Mode, noise: F32, dice: U32,
+}
+func arch (dice: U32): Arch => $Arch {
+  at: lifted, tread: quiet, scuff: quiet, chips: quiet, cavity: quiet, noise: 0.0, dice,
+}
+
+@[inline] func settle (a: F32) -> (b: F32) -> (amount: F32): F32 => a + (b - a) * amount
+
+@[inline] func listen (s: own Arch) -> (p: Patch) -> (front: Bool): (Arch, F32) =>
+  // Each arch has its own sequence. Scramble the short-period low
+  // bits with the high half before choosing individual stones.
+  s.dice := self * 1664525 + 1013904223
+  let hiss = U32.to_f32 (s.dice >> 16) / 32768.0 - 1.0
+  let stone = U32.to_f32 ((s.dice ^ (s.dice >> 16)) & 65535) / 65536.0
+  s.at.roll := settle self p.roll 0.0025
+  s.at.scrub := settle self p.scrub 0.0037
+  s.at.water := settle self p.water 0.005
+  s.at.grit := settle self p.grit 0.003
+  s.at.blocks := settle self p.blocks 0.004
+  s.at.rubber := settle self p.rubber 0.002
+  // Excite the contact and sidewall bands from different parts of
+  // the tyre's broadband noise. The tread note follows wheel speed.
+  s.noise := self + 0.34 * (hiss - self)
+  let high = hiss - s.noise
+  s.tread := ring self s.noise (max 76.0 s.at.blocks) 0.054
+  s.scuff := ring self s.noise s.at.rubber 0.026
+  s.cavity := ring self (hiss * (s.at.roll + 0.52 * s.at.grit)) (if front then 121.0 else 96.0) 0.006
+  // Sparse gravel thrown against the wheel well and a wide wet hiss.
+  let hit = if stone > 1.0 - 0.0037 * s.at.grit then hiss * 1.45 else 0.0
+  s.chips := ring self hit (if front then 1940.0 else 1630.0) 0.032
+  let bump = s.cavity.x * 0.12 + s.chips.v * 0.23 + hit * 0.084
+  let roll = s.at.roll * (0.037 * s.tread.v + 0.019 * s.noise)
+  let drag = s.at.scrub * (0.103 * s.scuff.v + 0.023 * s.noise + 0.014 * high)
+  let spray = s.at.water * (s.noise * 0.122 + high * 0.080)
+  return (s, bump + roll + drag + spray)
+
+const voices: U32 = 10
+const taps: U32 = 32
+type Side is data = $Side { pan: F32, lag: F32, gain: F32 }
+
+// Approximate the pressure at two ears on a rigid sphere of radius
+// 87.5 mm. Project the incoming direction onto the ear axis. Use
+// cos(15 degrees) of the diameter for their effective separation.
+// Start with the difference in paths around the head (Woodworth).
+// The small odd correction accounts for delay in the filters below.
+func direction (side: F32) -> (gain: F32): Side =>
+  let x = clamp (-1.0) 1.0 side
+  let u = 0.96592583 * x
+  let angle = math.atan2_f32 u (sqrt (max 0.0 (1.0-u*u)))
+  let q = x*x
+  let correction = x*(0.242210 + q*(0.490027 - 0.515010*q))
+  let lag = (angle + u) * (0.0875 * rate / acoustics.speed) + correction
+  return $Side { pan: x, lag, gain }
+
+type Ear is data = $Ear { band: F32, low: F32, shelf: F32 }
+const flat: Ear = $Ear { band: 0.0, low: 0.0, shelf: 0.0 }
+type Ears is data = $Ears { pan: F32, span: F32, left: Ear, right: Ear }
+const equal: Ears = $Ears { pan: 0.0, span: 0.0, left: flat, right: flat }
+
+// Fit the two ears' level and relative phase to the solution for a
+// plane wave. Fixed poles keep the filters stable when a car passes.
+// The first two bands share a state-variable filter at 762 Hz with
+// 1/Q = 1.318. The high shelf turns over at 4.53 kHz. Both ears hear
+// the bass. The sharper parts of the tread hiss favour the near ear.
+@[inline] func weights (x: F32): (F32, F32, F32) =>
+  let high = x*(0.42548046 + x*(-0.10224642 + x*(0.05443221 - x*0.12438662)))
+  let peak = x*(0.57958857 + x*(-0.30385450 + x*(-0.21440112 + x*0.66523197)))
+  let shelf = x*(0.51103543 + x*(-0.07624531 + x*(-0.29059935 + x*0.18047974)))
+  return (high, peak, shelf)
+
+// The recorded engine and gravel loops run at the device rate. Send
+// the same targets to their Web Audio filters once per picture.
+pub func recording (out: own #[F32]) -> (pan: F32): #[F32] =>
+  let target = direction pan 1.0
+  let (lh, lp, ls) = weights (0.0 - target.pan)
+  let (rh, rp, rs) = weights target.pan
+  return out.extend #[target.lag / rate, lh, lp, ls, rh, rp, rs]
+
+@[inline] func shadow (ear: own Ear) -> (wave: F32) -> (x: F32): (Ear,F32) =>
+  let h = 0.90550483 * (wave - ear.low - 1.3929822*ear.band)
+  let b = ear.band + 0.07491577*h
+  ear.band := self + 0.14983154*h
+  ear.low := self + 0.14983154*b
+  let treble = 0.67710593 * (wave-ear.shelf)
+  ear.shelf := self + 0.9537476*treble
+  let (high, peak, shelf) = weights x
+  return (ear,wave + high*h + peak*b + shelf*treble)
+
+// The two taps move symmetrically about a fixed latency of 12
+// samples. The 19-sample maximum separation fits inside 32 slots.
+// Interpolate so a moving source does not jump from sample to sample.
+@[inline] func at_ear (line: #[F32]) -> (slot: U32) -> (next: U32) -> (delay: F32): F32 =>
+  let n = F32.to_u32 delay
+  let t = delay - U32.to_f32 n
+  let j = next + taps - n
+  let a = at line (slot + ((j+1) & (taps-1)))
+  let b = at line (slot + (j & (taps-1)))
+  let c = at line (slot + ((j-1) & (taps-1)))
+  let d = at line (slot + ((j-2) & (taps-1)))
+  return lerp b c t + t*(1.0-t)*((2.0-t)*(2.0*b-a-c) + (1.0+t)*(2.0*c-b-d))*(1.0/6.0)
+
+@[inline] func hear (s: own Ears) -> (line: #[F32]) -> (slot: U32) -> (next: U32) -> (target: Side): (Ears, F32, F32) =>
+  s.pan := settle self target.pan 0.0038
+  s.span := settle self target.lag 0.0038
+  let a = at_ear line slot next (12.0 + s.span*0.5)
+  let b = at_ear line slot next (12.0 - s.span*0.5)
+  (s.left, let left) := shadow self a (0.0 - s.pan)
+  (s.right, let right) := shadow self b s.pan
+  return (s, left * target.gain, right * target.gain)
+
+type Voice is data = $Voice {
+  phase: F32, revs: F32, level: F32, gas: F32,
+  pipe: Mode, intake: Mode, air: F32, dc: F32,
+  road: F32, hiss: F32, pulse: F32, dice: U32,
+}
+
+func voice (phase: F32): Voice => $Voice {
+  phase, revs: 950.0, level: 0.0, gas: 0.0,
+  pipe: quiet, intake: quiet, air: 0.0, dc: 0.0,
+  road: 0.0, hiss: 0.0, pulse: 1.0, dice: F32.to_bits phase,
+}
+
+// A tooth pair produces a line at the mesh frequency and another at
+// twice that frequency. Reverse has stronger upper partials. Eccentricity
+// shifts the loaded pitch a little once per revolution of the shaft.
+type Note is data = $Note { phase: F32, speed: F32, level: F32 }
+const rest: Note = $Note { phase: 0.0, speed: 0.0, level: 0.0 }
+type Box is data = $Box {
+  ring: Note, pair: Note, input: Note,
+  angle: F32, speed: F32, slack: F32, velocity: F32,
+  torsion: Mode, casework: Mode, cover: Mode,
+}
+const silent: Box = $Box {
+  ring: rest, pair: rest, input: rest, angle: 0.0, speed: 0.0,
+  slack: 0.0, velocity: 0.0, torsion: quiet, casework: quiet, cover: quiet,
+}
+
+type Levels is data = $Levels { ring: F32, pair: F32, input: F32, edge: F32 }
+func levels (box: Transmission) -> (inside: Bool): Levels =>
+  let pressure = sqrt (abs box.load)
+  let coast = smoothstep 0.0 0.22 (0.0 - box.load)
+  let weight = pressure * (if box.cup then 1.12 else 0.84) * (if inside then 1.17 else 0.81)
+  let final = (0.006 + weight * (0.029 + 0.011 * coast)) * smoothstep 0.0 742.0 box.final
+  let drive = weight * (if box.reverse then 0.068 else 0.041 + 0.012 * coast)
+  let active = if box.pair > 0.0 then drive else 0.0
+  return $Levels {
+    ring: final,
+    pair: (0.0015 + drive) * smoothstep 0.0 536.0 box.pair * (1.0 - smoothstep 3410.0 6900.0 box.pair),
+    // In direct fourth the lay shaft still turns, almost unloaded.
+    input: (0.0015 + 0.53 * active) * smoothstep 0.0 592.0 box.input * (1.0 - smoothstep 3160.0 6800.0 box.input),
+    edge: if box.reverse then 0.48 else 0.16 + 0.15 * coast,
+  }
+
+@[inline] func tooth (s: own Note) -> (target: F32) -> (volume: F32) -> (ripple: F32) -> (edge: F32): (Note, F32) =>
+  s.speed := settle self target 0.004
+  s.level := settle self volume 0.003
+  s.phase := wrap 1.0 (self + s.speed / rate)
+  let phase = s.phase * tau + ripple
+  let tone = sin phase + edge * sin (phase * 2.0 + 0.31)
+  return (s, tone * s.level)
+
+// Small clearance between opposed teeth. Integrate the relative motion
+// at the audio rate. The case rings only on taking up clearance, never
+// from holding a flank against its stop. In these normalised units a
+// full torque reversal takes about 4 ms to cross the gap.
+@[inline] func gearbox (s: own Box) -> (drive: Transmission) -> (v: Levels) -> (pulse: F32) -> (grain: F32): (Box, F32) =>
+  s.speed := settle self drive.output 0.004
+  s.angle := wrap 1.0 (self + s.speed / rate)
+  let turn = sin (s.angle * tau)
+  // The compliant shaft filters the firing impulses. This excites the
+  // sidebands of the mesh even at steady road speed.
+  s.torsion := ring self (pulse * drive.load) 89.0 0.008
+  let twist = s.torsion.x
+  let wobble = 0.21 * turn + 0.15 * twist
+  (s.ring, let axle) := tooth self drive.final v.ring (0.77*wobble) 0.23
+  (s.pair, let pair) := tooth self drive.pair v.pair wobble v.edge
+  (s.input, let primary) := tooth self drive.input v.input (0.25*twist) 0.18
+  s.velocity := self * 0.996 + 0.00029 * drive.load
+  let angle = s.slack + s.velocity
+  s.slack := clamp (-1.0) 1.0 angle
+  let touch = 0.0
+  if abs angle > 1.0:
+    if abs s.velocity > 0.002:
+      touch := clamp (-2.3) 2.3 (s.velocity * 73.0)
+    s.velocity := 0.0
+  s.casework := ring self touch 204.0 0.0019
+  // The case also radiates through its lighter cover. The bearing
+  // transmits irregular tooth contact as well as a steady tone.
+  let hum = (axle + pair + primary) * (1.0 + 0.18*turn + 0.23*twist)
+  let rough = grain * (s.ring.level + s.pair.level + s.input.level)
+  s.cover := ring self (hum + 0.58*rough + 0.12*touch) 1370.0 0.065
+  let sound = 0.84*hum + 0.115*s.cover.v + s.casework.x
+  return (s,sound)
+
 pub type Sound is data = $Sound {
-  cam: F32, rival: F32, shaft: F32,
-  revs: F32, gas: F32, other: F32, slip: F32, road: F32,
+  history: #[F32], next: U32,
+  one: Voice, two: Voice, three: Voice, four: Voice, five: Voice,
+  cam: F32, box: Box, ears: #[Ears],
+  a: Arch, b: Arch, c: Arch, d: Arch,
+  revs: F32, gas: F32, road: F32,
   shift: F32, impact: F32, wind: F32, wiper: F32,
-  exhaust: Mode, intake: Mode, tyre: Mode, shell: Mode,
+  exhaust: Mode, intake: Mode, shell: Mode,
   roof_l: Mode, roof_r: Mode, dice: U32,
 }
 
 pub func tune (_: Unit): Sound => $Sound {
-  cam: 0.0, rival: 0.0, shaft: 0.0,
-  revs: 1100.0, gas: 0.0, other: 1100.0, slip: 0.0, road: 0.0,
+  history: Array.create (voices*taps) 0.0, next: 0,
+  one: voice 0.34, two: voice 0.91, three: voice 0.48, four: voice 0.07, five: voice 0.62,
+  cam: 0.0, box: silent, ears: Array.create voices equal,
+  a: arch 4625, b: arch 183249, c: arch 225811, d: arch 56551,
+  revs: 1100.0, gas: 0.0, road: 0.0,
   shift: 0.0, impact: 0.0, wind: 0.0, wiper: 0.0,
-  exhaust: quiet, intake: quiet, tyre: quiet, shell: quiet,
+  exhaust: quiet, intake: quiet, shell: quiet,
   roof_l: quiet, roof_r: quiet, dice: 1297,
 }
 
@@ -56,6 +331,49 @@ pub func tune (_: Unit): Sound => $Sound {
   let back = x - 0.28
   return (1.0 + runner * 0.19) * (1.0 / (1.0 + 92.0 * x * x) - 0.7 / (1.0 + 45.0 * back * back))
 
+@[inline] func pipe (engine: U32): F32 => case engine of
+  1 => 89.0
+  2 => 116.0
+  3 => 95.0
+  4 => 136.0
+  5 => 222.0
+  _ => 108.0
+
+// Each car has its own crank, tuned pipe and propagation filter. Keep
+// its phase through a lift or a change of position in the pack. Smooth
+// distance and direction on the audio clock as a car crosses the lens.
+@[inline] func pass (s: own Voice) -> (p: Source): (Voice, F32) =>
+  if p.revs == 0.0 and s.level < 0.00001:
+    return (s, 0.0)
+  s.revs := settle self p.revs 0.003
+  s.gas := settle self p.gas 0.002
+  s.level := settle self p.level 0.002
+  s.road := settle self p.road 0.002
+  let twin = p.engine == fleet.trabant
+  let period = if twin then 60.0 else 120.0
+  let cylinders = fleet.cylinders p.engine
+  let before = floor (s.phase*cylinders)
+  s.phase := wrap 1.0 (self + s.revs / (rate*period))
+  s.dice := self * 1664525 + 1013904223
+  let noise = U32.to_f32 (s.dice >> 16) / 32768.0 - 1.0
+  if floor (s.phase*cylinders) != before:
+    // The twin fires on each revolution. At small throttle openings
+    // some cycles lose a larger fraction of their fresh charge.
+    let rough = if twin then 0.18 + 0.45*(1.0-s.gas) else 0.048 + 0.086*(1.0-s.gas)
+    s.pulse := 1.0 + rough*noise
+  let pressure = bank s.phase cylinders * s.pulse
+  let fire = pressure * (0.32 + 0.68*s.gas)
+  s.pipe := ring self fire (pipe p.engine) 0.022
+  let resonance = if twin then 704.0 else if p.engine == fleet.bmw then 336.0 else 425.0
+  s.intake := ring self (fire+noise*abs fire*0.35) (resonance+185.0*s.gas) 0.042
+  let tail = (1.42+noise*0.33)*fire + s.pipe.x + 0.66*s.intake.v
+  s.air := settle self tail (min 0.67 (0.135 + 1.88*s.level))
+  // Air and tyre wash pass with this car rather than the player's.
+  s.hiss := settle self noise 0.21
+  let wave = soft s.air + s.road * (s.hiss * 0.57 + noise * 0.09)
+  s.dc := settle self wave 0.003
+  return (s, (wave - s.dc) * s.level)
+
 pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #[F32]) =>
   let s = self
   let out: #[F32] = Array.with_capacity (count * 2)
@@ -66,37 +384,50 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
     s.impact := max self 0.34
   s.shift := now.shift
   s.impact := max self (min 1.0 (now.knock * 0.16))
-  let slide = smoothstep 0.85 2.4 now.slip * (1.0 - now.turf) * smoothstep 1.0 8.0 now.speed
-  let roar = rush * (0.25 + 0.95 * now.spray + 2.0 * now.turf)
+  let roar = rush * (0.25 + 0.95 * now.spray + 2.0 * now.turf + 0.23 * min 2.0 now.slip)
   let sweep = if now.cabin then now.wiper else 0.0
   let threshold = 1.0 - 0.009 * now.rain
   let rain = (0.012 + rush * 0.021) * sqrt now.rain
-  let revolutions = if now.other_twin then 60.0 else 120.0
   let twin = now.engine == fleet.trabant
   let six = now.engine == fleet.bmw
   let cylinders = fleet.cylinders now.engine
   let rev_time = if twin then 60.0 else 120.0
-  let exhaust = case now.engine of
-    1 => 89.0
-    2 => 116.0
-    3 => 95.0
-    4 => 136.0
-    5 => 222.0
-    _ => 108.0
+  let exhaust = pipe now.engine
   let intake = if twin then 611.0 else if six then 300.0 else 390.0
   let wiper_side = fleet.seat now.engine
-  let start = @copy s
+  // Local values keep the four filters resident through the block.
+  let box = @copy s.box
+  let tones = levels now.box now.cabin
+  let lf = @copy s.a
+  let rf = @copy s.b
+  let lr = @copy s.c
+  let rr = @copy s.d
+  let one = @copy s.one
+  let two = @copy s.two
+  let three = @copy s.three
+  let four = @copy s.four
+  let five = @copy s.five
+  // Convert the target direction to a delay once per packet. Both
+  // are smoothed at audio rate through successive camera positions.
+  let sides = #[
+    direction now.pan now.distance_gain,
+    direction now.one.pan 1.0, direction now.two.pan 1.0, direction now.three.pan 1.0,
+    direction now.four.pan 1.0, direction now.five.pan 1.0,
+    direction now.a.pan now.distance_gain, direction now.b.pan now.distance_gain,
+    direction now.c.pan now.distance_gain, direction now.d.pan now.distance_gain,
+  ]
+  let ears = @copy s.ears
+  let line = @copy s.history
+  let next = s.next
   for i in 0..count:
     let t = U32.to_f32 (i + 1) / U32.to_f32 count
-    let rpm = lerp start.revs now.revs t
-    let gas = lerp start.gas load t
-    let slip = lerp start.slip slide t
-    let wipe = lerp start.wiper sweep t
+    let rpm = lerp s.revs now.revs t
+    let gas = lerp s.gas load t
+    let wipe = lerp s.wiper sweep t
     s.dice := self * 1664525 + 1013904223
     let a = U32.to_f32 (s.dice >> 16) / 32768.0 - 1.0
-    let b = U32.to_f32 (s.dice & 65535) / 32768.0 - 1.0
+    let b = U32.to_f32 ((s.dice ^ (s.dice >> 16)) & 65535) / 32768.0 - 1.0
     s.cam := wrap 1.0 (self + rpm / (rev_time * rate))
-    s.rival := wrap 1.0 (self + lerp start.other now.other_revs t / (revolutions * rate))
     // One firing per cylinder per crank revolution in the 601.
     // The intake charge is less even at its low two-stroke idle.
     let rough = if twin then 0.21 + 0.15 * (1.0 - gas) else if six then 0.045 else 0.075
@@ -105,15 +436,14 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
     s.intake := ring self fire (intake + 160.0 * gas) 0.057
     let engine = soft (1.3 * fire + s.exhaust.x * 1.8 + s.intake.v * 0.82)
 
-    // A narrow, speed-dependent whine
-    // comes from the gears on the output shaft, even when coasting.
-    s.shaft := wrap 1.0 (self + now.speed * 23.0 / rate)
-    let whine = (sin (s.shaft * tau) + 0.25 * sin (s.shaft * (2.0 * tau))) * rush * (0.020 + gas * 0.016)
+    (box, let whine) := gearbox self now.box tones fire b
     s.wind := self + (a - self) * (0.028 + 0.13 * rush)
-    s.tyre := ring self b (510.0 + 280.0 * rush + 170.0 * slip) 0.019
-    let skid = s.tyre.v * slip * 0.19
-    let road = lerp start.road roar t
-    let wash = s.wind * (rush * rush * 0.50 + road * 0.66) + b * road * 0.084
+    let road = lerp s.road roar t
+    let wash = s.wind * (rush * rush * 0.46 + road * 0.29) + b * road * 0.021
+    (lf, let front_l) := listen self now.a true
+    (rf, let front_r) := listen self now.b true
+    (lr, let back_l) := listen self now.c false
+    (rr, let back_r) := listen self now.d false
     s.impact := self * 0.99957
     s.shell := ring self (s.impact * a + road * b * 0.16) 76.0 0.003
     let knock = s.shell.x * 0.8 + b * s.impact * s.impact * 0.28
@@ -124,16 +454,47 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
     s.roof_r := ring self (if b > threshold then a else 0.0) 1470.0 0.074
     let blade = s.wind * abs wipe * 0.24
     let motor = if now.cabin then 0.41 else 0.55
-    let mine = (engine * motor + whine + wash + skid + knock) * now.distance_gain
-    let passing = bank s.rival now.other_cylinders * now.other_gain * 0.39
-    let left = mine + passing * (1.0 - now.other_pan) + blade * (1.0 - wipe * wiper_side * 0.4) + a * rain + s.roof_l.x * 0.14
-    let right = mine + passing * (1.0 + now.other_pan) + blade * (1.0 + wipe * wiper_side * 0.4) + b * rain + s.roof_r.x * 0.14
+    let mine = engine * motor + whine + wash + knock
+    (one, let p1) := pass self now.one
+    (two, let p2) := pass self now.two
+    (three, let p3) := pass self now.three
+    (four, let p4) := pass self now.four
+    (five, let p5) := pass self now.five
+    // One crankcase, five opponents and four wheel wells. Each
+    // has its own filters and 32-sample history on the same clock.
+    // Even the near tap trails the writer by more than two samples.
+    let samples = #[mine, p1, p2, p3, p4, p5, front_l, front_r, back_l, back_r]
+    let left_mix = 0.0
+    let right_mix = 0.0
+    for j in 0..ears.length:
+      if j < sides.length and j < samples.length:
+        let slot = j*taps
+        let (pair, l, r) = hear (@copy ears[j]) line slot next sides[j]
+        ears[j] := pair
+        left_mix := self + l
+        right_mix := self + r
+        let index = slot + next
+        if index < line.length: line[index] := samples[j]
+    next := (self + 1) & (taps-1)
+    let left = left_mix + blade * (1.0 - wipe * wiper_side * 0.4) + a * rain + s.roof_l.x * 0.14
+    let right = right_mix + blade * (1.0 + wipe * wiper_side * 0.4) + b * rain + s.roof_r.x * 0.14
     out := self.push (soft left)
     out := self.push (soft right)
+  s.ears := ears
+  s.history := line
+  s.next := next
+  s.box := box
+  s.a := lf
+  s.b := rf
+  s.c := lr
+  s.d := rr
   s.revs := now.revs
-  s.other := now.other_revs
+  s.one := one
+  s.two := two
+  s.three := three
+  s.four := four
+  s.five := five
   s.gas := load
-  s.slip := slide
   s.road := roar
   s.wiper := sweep
   return (s, out)
@@ -143,19 +504,45 @@ pub func Sound.play (self: own Sound) -> (now: Noise) -> (count: U32): (Sound, #
 pub func controls (v: Noise): #[F32] => #[
   v.revs, v.gas, v.speed, v.slip, v.knock, v.turf, v.spray,
   v.shift, v.distance_gain, if v.cabin then 1.0 else 0.0, v.wiper,
-  v.other_revs, v.other_pan, v.other_gain, v.other_cylinders,
-  if v.other_twin then 1.0 else 0.0, U32.to_f32 v.engine, v.rain,
+  U32.to_f32 v.engine, v.rain, v.box.final, v.pan,
+  v.a.roll, v.a.scrub, v.a.grit, v.a.water, v.a.blocks, v.a.rubber, v.a.pan,
+  v.b.roll, v.b.scrub, v.b.grit, v.b.water, v.b.blocks, v.b.rubber, v.b.pan,
+  v.c.roll, v.c.scrub, v.c.grit, v.c.water, v.c.blocks, v.c.rubber, v.c.pan,
+  v.d.roll, v.d.scrub, v.d.grit, v.d.water, v.d.blocks, v.d.rubber, v.d.pan,
+  v.one.revs, v.one.pan, v.one.level, v.one.gas, v.one.road, U32.to_f32 v.one.engine,
+  v.two.revs, v.two.pan, v.two.level, v.two.gas, v.two.road, U32.to_f32 v.two.engine,
+  v.three.revs, v.three.pan, v.three.level, v.three.gas, v.three.road, U32.to_f32 v.three.engine,
+  v.four.revs, v.four.pan, v.four.level, v.four.gas, v.four.road, U32.to_f32 v.four.engine,
+  v.five.revs, v.five.pan, v.five.level, v.five.gas, v.five.road, U32.to_f32 v.five.engine,
+  v.box.output, v.box.pair, v.box.input, v.box.load,
+  if v.box.reverse then 1.0 else 0.0, if v.box.cup then 1.0 else 0.0,
 ]
+
+func source (p: #[F32]) -> (i: U32): Source =>
+  return $Source {
+    revs: at p i, pan: at p (i+1), level: at p (i+2), gas: at p (i+3), road: at p (i+4), engine: F32.to_u32 (at p (i+5)),
+  }
+
+func from_packet (p: #[F32]) -> (i: U32): Patch =>
+  return $Patch {
+    roll: at p i, scrub: at p (i+1), grit: at p (i+2), water: at p (i+3),
+    blocks: at p (i+4), rubber: at p (i+5), pan: at p (i+6),
+  }
 
 pub func begin (_: U32): Sound => tune ()
 
-// Eight milliseconds of stereo PCM, even if the picture has not moved.
+// Four milliseconds of stereo PCM, even if the picture has not moved.
 pub func block (s: own Sound) -> (p: #[F32]): (Sound, #[F32]) =>
   let now = $Noise {
     revs: at p 0, gas: at p 1, speed: at p 2, slip: at p 3, knock: at p 4,
     turf: at p 5, spray: at p 6, shift: at p 7, distance_gain: at p 8,
-    cabin: at p 9 > 0.5, wiper: at p 10, rain: at p 17,
-    other_revs: at p 11, other_pan: at p 12, other_gain: at p 13,
-    other_cylinders: at p 14, other_twin: at p 15 > 0.5, engine: F32.to_u32 (at p 16),
+    cabin: at p 9 > 0.5, wiper: at p 10, engine: F32.to_u32 (at p 11),
+    rain: at p 12, pan: at p 14,
+    box: $Transmission {
+      final: at p 13, output: at p 73, pair: at p 74, input: at p 75,
+      load: at p 76, reverse: at p 77 > 0.5, cup: at p 78 > 0.5,
+    },
+    a: from_packet p 15, b: from_packet p 22, c: from_packet p 29, d: from_packet p 36,
+    one: source p 43, two: source p 49, three: source p 55, four: source p 61, five: source p 67,
   }
-  return s.play now 256
+  return s.play now 128

@@ -103,20 +103,30 @@ pub func snags (_: Unit): shape.Shape =>
         out := shape.rod self stub tine 0.00046 0.00012 3 grain
   return out
 
-// A curved spray of needles. Texture coordinates pick one cluster out of
-// the photographed twig sheet. The vertex shade represents occlusion by
-// the rest of the crown.
-func bough (out: own shape.Shape) -> (p: Vec3) -> (away: Vec3) -> (across: Vec3) -> (open: F32): shape.Shape =>
+// The crown carries arched sprays. The two shorter secondary sprays
+// turn underneath the leading shoot, exposing small gaps to the sky.
+func bough (out: own shape.Shape) -> (p: Vec3) -> (away: Vec3) -> (across: Vec3) -> (open: F32) -> (id: U32) -> (lead: Bool): shape.Shape =>
   let first = out.count
-  let shade = shape.byte (sqrt open)
-  let made = stuff (shade | (shade << 8) | (shade << 16)) 0.72 0.0 1 0.0
-  let n = (away + up * 0.048).normalized
-  let top = p + away
-  out := corner self (p - across) n 0.30 0.78 made
-  out := corner self (p + across) n 0.66 0.78 made
-  out := corner self (top - across) (n - across * 6.0) 0.30 0.395 made
-  out := corner self (top + across) (n + across * 6.0) 0.66 0.395 made
-  return weave out first 2 2 false
+  let n = (away + up * (0.048 + 0.063 * chance id 11)).normalized
+  let span = away.length
+  let width = if lead then 3u32 else 2u32
+  let tiers = if lead then 3u32 else 2u32
+  let curl = if lead then 0.115 else 0.0
+  let mirror = chance id 19 < 0.5
+  let tone = chance (id % 407) 20
+  for i in 0u32..tiers:
+    let k = U32.to_f32 i / U32.to_f32 (tiers-1)
+    let at = p + away*k - up * (k * (1.0-k) * span * (0.25 + 0.24 * tone))
+    let point = n + up * ((k - 0.5) * 0.52)
+    let shade = shape.byte (sqrt (min 1.0 (open * (0.60+0.57*k))))
+    let made = stuff (shade | (shade << 8) | (shade << 16)) 0.72 0.0 1 tone
+    for j in 0..width:
+      let u = U32.to_f32 j / U32.to_f32 (width-1)
+      let side = 2.0*u - 1.0
+      let turned = across*side - (up + n*0.49) * (side*side*span*curl)
+      let tip = at + turned * (1.06 - 0.13*k)
+      out := corner self tip (point + across*(side*6.4)) (if mirror then 1.0-u else u) k made
+  return weave out first tiers width false
 
 pub func fir (_: Unit): shape.Shape =>
   let out = trunk ()
@@ -129,19 +139,37 @@ pub func fir (_: Unit): shape.Shape =>
       let id = w * 16 + a
       let (s, c) = sin_cos ((U32.to_f32 a + 0.68 * chance id 1) / U32.to_f32 arms * 6.2831853 + U32.to_f32 w * 2.4)
       let reach = long * (0.60 + 0.71 * chance id 2)
-      let droop = lerp 0.47 (-0.74) t + 0.48 * (chance id 3 - 0.5)
+      let droop = lerp 0.58 (-0.56) t + 0.59 * (chance id 3 - 0.5)
       let radial = vec c (0.0 - droop) s
       let side = vec (0.0 - s) (chance id 4 - 0.5) c
-      let root = vec (sin (height * 6.0) * 0.005) (height + 0.018 * chance id 0) (height * height * 0.016)
+      let root = spine (height + 0.018 * chance id 0)
       let branch = radial * reach
-      let base = root - branch * 0.09
+      let base = root - branch * 0.06
       let light = 0.52 + 0.32 * t + 0.14 * chance id 8
-      out := bough self base branch (side * (reach * 0.54)) light
-      out := bough self base (branch + up * (0.009 * (1.0 - t))) (up * (reach * 0.45)) (light * 0.68)
+      out := bough self base branch (side * (reach * 0.49)) light id true
       for sign in #[-1.0, 1.0]:
-        let start = base + branch * (0.18 + 0.18 * chance id 5)
-        let tip = branch * 0.60 + (side * (0.31 * sign) - up * 0.16) * reach
-        out := bough self start tip ((side * 0.25 + up * (0.25 * sign)) * reach) light
+        let code = if sign < 0.0 then id + 407 else id + 814
+        let start = base + branch * (0.18 + 0.27 * chance code 5) - up*(0.059*reach)
+        let fall = 0.14 + 0.36 * chance code 16
+        let tip = branch * (0.42 + 0.28 * chance code 7) + (side * (0.34 * sign) - up * fall) * reach
+        let spread = side * (0.12 * sign) - up * (0.22 + 0.16 * chance code 15)
+        out := bough self start tip (spread * reach) (light * 0.84) code false
+  // Smaller shoots grow between the annual whorls. Near the leader
+  // their tips turn upwards and break up the gaps against the sky.
+  for i in 0u32..27u32:
+    let id = i + 346
+    let t = (U32.to_f32 i + chance id 8) / 27.0
+    let y = 0.596 + t * 0.387
+    let reach = (0.068 - 0.054*t) * (0.67 + 0.54*chance id 2)
+    let (a,b) = sin_cos (U32.to_f32 i * 2.4 + chance id 3)
+    let rise = 0.11 + 0.71*t + 0.72*(chance id 4 - 0.5)
+    let dir = vec a rise b
+    let span = vec (0.0 - b) (chance id 1 - 0.5) a
+    out := bough self (spine y) (dir*reach) (span*(reach*0.52)) (0.70+0.20*t) id false
+  let top = spine 0.965
+  for i in 0u32..3u32:
+    let (a,b) = sin_cos (U32.to_f32 i * 2.094)
+    out := bough self top (vec (a*0.006) 0.042 (b*0.006)) (vec (0.0-b*0.011) 0.0 (a*0.011)) 0.94 (390+i) false
   return out
 
 // A distant fir is a cutout photographed from the geometry above.
@@ -228,8 +256,55 @@ func twig (out: own shape.Shape) -> (p: Vec3) -> (q: Vec3) -> (size: F32): shape
   let wide = (vec dir.y (0.0 - dir.x) 0.0).normalized * size
   return shape.quad out (p - wide) (p + wide) (q + wide * 0.55) (q - wide * 0.55) (stuff 0x564633 0.84 0.0 0 0.0)
 
+// Bake a whole fir bough into the canopy array once. The source
+// sheet holds short terminal shoots, about a hand's breadth apiece.
+// Put their stems along tapering woody fans on a crooked leader.
+func shoot (out: own shape.Shape) -> (p: Vec3) -> (angle: F32) -> (size: F32) -> (id: U32): shape.Shape =>
+  let (s,c) = sin_cos angle
+  let axis = vec s c 0.0
+  let across = vec c (0.0 - s) 0.0 * (size * (0.34 + 0.21 * chance id 4))
+  let tip = p + axis*size
+  let (l,r,top,base) = case id % 3 of
+    0 => (0.178,0.426,0.037,0.318)
+    1 => (0.633,0.949,0.038,0.380)
+    _ => (0.302,0.653,0.394,0.780)
+  let value = shape.byte (0.56 + 0.44 * chance id 5)
+  let shade = shape.byte (0.58 + 0.42 * chance id 6)
+  let made = stuff ((value << 16) | (value << 8) | shade) 0.71 0.0 2 0.0
+  let n = vec 0.0 0.0 1.0
+  out := corner self (p - across) n l base made
+  out := corner self (p + across) n r base made
+  out := corner self (tip + across) n r top made
+  out := corner self (tip - across) n l top made
+  return shape.weave_card out
+
+pub func needles (_: Unit): shape.Shape =>
+  let out = shape.blank ()
+  let point = func (k: F32): Vec3 => vec (0.532 + 0.019 * sin (k*9.0) + 0.008 * sin (k*17.0)) (0.046+0.818*k) 0.0
+  for i in 0u32..15u32:
+    let k = U32.to_f32 i / 15.0
+    let at = point k
+    out := twig self at (point (k+1.0/15.0)) (0.0074 - 0.0059*k)
+    let way = if i % 2 == 0 then -1.0 else 1.0
+    let reach = (0.363 - 0.305*k*k) * (0.62 + 0.39 * chance i 1)
+    let end = at + vec (reach * way) ((0.19 - 0.13*k) * (0.51 + 0.79*chance i 2)) 0.0
+    out := twig self at end (0.0037 - 0.002*k)
+    let tips = if k < 0.74 then 7u32 else 5u32
+    for j in 0..tips:
+      let code = i * 13 + j
+      let f = U32.to_f32 j / U32.to_f32 tips
+      let span = 0.09 + 0.94*f
+      let stem = at + (end - at) * span
+      let high = if j % 2 == 0 then 0.22 else 1.19
+      let aim = way * (high + 0.71 * chance code 10 - 0.36*k)
+      let size = (0.141 + 0.085 * chance code 9) * (1.0 - 0.53*k)
+      out := shoot self stem aim size code
+      if j % 5 == 2:
+        out := shoot self stem (aim + way*0.49) (size*0.73) (code+312)
+    out := shoot self at (way * (0.02 + 0.42*chance i 14)) 0.118 (i+620)
+  return shoot out (point 0.944) 0.11 0.17 703
 func leaf (out: own shape.Shape) -> (at: Vec3) -> (aim: F32) -> (id: U32): shape.Shape =>
-  let size = 0.039 + chance id 0 * 0.038
+  let size = 0.028 + chance id 0 * 0.037
   let (s,c) = sin_cos aim
   let axis = vec s c 0.0
   let side = vec c (0.0 - s) 0.0
@@ -253,20 +328,24 @@ pub func spray (_: Unit): shape.Shape =>
     let base = point t
     out := twig self base (point (t + 1.0 / 18.0)) (0.008 - 0.006 * t)
     let way = if i % 2 == 0 then -1.0 else 1.0
-    let spread = 0.34 - 0.26 * t * t
-    let along = way * (0.70 + 0.33 * chance i 3) * spread
+    let spread = (0.34 - 0.26 * t * t) * (0.48 + 0.52*smoothstep 0.0 0.25 t)
+    let along = way * (0.475 + 0.66 * chance i 3) * spread
     let end = base + vec along ((0.26 - 0.19 * t) * (0.53 + 0.71 * chance i 9)) 0.0
     out := twig self base end (0.0037 - 0.002 * t)
-    for k in 0u32..8u32:
+    // A branch loses leaves in patches. Vary the number of short
+    // side shoots and leave space between the remaining sprays.
+    let shoots = if chance i 17 < 0.39 then 6u32 else 8u32
+    for k in 0u32..shoots:
       let id = i * 8 + k
       let angle = way * (0.05 + 0.82 * chance id 4 + (if k % 2 == 0 then 0.0 else 0.97))
       let (s,c) = sin_cos angle
-      let root = base + (end - base) * (0.16 + U32.to_f32 k * 0.118)
-      let tip = root + vec s c 0.0 * ((0.13 + chance id 5 * 0.076) * (1.0 - 0.63 * t))
+      let root = base + (end - base) * (0.137 + (U32.to_f32 k + 0.44 * chance id 7) * (0.885 / U32.to_f32 shoots))
+      let tip = root + vec s c 0.0 * ((0.111 + chance id 5 * 0.104) * (1.0 - 0.63 * t))
       out := twig self root tip 0.0016
-      for j in 0u32..7u32:
+      let tips = if chance id 15 > 0.39 then 7u32 else 4u32
+      for j in 0u32..tips:
         let code = id * 7 + j
-        let stem = root + (tip - root) * (0.17 + U32.to_f32 j * 0.133)
+        let stem = root + (tip - root) * (0.146 + (U32.to_f32 j + 0.61 * chance code 9) * (0.925 / U32.to_f32 tips))
         let tilt = (if j % 2 == 0 then 1.0 else -1.0) * (0.23 + chance code 13 * 1.16)
         out := leaf self stem (angle + tilt) code
   return out
@@ -278,16 +357,23 @@ func fan (out: own shape.Shape) -> (p: Vec3) -> (dir: Vec3) -> (span: Vec3) -> (
   let value = shape.byte (sqrt (clamp 0.18 1.0 light))
   let made = stuff ((value << 16) | (value << 8) | value) 0.64 0.0 2 (chance id 5)
   let n = (dir + up * 0.085).normalized
-  let droop = 0.021 + 0.058 * chance id 8
+  // Grow the tips to unequal heights. Some pairs twist so that
+  // a different spray catches the light on either side of the fork.
+  let droop = 0.004 + 0.052 * chance id 8
+  let arch = 0.028 * (chance id 11 - 0.5)
+  let twist = 0.035 * (chance id 3 - 0.5)
   for i in 0u32..3u32:
     let k = U32.to_f32 i * 0.5
-    let at = p + dir * k - up * (k * k * droop)
+    let kink = span * ((chance id 6 - 0.5) * 0.69 * k*k)
+    let at = p + dir * k + kink - up * (k * k * droop)
     let main = n + up * (0.32 - k * 0.50)
     // A twig seen edge-on still has depth. Bend the two sides down
     // and back, breaking up the silhouette of the ends of the sprays.
     for j in 0u32..3u32:
       let u = U32.to_f32 j - 1.0
-      let curled = at + span * u - (up * 0.019 + n * 0.013) * (u*u)
+      let width = 0.91 + k * (0.84 - 0.96*k)
+      let side = span * (u*width) + up * (arch*u + 0.024*k*(1.0-k))
+      let curled = at + side - (up * 0.015 + n * 0.014) * (u*u) + n * (twist*u)
       out := corner self curled (main + span * (5.0*u)) (0.5+0.5*u) k made
   return weave out first 3 3 false
 
@@ -333,13 +419,32 @@ pub func cherry (_: Unit): shape.Shape =>
       let at = from + (dir + up * (0.51 + chance id 11)) * (0.053 + 0.039 * chance id 3)
       out := shape.rod self from at 0.0038 0.001 4 wood
       let light = 0.46 + 0.30 * t + 0.17 * span
-      let reach = (0.115 + chance id 6 * 0.079) * (1.0 - t * 0.26)
-      let pitch = 0.20 + chance id 7 * 0.79
-      out := fan self (from * 0.31 + at * 0.69) ((dir + up * pitch) * reach) ((axis + up * 0.28) * (reach * 0.51)) id light
-      out := fan self at ((dir * 0.69 + up * 0.59 + axis * (0.58 * way)) * reach) ((axis * 0.38 + up * 0.74) * (reach * 0.54)) (id + 103) (light * 0.81)
-      if chance id 5 > 0.24:
-        out := fan self from ((dir * 0.82 - axis * (0.45 * way) + up * 0.42) * reach) ((axis + up * (0.69 * way)) * (reach * 0.50)) (id + 209) (light * 0.67)
-      if chance id 8 < 0.32:
-        let split = at + dir * (reach * 0.26)
-        out := fan self split ((up + axis * (0.4 * way)) * (reach * 0.69)) ((dir + axis * 0.67) * (reach * 0.39)) (id + 304) (light * 0.82)
+      // A fork carries two tapering sub-branches. Place each fan on a
+      // point of the wood, including the sprigs around the perimeter.
+      let reach = (0.117 + chance id 6 * 0.073) * (1.0 - t * 0.23)
+      let pitch = 0.19 + chance id 7 * 0.76
+      let rise = dir + up * pitch
+      let shoulder = axis * way
+      let fork = dir * 0.57 + shoulder * 0.64 + up * (0.41 + chance id 18 * 0.43)
+      let first = at + rise * (reach * 0.52)
+      let second = at + fork * (reach * 0.44)
+      out := shape.rod self at first 0.0016 0.00087 3 wood
+      out := shape.rod self at second 0.0012 0.00071 3 wood
+      let lead = first - at
+      let side_twig = second - at
+      let angle = up * (0.12 + 0.84 * chance id 17)
+      let blade = axis + angle * way
+      let fresh = 0.55 + 0.25 * chance id 13
+      out := fan self first ((rise - shoulder * 0.20) * (reach * fresh)) (blade * (reach * 0.39)) id light
+      out := fan self second ((fork + shoulder * 0.37) * (reach * 0.78)) ((dir + up * 0.53) * (reach * 0.34)) (id + 103) (light * 0.88)
+      out := fan self (at + lead * 0.35) ((rise * 0.38 + shoulder * 0.66 + angle * 0.37) * reach) ((dir + up * 0.77) * (reach * 0.35)) (id + 209) (light*0.82)
+      out := fan self at ((dir * 0.73 - shoulder * 0.56 + up * 0.33) * reach) ((axis * 0.73 + up * 0.61) * (reach * 0.43)) (id + 305) (light*0.72)
+      if chance id 15 > 0.24:
+        let stub = at + lead * 0.72
+        out := fan self stub ((angle - shoulder * 0.61 + dir * 0.21) * (reach*0.87)) ((dir + shoulder*0.36) * (reach*0.31)) (id + 401) (light * 1.04)
+      if chance id 10 > 0.32:
+        let stub = at + side_twig * 0.65
+        out := fan self stub ((up - dir * 0.41 + shoulder * 0.27) * (reach * 0.76)) (blade * (reach * 0.32)) (id + 503) (light * 1.07)
+      if chance id 12 > 0.36:
+        out := fan self from ((dir*0.63 - shoulder*0.66 - up*0.11) * reach) ((up * 0.78 + axis*0.39) * (reach*0.47)) (id + 601) (light * 0.68)
   return out

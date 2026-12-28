@@ -9,7 +9,25 @@ pub const peugeot: U32 = 4
 pub const trabant: U32 = 5
 pub const count: U32 = 6
 
-const counter: F32 = 33.0 / 23.0
+// Tooth counts, driven then driving. A zero pair is a direct coupling.
+// Use the same pairs for the wheel solver and for the sound of each
+// mesh. The reverse idler changes direction but cancels in the ratio.
+pub type Teeth is data = $Teeth { wheel: F32, pinion: F32 }
+const direct: Teeth = $Teeth { wheel: 0.0, pinion: 0.0 }
+
+@[inline] func teeth (wheel: F32) -> (pinion: F32): Teeth => $Teeth { wheel, pinion }
+
+pub func crown (id: U32): Teeth => case id of
+  1 => teeth 40.0 11.0
+  2 => teeth 66.0 18.0
+  3 => teeth 39.0 11.0
+  4 => teeth 65.0 16.0
+  5 => teeth 75.0 19.0
+  _ => teeth 43.0 10.0
+
+@[inline] func axle (id: U32): F32 =>
+  let pair = crown id
+  return pair.wheel / pair.pinion
 
 pub type Chassis is data = $Chassis {
   id: U32, cup: Bool, mass: F32, centre: F32, front: F32,
@@ -17,10 +35,26 @@ pub type Chassis is data = $Chassis {
   // Front and rear half track, rolling radius and tyre section.
   track: F32, rear: F32, radius: F32, tyre: F32,
   spring: F32, damper: F32, drag: F32,
-  front_drive: Bool, gears: U32, final: F32, reverse: F32,
-  first: F32, second: F32, third: F32, fourth: F32, fifth: F32,
+  front_drive: Bool, gears: U32, final: F32, primary: Teeth, reverse: Teeth,
+  first: Teeth, second: Teeth, third: Teeth, fourth: Teeth, fifth: Teeth,
   torque: F32, peak: F32, kw: F32, rated: F32, limit: F32,
 }
+
+// In the coachbuilder's frame z = 0 bisects the overall length.
+// Wheel centre lines can sit well ahead of it. Positive is forward.
+// Half the difference between rear and front overhang, see README.
+pub func axle_mid (car: Chassis): F32 => case car.id of
+  1 => 0.1185
+  2 => -0.051
+  3 => 0.189
+  4 => -0.0375
+  5 => 0.175
+  _ => 0.0675
+
+// The simulation integrates at the centre of mass. Apply the offset
+// once so tyre forces, rendering and body collisions agree on position.
+pub func centre (car: Chassis): F32 =>
+  return (0.5 - car.front) * car.wheelbase - axle_mid car
 
 pub func spec (id: U32): Chassis => case id of
   // E30 325i, M20B25, early European non-catalyst engine.
@@ -29,8 +63,9 @@ pub func spec (id: U32): Chassis => case id of
     length: 4.325, width: 1.645, height: 1.380, wheelbase: 2.570,
     track: 0.7035, rear: 0.7075, radius: 0.297, tyre: 0.195,
     spring: 33800.0, damper: 3160.0, drag: 0.407,
-    front_drive: false, gears: 5, final: 3.64, reverse: 3.46,
-    first: 3.83, second: 2.20, third: 1.40, fourth: 1.00, fifth: 0.81,
+    front_drive: false, gears: 5, final: axle id, primary: teeth 34.0 26.0, reverse: teeth 37.0 14.0,
+    first: teeth 41.0 14.0, second: teeth 37.0 22.0, third: teeth 30.0 28.0,
+    fourth: direct, fifth: teeth 26.0 42.0,
     torque: 226.0, peak: 4000.0, kw: 126.0, rated: 5800.0, limit: 6500.0,
   }
   // Golf II GTI 8V, 112 PS.
@@ -40,8 +75,9 @@ pub func spec (id: U32): Chassis => case id of
     track: 0.7135, rear: 0.711, radius: 0.288, tyre: 0.185,
     spring: 29200.0, damper: 2670.0, drag: 0.415,
     // FIA form A-5212, articles 603 and 605. Standard manual box.
-    front_drive: true, gears: 5, final: 66.0 / 18.0, reverse: 38.0 / 12.0,
-    first: 38.0 / 11.0, second: 36.0 / 17.0, third: 39.0 / 27.0, fourth: 35.0 / 31.0, fifth: 42.0 / 47.0,
+    front_drive: true, gears: 5, final: axle id, primary: direct, reverse: teeth 38.0 12.0,
+    first: teeth 38.0 11.0, second: teeth 36.0 17.0, third: teeth 39.0 27.0,
+    fourth: teeth 35.0 31.0, fifth: teeth 42.0 47.0,
     torque: 150.0, peak: 3500.0, kw: 82.0, rated: 5500.0, limit: 6400.0,
   }
   // Escort Mk I RS2000, Pinto.
@@ -50,8 +86,9 @@ pub func spec (id: U32): Chassis => case id of
     length: 3.978, width: 1.572, height: 1.391, wheelbase: 2.400,
     track: 0.655, rear: 0.656, radius: 0.285, tyre: 0.165,
     spring: 27900.0, damper: 2460.0, drag: 0.445,
-    front_drive: false, gears: 4, final: 3.54, reverse: 3.66,
-    first: 3.65, second: 1.97, third: 1.37, fourth: 1.0, fifth: 0.0,
+    front_drive: false, gears: 4, final: axle id, primary: teeth 34.0 18.0, reverse: teeth 31.0 16.0,
+    first: teeth 29.0 15.0, second: teeth 25.0 24.0, third: teeth 21.0 29.0,
+    fourth: direct, fifth: direct,
     torque: 145.1, peak: 3750.0, kw: 73.55, rated: 5750.0, limit: 6200.0,
   }
   // 205 GTI 1.6, XU5J.
@@ -61,8 +98,9 @@ pub func spec (id: U32): Chassis => case id of
     track: 0.6965, rear: 0.664, radius: 0.289, tyre: 0.185,
     spring: 26300.0, damper: 2390.0, drag: 0.399,
     // FIA form A-5213, articles 603 and 605. Early XU5J BE1.
-    front_drive: true, gears: 5, final: 65.0 / 16.0, reverse: 40.0 / 12.0,
-    first: 43.0 / 13.0, second: 32.0 / 17.0, third: 34.0 / 25.0, fourth: 31.0 / 29.0, fifth: 32.0 / 37.0,
+    front_drive: true, gears: 5, final: axle id, primary: direct, reverse: teeth 40.0 12.0,
+    first: teeth 43.0 13.0, second: teeth 32.0 17.0, third: teeth 34.0 25.0,
+    fourth: teeth 31.0 29.0, fifth: teeth 32.0 37.0,
     torque: 134.4, peak: 4000.0, kw: 77.3, rated: 6250.0, limit: 6800.0,
   }
   // P 601 saloon, P65/66 two-stroke twin. Freewheel in fourth.
@@ -72,8 +110,9 @@ pub func spec (id: U32): Chassis => case id of
     track: 0.603, rear: 0.6275, radius: 0.275, tyre: 0.145,
     spring: 16300.0, damper: 1580.0, drag: 0.464,
     // FIA form 5630, articles 277 and 293. Original 4th and axle.
-    front_drive: true, gears: 4, final: 75.0 / 19.0, reverse: 46.0 / 12.0,
-    first: 49.0 / 12.0, second: 44.0 / 19.0, third: 38.0 / 25.0, fourth: 32.0 / 29.0, fifth: 0.0,
+    front_drive: true, gears: 4, final: axle id, primary: direct, reverse: teeth 46.0 12.0,
+    first: teeth 49.0 12.0, second: teeth 44.0 19.0, third: teeth 38.0 25.0,
+    fourth: teeth 32.0 29.0, fifth: direct,
     torque: 53.95, peak: 3000.0, kw: 19.1, rated: 4200.0, limit: 4800.0,
   }
   // Early Japanese three-door Sprinter Trueno GT Apex. 4A-GEU, T50.
@@ -84,9 +123,9 @@ pub func spec (id: U32): Chassis => case id of
     spring: 31400.0, damper: 2890.0, drag: 0.378,
     // FIA form A-5275. Fourth locks input to output. All other
     // gears pass through the common 33/23 countershaft pair.
-    front_drive: false, gears: 5, final: 43.0 / 10.0, reverse: counter * 34.0 / 14.0,
-    first: counter * 35.0 / 14.0, second: counter * 31.0 / 22.0, third: counter * 27.0 / 28.0,
-    fourth: 1.0, fifth: counter * 21.0 / 35.0,
+    front_drive: false, gears: 5, final: axle id, primary: teeth 33.0 23.0, reverse: teeth 34.0 14.0,
+    first: teeth 35.0 14.0, second: teeth 31.0 22.0, third: teeth 27.0 28.0,
+    fourth: direct, fifth: teeth 21.0 35.0,
     torque: 149.0, peak: 5200.0, kw: 95.6, rated: 6600.0, limit: 7600.0,
   }
 
@@ -116,14 +155,25 @@ pub func cup (id: U32): Chassis =>
 // The two-stroke idles at 600–700 rpm and overruns freely in top gear.
 @[inline] pub func idle (car: Chassis): F32 => if car.id == trabant then 650.0 else 950.0
 
+// Zero selects reverse. Fourth links the input and output shafts
+// directly in all three rear-drive boxes.
+@[inline] pub func selected (car: Chassis) -> (gear: U32): Teeth => case gear of
+  0 => car.reverse
+  1 => car.first
+  2 => car.second
+  3 => car.third
+  4 => car.fourth
+  _ => car.fifth
+
+@[inline] pub func reduction (car: Chassis) -> (gear: U32): F32 =>
+  let pair = selected car gear
+  if pair.pinion == 0.0:
+    return 1.0
+  let counter = if car.primary.pinion > 0.0 then car.primary.wheel / car.primary.pinion else 1.0
+  return counter * pair.wheel / pair.pinion
+
 @[inline] pub func ratio (car: Chassis) -> (gear: U32): F32 =>
-  let pair = case gear of
-    1 => car.first
-    2 => car.second
-    3 => car.third
-    4 => car.fourth
-    _ => car.fifth
-  return pair * car.final
+  return reduction car gear * car.final
 
 // Fit a full-load curve through peak torque and rated power. Above the
 // power peak, torque drops faster than 1/rpm. Cut fuel at the limiter.

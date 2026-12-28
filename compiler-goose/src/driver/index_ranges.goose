@@ -288,19 +288,8 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
         let used = def_start - def_bud;
         if used >= budget { budget = 0; } else { budget -= used; }
     } else if !substituted && budget > 4 {
-        var found_mg = false;
-        var mg_then: u32 = 0;
-        var mg_else: u32 = 0;
-        for mg in m.merges {
-            if mg.result == binding {
-                found_mg = true;
-                mg_then = mg.then_binding;
-                mg_else = mg.else_binding;
-                break;
-            }
-        }
+        let mg_then, mg_else, if_id, found_mg = carryMerge(m, definitions, binding);
         if found_mg && (mg_then != 0 || mg_else != 0) {
-            let if_id = findMergeOwnerIf(m, binding);
             let then_leaves = if_id != 0 && leavesSuite(m, m.node(if_id).b);
             let else_leaves = if_id != 0 && leavesSuite(m, m.node(if_id).c);
             var has_t = false;
@@ -393,6 +382,9 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
     while fi > 0 && budget > 0 {
         fi--;
         let bound = facts[fi];
+        if bound.index == binding && bound.const_lo > 0 {
+            value = constrainInterval(value, Interval {bound.const_lo, 0xffffffffffffffff}, core::Op.greater_equal);
+        }
         if bound.index == binding && bound.const_hi < 0xffffffffffffffff {
             value = constrainInterval(value, Interval {0, bound.const_hi}, core::Op.less_equal);
         }
@@ -674,6 +666,13 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
             return if is_unsigned_dom { clampToInterval(Interval {src_lo, src_hi}, unknown) } else { Interval {src_lo, src_hi} };
         }
     }
+    if n.tag == core::Tag.update && m.updateSelectors(id).len == 0 && m.updatePath(id).len == 0 {
+        let uinfo = m.updateInfo(id);
+        if uinfo.value != 0 {
+            let inner = numberRangeImpl(units, m, definitions, uinfo.value, facts, substitutions, budget, extra);
+            return if is_unsigned_dom { clampToInterval(inner, unknown) } else { inner };
+        }
+    }
     if n.tag == core::Tag.reference {
         let binding = local(m, id);
         if binding != 0 && m.binding(binding).kind != iface::Kind.global {
@@ -684,11 +683,9 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         if target.binding != 0 {
             let defining .= units[target.unit - 1];
             let symbol = defining.binding(target.binding);
-            if symbol.kind == iface::Kind.global && symbol.capability_parameters.const_u64_valid {
-                let cv = symbol.capability_parameters.const_u64_value;
-                if cv <= limit {
-                    value = Interval { cv, cv };
-                }
+            let cv = symbol.capability_parameters.const_u64_value;
+            if symbol.kind == iface::Kind.global && symbol.capability_parameters.const_u64_valid && cv <= limit {
+                value = Interval {cv, cv};
             } else {
                 let body .= defining.body(target.binding);
                 if symbol.kind == iface::Kind.global && body && !body.runtime && !body.is_function {
@@ -702,8 +699,19 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         return if is_unsigned_dom { clampToInterval(value, unknown) } else { value };
     }
     if n.tag == core::Tag.if_value {
-        var rt = numberRangeImpl(units, m, definitions, n.b, facts, substitutions, budget, extra);
-        var re = numberRangeImpl(units, m, definitions, n.c, facts, substitutions, budget, extra);
+        // Preserve the comparison inside each arm, including for a
+        // computed result such as 1 + x * 4 below a checked threshold.
+        var yes = extra;
+        var no = extra;
+        let condition = guardFact(units, m, definitions, n.a, true);
+        if condition.comparison != core::Op.none && extra.len < extra.items.len {
+            yes.items[yes.len] = GuardRange {condition.comparison, condition.left, condition.right};
+            no.items[no.len] = GuardRange {core::inverseIntegerComparison(condition.comparison), condition.left, condition.right};
+            yes.len++;
+            no.len++;
+        }
+        var rt = numberRangeImpl(units, m, definitions, n.b, facts, substitutions, budget, yes);
+        var re = numberRangeImpl(units, m, definitions, n.c, facts, substitutions, budget, no);
         let cn = m.node(n.a);
         if budget > 4 && (cn.tag == core::Tag.scalar || cn.tag == core::Tag.associated) {
             let cop = scalarOperator(units, m, cn);
@@ -877,6 +885,22 @@ recursive fn numberRangeImpl(units: const Module[:], m: const Module&, definitio
         left = numberRangeImpl(units, m, definitions, n.a, facts, substitutions, budget, extra);
     }
     let right = numberRangeImpl(units, m, definitions, n.b, facts, substitutions, budget, extra);
+    // Exact U32 operands have an exact modular result even when the
+    // non-wrapping interval rule would discard it. Never use this as
+    // evidence that the corresponding mathematical product fits.
+    if n.ty == types::u32_type && left.lo == left.hi && right.lo == right.hi &&
+        left.hi <= 0xffffffff && right.hi <= 0xffffffff {
+        var v: u64 = 0;
+        match op {
+            add => { v = left.lo + right.lo; },
+            sub => { v = left.lo + 0x100000000 - right.lo; },
+            mul => { v = left.lo * right.lo; },
+            shift_left => { v = left.lo << ((right.lo & 31) as u32); },
+            _ => { return arithmetic(op, left, right, limit); },
+        }
+        v &= 0xffffffff;
+        return Interval {v, v};
+    }
     return arithmetic(op, left, right, limit);
 }
 
@@ -1593,13 +1617,11 @@ fn numberRange(units: const Module[:], m: const Module&, definitions: const u32[
 }
 
 fn selectedCallLength(units: const Module[:], m: const Module&, id: u32, selection: LengthSelection) -> ReturnLenSummary, u32 {
-    var args: u32[8] = [0; 8];
-    var count: i64 = 0;
-    let target, _ = unwrapCallTarget(units, m, id, args[..], count);
-    let summary = summarizeCalleeReturnLength(units, target, 0, selection);
+    let target, count = lengthCallTarget(units, m, id);
+    let summary = summarizeCalleeReturnLength(units, m, id, target, count, 0, selection);
     if summary.kind == 3 { return summary, 0; }
-    if summary.param_idx >= count { return ReturnLenSummary {..}, 0; }
-    return summary, args[summary.param_idx];
+    if summary.kind == 0 || summary.param_idx >= count { return ReturnLenSummary {..}, 0; }
+    return summary, applicationArgument(m, id, count, summary.param_idx);
 }
 
 recursive fn selectedLengthRange(units: const Module[:], m: const Module&, definitions: const u32[:], call: u32, selection: LengthSelection, facts: const Fact[:], budget: i64&) -> Interval {
@@ -1667,6 +1689,60 @@ recursive fn lengthRange(units: const Module[:], m: const Module&, definitions: 
     }
     return result;
 }
+
+// Compute a branch exit without turning a length-only equality into a
+// definition (which would incorrectly identify the two arrays' contents).
+fn branchExtent(units: const Module[:], m: const Module&, definitions: const u32[:],
+    binding: u32, facts: const Fact[:]) -> Interval, u32 {
+    let unknown = Interval {0, 0xffffffff};
+    if binding == 0 || binding >= definitions.len ||
+        lastOwnerInvalidation(m, definitions, binding, facts) >= 0 { return unknown, 0; }
+    var budget: i64 = 96;
+    let init = definitions[binding];
+    var extent = lengthRange(units, m, definitions, origin(m, definitions, init), facts, budget);
+    var exact = ownerExactLengthNode(units, m, definitions, init);
+    // An arm can end at another merge, a loop exit, or a destructured
+    // call result with no initializer. Follow only verified length edges,
+    // never transfer element facts or cross an in-place shrink.
+    var proof = LengthProof {remaining: 256, ..};
+    var stable = true;
+    var i = facts.len;
+    while i > 0 {
+        i--;
+        let f = facts[i];
+        if f.invalidated != 0 { stable = false; }
+        if f.minimum_owner != 0 && (f.minimum_owner == binding ||
+            (stable && keepsLengthWithin(m, definitions, binding, f.minimum_owner, proof, units))) {
+            extent = constrainInterval(extent, Interval {f.minimum as u64, f.length_hi as u64}, core::Op.equal);
+        }
+        if f.exact_len_owner != 0 && f.exact_len_start == 0 && (f.exact_len_owner == binding ||
+            (stable && keepsLengthWithin(m, definitions, binding, f.exact_len_owner, proof, units))) {
+            exact = f.exact_len_node;
+        }
+        if f.comparison == core::Op.none { continue; }
+        var op = f.comparison;
+        var bound: u32 = 0;
+        if lengthOwner(units, m, origin(m, definitions, f.left)) == binding { bound = f.right; }
+        else if lengthOwner(units, m, origin(m, definitions, f.right)) == binding {
+            bound = f.left;
+            op = reversedComparison(op);
+        }
+        if bound == 0 { continue; }
+        if op == core::Op.equal { exact = bound; }
+        let other = numberRange(units, m, definitions, bound, facts[..i], [], budget);
+        extent = constrainInterval(extent, other, op);
+    }
+    if exact != 0 && m.typeOf(exact) == types::u32_type {
+        let size = numberRange(units, m, definitions, exact, facts, [], budget);
+        extent = constrainInterval(extent, size, core::Op.equal);
+    }
+    return extent, exact;
+}
+
+fn joinedExtent(a: Interval, b: Interval) -> Interval {
+    return Interval {min(a.lo, b.lo), max(a.hi, b.hi)};
+}
+
 recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definitions: const u32[:], owner: u32, facts: const Fact[:], budget: i64&) -> Interval {
     let unknown = Interval {0, 0xffffffff};
     if owner == 0 || budget <= 0 { return unknown; }
@@ -1680,7 +1756,12 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             let lit_len, lit_known = literalLength(m, owner);
             if lit_known { return Interval {lit_len as u64, lit_len as u64}; }
             let next = origin(m, definitions, owner);
-            if next != owner { length = lengthRange(units, m, definitions, next, facts, budget); }
+            if next != owner {
+                length = lengthRange(units, m, definitions, next, facts, budget);
+                // A long chain of indexed stores should not recompute the
+                // same exact comparisons on the way back up every edge.
+                if length.lo == length.hi { return length; }
+            }
             else {
                 let target = referenceTarget(units, m, m.reference(owner));
                 if target.binding != 0 {
@@ -1706,9 +1787,26 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
         while fi > min_fi && budget > 0 {
             fi--;
             let current = facts[fi];
-            if current.minimum_owner != 0 && keepsLength(m, definitions, binding, current.minimum_owner) &&
-                current.minimum > length.lo && current.minimum <= length.hi {
-                length.lo = current.minimum;
+            if current.minimum_owner != 0 {
+                let preserved = keepsLength(m, definitions, binding, current.minimum_owner);
+                if preserved {
+                    length = constrainInterval(length, Interval {current.minimum, current.length_hi}, core::Op.equal);
+                }
+                if current.minimum_node != 0 && (preserved ||
+                    (inv_pos < 0 && lastOwnerInvalidation(m, definitions, current.minimum_owner, facts) < 0 &&
+                     growsOrKeepsLength(units, m, definitions, binding, current.minimum_owner))) {
+                    var bound = numberRangeImpl(units, m, definitions, current.minimum_node, facts[..fi], ArgumentRanges {}, budget);
+                    // The loop captured this scalar version. Later tests on
+                    // it refine the minimum without re-evaluating the loop
+                    // expression against a possibly different collection.
+                    let rows = local(m, current.minimum_node);
+                    if rows != 0 && fi + 1 < facts.len && budget > 0 {
+                        var captured = ArgumentRanges {len: 1, ..};
+                        captured.items[0] = ArgumentRange {rows, bound};
+                        bound = bindingRangeImpl(units, m, definitions, rows, types::u32_type, facts, captured, budget);
+                    }
+                    length = constrainInterval(length, bound, core::Op.greater_equal);
+                }
             }
             if current.inv_unit != 0 && (current.inv_unit as i64) <= units.len {
                 let du .= units[current.inv_unit - 1];
@@ -1762,6 +1860,47 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
                 } else if keepsLength(m, definitions, binding, right) {
                     let bound = numberRangeImpl(units, m, definitions, current.left, facts[..fi], ArgumentRanges {}, budget);
                     length = constrainInterval(length, bound, reversedComparison(current.comparison));
+                } else {
+                    var div_op = current.comparison;
+                    var div_other: u32 = 0;
+                    var div_k: u32 = 0;
+                    let lm, ld = rowCapacity(units, m, definitions, current.left);
+                    if lm != 0 && keepsLength(m, definitions, binding, lm) {
+                        let k, ok_k = sameConstU32(m, definitions, ld);
+                        if ok_k && k >= 2 { div_k = k; div_other = current.right; }
+                    }
+                    if div_k == 0 {
+                        let rm, rd = rowCapacity(units, m, definitions, current.right);
+                        if rm != 0 && keepsLength(m, definitions, binding, rm) {
+                            let k, ok_k = sameConstU32(m, definitions, rd);
+                            if ok_k && k >= 2 { div_k = k; div_other = current.left; div_op = reversedComparison(current.comparison); }
+                        }
+                    }
+                    if div_k >= 2 && div_other != 0 {
+                        let bound = numberRangeImpl(units, m, definitions, div_other, facts[..fi], ArgumentRanges {}, budget);
+                        let ku = div_k as u64;
+                        var new_lo = length.lo;
+                        var new_hi = length.hi;
+                        if div_op == core::Op.equal || div_op == core::Op.greater_equal {
+                            let cand = bound.lo * ku;
+                            if cand <= 0xffffffff && cand > new_lo { new_lo = cand; }
+                        } else if div_op == core::Op.greater {
+                            let cand = (bound.lo + 1) * ku;
+                            if cand <= 0xffffffff && cand > new_lo { new_lo = cand; }
+                        } else if div_op == core::Op.not_equal && bound.lo == 0 && bound.hi == 0 {
+                            if ku > new_lo { new_lo = ku; }
+                        }
+                        if div_op == core::Op.equal || div_op == core::Op.less_equal {
+                            let cand = (bound.hi + 1) * ku - 1;
+                            if cand < new_hi { new_hi = cand; }
+                        } else if div_op == core::Op.less && bound.hi >= 1 {
+                            let cand = bound.hi * ku - 1;
+                            if cand < new_hi { new_hi = cand; }
+                        }
+                        if new_lo <= new_hi {
+                            length = Interval { new_lo, new_hi };
+                        }
+                    }
                 }
             }
         }
@@ -1769,6 +1908,24 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
     }
     let length, known = literalLength(m, owner);
     if known { return Interval {length as u64, length as u64}; }
+    if n.tag == core::Tag.if_value {
+        if leavesSuite(m, n.b) { return lengthRange(units, m, definitions, n.c, facts, budget); }
+        if leavesSuite(m, n.c) { return lengthRange(units, m, definitions, n.b, facts, budget); }
+        let a = lengthRange(units, m, definitions, n.b, facts, budget);
+        let b = lengthRange(units, m, definitions, n.c, facts, budget);
+        return joinedExtent(a, b);
+    }
+    if n.tag == core::Tag.match_ {
+        var result = unknown;
+        var live = false;
+        for arm in m.matchArms(owner) {
+            if leavesSuite(m, arm.body) { continue; }
+            let part = lengthRange(units, m, definitions, arm.body, facts, budget);
+            result = if live { joinedExtent(result, part) } else { part };
+            live = true;
+        }
+        return result;
+    }
     if n.tag == core::Tag.project {
         let projection = m.projection(n.b);
         let sp = m.fieldSpelling(projection.field);
@@ -1942,7 +2099,7 @@ recursive fn lengthRangeInner(units: const Module[:], m: const Module&, definiti
             }
         }
         if target.binding != 0 {
-            let csum = summarizeCalleeReturnLength(units, target, 0);
+            let csum = summarizeCalleeReturnLength(units, m, owner, target, cargc);
             if csum.kind == 3 {
                 return Interval {csum.const_len as u64, csum.const_len as u64};
             }

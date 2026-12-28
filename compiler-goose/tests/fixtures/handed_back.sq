@@ -1,0 +1,119 @@
+//! Functions that own their state hand it back. A caller has it already where it is what it gave.
+
+type State is data = $State { items: #[U32], marks: #[U32], total: U32 }
+type Found is data = $Found { at: U32, score: F64, is_last: Bool, left: U32, right: U32, up: U32, down: U32, first: U32, last: U32, depth: U32, width: U32, height: U32 }
+
+/// Changes what an array holds, but not where it is.
+@[noinline]
+func note (items: own #[U32]) -> (at: U32) -> (value: U32): (#[U32], U32) =>
+  let before = items.get at |> Maybe.unwrap_or 0
+  if at < items.length: items[at] := before + value
+  return (items, before)
+
+/// The array goes through a function that calls itself, on two ways.
+@[noinline]
+func walk (items: own #[U32]) -> (at: U32) -> (depth: U32): (#[U32], U32) =>
+  if depth == 0: return note items at 1
+  (items, let left) := walk items (at * 2 % 7) (depth - 1)
+  (items, let right) := walk items (at + 1) (depth - 1)
+  return (items, left + right * 3)
+
+/// Every fourth call gives another array.
+@[noinline]
+func replace (items: own #[U32]) -> (at: U32): (#[U32], U32) =>
+  if at & 3 == 3: return (#[at, 1, 2, 3, 4, 5, 6], 0)
+  return note items at 5
+
+/// Not everything comes back: the total is new.
+@[noinline]
+func count (s: own State) -> (at: U32): (State, Bool) =>
+  s.total := self + (s.items.get at |> Maybe.unwrap_or 9)
+  return (s, s.total & 1 == 1)
+
+/// Which function runs is not known here, but all of them hand the array back.
+@[noinline]
+func apply (items: own #[U32]) -> (at: U32) -> (change: own #[U32] -> U32 -> (#[U32], U32)): (#[U32], U32) =>
+  return change items at
+
+@[noinline]
+func seven (items: own #[U32]) -> (at: U32): (#[U32], U32) => note items at 7
+@[noinline]
+func deep (items: own #[U32]) -> (at: U32): (#[U32], U32) => walk items at 2
+
+/// The function takes its arguments one at a time, and keeps the array in between.
+@[noinline]
+func each (items: own #[U32]) -> (until: U32) -> (change: own #[U32] -> U32 -> U32 -> (#[U32], U32)): (#[U32], U32) =>
+  let sum: U32 = 0
+  for at in 0u32 .. until:
+    (items, let one) := change items at (at * 2)
+    sum := self * 5 + one
+  return (items, sum)
+
+/// The same, but one of these functions gives another array.
+@[noinline]
+func each_or_other (items: own #[U32]) -> (until: U32) -> (change: own #[U32] -> U64 -> (#[U32], U32)): (#[U32], U32) =>
+  let sum: U32 = 0
+  for at in 0u32 .. until:
+    (items, let one) := change items at.to_u64
+    sum := self * 5 + one
+  return (items, sum)
+
+/// The state comes with more than sixteen words in all.
+@[noinline]
+func find (s: own State) -> (at: U32): (State, Found) =>
+  (s.items, let before) := note s.items at 2
+  return (s, $Found { at, score: before.to_f64 / 2.0, is_last: at > 5, left: before, right: 1, up: 2, down: 3, first: 4, last: 5, depth: 6, width: 7, height: 8 })
+
+/// Loops give memory back on the way, with a number and a truth value beside the arrays.
+@[noinline]
+func rounds (s: own State) -> (count_: U32): (State, F64, Bool) =>
+  let score = 0.0
+  let is_odd = false
+  for i in 0u32 .. count_:
+    let parts = #[s.total + j | j <- 0u32 .. i & 7]
+    (s, let found) := find s (i & 7)
+    (s, is_odd) := count s (i & 7)
+    score := self * 0.5 + found.score + parts.length.to_f64
+    if found.is_last and s.marks.length > 0: s.marks[0] := self + found.at
+  return (s, score, is_odd)
+
+func start (n: U32): #[U32] => #[n + i | i <- 0u32 .. 7]
+
+io walked (n: U32): #[U32] =>
+  let (items, sum) = walk (start n) n 4
+  return self_and items sum
+io replaced (n: U32): #[U32] =>
+  let items = start n
+  let sum: U32 = 0
+  for i in 0u32 .. n:
+    (items, let one) := replace items i
+    sum := self * 3 + one
+  return self_and items sum
+io applied (n: U32): #[U32] =>
+  let (items, one) = apply (start n) 2 seven
+  let (after, two) = apply items 3 deep
+  return self_and after (one * 100 + two)
+io kept (n: U32): #[U32] =>
+  let more = n * 3
+  let (items, one) = each (start n) 5 (func items => func at => func by => note items at (by + more))
+  let (after, two) = each items 3 (func items => func at => func by => walk items (at + n) (by & 3))
+  return self_and after (one + two)
+io others (n: U32): #[U32] =>
+  let more = n * 3
+  let (items, one) = each_or_other (start n) 5 (func items => func at => note items at.to_u32 more)
+  let (after, two) = each_or_other items 3 (func items => func at => if at == 1 then (#[more, 5, 6, 7], 1) else note items at.to_u32 n)
+  return self_and after (one + two)
+func looped (n: U32): (State, F64, Bool) => rounds $State { items: start 1, marks: #[0], total: 0 } n
+io looped_items (n: U32): #[U32] =>
+  let (s, _, is_odd) = looped n
+  return self_and (self_and s.items s.total) (if is_odd then 1 else 0)
+io looped_marks (n: U32): #[U32] =>
+  let (s, _, _) = looped n
+  return s.marks
+io looped_score (n: U32): F64 =>
+  let (_, score, _) = looped n
+  return score
+
+func self_and (items: own #[U32]) -> (last: U32): #[U32] =>
+  items := self.push last
+  return items

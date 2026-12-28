@@ -17,13 +17,16 @@ void main() {
   vec4 kick = first ? velocityA : velocityB;
   float t = kick.w;
   float level = float(gl_VertexID / 2) * 0.125;
-  float gust = textureLod(clouds,origin.xz*1.67,0.0).b;
+  vec2 flow = mat2(0.559,0.829,-0.829,0.559)*origin.xz;
+  vec3 wake = textureLod(clouds,flow*0.407,1.4).rgb;
+  vec2 gust = textureLod(clouds,flow*1.337+wake.rb*0.49,1.6).rg;
+  float roll = 0.65*wake.g+0.35*gust.r;
   // Analytic flight with linear drag. The low jets spread fastest.
   // The thinner rim is carried upwards and curls back over the fan.
   float drag = 2.7;
   float travel = (1.0-exp(-drag*t))/drag;
-  float high = kick.y * (0.18 + 0.90*level) * (0.81 + 0.46*gust);
-  vec2 low = kick.xz * (1.04-0.44*level*level) * travel;
+  float high = kick.y * (0.18 + 0.90*level) * (0.65 + 0.73*roll);
+  vec2 low = kick.xz * (1.07-0.43*level*level)*(0.89+0.22*gust.y) * travel;
   float lift = high * travel + 9.81/drag * (travel-t);
   at = origin.xyz-eye.xyz + vec3(low.x,lift,low.y);
   source = origin.xyz;

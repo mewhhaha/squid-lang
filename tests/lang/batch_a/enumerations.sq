@@ -1,0 +1,45 @@
+import * as test from "std/test"
+import { Eq } from "std/equality"
+import { Ord } from "std/ord"
+@[derive(Eq, Ord)]
+type Color is data = $Red | $Green | $Blue | $White | $Black
+@[derive(Eq)]
+type Thing is data = $None | $One U32 | $Two { a: U32, b: Color } | $Other
+@[noinline]
+func same (a: Color) -> (b: Color): Bool => a == b
+@[noinline]
+func same_thing (a: Thing) -> (b: Thing): Bool => a == b
+func code (a: Color): U32 => return
+  case a of
+    $Red => 3
+    $Green => 4
+    $Blue => 5
+    $White => 6
+    $Black => 7
+func shared_code (a: Color): U32 => return
+  case a of
+    $Red | $Green => 0
+    $Blue => 2
+    $White => 3
+    $Black => 4
+@[test.suite]
+test "constructors of one arm have one number":
+  let all: #[Color] = #[$Red, $Green, $Blue, $White, $Black]
+  let numbers: #[U32] = #[0, 0, 2, 3, 4]
+  for i in 0u32 .. all.length:
+    use test.eq "shared code" (numbers.get i) ($Just (shared_code all[i]))
+
+@[test.suite]
+test "values of an enumeration compare by their constructors":
+  let all: #[Color] = #[$Red, $Green, $Blue, $White, $Black]
+  for i in 0u32 .. all.length:
+    use test.eq "code" (i + 3) (code all[i])
+    for j in 0u32 .. all.length:
+      use test.holds "same" ((same all[i] all[j]) == (i == j))
+
+@[test.suite]
+test "values with fields compare by their constructors and fields":
+  let all: #[Thing] = #[$None, $One 1, $One 2, $Two { a: 1, b: $Red }, $Two { a: 1, b: $Blue }, $Other]
+  for i in 0u32 .. all.length:
+    for j in 0u32 .. all.length:
+      use test.holds "same" ((same_thing all[i] all[j]) == (i == j))

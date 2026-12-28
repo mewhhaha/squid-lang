@@ -8,6 +8,7 @@ namespace reloc = squid_direct_relocations;
 namespace wasmty = squid_direct_types;
 namespace wasm = squid_direct_writer;
 namespace iface = squid_reuse_principal_interface;
+namespace types = squid_check_types;
 import check.core;
 import check.types;
 import check.wire_schema;
@@ -15,6 +16,7 @@ import reuse.body_shape;
 import reuse.dependency_consumer;
 import reuse.partial_dependency;
 import reuse.principal_interface;
+import reuse.project;
 import direct.direct;
 import direct.proven;
 import direct.emit;
@@ -37,6 +39,7 @@ type Emission=squid_reuse_partial_dependency::Result;
 struct LayoutReceipt {
     analysis_version:u32=0,
     proof_sites:u32[:]=default<u32[:]>(),
+    proof_kinds:u32[:]=default<u32[:]>(),
     valid:bool=false,
     non_staged:squid_check_wire_schema::NonStagedReceipt=squid_check_wire_schema::NonStagedReceipt{},
     staged_dep_units_valid:bool=false,
@@ -46,6 +49,7 @@ struct LayoutReceipt {
 }
 fn deinitLayoutReceipt(receipt:LayoutReceipt&) {
     squid_reuse_dependency_consumer::freeU32s(receipt.proof_sites);
+    squid_reuse_dependency_consumer::freeU32s(receipt.proof_kinds);
     squid_reuse_dependency_consumer::freeU32s(receipt.staged_dep_units);
     squid_reuse_dependency_consumer::freeU32s(receipt.kernel_dep_units);
     receipt=LayoutReceipt{};
@@ -91,6 +95,60 @@ fn matchInputs(previous:const Prepared&,next:const Prepared&)->Match {
     return result;
 }
 
+fn sameCore(old:const Core&,next:const Core&)->bool {
+    if old.nodes.len!=next.nodes.len || !squid_reuse_body_shape::same_check_core_Module_header(old,next) {return false;}
+    for node,i in next.nodes {
+        if !squid_reuse_body_shape::same_check_core_Node(old.nodes[i],node) || old.nodes[i].op!=node.op || old.nodes[i].a!=node.a {return false;}
+    }
+    return true;
+}
+
+// Find the units whose bounds proofs read the same Core as in the previous
+// revision. A proof follows calls, types and invariants into other modules,
+// so a unit counts only when everything it imports or names counts too.
+fn unchangedUnits(source:const squid_reuse_project::Project&,previous:const Prepared&,next:const Prepared&,same:bool[>..]&) {
+    let count=next.units.len;
+    if source.lease==0 || source.units.len!=count || source.order.len!=count || previous.units.len!=count {return;}
+    for unit,i in next.units {
+        same.push(previous.paths[i]==next.paths[i] && (next.borrowed[i] || sameCore(previous.units[i],unit)));
+    }
+    var start:i64[>..<]=[];
+    var named:u32[>..<]=[];
+    var seen:u32[>..<]=[];
+    seen.resize(count,0);
+    for m,i in next.units {
+        start.push(named.len);
+        if !same[i] {continue;}
+        let id=(i+1) as u32;
+        seen[i]=id;
+        if source.unit(id).implicit_prelude {nameUnit(source.prelude_unit,id,seen,named);}
+        for edge in source.unitImports(id) {nameUnit(edge.target,id,seen,named);}
+        for reference in m.references {nameUnit(reference.unit,id,seen,named);}
+        for nominal in m.nominals {nameUnit(nominal.identity.unit,id,seen,named);}
+        for node in m.types.nodes {if node.tag==types::Tag.nominal || node.tag==types::Tag.instance_selection {nameUnit(node.a,id,seen,named);}}
+    }
+    start.push(named.len);
+    // Modules come after their imports in this order, so one pass usually settles it.
+    loop {
+        var settled=true;
+        for id in source.order.items {
+            let i=id-1;
+            if !same[i] {continue;}
+            for unit in named[start[i]..start[i+1]] {
+                if !same[unit] {same[i]=false;settled=false;break;}
+            }
+        }
+        if settled {return;}
+    }
+}
+
+fn nameUnit(unit:u32,by:u32,seen:u32[>..<]&,named:u32[>..<]&) {
+    // Built-in identities belong to no module.
+    if unit==0 || unit>seen.len || seen[unit-1]==by {return;}
+    seen[unit-1]=by;
+    named.push(unit-1);
+}
+
 fn restoreProofSites(units:const Core[:],sites:const u32[:]) {
     squid_direct_proven::reset();
     var last:u32=0;
@@ -100,7 +158,8 @@ fn restoreProofSites(units:const Core[:],sites:const u32[:]) {
             squid_direct_proven::beginUnit(unit,units[unit-1].nodes.len as u32);
             last=unit;
         }
-        squid_direct_proven::markProven(unit,sites[i*2+1]);
+        let node,bits=squid_direct_proven::unpackSite(sites[i*2+1]);
+        squid_direct_proven::bits[squid_direct_proven::unit_offsets[unit-1]+node]=bits;
     }
 }
 
@@ -118,9 +177,10 @@ fn collectProofSites(sites:u32[>..<]&) {
     for offset,i in squid_direct_proven::unit_offsets {
         if offset<0 {continue;}
         for node in 0..squid_direct_proven::unit_lengths[i] {
-            if squid_direct_proven::bits[offset+node]!=0 {
+            let bits=squid_direct_proven::bits[offset+node];
+            if bits!=0 {
                 sites.push((i+1) as u32);
-                sites.push(node as u32);
+                sites.push(squid_direct_proven::packSite(node,bits));
             }
         }
     }
@@ -944,6 +1004,9 @@ fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:con
         let digest=squid_direct_fork_reach::analyze(next.units,s.fork_free);
         if digest!=s.fork_free_digest { return false; }
     }
+    // The runtime depends on whether a worker of a parallel spark creates arrays.
+    if s.par_storage { return false; }
+    wasm::setParallelStorage(false);
     s.leaving_closures.clear();
     squid_direct_leaving_closures::analyze(next.units,s.leaving_closures);
     let instances=s.instances.len;
@@ -1134,6 +1197,11 @@ fn replayEdits(inputs:Match,image:const Image&,previous:const Prepared&,next:con
     reloc::beginReplay(image.layout.body_sites,skip_fn[..],drop_unit);
 
     var g=emit::Generator{types:replay.types,module:w,s:s,units:next.units};
+    if s.par_dispatch_import!=0xffffffff && squid_direct_function::needsParallelStorage(g) {
+        s.replaying=false;
+        reloc::abortReplay();
+        return false;
+    }
     var lam_worklist:u32[64]=[0; 64];
     for id in to_replay {
         let item=s.instances[id];

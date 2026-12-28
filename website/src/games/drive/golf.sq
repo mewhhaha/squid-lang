@@ -4,17 +4,18 @@ import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import { Chassis } from "./fleet"
 import * as coach from "./coach"
+import * as mouldings from "./mouldings"
+import * as fleet from "./fleet"
 import * as shape from "./shape"
 import { Shape, beading, block, oriented, rod, rounded, stuff, tapered } from "./shape"
 
 const rubber = stuff 0x19191b 0.53 0.0 shape.plain 0.62
 const trim = stuff 0x242529 0.37 0.0 shape.plain 0.82
 const black = stuff 0x080908 0.76 0.0 shape.plain 0.33
-const wire = stuff 0xc30013 0.28 0.09 shape.plain 0.86
+const wire = stuff 0x28282a 0.36 0.09 shape.plain 0.86
 const alloy = stuff 0xc1c4bd 0.23 0.84 shape.plain 0.95
 const amber = stuff 0xf48611 0.12 0.0 shape.indicator 0.0
 const brass = stuff 0x776659 0.31 0.81 shape.plain 0.78
-const plate = stuff 0xf1eddc 0.37 0.08 shape.plate 0.0
 const sport = stuff 0xd6d4cc 0.29 0.47 shape.badge 0.4
 const x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
 const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
@@ -32,17 +33,33 @@ func boss (out: own Shape) -> (p: Vec3): Shape =>
     out := beading self (front + u * 0.021 - y * 0.054) (front - y * 0.007) 0.005 0.005 8 alloy
   return out
 
+pub func distant (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
+  let p = vec 0.0 height (end - 0.055)
+  out := block self (p-z*0.010) 0.724 0.113 0.021 rubber
+  out := mouldings.plate self (p+z*0.014) x y 0.712 0.102 0.019 black
+  for i in 0u32..7u32:
+    let at = p + y*(0.030*(i.to_f32-3.0)) + z*0.020
+    out := shape.quad self (at-x*0.504-y*0.005) (at+x*0.504-y*0.005) (at+x*0.504+y*0.005) (at-x*0.504+y*0.005) trim
+  out := rod self (p+z*0.019) (p+z*0.030) 0.071 0.056 10 alloy
+  out := rod self (p+z*0.030) (p+z*0.031) 0.056 0.0 10 trim
+  out := mouldings.plate self (vec 0.0 0.355 (end-0.017)) x y 0.605 0.051 0.025 black
+  for way in #[-1.0,1.0]:
+    let along = (x - z * (way * 0.135)).normalized
+    let at = vec (way*0.642) 0.456 (end+0.006)
+    out := mouldings.plate self at along y 0.081 0.025 0.006 amber
+  return out
+
 pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
-  let p = vec 0.0 height (end - 0.009)
-  out := rounded self (p - z * 0.014) 0.738 0.115 0.020 0.012 rubber
-  out := rounded self (p + z * 0.006) 0.728 0.108 0.005 0.010 wire
-  out := rounded self (p + z * 0.009) 0.722 0.102 0.003 0.007 black
+  let p = vec 0.0 height (end - 0.055)
+  out := rounded self (p - z * 0.014) 0.724 0.113 0.025 0.029 rubber
+  out := rounded self (p + z * 0.006) 0.718 0.108 0.005 0.024 wire
+  out := rounded self (p + z * 0.009) 0.712 0.102 0.003 0.019 black
   for i in 0u32..7u32:
     let at = p + y * (0.030 * (U32.to_f32 i - 3.0)) + z * 0.014
     out := block self at 0.508 0.006 0.006 trim
     out := block self (at + y * 0.004 + z * 0.005) 0.504 0.002 0.002 rubber
   for side in #[-1.0,1.0]:
-    let rim = p + x * (side * 0.615)
+    let rim = p + x * (side * 0.6045)
     out := rounded self (rim + z * 0.012) 0.107 0.102 0.004 0.009 rubber
     for i in 0u32..3u32:
       let at = p + x * (side * (0.127 + 0.133 * U32.to_f32 i))
@@ -52,13 +69,18 @@ pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
   out := rounded self badge 0.072 0.029 0.009 0.005 trim
   out := rounded self (badge + z * 0.009) 0.068 0.026 0.002 0.002 sport
 
-  // Two brake ducts and the lower lip sit behind the bumper face.
+  // The number plate straddles the bumper and the long intake in
+  // the painted lower apron. Its shelves continue behind the plate.
+  let scoop = vec 0.0 0.355 (end-0.048)
+  out := tapered self scoop 0.613 0.052 0.027 0.034 0.033 rubber
+  out := tapered self (scoop+z*0.026) 0.605 0.046 0.006 0.027 0.033 black
+  for i in 0u32..4u32:
+    let rail = scoop + y*((i.to_f32-1.5)*0.021) + z*0.034
+    out := rounded self rail (0.578+i.to_f32*0.007) 0.005 0.006 0.004 trim
   for way in #[-1.0,1.0]:
-    let scoop = vec (way * 0.244) 0.249 (end - 0.041)
-    out := tapered self scoop 0.225 0.054 0.025 0.013 (-0.125) rubber
-    out := tapered self (scoop + z * 0.024) 0.210 0.039 0.009 0.010 (-0.132) black
-    out := block self (scoop + z * 0.033) 0.210 0.004 0.006 trim
-    let at = vec (way * 0.619) 0.431 (end + 0.005)
+    let stud = scoop + x*(way*0.419) + z*0.035
+    out := rounded self stud 0.014 0.044 0.006 0.004 rubber
+    let at = vec (way * 0.642) 0.456 (end - 0.008)
     let along = (x - z * (way * 0.135)).normalized
     let n = along.cross y
     out := oriented self at along y 0.088 0.032 0.010 0.006 0.0 4 black
@@ -66,12 +88,11 @@ pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
     for sign in #[-1.0,1.0]:
       let bolt = at + along * (sign * 0.068) + n * 0.015
       out := rod self bolt (bolt + n * 0.003) 0.004 0.0 8 brass
-  out := rounded self (vec 0.0 0.164 (end - 0.032)) 0.709 0.025 0.047 0.013 rubber
-  let bracket = vec 0.0 0.422 (end + 0.023)
+  let bracket = vec 0.0 0.383 (end + 0.015)
   out := rounded self bracket 0.274 0.065 0.019 0.011 rubber
-  return rounded out (bracket + z * 0.021) 0.260 0.055 0.004 0.006 plate
+  return mouldings.number out fleet.golf (bracket + z * 0.021) 0.004 true
 
-func cluster (out: own Shape) -> (end: F32) -> (way: F32) -> (stop: F32): Shape =>
+pub func cluster (out: own Shape) -> (end: F32) -> (way: F32) -> (stop: F32) -> (simple: Bool): Shape =>
   // The hatch opens between the lights. Its cut-out is narrower at
   // the top, beside the reversing lens. A thin seal follows that rake.
   let right = (vec (-1.0) 0.0 (way * (-0.109))).normalized
@@ -80,41 +101,45 @@ func cluster (out: own Shape) -> (end: F32) -> (way: F32) -> (stop: F32): Shape 
   let rise = lean + width * 0.126
   let n = (right.cross rise).normalized
   let p = vec (way * 0.604) (stop + 0.055) (end + 0.025)
-  out := oriented self p right rise 0.158 0.118 0.025 0.018 0.189 6 rubber
-  out := oriented self (p + n * 0.026) right rise 0.153 0.113 0.004 0.013 0.19 6 black
+  if not simple:
+    out := oriented self p right rise 0.158 0.118 0.025 0.018 0.189 6 rubber
+    out := oriented self (p + n * 0.026) right rise 0.153 0.113 0.004 0.013 0.19 6 black
   let red = stuff 0xff2411 0.11 0.0 shape.tail 1.0
   let turn = stuff 0xff870c 0.14 0.0 shape.tail 0.35
   let clear = stuff 0xcac9bd 0.12 0.1 shape.tail 0.0
   let face = p + n * 0.032
   let low = face - rise * 0.055
-  out := oriented self low right rise 0.158 0.052 0.009 0.010 0.185 5 red
   let upper = face + rise * 0.055
   let outside = upper + width * 0.047
   let inside = upper - width * 0.095
+  if simple:
+    out := shape.box self p (right*0.158) (rise*0.118) (n*0.025) rubber
+    out := mouldings.plate self (low+n*0.009) right rise 0.158 0.052 0.009 red
+    out := mouldings.plate self (outside+n*0.009) right (lean+width*0.073) 0.090 0.052 0.009 turn
+    return mouldings.plate out (inside+n*0.009) right (lean+width*0.260) 0.042 0.052 0.008 clear
+  out := oriented self low right rise 0.158 0.052 0.009 0.010 0.185 5 red
   out := oriented self outside right (lean + width * 0.073) 0.090 0.052 0.009 0.009 0.127 5 turn
   return oriented out inside right (lean + width * 0.260) 0.042 0.052 0.009 0.008 0.061 5 clear
 
 pub func rear (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
-  let plate_mount = vec 0.0 0.676 (end + 0.019)
+  let plate_mount = vec 0.0 0.736 (end + 0.019)
   out := tapered self plate_mount 0.297 0.084 0.018 0.018 (-0.074) rubber
   out := rounded self (plate_mount - z * 0.019) 0.264 0.060 0.006 0.006 black
-  out := rounded self (plate_mount - z * 0.027) 0.260 0.055 0.004 0.005 plate
-  let latch = vec 0.0 0.766 (end + 0.001)
+  out := mouldings.number self fleet.golf (plate_mount - z * 0.027) 0.004 true
+  let latch = vec 0.0 0.826 (end + 0.001)
   out := rounded self latch 0.298 0.024 0.035 0.014 trim
   out := rounded self (latch - z * 0.033) 0.283 0.012 0.005 0.005 rubber
   out := rod self (latch - z * 0.037) (latch - z * 0.043) 0.018 0.015 20 alloy
   out := rod self (latch - z * 0.043) (latch - z * 0.044) 0.015 0.0 20 brass
   out := block self (latch - z * 0.045) 0.002 0.010 0.001 black
   let golf = stuff 0xd7d5ce 0.31 0.50 shape.badge 0.7
-  let bulb = stuff 0xffde9b 0.10 0.0 shape.lamp 0.035
   for way in #[-1.0,1.0]:
-    out := cluster self end way height
-    let at = vec (way * 0.596) 0.508 (end + 0.028)
+    out := cluster self end way height false
+    let at = vec (way * 0.581) 0.584 (end - 0.003)
     let right = (vec (-1.0) 0.0 (way * (-0.105))).normalized
     let n = right.cross y
-    out := oriented self (at - n * 0.013) right y 0.095 0.024 0.022 0.005 0.0 4 rubber
-    out := oriented self (at + n * 0.010) right y 0.087 0.021 0.002 0.002 0.0 3 (if way > 0.0 then golf else sport)
-    out := rounded self (latch + vec (way * 0.145) (-0.022) (-0.020)) 0.044 0.004 0.011 0.003 bulb
+    out := oriented self (at - n * 0.013) right y 0.121 0.019 0.022 0.005 0.0 4 rubber
+    out := oriented self (at + n * 0.010) right y 0.116 0.016 0.002 0.002 0.0 3 (if way > 0.0 then golf else sport)
   return out
 
 // Flush black lip at the top of the rear glass with a rolled edge.
@@ -141,6 +166,6 @@ pub func handle (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32): S
   let lock = bar - z * 0.080 + n * 0.008
   out := rod self lock (lock + n * 0.002) 0.011 0.0 18 alloy
   out := block self (lock + n * 0.002) 0.001 0.006 0.0014 black
-  let at = vec (way * coach.across car 0.636 0.895) 0.636 0.895
+  let at = vec (way * coach.across car 0.683 0.905) 0.683 0.905
   out := oriented self at right y 0.044 0.018 0.007 0.005 0.0 4 rubber
   return oriented out (at + n * 0.008) right y 0.037 0.016 0.002 0.002 0.0 3 sport

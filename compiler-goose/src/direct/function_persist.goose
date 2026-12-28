@@ -131,6 +131,7 @@ fn emitClearRoot(g: Generator&, f: Fn&, root: PersistRoot) -> Error {
         lget(g, cell);
         loadI32(g, 4);
         callf(g, rt.free_persistent);
+        invalidateOwnerLifetime(f);
         lget(g, i);
         i32Const(g, 1);
         op(g, OP_i32_add);
@@ -263,19 +264,7 @@ recursive fn collectPersistTys(g: Generator&, ty: Ty, out: Ty[>..]&, depth: i64,
 
 // Helper: load owner entry address for a known valid temp slot into `entry_local`.
 fn emitLoadTempEntry(g: Generator&, slot_local: u32, entry_local: u32) {
-    let ot = g.runtime_().layout.owner_table;
-    lget(g, slot_local);
-    i32Const(g, 8);
-    op(g, OP_i32_shr_u);
-    i32Const(g, 2);
-    op(g, OP_i32_shl);
-    loadI32(g, ot);
-    lget(g, slot_local);
-    i32Const(g, 255);
-    op(g, OP_i32_and);
-    i32Const(g, 4);
-    op(g, OP_i32_shl);
-    op(g, OP_i32_add);
+    emitOwnerEntryUnchecked(g, slot_local);
     lset(g, entry_local);
 }
 
@@ -1469,6 +1458,7 @@ fn emitStageRoot(
         lget(g, m_found); op(g, OP_i32_eqz);
         let drop_o = open(g, f, OP_if_);
         lget(g, o_slot); lget(g, o_gen); callf(g, rt.free_persistent);
+        invalidateOwnerLifetime(f);
         close(g, f);
         lget(g, li); i32Const(g, 1); op(g, OP_i32_add); lset(g, li);
         br(g, f, OP_br, fl);

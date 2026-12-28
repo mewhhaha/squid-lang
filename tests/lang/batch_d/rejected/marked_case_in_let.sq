@@ -1,0 +1,9 @@
+// rejects: let_effect
+
+type Tick is effect = { read: U32 -> U32, find: U32 -> Maybe U32 }
+
+func walk (n: U32): U32 ! { Tick } =>
+  let kind = case use Tick.read n of
+    1 => 2
+    _ => 3
+  return kind

@@ -1,0 +1,9 @@
+// rejects: unmarked_effect
+
+type Tick is effect = { read: U32 -> U32, find: U32 -> Maybe U32 }
+
+func walk (n: U32): U32 ! { Tick } =>
+  // The marker covers this condition, not the one of the `else if`.
+  if use Tick.read n == 1: return 2
+  else if Tick.read n == 2: return 3
+  return 4

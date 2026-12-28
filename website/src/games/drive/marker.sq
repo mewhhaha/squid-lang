@@ -1,0 +1,62 @@
+// Flexible roadside delineators. Cross-sections are in metres.
+// The cap and black sleeve slope towards the carriageway.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import * as shape from "./shape"
+import { Shape, corner, stuff, triangle, weave } from "./shape"
+
+const up: Vec3 = vec 0.0 1.0 0.0
+const spine = stuff 0xdcdad0 0.34 0.0 shape.stake 0.0
+const centre: F32 = 0.751
+
+// A pressed lip holds a recessed insert on each broad face. The
+// face has independent coordinates in millimetres for its prisms.
+func insert (out: own Shape) -> (p: Vec3) -> (x: Vec3) -> (z: Vec3) -> (red: Bool): Shape =>
+  let made = stuff (if red then 0xff4816 else 0xffe6bc) 0.23 0.0 shape.catseye 1.0
+  let first = out.count
+  for row in 0u32..2u32:
+    let r = if row == 0 then 0.009 else 0.0065
+    let deep = if row == 0 then 0.0265 else 0.033
+    for j in 0..9:
+      let k = j % 8
+      let q = k/2
+      let (s,c) = sin_cos (U32.to_f32 (q + (k & 1)) * 1.57079633)
+      let w = (if q == 0 or q == 3 then 0.032 else -0.032) + r*c
+      let h = (if q < 2 then 0.066 else -0.066) + r*s
+      let pos = p + x*w + up*h + z*deep
+      let n = if row == 0 then x*c + up*s + z*0.42 else z
+      out := corner self pos n (w*1000.0) (h*1000.0) made
+  out := weave self first 2 9 false
+  let mid = out.count
+  out := corner self (p + z*0.033) z 0.0 0.0 made
+  for j in 0..8:
+    out := triangle self mid (first+9+j) (first+10+j)
+  return out
+
+pub func post (out: own Shape) -> (p: Vec3) -> (left: Vec3) -> (ahead: Vec3) -> (way: F32): Shape =>
+  let first = out.count
+  let slope = 0.52
+  let cap = up - left*(way*slope)
+  for row in 0u32..3u32:
+    let h = if row == 0 then -0.09 else if row == 1 then 0.962 else 0.966
+    let r = if row < 2 then 0.011 else 0.007
+    for j in 0..13:
+      let k = j % 12
+      let q = k/3
+      let (s,c) = sin_cos (U32.to_f32 (2*q + k%3) * 0.78539816)
+      let dx = (if q < 2 then 0.054 else -0.054) + r*s
+      let dz = (if q == 0 or q == 3 then 0.017 else -0.017) + r*c
+      let u = way*dx
+      let height = h + slope*u
+      let pos = p + left*dx + ahead*dz + up*height
+      let n = if row == 2 then cap else left*s + ahead*c
+      out := corner self pos n u height spine
+  out := weave self first 3 13 false
+  let mid = out.count
+  out := corner self (p + up*0.966) cap 0.0 0.966 spine
+  for j in 0..12:
+    out := triangle self mid (first+26+j) (first+27+j)
+  let pin = p + up*centre
+  // Red on the right, ivory on the left, in either direction.
+  out := insert self pin (left * (-1.0)) (ahead * (-1.0)) (way < 0.0)
+  return insert out pin left ahead (way > 0.0)

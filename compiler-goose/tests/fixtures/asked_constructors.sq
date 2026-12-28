@@ -1,0 +1,106 @@
+//! Most callers of a function with many constructors only ask about one or two of them.
+
+type Shape is data =
+  | $Name { text: U32 }
+  | $Number U32
+  | $Call { callee: U32, inputs: U32, count: U32 }
+  | $Member { object: U32, name: U32 }
+  | $Not { inner: U32 }
+  | $Wide { a: U64, b: F64, c: U32 }
+  | $Row { first: U32, last: U32 }
+  | $Nothing_here
+
+func word (words: #[U32]) -> (at: U32): U32 => words.get at |> Maybe.unwrap_or 0
+
+@[noinline]
+func shape (words: #[U32]) -> (at: U32): Shape =>
+  return case word words at of
+    0 => $Name { text: word words (at + 1) }
+    1 => $Number (word words (at + 1))
+    2 => $Call { callee: word words (at + 1), inputs: word words (at + 2), count: word words (at + 3) }
+    3 => $Member { object: word words (at + 1), name: word words (at + 2) }
+    4 => $Not { inner: word words (at + 1) }
+    5 => $Wide { a: (word words (at + 1)).to_u64, b: (word words (at + 2)).to_f64, c: word words (at + 3) }
+    6 => $Row { first: word words (at + 1), last: word words (at + 2) }
+    _ => $Nothing_here
+
+/// Asks about one.
+@[noinline]
+func member (words: #[U32]) -> (at: U32): U32 =>
+  let $Member { object, name } = shape words at else: return 0
+  return object * 10 + name
+
+/// Asks about two in a loop, and the next round asks again.
+@[noinline]
+func innermost (words: #[U32]) -> (from: U32): U32 =>
+  let at = from
+  for _ in 0u32 .. 20:
+    if let $Not { inner } = shape words at:
+      at := inner
+      continue
+    let $Row { first } = shape words at else: return at
+    at := first
+  return at
+
+/// Asks about the last one, whose number is the largest.
+@[noinline]
+func is_nothing (words: #[U32]) -> (at: U32): (Bool, U32) => return
+  case shape words at of
+    $Nothing_here => (true, at)
+    $Name { text } => (false, text)
+    _ => (false, 99)
+
+/// Values of other types have to be there too.
+@[noinline]
+func wide (words: #[U32]) -> (at: U32): F64 => return
+  case shape words at of
+    $Wide { a, b } => a.to_f64 + b
+    _ => 0.5
+
+/// Gives the shape on, so that its callers ask.
+@[noinline]
+func inside (words: #[U32]) -> (at: U32): Shape =>
+  let below = word words (at + 1)
+  if word words at == 4: return shape words below
+  return shape words at
+
+@[noinline]
+func called (words: #[U32]) -> (at: U32): U32 =>
+  if let $Call { callee, count } = inside words at: return callee * 100 + count
+  return 7
+
+/// An array keeps all of it.
+@[noinline]
+func kept (words: #[U32]) -> (at: U32) -> (index: U32): U32 =>
+  let shapes = #[shape words at, shape words 0]
+  return case shapes.get index of
+    $Just ($Member { name }) => name
+    $Just ($Not { inner }) => inner
+    $Just ($Row { last }) => last
+    _ => 55
+
+/// The number of the constructor decides what fails.
+@[noinline]
+func checked (words: #[U32]) -> (at: U32) -> (by: U32): Shape =>
+  let part = 100 / by
+  return if part > 50 then $Number part else shape words at
+
+@[noinline]
+func number (words: #[U32]) -> (at: U32) -> (by: U32): U32 =>
+  let $Number value = checked words at by else: return 1000
+  return value
+
+const tree: #[U32] = #[3, 8, 9, 0, 4, 0, 0, 0, 2, 5, 6, 7, 5, 40, 2, 1, 6, 4, 9, 0, 1, 77, 0, 0, 9, 9, 9, 9, 4, 8, 0, 0]
+
+io members (n: U32): #[U32] => #[member tree (at * 4 + n) | at <- 0u32 .. 8]
+io innermosts (n: U32): #[U32] => #[innermost tree (at * 4 + n) | at <- 0u32 .. 8]
+io nothings (n: U32): #[U32] =>
+  let found: #[U32] = #[]
+  for at in 0u32 .. 8:
+    let (is_there, value) = is_nothing tree (at * 4 + n)
+    found := self.push (if is_there then 1000 + value else value)
+  return found
+io wides (n: U32): #[F64] => #[wide tree (at * 4 + n) | at <- 0u32 .. 8]
+io calls (n: U32): #[U32] => #[called tree (at * 4 + n) | at <- 0u32 .. 8]
+io keeps (n: U32): #[U32] => #[kept tree (at * 4) n | at <- 0u32 .. 8]
+io numbers (by: U32): #[U32] => #[number tree (at * 4) by | at <- 0u32 .. 8]

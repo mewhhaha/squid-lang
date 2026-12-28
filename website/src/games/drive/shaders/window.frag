@@ -12,8 +12,14 @@ uniform sampler2D clouds;
 uniform vec4 badge;
 uniform vec4 sweep;
 uniform vec4 windscreen;
+uniform bool wet_front;
+uniform bool wet_rear;
+uniform sampler2D backlight;
 uniform vec4 blades;
 uniform vec4 hatch;
+uniform vec4 rear_sweep;
+uniform mat4 model;
+uniform float airflow;
 layout(location = 0) out vec4 light;
 
 // Invert the crank motion from rain.sq to find when the rubber
@@ -34,11 +40,11 @@ float wiped(vec2 pane, float slot) {
 float rear_clear(vec2 pane, inout float rim) {
   vec2 p = pane-HATCH_PIN;
   float r = length(p);
-  float tip = badge.w == 86.0 ? 0.565 : 0.493;
+  float tip = rear_sweep.w;
   if (r <= 0.075 || r > tip + 0.016) return 0.0;
   float angle = atan(p.x,p.y);
   if (abs(angle) > HATCH_SPAN) return 0.0;
-  float phase = hatch_phase(eye.w,badge.w);
+  float phase = rear_sweep.z;
   float outstroke = HATCH_STROKE * acos(clamp(-angle/HATCH_SPAN,-1.0,1.0))/(2.0*PI);
   float age = min(fract(phase-outstroke),fract(phase-(HATCH_STROKE-outstroke)));
   // A thin rim pushed beyond the tip breaks into beads after the stroke.
@@ -49,6 +55,36 @@ float rear_clear(vec2 pane, inout float rim) {
   return band * (0.97-0.88*smoothstep(0.0,0.76,age * (0.42+0.58*weather.x)));
 }
 
+#ifndef LOW_COST
+uniform highp sampler2D sharp;
+
+// Trace between the curved water surface and the parallel faces of
+// the pane. Viewed from inside, the flat interface comes first.
+vec3 through_pane(vec3 d, vec3 plate, vec3 cap, bool inward, float depth, vec3 reflected) {
+  vec3 entry = inward ? -plate : cap;
+  vec3 exit_face = inward ? -cap : plate;
+  vec3 wet = refract(d,entry,1.0/1.333);
+  vec3 ray = refract(wet,exit_face,1.333);
+  if (dot(d,entry)>=0.0 || dot(wet,exit_face)>=0.0 || dot(ray,ray)<0.1) return reflected;
+  // Meet the opaque scene at the depth behind the glass. Keep the
+  // ray local and reject anything in front, such as a wiper arm.
+  vec2 pixels = vec2(textureSize(sharp,0));
+  vec2 ndc = 2.0*gl_FragCoord.xy/pixels-1.0;
+  vec4 back = unlens*vec4(ndc,2.0*depth-1.0,1.0);
+  float gap = clamp(length(back.xyz)/max(0.00001,back.w)-length(at),0.0,0.65);
+  vec4 projected = lens*vec4(at+ray*gap,1.0);
+  vec2 shift = (projected.xy/max(0.01,projected.w)-ndc)*0.5*pixels;
+  shift *= min(1.0,0.030*pixels.y/max(0.01,length(shift)));
+  vec2 sample_uv = (gl_FragCoord.xy+shift)/pixels;
+  if (textureLod(depths,sample_uv,0.0).r < gl_FragCoord.z)
+    sample_uv = gl_FragCoord.xy/pixels;
+  vec3 scene = textureLod(sharp,sample_uv,0.0).rgb;
+  float incidence = clamp(-dot(d,entry),0.0,1.0);
+  float fresnel = 0.035 + 0.965*pow(1.0-incidence,5.0);
+  return mix(scene*(inward?0.94:0.66),reflected,fresnel);
+}
+#endif
+
 void main() {
   float depth = texelFetch(depths, ivec2(gl_FragCoord.xy), 0).r;
   if (gl_FragCoord.z > depth + 0.000001) discard;
@@ -57,48 +93,110 @@ void main() {
   vec3 horizontal = normalize(cross(up,facing));
   vec3 vertical = normalize(cross(facing,horizontal));
   bool side = abs(face_local.x) > 0.7;
-  vec2 pane = vec2(side ? local.z : local.x, local.y / max(0.35,vertical.y));
-  // A slight bow across the windows keeps the reflected crowns from
-  // all moving at once as the car pitches and rolls.
-  vec3 n = normalize(facing + up * (local.y - 1.07) * 0.36
-      + horizontal * (skin.x - 0.5) * (side ? 0.17 : 0.31));
+  bool inward = !gl_FrontFacing;
+  bool traced = inward && !side && face_local.z > 0.0;
+  // Pitch and roll must not make water swim over the windows.
+  vec3 plane = normalize(face_local);
+  vec3 across = normalize(cross(up,plane));
+  vec3 high = cross(plane,across);
+  vec2 pane = vec2(dot(local,across),dot(local,high));
+  vec2 sample_at = pane + vec2(badge.w*0.119,plane.z*1.35);
+  float footprint = max(0.000075,0.42*length(fwidth(pane)));
+  // Both screens already carry the varying normal of the curved
+  // glass. Only the door windows need a small optical bow here.
+  vec3 n = normalize(facing + up * (local.y - 1.07) * 0.18
+      + horizontal * (skin.x - 0.5) * (side ? 0.17 : 0.0));
   float far = length(at);
   float near = 1.0 - smoothstep(2.0,10.0,far);
+  bool rear = !side && face_local.z < 0.0;
   float clear = 0.0, rim = 0.0;
+  bool mapped = false;
+  vec4 water = vec4(0);
+  float silt = 0.0;
   if (!side && face_local.z > 0.0 && near > 0.0) {
     float x = badge.w==86.0 ? -local.x : local.x;
     vec2 st = vec2(x,dot(local.yz-windscreen.xy,windscreen.zw));
     clear = max(wiped(st,0.0),wiped(st,1.0));
-  } else if (!side && face_local.z < 0.0 && hatch.x > 0.0 && near > 0.0) {
-    clear = rear_clear(vec2(-local.x,dot(local.yz-hatch.xy,hatch.zw)),rim);
+    if (wet_front && !inward) {
+      // The grid is in millimetres. Positive u runs towards the
+      // driver. Recover the slope in the rotating chassis frame.
+      vec2 uv = st*1000.0/vec2(textureSize(droplets,0)) + vec2(0.5,0);
+      water = film_sample(uv);
+      if (badge.w==86.0) water.x = -water.x;
+      water.zw *= near;
+      // A film with parallel faces bends the light only at its edges.
+      // Let the base reflection show through the flat middle of a trail.
+      silt = 1.0-exp2(-6.8*water.w);
+      water.w = silt;
+      water.z *= 0.22+0.78*smoothstep(0.022,0.41,length(water.xy));
+      horizontal = model[0].xyz;
+      vertical = mat3(model)*vec3(0,windscreen.zw);
+      mapped = true;
+    }
+  } else if (rear && near > 0.0) {
+    vec2 st = vec2(-local.x,dot(local.yz-hatch.xy,hatch.zw));
+    if (rear_sweep.w>0.0) clear = rear_clear(st,rim);
+    if (wet_rear) {
+      // The pane is traced in the same frame as the rear spindle.
+      // Its rising edge points forward and x grows towards the right.
+      vec2 uv = st*1000.0/vec2(textureSize(backlight,0)) + vec2(0.5,0);
+      water = surface_at(backlight,uv);
+      // A second population of small pinned drops catches the sky
+      // between runs. Reduce their coverage behind the blade and in
+      // a fresh rivulet. All detail stays fixed to the moving pane.
+      // Two unrelated deposition scales. Rotate their coordinates
+      // and the resulting slopes together. Dense patches of spray
+      // break up the regular spacing of the small pinning sites.
+      mat2 fine = mat2(0.8,0.6,-0.6,0.8);
+      vec2 deposit = textureLod(clouds,st*1.62+0.013*badge.w,2.1).rg;
+      vec4 specks = dew(fine*st*1.21+vec2(0.39,0.835),footprint*1.21);
+      specks.xy = specks.xy*fine;
+      specks.z *= smoothstep(0.22,0.65,deposit.x);
+      if (footprint < 0.003) {
+        vec4 micro = dew(st*2.17+vec2(-0.281,0.91),footprint*2.17);
+        micro.z *= (1.0-smoothstep(0.001,0.003,footprint))*smoothstep(0.32,0.78,deposit.y);
+        specks = water_layer(specks,micro);
+      }
+      specks.z *= (1.0-clear)*(1.0-water.z);
+      specks.xy = clamp(specks.xy,vec2(-1),vec2(1));
+      water = water_layer(water,specks);
+      water.zw *= near;
+      silt = 1.0-exp2(-6.8*water.w);
+      water.w = silt;
+      water.z *= 0.22+0.78*smoothstep(0.022,0.41,length(water.xy));
+      horizontal = -model[0].xyz;
+      vertical = mat3(model)*vec3(0,hatch.zw);
+      mapped = true;
+      rim = 0.0;
+    }
   }
-  float bead = 0.0;
   float sparkle = near * 0.215 * rim;
-  if (near > 0.0) {
-    // Surface tension pins small beads to the glass. The larger drops
-    // creep down separate runs and leave a thin trailing edge.
-    vec2 grid = pane * vec2(37.0,26.0);
-    float lane = hash12(vec2(floor(grid.x),4.3));
-    grid.y += eye.w * (0.32 + lane * 0.71) * step(0.81,lane);
-    vec2 index = floor(grid);
-    float amount = hash12(index + 0.35);
-    vec2 st = fract(grid) - 0.22 - 0.56 * vec2(hash12(index),hash12(index+2.17));
-    float fresh = smoothstep(0.0,1.0,weather.x * 0.69 + amount - 0.51);
-    float dropRadius = 0.034 + 0.097 * amount * amount;
-    vec2 q = st * vec2(1.0, 1.31 - 0.49 * smoothstep(0.79,1.0,amount));
-    q.x += q.y * q.y * 0.38;
-    float px = max(0.02, length(fwidth(pane)) * 11.0);
-    float footprint = 1.0 - smoothstep(dropRadius-px,dropRadius+px,length(q));
-    bead = near * (0.19+0.81*fresh) * (1.0-clear) * footprint * smoothstep(0.1,0.84,amount) * min(1.0,dropRadius/px);
-    vec2 slope = q / dropRadius;
-    n = normalize(n + bead * (horizontal * slope.x + vertical * slope.y));
-    sparkle += bead * smoothstep(0.0,0.77,-slope.y) * 0.67;
+  if (near > 0.0 && !traced && !mapped) {
+    vec2 track = vec2(-0.987*sign(plane.x),0.16);
+    water = side ? side_water(sample_at,footprint,track,airflow,sweep.w) : wet_pane(sample_at,footprint);
+    water.zw *= near * (1.0-clear);
+    water.xy = clamp(water.xy,vec2(-1),vec2(1));
   }
-  float nv = clamp(dot(n, -d), 0.0, 1.0);
+  float bead = water.z;
+  vec3 bulge = horizontal*water.x + vertical*water.y;
+  vec3 plate = n;
+  vec3 cap = normalize(n+bulge*1.24);
+  n = normalize(mix(n,cap,bead));
+  sparkle += bead*smoothstep(0.19,0.82,-water.y)*(0.12+0.27*weather.z);
+  float nv = clamp(abs(dot(n,d)), 0.0, 1.0);
+  // For the two surfaces of the rear plate (n = 1.52), include
+  // the first internal reflection and its higher-order returns.
   float fresnel = 0.062 + 0.938 * pow(1.0 - nv, 5.0);
+  if (rear) {
+    float face = 0.04258+0.95742*pow(1.0-nv,5.0);
+    fresnel = 2.0*face/(1.0+face);
+  }
   float drops = texture(clouds, skin * vec2(5.2, 1.3)).r * (1.0-0.74*clear) * (0.57+0.43*weather.x);
-  vec3 reflection = textureLod(mirror, reflect(d,n), 0.28 + drops * 0.84 + bead * 0.65).rgb;
-  if (work_target.w > 0.5) {
+  vec3 outgoing = reflect(d,n);
+  float level = 0.28 + drops*0.84 + bead*0.83 + water.w*0.74;
+  vec3 direction = on_car(mirror,at,outgoing,level,outgoing);
+  vec3 reflection = textureLod(mirror,direction,level).rgb;
+  if (!inward && work_target.w > 0.5) {
     vec3 ray = reflect(d,n);
     for(int i=0;i<2;i++) {
       vec3 to = work_lights[i].xyz-eye.xyz-at;
@@ -115,14 +213,56 @@ void main() {
   vec2 edge = min(skin, 1.0 - skin);
   float seal = side ? 0.0 : 1.0 - smoothstep(0.014, 0.032, min(edge.x,edge.y));
   float heater = 0.0;
-  if (!side && face_local.z < 0.0) {
-    float pitch = local.y * (badge.w == 86.0 ? 35.0 : 24.0);
-    float px = max(0.014,fwidth(pitch));
-    heater = (1.0 - smoothstep(0.0,px,abs(fract(pitch) - 0.5)))
-       * min(1.0,0.059/px) * (1.0 - smoothstep(4.0, 9.0, far));
+  if (rear) {
+    // The thin printed elements terminate on two vertical bus bars
+    // inside the black border. Filter the line widths in screen space.
+    vec2 px = max(vec2(0.0001),fwidth(skin));
+    float count = badge.w == 86.0 ? 14.0 : 12.0;
+    float pitch = (skin.y-0.09)*count/0.82;
+    float thread = max(0.012,px.y*count/0.82);
+    float band = smoothstep(0.09-px.y,0.09+px.y,edge.y);
+    float bus = 1.0-smoothstep(0.0032-px.x,0.0032+px.x,abs(edge.x-0.049));
+    float trace = 1.0-smoothstep(0.0,thread,abs(fract(pitch)-0.5));
+    float span = smoothstep(0.048-px.x,0.048+px.x,edge.x);
+    heater = band*max(trace*span*min(1.0,0.042/thread),0.64*bus*min(1.0,0.005/px.x));
+    heater *= 1.0 - smoothstep(4.0,9.0,far);
   }
-  float alpha = mix(clamp(0.29 + fresnel + drops * 0.11 + bead * 0.48,0.18,0.94),1.0,seal);
+  float tint = rear ? 0.404 : 0.29;
+  float alpha = mix(clamp(tint + fresnel + drops * 0.11 + bead * 0.48,0.18,0.94),1.0,seal);
+  if (inward) {
+    // Interior reflections are limited by the dark cabin. The front
+    // screen uses the actual wiped rain film in the final lens pass.
+    reflection *= traced ? 0.025 : 0.086;
+    alpha = mix(clamp(0.055+0.38*fresnel+bead*0.49+drops*0.037,0.0,0.77),1.0,seal);
+  }
   vec3 c = reflection * (fresnel / alpha) + vec3(0.004,0.011,0.016) + heater * vec3(0.058,0.032,0.016);
+  #ifndef LOW_COST
+  if (bead > 0.01) {
+    vec3 refracted = through_pane(d,plate,cap,inward,depth,reflection);
+    float cover = mix(alpha,1.0,bead);
+    c = mix(c*alpha,refracted,bead)/cover;
+    alpha = cover;
+  }
+  #endif
   c += sparkle * vec3(0.33,0.41,0.54);
+  if (mapped && bead > 0.01) {
+    // At the rolled edge a pixel covers a range of surface normals.
+    // Include the skylight reflected by the upper part of that lobe.
+    vec3 bounced = reflect(d,cap);
+    vec3 sky = normalize(up+0.29*sun.xyz);
+    float upward = smoothstep(0.45,0.995,dot(bounced,sky));
+    float lip = smoothstep(0.012,0.38,dot(water.xy,water.xy));
+    c += from_above(up)*(bead*lip*(0.050+0.34*upward*upward));
+    if (rear && !inward) {
+      // The drop's lens sees a wider patch of overcast sky than
+      // the glass beneath. Use the actual canopy for that glint.
+      vec3 lobe = normalize(mix(plate,cap,0.57));
+      vec3 centre = reflect(d,lobe);
+      vec3 broad = textureLod(mirror,centre,2.4).rgb;
+      float rim_weight = smoothstep(0.074,0.46,length(water.xy));
+      c += bead*rim_weight*(0.47*broad + 0.22*from_above(up));
+    }
+    c = mix(c,vec3(0.041,0.026,0.014),silt*0.68);
+  }
   light = vec4(mix(c,vec3(0.006),seal), alpha * haze(d,far));
 }

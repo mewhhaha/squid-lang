@@ -69,7 +69,7 @@ fn discoverSysWire(g: Generator&) {
             if err == Error.none {
                 g.s.sys_wire_unit = m.unit;
                 g.s.sys_call_decl = sys_decl;
-                g.s.sys_call_op_id = g.operationId(op_ty);
+                g.s.sys_call_op_id = emit::operationNumber(g.operationSlot(op_ty));
                 g.s.sys_wire_call_binding = b_call;
                 g.s.sys_wire_pack_request = b_pack_req;
                 g.s.sys_wire_unpack_response_pkt = b_unpack_resp;
@@ -108,7 +108,7 @@ fn parBatchInU32List(v: u32, arr: const u32[32]&, len: i64) -> bool {
 }
 
 // Conservative pure + non-allocating check for `<~` parallel worker bodies.
-// Handles every Core tag accurately (unlike `parNodeAllocates`, checks `n.a`/`n.b`
+// Handles every Core tag accurately (unlike `workerAllocates`, it has no types; checks `n.a`/`n.b`
 // for `scalar`/`logical`/`construct`/`project`/`return_`/`bind`), rejects non-scalar
 // constants (like `String`), rejects returns targeting outside `blks`, and uses
 // call-stack cycle detection (`vis_u`/`vis_b`) so pure recursive functions like `fib`
@@ -956,8 +956,12 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     let owner_mark = local32(g, f);
     let stack_mark = local32(g, f);
     markInto(g, g.s.code, owner_mark, stack_mark);
-    // ABI 8 optional SQ1 transfer layout. Header word 3 carries the tag
+    // ABI 8 optional SQ2 transfer layout. Header word 3 carries the tag
     // and trailer offset. The worker and serial helper ignore this word.
+    // The slot in a handle is the place of its table entry in bytes: the
+    // directory has the block at `slot >> 12`, and the entry is at
+    // `slot & 0xff0` in it. In SQ1 the slot was the number of the entry. A
+    // host that only knows SQ1 takes the serial helper.
     // Trailer: owner directory, span count (or all-ones for full input),
     // result offsets in lane order, then (capture offset, tagged stride)
     // pairs. The trailer offset also terminates the last result slot.
@@ -969,7 +973,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     lget(g, desc_ptr); i32Const(g, worker_slot); storeI32(g);
     lget(g, desc_ptr); i32Const(g, count as u32); storeI32(g, 4);
     lget(g, desc_ptr); i32Const(g, count as u32); storeI32(g, 8);
-    lget(g, desc_ptr); i32Const(g, if has_layout { 0x53110000 | desc_bytes } else { 0 }); storeI32(g, 12);
+    lget(g, desc_ptr); i32Const(g, if has_layout { 0x53120000 | desc_bytes } else { 0 }); storeI32(g, 12);
     if has_layout {
         lget(g, desc_ptr); i32Const(g, g.runtime_().layout.owner_table); storeI32(g, desc_bytes);
         lget(g, desc_ptr); i32Const(g, if flat_inputs { span_count as u32 } else { 0xffffffff }); storeI32(g, desc_bytes + 4);
@@ -995,7 +999,7 @@ recursive fn tryEmitParallelUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, boo
     }
 
     lget(g, desc_ptr);
-    opIndex(g, OP_call, g.s.par_dispatch_import);
+    emitParDispatch(g, f);
     let trap_if = open(g, f, OP_if_);
     op(g, OP_unreachable_);
     close(g, f);
@@ -1438,7 +1442,7 @@ fn tryEmitSysHandlerSplit(g: Generator&, f: Fn&, impl_node: u32, prov: Val, op_t
     if g.s.sys_wire_unit == 0 || g.s.sys_call_op_id == 0xffffffff || g.s.parallel_readonly {
         return 0, 0, Error.none;
     }
-    if g.operationId(op_ty) == g.s.sys_call_op_id {
+    if emit::operationNumber(g.operationSlot(op_ty)) == g.s.sys_call_op_id {
         return 0, 0, Error.none;
     }
 
@@ -1766,27 +1770,21 @@ fn emitSysSplitWorker(g: Generator&, task_index: i64) -> Error {
     return Error.none;
 }
 
-// Walks `effect_context` to find the newest frame matching `op_id` (or `0` if absent).
+// The entry of an operation in the scope's providers, or 0 if nothing supplies its effect.
 fn emitFindEffectFrame(g: Generator&, f: Fn&, op_id: u32) -> u32 {
-    let effect_context = g.runtime_().effect_context;
+    let place = emit::numberedOperation(op_id);
     let frame = local32(g, f);
-    opIndex(g, OP_global_get, effect_context);
-    opIndex(g, OP_local_set, frame);
-    let done = open(g, f, OP_block);
-    let loop_ = open(g, f, OP_loop);
-    lget(g, frame);
-    op(g, OP_i32_eqz);
-    br(g, f, OP_br_if, done);
-    lget(g, frame);
-    memoryOp(g, OP_i32_load, 0);
-    i32Const(g, op_id);
-    op(g, OP_i32_eq);
-    br(g, f, OP_br_if, done);
-    lget(g, frame);
-    memoryOp(g, OP_i32_load, 12);
+    gget(g, g.runtime_().effect_context);
     lset(g, frame);
-    br(g, f, OP_br, loop_);
-    close(g, f);
+    lget(g, frame);
+    let _ = open(g, f, OP_if_);
+    lget(g, frame); loadI32(g, place.effect * 4); lset(g, frame);
+    if place.index != 0 {
+        lget(g, frame);
+        let _ = open(g, f, OP_if_);
+        lget(g, frame); i32Const(g, frameOffset(g, place.index)); op(g, OP_i32_add); lset(g, frame);
+        close(g, f);
+    }
     close(g, f);
     return frame;
 }
@@ -1800,15 +1798,15 @@ fn emitCallSysFrame(g: Generator&, f: Fn&, sys_frame: u32, sys_fn_ty: Ty, req_pk
     opIndex(g, OP_global_get, effect_context);
     lset(g, saved_ctx);
     lget(g, sys_frame);
-    memoryOp(g, OP_i32_load, 12);
+    memoryOp(g, OP_i32_load, 8);
     opIndex(g, OP_global_set, effect_context);
     let fn_slot = local32(g, f);
     let env_ptr = local32(g, f);
     lget(g, sys_frame);
-    memoryOp(g, OP_i32_load, 4);
+    memoryOp(g, OP_i32_load, 0);
     lset(g, fn_slot);
     lget(g, sys_frame);
-    memoryOp(g, OP_i32_load, 8);
+    memoryOp(g, OP_i32_load, 4);
     lset(g, env_ptr);
     let res, rerr = applyClosure(g, f, valOf2(g, sys_fn_ty, fn_slot, env_ptr), req_pkt, id);
     if rerr != Error.none { return res, rerr; }
@@ -1886,7 +1884,7 @@ fn classifySysBatchRaw(g: Generator&, f: Fn&, raw: u32, out: SysBatchItem&) -> b
         let arrow = g.types.node(sig_ty);
         if arrow.tag != wasmty::Tag.function { return false, Error.none; }
         out.kind = 3;
-        out.op_id = g.operationId(op_ty);
+        out.op_id = emit::operationNumber(g.operationSlot(op_ty));
         out.op_param_ty = arrow.a;
         out.op_res_ty = arrow.b;
         out.arg_a = arg_node;
@@ -1994,7 +1992,7 @@ fn classifySysBatchRaw(g: Generator&, f: Fn&, raw: u32, out: SysBatchItem&) -> b
             }
             let arrow = g.types.node(sig_ty);
             if arrow.tag != wasmty::Tag.function { return false, Error.none; }
-            w_op_id = g.operationId(op_ty);
+            w_op_id = emit::operationNumber(g.operationSlot(op_ty));
             w_op_param_ty = arrow.a;
             w_op_res_ty = arrow.b;
         }
@@ -2107,11 +2105,11 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
         lget(g, can_batch);
         let chk_if = open(g, f, OP_if_);
         lget(g, fr);
-        memoryOp(g, OP_i32_load, 16);
+        memoryOp(g, OP_i32_load, 12);
         i32Const(g, 0);
         op(g, OP_i32_ne);
         lget(g, fr);
-        memoryOp(g, OP_i32_load, 20);
+        memoryOp(g, OP_i32_load, 16);
         i32Const(g, 0);
         op(g, OP_i32_ne);
         op(g, OP_i32_and);
@@ -2151,8 +2149,8 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
             if eferr != Error.none { close(g, f); return neverVal(), true, eferr; }
             let enc_slot = local32(g, f);
             let enc_env = local32(g, f);
-            lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 16); lset(g, enc_slot);
-            lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 8); lset(g, enc_env);
+            lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 12); lset(g, enc_slot);
+            lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 4); lset(g, enc_env);
             let pv, cerr = applyClosure(g, f, valOf2(g, enc_fn_ty, enc_slot, enc_env), av, it.raw_node);
             if cerr != Error.none { close(g, f); return neverVal(), true, cerr; }
             pkt = pv;
@@ -2229,8 +2227,8 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
                             else {
                                 let enc_slot = local32(g, f);
                                 let enc_env = local32(g, f);
-                                lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 16); lset(g, enc_slot);
-                                lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 8); lset(g, enc_env);
+                                lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 12); lset(g, enc_slot);
+                                lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 4); lset(g, enc_env);
                                 let pv, cerr = applyClosure(g, f, valOf2(g, enc_fn_ty, enc_slot, enc_env), av, it.wrap_block);
                                 if cerr != Error.none { enc_err = cerr; } else { pkt = pv; }
                             }
@@ -2305,8 +2303,8 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
             if dferr != Error.none { close(g, f); return neverVal(), true, dferr; }
             let dec_slot = local32(g, f);
             let dec_env = local32(g, f);
-            lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 20); lset(g, dec_slot);
-            lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 8); lset(g, dec_env);
+            lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 16); lset(g, dec_slot);
+            lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 4); lset(g, dec_env);
             let dv, derr = applyClosure(g, f, valOf2(g, dec_fn_ty, dec_slot, dec_env), resp_pkt_vals[i], it.raw_node);
             if derr != Error.none { close(g, f); return neverVal(), true, derr; }
             decoded_val = dv;
@@ -2322,8 +2320,8 @@ recursive fn tryEmitSysUseBatch(g: Generator&, f: Fn&, id: u32) -> Val, bool, Er
                 if dferr != Error.none { close(g, f); return neverVal(), true, dferr; }
                 let dec_slot = local32(g, f);
                 let dec_env = local32(g, f);
-                lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 20); lset(g, dec_slot);
-                lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 8); lset(g, dec_env);
+                lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 16); lset(g, dec_slot);
+                lget(g, op_frames[i]); memoryOp(g, OP_i32_load, 4); lset(g, dec_env);
                 let dv, derr = applyClosure(g, f, valOf2(g, dec_fn_ty, dec_slot, dec_env), resp_pkt_vals[i], it.raw_node);
                 if derr != Error.none { close(g, f); return neverVal(), true, derr; }
                 inner_res = dv;

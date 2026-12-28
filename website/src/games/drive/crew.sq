@@ -1,10 +1,12 @@
 // The seated driver as seen from outside. Both views use the same
 // wheel, wrist and elbow positions. driver.sq supplies the full arms.
-import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as driver from "./driver"
+import * as interior from "./interior"
+import * as coach from "./coach"
+import * as roof from "./roof"
 import * as shape from "./shape"
-import { Shape, Stuff, block, box, corner, quad, rod, stuff, weave } from "./shape"
+import { Shape, block, corner, rod, stuff, weave } from "./shape"
 import { Chassis } from "./fleet"
 import * as fleet from "./fleet"
 
@@ -12,20 +14,6 @@ const up = vec 0.0 1.0 0.0
 const seat = stuff 0x20232b 0.88 0.0 shape.cloth 0.71
 const rubber = stuff 0x090b0e 0.41 0.0 shape.plain 0.82
 const steel = stuff 0xb5b9ba 0.27 0.90 shape.plain 0.76
-const tape = stuff 0xd52b18 0.65 0.0 shape.cloth 0.98
-
-func oval (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (rows: U32) -> (columns: U32) -> (made: Stuff): Shape =>
-  let first = out.count
-  for i in 0..rows:
-    let (a,b) = sin_cos (U32.to_f32 i * 3.14159265 / U32.to_f32 (rows - 1))
-    for j in 0..columns:
-      let (s,c) = sin_cos (U32.to_f32 j * 6.2831853 / U32.to_f32 (columns - 1))
-      let n = vec (s * a / x) (b / y) (c * a / z)
-      out := corner self (p + vec (s * a * x) (b * y) (c * a * z)) n 0.0 0.0 made
-  return weave out first rows columns false
-
-func pad (out: own Shape) -> (p: Vec3) -> (x: F32) -> (y: F32) -> (z: F32) -> (made: Stuff): Shape =>
-  return oval out p x y z 7 11 made
 
 func controls (out: own Shape) -> (x: F32): Shape =>
   let grip = stuff 0x2f2c2d 0.78 0.0 shape.steering 1.0
@@ -51,61 +39,94 @@ func controls (out: own Shape) -> (x: F32): Shape =>
 // Selector geometry relative to its pivot. The whole cabin uses metres.
 func lever (out: own Shape) -> (car: Chassis): Shape =>
   let chrome = stuff 0x8e8d86 0.32 0.73 shape.selector 0.0
-  let knob = stuff 0x211e21 0.46 0.0 shape.selector 1.0
   let base = vec 0.0 0.0 0.0
   if car.id == fleet.trabant:
     out := rod self base (vec 0.0 0.0 0.17) 0.0071 0.0071 12 chrome
     return driver.handle out shape.selector true
-  let grip = up * 0.247
-  out := pad self (vec 0.0 0.398 0.285) 0.083 0.063 0.105 rubber
-  out := rod self base grip 0.010 0.0065 12 chrome
-  return oval out grip 0.021 0.021 0.021 13 21 knob
+  let surround = stuff 0x4c4946 0.39 0.65 shape.plain 0.69
+  let mount = vec 0.0 0.378 0.285
+  out := shape.rounded self mount 0.081 0.006 0.087 0.005 surround
+  out := shape.rounded self (mount+up*0.004) 0.077 0.005 0.083 0.004 rubber
+  return driver.stick out shape.selector true
 
-pub func build (out: own Shape) -> (car: Chassis): Shape =>
-  let high = car.height - 0.091
-  let rim = if car.id == fleet.trueno then stuff 0xbd9557 0.46 0.55 shape.plain 0.72 else steel
-  let driver = 0.0 - fleet.seat car.id
-  let coat = stuff 0x263244 0.76 0.0 shape.cloth 0.83
-  let top = vec 0.548 high (-0.542)
-  let cowl = vec 0.0 0.787 0.629
-  out := block self cowl (car.width * 0.385) 0.052 0.135 rubber
+// A sloped bulkhead closes the foot box below the scuttle. On the
+// 601 the bottom edge follows the backs of the front wheelhouses.
+func bulkhead (out: own Shape) -> (car: Chassis): Shape =>
+  let offset = if car.id == fleet.trabant then 0.0 else 0.116
+  let half = car.width * 0.431
+  let path = #[
+    (0.238,0.630), (0.266,0.641), (0.290,0.649), (0.336,0.654),
+    (0.389,0.676), (0.425,0.692), (0.464,0.708), (0.523,0.724),
+    (0.602,0.735), (0.771,0.741),
+  ]
+  let first = out.count
+  for i in 0..path.length:
+    let (h,z) = path[i]
+    let (a,b) = path[max i 1 - 1]
+    let (c,d) = path[min (i+1) (path.length-1)]
+    for x in #[0.0-half,half]:
+      out := corner self (vec x h (z+offset)) (vec 0.0 (d-b) (a-c)) x h seat
+  out := weave self first path.length 2 true
+  // Return the kick panels to the door ahead of the feet. The sheet
+  // folds back at the 601 wheelhouse, at the same height as the arch.
+  let edge = interior.side_wall car
+  let limit = fleet.axle_mid car + 0.5*car.wheelbase - car.radius - 0.077
+  let kick = stuff 0x191c24 0.81 0.0 shape.cloth 0.66
+  for way in #[-1.0,1.0]:
+    let start = out.count
+    for i in 0..path.length:
+      let (h,z) = path[i]
+      let (a,b) = path[max i 1 - 1]
+      let (c,d) = path[min (i+1) (path.length-1)]
+      let at = z+offset
+      let inside = vec (way*half) h at
+      let outside = vec (way*edge) h (min at limit)
+      let normal = (vec 0.0 (c-a) (d-b)).cross (outside-inside) * way
+      out := corner self inside normal inside.x h kick
+      out := corner self outside normal outside.x h kick
+    out := weave self start path.length 2 (way > 0.0)
+  return out
+
+pub func floor (out: own Shape) -> (car: Chassis): Shape =>
   // End the carpet before the wheel wells. It must not cross the
   // steering envelope of the front rim, or cover the rear brakes.
+  out := bulkhead self car
   let footwell = 0.5 * car.wheelbase - car.radius - 0.078
-  out := block self (vec 0.0 0.211 0.0) (car.width * 0.411) 0.053 footwell seat
+  // Keep the 264 mm cabin floor datum. The 12 mm lining belongs
+  // above the steel pan, hidden behind the painted rocker.
+  return block out (vec 0.0 0.258 (fleet.axle_mid car)) (interior.side_wall car) 0.006 footwell seat
+
+pub func build (out: own Shape) -> (car: Chassis): Shape =>
+  // Fit the cage to this shell. Measure the inset normal to the
+  // screen, including room for the lateral bow of the glass, a
+  // 22 mm tube radius and the thickness of the window seal.
+  let panel = coach.profile car.id
+  let header = roof.datum car
+  let high = min (car.height-0.091) (header-0.044)
+  let rake = (panel.sill_z-panel.screen_z)/(header-panel.waist)
+  let inset = 0.077*sqrt (1.0+rake*rake)
+  let rail = panel.screen_z + (header-high)*rake - inset
+  let base = panel.sill_z - inset
+  let rim = if car.id == fleet.trueno then stuff 0xbd9557 0.46 0.55 shape.plain 0.72 else steel
+  let driver = 0.0 - fleet.seat car.id
+  let top = vec 0.548 high (-0.542)
+  let anchor = vec 0.548 0.907 (-0.965)
+  out := rod self anchor (vec (-0.548) anchor.y anchor.z) 0.014 0.014 12 rim
   for way in #[-1.0,1.0]:
     let x = way * 0.317
     let brace = vec (top.x * way) top.y top.z
     let end = vec (top.x * way) 0.647 (-1.432)
     out := rod self (vec (way * 0.61) 0.263 (-0.512)) brace 0.022 0.022 8 rim
     out := rod self brace end 0.019 0.019 8 rim
+    let knot = brace + (end-brace)*((anchor.z-brace.z)/(end.z-brace.z))
+    out := rod self (vec (way*anchor.x) (anchor.y-0.007) anchor.z) knot 0.015 0.015 8 rim
     out := rod self brace (vec (0.0 - end.x) end.y end.z) 0.017 0.017 8 rim
-    out := rod self brace (vec (top.x * way) high 0.17) 0.021 0.021 8 rim
-    out := rod self (vec (top.x * way) high 0.17) (vec (0.632 * way) 0.664 0.78) 0.019 0.022 8 rim
-    // High back, head cushion and side bolsters of the bucket seat.
-    out := box self (vec x 0.704 (-0.35)) (vec 0.198 0.0 0.0) (vec 0.0 0.265 (-0.069)) (vec 0.0 0.0 0.045) seat
-    out := pad self (vec x (high - 0.228) (-0.399)) 0.143 0.129 0.058 seat
-    out := pad self (vec x 0.426 0.008) 0.205 0.083 0.27 seat
-    for side in #[-1.0,1.0]:
-      out := pad self (vec (x + 0.188 * side) 0.756 (-0.248)) 0.042 0.203 0.10 seat
+    let bend = vec (top.x * way) high rail
+    let knee = vec (0.621 * way) panel.waist base
+    out := rod self brace bend 0.021 0.021 8 rim
+    out := rod self bend knee 0.019 0.022 8 rim
+    out := rod self knee (vec (0.632 * way) 0.263 (base+0.021)) 0.022 0.022 8 rim
     if way == driver:
-      let neck = vec x 0.96 (-0.109)
-      out := pad self (vec x (high - 0.473) (-0.153)) 0.196 0.292 0.136 coat
-      out := rod self neck (neck + up * 0.112) 0.083 0.073 10 rubber
       out := controls self x
       out := lever self car
-      for sign in #[-1.0,1.0]:
-        let joint = vec (x + sign * 0.19) 0.946 (-0.152)
-        out := pad self joint 0.078 0.081 0.080 coat
-        let shoulder = neck + vec (sign * 0.115) 0.019 0.074
-        let strap = vec (sign * 0.027) 0.0 0.0
-        let belt = vec (x + sign * 0.066) 0.605 0.012
-        let tail = vec (x + sign * 0.114) (high - 0.327) (-0.932)
-        out := quad self (shoulder - strap) (shoulder + strap) (belt + strap) (belt - strap) tape
-        out := quad self (tail - strap) (tail + strap) (shoulder + strap) (shoulder - strap) tape
-        out := block self (shoulder + vec 0.0 (-0.084) 0.019) 0.032 0.016 0.005 steel
-        let knee = vec (x + sign * 0.10) 0.521 0.285
-        out := rod self (vec (x + sign * 0.092) 0.462 (-0.143)) knee 0.094 0.063 10 coat
-        out := rod self knee (knee + vec 0.0 (-0.218) 0.327) 0.064 0.044 9 coat
-      out := pad self (neck + vec 0.0 0.006 0.0) 0.147 0.032 0.119 rubber
   return rod out top (vec (0.0 - top.x) top.y top.z) 0.022 0.022 8 rim

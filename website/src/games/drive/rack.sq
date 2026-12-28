@@ -1,48 +1,309 @@
 // Push-pull steering. Angles are measured from each hand's normal
 // contact with the rim. Positive rotation is a left turn at the wheel.
+import * as math from "std/math"
+import * as fleet from "./fleet"
 import { fade } from "./bits"
 
 pub const ratio: F32 = 9.4
 pub const rate: F32 = 10.8
 pub const acceleration: F32 = 192.0
+
+// The central steering angle is measured at the middle of the axle.
+// Column travel is rim radians divided by the on-centre ratio. It is
+// the central angle on a linear rack. Keep the two separate on cars
+// with both a measured lock and a different ratio near the centre.
+pub type Box is data = $Box {
+  gain: F32, limit: F32, stop: F32, curve: F32, power: Bool,
+}
+const pi: F32 = 3.14159265
+pub const quick: Box = $Box { gain: ratio, limit: 0.52, stop: 0.56, curve: 0.0, power: false }
+
+// The two end stops fix the curvature. Solve the odd function
+// c = a/sqrt(1+k*a²) once in each direction without an iteration.
+func measured (gain: F32) -> (limit: F32) -> (turns: F32) -> (power: Bool): Box =>
+  let stop = pi*turns/gain
+  let curve = 1.0/(stop*stop) - 1.0/(limit*limit)
+  return $Box { gain, limit, stop, curve, power }
+
+func linear (gain: F32) -> (limit: F32): Box =>
+  return $Box { gain, limit, stop: limit, curve: 0.0, power: false }
+
+// At the kerb the outer tyre sweeps a circle of diameter 29.7 ft.
+// Subtract half its section and resolve back to the rear axle.
+func escort (car: fleet.Chassis): Box =>
+  let circle = 29.7*0.3048*0.5 - car.tyre*0.5
+  let base = car.wheelbase
+  let limit = math.atan2_f32 base (sqrt (circle*circle-base*base)-car.track)
+  return linear (pi*3.5/limit) limit
+
+pub func steering (car: fleet.Chassis): Box =>
+  if car.cup:
+    return quick
+  // FIA 804b and the alignment tables linked in README.md.
+  return case car.id of
+    0 => linear 18.6 0.62569477
+    1 => measured 21.4 0.65081363 4.0 true
+    2 => measured 20.8 0.62754410 3.83 false
+    3 => escort car
+    4 => linear 22.1 (pi*3.8/22.1)
+    _ => measured 17.8 0.52494891 2.5 false
+
+pub func column (box: Box) -> (angle: F32): F32 =>
+  let a = if box.curve == 0.0 then angle else angle/sqrt (1.0+box.curve*angle*angle)
+  return clamp (0.0-box.stop) box.stop a
+
+pub func axle (box: Box) -> (column: F32): F32 =>
+  if box.curve == 0.0:
+    return column
+  return column/sqrt (1.0-box.curve*column*column)
+
+// For a measured pair, cot(centre) = (cot(inside)+cot(outside))/2.
+// Half their difference is the linkage offset. Fit an even quadratic
+// through the alignment check and the stop on each side. The 601 has
+// only an inner stop, so use geometric Ackermann there, as on Cup cars.
+pub func knuckle (car: fleet.Chassis) -> (angle: F32) -> (offset: F32): F32 =>
+  let (s,c) = sin_cos angle
+  if car.cup or car.id == fleet.escort or car.id == fleet.peugeot:
+    return math.atan2_f32 s (c - offset*s/car.wheelbase)
+  let split = case car.id of
+    0 => 0.044207565 + 0.21104766*angle*angle
+    1 => 0.12096885 + 0.12742421*angle*angle
+    2 => 0.091101561 + 0.13363526*angle*angle
+    _ => 0.19589439 + 0.37239161*angle*angle
+  return math.atan2_f32 s (c - (offset/car.track)*split*s)
+
 pub type Hand is data = $Hand { angle: F32, velocity: F32, open: F32 }
-pub type Grip is data = $Grip { left: Hand, right: Hand }
+// During a one-handed stroke, support is the side still steering.
+// Aim follows its point of contact even when the arm lags behind.
+pub type Grip is data = $Grip {
+  left: Hand, right: Hand, wheel: F32,
+  support: F32, aim: F32, moving: F32,
+}
 const neutral: Hand = $Hand { angle: 0.0, velocity: 0.0, open: 0.0 }
-pub const resting: Grip = $Grip { left: neutral, right: neutral }
+pub const resting: Grip = $Grip { left: neutral, right: neutral, wheel: 0.0, support: 0.0, aim: 0.0, moving: 0.0 }
 
 // Hold a fixed point on the leather during the working stroke. Feed
 // the rim through the other hand. From ten and two the first pass
 // is short, then the strokes alternate with a little overlap.
 pub func contact (wheel: F32) -> (side: F32): (F32, F32) =>
   let push = wheel * side > 0.0
-  let t = abs wheel
+  // Feed a fresh grip before the lower hand reaches the lap.
+  // Scale the entire push-pull cycle, keeping a 1:1 working stroke.
+  let stroke = 0.77
+  let t = abs wheel / stroke
   let start = if push then 2.26 else 1.03
   let cycle = max 0.0 (floor ((t - start) / 2.46))
   let x = clamp 0.0 1.0 ((t - start - 2.46 * cycle) / 1.07)
   let y = if push then clamp 0.0 1.0 ((t - 0.24) / 0.67) else 0.0
-  let reset = 1.90*smoothstep 0.0 1.0 y + 2.46*(cycle+smoothstep 0.0 1.0 x)
+  let reset = stroke * (1.90*smoothstep 0.0 1.0 y + 2.46*(cycle+smoothstep 0.0 1.0 x))
   let open = smoothstep 0.0 0.14 (max (x*(1.0-x)) (y*(1.0-y)))
   return (wheel + (if wheel < 0.0 then reset else 0.0 - reset), open)
 
-// On a fast catch the rim can spin faster than the hands can follow.
-// Limit speed and acceleration, leaving enough room to slow to rest
-// at the new grip. A held wheel settles with both hands closed.
+// Brake over whole simulation steps. With n steps left, the distance
+// covered is dt * (n*v - n*(n-1)*step/2). Solve for the first speed,
+// so the last step lands on the target without a small oscillation.
+func arrive (delta: F32) -> (velocity: F32) -> (limit: F32) -> (force: F32) -> (dt: F32): F32 =>
+  let step = force * dt
+  let distance = abs delta / max 0.000001 dt
+  let n = 1.0 + floor (sqrt (2.0 * distance / max 0.000001 step + 0.25) - 0.5)
+  let braking = distance/n + (n-1.0)*step*0.5
+  let desired = min limit braking * (if delta < 0.0 then -1.0 else 1.0)
+  return clamp (velocity-step) (velocity+step) desired
+
+// At rest the rubber scrubs in place. Allow enough time for one
+// glove to take over from the other. As the tyres roll, the hands
+// can move the rim faster and let caster spin it back on a catch.
+// Both outputs use column travel, in radians and radians/s.
+pub func push (box: Box) -> (angle: F32) -> (velocity: F32) -> (goal: F32) -> (speed: F32) -> (dt: F32): (F32,F32) =>
+  if dt <= 0.0:
+    return (angle,velocity)
+  let delta = goal-angle
+  let maximum = if box.gain == ratio then 3.2 else 3.2*ratio/box.gain
+  if speed >= 6.0:
+    let step = clamp (0.0-maximum*dt) (maximum*dt) delta
+    return (angle + step, step/dt)
+  let roll = smoothstep 0.0 2.4 speed
+  let catch = smoothstep 2.4 6.0 speed
+  let parked = if box.power then 4.5 else 3.45
+  let limit = lerp (lerp parked rate roll) (3.2*ratio) catch / box.gain
+  // At running speed a catch can reverse the full steering rate
+  // within a single physics step. The hands may glide on the rim.
+  let free = 2.0 * 3.2 * ratio * 240.0
+  let force = lerp (lerp 48.0 acceleration roll) free catch / box.gain
+  let v = arrive delta velocity limit force dt
+  let next = clamp (0.0-box.stop) box.stop (angle + v*dt)
+  return (next, if abs next >= box.stop then 0.0 else v)
+
 func move (hand: Hand) -> (target: F32) -> (feed: F32) -> (dt: F32): Hand =>
-  let d = target - hand.angle
-  let step = acceleration * dt
-  let braking = sqrt (2.0*abs d*acceleration + step*step*0.25) - step*0.5
-  let desired = min rate braking * (if d < 0.0 then -1.0 else 1.0)
-  let v = clamp (hand.velocity-step) (hand.velocity+step) desired
+  let v = arrive (target-hand.angle) hand.velocity rate acceleration dt
   let open = lerp feed hand.open (fade 38.0 dt)
   return $Hand { angle: hand.angle + dt*v, velocity: v, open }
 
-pub func turn (hands: Grip) -> (steer: F32) -> (dt: F32): Grip =>
-  let wheel = steer * ratio
+// When the other hand is changing gear or pulling the brake, keep
+// the palm on the same patch of leather until the arm runs out of
+// travel. Let the wheel slip through a cupped hand on a fast catch.
+// Never sweep back to find a fresh grip on an unsupported wheel.
+pub func turn (hands: Grip) -> (wheel: F32) -> (support: F32) -> (dt: F32): Grip =>
   let (l,a) = contact wheel (-1.0)
   let (r,b) = contact wheel 1.0
-  // Only release the hand which is sliding back along the rim.
-  let slip = smoothstep 0.006 0.052 (max (abs (l-hands.left.angle)) (abs (r-hands.right.angle)))
+  let ld = smoothstep 0.006 0.052 (abs (l-hands.left.angle))
+  let rd = smoothstep 0.006 0.052 (abs (r-hands.right.angle))
+  // A held wheel allows a fresh grip even midway through a feeding
+  // stroke. Ignore the brief pauses between steering corrections.
+  let turning = if abs (wheel - hands.wheel) > 0.0005 then 0.115 else max 0.0 (hands.moving - dt)
+  let side = if support != 0.0 then support else hands.support
+  let left = l
+  let right = r
+  let lf = a * ld
+  let rf = b * rd
+  let aim = 0.0
+  let stay = 0.0
+  if side != 0.0:
+    let hold = if side > 0.0 then hands.right else hands.left
+    let other = if side > 0.0 then hands.left else hands.right
+    let slip = if turning <= 0.0 then 0.0 else if side > 0.0 then a else b
+    let start = if side == hands.support then hands.aim else hold.angle
+    // A 70-degree stroke clears both the lap and the shoulder strap.
+    let carried = side * clamp (-0.78) 0.44 ((start + wheel - hands.wheel) * side)
+    let target = if side > 0.0 then right else left
+    // Rejoin a two-handed stroke as the returning hand takes hold.
+    let ready = if support != 0.0 then 0.0 else 1.0 - smoothstep 0.01 0.09 (max slip other.open)
+    let reach = ready * dt * 8.0
+    aim := carried + clamp (0.0 - reach) reach (target - carried)
+    let grip = 1.0 - (if side > 0.0 then lf else rf)
+    let release = min grip (ready * smoothstep 0.012 0.115 (abs (target - hold.angle)))
+    if side > 0.0:
+      right := aim
+      rf := release
+    else:
+      left := aim
+      lf := release
+    if support != 0.0 or abs (target - aim) > 0.0001:
+      stay := side
   return $Grip {
-    left: move hands.left l (a * slip) dt,
-    right: move hands.right r (b * slip) dt,
+    left: move hands.left left lf dt,
+    right: move hands.right right rf dt,
+    wheel, support: stay, aim, moving: turning,
   }
+
+// The hand nearest the tunnel can use either lever. Reach is the
+// trip from rim to lever, across is the transfer between the two,
+// and stroke is the rotation of the handbrake about its pivot.
+// The gear command operates the transmission immediately. A visible
+// lever has to finish its journey even on consecutive shifts.
+pub type Linkage is data = $Linkage {
+  reach: F32, velocity: F32, across: F32, stroke: F32, tap: F32,
+  previous: U32, gear: U32, phase: F32, pause: F32,
+}
+pub func seated (gear: U32): Linkage =>
+  return $Linkage { reach: 0.0, velocity: 0.0, across: 0.0, stroke: 0.0, tap: 0.0, previous: gear, gear, phase: 1.0, pause: 0.0 }
+
+// The open fingers at each end of the arc move a few centimetres.
+// Give the middle of the stroke, covering most of the trip, more time.
+pub func progress (phase: F32): F32 =>
+  let x = 2.0*phase - 1.0
+  let xx = x*x
+  return clamp 0.0 1.0 (0.5 + x*(0.325+0.175*xx*xx) + 0.025*(1.0-xx))
+
+// A column change passes the rim sooner and finishes further forward.
+pub func extension (r: Linkage) -> (column: Bool): F32 =>
+  let fraction = progress r.reach
+  let bump = r.reach * (1.0-r.reach)
+  return fraction + (if column then 0.58*bump*bump*(1.0-r.across) else 0.0)
+
+// A reverse throw is slow enough to see the hand come up from
+// the rim, pass through neutral and seat the idler. Release the old
+// switch before the hand reaches the cross-gate and close the new
+// one near the end. The clutch stays open until the throw is over.
+pub func changing_direction (r: Linkage): Bool =>
+  return r.phase < 1.0 and (r.previous == 0 or r.gear == 0)
+
+pub func reverse_switch (r: Linkage): Bool =>
+  return (r.gear == 0 and r.phase >= 0.91) or (r.previous == 0 and r.phase < 0.17)
+// Complete one arc at a time. Travelling sideways and reaching out in
+// the same instant would fling the hand across the top of both levers.
+pub func operate (r: own Linkage) -> (gear: U32) -> (pull: Bool) -> (column: Bool) -> (dt: F32): Linkage =>
+  if dt <= 0.0: return r
+  let shifting = r.phase > 0.0 and r.phase < 1.0
+  if r.gear != gear and not shifting:
+    if r.phase == 1.0: r.previous := r.gear
+    r.gear := gear
+    r.phase := if r.previous == gear then 1.0 else 0.0
+  if pull and r.stroke == 0.0:
+    r.tap := 0.079
+  let brake = not shifting and (pull or r.tap > 0.0) and (r.phase >= 1.0 or r.across >= 0.5)
+  if not brake and r.stroke > 0.0:
+    r.stroke := max 0.0 (self - dt*16.5)
+    return r
+  let active = r.phase < 1.0 or brake
+  if not active and r.pause > 0.0:
+    r.pause := max 0.0 (self-dt)
+    return r
+  let to = if brake then 1.0 else 0.0
+  if r.reach == 0.0 and active:
+    r.across := to
+  // If the request changes as we approach the wheel, return via
+  // the rim. From the far end it is quicker to cross the tunnel.
+  let extend = active and (r.across == to or r.reach >= 0.40)
+  let goal = if extend then 1.0 else 0.0
+  if r.reach != goal:
+    let pace = if not extend then 4.1 else if r.across > 0.5 then 4.7 else if column then 4.8 else 5.12
+    let clear = smoothstep 0.04 0.10 r.reach * (1.0-smoothstep 0.17 0.35 r.reach)
+    r.velocity := arrive (goal-r.reach) r.velocity (pace*(1.0-0.18*clear)) 206.0 dt
+    r.reach := clamp 0.0 1.0 (self+r.velocity*dt)
+    if abs (goal-r.reach) < 0.00001:
+      r.reach := goal
+      r.velocity := 0.0
+    return r
+  if not active:
+    return r
+  if r.across != to:
+    let step = dt / 0.191
+    r.across := clamp 0.0 1.0 (self + (if brake then step else 0.0-step))
+    return r
+  if brake:
+    r.stroke := min 1.0 (self + dt*14.5)
+    r.tap := max 0.0 (self - dt)
+  else:
+    let lockout = r.gear == 0 or r.previous == 0
+    let seconds = if lockout then (if column then 0.228 else 0.181) else if column then 0.12 else 0.087
+    r.phase := min 1.0 (self + dt/seconds)
+    r.pause := 0.019
+  return r
+// A hand leaving the rim retains a little of its angular velocity,
+// then stops following the wheel. Otherwise opposite lock accelerates
+// the arm across the tunnel while it is reaching for the handbrake.
+func released (a: Hand) -> (b: Hand) -> (r: Linkage) -> (dt: F32): Hand =>
+  let turn = if r.velocity > 0.0 then 0.0 else 4.1
+  let free = smoothstep 0.0 0.11 r.reach * (1.0-smoothstep 0.5 0.77 r.reach)
+  let limit = lerp rate turn free
+  let step = acceleration * dt
+  let v = clamp (a.velocity-step) (a.velocity+step) (clamp (0.0-limit) limit b.velocity)
+  return $Hand { angle: a.angle + dt*v, velocity: v, open: b.open }
+
+pub func steering_hands (before: Grip) -> (wheel: F32) -> (outside: F32) -> (r: Linkage) -> (dt: F32): Grip =>
+  let hold = turn before wheel (if r.reach > 0.04 then outside else 0.0) dt
+  if r.reach > 0.0 and r.reach < 0.77:
+    if outside > 0.0:
+      hold.left := released before.left self r dt
+    else:
+      hold.right := released before.right self r dt
+  return hold
+pub type Feet is data = $Feet { clutch: F32, gas: F32, brake: F32, across: F32 }
+pub const waiting: Feet = $Feet { clutch: 1.0, gas: 0.0, brake: 0.0, across: 0.0 }
+
+func travel (at: F32) -> (to: F32) -> (step: F32): F32 =>
+  return if to > at then min to (at+step) else max to (at-step)
+
+pub func press (feet: own Feet) -> (gas: F32) -> (brake: F32) -> (clutch: F32) -> (dt: F32): Feet =>
+  let stop = brake > 0.01
+  let across = if stop then 1.0 else 0.0
+  let release = if stop then feet.gas else feet.brake
+  if release == 0.0:
+    feet.across := travel self across (dt*13.8)
+  let toe = if stop or feet.across > 0.0 then 0.0 else gas
+  let ball = if stop and feet.across == 1.0 then brake else 0.0
+  feet.gas := travel self toe (dt*(if stop then 23.0 else 15.0))
+  feet.brake := travel self ball (dt*21.0)
+  feet.clutch := travel self clutch (dt*(if clutch > self then 16.0 else 9.0))
+  return feet

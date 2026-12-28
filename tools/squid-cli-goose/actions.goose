@@ -19,7 +19,7 @@ fn edit(a: Actions, start: i64, end: i64, text: Text) -> u8[>..] {
     return str("{\"range\":",span(a.s,start,end),",\"newText\":",quote(text),"}");
 }
 
-fn wants_action(a: Actions, kind: Text) -> bool {
+fn requested(a: Actions, kind: Text) -> bool {
     if a.kinds.len == 0 { return true; }
     for filter in split(a.kinds,' ') {
         if filter == kind || starts_with(kind,str(filter,".")) { return true; }
@@ -28,7 +28,7 @@ fn wants_action(a: Actions, kind: Text) -> bool {
 }
 
 fn offer(a: Actions, title: Text, kind: Text, edits: Text) {
-    if edits.len == 0 || !wants_action(a,kind) { return; }
+    if edits.len == 0 || !requested(a,kind) { return; }
     comma(a.out);
     format(a.out,"{\"title\":",quote(title),",\"kind\":",quote(kind),",\"edit\":{\"changes\":{",quote(a.uri),":[",edits,"]}}}");
 }
@@ -212,10 +212,12 @@ fn fill_case(a: Actions, w: const Word[:], ids: const i64[:], i: i64) {
 }
 
 fn refactors(server: Session, a: Actions, w: const Word[:]) {
-    // A type annotation queries the live compiler. Filter before asking,
-    // even when a client requests Fix All over the entire document.
-    let rewrite = wants_action(a,"refactor.rewrite");
-    if !rewrite && !wants_action(a,"quickfix") && !wants_action(a,"refactor.extract") { return; }
+    // Computing a type annotation can ask the compiler for a completion
+    // per binding. A quick fix or Fix All must never start those queries.
+    let quick = requested(a,"quickfix");
+    let rewrite = requested(a,"refactor.rewrite");
+    let extract = requested(a,"refactor.extract");
+    if !quick && !rewrite && !extract { return; }
     let ids = bindings(w);
     var i = 0;
     while i < w.len {
@@ -225,10 +227,10 @@ fn refactors(server: Session, a: Actions, w: const Word[:]) {
         i = end;
         let last = w[end-1];
         if last.end < a.start || row[0].start-row[0].col > a.end { continue; }
-        extract_selection(a,w,row);
+        if extract { extract_selection(a,w,row); }
         for t,j in row {
             let idx = start+j;
-            if t.text == "case" { fill_case(a,w,ids,idx); }
+            if quick && t.text == "case" { fill_case(a,w,ids,idx); }
             if rewrite && t.text == "let" && at(row,j+2) == "=" {
                 let name = row[j+1];
                 var ty: u8[>..] = [];
@@ -242,13 +244,14 @@ fn refactors(server: Session, a: Actions, w: const Word[:]) {
             }
             if t.text == "=>" && t.indent == 0 && j+1 < row.len && last.tag != tok::comment &&
                (one_of(row[0].text,"func io") || (row[0].text == "pub" && at(row,1) == "func")) {
+                if !rewrite { break; }
                 var body = str("\n  ");
                 if at(row,j+1) != "return" { body.append("return "); }
                 body.append(a.s[row[j+1].start..last.end]);
                 offer(a,"Convert to block-bodied function","refactor.rewrite",edit(a,t.end,last.end,body));
                 break;
             }
-            if t.text == "if" && last.tag != tok::comment {
+            if rewrite && t.text == "if" && last.tag != tok::comment {
                 var yes = j+1;
                 while yes < row.len && at(row,yes) != "then" { yes++; }
                 var no = yes+1;
@@ -278,8 +281,9 @@ fn code_actions(server: Session, params: json::Node?, uri: Text, s: Text, w: con
         }
     }
     let actions = Actions {out,uri,s,start,end,kinds};
-    quick_fixes(server,actions,w);
-    organize(actions,w);
+    let fixes = requested(actions,"quickfix") || requested(actions,"source.fixAll");
+    if fixes { quick_fixes(server,actions,w); }
+    if fixes || requested(actions,"source.organizeImports") { organize(actions,w); }
     refactors(server,actions,w);
     out.push(']');
     return out;
