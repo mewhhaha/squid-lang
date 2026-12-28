@@ -13,20 +13,24 @@ const chrome = shape.stuff 0xc6c7be 0.21 0.91 shape.plain 0.93
 const glass = shape.stuff 0x12161a 0.06 0.0 shape.glass 0.0
 const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
 
+// A tangent setback for pressed shapes, or four circular fillets in
+// perimeter order, starting at the bottom of the forward edge.
+pub type Bend is data = $Setback F32 | $Radii (F32,F32,F32,F32)
+
 // Base and crown of the centre post, rear pillar at sill and eaves,
 // door frame radius and quarter light radius. The heights and rake of
 // both ends come from the front and rear screens.
 pub type Cut is data = $Cut {
-  foot: F32, head: F32, wide: F32, thin: F32, door: F32, quarter: F32,
+  foot: F32, head: F32, wide: F32, thin: F32, door: Bend, quarter: Bend,
 }
 
 pub func cut (id: U32): Cut => case id of
-  1 => $Cut { foot: -0.347, head: -0.279, wide: 0.162, thin: 0.072, door: 0.066, quarter: 0.073 }
-  2 => $Cut { foot: -0.456, head: -0.416, wide: 0.290, thin: 0.153, door: 0.043, quarter: 0.075 }
-  3 => $Cut { foot: -0.251, head: -0.242, wide: 0.238, thin: 0.215, door: 0.040, quarter: 0.094 }
-  4 => $Cut { foot: -0.508, head: -0.505, wide: 0.513, thin: 0.076, door: 0.063, quarter: 0.109 }
-  5 => $Cut { foot: -0.193, head: -0.183, wide: 0.248, thin: 0.126, door: 0.075, quarter: 0.092 }
-  _ => $Cut { foot: -0.548, head: -0.416, wide: 0.089, thin: 0.083, door: 0.037, quarter: 0.046 }
+  1 => $Cut { foot: -0.347, head: -0.279, wide: 0.162, thin: 0.072, door: $Setback 0.066, quarter: $Setback 0.073 }
+  2 => $Cut { foot: -0.456, head: -0.416, wide: 0.290, thin: 0.153, door: $Setback 0.043, quarter: $Setback 0.075 }
+  3 => $Cut { foot: -0.251, head: -0.242, wide: 0.238, thin: 0.215, door: $Setback 0.040, quarter: $Setback 0.094 }
+  4 => $Cut { foot: -0.508, head: -0.505, wide: 0.513, thin: 0.076, door: $Setback 0.063, quarter: $Setback 0.109 }
+  5 => $Cut { foot: -0.193, head: -0.183, wide: 0.248, thin: 0.126, door: $Radii (0.007,0.006,0.062,0.186), quarter: $Radii (0.070,0.049,0.127,0.062) }
+  _ => $Cut { foot: -0.548, head: -0.416, wide: 0.089, thin: 0.083, door: $Setback 0.037, quarter: $Setback 0.046 }
 
 // Two of the subdivisions are the Golf vent and the BMW kick-up.
 // Use the exact same positions on the turned metal and the frame.
@@ -51,10 +55,33 @@ func knot (path: #[Vec3]) -> (p: Vec3): U32 =>
     if p.x == q.x and p.y == q.y and p.z == q.z: return i
   return path.length
 
+func fillet (at: Vec3) -> (bend: Bend) -> (i: U32) -> (left: Vec3) -> (right: Vec3) -> (s: F32) -> (normal: Vec3) -> (way: F32): (Vec3,Vec3) =>
+  case bend of
+    $Setback span =>
+      let extra = if i == 2 then 1.12 else if i == 0 then 0.57 else 0.85
+      let reach = span * extra
+      let a = left.normalized * min reach (left.length * 0.34)
+      let b = right.normalized * min reach (right.length * 0.34)
+      let outside = ((b * s - a * (1.0-s)).cross normal).normalized * way
+      return (at + a * ((1.0-s)*(1.0-s)) + b * (s*s),outside)
+    $Radii (low,heel,top,front) =>
+      let radius = if i == 0 then low else if i == 1 then heel else if i == 2 then top else front
+      // The centre lies on the angle bisector. The rational quadratic
+      // samples a true circular arc between the two tangent points.
+      let a = left.normalized
+      let b = right.normalized
+      let cosine = a.dot b
+      let reach = radius*sqrt ((1.0+cosine)/(1.0-cosine))
+      let weight = sqrt (0.5*(1.0-cosine))
+      let k = 1.0-s
+      let offset = (a*(k*k) + b*(s*s)) * (reach/(1.0-2.0*(1.0-weight)*s*k))
+      let centre = (a+b)*(reach/(1.0+cosine))
+      return (at+offset,(offset-centre).normalized)
+
 // The outer edges meet the pillars. The clear opening is a smaller
 // polygon, with a quadratic bend cut into each corner. Walk it once
 // for the frame and again for the glass so both use the same vertices.
-func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Vec3]) -> (rounding: F32) -> (way: F32) -> (metal: Stuff) -> (bright: Bool) -> (pane: Bool) -> (simple: Bool): Shape =>
+func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Vec3]) -> (rounding: Bend) -> (way: F32) -> (metal: Stuff) -> (bright: Bool) -> (pane: Bool) -> (simple: Bool): Shape =>
   let x = vec way 0.0 0.0
   let far = clear.length
   if far < 3 or rim.length < far: return out
@@ -74,19 +101,16 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
   let insert = if bright then chrome else black
   // At mirror scale the end tangents and midpoint describe the
   // curve. The glass and seal must use precisely the same knots.
-  let steps = if simple then 3u32 else 5u32
+  let steps = case rounding of
+    $Setback _ => if simple then 3u32 else 5u32
+    $Radii _ => if simple then 4u32 else 9u32
   for row in 0u32..far * steps + 1:
     let i = (row / steps) % far
     let s = U32.to_f32 (row % steps) / U32.to_f32 (steps-1)
     let bend = clear[i]
     let left = clear[(i + far - 1) % far] - bend
     let right = clear[(i + 1) % far] - bend
-    let extra = if i == 2 then 1.12 else if i == 0 then 0.57 else 0.85
-    let radius = rounding * extra
-    let a = left.normalized * min radius (left.length * 0.34)
-    let b = right.normalized * min radius (right.length * 0.34)
-    let edge = bend + a * ((1.0-s)*(1.0-s)) + b * (s*s)
-    let outside = ((b * s - a * (1.0-s)).cross normal).normalized * way
+    let (edge,outside) = fillet bend rounding i left right s normal way
     let lip = edge - x * 0.006
     if pane:
       let u = 0.5 - way * (lip.z - center.z) * 0.44
@@ -180,13 +204,13 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let lead = rail id true a b
   let trail = rail id false d e
   if lead.length < 9 or trail.length < 9: return out
-  let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.013 else if id == fleet.trabant then 0.053 else 0.031) / (hi.y - lo.y)
-  let top = 1.0 - (if id == fleet.trabant then 0.035 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.031 else if id == fleet.trueno then 0.043 else if id == fleet.escort then 0.044 else 0.051) / (hi.y - lo.y)
+  let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.013 else if id == fleet.trabant then 0.058 else 0.031) / (hi.y - lo.y)
+  let top = 1.0 - (if id == fleet.trabant then 0.043 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.031 else if id == fleet.trueno then 0.043 else if id == fleet.escort then 0.044 else 0.051) / (hi.y - lo.y)
   let post = if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.043 else if id == fleet.trabant then 0.039 else if id == fleet.bmw then 0.062 else 0.055
   let low = between lo hi bottom
   let high = between lo hi top
-  let q = between base front bottom - z * (if id == fleet.trabant then 0.088 else if id == fleet.escort then 0.106 else 0.114)
-  let r = between base front top - z * (if id == fleet.trabant then 0.096 else 0.088)
+  let q = between base front bottom - z * (if id == fleet.trabant then 0.091 else if id == fleet.escort then 0.106 else 0.114)
+  let r = between base front top - z * (if id == fleet.trabant then 0.082 else 0.088)
   let fore = low + z * post
   let upper = high + z * post
   if id == fleet.escort:
@@ -205,7 +229,7 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
       let cap = nose - z*0.016 + x*0.015 + vec 0.0 0.034 0.0
       out := shape.beading self bar cap 0.013 0.013 8 black
       out := shape.beading self (bar+x*0.011) (cap+x*0.011) 0.0040 0.0040 8 chrome
-    out := light self lead #[a,pin,peak] #[q,w+z*0.016,nose] 0.034 way metal true pane simple
+    out := light self lead #[a,pin,peak] #[q,w+z*0.016,nose] ($Setback 0.034) way metal true pane simple
     out := light self lead #[pin,foot,head,b,peak] #[w-z*0.016,fore,upper,upper_edge-z*0.041,head_edge] c.door way metal true pane simple
   else if id == fleet.golf:
     // The front quarter light terminates against the sloping A post.
@@ -215,10 +239,20 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
     let tip = between q r 0.69
     let t = tip + (q - r).normalized * 0.064
     let f = w + z * 0.023
-    out := light self lead #[a, pin, peak] #[q, f, t] 0.037 way black false pane simple
+    out := light self lead #[a, pin, peak] #[q, f, t] ($Setback 0.037) way black false pane simple
     out := light self lead #[pin, foot, head, b, peak] #[w - z * 0.023, fore, upper, r, tip - z * 0.032] c.door way black false pane simple
   else:
     out := light self lead #[a, foot, head, b] #[q, fore, upper, r] c.door way metal bright pane simple
+  if id == fleet.trabant:
+    // The short rear light uses the wide B pillar from 1984 onward.
+    // Its rubber grips both ends and starts above the door scraper.
+    let lower = 0.067 / (hi.y - lo.y)
+    let upper_edge = 1.0 - 0.035 / (hi.y - lo.y)
+    let upright = between lo hi lower - z * 0.044
+    let arch = between lo hi upper_edge - z * 0.048
+    let heel = between back end lower + z * 0.250
+    let peak = between back end upper_edge + z * 0.205
+    return light out trail #[foot, d, e, head] #[upright, heel, peak, arch] c.quarter way paint false pane simple
   let rear = low - z * post
   let crown = high - z * post
   let last = between d e bottom + z * 0.072 - x * 0.012

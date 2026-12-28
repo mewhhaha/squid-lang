@@ -747,6 +747,17 @@ edge and the slope of the arch at the hinge are estimates from those
 views and the cream saloon in profile. The two sides of the pressing
 share a tangent at the return above the lock.
 
+The saloon received a wider B pillar in 1984. The
+[later quarter glass](https://www.trabantwelt.de/Seitenscheibe-hinten-fuer-breite-B-Saeule-TW1-Trabant-601-1.1-Limousine/22043)
+measures 680 mm across. The
+[earlier pane](https://www.trabantwelt.de/Seitenscheibe-hinten-fuer-schmale-B-Saeule-TW1-Trabant-601-Limousine/22044)
+was 700 mm wide. Based on the two side views, [sideglass.sq](sideglass.sq)
+exposes about 669 mm of the later pane. That leaves an estimated 5–6 mm
+under the seal at each end. The
+[wind-up door glass](https://www.trabantwelt.de/Seitenscheibe-vorn-Kurbelfenster-Tuer-Trabant-601-1.1/27219)
+has tight lower corners and a much longer arc at the windscreen. The
+corner radii are estimates from the photographs.
+
 The black [Trabant script](https://www.trabantwelt.de/Schriftzug-Trabant-Trabant-601-Original-IFA/22329)
 and the [601 S badge](https://www.trabantwelt.de/Schriftzug-601-S-Trabant-Original-IFA/21384)
 have separate raised faces with open strokes. The

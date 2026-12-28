@@ -1397,6 +1397,8 @@ function checkApertures(car, points, indices, raw) {
   assert([...samples, ...screens, ...rake].every(Number.isFinite));
   const measured = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
   const source = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
+  let quarterBack = Infinity,
+    quarterFront = -Infinity;
   let sideArea = 0,
     sideY = 0,
     sideZ = 0;
@@ -1416,6 +1418,10 @@ function checkApertures(car, points, indices, raw) {
         const y = points[8 * q + 1],
           z = points[8 * q + 2];
         assert(y >= 0.56 && y < 1.56 && z >= -2 && z < 1.2);
+        if (car === 5 && z < -0.2) {
+          quarterBack = Math.min(quarterBack, z);
+          quarterFront = Math.max(quarterFront, z);
+        }
         sideY += (weight * y) / 3;
         sideZ += (weight * z) / 3;
       }
@@ -1435,9 +1441,13 @@ function checkApertures(car, points, indices, raw) {
     // The small Mk I windows cover about 0.325 m² on each side.
     // Count all three openings and bound the glass area separately.
     if (car === 3 && k >= 2) assert(Math.abs(source[k][3] - 0.325) < 0.012);
+    // Two 601 S side views give about 0.442 and 0.445 m² of glass.
+    else if (car === 5 && k >= 2) assert(Math.abs(source[k][3] - 0.444) < 0.009);
     else assert(source[k][3] > 0.46);
     for (let d = 0; d < 4; d++) assert(Math.abs(measured[k][d] - source[k][d]) < 1e-6);
   }
+  // The wide-pillar 601 has a 680 mm pane with both ends under the rubber.
+  if (car === 5) assert(Math.abs(quarterFront - quarterBack - 0.669) < 0.004);
   assert(Math.abs(measured[2][3] - measured[3][3]) < 1e-6);
   let projected = 0,
     imageY = 0,
