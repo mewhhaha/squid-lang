@@ -553,11 +553,24 @@ fn bodyInvalidatesAll(module: const wasm::Module&, p: const unused::Pass&, c: co
 // Finds the functions whose parameters change: those that only calls lead to, all in bodies that can be read.
 fn choose(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> bool {
     let imports = module.imports.len;
-    let total = imports + module.functions.len;
     for function in module.functions { c.arrays.push(function.arrays); }
     for item in module.exports { if item.kind == wasm::EXPORT_function && item.index >= imports { c.arrays[item.index - imports] = 0; } }
     for called in module.table { if called >= imports { c.arrays[called - imports] = 0; } }
     if module.has_start && module.start >= imports { c.arrays[module.start - imports] = 0; }
+    if !findReleases(module, p, c) { return false; }
+    var has_any = false;
+    for index in 0..module.functions.len {
+        if c.invalidates_all[imports + index] { c.arrays[index] = 0; }
+        if c.arrays[index] != 0 { has_any = true; }
+    }
+    return has_any;
+}
+
+// Finds what may give arrays back that its caller has. Returns false for a module with code that this cannot read.
+fn findReleases(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> bool {
+    let imports = module.imports.len;
+    let total = imports + module.functions.len;
+    c.arrays.resize(module.functions.len, 0);
     for i in 0..total {
         // Everything but these leaves the entries of older arrays alone, apart from their place and length.
         let is_rel = isNamed(module, i, "runtime.release");
@@ -639,12 +652,7 @@ fn choose(module: const wasm::Module&, p: unused::Pass&, c: Checker&) -> bool {
             }
         }
     }
-    var has_any = false;
-    for index in 0..module.functions.len {
-        if c.invalidates_all[imports + index] { c.arrays[index] = 0; }
-        if c.arrays[index] != 0 { has_any = true; }
-    }
-    return has_any;
+    return true;
 }
 
 fn run(module: wasm::Module&, p: unused::Pass&) {

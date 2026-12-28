@@ -379,6 +379,22 @@ class Codegen(unittest.TestCase):
             for name, argument, result in expected:
                 self.assertEqual(cli("run", module, name, argument), result)
 
+    def test_remembered(self):
+        # What a step read or wrote is not read again, also in an array that the function was given already checked.
+        expected = [("fill", "0", "158"), ("fill", "1", "298"), ("fill", "40", "468229690"), ("pair", "0", "496209"),
+                    ("pair", "1", "1527295"), ("pair", "3", "834687"), ("pair", "4", "1883105"), ("pair", "5", "2912367"),
+                    ("pair", "8", "3266833"), ("ways", "0", "1962510"), ("ways", "1", "2307239"), ("ways", "2", "3930950"),
+                    ("loops", "0", "15"), ("loops", "1", "24"), ("loops", "20", "237981284"), ("calls", "3", "7466")]
+        for heap in ("128", "512"):
+            module, wat = self.build("../../compiler-goose/tests/fixtures/remembered", "--no-cache", "--heap-mb", heap)
+            if heap == "512":
+                filled, = called_workers(wat, named_body(wat, "filled"))
+                # Each handle and its generation is read once, and none is written back.
+                self.assertEqual(generation_checks(filled), 2)
+                self.assertEqual(filled.count(".store"), 7)
+            for name, argument, result in expected:
+                self.assertEqual(cli("run", module, name, argument), result)
+
     def test_tag_alone(self):
         # The check of an array goes away with the reads, so that a jump table is not needed to give a number back.
         for heap in ("128", "512"):
@@ -3989,7 +4005,9 @@ io reserve_then_write (xs: own #[U32]): U32 =>
 
 io run_many (n: U32): U32 => many_writes n
 """)
-        self.assertNotIn("i32.const -2147483648", named_body(wat, "push_then_write"))
+        # The only one is in the push, that asks for room in a mutable array.
+        flags = re.findall(r"i32\.const -2147483648\s+(\S+)", named_body(wat, "push_then_write"))
+        self.assertEqual(flags, ["i32.or"])
         self.assertNotIn("i32.const -2147483648", named_body(wat, "reserve_then_write"))
         self.assertNotIn("i32.const -2147483648", named_body(wat, "many_writes"))
         self.assertEqual(cli("run", module, "push_then_write", "#[1, 2]"), "106")
