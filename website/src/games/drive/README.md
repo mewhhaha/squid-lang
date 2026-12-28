@@ -927,10 +927,21 @@ These dimensions are estimates for the game.
 The wings steepen towards the ends while the crease runs almost level
 to the lamps. The boot floor turns up behind the rear wheel. For this
 live axle the clearance check bounds the tilt by the opposite hub's
-remaining travel. The pinched grille, two chrome quarter bumpers and side stripe in
-[escort.sq](escort.sq) follow [the Mk I RS2000](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg).
-The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
-shows the boot vents and inset tail lamps.
+remaining travel. The [RS Owners Club](https://www.rsownersclub.co.uk/rs-marques/escorts/escort-mk1/mk1-rs2000/)
+specifies seven-inch round headlamps with separate indicators. The
+[front three-quarter view](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg)
+shows the grille pinch, the short arm of the round mirror, the chrome
+quarter bumpers and how the vinyl follows the bonnet return. Scaling
+the amber faces against the lamps gives about 120 mm across each lens.
+
+On the [1974 two-door car](https://commons.wikimedia.org/wiki/File:1974_Ford_Escort_RS2000_3.jpg)
+the smooth rear bumper carries a pair of white lamps. The model
+plaque is on the left. The script on the right, the spaced letters
+under the lock and the four on the bonnet are separate castings.
+[escort.sq](escort.sq) fits their faces to the local slope of the sheet
+metal. Badge dimensions, lettering and offsets are estimates from the
+photos. The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
+also shows the boot vents and inset tail lamps.
 
 The 1984 **Golf II GTI** is the 112 PS, eight-valve Type 19E.
 [Volkswagen Classic](https://www.volkswagen-newsroom.com/en/golf-2-gti-19841991-19502)
@@ -971,8 +982,10 @@ openings, four bolt recesses and flush centre on the 14-inch alloy.
 Proportions between identifiable landmarks are estimates. The rally
 plates and competition trim are fictional.
 
-[mouldings.sq](mouldings.sq) puts two small lenses above the rear
-registration and records their positions and widths on the plate.
+[mouldings.sq](mouldings.sq) records the positions and widths of the
+rear registration lights on the plate. On the Mk I Escort, two lights in
+the top of the chrome bumper shine upwards. The other five cars carry
+the lenses above the plate.
 [registration.glsl](shaders/registration.glsl) integrates each lit strip
 over the part visible to the pressed surface. Front plates receive only
 the surrounding light. The European series and the two-line 品川 55
@@ -1616,8 +1629,8 @@ and loss split are estimates. From cold the stop lamp reaches roughly
 half output after 100 ms. A second tap can light it faster.
 
 The clear reversing lenses use their own positions, dimensions and
-distance to the dented panels. The two-door Escort carries a single
-rally accessory below the bumper. The 601 has separate white and red
+distance to the dented panels. The two-door Escort has two clear
+108 × 52 mm lenses above the rear bumper. The 601 has separate white and red
 housings above it, following this
 [rear view of a 601 S](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_back_view.jpg).
 Its [handbook lists a 12 V, 21 W reversing lamp](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=65).

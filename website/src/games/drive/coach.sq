@@ -522,6 +522,16 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
     let nose_under = smoothstep (valance car z) (if z < 0.0 then 0.565 else 0.485) y
     delta := turn*(0.18 + 1.01*nose_under - 0.91*h)
     if z > 0.0:
+      // A Mk I bonnet rolls forward into the pinch above the grille.
+      // Keep the wings over the round lamps on their own radius.
+      let forward = case i of
+        17 => 0.027
+        18 => 0.046
+        19 => 0.042
+        20 => 0.028
+        21 => 0.010
+        _ => 0.0
+      delta := self + forward*(1.0-smoothstep 0.466 0.720 t)
       // Recesses for two narrow cooling slots below the licence plate.
       let fore = smoothstep 0.277 0.320 y * (1.0-smoothstep 0.370 0.425 y)
       delta := self - fore*0.022*(1.0-smoothstep 0.309 0.420 (t*abs x))

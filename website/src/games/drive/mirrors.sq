@@ -22,7 +22,7 @@ type Head is data = $Head {
 func profile (id: U32): Head => case id of
   1 => $Head { w: 86.0, h: 48.0, round: 12.0, taper: 0.111, depth: 66.0, radius: 835.0 }
   2 => $Head { w: 77.0, h: 49.0, round: 10.0, taper: 0.054, depth: 58.0, radius: 796.0 }
-  3 => $Head { w: 66.0, h: 60.0, round: 58.0, taper: 0.0, depth: 41.0, radius: 864.0 }
+  3 => $Head { w: 58.0, h: 58.0, round: 57.8, taper: 0.0, depth: 35.0, radius: 864.0 }
   4 => $Head { w: 81.0, h: 45.0, round: 17.0, taper: 0.208, depth: 76.0, radius: 758.0 }
   5 => $Head { w: 66.0, h: 46.0, round: 10.0, taper: 0.0, depth: 31.0, radius: 732.0 }
   6 => $Head { w: 114.0, h: 31.0, round: 10.0, taper: 0.031, depth: 28.0, radius: 697.0 }
@@ -43,7 +43,7 @@ func head (out: own Shape) -> (id: U32) -> (p: Vec3) -> (eye: Vec3) -> (toward: 
   let face = if near then stuff 0xc3d0d5 0.047 0.91 (if centre then 15 else 14) 0.0 else silver
   let shell = if near then (if plated then stuff 0xd4d8d6 0.20 0.96 16 0.86 else stuff 0x242527 0.39 0.16 16 0.72) else if plated then chrome else black
   let seal = if near then stuff 0x0d0e10 0.58 0.03 16 0.12 else black
-  let steps = if near then 7u32 else if simple then 2u32 else 4u32
+  let steps = if near then 7u32 else if simple then 2u32 else if plated then 10u32 else 4u32
   let count = steps * 4
   let bands = if near then 3u32 else if simple then 1u32 else 2u32
   let rings = if simple then 3u32 else 8u32
@@ -153,7 +153,7 @@ func saloon (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Bool): Sh
 pub func outside (out: own Shape) -> (id: U32) -> (base: Vec3) -> (way: F32) -> (w: F32) -> (simple: Bool): Shape =>
   if id == fleet.trabant: return saloon out way false simple
   let plated = id == fleet.escort
-  let z = if id == fleet.peugeot then 0.508 else if id == fleet.golf then 0.383 else base.z - (if plated then 0.270 else if id == fleet.bmw then 0.226 else 0.318)
+  let z = if id == fleet.peugeot then 0.508 else if id == fleet.golf then 0.383 else base.z - (if plated then 0.046 else if id == fleet.bmw then 0.226 else 0.318)
   let pivot = vec (way * (w - (if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.060 else 0.037))) (base.y + 0.018) z
   let x = vec way 0.0 0.0
   let right = vec 0.0 0.0 (0.0 - way)
@@ -162,7 +162,7 @@ pub func outside (out: own Shape) -> (id: U32) -> (base: Vec3) -> (way: F32) -> 
   if plated:
     // The stems meet a sloping metal panel below the glass, inboard
     // of the widest part of the wing. Align both screws to its tangent.
-    let h = base.y - 0.048
+    let h = base.y - 0.035
     let (centre,n) = coach.flank_point (fleet.spec id) way h z
     let rise = n.cross right
     let axis = (rise.cross n).normalized
@@ -174,13 +174,16 @@ pub func outside (out: own Shape) -> (id: U32) -> (base: Vec3) -> (way: F32) -> 
         out := shape.beading self at (at + n * 0.005) 0.005 0.004 6 chrome
   else if not simple:
     out := shape.oriented self pivot right up 0.080 0.036 0.025 0.015 0.45 4 black
-  let p = vec (way * (w + (if plated then 0.076 else 0.104))) (base.y + (if plated then 0.090 else if id == fleet.peugeot then 0.046 else if id == fleet.bmw then 0.075 else 0.097)) (z - 0.047)
-  let socket = p + vec (way * (-0.026)) (-0.036) (if plated then 0.032 else 0.042)
-  let r = if plated then 0.013 else 0.028
+  // The round chrome head on the Mk I sits at the opening corner
+  // of the vent glass on a short elbow fixed to the door skin.
+  let lift = if plated then 0.015 else if id == fleet.peugeot then 0.046 else if id == fleet.bmw then 0.075 else 0.097
+  let p = vec (way * (w + (if plated then 0.067 else 0.104))) (base.y + lift) (z + (if plated then 0.039 else -0.047))
+  let socket = p + (if plated then vec (way * (-0.025)) (-0.015) 0.041 else vec (way * (-0.026)) (-0.036) 0.042)
+  let r = if plated then 0.0105 else 0.028
   if simple:
     out := rod self (foot - x*0.028) (socket + up*0.012) r (r*0.76) 5 pad
   else:
-    let elbow = foot + vec (way * 0.045) 0.011 (-0.007)
+    let elbow = foot + (if plated then vec (way * 0.039) 0.016 0.025 else vec (way * 0.045) 0.011 (-0.007))
     out := shape.beading self foot elbow (r * 1.24) r 10 pad
     out := shape.beading self elbow socket r (r * 0.69) 10 pad
     out := rod self (socket - up * 0.010) (socket + up * 0.016) (r * 1.07) (r * 1.35) 10 pad

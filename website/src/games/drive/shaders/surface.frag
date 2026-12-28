@@ -546,6 +546,11 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float lid = box(vec2(q.x,q.z),vec2(0,-1.805),vec2(0.584,0.301),0.041);
       joint(edge,lid,0.0,0.0026);
       joint(edge,q.y,0.705,0.003*step(q.z,-1.889)*step(side,0.583));
+      // The blue or charcoal stripe runs behind the separate cast letters.
+      if (q.z < -1.900) {
+        float field = box(vec2(q.x,q.y),vec2(0,0.751),vec2(0.644,0.033),0.024);
+        strip = max(1.0-smoothstep(-0.001,0.001,field),line(field,0.010,0.003));
+      }
     }
     if (munich && q.z < -1.416 && q.y > 0.727) {
       float lid = box(vec2(q.x,q.z),vec2(0,-1.835),vec2(0.679,0.378),0.039);
@@ -571,7 +576,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float shut = 0.517 + 0.152 * smoothstep(0.705,0.865,q.y);
       joint(edge,side,shut,0.003);
     }
-    if (m.y > 0.40) {
+    if (m.y > 0.40 || (escort && q.z > 1.909 && q.y > 0.709 && side < 0.433)) {
       if (panda) {
         float seam = 0.687 + 0.0245 * smoothstep(0.97,1.58,q.z);
         joint(edge,side,seam,0.0026*step(0.825,q.z)*step(q.z,1.578));
@@ -580,9 +585,11 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float radius = 0.435+0.058*(1.0-smoothstep(0.75,1.92,q.z));
         joint(edge,side,radius,0.0028*step(0.752,q.z)*step(q.z,1.927));
         if (q.z > 0.896) {
-          vec2 pos = vec2(q.x,q.z + 0.041*q.x*q.x);
-          float panel = box(pos,vec2(0.0,1.34),vec2(radius-0.043,0.546),0.067);
-          float insert = box(pos,vec2(0.0,1.285),vec2(radius-0.076,0.447),0.058);
+          // Unroll the leading face to carry the border down the return.
+          float roll = 0.75 * max(0.0,0.782-q.y);
+          vec2 pos = vec2(q.x,q.z + 0.041*q.x*q.x + roll);
+          float panel = box(pos,vec2(0.0,1.416),vec2(radius-0.043,0.624),0.067);
+          float insert = box(pos,vec2(0.0,1.350),vec2(radius-0.076,0.520),0.058);
           float outline = max(line(panel,0.0,0.006),line(insert,0.0,0.004));
           strip = max(outline,step(panel,-0.016)*step(0.014,insert));
         }
@@ -620,12 +627,6 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       }
     }
     s.tint = mix(s.tint, panda || escort || trabi ? badge.rgb : vec3(0.012),strip);
-    if (escort && ((q.z > 1.745 && m.y > 0.5) || (q.z < -1.91 && q.y > 0.64))) {
-      vec2 uv = q.z > 0.0 ? vec2(q.x,1.807-q.z-0.041*q.x*q.x) : vec2(-q.x,q.y-0.731);
-      uv = uv/(q.z > 0.0 ? vec2(0.476,0.065) : vec2(0.499,0.040))+0.5;
-      float ink = wordmark(uv,12)*step(abs(uv.x-0.5),0.5)*step(abs(uv.y-0.5),0.5);
-      s.tint = mix(s.tint,vec3(0.89,0.86,0.79),ink);
-    }
     // Oval country mark. The two mouldings on the right are cast with the boot.
     if (trabi && q.z < -1.558 && q.y < 0.767 && q.y > 0.521 && q.x > 0.232) {
       vec2 st = vec2(0.433-q.x,q.y-0.616);

@@ -83,7 +83,6 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   let end = car.length * 0.5
   let half = car.width * 0.5
   let inset = if car.id == fleet.escort or car.id == fleet.trabant or car.id == fleet.peugeot then 0.008 else 0.021
-  let classic = car.id == fleet.trabant or car.id == fleet.escort
   let coupe = car.id == fleet.trueno
   let tips = car.id == fleet.trabant
   let height = case car.id of
@@ -100,11 +99,16 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
     // The face below it rolls under towards the recovery bracket.
     return $Bar { tips, flare: 0.0, half: half-0.017, nose: end-0.004, height,
       turn: gap, sweep: 0.014, corner: 0.095 }
-  let until = if car.id == fleet.peugeot then gap + 0.026 else if tips then min gap 0.213 else if classic then min gap 0.32 else if coupe or car.id == fleet.bmw then gap else min gap 0.427
+  if car.id == fleet.escort:
+    // The full-width rear blade curls under each quarter panel then
+    // terminates just behind the end of the broad vinyl stripe.
+    return $Bar { tips, flare: 0.0, half: half-0.017, nose: end+0.042, height,
+      turn: 0.173, sweep: 0.016, corner: 0.107 }
+  let until = if car.id == fleet.peugeot then gap + 0.026 else if tips then min gap 0.213 else if coupe or car.id == fleet.bmw then gap else min gap 0.427
   return $Bar {
     tips, flare: 0.0, half: half - inset, nose: end, height, turn: until,
-    sweep: if tips then 0.024 else if classic then 0.037 else 0.019,
-    corner: if tips then 0.081 else if classic then 0.106 else if coupe then 0.136 else 0.119,
+    sweep: if tips then 0.024 else 0.019,
+    corner: if tips then 0.081 else if coupe then 0.136 else 0.119,
   }
 
 const centre = 28u32
@@ -197,7 +201,6 @@ func sweep (out: own Shape) -> (bar: Bar) -> (sign: F32) -> (lift: F32) -> (fron
 
 pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bool): Shape =>
   let bar = bend car sign
-  let classic = car.id == fleet.escort or car.id == fleet.trabant
   let coupe = car.id == fleet.trueno
   if bar.tips:
     let left = centre-8
@@ -205,13 +208,13 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
     out := section self 0 left bar sign 0.0 0.0 0.048 0.083 0.016 rubber simple
     out := section self left right bar sign 0.0 0.0 0.048 0.083 0.016 enamel simple
     return section out right (centre*2) bar sign 0.0 0.0 0.048 0.083 0.016 rubber simple
-  if classic:
-    out := sweep self bar sign 0.0 0.0 0.040 0.071 0.016 chrome simple
+  if car.id == fleet.escort:
+    out := sweep self bar sign 0.0 0.0 0.040 0.096 0.025 chrome simple
     if simple: return out
     for side in #[-1.0,1.0]:
-      let at = vec (side * (bar.half - 0.193)) bar.height (sign * (bar.nose - 0.026))
-      out := shape.rounded self at 0.037 0.078 0.051 0.023 chrome
-      out := shape.rounded self (at + vec 0.0 0.0 (sign * 0.041)) 0.023 0.069 0.018 0.013 black
+      let bolt = vec (side*0.422) (bar.height+0.039) (sign*(bar.nose-0.049))
+      out := shape.rod self bolt (bolt + up*0.004) 0.008 0.006 12 chrome
+      out := shape.rod self (bolt + up*0.004) (bolt + up*0.005) 0.006 0.0 12 chrome
     return out
   if coupe and sign < 0.0:
     out := sweep self bar sign (-0.029) 0.0 0.091 0.093 0.031 rubber simple
@@ -430,6 +433,7 @@ pub func tow (out: own Shape) -> (car: Chassis): Shape =>
 // All the dies and the lamp offsets are in mm. The first two material
 // bytes store width over 300 and height. RGB holds the displacement from
 // the face to each lamp, and the final byte is half the lit slot width.
+// The high bit of the depth byte marks a lamp below the plate.
 // The distant shells omit the housings but keep the same illumination.
 pub func number (out: own Shape) -> (id: U32) -> (at: Vec3) -> (depth: F32) -> (near: Bool): Shape =>
   let japan = id == fleet.trueno
@@ -443,23 +447,27 @@ pub func number (out: own Shape) -> (id: U32) -> (at: Vec3) -> (depth: F32) -> (
     else if small then (vec 164.0 74.0 14.0,36.0)
     else if id == fleet.bmw then (vec 81.0 63.0 9.0,42.0)
     else if id == fleet.golf then (vec 145.0 68.0 11.0,44.0)
-    else (vec 137.0 72.0 18.0,37.0)
-  let lamps = (F32.to_u32 offset.x << 16) | (F32.to_u32 offset.y << 8) | F32.to_u32 offset.z
+    else (vec 161.0 145.0 17.0,48.0)
+  let below = id == fleet.escort
+  let reach = F32.to_u32 offset.z | (if below then 128 else 0)
+  let lamps = (F32.to_u32 offset.x << 16) | (F32.to_u32 offset.y << 8) | reach
   let metal = stuff lamps ((w - 300.0) / 255.0) (h / 255.0) shape.plate (slot / 255.0)
   if not near:
     return shape.block out at (w * 0.0005) (h * 0.0005) depth metal
   out := shape.rounded self at (w * 0.0005) (h * 0.0005) depth (if japan then 0.008 else 0.006) metal
   if at.z > 0.0:
     return out
-  let shade = if id == fleet.escort then chrome else rubber
   let bulb = stuff 0xffe6bc 0.13 0.0 shape.lamp 0.036
   let half = slot * 0.001
   for way in #[-1.0,1.0]:
-    let p = at + vec (way * offset.x * 0.001) (offset.y * 0.001) (0.0 - depth - offset.z * 0.001)
+    let p = at + vec (way * offset.x * 0.001) (offset.y * (if below then -0.001 else 0.001)) (0.0 - depth - offset.z * 0.001)
+    // The Escort carries both slots on the top of the bumper.
+    if below:
+      out := shape.rounded self (p - up * 0.004) (half + 0.006) 0.005 0.012 0.004 rubber
     // The hatch pull itself shades the Golf and E30 lenses.
-    if id != fleet.bmw and id != fleet.golf and not east:
-      out := shape.rounded self (p + vec 0.0 0.008 0.010) (half + 0.007) 0.009 0.022 0.005 shade
-      out := shape.rounded self (p - vec 0.0 0.001 0.010) (half + 0.006) 0.005 0.003 0.003 shade
+    else if id != fleet.bmw and id != fleet.golf and not east:
+      out := shape.rounded self (p + vec 0.0 0.008 0.010) (half + 0.007) 0.009 0.022 0.005 rubber
+      out := shape.rounded self (p - vec 0.0 0.001 0.010) (half + 0.006) 0.005 0.003 0.003 rubber
     out := shape.rounded self p half 0.004 0.007 0.003 bulb
   return out
 

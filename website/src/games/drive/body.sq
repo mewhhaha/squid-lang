@@ -153,7 +153,7 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
   let first = out.count
   for i in 0u32..9u32:
     if simple and i%2 == 1: continue
-    let k = sideglass.division i
+    let k = sideglass.station id (sign > 0.0) i
     let eased = 1.0 - k
     let root = eased * eased * eased * eased
     let axis = low * eased + high * k + toe * root - x * ((if fast then 0.032 else 0.024) * root * root)
@@ -410,14 +410,14 @@ pub func lamps (car: Chassis) -> (stop: Bool): #[F32] =>
 
 // Position of the clear lens face relative to the body. Positive
 // x gives the half-spacing of a pair. A negative x is a single
-// lamp on the right, as on the 601 and the Escort's rally bracket.
+// lamp on the right, as on the 601.
 pub func reversing (car: Chassis): Vec3 =>
   let end = car.length * (-0.5)
   return case car.id of
     0 => trueno.back_up end
     1 => vec 0.346 0.664 (end + 0.001)
     2 => vec 0.521 0.794 (end - 0.001)
-    3 => vec (-0.211) 0.353 (end - 0.045)
+    3 => vec 0.568 0.536 (end - 0.040)
     4 => vec 0.553 0.585 (end + 0.022)
     _ => vec (-0.425) 0.496 (end - 0.004)
 
@@ -425,7 +425,7 @@ func lens_size (id: U32): (F32, F32) => case id of
   0 => (0.042,0.026)
   1 => (0.036,0.071)
   2 => (0.042,0.052)
-  3 => (0.057,0.030)
+  3 => (0.054,0.026)
   4 => (0.029,0.031)
   _ => (0.064,0.033)
 
@@ -442,17 +442,16 @@ func back_up (out: own Shape) -> (car: Chassis) -> (detail: Bool): Shape =>
   let clear = stuff 0xbab9af 0.12 0.08 shape.tail 0.0
   let fog = stuff 0x9c0a04 0.15 0.0 shape.tail 0.54
   for side in #[-1.0,1.0]:
-    if ford and side > 0.0: continue
     let at = vec (abs origin.x * side) origin.y origin.z
     if east:
       // Iron from the folded rear valance to the back of the blade.
       out := block self (vec at.x 0.385 (origin.z+0.125)) 0.024 0.019 0.081 gun
     let lens = if east and side > 0.0 then fog else clear
     if detail:
-      let down = if east then -1.0 else 1.0
-      let foot = at + z * 0.039 + vertical * (down * (if east then 0.065 else 0.048))
+      // Separate feet rise from the upper flange on the RS2000.
+      let foot = at + z * 0.039 - vertical * (if east then 0.065 else 0.044)
       out := block self foot 0.019 0.019 0.012 gun
-      out := block self (foot + vertical * (down * 0.012)) 0.031 0.005 0.019 steel
+      out := block self (foot - vertical * (if east then 0.012 else 0.001)) (if east then 0.031 else 0.045) 0.005 0.019 steel
       let lip = at + z * 0.017
       out := rounded self (lip + z * 0.019) (w+0.011) (h+0.012) 0.027 0.019 trim
       out := rounded self lip (w+0.010) (h+0.011) 0.009 0.016 (if east then gun else steel)

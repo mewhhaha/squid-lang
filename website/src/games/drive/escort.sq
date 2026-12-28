@@ -14,6 +14,10 @@ const seal = stuff 0x141619 0.56 0.0 shape.plain 0.52
 const black = stuff 0x060609 0.74 0.0 shape.plain 0.31
 const alloy = stuff 0xadaea9 0.29 0.78 shape.plain 0.91
 const chrome = stuff 0xebece8 0.16 0.94 shape.trim 0.98
+// The bevel and the recessed edge share faces. Both are wet trim so
+// the shader still sees a single material on each reduced triangle.
+const lettering_face = stuff 0xadaea9 0.26 0.82 shape.trim 0.93
+const undercut = stuff 0x17181a 0.40 0.49 shape.trim 0.55
 const x: Vec3 = $Vec3 { x: 1.0, y: 0.0, z: 0.0 }
 const y: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 const z: Vec3 = $Vec3 { x: 0.0, y: 0.0, z: 1.0 }
@@ -118,12 +122,141 @@ pub func distant (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
     out := quarter self way end true
     let inlet = vec (way*0.181) 0.343 (end-0.039)
     out := mouldings.plate self inlet x y 0.151 0.022 0.012 black
-    let at = vec (way*0.568) 0.456 (end+0.003)
+    let at = vec (way*0.568) 0.454 (end+0.010)
     let along = (x - z*(way*0.135)).normalized
-    out := mouldings.plate self at along y 0.080 0.033 0.012 (stuff 0xff7c0d 0.12 0.0 shape.indicator 0.0)
+    out := mouldings.plate self at along y 0.062 0.027 0.008 (stuff 0xff7c0d 0.12 0.0 shape.indicator 0.0)
+  return out
+
+// Cursive badge cast in one piece on the right of the boot.
+// Coordinates relative to the centre, about 140 by 40 mm overall.
+func script (out: own Shape): Shape =>
+  let position = vec (-0.490) 0.746 (-1.9497)
+  let right = vec (-1.0) 0.0 0.020
+  let down = vec 0.0 (-0.872) (-0.489)
+  let outline = #[
+    (-190,-26),(-186,-36),(-178,-42),(-125,-63),(-67,-72),(-58,-69),(-53,-63),(-55,-50),
+    (-61,-42),(-65,-42),(-69,-45),(-71,-50),(-69,-58),(-94,-60),(-139,-51),(-154,-45),
+    (-166,-37),(-173,-29),(-173,-22),(-162,-12),(-146,-7),(-144,-3),(-147,0),(-190,10),
+    (-202,17),(-213,27),(-222,39),(-223,46),(-214,56),(-201,60),(-179,59),(-153,54),
+    (-137,47),(-127,38),(-111,30),(-107,32),(-106,38),(-113,47),(-101,53),(-89,52),
+    (-91,47),(-105,28),(-106,18),(-98,8),(-89,3),(-79,2),(-67,4),(-56,16),
+    (-57,22),(-63,25),(-69,22),(-74,9),(-81,10),(-86,15),(-86,17),(-71,39),
+    (-69,52),(-45,41),(-40,27),(-32,18),(-7,7),(1,10),(6,16),(6,20),
+    (0,24),(-5,22),(-7,14),(-12,18),(-23,35),(-27,48),(-24,51),(-11,52),
+    (8,42),(12,25),(24,13),(38,7),(59,3),(80,3),(90,10),(92,17),
+    (91,23),(81,40),(83,40),(95,36),(104,30),(108,22),(107,8),(109,2),
+    (113,-2),(122,-4),(131,-3),(140,1),(147,7),(150,14),(150,21),(147,28),
+    (129,50),(133,54),(140,55),(148,51),(161,40),(168,29),(192,9),(203,-2),
+    (204,-4),(195,-5),(196,-10),(212,-13),(235,-37),(242,-39),(246,-36),(248,-31),
+    (246,-26),(238,-17),(259,-20),(262,-18),(265,-14),(261,-9),(229,-6),(189,33),
+    (180,46),(183,52),(189,54),(204,51),(232,34),(235,35),(237,38),(235,41),
+    (215,54),(190,64),(183,65),(173,62),(166,57),(162,50),(149,59),(138,63),
+    (125,63),(115,59),(110,49),(114,39),(140,17),(134,13),(124,12),(120,13),
+    (108,34),(97,43),(82,49),(67,52),(52,60),(41,64),(31,65),(21,62),
+    (13,56),(10,50),(-12,62),(-30,64),(-40,60),(-45,51),(-72,61),(-82,68),
+    (-98,69),(-121,64),(-127,60),(-132,53),(-156,64),(-187,73),(-207,75),(-224,72),
+    (-235,66),(-243,58),(-247,48),(-246,39),(-239,27),(-221,13),(-200,3),(-174,-4),
+    (-185,-13),(-189,-20),
+    (28,42),(28,50),(33,54),(41,56),(51,53),(59,47),(65,39),(73,24),
+    (75,15),(71,11),(66,10),(47,16),(35,26)
+  ]
+  let faces = #[
+    (0,17,1),(0,18,17),(0,177,18),(1,17,2),(2,15,3),(2,16,15),(2,17,16),
+    (3,13,4),(3,14,13),(3,15,14),(4,12,5),(4,13,12),(5,12,6),(6,12,7),
+    (7,10,8),(7,11,10),(7,12,11),(8,10,9),(18,175,19),(18,176,175),(18,177,176),
+    (19,22,20),(19,175,22),(20,22,21),(22,175,23),(23,174,24),(23,175,174),(24,173,25),
+    (24,174,173),(25,172,26),(25,173,172),(26,171,27),(26,172,171),(27,168,28),(27,169,168),
+    (27,170,169),(27,171,170),(28,166,29),(28,167,166),(28,168,167),(29,165,30),(29,166,165),
+    (30,164,31),(30,165,164),(31,163,32),(31,164,163),(32,163,33),(33,37,34),(33,163,37),
+    (34,36,35),(34,37,36),(37,161,38),(37,162,161),(37,163,162),(38,160,39),(38,161,160),
+    (39,55,40),(39,56,55),(39,158,56),(39,159,158),(39,160,159),(40,54,41),(40,55,54),
+    (41,54,42),(42,54,43),(43,53,44),(43,54,53),(44,52,45),(44,53,52),(45,51,46),
+    (45,52,51),(46,50,47),(46,51,50),(47,49,48),(47,50,49),(56,157,57),(56,158,157),
+    (57,68,58),(57,69,68),(57,157,69),(58,68,59),(59,67,60),(59,68,67),(60,66,61),
+    (60,67,66),(61,66,62),(62,64,63),(62,65,64),(62,66,65),(69,155,70),(69,156,155),
+    (69,157,156),(70,154,71),(70,155,154),(71,153,72),(71,154,153),(72,153,178),(72,178,73),
+    (73,178,190),(73,190,74),(74,190,75),(75,189,76),(75,190,189),(76,188,77),(76,189,188),
+    (77,186,78),(77,187,186),(77,188,187),(78,186,79),(79,186,80),(80,185,81),(80,186,185),
+    (81,146,82),(81,147,146),(81,184,147),(81,185,184),(82,145,83),(82,146,145),(83,144,84),
+    (83,145,144),(84,144,85),(85,143,86),(85,144,143),(86,143,87),(87,143,88),(88,143,89),
+    (89,142,90),(89,143,142),(90,141,91),(90,142,141),(91,141,92),(92,140,93),(92,141,140),
+    (93,140,94),(94,140,95),(95,139,96),(95,140,139),(96,136,97),(96,137,136),(96,138,137),
+    (96,139,138),(97,135,98),(97,136,135),(98,134,99),(98,135,134),(99,133,100),(99,134,133),
+    (100,120,101),(100,133,120),(101,119,102),(101,120,119),(102,119,103),(103,118,104),(103,119,118),
+    (104,106,105),(104,107,106),(104,118,107),(107,113,108),(107,118,113),(108,110,109),(108,112,110),
+    (108,113,112),(110,112,111),(113,117,114),(113,118,117),(114,117,115),(115,117,116),(120,132,121),
+    (120,133,132),(121,130,122),(121,131,130),(121,132,131),(122,129,123),(122,130,129),(123,128,124),
+    (123,129,128),(124,127,125),(124,128,127),(125,127,126),(147,183,148),(147,184,183),(148,181,149),
+    (148,182,181),(148,183,182),(149,180,150),(149,181,180),(150,180,151),(151,179,152),(151,180,179),
+    (152,179,153),(153,179,178)
+  ]
+  return mouldings.inscription out position (right*0.000277) (down*0.000277)
+    outline #[178,13] faces lettering_face chrome undercut
+
+// Four spaced die-cast letters on the bonnet return and boot. Each
+// pair follows the local tangent across the 22 mm height of its face.
+// The two panels have opposite slopes and face opposite directions.
+func lettering (out: own Shape) -> (front: Bool): Shape =>
+  let inner = if front then vec 0.084 0.75372 1.98175 else vec 0.084 0.735 (-1.96258)
+  let outer = if front then vec 0.252 0.75146 1.98037 else vec 0.252 0.735 (-1.96094)
+  let sign = if front then 1.0 else -1.0
+  let centre = (func (way: F32) -> (p: Vec3): Vec3 => vec (way*sign*p.x) p.y p.z)
+  let across = (func (way: F32) -> (p: Vec3): Vec3 =>
+    let t = if p.x < 0.12 then -0.0106 else -0.0363
+    let r = if p.x < 0.12 then 0.0048 else 0.0144
+    return (vec sign 0.0 (way * (if front then t else r))) * 0.001)
+  let down = (func (p: Vec3): Vec3 =>
+    let normal = if p.x < 0.12 then vec 0.0 (-0.7831) 0.6219 else vec 0.0 (-0.7645) 0.6440
+    return (if front then normal else vec 0.0 (-0.8976) (-0.4406)) * 0.001)
+  let f = #[
+    (-19,-11),(19,-11),(19,-6),(-11,-6),(-11,-2),(11,-2),(11,3),(-11,3),
+    (-11,11),(-19,11)
+  ]
+  let f_faces = #[
+    (0,3,1),(0,4,3),(0,9,4),(1,3,2),(4,7,5),(4,9,7),(5,7,6),(7,9,8)
+  ]
+  out := mouldings.inscription self (centre (-1.0) outer) (across (-1.0) outer) (down outer)
+    f #[10] f_faces lettering_face chrome undercut
+  let o = #[
+    (-14,-11),(14,-11),(18,-10),(20,-8),(21,-5),(21,5),(20,8),(18,10),
+    (14,11),(-14,11),(-18,10),(-20,8),(-21,5),(-21,-5),(-20,-8),(-18,-10),
+    (-11,-6),(-13,-5),(-13,5),(-11,6),(11,6),(13,5),(13,-5),(11,-6)
+  ]
+  let o_faces = #[
+    (0,15,17),(0,16,1),(0,17,16),(1,16,23),(1,22,2),(1,23,22),(2,22,3),(3,22,4),
+    (4,22,5),(5,21,6),(5,22,21),(6,21,7),(7,21,8),(8,20,9),(8,21,20),(9,18,10),
+    (9,19,18),(9,20,19),(10,18,11),(11,18,12),(12,18,13),(13,17,14),(13,18,17),(14,17,15)
+  ]
+  out := mouldings.inscription self (centre (-1.0) inner) (across (-1.0) inner) (down inner)
+    o #[16,8] o_faces lettering_face chrome undercut
+  let r = #[
+    (-20,-11),(13,-11),(17,-10),(19,-8),(20,-5),(20,-2),(19,0),(17,2),
+    (11,3),(21,11),(10,11),(1,3),(-12,3),(-12,11),(-20,11),
+    (-12,-6),(-12,-1),(10,-1),(12,-2),(12,-5),(10,-6)
+  ]
+  let r_faces = #[
+    (0,14,16),(0,15,1),(0,16,15),(1,15,20),(1,19,2),(1,20,19),(2,19,3),(3,19,4),
+    (4,18,5),(4,19,18),(5,18,6),(6,18,7),(7,18,8),(8,10,9),(8,11,10),(8,17,11),
+    (8,18,17),(11,16,12),(11,17,16),(12,14,13),(12,16,14)
+  ]
+  out := mouldings.inscription self (centre 1.0 inner) (across 1.0 inner) (down inner)
+    r #[15,6] r_faces lettering_face chrome undercut
+  let d = #[
+    (-20,-11),(9,-11),(14,-10),(18,-8),(20,-5),(21,-2),(21,2),(20,5),
+    (18,8),(14,10),(9,11),(-20,11),
+    (-12,-6),(-12,6),(7,6),(11,5),(13,2),(13,-2),(11,-5),(7,-6)
+  ]
+  let d_faces = #[
+    (0,11,12),(0,12,1),(1,12,19),(1,18,2),(1,19,18),(2,18,3),(3,17,4),(3,18,17),
+    (4,17,5),(5,16,6),(5,17,16),(6,16,7),(7,16,8),(8,15,9),(8,16,15),(9,15,10),
+    (10,13,11),(10,14,13),(10,15,14),(11,13,12)
+  ]
+  out := mouldings.inscription self (centre 1.0 outer) (across 1.0 outer) (down outer)
+    d #[12,8] d_faces lettering_face chrome undercut
   return out
 
 pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
+  out := lettering self true
   let p = vec 0.0 height (end + 0.011)
   let amber = stuff 0xff7c0d 0.12 0.0 shape.indicator 0.0
   for way in #[-1.0,1.0]:
@@ -133,16 +266,21 @@ pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
     let inlet = vec (way * 0.181) 0.343 (end - 0.061)
     out := rounded self inlet 0.155 0.023 0.019 0.017 seal
     out := rounded self (inlet + z * 0.017) 0.147 0.018 0.004 0.012 black
-    let light = vec (way * 0.568) 0.456 (end - 0.017)
+    // The small amber lens spans about 70% of a seven-inch lamp.
+    // The pair of slot screws sits just inside the chrome rim.
+    let light = vec (way * 0.568) 0.454 (end - 0.017)
     let along = (x - z * (way * 0.135)).normalized
     let up = (y + (along.cross y) * 0.136).normalized
     let n = along.cross up
-    out := oriented self (light - n * 0.011) along up 0.086 0.039 0.020 0.011 0.0 5 seal
-    out := oriented self (light + n * 0.011) along up 0.083 0.036 0.005 0.009 0.0 5 chrome
-    out := oriented self (light + n * 0.021) along up 0.077 0.031 0.010 0.007 0.0 5 amber
+    out := oriented self (light - n * 0.011) along up 0.068 0.032 0.020 0.010 0.0 5 seal
+    out := oriented self (light + n * 0.011) along up 0.065 0.030 0.005 0.008 0.0 5 chrome
+    out := oriented self (light + n * 0.021) along up 0.061 0.026 0.010 0.006 0.0 5 amber
     for side in #[-1.0,1.0]:
-      let at = light + n * 0.031 + along * (side * 0.064)
-      out := rod self at (at + n * 0.002) 0.004 0.0 8 alloy
+      let at = light + n * 0.031 + along * (side * 0.053)
+      out := rod self at (at + n * 0.0014) 0.0036 0.0031 12 alloy
+      out := rod self (at + n * 0.0014) (at + n * 0.0019) 0.0031 0.0 12 chrome
+      let slot = (along * 0.677 + up * 0.736) * 0.0021
+      out := rod self (at + n * 0.0019 - slot) (at + n * 0.0019 + slot) 0.00042 0.00042 5 seal
   // Backset ribs are visible between the four horizontal blades.
   for i in 0u32..17u32:
     let at = p + x * ((U32.to_f32 i - 8.0) * 0.049) - z * 0.004
@@ -169,18 +307,18 @@ pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32) -> (simple: Bo
     let width = along * (0.0 - way)
     if simple:
       let face = middle + n*0.040
-      out := shape.box self middle (along*0.146) (up*0.060) (n*0.024) chrome
-      out := mouldings.plate self (face+width*0.099) along up 0.035 0.048 0.005 turn
-      out := mouldings.plate self (face+width*0.004) along up 0.056 0.048 0.005 red
-      out := mouldings.plate self (face-width*0.095) along up 0.039 0.048 0.005 ruby
+      out := shape.box self middle (along*0.146) (up*0.053) (n*0.024) chrome
+      out := mouldings.plate self (face+width*0.099) along up 0.035 0.041 0.005 turn
+      out := mouldings.plate self (face+width*0.004) along up 0.056 0.041 0.005 red
+      out := mouldings.plate self (face-width*0.095) along up 0.039 0.041 0.005 ruby
       continue
-    out := oriented self (middle - n * 0.011) along up 0.148 0.062 0.024 0.012 0.0 5 seal
-    out := oriented self (middle + n * 0.013) along up 0.146 0.060 0.011 0.011 0.0 5 chrome
-    out := oriented self (middle + n * 0.023) along up 0.137 0.051 0.005 0.006 0.0 4 seal
+    out := oriented self (middle - n * 0.011) along up 0.148 0.055 0.024 0.012 0.0 5 seal
+    out := oriented self (middle + n * 0.013) along up 0.146 0.053 0.011 0.011 0.0 5 chrome
+    out := oriented self (middle + n * 0.023) along up 0.137 0.044 0.005 0.006 0.0 4 seal
     let at = middle + n * 0.031
-    out := oriented self (at + width * 0.099) along up 0.035 0.048 0.009 0.005 0.0 4 turn
-    out := oriented self (at + width * 0.004) along up 0.056 0.048 0.009 0.005 0.0 4 red
-    out := oriented self (at - width * 0.095) along up 0.039 0.048 0.009 0.005 0.0 4 ruby
+    out := oriented self (at + width * 0.099) along up 0.035 0.041 0.009 0.005 0.0 4 turn
+    out := oriented self (at + width * 0.004) along up 0.056 0.041 0.009 0.005 0.0 4 red
+    out := oriented self (at - width * 0.095) along up 0.039 0.041 0.009 0.005 0.0 4 ruby
     for side in #[-1.0,1.0]:
       let bolt = at + along * (side * 0.060) + n * 0.008
       out := rod self bolt (bolt + n * 0.004) 0.005 0.0 9 chrome
@@ -191,7 +329,7 @@ pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32) -> (simple: Bo
       let right = (vec 1.0 (0.0 - normal.x / normal.y) 0.0).normalized
       let forward = normal.cross right
       out := oriented self (point + normal * 0.001) right forward 0.005 0.032 0.002 0.004 0.0 4 seal
-  let at = p + z * 0.006
+  let at = p + z * 0.020
   if simple: return mouldings.number out fleet.escort (at-z*0.021) 0.005 false
   out := rounded self at 0.266 0.056 0.018 0.009 seal
   out := mouldings.number self fleet.escort (at - z * 0.021) 0.005 true
@@ -199,12 +337,15 @@ pub func rear (out: own Shape) -> (car: Chassis) -> (height: F32) -> (simple: Bo
   out := rod self key (key - z * 0.021) 0.016 0.013 20 chrome
   out := rod self (key - z * 0.021) (key - z * 0.022) 0.013 0.0 20 alloy
   out := block self (key - z * 0.023) 0.002 0.007 0.001 black
+  out := lettering self false
+  out := script self
   let badge = stuff 0xddd8d2 0.28 0.52 shape.badge 0.5
-  let mark = p + vec (-0.482) 0.108 0.033
-  let along = (vec (-1.0) 0.0 0.132).normalized
-  let n = along.cross y
-  out := oriented self mark along y 0.087 0.023 0.011 0.003 0.0 3 chrome
-  out := oriented self (mark + n * 0.011) along y 0.084 0.021 0.002 0.003 0.0 3 badge
+  let mark = vec 0.501 0.746 (-1.950)
+  let along = (vec (-1.0) 0.0 (-0.014)).normalized
+  let up = (y + z*0.534).normalized
+  let n = along.cross up
+  out := oriented self mark along up 0.064 0.017 0.005 0.003 0.0 3 chrome
+  out := oriented self (mark + n * 0.005) along up 0.062 0.015 0.001 0.002 0.0 3 badge
   return out
 
 pub func handle (out: own Shape) -> (car: Chassis) -> (p: Vec3) -> (way: F32): Shape =>

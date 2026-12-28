@@ -150,7 +150,14 @@ void registration(inout Skin s) {
   if (rear) {
     // Mouldings stores the actual offsets in the vertex colour.
     vec3 slot = 255.0*sqrt(max(colour.rgb,vec3(0)));
-    vec3 d = slot-vec3(p,height);
+    // Reflect the receiver and its embossed normal for upward light.
+    vec2 receiver = p;
+    if (slot.z > 127.5) {
+      slot.z -= 128.0;
+      receiver.y = -receiver.y;
+      n.y = -n.y;
+    }
+    vec3 d = slot-vec3(receiver,height);
     float span = float(made.w);
     lamp = slot_light(d,span,n)+slot_light(d-vec3(2.0*slot.x,0,0),span,n);
     lamp *= 2300.0*smoothstep(0.0,0.62,-face_local.z);

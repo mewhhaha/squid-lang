@@ -1710,7 +1710,7 @@ function checkDistantCabin(id, points, source) {
 
 // The rear lamps are line sources in plate coordinates. Decode their
 // positions as the material does, then locate the two physical lenses.
-function checkPlates(points, words, triangles, distant) {
+function checkPlates(points, words, triangles, distant, id) {
   const lamps = [],
     faces = [[], []];
   for (let j = 0; j < points.length; j += 8) {
@@ -1754,13 +1754,17 @@ function checkPlates(points, words, triangles, distant) {
         "bodywork crosses the number plate",
       );
     }
-    if (!rear || distant) continue;
+    if (!rear) continue;
     const slot = words[face[0] + 6];
+    const below = (slot & 0x800000) !== 0;
+    assert.equal(below, id === 3);
+    const height = ((slot >>> 8) & 255) * (below ? -1 : 1);
+    if (distant) continue;
     for (const side of [-1, 1]) {
       const centre = [
         side * (slot & 255),
-        (bottom + top) * 0.5 + ((slot >>> 8) & 255),
-        limits(face, 2)[0] - ((slot >>> 16) & 255),
+        (bottom + top) * 0.5 + height,
+        limits(face, 2)[0] - ((slot >>> 16) & 127),
       ];
       const bulb = lamps.filter((j) =>
         centre.every((value, k) => Math.abs(points[j + k] * 1000 - value) < (k ? 10 : 50)),
@@ -2256,7 +2260,13 @@ for (let batch = 0; batch < 64; batch++) {
           const simple = name >= 290;
           const id = name - (simple ? 290 : 272);
           const shellIndices = words.subarray(i + 4 + points.length, i + 2 + words[i + 1]);
-          checkPlates(points, words.subarray(i + 4, i + 4 + points.length), shellIndices, simple);
+          checkPlates(
+            points,
+            words.subarray(i + 4, i + 4 + points.length),
+            shellIndices,
+            simple,
+            id,
+          );
           if (simple) {
             assert(shellIndices.length <= 5000 * 3, "distant body exceeds triangle budget");
             const exterior = checkDistantCabin(id, points, shellIndices);
@@ -2555,7 +2565,7 @@ for (let batch = 0; batch < 64; batch++) {
             [42, 26],
             [36, 71],
             [54, 52],
-            [57, 30],
+            [54, 26],
             [29, 31],
             [64, 33],
           ];
@@ -2568,7 +2578,7 @@ for (let batch = 0; batch < 64; batch++) {
             [1971, 2075],
             [2145, 2160],
             [1981, 2015],
-            [2015, 2015],
+            [2015, 2014],
             [1854, 1832],
             [1786, 1704],
           ];
@@ -2581,7 +2591,7 @@ for (let batch = 0; batch < 64; batch++) {
             [97, 65, 176, 47],
             [162, 71, 146, 71],
             [89, 89, 165, 53],
-            [90, 90, 57, 48],
+            [90, 90, 56, 41],
             [142, 78, 62, 49],
             [92, 92, 53, 44],
           ];
@@ -3925,11 +3935,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const braking = lights[4 * car + 3];
     assert(braking >= 0 && braking <= 1);
     const [backup, height, reach, flux] = lights.subarray(96 + 4 * car, 100 + 4 * car);
-    assert.equal(backup < 0, id === 3 || id === 5);
-    assert(Math.abs(height - [0.697, 0.664, 0.794, 0.353, 0.585, 0.496][id]) < 1e-4);
+    assert.equal(backup < 0, id === 5);
+    if (id === 3) assert(Math.abs(backup - 0.568) < 0.0001);
+    assert(Math.abs(height - [0.697, 0.664, 0.794, 0.536, 0.585, 0.496][id]) < 1e-4);
     assert(
-      Math.abs(reach - 0.5 * lengths[id] - [-0.026, -0.001, 0.001, 0.045, -0.022, 0.004][id]) <
-        1e-4,
+      Math.abs(reach - 0.5 * lengths[id] - [-0.026, -0.001, 0.001, 0.04, -0.022, 0.004][id]) < 1e-4,
     );
     assert(flux >= 0 && flux <= 1);
     if (id === 0) {
