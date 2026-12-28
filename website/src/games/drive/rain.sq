@@ -29,7 +29,10 @@ pub func pivot_y (right: Bool): F32 => if right then 38.0 else 22.0
 // Choose rally blades in 25 mm steps. Leave room next to the roof
 // at the top of the stroke and the far A pillar when returning to park.
 pub func linkage (glass: Glass) -> (right: Bool): Blade =>
-  let length = 25.0 * floor (glass.span * 0.55 / 25.0 + 0.5) - (if right then 0.0 else 25.0)
+  // Use the short 300/325 mm pair on the small Mk I aperture. The
+  // heel still has to clear the scuttle throughout the parked stroke.
+  let pair = max 325.0 (25.0 * floor (glass.span * 0.55 / 25.0 + 0.5))
+  let length = pair - (if right then 0.0 else 25.0)
   // A short, upright pane has room for a longer driver's arm.
   // Leave 58 mm below the header for the return arc and its lip.
   let height = glass.span * (if right then 0.856 else 0.822)

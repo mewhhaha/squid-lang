@@ -753,8 +753,8 @@ along the centre tangent. The driver's dashboard reflection uses that
 tangent as a planar approximation.
 
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
-panel. The top of the glass is 72 mm below the crown on the 601 S,
-42 mm below on the other cars. A shallow crown rolls into a tighter
+panel. The top of the frame is 72 mm below the crown on the 601 S,
+101 mm below on the Escort and 42 mm below on the other cars. A shallow crown rolls into a tighter
 bend above the windscreen and rear window. Each bend takes its final
 slope from the pane beneath it. The edge folds over the rubber and
 the metal strip tucks behind the pillar before turning down the side.
@@ -815,7 +815,19 @@ and shallow rear clusters in [325i A-5292, photos A and B](https://historicdb.fi
 The two rows of indicators turn around each rear wing. The boot
 carries a raised metal badge.
 
-The pinched grille, two chrome quarter bumpers and side stripe in
+The [Escort RS2000 homologation photographs, pp. 1, 2 and 5](https://historicdb.fia.com/car/ford-escort-rs-2000)
+give three views of the two-door Mk I. Scaling the side photograph
+between the axle centres puts the bottom of the centre pillar about
+250 mm behind the body midpoint. The fixed rear quarter light is nearly
+as long as the opening in the front door. A separate vent pane sits
+ahead of the roll-down window. Each side has about 0.32 m² of glass.
+The model uses a 300/325 mm wiper pair to fit that short screen.
+These dimensions are estimates for the game.
+
+The wings steepen towards the ends while the crease runs almost level
+to the lamps. The boot floor turns up behind the rear wheel. For this
+live axle the clearance check bounds the tilt by the opposite hub's
+remaining travel. The pinched grille, two chrome quarter bumpers and side stripe in
 [escort.sq](escort.sq) follow [the Mk I RS2000](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg).
 The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
 shows the boot vents and inset tail lamps.

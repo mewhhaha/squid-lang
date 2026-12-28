@@ -95,19 +95,26 @@ pub func outside (out: own Shape) -> (id: U32) -> (base: Vec3) -> (way: F32) -> 
   let east = id == fleet.trabant
   let stem = plated or east
   let z = if id == fleet.golf then 0.428 else base.z - (if east then 0.191 else if stem then 0.270 else 0.318)
-  let pivot = vec (way * (w - (if stem then 0.006 else 0.037))) (base.y + (if east then -0.016 else if stem then -0.035 else 0.018)) z
+  let pivot = vec (way * (w - 0.037)) (base.y + 0.018) z
   let x = vec way 0.0 0.0
   let right = vec 0.0 0.0 (0.0 - way)
   let pad = if plated then chrome else black
   let foot = pivot + x * 0.009
   if stem:
-    out := shape.oriented self pivot right up 0.058 0.021 0.012 0.020 0.0 5 pad
+    // The stems meet a sloping metal panel below the glass, inboard
+    // of the widest part of the wing. Align both screws to its tangent.
+    let h = base.y - (if east then 0.033 else 0.048)
+    let (centre,n) = coach.flank_point (fleet.spec id) way h z
+    let rise = n.cross right
+    let axis = (rise.cross n).normalized
+    foot := centre + n*0.011
+    out := shape.oriented self centre axis rise.normalized 0.058 0.019 0.012 0.017 0.0 5 pad
     for end in #[-0.038,0.038]:
-      let at = foot + right * end
-      out := shape.beading self at (at + x * 0.005) 0.005 0.004 6 chrome
+      let at = foot + axis * end
+      out := shape.beading self at (at + n * 0.005) 0.005 0.004 6 chrome
   else:
     out := shape.oriented self pivot right up 0.080 0.036 0.025 0.015 0.45 4 black
-  let p = vec (way * (w + (if east then 0.083 else 0.104))) (base.y + (if east then 0.075 else if stem then 0.090 else 0.097)) (z - 0.047)
+  let p = vec (way * (w + (if east then 0.083 else if plated then 0.076 else 0.104))) (base.y + (if east then 0.075 else if stem then 0.090 else 0.097)) (z - 0.047)
   let socket = p + vec (way * (-0.026)) (-0.036) (if stem then 0.032 else 0.042)
   let r = if plated then 0.013 else if stem then 0.016 else 0.028
   let elbow = foot + vec (way * (if east then 0.027 else 0.045)) 0.011 (-0.007)

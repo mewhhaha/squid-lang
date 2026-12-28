@@ -23,7 +23,7 @@ pub type Cut is data = $Cut {
 pub func cut (id: U32): Cut => case id of
   1 => $Cut { foot: -0.544, head: -0.428, wide: 0.195, thin: 0.155, door: 0.060, quarter: 0.087 }
   2 => $Cut { foot: -0.490, head: -0.398, wide: 0.322, thin: 0.180, door: 0.046, quarter: 0.114 }
-  3 => $Cut { foot: -0.506, head: -0.411, wide: 0.263, thin: 0.175, door: 0.104, quarter: 0.143 }
+  3 => $Cut { foot: -0.251, head: -0.242, wide: 0.238, thin: 0.215, door: 0.040, quarter: 0.094 }
   4 => $Cut { foot: -0.485, head: -0.442, wide: 0.531, thin: 0.084, door: 0.079, quarter: 0.161 }
   5 => $Cut { foot: -0.193, head: -0.183, wide: 0.222, thin: 0.122, door: 0.091, quarter: 0.096 }
   _ => $Cut { foot: -0.595, head: -0.476, wide: 0.309, thin: 0.123, door: 0.054, quarter: 0.081 }
@@ -145,16 +145,33 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let lead = rail a b
   let trail = rail d e
   if lead.length < 9 or trail.length < 9: return out
-  let bottom = 0.031 / (hi.y - lo.y)
-  let top = 1.0 - (if id == fleet.trabant then 0.037 else 0.051) / (hi.y - lo.y)
-  let post = if id == fleet.escort then 0.071 else if id == fleet.trabant then 0.042 else 0.055
+  let bottom = (if id == fleet.escort then 0.013 else 0.031) / (hi.y - lo.y)
+  let top = 1.0 - (if id == fleet.trabant then 0.037 else if id == fleet.escort then 0.044 else 0.051) / (hi.y - lo.y)
+  let post = if id == fleet.escort then 0.043 else if id == fleet.trabant then 0.042 else 0.055
   let low = between lo hi bottom
   let high = between lo hi top
-  let q = between base front bottom - z * (if id == fleet.trabant then 0.084 else 0.114)
+  let q = between base front bottom - z * (if id == fleet.trabant then 0.084 else if id == fleet.escort then 0.106 else 0.114)
   let r = between base front top - z * 0.088
   let fore = low + z * post
   let upper = high + z * post
-  if id == fleet.golf:
+  if id == fleet.escort:
+    // The Mk I vent pivots ahead of a vertical division bar. The
+    // fixed edge ends just below the rolled top corner of the door.
+    let pin = between a foot ((a.z-0.280)/(a.z-foot.z))
+    let w = between q fore ((q.z-0.280)/(q.z-fore.z))
+    let peak = lead[7]
+    let tip = between q r 0.818
+    let nose = tip + z*(0.296-tip.z)
+    let upper_edge = between high r ((0.258-high.z)/(r.z-high.z))
+    let head_edge = between w upper_edge 0.845 - z*0.002
+    if not pane:
+      let bar = w + x*0.012 - vec 0.0 0.011 0.0
+      let cap = nose - z*0.016 + x*0.015 + vec 0.0 0.034 0.0
+      out := shape.beading self bar cap 0.013 0.013 8 black
+      out := shape.beading self (bar+x*0.011) (cap+x*0.011) 0.0040 0.0040 8 chrome
+    out := light self lead #[a,pin,peak] #[q,w+z*0.016,nose] 0.034 way metal true pane
+    out := light self lead #[pin,foot,head,b,peak] #[w-z*0.016,fore,upper,upper_edge-z*0.041,head_edge] c.door way metal true pane
+  else if id == fleet.golf:
     // The front quarter light terminates against the sloping A post.
     let pin = between a foot 0.338
     let peak = lead[6]

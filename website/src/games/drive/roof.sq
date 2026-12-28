@@ -18,7 +18,7 @@ const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
 const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
 pub func datum (car: Chassis): F32 =>
-  return car.height - (if car.id == fleet.trabant then 0.072 else 0.042)
+  return car.height - (if car.id == fleet.trabant then 0.072 else if car.id == fleet.escort then 0.101 else 0.042)
 
 // The steel folds over the rubber at each end. The front and rear
 // need different section angles, especially on the three hatchbacks.
@@ -153,7 +153,7 @@ pub func panel (out: own Shape) -> (car: Chassis): Shape =>
     let normal_out = (n*slope + up*(face.y*across)).normalized
     let down = n*normal_out.y - up*(normal_out.dot n)
     let depth = lerp (a.y - p.waist + 0.004) 0.0065 across
-    let wide = lerp 0.003 (if old then -0.0055 else -0.0005) across
+    let wide = lerp 0.003 (if p.brow > 0.0 then -0.0055 else -0.0005) across
     // Hide the end of each metal strip behind the top of the pillar.
     // Recess the underside more deeply than the painted shoulder.
     let cover = if abs u == 1.0 then smoothstep 0.002 0.026 distance * (1.0 - smoothstep 0.070 0.111 distance) else 0.0
@@ -161,7 +161,7 @@ pub func panel (out: own Shape) -> (car: Chassis): Shape =>
     // On the 601 the side channel tapers to a small folded hem
     // above the screens, tucked behind the pressed steel flange.
     let at = (func (outer: F32) -> (lower: F32): Vec3 =>
-      let shrink = if old and lower > 0.0 then 1.0 - 0.86*across else 1.0
+      let shrink = if p.brow > 0.0 and lower > 0.0 then 1.0 - 0.86*across else 1.0
       return stop + (normal_out*(outer - cover * clamp (-0.0015) 0.006 (lower*1.8)) + down*lower)*shrink)
     let aim = (func (lower: F32): Vec3 => normal_out + down*lower)
     out := corner self a (normal p t u) k 0.0 finish
