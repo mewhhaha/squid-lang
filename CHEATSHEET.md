@@ -75,6 +75,7 @@ io main (): U32 =>  // 6
 ## Effects and parallel work
 
 - `use x <- call` sequences a result. `use call` discards it.
+  `if use call:`, `while use call:` and `case use call of` test one directly.
   Install a handler to supply operations. See `squid idioms effects`.
 - `use x <~ call` defers independent work. The first demand resolves the
   batch. Sequential execution is allowed. See `squid idioms batches`.

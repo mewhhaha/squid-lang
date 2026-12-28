@@ -1127,6 +1127,10 @@
     "fmt": "519ebe4b3a2e7a42833c5bb6cbe7e74c77f74ad3f4f1a9d5f1b2445e2e1c69d0",
     "lint": "22aba846b59766afeae9714e057a2e8476771048ea50713c4227b5f4c6ccae11"
   },
+  "tests/lang/batch_d/effects_in_conditions.sq": {
+    "fmt": "515f8fbd5f93da59a084b7be3d60d954ec4518de27f23485988ba86c9198c537",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/ergonomics_batch2.sq": {
     "fmt": "33a600e4a16d45cc5c0d351b3acbe1d517780065866b3b064f5ece45311b52eb",
     "lint": "72c87825899d9765de447d4bf4396d0853c413cfd8f2665451bfdf4fd77af658"
@@ -1754,6 +1758,26 @@
   "tests/lang/batch_d/rejected/map_upsert_own_on_shell_map.sq": {
     "fmt": "271ef8b752e52c5cd01f69009f53b2428f6c6efcd0ceda307340547f6fe337d3",
     "lint": "62b76ef9fe55a927a44e061b6f90161a77303e90173a542f9e9efb6829072498"
+  },
+  "tests/lang/batch_d/rejected/marked_case_in_let.sq": {
+    "fmt": "691414a13af9a8fd006197bfaf14c74f00052ba945d43ca9d3d3bd4864544f13",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/marked_condition_adapter.sq": {
+    "fmt": "d4c7a89f25b42a1affc1790ef7f3b0263803f390fb97c919d5a9d47edceb515e",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/marked_condition_block.sq": {
+    "fmt": "85fe4823ae1ae91528c41838546712436a7c7400f9878cebe02db6678c27da00",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/marked_condition_lambda.sq": {
+    "fmt": "757c5e460c8a2ce8fac01ac12f68f2bf236b7fd7cc74c5fc664752f1f2009885",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/lang/batch_d/rejected/marked_let_without_else.sq": {
+    "fmt": "a075c078ac1b277c574c4518440670d4a9412fcc30bdd806538e87036b02c034",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/lang/batch_d/rejected/method_alias_partial_owner.sq": {
     "fmt": "6229f09fb96858a64911d23a6808ea1083b2612c56676eea2ec8a2b7c97e086a",

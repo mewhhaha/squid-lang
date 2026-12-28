@@ -1201,7 +1201,8 @@ let reach = robots
 
 ```
 IfExpr     = "if" Expression "then" Expression "else" Expression
-CaseExpr   = "case" Expression,+ "of" NEWLINE INDENT Arm+ DEDENT
+CaseExpr   = "case" Subject,+ "of" NEWLINE INDENT Arm+ DEDENT
+Subject    = "use"? Expression
 Arm        = PatternRow ("|" PatternRow)* ("if" Expression)? "=>"
              (Expression | YieldStmt | Suite | Rebind)
 ForkExpr   = "fork" LowerName,+ ":" Suite
@@ -1259,6 +1260,7 @@ Labels and targets must touch their keyword. The producer forms of
 ```
 LetStmt = "let" Pattern (":" Type)? "=" (Expression | ScopedProducer)
           ("else" ":" InlineOrSuite)?
+        | "let" Pattern (":" Type)? "=" "use" Expression "else" ":" InlineOrSuite
 ScopedProducer = "produce" LoopLabel? "scoped" Application ":" Suite
 ```
 
@@ -1271,8 +1273,9 @@ ScopedProducer = "produce" LoopLabel? "scoped" Application ":" Suite
 - With `else:`, a failed pattern runs the suite, which must exit (`return`,
   `break`, `continue`, or trap).
 - **Value restriction:** Only a `let` bound to a syntactic `func` generalizes.
-- The initializer must be pure after local handling (§9.7). Bindings in
-  scope when the initializer starts are read-only throughout its evaluation.
+- Without `use`, the initializer must be pure after local handling (§9.7).
+  `use` before it requires an `else:`. Bindings in scope when the
+  initializer starts are read-only throughout its evaluation.
   Rebinding one, writing a field or element, traversing it in place, or
   mutating it through a storage primitive is a `let_capture` error. This
   includes handler state and discarded results. The rule is lexical, even
@@ -1611,9 +1614,9 @@ let score = fork world:
 
 ```
 IfStmt    = "if" Test ":" InlineOrSuite
-            ("else" ("if" Test | "let" Pattern "=" Expression) ":" InlineOrSuite)*
+            ("else" ("if" Test | "let" Pattern "=" Subject) ":" InlineOrSuite)*
             ("else" ":" InlineOrSuite)?
-Test      = Expression | "let" Pattern "=" Expression
+Test      = Subject | "let" Pattern "=" Subject
 WhileStmt = "while" LoopLabel? Test ":" InlineOrSuite
 ForStmt   = "for" LoopLabel? ("ever" | Range | Iteration) ":" Suite
           | "for" LoopLabel? Pattern ":=" "in" Place ":" InlineOrSuite
@@ -1704,9 +1707,10 @@ Iteration = "let"? Pattern "in" (Range | Expression)
       SoA, direct single-variant split-stream, and lazy streaming rebuild on
       `%[T]`; and leaf-streaming epoch copy-on-write on `~[T]` (preserving
       `.copy` snapshots and generative leaves).
-  - `while[label]? cond:` evaluates the pure boolean condition `cond` before
+  - `while[label]? cond:` evaluates the boolean condition `cond` before
     each iteration and exits when `false` (running zero times if initially
-    `false`). Semantically it is pure rebinding-carried iteration equivalent to
+    `false`). `while use cond:` performs the effects of `cond` on each
+    evaluation. Semantically it is rebinding-carried iteration equivalent to
     `for[label]? ever: if not cond: break; ...`. Outer locals rebound via `:=`
     carry across iterations and out of the loop with invariant types.
   - `while[label]? let pat = expr:` evaluates `expr` before each iteration and
@@ -1865,15 +1869,16 @@ LazyUseStmt = "use" (LowerName (":" Type)?)? "<~" Expression
 A function's effect row states which effects may escape the function. At
 each call, the **residual effects** are those still required after applying
 local handlers. Evaluating a call with residual effects requires `use`,
-`return use` or deferred `use <~`. These forms also accept pure operands.
+`return use`, deferred `use <~` or a marked subject. These forms also accept
+pure operands.
 The marker covers eager evaluation of its operand in the current call.
 A new function or producer body must mark its own calls. Constructing a
 callable leaves its effects latent. Handler clauses, `abort` and `yield`
 retain their own rules.
 
 A `let` initializer, a rebind initializer, an ordinary result expression,
-a condition, a `case` subject and the expression that supplies a loop
-source must be pure after local handling. A fully handled computation is
+an unmarked condition or `case` subject and the expression that supplies a
+loop source must be pure after local handling. A fully handled computation is
 valid in these positions. A block that supplies a function's result marks
 its own calls. Subsequent cursor pulls and producer steps may
 perform effects (Section 9.5). These contribute to the enclosing effect row.
@@ -1897,13 +1902,27 @@ func walk (n: U32): U32 ! {Tick} =>
 A single `return use (Tick.read 1) * 10 + (Tick.read 2)` also marks both
 calls. Omitting `use` from that expression is an error.
 
+`use` also marks a condition, the value that a pattern is tested against, or
+a `case` subject (`Subject` in §8.5 and §9.5), as in `if use f x:`,
+`while use f x:`, `if let $Just y = use f x:`, `let $Just y = use f x else:`
+and `case use f x of`. The marker covers the whole operand, including both
+sides of `and` and `or`, which still stop at the operand that decides them.
+Each subject of a `case` has its own marker. An operand is evaluated where it
+is reached: that of `else if` or `else let` only after the tests before it have
+failed, that of a loop before each iteration. The marker does not cover the
+suites, arms or guards that follow. A marked `case` or `let` stays an ordinary
+expression or binding, so it cannot perform effects inside a `let` initializer
+that must be pure.
+
 #### Callable adapters
 
 A callable header in `do adapt:` selects the adapter before running the
 suite. Apply it once to each strict `use` result before binding, discarding
 or returning that result. Ordinary `let` and `return` bypass the adapter.
 For example, when `double` multiplies its input by two, `return 4` in
-`do double:` yields 4 and `return use 4` yields 8. Nested `do` blocks and
+`do double:` yields 4 and `return use 4` yields 8.
+A marked subject cannot apply the adapter and is an error in the suite of
+such a block; bind its value with `use` first. Nested `do` blocks and
 functions establish their own rules. A provider header installs its handler
 as described in §9.6.
 

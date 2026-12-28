@@ -1,0 +1,10 @@
+// rejects: unmarked_effect
+
+type Tick is effect = { read: U32 -> U32, find: U32 -> Maybe U32 }
+
+func apply (n: U32) -> (f: U32 -> U32 ! { | e }): U32 ! { | e } => return use f n
+
+// A function in the condition marks its own calls.
+func walk (n: U32): U32 ! { Tick } =>
+  if use apply n (func x => Tick.read x) == 1: return 2
+  return 3
