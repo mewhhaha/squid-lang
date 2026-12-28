@@ -110,7 +110,8 @@ func frame (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let rake = (panel.sill_z-panel.screen_z)/(header-panel.waist)
   let inset = 0.077*sqrt (1.0+rake*rake)
   let rail = panel.screen_z + (header-high)*rake - inset
-  let base = panel.sill_z - inset
+  // The outside corners of the 601 windscreen curl back over the knee.
+  let base = panel.sill_z - inset - (if car.id == fleet.trabant then 0.010 else 0.0)
   let rim = if car.id == fleet.trueno then stuff 0xbd9557 0.46 0.55 shape.plain 0.72 else steel
   let driver = 0.0 - fleet.seat car.id
   let top = vec 0.548 high (-0.542)

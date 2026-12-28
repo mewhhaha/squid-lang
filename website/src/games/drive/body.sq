@@ -140,7 +140,7 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
   let x = vec way 0.0 0.0
   let z = vec 0.0 0.0 sign
   let (foot,head) = sideglass.jamb low high (sideglass.cut id) way (sign > 0.0)
-  if id == fleet.trabant and sign < 0.0: return glazing.quarter out low high way foot head simple
+  if id == fleet.trabant: return glazing.post out low high way sign foot head simple
   let metal = enamel
   let rake = abs (high.z - low.z) / (high.y - low.y)
   let normal = (z + vertical * rake).normalized
@@ -195,8 +195,7 @@ pub func front_glass (car: Chassis): (Vec3, Vec3) =>
   let p = profile car.id
   let low = waist car
   let high = vec p.narrow (crown.datum car) p.screen_z
-  let slope = vec 0.0 (high.y-low.y) (high.z-low.z)
-  return (low + slope.normalized * glazing.scuttle car.id, high)
+  return glazing.leading car.id low high
 
 pub func rear_wiper (car: Chassis): Bool =>
   return car.id == fleet.trueno or car.id == fleet.golf or car.id == fleet.peugeot
@@ -270,7 +269,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
   let corner = waist car
   let roof = high.y
   let a = (func (way: F32): Vec3 => vec (way * corner.x) corner.y corner.z)
-  let b = (func (way: F32): Vec3 => vec (way * high.x) roof high.z)
+  let b = (func (way: F32): Vec3 => vec (way * high.x) roof (profile car.id).screen_z)
   let (sill, lintel) = rear_glass car
   let c = (func (way: F32): Vec3 => vec (way * lintel.x) lintel.y lintel.z)
   let d = (func (way: F32): Vec3 => vec (way * sill.x) sill.y sill.z)
@@ -782,7 +781,7 @@ func outer_shell (car: Chassis): Shape =>
   let corner = waist car
   for way in #[-1.0,1.0]:
     let a = vec (way*corner.x) corner.y corner.z
-    let b = vec (way*high.x) high.y high.z
+    let b = vec (way*high.x) high.y (profile car.id).screen_z
     let c = vec (way*lintel.x) lintel.y lintel.z
     let d = vec (way*sill.x) sill.y sill.z
     out := pillar self a b way 1.0 car.id true

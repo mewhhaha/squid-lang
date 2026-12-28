@@ -830,20 +830,21 @@ function checkArches(points, indices, car) {
   }
 }
 
-// Both visible 601 arches use the factory saloon as a reference.
-// The shallow rear lip is independent of the larger suspension tub.
-// The mudflap rises behind it and must remain inside the wing.
-// The return on each 601 pillar and the outer rim of the backlight
+// The return on each 601 pillar and the outer rim of each screen
 // share vertices along their full height. A few mm of separation can
 // expose the inner weatherstrip under the gutter.
-function checkRearPillars(points, indices) {
+function checkPillars(points, indices, front) {
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const metal = new Set();
   const seam = [];
   const extent = [0, 0];
   for (let i = 0; i < indices.length; i += 3) {
     const j = indices[i] * 8;
-    if (((packed[j + 7] >>> 16) & 255) !== 3 || points[j + 2] > -0.7 || points[j + 1] < 0.84)
+    if (
+      ((packed[j + 7] >>> 16) & 255) !== 3 ||
+      (front ? points[j + 2] < 0.42 : points[j + 2] > -0.7) ||
+      points[j + 1] < 0.84
+    )
       continue;
     for (let k = 0; k < 3; k++) {
       const a = indices[i + k] * 8,
@@ -972,6 +973,9 @@ function checkGolfGrille(points, indices, distant) {
   }
 }
 
+// Both visible 601 arches use the factory saloon as a reference.
+// The shallow rear lip is independent of the larger suspension tub.
+// The mudflap rises behind it and must remain inside the wing.
 function checkSaloonWings(points, indices) {
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (const front of [true, false]) {
@@ -1013,7 +1017,8 @@ function checkPanelRims(points, indices, car, distant = false) {
   if (car === 2) checkGolfGrille(points, indices, distant);
   if (car === 5) {
     checkSaloonWings(points, indices);
-    checkRearPillars(points, indices);
+    checkPillars(points, indices, true);
+    checkPillars(points, indices, false);
     if (!distant) {
       checkOutlets(points, indices);
       checkSaloonBadges(points, indices);
@@ -1170,7 +1175,8 @@ function checkHeader({ lip, lining }, glass, car) {
     for (const [x, h, p] of lip) {
       const t = x / 0.633;
       const overhang = i === 16 && car === 5 ? 0.089 * (1 - t * t) * (1 - 0.16 * t * t) : 0;
-      const toEdge = p + overhang - end;
+      const reachFront = i === 0 && car === 5 ? 0.052 * Math.min(1, t ** 4) : 0;
+      const toEdge = p + overhang + reachFront - end;
       if (Math.abs(toEdge) > 0.085) continue;
       const slot = Math.round(x / 0.145) + 3;
       const arch =
@@ -1468,10 +1474,11 @@ function cageVertices(points, car) {
 }
 
 // Signed displacement of the glass from the frame, projected onto
-// the normal of the opening. The 601 backlight has a curved return.
+// the normal of the opening. The 601 has a curved return at both ends.
 function glassDepth(car, rear, x, h, points) {
   const shallow = -0.088 * x * x;
-  if (car !== 5 || !rear) return shallow;
+  if (car !== 5) return shallow;
+  if (!rear) return shallow - 0.04 * (x / 0.6) ** 6;
   const height = points[25] - points[17];
   const k = (h - points[17]) / height;
   const t = x / (points[16] - 0.102 + (points[24] - points[16]) * k);
@@ -1570,7 +1577,9 @@ function checkSideGlass(car, points, indices) {
   for (const side of lights) assert.equal(side.size, car === 2 || car === 3 ? 3 : 2);
   for (let id = 0; id < 2; id++) {
     const depth = span[id] + centre[id];
-    if (car === 5 && id === 1) {
+    if (car === 5 && id === 0) {
+      assert(depth > 0.066 && depth < 0.079, "601 front wrap " + depth);
+    } else if (car === 5 && id === 1) {
       assert(depth > 0.11 && depth < 0.139, "601 backlight wraps round to the pillar " + depth);
     } else assert(depth > 0.029 && depth < 0.05, "glass wraps around both ends");
     assert(rim[id].size >= 64);
@@ -3722,7 +3731,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [base, forward, rise, run] = condition.subarray(72 + 4 * car, 76 + 4 * car);
     const mount = FRONT_WIPERS + 6 * car;
     const [farX, farY, nearX, nearY, centre, swing] = condition.subarray(mount, mount + 6);
-    const pins = id === 5 ? [-154, 15, 288, 14] : [-50, 22, 385, 38];
+    const pins = id === 5 ? [-154, 40, 288, 40] : [-50, 22, 385, 38];
     assert(farX === pins[0] && farY === pins[1] && nearX === pins[2] && nearY === pins[3]);
     checkFrontWipers(id, pins, centre, swing);
     const phaseAngle = Math.max(0, Math.min(1, (phase - 0.045) / 0.91)) * 2 * Math.PI;
@@ -3733,7 +3742,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
     const waist = [0.882, 0.878, 0.912, 0.932, 0.847, 0.905][id];
     assert(Math.abs(base - waist - (id === 5 ? 0.057 * rise : 0)) < 0.0001);
-    if (id === 5) assert(Math.abs(forward - 0.823 - 0.057 * run) < 0.0001);
+    if (id === 5) assert(Math.abs(forward - 0.823 - 0.052 - 0.057 * run) < 0.0001);
     assert(forward > 0.65 && forward < 1.02);
     // Check once against the actual glass plane in each body.
     const pad = dashboards.get(id);

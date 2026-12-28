@@ -38,8 +38,8 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
   // The saloon's pair sits left of the common rally linkage in
   // pane coordinates. The two 300 mm blades share a 442 mm pitch.
   if glass.id == fleet.trabant:
-    let tip = if right then 435.0 else 425.0
-    return $wiper.Blade { heel: tip-300.0, tip, x: if right then 288.0 else -154.0, y: if right then 14.0 else 15.0 }
+    let tip = if right then 430.0 else 425.0
+    return $wiper.Blade { heel: tip-300.0, tip, x: if right then 288.0 else -154.0, y: 40.0 }
   let x = if right then 385.0 else -50.0
   let y = if right then 38.0 else 22.0
   // Use the short 300/325 mm pair on the small Mk I aperture. The

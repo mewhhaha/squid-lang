@@ -785,8 +785,17 @@ for each body. A tapered grid rounds into four corners with a radius
 taken from the model's profile. The glass and the lip of the seal
 share the same perimeter, including the arch at the header and the
 lower curve at the scuttle. The host checks both directions of every
-boundary edge. A parabola gives the swept panes 31.7 mm of wrap at
+boundary edge. The basic parabola gives 31.7 mm of wrap at
 600 mm from the centre.
+
+The front screen of the 601 turns more sharply into the A pillars.
+The side view shows a narrow strip of glass ahead of the post, widening
+towards the bonnet. To match it and the two front views, the centre
+projects 52 mm ahead of the line between the door corners. A sixth-power
+term adds 40 mm of wrap at 600 mm from centre with very little change
+near the spindles. The roof lip follows the bow and the ends of the
+dashboard recede under the posts. These are estimates from the three
+photographs.
 
 The fixed rear window of the 601 curves further around the pillars.
 In the [rear three-quarter photograph](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg)
@@ -800,7 +809,7 @@ estimates from photographs.
 The first four positions in the window buffer are unindexed reference
 points at the sill and top of each sheet. The cabin samples the actual
 triangles for its lighting. The wiper shader bends the subdivided rubber
-along the same parabola in its current and previous poses. Gravel and
+along the same curve in its current and previous poses. Gravel and
 spray strike the triangles, then the wet film integrates in millimetres
 along the centre tangent. The driver's dashboard reflection uses that
 tangent as a planar approximation.
@@ -935,9 +944,10 @@ We estimated the profiles by matching the wheels and body corners in
 both photographs. The number boards, cage and mud flaps belong to the game.
 
 [crew.sq](crew.sq) fits the exterior model's front cage legs to each
-windscreen. The tube centres sit 77 mm behind the centre tangent measured
-along its normal. This leaves space for the 22 mm tube radius, the bow
-in the glass and the seal. The geometry test checks clearance at the
+windscreen. The tube centres sit 77 mm behind the plane of the posts
+measured along its normal. The lower bends on the 601 sit another
+10 mm aft to clear the return. This leaves space for the 22 mm tube
+radius, the bow in the glass and the seal. The geometry test checks clearance at the
 front and rear glass and under the roof for all six cages.
 
 The **1985 Peugeot 205 GTI 1.6** follows the 105 PS XU5J in
@@ -2011,7 +2021,8 @@ Both views show the same three-dimensional arms and blades.
 Their lengths are chosen for the rally cars in 25 mm steps to clear the
 roof and pillars, with the linkage mirrored on the right-hand-drive Toyota.
 The two blades on the 601 are each 300 mm long, with their spindles
-442 mm apart. Their spacing and 17° parked angle are estimates from
+442 mm apart. The outer tips sweep radii of 425 and 430 mm. The
+spacing and 17° parked angle are estimates from
 the [601 S seen head-on](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg).
 The other pairs park at about 6°, 8° on the Peugeot and 11.5° on
 the Escort. These are rally fitments. [rain.sq](rain.sq) supplies

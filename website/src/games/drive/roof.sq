@@ -75,7 +75,8 @@ func cap (p: Crown) -> (t: F32) -> (u: F32): Vec3 =>
     let fillet = max 0.0 (1.0 - (1.0 - v)*p.span / max 0.034 length)
     let depth = top - loss*(0.05*v*v*v*v + 0.95*fillet*fillet*fillet)
     let bow = glazing.overhang x p.half * smoothstep 0.0 1.0 (-u)
-    return vec x depth (z + p.centre - sign * face.y * lift - bow)
+    let nose = glazing.advance x p.half * smoothstep 0.0 1.0 u
+    return vec x depth (z + p.centre - sign * face.y * lift - bow + nose)
   // Elsewhere a quadratic crown and a short cubic bend share the fall.
   let run = 1.44 * fall / max 0.01 (pitch - 1.04 * fall / p.span)
   let bend = max 0.0 (1.0 - (1.0 - v) * p.span / run)

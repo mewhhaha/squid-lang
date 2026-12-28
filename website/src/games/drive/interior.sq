@@ -18,7 +18,7 @@ const graphite = stuff 0x242429 0.47 0.0 shape.plain 0.74
 const satin = stuff 0x878888 0.34 0.88 shape.plain 0.76
 const pad = stuff 0x1b1b1d 0.76 0.0 shape.cloth 0.78
 
-type Scuttle is data = $Scuttle { y: F32, z: F32, compact: Bool }
+type Scuttle is data = $Scuttle { y: F32, z: F32, compact: Bool, saloon: Bool }
 
 // Scuttle, brow, rolled lip, clock panel, belt and knee pad. The brow
 // projects towards the wheel to shade the clock glass and the shift LEDs.
@@ -27,13 +27,17 @@ func cushion (x: F32) -> (low: Scuttle) -> (i: U32): Vec3 =>
   let h = 0.836 + 0.151 * raise
   let z = 0.493 - 0.046 * raise
   let sill = low.y - 0.012
-  let nose = low.z - 0.017
+  // Follow the curved cowl at the sides of the 601. The centre
+  // stays up against the screen and the knees keep their space.
+  let t = x/0.65
+  let recess = if low.saloon then 0.095*t*t*t*t else 0.0
+  let nose = low.z - 0.017 - recess
   // The GTI's low, swept screen leaves less room above the dials.
   // Bring the brow back towards the wheel and roll its crown over
   // the shift lights. Keep the two demister outlets on the slope.
   let tuck = if low.compact then raise else 0.0
   let (height,depth) = case i of
-    0 => (sill-0.037,low.z+0.006)
+    0 => (sill-0.037,low.z+0.006-recess)
     1 => (sill,nose)
     2 => (lerp sill h 0.30,lerp nose 0.549 0.38 - tuck*0.010)
     3 => (lerp sill h 0.66,lerp nose 0.549 0.76 - tuck*0.021)
@@ -51,7 +55,7 @@ func cushion (x: F32) -> (low: Scuttle) -> (i: U32): Vec3 =>
     15 => (0.610,0.553)
     16 => (0.584,0.560)
     17 => (0.565,0.581)
-    _ => (0.547,max 0.735 nose)
+    _ => (0.547,max 0.735 (low.z-0.017))
   return vec x height depth
 
 // A pair of demister slots moulded into the slope below the glass.
@@ -181,7 +185,7 @@ pub func side_wall (car: Chassis): F32 =>
 pub func fascia (out: own Shape) -> (car: Chassis) -> (low: Vec3): Shape =>
   let half = side_wall car + 0.001
   let side = 0.0 - fleet.seat car.id
-  let start = $Scuttle { y: low.y, z: low.z, compact: car.id == fleet.peugeot }
+  let start = $Scuttle { y: low.y, z: low.z, compact: car.id == fleet.peugeot, saloon: car.id == fleet.trabant }
   out := shell self start half side
   let centre = vec 0.0 0.732 0.536
   out := block self centre half 0.006 0.010 graphite
