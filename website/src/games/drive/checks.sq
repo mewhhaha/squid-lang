@@ -21,10 +21,12 @@ import * as rack from "./rack"
 import * as wiper from "./wiper"
 import * as throughfall from "./throughfall"
 import * as plants from "./plants"
+import * as washer from "./washer"
 import * as rain from "./rain"
 import * as deflect from "./deflect"
 import * as shape from "./shape"
 import * as fallen from "./fallen"
+import * as aerosol from "./aerosol"
 import * as spray from "./spray"
 import * as splatter from "./splatter"
 import * as sound from "./sound"
@@ -36,7 +38,7 @@ import * as acoustics from "./acoustics"
 import * as land from "./land"
 import * as grove from "./grove"
 import * as hud from "./hud"
-import { vec, real, word } from "./bits"
+import { at, vec, real, word } from "./bits"
 
 func check_filaments (): Unit ! { test.Test } =>
   let dt = 1.0 / 240.0
@@ -670,7 +672,7 @@ func check_rivulets (): Unit ! { test.Test } =>
 
 io test_rivulets (): test.Report => test.run check_rivulets
 func road_spray (x: F32) -> (y: F32) -> (radius: F32) -> (dirt: Bool): rain.Splash =>
-  return $rain.Splash { x, y, radius, normal: 14.0, u: 0.0, v: 12.0, dirt, age: 0.0 }
+  return $rain.Splash { jet: false, x, y, radius, normal: 14.0, u: 0.0, v: 12.0, dirt, age: 0.0 }
 
 func check_glass (): Unit ! { test.Test } =>
   // The blade and heel must clear the scuttle, roof and tapered sides.
@@ -1003,6 +1005,74 @@ func check_grid (): Unit ! { test.Test } =>
   return ()
 
 io test_grid (): test.Report => test.run check_grid
+
+func check_aerosol (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let car = motion.put road 0.0 0.0 1.0 (fleet.spec fleet.trueno)
+  let zero = vec 0.0 0.0 0.0
+  let left = vec 1.0 0.0 0.0
+  let ahead = vec 0.0 0.0 1.0
+  let width = car.chassis.tyre
+  let pace = 24.0
+  car.vx := 0.0
+  car.vy := 0.0
+  car.vz := pace
+  car.c.spin := pace / car.chassis.radius
+  car.c.load := 2100.0
+  car.c.water := 0.0
+  car.c.rubber.film := 0.0
+  use test.near "dry tyres" 0.0 0.0 (aerosol.flux car.c width pace pace)
+  car.c.rubber.film := 0.62
+  let damp = aerosol.flux car.c width pace pace
+  use test.holds "water carried by the tread" (damp > 0.0)
+  use test.near "locked tyre" 0.0 0.0 (aerosol.flux car.c width pace 0.0)
+  car.c.water := 0.77
+  let pool = aerosol.flux car.c width pace pace
+  car.c.slide := 8.5
+  let slide = aerosol.flux car.c width pace pace
+  use test.holds "sliding through standing water" (slide > pool and pool > damp)
+  car.c.load := 0.0
+  use test.near "wheel off the ground" 0.0 0.0 (aerosol.flux car.c width pace pace)
+  car.c.load := 2100.0
+  // Follow one contact patch for a second. Integrate the extinction
+  // over each volume and compare its centroid and mass at six rates.
+  let baseline = 0.0
+  let centre = 0.0
+  let count = 0u32
+  for hz in #[20u32,24u32,30u32,60u32,120u32,240u32]:
+    let dt = 1.0 / U32.to_f32 hz
+    let trail = aerosol.empty 52
+    for step in 1..hz+1:
+      let foot = ahead*(pace*U32.to_f32 step*dt)
+      trail := aerosol.advance self dt
+      trail := aerosol.shed self car car.c 2 foot ahead left dt
+    let out = aerosol.describe trail zero (ahead*(-1.0))
+    let total = 0.0
+    let moment = 0.0
+    let depth = 1.0e6
+    use test.holds "steady spray" (out.length >= 20*12 and out.length <= 22*12)
+    for i in 0..out.length/12:
+      let j = i*12
+      if j+11 < out.length:
+        let area = out[j+3]*out[j+6]*out[j+7]*out[j+8]*0.9574378
+        use test.holds "expansion preserves water" (area > 0.0 and area <= 0.921*slide/aerosol.rate)
+        use test.holds "depth order" (out[j+2] <= depth+0.5)
+        depth := out[j+2]
+        total := self + area
+        moment := self + area*depth
+    if hz == 20:
+      baseline := total
+      centre := moment
+      count := out.length
+    use test.eq "sample count" count out.length
+    use test.near "area" 0.00005 baseline total
+    use test.near "first moment" 0.0005 centre moment
+    use test.eq "behind the eye" 0u32 (aerosol.describe trail zero ahead).length
+    trail := aerosol.advance self 0.85
+    use test.eq "dispersed" 0u32 (aerosol.describe trail zero (ahead*(-1.0))).length
+  return ()
+
+io test_aerosol (): test.Report => test.run check_aerosol
 
 func check_exhaust (): Unit ! { test.Test } =>
   let road = circuit.survey ()
@@ -3774,7 +3844,7 @@ func check_arrivals (): Unit ! { test.Test } =>
     glass.motor := top - 0.056
     glass.blade := rain.blade_at glass.motor
     let splash = $rain.Splash {
-      x: rain.pivot_x true + range*sx, y: rain.pivot_y true + range*cy,
+      jet: false, x: rain.pivot_x true + range*sx, y: rain.pivot_y true + range*cy,
       age: if late then 0.003 else 0.048, radius: 17.0, normal: 12.0, u: 1.0, v: 8.0, dirt: true,
     }
     glass := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 (top+0.009) sheet #[splash] #[]
@@ -3820,8 +3890,8 @@ func check_arrivals (): Unit ! { test.Test } =>
     use test.holds "smear starts inside blade" (mark.radius < rubber.tip and mark.radius > rubber.tip-7.1)
   // Incoming liquid must only flow during the time left in the frame.
   for part in #[0.0,0.41,1.0]:
-    let bath = $wiper.Deposit { radius: wiper.centre rubber 9, part, water: 12.0, dirt: 0.6 }
-    let pools = wiper.fill (wiper.empty ()) rubber #[bath] 8.5 0.0 3.0 0.05
+    let bath = $wiper.Deposit { radius: wiper.centre rubber 9, part, water: 12.0, dirt: 0.6, streak: 0 }
+    let (pools,_) = wiper.fill (wiper.empty ()) rubber #[bath] 8.5 0.0 3.0 0.05
     let water = 0.0
     let dirt = 0.0
     for cell in pools:
@@ -3982,3 +4052,120 @@ func check_spray_fan (): Unit ! { test.Test } =>
   return ()
 
 io test_spray_fan (): test.Report => test.run check_spray_fan
+
+func check_washer (): Unit ! { test.Test } =>
+  for id in 0u32..fleet.count:
+    let car = fleet.spec id
+    use test.eq "chassis" id car.id
+    let (a,b) = body.front_glass car
+    let sheet = rain.dimensions a b
+    for speed in #[0.0,52.0]:
+      for hz in #[20u32,24u32,30u32,60u32,120u32,240u32]:
+        let dt = 1.0 / hz.to_f32
+        let motor = rain.period*0.96
+        let pump = washer.idle
+        let total = 0u32
+        let volume = 0.0
+        let last = 0.0
+        let stations = #[0u32,0u32,0u32,0u32]
+        for n in 0..hz*4:
+          (pump,motor) := washer.run pump (n == 0) motor dt speed 0.18
+          let hits = washer.wet #[] pump car a sheet speed dt
+          if hits.length > 0: last := n.to_f32*dt
+          for hit in hits:
+            let r = hit.radius
+            total := self + 1
+            volume := self + r*r*r*4.1887902
+            let i = if hit.x < -211.0 then 0u32 else if hit.x < 0.0 then 1u32 else if hit.x < 239.0 then 2u32 else 3u32
+            stations[i] := self+1
+            use test.holds "clean jet" (hit.jet and not hit.dirt and hit.v > 0.0 and hit.normal > 0.0 and hit.age >= 0.0 and hit.age <= dt)
+            let driver = hit.x > 0.0
+            let blade = rain.linkage sheet driver
+            let dx = hit.x-rain.pivot_x driver
+            let dy = hit.y-rain.pivot_y driver
+            let station = sqrt (dx*dx + dy*dy)
+            use test.holds "reachable by the blade" (station >= blade.heel and station <= blade.tip and dx < 0.26*dy)
+            use test.holds "inside" (hit.y > 0.15*sheet.span and hit.y < 0.84*sheet.span and abs hit.x < sheet.top)
+        use test.eq "two twin nozzles" 120u32 total
+        for count in stations:
+          use test.eq "jet" 30u32 count
+        use test.holds "volume" (volume > 6480.0 and volume < 7200.0)
+        use test.holds "end" (last > 0.48 and last < 0.67 and pump.returns == 0)
+
+  // The trace left behind is part of the transfer. Clean water on
+  // the rubber lightens a clay streak, and a dirty blade can stain
+  // an otherwise clean one. Measure both sides of that exchange.
+  let (sill,top) = body.front_glass (fleet.spec fleet.trueno)
+  let glass = rain.dimensions sill top
+  let arm = rain.linkage glass true
+  for part in #[0.0,0.41,1.0]:
+    for load in #[0.0,1.0]:
+      let radius = lerp arm.heel arm.tip 0.427
+      let line = wiper.catch (wiper.empty ()) arm radius 21.3 load
+      let incoming = 24.7
+      let concentration = 1.0-load
+      let hit = $wiper.Deposit {
+        radius, part, water: incoming*(1.0-wiper.film), dirt: concentration, streak: 3,
+      }
+      let (filled,changes) = wiper.fill line arm #[hit] 8.5 0.0 3.0 0.05
+      let tint = concentration
+      for mix in changes:
+        use test.eq "right streak" 2u32 mix.index
+        tint := self + mix.change
+      use test.holds "mixture left on glass" (tint > 0.12 and tint < 0.88)
+      let fluid = incoming*wiper.film
+      let dirt = fluid*tint
+      for cell in filled:
+        fluid := self+cell.water
+        dirt := self+cell.dirt
+        use test.holds "bounded clay fraction" (cell.dirt >= 0.0 and cell.dirt <= cell.water+0.00001)
+      use test.near "lip and streak conserve water" 0.0001 (21.3+incoming) fluid
+      use test.near "lip and streak conserve clay" 0.0001 (21.3*load+incoming*concentration) dirt
+  // The stream leaves the mouth before landing on the glass. Hold
+  // past the tap duration, then check the in-flight tail after release.
+  let toyota = fleet.spec fleet.trueno
+  let running = washer.idle
+  let rotor = 0.27
+  let tick = 1.0/60.0
+  for frame in 0u32..220u32:
+    (running,rotor) := washer.run running (frame < 70) rotor tick 20.0 0.33
+    if frame == 0 or frame == 6 or frame == 69 or frame == 70 or frame == 79:
+      let words = washer.jets running toyota sill glass 20.0
+      let active = frame >= 6 and frame <= 70
+      use test.eq "airborne jet" active (words.length > 0 and words.length%12 == 0)
+      for j in 0..words.length/12:
+        for i in #[12*j,12*j+4]:
+          let h = at words (i+1)-sill.y
+          let z = at words (i+2)-sill.z
+          use test.holds "jet does not enter cabin" (z*glass.rise-h*glass.run >= -0.000001)
+          let fraction = at words (i+3)
+          use test.holds "bounded time of flight" (fraction >= 0.0 and fraction <= 1.0)
+    if frame == 70:
+      let strikes = washer.wet #[] running toyota sill glass 20.0 tick
+      use test.holds "airborne water survives switch-off" (strikes.length > 0)
+      for strike in strikes:
+        let (_,retained) = rain.fan strike 0.5 0.0
+        let shot = rain.splash (rain.empty 37) 0.0 strike
+        let delivered = 0.0
+        for drop in shot.beads:
+          delivered := self+rain.volume drop.r
+        use test.near "wet core and fine beads" 0.0001 retained delivered
+        use test.holds "loss to spray" (retained < 4.188791*strike.radius*strike.radius*strike.radius)
+  use test.eq "back to rain control" false running.fast
+  // Re-press while the last liquid is still airborne. A gap at
+  // the outlet must leave a gap in the arriving water as well.
+  let arrived = 0u32
+  for n in 0u32..130u32:
+    (running,rotor) := washer.run running (n == 0 or n == 58) rotor 0.01 0.0 0.18
+    let hits = washer.wet #[] running toyota sill glass 0.0 0.01
+    arrived := self+hits.length
+    if n == 58:
+      let chords = washer.jets running toyota sill glass 0.0
+      for j in 0..chords.length/12:
+        let a = at chords (12*j+8)
+        let b = at chords (12*j+9)
+        use test.holds "no artificial bridge across gap" (a <= 0.54001 or b >= 0.57999)
+  use test.eq "no retroactive water" 249u32 arrived
+  return ()
+
+io test_washer (): test.Report => test.run check_washer

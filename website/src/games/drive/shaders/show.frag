@@ -5,60 +5,27 @@ uniform sampler2D sharp;
 uniform highp sampler2D pad_depth;
 uniform sampler2D glow_map;
 uniform highp sampler2D metered;
-uniform samplerCube mirror;
 uniform float shade;
 
 layout(location = 0) out vec4 colour;
 
 vec3 look(vec2 u) { return textureLod(bright, u, 0.0).rgb; }
-// Trace from air through the parallel faces of the glass into a film
-// of water. Its index relative to air alone sets the final direction.
-// The curved outer face can send light back into the water.
+vec3 drop_source(vec2 p, vec2 shift) {
+#ifdef GLASS_SAMPLE
+  // Each exposure carries one real lens ray. The bloom pass comes
+  // after combining the rays, including displaced highlights.
+  return look(p);
+#else
+  float blur = smoothstep(0.0,0.13,length(shift));
+  return mix(look(p),textureLod(glow_map,p,0.0).rgb,blur*0.68);
+#endif
+}
+
 vec3 through_water(vec3 dry, vec2 at, vec4 bead, vec3 incoming) {
-  const float water = 1.333;
   vec3 normal = panel_basis[2];
   vec3 meniscus = normalize(panel_basis * vec3(bead.xy,1.0));
-  vec3 inside = refract(incoming,-normal,1.0/water);
-  float incidence = max(0.0,dot(inside,meniscus));
-  float transmitted = 1.0-water*water*(1.0-incidence*incidence);
-  vec3 bounced = reflect(inside,meniscus);
-  // A return towards the headlining or dashboard is much darker.
-  vec3 reflected = textureLod(mirror,bounced,mood.y*0.52).rgb;
-  vec3 back = reflected * mix(0.053,0.72,smoothstep(-0.74,0.07,dot(bounced,normal)));
-  vec3 c = back;
-  if (transmitted > 0.0) {
-    float cosine = sqrt(transmitted);
-    vec3 ray = water*inside + (cosine - water*incidence)*meniscus;
-    vec4 clip = lens_still * vec4(ray,0.0);
-    vec4 base = lens_still * vec4(incoming,0.0);
-    vec2 shift = 0.5*(clip.xy/max(0.001,clip.w) - base.xy/base.w);
-    vec2 p = at + shift;
-    vec2 edge = min(p,1.0-p);
-    float field = smoothstep(0.0,0.055,min(edge.x,edge.y))*smoothstep(0.01,0.1,clip.w);
-#ifdef GLASS_SAMPLE
-    // Each exposure carries one real lens ray. The bloom pass comes
-    // after combining the rays, including displaced highlights.
-    vec3 light = look(p);
-#else
-    float blur = smoothstep(0.0,0.13,length(shift));
-    vec3 light = mix(look(p),textureLod(glow_map,p,0.0).rgb,blur*0.68);
-#endif
-    vec3 offscreen = textureLod(mirror,ray,mood.y*0.34).rgb;
-    light = mix(offscreen,light,field);
-    float lip = smoothstep(0.065,0.7,dot(bead.xy,bead.xy));
-    vec3 skylight = from_above(vec3(0,1,0));
-    // A small spread of angles around the refracted view gathers
-    // skylight at the lip, even between narrow gaps in the trees.
-    vec3 up = normalize(vec3(0,1,0)+0.29*sun.xyz);
-    float cone = smoothstep(0.0,0.23,dot(up,ray-incoming));
-    float glint = max(dot(normalize(incoming+0.256*up),ray),0.0);
-    light += skylight * pow(glint,210.0) * (1.7*lip + 1.2*cone);
-    light += skylight * (1.28*cone + 0.47*lip) * cone;
-    // Average perpendicular and parallel Fresnel reflectance.
-    float s = (water*incidence-cosine)/(water*incidence+cosine);
-    float t = (incidence-water*cosine)/(incidence+water*cosine);
-    c = mix(light,back,0.5*(s*s+t*t));
-  }
+  vec3 inside = refract(incoming,-normal,1.0/WATER_INDEX);
+  vec3 c = drop_light(at,incoming,normal,inside,meniscus,bead.xy);
   c = mix(dry,c,bead.z*0.81);
   if (bead.w > 0.0) {
     // Suspended clay extinguishes blue first. Use the path inside
@@ -169,40 +136,14 @@ void main() {
     float depth = to_glass/tilt * dot(incoming,normalize(cross(right,up)));
     float focus = 9.0 + 0.42*abs(driver.w);
     float radius = 1.65 * clamp(1.0-abs(depth)/focus,0.0,1.0);
-    vec3 axis = incoming/tilt;
-    mat3 surface = transpose(panel_basis);
-    vec2 u = (surface*(right-axis*dot(n,right))).xy;
-    vec2 v = (surface*(up-axis*dot(n,up))).xy;
     vec2 spread = radius / vec2(textureSize(droplets,0));
-    // Turn the sample pattern with the long axis of the ellipse
-    // on the glass. The two components give its double angle.
-    // Ease back to the camera axes for a nearly round footprint.
-    float yy = dot(v,v)-dot(u,u);
-    float xy = 2.0*dot(u,v);
-    vec2 ab = normalize(vec2(yy+sqrt(yy*yy+xy*xy+0.04),xy));
-    vec2 x = (ab.x*u-ab.y*v)*spread;
-    vec2 y = (ab.y*u+ab.x*v)*spread;
+    mat2 ellipse = pupil_axes(incoming,tilt,panel_basis,right,up);
+    vec2 x = ellipse[0]*spread;
+    vec2 y = ellipse[1]*spread;
     // Accumulate the change from the dry view. A ray that misses
     // every drop can skip refraction, reflection and sky lookups.
     vec3 total = vec3(0);
     if (wet > 0.0) total = through_water(c,uv,bead,incoming) - c;
-    // Six opposite pairs and the centre integrate a uniform disk
-    // through degree five. Stagger the offsets along the long axis
-    // so a thin expanding rim does not line up with a row of rays.
-    const vec2 disk[12] = vec2[12](
-      vec2( 0.422023873,  0.144993433),
-      vec2(-0.071904322,  0.381082259),
-      vec2(-0.826211279,  0.203255743),
-      vec2( 0.139465834,  0.847339174),
-      vec2(-0.476338629,  0.685883841),
-      vec2(-0.716066570, -0.478560341),
-      vec2(-0.422023873, -0.144993433),
-      vec2( 0.071904322, -0.381082259),
-      vec2( 0.826211279, -0.203255743),
-      vec2(-0.139465834, -0.847339174),
-      vec2( 0.476338629, -0.685883841),
-      vec2( 0.716066570,  0.478560341)
-    );
     for (int i=0; i<12; ++i) {
       vec4 spot = film_sample(centre+x*disk[i].x+y*disk[i].y);
       if (spot.z <= 0.0) continue;

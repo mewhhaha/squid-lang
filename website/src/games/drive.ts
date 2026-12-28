@@ -94,7 +94,11 @@ import illumination from "./drive/shaders/light.frag?raw";
 import meter from "./drive/shaders/meter.frag?raw";
 import mist from "./drive/shaders/mist.frag?raw";
 import sheetFragment from "./drive/shaders/sheet.frag?raw";
+import jetVertex from "./drive/shaders/jet.vert?raw";
+import jetFragment from "./drive/shaders/jet.frag?raw";
 import sheetVertex from "./drive/shaders/sheet.vert?raw";
+import aerosolVertex from "./drive/shaders/aerosol.vert?raw";
+import aerosolFragment from "./drive/shaders/aerosol.frag?raw";
 import puffFragment from "./drive/shaders/puff.frag?raw";
 import puffVertex from "./drive/shaders/puff.vert?raw";
 import fallenVertex from "./drive/shaders/fallen.vert?raw";
@@ -114,6 +118,8 @@ import registration from "./drive/shaders/registration.glsl?raw";
 import lampOptics from "./drive/shaders/lamps.glsl?raw";
 import splashes from "./drive/shaders/splatter.glsl?raw";
 import wetPaint from "./drive/shaders/coat.glsl?raw";
+import dropOptics from "./drive/shaders/drop.glsl?raw";
+import driverDoor from "./drive/shaders/side.frag?raw";
 import wetPane from "./drive/shaders/pane.glsl?raw";
 import cabinSurface from "./drive/shaders/cabin.frag?raw";
 import waterSurface from "./drive/shaders/sheet.glsl?raw";
@@ -170,6 +176,8 @@ const SPLIT = 26;
 const DESCENT = 29;
 const REFERENCE = 30;
 const LEAVES = 31;
+const JETS = 32;
+const AEROSOL = 33;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -208,6 +216,7 @@ const MIRRORED = 16;
 const HEADLIGHT = 32;
 const GLAZING = 64;
 const REFLECTED = 128;
+const DOORS = 256;
 
 const RINGS = [11, 42, 136];
 const BEAM_SLOTS = [0, 1, 2, 3, 4, 5];
@@ -279,6 +288,7 @@ const CLASS = 4194304;
 const SCHOOL = 8388608;
 const EVENT = 16777216;
 const CLUTCH = 33554432;
+const WASH = 67108864;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -313,6 +323,7 @@ const KEYS: Record<string, number> = {
   ShiftLeft: CLUTCH,
   ShiftRight: CLUTCH,
   KeyZ: CLUTCH,
+  KeyJ: WASH,
 };
 
 // --- Four by four matrices, column after column ---
@@ -468,8 +479,9 @@ const rebound = rainfall + arrival + reboundVertex;
 const light = lattice + probe + illumination;
 const cabinFragment = lattice + aperture + wetPane + textile + cabinSurface;
 const cabinLight = lattice + aperture + bounce;
+const doorFragment = wetPane + dropOptics + driverDoor;
 const windowFragment = waterSurface + wetPane + probe + windowSurface;
-const viewFragment = waterSurface + cockpit + "\n" + show;
+const viewFragment = waterSurface + dropOptics + cockpit + "\n" + show;
 const glassFragment = "#define GLASS_SAMPLE\n" + viewFragment;
 const carVertex = panelMount + steering + solid;
 
@@ -477,6 +489,14 @@ const carVertex = panelMount + steering + solid;
 // use early depth rejection before any of the material samples.
 const KINDS = ["", "STAND LEAF", "STAND FAR", "STAND GRASS", "CAR", "CAR BONNET", "CAR AXLES"];
 const AXLES = 6;
+
+// Number of vec4 attributes per vertex or instance in a loose buffer.
+function piecesOf(name: string): number {
+  if (name === "fallen") return 6;
+  if (name === "flat" || name === "instruments" || name === "sheets") return 4;
+  if (name === "puffs" || name === "gravel" || name === "jets" || name === "aerosol") return 3;
+  return 2;
+}
 
 /** Everything that talks to the graphics card. */
 class Painter {
@@ -660,6 +680,8 @@ class Painter {
       ["ridges", 1],
       ["pressure", 1],
       ["sheets", 1],
+      ["jets", 1],
+      ["aerosol", 1],
       ["skids", 0],
       ["flat", 1],
       ["instruments", 1],
@@ -668,9 +690,7 @@ class Painter {
       const buffer = gl.createBuffer();
       gl.bindVertexArray(array);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      let pieces = name === "puffs" || name === "gravel" ? 3 : 2;
-      if (name === "flat" || name === "instruments" || name === "sheets") pieces = 4;
-      if (name === "fallen") pieces = 6;
+      const pieces = piecesOf(name);
       for (let i = 0; i < pieces; i++) {
         gl.enableVertexAttribArray(i);
         gl.vertexAttribPointer(i, 4, gl.FLOAT, false, pieces * 16, i * 16);
@@ -1123,6 +1143,8 @@ class Painter {
 
   loose(
     name:
+      | "aerosol"
+      | "jets"
       | "sheets"
       | "pressure"
       | "drops"
@@ -1141,9 +1163,7 @@ class Painter {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
     if (!kept) return;
-    kept.count =
-      words.length / (name === "fallen" ? 24 : name === "puffs" || name === "gravel" ? 12 : 8);
-    if (name === "flat" || name === "instruments" || name === "sheets") kept.count /= 2;
+    kept.count = words.length / (4 * piecesOf(name));
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
   }
@@ -1401,6 +1421,8 @@ class Painter {
         () => [0, 1, 2, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
         () => [0, 2, 4, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
+        () => this.#program("jets", jetVertex, jetFragment),
+        () => this.#program("aerosol", aerosolVertex, aerosolFragment),
         () => this.#program("gravel", gravelVertex, gravelFragment),
         () => this.#program("fallen", fallenVertex, fallenFragment),
         () => this.#program("fall", fall, fallFragment),
@@ -1666,6 +1688,7 @@ class Painter {
     insideGlass = false,
   ): void {
     const gl = this.#gl;
+    const pane = bit === GLAZING || bit === DOORS;
     const clip = this.#frustum;
     clip.set(view ?? this.#blockData, this.#blockData);
     let last: Program | undefined;
@@ -1729,13 +1752,16 @@ class Painter {
       }
       const moving = draw.model !== NONE && (bit === SEEN || bit === MIRRORED || bit === REFLECTED);
       const kind = moving && draw.program !== AXLES ? (draw.brake > 1.5 ? 5 : 4) : draw.program;
-      const program =
-        bit === GLAZING
+      const door = bit === DOORS && !this.#weak;
+      const program = door
+        ? this.#program("driver window", solid, doorFragment)
+        : pane
           ? this.#program("windows", solid, windowFragment)
           : this.#surface(kind, pass);
       if (program !== last) {
         gl.useProgram(program.program);
         if (view) gl.uniformMatrix4fv(program.at("view"), false, view);
+        if (door) gl.uniform1f(program.at("pupil"), pass === "LIVE" ? 0.00165 : 0);
         if (bit === SEEN && kind === 0)
           gl.uniform2f(program.at("wake_cells"), this.#waterX, this.#waterZ);
         gl.uniform3fv(program.at("viewer"), viewer);
@@ -1843,7 +1869,7 @@ class Painter {
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
           gl.uniform4fv(program.at("hatch"), this.#condition, 96 + 4 * car, 4);
-          if (bit === GLAZING) {
+          if (pane) {
             gl.uniform4fv(program.at("blades"), this.#condition, BLADES + 4 * car, 4);
             gl.uniform1f(program.at("airflow"), this.#condition[AIRFLOW + car]!);
             gl.uniform1i(program.at("wet_front"), Number(car === 0 && this.#wetFront));
@@ -1891,6 +1917,12 @@ class Painter {
           mesh.indexType,
           offset,
         );
+      } else if (bit === DOORS) {
+        // body.cabin starts with the front and rear quads. Draw the
+        // door glass here without a second layer over the windscreen.
+        const side = 12;
+        const bytes = mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4;
+        gl.drawElements(gl.TRIANGLES, mesh.count - side, mesh.indexType, side * bytes);
       } else if (kind === 5 && mesh.bonnet > 0) {
         const offset = mesh.count * (mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4);
         gl.drawElements(gl.TRIANGLES, mesh.bonnet, mesh.indexType, offset);
@@ -2321,7 +2353,7 @@ class Painter {
     gl.disable(gl.BLEND);
     gl.viewport(0, 0, target.width, target.height);
   }
-  #rain(eye: V3, inside: boolean): void {
+  #rain(eye: V3, inside: boolean, still?: Matrix): void {
     const gl = this.#gl;
     const rain = this.#program("fall", fall, fallFragment);
     gl.useProgram(rain.program);
@@ -2330,6 +2362,17 @@ class Painter {
     const drops = Math.ceil((this.#weak ? 3840 : 9600) * (this.#blockData[284]! + 0.06));
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
     if (!this.#weak) this.#rainOnCars(eye, inside);
+    if (inside) {
+      // The wet door is fixed to the car. Reusing the rain pass's
+      // sharp frame here keeps the trees' motion vectors off the beads.
+      // A still photograph already has its own subpixel projection.
+      if (still) this.#sendFrame({ lens: still, unlens: inverse(still) });
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.FRONT);
+      this.#drawAll(DOORS, still ? "LIVE" : "", undefined, eye);
+      gl.cullFace(gl.BACK);
+      gl.disable(gl.CULL_FACE);
+    }
     gl.disable(gl.BLEND);
   }
 
@@ -2765,6 +2808,13 @@ class Painter {
       gl.TRIANGLE_STRIP,
       true,
     );
+    this.#drawLoose("jets", this.#program("jets", jetVertex, jetFragment), gl.TRIANGLE_STRIP, true);
+    this.#drawLoose(
+      "aerosol",
+      this.#program("aerosol", aerosolVertex, aerosolFragment),
+      gl.TRIANGLE_STRIP,
+      true,
+    );
     const puffs = this.#program("puff", puffVertex, puffFragment);
     gl.useProgram(puffs.program);
     gl.uniform3fv(puffs.at("right"), right);
@@ -2822,7 +2872,7 @@ class Painter {
       this.#drawReference(sharp, eye);
       // Each moving drop spans a single exposure. Resolve the world
       // first so ghosts of the last shower cannot stick to the road.
-      this.#rain(eye, head[28] === 1);
+      this.#rain(eye, head[28] === 1, still);
     }
 
     // Bright things glow: halve the picture a few times, and add it up again.
@@ -3011,6 +3061,8 @@ export const startDrive: Start = async (
       else if (kind === DROPS) painter.rain(body);
       else if (kind === PRESSURE) painter.pressure(body);
       else if (kind === SHEETS) painter.loose("sheets", body);
+      else if (kind === JETS) painter.loose("jets", body);
+      else if (kind === AEROSOL) painter.loose("aerosol", body);
       else if (kind === RIDGES) painter.loose("ridges", body);
       else if (kind === STREAMS) painter.loose("streams", body);
       else if (kind === IMPACTS) painter.loose("impacts", body);
@@ -3193,15 +3245,33 @@ export const startDrive: Start = async (
     const rect = canvas.getBoundingClientRect();
     touchX = (event.clientX - rect.left) / Math.max(1, rect.width);
     touchY = (event.clientY - rect.top) / Math.max(1, rect.height);
+    // Keep the control clear of the HUD, thumb pads and pause screen.
+    if (
+      focused &&
+      panel === 1 &&
+      touchX > 0.19 &&
+      touchX < 0.81 &&
+      touchY > 0.17 &&
+      touchY < 0.57
+    ) {
+      const pointer = event.pointerId;
+      canvas.setPointerCapture(pointer);
+      contacts.set(pointer, { button: WASH, held: true, pointer });
+      tapped |= WASH;
+    }
     speaker.wake(guest.module);
     canvas.focus();
   });
   on("pointermove", (event) => {
     if (camera.active) camera.drag(event);
   });
-  on("pointerup", (event) => camera.end(event));
-  on("pointercancel", (event) => camera.end(event));
-  on("lostpointercapture", (event) => camera.end(event));
+  function lift(event: PointerEvent): void {
+    contacts.delete(event.pointerId);
+    camera.end(event);
+  }
+  on("pointerup", lift);
+  on("pointercancel", lift);
+  on("lostpointercapture", lift);
   on("wheel", (event) => {
     if (!camera.active || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
@@ -3337,7 +3407,10 @@ export const startDrive: Start = async (
     if (pressed(12)) bits |= panel === 0 ? EVENT : panel >= 6 && panel <= 8 ? CLASS : 512;
     tapped |= bits & ~padBefore;
     padBefore = bits;
-    if (bits & 16) holding.set("controller", 16);
+    const across = pad.axes[2] ?? 0;
+    const wash = panel === 1 && across < -0.76 && Math.abs(pad.axes[3] ?? 0) < 0.5;
+    const continuous = (bits & 16) | (wash ? WASH : 0);
+    if (continuous) holding.set("controller", continuous);
     else holding.delete("controller");
     return {
       steer: -Math.sign(steady) * Math.abs(steady) ** 1.6,
@@ -3475,6 +3548,7 @@ export const startDrive: Start = async (
       0,
       0,
       held & CLUTCH ? 1 : clutch,
+      (held & WASH) >>> 24,
     ]);
     touchX = touchY = 0;
     tapped = 0;

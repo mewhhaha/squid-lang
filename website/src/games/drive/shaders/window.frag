@@ -134,19 +134,8 @@ void main() {
   }
   float sparkle = near * 0.215 * rim;
   if (near > 0.0 && !traced && !mapped) {
-    water = wet_pane(sample_at,footprint);
-    if (side) {
-      // Airflow pulls long runs towards the rear. Integrate the
-      // forward travel so braking cannot jump a streak backwards.
-      float way = -sign(plane.x);
-      vec2 track = vec2(0.987*way,0.16);
-      vec2 normal = vec2(-track.y,track.x);
-      vec2 path = vec2(dot(sample_at,normal),dot(sample_at,track));
-      vec4 run = runnel(path,footprint,0.0043*sweep.w);
-      run.zw *= smoothstep(2.0,13.0,airflow);
-      run.xy = normal*run.x+track*run.y;
-      water = water_layer(water,run);
-    }
+    vec2 track = vec2(-0.987*sign(plane.x),0.16);
+    water = side ? side_water(sample_at,footprint,track,airflow,sweep.w) : wet_pane(sample_at,footprint);
     water.zw *= near * (1.0-clear);
     water.xy = clamp(water.xy,vec2(-1),vec2(1));
   }

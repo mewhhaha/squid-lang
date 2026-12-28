@@ -311,6 +311,12 @@ in the garage or use the keys there and during a race.
 
 Recovery starts you in first and preserves both switches.
 
+Tap **J**, push the right stick left or touch the centre of the windscreen
+to wash off a splash. Hold for more water. The pump runs for at least
+0.54 seconds. Both wipers switch to high, return to park twice after
+the spray ends and resume their rain setting. The washer is recorded
+with your driving inputs. You can also freeze the spray with **O**.
+
 The driver blips the engine when you pick a car. Hold the throttle during
 the countdown to build revs. The driver engages the clutch at green.
 With assists on, the driver targets the lower of peak torque rpm and
@@ -1501,6 +1507,20 @@ linear drag. The upper rim breaks up over 190 ms. Tyre width, wheel load,
 speed, slip and water coverage control the shape. These empirical jets
 approximate spray and do not feed a fluid pressure back into the chassis.
 
+Fine [tyre spray](aerosol.sq) hangs in the air behind each wheel. Load,
+sliding speed and tread speed control how much of the surface water and
+the film on the rubber become airborne. The atomised fraction and the
+effective droplet radius (42 to 68 micrometres) are estimates. This
+visual model reads the tyre state without changing the car's grip.
+
+Each contact emits at 26 Hz. Drag slows the water and the cloud widens.
+Dividing by its growing volume preserves the total light scattered until
+the droplets disperse. The [shader](shaders/aerosol.frag) integrates a
+smooth density profile along each ray up to the nearest opaque surface.
+Half-metre depth bands put the distant spray behind the near spray. A
+following car lights up the trail ahead, while a brake lamp casts a
+red tint on the droplets just behind it.
+
 Large [clods and stones](shaders/gravel.vert) tumble next to the wheels.
 Each piece deforms an icosahedron, carries its own local texture and writes
 depth, material and motion into the same buffers as the car. Motion uses the
@@ -1641,6 +1661,17 @@ where the smear begins and where the water collects. Water arriving
 late in a frame has less time to flow along the rubber. The solver
 splits a frame at the top of the stroke and when the rubber parks.
 
+The [washer](washer.sq) is rally equipment on all six cars. Each bonnet
+carries two twin nozzles, aimed within reach of its own blades. The
+nominal flow is 3.6 ml/s per outlet. Liquid takes 40 ms to reach the
+nozzles, then follows a ballistic path under gravity with an estimate
+of the airflow up the glass. The visible [spray](shaders/jet.vert) and
+the landing times use the same trajectories. Each of the four jets
+feeds the pane in 60 parcels per second, even across a slow frame or
+an intermediate replay exposure. Their estimated retained volume
+forms a thin sheet, a mobile core and smaller droplets. You hear
+the [pump motor](washer.ts) spin up before the spray hits the glass.
+
 [Each wiper](wiper.sq) collects water and dirt in 32 sections along
 the rubber. Gravity, wind and centrifugal acceleration move the water.
 A conservative one-dimensional flow calculation transfers suspended
@@ -1649,7 +1680,11 @@ the [ridge of water](shaders/ridge.frag) clings to the old contact line,
 then breaks into beads at intervals based on the local capillary time.
 The other blade can collect them on the return stroke. This is a thin
 film approximation. A fixed wetting fraction accounts for the residue
-left on the pane. In heavy spray, new splashes and moving beads take
+left on the pane. As a drop reaches the rubber, the liquid already
+there can dilute a muddy streak or stain a clear one. The clay that
+leaves the streak joins the ridge, and vice versa.
+
+In heavy spray, new splashes and moving beads take
 priority over old clear specks after the contact and merge pass.
 
 The renderer adds the heights of the beads, ridges, rivulets and deposits.
@@ -1704,9 +1739,21 @@ the same pattern of water. The interior mirror stays dry.
 
 On the higher setting, the renderer traces the view through both
 interfaces of a drop into the lit cabin or scenery behind the window.
-The blur buffer holds a temporary copy of just the regions behind the
-nearby panes. Refraction reaches up to 3% of the image height and a
-depth test keeps the rays from picking up foreground objects.
+For the exterior view, the blur buffer holds a temporary copy of just
+the regions behind the nearby panes. Refraction reaches up to 3% of the
+image height and a depth test keeps the rays from picking up foreground
+objects.
+
+The [driver's view](shaders/side.frag) draws the same door glass after
+the scenery has taken on its motion blur. Drops refract the sharp image
+already saved for rain. The front and rear quads stay out of this pass
+so the wiped windscreen gets a single layer of water. Both the front
+and side windows use the [same optics](shaders/drop.glsl) for light
+bending through a droplet and reflecting back into the water at shallow
+angles. The side view projects the driver's pupil onto the window.
+The row lengths of this projection bound the ellipse of all 13 rays.
+If no bead or winding trail can reach it, the centre sample is enough.
+A photograph supplies a single ray for each aperture position instead.
 
 The [paint finish](shaders/light.frag) treats the body colour as diffuse
 light returned by dry enamel under an even sky. The clear resin and

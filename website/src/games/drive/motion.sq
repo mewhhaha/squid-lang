@@ -12,6 +12,7 @@ import * as brakes from "./brakes"
 import * as drift from "./drift"
 import * as dents from "./dents"
 import * as wheels from "./wheels"
+import * as washer from "./washer"
 import * as rack from "./rack"
 import { Chassis } from "./fleet"
 
@@ -79,7 +80,7 @@ pub type Car is data = $Car {
   vx: F32, vy: F32, vz: F32,
   yawing: F32, pitching: F32, leaning: F32,
   a: Wheel, b: Wheel, c: Wheel, d: Wheel,
-  steer: F32, rack_speed: F32, grip: rack.Grip, gaze: Gaze, wiper: F32,
+  steer: F32, rack_speed: F32, grip: rack.Grip, gaze: Gaze, wiper: F32, pump: washer.Pump,
   gas: F32,       // requested by the driver
   throttle: F32,  // actual opening after shifts, limiter and traction control
   // Signed input torque in Nm from the converged clutch solution.
@@ -121,7 +122,7 @@ pub func put (road: circuit.Circuit) -> (along: F32) -> (left: F32) -> (nerve: F
     vx: 0.0, vy: 0.0, vz: 0.0,
     yawing: 0.0, pitching: 0.0, leaning: 0.0,
     a: nose, b: nose, c: tail, d: tail,
-    steer: 0.0, rack_speed: 0.0, grip: rack.resting, gaze: forward, wiper: 0.0, gas: 0.0, throttle: 0.0, brake: 0.0, transmitted: 0.0, reversing: false, bulbs: filament.cold,
+    steer: 0.0, rack_speed: 0.0, grip: rack.resting, gaze: forward, wiper: 0.0, pump: washer.idle, gas: 0.0, throttle: 0.0, brake: 0.0, transmitted: 0.0, reversing: false, bulbs: filament.cold,
     gear: 1, previous: 1, shift: 0.0, kick: 0.0, hand: rack.seated 1, feet: rack.waiting, revs: fleet.idle chassis,
     spot, gone: along - 150.0, knock: 0.0, push_long: 0.0, push_side: 0.0,
     soil_left: 0.02, soil_right: 0.02, rub: free, paint_left: fresh, paint_right: fresh, damage: dents.fresh,

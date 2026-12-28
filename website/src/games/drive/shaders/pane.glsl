@@ -21,16 +21,23 @@ vec4 dew(vec2 p, float px) {
   return vec4(slope,live*wet*pane_mask(length(q),r,px),0);
 }
 
+float run_offset(float bend) {
+  return 0.0037*sin(bend) + 0.0016*sin(2.94*bend) + 0.00057*sin(bend*9.3);
+}
+
+float run_phase(float y, float travel, float h) {
+  float along = travel*(0.39+0.85*h);
+  return y+along+0.23*h+0.004*sin(138.0*along+21.0*h);
+}
+
 // A heavier drop draws a tapered, winding tail. Moving along a fixed
 // path keeps the little beads pinched off the tail stuck to the pane.
 vec4 runnel(vec2 p, float px, float travel) {
   float lane = floor(p.x/0.048);
   float h = hash12(vec2(lane,3.83));
   float bend = 36.0*p.y+37.0*h;
-  float offset = 0.0037*sin(bend) + 0.0016*sin(2.94*bend) + 0.00057*sin(bend*9.3);
-  float x = p.x - (lane+0.26+0.48*h)*0.048 + offset;
-  float along = travel*(0.39+0.85*h);
-  float path = p.y+along+0.23*h+0.004*sin(138.0*along+21.0*h);
+  float x = p.x - (lane+0.26+0.48*h)*0.048 + run_offset(bend);
+  float path = run_phase(p.y,travel,h);
   float code = hash12(vec2(lane,floor(path/0.162)));
   float y = mod(path,0.162)-0.030-0.043*code;
   float mass = smoothstep(0.32,0.93,code+0.48*weather.x);
@@ -59,4 +66,16 @@ vec4 wet_pane(vec2 p, float px) {
   vec4 flow = runnel(p,px,eye.w*0.071);
   fine.z *= 1.0-0.88*flow.w;
   return water_layer(fine,flow);
+}
+
+// Airflow pulls long runs towards the rear. Integrate forward travel
+// so braking cannot jump a streak backwards. Both views use the same
+// paths, including the fixed beads left behind by a departing drop.
+vec4 side_water(vec2 p, float px, vec2 track, float speed, float travel) {
+  vec2 normal = vec2(-track.y,track.x);
+  vec2 path = vec2(dot(p,normal),dot(p,track));
+  vec4 run = runnel(path,px,0.0043*travel);
+  run.zw *= smoothstep(2.0,13.0,speed);
+  run.xy = normal*run.x+track*run.y;
+  return water_layer(wet_pane(p,px),run);
 }

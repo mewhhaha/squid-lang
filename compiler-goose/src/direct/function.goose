@@ -2177,28 +2177,87 @@ fn recordImmutableBoxPtr(f: Fn&, ptr: u32, box_ty: Ty) {
     recordCheckedFieldVal(f, ptr, immutable_box_offset, Val { ty: box_ty });
 }
 fn recordCheckedFieldVal(f: Fn&, ptr: u32, offset: u32, val: Val) {
+    if val.len == 0 && offset != whole_box_writable_offset && offset != immutable_box_offset &&
+        hasWholeBoxWritable(f, ptr) { return; }
     let prior = findCheckedFieldVal(f, ptr, offset, val.ty);
     // A materialized load can shadow a writable-only fact, never overwrite
     // it in place. The load may be in a conditional scope.
     if prior >= 0 && (val.len == 0 || f.checked_field_vals[prior].val.len != 0) { return; }
     if f.checked_field_vals_len >= max_owner_facts {
-        // Never let cached materialized loads starve writable or immutable sentinels;
-        // evict the deepest materialized load (or oldest materialized load) first.
         var victim: i64 = -1;
-        for i in 0..f.checked_field_vals_len {
-            if f.checked_field_vals[i].val.len == 0 { continue; }
-            if victim < 0 || f.checked_field_vals[i].depth > f.checked_field_vals[victim].depth {
-                victim = i;
-            }
-        }
-        if victim < 0 && val.len == 0 {
-            // All slots hold sentinels (e.g. repeated copied box updates); evict
-            // the oldest non-immutable sentinel from a different box pointer.
+        if val.len == 0 {
+            // Prefer evicting stale per-field writable sentinels from other box
+            // pointers before touching live materialized loads.
             for i in 0..f.checked_field_vals_len {
                 let e = f.checked_field_vals[i];
-                if e.offset != immutable_box_offset && e.ptr != ptr {
+                if e.val.len == 0 && e.offset != immutable_box_offset &&
+                    e.offset != whole_box_writable_offset && e.ptr != ptr {
                     victim = i;
                     break;
+                }
+            }
+            if victim < 0 {
+                for i in 0..f.checked_field_vals_len {
+                    let e = f.checked_field_vals[i];
+                    if e.val.len == 0 || e.ptr == ptr { continue; }
+                    if victim < 0 || e.depth > f.checked_field_vals[victim].depth {
+                        victim = i;
+                    }
+                }
+            }
+            if victim < 0 {
+                for i in 0..f.checked_field_vals_len {
+                    let e = f.checked_field_vals[i];
+                    if e.val.len == 0 && e.offset != immutable_box_offset && e.ptr != ptr {
+                        victim = i;
+                        break;
+                    }
+                }
+            }
+            if victim < 0 {
+                for i in 0..f.checked_field_vals_len {
+                    if f.checked_field_vals[i].val.len == 0 { continue; }
+                    if victim < 0 || f.checked_field_vals[i].depth > f.checked_field_vals[victim].depth {
+                        victim = i;
+                    }
+                }
+            }
+        } else {
+            // Prefer evicting materialized loads from other box pointers, then
+            // stale per-field sentinels from other box pointers, then deepest
+            // materialized loads on the same pointer.
+            for i in 0..f.checked_field_vals_len {
+                let e = f.checked_field_vals[i];
+                if e.val.len == 0 || e.ptr == ptr { continue; }
+                if victim < 0 || e.depth > f.checked_field_vals[victim].depth {
+                    victim = i;
+                }
+            }
+            if victim < 0 {
+                for i in 0..f.checked_field_vals_len {
+                    let e = f.checked_field_vals[i];
+                    if e.val.len == 0 && e.offset != immutable_box_offset &&
+                        e.offset != whole_box_writable_offset && e.ptr != ptr {
+                        victim = i;
+                        break;
+                    }
+                }
+            }
+            if victim < 0 {
+                for i in 0..f.checked_field_vals_len {
+                    if f.checked_field_vals[i].val.len == 0 { continue; }
+                    if victim < 0 || f.checked_field_vals[i].depth > f.checked_field_vals[victim].depth {
+                        victim = i;
+                    }
+                }
+            }
+            if victim < 0 {
+                for i in 0..f.checked_field_vals_len {
+                    let e = f.checked_field_vals[i];
+                    if e.val.len == 0 && e.offset != immutable_box_offset && e.ptr != ptr {
+                        victim = i;
+                        break;
+                    }
                 }
             }
         }

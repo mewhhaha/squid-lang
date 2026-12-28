@@ -326,7 +326,7 @@ func strike (field: own Field) -> (leaf: own Leaf) -> (hulls: #[deflect.Hull]) -
       if hit.index == 0:
         let water = clamp 0.07 0.36 (fall*leaf.size*(1.9+0.14*speed))
         field.splashes := self.push ($rain.Splash {
-          x: patch.x, y: patch.y, u, v, radius: 1.2+8.7*water, normal: speed, dirt: false, age: left,
+          jet: false, x: patch.x, y: patch.y, u, v, radius: 1.2+8.7*water, normal: speed, dirt: false, age: left,
         })
       (field,leaf) := glass field leaf patch panels cars time left
       break

@@ -17,10 +17,13 @@ func blend (a: Pool) -> (b: Pool) -> (fraction: F32): Pool =>
 
 // Distribute the incoming volume across both neighbouring centres.
 // A drop at either end still lands entirely on the blade.
-pub func catch (line: own #[Pool]) -> (blade: Blade) -> (radius: F32) -> (water: F32) -> (silt: F32): #[Pool] =>
+func split_at (blade: Blade) -> (radius: F32): (U32,F32) =>
   let where = clamp 1.0 (U32.to_f32 sections) (0.5 + (radius-blade.heel) / pitch blade)
   let i = F32.to_u32 where
-  let split = where - U32.to_f32 i
+  return (i,where-i.to_f32)
+
+pub func catch (line: own #[Pool]) -> (blade: Blade) -> (radius: F32) -> (water: F32) -> (silt: F32): #[Pool] =>
+  let (i,split) = split_at blade radius
   let portion = $Pool { water, dirt: water*silt }
   if i+1 < line.length and i < line.length:
     line[i] := blend self portion (1.0-split)
@@ -83,21 +86,46 @@ pub func flow (line: own #[Pool]) -> (blade: Blade) -> (gravity: F32) -> (wind: 
 // A drop is carried only after reaching the rubber. Split its mass
 // between adjacent time samples so both volume and the mean arrival
 // time are retained. The final sample cannot flow until the next step.
-pub type Deposit is data = $Deposit { radius: F32, part: F32, water: F32, dirt: F32 }
+pub type Deposit is data = $Deposit { radius: F32, part: F32, water: F32, dirt: F32, streak: U32 }
+pub type Tint is data = $Tint { index: U32, change: F32 }
+pub const film: F32 = 0.22
 
-pub func fill (line: own #[Pool]) -> (blade: Blade) -> (hits: #[Deposit]) -> (gravity: F32) -> (wind: F32) -> (omega: F32) -> (dt: F32): #[Pool] =>
+// Large beads leave a smear behind the rubber. Pool and bead mix
+// at the lip before it passes. Moving dirt out of the streak must
+// move exactly the same amount into the ridge, and vice versa.
+// Water here is the volume retained by the blade, in cubic mm.
+func exchange (cell: Pool) -> (water: F32) -> (silt: F32): (Pool,F32) =>
+  let incoming = water/(1.0-film)
+  let dilution = (cell.dirt-silt*cell.water)/max 0.000001 (cell.water+incoming)
+  let change = 0.82*dilution
+  let held = cell.dirt + water*silt - (incoming-water)*change
+  return ($Pool { water: cell.water+water, dirt: held },change)
+
+pub func fill (line: own #[Pool]) -> (blade: Blade) -> (hits: #[Deposit]) -> (gravity: F32) -> (wind: F32) -> (omega: F32) -> (dt: F32): (#[Pool],#[Tint]) =>
   if hits.length == 0:
-    return flow line blade gravity wind omega dt
+    return (flow line blade gravity wind omega dt,#[])
+  let tints: #[Tint] = #[]
   let steps = max 1u32 (F32.to_u32 (120.0*dt+0.99999))
   let interval = dt / steps.to_f32
   for i in 0..steps+1:
     for hit in hits:
       let weight = 1.0 - abs (hit.part*steps.to_f32 - i.to_f32)
       if weight > 0.0:
-        line := catch self blade hit.radius (weight*hit.water) hit.dirt
+        let water = weight*hit.water
+        if hit.streak == 0:
+          line := catch self blade hit.radius water hit.dirt
+        else:
+          let (j,split) = split_at blade hit.radius
+          if j < line.length and j+1 < line.length:
+            let (left,a) = exchange line[j] ((1.0-split)*water) hit.dirt
+            let (right,b) = exchange line[j+1] (split*water) hit.dirt
+            line[j] := left
+            line[j+1] := right
+            let change = weight*lerp a b split
+            tints := self.push ($Tint { index: hit.streak-1, change })
     if i < steps:
       line := flow self blade gravity wind omega interval
-  return line
+  return (line,tints)
 
 // The film left at the reversal is independent of the returning
 // rubber. Retain its initial cross sections while the ridge breaks up.

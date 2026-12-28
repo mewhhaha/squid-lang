@@ -3774,7 +3774,7 @@ recursive fn allCoreFieldsUnsharedWritable(g: Generator&, m: const Module&, tid:
 
 // Follow the declared ownership boundary inside a boxed block's flat byte layout,
 // descending through nested inline records, tuples and single-constructor nominals.
-recursive fn seedBoxedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TId, ptr: u32, base_off: u32, direct_ty: Ty, depth: i64, via_writable: bool = false) {
+recursive fn seedBoxedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TId, ptr: u32, base_off: u32, direct_ty: Ty, depth: i64, via_writable: bool = false, allow_open_obligations: bool = true) {
     if depth > 12 || tid == 0 || storage::isShared(m.types, tid) { return; }
     if depth == 0 && base_off == 0 && allCoreFieldsUnsharedWritable(g, m, tid, direct_ty, 0) {
         recordWholeBoxWritable(f, ptr, direct_ty);
@@ -3782,7 +3782,7 @@ recursive fn seedBoxedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, ti
     }
     let n = m.types.node(tid);
     if n.tag == types::Tag.usage || n.tag == types::Tag.forall {
-        seedBoxedWritableLeaves(g, f, m, n.a, ptr, base_off, direct_ty, depth + 1, via_writable);
+        seedBoxedWritableLeaves(g, f, m, n.a, ptr, base_off, direct_ty, depth + 1, via_writable, allow_open_obligations);
         return;
     }
     let dtag = tagOf(g, direct_ty);
@@ -3811,7 +3811,7 @@ recursive fn seedBoxedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, ti
         let ctors = owner.nominalConstructors(ordinal);
         if ctors.len != 1 { return; }
         let payload = g.types.variant_payloads[cases.payloads];
-        seedBoxedWritableLeaves(g, f, owner, owner.constructor(ctors[0]).payload, ptr, base_off, payload, depth + 1, via_writable);
+        seedBoxedWritableLeaves(g, f, owner, owner.constructor(ctors[0]).payload, ptr, base_off, payload, depth + 1, via_writable, allow_open_obligations);
     } else if dtag == wasmty::Tag.record && n.tag == types::Tag.record {
         for i in 0..(n.b as i64) {
             let field = m.types.recordField(n, i);
@@ -3821,15 +3821,15 @@ recursive fn seedBoxedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, ti
             if pos < 0 { continue; }
             let off, oerr = g.types.recordFieldByteOffset(direct_ty, pos);
             if oerr != Error.none { continue; }
-            seedBoxedWritableLeaves(g, f, m, field.ty, ptr, base_off + off, g.types.recordField(direct_ty, pos).ty, depth + 1, via_writable);
+            seedBoxedWritableLeaves(g, f, m, field.ty, ptr, base_off + off, g.types.recordField(direct_ty, pos).ty, depth + 1, via_writable, allow_open_obligations);
         }
     } else if dtag == wasmty::Tag.tuple && n.tag == types::Tag.product && n.b == g.types.node(direct_ty).b {
         for ty, i in m.types.list(types::List { n.a, n.b }) {
             let off, oerr = g.types.tupleItemByteOffset(direct_ty, i);
             if oerr != Error.none { continue; }
-            seedBoxedWritableLeaves(g, f, m, ty, ptr, base_off + off, g.types.tupleItems(direct_ty)[i], depth + 1, via_writable);
+            seedBoxedWritableLeaves(g, f, m, ty, ptr, base_off + off, g.types.tupleItems(direct_ty)[i], depth + 1, via_writable, allow_open_obligations);
         }
-    } else if (n.tag == types::Tag.bound || n.tag == types::Tag.variable || n.tag == types::Tag.rigid) && m.unit == f.unit {
+    } else if allow_open_obligations && (n.tag == types::Tag.bound || n.tag == types::Tag.variable || n.tag == types::Tag.rigid) && m.unit == f.unit {
         // Polymorphic open-record `own` parameter: seed concrete unshared fields
         // proven by the active function's field obligations.
         let obody .= enclosingBody(g, f);
@@ -3933,11 +3933,11 @@ recursive fn seedBoxedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, ti
 
 // Follow the declared ownership boundary as well as the concrete flattened
 // layout. Shared wrappers around records are erased during type lowering.
-recursive fn seedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TId, value: Val, depth: i64 = 0, via_writable: bool = false) {
+recursive fn seedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TId, value: Val, depth: i64 = 0, via_writable: bool = false, allow_open_obligations: bool = true) {
     if depth > 12 || tid == 0 || value.len == 0 || storage::isShared(m.types, tid) { return; }
     let n = m.types.node(tid);
     if n.tag == types::Tag.usage || n.tag == types::Tag.forall {
-        seedWritableLeaves(g, f, m, n.a, value, depth + 1, via_writable);
+        seedWritableLeaves(g, f, m, n.a, value, depth + 1, via_writable, allow_open_obligations);
         return;
     }
     let tag = tagOf(g, value.ty);
@@ -3952,7 +3952,7 @@ recursive fn seedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TI
     let boxed, err = g.types.boxed(value.ty);
     if err != Error.none || (boxed && value.len != 1) { return; }
     if boxed {
-        seedBoxedWritableLeaves(g, f, m, tid, w(g, value, 0), 0, value.ty, depth, via_writable);
+        seedBoxedWritableLeaves(g, f, m, tid, w(g, value, 0), 0, value.ty, depth, via_writable, allow_open_obligations);
         return;
     }
     if tag == wasmty::Tag.nominal && n.tag == types::Tag.nominal && g.hasUnit(n.a) {
@@ -3967,7 +3967,7 @@ recursive fn seedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TI
         let layout, lerr = g.types.layout(payload);
         if lerr != Error.none || layout.len != value.len { return; }
         let inner = Val { payload, value.start, value.len };
-        seedWritableLeaves(g, f, owner, owner.constructor(ctors[0]).payload, inner, depth + 1, via_writable);
+        seedWritableLeaves(g, f, owner, owner.constructor(ctors[0]).payload, inner, depth + 1, via_writable, allow_open_obligations);
     } else if tag == wasmty::Tag.record && n.tag == types::Tag.record {
         for i in 0..(n.b as i64) {
             let field = m.types.recordField(n, i);
@@ -3976,14 +3976,14 @@ recursive fn seedWritableLeaves(g: Generator&, f: Fn&, m: const Module&, tid: TI
             let pos = g.types.findField(value.ty, name);
             if pos < 0 { continue; }
             let part, perr = recordField(g, f, value, pos, 0);
-            if perr == Error.none { seedWritableLeaves(g, f, m, field.ty, part, depth + 1, via_writable); }
+            if perr == Error.none { seedWritableLeaves(g, f, m, field.ty, part, depth + 1, via_writable, allow_open_obligations); }
         }
     } else if tag == wasmty::Tag.tuple && n.tag == types::Tag.product && n.b == g.types.node(value.ty).b {
         for ty, i in m.types.list(types::List { n.a, n.b }) {
             let part, perr = tupleItem(g, f, value, i, 0);
-            if perr == Error.none { seedWritableLeaves(g, f, m, ty, part, depth + 1, via_writable); }
+            if perr == Error.none { seedWritableLeaves(g, f, m, ty, part, depth + 1, via_writable, allow_open_obligations); }
         }
-    } else if (n.tag == types::Tag.bound || n.tag == types::Tag.variable || n.tag == types::Tag.rigid) && m.unit == f.unit {
+    } else if allow_open_obligations && (n.tag == types::Tag.bound || n.tag == types::Tag.variable || n.tag == types::Tag.rigid) && m.unit == f.unit {
         let obody .= enclosingBody(g, f);
         if !obody { return; }
         var inner = value;
