@@ -450,7 +450,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   s.rough = 0.158;
   // The ivory Trabant roof carries its own enamel colour.
   s.tint = !panel && made.w != 0u ? colour.rgb : coat.rgb;
-  if ((trabi || escort) && panel && m.y < -0.93 && q.y < (escort ? 0.40 : 0.34)) {
+  if ((trabi || escort || munich) && panel && m.y < -0.93 && q.y < (escort ? 0.40 : 0.34)) {
     // Bituminous coating under the raised valances.
     s.tint = vec3(0.013,0.011,0.010);
     s.rough = 0.75;
@@ -474,15 +474,17 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         // The shut line runs into the same B pillar as the door handle.
         float front = skin.x - (trabi ? 0.012 : escort ? 0.018 : 0.075) * (1.0-smoothstep(0.23,0.78,q.y));
         float rear = skin.y + 0.013 * (1.0-smoothstep(0.23,0.66,q.y));
-        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.245 : escort ? 0.296 : panda ? 0.259 : 0.224)-q.y) + 0.036;
+        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.245 : escort ? 0.296 : panda ? 0.259 : munich ? 0.286 : 0.224)-q.y) + 0.036;
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
         joint(edge,seam,0.0,0.003);
       }
       if (munich) {
-        float key = q.y + 0.008*q.z;
-        strip = line(key,0.706,0.0025) * smoothstep(0.52,0.81,flank);
+        // The swage climbs out of the headlamp surround and folds
+        // down into the shallow recess above the door handle.
+        float key = 0.733 - 0.071*smoothstep(0.95,2.1,q.z);
+        s.open *= 1.0 - 0.35*line(q.y,key-0.009,0.006)*smoothstep(0.52,0.81,flank);
         if (q.x < 0.0 && q.z < -1.43) {
-          float cover = box(q.zy,vec2(-1.728,0.610),vec2(0.087,0.066),0.012);
+          float cover = box(q.zy,vec2(-1.756,0.637),vec2(0.087,0.066),0.012);
           joint(edge,cover,0.0,0.0025);
         }
       }
@@ -512,8 +514,8 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         strip = mark * max(field,archEdge) * smoothstep(0.34,0.63,flank);
       }
       if (!panda && !trabi && !escort) {
-        float belt = french ? 0.438-0.012*q.z : munich ? 0.456-0.006*q.z : 0.456+0.014*q.z;
-        strip = max(strip,line(q.y,belt,0.026));
+        float belt = french ? 0.438-0.012*q.z : munich ? 0.516-0.006*q.z : 0.456+0.014*q.z;
+        if (!munich || abs(q.z-0.1185) < 0.931) strip = max(strip,line(q.y,belt,0.026));
       }
     }
     if (trabi && q.z < -1.25) {
@@ -529,10 +531,10 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       joint(edge,lid,0.0,0.0026);
       joint(edge,q.y,0.705,0.003*step(q.z,-1.889)*step(side,0.583));
     }
-    if (munich && q.z < -1.54 && q.y > 0.688) {
-      float lid = box(vec2(q.x,q.z),vec2(0,-1.908),vec2(0.673,0.345),0.039);
+    if (munich && q.z < -1.416 && q.y > 0.727) {
+      float lid = box(vec2(q.x,q.z),vec2(0,-1.835),vec2(0.679,0.378),0.039);
       joint(edge,lid,0.0,0.003);
-      joint(edge,q.y,0.697,0.003*step(q.z,-2.047)*step(side,0.674));
+      joint(edge,q.y,0.740,0.003*step(q.z,-2.047)*step(side,0.681));
     }
     if (golf && q.z < -1.89) {
       // The glass sits above a continuous dark vinyl surround.
@@ -562,9 +564,16 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
           strip = max(outline,step(panel,-0.016)*step(0.014,insert));
         }
       } else if (munich) {
-        float seam = 0.712 - 0.019*smoothstep(0.912,2.117,q.z);
-        joint(edge,side,seam,0.0025*step(0.865,q.z)*step(q.z,2.112));
-        joint(edge,q.z,2.121-0.043*q.x*q.x,0.003*step(side,0.694));
+        float seam = 0.715 - 0.027*smoothstep(0.947,2.110,q.z);
+        joint(edge,side,seam,0.0028*step(0.838,q.z)*step(q.z,2.115));
+        joint(edge,q.z,2.107-0.033*q.x*q.x,0.0026*step(side,0.689));
+        float plenum = 0.993 - 0.128*q.x*q.x;
+        joint(edge,q.z,plenum,0.003*step(side,0.715));
+        float vent = box(vec2(side, q.z-plenum),vec2(0.427,-0.063),vec2(0.139,0.038),0.012);
+        float spacing = side*93.0;
+        float slot = 1.0-smoothstep(0.2,0.36,abs(fract(spacing)-0.5));
+        slot = mix(slot,0.52,smoothstep(0.22,0.6,fwidth(spacing)));
+        strip = max(strip, (1.0-smoothstep(-0.002,0.001,vent)) * (0.86+0.14*slot));
       } else if (golf) {
         float seam = 0.683 - 0.013*smoothstep(0.97,1.87,q.z);
         joint(edge,side,seam,0.003*step(0.948,q.z)*step(q.z,1.933));

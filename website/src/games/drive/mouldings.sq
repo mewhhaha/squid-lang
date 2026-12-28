@@ -29,13 +29,14 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   let tips = car.id == fleet.trabant
   let height = case car.id of
     0 => if sign > 0.0 then 0.439 else 0.457
+    1 => if sign > 0.0 then 0.460 else 0.481
     2 => if sign > 0.0 then 0.431 else 0.398
     4 => if sign > 0.0 then 0.419 else 0.457
     5 => if sign > 0.0 then 0.383 else 0.373
     3 => 0.452
     _ => if sign > 0.0 then 0.443 else 0.388
   let gap = end - sign * fleet.axle_mid car - car.wheelbase * 0.5 - car.radius - 0.091
-  let until = if tips then min gap 0.213 else if classic then min gap 0.32 else if coupe then gap else min gap 0.427
+  let until = if tips then min gap 0.213 else if classic then min gap 0.32 else if coupe or car.id == fleet.bmw then gap else min gap 0.427
   return $Bar {
     tips, half: half - inset, nose: end, height, turn: until,
     sweep: if tips then 0.024 else if classic then 0.037 else 0.019,
@@ -127,10 +128,19 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32): Shape =>
     out := sweep self bar sign 0.0 0.0 0.062 0.078 0.015 rubber
     out := sweep self bar sign 0.0 0.004 0.013 0.021 0.004 black
     return sweep out bar sign 0.0 0.008 0.0065 0.011 0.003 red
+  if sign > 0.0:
+    // The shallow chin below the fog lamps follows its own tighter
+    // radius. The ends finish just short of the front wheel openings.
+    let apron = $Bar {
+      tips: false, half: 0.778, nose: bar.nose-0.033, height: 0.246,
+      turn: bar.turn-0.019, sweep: 0.010, corner: 0.094,
+    }
+    out := sweep self apron 1.0 0.0 0.0 0.051 0.085 0.017 rubber
+    out := sweep self apron 1.0 0.048 0.001 0.006 0.037 0.004 black
   // A steel blade behind an inset rubber strip on the early E30.
-  out := sweep self bar sign 0.0 0.0 0.063 0.081 0.012 chrome
-  out := sweep self bar sign (-0.008) 0.003 0.045 0.023 0.007 black
-  return sweep out bar sign (-0.008) 0.006 0.031 0.017 0.005 rubber
+  out := sweep self bar sign 0.0 0.0 0.053 0.081 0.010 chrome
+  out := sweep self bar sign (-0.008) 0.003 0.037 0.023 0.007 black
+  return sweep out bar sign (-0.008) 0.006 0.026 0.017 0.005 rubber
 
 // Follow the pressings in both directions. Each door has its own rail
 // with rounded ends short of the shut lines. The GTIs carry a second,
@@ -163,7 +173,7 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
   let gti = car.id == fleet.peugeot or car.id == fleet.golf
   let saloon = car.id == fleet.bmw
   let inside = car.wheelbase * 0.5 - car.radius - 0.057
-  let centre = if coupe then 0.563 else if car.id == fleet.peugeot then 0.438 else 0.456
+  let centre = if coupe then 0.563 else if saloon then 0.516 else if car.id == fleet.peugeot then 0.438 else 0.456
   let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.012 else if saloon then -0.006 else 0.014
   let left = fleet.axle_mid car - inside
   let right = fleet.axle_mid car + inside

@@ -114,11 +114,12 @@ type Face is data = $Face {
 }
 
 func profile (id: U32): Face => case id of
-  // E30. Short recessed slots around a wide central dish.
+  // 6 J × 14 E30 alloy. Eighteen flared slots run down the sides
+  // of the raised centre into the recessed ledge by the bead.
   1 => $Face {
-    count: 14, inner: 0.078, outer: 0.152, boss: 0.056, lip: 0.063,
-    centre: 0.122, high: 0.019, wide: 0.012, flare: 0.07, square: 0.42,
-    crown: 0.009, paint: satin, wall: recess,
+    count: 18, inner: 0.082, outer: 0.159, boss: 0.071, lip: 0.040,
+    centre: 0.129, high: 0.024, wide: 0.0158, flare: 0.246, square: 0.55,
+    crown: 0.004, paint: satin, wall: satin,
   }
   // Golf. Pressed steel, deep outer channel and a black centre cover.
   2 => $Face {
@@ -293,6 +294,30 @@ func fasteners (out: own Shape) -> (p: Face) -> (car: Chassis): Shape =>
     ] 8 carbon
     for side in #[-1.0,1.0]:
       out := box self (vec (base+0.0271) (side*0.003) 0.0) (axle*0.0007) (vec 0.0 0.0013 0.0) (vec 0.0 0.0 0.016) satin
+    return out
+  if car.id == fleet.bmw:
+    // The four smaller reliefs are staggered between the wheel bolts.
+    for i in 0u32..4u32:
+      let (s,c) = sin_cos (U32.to_f32 i * 1.57079633)
+      let at = vec (base+0.0007) (0.046*c) (0.046*s)
+      out := rod self at (at + axle*0.0004) 0.009 0.007 12 gun
+      out := rod self (at + axle*0.0004) at 0.007 0.0 12 recess
+    out := turned self #[
+      base,0.030, base+0.004,0.029, base+0.007,0.026,
+      base+0.018,0.026, base+0.021,0.024, base+0.022,0.022,
+    ] 28 cut
+    out := turned self #[base+0.022,0.022,base+0.023,0.014,base+0.023,0.0] 28 carbon
+    for i in 0u32..4u32:
+      let enamel = if i % 2 == 0 then pearl else stuff 0x1767b3 0.19 0.12 shape.plain 0.89
+      let hub = vec (base+0.0245) 0.0 0.0
+      let first = out.count
+      out := corner self hub axle 0.0 0.0 enamel
+      for j in 0u32..7u32:
+        let (s,c) = sin_cos (U32.to_f32 (i*6+j) * 0.261799388)
+        let spoke = vec 0.0 c s
+        out := corner self (hub + spoke*0.014 - axle*0.0015) (axle + spoke*0.12) c s enamel
+        if j > 0:
+          out := shape.triangle self first (first+j) (first+j+1)
     return out
   let cap = if car.id == fleet.peugeot then pearl else carbon
   out := turned self #[base,0.034,base + 0.007,0.033,base + 0.009,0.030] 20 clip

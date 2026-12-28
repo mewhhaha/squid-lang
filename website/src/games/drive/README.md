@@ -754,7 +754,8 @@ tangent as a planar approximation.
 
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
 panel. The top of the frame is 72 mm below the crown on the 601 S,
-101 mm below on the Escort and 42 mm below on the other cars. A shallow crown rolls into a tighter
+101 mm below on the Escort, 66 mm on the 325i and 42 mm on the other cars.
+A shallow crown rolls into a tighter
 bend above the windscreen and rear window. Each bend takes its final
 slope from the pane beneath it. The edge folds over the rubber and
 the metal strip tucks behind the pillar before turning down the side.
@@ -773,6 +774,10 @@ host test checks both strips against the actual window width.
 The rubber ends of the Trabant bumpers stand 3 mm proud of the blade
 and taper into the paint. The host checks both levels of body detail
 for triangles that cross material boundaries.
+
+The rubber around each side window tapers where the frame narrows at
+the sill or vent post. Its width is limited by the distance to the two
+adjoining edges in the plane of the pane.
 
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
@@ -818,10 +823,19 @@ lamp scatter and the lenses all follow the warming [filament](filament.sq).
 the car. Their brushes and commutators run at slightly different speeds.
 The stop excites the mounting plate again as the switch closes.
 
-[bmw.sq](bmw.sq) uses the slim steel bumpers, smaller paired lights
-and shallow rear clusters in [325i A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i-0).
-The two rows of indicators turn around each rear wing. The boot
-carries a raised metal badge.
+[bmw.sq](bmw.sq) follows the early European two-door saloon in
+[BMW Group Classic's 325i archive photograph](https://www.bmwgroup-classic.com/en/models/bmw-classics/product-description-page.ad-110-1.bmw-325i-e30.html).
+The axle centres, tracks and tyre radii set the scale for the sloping
+bonnet, short A pillars, belt line, rear quarter window return and boot.
+The steel bumper blades, four recessed lamps and shallow rear clusters
+also appear in [A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i-0).
+[Front](https://commons.wikimedia.org/wiki/File:BMW_E30_front_20080127.jpg)
+and [rear](https://commons.wikimedia.org/wiki/File:BMW_E30_rear_20080127.jpg)
+views show the panel joints, the two rows of amber lenses that turn around
+each rear wing, the raised badge and the twin outlets below the rolled
+apron. Trim dimensions and surface curvature are estimates from those
+views. The roll cage, harness, mudflaps, tow strap, bonnet pins and rally
+numbers are additions for the game.
 
 The [Escort RS2000 homologation photographs, pp. 1, 2 and 5](https://historicdb.fia.com/car/ford-escort-rs-2000)
 give three views of the two-door Mk I. Scaling the side photograph
@@ -955,7 +969,8 @@ these disc diameters and drum bores, in millimetres.
 
 Every car has a different wheel face. The models interpret the optional
 14-inch alloy in the [GT Apex equipment list](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=30),
-the BMW's recessed alloy, pressed steel on the Golf and Escort, the
+the BMW archive car's 14-inch alloy with eighteen flared openings,
+pressed steel on the Golf and Escort, the
 [205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
 and the 601's exposed [steel rim and bearing cap](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg). The Escort and Trabant use 13-inch rims.
 Each vent opens through the metal. Below a projected radius of 14 pixels

@@ -36,7 +36,7 @@ type Screen is data = $Screen {
 
 // At the top of the deeply domed 601, the steel flange bows upward
 // within the plane of the screen. The roof follows exactly this arc.
-pub func arch (id: U32): F32 => if id == fleet.trabant then 0.020 else if id == fleet.escort then 0.021 else 0.0
+pub func arch (id: U32): F32 => if id == fleet.trabant then 0.020 else if id == fleet.escort then 0.021 else if id == fleet.bmw then 0.017 else 0.0
 
 pub func header (brow: F32) -> (x: F32) -> (span: F32): F32 =>
   let t = x/span
