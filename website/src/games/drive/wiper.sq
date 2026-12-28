@@ -2,7 +2,7 @@
 // lengths, and keep both water volume and suspended dirt in every
 // length. The two extra cells collect the runoff at the heel and tip.
 // Distances here and in rain.sq are millimetres.
-pub type Blade is data = $Blade { heel: F32, tip: F32 }
+pub type Blade is data = $Blade { heel: F32, tip: F32, x: F32, y: F32 }
 pub type Pool is data = $Pool { water: F32, dirt: F32 }
 pub const sections: U32 = 32
 pub const dry: Pool = $Pool { water: 0.0, dirt: 0.0 }

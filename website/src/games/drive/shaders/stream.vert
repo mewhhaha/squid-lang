@@ -1,3 +1,4 @@
+uniform vec2 sheet_size;
 // A strip between successive measured positions on the panel.
 // Leave room for a soft join with the next length of water.
 layout(location = 0) in vec4 path;   // start, displacement
@@ -16,6 +17,6 @@ void main() {
   across = mix(vec2(-1.3,-1.37*width),vec2(span+1.3,1.37*width),c);
   sheet = path.xy + along*across.x + side*across.y;
   fill = vec4(width,wet.yzw);
-  vec2 st = sheet / vec2(1920.0,1024.0) + vec2(0.5,0.0);
+  vec2 st = sheet / sheet_size + vec2(0.5,0.0);
   gl_Position = vec4(st*2.0-1.0,0.0,1.0);
 }

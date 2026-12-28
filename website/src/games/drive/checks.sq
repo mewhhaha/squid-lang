@@ -3413,7 +3413,7 @@ func check_deflection (): Unit ! { test.Test } =>
     let chip = @copy water
     chip.stone := true
     wake.blows := #[water,chip]
-    let splashes = spray.strikes wake pane pane 0.04
+    let splashes = spray.strikes wake pane pane 0.04 false
     use test.eq "stone stays out of the film" 1u32 splashes.length
     if splashes.length == 1:
       let splash = splashes[0]
@@ -4169,3 +4169,73 @@ func check_washer (): Unit ! { test.Test } =>
   return ()
 
 io test_washer (): test.Report => test.run check_washer
+
+func check_backlight (): Unit ! { test.Test } =>
+  let calm = $rain.Flow { x: 0.0, y: 0.0, air_x: 0.0, air_y: 0.0 }
+  for id in 0u32..fleet.count:
+    let spec = fleet.spec id
+    let tip = body.rear_tip spec
+    let fitted = id == fleet.trueno or id == fleet.golf or id == fleet.peugeot
+    use test.holds "rear blade fitment" ((tip > 0.0) == fitted)
+    let (a,b) = body.rear_glass spec
+    let sheet = rain.dimensions a b
+    sheet.run := 0.0-self
+    use test.holds "millimetre field covers the rear" (sheet.span < 1280.0 and sheet.base < 800.0)
+    // Use real times on both passes through vertical. The same
+    // drops stay on the three saloons without a motor.
+    for middle in #[0.39,1.17]:
+      for hz in #[20.0,24.0,30.0,60.0,120.0,240.0]:
+        let dt = 1.0 / hz
+        let from = middle - 0.4*dt
+        let to = middle + 0.6*dt
+        for late in #[false,true]:
+          let glass = rain.backlight 51 tip
+          glass.last := 1.0
+          glass.motor := from
+          glass.blade := -1.39*cos (6.2831853 * (from/1.56))
+          let d = bead 0.91
+          d.x := 52.0
+          d.y := 38.0 + 402.0
+          d.birth := 1.0 + (if late then 0.96 else 0.03)*dt
+          glass.beads := self.push d
+          glass := rain.expose self (1.0+dt) dt 0.0 calm 0.0 0.0 to sheet #[] #[] 1.0
+          let hit = fitted and not late
+          use test.eq "swept contact at time of arrival" (if hit then 0u32 else 1u32) glass.beads.length
+          let pooled = 0.0
+          for p in glass.near:
+            pooled := self+p.water
+          use test.holds "one collection on the moving blade" ((pooled > 0.0) == hit)
+          let unused = 0.0
+          for p in glass.far:
+            unused := self+p.water
+          use test.near "no second rear arm" 0.0 0.0 unused
+          if hit:
+            use test.near "single deposit" 0.00002 (rain.volume 0.91*0.94) pooled
+    if not fitted: continue
+    for number in #[86u32,9u32,21u32]:
+      for time in #[0.0,0.16,1.1,2.7,3.8,31.2,999.5]:
+        let clock = rain.rear_clock time number
+        use test.holds "parked clock" (clock >= 0.0 and clock < 4.0)
+        use test.near "four second cycle" 0.0001 clock (rain.rear_clock (time+4.0) number)
+    for edge in #[0.78,1.56]:
+      for hz in #[20.0,24.0,30.0,60.0,120.0,240.0]:
+        let dt = 1.0/hz
+        let glass = rain.backlight 13 tip
+        glass.last := 2.0
+        glass.motor := edge - 0.43*dt
+        glass.blade := -1.39*cos (6.2831853*(glass.motor/1.56))
+        let arm = $wiper.Blade { x: 52.0, y: 38.0, heel: 79.0, tip }
+        glass.near := wiper.catch self arm 304.0 9.0 0.27
+        glass := rain.expose self (2.0+dt) dt 0.0 calm 0.0 0.0 (edge+0.57*dt) sheet #[] #[] 1.0
+        use test.near "reversal instant" 0.00001 (2.0+0.43*dt) glass.spill.born
+        use test.near "full stroke" 0.00001 (if edge < 1.0 then 1.39 else -1.39) glass.spill.blade
+        let stored = 0.0
+        let clay = 0.0
+        for p in glass.spill.near:
+          stored := self+p.water
+          clay := self+p.dirt
+        use test.near "reversal retains water" 0.0001 9.0 stored
+        use test.near "reversal retains dirt" 0.0001 (9.0*0.27) clay
+  return ()
+
+io test_backlight (): test.Report => test.run check_backlight

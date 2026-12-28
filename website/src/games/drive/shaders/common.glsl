@@ -96,19 +96,10 @@ vec2 wiper_pin(float slot) {
   return mix(vec2(-0.050,0.022),vec2(0.385,0.038),slot);
 }
 
-// The three hatchbacks park between sweeps. Use the same clock for
-// the rubber, its motion vector and the water left on the glass.
-// eye.w wraps every 1000 seconds, a whole number of these cycles.
+// Rear blade in pane coordinates. The motor angles come from rain.sq.
 const float HATCH_SPAN = 1.39;
 const float HATCH_STROKE = 0.39;
 const vec2 HATCH_PIN = vec2(0.052,0.038);
-float hatch_phase(float time, float number) {
-  return fract(time * 0.25 + number * 0.317);
-}
-float hatch_angle(float time, float number) {
-  float phase = min(1.0, hatch_phase(time,number)/HATCH_STROKE);
-  return -HATCH_SPAN * cos(2.0 * PI * phase);
-}
 
 float hash12(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);

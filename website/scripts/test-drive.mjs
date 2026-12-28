@@ -45,6 +45,7 @@ import {
   AIRFLOW,
   RETRACTORS,
   WASHER,
+  REAR_WIPERS,
   PANEL_WORDS,
   CONDITION_WORDS,
   DRIVER_WORDS,
@@ -1908,6 +1909,7 @@ let longestStream = 0;
 let mostWetSections = 0;
 let mostStrikes = 0;
 let throughfall = 0;
+let rearBeads = 0;
 let suspended = 0;
 let marksOnCar = 0;
 let furrows = 0;
@@ -2454,6 +2456,30 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
           }
         }
+        if (reply[i] >= 34 && reply[i] <= 38) {
+          assert(!economy && head[28] !== 1);
+          assert(parcel.every(Number.isFinite));
+          if (reply[i] === 34) {
+            assert.equal(parcel.length % 8, 3);
+            assert(parcel.length <= 3 + 2304 * 8);
+            const [base, roof, span] = parcel;
+            assert(base > roof && base < 800 && span > 450 && span < 1280);
+            for (let k = 3; k < parcel.length; k += 8) {
+              assert(Math.abs(parcel[k]) <= base + 32 && parcel[k + 1] < span + 32);
+              assert(parcel[k + 2] > 0 && parcel[k + 3] >= 0 && parcel[k + 3] <= 1);
+              rearBeads++;
+            }
+          } else {
+            assert.equal(parcel.length % 8, 0);
+            if (reply[i] === 36) {
+              for (let k = 0; k < parcel.length; k += 8) {
+                assert.equal(parcel[k], 52);
+                assert.equal(parcel[k + 1], 38);
+                assert(parcel[k + 2] >= 79 && parcel[k + 2] <= 565);
+              }
+            }
+          }
+        }
         if (reply[i] === 33) {
           assert.equal(parcel.length % 12, 0);
           // 24 wheels at 26 Hz, with 0.84 seconds of history.
@@ -2923,16 +2949,27 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       const top = base + (tip + (arm === 0 ? 0.022 : 0.038)) * rise;
       assert(top > 1.1 && top < glassTop(id));
     }
-    const hatch = condition.subarray(96 + 4 * car, 100 + 4 * car);
+    const armAt = REAR_WIPERS + 4 * car;
+    const sweeps = condition.subarray(armAt, armAt + 4);
+    const [sill, back, up, slope] = condition.subarray(96 + 4 * car, 100 + 4 * car);
+    assert(Math.abs(sill - [0.889, 0.859, 0.865, 0.813, 0.864, 0.885][id]) < 0.0001);
+    assert(Math.abs(back + [1.966, 1.53, 1.89, 1.39, 1.637, 1.3][id]) < 0.0001);
+    assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
     if ([0, 2, 4].includes(id)) {
-      const [sill, back, up, slope] = hatch;
-      assert(Math.abs(sill - [0.889, 0, 0.865, 0, 0.864][id]) < 0.0001);
-      assert(Math.abs(back + [1.966, 0, 1.89, 0, 1.637][id]) < 0.0001);
-      assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
       // The tip must fit below the roof even in mid sweep.
       const tip = Math.max(...rearEdges[id].map(([, distance]) => distance));
       assert(sill + (0.038 + tip) * up < glassTop(id));
-    } else assert(hatch.every((v) => v === 0));
+      const [current, last, rearPhase, reach] = sweeps;
+      assert(Math.abs(reach - tip) < 0.00001);
+      assert(Math.abs(last) <= 1.391);
+      assert(rearPhase >= 0 && rearPhase < 1);
+      const clock = (head[15] % 1000) * 0.25 + [86, 23, 9, 18, 21, 6][id] * 0.317;
+      const expected = -1.39 * Math.cos(Math.min(1, (clock % 1) / 0.39) * 2 * Math.PI);
+      assert(Math.abs(current - expected) < 0.001);
+    } else {
+      assert.equal(rearEdges[id].length, 0);
+      assert(sweeps.every((v) => v === 0));
+    }
     const start = car * POSE_STRIDE;
     const loc = (wheel) => models.subarray(start + wheel * 24 + 9, start + wheel * 24 + 12);
     const dir = models.subarray(start + 6, start + 9);
@@ -3359,6 +3396,7 @@ assert(longestStream > 14);
 assert(mostWetSections > 66);
 assert(mostStrikes > 1);
 assert(throughfall > 0);
+assert(rearBeads > 0);
 assert(suspended > 0);
 assert(marksOnCar > 1);
 assert.equal(matched, 450);
@@ -3652,7 +3690,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         tyres: titles.includes("TYRESCKPABRAKECSLIPFL"),
         pedals: titles.includes("THROTTLEBRAKEHANDBRAKECLUTCH"),
         clutch: material[SHOES],
-        wash: material.slice(WASHER),
+        wash: material.slice(WASHER, REAR_WIPERS),
         jets: jets.slice(),
         rpm: f[30],
         brakeLight: bulbs[3],
@@ -4117,7 +4155,16 @@ function checkSchool() {
                 }
               if (type === 14) {
                 assert.equal(body[51], mid.gone);
-                assert.deepEqual(body.subarray(AIRFLOW), lastExposure.material.subarray(AIRFLOW));
+                assert.deepEqual(
+                  body.subarray(AIRFLOW, REAR_WIPERS),
+                  lastExposure.material.subarray(AIRFLOW, REAR_WIPERS),
+                );
+                for (let k = REAR_WIPERS; k < CONDITION_WORDS; k += 4) {
+                  assert.equal(body[k], lastExposure.material[k]);
+                  assert.equal(body[k], body[k + 1]);
+                  assert.equal(body[k + 2], lastExposure.material[k + 2]);
+                  assert.equal(body[k + 3], lastExposure.material[k + 3]);
+                }
                 assert(body[AIRFLOW] > 4);
               }
             }

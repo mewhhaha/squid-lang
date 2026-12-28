@@ -161,6 +161,10 @@ pub func front_glass (car: Chassis): (Vec3, Vec3) =>
 pub func rear_wiper (car: Chassis): Bool =>
   return car.id == fleet.trueno or car.id == fleet.golf or car.id == fleet.peugeot
 
+// Radial reach in millimetres. Use one measure for the mesh and the water.
+pub func rear_tip (car: Chassis): F32 =>
+  return if not (rear_wiper car) then 0.0 else if car.id == fleet.trueno then 565.0 else 493.0
+
 pub func rear_glass (car: Chassis): (Vec3, Vec3) =>
   let p = profile car.id
   let low = vec (car.width * 0.5 - 0.084) p.tail p.hatch_z
@@ -292,7 +296,7 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     let blade_half = (rubber.tip - rubber.heel) * 0.0005
     out := blade self (if right then 1.0 else 0.0) mid blade_half
   if rear_wiper car:
-    let rear = if car.id == fleet.trueno then 0.322 else 0.286
+    let rear = 0.0005 * (79.0 + rear_tip car)
     out := blade self 0.5 rear (rear - 0.079)
   return out
 

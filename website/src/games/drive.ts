@@ -51,6 +51,7 @@ import {
   FOLDS,
   SIGHT,
   AIRFLOW,
+  REAR_WIPERS,
   PANEL_WORDS,
   CONDITION_WORDS,
   DRIVER_WORDS,
@@ -178,6 +179,11 @@ const REFERENCE = 30;
 const LEAVES = 31;
 const JETS = 32;
 const AEROSOL = 33;
+const REAR_BEADS = 34;
+const REAR_RIDGES = 35;
+const REAR_TRAILS = 36;
+const REAR_RUNS = 37;
+const REAR_CROWNS = 38;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -567,6 +573,8 @@ class Painter {
   #autofocus: Target;
   #displays: Target;
   #droplets: Target;
+  #backlight: Target | null;
+  #wetRear = false;
   #wetFront = false;
   #pressure: Target;
   #reflections: Target;
@@ -663,6 +671,9 @@ class Painter {
     );
     this.#waves = [this.#target(tile, tile, [gl.RGBA16F]), this.#target(tile, tile, [gl.RGBA16F])];
     this.#droplets = this.#target(1920, 1024, [gl.RG8]);
+    // The long liftback window spans more than a metre in the
+    // direction of flow. Keep the same millimetre pitch on both panes.
+    this.#backlight = this.#weak ? null : this.#target(1600, 1280, [gl.RG8]);
     this.#bind("droplets", this.#droplets.textures[0] as WebGLTexture);
     this.#displays = this.#target(1024, 256, [gl.RGBA8], true, 6);
     // A half-float average can stop changing while a small exposure
@@ -673,6 +684,11 @@ class Painter {
       ["puffs", 1],
       ["gravel", 1],
       ["fallen", 1],
+      ["rear-drops", 1],
+      ["rear-ridges", 1],
+      ["rear-film", 1],
+      ["rear-streams", 1],
+      ["rear-impacts", 1],
       ["drops", 1],
       ["film", 1],
       ["impacts", 1],
@@ -1147,6 +1163,11 @@ class Painter {
       | "jets"
       | "sheets"
       | "pressure"
+      | "rear-drops"
+      | "rear-ridges"
+      | "rear-film"
+      | "rear-streams"
+      | "rear-impacts"
       | "drops"
       | "film"
       | "impacts"
@@ -1239,6 +1260,11 @@ class Painter {
     gl.enable(gl.DEPTH_TEST);
   }
 
+  rearRain(words: Uint32Array): void {
+    this.#wetRear = this.#backlight !== null;
+    this.loose("rear-drops", words.subarray(3));
+  }
+
   rain(words: Uint32Array): void {
     this.#wetFront = true;
     this.#glass.set(new Float32Array(words.buffer, words.byteOffset, 3));
@@ -1288,6 +1314,7 @@ class Painter {
 
   models(words: Uint32Array): void {
     this.#wetFront = false;
+    this.#wetRear = false;
     this.#models = new Float32Array(words.slice().buffer);
     this.#best[0] = 0;
   }
@@ -1869,10 +1896,13 @@ class Painter {
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
           gl.uniform4fv(program.at("hatch"), this.#condition, 96 + 4 * car, 4);
+          gl.uniform4fv(program.at("rear_sweep"), this.#condition, REAR_WIPERS + 4 * car, 4);
           if (pane) {
             gl.uniform4fv(program.at("blades"), this.#condition, BLADES + 4 * car, 4);
             gl.uniform1f(program.at("airflow"), this.#condition[AIRFLOW + car]!);
             gl.uniform1i(program.at("wet_front"), Number(car === 0 && this.#wetFront));
+            gl.uniform1i(program.at("wet_rear"), Number(car === 0 && this.#wetRear));
+            gl.uniform1i(program.at("backlight"), unit("fresh"));
           }
           gl.uniform4fv(program.at("scuffs[0]"), this.#condition, 120 + 24 * car, 24);
         }
@@ -1931,6 +1961,29 @@ class Painter {
     }
   }
 
+  // Build two independent height fields. An overhead camera may
+  // see both in a single frame. All five profiles use millimetres.
+  #rainFilm(sheet: Target, rear: boolean): void {
+    const gl = this.#gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sheet.frame);
+    gl.viewport(0, 0, sheet.width, sheet.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    const layer = (name: string, program: Program) => {
+      gl.useProgram(program.program);
+      gl.uniform2f(program.at("sheet_size"), sheet.width, sheet.height);
+      this.#drawLoose(rear ? "rear-" + name : name, program, gl.TRIANGLE_STRIP, true);
+    };
+    layer("film", this.#program("film", streakVertex, streakFragment));
+    layer("streams", this.#program("streams", streamVertex, streamFragment));
+    layer("ridges", this.#program("ridges", ridgeVertex, ridgeFragment));
+    layer("impacts", this.#program("impacts", impactVertex, impactFragment));
+    layer("drops", this.#program("beads", beadVertex, beadFragment));
+    gl.disable(gl.BLEND);
+  }
+
   #drawLoose(name: string, program: Program, shape: number, copies: boolean): void {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
@@ -1949,7 +2002,7 @@ class Painter {
       gl.drawArraysInstanced(
         shape,
         0,
-        name === "film" ? 26 : name === "sheets" ? 18 : 4,
+        name === "film" || name === "rear-film" ? 26 : name === "sheets" ? 18 : 4,
         kept.count,
       );
     else gl.drawArrays(shape, 0, kept.count);
@@ -2720,28 +2773,8 @@ class Painter {
     ];
     this.#bind("past", first(older));
 
-    if (this.#wetFront) {
-      // Add the depths of the spherical caps and their wakes to the
-      // film left by the blades before tracing through the water.
-      const sheet = this.#droplets;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, sheet.frame);
-      gl.viewport(0, 0, sheet.width, sheet.height);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE);
-      const film = this.#program("film", streakVertex, streakFragment);
-      this.#drawLoose("film", film, gl.TRIANGLE_STRIP, true);
-      const streams = this.#program("streams", streamVertex, streamFragment);
-      this.#drawLoose("streams", streams, gl.TRIANGLE_STRIP, true);
-      const ridges = this.#program("ridges", ridgeVertex, ridgeFragment);
-      this.#drawLoose("ridges", ridges, gl.TRIANGLE_STRIP, true);
-      const impacts = this.#program("impacts", impactVertex, impactFragment);
-      this.#drawLoose("impacts", impacts, gl.TRIANGLE_STRIP, true);
-      const beads = this.#program("beads", beadVertex, beadFragment);
-      this.#drawLoose("drops", beads, gl.TRIANGLE_STRIP, true);
-      gl.disable(gl.BLEND);
-    }
+    if (this.#wetFront) this.#rainFilm(this.#droplets, false);
+    if (this.#wetRear && this.#backlight) this.#rainFilm(this.#backlight, true);
 
     this.#pass(open, "ao", ao);
     this.#cover();
@@ -2795,6 +2828,9 @@ class Painter {
       }
     }
 
+    // With the road reflections resolved, this sampler is available
+    // until the motion pass. Windows still read the sharp scene.
+    if (this.#wetRear && this.#backlight) this.#bind("fresh", first(this.#backlight));
     // Smoke and spray hang in front of what is lit.
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -3059,6 +3095,11 @@ export const startDrive: Start = async (
       else if (kind === INSTRUMENTS) painter.loose("instruments", body);
       else if (kind === FLAT) painter.loose("flat", body);
       else if (kind === DROPS) painter.rain(body);
+      else if (kind === REAR_BEADS) painter.rearRain(body);
+      else if (kind === REAR_RIDGES) painter.loose("rear-ridges", body);
+      else if (kind === REAR_TRAILS) painter.loose("rear-film", body);
+      else if (kind === REAR_RUNS) painter.loose("rear-streams", body);
+      else if (kind === REAR_CROWNS) painter.loose("rear-impacts", body);
       else if (kind === PRESSURE) painter.pressure(body);
       else if (kind === SHEETS) painter.loose("sheets", body);
       else if (kind === JETS) painter.loose("jets", body);
