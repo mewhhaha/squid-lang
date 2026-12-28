@@ -139,7 +139,8 @@ func fittings (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32) -
 func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (sign: F32) -> (id: U32) -> (simple: Bool): Shape =>
   let x = vec way 0.0 0.0
   let z = vec 0.0 0.0 sign
-  let (foot,head) = sideglass.jamb low high (sideglass.cut id) way (sign > 0.0)
+  let outer = sideglass.lower id low (if sign > 0.0 then 0.0 else 1.0)
+  let (foot,head) = sideglass.jamb outer high (sideglass.cut id) way (sign > 0.0)
   if id == fleet.trabant: return glazing.post out low high way sign foot head simple
   let metal = enamel
   let rake = abs (high.z - low.z) / (high.y - low.y)
@@ -202,7 +203,7 @@ pub func rear_wiper (car: Chassis): Bool =>
 
 // Radial reach in millimetres. Use one measure for the mesh and the water.
 pub func rear_tip (car: Chassis): F32 =>
-  return if not (rear_wiper car) then 0.0 else if car.id == fleet.trueno then 565.0 else 493.0
+  return if not (rear_wiper car) then 0.0 else if car.id == fleet.trueno then 695.0 else 493.0
 
 pub func rear_glass (car: Chassis): (Vec3, Vec3) =>
   let p = profile car.id
@@ -322,8 +323,8 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
       let foot = base + x*0.012
       out := beading self foot (back+x*0.001+z*0.454) 0.011 0.009 10 seal
     else if car.id == fleet.trueno:
-      let leading = base+x*0.012+vertical*0.004-z*0.054
-      let upper = sill_end+x*0.018+vertical*0.004+z*0.066
+      let leading = sideglass.lower car.id base 0.0+x*0.012+vertical*0.004-z*0.054
+      let upper = sideglass.lower car.id sill_end 1.0+x*0.018+vertical*0.004+z*0.066
       out := beading self leading upper 0.009 0.007 10 seal
     else if car.id == fleet.escort or car.id == fleet.bmw:
       let ridge = base+x*0.011
@@ -346,8 +347,9 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     let blade_half = (rubber.tip - rubber.heel) * 0.0005
     out := blade self (if right then 1.0 else 0.0) mid blade_half
   if rear_wiper car:
-    let rear = 0.0005 * (79.0 + rear_tip car)
-    out := blade self 0.5 rear (rear - 0.079)
+    let rubber = rain.rear_linkage car.id (rear_tip car)
+    let rear = 0.0005 * (rubber.heel+rubber.tip)
+    out := blade self 0.5 rear (rear - 0.001*rubber.heel)
   return out
 
 // Keep the interior surround out of the racing view with open
@@ -362,7 +364,7 @@ pub func windows (car: Chassis): Shape => cabin (shape.blank ()) car true
 // Keep the origins of the world lights on the same lenses as the
 // bodywork. Coordinates are measured out and up from the car's floor.
 func tail_out (car: Chassis): F32 => case car.id of
-  0 => 0.5165
+  0 => 0.562
   1 => 0.532
   2 => 0.5945
   3 => 0.565
@@ -392,7 +394,7 @@ pub func lift (car: Chassis) -> (garage: Bool) -> (seconds: F32) -> (dt: F32): #
 // The 601 uses this datum to mount the whole lamp assembly.
 func rear_height (p: Profile) -> (id: U32): F32 =>
   let drop = case id of
-    0 => 0.250
+    0 => 0.202
     1 => 0.233
     2 => 0.244
     3 => 0.309
@@ -412,7 +414,7 @@ pub func lamps (car: Chassis) -> (stop: Bool): #[F32] =>
 pub func reversing (car: Chassis): Vec3 =>
   let end = car.length * (-0.5)
   return case car.id of
-    0 => vec 0.359 0.661 (end + 0.012)
+    0 => trueno.back_up end
     1 => vec 0.346 0.664 (end + 0.001)
     2 => vec 0.521 0.794 (end - 0.001)
     3 => vec (-0.211) 0.353 (end - 0.045)
@@ -420,7 +422,7 @@ pub func reversing (car: Chassis): Vec3 =>
     _ => vec (-0.425) 0.496 (end - 0.004)
 
 func lens_size (id: U32): (F32, F32) => case id of
-  0 => (0.055,0.017)
+  0 => (0.042,0.026)
   1 => (0.036,0.071)
   2 => (0.042,0.052)
   3 => (0.057,0.030)
@@ -477,7 +479,6 @@ pub func outlet (car: Chassis) -> (n: U32): Vec3 =>
 
 func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
   let end = car.length * (-0.5)
-  let w = car.width * 0.5
   let y = rear_height p car.id
   if car.id == fleet.bmw:
     out := bmw.rear self (end + 0.019) y
@@ -493,14 +494,7 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
       let at = vec (way * tail_out car) y end
       out := trabant.fin self at false
   else:
-    let panel = end + 0.042
-    out := trueno.rear self panel y false
-    let plate = vec 0.0 (y - 0.012) (panel - 0.009)
-    out := rounded self plate 0.218 0.097 0.016 0.018 seal
-    out := rounded self (plate - vec 0.0 0.0 0.014) 0.174 0.086 0.005 0.008 gun
-    out := mouldings.number self car.id (plate - vec 0.0 0.0 0.019) 0.003 true
-    for way in #[-1.0,1.0]:
-      out := rounded self (vec (way * (w - 0.227)) 0.347 (end - 0.011)) 0.058 0.017 0.007 0.007 (stuff 0xa11508 0.31 0.0 shape.plain 0.95)
+    out := trueno.rear self end false
   let radius = if car.id == fleet.trabant then trabant.pipe_radius else if car.id == fleet.trueno then 0.038 else 0.028
   for n in 0..pipes car:
     let pipe = outlet car n
@@ -740,7 +734,8 @@ pub func car (car: Chassis): (Shape, U32, U32, U32, U32) =>
   out := flank self car p (-1.0)
   out := cabin self car false
   let half = car.width * 0.5 - 0.088
-  out := block self (vec 0.0 (p.tail - 0.103) (p.hatch_z + 0.164)) half 0.079 0.203 trim
+  let shelf = p.tail - sideglass.drop car.id 1.0
+  out := block self (vec 0.0 (shelf - 0.103) (p.hatch_z + 0.164)) half 0.079 0.203 trim
   out := rear self car p
   out := front self car p
   out := washer.install self car
@@ -829,5 +824,4 @@ func outer_shell (car: Chassis): Shape =>
   if hatch:
     return peugeot.distant out end (head_out car) up height lintel
   out := trueno.distant self car (head_out car) up
-  out := trueno.rear self (0.042-end) height true
-  return mouldings.number out car.id (vec 0.0 (height-0.012) (0.014-end)) 0.003 false
+  return trueno.rear out (0.0-end) true

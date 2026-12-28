@@ -210,9 +210,11 @@ func lining (out: own Shape) -> (mid: F32) -> (p: coach.Profile) -> (way: F32) -
     (-0.002,0.011), (0.006,0.008), (0.010,0.008),
   ]
   let first = out.count
-  let rise = (p.tail-p.waist)/(p.sill_z-p.hatch_z)
+  let front = p.waist - sideglass.drop p.id 0.0
+  let back = p.tail - sideglass.drop p.id 1.0
+  let rise = (back-front)/(p.sill_z-p.hatch_z)
   for z in #[p.hatch_z,p.sill_z]:
-    let belt = p.waist + (p.sill_z-z)*rise
+    let belt = front + (p.sill_z-z)*rise
     out := corner self (vec (way*inner) brow z) (vec (0.0-way) 0.0 0.0) z brow pad
     for i in 0..roll.length:
       let (x,d) = roll[i]

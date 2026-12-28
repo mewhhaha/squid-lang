@@ -102,9 +102,11 @@ vec2 wiper_pin(vec4 spindles,float slot) {
 }
 
 // Rear blade in pane coordinates. The motor angles come from rain.sq.
-const float HATCH_SPAN = 1.39;
 const float HATCH_STROKE = 0.39;
-const vec2 HATCH_PIN = vec2(0.052,0.038);
+// Spindle xy and the distance from the pin to the heel of the rubber.
+vec3 hatch_linkage(float number) {
+  return number == 86.0 ? vec3(-0.202,0.019,0.245) : vec3(0.052,0.038,0.079);
+}
 
 float hash12(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);

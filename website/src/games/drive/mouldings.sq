@@ -95,6 +95,11 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
     3 => 0.452
     _ => if sign > 0.0 then 0.443 else 0.388
   let gap = end - sign * fleet.axle_mid car - car.wheelbase * 0.5 - car.radius - 0.091
+  if coupe and sign < 0.0:
+    // The thin painted lip runs right round to the wheel opening.
+    // The face below it rolls under towards the recovery bracket.
+    return $Bar { tips, flare: 0.0, half: half-0.017, nose: end-0.004, height,
+      turn: gap, sweep: 0.014, corner: 0.095 }
   let until = if car.id == fleet.peugeot then gap + 0.026 else if tips then min gap 0.213 else if classic then min gap 0.32 else if coupe or car.id == fleet.bmw then gap else min gap 0.427
   return $Bar {
     tips, flare: 0.0, half: half - inset, nose: end, height, turn: until,
@@ -208,6 +213,11 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32) -> (simple: Bo
       out := shape.rounded self at 0.037 0.078 0.051 0.023 chrome
       out := shape.rounded self (at + vec 0.0 0.0 (sign * 0.041)) 0.023 0.069 0.018 0.013 black
     return out
+  if coupe and sign < 0.0:
+    out := sweep self bar sign (-0.029) 0.0 0.091 0.093 0.031 rubber simple
+    if not simple:
+      out := sweep self bar sign 0.047 0.001 0.007 0.026 0.005 black false
+    return sweep out bar sign 0.071 0.004 0.018 0.089 0.009 enamel simple
   if coupe:
     out := sweep self bar sign 0.0 0.0 0.096 0.084 0.021 rubber simple
     if simple: return sweep out bar sign 0.018 0.002 0.028 0.013 0.005 enamel simple
@@ -288,11 +298,12 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
   let gti = car.id == fleet.peugeot
   let saloon = car.id == fleet.bmw
   let inside = car.wheelbase * 0.5 - car.radius - 0.057
-  let centre = if coupe then 0.563 else if saloon then 0.516 else if car.id == fleet.peugeot then 0.494 else 0.486
+  let centre = if coupe then 0.504 else if saloon then 0.516 else if car.id == fleet.peugeot then 0.494 else 0.486
   let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.002 else if saloon then -0.006 else if car.id == fleet.golf then 0.004 else 0.014
   let left = fleet.axle_mid car - inside - (if gti then 0.032 else 0.0)
   let right = fleet.axle_mid car + inside + (if gti then 0.032 else 0.0)
-  let r = if gti then 0.053 else if coupe then 0.019 else 0.027
+  let r = if gti then 0.053 else if coupe then 0.022 else 0.027
+  let finish = if coupe then enamel else rubber
   if simple:
     // Preserve the slope of the guard along the door. The fine
     // chrome or red insert follows the same nine stations.
@@ -304,7 +315,7 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
       for sign in #[-1.0,1.0]:
         let h = y + r*sign
         let p = vec (way*(coach.across car h z + 0.012)) h z
-        out := corner self p (n+up*(sign*0.26)) 0.0 0.0 rubber
+        out := corner self p (n+up*(sign*0.26)) 0.0 0.0 finish
       if saloon or gti:
         for sign in #[-1.0,1.0]:
           let h = y + (if gti then 0.008*sign else 0.012+0.006*sign)
@@ -318,7 +329,7 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
     let a = if i == 0 then left else if i == 1 then foot + 0.004 else h + 0.004
     let b = if i == 0 then foot - 0.004 else if i == 1 then h - 0.004 else right
     if a + 0.018 < b:
-      out := rail self car way a b r 0.012 centre lean rubber
+      out := rail self car way a b r 0.012 centre lean finish
       if gti:
         out := rail self car way a b 0.008 0.014 centre lean red
       if saloon:

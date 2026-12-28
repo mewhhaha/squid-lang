@@ -129,9 +129,15 @@ pub func backlight (seed: U32) -> (reach: F32): Screen =>
   sheet.blade := -1.39
   return sheet
 
+// The three-door Trueno's offset arm parks towards the right in a
+// rear view. Both the water solver and the mesh use these dimensions.
+pub func rear_linkage (id: U32) -> (reach: F32): Blade =>
+  if id == fleet.trueno: return $wiper.Blade { x: -202.0, y: 19.0, heel: 245.0, tip: reach }
+  return $wiper.Blade { x: 52.0, y: 38.0, heel: 79.0, tip: reach }
+
 func rubber (glass: Screen) -> (surface: Glass) -> (right: Bool): Blade =>
   if not glass.rear: return linkage surface right
-  return $wiper.Blade { x: 52.0, y: 38.0, heel: 79.0, tip: if right then glass.reach else 0.0 }
+  return rear_linkage surface.id (if right then glass.reach else 0.0)
 
 // The rear motor takes 1.56 seconds to sweep and return, then
 // pauses for the rest of the four second cycle.
@@ -141,12 +147,13 @@ const stroke: F32 = 1.56
 pub func rear_clock (time: F32) -> (number: U32): F32 =>
   return cycle * wrap 1.0 (wrap 1000.0 time * 0.25 + number.to_f32 * 0.317)
 
-pub func rear_angle (motor: F32): F32 =>
+pub func rear_angle (id: U32) -> (motor: F32): F32 =>
   let phase = min 1.0 (wrap cycle motor / stroke)
-  return -1.39 * cos (6.2831853 * phase)
+  let crank = cos (6.2831853 * phase)
+  return if id == fleet.trueno then 0.493 + 0.938*crank else -1.39*crank
 
 func position (id: U32) -> (rear: Bool) -> (motor: F32): F32 =>
-  return if rear then rear_angle motor else blade_at id motor
+  return if rear then rear_angle id motor else blade_at id motor
 
 // Successive showers, blown across the whole valley. Use world metres
 // rather than lap distance so nearby cars pass through the same weather.

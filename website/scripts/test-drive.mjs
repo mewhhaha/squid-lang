@@ -712,14 +712,17 @@ function checkHatchWiper(id, glass) {
   const length = Math.hypot(sill - roof, rear - front);
   assert(base > top && roof > sill && front > rear);
   for (let step = 0; step <= 600; step++) {
-    const angle = 1.39 * (step / 300 - 1);
+    const angle = id === 0 ? 1.431 - (1.876 * step) / 600 : 1.39 * (step / 300 - 1);
     const sin = Math.sin(angle),
       cos = Math.cos(angle);
     for (const [x, y] of edge) {
-      const along = 0.038 + y * cos - x * sin;
-      const across = 0.052 + y * sin + x * cos;
+      const along = (id === 0 ? 0.019 : 0.038) + y * cos - x * sin;
+      const across = (id === 0 ? -0.202 : 0.052) + y * sin + x * cos;
       const half = base + ((top - base) * along) / length;
       assert(along > 0.024 && along < length - 0.024 && Math.abs(across) < half - 0.024);
+      if (id === 0) {
+        assert(along > 0.046 && along < length - 0.052 && Math.abs(across) < half - 0.112);
+      }
     }
   }
 }
@@ -1599,7 +1602,7 @@ function checkSideGlass(car, points, indices) {
 // still face outward. A projecting lock must clear that surface.
 function checkDoorPress(car, points, raw, indices) {
   if (car !== 0 && car !== 4) return;
-  const [height, along, depth] = (car === 0 ? [804.1, -387, 15] : [753.47, -401, 22]).map(
+  const [height, along, depth] = (car === 0 ? [774.22, -387, 15] : [753.47, -401, 22]).map(
     (mm) => mm / 1000,
   );
   for (const sign of [-1, 1]) {
@@ -1657,8 +1660,6 @@ function checkDoorPress(car, points, raw, indices) {
   }
 }
 
-// The rear lamps are line sources in plate coordinates. Decode their
-// positions as the material does, then locate the two physical lenses.
 // The same light body is drawn three ways. Shadows and ghosts stop at
 // the helmet. In colour, the panes must leave the entire crew visible.
 function checkDistantCabin(id, points, source) {
@@ -1707,7 +1708,9 @@ function checkDistantCabin(id, points, source) {
   return buffer.subarray(0, exterior);
 }
 
-function checkPlates(points, words, distant) {
+// The rear lamps are line sources in plate coordinates. Decode their
+// positions as the material does, then locate the two physical lenses.
+function checkPlates(points, words, triangles, distant) {
   const lamps = [],
     faces = [[], []];
   for (let j = 0; j < points.length; j += 8) {
@@ -1726,6 +1729,31 @@ function checkPlates(points, words, distant) {
       [bottom, top] = limits(face, 1);
     assert(Math.abs(right - left - 300 - (spec & 255)) < 0.001);
     assert(Math.abs(top - bottom - ((spec >>> 8) & 255)) < 0.001);
+    // A tilted lens backing can clear the top of the recess and
+    // still stick through the plate at the bottom. Keep the area
+    // inside its rolled margin clear on both versions of the body.
+    const sign = rear ? -1 : 1;
+    const depth = sign * limits(face, 2)[1 - rear] + 0.01;
+    for (let k = 0; k < triangles.length; k += 3) {
+      const a = triangles[k] * 8,
+        b = triangles[k + 1] * 8,
+        c = triangles[k + 2] * 8;
+      if (
+        1000 * Math.max(sign * points[a + 2], sign * points[b + 2], sign * points[c + 2]) <=
+        depth
+      )
+        continue;
+      if (
+        1000 * Math.min(points[a + 1], points[b + 1], points[c + 1]) >= top - 7 ||
+        1000 * Math.max(points[a + 1], points[b + 1], points[c + 1]) <= bottom + 7
+      )
+        continue;
+      assert(
+        1000 * Math.min(points[a], points[b], points[c]) >= right - 10 ||
+          1000 * Math.max(points[a], points[b], points[c]) <= left + 10,
+        "bodywork crosses the number plate",
+      );
+    }
     if (!rear || distant) continue;
     const slot = words[face[0] + 6];
     for (const side of [-1, 1]) {
@@ -2227,9 +2255,9 @@ for (let batch = 0; batch < 64; batch++) {
         if ((name >= 272 && name < 278) || (name >= 290 && name < 296)) {
           const simple = name >= 290;
           const id = name - (simple ? 290 : 272);
-          checkPlates(points, words.subarray(i + 4, i + 4 + points.length), simple);
+          const shellIndices = words.subarray(i + 4 + points.length, i + 2 + words[i + 1]);
+          checkPlates(points, words.subarray(i + 4, i + 4 + points.length), shellIndices, simple);
           if (simple) {
-            const shellIndices = words.subarray(i + 4 + points.length, i + 2 + words[i + 1]);
             assert(shellIndices.length <= 5000 * 3, "distant body exceeds triangle budget");
             const exterior = checkDistantCabin(id, points, shellIndices);
             distantLenses.set(id, lensFaces(points, exterior, true));
@@ -2524,7 +2552,7 @@ for (let batch = 0; batch < 64; batch++) {
             }
           }
           const spans = [
-            [55, 17],
+            [42, 26],
             [36, 71],
             [54, 52],
             [57, 30],
@@ -2537,7 +2565,7 @@ for (let batch = 0; batch < 64; batch++) {
               "reverse lens extent " + car,
             );
           const surfaces = [
-            [1971, 2086],
+            [1971, 2075],
             [2145, 2160],
             [1981, 2015],
             [2015, 2015],
@@ -2550,7 +2578,7 @@ for (let batch = 0; batch < 64; batch++) {
             "axial reach of lamps " + car + " " + front + " " + rear,
           );
           const widths = [
-            [97, 65, 213, 74],
+            [97, 65, 176, 47],
             [162, 71, 146, 71],
             [89, 89, 165, 53],
             [90, 90, 57, 48],
@@ -2795,7 +2823,7 @@ let parked = false,
   const rearArm = new RearWiper({ context });
   const firstStroke = starts.length,
     beforeStroke = stopped;
-  const tickRear = (t, age, reach = 0.565, seek = false, half = false) =>
+  const tickRear = (t, age, reach = 0.695, seek = false, half = false) =>
     rearArm.update(age / 4, reach, 1, 1, 22 + t, seek, half);
   tickRear(0, 0, 0);
   tickRear(0.1, 0.1, 0);
@@ -2808,10 +2836,10 @@ let parked = false,
   tickRear(0.45, 0.1);
   assert.equal(starts.length - firstStroke, 2);
   assert.equal(stopped - beforeStroke, 2);
-  tickRear(0.5, 0.125, 0.565, false, true);
-  tickRear(0.55, 0.15, 0.565, false, true);
-  tickRear(0.6, 0.175, 0.565, false, true);
-  tickRear(0.65, 0.075, 0.565, true);
+  tickRear(0.5, 0.125, 0.695, false, true);
+  tickRear(0.55, 0.15, 0.695, false, true);
+  tickRear(0.6, 0.175, 0.695, false, true);
+  tickRear(0.65, 0.075, 0.695, true);
   tickRear(0.7, 0.125);
   tickRear(0.75, 0.175, 0);
   tickRear(0.8, 1.65, 0.493);
@@ -3084,7 +3112,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   let head, models, audio, instruments, lights, water, cues, condition, overlay, pressure, sheets;
   const compare = matched < 450;
   const samples = compare ? 128 : 533;
-  let controls;
+  let controls, rearFilm;
   game.step(
     new Float32Array([dt, held, pressed, 1280, 720, samples, 0, 0, 0, +economy, x, y, +compare]),
     (reply) => {
@@ -3265,13 +3293,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             }
           } else {
             assert.equal(parcel.length % 8, 0);
-            if (reply[i] === 36) {
-              for (let k = 0; k < parcel.length; k += 8) {
-                assert.equal(parcel[k], 52);
-                assert.equal(parcel[k + 1], 38);
-                assert(parcel[k + 2] >= 79 && parcel[k + 2] <= 565);
-              }
-            }
+            if (reply[i] === 36) rearFilm = parcel;
           }
         }
         if (reply[i] === 33) {
@@ -3684,6 +3706,21 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
   assert.equal(lights.length, 120);
   assert(lights.every(Number.isFinite));
   const choice = cues[10];
+  if (rearFilm?.length) {
+    // The thin film is tagged with the actual pivot, radius and
+    // start/end angles, even after the motor has changed direction.
+    assert([0, 2, 4].includes(choice));
+    const [pivotX, pivotY, heel, tip, lower, upper] =
+      choice === 0 ? [-202, 19, 245, 695, -0.445, 1.431] : [52, 38, 79, 493, -1.39, 1.39];
+    for (let k = 0; k < rearFilm.length; k += 8) {
+      assert.equal(rearFilm[k], pivotX);
+      assert.equal(rearFilm[k + 1], pivotY);
+      assert(rearFilm[k + 2] >= heel && rearFilm[k + 2] <= tip);
+      for (const angle of [rearFilm[k + 4], rearFilm[k + 5]]) {
+        assert(angle >= lower - 0.0001 && angle <= upper + 0.0001);
+      }
+    }
+  }
   assert.deepEqual(closePanels, new Set(head[28] === -1 ? [270, 540 + choice] : []));
   let economyLights = "";
   if (instruments && choice === 5) {
@@ -3769,19 +3806,24 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const armAt = REAR_WIPERS + 4 * car;
     const sweeps = condition.subarray(armAt, armAt + 4);
     const [sill, back, up, slope] = condition.subarray(96 + 4 * car, 100 + 4 * car);
-    assert(Math.abs(sill - [0.915, 0.897, 0.925, 0.949, 0.848, 0.906][id]) < 0.0001);
-    assert(Math.abs(back + [1.812, 1.401, 1.84, 1.198, 1.617, 1.235][id]) < 0.0001);
+    assert(Math.abs(sill - [0.942, 0.897, 0.925, 0.949, 0.848, 0.906][id]) < 0.0001);
+    assert(Math.abs(back + [1.783, 1.401, 1.84, 1.198, 1.617, 1.235][id]) < 0.0001);
     assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
     if ([0, 2, 4].includes(id)) {
       // The tip must fit below the roof even in mid sweep.
       const tip = Math.max(...rearEdges[id].map(([, distance]) => distance));
-      assert(sill + (0.038 + tip) * up < glassTop(id));
+      assert(sill + ((id === 0 ? 0.019 : 0.038) + tip) * up < glassTop(id));
       const [current, last, rearPhase, reach] = sweeps;
       assert(Math.abs(reach - tip) < 0.00001);
-      assert(Math.abs(last) <= 1.391);
+      if (id === 0) {
+        const heel = Math.min(...rearEdges[id].map(([, distance]) => distance));
+        assert(Math.abs(heel - 0.245) < 0.00001 && Math.abs(tip - 0.695) < 0.00001);
+        assert(last >= -0.446 && last <= 1.432);
+      } else assert(Math.abs(last) <= 1.391);
       assert(rearPhase >= 0 && rearPhase < 1);
       const clock = (head[15] % 1000) * 0.25 + [86, 23, 9, 18, 21, 6][id] * 0.317;
-      const expected = -1.39 * Math.cos(Math.min(1, (clock % 1) / 0.39) * 2 * Math.PI);
+      const turn = Math.cos(Math.min(1, (clock % 1) / 0.39) * 2 * Math.PI);
+      const expected = id === 0 ? 0.493 + 0.938 * turn : -1.39 * turn;
       assert(Math.abs(current - expected) < 0.001);
     } else {
       assert.equal(rearEdges[id].length, 0);
@@ -3884,14 +3926,18 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     assert(braking >= 0 && braking <= 1);
     const [backup, height, reach, flux] = lights.subarray(96 + 4 * car, 100 + 4 * car);
     assert.equal(backup < 0, id === 3 || id === 5);
-    assert(Math.abs(height - [0.661, 0.664, 0.794, 0.353, 0.585, 0.496][id]) < 1e-4);
+    assert(Math.abs(height - [0.697, 0.664, 0.794, 0.353, 0.585, 0.496][id]) < 1e-4);
     assert(
-      Math.abs(reach - 0.5 * lengths[id] - [-0.012, -0.001, 0.001, 0.045, -0.022, 0.004][id]) <
+      Math.abs(reach - 0.5 * lengths[id] - [-0.026, -0.001, 0.001, 0.045, -0.022, 0.004][id]) <
         1e-4,
     );
     assert(flux >= 0 && flux <= 1);
+    if (id === 0) {
+      assert(Math.abs(tailOut - 0.562) < 0.0001);
+      assert(Math.abs(backup - 0.474) < 0.0001);
+    }
     if (id === 5) assert(Math.abs(tailOut - (braking > 0.14 ? 0.65766 : 0.665078)) < 0.0001);
-    const lampHeights = [0.665, 0.664, 0.681, 0.64, 0.634, braking > 0.14 ? 0.622016 : 0.693335];
+    const lampHeights = [0.74, 0.664, 0.681, 0.64, 0.634, braking > 0.14 ? 0.622016 : 0.693335];
     assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
     const key = 2 * id + Number(braking > 0.14);
     if (!checkedLamps.has(key)) {

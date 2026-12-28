@@ -471,12 +471,13 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     vec2 edge = vec2(1.0,0.0);
     float strip = 0.0;
     if (panda) {
-      // A black rocker, bright return and a dark pinstripe above the
-      // external rubbing strip. Continue the bands behind the bumpers.
-      float belt = 0.563 - 0.011 * q.z;
-      strip = max(1.0 - smoothstep(belt-0.052,belt-0.048,q.y), line(q.y,belt,0.017));
-      strip = max(strip, line(q.y,belt+0.052,0.009));
-      strip = max(strip, smoothstep(1.86, 2.01,-q.z) * (1.0 - smoothstep(0.755, 0.764, q.y)));
+      // Black below the thin body-colour rail. The wide vinyl
+      // stripe continues from the tops of the rails into the arch.
+      float belt = 0.558 - 0.011 * q.z;
+      strip = max(1.0 - smoothstep(belt-0.077,belt-0.073,q.y), line(q.y,belt,0.026));
+      float quarter = smoothstep(1.318,1.462,-q.z);
+      strip = max(strip, quarter*(1.0-smoothstep(belt+0.033,belt+0.041,q.y)));
+      strip = max(strip, smoothstep(1.877,1.935,-q.z) * (1.0 - smoothstep(0.808, 0.817, q.y)));
     }
     if (flank > 0.30) {
       if (skin.x > 0.0 && skin.y < 0.0) {
@@ -634,16 +635,21 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       vec3 mark = vec3(0.71,0.73,0.69)*(1.0-0.95*max(ink,line(oval,0.91,0.03)));
       s.tint = mix(s.tint,mark,1.0-smoothstep(1.0-aa,1.0+aa,oval));
     }
-    if (panda && q.z < -1.89 && q.y >= 0.766) {
-      // Black transfers follow the paint on the rolled tailgate.
+    if (panda && q.z < -1.84 && q.y >= 0.821) {
+      // The APEX transfer is wider and taller than the adjacent
+      // TWIN CAM 16. The lettering slopes with the rolled panel.
       bool left = q.x > 0.0;
-      vec2 uv = vec2(0.5) + vec2(0.513-side,q.y-0.818)/(left ? vec2(0.268,0.030) : vec2(0.181,0.035));
-      if (!left) uv.x = 1.0 - uv.x;
+      bool apex = left && side > 0.487;
+      vec2 size = apex ? vec2(0.170,0.038) : left ? vec2(0.174,0.021) : vec2(0.181,0.040);
+      float x = apex ? 0.574-side : left ? 0.399-side : side-0.539;
+      float y = q.y - (left && !apex ? 0.864 : 0.868);
+      vec2 uv = vec2(0.5) + vec2(x - (apex ? 0.21*y : 0.0),y) / size;
       if (all(lessThan(abs(uv - 0.5),vec2(0.5)))) {
-        float ink = wordmark(uv,left ? 9 : 0);
+        if (left && !apex) uv.x = (5.0+uv.x*11.0)/16.0;
+        float ink = wordmark(uv,apex ? 13 : left ? 9 : 0);
         s.tint = mix(s.tint,vec3(0.014),ink);
       }
-      joint(edge,side,0.688,0.0027*smoothstep(0.764,0.796,q.y));
+      joint(edge,side,0.686,0.0023*smoothstep(0.816,0.829,q.y));
     }
     if (french) {
       float belt = 0.494-0.002*q.z;
@@ -652,6 +658,12 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     }
     competition_panel(s,q,flank);
     shut_line(s,edge);
+  } else if (panda && side > 0.72 && abs(q.z+0.653) < 0.064) {
+    // Small black transfer on the painted rear section of the rail.
+    vec2 uv = vec2(-sign(q.x)*(q.z+0.653),q.y-0.504+0.011*q.z) / vec2(0.118,0.023)+0.5;
+    if (all(lessThan(abs(uv-0.5),vec2(0.5)))) {
+      s.tint = mix(s.tint,vec3(0.014),wordmark(uv,0));
+    }
   }
 #if defined(CAR) && !defined(OUTSIDE)
   float distance_to_eye = length(at);
@@ -1304,6 +1316,12 @@ void main() {
       float running = extra > 0.9 ? 0.146+0.38*rear.pool+0.62*rear.mirror+0.67*rear.wire : 0.039;
       float lamp = running+boost*(0.43+0.93*rear.pool+2.55*rear.mirror+4.22*rear.wire);
       lamp *= rear.cover;
+      if (badge.w == 86.0) {
+        // The lower half of the two-cell unit sits behind smoked
+        // acrylic. The reverse insert has its own unfiltered lens.
+        float open_part = smoothstep(0.719,0.724,lens_at.y);
+        lamp *= 0.33+0.67*open_part;
+      }
       if (badge.w == 23.0) {
         float seam = max(line(abs(lens_at.x),0.532,0.0018), line(lens_at.y,0.604,0.0014));
         lamp *= 1.0-0.71*seam*(1.0-smoothstep(3.0,12.0,length(at)));

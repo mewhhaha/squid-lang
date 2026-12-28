@@ -40,20 +40,24 @@ float wiped(vec2 pane, float slot) {
 }
 
 float rear_clear(vec2 pane, inout float rim) {
-  vec2 p = pane-HATCH_PIN;
+  vec3 arm = hatch_linkage(badge.w);
+  vec2 p = pane-arm.xy;
   float r = length(p);
   float tip = rear_sweep.w;
-  if (r <= 0.075 || r > tip + 0.016) return 0.0;
+  if (r <= arm.z-0.004 || r > tip + 0.016) return 0.0;
   float angle = atan(p.x,p.y);
-  if (abs(angle) > HATCH_SPAN) return 0.0;
+  // Invert the signed travel of the crank, including the offset
+  // centre and opposite park direction on the three-door AE86.
+  float crank = badge.w == 86.0 ? (angle-0.493)/0.938 : angle/(-1.39);
+  if (abs(crank) > 1.0) return 0.0;
   float phase = rear_sweep.z;
-  float outstroke = HATCH_STROKE * acos(clamp(-angle/HATCH_SPAN,-1.0,1.0))/(2.0*PI);
+  float outstroke = HATCH_STROKE * acos(crank)/(2.0*PI);
   float age = min(fract(phase-outstroke),fract(phase-(HATCH_STROKE-outstroke)));
   // A thin rim pushed beyond the tip breaks into beads after the stroke.
   float ridge = abs(r - tip - 0.005 - 0.0017*sin(32.0*angle));
   float beads = 0.5 + 0.5*sin(76.0*angle+sin(angle*31.0)*2.1);
   rim = (1.0-smoothstep(0.001,0.006,ridge)) * max(0.0,1.0-age*3.2+0.42*beads);
-  float band = smoothstep(0.075,0.083,r) * (1.0-smoothstep(tip-0.004,tip+0.004,r));
+  float band = smoothstep(arm.z-0.004,arm.z+0.004,r) * (1.0-smoothstep(tip-0.004,tip+0.004,r));
   return band * (0.97-0.88*smoothstep(0.0,0.76,age * (0.42+0.58*weather.x)));
 }
 

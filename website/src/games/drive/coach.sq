@@ -29,7 +29,7 @@ pub func profile (id: U32): Profile => case id of
   3 => $Profile { id, nose: 0.756, waist: 0.932, tail: 0.949, drop: 0.145, rake: 1.0, sill_z: 0.698, screen_z: 0.264, roof_z: -0.835, hatch_z: -1.198, narrow: 0.596 }
   4 => $Profile { id, nose: 0.751, waist: 0.847, tail: 0.848, drop: 0.123, rake: 0.0, sill_z: 0.689, screen_z: 0.182, roof_z: -1.055, hatch_z: -1.617, narrow: 0.587 }
   5 => $Profile { id, nose: 0.868, waist: 0.905, tail: 0.906, drop: 0.016, rake: 0.0, sill_z: 0.823, screen_z: 0.489, roof_z: -0.919, hatch_z: -1.235, narrow: 0.601 }
-  _ => $Profile { id, nose: 0.648, waist: 0.882, tail: 0.915, drop: 0.086, rake: 0.0, sill_z: 0.808, screen_z: 0.147, roof_z: -0.904, hatch_z: -1.812, narrow: 0.621 }
+  _ => $Profile { id, nose: 0.648, waist: 0.882, tail: 0.942, drop: 0.119, rake: 0.0, sill_z: 0.808, screen_z: 0.147, roof_z: -0.904, hatch_z: -1.783, narrow: 0.621 }
 
 pub func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
   // The door skin terminates at the lower edge of the side glass.
@@ -44,6 +44,9 @@ pub func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
     return lerp (k*k*(3.0-2.0*k)) (k*k*(0.39+0.61*k)) p.rake)
   let deck = if p.drop > 0.0 then p.drop * sweep (0.0-p.hatch_z) (end-margin) (0.0-z) else 0.0
   let belt = lerp p.waist p.tail t - deck
+  if p.id == fleet.trueno and z >= p.hatch_z and z <= p.sill_z:
+    let fade = smoothstep p.hatch_z (p.hatch_z+0.211) z * (1.0-smoothstep (p.sill_z-0.191) p.sill_z z)
+    return belt - sideglass.drop p.id t * fade
   if p.id == fleet.peugeot and z > p.sill_z:
     let f = clamp 0.0 1.0 ((z-p.sill_z)/(end-margin-p.sill_z))
     return lerp belt p.nose (f*(0.111+0.242*f+0.647*f*f*f*f))
@@ -54,10 +57,11 @@ pub func shoulder (p: Profile) -> (end: F32) -> (z: F32): F32 =>
     let f = clamp 0.0 1.0 ((z-p.sill_z)/(end-margin-p.sill_z))
     return lerp belt p.nose (f*(0.712+0.288*f))
   if p.id == fleet.trueno and z < p.hatch_z:
-    // The top of the liftback stands above the quarter panels.
-    // Carry it aft to a narrow roll before the lettering and latch.
+    // The three-door liftback has a short flat behind the glass.
+    // The last pressing turns down to meet the dark lamp moulding.
     let f = clamp 0.0 1.0 ((p.hatch_z-z)/(end-margin+p.hatch_z))
-    return p.tail + 0.018*smoothstep 0.0 0.45 f - p.drop*smoothstep 0.52 1.0 f
+    let lip = clamp 0.0 1.0 ((f-0.534)/0.466)
+    return p.tail - p.drop*lip*lip*(0.175+0.825*lip)
   if p.id == fleet.trueno and z > p.sill_z:
     // The wedge falls continuously from the windscreen. A second,
     // steeper radius turns the foreedge down over the pop-up lamps.
@@ -179,6 +183,10 @@ pub func flank_point (car: Chassis) -> (way: F32) -> (h: F32) -> (z: F32): (Vec3
   return (vec (way * height car p d z h) h z, (facing car p d z h way).normalized)
 
 func rise (p: Profile) -> (end: F32) -> (z: F32): F32 =>
+  if p.id == fleet.trueno and z < p.hatch_z:
+    let distance = 0.466*(end-margin+p.hatch_z)
+    let lip = clamp 0.0 1.0 (1.0-(end-margin+z)/distance)
+    return 0.0-p.drop*lip*(0.350+2.475*lip)/distance
   return (shoulder p end (z - 0.001) - shoulder p end (z + 0.001)) * 500.0
 
 // Keep the centres of the panels within a few centimetres of a
@@ -387,6 +395,8 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
     let run = smoothstep 0.0 0.207 arc
     let slope = smoothstep 0.827 1.0 arc
     return (0.008+0.020*run-0.015*slope)*(1.0-t*t)+0.0065*rise*run*(1.0-slope)
+  if car.id == fleet.trueno and z < 0.0:
+    return 0.008*(1.0-t*t)
   if car.id == fleet.trueno and z > 0.0:
     let distance = z-p.sill_z
     let rise = 0.007+0.026*smoothstep 0.0 0.097 distance
@@ -450,7 +460,7 @@ func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
   // and the apron. Keep the rear edge under the lower window gasket.
   let start = if sign < 0.0 then 0.0 - p.hatch_z else p.sill_z
   let amount = smoothstep (max start (end - margin - 0.19)) (end - margin) (abs z)
-  let lip = if car.id == fleet.trabant and z < 0.0 then 0.56 else if car.id == fleet.escort then 0.28 else if car.id == fleet.bmw then (if z > 0.0 then 0.91 else 0.31) else if car.id == fleet.trueno then 0.18 else if car.id == fleet.golf then (if z > 0.0 then 0.67 else 0.19) else (if z > 0.0 then 0.43 else 0.36)
+  let lip = if car.id == fleet.trabant and z < 0.0 then 0.56 else if car.id == fleet.escort then 0.28 else if car.id == fleet.bmw then (if z > 0.0 then 0.91 else 0.31) else if car.id == fleet.trueno then (if z > 0.0 then 0.18 else 0.296) else if car.id == fleet.golf then (if z > 0.0 then 0.67 else 0.19) else (if z > 0.0 then 0.43 else 0.36)
   let nose = z + sign * amount * (round_end t * lip)
   let inset = plan d end nose - plan d end z
   let h = top + press car p d z t
@@ -618,16 +628,17 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
         let k = panel + i
         out := if way > 0.0 then triangle self panel k (k + 1) else triangle self panel (k + 1) k
 
-  // The GTIs carry a moulded guard. On the other shells the sheet is
-  // pressed out over the tyre and doubled over on the inner edge.
+  // The GTIs carry moulded guards. On the two-tone AE86 the
+  // narrower black edge runs into the dark band over the doors.
   let lining = out.count
-  let guard = car.id == fleet.golf or car.id == fleet.peugeot
+  let coupe = car.id == fleet.trueno
+  let guard = car.id == fleet.golf or car.id == fleet.peugeot or coupe
   let bright = car.id == fleet.trabant
   if simple and not (guard or bright): return out
   let lip = if guard then trim else if bright then stuff 0xbfc4c4 0.119 0.96 shape.trim 0.97 else skin
   let fold_over = bright or car.id == fleet.escort
-  let offset = if guard then 0.012 else if bright then 0.007 else if car.id == fleet.escort then 0.008 else 0.003
-  let span = if guard then 0.062 else if bright then 0.039 else 0.026
+  let offset = if coupe then 0.005 else if guard then 0.012 else if bright then 0.007 else if car.id == fleet.escort then 0.008 else 0.003
+  let span = if coupe then 0.048 else if guard then 0.062 else if bright then 0.039 else 0.026
   for i in 0..corners + 1:
     if simple and i%2 != 0: continue
     let (well,top) = tub car (centre > 0.0) i
@@ -638,7 +649,7 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
     // Round off the end of the polished strip where it meets
     // the sill. The right and left returns share the same curl.
     let foot = min i (corners-i)
-    let taper = if bright then 0.095+0.905*smoothstep 0.0 3.2 foot.to_f32 else 1.0
+    let taper = if bright then 0.095+0.905*smoothstep 0.0 3.2 foot.to_f32 else if coupe then 0.44+0.56*smoothstep 0.387 0.566 y else 1.0
     let edge = (func (t: F32) -> (extra: F32): Vec3 =>
       let h = y + radial.y * (span * taper * t)
       let along = z + radial.z * (span * taper * t)

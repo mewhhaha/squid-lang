@@ -2402,7 +2402,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
       let number = word stripes car.chassis.id >> 24
       let motor = rain.rear_clock state.time.to_f32 number
       let last = if cut then motor else rain.rear_clock shutter.previous_time number
-      condition := self.extend #[rain.rear_angle motor, rain.rear_angle last, motor*0.25, tip*0.001]
+      condition := self.extend #[rain.rear_angle car.chassis.id motor, rain.rear_angle car.chassis.id last, motor*0.25, tip*0.001]
     else:
       condition := self.extend #[0.0,0.0,0.0,0.0]
   condition := complete_row self size 4

@@ -4224,36 +4224,44 @@ func check_backlight (): Unit ! { test.Test } =>
     let sheet = rain.dimensions spec.id a b
     sheet.run := 0.0-self
     use test.holds "millimetre field covers the rear" (sheet.span < 1280.0 and sheet.base < 800.0)
-    // Use real times on both passes through vertical. The same
-    // drops stay on the three saloons without a motor.
+    // At quarter periods the blade passes through the middle
+    // of its arc in opposite directions.
+    let arm = rain.rear_linkage id tip
+    let (sa,ca) = sin_cos (if id == fleet.trueno then 0.493 else 0.0)
     for middle in #[0.39,1.17]:
       for hz in #[20.0,24.0,30.0,60.0,120.0,240.0]:
         let dt = 1.0 / hz
         let from = middle - 0.4*dt
         let to = middle + 0.6*dt
-        for late in #[false,true]:
-          let glass = rain.backlight 51 tip
-          glass.last := 1.0
-          glass.motor := from
-          glass.blade := -1.39*cos (6.2831853 * (from/1.56))
-          let d = bead 0.91
-          d.x := 52.0
-          d.y := 38.0 + 402.0
-          d.birth := 1.0 + (if late then 0.96 else 0.03)*dt
-          glass.beads := self.push d
-          glass := rain.expose self (1.0+dt) dt 0.0 calm 0.0 0.0 to sheet #[] #[] 1.0
-          let hit = fitted and not late
-          use test.eq "swept contact at time of arrival" (if hit then 0u32 else 1u32) glass.beads.length
-          let pooled = 0.0
-          for p in glass.near:
-            pooled := self+p.water
-          use test.holds "one collection on the moving blade" ((pooled > 0.0) == hit)
-          let unused = 0.0
-          for p in glass.far:
-            unused := self+p.water
-          use test.near "no second rear arm" 0.0 0.0 unused
-          if hit:
-            use test.near "single deposit" 0.00002 (rain.volume 0.91*0.94) pooled
+        // At 240 Hz the offset arm has moved 3.54 mm at 402 mm
+        // radius when the late bead arrives, still on the 8.6 mm
+        // strip. Farther along the blade it has already cleared.
+        let angle = (if id == fleet.trueno then 0.938 else 1.39) * sin (6.2831853 * (0.56*dt/1.56))
+        for radius in #[402.0,585.0]:
+          if radius > 402.0 and id != fleet.trueno: continue
+          for late in #[false,true]:
+            let glass = rain.backlight 51 tip
+            glass.last := 1.0
+            glass.motor := from
+            glass.blade := rain.rear_angle id from
+            let d = bead 0.91
+            d.x := arm.x + radius*sa
+            d.y := arm.y + radius*ca
+            d.birth := 1.0 + (if late then 0.96 else 0.03)*dt
+            glass.beads := self.push d
+            glass := rain.expose self (1.0+dt) dt 0.0 calm 0.0 0.0 to sheet #[] #[] 1.0
+            let hit = fitted and (not late or radius*sin angle < 4.3)
+            use test.eq "swept contact at time of arrival" (if hit then 0u32 else 1u32) glass.beads.length
+            let pooled = 0.0
+            for p in glass.near:
+              pooled := self+p.water
+            use test.holds "one collection on the moving blade" ((pooled > 0.0) == hit)
+            let unused = 0.0
+            for p in glass.far:
+              unused := self+p.water
+            use test.near "no second rear arm" 0.0 0.0 unused
+            if hit:
+              use test.near "single deposit" 0.00002 (rain.volume 0.91*0.94) pooled
     if not fitted: continue
     for number in #[86u32,9u32,21u32]:
       for time in #[0.0,0.16,1.1,2.7,3.8,31.2,999.5]:
@@ -4266,12 +4274,13 @@ func check_backlight (): Unit ! { test.Test } =>
         let glass = rain.backlight 13 tip
         glass.last := 2.0
         glass.motor := edge - 0.43*dt
-        glass.blade := -1.39*cos (6.2831853*(glass.motor/1.56))
-        let arm = $wiper.Blade { x: 52.0, y: 38.0, heel: 79.0, tip }
+        glass.blade := rain.rear_angle id glass.motor
         glass.near := wiper.catch self arm 304.0 9.0 0.27
         glass := rain.expose self (2.0+dt) dt 0.0 calm 0.0 0.0 (edge+0.57*dt) sheet #[] #[] 1.0
         use test.near "reversal instant" 0.00001 (2.0+0.43*dt) glass.spill.born
-        use test.near "full stroke" 0.00001 (if edge < 1.0 then 1.39 else -1.39) glass.spill.blade
+        let away = if id == fleet.trueno then -0.445 else 1.39
+        let home = if id == fleet.trueno then 1.431 else -1.39
+        use test.near "full stroke" 0.00001 (if edge < 1.0 then away else home) glass.spill.blade
         let stored = 0.0
         let clay = 0.0
         for p in glass.spill.near:

@@ -860,19 +860,26 @@ shader integrates the slope across the pixel and calculates how much
 of the opening actually falls inside it, including diagonal cuts. The early Golf has a separate front
 quarter light. The E30 reverses the rake of the rear window at the sill.
 
-The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,
-lifting lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
-follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
-See the side view of the three-door on pages 6–7, the raised lamps on
-8–9 and the hatch on 15. The upper drawing on
-[page 29](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=29)
-gives the three-door GT Apex outline. The bonnet descends from the cowl
-in a continuous arc and the rear pressing rises into a short lip above
-the lamp panel. The window openings, door joints, lower apron and
-wheel centres use that same profile. The catalogue scan is too small
-for an exact reconstruction. The radii and panel depths are estimates.
+The [two-tone rails](mouldings.sq), bonnet, [lifting lamps](trueno.sq)
+and tail lenses follow Toyota’s Japanese Sprinter Trueno catalogue.
+[Pages 6–7](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6)
+show the dark arch trim and narrow painted rail.
+[Pages 8–9](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=8)
+show the raised lamps on a two-door. The three-door GT Apex uses the
+[hatch on pages 14–15](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=15)
+and the upper set of drawings on
+[page 29](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=29).
+The wheel centres, window openings, door joints, bonnet and lower apron
+share this outline.
+
 The [1985 FIA form, A-5275 p. 1](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86)
-also shows the three-door with its lights down from both ends.
+shows the three-door from both ends. The
+[early GT Apex in colour](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex_rear.jpg)
+shows the short flat behind the glass, the dark upper strip, amber
+corners, upright reverse inserts and bump stops beside the plate.
+The rear clusters lean forward with the liftback. The strip curves
+around the back of each wing. The panel radii, lens depths, wiper
+dimensions and angles are estimates from those views.
 
 Select the Trueno in the garage to watch its lamps rise. The driver
 waits for the lift before blipping the throttle. Changing class or
@@ -2039,7 +2046,10 @@ clears a fan across the hatch every four seconds.
 The player's rear pane runs the same [water simulation](rain.sq) as
 the windscreen. A rear blade takes 1.56 seconds to sweep and return.
 Each pass collects water in 32 sections along the rubber. The Golf and
-205 sweep out to 493 mm and the Trueno reaches 565 mm. The three
+205 sweep out to 493 mm. On the Trueno the spindle is 202 mm to the
+left of centre in a rear view. A 450 mm blade sweeps between radii
+245 and 695 mm and parks to the right. The motor, released water,
+cleared area and shader use the same asymmetric arc. The three
 saloons rely on gravity, airflow and acceleration alone. Turning the
 camera away leaves the drops in motion. In addition to direct impacts,
 the wake returns a small, estimated share of the tyre spray and clay

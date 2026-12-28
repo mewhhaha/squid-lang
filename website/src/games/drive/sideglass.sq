@@ -26,7 +26,7 @@ pub func cut (id: U32): Cut => case id of
   3 => $Cut { foot: -0.251, head: -0.242, wide: 0.238, thin: 0.215, door: 0.040, quarter: 0.094 }
   4 => $Cut { foot: -0.508, head: -0.505, wide: 0.513, thin: 0.076, door: 0.063, quarter: 0.109 }
   5 => $Cut { foot: -0.193, head: -0.183, wide: 0.248, thin: 0.126, door: 0.075, quarter: 0.092 }
-  _ => $Cut { foot: -0.548, head: -0.416, wide: 0.124, thin: 0.083, door: 0.037, quarter: 0.046 }
+  _ => $Cut { foot: -0.548, head: -0.416, wide: 0.089, thin: 0.083, door: 0.037, quarter: 0.046 }
 
 // Two of the subdivisions are the Golf vent and the BMW kick-up.
 // Use the exact same positions on the turned metal and the frame.
@@ -144,6 +144,13 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
 func between (low: Vec3) -> (high: Vec3) -> (t: F32): Vec3 =>
   return low + (high - low) * t
 
+// The AE86 side windows sit below both the scuttle and the third
+// door. Keep their lower corners on the same line as the side skin.
+pub func drop (id: U32) -> (t: F32): F32 => if id == fleet.trueno then 0.030 + 0.027*t else 0.0
+
+pub func lower (id: U32) -> (point: Vec3) -> (t: F32): Vec3 =>
+  return point - vec 0.0 (drop id t) 0.0
+
 // Common edge of the opening and the pressed pillar. The pillar
 // continues below the sill on its outer face only.
 pub func jamb (low: Vec3) -> (high: Vec3) -> (c: Cut) -> (way: F32) -> (front: Bool): (Vec3, Vec3) =>
@@ -154,6 +161,8 @@ pub func jamb (low: Vec3) -> (high: Vec3) -> (c: Cut) -> (way: F32) -> (front: B
 
 pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (front: Vec3) -> (end: Vec3) -> (back: Vec3) -> (pane: Bool) -> (simple: Bool): Shape =>
   let c = cut id
+  base := lower id self 0.0
+  back := lower id self 1.0
   let x = vec way 0.0 0.0
   let bright = id == fleet.escort or id == fleet.bmw
   let metal = if bright or id == fleet.trueno or id == fleet.trabant then paint else black
@@ -208,7 +217,13 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let crown = high - z * post
   let last = between d e bottom + z * 0.072 - x * 0.012
   let high_back = between d e top + z * 0.068 - x * 0.012
-  if id == fleet.bmw:
+  if id == fleet.trueno:
+    // The fixed glass has a short clipped corner at the end of
+    // the sill. Give the return its own vertex on the pressed edge.
+    let heel = last + z * 0.118
+    let tip = between last high_back 0.119 - z * 0.031
+    out := light self trail #[foot, d, trail[1], e, head] #[rear, heel, tip, high_back, crown] c.quarter way paint false pane simple
+  else if id == fleet.bmw:
     // Reverse the rake at the foot of the E30 quarter window.
     let hook = between last high_back 0.154 - z * 0.028
     out := light self trail #[foot, d, trail[1], e, head] #[rear, last + z * 0.104, hook, high_back, crown] c.quarter way paint true pane simple
