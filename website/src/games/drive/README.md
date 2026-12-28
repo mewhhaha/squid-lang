@@ -311,6 +311,12 @@ in the garage or use the keys there and during a race.
 
 Recovery starts you in first and preserves both switches.
 
+Tap **J**, push the right stick left or touch the centre of the windscreen
+to wash off a splash. Hold for more water. The pump runs for at least
+0.54 seconds. Both wipers switch to high, return to park twice after
+the spray ends and resume their rain setting. The washer is recorded
+with your driving inputs. You can also freeze the spray with **O**.
+
 The driver blips the engine when you pick a car. Hold the throttle during
 the countdown to build revs. The driver engages the clutch at green.
 With assists on, the driver targets the lower of peak torque rpm and
@@ -1641,6 +1647,17 @@ where the smear begins and where the water collects. Water arriving
 late in a frame has less time to flow along the rubber. The solver
 splits a frame at the top of the stroke and when the rubber parks.
 
+The [washer](washer.sq) is rally equipment on all six cars. Each bonnet
+carries two twin nozzles, aimed within reach of its own blades. The
+nominal flow is 3.6 ml/s per outlet. Liquid takes 40 ms to reach the
+nozzles, then follows a ballistic path under gravity with an estimate
+of the airflow up the glass. The visible [spray](shaders/jet.vert) and
+the landing times use the same trajectories. Each of the four jets
+feeds the pane in 60 parcels per second, even across a slow frame or
+an intermediate replay exposure. Their estimated retained volume
+forms a thin sheet, a mobile core and smaller droplets. You hear
+the [pump motor](washer.ts) spin up before the spray hits the glass.
+
 [Each wiper](wiper.sq) collects water and dirt in 32 sections along
 the rubber. Gravity, wind and centrifugal acceleration move the water.
 A conservative one-dimensional flow calculation transfers suspended
@@ -1649,7 +1666,11 @@ the [ridge of water](shaders/ridge.frag) clings to the old contact line,
 then breaks into beads at intervals based on the local capillary time.
 The other blade can collect them on the return stroke. This is a thin
 film approximation. A fixed wetting fraction accounts for the residue
-left on the pane. In heavy spray, new splashes and moving beads take
+left on the pane. As a drop reaches the rubber, the liquid already
+there can dilute a muddy streak or stain a clear one. The clay that
+leaves the streak joins the ridge, and vice versa.
+
+In heavy spray, new splashes and moving beads take
 priority over old clear specks after the contact and merge pass.
 
 The renderer adds the heights of the beads, ridges, rivulets and deposits.

@@ -4,6 +4,7 @@
 import { Vec3 } from "std/vector"
 import { vec } from "./bits"
 import * as fleet from "./fleet"
+import * as washer from "./washer"
 import * as mirrors from "./mirrors"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
@@ -605,6 +606,7 @@ pub func car (car: Chassis): (Shape, U32, U32, U32, U32) =>
   out := block self (vec 0.0 (p.tail - 0.103) (p.hatch_z + 0.164)) half 0.079 0.203 trim
   out := rear self car p
   out := front self car p
+  out := washer.install self car
   // Keep the dashboard, door cards and footwell contiguous. The
   // reflection in the windscreen sees only the dashboard. The driving
   // view draws the entire section, stopping before the cage and seat.

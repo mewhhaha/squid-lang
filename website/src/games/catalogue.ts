@@ -128,12 +128,13 @@ export const games: GameInfo[] = [
       ["G", "end the race and return to the garage"],
       ["V", "watch a demo in the garage, replay your finish or leave the replay"],
       ["H", "show or hide the race display"],
+      ["J or tap the windscreen", "wash the glass. Hold for a longer spray"],
       ["N", "toggle the co-driver’s intercom"],
       ["P", "pause"],
       ["R", "recover the car, retry an exercise or restart the replay"],
       [
         "Game controller",
-        "left stick to steer, triggers for pedals, right stick down for clutch, bumpers to shift, X for gearbox, Back for class and B for Drift School in the garage, right stick click for assists and left stick click for replay",
+        "left stick to steer, triggers for pedals, right stick down for clutch or left for washer, bumpers to shift, X for gearbox, Back for class and B for Drift School in the garage, right stick click for assists and left stick click for replay",
       ],
     ],
     move: [

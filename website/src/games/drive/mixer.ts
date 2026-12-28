@@ -9,7 +9,8 @@ import hardware from "./levers.mp3?url";
 import { StereoPair } from "./ears";
 import { Levers } from "./levers";
 import { Retractors } from "./retractors";
-import { PEDALS, RETRACTORS } from "./view";
+import { Washer } from "./washer";
+import { PEDALS, RETRACTORS, WASHER } from "./view";
 import calls from "./calls.mp3?url";
 
 const rate = 32000;
@@ -134,6 +135,7 @@ export class RallyMix {
   #doppler = 1;
   readonly #levers = new Levers();
   readonly #retractors: Retractors;
+  readonly #washer: Washer;
   #hardware?: AudioBuffer;
   #strike = -1;
   #splash = -1;
@@ -164,6 +166,7 @@ export class RallyMix {
     this.#carBody = new StereoPair(context);
     this.#carBody.output.connect(this.#motor);
     this.#retractors = new Retractors(this.#carBody.input);
+    this.#washer = new Washer(this.#carBody.input);
     this.#wheels = new StereoPair(context);
     this.#wheels.output.connect(this.#main);
     this.#synth = context.createGain();
@@ -323,6 +326,13 @@ export class RallyMix {
     // tailpipe and the individual tyre contacts move with the car.
     const body = cues[43] ?? 0;
     this.#carBody.move(cues, 63, when);
+    this.#washer.update(
+      linkage?.[WASHER] ?? 0,
+      linkage?.[WASHER + 1] ?? 0,
+      gain * (cabin ? 1 : 0.47),
+      when,
+      seek,
+    );
     this.#wheels.move(cues, 70, when);
     const steel = cues[22] === 1;
     const strength = cues[23] ?? 0;

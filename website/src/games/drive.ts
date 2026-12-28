@@ -94,6 +94,8 @@ import illumination from "./drive/shaders/light.frag?raw";
 import meter from "./drive/shaders/meter.frag?raw";
 import mist from "./drive/shaders/mist.frag?raw";
 import sheetFragment from "./drive/shaders/sheet.frag?raw";
+import jetVertex from "./drive/shaders/jet.vert?raw";
+import jetFragment from "./drive/shaders/jet.frag?raw";
 import sheetVertex from "./drive/shaders/sheet.vert?raw";
 import puffFragment from "./drive/shaders/puff.frag?raw";
 import puffVertex from "./drive/shaders/puff.vert?raw";
@@ -172,6 +174,7 @@ const SPLIT = 26;
 const DESCENT = 29;
 const REFERENCE = 30;
 const LEAVES = 31;
+const JETS = 32;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -282,6 +285,7 @@ const CLASS = 4194304;
 const SCHOOL = 8388608;
 const EVENT = 16777216;
 const CLUTCH = 33554432;
+const WASH = 67108864;
 
 const KEYS: Record<string, number> = {
   ArrowLeft: 1,
@@ -316,6 +320,7 @@ const KEYS: Record<string, number> = {
   ShiftLeft: CLUTCH,
   ShiftRight: CLUTCH,
   KeyZ: CLUTCH,
+  KeyJ: WASH,
 };
 
 // --- Four by four matrices, column after column ---
@@ -664,6 +669,7 @@ class Painter {
       ["ridges", 1],
       ["pressure", 1],
       ["sheets", 1],
+      ["jets", 1],
       ["skids", 0],
       ["flat", 1],
       ["instruments", 1],
@@ -672,7 +678,7 @@ class Painter {
       const buffer = gl.createBuffer();
       gl.bindVertexArray(array);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      let pieces = name === "puffs" || name === "gravel" ? 3 : 2;
+      let pieces = name === "puffs" || name === "gravel" || name === "jets" ? 3 : 2;
       if (name === "flat" || name === "instruments" || name === "sheets") pieces = 4;
       if (name === "fallen") pieces = 6;
       for (let i = 0; i < pieces; i++) {
@@ -1127,6 +1133,7 @@ class Painter {
 
   loose(
     name:
+      | "jets"
       | "sheets"
       | "pressure"
       | "drops"
@@ -1146,7 +1153,8 @@ class Painter {
     const kept = this.#loose.get(name);
     if (!kept) return;
     kept.count =
-      words.length / (name === "fallen" ? 24 : name === "puffs" || name === "gravel" ? 12 : 8);
+      words.length /
+      (name === "fallen" ? 24 : name === "puffs" || name === "gravel" || name === "jets" ? 12 : 8);
     if (name === "flat" || name === "instruments" || name === "sheets") kept.count /= 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
@@ -1405,6 +1413,7 @@ class Painter {
         () => [0, 1, 2, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
         () => [0, 2, 4, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
+        () => this.#program("jets", jetVertex, jetFragment),
         () => this.#program("gravel", gravelVertex, gravelFragment),
         () => this.#program("fallen", fallenVertex, fallenFragment),
         () => this.#program("fall", fall, fallFragment),
@@ -2790,6 +2799,7 @@ class Painter {
       gl.TRIANGLE_STRIP,
       true,
     );
+    this.#drawLoose("jets", this.#program("jets", jetVertex, jetFragment), gl.TRIANGLE_STRIP, true);
     const puffs = this.#program("puff", puffVertex, puffFragment);
     gl.useProgram(puffs.program);
     gl.uniform3fv(puffs.at("right"), right);
@@ -3036,6 +3046,7 @@ export const startDrive: Start = async (
       else if (kind === DROPS) painter.rain(body);
       else if (kind === PRESSURE) painter.pressure(body);
       else if (kind === SHEETS) painter.loose("sheets", body);
+      else if (kind === JETS) painter.loose("jets", body);
       else if (kind === RIDGES) painter.loose("ridges", body);
       else if (kind === STREAMS) painter.loose("streams", body);
       else if (kind === IMPACTS) painter.loose("impacts", body);
@@ -3218,15 +3229,33 @@ export const startDrive: Start = async (
     const rect = canvas.getBoundingClientRect();
     touchX = (event.clientX - rect.left) / Math.max(1, rect.width);
     touchY = (event.clientY - rect.top) / Math.max(1, rect.height);
+    // Keep the control clear of the HUD, thumb pads and pause screen.
+    if (
+      focused &&
+      panel === 1 &&
+      touchX > 0.19 &&
+      touchX < 0.81 &&
+      touchY > 0.17 &&
+      touchY < 0.57
+    ) {
+      const pointer = event.pointerId;
+      canvas.setPointerCapture(pointer);
+      contacts.set(pointer, { button: WASH, held: true, pointer });
+      tapped |= WASH;
+    }
     speaker.wake(guest.module);
     canvas.focus();
   });
   on("pointermove", (event) => {
     if (camera.active) camera.drag(event);
   });
-  on("pointerup", (event) => camera.end(event));
-  on("pointercancel", (event) => camera.end(event));
-  on("lostpointercapture", (event) => camera.end(event));
+  function lift(event: PointerEvent): void {
+    contacts.delete(event.pointerId);
+    camera.end(event);
+  }
+  on("pointerup", lift);
+  on("pointercancel", lift);
+  on("lostpointercapture", lift);
   on("wheel", (event) => {
     if (!camera.active || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
@@ -3362,7 +3391,10 @@ export const startDrive: Start = async (
     if (pressed(12)) bits |= panel === 0 ? EVENT : panel >= 6 && panel <= 8 ? CLASS : 512;
     tapped |= bits & ~padBefore;
     padBefore = bits;
-    if (bits & 16) holding.set("controller", 16);
+    const across = pad.axes[2] ?? 0;
+    const wash = panel === 1 && across < -0.76 && Math.abs(pad.axes[3] ?? 0) < 0.5;
+    const continuous = (bits & 16) | (wash ? WASH : 0);
+    if (continuous) holding.set("controller", continuous);
     else holding.delete("controller");
     return {
       steer: -Math.sign(steady) * Math.abs(steady) ** 1.6,
@@ -3500,6 +3532,7 @@ export const startDrive: Start = async (
       0,
       0,
       held & CLUTCH ? 1 : clutch,
+      (held & WASH) >>> 24,
     ]);
     touchX = touchY = 0;
     tapped = 0;

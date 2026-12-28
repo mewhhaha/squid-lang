@@ -1,0 +1,223 @@
+// A two-orifice jet at each bonnet grommet. Use one clock for the
+// pump, the airborne water and the impacts on the sloping windscreen.
+// Distances here are in chassis metres until the water hits glass.
+import { Vec3 } from "std/vector"
+import { vec } from "./bits"
+import { Chassis } from "./fleet"
+import * as fleet from "./fleet"
+import * as coach from "./coach"
+import * as rain from "./rain"
+import * as shape from "./shape"
+import { Shape, rod, stuff } from "./shape"
+
+const prime: F32 = 0.040
+const pulse: F64 = 0.54f64
+const tail: F32 = 0.12
+const high: F32 = 1.56
+
+pub type Pump is data = $Pump {
+  clock: F64, off: F64, closed: F32, resumed: F32, returns: U32, held: Bool, fast: Bool,
+}
+pub const idle: Pump = $Pump { clock: 0.0f64, off: 0.0f64, closed: 0.0, resumed: 0.0, returns: 0, held: false, fast: false }
+
+pub func flowing (p: Pump): Bool =>
+  return p.off > 0.0f64 and p.clock.to_f32 <= p.off.to_f32 + tail
+
+pub func drive (p: Pump) -> (fall: F32): F32 => if p.fast then high else fall
+
+// A tap latches the pump. Holding the stalk extends its run. Count
+// actual returns to park, so asking for water halfway through a
+// sweep cannot leave the second arm hanging over the driver's view.
+pub func run (p: own Pump) -> (pull: Bool) -> (motor: F32) -> (dt: F32) -> (speed: F32) -> (fall: F32): (Pump,F32) =>
+  if not pull and p.returns == 0:
+    return (idle,rain.advance motor dt speed fall)
+  if pull and not flowing p: p := idle
+  if pull and not p.held:
+    // A quick second pull can catch the tail of the first jet. Keep
+    // the dry gap in the stream until both ends reach the glass.
+    // The minimum pulse is longer than the longest flight.
+    if p.clock > p.off:
+      p.closed := p.off.to_f32
+      p.resumed := p.clock.to_f32
+    p.off := p.clock + pulse
+  p.held := pull
+  p.clock := self + dt.to_f64
+  if pull and p.off < p.clock: p.off := p.clock
+  p.fast := true
+  let next = rain.advance motor dt speed high
+  let a = wrap rain.period motor
+  let b = wrap rain.period next
+  let park = 0.955 * rain.period
+  if flowing p:
+    p.returns := 2
+  else if a < park and (b >= park or b < a):
+    let crossed = (p.clock-dt.to_f64).to_f32+(park-a)/rain.tempo speed high
+    if crossed >= p.off.to_f32+tail: p.returns := self - 1
+  return (p,next)
+
+// The centre of the outlet is 9 mm above the local surface, just
+// behind the top of the rubber boot. Left/right are in driver space.
+func stem (car: Chassis) -> (driver: Bool): (Vec3,Vec3) =>
+  let x = fleet.seat car.id * (if driver then -0.247 else 0.263)
+  let z = (coach.profile car.id).sill_z + 0.238
+  return coach.bonnet car z x
+
+func mouth (base: Vec3) -> (up: Vec3): Vec3 =>
+  return base + up*0.009 - vec 0.0 0.0 0.006
+
+pub func install (out: own Shape) -> (car: Chassis): Shape =>
+  let rubber = stuff 0x121418 0.66 0.03 shape.plain 0.39
+  let nylon = stuff 0x222329 0.36 0.08 shape.plain 0.64
+  let rim = stuff 0x88847b 0.27 0.73 shape.plain 0.89
+  for driver in #[true,false]:
+    let (a,n) = stem car driver
+    let neck = a + n*0.003
+    let top = neck + n*0.007
+    out := rod self (a-n*0.005) neck 0.012 0.011 12 rubber
+    out := rod self neck (neck+n*0.0004) 0.011 0.008 12 rubber
+    out := rod self (neck+n*0.0004) top 0.008 0.006 12 nylon
+    out := rod self top (top+n*0.002) 0.006 0.0 12 nylon
+    let outlet = mouth a n
+    for side in #[-0.0023,0.0023]:
+      let spout = outlet + vec side 0.0 0.0
+      let tilt = vec 0.0 0.0008 (-0.0015)
+      out := rod self (spout-tilt) (spout+tilt) 0.0017 0.0013 8 rim
+      out := rod self (spout+tilt) (spout+tilt*1.1) 0.0013 0.0 8 rubber
+  return out
+
+pub type Path is data = $Path {
+  base: Vec3, origin: Vec3, up: Vec3, normal: Vec3, accel: Vec3,
+  x: F32, y: F32, seat: F32, phase: F32,
+}
+
+pub func path (car: Chassis) -> (low: Vec3) -> (g: rain.Glass) -> (i: U32) -> (speed: F32): Path =>
+  let driver = i < 2
+  let (a,n) = stem car driver
+  let seat = fleet.seat car.id
+  let side = if i%2 == 0 then -1.0 else 1.0
+  let source = mouth a n + vec (-0.0023*seat*side) 0.00088 (-0.00165)
+  // Aim the outer passenger stream below the end of the shorter
+  // blade. Leave space for the spray cone and lift at road speed.
+  let blade = rain.linkage g driver
+  let x = if i == 2 then 0.0 - min 337.0 (50.0+0.46*blade.tip)
+    else if i == 3 then -152.0 else if i == 0 then 148.0 else 334.0
+  let reach = blade.tip-15.0
+  let dx = abs (x-rain.pivot_x driver)+41.0
+  let ceiling = rain.pivot_y driver + sqrt (max 0.0 (reach*reach-dx*dx))
+  let height = g.span*(if i == 1 then 0.676 else if i == 2 then 0.525 else 0.609)
+  let y = min height (ceiling-56.0-0.052*g.span)
+  let up = vec 0.0 g.rise g.run
+  // The flow over the scuttle accelerates the free jet along the pane.
+  // Its normal flight time is independent of the current speed sample.
+  let air = 0.009*min 2500.0 (speed*speed)
+  return $Path {
+    base: vec 0.0 low.y low.z, origin: source, up, normal: vec 0.0 (0.0-g.run) g.rise,
+    accel: vec 0.0 (-9.81) 0.0 + up*air,
+    x: 0.001*x, y: 0.001*y,
+    seat, phase: i.to_f32*2.416,
+  }
+
+pub type Jet is data = $Jet { velocity: Vec3, flight: F32, power: F32 }
+
+pub func spray (lane: Path) -> (release: F32): Jet =>
+  let power = smoothstep prime 0.122 release
+  let phase = lane.phase
+  // Small lateral oscillations and pressure ripple in the line.
+  let x = lane.x + 0.026*sin (112.0*release+phase) + 0.014*sin (329.0*release-phase)
+  let y = lane.y + 0.038*sin (92.0*release+phase) + 0.013*sin (273.0*release+phase)
+  let delta = lane.base + lane.up*y - vec (x*lane.seat) 0.0 0.0 - lane.origin
+  let t = sqrt (delta.dot delta) / 12.9
+  let rate = 0.68 + 0.32*power + 0.026*sin (294.0*release)
+  let velocity = (delta + vec 0.0 (4.905*t*t) 0.0) * (rate/t)
+  // Positive root of height - closing*t - acceleration*t²/2 = 0.
+  let height = (lane.origin-lane.base).dot lane.normal
+  let closing = 0.0-velocity.dot lane.normal
+  let accel = 9.81*lane.normal.y
+  let flight = 2.0*height/(closing+sqrt (closing*closing + 2.0*height*accel))
+  return $Jet { velocity, flight, power: 0.34+0.66*power }
+
+pub func point (lane: Path) -> (jet: Jet) -> (age: F32): Vec3 =>
+  return lane.origin + jet.velocity*age + lane.accel*(0.5*age*age)
+
+// Integrate each 3.6 ml/s orifice as 60 packets per second, staggered
+// across both heads. A long render step can see more than one landing
+// per stream. The age sent to the blade collision test is sub-frame.
+pub func wet (hits: own #[rain.Splash]) -> (p: Pump) -> (car: Chassis) -> (low: Vec3) -> (g: rain.Glass) -> (speed: F32) -> (dt: F32): #[rain.Splash] =>
+  let now = p.clock.to_f32
+  let since = (p.clock-dt.to_f64).to_f32
+  if p.off <= 0.0f64 or now < prime or now-dt > p.off.to_f32+tail: return hits
+  let first = F32.to_u32 (max 0.0 (since-tail-prime)*60.0)
+  let stop = F32.to_u32 (60.0*min now p.off.to_f32)+1
+  for i in 0u32..4u32:
+    let lane = path car low g i speed
+    for j in first..stop:
+      let release = prime+(j.to_f32+(i.to_f32+0.5)*0.25)/60.0
+      if release > p.off.to_f32 or release >= now: break
+      if release > p.closed and release < p.resumed: continue
+      let jet = spray lane release
+      let landing = release+jet.flight
+      if landing > since and landing <= now:
+        let age = min dt (now-landing)
+        let at = point lane jet jet.flight - lane.base
+        let v = jet.velocity+lane.accel*jet.flight
+        let (u,w) = rain.along g lane.seat v
+        hits := self.push ($rain.Splash {
+          jet: true, x: -1000.0*lane.seat*at.x, y: 1000.0*at.dot lane.up,
+          u, v: w, radius: 2.4286*(0.56+0.44*jet.power), normal: 0.0-v.dot lane.normal,
+          dirt: false, age,
+        })
+  return hits
+
+// Slice the same stream into short chords for the renderer. The
+// start travels out from the nozzle and the trailing end detaches
+// once the switch opens. Clip the chord exactly at the glass plane.
+pub func jets (p: Pump) -> (car: Chassis) -> (low: Vec3) -> (g: rain.Glass) -> (speed: F32): #[F32] =>
+  let now = p.clock.to_f32
+  if not flowing p or now <= prime: return #[]
+  let out: #[F32] = Array.with_capacity 1344
+  let first = max 0.0 (now-p.off.to_f32)
+  let last = min tail (now-prime)
+  if p.resumed > p.closed and now-p.resumed <= tail:
+    out := interval self car low g speed now first (min last (now-p.resumed))
+    return interval out car low g speed now (max first (now-p.closed)) last
+  return interval out car low g speed now first last
+
+func interval (out: own #[F32]) -> (car: Chassis) -> (low: Vec3) -> (g: rain.Glass) -> (speed: F32) -> (now: F32) -> (first: F32) -> (last: F32): #[F32] =>
+  if first >= last: return out
+  let count = 1u32 + F32.to_u32 ((last-first)*400.0)
+  for i in 0u32..4u32:
+    let lane = path car low g i speed
+    let age = first
+    let jet = spray lane (now-age)
+    let a = point lane jet age
+    let x = age/jet.flight
+    for j in 1..count+1:
+      let t = lerp first last (j.to_f32/count.to_f32)
+      let next = spray lane (now-t)
+      let b = point lane next t
+      let y = t/next.flight
+      if x < 1.0 or y < 1.0:
+        let start = a
+        let end = b
+        let u = age
+        let v = t
+        if x >= 1.0 or y >= 1.0:
+          let h = (a-lane.base).dot lane.normal
+          let k = clamp 0.0 1.0 (h/(a-b).dot lane.normal)
+          let cut = a + (b-a)*k
+          if x >= 1.0:
+            start := cut
+            u := lerp age t k
+          else:
+            end := cut
+            v := lerp age t k
+        if v-u > 0.000001:
+          out := self.extend #[
+            start.x, start.y, start.z, min 1.0 x,
+            end.x, end.y, end.z, min 1.0 y,
+            now-u, now-v, lane.phase, next.power,
+          ]
+      a := b
+      x := y
+      age := t
+  return out

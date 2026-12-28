@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { PhotoCamera, subjectDepth } from "../src/games/drive/photograph.ts";
 import { through as sampleLens } from "../src/games/drive/pupil.ts";
 import { Impacts } from "../src/games/drive/impacts.ts";
+import { Washer } from "../src/games/drive/washer.ts";
 import { Retractors } from "../src/games/drive/retractors.ts";
 import { reduceBody } from "../src/games/drive/distance.ts";
 import { elements, lensBounds, tyreRanges } from "../src/games/drive/elements.ts";
@@ -43,6 +44,7 @@ import {
   SIGHT,
   AIRFLOW,
   RETRACTORS,
+  WASHER,
   PANEL_WORDS,
   CONDITION_WORDS,
   DRIVER_WORDS,
@@ -1936,6 +1938,7 @@ let parked = false,
     },
     createBufferSource() {
       return {
+        playbackRate: { setValueAtTime() {}, setTargetAtTime() {} },
         connect: (node) => node,
         start(when) {
           starts.push({ when, ...this.buffer });
@@ -1945,7 +1948,7 @@ let parked = false,
         },
       };
     },
-    createGain: () => ({ connect() {}, gain: { setTargetAtTime() {} } }),
+    createGain: () => ({ connect() {}, gain: { setTargetAtTime() {}, setValueAtTime() {} } }),
   };
   const sounds = new Impacts({ context });
   const contact = new Float32Array([0.01, 2, 14, 0.011, 1, 0.4, 0, 0.11, -0.75, 1, 1, 0.004]);
@@ -2017,6 +2020,29 @@ let parked = false,
     const peak = Math.max(...signal.map(Math.abs));
     assert(peak > 0.05 && peak < 0.4);
     assert(Math.abs(signal.at(-1)) < 0.002);
+  }
+
+  // The washer runs off the pump clock. Advancing through one
+  // switch opening and a replay cut must retire both loops.
+  const wash = new Washer({ context });
+  const began = starts.length,
+    ended = stopped;
+  for (const [i, age] of [0, 0.02, 0.06, 0.09, 0.37, 0.37, 0.56, 0.61, 1.3, 0.14, 0].entries())
+    wash.update(age, age === 0 ? 0 : 0.54, 1, 20 + i * 0.1, i === 9);
+  const clips = starts.slice(began);
+  assert.deepEqual(
+    clips.map((tap) => tap.when),
+    [20.1, 20.3, 20.9, 20.9],
+  );
+  assert.equal(stopped - ended, 4);
+  assert.equal(clips[0].ears, clips[2].ears);
+  assert.equal(clips[1].ears, clips[3].ears);
+  for (const { ears } of clips.slice(0, 2)) {
+    const data = ears[0];
+    assert(data.every(Number.isFinite));
+    const peak = Math.max(...data.map(Math.abs));
+    assert(peak > 0.02 && peak < 0.24);
+    assert(Math.abs(data.at(-1) - data[0]) < 0.08);
   }
 }
 
@@ -3090,7 +3116,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     speed: head[31],
     lights: head[39],
     tailHeight: lights[51],
-    buckets: condition.subarray(RETRACTORS),
+    buckets: condition.subarray(RETRACTORS, WASHER),
     economyLights,
     models,
     condition,
@@ -3462,12 +3488,13 @@ assert.equal(coast.economyLights, "G------");
 assert(furrows > 0 && spraySheets > 0);
 
 let lastExposure;
+const washButton = 67108864;
 function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 / 30, clutch = 0) {
   let report;
   game.step(
     new Float32Array([
       dt,
-      buttons,
+      buttons & 0x00ff_ffff,
       pressed & 0x00ff_ffff,
       1280,
       720,
@@ -3490,11 +3517,12 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       0,
       0,
       clutch,
+      buttons >>> 24,
     ]),
     (words) => {
       const f = new Float32Array(words.buffer, words.byteOffset, words.length);
       const boards = [];
-      let cues, poses, bulbs, material, duel, descent;
+      let cues, poses, bulbs, material, duel, descent, jets;
       let titles = "",
         trip = "";
       for (let i = 40; i < words.length; i += 2 + words[i + 1]) {
@@ -3506,6 +3534,7 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
           }
         }
         if (words[i] === 5) poses = part;
+        if (words[i] === 32) jets = part;
         if (words[i] === 8) {
           // Reassemble the overlay lettering from the Barlow atlas.
           // All four rows of the tyre display travel with the replay.
@@ -3539,6 +3568,14 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
       assert.equal(poses.length, POSE_STRIDE * count);
       assert.equal(bulbs.length, 120);
       assert.equal(material.length, CONDITION_WORDS);
+      assert.equal(jets.length % 12, 0);
+      assert(jets.length <= 4 * 50 * 12 && jets.every(Number.isFinite));
+      for (let j = 0; j < jets.length; j += 12) {
+        assert(jets[j + 3] >= 0 && jets[j + 3] <= 1);
+        assert(jets[j + 7] >= 0 && jets[j + 7] <= 1);
+        assert(jets[j + 8] >= jets[j + 9]);
+        assert(jets[j + 11] > 0 && jets[j + 11] <= 1);
+      }
       assert.deepEqual(boards, lesson ? [578 + lesson] : descent && cues[13] !== 0 ? [582] : []);
       assert.equal(bulbs[2], poses[11]);
       if (lesson) {
@@ -3594,6 +3631,8 @@ function schoolFrame(buttons = 0, pressed = 0, x = 0, y = 0, thumb = 0, dt = 1 /
         tyres: titles.includes("TYRESCKPABRAKECSLIPFL"),
         pedals: titles.includes("THROTTLEBRAKEHANDBRAKECLUTCH"),
         clutch: material[SHOES],
+        wash: material.slice(WASHER),
+        jets: jets.slice(),
         rpm: f[30],
         brakeLight: bulbs[3],
         reversingLight: bulbs[99],
@@ -3712,7 +3751,8 @@ function checkSchool() {
       [4, 27],
       [6, 51],
       [18, 6],
-      [5, 7],
+      [5 | washButton, 1],
+      [5, 6],
       [6, 28],
       [4, 110],
     ],
@@ -3721,12 +3761,18 @@ function checkSchool() {
   );
   assert(pairedRun.some((p) => p.pending > 18 && p.credit === 0));
   assert(pairedRun.at(-1).credit > 20);
+  assert.equal(pairedRun[83].wash[0], 0);
+  assert(pairedRun[84].wash[0] > 0 && pairedRun[84].jets.length === 0);
+  assert(pairedRun[87].jets.length > 0);
+  assert.equal(pairedRun[108].jets.length, 0);
   assert.notDeepEqual(pairedRun[0].leader, pairedRun.at(-1).leader);
   // The actual lead car has to reproduce the recorded transforms.
   // Check exposure at twice the input rate and an interrupted replay.
   for (let i = 0; i < pairedRun.length; i++) {
-    schoolFrame(17, i ? 0 : 2048, 0, 0, 0, 1 / 60);
-    const play = schoolFrame(17, 0, 0, 0, 0, 1 / 60);
+    schoolFrame(17 | washButton, i ? 0 : 2048, 0, 0, 0, 1 / 60);
+    const play = schoolFrame(17 | washButton, 0, 0, 0, 0, 1 / 60);
+    assert.deepEqual(play.wash, pairedRun[i].wash);
+    assert.deepEqual(play.jets, pairedRun[i].jets);
     assert.deepEqual(play.leader, pairedRun[i].leader);
     assert.equal(play.credit, pairedRun[i].credit);
     assert.equal(play.pending, pairedRun[i].pending);
@@ -4198,5 +4244,5 @@ assert.equal(frame(0, 64).buckets[6], 1);
 
 assert.equal(dashboards.size, 0);
 console.log(
-  "ok    slow frames, frustum bounds, forest, crowds, garage, duel, descent, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
+  "ok    slow frames, frustum bounds, forest, crowds, garage, duel, descent, Drift School, replay, fleet, wheelbases, lights, wet reflections, driver, accumulating mud, wet glass, washer jets, wheel spray, exhaust, loose leaves, tyre tracks, assisted and manual shifts, instruments, intercom, countdown, HUD toggle, race start, wheel and brake poses, stereo, independent audio process, rumble, cameras and recovery",
 );

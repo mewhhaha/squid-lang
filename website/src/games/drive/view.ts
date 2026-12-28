@@ -232,7 +232,8 @@ export const PANEL_WORDS = 32;
 export const SIGHT = FOLDS + 6 * PANEL_WORDS;
 export const AIRFLOW = SIGHT + 6 * 4;
 export const RETRACTORS = AIRFLOW + 6;
-export const CONDITION_WORDS = RETRACTORS + 8;
+export const WASHER = RETRACTORS + 8;
+export const CONDITION_WORDS = WASHER + 2;
 
 // Millimetres of movement at the collar come from a quiet breath.
 // Use stage time so pausing, half speed and seeking preserve the pose.

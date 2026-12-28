@@ -39,6 +39,7 @@ import * as pictures from "./pictures"
 import * as plants from "./plants"
 import * as shape from "./shape"
 import * as rain from "./rain"
+import * as washer from "./washer"
 import * as replay from "./replay"
 import * as suit from "./suit"
 import * as bucket from "./bucket"
@@ -81,6 +82,7 @@ const the_marks: U32 = 28    // mud and wet footprints on each shell
 const the_strikes: U32 = 27  // timed panel, glass and underbody impacts
 const the_descent: U32 = 29  // distance, previous best, gap and sector times
 const the_ghost: U32 = 30    // reference visibility and recorded car poses
+const the_jets: U32 = 32     // airborne chords of the windscreen washer jets
 const the_leaves: U32 = 31   // moving leaves and their previous poses
 const the_duel: U32 = 26     // rival and split for the accessible race display
 const the_times: U32 = 22    // finish sheet for accessible standings
@@ -790,6 +792,7 @@ const key_assists: U32 = 2097152
 const key_class: U32 = 4194304
 const key_school: U32 = 8388608
 const key_event: U32 = 16777216
+const key_wash: U32 = 67108864
 const lights_out: F32 = 4.2
 
 // A thumb sliding between arrows requests a fraction of the same
@@ -1095,7 +1098,11 @@ func race (state: own State) -> (told: Told): State =>
   for i in 0..cars.length:
     let car = @copy cars[i]
     let fall = rain.intensity (rain.cover car.x car.z weather)
-    car.wiper := rain.advance self dt car.speed fall
+    if i == 0:
+      let pull = (mine or state.mode == $Lights) and (told.held & key_wash) != 0
+      (car.pump,car.wiper) := washer.run car.pump pull car.wiper dt car.speed fall
+    else:
+      car.wiper := rain.advance self dt car.speed fall
     let radius = car.chassis.radius
     car.a := motion.tread self radius fall dt
     car.b := motion.tread self radius fall dt
@@ -1809,7 +1816,7 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
         let (x,y) = wake.deposit now_pane hit.place seat
         let (u,v) = rain.along sheet seat hit.velocity
         hits := self.push ($rain.Splash {
-          x, y, u, v, radius: hit.radius, normal: hit.speed, dirt: hit.dirt, age: hit.remaining,
+          jet: false, x, y, u, v, radius: hit.radius, normal: hit.speed, dirt: hit.dirt, age: hit.remaining,
         })
         // Only clouds use the broad spray sound. Individual
         // drops, clods and stones have their own impact times.
@@ -1820,7 +1827,9 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
           strike := if hit.dirt then 0.0 - hit.cloud else hit.cloud
           side := clamp (-1.0) 1.0 (offset.dot view.right / (z * view.wide))
     // Merge fresh impacts with rain on the glass before drawing it.
-    state.screen := rain.step self state.time.to_f32 visible.dt me.speed flow spray fall me.wiper sheet hits state.autumn.brushes
+    hits := washer.wet self me.pump me.chassis low sheet me.speed visible.dt
+    let rate = rain.tempo me.speed (washer.drive me.pump fall)
+    state.screen := rain.expose self state.time.to_f32 visible.dt me.speed flow spray fall me.wiper sheet hits state.autumn.brushes rate
   return (state, strike, side)
 
 // Uniform arrays have a fixed slot per car. No rival geometry,
@@ -2118,7 +2127,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
   let me = state.cars[0]
   let veil = rain.cover me.x me.z state.time.to_f32
   let fall = rain.intensity veil
-  let tempo = rain.tempo me.speed fall
+  let tempo = rain.tempo me.speed (washer.drive me.pump fall)
   let car = vec me.x (me.y + 1.08) me.z
   let slide = max (max me.a.slip me.b.slip) (max me.c.slip me.d.slip)
   let spray = (me.a.water + me.b.water + me.c.water + me.d.water) * 0.25
@@ -2186,7 +2195,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     lamps := self.extend #[at.x, at.y, 0.0-at.z, filament.white car.bulbs]
   lamps := complete_row self size 4
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 818
+  let condition: #[F32] = Array.with_capacity 820
   for car in state.cars:
     condition := self.extend #[car.grip.wheel, car.soil_left, car.soil_right, car.push_side]
   condition := complete_row self size 4
@@ -2272,6 +2281,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     condition := self.push along
   condition := complete_row self size 1
   condition := self.extend (body.lift me.chassis (state.mode == $Garage) state.park (if steady then told.dt else 0.0))
+  condition := self.extend #[me.pump.clock.to_f32, me.pump.off.to_f32]
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs state.tree_bounds view told.economy
   out := parcel self the_draws (draws state view told.economy shutter.seat)
@@ -2297,6 +2307,8 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
   // Only a nearby camera in front of this plane can see its wet side.
   // The chase cameras usually need neither the packet nor the film pass.
   let (low, high) = body.front_glass me.chassis
+  let jets = if far < 16.0 and washer.flowing me.pump then washer.jets me.pump me.chassis low (rain.dimensions low high) me.speed else #[]
+  out := parcel self the_jets (numbers jets)
   let sill = body_origin me axes + axes.up * low.y + axes.ahead * low.z
   let normal = axes.ahead * (high.y - low.y) + axes.up * (low.z - high.z)
   if in_cabin or (not told.economy and far < 11.6 and (view.place - sill).dot normal > 0.0):
@@ -2479,7 +2491,7 @@ func step (state: own State) -> (input: #[F32]): (State, #[U32]) =>
     return (state, out)
   let told = $Told {
     dt: clamp 0.002 0.15 (at input 0),
-    held: F32.to_u32 (at input 1),
+    held: F32.to_u32 (at input 1) | (F32.to_u32 (at input 24) << 24),
     // A float carries only 24 independent key bits. The next eight
     // travel separately, so a simultaneous left tap stays exact.
     pressed: F32.to_u32 (at input 2) | (F32.to_u32 (at input 15) << 24),
