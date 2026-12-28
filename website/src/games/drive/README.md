@@ -742,6 +742,15 @@ of the rear sidewall at maximum camber. The flange above each screen
 curves up by 37 mm at the centre, following the domed roof. The lower
 windscreen frame sits 57 mm up the rake from the side window sill,
 leaving room for the curve of the bonnet between the headlamps.
+
+The [front](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg)
+and [rear](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_back_view.jpg)
+views help distinguish the shallow centre of the pressed roof from the
+steeper shoulders over the rear glass. The lining follows both curved
+headers inside. Each rear pillar carries a sloping plate with two screws
+and eleven horizontal slots. The 84 by 160 mm plate is an estimate from
+the two side photographs.
+
 The boot lid and rear panel lean forward between the two rear wings.
 Following the slope of each lamp brings the centre of its brake lens
 71 mm lower, 14 mm forward and 7 mm inward from the running lamp.

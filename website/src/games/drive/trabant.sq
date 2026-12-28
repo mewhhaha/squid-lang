@@ -234,6 +234,61 @@ pub func wing (out: own Shape) -> (car: Chassis) -> (way: F32) -> (x: F32) -> (y
     out := rod self (pin + n * 0.001) (pin + n * 0.003) 0.0037 0.0 10 silver
   return out
 
+// The C pillar carries a pressed, screw-on air outlet. Its four edges
+// follow the slope of the pillar, while the eleven slits are level.
+// Dimensions are estimates from the side views of two 601 S saloons.
+func outlet (out: own Shape) -> (way: F32) -> (back: Vec3) -> (end: Vec3): Shape =>
+  let x = left * way
+  let right = (x*0.094-front)*way
+  let rise = (end-back-x*0.007-front*0.064) * (1.0/(end.y-back.y))
+  let normal = (right.cross rise).normalized
+  let above = (normal.cross right).normalized
+  let sheet = stuff 0xbfc4c4 0.31 0.55 shape.plain 0.89
+  let slot = stuff 0x0b0c0d 0.75 0.0 shape.plain 0.27
+  let plate = back*0.30 + end*0.70 + front*0.122 + x*0.017
+  let centre = out.count
+  out := corner self plate normal 0.5 0.5 sheet
+  let first = out.count
+  for i in 0u32..17u32:
+    let k = i%16
+    let q = k/4
+    let (a,b) = sin_cos ((q.to_f32 + (U32.to_f32 (k%4)) / 3.0)*1.57079633)
+    let delta = right*b + rise*a
+    let p = plate + right*(if q == 0 or q == 3 then 0.037 else -0.037) + rise*(if q < 2 then 0.075 else -0.075)
+    let ray = ((rise*b-right*a).cross normal).normalized
+    let edge = p + delta*0.005
+    out := corner self (edge - normal*0.008) ray 0.0 0.0 sheet
+    out := corner self (edge - normal*0.0016) (ray+normal*0.19) 0.0 0.3 sheet
+    out := corner self (edge - delta*0.0004 - normal*0.0004) (ray+normal) 0.0 0.6 sheet
+    out := corner self (edge - delta*0.0012) (normal+ray*0.15) 0.0 0.8 sheet
+    out := corner self (edge - delta*0.0012) normal 0.0 1.0 sheet
+    let at = first + i*5 + 4
+    if i > 0: out := shape.triangle self centre (at-5) at
+  out := shape.bands self first 17 #[4,1] true
+
+  // A return catches the light over each shadowed throat. The pressed
+  // lip becomes shallower as it runs into the ends of the slot.
+  for i in 0u32..11u32:
+    let at = plate + rise*((i.to_f32-5.0)*0.010)
+    let start = out.count
+    for j in 0u32..7u32:
+      let (s,c) = sin_cos ((j.to_f32-3.0)*0.507)
+      let p = at + right*(s*0.026)
+      let full = sqrt c
+      let inside = p + normal*0.0004
+      let blade = p + normal*(full*0.0032+0.0005)
+      out := corner self (inside-above*(full*0.0025)) normal s 0.0 slot
+      out := corner self (inside+above*(full*0.0020)) normal s 0.3 slot
+      out := corner self (blade-above*(full*0.0013)) (normal-above) s 0.4 zinc
+      out := corner self blade (normal+above*0.33) s 0.6 zinc
+      out := corner self (inside+above*(full*0.0032)) (normal+above*0.86) s 1.0 zinc
+    out := shape.bands self start 7 #[2,3] true
+  for sign in #[-1.0,1.0]:
+    let screw = plate + rise*(sign*0.070)
+    out := rod self screw (screw+normal*0.0015) 0.0040 0.0037 10 zinc
+    out := rod self (screw+normal*0.0015) (screw+normal*0.0025) 0.0037 0.0008 10 silver
+  return out
+
 // The narrow waist trim follows the sweep of the wing. A thin
 // rubber strip sits in the joint between the outer skin and the
 // door glass. The rear quarter vents are cut high on the C post.
@@ -251,13 +306,7 @@ pub func rail (out: own Shape) -> (car: Chassis) -> (way: F32) -> (base: Vec3) -
     out := rod self (prev-up*0.004) (at-up*0.004) 0.008 0.008 10 seal
     out := rod self (prev+x*0.004) (at+x*0.004) 0.0058 0.0058 12 silver
     prev := at
-  for i in 0u32..9u32:
-    let k = 0.515 + U32.to_f32 i * 0.040
-    let here = back * (1.0 - k) + end * k + x*0.026 + front*0.019
-    let there = here + front*0.086
-    out := beading self here there 0.0045 0.0045 7 seal
-    out := rod self (here+up*0.005) (there+up*0.005) 0.0013 0.0013 6 zinc
-  return out
+  return outlet out way back end
 
 // Figure 60 of the 601 handbook puts the stop bulb below the tail
 // bulb. Both lenses follow the tilt and rake of the same housing.

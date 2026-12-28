@@ -813,6 +813,35 @@ function checkArches(points, indices, car) {
 // Both visible 601 arches use the factory saloon as a reference.
 // The shallow rear lip is independent of the larger suspension tub.
 // The mudflap rises behind it and must remain inside the wing.
+// On the saloon the outlet is fitted at an angle to the glass,
+// but all eleven openings are horizontal on each side.
+function checkOutlets(points, indices) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  for (const sign of [-1, 1]) {
+    const rows = new Map();
+    for (const i of indices) {
+      const offset = 8 * i;
+      if (packed[offset + 6] !== 0xff0d0c0b) continue;
+      const x = sign * points[offset],
+        y = points[offset + 1],
+        z = points[offset + 2];
+      if (x < 0.6 || y < 1.12 || z > -0.76) continue;
+      const key = Math.round((y - 1.215) / 0.01);
+      const extent = rows.get(key) ?? [Infinity, -Infinity, Infinity, -Infinity];
+      rows.set(key, [
+        Math.min(y, extent[0]),
+        Math.max(y, extent[1]),
+        Math.min(z, extent[2]),
+        Math.max(z, extent[3]),
+      ]);
+    }
+    assert.equal(rows.size, 11);
+    for (const [low, high, start, end] of rows.values()) {
+      assert(high - low < 0.005 && end - start > 0.05, "601 rear pillar slot");
+    }
+  }
+}
+
 function checkSaloonWings(points, indices) {
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (const front of [true, false]) {
@@ -851,7 +880,10 @@ function checkSaloonWings(points, indices) {
 // so different normals or material splits cannot hide a gap.
 function checkPanelRims(points, indices, car, distant = false) {
   if (!distant) checkArches(points, indices, car);
-  if (car === 5) checkSaloonWings(points, indices);
+  if (car === 5) {
+    checkSaloonWings(points, indices);
+    if (!distant) checkOutlets(points, indices);
+  }
   const length = lengths[car];
   const hem = glassTop(car);
   let high = 0,
@@ -960,8 +992,13 @@ function checkPanelRims(points, indices, car, distant = false) {
 // beyond the seal, particularly on the Trueno's long rear glass.
 function roofEdges(points, car) {
   const words = new Uint32Array(points.buffer, points.byteOffset, points.length);
-  const lip = [];
+  const lip = [],
+    lining = [Infinity, Infinity];
   for (let i = 0; i < points.length; i += 8) {
+    if (words[i + 7] >>> 16 === 0xe811 && Math.abs(points[i]) < 0.025) {
+      const screen = Number(points[i + 2] < 0);
+      lining[screen] = Math.min(lining[screen], points[i + 1]);
+    }
     if (
       ((words[i + 7] >>> 16) & 255) !== 3 ||
       points[i + 5] >= 1 || // Exclude the pressed surround below the roof.
@@ -971,16 +1008,28 @@ function roofEdges(points, car) {
       continue;
     lip.push([points[i], points[i + 1], points[i + 2]]);
   }
-  return lip;
+  return { lip, lining };
 }
 
-function checkHeader(lip, glass, car) {
+function checkHeader({ lip, lining }, glass, car) {
   for (const i of [0, 16]) {
     const top = glass[i + 9],
       end = glass[i + 10];
     const y = glass[i + 1] - top,
       z = glass[i + 2] - end;
     const length = Math.hypot(y, z);
+    // The highest clear point of each screen must be below the
+    // headlining at the centre, even where the rubber curves up.
+    let clear = 0;
+    for (let k = 32; k < glass.length; k += 8) {
+      if (Math.abs(glass[k]) < 0.025 && glass[k + 2] < 0 === (i === 16))
+        clear = Math.max(clear, glass[k + 1]);
+    }
+    const gap = lining[i / 16] - clear;
+    assert(
+      clear > 1 && gap > 0.002 && gap < 0.03,
+      "cloth at centre of window " + car + "/" + i + " gap " + gap,
+    );
     const reach = Array(7).fill(-Infinity);
     const rise = Array(7).fill(-Infinity);
     for (const [x, h, p] of lip) {
@@ -1303,9 +1352,9 @@ function checkSideGlass(car, points, indices) {
   const height = Math.hypot(points[9] - points[1], points[10] - points[2]);
   windscreenSize.set(car, [1000 * points[0], 1000 * points[8], 1000 * height]);
   checkHatchWiper(car, points);
-  const { edges: rimEdges, deck, seals, lip, tubes } = windowFrames.get(car);
+  const { edges: rimEdges, deck, seals, roof, tubes } = windowFrames.get(car);
   checkCage(car, tubes, points);
-  checkHeader(lip, points, car);
+  checkHeader(roof, points, car);
   const halfWidth = Math.abs(points[8]);
   for (const extent of seals) {
     assert(extent <= halfWidth + 0.001, "upper seal showing through the door skin");
@@ -2346,7 +2395,7 @@ for (let batch = 0; batch < 64; batch++) {
           windowFrames.set(car, {
             ...frameEdges(points, indices),
             seals: upperSeals(points, indices, car),
-            lip: roofEdges(points, car),
+            roof: roofEdges(points, car),
             tubes: cageVertices(points, car),
           });
         }

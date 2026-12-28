@@ -24,7 +24,7 @@ pub func datum (car: Chassis): F32 =>
 // need different section angles, especially on the three hatchbacks.
 type Crown is data = $Crown {
   high: F32, brow: F32, waist: F32, centre: F32, span: F32, half: F32, corner: F32,
-  front: Vec3, rear: Vec3,
+  saloon: Bool, front: Vec3, rear: Vec3,
 }
 
 func profile (car: Chassis): Crown =>
@@ -36,7 +36,7 @@ func profile (car: Chassis): Crown =>
   let rear = vec 0.0 (p.roof_z - p.hatch_z) (p.tail - waist)
   return $Crown { high: car.height, brow: glazing.arch car.id, waist, centre: (p.screen_z + p.roof_z) * 0.5,
     half, span, corner: if car.id == fleet.trabant then 0.071 else 0.042,
-    front: front.normalized, rear: rear.normalized }
+    saloon: car.id == fleet.trabant, front: front.normalized, rear: rear.normalized }
 
 func cap (p: Crown) -> (t: F32) -> (u: F32): Vec3 =>
   let sign = if u < 0.0 then -1.0 else 1.0
@@ -49,24 +49,39 @@ func cap (p: Crown) -> (t: F32) -> (u: F32): Vec3 =>
   let end = 0.017 * abs face.z - 0.005 * face.y
   let z = u * p.span + sign * (end * smoothstep 0.55 1.0 (abs u) - p.corner * along * (1.0 - sqrt (1.0 - 0.47 * across * across)))
   let height = p.high - p.waist
-  // The press curves more tightly towards the end of the roof. A
-  // quadratic crown and a short cubic bend share the fall. Choose
-  // the length of the bend to match the tangent of the pane.
+  // Match the fall and the slope of the pane at the ends.
   let fall = height - 0.017 * face.y - 0.005 * abs face.z
   let pitch = abs face.z / face.y
-  let run = 1.44 * fall / max 0.01 (pitch - 1.04 * fall / p.span)
   // Measure height on the rounded outline. Using the untrimmed
   // grid here gives two different slopes at the very last corner.
   let s = lerp (abs x / p.half) (abs t) 0.32
   let v = lerp ((abs z - end * smoothstep 0.55 1.0 (abs u)) / p.span) (abs u) 0.32
-  let bend = max 0.0 (1.0 - (1.0 - v) * p.span / run)
-  let crown = p.high - fall * (0.52 * v * v + 0.48 * bend * bend * bend)
   let roll = max 0.0 (1.0 - (1.0 - s) * p.half / 0.071)
   let shoulder = roll * roll * roll
+  let lift = glazing.header p.brow x (p.half-0.032) * v*v
+  if p.saloon:
+    // The Duroplast panel is domed almost to the side gutter. The
+    // shoulders roll away earlier over the rear glass. At each end
+    // the crown turns down to follow the curved windscreen header.
+    let shoulder_at = if u < 0.0 then 1.27 else 0.99
+    let drop = lerp 0.45 shoulder_at (smoothstep 0.19 0.90 v)
+    let top = lerp p.high (p.waist+0.008) (s*s*lerp drop 1.0 (s*s))
+    let rim = lerp (p.high-fall) (p.waist+0.008) (lerp shoulder (s*s) 0.07)
+    let high = rim + abs face.z * glazing.header p.brow x (p.half-0.032)
+    let loss = top - high
+    // 5% quartic and 95% cubic. At the end, their derivatives
+    // are 4 * 0.05 and 3 * 0.95 in units of their respective runs.
+    let length = 2.85 * max 0.0 loss / max 0.01 (pitch - 0.20 * loss / p.span)
+    let fillet = max 0.0 (1.0 - (1.0 - v)*p.span / max 0.034 length)
+    let depth = top - loss*(0.05*v*v*v*v + 0.95*fillet*fillet*fillet)
+    return vec x depth (z + p.centre - sign * face.y * lift)
+  // Elsewhere a quadratic crown and a short cubic bend share the fall.
+  let run = 1.44 * fall / max 0.01 (pitch - 1.04 * fall / p.span)
+  let bend = max 0.0 (1.0 - (1.0 - v) * p.span / run)
+  let crown = p.high - fall * (0.52 * v * v + 0.48 * bend * bend * bend)
   let curved = if p.brow > 0.0 then 0.76 - 0.69*smoothstep 0.48 1.0 v else 0.45 - 0.38*smoothstep 0.48 1.0 v
   let across_roof = lerp shoulder (s*s) curved
   let y = lerp crown (p.waist + 0.008) across_roof
-  let lift = glazing.header p.brow x (p.half-0.032) * v*v
   return vec x (y + abs face.z * lift) (z + p.centre - sign * face.y * lift)
 
 func normal (p: Crown) -> (x: F32) -> (z: F32): Vec3 =>
@@ -107,7 +122,12 @@ func lining (p: Crown) -> (t: F32) -> (u: F32): Vec3 =>
   let edge = smoothstep 0.83 1.0 (max (abs t) (abs u))
   let x = q.x * (1.0 - 0.010/p.half)
   let z = p.centre + (q.z - p.centre) * (1.0 - 0.010/p.span)
-  return vec x (lerp cloth (p.waist-0.006) edge) z
+  // At both screens the lining tucks under a bowed header. A straight
+  // cut across the 601 sat below the middle of the clear opening.
+  let face = if u < 0.0 then p.rear else p.front
+  let bow_up = glazing.header p.brow x (p.half-0.032) * smoothstep 0.81 1.0 (abs u)
+  let hem = p.waist - 0.006 + abs face.z * bow_up
+  return vec x (lerp cloth hem edge) z
 
 func headliner (out: own Shape) -> (p: Crown) -> (old: Bool): Shape =>
   let made = stuff (if old then 0xa39c8b else 0x5d6066) 0.89 0.0 shape.cloth 0.91
