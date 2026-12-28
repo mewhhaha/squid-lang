@@ -674,6 +674,8 @@ root struct State {
     retry_trap_owner: u32 = 0xffffffff,
     retry_trap_pos: i64 = 0,
     retry_trap_end: i64 = 0,
+    // The packet of a specialized worker also got as far as its wrapper.
+    retry_wrapped: bool = false,
     persist_rec_helpers: U64Map = U64Map {},
     deep_copy_helpers: U64Map = U64Map {},
     kernels: squid_check_wire_schema::KernelInfo[>..] = [],
@@ -5284,6 +5286,7 @@ fn replayHandlers(call_spec: CallSpec&, ev_insts: const u32[:]) -> bool {
 fn replayParallelEvents(
     g: Generator&,
     owner_inst: u32,
+    new_worker: bool,
     ev_slice: const u8[:],
     ev_count: i64,
     plans: const u8[:],
@@ -5344,6 +5347,10 @@ fn replayParallelEvents(
         } else if tag == PAR_EV_WORKER {
             let function = replayWorkerSpec(g, ev_slice, pos, ev_insts[..], u32_buf, u32_len, fld_buf, fld_len);
             if function == 0 { return false, Error.none; }
+            if new_worker && !g.s.retry_wrapped && hasWorkerSpec(g, owner_inst) {
+                let err = emitReplayedWrapper(g, owner_inst);
+                if err != Error.none { return false, err; }
+            }
             ev_vals.push(function);
             ev_insts.push(PAR_NO_INSTANCE);
         } else if tag == PAR_EV_WORKER_PEER {
@@ -5671,6 +5678,24 @@ fn usualWidths(g: const Generator&, patches: const u8[:], ev_vals: const u32[:],
     return true;
 }
 
+// Emits the public function of a specialized worker, whose body the packet
+// holds. Serial emission does this before anything in the body, so the events
+// of the body come after it.
+fn emitReplayedWrapper(g: Generator&, id: u32) -> Error {
+    let spec_idx, si = squid_direct_function::resolveWorkerSpec(g, id, false);
+    assert(spec_idx >= 0 && si >= 0);
+    let active = g.s.active_instance;
+    let deps = g.s.dep_scratch.len;
+    g.s.active_instance = id;
+    let err = squid_direct_function::emitWorkerWrapper(g, id, spec_idx, si);
+    g.s.active_instance = active;
+    for at in deps..g.s.dep_scratch.len { g.s.dep_seen_epoch[g.s.dep_scratch[at].id] = 0; }
+    g.s.dep_scratch.resize(deps);
+    g.s.retry_wrapped = true;
+    g.s.retry_trap_pos = g.s.traps.len;
+    return err;
+}
+
 fn applyStreamJob(
     g: Generator&,
     id: u32,
@@ -5710,15 +5735,19 @@ fn applyStreamJob(
     let sites_pos = inl_pos + inl_len * 8;
     let ev_pos = sites_pos + sites_len * 16;
     let patches_pos = ev_pos + ev_bytes_len;
+    g.s.retry_wrapped = false;
+    g.s.retry_trap_pos = g.s.traps.len;
+    if specialized && kind != PAR_NEW_WORKER_BODY {
+        let err = emitReplayedWrapper(g, id);
+        if err != Error.none { return false, err; }
+    }
     if ev_count != 0 {
-        let traps = g.s.traps.len;
-        let rok, rerr = replayParallelEvents(g, id, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, pkt[PAR_HEADER_BYTES..body_pos], pkt[patches_pos..], ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
+        let rok, rerr = replayParallelEvents(g, id, kind == PAR_NEW_WORKER_BODY, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, pkt[PAR_HEADER_BYTES..body_pos], pkt[patches_pos..], ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
         if rerr != Error.none { return false, rerr; }
         if !rok {
             // Serial emission finds what the replayed events created, traps
             // included. Constants among them can already refer to later traps.
             g.s.retry_trap_owner = id;
-            g.s.retry_trap_pos = traps;
             g.s.retry_trap_end = g.s.traps.len;
             return false, Error.none;
         }
@@ -5730,10 +5759,8 @@ fn applyStreamJob(
     // public wrapper and the worker returns only the internal function.
     var target_fn = g.s.instances[id].function;
     if specialized {
-        let spec_idx, si = squid_direct_function::resolveWorkerSpec(g, id, false);
-        assert(spec_idx >= 0 && si >= 0);
-        let err = squid_direct_function::emitWorkerWrapper(g, id, spec_idx, si);
-        if err != Error.none { return false, err; }
+        let spec_idx, si = squid_direct_function::findWorkerSpec(g, id);
+        assert(spec_idx >= 0 && si >= 0 && g.s.retry_wrapped);
         target_fn = g.s.worker_specs[spec_idx].scc_fns[si];
     }
     g.s.sparks_vectorized += sv;

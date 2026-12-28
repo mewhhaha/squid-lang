@@ -168,13 +168,30 @@ io work{index} (k: U32): U32 =>
   let s = spin (k + c.key) {index % 29 + 2}u32
   if s == {index + 9}:
     @panic "b{index}"
-  return s""")
+  return s
+
+@[noinline]
+func sum{index} (view: &[U32]) -> (count: U32) -> (total: U32): U32 =>
+  if count == 0:
+    return total
+  let at = count - 1
+  let next = spin ((if at < view.length then view[at] else 1) + total) {index % 29 + 2}u32
+  if next == {index + 78}:
+    @panic "d{index}"
+  return sum{index} view at next + 1
+io total{index} (k: U32): U32 =>
+  let xs = #[k, 1, 2, 3, {index}]
+  return sum{index} (&xs[1..5]) k {index}""")
         self.entry.write_text("\n".join(lines) + "\n")
-        with self.session(frontend_workers=1) as serial, self.session(frontend_workers=4) as parallel:
-            expected, build = serial.build(), parallel.build()
-        self.assertTrue(expected.success, expected.diagnostics)
-        self.assertTrue(build.success, build.diagnostics)
-        self.assertTrue(build.wasm == expected.wasm, "The Wasm depends on the number of workers")
+        for test_mode in (False, True):
+            with self.subTest(test_mode=test_mode):
+                with self.session(frontend_workers=1, test_mode=test_mode) as server:
+                    expected = server.build()
+                with self.session(frontend_workers=4, test_mode=test_mode) as server:
+                    build = server.build()
+                self.assertTrue(expected.success, expected.diagnostics)
+                self.assertTrue(build.success, build.diagnostics)
+                self.assertTrue(build.wasm == expected.wasm, "The Wasm depends on the number of workers")
 
     def test_retained_map_and_index_edits(self):
         library = self.tmp / "mapper.sq"

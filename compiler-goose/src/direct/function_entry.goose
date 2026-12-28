@@ -5649,7 +5649,8 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         let spec_idx, scc_idx = resolveWorkerSpec(g, id, false);
         if g.s.parallel_aborted { return Error.unsupported; }
         if spec_idx >= 0 && scc_idx >= 0 {
-            if !g.s.parallel_readonly {
+            let wrapped = g.s.retry_wrapped && g.s.retry_trap_owner == id;
+            if !g.s.parallel_readonly && !wrapped {
                 let werr = emitWorkerWrapper(g, id, spec_idx, scc_idx);
                 if werr != Error.none { return werr; }
             }
