@@ -226,6 +226,7 @@ float polish(float ca, float film) {
   vec2 wet = front + (1.0-front)*(1.0-front)*back/(1.0-front*back);
   return dot(mix(dry,wet,film),vec2(0.5));
 }
+#ifdef LOW_COST
 // The last level of the reflection cube holds the mean radiance of
 // each face. Approximate their cosine-weighted projected areas. A face
 // straight ahead covers 2*sqrt(2)*atan(1/sqrt(2))/PI of the disc.
@@ -244,6 +245,24 @@ vec3 forest_light(vec3 n) {
          + b.z*textureLod(mirror,vec3(0,0,-1),10.0).rgb;
   return c/dot(a+b,vec3(1));
 }
+#else
+flat in mat3x4 sky_linear[2];
+flat in mat3x4 sky_curve[2];
+flat in vec3 sky_cap[2];
+
+vec3 forest_light(vec3 n,vec3 offset) {
+  vec4 a=vec4(1.0,n);
+  vec4 b=vec4(n.xyz*n.yzx,n.x*n.x);
+  float c=n.y*n.y;
+  vec3 local = max(vec3(0.0),a*sky_linear[0]+b*sky_curve[0]+c*sky_cap[0]);
+  vec3 slope = a*sky_linear[1]+b*sky_curve[1]+c*sky_cap[1];
+  float brightness = max(0.005,dot(local,vec3(0.2126,0.7152,0.0722)));
+  // A local, first-order correction. Keep distant rivals from
+  // extrapolating through a whole stand of trees.
+  float delta = dot(slope,offset)/brightness;
+  return local*(1.0+clamp(delta,-0.36,0.36));
+}
+#endif
 
 // A pair of wide lamps at the line. Broaden the specular lobe by the
 // angular radius of a reflector, particularly on wet paint and chrome.
@@ -641,7 +660,13 @@ void main() {
     if (lacquer && !crew) {
       // Only the nearby car shares the probe's canopy.
       float woods = 1.0-smoothstep(2.4,15.0,distance(w,probe_at.xyz));
+#ifdef LOW_COST
       sky = mix(sky,forest_light(n),0.53*woods);
+#else
+      vec3 offset = w-probe_at;
+      vec3 here = offset*min(1.0,2.4/max(length(offset),0.01));
+      sky = mix(sky,forest_light(n,here),woods);
+#endif
     }
     float cabin = crew ? cabin_weight : 0.0;
     if (crew) {
