@@ -303,7 +303,13 @@ struct Export { name: Range, kind: ExportKind = 0, index: u32 = 0 }
 // before the program runs, in memory that stays. All its calls matter.
 struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_constant: bool = false, prepares: bool = false, traces: bool = false,
     // The parameters where the handle of an array begins, for the first 64.
-    arrays: u64 = 0 }
+    arrays: u64 = 0,
+    // Two bytes for each parameter that is an address: which one it is, and what it is the address of.
+    addresses: Range = Range {} }
+// The address of an array's storage, or of the table entry of one that is not passed itself. Any other number is the
+// parameter with the slot of the array whose entry it is.
+let address_storage: u8 = 0xfe;
+let address_entry: u8 = 0xff;
 struct Custom { name: Range, payload: Range }
 struct DataSegment { mem_offset: u32 = 0, start: u32 = 0, len: u32 = 0 }
 // A function's name for the standard `name` section.

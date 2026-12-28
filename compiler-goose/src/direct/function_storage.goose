@@ -5613,15 +5613,14 @@ fn emitStoragePushVal(g: Generator&, f: Fn&, container: Val, value: Val, id: u32
             lget(g, fast_addr);
             lset(g, address);
         } else {
-            ltee(g, cap);
-            i32Const(g, 0);
-            op(g, OP_i32_lt_s);
+            // One comparison for both questions: the array is mutable, and has room.
+            // Without the flag on the right, the left side is always more.
+            i32Const(g, rt::mutable_flag | rt::capacity_mask);
+            op(g, OP_i32_and);
             lget(g, need);
-            lget(g, cap);
-            i32Const(g, rt::capacity_mask);
-            op(g, OP_i32_and);
-            op(g, OP_i32_le_u);
-            op(g, OP_i32_and);
+            i32Const(g, rt::mutable_flag);
+            op(g, OP_i32_or);
+            op(g, OP_i32_ge_u);
             let fast = open(g, f, OP_if_);
             lget(g, entry);
             lget(g, next_len);
