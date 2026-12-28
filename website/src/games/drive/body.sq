@@ -351,6 +351,12 @@ func cabin (out: own Shape) -> (car: Chassis) -> (glass: Bool): Shape =>
     out := blade self 0.5 rear (rear - 0.079)
   return out
 
+// Keep the interior surround out of the racing view with open
+// sightlines. Both views use the same pane, linkage and camera.
+pub func surround (car: Chassis): Shape =>
+  let (sill, lintel) = front_glass car
+  return glazing.reveal (shape.blank ()) car.id sill lintel
+
 pub func windows (car: Chassis): Shape => cabin (shape.blank ()) car true
 
 // Soft corners around an impact strip, with a bright edge underneath.

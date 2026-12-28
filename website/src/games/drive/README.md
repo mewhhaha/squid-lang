@@ -210,7 +210,11 @@ The gap is straight ahead. Slide between Brake and Gas to feather the pedals
 or coast in the middle. Both thumbs work independently with Slide or Clutch held.
 You can set the steering on the grid while the clutch is open.
 Space locks the rear wheels. C cycles between
-the cockpit and two chase distances. R recovers you on the road. H hides the
+the cockpit and two chase distances. In the cockpit press **I** or
+flick the right stick right to show the windscreen frame, inner rubber
+and roof lining. Tap the top centre of the driving view for the same
+switch. The setting lasts until you close the game. R recovers you
+on the road. H hides the
 overlay. P pauses. N or D-pad up toggles the co-driver. The clocks, trip computer and
 start lamps stay on. In the full race the orange line shows the next 180 m.
 The red and green bars under the rev counter show brake and throttle
@@ -677,7 +681,9 @@ The driving view draws the selected car's actual fascia, door linings,
 bulkhead and carpet from the same index buffer as the exterior. It also
 uses the tunnel, legs, boots and hinged pedals from the driver mesh.
 The two views share the steering column, panel mount and gear linkage.
-The driver's view omits the roll cage, pillars and upper body. The bonnet
+The open driving view leaves out the cage and upper body. The optional
+surround uses the outer windscreen mesh's exact opening and the same
+moving eye. It has its own inner weatherstrip, vinyl and cloth. The bonnet
 meets the foot of each windscreen, with 6 mm of overlap at the join.
 
 The road, windscreen and controls share a lens. It opens from about
@@ -686,7 +692,11 @@ On tall screens it preserves horizontal coverage down to an aspect
 ratio of 0.36. The rear-view mirror stays near the upper edge. Its curved
 glass and the driver's door mirror sample one rear camera in body space,
 so a head turn changes the reflected rays without steering the camera.
-The two mirrors approximate close parallax.
+The two mirrors approximate close parallax. On the 601 the driver and
+exterior views share the [mirror and clip](https://www.trabantwelt.de/Aussenspiegel-Metall-schwarz-Trabant-601/20144)
+with [132 by 92 mm glass](https://www.trabantwelt.de/Aussenspiegel-Ersatzglas-Trabant-601-Spiegelglas/21257).
+The narrow arm meets the swivel on the pressed back. The open cockpit
+keeps a short trim panel below it to anchor the clamp.
 
 [coach.sq](coach.sq) shapes the steel and Duroplast panels in metres.
 Each body has its own plan taper, shoulder, rocker, wheel flare and

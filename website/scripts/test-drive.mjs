@@ -604,6 +604,7 @@ const meshes = new Set([
   260,
   570,
   ...Array.from({ length: 6 }, (_, i) => 571 + i),
+  ...Array.from({ length: 6 }, (_, i) => 585 + i),
   577,
   578,
   579,
@@ -651,6 +652,25 @@ function frontRim(points, rim) {
     return { x: a[0], y: a[1], dx, dy, length2: dx * dx + dy * dy };
   });
 }
+// When the cockpit lining is enabled the inner lip must follow
+// the same clear opening as the outer seal and the wipers. It
+// faces into the cabin, so it traverses the glass edge in the
+// opposite direction to the outer rubber.
+const innerSeals = new Map();
+function checkLining(id, points, indices) {
+  const opening = innerSeals.get(id);
+  assert(opening && opening.size >= 64);
+  for (let i = 0; i < indices.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const a = indices[i + k] * 8,
+        b = indices[i + ((k + 1) % 3)] * 8;
+      opening.delete(pointTag(points, a) + "/" + pointTag(points, b));
+    }
+  }
+  assert.equal(opening.size, 0, "unsealed cockpit frame " + id);
+  innerSeals.delete(id);
+}
+
 function checkFrontWipers(id, pins, centre, swing) {
   const rim = windscreenRims.get(id);
   if (!rim) return;
@@ -1477,6 +1497,7 @@ function checkSideGlass(car, points, indices) {
       );
   }
   windscreenRims.set(car, frontRim(points, rim[0]));
+  innerSeals.set(car, rim[0]);
   windowFrames.delete(car);
 }
 
@@ -2457,6 +2478,7 @@ for (let batch = 0; batch < 64; batch++) {
         if ((name >= 272 && name < 278) || name === 577 || name === 578)
           reductions.push(checkReduction(words.slice(i + 2, i + 2 + words[i + 1])));
         if (name === 577) checkHarness(points, indices);
+        if (name >= 585 && name < 591) checkLining(name - 585, points, indices);
         if (name >= 284 && name < 290) checkSideGlass(name - 284, points, indices);
       }
     }
@@ -2468,6 +2490,7 @@ assert.equal(meshes.size, 0);
 assert.equal(reductions.length, 8);
 await Promise.all(reductions);
 assert.equal(windowFrames.size, 0);
+assert.equal(innerSeals.size, 0);
 // Closing the loop must reproduce the exact position and normal at
 // each boundary, including the change of detail from floor to peaks.
 const peakSegments = 64;

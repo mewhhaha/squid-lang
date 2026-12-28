@@ -200,6 +200,7 @@ const CLUSTER = 540;
 const HUB = 546;
 const BOLLARDS = 583;
 const MIRRORS = 571;
+const SURROUND = 585;
 const OCCUPANT = 577;
 const HELMET = 578;
 
@@ -511,6 +512,7 @@ function piecesOf(name: string): number {
 
 /** Everything that talks to the graphics card. */
 class Painter {
+  enclosed = false;
   #gl: WebGL2RenderingContext;
   #frustum = new Frustum();
   #weak: boolean;
@@ -2277,14 +2279,17 @@ class Painter {
       STEERING,
       HUB + this.#chassis,
       MIRRORS + this.#chassis,
+      SURROUND + this.#chassis,
     ]) {
+      const surround = id === SURROUND + this.#chassis;
+      if (surround && !this.enclosed) continue;
       const mesh = this.#meshes.get(id);
       if (!mesh) continue;
       const range = this.#sections.get(id);
       // The shell and occupant reuse their existing index buffers.
-      // Keep the windows, pillars, cage and driver's head out of view.
+      // Keep the outer body, cage and driver's head out of view.
       if ((id === OCCUPANT || id === SHELL + this.#chassis) && !range) continue;
-      gl.uniform1i(at("interior"), Number(range !== undefined));
+      gl.uniform1i(at("interior"), Number(surround || range !== undefined));
       gl.uniform1i(at("inPanel"), Number(id === PANEL || id === CLUSTER + this.#chassis));
       gl.uniform1i(at("steering"), Number(id === STEERING || id === HUB + this.#chassis));
       gl.bindVertexArray(this.#array(mesh, NONE));
@@ -3085,6 +3090,7 @@ export const startDrive: Start = async (
   let returningA = false,
     returningB = false;
   let touchStick = 0;
+  let rightFlick = false;
   painter.simplify(events.signal);
   let disposed = false;
   let running = false;
@@ -3364,6 +3370,17 @@ export const startDrive: Start = async (
     const rect = canvas.getBoundingClientRect();
     touchX = (event.clientX - rect.left) / Math.max(1, rect.width);
     touchY = (event.clientY - rect.top) / Math.max(1, rect.height);
+    // The top strip above the washer zone toggles the inner frame.
+    if (
+      focused &&
+      panel === 1 &&
+      head[28] === 1 &&
+      touchY <= 0.17 &&
+      touchX > 0.19 &&
+      touchX < 0.81
+    ) {
+      painter.enclosed = !painter.enclosed;
+    }
     // Keep the control clear of the HUD, thumb pads and pause screen.
     if (
       focused &&
@@ -3411,6 +3428,11 @@ export const startDrive: Start = async (
     if (camera.active) {
       if ((event.repeat && holding.has(event.code)) || camera.key(event.code, event.repeat))
         event.preventDefault();
+      return;
+    }
+    if (event.code === "KeyI" && head[28] === 1) {
+      event.preventDefault();
+      if (!event.repeat) painter.enclosed = !painter.enclosed;
       return;
     }
     const key = KEYS[event.code];
@@ -3527,6 +3549,12 @@ export const startDrive: Start = async (
     tapped |= bits & ~padBefore;
     padBefore = bits;
     const across = pad.axes[2] ?? 0;
+    if (across < 0.44) rightFlick = false;
+    if (across > 0.76 && !rightFlick) {
+      rightFlick = true;
+      if (!camera.active && head[28] === 1 && Math.abs(pad.axes[3] ?? 0) < 0.5)
+        painter.enclosed = !painter.enclosed;
+    }
     const wash = panel === 1 && across < -0.76 && Math.abs(pad.axes[3] ?? 0) < 0.5;
     const continuous = (bits & 16) | (wash ? WASH : 0);
     if (continuous) holding.set("controller", continuous);

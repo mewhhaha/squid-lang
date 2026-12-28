@@ -125,6 +125,7 @@ export const games: GameInfo[] = [
       ["M", "switch between manual and automatic shifts"],
       ["T", "toggle steering, throttle and brake assists"],
       ["C", "switch cameras or check all six times at the finish"],
+      ["I", "show or hide the windscreen frame in the cockpit"],
       ["G", "end the race and return to the garage"],
       ["V", "watch a demo in the garage, replay your finish or leave the replay"],
       ["H", "show or hide the race display"],
