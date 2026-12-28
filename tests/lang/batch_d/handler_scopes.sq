@@ -1,0 +1,125 @@
+import * as test from "std/test"
+
+type Count is effect = { next: U32 -> U32, total: Unit -> U32 }
+type Note is effect = { note: U32 -> Unit, noted: Unit -> U32 }
+type Steps is data = $Steps { first: U32 -> U32 ! { Count, Note }, second: U32 -> U32 ! { Count, Note } }
+
+func up (start: U32) -> (body: Unit -> U32 ! { Count | e }): (U32, U32) ! { | e } =>
+  let one: Count = handler run:
+    let now = start
+    func next by =>
+      now := self + by
+      return now
+    func total () => return now
+    try:
+      use value <- run ()
+      return (value, now)
+  return use @handle one body
+
+func doubled (body: Unit -> U32 ! { Count | e }): U32 ! { | e } =>
+  let one: Count = handler run:
+    let now = 1u32
+    func next by =>
+      now := self * 2 + by
+      return now
+    func total () => return now
+    try:
+      return use run ()
+  return use @handle one body
+
+// `next` performs the same operation in the scope around this one.
+func passed_on (body: Unit -> U32 ! { Count }): U32 ! { Count } =>
+  let one: Count = handler run:
+    func next by => return use Count.next (by + 100)
+    func total () => return use Count.next 1 + Count.total ()
+    try:
+      return use run ()
+  return use @handle one body
+
+func noting (body: Unit -> U32 ! { Note | e }): U32 ! { | e } =>
+  let one: Note = handler run:
+    let last = 0u32
+    func note n => last := self * 10 + n
+    func noted () => return last
+    try:
+      return use run ()
+  return use @handle one body
+
+func add (n: U32): U32 ! { Count, Note } =>
+  use Note.note (n % 10)
+  return use Count.next n
+
+func look (_: U32): U32 ! { Count, Note } => return use Count.total () + Note.noted ()
+
+func walk (n: U32) -> (steps: Steps): U32 ! { Count, Note } =>
+  if n == 0: return use steps.second 0
+  use one <- steps.first n
+  use rest <- walk (n - 1) (if n % 2 == 0 then steps else $Steps { first: steps.first, second: look })
+  return one + rest
+
+@[test.suite]
+test "functions in records find the handlers of the scope that calls them":
+  let steps = $Steps { first: add, second: add }
+  let (a, b) = up 5 (func () => return use noting (func () => return use walk 3 steps))
+  // 8 + 10 + 11 from `next`, and then 11 + 321.
+  use test.eq "value" 361u32 a
+  use test.eq "count" 11u32 b
+
+@[test.suite]
+test "two handlers of one effect":
+  let steps = $Steps { first: add, second: look }
+  let value = doubled (func () => return use noting (func () => return use walk 2 steps))
+  // 4 + 9 from `next`, and then 9 + 21.
+  use test.eq "value" 43u32 value
+
+@[test.suite]
+test "a handler finds the operations of the scope around it":
+  let inner = func () => return use Count.next 1 + Count.total ()
+  let (a, b) = up 0 (func () =>
+    use one <- passed_on inner
+    use two <- Count.next 7
+    return one * 1000 + two)
+  // 101, then 102 + 102. After that the outer handler is the nearest again.
+  use test.eq "value" 305109u32 a
+  use test.eq "count" 109u32 b
+
+func inside (n: U32): U32 ! { Count } =>
+  if n == 0: return use Count.total ()
+  let (value, count) = up n (func () => return use Count.next n)
+  use after <- Count.next value
+  use rest <- inside (n - 1)
+  return rest + after + count
+
+@[test.suite]
+test "a recursive function that opens a scope of the same effect":
+  let (value, count) = up 0 (func () => return use inside 3)
+  // The outer count goes to 6, 10 and 12.
+  use test.eq "value" 52u32 value
+  use test.eq "count" 12u32 count
+
+const quiet: Note = handler run:
+  func note n =>
+    use Count.next n
+    return ()
+  func noted () => return use Count.total ()
+  try:
+    return use run ()
+
+const counted: Count = handler run:
+  let now = 0u32
+  func next by =>
+    now := self + by
+    return now
+  func total () => return now
+  try:
+    return use run ()
+
+func both (): U32 ! { Count, Note } =>
+  use Note.note 4
+  use one <- Count.next 2
+  use two <- Note.noted ()
+  return one * 10 + two
+
+@[test.suite]
+test "the inner handler of a layer finds the outer one":
+  use test.eq "value" 66u32 ((both.handle (layer quiet counted)).run ())

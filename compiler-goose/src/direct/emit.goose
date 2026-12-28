@@ -549,8 +549,14 @@ root struct State {
     assoc_global_entries: AssocEntry[>..] = [],
     // 0 = unknown, 1 = false, 2 = true, indexed by Ty.
     contents_memory: u8[>..] = [],
-    // Effect operations (lowered operation types) and their frame ids.
-    operation_ids: U64Map = U64Map {},
+    // Effects, by the lowered type of their first operation, and their place in the table of providers from 1 on.
+    effect_ids: U64Map = U64Map {},
+    // The closures installed for each operation. An instance of 0 stands for one that is not known.
+    operation_providers: OperationProvider[>..] = [],
+    operation_provider_set: U64Map = U64Map {},
+    // The installations that functions are preparing.
+    provider_entries: ProviderEntry[>..] = [],
+    provider_entry_count: u32 = 0,
     // Type variables some scheme quantifies, per unit (built on demand).
     quantified_base: u32[>..] = [],
     quantified_vals: u8[>..] = [],
@@ -1605,6 +1611,14 @@ fn unitsHavePersistentState(units: const Module[:]) -> bool {
     }
     return false;
 }
+fn unitsHaveProviders(units: const Module[:]) -> bool {
+    for unit in units {
+        for node in unit.nodes {
+            if node.tag == core::Tag.effect_provider || node.tag == core::Tag.state_provider { return true; }
+        }
+    }
+    return false;
+}
 fn runtime_(g: Generator&) -> const Runtime& {
     if !g.s.has_rt {
         if g.s.parallel_readonly { g.s.parallel_aborted = true; return g.s.rt; }
@@ -1624,6 +1638,7 @@ fn runtime_(g: Generator&) -> const Runtime& {
         if unitsHaveAborts(g.units) {
             g.s.rt.abort_pending=wasm::addGlobal(g.module,wasm::VT_i32,true,0);
         }
+        if unitsHaveProviders(g.units) { rt::declareEffectOpen(g.module, g.s.rt); }
         g.s.has_rt = true;
     }
     return g.s.rt;
@@ -1755,13 +1770,76 @@ fn signatureOf(g: Generator&, parameters: const Ty[:], result: Ty) -> u32, Error
     return g.module.signature(words[..], result_words), Error.none;
 }
 
-// The provider frame id of effect operation `operation` (from 1).
-fn operationId(g: Generator&, operation: Ty) -> u32 {
-    let found, present = g.s.operation_ids.get(operation);
+// What an installation supplies for an operation. `slot` and `environment` are locals.
+struct ProviderEntry {
+    operation: Ty = 0,
+    slot: u32 = 0,
+    environment: u32 = 0,
+    // The adapters of a `Sys` handler, only if `std/sys_wire` is loaded.
+    enc_slot: u32 = 0,
+    dec_slot: u32 = 0,
+    // The instance of the closure if it is known.
+    target: u32 = 0,
+}
+struct OperationProvider { operation: u32 = 0, instance: u32 = 0 }
+// Where an operation is: `effect` in the table of providers, and `index` in the
+// frame there, which has `count` entries.
+struct OperationSlot { effect: u32 = 0, index: u32 = 0, count: u32 = 1 }
+// A larger effect takes several places, so that its frames stay small.
+let max_frame_entries: u32 = 256;
+fn operationNumber(slot: OperationSlot) -> u32 { return slot.effect * max_frame_entries + slot.index; }
+fn numberedOperation(number: u32) -> OperationSlot {
+    return OperationSlot { effect: number / max_frame_entries, index: number % max_frame_entries };
+}
+fn operationSlot(g: Generator&, operation: Ty) -> OperationSlot {
+    let identity = g.types.nominalIdentity(operation);
+    var first = identity.decl;
+    var count: u32 = 1;
+    if g.hasUnit(identity.unit) {
+        for entry in g.units[identity.unit - 1].operation_names {
+            if entry.identity != identity { continue; }
+            first = entry.family_first;
+            count = entry.family_len;
+            break;
+        }
+    }
+    var index = identity.decl - first;
+    let skipped = index - index % max_frame_entries;
+    first += skipped;
+    index -= skipped;
+    count = min(count - skipped, max_frame_entries);
+    var leader = operation;
+    if index != 0 {
+        let arguments = g.types.nominalArguments(operation);
+        let start = g.s.words.len;
+        g.s.words.push(identity.unit);
+        g.s.words.push(first);
+        for argument in arguments { g.s.words.push(argument); }
+        let made, error = g.types.intern(wasmty::Tag.nominal, g.s.words[start..]);
+        assert(error == Error.none);
+        leader = made;
+    }
+    let id = effectId(g, leader);
+    return OperationSlot { effect: if id == 0 { 0 } else { id - 1 }, index: index, count: count };
+}
+// Notes the closure that a frame gets for an operation. `finishOperations` needs all of them.
+fn recordProvider(g: Generator&, operation: u32, instance: u32) {
+    if g.s.parallel_readonly {
+        parallelStage(g, PAR_EV_PROVIDER, key64(operation, workerInstanceRef(instance)));
+        return;
+    }
+    if !g.s.operation_provider_set.put(key64(operation, instance), 1) { return; }
+    g.s.operation_providers.push(OperationProvider { operation, instance });
+}
+// The place of the effect whose first operation is `operation` in the table of providers, from 1 on.
+fn effectId(g: Generator&, operation: Ty) -> u32 {
+    let found, present = g.s.effect_ids.get(operation);
     if present { return found; }
     if g.s.parallel_readonly { abortParallel(g, 7); return 0; }
-    let id = g.s.operation_ids.count + 1;
-    g.s.operation_ids.put(operation, id);
+    // The table of providers has its size already.
+    if g.s.replaying { g.s.dep_match = false; }
+    let id = g.s.effect_ids.count + 1;
+    g.s.effect_ids.put(operation, id);
     recordParentAux(1, operation, id);
     return id;
 }
@@ -2858,6 +2936,7 @@ let PAR_EV_WORKER_PEER: u8 = 14;
 let PAR_EV_TRACE: u8 = 15;
 let PAR_EV_REFUSED_SPEC: u8 = 16;
 let PAR_EV_USUAL_WIDTHS: u8 = 17;
+let PAR_EV_PROVIDER: u8 = 18;
 let PAR_BODY: u8 = 1;
 let PAR_WORKER_BODY: u8 = 2;
 // The job itself found that its instance needs a specialized worker.
@@ -4082,7 +4161,7 @@ struct SharedSnapshot {
     customs_len: i64 = 0,
     queue_len: i64 = 0,
     traps_len: i64 = 0,
-    operation_ids_count: u32 = 0,
+    effect_ids_count: u32 = 0,
     host_imports_count: u32 = 0,
     pool_order_len: i64 = 0,
     persist_rec_count: u32 = 0,
@@ -4111,7 +4190,7 @@ fn takeSnapshot(g: const Generator&) -> SharedSnapshot {
         customs_len: g.module.customs.len,
         queue_len: g.s.queue.len,
         traps_len: g.s.traps.len,
-        operation_ids_count: g.s.operation_ids.count,
+        effect_ids_count: g.s.effect_ids.count,
         host_imports_count: g.s.host_imports.count,
         pool_order_len: g.s.pool_order.len,
         persist_rec_count: g.s.persist_rec_helpers.count,
@@ -4140,7 +4219,7 @@ fn sameSnapshot(a: SharedSnapshot, b: SharedSnapshot) -> bool {
         a.customs_len == b.customs_len &&
         a.queue_len == b.queue_len &&
         a.traps_len == b.traps_len &&
-        a.operation_ids_count == b.operation_ids_count &&
+        a.effect_ids_count == b.effect_ids_count &&
         a.host_imports_count == b.host_imports_count &&
         a.pool_order_len == b.pool_order_len &&
         a.persist_rec_count == b.persist_rec_count &&
@@ -4383,7 +4462,7 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, out: u8[>..<]&) {
     out[alias_count_pos + 2] = (alias_count >> 16) as! u8;
     out[alias_count_pos + 3] = (alias_count >> 24) as! u8;
     pool.synced_index_nodes = g.s.index_nodes.len;
-    // 5. Aux maps (operation_ids, deep_copy_helpers, persist_rec_helpers).
+    // 5. Aux maps (effect_ids, deep_copy_helpers, persist_rec_helpers).
     let aux_count = par_parent_aux.len - pool.synced_aux;
     packU32(out, aux_count as u32);
     for ai in pool.synced_aux..par_parent_aux.len {
@@ -4850,7 +4929,7 @@ fn applySyncDelta(
         if !ok || pos + 4 > sync.len { return false; }
         let aval = squid_bytes::get_u32(sync, pos);
         pos += 4;
-        if akind == 1 { g.s.operation_ids.put(aty, aval); }
+        if akind == 1 { g.s.effect_ids.put(aty, aval); }
         else if akind == 2 { g.s.deep_copy_helpers.put(key64(aty, 1), aval); }
         else if akind == 3 { g.s.persist_rec_helpers.put(key64(aty, 1), aval); }
     }
@@ -5333,6 +5412,15 @@ fn replayParallelEvents(
             if tag == PAR_EV_STAGE_DEP { g.recordStagedDepUnit(value as u32); }
             else if tag == PAR_EV_STAGE_DIGEST { g.mixStagedDigest(value); }
             else { reloc::stagedRead((value >> 32) as u32, value as! u32); }
+            ev_vals.push(0);
+            ev_insts.push(0);
+        } else if tag == PAR_EV_PROVIDER {
+            if pos + 8 > ev_slice.len { return false, Error.none; }
+            let value = squid_bytes::get_u64(ev_slice, pos);
+            pos += 8;
+            let instance, known = replayedInstance(ev_insts[..], value as! u32);
+            if !known { return false, Error.none; }
+            recordProvider(g, (value >> 32) as u32, instance);
             ev_vals.push(0);
             ev_insts.push(0);
         } else if tag == PAR_EV_TABLE {

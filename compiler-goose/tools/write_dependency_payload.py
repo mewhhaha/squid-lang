@@ -54,7 +54,7 @@ ELEMENT_BYTES = {
     'squid_check_core::List': 8,
     'squid_check_core::Obligation': 64,
     'squid_check_core::Nominal': 68,
-    'squid_check_core::OperationName': 48,
+    'squid_check_core::OperationName': 56,
     'squid_check_core::Constructor': 68,
     'squid_check_core::Projection': 32,
     'squid_check_core::ProjectionVariant': 8,

@@ -449,6 +449,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
     }
     g.module.memory64 = wasm::memory64Enabled();
     // A later build changes constants of a recorded module in place, so that its bodies stay as they are.
+    squid_direct_function::finishOperations(g);
     if !g.module.memory64 && !squid_direct_relocations::isRecording() {
         let r_unused = squid_phase_profile::region("direct.unused", entry, 0, 0);
         var reader = squid_direct_unused::Pass {};

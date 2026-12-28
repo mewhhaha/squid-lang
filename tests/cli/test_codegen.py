@@ -38,20 +38,10 @@ def called_workers(wat, body):
         yield worker
 
 
-def signal_calls(wat, body):
-    # In these loops only Abort.raise is dynamically dispatched. Its
-    # unnamed trampoline takes an environment and the error, follows the
-    # parent links in the handler stack, then calls the installed handler.
-    targets = set()
-    for index, header, code in re.findall(
-            r"^  \(func \(;(\d+);\) ([^\n]*)(.*?)(?=^  \()", wat, re.M | re.S):
-        if "(param i32 i32)" not in header or "(result " in header:
-            continue
-        if "loop" in code and "i32.load offset=12" in code and "global.set" in code:
-            targets.add(index)
-    if not targets:
-        raise AssertionError("Missing signal operation trampoline")
-    return sum(target in targets for target in re.findall(r"\bcall (\d+)\b", body))
+def signals(body):
+    # In these loops only Abort.raise reaches a handler that is not in sight.
+    # Its one handler becomes a part of the body, and marks the escape.
+    return len(re.findall(r"i32.const 1\s+global.set \d+", body))
 
 
 class Codegen(unittest.TestCase):
@@ -487,15 +477,17 @@ class Codegen(unittest.TestCase):
                 cart, = re.findall(r"^  \(func \$named\.cart#.*?(?=^  \()", wat, re.M | re.S)
                 # The repeated cart also has one ordinary spend after the loop.
                 self.assertEqual(cart.count("call $lambda."), calls)
-                self.assertEqual(signal_calls(wat, cart), 1)
+                self.assertEqual(signals(cart), 1)
                 self.assertNotIn("call_indirect", cart)
                 prefix, loop = re.split(r"\bloop\b", cart)
-                self.assertIn("i32.load offset=8", prefix)
-                self.assertEqual(prefix.count("i32.load"), 2)
+                # The frame, the closure in it, and its cell.
+                self.assertIn("i32.load offset=4", prefix)
+                self.assertEqual(prefix.count("i32.load"), 3)
                 body, exit_code = loop.split("br 0", 1)
                 # Only the failing branch publishes state and switches context.
-                self.assertEqual(body.count("i32.load"), 1)
-                self.assertEqual(body.count("i32.store"), 1)
+                # There it also finds the abort's handler, which keeps the error.
+                self.assertEqual(body.count("i32.load"), 3)
+                self.assertEqual(body.count("i32.store"), 3)
                 self.assertRegex(
                     body,
                     r"i32.gt_u\s+if[^\n]*\s+local.get \d+\s+local.get \d+\s+i32.store\s+global.get ",
@@ -518,7 +510,7 @@ class Codegen(unittest.TestCase):
         module, wat = self.build(str(source.with_suffix("")), "--no-cache")
         cart, = re.findall(r"^  \(func \$named\.cart#.*?(?=^  \()", wat, re.M | re.S)
         self.assertIn("call $lambda.", cart)
-        self.assertEqual(signal_calls(wat, cart), 0)
+        self.assertEqual(signals(cart), 0)
         self.assertEqual(cli("run", module, "run", "7"), "362")
         self.assertEqual(cli("run", module, "run", "225"), "2474")
 
@@ -528,9 +520,9 @@ class Codegen(unittest.TestCase):
         self.assertEqual(len(bodies), 2)
         for body in bodies:
             self.assertNotIn("call $lambda.", body)
-            self.assertGreater(signal_calls(wat, body), 0)
+            self.assertGreater(signals(body), 0)
             # A loop carrying an additional sum keeps ordinary cell accesses.
-            self.assertIn("i32.load offset=8", re.split(r"\bloop\b", body)[1])
+            self.assertIn("i32.load offset=4", re.split(r"\bloop\b", body)[1])
         # Each operation updates its cell before it can abort. The last two
         # digits record the state observed by finally, even for an empty loop.
         for n, counted, failed in [("0", "0", "5"), ("3", "603", "6606"), ("30", "4404", "6606")]:
@@ -540,8 +532,9 @@ class Codegen(unittest.TestCase):
     def test_loop_cell_snapshot_and_cleanup(self):
         module, wat = self.build("compiler/handler_loop_cell", "--no-cache")
         repeat, = re.findall(r"^  \(func \$named\.repeat#.*?(?=^  \()", wat, re.M | re.S)
-        self.assertIn("i32.load offset=8", re.split(r"\bloop\b", repeat)[0])
-        self.assertEqual(repeat.count("i32.store"), 2)
+        self.assertIn("i32.load offset=4", re.split(r"\bloop\b", repeat)[0])
+        # The cell on both ways out of the loop, and the two words that the abort keeps.
+        self.assertEqual(repeat.count("i32.store"), 4)
         # Tick saves 6, increments to 7, then aborts with the saved value.
         # Both catch and finally must observe 7, even on a long requested run.
         for n, result in [(0, 1303), (1, 1404), (3, 1606), (4, 6707), (1000, 6707)]:
@@ -565,11 +558,12 @@ class Codegen(unittest.TestCase):
     def test_handler_dispatch(self):
         for name, holder, success, failure, reservations, calls in [
             ("checked", "shop", "47", "97", [], 0),
-            ("nested", "visit", "47", "1097", [48, 64], 2),
+            ("nested", "visit", "47", "1097", [48, 16, 16, 64, 16, 16], 2),
         ]:
             with self.subTest(program=name):
                 module, wat = self.build("../../benchmarks/typed-abort/" + name, "--no-cache")
-                # A nested recovery scope keeps both reservations.
+                # A nested recovery scope keeps both reservations. Each
+                # installed handler adds the table of its scope.
                 self.assertEqual(stack_requests(wat), reservations)
                 # Only the abort receiver may still require an indirect call.
                 self.assertLessEqual(len(re.findall(r"\b(?:return_)?call_indirect\b", wat)), 1)
@@ -585,22 +579,24 @@ class Codegen(unittest.TestCase):
         # the same state and each iteration starts with a fresh ledger.
         module, wat = self.build("compiler/handler_storage", "--no-cache")
         # Both ledger arms capture two cells and still need environments.
-        self.assertEqual(stack_requests(wat), [144])
+        # The scopes of the ledger and of its abort have a table each.
+        self.assertEqual(stack_requests(wat), [144, 16, 16])
         for cost, expected in [("0", "51"), ("6", "859"), ("8", "2745")]:
             self.assertEqual(cli("run", module, "run", cost), expected)
 
     def test_handler_storage_limit(self):
-        # The cell and first 510 frames fill the largest
-        # aligned two-byte reservation. The last frame must stay separate.
+        # An effect has a frame for every 256 operations. The cell and two of
+        # them fit in one reservation, whose size takes two bytes. The last
+        # frame, for 188 operations, must stay separate, before the table.
         source = self.work / "wide.sq"
-        ops = ", ".join(f"op{i}: Unit -> U32" for i in range(511))
+        ops = ", ".join(f"op{i}: Unit -> U32" for i in range(700))
         arms = "".join(f"    op{i} () =>\n      count := self + {i + 1}\n      return count\n"
-                       for i in range(511))
+                       for i in range(700))
         source.write_text(f"""type Wide is effect = {{ {ops} }}
 
 func work (): U32 ! {{ Wide }} =>
   use Wide.op0 ()
-  return use Wide.op510 ()
+  return use Wide.op699 ()
 
 io run (n: U32): U32 =>
   let count = n
@@ -608,8 +604,49 @@ io run (n: U32): U32 =>
 {arms}  return (work.handle record).run ()
 """)
         module, wat = self.build(str(source.with_suffix("")), "--no-cache")
-        self.assertEqual(stack_requests(wat), [8176, 16])
-        self.assertEqual(cli("run", module, "run", "3"), "515")
+        self.assertEqual(stack_requests(wat), [6160, 2256, 16])
+        self.assertEqual(cli("run", module, "run", "3"), "704")
+
+    def test_many_operations(self):
+        # Operations cost the same however many there are: finding one takes
+        # no loop, and one with a single handler is a direct call. That also
+        # holds in recursive functions and functions that are values.
+        for effects, count in [(1, 120), (28, 6), (2, 300)]:
+            with self.subTest(effects=effects, operations=count):
+                source = self.work / f"many{effects}.sq"
+                row = "{ " + ", ".join(f"E{e}" for e in range(effects)) + " }"
+                text = [f"type Steps is data = $Steps {{ step: U32 -> U32 ! {row} }}"]
+                for e in range(effects):
+                    ops = ", ".join(f"op{e}_{i}: U32 -> U32" for i in range(count))
+                    arms = "".join(f"  func op{e}_{i} n =>\n    now := self + n + {i}\n    return now + {e}\n"
+                                   for i in range(count))
+                    text += [f"type E{e} is effect = {{ {ops} }}",
+                             f"const h{e}: E{e} = handler run:\n  let now = 0u32\n{arms}  try:\n    return use run ()"]
+                picked = [(i % effects, i * 7 % count) for i in range(56)] + [(effects - 1, count - 1)]
+                text += [f"func walk (n: U32) -> (steps: Steps): U32 ! {row} =>\n  if n == 0: return 0"]
+                text += [f"  use a{at} <- E{e}.op{e}_{i} n" for at, (e, i) in enumerate(picked)]
+                text += ["  use step <- steps.step n\n  use rest <- walk (n - 1) steps",
+                         "  return rest + step + " + " + ".join(f"a{at}" for at in range(len(picked)))]
+                text += [f"func step (n: U32): U32 ! {row} => return use E0.op0_1 n"]
+                body = "walk n ($Steps { step: step })"
+                for e in range(effects):
+                    rest = ", ".join(f"E{other}" for other in range(e + 1, effects))
+                    text += [f"func scope{e} (n: U32): U32{' ! { ' + rest + ' }' if rest else ''} =>\n"
+                             f"  return {'use ' if rest else ''}(@handle h{e} (func () => return use {body}))"]
+                    body = f"scope{e} n"
+                text += [f"io run (n: U32): U32 => return {body}"]
+                source.write_text("\n".join(text) + "\n")
+                module, wat = self.build(str(source.with_suffix("")), "--no-cache")
+                self.assertNotIn("call_indirect", wat)
+                self.assertNotIn("loop", named_body(wat, "walk"))
+                # The same program, step by step.
+                now = [0] * effects
+                total = 0
+                for n in range(3, 0, -1):
+                    for e, i in picked + [(0, 1)]:
+                        now[e] += n + i
+                        total += now[e] + e
+                self.assertEqual(cli("run", module, "run", "3"), str(total))
 
     def test_runtime_handler_selection(self):
         # The first installation depends on input. The second always starts

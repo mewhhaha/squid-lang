@@ -165,9 +165,12 @@ struct Runtime {
     response_packet: u32 = 0,
     response_bank_cap: u32 = 0,
     response_allocate: u32 = 0,
-    // The installed providers: the newest frame of
-    // {operation id, closure slot, closure environment, previous frame}.
+    // The installed providers: a table with the address of the newest frame of
+    // each effect, or 0. A frame has one entry for each operation of its effect:
+    // {closure slot, closure environment, table of the scope that installed it}.
     effect_context: u32 = 0,
+    // Copies the table of the current scope for one that installs providers.
+    effect_open: u32 = 0,
     abort_pending: u32 = 0,
     // Inter-procedural escape tracker: minimum normalized owner slot written to
     // inside the active scope (0 for persistent/untracked stores, 0xffffffff = none).
@@ -330,6 +333,51 @@ fn sig(module: wasm::Module&, params: i64, results: i64) -> u32 {
 }
 fn helper(module: wasm::Module&, params: i64, results: i64) -> u32 {
     return wasm::addFunction(module, sig(module, params, results));
+}
+
+// effect_open(table) -> a copy of the table, or a new one if there is none.
+// How many effects the program installs is only known at the end.
+fn declareEffectOpen(module: wasm::Module&, r: Runtime&) {
+    r.effect_open = helper(module, 1, 1);
+    wasm::setName(module, r.effect_open, "runtime.effect_open");
+}
+fn vectorOp(h: H&, code: u32, offset: u32) {
+    op(h, wasm::OP_prefix_fd);
+    wasm::uleb(h.code, code);
+    wasm::uleb(h.code, 2);
+    wasm::uleb(h.code, offset);
+}
+fn emitEffectOpen(module: wasm::Module&, r: const Runtime&, effects: u32) {
+    var h = H { parameters: 1, locals: 1, .. };
+    let bytes = (max(effects, 1) * 4 + 15) & 0xfffffff0;
+    let made = temp(h);
+    k(h, bytes);
+    call(h, r.stack);
+    set(h, made);
+    if bytes <= 256 {
+        // Without a context this reads the zero guard.
+        for at in 0..bytes / 16 {
+            get(h, made);
+            get(h, 0);
+            vectorOp(h, 0, at * 16);
+            vectorOp(h, 11, at * 16);
+        }
+    } else {
+        get(h, 0);
+        open(h, wasm::OP_if_);
+        get(h, made);
+        get(h, 0);
+        k(h, bytes);
+        memoryCopy(h);
+        op(h, wasm::OP_else_);
+        get(h, made);
+        k(h, 0);
+        k(h, bytes);
+        memoryFill(h);
+        op(h, wasm::OP_end);
+    }
+    get(h, made);
+    finish(h, module, r.effect_open);
 }
 
 // Emits the address of the slot's directory entry onto the stack.

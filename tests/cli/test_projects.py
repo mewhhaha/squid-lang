@@ -1411,7 +1411,9 @@ io run (n: U32): U32 =>
             for name in (*vector, "stopped", "separate", "cutoff", "wider", "multiple", "observed",
                          "checked", "stopped_before_zero", "zip_stop", "zip_separate"):
                 body = wat.split(f"(func $named.{name}#", 1)[1].split("\n  (", 1)[0]
-                self.assertEqual("v128.load" in body, name in vector, name)
+                # The copy of a scope's effects is no loop.
+                loops = "".join(body.split("loop ")[1:])
+                self.assertEqual("v128.load" in loops, name in vector, name)
                 if name in vector and name not in ("filtered", "conditional", "chain_filtered"):
                     self.assertIn("i32x4.mul", body, name)
                 if name == "chain":
@@ -2637,7 +2639,9 @@ pub func charge (n: U32): Unit ! { Wallet } =>
             self.assertTrue(baseline.success, baseline.diagnostics)
             self.wasm.write_bytes(baseline.wasm)
             wat = subprocess.check_output(["wasm2wat", "--enable-all", self.wasm], text=True, timeout=30)
-            self.assertNotRegex(wat, r"(?m)call \$runtime\.stack$")
+            self.assertNotIn("call $runtime.effect_open", wat)
+            program, = re.findall(r"^  \(func \$named\.run#.*?(?=^  \()", wat, re.M | re.S)
+            self.assertNotIn("call $runtime.stack", program)
             self.assertNotIn("call $named.charge#", wat)
             self.assertEqual(cli("run", self.wasm, "run", "7"), "42")
             self.assertEqual(cli("run", self.wasm, "run", "8"), "80")

@@ -1,0 +1,178 @@
+// Makes operations of effects direct calls once all functions are known. An
+// operation runs in the context of the scope that installed its handler, so
+// that the handler can perform outer effects. Most handlers perform none, and
+// then nothing sees the context while they run, so it can stay as it is.
+namespace squid_direct_operations;
+namespace wasm = squid_direct_writer;
+import direct.writer;
+import std;
+
+// An operation with one possible handler: `called` is the function of that
+// handler. The frame is at `table` in the context, and the entry at `entry` in it.
+struct Target { operation: u32, called: u32, table: u32, entry: u32 }
+struct Step { opcode: u8, at: i64, operand: u32 }
+struct Cut { from: i64, to: i64 }
+struct Edge { caller: u32, next: i64 }
+let none: i64 = -1;
+
+// Reads the instructions of a body. Only the first operand of each is kept.
+fn read(code: const u8[:], steps: Step[>..<]&) -> bool {
+    steps.clear();
+    var at: i64 = 0;
+    let groups, valid = wasm::codeU32(code, at);
+    if !valid { return false; }
+    for _ in 0..(groups as i64) {
+        let _, ok = wasm::codeU32(code, at);
+        if !ok { return false; }
+        at += 1;
+    }
+    while at < code.len {
+        let start = at;
+        let opcode = code[at];
+        at += 1;
+        var operand: u32 = 0;
+        let has_index = opcode == wasm::OP_call || opcode == wasm::OP_return_call ||
+            (opcode >= wasm::OP_local_get && opcode <= wasm::OP_global_set);
+        if has_index {
+            let index, ok = wasm::codeU32(code, at);
+            if !ok { return false; }
+            operand = index;
+        } else if opcode == 0x1c { // typed select
+            let count, ok = wasm::codeU32(code, at);
+            if !ok { return false; }
+            at += count;
+        } else if !wasm::skipCodeOperand(code, at, opcode) { return false; }
+        steps.push(Step { opcode, start, operand });
+    }
+    return at == code.len;
+}
+
+// Whether each function can see the context: it reads or writes it, or calls
+// something that can. Functions of the host and closures always count.
+fn findUsers(module: const wasm::Module&, context: u32, targets: const Target[:], uses: bool[>..<]&, steps: Step[>..<]&) {
+    let imports = module.imports.len;
+    let count = imports + module.functions.len;
+    uses.clear();
+    uses.resize(count, false);
+    var callers: i64[>..<] = [];
+    callers.resize(count, none);
+    var edges: Edge[>..<] = [];
+    var work: u32[>..<] = [];
+    for i in 0..imports { uses[i] = true; }
+    for target in targets { uses[target.operation] = true; }
+    for function, i in module.functions {
+        let index = imports + i;
+        if !uses[index] {
+            if !read(wasm::text(module, function.body), steps) { uses[index] = true; }
+            for step in steps {
+                let is_context = (step.opcode == wasm::OP_global_get || step.opcode == wasm::OP_global_set) && step.operand == context;
+                if is_context || step.opcode == wasm::OP_call_indirect || step.opcode == wasm::OP_return_call_indirect { uses[index] = true; }
+                if uses[index] { break; }
+            }
+        }
+        if uses[index] { continue; }
+        for step in steps {
+            if step.opcode != wasm::OP_call && step.opcode != wasm::OP_return_call { continue; }
+            edges.push(Edge { caller: index as! u32, next: callers[step.operand] });
+            callers[step.operand] = edges.len - 1;
+        }
+    }
+    for i in 0..count { if uses[i] { work.push(i as! u32); } }
+    while work.len != 0 {
+        var at = callers[work.pop()];
+        while at != none {
+            let edge = edges[at];
+            if !uses[edge.caller] { uses[edge.caller] = true; work.push(edge.caller); }
+            at = edge.next;
+        }
+    }
+}
+
+fn load(out: u8[>..<]&, offset: u32) { out.push(wasm::OP_i32_load); wasm::uleb(out, 2); wasm::uleb(out, offset); }
+fn indexed(out: u8[>..<]&, opcode: u8, index: u32) { out.push(opcode); wasm::uleb(out, index); }
+fn writeOperation(module: const wasm::Module&, context: u32, target: Target, sees_context: bool, out: u8[>..<]&) {
+    let signature = module.functions[target.operation - module.imports.len].signature;
+    let params = module.signatures[signature].params.len as! u32;
+    // The context to come back to, and the frame.
+    let saved = params;
+    let frame = params + 1;
+    out.clear();
+    wasm::uleb(out, if sees_context { 1 } else { 0 });
+    if sees_context { wasm::uleb(out, 2); out.push(wasm::VT_i32); }
+    indexed(out, wasm::OP_global_get, context);
+    if sees_context { indexed(out, wasm::OP_local_tee, saved); }
+    load(out, target.table);
+    if sees_context {
+        indexed(out, wasm::OP_local_tee, frame);
+        load(out, target.entry + 8);
+        indexed(out, wasm::OP_global_set, context);
+        indexed(out, wasm::OP_local_get, frame);
+    }
+    load(out, target.entry + 4);
+    // The first parameter is the environment of the operation, which has none.
+    for param in 1..params { indexed(out, wasm::OP_local_get, param); }
+    indexed(out, wasm::OP_call, target.called);
+    if sees_context {
+        indexed(out, wasm::OP_local_get, saved);
+        indexed(out, wasm::OP_global_set, context);
+    }
+    out.push(wasm::OP_end);
+}
+
+// The end of the part of a body that runs in the context set by the five
+// instructions from `first` on, if nothing in it sees the context: the place of
+// the instruction that sets the old one again. Otherwise `none`.
+fn findSwitch(steps: const Step[:], first: i64, context: u32, uses: const bool[:]) -> i64 {
+    if first + 5 >= steps.len || steps[first].opcode != wasm::OP_global_get || steps[first].operand != context ||
+        steps[first + 1].opcode != wasm::OP_local_set || steps[first + 2].opcode != wasm::OP_local_get ||
+        steps[first + 3].opcode != wasm::OP_i32_load || steps[first + 4].opcode != wasm::OP_global_set ||
+        steps[first + 4].operand != context { return none; }
+    let saved = steps[first + 1].operand;
+    for at in first + 5..steps.len {
+        let step = steps[at];
+        let opcode = step.opcode;
+        if (opcode == wasm::OP_global_get || opcode == wasm::OP_global_set) && step.operand == context {
+            let is_back = opcode == wasm::OP_global_set && steps[at - 1].opcode == wasm::OP_local_get && steps[at - 1].operand == saved;
+            return if is_back { at } else { none };
+        }
+        // Another way out would leave the wrong context.
+        if (opcode >= wasm::OP_block && opcode <= wasm::OP_return_) || opcode == wasm::OP_unreachable_ ||
+            (opcode >= wasm::OP_call_indirect && opcode <= wasm::OP_return_call_indirect) ||
+            (opcode == wasm::OP_call && uses[step.operand]) ||
+            ((opcode == wasm::OP_local_set || opcode == wasm::OP_local_tee) && step.operand == saved) { return none; }
+    }
+    return none;
+}
+
+fn run(module: wasm::Module&, context: u32, targets: const Target[:]) {
+    var steps: Step[>..<] = [];
+    var uses: bool[>..<] = [];
+    var out: u8[>..<] = [];
+    findUsers(module, context, targets, uses, steps);
+    for target in targets {
+        writeOperation(module, context, target, uses[target.called], out);
+        wasm::setBody(module, target.operation, out[..]);
+    }
+    var cuts: Cut[>..<] = [];
+    for i in 0..module.functions.len {
+        let body = module.functions[i].body;
+        if !uses[module.imports.len + i] || !read(wasm::text(module, body), steps) { continue; }
+        cuts.clear();
+        for first in 0..steps.len {
+            let last = findSwitch(steps[..], first, context, uses[..]);
+            if last == none { continue; }
+            // The old context stays in its local, where nothing reads it.
+            cuts.push(Cut { from: steps[first + 2].at, to: steps[first + 5].at });
+            cuts.push(Cut { from: steps[last - 1].at, to: steps[last + 1].at });
+        }
+        if cuts.len == 0 { continue; }
+        out.clear();
+        var from: i64 = 0;
+        for cut in cuts {
+            out.append(wasm::text(module, body)[from..cut.from]);
+            from = cut.to;
+        }
+        out.append(wasm::text(module, body)[from..]);
+        wasm::setBody(module, (module.imports.len + i) as! u32, out[..]);
+    }
+}
