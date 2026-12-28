@@ -33,6 +33,24 @@ export function bounds(points: Uint32Array, margin = 0.6): Bounds {
   };
 }
 
+// Move a lens from the driver's eye to the reflection probe while
+// projecting the same world point to the same texel. Keep the original
+// for the main camera and the six wet road tiles.
+export function shiftLens(
+  matrix: Float64Array,
+  from: readonly number[],
+  to: readonly number[],
+): Float64Array {
+  const local = matrix.slice();
+  const x = to[0]! - from[0]!,
+    y = to[1]! - from[1]!,
+    z = to[2]! - from[2]!;
+  for (let i = 0; i < 4; i++) {
+    local[12 + i] = matrix[12 + i]! + matrix[i]! * x + matrix[i + 4]! * y + matrix[i + 8]! * z;
+  }
+  return local;
+}
+
 export class Frustum {
   #eyeX = 0;
   #eyeZ = 0;
@@ -75,8 +93,28 @@ export class Frustum {
 
   // The plants shrink to zero in solid.vert. Keep the whole fade and
   // enough room for the widest rotated branch at any phase of the wind.
-  cover(layer: number, patch: Float32Array, out: Float32Array, economy: boolean): number {
-    const reach = layer === 3 || layer === 5 ? 20 : layer === 2 ? 148 : layer === 4 ? 96 : 42;
+  cover(
+    layer: number,
+    patch: Float32Array,
+    out: Float32Array,
+    economy: boolean,
+    reflected = false,
+  ): number {
+    // Beyond this strip leaves in the capture are subpixel. Use
+    // a shorter reach for ferns and for the 128-pixel probe.
+    const reach = reflected
+      ? economy
+        ? 18
+        : layer === 1
+          ? 18
+          : 34
+      : layer === 3 || layer === 5
+        ? 20
+        : layer === 2
+          ? 148
+          : layer === 4
+            ? 96
+            : 42;
     // The patches are scattered in random order so this prefix still
     // covers the whole bank on constrained devices.
     const stop = economy ? Math.ceil(patch.length * 0.25 * 0.58) * 4 : patch.length;

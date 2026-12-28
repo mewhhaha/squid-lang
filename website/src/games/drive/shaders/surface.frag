@@ -54,6 +54,7 @@ uniform vec4 badge;  // the car's second colour; w: its number
 #elif defined(MIRROR)
 layout(location = 0) out vec4 light;
 uniform samplerCube heaven;
+uniform sampler2DArrayShadow shadows;
 #else
 layout(location = 0) out vec4 out_tint;   // colour, and how open it is
 layout(location = 1) out vec4 out_face;   // folded normal, roughness, stuff
@@ -1657,13 +1658,24 @@ void main() {
 #else
   #ifdef MIRROR
   if (s.stuff >= 8.0) s.glow = s.tint * plate_light(s.stuff);
-  // What the paint reflects needs less care.
+  // The secondary cameras share the sun maps and sky of the main
+  // view. Approximate the diffuse part only, with one shadow lookup.
   vec2 key = terrain_uv(w.xz);
-  vec2 ground_at = texture(chart, key).rg;
-  float lit = smoothstep(-5.0, 0.4, w.y - ground_at.g);
-  float d = max(dot(s.n, sun.xyz), 0.0);
-  if (s.stuff > 1.5 && s.stuff < 2.5) d = d * 0.6 + 0.25;
-  vec3 c = s.tint * (direct_at(at + eye.xyz) * d * lit * mix(0.6, 1.0, s.open) + from_above(s.n) * s.open) + s.glow;
+  bool foliage = s.stuff > 1.5 && s.stuff < 2.5;
+  float nl = dot(s.n, sun.xyz);
+  float far_off = length(at);
+  vec3 ray = at/max(0.001,far_off);
+  float lit = smoothstep(-5.0, 0.4, w.y - textureLod(chart,key,0.0).g);
+  if (lit>0.01 && (nl>0.0 || foliage)) {
+    lit *= sunlight(shadows,at + (foliage ? sun.xyz : s.n)*min(0.095,0.0026*far_off),far_off);
+  }
+  float d = max(nl,0.0)/PI;
+  if (foliage) {
+    float wrap = clamp((nl+0.45)/1.45,0.0,1.0);
+    float forward = 1.5*pow(clamp(dot(ray,sun.xyz),0.0,1.0),3.0)+0.22;
+    d = wrap*(2.6/PI) + 0.62*forward*s.open;
+  }
+  vec3 c = s.tint * (direct_at(w)*d*lit + 0.92*from_above(s.n)*s.open) + s.glow;
   #if !defined(FAR) && !defined(CAR)
   // Contact patches and dipped light on the gravel are visible in
   // both mirrors. The tiny reflected road uses one lobe per lamp pair.
@@ -1690,10 +1702,8 @@ void main() {
     }
   }
   #endif
-  float far_off = length(at);
-  float through = haze(normalize(at), far_off);
-  vec3 fog = diffuse_sky() * textureLod(heaven, normalize(at * vec3(1.0, 0.0, 1.0) + vec3(0.0, 0.05, 0.0) * far_off), 4.0).rgb * 0.8;
-  c = ridge_light(c, fog, through, normalize(at), far_off, heaven, clouds);
+  float through = haze(ray,far_off);
+  c = ridge_light(c,valley_colour(ray,far_off,heaven),through,ray,far_off,heaven,clouds);
   // The linear inverse range of the first surface survives filtering.
   // Reserve zero for the sky, negative values for moving vehicles.
   #ifdef CAR

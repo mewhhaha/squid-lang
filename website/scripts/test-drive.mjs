@@ -12,7 +12,7 @@ import { elements, lensBounds, tyreRanges } from "../src/games/drive/elements.ts
 import { catchment, LENGTH, WIDTH } from "../src/games/drive/projection.ts";
 import { apertures, SIDE_WIDTH, SIDE_HEIGHT } from "../src/games/drive/aperture.ts";
 import { thumbAxis } from "../src/games/drive/thumb.ts";
-import { bounds, Frustum } from "../src/games/drive/frustum.ts";
+import { bounds, Frustum, shiftLens } from "../src/games/drive/frustum.ts";
 import {
   beamTile,
   beamView,
@@ -334,6 +334,26 @@ for (const sign of [-1, 1]) {
   assert(!clip.outside(210, 20, -371 + sign * 10, 0, 1, 0));
 }
 
+// The shadow texel at the base of a tree must survive a change from
+// the driver's camera to the centre of the reflection cube.
+{
+  const eye = [210.644, 14.25, -370.18];
+  const probe = [206.753, 13.89, -375.165];
+  const sun = new Float64Array([
+    0.128, 0.28, 0.007, 0, 0.067, 0.58, 0.036, 0, -0.28, -0.187, 0.107, 0, -0.287, 0.634, -0.97, 1,
+  ]);
+  const original = sun.slice();
+  const translated = shiftLens(sun, eye, probe);
+  assert.deepEqual(sun, original);
+  for (const point of [eye, probe, [220.66, 18.86, -398.38], [-100.88, 27, 715]]) {
+    for (let i = 0; i < 4; i++) {
+      const component = (matrix, origin) =>
+        point.reduce((a, x, j) => a + (x - origin[j]) * matrix[j * 4 + i], matrix[12 + i]);
+      assert(Math.abs(component(sun, eye) - component(translated, probe)) < 1e-12);
+    }
+  }
+}
+
 // One patch straddles the frustum and the ground cover limits.
 // Its surviving instances keep the exact order and seed words.
 clip.set(new Float64Array([0.01, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 0.01, 0, 0, 0, 0, 1]), frameBlock);
@@ -351,6 +371,13 @@ for (const [layer, count] of [3, 3, 5, 2, 5, 2].entries()) {
   );
   assert.equal(clip.cover(layer, patch, subset, true), Math.min(3, count) * 4);
 }
+
+// Two large bushes but just one fern lie in the reflected strip.
+// The small cube only resolves the nearest root.
+assert.equal(clip.cover(1, patch, subset, false, true), 4);
+assert.equal(clip.cover(2, patch, subset, false, true), 8);
+assert.equal(clip.cover(2, patch, subset, true, true), 4);
+assert.deepEqual(subset.slice(0, 4), patch.slice(0, 4));
 
 // A bush can remain on the far bank after the last boulder fades.
 const horizon = new Float32Array([0.005, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 0.005, 0, 0, 0, 0, 1]);

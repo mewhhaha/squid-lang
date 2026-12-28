@@ -1476,8 +1476,12 @@ func draws (state: State) -> (view: View) -> (economy: Bool) -> (seat: F32): #[U
         let range = if layer == 3 or layer == 5 then 50.0 else if layer == 2 then 186.0 else if layer == 4 then 126.0 else 72.0
         let cast = if not economy and (layer == 2 or layer == 4) then shade & (near_shadow | mid_shadow) else 0
         let visible = if shows and far < range then seen else 0
-        if visible != 0 or cast != 0:
-          cover := draw self understory (tuft + layer) (patches + i * layers + layer) no_model (visible | cast) 0 0 0.0
+        // The paint sees both banks, even behind the driver's camera.
+        // Leave the short blades and grit to the road pass.
+        let brush = layer == 2 or (not economy and (layer == 1 or layer == 4))
+        let reflected_bank = if brush and far < 74.0 then mirrored else 0
+        if visible != 0 or cast != 0 or reflected_bank != 0:
+          cover := draw self understory (tuft + layer) (patches + i * layers + layer) no_model (visible | cast | reflected_bank) 0 0 0.0
   for i in 0..land.viewpoints.length:
     let site = at land.viewpoints i
     let p = circuit.place state.road (abs site) (if site > 0.0 then 8.0 else -8.0)

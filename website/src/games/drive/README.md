@@ -1372,6 +1372,15 @@ The scene, mirrors and dashboard share the same meter. A custom curve
 between the colour transforms from Stephen Hill’s ACES fit keeps the
 deepest shadows black and softens highlights on the wet road.
 
+Clouds overhead brighten towards the zenith. The reflected forest
+uses the same horizon haze and sun shadow maps as the main view.
+[frustum.ts](frustum.ts) translates the sun projection from the camera
+to the car before either mirror or paint reads it. The reflected bank
+includes shrubs and boulders out to 34 metres and ferns out to 18.
+The 128-pixel cube keeps only the nearest 18 metres of shrubs.
+Both versions use flat tree crowns, one shadow lookup per lit surface
+and simplified beams on the road.
+
 The glossy panels and glass also reflect a local view of the road,
 trees and rivals. Each face of the cube records where the car and its
 competitors were when that face was drawn. The spare channel holds

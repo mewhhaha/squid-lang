@@ -87,7 +87,12 @@ vec3 under_clouds(vec3 clear, vec3 ray) {
   float over = mix(weather.y * weather.y,mask,smoothstep(0.04,0.20,ray.y));
   vec3 sky = clear * diffuse_sky();
   vec3 dark = sky * vec3(0.34,0.40,0.49) + vec3(0.074,0.086,0.10);
-  return mix(sky, dark, over * 0.92);
+  // Under an overcast the zenith is brighter than the bank of cloud
+  // at the horizon. Keep this gradient in the view and all six faces
+  // of the probe, including the sky between the crowns.
+  float up = max(0.0,ray.y);
+  float luminance = 1.0 + up*(1.15+0.85*mask);
+  return luminance * mix(sky, dark, over * 0.92);
 }
 
 // Front wiper pivots in metres from the lower middle of the glass.
@@ -140,6 +145,18 @@ float haze(vec3 to, float far) {
   float high = smoothstep(25.0,210.0,to.y * far) * smoothstep(210.0,1650.0,far);
   float dry = 0.0011 * min(far,210.0) + 0.000115 * max(0.0,far - 210.0);
   return exp(-mist * max(run,0.0) * (1.0 - 0.42*high) - mix(0.0011*far,dry,high));
+}
+
+// The same low bank of haze is visible in the windscreen, the paint
+// and the rear-view mirror. Avoid a zero horizon ray at the zenith.
+vec3 valley_colour(vec3 d, float far, samplerCube heaven) {
+  float mu = dot(d,sun.xyz);
+  // The valley haze takes its colour from just above the horizon.
+  vec3 sky = diffuse_sky() * textureLod(heaven, normalize(vec3(d.x, max(1.0e-5,0.07 * length(d.xz)), d.z)), 5.0).rgb;
+  // Away from a low sun that part of the sky is mauve, not green.
+  float grey = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+  sky = mix(grey * mix(vec3(0.92, 0.94, 1.20), vec3(1.16, 0.97, 0.76), smoothstep(-0.2, 0.7, mu)), sky, smoothstep(0.5, 0.95, mu));
+  return sky * mix(vec3(0.19,0.24,0.28), vec3(0.66), smoothstep(65.0, 370.0, far));
 }
 
 // Vapour drifts along the valley with the rain. Fold in height so

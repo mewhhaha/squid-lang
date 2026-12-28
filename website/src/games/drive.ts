@@ -61,7 +61,7 @@ import {
   POSE_STRIDE,
   type V3,
 } from "./drive/view";
-import { bounds, type Bounds, Frustum } from "./drive/frustum";
+import { bounds, type Bounds, Frustum, shiftLens } from "./drive/frustum";
 import {
   NEAR,
   PhotoCamera,
@@ -1454,7 +1454,7 @@ class Painter {
         // Building programs is slow the first time. Do it before anybody watches.
         () => KINDS.forEach((_, kind) => this.#surface(kind, "")),
         () => [0, 1, 2, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE SHADOW")),
-        () => [0, 2, 4, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
+        () => [0, 2, 3, 4, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
         () => this.#program("jets", jetVertex, jetFragment),
         () => this.#program("aerosol", aerosolVertex, aerosolFragment),
@@ -1746,7 +1746,13 @@ class Painter {
       if (draw.program === 3) {
         const patch = this.#coverPatches.get(draw.herd);
         if (!patch) continue;
-        const used = clip.cover(draw.mesh - TUFT, patch, this.#plants, this.#weak);
+        const used = clip.cover(
+          draw.mesh - TUFT,
+          patch,
+          this.#plants,
+          this.#weak,
+          bit === MIRRORED,
+        );
         if (!used) continue;
         herd = this.#instances(draw.herd, this.#plants, used);
       }
@@ -2683,18 +2689,6 @@ class Painter {
 
     probePlane(this.#blockData, this.#footprints, this.#models, car);
 
-    // What the paint reflects, two sides of the cube a frame. All six after a cut.
-    if (refresh) {
-      this.#mirrorAt = car;
-      this.#sendFrame({ ...about, eye: car });
-      const inSeat = head[28] === 1;
-      if (inSeat) this.#drawRearview(car);
-      // The cockpit needs a sharp view behind it every moving frame.
-      // Let the rougher reflections on the dash and bonnet refresh in turn.
-      if (cut || this.#mirrorDone < 6) this.#drawMirror(car, 6);
-      else if (!inSeat) this.#drawMirror(car, this.#weak ? 1 : 2);
-      else if (!this.#weak || this.#frame % 2 === 0) this.#drawMirror(car, 1);
-    }
     this.#sendFrame(about);
 
     // What the sun sees.
@@ -2727,6 +2721,22 @@ class Painter {
       });
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
+
+    // What the paint reflects, two sides of the cube a frame. All six after a cut.
+    if (refresh) {
+      this.#mirrorAt = car;
+      // The sun maps are centred on the camera. Translate their input
+      // from the capture origin before looking up the shadow at a root.
+      this.#sendFrame({ eye: car, suns: suns.map((m) => shiftLens(m, eye, car)) });
+      const inSeat = head[28] === 1;
+      if (inSeat) this.#drawRearview(car);
+      // The cockpit needs a sharp view behind it every moving frame.
+      // Let the rougher reflections on the dash and bonnet refresh in turn.
+      if (cut || this.#mirrorDone < 6) this.#drawMirror(car, 6);
+      else if (!inSeat) this.#drawMirror(car, this.#weak ? 1 : 2);
+      else if (!this.#weak || this.#frame % 2 === 0) this.#drawMirror(car, 1);
+      this.#sendFrame(about);
+    }
 
     // Frozen exposures look into the live wave field at its last
     // world origin. Moving the lens must never scroll or clear it.
