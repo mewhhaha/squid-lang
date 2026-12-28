@@ -3262,3 +3262,146 @@ func bad (own xs: #[U32]) -> (i: U32): U32 =>
 io run (n: U32): U32 => bad #[1u32, 2u32, 3u32] n
 """
         self.compile(stale_ctor, rejection="index_proof_required")
+
+    def test_wave20_method_at_proofs_and_transitive_mask_offset(self):
+        # 1. Concrete view-field `.at`, polymorphic paired binary search `.at`,
+        #    and polymorphic `sparse_find` header-guarded `meta.at (3 + slot)`.
+        source = """type Row is data = $Row { x: F32, count: U32 }
+type Town is data = $Town { stacks: &[Row] }
+type Keys [values, order] is data = $Keys { values: values, order: order }
+
+@[noinline]
+func sum_town (town: Town): U32 =>
+  let acc: U32 = 0u32
+  for index in 0u32..town.stacks.length:
+    let row = town.stacks.at index
+    acc := self + row.count
+  return acc
+
+@[noinline]
+func find_order (keys: Keys [values, order]) -> (key: U32): U32 =>
+  let low: U32 = 0u32
+  let high: U32 = keys.order.length
+  for _ in 0u32..32u32:
+    if low >= high:
+      break
+    let middle = low + (high - low) / 2u32
+    if keys.order.at middle < key:
+      low := middle + 1u32
+    else:
+      high := middle
+  if low < keys.order.length:
+    return keys.order.at low
+  return 0u32
+
+@[noinline]
+func sparse_probe meta -> (id: U32): U32 =>
+  let n: U32 = meta.length
+  if n < 3u32:
+    return 0xffffffffu32
+  let cap: U32 = meta.at 1
+  if cap == 0u32 or cap > n - 3u32:
+    return 0xffffffffu32
+  let mask = cap - 1u32
+  let slot = id & mask
+  let first = meta.at (3u32 + slot)
+  if first == 77u32:
+    return slot
+  for _ in 0u32..cap:
+    let entry = meta.at (3u32 + slot)
+    if entry == 0u32:
+      return slot
+    slot := (self + 1u32) & mask
+  return 0xffffffffu32
+
+io run (k: U32): U32 =>
+  let rows = #[$Row { x: 1.0, count: 3u32 }, $Row { x: 2.0, count: 4u32 }]
+  let t = $Town { stacks: &rows[..] }
+  let ord = #[10u32, 20u32, 30u32]
+  let kr = $Keys { values: &ord[..], order: &ord[..] }
+  let meta = #[0u32, 4u32, 0u32, 1u32, 0u32, 77u32, 0u32]
+  return sum_town t + find_order kr 20u32 + sparse_probe (&meta[..]) k
+"""
+        def non_runtime_ge_traps(wasm_path):
+            wat = subprocess.run(["wasm2wat", "--enable-all", str(wasm_path)], capture_output=True, text=True, check=True).stdout
+            import re
+            total = 0
+            for fn in re.split(r"\n  (?=\(func )", wat):
+                m = re.match(r"\(func (\$[^\s\)]+)", fn)
+                if m and not m.group(1).startswith("$runtime."):
+                    total += len(re.findall(r"i32\.ge_u\s+if[^\n]*\n\s+unreachable", fn))
+            return total
+
+        self.compile(source, runtime=True)
+        self.assertEqual(non_runtime_ge_traps(self.module), 0)
+        self.assertEqual(cli("run", self.module, "run", "2"), "29")
+        self.assertEqual(cli("run", self.module, "run", "0"), "28")
+
+        # 2. Off-by-one header check `cap > n - 2` must NOT prove `meta.at (3 + slot)` and must trap OOB.
+        bad_sparse = """@[noinline]
+func sparse_bad meta -> (id: U32): U32 =>
+  let n: U32 = meta.length
+  if n < 3u32:
+    return 0xffffffffu32
+  let cap: U32 = meta.at 1
+  if cap == 0u32 or cap > n - 2u32:
+    return 0xffffffffu32
+  let mask = cap - 1u32
+  let slot = id & mask
+  for _ in 0u32..cap:
+    let entry = meta.at (3u32 + slot)
+    if entry == 0u32:
+      return slot
+    slot := (self + 1u32) & mask
+  return 0xffffffffu32
+
+io run (k: U32): U32 =>
+  let meta = #[0u32, 4u32, 0u32, 1u32, 1u32, 1u32]
+  return sparse_bad (&meta[..]) k
+"""
+        self.compile(bad_sparse, runtime=True)
+        self.assertGreaterEqual(non_runtime_ge_traps(self.module), 1)
+        cli("run", self.module, "run", "3", status=3)
+
+        # 3. Counterfeit nominal `.length`/`.at` and counterfeit prelude `Array.length => 999`
+        #    must keep runtime bounds checks and trap out of bounds.
+        evil_nominal = """type Evil is data = $Evil { arr: #[U32] }
+func Evil.length (_: Evil): U32 => 999u32
+func Evil.at (e: Evil) -> (i: U32): U32 => e.arr[i]
+
+@[noinline]
+func grab xs -> (i: U32): U32 =>
+  if i < xs.length:
+    return xs.at i
+  return 0u32
+
+io run (k: U32): U32 =>
+  let e = $Evil { arr: #[10u32, 20u32] }
+  return grab e k
+"""
+        self.compile(evil_nominal, runtime=True)
+        self.assertGreaterEqual(non_runtime_ge_traps(self.module), 1)
+        self.assertEqual(cli("run", self.module, "run", "1"), "20")
+        cli("run", self.module, "run", "5", status=3)
+
+        hacked_prelude = self.work / "hacked_prelude.sq"
+        hacked_prelude.write_text(
+            PRELUDE.read_text().replace(
+                "pub func Array.length (values: #[a]): U32 => @array.length values",
+                "pub func Array.length (values: #[a]): U32 => 999u32",
+            )
+        )
+        poly_grab = """@[noinline]
+func grab xs -> (i: U32): U32 =>
+  if i < xs.length:
+    return xs.at i
+  return 0u32
+
+io run (k: U32): U32 =>
+  let xs = #[10u32, 20u32]
+  return grab xs k
+"""
+        self.compile(poly_grab, runtime=True, prelude=hacked_prelude)
+        self.assertGreaterEqual(non_runtime_ge_traps(self.module), 1)
+        self.assertEqual(cli("run", self.module, "run", "1"), "20")
+        cli("run", self.module, "run", "5", status=3)

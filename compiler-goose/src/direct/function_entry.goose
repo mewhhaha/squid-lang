@@ -2718,6 +2718,68 @@ fn analyzeWorkerSCC(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
     return recursiveWorker(g, id);
 }
 
+recursive fn bodyContainsInlinedLoop(g: Generator&, m: const Module&, id: u32, depth: i64, budget: i64&) -> bool {
+    if id == 0 || depth > 2 || budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        loop_, comptime_for => { return true; },
+        suite, block_, use_batch, product, record, array, array_op, storage, break_ => {
+            for c in m.children(id) {
+                if bodyContainsInlinedLoop(g, m, c, depth, budget) { return true; }
+            }
+            return false;
+        },
+        bind, construct => { return bodyContainsInlinedLoop(g, m, n.b, depth, budget); },
+        pattern_bind => {
+            return bodyContainsInlinedLoop(g, m, n.b, depth, budget) ||
+                bodyContainsInlinedLoop(g, m, n.c, depth, budget);
+        },
+        if_stmt, if_value, comptime_if => {
+            return bodyContainsInlinedLoop(g, m, n.a, depth, budget) ||
+                bodyContainsInlinedLoop(g, m, n.b, depth, budget) ||
+                bodyContainsInlinedLoop(g, m, n.c, depth, budget);
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if bodyContainsInlinedLoop(g, m, inp, depth, budget) { return true; }
+            }
+            for arm in m.matchArms(id) {
+                if bodyContainsInlinedLoop(g, m, arm.guard_, depth, budget) ||
+                    bodyContainsInlinedLoop(g, m, arm.body, depth, budget) { return true; }
+            }
+            return false;
+        },
+        return_, project => { return bodyContainsInlinedLoop(g, m, n.a, depth, budget); },
+        scalar, associated, logical => {
+            return bodyContainsInlinedLoop(g, m, n.a, depth, budget) ||
+                bodyContainsInlinedLoop(g, m, n.b, depth, budget);
+        },
+        apply => {
+            return bodyContainsInlinedLoop(g, m, n.a, depth, budget) ||
+                bodyContainsInlinedLoop(g, m, n.b, depth, budget);
+        },
+        call => {
+            let ci = m.call(id);
+            for arg in ci.arguments {
+                if bodyContainsInlinedLoop(g, m, arg, depth, budget) { return true; }
+            }
+            if depth < 2 && ci.target.binding != 0 {
+                let target = g.resolve(m, ci.target);
+                if g.hasUnit(target.unit) && target.binding != 0 && canInlineTarget(g, target, depth as u32) {
+                    let tm .= g.units[target.unit - 1];
+                    let tbody .= tm.body(target.binding);
+                    if tbody && tbody.is_function && !tbody.runtime && !tbody.exported {
+                        return bodyContainsInlinedLoop(g, tm, tbody.root, depth + 1, budget);
+                    }
+                }
+            }
+            return false;
+        },
+        _ => { return false; },
+    }
+}
+
 // Most instances stop above. This part has a whole `Fn` in its frame.
 fn recursiveWorker(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
     var spec = emit::WorkerSpec {};
@@ -2782,14 +2844,27 @@ fn recursiveWorker(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
     // Mode 1/2/3 array-descriptor workers when they are not inlined leaf functions
     // (looping over a `#[T]` param or non-inlined `@[cold]`/`@[noinline]` helpers).
     var allow_params = true;
+    var small_nonloop = false;
+    var body_ast_cnt: i64 = 0;
+    let is_cold_fn = isColdBindingTarget(g, BindingRef { key.unit, key.id });
     if !is_recursive {
-        var ast_cnt: i64 = 0;
         var has_lp = false;
-        countAstNodesAndLoops(m, body.root, ast_cnt, has_lp);
+        countAstNodesAndLoops(m, body.root, body_ast_cnt, has_lp);
+        if !has_lp && !is_cold_fn && body_ast_cnt <= 80 {
+            var il_bud: i64 = 128;
+            has_lp = bodyContainsInlinedLoop(g, m, body.root, 0, il_bud);
+        }
         if !has_lp && canInlineTarget(g, BindingRef { key.unit, key.id }, 0) {
-            // Inline budgets can still leave calls to a small constructor.
-            if tagOf(g, inst.result) != wasmty::Tag.array { return spec, false; }
-            allow_params = false;
+            if !is_cold_fn && body_ast_cnt <= 120 {
+                // Small non-loop helpers that fall back to out-of-line calls in large
+                // callers can still expose checked workers for loop callers without
+                // replacing their ordinary body (gated on expanded scan size).
+                small_nonloop = true;
+            } else {
+                // Inline budgets can still leave calls to a small constructor.
+                if tagOf(g, inst.result) != wasmty::Tag.array { return spec, false; }
+                allow_params = false;
+            }
         }
     }
     spec.is_recursive = is_recursive;
@@ -2818,7 +2893,7 @@ fn recursiveWorker(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
     var chosen_drop: u8 = 0xff;
     var chosen_ret_pos: i64 = -2;
     for pi in 0..param_count {
-        if !allow_params { break; }
+        if !allow_params || small_nonloop { break; }
         let pty = g.s.tys[inst.parameters.start + pi];
         if tagOf(g, pty) != wasmty::Tag.array { continue; }
         let elem_holds, herr = g.contentsHoldMemory(g.types.node(pty).a);
@@ -2889,9 +2964,11 @@ fn recursiveWorker(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
         if return_block == 0 || m.node(return_block).tag != core::Tag.block_ { return_block = 0; }
         if !hasSelfTailCall(g, m, body.root, BindingRef { key.unit, key.id }, param_count, return_block, 0) {
             if allow_params {
-                collectCheckedParams(g, id, spec);
+                let allow_dual = !is_cold_fn && body_ast_cnt <= 120;
+                collectCheckedParams(g, id, spec, allow_dual, small_nonloop);
                 any_mode = spec.leaves_len != 0;
                 for mode in spec.param_modes { if mode != 0 { any_mode = true; } }
+                if small_nonloop && any_mode { spec.keep_ordinary_body = true; }
             }
             if spec.drop_param == 0xff && tagOf(g, inst.result) == wasmty::Tag.array && !g.types.arrayFrozen(inst.result) {
                 let origin = summarizeOwnerReturn(g, BindingRef { key.unit, key.id }, param_count);
@@ -2913,7 +2990,7 @@ fn recursiveWorker(g: Generator&, id: u32) -> emit::WorkerSpec, bool {
     // multiple of 4, e.g. 12-field 3x3+vec3 transforms) into v128 lanes so
     // recursive worker calls stay in XMM registers instead of spilling args.
     for pi in 0..param_count {
-        if !allow_params { break; }
+        if !allow_params || small_nonloop { break; }
         if spec.param_modes[pi] != 0 { continue; }
         let pty = g.s.tys[inst.parameters.start + pi];
         let kinds, kerr = g.types.layout(pty);
@@ -4419,6 +4496,32 @@ fn isLengthAccessor(m: const Module&, body: const core::Body&) -> bool {
         lengthReceiver(m, scratchReturned(m, body.root)) == params[0].binding;
 }
 
+recursive fn countParamAggregateUses(g: Generator&, f: const Fn&, s: ParamScan&, value: Val, branch: u32, looped: bool, depth: i64 = 0) {
+    if value.len < 2 || depth > 4 { return; }
+    let tag = tagOf(g, value.ty);
+    if tag == wasmty::Tag.array || tag == wasmty::Tag.view {
+        countParamUse(g, f, s, value, branch, looped, true);
+        return;
+    }
+    if !looped { return; }
+    let inner = flatParamPayload(g, value);
+    if inner.len < 2 { return; }
+    let itag = tagOf(g, inner.ty);
+    if itag == wasmty::Tag.record {
+        let count = g.types.node(inner.ty).b as i64;
+        for fi in 0..count {
+            let part, err = recordField(g, f, inner, fi, 0);
+            if err == Error.none { countParamAggregateUses(g, f, s, part, branch, looped, depth + 1); }
+        }
+    } else if itag == wasmty::Tag.tuple {
+        let count = g.types.tupleItems(inner.ty).len;
+        for ti in 0..count {
+            let part, err = tupleItem(g, f, inner, ti, 0);
+            if err == Error.none { countParamAggregateUses(g, f, s, part, branch, looped, depth + 1); }
+        }
+    }
+}
+
 // A forwarded leaf needs a local check only when repeated or in a loop.
 // Inline calls contribute the reads in their bodies instead.
 recursive fn scanInlineParamUses(g: Generator&, f: const Fn&, m: const Module&, target: BindingRef,
@@ -4445,16 +4548,23 @@ recursive fn scanInlineParamUses(g: Generator&, f: const Fn&, m: const Module&, 
         // A producer factory handed directly to an inline helper's
         // consumer is inlined via returnedClosureRoot, not inlineSmall's
         // ordinary budget. Do not follow a closure merely being returned.
-        if depth == 0 || !consumed || isColdBindingTarget(g, target) {
+        var producer: u32 = 0;
+        if depth > 0 && consumed && !isColdBindingTarget(g, target) {
+            let result, _ = closureFactoryResult(tm, forwardingRoot(tm, root));
+            if result != 0 {
+                let _, _, found_prod = binaryStreamBody(tm, result);
+                producer = found_prod;
+            }
+        }
+        if producer == 0 {
+            let cold = isColdBindingTarget(g, target);
             for arg in args {
-                countParamUse(g, f, s, paramValue(g, f, m, s, arg), branch, looped, true);
+                let av = paramValue(g, f, m, s, arg);
+                if cold { countParamUse(g, f, s, av, branch, looped, true); }
+                else { countParamAggregateUses(g, f, s, av, branch, looped); }
             }
             return;
         }
-        let result, _ = closureFactoryResult(tm, forwardingRoot(tm, root));
-        if result == 0 { return; }
-        let _, _, producer = binaryStreamBody(tm, result);
-        if producer == 0 { return; }
         root = producer;
         stream = true;
     }
@@ -4821,7 +4931,7 @@ fn requiredByConsumer(g: Generator&, m: const Module&, body: const core::Body&, 
 
 // A flat projection needs only its type and a distinct word range. No
 // local numbers or code are allocated while inspecting the parameter.
-fn collectCheckedParams(g: Generator&, id: u32, spec: emit::WorkerSpec&) {
+fn collectCheckedParams(g: Generator&, id: u32, spec: emit::WorkerSpec&, allow_dual: bool = false, small_nonloop: bool = false) {
     let inst = g.s.instances[id];
     let key = inst.key;
     let m .= g.units[key.unit - 1];
@@ -4850,7 +4960,12 @@ fn collectCheckedParams(g: Generator&, id: u32, spec: emit::WorkerSpec&) {
     }
     if scan.count == 0 { return; }
     scanParamContainerUses(g, probe, m, body.root, scan, 0, false);
+    // Expanded AST budget check: avoid emitting dual ordinary+worker bodies for
+    // small wrappers whose inlined callees expand into large functions.
+    let expanded_small = scan.budget >= 4096 - 160;
+    if small_nonloop && !expanded_small { return; }
     for param, pi in params {
+        if small_nonloop { break; }
         let value = roots[pi];
         if value.len == 0 { continue; }
         if !spec.is_recursive && !requiresParamRead(scan, value.start) {
@@ -4870,7 +4985,12 @@ fn collectCheckedParams(g: Generator&, id: u32, spec: emit::WorkerSpec&) {
         if spec.leaves_len == 24 { break; }
         let bit = (1 as u64) << (i as u32);
         if (scan.accessed & bit) == 0 { continue; }
-        if scan.wide_result && !spec.is_recursive && !scan.has_loop && (scan.required & scan.exits & bit) == 0 { continue; }
+        if small_nonloop && !scan.repeated[i] { continue; }
+        var conditional_wide = false;
+        if scan.wide_result && !spec.is_recursive && !scan.has_loop && (scan.required & scan.exits & bit) == 0 {
+            if !allow_dual || !expanded_small || !scan.repeated[i] { continue; }
+            conditional_wide = true;
+        }
         for root, pi in roots {
             if spec.param_modes[pi] != 0 || root.len == 0 || value.start < root.start || value.start + value.len > root.start + root.len { continue; }
             let offset = value.start - root.start;
@@ -4885,6 +5005,7 @@ fn collectCheckedParams(g: Generator&, id: u32, spec: emit::WorkerSpec&) {
                 leaf.kind = 3;
                 leaf.step = step;
             }
+            if conditional_wide { spec.keep_ordinary_body = true; }
             spec.leaves[spec.leaves_len] = leaf;
             spec.leaf_tys[spec.leaves_len] = value.ty;
             spec.leaves_len += 1;
@@ -5667,6 +5788,27 @@ fn emitWorkerWrapper(g: Generator&, id: u32, spec_idx: i64, scc_idx: i64) -> Err
     return Error.none;
 }
 
+recursive fn emitOrdinaryWrapper(g: Generator&, id: u32) -> Error {
+    let s .= g.s;
+    let code_mark = s.code.len;
+    let sites_mark = reloc::mark();
+    let locals_mark = s.locals.len;
+    let shadows_mark = s.v128_shadows.len;
+    let labels_mark = s.labels.len;
+    let handles_mark = s.handles.len;
+    let handle_cells_mark = s.handle_cells_len;
+    let err = emitOrdinaryInstanceBody(g, id);
+    reloc::rewind(sites_mark);
+    s.code.resize(code_mark);
+    s.locals.resize(locals_mark);
+    s.v128_shadows.resize(shadows_mark);
+    s.shadow_epoch += 1;
+    s.labels.resize(labels_mark);
+    s.handles.resize(handles_mark);
+    s.handle_cells_len = handle_cells_mark;
+    return err;
+}
+
 recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
     let key = g.s.instances[id].key;
     // Check if this named instance belongs to a specialized recursive worker SCC.
@@ -5674,14 +5816,28 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         let spec_idx, scc_idx = resolveWorkerSpec(g, id, false);
         if g.s.parallel_aborted { return Error.unsupported; }
         if spec_idx >= 0 && scc_idx >= 0 {
+            let keep_ord = g.s.worker_specs[spec_idx].keep_ordinary_body;
+            if g.s.parallel_readonly && keep_ord {
+                emit::abortParallel(g, 2);
+                return Error.unsupported;
+            }
             let wrapped = g.s.retry_wrapped && g.s.retry_trap_owner == id;
             if !g.s.parallel_readonly && !wrapped {
-                let werr = emitWorkerWrapper(g, id, spec_idx, scc_idx);
+                let werr = if keep_ord {
+                    emitOrdinaryWrapper(g, id)
+                } else {
+                    emitWorkerWrapper(g, id, spec_idx, scc_idx)
+                };
                 if werr != Error.none { return werr; }
             }
             return emitWorkerFunction(g, id, spec_idx, scc_idx);
         }
     }
+    return emitOrdinaryInstanceBody(g, id);
+}
+
+recursive fn emitOrdinaryInstanceBody(g: Generator&, id: u32) -> Error {
+    let key = g.s.instances[id].key;
     var unit = key.unit;
     if !g.hasUnit(unit) { unit = g.s.instances[id].site; }
     var f = newFn(g, unit, id);

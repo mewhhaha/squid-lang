@@ -237,6 +237,64 @@ fn sameFieldSymbol(m: const Module&, a: u32, b: u32) -> bool {
     return sa.present && sb.present && sa.value == sb.value;
 }
 
+fn hasIndexedAtObligation(m: const Module&, ty: u32) -> bool {
+    for ob in m.obligations {
+        if ob.kind != types::ObligationKind.field || ob.ty != ty || ob.result <= types::never { continue; }
+        let rn = m.types.node(ob.result);
+        if rn.tag == types::Tag.function && rn.a == types::u32_type { return true; }
+    }
+    return false;
+}
+
+fn isElementReadMethod(units: const Module[:], target: BindingRef) -> bool {
+    if target.binding == 0 || target.unit == 0 || target.unit > units.len { return false; }
+    let defining .= units[target.unit - 1];
+    let body .= defining.body(target.binding);
+    if !body || !body.is_function || body.runtime { return false; }
+    let parameters = defining.bodyParameters(body);
+    if parameters.len != 2 || parameters[0].binding == 0 || parameters[1].binding == 0 { return false; }
+    let result = squid_direct_function::scratchReturned(defining, body.root);
+    let src, idx = readOperands(defining, result);
+    return src != 0 && local(defining, src) == parameters[0].binding && local(defining, idx) == parameters[1].binding;
+}
+
+fn methodReadOperands(units: const Module[:], m: const Module&, id: u32) -> u32, u32, bool {
+    if id == 0 { return 0, 0, false; }
+    let n = m.node(id);
+    if n.tag != core::Tag.apply || m.typeOf(n.b) != types::u32_type { return 0, 0, false; }
+    let proj = m.node(n.a);
+    if proj.tag != core::Tag.project { return 0, 0, false; }
+    let projection = m.projection(proj.b);
+    if projection.variants.len != 0 || projection.field == 0 { return 0, 0, false; }
+    var ty = m.typeOf(proj.a);
+    if m.types.node(ty).tag == types::Tag.usage { ty = m.types.node(ty).a; }
+    ty = storage::unwrapShared(m.types, ty);
+    let st = storage::info(m.types, ty);
+    if st.present && (storage::isView(st.value.kind) || st.value.kind == storage::seq) {
+        let rkind = if storage::isView(st.value.kind) { storage::view } else { st.value.kind };
+        let target = methodTarget(units, m, rkind, projection.field, types::Operator.none, 0xffffffff);
+        if isElementReadMethod(units, target) { return proj.a, n.b, false; }
+        return 0, 0, false;
+    }
+    if storage::arrayElement(m.types, ty).present {
+        let target = methodTarget(units, m, 0xffffffff, projection.field, types::Operator.none, 0);
+        if isElementReadMethod(units, target) { return proj.a, n.b, false; }
+        return 0, 0, false;
+    }
+    if m.types.node(ty).tag == types::Tag.variable {
+        for ob in m.obligations {
+            if ob.kind == types::ObligationKind.field && ob.ty == ty &&
+                sameFieldSymbol(m, ob.name, projection.field) && ob.result > types::never {
+                let rn = m.types.node(ob.result);
+                if rn.tag == types::Tag.function && rn.a == types::u32_type {
+                    return proj.a, n.b, true;
+                }
+            }
+        }
+    }
+    return 0, 0, false;
+}
+
 // Set array_argument only when checking a direct helper at a call with a
 // concrete array. The returned receiver must then be that formal parameter.
 fn lengthTargetNode(units: const Module[:], m: const Module&, id: u32, array_argument: bool = false) -> u32 {
@@ -284,6 +342,7 @@ fn lengthTargetNode(units: const Module[:], m: const Module&, id: u32, array_arg
                 (ob.signature == storage::indexed_write || ob.signature == storage::indexed_read ||
                  ob.signature == storage::contiguous_read) { return n.a; }
         }
+        if m.typeOf(id) == types::u32_type && hasIndexedAtObligation(m, ty) { return n.a; }
         let inner = m.node(n.a);
         if inner.tag == core::Tag.project {
             let rty = m.typeOf(inner.a);
@@ -292,6 +351,7 @@ fn lengthTargetNode(units: const Module[:], m: const Module&, id: u32, array_arg
                 for ob1 in m.obligations {
                     if (ob1.kind != types::ObligationKind.field && ob1.kind != types::ObligationKind.writable_field) ||
                         ob1.ty != rty || !sameFieldSymbol(m, ob1.name, ffield) || ob1.result <= types::never { continue; }
+                    if m.typeOf(id) == types::u32_type && hasIndexedAtObligation(m, ob1.result) { return n.a; }
                     for ob2 in m.obligations {
                         if ob2.kind == types::ObligationKind.collection && ob2.ty == ob1.result &&
                             (ob2.signature == storage::indexed_write || ob2.signature == storage::indexed_read ||
@@ -1650,6 +1710,44 @@ fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const
                         excludesLast(units, m, definitions, binding, add_a, source, test.right, test.left) { return true; }
                 }
             }
+            var bitand_upper: u32 = 0;
+            let add_a_src = origin(m, definitions, add_a);
+            if add_a_src != 0 {
+                let aan = m.node(add_a_src);
+                if aan.ty == types::u32_type && (aan.tag == core::Tag.scalar || aan.tag == core::Tag.associated) &&
+                    scalarOperator(units, m, aan) == core::Op.bit_and {
+                    for opnd in [aan.a, aan.b] {
+                        let mbig, md, mok = matchSubConst(units, m, definitions, opnd, facts);
+                        if mok && md >= 1 { bitand_upper = mbig; break; }
+                    }
+                }
+            }
+            if bitand_upper != 0 {
+                var fj0: i64 = facts.len;
+                while fj0 > 0 {
+                    fj0--;
+                    let f2 = facts[fj0];
+                    var upper_rhs: u32 = 0;
+                    if f2.comparison == core::Op.less_equal && sameTerm(units, m, definitions, f2.left, bitand_upper) {
+                        upper_rhs = f2.right;
+                    } else if f2.comparison == core::Op.greater_equal && sameTerm(units, m, definitions, f2.right, bitand_upper) {
+                        upper_rhs = f2.left;
+                    } else if f2.comparison == core::Op.less && sameTerm(units, m, definitions, f2.left, bitand_upper) {
+                        upper_rhs = f2.right;
+                    } else if f2.comparison == core::Op.greater && sameTerm(units, m, definitions, f2.right, bitand_upper) {
+                        upper_rhs = f2.left;
+                    } else if f2.comparison == core::Op.equal {
+                        if sameTerm(units, m, definitions, f2.left, bitand_upper) { upper_rhs = f2.right; }
+                        else if sameTerm(units, m, definitions, f2.right, bitand_upper) { upper_rhs = f2.left; }
+                    }
+                    if upper_rhs != 0 {
+                        let ubig, ud, uok = matchSubConst(units, m, definitions, upper_rhs, facts);
+                        if uok && ud >= add_c && hasLeOwnerLen(units, m, definitions, binding, ubig, facts) {
+                            return true;
+                        }
+                    }
+                }
+            }
             var fi: i64 = facts.len;
             while fi > 0 {
                 fi--;
@@ -1678,10 +1776,40 @@ fn provenArithmetic(units: const Module[:], m: const Module&, definitions: const
                         return true;
                     }
                 }
+                var strict_upper: u32 = lt_mid;
                 if le_mid != 0 {
                     let big, d, ok_sub = matchSubConst(units, m, definitions, le_mid, facts);
                     if ok_sub && d > add_c && hasLeOwnerLen(units, m, definitions, binding, big, facts) {
                         return true;
+                    }
+                    if strict_upper == 0 && ok_sub && d >= 1 { strict_upper = big; }
+                }
+                // One-step transitivity: `a < mid` (or `a <= mid - 1`) and `mid <= big - d`
+                // with `d >= add_c` and `big <= owner.length` implies `a + add_c < owner.length`.
+                if strict_upper != 0 {
+                    var fj: i64 = facts.len;
+                    while fj > 0 {
+                        fj--;
+                        let f2 = facts[fj];
+                        var upper_rhs: u32 = 0;
+                        if f2.comparison == core::Op.less_equal && sameTerm(units, m, definitions, f2.left, strict_upper) {
+                            upper_rhs = f2.right;
+                        } else if f2.comparison == core::Op.greater_equal && sameTerm(units, m, definitions, f2.right, strict_upper) {
+                            upper_rhs = f2.left;
+                        } else if f2.comparison == core::Op.less && sameTerm(units, m, definitions, f2.left, strict_upper) {
+                            upper_rhs = f2.right;
+                        } else if f2.comparison == core::Op.greater && sameTerm(units, m, definitions, f2.right, strict_upper) {
+                            upper_rhs = f2.left;
+                        } else if f2.comparison == core::Op.equal {
+                            if sameTerm(units, m, definitions, f2.left, strict_upper) { upper_rhs = f2.right; }
+                            else if sameTerm(units, m, definitions, f2.right, strict_upper) { upper_rhs = f2.left; }
+                        }
+                        if upper_rhs != 0 {
+                            let ubig, ud, uok = matchSubConst(units, m, definitions, upper_rhs, facts);
+                            if uok && ud >= add_c && hasLeOwnerLen(units, m, definitions, binding, ubig, facts) {
+                                return true;
+                            }
+                        }
                     }
                 }
                 var diff_node: u32 = 0;
@@ -6089,6 +6217,22 @@ recursive fn completedReads(units: const Module[:], m: const Module&, definition
         scalar, associated, apply => {
             completedReads(units, m, definitions, n.a, facts, budget);
             completedReads(units, m, definitions, n.b, facts, budget);
+            if n.tag == core::Tag.apply && !squid_direct_proven::isProven(m.unit, id) {
+                let mrecv, midx, is_poly = methodReadOperands(units, m, id);
+                if mrecv != 0 && !is_poly {
+                    let array = local(m, mrecv);
+                    if array != 0 && midx != 0 && m.typeOf(midx) == types::u32_type {
+                        var rbud: i64 = 48;
+                        let lane = numberRange(units, m, definitions, midx, facts[..], [], rbud);
+                        if lane.lo == lane.hi && lane.lo < 0xffffffff {
+                            facts.push(Fact {owner: 0, index: 0, minimum_owner: array, minimum: (lane.lo as u32) + 1, ..});
+                        }
+                        if local(m, midx) != 0 {
+                            facts.push(Fact {owner: 0, index: 0, access_owner: array, access_index: midx, ..});
+                        }
+                    }
+                }
+            }
         },
         project, if_value => { completedReads(units, m, definitions, n.a, facts, budget); },
         construct => { completedReads(units, m, definitions, n.b, facts, budget); },
@@ -11596,6 +11740,7 @@ fn indexCandidates(m: const Module&) -> u32 {
             let op, e = ops::opFromCode(n.c);
             if e == err::Error.none && (op == ops::Op.read || op == ops::Op.at || op == ops::Op.link || op == ops::Op.view || op == ops::Op.suffix_view || op == ops::Op.index || op == ops::Op.swap || op == ops::Op.replace_at) { count += 1; }
         } else if n.tag == core::Tag.update || n.tag == core::Tag.construct { count += 1; }
+        else if n.tag == core::Tag.apply && m.node(n.a).tag == core::Tag.project { count += 1; }
     }
     return count;
 }
@@ -13445,6 +13590,14 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
             let lc = matchMethodSimdApply(m, id, is_st, recv, idx);
             if lc != 0 && provenSimdChunk(units, m, definitions, recv, idx, lc, facts[..]) {
                 squid_direct_proven::markProven(m.unit, id);
+            } else {
+                let mrecv, midx, is_poly = methodReadOperands(units, m, id);
+                if mrecv != 0 {
+                    let failed = access(units, m, definitions, id, mrecv, midx, facts[..]);
+                    if failed.node == 0 || (pass.opportunistic && !is_poly && !failed.impossible && inferAccess(pass, m, definitions, mrecv, midx, facts[..], id)) {
+                        squid_direct_proven::markProven(m.unit, id);
+                    }
+                }
             }
         }
         if pass.end == 0 && n.tag == core::Tag.call {

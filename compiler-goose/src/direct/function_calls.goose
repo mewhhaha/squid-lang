@@ -1051,6 +1051,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     let saved_reuse_preexisting = f.reuse_preexisting;
     let saved_boxed_noop_alias = f.boxed_noop_alias;
     let saved_loop_depth = f.loop_depth;
+    let saved_enclosing_loop = f.enclosing_loop;
     let saved_indirect_b = f.indirect_bound_binding;
     let saved_indirect_l = f.indirect_bound_len;
     let saved_indirect_d = f.indirect_bound_distinct_local;
@@ -1111,6 +1112,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.reuse_ty = 0;
     f.reuse_preexisting = false;
     f.boxed_noop_alias = false;
+    f.enclosing_loop = saved_enclosing_loop || saved_loop_depth > 0;
     f.loop_depth = 0;
     f.indirect_bound_binding = 0;
     f.indirect_bound_len = 0;
@@ -1296,6 +1298,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.reuse_preexisting = saved_reuse_preexisting;
     f.boxed_noop_alias = saved_boxed_noop_alias;
     f.loop_depth = saved_loop_depth;
+    f.enclosing_loop = saved_enclosing_loop;
     f.indirect_bound_binding = saved_indirect_b;
     f.indirect_bound_len = saved_indirect_l;
     f.indirect_bound_distinct_local = saved_indirect_d;
@@ -1476,6 +1479,7 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     let saved_inlined_uncaptured_len = f.inlined_uncaptured_len;
     let saved_unique_owned = f.unique_owned;
     let saved_loop_depth = f.loop_depth;
+    let saved_enclosing_loop = f.enclosing_loop;
     let saved_fn_ret_block = f.fn_return_block;
     let saved_self_tco_loop = f.self_tco_loop;
     let saved_tail_call = f.tail_call_node;
@@ -1520,6 +1524,7 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.inlined_uncaptured = [0; 8];
     f.inlined_uncaptured_len = 0;
     f.unique_owned = intmap::Map {};
+    f.enclosing_loop = saved_enclosing_loop || saved_loop_depth > 0;
     f.loop_depth = 0;
     f.fn_return_block = 0;
     f.self_tco_loop = 0xffffffff;
@@ -1601,6 +1606,7 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.inlined_uncaptured_len = saved_inlined_uncaptured_len;
     f.unique_owned = saved_unique_owned;
     f.loop_depth = saved_loop_depth;
+    f.enclosing_loop = saved_enclosing_loop;
     f.fn_return_block = saved_fn_ret_block;
     f.self_tco_loop = saved_self_tco_loop;
     f.tail_call_node = saved_tail_call;
@@ -5711,10 +5717,11 @@ fn applyOwnerReturn(g: Generator&, f: Fn&, target: BindingRef, direct: Vals, res
 // Recursive peer calls already enter the worker before this decision.
 fn preferCheckedWorker(g: const Generator&, f: const Fn&, spec: const emit::WorkerSpec&, direct: Vals,
     target: BindingRef) -> bool {
+    if spec.keep_ordinary_body && f.loop_depth == 0 && !f.enclosing_loop { return false; }
     let count, found = g.s.direct_call_sites.get(emit::key64(target.unit, target.binding));
     let caller = g.s.instances[f.instance_id];
     let key = caller.key;
-    if found && count == 1 && f.inline_depth == 0 && key.kind == emit::InstanceKind.named && !caller.closure && key.parent == 0 {
+    if !spec.keep_ordinary_body && found && count == 1 && f.inline_depth == 0 && key.kind == emit::InstanceKind.named && !caller.closure && key.parent == 0 {
         let body .= g.units[key.unit - 1].body(key.id);
         if body && body.scheme.variables.len == 0 { return true; }
     }
@@ -6938,18 +6945,22 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
         return neverVal(), false, Error.none;
     }
     var used_wide_cap = false;
+    var used_wide_loop_leaf = false;
     if !force_inline && !canInlineTarget(g, target, f.inline_depth, cold_caller) {
         // Pillar 3: Aggregate call-traffic inlining cost model. A non-recursive,
         // call-free, loop-free leaf function passing wide flat aggregates (e.g.
-        // 12-field F32 transforms) pays heavy call-boundary spilling/moves, so
-        // grant extra AST budget proportional to flat ABI word count.
+        // 12-field F32 transforms or 16-field Mat4) pays heavy call-boundary
+        // spilling/moves, so grant extra AST budget proportional to flat ABI word count.
         var wide_ok = false;
-        if f.inline_depth == 0 && !cold_caller && caller_bytes <= caller_cap {
+        let wide_loop_leaf = f.inline_depth >= 1 && f.inline_depth <= 2 && (f.loop_depth > 0 || f.enclosing_loop);
+        if (f.inline_depth == 0 || wide_loop_leaf) && !cold_caller &&
+            (caller_bytes <= caller_cap || (wide_loop_leaf && caller_bytes <= 32768)) {
             var total_words: i64 = 0;
             for at in 0..(direct.len as i64) { total_words += g.s.vals[direct.start + at].len as i64; }
             let ret_layout, rlerr = g.types.layout(after);
             if !wasmty::isErr(rlerr) { total_words += ret_layout.len; }
-            if total_words >= 8 {
+            let min_words: i64 = if wide_loop_leaf { 16 } else { 8 };
+            if total_words >= min_words {
                 let uid = (target.unit - 1) as i64;
                 let slot = (g.s.inline_ok_base[uid] as i64) + (target.binding as i64);
                 var wmask = g.s.inline_ok_vals[slot];
@@ -6990,6 +7001,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
             return neverVal(), false, Error.none;
         }
         used_wide_cap = true;
+        used_wide_loop_leaf = wide_loop_leaf;
     }
     let boxed_ret, berr = g.types.boxed(after);
     if wasmty::isErr(berr) {
@@ -7000,7 +7012,9 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     }
     if !force_inline && g.s.parallel_readonly {
         if f.worker_spec < 0 && f.loop_depth == 0 { emit::checkInlineLimit(g, caller_bytes, 8192); }
-        if used_wide_cap || (f.worker_spec < 0 && !canInlineTarget(g, target, 2)) {
+        if used_wide_cap {
+            emit::checkInlineLimit(g, caller_bytes, if used_wide_loop_leaf { 32768 } else { caller_cap });
+        } else if f.worker_spec < 0 && !canInlineTarget(g, target, 2) {
             emit::checkInlineLimit(g, caller_bytes, caller_cap);
         }
     }
@@ -7129,6 +7143,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_reuse_preexisting = f.reuse_preexisting;
     let saved_boxed_noop_alias = f.boxed_noop_alias;
     let saved_loop_depth = f.loop_depth;
+    let saved_enclosing_loop = f.enclosing_loop;
     let saved_indirect_b = f.indirect_bound_binding;
     let saved_indirect_l = f.indirect_bound_len;
     let saved_indirect_d = f.indirect_bound_distinct_local;
@@ -7177,7 +7192,12 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_iter_pat = f.iter_carry_pat_bind;
     let saved_iter_val = f.iter_carry_val;
     let saved_inlined_proven_all = f.inlined_proven_all;
-    let call_proven = id != 0 && squid_direct_proven::isProven(saved_unit, id);
+    var call_proven = id != 0 && squid_direct_proven::isProven(saved_unit, id);
+    if call_proven && direct.len == 2 {
+        call_proven = provenAtCallSafe(g, saved_unit, id, target, g.s.vals[direct.start].ty, saved_env);
+    } else if call_proven {
+        call_proven = provenAtCallSafe(g, saved_unit, id, target, wasmty::never, saved_env);
+    }
 
     let fail_barrier_clear = !saved_pfs.has_fail_branch || flatFailBarrierClear(g, f, saved_pfs.fail_depth);
     let use_flat_sum = id != 0 && saved_pfs_node == id && saved_pfs.active && after == saved_pfs.sum_ty && fail_barrier_clear;
@@ -7334,6 +7354,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.reuse_ty = 0;
     f.reuse_preexisting = false;
     f.boxed_noop_alias = false;
+    f.enclosing_loop = saved_enclosing_loop || saved_loop_depth > 0;
     f.loop_depth = 0;
     f.indirect_bound_binding = 0;
     f.indirect_bound_len = 0;
@@ -7585,6 +7606,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.reuse_preexisting = saved_reuse_preexisting;
     f.boxed_noop_alias = saved_boxed_noop_alias;
     f.loop_depth = saved_loop_depth;
+    f.enclosing_loop = saved_enclosing_loop;
     f.indirect_bound_binding = saved_indirect_b;
     f.indirect_bound_len = saved_indirect_l;
     f.indirect_bound_distinct_local = saved_indirect_d;
@@ -8128,6 +8150,33 @@ fn forwardSimd(g: Generator&, f: Fn&, tm: const Module&, body: const core::Body&
 
 // A wrapper whose body only passes its parameters to an intrinsic, associated
 // member or named function can be resolved at the call site.
+// Polymorphic `.at` proofs in `index_proofs` defer receiver verification until
+// monomorphization. Ensure the concrete receiver is a built-in collection whose
+// `.at` forwards a primitive element read and whose `.length` is primitive.
+fn provenAtCallSafe(g: Generator&, unit: u32, id: u32, target: BindingRef, recv_ty: Ty, env: Env) -> bool {
+    if id == 0 || !g.hasUnit(unit) { return true; }
+    let cm .= g.units[unit - 1];
+    let cn = cm.node(id);
+    if cn.tag != core::Tag.apply || cm.node(cn.a).tag != core::Tag.project { return true; }
+    let proj = cm.node(cn.a);
+    var r_core = cm.typeOf(proj.a);
+    if cm.types.node(r_core).tag == types::Tag.usage { r_core = cm.types.node(r_core).a; }
+    r_core = squid_check_storage_types::unwrapShared(cm.types, r_core);
+    if cm.types.node(r_core).tag != types::Tag.variable { return true; }
+    if recv_ty <= wasmty::never || !forwardsElementRead(g, target) { return false; }
+    let rtag = tagOf(g, recv_ty);
+    if rtag != wasmty::Tag.array && rtag != wasmty::Tag.view && rtag != wasmty::Tag.seq { return false; }
+    for ob in cm.obligations {
+        if ob.kind == types::ObligationKind.field && ob.name != 0 {
+            let sp = cm.fieldSpelling(ob.name);
+            if sp.present && sp.value == "length" {
+                return readsLength(g, cm, proj.a, ob.name, env);
+            }
+        }
+    }
+    return true;
+}
+
 recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core::Body&, arguments: Vals, callee: Ty, result: Ty, id: u32, elide_nan: bool, elide_narrow: bool = false) -> Val, bool, Error {
     let m .= g.units[f.unit - 1];
     let parameters = tm.bodyParameters(body);
@@ -8203,7 +8252,9 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 if operand_count != 2 { return neverVal(), false, Error.none; }
                 let index, error = scalarLocal(g, f, g.s.vals[forwarded.start + 1], id);
                 if error != Error.none { return neverVal(), false, error; }
-                let value, error = readElement(g, f, g.s.vals[forwarded.start], index, id);
+                let recv = g.s.vals[forwarded.start];
+                let proof_id = if provenAtCallSafe(g, f.unit, id, BindingRef { tm.unit, body.binding }, recv.ty, f.env) { id } else { 0 };
+                let value, error = readElement(g, f, recv, index, proof_id);
                 return value, true, error;
             },
             simd_load, simd_store, simd_load_u8x16, simd_store_u8x16, simd_load_f64x2, simd_store_f64x2, simd_load_u16x8, simd_store_u16x8, simd_load_u64x2, simd_store_u64x2, load_u32_le, load_u64_le, store_u32_le, store_u64_le => {
@@ -8285,7 +8336,9 @@ recursive fn forward(g: Generator&, f: Fn&, tm: const Module&, body: const core:
                 if operand_count != 2 { return neverVal(), false, Error.none; }
                 let index, error = scalarLocal(g, f, g.s.vals[forwarded.start + 1], id);
                 if error != Error.none { return neverVal(), false, error; }
-                let value, error = readElement(g, f, g.s.vals[forwarded.start], index, id);
+                let recv = g.s.vals[forwarded.start];
+                let proof_id = if provenAtCallSafe(g, f.unit, id, BindingRef { tm.unit, body.binding }, recv.ty, f.env) { id } else { 0 };
+                let value, error = readElement(g, f, recv, index, proof_id);
                 return value, true, error;
             },
             push => {
