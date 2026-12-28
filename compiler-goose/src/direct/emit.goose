@@ -338,6 +338,7 @@ struct WorkerSpec {
     leaves_len: u8 = 0,
     checked_return: bool = false,
     is_recursive: bool = false,
+    keep_ordinary_body: bool = false,
     drop_param: u8 = 0xff,
     drop_ret_pos: i8 = -2,
     drop_word_start: u32 = 0,
@@ -3576,6 +3577,7 @@ fn addParallelWorkerSpec(g: Generator&, id: u32, spec: WorkerSpec, from_external
         par_ev_bytes.push(if spec.no_scope_alloc { 1 } else { 0 });
         par_ev_bytes.push(if spec.checked_return { 1 } else { 0 });
         par_ev_bytes.push(if spec.is_recursive { 1 } else { 0 });
+        par_ev_bytes.push(if spec.keep_ordinary_body { 1 } else { 0 });
         par_ev_bytes.push(spec.leaves_len);
         for mode in spec.param_modes { par_ev_bytes.push(mode); }
         for member in 0..(spec.scc_len as i64) {
@@ -3601,23 +3603,24 @@ fn addParallelWorkerSpec(g: Generator&, id: u32, spec: WorkerSpec, from_external
 // Reads what `addParallelWorkerSpec` wrote and returns the internal function,
 // or zero when serial emission would have decided otherwise.
 fn replayWorkerSpec(g: Generator&, bytes: const u8[:], pos: i64&, ev_insts: const u32[:], u32_buf: u32[>..]&, u32_len: i64&, fld_buf: wasmty::Field[>..]&, fld_len: i64&) -> u32 {
-    if pos + 39 > bytes.len { return 0; }
+    if pos + 40 > bytes.len { return 0; }
     let from_external = bytes[pos] != 0;
     var spec = WorkerSpec {
         unit: squid_bytes::get_u32(bytes, pos + 1),
         scc_len: squid_bytes::get_u32(bytes, pos + 5),
         param_count: squid_bytes::get_u32(bytes, pos + 9),
-        leaves_len: bytes[pos + 22],
+        leaves_len: bytes[pos + 23],
         checked_return: bytes[pos + 20] != 0,
         is_recursive: bytes[pos + 21] != 0,
+        keep_ordinary_body: bytes[pos + 22] != 0,
         drop_param: bytes[pos + 17],
         drop_ret_pos: bytes[pos + 18] as! i8,
         drop_word_start: squid_bytes::get_u32(bytes, pos + 13),
         no_scope_alloc: bytes[pos + 19] != 0,
         ..
     };
-    for i in 0..16 { spec.param_modes[i] = bytes[pos + 23 + i]; }
-    pos += 39;
+    for i in 0..16 { spec.param_modes[i] = bytes[pos + 24 + i]; }
+    pos += 40;
     if spec.scc_len == 0 || spec.scc_len > 4 || spec.param_count > 16 || spec.leaves_len > 24 ||
         pos + (spec.scc_len as i64) * 8 > bytes.len { return 0; }
     for si in 0..(spec.scc_len as i64) {
@@ -3695,7 +3698,8 @@ fn workerSpecDigest(spec: const WorkerSpec&) -> u64 {
     var hash: u64 = 0xcbf29ce484222325;
     for word in [spec.unit, spec.scc_len, spec.param_count, spec.drop_word_start, spec.drop_param as u32,
         (spec.drop_ret_pos as i32) as! u32, spec.leaves_len as u32, if spec.no_scope_alloc { 1 } else { 0 },
-        if spec.checked_return { 1 } else { 0 }, if spec.is_recursive { 1 } else { 0 }] {
+        if spec.checked_return { 1 } else { 0 }, if spec.is_recursive { 1 } else { 0 },
+        if spec.keep_ordinary_body { 1 } else { 0 }] {
         hash = (hash ^ (word as u64)) * 0x100000001b3;
     }
     for mode in spec.param_modes { hash = (hash ^ (mode as u64)) * 0x100000001b3; }
@@ -4479,6 +4483,7 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, out: u8[>..<]&) {
         for mode in ws.param_modes { out.push(mode); }
         out.push(if ws.checked_return { 1 } else { 0 });
         out.push(if ws.is_recursive { 1 } else { 0 });
+        out.push(if ws.keep_ordinary_body { 1 } else { 0 });
         out.push(ws.leaves_len);
         for leaf, i in ws.leaves[..ws.leaves_len] {
             out.push(leaf.param_idx);
@@ -4967,7 +4972,7 @@ fn applySyncDelta(
             no_scope_alloc: ws_no_scope,
         };
         pos += 19;
-        if ws.scc_len > 4 || ws.param_count > 16 || pos + (ws.scc_len as i64) * 12 + 19 > sync.len { return false; }
+        if ws.scc_len > 4 || ws.param_count > 16 || pos + (ws.scc_len as i64) * 12 + 20 > sync.len { return false; }
         for si in 0..(ws.scc_len as i64) {
             ws.scc_bindings[si] = squid_bytes::get_u32(sync, pos);
             ws.scc_insts[si] = parentToWorkerInst(squid_bytes::get_u32(sync, pos + 4));
@@ -4980,8 +4985,9 @@ fn applySyncDelta(
         }
         ws.checked_return = sync[pos] != 0;
         ws.is_recursive = sync[pos + 1] != 0;
-        ws.leaves_len = sync[pos + 2];
-        pos += 3;
+        ws.keep_ordinary_body = sync[pos + 2] != 0;
+        ws.leaves_len = sync[pos + 3];
+        pos += 4;
         if ws.leaves_len > 24 || pos + (ws.leaves_len as i64) * 14 > sync.len { return false; }
         for i in 0..(ws.leaves_len as i64) {
             let off = squid_bytes::get_u32(sync, pos + 2);
@@ -5699,7 +5705,11 @@ fn emitReplayedWrapper(g: Generator&, id: u32) -> Error {
     let active = g.s.active_instance;
     let deps = g.s.dep_scratch.len;
     g.s.active_instance = id;
-    let err = squid_direct_function::emitWorkerWrapper(g, id, spec_idx, si);
+    let err = if g.s.worker_specs[spec_idx].keep_ordinary_body {
+        squid_direct_function::emitOrdinaryWrapper(g, id)
+    } else {
+        squid_direct_function::emitWorkerWrapper(g, id, spec_idx, si)
+    };
     g.s.active_instance = active;
     for at in deps..g.s.dep_scratch.len { g.s.dep_seen_epoch[g.s.dep_scratch[at].id] = 0; }
     g.s.dep_scratch.resize(deps);

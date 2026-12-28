@@ -753,8 +753,9 @@ along the centre tangent. The driver's dashboard reflection uses that
 tangent as a planar approximation.
 
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
-panel. The top of the glass is 72 mm below the crown on the 601 S,
-42 mm below on the other cars. A shallow crown rolls into a tighter
+panel. The top of the frame is 72 mm below the crown on the 601 S,
+101 mm below on the Escort, 66 mm on the 325i and 42 mm on the other cars.
+A shallow crown rolls into a tighter
 bend above the windscreen and rear window. Each bend takes its final
 slope from the pane beneath it. The edge folds over the rubber and
 the metal strip tucks behind the pillar before turning down the side.
@@ -774,6 +775,10 @@ The rubber ends of the Trabant bumpers stand 3 mm proud of the blade
 and taper into the paint. The host checks both levels of body detail
 for triangles that cross material boundaries.
 
+The rubber around each side window tapers where the frame narrows at
+the sill or vent post. Its width is limited by the distance to the two
+adjoining edges in the plane of the pane.
+
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle
@@ -788,7 +793,15 @@ The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,
 lifting lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
 follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
 See the side view of the three-door on pages 6–7, the raised lamps on
-8–9 and the hatch on 15.
+8–9 and the hatch on 15. The upper drawing on
+[page 29](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=29)
+gives the three-door GT Apex outline. The bonnet descends from the cowl
+in a continuous arc and the rear pressing rises into a short lip above
+the lamp panel. The window openings, door joints, lower apron and
+wheel centres use that same profile. The catalogue scan is too small
+for an exact reconstruction. The radii and panel depths are estimates.
+The [1985 FIA form, A-5275 p. 1](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86)
+also shows the three-door with its lights down from both ends.
 
 Select the Trueno in the garage to watch its lamps rise. The driver
 waits for the lift before blipping the throttle. Changing class or
@@ -810,12 +823,33 @@ lamp scatter and the lenses all follow the warming [filament](filament.sq).
 the car. Their brushes and commutators run at slightly different speeds.
 The stop excites the mounting plate again as the switch closes.
 
-[bmw.sq](bmw.sq) uses the slim steel bumpers, smaller paired lights
-and shallow rear clusters in [325i A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i-0).
-The two rows of indicators turn around each rear wing. The boot
-carries a raised metal badge.
+[bmw.sq](bmw.sq) follows the early European two-door saloon in
+[BMW Group Classic's 325i archive photograph](https://www.bmwgroup-classic.com/en/models/bmw-classics/product-description-page.ad-110-1.bmw-325i-e30.html).
+The axle centres, tracks and tyre radii set the scale for the sloping
+bonnet, short A pillars, belt line, rear quarter window return and boot.
+The steel bumper blades, four recessed lamps and shallow rear clusters
+also appear in [A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i-0).
+[Front](https://commons.wikimedia.org/wiki/File:BMW_E30_front_20080127.jpg)
+and [rear](https://commons.wikimedia.org/wiki/File:BMW_E30_rear_20080127.jpg)
+views show the panel joints, the two rows of amber lenses that turn around
+each rear wing, the raised badge and the twin outlets below the rolled
+apron. Trim dimensions and surface curvature are estimates from those
+views. The roll cage, harness, mudflaps, tow strap, bonnet pins and rally
+numbers are additions for the game.
 
-The pinched grille, two chrome quarter bumpers and side stripe in
+The [Escort RS2000 homologation photographs, pp. 1, 2 and 5](https://historicdb.fia.com/car/ford-escort-rs-2000)
+give three views of the two-door Mk I. Scaling the side photograph
+between the axle centres puts the bottom of the centre pillar about
+250 mm behind the body midpoint. The fixed rear quarter light is nearly
+as long as the opening in the front door. A separate vent pane sits
+ahead of the roll-down window. Each side has about 0.32 m² of glass.
+The model uses a 300/325 mm wiper pair to fit that short screen.
+These dimensions are estimates for the game.
+
+The wings steepen towards the ends while the crease runs almost level
+to the lamps. The boot floor turns up behind the rear wheel. For this
+live axle the clearance check bounds the tilt by the opposite hub's
+remaining travel. The pinched grille, two chrome quarter bumpers and side stripe in
 [escort.sq](escort.sq) follow [the Mk I RS2000](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg).
 The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
 shows the boot vents and inset tail lamps.
@@ -935,7 +969,8 @@ these disc diameters and drum bores, in millimetres.
 
 Every car has a different wheel face. The models interpret the optional
 14-inch alloy in the [GT Apex equipment list](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=30),
-the BMW's recessed alloy, pressed steel on the Golf and Escort, the
+the BMW archive car's 14-inch alloy with eighteen flared openings,
+pressed steel on the Golf and Escort, the
 [205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
 and the 601's exposed [steel rim and bearing cap](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg). The Escort and Trabant use 13-inch rims.
 Each vent opens through the metal. Below a projected radius of 14 pixels
@@ -1604,7 +1639,9 @@ preset uses 256 cells per side in place of 512.
 As a tyre enters a flooded rut, the [outside edge](spray.sq) also throws
 a thin fan of water. Samples at most 23 cm apart follow the tread. Each
 [strip](shaders/sheet.vert) rises and curls outwards under gravity and
-linear drag. The upper rim breaks up over 190 ms. Tyre width, wheel load,
+linear drag. Broad swirls vary the launch speed along the track. Smaller
+[eddies](shaders/sheet.frag) stretch the foam into streaks as the sheet
+thins, tearing the upper rim over 190 ms. Tyre width, wheel load,
 speed, slip and water coverage control the shape. These empirical jets
 approximate spray and do not feed a fluid pressure back into the chassis.
 

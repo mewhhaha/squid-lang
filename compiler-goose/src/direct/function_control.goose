@@ -14412,10 +14412,13 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
         call => {
             let ci = m.call(id);
             var callee_small = false;
+            var callee_cold = false;
             if ci.target.binding != 0 {
+                let target = g.resolve(m, ci.target);
                 let ret_lt, ret_ok = lowerInEnv(g, m, m.typeOf(id), env);
                 let ret_ty = if ret_ok { ret_lt } else { wasmty::never };
-                callee_small = smallInlinableTarget(g, g.resolve(m, ci.target), 0, ret_ty);
+                callee_small = smallInlinableTarget(g, target, 0, ret_ty);
+                callee_cold = isColdBindingTarget(g, target);
             }
             for arg in ci.arguments {
                 let aty = m.typeOf(arg);
@@ -14426,7 +14429,7 @@ recursive fn collectLoopArrayUses(g: Generator&, m: const Module&, env: Env, id:
                     if lok {
                         if isMutableOwnerTag(tagOf(g, lt)) || tagOf(g, lt) == wasmty::Tag.view {
                             take_arg = true;
-                        } else if callee_small && unboxedHoldsViewOrArray(g, lt, 0) {
+                        } else if !callee_cold && unboxedHoldsViewOrArray(g, lt, 0) {
                             take_arg = true;
                         } else if callee_small && localRef(m, arg) != 0 {
                             let is_bx, bxerr = g.types.boxed(lt);
@@ -25876,9 +25879,7 @@ fn hoistKnownClosureCaptures(
         ret_ty = fn_n.b;
     }
     let target = BindingRef { kc.unit, kc.id };
-    if !smallInlinableTarget(g, target, f.inline_depth, ret_ty) { return; }
-    let caller_bytes = g.s.code.len - f.code_base;
-    if f.worker_spec < 0 && caller_bytes > 3072 && !canInlineTarget(g, target, 2) { return; }
+    if isColdBindingTarget(g, target) { return; }
     if !g.hasUnit(target.unit) { return; }
     let tm .= g.units[target.unit - 1];
     let tbody .= tm.body(target.binding);
