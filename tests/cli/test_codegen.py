@@ -2154,6 +2154,31 @@ io run (v: U32): U32 =>
         # Execute witness.
         self.assertEqual(cli("run", wasm, "run", "7"), "78")
 
+    def test_methods_in_a_comprehension_leave_its_size_known(self):
+        src = self.work / "sized_records.sq"
+        wasm = self.work / "sized_records.wasm"
+        src.write_text("""import * as bytes from "std/bytes"
+
+type Rows is data = $Rows { numbers: &[U8], width: U32 }
+type Mark is data = $Mark { first: U32, second: U32 }
+
+func Rows.get (rows: Rows) -> (row: U32) -> (column: U32): U32 => bytes.read_u32_le_view ((row * rows.width + column) * 4) rows.numbers
+
+@[noinline]
+func marks (rows: Rows) -> (count: U32): #[Mark] => #[$Mark { first: rows.get i 0, second: rows.get i 1 } | i <- 0 .. count]
+
+io run (pack: #[U8]): U32 => (marks ($Rows { numbers: pack[..], width: 2 }) (pack.length / 8)).length
+""")
+        res = subprocess.run(
+            [COMPILER, "build-project", src, wasm, "--std-root", ROOT / "std",
+             "--prelude", ROOT / "std/prelude.sq"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        wat = subprocess.check_output(["wasm2wat", "--enable-all", wasm], text=True, timeout=30)
+        # Room for all records is asked for once, up to 16 MB.
+        self.assertIn("i64.const 16777216", wat)
+
     def test_wave7_guest_calls_keep_unrelated_owners(self):
         fixtures = "../../compiler-goose/tests/fixtures/"
         for fixture, entry, checks, arg, expected in [
