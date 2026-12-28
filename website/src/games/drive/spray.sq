@@ -2,6 +2,7 @@
 // and drops leave the contact patch with momentum, then hit the road.
 import { Vec3 } from "std/vector"
 import { at, chance, fade, vec } from "./bits"
+import * as aerosol from "./aerosol"
 import * as deflect from "./deflect"
 import * as splatter from "./splatter"
 import * as fleet from "./fleet"
@@ -99,12 +100,12 @@ pub func curtains (wake: Wake): #[F32] =>
     ]
   return out
 pub type Wake is data = $Wake {
-  jets: #[Jet], sheets: #[Sheet], tick: U32,
+  trail: aerosol.Trail, jets: #[Jet], sheets: #[Sheet], tick: U32,
   marks: #[splatter.Mark], blows: #[Blow], particles: #[Particle], serial: U32, pulse: U32, chips: U32, steam: U32, fraction: #[F32],
 }
 
 pub func clear (seed: U32): Wake => $Wake {
-  jets: Array.create 24 empty_jet, sheets: #[], tick: 0,
+  trail: aerosol.empty seed, jets: Array.create 24 empty_jet, sheets: #[], tick: 0,
   marks: #[], blows: #[], particles: #[], serial: seed, pulse: seed, chips: seed, steam: seed, fraction: Array.create 90 0.0,
 }
 
@@ -227,6 +228,7 @@ pub func rebound (v: Vec3) -> (normal: Vec3) -> (stone: Bool): Vec3 =>
 
 pub func advance (wake: own Wake) -> (road: circuit.Circuit) -> (dt: F32): Wake =>
   wake.tick := self + 1
+  wake.trail := aerosol.advance self dt
   let sheets: #[Sheet] = Array.with_capacity (wake.sheets.length + 12)
   for strip in wake.sheets:
     if strip.age + dt < life:
@@ -362,6 +364,7 @@ func condense (wake: own Wake) -> (car: Car) -> (mist: F32) -> (k: U32) -> (foot
 // Accumulate a fraction for every emitter. Both steady spray and
 // individual gravel grains are emitted per second of simulation time.
 pub func wheel (wake: own Wake) -> (car: Car) -> (tyre: Wheel) -> (k: U32) -> (foot: Vec3) -> (ahead: Vec3) -> (left: Vec3) -> (dt: F32): Wake =>
+  wake.trail := aerosol.shed self car tyre k foot ahead left dt
   if tyre.brake.mist > 0.0:
     wake := condense self car tyre.brake.mist k foot ahead left dt
   let speed = car.speed

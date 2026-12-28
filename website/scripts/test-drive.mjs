@@ -1908,6 +1908,7 @@ let longestStream = 0;
 let mostWetSections = 0;
 let mostStrikes = 0;
 let throughfall = 0;
+let suspended = 0;
 let marksOnCar = 0;
 let furrows = 0;
 let spraySheets = 0;
@@ -2451,6 +2452,25 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               assert(vy <= 0 && vy > -(9.65 - 10.3 * Math.exp(-600 * diameter)) - 1e-5);
             }
             assert(parcel[j + 3] > 0 && parcel[j + 5] >= 0 && parcel[j + 5] <= 1);
+          }
+        }
+        if (reply[i] === 33) {
+          assert.equal(parcel.length % 12, 0);
+          // 24 wheels at 26 Hz, with 0.84 seconds of history.
+          assert(parcel.length <= 24 * 22 * 12 && parcel.every(Number.isFinite));
+          let previousDepth = Infinity;
+          for (let j = 0; j < parcel.length; j += 12) {
+            const depth =
+              (head[4] - parcel[j]) * head[16] +
+              (head[5] - parcel[j + 1]) * head[17] +
+              (head[6] - parcel[j + 2]) * head[18];
+            assert(depth < previousDepth + 0.5001);
+            previousDepth = depth;
+            assert(Math.abs(Math.hypot(parcel[j + 4], parcel[j + 5]) - 1) < 0.0001);
+            for (const k of [3, 6, 7, 8]) assert(parcel[j + k] > 0);
+            assert(parcel[j + 9] >= 0 && parcel[j + 9] < 0.84);
+            for (const k of [10, 11]) assert(parcel[j + k] >= 0 && parcel[j + k] <= 1);
+            suspended++;
           }
         }
         if (reply[i] === 31) {
@@ -3339,6 +3359,7 @@ assert(longestStream > 14);
 assert(mostWetSections > 66);
 assert(mostStrikes > 1);
 assert(throughfall > 0);
+assert(suspended > 0);
 assert(marksOnCar > 1);
 assert.equal(matched, 450);
 assert.deepEqual(debris, new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]));

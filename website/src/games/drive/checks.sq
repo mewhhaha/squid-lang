@@ -26,6 +26,7 @@ import * as rain from "./rain"
 import * as deflect from "./deflect"
 import * as shape from "./shape"
 import * as fallen from "./fallen"
+import * as aerosol from "./aerosol"
 import * as spray from "./spray"
 import * as splatter from "./splatter"
 import * as sound from "./sound"
@@ -1004,6 +1005,74 @@ func check_grid (): Unit ! { test.Test } =>
   return ()
 
 io test_grid (): test.Report => test.run check_grid
+
+func check_aerosol (): Unit ! { test.Test } =>
+  let road = circuit.survey ()
+  let car = motion.put road 0.0 0.0 1.0 (fleet.spec fleet.trueno)
+  let zero = vec 0.0 0.0 0.0
+  let left = vec 1.0 0.0 0.0
+  let ahead = vec 0.0 0.0 1.0
+  let width = car.chassis.tyre
+  let pace = 24.0
+  car.vx := 0.0
+  car.vy := 0.0
+  car.vz := pace
+  car.c.spin := pace / car.chassis.radius
+  car.c.load := 2100.0
+  car.c.water := 0.0
+  car.c.rubber.film := 0.0
+  use test.near "dry tyres" 0.0 0.0 (aerosol.flux car.c width pace pace)
+  car.c.rubber.film := 0.62
+  let damp = aerosol.flux car.c width pace pace
+  use test.holds "water carried by the tread" (damp > 0.0)
+  use test.near "locked tyre" 0.0 0.0 (aerosol.flux car.c width pace 0.0)
+  car.c.water := 0.77
+  let pool = aerosol.flux car.c width pace pace
+  car.c.slide := 8.5
+  let slide = aerosol.flux car.c width pace pace
+  use test.holds "sliding through standing water" (slide > pool and pool > damp)
+  car.c.load := 0.0
+  use test.near "wheel off the ground" 0.0 0.0 (aerosol.flux car.c width pace pace)
+  car.c.load := 2100.0
+  // Follow one contact patch for a second. Integrate the extinction
+  // over each volume and compare its centroid and mass at six rates.
+  let baseline = 0.0
+  let centre = 0.0
+  let count = 0u32
+  for hz in #[20u32,24u32,30u32,60u32,120u32,240u32]:
+    let dt = 1.0 / U32.to_f32 hz
+    let trail = aerosol.empty 52
+    for step in 1..hz+1:
+      let foot = ahead*(pace*U32.to_f32 step*dt)
+      trail := aerosol.advance self dt
+      trail := aerosol.shed self car car.c 2 foot ahead left dt
+    let out = aerosol.describe trail zero (ahead*(-1.0))
+    let total = 0.0
+    let moment = 0.0
+    let depth = 1.0e6
+    use test.holds "steady spray" (out.length >= 20*12 and out.length <= 22*12)
+    for i in 0..out.length/12:
+      let j = i*12
+      if j+11 < out.length:
+        let area = out[j+3]*out[j+6]*out[j+7]*out[j+8]*0.9574378
+        use test.holds "expansion preserves water" (area > 0.0 and area <= 0.921*slide/aerosol.rate)
+        use test.holds "depth order" (out[j+2] <= depth+0.5)
+        depth := out[j+2]
+        total := self + area
+        moment := self + area*depth
+    if hz == 20:
+      baseline := total
+      centre := moment
+      count := out.length
+    use test.eq "sample count" count out.length
+    use test.near "area" 0.00005 baseline total
+    use test.near "first moment" 0.0005 centre moment
+    use test.eq "behind the eye" 0u32 (aerosol.describe trail zero ahead).length
+    trail := aerosol.advance self 0.85
+    use test.eq "dispersed" 0u32 (aerosol.describe trail zero (ahead*(-1.0))).length
+  return ()
+
+io test_aerosol (): test.Report => test.run check_aerosol
 
 func check_exhaust (): Unit ! { test.Test } =>
   let road = circuit.survey ()

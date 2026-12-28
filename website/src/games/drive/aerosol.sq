@@ -1,0 +1,140 @@
+// The fine fraction of the wheel wake. Unlike a clod or a large
+// drop, a small droplet is quickly carried away by the moving air.
+// Sample the tread at a fixed cadence, then let each volume expand.
+import { Vec3 } from "std/vector"
+import { vec, chance, fade } from "./bits"
+import { Car, Wheel } from "./motion"
+
+pub const rate: F32 = 26.0
+const life: F32 = 0.84
+
+type Print is data = $Print { place: Vec3, time: F64, area: F32 }
+type Cloud is data = $Cloud {
+  origin: Vec3, velocity: Vec3, forward: Vec3, age: F32,
+  reach: F32, spread: F32, area: F32, clay: F32, seed: F32,
+}
+pub type Trail is data = $Trail {
+  field: #[Cloud], last: #[Print], time: F64, seed: U32,
+}
+pub func empty (seed: U32): Trail =>
+  let foot = $Print { place: vec 0.0 0.0 0.0, time: -1.0f64, area: 0.0 }
+  return $Trail { field: #[], last: Array.create 24 foot, time: 0.0f64, seed }
+
+pub func advance (trail: own Trail) -> (dt: F32): Trail =>
+  let kept = 0u32
+  trail.time := self + dt.to_f64
+  for i in 0..trail.field.length:
+    if trail.field[i].age+dt < life and kept < trail.field.length:
+      let item = @copy trail.field[i]
+      item.age := self + dt
+      trail.field[kept] := item
+      kept := self + 1
+  trail.field := self.truncate kept
+  return trail
+
+// Extinction area per second, in m²/s. The fraction of the lifted
+// film that atomises is empirical. For spherical drops much larger
+// than a wavelength, Q_ext ~ 2 gives area / volume = 3/(2r).
+pub func flux (wheel: Wheel) -> (width: F32) -> (speed: F32) -> (rim: F32): F32 =>
+  let wet = clamp 0.0 1.0 wheel.water
+  let film = clamp 0.0 1.0 wheel.rubber.film
+  let slip = smoothstep 0.9 9.5 wheel.slide
+  let loaded = smoothstep 130.0 1450.0 wheel.load
+  let rolling = smoothstep 3.2 18.0 rim
+  let driven = min 56.0 (max speed (0.50*rim))
+  let depth = 0.00034*film + 0.00064*wet
+  let fraction = (0.027+0.022*slip+0.014*wet)*rolling*loaded
+  let radius = 0.000042+0.000026*wet
+  return 1.5*width*driven*depth*fraction/radius
+
+pub func shed (trail: own Trail) -> (car: Car) -> (wheel: Wheel) -> (k: U32) -> (foot: Vec3) -> (ahead: Vec3) -> (left: Vec3) -> (dt: F32): Trail =>
+  if k >= trail.last.length: return trail
+  let before = @copy trail.last[k]
+  let rim = min 60.0 (abs wheel.spin * car.chassis.radius)
+  let amount = flux wheel car.chassis.tyre car.speed rim
+  trail.last[k] := $Print { place: foot, time: trail.time, area: amount }
+  if amount < 0.002 and before.area < 0.002: return trail
+  let since = trail.time-dt.to_f64
+  let offset = chance k 386
+  let start = since*rate.to_f64 + offset.to_f64
+  let end = trail.time*rate.to_f64 + offset.to_f64
+  let first = F64.to_u32 start
+  let last = F64.to_u32 end
+  if first >= last: return trail
+  let path = foot - before.place
+  let moving = abs (before.time-since).to_f32 < 0.00001 and path.dot path < 12.25
+  let speed = min 55.0 car.speed
+  let way = if k%2 == 0 then 1.0 else -1.0
+  let front = k%4 < 2
+  let velocity = vec car.vx car.vy car.vz
+  let direction = if velocity.dot ahead < -0.5 then -1.0 else 1.0
+  let heading = ahead*direction
+  let outside = left*way
+  let axis = vec heading.x 0.0 heading.z
+  let fling = smoothstep 1.0 8.5 wheel.slide
+  let plume = 0.35*fling + 0.52*wheel.water + 0.13*min 1.0 (speed/28.0)
+  let clay = clamp 0.0 1.0 (0.70*wheel.rubber.clay + 0.39*wheel.turf)
+  // Stagger the four wheels. A low frame rate may cross more than
+  // one emission boundary. Never draw a trail through a recovery.
+  for i in first+1..last+1:
+    let age = clamp 0.0 dt ((end-i.to_f64).to_f32/rate)
+    let weight = age/dt
+    let at = if moving then foot-path*weight else foot-velocity*age
+    let water = if moving then lerp amount before.area weight else amount
+    if water < 0.002: continue
+    let seed = chance (trail.seed+k) i
+    let exit = 0.23+0.15*seed
+    let outward = (0.024*rim+0.31+1.32*plume)*(0.65+0.60*seed)
+    let rise = 0.83+0.022*rim+0.71*plume+0.48*seed
+    let v = velocity*exit + outside*outward + vec 0.0 rise 0.0
+    let pos = at - heading*0.17 + outside*(if front then 0.12 else 0.03) + vec 0.0 0.054 0.0
+    let area = water/rate * (if front then 0.46 else 0.92)
+    trail.field := self.push ($Cloud {
+      origin: pos, velocity: v, forward: axis.normalized, age, area,
+      spread: 0.79+0.41*plume+0.22*seed,
+      reach: max 0.21 (speed/rate*1.14), clay, seed,
+    })
+  return trail
+
+// Material stays fixed in world space after it leaves the wheel.
+// The integral of (1-r²)² in the unit ball is 32 pi / 105.
+// Normalising by the ellipsoid volume keeps expansion from
+// manufacturing more water as the wake breaks into larger eddies.
+pub func describe (trail: Trail) -> (eye: Vec3) -> (back: Vec3): #[F32] =>
+  if trail.field.length == 0: return #[]
+  // Alpha compositing requires the distant light first. Keep
+  // emission order within a half metre so neighbours stay stable.
+  let bins: #[#[F32]] = @array.generate 96 (func i => Array.with_capacity 0)
+  let count = 0u32
+  let air = vec 0.31 0.09 0.12
+  for cloud in trail.field:
+    let t = cloud.age
+    let drag = 3.9+1.3*cloud.seed
+    let drift = (1.0-fade drag t)/drag
+    let pos = cloud.origin + air*t + (cloud.velocity-air)*drift
+    let diff = pos-eye
+    let d2 = diff.dot diff
+    if d2 >= 1936.0: continue
+    let growth = cloud.spread*t
+    let width = 0.147+1.08*growth
+    let high = 0.125+0.96*growth
+    let length = cloud.reach*(1.0-0.31*fade 4.1 t)+0.87*growth
+    let fade_in = smoothstep 0.0 0.066 t
+    let fade_out = (1.0-smoothstep 0.29 life t)*(1.0-smoothstep 900.0 1936.0 d2)
+    let extinction = cloud.area*fade_in*fade_out/(0.9574378*width*high*length)
+    let distance = 0.0 - diff.dot back
+    if distance+max length (max width high) < 0.04: continue
+    let bucket = F32.to_u32 (clamp 0.0 95.0 (8.0+2.0*distance))
+    if extinction*length > 0.0005 and bucket < bins.length:
+      count := self + 12
+      bins[bucket] := self.extend #[
+        pos.x,pos.y,pos.z,extinction,
+        cloud.forward.x,cloud.forward.z,width,high,
+        length,t,cloud.clay,cloud.seed,
+      ]
+  let out: #[F32] = Array.with_capacity count
+  for i in 0..bins.length:
+    let j = bins.length-i-1
+    if j < bins.length and bins[j].length > 0:
+      out := self.extend bins[j]
+  return out

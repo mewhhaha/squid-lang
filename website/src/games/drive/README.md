@@ -1507,6 +1507,20 @@ linear drag. The upper rim breaks up over 190 ms. Tyre width, wheel load,
 speed, slip and water coverage control the shape. These empirical jets
 approximate spray and do not feed a fluid pressure back into the chassis.
 
+Fine [tyre spray](aerosol.sq) hangs in the air behind each wheel. Load,
+sliding speed and tread speed control how much of the surface water and
+the film on the rubber become airborne. The atomised fraction and the
+effective droplet radius (42 to 68 micrometres) are estimates. This
+visual model reads the tyre state without changing the car's grip.
+
+Each contact emits at 26 Hz. Drag slows the water and the cloud widens.
+Dividing by its growing volume preserves the total light scattered until
+the droplets disperse. The [shader](shaders/aerosol.frag) integrates a
+smooth density profile along each ray up to the nearest opaque surface.
+Half-metre depth bands put the distant spray behind the near spray. A
+following car lights up the trail ahead, while a brake lamp casts a
+red tint on the droplets just behind it.
+
 Large [clods and stones](shaders/gravel.vert) tumble next to the wheels.
 Each piece deforms an icosahedron, carries its own local texture and writes
 depth, material and motion into the same buffers as the car. Motion uses the

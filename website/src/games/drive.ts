@@ -97,6 +97,8 @@ import sheetFragment from "./drive/shaders/sheet.frag?raw";
 import jetVertex from "./drive/shaders/jet.vert?raw";
 import jetFragment from "./drive/shaders/jet.frag?raw";
 import sheetVertex from "./drive/shaders/sheet.vert?raw";
+import aerosolVertex from "./drive/shaders/aerosol.vert?raw";
+import aerosolFragment from "./drive/shaders/aerosol.frag?raw";
 import puffFragment from "./drive/shaders/puff.frag?raw";
 import puffVertex from "./drive/shaders/puff.vert?raw";
 import fallenVertex from "./drive/shaders/fallen.vert?raw";
@@ -175,6 +177,7 @@ const DESCENT = 29;
 const REFERENCE = 30;
 const LEAVES = 31;
 const JETS = 32;
+const AEROSOL = 33;
 const WORK_LIGHTS = 21;
 const TIMES = 22;
 const GRAVEL = 23;
@@ -487,6 +490,14 @@ const carVertex = panelMount + steering + solid;
 const KINDS = ["", "STAND LEAF", "STAND FAR", "STAND GRASS", "CAR", "CAR BONNET", "CAR AXLES"];
 const AXLES = 6;
 
+// Number of vec4 attributes per vertex or instance in a loose buffer.
+function piecesOf(name: string): number {
+  if (name === "fallen") return 6;
+  if (name === "flat" || name === "instruments" || name === "sheets") return 4;
+  if (name === "puffs" || name === "gravel" || name === "jets" || name === "aerosol") return 3;
+  return 2;
+}
+
 /** Everything that talks to the graphics card. */
 class Painter {
   #gl: WebGL2RenderingContext;
@@ -670,6 +681,7 @@ class Painter {
       ["pressure", 1],
       ["sheets", 1],
       ["jets", 1],
+      ["aerosol", 1],
       ["skids", 0],
       ["flat", 1],
       ["instruments", 1],
@@ -678,9 +690,7 @@ class Painter {
       const buffer = gl.createBuffer();
       gl.bindVertexArray(array);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      let pieces = name === "puffs" || name === "gravel" || name === "jets" ? 3 : 2;
-      if (name === "flat" || name === "instruments" || name === "sheets") pieces = 4;
-      if (name === "fallen") pieces = 6;
+      const pieces = piecesOf(name);
       for (let i = 0; i < pieces; i++) {
         gl.enableVertexAttribArray(i);
         gl.vertexAttribPointer(i, 4, gl.FLOAT, false, pieces * 16, i * 16);
@@ -1133,6 +1143,7 @@ class Painter {
 
   loose(
     name:
+      | "aerosol"
       | "jets"
       | "sheets"
       | "pressure"
@@ -1152,10 +1163,7 @@ class Painter {
     const gl = this.#gl;
     const kept = this.#loose.get(name);
     if (!kept) return;
-    kept.count =
-      words.length /
-      (name === "fallen" ? 24 : name === "puffs" || name === "gravel" || name === "jets" ? 12 : 8);
-    if (name === "flat" || name === "instruments" || name === "sheets") kept.count /= 2;
+    kept.count = words.length / (4 * piecesOf(name));
     gl.bindBuffer(gl.ARRAY_BUFFER, kept.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, words, gl.STREAM_DRAW);
   }
@@ -1414,6 +1422,7 @@ class Painter {
         () => [0, 2, 4, AXLES].forEach((kind) => this.#surface(kind, "OUTSIDE MIRROR")),
         () => this.#program("sheets", sheetVertex, sheetFragment),
         () => this.#program("jets", jetVertex, jetFragment),
+        () => this.#program("aerosol", aerosolVertex, aerosolFragment),
         () => this.#program("gravel", gravelVertex, gravelFragment),
         () => this.#program("fallen", fallenVertex, fallenFragment),
         () => this.#program("fall", fall, fallFragment),
@@ -2800,6 +2809,12 @@ class Painter {
       true,
     );
     this.#drawLoose("jets", this.#program("jets", jetVertex, jetFragment), gl.TRIANGLE_STRIP, true);
+    this.#drawLoose(
+      "aerosol",
+      this.#program("aerosol", aerosolVertex, aerosolFragment),
+      gl.TRIANGLE_STRIP,
+      true,
+    );
     const puffs = this.#program("puff", puffVertex, puffFragment);
     gl.useProgram(puffs.program);
     gl.uniform3fv(puffs.at("right"), right);
@@ -3047,6 +3062,7 @@ export const startDrive: Start = async (
       else if (kind === PRESSURE) painter.pressure(body);
       else if (kind === SHEETS) painter.loose("sheets", body);
       else if (kind === JETS) painter.loose("jets", body);
+      else if (kind === AEROSOL) painter.loose("aerosol", body);
       else if (kind === RIDGES) painter.loose("ridges", body);
       else if (kind === STREAMS) painter.loose("streams", body);
       else if (kind === IMPACTS) painter.loose("impacts", body);

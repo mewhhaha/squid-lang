@@ -32,6 +32,7 @@ import * as mirrors from "./mirrors"
 import * as gauges from "./gauges"
 import * as land from "./land"
 import * as rack from "./rack"
+import * as aerosol from "./aerosol"
 import * as motion from "./motion"
 import * as imprint from "./imprint"
 import * as dents from "./dents"
@@ -82,6 +83,7 @@ const the_marks: U32 = 28    // mud and wet footprints on each shell
 const the_strikes: U32 = 27  // timed panel, glass and underbody impacts
 const the_descent: U32 = 29  // distance, previous best, gap and sector times
 const the_ghost: U32 = 30    // reference visibility and recorded car poses
+const the_mist: U32 = 33     // volumes of suspended tyre spray
 const the_jets: U32 = 32     // airborne chords of the windscreen washer jets
 const the_leaves: U32 = 31   // moving leaves and their previous poses
 const the_duel: U32 = 26     // rival and split for the accessible race display
@@ -2289,6 +2291,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
   let reach = told.high / max 0.1 (2.0 * view.high * grain)
   (state.wake,let air,let stones) := wake.describe self view.place reach (not shutter.photo)
   out := parcel self the_puffs (numbers (throughfall.describe air state.shower view.place))
+  out := parcel self the_mist (numbers (aerosol.describe state.wake.trail view.place view.back))
   (state.autumn,let torn) := fallen.describe self view.place (not shutter.photo)
   out := parcel self the_leaves (numbers torn)
   out := parcel self the_gravel (numbers stones)
