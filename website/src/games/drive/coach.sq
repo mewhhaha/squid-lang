@@ -146,7 +146,12 @@ func height (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (y: F32): 
     let fade = smoothstep 1.60 1.96 (abs z)
     let under = 1.0-smoothstep 0.280 0.439 y
     return width-0.085*fade*under
-  if car.id != fleet.trabant or z <= 0.775: return width
+  if car.id != fleet.trabant: return width
+  // The door skin rolls in under the lower tip of the front wing.
+  // Leave the glazing and the bonnet shoulder on the original die.
+  let foot = (1.0-smoothstep 0.280 0.565 y)*smoothstep 0.353 0.795 z
+  width := self - 0.034*foot*(1.0-smoothstep 0.918 1.257 z)
+  if z <= 0.775: return width
   // The Duroplast wing rolls over the headlamp and continues right
   // back to the windscreen. The outside quarter of the ellipse shares
   // its apex with the inner turn on the edge of the bonnet.
@@ -226,11 +231,34 @@ func tub (car: Chassis) -> (front: Bool) -> (i: U32): (F32,F32) =>
     let step = U32.to_f32 (i-2)/turns.to_f32
     let rad = if front then 0.226 else 0.236
     let (a,b) = sin_cos ((3.14159265-rad)*step + (if front then 0.0 else rad))
-    return (0.0-b*r,car.radius+a*r)
+    // The highest point of each wheelhouse lies a little towards
+    // the end of the car. Leave the feet at the existing stations.
+    let rise = if front then 0.024-0.017*b+0.014*max 0.0 (0.0-b) else 0.018+0.016*b
+    return (0.0-b*r,car.radius+a*(r+rise))
   if i == 0 or i == corners: return ((if i == 0 then -1.0 else 1.0) * (r + 0.029), rocker car)
   if i == 1 or i == corners - 1: return ((if i == 1 then -1.0 else 1.0) * (r + 0.009), max (car.radius - 0.072) (rocker car+0.012))
   let (s,c) = sin_cos (U32.to_f32 (i - 2) * 0.09817477)
   return (0.0 - c * r, car.radius + max 0.0 s * r)
+
+// Side elevations of the 601 S show a shallow crown and near-vertical
+// ends over the rear tyre. The outer wing rolls over the round wheel
+// housing. Each station gives its position and tangent in millimetres.
+func rear_lip (i: U32): (F32,F32) =>
+  let rim = #[
+    (-345.0,343.0,61.0,2.0), (-308.0,427.0,11.0,106.0),
+    (-265.0,532.0,83.0,60.0), (-167.0,569.0,123.0,16.0),
+    (-39.0,578.0,139.0,4.0), (97.0,576.0,132.0,-11.0),
+    (219.0,539.0,102.0,-63.0), (303.0,451.0,38.0,-107.0),
+    (325.0,330.0,9.0,-97.0), (353.0,273.0,58.0,-2.0),
+  ]
+  let k = min 8u32 (i / 4)
+  let t = (i-k*4).to_f32*0.25
+  let (z,y,dz,dy) = rim[k]
+  let (a,b,da,db) = rim[k+1]
+  let s = t*t*(3.0-2.0*t)
+  let u = t*(1.0-t)*(1.0-t)
+  let v = t*t*(t-1.0)
+  return ((lerp z a s+dz*u+da*v)*0.001,(lerp y b s+dy*u+db*v)*0.001)
 
 func hem (car: Chassis) -> (front: Bool) -> (z: F32) -> (y: F32): F32 =>
   if car.id != fleet.trabant and car.id != fleet.escort: return y
@@ -239,11 +267,10 @@ func hem (car: Chassis) -> (front: Bool) -> (z: F32) -> (y: F32): F32 =>
   if car.id == fleet.escort:
     // The rear wing masks the tread. The lip is deeper behind the hub.
     return y - (if front then 0.013*t else (0.071-0.017*k)*t*t)
-  // 313 mm at the front for lock and bump together. The upper 30 mm
-  // of the rear tyre normally sits behind the chrome strip.
-  return y - (if front then 0.030*t else 0.073*t*t)
+  return y - 0.004*t
 
 func opening (car: Chassis) -> (front: Bool) -> (i: U32): (F32,F32) =>
+  if car.id == fleet.trabant and not front: return rear_lip i
   let (z,y) = tub car front i
   return (z,hem car front z y)
 
@@ -387,8 +414,15 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
 // At the back of the 601 the tips of the wings project past the
 // valance. Start the rake behind the tyre and keep a flatter centre
 // section for the number plate. All four edges share this return.
-func trailing (car: Chassis) -> (z: F32) -> (y: F32) -> (across: F32): F32 =>
-  if car.id != fleet.trabant or z > -1.26: return 0.0
+func apron_offset (car: Chassis) -> (z: F32) -> (y: F32) -> (across: F32): F32 =>
+  if car.id != fleet.trabant: return 0.0
+  if z > 0.0:
+    // Under the headlight the outer wing slopes back towards
+    // the wheel. The radiator panel stays upright between them.
+    let roll = clamp 0.0 0.056 (0.227*(0.707-y))
+    let blend = smoothstep 1.557 (car.length*0.5-margin) z
+    return (0.0-roll)*blend*smoothstep 0.674 0.830 across
+  if z > -1.26: return 0.0
   let fold = smoothstep 1.26 (car.length * 0.5-margin) (0.0-z)
   let wing = 0.037 + 0.185 * clamp 0.0 0.431 (0.892-y)
   let boot = 0.036 + 0.047 * (1.0-smoothstep 0.744 0.881 y)
@@ -408,7 +442,7 @@ func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
   let nose = z + sign * amount * (round_end t * lip)
   let inset = plan d end nose - plan d end z
   let h = top + press car p d z t
-  let point = vec (way * t * (breadth - inset)) h (nose + trailing car z h t)
+  let point = vec (way * t * (breadth - inset)) h (nose + apron_offset car z h t)
   let tilt = (press car p d z (t - 0.001) - press car p d z (t + 0.001)) * 500.0 / breadth
   let slope = (press car p d (z - 0.001) t - press car p d (z + 0.001) t) * 500.0
   return (point, vec (tilt * way) 1.0 (rise p end z + slope))
@@ -443,7 +477,7 @@ func jamb (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
   if i == ranks - 1:
     return deck car p d way z 0
   let y = level car.id (shoulder p (car.length * 0.5) z) low d i
-  let at = vec (way * height car p d z y) y (z + trailing car z y 1.0)
+  let at = vec (way * height car p d z y) y (z + apron_offset car z y 1.0)
   return (at, facing car p d z y way)
 // The valance tucks under the bumper. The steel immediately around
 // the lamps projects farther forward and rolls back under the bonnet.
@@ -510,7 +544,7 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
   let end = car.length * 0.5
   let inset = plan d end nose - plan d end z
   let h = y + press car p d z t * roll
-  return vec ((x - way * inset) * t) h (nose + trailing car z h t)
+  return vec ((x - way * inset) * t) h (nose + apron_offset car z h t)
 
 func end_panel (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (sign: F32): Shape =>
   let z = (car.length * 0.5 - margin) * sign
@@ -578,20 +612,24 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
   let guard = car.id == fleet.golf or car.id == fleet.peugeot
   let bright = car.id == fleet.trabant
   if simple and not (guard or bright): return out
-  let lip = if guard then trim else if bright then stuff 0xbfc4c4 0.19 0.93 shape.trim 0.90 else skin
+  let lip = if guard then trim else if bright then stuff 0xbfc4c4 0.119 0.96 shape.trim 0.97 else skin
   let fold_over = bright or car.id == fleet.escort
-  let offset = if guard then 0.012 else if bright then 0.005 else if car.id == fleet.escort then 0.008 else 0.003
-  let span = if guard then 0.062 else if bright then 0.028 else 0.026
+  let offset = if guard then 0.012 else if bright then 0.007 else if car.id == fleet.escort then 0.008 else 0.003
+  let span = if guard then 0.062 else if bright then 0.039 else 0.026
   for i in 0..corners + 1:
     if simple and i%2 != 0: continue
-    let (a,top) = tub car (centre > 0.0) i
-    let y = hem car (centre > 0.0) a top
+    let (well,top) = tub car (centre > 0.0) i
+    let (a,y) = if bright and centre < 0.0 then rear_lip i else (well,hem car (centre > 0.0) well top)
     let z = centre + a
     let x = height car p d z y
     let radial = (vec 0.0 (max 0.0 (y - car.radius)) a).normalized
+    // Round off the end of the polished strip where it meets
+    // the sill. The right and left returns share the same curl.
+    let foot = min i (corners-i)
+    let taper = if bright then 0.095+0.905*smoothstep 0.0 3.2 foot.to_f32 else 1.0
     let edge = (func (t: F32) -> (extra: F32): Vec3 =>
-      let h = y + radial.y * (span * t)
-      let along = z + radial.z * (span * t)
+      let h = y + radial.y * (span * taper * t)
+      let along = z + radial.z * (span * taper * t)
       return vec (way * (height car p d along h + extra)) h along)
     if simple:
       let normal = vec way 0.0 0.0
@@ -600,16 +638,33 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
       continue
     let inner = radial * (-1.0)
     let norm = facing car p d z y way
-    out := corner self (vec (way * inset) top z) inner 0.0 0.0 dark
-    out := corner self (vec (way * (x - (if fold_over then 0.010 else 0.019))) top z) inner 0.0 0.0 seal
-    let fold = vec (way * (x - 0.004)) y z
+    out := corner self (vec (way * inset) top (centre+well)) inner 0.0 0.0 dark
+    let reveal = if bright and centre > 0.0 then 0.008+0.022*taper*(1.0-smoothstep 0.879 1.246 z) else 0.004
+    let lining_x = if fold_over then reveal+0.006 else 0.019
+    out := corner self (vec (way * (x-lining_x)) top (centre+well)) inner 0.0 0.0 seal
+    let fold = vec (way * (x-reveal)) y z
     out := corner self fold inner 0.0 0.0 seal
     out := corner self fold (inner + norm * 0.24) 0.0 0.0 lip
+    if bright:
+      // The polished return faces the tread. The weather strip
+      // sits between the outer rolled edge and the Duroplast.
+      out := corner self (edge 0.012 0.001) (inner+norm*0.23) 0.0 0.0 lip
+      out := corner self (edge 0.084 (offset*0.76)) (norm+inner*0.49) 0.0 0.0 lip
+      out := corner self (edge 0.240 offset) norm 0.0 0.0 lip
+      out := corner self (edge 0.446 (offset*0.95)) (norm+radial*0.128) 0.0 0.0 lip
+      out := corner self (edge 0.674 (offset*0.72)) (norm+radial*0.278) 0.0 0.0 lip
+      out := corner self (edge 0.871 (offset*0.39)) (norm+radial*0.463) 0.0 0.0 lip
+      out := corner self (edge 0.952 (offset*0.18)) (norm+radial*0.850) 0.0 0.0 lip
+      out := corner self (edge 0.952 (offset*0.18)) (norm+radial*0.30) 0.0 0.0 seal
+      out := corner self (edge 1.000 (offset*0.13)) (norm+radial*0.64) 0.0 0.0 seal
+      out := corner self (edge 1.014 (-0.004)) (radial+norm*0.13) 0.0 0.0 seal
+      continue
     out := corner self (edge 0.11 offset) (norm + inner * 0.47) 0.0 0.0 lip
     out := corner self (edge 0.71 offset) (norm + radial * 0.15) 0.0 0.0 lip
     out := corner self (edge 0.91 (offset * 0.67)) (norm + radial * 0.66) 0.0 0.0 lip
     out := corner self (edge 1.0 (-0.005)) (norm + radial * 1.52) 0.0 0.0 lip
   if simple: return weave out lining (corners/2+1) 2 (way < 0.0)
+  if bright: return shape.bands out lining (corners+1) #[3,8,3] (way < 0.0)
   return shape.bands out lining (corners + 1) #[3,5] (way < 0.0)
 
 func hinge_line (car: Chassis) -> (p: Profile): F32 =>
@@ -619,9 +674,12 @@ func hinge_line (car: Chassis) -> (p: Profile): F32 =>
 // the rearmost edge of a recessed lamp or a tucked-under apron.
 func keel (car: Chassis) -> (sign: F32): Vec3 =>
   let z = (car.length*0.5-margin)*sign
-  let (next,_) = station car (if sign < 0.0 then 5 else count-5)
-  let edge = z + trailing car z (valance car z) 1.0
-  return vec 0.0 (valance car z-0.032) (lerp edge next 0.78)
+  let (next,y) = station car (if sign < 0.0 then 5 else count-5)
+  let edge = z + apron_offset car z (valance car z) 1.0
+  // Follow the lower wing on both rows. Using the nominal station
+  // for the second one would fold the pan under a sloping nose.
+  let inner = next + apron_offset car next y 1.0
+  return vec 0.0 (valance car z-0.032) (lerp edge inner 0.78)
 
 // The same four heights and four deck stations close the end caps
 // and edge of the distant shell. Each position comes from the full
@@ -728,7 +786,7 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
       continue
     let (z,y) = station car j
     let back = fleet.axle_mid car + car.wheelbase * (if z < 0.0 then -0.5 else 0.5)
-    let bottom = if k == 0 then keel car (if j == 0 then -1.0 else 1.0) else vec 0.0 0.170 z
+    let bottom = if k == 0 then keel car (if j == 0 then -1.0 else 1.0) else vec 0.0 0.170 (z + apron_offset car z y 1.0)
     let inward = if housing then (vec 0.0 (min 0.0 (car.radius-y)) (back-z)).normalized else vec 0.0 (-1.0) 0.0
     for way in #[-1.0,1.0]:
       let floor = vec (way*inset) y bottom.z

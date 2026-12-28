@@ -201,10 +201,12 @@ pub func nose (out: own Shape) -> (car: Chassis): Shape =>
 // of the surface all the way to the front of the wing.
 pub func wing (out: own Shape) -> (car: Chassis) -> (way: F32) -> (x: F32) -> (y: F32) -> (simple: Bool): Shape =>
   let end = car.length * 0.5
+  let right = (vec 1.0 0.0 (way*(-0.249))).normalized
+  let n = (vec (way*0.249) (-0.215) 1.0).normalized
+  let face_up = n.cross right
+  let p = vec x 0.520 (end-0.082)
   if simple:
-    let p = vec (x+way*0.004) 0.524 (end-0.018)
-    let along = (vec 1.0 0.0 (way * (-0.17))).normalized
-    return box out p (along*0.072) (up*0.033) ((along.cross up)*0.024) amber
+    return box out (p+n*0.011) (right*0.062) (face_up*0.029) (n*0.018) amber
   let cut = coach.profile car.id
   let prev = coach.wing_line car way cut.sill_z
   for i in 1u32..33u32:
@@ -223,14 +225,11 @@ pub func wing (out: own Shape) -> (car: Chassis) -> (way: F32) -> (x: F32) -> (y
   out := rod self (lamp + front * 0.019) (lamp + front * 0.024) 0.112 0.109 48 silver
   // Amber indicators sit under the headlights, turned out a little
   // with the wing. Each ribbed cover has two retaining screws.
-  let p = vec (x + way * 0.004) 0.524 (end - 0.041)
-  let right = (vec 1.0 0.0 (way * (-0.17))).normalized
-  let n = right.cross up
-  out := shape.oriented self p right up 0.076 0.038 0.026 0.024 0.0 5 seal
-  out := shape.oriented self (p + n * 0.025) right up 0.073 0.035 0.004 0.021 0.0 5 silver
-  out := shape.oriented self (p + n * 0.033) right up 0.069 0.031 0.013 0.020 0.0 5 amber
+  out := shape.oriented self (p-n*0.005) right face_up 0.065 0.032 0.019 0.021 0.0 5 seal
+  out := shape.oriented self (p+n*0.014) right face_up 0.062 0.030 0.004 0.018 0.0 5 silver
+  out := shape.oriented self (p+n*0.021) right face_up 0.058 0.027 0.012 0.017 0.0 5 amber
   for side in #[-1.0,1.0]:
-    let pin = p + right * (side * 0.053) + n * 0.046
+    let pin = p + right * (side * 0.046) + n * 0.033
     out := rod self pin (pin + n * 0.001) 0.0048 0.0 10 seal
     out := rod self (pin + n * 0.001) (pin + n * 0.003) 0.0037 0.0 10 silver
   return out

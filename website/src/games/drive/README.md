@@ -724,13 +724,18 @@ shows how the wings continue over the lamps and into the trim at the
 waist. The [rear view from the side](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_back_view.jpg)
 shows the rising lamp housings, the upper vents on the rear pillars and
 the flatter arch over the rear tyre. Bumpers and trim varied by year.
-This saloon has the painted blades with black ends and narrow bright
-arch mouldings. The rally seats, cage and door numbers belong to the game.
+The [1986 P 601 S in motion](https://commons.wikimedia.org/wiki/File:Trabant_P_601_S,_Bj._1986_%28Foto_Sp_2016-06-05%29.JPG)
+shows the painted blades with black ends, polished arch mouldings and
+small amber indicators. These follow the slope of the wing below the
+round headlamp. The rally seats, cage and door numbers belong to the game.
 
-The shape of the outer wings was estimated from the photos. Inside,
-the tub allows for rotation and suspension travel. On the outside,
-the front and rear lips extend down another 30 and 73 mm at their
-respective centres. The test checks the actual triangles for at least
+The shape of each wing is an estimate from the photos. The front opening
+follows the round housing while the rear wing curves over the tyre. Its
+shallower crown and steeper ends also appear on the
+[1989 saloon in profile](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_II.jpg).
+The bright strips reach about 677 and 617 mm above the ground at the
+front and rear. Their folded edges turn back towards the tread, and the
+mudflaps attach behind them. The test checks the actual triangles for at least
 3 mm of clearance around the moving wheel. It uses a sphere containing
 the tread through any steering angle, and also checks the outside limit
 of the rear sidewall at maximum camber. The flange above each screen

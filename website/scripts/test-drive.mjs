@@ -810,11 +810,48 @@ function checkArches(points, indices, car) {
   }
 }
 
+// Both visible 601 arches use the factory saloon as a reference.
+// The shallow rear lip is independent of the larger suspension tub.
+// The mudflap rises behind it and must remain inside the wing.
+function checkSaloonWings(points, indices) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  for (const front of [true, false]) {
+    const axle = axleOffsets[5] + wheelbases[5] * (front ? 0.5 : -0.5);
+    const hub = front ? frontHubs[5] : rearHubs[5];
+    const maxReach = hub + sections[5] / 2 + 0.012;
+    for (const side of [-1, 1]) {
+      let crown = 0,
+        width = 0,
+        mount = 0;
+      for (const index of indices) {
+        const off = index * 8;
+        const x = side * points[off],
+          y = points[off + 1],
+          z = points[off + 2] - axle;
+        if (Math.abs(z) > 0.42 || x < 0.58) continue;
+        const tag = (packed[off + 7] >>> 16) & 255;
+        if (tag === 20) {
+          assert(x <= maxReach, "mudflap pierces 601 wing");
+          mount = Math.max(mount, y);
+        }
+        if (tag === 39 && x > 0.68 && y < 0.73 && Math.abs(z) < 0.12) {
+          crown = Math.max(crown, y);
+          width = Math.max(width, x);
+        }
+      }
+      assert(mount > (front ? 0.3 : 0.35), "601 mudflap has no attachment");
+      assert(Math.abs(crown - (front ? 0.677 : 0.617)) < 0.008, "601 arch height");
+      assert(width > maxReach && width < 0.756, "601 arch width");
+    }
+  }
+}
+
 // Every exterior edge at the nose and tail, except the floor, must
 // have a matching triangle on the other side. Compare actual positions
 // so different normals or material splits cannot hide a gap.
 function checkPanelRims(points, indices, car, distant = false) {
   if (!distant) checkArches(points, indices, car);
+  if (car === 5) checkSaloonWings(points, indices);
   const length = lengths[car];
   const hem = glassTop(car);
   let high = 0,
