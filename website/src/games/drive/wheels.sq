@@ -114,11 +114,12 @@ type Face is data = $Face {
 }
 
 func profile (id: U32): Face => case id of
-  // E30. Short recessed slots around a wide central dish.
+  // 6 J × 14 E30 alloy. Eighteen flared slots run down the sides
+  // of the raised centre into the recessed ledge by the bead.
   1 => $Face {
-    count: 14, inner: 0.078, outer: 0.152, boss: 0.056, lip: 0.063,
-    centre: 0.122, high: 0.019, wide: 0.012, flare: 0.07, square: 0.42,
-    crown: 0.009, paint: satin, wall: recess,
+    count: 18, inner: 0.082, outer: 0.159, boss: 0.071, lip: 0.040,
+    centre: 0.129, high: 0.024, wide: 0.0158, flare: 0.246, square: 0.55,
+    crown: 0.004, paint: satin, wall: satin,
   }
   // Golf. Pressed steel, deep outer channel and a black centre cover.
   2 => $Face {
@@ -146,9 +147,9 @@ func profile (id: U32): Face => case id of
   }
   // Early GT Apex, optional polished 5.5 JJ × 14 alloy.
   _ => $Face {
-    count: 8, inner: 0.077, outer: 0.151, boss: 0.052, lip: 0.068,
-    centre: 0.114, high: 0.026, wide: 0.026, flare: 0.14, square: 0.54,
-    crown: 0.003, paint: satin, wall: gun,
+    count: 8, inner: 0.074, outer: 0.154, boss: 0.048, lip: 0.071,
+    centre: 0.111, high: 0.031, wide: 0.023, flare: 0.29, square: 0.71,
+    crown: 0.010, paint: pressing, wall: carbon,
   }
 
 func dish (p: Face) -> (r: F32): (F32, F32) =>
@@ -267,7 +268,7 @@ func fasteners (out: own Shape) -> (p: Face) -> (car: Chassis): Shape =>
   let base = p.boss + 0.002
   let small = car.id == fleet.golf
   let cover = if small then carbon else p.paint
-  let offset = if car.id == fleet.escort then 0.0 else 0.78539816
+  let offset = if car.id == fleet.escort then 0.0 else if car.id == fleet.trueno then 0.39269908 else 0.78539816
   out := turned self #[
     0.026, 0.0, 0.026, p.inner - 0.004, p.boss, p.inner,
     base, p.inner - 0.004, base, 0.0,
@@ -281,12 +282,46 @@ func fasteners (out: own Shape) -> (p: Face) -> (car: Chassis): Shape =>
     out := rod self bolt flat 0.0105 0.0105 6 clip
     out := rod self flat (flat + axle * 0.0026) 0.0105 0.008 6 cut
     out := rod self (flat + axle * 0.0026) (flat + axle * 0.0029) 0.008 0.0 6 gun
+  if car.id == fleet.trueno:
+    // The 14 inch GT Apex alloy has a deep, faceted centre cap.
+    // The four nuts sit in the webs, halfway between the vents.
+    out := turned self #[
+      base,0.038, base+0.006,0.037, base+0.022,0.035,
+      base+0.026,0.032, base+0.026,0.027,
+    ] 8 pressing
+    out := turned self #[
+      base+0.026,0.027, base+0.027,0.025, base+0.027,0.0,
+    ] 8 carbon
+    for side in #[-1.0,1.0]:
+      out := box self (vec (base+0.0271) (side*0.003) 0.0) (axle*0.0007) (vec 0.0 0.0013 0.0) (vec 0.0 0.0 0.016) satin
+    return out
+  if car.id == fleet.bmw:
+    // The four smaller reliefs are staggered between the wheel bolts.
+    for i in 0u32..4u32:
+      let (s,c) = sin_cos (U32.to_f32 i * 1.57079633)
+      let at = vec (base+0.0007) (0.046*c) (0.046*s)
+      out := rod self at (at + axle*0.0004) 0.009 0.007 12 gun
+      out := rod self (at + axle*0.0004) at 0.007 0.0 12 recess
+    out := turned self #[
+      base,0.030, base+0.004,0.029, base+0.007,0.026,
+      base+0.018,0.026, base+0.021,0.024, base+0.022,0.022,
+    ] 28 cut
+    out := turned self #[base+0.022,0.022,base+0.023,0.014,base+0.023,0.0] 28 carbon
+    for i in 0u32..4u32:
+      let enamel = if i % 2 == 0 then pearl else stuff 0x1767b3 0.19 0.12 shape.plain 0.89
+      let hub = vec (base+0.0245) 0.0 0.0
+      let first = out.count
+      out := corner self hub axle 0.0 0.0 enamel
+      for j in 0u32..7u32:
+        let (s,c) = sin_cos (U32.to_f32 (i*6+j) * 0.261799388)
+        let spoke = vec 0.0 c s
+        out := corner self (hub + spoke*0.014 - axle*0.0015) (axle + spoke*0.12) c s enamel
+        if j > 0:
+          out := shape.triangle self first (first+j) (first+j+1)
+    return out
   let cap = if car.id == fleet.peugeot then pearl else carbon
   out := turned self #[base,0.034,base + 0.007,0.033,base + 0.009,0.030] 20 clip
   out := turned self #[base + 0.009,0.030,base + 0.012,0.028,base + 0.013,0.0] 20 cap
-  if car.id == fleet.trueno:
-    for side in #[-1.0,1.0]:
-      out := box self (vec (base + 0.0131) (side * 0.003) 0.0) (axle * 0.0007) (vec 0.0 0.0013 0.0) (vec 0.0 0.0 0.018) satin
   return out
 
 // Pressed bright arms over the Escort's recessed black quarters.

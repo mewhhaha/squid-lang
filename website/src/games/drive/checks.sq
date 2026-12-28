@@ -2379,7 +2379,13 @@ io test_grips (): test.Report => test.run check_grips
 func check_impacts (): Unit ! { test.Test } =>
   let (a,b) = body.front_glass (fleet.spec fleet.trueno)
   let sheet = rain.dimensions a b
-  let d = bead 3.8
+  // A large splash already reaches the breakup limit on the raked
+  // liftback windscreen at rest. Test speed dependence below that
+  // limit, and the maximum spread separately with the larger drop.
+  let large = rain.strike (bead 3.8) 24.0 sheet 0.0
+  use test.near "breakup limits the rim" 0.001 19.526 large.radius
+  use test.near "saturated spread stays bounded" 0.001 large.radius (rain.strike (bead 3.8) 32.0 sheet 0.0).radius
+  let d = bead 2.4
   let slow = rain.strike d 0.0 sheet 0.0
   let hit = rain.strike d 24.0 sheet 0.0
   let slide = rain.strike d 24.0 sheet (-5.0)

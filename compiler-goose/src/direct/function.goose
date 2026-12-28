@@ -538,6 +538,7 @@ struct Fn {
     forward_depth: u32 = 0,
     inline_depth: u32 = 0,
     inline_steps: u32 = 0,
+    enclosing_loop: bool = false,
     inlined_proven_all: bool = false,
     const_tags: ConstTag[8] = [ConstTag {}; 8],
     const_tags_len: i64 = 0,

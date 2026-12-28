@@ -5291,3 +5291,135 @@ io run_ok (n: U32): #[U32] =>
             )
             self.assertEqual(ge_traps, 0, f"{fn}:\n{body}")
         self.assertEqual(cli("run", module, "run_ok", "10"), "#[11, 13, 12, 14]")
+
+    def test_wave20_checked_workers_inlined_loop_and_wide_result(self):
+        # 1. Small forwarding wrapper around an inlined binary-search loop gets a checked-view worker.
+        # 2. Small wide-result conditional-read helper (3-word Maybe) keeps its full ordinary body
+        #    for non-loop callers while dispatching to a checked-view worker from loops with hoisted leaves.
+        src = """type Keys is data = $Keys { values: &[U32], order: &[U32] }
+type Built is data = $Built { by_id: Keys, sites: &[U32] }
+type Pair is data = $Pair { a: U32, b: U32 }
+type Pool is data = $Pool { extent: U32, flags: U32, meta: &[U32], values: &[Pair] }
+
+func search (keys: Keys) -> (key: U32): Maybe U32 =>
+  let low: U32 = 0u32
+  let high: U32 = keys.order.length
+  for _ in 0u32..32u32:
+    if low >= high:
+      break
+    let mid = low + (high - low) / 2u32
+    let idx = keys.order[mid]
+    if keys.values[idx] < key:
+      low := mid + 1u32
+    else:
+      high := mid
+  if low < keys.order.length:
+    let idx = keys.order[low]
+    if keys.values[idx] == key:
+      return $Just idx
+  return $Nothing
+
+func index_of (b: Built) -> (id: U32): Maybe U32 => search b.by_id id
+
+@[noinline]
+func sparse_fallback (meta: &[U32]) -> (id: U32): U32 =>
+  for i in 0u32..meta.length:
+    if meta[i] == id:
+      return i
+  return 0xffffffffu32
+
+func read_pair (pool: Pool) -> (id: U32): Maybe Pair =>
+  if id >= pool.extent:
+    return $Nothing
+  if pool.flags == 0u32:
+    return $Just pool.values[id]
+  if pool.flags == 2u32:
+    if pool.meta[id] != 0u32:
+      return $Just pool.values[id]
+    return $Nothing
+  let idx = sparse_fallback pool.meta id
+  if idx == 0xffffffffu32:
+    return $Nothing
+  return $Just pool.values[idx]
+
+func idx_d3 (b: Built) -> (id: U32): Maybe U32 =>
+  let r = index_of b id
+  return r
+
+func idx_d2 (b: Built) -> (id: U32): Maybe U32 =>
+  let r = idx_d3 b id
+  return r
+
+func idx_d1 (b: Built) -> (id: U32): Maybe U32 =>
+  let r = idx_d2 b id
+  return r
+
+func rd_d3 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = read_pair pool id
+  return r
+
+func rd_d2 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = rd_d3 pool id
+  return r
+
+func rd_d1 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = rd_d2 pool id
+  return r
+
+@[noinline]
+func sum_in_loop (b: Built) -> (pool: Pool) -> (n: U32): U32 =>
+  let total: U32 = 0u32
+  for i in 0u32..n:
+    if let $Just idx = idx_d1 b (i * 10u32):
+      total := self + b.sites[idx]
+    if let $Just p = rd_d1 pool i:
+      total := self + p.a + p.b
+  return total
+
+func rd_d0 (pool: Pool) -> (id: U32): Maybe Pair =>
+  let r = rd_d1 pool id
+  return r
+
+@[cold]
+func single_tag (pool: Pool) -> (id: U32): Bool =>
+  if let $Just p = rd_d0 pool id:
+    return p.a + p.b > 0u32
+  return false
+
+io run_ok (n: U32): U32 =>
+  let vals = #[0u32, 10u32, 20u32, 30u32]
+  let ord = #[0u32, 1u32, 2u32, 3u32]
+  let sites = #[1u32, 2u32, 3u32, 4u32]
+  let meta = #[1u32, 0u32, 1u32, 1u32]
+  let pairs = #[$Pair { a: 5u32, b: 1u32 }, $Pair { a: 6u32, b: 2u32 }, $Pair { a: 7u32, b: 3u32 }, $Pair { a: 8u32, b: 4u32 }]
+  let b = $Built { by_id: $Keys { values: &vals[..], order: &ord[..] }, sites: &sites[..] }
+  let p0 = $Pool { extent: 4u32, flags: 0u32, meta: &meta[..], values: &pairs[..] }
+  let p2 = $Pool { extent: 4u32, flags: 2u32, meta: &meta[..], values: &pairs[..] }
+  let base = sum_in_loop b p0 n + sum_in_loop b p2 n
+  return base + (if single_tag p2 1u32 then 1000u32 else 0u32) + (if single_tag p2 2u32 then 100u32 else 0u32)
+"""
+        module, wat = self.wave7("w20_workers", src)
+        loop_fn = loop_body(wat, "sum_in_loop")
+        _, after_loop = loop_fn.split("loop ", 1)
+        # Both callees dispatch to checked workers inside the loop with zero in-loop gen checks.
+        self.assertIn("call $worker.index_of", after_loop, loop_fn)
+        self.assertIn("call $worker.read_pair", after_loop, loop_fn)
+        self.assertEqual(generation_checks(after_loop), 0, loop_fn)
+        # Non-loop callers keep the ordinary read_pair body instead of prechecking unused branches.
+        tag_fn = next(f for f in wat.split("  (func $") if f.startswith("named.single_tag#"))
+        self.assertIn("call $named.read_pair", tag_fn, tag_fn)
+        self.assertNotIn("call $worker.read_pair", tag_fn, tag_fn)
+        self.assertEqual(cli("run", module, "run_ok", "4"), "184")
+        # Verify parallel emission produces byte-identical Wasm and identical runtime results.
+        par_src = self.work / "w20_workers_par.sq"
+        par_out = self.work / "w20_workers_par.wasm"
+        par_src.write_text(src)
+        res = subprocess.run(
+            [str(COMPILER), "build-project", str(par_src), str(par_out),
+             "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq"),
+             "--runtime-index-checks", "--frontend-workers", "2"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
+        self.assertEqual(cli("run", par_out, "run_ok", "4"), "184")

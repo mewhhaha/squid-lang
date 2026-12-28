@@ -99,7 +99,9 @@ pub func path (car: Chassis) -> (low: Vec3) -> (g: rain.Glass) -> (i: U32) -> (s
   // Aim the outer passenger stream below the end of the shorter
   // blade. Leave space for the spray cone and lift at road speed.
   let blade = rain.linkage g driver
-  let x = if i == 2 then 0.0 - min 337.0 (50.0+0.46*blade.tip)
+  // Even on a short screen the two fans need 100 mm between axes
+  // for their outer droplets to land in separate parts of the sweep.
+  let x = if i == 2 then 0.0 - clamp 252.0 337.0 (50.0+0.46*blade.tip)
     else if i == 3 then -152.0 else if i == 0 then 148.0 else 334.0
   let reach = blade.tip-15.0
   let dx = abs (x-rain.pivot_x driver)+41.0

@@ -146,10 +146,10 @@ func bucket (out: own Shape) -> (car: Chassis) -> (centre: Vec3): Shape =>
       // The rear of the cheek rakes forward so its heel clears the
       // return at the back of the well when the lamp is down.
       let rake = z * (1.0-k)
-      let low = vec place.x (lamp.y - 0.106) (place.z + 0.047 - k * 0.058)
+      let low = vec place.x (lamp.y - 0.106) (place.z + 0.061 - k * 0.072)
       out := corner self (low - n * 0.012) (n - y) 0.0 0.0 seal
       out := corner self (low + y * 0.012) n 0.0 0.0 seal
-      out := corner self (place - rise * 0.023 + rake * 0.019) (n + z * 0.025) 0.0 0.0 trim
+      out := corner self (place - rise * 0.023 + rake * 0.025) (n + z * 0.025) 0.0 0.0 trim
       out := corner self (place - rise * 0.008 + rake * 0.004) (n + rise * 0.12) 0.0 0.0 trim
       out := corner self (place - n * 0.027 - rise * 0.005) rise 0.0 0.0 trim
     out := weave self first 9 5 (side < 0.0)
@@ -252,32 +252,34 @@ pub func front (out: own Shape) -> (car: Chassis) -> (offset: F32) -> (h: F32): 
   return mouldings.number out fleet.trueno (plate + z * 0.029) 0.004 true
 
 func turn (out: own Shape) -> (way: F32) -> (end: F32) -> (h: F32) -> (half: F32) -> (depth: F32) -> (made: Stuff): Shape =>
-  let pivot = vec (way * 0.616) h (end + 0.145)
-  return mouldings.lens out (mouldings.rear_corner pivot way 0.145) 0.055 (made.trait == trim.trait) half depth made
+  // The lens runs straight across the rear face before wrapping
+  // tightly around the corner. Leave a reveal behind the red flutes.
+  let pivot = vec (way * 0.658) h (end + 0.104)
+  return mouldings.lens out (mouldings.rear_corner pivot way 0.104) 0.088 (made.trait == trim.trait) half depth made
 
 pub func rear (out: own Shape) -> (end: F32) -> (h: F32): Shape =>
   let red = stuff 0xee2211 0.12 0.0 shape.tail 1.0
   let ruby = stuff 0x911609 0.16 0.0 shape.tail 0.55
   let reverse = stuff 0xb5b7bd 0.16 0.2 shape.tail 0.0
   let inset = vec 0.0 (h - 0.013) (end + 0.020)
-  out := rounded self inset 0.622 0.111 0.025 0.016 trim
+  out := rounded self inset 0.661 0.111 0.025 0.016 trim
   out := rounded self (inset - z * 0.022) 0.245 0.098 0.010 0.024 seal
   for way in #[-1.0,1.0]:
-    let middle = vec (way * 0.423) h (end - 0.006)
-    out := rounded self middle 0.195 0.086 0.012 0.011 seal
-    out := rounded self (middle - z * 0.011) 0.191 0.074 0.009 0.009 red
-    out := turn self way end (h - 0.013) 0.111 0.005 trim
+    let middle = vec (way * 0.443) h (end - 0.006)
+    out := rounded self middle 0.215 0.086 0.012 0.011 seal
+    out := rounded self (middle - z * 0.011) 0.213 0.074 0.009 0.009 red
+    out := turn self way end (h - 0.013) 0.111 0.011 trim
     out := turn self way end h 0.084 0.018 seal
     out := turn self way end (h + 0.045) 0.029 0.026 ruby
     out := turn self way end (h - 0.003) 0.016 0.026 amber
     out := turn self way end (h - 0.050) 0.024 0.026 ruby
     let pane = middle - z * 0.021
-    out := block self (pane + y * 0.015) 0.192 0.003 0.003 trim
-    out := block self (pane - y * 0.022) 0.192 0.003 0.003 trim
-    out := block self (pane - x * (way * 0.064) - y * 0.004) 0.055 0.017 0.003 reverse
-    out := block self (pane + x * (way * 0.149) - y * 0.004) 0.043 0.017 0.003 amber
-    out := block self (pane + x * (way * 0.009)) 0.002 0.074 0.003 trim
-  let lock = vec 0.0 (h + 0.177) (end + 0.035)
+    out := block self (pane + y * 0.015) 0.214 0.003 0.003 trim
+    out := block self (pane - y * 0.022) 0.214 0.003 0.003 trim
+    out := block self (pane - x * (way * 0.084) - y * 0.004) 0.055 0.017 0.003 reverse
+    out := block self (pane + x * (way * 0.164) - y * 0.004) 0.050 0.017 0.003 amber
+    out := block self (pane + x * (way * 0.013)) 0.002 0.074 0.003 trim
+  let lock = vec 0.0 (h + 0.148) (end + 0.036)
   out := rod self lock (lock - z * 0.023) 0.015 0.014 16 chrome
   out := rod self (lock - z * 0.023) (lock - z * 0.024) 0.011 0.0 16 graphite
   out := block self (lock - z * 0.025) 0.002 0.007 0.001 shade
