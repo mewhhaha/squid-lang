@@ -892,6 +892,48 @@ function checkOutlets(points, indices) {
   }
 }
 
+// Undo the pitch of the boot lettering. Both castings must stand
+// proud of the panel and keep their separate registration and scale.
+function checkSaloonBadges(points, indices) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const parts = [[], []];
+  for (const index of new Set(indices)) {
+    const off = index * 8;
+    const x = -points[off],
+      y = points[off + 1],
+      z = points[off + 2];
+    if (
+      ((packed[off + 7] >>> 16) & 255) !== 0 ||
+      z >= -1.628 ||
+      x <= 0.338 ||
+      x >= 0.557 ||
+      y <= 0.589 ||
+      y >= 0.703
+    )
+      continue;
+    const line = y - 0.2 * x;
+    parts[Number(line < 0.563)].push([x, line, z]);
+  }
+  for (const [i, [start, width, top, height]] of [
+    [0.356, 0.181, 0.591, 0.021],
+    [0.432, 0.101, 0.547, 0.024],
+  ].entries()) {
+    const part = parts[i];
+    for (const [axis, low, high] of [
+      [0, start, start + width],
+      [1, top - height, top],
+    ]) {
+      const values = part.map((p) => p[axis]);
+      assert(
+        Math.abs(Math.min(...values) - low) < 0.002 && Math.abs(Math.max(...values) - high) < 0.002,
+        "601 boot lettering",
+      );
+    }
+    const relief = part.filter((p) => p[0] < start + 0.008).map((p) => p[2]);
+    assert(Math.max(...relief) - Math.min(...relief) > 0.003, "flat boot lettering");
+  }
+}
+
 function checkSaloonWings(points, indices) {
   const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
   for (const front of [true, false]) {
@@ -933,7 +975,10 @@ function checkPanelRims(points, indices, car, distant = false) {
   if (car === 5) {
     checkSaloonWings(points, indices);
     checkRearPillars(points, indices);
-    if (!distant) checkOutlets(points, indices);
+    if (!distant) {
+      checkOutlets(points, indices);
+      checkSaloonBadges(points, indices);
+    }
   }
   const length = lengths[car];
   const hem = glassTop(car);

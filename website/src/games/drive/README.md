@@ -739,6 +739,14 @@ shows the painted blades with black ends, polished arch mouldings and
 small amber indicators. These follow the slope of the wing below the
 round headlamp. The rally seats, cage and door numbers belong to the game.
 
+The black [Trabant script](https://www.trabantwelt.de/Schriftzug-Trabant-Trabant-601-Original-IFA/22329)
+and the [601 S badge](https://www.trabantwelt.de/Schriftzug-601-S-Trabant-Original-IFA/21384)
+have separate raised faces with open strokes. The
+[rear photograph](https://commons.wikimedia.org/wiki/File:Trabbi_601-S_3834.jpg)
+gives an estimate of their widths and slope. Scaled against a 520 mm
+registration plate, the script spans about 181 mm and the lower badge
+about 101 mm. Both rise about 20 mm per 100 mm to the right.
+
 The shape of each wing is an estimate from the photos. The front opening
 follows the round housing while the rear wing curves over the tyre. Its
 shallower crown and steeper ends also appear on the

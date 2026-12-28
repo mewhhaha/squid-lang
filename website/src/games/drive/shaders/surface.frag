@@ -616,26 +616,17 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (escort && ((q.z > 1.745 && m.y > 0.5) || (q.z < -1.91 && q.y > 0.64))) {
       vec2 uv = q.z > 0.0 ? vec2(q.x,1.807-q.z-0.041*q.x*q.x) : vec2(-q.x,q.y-0.731);
       uv = uv/(q.z > 0.0 ? vec2(0.476,0.065) : vec2(0.499,0.040))+0.5;
-      float ink = wordmark(uv,14)*step(abs(uv.x-0.5),0.5)*step(abs(uv.y-0.5),0.5);
+      float ink = wordmark(uv,12)*step(abs(uv.x-0.5),0.5)*step(abs(uv.y-0.5),0.5);
       s.tint = mix(s.tint,vec3(0.89,0.86,0.79),ink);
     }
-    if (trabi && q.z < -1.558 && q.y < 0.767 && q.y > 0.521) {
-      // District plate, oval country mark and two angled transfers.
-      vec2 label = vec2(-q.x - 0.416,q.y - 0.634);
-      if (q.x > 0.232) {
-        vec2 st = vec2(0.433-q.x,q.y-0.616);
-        float oval = length(st/vec2(0.090,0.055));
-        float aa = max(fwidth(oval),0.015);
-        float ink = wordmark(st/vec2(0.126,0.056)+0.5,12)*step(abs(st.y),0.028)*step(abs(st.x),0.063);
-        vec3 mark = vec3(0.71,0.73,0.69)*(1.0-0.95*max(ink,line(oval,0.91,0.03)));
-        s.tint = mix(s.tint,mark,1.0-smoothstep(1.0-aa,1.0+aa,oval));
-      } else {
-        label.y -= label.x*0.145;
-        bool title = label.y > 0.0;
-        vec2 st = (label-vec2(title ? 0.015 : 0.0,title ? 0.035 : -0.018)) / vec2(title ? 0.188 : 0.209,0.042)+0.5;
-        float print_ink = wordmark(st,title ? 10 : 11)*step(abs(st.x-0.5),0.5)*step(abs(st.y-0.5),0.5);
-        s.tint = mix(s.tint,vec3(0.009),print_ink);
-      }
+    // Oval country mark. The two mouldings on the right are cast with the boot.
+    if (trabi && q.z < -1.558 && q.y < 0.767 && q.y > 0.521 && q.x > 0.232) {
+      vec2 st = vec2(0.433-q.x,q.y-0.616);
+      float oval = length(st/vec2(0.090,0.055));
+      float aa = max(fwidth(oval),0.015);
+      float ink = wordmark(st/vec2(0.126,0.056)+0.5,10)*step(abs(st.y),0.028)*step(abs(st.x),0.063);
+      vec3 mark = vec3(0.71,0.73,0.69)*(1.0-0.95*max(ink,line(oval,0.91,0.03)));
+      s.tint = mix(s.tint,mark,1.0-smoothstep(1.0-aa,1.0+aa,oval));
     }
     if (panda && q.z < -1.89 && q.y >= 0.766) {
       // Black transfers follow the paint on the rolled tailgate.
@@ -774,7 +765,7 @@ void deposits(inout Skin s, vec3 q, float flank, bool lens, bool panel) {
 
 // Lettering on the rear hatch. Reuse the game's distance field font.
 float wordmark(vec2 st, int which) {
-  const int text[110] = int[](
+  const int text[98] = int[](
     84,82,85,69,78,79,                                   //  0 TRUENO
     84,79,89,79,84,65,                                   //  1 TOYOTA
     84,87,73,78,32,67,65,77,                             //  2 TWIN CAM
@@ -785,16 +776,14 @@ float wordmark(vec2 st, int which) {
     71,79,76,70,                                         //  7 GOLF
     49,46,54,                                            //  8 1.6
     65,80,69,88,32,84,87,73,78,32,67,65,77,32,49,54,     //  9 APEX TWIN CAM 16
-    84,82,65,66,65,78,84,                                // 10 TRABANT
-    54,48,49,32,83,                                      // 11 601 S
-    68,68,82,                                            // 12 DDR
-    80,69,85,71,69,79,84,                                // 13 PEUGEOT
-    70,32,79,32,82,32,68,                                // 14 F O R D
-    65,80,69,88,                                         // 15 APEX
-    86,79,76,75,83,87,65,71,69,78,                       // 16 VOLKSWAGEN
-    71,79,76,70,32,71,84,73                              // 17 GOLF GTI
+    68,68,82,                                            // 10 DDR
+    80,69,85,71,69,79,84,                                // 11 PEUGEOT
+    70,32,79,32,82,32,68,                                // 12 F O R D
+    65,80,69,88,                                         // 13 APEX
+    86,79,76,75,83,87,65,71,69,78,                       // 14 VOLKSWAGEN
+    71,79,76,70,32,71,84,73                              // 15 GOLF GTI
   );
-  const int offset[19] = int[](0,6,12,20,24,27,33,36,40,43,59,66,71,74,81,88,92,102,110);
+  const int offset[17] = int[](0,6,12,20,24,27,33,36,40,43,59,62,69,76,80,90,98);
   int start = offset[which];
   float cells = float(offset[which+1]-start);
   vec2 p = vec2(st.x * cells, 1.0 - st.y);
@@ -1334,8 +1323,8 @@ void main() {
     bool side = row == 8 || row == 9;
     vec2 p = skin;
     if (side) p.x = (p.x-0.5)*(row == 8 ? 1.24 : 2.3)+0.5;
-    int mark = row == 10 ? 13 : row == 8 ? 4 : min(row,8);
-    if (badge.w == 9.0 && local.z < -1.8) mark = row == 7 ? 16 : 17;
+    int mark = row == 10 ? 11 : row == 8 ? 4 : min(row,8);
+    if (badge.w == 9.0 && local.z < -1.8) mark = row == 7 ? 14 : 15;
     float label = wordmark(p,mark) * step(0.0,p.x) * step(p.x,1.0);
     float ribs = row == 9 ? line(abs(skin.y-0.5),0.19,0.038)*step(0.26,abs(skin.x-0.5)) : 0.0;
     s.tint = mix(vec3(0.008+ribs*0.017),side ? colour.rgb : vec3(0.74),label);
@@ -1424,7 +1413,7 @@ void main() {
       float edge = inside(skin,vec2(0.5),vec2(0.423,0.40),0.112);
       float inner = inside(skin,vec2(0.5),vec2(0.414,0.39),0.109);
       vec2 mark = (skin-vec2(0.5,0.615))*vec2(1.81,4.13)+0.5;
-      float ink = wordmark(mark,15)*step(abs(mark.x-0.5),0.5)*step(abs(mark.y-0.5),0.5);
+      float ink = wordmark(mark,13)*step(abs(mark.x-0.5),0.5)*step(abs(mark.y-0.5),0.5);
       s.tint = mix(s.tint,red*0.64,edge-inner);
       s.tint = mix(s.tint,ivory*0.83,ink);
     } else if (kind == 31u) {
@@ -1448,7 +1437,7 @@ void main() {
       vec2 label = vec2((skin.y-0.765)*10.0,0.5-skin.x)*vec2(sign(local.x),sign(local.x))+0.5;
       float cloth = inside(label,vec2(0.5),vec2(0.49,0.392),0.053);
       vec2 printAt = (label-0.5)*vec2(1.13,1.53)+0.5;
-      float ink = wordmark(printAt,15)*step(abs(printAt.x-0.5),0.5)*step(abs(printAt.y-0.5),0.5);
+      float ink = wordmark(printAt,13)*step(abs(printAt.x-0.5),0.5)*step(abs(printAt.y-0.5),0.5);
       float seamLine = line(abs(label.y-0.5),0.337,0.01);
       vec3 printColour = mix(vec3(0.015,0.019,0.027),ivory,max(ink,seamLine*0.52));
       s.tint = mix(s.tint,printColour,cloth);
@@ -1508,7 +1497,7 @@ void main() {
     s.tint = mix(s.tint,vec3(0.011,0.019,0.029),sunstrip);
     s.tint = mix(s.tint,vec3(0.71,0.030,0.016),line(skin.y,0.825,0.010));
     vec2 label = (skin-vec2(0.5,0.910))*vec2(7.0,7.56)+0.5;
-    float ink = wordmark(label,15)*step(abs(label.x-0.5),0.5)*step(abs(label.y-0.5),0.5);
+    float ink = wordmark(label,13)*step(abs(label.x-0.5),0.5)*step(abs(label.y-0.5),0.5);
     s.tint = mix(s.tint,vec3(0.75,0.77,0.68),ink);
     s.open = 0.76;
     s.rough = mix(0.32,0.056,lens*(1.0-sunstrip));
