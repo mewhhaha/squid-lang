@@ -8,13 +8,19 @@ import * as shape from "./shape"
 
 const liner = stuff 0x08090a 0.63 0.0 shape.plain 0.25
 const lip = stuff 0x16161a 0.40 0.0 shape.plain 0.62
-const tray: F32 = 0.464
+pub const tray: F32 = 0.464
 const centre: F32 = 0.5515
-const aft: F32 = 1.5705
+pub const aft: F32 = 1.5705
 const fore: F32 = 2.003
 const root: F32 = 0.160
 const tip: F32 = 0.146
 pub type Node is data = $Node { index: U32, p: Vec3, n: Vec3 }
+
+// The coarse sweep uses the same four planes as the clipped sheet.
+pub func mouth (at: F32) -> (way: F32): (F32,F32,F32) =>
+  let z = max aft (min fore at)
+  let half = lerp root tip ((z-aft)/(fore-aft))
+  return (z,way*(centre-half),way*(centre+half))
 
 // Positive on the inside. The taper follows the lid blank.
 func gap (p: Vec3) -> (plane: U32): F32 =>

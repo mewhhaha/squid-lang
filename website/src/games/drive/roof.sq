@@ -123,22 +123,28 @@ func headliner (out: own Shape) -> (p: Crown) -> (old: Bool): Shape =>
       out := corner self (lining p t u) (across.cross along) t u made
   return weave out start (steps+1) (steps+1) false
 
-pub func panel (out: own Shape) -> (car: Chassis): Shape =>
+pub func panel (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let p = profile car
   let old = car.id == fleet.trabant
   let finish = if old then ivory else enamel
   let metal = if old or car.id == fleet.escort then steel else trim
   let first = out.count
-  for i in 0..steps + 1:
-    let u = fraction i
-    for j in 0..steps + 1:
-      let t = fraction j
+  // Keep the leading, trailing and side returns at the same sites
+  // on the reflection mesh. Both grids sample the full crown.
+  let stride = if simple then 4u32 else 1u32
+  let size = steps/stride
+  for i in 0..size + 1:
+    let u = fraction (i*stride)
+    for j in 0..size + 1:
+      let t = fraction (j*stride)
       out := corner self (cap p t u) (normal p t u) t u finish
-  out := weave self first (steps + 1) (steps + 1) true
+  out := weave self first (size + 1) (size + 1) true
 
-  out := headliner self p old
+  if not simple:
+    out := headliner self p old
   let start = out.count
-  for i in 0..steps * 4 + 1:
+  for index in 0..size * 4 + 1:
+    let i = index*stride
     let (t,u) = edge i
     let a = cap p t u
     let along = perimeter p (i + 1) - perimeter p (i + steps * 4 - 1)
@@ -167,6 +173,10 @@ pub func panel (out: own Shape) -> (car: Chassis): Shape =>
       let shrink = if hem and lower > 0.0 then 1.0 - 0.86*across else 1.0
       return stop + (normal_out*(outer - cover * clamp (-0.0015) 0.006 (lower*1.8)) + down*lower)*shrink)
     let aim = (func (lower: F32): Vec3 => normal_out + down*lower)
+    if simple:
+      out := corner self a normal_out k 0.0 finish
+      out := corner self (at 0.0 0.006) normal_out k 1.0 finish
+      continue
     out := corner self a (normal p t u) k 0.0 finish
     out := corner self (a + normal_out*(lerp 0.003 0.0003 across) + down*0.003) (aim (lerp (-0.49) 0.04 across)) k 0.1 finish
     out := corner self (at 0.0007 (-0.0016)) (aim (0.19+0.38*cover)) k 0.2 finish
@@ -180,4 +190,5 @@ pub func panel (out: own Shape) -> (car: Chassis): Shape =>
     out := corner self lip (aim 1.9) k 0.7 seal
     out := corner self (at (-0.006) 0.0094) (normal_out*0.1 + down) k 0.8 seal
     out := corner self (at (-0.013) 0.0050) (down - normal_out*0.65) k 0.9 seal
+  if simple: return weave out start (size*4 + 1) 2 true
   return shape.bands out start (steps * 4 + 1) #[4,5,3] true

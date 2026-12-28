@@ -626,33 +626,43 @@ function checkHatchWiper(id, glass) {
 // separate stop bulbs and the Trueno's raised headlamps.
 const lenses = new Map();
 const checkedLamps = new Set();
-function lensFaces(points, indices) {
+const distantLenses = new Map();
+function lensFaces(points, indices, distant = false) {
   const traits = new Uint32Array(points.buffer, points.byteOffset, points.length);
-  const lit = [];
+  const faces = [];
+  const project = (n) => [points[8 * n], points[8 * n + 1], points[8 * n + 2]];
   for (let i = 0; i < indices.length; i += 3) {
     const type = traits[8 * indices[i] + 7] >>> 16,
       kind = type & 255;
-    const clear = kind === 11 && type >>> 8 === 0;
-    if (!clear && kind !== 21 && !(kind === 11 && type >>> 8 > 178)) continue;
-    const project = (n) => [points[8 * n], points[8 * n + 1]];
-    lit.push([
-      clear ? -11 : kind,
-      project(indices[i]),
-      project(indices[i + 1]),
-      project(indices[i + 2]),
-    ]);
+    const tag =
+      kind === 21 ? 21 : kind !== 11 ? 0 : type >>> 8 === 0 ? -11 : type >>> 8 > 178 ? 11 : 0;
+    if (!distant && !tag) continue;
+    faces.push([tag, project(indices[i]), project(indices[i + 1]), project(indices[i + 2])]);
   }
   return (lamp, x, y) => {
     const side = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
-    return lit.some(([kind, a, b, c]) => {
-      if (kind !== lamp) return false;
+    const sign = lamp === 21 ? 1 : -1;
+    let first = -Infinity,
+      visible = 0;
+    for (const [kind, a, b, c] of faces) {
+      if (!distant && kind !== lamp) continue;
       const u = side(a, b),
         v = side(b, c),
         w = side(c, a);
-      return (
-        Math.abs(u + v + w) > 1e-10 && (Math.min(u, v, w) >= -1e-7 || Math.max(u, v, w) <= 1e-7)
-      );
-    });
+      const area = u + v + w;
+      if (Math.abs(area) <= 1e-10 || (Math.min(u, v, w) < -1e-7 && Math.max(u, v, w) > 1e-7))
+        continue;
+      if (!distant) return true;
+      // A correctly placed bulb can still be buried under the grille.
+      // Test which outward-facing surface wins the depth comparison.
+      if (area * sign <= 0) continue;
+      const depth = (sign * (v * a[2] + w * b[2] + u * c[2])) / area;
+      if (depth > first) {
+        first = depth;
+        visible = kind;
+      }
+    }
+    return visible === lamp;
   };
 }
 const frontOverhangs = [0.835, 0.759, 0.806, 0.6, 0.68, 0.57];
@@ -721,8 +731,8 @@ function checkArches(points, indices, car) {
 // Every exterior edge at the nose and tail, except the floor, must
 // have a matching triangle on the other side. Compare actual positions
 // so different normals or material splits cannot hide a gap.
-function checkPanelRims(points, indices, car) {
-  checkArches(points, indices, car);
+function checkPanelRims(points, indices, car, distant = false) {
+  if (!distant) checkArches(points, indices, car);
   const length = lengths[car];
   const hem = glassTop(car);
   let high = 0,
@@ -750,6 +760,38 @@ function checkPanelRims(points, indices, car) {
       x * average(0) + y * average(10) + z * average(20) > 0.15 * Math.hypot(x, y, z),
       "folded body panel at " + position(a),
     );
+  }
+  if (distant) {
+    // The single closed shell precedes the applied trim, glazing and
+    // running gear. Count directed edges by exact position, including
+    // the floor and wheel wells, until its last return closes the skin.
+    const corners = new Set();
+    const pairs = new Set();
+    let front = 0,
+      rear = 0;
+    for (let k = 0; k < indices.length; k += 3) {
+      checkFacing(indices[k] * 8, indices[k + 1] * 8, indices[k + 2] * 8);
+      for (let j = 0; j < 3; j++) {
+        const a = indices[k + j] * 8;
+        const b = indices[k + ((j + 1) % 3)] * 8;
+        const from = position(a),
+          to = position(b);
+        front = Math.max(front, points[a + 2]);
+        rear = Math.min(rear, points[a + 2]);
+        corners.add(from);
+        const dir = from + "/" + to;
+        assert(!pairs.has(dir), "doubled face " + dir);
+        pairs.add(dir);
+        if (!edges.delete(to + "/" + from)) edges.set(dir, 1);
+      }
+      if (!edges.size) {
+        assert(front - rear > length - 0.16);
+        // A connected skin with no handles has Euler characteristic two.
+        assert.equal(corners.size - pairs.size / 2 + k / 3 + 1, 2);
+        return;
+      }
+    }
+    assert.fail("open distant body on car " + car);
   }
   for (let k = 0; k < indices.length; k += 3) {
     // Check both the pressed crown and its rounded outer return. The
@@ -1772,6 +1814,15 @@ for (let batch = 0; batch < 64; batch++) {
           const simple = name >= 290;
           const id = name - (simple ? 290 : 272);
           checkPlates(points, words.subarray(i + 4, i + 4 + points.length), simple);
+          if (simple) {
+            const shellIndices = words.subarray(i + 4 + points.length, i + 2 + words[i + 1]);
+            assert(shellIndices.length <= 5000 * 3, "distant body exceeds triangle budget");
+            checkPanelRims(points, shellIndices, id, true);
+            distantLenses.set(id, lensFaces(points, shellIndices, true));
+            let top = 0;
+            for (let j = 1; j < points.length; j += 8) top = Math.max(top, points[j]);
+            assert(Math.abs(top - heights[id]) < 0.0001, "distant roof height");
+          }
           // Only the two retractable buckets use the fourth component
           // of the packed normal. No triangle can span the hinge.
           const moving = (j) => words[i + 4 + 8 * j + 3] >>> 30;
@@ -3388,8 +3439,26 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const key = 2 * id + Number(braking > 0.14);
     if (!checkedLamps.has(key)) {
       const covers = lenses.get(id);
+      const visible = distantLenses.get(id);
       for (const side of [-1, 1]) {
         assert(covers(21, side * lampsOut, lampsUp), "headlight outside lens " + id);
+        for (const offset of id === 1 ? [lampsOut, lampsOut - 0.182] : [lampsOut]) {
+          for (const [dx, dy] of [
+            [0, 0],
+            [0.045, 0],
+            [-0.045, 0],
+            [0, 0.045],
+            [0, -0.045],
+          ]) {
+            assert(visible(21, side * offset + dx, lampsUp + dy), "obscured headlamp " + id);
+          }
+        }
+        assert(visible(11, side * tailOut, tailUp), "obscured rear lamp " + id);
+        assert.equal(
+          visible(-11, side * Math.abs(backup), height),
+          side < 0 || backup > 0,
+          "distant back-up lens " + id,
+        );
         assert(covers(11, side * tailOut, tailUp), "tail light outside lens " + id);
         assert.equal(
           covers(-11, side * Math.abs(backup), height),

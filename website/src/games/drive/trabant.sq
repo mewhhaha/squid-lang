@@ -47,6 +47,37 @@ func profile (index: U32) -> (w: F32) -> (h: F32) -> (r: F32): (F32,F32,F32,F32)
   let y = (h-r)*b*(if part%2 != 0 then 1.0-2.0*t else 1.0)+s*r
   return (x*(1.0-0.352*y),y,c,s+0.352*c*x)
 
+// The grille resolves to seven bright bars at road distances.
+// Keep its tapered outer pressing on the same curve as the close view.
+pub func slats (out: own Shape) -> (end: F32): Shape =>
+  let first = out.count
+  let rows = 0u32
+  for i in 0..around+1:
+    let j = i%quarter
+    if j != 0 and j != arch/2 and j != arch and j != arch+run/2: continue
+    let (a,b,u,v) = profile i 0.485 0.126 0.062
+    let (c,d,r,s) = profile i 0.432 0.079 0.026
+    let n = vec (0.154*a) 0.0 1.0
+    out := corner self (grille a b 0.004 end) (n+vec u v 0.0) a b body
+    out := corner self (grille c d 0.010 end) (n-vec r s 0.0) c d body
+    rows := self+1
+  out := weave self first rows 2 true
+  let seat = stuff 0x494c50 0.52 0.29 shape.plain 0.86
+  for i in 0u32..8u32:
+    let y = if i == 0 then 0.0 else (i.to_f32 - 4.0)*0.0202
+    let half = if i == 0 then 0.081 else 0.0045
+    let depth = if i == 0 then 0.004 else 0.009
+    let finish = if i == 0 then seat else zinc
+    let edge = out.count
+    for j in 0u32..5u32:
+      let x = (j.to_f32-2.0)*0.216
+      for dy in #[-1.0,1.0]:
+        let h = y + dy*half
+        let p = grille (x*(1.0-0.352*h)) h depth end
+        out := corner self p front x h finish
+    out := weave self edge 5 2 true
+  return out
+
 func inlet (out: own Shape) -> (end: F32): Shape =>
   let surround = out.count
   let deep = stuff 0x070709 0.85 0.0 shape.plain 0.12
@@ -168,8 +199,12 @@ pub func nose (out: own Shape) -> (car: Chassis): Shape =>
 // The bright strip follows the common seam between wing and bonnet,
 // then runs into the chromed bezel. The formed shell supplies the rest
 // of the surface all the way to the front of the wing.
-pub func wing (out: own Shape) -> (car: Chassis) -> (way: F32) -> (x: F32) -> (y: F32): Shape =>
+pub func wing (out: own Shape) -> (car: Chassis) -> (way: F32) -> (x: F32) -> (y: F32) -> (simple: Bool): Shape =>
   let end = car.length * 0.5
+  if simple:
+    let p = vec (x+way*0.004) 0.524 (end-0.018)
+    let along = (vec 1.0 0.0 (way * (-0.17))).normalized
+    return box out p (along*0.072) (up*0.033) ((along.cross up)*0.024) amber
   let cut = coach.profile car.id
   let prev = coach.wing_line car way cut.sill_z
   for i in 1u32..33u32:
@@ -227,7 +262,7 @@ pub func rail (out: own Shape) -> (car: Chassis) -> (way: F32) -> (base: Vec3) -
 
 // Chrome uprights lean back with the rear wings. A single tapered
 // frame holds the indicator, two red sections and the lower reflector.
-pub func fin (out: own Shape) -> (centre: Vec3) -> (brake: F32): Shape =>
+pub func fin (out: own Shape) -> (centre: Vec3) -> (brake: F32) -> (simple: Bool): Shape =>
   let way = if centre.x > 0.0 then 1.0 else -1.0
   let backing = stuff 0x262727 0.38 0.4 shape.plain 0.73
   let tail = stuff 0xd90e04 0.12 0.0 shape.tail 1.0
@@ -240,6 +275,13 @@ pub func fin (out: own Shape) -> (centre: Vec3) -> (brake: F32): Shape =>
   let n = right.cross axis
   let p = centre - axis * 0.023 + front * 0.056
   let pocket = (func (a: F32) -> (b: F32): Vec3 => p + axis * a + n * b)
+  if simple:
+    out := box self (pocket 0.0 0.024) (right*0.066) (axis*0.184) (n*0.050) body
+    out := mouldings.plate self (pocket 0.0 0.082) right axis 0.061 0.187 0.034 silver
+    out := mouldings.plate self (pocket 0.108 0.099) right axis 0.048 0.061 0.021 top
+    out := mouldings.plate self (pocket 0.009 0.099) right axis 0.050 0.037 0.005 tail
+    out := mouldings.plate self (pocket (brake-centre.y+0.010) 0.099) right axis 0.052 0.037 0.010 stop
+    return mouldings.plate out (pocket (-0.145) 0.090) right axis 0.050 0.028 0.009 prism
   out := shape.oriented self p right axis 0.068 0.195 0.060 0.049 0.036 6 body
   out := shape.oriented self (pocket 0.0 0.050) right axis 0.064 0.190 0.019 0.041 0.034 5 seal
   out := shape.oriented self (pocket 0.0 0.064) right axis 0.061 0.187 0.017 0.039 0.030 6 silver

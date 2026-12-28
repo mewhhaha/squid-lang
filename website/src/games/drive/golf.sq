@@ -33,6 +33,22 @@ func boss (out: own Shape) -> (p: Vec3): Shape =>
     out := beading self (front + u * 0.021 - y * 0.054) (front - y * 0.007) 0.005 0.005 8 alloy
   return out
 
+pub func distant (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
+  let p = vec 0.0 height (end - 0.055)
+  out := block self (p-z*0.010) 0.724 0.113 0.021 rubber
+  out := mouldings.plate self (p+z*0.014) x y 0.712 0.102 0.019 black
+  for i in 0u32..7u32:
+    let at = p + y*(0.030*(i.to_f32-3.0)) + z*0.020
+    out := shape.quad self (at-x*0.504-y*0.005) (at+x*0.504-y*0.005) (at+x*0.504+y*0.005) (at-x*0.504+y*0.005) trim
+  out := rod self (p+z*0.019) (p+z*0.030) 0.071 0.056 10 alloy
+  out := rod self (p+z*0.030) (p+z*0.031) 0.056 0.0 10 trim
+  out := mouldings.plate self (vec 0.0 0.355 (end-0.017)) x y 0.605 0.051 0.025 black
+  for way in #[-1.0,1.0]:
+    let along = (x - z * (way * 0.135)).normalized
+    let at = vec (way*0.642) 0.456 (end+0.006)
+    out := mouldings.plate self at along y 0.081 0.025 0.006 amber
+  return out
+
 pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
   let p = vec 0.0 height (end - 0.055)
   out := rounded self (p - z * 0.014) 0.724 0.113 0.025 0.029 rubber
@@ -76,7 +92,7 @@ pub func nose (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
   out := rounded self bracket 0.274 0.065 0.019 0.011 rubber
   return mouldings.number out fleet.golf (bracket + z * 0.021) 0.004 true
 
-func cluster (out: own Shape) -> (end: F32) -> (way: F32) -> (stop: F32): Shape =>
+pub func cluster (out: own Shape) -> (end: F32) -> (way: F32) -> (stop: F32) -> (simple: Bool): Shape =>
   // The hatch opens between the lights. Its cut-out is narrower at
   // the top, beside the reversing lens. A thin seal follows that rake.
   let right = (vec (-1.0) 0.0 (way * (-0.109))).normalized
@@ -85,17 +101,23 @@ func cluster (out: own Shape) -> (end: F32) -> (way: F32) -> (stop: F32): Shape 
   let rise = lean + width * 0.126
   let n = (right.cross rise).normalized
   let p = vec (way * 0.604) (stop + 0.055) (end + 0.025)
-  out := oriented self p right rise 0.158 0.118 0.025 0.018 0.189 6 rubber
-  out := oriented self (p + n * 0.026) right rise 0.153 0.113 0.004 0.013 0.19 6 black
+  if not simple:
+    out := oriented self p right rise 0.158 0.118 0.025 0.018 0.189 6 rubber
+    out := oriented self (p + n * 0.026) right rise 0.153 0.113 0.004 0.013 0.19 6 black
   let red = stuff 0xff2411 0.11 0.0 shape.tail 1.0
   let turn = stuff 0xff870c 0.14 0.0 shape.tail 0.35
   let clear = stuff 0xcac9bd 0.12 0.1 shape.tail 0.0
   let face = p + n * 0.032
   let low = face - rise * 0.055
-  out := oriented self low right rise 0.158 0.052 0.009 0.010 0.185 5 red
   let upper = face + rise * 0.055
   let outside = upper + width * 0.047
   let inside = upper - width * 0.095
+  if simple:
+    out := shape.box self p (right*0.158) (rise*0.118) (n*0.025) rubber
+    out := mouldings.plate self (low+n*0.009) right rise 0.158 0.052 0.009 red
+    out := mouldings.plate self (outside+n*0.009) right (lean+width*0.073) 0.090 0.052 0.009 turn
+    return mouldings.plate out (inside+n*0.009) right (lean+width*0.260) 0.042 0.052 0.008 clear
+  out := oriented self low right rise 0.158 0.052 0.009 0.010 0.185 5 red
   out := oriented self outside right (lean + width * 0.073) 0.090 0.052 0.009 0.009 0.127 5 turn
   return oriented out inside right (lean + width * 0.260) 0.042 0.052 0.009 0.008 0.061 5 clear
 
@@ -112,7 +134,7 @@ pub func rear (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
   out := block self (latch - z * 0.045) 0.002 0.010 0.001 black
   let golf = stuff 0xd7d5ce 0.31 0.50 shape.badge 0.7
   for way in #[-1.0,1.0]:
-    out := cluster self end way height
+    out := cluster self end way height false
     let at = vec (way * 0.581) 0.584 (end - 0.003)
     let right = (vec (-1.0) 0.0 (way * (-0.105))).normalized
     let n = right.cross y

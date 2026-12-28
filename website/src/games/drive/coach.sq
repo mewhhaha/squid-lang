@@ -1,7 +1,7 @@
 // Cross sections of the pressed bodywork. The window openings and
 // the bonnet share the same top edge. Dimensions are in metres.
 import { Vec3 } from "std/vector"
-import { vec } from "./bits"
+import { real, vec } from "./bits"
 import * as fleet from "./fleet"
 import { Chassis } from "./fleet"
 import * as shape from "./shape"
@@ -538,28 +538,31 @@ func underside (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
       out := if way * sign > 0.0 then triangle self centre a (a + 1) else triangle self centre (a + 1) a
   return out
 
-func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (centre: F32): Shape =>
+func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (centre: F32) -> (simple: Bool): Shape =>
   let inset = tunnel car
-  let panel = out.count
-  let side = vec way 0.0 0.0
-  out := corner self (vec (inset * way) 0.18 centre) side 0.0 0.0 dark
-  for i in 0..corners + 1:
-    let (a,y) = tub car (centre > 0.0) i
-    out := corner self (vec (inset * way) y (centre + a)) side 0.0 0.0 dark
-    if i > 0:
-      let k = panel + i
-      out := if way > 0.0 then triangle self panel k (k + 1) else triangle self panel (k + 1) k
+  if not simple:
+    let panel = out.count
+    let side = vec way 0.0 0.0
+    out := corner self (vec (inset * way) 0.18 centre) side 0.0 0.0 dark
+    for i in 0..corners + 1:
+      let (a,y) = tub car (centre > 0.0) i
+      out := corner self (vec (inset * way) y (centre + a)) side 0.0 0.0 dark
+      if i > 0:
+        let k = panel + i
+        out := if way > 0.0 then triangle self panel k (k + 1) else triangle self panel (k + 1) k
 
   // The GTIs carry a moulded guard. On the other shells the sheet is
   // pressed out over the tyre and doubled over on the inner edge.
   let lining = out.count
   let guard = car.id == fleet.golf or car.id == fleet.peugeot
   let bright = car.id == fleet.trabant
+  if simple and not (guard or bright): return out
   let lip = if guard then trim else if bright then stuff 0xbfc4c4 0.19 0.93 shape.trim 0.90 else skin
   let fold_over = bright or car.id == fleet.escort
   let offset = if guard then 0.012 else if bright then 0.005 else if car.id == fleet.escort then 0.008 else 0.003
   let span = if guard then 0.062 else if bright then 0.028 else 0.026
   for i in 0..corners + 1:
+    if simple and i%2 != 0: continue
     let (a,top) = tub car (centre > 0.0) i
     let y = hem car (centre > 0.0) a top
     let z = centre + a
@@ -569,6 +572,11 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
       let h = y + radial.y * (span * t)
       let along = z + radial.z * (span * t)
       return vec (way * (height car p d along h + extra)) h along)
+    if simple:
+      let normal = vec way 0.0 0.0
+      out := corner self (edge 0.0 offset) (normal - radial*0.51) 0.0 0.0 lip
+      out := corner self (edge 1.0 offset) (normal + radial*0.61) 0.0 0.0 lip
+      continue
     let inner = radial * (-1.0)
     let norm = facing car p d z y way
     out := corner self (vec (way * inset) top z) inner 0.0 0.0 dark
@@ -580,7 +588,104 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
     out := corner self (edge 0.71 offset) (norm + radial * 0.15) 0.0 0.0 lip
     out := corner self (edge 0.91 (offset * 0.67)) (norm + radial * 0.66) 0.0 0.0 lip
     out := corner self (edge 1.0 (-0.005)) (norm + radial * 1.52) 0.0 0.0 lip
+  if simple: return weave out lining (corners/2+1) 2 (way < 0.0)
   return shape.bands out lining (corners + 1) #[3,5] (way < 0.0)
+
+func hinge_line (car: Chassis) -> (p: Profile): F32 =>
+  return if car.id == fleet.escort then 0.812 else if car.id == fleet.trueno then 0.739 else if car.id == fleet.peugeot then 0.768 else p.sill_z - 0.116
+
+// Turn the floor up short of the end pressing. Leave room for
+// the rearmost edge of a recessed lamp or a tucked-under apron.
+func keel (car: Chassis) -> (sign: F32): Vec3 =>
+  let z = (car.length*0.5-margin)*sign
+  let (next,_) = station car (if sign < 0.0 then 5 else count-5)
+  return vec 0.0 (valance car z-0.032) (lerp z next 0.78)
+
+// The same four heights and four deck stations close the end caps
+// and edge of the distant shell. Each position comes from the full
+// die, including the recesses for lamps and the turn under the bumper.
+func close_end (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (sign: F32): Shape =>
+  let z = (car.length*0.5-margin)*sign
+  let first = out.count
+  let at = (func (k: U32) -> (row: U32): Vec3 => end_point car p d way z k row)
+  for k in #[0u32,5u32,9u32,width-1]:
+    for row in #[0u32,10u32,middle+1,ranks-1]:
+      let u = (at (min (width-1) (k+1)) row) - (at (max k 1-1) row)
+      let v = (at k (min (ranks-1) (row+1))) - (at k (max row 1-1))
+      let normal = v.cross u * (way*sign)
+      out := corner self (at k row) normal 0.0 0.0 skin
+  out := weave self first 4 4 (sign*way < 0.0)
+  // Follow the lower perimeter around the return, across the sill
+  // and down the well wall to the same floor as the door sections.
+  let edge = out.count
+  let down = vec 0.0 (-1.0) 0.0
+  let end = at (width-1) 0
+  let bottom = keel car sign
+  let lip = vec (way*tunnel car) (valance car z) bottom.z
+  let floor = vec lip.x bottom.y bottom.z
+  let tip = at 0 0
+  let wall = (lip-floor).cross (tip-floor) * (way*sign)
+  out := corner self floor down 0.0 0.0 dark
+  out := corner self lip wall 0.0 0.0 dark
+  for a in #[tip,at 5 0,at 9 0,end]:
+    out := corner self a down 0.0 0.0 dark
+  // One centre triangle spans the whole floor between the returns.
+  let extra = way > 0.0
+  if extra: out := corner self (vec (0.0-lip.x) bottom.y bottom.z) down 0.0 0.0 dark
+  let count = if extra then 6u32 else 5u32
+  for i in 1u32..count:
+    let k = edge+i
+    out := if way*sign > 0.0 then triangle self edge k (k+1) else triangle self edge (k+1) k
+  return out
+
+// The centre seven vertices of each coarse section form the deck.
+// At the pop-ups route each half down into a separate lamp pocket.
+// The first and last rows join back onto all four original stations.
+const section_size = 23u32
+
+func position (out: Shape) -> (index: U32): Vec3 =>
+  let k = index*8
+  return vec (real out.points k) (real out.points (k+1)) (real out.points (k+2))
+
+func pocket (out: own Shape) -> (car: Chassis) -> (way: F32) -> (start: U32) -> (rows: U32): Shape =>
+  let first = out.count
+  let axis = vec way 0.0 0.0
+  let up = vec 0.0 1.0 0.0
+  let length = rows-start
+  for i in start..rows:
+    let m = i*section_size+10
+    let ridge = position out m
+    let wing = position out (if way < 0.0 then m-3 else m+3)
+    let (z,a,b) = recess.mouth wing.z way
+    let (l,n) = bonnet car z a
+    let (r,t) = bonnet car z b
+    let floor = vec a recess.tray z
+    let edge = vec b recess.tray z
+    out := corner self ridge up 0.0 0.0 skin
+    out := corner self l n 0.0 0.0 skin
+    out := corner self l axis 0.0 0.0 dark
+    out := corner self floor axis 0.0 0.0 dark
+    out := corner self floor up 0.0 0.0 dark
+    out := corner self edge up 0.0 0.0 dark
+    out := corner self edge (axis*(-1.0)) 0.0 0.0 dark
+    out := corner self r (axis*(-1.0)) 0.0 0.0 dark
+    out := corner self r t 0.0 0.0 skin
+    out := corner self wing (up+axis*0.21) 0.0 0.0 skin
+  out := shape.bands self first length #[2,2,2,2,2] (way > 0.0)
+  for i in #[start,rows-1]:
+    let k = first+(i-start)*10
+    let mid = i*section_size+10
+    let u = if way < 0.0 then mid-1 else mid+1
+    let v = if way < 0.0 then mid-2 else mid+2
+    let flip = (i == start) == (way > 0.0)
+    for (a,b,c) in #[(k+1,mid,u),(k+1,u,v),(k+1,v,k+8),(k+8,v,k+9)]:
+      out := if flip then triangle self a c b else triangle self a b c
+    let l = position out (k+2)
+    let r = position out (k+7)
+    let a = position out (k+3)
+    let b = position out (k+6)
+    out := if flip then shape.quad self a b r l dark else shape.quad self l r b a dark
+  return out
 
 // In reflections, mirrors and the shadow maps keep the cut-out for
 // each moving wheel. Use alternate sections of the same rolled arch,
@@ -589,7 +694,10 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
   let d = die car.id
   let inset = tunnel car
   let out = shape.blank ()
+  let hinge = hinge_line car p
+  let shut = (sideglass.cut car.id).foot
   let rows = 0u32
+  let deck_rows = 0u32
   for j in 0..count+1:
     let k = min j (count-j)
     let housing = k >= apron and k <= apron+corners
@@ -598,27 +706,56 @@ pub func outline (car: Chassis) -> (p: Profile): Shape =>
       continue
     let (z,y) = station car j
     let back = fleet.axle_mid car + car.wheelbase * (if z < 0.0 then -0.5 else 0.5)
+    let bottom = if k == 0 then keel car (if j == 0 then -1.0 else 1.0) else vec 0.0 0.170 z
     let inward = if housing then (vec 0.0 (min 0.0 (car.radius-y)) (back-z)).normalized else vec 0.0 (-1.0) 0.0
     for way in #[-1.0,1.0]:
-      let floor = vec (way*inset) y z
+      let floor = vec (way*inset) y bottom.z
       let (lip,n) = jamb car p d way z y 0
+      let inner = vec (way*inset) bottom.y bottom.z
+      let wall = vec way 0.0 0.0
       if way < 0.0:
+        out := corner self inner wall 0.0 0.0 dark
+        out := corner self floor wall 0.0 0.0 dark
         out := corner self floor inward 0.0 0.0 dark
         out := corner self lip inward 0.0 0.0 dark
-        out := corner self lip n 0.0 0.0 skin
+        out := corner self lip n hinge shut skin
       else:
-        let (centre,normal) = deck car p d way z (width-1)
-        out := corner self centre normal 0.0 0.0 skin
+        for i in #[width-1,9u32,5u32]:
+          let (place,normal) = deck car p d way z i
+          out := corner self place normal 0.0 0.0 skin
       for (up,down) in #[(10u32,ranks-1),(middle+1,middle+1),(ranks-1,10)]:
         let row = if way < 0.0 then up else down
         let (a,b) = jamb car p d way z y row
-        out := corner self a b 0.0 0.0 skin
-      if way > 0.0:
-        out := corner self lip n 0.0 0.0 skin
+        out := corner self a b hinge shut skin
+      if way < 0.0:
+        for i in #[5u32,9u32]:
+          let (place,normal) = deck car p d way z i
+          out := corner self place normal 0.0 0.0 skin
+      else:
+        out := corner self lip n hinge shut skin
         out := corner self lip inward 0.0 0.0 dark
         out := corner self floor inward 0.0 0.0 dark
+        out := corner self floor wall 0.0 0.0 dark
+        out := corner self inner wall 0.0 0.0 dark
+    let down = if k == 0 then vec 0.0 (-0.5) (if j == 0 then -1.0 else 1.0) else vec 0.0 (-1.0) 0.0
+    for way in #[1.0,-1.0]:
+      out := corner self (vec (way*inset) bottom.y bottom.z) down 0.0 0.0 dark
     rows := self+1
-  return shape.bands out 0 rows #[2,9,2] true
+    if car.id != fleet.trueno or z <= recess.aft: deck_rows := rows
+  // Keep the wings continuous either side of the shorter deck.
+  for (from,span) in #[(0u32,2u32),(2,2),(4,4),(13,4),(17,2),(19,2),(21,2)]:
+    out := shape.strip self from rows span section_size true
+  out := shape.strip self 7 deck_rows 7 section_size true
+  if deck_rows < rows:
+    for way in #[-1.0,1.0]:
+      out := pocket self car way (deck_rows-1) rows
+  for way in #[-1.0,1.0]:
+    for sign in #[-1.0,1.0]:
+      out := close_end self car p d way sign
+  for way in #[-1.0,1.0]:
+    for sign in #[-1.0,1.0]:
+      out := wheelhouse self car p d way (fleet.axle_mid car + sign * car.wheelbase * 0.5) true
+  return out
 
 // The latch and the stamped finger recess share one centre. The lock
 // cylinder sits on a different part of the curved outer skin.
@@ -706,7 +843,7 @@ func scoop (out: own Shape) -> (first: U32) -> (car: Chassis) -> (p: Profile) ->
 pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Shape =>
   let d = die car.id
   let first = out.count
-  let hinge = if car.id == fleet.escort then 0.812 else if car.id == fleet.trueno then 0.739 else if car.id == fleet.peugeot then 0.768 else p.sill_z - 0.116
+  let hinge = hinge_line car p
   let shut = (sideglass.cut car.id).foot
   for j in 0..count + 1:
     let (z,low) = station car j
@@ -739,5 +876,5 @@ pub func side (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): 
       out := weave self first_top rows width (way * sign > 0.0)
     out := end_panel self car p d way sign
     out := underside self car p d way sign
-    out := wheelhouse self car p d way (fleet.axle_mid car + sign * car.wheelbase * 0.5)
+    out := wheelhouse self car p d way (fleet.axle_mid car + sign * car.wheelbase * 0.5) false
   return out

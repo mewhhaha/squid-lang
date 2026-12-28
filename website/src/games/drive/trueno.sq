@@ -159,6 +159,65 @@ func bucket (out: own Shape) -> (car: Chassis) -> (centre: Vec3): Shape =>
   out := moving_part self moving
   return out
 
+// A sparse casting for the other passes. Start at the hinge and end
+// at the nose of the same rolled lid. Pull the bottom of each cheek
+// forward so the heel follows the close view through the well.
+func pod (out: own Shape) -> (car: Chassis) -> (lamp: Vec3): Shape =>
+  let joint = pivot car lamp
+  let moving = out.count
+  out := block self (lamp-z*0.035-y*0.005) 0.130 0.086 0.041 trim
+  out := mouldings.plate self (lamp+z*0.012) x y 0.107 0.073 0.016 chrome
+  out := mouldings.plate self (lamp+z*0.020) x y 0.097 0.065 0.016 headlamp
+  let first = out.count
+  for i in 0u32..5u32:
+    let k = i.to_f32*0.25
+    for side in #[-1.0,1.0]:
+      let (at,rise) = edge car joint side k
+      let n = x*side
+      let low = vec at.x (lamp.y-0.106) (at.z+0.061-k*0.072)
+      if side < 0.0:
+        out := corner self (low-n*0.012) (n-y*0.3) 0.0 0.0 seal
+        out := corner self at (n+rise*0.12) 0.0 0.0 seal
+        out := corner self at rise 0.0 k paint
+        let (mid,up) = edge car joint 0.0 k
+        out := corner self mid up 0.5 k paint
+      else:
+        out := corner self at rise 1.0 k paint
+        out := corner self at (n+rise*0.12) 0.0 0.0 seal
+        out := corner self (low-n*0.012) (n-y*0.3) 0.0 0.0 seal
+  out := shape.bands self first 5 #[2,3,2] true
+  let (l,_) = edge car joint (-1.0) 1.0
+  let (r,_) = edge car joint 1.0 1.0
+  out := shape.quad self (lamp-x*0.130+y*0.067) (lamp+x*0.130+y*0.067) r l trim
+  return moving_part out moving
+
+pub func distant (out: own Shape) -> (car: Chassis) -> (offset: F32) -> (h: F32): Shape =>
+  let end = car.length*0.5
+  let face = vec 0.0 0.581 (end-0.024)
+  out := block self face 0.619 0.055 0.025 seal
+  out := mouldings.plate self (face+z*0.028) x y 0.518 0.051 0.009 grille
+  let shelf = vec 0.0 0.452 (end+0.006)
+  out := block self shelf 0.632 0.046 0.017 trim
+  out := mouldings.plate self (shelf+z*0.024) x y 0.413 0.040 0.007 grille
+  out := mouldings.plate self (vec 0.0 0.267 (end+0.013)) x y 0.486 0.077 0.027 grille
+  for way in #[-1.0,1.0]:
+    let first = out.count
+    for i in 0u32..5u32:
+      let (a,b) = sin_cos (i.to_f32*0.336)
+      let n = vec (way*a) 0.0 b
+      let at = vec (way*0.610) 0.581 (end-0.104) + n*0.107
+      let half = 0.054-0.011*a*a
+      out := corner self (at-y*half) (n-y*0.2) 0.0 0.0 trim
+      out := corner self (at+y*half) (n+y*0.2) 0.0 0.0 trim
+    out := weave self first 5 2 (way > 0.0)
+    let signal = shelf + x*(way*0.519)
+    out := mouldings.plate self (signal+vec (way*0.036) 0.0 0.032) x y 0.057 0.034 0.006 amber
+    out := mouldings.plate self (signal+vec (way*(-0.058)) 0.0 0.032) x y 0.034 0.034 0.006 clear
+    out := pod self car (vec (way*offset) h (end-0.151))
+  let plate = vec 0.0 0.301 (end+0.039)
+  out := block self plate 0.184 0.092 0.029 trim
+  return mouldings.number out fleet.trueno (plate+z*0.029) 0.004 false
+
 // Seat the side repeater on the curved wing. Its surround, gasket
 // and fluted amber lens follow the same press as the painted metal.
 func repeater (out: own Shape) -> (car: Chassis) -> (way: F32) -> (span: F32) -> (half: F32) -> (depth: F32) -> (made: Stuff): Shape =>
@@ -229,7 +288,7 @@ pub func front (out: own Shape) -> (car: Chassis) -> (offset: F32) -> (h: F32): 
     out := rounded self at 0.533 0.003 0.009 0.002 trim
   // The badge and parking lamps sit in the bumper intake, below the
   // dark strip in front of the lifting lamps.
-  out := mouldings.bumper self car 1.0
+  out := mouldings.bumper self car 1.0 false
   let shelf = vec 0.0 0.452 (end + 0.006)
   out := rounded self shelf 0.632 0.046 0.017 0.011 trim
   out := rounded self (shelf + z * 0.016) 0.413 0.040 0.006 0.007 grille
@@ -257,15 +316,26 @@ func turn (out: own Shape) -> (way: F32) -> (end: F32) -> (h: F32) -> (half: F32
   let pivot = vec (way * 0.658) h (end + 0.104)
   return mouldings.lens out (mouldings.rear_corner pivot way 0.104) 0.088 (made.trait == trim.trait) half depth made
 
-pub func rear (out: own Shape) -> (end: F32) -> (h: F32): Shape =>
+pub func rear (out: own Shape) -> (end: F32) -> (h: F32) -> (simple: Bool): Shape =>
   let red = stuff 0xee2211 0.12 0.0 shape.tail 1.0
   let ruby = stuff 0x911609 0.16 0.0 shape.tail 0.55
   let reverse = stuff 0xb5b7bd 0.16 0.2 shape.tail 0.0
   let inset = vec 0.0 (h - 0.013) (end + 0.020)
-  out := rounded self inset 0.661 0.111 0.025 0.016 trim
-  out := rounded self (inset - z * 0.022) 0.245 0.098 0.010 0.024 seal
+  if simple:
+    out := block self inset 0.661 0.111 0.025 trim
+  else:
+    out := rounded self inset 0.661 0.111 0.025 0.016 trim
+    out := rounded self (inset - z * 0.022) 0.245 0.098 0.010 0.024 seal
   for way in #[-1.0,1.0]:
     let middle = vec (way * 0.443) h (end - 0.006)
+    if simple:
+      let pane = middle - z*0.024
+      let bend = mouldings.rear_corner (vec (way*0.658) h (end+0.104)) way 0.104
+      out := mouldings.corner_lens self bend 0.088 false 0.084 0.026 ruby true
+      out := block self (middle-z*0.011) 0.213 0.074 0.009 red
+      out := mouldings.plate self (pane-x*(way*0.084)-y*0.004) (x*(-1.0)) y 0.055 0.017 0.003 reverse
+      out := mouldings.plate self (pane+x*(way*0.164)-y*0.004) (x*(-1.0)) y 0.050 0.017 0.003 amber
+      continue
     out := rounded self middle 0.215 0.086 0.012 0.011 seal
     out := rounded self (middle - z * 0.011) 0.213 0.074 0.009 0.009 red
     out := turn self way end (h - 0.013) 0.111 0.011 trim
@@ -279,6 +349,7 @@ pub func rear (out: own Shape) -> (end: F32) -> (h: F32): Shape =>
     out := block self (pane - x * (way * 0.084) - y * 0.004) 0.055 0.017 0.003 reverse
     out := block self (pane + x * (way * 0.164) - y * 0.004) 0.050 0.017 0.003 amber
     out := block self (pane + x * (way * 0.013)) 0.002 0.074 0.003 trim
+  if simple: return out
   let lock = vec 0.0 (h + 0.148) (end + 0.036)
   out := rod self lock (lock - z * 0.023) 0.015 0.014 16 chrome
   out := rod self (lock - z * 0.023) (lock - z * 0.024) 0.011 0.0 16 graphite

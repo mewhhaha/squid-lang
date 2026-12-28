@@ -1016,10 +1016,22 @@ keeps the detail steady over bumps.
 Mirrors, puddles, headlamp shadows, sun shadows and distant cars use
 that second wheel mesh as a group of four instances. Each instance
 reads its own current and previous hub positions, rotation, camber and
-tread deflection. The cheaper body follows alternate sections of the
-same open wings. At full steering lock the rim can show beyond the
-wing in the car's reflection, and a beam can shine through the gap
-between the tyre and the arch.
+tread deflection. Beyond 47 m from the player (23 m at lower cost), the
+main view also uses the smaller body for rivals. It takes alternate
+sections around the same wheel openings and samples the same roof,
+pillars, screens, bumper returns and lamps. Both of the Trueno’s lamp
+pockets follow the four planes in [recess.sq](recess.sq). Even the short
+hinged assemblies have room to fold below the bonnet. The smaller
+cars omit the occupants and use opaque glass.
+
+Each of the six smaller bodies stays below 5,000 triangles, excluding
+the four rotating wheels. The test in [test-drive.mjs](../../../scripts/test-drive.mjs)
+pairs the directed edges of the closed skin at their exact exported
+positions, including the lining and floor, then checks the roof height.
+It projects rays at the working lights and checks the first visible face.
+This catches grilles that hide correctly placed bulbs. At full lock the
+rim can show beyond a wing in the reflection, and a beam can shine
+through the gap between the tyre and the arch.
 
 The caliper shapes and clearance around the hub are estimates. Braking
 uses the tyre solver and a shared nominal brake bias.

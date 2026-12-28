@@ -104,24 +104,37 @@ func edge (s: Screen) -> (index: U32): Sample =>
   let (i,j) = rim index
   return point s i j
 
-func light (out: own Shape) -> (s: Screen): Shape =>
+// The mirror and distant meshes still meet the same curved rubber
+// seal. Retain the vertices at the ends of the corner tangents.
+func column (i: U32): Bool =>
+  let k = min i (cols-i)
+  return k == 0 or k == 2 or k == 4 or k == 8 or k == 11 or k == 15
+
+func line (j: U32): Bool =>
+  return j%4 == 0 or j == 2 or j == rows-2
+
+func light (out: own Shape) -> (s: Screen) -> (simple: Bool): Shape =>
   let first = out.count
   let pane = if s.face.z > 0.0 then front_sheet else rear_sheet
   for j in 0..rows+1:
+    if simple and not (line j): continue
     for i in 0..cols+1:
+      if simple and not (column i): continue
       let q = point s i j
       out := corner self q.p q.n q.u q.v pane
+  if simple: return shape.weave out first 7 11 false
   return shape.weave out first (rows+1) (cols+1) false
 
 // From glass to the metal flange. The rounded inboard lip terminates
 // on the identical knot used by light(). The opposite edge tucks under
 // the gutter and into both pillars, then rolls down into the scuttle.
-func surround (out: own Shape) -> (s: Screen) -> (bright: Bool): Shape =>
+func surround (out: own Shape) -> (s: Screen) -> (bright: Bool) -> (simple: Bool): Shape =>
   let first = out.count
   let trim = if bright then steel else lip
   let bead = s.cut.bead
   for k in 0..perimeter+1:
     let (i,j) = rim k
+    if simple and not (column i and line j): continue
     let knot = point s i j
     let next = edge s (k+1)
     let before = edge s (k+perimeter-1)
@@ -143,6 +156,12 @@ func surround (out: own Shape) -> (s: Screen) -> (bright: Bool): Shape =>
     let flat = ((turn-toe).cross along).normalized
     let roll = ((end-turn).cross along).normalized
     let row = k.to_f32
+    if simple:
+      out := corner self knot.p (n-away) row 0.0 seal
+      out := corner self toe n row 1.0 seal
+      out := corner self toe flat row 1.0 skin
+      out := corner self end roll row 2.0 skin
+      continue
     out := corner self knot.p (n*0.16 - away) row 0.00 seal
     out := corner self (spot 0.096 0.006) (n*0.49 - away) row 0.10 seal
     out := corner self (spot 0.273 0.010) (n - away*0.39) row 0.27 seal
@@ -157,9 +176,15 @@ func surround (out: own Shape) -> (s: Screen) -> (bright: Bool): Shape =>
     out := corner self toe flat row 1.0 skin
     out := corner self turn (flat+roll) row 1.5 skin
     out := corner self end roll row 2.0 skin
+  if simple: return shape.bands out first 33 #[2,2] false
   return shape.bands out first (perimeter+1) #[4,3,4,3] false
 
 pub func build (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (sign: F32) -> (pane: Bool): Shape =>
   let s = frame id low high sign
-  if pane: return light out s
-  return surround out s (id == fleet.escort or id == fleet.bmw)
+  if pane: return light out s false
+  return surround out s (id == fleet.escort or id == fleet.bmw) false
+
+pub func outline (out: own Shape) -> (id: U32) -> (low: Vec3) -> (high: Vec3) -> (sign: F32): Shape =>
+  let s = frame id low high sign
+  out := light self s true
+  return surround out s false true
