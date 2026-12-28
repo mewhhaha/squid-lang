@@ -3221,6 +3221,22 @@ fn shiftRetainedSpans(self_:Builder&,shifts:const SourceShift[:]) {
  for &item in self_.tables.obligations {item.span=shiftedSpan(item.span,shifts);}
 }
 
+// The tables only grow, so the old versions of edited bodies stay behind.
+// Passes that look at every node of a module, such as the count of a
+// function's call sites, must not see what those versions did.
+fn clearReplacedNodes(self_:Builder&,previous:const Module&,skip_root:const bool[:]) {
+ for root,i in self_.source.tree.roots.items {
+  if skip_root[i] {continue;}
+  let body .= previous.body(self_.source.checked.resolved[root]);
+  if !body {continue;}
+  for span,id in previous.spans {
+   if id==0 || span.end<=span.start || span.start<body.span.start || span.end>body.span.end {continue;}
+   self_.tables.nodes[id]=core::Node{tag:core::Tag.constant,ty:types::unit, ..};
+   self_.tables.spans[id]=core::Span{start:0,end:0, ..};
+  }
+ }
+}
+
 fn seedSpliceTables(self_:Builder&,previous:const Module&) {
  self_.tables.field_names.append(previous.field_names);
  self_.tables.tag_calls.append(previous.tag_calls);
@@ -3376,6 +3392,7 @@ fn splice(self_:Builder&,owner:payload::Owner&,previous:const Module&,skip_root:
   return default<Module>(),Error.invalid_artifact;
  }
  self_.seedSpliceTables(previous);
+ self_.clearReplacedNodes(previous,skip_root);
  self_.shiftRetainedSpans(shifts);
  let error=self_.initialize(true);
  if error!=Error.none {return default<Module>(),error;}

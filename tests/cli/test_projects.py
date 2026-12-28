@@ -80,6 +80,65 @@ class ProjectTests(unittest.TestCase):
                     self.assertEqual(restored.wasm, baseline.wasm)
                     observe(restored, ordinary)
 
+    def test_large_builds_do_not_depend_on_workers_or_history(self):
+        # Enough code that both checking and code generation use several processes.
+        modules, functions = 24, 40
+        imports, parts = [], []
+        for index in range(modules):
+            lines = [f"const table = #[{index}u32, 5, 7, {index + 2}]",
+                     "@[noinline]",
+                     "pub func pick (xs: #[U32]) -> (k: U32): U32 =>",
+                     f"  return (if xs.length > {index % 3} then xs[0] else 7) + table[k & 3]"]
+            if index:
+                lines.insert(0, f'import * as below from "./part{index - 1}"')
+            other = "below.pick" if index else "pick"
+            for name in range(functions):
+                lines += [f"pub func work{name} (xs: #[U32]) -> (k: U32): U32 =>",
+                          f"  let sum = {name}u32",
+                          "  for i in 0..xs.length:",
+                          f"    sum := sum + xs[i] * {name + 1} + table[i & 3]",
+                          "    if sum > 1000:",
+                          f"      sum := sum - {name + index + 2}",
+                          f"  return if k < xs.length then sum + {other} xs k + xs[k] else sum"]
+            (self.tmp / f"part{index}.sq").write_text("\n".join(lines) + "\n")
+            imports.append(f'import * as part{index} from "./part{index}"')
+            parts += [f"  total := total + part{index}.work{name} xs n" for name in range(functions)]
+        self.entry.write_text("\n".join([*imports, """
+type Row = { cells: #[U32], scale: U32 }
+
+@[noinline]
+func sum (cells: #[U32]) -> (from: U32): U32 =>
+  let total = 0u32
+  for i in from..cells.length:
+    total := total + cells[i]
+  return total
+
+@[noinline]
+func make (scale: U32): Row => return { cells: #[scale, 2, 3, 4], scale }
+
+io weigh (n: U32): U32 =>
+  let row = make n
+  return sum row.cells (n & 1) * 3 + row.scale
+
+io all (n: U32): U32 =>
+  let xs = #[3u32, 4, 5]
+  let total = 0u32""", *parts, "  return total", ""]))
+        options = dict(runtime_index_checks=True)
+        part = self.tmp / "part3.sq"
+        edits = [{}, {self.entry: ("* 3 +", "* 5 +")}, {self.entry: ("* 3 +", "* row.scale +")},
+                 # `sum` still has one caller, although the first `weigh` is gone.
+                 {part: ("> 1000", "> 900 + k")},
+                 {self.entry: ("* 3 +", "* row.scale +"), part: ("> 1000", "> 900 + k")}]
+        with self.session(frontend_workers=4, **options) as server:
+            for edit in edits:
+                with self.subTest(edit=edit):
+                    sources = {path: path.read_text().replace(*change) for path, change in edit.items()}
+                    build = server.build(sources=sources)
+                    self.assertTrue(build.success, build.diagnostics)
+                    with self.session(frontend_workers=1, **options) as cold:
+                        fresh = cold.build(sources=sources)
+                    self.assertTrue(build.wasm == fresh.wasm, "The Wasm differs from a fresh build")
+
     def test_retained_map_and_index_edits(self):
         library = self.tmp / "mapper.sq"
         library.write_text("""pub func transform (x: U32) => x
