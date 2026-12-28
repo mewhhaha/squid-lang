@@ -4302,6 +4302,8 @@ Squid provides composable, compiler-verified concurrency and deterministic memor
    non-frozen owned containers are rejected statically with `parallel_mutable_capture`).
    The native runner can dispatch chunks to threads. `SQUID_THREADS` controls
    its thread count. Reduction combines partials in fixed chunk order.
+   A body may create arrays of its own. If its results hold arrays, they are
+   copied out of the worker, so return what the program needs and no more.
    The host may execute sequentially. See `squid idioms parallel` for
    runnable map and reduction examples.
 3. **`region:`** — deterministic `O(1)` scratch arena scope. Any temporary

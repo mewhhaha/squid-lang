@@ -55,6 +55,10 @@ fn relaxedSimdEnabled() -> bool { return opt_relaxed_simd; }
 fn tailCallsEnabled() -> bool { return opt_tail_calls; }
 fn memory64Enabled() -> bool { return opt_memory64; }
 fn singleShotEnabled() -> bool { return opt_single_shot; }
+// Whether workers of a parallel spark can create arrays. The build finds that out from the program.
+var opt_parallel_storage: bool = false;
+fn parallelStorage() -> bool { return opt_parallel_storage; }
+fn setParallelStorage(enabled: bool) { opt_parallel_storage = enabled; }
 fn parallelDispatchEnabled() -> bool { return opt_parallel_dispatch; }
 fn setParallelDispatch(enabled: bool) { opt_parallel_dispatch = enabled; }
 fn reportAllocEnabled() -> bool { return opt_report_alloc; }

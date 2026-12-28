@@ -25,7 +25,6 @@ let buckets: i64 = 1024;
 let most_saved: i64 = 1 << 22;
 // How many owners around an array are looked at.
 let most_around: i64 = 8;
-let table_end: i64 = rt::flat_owner_base as i64 + rt::owner_directory_entries as i64 * rt::owner_block_bytes as i64;
 
 let OP_f64_load: u8 = 0x2b;
 let OP_i64_store: u8 = 0x37;
@@ -183,7 +182,7 @@ fn placeAt(m: const Memory&, address: u32, offset: u32) -> Place {
     if slot != 0 { return Place { Area.storage, root, place_offset, slot, .. }; }
     let base = rt::flat_owner_base as i64;
     if root != 0 && place_offset >= base && place_offset < base + rt::entry_bytes { return Place { Area.table, root, place_offset, root, .. }; }
-    if root == 0 && place_offset >= base && place_offset < table_end { return Place { Area.table, root, place_offset, .. }; }
+    if root == 0 && place_offset >= base && place_offset < rt::flatOwnersEnd() as i64 { return Place { Area.table, root, place_offset, .. }; }
     return Place { area: Area.unknown, root: root, offset: place_offset, slot: 0, is_pointer: root != 0 && m.numbers[root].kind == Kind.loaded };
 }
 

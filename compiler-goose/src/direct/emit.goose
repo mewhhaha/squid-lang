@@ -413,6 +413,9 @@ struct PackedPair {
 }
 // Outlined pure chunk worker queued for a `par_spark` or `par_reduce`.
 struct ParWorkerTask {
+    // Whether the worker has slots and memory of its own, and whether its results hold arrays.
+    has_storage: bool = false,
+    keeps: bool = false,
     unit: u32 = 0,
     node_id: u32 = 0,
     function: u32 = 0,
@@ -565,6 +568,11 @@ root struct State {
     // Closures that jump to a named function around them.
     leaving_closures: U64Map = U64Map {},
     rt_has_persistent: bool = false,
+    // Whether workers of a parallel spark can create arrays, see `emitParallel` in the runtime.
+    par_storage: bool = false,
+    // Whether `deepCopyValue` copies what a worker made: all storage, but not what is older than the worker.
+    copies_from_worker: bool = false,
+    copies_frozen: bool = false,
     rt: Runtime = Runtime { layout: rt::Layout {} },
     // Host callback imports by (parameter, result) ABI kinds.
     host_imports: U64Map = U64Map {},
@@ -1620,7 +1628,7 @@ fn runtime_(g: Generator&) -> const Runtime& {
             transport: wasm::transportBudget(),
             ..
         };
-        g.s.rt = rt::emitWithOptions(g.module, budgets, hf, hp);
+        g.s.rt = rt::emitWithOptions(g.module, budgets, hf, hp, g.s.par_dispatch_import);
         if unitsHaveAborts(g.units) {
             g.s.rt.abort_pending=wasm::addGlobal(g.module,wasm::VT_i32,true,0);
         }
@@ -4853,6 +4861,7 @@ fn applySyncDelta(
         if akind == 1 { g.s.operation_ids.put(aty, aval); }
         else if akind == 2 { g.s.deep_copy_helpers.put(key64(aty, 1), aval); }
         else if akind == 3 { g.s.persist_rec_helpers.put(key64(aty, 1), aval); }
+        else if akind == 4 { g.s.deep_copy_helpers.put(key64(aty, 2), aval); }
     }
     // 6. Poly captures.
     if pos + 4 > sync.len { return false; }
