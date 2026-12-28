@@ -4637,7 +4637,6 @@ fn tryProjectConstRecord(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
         }
     }
     if !from_spec_param {
-        if f.inline_depth >= 3 { return neverVal(), false, Error.none; }
         target = g.resolve(m, ref);
     }
     if target.unit == 0 || !g.hasUnit(target.unit) {

@@ -1120,6 +1120,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     let saved_with_cells = f.with_cells;
     let saved_unique_boxed = f.unique_boxed;
     let saved_unique_boxed_safe_refs = f.unique_boxed_safe_refs;
+    let saved_excl_merge_base = f.excl_merge_base;
+    let saved_excl_merge_len = f.excl_merge_len;
     let saved_const_rec_bindings = f.const_rec_bindings;
     let saved_const_rec_units = f.const_rec_units;
     let saved_const_rec_targets = f.const_rec_targets;
@@ -1230,6 +1232,7 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.with_cells = intmap::Map {};
     f.unique_boxed = intmap::Map {};
     f.unique_boxed_safe_refs = intmap::Map {};
+    f.excl_merge_base = f.excl_merge_len;
     f.const_rec_len = 0;
     f.boxed_update_copied = false;
     f.boxed_update_rhs_node = 0;
@@ -1476,6 +1479,8 @@ recursive fn tryInlineKnownLambda(g: Generator&, f: Fn&, kc: KnownClosure, eval_
     f.with_cells = saved_with_cells;
     f.unique_boxed = saved_unique_boxed;
     f.unique_boxed_safe_refs = saved_unique_boxed_safe_refs;
+    f.excl_merge_len = saved_excl_merge_len;
+    f.excl_merge_base = saved_excl_merge_base;
     f.const_rec_bindings = saved_const_rec_bindings;
     f.const_rec_units = saved_const_rec_units;
     f.const_rec_targets = saved_const_rec_targets;
@@ -1677,6 +1682,8 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     let saved_with_cells = f.with_cells;
     let saved_unique_boxed = f.unique_boxed;
     let saved_unique_boxed_safe_refs = f.unique_boxed_safe_refs;
+    let saved_excl_merge_base = f.excl_merge_base;
+    let saved_excl_merge_len = f.excl_merge_len;
     let saved_const_rec_bindings = f.const_rec_bindings;
     let saved_const_rec_units = f.const_rec_units;
     let saved_const_rec_targets = f.const_rec_targets;
@@ -1731,6 +1738,7 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.with_cells = intmap::Map {};
     f.unique_boxed = intmap::Map {};
     f.unique_boxed_safe_refs = intmap::Map {};
+    f.excl_merge_base = f.excl_merge_len;
     f.const_rec_len = 0;
     f.boxed_update_copied = false;
     f.boxed_update_rhs_node = 0;
@@ -1819,6 +1827,8 @@ recursive fn inlineSmallConst(g: Generator&, f: Fn&, target: BindingRef, ty: Ty,
     f.with_cells = saved_with_cells;
     f.unique_boxed = saved_unique_boxed;
     f.unique_boxed_safe_refs = saved_unique_boxed_safe_refs;
+    f.excl_merge_len = saved_excl_merge_len;
+    f.excl_merge_base = saved_excl_merge_base;
     f.const_rec_bindings = saved_const_rec_bindings;
     f.const_rec_units = saved_const_rec_units;
     f.const_rec_targets = saved_const_rec_targets;
@@ -7593,6 +7603,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     let saved_with_cells = f.with_cells;
     let saved_unique_boxed = f.unique_boxed;
     let saved_unique_boxed_safe_refs = f.unique_boxed_safe_refs;
+    let saved_excl_merge_base = f.excl_merge_base;
+    let saved_excl_merge_len = f.excl_merge_len;
     let saved_const_rec_bindings = f.const_rec_bindings;
     let saved_const_rec_units = f.const_rec_units;
     let saved_const_rec_targets = f.const_rec_targets;
@@ -7819,6 +7831,7 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.with_cells = intmap::Map {};
     f.unique_boxed = intmap::Map {};
     f.unique_boxed_safe_refs = intmap::Map {};
+    f.excl_merge_base = f.excl_merge_len;
     f.const_rec_len = 0;
     f.boxed_update_copied = false;
     f.boxed_update_rhs_node = 0;
@@ -8102,6 +8115,8 @@ recursive fn inlineSmall(g: Generator&, f: Fn&, target: BindingRef, direct: Vals
     f.with_cells = saved_with_cells;
     f.unique_boxed = saved_unique_boxed;
     f.unique_boxed_safe_refs = saved_unique_boxed_safe_refs;
+    f.excl_merge_len = saved_excl_merge_len;
+    f.excl_merge_base = saved_excl_merge_base;
     f.const_rec_bindings = saved_const_rec_bindings;
     f.const_rec_units = saved_const_rec_units;
     f.const_rec_targets = saved_const_rec_targets;

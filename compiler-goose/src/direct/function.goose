@@ -492,6 +492,11 @@ struct Fn {
     unique_boxed: intmap::Map = intmap::Map {},
     // Non-escaping, non-boxed field projection references already emitted on unique_boxed bindings.
     unique_boxed_safe_refs: intmap::Map = intmap::Map {},
+    // Mutually-exclusive sibling branch merge uses of bindings at the active loop depth.
+    excl_merge_bindings: u32[64] = [0; 64],
+    excl_merge_depths: u32[64] = [0; 64],
+    excl_merge_base: i64 = 0,
+    excl_merge_len: i64 = 0,
     // Outer curried parameters of an inlined multi-arg lambda proven not captured in its peeled body.
     inlined_uncaptured: u32[8] = [0; 8],
     inlined_uncaptured_len: i64 = 0,
@@ -3801,6 +3806,15 @@ fn isUniqueBoxedAt(g: const Generator&, f: const Fn&, binding: u32, loop_depth: 
 }
 fn isUniqueBoxed(g: const Generator&, f: const Fn&, binding: u32) -> bool {
     return isUniqueBoxedAt(g, f, binding, f.loop_depth);
+}
+fn exclMergeUses(f: const Fn&, binding: u32) -> u32 {
+    var count: u32 = 0;
+    for i in f.excl_merge_base..f.excl_merge_len {
+        if f.excl_merge_bindings[i] == binding && f.excl_merge_depths[i] == f.loop_depth {
+            count += 1;
+        }
+    }
+    return count;
 }
 fn uniqueBoxedFlags(g: const Generator&, f: const Fn&, binding: u32) -> u32 {
     let val, present = intmap::get(g.s.map_pool, f.unique_boxed, binding);

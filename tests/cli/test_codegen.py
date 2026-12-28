@@ -5807,3 +5807,84 @@ io run_links (n: U32): F32 => sum_links n 10.0
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
 
+    def test_wave25_deep_const_record_and_nested_if_boxed_carry(self):
+        cat_fields = ", ".join(f"f{i}: {i + 100}u32" for i in range(40))
+        pad = ", ".join(f"p{i}: U32" for i in range(24))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(24))
+        src = f"""const big_catalog = {{ {cat_fields} }}
+
+@[inline]
+func lvl4 (x: U32): U32 => x + big_catalog.f37
+@[inline]
+func lvl3 (x: U32): U32 => lvl4 (x + 1u32)
+@[inline]
+func lvl2 (x: U32): U32 => lvl3 (x + 1u32)
+@[inline]
+func lvl1 (x: U32): U32 => lvl2 (x + 1u32)
+
+@[noinline]
+func deep_const_use (n: U32): U32 =>
+  let total: U32 = 0u32
+  for i in 0u32..n:
+    total := self + lvl1 i
+  return total
+
+type State is data = $State {{ acc: U32, hits: U32, {pad} }}
+
+@[noinline]
+func nested_if_loop_reuse (own s: State) -> (n: U32): State =>
+  for i in 0u32..n:
+    let base = s.acc
+    if (i & 1u32) == 0u32:
+      if base < 1000u32:
+        for j in 0u32..3u32:
+          s.acc := self + j + 1u32
+          s.hits := self + 1u32
+  return s
+
+@[noinline]
+func nested_if_loop_observed (s: State) -> (n: U32): U32 =>
+  let snap = s
+  let cur = s
+  if n > 0u32:
+    if n < 100u32:
+      for j in 0u32..n:
+        cur.acc := self + j + 1u32
+  return cur.acc * 100u32 + snap.acc
+
+io run_const (n: U32): U32 => deep_const_use n
+
+io run_reuse (n: U32): U32 =>
+  let s = nested_if_loop_reuse ($State {{ acc: 10u32, hits: 0u32, {pad_init} }}) n
+  return s.acc * 100u32 + s.hits
+
+io run_observed (n: U32): U32 =>
+  return nested_if_loop_observed ($State {{ acc: 7u32, hits: 0u32, {pad_init} }}) n
+"""
+        module, wat = self.wave7("w25_const_and_excl_merge", src)
+        # Wave 25A: deeply inlined const-record projection must not call the 40-field builder.
+        dc = named_body(wat, "deep_const_use")
+        self.assertNotIn("call $named.big_catalog", dc, dc)
+        # Wave 25B: inner loop inside nested `if` reuses the outer loop carry in place (0 stack alloc / memcpy inside loops).
+        nr = named_body(wat, "nested_if_loop_reuse")
+        _, inside_loops = nr.split("loop ", 1)
+        self.assertEqual(inside_loops.count("call $runtime.stack"), 0, nr)
+        self.assertEqual(inside_loops.count("memory.copy"), 0, nr)
+        # Execution checks (including negative soundness witness where `snap` keeps pre-loop value).
+        self.assertEqual(cli("run", module, "run_const", "4"), str(sum(i + 3 + 137 for i in range(4))))
+        self.assertEqual(cli("run", module, "run_reuse", "5"), str((10 + 3 * 6) * 100 + 3 * 3))
+        self.assertEqual(cli("run", module, "run_observed", "4"), str((7 + 10) * 100 + 7))
+        self.assertEqual(cli("run", module, "run_observed", "0"), str(7 * 100 + 7))
+        # Parallel and serial builds must be byte-identical.
+        par_src = self.work / "w25_par.sq"
+        par_out = self.work / "w25_par.wasm"
+        par_src.write_text(src)
+        res = subprocess.run(
+            [str(COMPILER), "build-project", str(par_src), str(par_out),
+             "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq"),
+             "--runtime-index-checks", "--frontend-workers", "2"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
+

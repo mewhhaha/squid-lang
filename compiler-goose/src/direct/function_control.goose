@@ -1374,7 +1374,16 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
     recordCondBounds(g, f, g.units[f.unit - 1], n.a, false);
     if is_split { f.lead.body = NO_LEAD_BLOCK; }
     if elide_nan && n.tag == core::Tag.if_value { f.elide_f32_nan_node = n.b; }
+    let then_excl_mark = f.excl_merge_len;
+    for merge in merges {
+        if merge.else_binding != 0 && merge.else_binding != merge.then_binding && f.excl_merge_len < 64 {
+            f.excl_merge_bindings[f.excl_merge_len] = merge.else_binding;
+            f.excl_merge_depths[f.excl_merge_len] = f.loop_depth;
+            f.excl_merge_len += 1;
+        }
+    }
     var then, error = stmt(g, f, n.b);
+    f.excl_merge_len = then_excl_mark;
     f.elide_f32_nan_node = 0;
     if is_split && error == Error.none {
         if then.ty != wasmty::never {
@@ -1495,7 +1504,16 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> 
             let else_start = g.s.code.len;
             if is_else_open { f.allocates = false; f.lead.body = NO_LEAD_BLOCK; }
             if elide_nan && n.tag == core::Tag.if_value { f.elide_f32_nan_node = n.c; }
+            let else_excl_mark = f.excl_merge_len;
+            for merge in merges {
+                if merge.then_binding != 0 && merge.then_binding != merge.else_binding && f.excl_merge_len < 64 {
+                    f.excl_merge_bindings[f.excl_merge_len] = merge.then_binding;
+                    f.excl_merge_depths[f.excl_merge_len] = f.loop_depth;
+                    f.excl_merge_len += 1;
+                }
+            }
             var otherwise, error = stmt(g, f, n.c);
+            f.excl_merge_len = else_excl_mark;
             f.elide_f32_nan_node = 0;
             if error != Error.none { return otherwise, error; }
             if is_split && otherwise.ty != wasmty::never {
@@ -5439,7 +5457,7 @@ fn mergeUniqueBoxed(g: Generator&, f: Fn&, m: const Module&, merge: core::Merge,
             let sval, sok = intmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rnode);
             if !sok || (sval != 1 && (sval != 2 || same_arm_binding)) { return; }
         }
-        if uses(g, f, b) > ref_count + this_merge_uses { return; }
+        if uses(g, f, b) > ref_count + this_merge_uses + exclMergeUses(f, b) { return; }
         merged_flags |= uniqueBoxedFlags(g, f, b);
     }
     intmap::put(g.s.map_pool, f.unique_boxed, merge.result, (f.loop_depth + 1) | merged_flags);
@@ -26616,7 +26634,7 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                             let sv, sok = intmap::get(g.s.map_pool, f.unique_boxed_safe_refs, rn);
                             if !sok || sv != 1 { all_safe = false; break; }
                         }
-                        if all_safe && uses(g, f, inc_b) <= ref_c + 1 {
+                        if all_safe && uses(g, f, inc_b) <= ref_c + 1 + exclMergeUses(f, inc_b) {
                             var dup_blk = false;
                             for earlier in 0..at {
                                 if g.s.words[slots.start + earlier] != 0 &&
