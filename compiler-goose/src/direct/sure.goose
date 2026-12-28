@@ -438,46 +438,59 @@ fn isSafeImport(module: const wasm::Module&, index: i64) -> bool {
     return (from == "squid:debug" && member == "trace") || (from == "squid:par" && member == "dispatch");
 }
 
-struct MarkFrame { at: i64, before: u64, alt: u64 }
+struct MarkFrame { at: i64, before: u64, after: u64, first_loop: i64 }
+// What a loop writes to the locals with a mark that is not one.
+struct MarkLoop { at: i64, lost: u64 }
+
+fn isTopMark(p: const unused::Pass&, at: i64) -> bool {
+    return p.next_array != unused::no_global && at > 0 && p.steps[at - 1].opcode == wasm::OP_global_get && p.steps[at - 1].operand == p.next_array;
+}
 
 // Whether a readable body performs a cross-frame release, writes owner_top directly, or calls a function in `c.invalidates_all`.
-// Releases whose mark is proven to come from `global.get owner_top` in this body only free newer slots.
+// Releases whose mark is proven to come from `global.get owner_top` in this body only free newer slots. A local can hold
+// other values before and after its mark, so this follows what each one has at every step.
 fn bodyInvalidatesAll(module: const wasm::Module&, p: const unused::Pass&, c: const Checker&) -> bool {
     let imports = module.imports.len;
     let owner_top = p.next_array;
     let dead_live: u64 = 0xffffffffffffffff;
-    var state: u8[>..<] = [];
-    state.resize(p.kinds.len, 0);
-    for param in 0..p.params { state[param] = 2; }
-    for step, at in p.steps {
-        if !isWrite(step) { continue; }
-        let is_top = owner_top != unused::no_global && at > 0 &&
-            p.steps[at - 1].opcode == wasm::OP_global_get && p.steps[at - 1].operand == owner_top;
-        if is_top {
-            if state[step.operand] == 0 { state[step.operand] = 1; }
-        } else {
-            state[step.operand] = 2;
-        }
-    }
     var bit_of: i8[>..<] = [];
     bit_of.resize(p.kinds.len, -1);
     var next_bit: i8 = 0;
-    for local in p.params..p.kinds.len {
-        if state[local] == 1 && next_bit < 64 {
-            bit_of[local] = next_bit;
+    for step, at in p.steps {
+        if isWrite(step) && bit_of[step.operand] < 0 && next_bit < 64 && isTopMark(p, at) {
+            bit_of[step.operand] = next_bit;
             next_bit += 1;
         }
     }
-    var live: u64 = 0;
+    // In the order in which they begin.
+    var loops: MarkLoop[>..<] = [];
     var frames: MarkFrame[>..<] = [];
     for step, at in p.steps {
         let opcode = step.opcode;
         if opcode == wasm::OP_block || opcode == wasm::OP_loop || opcode == wasm::OP_if_ {
-            frames.push(MarkFrame { at: at, before: live, alt: if opcode == wasm::OP_block { dead_live } else { live } });
+            frames.push(MarkFrame { at: at, before: 0, after: 0, first_loop: loops.len });
+            if opcode == wasm::OP_loop { loops.push(MarkLoop { at: at, lost: 0 }); }
+        } else if opcode == wasm::OP_end && step.begin >= 0 { frames.pop(); }
+        else if isWrite(step) && bit_of[step.operand] >= 0 && !isTopMark(p, at) {
+            for frame in frames { if p.steps[frame.at].opcode == wasm::OP_loop { loops[frame.first_loop].lost |= (1 as u64) << (bit_of[step.operand] as u32); } }
+        }
+    }
+    frames.clear();
+    var next_loop: i64 = 0;
+    var live: u64 = 0;
+    for step, at in p.steps {
+        let opcode = step.opcode;
+        if opcode == wasm::OP_block || opcode == wasm::OP_loop || opcode == wasm::OP_if_ {
+            if opcode == wasm::OP_loop {
+                assert(loops[next_loop].at == at);
+                live &= ~loops[next_loop].lost;
+                next_loop += 1;
+            }
+            frames.push(MarkFrame { at: at, before: live, after: dead_live, first_loop: 0 });
             continue;
         }
         if opcode == wasm::OP_else_ {
-            frames[frames.len - 1].alt = live;
+            frames[frames.len - 1].after &= live;
             live = frames[frames.len - 1].before;
             continue;
         }
@@ -485,31 +498,19 @@ fn bodyInvalidatesAll(module: const wasm::Module&, p: const unused::Pass&, c: co
             if step.begin < 0 { continue; }
             let frame = frames[frames.len - 1];
             frames.pop();
-            let begin = p.steps[frame.at];
-            if begin.opcode == wasm::OP_if_ {
-                live = if begin.has_else { live & frame.alt } else { frame.before };
-            } else if begin.opcode == wasm::OP_block {
-                live = live & frame.alt;
-            }
+            live &= frame.after;
+            if p.steps[frame.at].opcode == wasm::OP_if_ && !p.steps[frame.at].has_else { live &= frame.before; }
             continue;
         }
         if opcode == wasm::OP_br || opcode == wasm::OP_br_if {
-            for &frame in frames {
-                if frame.at == step.target && p.steps[frame.at].opcode == wasm::OP_block {
-                    frame.alt &= live;
-                }
-            }
+            for &frame in frames { if frame.at == step.target && p.steps[frame.at].opcode != wasm::OP_loop { frame.after &= live; } }
             if opcode == wasm::OP_br { live = dead_live; }
             continue;
         }
         if opcode == wasm::OP_br_table {
             for i in 0..unused::tableLength(p, step) {
                 let target = p.targets[step.operand + i];
-                for &frame in frames {
-                    if frame.at == target && p.steps[frame.at].opcode == wasm::OP_block {
-                        frame.alt &= live;
-                    }
-                }
+                for &frame in frames { if frame.at == target && p.steps[frame.at].opcode != wasm::OP_loop { frame.after &= live; } }
             }
             live = dead_live;
             continue;
@@ -521,7 +522,10 @@ fn bodyInvalidatesAll(module: const wasm::Module&, p: const unused::Pass&, c: co
         if opcode == wasm::OP_global_set && owner_top != unused::no_global && step.operand == owner_top { return true; }
         if isWrite(step) {
             let bit = bit_of[step.operand];
-            if bit >= 0 { live |= (1 as u64) << (bit as u32); }
+            if bit >= 0 {
+                let mark = (1 as u64) << (bit as u32);
+                live = if isTopMark(p, at) { live | mark } else { live & ~mark };
+            }
             continue;
         }
         if opcode == wasm::OP_call_indirect {
