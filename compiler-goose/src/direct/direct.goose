@@ -24,6 +24,7 @@ import direct.unused;
 import direct.given;
 import direct.joined;
 import direct.known_cases;
+import direct.equal;
 import direct.prune;
 import direct.remembered;
 import direct.sure;
@@ -459,6 +460,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         let r_unused = squid_phase_profile::region("direct.unused", entry, 0, 0);
         var reader = squid_direct_unused::Pass {};
         if g.s.has_rt && g.s.rt.layout.flat_owners != 0 { squid_direct_function::findArrayParameters(g); }
+        squid_direct_equal::run(g.module);
         wasm::inlineAll(g.module);
         if g.s.has_rt { reader.next_array = g.s.rt.owner_top; }
         squid_direct_given::run(g.module, reader);
