@@ -2405,6 +2405,26 @@ class Editor(unittest.TestCase):
             )
             self.assertEqual(json.loads(cli("lint", src, "--json")), [])
 
+    def test_effect_markers_stay_on_conditions_and_subjects(self):
+        src = """type Store is effect = { ready: U32 -> Bool, find: U32 -> Maybe U32 }
+func walk (n: U32): U32 ! { Store } =>
+  if use Store.ready n:
+    if n < 4:
+      return 2
+  if n > 1:
+    if use Store.ready n:
+      return 4
+  return case use Store.find n of
+    $Just value => value
+    $Nothing => 0
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            cli("check", path)
+            self.assertEqual(fix_all(path, src), (src, 0))
+            self.assertEqual(json.loads(cli("lint", path, "--json")), [])
+
     def test_scoped_lints(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "main.sq"

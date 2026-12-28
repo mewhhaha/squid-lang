@@ -1,0 +1,9 @@
+// rejects: adapted_condition
+
+type Tick is effect = { read: U32 -> U32, find: U32 -> Maybe U32 }
+
+func half (n: U32): Maybe U32 => if n % 2 == 0 then $Just (n / 2) else $Nothing
+
+func walk (n: U32): Maybe U32 => do try:
+  if use half n == 1: return $Just 2
+  return $Just 3

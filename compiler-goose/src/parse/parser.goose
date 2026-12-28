@@ -3108,19 +3108,23 @@ recursive fn statement(p: Parser&,source: const u8[:],tokens: const Token[:],pri
   if string_pattern_ahead(p,tokens) {
    let pat,seg_list=string_pattern(p,source,tokens);
    expect(p,tokens,t_equal);
-   let raw_val=expression(p,source,tokens);
-   let value=if seg_list.len!=0 && p.failure==Error.none { build_template_match_expr(p,tokens,raw_val,seg_list,start) } else { raw_val };
+   let marked=at(p,tokens,t_kw_use);
+   let value=matched_subject(p,source,tokens,seg_list,start);
    var fallback: Id=0;
-   if eat(p,tokens,t_kw_else) { expect(p,tokens,t_colon); fallback=inline_or_suite(p,source,tokens); }
+   if marked || at(p,tokens,t_kw_else) { expect(p,tokens,t_kw_else); expect(p,tokens,t_colon); fallback=inline_or_suite(p,source,tokens); }
    return add(p,tokens,a_let_stmt,pat,value,extra(p,tokens,[0 as Id,0 as u32,0 as u32,fallback,0 as Id]),start);
   }
   let pat=pattern(p,source,tokens); var annotation: Id=0; if eat(p,tokens,t_colon) { annotation=type_expression(p,source,tokens); } let constraints=where_clause(p,source,tokens); expect(p,tokens,t_equal);
   var value: Id=0;
-  if scoped_builder_ahead(p,source,tokens) {
+  // Without an `else`, `use pattern <- value` is the way to write this.
+  let marked=at(p,tokens,t_kw_use);
+  if marked {
+   value=subject(p,source,tokens);
+  } else if scoped_builder_ahead(p,source,tokens) {
    value=scoped_builder(p,source,tokens,prior);
   } else {value=binding_value(p,source,tokens,annotation);}
   var fallback: Id=0;
-  if eat(p,tokens,t_kw_else) { expect(p,tokens,t_colon); fallback=inline_or_suite(p,source,tokens); } return add(p,tokens,a_let_stmt,pat,value,extra(p,tokens,[annotation,constraints.predicates.start,constraints.predicates.len,fallback,constraints.node]),start);
+  if marked || at(p,tokens,t_kw_else) { expect(p,tokens,t_kw_else); expect(p,tokens,t_colon); fallback=inline_or_suite(p,source,tokens); } return add(p,tokens,a_let_stmt,pat,value,extra(p,tokens,[annotation,constraints.predicates.start,constraints.predicates.len,fallback,constraints.node]),start);
  }
  if at(p,tokens,t_kw_return) {
   let token=advance(p,tokens);
@@ -3596,6 +3600,29 @@ recursive fn comptime_if_statement(p: Parser&,source: const u8[:],tokens: const 
  let fallback=trailing_comptime_else(p,source,tokens);
  return add(p,tokens,a_comptime_if,condition,body,fallback,start);
 }
+// A condition or subject that `use` marks as a whole. Its calls then run where
+// it is evaluated: on each round of a loop, and only up to the operand that
+// decides an `and` or `or`.
+recursive fn subject(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
+ let start=current(p,tokens).start;
+ let marked=eat(p,tokens,t_kw_use);
+ let value=expression(p,source,tokens);
+ return if marked {marked_use(p,tokens,value,start)} else {value};
+}
+fn marked_use(p: Parser&,tokens: const Token[:],value: Id,start: u32) -> Id {
+ if p.failure!=Error.none {return 0;}
+ let marked=add(p,tokens,a_group,value,ast::use_group,p.use_adapter,start);
+ if p.failure!=Error.none {return 0;}
+ p.tree.spans.items[marked]=p.tree.span(value);
+ return marked;
+}
+// What a pattern of an `if let` or `while let` is matched against.
+recursive fn matched_subject(p: Parser&,source: const u8[:],tokens: const Token[:],segments: List,start: u32) -> Id {
+ let marked=eat(p,tokens,t_kw_use);
+ var value=expression(p,source,tokens);
+ if segments.len!=0 && p.failure==Error.none { value=build_template_match_expr(p,tokens,value,segments,start); }
+ return if marked {marked_use(p,tokens,value,start)} else {value};
+}
 recursive fn trailing_else(p: Parser&,source: const u8[:],tokens: const Token[:]) -> Id {
  let saved=p.index; newlines(p,tokens);
  if !eat(p,tokens,t_kw_else) { p.index=saved; return 0; }
@@ -3614,8 +3641,7 @@ recursive fn trailing_else(p: Parser&,source: const u8[:],tokens: const Token[:]
   var pat: Id=0; var seg_list=List {};
   if string_pattern_ahead(p,tokens) { pat,seg_list=string_pattern(p,source,tokens); }
   else { pat=pattern(p,source,tokens); }
-  expect(p,tokens,t_equal); let raw_val=expression(p,source,tokens);
-  let value=if seg_list.len!=0 && p.failure==Error.none { build_template_match_expr(p,tokens,raw_val,seg_list,else_start) } else { raw_val };
+  expect(p,tokens,t_equal); let value=matched_subject(p,source,tokens,seg_list,else_start);
   expect(p,tokens,t_colon); let body=inline_or_suite(p,source,tokens); let fallback=trailing_else(p,source,tokens);
   let nested=add(p,tokens,a_if_let_stmt,pat,value,extra(p,tokens,[body,fallback]),else_start);
   return list_node(p,tokens,a_block,[nested],else_start);
@@ -3629,13 +3655,13 @@ recursive fn if_statement(p: Parser&,source: const u8[:],tokens: const Token[:])
   var pat: Id=0; var seg_list=List {};
   if string_pattern_ahead(p,tokens) { pat,seg_list=string_pattern(p,source,tokens); }
   else { pat=pattern(p,source,tokens); }
-  expect(p,tokens,t_equal); let raw_val=expression(p,source,tokens);
-  let value=if seg_list.len!=0 && p.failure==Error.none { build_template_match_expr(p,tokens,raw_val,seg_list,start) } else { raw_val };
+  expect(p,tokens,t_equal); let value=matched_subject(p,source,tokens,seg_list,start);
   expect(p,tokens,t_colon); let body=inline_or_suite(p,source,tokens); let fallback=trailing_else(p,source,tokens);
   return add(p,tokens,a_if_let_stmt,pat,value,extra(p,tokens,[body,fallback]),start);
  }
- let condition=expression(p,source,tokens);
- if eat(p,tokens,t_kw_then) { let consequence=expression(p,source,tokens); expect(p,tokens,t_kw_else); let fallback=expression(p,source,tokens); return add(p,tokens,a_if_expr,condition,consequence,fallback,start); }
+ let marked=at(p,tokens,t_kw_use);
+ let condition=subject(p,source,tokens);
+ if !marked && eat(p,tokens,t_kw_then) { let consequence=expression(p,source,tokens); expect(p,tokens,t_kw_else); let fallback=expression(p,source,tokens); return add(p,tokens,a_if_expr,condition,consequence,fallback,start); }
  expect(p,tokens,t_colon); let body=inline_or_suite(p,source,tokens); let fallback=trailing_else(p,source,tokens); return add(p,tokens,a_if_stmt,condition,body,fallback,start);
 }
 fn is_place_before_colon(p: Parser&,tokens: const Token[:]) -> bool {
@@ -3695,13 +3721,12 @@ recursive fn while_statement(p: Parser&,source: const u8[:],tokens: const Token[
   var pat: Id=0; var seg_list=List {};
   if string_pattern_ahead(p,tokens) { pat,seg_list=string_pattern(p,source,tokens); }
   else { pat=pattern(p,source,tokens); }
-  expect(p,tokens,t_equal); let raw_val=expression(p,source,tokens);
-  let value=if seg_list.len!=0 && p.failure==Error.none { build_template_match_expr(p,tokens,raw_val,seg_list,start) } else { raw_val };
+  expect(p,tokens,t_equal); let value=matched_subject(p,source,tokens,seg_list,start);
   expect(p,tokens,t_colon);
   let body=inline_or_suite(p,source,tokens);
   return add(p,tokens,a_while_let_stmt,pat,value,extra(p,tokens,[body,label]),start);
  }
- let cond=expression(p,source,tokens);
+ let cond=subject(p,source,tokens);
  expect(p,tokens,t_colon);
  let body=inline_or_suite(p,source,tokens);
  return add(p,tokens,a_while_stmt,cond,body,label,start);
@@ -4297,8 +4322,8 @@ fn lower_string_case(p: Parser&,tokens: const Token[:],value: Id,arms: const Id[
 recursive fn case_expression(p: Parser&,source: const u8[:],tokens: const Token[:],statement_arm: bool=false) -> Id {
  let start=expect(p,tokens,t_kw_case).start;
  var values=ScratchIdBuffer {};
- values.push(expression(p,source,tokens));
- while p.failure==Error.none && eat(p,tokens,t_comma) { values.push(expression(p,source,tokens)); }
+ values.push(subject(p,source,tokens));
+ while p.failure==Error.none && eat(p,tokens,t_comma) { values.push(subject(p,source,tokens)); }
  expect(p,tokens,t_kw_of); expect(p,tokens,t_newline); expect(p,tokens,t_indent);
  newlines(p,tokens);
  var arms=ScratchIdBuffer {};

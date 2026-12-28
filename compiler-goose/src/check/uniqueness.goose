@@ -332,6 +332,10 @@ root struct Analyzer {
     records: Record[>..<] = [],
     entries: Entry[>..<] = [],
     open_cache: u8[>..<] = [],
+    // Whether a handler can keep a view that an operation gets, by its label. 0: not known yet, 1: no, 2: yes.
+    keeps_cache: u8[>..<] = [],
+    // The same for all operations of a row.
+    row_keeps_cache: u8[>..<] = [],
     holds_cache: u8[>..<] = [],
     write_item: dictionary<u32, u32> = dictionary<u32, u32> {},
     nominal_index: dictionary<u64, u32> = dictionary<u64, u32> {},
@@ -552,6 +556,8 @@ fn resetAnalyzer(a: Analyzer&) {
     a.records.clear();
     a.entries.clear();
     a.open_cache.clear();
+    a.keeps_cache.clear();
+    a.row_keeps_cache.clear();
     a.holds_cache.clear();
     a.write_item.clear();
     resetUniqDict(a.nominal_index);
@@ -1286,6 +1292,8 @@ fn analyzeSelectedWith(analyzer: Analyzer&, module: const Module&, collect_origi
     analyzer.inner.resize(node_count, false);
     analyzer.lent_arguments.resize(node_count, false);
     analyzer.open_cache.resize(type_count, 0);
+    analyzer.keeps_cache.resize(module.types.operations.len, 0);
+    analyzer.row_keeps_cache.resize(module.types.effects.rows.len, 0);
     analyzer.holds_cache.resize(type_count, 0);
     analyzer.owns_cache.resize(type_count, 0);
     analyzer.lends_cache.resize(type_count, 0);
@@ -5146,8 +5154,10 @@ fn keptViews(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, dec
         let row = m.types.effects.rows[n.c];
         if open && by == Keeps.nothing && choosable(self_, m, row.tail) { by = Keeps.unknown; }
         for label in m.types.effects.labels[row.labels.start..row.labels.start + row.labels.len] {
+            // Few operations keep views, and a long row is searched for each that does.
+            if !operationKeepsViews(self_, m, label) { continue; }
             let performed = performs(m, own_row, label);
-            if !(open || performed) || !operationKeepsViews(self_, m, label) { continue; }
+            if !(open || performed) { continue; }
             by = Keeps.operation;
             own_keeps = own_keeps || performed;
         }
@@ -5508,13 +5518,10 @@ fn holdsKeeper(self_: Analyzer&, m: const Module&, ty: u32, takers: bool = false
         let n = m.types.node(at);
         match n.tag {
             function => {
-                let row = m.types.effects.rows[n.c];
                 if takers {
                     if m.types.node(n.a).tag != types::Tag.usage && lends(self_, m, n.a) && arrowsKeep(self_, m, at) { return true; }
                 } else {
-                    for label in m.types.effects.labels[row.labels.start..row.labels.start + row.labels.len] {
-                        if operationKeepsViews(self_, m, label) { return true; }
-                    }
+                    if rowKeepsViews(self_, m, n.c) { return true; }
                 }
                 pending.push(n.b);
             },
@@ -5564,9 +5571,7 @@ fn arrowsKeep(self_: Analyzer&, m: const Module&, ty: u32) -> bool {
     while cur != 0 && m.types.node(cur).tag == types::Tag.function {
         let row = m.types.effects.rows[m.types.node(cur).c];
         if choosable(self_, m, row.tail) { return true; }
-        for label in m.types.effects.labels[row.labels.start..row.labels.start + row.labels.len] {
-            if operationKeepsViews(self_, m, label) { return true; }
-        }
+        if rowKeepsViews(self_, m, m.types.node(cur).c) { return true; }
         cur = plainType(m, m.types.node(cur).b);
     }
     return cur == 0;
@@ -5640,9 +5645,27 @@ fn argumentKept(self_: Analyzer&, m: const Module&, node: u32) -> bool {
     }
     return lends(self_, m, ty) || (openType(self_, m, ty) && !storage::isArray(m.types, ty));
 }
+fn rowKeepsViews(self_: Analyzer&, m: const Module&, row: u32) -> bool {
+    let known = self_.row_keeps_cache[row];
+    if known != 0 { return known == 2; }
+    let labels = m.types.effects.rows[row].labels;
+    var result = false;
+    for label in m.types.effects.labels[labels.start..labels.start + labels.len] {
+        if operationKeepsViews(self_, m, label) { result = true; break; }
+    }
+    self_.row_keeps_cache[row] = if result { 2 } else { 1 };
+    return result;
+}
 fn operationKeepsViews(self_: Analyzer&, m: const Module&, label: effects::Label) -> bool {
     // Foreign code keeps nothing.
     if label == types::foreign_operation { return false; }
+    let known = self_.keeps_cache[label];
+    if known != 0 { return known == 2; }
+    let result = operationMayKeepViews(self_, m, label);
+    self_.keeps_cache[label] = if result { 2 } else { 1 };
+    return result;
+}
+fn operationMayKeepViews(self_: Analyzer&, m: const Module&, label: effects::Label) -> bool {
     let performed = m.types.operation(label);
     if performed.identity.unit == 0xffffffff { return false; }
     for name in m.operation_names {
