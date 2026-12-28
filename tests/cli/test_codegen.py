@@ -232,9 +232,9 @@ class Codegen(unittest.TestCase):
         module, wat = self.build("../../compiler-goose/tests/fixtures/unread_results", "--no-cache")
         functions = dict(re.findall(r"^  \(func \$(\S+) (.*?)(?=^  \()", wat, re.M | re.S))
         # All six calls through word share one check across the match arms.
-        self.assertEqual(generation_checks(named_body(wat, "shape")), 1)
-        # A copy that only gives the constructor reads nothing but the tag.
         parts = [body for name, body in functions.items() if name.startswith("part.named.shape#")]
+        self.assertEqual(max(map(generation_checks, parts)), 1)
+        # A copy that only gives the constructor reads nothing but the tag.
         self.assertTrue(any(re.match(r"[^\n]*\(result i32\)", body) and "load" not in body for body in parts), parts)
         for body in parts:
             self.assertLessEqual(generation_checks(body), 1, body)
@@ -267,10 +267,13 @@ class Codegen(unittest.TestCase):
         # Another array can come back from these.
         self.assertEqual(results("replace"), [3])
         self.assertEqual(sorted(results("each_or_other")), [1, 3])
-        # Large results are plain ones as well.
-        self.assertEqual(results("find"), [17])
+        # Of 17 results, two callers each read a few, which come from copies of their own.
+        self.assertEqual(results("find"), [])
+        found = [body for name, body in functions.items() if name.startswith("part.named.find#")]
+        self.assertEqual(sorted(len(re.search(r"\(result ([^)]*)\)", body)[1].split()) for body in found), [2, 3])
         # The end of a function has no arrays to keep that it only was given.
-        self.assertNotIn("call $runtime.take_array", named_body(wat, "find"))
+        for body in found:
+            self.assertNotIn("call $runtime.take_array", body)
         for name, argument, expected in [
             ("walked", "2", "#[3, 3, 6, 9, 9, 8, 11, 1572]"), ("walked", "5", "#[7, 7, 10, 10, 10, 11, 14, 1223]"),
             ("replaced", "9", "#[7, 1, 2, 3, 4, 5, 6, 89451]"), ("applied", "1", "#[1, 3, 10, 4, 5, 8, 7, 375]"),
