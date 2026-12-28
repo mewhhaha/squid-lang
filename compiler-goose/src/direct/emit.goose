@@ -5468,6 +5468,7 @@ fn replayParallelEvents(
             if !ok { return false, Error.none; }
             if !replayHandlers(call_spec, ev_insts[..]) { return false, Error.none; }
             var spec_id: u32 = 0;
+            var refused = false;
             let existing_spec = findCallSpec(g, call_spec);
             var reused_inst = false;
             if existing_spec != 0 {
@@ -5480,15 +5481,17 @@ fn replayParallelEvents(
             }
             if !reused_inst {
                 let chosen, accepted = allocateCallSpec(g, BindingRef { unit, binding }, call_spec, limit);
-                // A refused specialization can still lead to a specialized
-                // worker, whose internal entry this caller doesn't know, and
-                // never takes the extra words of a threaded one. Only one that
-                // keeps its effect rows is called as the worker assumed.
-                if !accepted && (call_spec.effect_vars_len == 0 || call_spec.threaded.unit != 0) { return false, Error.none; }
+                // The refused function never takes the extra words of a
+                // threaded specialization.
+                if !accepted && call_spec.threaded.unit != 0 { return false, Error.none; }
+                refused = !accepted;
                 spec_id = chosen;
             }
             let real_id, err = namedWithSpec(g, BindingRef { unit, binding }, ty, spec_id, unused_holes, g.units[site_unit - 1], 0, ev_ctx);
             if err != Error.none { return false, err; }
+            // Serial emission may call a specialized worker's internal entry
+            // instead, which this caller doesn't know.
+            if refused && squid_direct_function::mayHaveWorkerSpec(g, real_id) { return false, Error.none; }
             ev_vals.push(g.s.instances[real_id].function);
             ev_insts.push(real_id);
         } else if tag == PAR_EV_REFUSED_SPEC {

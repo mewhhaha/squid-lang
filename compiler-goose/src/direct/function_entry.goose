@@ -5440,6 +5440,17 @@ fn findWorkerSpec(g: const Generator&, id: u32) -> i64, i64 {
     return -1, -1;
 }
 
+// Whether `resolveWorkerSpec` could find a worker for a caller of `id`.
+// Registers nothing.
+fn mayHaveWorkerSpec(g: Generator&, id: u32) -> bool {
+    let key = g.s.instances[id].key;
+    if key.kind != emit::InstanceKind.named || key.parent != 0 || g.s.instances[id].closure || g.s.instances[id].inferring { return false; }
+    if emit::hasWorkerSpec(g, id) { return true; }
+    if g.s.instances[id].emitted { return false; }
+    let _, found = analyzeWorkerSCC(g, id);
+    return found;
+}
+
 // Looks up or lazily registers a specialized recursive worker SCC for named instance `id`.
 fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     let key = g.s.instances[id].key;
