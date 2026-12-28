@@ -1224,6 +1224,22 @@ together during a pass even as the renderer updates one or two faces
 at a time. A camera cut refreshes all six faces. Hidden surfaces and
 the changing silhouette of the rival still limit the approximation.
 
+The [lighting pass](shaders/light.vert) also measures the diffuse
+light reaching the paint. It divides each face of the reflection cube
+into sixteen patches and weights them by their solid angles. Nine
+spherical harmonic coefficients per colour describe the light for
+any panel normal. Between two adjacent patches, a nearby silhouette
+moves across more of the sky than one farther away. The difference in
+radiance across that edge and its estimated range give a first-order
+correction for distance from the probe. An edge shared by two faces
+gets half weight in each.
+
+The vertex shader does this work on the three vertices of a single
+triangle covering the view. Each painted pixel evaluates the resulting
+polynomials using its normal and position. The correction fades with
+distance from the player's car and is limited to 36 percent either
+way. The lighter renderer keeps the six face averages.
+
 The mountain mesh runs under the near tiles to close the valley in long
 downhill views. The valley floor uses 128 rays. A fan of triangles
 joins it to 768 rays around the skyline. The rings stay close together
