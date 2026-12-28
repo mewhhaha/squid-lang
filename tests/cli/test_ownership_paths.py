@@ -4158,3 +4158,212 @@ io run (x: U32): U32 =>
   return d.xs[0] + bad.xs[0]
 """
         self.compile(shell_bypass, "own_argument")
+
+    def test_wave18_polymorphic_open_record_and_indexed_smuggling(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        reject_cases = [
+            ("open_param_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  return w
+@[noinline]
+func edit_xs (own w) =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  w := smuggle self pool
+  w := edit_xs self
+  return 0u32
+"""),
+            ("open_direct_write", "aliased_update", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  w := smuggle self pool
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return 0u32
+"""),
+            ("boxed_smuggle_id", "own_argument", f"""const pool: #[U32] = #[10u32, 20u32]
+type Big is data = $Big {{ xs: #[U32], {pad} }}
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  return w
+@[noinline]
+func id_big (own w: Big): Big => return w
+io run (n: U32): U32 =>
+  let w = $Big {{ xs: #[1u32, 2u32], {pad_init} }}
+  w := smuggle self pool
+  w := id_big self
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return 0u32
+"""),
+            ("tuple_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  return (w, 1u32)
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  let (w2, _) = smuggle w pool
+  let _ = edit_xs w2
+  return 0u32
+"""),
+            ("chained_update", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  w.tag := 7u32
+  return w
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  w := smuggle self pool
+  w := edit_xs self
+  return 0u32
+"""),
+            ("field_read_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> b =>
+  w.xs := b.xs
+  return w
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  let src = $Small { xs: pool, tag: 0u32 }
+  w := smuggle self src
+  w := edit_xs self
+  return 0u32
+"""),
+            ("helper_pass_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  w.xs := v
+  return w
+func pass (own w) -> (v: a) => return smuggle w v
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  w := pass self pool
+  w := edit_xs self
+  return 0u32
+"""),
+            ("indexed_open_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { rows: #[#[U32]], tag: U32 }
+func smuggle (own w) -> (v: a) =>
+  if 0u32 < w.rows.length:
+    w.rows[0] := v
+  return w
+@[noinline]
+func edit_row (own w: Small): Small =>
+  if 0u32 < w.rows.length and 0u32 < w.rows[0].length:
+    w.rows[0][0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { rows: #[#[1u32]], tag: n }
+  w := smuggle self pool
+  w := edit_row self
+  return 0u32
+"""),
+            ("pick_second_bare_array", "aliased_update", """const pool: #[U32] = #[10u32, 20u32]
+type Box is data = $Box { xs: #[U32] }
+@[noinline]
+func pick_second (own b) -> p => return p
+io run (n: U32): U32 =>
+  let b = $Box { xs: #[1u32, 2u32] }
+  let xs = pick_second b pool
+  if 0u32 < xs.length:
+    xs[0] := n
+  return pool[0]
+"""),
+            ("indexed_read_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+type Rows is data = $Rows { rows: #[#[U32]] }
+func smuggle (own w) -> b =>
+  if 0u32 < b.rows.length:
+    w.xs := b.rows[0u32]
+  return w
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  let src = $Rows { rows: #[pool] }
+  w := smuggle self src
+  w := edit_xs self
+  return 0u32
+"""),
+            ("method_at_read_smuggle", "own_argument", """const pool: #[U32] = #[10u32, 20u32]
+type Small is data = $Small { xs: #[U32], tag: U32 }
+type Rows is data = $Rows { rows: #[#[U32]] }
+func smuggle (own w) -> b =>
+  if 0u32 < b.rows.length:
+    w.xs := b.rows.at 0u32
+  return w
+@[noinline]
+func edit_xs (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := 99u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: n }
+  let src = $Rows { rows: #[pool] }
+  w := smuggle self src
+  w := edit_xs self
+  return 0u32
+"""),
+        ]
+        for label, code, src in reject_cases:
+            with self.subTest(reject=label):
+                self.compile(src, code)
+
+        valid = """type Small is data = $Small { xs: #[U32], tag: U32 }
+func set_tag (own w) -> (v: a) =>
+  w.tag := v
+  return w
+func copy_tag (own w) -> b =>
+  w.tag := b.tag
+  return w
+func write_at (own w) -> (v: a) =>
+  if 0u32 < w.xs.length:
+    w.xs[0] := v
+  return w
+func replace_xs (own w) -> (own v: a) =>
+  w.xs := v
+  return w
+@[noinline]
+func bump (own w: Small): Small =>
+  if 0u32 < w.xs.length: w.xs[0] := w.xs[0] + 1u32
+  return w
+io run (n: U32): U32 =>
+  let w = $Small { xs: #[1u32, 2u32], tag: 0u32 }
+  let src = $Small { xs: #[7u32], tag: n }
+  w := set_tag self 3u32
+  w := copy_tag self src
+  w := write_at self (n + 10u32)
+  w := bump self
+  let head = w.xs[0] + w.tag
+  w := replace_xs self #[head, src.xs[0]]
+  w := bump self
+  return w.xs[0] + w.xs[1]
+"""
+        self.compile(valid)
+        self.assertEqual(cli("run", self.module, "run", "5"), "29")

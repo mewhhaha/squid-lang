@@ -24084,6 +24084,82 @@ fn storageOpPreservesHandleOn(g: Generator&, f: const Fn&, m: const Module&, id:
         calleePreservesArrayHandle(g, f, m, id, self_b);
 }
 
+recursive fn blockExitsReturnAlias(m: const Module&, block_id: u32, id: u32, aliases: const u32[256]&, alias_len: i64, depth: i64 = 0) -> bool {
+    if id == 0 { return true; }
+    if depth > 24 { return false; }
+    let n = m.node(id);
+    match n.tag {
+        return_ => {
+            if n.b == block_id {
+                return n.c == 0 && exprReturnsBoxAlias(m, n.a, aliases, alias_len, depth + 1);
+            }
+            return blockExitsReturnAlias(m, block_id, n.a, aliases, alias_len, depth + 1);
+        },
+        suite, use_batch, block_, product, record, array, array_op, storage => {
+            for ch in m.children(id) {
+                if !blockExitsReturnAlias(m, block_id, ch, aliases, alias_len, depth + 1) { return false; }
+            }
+            return true;
+        },
+        bind => { return blockExitsReturnAlias(m, block_id, n.b, aliases, alias_len, depth + 1); },
+        pattern_bind => {
+            return blockExitsReturnAlias(m, block_id, n.b, aliases, alias_len, depth + 1) &&
+                blockExitsReturnAlias(m, block_id, n.c, aliases, alias_len, depth + 1);
+        },
+        if_stmt, if_value => {
+            return blockExitsReturnAlias(m, block_id, n.a, aliases, alias_len, depth + 1) &&
+                blockExitsReturnAlias(m, block_id, n.b, aliases, alias_len, depth + 1) &&
+                blockExitsReturnAlias(m, block_id, n.c, aliases, alias_len, depth + 1);
+        },
+        match_ => {
+            for mi in m.matchInputs(id) {
+                if !blockExitsReturnAlias(m, block_id, mi, aliases, alias_len, depth + 1) { return false; }
+            }
+            for arm in m.matchArms(id) {
+                if !blockExitsReturnAlias(m, block_id, arm.guard_, aliases, alias_len, depth + 1) ||
+                    !blockExitsReturnAlias(m, block_id, arm.body, aliases, alias_len, depth + 1) { return false; }
+            }
+            return true;
+        },
+        loop_ => {
+            let info = m.loopInfo(id);
+            return blockExitsReturnAlias(m, block_id, info.first, aliases, alias_len, depth + 1) &&
+                blockExitsReturnAlias(m, block_id, info.end, aliases, alias_len, depth + 1) &&
+                blockExitsReturnAlias(m, block_id, info.body, aliases, alias_len, depth + 1);
+        },
+        update => {
+            let uinfo = m.updateInfo(id);
+            if !blockExitsReturnAlias(m, block_id, uinfo.root, aliases, alias_len, depth + 1) ||
+                !blockExitsReturnAlias(m, block_id, uinfo.value, aliases, alias_len, depth + 1) { return false; }
+            for sel in m.updateSelectors(id) {
+                if sel.kind == core::UpdateKind.index &&
+                    !blockExitsReturnAlias(m, block_id, sel.index, aliases, alias_len, depth + 1) { return false; }
+            }
+            return true;
+        },
+        call => {
+            for arg in m.call(id).arguments {
+                if !blockExitsReturnAlias(m, block_id, arg, aliases, alias_len, depth + 1) { return false; }
+            }
+            return true;
+        },
+        apply, scalar, logical, associated, type_same => {
+            return blockExitsReturnAlias(m, block_id, n.a, aliases, alias_len, depth + 1) &&
+                blockExitsReturnAlias(m, block_id, n.b, aliases, alias_len, depth + 1);
+        },
+        project => { return blockExitsReturnAlias(m, block_id, n.a, aliases, alias_len, depth + 1); },
+        construct => { return blockExitsReturnAlias(m, block_id, n.b, aliases, alias_len, depth + 1); },
+        break_ => {
+            for bv in m.breakValues(id) {
+                if !blockExitsReturnAlias(m, block_id, bv, aliases, alias_len, depth + 1) { return false; }
+            }
+            return true;
+        },
+        reference, constant, panic, closure, constructor_function, primitive_function, operation_value, result_associated, staging, effect_reflection, type_constructor, contract_method => { return true; },
+        _ => { return false; },
+    }
+}
+
 recursive fn exprReturnsBoxAlias(m: const Module&, id: u32, aliases: const u32[256]&, alias_len: i64, depth: i64 = 0) -> bool {
     if id == 0 || depth > 16 { return false; }
     let n = m.node(id);
@@ -24094,13 +24170,19 @@ recursive fn exprReturnsBoxAlias(m: const Module&, id: u32, aliases: const u32[2
             return items.len != 0 && exprReturnsBoxAlias(m, items[items.len - 1], aliases, alias_len, depth + 1);
         },
         block_ => {
+            if n.c == 1 { return false; }
             let items = m.children(id);
             if items.len == 0 { return false; }
-            let last = m.node(items[items.len - 1]);
-            if last.tag == core::Tag.return_ && last.b == id {
-                return exprReturnsBoxAlias(m, last.a, aliases, alias_len, depth + 1);
+            for i in 0..(items.len - 1) {
+                if !blockExitsReturnAlias(m, id, items[i], aliases, alias_len, depth + 1) { return false; }
             }
-            return exprReturnsBoxAlias(m, items[items.len - 1], aliases, alias_len, depth + 1);
+            let last_id = items[items.len - 1];
+            if !blockExitsReturnAlias(m, id, last_id, aliases, alias_len, depth + 1) { return false; }
+            let last = m.node(last_id);
+            if last.tag == core::Tag.return_ && last.b == id {
+                return last.c == 0 && exprReturnsBoxAlias(m, last.a, aliases, alias_len, depth + 1);
+            }
+            return m.typeOf(last_id) == types::never || exprReturnsBoxAlias(m, last_id, aliases, alias_len, depth + 1);
         },
         if_value => {
             return (m.typeOf(n.b) == types::never || exprReturnsBoxAlias(m, n.b, aliases, alias_len, depth + 1)) &&
@@ -24709,6 +24791,414 @@ recursive fn scanBoxCarryHandleInvariance(
             for child in m.children(id) {
                 if !scanBoxCarryHandleInvariance(g, f, m, loop_id, carry_at, box_ty, child, aliases, alias_len,
                     offs, tys, used_len, clobbered_mask, budget, inline_depth, in_helper, helper_return_ok, record_reads, base_off) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        constant, reference, panic, spark, closure, constructor_function, primitive_function, type_same, type_constructor, operation_value, contract_method => {
+            return true;
+        },
+        _ => { return false; },
+    }
+}
+
+// Resolve a single field/tuple step on an unboxed record/tuple/single-ctor
+// nominal, returning its start word offset and field type.
+fn unboxedFieldWordOffset(g: Generator&, m: const Module&, agg_ty: Ty, proj_id: u32) -> u32, Ty, bool {
+    var cur = agg_ty;
+    var steps: i64 = 0;
+    while steps < 4 && tagOf(g, cur) == wasmty::Tag.nominal {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(cur);
+        if pk_err != Error.none || is_pk { return 0, wasmty::never, false; }
+        let cases, cerr = g.types.variants(cur);
+        if cerr != Error.none || cases.len != 1 { return 0, wasmty::never, false; }
+        cur = g.types.variant_payloads[cases.payloads];
+        steps += 1;
+    }
+    let bx, bxerr = g.types.boxed(cur);
+    if bxerr != Error.none || bx { return 0, wasmty::never, false; }
+    let tag = tagOf(g, cur);
+    if tag == wasmty::Tag.tuple {
+        let proj = m.projection(proj_id);
+        let variants = m.projectionVariants(proj_id);
+        if variants.len != 1 || proj.nominal.decl != 0 { return 0, wasmty::never, false; }
+        let idx = variants[0].field as i64;
+        let items = g.types.tupleItems(cur);
+        if idx >= items.len { return 0, wasmty::never, false; }
+        var woff: u32 = 0;
+        for i in 0..idx {
+            let lay, lerr = g.types.layout(items[i]);
+            if lerr != Error.none { return 0, wasmty::never, false; }
+            woff += lay.len as u32;
+        }
+        return woff, items[idx], true;
+    }
+    if tag == wasmty::Tag.record {
+        let name, nok = projectionFieldName(g, m, proj_id);
+        if !nok { return 0, wasmty::never, false; }
+        let pos = g.types.findField(cur, name);
+        if pos < 0 { return 0, wasmty::never, false; }
+        var woff: u32 = 0;
+        for i in 0..pos {
+            let lay, lerr = g.types.layout(g.types.recordField(cur, i).ty);
+            if lerr != Error.none { return 0, wasmty::never, false; }
+            woff += lay.len as u32;
+        }
+        return woff, g.types.recordField(cur, pos).ty, true;
+    }
+    return 0, wasmty::never, false;
+}
+
+// Resolve a projection chain rooted at an alias of an unboxed carried aggregate.
+recursive fn unboxedFieldPathWordOffset(
+    g: Generator&,
+    m: const Module&,
+    agg_ty: Ty,
+    id: u32,
+    aliases: const u32[256]&,
+    alias_len: i64,
+    depth: i64 = 0,
+) -> u32, Ty, bool {
+    if depth > 6 || id == 0 { return 0, wasmty::never, false; }
+    let n = m.node(id);
+    if n.tag != core::Tag.project { return 0, wasmty::never, false; }
+    let rb = localRef(m, n.a);
+    if rb != 0 && inAlias256(aliases, alias_len, rb) {
+        return unboxedFieldWordOffset(g, m, agg_ty, n.b);
+    }
+    if m.node(n.a).tag == core::Tag.project {
+        let parent_off, parent_ty, pok = unboxedFieldPathWordOffset(g, m, agg_ty, n.a, aliases, alias_len, depth + 1);
+        if !pok { return 0, wasmty::never, false; }
+        let sub_off, sub_ty, sok = unboxedFieldWordOffset(g, m, parent_ty, n.b);
+        if !sok { return 0, wasmty::never, false; }
+        return parent_off + sub_off, sub_ty, true;
+    }
+    return 0, wasmty::never, false;
+}
+
+recursive fn markUnboxedArrayLeafWords(g: Generator&, ty: Ty, base_word: u32, mask: u64&, depth: i64 = 0) -> bool {
+    if ty <= wasmty::never { return true; }
+    if depth > 8 || base_word >= 64 { return false; }
+    let holds, herr = g.holdsMemory(ty);
+    if herr != Error.none { return false; }
+    if !holds { return true; }
+    let bx, bxerr = g.types.boxed(ty);
+    if bxerr != Error.none || bx { return false; }
+    let tag = tagOf(g, ty);
+    if isMutableOwnerTag(tag) {
+        if !g.types.arrayFrozen(ty) { mask |= (1 as u64) << base_word; }
+        return true;
+    }
+    if tag == wasmty::Tag.view || tag == wasmty::Tag.function { return true; }
+    if tag == wasmty::Tag.nominal {
+        let is_pk, _, pk_err = g.types.packedBitfieldCarrier(ty);
+        if pk_err != Error.none { return false; }
+        if is_pk { return true; }
+        let cases, cerr = g.types.variants(ty);
+        if cerr != Error.none || cases.len != 1 { return false; }
+        return markUnboxedArrayLeafWords(g, g.types.variant_payloads[cases.payloads], base_word, mask, depth + 1);
+    } else if tag == wasmty::Tag.record {
+        let count = g.types.node(ty).b as i64;
+        var woff = base_word;
+        for i in 0..count {
+            let fty = g.types.recordField(ty, i).ty;
+            if !markUnboxedArrayLeafWords(g, fty, woff, mask, depth + 1) { return false; }
+            let lay, lerr = g.types.layout(fty);
+            if lerr != Error.none { return false; }
+            woff += lay.len as u32;
+        }
+        return true;
+    } else if tag == wasmty::Tag.tuple {
+        let items = g.types.tupleItems(ty);
+        var woff = base_word;
+        for fty in items {
+            if !markUnboxedArrayLeafWords(g, fty, woff, mask, depth + 1) { return false; }
+            let lay, lerr = g.types.layout(fty);
+            if lerr != Error.none { return false; }
+            woff += lay.len as u32;
+        }
+        return true;
+    }
+    return false;
+}
+
+// Scan a loop body for an unboxed carried aggregate (`agg_ty`, <= 64 words),
+// recording which array-leaf start words are read/mutated (`used_mask`) and
+// which have their handles replaced (`clobbered_mask`).
+recursive fn scanUnboxedCarryHandleInvariance(
+    g: Generator&,
+    f: const Fn&,
+    m: const Module&,
+    loop_id: u32,
+    carry_at: i64,
+    agg_ty: Ty,
+    id: u32,
+    aliases: u32[256]&,
+    alias_len: i64&,
+    used_mask: u64&,
+    clobbered_mask: u64&,
+    budget: i64&,
+) -> bool {
+    if id == 0 { return true; }
+    if budget <= 0 { return false; }
+    budget -= 1;
+    let n = m.node(id);
+    match n.tag {
+        suite, use_batch, block_ => {
+            for child in m.children(id) {
+                if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, child, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        project => {
+            let woff, fty, ok = unboxedFieldPathWordOffset(g, m, agg_ty, id, aliases, alias_len, 0);
+            if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.a, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                return false;
+            }
+            if ok { let _ = markUnboxedArrayLeafWords(g, fty, woff, used_mask, 0); }
+            return true;
+        },
+        update => {
+            let info = m.updateInfo(id);
+            if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, info.root, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                return false;
+            }
+            let selectors = m.updateSelectors(id);
+            for sel in selectors {
+                if sel.kind == core::UpdateKind.index {
+                    if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, sel.index, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                        return false;
+                    }
+                }
+            }
+            let rb = localRef(m, info.root);
+            let root_is_alias = rb != 0 && inAlias256(aliases, alias_len, rb);
+            let path = m.updatePath(id);
+            if root_is_alias && selectors.len == 0 && path.len == 0 && info.self_binding != 0 {
+                addAlias256(aliases, alias_len, info.self_binding);
+            }
+            if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, info.value, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                return false;
+            }
+            if !root_is_alias { return true; }
+            if selectors.len == 0 && path.len == 0 {
+                let vb = localRef(m, info.value);
+                if vb != 0 && (inAlias256(aliases, alias_len, vb) || (info.self_binding != 0 && vb == info.self_binding)) {
+                    return true;
+                }
+                if exprReturnsBoxAlias(m, info.value, aliases, alias_len, 0) { return true; }
+                return false;
+            }
+            var cur_ty = agg_ty;
+            var total_woff: u32 = 0;
+            var has_index = false;
+            var field_steps: i64 = 0;
+            var total_steps: i64 = 0;
+            if selectors.len != 0 {
+                total_steps = selectors.len;
+                for sel in selectors { if sel.kind == core::UpdateKind.index { has_index = true; break; } }
+                for sel, si in selectors {
+                    if sel.kind != core::UpdateKind.field {
+                        if si == 0 { return false; }
+                        break;
+                    }
+                    let step_off, next_ty, ok = unboxedFieldWordOffset(g, m, cur_ty, sel.projection);
+                    if !ok {
+                        if field_steps == 0 { return false; }
+                        break;
+                    }
+                    total_woff += step_off;
+                    cur_ty = next_ty;
+                    field_steps += 1;
+                    if isMutableOwnerTag(tagOf(g, cur_ty)) || tagOf(g, cur_ty) == wasmty::Tag.view { break; }
+                }
+            } else if path.len != 0 {
+                total_steps = path.len;
+                for pid in path {
+                    let step_off, next_ty, ok = unboxedFieldWordOffset(g, m, cur_ty, pid);
+                    if !ok {
+                        if field_steps == 0 { return false; }
+                        break;
+                    }
+                    total_woff += step_off;
+                    cur_ty = next_ty;
+                    field_steps += 1;
+                    if isMutableOwnerTag(tagOf(g, cur_ty)) || tagOf(g, cur_ty) == wasmty::Tag.view { break; }
+                }
+            } else { return false; }
+            if field_steps == 0 || total_woff >= 64 { return false; }
+            if !isMutableOwnerTag(tagOf(g, cur_ty)) || g.types.arrayFrozen(cur_ty) {
+                if !markUnboxedArrayLeafWords(g, cur_ty, total_woff, clobbered_mask, 0) { return false; }
+                return true;
+            }
+            let single_field = field_steps == total_steps && !has_index;
+            let preserves = has_index ||
+                (single_field && (directStorageOpPreservesHandle(g, f, m, info.value, info.self_binding) ||
+                                  calleePreservesArrayHandle(g, f, m, info.value, info.self_binding)));
+            if preserves {
+                used_mask |= (1 as u64) << total_woff;
+            } else {
+                clobbered_mask |= (1 as u64) << total_woff;
+            }
+            return true;
+        },
+        call => {
+            let ci = m.call(id);
+            for arg in ci.arguments {
+                if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, arg, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                    return false;
+                }
+            }
+            let target = if ci.target.binding != 0 { g.resolve(m, ci.target) } else { BindingRef { 0, 0 } };
+            if target.unit != 0 && target.binding != 0 && g.hasUnit(target.unit) {
+                let tm .= g.units[target.unit - 1];
+                let own_mask = tm.binding(target.binding).capability_parameters.own;
+                for arg, ai in ci.arguments {
+                    let ab = localRef(m, arg);
+                    if ab != 0 && inAlias256(aliases, alias_len, ab) {
+                        if own_mask != 0 && (ai >= 32 || ((own_mask >> (ai as u32)) & 1) != 0) {
+                            return false;
+                        }
+                    }
+                }
+            } else {
+                for arg in ci.arguments {
+                    let ab = localRef(m, arg);
+                    if ab != 0 && inAlias256(aliases, alias_len, ab) { return false; }
+                }
+            }
+            return true;
+        },
+        bind => {
+            if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.b, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                return false;
+            }
+            if n.c >= 2 {
+                let _, is_cell = withCellType(g, f, n.c - 2);
+                if is_cell { return true; }
+            }
+            let bn = m.node(n.b);
+            var is_alias = false;
+            if bn.tag == core::Tag.reference {
+                is_alias = inAlias256(aliases, alias_len, localRef(m, n.b));
+            } else if bn.tag == core::Tag.update {
+                let uinfo = m.updateInfo(n.b);
+                let urb = localRef(m, uinfo.root);
+                if urb != 0 && inAlias256(aliases, alias_len, urb) {
+                    is_alias = true;
+                }
+            } else if bn.tag == core::Tag.if_value || bn.tag == core::Tag.match_ || bn.tag == core::Tag.block_ || bn.tag == core::Tag.suite {
+                is_alias = exprReturnsBoxAlias(m, n.b, aliases, alias_len, 0);
+            }
+            if is_alias { addAlias256(aliases, alias_len, n.a); }
+            return true;
+        },
+        if_stmt, if_value => {
+            if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.a, aliases, alias_len, used_mask, clobbered_mask, budget) ||
+                !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.b, aliases, alias_len, used_mask, clobbered_mask, budget) ||
+                !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.c, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                return false;
+            }
+            for merge in m.branchMerges(id) {
+                if inAlias256(aliases, alias_len, merge.then_binding) && inAlias256(aliases, alias_len, merge.else_binding) {
+                    addAlias256(aliases, alias_len, merge.result);
+                }
+            }
+            return true;
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, inp, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                    return false;
+                }
+            }
+            for arm in m.matchArms(id) {
+                if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, arm.guard_, aliases, alias_len, used_mask, clobbered_mask, budget) ||
+                    !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, arm.body, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                    return false;
+                }
+            }
+            if m.matchArms(id).len == 2 {
+                for merge in m.branchMerges(id) {
+                    if inAlias256(aliases, alias_len, merge.then_binding) && inAlias256(aliases, alias_len, merge.else_binding) {
+                        addAlias256(aliases, alias_len, merge.result);
+                    }
+                }
+            }
+            return true;
+        },
+        break_ => {
+            let vals = m.breakValues(id);
+            for child in vals {
+                if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, child, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                    return false;
+                }
+            }
+            if carry_at >= 0 && n.a == loop_id {
+                if carry_at >= vals.len || !inAlias256(aliases, alias_len, localRef(m, vals[carry_at])) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        return_ => {
+            return scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.a, aliases, alias_len, used_mask, clobbered_mask, budget);
+        },
+        pattern_bind => {
+            return scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.b, aliases, alias_len, used_mask, clobbered_mask, budget) &&
+                scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.c, aliases, alias_len, used_mask, clobbered_mask, budget);
+        },
+        loop_ => {
+            let ninfo = m.loopInfo(id);
+            if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, ninfo.first, aliases, alias_len, used_mask, clobbered_mask, budget) ||
+                !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, ninfo.end, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                return false;
+            }
+            var carried_alias = false;
+            for nc in m.loopCarries(id) {
+                if inAlias256(aliases, alias_len, nc.incoming) {
+                    carried_alias = true;
+                    addAlias256(aliases, alias_len, nc.iteration);
+                }
+            }
+            if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, ninfo.body, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                return false;
+            }
+            if carried_alias {
+                for nc, nci in m.loopCarries(id) {
+                    if inAlias256(aliases, alias_len, nc.incoming) {
+                        if nc.backedge != 0 && !inAlias256(aliases, alias_len, nc.backedge) { return false; }
+                        if ninfo.can_exit {
+                            var br_bud: i64 = 1024;
+                            if !innerLoopBreaksPreserveAlias(m, ninfo.body, id, nci, aliases, alias_len, br_bud) {
+                                return false;
+                            }
+                        }
+                        addAlias256(aliases, alias_len, nc.outgoing);
+                    }
+                }
+            }
+            return true;
+        },
+        apply => {
+            if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.a, aliases, alias_len, used_mask, clobbered_mask, budget) ||
+                !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.b, aliases, alias_len, used_mask, clobbered_mask, budget) {
+                return false;
+            }
+            let ab = localRef(m, n.b);
+            if ab != 0 && inAlias256(aliases, alias_len, ab) { return false; }
+            return true;
+        },
+        scalar, associated, logical, result_associated => {
+            return scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.a, aliases, alias_len, used_mask, clobbered_mask, budget) &&
+                scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, n.b, aliases, alias_len, used_mask, clobbered_mask, budget);
+        },
+        product, record, array, array_op, storage, construct => {
+            for child in m.children(id) {
+                if !scanUnboxedCarryHandleInvariance(g, f, m, loop_id, carry_at, agg_ty, child, aliases, alias_len, used_mask, clobbered_mask, budget) {
                     return false;
                 }
             }
@@ -25883,6 +26373,29 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
             }
         }
     }
+    // Snapshot pre-loop `checked_grows` for unboxed carried aggregates so
+    // nested loops carrying the same unboxed record reuse outer hoisted handles
+    // without re-emitting generation checks.
+    var pre_unboxed_grows: CheckedGrow[64] = [CheckedGrow {}; 64];
+    var pre_unboxed_grows_len: i64 = 0;
+    if !f.exported && !(g.s.has_rt && mayFork(g, f)) && f.checked_grows_len != 0 {
+        for carry, ci in carries {
+            let inv = g.s.vals[incoming.start + ci];
+            let iv = g.s.vals[iteration.start + ci];
+            if iv.len < 2 || iv.len > 64 || inv.len != iv.len || inv.ty != iv.ty ||
+                isMutableOwnerTag(tagOf(g, iv.ty)) || ownedBoxCandidate(g, f, iv) ||
+                !unboxedHoldsViewOrArray(g, iv.ty, 0) { continue; }
+            for woff in 0..((iv.len as i64) - 1) {
+                let s0 = w(g, inv, woff);
+                let s1 = w(g, inv, woff + 1);
+                let cg = findCheckedGrow(f, s0, s1);
+                if cg >= 0 && pre_unboxed_grows_len < 64 {
+                    pre_unboxed_grows[pre_unboxed_grows_len] = f.checked_grows[cg];
+                    pre_unboxed_grows_len += 1;
+                }
+            }
+        }
+    }
     if !body_no_resize {
         var sel_budget: i64 = 2048;
         let allow_open = f.evidence_context == 0 && !mayFork(g, f);
@@ -26492,6 +27005,52 @@ recursive fn emitLoop(g: Generator&, f: Fn&, id: u32, info: core::LoopInfo) -> V
                     }
                 }
             }
+        }
+        // Hoist handle-invariant array leaves of unboxed carried aggregates
+        // (e.g. an unboxed `PictureAccess` whose array fields are only pushed
+        // or indexed in place across the loop).
+        if !mayFork(g, f) {
+        for carry, ci in carries {
+            let iv = g.s.vals[iteration.start + ci];
+            let inv = g.s.vals[incoming.start + ci];
+            if iv.len < 2 || iv.len > 64 || isMutableOwnerTag(tagOf(g, iv.ty)) ||
+                ownedBoxCandidate(g, f, iv) || !unboxedHoldsViewOrArray(g, iv.ty, 0) { continue; }
+            var aliases: u32[256] = [0; 256];
+            var alias_len: i64 = 0;
+            addAlias256(aliases, alias_len, carry.iteration);
+            var used_mask: u64 = 0;
+            var clobbered_mask: u64 = 0;
+            var sbud: i64 = 16384;
+            if !scanUnboxedCarryHandleInvariance(g, f, m, id, ci, iv.ty, info.body, aliases, alias_len,
+                used_mask, clobbered_mask, sbud) { continue; }
+            if carry.backedge != 0 && !inAlias256(aliases, alias_len, carry.backedge) { continue; }
+            let inv_mask = used_mask & ~clobbered_mask;
+            if inv_mask == 0 { continue; }
+            for woff in 0..((iv.len as i64) - 1) {
+                if ((inv_mask >> (woff as u32)) & 1) == 0 { continue; }
+                let leaf_ty = flatLeafArrayTy(g, iv.ty, woff as u32);
+                if leaf_ty <= wasmty::never || !isMutableOwnerTag(tagOf(g, leaf_ty)) || g.types.arrayFrozen(leaf_ty) { continue; }
+                let s0 = w(g, iv, woff);
+                let s1 = w(g, iv, woff + 1);
+                if findDirectArrayBySlot(f, s0) >= 0 || findWorkerR(g, f, s0, s1) >= 0 || findCheckedGrow(f, s0, s1) >= 0 { continue; }
+                var reused_outer = false;
+                if inv.len == iv.len && inv.ty == iv.ty && pre_unboxed_grows_len != 0 {
+                    let is0 = w(g, inv, woff);
+                    let is1 = w(g, inv, woff + 1);
+                    for pgi in 0..pre_unboxed_grows_len {
+                        let pg = pre_unboxed_grows[pgi];
+                        if pg.slot == is0 && pg.generation == is1 {
+                            recordCheckedGrow(f, s0, s1, pg.entry);
+                            reused_outer = true;
+                            break;
+                        }
+                    }
+                }
+                if !reused_outer && f.checked_grows_len < 120 {
+                    let _ = ensureCheckedGrow(g, f, Val { leaf_ty, iv.start + (woff as u32), 2 });
+                }
+            }
+        }
         }
     }
     if selective_resize && f.checked_arrays_len < 120 {

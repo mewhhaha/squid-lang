@@ -4826,7 +4826,7 @@ io run_spans (k: U32): U32 =>
     def test_wave16_open_record_deferred_lent_result_and_borrowed_arg_guard(self):
         pad = ", ".join(f"p{i}: U32" for i in range(18))
         pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
-        module, wat = self.wave7("w16_deferred_lent", f"""const pool: #[U32] = #[1u32, 2u32]
+        base_defs = f"""const pool: #[U32] = #[1u32, 2u32]
 type CannonAccess is data = $CannonAccess {{ count: #[1; U32], shots: #[U32] }}
 type Buildings is data = $Buildings {{ sites: #[U32] }}
 type World is data = $World {{ cannons: CannonAccess, buildings: Buildings, xs: #[U32], {pad} }}
@@ -4870,7 +4870,29 @@ func move_and_launch (own access) -> (sites: U32) -> (count: U32) =>
         access.cannons.count[0] := slot + 1u32
       access := put_site_into access i 5u32
   return access
+"""
+        module, wat = self.wave7("w16_deferred_lent", base_defs + f"""
+io run_ok (n: U32): #[U32] =>
+  let w = $World {{
+    cannons: $CannonAccess {{ count: #[0u32], shots: #[0u32, 0u32] }},
+    buildings: $Buildings {{ sites: #[1u32, 2u32] }},
+    xs: #[0u32],
+    {pad_init},
+  }}
+  w := move_and_launch self n 2u32
+  return #[w.cannons.count[0], w.cannons.shots[0], w.cannons.shots[1], w.buildings.sites[0]]
+""")
+        ok_body = loop_body(wat, "move_and_launch")
+        ok_lines = [line.strip() for line in ok_body.splitlines()]
+        ok_muts = sum(
+            1 for i in range(len(ok_lines) - 1)
+            if ok_lines[i] == "i32.const -2147483648" and ok_lines[i + 1] == "i32.and"
+        )
+        self.assertEqual(ok_muts, 0, ok_body)
+        self.assertEqual(cli("run", module, "run_ok", "1"), "#[2, 1, 2, 5]")
 
+        smuggle_path = Path(module).parent / "w16_deferred_lent_smuggle.sq"
+        smuggle_path.write_text(base_defs + f"""
 @[noinline]
 func smuggle_borrowed (own w) -> (v: a) =>
   w.xs := v
@@ -4883,16 +4905,6 @@ func write_after_smuggle (own w: World) -> (x: U32): U32 =>
     w.xs[0] := x
   return if 0u32 < w.xs.length then w.xs[0] else 0u32
 
-io run_ok (n: U32): #[U32] =>
-  let w = $World {{
-    cannons: $CannonAccess {{ count: #[0u32], shots: #[0u32, 0u32] }},
-    buildings: $Buildings {{ sites: #[1u32, 2u32] }},
-    xs: #[0u32],
-    {pad_init},
-  }}
-  w := move_and_launch self n 2u32
-  return #[w.cannons.count[0], w.cannons.shots[0], w.cannons.shots[1], w.buildings.sites[0]]
-
 io run_trap (x: U32): U32 =>
   let w = $World {{
     cannons: $CannonAccess {{ count: #[0u32], shots: #[0u32] }},
@@ -4902,23 +4914,9 @@ io run_trap (x: U32): U32 =>
   }}
   return write_after_smuggle w x
 """)
-        ok_body = loop_body(wat, "move_and_launch")
-        ok_lines = [line.strip() for line in ok_body.splitlines()]
-        ok_muts = sum(
-            1 for i in range(len(ok_lines) - 1)
-            if ok_lines[i] == "i32.const -2147483648" and ok_lines[i + 1] == "i32.and"
-        )
-        self.assertEqual(ok_muts, 0, ok_body)
-        trap_body = named_body(wat, "write_after_smuggle")
-        trap_lines = [line.strip() for line in trap_body.splitlines()]
-        trap_muts = sum(
-            1 for i in range(len(trap_lines) - 1)
-            if trap_lines[i] == "i32.const -2147483648" and trap_lines[i + 1] == "i32.and"
-        )
-        self.assertGreaterEqual(trap_muts, 1, trap_body)
-        self.assertEqual(cli("run", module, "run_ok", "1"), "#[2, 1, 2, 5]")
-        trapped = subprocess.run([CLI, "run", module, "run_trap", "9"], capture_output=True, text=True, timeout=30)
-        self.assertNotEqual(trapped.returncode, 0)
+        rejected = subprocess.run([CLI, "check", smuggle_path], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("aliased_update", rejected.stdout + rejected.stderr)
 
     def test_wave17_concrete_return_writability_and_cache_eviction(self):
         pad = ", ".join(f"p{i}: U32" for i in range(18))
@@ -5064,3 +5062,111 @@ io run_nested (n: U32): U32 =>
         self.assertEqual(generation_checks(nest_after), 0, nest_body)
         self.assertEqual(cli("run", module, "run_break", "4"), "7")
         self.assertEqual(cli("run", module, "run_nested", "2"), "10")
+
+    def test_wave18_generic_nominal_whole_box_and_effectful_return_writability(self):
+        pad = ", ".join(f"p{i}: U32" for i in range(18))
+        pad_init = ", ".join(f"p{i}: 0u32" for i in range(18))
+        module, wat = self.wave7("w18_generic_box_effect_ret", f"""type Pool a is data = $Pool {{ dense: #[a], sparse: #[U32] }}
+type World is data = $World {{ vals: Pool U32, out: #[U32], {pad} }}
+type Tick is effect = {{ bump: U32 -> U32 }}
+
+@[noinline]
+func emit_row (n: U32): #[U32] ! {{ Tick }} =>
+  let xs: #[U32] = #[]
+  for i in 0..n:
+    use v <- Tick.bump i
+    xs := @storage.push self v
+  return xs
+
+@[noinline]
+func step_world (own w: World) -> (n: U32): (U32, World) ! {{ Tick }} =>
+  if n == 0u32:
+    return (0u32, w)
+  use row <- emit_row n
+  for i in 0..n:
+    row := @storage.push self (i + 1u32)
+    if i < w.vals.dense.length:
+      w.vals.dense[i] := w.vals.dense[i] + row[i]
+  let count = row.length
+  w.out := row
+  return (count, w)
+
+@[noinline]
+func drive (own w: World) -> (n: U32): #[U32] ! {{ Tick }} =>
+  use (count, next_w) <- step_world w n
+  w := next_w
+  for i in 0..count:
+    if i < w.out.length and i < w.vals.dense.length:
+      w.out[i] := w.out[i] + w.vals.dense[i]
+  return w.out
+
+io run_ok (n: U32): #[U32] =>
+  let h: Tick = handler go:
+    func bump x => return x + 10u32
+    try:
+      use res <- go ()
+      return res
+  return use @handle h (func () =>
+    let w = $World {{ vals: $Pool {{ dense: #[1u32, 2u32, 3u32], sparse: #[0u32] }}, out: #[], {pad_init} }}
+    return use drive w n)
+""")
+        for fn in ("step_world", "drive"):
+            body = loop_body(wat, fn)
+            lines = [line.strip() for line in body.splitlines()]
+            mut_guards = sum(
+                1 for i in range(len(lines) - 1)
+                if lines[i] == "i32.const -2147483648" and lines[i + 1] == "i32.and"
+            )
+            self.assertEqual(mut_guards, 0, f"{fn}:\n{body}")
+        self.assertEqual(cli("run", module, "run_ok", "2"), "#[21, 24, 4, 2]")
+        self.assertEqual(cli("run", module, "run_ok", "0"), "#[]")
+
+    def test_wave18_unboxed_carried_aggregate_handle_hoisting(self):
+        module, wat = self.wave7("w18_unboxed_carry_hoist", """type Acc is data = $Acc { out: #[U32], scratch: #[U32], count: U32 }
+
+@[noinline]
+func build_grid (rows: U32) -> (cols: U32) -> (own acc: Acc): Acc =>
+  for r in 0..rows:
+    for c in 0..cols:
+      let idx = r * cols + c
+      if idx < acc.scratch.length:
+        let v = acc.scratch[idx] + idx
+        acc.out := @storage.push self v
+      else:
+        acc.out := @storage.push self idx
+      acc.count := self + 1u32
+  return acc
+
+io run_ok (n: U32): #[U32] =>
+  let acc = $Acc { out: #[], scratch: #[10u32, 20u32, 30u32, 40u32], count: 0u32 }
+  acc := build_grid n 2u32 self
+  return #[acc.count, acc.out.length, if 0u32 < acc.out.length then acc.out[0] else 0u32, if 3u32 < acc.out.length then acc.out[3] else 0u32]
+""")
+        body = loop_body(wat, "build_grid")
+        _, after_loop = body.split("loop ", 1)
+        self.assertEqual(generation_checks(after_loop), 0, body)
+        self.assertEqual(cli("run", module, "run_ok", "2"), "#[4, 4, 10, 43]")
+
+    def test_wave18_early_block_exit_carry_replacement_soundness(self):
+        module, wat = self.wave7("w18_early_exit_carry", """type Acc is data = $Acc { out: #[U32], tag: U32 }
+
+@[noinline]
+func swap_on_early_exit (n: U32) -> (own acc: Acc): Acc =>
+  for i in 0..n:
+    acc := do:
+      if i == 1u32:
+        return[do] $Acc { out: #[70u32, 80u32], tag: i }
+      let next = acc
+      next.out := @storage.push self (i + 1u32)
+      next.tag := i
+      return[do] next
+    if 0u32 < acc.out.length:
+      acc.out[0] := acc.out[0] + 1u32
+  return acc
+
+io run_ok (n: U32): #[U32] =>
+  let acc = $Acc { out: #[10u32], tag: 0u32 }
+  acc := swap_on_early_exit n self
+  return #[acc.tag, acc.out.length, if 0u32 < acc.out.length then acc.out[0] else 0u32, if 1u32 < acc.out.length then acc.out[1] else 0u32]
+""")
+        self.assertEqual(cli("run", module, "run_ok", "3"), "#[2, 3, 72, 80]")
