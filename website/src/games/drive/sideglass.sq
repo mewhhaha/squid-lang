@@ -22,7 +22,7 @@ pub type Cut is data = $Cut {
 
 pub func cut (id: U32): Cut => case id of
   1 => $Cut { foot: -0.347, head: -0.279, wide: 0.162, thin: 0.072, door: 0.066, quarter: 0.073 }
-  2 => $Cut { foot: -0.490, head: -0.398, wide: 0.322, thin: 0.180, door: 0.046, quarter: 0.114 }
+  2 => $Cut { foot: -0.456, head: -0.416, wide: 0.290, thin: 0.153, door: 0.043, quarter: 0.075 }
   3 => $Cut { foot: -0.251, head: -0.242, wide: 0.238, thin: 0.215, door: 0.040, quarter: 0.094 }
   4 => $Cut { foot: -0.485, head: -0.442, wide: 0.531, thin: 0.084, door: 0.079, quarter: 0.161 }
   5 => $Cut { foot: -0.193, head: -0.183, wide: 0.222, thin: 0.122, door: 0.091, quarter: 0.096 }
@@ -158,8 +158,8 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let lead = rail a b
   let trail = rail d e
   if lead.length < 9 or trail.length < 9: return out
-  let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw then 0.021 else if id == fleet.escort then 0.013 else 0.031) / (hi.y - lo.y)
-  let top = 1.0 - (if id == fleet.trabant then 0.037 else if id == fleet.bmw then 0.031 else if id == fleet.trueno then 0.043 else if id == fleet.escort then 0.044 else 0.051) / (hi.y - lo.y)
+  let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw or id == fleet.golf then 0.021 else if id == fleet.escort then 0.013 else 0.031) / (hi.y - lo.y)
+  let top = 1.0 - (if id == fleet.trabant then 0.037 else if id == fleet.bmw or id == fleet.golf then 0.031 else if id == fleet.trueno then 0.043 else if id == fleet.escort then 0.044 else 0.051) / (hi.y - lo.y)
   let post = if id == fleet.escort then 0.043 else if id == fleet.trabant then 0.042 else if id == fleet.bmw then 0.062 else 0.055
   let low = between lo hi bottom
   let high = between lo hi top

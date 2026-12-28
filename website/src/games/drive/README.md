@@ -754,7 +754,8 @@ tangent as a planar approximation.
 
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
 panel. The top of the frame is 72 mm below the crown on the 601 S,
-101 mm below on the Escort, 66 mm on the 325i and 42 mm on the other cars.
+101 mm below on the Escort, 66 mm on the 325i, 58 mm on the Golf and
+42 mm on the two remaining cars.
 A shallow crown rolls into a tighter
 bend above the windscreen and rear window. Each bend takes its final
 slope from the pane beneath it. The edge folds over the rubber and
@@ -854,8 +855,21 @@ remaining travel. The pinched grille, two chrome quarter bumpers and side stripe
 The [earlier two-door saloon](https://commons.wikimedia.org/wiki/File:1971_Ford_Escort_1300_L_Rear.jpg)
 shows the boot vents and inset tail lamps.
 
-The short bumpers, two main beams, narrow pillars and sloped rear lamps
-in [golf.sq](golf.sq) follow [Golf II GTI A-5212, photos A and B](https://historicdb.fia.com/car/volkswagen-19-golf-gti).
+The 1984 **Golf II GTI** is the 112 PS, eight-valve Type 19E.
+[Volkswagen Classic](https://www.volkswagen-newsroom.com/en/golf-2-gti-19841991-19502)
+shows the early nose in B2025NR00397 and B2025NR00401 and dates the
+extra high beams, red bumper strips and twin tailpipes to the 1985 update.
+The two round lamps, slim bumpers, front quarter windows, steep hatch,
+rear wiper and sloping tail lamp edges in [golf.sq](golf.sq) follow
+[Golf II GTI A-5212, photos A and B](https://historicdb.fia.com/car/volkswagen-19-golf-gti).
+We estimated the profiles by matching the wheels and body corners in
+both photographs. The number boards, cage and mud flaps belong to the game.
+
+[crew.sq](crew.sq) fits the exterior model's front cage legs to each
+windscreen. The tube centres sit 77 mm behind the centre tangent measured
+along its normal. This leaves space for the 22 mm tube radius, the bow
+in the glass and the seal. The geometry test checks clearance at the
+front and rear glass and under the roof for all six cages.
 
 The short roof, rounded quarter glass and two side inserts of the 205
 follow the white car on the first spread of the 1985 brochure.
@@ -970,7 +984,8 @@ these disc diameters and drum bores, in millimetres.
 Every car has a different wheel face. The models interpret the optional
 14-inch alloy in the [GT Apex equipment list](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=30),
 the BMW archive car's 14-inch alloy with eighteen flared openings,
-pressed steel on the Golf and Escort, the
+the fourteen openings and dark centre cover in the Golf's A-5212 photo,
+the pressed steel wheel on the Escort, the
 [205's twelve-hole wheel](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=8)
 and the 601's exposed [steel rim and bearing cap](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg). The Escort and Trabant use 13-inch rims.
 Each vent opens through the metal. Below a projected radius of 14 pixels

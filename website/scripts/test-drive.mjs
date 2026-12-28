@@ -505,8 +505,8 @@ const summits = Array.from({ length: 12 }, (_, i) => 520 + i);
 // each sector catches extra openings away from the nominal centreline,
 // including gaps where two neighbouring sectors should meet.
 function rimVents(id, points, indices) {
-  const count = [8, 18, 16, 4, 12, 4][id];
-  const radius = [0.111, 0.129, 0.13, 0.104, 0.113, 0.122][id];
+  const count = [8, 18, 14, 4, 12, 4][id];
+  const radius = [0.111, 0.129, 0.125, 0.104, 0.113, 0.122][id];
   const clear = (angle) => {
     const y = Math.cos(angle) * radius,
       z = Math.sin(angle) * radius;
@@ -665,10 +665,12 @@ const lengths = [4.205, 4.325, 3.985, 3.978, 3.705, 3.51];
 const bodyWidths = [1.625, 1.645, 1.665, 1.572, 1.572, 1.505];
 const heights = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44];
 const glassTop = (car) =>
-  heights[car] - (car === 5 ? 0.072 : car === 3 ? 0.101 : car === 1 ? 0.066 : 0.042);
+  heights[car] -
+  (car === 5 ? 0.072 : car === 3 ? 0.101 : car === 1 ? 0.066 : car === 2 ? 0.058 : 0.042);
 
-// The outer lips of the 601 and Mk I hang below the inner tubs. Verify the
-// actual metal and trim against the swept tyre, including each chord
+const frontHubs = [0.6775, 0.7035, 0.7135, 0.655, 0.6965, 0.603];
+const rearHubs = [0.6725, 0.7075, 0.711, 0.656, 0.664, 0.6275];
+// Verify the actual metal and trim against the swept tyre, including each chord
 // of the arch. A supporting plane that clears all three corners of a
 // triangle clears every point on it through the entire bump travel.
 function checkArches(points, indices, car) {
@@ -677,7 +679,7 @@ function checkArches(points, indices, car) {
   const centre = r + 0.047; // nominal radius and jounce stop
   const room = Math.hypot(r, half - 0.022) + 0.003;
   for (const side of [1, -1]) {
-    const hub = car === 3 ? (side > 0 ? 0.655 : 0.656) : side > 0 ? 0.603 : 0.6275;
+    const hub = side > 0 ? frontHubs[car] : rearHubs[car];
     const axle = axleOffsets[car] + (side * wheelbases[car]) / 2;
     let count = 0;
     for (let k = 0; k < indices.length; k += 3) {
@@ -701,7 +703,7 @@ function checkArches(points, indices, car) {
       // this hub must be within one tyre radius of the triangle.
       const x = Math.max(0, Math.min(xa, xb, xc) - hub);
       const lean = car === 5 ? Math.sin(Math.PI / 40) : (centre + room - low) / (2 * hub);
-      if (side < 0 && x > half + 0.003 + r * lean + 0.003) continue;
+      if (side < 0 && (car === 3 || car === 5) && x > half + 0.003 + r * lean + 0.003) continue;
       const y = Math.max(0, (points[a + 1] + points[b + 1] + points[c + 1]) / 3 - centre);
       const z = (za + zb + zc) / 3;
       const limit = room * Math.hypot(x, y, z);
@@ -720,7 +722,7 @@ function checkArches(points, indices, car) {
 // have a matching triangle on the other side. Compare actual positions
 // so different normals or material splits cannot hide a gap.
 function checkPanelRims(points, indices, car) {
-  if (car === 5 || car === 3) checkArches(points, indices, car);
+  checkArches(points, indices, car);
   const length = lengths[car];
   const hem = glassTop(car);
   let high = 0,
@@ -824,7 +826,7 @@ function checkHeader(lip, glass, car) {
       if (Math.abs(p - end) > 0.085) continue;
       const slot = Math.round(x / 0.145) + 3;
       const arch =
-        (car === 5 ? 0.02 : car === 3 ? 0.021 : car === 1 ? 0.017 : 0) *
+        (car === 5 ? 0.02 : car === 3 ? 0.021 : car === 1 ? 0.017 : car === 2 ? 0.018 : 0) *
         (1 - (x / glass[i + 8]) ** 2);
       const along = ((h - top) * y + (p - end) * z) / length + arch;
       const normal = ((h - top) * Math.abs(z) - (p - end) * Math.sign(z) * y) / length;
@@ -992,7 +994,7 @@ function checkRainContacts(car, points, indices) {
   const at = (x, z) =>
     field[Math.floor(LENGTH / 2 + z * 50) * WIDTH + Math.floor(WIDTH / 2 + x * 50)];
   const roof = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44][car];
-  const bonnet = [0.818, 0.836, 0.79, 0.916, 0.75, 0.848][car];
+  const bonnet = [0.818, 0.836, 0.846, 0.916, 0.75, 0.848][car];
   assert.equal(field.length, WIDTH * LENGTH);
   for (const x of [-0.2, 0, 0.2]) {
     assert(Math.abs(at(x, -0.28) - roof) < 0.02, "rain misses roof " + car);
@@ -1078,10 +1080,42 @@ function checkApertures(car, points, indices, raw) {
   assert.equal(panes, car === 2 || car === 3 ? 3 : 2);
 }
 
+// The outside model carries the cage. A fixed front leg can protrude
+// through the curved screen after a change to the A pillar or roof.
+function cageVertices(points, car) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const paint = car === 0 ? 0x5795bd : 0xbab9b5;
+  const tubes = [];
+  for (let i = 0; i < points.length; i += 8)
+    if ((packed[i + 6] & 0xffffff) === paint && ((packed[i + 7] >>> 16) & 255) === 0)
+      tubes.push([points[i], points[i + 1], points[i + 2]]);
+  assert(tubes.length > 200);
+  return tubes;
+}
+
+function checkCage(car, tubes, glass) {
+  for (const k of [0, 16]) {
+    const y = glass[k + 1],
+      z = glass[k + 2];
+    const rise = glass[k + 9] - y,
+      run = glass[k + 10] - z;
+    const length = Math.hypot(rise, run);
+    const sign = k === 0 ? 1 : -1;
+    for (const [x, h, at] of tubes) {
+      assert(h < glass[k + 9] - 0.016, "roll hoop above headliner " + car);
+      const along = ((h - y) * rise + (at - z) * run) / length;
+      if (along < 0 || along > length) continue;
+      const gap = (sign * ((h - y) * run - (at - z) * rise)) / length - 0.088 * x * x;
+      assert(gap > 0.012, "cage against glass " + car + " at " + [x, h, at]);
+    }
+  }
+}
+
 function checkSideGlass(car, points, indices) {
   checkWetArea(car, points);
   checkHatchWiper(car, points);
-  const { edges: rimEdges, deck, seals, lip } = windowFrames.get(car);
+  const { edges: rimEdges, deck, seals, lip, tubes } = windowFrames.get(car);
+  checkCage(car, tubes, points);
   checkHeader(lip, points, car);
   const halfWidth = Math.abs(points[8]);
   for (const extent of seals) {
@@ -2005,7 +2039,7 @@ for (let batch = 0; batch < 64; batch++) {
           const surfaces = [
             [1971, 2086],
             [2145, 2160],
-            [2027, 2035],
+            [1981, 2015],
             [2015, 2015],
             [1888, 1861],
             [1786, 1807],
@@ -2031,6 +2065,7 @@ for (let batch = 0; batch < 64; batch++) {
             ...frameEdges(points, indices),
             seals: upperSeals(points, indices, car),
             lip: roofEdges(points, car),
+            tubes: cageVertices(points, car),
           });
         }
         if ((name >= 272 && name < 278) || name === 577 || name === 578)
@@ -3184,7 +3219,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [base, forward, rise, run] = condition.subarray(72 + 4 * car, 76 + 4 * car);
     assert(now >= -1.511 && now <= 0.259 && Math.abs(now - previous) < 5.3 * head[3] + 0.0001);
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
-    assert(Math.abs(base - [0.882, 0.878, 0.849, 0.932, 0.787, 0.905][id]) < 0.0001);
+    assert(Math.abs(base - [0.882, 0.878, 0.912, 0.932, 0.787, 0.905][id]) < 0.0001);
     assert(forward > 0.65 && forward < 1.02);
     // Check once against the actual glass plane in each body.
     const pad = dashboards.get(id);
@@ -3210,8 +3245,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const armAt = REAR_WIPERS + 4 * car;
     const sweeps = condition.subarray(armAt, armAt + 4);
     const [sill, back, up, slope] = condition.subarray(96 + 4 * car, 100 + 4 * car);
-    assert(Math.abs(sill - [0.915, 0.897, 0.865, 0.949, 0.864, 0.906][id]) < 0.0001);
-    assert(Math.abs(back + [1.812, 1.401, 1.89, 1.198, 1.637, 1.235][id]) < 0.0001);
+    assert(Math.abs(sill - [0.915, 0.897, 0.925, 0.949, 0.864, 0.906][id]) < 0.0001);
+    assert(Math.abs(back + [1.812, 1.401, 1.84, 1.198, 1.637, 1.235][id]) < 0.0001);
     assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
     if ([0, 2, 4].includes(id)) {
       // The tip must fit below the roof even in mid sweep.
@@ -3320,17 +3355,17 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     }
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
-    assert(Math.abs(lampsUp - [0.785, 0.64, 0.63, 0.616, 0.574, 0.756][id]) < 0.0001);
+    assert(Math.abs(lampsUp - [0.785, 0.64, 0.64, 0.616, 0.574, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking >= 0 && braking <= 1);
     const [backup, height, reach, flux] = lights.subarray(96 + 4 * car, 100 + 4 * car);
     assert.equal(backup < 0, id === 3 || id === 5);
-    assert(Math.abs(height - [0.661, 0.664, 0.734, 0.353, 0.563, 0.518][id]) < 1e-4);
+    assert(Math.abs(height - [0.661, 0.664, 0.794, 0.353, 0.563, 0.518][id]) < 1e-4);
     assert(
-      Math.abs(reach - 0.5 * lengths[id] - [-0.012, -0.001, 0.021, 0.045, 0.007, 0.064][id]) < 1e-4,
+      Math.abs(reach - 0.5 * lengths[id] - [-0.012, -0.001, 0.001, 0.045, 0.007, 0.064][id]) < 1e-4,
     );
     assert(flux >= 0 && flux <= 1);
-    const lampHeights = [0.665, 0.664, 0.621, 0.64, 0.612, braking > 0.14 ? 0.653 : 0.727];
+    const lampHeights = [0.665, 0.664, 0.681, 0.64, 0.612, braking > 0.14 ? 0.653 : 0.727];
     assert(Math.abs(tailUp - lampHeights[id]) < 0.0001);
     const key = 2 * id + Number(braking > 0.14);
     if (!checkedLamps.has(key)) {

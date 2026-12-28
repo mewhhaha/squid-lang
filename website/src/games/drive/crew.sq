@@ -3,6 +3,8 @@
 import { vec } from "./bits"
 import * as driver from "./driver"
 import * as interior from "./interior"
+import * as coach from "./coach"
+import * as roof from "./roof"
 import * as shape from "./shape"
 import { Shape, block, corner, rod, stuff, weave } from "./shape"
 import { Chassis } from "./fleet"
@@ -93,7 +95,16 @@ pub func floor (out: own Shape) -> (car: Chassis): Shape =>
   return block out (vec 0.0 0.211 (fleet.axle_mid car)) (interior.side_wall car) 0.053 footwell seat
 
 pub func build (out: own Shape) -> (car: Chassis): Shape =>
-  let high = car.height - 0.091
+  // Fit the cage to this shell. Measure the inset normal to the
+  // screen, including room for the lateral bow of the glass, a
+  // 22 mm tube radius and the thickness of the window seal.
+  let panel = coach.profile car.id
+  let header = roof.datum car
+  let high = min (car.height-0.091) (header-0.044)
+  let rake = (panel.sill_z-panel.screen_z)/(header-panel.waist)
+  let inset = 0.077*sqrt (1.0+rake*rake)
+  let rail = panel.screen_z + (header-high)*rake - inset
+  let base = panel.sill_z - inset
   let rim = if car.id == fleet.trueno then stuff 0xbd9557 0.46 0.55 shape.plain 0.72 else steel
   let driver = 0.0 - fleet.seat car.id
   let top = vec 0.548 high (-0.542)
@@ -108,8 +119,11 @@ pub func build (out: own Shape) -> (car: Chassis): Shape =>
     let knot = brace + (end-brace)*((anchor.z-brace.z)/(end.z-brace.z))
     out := rod self (vec (way*anchor.x) (anchor.y-0.007) anchor.z) knot 0.015 0.015 8 rim
     out := rod self brace (vec (0.0 - end.x) end.y end.z) 0.017 0.017 8 rim
-    out := rod self brace (vec (top.x * way) high 0.17) 0.021 0.021 8 rim
-    out := rod self (vec (top.x * way) high 0.17) (vec (0.632 * way) 0.664 0.78) 0.019 0.022 8 rim
+    let bend = vec (top.x * way) high rail
+    let knee = vec (0.621 * way) panel.waist base
+    out := rod self brace bend 0.021 0.021 8 rim
+    out := rod self bend knee 0.019 0.022 8 rim
+    out := rod self knee (vec (0.632 * way) 0.263 (base+0.021)) 0.022 0.022 8 rim
     if way == driver:
       out := controls self x
       out := lever self car
