@@ -100,6 +100,7 @@ const mirrored: U32 = 16
 const headlight: U32 = 32
 const glazing: U32 = 64
 const reflected: U32 = 128
+const doors: U32 = 256
 
 // Meshes and herds by name.
 const tiles: U32 = 0
@@ -1382,6 +1383,10 @@ func draws (state: State) -> (view: View) -> (economy: Bool) -> (seat: F32): #[U
     out := draw self axles (small_rim + car.chassis.id) no_herd first simple 0 0 0.0
     if not distant:
       out := draw self solid (shell + car.chassis.id) no_herd first shows coat badge brake
+      // Resolve the moving road before bending it through drops on
+      // our doors. The windscreen has a separate lens and wiper film.
+      let panes = if inside_it then doors else glazing
+      out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then panes else 0) coat badge brake
     if not inside_it and not distant:
       // Share the horn pad and spokes with the driver's view.
       out := draw self solid (hub + car.chassis.id) no_herd first shows coat badge brake
@@ -1392,7 +1397,6 @@ func draws (state: State) -> (view: View) -> (economy: Bool) -> (seat: F32): #[U
         out := draw self solid (clocks + car.chassis.id) no_herd first shows coat badge brake
       out := draw self solid occupant no_herd first shows coat badge brake
       out := draw self solid headgear no_herd first shows coat badge brake
-      out := draw self solid (glass + car.chassis.id) no_herd first (if shows == seen then glazing else 0) coat badge brake
       // Projected size in a 720-line view. A long lens on a trackside
       // camera keeps the close detail for longer than a wide chase view.
       let radius = 360.0 * car.chassis.radius / max 0.01 (far * view.high)

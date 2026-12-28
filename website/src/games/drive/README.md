@@ -1704,9 +1704,21 @@ the same pattern of water. The interior mirror stays dry.
 
 On the higher setting, the renderer traces the view through both
 interfaces of a drop into the lit cabin or scenery behind the window.
-The blur buffer holds a temporary copy of just the regions behind the
-nearby panes. Refraction reaches up to 3% of the image height and a
-depth test keeps the rays from picking up foreground objects.
+For the exterior view, the blur buffer holds a temporary copy of just
+the regions behind the nearby panes. Refraction reaches up to 3% of the
+image height and a depth test keeps the rays from picking up foreground
+objects.
+
+The [driver's view](shaders/side.frag) draws the same door glass after
+the scenery has taken on its motion blur. Drops refract the sharp image
+already saved for rain. The front and rear quads stay out of this pass
+so the wiped windscreen gets a single layer of water. Both the front
+and side windows use the [same optics](shaders/drop.glsl) for light
+bending through a droplet and reflecting back into the water at shallow
+angles. The side view projects the driver's pupil onto the window.
+The row lengths of this projection bound the ellipse of all 13 rays.
+If no bead or winding trail can reach it, the centre sample is enough.
+A photograph supplies a single ray for each aperture position instead.
 
 The [paint finish](shaders/light.frag) treats the body colour as diffuse
 light returned by dry enamel under an even sky. The clear resin and

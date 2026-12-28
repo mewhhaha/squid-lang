@@ -964,7 +964,9 @@ function checkSideGlass(car, points, indices) {
     const a = 8 * indices[k],
       b = 8 * indices[k + 1],
       c = 8 * indices[k + 2];
-    if (Math.abs((normals[a + 3] << 22) >> 22) < 0.7 * 511) continue;
+    const side = Math.abs((normals[a + 3] << 22) >> 22) >= 0.7 * 511;
+    assert.equal(side, k >= 12, "door panes follow the front and rear quads");
+    if (!side) continue;
     const sign = Math.sign(points[a]);
     lights[sign > 0 ? 1 : 0].add(a);
     const cross =
@@ -2307,6 +2309,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             uphill = false;
           const bodies = new Set();
           const wheelSets = new Map();
+          const clearPanes = new Set();
           const hubs = new Set(),
             drivers = new Set();
           for (let j = 0; j < parcel.length; j += 8) {
@@ -2333,6 +2336,15 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
               crown = true;
             }
             if (mesh >= 272 && mesh < 284) assert.equal(passes, 1);
+            // Every detailed car needs its glazing. In the driving
+            // view the player's door glass follows the road blur.
+            if (mesh >= 272 && mesh < 278) clearPanes.add(mesh - 272);
+            if (mesh >= 284 && mesh < 290) {
+              const slot = reply[i + 5 + j] / FRAMES_PER_CAR;
+              assert.equal(passes, slot === 0 && head[28] === 1 ? 256 : 64);
+              assert.equal(mesh - 284, skins.get(slot));
+              assert(clearPanes.delete(mesh - 284));
+            }
             if (mesh === 270 || (mesh >= 540 && mesh < 546)) {
               assert.equal(passes, 1);
               assert.equal(reply[i + 5 + j], 0);
@@ -2394,6 +2406,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
           assert.equal(hubs.size, 0);
           assert.equal(drivers.size, 0);
           assert.equal(wheelSets.size, 0);
+          assert.equal(clearPanes.size, 0);
           assert(crown && uphill);
         }
         if (reply[i] === 5) models = parcel;

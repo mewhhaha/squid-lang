@@ -114,6 +114,8 @@ import registration from "./drive/shaders/registration.glsl?raw";
 import lampOptics from "./drive/shaders/lamps.glsl?raw";
 import splashes from "./drive/shaders/splatter.glsl?raw";
 import wetPaint from "./drive/shaders/coat.glsl?raw";
+import dropOptics from "./drive/shaders/drop.glsl?raw";
+import driverDoor from "./drive/shaders/side.frag?raw";
 import wetPane from "./drive/shaders/pane.glsl?raw";
 import cabinSurface from "./drive/shaders/cabin.frag?raw";
 import waterSurface from "./drive/shaders/sheet.glsl?raw";
@@ -208,6 +210,7 @@ const MIRRORED = 16;
 const HEADLIGHT = 32;
 const GLAZING = 64;
 const REFLECTED = 128;
+const DOORS = 256;
 
 const RINGS = [11, 42, 136];
 const BEAM_SLOTS = [0, 1, 2, 3, 4, 5];
@@ -468,8 +471,9 @@ const rebound = rainfall + arrival + reboundVertex;
 const light = lattice + probe + illumination;
 const cabinFragment = lattice + aperture + wetPane + textile + cabinSurface;
 const cabinLight = lattice + aperture + bounce;
+const doorFragment = wetPane + dropOptics + driverDoor;
 const windowFragment = waterSurface + wetPane + probe + windowSurface;
-const viewFragment = waterSurface + cockpit + "\n" + show;
+const viewFragment = waterSurface + dropOptics + cockpit + "\n" + show;
 const glassFragment = "#define GLASS_SAMPLE\n" + viewFragment;
 const carVertex = panelMount + steering + solid;
 
@@ -1666,6 +1670,7 @@ class Painter {
     insideGlass = false,
   ): void {
     const gl = this.#gl;
+    const pane = bit === GLAZING || bit === DOORS;
     const clip = this.#frustum;
     clip.set(view ?? this.#blockData, this.#blockData);
     let last: Program | undefined;
@@ -1729,13 +1734,16 @@ class Painter {
       }
       const moving = draw.model !== NONE && (bit === SEEN || bit === MIRRORED || bit === REFLECTED);
       const kind = moving && draw.program !== AXLES ? (draw.brake > 1.5 ? 5 : 4) : draw.program;
-      const program =
-        bit === GLAZING
+      const door = bit === DOORS && !this.#weak;
+      const program = door
+        ? this.#program("driver window", solid, doorFragment)
+        : pane
           ? this.#program("windows", solid, windowFragment)
           : this.#surface(kind, pass);
       if (program !== last) {
         gl.useProgram(program.program);
         if (view) gl.uniformMatrix4fv(program.at("view"), false, view);
+        if (door) gl.uniform1f(program.at("pupil"), pass === "LIVE" ? 0.00165 : 0);
         if (bit === SEEN && kind === 0)
           gl.uniform2f(program.at("wake_cells"), this.#waterX, this.#waterZ);
         gl.uniform3fv(program.at("viewer"), viewer);
@@ -1843,7 +1851,7 @@ class Painter {
           gl.uniform4fv(program.at("sweep"), this.#condition, 48 + 4 * car, 4);
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
           gl.uniform4fv(program.at("hatch"), this.#condition, 96 + 4 * car, 4);
-          if (bit === GLAZING) {
+          if (pane) {
             gl.uniform4fv(program.at("blades"), this.#condition, BLADES + 4 * car, 4);
             gl.uniform1f(program.at("airflow"), this.#condition[AIRFLOW + car]!);
             gl.uniform1i(program.at("wet_front"), Number(car === 0 && this.#wetFront));
@@ -1891,6 +1899,12 @@ class Painter {
           mesh.indexType,
           offset,
         );
+      } else if (bit === DOORS) {
+        // body.cabin starts with the front and rear quads. Draw the
+        // door glass here without a second layer over the windscreen.
+        const side = 12;
+        const bytes = mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4;
+        gl.drawElements(gl.TRIANGLES, mesh.count - side, mesh.indexType, side * bytes);
       } else if (kind === 5 && mesh.bonnet > 0) {
         const offset = mesh.count * (mesh.indexType === gl.UNSIGNED_SHORT ? 2 : 4);
         gl.drawElements(gl.TRIANGLES, mesh.bonnet, mesh.indexType, offset);
@@ -2321,7 +2335,7 @@ class Painter {
     gl.disable(gl.BLEND);
     gl.viewport(0, 0, target.width, target.height);
   }
-  #rain(eye: V3, inside: boolean): void {
+  #rain(eye: V3, inside: boolean, still?: Matrix): void {
     const gl = this.#gl;
     const rain = this.#program("fall", fall, fallFragment);
     gl.useProgram(rain.program);
@@ -2330,6 +2344,17 @@ class Painter {
     const drops = Math.ceil((this.#weak ? 3840 : 9600) * (this.#blockData[284]! + 0.06));
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
     if (!this.#weak) this.#rainOnCars(eye, inside);
+    if (inside) {
+      // The wet door is fixed to the car. Reusing the rain pass's
+      // sharp frame here keeps the trees' motion vectors off the beads.
+      // A still photograph already has its own subpixel projection.
+      if (still) this.#sendFrame({ lens: still, unlens: inverse(still) });
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.FRONT);
+      this.#drawAll(DOORS, still ? "LIVE" : "", undefined, eye);
+      gl.cullFace(gl.BACK);
+      gl.disable(gl.CULL_FACE);
+    }
     gl.disable(gl.BLEND);
   }
 
@@ -2822,7 +2847,7 @@ class Painter {
       this.#drawReference(sharp, eye);
       // Each moving drop spans a single exposure. Resolve the world
       // first so ghosts of the last shower cannot stick to the road.
-      this.#rain(eye, head[28] === 1);
+      this.#rain(eye, head[28] === 1, still);
     }
 
     // Bright things glow: halve the picture a few times, and add it up again.
