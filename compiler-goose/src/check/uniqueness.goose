@@ -4404,7 +4404,12 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
                     var slot: i8 = -1;
                     if isNonUniqueStorage(m, n.ty) || (!owns(self_, m, n.ty) && lends(self_, m, n.ty)) { fact = none; }
                     else if weakened {
-                        if result_shell_slot >= 0 { fact = none; slot = result_shell_slot; } else { fact = shell; }
+                        if result_shell_slot >= 0 { fact = none; slot = result_shell_slot; }
+                        else if result_shell_slot == -1 { fact = shell; }
+                        else if named != 0 {
+                            reader(self_, m, named);
+                            fact = loanFact(self_, m, declaredResult(self_, m, named));
+                        } else { fact = none; }
                     }
                     return Value { fact: fact, exits: exits, shell_slot: slot, weakened_site: weakened_site, .. };
                 }
@@ -4585,7 +4590,12 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
             var slot: i8 = -1;
             if isNonUniqueStorage(m, n.ty) || (!owns(self_, m, n.ty) && lends(self_, m, n.ty)) { fact = none; }
             else if weakened {
-                if result_shell_slot >= 0 { fact = none; slot = result_shell_slot; } else { fact = shell; }
+                if result_shell_slot >= 0 { fact = none; slot = result_shell_slot; }
+                else if result_shell_slot == -1 { fact = shell; }
+                else if call_binding != 0 {
+                    reader(self_, m, call_binding);
+                    fact = loanFact(self_, m, declaredResult(self_, m, call_binding));
+                } else { fact = none; }
             }
             return Value { fact: fact, exits: exits, shell_slot: slot, weakened_site: weakened_site, .. };
         }
@@ -4644,7 +4654,12 @@ recursive fn visitNode(self_: Analyzer&, m: const Module&, id: u32, unpack: u32)
                 var slot: i8 = -1;
                 if isNonUniqueStorage(m, n.ty) || (!owns(self_, m, n.ty) && lends(self_, m, n.ty)) { fact = none; }
                 else if weakened {
-                    if result_shell_slot >= 0 { fact = none; slot = result_shell_slot; } else { fact = shell; }
+                    if result_shell_slot >= 0 { fact = none; slot = result_shell_slot; }
+                    else if result_shell_slot == -1 { fact = shell; }
+                    else if call_binding != 0 {
+                        reader(self_, m, call_binding);
+                        fact = loanFact(self_, m, declaredResult(self_, m, call_binding));
+                    } else { fact = none; }
                 }
                 return Value { fact: fact, exits: exits, shell_slot: slot, weakened_site: weakened_site, .. };
             }
@@ -7155,8 +7170,20 @@ fn resultBorrowsField(self_: Analyzer&, m: const Module&, binding: u32, actual: 
         if pos < 32 && (mask >> (pos as! u32)) & 1 != 0 { continue; }
         let input = unwrapUsage(m, arrow.a);
         if occurs(m, variable, input, true, 0) { continue; }
+        let actual_in = unwrapUsage(m, signature.a);
         var budget: i64 = 64;
-        if parameterLoan(self_, m, binding, input, variable, unwrapUsage(m, signature.a), budget, known[..]) != 0 { return true; }
+        if parameterLoan(self_, m, binding, input, variable, actual_in, budget, known[..]) != 0 { return true; }
+        if !copiedInput(m, binding, input) && (actual_in == 0 || holdsOwner(self_, m, actual_in)) {
+            for iv in m.types.list(m.binding(binding).scheme.variables) {
+                if !occurs(m, iv, input, true, 0) { continue; }
+                let sub_in = if unwrapUsage(m, input) == iv { actual_in } else if actual_in != 0 { inputVariable(self_, m, input, iv, actual_in) } else { unknown_borrow };
+                if sub_in != 0 && sub_in != unknown_borrow && !holdsOwner(self_, m, sub_in) { continue; }
+                var sbud: i64 = 64;
+                var seen: u64[64] = [0; 64];
+                var seen_len: i64 = 0;
+                if storedReaches(self_, m, binding, iv, variable, sub_in, sbud, 0, false, seen, seen_len) { return true; }
+            }
+        }
     }
     return false;
 }
@@ -8079,6 +8106,107 @@ fn sameContainerShellSlot(self_: Analyzer&, m: const Module&, param_raw: u32, re
     }
     return false, -1;
 }
+// True when scheme type variable `input` (from a borrowed argument whose
+// concrete instantiation `actual_ty` holds an owner) can be stored into an
+// open-record or indexed-storage field that flows into `ret_ty`.
+// Fails closed (returns true) on budget, depth, or visited-set exhaustion.
+recursive fn storedReaches(self_: Analyzer&, m: const Module&, binding: u32, input: u32, ret_ty: u32, actual_ty: u32, budget: i64&, depth: i64, mutated: bool, seen: u64[64]&, seen_len: i64&) -> bool {
+    let cur = unwrapUsage(m, input);
+    if occurs(m, cur, ret_ty, true, 0) { return true; }
+    if !borrowVariable(m, cur) { return false; }
+    let key = ((binding as u64) << 33) | ((cur as u64) << 1) | (if mutated { 1 } else { 0 });
+    for si in 0..seen_len { if seen[si] == key { return false; } }
+    if budget <= 0 || depth > 16 || seen_len >= 64 { return true; }
+    seen[seen_len] = key;
+    seen_len += 1;
+    budget -= 1;
+    let goals = m.binding(binding).scheme.obligations;
+    for goal in m.obligations[goals.start..goals.start + goals.len] {
+        if goal.kind == types::ObligationKind.update {
+            let target = unwrapUsage(m, finalType(m, goal.result));
+            if target != cur && borrowVariable(m, target) {
+                if occurs(m, cur, goal.other, true, 0) {
+                    if storedReaches(self_, m, binding, target, ret_ty, unknown_borrow, budget, depth + 1, true, seen, seen_len) { return true; }
+                }
+                if unwrapUsage(m, goal.ty) == cur {
+                    if storedReaches(self_, m, binding, target, ret_ty, unknown_borrow, budget, depth + 1, mutated, seen, seen_len) { return true; }
+                }
+            }
+        } else if goal.kind == types::ObligationKind.writable_field {
+            if occurs(m, cur, goal.result, true, 0) {
+                let target = unwrapUsage(m, finalType(m, goal.ty));
+                if target != cur && borrowVariable(m, target) &&
+                    storedReaches(self_, m, binding, target, ret_ty, unknown_borrow, budget, depth + 1, true, seen, seen_len) { return true; }
+            }
+        } else if goal.kind == types::ObligationKind.collection && goal.signature == storage::indexed_write {
+            if occurs(m, cur, goal.result, true, 0) {
+                let target = unwrapUsage(m, finalType(m, goal.ty));
+                if target != cur && borrowVariable(m, target) &&
+                    storedReaches(self_, m, binding, target, ret_ty, unknown_borrow, budget, depth + 1, true, seen, seen_len) { return true; }
+            }
+        } else if !mutated && goal.kind == types::ObligationKind.collection && goal.signature != storage::indexed_write &&
+            unwrapUsage(m, goal.ty) == cur {
+            let elem = unwrapUsage(m, goal.result);
+            if elem != cur && borrowVariable(m, elem) {
+                var part = unknown_borrow;
+                if actual_ty != 0 && actual_ty != unknown_borrow {
+                    part = borrowedElement(self_, m, actual_ty, goal);
+                    if part == 0 || (part != unknown_borrow && !holdsOwner(self_, m, part)) { continue; }
+                }
+                if storedReaches(self_, m, binding, elem, ret_ty, part, budget, depth + 1, false, seen, seen_len) { return true; }
+            }
+        } else if goal.kind == types::ObligationKind.field {
+            if mutated && occurs(m, cur, goal.result, true, 0) && m.types.node(goal.result).tag != types::Tag.function {
+                let target = unwrapUsage(m, finalType(m, goal.ty));
+                if target != cur && borrowVariable(m, target) &&
+                    storedReaches(self_, m, binding, target, ret_ty, unknown_borrow, budget, depth + 1, true, seen, seen_len) { return true; }
+            }
+            if !mutated && unwrapUsage(m, goal.ty) == cur {
+                if m.types.node(goal.result).tag != types::Tag.function {
+                    let result = unwrapUsage(m, goal.result);
+                    if result != cur && borrowVariable(m, result) {
+                        var part = unknown_borrow;
+                        if actual_ty != 0 && actual_ty != unknown_borrow {
+                            var mbud: i64 = 16;
+                            part = borrowedMember(self_, m, actual_ty, goal.name, cur, false, mbud);
+                            if part == 0 || (part != unknown_borrow && !holdsOwner(self_, m, part)) { continue; }
+                        }
+                        if storedReaches(self_, m, binding, result, ret_ty, part, budget, depth + 1, false, seen, seen_len) { return true; }
+                    }
+                } else if actual_ty != 0 && actual_ty != unknown_borrow {
+                    let result = unwrapUsage(m, finalType(m, goal.result));
+                    if result != cur && borrowVariable(m, result) {
+                        var mbud: i64 = 16;
+                        let part = borrowedMember(self_, m, actual_ty, goal.name, cur, true, mbud);
+                        if part != 0 && (part == unknown_borrow || holdsOwner(self_, m, part)) {
+                            if storedReaches(self_, m, binding, result, ret_ty, part, budget, depth + 1, false, seen, seen_len) { return true; }
+                        }
+                    }
+                }
+            }
+        } else if goal.kind == types::ObligationKind.callee_use {
+            let callee = goal.identity.decl;
+            if callee == 0 || callee >= m.bindings.len || copiesStorage(m.binding(callee).capability_parameters.direct_op) { continue; }
+            let product = m.types.node(goal.ty);
+            if product.tag != types::Tag.product { continue; }
+            let formal = m.types.list(m.binding(callee).public_variables);
+            let actual = m.types.list(types::List { product.a, product.b });
+            let callee_ret = finalType(m, m.binding(callee).scheme.root);
+            for v, i in formal {
+                if i >= actual.len || !occurs(m, cur, actual[i], true, 0) { continue; }
+                let sub_actual = if unwrapUsage(m, actual[i]) == cur { actual_ty } else { unknown_borrow };
+                for r, j in formal {
+                    if j >= actual.len || unwrapUsage(m, actual[j]) == cur || !occurs(m, r, callee_ret, true, 0) { continue; }
+                    var sub_seen: u64[64] = [0; 64];
+                    var sub_seen_len: i64 = 0;
+                    if storedReaches(self_, m, callee, v, r, sub_actual, budget, depth + 1, false, sub_seen, sub_seen_len) &&
+                        storedReaches(self_, m, binding, actual[j], ret_ty, unknown_borrow, budget, depth + 1, true, seen, seen_len) { return true; }
+                }
+            }
+        }
+    }
+    return false;
+}
 // Computes `(stored_mask, shell_own_mask, single_store)` for an `own` call:
 // - `stored_mask`: bit `i` set when parameter `i` carries a scheme type variable
 //   that flows into the result and is instantiated to an owning type here.
@@ -8087,11 +8215,11 @@ fn sameContainerShellSlot(self_: Analyzer&, m: const Module&, param_raw: u32, re
 //   no concrete nested owning storage, and result preserves the container shell).
 // - `single_store`: arguments placed at most once on each path through the callee.
 fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, own_mask: u32, arguments: const u32[:]) -> u32, u32, u32, i8 {
-    if binding == 0 || binding >= m.bindings.len || !trusted(self_, m, binding) { return 0, 0, 0, -1; }
+    if binding == 0 || binding >= m.bindings.len || !trusted(self_, m, binding) { return 0, 0, 0, -2; }
     let scheme = m.bindings[binding].scheme;
-    if scheme.root == 0 || scheme.root >= m.types.nodes.len { return 0, 0, 0, -1; }
+    if scheme.root == 0 || scheme.root >= m.types.nodes.len { return 0, 0, 0, -2; }
     let variables = m.types.list(scheme.variables);
-    if variables.len == 0 { return 0, 0, 0, -1; }
+    if variables.len == 0 { return 0, 0, 0, -2; }
     var param_tys: u32[32] = [0; 32];
     var arity: i64 = 0;
     var cursor = scheme.root;
@@ -8100,7 +8228,7 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
         arity += 1;
         cursor = m.types.node(cursor).b;
     }
-    if arity == 0 || arity != arguments.len { return 0, 0, 0, -1; }
+    if arity == 0 || arity != arguments.len { return 0, 0, 0, -2; }
     let ret_ty = cursor;
     var stored_mask: u32 = 0;
     let params = m.binding(binding).capability_parameters;
@@ -8112,14 +8240,28 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
         if ((own_mask | params.unstored_inputs) & bit) != 0 { continue; }
         if !holds(self_, m, m.typeOf(arguments[pos])) { continue; }
         for variable in variables {
-            if lentParameter(self_, m, binding, variable, param_tys[pos]) && keeps(m, scheme.root, arity, variable) && instanceOwns(self_, m, scheme.root, used_at, variable) {
+            if !lentParameter(self_, m, binding, variable, param_tys[pos]) || !instanceOwns(self_, m, scheme.root, used_at, variable) { continue; }
+            if keeps(m, scheme.root, arity, variable) {
                 stored_mask |= bit;
                 break;
+            }
+            if scheme.obligations.len != 0 && !copiedInput(m, binding, variable) {
+                let arg_ty = unwrapUsage(m, m.typeOf(arguments[pos]));
+                let p_raw = unwrapUsage(m, param_tys[pos]);
+                let sub_ty = if p_raw == variable { arg_ty } else { inputVariable(self_, m, p_raw, variable, arg_ty) };
+                if sub_ty != 0 && sub_ty != unknown_borrow && !holdsOwner(self_, m, sub_ty) { continue; }
+                var sbud: i64 = 64;
+                var seen: u64[64] = [0; 64];
+                var seen_len: i64 = 0;
+                if storedReaches(self_, m, binding, variable, ret_ty, sub_ty, sbud, 0, false, seen, seen_len) {
+                    stored_mask |= bit;
+                    break;
+                }
             }
         }
     }
     var shell_own_mask: u32 = 0;
-    var shell_slot: i8 = -1;
+    var shell_slot: i8 = -2;
     var shell_slot_set = false;
     var shell_slot_conflict = false;
     if !any_own_callback {
@@ -8144,7 +8286,7 @@ fn ownCallInfo(self_: Analyzer&, m: const Module&, binding: u32, used_at: u32, o
             }
         }
     }
-    if shell_slot_conflict { shell_slot = -1; }
+    if shell_slot_conflict { shell_slot = -2; }
     return stored_mask, shell_own_mask, single_store, shell_slot;
 }
 // The arguments of a full call of a function that takes over the parameters
@@ -8390,7 +8532,7 @@ recursive fn ownArguments(self_: Analyzer&, m: const Module&, arguments: const u
         endBriefs(self_, ends);
         if !self_.dry && self_.statement_mark >= 0 && self_.loops.len == self_.statement_loops && self_.function_roots.len == self_.statement_roots && self_.tentative == self_.statement_tentative { giveBackLoans(self_, self_.statement_mark, LoanEnd.last_read); }
     }
-    let out_slot: i8 = if weakened { shell_slot } else { -1 };
+    let out_slot: i8 = if weakened { shell_slot } else { -2 };
     let out_wsite: u32 = if weakened { if weakened_site != 0 { weakened_site } else { call_node } } else { 0 };
     return exits, weakened, out_slot, out_wsite;
 }

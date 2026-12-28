@@ -3718,13 +3718,17 @@ recursive fn fnResultOwnerSlots(g: Generator&, f: Fn&, ty: Ty, words: u32, out: 
 // True when every mutable owner leaf inside a boxed closed record, tuple, or
 // single-constructor nominal is unshared and non-frozen, allowing a single
 // whole-box writable sentinel instead of one entry per field.
-recursive fn allCoreFieldsUnsharedWritable(g: Generator&, m: const Module&, tid: TId, direct_ty: Ty, depth: i64 = 0) -> bool {
+recursive fn allCoreFieldsUnsharedWritable(g: Generator&, m: const Module&, tid: TId, direct_ty: Ty, depth: i64 = 0, allow_type_param: bool = false) -> bool {
     if depth > 12 || tid == 0 || storage::isShared(m.types, tid) { return false; }
     let n = m.types.node(tid);
     if n.tag == types::Tag.usage || n.tag == types::Tag.forall {
-        return allCoreFieldsUnsharedWritable(g, m, n.a, direct_ty, depth + 1);
+        return allCoreFieldsUnsharedWritable(g, m, n.a, direct_ty, depth + 1, allow_type_param);
     }
     let dtag = tagOf(g, direct_ty);
+    if allow_type_param && (n.tag == types::Tag.bound || n.tag == types::Tag.variable || n.tag == types::Tag.rigid) {
+        if isMutableOwnerTag(dtag) { return !g.types.arrayFrozen(direct_ty); }
+        return true;
+    }
     if isMutableOwnerTag(dtag) {
         return !g.types.arrayFrozen(direct_ty) && (n.tag == types::Tag.array ||
             (n.tag == types::Tag.nominal && coreTypeHoldsOwnedUnshared(g, m, tid, 0)));
@@ -3749,8 +3753,18 @@ recursive fn allCoreFieldsUnsharedWritable(g: Generator&, m: const Module&, tid:
         if oerr2 != Error.none || owner.nominal(ordinal).is_opaque { return false; }
         let ctors = owner.nominalConstructors(ordinal);
         if ctors.len != 1 { return false; }
+        let cargs = m.types.nominalArguments(n);
+        let dargs = g.types.nominalArguments(direct_ty);
+        var next_allow_param = allow_type_param;
+        if cargs.len != 0 {
+            if cargs.len != dargs.len { return false; }
+            for carg, ai in cargs {
+                if !allCoreFieldsUnsharedWritable(g, m, carg, dargs[ai], depth + 1, allow_type_param) { return false; }
+            }
+            next_allow_param = true;
+        }
         let payload = g.types.variant_payloads[cases.payloads];
-        return allCoreFieldsUnsharedWritable(g, owner, owner.constructor(ctors[0]).payload, payload, depth + 1);
+        return allCoreFieldsUnsharedWritable(g, owner, owner.constructor(ctors[0]).payload, payload, depth + 1, next_allow_param);
     }
     if dtag == wasmty::Tag.record && n.tag == types::Tag.record && n.b == g.types.node(direct_ty).b {
         for i in 0..(n.b as i64) {
@@ -3759,13 +3773,13 @@ recursive fn allCoreFieldsUnsharedWritable(g: Generator&, m: const Module&, tid:
             if !ok { return false; }
             let pos = g.types.findField(direct_ty, name);
             if pos < 0 { return false; }
-            if !allCoreFieldsUnsharedWritable(g, m, field.ty, g.types.recordField(direct_ty, pos).ty, depth + 1) { return false; }
+            if !allCoreFieldsUnsharedWritable(g, m, field.ty, g.types.recordField(direct_ty, pos).ty, depth + 1, allow_type_param) { return false; }
         }
         return true;
     }
     if dtag == wasmty::Tag.tuple && n.tag == types::Tag.product && n.b == g.types.node(direct_ty).b {
         for ty, i in m.types.list(types::List { n.a, n.b }) {
-            if !allCoreFieldsUnsharedWritable(g, m, ty, g.types.tupleItems(direct_ty)[i], depth + 1) { return false; }
+            if !allCoreFieldsUnsharedWritable(g, m, ty, g.types.tupleItems(direct_ty)[i], depth + 1, allow_type_param) { return false; }
         }
         return true;
     }
