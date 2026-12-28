@@ -193,6 +193,28 @@ io total{index} (k: U32): U32 =>
                 self.assertTrue(build.success, build.diagnostics)
                 self.assertTrue(build.wasm == expected.wasm, "The Wasm depends on the number of workers")
 
+    def test_many_edits_in_one_session(self):
+        # The calls of `leaf` are so deep that it only goes into `most_leaves`
+        # when the module is written. Every build does this again.
+        (self.tmp / "leaves.sq").write_text("""func leaf (n: U32): U32 => if n < 9 then 77 else n * 3 + 5
+func leaves (n: U32): U32 => leaf (n * 2) + leaf (n + 3)
+func more_leaves (n: U32): U32 => leaves (n + 4) * 2 + leaves n
+pub func most_leaves (n: U32): U32 => more_leaves (n + 1) + more_leaves (n + 6)
+""")
+        self.entry.write_text("""import * as leaves from "./leaves"
+io total (n: U32): U32 => leaves.most_leaves n + leaves.most_leaves (n + 1)
+io count (x: U32): U32 => return x + 1
+""")
+        source = self.entry.read_text()
+        with self.session(frontend_workers=1) as server:
+            self.assertTrue(server.build().success)
+            for step in range(20):
+                sources = {self.entry: source.replace("return x + 1", f"return x * {step + 3} + x")}
+                build = server.build(sources=sources)
+                self.assertTrue(build.success, build.diagnostics)
+            with self.session(frontend_workers=1) as cold:
+                self.assertEqual(build.wasm, cold.build(sources=sources).wasm)
+
     def test_retained_map_and_index_edits(self):
         library = self.tmp / "mapper.sq"
         library.write_text("""pub func transform (x: U32) => x
