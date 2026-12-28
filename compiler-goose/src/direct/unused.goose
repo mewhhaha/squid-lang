@@ -16,8 +16,8 @@ import direct.runtime;
 import direct.writer;
 import std;
 
-// Copies of a body beyond this size only differ in how many of the first results they have.
-let exact_limit: i64 = 400;
+// Copies of a body beyond this size in bytes only differ in how many of the first results they have.
+let exact_limit: i64 = 1600;
 // All copies together make the module at most this part and this many bytes larger.
 let copied_part: i64 = 3;
 let copied_bytes: i64 = 4096;
