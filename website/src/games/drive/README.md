@@ -729,12 +729,24 @@ arch mouldings. The rally seats, cage and door numbers belong to the game.
 
 The shape of the outer wings was estimated from the photos. Inside,
 the tub allows for rotation and suspension travel. On the outside,
-the front and rear lips extend down another 30 and 91 mm at their
+the front and rear lips extend down another 30 and 73 mm at their
 respective centres. The test checks the actual triangles for at least
 3 mm of clearance around the moving wheel. It uses a sphere containing
 the tread through any steering angle, and also checks the outside limit
 of the rear sidewall at maximum camber. The flange above each screen
-curves up by 20 mm at the centre, following the domed roof.
+curves up by 37 mm at the centre, following the domed roof. The lower
+windscreen frame sits 57 mm up the rake from the side window sill,
+leaving room for the curve of the bonnet between the headlamps.
+The boot lid and rear panel lean forward between the two rear wings.
+Following the slope of each lamp brings the centre of its brake lens
+71 mm lower, 14 mm forward and 7 mm inward from the running lamp.
+
+The [rear silencer](https://www.trabantwelt.de/Nachschalldaempfer-Trabant-601-TW1-Originalausfuehrung/10020)
+has a transverse case made from two pressed halves and a 35 mm outlet.
+The seam, pipe bends, clamps and position under the boot are estimated
+from the [assembly](https://www.trabantwelt.de/Abgasanlage-Sparset-TW1-Originalausfuehrung-Trabant-601/20533)
+and the exhaust drawing in _Reparaturhandbuch Trabant 601_, 12th
+edition, section 4.7. The 601 carries its fuel under the bonnet.
 
 [glazing.sq](glazing.sq) builds a curved windscreen and rear window
 for each body. A tapered grid rounds into four corners with a radius
@@ -753,7 +765,7 @@ along the centre tangent. The driver's dashboard reflection uses that
 tangent as a planar approximation.
 
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
-panel. The top of the frame is 72 mm below the crown on the 601 S,
+panel. The top of the frame is 93 mm below the crown on the 601 S,
 101 mm below on the Escort, 66 mm on the 325i, 58 mm on the Golf and
 42 mm on the two remaining cars.
 A shallow crown rolls into a tighter
@@ -1925,7 +1937,18 @@ index of 1.52. The exposure compensates for light lost straight ahead.
 
 Both views show the same three-dimensional arms and blades.
 Their lengths are chosen for the rally cars in 25 mm steps to clear the
-roof and pillars, with the linkage mirrored on the right-hand-drive Toyota. Each driver speeds up the motor in heavy rain and lets it
+roof and pillars, with the linkage mirrored on the right-hand-drive Toyota.
+The two blades on the 601 are each 300 mm long, with their spindles
+442 mm apart. Their spacing and 17° parked angle are estimates from
+the [601 S seen head-on](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg).
+The other pairs park at about 6°, 8° on the Peugeot and 11.5° on
+the Escort. These are rally fitments. [rain.sq](rain.sq) supplies
+the pivots and sweep both to the simulation and to the shaders.
+The browser test projects the contact edges of both strips onto
+each pane at 201 angles. It checks that every section stays at least
+8 mm inside the seal, including the curved lower corners.
+
+Each driver speeds up the motor in heavy rain and lets it
 park between strokes in drizzle. The swish follows the signed speed of
 the blade. The Toyota, Golf and 205 have a separate rear arm that
 clears a fan across the hatch every four seconds.

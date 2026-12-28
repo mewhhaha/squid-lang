@@ -52,6 +52,7 @@ import {
   SIGHT,
   AIRFLOW,
   REAR_WIPERS,
+  FRONT_WIPERS,
   PANEL_WORDS,
   CONDITION_WORDS,
   DRIVER_WORDS,
@@ -1929,7 +1930,10 @@ class Painter {
           gl.uniform4fv(program.at("windscreen"), this.#condition, 72 + 4 * car, 4);
           gl.uniform4fv(program.at("hatch"), this.#condition, 96 + 4 * car, 4);
           gl.uniform4fv(program.at("rear_sweep"), this.#condition, REAR_WIPERS + 4 * car, 4);
+          const linkage = FRONT_WIPERS + 6 * car;
+          gl.uniform4fv(program.at("spindles"), this.#condition, linkage, 4);
           if (pane) {
+            gl.uniform2fv(program.at("wiperSweep"), this.#condition, linkage + 4, 2);
             gl.uniform4fv(program.at("blades"), this.#condition, BLADES + 4 * car, 4);
             gl.uniform1f(program.at("airflow"), this.#condition[AIRFLOW + car]!);
             gl.uniform1i(program.at("wet_front"), Number(car === 0 && this.#wetFront));

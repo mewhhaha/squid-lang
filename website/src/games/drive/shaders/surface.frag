@@ -480,7 +480,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
           rear = skin.y + 0.069*bottom - 0.018*smoothstep(0.54,0.72,q.y);
           front = skin.x - 0.056 - 0.053*smoothstep(0.69,0.841,q.y) - 0.018*bottom;
         }
-        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.245 : escort ? 0.296 : panda ? 0.259 : munich ? 0.286 : golf ? 0.284 : 0.307)-q.y) + 0.036;
+        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.283 : escort ? 0.296 : panda ? 0.259 : munich ? 0.286 : golf ? 0.284 : 0.307)-q.y) + 0.036;
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
         joint(edge,seam,0.0,0.003);
       }
@@ -528,7 +528,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (trabi && q.z < -1.25) {
       // The boot shut line follows the rolled panel all the way
       // around the back of the fin.
-      joint(edge,q.y,0.777,0.003*(1.0-smoothstep(0.52,0.59,side))*step(q.z,-1.69));
+      joint(edge,q.y,0.764,0.002*(1.0-smoothstep(0.52,0.59,side))*step(q.z,-1.56));
       joint(edge,side,0.574 + 0.012*smoothstep(0.779,0.88,q.y),0.0025*smoothstep(0.770,0.780,q.y));
     }
     if (escort && q.z < -1.478 && q.y > 0.635) {
@@ -611,7 +611,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float ink = wordmark(uv,14)*step(abs(uv.x-0.5),0.5)*step(abs(uv.y-0.5),0.5);
       s.tint = mix(s.tint,vec3(0.89,0.86,0.79),ink);
     }
-    if (trabi && q.z < -1.686 && q.y < 0.767 && q.y > 0.521) {
+    if (trabi && q.z < -1.558 && q.y < 0.767 && q.y > 0.521) {
       // District plate, oval country mark and two angled transfers.
       vec2 label = vec2(-q.x - 0.416,q.y - 0.634);
       if (q.x > 0.232) {

@@ -19,6 +19,7 @@ uniform vec4 gears;
 uniform vec4 sweep; // current and previous blade angle, phase, distance
 uniform vec4 hatch;
 uniform vec4 rear_sweep;
+uniform vec4 spindles;
 uniform vec4 windscreen; // scuttle yz, uphill unit vector yz
 uniform vec4 badge;
 uniform mat4 model;
@@ -561,7 +562,7 @@ void main() {
     vec3 x = vec3(rear || badge.w==86.0 ? -1.0 : 1.0,0,0);
     vec3 y = vec3(0,pane.zw);
     vec3 z = vec3(0,-y.z,y.y) * (rear ? -1.0 : 1.0);
-    vec2 pin = rear ? HATCH_PIN : wiper_pin(float(trait.w)/255.0);
+    vec2 pin = rear ? HATCH_PIN : wiper_pin(spindles,float(trait.w)/255.0);
     vec3 base = vec3(0,pane.xy) + x*pin.x + y*pin.y;
     vec2 angle = rear ? rear_sweep.xy : sweep.xy;
     mat3 swung = blade_frame(x,y,z,angle.x);

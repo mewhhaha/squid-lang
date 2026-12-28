@@ -104,8 +104,8 @@ pub func path (car: Chassis) -> (low: Vec3) -> (g: rain.Glass) -> (i: U32) -> (s
   let x = if i == 2 then 0.0 - clamp 252.0 337.0 (50.0+0.46*blade.tip)
     else if i == 3 then -152.0 else if i == 0 then 148.0 else 334.0
   let reach = blade.tip-15.0
-  let dx = abs (x-rain.pivot_x driver)+41.0
-  let ceiling = rain.pivot_y driver + sqrt (max 0.0 (reach*reach-dx*dx))
+  let dx = abs (x-blade.x)+41.0
+  let ceiling = blade.y + sqrt (max 0.0 (reach*reach-dx*dx))
   let height = g.span*(if i == 1 then 0.676 else if i == 2 then 0.525 else 0.609)
   let y = min height (ceiling-56.0-0.052*g.span)
   let up = vec 0.0 g.rise g.run

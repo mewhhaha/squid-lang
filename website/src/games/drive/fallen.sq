@@ -141,7 +141,7 @@ pub type Patch is data = $Patch {
 
 func contact (hit: deflect.Contact) -> (car: Car) -> (salt: F32): (Patch,F32,F32) =>
   let (low,high) = body.front_glass car.chassis
-  let pane = rain.dimensions low high
+  let pane = rain.dimensions car.chassis.id low high
   let seat = fleet.seat car.chassis.id
   let (u,v) = rain.along pane seat hit.tangent
   let retain = 65.0+25.0*salt
@@ -155,9 +155,9 @@ func contact (hit: deflect.Contact) -> (car: Car) -> (salt: F32): (Patch,F32,F32
 
 // Support of the projected ellipse along the wiper normal, including
 // the rubber. Near the end of the blade, only part of the leaf catches.
-func wipe (patch: own Patch) -> (link: wiper.Blade) -> (right: Bool) -> (radius: F32) -> (before: F32) -> (now: F32) -> (dt: F32): Patch =>
-  let pivot = rain.pivot_x right
-  let base = rain.pivot_y right
+func wipe (patch: own Patch) -> (link: wiper.Blade) -> (radius: F32) -> (before: F32) -> (now: F32) -> (dt: F32): Patch =>
+  let pivot = link.x
+  let base = link.y
   let (s,c) = sin_cos now
   let x = patch.x-pivot
   let y = patch.y-base
@@ -208,10 +208,10 @@ pub func slide (patch: own Patch) -> (pane: rain.Glass) -> (radius: F32) -> (sal
   let wait = rain.dwell_time rate fall
   let after = max 0.0 (phase-park)*wait/(rain.period-park)
   let start = min phase park - rate*(seconds-after)
-  let blade = rain.blade_at (min park start)
+  let blade = rain.blade_at pane.id (min park start)
   let drag = fade 9.0 step
   for i in 1..count+1:
-    let next = rain.blade_at (min park (start+rate*step*i.to_f32))
+    let next = rain.blade_at pane.id (min park (start+rate*step*i.to_f32))
     // As rain works under the edges the remaining contact line
     // shortens. Even at rest the wet sheet creeps down the pane.
     let soaked = smoothstep 0.8 3.7 (patch.age*(0.59+0.45*fall))
@@ -230,8 +230,8 @@ pub func slide (patch: own Patch) -> (pane: rain.Glass) -> (radius: F32) -> (sal
     patch.y := self + (patch.dy+v)*(0.5*step)
     patch.dx := u
     patch.dy := v
-    patch := wipe self near true radius blade next step
-    patch := wipe self far false radius blade next step
+    patch := wipe self near radius blade next step
+    patch := wipe self far radius blade next step
     // Count travel relative to the glass after the first push. The
     // leaf and blade can move together and briefly lose contact as
     // the arm slows, without sticking to the same patch of water.
@@ -266,7 +266,7 @@ func glass (field: own Field) -> (leaf: own Leaf) -> (patch: Patch) -> (panels: 
   let seat = fleet.seat car.chassis.id
   let velocity = vec car.vx car.vy car.vz
   let (low,high) = body.front_glass car.chassis
-  let pane = rain.dimensions low high
+  let pane = rain.dimensions car.chassis.id low high
   let forces = rain.flow pane seat pose.left pose.up pose.ahead velocity car.push_side car.push_long
   let q = slide (@copy patch) pane (leaf.size*1000.0) leaf.salt forces fall car.wiper (rain.tempo car.speed fall) seconds
   let wide = pose.left*(0.0-seat)

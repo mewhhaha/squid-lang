@@ -52,12 +52,20 @@ export function lensBounds(points: Uint32Array) {
   const xyz = new Float32Array(points.buffer, points.byteOffset, points.length);
   let front = 0,
     rear = 0;
+  let runningFace = 0,
+    stopFace = 0;
   const low = Array<number>(6).fill(Infinity);
   const high = Array<number>(6).fill(0);
   for (let i = 0; i + 7 < points.length; i += 8) {
     const trait = points[i + 7]! >>> 16;
     const kind = trait & 255;
     const lamp = trait >>> 8;
+    // The stacked 601 lenses have separate front centre vertices.
+    // Use the outer face of each cup, clear of the bevel and flange.
+    if (kind === 11 && xyz[i + 4] === 0.5 && xyz[i + 5] === 0.5) {
+      if (lamp === 255) runningFace = Math.max(runningFace, -xyz[i + 2]!);
+      if (lamp === 191) stopFace = Math.max(stopFace, -xyz[i + 2]!);
+    }
     const start =
       kind === 21 && lamp !== 64
         ? 0
@@ -77,5 +85,6 @@ export function lensBounds(points: Uint32Array) {
     }
   }
   const radii = Float32Array.from(high, (end, k) => Math.max(0.01, (end - low[k]!) * 0.5));
-  return { radii: radii.subarray(0, 4), clear: radii.subarray(4, 6), front, rear };
+  const stacked = runningFace && stopFace ? { runningFace, stopFace } : null;
+  return { radii: radii.subarray(0, 4), clear: radii.subarray(4, 6), front, rear, stacked };
 }

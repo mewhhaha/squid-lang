@@ -374,7 +374,7 @@ pub func number (out: own Shape) -> (id: U32) -> (at: Vec3) -> (depth: F32) -> (
   let h = if japan then 165.0 else if east then 112.0 else 110.0
   let (offset,slot) =
     if japan then (vec 118.0 92.0 17.0,32.0)
-    else if east then (vec 101.0 141.0 15.0,41.0)
+    else if east then (vec 101.0 102.0 15.0,41.0)
     else if small then (vec 164.0 74.0 14.0,36.0)
     else if id == fleet.bmw then (vec 81.0 63.0 9.0,42.0)
     else if id == fleet.golf then (vec 145.0 68.0 11.0,44.0)
@@ -386,13 +386,13 @@ pub func number (out: own Shape) -> (id: U32) -> (at: Vec3) -> (depth: F32) -> (
   out := shape.rounded self at (w * 0.0005) (h * 0.0005) depth (if japan then 0.008 else 0.006) metal
   if at.z > 0.0:
     return out
-  let shade = if east then enamel else if id == fleet.escort then chrome else rubber
+  let shade = if id == fleet.escort then chrome else rubber
   let bulb = stuff 0xffe6bc 0.13 0.0 shape.lamp 0.036
   let half = slot * 0.001
   for way in #[-1.0,1.0]:
     let p = at + vec (way * offset.x * 0.001) (offset.y * 0.001) (0.0 - depth - offset.z * 0.001)
     // The hatch pull itself shades the Golf and E30 lenses.
-    if id != fleet.bmw and id != fleet.golf:
+    if id != fleet.bmw and id != fleet.golf and not east:
       out := shape.rounded self (p + vec 0.0 0.008 0.010) (half + 0.007) 0.009 0.022 0.005 shade
       out := shape.rounded self (p - vec 0.0 0.001 0.010) (half + 0.006) 0.005 0.003 0.003 shade
     out := shape.rounded self p half 0.004 0.007 0.003 bulb

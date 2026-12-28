@@ -18,6 +18,8 @@ uniform sampler2D backlight;
 uniform vec4 blades;
 uniform vec4 hatch;
 uniform vec4 rear_sweep;
+uniform vec4 spindles;
+uniform vec2 wiperSweep;
 uniform mat4 model;
 uniform float airflow;
 layout(location = 0) out vec4 light;
@@ -25,13 +27,13 @@ layout(location = 0) out vec4 light;
 // Invert the crank motion from rain.sq to find when the rubber
 // last passed over this point, on either half of the stroke.
 float wiped(vec2 pane, float slot) {
-  vec2 p = pane-wiper_pin(slot);
+  vec2 p = pane-wiper_pin(spindles,slot);
   float r = length(p);
   vec2 ends = mix(blades.xy,blades.zw,slot);
   if (r <= ends.x-0.004 || r > ends.y+0.004) return 0.0;
   float angle = atan(p.x,p.y);
-  if (angle < -1.51 || angle > 0.258) return 0.0;
-  float start = 0.045 + 0.91*acos(clamp(-(angle+0.626)/0.884,-1.0,1.0))/(2.0*PI);
+  if (abs(angle-wiperSweep.x) > wiperSweep.y) return 0.0;
+  float start = 0.045 + 0.91*acos(clamp((wiperSweep.x-angle)/wiperSweep.y,-1.0,1.0))/(2.0*PI);
   float age = min(fract(sweep.z-start),fract(sweep.z+start));
   float swath = smoothstep(ends.x-0.004,ends.x+0.004,r) * (1.0-smoothstep(ends.y-0.004,ends.y+0.004,r));
   return swath * (0.97-0.47*smoothstep(0.0,0.98,age * (0.50+0.50*weather.x)));

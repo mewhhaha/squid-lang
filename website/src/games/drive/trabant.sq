@@ -169,7 +169,7 @@ pub func nose (out: own Shape) -> (car: Chassis): Shape =>
     let c = apex + vec (way * 0.494) 0.005 (-0.012)
     out := beading self apex b 0.0045 0.0045 7 seal
     out := beading self b c 0.0045 0.0035 7 seal
-  let (mid,normal) = coach.bonnet car (end - 0.246) 0.0
+  let (mid,normal) = coach.bonnet car (end - 0.150) 0.0
   // The bonnet shows through the open ring. The two halves of the
   // black emblem turn through the middle in the plane of the panel.
   let cap = mid + normal*0.004
@@ -243,7 +243,7 @@ pub func rail (out: own Shape) -> (car: Chassis) -> (way: F32) -> (base: Vec3) -
   let start = coach.wing_line car way base.z
   let root = base + x*0.012 - front*0.076
   let ridge = back + x*0.017 + front*0.054
-  let last = vec (way*0.659) 0.895 (-1.677)
+  let last = vec (way*0.659) 0.895 (-1.640)
   out := rod self (base-up*0.001) (back-up*0.001) 0.012 0.012 10 seal
   let prev = start
   let points = #[root,ridge,back+x*0.011,last+front*0.165+up*0.006,last]
@@ -260,27 +260,40 @@ pub func rail (out: own Shape) -> (car: Chassis) -> (way: F32) -> (base: Vec3) -
     out := rod self (here+up*0.005) (there+up*0.005) 0.0013 0.0013 6 zinc
   return out
 
+// Figure 60 of the 601 handbook puts the stop bulb below the tail
+// bulb. Both lenses follow the tilt and rake of the same housing.
+const running_at: F32 = 0.009
+const brake_at: F32 = -0.064
+const face_at: F32 = 0.106
+
+func fin_frame (centre: Vec3): (Vec3,Vec3,Vec3) =>
+  let way = if centre.x > 0.0 then 1.0 else -1.0
+  let axis = (up - front * 0.192 + left * (way*0.104)).normalized
+  let n = (axis.cross left).normalized
+  return (centre - axis * 0.023 + front * 0.160, axis, n)
+
+pub func bulb (centre: Vec3) -> (stop: Bool): Vec3 =>
+  let (p,axis,n) = fin_frame centre
+  return p + axis * (if stop then brake_at else running_at) + n * face_at
+
 // Chrome uprights lean back with the rear wings. A single tapered
 // frame holds the indicator, two red sections and the lower reflector.
-pub func fin (out: own Shape) -> (centre: Vec3) -> (brake: F32) -> (simple: Bool): Shape =>
+pub func fin (out: own Shape) -> (centre: Vec3) -> (simple: Bool): Shape =>
   let way = if centre.x > 0.0 then 1.0 else -1.0
   let backing = stuff 0x262727 0.38 0.4 shape.plain 0.73
   let tail = stuff 0xd90e04 0.12 0.0 shape.tail 1.0
   let stop = stuff 0xb20b04 0.14 0.0 shape.tail 0.75
   let prism = stuff 0x960704 0.19 0.0 shape.tail 0.54
   let top = stuff 0xea6404 0.16 0.0 shape.tail 0.36
-  let back = front * (-1.0)
-  let right = left * (-1.0)
-  let axis = (up + back * 0.153).normalized
-  let n = right.cross axis
-  let p = centre - axis * 0.023 + front * 0.056
+  let (p,axis,n) = fin_frame centre
+  let right = axis.cross n
   let pocket = (func (a: F32) -> (b: F32): Vec3 => p + axis * a + n * b)
   if simple:
     out := box self (pocket 0.0 0.024) (right*0.066) (axis*0.184) (n*0.050) body
     out := mouldings.plate self (pocket 0.0 0.082) right axis 0.061 0.187 0.034 silver
     out := mouldings.plate self (pocket 0.108 0.099) right axis 0.048 0.061 0.021 top
-    out := mouldings.plate self (pocket 0.009 0.099) right axis 0.050 0.037 0.005 tail
-    out := mouldings.plate self (pocket (brake-centre.y+0.010) 0.099) right axis 0.052 0.037 0.010 stop
+    out := mouldings.plate self (pocket running_at face_at) right axis 0.050 0.037 0.005 tail
+    out := mouldings.plate self (pocket brake_at face_at) right axis 0.052 0.037 0.010 stop
     return mouldings.plate out (pocket (-0.145) 0.090) right axis 0.050 0.028 0.009 prism
   out := shape.oriented self p right axis 0.068 0.195 0.060 0.049 0.036 6 body
   out := shape.oriented self (pocket 0.0 0.050) right axis 0.064 0.190 0.019 0.041 0.034 5 seal
@@ -288,33 +301,63 @@ pub func fin (out: own Shape) -> (centre: Vec3) -> (brake: F32) -> (simple: Bool
   out := shape.oriented self (pocket 0.032 0.080) right axis 0.054 0.145 0.008 0.041 0.033 5 backing
   out := shape.oriented self (pocket 0.114 0.090) right axis 0.045 0.055 0.015 0.034 0.11 6 top
   out := shape.oriented self (pocket 0.063 0.090) right axis 0.049 0.017 0.015 0.004 0.0 4 top
-  out := shape.oriented self (pocket 0.009 0.088) right axis 0.050 0.037 0.018 0.004 0.021 4 tail
-  out := shape.oriented self (pocket (brake - centre.y + 0.010) 0.089) right axis 0.052 0.037 0.017 0.016 0.0 4 stop
+  out := shape.oriented self (pocket running_at (face_at-0.018)) right axis 0.050 0.037 0.018 0.004 0.021 4 tail
+  out := shape.oriented self (pocket brake_at (face_at-0.017)) right axis 0.052 0.037 0.017 0.016 0.0 4 stop
   out := shape.oriented self (pocket (-0.145) 0.081) right axis 0.050 0.028 0.009 0.006 0.0 4 prism
   let screw = pocket 0.145 0.105
   out := rod self screw (screw + n * 0.004) 0.005 0.0 12 silver
-  let start = vec (way*0.659) 0.895 (-1.677)
-  let mid = start + vec 0.0 (-0.005) (-0.055)
-  let turn = mid + vec 0.0 (-0.009) (-0.021)
+  let start = vec (way*0.659) 0.895 (-1.640)
+  let mid = start + vec 0.0 (-0.005) (-0.024)
+  let turn = mid + vec 0.0 (-0.009) (-0.011)
   out := rod self start mid 0.008 0.008 12 silver
   out := rod self mid turn 0.008 0.008 12 silver
   return rod out turn (turn + vec 0.0 (-0.031) (-0.013)) 0.008 0.006 12 silver
 
+// The steel shelf below the lock also shades the two plate lamps.
+// Its lower return follows the width of the lid and sits on the
+// upper faces of the two lenses, with an open slot underneath.
+pub func ledge (out: own Shape) -> (end: F32) -> (simple: Bool): Shape =>
+  let first = out.count
+  let divisions = if simple then 8u32 else 32u32
+  for i in 0u32..divisions+1:
+    let (a,_) = sin_cos ((i.to_f32/divisions.to_f32-0.5)*3.14159265)
+    let x = a*0.589
+    let edge = smoothstep 0.53 0.59 (abs x)
+    let z = end+0.026*x*x + edge*0.045
+    let outward = vec (x*0.052 + 0.80*a*edge) 0.0 (-1.0)
+    let below = vec (x*0.020) (-1.0) (-0.08)
+    let at = (func (h: F32) -> (d: F32): Vec3 => vec x h (z+d))
+    if simple:
+      out := corner self (at 0.804 0.030) (outward+up) 0.0 0.0 body
+      out := corner self (at 0.761 (-0.021)) outward 0.0 0.0 body
+      out := corner self (at 0.731 (-0.019)) (outward+below) 0.0 0.0 body
+      out := corner self (at 0.722 0.066) below 0.0 0.0 body
+    else:
+      out := corner self (at 0.806 0.024) (outward+up) 0.0 0.0 body
+      out := corner self (at 0.794 0.009) (outward+up*0.84) 0.0 0.0 body
+      out := corner self (at 0.790 0.003) (outward+up*0.16) 0.0 0.0 body
+      out := corner self (at 0.785 0.004) (outward-up*0.18) 0.0 0.0 body
+      out := corner self (at 0.769 0.008) (outward-up*0.41) 0.0 0.0 body
+      out := corner self (at 0.765 0.013) (outward-up*0.87) 0.0 0.0 body
+      out := corner self (at 0.763 0.012) (outward+up) 0.0 0.0 body
+      out := corner self (at 0.760 (-0.016)) (outward+up*3.1) 0.0 0.0 body
+      out := corner self (at 0.754 (-0.021)) outward 0.0 0.0 body
+      out := corner self (at 0.737 (-0.022)) outward 0.0 0.0 body
+      out := corner self (at 0.732 (-0.018)) (outward+below*2.1) 0.0 0.0 body
+      out := corner self (at 0.731 0.027) below 0.0 0.0 body
+      out := corner self (at 0.722 0.066) below 0.0 0.0 body
+  return weave out first (divisions+1) (if simple then 4 else 13) true
+
 pub func boot (out: own Shape) -> (end: F32): Shape =>
   let back = front * (-1.0)
-  let latch = vec 0.0 0.817 (end + 0.019)
+  let latch = vec 0.0 0.817 (end + 0.010)
   out := rod self (latch + front * 0.014) (latch + back * 0.006) 0.031 0.030 24 seal
   out := rod self (latch + back * 0.006) (latch + back * 0.017) 0.030 0.020 24 silver
   out := rod self (latch + back * 0.017) (latch + back * 0.028) 0.020 0.016 24 zinc
   out := rod self (latch + back * 0.028) (latch + back * 0.029) 0.016 0.0 24 silver
   out := block self (latch + back * 0.030) 0.0017 0.010 0.001 seal
-  // A small turned lip along the lower edge of the lid.
-  for way in #[-1.0,1.0]:
-    let middle = vec 0.0 0.783 (end + 0.015)
-    let bend = middle + vec (way * 0.317) 0.0 0.005
-    out := beading self middle bend 0.005 0.005 8 body
-    out := beading self bend (middle + vec (way * 0.574) 0.0 0.014) 0.005 0.003 8 body
-  return registration out (vec 0.0 0.626 (end + 0.011)) (-1.0)
+  out := ledge self end false
+  return registration out (vec 0.0 0.626 (end + 0.025)) (-1.0)
 
 // A narrow pull with a circular push button. Cast the mounts separately
 // so daylight can be seen through the gap behind the grip.
@@ -332,3 +375,44 @@ pub func handle (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
   out := beading self (tip - x * 0.008) (tip + x * 0.024) 0.014 0.012 9 black
   out := beading self (tip + x * 0.024) (grip + front * 0.058) 0.012 0.011 9 black
   return beading out (grip + front * 0.058) pin 0.011 0.014 10 black
+
+// The 35 mm tailpipe exits the corner of a wide, shallow pressed
+// case. A folded seam joins its halves. The inlet crosses inboard
+// from the other corner to the pipe running under the floor.
+pub const pipe_radius: F32 = 0.0175
+
+pub func silencer (out: own Shape) -> (tip: Vec3) -> (simple: Bool): Shape =>
+  let can = tip + vec (-0.134) 0.0 0.262
+  let plate = stuff 0x777676 0.48 0.73 shape.plain 0.72
+  if simple:
+    return shape.oriented out can left front 0.172 0.096 0.052 0.040 0.0 2 plate
+  let seam = stuff 0x9f9e96 0.43 0.72 shape.plain 0.87
+  out := shape.oriented self can left front 0.177 0.101 0.004 0.041 0.0 5 seam
+  for side in #[-1.0,1.0]:
+    let y = up * side
+    out := shape.oriented self (can + y*0.026) left front 0.171 0.095 0.026 0.037 0.0 5 plate
+    for pad in #[-0.092,0.0,0.092]:
+      out := shape.oriented self (can + y*0.052 + left*pad) left front 0.034 0.057 0.002 0.011 0.0 3 plate
+    let x = left * side
+    let tab = can + x*0.176
+    out := block self tab 0.016 0.003 0.019 plate
+    out := block self (tab + x*0.014 + up*0.019) 0.002 0.022 0.019 plate
+    let mount = tab + x*0.011 + up*0.029
+    out := rod self (mount-x*0.012) (mount+x*0.008) 0.007 0.007 6 zinc
+    out := rod self (mount+x*0.008) (mount+x*0.009) 0.007 0.0 6 zinc
+    out := block self (mount - x*0.004 + up*0.057) 0.005 0.066 0.014 seal
+  let neck = can + vec (-0.132) 0.0 0.085
+  let bend = neck + front * 0.075
+  let turn = bend + vec (-0.014) (-0.002) 0.053
+  let joint = turn + vec (-0.142) (-0.042) 0.249
+  let end = joint + vec (-0.008) (-0.016) 0.092
+  let r = pipe_radius
+  for (a,b) in #[(neck,bend),(bend,turn),(turn,joint),(joint,end)]:
+    out := beading self a b r r 10 plate
+  let pipe = vec end.x 0.150 1.128
+  out := rod self end pipe r r 10 plate
+  for z in #[end.z+0.062,0.627]:
+    let clip = vec end.x 0.150 z
+    out := rod self (clip-front*0.011) (clip+front*0.011) 0.021 0.021 10 seam
+    out := block self (clip+vec 0.020 0.015 0.0) 0.004 0.018 0.009 seam
+  return out

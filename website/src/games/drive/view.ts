@@ -234,7 +234,8 @@ export const AIRFLOW = SIGHT + 6 * 4;
 export const RETRACTORS = AIRFLOW + 6;
 export const WASHER = RETRACTORS + 8;
 export const REAR_WIPERS = WASHER + 2;
-export const CONDITION_WORDS = REAR_WIPERS + 6 * 4;
+export const FRONT_WIPERS = REAR_WIPERS + 6 * 4;
+export const CONDITION_WORDS = FRONT_WIPERS + 6 * 6;
 
 // Millimetres of movement at the collar come from a quiet breath.
 // Use stage time so pausing, half speed and seeking preserve the pose.
@@ -415,7 +416,12 @@ export function beamTile(car: number, side: number): [number, number, number, nu
 export function placeLamps(
   mounts: Float32Array,
   car: number,
-  lens: { front: number; rear: number; clear: Float32Array },
+  lens: {
+    front: number;
+    rear: number;
+    clear: Float32Array;
+    stacked?: { runningFace: number; stopFace: number } | null;
+  },
   lights: Float32Array,
   condition: Float32Array,
   reverse: Float32Array,
@@ -425,7 +431,12 @@ export function placeLamps(
     row = FOLDS + car * PANEL_WORDS;
   const half = condition[row]!;
   mounts[k] = mounts[k + 1] = lens.front;
-  mounts[k + 2] = mounts[k + 3] = lens.rear;
+  const stack = lens.stacked;
+  mounts[k + 2] = mounts[k + 3] = stack
+    ? lights[k + 3]! > 0.14
+      ? stack.stopFace
+      : stack.runningFace
+    : lens.rear;
   clear[k] = clear[k + 1] = reverse[k + 2]!;
   clear.set(lens.clear, k + 2);
   if (!half) return;
