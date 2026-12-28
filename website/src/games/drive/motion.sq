@@ -1137,7 +1137,7 @@ pub func follow (road: circuit.Circuit) -> (cars: #[Car]) -> (i: U32) -> (car: C
 // The bumpers sit at the ends of the body, while the centre of mass
 // is nearer the more heavily loaded axle. Trim 14 cm off each corner
 // to let the noses brush past one another without catching mirrors.
-const bevel: F32 = 0.14
+pub const bevel: F32 = 0.14
 type Hull is data = $Hull {
   x: F32, z: F32, s: F32, c: F32, half: F32, long: F32,
   inverse: F32, spin: F32,

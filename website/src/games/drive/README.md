@@ -94,7 +94,7 @@ on a controller restarts the exercise immediately.
 | Hairpin    | 90 km/h |    415 m | Right, left, tight right |      1.25 s |
 
 Press **B** on a lesson card, use **D-pad up** or tap **Entry** to
-cycle through **Open**, **Footwork** and **Tandem**. In the first two
+cycle through **Open**, **Footwork**, **Tandem** and **Clipping**. In the first two
 you drive solo for time credit. In Footwork, qualify the first
 entry with the technique for your car and keep the handbrake off for
 the whole run. V shows how to do it with that car on that course.
@@ -156,6 +156,29 @@ centre of your car off the road ends the chase. Silver and gold also
 need the total shown above. To race for the finish instead, use **X**
 in the garage to choose **Duel**.
 
+**Clipping** puts two flexible posts in each bend. Bring the nose past
+the amber post with one white band on the inside. Keep sliding and
+swing the tail past the blue post with two bands on the outside. Stay
+between them, within 1.20 m of each. Countersteer and catch the slide
+to bank the pair. A spin, contact or leaving the gravel ends the attempt.
+You can keep practising or press R for another run.
+
+The [judge](clipping.sq) measures the shortest gap from the car's
+bevelled body to the edge of each 15 cm radius foot, including the
+motion between frames. The closest part must be at least half a metre
+ahead of the body centre for amber, or behind it for blue, during a
+scoring slide in the direction of the turn. Watch the two distances in
+centimetres. Each post is worth up to 100 points, losing one point per
+1.2 cm of clearance, rounded to the nearest point with a minimum of one.
+For example, 12 cm at the nose and 36 cm at the tail earn 160 points.
+Bronze needs every pair. Silver and gold also require the following totals.
+
+| Run        | Silver | Gold | Maximum |
+| ---------- | -----: | ---: | ------: |
+| Sweeper    |     70 |  110 |     200 |
+| Switchback |    140 |  220 |     400 |
+| Hairpin    |    210 |  330 |     600 |
+
 Press V, tap Watch or click the left stick on the lesson card to watch
 a gold run in the selected car. Space, the lower face button or ½×
 switches between half and full speed. Watch the wheel and pedals at the
@@ -167,13 +190,13 @@ automatic gears and assists. It cannot change a medal or set a record.
 
 The [instructor](entries.sq) has individual braking, steering and pedal
 targets for each car and bend. The [school](school.sq) uses the race's
-drift judge and timing beam. In the two solo exercises, bronze requires
+drift judge and timing beam. In Open and Footwork, bronze requires
 a catch on each marked bend and, in Footwork, the specified entry.
 For silver, stay on the gravel without hitting anything and save at
 least 0.25 s on the Sweeper, or link a pair of opposite turns on the
 other two runs. Gold adds the time credit target in the first table.
 
-Each car keeps separate Open, Footwork and Tandem medals per run for
+Each car keeps separate Open, Footwork, Tandem and Clipping medals per run for
 the session. More credit breaks a tie, then the quicker finish. Press V
 on the results card to replay the run
 with the same cameras, controls and steering display as a race.

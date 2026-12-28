@@ -1880,10 +1880,8 @@ fn elementAddress(g: Generator&, f: Fn&, container: Val, index: u32, id: u32, co
         lset(g, address);
         popCheckedArraysAt(f, fast);
         op(g, OP_else_);
-        lget(g, index);
-        lget(g, w(g, container, 3));
-        op(g, OP_i32_ge_u);
-        trapBounds(g, f, id);
+        // The loop header already guaranteed `index < range.end_local == w(container, 3)`.
+        // Still resolve slot, generation, and live backing bounds via runtime.address.
         let position = local32(g, f);
         lget(g, w(g, container, 2));
         lget(g, index);
@@ -5222,6 +5220,7 @@ fn emitFillOrGenerate(g: Generator&, f: Fn&, is_fill: bool, count: u32, source: 
     lget(g, count);
     op(g, OP_i32_ge_u);
     br(g, f, OP_br_if, exit);
+    recordCheckedBound(f, index, count);
     let args = g.saveVals([valOf1(g, wasmty::u32_, index)]);
     let applied, error = applyEvaluatedChain(g, f, source, args, id, false);
     if error != Error.none { return applied, error; }
@@ -5329,6 +5328,7 @@ recursive fn tryEmitGenerateInlineClosure(g: Generator&, f: Fn&, count_node: u32
     lget(g, count);
     op(g, OP_i32_ge_u);
     br(g, f, OP_br_if, exit);
+    recordCheckedBound(f, index, count);
 
     let saved_bindings = squid_support_intmap::clone(g.s.map_pool, f.bindings);
     let saved_labels_base = f.labels_base;

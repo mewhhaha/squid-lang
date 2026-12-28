@@ -4367,3 +4367,33 @@ io run (n: U32): U32 =>
 """
         self.compile(valid)
         self.assertEqual(cli("run", self.module, "run", "5"), "29")
+
+    def test_wave19_parenthesized_single_name_alias_in_stored_inputs(self):
+        good = """func push_once (own xs: #[a]) -> (item: a): #[a] =>
+  let alias = (item)
+  return xs.push alias
+
+io run (n: U32): U32 =>
+  let rows: #[#[U32]] = #[]
+  rows := push_once self #[n, 2u32]
+  if 0u32 < rows.length and 0u32 < rows[0].length:
+    rows[0][0] := rows[0][0] + 5u32
+    return rows[0][0]
+  return 0u32
+"""
+        self.compile(good)
+        self.assertEqual(cli("run", self.module, "run", "7"), "12")
+        bad = """func push_twice (own xs: #[a]) -> (item: a): #[a] =>
+  let alias = (item)
+  xs := self.push alias
+  return xs.push alias
+
+io run (n: U32): U32 =>
+  let rows: #[#[U32]] = #[]
+  rows := push_twice self #[n, 2u32]
+  if 0u32 < rows.length and 0u32 < rows[0].length:
+    rows[0][0] := rows[0][0] + 5u32
+    return rows[0][0]
+  return 0u32
+"""
+        self.compile(bad, "aliased_update")

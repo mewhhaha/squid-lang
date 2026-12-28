@@ -51,7 +51,7 @@ pub func empty (_: Unit): Tape => $Tape {
   inputs: #[], start: $Start { time: 0.0, frame: 0, manual: false, assisted: true, best: 0.0 },
   finish: $Result {
     time: 0.0, manual: false, assisted: true, camera: 1, overlay: true,
-    trial: school.off, place: 0, watch: timing.zero, splits: timing.clear (), best: 0.0, cars: #[],
+    trial: @copy school.off, place: 0, watch: timing.zero, splits: timing.clear (), best: 0.0, cars: #[],
   },
   playing: false, full: false, slow: false, tyres: false, next: 0, credit: 0.0, guide: school.idle,
   points: #[], interval: 2.0, save_at: 0.0, marks: #[],
