@@ -333,7 +333,7 @@ void competition_panel(inout Skin s, vec3 q, float flank) {
   bool trabi = badge.w == 6.0;
   bool golf = badge.w == 9.0;
   bool french = badge.w == 21.0;
-  float centre = panda ? 0.674 : trabi ? 0.558 : golf ? 0.650 : french ? 0.632 : 0.642;
+  float centre = panda ? 0.716 : trabi ? 0.558 : golf ? 0.650 : french ? 0.632 : 0.642;
   float slope = panda ? -0.011 : trabi ? 0.0 : golf ? 0.014 : french ? -0.012 : -0.006;
   float high = panda ? 0.194 : trabi ? 0.238 : 0.228;
   float along = (trabi ? 0.258 : badge.w == 18.0 ? 0.280 : 0.107) - q.z;
@@ -464,7 +464,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (panda) {
       // A black rocker, bright return and a dark pinstripe above the
       // external rubbing strip. Continue the bands behind the bumpers.
-      float belt = 0.509 - 0.011 * q.z;
+      float belt = 0.563 - 0.011 * q.z;
       strip = max(1.0 - smoothstep(belt-0.052,belt-0.048,q.y), line(q.y,belt,0.017));
       strip = max(strip, line(q.y,belt+0.052,0.009));
       strip = max(strip, smoothstep(1.86, 2.01,-q.z) * (1.0 - smoothstep(0.755, 0.764, q.y)));
@@ -474,7 +474,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         // The shut line runs into the same B pillar as the door handle.
         float front = skin.x - (trabi ? 0.012 : escort ? 0.018 : 0.075) * (1.0-smoothstep(0.23,0.78,q.y));
         float rear = skin.y + 0.013 * (1.0-smoothstep(0.23,0.66,q.y));
-        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.245 : escort ? 0.296 : 0.224)-q.y) + 0.036;
+        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.245 : escort ? 0.296 : panda ? 0.259 : 0.224)-q.y) + 0.036;
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
         joint(edge,seam,0.0,0.003);
       }
@@ -549,7 +549,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (m.y > 0.40) {
       if (panda) {
         float seam = 0.687 + 0.0245 * smoothstep(0.97,1.58,q.z);
-        joint(edge,side,seam,0.0026*step(0.964,q.z)*step(q.z,1.578));
+        joint(edge,side,seam,0.0026*step(0.825,q.z)*step(q.z,1.578));
         joint(edge,q.z,2.020-0.017*q.x*q.x,0.0025*step(side,0.406));
       } else if (escort) {
         float radius = 0.435+0.058*(1.0-smoothstep(0.75,1.92,q.z));
@@ -609,7 +609,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (panda && q.z < -1.89 && q.y >= 0.766) {
       // Black transfers follow the paint on the rolled tailgate.
       bool left = q.x > 0.0;
-      vec2 uv = vec2(0.5) + vec2(0.513-side,q.y-0.812)/(left ? vec2(0.268,0.030) : vec2(0.181,0.035));
+      vec2 uv = vec2(0.5) + vec2(0.513-side,q.y-0.818)/(left ? vec2(0.268,0.030) : vec2(0.181,0.035));
       if (!left) uv.x = 1.0 - uv.x;
       if (all(lessThan(abs(uv - 0.5),vec2(0.5)))) {
         float ink = wordmark(uv,left ? 9 : 0);

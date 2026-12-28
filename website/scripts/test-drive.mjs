@@ -506,7 +506,7 @@ const summits = Array.from({ length: 12 }, (_, i) => 520 + i);
 // including gaps where two neighbouring sectors should meet.
 function rimVents(id, points, indices) {
   const count = [8, 14, 16, 4, 12, 4][id];
-  const radius = [0.114, 0.122, 0.13, 0.104, 0.113, 0.122][id];
+  const radius = [0.111, 0.122, 0.13, 0.104, 0.113, 0.122][id];
   const clear = (angle) => {
     const y = Math.cos(angle) * radius,
       z = Math.sin(angle) * radius;
@@ -542,6 +542,27 @@ function rimVents(id, points, indices) {
 }
 
 const ridge = new Map();
+// Apply the same rotation as solid.vert. The front of the lid swings
+// further forward mid-lift than at either stop. Check both cheeks
+// against the stamped opening, including the heel when fully shut.
+const movingLamps = [];
+function checkLift(sine, cosine, vertical, along) {
+  assert(movingLamps.length > 1500);
+  const travel = Math.atan2(sine, cosine);
+  for (let i = 0; i <= 60; i++) {
+    const s = Math.sin((i * travel) / 60),
+      c = Math.cos((i * travel) / 60);
+    for (const [across, y, z] of movingLamps) {
+      const height = vertical + (y - vertical) * c - (z - along) * s;
+      if (height >= 0.789) continue;
+      const at = along + (y - vertical) * s + (z - along) * c;
+      const width = 0.16 - (0.014 * (at - 1.5705)) / (2.003 - 1.5705);
+      assert(at > 1.572 && at < 2.0015 && height > 0.466, "Trueno light well");
+      assert(Math.abs(Math.abs(across) - 0.5515) < width - 0.002, "Trueno wing");
+    }
+  }
+}
+
 const dashboards = new Map();
 const meshes = new Set([
   ...summits,
@@ -963,7 +984,7 @@ function checkRainContacts(car, points, indices) {
   const at = (x, z) =>
     field[Math.floor(LENGTH / 2 + z * 50) * WIDTH + Math.floor(WIDTH / 2 + x * 50)];
   const roof = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44][car];
-  const bonnet = [0.75, 0.81, 0.79, 0.916, 0.75, 0.848][car];
+  const bonnet = [0.818, 0.81, 0.79, 0.916, 0.75, 0.848][car];
   assert.equal(field.length, WIDTH * LENGTH);
   for (const x of [-0.2, 0, 0.2]) {
     assert(Math.abs(at(x, -0.28) - roof) < 0.02, "rain misses roof " + car);
@@ -1128,7 +1149,7 @@ function checkSideGlass(car, points, indices) {
 // still face outward. A projecting lock must clear that surface.
 function checkDoorPress(car, points, raw, indices) {
   if (car !== 0 && car !== 4) return;
-  const [height, along, depth] = (car === 0 ? [730.5, -434, 15] : [720.9, -360, 22]).map(
+  const [height, along, depth] = (car === 0 ? [804.1, -387, 15] : [720.9, -360, 22]).map(
     (mm) => mm / 1000,
   );
   for (const sign of [-1, 1]) {
@@ -1718,6 +1739,7 @@ for (let batch = 0; batch < 64; batch++) {
               assert.equal(id, 0);
               assert.equal(moving(j), 1);
               assert(points[j * 8 + 2] > 1.47 && Math.abs(points[j * 8]) > 0.36);
+              if (!simple) movingLamps.push(points.slice(j * 8, j * 8 + 3));
               tagged++;
             }
             if (id === 0 && ((words[i + 4 + 8 * j + 7] >>> 16) & 255) === 21) assert(moving(j));
@@ -1973,7 +1995,7 @@ for (let batch = 0; batch < 64; batch++) {
               "reverse lens extent " + car,
             );
           const surfaces = [
-            [1971, 2128],
+            [1971, 2086],
             [2201, 2179],
             [2027, 2035],
             [2015, 2015],
@@ -1986,7 +2008,7 @@ for (let batch = 0; batch < 64; batch++) {
             "axial reach of lamps " + car + " " + front + " " + rear,
           );
           const widths = [
-            [97, 65, 191, 74],
+            [97, 65, 213, 74],
             [162, 71, 146, 84],
             [89, 89, 165, 53],
             [90, 90, 57, 48],
@@ -3035,17 +3057,19 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
         // Compare in the car frame, independent of the slope of the grid.
         const offset = (axis) =>
           [0, 1, 2].reduce((v, k) => v + models[axis + k] * (head[4 + k] - models[9 + k]), 0);
-        if (offset(3) < 1.1) {
-          assert(Math.abs(offset(3) - 1.032) < 0.001);
+        const side = offset(0) * cues[12] > 0.45;
+        if (offset(3) < 1.1 || side) {
+          const mountHeight = side ? 1.14 : 1.032;
+          assert(Math.abs(offset(3) - mountHeight) < 0.001);
           assert(offset(0) * cues[12] > 0.31);
-          const height = condition[72],
-            low = condition[73],
-            rise = condition[74],
-            run = condition[75];
-          const mount = Math.min(0.492, low + ((1.032 - height) * run - 0.072) / rise);
+          const [height, low, rise, run] = condition.subarray(72, 76);
+          const mount = Math.min(
+            side ? 0.296 : 0.492,
+            low + ((mountHeight - height) * run - 0.072) / rise,
+          );
           assert(Math.abs(offset(6) - mount) < 0.0002);
           assert(glassDistance > 0.071);
-        } else assert(Math.abs(offset(3) - 1.146) < 0.012);
+        } else assert(Math.abs(offset(3) - 1.152) < 0.001);
         assert(offset(0) * cues[12] > 0.05);
         assert(glassDistance > 0.06 && glassDistance < 1.5);
       }
@@ -3152,7 +3176,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [base, forward, rise, run] = condition.subarray(72 + 4 * car, 76 + 4 * car);
     assert(now >= -1.511 && now <= 0.259 && Math.abs(now - previous) < 5.3 * head[3] + 0.0001);
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
-    assert(Math.abs(base - [0.773, 0.826, 0.849, 0.932, 0.787, 0.905][id]) < 0.0001);
+    assert(Math.abs(base - [0.882, 0.826, 0.849, 0.932, 0.787, 0.905][id]) < 0.0001);
     assert(forward > 0.65 && forward < 1.02);
     // Check once against the actual glass plane in each body.
     const pad = dashboards.get(id);
@@ -3178,8 +3202,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const armAt = REAR_WIPERS + 4 * car;
     const sweeps = condition.subarray(armAt, armAt + 4);
     const [sill, back, up, slope] = condition.subarray(96 + 4 * car, 100 + 4 * car);
-    assert(Math.abs(sill - [0.889, 0.859, 0.865, 0.949, 0.864, 0.906][id]) < 0.0001);
-    assert(Math.abs(back + [1.966, 1.53, 1.89, 1.198, 1.637, 1.235][id]) < 0.0001);
+    assert(Math.abs(sill - [0.915, 0.859, 0.865, 0.949, 0.864, 0.906][id]) < 0.0001);
+    assert(Math.abs(back + [1.812, 1.53, 1.89, 1.198, 1.637, 1.235][id]) < 0.0001);
     assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
     if ([0, 2, 4].includes(id)) {
       // The tip must fit below the roof even in mid sweep.
@@ -3288,14 +3312,14 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     }
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
-    assert(Math.abs(lampsUp - [0.772, 0.627, 0.63, 0.616, 0.574, 0.756][id]) < 0.0001);
+    assert(Math.abs(lampsUp - [0.785, 0.627, 0.63, 0.616, 0.574, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking >= 0 && braking <= 1);
     const [backup, height, reach, flux] = lights.subarray(96 + 4 * car, 100 + 4 * car);
     assert.equal(backup < 0, id === 3 || id === 5);
     assert(Math.abs(height - [0.661, 0.604, 0.734, 0.353, 0.563, 0.518][id]) < 1e-4);
     assert(
-      Math.abs(reach - 0.5 * lengths[id] - [0.03, 0.018, 0.021, 0.045, 0.007, 0.064][id]) < 1e-4,
+      Math.abs(reach - 0.5 * lengths[id] - [-0.012, 0.018, 0.021, 0.045, 0.007, 0.064][id]) < 1e-4,
     );
     assert(flux >= 0 && flux <= 1);
     const lampHeights = [0.665, 0.604, 0.621, 0.64, 0.612, braking > 0.14 ? 0.653 : 0.727];
@@ -4613,7 +4637,10 @@ for (const fps of [20, 60]) {
     const { cut, buckets: lift } = frame(0, i === 0 ? 4096 : 0, false, 0, 0, 1 / fps);
     const [a, b, c, d, h, z, power, phase] = lift;
     assert(Math.abs(a * a + b * b - 1) < 1e-6 && a >= 0 && a < 0.52);
-    if (i === 0) assert(cut && a > 0.35 && h > 0.66 && h < 0.73 && z > 1.5 && z < 1.6);
+    if (i === 0) {
+      assert(cut && a > 0.46 && h > 0.751 && h < 0.756 && Math.abs(z - 1.5345) < 0.0001);
+      checkLift(a, b, h, z);
+    }
     const [last, cosine] = cut ? lift : previous;
     assert(Math.hypot(last - c, cosine - d) < 1e-6);
     if (previous) assert(a <= previous[0] + 1e-6 && power >= previous[6]);

@@ -163,7 +163,7 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
   let gti = car.id == fleet.peugeot or car.id == fleet.golf
   let saloon = car.id == fleet.bmw
   let inside = car.wheelbase * 0.5 - car.radius - 0.057
-  let centre = if coupe then 0.509 else if car.id == fleet.peugeot then 0.438 else 0.456
+  let centre = if coupe then 0.563 else if car.id == fleet.peugeot then 0.438 else 0.456
   let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.012 else if saloon then -0.006 else 0.014
   let left = fleet.axle_mid car - inside
   let right = fleet.axle_mid car + inside

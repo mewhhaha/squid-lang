@@ -570,13 +570,16 @@ func interior (car: motion.Car) -> (aspect: F32) -> (side: Bool) -> (dash: Bool)
   let t = turn_of car
   let base = body_origin car t
   let across = t.left * fleet.seat car.chassis.id
+  // Both forward mounts need 72 mm normal clearance behind the
+  // glass. The high side view reaches the Trueno's sloping screen
+  // before the lower dash lens does.
+  let (low, high) = body.front_glass car.chassis
+  let slope = (vec 0.0 (high.y-low.y) (high.z-low.z)).normalized
+  let mount = (func (height: F32) -> (limit: F32): F32 =>
+    min limit (low.z + ((height-low.y)*slope.z-0.072)/slope.y))
   if dash:
-    // Behind the screen, facing the driver. Set the mount back from
-    // the actual rake of the glass, allowing for the compact 601 cab.
-    let (low, high) = body.front_glass car.chassis
-    let slope = (vec 0.0 (high.y-low.y) (high.z-low.z)).normalized
     let height = 1.032
-    let reach = min 0.492 (low.z + ((height-low.y)*slope.z-0.072)/slope.y)
+    let reach = mount height 0.492
     // The column shift brings a glove forward of the rim. Give the
     // lever more room in the foreground on the passenger side.
     let column = car.chassis.id == fleet.trabant
@@ -585,7 +588,7 @@ func interior (car: motion.Car) -> (aspect: F32) -> (side: Bool) -> (dash: Bool)
     let focus = base - across*(if column then 0.270 else 0.240) + t.up*0.963 + t.ahead*(if column then 0.109 else 0.069)
     let lens = max 0.504 (0.641/max 0.58 aspect)
     return $Eye { place, to: focus, lens, cut }
-  let eye = if side then base + across*0.484 + t.up*1.14 + t.ahead*0.296
+  let eye = if side then base + across*0.484 + t.up*1.14 + t.ahead*(mount 1.14 0.296)
     else base + across*0.108 + t.up*1.152 - t.ahead*0.256
   let aim = if side then base - across*0.305 + t.up*0.906 + t.ahead*0.108
     else base - across*0.226 + t.up*0.945 + t.ahead*0.381

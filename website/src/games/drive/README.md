@@ -788,7 +788,15 @@ The two-tone rails in [mouldings.sq](mouldings.sq) and the bonnet,
 lifting lamps and wraparound tail lenses in [trueno.sq](trueno.sq)
 follow the [early Japanese Trueno catalogue](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=6).
 See the side view of the three-door on pages 6–7, the raised lamps on
-8–9 and the hatch on 15.
+8–9 and the hatch on 15. The upper drawing on
+[page 29](https://www.toyota.co.jp/jpn/company/history/75years/vehicle_lineage/catalog/60009032/html5.html#page=29)
+gives the three-door GT Apex outline. The bonnet descends from the cowl
+in a continuous arc and the rear pressing rises into a short lip above
+the lamp panel. The window openings, door joints, lower apron and
+wheel centres use that same profile. The catalogue scan is too small
+for an exact reconstruction. The radii and panel depths are estimates.
+The [1985 FIA form, A-5275 p. 1](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86)
+also shows the three-door with its lights down from both ends.
 
 Select the Trueno in the garage to watch its lamps rise. The driver
 waits for the lift before blipping the throttle. Changing class or
