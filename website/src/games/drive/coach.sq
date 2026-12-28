@@ -365,6 +365,16 @@ func raised (car: Chassis) -> (d: Die) -> (z: F32) -> (t: F32): F32 =>
     return d.crown*(1.0-t*t) - hood*bend*edge + ridge
   return crown d t
 
+// Near the 601 grille the bonnet turns from a shallow dome to an
+// almost vertical lip. The wings end further back at the headlamps.
+func front_roll (end: F32) -> (z: F32): F32 =>
+  return clamp 0.0 1.0 (1.0 - (end-margin-z)/0.190)
+
+func bonnet_offset (s: F32) -> (t: F32): F32 =>
+  let centre = (0.072-0.061*t*t)*s*s*(5.5-4.5*s)
+  let wing = round_end t * 0.43 * s*s*(3.0-2.0*s)
+  return lerp centre wing (smoothstep 0.714 0.924 t)
+
 // Ease the crown down at the scuttle so the width of the gasket is
 // continuous. A short tailgate has little space to rise before the lip.
 func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F32 =>
@@ -406,10 +416,13 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
     let x = (1.0 - t) * lerp 0.670 0.5915 arc
     let barrel = min 1.0 (abs x/0.115)
     let inside = d.seam * (sqrt (max 0.0 (1.0-barrel*barrel)) - 1.0)
-    let roll = smoothstep 0.785 1.0 f
+    let end = car.length*0.5
+    let s = front_roll end z
+    let roll = s*s*s*s*s
+    let run = clamp 0.0 1.0 ((z+bonnet_offset s 0.0-p.sill_z)/(end-margin+0.072-p.sill_z))
     let rise = 0.70 * glazing.scuttle car.id
-    let dome = lerp (0.007+rise) d.crown (smoothstep 0.0 0.46 f) - 0.026 * roll
-    let skin = dome * (1.0-t*t) - 0.082*f*f - 0.054*roll
+    let dome = lerp (0.007+rise) d.crown (smoothstep 0.0 0.46 f) - 0.056*roll
+    let skin = dome * (1.0-t*t) - 0.082*run*run - 0.048*roll
     return lerp inside skin (smoothstep 0.042 0.132 x)
   if car.id == fleet.trabant:
     // Behind the bowed backlight the pressing rises above the bright
@@ -474,12 +487,22 @@ func deck (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F32) -
   let amount = smoothstep (max start (end - margin - 0.19)) (end - margin) (abs z)
   let lip = if car.id == fleet.trabant and z < 0.0 then 0.56 else if car.id == fleet.escort then 0.28 else if car.id == fleet.bmw then (if z > 0.0 then 0.91 else 0.31) else if car.id == fleet.trueno then (if z > 0.0 then 0.18 else 0.296) else if car.id == fleet.golf then (if z > 0.0 then 0.67 else 0.19) else (if z > 0.0 then 0.43 else 0.36)
   let nose = z + sign * amount * (round_end t * lip)
+  let saloon = car.id == fleet.trabant and z > 0.0
+  let s = if saloon then front_roll end z else 0.0
+  if saloon: nose := z + bonnet_offset s t
   let inset = plan d end nose - plan d end z
   let h = top + press car p d z t
   let point = vec (way * t * (breadth - inset)) h (nose + apron_offset car z h t)
   let tilt = (press car p d z (t - 0.001) - press car p d z (t + 0.001)) * 500.0 / breadth
   let slope = (press car p d (z - 0.001) t - press car p d (z + 0.001) t) * 500.0
   let normal = vec (tilt * way) 1.0 (rise p end z + slope)
+  if saloon and s > 0.0 and t < 0.924:
+    // The row spacing shrinks rapidly under the badge. Transform the
+    // normal with the tangents of the rolled surface.
+    let advance = 1.0 + (bonnet_offset (s+0.001) t - bonnet_offset (s-0.001) t) * (500.0/0.190)
+    let spread = (bonnet_offset s (t+0.001) - bonnet_offset s (t-0.001)) * 500.0/breadth
+    let pitch = if s == 1.0 then normal.z+slope else normal.z
+    normal := vec ((tilt*advance-pitch*spread)*way) advance pitch
   if car.id == fleet.trabant and z <= margin-end:
     let (tail,w) = lid h t point.z
     let at = vec point.x h tail
@@ -583,18 +606,21 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
     let slope = smoothstep 0.435 0.689 y
     let inset = if z < 0.0 then 0.21 else 0.24
     delta := turn * (0.14+0.44*smoothstep (valance car z) 0.408 y-inset*slope-(0.40-inset)*roll)
-  // Recess the radiator face behind the 601 grille. Keep the flange
-  // on the intact apron and the seam clear of both headlamp collars.
-  if car.id == fleet.trabant and z > 0.0:
-    let h = abs (y-0.588)
-    let w = abs (t*x) + (y-0.588)*0.149
-    let inset_grille = (1.0 - smoothstep 0.080 0.131 h) * (1.0 - smoothstep 0.419 0.480 w)
-    delta := self - (1.0-t*t)*0.056*inset_grille - t*t*0.026*inset_grille
   let nose = if z < 0.0 then z - delta else z + delta
   let end = car.length * 0.5
   let inset = plan d end nose - plan d end z
   let h = y + press car p d z t * roll
   let point = vec ((x - way * inset) * t) h (nose + apron_offset car z h t)
+  if car.id == fleet.trabant and z > 0.0:
+    // The slot behind the bowed aluminium grille is wider than the
+    // opening. Shape it at the final panel height, after the return
+    // of the bonnet has lowered the rows between the lamp housings.
+    let span = abs point.x
+    let front_rim = end - 0.008 - 0.19*span*span
+    let flat = smoothstep 0.405 0.456 h * (1.0-smoothstep 0.468 0.550 span)
+    let well = smoothstep 0.440 0.489 h * (1.0-smoothstep 0.657 0.719 h)
+    let slot = (0.056+0.13*span*span)*well*(1.0-smoothstep 0.426 0.505 span)
+    point.z := lerp point.z (front_rim-slot) flat
   if car.id == fleet.trabant and z < 0.0:
     let (tail,_) = lid h t point.z
     return vec point.x h tail

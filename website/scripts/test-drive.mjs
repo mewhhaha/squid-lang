@@ -744,31 +744,8 @@ function lensFaces(points, indices, distant = false) {
     if (!distant && !tag) continue;
     faces.push([tag, project(indices[i]), project(indices[i + 1]), project(indices[i + 2])]);
   }
-  return (lamp, x, y) => {
-    const side = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
-    const sign = lamp === 21 ? 1 : -1;
-    let first = -Infinity,
-      visible = 0;
-    for (const [kind, a, b, c] of faces) {
-      if (!distant && kind !== lamp) continue;
-      const u = side(a, b),
-        v = side(b, c),
-        w = side(c, a);
-      const area = u + v + w;
-      if (Math.abs(area) <= 1e-10 || (Math.min(u, v, w) < -1e-7 && Math.max(u, v, w) > 1e-7))
-        continue;
-      if (!distant) return true;
-      // A correctly placed bulb can still be buried under the grille.
-      // Test which outward-facing surface wins the depth comparison.
-      if (area * sign <= 0) continue;
-      const depth = (sign * (v * a[2] + w * b[2] + u * c[2])) / area;
-      if (depth > first) {
-        first = depth;
-        visible = kind;
-      }
-    }
-    return visible === lamp;
-  };
+  return (lamp, x, y) =>
+    visibleFace(faces, lamp === 21 ? 1 : -1, x, y, distant ? undefined : lamp) === lamp;
 }
 const frontOverhangs = [0.835, 0.759, 0.806, 0.6, 0.68, 0.57];
 const rearOverhangs = [0.97, 0.996, 0.704, 0.978, 0.605, 0.92];
@@ -938,6 +915,63 @@ function checkSaloonBadges(points, indices) {
   }
 }
 
+// In the close view a lens may have extra layers of glass. Otherwise
+// resolve the nearest outward-facing surface in the chosen elevation.
+function visibleFace(faces, sign, x, y, only) {
+  const side = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+  let first = -Infinity,
+    visible = 0;
+  for (const [kind, a, b, c] of faces) {
+    if (only !== undefined && kind !== only) continue;
+    const u = side(a, b),
+      v = side(b, c),
+      w = side(c, a);
+    const area = u + v + w;
+    if (Math.abs(area) <= 1e-10 || (Math.min(u, v, w) < -1e-7 && Math.max(u, v, w) > 1e-7))
+      continue;
+    if (only !== undefined) return kind;
+    // A correctly placed bulb can still be buried under the grille.
+    // Test which outward-facing surface wins the depth comparison.
+    if (area * sign <= 0) continue;
+    const depth = (sign * (v * a[2] + w * b[2] + u * c[2])) / area;
+    if (depth > first) {
+      first = depth;
+      visible = kind;
+    }
+  }
+  return visible;
+}
+
+// The aluminium insert is bowed. A correct outline still leaves
+// room for the corners or the upper rows to sink into the body.
+function checkSaloonGrille(points, indices, distant) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const faces = [];
+  const at = (index) => points.subarray(8 * index, 8 * index + 3);
+  for (let k = 0; k < indices.length; k += 3) {
+    const off = 8 * indices[k];
+    if (points[off + 2] < 1.48 || points[off + 1] > 0.79 || points[off + 1] < 0.41) continue;
+    const colour = packed[off + 6] & 0xffffff;
+    faces.push([colour, at(indices[k]), at(indices[k + 1]), at(indices[k + 2])]);
+  }
+  const aluminium = 0xbbbdb9;
+  const backing = distant ? 0x504c49 : 0x090707;
+  const probe = (column, row) => {
+    const offset = row * 0.016;
+    const x = column * 0.055 * (1 - 0.369 * offset);
+    return visibleFace(faces, 1, x, 0.583 + offset + 0.009 * x * x);
+  };
+  // Sixteen gaps across, nine down. The road-distance model keeps
+  // all eight slats over a dark seat but omits the fifteen uprights.
+  for (let i = 0; i < 16; i++) {
+    for (let j = 0; j < 9; j++) {
+      assert.equal(probe(i - 7.5, j - 4), backing, `601 grille gap ${i} ${j}`);
+      if (j < 8) assert.equal(probe(i - 7.5, j - 3.5), aluminium, `601 slat ${i} ${j}`);
+    }
+    if (i < 15 && !distant) assert.equal(probe(i - 7, 0), aluminium, `601 upright ${i}`);
+  }
+}
+
 // Match the two-lamp GTI photographs. The red line follows the
 // grille above the bumper and the letters sit clear of both lamps.
 function checkGolfGrille(points, indices, distant) {
@@ -1019,6 +1053,7 @@ function checkPanelRims(points, indices, car, distant = false) {
   if (!distant) checkArches(points, indices, car);
   if (car === 2) checkGolfGrille(points, indices, distant);
   if (car === 5) {
+    checkSaloonGrille(points, indices, distant);
     checkSaloonWings(points, indices);
     checkPillars(points, indices, true);
     checkPillars(points, indices, false);

@@ -739,6 +739,26 @@ shows the painted blades with black ends, polished arch mouldings and
 small amber indicators. These follow the slope of the wing below the
 round headlamp. The rally seats, cage and door numbers belong to the game.
 
+The [original aluminium grille](https://www.trabantwelt.de/Aluminiumgrill-Original-IFA-Trabant-601/20305)
+has eight horizontal slats and fifteen uprights. The
+[six fixings](https://www.trabantwelt.de/Aluminiumgrill-Befestigungsset-Trabant-601/21339)
+sit in the first and last gaps. The
+[pressed surround](https://www.trabantwelt.de/Attrappe-Ausfuehrung-Blechteil-Original-IFA-Trabant-601/20306)
+has square upper corners where it meets the bonnet and round lower
+corners. The 1986 picture, the
+[cream car head on](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg)
+and [from the other side](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_front_view.jpg)
+and a [blue 1989 saloon](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_I.jpg)
+give an estimated pitch of 16 mm vertically and 55 mm across. The outer
+uprights sit about 47 mm behind the centre one. Both levels of detail
+are checked for painted surfaces showing through the openings.
+
+The bonnet rolls down to a single joint with the surround. The
+[Sachsenring emblem](https://www.trabantwelt.de/Sachsenring-S-Emblem-Motorhaube-Original-IFA-Trabant-601/20363)
+has a tapered centre stroke and an open ring. The ring spans about
+77 mm and follows the curvature of the bonnet. Its size, slope and
+position are estimates from the same four views.
+
 The [1989 saloon in profile](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_II.jpg)
 and the [straight rear view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_back_view.jpg)
 show the convex lid between the two fins. Its upper surface falls below

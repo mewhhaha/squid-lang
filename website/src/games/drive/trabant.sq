@@ -32,11 +32,23 @@ const quarter = arch + run
 const around = 4 * quarter
 
 func grille (x: F32) -> (y: F32) -> (depth: F32) -> (end: F32): Vec3 =>
-  let z = end - 0.006 - 0.077*x*x + depth
-  return vec x (0.588+y+0.009*x*x) z
+  let z = end - 0.004 - 0.315*x*x + depth
+  return vec x (0.583+y+0.009*x*x) z
 
-func profile (index: U32) -> (w: F32) -> (h: F32) -> (r: F32): (F32,F32,F32,F32) =>
+func flange (x: F32) -> (y: F32) -> (depth: F32) -> (end: F32): Vec3 =>
+  let z = end - 0.004 - 0.186*x*x + depth
+  return vec x (0.583+y+0.045*x*x) z
+
+// The pressed surround fills the gap up to the bonnet with tight
+// top corners. The lower corners curl back over the bumper.
+func profile (index: U32) -> (outer: Bool): (F32,F32,F32,F32) =>
+  let w = if outer then 0.494 else 0.431
+  let h = if outer then 0.135 else 0.072
+  let slope = if outer then 0.228 else 0.369
+  let top = if outer then 0.008 else 0.024
+  let base = if outer then 0.062 else 0.024
   let part = (index/quarter)%4
+  let r = if part < 2 then top else base
   let i = index%quarter
   let k = U32.to_f32 (min arch i) / arch.to_f32
   let t = U32.to_f32 (max arch i - arch) / run.to_f32
@@ -44,10 +56,10 @@ func profile (index: U32) -> (w: F32) -> (h: F32) -> (r: F32): (F32,F32,F32,F32)
   let a = if part == 0 or part == 3 then 1.0 else -1.0
   let b = if part < 2 then 1.0 else -1.0
   let x = (w-r)*a*(if part%2 == 0 then 1.0-2.0*t else 1.0)+c*r
-  let y = (h-r)*b*(if part%2 != 0 then 1.0-2.0*t else 1.0)+s*r
-  return (x*(1.0-0.352*y),y,c,s+0.352*c*x)
+  let y = ((h-r) - (if part%2 != 0 then (2.0*h-top-base)*t else 0.0))*b+s*r
+  return (x*(1.0-slope*y),y,c,s+slope*c*x)
 
-// The grille resolves to seven bright bars at road distances.
+// The grille resolves to eight bright bars at road distances.
 // Keep its tapered outer pressing on the same curve as the close view.
 pub func slats (out: own Shape) -> (end: F32): Shape =>
   let first = out.count
@@ -55,27 +67,27 @@ pub func slats (out: own Shape) -> (end: F32): Shape =>
   for i in 0..around+1:
     let j = i%quarter
     if j != 0 and j != arch/2 and j != arch and j != arch+run/2: continue
-    let (a,b,u,v) = profile i 0.485 0.126 0.062
-    let (c,d,r,s) = profile i 0.432 0.079 0.026
-    let n = vec (0.154*a) 0.0 1.0
-    out := corner self (grille a b 0.004 end) (n+vec u v 0.0) a b body
-    out := corner self (grille c d 0.010 end) (n-vec r s 0.0) c d body
+    let (a,b,u,v) = profile i true
+    let (c,d,r,s) = profile i false
+    let n = vec (0.45*a) 0.0 1.0
+    out := corner self (flange a b 0.004 end) (n+vec u v 0.0) a b body
+    out := corner self (grille c d 0.008 end) (n-vec r s 0.0) c d body
     rows := self+1
   out := weave self first rows 2 true
   let seat = stuff 0x494c50 0.52 0.29 shape.plain 0.86
-  for i in 0u32..8u32:
-    let y = if i == 0 then 0.0 else (i.to_f32 - 4.0)*0.0202
-    let half = if i == 0 then 0.081 else 0.0045
-    let depth = if i == 0 then 0.004 else 0.009
+  for i in 0u32..9u32:
+    let y = if i == 0 then 0.0 else (i.to_f32 - 4.5)*0.016
+    let half = if i == 0 then 0.074 else 0.0032
+    let depth = if i == 0 then -0.003 else 0.004
     let finish = if i == 0 then seat else zinc
     let edge = out.count
-    for j in 0u32..5u32:
-      let x = (j.to_f32-2.0)*0.216
+    for j in 0u32..9u32:
+      let x = (j.to_f32-4.0)*0.108
       for dy in #[-1.0,1.0]:
         let h = y + dy*half
-        let p = grille (x*(1.0-0.352*h)) h depth end
+        let p = grille (x*(1.0-0.369*h)) h depth end
         out := corner self p front x h finish
-    out := weave self edge 5 2 true
+    out := weave self edge 9 2 true
   return out
 
 func inlet (out: own Shape) -> (end: F32): Shape =>
@@ -83,12 +95,14 @@ func inlet (out: own Shape) -> (end: F32): Shape =>
   let deep = stuff 0x070709 0.85 0.0 shape.plain 0.12
   let chrome = stuff 0xb3b6b1 0.28 0.68 shape.plain 0.85
   for i in 0..around+1:
-    let (a,b,u,v) = profile i 0.485 0.126 0.062
-    let (c,d,r,s) = profile i 0.432 0.079 0.026
-    let n = vec (0.154*a) 0.0 1.0
+    let (a,b,u,v) = profile i true
+    let (c,d,r,s) = profile i false
+    let n = vec (0.45*a) 0.0 1.0
     let outer = vec u v 0.0
     let inner = vec r s 0.0
-    let pt = (func (t: F32) -> (z: F32): Vec3 => grille (lerp a c t) (lerp b d t) z end)
+    let rim = flange a b 0.0 end
+    let slot = grille c d 0.0 end
+    let pt = (func (t: F32) -> (z: F32): Vec3 => rim + (slot-rim)*t + front*z)
     let k = U32.to_f32 i
     out := corner self (pt 0.0 (-0.043)) outer k 0.0 seal
     out := corner self (pt 0.0 (-0.0030)) (outer+n*0.19) k 0.10 seal
@@ -99,40 +113,51 @@ func inlet (out: own Shape) -> (end: F32): Shape =>
     out := corner self (pt 0.568 0.010) n k 0.51 body
     out := corner self (pt 0.767 0.009) (n-inner*0.13) k 0.63 body
     out := corner self (pt 0.894 0.006) (n-inner*0.58) k 0.70 body
-    out := corner self (pt 0.934 0.000) (n*0.08-inner) k 0.75 body
-    out := corner self (pt 0.934 0.000) (n+inner) k 0.75 chrome
-    out := corner self (pt 1.0 0.001) n k 0.80 chrome
+    out := corner self (pt 0.934 0.005) (n*0.08-inner) k 0.75 body
+    out := corner self (pt 0.934 0.005) (n+inner) k 0.75 chrome
+    out := corner self (pt 1.0 0.005) n k 0.80 chrome
     out := corner self (pt 1.025 (-0.003)) (n-inner*1.52) k 0.87 chrome
     out := corner self (pt 1.025 (-0.003)) (n*0.48-inner) k 0.87 deep
-    out := corner self (pt 1.025 (-0.038)) (n*0.27-inner) k 1.0 deep
+    out := corner self (pt 1.025 (-0.023)) (n*0.27-inner) k 1.0 deep
   out := shape.bands self surround (around+1) #[3,7,3,2] true
   let recess = out.count
   for i in 0u32..33u32:
     let x = (U32.to_f32 i-16.0)*0.0270
-    for y in #[0.082,-0.082]:
-      let at = grille (x*(1.0-0.352*y)) y (-0.036) end
+    for y in #[0.076,-0.076]:
+      let at = grille (x*(1.0-0.369*y)) y (-0.020) end
       out := corner self at front x y deep
   out := weave self recess 33 2 false
-  // Eighteen vertical ribs and seven horizontal louvres. Each rib
-  // touches the underside of the bright forward lip of each blade.
-  for i in 0u32..18u32:
-    let x = (U32.to_f32 i-8.5)*0.0471
-    let low = grille (x*1.029) (-0.080) (-0.021) end
-    let high = grille (x*0.971) 0.080 (-0.021) end
-    out := box self ((low+high)*0.5) (left*0.0032) ((high-low)*0.5) (front*0.013) zinc
-  for i in 0u32..7u32:
-    let y = (U32.to_f32 i-3.0)*0.0202
+  // Eight slats and fifteen uprights. The three broad uprights
+  // are secured in the top and bottom gaps by six slotted screws.
+  for i in 0u32..15u32:
+    let x = (U32.to_f32 i-7.0)*0.055
+    let low = grille (x*1.0266) (-0.072) (-0.004) end
+    let high = grille (x*0.9734) 0.072 (-0.004) end
+    let n = (vec (0.63*x) 0.0 1.0).normalized
+    let axis = up.cross n
+    let fixed = i == 2 or i == 7 or i == 12
+    let half = if fixed then 0.0042 else 0.0026
+    out := box self ((low+high)*0.5) (axis*half) ((high-low)*0.5) (n*0.004) zinc
+    if fixed:
+      for y in #[-0.064,0.064]:
+        let at = grille (x*(1.0-0.369*y)) y 0.0007 end
+        let head = at+n*0.0022
+        out := rod self (at-n*0.002) head 0.0041 0.0039 12 seal
+        out := rod self head (head+n*0.0007) 0.0039 0.0 12 chrome
+        out := box self (head+n*0.0008) (axis*0.0029) (up*0.0006) (n*0.0002) deep
+  for i in 0u32..8u32:
+    let y = (U32.to_f32 i-3.5)*0.016
     let begin = out.count
     for j in 0u32..25u32:
-      let x = (U32.to_f32 j-12.0)*0.03615*(1.0-0.352*y)
-      let at = grille x y (-0.004) end
-      let n = vec (0.154*x) 0.0 1.0
-      out := corner self (at-front*0.017-up*0.0056) (n*0.38-up) x y chrome
-      out := corner self (at-front*0.0015-up*0.0034) (n-up*0.55) x y zinc
-      out := corner self (at-up*0.0017) n x y zinc
-      out := corner self (at+up*0.0017) n x y zinc
-      out := corner self (at-front*0.0012+up*0.0032) (n+up*0.53) x y zinc
-      out := corner self (at-front*0.017+up*0.0044) (n*0.24+up) x y chrome
+      let x = (U32.to_f32 j-12.0)*0.0361*(1.0-0.369*y)
+      let at = grille x y 0.004 end
+      let n = vec (0.63*x) 0.0 1.0
+      out := corner self (at-front*0.009-up*0.0030) (n*0.38-up) x y chrome
+      out := corner self (at-front*0.0013-up*0.0027) (n-up*0.55) x y zinc
+      out := corner self (at-up*0.0015) n x y zinc
+      out := corner self (at+up*0.0015) n x y zinc
+      out := corner self (at-front*0.0013+up*0.0027) (n+up*0.53) x y zinc
+      out := corner self (at-front*0.009+up*0.0030) (n*0.24+up) x y chrome
     out := weave self begin 25 6 true
   return out
 
@@ -160,40 +185,52 @@ pub func nose (out: own Shape) -> (car: Chassis): Shape =>
   out := inlet self end
   out := deflector self end
   for way in #[-1.0,1.0]:
-    let screw = grille (0.451*way) 0.0 0.010 end
-    out := rod self screw (screw+front*0.002) 0.004 0.001 12 zinc
-  // Hairline joint across the top edge of the apron.
-  let apex = vec 0.0 0.737 (end - 0.013)
-  for way in #[-1.0,1.0]:
-    let b = apex + vec (way * 0.338) 0.001 (-0.005)
-    let c = apex + vec (way * 0.494) 0.005 (-0.012)
-    out := beading self apex b 0.0045 0.0045 7 seal
-    out := beading self b c 0.0045 0.0035 7 seal
-  let (mid,normal) = coach.bonnet car (end - 0.150) 0.0
-  // The bonnet shows through the open ring. The two halves of the
-  // black emblem turn through the middle in the plane of the panel.
-  let cap = mid + normal*0.004
+    let screw = flange (0.451*way) (-0.153) (-0.003) end
+    let axis = vec (way*0.168) 0.0 1.0
+    let crown = screw+axis*0.003
+    out := rod self (screw-axis*0.002) crown 0.004 0.004 12 seal
+    out := rod self crown (crown+axis*0.001) 0.004 0.0 12 zinc
+  let (mid,normal) = coach.bonnet car (end - 0.136) 0.0
+  // The rim follows the bonnet. Over this small circle, the skin
+  // falls away by about 7 mm towards the grille and 4 mm towards
+  // the glass. Use the same camber for the rim and its normals.
+  let cap = mid + normal*0.0031
   let upright = normal.cross left
   let first = out.count
   for i in 0u32..49u32:
     let (a,b) = sin_cos (U32.to_f32 i * 0.13089969)
     let r = left*b + upright*a
-    out := corner self (cap + r*0.040 - normal*0.009) r 0.0 0.0 black
-    out := corner self (cap + r*0.040) (r+normal*0.53) 0.0 0.0 black
-    out := corner self (cap + r*0.038 + normal*0.001) normal 0.0 0.0 black
-    out := corner self (cap + r*0.035) (normal*0.64-r) 0.0 0.0 black
-    out := corner self (cap + r*0.035 - normal*0.009) (r*(-1.0)) 0.0 0.0 black
+    let at = (func (radius: F32): Vec3 =>
+      let y = radius*a
+      return cap + r*radius + normal*(y*y*(25.7*y-4.0)))
+    let h = a*0.0363
+    let n = normal + upright*(h*(8.0-77.1*h))
+    out := corner self (at 0.0385 - normal*0.006) r 0.0 0.0 black
+    out := corner self (at 0.0385) (r+n*0.53) 0.0 0.0 black
+    out := corner self (at 0.0363 + normal*0.0007) n 0.0 0.0 black
+    out := corner self (at 0.0340) (n*0.64-r) 0.0 0.0 black
+    out := corner self (at 0.0340 - normal*0.006) (r*(-1.0)) 0.0 0.0 black
   out := weave self first 49 5 true
-  for way in #[-1.0,1.0]:
-    let q = (func (x: F32) -> (y: F32): Vec3 => cap + left*(way*x) + upright*(way*y))
-    let a = q 0.032 0.016
-    let b = q 0.009 0.016
-    let c = q 0.004 0.014
-    let d = q 0.002 0.009
-    out := rod self a b 0.0030 0.0047 12 black
-    out := rod self b c 0.0048 0.0055 12 black
-    out := rod self c d 0.0055 0.0058 12 black
-    out := rod self d cap 0.0058 0.0061 12 black
+  // The tapered S has a flat centre. Its ends run into the sides
+  // of the rolled rim. Coordinates are quarter millimetres.
+  let stroke = #[
+    (102,-98),(-77,-40),(-87,-36),(-95,-31),(-99,-24),(-100,-15),(-99,-8),(-95,-2),
+    (-88,2),(-79,4),(-16,4),(-9,5),(-3,8),(0,12),(1,17),(-1,21),
+    (-5,25),(-12,29),(-25,34),(-119,79),(-102,98),(77,40),(87,36),(95,31),
+    (99,24),(100,15),(99,8),(95,2),(88,-2),(79,-4),(16,-4),(9,-5),
+    (3,-8),(0,-12),(-1,-17),(1,-21),(5,-25),(12,-29),(25,-34),(119,-79)
+  ]
+  let faces = #[
+    (0,1,38),(0,38,39),(1,2,9),(1,9,10),(1,10,34),(1,34,35),
+    (1,35,36),(1,36,37),(1,37,38),(2,3,4),(2,4,5),(2,5,8),
+    (2,8,9),(5,6,7),(5,7,8),(10,11,33),(10,33,34),(11,12,32),
+    (11,32,33),(12,13,31),(12,31,32),(13,14,30),(13,30,31),(14,15,21),
+    (14,21,30),(15,16,21),(16,17,21),(17,18,21),(18,19,20),(18,20,21),
+    (21,22,29),(21,29,30),(22,23,24),(22,24,25),(22,25,28),(22,28,29),
+    (25,26,27),(25,27,28)
+  ]
+  out := mouldings.inscription self (mid - normal*0.0016) (left*0.00025) (upright*(-0.00025))
+    stroke #[40] faces black black black
   return registration out (vec 0.0 0.383 (end + 0.010)) 1.0
 
 // The bright strip follows the common seam between wing and bonnet,
