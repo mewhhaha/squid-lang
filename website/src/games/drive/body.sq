@@ -1,4 +1,4 @@
-// Coachwork in metres, origin midway between the axles. +x points to
+// Coachwork in metres, origin midway between the bumpers. +x points to
 // the driver's left, +y up, +z forward. Each car is built at its own
 // scale so its wheel openings, lights, shadow and contact patches agree.
 import { Vec3 } from "std/vector"
@@ -92,11 +92,12 @@ func flank (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (way: F32): Sha
   let w = car.width * 0.5
   let end = car.length * 0.5
   let axle = car.wheelbase * 0.5
+  let mid = fleet.axle_mid car
   let arch = coach.arch car + 0.003
   out := coach.side self car p way
-  for centre in #[0.0 - axle, axle]:
+  for centre in #[mid - axle, mid + axle]:
     out := mudguard self car way centre false
-  out := rounded self (vec (way * (w - 0.092)) 0.173 0.0) 0.024 0.018 (axle - arch - 0.025) 0.011 trim
+  out := rounded self (vec (way * (w - 0.092)) 0.173 mid) 0.024 0.018 (axle - arch - 0.025) 0.011 trim
   let door = (sideglass.cut car.id).foot + 0.161
   let y = shoulder p end door - 0.095
   let handle = vec (way * coach.across car y door) y door
@@ -546,6 +547,7 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
   let end = car.length * 0.5
   let half = car.width * 0.5
   let axle = car.wheelbase * 0.5
+  let mid = fleet.axle_mid car
   let reach = axle - coach.arch car + 0.002
   let pan = stuff 0x222020 0.69 0.37 shape.plain 0.53
   let plate = stuff 0x484441 0.53 0.71 shape.plain 0.59
@@ -559,31 +561,31 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
     out := block self (vec 0.0 0.191 0.0) belly 0.021 (end - inset) dark
     let front = if car.id == fleet.trabant then 0.775 else max 0.872 reach
     for side in #[-1.0,1.0]:
-      let edge = if side < 0.0 then reach else front
+      let edge = if side < 0.0 then reach - mid else front + mid
       let length = (end - inset - edge)*0.5
       let centre = vec 0.0 0.365 (side*(edge+length))
       out := block self centre (belly-0.002) 0.153 length dark
-  out := block self (vec 0.0 0.192 0.0) (half - 0.058) 0.023 reach pan
-  out := block self (vec 0.0 0.169 axle) (belly - 0.016) 0.028 0.334 plate
+  out := block self (vec 0.0 0.192 mid) (half - 0.058) 0.023 reach pan
+  out := block self (vec 0.0 0.169 (mid + axle)) (belly - 0.016) 0.028 0.334 plate
   for way in #[-1.0,1.0]:
     let middle = vec (way * (belly - 0.048)) 0.172 0.0
     out := block self middle 0.043 0.023 (end - inset - 0.068) pan
     let x = way * 0.44
-    for z in #[0.0 - axle, axle]:
+    for z in #[mid - axle, mid + axle]:
       let track = if z < 0.0 then car.rear else car.track
       let hub = vec (way * track) car.radius z
       out := rod self (vec x 0.203 (z + 0.056)) hub 0.047 0.024 6 trim
       if simple:
         out := mudguard self car way z true
   if not car.front_drive:
-    let rear = vec 0.0 0.25 (0.0 - axle)
+    let rear = vec 0.0 0.25 (mid - axle)
     out := rod self (rear - vec 0.0 0.0 0.081) rear 0.082 0.113 8 gun
     out := rod self rear (rear + vec 0.0 (-0.041) 0.18) 0.113 0.074 8 pan
-    out := rod self (vec 0.0 0.17 (0.08 - axle)) (vec 0.0 0.17 axle) 0.032 0.032 7 gun
+    out := rod self (vec 0.0 0.17 (mid + 0.08 - axle)) (vec 0.0 0.17 (mid + axle)) 0.032 0.032 7 gun
   let tip = outlet car 0
   let wide = if car.id == fleet.bmw then 0.097 else 0.078
   let back = vec (tip.x - 0.059) 0.195 (0.164 - end)
-  let length = min 0.324 (end - axle - 0.41)
+  let length = min 0.324 (end + mid - axle - 0.41)
   out := block self (back + vec 0.0 0.0 (length * 0.5)) wide 0.052 (length * 0.5) plate
   for n in 0..pipes car:
     let pipe = outlet car n
@@ -592,11 +594,11 @@ func floor_pan (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
       out := rod self pipe (pipe + vec 0.0 0.0 0.23) bore bore 7 steel
       out := rod self pipe (pipe + vec 0.0 0.0 0.001) bore 0.0 7 dark
   if not simple:
-    let over = vec (tip.x - 0.21) 0.205 (0.0 - axle)
-    let bend = vec (tip.x - 0.21) 0.163 (0.35 - axle)
+    let over = vec (tip.x - 0.21) 0.205 (mid - axle)
+    let bend = vec (tip.x - 0.21) 0.163 (mid + 0.35 - axle)
     out := rod self back over 0.024 0.024 9 gun
     out := rod self over bend 0.024 0.024 9 gun
-    out := rod self bend (vec 0.139 0.163 axle) 0.024 0.024 9 gun
+    out := rod self bend (vec 0.139 0.163 (mid + axle)) 0.024 0.024 9 gun
   return out
 
 // Return the dashboard range, end of the exterior and end of the

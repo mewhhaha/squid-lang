@@ -42,15 +42,16 @@ func press (panel: own Panel) -> (car: fleet.Chassis) -> (y: F32) -> (z: F32) ->
 
 func fold (side: own Side) -> (car: fleet.Chassis) -> (y: F32) -> (z: F32) -> (work: F32): Side =>
   let axle = 0.5*car.wheelbase
-  if z > axle:
+  let mid = fleet.axle_mid car
+  if z > mid + axle:
     side.front := press self car y z work
-  else if z < 0.0-axle:
+  else if z < mid - axle:
     side.rear := press self car y z work
   else:
     side.door := press self car y z work
   return side
 
-// The contact point is local to the midpoint between the axles. Its
+// The contact point is in body coordinates. Its
 // outward unit normal shares the work between the end and the flank.
 pub func impact (damage: own Damage) -> (car: fleet.Chassis) -> (x: F32) -> (y: F32) -> (z: F32) -> (nx: F32) -> (nz: F32) -> (work: F32): Damage =>
   let end = nz*nz*work - yield_point
@@ -79,8 +80,7 @@ pub func describe (out: own #[F32]) -> (d: Damage) -> (car: fleet.Chassis): #[F3
   out := self.extend #[d.nose.left, d.nose.right, d.tail.left, d.tail.right]
   for side in #[d.left,d.right]:
     for panel in #[side.door,side.front,side.rear]:
-      let width = 0.42 + 4.0*panel.depth
-      out := self.extend #[panel.y, panel.z, 1.0/width, panel.depth]
+      out := self.extend #[panel.y, panel.z, fleet.axle_mid car, panel.depth]
   return out
 
 // The exhaust tips sit below the sill, behind the bumper. At those

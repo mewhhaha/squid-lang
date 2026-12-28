@@ -695,6 +695,29 @@ The shader uses surface normals sampled across the curved sheet so
 reflections follow the wings as the car moves. The panel profiles are
 visual estimates within the published dimensions.
 
+The body frame bisects the overall length. Positive z points forward.
+Subtracting the front overhang from the rear and halving the difference
+places the axle midpoint in that frame. The tyre solver still works from
+the centre of mass. Bumper impacts, clipping posts, visible wheels, mud
+flaps, wheel tubs and deformation all use the same conversion.
+
+| Body and dimensional reference                                                                                      | Front (mm) | Wheelbase (mm) | Rear (mm) |
+| ------------------------------------------------------------------------------------------------------------------- | ---------: | -------------: | --------: |
+| [Trueno GT three-door, A-5275 p. 2](https://historicdb.fia.com/car/toyota-sprinter-trueno-1600-gt-3d-ae86)          |        835 |           2400 |       970 |
+| [325i two-door, A-5292 p. 2](https://historicdb.fia.com/car/bmw-325-i-0)                                            |        759 |           2570 |       996 |
+| [Golf GTI, A-5212 p. 2](https://historicdb.fia.com/car/volkswagen-19-golf-gti)                                      |        806 |           2475 |       704 |
+| [Escort RS2000 Mk I, 5566 p. 5](https://historicdb.fia.com/car/ford-escort-rs-2000)                                 |       ~600 |           2400 |      ~978 |
+| [205 GTI, A-5213 p. 2](https://historicdb.fia.com/car/peugeot-205-gti-0)                                            |        680 |           2420 |       605 |
+| [601 S saloon, handbook p. 65](https://trabantclub.ch/index_htm_files/Trabant_P601_Bedienungsanleitung.pdf#page=66) |       ~570 |           2020 |      ~920 |
+
+The Golf uses Volkswagen's 3985 mm road length. The FIA sheet gives
+807 and 705 mm on a 3987 mm example, so the model takes 1 mm off each
+end. The Escort split comes from the side photograph on the form,
+scaled to the road car. The 601 uses the 3510 mm saloon from the later
+handbook. The earlier factory repair manual, figure T 1 on page 8, shows
+615 and 920 mm on the longer car. The front projection here is estimated
+from the [later saloon in profile](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg).
+
 [roof.sq](roof.sq) joins the rolled edge and gutter to the same curved
 panel. The top of the glass is 72 mm below the crown on the two-tone 601,
 42 mm below on the other cars. A shallow crown rolls into a tighter

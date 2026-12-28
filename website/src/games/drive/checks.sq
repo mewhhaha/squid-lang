@@ -462,7 +462,7 @@ func parked (road: circuit.Circuit) -> (id: U32) -> (x: F32) -> (z: F32): motion
   let c = fleet.spec id
   let car = motion.put road 0.0 0.0 1.0 c
   car.x := x
-  car.z := z + (c.front - 0.5) * c.wheelbase
+  car.z := z - fleet.centre c
   car.yaw := 0.0
   return car
 
@@ -554,6 +554,7 @@ func check_dents (): Unit ! { test.Test } =>
       use test.eq "turn shader off" 0.0 fresh[0]
       use test.eq "wheel opening" car.radius shape[3]
       use test.eq "near mount" bent.nose.left shape[4]
+      use test.eq "wheel opening offset" (fleet.axle_mid car) shape[10]
       use test.eq "door depth" bent.left.door.depth shape[11]
       use test.eq "wing depth" bent.left.front.depth shape[15]
       use test.eq "opposite wing depth" 0.0 shape[27]
@@ -1281,7 +1282,7 @@ func check_edge (): Unit ! { test.Test } =>
       for heading in #[0.0,0.24,0.69,1.08,1.5707963,2.4,-0.54,-1.5707963,-2.61,3.1415926]:
         let (s,c) = sin_cos heading
         let span = 0.5 * (abs c * spec.width + abs s * spec.length) - 0.14 * min (abs s) (abs c)
-        let shift = (0.5 - spec.front) * spec.wheelbase * s
+        let shift = fleet.centre spec * s
         let room = wall - span - side * shift
         let incoming = motion.put road 32.0 (side * (room + 0.06)) 1.0 spec
         incoming.yaw := heading
@@ -4257,7 +4258,7 @@ func check_clipping (): Unit ! { test.Test } =>
   let a = school.rolling road (school.course 1) setup
   let first = clipping.site 1 0
   let p = circuit.place road first.along first.left
-  let middle = (0.5 - setup.front)*setup.wheelbase
+  let middle = fleet.centre setup
   let half = setup.width*0.5
   let long = setup.length*0.5
   a.yaw := 0.0

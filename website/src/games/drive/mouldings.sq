@@ -34,7 +34,7 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
     5 => 0.407
     3 => 0.363
     _ => if sign > 0.0 then 0.443 else 0.388
-  let gap = end - car.wheelbase * 0.5 - car.radius - 0.091
+  let gap = end - sign * fleet.axle_mid car - car.wheelbase * 0.5 - car.radius - 0.091
   let until = if classic then min gap 0.32 else if coupe then gap else min gap 0.427
   return $Bar {
     tips, half: half - inset, nose: end, height, turn: until,
@@ -165,8 +165,8 @@ pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -
   let inside = car.wheelbase * 0.5 - car.radius - 0.057
   let centre = if coupe then 0.509 else if car.id == fleet.peugeot then 0.438 else 0.456
   let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.012 else if saloon then -0.006 else 0.014
-  let left = 0.0 - inside
-  let right = inside
+  let left = fleet.axle_mid car - inside
+  let right = fleet.axle_mid car + inside
   let h = hinge - 0.046
   let foot = shut + 0.007
   for i in 0u32..3u32:

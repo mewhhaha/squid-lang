@@ -108,7 +108,7 @@ void press(inout vec3 p, inout vec3 n, vec3 axis, vec4 amount) {
 // actual height of the rail rib or the other car's bumper.
 vec4 hollow(vec3 p, vec4 dent) {
   if (dent.w == 0.0) return vec4(0);
-  vec2 slope = vec2(3.28,dent.z);
+  vec2 slope = vec2(3.28,1.0/(0.42+4.0*dent.w));
   vec2 d = (p.yz-dent.xy)*slope;
   float r = dot(d,d);
   if (r >= 1.0) return vec4(0);
@@ -128,6 +128,9 @@ void crumple(inout vec3 p, inout vec3 n, vec4 data[8]) {
   const vec3 up = vec3(0,1,0);
   float across = abs(p.x);
   float along = abs(p.z);
+  // Longitudinal distance to this end's axle. The body origin
+  // bisects the bumpers, not the wheelbase.
+  float axle = box.z + end.z * data[2].z;
 
   if (across > box.x-0.18 && p.y < 0.77) {
     int index = p.x > 0.0 ? 2 : 5;
@@ -139,7 +142,7 @@ void crumple(inout vec3 p, inout vec3 n, vec4 data[8]) {
       vec4 skin = taper((across-box.x+0.18)/0.135,flank/0.135);
       vec4 top = taper((0.77-p.y)/0.115,-up/0.115);
       vec4 sill = taper((p.y-0.155)/0.125,up/0.125);
-      vec2 rim = vec2(along-box.z,max(0.0,p.y-box.w));
+      vec2 rim = vec2(along-axle,max(0.0,p.y-box.w));
       float dist = length(rim);
       vec3 outwards = (end*rim.x + up*rim.y)/max(0.001,dist);
       // Include the tallest high-profile liner and its rolled edge.
@@ -152,7 +155,7 @@ void crumple(inout vec3 p, inout vec3 n, vec4 data[8]) {
 
   // Bend a cross-member between its two mounts. Keep the displacement
   // linear across its width so even long strips of trim stay attached.
-  float support = box.z + box.w + 0.08;
+  float support = axle + box.w + 0.08;
   vec2 mount = p.z > 0.0 ? data[1].xy : data[1].zw;
   if (along > support && mount.x + mount.y > 0.0) {
     float skew = (mount.x-mount.y)*0.5/box.x;

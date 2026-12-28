@@ -3,6 +3,7 @@
 import { Eq } from "std/equality"
 import { Vec3 } from "std/vector"
 import * as circuit from "./circuit"
+import * as fleet from "./fleet"
 import * as motion from "./motion"
 import { Car } from "./motion"
 
@@ -20,10 +21,10 @@ pub func site (id: U32) -> (slot: U32): Site =>
       0 => $Site { along: 821.0, left: -2.37 }
       1 => $Site { along: 827.0, left: 1.52 }
       2 => $Site { along: 922.0, left: 2.33 }
-      _ => $Site { along: 927.0, left: -1.68 }
+      _ => $Site { along: 927.0, left: -1.75 }
   return case slot of
     0 => $Site { along: 3152.0, left: if id == 1 then -1.77 else -1.73 }
-    1 => $Site { along: 3165.0, left: 2.31 }
+    1 => $Site { along: 3165.0, left: 2.38 }
     2 => $Site { along: 3244.0, left: 2.29 }
     3 => $Site { along: 3247.0, left: -1.55 }
     4 => $Site { along: 3381.0, left: -2.43 }
@@ -98,7 +99,7 @@ pub func nearest (a: Car) -> (b: Car) -> (p: Vec3): Near =>
   let arc = $Sweep {
     x: p.x-a.x, z: p.z-a.z, dx: a.x-b.x, dz: a.z-b.z, yaw: a.yaw, turn,
     half: b.chassis.width * 0.5, long: b.chassis.length * 0.5,
-    middle: (0.5 - b.chassis.front) * b.chassis.wheelbase,
+    middle: fleet.centre b.chassis,
   }
   let start = sample arc 0.0
   let finish = sample arc 1.0

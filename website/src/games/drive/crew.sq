@@ -68,7 +68,7 @@ func bulkhead (out: own Shape) -> (car: Chassis): Shape =>
   // Return the kick panels to the door ahead of the feet. The sheet
   // folds back at the 601 wheelhouse, at the same height as the arch.
   let edge = interior.side_wall car
-  let limit = 0.5*car.wheelbase - car.radius - 0.077
+  let limit = fleet.axle_mid car + 0.5*car.wheelbase - car.radius - 0.077
   let kick = stuff 0x191c24 0.81 0.0 shape.cloth 0.66
   for way in #[-1.0,1.0]:
     let start = out.count
@@ -90,7 +90,7 @@ pub func floor (out: own Shape) -> (car: Chassis): Shape =>
   // steering envelope of the front rim, or cover the rear brakes.
   out := bulkhead self car
   let footwell = 0.5 * car.wheelbase - car.radius - 0.078
-  return block out (vec 0.0 0.211 0.0) (interior.side_wall car) 0.053 footwell seat
+  return block out (vec 0.0 0.211 (fleet.axle_mid car)) (interior.side_wall car) 0.053 footwell seat
 
 pub func build (out: own Shape) -> (car: Chassis): Shape =>
   let high = car.height - 0.091
