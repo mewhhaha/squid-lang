@@ -9144,25 +9144,38 @@ recursive fn prepareGlobal(self_:Engine&,binding:u32)->Error {if self_.bindings[
 recursive fn prepareGlobalBody(self_:Engine&,binding:u32,before:Global,owner:u32)->Error {if before.state==State.pending {let err=self_.inferGlobal(binding);if err!=Error.none {return err;}}let err=self_.flushGlobalDiagnostics(binding);if err!=Error.none {return err;}return self_.finishPreparedGlobalOwner(binding,before,owner);}
 fn finishPreparedGlobalOwner(self_:Engine&,binding:u32,before:Global,owner:u32)->Error {let state .= self_.global_states.get(binding);assert(state);let after=state;if owner!=0 && after.on_stack {let current .= self_.global_states.get(owner);assert(current);var low=after.index;if before.state==State.pending {low=after.low;}current.low=min(current.low,low);}return Error.none;}
 recursive fn globalReference(self_:Engine&,binding:u32,id:u32)->u32,Error {if binding==self_.current && self_.bindings[binding].kind==iface::Kind.global && self_.tree.node(self_.bindings[binding].declaration).tag==ast::tag_value_decl {let attributes=checkedAstList(self_.tree,self_.tree.value_decl(self_.bindings[binding].declaration).attributes);if ast::hasNonHintAttributes(self_.tree,self_.pool,attributes) {let err=self_.diagnostic(Code.recursive_tag,self_.tree.list(attributes)[0]);if err!=Error.none {return 0,err;}self_.resolved[id]=binding;return self_.types.fresh();}}let err=self_.prepareGlobal(binding);if err!=Error.none {return 0,err;}return self_.preparedGlobalReference(binding,id);}
+// How many parameters the header of a named function has.
+fn writtenParameters(self_:const Engine&,declaration:u32)->u32 {
+ if self_.tree.node(declaration).tag!=ast::tag_value_decl {return 0;}
+ var body=self_.tree.value_decl(declaration).body;var count:u32=0;
+ while self_.tree.node(body).tag==ast::tag_lambda {count+=1;body=self_.tree.node(body).b;}
+ return count;
+}
 fn preparedGlobalReference(self_:Engine&,binding:u32,id:u32)->u32,Error {
  if self_.bindings[binding].kind==iface::Kind.global && self_.bindings[binding].scheme.root==0 {
   self_.qualification_uses.push(QualificationUse{scope:self_.qualification_scope,owner:self_.current,target:binding,source:id, ..});
-  if self_.bindings[binding].named_function && self_.bindings[binding].capability_parameters.own!=0 && self_.types.node(self_.types.head(self_.bindings[binding].ty,0)).tag==types::Tag.variable {
+  if self_.bindings[binding].named_function && self_.types.node(self_.types.head(self_.bindings[binding].ty,0)).tag==types::Tag.variable {
    let own_mask=self_.bindings[binding].capability_parameters.own;
-   var last_own:u32=0;var bit_i:u32=0;
-   while bit_i<32 {if ((own_mask>>bit_i)&1)!=0 {last_own=bit_i;}bit_i+=1;}
-   let ret,rerr=self_.types.fresh();if rerr!=Error.none {return 0,rerr;}
-   var skel=ret;var pi:u32=last_own+1;
-   while pi>0 {
-    pi-=1;
-    let p,perr=self_.types.fresh();if perr!=Error.none {return 0,perr;}
-    var pt=p;
-    if ((own_mask>>pi)&1)!=0 {let w,werr=self_.types.usage(p,ast::usagekind_own,0);if werr!=Error.none {return 0,werr;}pt=w;}
-    let eff,eerr=self_.types.freshEffects();if eerr!=Error.none {return 0,eerr;}
-    let fn_ty,ferr=self_.types.functionWithEffects(pt,skel,eff);if ferr!=Error.none {return 0,ferr;}
-    skel=fn_ty;
+   let written=self_.writtenParameters(self_.bindings[binding].declaration);
+   // Every parameter before the last returns the function of the next one,
+   // which has no effects. A call would give its own to each arrow it finds.
+   var known=if written>1 {written-1} else {0};
+   for bit_i in 0..32 {if ((own_mask>>(bit_i as u32))&1)!=0 {known=max(known,bit_i as u32+1);}}
+   if known!=0 {
+    let ret,rerr=self_.types.fresh();if rerr!=Error.none {return 0,rerr;}
+    var skel=ret;var pi=known;
+    while pi>0 {
+     pi-=1;
+     let p,perr=self_.types.fresh();if perr!=Error.none {return 0,perr;}
+     var pt=p;
+     if pi<32 && ((own_mask>>pi)&1)!=0 {let w,werr=self_.types.usage(p,ast::usagekind_own,0);if werr!=Error.none {return 0,werr;}pt=w;}
+     var eff:u32=0;
+     if pi+1>=written {let row,eerr=self_.types.freshEffects();if eerr!=Error.none {return 0,eerr;}eff=row;}
+     let fn_ty,ferr=self_.types.functionWithEffects(pt,skel,eff);if ferr!=Error.none {return 0,ferr;}
+     skel=fn_ty;
+    }
+    let cerr=self_.constrainRaw(self_.bindings[binding].ty,skel,id);if cerr!=Error.none {return 0,cerr;}
    }
-   let cerr=self_.constrainRaw(self_.bindings[binding].ty,skel,id);if cerr!=Error.none {return 0,cerr;}
   }
  }
  self_.resolved[id]=binding;return self_.instantiate(binding,id);

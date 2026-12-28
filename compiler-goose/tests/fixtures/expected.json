@@ -4846,7 +4846,7 @@
     {
      "body_elaborations": 22,
      "body_lowerings": 22,
-     "check_occurs_steps": 507,
+     "check_occurs_steps": 510,
      "checker": {
       "associated_steps": 0,
       "inference_steps": 1110,
@@ -4861,20 +4861,20 @@
       "use_expansions": 0
      },
      "core_nodes": 6164,
-     "effect_rows": 632,
+     "effect_rows": 633,
      "emitted_functions": 72,
      "filename": "handed_back.sq",
      "files": 2,
      "imported_schemes": 44,
      "kind": "compilation",
-     "row_versions": 318,
+     "row_versions": 319,
      "shared_modules": 0,
      "source_bytes": 75747,
      "stage": "build-project",
      "success": true,
      "syntax_nodes": 1048,
-     "type_nodes": 2051,
-     "type_versions": 289,
+     "type_nodes": 2054,
+     "type_versions": 290,
      "wasm_bytes": 20312
     }
    ],

@@ -1275,6 +1275,10 @@
     "fmt": "c32041e450d9bdf47385728de1617b92815a7c0116f99e62360c990293461595",
     "lint": "426ff0b0f7c6f592cb8a4b6d440636b76b7dac85a4e8f5eeec80580139c183c9"
   },
+  "tests/lang/batch_d/recursive_curried_rows.sq": {
+    "fmt": "63250392088ae7031d4395f25c9ceead4b226f6ad33436092a9e87b252c1354a",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
   "tests/lang/batch_d/recursive_push_loop_execution.sq": {
     "fmt": "9a29f90419deb9a9ca92130eb12e693ad08c2e6ce083342bc335bd195902e690",
     "lint": "6ecb1fdb60a41617b38cc0189a6e2828ce8ca10734db9cc7603b5684bf8cff0d"
