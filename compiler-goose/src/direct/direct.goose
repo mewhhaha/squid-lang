@@ -276,6 +276,11 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         let par_sig = g.module.signature([wasm::VT_i32], [wasm::VT_i32]);
         g.s.par_dispatch_import = g.module.importFunction("squid:par", "dispatch", par_sig);
     }
+    // A worker cannot call the host, so that a program with traces has none that create arrays.
+    var has_trace = false;
+    for unit in g.units { if hasTrace(unit) { has_trace = true; break; } }
+    g.s.par_storage = g.s.par_dispatch_import != 0xffffffff && !has_trace && squid_direct_function::needsParallelStorage(g);
+    wasm::setParallelStorage(g.s.par_storage);
     for unit in g.units {
         if !hasTrace(unit) { continue; }
         let trace_sig = g.module.signature([wasm::VT_i32, wasm::VT_i32], []);

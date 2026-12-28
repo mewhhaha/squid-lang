@@ -430,6 +430,14 @@ fn emitSeqForkBump(g: Generator&) -> Error {
     return Error.none;
 }
 
+// A worker with memory of its own makes its nodes there, and not in the block that the program was filling.
+fn emitSeqStartEmpty(g: Generator&) {
+    for mark in [g.s.seq_slab_head, g.s.seq_bump_ptr, g.s.seq_bump_end] {
+        i32Const(g, 0);
+        gset(g, mark);
+    }
+}
+
 fn emitSeqReleaseCall(g: Generator&) {
     if !g.s.seq_rt_ready { return; }
     callf(g, g.s.seq_release_fn);

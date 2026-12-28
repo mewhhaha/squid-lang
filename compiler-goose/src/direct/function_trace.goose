@@ -274,7 +274,14 @@ fn ensureTraceReach(g: Generator&) -> u32, Error {
     var f = start;
     let rt = g.runtime_();
     let pages = local32(g, f);
-    lget(g, 0); i64Const(g, rt.layout.total as! i64 - 65536); op(g, OP_i64_gt_s);
+    lget(g, 0);
+    if rt.parallel {
+        // A worker's memory ends where the next worker's begins.
+        gget(g, rt.arena_end); op(g, OP_i64_extend_i32_u); i64Const(g, 65536); op(g, OP_i64_sub);
+    } else {
+        i64Const(g, rt.layout.total as! i64 - 65536);
+    }
+    op(g, OP_i64_gt_s);
     let _ = open(g, f, OP_if_);
     i32Const(g, 0); op(g, OP_return_);
     close(g, f);

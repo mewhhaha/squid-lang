@@ -30,7 +30,7 @@ func bend (car: Chassis) -> (sign: F32): Bar =>
   let height = case car.id of
     0 => if sign > 0.0 then 0.439 else 0.457
     1 => if sign > 0.0 then 0.460 else 0.481
-    2 => if sign > 0.0 then 0.431 else 0.398
+    2 => if sign > 0.0 then 0.456 else 0.467
     4 => if sign > 0.0 then 0.419 else 0.457
     5 => if sign > 0.0 then 0.383 else 0.373
     3 => 0.452
@@ -121,9 +121,18 @@ pub func bumper (out: own Shape) -> (car: Chassis) -> (sign: F32): Shape =>
     out := sweep self bar sign 0.018 0.002 0.028 0.013 0.005 enamel
     return sweep out bar sign (-0.065) 0.002 0.007 0.012 0.005 black
   if car.id == fleet.golf:
-    out := sweep self bar sign 0.0 0.0 0.073 0.079 0.013 rubber
-    out := sweep self bar sign (-0.011) 0.004 0.046 0.014 0.007 black
-    return sweep out bar sign 0.045 0.003 0.005 0.012 0.003 red
+    // The 1984 GTI carries two plain, narrow textured bumpers.
+    // The lower lip runs below the extended air inlet at the front.
+    if sign > 0.0:
+      let lip = $Bar {
+        tips: false, half: 0.739, nose: bar.nose-0.059, height: 0.222,
+        turn: bar.turn-0.057, sweep: 0.015, corner: 0.107,
+      }
+      out := sweep self lip sign 0.0 0.0 0.039 0.067 0.012 rubber
+      out := sweep self lip sign (-0.034) 0.002 0.006 0.023 0.004 black
+    out := sweep self bar sign 0.0 0.0 0.066 0.090 0.017 rubber
+    out := sweep self bar sign (-0.003) 0.003 0.050 0.021 0.010 black
+    return sweep out bar sign (-0.005) 0.005 0.045 0.017 0.010 rubber
   if car.id == fleet.peugeot:
     out := sweep self bar sign 0.0 0.0 0.062 0.078 0.015 rubber
     out := sweep self bar sign 0.0 0.004 0.013 0.021 0.004 black
@@ -170,11 +179,11 @@ func rail (out: own Shape) -> (car: Chassis) -> (way: F32) -> (a: F32) -> (b: F3
 pub func flank (out: own Shape) -> (car: Chassis) -> (way: F32) -> (shut: F32) -> (hinge: F32): Shape =>
   if car.id == fleet.escort or car.id == fleet.trabant: return out
   let coupe = car.id == fleet.trueno
-  let gti = car.id == fleet.peugeot or car.id == fleet.golf
+  let gti = car.id == fleet.peugeot
   let saloon = car.id == fleet.bmw
   let inside = car.wheelbase * 0.5 - car.radius - 0.057
-  let centre = if coupe then 0.563 else if saloon then 0.516 else if car.id == fleet.peugeot then 0.438 else 0.456
-  let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.012 else if saloon then -0.006 else 0.014
+  let centre = if coupe then 0.563 else if saloon then 0.516 else if car.id == fleet.peugeot then 0.438 else 0.486
+  let lean = if coupe then -0.011 else if car.id == fleet.peugeot then -0.012 else if saloon then -0.006 else if car.id == fleet.golf then 0.004 else 0.014
   let left = fleet.axle_mid car - inside
   let right = fleet.axle_mid car + inside
   let h = hinge - 0.046

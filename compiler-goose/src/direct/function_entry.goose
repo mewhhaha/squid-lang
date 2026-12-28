@@ -7353,6 +7353,11 @@ fn resetEntry(g: Generator&, f: Fn&) {
         i32Const(g, 0);
         gset(g, rt.fork_owner_mark);
     }
+    if rt.parallel {
+        i32Const(g, 0);
+        gset(g, rt.par_active);
+        callf(g, rt.par_end);
+    }
     i32Const(g, rt::first_slot);
     callf(g, rt.release);
     emitSeqReleaseCall(g);

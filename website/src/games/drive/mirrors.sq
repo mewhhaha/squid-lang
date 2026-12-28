@@ -94,8 +94,8 @@ pub func outside (out: own Shape) -> (id: U32) -> (base: Vec3) -> (way: F32) -> 
   let plated = id == fleet.escort
   let east = id == fleet.trabant
   let stem = plated or east
-  let z = if id == fleet.golf then 0.428 else base.z - (if east then 0.191 else if stem then 0.270 else if id == fleet.bmw then 0.226 else 0.318)
-  let pivot = vec (way * (w - (if id == fleet.bmw then 0.060 else 0.037))) (base.y + 0.018) z
+  let z = if id == fleet.golf then 0.383 else base.z - (if east then 0.191 else if stem then 0.270 else if id == fleet.bmw then 0.226 else 0.318)
+  let pivot = vec (way * (w - (if id == fleet.bmw or id == fleet.golf then 0.060 else 0.037))) (base.y + 0.018) z
   let x = vec way 0.0 0.0
   let right = vec 0.0 0.0 (0.0 - way)
   let pad = if plated then chrome else black
