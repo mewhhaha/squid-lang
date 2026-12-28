@@ -4,6 +4,7 @@
 // simulation. The rotor sweeps a whole arc between samples.
 import { Vec3 } from "std/vector"
 import * as wiper from "./wiper"
+import * as fleet from "./fleet"
 import { Blade } from "./wiper"
 import { chance, fade, word } from "./bits"
 
@@ -12,23 +13,35 @@ const limit: U32 = 2304
 const width: U32 = 120
 const height: U32 = 80
 
-pub type Glass is data = $Glass { base: F32, top: F32, span: F32, rise: F32, run: F32 }
-pub func dimensions (low: Vec3) -> (high: Vec3): Glass =>
+pub type Glass is data = $Glass { id: U32, base: F32, top: F32, span: F32, rise: F32, run: F32 }
+pub func dimensions (id: U32) -> (low: Vec3) -> (high: Vec3): Glass =>
   let rise = high.y - low.y
   let run = low.z - high.z
   let span = sqrt (rise*rise + run*run)
   return $Glass {
-    base: low.x * 1000.0, top: high.x * 1000.0, span: span * 1000.0,
+    id, base: low.x * 1000.0, top: high.x * 1000.0, span: span * 1000.0,
     rise: rise / span, run: (0.0 - run) / span,
   }
 
-// The linkage matches body.sq and wiper_pin in common.glsl.
-pub func pivot_x (right: Bool): F32 => if right then 385.0 else -50.0
-pub func pivot_y (right: Bool): F32 => if right then 38.0 else 22.0
+// Centre and half range in radians. Leave at least 8 mm between
+// both ends of each parked strip and the curved lower window seal.
+// The upright 601 parks farther uphill and ends past the driver's eye.
+pub func limits (id: U32): (F32,F32) =>
+  if id == fleet.trabant: return (-0.448,0.826)
+  let park = if id == fleet.escort then -1.370 else if id == fleet.peugeot then -1.430 else -1.462
+  let end = 0.258
+  return ((end+park)*0.5,(end-park)*0.5)
 
 // Choose rally blades in 25 mm steps. Leave room next to the roof
 // at the top of the stroke and the far A pillar when returning to park.
 pub func linkage (glass: Glass) -> (right: Bool): Blade =>
+  // The saloon's pair sits left of the common rally linkage in
+  // pane coordinates. The two 300 mm blades share a 442 mm pitch.
+  if glass.id == fleet.trabant:
+    let tip = if right then 435.0 else 425.0
+    return $wiper.Blade { heel: tip-300.0, tip, x: if right then 288.0 else -154.0, y: if right then 14.0 else 15.0 }
+  let x = if right then 385.0 else -50.0
+  let y = if right then 38.0 else 22.0
   // Use the short 300/325 mm pair on the small Mk I aperture. The
   // heel still has to clear the scuttle throughout the parked stroke.
   let pair = max 325.0 (25.0 * floor (glass.span * 0.55 / 25.0 + 0.5))
@@ -37,10 +50,10 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
   // Leave 58 mm below the header for the return arc and its lip.
   let height = glass.span * (if right then 0.856 else 0.822)
   let reach = if right then max height (min 513.0 (glass.span - 58.0)) else height
-  let high = reach - pivot_y right
-  let limit = glass.base - 47.0 + pivot_x right
+  let high = reach - y
+  let limit = glass.base - 47.0 + x
   let tip = 5.0 * floor (min high limit / 5.0)
-  return $wiper.Blade { heel: tip - length, tip, x: pivot_x right, y: pivot_y right }
+  return $wiper.Blade { heel: tip - length, tip, x, y }
 
 func edge (surface: Glass) -> (y: F32): F32 =>
   return lerp surface.base surface.top (y / surface.span)
@@ -104,7 +117,7 @@ pub type Screen is data = $Screen {
 pub func empty (seed: U32): Screen => $Screen {
   rear: false, reach: 0.0, intake: still,
   spill: wiper.clear (), near: wiper.empty (), far: wiper.empty (), motor: 0.0, way: 0.0,
-  runs: #[], beads: #[], crowns: #[], film: #[], blade: -1.51, last: -1.0, carry: 0.0, next: seed, burst: seed + 37891, settled: false,
+  runs: #[], beads: #[], crowns: #[], film: #[], blade: 0.0, last: -1.0, carry: 0.0, next: seed, burst: seed + 37891, settled: false,
 }
 
 // A single rear spindle serves the hatchbacks. A zero reach leaves
@@ -132,8 +145,8 @@ pub func rear_angle (motor: F32): F32 =>
   let phase = min 1.0 (wrap cycle motor / stroke)
   return -1.39 * cos (6.2831853 * phase)
 
-func position (rear: Bool) -> (motor: F32): F32 =>
-  return if rear then rear_angle motor else blade_at motor
+func position (id: U32) -> (rear: Bool) -> (motor: F32): F32 =>
+  return if rear then rear_angle motor else blade_at id motor
 
 // Successive showers, blown across the whole valley. Use world metres
 // rather than lap distance so nearby cars pass through the same weather.
@@ -179,8 +192,9 @@ func angle (motor: F32): F32 =>
   let t = clamp 0.0 1.0 ((wrap period motor / period - 0.045) / 0.91)
   return t * 6.2831853
 
-pub func blade_at (motor: F32): F32 =>
-  return -0.626 - 0.884 * cos (angle motor)
+pub func blade_at (id: U32) -> (motor: F32): F32 =>
+  let (centre, swing) = limits id
+  return centre - swing * cos (angle motor)
 
 pub func swish (motor: F32) -> (rate: F32): F32 =>
   return rate * sin (angle motor)
@@ -374,7 +388,7 @@ func swept (x: F32) -> (y: F32) -> (old_s: F32) -> (old_c: F32) -> (s: F32) -> (
 // drop. A stroke never straddles a reversal. Store the two directions
 // once for the many stationary beads that predate the exposure.
 type Stroke is data = $Stroke {
-  rear: Bool,
+  id: U32, rear: Bool,
   start: F32, delta: F32, since: F32, inverse: F32,
   a: F32, b: F32, s: F32, c: F32,
 }
@@ -382,7 +396,7 @@ type Stroke is data = $Stroke {
 func direction (arc: Stroke) -> (fraction: F32): (F32,F32) =>
   if fraction <= 0.0: return (arc.a,arc.b)
   if fraction >= 1.0: return (arc.s,arc.c)
-  return sin_cos (position arc.rear (arc.start+fraction*arc.delta))
+  return sin_cos (position arc.id arc.rear (arc.start+fraction*arc.delta))
 
 // Clip one chord of the water's path in blade coordinates against
 // the rubber. Return the first covered fraction along that chord.
@@ -612,7 +626,7 @@ func streak (d: Drop) -> (right: Bool) -> (arc: Stroke) -> (touch: Touch) -> (bl
   // time the frame is drawn. The smear stays on the pickup arc.
   let radius = touch.radius
   let way = if blade > previous then 1.0 else -1.0
-  let start = clamp (min previous blade) (max previous blade) (position arc.rear (arc.start+arc.delta*touch.part))
+  let start = clamp (min previous blade) (max previous blade) (position arc.id arc.rear (arc.start+arc.delta*touch.part))
   let reach = min 0.62 ((9.0 + d.r * (13.0 + 26.0 * d.seed + d.silt * 16.0)) / radius)
   let distance = min reach (way * (blade - start))
   return $Streak {
@@ -621,14 +635,15 @@ func streak (d: Drop) -> (right: Bool) -> (arc: Stroke) -> (touch: Touch) -> (bl
     life: 0.30 + d.seed * 0.41 + 0.65 * d.silt,
   }
 
-pub func streaks (glass: Screen): #[F32] =>
+pub func streaks (glass: Screen) -> (surface: Glass): #[F32] =>
   let out: #[F32] = Array.with_capacity (glass.film.length * 8)
   for patch in glass.film:
     let arc = abs (patch.to - patch.from)
     if arc * patch.radius > 1.4:
       let wet = 1.0 - smoothstep 0.0 patch.life patch.age
+      let arm = rubber glass surface patch.right
       out := self.extend #[
-        if glass.rear then 52.0 else pivot_x patch.right, if glass.rear then 38.0 else pivot_y patch.right,
+        arm.x, arm.y,
         patch.radius, patch.width, patch.from, patch.to, wet, patch.silt,
       ]
   return out
@@ -889,18 +904,20 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
   let dt = min 0.05 seconds
   let near_arm = rubber glass surface true
   let far_arm = rubber glass surface false
-  let blade = position glass.rear motor
+  let blade = position surface.id glass.rear motor
   glass.film := if first then #[] else thinning glass blade dt
-  let moving = blade != glass.blade
   if first:
+    glass.blade := blade
+    glass.motor := motor
     glass.near := wiper.empty ()
     glass.far := wiper.empty ()
     glass.way := 0.0
     glass.spill := wiper.clear ()
+  let moving = blade != glass.blade
   let (s,c) = sin_cos blade
   let (old_s,old_c) = sin_cos glass.blade
   let arc = $Stroke {
-    rear: glass.rear,
+    id: surface.id, rear: glass.rear,
     start: glass.motor, delta: wrap (if glass.rear then cycle else 2.0*period) (motor-glass.motor),
     since: time-dt, inverse: 1.0 / max 0.000001 dt,
     a: old_s, b: old_c, s, c,

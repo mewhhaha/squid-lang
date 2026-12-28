@@ -25,7 +25,7 @@ pub func cut (id: U32): Cut => case id of
   2 => $Cut { foot: -0.456, head: -0.416, wide: 0.290, thin: 0.153, door: 0.043, quarter: 0.075 }
   3 => $Cut { foot: -0.251, head: -0.242, wide: 0.238, thin: 0.215, door: 0.040, quarter: 0.094 }
   4 => $Cut { foot: -0.508, head: -0.505, wide: 0.513, thin: 0.076, door: 0.063, quarter: 0.109 }
-  5 => $Cut { foot: -0.193, head: -0.183, wide: 0.222, thin: 0.122, door: 0.091, quarter: 0.096 }
+  5 => $Cut { foot: -0.193, head: -0.183, wide: 0.248, thin: 0.126, door: 0.075, quarter: 0.092 }
   _ => $Cut { foot: -0.548, head: -0.416, wide: 0.124, thin: 0.083, door: 0.037, quarter: 0.046 }
 
 // Two of the subdivisions are the Golf vent and the BMW kick-up.
@@ -67,9 +67,12 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
   if pane:
     out := corner self center normal 0.5 0.5 glass
   let insert = if bright then chrome else black
-  for row in 0u32..far * 5 + 1:
-    let i = (row / 5) % far
-    let s = U32.to_f32 (row % 5) * 0.25
+  // At mirror scale the end tangents and midpoint describe the
+  // curve. The glass and seal must use precisely the same knots.
+  let steps = if simple then 3u32 else 5u32
+  for row in 0u32..far * steps + 1:
+    let i = (row / steps) % far
+    let s = U32.to_f32 (row % steps) / U32.to_f32 (steps-1)
     let bend = clear[i]
     let left = clear[(i + far - 1) % far] - bend
     let right = clear[(i + 1) % far] - bend
@@ -123,7 +126,7 @@ func light (out: own Shape) -> (path: #[Vec3]) -> (rim: #[Vec3]) -> (clear: #[Ve
           let c = k + j * 2
           let d = c - groups*2
           // At a bend the metal turns about one fixed outer corner.
-          if j > 0 or row % 5 == 0:
+          if j > 0 or row % steps == 0:
             let at = d
             if j == 0:
               let start = knot path rim[(i + far - 1) % far]
@@ -163,13 +166,13 @@ pub func side (out: own Shape) -> (id: U32) -> (way: F32) -> (base: Vec3) -> (fr
   let lead = rail a b
   let trail = rail d e
   if lead.length < 9 or trail.length < 9: return out
-  let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.013 else 0.031) / (hi.y - lo.y)
-  let top = 1.0 - (if id == fleet.trabant then 0.037 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.031 else if id == fleet.trueno then 0.043 else if id == fleet.escort then 0.044 else 0.051) / (hi.y - lo.y)
-  let post = if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.043 else if id == fleet.trabant then 0.042 else if id == fleet.bmw then 0.062 else 0.055
+  let bottom = (if id == fleet.trueno then 0.011 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.013 else if id == fleet.trabant then 0.053 else 0.031) / (hi.y - lo.y)
+  let top = 1.0 - (if id == fleet.trabant then 0.035 else if id == fleet.bmw or id == fleet.golf or id == fleet.peugeot then 0.031 else if id == fleet.trueno then 0.043 else if id == fleet.escort then 0.044 else 0.051) / (hi.y - lo.y)
+  let post = if id == fleet.peugeot then 0.021 else if id == fleet.escort then 0.043 else if id == fleet.trabant then 0.039 else if id == fleet.bmw then 0.062 else 0.055
   let low = between lo hi bottom
   let high = between lo hi top
-  let q = between base front bottom - z * (if id == fleet.trabant then 0.084 else if id == fleet.escort then 0.106 else 0.114)
-  let r = between base front top - z * 0.088
+  let q = between base front bottom - z * (if id == fleet.trabant then 0.088 else if id == fleet.escort then 0.106 else 0.114)
+  let r = between base front top - z * (if id == fleet.trabant then 0.096 else 0.088)
   let fore = low + z * post
   let upper = high + z * post
   if id == fleet.escort:

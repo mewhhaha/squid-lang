@@ -27,6 +27,14 @@ vec3 albedo(vec2 uv, float layer) {
 uniform sampler2D instruments;
 uniform vec2 tach;
 uniform int driver; // 0 outside, 1 cabin, 2 live displays, 3 first photo sample
+#ifdef MIRROR
+// The road tiles keep world lighting relative to the main eye.
+// Projected glass and lamp rays start below the local road plane.
+uniform vec3 eye_offset;
+vec3 incidence() { return normalize(at + eye_offset); }
+#else
+vec3 incidence() { return normalize(at); }
+#endif
 #endif
 uniform sampler2D letters;
 uniform sampler2D signs;
@@ -480,7 +488,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
           rear = skin.y + 0.069*bottom - 0.018*smoothstep(0.54,0.72,q.y);
           front = skin.x - 0.056 - 0.053*smoothstep(0.69,0.841,q.y) - 0.018*bottom;
         }
-        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.245 : escort ? 0.296 : panda ? 0.259 : munich ? 0.286 : golf ? 0.284 : 0.307)-q.y) + 0.036;
+        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.283 : escort ? 0.296 : panda ? 0.259 : munich ? 0.286 : golf ? 0.284 : 0.307)-q.y) + 0.036;
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
         joint(edge,seam,0.0,0.003);
       }
@@ -528,7 +536,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
     if (trabi && q.z < -1.25) {
       // The boot shut line follows the rolled panel all the way
       // around the back of the fin.
-      joint(edge,q.y,0.777,0.003*(1.0-smoothstep(0.52,0.59,side))*step(q.z,-1.69));
+      joint(edge,q.y,0.764,0.002*(1.0-smoothstep(0.52,0.59,side))*step(q.z,-1.56));
       joint(edge,side,0.574 + 0.012*smoothstep(0.779,0.88,q.y),0.0025*smoothstep(0.770,0.780,q.y));
     }
     if (escort && q.z < -1.478 && q.y > 0.635) {
@@ -611,7 +619,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       float ink = wordmark(uv,14)*step(abs(uv.x-0.5),0.5)*step(abs(uv.y-0.5),0.5);
       s.tint = mix(s.tint,vec3(0.89,0.86,0.79),ink);
     }
-    if (trabi && q.z < -1.686 && q.y < 0.767 && q.y > 0.521) {
+    if (trabi && q.z < -1.558 && q.y < 0.767 && q.y > 0.521) {
       // District plate, oval country mark and two angled transfers.
       vec2 label = vec2(-q.x - 0.416,q.y - 0.634);
       if (q.x > 0.232) {
@@ -948,6 +956,25 @@ void main() {
   s.glow = vec3(0.0);
   uint kind = made.z;
   float extra = float(made.w) / 255.0;
+  #if defined(CAR) && defined(MIRROR)
+  // The driving mirrors and wet-road tiles see the light shell.
+  // Its windows blend over the seated crew after the opaque pass.
+  if(kind==4u) {
+    vec3 incoming = incidence();
+    float nv = min(abs(dot(s.n,incoming)),1.0);
+    bool hatch = made.w==128u;
+    float f = mix(hatch ? 0.04258 : 0.062,1.0,pow(1.0-nv,5.0));
+    if(hatch) f = 2.0*f/(1.0+f);
+    vec3 dir = reflect(incoming,s.n);
+    vec3 sky = textureLod(heaven,dir,2.4).rgb;
+    float open = smoothstep(0.06,0.65,dir.y);
+    vec3 forest = from_above(s.n)*vec3(0.075,0.102,0.089);
+    float opacity = min(0.94,(hatch ? 0.425 : 0.314)+f);
+    vec3 reflected = mix(forest,sky,open)*f/opacity+vec3(0.004,0.011,0.016);
+    light = vec4(reflected,opacity);
+    return;
+  }
+  #endif
   vec3 lens_at = local;
   vec2 pattern = skin;
   #if defined(CAR) && !defined(OUTSIDE)
@@ -1236,7 +1263,7 @@ void main() {
                : badge.w == 9.0 ? 0.089 : badge.w == 6.0 ? 0.092 : 0.090;
     float radius = circular ? unit : amber ? 0.085 : badge.w == 21.0 ? 0.132 : 0.097;
     float height = circular ? 1.0 : (amber ? 0.046 : badge.w == 21.0 ? 0.078 : 0.065)/radius;
-    vec3 viewer = -normalize(at)*mat3(model);
+    vec3 viewer = -incidence()*mat3(model);
     vec3 face = normalize(face_local);
     float power = badge.w == 86.0 ? pod_axis.z : 1.0;
     if (power > 0.003) {
@@ -1274,7 +1301,7 @@ void main() {
     bool white = extra < 0.05;
     bool pair = red && (badge.w == 86.0 || badge.w == 23.0 || badge.w == 9.0);
     float boost = stacked && extra > 0.9 ? 0.0 : min(1.0,coat.w);
-    vec3 viewer = -normalize(at)*mat3(model);
+    vec3 viewer = -incidence()*mat3(model);
     RearLens rear = tail_lens(q,viewer,normalize(face_local),lens_at,pair,white,red,boost,badge.w);
     if (red) {
       // The brake and running filaments share a cup on the long
@@ -1459,6 +1486,12 @@ void main() {
     s.open = 0.94 - 0.18*(1.0-smoothstep(0.0,0.018,rim))*(1.0-step(0.25,turn));
     s.rough = 0.197;
     s.stuff = 3.0;
+    // On the reduced helmet the visor follows the brow on the same
+    // shell. The close model carries a separate clear acrylic lens.
+    if (made.w == 230u) {
+      float edge = min(0.208-turn,min(h+0.043,0.062-h));
+      s.tint = mix(s.tint,vec3(0.012,0.024,0.042),smoothstep(-0.006,0.002,edge));
+    }
     #ifdef HELMET_LIGHT
     if (driver != 0) helmet_light(s,false);
     #endif

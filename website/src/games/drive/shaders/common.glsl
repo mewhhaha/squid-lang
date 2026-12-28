@@ -97,8 +97,8 @@ vec3 under_clouds(vec3 clear, vec3 ray) {
 
 // Front wiper pivots in metres from the lower middle of the glass.
 // The horizontal coordinate is positive towards the driver.
-vec2 wiper_pin(float slot) {
-  return mix(vec2(-0.050,0.022),vec2(0.385,0.038),slot);
+vec2 wiper_pin(vec4 spindles,float slot) {
+  return 0.001*mix(spindles.xy,spindles.zw,slot);
 }
 
 // Rear blade in pane coordinates. The motor angles come from rain.sq.

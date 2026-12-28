@@ -1410,14 +1410,15 @@ func draws (state: State) -> (view: View) -> (economy: Bool) -> (seat: F32): #[U
     let badge = word stripes car.chassis.id
     let inside_it = i == 0 and seat > 0.0
     let brake = if inside_it then 2.0 else stop_lamp car
-    // The light shell omits the crew but keeps the four moving
-    // contact patches, windows, plate and working brake lights.
+    // The light shell includes the visible crew. Its glass and
+    // opaque trim share a buffer but draw in different passes.
     let distant = i > 0 and far > (if economy then 23.0 else 47.0)
     // A wet road can see the underside of our own car and vehicles
     // just outside the picture. Capture one tile per car.
     let pool = if not inside_it and far < 36.0 then reflected else 0
     let simple = shade | mirror | pool | occluder | (if distant then shows else 0)
-    out := draw self solid (relief + car.chassis.id) no_herd first simple coat badge brake
+    let windows = if distant and shows == seen then glazing else 0
+    out := draw self solid (relief + car.chassis.id) no_herd first (simple | windows) coat badge brake
     // Share one four-instance wheel draw across all secondary views.
     // Use the car index for reflection tiles and headlamp exclusions.
     out := draw self axles (small_rim + car.chassis.id) no_herd first simple 0 0 0.0
@@ -1846,7 +1847,7 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
       state.shower state.wake state.roof state.firs state.road me.spot.index
       state.hulls panels state.time visible.dt
     let (low, high) = body.front_glass me.chassis
-    let sheet = rain.dimensions low high
+    let sheet = rain.dimensions me.chassis.id low high
     let axes = turn_of me
     let hits = state.autumn.splashes.copy
     let flow = rain.flow sheet seat axes.left axes.up axes.ahead (vec me.vx me.vy me.vz) me.push_side me.push_long
@@ -1887,7 +1888,7 @@ func rear_wet (glass: own rain.Screen) -> (car: motion.Car) -> (axes: Turn) -> (
   let tip = body.rear_tip car.chassis
   if glass.reach != tip: glass := rain.backlight seed tip
   let (sill, roof) = body.rear_glass car.chassis
-  let pane = rain.dimensions sill roof
+  let pane = rain.dimensions car.chassis.id sill roof
   // In the rear frame positive x is to the driver's right and
   // positive z points backwards. The glass still rises towards
   // the cabin. Resolve acceleration and air speed in that frame.
@@ -2301,7 +2302,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     lamps := self.extend #[at.x, at.y, 0.0-at.z, filament.white car.bulbs]
   lamps := complete_row self size 4
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 844
+  let condition: #[F32] = Array.with_capacity 880
   for car in state.cars:
     condition := self.extend #[car.grip.wheel, car.soil_left, car.soil_right, car.push_side]
   condition := complete_row self size 4
@@ -2314,7 +2315,8 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
   for i in 0..state.cars.length:
     let time = state.cars[i].wiper
     let phase = wrap rain.period time / rain.period
-    condition := self.extend #[rain.blade_at time, rain.blade_at (if cut then time else at shutter.wipers i), phase, state.cars[i].gone]
+    let id = state.cars[i].chassis.id
+    condition := self.extend #[rain.blade_at id time, rain.blade_at id (if cut then time else at shutter.wipers i), phase, state.cars[i].gone]
   condition := complete_row self size 4
   for car in state.cars:
     let (low, high) = body.front_glass car.chassis
@@ -2343,13 +2345,17 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
       condition := self.extend #[outside, car.chassis.tyre, r.clay, r.film, r.dent, then_dent, r.shear * rim_side, then_shear * rim_side]
       j := self + 2
   condition := complete_row self size 32
-  // The exterior window shader needs the same two radii as the rubber.
+  // The exterior clear patch and the moving rubber share one set of
+  // dimensions. Send the two radii in metres and the pins in pane mm.
+  let cranks: #[F32] = Array.with_capacity 36
   for car in state.cars:
     let (low, high) = body.front_glass car.chassis
-    let glass = rain.dimensions low high
-    for right in #[false,true]:
-      let blade = rain.linkage glass right
-      condition := self.extend #[blade.heel * 0.001, blade.tip * 0.001]
+    let pane = rain.dimensions car.chassis.id low high
+    let a = rain.linkage pane false
+    let b = rain.linkage pane true
+    let (centre, swing) = rain.limits car.chassis.id
+    condition := self.extend #[a.heel*0.001, a.tip*0.001, b.heel*0.001, b.tip*0.001]
+    cranks := self.extend #[a.x, a.y, b.x, b.y, centre, swing]
   condition := complete_row self size 4
   for car in state.cars:
     let hold = car.grip
@@ -2398,6 +2404,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     else:
       condition := self.extend #[0.0,0.0,0.0,0.0]
   condition := complete_row self size 4
+  condition := self.extend (complete_row cranks size 6)
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs state.tree_bounds view told.economy
   out := parcel self the_draws (draws state view told.economy shutter.seat)
@@ -2424,15 +2431,15 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
   // Only a nearby camera in front of this plane can see its wet side.
   // The chase cameras usually need neither the packet nor the film pass.
   let (low, high) = body.front_glass me.chassis
-  let jets = if far < 16.0 and washer.flowing me.pump then washer.jets me.pump me.chassis low (rain.dimensions low high) me.speed else #[]
+  let jets = if far < 16.0 and washer.flowing me.pump then washer.jets me.pump me.chassis low (rain.dimensions me.chassis.id low high) me.speed else #[]
   out := parcel self the_jets (numbers jets)
   let sill = body_origin me axes + axes.up * low.y + axes.ahead * low.z
   let normal = axes.ahead * (high.y - low.y) + axes.up * (low.z - high.z)
   if in_cabin or (not told.economy and far < 11.6 and (view.place - sill).dot normal > 0.0):
-    let pane = rain.dimensions low high
+    let pane = rain.dimensions me.chassis.id low high
     out := parcel self the_water (numbers (rain.patches state.screen pane))
     out := parcel self the_ridges (numbers (rain.ridges state.screen pane))
-    out := parcel self the_film (numbers (rain.streaks state.screen))
+    out := parcel self the_film (numbers (rain.streaks state.screen pane))
     out := parcel self the_streams (numbers (rain.streams state.screen))
     out := parcel self the_impacts (numbers (rain.impacts state.screen))
   // A rear pane can be seen over the driver's shoulder as well as
@@ -2444,14 +2451,14 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     let centre = bottom + (axes.up * (top.y-base.y) + axes.ahead * (top.z-base.z))*0.5
     let extent = sqrt (base.x*base.x+0.25*face.dot face) + 0.02
     if (in_cabin or (view.place - bottom).dot face > 0.0) and sees view centre extent:
-      let pane = rain.dimensions base top
+      let pane = rain.dimensions me.chassis.id base top
       // Millimetres per pixel at the nearest part of the window.
       // Photographs resolve even the smallest caps at full detail.
       let depth = (view.place-centre).dot view.back - extent
       let pitch = if shutter.photo then 0.0 else 2000.0*view.high*max 0.0 depth / max 1.0 told.high
       out := parcel self rear_beads (numbers (rain.visible_patches state.rear pane pitch))
       out := parcel self rear_ridges (numbers (rain.ridges state.rear pane))
-      out := parcel self rear_trails (numbers (rain.streaks state.rear))
+      out := parcel self rear_trails (numbers (rain.streaks state.rear pane))
       out := parcel self rear_runs (numbers (rain.visible_runs state.rear pitch))
       out := parcel self rear_crowns (numbers (rain.impacts state.rear))
   if in_cabin:

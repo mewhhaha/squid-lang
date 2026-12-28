@@ -45,6 +45,34 @@ export function tyreRanges(name: number, points: Uint32Array, corners: Uint32Arr
   return { start, end, count: corners.length - start };
 }
 
+// Pack each light shell as glass, opaque exterior, crew. Its first
+// helmet triangle marks the start of the cabin. This lets one draw
+// make a closed shadow caster and another look through both windows.
+export function cabinRanges(name: number, points: Uint32Array, indices: Uint16Array | Uint32Array) {
+  if (name < 290 || name >= 296) return;
+  const kind = (i: number) => (points[indices[i]! * 8 + 7]! >>> 16) & 255;
+  let glass = 0,
+    exterior = 0;
+  while (exterior < indices.length && kind(exterior) !== 18) {
+    if (kind(exterior) === 4) glass += 3;
+    exterior += 3;
+  }
+  const original = indices.slice(0, exterior);
+  let frame = glass,
+    pane = 0;
+  for (let i = 0; i < exterior; i += 3) {
+    const a = original[i]!;
+    const clear = ((points[8 * a + 7]! >>> 16) & 255) === 4;
+    const at = clear ? pane : frame;
+    indices[at] = a;
+    indices[at + 1] = original[i + 1]!;
+    indices[at + 2] = original[i + 2]!;
+    if (clear) pane += 3;
+    else frame += 3;
+  }
+  return { glass, exterior };
+}
+
 // Lens half-extents and outer surfaces in body coordinates. The two
 // halves of the car have mirror geometry. The auxiliary fog lamps on
 // the 205 and passive red reflectors stay out of the main light source.
@@ -52,12 +80,20 @@ export function lensBounds(points: Uint32Array) {
   const xyz = new Float32Array(points.buffer, points.byteOffset, points.length);
   let front = 0,
     rear = 0;
+  let runningFace = 0,
+    stopFace = 0;
   const low = Array<number>(6).fill(Infinity);
   const high = Array<number>(6).fill(0);
   for (let i = 0; i + 7 < points.length; i += 8) {
     const trait = points[i + 7]! >>> 16;
     const kind = trait & 255;
     const lamp = trait >>> 8;
+    // The stacked 601 lenses have separate front centre vertices.
+    // Use the outer face of each cup, clear of the bevel and flange.
+    if (kind === 11 && xyz[i + 4] === 0.5 && xyz[i + 5] === 0.5) {
+      if (lamp === 255) runningFace = Math.max(runningFace, -xyz[i + 2]!);
+      if (lamp === 191) stopFace = Math.max(stopFace, -xyz[i + 2]!);
+    }
     const start =
       kind === 21 && lamp !== 64
         ? 0
@@ -77,5 +113,6 @@ export function lensBounds(points: Uint32Array) {
     }
   }
   const radii = Float32Array.from(high, (end, k) => Math.max(0.01, (end - low[k]!) * 0.5));
-  return { radii: radii.subarray(0, 4), clear: radii.subarray(4, 6), front, rear };
+  const stacked = runningFace && stopFace ? { runningFace, stopFace } : null;
+  return { radii: radii.subarray(0, 4), clear: radii.subarray(4, 6), front, rear, stacked };
 }

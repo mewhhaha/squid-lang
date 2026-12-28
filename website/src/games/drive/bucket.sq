@@ -161,3 +161,17 @@ func seat (out: own Shape) -> (x: F32): Shape =>
 pub func pair (out: own Shape): Shape =>
   out := seat self (-0.317)
   return seat out 0.317
+
+// Above the belt line the shoulder wings pinch in to a padded head
+// restraint. Keep the recline and bolt centres of the close seats.
+pub func distant (out: own Shape) -> (x: F32): Shape =>
+  let first = out.count
+  for (h,w,d) in #[(0.529,0.205,0.152),(0.995,0.214,0.071),(1.097,0.157,0.113),(1.209,0.111,0.094)]:
+    let at = back x h
+    for (side,face) in #[(-1.0,1.0),(1.0,1.0),(1.0,-1.0),(-1.0,-1.0),(-1.0,1.0)]:
+      let p = at + right*(side*w) + front*(if face > 0.0 then d else -0.006)
+      out := corner self p (vec (side*0.55) 0.18 face) side h alcantara
+  out := weave self first 4 5 false
+  let head = first+15
+  out := shape.triangle self head (head+1) (head+2)
+  return shape.triangle out head (head+2) (head+3)

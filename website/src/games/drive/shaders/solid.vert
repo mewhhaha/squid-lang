@@ -19,6 +19,7 @@ uniform vec4 gears;
 uniform vec4 sweep; // current and previous blade angle, phase, distance
 uniform vec4 hatch;
 uniform vec4 rear_sweep;
+uniform vec4 spindles;
 uniform vec4 windscreen; // scuttle yz, uphill unit vector yz
 uniform vec4 badge;
 uniform mat4 model;
@@ -268,6 +269,9 @@ void driver_pose(inout vec3 p, inout vec3 n, vec4 condition, vec4 gaze,
       p += joint;
     } else {
       if (trait.z >= 40u) {
+        // The small body stores the arms beside metre-scale panels.
+        // Restore the palm coordinates and the elbow parameter once.
+        if (spot.x <= -1.0 && (trait.z == 40u || trait.z == 41u || trait.z == 46u)) p *= 1000.0;
         if (trait.z == 49u) parking_lever(p,n,seat,trait.w == 255u,pedals.y,columnShift);
         else steer_arm(p,n,trait.zw-uvec2(32u,0u),spot.y,turn,seat,columnShift,gears,grips,lever,pedals.xy,load,gaze.xz);
         p *= 0.001;
@@ -561,7 +565,7 @@ void main() {
     vec3 x = vec3(rear || badge.w==86.0 ? -1.0 : 1.0,0,0);
     vec3 y = vec3(0,pane.zw);
     vec3 z = vec3(0,-y.z,y.y) * (rear ? -1.0 : 1.0);
-    vec2 pin = rear ? HATCH_PIN : wiper_pin(float(trait.w)/255.0);
+    vec2 pin = rear ? HATCH_PIN : wiper_pin(spindles,float(trait.w)/255.0);
     vec3 base = vec3(0,pane.xy) + x*pin.x + y*pin.y;
     vec2 angle = rear ? rear_sweep.xy : sweep.xy;
     mat3 swung = blade_frame(x,y,z,angle.x);

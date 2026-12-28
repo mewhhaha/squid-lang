@@ -2,6 +2,9 @@
 // wheel, wrist and elbow positions. driver.sq supplies the full arms.
 import { vec } from "./bits"
 import * as driver from "./driver"
+import * as helmet from "./helmet"
+import * as bucket from "./bucket"
+import * as suit from "./suit"
 import * as interior from "./interior"
 import * as coach from "./coach"
 import * as roof from "./roof"
@@ -96,7 +99,8 @@ pub func floor (out: own Shape) -> (car: Chassis): Shape =>
   // above the steel pan, hidden behind the painted rocker.
   return block out (vec 0.0 0.258 (fleet.axle_mid car)) (interior.side_wall car) 0.006 footwell seat
 
-pub func build (out: own Shape) -> (car: Chassis): Shape =>
+func frame (out: own Shape) -> (car: Chassis) -> (simple: Bool): Shape =>
+  let sides = if simple then 3u32 else 8u32
   // Fit the cage to this shell. Measure the inset normal to the
   // screen, including room for the lateral bow of the glass, a
   // 22 mm tube radius and the thickness of the window seal.
@@ -111,22 +115,83 @@ pub func build (out: own Shape) -> (car: Chassis): Shape =>
   let driver = 0.0 - fleet.seat car.id
   let top = vec 0.548 high (-0.542)
   let anchor = vec 0.548 0.907 (-0.965)
-  out := rod self anchor (vec (-0.548) anchor.y anchor.z) 0.014 0.014 12 rim
+  out := rod self anchor (vec (-0.548) anchor.y anchor.z) 0.014 0.014 (if simple then 3 else 12) rim
   for way in #[-1.0,1.0]:
     let x = way * 0.317
     let brace = vec (top.x * way) top.y top.z
     let end = vec (top.x * way) 0.647 (-1.432)
-    out := rod self (vec (way * 0.61) 0.263 (-0.512)) brace 0.022 0.022 8 rim
-    out := rod self brace end 0.019 0.019 8 rim
-    let knot = brace + (end-brace)*((anchor.z-brace.z)/(end.z-brace.z))
-    out := rod self (vec (way*anchor.x) (anchor.y-0.007) anchor.z) knot 0.015 0.015 8 rim
-    out := rod self brace (vec (0.0 - end.x) end.y end.z) 0.017 0.017 8 rim
+    out := rod self (vec (way * 0.61) 0.263 (-0.512)) brace 0.022 0.022 sides rim
+    out := rod self brace end 0.019 0.019 sides rim
+    if not simple:
+      let knot = brace + (end-brace)*((anchor.z-brace.z)/(end.z-brace.z))
+      out := rod self (vec (way*anchor.x) (anchor.y-0.007) anchor.z) knot 0.015 0.015 sides rim
+    out := rod self brace (vec (0.0 - end.x) end.y end.z) 0.017 0.017 sides rim
     let bend = vec (top.x * way) high rail
     let knee = vec (0.621 * way) panel.waist base
-    out := rod self brace bend 0.021 0.021 8 rim
-    out := rod self bend knee 0.019 0.022 8 rim
-    out := rod self knee (vec (0.632 * way) 0.263 (base+0.021)) 0.022 0.022 8 rim
+    out := rod self brace bend 0.021 0.021 sides rim
+    out := rod self bend knee 0.019 0.022 sides rim
+    if simple: continue
+    out := rod self knee (vec (0.632 * way) 0.263 (base+0.021)) 0.022 0.022 sides rim
     if way == driver:
       out := controls self x
       out := lever self car
-  return rod out top (vec (0.0 - top.x) top.y top.z) 0.022 0.022 8 rim
+  return rod out top (vec (0.0 - top.x) top.y top.z) 0.022 0.022 sides rim
+
+
+// A triangular section preserves the round rim seen from every
+// direction. The spokes and hands turn about the same column.
+func rim (out: own Shape) -> (car: Chassis): Shape =>
+  let grip = stuff 0x2f2c2d 0.78 0.0 shape.steering 1.0
+  let mark = stuff 0xff6421 0.65 0.0 shape.steering 1.0
+  let centre = vec (-0.317*fleet.seat car.id) 0.842 0.350
+  let axis = vec 0.0 0.257081 (-0.96639)
+  out := rod self (centre-axis*0.262) centre 0.052 0.044 4 rubber
+  let start = out.count
+  let normal = vec 0.0 0.0 (-1.0)
+  for i in 0u32..15u32:
+    let (s,c) = sin_cos ((i.to_f32-0.5)*0.44879895)
+    let n = vec s c 0.0
+    for j in 0u32..4u32:
+      let (a,b) = sin_cos (j.to_f32*2.0943951)
+      let place = n*(0.175+0.020*b) + normal*(a*0.022)
+      out := corner self place (n*b+normal*a) 0.0 0.0 (if i == 1 then mark else grip)
+  out := weave self start 15 4 true
+  for turn in #[1.64061,-1.64061,3.14159265]:
+    let (s,c) = sin_cos turn
+    let along = vec s c 0.0
+    let edge = vec c (0.0-s) 0.0
+    let tip = along*0.173
+    out := shape.quad self (edge*0.033) (edge*(-0.033)) (tip-edge*0.018) (tip+edge*0.018) grip
+  return out
+
+// Everything after the helmet is inside the shell. The shadow pass
+// can stop at the glass. The visible passes see through to the crew.
+pub func distant (out: own Shape) -> (car: Chassis): Shape =>
+  out := helmet.distant self
+  out := suit.distant self
+  out := rim self car
+  out := driver.distant self
+  out := bucket.distant self (-0.317)
+  out := bucket.distant self 0.317
+  let p = coach.profile car.id
+  let width = car.width*0.5-0.097
+  let side = vec width 0.0 0.0
+  let nose = vec 0.0 (p.waist-0.018) (p.sill_z-0.058)
+  let rear = vec 0.0 (p.tail-0.018) (p.hatch_z+0.058)
+  let floor = vec 0.0 0.337 0.0
+  let toe = floor + vec 0.0 0.0 0.627
+  let heel = floor - vec 0.0 0.0 0.704
+  out := shape.quad self (toe-side) (toe+side) (heel+side) (heel-side) seat
+  out := shape.quad self (toe+side) (toe-side) (nose-side) (nose+side) seat
+  out := shape.quad self (heel-side) (heel+side) (rear+side) (rear-side) seat
+  out := shape.quad self (toe-side) (heel-side) (rear-side) (nose-side) seat
+  out := shape.quad self (heel+side) (toe+side) (nose+side) (rear+side) seat
+  let high = roof.datum car-0.014
+  let bar = vec p.narrow 0.0 0.0
+  let a = vec 0.0 high p.screen_z
+  let b = vec 0.0 high p.roof_z
+  out := shape.quad self (a+bar) (a-bar) (b-bar) (b+bar) seat
+  return frame out car true
+
+pub func build (out: own Shape) -> (car: Chassis): Shape =>
+  return frame out car false

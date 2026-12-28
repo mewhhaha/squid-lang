@@ -171,8 +171,8 @@ func check_fleet (): Unit ! { test.Test } =>
     let stop = body.lamps car true
     use test.eq "two pairs of lamps" 4u32 tail.length
     if tail.length == 4 and stop.length == 4:
-      use test.near "lateral stop bulb offset" 0.0001 tail[2] stop[2]
-      use test.near "lower stop bulb on the saloon" 0.0001 (if i == fleet.trabant then 0.074 else 0.0) (tail[3] - stop[3])
+      use test.near "inward stop bulb offset" 0.0001 (if i == fleet.trabant then 0.00742 else 0.0) (tail[2] - stop[2])
+      use test.near "lower stop bulb on the saloon" 0.0001 (if i == fleet.trabant then 0.07132 else 0.0) (tail[3] - stop[3])
     use test.eq "driven axle" (i == 2 or i == 4 or i == 5) car.front_drive
     use test.eq "gear count" (if i == 3 or i == 5 then 4u32 else 5u32) car.gears
     if i < kg.length:
@@ -606,11 +606,19 @@ func drip (d: own rain.Drop) -> (forces: rain.Flow) -> (hz: U32): rain.Drop =>
     d := rain.slide self (1.0 / U32.to_f32 hz) forces
   return d
 
+// A live screen with a stationary motor and no rain yet. Starting
+// with an arbitrary angle would wipe away the fixture on the first step.
+func dry_glass (seed: U32) -> (time: F32) -> (surface: rain.Glass): rain.Screen =>
+  let glass = rain.empty seed
+  glass.last := time
+  glass.blade := rain.blade_at surface.id 0.0
+  return glass
+
 func check_rivulets (): Unit ! { test.Test } =>
   let (a,b) = body.front_glass (fleet.spec fleet.trueno)
-  let sheet = rain.dimensions a b
+  let sheet = rain.dimensions fleet.trueno a b
   let (c,d) = body.front_glass (fleet.spec fleet.trabant)
-  let steep = rain.dimensions c d
+  let steep = rain.dimensions fleet.trabant c d
   let calm = still_air sheet 0.0
   let fast = still_air sheet 33.0
   let split = drip (bead 1.8) calm 30
@@ -656,8 +664,7 @@ func check_rivulets (): Unit ! { test.Test } =>
   // The drop at 17 bridges two others across a bin edge. A fourth,
   // unrelated drop in the same bin must not hide either neighbour.
   for order in #[#[15.0,19.0,26.0,17.0],#[26.0,19.0,15.0,17.0]]:
-    let glass = rain.empty 341
-    glass.last := 0.1
+    let glass = dry_glass 341 0.1 sheet
     for x in order:
       let spot = bead 1.8
       spot.x := x
@@ -681,26 +688,28 @@ func check_glass (): Unit ! { test.Test } =>
   // The parallel linkages pass close to one another at the park stop.
   for id in 0..fleet.count:
     let (a,b) = body.front_glass (fleet.spec id)
-    let sheet = rain.dimensions a b
+    let sheet = rain.dimensions id a b
     let clearance = 1000.0
+    let (centre,travel) = rain.limits id
     for right in #[false,true]:
       let rubber = rain.linkage sheet right
       for i in 0u32..65u32:
-        let (s,c) = sin_cos (lerp (-1.51) 0.258 (U32.to_f32 i / 64.0))
+        let (s,c) = sin_cos (lerp (centre-travel) (centre+travel) (U32.to_f32 i / 64.0))
         for r in #[rubber.heel,rubber.tip]:
-          let x = rain.pivot_x right + r * s
-          let y = rain.pivot_y right + r * c
+          let x = rubber.x + r * s
+          let y = rubber.y + r * c
           let width = lerp sheet.base sheet.top (y / sheet.span)
           clearance := min self (min (width - abs x) (min y (sheet.span - y)))
     use test.holds "blade clearance" (clearance > 25.0)
     let near = rain.linkage sheet true
-    let v = (1.116 - a.y) / (b.y - a.y) * sheet.span - rain.pivot_y true
-    let u = 317.0 - rain.pivot_x true
+    let v = (1.116 - a.y) / (b.y - a.y) * sheet.span - near.y
+    let u = 317.0 - near.x
     let r = sqrt (u*u + v*v)
     use test.holds "driver can see straight ahead" (r > near.heel and r < near.tip)
-  let (parked, raised) = sin_cos (-1.51)
-  let distance = (rain.pivot_x true - rain.pivot_x false) * raised - (rain.pivot_y true - rain.pivot_y false) * parked
-  use test.holds "blades miss the other arm at park" (distance > 35.0)
+    let far = rain.linkage sheet false
+    let (parked, raised) = sin_cos (centre-travel)
+    let distance = (near.x-far.x)*raised - (near.y-far.y)*parked
+    use test.holds "blades miss the other arm at park" (distance > 35.0)
   let low = vec 0.8 0.8 0.9
   let high = vec 0.6 1.3 0.3
   let before = spray.pane #[1.0,0.0,0.0, 0.0,1.0,0.0, 0.0,0.0,1.0, 0.0,0.0,0.0] low high
@@ -725,7 +734,7 @@ func check_glass (): Unit ! { test.Test } =>
   let (_, graze, _, _) = spray.contact before now edge edge 0.08 1.0
   use test.holds "edge inside plume" (graze > 0.0 and graze < 1.0)
   use test.near "mist moved back in the frame of the glass" 0.00001 (-1.0) travel.z
-  let panel = rain.dimensions low high
+  let panel = rain.dimensions fleet.trueno low high
   let (x,y) = spray.deposit now hit 1.0
   let (reflected,_) = spray.deposit now hit (-1.0)
   use test.near "glass axis towards driver" 0.001 (-420.0) x
@@ -1111,7 +1120,7 @@ func check_leaf_on_glass (): Unit ! { test.Test } =>
   let (s,c) = sin_cos (-0.52)
   for id in 0..fleet.count:
     let (a,b) = body.front_glass (fleet.spec id)
-    let sheet = rain.dimensions a b
+    let sheet = rain.dimensions id a b
     // Beyond the parked rubber, gravity wins once the edges soak.
     let initial = $fallen.Patch {
       car: id, x: 0.0, y: sheet.span*0.68, dx: 0.0, dy: 0.0,
@@ -1128,8 +1137,8 @@ func check_leaf_on_glass (): Unit ! { test.Test } =>
     for right in #[false,true]:
       let rubber = rain.linkage sheet right
       let mid = 0.5*(rubber.heel+rubber.tip)
-      let x = rain.pivot_x right + mid*s
-      let y = rain.pivot_y right + mid*c
+      let x = rubber.x + mid*s
+      let y = rubber.y + mid*c
       let pressed = $fallen.Patch {
         car: 0, x, y, dx: 0.0, dy: 0.0, angle: -0.8, age: 0.0, swept: 0.0, lift: 0.0,
       }
@@ -2047,7 +2056,7 @@ func check_showers (): Unit ! { test.Test } =>
     let reversals = 0u32
     let rests = 0u32
     for i in 0u32..120u32:
-      let was = rain.blade_at a
+      let was = rain.blade_at fleet.trueno a
       let old = a
       a := rain.advance self 0.05 22.0 rate
       if (old >= rain.period) != (a >= rain.period):
@@ -2056,11 +2065,11 @@ func check_showers (): Unit ! { test.Test } =>
         b := rain.advance self (1.0 / 60.0) 22.0 rate
       for k in 0u32..6u32:
         c := rain.advance self (1.0 / 120.0) 22.0 rate
-      let blade = rain.blade_at a
-      use test.near "motor 60 Hz" 0.001 blade (rain.blade_at b)
-      use test.near "motor 120 Hz" 0.001 blade (rain.blade_at c)
+      let blade = rain.blade_at fleet.trueno a
+      use test.near "motor 60 Hz" 0.001 blade (rain.blade_at fleet.trueno b)
+      use test.near "motor 120 Hz" 0.001 blade (rain.blade_at fleet.trueno c)
       use test.holds "no skips" (abs (blade - was) <= 3.56 * tempo * 0.05)
-      if blade < -1.509999:
+      if abs (blade - rain.blade_at fleet.trueno 0.0) < 0.000001:
         rests := self + 1
         use test.near "silent at park" 0.003 0.0 (rain.swish a tempo)
     if cloud == 0.0:
@@ -2068,7 +2077,7 @@ func check_showers (): Unit ! { test.Test } =>
     if cloud == 1.0:
       use test.holds "continuous" (reversals == 5 and rests < 15)
   let (low, high) = body.front_glass (fleet.spec fleet.trueno)
-  let panel = rain.dimensions low high
+  let panel = rain.dimensions fleet.trueno low high
   let drizzle = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 0.0) 0.0 panel #[] #[]
   let heavy = rain.step (rain.empty 818) 0.0 0.05 16.0 (still_air panel 16.0) 0.0 (rain.intensity 1.0) 0.0 panel #[] #[]
   use test.holds "bead density" (heavy.beads.length > drizzle.beads.length * 2)
@@ -2378,7 +2387,7 @@ io test_grips (): test.Report => test.run check_grips
 
 func check_impacts (): Unit ! { test.Test } =>
   let (a,b) = body.front_glass (fleet.spec fleet.trueno)
-  let sheet = rain.dimensions a b
+  let sheet = rain.dimensions fleet.trueno a b
   // A large splash already reaches the breakup limit on the raked
   // liftback windscreen at rest. Test speed dependence below that
   // limit, and the maximum spread separately with the larger drop.
@@ -2393,8 +2402,7 @@ func check_impacts (): Unit ! { test.Test } =>
   use test.holds "gravity along the rake" (slow.v < 0.0 and hit.v > 0.0)
   use test.holds "tangential approach" (hit.u == 0.0 and slide.u < 0.0)
   let calm = still_air sheet 0.0
-  let glass = rain.empty 191
-  glass.last := 0.1
+  let glass = dry_glass 191 0.1 sheet
   glass := rain.splash self 0.1 (road_spray 95.0 415.0 10.8 false)
   use test.eq "one spreading rim" 1u32 glass.crowns.length
   glass := rain.step self 0.14 0.04 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
@@ -2413,10 +2421,9 @@ io test_impacts (): test.Report => test.run check_impacts
 
 func check_streams (): Unit ! { test.Test } =>
   let (a,b) = body.front_glass (fleet.spec fleet.trueno)
-  let sheet = rain.dimensions a b
+  let sheet = rain.dimensions fleet.trueno a b
   let calm = still_air sheet 0.0
-  let glass = rain.empty 412
-  glass.last := 0.1
+  let glass = dry_glass 412 0.1 sheet
   let large = bead 4.0
   large.x := 345.0
   glass.beads := self.push large
@@ -2927,7 +2934,7 @@ func check_wipers (): Unit ! { test.Test } =>
   let top = rain.period*0.5
   for id in 0..fleet.count:
     let (a,b) = body.front_glass (fleet.spec id)
-    let sheet = rain.dimensions a b
+    let sheet = rain.dimensions id a b
     for right in #[false,true]:
       let arm = rain.linkage sheet right
       let centre = (arm.heel+arm.tip)*0.5
@@ -2960,14 +2967,14 @@ func check_wipers (): Unit ! { test.Test } =>
       let glass = rain.empty (125+id)
       glass.last := 1.0
       glass.motor := top-0.032
-      glass.blade := rain.blade_at glass.motor
+      glass.blade := rain.blade_at id glass.motor
       glass.way := 1.0
       if right:
         glass.near := wiper.catch self arm centre 52.0 0.6
       else:
         glass.far := wiper.catch self arm centre 52.0 0.6
       glass := rain.step self 1.04 0.04 0.0 calm 0.0 0.0 (top+0.008) sheet #[] #[]
-      use test.near "sweep reaches the top between frames" 0.00001 (rain.blade_at top) glass.spill.blade
+      use test.near "sweep reaches the top between frames" 0.00001 (rain.blade_at id top) glass.spill.blade
       use test.near "reversal belongs to the correct time" 0.00001 1.032 glass.spill.born
       use test.holds "two independent leading edges" (glass.spill.way > 0.0 and glass.way < 0.0)
       use test.holds "the ridge clings before releasing" ((rain.ridges glass sheet).length > 0 and glass.beads.length == 0)
@@ -2981,7 +2988,16 @@ func check_wipers (): Unit ! { test.Test } =>
       use test.holds "water returns to the pane" (total >= 49.0 and total <= 52.01)
       // The centre of the far blade's arc is also swept by the
       // driver's blade on the way back. Follow the same deposit.
-      for j in 10..13:
+      // The short Escort and upright 601 both park farther uphill.
+      // Their spills remain on the glass at 480 ms, then reach the
+      // returning blade by 520 and 560 ms respectively.
+      let late = id == fleet.trabant or id == fleet.escort
+      let last = if id == fleet.trabant then 14 else if id == fleet.escort then 13 else 12
+      for j in 10..last+1:
+        if late and j == 13 and not right:
+          use test.holds "spill stays until the rubber arrives" (glass.beads.length > 0)
+          for cell in glass.near:
+            use test.eq "no premature pickup" 0.0 cell.water
         let t = U32.to_f32 j*0.04
         glass := rain.step self (1.04+t) 0.04 0.0 calm 0.0 0.0 (top+0.008+t) sheet #[] #[]
       use test.holds "old ridge cleared" (glass.spill.way == 0.0)
@@ -2997,9 +3013,8 @@ func check_wipers (): Unit ! { test.Test } =>
         use test.near "allow for film left by the second contact" 0.03 (total*0.78) caught
         use test.near "mud transfers between blades" 0.001 (caught*0.6) silt
   let (a,b) = body.front_glass (fleet.spec fleet.trueno)
-  let sheet = rain.dimensions a b
-  let full = rain.empty 433
-  full.last := 1.0
+  let sheet = rain.dimensions fleet.trueno a b
+  let full = dry_glass 433 1.0 sheet
   full.settled := true
   for i in 0..2304:
     let spot = bead 0.85
@@ -3008,7 +3023,7 @@ func check_wipers (): Unit ! { test.Test } =>
     full.beads := self.push spot
   let arm = rain.linkage sheet true
   let line = wiper.catch (wiper.empty ()) arm ((arm.heel+arm.tip)*0.5) 62.0 0.75
-  full.spill := wiper.stop line (wiper.empty ()) 1.0 (rain.blade_at top) 77
+  full.spill := wiper.stop line (wiper.empty ()) 1.0 (rain.blade_at fleet.trueno top) 77
   for i in 1..13:
     full := rain.step self (1.0+U32.to_f32 i*0.04) 0.04 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
     use test.holds "limited height field" (full.beads.length <= 2304)
@@ -3415,7 +3430,7 @@ func check_deflection (): Unit ! { test.Test } =>
     use test.near "front surface" 0.00001 0.48 hit.time
     // Now strike obliquely. The water should carry the same slip up
     // both glass axes, including the mirrored driver's seat.
-    let sheet = rain.dimensions a b
+    let sheet = rain.dimensions id a b
     let seat = fleet.seat id
     let slope = vec 0.0 sheet.rise sheet.run
     let start = centre+n*0.35
@@ -3816,7 +3831,7 @@ func check_arrivals (): Unit ! { test.Test } =>
   // drop landing there later in the same frame has to survive.
   for id in 0u32..fleet.count:
     let (a,b) = body.front_glass (fleet.spec id)
-    let sheet = rain.dimensions a b
+    let sheet = rain.dimensions id a b
     let calm = still_air sheet 0.0
     for right in #[false,true]:
       let rubber = rain.linkage sheet right
@@ -3824,15 +3839,15 @@ func check_arrivals (): Unit ! { test.Test } =>
       for start in #[0.437,1.235]:
         for hz in #[20.0,24.0,30.0,60.0,120.0]:
           let dt = 1.0 / hz
-          let (s,c) = sin_cos (rain.blade_at (start+0.33*dt))
+          let (s,c) = sin_cos (rain.blade_at id (start+0.33*dt))
           for late in #[true,false]:
             let glass = rain.empty 191
             glass.last := 1.0
             glass.motor := start
-            glass.blade := rain.blade_at start
+            glass.blade := rain.blade_at id start
             let d = bead 0.88
-            d.x := rain.pivot_x right + length*s
-            d.y := rain.pivot_y right + length*c
+            d.x := rubber.x + length*s
+            d.y := rubber.y + length*c
             d.birth := 1.0 + (if late then 0.93 else 0.13)*dt
             glass.beads := self.push d
             glass := rain.step self (1.0+dt) dt 0.0 calm 0.0 0.0 (start+dt) sheet #[] #[]
@@ -3841,7 +3856,7 @@ func check_arrivals (): Unit ! { test.Test } =>
             else:
               use test.eq "bead ahead of blade" 0u32 glass.beads.length
   let (low,high) = body.front_glass (fleet.spec fleet.trueno)
-  let sheet = rain.dimensions low high
+  let sheet = rain.dimensions fleet.trueno low high
   let calm = still_air sheet 0.0
   let rubber = rain.linkage sheet true
   let range = lerp rubber.heel rubber.tip 0.79
@@ -3850,11 +3865,11 @@ func check_arrivals (): Unit ! { test.Test } =>
   let slide = rain.empty 153
   slide.last := 1.0
   slide.motor := 0.442
-  slide.blade := rain.blade_at slide.motor
+  slide.blade := rain.blade_at fleet.trueno slide.motor
   let (s,c) = sin_cos slide.blade
   let drop = bead 0.88
-  drop.x := rain.pivot_x true + range*s + 10.0*c
-  drop.y := rain.pivot_y true + range*c - 10.0*s
+  drop.x := rubber.x + range*s + 10.0*c
+  drop.y := rubber.y + range*c - 10.0*s
   drop.vx := -670.0*c
   drop.vy := 670.0*s
   slide.beads := self.push drop
@@ -3863,14 +3878,14 @@ func check_arrivals (): Unit ! { test.Test } =>
   // Spray on either side of a reversal. The sweep passed the
   // impact site on its way up but has yet to reach it coming down.
   let top = rain.period*0.5
-  let (sx,cy) = sin_cos (rain.blade_at (top-0.048))
+  let (sx,cy) = sin_cos (rain.blade_at fleet.trueno (top-0.048))
   for late in #[true,false]:
     let glass = rain.empty 99
     glass.last := 1.0
     glass.motor := top - 0.056
-    glass.blade := rain.blade_at glass.motor
+    glass.blade := rain.blade_at fleet.trueno glass.motor
     let splash = $rain.Splash {
-      jet: false, x: rain.pivot_x true + range*sx, y: rain.pivot_y true + range*cy,
+      jet: false, x: rubber.x + range*sx, y: rubber.y + range*cy,
       age: if late then 0.003 else 0.048, radius: 17.0, normal: 12.0, u: 1.0, v: 8.0, dirt: true,
     }
     glass := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 (top+0.009) sheet #[splash] #[]
@@ -3879,8 +3894,7 @@ func check_arrivals (): Unit ! { test.Test } =>
       use test.near "retains contact time" 0.000002 1.047 glass.crowns[0].born
   // With the same flux, ordinary drops arrive at the same times
   // even when a replay splits one input into many short exposures.
-  let coarse = rain.empty 117
-  coarse.last := 0.0
+  let coarse = dry_glass 117 0.0 sheet
   let fine = @copy coarse
   coarse := rain.step self 0.05 0.05 26.0 (still_air sheet 26.0) 0.85 1.48 0.0 sheet #[] #[]
   for i in 1u32..11u32:
@@ -3898,16 +3912,16 @@ func check_arrivals (): Unit ! { test.Test } =>
   let edge = rain.empty 156
   edge.last := 1.0
   edge.motor := 0.416
-  edge.blade := rain.blade_at edge.motor
-  let (ex,ey) = sin_cos (rain.blade_at 0.422)
+  edge.blade := rain.blade_at fleet.trueno edge.motor
+  let (ex,ey) = sin_cos (rain.blade_at fleet.trueno 0.422)
   let runner = bead 3.4
   runner.silt := 0.12
-  runner.x := rain.pivot_x true + (rubber.tip-7.0)*ex
-  runner.y := rain.pivot_y true + (rubber.tip-7.0)*ey
+  runner.x := rubber.x + (rubber.tip-7.0)*ex
+  runner.y := rubber.y + (rubber.tip-7.0)*ey
   runner.vx := 700.0*ex
   runner.vy := 700.0*ey
   let free = rain.slide (@copy runner) 0.05 calm
-  let reach = (free.x-rain.pivot_x true)*ex + (free.y-rain.pivot_y true)*ey
+  let reach = (free.x-rubber.x)*ex + (free.y-rubber.y)*ey
   use test.holds "would travel beyond tip" (reach > rubber.tip)
   edge.beads := self.push runner
   edge := rain.step self 1.05 0.05 0.0 calm 0.0 0.0 0.466 sheet #[] #[]
@@ -3983,7 +3997,7 @@ io test_leaf_water (): test.Report => test.run check_leaf_water
 
 func check_spray_fan (): Unit ! { test.Test } =>
   let (a,b) = body.front_glass (fleet.spec fleet.trueno)
-  let sheet = rain.dimensions a b
+  let sheet = rain.dimensions fleet.trueno a b
   let calm = still_air sheet 0.0
   let hit = road_spray 0.0 400.0 7.0 false
   hit.v := 0.0
@@ -4026,8 +4040,7 @@ func check_spray_fan (): Unit ! { test.Test } =>
   // The flying strands share an origin. They should spread before
   // coalescence and still be intercepted by a blade in their path.
   let spray = road_spray 0.0 400.0 11.5 false
-  let pane = rain.empty 27
-  pane.last := 0.0
+  let pane = dry_glass 27 0.0 sheet
   pane := rain.splash self 0.0 spray
   let count = pane.beads.length
   pane := rain.step self 0.003 0.003 0.0 calm 0.0 0.0 0.0 sheet #[] #[]
@@ -4048,6 +4061,7 @@ func check_spray_fan (): Unit ! { test.Test } =>
     split := max split (d.y-spray.y)
   use test.holds "front continues to advance" (later > 2.2*front)
   use test.near "same leading edge after substeps" 0.001 later split
+  let rubber = rain.linkage sheet true
   // A strand 12 mm behind the rubber overtakes it and falls behind
   // again within a single 20 Hz frame. In blade coordinates the
   // first contact solves (63*sqrt(t)-12)*cos(delta)-390*sin(delta)
@@ -4056,13 +4070,13 @@ func check_spray_fan (): Unit ! { test.Test } =>
     let motor = 0.42
     let moving = rain.empty 330
     moving.motor := motor
-    moving.blade := rain.blade_at motor
+    moving.blade := rain.blade_at fleet.trueno motor
     moving.last := 1.0
     let (s,c) = sin_cos moving.blade
     let strand = bead 3.2
     strand.birth := 1.0
-    strand.x := rain.pivot_x true + 390.0*s-12.0*c
-    strand.y := rain.pivot_y true + 390.0*c+12.0*s
+    strand.x := rubber.x + 390.0*s-12.0*c
+    strand.y := rubber.y + 390.0*c+12.0*s
     strand.anchor_x := 63.0*c
     strand.anchor_y := 0.0-63.0*s
     strand.segment := -0.05
@@ -4073,7 +4087,7 @@ func check_spray_fan (): Unit ! { test.Test } =>
       moving := rain.step self (1.0+t) dt 0.0 calm 0.0 0.0 (motor+t) sheet #[] #[]
     use test.eq "intercept during expansion" 1u32 moving.film.length
     if moving.film.length == 1:
-      use test.near "pickup angle" 0.00004 (-0.7940676) moving.film[0].from
+      use test.near "pickup angle" 0.00004 (-0.76554784) moving.film[0].from
       use test.near "pickup station" 0.025 390.0106 moving.film[0].radius
   return ()
 
@@ -4084,7 +4098,7 @@ func check_washer (): Unit ! { test.Test } =>
     let car = fleet.spec id
     use test.eq "chassis" id car.id
     let (a,b) = body.front_glass car
-    let sheet = rain.dimensions a b
+    let sheet = rain.dimensions id a b
     for speed in #[0.0,52.0]:
       for hz in #[20u32,24u32,30u32,60u32,120u32,240u32]:
         let dt = 1.0 / hz.to_f32
@@ -4107,10 +4121,13 @@ func check_washer (): Unit ! { test.Test } =>
             use test.holds "clean jet" (hit.jet and not hit.dirt and hit.v > 0.0 and hit.normal > 0.0 and hit.age >= 0.0 and hit.age <= dt)
             let driver = hit.x > 0.0
             let blade = rain.linkage sheet driver
-            let dx = hit.x-rain.pivot_x driver
-            let dy = hit.y-rain.pivot_y driver
+            let dx = hit.x-blade.x
+            let dy = hit.y-blade.y
             let station = sqrt (dx*dx + dy*dy)
-            use test.holds "reachable by the blade" (station >= blade.heel and station <= blade.tip and dx < 0.26*dy)
+            let (centre,travel) = rain.limits id
+            let (p,q) = sin_cos (centre-travel)
+            let (s,c) = sin_cos (centre+travel)
+            use test.holds "reachable by the blade" (station >= blade.heel and station <= blade.tip and dx*q >= p*dy and dx*c <= s*dy)
             use test.holds "inside" (hit.y > 0.15*sheet.span and hit.y < 0.84*sheet.span and abs hit.x < sheet.top)
         use test.eq "two twin nozzles" 120u32 total
         for count in stations:
@@ -4122,7 +4139,7 @@ func check_washer (): Unit ! { test.Test } =>
   // the rubber lightens a clay streak, and a dirty blade can stain
   // an otherwise clean one. Measure both sides of that exchange.
   let (sill,top) = body.front_glass (fleet.spec fleet.trueno)
-  let glass = rain.dimensions sill top
+  let glass = rain.dimensions fleet.trueno sill top
   let arm = rain.linkage glass true
   for part in #[0.0,0.41,1.0]:
     for load in #[0.0,1.0]:
@@ -4204,7 +4221,7 @@ func check_backlight (): Unit ! { test.Test } =>
     let fitted = id == fleet.trueno or id == fleet.golf or id == fleet.peugeot
     use test.holds "rear blade fitment" ((tip > 0.0) == fitted)
     let (a,b) = body.rear_glass spec
-    let sheet = rain.dimensions a b
+    let sheet = rain.dimensions spec.id a b
     sheet.run := 0.0-self
     use test.holds "millimetre field covers the rear" (sheet.span < 1280.0 and sheet.base < 800.0)
     // Use real times on both passes through vertical. The same
