@@ -2,7 +2,7 @@ in vec2 uv;
 uniform highp sampler2D depths;
 uniform sampler2D tints;
 uniform sampler2D faces;
-uniform sampler2D opens;
+uniform highp sampler2D opens;
 uniform float cabin_weight;
 uniform sampler2D volume;
 uniform sampler2D chart;
@@ -517,16 +517,29 @@ vec4 atmosphere(float far, out float open) {
   vec2 at = uv*vec2(span)-0.5;
   ivec2 centre = ivec2(floor(at+0.5));
   float sum = 0.0, total = 0.0, vis = 0.0;
+  float contact = 0.0, support = 0.0;
+  vec2 sample_cell = (uv*size.xy-1.5+mod(size.xy,2.0))*0.5;
   vec4 v = vec4(0.0);
   for (int i = 0; i < 9; i++) {
     ivec2 cell = clamp(centre + ivec2(i%3-1,i/3-1),ivec2(0),span-1);
-    vec2 sample_at = texelFetch(opens,cell,0).rg;
-    float dist = sample_at.g * 60000.0;
+    vec3 sample_at = texelFetch(opens,cell,0).rgb;
+    float dist = sample_at.g;
     float error = abs(dist-far) / far;
     float weight = 1.0 / (0.002 + error);
     vis += sample_at.r * weight;
     sum += weight;
     vec2 offset = at - vec2(cell);
+    #ifndef LOW_COST
+    // Keep fine shadows on the receiving panel. Crossing a cap
+    // or the edge of a wing should not darken the upper face.
+    if (far < 16.0) {
+      vec2 delta = sample_cell-vec2(cell);
+      float diff = (dist-far)/(0.00044+far*0.00115);
+      float local = 1.0 / ((1.0+dot(delta,delta))*(1.0+diff*diff));
+      contact += (1.0-sample_at.b)*local;
+      support += local;
+    }
+    #endif
     float difference = abs(min(dist,190.0)-min(far,190.0))/min(far,190.0);
     float g = 1.0/((0.42+dot(offset,offset)) * (0.003+difference*difference));
     vec4 air = texelFetch(volume,cell,0);
@@ -537,6 +550,9 @@ vec4 atmosphere(float far, out float open) {
     total += g;
   }
   open = vis / sum;
+  #ifndef LOW_COST
+  open *= 1.0 - contact/max(1.65,support);
+  #endif
   return v / total;
 }
 

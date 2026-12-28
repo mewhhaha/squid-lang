@@ -1505,6 +1505,16 @@ Each step adds scattered light and attenuates what lies behind it.
 The lighting pass uses distances from the sky visibility buffer to
 combine nine neighbouring rays at the full resolution of the scene.
 This keeps a shaft in the woods from shining through a nearby car.
+
+The half-resolution [visibility pass](shaders/ao.frag) keeps distances in
+metres. A second estimate near the camera picks up the shallow shadows
+cast by badges, seals and headlamp rims. It measures the horizon in six
+directions at two radii. Comparing opposite rays keeps a sloping but
+flat panel clear, even where water changes the shading normal. The
+[lighting pass](shaders/light.frag) weights these samples by depth and
+position to keep the shadow on the panel below the trim. Slower devices
+use the five broad samples alone.
+
 Four breaks in the tree cover mark the shore, two ridges and the logging
 cut. The three sun shadow maps blend by distance as well
 as coverage. A narrow strip of taller trees farther uphill can cast long
