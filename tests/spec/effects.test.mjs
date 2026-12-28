@@ -6,6 +6,24 @@ func invoke (f: U32 -> U32 ! { | e }) -> (n: U32): U32 ! { | e } =>
 io run (n: U32): U32 => invoke (func x => x + 1) n
 `, [1, 2, 3, 4, 8])
 
+example('§5.1 Partial application stays pure when a recursive function unpacks a parameter', `
+type Store is effect = { previous: U32 -> U32 }
+type Walks is data = $Walks { walk: (U32, U32) -> (U32 -> U32 ! { Store }) }
+
+func walk ((total, step): (U32, U32)) -> (n: U32): U32 ! { Store } =>
+  if n == 0: return total
+  use left <- Store.previous n
+  return use walk (total + step, step) left
+
+const store: Store = handler:
+  func previous n => n - 1
+
+io run (n: U32): U32 =>
+  let walks = $Walks { walk: walk }
+  let advance = walks.walk (5, 2)
+  return (advance.handle store).run n
+`, [5, 7, 9, 11, 19])
+
 example('§9.7 A previously bound effect result is pure in a condition', `
 type Tick is effect = { read: U32 -> U32 }
 const observe: Tick = handler:
@@ -102,6 +120,16 @@ example('§9.7 A marked pattern test and case subject bind their results',
   return use case use Tick.read a of
     4 => Tick.read 6
     _ => 0`), 1454606)
+
+example('§9.7 Only the marked case subject may perform an operation',
+  observe(`return case use Tick.read 1, Tick.read 2 of
+    _, _ => 1`), 'unmarked_effect')
+
+example('§9.7 A marked loop pattern runs up to and including the failed match',
+  observe(`let next = 1u32
+  while let 1 = use Tick.read next:
+    next := self + 1
+  return next`), 1202)
 
 example('§9.7 The marker of a condition does not cover the next one',
   observe(`if use Tick.read 1 == 2: return 3

@@ -2912,9 +2912,8 @@ fn traitConstImplementationOwned(self_:Engine&,id:u32,decl:ast::ValueDecl,body_i
         self_.name_bytes.clear();self_.name_bytes.append(self_.pool.get(decl.name));self_.name_bytes.push('.' as u8);self_.name_bytes.append(self_.pool.get(item.a));
         let mname,err=self_.pool.intern(self_.name_bytes);if err!=Error.none {if err==Error.symbol_limit {return Error.type_limit;}return err;}
         let ty,err=self_.types.fresh();if err!=Error.none {return err;}
-        let is_named=item.b!=0 && self_.tree.node(item.b).tag==ast::tag_lambda;
-        var written:i64=0;var at=item.b;
-        while is_named && at!=0 && self_.tree.node(at).tag==ast::tag_lambda {written+=1;at=afterParameter(self_.tree,at);}
+        let written=writtenParameters(self_.tree,item.b);
+        let is_named=written!=0;
         let taken=self_.takeDeclared(required.root,written);
         let binding,err=self_.addBinding(Binding{capability_parameters:taken,private:true,name:mname,declaration:child,owner:child,kind:iface::Kind.global,named_function:is_named,ty:ty, ..});if err!=Error.none {return err;}
         self_.resolved[child]=binding;self_.implementation_bindings.insert(binding,index);self_.global_states.insert(binding,Global{..});
@@ -4066,6 +4065,14 @@ fn afterParameter(tree:const ast::Tree&,at:u32)->u32 {
  let bound=tree.children(next);
  if bound.len!=2 || tree.node(bound[1]).tag!=ast::tag_return_stmt {return next;}
  return tree.node(bound[1]).a;
+}
+fn writtenParameters(tree:const ast::Tree&,body:u32)->u32 {
+ var count:u32=0;var at=body;
+ while at!=0 && tree.node(at).tag==ast::tag_lambda {
+  count+=1;
+  at=afterParameter(tree,at);
+ }
+ return count;
 }
 // Bit i is set when parameter i of the function written at `body` is `own`.
 fn ownParameters(tree:const ast::Tree&,body:u32)->u32 {
@@ -9144,19 +9151,16 @@ recursive fn prepareGlobal(self_:Engine&,binding:u32)->Error {if self_.bindings[
 recursive fn prepareGlobalBody(self_:Engine&,binding:u32,before:Global,owner:u32)->Error {if before.state==State.pending {let err=self_.inferGlobal(binding);if err!=Error.none {return err;}}let err=self_.flushGlobalDiagnostics(binding);if err!=Error.none {return err;}return self_.finishPreparedGlobalOwner(binding,before,owner);}
 fn finishPreparedGlobalOwner(self_:Engine&,binding:u32,before:Global,owner:u32)->Error {let state .= self_.global_states.get(binding);assert(state);let after=state;if owner!=0 && after.on_stack {let current .= self_.global_states.get(owner);assert(current);var low=after.index;if before.state==State.pending {low=after.low;}current.low=min(current.low,low);}return Error.none;}
 recursive fn globalReference(self_:Engine&,binding:u32,id:u32)->u32,Error {if binding==self_.current && self_.bindings[binding].kind==iface::Kind.global && self_.tree.node(self_.bindings[binding].declaration).tag==ast::tag_value_decl {let attributes=checkedAstList(self_.tree,self_.tree.value_decl(self_.bindings[binding].declaration).attributes);if ast::hasNonHintAttributes(self_.tree,self_.pool,attributes) {let err=self_.diagnostic(Code.recursive_tag,self_.tree.list(attributes)[0]);if err!=Error.none {return 0,err;}self_.resolved[id]=binding;return self_.types.fresh();}}let err=self_.prepareGlobal(binding);if err!=Error.none {return 0,err;}return self_.preparedGlobalReference(binding,id);}
-// How many parameters the header of a named function has.
-fn writtenParameters(self_:const Engine&,declaration:u32)->u32 {
- if self_.tree.node(declaration).tag!=ast::tag_value_decl {return 0;}
- var body=self_.tree.value_decl(declaration).body;var count:u32=0;
- while self_.tree.node(body).tag==ast::tag_lambda {count+=1;body=self_.tree.node(body).b;}
- return count;
-}
 // Every parameter of a header but the last returns the function of the next one,
 // which has no effects. A call would give its own effects to each arrow whose
 // row is still open, so that a function in inference closes these rows first.
 fn settleHeader(self_:Engine&,binding:u32,id:u32)->Error {
  if !self_.bindings[binding].named_function {return Error.none;}
- let written=self_.writtenParameters(self_.bindings[binding].declaration);
+ let declaration=self_.tree.node(self_.bindings[binding].declaration);
+ var written:u32=0;
+ if declaration.tag==ast::tag_value_decl || declaration.tag==ast::tag_field {
+  written=writtenParameters(self_.tree,declaration.b);
+ }
  var at=self_.types.head(self_.bindings[binding].ty,0);
  if self_.types.node(at).tag!=types::Tag.variable {
   for index in 1..written {

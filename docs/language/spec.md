@@ -1876,9 +1876,9 @@ A new function or producer body must mark its own calls. Constructing a
 callable leaves its effects latent. Handler clauses, `abort` and `yield`
 retain their own rules.
 
-A `let` initializer, a rebind initializer, an ordinary result expression,
-an unmarked condition or `case` subject and the expression that supplies a
-loop source must be pure after local handling. A fully handled computation is
+An unmarked `let` initializer, condition or `case` subject must be pure
+after local handling. The same applies to rebind initializers, ordinary
+result expressions and loop sources. A fully handled computation is
 valid in these positions. A block that supplies a function's result marks
 its own calls. Subsequent cursor pulls and producer steps may
 perform effects (Section 9.5). These contribute to the enclosing effect row.

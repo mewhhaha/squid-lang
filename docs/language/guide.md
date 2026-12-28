@@ -3566,10 +3566,10 @@ func apply_to n -> f => return use f n
 // So may a stream, with or without a written type.
 func count_all (source: [a]): U32 => return use iter.count source
 
-// Asks for each number until an answer is 0 or above 100.
+// Ask at most 100 times, stopping at the first zero.
 func answers (): U32 ! {Reader} =>
   let n = 0u32
-  while use Reader.ask n > 0 and Reader.ask n <= 100: n := self + 1
+  while use n < 100 and Reader.ask n > 0: n := self + 1
   return n
 ```
 
