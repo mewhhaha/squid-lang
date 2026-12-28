@@ -555,6 +555,38 @@ class Codegen(unittest.TestCase):
                 self.assertEqual(cli("run", module, "run", "2"), result)
                 self.assertEqual(cli("run", module, "run", "4"), aborted)
 
+    def test_equal_copies_are_joined(self):
+        module, wat = self.wave7("equal_copies", """@[noinline]
+func twice (n: U32): U32 => return n * 2 + 1
+
+@[noinline]
+func pair (n: U32) -> (x: t): (U32, t) => return (twice (n + 3), x)
+
+@[noinline]
+func count (n: U32) -> (x: t): U32 =>
+  if n == 0: return 7
+  return (count (n - 1) x) * 3 + twice n
+
+@[noinline]
+func other (n: U32): U32 => return n * 2 + 1
+
+io run (n: U32): U32 =>
+  let (a, b) = pair n n
+  let (c, flag) = pair n true
+  let (d, half) = pair n 0.5
+  let e = (count n b) + count n flag
+  if flag and half < 1.0: return a + b + c + d + e + other n
+  return 0
+""")
+        # Copies for U32 and Bool are the same, the one for F64 is not. A
+        # function that calls itself is the same as one that does so too.
+        # Different functions stay, even with equal code.
+        self.assertEqual(wat.count("(func $named.pair#"), 2, wat)
+        self.assertEqual(wat.count("(func $named.count#"), 1, wat)
+        self.assertEqual(wat.count("(func $named.twice#"), 1, wat)
+        self.assertEqual(wat.count("(func $named.other#"), 1, wat)
+        self.assertEqual(cli("run", module, "run", "4"), "1504")
+
     def test_handler_memory(self):
         # Each run makes far more arrays than there is room for, and a handler keeps a few.
         module, _ = self.build("compiler/handler_memory", "--no-cache", "--heap-mb", "1")
@@ -2550,8 +2582,8 @@ func relay (p: Input) -> (x: t): (U32, t) =>
 io run (n: U32): U32 =>
   let p = $Input { xs: #[n], index: 0 }
   let (a, b) = relay p n
-  let (c, flag) = relay p true
-  if flag: return a + b + c
+  let (c, half) = relay p 0.5
+  if half < 1.0: return a + b + c
   return 0
 """)
         # A single source call becomes two calls with different type arguments.
