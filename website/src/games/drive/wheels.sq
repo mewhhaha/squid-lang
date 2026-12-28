@@ -136,9 +136,9 @@ func profile (id: U32): Face => case id of
   }
   // The twelve round holes of the 1.6 GTI's 14 inch pepperpot.
   4 => $Face {
-    count: 12, inner: 0.075, outer: 0.151, boss: 0.052, lip: 0.064,
-    centre: 0.113, high: 0.0188, wide: 0.0188, flare: 0.0, square: 0.0,
-    crown: 0.003, paint: satin, wall: gun,
+    count: 12, inner: 0.081, outer: 0.154, boss: 0.068, lip: 0.069,
+    centre: 0.116, high: 0.0195, wide: 0.0195, flare: 0.0, square: 0.0,
+    crown: 0.005, paint: satin, wall: gun,
   }
   // 601. Four pierced openings in a 4 J x 13 pressed steel rim.
   5 => $Face {
@@ -266,7 +266,7 @@ func steel_hub (out: own Shape) -> (p: Face) -> (simple: Bool): Shape =>
 // turned boss covers the bearing in the centre of the hub.
 func fasteners (out: own Shape) -> (p: Face) -> (car: Chassis): Shape =>
   let pitch = if car.id == fleet.trueno then 0.1143 else if car.id == fleet.peugeot or car.id == fleet.escort then 0.108 else 0.100
-  let base = p.boss + 0.002
+  let base = if car.id == fleet.peugeot then p.boss - 0.013 else p.boss + 0.002
   let small = car.id == fleet.golf
   if small:
     out := turned self #[
@@ -281,10 +281,32 @@ func fasteners (out: own Shape) -> (p: Face) -> (car: Chassis): Shape =>
     return out
   let cover = p.paint
   let offset = if car.id == fleet.escort then 0.0 else if car.id == fleet.trueno then 0.39269908 else 0.78539816
-  out := turned self #[
-    0.026, 0.0, 0.026, p.inner - 0.004, p.boss, p.inner,
-    base, p.inner - 0.004, base, 0.0,
-  ] 32 cover
+  if car.id == fleet.peugeot:
+    // The four bolt pockets share one scalloped casting. Match
+    // the 48 angles at the inner edge of the twelve vent sectors.
+    let first = out.count
+    for i in 0u32..49u32:
+      let t = full * U32.to_f32 (i%48) / 48.0
+      let (s,c) = sin_cos t
+      let v = vec 0.0 c s
+      let w = vec 0.0 (0.0-s) c
+      let (a,b) = sin_cos (4.0*t)
+      let k = 0.5-0.5*b
+      let radius = 0.048+0.027*k*k
+      let inside = (w*(0.108*k*a) - v*radius).normalized
+      let tip = v*radius + axle*p.boss
+      out := corner self (v*p.inner+axle*p.boss) (axle-v*0.25) c s satin
+      out := corner self (tip+v*0.003) (axle+inside*0.10) c s satin
+      out := corner self (tip-axle*0.003) (inside+axle*0.23) c s satin
+      out := corner self (v*(radius-0.001)+axle*(base+0.002)) (inside+axle*0.25) c s satin
+      out := corner self (v*(radius-0.004)+axle*base) (axle+inside*0.10) c s satin
+      out := corner self (v*0.021+axle*base) axle c s satin
+    out := weave self first 49 6 true
+  else:
+    out := turned self #[
+      0.026, 0.0, 0.026, p.inner - 0.004, p.boss, p.inner,
+      base, p.inner - 0.004, base, 0.0,
+    ] 32 cover
   for i in 0u32..4u32:
     let (s,c) = sin_cos (offset + U32.to_f32 i * 1.57079633)
     let bolt = vec (base + 0.001) (0.5 * pitch * c) (0.5 * pitch * s)
@@ -331,7 +353,10 @@ func fasteners (out: own Shape) -> (p: Face) -> (car: Chassis): Shape =>
         if j > 0:
           out := shape.triangle self first (first+j) (first+j+1)
     return out
-  let cap = if car.id == fleet.peugeot then pearl else carbon
+  if car.id == fleet.peugeot:
+    out := turned self #[base,0.030,base+0.003,0.029,base+0.003,0.024] 28 gun
+    return turned out #[base+0.003,0.025,base+0.005,0.024,base+0.006,0.0] 28 pearl
+  let cap = carbon
   out := turned self #[base,0.034,base + 0.007,0.033,base + 0.009,0.030] 20 clip
   out := turned self #[base + 0.009,0.030,base + 0.012,0.028,base + 0.013,0.0] 20 cap
   return out
@@ -392,7 +417,7 @@ pub func wheel (car: Chassis): Shape =>
   let land = w - 0.016
   let back = 0.024 - w
   let barrel = edge - 0.012
-  let finish = if car.id == fleet.trabant then pressing else if car.id == fleet.golf then satin else cut
+  let finish = if car.id == fleet.trabant then pressing else if car.id == fleet.golf or car.id == fleet.peugeot then satin else cut
   out := turned self #[back,edge,back,barrel,0.006 - w,barrel,0.006 - w,edge + 0.014] 40 gun
   out := turned self #[p.lip + 0.001,barrel,back,barrel,back,0.0] 40 dark
   out := turned self #[

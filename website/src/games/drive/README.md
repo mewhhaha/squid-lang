@@ -871,12 +871,19 @@ along its normal. This leaves space for the 22 mm tube radius, the bow
 in the glass and the seal. The geometry test checks clearance at the
 front and rear glass and under the roof for all six cages.
 
-The short roof, rounded quarter glass and two side inserts of the 205
-follow the white car on the first spread of the 1985 brochure.
-[peugeot.sq](peugeot.sq) builds the sloped main lamps, painted grille
-and separate yellow driving lights. The rear glass ends above a sloping
-hatch, a ribbed insert and early wraparound amber lights. The number
-plates are fictional. Proportions and trim details are visual estimates.
+The **1985 Peugeot 205 GTI 1.6** follows the 105 PS XU5J in
+[Peugeot's French brochure](https://www.site.205gticlubdefrance.fr/_files/ugd/dbbe47_32aa701eb34649fabbfa6321b3ef1fbf.pdf#page=2).
+Align the wheel centres on the white car on the first spread. Check
+the raked windscreen, short roof, upright B pillar, rounded quarter glass
+and swept hatch against the two views in [A-5213, page 1](https://historicdb.fia.com/car/peugeot-205-gti-0).
+The two side inserts read 1.6 above GTI. The fuel cap sits to the rear
+of the lower one on the right. [peugeot.sq](peugeot.sq) builds the
+inclined lights, three grille bars, bright outline badge and yellow
+driving lamps from the cover. The rear glass ends above a ribbed insert
+and wraparound amber lights. Brochure scan 8 shows the twelve circular
+openings, four bolt recesses and flush centre on the 14-inch alloy.
+Proportions between identifiable landmarks are estimates. The rally
+plates and competition trim are fictional.
 
 [mouldings.sq](mouldings.sq) puts two small lenses above the rear
 registration and records their positions and widths on the plate.
@@ -1122,6 +1129,16 @@ footprint follows the bottom of the tilted tread, the loaded radius and
 the sideways flex of the belt. The shadow widens and softens when the suspension lifts a wheel.
 The floor pan uses the same approximation of how much sky a rectangle
 blocks at a given height above the gravel.
+
+[undertray.sq](undertray.sq) rolls the floor from the lower rail to the
+inside of the painted sill. The carpet is 12 mm thick and ends at the
+264 mm foot surface. The arms meet the rails at a different width on
+each chassis. The sump guard, straps and ribs are rally additions for
+both classes. The test projects a tyre enlarged by 4 mm radially and
+24 mm on each side at 45 degrees of steering. The edge of the guard
+must clear this projection by 12 mm at every height. The tightest
+inside angle among these six steering racks is 44.64 degrees on the
+Escort.
 
 The four rubber mud flaps bend under the local air speed, fore-and-aft
 acceleration and the spray thrown off each loaded tyre. The lower 145 mm

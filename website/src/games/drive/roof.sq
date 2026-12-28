@@ -153,15 +153,18 @@ pub func panel (out: own Shape) -> (car: Chassis): Shape =>
     let normal_out = (n*slope + up*(face.y*across)).normalized
     let down = n*normal_out.y - up*(normal_out.dot n)
     let depth = lerp (a.y - p.waist + 0.004) 0.0065 across
-    let wide = lerp 0.003 (if p.brow > 0.0 then -0.0055 else -0.0005) across
+    // Keep the gutter on the roof rails. The 205 has one black
+    // windscreen seal under a painted upper return.
+    let hem = p.brow > 0.0 or car.id == fleet.peugeot
+    let wide = lerp 0.003 (if hem then -0.0055 else -0.0005) across
     // Hide the end of each metal strip behind the top of the pillar.
     // Recess the underside more deeply than the painted shoulder.
     let cover = if abs u == 1.0 then smoothstep 0.002 0.026 distance * (1.0 - smoothstep 0.070 0.111 distance) else 0.0
     let stop = a + normal_out*(wide - 0.0031 * cover) + down*depth
-    // On the 601 the side channel tapers to a small folded hem
+    // On the 601 and 205 the channel tapers to a small folded hem
     // above the screens, tucked behind the pressed steel flange.
     let at = (func (outer: F32) -> (lower: F32): Vec3 =>
-      let shrink = if p.brow > 0.0 and lower > 0.0 then 1.0 - 0.86*across else 1.0
+      let shrink = if hem and lower > 0.0 then 1.0 - 0.86*across else 1.0
       return stop + (normal_out*(outer - cover * clamp (-0.0015) 0.006 (lower*1.8)) + down*lower)*shrink)
     let aim = (func (lower: F32): Vec3 => normal_out + down*lower)
     out := corner self a (normal p t u) k 0.0 finish

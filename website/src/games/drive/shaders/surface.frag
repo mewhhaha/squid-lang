@@ -333,8 +333,8 @@ void competition_panel(inout Skin s, vec3 q, float flank) {
   bool trabi = badge.w == 6.0;
   bool golf = badge.w == 9.0;
   bool french = badge.w == 21.0;
-  float centre = panda ? 0.716 : trabi ? 0.558 : golf ? 0.650 : french ? 0.632 : 0.642;
-  float slope = panda ? -0.011 : trabi ? 0.0 : golf ? 0.014 : french ? -0.012 : -0.006;
+  float centre = panda ? 0.716 : trabi ? 0.558 : golf ? 0.650 : french ? 0.678 : 0.642;
+  float slope = panda ? -0.011 : trabi ? 0.0 : golf ? 0.014 : french ? -0.002 : -0.006;
   float high = panda ? 0.194 : trabi ? 0.238 : 0.228;
   float along = (trabi ? 0.258 : badge.w == 18.0 ? 0.280 : 0.107) - q.z;
   vec2 t = vec2(along*sign(q.x),centre+slope*q.z-q.y)/high;
@@ -450,7 +450,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
   s.rough = 0.158;
   // The ivory Trabant roof carries its own enamel colour.
   s.tint = !panel && made.w != 0u ? colour.rgb : coat.rgb;
-  if ((trabi || escort || munich || golf) && panel && m.y < -0.93 && q.y < (escort ? 0.40 : 0.34)) {
+  if ((trabi || escort || munich || golf || french) && panel && m.y < -0.93 && q.y < (escort ? 0.40 : 0.34)) {
     // Bituminous coating under the raised valances.
     s.tint = vec3(0.013,0.011,0.010);
     s.rough = 0.75;
@@ -474,7 +474,12 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         // The shut line runs into the same B pillar as the door handle.
         float front = skin.x - (trabi ? 0.012 : escort ? 0.018 : 0.075) * (1.0-smoothstep(0.23,0.78,q.y));
         float rear = skin.y + 0.013 * (1.0-smoothstep(0.23,0.66,q.y));
-        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.245 : escort ? 0.296 : panda ? 0.259 : munich ? 0.286 : golf ? 0.284 : 0.224)-q.y) + 0.036;
+        if (french) {
+          float bottom = 1.0-smoothstep(0.319,0.489,q.y);
+          rear = skin.y + 0.069*bottom - 0.018*smoothstep(0.54,0.72,q.y);
+          front = skin.x - 0.056 - 0.053*smoothstep(0.69,0.841,q.y) - 0.018*bottom;
+        }
+        vec2 corner = vec2(max(rear-q.z,q.z-front), (trabi ? 0.245 : escort ? 0.296 : panda ? 0.259 : munich ? 0.286 : golf ? 0.284 : 0.307)-q.y) + 0.036;
         float seam = min(max(corner.x,corner.y),0.0) + length(max(corner,0.0)) - 0.036;
         joint(edge,seam,0.0,0.003);
       }
@@ -515,8 +520,8 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         strip = mark * max(field,archEdge) * smoothstep(0.34,0.63,flank);
       }
       if (!panda && !trabi && !escort) {
-        float belt = french ? 0.438-0.012*q.z : munich ? 0.516-0.006*q.z : 0.486+0.004*q.z;
-        if ((munich && abs(q.z-0.1185) < 0.931) || (golf && abs(q.z+0.051) < 0.894) || french) strip = max(strip,line(q.y,belt,0.026));
+        float belt = french ? 0.494-0.002*q.z : munich ? 0.516-0.006*q.z : 0.486+0.004*q.z;
+        if ((munich && abs(q.z-0.1185) < 0.931) || (golf && abs(q.z+0.051) < 0.894) || french) strip = max(strip,line(q.y,belt,french ? 0.048 : 0.026));
       }
     }
     if (trabi && q.z < -1.25) {
@@ -587,9 +592,9 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         float grate = mix(lip,0.45,smoothstep(0.18,0.55,fwidth(slot)));
         strip = max(strip, (1.0-smoothstep(-0.005,0.001,intake))*(0.19+0.76*grate));
       } else if (french) {
-        float seam = 0.634 + 0.040*smoothstep(1.01,1.72,q.z);
-        joint(edge,side,seam,0.0025*step(1.01,q.z)*step(q.z,1.795));
-        joint(edge,q.z,1.812-0.083*side*side,0.0025*step(side,0.673));
+        float seam = 0.663 - 0.042*smoothstep(0.696,1.771,q.z);
+        joint(edge,side,seam,0.0028*step(0.693,q.z)*step(q.z,1.795));
+        joint(edge,q.z,1.793-0.040*side*side,0.0025*step(side,0.623));
       } else if (trabi) {
         float seam = mix(0.670,0.5915,smoothstep(0.82,1.674,q.z));
         joint(edge,side,seam,0.003 * step(0.776,q.z)*step(q.z,1.685));
@@ -635,7 +640,7 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
       joint(edge,side,0.688,0.0027*smoothstep(0.764,0.796,q.y));
     }
     if (french) {
-      float belt = 0.438-0.012*q.z;
+      float belt = 0.494-0.002*q.z;
       float lip = line(q.y, belt, 0.007) * smoothstep(0.40,0.70,flank);
       s.tint = mix(s.tint,vec3(0.41,0.015,0.012),lip);
     }
@@ -1228,8 +1233,8 @@ void main() {
     // on the car, including the small fog lamps on the 205.
     float unit = badge.w == 23.0 ? (abs(local.x) < 0.54 ? 0.070 : 0.071)
                : badge.w == 9.0 ? 0.089 : badge.w == 6.0 ? 0.092 : 0.090;
-    float radius = circular ? unit : amber ? 0.091 : badge.w == 21.0 ? 0.132 : 0.097;
-    float height = circular ? 1.0 : (amber ? 0.050 : badge.w == 21.0 ? 0.078 : 0.065)/radius;
+    float radius = circular ? unit : amber ? 0.085 : badge.w == 21.0 ? 0.132 : 0.097;
+    float height = circular ? 1.0 : (amber ? 0.046 : badge.w == 21.0 ? 0.078 : 0.065)/radius;
     vec3 viewer = -normalize(at)*mat3(model);
     vec3 face = normalize(face_local);
     float power = badge.w == 86.0 ? pod_axis.z : 1.0;

@@ -92,7 +92,9 @@ pub func floor (out: own Shape) -> (car: Chassis): Shape =>
   // steering envelope of the front rim, or cover the rear brakes.
   out := bulkhead self car
   let footwell = 0.5 * car.wheelbase - car.radius - 0.078
-  return block out (vec 0.0 0.211 (fleet.axle_mid car)) (interior.side_wall car) 0.053 footwell seat
+  // Keep the 264 mm cabin floor datum. The 12 mm lining belongs
+  // above the steel pan, hidden behind the painted rocker.
+  return block out (vec 0.0 0.258 (fleet.axle_mid car)) (interior.side_wall car) 0.006 footwell seat
 
 pub func build (out: own Shape) -> (car: Chassis): Shape =>
   // Fit the cage to this shell. Measure the inset normal to the
