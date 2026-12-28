@@ -573,22 +573,14 @@ recursive fn apply(g: Generator&, f: Fn&, id: u32, abort_checked: bool&) -> Val,
         let words, werr = layoutLen(g, f, g.types.node(signature).a, id);
         if werr != Error.none { return neverVal(), werr; }
         if words != argument.len { return neverVal(), g.fail(m, id, "operation argument layout mismatch"); }
-        let noted = noteStore(g, f, argument);
-        if noted != Error.none { return neverVal(), noted; }
         return callClosureInstanceDirect(g, f, instance, constLocal(g, f, 0), signature, argument, id, is_tail);
     }
     let callee, error = expr(g, f, n.a);
     if error != Error.none { return callee, error; }
     let argument, error = expr(g, f, n.b);
     if error != Error.none { return argument, error; }
-    // An effect operation's handler (a state cell's setter, for one) may store
-    // a memory-holding argument into older storage.
-    var head = n.a;
-    while m.node(head).tag == core::Tag.apply { head = m.node(head).a; }
-    if m.node(head).tag == core::Tag.operation_value {
-        let noted = noteStore(g, f, argument);
-        if noted != Error.none { return neverVal(), noted; }
-    }
+    // An effect operation's handler that keeps its argument notes that itself,
+    // where it writes the argument into its state.
     return applyClosure(g, f, callee, argument, id, is_tail);
 }
 

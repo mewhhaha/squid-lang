@@ -1,0 +1,101 @@
+//! Functions that use effects give their arrays back, unless a handler keeps one.
+
+type Notes is effect = {
+  note: U32 -> U32,
+  sum: #[U32] -> U32,
+  keep: #[U32] -> Unit,
+  kept: Unit -> #[U32],
+}
+
+type Fail is effect = { fail: U32 -> U32 }
+
+const failing: Fail = handler run:
+  func fail value => abort value
+  try:
+    use value <- run ()
+    return value
+  catch error:
+    return error + 1000
+
+/// Two arrays that nobody needs after it, and one operation that changes state in place.
+@[noinline]
+func step (i: U32): U32 ! { Notes } =>
+  let mine = #[i, i + 1, i + 2]
+  use count <- Notes.note i
+  use total <- Notes.sum mine.copy
+  let doubled = #[one * 2 | one <- mine]
+  return (total ^ count) + (doubled.get 2 |> Maybe.unwrap_or 0)
+
+/// Only the last of these arrays stays, in the state of the handler.
+@[noinline]
+func keep_one (i: U32): Unit ! { Notes } =>
+  let mine = #[i, i * 3]
+  if i % 1000 == 7: use Notes.keep mine.copy
+  return ()
+
+@[noinline]
+func fail_at (i: U32): U32 ! { Fail } =>
+  let mine = #[i, i + 5]
+  if i % 3 == 0: return use Fail.fail (mine.length + i)
+  return mine.length
+
+@[noinline]
+func all (n: U32): U32 ! { Notes } =>
+  let total = 0u32
+  for i in 0..n:
+    use one <- step i
+    use keep_one i
+    total := (self * 31) + one
+  use kept <- Notes.kept ()
+  return total ^ (kept.get 1 |> Maybe.unwrap_or 0)
+
+io steps (n: U32): U32 =>
+  let (notes, last) = (#[0u32], #[0u32])
+  handler keep_notes: Notes =>
+    note value =>
+      notes := self.push value
+      if notes.length > 100: notes := self.truncate 1
+      return notes.length
+    sum list =>
+      let total = 0u32
+      for one in list:
+        total := self + one
+      return total
+    keep list => last := list.copy
+    kept _ => return last.copy
+  let result = all.handle keep_notes
+    .run n
+  return result + notes.length + last.length
+
+/// The functions that an abort leaves give their arrays back too.
+io failures (n: U32): U32 =>
+  let total = 0u32
+  for i in 0..n:
+    let found = fail_at.handle failing
+      .run i
+    let other = #[total, total + 1]
+    total := (self * 7) + found + other.length
+  return total
+
+type Held is effect = { held: Unit -> #[U32], hold: #[U32] -> Unit }
+
+/// The array that is held outlives the function that makes it.
+@[noinline]
+func hold_one (i: U32): Unit ! { Held } =>
+  let mine = #[i, i * 5]
+  let doubled = #[one * 2 | one <- mine]
+  if i % 50_000 == 3: use Held.hold doubled.copy
+  return ()
+
+@[noinline]
+func hold_all (n: U32): U32 ! { Held } =>
+  for i in 0..n:
+    use hold_one i
+  use last <- Held.held ()
+  let other = #[n, n]
+  return (last.get 1 |> Maybe.unwrap_or 0) + other.length
+
+io holds (n: U32): U32 =>
+  let (_, result) = do @effect.state Held.held Held.hold #[1, 2]:
+    return use hold_all n
+  return result

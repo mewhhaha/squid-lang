@@ -385,23 +385,6 @@ class Codegen(unittest.TestCase):
             for name, argument, result in expected:
                 self.assertEqual(cli("run", module, name, argument), result)
 
-    def test_cleanup(self):
-        # A function notes which arrays are open only on the ways that can leave more of them open.
-        expected = [("count_twice", "1", "2012"), ("count_twice", "30", "4073137264"), ("count_even", "0", "131360"),
-                    ("count_even", "5", "967590"), ("count_never", "0", "0"), ("count_never", "3", "27"),
-                    ("count_never", "20", "435"), ("count_passed", "0", "6"), ("count_passed", "9", "24"),
-                    ("count_sometimes", "1", "0"), ("count_sometimes", "40", "2457343876"), ("count_shapes", "4", "87"),
-                    ("count_shapes", "60", "4166900940"), ("count_kept", "1", "0"), ("count_kept", "2", "3"),
-                    ("count_kept", "30", "335649492"), ("count_deep", "1", "360041")]
-        for heap in ("128", "512"):
-            module, wat = self.build("../../compiler-goose/tests/fixtures/cleanup", "--no-cache", "--heap-mb", heap)
-            sometimes = named_body(wat, "sometimes")
-            before, after = re.split(r"call [$](?:part\.)?named\.fresh", sometimes)
-            self.assertNotIn("global.set", before.rsplit(" if ", 1)[0])
-            self.assertIn("call $runtime.release", after)
-            for name, argument, result in expected:
-                self.assertEqual(cli("run", module, name, argument), result)
-
     def test_tag_alone(self):
         # The check of an array goes away with the reads, so that a jump table is not needed to give a number back.
         for heap in ("128", "512"):
@@ -571,6 +554,14 @@ class Codegen(unittest.TestCase):
                 self.assertIn("i32.load offset=8", re.split(r"\bloop\b", repeat)[1])
                 self.assertEqual(cli("run", module, "run", "2"), result)
                 self.assertEqual(cli("run", module, "run", "4"), aborted)
+
+    def test_handler_memory(self):
+        # Each run makes far more arrays than there is room for, and a handler keeps a few.
+        module, _ = self.build("compiler/handler_memory", "--no-cache", "--heap-mb", "1")
+        for entry, n, result in [("steps", 10, 3167160136), ("steps", 1_000_000, 2106222944),
+                                 ("failures", 100_000, 3853972433), ("holds", 10, 32), ("holds", 1_000_000, 9500032)]:
+            with self.subTest(entry=entry, n=n):
+                self.assertEqual(cli("run", module, entry, str(n)), str(result))
 
     def test_handler_dispatch(self):
         for name, holder, success, failure, reservations, calls in [

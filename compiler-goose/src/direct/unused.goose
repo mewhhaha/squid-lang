@@ -316,8 +316,7 @@ fn read(module: const wasm::Module&, p: Pass&, index: i64) -> bool {
                 if !valid || id >= module.signatures.len || module.signatures[id].params.len != 0 { return false; }
                 block_results = module.signatures[id].results.len;
             }
-        } else if opcode == wasm::OP_local_get || opcode == wasm::OP_local_set || opcode == wasm::OP_local_tee ||
-            opcode == wasm::OP_global_get || opcode == wasm::OP_global_set || opcode == wasm::OP_br || opcode == wasm::OP_br_if || opcode == wasm::OP_call {
+        } else if opcode == wasm::OP_local_get || opcode == wasm::OP_local_set || opcode == wasm::OP_local_tee || opcode == wasm::OP_br || opcode == wasm::OP_br_if || opcode == wasm::OP_call {
             let operand, valid = wasm::codeU32(p.code[..], at);
             if !valid { return false; }
             step.operand = operand;
@@ -772,7 +771,6 @@ recursive fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64, 
     module.functions[module.functions.len - 1].separate = module.functions[index].separate;
     module.functions[module.functions.len - 1].arrays = module.functions[index].arrays;
     module.functions[module.functions.len - 1].addresses = module.functions[index].addresses;
-    module.functions[module.functions.len - 1].is_part_of_constant = module.functions[index].is_constant || module.functions[index].is_part_of_constant;
     if called < module.names.len && module.names[called].present {
         var name: u8[>..<] = [];
         name.append("part.");

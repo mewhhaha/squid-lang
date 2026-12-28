@@ -3284,6 +3284,8 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
                     // pending bit and the branch to the function exit.
                     let payload, err = expr(g, f, m.call(id).arguments[0]);
                     if err != Error.none { return neverVal(), err; }
+                    let noted = noteStore(g, f, payload);
+                    if noted != Error.none { return neverVal(), noted; }
                     return unitVal(), copy(g, f, payload, f.handler_payload, id);
                 }
                 // In a scalar arm only the abort signal can observe the
@@ -3464,12 +3466,23 @@ fn readBindingValue(g: Generator&, f: Fn&, binding: u32, id: u32) -> Val, bool, 
     let copied, copy_error = snapshotBox(g, f, bound, id);
     return copied, true, copy_error;
 }
+// Records a write into the cell of a handler's state, over what it holds. The
+// cell can be older than every array. State that is changed in place, as in
+// `items := self.push item`, stores nothing new in it.
+fn noteCellWrite(g: Generator&, f: Fn&, cell_addr: u32, value: Val) -> Error {
+    if value.ty == wasmty::never { return Error.none; }
+    let holds, error = g.contentsHoldMemory(value.ty);
+    if error != Error.none || !holds { return error; }
+    return noteElementWrite(g, f, constLocal(g, f, 0), cell_addr, 0, value);
+}
 fn writeWithCell(g: Generator&, f: Fn&, cell_addr: u32, elem_ty: Ty, value: Val, id: u32) -> Error {
     if cell_addr == f.loop_cell.address {
+        let kept = noteStore(g, f, value);
+        if kept != Error.none { return kept; }
         lget(g, w(g, value, 0)); lset(g, w(g, f.loop_cell.value, 0));
         return Error.none;
     }
-    let noted = noteStore(g, f, value);
+    let noted = noteCellWrite(g, f, cell_addr, value);
     if noted != Error.none { return noted; }
     let bytes, berr = g.types.flatBytes(elem_ty);
     if berr != Error.none { return berr; }

@@ -309,9 +309,7 @@ struct Function { signature: u32 = 0, body: Range, separate: bool = false, is_co
     // The parameters where the handle of an array begins, for the first 64.
     arrays: u64 = 0,
     // Two bytes for each parameter that is an address: which one it is, and what it is the address of.
-    addresses: Range = Range {},
-    // It is a copy of one that is constant, for callers that need less of it.
-    is_part_of_constant: bool = false }
+    addresses: Range = Range {} }
 // The address of an array's storage, or of the table entry of one that is not passed itself. Any other number is the
 // parameter with the slot of the array whose entry it is.
 let address_storage: u8 = 0xfe;
