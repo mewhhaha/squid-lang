@@ -553,6 +553,7 @@ recursive fn emitUnpackFlatNumeric(
             }
             // Fresh independent owner allocated on stack.
             let k_loc = constLocal(g, f, k);
+            recordConstU32(f, k_loc, k);
             let handle, dst_base, cerr = createUninit(g, f, ty, k_loc, id);
             if cerr != Error.none { return neverVal(), cerr; }
             if etag == wasmty::Tag.u32_ || etag == wasmty::Tag.f32_ {
@@ -638,6 +639,7 @@ fn emitFlatEncodeVal(g: Generator&, f: Fn&, val: Val, arg_core_ty: TId, out_ty: 
         return neverVal(), g.failCode(g.units[f.unit - 1], id, squid_check_diagnostic_code::Code.kernel_type, "@flat.encode requires a non-zero-width closed FlatNumeric type");
     }
     let w_loc = constLocal(g, f, words);
+    recordConstU32(f, w_loc, words);
     let handle, dst_base, cerr = createUninit(g, f, out_ty, w_loc, id);
     if cerr != Error.none { return neverVal(), cerr; }
     let dst_cursor = local32(g, f);

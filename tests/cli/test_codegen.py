@@ -5170,3 +5170,87 @@ io run_ok (n: U32): #[U32] =>
   return #[acc.tag, acc.out.length, if 0u32 < acc.out.length then acc.out[0] else 0u32, if 1u32 < acc.out.length then acc.out[1] else 0u32]
 """)
         self.assertEqual(cli("run", module, "run_ok", "3"), "#[2, 3, 72, 80]")
+
+    def test_wave19_flat_encode_const_length_and_no_bounds_trap(self):
+        module, wat = self.wave7("w19_flat_encode", """import * as flat from "std/flat"
+type Triple is data = $Triple { a: U32, b: U32, c: U32 }
+
+@[noinline]
+func pack_and_sum (x: U32) -> (y: U32) -> (z: U32): U32 =>
+  let buf: #[U32] = flat.encode ($Triple { a: x, b: y, c: z })
+  return buf[0] + buf[1] + buf[2]
+
+@[noinline]
+func pack_oob (x: U32): U32 =>
+  let buf: #[U32] = flat.encode ($Triple { a: x, b: x, c: x })
+  return buf[3]
+
+io run_ok (n: U32): U32 => pack_and_sum n (n + 10u32) (n + 20u32)
+io run_trap (n: U32): U32 => pack_oob n
+""")
+        body = named_body(wat, "pack_and_sum")
+        self.assertNotIn("unreachable", body, body)
+        self.assertEqual(cli("run", module, "run_ok", "5"), "45")
+        trapped = subprocess.run([str(CLI), "run", module, "run_trap", "5"], capture_output=True, text=True)
+        self.assertNotEqual(trapped.returncode, 0, "buf[3] on 3-word flat.encode must still trap")
+
+    def test_wave19_generator_loop_dominating_index_bound(self):
+        module, wat = self.wave7("w19_gen_bound", """import * as array from "std/array"
+@[noinline]
+func bump_all (xs: #[U32]): #[U32] =>
+  return array.generate xs.length (func i => xs[i] + 1u32)
+
+@[noinline]
+func oob_gen (xs: #[U32]) -> (n: U32): #[U32] =>
+  return array.generate n (func i => xs[i])
+
+io run_ok (n: U32): U32 =>
+  let xs = #[n, n + 1u32, n + 2u32]
+  let ys = bump_all xs
+  return ys[0] + ys[1] + ys[2]
+
+io run_trap (n: U32): U32 =>
+  let xs = #[1u32, 2u32]
+  let ys = oob_gen xs n
+  return ys.length
+""")
+        body = loop_body(wat, "bump_all")
+        _, after_loop = body.split("loop ", 1)
+        # Only the loop exit `br_if` comparison should remain inside the generator loop,
+        # with zero bounds-trap `unreachable` checks on `xs[i]`.
+        self.assertEqual(after_loop.count("unreachable"), 0, body)
+        self.assertEqual(cli("run", module, "run_ok", "10"), "36")
+        trapped = subprocess.run([str(CLI), "run", module, "run_trap", "5"], capture_output=True, text=True)
+        self.assertNotEqual(trapped.returncode, 0, "out-of-bounds generator read must still trap")
+
+    def test_wave19_view_loop_fallback_skips_redundant_index_ge(self):
+        module, wat = self.wave7("w19_view_fallback", """@[noinline]
+func copy_resizing (src: &[U32]) -> (own out: #[U32]): #[U32] =>
+  for x in src:
+    out := @storage.push self (x + 1u32)
+  return out
+
+@[noinline]
+func indexed_resizing (src: &[U32]) -> (own out: #[U32]): #[U32] =>
+  for i in 0..src.length:
+    out := @storage.push self (src[i] + 2u32)
+  return out
+
+io run_ok (n: U32): #[U32] =>
+  let xs = #[n, n + 1u32, n + 2u32]
+  let a = copy_resizing (&xs[..]) #[]
+  let b = indexed_resizing (&xs[..]) #[]
+  return #[a[0], a[2], b[0], b[2]]
+""")
+        for fn in ("copy_resizing", "indexed_resizing"):
+            body = loop_body(wat, fn)
+            _, after_loop = body.split("loop ", 1)
+            # Only the single loop-header `i32.ge_u` should appear; no duplicate fallback bounds trap.
+            ge_traps = sum(
+                1 for idx, line in enumerate(after_loop.splitlines())
+                if line.strip() == "i32.ge_u"
+                and idx + 2 < len(after_loop.splitlines())
+                and after_loop.splitlines()[idx + 2].strip() == "unreachable"
+            )
+            self.assertEqual(ge_traps, 0, f"{fn}:\n{body}")
+        self.assertEqual(cli("run", module, "run_ok", "10"), "#[11, 13, 12, 14]")

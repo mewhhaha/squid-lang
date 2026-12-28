@@ -22550,7 +22550,8 @@ recursive fn emitLoopCore(
                     lset(g, addr);
                     popCheckedArraysAt(f, fast);
                     op(g, OP_else_);
-                    let slow_addr, slow_err = elementAddress(g, f, source, current, id);
+                    let slow_proven = tagOf(g, source.ty) == wasmty::Tag.view && end_loc == w(g, source, 3);
+                    let slow_addr, slow_err = elementAddress(g, f, source, current, id, 0, false, slow_proven);
                     if slow_err != Error.none { f.loop_reciprocals_len = reciprocal_mark; f.loop_reciprocals_u64_len = reciprocal_u64_mark; return slow_err; }
                     lget(g, slow_addr);
                     lset(g, addr);

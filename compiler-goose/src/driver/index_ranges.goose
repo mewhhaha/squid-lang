@@ -382,6 +382,9 @@ recursive fn bindingRangeImpl(units: const Module[:], m: const Module&, definiti
     while fi > 0 && budget > 0 {
         fi--;
         let bound = facts[fi];
+        if bound.index == binding && bound.const_lo > 0 {
+            value = constrainInterval(value, Interval {bound.const_lo, 0xffffffffffffffff}, core::Op.greater_equal);
+        }
         if bound.index == binding && bound.const_hi < 0xffffffffffffffff {
             value = constrainInterval(value, Interval {0, bound.const_hi}, core::Op.less_equal);
         }
