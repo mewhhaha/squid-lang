@@ -1740,6 +1740,14 @@ camera away leaves the drops in motion. In addition to direct impacts,
 the wake returns a small, estimated share of the tyre spray and clay
 to the lower glass, independently on each side.
 
+The [rear wiper sound](rear-wiper.ts) follows that same crank angle.
+One track models a small electric motor with an assumed 51 to 1
+reduction, the load at reversal and a switch that clicks as the arm
+parks. The second follows the speed of the rubber and gets quieter in
+heavy rain. Both travel through the car's spatial audio path. Seeking a
+replay picks up at the corresponding point in the stroke. Half speed
+slows both tracks together and the motor stays silent between sweeps.
+
 The exterior view can see both screens from above. They have separate
 height fields with one texel per millimetre. The longer rear field
 covers 1.28 m up the glass. The smaller graphics preset and other cars

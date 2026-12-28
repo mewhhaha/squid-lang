@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { PhotoCamera, subjectDepth } from "../src/games/drive/photograph.ts";
 import { through as sampleLens } from "../src/games/drive/pupil.ts";
 import { Impacts } from "../src/games/drive/impacts.ts";
+import { RearWiper } from "../src/games/drive/rear-wiper.ts";
 import { Washer } from "../src/games/drive/washer.ts";
 import { Retractors } from "../src/games/drive/retractors.ts";
 import { reduceBody } from "../src/games/drive/distance.ts";
@@ -1941,10 +1942,16 @@ let parked = false,
     },
     createBufferSource() {
       return {
-        playbackRate: { setValueAtTime() {}, setTargetAtTime() {} },
+        playbackRate: {
+          rates: [],
+          setValueAtTime(value) {
+            this.rates.push(value);
+          },
+          setTargetAtTime() {},
+        },
         connect: (node) => node,
-        start(when) {
-          starts.push({ when, ...this.buffer });
+        start(when, offset = 0) {
+          starts.push({ when, offset, rates: this.playbackRate.rates, ...this.buffer });
         },
         stop() {
           stopped++;
@@ -2047,6 +2054,57 @@ let parked = false,
     assert(peak > 0.02 && peak < 0.24);
     assert(Math.abs(data.at(-1) - data[0]) < 0.08);
   }
+
+  // One swish and motor per hatch stroke. They share the rear
+  // crank, including rest, reverse seeks, a frozen view and slow play.
+  const rearArm = new RearWiper({ context });
+  const firstStroke = starts.length,
+    beforeStroke = stopped;
+  const tickRear = (t, age, reach = 0.565, seek = false, half = false) =>
+    rearArm.update(age / 4, reach, 1, 1, 22 + t, seek, half);
+  tickRear(0, 0, 0);
+  tickRear(0.1, 0.1, 0);
+  tickRear(0.2, 3.95);
+  assert.equal(starts.length, firstStroke);
+  tickRear(0.25, 0);
+  tickRear(0.3, 0.05);
+  tickRear(0.35, 0.1);
+  tickRear(0.4, 0.1);
+  tickRear(0.45, 0.1);
+  assert.equal(starts.length - firstStroke, 2);
+  assert.equal(stopped - beforeStroke, 2);
+  tickRear(0.5, 0.125, 0.565, false, true);
+  tickRear(0.55, 0.15, 0.565, false, true);
+  tickRear(0.6, 0.175, 0.565, false, true);
+  tickRear(0.65, 0.075, 0.565, true);
+  tickRear(0.7, 0.125);
+  tickRear(0.75, 0.175, 0);
+  tickRear(0.8, 1.65, 0.493);
+  tickRear(0.85, 1.7, 0.493);
+  tickRear(0.9, 1.75, 0.493);
+  const strokes = starts.slice(firstStroke);
+  assert.equal(stopped - beforeStroke, 8);
+  assert.deepEqual(
+    strokes.map((voice) => voice.offset),
+    [0, 0, 0.125, 0.125, 0.075, 0.075, 1.65, 1.65],
+  );
+  for (const [i, voice] of strokes.entries()) {
+    assert.equal(voice.ears, strokes[i % 2].ears);
+    assert.equal(voice.rates.length, [3, 3, 2, 1][Math.floor(i / 2)]);
+    const expectedRate = i === 2 || i === 3 ? 0.5 : 1;
+    assert(voice.rates.every((rate) => Math.abs(rate - expectedRate) < 1e-6));
+  }
+  for (const { ears, duration } of strokes.slice(0, 2)) {
+    assert.equal(duration, 1.69);
+    const signal = ears[0];
+    assert(signal.every(Number.isFinite));
+    const peak = Math.max(...signal.map(Math.abs));
+    assert(peak > 0.025 && peak < 0.1);
+    assert(Math.abs(signal.at(-1)) < 0.001);
+  }
+  const parkStart = Math.round(1.56 * strokes[0].rate);
+  assert(strokes[0].ears[0].subarray(parkStart).some((x) => Math.abs(x) > 0.02));
+  assert(strokes[1].ears[0].subarray(parkStart).every((x) => Math.abs(x) < 1e-6));
 }
 
 // The worklet gets only a control packet. Compare its independent Squid
