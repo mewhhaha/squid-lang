@@ -1,3 +1,4 @@
+uniform vec2 sheet_size;
 // The annular sheet and the broken rim are written into the same
 // height field as the beads. Units are millimetres on the windscreen.
 layout(location = 0) in vec4 strike; // origin, maximum radius, crest height
@@ -17,6 +18,6 @@ void main() {
   offset = c * (radius*1.63 + 2.0);
   shape = vec2(radius,strike.w);
   wave = spray;
-  vec2 st = (centre+offset) / vec2(1920.0,1024.0) + vec2(0.5,0.0);
+  vec2 st = (centre+offset) / sheet_size + vec2(0.5,0.0);
   gl_Position = vec4(st*2.0 - 1.0,0.0,1.0);
 }

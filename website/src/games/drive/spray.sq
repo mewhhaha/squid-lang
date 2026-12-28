@@ -535,12 +535,19 @@ pub func contact (before: Pane) -> (now: Pane) -> (start: Vec3) -> (end: Vec3) -
   let travel = vec (b.dot now.left - left) (h1-h0) (d1-d0-(h1-h0)*now.rake)
   return (now.bottom + now.left * u + now.up * v - now.ahead * (v * now.rake), fraction, portion*(1.0-t), travel)
 
-pub func strikes (wake: Wake) -> (before: Pane) -> (now: Pane) -> (dt: F32): #[Hit] =>
+// Both windscreens use coordinates looking towards the exposed
+// side. Keep the world position of the sill and reverse local z.
+pub func back (glass: own Pane): Pane =>
+  glass.ahead := self*(-1.0)
+  glass.rake := 0.0-self
+  return glass
+
+pub func strikes (wake: Wake) -> (before: Pane) -> (now: Pane) -> (dt: F32) -> (rear: Bool): #[Hit] =>
   let out: #[Hit] = #[]
   for hit in wake.blows:
-    if not hit.stone and hit.panel.index == 0 and hit.panel.material == deflect.screen and hit.panel.normal.z > 0.0:
+    if not hit.stone and hit.panel.index == 0 and hit.panel.material == deflect.screen and (if rear then hit.panel.normal.z < 0.0 else hit.panel.normal.z > 0.0):
       out := self.push ($Hit {
-        place: hit.panel.here, velocity: hit.panel.tangent, speed: hit.speed,
+        place: hit.panel.here, velocity: if rear then vec hit.panel.tangent.x hit.panel.tangent.y (0.0-hit.panel.tangent.z) else hit.panel.tangent, speed: hit.speed,
         radius: 1000.0*radius hit.size hit.dirt, remaining: hit.remaining, dirt: hit.dirt, cloud: 0.0,
       })
   for q in wake.particles:

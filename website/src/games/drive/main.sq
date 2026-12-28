@@ -83,6 +83,11 @@ const the_marks: U32 = 28    // mud and wet footprints on each shell
 const the_strikes: U32 = 27  // timed panel, glass and underbody impacts
 const the_descent: U32 = 29  // distance, previous best, gap and sector times
 const the_ghost: U32 = 30    // reference visibility and recorded car poses
+const rear_beads: U32 = 34  // the five rear film layers parallel the windscreen
+const rear_ridges: U32 = 35
+const rear_trails: U32 = 36
+const rear_runs: U32 = 37
+const rear_crowns: U32 = 38
 const the_mist: U32 = 33     // volumes of suspended tyre spray
 const the_jets: U32 = 32     // airborne chords of the windscreen washer jets
 const the_leaves: U32 = 31   // moving leaves and their previous poses
@@ -180,7 +185,7 @@ type State is data = $State {
   tracks: #[U32],
   skids_moved: Bool,
   sound: sound.Sound,
-  screen: rain.Screen, tape: replay.Tape, exposure: Exposure,
+  screen: rain.Screen, rear: rain.Screen, tape: replay.Tape, exposure: Exposure,
   mode: Mode, choice: U32, cup: Bool, event: timing.Event, splits: timing.Splits, angle: U32,
   since: F32, park: F32,
   // The world clock also runs in the garage, on the grid and between
@@ -219,7 +224,7 @@ func begin (seed: U32): State =>
     hills: $land.Land { heights: #[], shade: #[], far: #[] },
     firs: #[], rows: #[], roof: throughfall.empty (), shower: throughfall.clear (), autumn: fallen.clear seed, tree_bounds: #[], timber: #[], flock: #[], cars: #[], poses: #[], hulls: #[], wake: wake.clear seed, pressure: #[], skids: #[], tracks: #[],
     skid_next: 0, skids_moved: false,
-    sound: sound.tune (), screen: rain.empty seed, tape: replay.empty (), exposure: $Whole,
+    sound: sound.tune (), screen: rain.empty seed, rear: rain.backlight seed 0.0, tape: replay.empty (), exposure: $Whole,
     trial: school.off, leader: school.idle, trail: #[], medals: Array.create (fleet.count * school.count * 3) school.blank,
     mode: $Garage, choice: fleet.trueno, cup: true, event: $timing.Laps, splits: timing.clear (), angle: 0,
     since: 0.0, park: 0.0, time: 0.0, frame: 0,
@@ -442,6 +447,7 @@ func line_up (state: own State): State =>
     state.board := timing.blank ()
     state.standings := false
   state.screen := rain.empty state.dice
+  state.rear := rain.backlight state.dice 0.0
   state.wake := wake.clear state.dice
   state.shower := throughfall.clear ()
   state.autumn := fallen.clear state.dice
@@ -1672,6 +1678,7 @@ func seek (state: own State) -> (index: U32): State =>
   state.notify := 0.0
   state.clip := 0
   state.screen := rain.empty state.dice
+  state.rear := rain.backlight state.dice 0.0
   state.wake := wake.clear state.dice
   state.shower := throughfall.clear ()
   state.autumn := fallen.clear state.dice
@@ -1814,7 +1821,7 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
     if steady and (told.pressed & key_reset) == 0:
       let then_pane = wake.pane before low high
       let now_pane = wake.pane state.poses low high
-      for hit in wake.strikes state.wake then_pane now_pane visible.dt:
+      for hit in wake.strikes state.wake then_pane now_pane visible.dt false:
         let (x,y) = wake.deposit now_pane hit.place seat
         let (u,v) = rain.along sheet seat hit.velocity
         hits := self.push ($rain.Splash {
@@ -1832,7 +1839,49 @@ func advance (state: own State) -> (told: Told) -> (seen: F32): (State, F32, F32
     hits := washer.wet self me.pump me.chassis low sheet me.speed visible.dt
     let rate = rain.tempo me.speed (washer.drive me.pump fall)
     state.screen := rain.expose self state.time.to_f32 visible.dt me.speed flow spray fall me.wiper sheet hits state.autumn.brushes rate
+    if not told.economy:
+      state.rear := rear_wet self me axes before state.poses state.wake (steady and (told.pressed & key_reset) == 0) state.time.to_f32 visible.dt fall state.dice
   return (state, strike, side)
+
+// A small fraction of the shed water returns in the wake. Use
+// the same flux as the airborne spray and keep both ruts separate.
+// The capture coefficient is an estimate, higher on a blunt hatch.
+func return_rate (wheel: motion.Wheel) -> (car: motion.Car) -> (rise: F32): F32 =>
+  let rim = min 60.0 (abs wheel.spin * car.chassis.radius)
+  let area = aerosol.flux wheel car.chassis.tyre car.speed rim
+  return min 230.0 (area * (32.0 + 34.0*rise))
+
+func rear_wet (glass: own rain.Screen) -> (car: motion.Car) -> (axes: Turn) -> (before: #[F32]) -> (pose: #[F32]) -> (loose: wake.Wake) -> (steady: Bool) -> (time: F32) -> (dt: F32) -> (fall: F32) -> (seed: U32): rain.Screen =>
+  let tip = body.rear_tip car.chassis
+  if glass.reach != tip: glass := rain.backlight seed tip
+  let (sill, roof) = body.rear_glass car.chassis
+  let pane = rain.dimensions sill roof
+  // In the rear frame positive x is to the driver's right and
+  // positive z points backwards. The glass still rises towards
+  // the cabin. Resolve acceleration and air speed in that frame.
+  pane.run := 0.0-self
+  let velocity = vec car.vx car.vy car.vz
+  let out = axes.ahead*(-1.0)
+  let air = rain.flow pane 1.0 axes.left axes.up out velocity car.push_side (0.0-car.push_long)
+  let speed = velocity.dot out
+  glass.intake := $rain.Intake {
+    left: return_rate car.c car pane.rise, right: return_rate car.d car pane.rise,
+    clay_left: clamp 0.0 0.85 (0.042 + 0.57*car.c.rubber.clay + 0.27*car.c.turf),
+    clay_right: clamp 0.0 0.85 (0.042 + 0.57*car.d.rubber.clay + 0.27*car.d.turf),
+  }
+  let hits: #[rain.Splash] = #[]
+  if steady:
+    let was = wake.back (wake.pane before sill roof)
+    let now = wake.back (wake.pane pose sill roof)
+    for hit in wake.strikes loose was now dt true:
+      let (x,y) = wake.deposit now hit.place 1.0
+      let (u,v) = rain.along pane 1.0 hit.velocity
+      hits := self.push ($rain.Splash {
+        jet: false, x, y, u, v, radius: hit.radius, normal: hit.speed, dirt: hit.dirt, age: hit.remaining,
+      })
+  let number = word stripes car.chassis.id >> 24
+  let motor = if tip > 0.0 then rain.rear_clock time number else 0.0
+  return rain.expose glass time dt speed air 0.0 fall motor pane hits #[] 1.0
 
 // Uniform arrays have a fixed slot per car. No rival geometry,
 // particles, audio or physics is needed on an empty practice road.
@@ -1848,6 +1897,7 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   // Motion vectors start at the last displayed pose, even for an
   // intermediate exposure. Only the driving state is rewound.
   let previous_flex: #[F32] = Array.with_capacity 48
+  let previous_time = state.time.to_f32
   let previous_wipers: #[F32] = #[]
   for car in state.cars:
     previous_wipers := self.push car.wiper
@@ -2024,13 +2074,13 @@ func frame (state: own State) -> (told: Told): (State, #[U32]) =>
   let view = driver_view state told
   let last = $Shutter {
     photo: false, seat: seat_of state, vibrate: not playing, cut, moved, before,
-    flex: previous_flex, wipers: previous_wipers, strikes, strike, side,
+    flex: previous_flex, wipers: previous_wipers, previous_time, strikes, strike, side,
   }
   return develop state told view last
 
 type Shutter is data = $Shutter {
   photo: Bool, seat: F32, vibrate: Bool, cut: Bool, moved: Bool,
-  before: #[F32], flex: #[F32], wipers: #[F32],
+  before: #[F32], flex: #[F32], wipers: #[F32], previous_time: F32,
   strikes: #[impacts.Strike], strike: F32, side: F32,
 }
 
@@ -2117,7 +2167,7 @@ func photograph (state: own State) -> (told: Told) -> (input: #[F32]): (State, #
     seat := -1.0
   let still = $Shutter {
     photo: true, seat, vibrate: false, cut: true, moved: false,
-    before: #[], flex: #[], wipers: #[], strikes: #[], strike: 0.0, side: 0.0,
+    before: #[], flex: #[], wipers: #[], previous_time: state.time.to_f32, strikes: #[], strike: 0.0, side: 0.0,
   }
   return develop state told view still
 
@@ -2197,7 +2247,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     lamps := self.extend #[at.x, at.y, 0.0-at.z, filament.white car.bulbs]
   lamps := complete_row self size 4
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 820
+  let condition: #[F32] = Array.with_capacity 844
   for car in state.cars:
     condition := self.extend #[car.grip.wheel, car.soil_left, car.soil_right, car.push_side]
   condition := complete_row self size 4
@@ -2218,12 +2268,9 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     condition := self.extend #[low.y, low.z, slope.y, slope.z]
   condition := complete_row self size 4
   for car in state.cars:
-    if body.rear_wiper car.chassis:
-      let (low, high) = body.rear_glass car.chassis
-      let slope = (vec 0.0 (high.y - low.y) (high.z - low.z)).normalized
-      condition := self.extend #[low.y, low.z, slope.y, slope.z]
-    else:
-      condition := self.extend #[0.0, 0.0, 0.0, 0.0]
+    let (low, high) = body.rear_glass car.chassis
+    let slope = (vec 0.0 (high.y - low.y) (high.z - low.z)).normalized
+    condition := self.extend #[low.y, low.z, slope.y, slope.z]
   condition := complete_row self size 4
   for car in state.cars:
     for side in #[car.paint_left, car.paint_right]:
@@ -2284,6 +2331,19 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
   condition := complete_row self size 1
   condition := self.extend (body.lift me.chassis (state.mode == $Garage) state.park (if steady then told.dt else 0.0))
   condition := self.extend #[me.pump.clock.to_f32, me.pump.off.to_f32]
+  // The return stroke can change direction between two displayed
+  // images. Read the actual motor at both exposures, including
+  // slow play, instead of subtracting a wall-clock interval.
+  for car in state.cars:
+    let tip = body.rear_tip car.chassis
+    if tip > 0.0:
+      let number = word stripes car.chassis.id >> 24
+      let motor = rain.rear_clock state.time.to_f32 number
+      let last = if cut then motor else rain.rear_clock shutter.previous_time number
+      condition := self.extend #[rain.rear_angle motor, rain.rear_angle last, motor*0.25, tip*0.001]
+    else:
+      condition := self.extend #[0.0,0.0,0.0,0.0]
+  condition := complete_row self size 4
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs state.tree_bounds view told.economy
   out := parcel self the_draws (draws state view told.economy shutter.seat)
@@ -2321,6 +2381,25 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     out := parcel self the_film (numbers (rain.streaks state.screen))
     out := parcel self the_streams (numbers (rain.streams state.screen))
     out := parcel self the_impacts (numbers (rain.impacts state.screen))
+  // A rear pane can be seen over the driver's shoulder as well as
+  // from outside. Send both films for high angles over the roof.
+  if not told.economy and far < 11.6 and shutter.seat != 1.0:
+    let (base, top) = body.rear_glass me.chassis
+    let bottom = body_origin me axes + axes.up * base.y + axes.ahead * base.z
+    let face = axes.up * (top.z - base.z) - axes.ahead * (top.y - base.y)
+    let centre = bottom + (axes.up * (top.y-base.y) + axes.ahead * (top.z-base.z))*0.5
+    let extent = sqrt (base.x*base.x+0.25*face.dot face) + 0.02
+    if (in_cabin or (view.place - bottom).dot face > 0.0) and sees view centre extent:
+      let pane = rain.dimensions base top
+      // Millimetres per pixel at the nearest part of the window.
+      // Photographs resolve even the smallest caps at full detail.
+      let depth = (view.place-centre).dot view.back - extent
+      let pitch = if shutter.photo then 0.0 else 2000.0*view.high*max 0.0 depth / max 1.0 told.high
+      out := parcel self rear_beads (numbers (rain.visible_patches state.rear pane pitch))
+      out := parcel self rear_ridges (numbers (rain.ridges state.rear pane))
+      out := parcel self rear_trails (numbers (rain.streaks state.rear))
+      out := parcel self rear_runs (numbers (rain.visible_runs state.rear pitch))
+      out := parcel self rear_crowns (numbers (rain.impacts state.rear))
   if in_cabin:
     out := parcel self the_instruments (numbers (instruments state))
 

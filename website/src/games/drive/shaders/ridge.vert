@@ -1,3 +1,4 @@
+uniform vec2 sheet_size;
 // The direction of each strip is chosen so the water is always
 // on the leading side of the rubber, including on the way back.
 layout(location = 0) in vec4 ends;
@@ -14,6 +15,6 @@ void main() {
   lip = mix(0.7,limit,c.y);
   section = mix(area.xz,area.yw,c.x);
   pane = mix(ends.xy,ends.zw,c.x) + side*lip;
-  vec2 uv = pane / vec2(1920.0,1024.0) + vec2(0.5,0.0);
+  vec2 uv = pane / sheet_size + vec2(0.5,0.0);
   gl_Position = vec4(uv*2.0-1.0,0.0,1.0);
 }
