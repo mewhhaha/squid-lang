@@ -5431,3 +5431,109 @@ io run_ok (n: U32): U32 =>
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
         self.assertEqual(cli("run", par_out, "run_ok", "4"), "184")
+
+    def test_wave21_deep_nan_canonicalization_elision(self):
+        # General interprocedural, aggregate, branch, and unary-transparent NaN-canonicalization
+        # elision when float bits are observable, while preserving exact canonical quiet NaN bits
+        # (0x7fc00000 / 0xffc00000 / 0x7ff8000000000000) and explicit from_bits payloads at every
+        # observable boundary.
+        src = """import { Vec3 } from "std/vector"
+
+func my_add2 (x: F32) -> (y: F32): F32 =>
+  let s = x + y
+  return s
+
+func vec_sum_dot (a: F32): F32 =>
+  let v1 = $Vec3 { x: a + 1.0, y: a + 2.0, z: a + 3.0 }
+  let v2 = $Vec3 { x: a + 4.0, y: a + 5.0, z: a + 6.0 }
+  let v3 = v1 + v2
+  return v3.x * v3.y + v3.z
+
+io add2_cmp (a: F32): Bool => my_add2 (a + 1.0) (a + 2.0) < 0.5
+io add2_ret (a: F32): F32 => my_add2 (a + 1.0) (a + 2.0)
+io wrap_cmp (a: F32): Bool => F32.wrap (a + 1.0) 6.28 < 1.0
+io smooth_ret (a: F32): F32 => smoothstep 0.0 1.0 (a + 1.0)
+io vec_len (a: F32): F32 =>
+  let v = $Vec3 { x: a + 1.0, y: a + 2.0, z: a + 3.0 }
+  return v.length
+io vec_add_dot (a: F32): F32 => vec_sum_dot a
+io unary_cmp (a: F32): Bool => -(a + 1.0) + abs (a + 2.0) < 0.5
+io branch_cmp (a: F32): Bool => (if a > 0.0 then a + 1.0 else a - 1.0) < 0.5
+
+io observed_neg_nan (z: F32): U32 => F32.to_bits (-(z / z))
+io observed_vec_nan (z: F32): U32 =>
+  let v = $Vec3 { x: z / z, y: 1.0, z: 2.0 }
+  return F32.to_bits v.x
+
+io verify_bits (z: F32): #[U32] =>
+  let q = z / z
+  let v = $Vec3 { x: z / z, y: 1.0, z: 2.0 }
+  let d = 0.0f64 / 0.0f64
+  let d_bits = F64.to_bits d
+  let d_hi = U64.to_u32 (U64.shr d_bits 32u64)
+  let d_lo = U64.to_u32 d_bits
+  return #[
+    F32.to_bits q,
+    F32.to_bits (-q),
+    F32.to_bits (F32.from_bits 0x7fc00001u32),
+    F32.to_bits (-(F32.from_bits 0x7fc00001u32)),
+    F32.to_bits (abs (F32.from_bits 0xffc00001u32)),
+    F32.to_bits (F32.wrap q 1.0),
+    F32.to_bits (min q 1.0),
+    F32.to_bits (min 1.0 q),
+    F32.to_bits (smoothstep 0.0 1.0 q),
+    F32.to_bits (my_add2 q 1.0),
+    F32.to_bits v.x,
+    d_hi,
+    d_lo,
+  ]
+"""
+        module, wat = self.wave7("w21_nan_elision", src)
+        for name, want in [
+            ("add2_cmp", 0),
+            ("add2_ret", 1),
+            ("wrap_cmp", 0),
+            ("smooth_ret", 1),
+            ("vec_len", 1),
+            ("vec_add_dot", 1),
+            ("unary_cmp", 0),
+            ("branch_cmp", 0),
+            ("observed_neg_nan", 1),
+            ("observed_vec_nan", 1),
+        ]:
+            body = named_body(wat, name)
+            self.assertEqual(body.count("f32.const nan"), want, f"{name}:\n{body}")
+        expected = [
+            0x7fc00000,
+            0xffc00000,
+            0x7fc00001,
+            0xffc00001,
+            0x7fc00001,
+            0x7fc00000,
+            0x3f800000,
+            0x7fc00000,
+            0x7fc00000,
+            0x7fc00000,
+            0x7fc00000,
+            0x7ff80000,
+            0x00000000,
+        ]
+        self.assertEqual(cli("run", module, "verify_bits", "0.0"), f"#{expected}")
+        self.assertEqual(cli("run", module, "observed_neg_nan", "0.0"), str(0xffc00000))
+        self.assertEqual(cli("run", module, "observed_vec_nan", "0.0"), str(0x7fc00000))
+        self.assertEqual(cli("run", module, "add2_cmp", "0.0"), "false")
+        self.assertEqual(cli("run", module, "add2_ret", "1.0"), "5.0")
+        self.assertEqual(cli("run", module, "vec_len", "2.0"), "7.071068")
+        # Verify parallel emission produces byte-identical Wasm.
+        par_src = self.work / "w21_nan_par.sq"
+        par_out = self.work / "w21_nan_par.wasm"
+        par_src.write_text(src)
+        res = subprocess.run(
+            [str(COMPILER), "build-project", str(par_src), str(par_out),
+             "--std-root", str(ROOT / "std"), "--prelude", str(ROOT / "std/prelude.sq"),
+             "--runtime-index-checks", "--frontend-workers", "2"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(par_out.read_bytes(), module.read_bytes(), "parallel and serial Wasm must match")
+

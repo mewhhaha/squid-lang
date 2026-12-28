@@ -2972,6 +2972,7 @@ var last_tables: U64Map = U64Map {};
 // previous one. Replay checks what a worker concludes from them.
 var spec_outcomes: U64Map = U64Map {};
 var last_spec_outcomes: U64Map = U64Map {};
+var nan_param_cache: U64Map = U64Map {};
 var par_infer: bool = false;
 // How many patches of this job the coordinator already checks.
 var par_checked_patches: i64 = 0;
@@ -5989,6 +5990,7 @@ fn rememberOutcome(g: const Generator&) {
 
 fn emitAll(g: Generator&) -> Error {
     spec_outcomes.clear();
+    nan_param_cache.clear();
     // Frozen before openEmitPool forks. Count a curried apply chain once
     // at its head, including imported references and function values.
     g.s.direct_call_sites.clear();

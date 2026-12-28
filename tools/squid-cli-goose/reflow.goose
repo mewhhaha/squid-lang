@@ -45,6 +45,38 @@ fn sections(rows: Rows&, row: const Word[:], cuts: const i64[:]) {
     piece(rows,row[start..],2);
 }
 
+// Pack short terms together up to the width limit. Never split inside
+// a product or a parenthesized operand just to fill a line.
+fn wrap_sum(rows: Rows&, row: const Word[:], cuts: const i64[:]) {
+    // Prefer a balanced pair of lines when the terms fit. This search is
+    // bounded by two lines of tokens, even for generated sums.
+    if rows.base*2+row_width(row)+1 <= max_width*2 {
+        var best = 0;
+        var width = max_width+1;
+        for cut in cuts {
+            let longest = rows.base+max(row_width(row[..cut]),2+row_width(row[cut..]));
+            if longest < width { best = cut; width = longest; }
+        }
+        if best > 0 {
+            piece(rows,row[..best],0);
+            piece(rows,row[best..],2);
+            return;
+        }
+    }
+    var start = 0;
+    var last = 0;
+    for i in cuts.len+1 {
+        let end = if i == cuts.len { row.len } else { cuts[i] };
+        let indent = if start == 0 { 0 } else { 2 };
+        if last > start && rows.base+indent+row_width(row[start..end]) > max_width {
+            piece(rows,row[start..last],indent);
+            start = last;
+        }
+        last = end;
+    }
+    piece(rows,row[start..],2);
+}
+
 // Pick a single kind of continuation at the outermost level. Never
 // introduce a newline after a suite marker or before a receiver dot.
 fn wrap_chain(rows: Rows&, row: const Word[:], long: bool) -> bool {
@@ -54,6 +86,7 @@ fn wrap_chain(rows: Rows&, row: const Word[:], long: bool) -> bool {
     var arrows: i64[>..] = [];
     var branches: i64[>..] = [];
     var logic: i64[>..] = [];
+    var sums: i64[>..] = [];
     var depth = 0;
     var signature = false;
     var conditions = 0;
@@ -72,6 +105,9 @@ fn wrap_chain(rows: Rows&, row: const Word[:], long: bool) -> bool {
         if t.text == "if" { conditions++; }
         if one_of(t.text,"then else") { branches.push(i); }
         if one_of(t.text,"and or") { logic.push(i); }
+        // Keep products and negative literals with their operands. A trailing
+        // sign cannot turn into a prefix operator on the continuation line.
+        if long && one_of(t.text,"+ -") && i+1 < row.len && !prefix(row,i) { sums.push(i+1); }
     }
     if pipes.len >= 2 || (long && pipes.len > 0) { sections(rows,row,pipes); return true; }
     if !long { return false; }
@@ -80,13 +116,59 @@ fn wrap_chain(rows: Rows&, row: const Word[:], long: bool) -> bool {
     if arrows.len > 0 { sections(rows,row,arrows); return true; }
     if conditions > 0 && branches.len == conditions*2 { sections(rows,row,branches); return true; }
     if logic.len > 0 { sections(rows,row,logic); return true; }
+    if sums.len >= 2 { wrap_sum(rows,row,sums); return true; }
     return false;
 }
 
-struct Group { open: i64, list: bool = false, excluded: bool = false }
+// Keep each final parenthesized argument intact when the call is long.
+// A tight call f(x) has different syntax from application to (x).
+fn wrap_arguments(rows: Rows&, row: const Word[:]) -> bool {
+    if !one_of(at(row,0),"use return let") && at(row,1) != ":=" { return false; }
+    var end = row.len;
+    var starts: i64[>..] = [];
+    while end > 0 && at(row,end-1) == ")" {
+        var depth = 1;
+        var i = end-1;
+        while depth > 0 && i > 0 {
+            i--;
+            if row[i].text == ")" { depth++; }
+            if row[i].text == "(" { depth--; }
+        }
+        if depth != 0 || i < 2 || row[i-1].end == row[i].start || prefix(row,i) ||
+           one_of(at(row,i-1),"func | -> then else where") { break; }
+        if rows.base+2+row_width(row[i..end]) > max_width { return false; }
+        starts.push(i);
+        end = i;
+    }
+    if starts.len == 0 || rows.base+row_width(row[..end]) > max_width { return false; }
+    piece(rows,row[..end],0);
+    for j in starts.len {
+        let i = starts.len-1-j;
+        let stop = if i == 0 { row.len } else { starts[i-1] };
+        piece(rows,row[starts[i]..stop],2);
+    }
+    return true;
+}
 
-// Expand one complete list at a time, including records nested in
-// applications. Commas belong to their elements. No synthetic tokens.
+struct Group {
+    open: i64, list: bool = false, fixed: bool = false,
+    bar: i64 = -1, generator: bool = false,
+}
+
+// Only a generator directly in this bracket makes its first bar a
+// comprehension separator. Nested expressions can have their own bars.
+fn mark(group: Group&, words: const Word[:], i: i64) {
+    let t = words[i].text;
+    if t == "," { group.list = true; }
+    if t == ";" { group.fixed = true; }
+    if t == "|" && group.bar < 0 && words[group.open].text == "[" { group.bar = i; }
+    if t == "<-" && group.bar >= 0 { group.generator = true; }
+}
+
+fn expandable(g: Group) -> bool { return !g.fixed && (g.list || g.generator); }
+
+// Open the largest complete list first. Its elements may then fit
+// intact, especially a short tuple or record in a long comprehension.
 fn wrap_list(rows: Rows&, row: const Word[:]) -> bool {
     var stack: Group[>..] = [];
     var left = -1;
@@ -96,55 +178,37 @@ fn wrap_list(rows: Rows&, row: const Word[:]) -> bool {
         else if closing(t.text) {
             if stack.len == 0 { continue; }
             let group = stack[stack.len-1];
-            if group.list && !group.excluded && i-group.open > right-left {
+            if expandable(group) && i-group.open > right-left {
                 left = group.open;
                 right = i;
             }
             stack.resize(stack.len-1);
-        } else if stack.len > 0 {
-            if t.text == "," && !closing(at(row,i+1)) { stack[stack.len-1].list = true; }
-            if one_of(t.text,"; |") { stack[stack.len-1].excluded = true; }
-        }
+        } else if stack.len > 0 { mark(stack[stack.len-1],row,i); }
     }
     if left < 0 { return false; }
     piece(rows,row[..left+1],0);
-    var first = left+1;
-    var depth = 0;
-    for i in first..right {
-        if opening(row[i].text) { depth++; }
-        if closing(row[i].text) { depth--; }
-        if depth == 0 && row[i].text == "," {
-            piece(rows,row[first..i+1],2);
-            first = i+1;
-        }
-    }
-    piece(rows,row[first..right],2);
+    piece(rows,row[left+1..right],2);
     piece(rows,row[right..],0);
     return true;
 }
 
-// If a delimited list already spans lines, put each element on a
-// separate line, keeping trailing comments with the token on their left.
-fn expand_multiline(words: Word[>..]&) {
+// Expand existing and newly wrapped groups in the same pass. Splitting
+// an inner record can make an enclosing comprehension multiline too.
+fn expand_multiline(words: Word[>..]&, bars: bool[>..]&) {
     var stack: Group[>..] = [];
-    // A comprehension has one body even when its qualifiers contain commas.
     var expand: bool[>..] = [];
-    var qualifiers: bool[>..] = [];
     for t,i in words {
         expand.push(false);
-        qualifiers.push(false);
+        bars.push(false);
         if opening(t.text) { stack.push(Group {open:i,..}); }
         else if closing(t.text) && stack.len > 0 {
             let group = stack[stack.len-1];
-            if (group.list || qualifiers[group.open]) && !group.excluded && words[group.open].line < t.line {
+            if expandable(group) && words[group.open].line < t.line {
                 expand[group.open] = true;
+                if group.generator { bars[group.bar] = true; }
             }
             stack.resize(stack.len-1);
-        } else if stack.len > 0 {
-            if t.text == "," { stack[stack.len-1].list = true; }
-            if t.text == "|" { qualifiers[stack[stack.len-1].open] = true; }
-            if t.text == ";" { stack[stack.len-1].excluded = true; }
-        }
+        } else if stack.len > 0 { mark(stack[stack.len-1],words,i); }
     }
     stack.resize(0);
     var added = 0;
@@ -153,7 +217,7 @@ fn expand_multiline(words: Word[>..]&) {
         if i > 0 && stack.len > 0 {
             let open = stack[stack.len-1].open;
             if expand[open] && t.tag != tok::comment && t.line+added == words[i-1].line &&
-               (i == open+1 || (words[i-1].text == "," && !qualifiers[open]) || closing(t.text)) { added++; }
+               (i == open+1 || bars[i] || words[i-1].text == "," || closing(t.text)) { added++; }
         }
         words[i].line += added;
         if opening(t.text) { stack.push(Group {open:i,..}); }
@@ -164,11 +228,13 @@ fn expand_multiline(words: Word[>..]&) {
 // Delimited groups align their elements with each other. A suite nested
 // inside a group introduces its own indentation until the matching dedent.
 struct Indent {
-    original: i64, column: i64, depth: i64, delimiter: bool,
+    original: i64, column: i64, depth: i64, delimiter: bool, qualifiers: bool = false,
 }
 
 fn normalize_indent(w: Word[>..]&) {
-    var frames: Indent[>..] = [Indent {0,0,0,false}];
+    var bars: bool[>..] = [];
+    expand_multiline(w,bars);
+    var frames: Indent[>..] = [Indent {0,0,0,false,..}];
     var depth = 0;
     var start = 0;
     var suite = false;
@@ -200,7 +266,7 @@ fn normalize_indent(w: Word[>..]&) {
             }
         } else if suite && original > previous {
             col = previous_col+2;
-            frames.push(Indent {original,col,depth,false});
+            frames.push(Indent {original,col,depth,false,..});
         } else if !frames[frames.len-1].delimiter {
             while frames.len > 1 {
                 let top = frames[frames.len-1];
@@ -211,15 +277,20 @@ fn normalize_indent(w: Word[>..]&) {
             col = top.column;
             if original > top.original {
                 col += 2;
-                frames.push(Indent {original,col,depth,false});
+                frames.push(Indent {original,col,depth,false,..});
             }
+        }
+        // Line up later qualifiers under the first pattern after "| ".
+        if leading == 0 && frames[frames.len-1].delimiter {
+            if bars[start] { frames[frames.len-1].qualifiers = true; }
+            else if frames[frames.len-1].qualifiers { col += 2; }
         }
         let initial_depth = depth;
         for i in start..end {
             w[i].indent = col;
             if opening(w[i].text) {
                 depth++;
-                if depth > initial_depth { frames.push(Indent {original,col+2,depth,true}); }
+                if depth > initial_depth { frames.push(Indent {original,col+2,depth,true,..}); }
             } else if closing(w[i].text) && depth > 0 {
                 depth--;
                 while frames.len > 1 && frames[frames.len-1].depth > depth { frames.resize(frames.len-1); }

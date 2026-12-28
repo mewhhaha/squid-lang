@@ -1109,7 +1109,9 @@ function checkApertures(car, points, indices, raw) {
   assert([...samples, ...screens, ...rake].every(Number.isFinite));
   const measured = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
   const source = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
-  let sideArea = 0;
+  let sideArea = 0,
+    sideY = 0,
+    sideZ = 0;
   for (let i = 0; i < indices.length; i += 3) {
     const [a, b, c] = indices.subarray(i, i + 3);
     const delta = (j) => [0, 1, 2].map((d) => points[8 * j + d] - points[8 * a + d]);
@@ -1117,7 +1119,19 @@ function checkApertures(car, points, indices, raw) {
     const area = Math.hypot(...n) * 0.5;
     const k = Math.abs(n[0]) > 1.4 * area ? (points[a * 8] < 0 ? 2 : 3) : n[2] > 0 ? 0 : 1;
     assert.equal(i >= sideFirst, k >= 2);
-    if (k === 3) sideArea += 0.5 * Math.abs(n[0]);
+    if (k === 3) {
+      // The signed edge integrals need one outward-facing surface.
+      assert(n[0] > 0);
+      const weight = n[0] * 0.5;
+      sideArea += weight;
+      for (const q of [a, b, c]) {
+        const y = points[8 * q + 1],
+          z = points[8 * q + 2];
+        assert(y >= 0.56 && y < 1.56 && z >= -2 && z < 1.2);
+        sideY += (weight * y) / 3;
+        sideZ += (weight * z) / 3;
+      }
+    }
     for (let d = 0; d < 3; d++)
       source[k][d] += (area * (points[8 * a + d] + points[8 * b + d] + points[8 * c + d])) / 3;
     source[k][3] += area;
@@ -1137,9 +1151,21 @@ function checkApertures(car, points, indices, raw) {
     for (let d = 0; d < 4; d++) assert(Math.abs(measured[k][d] - source[k][d]) < 1e-6);
   }
   assert(Math.abs(measured[2][3] - measured[3][3]) < 1e-6);
-  const projected =
-    (side.reduce((n, value) => n + value, 0) * 3.2) / (255 * SIDE_HEIGHT * SIDE_WIDTH);
-  assert(Math.abs(projected - sideArea) < 0.005);
+  let projected = 0,
+    imageY = 0,
+    imageZ = 0;
+  for (let i = 0; i < side.length; i++) {
+    const weight = (side[i] * 3.2) / (255 * SIDE_HEIGHT * SIDE_WIDTH);
+    projected += weight;
+    imageY += weight * (0.56 + (Math.floor(i / SIDE_WIDTH) + 0.5) / SIDE_HEIGHT);
+    imageZ += weight * (-2 + (((i % SIDE_WIDTH) + 0.5) * 3.2) / SIDE_WIDTH);
+  }
+  assert(side.some((value) => value > 0 && value < 255));
+  // Allow for eight-bit rounding at the edges and for measuring
+  // moments at texel centres instead of the centroids of the slivers.
+  assert(Math.abs(projected - sideArea) < 0.00002);
+  assert(Math.abs(imageY / projected - sideY / sideArea) < 0.00005);
+  assert(Math.abs(imageZ / projected - sideZ / sideArea) < 0.00005);
   const row = Math.floor(0.5 * SIDE_HEIGHT);
   let panes = 0;
   for (let x = 1; x < SIDE_WIDTH; x++) {

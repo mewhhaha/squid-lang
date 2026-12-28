@@ -23,12 +23,12 @@ struct Options {
 }
 struct Stats { files: i64 = 0, changed: i64 = 0, warnings: i64 = 0, hints: i64 = 0 }
 
-fn scan_file(opts: Options, batch: LintBatch&, path: Text, s: Text) {
+fn scan_file(opts: Options, batch: LintBatch&, roots: LibraryRoots&, path: Text, s: Text) {
     var w: Word[>..] = [];
     var layout: u32[>..] = [];
     let valid = scan(s,w,layout);
     let first = batch.issues.len;
-    lint(s,w,batch.issues,batch.messages,path);
+    lint(s,w,batch.issues,batch.messages,path,true,roots);
     batch.files.push(LintFile {path,s,first,batch.issues.len,..});
     if opts.performance && valid { collect_probes(batch,w,opts.entry); }
 }
@@ -50,6 +50,7 @@ fn repeated_file(paths: const Text[:], ends: const i64[:], data: Text, path: Tex
 // Preserve path order, and keep project overlays well below the 64 MiB
 // frame limit. Independent entries and rewriting visits remain sequential.
 fn lint_files(opts: Options, stats: Stats&, paths: const Text[:], out: u8[>..]&) -> bool {
+    var roots = LibraryRoots {..};
     let share = opts.entry.len > 0 && opts.performance && !opts.simplify;
     var next = 0;
     while next < paths.len {
@@ -59,7 +60,7 @@ fn lint_files(opts: Options, stats: Stats&, paths: const Text[:], out: u8[>..]&)
         while next < paths.len {
             let path = paths[next];
             var src: u8[>..] = [];
-            if !read_file(path,src) || (opts.simplify && !rewrite(path,src)) {
+            if !read_file(path,src) || (opts.simplify && !rewrite(path,src,roots)) {
                 write_stderr(str("Failed to process ",path,"\n"));
                 return false;
             }
@@ -73,7 +74,7 @@ fn lint_files(opts: Options, stats: Stats&, paths: const Text[:], out: u8[>..]&)
         var batch = LintBatch {..};
         var from = 0;
         for end,i in ends {
-            scan_file(opts,batch,paths[start+i],data[from..end]);
+            scan_file(opts,batch,roots,paths[start+i],data[from..end]);
             from = end;
         }
         if opts.performance && !performance_lint(batch,opts.entry,share && opts.cache) {
@@ -112,13 +113,13 @@ fn report_file(opts: Options, stats: Stats&, path: Text, s: Text, issues: const 
     }
 }
 
-fn rewrite(path: Text, src: u8[>..]&) -> bool {
+fn rewrite(path: Text, src: u8[>..]&, roots: LibraryRoots&) -> bool {
     var w: Word[>..] = [];
     var layout: u32[>..] = [];
     if !scan(src,w,layout) { return true; }
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    lint(src,w,issues,messages,path);
+    lint(src,w,issues,messages,path,true,roots);
     let next = simplify(src,issues);
     if next[..] == src[..] { return true; }
     if !write_file_atomic(path,next) { return false; }

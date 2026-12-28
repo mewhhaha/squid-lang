@@ -51,7 +51,15 @@ fn comma(out: u8[>..]&) {
     if out.len > 0 && out[out.len-1] != '[' { out.push(','); }
 }
 
-fn diagnostics(s: Text, reports: Text, target: Text, uri: Text) -> u8[>..] {
+// An editor can override the project's library independently of squid.json.
+fn standard_library_options(server: Session) -> bool {
+    for opt in server.options {
+        if one_of(opt,"--prelude --std-root --alias --dependencies --shared-dependencies") { return false; }
+    }
+    return true;
+}
+
+fn diagnostics(server: Session, s: Text, reports: Text, target: Text, uri: Text) -> u8[>..] {
     var out = str("[");
     for line in split(reports,'\n') {
         if !starts_with(line,"{") { continue; }
@@ -72,7 +80,7 @@ fn diagnostics(s: Text, reports: Text, target: Text, uri: Text) -> u8[>..] {
     let _ = scan(s,w,layout);
     var issues: Issue[>..] = [];
     var messages: u8[>..] = [];
-    lint(s,w,issues,messages,uri);
+    lint(s,w,issues,messages,file_path(uri),standard_library_options(server));
     append_issues(out,s,issues,messages);
     out.push(']');
     return out;

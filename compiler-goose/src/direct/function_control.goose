@@ -555,7 +555,7 @@ fn selectDelta(g: Generator&, f: Fn&, m: const Module&, id: u32, condition: Val)
     return true;
 }
 
-fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
+fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Val, bool, Error {
     var cond_id: u32 = 0;
     var then_id: u32 = 0;
     var else_id: u32 = 0;
@@ -700,9 +700,13 @@ fn tryIfSelectConvert(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
         }
         return unitVal(), true, Error.none;
     }
+    if elide_nan { f.elide_f32_nan_node = then_id; }
     let tv, terr = expr(g, f, then_id);
+    f.elide_f32_nan_node = 0;
     if terr != Error.none { return tv, true, terr; }
+    if elide_nan { f.elide_f32_nan_node = else_id; }
     let ev, eerr = expr(g, f, else_id);
+    f.elide_f32_nan_node = 0;
     if eerr != Error.none { return ev, true, eerr; }
     let out_loc = local(g, f, localKindForScalar(g, tv.ty));
     lget(g, w(g, tv, 0));
@@ -1263,7 +1267,7 @@ recursive fn pushCondition(g: Generator&, f: Fn&, id: u32, may_diverge: bool = f
     return value, error;
 }
 
-recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn ifNode(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Val, Error {
     let is_returned = f.lead.choice == id && f.direct_returns;
     f.lead.choice = 0;
     let sc_val, sc_done, sc_err = tryIfShortCircuitBreak(g, f, id);
@@ -1272,7 +1276,7 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let sd_val, sd_done, sd_err = tryIfShortCircuitDiverge(g, f, id);
     if sd_err != Error.none { return sd_val, sd_err; }
     if sd_done { return sd_val, Error.none; }
-    let sel_val, converted, sel_err = tryIfSelectConvert(g, f, id);
+    let sel_val, converted, sel_err = tryIfSelectConvert(g, f, id, elide_nan);
     if sel_err != Error.none { return sel_val, sel_err; }
     if converted { return sel_val, Error.none; }
     let bs_val, bs_done, bs_err = tryIfBranchlessStore(g, f, id);
@@ -1369,7 +1373,9 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     if has_then_snap { applyCondSnap(f, cond_snap); }
     recordCondBounds(g, f, g.units[f.unit - 1], n.a, false);
     if is_split { f.lead.body = NO_LEAD_BLOCK; }
+    if elide_nan && n.tag == core::Tag.if_value { f.elide_f32_nan_node = n.b; }
     var then, error = stmt(g, f, n.b);
+    f.elide_f32_nan_node = 0;
     if is_split && error == Error.none {
         if then.ty != wasmty::never {
             let returned, failed = returnAtOnce(g, f, then);
@@ -1488,7 +1494,9 @@ recursive fn ifNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             let is_else_open = is_split && f.allocates;
             let else_start = g.s.code.len;
             if is_else_open { f.allocates = false; f.lead.body = NO_LEAD_BLOCK; }
+            if elide_nan && n.tag == core::Tag.if_value { f.elide_f32_nan_node = n.c; }
             var otherwise, error = stmt(g, f, n.c);
+            f.elide_f32_nan_node = 0;
             if error != Error.none { return otherwise, error; }
             if is_split && otherwise.ty != wasmty::never {
                 let returned, failed = returnAtOnce(g, f, otherwise);
@@ -4393,7 +4401,7 @@ fn dropCallerEscape(g: Generator&, f: const Fn&, start: i64, end: i64) {
         at += kept.len;
     }
 }
-recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn block_(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Val, Error {
     let flat_req = f.pending_flat_sum_node == id && f.pending_flat_sum.active;
     let dest_req = !flat_req && f.pending_dest_node == id && f.pending_dest_val.len >= 2 && !isShadowVal(g, f.pending_dest_val);
     f.pending_flat_sum_node = 0;
@@ -4458,6 +4466,9 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     let children = m.children(id);
     let saved = f.scratch_cut;
     let saved_skip = f.skip_fill_len;
+    let saved_elide_block = f.elide_nan_block;
+    let elide_block = (elide_nan || (f.return_ignores_nan && f.inlined_body_root == id)) && !is_region;
+    if elide_block { f.elide_nan_block = id; }
     scanDeadFills(g, f, m, children);
     var at: i64 = 0;
     var guarded_until: i64 = 0;
@@ -4470,7 +4481,7 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             markScratchPair(g, f, children, at);
         } else {
             let bval, bcount, berr = tryEmitBatchPush(g, f, children, at);
-            if berr != Error.none { if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return bval, berr; }
+            if berr != Error.none { f.elide_nan_block = saved_elide_block; if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return bval, berr; }
             if bcount > 0 {
                 last = bval;
                 at += bcount;
@@ -4479,18 +4490,21 @@ recursive fn block_(g: Generator&, f: Fn&, id: u32) -> Val, Error {
         }
         if at + 1 < children.len && (id != f.scratch_body || m.node(children[at + 1]).tag == core::Tag.loop_) {
             let fval, fused, ferr = tryFuseBinding(g, f, children[at], children[at + 1]);
-            if ferr != Error.none { if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return fval, ferr; }
+            if ferr != Error.none { f.elide_nan_block = saved_elide_block; if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return fval, ferr; }
             if fused {
                 last = fval;
                 at += 2;
                 continue;
             }
         }
+        if elide_block && at + 1 == children.len { f.elide_f32_nan_node = children[at]; }
         let value, error = stmt(g, f, children[at]);
-        if error != Error.none { if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return value, error; }
+        f.elide_f32_nan_node = 0;
+        if error != Error.none { f.elide_nan_block = saved_elide_block; if use_flat { f.active_flat_sum = saved_afs; } if is_region { f.tco_inhibit -= 1; } f.skip_fill_len = saved_skip; f.scratch_cut = saved; s.labels.resize(mark); return value, error; }
         last = value;
         at += 1;
     }
+    f.elide_nan_block = saved_elide_block;
     f.skip_fill_len = saved_skip;
     f.scratch_cut = saved;
     // The names bound in a block that only its end leaves are known after it,
@@ -6034,7 +6048,14 @@ recursive fn returnNode(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             }
         }
     }
+    let inlined_exit = n.c == 0 && at >= 0 && (g.s.labels[at].kind == emit::LabelKind.function ||
+        (at == f.labels_base + 1 && ((f.fn_return_block != 0 && n.b == f.fn_return_block) ||
+            (f.inlined_body_root != 0 && n.b == f.inlined_body_root))));
+    if n.c == 0 && value_node != 0 && ((f.return_ignores_nan && inlined_exit) || (f.elide_nan_block != 0 && n.b == f.elide_nan_block)) {
+        f.elide_f32_nan_node = value_node;
+    }
     let value, error = stmt(g, f, value_node);
+    f.elide_f32_nan_node = 0;
     if restored_env { f.env = saved_env; }
     if return_to_inplace_dest {
         f.pending_dest_val = saved_rdv;
@@ -29431,22 +29452,10 @@ recursive fn patternBind(g: Generator&, f: Fn&, id: u32, supplied: Vals = Vals {
             }
         }
     }
-    if n.c == 0 {
+    if n.c == 0 && g.s.float_bits_observable {
         let pm .= g.units[f.unit - 1];
-        if isF64x2CoreExpr(pm, n.b) || isF32x4CoreExpr(pm, n.b) {
-            let pat = pm.pattern(n.a);
-            if pat.tag == core::PatternTag.product {
-                var all_ignore = true;
-                for child in pm.patternChildren(n.a) {
-                    let cp = pm.pattern(child);
-                    if cp.tag == core::PatternTag.wildcard { continue; }
-                    if cp.tag != core::PatternTag.bind || !bindingIgnoresNanPayload(g, f, cp.a) {
-                        all_ignore = false;
-                        break;
-                    }
-                }
-                if all_ignore { f.elide_f32_nan_node = n.b; }
-            }
+        if patternBindingsIgnoreNan(g, f, pm, n.a, 0) {
+            f.elide_f32_nan_node = n.b;
         }
     }
     var tuple_fields = Vals {};

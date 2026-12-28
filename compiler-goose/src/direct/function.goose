@@ -592,6 +592,10 @@ struct Fn {
     // Lazily computed per-body map of local F32 bindings whose NaN payload may be observed.
     nan_elide_computed: bool = false,
     nan_observed: intmap::Map = intmap::Map {},
+    // True when emitting an inlined body whose caller ignores NaN payloads on the return value.
+    return_ignores_nan: bool = false,
+    // Active block node whose result consumer ignores NaN payloads.
+    elide_nan_block: u32 = 0,
     // Local F32 bindings statically proved finite and bounded (|x| <= 2^33).
     finite_f32: u32[32] = [0; 32],
     finite_f32_len: i64 = 0,
@@ -836,13 +840,13 @@ fn armFalls(g: Generator&, f: Fn&) {
 }
 // An `if` or `case`. Where only one arm goes on, the names it binds are the
 // names after it, so the direct arrays it made stay known.
-recursive fn branch(g: Generator&, f: Fn&, id: u32, is_if: bool) -> Val, Error {
+recursive fn branch(g: Generator&, f: Fn&, id: u32, is_if: bool, elide_nan: bool = false) -> Val, Error {
     let depth = f.arms_depth;
     let falling = f.arms_falling;
     let mark = g.s.held_arrays.len;
     f.arms_depth = f.depth;
     f.arms_falling = 0;
-    let value, error = if is_if { ifNode(g, f, id) } else { match_(g, f, id) };
+    let value, error = if is_if { ifNode(g, f, id, elide_nan) } else { match_(g, f, id) };
     if error != Error.none || f.arms_falling != 1 { g.s.held_arrays.resize(mark); }
     restoreArrays(g, f, mark);
     f.arms_depth = depth;
@@ -3310,12 +3314,12 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             if dest_here { f.pending_dest_node = id; }
             return associated(g, f, id, elide_f32_nan, elide_narrow);
         },
-        if_value, if_stmt => { return branch(g, f, id, true); },
+        if_value, if_stmt => { return branch(g, f, id, true, elide_f32_nan && n.tag == core::Tag.if_value); },
         block_ => {
             if n.c==core::capture_block || n.c==core::ensure_block {return protectedBlock(g,f,id);}
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
-            return block_(g, f, id);
+            return block_(g, f, id, elide_f32_nan);
         },
         fork_ => { return forkNode(g, f, id); },
         with_handle => { return withHandleNode(g, f, id); },
@@ -3366,15 +3370,15 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
         use_batch => { return useBatchNode(g, f, id); },
         bind => { return bind(g, f, id); },
         return_ => { return returnNode(g, f, id); },
-        product, record => { return product(g, f, id); },
+        product, record => { return product(g, f, id, elide_f32_nan); },
         construct => {
             if flat_sum_here { f.pending_flat_sum_node = id; }
-            return construct(g, f, id);
+            return construct(g, f, id, elide_f32_nan);
         },
         project => {
             if flat_sum_here { f.pending_flat_sum_node = id; }
             if dest_here { f.pending_dest_node = id; }
-            let pv, perr = project(g, f, id, elide_narrow);
+            let pv, perr = project(g, f, id, elide_narrow, elide_f32_nan);
             if perr == Error.none { recordDomainMask(g, f, pv); }
             return pv, perr;
         },
@@ -3385,7 +3389,7 @@ recursive fn exprInner(g: Generator&, f: Fn&, id: u32, first_statement_done: boo
             var unused: u32 = 0;
             return closureNode(g, f, id, unused);
         },
-        apply => { return apply(g, f, id, abort_checked); },
+        apply => { return apply(g, f, id, abort_checked, elide_f32_nan); },
         constructor_function => { return constructorFunction(g, f, id); },
         primitive_function => { return primitiveFunction(g, f, id); },
         update => { return update(g, f, id); },
@@ -3600,7 +3604,7 @@ recursive fn bind(g: Generator&, f: Fn&, id: u32) -> Val, Error {
             // Nothing reads an unused local, so its open types are Unit.
             if uses(g, f, n.a) == 0 { defaultUnused(g, f, bnd.ty, 0); }
         }
-        if n.c < 2 && isFloatOrVecCoreType(m, bnd.ty) && bindingIgnoresNanPayload(g, f, n.a) {
+        if n.c < 2 && g.s.float_bits_observable && isFloatOrAggCoreType(g, f, m, bnd.ty) && bindingIgnoresNanPayload(g, f, n.a) {
             f.elide_f32_nan_node = n.b;
         }
         let prev_noop = f.boxed_noop_alias;
@@ -4354,9 +4358,764 @@ recursive fn bodyOnlyCanonicalFloatOps(g: const Generator&, m: const Module&, id
         _ => { return false; },
     }
 }
-fn addNanEdge(src_arr: u32[512]&, dst_arr: u32[512]&, len: i64&, src: u32, dst: u32) -> bool {
+fn isFloatOrAggCoreType(g: Generator&, f: const Fn&, m: const Module&, ty: TId) -> bool {
+    if isFloatOrVecCoreType(m, ty) { return true; }
+    if ty <= types::never { return false; }
+    var n = m.types.node(ty);
+    if n.tag == types::Tag.usage { n = m.types.node(n.a); }
+    if n.tag == types::Tag.product || n.tag == types::Tag.record || n.tag == types::Tag.nominal { return true; }
+    if n.tag == types::Tag.variable {
+        let lowered, ok = lowerInEnv(g, m, ty, f.env);
+        if ok {
+            let ltag = tagOf(g, lowered);
+            return ltag == wasmty::Tag.f32_ || ltag == wasmty::Tag.f64_ ||
+                ltag == wasmty::Tag.tuple || ltag == wasmty::Tag.record || ltag == wasmty::Tag.nominal;
+        }
+    }
+    return false;
+}
+fn isPhysicalNanProjectionEnv(g: Generator&, m: const Module&, id: u32, env: const Env&) -> bool {
+    let n = m.node(id);
+    if n.tag != core::Tag.project { return false; }
+    if m.projectionVariants(n.b).len != 0 { return true; }
+    let rty_id = m.typeOf(n.a);
+    if rty_id <= types::never { return false; }
+    var rn = m.types.node(rty_id);
+    if rn.tag == types::Tag.usage { rn = m.types.node(rn.a); }
+    if rn.tag == types::Tag.record || rn.tag == types::Tag.product { return true; }
+    if rn.tag != types::Tag.nominal && rn.tag != types::Tag.variable { return false; }
+    let lowered, ok = lowerInEnv(g, m, rty_id, env);
+    if !ok || tagOf(g, lowered) != wasmty::Tag.nominal { return false; }
+    let cases, cerr = g.types.variants(lowered);
+    if cerr != Error.none { g.dropFailure(); return false; }
+    if cases.len != 1 { return false; }
+    let payload = g.types.variant_payloads[cases.payloads];
+    let fname, has_fn = g.types.fieldNameOf(m, m.projection(n.b).field, true);
+    return has_fn && tagOf(g, payload) == wasmty::Tag.record && g.types.findField(payload, fname) >= 0;
+}
+fn nanScalarOpTargetEnv(g: Generator&, m: const Module&, id: u32, env: const Env&) -> BindingRef, bool {
+    let n = m.node(id);
+    if n.tag != core::Tag.scalar || n.c != 1 { return BindingRef { 0, 0 }, false; }
+    let lowered, ok = lowerInEnv(g, m, m.typeOf(n.a), env);
+    if !ok { return BindingRef { 0, 0 }, false; }
+    let tag = tagOf(g, lowered);
+    if isScalarTag(tag) || tag == wasmty::Tag.tuple { return BindingRef { 0, 0 }, false; }
+    let operator, has_op = operatorOf(n.op);
+    if !has_op { return BindingRef { 0, 0 }, false; }
+    let identity, has_id = g.receiverIdentity(lowered);
+    if !has_id { return BindingRef { 0, 0 }, false; }
+    return g.dispatchTarget(m, identity, 0, operator);
+}
+fn nanScalarOpTarget(g: Generator&, f: const Fn&, m: const Module&, id: u32, use_env: bool) -> BindingRef, bool {
+    let empty_env = Env {};
+    return nanScalarOpTargetEnv(g, m, id, if use_env { f.env } else { empty_env });
+}
+fn nanObsHas(obs: const u32[128]&, obs_len: i64, b: u32) -> bool {
+    for i in 0..obs_len {
+        if obs[i] == b { return true; }
+    }
+    return false;
+}
+fn nanObsAdd(obs: u32[128]&, obs_len: i64&, b: u32, overflow: bool&) {
+    if b == 0 || overflow { return; }
+    if nanObsHas(obs, obs_len, b) { return; }
+    if obs_len >= 128 { overflow = true; return; }
+    obs[obs_len] = b;
+    obs_len += 1;
+}
+fn nanSmallEdgeAdd(src_arr: u32[128]&, dst_arr: u32[128]&, len: i64&, src: u32, dst: u32, overflow: bool&) {
+    if src == 0 || dst == 0 || src == dst || overflow { return; }
+    if len >= 128 { overflow = true; return; }
+    src_arr[len] = src;
+    dst_arr[len] = dst;
+    len += 1;
+}
+fn isCalleeFloatExpr(m: const Module&, id: u32, float_tids: const TId[16]&, float_tids_len: i64) -> bool {
+    if id == 0 { return false; }
+    var tid = m.typeOf(id);
+    if tid == types::f32_type || tid == types::f64_type { return true; }
+    if tid <= types::never { return false; }
+    var n = m.types.node(tid);
+    if n.tag == types::Tag.usage { tid = n.a; if tid == types::f32_type || tid == types::f64_type { return true; } if tid <= types::never { return false; } n = m.types.node(tid); }
+    let tag = n.tag;
+    if tag == types::Tag.floating32 || tag == types::Tag.floating64 { return true; }
+    if tag == types::Tag.variable {
+        for i in 0..float_tids_len {
+            if float_tids[i] == tid { return true; }
+        }
+    }
+    return false;
+}
+fn nanAssocOpTargetEnv(g: Generator&, m: const Module&, id: u32, env: const Env&) -> BindingRef, bool {
+    let n = m.node(id);
+    if n.tag != core::Tag.associated { return BindingRef { 0, 0 }, false; }
+    let lty, lok = lowerInEnv(g, m, m.typeOf(n.a), env);
+    if !lok { return BindingRef { 0, 0 }, false; }
+    var rty: Ty = wasmty::never;
+    let has_right = n.b != 0;
+    if has_right {
+        let rt, rok = lowerInEnv(g, m, m.typeOf(n.b), env);
+        if !rok { return BindingRef { 0, 0 }, false; }
+        rty = rt;
+    }
+    if n.op != core::Op.none && isScalarTag(tagOf(g, lty)) && (!has_right || isScalarTag(tagOf(g, rty))) {
+        return BindingRef { 0, 0 }, false;
+    }
+    let target, has_target, _ = operatorTarget(g, m, n, lty, rty, has_right);
+    return target, has_target;
+}
+fn followNanAlias(g: const Generator&, start: BindingRef) -> BindingRef {
+    var cur = start;
+    for step in 0..8 {
+        if !g.hasUnit(cur.unit) { return cur; }
+        let tm .= g.units[cur.unit - 1];
+        var value = tm.binding(cur.binding).initializer;
+        let body .= tm.body(cur.binding);
+        if body {
+            if body.is_function { return cur; }
+            value = body.root;
+        }
+        let inner = scratchReturned(tm, unwrapSingleBody(tm, value));
+        if inner == 0 || tm.node(inner).tag != core::Tag.reference { return cur; }
+        let next = g.resolve(tm, tm.reference(inner));
+        if next == cur { return cur; }
+        cur = next;
+    }
+    return cur;
+}
+recursive fn collectPatternBinds(m: const Module&, pat_id: u32, out: u32[16]&, len: i64&, depth: i64) -> bool {
+    if pat_id == 0 || depth > 6 { return false; }
+    let pat = m.pattern(pat_id);
+    match pat.tag {
+        wildcard => { return true; },
+        bind => {
+            if pat.a == 0 { return true; }
+            if len >= 16 { return false; }
+            out[len] = pat.a;
+            len += 1;
+            return true;
+        },
+        product => {
+            for ch in m.patternChildren(pat_id) {
+                if !collectPatternBinds(m, ch, out, len, depth + 1) { return false; }
+            }
+            return true;
+        },
+        record_payload => {
+            if pat.b == 0 { return true; }
+            return collectPatternBinds(m, pat.b, out, len, depth + 1);
+        },
+        constructor => {
+            if pat.b == 0 { return true; }
+            return collectPatternBinds(m, pat.b, out, len, depth + 1);
+        },
+        _ => { return false; },
+    }
+}
+var nan_active: u64[16] = [0; 16];
+var nan_active_len: i64 = 0;
+
+recursive fn scanCalleeNanUses(
+    g: Generator&,
+    m: const Module&,
+    id: u32,
+    safe_ref: bool,
+    dest_bind: u32,
+    root_id: u32,
+    block_id: u32,
+    block_safe: bool,
+    block_dest: u32,
+    float_tids: const TId[16]&,
+    float_tids_len: i64,
+    obs: u32[128]&,
+    obs_len: i64&,
+    edge_src: u32[128]&,
+    edge_dst: u32[128]&,
+    edge_len: i64&,
+    overflow: bool&,
+    left: i64&,
+    depth: i64,
+    min_cycle: i64&,
+    hit_limit: bool&,
+) {
+    if id == 0 || overflow { return; }
+    if left <= 0 { overflow = true; return; }
+    left -= 1;
+    let n = m.node(id);
+    match n.tag {
+        constant, panic => {},
+        reference => {
+            let b = localRef(m, id);
+            if b != 0 && !safe_ref {
+                if dest_bind != 0 {
+                    nanSmallEdgeAdd(edge_src, edge_dst, edge_len, b, dest_bind, overflow);
+                } else {
+                    nanObsAdd(obs, obs_len, b, overflow);
+                }
+            }
+        },
+        scalar => {
+            let is_f = isCalleeFloatExpr(m, n.a, float_tids, float_tids_len);
+            let is_v = isF32x4CoreExpr(m, n.a) || isF64x2CoreExpr(m, n.a);
+            if (is_f || is_v) && (n.op == core::Op.neg || n.op == core::Op.abs) {
+                scanCalleeNanUses(g, m, n.a, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                return;
+            }
+            let consumer = (is_f && isCanonicalF32Consumer(n.op)) || (is_v && (isCanonicalF32Consumer(n.op) || canonicalV128Producer(n.op)));
+            if consumer {
+                scanCalleeNanUses(g, m, n.a, true, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                if n.b != 0 { scanCalleeNanUses(g, m, n.b, true, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit); }
+                return;
+            }
+            if n.c == 1 {
+                let empty_env = Env {};
+                let op_t, has_op_t = nanScalarOpTargetEnv(g, m, id, empty_env);
+                if has_op_t {
+                    let arity: i64 = if n.b != 0 { 2 } else { 1 };
+                    var fmask: u32 = 0;
+                    if isCalleeFloatExpr(m, n.a, float_tids, float_tids_len) { fmask |= 1; }
+                    if n.b != 0 && isCalleeFloatExpr(m, n.b, float_tids, float_tids_len) { fmask |= 2; }
+                    let always_m, ret_safe_m = calleeNanParamSummaryRec(g, op_t, arity, fmask, depth + 1, min_cycle, hit_limit);
+                    let a_safe = (always_m & 1) != 0 || (safe_ref && (ret_safe_m & 1) != 0);
+                    let a_dest: u32 = if !a_safe && (ret_safe_m & 1) != 0 { dest_bind } else { 0 };
+                    scanCalleeNanUses(g, m, n.a, a_safe, a_dest, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                    if n.b != 0 {
+                        let b_safe = (always_m & 2) != 0 || (safe_ref && (ret_safe_m & 2) != 0);
+                        let b_dest: u32 = if !b_safe && (ret_safe_m & 2) != 0 { dest_bind } else { 0 };
+                        scanCalleeNanUses(g, m, n.b, b_safe, b_dest, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                    }
+                    return;
+                }
+            }
+            scanCalleeNanUses(g, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            if n.b != 0 { scanCalleeNanUses(g, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit); }
+        },
+        associated => {
+            let is_f = isCalleeFloatExpr(m, n.a, float_tids, float_tids_len);
+            if is_f && (n.op == core::Op.neg || n.op == core::Op.abs) {
+                scanCalleeNanUses(g, m, n.a, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                return;
+            }
+            let consumer = n.op != core::Op.none && is_f && isCanonicalF32Consumer(n.op);
+            if consumer {
+                scanCalleeNanUses(g, m, n.a, true, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                if n.b != 0 { scanCalleeNanUses(g, m, n.b, true, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit); }
+                return;
+            }
+            {
+                let empty_env = Env {};
+                let op_t, has_op_t = nanAssocOpTargetEnv(g, m, id, empty_env);
+                if has_op_t {
+                    let arity: i64 = if n.b != 0 { 2 } else { 1 };
+                    var fmask: u32 = 0;
+                    if is_f { fmask |= 1; }
+                    if n.b != 0 && isCalleeFloatExpr(m, n.b, float_tids, float_tids_len) { fmask |= 2; }
+                    let always_m, ret_safe_m = calleeNanParamSummaryRec(g, op_t, arity, fmask, depth + 1, min_cycle, hit_limit);
+                    let a_safe = (always_m & 1) != 0 || (safe_ref && (ret_safe_m & 1) != 0);
+                    let a_dest: u32 = if !a_safe && (ret_safe_m & 1) != 0 { dest_bind } else { 0 };
+                    scanCalleeNanUses(g, m, n.a, a_safe, a_dest, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                    if n.b != 0 {
+                        let b_safe = (always_m & 2) != 0 || (safe_ref && (ret_safe_m & 2) != 0);
+                        let b_dest: u32 = if !b_safe && (ret_safe_m & 2) != 0 { dest_bind } else { 0 };
+                        scanCalleeNanUses(g, m, n.b, b_safe, b_dest, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                    }
+                    return;
+                }
+            }
+            scanCalleeNanUses(g, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            if n.b != 0 { scanCalleeNanUses(g, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit); }
+        },
+        bind => {
+            if n.c >= 2 {
+                nanObsAdd(obs, obs_len, n.a, overflow);
+                scanCalleeNanUses(g, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            } else {
+                scanCalleeNanUses(g, m, n.b, false, n.a, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            }
+        },
+        suite, use_batch => {
+            let ch = m.children(id);
+            for child, ci in ch {
+                if overflow { return; }
+                let is_last = ci + 1 == ch.len;
+                scanCalleeNanUses(g, m, child, if is_last { safe_ref } else { false }, if is_last { dest_bind } else { 0 }, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            }
+        },
+        block_ => {
+            let ch = m.children(id);
+            let nb = if n.c == 0 { id } else { 0 };
+            for child, ci in ch {
+                if overflow { return; }
+                let is_last = ci + 1 == ch.len && n.c == 0;
+                scanCalleeNanUses(g, m, child, if is_last { safe_ref } else { false }, if is_last { dest_bind } else { 0 }, root_id, nb, safe_ref, dest_bind, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            }
+        },
+        return_ => {
+            if n.c == 0 && (n.b == root_id || n.b == 0) {
+                scanCalleeNanUses(g, m, n.a, false, 0xfffffffe, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            } else if n.c == 0 && block_id != 0 && n.b == block_id {
+                scanCalleeNanUses(g, m, n.a, block_safe, block_dest, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            } else {
+                scanCalleeNanUses(g, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            }
+        },
+        if_stmt, if_value => {
+            scanCalleeNanUses(g, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            let is_val = n.tag == core::Tag.if_value;
+            scanCalleeNanUses(g, m, n.b, if is_val { safe_ref } else { false }, if is_val { dest_bind } else { 0 }, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            scanCalleeNanUses(g, m, n.c, if is_val { safe_ref } else { false }, if is_val { dest_bind } else { 0 }, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            for merge in m.branchMerges(id) {
+                nanSmallEdgeAdd(edge_src, edge_dst, edge_len, merge.then_binding, merge.result, overflow);
+                nanSmallEdgeAdd(edge_src, edge_dst, edge_len, merge.else_binding, merge.result, overflow);
+            }
+        },
+        match_ => {
+            for inp in m.matchInputs(id) {
+                if overflow { return; }
+                scanCalleeNanUses(g, m, inp, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            }
+            for arm in m.matchArms(id) {
+                if overflow { return; }
+                scanCalleeNanUses(g, m, arm.guard_, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                scanCalleeNanUses(g, m, arm.body, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            }
+            for merge in m.branchMerges(id) {
+                nanSmallEdgeAdd(edge_src, edge_dst, edge_len, merge.then_binding, merge.result, overflow);
+                nanSmallEdgeAdd(edge_src, edge_dst, edge_len, merge.else_binding, merge.result, overflow);
+            }
+        },
+        pattern_bind => {
+            let src_b = localRef(m, n.b);
+            if n.c == 0 && src_b != 0 {
+                var pbs: u32[16] = [0; 16];
+                var plen: i64 = 0;
+                if collectPatternBinds(m, n.a, pbs, plen, 0) {
+                    for pi in 0..plen { nanSmallEdgeAdd(edge_src, edge_dst, edge_len, src_b, pbs[pi], overflow); }
+                    return;
+                }
+            }
+            scanCalleeNanUses(g, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            scanCalleeNanUses(g, m, n.c, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+        },
+        product, record => {
+            for child in m.children(id) {
+                if overflow { return; }
+                scanCalleeNanUses(g, m, child, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            }
+        },
+        construct => {
+            scanCalleeNanUses(g, m, n.b, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+        },
+        project => {
+            let empty_env = Env {};
+            if isPhysicalNanProjectionEnv(g, m, id, empty_env) {
+                scanCalleeNanUses(g, m, n.a, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                return;
+            }
+            let is_f = isCalleeFloatExpr(m, n.a, float_tids, float_tids_len);
+            if is_f {
+                let sp = m.fieldSpelling(m.projection(n.b).field);
+                if sp.present {
+                    if sp.value == "abs" || sp.value == "neg" {
+                        scanCalleeNanUses(g, m, n.a, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                        return;
+                    }
+                    if sp.value == "sqrt" || sp.value == "floor" || sp.value == "ceil" || sp.value == "trunc" {
+                        scanCalleeNanUses(g, m, n.a, true, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                        return;
+                    }
+                }
+            }
+            {
+                let lowered, ok = lowerInEnv(g, m, m.typeOf(n.a), empty_env);
+                if ok {
+                    let identity, has_id = g.receiverIdentity(lowered);
+                    if has_id {
+                        let target, has_t = g.dispatchTarget(m, identity, m.projection(n.b).field, types::Operator.none);
+                        if has_t {
+                            let fmask: u32 = if is_f { 1 } else { 0 };
+                            let always_m, ret_safe_m = calleeNanParamSummaryRec(g, target, 1, fmask, depth + 1, min_cycle, hit_limit);
+                            let p_safe = (always_m & 1) != 0 || (safe_ref && (ret_safe_m & 1) != 0);
+                            let p_dest: u32 = if !p_safe && (ret_safe_m & 1) != 0 { dest_bind } else { 0 };
+                            scanCalleeNanUses(g, m, n.a, p_safe, p_dest, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                            return;
+                        }
+                    }
+                }
+            }
+            scanCalleeNanUses(g, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+        },
+        call => {
+            let info = m.call(id);
+            let args = info.arguments;
+            var always_m: u32 = 0;
+            var ret_safe_m: u32 = 0;
+            if args.len >= 1 && args.len <= 16 {
+                var fmask: u32 = 0;
+                for arg, ai in args {
+                    if isCalleeFloatExpr(m, arg, float_tids, float_tids_len) { fmask |= ((1 as u32) << (ai as u32)); }
+                }
+                let raw_target = g.resolve(m, info.target);
+                let resolved = followNanAlias(g, raw_target);
+                var is_prim = false;
+                if g.hasUnit(resolved.unit) {
+                    let rtm .= g.units[resolved.unit - 1];
+                    let palias, has_palias = primitiveAlias(rtm, resolved.binding);
+                    if has_palias {
+                        is_prim = true;
+                        let pinfo = rtm.primitive(palias);
+                        if pinfo.kind == core::PrimitiveKind.scalar && (pinfo.arity as i64) == args.len {
+                            if isCanonicalF32Consumer(pinfo.op) && (fmask & 1) != 0 {
+                                let all_bits: u32 = ((1 as u32) << (args.len as u32)) - 1;
+                                always_m = all_bits;
+                                ret_safe_m = all_bits;
+                            } else if (pinfo.op == core::Op.neg || pinfo.op == core::Op.abs) && (fmask & 1) != 0 {
+                                ret_safe_m = 1;
+                            }
+                        }
+                    }
+                }
+                if !is_prim {
+                    always_m, ret_safe_m = calleeNanParamSummaryRec(g, resolved, args.len, fmask, depth + 1, min_cycle, hit_limit);
+                }
+            }
+            for arg, ai in args {
+                if overflow { return; }
+                let is_alw = ai < 16 && ((always_m >> (ai as u32)) & 1) != 0;
+                let is_ret = ai < 16 && ((ret_safe_m >> (ai as u32)) & 1) != 0;
+                let a_safe = is_alw || (safe_ref && is_ret);
+                let a_dest: u32 = if !a_safe && is_ret { dest_bind } else { 0 };
+                scanCalleeNanUses(g, m, arg, a_safe, a_dest, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            }
+        },
+        logical => {
+            scanCalleeNanUses(g, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            scanCalleeNanUses(g, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+        },
+        apply => {
+            var cargs: u32[8] = [0; 8];
+            var clen: i64 = 0;
+            var cur = id;
+            while m.node(cur).tag == core::Tag.apply && clen < 8 {
+                cargs[clen] = m.node(cur).b;
+                clen += 1;
+                cur = m.node(cur).a;
+            }
+            let hn = m.node(cur);
+            if hn.tag == core::Tag.reference && localRef(m, cur) == 0 && clen > 0 {
+                var fmask: u32 = 0;
+                for step in 0..clen {
+                    if isCalleeFloatExpr(m, cargs[clen - 1 - step], float_tids, float_tids_len) { fmask |= ((1 as u32) << (step as u32)); }
+                }
+                let raw_t = g.resolve(m, m.reference(cur));
+                let resolved = followNanAlias(g, raw_t);
+                var always_m: u32 = 0;
+                var ret_safe_m: u32 = 0;
+                var is_prim = false;
+                if g.hasUnit(resolved.unit) {
+                    let rtm .= g.units[resolved.unit - 1];
+                    let palias, has_palias = primitiveAlias(rtm, resolved.binding);
+                    if has_palias {
+                        is_prim = true;
+                        let pinfo = rtm.primitive(palias);
+                        if pinfo.kind == core::PrimitiveKind.scalar && (pinfo.arity as i64) == clen {
+                            if isCanonicalF32Consumer(pinfo.op) && (fmask & 1) != 0 {
+                                let all_bits: u32 = ((1 as u32) << (clen as u32)) - 1;
+                                always_m = all_bits;
+                                ret_safe_m = all_bits;
+                            } else if (pinfo.op == core::Op.neg || pinfo.op == core::Op.abs) && (fmask & 1) != 0 {
+                                ret_safe_m = 1;
+                            }
+                        }
+                    }
+                }
+                if !is_prim {
+                    always_m, ret_safe_m = calleeNanParamSummaryRec(g, resolved, clen, fmask, depth + 1, min_cycle, hit_limit);
+                }
+                for step in 0..clen {
+                    if overflow { return; }
+                    let arg = cargs[clen - 1 - step];
+                    let is_alw = ((always_m >> (step as u32)) & 1) != 0;
+                    let is_ret = ((ret_safe_m >> (step as u32)) & 1) != 0;
+                    let a_safe = is_alw || (safe_ref && is_ret);
+                    let a_dest: u32 = if !a_safe && is_ret { dest_bind } else { 0 };
+                    scanCalleeNanUses(g, m, arg, a_safe, a_dest, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                }
+                return;
+            }
+            if hn.tag == core::Tag.project && clen > 0 {
+                let empty_env = Env {};
+                let lowered, ok = lowerInEnv(g, m, m.typeOf(hn.a), empty_env);
+                if ok {
+                    let identity, has_id = g.receiverIdentity(lowered);
+                    if has_id {
+                        let target, has_t = g.dispatchTarget(m, identity, m.projection(hn.b).field, types::Operator.none);
+                        if has_t {
+                            var fmask: u32 = 0;
+                            if isCalleeFloatExpr(m, hn.a, float_tids, float_tids_len) { fmask |= 1; }
+                            for step in 0..clen {
+                                if isCalleeFloatExpr(m, cargs[clen - 1 - step], float_tids, float_tids_len) { fmask |= ((1 as u32) << ((1 + step) as u32)); }
+                            }
+                            let always_m, ret_safe_m = calleeNanParamSummaryRec(g, target, 1 + clen, fmask, depth + 1, min_cycle, hit_limit);
+                            let r_safe = (always_m & 1) != 0 || (safe_ref && (ret_safe_m & 1) != 0);
+                            let r_dest: u32 = if !r_safe && (ret_safe_m & 1) != 0 { dest_bind } else { 0 };
+                            scanCalleeNanUses(g, m, hn.a, r_safe, r_dest, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                            for step in 0..clen {
+                                if overflow { return; }
+                                let arg = cargs[clen - 1 - step];
+                                let bit = (1 + step) as u32;
+                                let is_alw = ((always_m >> bit) & 1) != 0;
+                                let is_ret = ((ret_safe_m >> bit) & 1) != 0;
+                                let a_safe = is_alw || (safe_ref && is_ret);
+                                let a_dest: u32 = if !a_safe && is_ret { dest_bind } else { 0 };
+                                scanCalleeNanUses(g, m, arg, a_safe, a_dest, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+            scanCalleeNanUses(g, m, cur, false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            for step in 0..clen {
+                if overflow { return; }
+                scanCalleeNanUses(g, m, cargs[clen - 1 - step], false, 0, root_id, block_id, block_safe, block_dest, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, left, depth, min_cycle, hit_limit);
+            }
+        },
+        closure => {
+            for cap in m.closureCaptures(id) { nanObsAdd(obs, obs_len, cap, overflow); }
+        },
+        _ => { overflow = true; },
+    }
+}
+recursive fn calleeNanParamSummaryRec(g: Generator&, target: BindingRef, arity: i64, float_arg_mask: u32, depth: i64, min_cycle: i64&, hit_limit: bool&) -> u32, u32 {
+    if arity <= 0 || arity > 16 || !g.hasUnit(target.unit) { return 0, 0; }
+    let resolved = followNanAlias(g, target);
+    if !g.hasUnit(resolved.unit) { return 0, 0; }
+    let rtm .= g.units[resolved.unit - 1];
+    let palias, has_palias = primitiveAlias(rtm, resolved.binding);
+    if has_palias {
+        let pinfo = rtm.primitive(palias);
+        if pinfo.kind == core::PrimitiveKind.scalar && (pinfo.arity as i64) == arity {
+            if isCanonicalF32Consumer(pinfo.op) && (float_arg_mask & 1) != 0 {
+                let all_bits: u32 = ((1 as u32) << (arity as u32)) - 1;
+                return all_bits, all_bits;
+            }
+            if (pinfo.op == core::Op.neg || pinfo.op == core::Op.abs) && (float_arg_mask & 1) != 0 {
+                return 0, 1;
+            }
+        }
+        return 0, 0;
+    }
+    let can_key = arity <= 15 && resolved.binding < 0x100000;
+    let cache_key: u64 = ((resolved.unit as u64) << 44) | (((resolved.binding as u64) & 0xfffff) << 24) | (((arity as u64) & 0xf) << 16) | ((float_arg_mask as u64) & 0xffff);
+    if can_key {
+        let cached_val, hit_cache = emit::nan_param_cache.get(cache_key);
+        if hit_cache {
+            return (cached_val >> 1) & 0x7fff, (cached_val >> 16) & 0x7fff;
+        }
+        for ai in 0..nan_active_len {
+            if nan_active[ai] == cache_key {
+                if ai < min_cycle { min_cycle = ai; }
+                return 0, 0;
+            }
+        }
+    }
+    if depth >= 6 || nan_active_len >= 16 {
+        hit_limit = true;
+        return 0, 0;
+    }
+    let body .= rtm.body(resolved.binding);
+    if body && body.exported {
+        if can_key { emit::nan_param_cache.put(cache_key, 1); }
+        return 0, 0;
+    }
+    let pushed_slot = nan_active_len;
+    if can_key {
+        nan_active[nan_active_len] = cache_key;
+        nan_active_len += 1;
+    }
+    var sub_cycle: i64 = 99;
+    var sub_limit = false;
+    var out_am: u32 = 0;
+    var out_rm: u32 = 0;
+    // Const partial application (e.g. `const saturate = clamp 0.0 1.0`).
+    if !body || !body.is_function {
+        let raw_val = if body { body.root } else { rtm.binding(resolved.binding).initializer };
+        let inner = scratchReturned(rtm, unwrapSingleBody(rtm, raw_val));
+        if inner != 0 && rtm.node(inner).tag == core::Tag.call {
+            let ci = rtm.call(inner);
+            let pre_n = ci.arguments.len;
+            if pre_n >= 1 && pre_n + arity <= 16 {
+                var full_fmask: u32 = (float_arg_mask << (pre_n as u32)) & 0xffff;
+                for pa, pi in ci.arguments {
+                    let pt = rtm.typeOf(pa);
+                    if pt == types::f32_type || pt == types::f64_type {
+                        full_fmask |= ((1 as u32) << (pi as u32));
+                    } else if pt > types::never {
+                        var pn = rtm.types.node(pt);
+                        if pn.tag == types::Tag.usage {
+                            if pn.a == types::f32_type || pn.a == types::f64_type { full_fmask |= ((1 as u32) << (pi as u32)); continue; }
+                            if pn.a <= types::never { continue; }
+                            pn = rtm.types.node(pn.a);
+                        }
+                        if pn.tag == types::Tag.floating32 || pn.tag == types::Tag.floating64 {
+                            full_fmask |= ((1 as u32) << (pi as u32));
+                        }
+                    }
+                }
+                let am, rm = calleeNanParamSummaryRec(g, g.resolve(rtm, ci.target), pre_n + arity, full_fmask, depth + 1, sub_cycle, sub_limit);
+                out_am = am >> (pre_n as u32);
+                out_rm = rm >> (pre_n as u32);
+            }
+        } else if inner != 0 && rtm.node(inner).tag == core::Tag.apply {
+            var pargs: u32[8] = [0; 8];
+            var pre_n: i64 = 0;
+            var cur_a = inner;
+            while rtm.node(cur_a).tag == core::Tag.apply && pre_n < 8 {
+                pargs[pre_n] = rtm.node(cur_a).b;
+                pre_n += 1;
+                cur_a = rtm.node(cur_a).a;
+            }
+            if pre_n >= 1 && pre_n + arity <= 16 && rtm.node(cur_a).tag == core::Tag.reference && localRef(rtm, cur_a) == 0 {
+                var full_fmask: u32 = (float_arg_mask << (pre_n as u32)) & 0xffff;
+                for step in 0..pre_n {
+                    let pa = pargs[pre_n - 1 - step];
+                    let pt = rtm.typeOf(pa);
+                    if pt == types::f32_type || pt == types::f64_type {
+                        full_fmask |= ((1 as u32) << (step as u32));
+                    } else if pt > types::never {
+                        var pn = rtm.types.node(pt);
+                        if pn.tag == types::Tag.usage {
+                            if pn.a == types::f32_type || pn.a == types::f64_type { full_fmask |= ((1 as u32) << (step as u32)); continue; }
+                            if pn.a <= types::never { continue; }
+                            pn = rtm.types.node(pn.a);
+                        }
+                        if pn.tag == types::Tag.floating32 || pn.tag == types::Tag.floating64 {
+                            full_fmask |= ((1 as u32) << (step as u32));
+                        }
+                    }
+                }
+                let am, rm = calleeNanParamSummaryRec(g, g.resolve(rtm, rtm.reference(cur_a)), pre_n + arity, full_fmask, depth + 1, sub_cycle, sub_limit);
+                out_am = am >> (pre_n as u32);
+                out_rm = rm >> (pre_n as u32);
+            }
+        }
+    } else {
+        let params = rtm.bodyParameters(body);
+        if params.len == arity {
+            var float_tids: TId[16] = [0; 16];
+            var float_tids_len: i64 = 0;
+            for p, pi in params {
+                if ((float_arg_mask >> (pi as u32)) & 1) != 0 {
+                    let pty = rtm.binding(p.binding).ty;
+                    if pty > types::never && rtm.types.node(pty).tag == types::Tag.variable {
+                        var seen = false;
+                        for fi in 0..float_tids_len { if float_tids[fi] == pty { seen = true; break; } }
+                        if !seen { float_tids[float_tids_len] = pty; float_tids_len += 1; }
+                    }
+                }
+            }
+            var obs: u32[128] = [0; 128];
+            var obs_len: i64 = 0;
+            var edge_src: u32[128] = [0; 128];
+            var edge_dst: u32[128] = [0; 128];
+            var edge_len: i64 = 0;
+            var overflow = false;
+            var budget: i64 = 256;
+            scanCalleeNanUses(g, rtm, body.root, false, 0xfffffffe, body.root, 0, false, 0, float_tids, float_tids_len, obs, obs_len, edge_src, edge_dst, edge_len, overflow, budget, depth, sub_cycle, sub_limit);
+            if !overflow {
+                // Pass 1: return value IS NaN-observed -> compute safe_always_mask.
+                var obs1: u32[128] = obs;
+                var obs1_len = obs_len;
+                nanObsAdd(obs1, obs1_len, 0xfffffffe, overflow);
+                var changed = !overflow;
+                var pass: i64 = 0;
+                while changed && pass < 16 {
+                    changed = false;
+                    pass += 1;
+                    for ei in 0..edge_len {
+                        if nanObsHas(obs1, obs1_len, edge_dst[ei]) && !nanObsHas(obs1, obs1_len, edge_src[ei]) {
+                            nanObsAdd(obs1, obs1_len, edge_src[ei], overflow);
+                            if overflow { break; }
+                            changed = true;
+                        }
+                    }
+                    if overflow { break; }
+                }
+                if !overflow && !changed {
+                    // Pass 2: return value is NOT NaN-observed -> compute safe_if_ret_safe_mask.
+                    var obs2: u32[128] = obs;
+                    var obs2_len = obs_len;
+                    changed = true;
+                    pass = 0;
+                    while changed && pass < 16 {
+                        changed = false;
+                        pass += 1;
+                        for ei in 0..edge_len {
+                            if nanObsHas(obs2, obs2_len, edge_dst[ei]) && !nanObsHas(obs2, obs2_len, edge_src[ei]) {
+                                nanObsAdd(obs2, obs2_len, edge_src[ei], overflow);
+                                if overflow { break; }
+                                changed = true;
+                            }
+                        }
+                        if overflow { break; }
+                    }
+                    if !overflow && !changed {
+                        for p, pi in params {
+                            if !nanObsHas(obs1, obs1_len, p.binding) { out_am |= ((1 as u32) << (pi as u32)); }
+                            if !nanObsHas(obs2, obs2_len, p.binding) { out_rm |= ((1 as u32) << (pi as u32)); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if can_key {
+        nan_active_len = pushed_slot;
+        if depth == 0 || (!sub_limit && sub_cycle >= pushed_slot) {
+            let packed: u32 = 1 | ((out_am & 0x7fff) << 1) | ((out_rm & 0x7fff) << 16);
+            emit::nan_param_cache.put(cache_key, packed);
+        }
+    }
+    if sub_cycle < min_cycle { min_cycle = sub_cycle; }
+    if sub_limit { hit_limit = true; }
+    return out_am, out_rm;
+}
+fn calleeNanParamSummary(g: Generator&, target: BindingRef, arity: i64, float_arg_mask: u32, depth: i64) -> u32, u32 {
+    var min_cycle: i64 = 99;
+    var hit_limit = false;
+    return calleeNanParamSummaryRec(g, target, arity, float_arg_mask, depth, min_cycle, hit_limit);
+}
+fn nanProjectReceiverMasks(g: Generator&, f: const Fn&, m: const Module&, id: u32, use_env: bool) -> u32, u32 {
+    let n = m.node(id);
+    if n.tag != core::Tag.project { return 0, 0; }
+    let empty_env = Env {};
+    if isPhysicalNanProjectionEnv(g, m, id, if use_env { f.env } else { empty_env }) { return 0, 1; }
+    let rty_id = m.typeOf(n.a);
+    let is_f = if use_env { isFloatCoreExpr(g, f, m, n.a) } else {
+        rty_id == types::f32_type || rty_id == types::f64_type ||
+            (rty_id > types::never && (m.types.node(rty_id).tag == types::Tag.floating32 || m.types.node(rty_id).tag == types::Tag.floating64))
+    };
+    if is_f {
+        let sp = m.fieldSpelling(m.projection(n.b).field);
+        if sp.present {
+            if sp.value == "abs" || sp.value == "neg" { return 0, 1; }
+            if sp.value == "sqrt" || sp.value == "floor" || sp.value == "ceil" || sp.value == "trunc" { return 1, 1; }
+            if sp.value == "to_bits" { return 0, 0; }
+        }
+    }
+    let lowered, ok = if use_env { lowerInEnv(g, m, rty_id, f.env) } else { lowerInEnv(g, m, rty_id, Env {}) };
+    if !ok { return 0, 0; }
+    let identity, has_id = g.receiverIdentity(lowered);
+    if !has_id { return 0, 0; }
+    let target, has_t = g.dispatchTarget(m, identity, m.projection(n.b).field, types::Operator.none);
+    if !has_t { return 0, 0; }
+    let fmask: u32 = if is_f { 1 } else { 0 };
+    return calleeNanParamSummary(g, target, 1, fmask, 0);
+}
+fn addNanEdge(src_arr: u32[2048]&, dst_arr: u32[2048]&, len: i64&, src: u32, dst: u32) -> bool {
     if src == 0 || dst == 0 || src == dst { return true; }
-    if len >= 512 { return false; }
+    if len >= 2048 { return false; }
     src_arr[len] = src;
     dst_arr[len] = dst;
     len += 1;
@@ -4368,8 +5127,13 @@ recursive fn scanNanUses(
     m: const Module&,
     id: u32,
     safe_ref: bool,
-    edge_src: u32[512]&,
-    edge_dst: u32[512]&,
+    dest_bind: u32,
+    root_id: u32,
+    block_id: u32,
+    block_safe: bool,
+    block_dest: u32,
+    edge_src: u32[2048]&,
+    edge_dst: u32[2048]&,
     edge_len: i64&,
     overflow: bool&,
     left: i64&,
@@ -4382,38 +5146,77 @@ recursive fn scanNanUses(
         constant, panic => {},
         reference => {
             let b = localRef(m, id);
-            if b != 0 && !safe_ref { markNanObserved(g, f, b); }
+            if b != 0 && !safe_ref {
+                if dest_bind != 0 {
+                    if !addNanEdge(edge_src, edge_dst, edge_len, b, dest_bind) { overflow = true; }
+                } else {
+                    markNanObserved(g, f, b);
+                }
+            }
         },
         scalar => {
-            let t = m.types.node(m.typeOf(n.a)).tag;
-            let is_f = t == types::Tag.floating32 || t == types::Tag.floating64;
+            let is_f = isFloatCoreExpr(g, f, m, n.a);
             let is_v = isF32x4CoreExpr(m, n.a) || isF64x2CoreExpr(m, n.a);
+            if (is_f || is_v) && (n.op == core::Op.neg || n.op == core::Op.abs) {
+                scanNanUses(g, f, m, n.a, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                return;
+            }
             let consumer = (is_f && isCanonicalF32Consumer(n.op)) || (is_v && (isCanonicalF32Consumer(n.op) || canonicalV128Producer(n.op)));
-            scanNanUses(g, f, m, n.a, consumer, edge_src, edge_dst, edge_len, overflow, left);
-            if n.b != 0 { scanNanUses(g, f, m, n.b, consumer, edge_src, edge_dst, edge_len, overflow, left); }
+            if consumer {
+                scanNanUses(g, f, m, n.a, true, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                if n.b != 0 { scanNanUses(g, f, m, n.b, true, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left); }
+                return;
+            }
+            if n.c == 1 {
+                let op_t, has_op_t = nanScalarOpTarget(g, f, m, id, true);
+                if has_op_t {
+                    let arity: i64 = if n.b != 0 { 2 } else { 1 };
+                    var fmask: u32 = 0;
+                    if is_f { fmask |= 1; }
+                    if n.b != 0 && isFloatCoreExpr(g, f, m, n.b) { fmask |= 2; }
+                    let always_m, ret_safe_m = calleeNanParamSummary(g, op_t, arity, fmask, 0);
+                    let a_safe = (always_m & 1) != 0 || (safe_ref && (ret_safe_m & 1) != 0);
+                    let a_dest: u32 = if !a_safe && (ret_safe_m & 1) != 0 { dest_bind } else { 0 };
+                    scanNanUses(g, f, m, n.a, a_safe, a_dest, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                    if n.b != 0 {
+                        let b_safe = (always_m & 2) != 0 || (safe_ref && (ret_safe_m & 2) != 0);
+                        let b_dest: u32 = if !b_safe && (ret_safe_m & 2) != 0 { dest_bind } else { 0 };
+                        scanNanUses(g, f, m, n.b, b_safe, b_dest, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                    }
+                    return;
+                }
+            }
+            scanNanUses(g, f, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            if n.b != 0 { scanNanUses(g, f, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left); }
         },
         bind => {
             if n.c >= 2 {
                 markNanObserved(g, f, n.a);
-                scanNanUses(g, f, m, n.b, false, edge_src, edge_dst, edge_len, overflow, left);
+                scanNanUses(g, f, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             } else {
-                let rhs_b = localRef(m, n.b);
-                if rhs_b != 0 {
-                    if !addNanEdge(edge_src, edge_dst, edge_len, rhs_b, n.a) { overflow = true; }
-                } else {
-                    scanNanUses(g, f, m, n.b, false, edge_src, edge_dst, edge_len, overflow, left);
-                }
+                scanNanUses(g, f, m, n.b, false, n.a, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             }
         },
-        suite, use_batch, block_ => {
-            for child in m.children(id) {
-                scanNanUses(g, f, m, child, false, edge_src, edge_dst, edge_len, overflow, left);
+        suite, use_batch => {
+            let ch = m.children(id);
+            for child, ci in ch {
+                let is_last = ci + 1 == ch.len;
+                scanNanUses(g, f, m, child, if is_last { safe_ref } else { false }, if is_last { dest_bind } else { 0 }, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            }
+        },
+        block_ => {
+            let ch = m.children(id);
+            let nb = if n.c == 0 { id } else { 0 };
+            for child, ci in ch {
+                let is_last = ci + 1 == ch.len && n.c == 0;
+                scanNanUses(g, f, m, child, if is_last { safe_ref } else { false }, if is_last { dest_bind } else { 0 }, root_id, nb, safe_ref, dest_bind, edge_src, edge_dst, edge_len, overflow, left);
             }
         },
         if_stmt, if_value => {
-            scanNanUses(g, f, m, n.a, false, edge_src, edge_dst, edge_len, overflow, left);
-            scanNanUses(g, f, m, n.b, false, edge_src, edge_dst, edge_len, overflow, left);
-            scanNanUses(g, f, m, n.c, false, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            let is_val = n.tag == core::Tag.if_value;
+            scanNanUses(g, f, m, n.b, if is_val { safe_ref } else { false }, if is_val { dest_bind } else { 0 }, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, n.c, if is_val { safe_ref } else { false }, if is_val { dest_bind } else { 0 }, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             for merge in m.branchMerges(id) {
                 if !addNanEdge(edge_src, edge_dst, edge_len, merge.then_binding, merge.result) { overflow = true; }
                 if !addNanEdge(edge_src, edge_dst, edge_len, merge.else_binding, merge.result) { overflow = true; }
@@ -4421,11 +5224,11 @@ recursive fn scanNanUses(
         },
         match_ => {
             for inp in m.matchInputs(id) {
-                scanNanUses(g, f, m, inp, false, edge_src, edge_dst, edge_len, overflow, left);
+                scanNanUses(g, f, m, inp, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             }
             for arm in m.matchArms(id) {
-                scanNanUses(g, f, m, arm.guard_, false, edge_src, edge_dst, edge_len, overflow, left);
-                scanNanUses(g, f, m, arm.body, false, edge_src, edge_dst, edge_len, overflow, left);
+                scanNanUses(g, f, m, arm.guard_, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                scanNanUses(g, f, m, arm.body, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             }
             for merge in m.branchMerges(id) {
                 if !addNanEdge(edge_src, edge_dst, edge_len, merge.then_binding, merge.result) { overflow = true; }
@@ -4433,20 +5236,48 @@ recursive fn scanNanUses(
             }
         },
         pattern_bind => {
-            scanNanUses(g, f, m, n.b, false, edge_src, edge_dst, edge_len, overflow, left);
-            scanNanUses(g, f, m, n.c, false, edge_src, edge_dst, edge_len, overflow, left);
+            let src_b = localRef(m, n.b);
+            if n.c == 0 && src_b != 0 {
+                var pbs: u32[16] = [0; 16];
+                var plen: i64 = 0;
+                if collectPatternBinds(m, n.a, pbs, plen, 0) {
+                    for pi in 0..plen {
+                        if !addNanEdge(edge_src, edge_dst, edge_len, src_b, pbs[pi]) { overflow = true; }
+                    }
+                    return;
+                }
+            }
+            if n.c == 0 && m.pattern(n.a).tag == core::PatternTag.product && m.node(n.b).tag == core::Tag.product {
+                let pchs = m.patternChildren(n.a);
+                let vchs = m.children(n.b);
+                if pchs.len == vchs.len {
+                    for pci in 0..pchs.len {
+                        let cp = m.pattern(pchs[pci]);
+                        if cp.tag == core::PatternTag.bind {
+                            scanNanUses(g, f, m, vchs[pci], false, cp.a, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                        } else if cp.tag == core::PatternTag.wildcard {
+                            scanNanUses(g, f, m, vchs[pci], true, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                        } else {
+                            scanNanUses(g, f, m, vchs[pci], false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                        }
+                    }
+                    return;
+                }
+            }
+            scanNanUses(g, f, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, n.c, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
         },
         loop_ => {
             let linfo = m.loopInfo(id);
-            scanNanUses(g, f, m, linfo.first, false, edge_src, edge_dst, edge_len, overflow, left);
-            scanNanUses(g, f, m, linfo.end, false, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, linfo.first, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, linfo.end, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             for carry in m.loopCarries(id) {
                 if !addNanEdge(edge_src, edge_dst, edge_len, carry.incoming, carry.iteration) { overflow = true; }
                 if !addNanEdge(edge_src, edge_dst, edge_len, carry.incoming, carry.outgoing) { overflow = true; }
                 if !addNanEdge(edge_src, edge_dst, edge_len, carry.backedge, carry.iteration) { overflow = true; }
                 if !addNanEdge(edge_src, edge_dst, edge_len, carry.iteration, carry.outgoing) { overflow = true; }
             }
-            scanNanUses(g, f, m, linfo.body, false, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, linfo.body, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
         },
         break_ => {
             let vals = m.breakValues(id);
@@ -4461,56 +5292,172 @@ recursive fn scanNanUses(
                             if !addNanEdge(edge_src, edge_dst, edge_len, vb, carries[ci].outgoing) { overflow = true; }
                         }
                     } else {
-                        scanNanUses(g, f, m, child, false, edge_src, edge_dst, edge_len, overflow, left);
+                        scanNanUses(g, f, m, child, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
                     }
                 }
             } else {
                 for child in vals {
-                    scanNanUses(g, f, m, child, false, edge_src, edge_dst, edge_len, overflow, left);
+                    scanNanUses(g, f, m, child, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
                 }
             }
         },
-        return_, project, result_associated, fork_, trace => {
-            scanNanUses(g, f, m, n.a, false, edge_src, edge_dst, edge_len, overflow, left);
-        },
-        construct => {
-            scanNanUses(g, f, m, n.b, false, edge_src, edge_dst, edge_len, overflow, left);
-        },
-        product => {
-            for child in m.children(id) {
-                scanNanUses(g, f, m, child, safe_ref, edge_src, edge_dst, edge_len, overflow, left);
+        return_ => {
+            if n.c == 0 && (n.b == root_id || n.b == 0) {
+                scanNanUses(g, f, m, n.a, f.return_ignores_nan, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            } else if n.c == 0 && block_id != 0 && n.b == block_id {
+                scanNanUses(g, f, m, n.a, block_safe, block_dest, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            } else {
+                scanNanUses(g, f, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             }
         },
-        record, array, array_op, storage => {
+        project => {
+            let always_m, ret_safe_m = nanProjectReceiverMasks(g, f, m, id, true);
+            let p_safe = (always_m & 1) != 0 || (safe_ref && (ret_safe_m & 1) != 0);
+            let p_dest: u32 = if !p_safe && (ret_safe_m & 1) != 0 { dest_bind } else { 0 };
+            scanNanUses(g, f, m, n.a, p_safe, p_dest, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+        },
+        result_associated, fork_, trace => {
+            scanNanUses(g, f, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+        },
+        construct => {
+            scanNanUses(g, f, m, n.b, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+        },
+        product, record => {
             for child in m.children(id) {
-                scanNanUses(g, f, m, child, false, edge_src, edge_dst, edge_len, overflow, left);
+                scanNanUses(g, f, m, child, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            }
+        },
+        array, array_op, storage => {
+            for child in m.children(id) {
+                scanNanUses(g, f, m, child, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             }
         },
         update => {
             let change = m.updateInfo(id);
-            scanNanUses(g, f, m, change.root, false, edge_src, edge_dst, edge_len, overflow, left);
-            scanNanUses(g, f, m, change.value, false, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, change.root, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, change.value, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             for sel in m.updateSelectors(id) {
                 if sel.kind == core::UpdateKind.index {
-                    scanNanUses(g, f, m, sel.index, false, edge_src, edge_dst, edge_len, overflow, left);
+                    scanNanUses(g, f, m, sel.index, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
                 }
             }
         },
         associated => {
-            let t = m.types.node(m.typeOf(n.a)).tag;
-            let is_f = t == types::Tag.floating32 || t == types::Tag.floating64;
+            let is_f = isFloatCoreExpr(g, f, m, n.a);
+            if is_f && (n.op == core::Op.neg || n.op == core::Op.abs) {
+                scanNanUses(g, f, m, n.a, safe_ref, dest_bind, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                return;
+            }
             let consumer = n.op != core::Op.none && is_f && isCanonicalF32Consumer(n.op);
-            scanNanUses(g, f, m, n.a, consumer, edge_src, edge_dst, edge_len, overflow, left);
-            scanNanUses(g, f, m, n.b, consumer, edge_src, edge_dst, edge_len, overflow, left);
+            if consumer {
+                scanNanUses(g, f, m, n.a, true, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                if n.b != 0 { scanNanUses(g, f, m, n.b, true, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left); }
+                return;
+            }
+            let op_t, has_op_t = nanAssocOpTargetEnv(g, m, id, f.env);
+            if has_op_t {
+                let arity: i64 = if n.b != 0 { 2 } else { 1 };
+                var fmask: u32 = 0;
+                if is_f { fmask |= 1; }
+                if n.b != 0 && isFloatCoreExpr(g, f, m, n.b) { fmask |= 2; }
+                let always_m, ret_safe_m = calleeNanParamSummary(g, op_t, arity, fmask, 0);
+                let a_safe = (always_m & 1) != 0 || (safe_ref && (ret_safe_m & 1) != 0);
+                let a_dest: u32 = if !a_safe && (ret_safe_m & 1) != 0 { dest_bind } else { 0 };
+                scanNanUses(g, f, m, n.a, a_safe, a_dest, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                if n.b != 0 {
+                    let b_safe = (always_m & 2) != 0 || (safe_ref && (ret_safe_m & 2) != 0);
+                    let b_dest: u32 = if !b_safe && (ret_safe_m & 2) != 0 { dest_bind } else { 0 };
+                    scanNanUses(g, f, m, n.b, b_safe, b_dest, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                }
+                return;
+            }
+            scanNanUses(g, f, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
         },
-        logical, apply => {
-            scanNanUses(g, f, m, n.a, false, edge_src, edge_dst, edge_len, overflow, left);
-            scanNanUses(g, f, m, n.b, false, edge_src, edge_dst, edge_len, overflow, left);
+        logical => {
+            scanNanUses(g, f, m, n.a, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, n.b, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+        },
+        apply => {
+            var cargs: u32[8] = [0; 8];
+            var clen: i64 = 0;
+            var cur = id;
+            while m.node(cur).tag == core::Tag.apply && clen < 8 {
+                cargs[clen] = m.node(cur).b;
+                clen += 1;
+                cur = m.node(cur).a;
+            }
+            let hn = m.node(cur);
+            if hn.tag == core::Tag.reference && localRef(m, cur) == 0 && clen > 0 {
+                var fmask: u32 = 0;
+                for step in 0..clen {
+                    if isFloatCoreExpr(g, f, m, cargs[clen - 1 - step]) { fmask |= ((1 as u32) << (step as u32)); }
+                }
+                let always_m, ret_safe_m = calleeNanParamSummary(g, g.resolve(m, m.reference(cur)), clen, fmask, 0);
+                for step in 0..clen {
+                    let arg = cargs[clen - 1 - step];
+                    let is_alw = ((always_m >> (step as u32)) & 1) != 0;
+                    let is_ret = ((ret_safe_m >> (step as u32)) & 1) != 0;
+                    let a_safe = is_alw || (safe_ref && is_ret);
+                    let a_dest: u32 = if !a_safe && is_ret { dest_bind } else { 0 };
+                    scanNanUses(g, f, m, arg, a_safe, a_dest, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                }
+                return;
+            }
+            if hn.tag == core::Tag.project && clen > 0 {
+                let lowered, ok = lowerInEnv(g, m, m.typeOf(hn.a), f.env);
+                if ok {
+                    let identity, has_id = g.receiverIdentity(lowered);
+                    if has_id {
+                        let target, has_t = g.dispatchTarget(m, identity, m.projection(hn.b).field, types::Operator.none);
+                        if has_t {
+                            var fmask: u32 = 0;
+                            if isFloatCoreExpr(g, f, m, hn.a) { fmask |= 1; }
+                            for step in 0..clen {
+                                if isFloatCoreExpr(g, f, m, cargs[clen - 1 - step]) { fmask |= ((1 as u32) << ((1 + step) as u32)); }
+                            }
+                            let always_m, ret_safe_m = calleeNanParamSummary(g, target, 1 + clen, fmask, 0);
+                            let r_safe = (always_m & 1) != 0 || (safe_ref && (ret_safe_m & 1) != 0);
+                            let r_dest: u32 = if !r_safe && (ret_safe_m & 1) != 0 { dest_bind } else { 0 };
+                            scanNanUses(g, f, m, hn.a, r_safe, r_dest, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                            for step in 0..clen {
+                                let arg = cargs[clen - 1 - step];
+                                let bit = (1 + step) as u32;
+                                let is_alw = ((always_m >> bit) & 1) != 0;
+                                let is_ret = ((ret_safe_m >> bit) & 1) != 0;
+                                let a_safe = is_alw || (safe_ref && is_ret);
+                                let a_dest: u32 = if !a_safe && is_ret { dest_bind } else { 0 };
+                                scanNanUses(g, f, m, arg, a_safe, a_dest, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+            scanNanUses(g, f, m, cur, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            for step in 0..clen {
+                scanNanUses(g, f, m, cargs[clen - 1 - step], false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            }
         },
         call => {
+            let info = m.call(id);
+            let args = info.arguments;
             let consumer = callIsCanonicalFloatConsumer(g, m, id, true, safe_ref);
-            for arg in m.call(id).arguments {
-                scanNanUses(g, f, m, arg, consumer, edge_src, edge_dst, edge_len, overflow, left);
+            var always_m: u32 = 0;
+            var ret_safe_m: u32 = 0;
+            if !consumer && args.len >= 1 && args.len <= 16 {
+                var fmask: u32 = 0;
+                for arg, ai in args {
+                    if isFloatCoreExpr(g, f, m, arg) { fmask |= ((1 as u32) << (ai as u32)); }
+                }
+                always_m, ret_safe_m = calleeNanParamSummary(g, g.resolve(m, info.target), args.len, fmask, 0);
+            }
+            for arg, ai in args {
+                let is_alw = consumer || (ai < 16 && ((always_m >> (ai as u32)) & 1) != 0);
+                let is_ret = ai < 16 && ((ret_safe_m >> (ai as u32)) & 1) != 0;
+                let a_safe = is_alw || (safe_ref && is_ret);
+                let a_dest: u32 = if !a_safe && is_ret { dest_bind } else { 0 };
+                scanNanUses(g, f, m, arg, a_safe, a_dest, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             }
         },
         closure => {
@@ -4518,20 +5465,20 @@ recursive fn scanNanUses(
         },
         spark => {
             let sinfo = m.sparkInfo(id);
-            scanNanUses(g, f, m, sinfo.source, false, edge_src, edge_dst, edge_len, overflow, left);
-            scanNanUses(g, f, m, sinfo.end, false, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, sinfo.source, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, sinfo.end, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             let edims = m.sparkExtraDimCount(id);
             for dim in 0..edims {
-                scanNanUses(g, f, m, m.sparkExtraDimStart(id, dim), false, edge_src, edge_dst, edge_len, overflow, left);
-                scanNanUses(g, f, m, m.sparkExtraDimEnd(id, dim), false, edge_src, edge_dst, edge_len, overflow, left);
+                scanNanUses(g, f, m, m.sparkExtraDimStart(id, dim), false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
+                scanNanUses(g, f, m, m.sparkExtraDimEnd(id, dim), false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
             }
-            scanNanUses(g, f, m, sinfo.body, false, edge_src, edge_dst, edge_len, overflow, left);
+            scanNanUses(g, f, m, sinfo.body, false, 0, root_id, block_id, block_safe, block_dest, edge_src, edge_dst, edge_len, overflow, left);
         },
         _ => { overflow = true; },
     }
 }
 fn bindingIgnoresNanPayload(g: Generator&, f: Fn&, binding: u32) -> bool {
-    if binding == 0 || bindingCaptured(g, f, binding) { return false; }
+    if !g.s.float_bits_observable || binding == 0 || bindingCaptured(g, f, binding) { return false; }
     if !f.nan_elide_computed {
         f.nan_elide_computed = true;
         let m .= g.units[f.unit - 1];
@@ -4541,12 +5488,12 @@ fn bindingIgnoresNanPayload(g: Generator&, f: Fn&, binding: u32) -> bool {
             markNanObserved(g, f, 0xffffffff);
             return false;
         }
-        var edge_src: u32[512] = [0; 512];
-        var edge_dst: u32[512] = [0; 512];
+        var edge_src: u32[2048] = [0; 2048];
+        var edge_dst: u32[2048] = [0; 2048];
         var edge_len: i64 = 0;
         var overflow = false;
-        var budget: i64 = 4096;
-        scanNanUses(g, f, m, root, false, edge_src, edge_dst, edge_len, overflow, budget);
+        var budget: i64 = 16384;
+        scanNanUses(g, f, m, root, f.return_ignores_nan, 0, root, 0, false, 0, edge_src, edge_dst, edge_len, overflow, budget);
         if overflow {
             markNanObserved(g, f, 0xffffffff);
             return false;
@@ -4554,7 +5501,7 @@ fn bindingIgnoresNanPayload(g: Generator&, f: Fn&, binding: u32) -> bool {
         // Backwards fixed-point propagation along binding/carry/merge edges.
         var changed = true;
         var pass: i64 = 0;
-        while changed && pass < 16 {
+        while changed && pass < 32 {
             changed = false;
             pass += 1;
             for ei in 0..edge_len {
@@ -4571,6 +5518,29 @@ fn bindingIgnoresNanPayload(g: Generator&, f: Fn&, binding: u32) -> bool {
     }
     if isNanObserved(g, f, 0xffffffff) { return false; }
     return !isNanObserved(g, f, binding);
+}
+recursive fn patternBindingsIgnoreNan(g: Generator&, f: Fn&, m: const Module&, pat_id: u32, depth: i64) -> bool {
+    if pat_id == 0 || depth > 6 { return false; }
+    let pat = m.pattern(pat_id);
+    match pat.tag {
+        wildcard => { return true; },
+        bind => { return bindingIgnoresNanPayload(g, f, pat.a); },
+        product => {
+            for ch in m.patternChildren(pat_id) {
+                if !patternBindingsIgnoreNan(g, f, m, ch, depth + 1) { return false; }
+            }
+            return true;
+        },
+        record_payload => {
+            if pat.b == 0 { return true; }
+            return patternBindingsIgnoreNan(g, f, m, pat.b, depth + 1);
+        },
+        constructor => {
+            if pat.b == 0 { return true; }
+            return patternBindingsIgnoreNan(g, f, m, pat.b, depth + 1);
+        },
+        _ => { return false; },
+    }
 }
 recursive fn nodeReturnsBinding(m: const Module&, id: u32, binding: u32, depth: i64) -> bool {
     if id == 0 || binding == 0 || depth > 16 { return false; }

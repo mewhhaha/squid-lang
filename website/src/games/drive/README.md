@@ -780,6 +780,14 @@ The rubber around each side window tapers where the frame narrows at
 the sill or vent post. Its width is limited by the distance to the two
 adjoining edges in the plane of the pane.
 
+The cabin light mask in [aperture.ts](aperture.ts) integrates the actual
+side glass onto a 384 × 128 grid. As each projected edge crosses a
+texel, its signed height contributes to that column and the next.
+A sum along each row gives the clear fraction. Shared edges cancel,
+so a small translation of a long horizontal seal changes the light
+gradually. The test compares area and centroid to the triangle mesh
+before the mask is filtered for the sun and headlamps.
+
 The side windows in [sideglass.sq](sideglass.sq) follow the outlines of
 the door and rear quarter of each car. A row of common points joins the
 turned pillar, the frame and the glass seal. The door shut line and handle

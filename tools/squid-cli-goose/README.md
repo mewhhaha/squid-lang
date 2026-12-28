@@ -228,19 +228,80 @@ pub func group (combine: s -> s -> s)
   -> values =>
 ```
 
-The body starts four spaces in. Long literals, trailing comments and
-expressions without a safe break may exceed the limit. The embedded
-compiler lexer checks every token, comment and layout marker. The parser
-checks syntax nodes, roots, extra words and symbol identities, ignoring
-source spans for imports. On invalid input, disagreement or an unstable
-second pass the original bytes win. A clean format check therefore does
-not imply a successful `squid check`.
+The body starts four spaces in. When a comprehension needs multiple
+lines, keep a short element intact. Break before the generator bar and
+align further qualifiers with the first pattern.
+
+Before
+
+```squid
+func points samples =>
+  return #[(sample.position_x, sample.position_y) | sample <- samples, sample.visible, sample.count > 0]
+```
+
+After
+
+```squid
+func points samples =>
+  return #[
+    (sample.position_x, sample.position_y)
+    | sample <- samples,
+      sample.visible,
+      sample.count > 0
+  ]
+```
+
+For a long sum, keep products and negative literals together, and break
+after the binary sign. Balance two lines when possible. This example
+comes from `std/datetime.sq`.
+
+Before
+
+```squid
+  return days * SECS_PER_DAY + dt.hour.to_i64 * SECS_PER_HOUR + dt.minute.to_i64 * SECS_PER_MIN + dt.second.to_i64
+```
+
+After
+
+```squid
+  return days * SECS_PER_DAY + dt.hour.to_i64 * SECS_PER_HOUR +
+    dt.minute.to_i64 * SECS_PER_MIN + dt.second.to_i64
+```
+
+When the final parenthesized arguments of a long call fit individually,
+give each a line. Keep adjacent calls such as `measure(x)` attached.
+
+Before
+
+```squid
+  return assemble (transform left_hand_coordinate power_factor) (transform right_hand_coordinate power_factor)
+```
+
+After
+
+```squid
+  return assemble
+    (transform left_hand_coordinate power_factor)
+    (transform right_hand_coordinate power_factor)
+```
+
+Long literals, trailing comments and expressions without a safe break
+may exceed the limit. The embedded compiler lexer checks every token,
+comment and layout marker. The parser checks syntax nodes, roots, extra
+words and symbol identities, ignoring diagnostic offsets for imports,
+exports and entry names. On invalid input, disagreement or an unstable
+second pass the original bytes win. Run `squid check` separately to
+verify the program.
 
 Run `python3 tools/squid-cli-goose/check_format.py --tools ../squid-tools`
 after building. Pass `--compiler compiler-goose/build/squidc-goose-dev`
 for development and `--baseline build/squid-base` to compare against a
 saved pre-change binary. The check uses scratch copies for indentation
 perturbations, parses both versions and compares emitted guest bytes.
+Add `--all-tracked` for every tracked Squid source, including benchmarks,
+compiler fixtures and website programs. It also checks that appending
+blank lines to valid files yields the same formatted result. This catches
+guard failures that return the original text on every pass.
 
 ### Editor behavior
 
@@ -382,6 +443,70 @@ lexical scope and direct imports. Complex patterns, re-exports, inferred
 types and specialized refactorings such as handler generation have incomplete
 coverage. Organize imports skips commented or split import blocks to keep
 comments and intervening declarations intact.
+
+## Reviewing idiom suggestions
+
+Only plain names qualify for shortening `&xs[0..xs.length]` to `&xs[..]`.
+An expression like `box.values` may run a method twice. The short form
+would drop an evaluation. Before offering a bare prelude helper such as
+`identity` or `abs`, the linter skips files with another unqualified use
+of that name, including possible local bindings. It skips prelude advice
+in projects with a custom prelude or standard library. Converting a manual
+push loop to `collect` requires review of iteration and allocation traps.
+It stays out of quick fixes and Fix All. Storage intrinsics can carry
+bounds proofs that a method call loses, so those updates also stay manual.
+
+The lexer tells the linter where statements end. A line ending in
+`func x => x` may continue with `+ 3` or `|> inc`, even after a comment.
+Only a complete identity function can become `identity`. The linter
+keeps `let same = func x => x` intact because only the explicit function
+lets `same` accept both a number and a Boolean in the same scope. The
+line check also keeps a continued operand such as `n == n` followed by
+`+ 1` from triggering a self-comparison diagnostic.
+
+Self-comparison warnings require known Boolean or integer bindings.
+For example, `let a = (x - x) / x` may produce a NaN and `a != a`
+can detect it. Comparing a custom type can invoke its own equality
+function. The linter leaves both cases alone.
+
+A nested `if` suggestion keeps the original conditions grouped. For
+example, `if (n != 0) and (8 / n == 2 or n < 2):` still skips the division
+and the entire second condition when `n` is zero. This stays a manual
+suggestion. Duplicate-branch warnings require the whole second branch,
+including continuations after comments and inside parentheses.
+
+Comparing a value with `true` does not prove that the value is a Boolean.
+A type can implement `Flag.eq` with a `Bool` argument. Simplifying this
+comparison requires a Boolean annotation or a binding to a Boolean literal.
+Likewise, a local data type or a named import can provide its own `$Just`
+and `$Nothing` constructors. Such cases keep their original branches.
+
+A `case` can transfer an owned payload where `Maybe.unwrap_or` borrows it.
+It can also widen a number in `0..=6` to `U32` when the fallback is `100`.
+An unwrap helper would require `100` to fit in `0..=6`. The linter requires
+a subject annotated with a scalar payload such as `Maybe U32` before
+offering that edit. It keeps arithmetic such as `9u32 / n` lazy with
+`Maybe.unwrap_or_else` so it cannot trap on `$Just`.
+Named type imports can supply implicit operator implementations, including
+`Mul` for `quaternion * vector`. Import cleanup retains possible trait
+providers. Test files with `// prelude: none` keep their raw intrinsics.
+
+Numeric intrinsic edits use the exact prelude alias, leaving arguments
+and type constraints intact. For example, `@u8.add 220 70` becomes
+`U8.add 220 70`, which still wraps to `34`. The unannotated expression
+`220 + 70` would produce `290` when inferred as `U32`. Generic helpers
+such as `abs` require an argument with a known width. The linter skips
+builtin-dependent advice in the presence of local overrides. It keeps
+`U32` intrinsics when indexed operations may rely on a bounds proof.
+It also preserves `@storage.length xs`, which can prove that a generated
+array has the same length as `xs`.
+
+Run `python3 tools/squid-cli-goose/check_fixes.py --suites` to apply the
+server's Fix All actions in a temporary copy. It checks each edited file
+against the original dependencies, then runs the standard library and
+language suites with all edits together. It omits deliberately rejected
+inputs from the edits. Pass `--cli PATH` to audit another language server
+with the same compiler and checks.
 
 ## Checking array traffic
 

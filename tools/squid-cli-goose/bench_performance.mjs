@@ -200,12 +200,22 @@ if (reference) {
     const baseline = lint(reference, paths), current = lint(cli, paths);
     const before = JSON.parse(baseline()), after = JSON.parse(current());
     const fast = JSON.parse(lint(cli, paths, ["--no-performance"])());
-    // The full reference must agree exactly. Main may lack the additional
-    // cost checks on the three newer fixtures, but its ordinary rows agree.
-    if (paths === corpus || paths[0] === fixture || before.length === after.length) {
-      assert.deepEqual(before, after);
+    if (paths === corpus) {
+      // Safer edits change ordinary diagnostics. Check their reviewed outputs.
+      execFileSync("python3", ["tools/squid-cli-goose/compare.py"]);
+      assert.deepEqual(after, fast);
     } else {
-      assert.deepEqual(before, fast);
+      // An older reference may lack the cost checks for the newer fixtures.
+      // Only the manual push advice changed wording, at the same site.
+      if (paths[0] === more) {
+        for (const row of before) {
+          if (row.code !== "PREFER_PRELUDE") continue;
+          row.message = row.message.replace(/^Manual push loop can be replaced with (prelude `collect` .*)$/,
+            "Consider $1 after checking effects and allocation traps");
+        }
+      }
+      if (paths[0] === fixture || before.length === after.length) assert.deepEqual(before, after);
+      else assert.deepEqual(before, fast);
     }
     const expected = paths === corpus ? 0
       : paths[0] === fixture ? initialCases.length

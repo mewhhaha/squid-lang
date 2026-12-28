@@ -1859,11 +1859,13 @@ fn fieldSlice(g: Generator&, f: const Fn&, ty: Ty, index: i64, id: u32) -> u32, 
 let absent_ty: Ty = 0xffffffff;
 
 // Keep each field available separately for immediate tuple consumers.
-recursive fn emitProductFields(g: Generator&, f: Fn&, id: u32) -> Vals, Error {
+recursive fn emitProductFields(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Vals, Error {
     let children = g.units[f.unit - 1].children(id);
     let values = g.reserveVals(children.len);
     for child, at in children {
+        if elide_nan { f.elide_f32_nan_node = child; }
         let value, error = fieldValue(g, f, child);
+        f.elide_f32_nan_node = 0;
         if error != Error.none { return Vals {}, error; }
         g.s.vals[values.start + at] = value;
     }
@@ -1888,10 +1890,10 @@ fn boxedTupleLiteral(g: Generator&, f: const Fn&, id: u32) -> bool {
     return true;
 }
 
-recursive fn product(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn product(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let n = m.node(id);
-    let values, emit_error = emitProductFields(g, f, id);
+    let values, emit_error = emitProductFields(g, f, id, elide_nan);
     if emit_error != Error.none { return neverVal(), emit_error; }
     // The literal's type, or the one its fields' values give it.
     var ty, error = g.types.lower(m, m.typeOf(id), f.env);
@@ -2441,7 +2443,7 @@ fn checkResizePlace(g: Generator&, f: Fn&, id: u32, place: u32) -> Error {
     return Error.none;
 }
 
-recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
+recursive fn construct(g: Generator&, f: Fn&, id: u32, elide_nan: bool = false) -> Val, Error {
     let flat_here = f.pending_flat_sum_node == id;
     f.pending_flat_sum_node = 0;
     let m .= g.units[f.unit - 1];
@@ -2496,11 +2498,13 @@ recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
     var payload = unitVal();
     if n.b != 0 {
         if declared != 0 && m.types.node(declared).b > 1 && m.node(n.b).tag == core::Tag.product {
-            let value, error = positionalRecord(g, f, n.b, declared);
+            let value, error = positionalRecord(g, f, n.b, declared, elide_nan);
             if error != Error.none { return value, error; }
             payload = value;
         } else {
+            if elide_nan { f.elide_f32_nan_node = n.b; }
             let value, error = expr(g, f, n.b);
+            f.elide_f32_nan_node = 0;
             if error != Error.none { return value, error; }
             payload = value;
             if declared != 0 && m.types.node(declared).b == 1 {
@@ -2534,7 +2538,7 @@ recursive fn construct(g: Generator&, f: Fn&, id: u32) -> Val, Error {
 }
 // A record from positional product node `id`, whose children follow the
 // declared record type `declared` (Core, this unit) field by field.
-recursive fn positionalRecord(g: Generator&, f: Fn&, id: u32, declared: TId) -> Val, Error {
+recursive fn positionalRecord(g: Generator&, f: Fn&, id: u32, declared: TId, elide_nan: bool = false) -> Val, Error {
     let m .= g.units[f.unit - 1];
     let shape = m.types.node(declared);
     let children = m.children(id);
@@ -2544,7 +2548,9 @@ recursive fn positionalRecord(g: Generator&, f: Fn&, id: u32, declared: TId) -> 
     let names = squid_direct_emit::Words { g.s.words.len as u32, children.len as u32 };
     for child in children { g.s.words.push(0); }
     for child, index in children {
+        if elide_nan { f.elide_f32_nan_node = child; }
         let part, error = expr(g, f, child);
+        f.elide_f32_nan_node = 0;
         if error != Error.none { return part, error; }
         g.s.vals[parts.start + index] = part;
         let fname, has_fname = g.types.fieldNameOf(m, m.types.recordField(shape, index).name, true);
@@ -4741,7 +4747,7 @@ fn tryProjectNestedBoxedField(g: Generator&, f: Fn&, id: u32) -> Val, bool, Erro
     }
     return field_val, true, Error.none;
 }
-recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false) -> Val, Error {
+recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false, elide_nan: bool = false) -> Val, Error {
     let flat_sum_here = f.pending_flat_sum_node == id;
     f.pending_flat_sum_node = 0;
     let dest_here = f.pending_dest_node == id;
@@ -4781,7 +4787,13 @@ recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false)
     let outermost = state_root != 0 && f.place_read != state_root;
     let saved_place_read = f.place_read;
     f.place_read = state_root;
+    if g.s.float_bits_observable && state_root == 0 {
+        let proj_always, proj_ret_safe = nanProjectReceiverMasks(g, f, m, id, true);
+        let proj_mask = if elide_nan || f.defer_f32_nan { proj_always | proj_ret_safe } else { proj_always };
+        if (proj_mask & 1) != 0 { f.elide_f32_nan_node = n.a; }
+    }
     var value, error = expr(g, f, n.a);
+    f.elide_f32_nan_node = 0;
     f.place_read = saved_place_read;
     if error != Error.none { return value, error; }
     let field_val, target, is_method, error = projectFieldOrMethod(g, f, id, value);
@@ -4809,7 +4821,7 @@ recursive fn project(g: Generator&, f: Fn&, id: u32, elide_narrow: bool = false)
     }
     if flat_sum_here { f.pending_flat_sum_node = id; }
     if dest_here { f.pending_dest_node = id; }
-    let res_v, res_err = callTarget(g, f, target, arguments, callee, rest, id, false, elide_narrow);
+    let res_v, res_err = callTarget(g, f, target, arguments, callee, rest, id, elide_nan, elide_narrow);
     f.pending_flat_sum_node = 0;
     f.pending_dest_node = 0;
     return res_v, res_err;
