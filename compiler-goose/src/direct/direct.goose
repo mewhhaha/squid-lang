@@ -21,6 +21,7 @@ import check.diagnostic_code;
 import check.wire_schema;
 import direct.writer;
 import direct.unused;
+import direct.cleanup;
 import direct.given;
 import direct.joined;
 import direct.known_cases;
@@ -462,6 +463,7 @@ fn buildWithAnalysis(g: Generator&, entry: u32, pinfo: const squid_check_wire_sc
         squid_direct_joined::run(g.module, reader);
         squid_direct_prune::run(g.module);
         squid_direct_remembered::run(g.module, reader);
+        if g.s.has_rt { squid_direct_cleanup::run(g.module, reader, g.s.rt.owner_top, g.s.rt.stack_pointer, g.s.rt.escape_min_slot); }
         squid_direct_sure::run(g.module, reader);
         r_unused.exitWithItems(g.module.functions.len, g.module.text.len);
     }

@@ -1,0 +1,152 @@
+/// Functions that may open arrays on some of their ways only, or never, because what they call gives its own arrays back.
+type Shape is data = $Point | $Line(U32) | $Many(U32, U32) | $Other(U32)
+type State is data = $State { items: #[U32], log: #[U32] }
+
+@[noinline]
+func total (n: U32): U32 =>
+  let items = #[i * 3 | i <- 0u32 .. n]
+  let sum = 0u32
+  for item in items:
+    sum := self + item
+  return sum
+
+/// Opens nothing itself, and what it calls cleans up.
+@[noinline]
+func never (n: U32): U32 =>
+  let a = total n
+  if a > 100: return a - total (n / 2)
+  return a + total (n + 1)
+
+@[noinline]
+func fresh (n: U32): #[U32] => return #[n, n + 1, n + 2]
+
+/// Only gives the same array back, that can be a new one.
+@[noinline]
+func same (items: own #[U32]) -> (n: U32): #[U32] =>
+  if items.length > 0:
+    items[0] := self + n
+  return items
+
+/// The new array comes back from a call that opens nothing.
+@[noinline]
+func passed (n: U32): U32 =>
+  let items = same (fresh n) 5
+  return if items.length > 1 then items[0] + items[1] else 0
+
+/// One way of three opens an array.
+@[noinline]
+func sometimes (n: U32): U32 =>
+  if n % 3 == 0: return total n
+  let sum = n
+  if n % 3 == 1:
+    let items = fresh n
+    for item in items:
+      sum := self + item
+  else:
+    sum := self * 2
+  return sum + 1
+
+/// Ways that meet again, a loop that it leaves in the middle, and a jump table.
+@[noinline]
+func shaped (shape: Shape) -> (n: U32): U32 =>
+  let found = case shape of
+    $Point => 1
+    $Line(size) => size + n
+    $Many(a, b) => (fresh a).length * b
+    $Other(size) => total size
+  let sum = found
+  for i in 0u32 .. n:
+    if i * found > 40: break
+    if i == 3:
+      let items = fresh found
+      sum := self + items.length
+    sum := self + i
+  return sum
+
+/// Puts a new array into an older one, so that it has to stay.
+@[noinline]
+func kept (state: own State) -> (n: U32): State =>
+  if n % 2 == 0: return state
+  state.log := self.push (total n)
+  if n % 5 == 0: state.items := fresh n
+  return state
+
+/// Calls itself, and drops a new array at each step.
+@[noinline]
+func deep (n: U32) -> (depth: U32): U32 =>
+  if depth == 0: return passed n
+  return (deep n (depth - 1) + deep (n + 1) (depth - 1)) % 1000003
+
+/// These two call each other, and the first one only opens arrays that `total` gives back.
+@[noinline]
+func even (state: own State) -> (n: U32) -> (depth: U32): (State, U32) =>
+  if depth == 0: return (state, total n)
+  (state, let below) := odd self n (depth - 1)
+  return (state, below + 1)
+@[noinline]
+func odd (state: own State) -> (n: U32) -> (depth: U32): (State, U32) =>
+  if depth == 0: return (state, 7)
+  (state, let left) := even self (n + 1) (depth - 1)
+  (state, let right) := even self n (depth / 2)
+  if left > right: state.log := self.push left
+  return (state, (left * 3 + right) % 1000003)
+
+/// Makes an array for itself, and gives the state back that it got.
+@[noinline]
+func noted (state: own State) -> (n: U32): (State, U32) =>
+  let made = fresh n
+  state.log := self.push made[2 - n % 3]
+  return (state, made[0] + made.length)
+
+/// Only calls that one, which leaves nothing.
+@[noinline]
+func twice (state: own State) -> (n: U32): (State, U32) =>
+  (state, let first) := noted self n
+  (state, let second) := noted self (first + 1)
+  if first > 9: return (state, first)
+  (state, let third) := noted self second
+  return (state, first + second * third)
+
+func shape_of (n: U32): Shape => return case n % 4 of
+  0 => $Point
+  1 => $Line(n)
+  2 => $Many(n, 3)
+  _ => $Other(n)
+
+io count_never (n: U32): U32 => return never n
+io count_passed (n: U32): U32 => return passed n
+io count_sometimes (n: U32): U32 =>
+  let sum = 0u32
+  for i in 0u32 .. n:
+    sum := self * 3 + sometimes i
+  return sum
+io count_shapes (n: U32): U32 =>
+  let sum = 0u32
+  for i in 0u32 .. n:
+    sum := self * 3 + shaped (shape_of i) (i % 7)
+  return sum
+io count_kept (n: U32): U32 =>
+  let state = $State { items: #[], log: #[] }
+  for i in 0u32 .. n:
+    state := kept self i
+  let sum = state.items.length * 1000 + state.log.length
+  for item in state.items:
+    sum := self * 3 + item
+  for item in state.log:
+    sum := self * 3 + item
+  return sum
+io count_deep (n: U32): U32 => return deep n 20
+io count_even (n: U32): U32 =>
+  let (state, sum) = even ($State { items: #[], log: #[] }) n 24
+  for item in state.log:
+    sum := (self * 3 + item) % 1000003
+  return sum
+io count_twice (n: U32): U32 =>
+  let state = $State { items: #[], log: #[] }
+  let sum = 0u32
+  for i in 0u32 .. n:
+    (state, let more) := twice self i
+    sum := self * 3 + more
+  for item in state.log:
+    sum := self * 3 + item
+  return sum

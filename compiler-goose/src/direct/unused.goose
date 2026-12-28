@@ -772,6 +772,7 @@ recursive fn copyFor(module: wasm::Module&, p: Pass&, called: u32, wanted: u64, 
     module.functions[module.functions.len - 1].separate = module.functions[index].separate;
     module.functions[module.functions.len - 1].arrays = module.functions[index].arrays;
     module.functions[module.functions.len - 1].addresses = module.functions[index].addresses;
+    module.functions[module.functions.len - 1].is_part_of_constant = module.functions[index].is_constant || module.functions[index].is_part_of_constant;
     if called < module.names.len && module.names[called].present {
         var name: u8[>..<] = [];
         name.append("part.");

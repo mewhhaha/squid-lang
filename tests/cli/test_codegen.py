@@ -395,6 +395,23 @@ class Codegen(unittest.TestCase):
             for name, argument, result in expected:
                 self.assertEqual(cli("run", module, name, argument), result)
 
+    def test_cleanup(self):
+        # A function notes which arrays are open only on the ways that can leave more of them open.
+        expected = [("count_twice", "1", "2012"), ("count_twice", "30", "4073137264"), ("count_even", "0", "131360"),
+                    ("count_even", "5", "967590"), ("count_never", "0", "0"), ("count_never", "3", "27"),
+                    ("count_never", "20", "435"), ("count_passed", "0", "6"), ("count_passed", "9", "24"),
+                    ("count_sometimes", "1", "0"), ("count_sometimes", "40", "2457343876"), ("count_shapes", "4", "87"),
+                    ("count_shapes", "60", "4166900940"), ("count_kept", "1", "0"), ("count_kept", "2", "3"),
+                    ("count_kept", "30", "335649492"), ("count_deep", "1", "360041")]
+        for heap in ("128", "512"):
+            module, wat = self.build("../../compiler-goose/tests/fixtures/cleanup", "--no-cache", "--heap-mb", heap)
+            sometimes = named_body(wat, "sometimes")
+            before, after = re.split(r"call [$](?:part\.)?named\.fresh", sometimes)
+            self.assertNotIn("global.set", before.rsplit(" if ", 1)[0])
+            self.assertIn("call $runtime.release", after)
+            for name, argument, result in expected:
+                self.assertEqual(cli("run", module, name, argument), result)
+
     def test_tag_alone(self):
         # The check of an array goes away with the reads, so that a jump table is not needed to give a number back.
         for heap in ("128", "512"):
