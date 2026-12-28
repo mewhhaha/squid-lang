@@ -175,6 +175,23 @@ fn project_defaults(cmd: u8[>..]&, entry: Text, options: u8[:][:], action: Text 
     }
 }
 
+// One CLI invocation can check many siblings. Keep the last directory's
+// project defaults only, never per-file declarations or editor state.
+struct LibraryRoots { directory: Text = "", standard: bool = false }
+
+fn shipped_library(entry: Text, w: const Word[:], roots: LibraryRoots? = null) -> bool {
+    if disables_prelude(w) || overrides_builtins(w) { return false; }
+    if entry.len == 0 { return true; }
+    if !roots { return default_library(entry); }
+    let dir = parent(entry);
+    if roots.directory != dir {
+        // The CLI's discovered paths live for the entire visit.
+        roots.directory = dir;
+        roots.standard = default_library(entry);
+    }
+    return roots.standard;
+}
+
 // Accept another spelling of the same SDK when checking performance.
 extern fn same_location(a: Text, b: Text) -> bool = "squid_same_location";
 

@@ -2328,6 +2328,572 @@ class Editor(unittest.TestCase):
             cli("fmt", src, status=1)
             self.assertEqual(src.read_text(), "let x= + ")
 
+    def test_view_simplification_preserves_evaluations(self):
+        src = """type Box is data = $Box { items: #[U32] }
+
+func Box.values (box: Box): #[U32] =>
+  @trace "values"
+  return box.items.copy
+
+io size (xs: #[U32]): U32 =>
+  let box = $Box { items: xs.copy }
+  return use (&box.values[0..box.values.length]).length
+
+io copies (xs: #[U32]): U32 =>
+  return (&xs.copy[0..xs.copy.length]).length
+
+io direct (xs: #[U32]): U32 =>
+  return (&xs[0..xs.length]).length
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+
+            def run():
+                p = subprocess.run([CLI, "run", path, "size", "[1,2,3]"], capture_output=True,
+                                   text=True, timeout=30, check=True)
+                return p.stdout, p.stderr
+
+            self.assertEqual(run(), ("3\n", "values\nvalues\n"))
+            replies = editor_session({path.as_uri(): src}, {"all": ("codeAction", 0, 0,
+                {"context": {"only": ["source.fixAll"]}, "range": {
+                    "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}})})
+            action, = replies["all"]
+            edit, = action["edit"]["changes"][path.as_uri()]
+            self.assertEqual(edit["newText"], "..")
+            self.assertEqual(edit["range"]["start"]["line"], 14)
+            expected = src.replace("&xs[0..xs.length]", "&xs[..]")
+            self.assertEqual(json.loads(cli("lint", "--json", "--simplify", path)), [])
+            self.assertEqual(path.read_text(), expected)
+            cli("check", path)
+            self.assertEqual(run(), ("3\n", "values\nvalues\n"))
+            cli("lint", "--simplify", path)
+            self.assertEqual(path.read_text(), expected)
+
+    def test_numeric_fixes_preserve_width_and_first_class_functions(self):
+        src = """io add (): U32 =>
+  let x = @u8.add 220 70
+  return x.to_u32
+
+io multiply (): U32 =>
+  let x = @u8.mul 200 2
+  return x.to_u32
+
+io large (): U32 =>
+  let precise = F64.abs 16777217.0
+  return precise.to_u32
+
+io squared (): U32 =>
+  let precise = F64.square 4097.0
+  return precise.to_u32
+
+io negate (): Bool =>
+  let invert = Bool.not
+  return invert true
+
+io direct (): Bool => Bool.not true
+io typed (x: F64): F64 => F64.abs x
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+
+            def outputs():
+                return [cli("run", path, name).strip()
+                        for name in ("add", "multiply", "large", "squared", "negate", "direct")]
+
+            path.write_text(src)
+            baseline = outputs()
+            self.assertEqual(baseline, ["34", "144", "16777217", "16785409", "false", "false"])
+            fixed, count = fix_all(path, src)
+            self.assertEqual(count, 4)
+            self.assertEqual(fixed, src.replace("@u8.", "U8.").replace("Bool.not true", "not true")
+                             .replace("F64.abs x", "abs x"))
+            path.write_text(fixed)
+            cli("check", path)
+            self.assertEqual(outputs(), baseline)
+            self.assertEqual(fix_all(path, fixed), (fixed, 0))
+
+    def test_numeric_aliases_match_the_shipped_prelude(self):
+        prelude = (ROOT / "std/prelude.sq").read_text()
+        aliases = re.findall(r"^pub const ((?:[IUF]\d+)\.\w+) = (@\w+\.\w+)$", prelude, re.M)
+        self.assertGreater(len(aliases), 250)
+        src = "".join(f"const f{i} = {raw}\n" for i, (_, raw) in enumerate(aliases))
+        bare = {target: name for name, target in
+                re.findall(r"^pub const (\w+) = (F32\.\w+)$", prelude, re.M)}
+        expected = "".join(f"const f{i} = {bare.get(name, name)}\n" for i, (name, _) in enumerate(aliases))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            fixed, count = fix_all(path, src)
+            self.assertEqual(count, len(aliases))
+            self.assertEqual(fixed, expected)
+            path.write_text(fixed)
+            cli("check", path)
+            self.assertEqual(fix_all(path, fixed), (fixed, 0))
+
+            shadow = "func sqrt (x: F32): F32 => x\nio root (x: F32): F32 => @f32.sqrt x\n"
+            path.write_text(shadow)
+            fixed, edits = fix_all(path, shadow)
+            self.assertEqual((fixed, edits), (shadow.replace("@f32.sqrt", "F32.sqrt"), 1))
+            path.write_text(fixed)
+            self.assertEqual(float(cli("run", path, "root", "9")), 3.0)
+
+    def test_comparison_with_bool_may_have_a_non_bool_receiver(self):
+        src = """type Flag is data = $Flag Bool
+func Flag.eq (_: Flag) -> (_: Bool): Bool => false
+func Flag.ne (_: Flag) -> (_: Bool): Bool => true
+io equal (): Bool =>
+  let x = $Flag true
+  return x == true
+io different (x: U32): Bool =>
+  let flag = $Flag (x > 0)
+  return flag != false
+const outside = $Flag true
+io captured (): Bool =>
+  let f = func (outside: Bool) => true
+  return outside == true
+io plain (x: Bool): Bool => x == true
+io local (): Bool =>
+  let flag = false
+  return flag == false
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            def run():
+                return [cli("run", path, *args) for args in
+                        [("equal",), ("different", "1"), ("captured",), ("plain", "true"),
+                         ("plain", "false"), ("local",)]]
+            before = run()
+            self.assertEqual(before, ["false\n", "true\n", "false\n", "true\n", "false\n", "true\n"])
+            fixed, edits = fix_all(path, src)
+            self.assertEqual(edits, 2)
+            self.assertIn("return x == true", fixed)
+            self.assertIn("return flag != false", fixed)
+            self.assertIn("Bool => x\n", fixed)
+            self.assertIn("return not flag", fixed)
+            path.write_text(fixed)
+            self.assertEqual(run(), before)
+            self.assertEqual(fix_all(path, fixed), (fixed, 0))
+
+    def test_lookalike_maybe_constructors_are_not_prelude_values(self):
+        body = """io value (): U32 =>
+  let x = $Just 4u32
+  return case x of
+    $Just value => value
+    $Nothing => 58
+io tag (): Bool =>
+  let x = $Just 4u32
+  return case x of
+    $Just _ => true
+    $Nothing => false
+"""
+        decl = "type Other is data = $Just U32 | $Nothing\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            (path.parent / "other.sq").write_text("pub " + decl)
+            for head in (decl, 'import { Just, Nothing } from "./other"\n'):
+                with self.subTest(head=head):
+                    src = head + body
+                    path.write_text(src)
+                    self.assertEqual(cli("run", path, "value"), "4\n")
+                    self.assertEqual(cli("run", path, "tag"), "true\n")
+                    self.assertNotIn("Maybe.", cli("lint", "--json", path))
+                    self.assertEqual(fix_all(path, src), (src, 0))
+            body = body.replace("let x =", "let x: Maybe U32 =")
+            path.write_text(body)
+            fixed, edits = fix_all(path, body)
+            self.assertEqual(edits, 2)
+            self.assertIn("Maybe.is_some x", fixed)
+            self.assertIn("Maybe.unwrap_or 58 x", fixed)
+            path.write_text(fixed)
+            self.assertEqual(cli("run", path, "value"), "4\n")
+            self.assertEqual(cli("run", path, "tag"), "true\n")
+
+    def test_local_associated_members_override_the_prelude(self):
+        src = """func U8.add (_: U8) -> (_: U8): U8 => 99
+func Array.slice (xs: #[U32]) -> (_: U32) -> (_: U32): #[U32] => @copy xs
+io value (): U32 =>
+  let n = @u8.add 255 1
+  return n.to_u32
+io size (xs: #[U32]): U32 => (Array.slice xs 1 5).length
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            self.assertEqual(cli("run", path, "value"), "0\n")
+            self.assertEqual(cli("run", path, "size", "[1,2,3]"), "3\n")
+            self.assertEqual(json.loads(cli("lint", "--json", path)), [])
+            self.assertEqual(fix_all(path, src), (src, 0))
+            path.write_text(src.replace("@u8.add", "U8.add"))
+            self.assertEqual(cli("run", path, "value"), "99\n")
+
+    def test_keep_bounds_intrinsics(self):
+        path = ROOT / "tests/lang/batch_a/tuple_reflection.sq"
+        source = path.read_text()
+        fixed, _ = fix_all(path, source)
+        self.assertIn("@u32.lt index", fixed)
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = Path(tmp) / "main.sq"
+            candidate.write_text(fixed)
+            cli("check", candidate)
+
+    def test_fix_all_preserves_length_proofs_and_widening_fallbacks(self):
+        for name in (
+            "compiler-goose/tests/fixtures/ordered_positions.sq",
+            "tests/cli/compiler/scalar_niches_packing_switches_division_and_length_folding.sq",
+            "tests/cli/guest/contextual_domains_flow_arithmetic_lengths_loops_niches_and_packed_arrays.sq",
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                path = ROOT / name
+                fixed, _ = fix_all(path, path.read_text())
+                candidate = Path(tmp) / "main.sq"
+                candidate.write_text(fixed)
+                cli("check", candidate)
+
+        src = """type Tag = 0..=6
+func read (tag: Maybe Tag): U32 =>
+  return case tag of
+    $Just value => value
+    $Nothing => 100u32
+io run (n: U32): U32 => read (@domain.check n)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            for fallback in ("100u32", "100", "99 + 1"):
+                source = src.replace("100u32", fallback)
+                path.write_text(source)
+                self.assertEqual(cli("run", path, "run", "7"), "100\n")
+                self.assertEqual(fix_all(path, source), (source, 0))
+
+    def test_repeated_prelude_names_stay_file_local(self):
+        src = "".join(f"func f{i} (n: F32): F32 => F32.sqrt n\n" for i in range(120))
+        late = "func sqrt (n: F32): F32 => n\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested = root / "nested"
+            nested.mkdir()
+            (nested / "squid.json").write_text('{"prelude":"none"}')
+            paths = [root / "a.sq", root / "b.sq", root / "c.sq", nested / "d.sq", root / "e.sq"]
+            for path, text in zip(paths, [src, src + late, "// prelude: none\n" + src, src, src]):
+                path.write_text(text)
+            issues = json.loads(cli("lint", "--json", *paths))
+            self.assertEqual([(Path(d["file"]), d["line"], d["code"]) for d in issues],
+                             [(p, i, "PREFER_PRELUDE") for p in (paths[0], paths[-1]) for i in range(1,121)])
+            self.assertEqual(fix_all(paths[1], src + late), (src + late, 0))
+            self.assertEqual(fix_all(paths[0], src), (src.replace("F32.sqrt", "sqrt"), 120))
+
+    def test_explicit_prelude_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            original = ("io selected (xs: #[U32]): U32 => (&xs[0..xs.length]).length\n"
+                        "io copy (xs: #[U32]): U32 => xs.copy.length\n")
+            path.write_text(original)
+            uri = path.as_uri()
+            start = {"line": 0, "character": 0}
+            requests = {"fix": ("codeAction", 0, 0, {"context": {"only": ["source.fixAll"]},
+                                                    "range": {"start": start, "end": start}}),
+                        "probe": ("diagnostic", 0, 0, {"identifier": "squid-performance"})}
+            ordinary = editor_session({uri: original}, requests, server_options=["--stdio"])
+            self.assertTrue(ordinary["fix"])
+            self.assertTrue(ordinary["probe"]["items"])
+            custom = editor_session({uri: original}, requests, server_options=["--prelude", "none"])
+            self.assertEqual(custom["fix"], [])
+            self.assertEqual(custom["probe"]["items"], [])
+            directive = "// Intro\n\n // prelude : none\n" + original
+            path.write_text(directive)
+            self.assertEqual(json.loads(cli("lint", "--json", "--simplify", path)), [])
+            self.assertEqual(path.read_text(), directive)
+            # A directive-shaped comment after the first declaration is ordinary prose.
+            path.write_text(original + "// prelude: none\n")
+            self.assertEqual([d["code"] for d in json.loads(cli("lint", "--json", path))],
+                             ["WHOLE_VIEW", "BORROWED_ARRAY_COPY"])
+
+    def test_operator_traits_are_implicit_import_uses(self):
+        path = ROOT / "tests/std/linalg.sq"
+        src = path.read_text()
+        self.assertIn('import { Mul } from "std/ops"', src)
+        self.assertNotIn("UNUSED_IMPORT", cli("lint", path, "--json"))
+        self.assertEqual(fix_all(path, src), (src, 0))
+        start = {"line": 0, "character": 0}
+        replies = editor_session({path.as_uri(): src}, {"organize": ("codeAction", 0, 0,
+            {"context": {"only": ["source.organizeImports"]},
+             "range": {"start": start, "end": start}})})
+        action, = replies["organize"]
+        edit, = action["edit"]["changes"][path.as_uri()]
+        self.assertIn('import { Mul } from "std/ops"', edit["newText"])
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = Path(tmp) / "main.sq"
+            candidate.write_text('import { Mul } from "std/ops"\nio same (x: U32): U32 => x\n')
+            issue, = json.loads(cli("lint", candidate, "--json"))
+            self.assertEqual(issue["code"], "UNUSED_IMPORT")
+
+    def test_fix_all_preserves_polymorphic_let_functions(self):
+        src = """io run (n: U32): U32 =>
+  let same = func x => x
+  let typed: a -> a = (func x => x)
+  let one = // Each call can take a different type.
+    func _ => 1u32
+  let v = typed (same n) + one n
+  return if typed (same true) then v + one false else 0
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            self.assertEqual(cli("run", path, "run", "3"), "5\n")
+            self.assertEqual(fix_all(path, src), (src, 0))
+            self.assertEqual(json.loads(cli("lint", path, "--json")), [])
+
+    def test_logical_lines_bound_lambdas_and_operands(self):
+        # The multiplication is inside parentheses, so even equal indentation
+        # does not end the lambda. Only the two complete lambdas are editable.
+        src = """func inc (x: U32): U32 => x + 1
+
+io run (n: U32): U32 =>
+  let add = keep (func x => x
+    // The operator belongs to the function body.
+    + 3)
+  let scale = keep (func _ => 2u32
+  * 3)
+  let piped = keep (func x => x
+    |> inc)
+  let one = keep (func _ => 1u32)
+  let plain = keep (func x => x)
+  let v = add n
+  v := self
+    + scale n
+  return v + piped n + one n + plain n
+
+func keep value => value
+
+io projected (xs: #[U32]): U32 =>
+  let r = { values: xs }
+  return @array.length r.values
+
+io compare (n: U32): Bool =>
+  return n == n
+    + 1
+
+io nonempty (xs: #[U32]): Bool =>
+  return xs.length > 0
+    + 1
+
+io left (n: U32): Bool =>
+  return 3 +
+    n == n
+
+func negate (x: Bool): Bool => not x
+
+io bool_arg (flag: Bool): Bool =>
+  return negate
+    flag == false
+
+io literal (): U32 =>
+  return @copy 1u32
+    |> inc
+"""
+        args = [("run", "4"), ("projected", "[3]"), ("projected", "[]"),
+                ("compare", "17"), ("nonempty", "[3]"), ("left", "3"),
+                ("bool_arg", "true"), ("bool_arg", "false"), ("literal", "()")]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+
+            def outputs():
+                return [cli("run", path, name, value).strip() for name, value in args]
+
+            path.write_text(src)
+            expected = ["23", "1", "0", "false", "false", "false", "true", "false", "2"]
+            self.assertEqual(outputs(), expected)
+            reports = json.loads(cli("lint", "--json", "--simplify", path))
+            self.assertEqual(path.read_text(), src)
+            self.assertEqual([(r["line"], r["code"]) for r in reports],
+                             [(11, "PREFER_PRELUDE"), (12, "PREFER_PRELUDE")])
+            fixed, edits = fix_all(path, src)
+            self.assertEqual(edits, 2)
+            self.assertEqual(fixed, src.replace("func _ => 1u32", "always 1u32")
+                             .replace("let plain = keep (func x => x)", "let plain = keep (identity)"))
+            path.write_text(fixed)
+            cli("check", path)
+            self.assertEqual(outputs(), expected)
+            self.assertEqual(fix_all(path, fixed), (fixed, 0))
+
+    def test_grouped_conditions_and_complete_branch_diagnostics(self):
+        src = """io outer (n: U32): U32 =>
+  if n > 3 or n == 1:
+    if n < 3:
+      return 1
+  return 0
+io inner (n: U32): U32 =>
+  if n != 0:
+    if 8 / n == 2 or n < 2:
+      return 1
+  return 0
+io guarded (n: U32): U32 =>
+  if n > 1:
+    if n < 9:
+      return 3
+// The else belongs to the outer if.
+  else:
+    return 4
+  return 5
+func inc (n: U32): U32 => n + 4
+io continued (n: U32): U32 =>
+  let flag = n < 2
+  return (if flag then n else n
+    // Still in the second branch.
+    + 3)
+io piped (n: U32): U32 =>
+  let flag = n < 2
+  return if flag then n else n
+    |> inc
+io duplicate (n: U32): U32 =>
+  let flag = n < 2
+  return if flag then inc n else inc n
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            reports = json.loads(cli("lint", path, "--json"))
+            self.assertEqual([(r["line"], r["code"]) for r in reports],
+                             [(2, "COLLAPSIBLE_IF"), (7, "COLLAPSIBLE_IF"), (31, "DUPLICATE_BRANCH")])
+            self.assertEqual(fix_all(path, src), (src, 0))
+
+            def run():
+                return [cli("run", path, name, n).strip()
+                        for name in ("outer", "inner", "continued", "piped") for n in ("0", "1", "4")]
+
+            expected = ["0", "1", "0", "0", "1", "1", "0", "1", "7", "0", "1", "8"]
+            self.assertEqual(run(), expected)
+            # Apply exactly the two conditions offered for manual review.
+            merged = src
+            for report in reversed(reports[:2]):
+                condition = report["message"].split("`")[-2]
+                merged = merged[:report["start"]] + condition + merged[report["end"]:]
+            path.write_text(merged.replace("      return 1", "    return 1"))
+            self.assertEqual(run(), expected)
+
+    def test_self_comparison_needs_a_reflexive_primitive(self):
+        src = """type Flag is data = $Flag Bool
+func Flag.eq (_: Flag) -> (_: Flag): Bool => false
+io overloaded (): Bool =>
+  let x = $Flag true
+  return x == x
+io invalid (n: F32): Bool =>
+  let a = (n - n) / n
+  return a != a
+io ordinary (n: U32): Bool => n == n
+io boolean (flag: Bool): Bool => flag != flag
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            reports = json.loads(cli("lint", path, "--json"))
+            self.assertEqual([(r["line"], r["code"]) for r in reports],
+                             [(9, "SELF_COMPARISON"), (10, "SELF_COMPARISON")])
+            self.assertEqual(cli("run", path, "invalid", "0").strip(), "true")
+            self.assertEqual(cli("run", path, "invalid", "1").strip(), "false")
+            self.assertEqual(cli("run", path, "overloaded").strip(), "false")
+            for name in ("compiler-goose/tests/fixtures/consumer_extrema.sq",
+                         "tests/cli/fixtures/ink/math.sq"):
+                self.assertNotIn("SELF_COMPARISON", cli("lint", ROOT / name, "--json"))
+
+    def test_fix_all_preserves_branch_boundaries_and_lazy_arithmetic(self):
+        src = """io fallback (n: U32): U32 =>
+  let option: Maybe U32 = if n == 0 then $Just 7u32 else $Nothing
+  return case option of
+    $Just value => value
+    $Nothing => 9u32 / n
+
+io chain (n: U32): Bool =>
+  let ok = n == 0
+  return if ok then true else false and false
+
+io complex (n: U32): Bool =>
+  let ok = n == 0
+  return if ok then false else true or true
+
+io ordinary (n: U32): Bool =>
+  let ok = n == 0
+  return if ok then true else false
+
+io smaller (n: U32): U32 =>
+  return if n < 8 then n else 8 + n
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+
+            def outputs():
+                return [cli("run", path, name, arg).strip()
+                        for name in ("fallback", "chain", "complex", "ordinary", "smaller")
+                        for arg in ("0", "3", "12")]
+
+            path.write_text(src)
+            baseline = outputs()
+            self.assertEqual(baseline[:6], ["7", "3", "0", "true", "false", "false"])
+            fixed, count = fix_all(path, src)
+            self.assertEqual(count, 2)
+            self.assertIn("Maybe.unwrap_or_else (func () => 9u32 / n) option", fixed)
+            self.assertIn("if ok then true else false and false", fixed)
+            self.assertIn("if n < 8 then n else 8 + n", fixed)
+            path.write_text(fixed)
+            cli("check", path)
+            self.assertEqual(outputs(), baseline)
+            self.assertEqual(fix_all(path, fixed), (fixed, 0))
+
+    def test_fix_all_preserves_case_ownership_effects_and_bounds(self):
+        for name in ("examples/syntax.sq", "std/csv.sq",
+                     "tests/lang/batch_d/vnext_syntax_and_symbols_ownership.sq",
+                     "tests/lang/batch_d/bounds_extend_and_stride.sq"):
+            with self.subTest(name=name):
+                path = ROOT / name
+                src = path.read_text()
+                fixed, _ = fix_all(path, src)
+                self.assertEqual(fixed.count("case "), src.count("case "))
+                self.assertEqual(fixed.count("@storage.push"), src.count("@storage.push"))
+
+    def test_prelude_advice_respects_user_bindings(self):
+        src = """func collect (_: #[U32]): #[U32] => #[42u32]
+
+io appended (xs: #[U32]): #[U32] =>
+  let buf: #[U32] = #[]
+  for x in xs:
+    buf := self.push x
+  return buf
+
+func identity (_: U32): U32 => 42
+func always (_: U32) -> (_: U32): U32 => 42
+func abs (_: F64): F64 => 42.0f64
+
+io same (x: U32): U32 =>
+  let f = func value => value
+  return f x
+
+io constant (x: U32): U32 =>
+  let f = func _ => 7u32
+  return f x
+
+io magnitude (x: F64): F64 => F64.abs x
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "main.sq"
+            path.write_text(src)
+            self.assertEqual(cli("run", path, "appended", "[1,2,3]"), "#[1, 2, 3]\n")
+            self.assertEqual(json.loads(cli("lint", "--json", path)), [])
+            # The unqualified name really would resolve to a different function.
+            path.write_text(src.replace("  let buf: #[U32] = #[]\n  for x in xs:\n"
+                                        "    buf := self.push x\n", "  let buf: #[U32] = collect xs\n"))
+            self.assertEqual(cli("run", path, "appended", "[1,2,3]"), "#[42]\n")
+            # With no conflicting declarations this is still an idiom hint.
+            plain = src[src.index("io appended"):src.index("func identity")]
+            path.write_text(plain)
+            advice, = json.loads(cli("lint", "--json", path))
+            self.assertEqual(advice["code"], "PREFER_PRELUDE")
+            self.assertIn("collect", advice["message"])
+            replies = editor_session({path.as_uri(): plain}, {"all": ("codeAction", 1, 2,
+                {"context": {"only": ["quickfix", "source.fixAll"]}, "range": {
+                    "start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 20}}})})
+            self.assertEqual(replies["all"], [])
+
     def test_lint_knows_what_uses_a_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "main.sq"
@@ -2453,7 +3019,7 @@ func walk (n: U32): U32 ! { Store } =>
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "app.sq"
             src.write_text(
-                'import { Ord } from "std/ord"\n'
+                'import { eq } from "std/equality"\n'
                 'func f (flag: Bool) -> (xs: #[U32]) =>\n'
                 '  if flag:\n'
                 '    return xs.length == 0\n'
@@ -2565,6 +3131,21 @@ class Formatting(unittest.TestCase):
         for bad in ['func f x => "unclosed', "func f x =>\n    return (", "func f x =>\nreturn 1"]:
             self.assertEqual(cli("fmt", "-", source=bad), bad)
 
+    def test_long_sum_and_calls_in_unsaved_document(self):
+        terms = [f"field_{i} * {i}" for i in range(1, 38)]
+        src = ("func checksum values =>\n    let total = " + " + ".join(terms) + "\n"
+               "    return assemble (transform left_hand_coordinate power_factor) "
+               "(transform right_hand_coordinate power_factor)\n")
+        expected = cli("fmt", "-", source=src)
+        self.assertIn("return assemble\n    (transform left_hand", expected)
+        self.assertLess(len(expected.splitlines()), 14)
+        self.assertTrue(all(len(line.encode()) <= 100 for line in expected.splitlines()))
+        self.assertEqual(cli("fmt", "-", source=expected), expected)
+        reply = editor_session({"untitled:checksum": src}, {
+            "fmt": ("formatting", 0, 0, {"options": {"tabSize": 4}}),
+        })
+        self.assertEqual(reply["fmt"][0]["newText"], expected)
+
     def test_check_write_and_unsaved_document(self):
         src = "io answer ():U32 =>\n    return (42)"
         expected = "io answer (): U32 =>\n  return (42)\n"
@@ -2633,6 +3214,8 @@ class LanguageServer(unittest.TestCase):
         r = editor_session({uri: source}, {
             "imports": actions(0, 0, 2, "source.organizeImports"),
             "let": actions(5, 6, 6, "refactor.rewrite"),
+            "refactor": actions(5, 6, 6, "refactor"),
+            "unrestricted": actions(5, 6, 6),
             "invert": actions(7, 14, 14, "refactor.rewrite"),
             "case": actions(8, 3, 3, "quickfix"),
             "extract": actions(7, 16, 29, "refactor.extract"),
@@ -2644,6 +3227,8 @@ class LanguageServer(unittest.TestCase):
 
         self.assertEqual(replacements("imports"), ['import { lines, parse_u32 } from "std/text"'])
         self.assertEqual(replacements("let"), [": Lines"])
+        self.assertEqual(r["refactor"], r["let"])
+        self.assertIn(r["let"][0], r["unrestricted"])
         self.assertEqual(replacements("invert"), ["if not (ls.length > 0) then 2 else 1"])
         self.assertEqual(replacements("case"), ["\n    $South => @hole\n    $East => @hole\n    $West => @hole"])
         self.assertEqual(replacements("extract"), ["let extracted = ls.length > 0\n  ", "extracted"])
@@ -2651,12 +3236,15 @@ class LanguageServer(unittest.TestCase):
         r = editor_session({uri: source}, {"all": actions(0, 0, 0, "source.fixAll")})
         self.assertEqual(replacements("all"), ["", ""])
         source = ("func next n => 2 * @u32.add n 1\n"
-                  "func read xs => case lookup xs of\n"
+                  "func read (x: Maybe U32) => case x of\n"
                   "  $Just v => v\n"
-                  "  $Nothing => fallback ()\n")
+                  "  $Nothing => 0u32\n"
+                  "func present xs => case lookup xs of\n"
+                  "  $Just _ => true\n"
+                  "  $Nothing => false\n")
         r = editor_session({uri: source}, {"all": actions(0, 0, 0, "source.fixAll")})
         self.assertEqual(replacements("all"), [
-            "(n + 1)", "Maybe.unwrap_or_else (func () => fallback ()) (lookup xs)",
+            "U32.add", "Maybe.unwrap_or 0u32 x", "Maybe.is_some (lookup xs)",
         ])
 
     def test_signature_help(self):
@@ -2901,11 +3489,13 @@ class LanguageServer(unittest.TestCase):
                     item = request(4)[0]
                     self.assertEqual((item["label"], item["detail"]), ("value", "U32"))
                     self.assertEqual(item["textEdit"]["range"]["start"]["character"], len(prefix)-2)
-                    typed = "func identity (x: U32): U32 =>\n  let value = @u32.add x 1\n  return value\n"
+                    typed = ("func identity (x: U32): U32 =>\n  let value = @u32.add x 1\n"
+                             "  let unused = 0u32\n  return value\n")
                     main["version"] = 3
                     send("textDocument/didChange", {"textDocument": main, "contentChanges": [{"text": typed}]})
                     send("textDocument/diagnostic", {"textDocument": main}, 7)
-                    self.assertEqual([d["code"] for d in request(7)["items"]], ["RAW_INTRINSIC"])
+                    # Lint stays live, but + is unavailable without the prelude.
+                    self.assertEqual([d["code"] for d in request(7)["items"]], ["UNUSED_LOCAL"])
                     send("textDocument/hover", {"textDocument": main,
                          "position": {"line": 1, "character": 7}}, 8)
                     self.assertIn("U32", request(8)["contents"]["value"])
@@ -2923,11 +3513,12 @@ class LanguageServer(unittest.TestCase):
             original = "io main (): U32 => 42\n"
             src.write_text(original)
             doc = {"uri": src.as_uri(), "version": 1, "text": "io main (): U32 => missing\n"}
-            with subprocess.Popen([CLI, "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+            with subprocess.Popen([CLI, "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as p:
                 self.addCleanup(p.kill)
 
-                def send(method, key=None):
-                    msg = {"jsonrpc":"2.0","method":method,"params":{"textDocument":doc}}
+                def send(method, key=None, **options):
+                    msg = {"jsonrpc":"2.0","method":method,"params":{"textDocument":doc, **options}}
                     if key is not None:
                         msg["id"] = key
                     body = json.dumps(msg).encode()
@@ -2947,10 +3538,27 @@ class LanguageServer(unittest.TestCase):
                     self.assertEqual(items[0]["code"],"unknown_value")
                     self.assertEqual(src.read_text(), original)
                     self.assertEqual(list(Path(tmp).glob("*.sq-tmp")), [])
+                    # A full-range Fix All must not ask the compiler for type
+                    # annotations on owned locals. Wait for a live checked overlay.
+                    text = ("io main (n: U32): U32 =>\n  let xs = @array.generate n (func i => i)\n"
+                            "  let total = 0u32\n  for x in xs:\n    total := self + x\n  return total\n")
+                    doc.update(version=2, text=text)
+                    send("textDocument/didChange", contentChanges=[{"text": text}])
+                    self.assertEqual(receive()["method"], "textDocument/publishDiagnostics")
+                    area = {"start": {"line": 0, "character": 0}, "end": {"line": 6, "character": 0}}
+                    for key, kind in enumerate(("source.fixAll", "quickfix", "source.organizeImports"), 3):
+                        send("textDocument/codeAction", key, range=area, context={"only": [kind]})
+                        actions = receive()["result"]
+                        self.assertTrue(all(action["kind"] == kind for action in actions))
+                        if kind == "source.fixAll":
+                            edits = [e for a in actions for e in a["edit"]["changes"][doc["uri"]]]
+                            self.assertEqual([e["newText"] for e in edits], ["identity"])
+                    self.assertEqual(src.read_text(), original)
                     send("shutdown",2)
                     self.assertEqual(receive()["id"],2)
                     send("exit")
                     self.assertEqual(p.wait(timeout=5),0)
+                    self.assertNotIn(b"goose runtime error", p.stderr.read())
                 finally:
                     if p.poll() is None:
                         p.kill()
