@@ -3811,6 +3811,18 @@ fn recordTrapEntry(g: Generator&, kind: u8, unit: u32, sp_start: u32, sp_end: u3
             }
         }
     }
+    if g.s.retry_trap_owner == g.s.active_instance {
+        for i in g.s.retry_trap_pos..g.s.retry_trap_end {
+            if g.s.trap_owner[i] != g.s.active_instance { continue; }
+            let entry = g.s.traps[i];
+            let ms = entry.message_start as i64;
+            if entry.kind != kind || entry.unit != unit || entry.start != sp_start || entry.end != sp_end ||
+                g.s.trap_text[ms..ms + (entry.message_len as i64)] != message { break; }
+            g.s.retry_trap_pos = i + 1;
+            return (i + 1) as u32;
+        }
+        g.s.retry_trap_pos = g.s.retry_trap_end;
+    }
     let msg_start = g.s.trap_text.len as u32;
     g.s.trap_text.append(message);
     let msg_len = (g.s.trap_text.len as u32) - msg_start;

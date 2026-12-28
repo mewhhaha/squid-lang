@@ -669,6 +669,13 @@ root struct State {
     replay_lambda_queue: u32[32] = [0; 32],
     replay_lambda_queue_len: i64 = 0,
     replay_trap_pos: i64 = 0,
+    // Traps that a rejected packet already recorded for this instance. Its
+    // serial emission takes them over in the same order.
+    retry_trap_owner: u32 = 0xffffffff,
+    retry_trap_pos: i64 = 0,
+    retry_trap_end: i64 = 0,
+    // The packet of a specialized worker also got as far as its wrapper.
+    retry_wrapped: bool = false,
     persist_rec_helpers: U64Map = U64Map {},
     deep_copy_helpers: U64Map = U64Map {},
     kernels: squid_check_wire_schema::KernelInfo[>..] = [],
@@ -681,9 +688,9 @@ root struct State {
     staged_dep_units: u32[>..] = [],
     staged_value_digest: u64 = 0xcbf29ce484222325,
     // Recorded runtime trap sites for the optional `squid:traps` v1 custom section.
-    traps: TrapEntry[>..] = [],
-    trap_owner: u32[>..] = [],
-    trap_text: u8[>..] = [],
+    traps: TrapEntry[>..<] = [],
+    trap_owner: u32[>..<] = [],
+    trap_text: u8[>..<] = [],
     // Direct .rodata constant scalar array tables: (unit, binding) -> 1-based index into rodata_entries.
     rodata_map: U64Map = U64Map {},
     rodata_entries: RodataEntry[>..] = [],
@@ -2067,8 +2074,11 @@ fn allocateCallSpec(g: Generator&, target: BindingRef, spec: CallSpec, limit: u8
     if count < limit {
         let id = internCallSpec(g, spec);
         g.s.call_spec_counts.put(key, count + 1);
+        if par_track_aux { par_parent_spec_targets.push(key); }
+        noteSpecOutcome(target, spec, 2);
         return id, true;
     }
+    noteSpecOutcome(target, spec, 1);
     if spec.effect_vars_len == 0 { return 0, false; }
     let effects = CallSpec {
         effect_vars_len: spec.effect_vars_len,
@@ -2076,6 +2086,40 @@ fn allocateCallSpec(g: Generator&, target: BindingRef, spec: CallSpec, limit: u8
         effect_var_tys: spec.effect_var_tys,
     };
     return internCallSpec(g, effects), false;
+}
+fn callSpecBudgetSpent(g: const Generator&, target: BindingRef, limit: u8) -> bool {
+    let count, _ = g.s.call_spec_counts.get(key64(target.unit, target.binding));
+    return count >= limit;
+}
+// Whether a worker should expect the coordinator to refuse `spec`: nothing is
+// left, or the previous build of this process ended up without it.
+fn expectRefusedSpec(g: const Generator&, target: BindingRef, spec: CallSpec, limit: u8) -> bool {
+    if callSpecBudgetSpent(g, target, limit) { return true; }
+    let outcome, known = last_spec_outcomes.get(outlineCallSpec(target, spec));
+    return known && outcome == 1;
+}
+// Notes how a proposal ended: 1 refused, 2 taken, 3 both, for proposals that
+// share an outline.
+fn noteSpecOutcome(target: BindingRef, spec: CallSpec, outcome: u32) {
+    let key = outlineCallSpec(target, spec);
+    let before, _ = spec_outcomes.get(key);
+    spec_outcomes.put(key, before | outcome);
+}
+// `spec` without its types, whose numbers differ between processes.
+fn outlineCallSpec(target: BindingRef, spec: CallSpec) -> u64 {
+    var h = key64(target.unit, target.binding) * 0x9e3779b97f4a7c15;
+    for word in [spec.host_ro_mask, spec.guest_view_mask, spec.threaded.unit, spec.threaded.arm,
+        (spec.len as u32) | ((spec.constants_len as u32) << 8) | ((spec.effect_vars_len as u32) << 16) | ((spec.handlers_len as u32) << 24)] {
+        h = (h ^ (word as u64)) * 0x100000001b3;
+    }
+    for constant in spec.constants[..spec.constants_len] {
+        h = (h ^ key64(constant.param_idx as u32, constant.value)) * 0x100000001b3;
+    }
+    for slot in spec.slots[..spec.len] {
+        h = (h ^ key64(slot.unit, slot.id)) * 0x100000001b3;
+        h = (h ^ ((slot.param_idx as u64) | ((slot.word_off as u64) << 8) | ((slot.kind as u64) << 16))) * 0x100000001b3;
+    }
+    return h;
 }
 fn appendSyncedCallSpec(g: Generator&, spec: CallSpec) {
     let h = hashCallSpec(g.types, spec);
@@ -2809,8 +2853,17 @@ let PAR_EV_STAGE_DEP: u8 = 9;
 let PAR_EV_STAGE_DIGEST: u8 = 10;
 let PAR_EV_STAGE_READ: u8 = 11;
 let PAR_EV_TABLE: u8 = 12;
+let PAR_EV_WORKER: u8 = 13;
+let PAR_EV_WORKER_PEER: u8 = 14;
+let PAR_EV_TRACE: u8 = 15;
+let PAR_EV_REFUSED_SPEC: u8 = 16;
+let PAR_EV_USUAL_WIDTHS: u8 = 17;
 let PAR_BODY: u8 = 1;
 let PAR_WORKER_BODY: u8 = 2;
+// The job itself found that its instance needs a specialized worker.
+let PAR_NEW_WORKER_BODY: u8 = 3;
+// Marks a replayed event whose value is a function without an instance.
+let PAR_NO_INSTANCE: u32 = 0xffffffff;
 let PAR_HEADER_BYTES: i64 = 49;
 let PAR_TABLE_BYTES: i64 = 16;
 
@@ -2824,7 +2877,16 @@ var par_table_keys: u64[>..] = [];
 var par_table_base: i64 = 0;
 var par_tables: RodataEntry[>..] = [];
 var par_small_rodata: u8[>..] = [];
+// Where the previous build of this process placed its tables. An edit rarely
+// moves them, and `tablesMatch` still checks every address.
+var last_tables: U64Map = U64Map {};
+// Which specializations fitted in a function's budget, in this build and in the
+// previous one. Replay checks what a worker concludes from them.
+var spec_outcomes: U64Map = U64Map {};
+var last_spec_outcomes: U64Map = U64Map {};
 var par_infer: bool = false;
+// How many patches of this job the coordinator already checks.
+var par_checked_patches: i64 = 0;
 
 fn saveSmallRodata(small_bytes: const u8[:]) -> u32 {
     let off = par_small_rodata.len as u32;
@@ -2838,7 +2900,9 @@ fn proposeTableAt(g: Generator&, key: u64, elem_ty: Ty, step: u32, count: u32, d
         let last = par_tables[par_tables.len - 1];
         cursor = last.addr + last.byte_len;
     }
-    let table = RodataEntry { addr: tableAddress(cursor), data_start: data_start, count: count,
+    let last_addr, known = last_tables.get(key);
+    let addr = if known { last_addr } else { tableAddress(cursor) };
+    let table = RodataEntry { addr: addr, data_start: data_start, count: count,
                               byte_len: count * step, elem_ty: elem_ty, step: step };
     par_tables.push(table);
     par_table_keys.push(key);
@@ -2998,6 +3062,7 @@ var par_parent_aux: ParAuxEntry[>..] = [];
 var par_parent_poly: ParPolyEntry[>..] = [];
 var par_parent_rodata_keys: u64[>..] = [];
 var par_parent_rodata_vals: u32[>..] = [];
+var par_parent_spec_targets: u64[>..] = [];
 
 var par_abort_reason: u8 = 0;
 fn abortParallel(g: Generator&, reason: u8) {
@@ -3121,6 +3186,11 @@ fn packU32Grow(out: u8[>..]&, v: u32) {
     out.push((v >> 8) as! u8);
     out.push((v >> 16) as! u8);
     out.push((v >> 24) as! u8);
+}
+
+fn packU64Grow(out: u8[>..]&, v: u64) {
+    packU32Grow(out, v as! u32);
+    packU32Grow(out, (v >> 32) as! u32);
 }
 
 fn packU64(out: u8[>..<]&, v: u64) {
@@ -3406,13 +3476,25 @@ fn recordParallelTrapPatch(code_off: u32, ev_idx: u32) {
     par_patches.push(ParPatch { kind: PAR_PATCH_TRAP, code_off: code_off, ev_idx: ev_idx });
 }
 
-// Workers reserve one byte per unresolved LEB. Replay in the parent when
-// the final widths (at most five bytes each) could change an inline choice.
+// Workers reserve one byte per unresolved LEB. A final size on the other side
+// of `limit` would change an inline choice. Calls normally take two bytes and
+// the rest at most three. A job that relies on this has the coordinator check it
+// before anything that follows the choice.
 fn checkInlineLimit(g: Generator&, size: i64, limit: i64) {
     if !g.s.parallel_readonly || size > limit { return; }
     let pending = par_patches.len - par_job_patch_base;
-    if size + 4 * pending > limit { abortParallel(g, 15); }
+    if size + 4 * pending <= limit { return; }
+    var usual = size;
+    for patch in par_patches[par_job_patch_base..] { usual += patchBytes(patch.kind) - 1; }
+    if usual > limit { abortParallel(g, 15); return; }
+    if pending == par_checked_patches { return; }
+    par_checked_patches = pending;
+    par_job_ev_count += 1;
+    par_ev_bytes.push(PAR_EV_USUAL_WIDTHS);
+    packU32Grow(par_ev_bytes, pending as u32);
 }
+
+fn patchBytes(kind: u8) -> i64 { return if kind == PAR_PATCH_CALL { 2 } else { 3 }; }
 
 fn tryPatchCall(g: Generator&, fn_id: u32) -> bool {
     if (fn_id & PAR_PROV_BIT) == 0 { return false; }
@@ -3458,6 +3540,163 @@ fn pushProvisionalInstance(g: Generator&, key: InstanceKey, env: Env, parameters
     indexPut(g, key, id);
     recordDep(g, id);
     return id;
+}
+
+// Registers a specialized worker for this job only and asks the coordinator
+// for the real functions, one event for each member. Replay creates them at
+// the point where serial emission would have. The request carries the whole
+// analysis, so that the coordinator does not repeat it.
+fn addParallelWorkerSpec(g: Generator&, id: u32, spec: WorkerSpec, from_external: bool) -> i64 {
+    var local_spec = spec;
+    for si in 0..(spec.scc_len as i64) {
+        local_spec.scc_fns[si] = PAR_PROV_BIT | ((par_fn_ev.len - par_job_fn_base) as u32);
+        par_fn_ev.push(par_job_ev_count);
+        par_job_ev_count += 1;
+        if si != 0 {
+            par_ev_bytes.push(PAR_EV_WORKER_PEER);
+            packU32Grow(par_ev_bytes, workerInstanceRef(spec.scc_insts[si]));
+            continue;
+        }
+        par_ev_bytes.push(PAR_EV_WORKER);
+        par_ev_bytes.push(if from_external { 1 } else { 0 });
+        packU32Grow(par_ev_bytes, spec.unit);
+        packU32Grow(par_ev_bytes, spec.scc_len);
+        packU32Grow(par_ev_bytes, spec.param_count);
+        packU32Grow(par_ev_bytes, spec.drop_word_start);
+        par_ev_bytes.push(spec.drop_param);
+        par_ev_bytes.push(spec.drop_ret_pos as! u8);
+        par_ev_bytes.push(if spec.no_scope_alloc { 1 } else { 0 });
+        par_ev_bytes.push(if spec.checked_return { 1 } else { 0 });
+        par_ev_bytes.push(if spec.is_recursive { 1 } else { 0 });
+        par_ev_bytes.push(spec.leaves_len);
+        for mode in spec.param_modes { par_ev_bytes.push(mode); }
+        for member in 0..(spec.scc_len as i64) {
+            packU32Grow(par_ev_bytes, spec.scc_bindings[member]);
+            packU32Grow(par_ev_bytes, workerInstanceRef(spec.scc_insts[member]));
+        }
+        for leaf, at in spec.leaves[..spec.leaves_len] {
+            par_ev_bytes.push(leaf.param_idx);
+            par_ev_bytes.push(leaf.kind);
+            packU32Grow(par_ev_bytes, leaf.word_off as u32);
+            packU32Grow(par_ev_bytes, leaf.step);
+            packTyGrow(g.types, spec.leaf_tys[at], par_ev_bytes);
+        }
+    }
+    let spec_idx = g.s.worker_specs.len;
+    g.s.worker_specs.push(local_spec);
+    for si in 0..(spec.scc_len as i64) {
+        g.s.worker_map.put(spec.scc_insts[si] as u64, (spec_idx + 1) as u32);
+    }
+    return spec_idx;
+}
+
+// Reads what `addParallelWorkerSpec` wrote and returns the internal function,
+// or zero when serial emission would have decided otherwise.
+fn replayWorkerSpec(g: Generator&, bytes: const u8[:], pos: i64&, ev_insts: const u32[:], u32_buf: u32[>..]&, u32_len: i64&, fld_buf: wasmty::Field[>..]&, fld_len: i64&) -> u32 {
+    if pos + 39 > bytes.len { return 0; }
+    let from_external = bytes[pos] != 0;
+    var spec = WorkerSpec {
+        unit: squid_bytes::get_u32(bytes, pos + 1),
+        scc_len: squid_bytes::get_u32(bytes, pos + 5),
+        param_count: squid_bytes::get_u32(bytes, pos + 9),
+        leaves_len: bytes[pos + 22],
+        checked_return: bytes[pos + 20] != 0,
+        is_recursive: bytes[pos + 21] != 0,
+        drop_param: bytes[pos + 17],
+        drop_ret_pos: bytes[pos + 18] as! i8,
+        drop_word_start: squid_bytes::get_u32(bytes, pos + 13),
+        no_scope_alloc: bytes[pos + 19] != 0,
+        ..
+    };
+    for i in 0..16 { spec.param_modes[i] = bytes[pos + 23 + i]; }
+    pos += 39;
+    if spec.scc_len == 0 || spec.scc_len > 4 || spec.param_count > 16 || spec.leaves_len > 24 ||
+        pos + (spec.scc_len as i64) * 8 > bytes.len { return 0; }
+    for si in 0..(spec.scc_len as i64) {
+        spec.scc_bindings[si] = squid_bytes::get_u32(bytes, pos);
+        let instance, known = replayedInstance(ev_insts, squid_bytes::get_u32(bytes, pos + 4));
+        if !known { return 0; }
+        spec.scc_insts[si] = instance;
+        pos += 8;
+    }
+    for i in 0..(spec.leaves_len as i64) {
+        if pos + 10 > bytes.len { return 0; }
+        let offset = squid_bytes::get_u32(bytes, pos + 2);
+        if offset > 65535 { return 0; }
+        spec.leaves[i] = CheckedLeaf { bytes[pos], offset as u16, bytes[pos + 1], squid_bytes::get_u32(bytes, pos + 6) };
+        pos += 10;
+        var ok = true;
+        spec.leaf_tys[i] = unpackTy(g.types, bytes, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+        if !ok { return 0; }
+    }
+    let id = spec.scc_insts[0];
+    if hasWorkerSpec(g, id) {
+        // An earlier caller was first. A member of the same group may have
+        // started the analysis, which must not have come out differently.
+        let spec_idx, si = squid_direct_function::findWorkerSpec(g, id);
+        if spec_idx < 0 || workerSpecDigest(g.s.worker_specs[spec_idx]) != workerSpecDigest(spec) { return 0; }
+        return g.s.worker_specs[spec_idx].scc_fns[si];
+    }
+    if from_external && g.s.instances[id].emitted { return 0; }
+    for si in 1..(spec.scc_len as i64) {
+        let peer .= g.s.instances[spec.scc_insts[si]];
+        if peer.inferring || peer.emitted || peer.key.parent != 0 || hasWorkerSpec(g, spec.scc_insts[si]) { return 0; }
+    }
+    let spec_idx, si = squid_direct_function::registerWorkerSpec(g, id, spec, from_external);
+    if spec_idx < 0 { return 0; }
+    return g.s.worker_specs[spec_idx].scc_fns[si];
+}
+
+// The coordinator's ID for a `workerInstanceRef`.
+fn replayedInstance(ev_insts: const u32[:], instance_ref: u32) -> u32, bool {
+    if (instance_ref & 0x80000000) == 0 { return instance_ref, true; }
+    let index = (instance_ref & 0x7fffffff) as i64;
+    if index >= ev_insts.len || ev_insts[index] == PAR_NO_INSTANCE { return 0, false; }
+    return ev_insts[index], true;
+}
+
+// The function that starts a trace, or with `evacuate` the one that moves
+// what a tuple of carries still reaches. The coordinator creates both.
+fn requestTraceFn(g: Generator&, root: Ty, evacuate: bool) -> u32 {
+    let function = PAR_PROV_BIT | ((par_fn_ev.len - par_job_fn_base) as u32);
+    par_fn_ev.push(par_job_ev_count);
+    par_job_ev_count += 1;
+    par_ev_bytes.push(PAR_EV_TRACE);
+    par_ev_bytes.push(if evacuate { 1 } else { 0 });
+    packTyGrow(g.types, root, par_ev_bytes);
+    return function;
+}
+
+// Forgets the registrations of the finished job. Zero means no worker. The
+// table keeps its entries, because only this process uses their positions.
+fn forgetParallelWorkerSpecs(g: Generator&, first: i64) {
+    for at in first..g.s.worker_specs.len {
+        let spec = g.s.worker_specs[at];
+        for si in 0..(spec.scc_len as i64) { g.s.worker_map.put(spec.scc_insts[si] as u64, 0); }
+    }
+}
+
+fn hasWorkerSpec(g: const Generator&, id: u32) -> bool {
+    let index, known = g.s.worker_map.get(id as u64);
+    return known && index != 0;
+}
+
+// Everything a caller or body reads from a specialization, without IDs that
+// belong to one process. Leaf types follow from the parameter and offset.
+fn workerSpecDigest(spec: const WorkerSpec&) -> u64 {
+    var hash: u64 = 0xcbf29ce484222325;
+    for word in [spec.unit, spec.scc_len, spec.param_count, spec.drop_word_start, spec.drop_param as u32,
+        (spec.drop_ret_pos as i32) as! u32, spec.leaves_len as u32, if spec.no_scope_alloc { 1 } else { 0 },
+        if spec.checked_return { 1 } else { 0 }, if spec.is_recursive { 1 } else { 0 }] {
+        hash = (hash ^ (word as u64)) * 0x100000001b3;
+    }
+    for mode in spec.param_modes { hash = (hash ^ (mode as u64)) * 0x100000001b3; }
+    for leaf in spec.leaves[..spec.leaves_len] {
+        for word in [leaf.param_idx as u32, leaf.word_off as u32, leaf.kind as u32, leaf.step] {
+            hash = (hash ^ (word as u64)) * 0x100000001b3;
+        }
+    }
+    return hash;
 }
 
 fn packEnv(types: const wasmty::Types&, head: u32, stop_head: u32, out: u8[>..<]&, full_out: u8&) {
@@ -3742,6 +3981,19 @@ fn addParallelNamedSpec(g: Generator&, base_key: InstanceKey, call_spec: CallSpe
     return pushProvisionalInstance(g, prov_key, env, parameters, result, false, Tys {}, unused_holes, site_unit, ev_idx);
 }
 
+// The worker calls the ordinary instance, because `target` has no
+// specializations left. Replay checks that serial emission would do the same.
+fn recordRefusedSpec(g: Generator&, target: BindingRef, ty: Ty, call_spec: CallSpec, limit: u8, evidence_context: u32) {
+    par_job_ev_count += 1;
+    par_ev_bytes.push(PAR_EV_REFUSED_SPEC);
+    packU32Grow(par_ev_bytes, target.unit);
+    packU32Grow(par_ev_bytes, target.binding);
+    packTyGrow(g.types, ty, par_ev_bytes);
+    par_ev_bytes.push(limit);
+    packU32Grow(par_ev_bytes, evidence_context);
+    packCallSpecGrow(g.types, call_spec, par_ev_bytes);
+}
+
 fn addParallelPartial(g: Generator&, key: InstanceKey, parameters: Tys, result: Ty, captures: Tys, site_unit: u32) -> u32 {
     let ev_idx = par_job_ev_count;
     par_job_ev_count += 1;
@@ -3842,7 +4094,6 @@ struct SharedSnapshot {
     exported_storage: bool = false,
     trap_closures: u32 = 0,
     reloc_staged: bool = false,
-    worker_specs_len: i64 = 0,
     call_specs_len: i64 = 0,
     par_workers_len: i64 = 0,
     par_batch_workers_len: i64 = 0,
@@ -3872,7 +4123,6 @@ fn takeSnapshot(g: const Generator&) -> SharedSnapshot {
         exported_storage: g.s.exported_storage,
         trap_closures: g.s.trap_closures,
         reloc_staged: reloc::hasStagedFlag(),
-        worker_specs_len: g.s.worker_specs.len,
         call_specs_len: g.s.call_specs.len,
         par_workers_len: g.s.par_workers.len,
         par_batch_workers_len: g.s.par_batch_workers.len,
@@ -3902,7 +4152,6 @@ fn sameSnapshot(a: SharedSnapshot, b: SharedSnapshot) -> bool {
         a.exported_storage == b.exported_storage &&
         a.trap_closures == b.trap_closures &&
         a.reloc_staged == b.reloc_staged &&
-        a.worker_specs_len == b.worker_specs_len &&
         a.call_specs_len == b.call_specs_len &&
         a.par_workers_len == b.par_workers_len &&
         a.par_batch_workers_len == b.par_batch_workers_len &&
@@ -3952,6 +4201,7 @@ struct EmitPool {
     synced_rodata_entries: i64 = 0,
     synced_rodata_map: i64 = 0,
     synced_rodata_fields: i64 = 0,
+    synced_spec_targets: i64 = 0,
     synced_worker_specs: i64 = 0,
     has_rt: bool = false,
     has_memory: bool = false,
@@ -4197,6 +4447,10 @@ fn packSyncDelta(g: const Generator&, pool: EmitPool&, out: u8[>..<]&) {
         packU32(out, rf.entry_idx);
     }
     pool.synced_rodata_fields = g.s.rodata_fields.len;
+    // 8a. One entry for each specialization taken from a function's budget.
+    packU32(out, (par_parent_spec_targets.len - pool.synced_spec_targets) as u32);
+    for target in par_parent_spec_targets[pool.synced_spec_targets..] { packU64(out, target); }
+    pool.synced_spec_targets = par_parent_spec_targets.len;
     // 8b. New WorkerSpecs.
     let ws_count = g.s.worker_specs.len - pool.synced_worker_specs;
     packU32(out, ws_count as u32);
@@ -4670,6 +4924,17 @@ fn applySyncDelta(
         pos += 16;
         g.s.rodata_fields.push(RodataFieldEntry { unit: rf_u, binding: rf_b, field_name: rf_f, entry_idx: rf_e });
     }
+    // 8a. One entry for each specialization taken from a function's budget.
+    if pos + 4 > sync.len { return false; }
+    let target_count = squid_bytes::get_u32(sync, pos) as i64;
+    pos += 4;
+    if pos + target_count * 8 > sync.len { return false; }
+    for _ in 0..target_count {
+        let target = squid_bytes::get_u64(sync, pos);
+        pos += 8;
+        let taken, _ = g.s.call_spec_counts.get(target);
+        g.s.call_spec_counts.put(target, taken + 1);
+    }
     // 8b. New WorkerSpecs.
     if pos + 4 > sync.len { return false; }
     let ws_count = squid_bytes::get_u32(sync, pos) as i64;
@@ -4789,6 +5054,7 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
         par_stage_read_count = 0;
         par_table_base = par_tables.len;
         par_infer = false;
+        par_checked_patches = 0;
         par_body_start = par_body_buf.len;
         par_body_len = 0;
         par_last_header_len = 0;
@@ -4818,8 +5084,15 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
         let save_depscratch = g.s.dep_scratch.len;
         let save_reloc_mark = reloc::mark();
         let before_bodies = reloc::bodyCount();
+        let before_specs = g.s.worker_specs.len;
+        let had_worker = hasWorkerSpec(g, w_id);
         g.s.instances[w_id].emitted = true;
         let err = squid_direct_function::emitInstance(g, w_id);
+        // Later jobs can precede this one in the queue. Only the coordinator
+        // knows which instances serial emission would have finished by then.
+        g.s.instances[w_id].emitted = false;
+        let has_worker = hasWorkerSpec(g, w_id);
+        forgetParallelWorkerSpecs(g, before_specs);
         let unchanged = sameSnapshot(base_snap, takeSnapshot(g));
         // Inference can itself emit a body and allocate unplanned data.
         if par_infer && par_tables.len != par_table_base { abortParallel(g, 6); }
@@ -4836,7 +5109,8 @@ fn runEmitPoolWorker(g: Generator&, handle: u64, lane: u32) {
             let ev_bytes_len = (par_ev_bytes.len - before_ev_bytes) as u32;
             let patches_len = (par_patches.len - par_job_patch_base) as u32;
             // The coordinator may have specialized this instance since dispatch.
-            pkt.push(if g.s.worker_map.contains(w_id as u64) { PAR_WORKER_BODY } else { PAR_BODY });
+            let kind = if had_worker { PAR_WORKER_BODY } else if has_worker { PAR_NEW_WORKER_BODY } else { PAR_BODY };
+            pkt.push(kind);
             packU64(pkt, sv);
             packU64(pkt, sf);
             packU32(pkt, body_len);
@@ -4940,6 +5214,7 @@ fn openEmitPool(g: Generator&, pool: EmitPool&, width: i64) -> bool {
     pool.synced_rodata_entries = g.s.rodata_entries.len;
     pool.synced_rodata_map = par_parent_rodata_keys.len;
     pool.synced_rodata_fields = g.s.rodata_fields.len;
+    pool.synced_spec_targets = par_parent_spec_targets.len;
     pool.synced_worker_specs = g.s.worker_specs.len;
     pool.has_rt = g.s.has_rt;
     pool.has_memory = g.module.has_memory;
@@ -4999,12 +5274,23 @@ fn openEmitPool(g: Generator&, pool: EmitPool&, width: i64) -> bool {
     return true;
 }
 
+fn replayHandlers(call_spec: CallSpec&, ev_insts: const u32[:]) -> bool {
+    for i in 0..call_spec.handlers_len {
+        let instance, known = replayedInstance(ev_insts, call_spec.handlers[i].instance);
+        if !known { return false; }
+        call_spec.handlers[i].instance = instance;
+    }
+    return true;
+}
+
 fn replayParallelEvents(
     g: Generator&,
     owner_inst: u32,
+    new_worker: bool,
     ev_slice: const u8[:],
     ev_count: i64,
     plans: const u8[:],
+    patches: const u8[:],
     ev_vals: u32[>..<]&,
     ev_insts: u32[>..<]&,
     u32_buf: u32[>..]&,
@@ -5058,6 +5344,42 @@ fn replayParallelEvents(
             if !valid { return false, Error.none; }
             ev_vals.push(0);
             ev_insts.push(0);
+        } else if tag == PAR_EV_WORKER {
+            let function = replayWorkerSpec(g, ev_slice, pos, ev_insts[..], u32_buf, u32_len, fld_buf, fld_len);
+            if function == 0 { return false, Error.none; }
+            if new_worker && !g.s.retry_wrapped && hasWorkerSpec(g, owner_inst) {
+                let err = emitReplayedWrapper(g, owner_inst);
+                if err != Error.none { return false, err; }
+            }
+            ev_vals.push(function);
+            ev_insts.push(PAR_NO_INSTANCE);
+        } else if tag == PAR_EV_WORKER_PEER {
+            if pos + 4 > ev_slice.len { return false, Error.none; }
+            let peer, known = replayedInstance(ev_insts[..], squid_bytes::get_u32(ev_slice, pos));
+            pos += 4;
+            if !known { return false, Error.none; }
+            let spec_idx, si = squid_direct_function::findWorkerSpec(g, peer);
+            if spec_idx < 0 { return false, Error.none; }
+            ev_vals.push(g.s.worker_specs[spec_idx].scc_fns[si]);
+            ev_insts.push(PAR_NO_INSTANCE);
+        } else if tag == PAR_EV_USUAL_WIDTHS {
+            if pos + 4 > ev_slice.len { return false, Error.none; }
+            let count = squid_bytes::get_u32(ev_slice, pos) as i64;
+            pos += 4;
+            if count * 9 > patches.len || !usualWidths(g, patches[..count * 9], ev_vals[..], ev_insts[..]) { return false, Error.none; }
+            ev_vals.push(0);
+            ev_insts.push(PAR_NO_INSTANCE);
+        } else if tag == PAR_EV_TRACE {
+            if pos + 1 > ev_slice.len { return false, Error.none; }
+            let evacuate = ev_slice[pos] != 0;
+            pos += 1;
+            var ok = true;
+            let root = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+            if !ok { return false, Error.none; }
+            let function, err = squid_direct_function::traceEntryPoint(g, root, evacuate);
+            if err != Error.none { return false, err; }
+            ev_vals.push(function);
+            ev_insts.push(PAR_NO_INSTANCE);
         } else if tag == PAR_EV_INFER_CONSTANT {
             if pos + 21 > ev_slice.len { return false, Error.none; }
             let unit = squid_bytes::get_u32(ev_slice, pos);
@@ -5144,14 +5466,9 @@ fn replayParallelEvents(
             pos += 10;
             var call_spec = unpackCallSpec(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev, false);
             if !ok { return false, Error.none; }
-            for i in 0..call_spec.handlers_len {
-                let target_ref = call_spec.handlers[i].instance;
-                if (target_ref & 0x80000000) == 0 { continue; }
-                let index = (target_ref & 0x7fffffff) as i64;
-                if index >= ev_insts.len { return false, Error.none; }
-                call_spec.handlers[i].instance = ev_insts[index];
-            }
+            if !replayHandlers(call_spec, ev_insts[..]) { return false, Error.none; }
             var spec_id: u32 = 0;
+            var refused = false;
             let existing_spec = findCallSpec(g, call_spec);
             var reused_inst = false;
             if existing_spec != 0 {
@@ -5164,15 +5481,39 @@ fn replayParallelEvents(
             }
             if !reused_inst {
                 let chosen, accepted = allocateCallSpec(g, BindingRef { unit, binding }, call_spec, limit);
-                // A worker emitted extra argument and result words. Retry
-                // the caller if the coordinator cannot honor that ABI.
+                // The refused function never takes the extra words of a
+                // threaded specialization.
                 if !accepted && call_spec.threaded.unit != 0 { return false, Error.none; }
+                refused = !accepted;
                 spec_id = chosen;
             }
             let real_id, err = namedWithSpec(g, BindingRef { unit, binding }, ty, spec_id, unused_holes, g.units[site_unit - 1], 0, ev_ctx);
             if err != Error.none { return false, err; }
+            // Serial emission may call a specialized worker's internal entry
+            // instead, which this caller doesn't know.
+            if refused && squid_direct_function::mayHaveWorkerSpec(g, real_id) { return false, Error.none; }
             ev_vals.push(g.s.instances[real_id].function);
             ev_insts.push(real_id);
+        } else if tag == PAR_EV_REFUSED_SPEC {
+            if pos + 8 > ev_slice.len { return false, Error.none; }
+            let target = BindingRef { squid_bytes::get_u32(ev_slice, pos), squid_bytes::get_u32(ev_slice, pos + 4) };
+            pos += 8;
+            var ok = true;
+            let ty = unpackTy(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len);
+            if !ok || pos + 5 > ev_slice.len { return false, Error.none; }
+            let limit = ev_slice[pos];
+            let ev_ctx = squid_bytes::get_u32(ev_slice, pos + 1);
+            pos += 5;
+            var call_spec = unpackCallSpec(g.types, ev_slice, pos, ok, u32_buf, u32_len, fld_buf, fld_len, eu, et, ev, false);
+            if !ok || !replayHandlers(call_spec, ev_insts[..]) || !callSpecBudgetSpent(g, target, limit) { return false, Error.none; }
+            let existing_spec = findCallSpec(g, call_spec);
+            if existing_spec != 0 {
+                let _, reused = find(g, InstanceKey { InstanceKind.named, target.unit, target.binding, ty, existing_spec, ev_ctx });
+                if reused { return false, Error.none; }
+            }
+            noteSpecOutcome(target, call_spec, 1);
+            ev_vals.push(0);
+            ev_insts.push(PAR_NO_INSTANCE);
         } else if tag == PAR_EV_SIG {
             g.module.needs_table = true;
             if pos + 4 > ev_slice.len { return false, Error.none; }
@@ -5323,6 +5664,41 @@ fn replayParallelEvents(
     return pos == ev_slice.len && table_pos == plans.len, Error.none;
 }
 
+// What a patch refers to. The same closure event can supply a table slot for
+// its value and a function index for a direct call.
+fn patchValue(g: const Generator&, kind: u8, event: i64, ev_vals: const u32[:], ev_insts: const u32[:]) -> u32 {
+    if kind == PAR_PATCH_CALL && ev_insts[event] != PAR_NO_INSTANCE { return g.s.instances[ev_insts[event]].function; }
+    return ev_vals[event];
+}
+
+// Whether each of these patches fits in the bytes that `patchBytes` counts for it.
+fn usualWidths(g: const Generator&, patches: const u8[:], ev_vals: const u32[:], ev_insts: const u32[:]) -> bool {
+    for pi in 0..(patches.len / 9) {
+        let kind = patches[pi * 9];
+        let value = patchValue(g, kind, squid_bytes::get_u32(patches, pi * 9 + 5) as i64, ev_vals, ev_insts);
+        if value >= (if kind == PAR_PATCH_CALL { 1 << 14 } else { 1 << 20 }) { return false; }
+    }
+    return true;
+}
+
+// Emits the public function of a specialized worker, whose body the packet
+// holds. Serial emission does this before anything in the body, so the events
+// of the body come after it.
+fn emitReplayedWrapper(g: Generator&, id: u32) -> Error {
+    let spec_idx, si = squid_direct_function::resolveWorkerSpec(g, id, false);
+    assert(spec_idx >= 0 && si >= 0);
+    let active = g.s.active_instance;
+    let deps = g.s.dep_scratch.len;
+    g.s.active_instance = id;
+    let err = squid_direct_function::emitWorkerWrapper(g, id, spec_idx, si);
+    g.s.active_instance = active;
+    for at in deps..g.s.dep_scratch.len { g.s.dep_seen_epoch[g.s.dep_scratch[at].id] = 0; }
+    g.s.dep_scratch.resize(deps);
+    g.s.retry_wrapped = true;
+    g.s.retry_trap_pos = g.s.traps.len;
+    return err;
+}
+
 fn applyStreamJob(
     g: Generator&,
     id: u32,
@@ -5340,8 +5716,9 @@ fn applyStreamJob(
     patch_deltas: i64[>..<]&,
 ) -> bool, Error {
     // Reject stale jobs before replay changes the parent's tables.
-    let specialized = g.s.worker_map.contains(id as u64);
-    if pkt[0] != (if specialized { PAR_WORKER_BODY } else { PAR_BODY }) { return false, Error.none; }
+    let kind = pkt[0];
+    let specialized = kind != PAR_BODY;
+    if kind != PAR_NEW_WORKER_BODY && specialized != hasWorkerSpec(g, id) { return false, Error.none; }
     let sv = squid_bytes::get_u64(pkt, 1) as! i64;
     let sf = squid_bytes::get_u64(pkt, 9) as! i64;
     let body_len = squid_bytes::get_u32(pkt, 17) as i64;
@@ -5361,10 +5738,22 @@ fn applyStreamJob(
     let sites_pos = inl_pos + inl_len * 8;
     let ev_pos = sites_pos + sites_len * 16;
     let patches_pos = ev_pos + ev_bytes_len;
+    g.s.retry_wrapped = false;
+    g.s.retry_trap_pos = g.s.traps.len;
+    if specialized && kind != PAR_NEW_WORKER_BODY {
+        let err = emitReplayedWrapper(g, id);
+        if err != Error.none { return false, err; }
+    }
     if ev_count != 0 {
-        let rok, rerr = replayParallelEvents(g, id, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, pkt[PAR_HEADER_BYTES..body_pos], ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
+        let rok, rerr = replayParallelEvents(g, id, kind == PAR_NEW_WORKER_BODY, pkt[ev_pos..ev_pos + ev_bytes_len], ev_count, pkt[PAR_HEADER_BYTES..body_pos], pkt[patches_pos..], ev_vals, ev_insts, u32_buf, fld_buf, eu, et, ev, ptmp);
         if rerr != Error.none { return false, rerr; }
-        if !rok { return false, Error.none; }
+        if !rok {
+            // Serial emission finds what the replayed events created, traps
+            // included. Constants among them can already refer to later traps.
+            g.s.retry_trap_owner = id;
+            g.s.retry_trap_end = g.s.traps.len;
+            return false, Error.none;
+        }
     } else {
         ev_vals.clear();
         ev_insts.clear();
@@ -5373,10 +5762,8 @@ fn applyStreamJob(
     // public wrapper and the worker returns only the internal function.
     var target_fn = g.s.instances[id].function;
     if specialized {
-        let spec_idx, si = squid_direct_function::resolveWorkerSpec(g, id, false);
-        assert(spec_idx >= 0 && si >= 0);
-        let err = squid_direct_function::emitWorkerWrapper(g, id, spec_idx, si);
-        if err != Error.none { return false, err; }
+        let spec_idx, si = squid_direct_function::findWorkerSpec(g, id);
+        assert(spec_idx >= 0 && si >= 0 && g.s.retry_wrapped);
         target_fn = g.s.worker_specs[spec_idx].scc_fns[si];
     }
     g.s.sparks_vectorized += sv;
@@ -5394,10 +5781,7 @@ fn applyStreamJob(
             let poff = squid_bytes::get_u32(pkt, pbase + 1) as i64;
             let pev = squid_bytes::get_u32(pkt, pbase + 5) as i64;
             if poff > cursor { g.module.text.append(pkt[body_pos + cursor..body_pos + poff]); }
-            // The same closure event can supply a table slot for its
-            // value and a function index for a direct call.
-            var pval = ev_vals[pev];
-            if pkind == PAR_PATCH_CALL { pval = g.s.instances[ev_insts[pev]].function; }
+            let pval = patchValue(g, pkind, pev, ev_vals[..], ev_insts[..]);
             var ebuf: u8[8] = [0; 8];
             var elen: i64 = 0;
             if pkind == PAR_PATCH_CALL || pkind == PAR_PATCH_SIG {
@@ -5485,7 +5869,19 @@ fn recordFunctionUse(g: Generator&, m: const Module&, ref: BindingRef, dispatche
     }
 }
 
+// Lets the workers of the next build predict what emission order decides.
+fn rememberOutcome(g: const Generator&) {
+    last_spec_outcomes.clear();
+    for slot in spec_outcomes.slots { if slot.key != 0 { last_spec_outcomes.put(slot.key, slot.value); } }
+    last_tables.clear();
+    for slot in g.s.rodata_map.slots {
+        if slot.key == 0 || slot.value == 0 { continue; }
+        last_tables.put(slot.key, g.s.rodata_entries[(slot.value - 1) as i64].addr);
+    }
+}
+
 fn emitAll(g: Generator&) -> Error {
+    spec_outcomes.clear();
     // Frozen before openEmitPool forks. Count a curried apply chain once
     // at its head, including imported references and function values.
     g.s.direct_call_sites.clear();
@@ -5700,6 +6096,7 @@ fn emitAll(g: Generator&) -> Error {
                         tr_fallback += 1;
                         g.s.instances[id].emitted = true;
                         let error = squid_direct_function::emitInstance(g, id);
+                        g.s.retry_trap_owner = 0xffffffff;
                         if error != Error.none { result_err = error; break; }
                     }
                     if pool.handle != 0 && pool_draining && next == dispatched {
@@ -5723,6 +6120,7 @@ fn emitAll(g: Generator&) -> Error {
         if error != Error.none { result_err = error; break; }
     }
     if result_err == Error.none {
+        if pool_width > 1 { rememberOutcome(g); }
         stopEmitPoolAsync(pool);
     } else {
         closeEmitPool(pool);

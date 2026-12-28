@@ -6072,7 +6072,9 @@ recursive fn callTarget(g: Generator&, f: Fn&, target: BindingRef, arguments: Va
                     else if !view_only && body_nodes > 1024 { limit = 2; }
                     else if !reused_inst && smallVisitorContext(g, tm, body, direct, call_spec) { limit = 24; }
                 }
-                if !reused_inst && g.s.parallel_readonly {
+                if !reused_inst && g.s.parallel_readonly && call_spec.effect_vars_len == 0 && emit::expectRefusedSpec(g, target, call_spec, limit) {
+                    emit::recordRefusedSpec(g, target, callee, call_spec, limit, evidence_context);
+                } else if !reused_inst && g.s.parallel_readonly {
                     for ci in 0..(call_spec.constants_len as i64) { useConstU32(constants[ci]); }
                     let pinst, perr = g.namedWithParallelSpec(target, callee, call_spec, limit, false, m, id, evidence_context);
                     if perr != Error.none { return neverVal(), perr; }

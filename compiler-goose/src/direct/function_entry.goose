@@ -5442,6 +5442,29 @@ recursive fn emitWorkerFunction(g: Generator&, id: u32, spec_idx: i64, scc_idx: 
     return Error.none;
 }
 
+// Finds the registered worker of `id` and its position there, or -1.
+fn findWorkerSpec(g: const Generator&, id: u32) -> i64, i64 {
+    let index, known = g.s.worker_map.get(id as u64);
+    if !known || index == 0 { return -1, -1; }
+    let spec_idx = (index - 1) as i64;
+    let spec .= g.s.worker_specs[spec_idx];
+    for si in 0..(spec.scc_len as i64) {
+        if spec.scc_insts[si] == id { return spec_idx, si; }
+    }
+    return -1, -1;
+}
+
+// Whether `resolveWorkerSpec` could find a worker for a caller of `id`.
+// Registers nothing.
+fn mayHaveWorkerSpec(g: Generator&, id: u32) -> bool {
+    let key = g.s.instances[id].key;
+    if key.kind != emit::InstanceKind.named || key.parent != 0 || g.s.instances[id].closure || g.s.instances[id].inferring { return false; }
+    if emit::hasWorkerSpec(g, id) { return true; }
+    if g.s.instances[id].emitted { return false; }
+    let _, found = analyzeWorkerSCC(g, id);
+    return found;
+}
+
 // Looks up or lazily registers a specialized recursive worker SCC for named instance `id`.
 fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     let key = g.s.instances[id].key;
@@ -5449,7 +5472,11 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
         return -1, -1;
     }
     var view_only_parent = false;
-    if key.parent != 0 {
+    if from_external && g.s.parallel_readonly && (key.parent & 0x80000000) != 0 {
+        // The coordinator has yet to number this call specialization. Callers
+        // only ask about those that record where views live.
+        view_only_parent = true;
+    } else if key.parent != 0 {
         if ((key.parent - 1) as i64) >= g.s.call_specs.len { return -1, -1; }
         let cs = g.s.call_specs[(key.parent - 1) as i64];
         if cs.len != 0 || cs.constants_len != 0 || cs.effect_vars_len != 0 || cs.handlers_len != 0 ||
@@ -5458,27 +5485,13 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
         }
         view_only_parent = true;
     }
-    let existing_w, has_w = g.s.worker_map.get(id as u64);
-    if has_w && existing_w != 0 {
-        let spec_idx = (existing_w - 1) as i64;
-        let sp = g.s.worker_specs[spec_idx];
-        for si in 0..(sp.scc_len as i64) {
-            if sp.scc_insts[si] == id { return spec_idx, si; }
-        }
-        return -1, -1;
-    }
+    if emit::hasWorkerSpec(g, id) { return findWorkerSpec(g, id); }
     if from_external && g.s.instances[id].emitted {
         return -1, -1;
     }
     let new_spec, ok_spec = analyzeWorkerSCC(g, id);
     if !ok_spec { return -1, -1; }
     if view_only_parent && new_spec.scc_len != 1 { return -1, -1; }
-    // Workers can rule out specialization using their own type tables.
-    // The parent alone registers specialized wrappers and functions.
-    if g.s.parallel_readonly {
-        emit::abortParallel(g, 2);
-        return -1, -1;
-    }
     var spec = new_spec;
     let m .= g.units[key.unit - 1];
     var all_ok = true;
@@ -5496,6 +5509,15 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
         }
     }
     if !all_ok { return -1, -1; }
+    return registerWorkerSpec(g, id, spec, from_external);
+}
+
+// `spec` already names all of its instances. A compiler worker only leaves a
+// request for the coordinator.
+fn registerWorkerSpec(g: Generator&, id: u32, from: emit::WorkerSpec, from_external: bool) -> i64, i64 {
+    var spec = from;
+    var all_ok = true;
+    let m .= g.units[g.s.instances[id].key.unit - 1];
     let parameters = g.s.instances[id].parameters;
     var wparams: ValType[>..<] = [];
     var wresults: ValType[>..<] = [];
@@ -5529,6 +5551,7 @@ fn resolveWorkerSpec(g: Generator&, id: u32, from_external: bool) -> i64, i64 {
     if !all_ok { return -1, -1; }
     for _ in 0..(spec.leaves_len as i64) { wparams.push(VT_i32); }
     if spec.checked_return { wresults.push(VT_i32); }
+    if g.s.parallel_readonly { return emit::addParallelWorkerSpec(g, id, spec, from_external), 0; }
     let wsig = g.module.signature(wparams[..], wresults[..]);
     for si in 0..(spec.scc_len as i64) {
         let wfn = g.module.addFunction(wsig);
@@ -5651,7 +5674,8 @@ recursive fn emitInstanceBody(g: Generator&, id: u32) -> Error {
         let spec_idx, scc_idx = resolveWorkerSpec(g, id, false);
         if g.s.parallel_aborted { return Error.unsupported; }
         if spec_idx >= 0 && scc_idx >= 0 {
-            if !g.s.parallel_readonly {
+            let wrapped = g.s.retry_wrapped && g.s.retry_trap_owner == id;
+            if !g.s.parallel_readonly && !wrapped {
                 let werr = emitWorkerWrapper(g, id, spec_idx, scc_idx);
                 if werr != Error.none { return werr; }
             }

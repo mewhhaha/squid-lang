@@ -80,6 +80,141 @@ class ProjectTests(unittest.TestCase):
                     self.assertEqual(restored.wasm, baseline.wasm)
                     observe(restored, ordinary)
 
+    def test_large_builds_do_not_depend_on_workers_or_history(self):
+        # Enough code that both checking and code generation use several processes.
+        modules, functions = 24, 40
+        imports, parts = [], []
+        for index in range(modules):
+            lines = [f"const table = #[{index}u32, 5, 7, {index + 2}]",
+                     "@[noinline]",
+                     "pub func pick (xs: #[U32]) -> (k: U32): U32 =>",
+                     f"  return (if xs.length > {index % 3} then xs[0] else 7) + table[k & 3]"]
+            if index:
+                lines.insert(0, f'import * as below from "./part{index - 1}"')
+            other = "below.pick" if index else "pick"
+            for name in range(functions):
+                lines += [f"pub func work{name} (xs: #[U32]) -> (k: U32): U32 =>",
+                          f"  let sum = {name}u32",
+                          "  for i in 0..xs.length:",
+                          f"    sum := sum + xs[i] * {name + 1} + table[i & 3]",
+                          "    if sum > 1000:",
+                          f"      sum := sum - {name + index + 2}",
+                          f"  return if k < xs.length then sum + {other} xs k + xs[k] else sum"]
+            (self.tmp / f"part{index}.sq").write_text("\n".join(lines) + "\n")
+            imports.append(f'import * as part{index} from "./part{index}"')
+            parts += [f"  total := total + part{index}.work{name} xs n" for name in range(functions)]
+        self.entry.write_text("\n".join([*imports, """
+type Row = { cells: #[U32], scale: U32 }
+
+@[noinline]
+func sum (cells: #[U32]) -> (from: U32): U32 =>
+  let total = 0u32
+  for i in from..cells.length:
+    total := total + cells[i]
+  return total
+
+@[noinline]
+func make (scale: U32): Row => return { cells: #[scale, 2, 3, 4], scale }
+
+io weigh (n: U32): U32 =>
+  let row = make n
+  return sum row.cells (n & 1) * 3 + row.scale
+
+io all (n: U32): U32 =>
+  let xs = #[3u32, 4, 5]
+  let total = 0u32""", *parts, "  return total", ""]))
+        options = dict(runtime_index_checks=True)
+        part = self.tmp / "part3.sq"
+        edits = [{}, {self.entry: ("* 3 +", "* 5 +")}, {self.entry: ("* 3 +", "* row.scale +")},
+                 # `sum` still has one caller, although the first `weigh` is gone.
+                 {part: ("> 1000", "> 900 + k")},
+                 {self.entry: ("* 3 +", "* row.scale +"), part: ("> 1000", "> 900 + k")}]
+        with self.session(frontend_workers=4, **options) as server:
+            for edit in edits:
+                with self.subTest(edit=edit):
+                    sources = {path: path.read_text().replace(*change) for path, change in edit.items()}
+                    build = server.build(sources=sources)
+                    self.assertTrue(build.success, build.diagnostics)
+                    with self.session(frontend_workers=1, **options) as cold:
+                        fresh = cold.build(sources=sources)
+                    self.assertTrue(build.wasm == fresh.wasm, "The Wasm differs from a fresh build")
+
+    def test_traps_do_not_depend_on_workers(self):
+        # Every `work` reads a constant that can panic, then asks for a
+        # specialized call. The compiler refuses most of these calls.
+        lines = ["const pad: #[U32] = #[" + "0, " * 90000 + "0]", "func migrate x => return x", """
+@[noinline]
+func spin (x: U32) -> (n: U32): U32 =>
+  let t = x
+  for i in 0..n:
+    t := t * 31 + (i ^ x)
+    if t > 100000:
+      t := t - n
+  return t
+
+@[noinline]
+func pick (x: U32): U32 =>
+  let t = x
+  for i in 0..x:
+    t := t * 3 + i
+  return t
+"""]
+        for index in range(80):
+            lines.append(f"""const codec{index} = {{ key: (if pick {index % 9} > {index + 1000} then @panic "c{index}" else {index}u32), migrate }}
+io work{index} (k: U32): U32 =>
+  if k == {index + 7}:
+    @panic "a{index}"
+  let c = codec{index}
+  let s = spin (k + c.key) {index % 29 + 2}u32
+  if s == {index + 9}:
+    @panic "b{index}"
+  return s
+
+@[noinline]
+func sum{index} (view: &[U32]) -> (count: U32) -> (total: U32): U32 =>
+  if count == 0:
+    return total
+  let at = count - 1
+  let next = spin ((if at < view.length then view[at] else 1) + total) {index % 29 + 2}u32
+  if next == {index + 78}:
+    @panic "d{index}"
+  return sum{index} view at next + 1
+io total{index} (k: U32): U32 =>
+  let xs = #[k, 1, 2, 3, {index}]
+  return sum{index} (&xs[1..5]) k {index}""")
+        self.entry.write_text("\n".join(lines) + "\n")
+        for test_mode in (False, True):
+            with self.subTest(test_mode=test_mode):
+                with self.session(frontend_workers=1, test_mode=test_mode) as server:
+                    expected = server.build()
+                with self.session(frontend_workers=4, test_mode=test_mode) as server:
+                    build = server.build()
+                self.assertTrue(expected.success, expected.diagnostics)
+                self.assertTrue(build.success, build.diagnostics)
+                self.assertTrue(build.wasm == expected.wasm, "The Wasm depends on the number of workers")
+
+    def test_many_edits_in_one_session(self):
+        # The calls of `leaf` are so deep that it only goes into `most_leaves`
+        # when the module is written. Every build does this again.
+        (self.tmp / "leaves.sq").write_text("""func leaf (n: U32): U32 => if n < 9 then 77 else n * 3 + 5
+func leaves (n: U32): U32 => leaf (n * 2) + leaf (n + 3)
+func more_leaves (n: U32): U32 => leaves (n + 4) * 2 + leaves n
+pub func most_leaves (n: U32): U32 => more_leaves (n + 1) + more_leaves (n + 6)
+""")
+        self.entry.write_text("""import * as leaves from "./leaves"
+io total (n: U32): U32 => leaves.most_leaves n + leaves.most_leaves (n + 1)
+io count (x: U32): U32 => return x + 1
+""")
+        source = self.entry.read_text()
+        with self.session(frontend_workers=1) as server:
+            self.assertTrue(server.build().success)
+            for step in range(20):
+                sources = {self.entry: source.replace("return x + 1", f"return x * {step + 3} + x")}
+                build = server.build(sources=sources)
+                self.assertTrue(build.success, build.diagnostics)
+            with self.session(frontend_workers=1) as cold:
+                self.assertEqual(build.wasm, cold.build(sources=sources).wasm)
+
     def test_retained_map_and_index_edits(self):
         library = self.tmp / "mapper.sq"
         library.write_text("""pub func transform (x: U32) => x

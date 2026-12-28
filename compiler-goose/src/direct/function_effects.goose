@@ -579,6 +579,9 @@ recursive fn tryStateCall(g: Generator&, f: Fn&, id: u32) -> Val, bool, Error {
     }
     if exists {
         g.recordDep(instance);
+    } else if g.s.parallel_readonly && emit::expectRefusedSpec(g, target, spec, limit) {
+        emit::recordRefusedSpec(g, target, callee, spec, limit, 0);
+        return neverVal(), false, Error.none;
     } else if g.s.parallel_readonly {
         let provisional, err = g.namedWithParallelSpec(target, callee, spec, limit, false, m, id, 0);
         if err != Error.none { return neverVal(), true, err; }
