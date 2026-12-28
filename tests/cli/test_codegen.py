@@ -357,6 +357,7 @@ class Codegen(unittest.TestCase):
             # must not duplicate the nested owner's transfer and cleanup.
             rows = named_body(wat, "rows")
             self.assertEqual(len(re.findall(r"call \$named\.row#", rows)), 3, rows)
+            self.assertGreaterEqual(generation_checks(wat), 2)
             for count in (0, 10, 300, 70000):
                 kept = [[i + k for k in range(i % 5)] for i in range(count)]
                 kept[::3] = [[i * 2 + k for k in range(9)] for i in range(0, count, 3)]
