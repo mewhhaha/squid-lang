@@ -32,24 +32,24 @@ Usage: python3 compiler-goose/tools/test_uniqueness.py [--compiler EXE] [NAME ..
        --record EXE writes expected.json from that compiler instead.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
-import os
 from pathlib import Path
 import subprocess
 import tempfile
 
+if __package__:
+    from .reference_cases import job_limit, run_cases
+else:
+    from reference_cases import job_limit, run_cases
+
 ROOT = Path(__file__).resolve().parents[1]
 LAWS = ROOT / "tests/uniqueness"
 EXPECTED = LAWS / "expected.json"
-# (label, environment switch, record)
-MODES = [("", False, EXPECTED)]
 
 
-def diagnostics(compiler, source, output, rules=False):
-    environment = dict(os.environ)
+def diagnostics(compiler, source, output):
     result = subprocess.run([str(compiler), "build", str(source), str(output)], capture_output=True, text=True,
-                            stdin=subprocess.DEVNULL, timeout=120, env=environment)
+                            stdin=subprocess.DEVNULL, timeout=120)
     frontend, lowering = [], []
     if '"kind":"compilation"' not in result.stdout:
         raise SystemExit(f"{compiler} ended without a compilation record for {source.name}: {result.stderr.strip()[:300]}")
@@ -68,21 +68,6 @@ def diagnostics(compiler, source, output, rules=False):
     return frontend, lowering
 
 
-def default_jobs(count: int) -> int:
-    return max(1, min(count, os.cpu_count() or 4, 16))
-
-
-def run_batch(compiler, names, scratch, rules, jobs):
-    def one(name):
-        return name, diagnostics(compiler, LAWS / f"{name}.sq", Path(scratch) / f"{name}.wasm", rules)
-
-    workers = min(jobs, max(1, len(names)))
-    if workers == 1:
-        return [one(name) for name in names]
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(one, names))
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("names", nargs="*")
@@ -90,43 +75,44 @@ def main():
     parser.add_argument("--record", type=Path, help="write expected.json from this compiler")
     parser.add_argument("--jobs", type=int, default=None, help="parallel worker count")
     args = parser.parse_args()
+    jobs = job_limit(args.jobs)
     every = sorted(path.stem for path in LAWS.glob("*.sq"))
-    jobs = default_jobs(len(args.names or every)) if args.jobs is None else args.jobs
-    if jobs < 1:
-        raise SystemExit("--jobs must be positive")
-    failed = False
+    names = every if args.record else args.names or every
+    compiler = args.record or args.compiler
+    if not args.record:
+        expected = json.loads(EXPECTED.read_text())
     with tempfile.TemporaryDirectory(prefix="squid-uniqueness-") as scratch:
-        for label, rules, path in MODES:
-            if args.record:
-                record = {}
-                for name, (frontend, lowering) in run_batch(args.record, every, scratch, rules, jobs):
-                    if frontend:
-                        raise SystemExit(f"{name}{label}: frontend diagnostics {[item[0] for item in frontend]}")
-                    record[name] = lowering
-                path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
-                print(f"recorded {len(record)} programs{label}")
-                continue
-            expected = json.loads(path.read_text())
-            names = args.names or every
-            wrong = rejected = accepted = 0
-            for name, (frontend, lowering) in run_batch(args.compiler, names, scratch, rules, jobs):
-                problems = []
-                if name not in expected:
-                    problems.append("no record")
+        def one(name):
+            return name, diagnostics(compiler, LAWS / f"{name}.sq", Path(scratch) / f"{name}.wasm")
+
+        results = run_cases(names, one, jobs)
+        if args.record:
+            record = {}
+            for name, (frontend, lowering) in results:
                 if frontend:
-                    problems.append(f"frontend diagnostics {[item[0] for item in frontend]}")
-                if lowering != expected.get(name):
-                    problems.append(f"got {[item[:3] for item in lowering]}, recorded {[item[:3] for item in expected.get(name, [])]}")
-                if problems:
-                    wrong += 1
-                    print(f"{name}{label}: {'; '.join(problems)}")
-                elif lowering:
-                    rejected += 1
-                else:
-                    accepted += 1
-            print(f"uniqueness{label}: {rejected + accepted} of {len(names)} programs match the record ({rejected} with rejections, {accepted} accepted)")
-            failed = failed or wrong != 0
-    if failed:
+                    raise SystemExit(f"{name}: frontend diagnostics {[item[0] for item in frontend]}")
+                record[name] = lowering
+            EXPECTED.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
+            print(f"recorded {len(record)} programs")
+            return
+        wrong = rejected = accepted = 0
+        for name, (frontend, lowering) in results:
+            problems = []
+            if name not in expected:
+                problems.append("no record")
+            if frontend:
+                problems.append(f"frontend diagnostics {[item[0] for item in frontend]}")
+            if lowering != expected.get(name):
+                problems.append(f"got {[item[:3] for item in lowering]}, recorded {[item[:3] for item in expected.get(name, [])]}")
+            if problems:
+                wrong += 1
+                print(f"{name}: {'; '.join(problems)}")
+            elif lowering:
+                rejected += 1
+            else:
+                accepted += 1
+        print(f"uniqueness: {rejected + accepted} of {len(names)} programs match the record ({rejected} with rejections, {accepted} accepted)")
+    if wrong:
         raise SystemExit(1)
 
 
