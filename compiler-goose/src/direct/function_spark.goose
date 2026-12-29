@@ -527,12 +527,22 @@ fn isByteSparkTag(tag: wasmty::Tag) -> bool {
 fn isSparkLaneTag(tag: wasmty::Tag) -> bool {
     return tag == wasmty::Tag.u32_ || tag == wasmty::Tag.f32_ || tag == wasmty::Tag.boolean || tag == wasmty::Tag.u8_;
 }
+// Select the lane representation without changing the array's element type.
+// A domain's register carrier alone does not determine its memory stride.
+fn sparkMemoryLane(g: const Generator&, ty: Ty) -> wasmty::Tag {
+    let tag = g.types.node(ty).tag;
+    if tag != wasmty::Tag.domain { return tag; }
+    if g.types.carrier(ty) != wasmty::u32_ || g.types.domainMemBytes(ty) != 4 { return wasmty::Tag.unit; }
+    let known, lo, _, signed = g.types.domainBounds32(ty);
+    if !known || signed || lo != 0 { return wasmty::Tag.unit; }
+    return wasmty::Tag.u32_;
+}
 fn isContiguousScalarContainer(g: const Generator&, ty: Ty) -> wasmty::Tag, bool {
     let n = g.types.node(ty);
     if n.tag != wasmty::Tag.array && (n.tag != wasmty::Tag.view || g.module.has_host_ro) {
         return wasmty::Tag.unit, false;
     }
-    let elem = g.types.node(n.a).tag;
+    let elem = sparkMemoryLane(g, n.a);
     if isSparkLaneTag(elem) { return elem, true; }
     return wasmty::Tag.unit, false;
 }
@@ -2375,8 +2385,7 @@ fn tryEmitVectorSpark(
     let m .= g.units[f.unit - 1];
     let info = m.sparkInfo(id);
     if m.sparkExtraDimCount(id) != 0 { return false, 0, Error.none; }
-    if g.types.isDomain(elem_ty) { return false, 0, Error.none; }
-    let out_tag = tagOf(g, elem_ty);
+    let out_tag = sparkMemoryLane(g, elem_ty);
     if !isSparkLaneTag(out_tag) { return false, 0, Error.none; }
 
     var iter_tag = wasmty::Tag.u32_;

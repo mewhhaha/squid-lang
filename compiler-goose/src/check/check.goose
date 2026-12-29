@@ -3225,57 +3225,70 @@ recursive fn resolveTraitImplResolved(self_:Engine&,contract:Identity,arguments:
     self_.active_evidence.resize(self_.active_evidence.len-1);
     return matched,member_ty,err;
 }
-recursive fn typeContainsOwn(self_:const Engine&,root:u32,depth:i64)->bool {
-    if root==0 || depth>=64 {return false;}
-    let id=self_.types.head(root,0);
-    let node=self_.types.node(id);
-    if node.tag==types::Tag.usage && node.b==types::usageCode(ast::usagekind_own) {return true;}
-    if node.tag==types::Tag.function {return typeContainsOwn(self_,node.a,depth+1) || typeContainsOwn(self_,node.b,depth+1);}
-    if node.tag==types::Tag.usage || node.tag==types::Tag.forall || node.tag==types::Tag.array {return typeContainsOwn(self_,node.a,depth+1);}
-    if node.tag==types::Tag.product {
-        let items=self_.types.list(types::List{node.a,node.b, ..});
-        for item in items {if typeContainsOwn(self_,item,depth+1) {return true;}}
+// Carrier implementations borrow the original representation. A scalar
+// argument uses a register, but a collection also exposes its element stride.
+// A nominal wrapper may use the refinement's spare values as constructor tags.
+enum LiftLayout { unchanged, full_width, scalar_only, incompatible }
+
+fn traitLiftLayout(self_: const Engine&, actual: u32) -> LiftLayout {
+    if storage::indexLength(self_.types, actual).present { return LiftLayout.full_width; }
+    if !storage::isIntDomain(self_.types, actual) { return LiftLayout.unchanged; }
+    let ok, carrier, lo, hi, signed = storage::intDomainBounds(self_.types, actual);
+    let known, min_, max_, _ = storage::scalarRange(carrier);
+    if !ok || !known { return LiftLayout.incompatible; }
+    if storage::intStorageBytes(lo, hi, signed) == storage::intStorageBytes(min_, max_, signed) {
+        return LiftLayout.full_width;
     }
-    if node.tag==types::Tag.record {
-        for idx in 0..node.b {if typeContainsOwn(self_,self_.types.recordField(node,idx).ty,depth+1) {return true;}}
+    return LiftLayout.scalar_only;
+}
+
+recursive fn unsafeTraitUse(self_: const Engine&, root: u32, target: u32, positive: bool, layout: LiftLayout, depth: i64) -> bool {
+    if root == 0 { return false; }
+    if depth >= 64 { return true; }
+    let id = self_.types.head(root, 0);
+    let node = self_.types.node(id);
+    if node.tag == types::Tag.variable { return id == target && (positive || layout == LiftLayout.incompatible); }
+    if node.tag == types::Tag.usage && node.b == types::usageCode(ast::usagekind_own) { return true; }
+    if node.tag == types::Tag.function {
+        return unsafeTraitUse(self_, node.a, target, !positive, layout, depth + 1) ||
+               unsafeTraitUse(self_, node.b, target, positive, layout, depth + 1);
     }
-    if node.tag==types::Tag.nominal {
-        let args=self_.types.nominalArguments(node);
-        for arg in args {if typeContainsOwn(self_,arg,depth+1) {return true;}}
+    if node.tag == types::Tag.usage || node.tag == types::Tag.forall || node.tag == types::Tag.existential {
+        return unsafeTraitUse(self_, node.a, target, positive, layout, depth + 1);
+    }
+    var inner = layout;
+    if layout == LiftLayout.scalar_only { inner = LiftLayout.incompatible; }
+    if node.tag == types::Tag.array || node.tag == types::Tag.provider || node.tag == types::Tag.scoped ||
+       node.tag == types::Tag.list || node.tag == types::Tag.cursor || node.tag == types::Tag.resolver {
+        return unsafeTraitUse(self_, node.a, target, positive, inner, depth + 1);
+    }
+    if node.tag == types::Tag.state_provider {
+        return unsafeTraitUse(self_, node.a, target, positive, inner, depth + 1) ||
+               unsafeTraitUse(self_, node.b, target, positive, inner, depth + 1) ||
+               unsafeTraitUse(self_, node.c, target, positive, inner, depth + 1);
+    }
+    if node.tag == types::Tag.product {
+        for item in self_.types.list(types::List { node.a, node.b, .. }) {
+            if unsafeTraitUse(self_, item, target, positive, inner, depth + 1) { return true; }
+        }
+    }
+    if node.tag == types::Tag.record {
+        for idx in 0..node.b {
+            if unsafeTraitUse(self_, self_.types.recordField(node, idx).ty, target, positive, inner, depth + 1) { return true; }
+        }
+    }
+    if node.tag == types::Tag.nominal {
+        let kind = storage::identity(node.a, node.b);
+        if layout != LiftLayout.unchanged && (!kind.present || kind.value == storage::packed) {
+            inner = LiftLayout.incompatible;
+        }
+        for arg in self_.types.nominalArguments(node) {
+            if unsafeTraitUse(self_, arg, target, positive, inner, depth + 1) { return true; }
+        }
     }
     return false;
 }
-recursive fn typeContainsVarInPolarity(self_:const Engine&,root:u32,target_var:u32,positive:bool,depth:i64)->bool {
-    if root==0 || depth>=64 {return false;}
-    let id=self_.types.head(root,0);
-    let node=self_.types.node(id);
-    if node.tag==types::Tag.variable {return positive && id==target_var;}
-    if node.tag==types::Tag.function {
-        return typeContainsVarInPolarity(self_,node.a,target_var,!positive,depth+1) ||
-               typeContainsVarInPolarity(self_,node.b,target_var,positive,depth+1);
-    }
-    if node.tag==types::Tag.usage || node.tag==types::Tag.forall || node.tag==types::Tag.array || node.tag==types::Tag.provider {
-        return typeContainsVarInPolarity(self_,node.a,target_var,positive,depth+1);
-    }
-    if node.tag==types::Tag.state_provider {
-        return typeContainsVarInPolarity(self_,node.a,target_var,positive,depth+1) ||
-               typeContainsVarInPolarity(self_,node.b,target_var,positive,depth+1) ||
-               typeContainsVarInPolarity(self_,node.c,target_var,positive,depth+1);
-    }
-    if node.tag==types::Tag.product {
-        let items=self_.types.list(types::List{node.a,node.b, ..});
-        for item in items {if typeContainsVarInPolarity(self_,item,target_var,positive,depth+1) {return true;}}
-    }
-    if node.tag==types::Tag.record {
-        for idx in 0..node.b {if typeContainsVarInPolarity(self_,self_.types.recordField(node,idx).ty,target_var,positive,depth+1) {return true;}}
-    }
-    if node.tag==types::Tag.nominal {
-        let args=self_.types.nominalArguments(node);
-        for arg in args {if typeContainsVarInPolarity(self_,arg,target_var,positive,depth+1) {return true;}}
-    }
-    return false;
-}
-fn traitVarReadOnly(self_:const Engine&,contract:Identity,param_var:u32)->bool {
+fn traitVarReadOnly(self_:const Engine&,contract:Identity,param_var:u32,layout:LiftLayout=LiftLayout.unchanged)->bool {
     let found .= self_.catalogs.contract_identities.get(contract);
     if !found {return false;}
     let c=self_.contracts[found];
@@ -3283,20 +3296,15 @@ fn traitVarReadOnly(self_:const Engine&,contract:Identity,param_var:u32)->bool {
     if self_.types.node(target).tag!=types::Tag.variable {return false;}
     for m in self_.contract_members[c.members.start..c.members.start+c.members.len] {
         if m.kind!=iface::ContractMemberKind.value || m.root==0 {continue;}
-        if typeContainsOwn(self_,m.root,0) {return false;}
-        if typeContainsVarInPolarity(self_,m.root,target,true,0) {return false;}
+        if unsafeTraitUse(self_,m.root,target,true,layout,0) {return false;}
     }
     return true;
 }
-fn traitArgReadOnly(self_:const Engine&,contract:Identity,param_index:i64)->bool {
+fn traitIsReadOnly(self_:const Engine&,contract:Identity)->bool {
     let found .= self_.catalogs.contract_identities.get(contract);
     if !found {return false;}
     let c=self_.contracts[found];
-    if param_index<0 || param_index>=(c.parameters.len as i64) {return false;}
-    return self_.traitVarReadOnly(contract,self_.types.list(c.parameters)[param_index]);
-}
-fn traitIsReadOnly(self_:const Engine&,contract:Identity)->bool {
-    return self_.traitArgReadOnly(contract,0);
+    return c.parameters.len!=0 && self_.traitVarReadOnly(contract,self_.types.list(c.parameters)[0]);
 }
 recursive fn liftContractArgShape(self_:Engine&,contract:Identity,shape:u32,actual:u32,depth:i64)->u32,Error {
     if depth>=16 {return actual,Error.none;}
@@ -3305,8 +3313,7 @@ recursive fn liftContractArgShape(self_:Engine&,contract:Identity,shape:u32,actu
     let aid=self_.types.head(actual,0);
     let an=self_.types.node(aid);
     if sn.tag==types::Tag.variable {
-        if self_.traitVarReadOnly(contract,sid) {return self_.liftedTraitArg(aid);}
-        return aid,Error.none;
+        return self_.liftedTraitArg(contract,sid,aid);
     }
     if sn.tag==types::Tag.product && an.tag==types::Tag.product && sn.b==an.b {
         let count=sn.b as i64;
@@ -3334,7 +3341,7 @@ fn liftContractArg(self_:Engine&,contract:Identity,param_index:i64,actual:u32)->
     if param_index<0 || param_index>=(c.parameters.len as i64) {return actual,Error.none;}
     return self_.liftContractArgShape(contract,self_.types.list(c.parameters)[param_index],actual,0);
 }
-fn liftedTraitArg(self_:Engine&,ty:u32)->u32,Error {
+fn liftedTraitArg(self_:Engine&,contract:Identity,param_var:u32,ty:u32)->u32,Error {
     var cur=self_.types.head(ty,0);
     for _ in 0..8 {
         let unwrapped=storage::sharedInner(self_.types,cur);
@@ -3342,6 +3349,7 @@ fn liftedTraitArg(self_:Engine&,ty:u32)->u32,Error {
         let inner,err=self_.types.resolve(unwrapped.value,0);if err!=Error.none {return 0,err;}
         cur=inner;
     }
+    if !self_.traitVarReadOnly(contract,param_var,self_.traitLiftLayout(cur)) {return ty,Error.none;}
     let elem=storage::arrayElement(self_.types,cur);
     if elem.present && self_.types.node(self_.types.head(cur,0)).tag!=types::Tag.array {
         let arr,err=self_.types.array(elem.value);if err!=Error.none {return 0,err;}
@@ -6787,8 +6795,8 @@ fn findTraitMethodBinding(self_:Engine&,ty:u32,name:u32,source:u32)->opt::Option
                 }
             }
         }
-        if !matched && self_.traitArgReadOnly(tmpl.contract,0) {
-            let lifted0,lerr=self_.liftedTraitArg(resolved);if lerr!=Error.none {return opt::none<u32>(),ty,false,lerr;}
+        if !matched {
+            let lifted0,lerr=self_.liftContractArg(tmpl.contract,0,resolved);if lerr!=Error.none {return opt::none<u32>(),ty,false,lerr;}
             if lifted0!=resolved {
                 let indexed,idx_start,idx_end=self_.implContractRange(tmpl.contract);
                 let lkey=implRigidHeadKey(self_.types,lifted0);

@@ -376,7 +376,12 @@ func square (x: a): a where { Mul a { right: a, out: a } } => x * x
   borrow it (no `own` and never appearing in positive/output value position, e.g.
   `Eq`, `Hash`, `Ord`, `Format`, and the operand parameters of `std/ops` traits)
   automatically lifts across `*T`, `#[n; T]`, `#[k..; T]`, `&[n; T]`, `0..<n`,
-  and integer domains (`1..`). Producer or owning traits whose parameter appears
+  and integer domains (`1..`) when the borrowed representation is preserved.
+  For example, an implementation expecting `#[U32]` can read `#[Index n]`,
+  but one expecting `#[Maybe U32]` cannot read `#[Maybe (Index n)]`. The latter
+  uses a spare index value for `$Nothing` and has a different element stride.
+  Carrier lifting through nominal wrappers requires a separate implementation.
+  Producer or owning traits whose parameter appears
   in output position (`Default`, `Codec`, `FromStr`, `TryFrom`'s target) refuse
   unsafe lifting onto refined or non-empty types.
 

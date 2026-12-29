@@ -200,7 +200,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/index.sq": {
-    "fmt": "1cf8a3f47bab4bdb490e8cf6cfb15e16deca76a18e692d58c4c0e699c171e051",
+    "fmt": "a935000fedc0abdee6f37befede83438d0cae260936e8d3292f20125750ea1dc",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "std/io.sq": {
@@ -2313,6 +2313,10 @@
   },
   "tests/std/heap.sq": {
     "fmt": "28352c9ad1c27d7d3a488fb5049c57c2a5e0693e676743cf74d16500083e2442",
+    "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+  },
+  "tests/std/index.sq": {
+    "fmt": "5b15aaad53434a95703594f0d6197ad98c4f69db452aad09f02eb5e66a662d5a",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/io.sq": {

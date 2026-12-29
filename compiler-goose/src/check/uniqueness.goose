@@ -7583,6 +7583,9 @@ recursive fn patternReaders(self_: Analyzer&, m: const Module&, pattern: u32, de
             if self_.ever_read[shape.a] { self_.children.push(shape.a); }
         },
         constructor, record_payload => { return shape.b == 0 || patternReaders(self_, m, shape.b, depth + 1); },
+        // Reading plain elements finishes the loan with the initializer.
+        // Preserve the conservative path for aliases, including rest views.
+        collection => { return !patternRetainsCollectionStorage(self_, m, pattern, depth); },
         product => {
             for child in m.patternChildren(pattern) {
                 if !patternReaders(self_, m, child, depth + 1) { return false; }

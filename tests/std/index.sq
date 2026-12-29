@@ -1,0 +1,79 @@
+import * as equality from "std/equality"
+import * as index from "std/index"
+import * as ord from "std/ord"
+import * as test from "std/test"
+
+func endpoints (): Unit ! { test.Test } =>
+  let empty: #[0; U32] = #[]
+  use test.eq "empty slots" 0 (index.empty_slots empty).length
+  use test.is_nothing "empty first" (index.first empty)
+  use test.is_nothing "empty last" (index.last empty)
+
+  let one: #[1; U32] = #[42]
+  let [only] = index.all one
+  use test.holds "same endpoints" (equality.eq (index.first one) (index.last one))
+  use test.is_nothing "no predecessor" (index.prev one only)
+  use test.is_nothing "no successor" (index.next one only)
+  use test.is_nothing "no parent" (index.heap_parent one only)
+  use test.is_nothing "no left child" (index.heap_left one only)
+  use test.is_nothing "no right child" (index.heap_right one only)
+  let same = index.swap only only one
+  use test.eq "self swap" 42 same[only]
+  return ()
+
+io test_endpoints (): test.Report => test.run endpoints
+
+func positions (): Unit ! { test.Test } =>
+  let values: #[6; U32] = #[10, 20, 30, 40, 50, 60]
+  let [a, b, c, d, e, f] = index.all values
+  let slots: #[6; Maybe (Index 6)] = index.empty_slots values
+  for slot in slots:
+    use test.is_nothing "initially empty" slot
+  slots[a] := index.last values
+  slots[b] := index.first values
+  use test.holds "first" (equality.eq slots[b] ($Just a))
+  use test.holds "last" (equality.eq slots[a] ($Just f))
+  use test.eq "last position" 5 (index.to_u32 f)
+  use test.holds_not "distinct indices" (equality.eq a f)
+  use test.holds "index order" (ord.cmp a f).is_less
+  use test.holds "empty sorts first" (ord.cmp slots[c] slots[b]).is_less
+  use test.holds "optional order" (ord.cmp slots[b] slots[a]).is_less
+  use test.holds "previous" (equality.eq (index.prev values c) ($Just b))
+  use test.holds "next" (equality.eq (index.next values c) ($Just d))
+  use test.holds "parent" (equality.eq (index.heap_parent values e) ($Just b))
+  use test.holds "left" (equality.eq (index.heap_left values c) ($Just f))
+  use test.holds "right" (equality.eq (index.heap_right values b) ($Just e))
+  use test.is_nothing "incomplete pair" (index.heap_right values c)
+  use test.is_nothing "leaf" (index.heap_left values d)
+  use test.is_nothing "maximum cannot be an index" (index.checked values 0xffff_ffff)
+  let moved = index.swap a c slots
+  use test.is_nothing "cleared source" moved[a]
+  use test.holds "moved proof" (equality.eq moved[c] ($Just f))
+  let swapped = index.swap a f values
+  use test.eq "swapped first" 60 swapped[a]
+  use test.eq "swapped last" 10 swapped[f]
+  use test.eq "untouched" 30 swapped[c]
+  return ()
+
+io test_positions (): test.Report => test.run positions
+
+func nested_swaps (): Unit ! { test.Test } =>
+  let single: #[1; #[U32]] = #[#[11, 12]]
+  let [i] = index.all single
+  let same = index.swap i i single
+  use test.eq "self swap preserves the row" #[11, 12] same[i]
+
+  let rows: #[2; #[U32]] = #[#[11, 12], #[21]]
+  let [a, b] = index.all rows
+  let during = fork rows:
+    rows := index.swap a b self
+    return rows[a].length
+  use test.eq "fork sees the swap" 1 during
+  use test.eq "rollback restores the first row" #[11, 12] rows[a]
+  use test.eq "rollback restores the second row" #[21] rows[b]
+  let moved = index.swap a b rows
+  use test.eq "second row moves to first" #[21] moved[a]
+  use test.eq "first row moves to second" #[11, 12] moved[b]
+  return ()
+
+io test_nested_swaps (): test.Report => test.run nested_swaps

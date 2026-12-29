@@ -6838,7 +6838,7 @@
       "shared_uses": 0,
       "use_expansions": 0
      },
-     "core_nodes": 6054,
+     "core_nodes": 6201,
      "effect_rows": 59,
      "emitted_functions": 15,
      "filename": "ordered_positions.sq",
@@ -6847,10 +6847,10 @@
      "kind": "compilation",
      "row_versions": 31,
      "shared_modules": 0,
-     "source_bytes": 74844,
+     "source_bytes": 76520,
      "stage": "build-project",
      "success": true,
-     "syntax_nodes": 823,
+     "syntax_nodes": 1161,
      "type_nodes": 281,
      "type_versions": 24,
      "wasm_bytes": 4952

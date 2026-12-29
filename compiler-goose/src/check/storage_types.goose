@@ -623,6 +623,24 @@ fn readIntDomain(store, id: types::Id, out: IntSeg[:]) -> bool, types::Id, i64, 
     return count > 0, carrier, count, signed;
 }
 
+// The minimum storage width of a closed integer interval. A singleton
+// occupies no memory even though its register still uses the carrier.
+fn intStorageBytes(lo: u64, hi: u64, signed: bool) -> u32 {
+    if lo == hi { return 0; }
+    let low = lo as! i64;
+    if !signed || low >= 0 {
+        if hi <= 255 { return 1; }
+        if hi <= 65535 { return 2; }
+        if hi <= 0xffffffff { return 4; }
+        return 8;
+    }
+    let high = hi as! i64;
+    if low >= -128 && high <= 127 { return 1; }
+    if low >= -32768 && high <= 32767 { return 2; }
+    if low >= -2147483648 && high <= 2147483647 { return 4; }
+    return 8;
+}
+
 fn intDomainBounds(store, id: types::Id) -> bool, types::Id, u64, u64, bool {
     var segs: IntSeg[16] = [IntSeg { 0, 0 }; 16];
     let ok, carrier, n, signed = readIntDomain(store, id, segs[..]);
