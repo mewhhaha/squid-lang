@@ -161,6 +161,15 @@ class StateTests(unittest.TestCase):
             path.write_text('["a.sq", "old.test.ts", null, 2]')
             self.assertEqual(recent_failures(path), ["a.sq"])
 
+    def test_module_paths_may_start_with_fail(self):
+        report = {"failures": [
+            "FAIL broken.sq: compile failed {}",
+            "FAIL accepted.sq: expected rejection {}",
+            "FAIL tests/case.sq:1 :: label.sq: compile failed details",
+        ]}
+        self.assertEqual(failed_guest_files(report, ROOT),
+                         ["FAIL accepted.sq", "FAIL broken.sq", "tests/case.sq"])
+
 
 class PhaseTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "requires POSIX process groups")
