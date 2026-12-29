@@ -78,7 +78,10 @@ export async function reduceBody(packet: Uint32Array) {
     fix,
     Math.floor((corners.length * (helmet || driver ? 0.12 : 0.18)) / 3) * 3,
     driver ? 0.004 : 0.005,
-    driver ? ["ErrorAbsolute"] : ["ErrorAbsolute", "Prune"],
+    // Pruning can discard an entire disconnected part even if all
+    // of its vertices are locked, such as the two small fasteners
+    // on the Escort wiper foil. Only allow edge collapses here.
+    ["ErrorAbsolute"],
   );
   // The bind pose omits elbow flexion and the rotation of the
   // forearm seam. Reserve three times the target for a moving arm.

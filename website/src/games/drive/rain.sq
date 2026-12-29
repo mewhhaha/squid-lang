@@ -31,7 +31,8 @@ pub func limits (id: U32): (F32,F32) =>
   if id == fleet.trueno: return (-0.7085,0.7925)
   if id == fleet.trabant: return (-0.476,0.854)
   if id == fleet.bmw: return (-0.725,0.777)
-  let park = if id == fleet.escort then -1.370 else if id == fleet.peugeot then -1.430 else -1.462
+  if id == fleet.escort: return (-0.8485,0.7035)
+  let park = if id == fleet.peugeot then -1.430 else -1.462
   let end = 0.258
   return ((end+park)*0.5,(end-park)*0.5)
 
@@ -42,7 +43,7 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
     // The JDM pair parks towards the left of the cabin. The driver's
     // blade is longer. Its spindle sits higher so the arms overlap.
     return $wiper.Blade {
-      x: if right then 447.0 else -79.0, y: if right then 41.0 else 23.0,
+      angle: 0.0, x: if right then 447.0 else -79.0, y: if right then 41.0 else 23.0,
       heel: if right then 134.0 else 136.0, tip: if right then 584.0 else 561.0, offset: 49.0,
     }
   // The saloon's pair sits left of the common rally linkage in
@@ -51,16 +52,22 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
     // The hinges raise the heel. The strip stays parallel to the
     // arm's outer section, 42 mm off the line through the spindle.
     let tip = if right then 420.0 else 415.0
-    return $wiper.Blade { heel: tip-300.0, tip, x: if right then 288.0 else -154.0, y: 40.0, offset: 42.0 }
+    return $wiper.Blade { angle: 0.0, heel: tip-300.0, tip, x: if right then 288.0 else -154.0, y: 40.0, offset: 42.0 }
   if glass.id == fleet.bmw:
     // The E30's two 20-inch blades park almost horizontally. The
     // elbow lifts the lower edge over the broad seal at the scuttle.
     let tip = if right then 557.0 else 562.0
-    return $wiper.Blade { heel: tip-510.0, tip, x: if right then 437.0 else -84.0, y: if right then 35.0 else 32.0, offset: 60.0 }
+    return $wiper.Blade { angle: 0.0, heel: tip-510.0, tip, x: if right then 437.0 else -84.0, y: if right then 35.0 else 32.0, offset: 60.0 }
+  if glass.id == fleet.escort:
+    // The Mk I has a wide pitch and a cranked passenger arm.
+    // The two strips park on different parts of the bowed scuttle.
+    return $wiper.Blade {
+      x: if right then 531.0 else -49.0, y: if right then 42.0 else 8.0,
+      heel: if right then 172.0 else 183.0, tip: if right then 572.0 else 558.0,
+      offset: 74.0, angle: if right then 0.0 else 0.162,
+    }
   let x = if right then 385.0 else -50.0
   let y = if right then 38.0 else 22.0
-  // Use the short 300/325 mm pair on the small Mk I aperture. The
-  // heel still has to clear the scuttle throughout the parked stroke.
   let pair = max 325.0 (25.0 * floor (glass.span * 0.55 / 25.0 + 0.5))
   let length = pair - (if right then 0.0 else 25.0)
   // A short, upright pane has room for a longer driver's arm.
@@ -70,7 +77,7 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
   let high = reach - y
   let limit = glass.base - 47.0 + x
   let tip = 5.0 * floor (min high limit / 5.0)
-  return $wiper.Blade { heel: tip - length, tip, x, y, offset: 0.0 }
+  return $wiper.Blade { angle: 0.0, heel: tip - length, tip, x, y, offset: 0.0 }
 
 func edge (surface: Glass) -> (y: F32): F32 =>
   return lerp surface.base surface.top (y / surface.span)
@@ -148,13 +155,13 @@ pub func backlight (seed: U32) -> (reach: F32): Screen =>
 // The three-door Trueno's offset arm parks towards the right in a
 // rear view. Both the water solver and the mesh use these dimensions.
 pub func rear_linkage (id: U32) -> (reach: F32): Blade =>
-  if id == fleet.trueno: return $wiper.Blade { x: -235.0, y: -6.0, heel: 282.0, tip: reach, offset: -88.0 }
+  if id == fleet.trueno: return $wiper.Blade { angle: 0.0, x: -235.0, y: -6.0, heel: 282.0, tip: reach, offset: -88.0 }
   // The GTI spindle lies on the painted apron below the light. Its
   // 400 mm blade parks diagonally towards the left in a rear view.
-  if id == fleet.golf: return $wiper.Blade { x: -82.0, y: 14.0, heel: 125.0, tip: reach, offset: 0.0 }
+  if id == fleet.golf: return $wiper.Blade { angle: 0.0, x: -82.0, y: 14.0, heel: 125.0, tip: reach, offset: 0.0 }
   // The elbow of the 205 holds the strip above the spindle when
   // parked along the bottom of the glass, pointing to the right.
-  return $wiper.Blade { x: -96.0, y: -8.0, heel: 200.0, tip: reach, offset: -126.0 }
+  return $wiper.Blade { angle: 0.0, x: -96.0, y: -8.0, heel: 200.0, tip: reach, offset: -126.0 }
 
 func rubber (glass: Screen) -> (surface: Glass) -> (right: Bool): Blade =>
   if not glass.rear: return linkage surface right
@@ -178,6 +185,11 @@ pub func rear_angle (id: U32) -> (motor: F32): F32 =>
   if id == fleet.trueno: return trueno_centre + trueno_arc*crank
   if id == fleet.golf: return -0.806*crank
   return peugeot_centre + 0.888*crank
+
+func midpoint (id: U32) -> (rear: Bool): F32 =>
+  if rear: return if id == fleet.trueno then trueno_centre else if id == fleet.golf then 0.0 else peugeot_centre
+  let (centre,_) = limits id
+  return centre
 
 func position (id: U32) -> (rear: Bool) -> (motor: F32): F32 =>
   return if rear then rear_angle id motor else blade_at id motor
@@ -422,7 +434,7 @@ func swept (x: F32) -> (y: F32) -> (old_s: F32) -> (old_c: F32) -> (s: F32) -> (
 // drop. A stroke never straddles a reversal. Store the two directions
 // once for the many stationary beads that predate the exposure.
 type Stroke is data = $Stroke {
-  id: U32, rear: Bool,
+  id: U32, rear: Bool, angle: F32,
   start: F32, delta: F32, since: F32, inverse: F32,
   a: F32, b: F32, s: F32, c: F32,
 }
@@ -430,7 +442,7 @@ type Stroke is data = $Stroke {
 func direction (arc: Stroke) -> (fraction: F32): (F32,F32) =>
   if fraction <= 0.0: return (arc.a,arc.b)
   if fraction >= 1.0: return (arc.s,arc.c)
-  return sin_cos (position arc.id arc.rear (arc.start+fraction*arc.delta))
+  return sin_cos (arc.angle + position arc.id arc.rear (arc.start+fraction*arc.delta))
 
 // Clip one chord of the water's path in blade coordinates against
 // the rubber. Return the first covered fraction along that chord.
@@ -685,7 +697,7 @@ pub func streaks (glass: Screen) -> (surface: Glass): #[F32] =>
       // The smear shader follows circles about the spindle. Rotate
       // both ends by the angle from the arm axis to this station.
       let along = sqrt (max 0.0 (patch.radius*patch.radius - arm.offset*arm.offset))
-      let phase = if arm.offset == 0.0 then 0.0 else math.atan2_f32 arm.offset along
+      let phase = arm.angle + (if arm.offset == 0.0 then 0.0 else math.atan2_f32 arm.offset along)
       out := self.extend #[
         arm.x, arm.y,
         patch.radius, patch.width, patch.from+phase, patch.to+phase, wet, patch.silt,
@@ -799,7 +811,7 @@ func delay (p: wiper.Pool) -> (arm: Blade) -> (i: U32) -> (key: U32): F32 =>
 func drain (fresh: own #[Drop]) -> (arm: Blade) -> (right: Bool) -> (spill: wiper.Spill) -> (sheet: Glass) -> (forces: Flow) -> (last: F32) -> (time: F32): #[Drop] =>
   let line = if right then spill.near else spill.far
   let key = spill.seed + (if right then 331 else 0)
-  let (s,c) = sin_cos spill.blade
+  let (s,c) = sin_cos (spill.blade + arm.angle)
   let pitch = wiper.pitch arm
   for i in 1..wiper.sections+1:
     if i < line.length and line[i].water > 0.32:
@@ -839,8 +851,8 @@ func drain (fresh: own #[Drop]) -> (arm: Blade) -> (right: Bool) -> (spill: wipe
 // its dirt with it. When the motor reverses, the old leading edge
 // becomes the trailing edge and the rest of the ridge breaks up.
 func push_water (line: own #[wiper.Pool]) -> (deposits: #[wiper.Deposit]) -> (fresh: own #[Drop]) -> (right: Bool) -> (arm: Blade) -> (sheet: Glass) -> (time: F32) -> (dt: F32) -> (forces: Flow) -> (blade: F32) -> (previous: F32) -> (alpha: F32) -> (turn: Bool) -> (key: U32) -> (film: own #[Streak]): (#[wiper.Pool],#[Drop],#[Streak]) =>
-  let (s,c) = sin_cos blade
-  let (a,b) = sin_cos (0.5*(blade+previous))
+  let (s,c) = sin_cos (blade+arm.angle)
+  let (a,b) = sin_cos (0.5*(blade+previous)+arm.angle)
   let omega = clamp (-6.0) 6.0 ((blade-previous) / max 0.00001 dt)
   let way = if blade > previous then 1.0 else -1.0
   let gravity = a*forces.x + b*forces.y
@@ -896,7 +908,7 @@ func push_water (line: own #[wiper.Pool]) -> (deposits: #[wiper.Deposit]) -> (fr
 // Initially the water is part of the expanding sheet. Follow its
 // square-root front up to the moment the bead breaks free. Only
 // contact motion after that instant belongs to the running trail.
-func release (d: own Drop) -> (age: F32) -> (elapsed: F32) -> (forces: Flow) -> (arc: Stroke) -> (start: F32) -> (near: Blade) -> (far: Blade): (Drop,Touch,Bool,F32) =>
+func release (d: own Drop) -> (age: F32) -> (elapsed: F32) -> (forces: Flow) -> (arc: Stroke) -> (other: Stroke) -> (start: F32) -> (near: Blade) -> (far: Blade): (Drop,Touch,Bool,F32) =>
   let end = 0.0-d.segment
   let b = sqrt (clamp 0.0 1.0 (age/end))
   let a = min b (sqrt (max 0.0 ((arc.since-d.birth)/end)))
@@ -907,7 +919,7 @@ func release (d: own Drop) -> (age: F32) -> (elapsed: F32) -> (forces: Flow) -> 
   let contact = pickup near arc start split curve (d.x-near.x) (d.y-near.y) u v
   let right = contact.radius >= 0.0
   if not right:
-    contact := pickup far arc start split curve (d.x-far.x) (d.y-far.y) u v
+    contact := pickup far other start split curve (d.x-far.x) (d.y-far.y) u v
   d.x := self+u
   d.y := self+v
   let length = b*(0.32+0.14*d.silt)
@@ -972,20 +984,22 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
   let (s,c) = sin_cos blade
   let (old_s,old_c) = sin_cos glass.blade
   let arc = $Stroke {
-    id: surface.id, rear: glass.rear,
+    id: surface.id, rear: glass.rear, angle: 0.0,
     start: glass.motor, delta: wrap (if glass.rear then cycle else 2.0*period) (motor-glass.motor),
     since: time-dt, inverse: 1.0 / max 0.000001 dt,
     a: old_s, b: old_c, s, c,
   }
-  // Both arms have the same angle. Project their pivots onto the
-  // two edges of the swept sector once, then reject beads that stay
-  // to the same side of both edges without tracing either blade.
-  // Project each pivot onto the normal of its strip. The elbow
-  // shifts both rejection planes by the same signed distance.
+  // Keep the motor angle for reversal, drying and the film clock.
+  // Sample the actual blade normals for contact and early rejection.
+  let other = arc
+  if far_arm.angle != 0.0:
+    other.angle := far_arm.angle
+    (other.a,other.b) := sin_cos (glass.blade+far_arm.angle)
+    (other.s,other.c) := sin_cos (blade+far_arm.angle)
   let previous_a = near_arm.x*old_c-near_arm.y*old_s + near_arm.offset
-  let previous_b = far_arm.x*old_c-far_arm.y*old_s + far_arm.offset
+  let previous_b = far_arm.x*other.b-far_arm.y*other.a + far_arm.offset
   let next_a = near_arm.x*c-near_arm.y*s + near_arm.offset
-  let next_b = far_arm.x*c-far_arm.y*s + far_arm.offset
+  let next_b = far_arm.x*other.c-far_arm.y*other.s + far_arm.offset
   let area = (surface.base + surface.top) * surface.span / 1440000.0
   let rate = area * ((395.0 + 11.6 * speed) * fall + 580.0 * spray * smoothstep 4.0 22.0 speed)
   let recirculated = glass.intake.left + glass.intake.right
@@ -1008,7 +1022,7 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
     for j in 0..glass.runs.length:
       let strip = @copy glass.runs[j]
       if time - strip.to < drying strip:
-        let cut = moving and (crossed strip old_s old_c s c near_arm or crossed strip old_s old_c s c far_arm)
+        let cut = moving and (crossed strip old_s old_c s c near_arm or crossed strip other.a other.b other.s other.c far_arm)
         if not cut and keep < glass.runs.length:
           if j != keep:
             glass.runs[keep] := strip
@@ -1018,7 +1032,7 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
   if not first:
     for ring in glass.crowns:
       if time < ring.born + ring.life and time >= ring.born:
-        if not clears near_arm arc ring and not clears far_arm arc ring:
+        if not clears near_arm arc ring and not clears far_arm other ring:
           strikes := self.push ring
   let already = if first then 0u32 else glass.beads.length
   if first:
@@ -1047,7 +1061,7 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
       d.birth := time - clamp 0.0 dt (elapsed / max 0.000001 rate)
       if d.r > 2.18 and strikes.length < crown_limit:
         let ring = strike d (if lifted then 2.6 else speed) surface drift
-        if not clears near_arm arc ring and not clears far_arm arc ring:
+        if not clears near_arm arc ring and not clears far_arm other ring:
           strikes := self.push ring
           // The torus sheds small drops. Subtract their volume from
           // the central bead before handing everything to the solver.
@@ -1097,7 +1111,7 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
     let touch = missed
     let right = false
     if launching:
-      (d,touch,right,start) := release d age elapsed forces arc start near_arm far_arm
+      (d,touch,right,start) := release d age elapsed forces arc other start near_arm far_arm
     else:
       d := slide self elapsed forces
     for brush in brushes:
@@ -1115,8 +1129,11 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
       if (before >= previous_a-reach or after >= next_a-reach) and (before <= previous_a+reach or after <= next_a+reach):
         touch := pickup near_arm arc start 1.0 0.0 (x-near_arm.x) (y-near_arm.y) dx dy
         right := touch.radius >= 0.0
-      if not right and (before >= previous_b-reach or after >= next_b-reach) and (before <= previous_b+reach or after <= next_b+reach):
-        touch := pickup far_arm arc start 1.0 0.0 (x-far_arm.x) (y-far_arm.y) dx dy
+      if not right:
+        let past = x*other.b-y*other.a
+        let now = x*other.c-y*other.s
+        if (past >= previous_b-reach or now >= next_b-reach) and (past <= previous_b+reach or now <= next_b+reach):
+          touch := pickup far_arm other start 1.0 0.0 (x-far_arm.x) (y-far_arm.y) dx dy
     let hit = touch.radius >= 0.0
     if hit and not first:
       let dirt = d.r > 2.45 or d.silt > 0.07
@@ -1176,8 +1193,7 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
     // actual advance during this frame, including a clock wrap.
     let alpha = 0.0
     if moving and (near_arm.offset != 0.0 or far_arm.offset != 0.0):
-      let (centre,_) = limits surface.id
-      let mid = if not arc.rear then centre else if surface.id == fleet.trueno then trueno_centre else peugeot_centre
+      let mid = midpoint arc.id arc.rear
       let crank_rate = if arc.rear then rear_rate else 6.2831853/(period*0.91)*min 1.5 (arc.delta*arc.inverse)
       alpha := crank_rate*crank_rate*(mid-0.5*(blade+glass.blade))
     if near_arm.tip > near_arm.heel:
@@ -1191,7 +1207,7 @@ func sweep (glass: own Screen) -> (time: F32) -> (seconds: F32) -> (speed: F32) 
     if time >= glass.spill.born + wiper.lifetime:
       glass.spill := wiper.clear ()
   if turn and not first and near_arm.tip > near_arm.heel:
-    glass.spill := wiper.stop glass.near glass.far time blade glass.next
+    glass.spill := wiper.stop glass.near glass.far time blade (midpoint arc.id arc.rear) glass.next
     glass.near := wiper.empty ()
     glass.far := wiper.empty ()
   glass.motor := motor
@@ -1254,8 +1270,9 @@ func residual (p: wiper.Pool) -> (arm: Blade) -> (i: U32) -> (key: U32) -> (age:
 // Join adjacent cell centres. Traversing the returning blade backwards
 // keeps the water on the same side of each strip in the shader. Extend
 // the two end cells by half a pitch to cover the full rubber length.
-func ridge (out: own #[F32]) -> (line: #[wiper.Pool]) -> (blade: Blade) -> (a: F32) -> (b: F32) -> (way: F32) -> (age: F32) -> (key: U32): #[F32] =>
+func ridge (out: own #[F32]) -> (line: #[wiper.Pool]) -> (blade: Blade) -> (motor: F32) -> (way: F32) -> (age: F32) -> (key: U32): #[F32] =>
   if blade.tip <= blade.heel: return out
+  let (a,b) = sin_cos (motor+blade.angle)
   let pitch = wiper.pitch blade
   let x = blade.x+b*blade.offset
   let y = blade.y-a*blade.offset
@@ -1279,13 +1296,11 @@ pub func ridges (glass: Screen) -> (surface: Glass): #[F32] =>
   if glass.way != 0.0 or glass.spill.way != 0.0:
     out := Array.with_capacity (16*(wiper.sections+1))
   if glass.way != 0.0:
-    let (s,c) = sin_cos glass.blade
-    out := ridge self glass.near (rubber glass surface true) s c glass.way (-1.0) 0
-    out := ridge self glass.far (rubber glass surface false) s c glass.way (-1.0) 0
+    out := ridge self glass.near (rubber glass surface true) glass.blade glass.way (-1.0) 0
+    out := ridge self glass.far (rubber glass surface false) glass.blade glass.way (-1.0) 0
   let left = glass.spill
   if left.way != 0.0:
-    let (s,c) = sin_cos left.blade
     let age = glass.last-left.born
-    out := ridge self left.near (rubber glass surface true) s c left.way age (left.seed+331)
-    out := ridge self left.far (rubber glass surface false) s c left.way age left.seed
+    out := ridge self left.near (rubber glass surface true) left.blade left.way age (left.seed+331)
+    out := ridge self left.far (rubber glass surface false) left.blade left.way age left.seed
   return out

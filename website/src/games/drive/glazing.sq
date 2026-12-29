@@ -27,7 +27,8 @@ func profile (id: U32) -> (front: Bool): Cut => case id of
     else $Cut { radius: 0.053, border: 0.096, arch: 0.023, sink: 0.011, bead: 0.023 }
   2 => if front then $Cut { radius: 0.053, border: 0.067, arch: 0.022, sink: 0.014, bead: 0.022 }
     else $Cut { radius: 0.042, border: 0.127, arch: 0.016, sink: -0.041, bead: 0.022 }
-  3 => $Cut { radius: if front then 0.074 else 0.095, border: 0.051, arch: 0.033, sink: 0.018, bead: 0.022 }
+  3 => if front then $Cut { radius: 0.058, border: 0.037, arch: -0.019, sink: -0.075, bead: 0.020 }
+    else $Cut { radius: 0.063, border: 0.052, arch: 0.019, sink: -0.008, bead: 0.022 }
   4 => if front then $Cut { radius: 0.052, border: 0.054, arch: 0.023, sink: 0.017, bead: 0.022 } else $Cut { radius: 0.052, border: 0.103, arch: 0.003, sink: 0.0, bead: 0.021 }
   5 => $Cut { radius: if front then 0.060 else 0.073, border: if front then 0.110 else 0.102, arch: if front then 0.022 else 0.041, sink: if front then 0.010 else 0.018, bead: if front then 0.031 else 0.025 }
   _ => $Cut { radius: if front then 0.050 else 0.035, border: if front then 0.048 else 0.103, arch: 0.011, sink: if front then 0.0 else 0.007, bead: if front then 0.022 else 0.019 }
@@ -51,13 +52,20 @@ pub func scuttle (id: U32): F32 => if id == fleet.trabant then 0.057 else 0.0
 
 // The front tangent advances at the middle of the scuttle. The
 // gutters and tops of the doors still meet at the side datum.
+const front_bow: F32 = 0.052
+
 pub func advance (x: F32) -> (half: F32): F32 =>
   let t = x/half
-  return 0.052 * max 0.0 (1.0 - t*t*t*t)
+  return front_bow * max 0.0 (1.0 - t*t*t*t)
+
+// The Mk I scuttle sweeps substantially farther forward at the
+// centre than at the A pillars. Its outer corners meet the doors.
+const cowl = vec 0.0 0.016 0.176
 
 pub func leading (id: U32) -> (low: Vec3) -> (high: Vec3): (Vec3,Vec3) =>
+  if id == fleet.escort: return (low + cowl, high)
   let rise = vec 0.0 (high.y-low.y) (high.z-low.z)
-  let bow = vec 0.0 0.0 (if id == fleet.trabant then advance 0.0 high.x else 0.0)
+  let bow = vec 0.0 0.0 (if id == fleet.trabant then front_bow else 0.0)
   return (low + rise.normalized*scuttle id + bow, high + bow)
 
 func frame (id: U32) -> (a: Vec3) -> (b: Vec3) -> (sign: F32): Screen =>
@@ -95,7 +103,8 @@ type Sample is data = $Sample { p: Vec3, n: Vec3, u: F32, v: F32 }
 // The base parabola gives a shallow bow across the glass.
 // At 600 mm from centre this accounts for 31.7 mm of curvature.
 // The shader uses the same bend for the blades in both poses.
-const curvature: F32 = 0.088
+func curvature (s: Screen): F32 =>
+  return if s.id == fleet.escort and s.face.z > 0.0 then 0.168 else 0.088
 
 // At the top of the 601 the pillars become slimmer. The clear
 // opening loses less width than the outside of the pressing.
@@ -155,6 +164,13 @@ func point (s: Screen) -> (i: U32) -> (j: U32): Sample =>
     // front. Keep the raised lower corners clear of the parcel tray.
     low := self + (if s.face.z > 0.0 then 0.035 else 0.058)
     top := self + (if s.face.z > 0.0 then 0.005 else -0.004)
+  if s.id == fleet.escort:
+    // The boot glass slopes over a broad steel return. Both panes
+    // narrow less towards the roof than the surrounding pillars.
+    let lead = s.face.z > 0.0
+    x := self - t*(1.0-v)*(if lead then 0.002 else 0.018)
+    low := self + (if lead then 0.097 else 0.057)
+    top := self - (if lead then 0.006 else 0.029)
   if s.golf:
     // The light sits in a wide painted return. Its lower edge lifts
     // towards the corners to offset the bow of the tilted backlight.
@@ -168,8 +184,9 @@ func point (s: Screen) -> (i: U32) -> (j: U32): Sample =>
     low := self + 0.075 + 0.045*t*t
     top := self - 0.032
   let height = lerp low top v
-  let p = s.base + s.across*x + s.up*height - s.face*(curvature*x*x)
-  let n = s.face + s.across*(2.0*curvature*x)
+  let sag = curvature s
+  let p = s.base + s.across*x + s.up*height - s.face*(sag*x*x)
+  let n = s.face + s.across*(2.0*sag*x)
   if s.bowed:
     // The 601 front light rolls into the posts much faster near
     // either edge. The rubber strip follows this section in solid.vert.
@@ -267,6 +284,8 @@ func flange (s: Screen) -> (i: U32) -> (j: U32): Vec3 =>
   if s.id != fleet.trabant and (s.face.z > 0.0 or s.id == fleet.escort):
     depth := self - 0.015*side*side*smoothstep 0.60 0.84 v
   let end = s.base + s.across*x + s.up*h + s.face*depth
+  if s.id == fleet.escort and s.face.z > 0.0:
+    end := self - cowl*(u*u*(1.0-v))
   if s.id == fleet.trueno and s.face.z < 0.0:
     // Return the rolled outer flange to the lower, inset wing
     // corners without tilting the centre of the glazing.

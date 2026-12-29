@@ -18,7 +18,7 @@ const graphite = stuff 0x242429 0.47 0.0 shape.plain 0.74
 const satin = stuff 0x878888 0.34 0.88 shape.plain 0.76
 const pad = stuff 0x1b1b1d 0.76 0.0 shape.cloth 0.78
 
-type Scuttle is data = $Scuttle { y: F32, z: F32, compact: Bool, saloon: Bool }
+type Scuttle is data = $Scuttle { y: F32, z: F32, compact: Bool, saloon: Bool, escort: Bool }
 
 // Scuttle, brow, rolled lip, clock panel, belt and knee pad. The brow
 // projects towards the wheel to shade the clock glass and the shift LEDs.
@@ -30,7 +30,7 @@ func cushion (x: F32) -> (low: Scuttle) -> (i: U32): Vec3 =>
   // Follow the curved cowl at the sides of the 601. The centre
   // stays up against the screen and the knees keep their space.
   let t = x/0.65
-  let recess = if low.saloon then 0.095*t*t*t*t else 0.0
+  let recess = if low.saloon then 0.095*t*t*t*t else if low.escort then 0.154*t*t else 0.0
   let nose = low.z - 0.017 - recess
   // The GTI's low, swept screen leaves less room above the dials.
   // Bring the brow back towards the wheel and roll its crown over
@@ -185,7 +185,7 @@ pub func side_wall (car: Chassis): F32 =>
 pub func fascia (out: own Shape) -> (car: Chassis) -> (low: Vec3): Shape =>
   let half = side_wall car + 0.001
   let side = 0.0 - fleet.seat car.id
-  let start = $Scuttle { y: low.y, z: low.z, compact: car.id == fleet.peugeot, saloon: car.id == fleet.trabant }
+  let start = $Scuttle { y: low.y, z: low.z, compact: car.id == fleet.peugeot, saloon: car.id == fleet.trabant, escort: car.id == fleet.escort }
   out := shell self start half side
   let centre = vec 0.0 0.732 0.536
   out := block self centre half 0.006 0.010 graphite

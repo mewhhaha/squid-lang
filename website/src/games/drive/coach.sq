@@ -26,7 +26,7 @@ pub type Profile is data = $Profile {
 pub func profile (id: U32): Profile => case id of
   1 => $Profile { id, nose: 0.739, waist: 0.893, tail: 0.897, drop: 0.024, rake: 0.83, sill_z: 0.908, screen_z: 0.332, roof_z: -0.927, hatch_z: -1.488, narrow: 0.568 }
   2 => $Profile { id, nose: 0.755, waist: 0.912, tail: 0.945, drop: 0.0, rake: 0.57, sill_z: 0.744, screen_z: 0.131, roof_z: -1.464, hatch_z: -1.840, narrow: 0.602 }
-  3 => $Profile { id, nose: 0.756, waist: 0.932, tail: 0.949, drop: 0.145, rake: 1.0, sill_z: 0.698, screen_z: 0.264, roof_z: -0.835, hatch_z: -1.198, narrow: 0.596 }
+  3 => $Profile { id, nose: 0.756, waist: 0.932, tail: 0.949, drop: 0.145, rake: 1.0, sill_z: 0.698, screen_z: 0.333, roof_z: -0.848, hatch_z: -1.366, narrow: 0.578 }
   4 => $Profile { id, nose: 0.751, waist: 0.847, tail: 0.848, drop: 0.123, rake: 0.0, sill_z: 0.689, screen_z: 0.182, roof_z: -1.141, hatch_z: -1.617, narrow: 0.587 }
   5 => $Profile { id, nose: 0.868, waist: 0.905, tail: 0.906, drop: 0.016, rake: 0.0, sill_z: 0.823, screen_z: 0.489, roof_z: -0.919, hatch_z: -1.235, narrow: 0.571 }
   _ => $Profile { id, nose: 0.624, waist: 0.882, tail: 0.942, drop: 0.119, rake: 0.0, sill_z: 0.808, screen_z: 0.150, roof_z: -0.904, hatch_z: -1.783, narrow: 0.583 }
@@ -483,7 +483,9 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
   if car.id == fleet.golf and z < 0.0:
     return 0.011*(1.0-t*t)
   let run = if z > 0.0 then z - p.sill_z else p.hatch_z - z
-  let depth = if car.id == fleet.escort then 0.138 else 0.31
+  // Let the Mk I bonnet settle under the extended centre of
+  // the lower reveal before it rises over the engine.
+  let depth = if car.id == fleet.escort then (if z > 0.0 then 0.278 else 0.138) else 0.31
   return raised car d z t * (0.17 + 0.83 * smoothstep 0.04 depth run)
 
 // At the back of the 601 the tips of the wings project past the

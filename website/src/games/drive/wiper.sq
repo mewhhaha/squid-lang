@@ -5,7 +5,9 @@
 // The pivot is (x,y) on the pane. In the rotating frame the strip
 // runs from (offset,heel) to (offset,tip). For an offset arm these
 // stations along the strip differ from the radii of their paths.
-pub type Blade is data = $Blade { heel: F32, tip: F32, x: F32, y: F32, offset: F32 }
+// The mounting angle is relative to the motor. Two arms can
+// share a throw but park on different tangents of the lower seal.
+pub type Blade is data = $Blade { heel: F32, tip: F32, x: F32, y: F32, offset: F32, angle: F32 }
 pub type Pool is data = $Pool { water: F32, dirt: F32 }
 pub const sections: U32 = 32
 pub const dry: Pool = $Pool { water: 0.0, dirt: 0.0 }
@@ -150,6 +152,8 @@ pub func delay (p: Pool) -> (width: F32) -> (seed: F32): F32 =>
   let pin = seed * seed
   return min 0.344 (0.017 + 0.128*pin + (1.0+1.4*dirt)*(1.6+6.0*pin)*capillary)
 
-pub func stop (near: #[Pool]) -> (far: #[Pool]) -> (born: F32) -> (blade: F32) -> (seed: U32): Spill =>
-  let way = if blade > 0.0 then 1.0 else -1.0
+pub func stop (near: #[Pool]) -> (far: #[Pool]) -> (born: F32) -> (blade: F32) -> (centre: F32) -> (seed: U32): Spill =>
+  // An upright end stop can still be shy of vertical. Keep the
+  // leading meniscus on the side the rubber was actually pushing.
+  let way = if blade > centre then 1.0 else -1.0
   return $Spill { near: near.copy, far: far.copy, born, blade, way, seed }

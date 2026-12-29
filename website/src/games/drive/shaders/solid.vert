@@ -567,7 +567,7 @@ void main() {
     vec3 z = vec3(0,-y.z,y.y) * (rear ? -1.0 : 1.0);
     vec2 pin = rear ? hatch_linkage(badge.w).xy : wiper_pin(spindles,float(trait.w)/255.0);
     vec3 base = vec3(0,pane.xy) + x*pin.x + y*pin.y;
-    vec2 angle = rear ? rear_sweep.xy : sweep.xy;
+    vec2 angle = rear ? rear_sweep.xy : sweep.xy + mounting_angle(badge.w,float(trait.w)/255.0);
     mat3 swung = blade_frame(x,y,z,angle.x);
     vec3 arm = place;
     // Keep the triangle winding when mirroring the right hand drive linkage.
@@ -578,7 +578,7 @@ void main() {
     // Follow the cross section used by glazing.sq.
     // Bend the contact edge in the current and previous poses so
     // motion vectors and the cleared swath agree during a fast wipe.
-    const float curve = 0.088;
+    float curve = !rear && badge.w==18.0 ? 0.168 : 0.088;
     p -= z*(curve*p.x*p.x);
     last -= z*(curve*last.x*last.x);
     n.x += 2.0*curve*p.x*dot(n,z);

@@ -1020,13 +1020,18 @@ beam. For a second check of the spacing, compare the [1986 automatic](https://co
 and [another 1986 front view](https://commons.wikimedia.org/wiki/File:1986_BMW_325i_1.jpg).
 
 The [Escort RS2000 homologation photographs, pp. 1, 2 and 5](https://historicdb.fia.com/car/ford-escort-rs-2000)
-give three views of the two-door Mk I. Scaling the side photograph
-between the axle centres puts the bottom of the centre pillar about
-250 mm behind the body midpoint. The fixed rear quarter light is nearly
-as long as the opening in the front door. A separate vent pane sits
-ahead of the roll-down window. Each side has about 0.32 m² of glass.
-The model uses a 300/325 mm wiper pair to fit that short screen.
-These dimensions are estimates for the game.
+show the two-door Mk I from three angles. The 2400 mm wheelbase sets
+the scale. The centre pillar starts about 230 mm behind the body
+midpoint. A separate triangular vent sits ahead of the roll-down
+window. The three panes on each side total about 0.34 m² in the game.
+
+The windscreen bows forward between the wings. The scuttle and
+dashboard follow the lower edge around to the A pillars. At the rear
+the wide C pillars slope down past the ends of the quarter lights.
+To check the shape, project the five window outlines onto the front,
+side and rear views. The A pillars, vent divider, upper corners of the
+quarter lights and the ends of the rear seal are useful landmarks.
+The curves and glass dimensions are estimates from the photographs.
 
 The wings steepen towards the ends while the crease runs almost level
 to the lamps. The boot floor turns up behind the rear wheel. For this
@@ -2203,8 +2208,20 @@ each spindle. Their tips sweep radii of about 417 and 422 mm. The
 the [601 S seen head-on](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg).
 A drop or leaf meets the offset rubber. Angular acceleration also drives
 water along the blade, including during the faster wash cycle.
-The Golf arms park at about 6°, the Peugeot pair at 8° and the
-Escort pair at 11.5°. These are rally fitments. [rain.sq](rain.sq) supplies
+The Mk I carries the driver's anti-lift foil described by the
+[RS Owners Club](https://www.rsownersclub.co.uk/rs-marques/escorts/escort-mk1/mk1-rs2000/).
+The [white car](https://commons.wikimedia.org/wiki/File:Ford_Escort_RS2000_MkI.jpg)
+and [green 1974 car](https://commons.wikimedia.org/wiki/File:1974_Ford_Escort_RS2000_2.jpg)
+show the parked blades from opposite sides. The game mirrors that layout
+for left-hand drive. The 400 mm driver's blade parks about 1° above
+horizontal and the 375 mm passenger blade at about 10°. The 580 mm
+pitch, 74 mm elbows, lengths and angles are photo estimates. Both
+spindles turn through the same 81°. At reversal the spill from low on
+the passenger blade crosses the driver's return arc. Water farther up
+the blade stays beyond its tip.
+
+The Golf arms park at about 6° and the Peugeot pair at 8°.
+These are rally fitments. [rain.sq](rain.sq) supplies
 the pivots and sweep both to the simulation and to the shaders.
 The browser test projects the contact edges of both strips onto
 each pane at 201 angles. It checks that every section stays at least

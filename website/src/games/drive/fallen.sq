@@ -231,7 +231,7 @@ pub func slide (patch: own Patch) -> (pane: rain.Glass) -> (radius: F32) -> (sal
     patch.dx := u
     patch.dy := v
     patch := wipe self near radius blade next step
-    patch := wipe self far radius blade next step
+    patch := wipe self far radius (blade+far.angle) (next+far.angle) step
     // Count travel relative to the glass after the first push. The
     // leaf and blade can move together and briefly lose contact as
     // the arm slows, without sticking to the same patch of water.

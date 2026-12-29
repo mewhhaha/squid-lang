@@ -30,11 +30,11 @@ float wiped(vec2 pane, float slot) {
   vec2 p = pane-wiper_pin(spindles,slot);
   // The perpendicular offset of each pressed arm makes its sweep
   // radius longer than the station measured along the strip.
-  float offset = badge.w == 6.0 ? 0.042 : badge.w == 23.0 ? 0.060 : badge.w == 86.0 ? 0.049 : 0.0;
+  float offset = badge.w == 6.0 ? 0.042 : badge.w == 23.0 ? 0.060 : badge.w == 86.0 ? 0.049 : badge.w == 18.0 ? 0.074 : 0.0;
   float r = sqrt(max(0.0,dot(p,p)-offset*offset));
   vec2 ends = mix(blades.xy,blades.zw,slot);
   if (r <= ends.x-0.004 || r > ends.y+0.004) return 0.0;
-  float angle = atan(p.x,p.y);
+  float angle = atan(p.x,p.y) - mounting_angle(badge.w,slot);
   if (offset > 0.0) angle -= atan(offset,r);
   if (abs(angle-wiperSweep.x) > wiperSweep.y) return 0.0;
   float start = 0.045 + 0.91*acos(clamp((wiperSweep.x-angle)/wiperSweep.y,-1.0,1.0))/(2.0*PI);
