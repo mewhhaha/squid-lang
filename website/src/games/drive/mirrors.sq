@@ -1,6 +1,6 @@
 // Convex rear-view glasses, rubber lips and painted or plated shells.
-// The shared profiles use millimetres. Outside, scale into the car's
-// metre frame. The close cockpit has its own eye and a shorter mount.
+// The shared profiles use millimetres. The exterior works in metres.
+// The close cockpit works in the panel frame, in millimetres.
 import { Vec3 } from "std/vector"
 import * as fleet from "./fleet"
 import * as coach from "./coach"
@@ -27,8 +27,7 @@ func profile (id: U32): Head => case id of
   3 => $Head { w: 58.0, h: 58.0, round: 57.8, taper: 0.0, depth: 35.0, radius: 864.0 }
   4 => $Head { w: 81.0, h: 45.0, round: 17.0, taper: 0.208, depth: 76.0, radius: 758.0 }
   5 => $Head { w: 66.0, h: 46.0, round: 10.0, taper: 0.0, depth: 31.0, radius: 732.0 }
-  6 => $Head { w: 114.0, h: 31.0, round: 10.0, taper: 0.031, depth: 28.0, radius: 697.0 }
-  _ => $Head { w: 84.0, h: 44.0, round: 12.0, taper: 0.085, depth: 73.0, radius: 806.0 }
+  _ => $Head { w: 114.0, h: 31.0, round: 10.0, taper: 0.031, depth: 28.0, radius: 697.0 }
 
 // Normal bisects the unit rays to the eye and to the desired view.
 // Turning towards the driver changes both the foreshortening of the
@@ -135,7 +134,7 @@ func saloon (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Bool): Sh
   let cap = if near then stuff 0x242527 0.39 0.16 16 0.72 else black
   let clip = if near then stuff 0x767578 0.26 0.75 16 0.87 else chrome
   let eye = vec 317.0 1116.0 (-152.0)
-  let p = vec (way*744.0) 1031.0 636.0
+  let p = vec (way*734.0) 1032.0 603.0
   let aim = vec (way*0.47) (-0.044) (-1.0)
   let n = ((eye-p).normalized + aim.normalized).normalized
   let right = (up.cross n).normalized
@@ -171,7 +170,162 @@ func saloon (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Bool): Sh
     out := rod self (place (mount-n*44.0)) (place (mount-n*47.0)) (scale*6.6) (scale*2.0) 12 cap
   return head out fleet.trabant (place p) (place eye) aim near simple
 
+// The AE86 has a small triangular foot in the corner of the door.
+// Follow the rake of the side glass from the weatherstrip upwards.
+func triangle_pad (out: own Shape) -> (way: F32) -> (origin: Vec3) -> (scale: F32) -> (rubber: Stuff) -> (simple: Bool): Shape =>
+  let into = (vec way 0.365 0.0).normalized
+  let along = vec 0.0 0.0 1.0
+  let rise = (vec (way*(-0.365)) 1.0 0.0).normalized
+  let start = origin + vec (way*724.0) 893.0 592.0 * scale
+  let first = out.count
+  let profile = #[(-22.0,-43.0), (59.0,-43.0), (66.0,-38.0), (64.0,-30.0), (-42.0,44.0), (-49.0,45.0), (-54.5,40.0), (-31.0,-36.0)]
+  for layer in 0u32..4u32:
+    if simple and (layer==1 or layer==2): continue
+    let edge = layer == 1 or layer == 2
+    let depth = case layer of
+      0 => -13.0
+      1 => -7.0
+      2 => 9.0
+      _ => 14.0
+    for i in 0u32..9u32:
+      let j = i%8
+      if simple and j != 0 and j != 2 and j != 5: continue
+      let (z,y) = profile[j]
+      let offset = along*z+rise*y
+      let p = start + (offset*(if edge then 1.0 else 0.91) + into*depth)*scale
+      let normal = into*(if depth < 0.0 then -1.0 else 1.0)
+      if edge or simple:
+        let (a,b) = profile[(j+7)%8]
+        let (c,d) = profile[(j+1)%8]
+        normal := (along*(d-b)-rise*(c-a)).normalized+normal*(if simple then 1.05 else 0.16)
+      out := corner self p normal (z/154.0+0.5) (y/122.0+0.5) rubber
+  let stride = if simple then 4u32 else 9u32
+  let layers = if simple then 2u32 else 4u32
+  out := weave self first layers stride (way > 0.0)
+  let last = first + stride*(layers-1)
+  for j in 1u32..stride-2:
+    if way > 0.0:
+      out := triangle self first (first+j) (first+j+1)
+      out := triangle self last (last+j+1) (last+j)
+    else:
+      out := triangle self first (first+j+1) (first+j)
+      out := triangle self last (last+j) (last+j+1)
+  return out
+
+// The glass points at the lane while the shell sits squarely on its
+// hinge. Keep those frames separate. The rearward lip follows the
+// glass, the joint and removable nose follow the housing.
+func apex (out: own Shape) -> (way: F32) -> (near: Bool) -> (simple: Bool): Shape =>
+  let scale = if near then 1.0 else 0.001
+  let origin = if near then vec (-249.0) (-1107.0) 182.0 else vec 0.0 0.0 0.0
+  let place = (func (v: Vec3): Vec3 => origin+v*scale)
+  let kind = if near then 16u32 else shape.trim
+  let cover = stuff 0x26282a 0.32 0.13 kind 0.88
+  let edge = stuff 0x101115 0.59 0.04 kind 0.42
+  let boot = stuff 0x1d1d1e 0.51 0.08 kind 0.63
+  let face = if near then stuff 0xc3d0d5 0.047 0.91 14 0.0 else silver
+  out := triangle_pad self way origin scale boot simple
+  // Three folds in a single gaiter. At the inboard end the section
+  // follows the sloping glass. At the outboard end it turns upright
+  // and tucks under the forward half of the case.
+  let driver = near or way < 0.0
+  let side = vec way 0.0 0.0
+  let rail = vec 0.0 0.0 (0.0-way)
+  let pivot = if driver then 567.0 else 590.0
+  if simple:
+    out := shape.rod self (place (vec (way*716.0) 898.0 581.0)) (place (vec (way*772.0) 903.0 pivot)) (19.0*scale) (22.0*scale) 5 boot
+  else:
+    let first = out.count
+    let folds = #[(0.0,-2.0,0.0),(0.14,1.3,-0.58),(0.20,2.1,0.0),(0.26,1.35,0.68),
+      (0.318,-0.7,0.0),(0.38,1.5,-0.71),(0.44,2.2,0.0),(0.50,1.55,0.66),
+      (0.56,-0.7,0.0),(0.62,1.5,-0.62),(0.68,2.3,0.0),(0.74,1.3,0.74),(0.80,-0.6,0.0),(1.0,-0.8,0.0)]
+    for (t,gain,tilt) in folds:
+      let weight = 1.0-t
+      for i in 0u32..13u32:
+        let k = i%12
+        let r = k/3
+        let (s,c) = sin_cos ((U32.to_f32 r + U32.to_f32 (k%3)*0.5)*1.57079633)
+        let h = 8.0+gain
+        let dx = (if r == 0 or r == 3 then 1.0 else -1.0)*(3.0+4.0*t)+h*c
+        let dy = (if r < 2 then 1.0 else -1.0)*(18.0+6.0*t)+h*s
+        let y = 891.0+12.0*t+dy
+        let x = way*((726.0-0.365*(y-893.0))*weight+773.0*t)
+        let z = (579.0-0.52*dy)*weight+pivot*t-way*dx
+        let radial = rail*c+up*(s-way*c*0.52*weight)
+        out := corner self (place (vec x y z)) (radial+side*tilt) t (dy/70.0+0.5) (if gain < 0.0 then edge else boot)
+    out := weave self first folds.length 13 false
+  let p = vec (way*830.0) 912.0 521.0
+  let eye = vec (if near then 317.0 else -317.0) 1116.0 (-152.0)
+  let aim = vec (way*0.47) (-0.044) (-1.0)
+  let n = ((eye-p).normalized + aim.normalized).normalized
+  let right = (up.cross n).normalized
+  let high = n.cross right
+  let (s,c) = sin_cos (if driver then 0.157 else 0.362)
+  let axis = vec (0.0-c) 0.0 (way*s)
+  let aft = (vec (0.0-way*s) 0.053 (0.0-c)).normalized
+  let top = aft.cross axis
+  let bands = if simple then 1u32 else if near then 4u32 else 2u32
+  let steps = if simple then 2u32 else if near then 8u32 else 5u32
+  let count = steps*4
+  let first = out.count
+  for layer in 0u32..bands+15:
+    let glass = layer < bands
+    let row = max layer bands - bands
+    if simple and row != 0 and row != 4 and row != 14: continue
+    let t = if glass then U32.to_f32 (layer + 1) / U32.to_f32 bands else 1.0
+    // Allow room for the tilted glass inside the bezel. The small
+    // recess around the front cover casts a line across the top.
+    let (gain,depth,shift,radial,facing) = case row of
+      0 => (0.0,0.0,0.0,-0.98,0.12)
+      1 => (1.7,-2.8,0.0,-0.41,0.93)
+      2 => (4.0,-3.3,0.0,0.05,1.0)
+      3 => (8.0,-2.8,0.0,0.37,0.91)
+      4 => (10.4,0.0,0.0,0.95,0.39)
+      5 => (10.6,24.0,4.0,0.996,-0.042)
+      6 => (10.0,34.0,7.0,0.972,-0.092)
+      7 => (9.0,36.3,7.5,0.60,-0.80)
+      8 => (6.8,36.9,7.7,0.98,-0.15)
+      9 => (6.5,38.2,8.0,0.98,0.17)
+      10 => (8.3,38.7,8.2,0.73,0.68)
+      11 => (8.5,41.0,8.9,0.96,-0.12)
+      12 => (6.2,53.0,12.3,0.87,-0.41)
+      13 => (2.1,58.4,13.2,0.51,-0.85)
+      _ => (-4.2,60.3,13.8,0.12,-0.98)
+    let made = if glass then face else if row == 0 or row == 1 or row == 8 or row == 9 then edge else cover
+    for i in 0u32..count+1:
+      let j = i%count
+      let quarter = j/steps
+      let f = U32.to_f32 quarter + U32.to_f32 (j%steps)/U32.to_f32 (steps-1)
+      let (v,u) = sin_cos (f*1.57079633)
+      let radius = 8.5+gain
+      let a = (73.0*(if quarter == 0 or quarter == 3 then 1.0 else -1.0) + radius*u)*t
+      let b = (33.0*(if quarter < 2 then 1.0 else -1.0) + radius*v)*t
+      let y = b*(1.0+way*0.00052*a)+way*a*0.029
+      let x = a+way*0.078*y
+      let xy = right*x+high*y
+      let sag = sqrt (850.0*850.0-x*x-y*y)-850.0
+      let rear = row <= 4
+      let centre = if rear then p+xy+n*(sag-depth) else p+axis*(x+way*shift)+top*y-aft*(depth+way*x*0.035)
+      let nx = u-way*v*(0.029+0.00052*b)
+      let ny = v-way*u*0.078
+      let across = if rear then right*nx+high*ny else axis*nx+top*ny
+      let normal = if glass then xy+n*(850.0+sag) else across*radial+(if rear then n else aft)*facing
+      out := corner self (place centre) normal (0.5+x/174.0) (0.5+y/92.0) made
+  let rows = if simple then 3u32 else 15u32
+  let rim = first + bands*(count+1)
+  let last = rim + (rows-1)*(count+1)
+  if not simple: out := weave self first bands (count+1) true
+  out := weave self rim rows (count+1) true
+  let centre = out.count
+  out := corner self (place p) n 0.5 0.5 face
+  out := corner self (place (p+axis*(way*14.0)-aft*62.4)) (aft*(-1.0)) 0.5 0.5 cover
+  for i in 0u32..count:
+    out := triangle self centre (first+i) (first+i+1)
+    out := triangle self (centre+1) (last+i+1) (last+i)
+  return out
+
 pub func outside (out: own Shape) -> (id: U32) -> (base: Vec3) -> (way: F32) -> (w: F32) -> (simple: Bool): Shape =>
+  if id == fleet.trueno: return apex out way false simple
   if id == fleet.trabant: return saloon out way false simple
   let plated = id == fleet.escort
   let z = if id == fleet.peugeot then 0.508 else if id == fleet.golf then 0.383 else base.z - (if plated then 0.046 else if id == fleet.bmw then 0.226 else 0.318)
@@ -224,6 +378,7 @@ pub func cabin (id: U32): Shape =>
   out := shape.beading self root (pivot + vec 0.0 8.0 14.0) 10.5 13.0 16 cap
   out := shape.rounded self (pivot + vec 0.0 (-39.5) 10.0) 13.0 6.0 9.0 5.0 cap
   out := head self inside pivot eye (vec 0.0 (-0.044) (-1.0)) true false
+  if id == fleet.trueno: return apex out 1.0 true false
   if id == fleet.trabant: return saloon out 1.0 true false
   // Mount the wing arm on the rising belt of the actual door. The
   // near mirror sits forward of the long stem on the exterior shell

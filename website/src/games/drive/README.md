@@ -697,8 +697,21 @@ exterior views share the [mirror and clip](https://www.trabantwelt.de/Aussenspie
 with [132 by 92 mm glass](https://www.trabantwelt.de/Aussenspiegel-Ersatzglas-Trabant-601-Spiegelglas/21257).
 The arm goes from the front edge of the door to the swivel in the
 pressed steel. Four planes meet at that swivel. The open cockpit keeps
-a short trim panel below it to anchor the clamp. The exterior cases
-on all six cars collect rain and road spray.
+a short trim panel below it to anchor the clamp. Its height follows
+the [1986 road car](https://commons.wikimedia.org/wiki/File:Trabant_P_601_S,_Bj._1986_%28Foto_Sp_2016-06-05%29.JPG).
+The [side view](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_side_view.jpg)
+gives the arm's rearward reach. Clamp positions vary between cars.
+
+On the early AE86 a triangular plate follows the slope of the door
+glass. The rubber gaiter turns upright at the mirror. The case and
+glass have different angles so the glass can face the adjacent lane
+on each side. The [front](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex.jpg)
+and [rear](https://commons.wikimedia.org/wiki/File:1983-1985_Toyota_Sprinter_Trueno_GT_Apex_rear.jpg)
+views of the same three-door show the cover joint and the mirror
+sitting just above the belt. The case dimensions and angles are
+estimates from those photos and the catalogue. Both the AE86 and
+601 share the same door mirror centres across the cockpit, exterior
+and distant views. All six exterior cases collect rain and road spray.
 
 [coach.sq](coach.sq) shapes the steel and Duroplast panels in metres.
 Each body has its own plan taper, shoulder, rocker, wheel flare and

@@ -1313,7 +1313,64 @@ function checkSaloonWings(points, indices) {
 // Every exterior edge at the nose and tail, except the floor, must
 // have a matching triangle on the other side. Compare actual positions
 // so different normals or material splits cannot hide a gap.
+// The AE86 and 601 use the same mount for both exterior meshes and
+// the driver's door. Project the mirror from the driver's eye
+// and make sure the boot does not cross the useful part of the glass.
+const wingCentres = new Map([
+  [0, [830, 912, 521]],
+  [5, [734, 1032, 603]],
+]);
+function checkWings(points, indices, car) {
+  const centre = wingCentres.get(car);
+  if (!centre) return;
+  const eye = car === 0 ? -0.317 : 0.317;
+  const raw = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const channel = (j) => (raw[j + 7] >>> 16) & 255;
+  const project = (j) => {
+    const depth = points[j + 2] + 0.152;
+    return [(points[j] - eye) / depth, (points[j + 1] - 1.116) / depth, -1 / depth];
+  };
+  for (const sign of [-1, 1]) {
+    const faces = [],
+      probes = new Set();
+    let hub;
+    for (let k = 0; k < indices.length; k += 3) {
+      const j = indices[k] * 8;
+      if (
+        points[j] * sign < 0.54 ||
+        points[j + 1] < 0.7 ||
+        points[j + 2] < 0.08 ||
+        points[j + 2] > 1 ||
+        channel(j) === 4
+      )
+        continue;
+      const coords = [j, indices[k + 1] * 8, indices[k + 2] * 8];
+      const glass = channel(j) === 39 && raw[j + 6] === 0xffd5d0c3;
+      const [a, b, c] = coords.map(project);
+      faces.push([glass ? 1 : 2, a, b, c]);
+      if (glass)
+        for (const i of coords) {
+          probes.add(i);
+          if (points[i + 4] === 0.5 && points[i + 5] === 0.5) {
+            hub = project(i);
+            assert.deepEqual(
+              [Math.abs(points[i]), points[i + 1], points[i + 2]].map((n) => Math.round(n * 1000)),
+              centre,
+            );
+          }
+        }
+    }
+    assert(hub && probes.size >= 9);
+    for (const index of probes) {
+      const [x, y] = project(index);
+      const seen = visibleFace(faces, -1, 0.87 * x + 0.13 * hub[0], 0.87 * y + 0.13 * hub[1]);
+      assert.equal(seen, 1, "blocked door mirror on car " + car + " at " + [x, y]);
+    }
+  }
+}
+
 function checkPanelRims(points, indices, car, distant = false) {
+  checkWings(points, indices, car);
   if (!distant) checkArches(points, indices, car);
   if (!distant && (car === 0 || car === 2 || car === 4)) checkArchTrim(points, indices, car);
   if (car === 0) checkTruenoNose(points, indices, distant);
@@ -2574,6 +2631,11 @@ for (let batch = 0; batch < 64; batch++) {
             if (points[j + 4] !== 0.5 || points[j + 5] !== 0.5) continue;
             assert(Math.abs(x / -z - (surface === 14 ? 0.47 : 0)) < 0.004);
             assert(Math.abs(y / z - 0.044) < 0.004);
+            if (surface === 14 && wingCentres.has(name - 571)) {
+              // Restore the offset from the panel in millimetres.
+              const pivot = [points[j] + 249, points[j + 1] + 1107, points[j + 2] - 182];
+              assert.deepEqual(pivot.map(Math.round), wingCentres.get(name - 571));
+            }
             glass.add(surface);
           }
           assert.deepEqual(glass, new Set([14, 15]));
