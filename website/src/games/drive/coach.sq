@@ -851,11 +851,17 @@ func wheelhouse (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) -
       out := corner self (edge 1.000 (offset*0.13)) (norm+radial*0.64) 0.0 0.0 seal
       out := corner self (edge 1.014 (-0.004)) (radial+norm*0.13) 0.0 0.0 seal
       continue
+    if guard:
+      // Wrap the black guard over the edge of the painted panel.
+      // Starting the round-over inside the wing exposed a bright strip.
+      out := corner self (edge 0.0 (offset*0.36)) (inner+norm*0.31) 0.0 0.0 lip
+      out := corner self (edge 0.045 (offset*0.84)) (inner+norm*0.97) 0.0 0.0 lip
     out := corner self (edge 0.11 offset) (norm + inner * 0.47) 0.0 0.0 lip
     out := corner self (edge 0.71 offset) (norm + radial * 0.15) 0.0 0.0 lip
     out := corner self (edge 0.91 (offset * 0.67)) (norm + radial * 0.66) 0.0 0.0 lip
     out := corner self (edge 1.0 (-0.005)) (norm + radial * 1.52) 0.0 0.0 lip
   if simple: return weave out lining (corners/2+1) 2 (way < 0.0)
+  if guard: return shape.bands out lining (corners+1) #[3,7] (way < 0.0)
   if bright: return shape.bands out lining (corners+1) #[3,8,3] (way < 0.0)
   return shape.bands out lining (corners + 1) #[3,5] (way < 0.0)
 

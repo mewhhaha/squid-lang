@@ -922,6 +922,41 @@ function checkArches(points, indices, car) {
   }
 }
 
+// Look through the first two millimetres of black trim from both
+// sides of the car. A bevel that starts too far behind the lip
+// exposes a fine line of body colour along the inside of the arch.
+function checkArchTrim(points, indices, car) {
+  const packed = new Uint32Array(points.buffer, points.byteOffset, points.length);
+  const loaded = car === 0 ? 0.282 : car === 2 ? 0.288 : 0.289;
+  const r = outerRadii[car];
+  const sweep = r - loaded + 0.047 + Math.hypot(r, sections[car] / 2 - 0.022);
+  const radius = Math.max(loaded + 0.068, sweep + 0.004);
+  for (const axle of [-1, 1]) {
+    const z = axleOffsets[car] + (axle * wheelbases[car]) / 2;
+    const faces = [];
+    const project = (i) => [z - points[i + 2], points[i + 1] - loaded, points[i]];
+    for (let k = 0; k < indices.length; k += 3) {
+      const i = indices[k] * 8;
+      if (Math.abs(points[i]) < 0.56 || Math.abs(points[i + 2] - z) > 0.5 || points[i + 1] > 0.8)
+        continue;
+      faces.push([
+        packed[i + 6] & 0xffffff,
+        project(i),
+        project(indices[k + 1] * 8),
+        project(indices[k + 2] * 8),
+      ]);
+    }
+    for (const side of [-1, 1]) {
+      for (let i = -12; i <= 12; i++) {
+        const angle = (i * Math.PI) / 32;
+        const x = (radius + 0.001) * Math.sin(angle);
+        const y = (radius + 0.001) * Math.cos(angle);
+        assert.equal(visibleFace(faces, side, x, y), 0x1e1c1c, "exposed paint at arch " + car);
+      }
+    }
+  }
+}
+
 // The last row of the folded flange meets the inside of the
 // post at an oblique angle. In a rear seat view a gap there can
 // show daylight. Each boundary segment on the return needs the
@@ -1249,6 +1284,7 @@ function checkSaloonWings(points, indices) {
 // so different normals or material splits cannot hide a gap.
 function checkPanelRims(points, indices, car, distant = false) {
   if (!distant) checkArches(points, indices, car);
+  if (!distant && (car === 0 || car === 2 || car === 4)) checkArchTrim(points, indices, car);
   if (car === 0) checkTruenoNose(points, indices, distant);
   if (car !== 5) checkCornerSeals(points, indices, car);
   if (car === 2) {
