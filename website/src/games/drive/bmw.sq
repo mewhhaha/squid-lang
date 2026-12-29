@@ -40,6 +40,50 @@ func roundel (out: own Shape) -> (p: Vec3) -> (axis: Vec3) -> (right: Vec3): Sha
         out := triangle self first (first + j) (first + j + 1)
   return out
 
+// The early car has four shallow lenses on separate aiming rings.
+// A pressed black tunnel stands proud of each reflector. Its mouth
+// follows the angled ribs of the grille while the lens faces forward.
+pub const pitch: F32 = 0.175
+pub const radius: F32 = 0.067
+pub const incline: F32 = 0.176
+
+pub func lens (end: F32) -> (lateral: F32) -> (high: F32): Vec3 =>
+  return vec lateral high (end-0.0075-incline*abs lateral)
+
+pub func bucket (out: own Shape) -> (p: Vec3) -> (way: F32) -> (simple: Bool): Shape =>
+  let first = out.count
+  let count = if simple then 16u32 else 48u32
+  let edge = stuff 0x242629 0.43 0.04 shape.trim 0.62
+  for i in 0u32..count+1:
+    let (a,b) = sin_cos (i.to_f32/count.to_f32*6.2831853)
+    let side = vec b a 0.0
+    let at = (func (r: F32) -> (depth: F32): Vec3 => p+side*r+z*depth)
+    let top = 0.018-0.084*way*incline*b
+    let face = vec (way*incline) 0.0 1.0
+    let inward = side*(-1.0)
+    if simple:
+      out := corner self (at 0.085 (-0.041)) side 0.0 0.0 seal
+      out := corner self (at 0.085 top) face 0.5 0.0 seal
+      out := corner self (at radius 0.0) (inward+z*0.25) 1.0 0.0 seal
+      continue
+    // Lip, rolled return, circular dark well and clamp.
+    out := corner self (at 0.086 (-0.041)) side 0.0 0.0 edge
+    out := corner self (at 0.086 (top-0.002)) (side+face*0.12) 0.1 0.0 edge
+    out := corner self (at 0.084 top) (face+side*0.25) 0.2 0.0 edge
+    out := corner self (at 0.081 top) (face-side*0.24) 0.3 0.0 edge
+    out := corner self (at 0.079 (top-0.002)) (inward+face*0.18) 0.4 0.0 edge
+    out := corner self (at 0.077 (-0.009)) (inward+z*0.12) 0.5 0.0 edge
+    out := corner self (at 0.077 (-0.009)) z 0.5 0.0 black
+    out := corner self (at 0.073 (-0.009)) z 0.6 0.0 black
+    out := corner self (at 0.073 (-0.009)) side 0.6 0.0 chrome
+    out := corner self (at 0.073 (-0.001)) (side+z*0.2) 0.7 0.0 chrome
+    out := corner self (at 0.0715 0.0007) (side*0.27+z) 0.8 0.0 chrome
+    out := corner self (at 0.069 0.0007) (z-side*0.42) 0.9 0.0 chrome
+    out := corner self (at 0.069 0.0007) z 0.9 0.0 seal
+    out := corner self (at radius 0.0) z 1.0 0.0 seal
+  if simple: return shape.weave out first (count+1) 3 true
+  return shape.bands out first (count+1) #[6,2,4,2] true
+
 func inlet (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
   // The two polished shells meet on the centreline. Their outer
   // edges lean back into the black horizontal grille.
@@ -58,80 +102,111 @@ func inlet (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
     out := oriented self (at + n * 0.006) right along 0.0017 tall 0.001 0.001 0.0 2 gun
   return out
 
+// The grille follows the slope between the lamp centres. Run each
+// rib under the curled lip of its bucket, leaving the glass clear.
 func wing (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>
-  let right = (x - z * (way * 0.052)).normalized
+  let right = (x - z * (way * incline)).normalized
   let n = right.cross y
-  let mid = p + x * (way * 0.436) - z * 0.016
-  out := oriented self mid right y 0.284 0.096 0.021 0.066 0.041 8 seal
-  out := oriented self (mid + n * 0.020) right y 0.279 0.092 0.003 0.062 0.039 8 black
-  for i in 0u32..7u32:
-    let k = U32.to_f32 i - 3.0
-    let r = if abs k > 2.0 then 0.123 else if abs k > 1.0 then 0.108 else 0.095
-    let at = mid + n * 0.025 + y * (k * 0.028) + right * (way * (r - 0.290))
-    out := oriented self at right y r 0.005 0.006 0.002 0.0 2 trim
-  // A thin bridge between the two headlight buckets.
-  for i in 0u32..5u32:
-    let k = U32.to_f32 i - 2.0
-    let at = mid + n * 0.025 + y * (k * 0.032) + right * (way * 0.091)
-    out := oriented self at right y (0.028 + 0.007 * abs k) 0.005 0.005 0.002 0.0 2 trim
+  let mid = p + x*(way*0.422) + z*(0.0535-0.422*incline)
+  // One rolled frame returns around each pair. The long straight
+  // edges meet the sharp inside corners of the kidney surround.
+  let first = out.count
+  let across = right*way
+  for i in 0u32..41u32:
+    let k = i % 40
+    let j = k / 10
+    let outside = j == 0 or j == 3
+    let rad = if outside then 0.076 else 0.019
+    let (a,b) = sin_cos ((j.to_f32+(k%10).to_f32/9.0)*1.57079633)
+    let along = if outside then 0.623 else 0.180
+    let lift = (if j < 2 then 1.0 else -1.0)*(0.100-rad)
+    let pivot = mid+across*((along-0.422)*1.01537)+y*lift
+    let normal = across*b + y*a
+    let at = pivot+normal*rad
+    out := corner self (at-n*0.044) normal 0.0 0.0 seal
+    out := corner self (at+n*0.001) (normal+n*0.12) 0.2 0.0 trim
+    out := corner self (at+n*0.003-normal*0.002) (n+normal*0.23) 0.4 0.0 trim
+    out := corner self (at+n*0.003-normal*0.006) (n-normal*0.22) 0.6 0.0 trim
+    out := corner self (at+n*0.001-normal*0.008) (n*0.11-normal) 0.8 0.0 trim
+    out := corner self (at-n*0.041-normal*0.016) (normal*(-1.0)) 1.0 0.0 seal
+  out := shape.weave self first 41 6 (way > 0.0)
+  out := oriented self (mid - n*0.054) right y 0.276 0.098 0.020 0.061 0.008 8 seal
+  out := oriented self (mid - n*0.038) right y 0.269 0.094 0.006 0.066 0.019 8 black
+  // A black flange folds under the bonnet just above the lamps.
+  out := oriented self (mid + y*0.0825 - n*0.012) right y 0.229 0.012 0.009 0.008 0.0 4 seal
+  for i in 0u32..10u32:
+    let k = (i.to_f32-4.5)*0.020
+    let arch = sqrt (max 0.0 (0.084*0.084-k*k))
+    let outer = 0.622 + sqrt (max 0.0 (0.070*0.070-(max 0.0 (abs k-0.026))*(max 0.0 (abs k-0.026))))
+    let start = if i == 0 or i == 9 then 0.173 else 0.162
+    let bands = if i == 0 or i == 9 then #[(start,outer)]
+      else #[(start,0.407-arch),(0.407+arch,0.582-arch),(0.582+arch,outer)]
+    for (a,b) in bands:
+      let half = 0.5*(b-a)
+      let rib = mid+right*(way*((a+b)*0.5-0.422)*1.01537)+y*k
+      out := oriented self (rib-n*0.013) right y (half*1.01537) 0.0035 0.014 0.0025 0.0 2 trim
   return out
 
 func apron (out: own Shape) -> (end: F32) -> (way: F32): Shape =>
-  let right = (x - z * (way * 0.103)).normalized
+  let right = (x - z * (way * 0.119)).normalized
   let n = right.cross y
   let amber = stuff 0xff790e 0.14 0.0 shape.indicator 0.0
   let glass = stuff 0xe9e5d5 0.13 0.08 shape.indicator 0.0
   // Sidelights on the bumper, fog lamps in the valance below it.
-  let turn = vec (way * 0.548) 0.460 (end + 0.004)
-  out := oriented self turn right y 0.098 0.034 0.017 0.008 0.0 4 black
-  out := oriented self (turn + n * 0.017) right y 0.092 0.028 0.006 0.005 0.0 4 amber
-  let low = vec (way * 0.599) 0.352 (end - 0.050)
-  out := oriented self low right y 0.107 0.052 0.027 0.008 0.0 4 seal
-  out := oriented self (low + n * 0.027) right y 0.097 0.042 0.008 0.006 0.0 4 gun
-  out := oriented self (low + n * 0.034) right y 0.089 0.037 0.006 0.004 0.0 4 glass
+  let turn = vec (way * 0.569) 0.471 (end - 0.060)
+  out := oriented self turn right y 0.094 0.032 0.014 0.006 0.0 4 black
+  out := oriented self (turn + n * 0.014) right y 0.086 0.026 0.005 0.003 0.0 4 amber
+  let low = vec (way * 0.574) 0.380 (end - 0.155)
+  out := oriented self low right y 0.101 0.049 0.021 0.008 0.0 4 seal
+  out := oriented self (low + n * 0.021) right y 0.093 0.041 0.004 0.005 0.0 4 gun
+  out := oriented self (low + n * 0.023) right y 0.085 0.034 0.004 0.004 0.0 4 glass
   for side in #[-1.0,1.0]:
-    let a = turn + right * (side * 0.076) + n * 0.024
+    let a = turn + right * (side * 0.076) + n * 0.019
     out := rod self a (a + n * 0.002) 0.004 0.0 8 chrome
-    let b = low + right * (side * 0.102) + n * 0.029
+    let b = low + right * (side * 0.097) + n * 0.021
     out := rod self b (b + n * 0.003) 0.003 0.0 8 chrome
-  let duct = vec (way * 0.337) 0.359 (end - 0.012)
-  out := rounded self duct 0.060 0.013 0.015 0.012 black
-  out := rounded self (duct - y * 0.033) 0.044 0.007 0.015 0.006 black
+  let duct = vec (way * 0.380) 0.382 (end - 0.108)
+  out := oriented self duct right y 0.061 0.021 0.016 0.018 0.0 5 seal
+  out := oriented self (duct + n * 0.016) right y 0.052 0.015 0.003 0.014 0.0 5 black
   return out
 
 pub func distant (out: own Shape) -> (end: F32) -> (height: F32): Shape =>
-  let p = vec 0.0 height (end - 0.065)
-  out := block self (p-z*0.017) 0.719 0.097 0.026 seal
+  let p = vec 0.0 height (end - 0.043)
+  for side in #[-1.0,1.0]:
+    let rail = (x-z*(side*incline)).normalized
+    let middle = p+x*(side*0.354)-z*0.051
+    out := mouldings.plate self middle rail y 0.346 0.094 0.041 seal
   for way in #[-1.0,1.0]:
     let right = (x-z*(way*0.073)).normalized
     let at = p + x*(way*0.082) + z*0.023
     out := mouldings.plate self at right y 0.076 0.095 0.028 chrome
     out := mouldings.plate self (at+z*0.004) right y 0.065 0.084 0.021 black
-    let turn = vec (way*0.548) 0.460 (end+0.021)
-    out := mouldings.plate self turn right y 0.092 0.028 0.005 (stuff 0xff790e 0.14 0.0 shape.indicator 0.0)
-    let low = vec (way*0.599) 0.352 (end-0.012)
-    out := mouldings.plate self low right y 0.089 0.037 0.004 (stuff 0xe9e5d5 0.13 0.08 shape.indicator 0.0)
-  return mouldings.plate out (vec 0.0 0.260 (end-0.020)) x y 0.318 0.024 0.015 black
+    let across = (x - z * (way * 0.119)).normalized
+    let turn = vec (way*0.571) 0.471 (end-0.041)
+    out := mouldings.plate self turn across y 0.086 0.026 0.003 (stuff 0xff790e 0.14 0.0 shape.indicator 0.0)
+    let low = vec (way*0.577) 0.380 (end-0.128)
+    out := mouldings.plate self low across y 0.085 0.034 0.004 (stuff 0xe9e5d5 0.13 0.08 shape.indicator 0.0)
+  return mouldings.plate out (vec 0.0 0.258 (end-0.056)) x y 0.318 0.024 0.015 black
 
 pub func nose (out: own Shape) -> (car: Chassis) -> (height: F32): Shape =>
   let end = car.length * 0.5
-  let p = vec 0.0 height (end - 0.065)
-  out := rounded self (p - z * 0.018) 0.719 0.097 0.017 0.074 seal
+  let p = vec 0.0 height (end - 0.043)
+  out := rounded self (p-z*0.012) 0.188 0.100 0.025 0.013 seal
   for way in #[-1.0,1.0]:
     out := wing self p way
     out := inlet self (p + x * (way * 0.082)) way
     out := apron self end way
-  let cooler = vec 0.0 0.260 (end-0.033)
+  let cooler = vec 0.0 0.258 (end-0.069)
   out := rounded self cooler 0.329 0.032 0.008 0.021 seal
   out := rounded self (cooler+z*0.007) 0.318 0.024 0.005 0.019 black
   out := rounded self (cooler+z*0.013) 0.316 0.004 0.006 0.003 gun
   for i in 0u32..7u32:
     let bar = cooler + x*((i.to_f32-3.0)*0.084) + z*0.010
     out := block self bar 0.0032 0.023 0.0032 trim
-  let at = vec 0.0 0.428 (end + 0.022)
+  let at = vec 0.0 0.431 (end - 0.024)
   out := rounded self at 0.278 0.069 0.023 0.011 seal
   out := mouldings.number self fleet.bmw (at + z * 0.026) 0.004 true
-  let (point,up) = coach.bonnet car (end - 0.143) 0.0
+  let (point,up) = coach.bonnet car (end - 0.069) 0.0
   return roundel out (point + up * 0.006) up x
 
 pub func handle (out: own Shape) -> (p: Vec3) -> (way: F32): Shape =>

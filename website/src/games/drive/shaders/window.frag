@@ -30,7 +30,7 @@ float wiped(vec2 pane, float slot) {
   vec2 p = pane-wiper_pin(spindles,slot);
   // Match the pressed arms in rain.linkage. For the 601 the radius
   // from the pivot is longer than the station along the strip.
-  float offset = badge.w == 6.0 ? 0.042 : 0.0;
+  float offset = badge.w == 6.0 ? 0.042 : badge.w == 23.0 ? 0.060 : 0.0;
   float r = sqrt(max(0.0,dot(p,p)-offset*offset));
   vec2 ends = mix(blades.xy,blades.zw,slot);
   if (r <= ends.x-0.004 || r > ends.y+0.004) return 0.0;

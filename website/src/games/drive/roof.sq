@@ -18,7 +18,7 @@ const steel = stuff 0xc3c5bf 0.26 0.92 shape.plain 0.91
 const up: Vec3 = $Vec3 { x: 0.0, y: 1.0, z: 0.0 }
 
 pub func datum (car: Chassis): F32 =>
-  return car.height - (if car.id == fleet.trabant then 0.093 else if car.id == fleet.escort then 0.101 else if car.id == fleet.bmw then 0.066 else if car.id == fleet.golf then 0.058 else 0.042)
+  return car.height - (if car.id == fleet.trabant then 0.093 else if car.id == fleet.escort then 0.101 else if car.id == fleet.bmw then 0.055 else if car.id == fleet.golf then 0.058 else 0.042)
 
 // The steel folds over the rubber at each end. The front and rear
 // need different section angles, especially on the three hatchbacks.

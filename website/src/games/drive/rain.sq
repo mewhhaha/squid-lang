@@ -29,6 +29,7 @@ pub func dimensions (id: U32) -> (low: Vec3) -> (high: Vec3): Glass =>
 // The upright 601 parks farther uphill and ends past the driver's eye.
 pub func limits (id: U32): (F32,F32) =>
   if id == fleet.trabant: return (-0.476,0.854)
+  if id == fleet.bmw: return (-0.725,0.777)
   let park = if id == fleet.escort then -1.370 else if id == fleet.peugeot then -1.430 else -1.462
   let end = 0.258
   return ((end+park)*0.5,(end-park)*0.5)
@@ -43,6 +44,11 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
     // arm's outer section, 42 mm off the line through the spindle.
     let tip = if right then 420.0 else 415.0
     return $wiper.Blade { heel: tip-300.0, tip, x: if right then 288.0 else -154.0, y: 40.0, offset: 42.0 }
+  if glass.id == fleet.bmw:
+    // The E30's two 20-inch blades park almost horizontally. The
+    // elbow lifts the lower edge over the broad seal at the scuttle.
+    let tip = if right then 557.0 else 562.0
+    return $wiper.Blade { heel: tip-510.0, tip, x: if right then 437.0 else -84.0, y: if right then 35.0 else 32.0, offset: 60.0 }
   let x = if right then 385.0 else -50.0
   let y = if right then 38.0 else 22.0
   // Use the short 300/325 mm pair on the small Mk I aperture. The

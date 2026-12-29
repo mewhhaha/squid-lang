@@ -689,7 +689,7 @@ function checkRubber(rim, x, y, id, side) {
 }
 
 // Millimetres normal to the spindle line, positive to the right.
-const frontElbow = (id) => (id === 5 ? 42 : 0);
+const frontElbow = (id) => (id === 5 ? 42 : id === 1 ? 60 : 0);
 
 function checkFrontWipers(id, pins, centre, swing) {
   const rim = windscreenRims.get(id);
@@ -780,7 +780,7 @@ const bodyWidths = [1.625, 1.645, 1.665, 1.572, 1.572, 1.505];
 const heights = [1.335, 1.38, 1.395, 1.391, 1.355, 1.44];
 const glassTop = (car) =>
   heights[car] -
-  (car === 5 ? 0.093 : car === 3 ? 0.101 : car === 1 ? 0.066 : car === 2 ? 0.058 : 0.042);
+  (car === 5 ? 0.093 : car === 3 ? 0.101 : car === 1 ? 0.055 : car === 2 ? 0.058 : 0.042);
 
 const frontHubs = [0.6775, 0.7035, 0.7135, 0.655, 0.6965, 0.603];
 const rearHubs = [0.6725, 0.7075, 0.711, 0.656, 0.664, 0.6275];
@@ -1321,7 +1321,7 @@ function checkHeader({ lip, lining, overhang }, glass, car) {
       if (Math.abs(toEdge) > 0.085) continue;
       const slot = Math.round(x / 0.145) + 3;
       const arch =
-        (car === 5 ? 0.037 : car === 3 ? 0.021 : car === 1 ? 0.017 : car === 2 ? 0.018 : 0) *
+        (car === 5 ? 0.037 : car === 3 ? 0.021 : car === 1 ? 0.015 : car === 2 ? 0.018 : 0) *
         (1 - (x / glass[i + 8]) ** 2);
       const along = ((h - top) * y + toEdge * z) / length + arch;
       const normal = ((h - top) * Math.abs(z) - toEdge * Math.sign(z) * y) / length;
@@ -2570,7 +2570,7 @@ for (let batch = 0; batch < 64; batch++) {
               motors.add(slot);
               if (slot !== 128) {
                 const arm = (name - 272) * 2 + (slot === 255 ? 1 : 0);
-                if (points[j + 2] < 0.0001 && points[j + 1] > 0.076) {
+                if (points[j + 2] < 0.0001 && points[j + 1] > (name === 273 ? 0.036 : 0.076)) {
                   const x = points[j],
                     y = points[j + 1];
                   frontEdges[arm].set([x, y].join(","), [x, y]);
@@ -2748,11 +2748,17 @@ for (let batch = 0; batch < 64; batch++) {
           dashboards.set(car, profile);
           checkPanelRims(points, indices, car);
           lenses.set(car, lensFaces(points, indices));
-          // Physical half-extents in mm, including the pair of BMW
-          // headlights on one side and excluding Peugeot's fog lamps.
+          // Half-extents per source, excluding Peugeot's auxiliary lamps.
           const cups = lensBounds(new Uint32Array(points.buffer, points.byteOffset, points.length));
           const { radii, clear, front, rear, stacked } = cups;
           assert.equal(!!stacked, car === 5);
+          const [gap, step] = cups.pair;
+          if (car === 1) {
+            assert(Math.abs(gap - 0.175) < 1e-5 && Math.abs(step - 0.0308) < 1e-5);
+          } else {
+            assert.equal(gap, 0);
+            assert.equal(step, 0);
+          }
           if (stacked) {
             const lamps = new Float32Array(96);
             const mounts = new Float32Array(24);
@@ -2781,7 +2787,7 @@ for (let batch = 0; batch < 64; batch++) {
             );
           const surfaces = [
             [1971, 2075],
-            [2145, 2160],
+            [2064, 2160],
             [1981, 1967],
             [2015, 2014],
             [1854, 1832],
@@ -2794,7 +2800,7 @@ for (let batch = 0; batch < 64; batch++) {
           );
           const widths = [
             [97, 65, 176, 47],
-            [162, 71, 146, 71],
+            [67, 67, 146, 71],
             [89, 89, 134, 47],
             [90, 90, 56, 41],
             [142, 78, 62, 49],
@@ -3683,7 +3689,8 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
             // Film arrives before the driver's car ID. Identify the
             // linkage by the left spindle, then undo the elbow to
             // check both the radius and angle in blade coordinates.
-            const elbow = condition[FRONT_WIPERS] === -154 ? frontElbow(5) : 0;
+            const spindleX = condition[FRONT_WIPERS];
+            const elbow = frontElbow(spindleX === -154 ? 5 : spindleX === -84 ? 1 : 0);
             const along = Math.sqrt(r * r - elbow * elbow);
             assert(
               along > condition[offset] * 1000 - 0.01 &&
@@ -4003,16 +4010,17 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const [base, forward, rise, run] = condition.subarray(72 + 4 * car, 76 + 4 * car);
     const mount = FRONT_WIPERS + 6 * car;
     const [farX, farY, nearX, nearY, centre, swing] = condition.subarray(mount, mount + 6);
-    const pins = id === 5 ? [-154, 40, 288, 40] : [-50, 22, 385, 38];
+    const pins =
+      id === 5 ? [-154, 40, 288, 40] : id === 1 ? [-84, 32, 437, 35] : [-50, 22, 385, 38];
     assert(farX === pins[0] && farY === pins[1] && nearX === pins[2] && nearY === pins[3]);
     checkFrontWipers(id, pins, centre, swing);
     const phaseAngle = Math.max(0, Math.min(1, (phase - 0.045) / 0.91)) * 2 * Math.PI;
     assert(Math.abs(now - (centre - swing * Math.cos(phaseAngle))) < 0.00001);
-    assert(Math.abs(centre - swing - [-1.462, -1.462, -1.462, -1.37, -1.43, -1.33][id]) < 0.00001);
-    assert(Math.abs(centre + swing - (id === 5 ? 0.378 : 0.258)) < 0.00001);
+    assert(Math.abs(centre - swing - [-1.462, -1.502, -1.462, -1.37, -1.43, -1.33][id]) < 0.00001);
+    assert(Math.abs(centre + swing - (id === 5 ? 0.378 : id === 1 ? 0.052 : 0.258)) < 0.00001);
     assert(Math.abs(now - previous) < 5.3 * head[3] + 0.0001);
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));
-    const waist = [0.882, 0.878, 0.912, 0.932, 0.847, 0.905][id];
+    const waist = [0.882, 0.893, 0.912, 0.932, 0.847, 0.905][id];
     assert(Math.abs(base - waist - (id === 5 ? 0.057 * rise : 0)) < 0.0001);
     if (id === 5) assert(Math.abs(forward - 0.823 - 0.052 - 0.057 * run) < 0.0001);
     assert(forward > 0.65 && forward < 1.02);
@@ -4032,7 +4040,11 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       assert(Math.abs(bladeTips[id * 2 + arm] - tip) < 0.00001);
       const length = (tip - condition[offset]) * 1000;
       assert(
-        length >= 299 && length <= 526 && Math.abs(length / 25 - Math.round(length / 25)) < 0.0001,
+        id === 1
+          ? Math.abs(length - 510) < 0.001
+          : length >= 299 &&
+              length <= 526 &&
+              Math.abs(length / 25 - Math.round(length / 25)) < 0.0001,
       );
       if (id === 5) assert(Math.abs(length - 300) < 0.001);
       const top =
@@ -4044,7 +4056,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     const sweeps = condition.subarray(armAt, armAt + 4);
     const [sill, back, up, slope] = condition.subarray(96 + 4 * car, 100 + 4 * car);
     assert(Math.abs(sill - [0.942, 0.897, 0.959, 0.949, 0.848, 0.906][id]) < 0.0001);
-    assert(Math.abs(back + [1.783, 1.401, 1.925, 1.198, 1.715, 1.235][id]) < 0.0001);
+    assert(Math.abs(back + [1.783, 1.488, 1.925, 1.198, 1.715, 1.235][id]) < 0.0001);
     assert(up > 0.3 && slope > 0 && Math.abs(Math.hypot(up, slope) - 1) < 0.0001);
     const arm = hatchArms.get(id);
     if (arm) {
@@ -4162,8 +4174,9 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       assert(reflection.every(Number.isFinite));
     }
     const [lampsOut, lampsUp, tailOut, tailUp] = lights.subarray(48 + 4 * car, 52 + 4 * car);
+    if (id === 1) assert(Math.abs(lampsOut - 0.582) < 1e-4);
     assert(lampsOut > 0.48 && lampsOut < 0.67 && tailOut > 0.49 && tailOut < 0.71);
-    assert(Math.abs(lampsUp - [0.785, 0.64, 0.64, 0.616, 0.636, 0.756][id]) < 0.0001);
+    assert(Math.abs(lampsUp - [0.785, 0.642, 0.64, 0.616, 0.636, 0.756][id]) < 0.0001);
     const braking = lights[4 * car + 3];
     assert(braking >= 0 && braking <= 1);
     const [backup, height, reach, flux] = lights.subarray(96 + 4 * car, 100 + 4 * car);
@@ -4189,7 +4202,7 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
       const visible = distantLenses.get(id);
       for (const side of [-1, 1]) {
         assert(covers(21, side * lampsOut, lampsUp), "headlight outside lens " + id);
-        for (const offset of id === 1 ? [lampsOut, lampsOut - 0.182] : [lampsOut]) {
+        for (const offset of id === 1 ? [lampsOut, lampsOut - 0.175] : [lampsOut]) {
           for (const [dx, dy] of [
             [0, 0],
             [0.045, 0],

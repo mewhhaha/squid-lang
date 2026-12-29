@@ -24,7 +24,7 @@ pub type Profile is data = $Profile {
 }
 
 pub func profile (id: U32): Profile => case id of
-  1 => $Profile { id, nose: 0.739, waist: 0.878, tail: 0.897, drop: 0.024, rake: 0.83, sill_z: 0.819, screen_z: 0.181, roof_z: -0.807, hatch_z: -1.401, narrow: 0.618 }
+  1 => $Profile { id, nose: 0.739, waist: 0.893, tail: 0.897, drop: 0.024, rake: 0.83, sill_z: 0.908, screen_z: 0.332, roof_z: -0.927, hatch_z: -1.488, narrow: 0.568 }
   2 => $Profile { id, nose: 0.755, waist: 0.912, tail: 0.945, drop: 0.0, rake: 0.57, sill_z: 0.744, screen_z: 0.131, roof_z: -1.464, hatch_z: -1.840, narrow: 0.602 }
   3 => $Profile { id, nose: 0.756, waist: 0.932, tail: 0.949, drop: 0.145, rake: 1.0, sill_z: 0.698, screen_z: 0.264, roof_z: -0.835, hatch_z: -1.198, narrow: 0.596 }
   4 => $Profile { id, nose: 0.751, waist: 0.847, tail: 0.848, drop: 0.123, rake: 0.0, sill_z: 0.689, screen_z: 0.182, roof_z: -1.141, hatch_z: -1.617, narrow: 0.587 }
@@ -465,6 +465,12 @@ func press (car: Chassis) -> (p: Profile) -> (d: Die) -> (z: F32) -> (t: F32): F
 // valance. Start the rake behind the tyre and keep a flatter centre
 // section for the number plate. All four edges share this return.
 func apron_offset (car: Chassis) -> (z: F32) -> (y: F32) -> (across: F32): F32 =>
+  if car.id == fleet.bmw and z > 1.804:
+    // The bonnet and the front wing carry the same sweep as the
+    // headlamp panels. Ease it in from the front wheel opening.
+    let low = (1.0-smoothstep 0.312 0.386 y)
+    let bow = 0.076*across*across+low*(0.036+0.026*across*across)
+    return (0.0-bow)*smoothstep 1.804 (car.length*0.5-margin) z
   if car.id == fleet.golf and z < -1.60:
     // The amber corners extend from the flat back into the flanks.
     // Roll the top of the rear wing forward beneath the wraparound
@@ -617,10 +623,14 @@ func end_point (car: Chassis) -> (p: Profile) -> (d: Die) -> (way: F32) -> (z: F
     let lower = 1.0-smoothstep (valance car z) 0.46 y
     delta := turn * (0.057 + 0.70*h - 0.447*roll) - 0.041*lower*(1.0-t*t)
     if z > 0.0:
-      let recess = smoothstep 0.443 0.530 y * (1.0-smoothstep 0.671 (top-0.017) y)
+      let recess = smoothstep 0.413 0.525 y * (1.0-smoothstep 0.693 (top-0.012) y)
       // The quad lamps are let into the nose. Keep the rear wall
       // behind the buckets, with a folded return next to the wings.
-      delta := turn*(0.057+0.70*h+0.153*smoothstep 0.665 (top-0.014) y) - (1.0-smoothstep 0.898 1.0 t)*0.048*recess
+      delta := turn*(0.057+0.70*h+0.153*smoothstep 0.665 (top-0.014) y) - (1.0-smoothstep 0.847 0.982 t)*(0.047+0.096*t-0.066*t*t)*recess
+      // Behind the bumper the sheet metal curves inward to
+      // carry the two low-mounted fog lamps.
+      let apron = smoothstep 0.312 0.386 y*(1.0-smoothstep 0.423 0.506 y)*(1.0-smoothstep 0.893 0.993 t)
+      delta := self-(0.037+0.031*t*t)*apron
   if car.id == fleet.peugeot:
     let high = smoothstep (valance car z) 0.446 y
     // The amber lens wraps into the outer quarter. The panel
@@ -829,6 +839,14 @@ func close_end (out: own Shape) -> (car: Chassis) -> (p: Profile) -> (d: Die) ->
     for row in #[0u32,10u32,middle+1,ranks-1]:
       let u = (at (min (width-1) (k+1)) row) - (at (max k 1-1) row)
       let v = (at k (min (ranks-1) (row+1))) - (at k (max row 1-1))
+      if car.id == fleet.bmw and sign > 0.0:
+        // The small mesh spans the entire recess in one face.
+        // Sample the chord between its neighbours, since the rolled
+        // return on the detailed car turns back under the bonnet.
+        if k == 5: u := at 9 row - at 0 row
+        if k == 9: u := at (width-1) row - at 5 row
+        if row == middle+1: v := at k (ranks-1) - at k 10
+        if row == ranks-1: v := at k row - at k (middle+1)
       let normal = v.cross u * (way*sign)
       out := corner self (at k row) normal 0.0 0.0 skin
   out := weave self first 4 4 (sign*way < 0.0)

@@ -555,6 +555,7 @@ class Painter {
     { start: number; count: number; exterior: number; end: number; sill: number }
   >();
   #lenses = new Map<number, ReturnType<typeof lensBounds>>();
+  #lampPairs = new Float32Array(2 * 6);
   #lightSize = new Float32Array(4 * 6);
   #empty: WebGLVertexArrayObject;
   #panorama: WebGLTexture | null = null;
@@ -1338,11 +1339,13 @@ class Painter {
     this.#draws = [];
     const fleet = this.#blockData.subarray(172, 268);
     this.#mounts.fill(0);
+    this.#lampPairs.fill(0);
     this.#clearLens.fill(0);
     for (let i = 0; i + 7 < words.length; i += 8) {
       const lens = this.#lenses.get(words[i + 1]!);
       if (lens) {
         const car = words[i + 3]! / FRAMES_PER_CAR;
+        this.#lampPairs.set(lens.pair, 2 * car);
         this.#lightSize.set(lens.radii, 4 * car);
         placeLamps(this.#mounts, car, lens, fleet, this.#condition, this.#reverse, this.#clearLens);
       }
@@ -2877,6 +2880,7 @@ class Painter {
     gl.uniform1f(lighting.at("cabin_weight"), this.#crew);
     gl.uniform1i(lighting.at("volume"), unit("sharp"));
     gl.uniform4fv(lighting.at("light_size[0]"), this.#lightSize);
+    gl.uniform2fv(lighting.at("lamp_pair[0]"), this.#lampPairs);
     gl.uniform4fv(lighting.at("footprints[0]"), this.#footprints);
     gl.uniform1i(lighting.at("car_image"), unit("fresh"));
     gl.uniform1i(lighting.at("car_depth"), unit("mist"));

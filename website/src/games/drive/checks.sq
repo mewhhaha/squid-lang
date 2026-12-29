@@ -2988,11 +2988,11 @@ func check_wipers (): Unit ! { test.Test } =>
       use test.holds "water returns to the pane" (total >= 49.0 and total <= 52.01)
       // The centre of the far blade's arc is also swept by the
       // driver's blade on the way back. Follow the same deposit.
-      // The short Escort and upright 601 both park farther uphill.
-      // Their spills remain on the glass at 480 ms, then reach the
-      // returning blade by 520 and 600 ms respectively.
-      let late = id == fleet.trabant or id == fleet.escort
-      let last = if id == fleet.trabant then 15 else if id == fleet.escort then 13 else 12
+      // The E30 elbow and the shorter Escort and 601 linkages
+      // leave this water on the glass at 480 ms. The two longer
+      // blades pick it up by 520 ms and the short pair by 600 ms.
+      let late = id == fleet.trabant or id == fleet.escort or id == fleet.bmw
+      let last = if id == fleet.trabant then 15 else if late then 13 else 12
       for j in 10..last+1:
         if late and j == 13 and not right:
           use test.holds "spill stays until the rubber arrives" (glass.beads.length > 0)

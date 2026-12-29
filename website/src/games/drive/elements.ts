@@ -80,6 +80,9 @@ export function lensBounds(points: Uint32Array) {
   const xyz = new Float32Array(points.buffer, points.byteOffset, points.length);
   let front = 0,
     rear = 0;
+  let outside = 0,
+    inside = 0,
+    innerFace = 0;
   let runningFace = 0,
     stopFace = 0;
   const low = Array<number>(6).fill(Infinity);
@@ -88,6 +91,19 @@ export function lensBounds(points: Uint32Array) {
     const trait = points[i + 7]! >>> 16;
     const kind = trait & 255;
     const lamp = trait >>> 8;
+    // Each E30 lamp has its own centre. Keep the beam aimed from
+    // the outer lamp and recover the second reflector's displacement
+    // from the two poles of the glass, in body coordinates.
+    if (kind === 21) {
+      if (xyz[i + 4] === 0.5 && xyz[i + 5] === 0.5) {
+        if (lamp === 255) outside = Math.abs(xyz[i]!);
+        if (lamp === 191) {
+          inside = Math.abs(xyz[i]!);
+          innerFace = xyz[i + 2]!;
+        }
+      }
+      if (lamp === 191) continue;
+    }
     // The stacked 601 lenses have separate front centre vertices.
     // Use the outer face of each cup, clear of the bevel and flange.
     if (kind === 11 && xyz[i + 4] === 0.5 && xyz[i + 5] === 0.5) {
@@ -114,5 +130,7 @@ export function lensBounds(points: Uint32Array) {
   }
   const radii = Float32Array.from(high, (end, k) => Math.max(0.01, (end - low[k]!) * 0.5));
   const stacked = runningFace && stopFace ? { runningFace, stopFace } : null;
-  return { radii: radii.subarray(0, 4), clear: radii.subarray(4, 6), front, rear, stacked };
+  const pair =
+    outside && inside ? Float32Array.of(outside - inside, innerFace - front) : new Float32Array(2);
+  return { pair, radii: radii.subarray(0, 4), clear: radii.subarray(4, 6), front, rear, stacked };
 }

@@ -555,8 +555,8 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
         strip = max(1.0-smoothstep(-0.001,0.001,field),line(field,0.010,0.003));
       }
     }
-    if (munich && q.z < -1.416 && q.y > 0.727) {
-      float lid = box(vec2(q.x,q.z),vec2(0,-1.835),vec2(0.679,0.378),0.039);
+    if (munich && q.z < -1.482 && q.y > 0.727) {
+      float lid = box(vec2(q.x,q.z),vec2(0,-1.865),vec2(0.676,0.344),0.039);
       joint(edge,lid,0.0,0.003);
       joint(edge,q.y,0.740,0.003*step(q.z,-2.047)*step(side,0.681));
     }
@@ -599,10 +599,10 @@ void bodywork(inout Skin s, vec3 q, vec3 m, bool panel) {
           strip = max(outline,step(panel,-0.016)*step(0.014,insert));
         }
       } else if (munich) {
-        float seam = 0.715 - 0.027*smoothstep(0.947,2.110,q.z);
-        joint(edge,side,seam,0.0028*step(0.838,q.z)*step(q.z,2.115));
-        joint(edge,q.z,2.107-0.033*q.x*q.x,0.0026*step(side,0.689));
-        float plenum = 0.993 - 0.128*q.x*q.x;
+        float seam = 0.711 - 0.041*smoothstep(1.038,2.071,q.z);
+        joint(edge,side,seam,0.0028*step(0.908,q.z)*step(q.z,2.115-0.184*q.x*q.x));
+        joint(edge,q.z,2.115-0.184*q.x*q.x,0.0026*step(side,0.670));
+        float plenum = 1.074 - 0.128*q.x*q.x;
         joint(edge,q.z,plenum,0.003*step(side,0.715));
         float vent = box(vec2(side, q.z-plenum),vec2(0.427,-0.063),vec2(0.139,0.038),0.012);
         float spacing = side*93.0;
@@ -1283,7 +1283,7 @@ void main() {
     bool amber = extra > 0.15 && extra < 0.45;
     // Half-widths and heights match the shaped and round units
     // on the car, including the small fog lamps on the 205.
-    float unit = badge.w == 23.0 ? (abs(local.x) < 0.54 ? 0.070 : 0.071)
+    float unit = badge.w == 23.0 ? 0.067
                : badge.w == 9.0 ? 0.089 : badge.w == 6.0 ? 0.092 : 0.090;
     float radius = circular ? unit : amber ? 0.085 : badge.w == 21.0 ? 0.132 : 0.097;
     float height = circular ? 1.0 : (amber ? 0.046 : badge.w == 21.0 ? 0.078 : 0.065)/radius;

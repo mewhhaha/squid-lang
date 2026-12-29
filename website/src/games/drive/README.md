@@ -970,9 +970,22 @@ also appear in [A-5292, photos A and B](https://historicdb.fia.com/car/bmw-325-i
 and [rear](https://commons.wikimedia.org/wiki/File:BMW_E30_rear_20080127.jpg)
 views show the panel joints, the two rows of amber lenses that turn around
 each rear wing, the raised badge and the twin outlets below the rolled
-apron. Trim dimensions and surface curvature are estimates from those
-views. The roll cage, harness, mudflaps, tow strap, bonnet pins and rally
-numbers are additions for the game.
+apron. The [1986 two-door](https://commons.wikimedia.org/wiki/File:1986_BMW_325i_%288890123129%29.jpg)
+and [1987 325i](https://commons.wikimedia.org/wiki/File:1987_BMW_325i.jpg)
+give two more angles on the roof, the dark centre post and the continuous
+bright strip around both side windows. The photo fit uses the width of
+the number plate and the axle positions to estimate scale and perspective.
+The panel curves, fittings and glass contours are estimates. The roll
+cage, harness, mudflaps, tow strap, bonnet pins and rally numbers are
+additions for the game.
+
+The four 134 mm lenses sit in separate circular wells. The inner
+reflector on each side sits 175 mm inboard of the outer one and 31 mm
+farther forward. The horizontal slats end at the lamp surrounds, with
+six uprights inside each polished centre opening. The wet road reflects
+both discs on each side while the outer lamps set the aim of the dipped
+beam. For a second check of the spacing, compare the [1986 automatic](https://commons.wikimedia.org/wiki/File:1986_BMW_325i_Automatic_2.5_Front.jpg)
+and [another 1986 front view](https://commons.wikimedia.org/wiki/File:1986_BMW_325i_1.jpg).
 
 The [Escort RS2000 homologation photographs, pp. 1, 2 and 5](https://historicdb.fia.com/car/ford-escort-rs-2000)
 give three views of the two-door Mk I. Scaling the side photograph
@@ -2115,8 +2128,14 @@ cars use an estimated 4.8 mm laminated screen with an effective refractive
 index of 1.52. The exposure compensates for light lost straight ahead.
 
 Both views show the same three-dimensional arms and blades.
-Their lengths are chosen for the rally cars in 25 mm steps to clear the
-roof and pillars, with the linkage mirrored on the right-hand-drive Toyota.
+The right-hand-drive Toyota mirrors the linkage. Most cars use blade
+lengths in 25 mm steps to clear the roof and pillars.
+The E30 uses a pair of [nominal 510 mm blades](https://www.e30zone.net/e30wiki/index.php/Wipers),
+also listed as [20 inches](https://www.fcpeuro.com/BMW-parts/325i/Wiper-Blade/?year=1987).
+The 521 mm distance between pins, 60 mm offset from the line through
+each spindle and park angle of about 4° are estimates for the left-hand-drive
+car. A raised arm carries the rubber over the lower seal. Water from
+the middle of the passenger blade lands within the driver's return arc.
 On the 601, the [arms and blades](https://www.trabantwelt.de/Scheibenwischer-Paar-komplett-schwarz-Trabant-601-1.1/20301)
 form an elbow. The 300 mm strips lie 42 mm off the radial line through
 each spindle. Their tips sweep radii of about 417 and 422 mm. The

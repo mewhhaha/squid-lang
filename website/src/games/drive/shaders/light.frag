@@ -12,6 +12,7 @@ uniform sampler2D car_image;
 uniform highp sampler2D car_depth;
 uniform mat4 road_views[6];
 uniform vec4 footprints[54]; // per car: road normal and four (centre, direction) pairs
+uniform vec2 lamp_pair[6]; // inward and forward distances to a second reflector
 uniform vec4 light_size[6]; // half width and height of head, tail lenses
 uniform sampler2D past;      // the last picture, for reflections of what is on the screen
 uniform samplerCube heaven;
@@ -390,6 +391,16 @@ vec3 rally_lights(vec3 p, vec3 n, vec3 v, vec3 base, float rough, float film, fl
       if (film < 0.0 && height < 0.36 && z < 22.0 && rough < 0.57 && ray.y > -0.02) {
         vec2 spot = vec2(reflected_lamp(a,ray,n,rough,light_size[i].xy),
                          reflected_lamp(b,ray,n,rough,light_size[i].xy));
+        // Resolve both reflected discs in wet gravel. They share
+        // the flux of one side and sit at different depths.
+        vec2 pair = lamp_pair[i];
+        if (pair.x > 0.0) {
+          vec3 insideA = a - left*pair.x + axis*pair.y;
+          vec3 insideB = b + left*pair.x + axis*pair.y;
+          vec2 inner = vec2(reflected_lamp(insideA,ray,n,rough,light_size[i].xy),
+                            reflected_lamp(insideB,ray,n,rough,light_size[i].xy));
+          spot = 0.5*(spot + inner);
+        }
         float closeRange = (1.0-smoothstep(18.0,22.0,z)) * (1.0-smoothstep(0.25,0.36,height));
         float glow = dot(spot,vec2(1.12)+5.2*cone*lobes) * closeRange * smoothstep(-0.02,0.02,ray.y);
         lit += vec3(1.0,0.74,0.43) * (glow * skirt);

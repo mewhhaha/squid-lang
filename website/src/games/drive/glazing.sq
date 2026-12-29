@@ -23,7 +23,8 @@ type Cut is data = $Cut {
 }
 
 func profile (id: U32) -> (front: Bool): Cut => case id of
-  1 => $Cut { radius: 0.051, border: 0.059, arch: 0.023, sink: 0.012, bead: 0.023 }
+  1 => if front then $Cut { radius: 0.077, border: 0.055, arch: 0.003, sink: 0.009, bead: 0.023 }
+    else $Cut { radius: 0.053, border: 0.096, arch: 0.023, sink: 0.011, bead: 0.023 }
   2 => if front then $Cut { radius: 0.053, border: 0.067, arch: 0.022, sink: 0.014, bead: 0.022 }
     else $Cut { radius: 0.042, border: 0.127, arch: 0.016, sink: -0.041, bead: 0.022 }
   3 => $Cut { radius: if front then 0.074 else 0.095, border: 0.051, arch: 0.033, sink: 0.018, bead: 0.022 }
@@ -32,13 +33,13 @@ func profile (id: U32) -> (front: Bool): Cut => case id of
   _ => $Cut { radius: if front then 0.052 else 0.041, border: if front then 0.059 else 0.100, arch: 0.019, sink: 0.014, bead: if front then 0.025 else 0.020 }
 
 type Screen is data = $Screen {
-  base: Vec3, across: Vec3, up: Vec3, face: Vec3, wrap: Bool, bowed: Bool, golf: Bool, peugeot: Bool,
+  base: Vec3, across: Vec3, up: Vec3, face: Vec3, wrap: Bool, bowed: Bool, golf: Bool, peugeot: Bool, bmw: Bool,
   lower: F32, upper: F32, length: F32, cut: Cut, brow: F32, foot: F32,
 }
 
 // At the top of the deeply domed 601, the steel flange bows upward
 // within the plane of the screen. The roof follows exactly this arc.
-pub func arch (id: U32): F32 => if id == fleet.trabant then 0.037 else if id == fleet.escort then 0.021 else if id == fleet.bmw then 0.017 else if id == fleet.golf then 0.018 else 0.0
+pub func arch (id: U32): F32 => if id == fleet.trabant then 0.037 else if id == fleet.escort then 0.021 else if id == fleet.bmw then 0.015 else if id == fleet.golf then 0.018 else 0.0
 
 pub func header (brow: F32) -> (x: F32) -> (span: F32): F32 =>
   let t = x/span
@@ -64,7 +65,7 @@ func frame (id: U32) -> (a: Vec3) -> (b: Vec3) -> (sign: F32): Screen =>
   let across = vec sign 0.0 0.0
   let up = rise.normalized
   return $Screen { base: vec 0.0 a.y a.z, across, up, face: across.cross up,
-    golf: id == fleet.golf and sign < 0.0, peugeot: id == fleet.peugeot and sign < 0.0,
+    bmw: id == fleet.bmw, golf: id == fleet.golf and sign < 0.0, peugeot: id == fleet.peugeot and sign < 0.0,
     wrap: id == fleet.trabant and sign < 0.0, bowed: id == fleet.trabant and sign > 0.0,
     lower: a.x, upper: b.x, length: rise.length, brow: arch id, cut: profile id (sign > 0.0),
     foot: if sign > 0.0 then scuttle id else 0.0 }
@@ -139,6 +140,11 @@ func point (s: Screen) -> (i: U32) -> (j: U32): Sample =>
   let low = (if s.wrap then 0.066 else if s.bowed then 0.081 else 0.024) + s.cut.sink*(1.0-t*t)
   let brow = if s.wrap then -0.006 else if s.bowed then -0.012 else 0.60*header s.brow t 1.0 - 0.023
   let top = s.length + brow - s.cut.arch*t*t
+  if s.bmw:
+    // The rear seal sits above a wider painted flange than the
+    // front. Keep the raised lower corners clear of the parcel tray.
+    low := self + (if s.face.z > 0.0 then 0.035 else 0.058)
+    top := self + (if s.face.z > 0.0 then 0.005 else -0.004)
   if s.golf:
     // The light sits in a wide painted return. Its lower edge lifts
     // towards the corners to offset the bow of the tilted backlight.

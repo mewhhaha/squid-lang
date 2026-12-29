@@ -156,7 +156,9 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
   let hatch = sign < 0.0 and (id == fleet.trueno or id == fleet.golf or id == fleet.peugeot)
   // A liftgate opens away from the long rear pillars, so its
   // weatherstrip extends down to the middle of the opening.
-  let start = if hatch then 4u32 else 6u32
+  // The E30's wide rear pillar also needs the return below its
+  // upper bend, visible across the car from the opposite window.
+  let start = if hatch or (id == fleet.bmw and sign < 0.0) then 4u32 else 6u32
   let inner: #[Vec3] = #[]
   let first = out.count
   for i in 0u32..9u32:
@@ -204,7 +206,7 @@ func pillar (out: own Shape) -> (low: Vec3) -> (high: Vec3) -> (way: F32) -> (si
 // Use these same corners for collisions with spray behind another car.
 func waist (car: Chassis): Vec3 =>
   let p = profile car.id
-  return vec (car.width * 0.5 - 0.069) p.waist p.sill_z
+  return vec (car.width * 0.5 - (if car.id == fleet.bmw then 0.091 else 0.069)) p.waist p.sill_z
 
 pub func front_glass (car: Chassis): (Vec3, Vec3) =>
   let p = profile car.id
@@ -221,7 +223,7 @@ pub func rear_tip (car: Chassis): F32 =>
 
 pub func rear_glass (car: Chassis): (Vec3, Vec3) =>
   let p = profile car.id
-  let low = coach.backlight p (car.width * 0.5 - 0.084)
+  let low = coach.backlight p (car.width * 0.5 - (if car.id == fleet.bmw then 0.111 else 0.084))
   let high = vec (coach.rear_width p) (crown.datum car) p.roof_z
   return (low, high)
 
@@ -402,7 +404,7 @@ func tail_out (car: Chassis): F32 => case car.id of
 func head_out (car: Chassis): F32 =>
   let inset = case car.id of
     0 => 0.261
-    1 => 0.203
+    1 => 0.2405
     2 => 0.228
     4 => 0.257
     5 => 0.161
@@ -410,7 +412,7 @@ func head_out (car: Chassis): F32 =>
   return car.width * 0.5 - inset
 
 func head_up (p: Profile) -> (id: U32): F32 =>
-  if id == fleet.bmw: return p.nose - 0.099
+  if id == fleet.bmw: return p.nose - 0.097
   if id == fleet.escort: return p.nose - 0.140
   return p.nose + (if id == fleet.trueno then 0.137 else if id == fleet.trabant then -0.112 else -0.115)
 
@@ -547,7 +549,6 @@ func rear (out: own Shape) -> (car: Chassis) -> (p: Profile): Shape =>
 // cover a rim of their own, independent of the grille.
 func round_lamp (out: own Shape) -> (p: Vec3) -> (r: F32) -> (trim: Stuff) -> (simple: Bool): Shape =>
   let front = vec 0.0 0.0 1.0
-  let lens = stuff 0xffe6b8 0.09 0.0 shape.headlamp 1.0
   let steps = if simple then 16u32 else 48u32
   if simple:
     out := rod self (p - front*0.076) (p + front*0.003) (r+0.017) (r+0.016) steps trim
@@ -570,11 +571,17 @@ func round_lamp (out: own Shape) -> (p: Vec3) -> (r: F32) -> (trim: Stuff) -> (s
       out := corner self (at 0.004 0.0205) front 0.0 0.0 seal
       out := corner self (at 0.0 0.022) front 0.0 0.0 seal
     out := shape.bands self trim_at 49 #[2,5,2] true
-  // A spherical cover rises 22 mm. Use the actual surface normal in
-  // the glass shader and a single vertex at the pole.
-  let radius = (r*r + 0.022*0.022) / 0.044
+  return cover out (p+front*0.022) r 0.022 simple false
+
+// The glass follows a spherical cap through the seat and the pole.
+// Use the actual surface normal in the reflector shader.
+func cover (out: own Shape) -> (p: Vec3) -> (r: F32) -> (rise: F32) -> (simple: Bool) -> (inner: Bool): Shape =>
+  let front = vec 0.0 0.0 1.0
+  let lens = stuff 0xffe6b8 0.09 0.0 shape.headlamp (if inner then 0.75 else 1.0)
+  let steps = if simple then 16u32 else 48u32
+  let radius = (r*r + rise*rise) / (rise*2.0)
   let centre = out.count
-  out := corner self (p + front*0.044) front 0.5 0.5 lens
+  out := corner self (p + front*rise) front 0.5 0.5 lens
   let rings = if simple then 1u32 else 7u32
   for i in 1u32..rings+1:
     let k = U32.to_f32 i / rings.to_f32
@@ -582,7 +589,7 @@ func round_lamp (out: own Shape) -> (p: Vec3) -> (r: F32) -> (trim: Stuff) -> (s
     for j in 0u32..steps+1:
       let (s,c) = sin_cos (U32.to_f32 j * (if simple then 0.39269908 else 0.13089969))
       let n = vec (s * k) (c * k) 0.0
-      let place = p + n*r + front*(0.044 - radius + dz)
+      let place = p + n*r + front*(rise - radius + dz)
       out := corner self place (front*dz + n*r) (0.5 + 0.5*n.x) (0.5 + 0.5*n.y) lens
   for j in 1u32..steps+1:
     out := shape.triangle self centre (centre+j+1) (centre+j)
@@ -603,8 +610,10 @@ func beams (out: own Shape) -> (car: Chassis) -> (y: F32) -> (simple: Bool): Sha
       out := trabant.wing self car way x y simple
       out := round_lamp self (vec x y (end - 0.013)) 0.092 steel simple
     else:
-      out := round_lamp self (vec x y (end - 0.069)) 0.071 steel simple
-      out := round_lamp self (vec (x - way * 0.182) y (end - 0.062)) 0.070 steel simple
+      for lateral in #[x,x-way*bmw.pitch]:
+        let p = bmw.lens end lateral y
+        out := bmw.bucket self p way simple
+        out := cover self p bmw.radius 0.011 simple (lateral != x)
   return out
 
 // Quick-release bonnet pins. Match the pitch and crown of the panel so
@@ -841,7 +850,7 @@ func outer_shell (car: Chassis): Shape =>
     out := bmw.distant self end up
     for way in #[-1.0,1.0]:
       out := bmw.cluster self way (0.019-end) height true
-    out := mouldings.number self car.id (vec 0.0 0.428 (end+0.048)) 0.004 false
+    out := mouldings.number self car.id (vec 0.0 0.431 (end+0.002)) 0.004 false
     return mouldings.number out car.id (vec 0.0 (height-0.021) (0.007-end)) 0.004 false
   if mk2:
     out := golf.distant self end up
