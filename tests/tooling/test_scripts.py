@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from scripts import build_compiler, test_compiler
+from scripts import build_compiler, build_goose_cli, test_compiler
 from scripts.compiler_gate_state import failed_guest_files, file_digest, input_digest, recent_failures
 from scripts.compiler_lease import CompilerBusyError, compiler_lease
 from scripts.compiler_phase import Cancellation, Phase, run_phase, together
@@ -28,6 +29,34 @@ RELEASE = ROOT / build_compiler.RELEASE_COMPILER
 
 
 class BuildTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("clang"), "needs Linux Clang")
+    def test_cli_object_reuse_and_invalidation(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(build_goose_cli, "OUT", Path(temp)):
+            root = Path(temp)
+
+            def build(directory, value, opt="-O2", expression="VALUE", *, hit=False):
+                stage = root / directory
+                stage.mkdir()
+                (stage / "cli.c").write_text(
+                    f'#include "value.h"\nint f(void) {{ return {expression}; }}\n')
+                (stage / "value.h").write_text(f"#define VALUE {value}\n")
+                with patch.object(subprocess, "run", wraps=subprocess.run) as run:
+                    data = build_goose_cli.cli_object(stage, opt).read_bytes()
+                commands = [call.args[0] for call in run.call_args_list]
+                compiles = [cmd for cmd in commands if "-c" in cmd and "-###" not in cmd]
+                self.assertEqual(len(compiles), 0 if hit else 1, directory)
+                return data
+
+            first = build("first", 1)
+            self.assertEqual(build("second", 1, hit=True), first)
+            self.assertNotEqual(build("header", 2), first)
+            changed = build("source", 2, expression="VALUE + 1")
+            build("debug", 2, "-O0", "VALUE + 1")
+            self.assertEqual(build("release", 2, expression="VALUE + 1", hit=True), changed)
+            cache = root / "cli-O2.cache"
+            cache.write_bytes(cache.read_bytes()[:-1])
+            self.assertEqual(build("damaged", 2, expression="VALUE + 1"), changed)
+
     def test_generated_program_cache(self):
         spec = importlib.util.spec_from_file_location("compiler_build", ROOT / "compiler-goose/build.py")
         driver = importlib.util.module_from_spec(spec)

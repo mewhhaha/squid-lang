@@ -1,4 +1,5 @@
 """Build the native Goose CLI against this checkout's Squid parser."""
+import hashlib
 import json
 import os
 import platform
@@ -12,6 +13,42 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools/squid-cli-goose"
 OUT = ROOT / "build"
+
+
+def cli_object(stage, opt):
+    """Reuse only the generated translation unit, never the native code or link."""
+    flags = [opt, "-Wno-parentheses-equality", "-pthread"]
+    # Hash exactly what Clang will compile, including headers and predefined
+    # macros. Relative names keep temporary paths out of the line markers.
+    subprocess.run(["clang", *flags, "-E", "cli.c", "-o", "cli.i"], cwd=stage, check=True)
+    # Clang's dry run includes its version, target and effective codegen flags.
+    command = ["clang", *flags, "-c", "cli.i", "-o", "cli.o"]
+    plan = subprocess.check_output([*command, "-###"], cwd=stage, stderr=subprocess.STDOUT)
+    key = hashlib.sha256(plan.replace(os.fsencode(stage), b"."))
+    for path in (Path(shutil.which("clang")), stage / "cli.i"):
+        with path.open("rb") as source:
+            key.update(hashlib.file_digest(source, "sha256").digest())
+
+    # One atomic record per mode. Check the object and its inputs together
+    # so an interrupted, damaged or stale build falls back to compilation.
+    cache = OUT / f"cli{opt}.cache"
+    obj = stage / "cli.o"
+    if cache.is_file():
+        record = cache.read_bytes()
+        data = record[key.digest_size:]
+        check = key.copy()
+        check.update(data)
+        if record[:key.digest_size] == check.digest():
+            obj.write_bytes(data)
+            return obj
+
+    subprocess.run(command, cwd=stage, check=True)
+    data = obj.read_bytes()
+    key.update(data)
+    pending = stage / cache.name
+    pending.write_bytes(key.digest() + data)
+    pending.replace(cache)
+    return obj
 
 
 def main():
@@ -58,12 +95,18 @@ def main():
             "let reference_entries = [\n" + ",\n".join(rows) + "];\n", encoding="utf-8"
         )
         generated = stage / "cli.c"
-        subprocess.run([Path(tool).resolve(), stage / "main.goose", "--target", "c",
-                        "-O2", "-o", generated], check=True)
+        cache = sys.platform == "linux" and os.environ.get("CC", "clang") == "clang"
+        # Goose embeds the input path in runtime diagnostics. A relative
+        # entry keeps identical builds independent of the staging directory.
+        entry = "main.goose" if cache else stage / "main.goose"
+        subprocess.run([Path(tool).resolve(), entry, "--target", "c",
+                        "-O2", "-o", generated], cwd=stage if cache else None, check=True)
         flags = ["-lm", "-pthread"]
         if os.name == "nt":
             flags = ["-lpsapi", "-lbcrypt", "-static", "-Wl,--stack,8388608"]
         opt = "-O0" if "--dev" in sys.argv else "-O2"
+        if cache:
+            generated = cli_object(stage, opt)
         subprocess.run([os.environ.get("CC", "clang"), opt, "-Wno-parentheses-equality",
                         generated, *CLI.glob("*.c"), *flags, "-o", stage / name], check=True)
         runner = "squid-aot-runner"
