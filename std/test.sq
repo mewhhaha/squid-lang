@@ -3,6 +3,8 @@ import { Ord } from "./ord"
 import { Format } from "./text"
 import * as text from "./text"
 import * as simd from "./simd"
+import * as rand from "./rand"
+import * as math from "./math"
 
 pub type Failure is data = $Failure { label: Text, message: Text, expected: Text, actual: Text }
 pub type Test is effect = {
@@ -386,3 +388,311 @@ pub func skip (_label: Text) -> (_reason: Text): Unit ! { Test } =>
 pub func todo (label: Text) -> (message: Text): Unit ! { Test } =>
   use mismatch label (text.concat "TODO: " message) "" ""
   return ()
+
+pub type PropConfig is data = $PropConfig { seed: U64, trials: U32, max_shrinks: U32 }
+
+pub func prop_config (seed: U64) -> (trials: U32) -> (max_shrinks: U32): PropConfig =>
+  $PropConfig { seed, trials, max_shrinks }
+
+pub func default_prop_config (): PropConfig => prop_config 0x51a1d_2026u64 64 64
+
+/// Trials start at zero. Fixed edges leave the random stream untouched.
+pub func gen_u32 (trial: U32) -> (rng: rand.Rng): (rand.Rng, U32) =>
+  return case trial of
+    0 => (rng, 0)
+    1 => (rng, 1)
+    2 => (rng, 2)
+    3 => (rng, 0x7fff_ffff)
+    4 => (rng, 0x8000_0000)
+    5 => (rng, 0xffff_fffe)
+    6 => (rng, math.U32_MAX)
+    _ => rand.next_u32 rng
+
+pub func gen_u32_range (lo: U32) -> (hi: U32) -> (trial: U32) -> (rng: rand.Rng): (rand.Rng, U32) =>
+  if lo >= hi:
+    @panic "gen_u32_range requires lo < hi"
+  return case trial of
+    0 => (rng, lo)
+    1 => (rng, hi - 1)
+    _ => rand.next_range_u32 lo hi rng
+
+pub func gen_i32 (trial: U32) -> (rng: rand.Rng): (rand.Rng, I32) =>
+  return case trial of
+    0 => (rng, 0i32)
+    1 => (rng, 1i32)
+    2 => (rng, -1i32)
+    3 => (rng, math.I32_MAX)
+    4 => (rng, math.I32_MIN)
+    _ =>
+      let (next, x) = rand.next_u32 rng
+      return (next, x.to_i32)
+
+pub func gen_f32_finite (trial: U32) -> (rng: rand.Rng): (rand.Rng, F32) =>
+  return case trial of
+    0 => (rng, 0.0)
+    1 => (rng, F32.from_bits 0x8000_0000)
+    2 => (rng, 1.0)
+    3 => (rng, -1.0)
+    4 => (rng, 0.5)
+    5 => (rng, -0.5)
+    6 => (rng, F32.from_bits 0x0080_0000)
+    7 => (rng, F32.from_bits 0x7f7f_ffff)
+    _ =>
+      let (next, x) = rand.next_f32 rng
+      return (next, (x - 0.5) * 2048.0)
+
+pub func gen_f32_ieee (trial: U32) -> (rng: rand.Rng): (rand.Rng, F32) =>
+  return case trial of
+    0 => (rng, 0.0)
+    1 => (rng, F32.from_bits 0x8000_0000)
+    2 => (rng, F32.from_bits 1)
+    3 => (rng, F32.from_bits 0x7f7f_ffff)
+    4 => (rng, F32.from_bits 0xff7f_ffff)
+    5 => (rng, F32.from_bits 0x7f80_0000)
+    6 => (rng, F32.from_bits 0xff80_0000)
+    7 => (rng, F32.from_bits 0x7fc0_0000)
+    _ =>
+      let (next, bits) = rand.next_u32 rng
+      return (next, F32.from_bits bits)
+
+/// Both maxima are inclusive. Widen before adding one so U32_MAX is valid.
+func up_to (limit: U32) -> (rng: rand.Rng): (rand.Rng, U32) =>
+  let (next, value) = rand.next_range_u64 0u64 (limit.to_u64 + 1u64) rng
+  return (next, value.to_u32)
+
+pub func gen_array_u32 (max_len: U32)
+  -> (max_val: U32)
+  -> (trial: U32)
+  -> (rng: rand.Rng): (rand.Rng, #[U32]) =>
+    if trial == 0 or max_len == 0:
+      return (rng, #[])
+    if trial == 1:
+      return (rng, #[max_val])
+    if trial == 2:
+      return (rng, #[max_val | _ <- 0..max_len])
+    let (cur, n) = up_to max_len rng
+    let xs: #[U32] = Array.with_capacity n
+    for _ in 0..n:
+      let (next, x) = up_to max_val cur
+      cur := next
+      xs := self.push x
+    return (cur, xs)
+
+pub func no_shrink (_x: a): #[a] => #[]
+
+/// Try zero, then close half the remaining distance back to x at each step.
+pub func shrink_u32 (x: U32): #[U32] =>
+  if x == 0:
+    return #[]
+  let out = #[0u32]
+  let delta = x
+  while delta > 1:
+    delta := self / 2 + self % 2
+    out := self.push (x - delta)
+  return out
+
+pub func shrink_i32 (x: I32): #[I32] =>
+  if x == 0i32:
+    return #[]
+  let out = #[0i32]
+  if x < 0i32 and x != math.I32_MIN:
+    out := self.push (-x)
+  // Keep the distance signed so even I32_MIN can be halved safely.
+  let delta = x
+  while delta < -1i32 or delta > 1i32:
+    delta := self / 2i32 + self % 2i32
+    out := self.push (x - delta)
+  return out
+
+func without (xs: #[a]) -> (start: U32) -> (end: U32): #[a] =>
+  let out: #[a] = Array.with_capacity (xs.length - (end - start))
+  for i in 0..xs.length:
+    if i < start or i >= end:
+      out := self.push (@copy xs[i])
+  return out
+
+/// Reserve room for element shrinks even on long inputs.
+pub func shrink_array (xs: #[a]) -> (shrink_elem: a -> #[a]): #[#[a]] =>
+  let n = xs.length
+  if n == 0:
+    return #[]
+  let out: #[#[a]] = #[#[]]
+  if n > 1:
+    out := self.push (without xs (n / 2) n)
+    out := self.push (without xs 0 (n / 2))
+  if n > 2:
+    for i in 0..(min n (32u32 - out.length)):
+      out := self.push (without xs i (i + 1))
+  for i in 0..xs.length:
+    for smaller in shrink_elem xs[i]:
+      let candidate = xs.copy
+      candidate[i] := @copy smaller
+      out := self.push candidate
+      if out.length >= 64:
+        return out
+  return out
+
+func failure_context (seed: U64) -> (trial: U32) -> (steps: U32): Text =>
+  text.join "" #[
+    "seed=",
+    text.from_u64 seed,
+    ", trial=",
+    text.from_u32 trial,
+    ", shrinks=",
+    text.from_u32 steps
+  ]
+
+/// A shrinker supplies strictly simpler candidates in preference order.
+pub func forall (label: Text) -> (config: PropConfig)
+  -> (generate: U32 -> rand.Rng -> (rand.Rng, a)) -> (shrink: a -> #[a])
+  -> (predicate: a -> Bool): Unit ! { Test } where { Format a } =>
+    let rng = rand.from_seed config.seed
+    for trial in 0..config.trials:
+      let (next, value) = generate trial rng
+      rng := next
+      if not (predicate value):
+        let steps = 0u32
+        while steps < config.max_shrinks:
+          let changed = false
+          for candidate in shrink value:
+            if not (predicate candidate):
+              value := @copy candidate
+              steps := self + 1
+              changed := true
+              break
+          if not changed:
+            break
+        use mismatch label (failure_context config.seed trial steps) "property holds"
+          (Format.format value)
+        return ()
+    use Test.pass ()
+    return ()
+
+/// Run a consuming probe and return its verdict alongside the original state.
+pub func fork_check (state: own s) -> (probe: own s -> Bool): (s, Bool) =>
+  let ok = fork state:
+    return probe state
+  return (state, ok)
+
+pub func fork_invariant (label: Text) -> (state: own s) -> (probe: own s -> Bool): s ! { Test } =>
+  let (original, ok) = fork_check state probe
+  use holds label ok
+  return original
+
+func replay (initial: own s)
+  -> (actions: #[a])
+  -> (step: own s -> a -> s)
+  -> (invariant: s -> Bool): (s, Maybe U32) =>
+    let failure = fork initial:
+      let count = 0u32
+      for action in actions:
+        initial := step self action
+        count := self + 1
+        if not (invariant initial):
+          return $Just count
+      return $Nothing
+    return (initial, failure)
+
+// Advance a sorted selection of positions, or return empty at the end.
+func next_selection (positions: own #[U32]) -> (length: U32): #[U32] =>
+  let size = positions.length
+  while positions.length > 0:
+    let (rest, last) = positions.pop
+    positions := rest
+    let remaining = size - positions.length
+    if last < length - remaining:
+      for i in 0..remaining:
+        positions := self.push (last + 1 + i)
+      break
+  return positions
+
+// Each replay stops at the first failing prefix. Dropping a suffix alone
+// cannot help, so try deleting the leading half, then progressively smaller
+// chunks up to single actions. Restart on the first successful deletion.
+func shrink_trace (initial: own s) -> (source: own #[a]) -> (limit: U32)
+  -> (step: own s -> a -> s) -> (invariant: s -> Bool): (s, #[a], U32) =>
+    if limit == 0 or source.length <= 1:
+      return (initial, source, 0)
+    let actions = source.copy
+    let steps = 0u32
+    let width = actions.length / 2
+    while steps < limit and width > 0:
+      let changed = false
+      let start = 0u32
+      while start < actions.length - width:
+        let candidate = without actions start (start + width)
+        let (restored, failure) = replay initial candidate step invariant
+        initial := restored
+        if let $Just n = failure:
+          actions := candidate.truncate n
+          steps := self + 1
+          changed := true
+          break
+        start := self + width
+      if changed:
+        width := actions.length / 2
+      else:
+        width := self / 2
+    // A locally minimal trace can hide a shorter, different failure.
+    // Search the original prefix by length, allowing one full scan per
+    // remaining round so the search never grows exponentially.
+    let budget = (limit - steps).to_u64 * source.length.to_u64
+    for size in 1..actions.length:
+      let positions = #[i | i <- 0..size]
+      while positions.length > 0:
+        if budget == 0u64:
+          return (initial, actions, steps)
+        budget := self - 1u64
+        let candidate = #[@copy (source.at i) | i <- positions]
+        let (restored, failure) = replay initial candidate step invariant
+        initial := restored
+        if let $Just n = failure:
+          return (initial, candidate.truncate n, steps + 1)
+        positions := next_selection self source.length
+    return (initial, actions, steps)
+
+func trace_failure (label: Text)
+  -> (seed: U64)
+  -> (trial: U32)
+  -> (steps: U32)
+  -> (actions: #[a]): Unit ! { Test }
+  where { Format a } =>
+    let message = text.join "" #[
+      failure_context seed trial steps,
+      ", length=",
+      text.from_u32 actions.length
+    ]
+    use mismatch label message "invariant holds" (Format.format actions)
+    return ()
+
+/// The action index runs across trials so fixed generator edges occur once.
+/// Only the first failing prefix is shrunk. The result is the shortest
+/// failing subsequence found within max_shrinks rounds.
+pub func explore_state (label: Text) -> (config: PropConfig) -> (max_steps: U32)
+  -> (initial: own s) -> (gen_action: U32 -> rand.Rng -> (rand.Rng, a))
+  -> (step: own s -> a -> s) -> (invariant: s -> Bool): (s, Unit) ! { Test } where { Format a } =>
+    if not (invariant initial):
+      let empty: #[a] = #[]
+      use trace_failure label config.seed 0 0 empty
+      return (initial, ())
+    let rng = rand.from_seed config.seed
+    let index = 0u32
+    for trial in 0..config.trials:
+      let actions: #[a] = Array.with_capacity max_steps
+      for _ in 0..max_steps:
+        let (next, action) = gen_action index rng
+        rng := next
+        index := self + 1
+        actions := self.push action
+      let (restored, failure) = replay initial actions step invariant
+      initial := restored
+      if let $Just n = failure:
+        let (
+          original,
+          minimal,
+          steps
+        ) = shrink_trace initial (actions.truncate n) config.max_shrinks step invariant
+        use trace_failure label config.seed trial steps minimal
+        return (original, ())
+    use Test.pass ()
+    return (initial, ())
