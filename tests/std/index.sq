@@ -56,3 +56,24 @@ func positions (): Unit ! { test.Test } =>
   return ()
 
 io test_positions (): test.Report => test.run positions
+
+func nested_swaps (): Unit ! { test.Test } =>
+  let single: #[1; #[U32]] = #[#[11, 12]]
+  let [i] = index.all single
+  let same = index.swap i i single
+  use test.eq "self swap preserves the row" #[11, 12] same[i]
+
+  let rows: #[2; #[U32]] = #[#[11, 12], #[21]]
+  let [a, b] = index.all rows
+  let during = fork rows:
+    rows := index.swap a b self
+    return rows[a].length
+  use test.eq "fork sees the swap" 1 during
+  use test.eq "rollback restores the first row" #[11, 12] rows[a]
+  use test.eq "rollback restores the second row" #[21] rows[b]
+  let moved = index.swap a b rows
+  use test.eq "second row moves to first" #[21] moved[a]
+  use test.eq "first row moves to second" #[11, 12] moved[b]
+  return ()
+
+io test_nested_swaps (): test.Report => test.run nested_swaps

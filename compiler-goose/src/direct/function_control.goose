@@ -9925,12 +9925,15 @@ recursive fn collectionPattern(g: Generator&, f: Fn&, pattern_id: u32, raw_value
     if shape.tag == wasmty::Tag.packed {
         return emitPackedPattern(g, f, pattern_id, value, length, prefix_len, rest_idx, suffix_len, has_fail, fail, id);
     }
+    // Both tests establish length >= prefix_len + suffix_len. A view
+    // still needs its separate extent check against the backing owner.
+    let proven_index = shape.tag == wasmty::Tag.array;
     // Prefix elements (0..prefix_len-1)
     for i in 0..prefix_len {
         let child = children[i];
         if m.pattern(child).tag == core::PatternTag.wildcard { continue; }
         let idx_loc = constLocal(g, f, i as u32);
-        let item, rerr = readElement(g, f, value, idx_loc, id, pattern.ty, false);
+        let item, rerr = readElement(g, f, value, idx_loc, id, pattern.ty, false, proven_index);
         if rerr != Error.none { return rerr; }
         let tested = test_(g, f, child, item, has_fail, fail, id);
         if tested != Error.none { return tested; }
@@ -9944,7 +9947,7 @@ recursive fn collectionPattern(g: Generator&, f: Fn&, pattern_id: u32, raw_value
         i32Const(g, (suffix_len - j) as u32);
         op(g, OP_i32_sub);
         lset(g, idx_loc);
-        let item, rerr = readElement(g, f, value, idx_loc, id, pattern.ty, false);
+        let item, rerr = readElement(g, f, value, idx_loc, id, pattern.ty, false, proven_index);
         if rerr != Error.none { return rerr; }
         let tested = test_(g, f, child, item, has_fail, fail, id);
         if tested != Error.none { return tested; }

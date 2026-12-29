@@ -2316,7 +2316,7 @@
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/index.sq": {
-    "fmt": "343ee5fccd740a08dc69f57d581551ec53ba7ecfdf1a5b3001d6de69b4a65d15",
+    "fmt": "5b15aaad53434a95703594f0d6197ad98c4f69db452aad09f02eb5e66a662d5a",
     "lint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "tests/std/io.sq": {

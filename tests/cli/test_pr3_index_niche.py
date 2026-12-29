@@ -115,20 +115,116 @@ io run (p: U32): U32 =>
 """
 
 
+def show_program(shape, read, setup, argument):
+    carrier = re.sub(r"\ba\b", "U32", shape)
+    return f"""import * as index from "std/index"
+type Show a is trait = {{ show: {shape} -> U32 }}
+func show (value: {shape}): U32 where {{ Show a }} => Show.show value
+func word (value: {carrier}): U32 =>
+  {read}
+const U32.Show: Show U32 = {{ show: word }}
+io run (p: U32): U32 =>
+  {setup}
+  return show {argument}
+"""
+
+
+INDEX_SETUP = "let xs: #[3; U32] = #[11, 22, 33]"
+DOMAIN_SETUP = """let x: 0..=10 = p & 7
+  let m: Maybe (0..=10) = $Just x"""
+
+TRAITS = """import { Eq } from "std/equality"
+import { Hash } from "std/hash"
+import { Ord } from "std/ord"
+import { Format } from "std/text"
+import * as text from "std/text"
+import * as index from "std/index"
+
+io run (p: U32): U32 =>
+  let xs: #[3; U32] = #[11, 22, 33]
+  let m = index.checked xs p
+  let end = index.last xs
+  let $Just i = m else:
+    let none: Maybe U32 = $Nothing
+    return if text.equal (Format.format m) "$Nothing" and (Ord.cmp m end).is_less and Hash.hash m == Hash.hash none then 9 else 99
+  let $Just j = end else:
+    return 99
+  if not (Eq.eq i i and Eq.eq m ($Just i)):
+    return 99
+  if (Ord.cmp i j).is_less != (p < 2) or (Ord.cmp m end).is_equal != (p == 2):
+    return 99
+  if Hash.hash i != Hash.hash p or Hash.hash m != Hash.hash ($Just p):
+    return 99
+  if not (text.equal (Format.format i) (Format.format p) and text.equal (Format.format m) (Format.format ($Just p))):
+    return 99
+  return xs[i]
+"""
+
+FIXED = """import * as index from "std/index"
+io run (p: U32): U32 =>
+  let xs: #[3; U32] = #[11, p, 33]
+  let [a, b, c] = index.all xs
+  let [first, ..., last] = index.all xs
+  return xs[a] + xs[b] + xs[c] + xs[first] + xs[last]
+"""
+
+BORROW = """import * as index from "std/index"
+io run (p: U32): U32 =>
+  let xs: #[1; #[U32]] = #[#[11, p]]
+  let [row] = xs
+  let $Just i = index.first xs else:
+    return 0
+  let ys = index.swap i i xs
+  return row.length + ys[i].length
+"""
+
+ROLLBACK = """import * as index from "std/index"
+io run (p: U32): #[U32] =>
+  let xs: #[2; #[U32]] = #[#[11, p], #[22]]
+  let [a, b] = index.all xs
+  let during = fork xs:
+    xs := index.swap a b self
+    return xs[a].length
+  let before = xs[a].length
+  let ys = index.swap a b xs
+  return #[during, before, ys[a].length, ys[b].length]
+"""
+
+
+def spark_program(element, source, item):
+    return f"""import * as index from "std/index"
+@[noinline]
+func copy (ids: #[n; {element}]): #[{element}] =>
+  return @spark #[i | i <- ids]
+func total (xs: #[n; U32]): U32 =>
+  let ids = copy {source}
+  let sum = 0u32
+  for i in ids:
+    sum := self * 31 + {item}
+  return sum
+io run (p: U32): U32 =>
+  let xs = @array.generate p (func i => i + 1)
+  return @storage.with_indices xs (func domain => total domain)
+"""
+
+
 class IndexNiche(unittest.TestCase):
     setUp = test_index_proofs.IndexProofs.setUp
     compile = test_index_proofs.IndexProofs.compile
     # Builds with one and two frontend workers and compares the entire module.
     build = test_wave28_index_proofs.Wave28IndexProofs.build
 
+    def wat(self):
+        return subprocess.run(
+            ["wasm2wat", "--enable-all", self.module], capture_output=True,
+            text=True, timeout=30, check=True).stdout
+
     def guests(self, source, cases, **entries):
         modules = []
         entries["run"] = cases
         for runtime in (False, True):
             self.assertIn("index_dynamic=0 ", self.build(source, runtime))
-            wat = subprocess.run(
-                ["wasm2wat", "--enable-all", self.module], capture_output=True,
-                text=True, timeout=30, check=True).stdout
+            wat = self.wat()
             bodies = re.split(r"\n  (?=\(func )", wat)[1:]
             for body in bodies:
                 if not body.startswith("(func $runtime."):
@@ -188,3 +284,80 @@ class IndexNiche(unittest.TestCase):
     def test_index_stays_guest_only(self):
         message = self.compile("io bad (p: Maybe (Index 4)): U32 => 0\n", rejection="entry_type")
         self.assertIn("Index proofs cannot cross the host ABI", message)
+
+    def test_incompatible_trait_lifts(self):
+        for setup, first, last in [(INDEX_SETUP, 'index.checked xs p', 'index.last xs'),
+                                   (DOMAIN_SETUP, 'm', '$Nothing')]:
+            for shape, source, arg in [
+                ("Maybe a", "value", f"({first})"),
+                ("#[Maybe a]", "value[0]", f"#[{first}, {last}]"),
+                ("{ x: Maybe a }", "value.x", f"{{ x: {first} }}"),
+            ]:
+                read = f"return case {source} of\n    $Nothing => 9\n    $Just x => x"
+                if source == "value[0]":
+                    read = "if value.length == 0: return 7\n  " + read
+                with self.subTest(setup=setup, shape=shape):
+                    self.compile(show_program(shape, read, setup, arg),
+                                 rejection="missing_implementation")
+
+    def test_array_carrier_stride(self):
+        read = "if value.length < 2: return 7\n  return value[1]"
+        self.guests(show_program("#[a]", read, INDEX_SETUP, "(index.all xs)"), [(0, 1)])
+        self.guests(show_program("#[a]", read, "let xs: #[0..=100000] = #[1, 2]", "xs"), [(0, 2)])
+        for hi in (10, 1000):
+            setup = f"let xs: #[0..={hi}] = #[1, 2]"
+            with self.subTest(hi=hi):
+                self.compile(show_program("#[a]", read, setup, "xs"),
+                             rejection="missing_implementation")
+
+    def test_plain_product_lift(self):
+        setup = INDEX_SETUP + "\n  let $Just i = index.last xs else:\n    return 99"
+        read = "let (x, y) = value\n  return x + y"
+        self.guests(show_program("(a, a)", read, setup, "(i, i)"), [(0, 4)])
+
+    def test_standard_traits(self):
+        for runtime in (False, True):
+            self.build(TRAITS, runtime)
+            for p, expected in enumerate((11, 22, 33, 9)):
+                self.assertEqual(cli("run", self.module, "run", str(p)), str(expected))
+
+    def test_destructured_indices(self):
+        self.guests(FIXED, [(0, 88), (13, 101)])
+
+    def test_swap_rollback(self):
+        self.guests(ROLLBACK, [(5, "#[1, 2, 1, 2]")])
+
+    def test_destructured_row_keeps_borrow(self):
+        self.compile(BORROW, rejection="own_argument")
+
+    def test_spark_lanes(self):
+        # Inspect the copy loop itself. Generating the input also uses SIMD.
+        control = spark_program("U32", "xs", "i")
+        branded = spark_program("Index n", "(index.all xs)", "xs[i]")
+        sizes = (0, 1, 3, 4, 17, 65)
+        for runtime in (False, True):
+            self.build(control, runtime)
+            expected = [cli("run", self.module, "run", str(n)) for n in sizes]
+            self.build(branded, runtime)
+            self.assertEqual([cli("run", self.module, "run", str(n)) for n in sizes], expected)
+            body = named_body(self.wat(), "copy")
+            self.assertIn("v128.load", body)
+            self.assertIn("v128.store", body)
+
+    def test_spark_preserves_narrow_stride(self):
+        for hi, bits in [(10, 8), (1000, 16)]:
+            self.build(f"""type Small = 0..={hi}
+@[noinline]
+func copy (ids: #[Small]): #[Small] =>
+  return @spark #[i | i <- ids]
+io run (n: U32): U32 =>
+  let xs: #[Small] = @array.fill n 7
+  let sum = 0u32
+  for x in copy xs:
+    sum := self + x
+  return sum
+""", False)
+            body = named_body(self.wat(), "copy")
+            self.assertNotIn("v128.load", body)
+            self.assertIn(f"i32.store{bits}", body)
+            self.assertEqual(cli("run", self.module, "run", "17"), "119")

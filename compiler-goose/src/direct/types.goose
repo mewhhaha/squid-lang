@@ -805,24 +805,8 @@ fn lowerIntDomain(self_: Types&, m: const Module&, ty: TId, carrier_ty: Ty) -> T
     let nonneg = signed && lo_s >= 0;
     let nonzero = !storage::intDomainContains(m.types, ty, 0, false);
     let no_min = signed && ((carrier_ty == i8_ && lo_s > -128) || (carrier_ty == i16_ && lo_s > -32768) || (carrier_ty == i32_ && lo_s > -2147483648) || (carrier_ty == i64_ && lo != 0x8000000000000000));
-    var mem_bytes: u32 = if carrier_ty == u64_ || carrier_ty == i64_ { 8 } else if carrier_ty == u8_ || carrier_ty == i8_ { 1 } else if carrier_ty == u16_ || carrier_ty == i16_ { 2 } else { 4 };
-    var mem_signed = false;
-    if is_const {
-        mem_bytes = 0;
-        mem_signed = false;
-    } else if !signed || nonneg {
-        if hi <= 255 { mem_bytes = 1; }
-        else if hi <= 65535 { mem_bytes = 2; }
-        else if hi <= 0xffffffff { mem_bytes = 4; }
-        else { mem_bytes = 8; }
-        mem_signed = false;
-    } else {
-        if lo_s >= -128 && hi_s <= 127 { mem_bytes = 1; }
-        else if lo_s >= -32768 && hi_s <= 32767 { mem_bytes = 2; }
-        else if lo_s >= -2147483648 && hi_s <= 2147483647 { mem_bytes = 4; }
-        else { mem_bytes = 8; }
-        mem_signed = true;
-    }
+    let mem_bytes = storage::intStorageBytes(lo, hi, signed);
+    let mem_signed = !is_const && signed && !nonneg;
     var has_niche = false;
     var sentinel: u32 = 0;
     var nenc: u32 = 0;
