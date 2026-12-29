@@ -161,6 +161,15 @@ class StateTests(unittest.TestCase):
             path.write_text('["a.sq", "old.test.ts", null, 2]')
             self.assertEqual(recent_failures(path), ["a.sq"])
 
+    def test_module_paths_may_start_with_fail(self):
+        report = {"failures": [
+            "FAIL broken.sq: compile failed {}",
+            "FAIL accepted.sq: expected rejection {}",
+            "FAIL tests/case.sq:1 :: label.sq: compile failed details",
+        ]}
+        self.assertEqual(failed_guest_files(report, ROOT),
+                         ["FAIL accepted.sq", "FAIL broken.sq", "tests/case.sq"])
+
 
 class PhaseTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "requires POSIX process groups")
@@ -280,12 +289,40 @@ class GatePlanTests(unittest.TestCase):
         if (ROOT / "compiler-goose/tools/verify_bytes_pow10.py").is_file():
             self.assertIn("verify-bytes_pow10", [step.name for step in steps])
 
-    def test_preflight_runs_first_before_guest_suites(self):
-        steps = test_compiler.plan(test_compiler.parse_args([]), preflight=["tests/std/a.sq"])
-        names = [step.name for step in steps]
-        i = names.index("preflight-regressions")
-        self.assertEqual(names[i + 1], "guests-std")
-        self.assertEqual(steps[i].guests, ("tests/std/a.sq",))
+    def test_preflight_before_cli_tests_preserves_every_gate(self):
+        for flags in ([], ["--skip-build"]):
+            with self.subTest(flags=flags):
+                args = test_compiler.parse_args(flags)
+                steps = test_compiler.plan(args, preflight=["tests/std/a.sq"])
+                names = [step.name for step in steps]
+                i = names.index("preflight-regressions")
+                self.assertEqual(names[i + 1], "cli-test")
+                self.assertEqual(names[i - 1], "reference-fixtures" if flags else "cli-build")
+                self.assertEqual(steps.pop(i).guests, ("tests/std/a.sq",))
+                self.assertEqual(steps, test_compiler.plan(args))
+
+    def test_remember_compile_and_rejection_failures_for_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "failures.json"
+            stdout = root / "guest.json"
+            for name in ("broken file.sq", "accepted.sq"):
+                (root / name).touch()
+            stdout.write_text(json.dumps({"success": False, "failures": [
+                'broken file.sq: compile failed {"kind":"diagnostic","filename":"other.sq"}',
+                'accepted.sq: expected rejection {"kind":"compilation"}',
+                '../outside.sq: compile failed {}',
+                'gone.sq: compile failed {}',
+                'unrelated.sq: unknown failure',
+            ]}))
+            phase = Phase("guests", [], 0.1, 1, str(stdout), "")
+            step = test_compiler.Step("guests", [], guests=(".",))
+            with redirect_stderr(StringIO()) as stderr:
+                test_compiler.update_recent_failures(state, phase, step, root)
+            self.assertIn("Saved for preflight: accepted.sq, broken file.sq", stderr.getvalue())
+            self.assertEqual(recent_failures(state), ["accepted.sq", "broken file.sq", "gone.sq"])
+            self.assertEqual(test_compiler.collect_preflight(root, state, ["accepted.sq"]),
+                             ["accepted.sq", "broken file.sq"])
 
     def test_guest_mode_uses_release_and_tests_cli(self):
         args = test_compiler.parse_args(["--guest", "--jobs", "1", "--filter", "name", "a.sq"])

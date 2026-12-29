@@ -65,7 +65,8 @@ def parse_args(argv=None):
     parser.add_argument("--skip-build", action="store_true", help="reuse built compiler and CLI")
     parser.add_argument("--jobs", type=int, default=default_jobs(), metavar=f"1..{MAX_JOBS}")
     parser.add_argument("--filter", help="native test name filter for --dev or --guest")
-    parser.add_argument("--preflight", action="append", default=[], metavar="FILE")
+    parser.add_argument("--preflight", action="append", default=[], metavar="FILE",
+                        help="run an extra .sq file before the full gate's CLI tests (repeatable)")
     parser.add_argument("--phase-seconds", type=float)
     parser.add_argument("--budget-seconds", type=float)
     parser.add_argument("--heartbeat-seconds", type=float, default=15)
@@ -129,6 +130,8 @@ def plan(args, root=ROOT, preflight=(), squid="squid"):
             steps.append(Step(name, command, parallel_group="references"))
         if not args.skip_build:
             steps.append(cli)
+        if preflight:
+            steps.append(guests("preflight-regressions", preflight))
         steps.extend([
             cli_test,
             Step("host-test", ["python3", "tools/squid-host-goose/test.py"], compiler=compiler),
@@ -142,8 +145,6 @@ def plan(args, root=ROOT, preflight=(), squid="squid"):
                  compiler=compiler),
             guests("guest-rejections", ["tests/cli/rejected"]),
         ])
-        if preflight:
-            steps.append(guests("preflight-regressions", preflight))
 
     if args.files:
         steps.append(guests("guests", args.files, args.filter))
@@ -194,6 +195,8 @@ def update_recent_failures(path, phase, step, root, filtered=False):
             if not any((root / file).resolve().is_relative_to(target) for target in covered)
         }
     write_json(path, sorted(previous.union(failed)))
+    if failed:
+        print(f"Saved for preflight: {', '.join(failed)}", file=sys.stderr)
 
 
 def run_gate(args, root=ROOT):

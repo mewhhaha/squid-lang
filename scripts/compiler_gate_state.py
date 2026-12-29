@@ -45,8 +45,16 @@ def failed_guest_files(report, root):
     for failure in report["failures"]:
         if not isinstance(failure, str):
             continue
-        match = re.match(r"FAIL (.+?\.sq)(?=:| :: | \()", failure)
-        if match and (path := repo_test_path(root, match[1])):
+        match = re.match(r"(.+?\.sq)(?=:| :: | \()", failure)
+        if not match:
+            continue
+        filename = match[1]
+        # Only case_result adds FAIL. In check_build it can be part of the path.
+        if not failure.startswith((": compile failed ", ": expected rejection "), match.end()):
+            if not filename.startswith("FAIL "):
+                continue
+            filename = filename.removeprefix("FAIL ")
+        if path := repo_test_path(root, filename):
             files.add(path)
     return sorted(files)
 
