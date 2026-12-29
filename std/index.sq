@@ -20,6 +20,53 @@ pub func all_view (values: SizedView n a): #[n; Index n] =>
 pub func to_u32 (position: Index n): U32 =>
   return @storage.index_value position
 
+/// One optional position per element, initially empty. Each slot takes four bytes.
+pub func empty_slots (values: #[n; a]): #[n; Maybe (Index n)] =>
+  return @array.fill (@storage.length values) $Nothing
+
+pub func empty_slots_view (values: SizedView n a): #[n; Maybe (Index n)] =>
+  return @array.fill (@storage.length values) $Nothing
+
+pub func first (values: #[n; a]): Maybe (Index n) =>
+  return checked values 0
+
+pub func last (values: #[n; a]): Maybe (Index n) =>
+  if values.length == 0:
+    return $Nothing
+  return checked values (values.length - 1)
+
+pub func next (values: #[n; a]) -> (position: Index n): Maybe (Index n) =>
+  return checked values (to_u32 position + 1)
+
+pub func prev (values: #[n; a]) -> (position: Index n): Maybe (Index n) =>
+  let i = to_u32 position
+  if i == 0:
+    return $Nothing
+  return checked values (i - 1)
+
+pub func heap_parent (values: #[n; a]) -> (position: Index n): Maybe (Index n) =>
+  let i = to_u32 position
+  if i == 0:
+    return $Nothing
+  return checked values ((i - 1) / 2)
+
+// Only the first floor(n / 2) positions can have children. Check before
+// doubling so neither child calculation can wrap, even at U32.max length.
+pub func heap_left (values: #[n; a]) -> (position: Index n): Maybe (Index n) =>
+  let i = to_u32 position
+  if i >= values.length / 2:
+    return $Nothing
+  return checked values (2 * i + 1)
+
+pub func heap_right (values: #[n; a]) -> (position: Index n): Maybe (Index n) =>
+  let i = to_u32 position
+  if i >= values.length / 2:
+    return $Nothing
+  return checked values (2 * i + 2)
+
+pub func swap (a: Index n) -> (b: Index n) -> (values: own #[n; v]): #[n; v] =>
+  return @storage.swap values a b
+
 /// Positions of U32 keys in ascending order, stable on ties.
 /// The result has length n and indexes any array of that length.
 /// The keys stay in place.

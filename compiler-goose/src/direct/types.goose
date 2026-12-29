@@ -1233,7 +1233,12 @@ recursive fn lowerInner(self_: Types&, m: const Module&, ty: TId, env: Env, open
                     result = made;
                 } else if kind.value == storage::bounded_index {
                     if arguments.len != 1 { return 0, fail(self_, m, ty, "index type arity"); }
-                    result = u32_;
+                    // Keep the same word layout for literal and abstract lengths.
+                    // i < n <= U32.max leaves exactly one universal sentinel.
+                    let flags: u32 = 4 | dom_flag_has_bounds32 | dom_flag_has_niche | (3 << 10);
+                    let made, err = intern(self_, Tag.domain, [u32_, flags, 0xffffffff, 0, 0, 0, 0xfffffffe]);
+                    if err != Error.none { return 0, err; }
+                    result = made;
                 } else if kind.value == storage::sized_view {
                     if arguments.len != 2 { return 0, fail(self_, m, ty, "storage type arity"); }
                     let element, error = lowerInner(self_, m, arguments[1], env, child_open, depth + 1);

@@ -6340,10 +6340,12 @@ recursive fn storageOp(g: Generator&, f: Fn&, id: u32) -> Val, Error {
                     recordCheckedBoundSized(f, index_local, length, collectionProofLength(m, m.typeOf(children[0])));
                 }
             }
-            return position, Error.none;
+            return Val { ty, position.start, position.len }, Error.none;
         },
         index_value => {
-            return expr(g, f, children[0]);
+            let position, error = expr(g, f, children[0]);
+            if error != Error.none { return position, error; }
+            return Val { ty, position.start, position.len }, Error.none;
         },
         read => {
             let index_length = storage::indexLength(m.types, m.typeOf(children[1]));
