@@ -11437,7 +11437,41 @@ fn resizedPlace(m: const Module&, node: core::Node, id: u32) -> u32 {
     }
 }
 
-fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:]) -> i32 {
+recursive fn constantF32Bits(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, depth: i64 = 0) -> u32, bool {
+    if id == 0 || depth >= 64 { return 0, false; }
+    let src = origin(m, definitions, id);
+    if src == 0 || m.typeOf(src) != types::f32_type { return 0, false; }
+    let n = m.node(src);
+    if n.tag == core::Tag.constant { return n.a, true; }
+    if n.tag == core::Tag.scalar && n.op == core::Op.neg {
+        let bits, known = constantF32Bits(units, m, definitions, n.a, depth + 1);
+        return bits ^ 0x80000000, known;
+    }
+    if n.tag == core::Tag.scalar && n.op == core::Op.from_bits {
+        return sameConstU32InUnits(units, m, definitions, n.a);
+    }
+    if n.tag == core::Tag.call || n.tag == core::Tag.apply {
+        let target, _, count = applicationHead(units, m, src);
+        if target.binding != 0 && count == 1 {
+            let owner .= units[target.unit - 1];
+            let alias, found = squid_direct_function::primitiveAlias(owner, target.binding);
+            if found && owner.primitive(alias).op == core::Op.from_bits {
+                return sameConstU32InUnits(units, m, definitions, applicationArgument(m, src, count, 0));
+            }
+        }
+    }
+    if n.tag != core::Tag.reference { return 0, false; }
+    let target = referenceTarget(units, m, m.reference(src));
+    if target.binding == 0 { return 0, false; }
+    let owner .= units[target.unit - 1];
+    if owner.binding(target.binding).kind != iface::Kind.global { return 0, false; }
+    let body .= owner.body(target.binding);
+    if !body || body.runtime || body.is_function { return 0, false; }
+    let root = squid_direct_function::scratchReturned(owner, body.root);
+    return constantF32Bits(units, owner, [], root, depth + 1);
+}
+
+fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitions: const u32[:], id: u32, facts: const Fact[:], may_resize: bool) -> i32 {
     let n = m.node(id);
     let ctor = m.constructor(n.a);
     let nom = m.nominal(ctor.nominal);
@@ -11451,7 +11485,12 @@ fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitio
         if inv.nominal_index == def_nom && inv.ctor_tag == ctor.tag { has_any = true; break; }
     }
     if !has_any { return 1; }
-    var slot_nodes: u32[64] = [0; 64];
+    var small: u32[64] = [0; 64];
+    var wide: u32[>..<] = [];
+    let declared = du.constructor(du.nominalConstructors(def_nom)[ctor.tag]);
+    let width = du.types.node(declared.payload).b;
+    if width > small.len { wide.resize(width, 0); }
+    let slot_nodes = if width > small.len { wide[..] } else { small[..] };
     if n.b != 0 {
         let bn = m.node(n.b);
         if bn.tag == core::Tag.record {
@@ -11463,7 +11502,7 @@ fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitio
                 let sp = m.fieldSpelling(m.types.recordField(m_rec, dests[at]).name);
                 if !sp.present { continue; }
                 let ds = defSlotFromSpelling(du, def_nom, ctor.tag, sp.value);
-                if ds < 64 { slot_nodes[ds] = ch[at]; }
+                if ds < slot_nodes.len { slot_nodes[ds] = ch[at]; }
             }
         } else if bn.tag == core::Tag.product {
             let m_rec = m.types.node(ctor.payload);
@@ -11473,18 +11512,24 @@ fn verifyConstructInvariants(units: const Module[:], m: const Module&, definitio
                     let sp = m.fieldSpelling(m.types.recordField(m_rec, at as u32).name);
                     if !sp.present { continue; }
                     let ds = defSlotFromSpelling(du, def_nom, ctor.tag, sp.value);
-                    if ds < 64 { slot_nodes[ds] = ch[at]; }
+                    if ds < slot_nodes.len { slot_nodes[ds] = ch[at]; }
                 }
             }
-        }
+        } else if bn.ty == types::f32_type && width == 1 { slot_nodes[0] = n.b; }
         // Any other payload is a whole record, whose fields are unknown here.
     }
     var all_proven: i32 = 1;
     for inv in du.invariants {
         if inv.nominal_index != def_nom || inv.ctor_tag != ctor.tag { continue; }
-        // A whole-constructor proof suppresses every runtime check. Leave
-        // float atoms to the direct backend, even in a mixed declaration.
-        if core::isFloatInvariant(inv) { all_proven = 0; continue; }
+        if core::isFloatInvariant(inv) {
+            let bits, known = constantF32Bits(units, m, definitions, slot_nodes[inv.lhs_slot]);
+            if known && !core::floatInvariantHolds(inv, bits) { return -1; }
+            // Only the direct backend can discharge a float check.
+            all_proven = 0;
+            continue;
+        }
+        // Resizing can invalidate length facts, but never a float literal.
+        if may_resize { all_proven = 0; continue; }
         let st = proveInvariantAtom(units, m, definitions, inv, slot_nodes[..], facts);
         if st < 0 { return -1; }
         if st == 0 { all_proven = 0; }
@@ -11818,6 +11863,10 @@ fn describeRequirement(units: const Module[:], failure: Failure, origin_path: co
         return;
     }
     if failure.minimum == 0 {
+        if failure.impossible && units[failure.unit - 1].node(failure.node).tag == core::Tag.construct {
+            message.append("Constructor violates a representation invariant");
+            return;
+        }
         if failure.impossible { message.append("Index is outside the collection's bounds"); }
         else { message.append("Indexed access needs a bounds proof. Use a bounds guard, a range ending at the collection length, or a fallible accessor."); }
         return;
@@ -13913,7 +13962,7 @@ recursive fn visit(pass: ProofPass&, units: const Module[:], graph: const Graph&
         if pass.end == 0 && n.tag == core::Tag.construct {
             let child = visitEdges(pass, units, graph, definitions, vertex, facts, depth);
             if child.node != 0 { return child; }
-            let inv_status = if pass.may_resize { 0 as i32 } else { verifyConstructInvariants(units, m, definitions, id, facts[..]) };
+            let inv_status = verifyConstructInvariants(units, m, definitions, id, facts[..], pass.may_resize);
             if inv_status > 0 { squid_direct_proven::markInvariantProven(m.unit, id); }
             else if inv_status < 0 && !pass.opportunistic { return Failure { node: id, impossible: true, .. }; }
             return Failure {..};

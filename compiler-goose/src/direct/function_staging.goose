@@ -1191,14 +1191,7 @@ fn stageInvariantsHold(g: Generator&, s: const Stage&, unit: u32, decl: u32, tag
         let payload = s.aggregates.items[value.bits];
         if core::isFloatInvariant(inv) {
             let raw, known = stageInvariantTerm(g, s, owner, record, payload, inv.lhs_slot, false, 0);
-            let bits = raw as u32;
-            let mag = bits & 0x7fffffff;
-            if !known || mag >= 0x7f800000 { return false; }
-            if inv.cmp_op == squid_parse_ast::inv_abs && mag > (inv.rhs1_const & 0x7fffffff) { return false; }
-            if inv.cmp_op == squid_parse_ast::inv_range {
-                let x = squid_native::f32_from_bits(bits);
-                if x < squid_native::f32_from_bits(inv.rhs1_const) || x > squid_native::f32_from_bits(inv.rhs2_const) { return false; }
-            }
+            if !known || !core::floatInvariantHolds(inv, raw as u32) { return false; }
             continue;
         }
         if inv.cmp_op == 7 {

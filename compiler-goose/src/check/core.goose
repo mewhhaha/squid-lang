@@ -365,6 +365,15 @@ struct Invariant {
     rhs2_is_len: bool = false
 }
 fn isFloatInvariant(inv: Invariant) -> bool { return inv.cmp_op >= squid_parse_ast::inv_finite; }
+fn floatInvariantHolds(inv: Invariant, bits: u32) -> bool {
+    let mag = bits & 0x7fffffff;
+    if mag >= 0x7f800000 { return false; }
+    if inv.cmp_op == squid_parse_ast::inv_finite { return true; }
+    if inv.cmp_op == squid_parse_ast::inv_abs { return mag <= (inv.rhs1_const & 0x7fffffff); }
+    let x = squid_native::f32_from_bits(bits);
+    return inv.cmp_op == squid_parse_ast::inv_range &&
+        x >= squid_native::f32_from_bits(inv.rhs1_const) && x <= squid_native::f32_from_bits(inv.rhs2_const);
+}
 struct ProjectionVariant {
     tag: u32,
     field: u32

@@ -174,9 +174,13 @@ io clamped (raw: U32): U32 =>
   return F32.to_bits q.x
 """
 
-DECODE = """import * as flat from "std/flat"
+SAMPLE = """
 @[invariant(abs x <= 1.0)]
 type Sample is data = $Sample { x: F32 }
+"""
+
+DECODE = 'import * as flat from "std/flat"\n' + SAMPLE + """
+type Wrap is data = $Wrap { inner: Sample }
 
 io single (raw: U32): U32 =>
   let sample: Maybe Sample = flat.decode #[raw]
@@ -192,6 +196,11 @@ io batch (raw: U32): U32 =>
   let samples: Maybe #[Sample] = flat.decode_batch #[0, raw]
   let $Just xs = samples else: return 99
   return F32.to_bits xs[1].x
+
+io nested (raw: U32): U32 =>
+  let wrapped: Maybe Wrap = flat.decode #[raw]
+  let $Just w = wrapped else: return 99
+  return F32.to_bits w.inner.x
 """
 
 
@@ -201,13 +210,19 @@ class FiniteInvariants(unittest.TestCase):
         self.source = work / "entry.sq"
         self.module = work / "out.wasm"
 
-    def compile(self, source, workers=1):
+    def compile(self, source, workers=1, *, strict=False):
         self.source.write_text(source)
-        return subprocess.run(
-            [COMPILER, "build-project", self.source, self.module, "--std-root", ROOT / "std",
-             "--prelude", ROOT / "std/prelude.sq", "--runtime-index-checks",
-             "--frontend-workers", str(workers)],
-            capture_output=True, text=True, timeout=60)
+        args = [COMPILER, "build-project", self.source, self.module, "--std-root", ROOT / "std",
+                "--prelude", ROOT / "std/prelude.sq", "--frontend-workers", str(workers)]
+        if not strict:
+            args.append("--runtime-index-checks")
+        return subprocess.run(args, capture_output=True, text=True, timeout=60)
+
+    def strict_violation(self, source):
+        result = self.compile(source, strict=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("array_bounds", result.stdout)
+        self.assertIn("representation invariant", result.stdout)
 
     def build(self, source):
         outputs = []
@@ -295,20 +310,49 @@ io run (raw: U32): U32 => F32.to_bits (transform (wide (F32.from_bits raw)))
         self.traps("run", (*NONFINITE, bits(1025), bits(-1025)))
 
     def test_constant_projection_and_zero(self):
-        wat = self.build("""
+        declaration = """
 const ZERO: F32 = 0.0
 @[invariant(abs x <= ZERO)]
-type Zero is data = $Zero { x: F32 }
-const BAD = $Zero { x: 1.0 }
+pub type Zero is data = $Zero { x: F32 }
+pub const BAD = $Zero { x: 1.0 }
+"""
+        entry = """
 io bad (n: U32): U32 => F32.to_bits BAD.x
 io zero (raw: U32): U32 =>
   let z = $Zero { x: F32.from_bits raw }
   return F32.to_bits z.x
+"""
+        (self.source.parent / "zero.sq").write_text(declaration)
+        for prefix in (declaration, 'import { Zero, BAD } from "./zero"\n'):
+            with self.subTest(prefix=prefix):
+                self.strict_violation(prefix + entry)
+                wat = self.build(prefix + entry)
+                self.assertIn("f32.le", emitted_body(wat, "zero"))
+                self.traps("bad", [0])
+                self.traps("zero", [1, NEG_ZERO + 1, NAN])
+                self.expect("zero", NEG_ZERO, NEG_ZERO)
+
+    def test_constant_field_sources(self):
+        (self.source.parent / "input.sq").write_text("pub const VALUE: F32 = 0.5\n")
+        source = """
+@[invariant(x >= 0.0 and x <= 1.0)]
+type Positive is data = $Positive { x: F32 }
+const BAD = $Positive { x: -VALUE }
+io bad (n: U32): U32 => F32.to_bits BAD.x
+"""
+        for prefix in ("const VALUE: F32 = 0.5\n", 'import { VALUE } from "./input"\n'):
+            with self.subTest(prefix=prefix):
+                self.strict_violation(prefix + source)
+                self.build(prefix + source)
+                self.traps("bad", [0])
+        for raw in ("0xffc12345u32", "0x7f800000u32", "0xff800000u32"):
+            with self.subTest(raw=raw):
+                self.strict_violation(f"""
+@[invariant(is_finite x)]
+type Finite is data = $Finite {{ x: F32 }}
+const BAD = $Finite {{ x: F32.from_bits {raw} }}
+io bad (n: U32): U32 => F32.to_bits BAD.x
 """)
-        self.assertIn("f32.le", emitted_body(wat, "zero"))
-        self.traps("bad", [0])
-        self.traps("zero", [1, NEG_ZERO + 1, NAN])
-        self.expect("zero", NEG_ZERO, NEG_ZERO)
 
     def test_shared_field_requires_every_variant(self):
         wat = self.build("""
@@ -329,9 +373,97 @@ io select (raw: U32): U32 =>
 
     def test_flat_inputs(self):
         self.build(DECODE)
-        for name in ("single", "wire", "batch"):
+        for name in ("single", "wire", "batch", "nested"):
             self.expect(name, NEG_ZERO, NEG_ZERO)
-            self.traps(name, (*NONFINITE, bits(1.0001)))
+            self.expect(name, bits(1), bits(1))
+            for word in (*NONFINITE, bits(1.0001), bits(-1.0001)):
+                with self.subTest(entry=name, word=hex(word)):
+                    self.expect(name, word, 99)
+
+    def test_constructor_value_and_fields_builder(self):
+        self.build(SAMPLE + """
+io indirect (raw: U32): U32 =>
+  let mk = $Sample
+  let s = mk (F32.from_bits raw)
+  return F32.to_bits s.x
+
+io built (raw: U32): U32 =>
+  let s: Sample = #for field in #fields Sample:
+    return F32.from_bits raw
+  return F32.to_bits s.x
+""")
+        for name in ("indirect", "built"):
+            self.traps(name, (*NONFINITE, bits(2)))
+            self.expect(name, NEG_ZERO, NEG_ZERO)
+            self.expect(name, bits(.5), bits(.5))
+
+    def test_alias_bounds(self):
+        source = """
+type Scalar = F32
+type Alias = Scalar
+const C: Scalar = 1.0
+const D: Alias = 0.5
+@[invariant(abs x <= C, y >= -D and y <= D)]
+type Pair is data = $Pair { x: F32, y: F32 }
+io run (raw: U32): U32 =>
+  let p = $Pair { x: 1.0, y: F32.from_bits raw }
+  return F32.to_bits p.y
+"""
+        result = self.compile(source, strict=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.expect("run", bits(-.5), bits(-.5))
+        self.traps("run", [bits(.75)])
+        result = self.compile("""
+type Big = F64
+const B: Big = 1.0
+@[invariant(abs x <= B)]
+type Bad is data = $Bad { x: F32 }
+io run (n: U32): U32 => n
+""")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("finite nonnegative F32 bound", result.stdout)
+
+    def test_atom_capacity(self):
+        for separator in (" and ", ", "):
+            for count in (32, 33):
+                with self.subTest(separator=separator, count=count):
+                    facts = separator.join(f"is_finite x{i}" for i in range(count))
+                    fields = ", ".join(f"x{i}: F32" for i in range(count))
+                    values = ", ".join(f"x{i}: 0.0" for i in range(count - 1))
+                    result = self.compile(f"""@[invariant({facts})]
+type Many is data = $Many {{ {fields} }}
+io run (raw: U32): U32 =>
+  let m = $Many {{ {values}, x{count - 1}: F32.from_bits raw }}
+  return F32.to_bits m.x{count - 1}
+""")
+                    if count == 32:
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.expect("run", NEG_ZERO, NEG_ZERO)
+                        self.traps("run", [NAN])
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("unsupported_attribute", result.stdout)
+
+    def test_inward_check_elision(self):
+        wat = self.build("""
+@[invariant(abs x <= 1.5)]
+type Bounded is data = $Bounded { x: F32 }
+@[invariant(x >= 0.0 and x <= 1.0)]
+type Positive is data = $Positive { x: F32 }
+io inside (n: U32): U32 =>
+  let b = $Bounded { x: 1.0 }
+  return F32.to_bits b.x
+io outside (n: U32): U32 =>
+  let b = $Bounded { x: 1.75 }
+  return F32.to_bits b.x
+io negative (n: U32): U32 =>
+  let p = $Positive { x: -0.5 }
+  return F32.to_bits p.x
+""")
+        self.assertNotRegex(emitted_body(wat, "inside"), r"f32\.(abs|le|ge)\b")
+        self.expect("inside", 0, bits(1))
+        self.traps("outside", [0])
+        self.traps("negative", [0])
 
     def test_rejections(self):
         for atom, reason in [

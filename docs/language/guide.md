@@ -2858,10 +2858,13 @@ constructor it belongs to.
 
 The compiler relies on these facts, so it checks them whenever a value is built
 and whenever a field they name changes, also deep inside another record or an
-array. It leaves the check out where it can prove the fact. A value that breaks
-one stops the program, or the build if `#run` or constants make it. `flat.decode`
-gives `$Nothing` for words that break an integer or length invariant. A failed
-float invariant traps, including in `flat.decode_wire` and `flat.decode_batch`.
+array. It leaves the check out where it can prove the fact. Construction and
+field updates trap on a violation. By default the compiler rejects a constructor
+when its constant fields prove a violation. With `--runtime-index-checks` that
+check happens at runtime instead. A violation during `#run` fails the build.
+
+`flat.decode`, `flat.decode_wire` and `flat.decode_batch` return `$Nothing` if
+any invariant fails, even inside a nested record or one element of a batch.
 
 Two fields that depend on each other can't change one at a time: take the value
 apart and build it again, as `resize` does. Do the same to write at an index that

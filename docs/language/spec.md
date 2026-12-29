@@ -311,15 +311,18 @@ DataField   = Tag* LowerName ":" Type ("=" Expression)?
   representation does, in every module (Section 9.3).
 - **Type members**: `type Pool.Id = U32` lives in `Pool`'s namespace.
 - **Representation invariants** (`@[invariant(...)]`) on a data record or
-  constructor join facts with commas or `and`. Alongside unsigned field and
-  length comparisons, an `F32` field accepts `is_finite x`, `abs x <= C` or
-  `x >= lo and x <= hi`. Use finite `F32` literals or module-local constants
-  initialized with those literals, with `C >= 0.0` and `lo <= hi`.
+  constructor join up to 32 facts per attribute with commas or `and`. Alongside
+  unsigned field and length comparisons, an `F32` field accepts `is_finite x`,
+  `abs x <= C` or `x >= lo and x <= hi`. Use finite `F32` literals or module-local
+  constants initialized with those literals, with `C >= 0.0` and `lo <= hi`. A constant
+  may use a local transparent alias for `F32`.
   All three forms reject NaN and both infinities. Comparisons
-  include the endpoints and preserve the sign of zero. Construction, field
-  updates and flat decoding trap on a failed float invariant. A proved check
-  may be omitted. Reading a finite field does not imply its arithmetic cannot
-  overflow.
+  include the endpoints and preserve the sign of zero. Strict checking rejects
+  statically invalid constant construction. At runtime, construction and field
+  updates trap on a failed invariant. `flat.decode`, `flat.decode_wire` and
+  `flat.decode_batch` return `$Nothing` if any decoded value violates an
+  invariant. A proved check may be omitted. Arithmetic on finite fields can
+  still overflow.
 - **Packed bitfields (`@[packed]`):** A single-constructor `is data` record annotated with `@[packed]` or `@[packed(U8|U16|U32|U64)]` packs `Bool`, integer, flat enum, and range-typed (`0..=15`) fields bit-tightly into a single machine word with static width verification and zero runtime overhead.
 - **Structural derives (`@[derive(...)]`):** `@[derive(Eq, Hash, Ord, Codec)]` synthesizes standard trait implementations (`std/equality`, `std/hash`, `std/ord`, `std/codec`) for `is data` records and sums.
 - **Receiver methods (`@[receiver(p)]`):** On an unqualified `func` in a

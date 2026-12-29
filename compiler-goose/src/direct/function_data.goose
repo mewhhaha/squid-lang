@@ -2649,7 +2649,7 @@ fn invariantInput(g: Generator&, m: const Module&, payload: u32, declared: u32, 
     }
     return 0;
 }
-fn emitFloatInvariant(g: Generator&, f: Fn&, inv: core::Invariant, loc: u32, id: u32) {
+fn emitFloatInvariant(g: Generator&, f: Fn&, inv: core::Invariant, loc: u32, id: u32, failed: u32) {
     lget(g, loc);
     if inv.cmp_op == squid_parse_ast::inv_range {
         f32Const(g, inv.rhs1_const);
@@ -2663,10 +2663,9 @@ fn emitFloatInvariant(g: Generator&, f: Fn&, inv: core::Invariant, loc: u32, id:
         f32Const(g, if inv.cmp_op == squid_parse_ast::inv_finite { 0x7f7fffff } else { inv.rhs1_const });
         op(g, OP_f32_le);
     }
-    // Negate the success predicate so unordered values also trap. Float
-    // violations trap even in a fallible flat decoder.
+    // Negate success so unordered values also fail.
     op(g, OP_i32_eqz);
-    trapBounds(g, f, id);
+    rejectValue(g, f, id, failed);
 }
 // Traps, or sets `failed`, unless `payload` satisfies the invariants of the constructor `tag` of
 // `ty`, or only those that read the field `name`.
@@ -2712,7 +2711,7 @@ fn checkInvariants(
                 let sym = du.types.recordField(core_rec, inv.lhs_slot).name;
                 let field, named = g.types.fieldNameOf(du, sym, true);
                 if named { input = invariantInput(g, m, source, m.constructor(m.node(id).a).payload, field); }
-            } else if name != every_field && !keeps_length {
+            } else if name != every_field && !keeps_length && m.node(id).tag == core::Tag.update {
                 input = m.updateInfo(id).value;
             }
             if input != 0 && m.typeOf(input) == types::f32_type {
@@ -2722,7 +2721,7 @@ fn checkInvariants(
             }
             let loc, error = invariantLocal(g, f, du, core_rec, fields, inv.lhs_slot, false, id);
             if error != Error.none { return error; }
-            emitFloatInvariant(g, f, inv, loc, id);
+            emitFloatInvariant(g, f, inv, loc, id, failed);
             continue;
         }
         if inv.cmp_op == 7 {

@@ -963,6 +963,26 @@ fn invariantParseAll(tree: const Tree&, pool: const squid_parse_symbols::Pool&, 
  if (r1.field == param_sym && r1.field != 0) || (r2.field == param_sym && r2.field != 0) { return false, ParsedInvariant {}; }
  return true, ParsedInvariant { cmp_op: all_cmp, rhs_op: rop, lhs: col, rhs1: r1, rhs2: r2, rhs2_shift: rsh };
 }
+// Both checking and lowering read bounds from syntax. Follow only transparent,
+// parameterless aliases in this module, with a finite walk even for cycles.
+fn invariantF32Annotation(tree: const Tree&, pool: const squid_parse_symbols::Pool&, annotation: Id) -> bool {
+ if annotation == 0 { return true; }
+ var id = invariantUnwrap(tree, annotation);
+ for _ in 0..(tree.roots.items.len + 1) {
+  if id == 0 || node(tree, id).tag != tag_type_name { return false; }
+  let name = node(tree, id).a;
+  if pool.get(name) == "F32" { return true; }
+  id = 0;
+  for root in tree.roots.items {
+   let decl = node(tree, root);
+   if decl.tag != tag_type_alias_decl || decl.a != name { continue; }
+   if declaration_traits(tree, root).is_opaque || tree.extra.items[decl.c + 1] != 0 { return false; }
+   id = invariantUnwrap(tree, decl.b);
+   break;
+  }
+ }
+ return false;
+}
 fn invariantFloatBound(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id, fields: const u32[:]) -> InvariantTerm {
  var id = invariantUnwrap(tree, raw);
  var sign: u32 = 0;
@@ -989,8 +1009,7 @@ fn invariantFloatBound(tree: const Tree&, pool: const squid_parse_symbols::Pool&
    if node(tree, root).tag != tag_value_decl || node(tree, root).a != n.a { continue; }
    let decl = value_decl(tree, root);
    if decl.runtime || decl.function_declaration { break; }
-   let ann = invariantUnwrap(tree, decl.annotation);
-   if ann != 0 && (node(tree, ann).tag != tag_type_name || pool.get(node(tree, ann).a) != "F32") { break; }
+   if !invariantF32Annotation(tree, pool, decl.annotation) { break; }
    id = invariantUnwrap(tree, decl.body);
    break;
   }
@@ -1014,7 +1033,9 @@ fn invariantFloatField(tree: const Tree&, pool: const squid_parse_symbols::Pool&
  return term;
 }
 recursive fn collectInvariantAtoms(tree: const Tree&, pool: const squid_parse_symbols::Pool&, raw: Id, out: ParsedInvariant[:], out_len: i64&, depth: i64 = 0, fields: const u32[:] = []) -> bool {
- if depth >= 16 { return false; }
+ // Even a fully left-associated chain can use two comparisons per range.
+ // The output capacity below limits facts independently of grouping.
+ if depth >= 2 * out.len { return false; }
  let id = invariantUnwrap(tree, raw);
  if id == 0 { return false; }
  let n = node(tree, id);
