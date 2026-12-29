@@ -792,9 +792,11 @@ corners. The 1986 picture, the
 [cream car head on](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg)
 and [from the other side](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_three-quarter_front_view.jpg)
 and a [blue 1989 saloon](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_I.jpg)
-give an estimated pitch of 16 mm vertically and 55 mm across. The outer
-uprights sit about 47 mm behind the centre one. Both levels of detail
-are checked for painted surfaces showing through the openings.
+give an estimated pitch of 16 mm vertically and 55 mm across. The
+bright band on each blade spans about 7 mm in the 1986 view. A 5 mm
+flat face rolls away on each side to a darker return. The outer
+uprights sit about 47 mm behind the centre one. Tests sample the
+width of the slats and the openings at both levels of detail.
 
 The bonnet rolls down to a single joint with the surround. The
 [Sachsenring emblem](https://www.trabantwelt.de/Sachsenring-S-Emblem-Motorhaube-Original-IFA-Trabant-601/20363)
@@ -2417,6 +2419,13 @@ cars use an estimated 4.8 mm laminated screen with an effective refractive
 index of 1.52. The exposure compensates for light lost straight ahead.
 
 Both views show the same three-dimensional arms and blades.
+The game sends the offset and mounting angle of each arm to both
+[the moving mesh](shaders/solid.vert) and [the clear patch](shaders/window.frag).
+For a point at distance _d_ from the spindle and an elbow of width _e_,
+the distance along the blade is _r_ = √(*d*² − *e*²). Subtracting
+atan2(_e_, _r_) and the mounting angle gives the motor angle at contact.
+The two ends of the blade therefore clear the same film as the
+[water simulation](rain.sq).
 The right-hand-drive Toyota mirrors the linkage. Its front blades
 measure 450 mm on the driver's side and 425 mm on the passenger side
 in the game. The pivots are 526 mm apart, with the driver's spindle
@@ -2431,10 +2440,14 @@ each spindle and park angle of about 4° are estimates for the left-hand-drive
 car. A raised arm carries the rubber over the lower seal. Water from
 the middle of the passenger blade lands within the driver's return arc.
 On the 601, the [arms and blades](https://www.trabantwelt.de/Scheibenwischer-Paar-komplett-schwarz-Trabant-601-1.1/20301)
-form an elbow. The 300 mm strips lie 42 mm off the radial line through
-each spindle. Their tips sweep radii of about 417 and 422 mm. The
-442 mm spindle spacing, offsets and 14° park angle are estimates from
-the [601 S seen head-on](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg).
+form an elbow. The 300 mm strips sit 39 mm off the radial line.
+The passenger blade parks 3.5° above horizontal and sweeps a tip
+radius of about 379 mm. The driver's blade parks at 8.1° and sweeps
+about 402 mm. The 410 mm spindle spacing, offsets and park angles
+are estimates based on [the 1986 saloon in motion](https://commons.wikimedia.org/wiki/File:Trabant_P_601_S,_Bj._1986_%28Foto_Sp_2016-06-05%29.JPG)
+and [a 1989 car seen head-on](https://commons.wikimedia.org/wiki/File:Trabant_601_S_from_1989_original_condition_I.jpg).
+The [cream saloon](https://commons.wikimedia.org/wiki/File:Cream_Trabant_601_S_front_view.jpg)
+has a steeper passenger blade.
 A drop or leaf meets the offset rubber. Angular acceleration also drives
 water along the blade, including during the faster wash cycle.
 The Mk I carries the driver's anti-lift foil described by the

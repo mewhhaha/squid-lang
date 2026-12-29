@@ -26,10 +26,10 @@ pub func dimensions (id: U32) -> (low: Vec3) -> (high: Vec3): Glass =>
 
 // Centre and half range in radians. Leave at least 8 mm between
 // both ends of each parked strip and the curved lower window seal.
-// The upright 601 parks farther uphill and ends past the driver's eye.
+// The upright 601 ends its stroke past the driver's eye.
 pub func limits (id: U32): (F32,F32) =>
   if id == fleet.trueno: return (-0.7085,0.7925)
-  if id == fleet.trabant: return (-0.476,0.854)
+  if id == fleet.trabant: return (-0.526,0.904)
   if id == fleet.bmw: return (-0.725,0.777)
   if id == fleet.escort: return (-0.8485,0.7035)
   if id == fleet.golf: return (-0.876,0.672)
@@ -45,13 +45,14 @@ pub func linkage (glass: Glass) -> (right: Bool): Blade =>
       angle: 0.0, x: if right then 447.0 else -79.0, y: if right then 41.0 else 23.0,
       heel: if right then 134.0 else 136.0, tip: if right then 584.0 else 561.0, offset: 49.0,
     }
-  // The saloon's pair sits left of the common rally linkage in
-  // pane coordinates. The two 300 mm blades share a 442 mm pitch.
   if glass.id == fleet.trabant:
-    // The hinges raise the heel. The strip stays parallel to the
-    // arm's outer section, 42 mm off the line through the spindle.
-    let tip = if right then 420.0 else 415.0
-    return $wiper.Blade { angle: 0.0, heel: tip-300.0, tip, x: if right then 288.0 else -154.0, y: 40.0, offset: 42.0 }
+    // On the 1986 saloon the passenger arm sits lower on the
+    // splines. Pull its tip in to follow the rounded corner.
+    let tip = if right then 400.0 else 377.0
+    return $wiper.Blade {
+      x: if right then 238.0 else -172.0, y: if right then 61.0 else 65.0,
+      heel: tip-300.0, tip, offset: 39.0, angle: if right then 0.0 else -0.080,
+    }
   if glass.id == fleet.bmw:
     // The E30's two 20-inch blades park almost horizontally. The
     // elbow lifts the lower edge over the broad seal at the scuttle.

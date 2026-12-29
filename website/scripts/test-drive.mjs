@@ -48,6 +48,7 @@ import {
   WASHER,
   REAR_WIPERS,
   FRONT_WIPERS,
+  LINKAGE_WORDS,
   PANEL_WORDS,
   CONDITION_WORDS,
   DRIVER_WORDS,
@@ -786,7 +787,7 @@ const linkages = [
   { pins: [-52, 0, 548, 28], elbow: 56, angle: 0.056 },
   { pins: [-49, 8, 531, 42], elbow: 74, angle: 0.162 },
   { pins: [-29, -4, 519, 10], elbow: 45, angle: 0.06 },
-  { pins: [-154, 40, 288, 40], elbow: 42, angle: 0 },
+  { pins: [-172, 65, 238, 61], elbow: 39, angle: -0.08 },
 ];
 const fromSpindle = new Map(linkages.map(({ pins }, id) => [pins[0], id]));
 assert.equal(fromSpindle.size, linkages.length);
@@ -1467,10 +1468,10 @@ function checkSaloonGrille(points, indices, distant) {
     const colour = packed[off + 6] & 0xffffff;
     faces.push([colour, at(indices[k]), at(indices[k + 1]), at(indices[k + 2])]);
   }
-  const aluminium = 0xbbbdb9;
+  const aluminium = 0xeeebe7;
   const backing = distant ? 0x504c49 : 0x090707;
-  const probe = (column, row) => {
-    const offset = row * 0.016;
+  const probe = (column, row, height = 0) => {
+    const offset = row * 0.016 + height;
     const x = column * 0.055 * (1 - 0.369 * offset);
     return visibleFace(faces, 1, x, 0.583 + offset + 0.009 * x * x);
   };
@@ -1482,6 +1483,17 @@ function checkSaloonGrille(points, indices, distant) {
       if (j < 8) assert.equal(probe(i - 7.5, j - 3.5), aluminium, `601 slat ${i} ${j}`);
     }
     if (i < 15 && !distant) assert.equal(probe(i - 7, 0), aluminium, `601 upright ${i}`);
+    // The bright band has a 5 mm flat and a rolled edge. Inspect
+    // both shoulders and check that the light gap stays open.
+    if (i === 2 || i === 8 || i === 13) {
+      for (let j = -3.5; j <= 3.5; j++) {
+        for (const sign of [-1, 1]) {
+          assert.equal(probe(i - 7.5, j, sign * 0.0024), aluminium, "601 flat");
+          assert.equal(probe(i - 7.5, j, sign * 0.0031), aluminium, "601 bevel");
+          assert.equal(probe(i - 7.5, j, sign * 0.004), backing, "601 air gap");
+        }
+      }
+    }
   }
 }
 
@@ -5119,14 +5131,22 @@ function frame(held = 0, pressed = 0, economy = false, x = 0, y = 0, dt = 1 / 60
     if (skins.has(car)) assert.equal(skins.get(car), id);
     const [now, previous, phase] = condition.subarray(48 + 4 * car, 51 + 4 * car);
     const [base, forward, rise, run] = condition.subarray(72 + 4 * car, 76 + 4 * car);
-    const mount = FRONT_WIPERS + 6 * car;
-    const [farX, farY, nearX, nearY, centre, swing] = condition.subarray(mount, mount + 6);
+    const mount = FRONT_WIPERS + LINKAGE_WORDS * car;
+    const [farX, farY, nearX, nearY, centre, swing, farOffset, farAngle, nearOffset, nearAngle] =
+      condition.subarray(mount, mount + LINKAGE_WORDS);
+    for (const [arm, offset, angle] of [
+      [0, farOffset, farAngle],
+      [1, nearOffset, nearAngle],
+    ]) {
+      assert(Math.abs(offset * 1000 - frontElbow(id)) < 0.0001, "wrong film offset");
+      assert(Math.abs(angle - wiperMount(id, arm)) < 0.000001, "wrong mounting angle");
+    }
     const { pins } = linkages[id];
     assert(farX === pins[0] && farY === pins[1] && nearX === pins[2] && nearY === pins[3]);
     checkFrontWipers(id, pins, centre, swing);
     const phaseAngle = Math.max(0, Math.min(1, (phase - 0.045) / 0.91)) * 2 * Math.PI;
     assert(Math.abs(now - (centre - swing * Math.cos(phaseAngle))) < 0.00001);
-    assert(Math.abs(centre - swing - [-1.501, -1.502, -1.548, -1.552, -1.52, -1.33][id]) < 0.00001);
+    assert(Math.abs(centre - swing - [-1.501, -1.502, -1.548, -1.552, -1.52, -1.43][id]) < 0.00001);
     assert(Math.abs(centre + swing - [0.084, 0.052, -0.204, -0.145, -0.19, 0.378][id]) < 0.00001);
     assert(Math.abs(now - previous) < 5.3 * head[3] + 0.0001);
     assert(phase >= 0 && phase < 1 && (!car || phase !== condition[50]));

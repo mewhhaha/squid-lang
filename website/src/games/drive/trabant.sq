@@ -13,6 +13,7 @@ import { Shape, beading, block, box, corner, rod, rounded, stuff, weave } from "
 const body = stuff 0xffffff 0.29 0.0 shape.paint 0.0
 const seal = stuff 0x0b0c0d 0.69 0.0 shape.plain 0.52
 const silver = stuff 0xd4d7d4 0.21 0.91 shape.plain 0.97
+const aluminium = stuff 0xe7ebee 0.25 0.35 shape.plain 0.97
 const zinc = stuff 0xb9bdbb 0.33 0.66 shape.plain 0.91
 const black = stuff 0x101215 0.44 0.0 shape.plain 0.41
 const amber = stuff 0xf3781a 0.16 0.0 shape.indicator 0.0
@@ -78,9 +79,9 @@ pub func slats (out: own Shape) -> (end: F32): Shape =>
   let seat = stuff 0x494c50 0.52 0.29 shape.plain 0.86
   for i in 0u32..9u32:
     let y = if i == 0 then 0.0 else (i.to_f32 - 4.5)*0.016
-    let half = if i == 0 then 0.074 else 0.0032
+    let half = if i == 0 then 0.074 else 0.0036
     let depth = if i == 0 then -0.003 else 0.004
-    let finish = if i == 0 then seat else zinc
+    let finish = if i == 0 then seat else aluminium
     let edge = out.count
     for j in 0u32..9u32:
       let x = (j.to_f32-4.0)*0.108
@@ -94,7 +95,7 @@ pub func slats (out: own Shape) -> (end: F32): Shape =>
 func inlet (out: own Shape) -> (end: F32): Shape =>
   let surround = out.count
   let deep = stuff 0x070709 0.85 0.0 shape.plain 0.12
-  let chrome = stuff 0xb3b6b1 0.28 0.68 shape.plain 0.85
+  let chrome = stuff 0xd5d9d9 0.22 0.68 shape.plain 0.91
   for i in 0..around+1:
     let (a,b,u,v) = profile i true
     let (c,d,r,s) = profile i false
@@ -138,7 +139,7 @@ func inlet (out: own Shape) -> (end: F32): Shape =>
     let axis = up.cross n
     let fixed = i == 2 or i == 7 or i == 12
     let half = if fixed then 0.0042 else 0.0026
-    out := box self ((low+high)*0.5) (axis*half) ((high-low)*0.5) (n*0.004) zinc
+    out := box self ((low+high)*0.5) (axis*half) ((high-low)*0.5) (n*0.004) aluminium
     if fixed:
       for y in #[-0.064,0.064]:
         let at = grille (x*(1.0-0.369*y)) y 0.0007 end
@@ -153,12 +154,12 @@ func inlet (out: own Shape) -> (end: F32): Shape =>
       let x = (U32.to_f32 j-12.0)*0.0361*(1.0-0.369*y)
       let at = grille x y 0.004 end
       let n = vec (0.63*x) 0.0 1.0
-      out := corner self (at-front*0.009-up*0.0030) (n*0.38-up) x y chrome
-      out := corner self (at-front*0.0013-up*0.0027) (n-up*0.55) x y zinc
-      out := corner self (at-up*0.0015) n x y zinc
-      out := corner self (at+up*0.0015) n x y zinc
-      out := corner self (at-front*0.0013+up*0.0027) (n+up*0.53) x y zinc
-      out := corner self (at-front*0.009+up*0.0030) (n*0.24+up) x y chrome
+      out := corner self (at-front*0.009-up*0.0035) (n*0.38-up) x y chrome
+      out := corner self (at-front*0.0009-up*0.0032) (n-up*0.55) x y aluminium
+      out := corner self (at-up*0.0025) n x y aluminium
+      out := corner self (at+up*0.0025) n x y aluminium
+      out := corner self (at-front*0.0009+up*0.0032) (n+up*0.53) x y aluminium
+      out := corner self (at-front*0.009+up*0.0035) (n*0.24+up) x y chrome
     out := weave self begin 25 6 true
   return out
 

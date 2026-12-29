@@ -2324,7 +2324,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     lamps := self.extend #[at.x, at.y, 0.0-at.z, filament.white car.bulbs]
   lamps := complete_row self size 4
   out := parcel self the_lights (numbers lamps)
-  let condition: #[F32] = Array.with_capacity 880
+  let condition: #[F32] = Array.with_capacity 904
   for car in state.cars:
     condition := self.extend #[car.grip.wheel, car.soil_left, car.soil_right, car.push_side]
   condition := complete_row self size 4
@@ -2367,9 +2367,9 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
       condition := self.extend #[outside, car.chassis.tyre, r.clay, r.film, r.dent, then_dent, r.shear * rim_side, then_shear * rim_side]
       j := self + 2
   condition := complete_row self size 32
-  // The exterior clear patch and the moving rubber share one set of
-  // dimensions. Send the two radii in metres and the pins in pane mm.
-  let cranks: #[F32] = Array.with_capacity 36
+  // The glass film, rubber and water solver share one linkage.
+  // Pivots use pane mm. The shader works in metres and radians.
+  let cranks: #[F32] = Array.with_capacity 60
   for car in state.cars:
     let (low, high) = body.front_glass car.chassis
     let pane = rain.dimensions car.chassis.id low high
@@ -2377,7 +2377,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     let b = rain.linkage pane true
     let (centre, swing) = rain.limits car.chassis.id
     condition := self.extend #[a.heel*0.001, a.tip*0.001, b.heel*0.001, b.tip*0.001]
-    cranks := self.extend #[a.x, a.y, b.x, b.y, centre, swing]
+    cranks := self.extend #[a.x, a.y, b.x, b.y, centre, swing, a.offset*0.001, a.angle, b.offset*0.001, b.angle]
   condition := complete_row self size 4
   for car in state.cars:
     let hold = car.grip
@@ -2426,7 +2426,7 @@ func develop (state: own State) -> (told: Told) -> (view: View) -> (shutter: Shu
     else:
       condition := self.extend #[0.0,0.0,0.0,0.0]
   condition := complete_row self size 4
-  condition := self.extend (complete_row cranks size 6)
+  condition := self.extend (complete_row cranks size 10)
   out := parcel self the_condition (numbers condition)
   out := close_trees self state.firs state.tree_bounds view told.economy
   out := parcel self the_draws (draws state view told.economy shutter.seat)

@@ -235,7 +235,9 @@ export const RETRACTORS = AIRFLOW + 6;
 export const WASHER = RETRACTORS + 8;
 export const REAR_WIPERS = WASHER + 2;
 export const FRONT_WIPERS = REAR_WIPERS + 6 * 4;
-export const CONDITION_WORDS = FRONT_WIPERS + 6 * 6;
+// Two pins, motor centre and swing, then the offset and angle for each arm.
+export const LINKAGE_WORDS = 10;
+export const CONDITION_WORDS = FRONT_WIPERS + 6 * LINKAGE_WORDS;
 
 // Millimetres of movement at the collar come from a quiet breath.
 // Use stage time so pausing, half speed and seeking preserve the pose.

@@ -101,13 +101,10 @@ vec2 wiper_pin(vec4 spindles,float slot) {
   return 0.001*mix(spindles.xy,spindles.zw,slot);
 }
 
-// The passenger arms on the Escort, Golf and 205 park a few degrees
-// higher on the spindle. Match the rubber in rain.linkage.
-float mounting_angle(float number, float slot) {
-  if (slot >= 0.25) return 0.0;
-  if (number == 18.0) return 0.162;
-  if (number == 9.0) return 0.056;
-  return number == 21.0 ? 0.060 : 0.0;
+// Perpendicular offset in metres and mounting angle in radians,
+// passenger first. Both come from the rubber in rain.linkage.
+vec2 wiper_arm(vec4 arms, float slot) {
+  return mix(arms.xy, arms.zw, slot);
 }
 
 // Rear blade in pane coordinates. The motor angles come from rain.sq.
