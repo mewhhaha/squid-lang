@@ -5,6 +5,18 @@ Build with `just dev` or `just build`. To iterate on the CLI alone, run
 compiler is used when the release compiler is absent. Set `SQUIDC_BIN`
 to select a particular compiler.
 
+On Linux with the default Clang, the CLI build runs GooseW and preprocesses
+its generated C every time. It reuses the object when the preprocessed input,
+Clang executable and compilation command match. Native C sources and the AOT
+runner always rebuild. Remove `build/cli-O2.cache` (release) or
+`build/cli-O0.cache` (development) to force recompilation. Setting `CC` to
+a path or a command other than `clang` bypasses this cache, as does a
+relative or empty entry in `PATH`, `CPATH` or `C_INCLUDE_PATH`.
+Unreadable records are misses. A cache write failure does not prevent
+linking. Clear both records after
+replacing Clang's shared libraries in place if the driver, compilation
+command and preprocessed input remain unchanged.
+
 `squid guide` prints a short tour. `squid guide --full` prints the whole
 language reference. `squid idioms` and its alias `squid guide --idioms`
 print runnable recipes. Each command accepts `--list` or a topic name.

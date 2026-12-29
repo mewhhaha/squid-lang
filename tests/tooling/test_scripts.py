@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 import hashlib
 import importlib.util
 from io import BytesIO, StringIO
@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from scripts import build_compiler, test_compiler
+from scripts import build_compiler, build_goose_cli, test_compiler
 from scripts.compiler_gate_state import failed_guest_files, file_digest, input_digest, recent_failures
 from scripts.compiler_lease import CompilerBusyError, compiler_lease
 from scripts.compiler_phase import Cancellation, Phase, run_phase, together
@@ -28,6 +29,90 @@ RELEASE = ROOT / build_compiler.RELEASE_COMPILER
 
 
 class BuildTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "needs Linux PATH lookup")
+    def test_cli_relative_path_keeps_caller_compiler(self):
+        with tempfile.TemporaryDirectory() as temp, chdir(temp), patch.object(build_goose_cli, "OUT", Path(temp)):
+            stage = Path(temp) / "stage"
+            stage.mkdir()
+            source = stage / "cli.c"
+            source.touch()
+            for entry in ("localbin", ""):
+                with self.subTest(entry=entry):
+                    compiler = Path(entry) / "clang"
+                    compiler.parent.mkdir(exist_ok=True)
+                    compiler.write_text("#!/bin/sh\necho selected\n")
+                    compiler.chmod(0o755)
+                    with patch.dict(os.environ, PATH=entry + os.pathsep + os.environ["PATH"]):
+                        generated = build_goose_cli.cli_object(stage, "-O2")
+                        self.assertEqual(generated, source)
+                        self.assertEqual(subprocess.check_output(["clang", generated]), b"selected\n")
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("clang"), "needs Linux Clang")
+    def test_cli_includes_resolve_from_caller(self):
+        path = os.pathsep.join(map(os.path.abspath, os.get_exec_path()))
+        with tempfile.TemporaryDirectory() as temp, chdir(temp), patch.object(build_goose_cli, "OUT", Path(temp)):
+            stage = Path(temp) / "stage"
+            stage.mkdir()
+            source = stage / "cli.c"
+            source.write_text("#include <marker.h>\nint main(void) { return MARKER; }\n")
+            for directory, value in ((Path(temp), 42), (stage, 11)):
+                (directory / "headers").mkdir()
+                for folder in (directory, directory / "headers"):
+                    (folder / "marker.h").write_text(f"#define MARKER {value}\n")
+
+            def compile_and_run(unit):
+                subprocess.run(["clang", "-O2", unit, "-pthread", "-o", "probe"], check=True)
+                return subprocess.run(["./probe"]).returncode
+
+            missing = str(stage / "missing")
+            with patch.dict(os.environ, PATH=path, CPATH=missing, C_INCLUDE_PATH=missing):
+                for key in ("CPATH", "C_INCLUDE_PATH"):
+                    for entry in ("headers", os.pathsep + missing):
+                        with self.subTest(key=key, entry=entry), patch.dict(os.environ, {key: entry}):
+                            self.assertEqual(compile_and_run(source), 42)
+                            generated = build_goose_cli.cli_object(stage, "-O2")
+                            self.assertEqual(compile_and_run(generated), 42)
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("clang"), "needs Linux Clang")
+    def test_cli_object_reuse_and_invalidation(self):
+        path = os.pathsep.join(map(os.path.abspath, os.get_exec_path()))
+        with tempfile.TemporaryDirectory() as temp, patch.object(build_goose_cli, "OUT", Path(temp)), \
+                patch.dict(os.environ, PATH=path, CPATH=temp, C_INCLUDE_PATH=temp):
+            root = Path(temp)
+
+            def build(directory, value, opt="-O2", expression="VALUE", *, hit=False):
+                stage = root / directory
+                stage.mkdir()
+                (stage / "cli.c").write_text(
+                    f'#include "value.h"\nint f(void) {{ return {expression}; }}\n')
+                (stage / "value.h").write_text(f"#define VALUE {value}\n")
+                with patch.object(subprocess, "run", wraps=subprocess.run) as run:
+                    data = build_goose_cli.cli_object(stage, opt).read_bytes()
+                commands = [call.args[0] for call in run.call_args_list]
+                compiles = [cmd for cmd in commands if "-c" in cmd and "-###" not in cmd]
+                self.assertEqual(len(compiles), 0 if hit else 1, directory)
+                return data
+
+            first = build("first", 1)
+            self.assertEqual(build("second", 1, hit=True), first)
+            self.assertNotEqual(build("header", 2), first)
+            changed = build("source", 2, expression="VALUE + 1")
+            build("debug", 2, "-O0", "VALUE + 1")
+            self.assertEqual(build("release", 2, expression="VALUE + 1", hit=True), changed)
+            cache = root / "cli-O2.cache"
+            cache.write_bytes(cache.read_bytes()[:-1])
+            self.assertEqual(build("damaged", 2, expression="VALUE + 1"), changed)
+            with patch.object(Path, "read_bytes", autospec=True, side_effect=PermissionError):
+                # Cache reads and publishing are optional. Clang still writes the object.
+                stage = root / "denied"
+                stage.mkdir()
+                (stage / "cli.c").write_text("int f(void) { return 1; }\n")
+                obj = build_goose_cli.cli_object(stage, "-O2")
+            self.assertTrue(obj.is_file())
+            cache.unlink()
+            cache.mkdir()  # Neither readable as a file nor replaceable by one.
+            self.assertEqual(build("unavailable", 1), first)
+
     def test_generated_program_cache(self):
         spec = importlib.util.spec_from_file_location("compiler_build", ROOT / "compiler-goose/build.py")
         driver = importlib.util.module_from_spec(spec)
