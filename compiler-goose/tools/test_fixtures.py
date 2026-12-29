@@ -9,14 +9,17 @@ Usage: python3 compiler-goose/tools/test_fixtures.py [--compiler EXE] [NAME ...]
        --record EXE writes expected.json from that compiler instead.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+if __package__:
+    from .reference_cases import job_limit, run_cases
+else:
+    from reference_cases import job_limit, run_cases
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
@@ -56,19 +59,6 @@ def names():
     return sorted(str(path.relative_to(FIXTURES)) for path in FIXTURES.rglob("*.sq"))
 
 
-def default_jobs(count: int) -> int:
-    return max(1, min(count, os.cpu_count() or 4, 16))
-
-
-def build_batch(compiler, selected, scratch, jobs):
-    items = list(enumerate(selected))
-    workers = min(jobs, max(1, len(items)))
-    if workers == 1:
-        return [(name, build(compiler, name, scratch, idx)) for idx, name in items]
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(lambda item: (item[1], build(compiler, item[1], scratch, item[0])), items))
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("names", nargs="*")
@@ -76,21 +66,21 @@ def main():
     parser.add_argument("--record", type=Path, help="write expected.json from this compiler")
     parser.add_argument("--jobs", type=int, default=None, help="parallel worker count")
     args = parser.parse_args()
+    jobs = job_limit(args.jobs)
     with tempfile.TemporaryDirectory(prefix="squid-fixtures-") as scratch:
+        compiler = (args.record or args.compiler).resolve()
+
+        def one(item):
+            index, name = item
+            return name, build(compiler, name, scratch, index)
+
         if args.record:
-            selected = names()
-            jobs = default_jobs(len(selected)) if args.jobs is None else args.jobs
-            if jobs < 1:
-                raise SystemExit("--jobs must be positive")
-            programs = dict(build_batch(args.record.resolve(), selected, scratch, jobs))
+            programs = dict(run_cases(list(enumerate(names())), one, jobs))
             EXPECTED.write_text(json.dumps({"programs": programs, "differences": {}}, indent=1, sort_keys=True) + "\n")
             print(f"recorded {len(programs)} programs")
             return
         expected = json.loads(EXPECTED.read_text())
         selected = args.names or names()
-        jobs = default_jobs(len(selected)) if args.jobs is None else args.jobs
-        if jobs < 1:
-            raise SystemExit("--jobs must be positive")
         failed = 0
         to_build = []
         wants = {}
@@ -107,7 +97,7 @@ def main():
                 record[change["counter"]] = change["actual"]
             wants[name] = want
             to_build.append(name)
-        for name, got in build_batch(args.compiler.resolve(), to_build, scratch, jobs):
+        for name, got in run_cases(list(enumerate(to_build)), one, jobs):
             want = wants[name]
             if got != want:
                 failed += 1

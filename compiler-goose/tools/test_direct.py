@@ -8,13 +8,17 @@ The output must equal the record, and Goose must not warn.
 Usage: python3 compiler-goose/tools/test_direct.py [--goose EXE] [--stdlib DIR] [NAME ...]
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+
+if __package__:
+    from .reference_cases import job_limit, run_cases
+else:
+    from reference_cases import job_limit, run_cases
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = ROOT.parent
@@ -98,10 +102,6 @@ def check_law(name: str, goose_bin: Path, stdlib: Path):
     return name, problems, filtered_warnings, len(expected) // 2
 
 
-def default_jobs(count: int) -> int:
-    return max(1, min(count, os.cpu_count() or 4, 16))
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("names", nargs="*")
@@ -116,15 +116,8 @@ def main():
     if stdlib is None:
         parser.error("Goose standard library not found. Set GOOSE_STDLIB or pass --stdlib.")
     names = args.names or sorted(path.stem for path in LAWS.glob("*.goose"))
-    jobs = default_jobs(len(names)) if args.jobs is None else args.jobs
-    if jobs < 1:
-        raise SystemExit("--jobs must be positive")
-    workers = min(jobs, max(1, len(names)))
-    if workers == 1:
-        results = [check_law(name, goose_bin, stdlib) for name in names]
-    else:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(lambda n: check_law(n, goose_bin, stdlib), names))
+    jobs = job_limit(args.jobs)
+    results = run_cases(names, lambda name: check_law(name, goose_bin, stdlib), jobs)
     failed = False
     for name, problems, filtered_warnings, nbytes in results:
         if "Goose warnings" in problems:
